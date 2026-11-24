@@ -188,6 +188,7 @@ import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_settings_drift_store.dart';
@@ -6406,7 +6407,8 @@ class AppModel
   Future<void> _setStatDayResetHourByUser(int value) async {
     await prefsRepo.setStatDayResetHour(value);
     final int hour = prefsRepo.statDayResetHour;
-    final String uid = await database.resolveActiveProfileUid();
+    // 日界写进激活配置解析出的那份复习库（组合阶段 4：默认共享库）。
+    final String uid = await resolveSrsLibraryUid(database);
     if (uid.isEmpty) return;
     final SrsProfileStores Function()? reader = srsProfileStoresReader;
     SrsDbStore? store;
@@ -6460,7 +6462,7 @@ class AppModel
     String profileUid,
     Future<SrsDayRollover?> Function() readSynced,
   ) async {
-    if (profileUid != await database.resolveActiveProfileUid()) return;
+    if (profileUid != await resolveSrsLibraryUid(database)) return;
     final Object? pending = prefsRepo.getPref(
       _srsDayRolloverPendingKey(profileUid),
     );
@@ -6893,7 +6895,7 @@ class AppModel
     );
   }
 
-  /// 读 `srsProfileStoresProvider` 的委托（各配置的复习副本登记处）。AppModel 不在 Riverpod
+  /// 抓图取词的引擎解析：与漫画在线直读同一口径（引擎偏好 / 本机模型），但用户此刻
   /// 图里，由 main.dart 在根容器建好后注入；未注入（测试 / 弹窗进程）时按「复习不可用」处理。
   @override
   SrsProfileStores Function()? srsProfileStoresReader;
