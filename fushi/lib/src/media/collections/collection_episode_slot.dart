@@ -1,6 +1,8 @@
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
     show CollectionMemberVisibility;
 import 'package:fushi/src/media/video/disc/remote_disc_actions.dart';
+import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
+    show MediaServerBrowser;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show collectionGroupKeyForFilename;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -350,7 +352,15 @@ class CollectionRemoteContext {
     this.discActions,
     this.playedMarkFor,
     this.onPlayedMarked,
+    this.mediaServerFor,
   });
+
+  /// 远端集 id → 它所在来源的媒体服务器浏览能力（Jellyfin / Emby / Plex）。远端来源
+  /// 可以多个并存（反馈 k5Ey2AglAf），所以按集问；返回 null = 这一集的来源不是媒体
+  /// 服务器（互联 host / 云盘）。详情页据它给「只在服务器上」的远端集出「加入媒体库」
+  /// （BUG-5459）：远端成员只带叶子 id，要经它回溯所属作品再走
+  /// `MediaServerVideoLibrary` 入库，与服务器详情页同一条路径。
+  final MediaServerBrowser? Function(String remoteId)? mediaServerFor;
 
   /// 远端集 id → 它所在来源的「已播放」协议（媒体服务器 Jellyfin / Emby）。远端来源
   /// 可以多个并存（反馈 k5Ey2AglAf），所以按集问；返回 null = 这一集的来源不支持
