@@ -14,7 +14,7 @@
 
 ## 分段选择用设计系统组件
 
-- **分段选择一律用设计系统组件，禁止裸 `SegmentedButton`（用户 2026-10-16 拍板：「分段选择器还是老样式，用 m3e，写进规则吧都用新的」）**：单选分段用 `adaptiveSegmentedButton(...)`（`fushi/lib/src/utils/adaptive/adaptive_widgets.dart`；Material = M3E 胶囊分段、Apple = iOS 分段），设置行用 `AdaptiveSettingsSegmentedRow`；多选 / 竖排 / 允许空选等 `SegmentedButton` 同参需求用 `FushiSegmentedButton`（Material = M3E 连接式按钮组）。页面里直接 `SegmentedButton(...)` 会绕过设计系统分派、画出旧版 MD3 描边分段。由 analyzer 规则 `fushi_no_raw_design_controls`（`packages/fushi_lints`，按构造调用的静态类型判定，豁免表只列组件实现自身）判定。
+- **分段选择一律用设计系统组件，禁止裸 `SegmentedButton`（用户 2026-10-16 拍板：「分段选择器还是老样式，用 m3e，写进规则吧都用新的」）**：单选分段用 `adaptiveSegmentedButton(...)`（`fushi/lib/src/utils/adaptive/adaptive_widgets.dart`；Material = M3E 胶囊分段、Apple = iOS 分段），设置行用 `AdaptiveSettingsSegmentedRow`；多选 / 竖排 / 允许空选等 `SegmentedButton` 同参需求用 `FushiSegmentedButton`（Material = M3E 连接式按钮组）。页面里直接 `SegmentedButton(...)` 会绕过设计系统分派、画出旧版 MD3 描边分段。由 analyzer 规则 `fushi_no_raw_design_controls`（`packages/fushi_lints`）判定：按解析出的元素判，构造、构造函数 tear-off、typedef 别名、**继承**（`class X extends SegmentedButton<T>`）都算；唯一登记的例外是 M3E 胶囊分段 `FushiPillSegmentedButton` 自身的那一处继承。
 
 ## 存量 Dart 重写成 Rust
 
