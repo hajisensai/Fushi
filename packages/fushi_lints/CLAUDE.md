@@ -5,11 +5,12 @@
 ## 怎么生效
 
 - 挂载点：`fushi/analysis_options.yaml` 与 `packages/{fushi_core,fushi_audio,fushi_engine,fushi_server}/analysis_options.yaml` 顶层的 `plugins: fushi_lints: path: ../…/fushi_lints`。规则一律 `registerWarningRule`，挂上插件即全部生效，不用逐条打开。
-- 分析服务器会把本包当路径依赖装进 `~/.dartServer/.plugin_manager/<hash>/`（Windows 在 `%LOCALAPPDATA%\.dartServer`）并自己 `pub get`、编成 AOT（跟 workspace 的 lock 无关），**需要能访问 pub.dev 或本机 pub 缓存里已有对应版本**。
+- 分析服务器会把本包当路径依赖装进 `~/.dartServer/.plugin_manager/<hash>/`（Windows 在 `%LOCALAPPDATA%\.dartServer`）：为启用的插件生成一个合成包、自己跑 pub 求解、编成 AOT（官方说明：`analysis_server_plugin` 的 `doc/using_plugins.md`）。这次求解跟任何 lock 都无关，**需要能访问 pub.dev 或本机 pub 缓存里已有对应版本**。
+- **本包不是根 pub workspace 的成员**（2026-11-29）：没有 `resolution: workspace`，有自己入库的 `pubspec.lock`。插件的依赖本来就由分析服务器单独求解；留在 workspace 里只会把它要的 `analyzer` 大版本和应用侧代码生成器（`fushi_core` 钉的 `drift_dev` 等）绑进同一次求解，互相卡死。本包自己的解析只给门（`tool/gate.dart`）与包测试用，入口是仓库根的 `tool/pub_get_standalone.sh`——`tool/bootstrap.ps1` / `tool/bootstrap.sh` / melos 的 post 钩子 / dist worker 的 prepare / `tool/ci_gate.sh` 都调它，清单只在那一个脚本里；对齐守卫 `fushi/test/build/standalone_packages_guard_test.dart`（packages/ 下的包要么是 workspace 成员、要么登记在那里，登记了的 lock 必须入库，每个入口都得调它）。改了本包的依赖：在本目录 `dart pub get`，把 `pubspec.lock` 一起提交（CI 用 `--enforce-lockfile`，对不上就红）。
 - **装不上时分析器不报错、只是没有插件诊断，`analyze` 照样 `No issues found`**。所以「analyze 绿」本身不能证明规则在跑，由下面的门证明。
 - 规则的开关只有插件注册表这一处，放行只有账本这一处；别的途径（ignore 注释、`analysis_options.yaml`、exclude）门都会拒。
 - 改了规则后 IDE 要重启 Dart Analysis Server 才会加载新代码。
-- `analysis_server_plugin` 的版本由当前 SDK 的分析服务器决定（Dart 3.14 生成的入口写的是 `^0.3.21-dev`）；它和 `analyzer_testing` 都把 `analyzer` 钉成精确版本，升级 Flutter 时三者一起挪，workspace 里 build_runner 一族也跟着同一个 `analyzer`。
+- `analysis_server_plugin` 的版本由当前 SDK 的分析服务器决定（Dart 3.14 生成的入口写的是 `^0.3.21-dev`）；它和 `analyzer_testing` 都把 `analyzer` 钉成精确版本，升级 Flutter 时三者一起挪（与 workspace 里 build_runner 一族用哪个 `analyzer` 无关）。
 
 ## 账本：`lib/src/ledger/`
 
@@ -28,7 +29,7 @@
 dart run packages/fushi_lints/tool/gate.dart --base=<提交> [--only=<包目录>] [--no-sentinel]
 ```
 
-`--base` 与 `--no-base` 必须给一个（漏传直接退出 64）。CI 每条 PR 都跑（`main.yml` 的 build job，不看 `packages/` 有没有改动；只改服务端的 PR 由 `server-gate.yml` 跑 `--only=packages/fushi_server`），合并 / 直推到 `develop`、`main` 的 push 由 `release.yml` 的 checks 再跑一次。入口是 `tool/ci_gate.sh`，基线由 `tool/resolve_base.sh` 定（PR 的 base、push 的 before，都没有时取 origin 上 `develop` 的尖端）。**`resolve_base.sh` 不改变仓库的浅 / 深状态**：基线提交本地已有就不取；完整克隆（开发者本机，`.git` 是主 checkout 与全部 worktree 共用的）里缺就不带 `--depth` 地取；只有仓库本来就是浅克隆（CI）时才只取那一个提交；取不到就报错退出。在完整克隆里带 `--depth` 的 fetch 会写 `.git/shallow` 把历史截断（2026-11-28 真的截断过一次），行为由 `test/resolve_base_test.dart` 在真 git 仓库上守，全仓的同类写法由 `fushi/test/tools/shallow_fetch_guard_test.dart` 守（扫 `git ls-files` 的全部被追踪文件，不是目录白名单；带浅取参数的命令必须是子命令为 `clone` 的 git 命令、或动的是脚本自己 clone / mktemp 后 init 出来的目录、或位于「`--is-shallow-repository` == true」的分支里）。五项检查，任何一项不过都非零退出：
+`--base` 与 `--no-base` 必须给一个（漏传直接退出 64）。CI 每条 PR 都跑（`main.yml` 的 build job，不看 `packages/` 有没有改动；只改服务端的 PR 由 `server-gate.yml` 跑 `--only=packages/fushi_server`），合并 / 直推到 `develop`、`main` 的 push 由 `release.yml` 的 checks 再跑一次。入口是 `tool/ci_gate.sh`，基线由 `tool/resolve_base.sh` 定（PR 的 base、push 的 before，都没有时取 origin 上 `develop` 的尖端）。**`resolve_base.sh` 不改变仓库的浅 / 深状态**：基线提交本地已有就不取；缺就交给仓库根的 `tool/git_fetch_commit.sh`——全仓「在已有仓库里按需补一个提交」的**唯一实现**：完整克隆（开发者本机，`.git` 是主 checkout 与全部 worktree 共用的）里不带浅取参数地取，只有仓库本来就是浅克隆（CI）时才只取那一个提交，取完再量一次浅 / 深状态；取不到就报错退出。在完整克隆里带 `--depth` 的 fetch 会写 `.git/shallow` 把历史截断（2026-11-28 真的截断过一次），行为由 `test/resolve_base_test.dart` 在真 git 仓库上守，全仓由 `fushi/test/tools/shallow_fetch_guard_test.dart` 守。那条守卫是结构性的，不从脚本文本推断 shell 语义：扫 `git ls-files` 的全部被追踪文件，带浅取参数的命令行（以及直接碰 `.git/shallow` 的地方）除了共享实现里那一处，只能是严格判定的 `git clone`（建新目录）、写了理由的非 git 工具、或守卫里逐行钉死原文并写明理由的登记（只收「目标是脚本自己建的仓库 / 缓存目录」这类，总数只减不增）。别处要这个能力就调 `bash tool/git_fetch_commit.sh <远端> <SHA>`，不要自己写带 `--depth` 的 fetch。五项检查，任何一项不过都非零退出：
 
 1. **账本结构**：规则与账一一对应且是同一个对象；每条豁免的文件存在、在作用域内、额度为正、带理由、kind 归规则管、不重复；作用域前缀属于某个现存的包（包改名 / 挪走后账本没跟就红，否则规则在新位置上静默失效）；不计数的位置是「以 `/` 结尾的现存目录」或「现存的 `.dart` 文件」、在作用域内。
 2. **放行只走账本**：
@@ -65,4 +66,4 @@ dart run packages/fushi_lints/tool/gate.dart --base=<提交> [--only=<包目录>
 
 ## 测试
 
-`dart test`（CI 的包测试 runner 用 `flutter test` 跑同一批文件）。`test/gate_test.dart` 用合成输入逐分支校验门自身的判据。
+先解析本包自己的依赖（`bash tool/pub_get_standalone.sh`，bootstrap 已经做过），再 `dart test`（CI 的包测试 runner 用 `flutter test` 跑同一批文件）。`test/gate_test.dart` 用合成输入逐分支校验门自身的判据。
