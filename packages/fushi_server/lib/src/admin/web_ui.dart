@@ -1450,7 +1450,7 @@ function renderProgressOnly(r){
   $('#po-count').textContent = T('记录数 {0} / {1}', r.count, r.limit);
   const rows = r.records||[];
   if (!rows.length){ list.innerHTML=empty(T('还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里'), 'progress'); return; }
-  const H = {kind:T('类型'), key:T('条目'), pos:T('位置'), upd:T('最后更新'), created:T('建立于')};
+  const H = {kind:T('所属库'), key:T('条目'), pos:T('位置'), upd:T('最后更新'), created:T('建立于')};
   list.innerHTML = `<table class="data-table is-responsive"><tr class="is-head"><th>${esc(H.kind)}</th><th>${esc(H.key)}</th><th>${esc(H.pos)}</th><th>${esc(H.upd)}</th><th>${esc(H.created)}</th><th></th></tr>${rows.map(x=>{ const [label, ic]=PO_KIND[x.kind]||[x.kind,'help']; return `<tr>
       <td data-label="${esc(H.kind)}"><span class="po-kind">${icon(ic)}${esc(label)}</span></td>
       <td data-label="${esc(H.key)}"><span class="mono po-key">${esc(x.key)}</span></td>

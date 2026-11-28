@@ -589,6 +589,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '本机的互联库服务不支持仅进度记录':
       'This server\'s interconnect library service does not support progress-only records',
   '记录数 {0} / {1}': 'Records: {0} / {1}',
+  // 类型列用库分区名（复数），表头写「所属库」，单条记录读作 Library: Books。
+  '所属库': 'Library',
   '还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里':
       'No progress-only records yet. They appear here when paired devices sync progress for books, audiobooks or videos that are not in this server\'s library',
   '条目': 'Item',
