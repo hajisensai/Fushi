@@ -1301,6 +1301,24 @@ class MusicPlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 状态修订号：除「只有播放位置往前走了」之外的每次通知都 +1。
+  ///
+  /// 后端每个位置采样都会通知一次（mpv `time-pos`，播放中持续不断），而多数监听方
+  /// （播放条、曲目行的「正在播放」标记）只关心曲目 / 播放态 / 队列这些状态，进度自己按
+  /// [position] 定时读。它们按这个号判断「这次通知有没有它们要的变化」，不必为每个位置
+  /// 采样整块重建（BUG-5618：播放中音乐页每个采样都整条重建播放条，滚动掉帧）。
+  int get stateRevision => _stateRevision;
+  int _stateRevision = 0;
+
+  @override
+  void notifyListeners() {
+    _stateRevision++;
+    super.notifyListeners();
+  }
+
+  /// 只有 [position] 变了：照常通知（歌词、进度类监听方要它），不升 [stateRevision]。
+  void _notifyPositionOnly() => super.notifyListeners();
+
   void _onBackendEvent(MusicBackendEvent event) {
     // 打开期间（取流中）后端报的位置 / 播放态 / 推进 / 播完都属于被换掉的旧曲。
     if (_resolving && event is! MusicBackendOutputFallback) {
@@ -1321,13 +1339,23 @@ class MusicPlayerEngine extends ChangeNotifier {
         if (position > Duration.zero) _consecutiveUnavailable = 0;
         _position = position;
         final Duration? target = _resumeTarget;
+        bool stateChanged = false;
         if (target != null &&
             (position >= target - kMusicResumeLandingSlack ||
                 position >= kMusicResumeGuardGrace)) {
           _resumeTarget = null;
+          stateChanged = true;
         }
-        if (duration != null && duration > Duration.zero) _duration = duration;
-        notifyListeners();
+        if (duration != null && duration > Duration.zero) {
+          stateChanged = stateChanged || duration != _duration;
+          _duration = duration;
+        }
+        // 绝大多数采样只是位置往前走：不升状态修订号（见 [stateRevision]）。
+        if (stateChanged) {
+          notifyListeners();
+        } else {
+          _notifyPositionOnly();
+        }
       case MusicBackendPlaying(:final bool playing):
         if (_playing == playing) return;
         _playing = playing;

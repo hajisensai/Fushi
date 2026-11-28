@@ -14,6 +14,7 @@
 #   .\tool\run_windows_itest.ps1 integration_test\app_smoke_test.dart
 #   .\tool\run_windows_itest.ps1 -DryRun integration_test\app_smoke_test.dart
 #   .\tool\run_windows_itest.ps1 -Visible integration_test\app_smoke_test.dart
+#   .\tool\run_windows_itest.ps1 -Mode profile integration_test\music_scroll_perf_itest.dart
 #   .\tool\run_windows_itest.ps1 -Proxy http://<host>:<port> integration_test\app_smoke_test.dart
 #
 # FFI / native-assets: `flutter test -d windows` runs native build hooks
@@ -58,7 +59,12 @@ param(
   [string]$ApplicationBinary = "",
   # With -ApplicationBinary: the test file of the generated entry this launch
   # runs (FUSHI_DIST_ITEST, see tool/dist_test/itest_entry.sh).
-  [string]$DistItest = ""
+  [string]$DistItest = "",
+  # Build mode of the app under test. `debug` (default) runs `flutter test -d
+  # windows`; `profile` runs `flutter drive --profile` with the same isolation,
+  # for frame-time probes whose build-phase numbers are only meaningful AOT.
+  [ValidateSet("debug", "profile")]
+  [string]$Mode = "debug"
 )
 
 $ErrorActionPreference = "Stop"
@@ -351,7 +357,11 @@ $Paths = [ordered]@{
   nativeLogs = Join-Path $IsolatedRoot "logs\native"
   webView2Profile = Join-Path $IsolatedRoot "webview2-profile"
   screenshotDir = Join-Path $EvidenceDir "screenshots"
-  expectedRunnerPath = Join-Path $AppRoot "build\windows\x64\runner\Debug\fushi.exe"
+  expectedRunnerPath = $(if ($Mode -eq "profile") {
+      Join-Path $AppRoot "build\windows\x64\runner\Profile\fushi.exe"
+    } else {
+      Join-Path $AppRoot "build\windows\x64\runner\Debug\fushi.exe"
+    })
 }
 
 foreach ($path in @(
@@ -405,6 +415,19 @@ $flutterArgs = @(
   "--dart-define=FUSHI_TEST_ROOT=$($Paths.isolatedRoot)",
   "--dart-define=FUSHI_TEST_RUN_ID=$RunId"
 )
+if ($Mode -eq "profile") {
+  $flutterArgs = @(
+    "drive",
+    "--profile",
+    "--no-pub",
+    "-d",
+    "windows",
+    "--driver=test_driver/integration_test.dart",
+    "--target=$Target",
+    "--dart-define=FUSHI_TEST_ROOT=$($Paths.isolatedRoot)",
+    "--dart-define=FUSHI_TEST_RUN_ID=$RunId"
+  )
+}
 foreach ($d in $DartDefine) { $flutterArgs += "--dart-define=$d" }
 if (-not [string]::IsNullOrWhiteSpace($ApplicationBinary)) {
   $flutterArgs = @(
@@ -430,6 +453,7 @@ $runnerInfoPath = Join-Path $EvidenceDir "runner-info.json"
   "[itest] command=$commandLine",
   "[itest] pubCache=$RealPubCache",
   "[itest] proxy=$(if ([string]::IsNullOrWhiteSpace($EffectiveProxy)) { '(none)' } else { $EffectiveProxy })",
+  "[itest] mode=$Mode",
   "[itest] dryRun=$($DryRun.IsPresent)",
   "[itest] visible=$($Visible.IsPresent)",
   "[itest] keepUserDirs=$($KeepUserDirs.IsPresent)"

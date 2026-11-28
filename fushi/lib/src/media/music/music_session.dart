@@ -446,7 +446,28 @@ class MusicSession extends ChangeNotifier {
     serverReporting?.engineChanged();
     _publishMediaSession();
     _maybeWriteResumePoint();
+    // 引擎只是位置往前走了（[MusicPlayerEngine.stateRevision] 没变）：照常转发通知，
+    // 不升本会话的状态修订号。
+    final int engineRevision = engine.stateRevision;
+    if (engineRevision == _engineRevisionSeen) {
+      super.notifyListeners();
+      return;
+    }
+    _engineRevisionSeen = engineRevision;
     notifyListeners();
+  }
+
+  /// 状态修订号：除「引擎只是位置往前走了」之外的每次通知都 +1（口径同
+  /// [MusicPlayerEngine.stateRevision]）。只关心曲目 / 播放态 / 是否在播的监听方
+  /// （底部播放条）按它跳过位置采样带来的通知。
+  int get stateRevision => _stateRevision;
+  int _stateRevision = 0;
+  int _engineRevisionSeen = -1;
+
+  @override
+  void notifyListeners() {
+    _stateRevision++;
+    super.notifyListeners();
   }
 
   // ── 逐曲断点续播（music_resume.dart）──

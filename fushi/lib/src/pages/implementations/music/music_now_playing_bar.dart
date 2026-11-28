@@ -49,32 +49,70 @@ bool musicBarVisible({
   required MediaSessionOwner owner,
 }) => musicActive && (owner == MediaSessionOwner.music || !audiobookActive);
 
-class MusicNowPlayingBar extends ConsumerWidget {
+class MusicNowPlayingBar extends ConsumerStatefulWidget {
   const MusicNowPlayingBar({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MusicNowPlayingBar> createState() => _MusicNowPlayingBarState();
+}
+
+/// 播放条读到的会话状态的指纹：会话状态修订号（曲目 / 播放态 / 队列 / 播放模式…，
+/// 不含位置）+ 听书会话在不在播 + 媒体会话归属。
+typedef _MusicBarKey = ({int music, bool audiobook, Object? owner});
+
+class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
+  AppModel? _app;
+  Listenable? _listenable;
+  _MusicBarKey? _built;
+
+  _MusicBarKey _keyOf(AppModel app) => (
+    music: app.musicSession.stateRevision,
+    audiobook: app.audiobookSession.isActive,
+    owner: app.audioCtrl.sessionOwner.value,
+  );
+
+  /// 会话播放中每个位置采样都通知一次；进度环自己按时钟定时读位置，整条只在状态
+  /// 指纹变了时才重建（BUG-5618：旧实现每个采样都整条重建，含局部主题、取色、
+  /// 封面，音乐页滚动掉帧）。
+  void _onChanged() {
+    final AppModel? app = _app;
+    if (app == null || !mounted) return;
+    if (_keyOf(app) != _built) setState(() {});
+  }
+
+  void _attach(AppModel app) {
+    if (identical(app, _app)) return;
+    _listenable?.removeListener(_onChanged);
+    _app = app;
+    _listenable = Listenable.merge(<Listenable>[
+      app.musicSession,
+      app.audioCtrl.sessionOwner,
+      app.audiobookSession,
+    ])..addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    _listenable?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
+    _attach(appModel);
     final MusicSession session = appModel.musicSession;
-    return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[
-        session,
-        appModel.audioCtrl.sessionOwner,
-        appModel.audiobookSession,
-      ]),
-      builder: (BuildContext context, _) {
-        final MusicPlayItem? item = session.engine.current;
-        if (item == null ||
-            !musicBarVisible(
-              musicActive: session.isActive,
-              audiobookActive: appModel.audiobookSession.isActive,
-              owner: appModel.audioCtrl.sessionOwner.value,
-            )) {
-          return const SizedBox.shrink();
-        }
-        return _musicBar(context, appModel, session, item);
-      },
-    );
+    _built = _keyOf(appModel);
+    final MusicPlayItem? item = session.engine.current;
+    if (item == null ||
+        !musicBarVisible(
+          musicActive: session.isActive,
+          audiobookActive: appModel.audiobookSession.isActive,
+          owner: appModel.audioCtrl.sessionOwner.value,
+        )) {
+      return const SizedBox.shrink();
+    }
+    return _musicBar(context, appModel, session, item);
   }
 }
 
