@@ -565,6 +565,216 @@ void main() {
     });
   });
 
+  group('资源回调（这一代的资源在存活期内发出的回调）', () {
+    test('关闭开始时在飞的回调不被掐断：跑完之后才关连接，途中照常用这一代的连接', () async {
+      final List<String> events = <String>[];
+      final _RecordingDatabase db = _RecordingDatabase(events);
+      final DatabaseSession session = _session(db);
+      final Completer<void> gate = Completer<void>();
+
+      final Future<int> callback = session.runResourceCallback<int>((
+        SessionCallback callback,
+      ) async {
+        events.add('callback:start');
+        await gate.future;
+        // 这一代已经在关：回调照常读它那一代的库。
+        expect(session.isOpen, isFalse);
+        expect(callback.sessionClosed, isFalse);
+        expect(identical(callback.database, db), isTrue);
+        await callback.database.customSelect('SELECT 1').get();
+        events.add('callback:end');
+        return 7;
+      });
+      await pumpEventQueue();
+
+      final Future<void> closing = session.close();
+      await pumpEventQueue();
+      expect(db.closeCalls, 0, reason: '在飞的回调还没落地，连接不能关');
+      expect(session.isClosed, isFalse);
+
+      gate.complete();
+      expect(await callback, 7);
+      await closing;
+
+      expect(events, <String>['callback:start', 'callback:end', 'connection']);
+    });
+
+    test('关闭途中才发出的回调（资源排空时发的）同样跑完', () async {
+      final List<String> events = <String>[];
+      final _RecordingDatabase db = _RecordingDatabase(events);
+      final DatabaseSession session = _session(db);
+      final Completer<void> gate = Completer<void>();
+      // 像流水线：收尾时把在飞的任务跑完，任务里发回调但自己不等它。
+      session.own<String>(() => 'pipeline', (String _) {
+        session.postResourceCallback('checkpoint', (
+          SessionCallback callback,
+        ) async {
+          await gate.future;
+          await callback.database.customSelect('SELECT 1').get();
+          events.add('checkpoint');
+        });
+        events.add('pipeline stopped');
+      }, label: 'pipeline');
+
+      final Future<void> closing = session.close();
+      await pumpEventQueue();
+      expect(events, <String>['pipeline stopped']);
+      expect(db.closeCalls, 0);
+
+      gate.complete();
+      await closing;
+
+      expect(events, <String>['pipeline stopped', 'checkpoint', 'connection']);
+    });
+
+    test('投递式回调的错误进这一代的错误出口，不变成没人接的异步错误；等结果的原样给调用方', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final _Errors errors = _Errors();
+      final DatabaseSession session = _session(db, errors: errors);
+
+      session.postResourceCallback(
+        'leaseKeepIds',
+        (SessionCallback _) async => throw StateError('refresh failed'),
+      );
+      // 同步抛的也一样。
+      session.postResourceCallback(
+        'tick',
+        (SessionCallback _) => throw StateError('sync'),
+      );
+      await expectLater(
+        session.runResourceCallback<void>(
+          (SessionCallback _) async => throw StateError('checkpoint failed'),
+        ),
+        throwsStateError,
+      );
+      await pumpEventQueue();
+
+      expect(errors.scopes, <String>[
+        'test.callback(leaseKeepIds)',
+        'test.callback(tick)',
+      ]);
+      await session.close();
+      expect(db.closeCalls, 1);
+    });
+
+    test('等回调落地用的是本次关闭的排空上限：退出路径给了上限，卡死的回调拖不住关库', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final _Errors errors = _Errors();
+      final DatabaseSession session = _session(db, errors: errors);
+      final Completer<void> never = Completer<void>();
+      Object? lateError;
+      session.postResourceCallback('stuck', (SessionCallback callback) async {
+        await never.future;
+        expect(callback.sessionClosed, isTrue);
+        try {
+          callback.database;
+        } catch (e) {
+          lateError = e;
+        }
+      });
+
+      await session.close(drainTimeout: const Duration(milliseconds: 40));
+      expect(db.closeCalls, 1);
+
+      never.complete();
+      await pumpEventQueue();
+      expect(lateError, isA<DatabaseSessionClosedException>());
+      expect(errors.scopes, isEmpty);
+    });
+
+    test('上限从 close 被调用起算，资源收尾与回调共用一份：前面用掉的不再给后面', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final Completer<void> never = Completer<void>();
+      session.own<String>(
+        () => 'slow',
+        (String _) => Future<void>.delayed(const Duration(milliseconds: 300)),
+        label: 'slow',
+      );
+      session.postResourceCallback(
+        'stuck',
+        (SessionCallback _) => never.future,
+      );
+
+      final Stopwatch watch = Stopwatch()..start();
+      await session.close(drainTimeout: const Duration(milliseconds: 250));
+      watch.stop();
+
+      expect(db.closeCalls, 1);
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(milliseconds: 500)),
+        reason: '资源收尾已经用完了上限，卡死的回调不再另等一个上限',
+      );
+      never.complete();
+    });
+
+    test('detach 同样等在飞的回调落地，连接留给持有方', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final Completer<void> gate = Completer<void>();
+      bool finished = false;
+      session.postResourceCallback('tick', (SessionCallback callback) async {
+        await gate.future;
+        await callback.database.customSelect('SELECT 1').get();
+        finished = true;
+      });
+
+      final Future<void> detaching = session.detach();
+      await pumpEventQueue();
+      expect(session.isClosed, isFalse);
+
+      gate.complete();
+      await detaching;
+
+      expect(finished, isTrue);
+      expect(session.isClosed, isTrue);
+      expect(db.closeCalls, 0);
+      await db.close();
+    });
+  });
+
+  group('SessionLane 的收尾等待', () {
+    test('用这一代关闭的排空上限：退出路径给了上限，卡住的重建拖不住关库', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final SessionLane lane = SessionLane(session);
+      final Completer<void> never = Completer<void>();
+      session.own<SessionLane>(
+        () => lane,
+        (SessionLane l) => l.settled(),
+        label: 'lane',
+      );
+      final Future<void> stuck = lane.run(() => never.future);
+      await pumpEventQueue();
+
+      await session.close(drainTimeout: const Duration(milliseconds: 40));
+
+      expect(db.closeCalls, 1);
+      never.complete();
+      await stuck;
+    });
+
+    test('不在关闭途中（或没给上限）时 settled 等到真落地', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final SessionLane lane = SessionLane(session);
+      final Completer<void> gate = Completer<void>();
+      bool settled = false;
+      unawaited(lane.run(() => gate.future));
+      final Future<void> waiting = lane.settled().then<void>((_) {
+        settled = true;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(settled, isFalse);
+
+      gate.complete();
+      await waiting;
+      expect(settled, isTrue);
+      await session.close();
+    });
+  });
+
   group('ProcessLifetime', () {
     test('逆序收尾、每项恰好一次、关后不再接受登记', () async {
       final ProcessLifetime lifetime = ProcessLifetime(

@@ -1,38 +1,65 @@
 // 结构守卫：下载中心的启动流程与下载流水线运行时只认「开始时拿到的那一代」（架构重构 F6）。
 //
-// 两类逃逸路径，各用一条规则卡住：
+// 握着某一代的调用方分两类，类型不同、规则相反，各卡各的：
 //
-// 1. **流程跑到下一代的库上**。替某一代跑的多步异步流程（启动下载中心、迁移旧任务、刷新
-//    保留集合、恢复内置引擎会话、起流水线运行时）中途卡在某个 await 上，这一代关闭、下一代
-//    打开之后它才醒来——如果它读的是「当前的库 / 当前的偏好仓库」，后半段就跑在了下一代上
-//    （重复的旧任务迁移、盖掉下一代刚写的进程级字段）。规则：[_sessionBoundFlows] 里的每个
-//    函数体内不读 `database` / `prefsRepo` / `_session`（只用参数给的那一代），并且每个
-//    `await` 都经 `session.whileOpen(`——这一代一开始关闭，流程就停在那个 await 上。
+// 1. **替这一代跑的启动 / 重建流程**（[_startupFlows]，握 `DatabaseSession session`）。
+//    多步异步流程（启动下载中心、迁移旧任务、刷新保留集合、恢复内置引擎会话、起流水线
+//    运行时）中途卡在某个 await 上，这一代关闭、下一代打开之后它才醒来——如果它读的是
+//    「当前的库 / 当前的偏好仓库」，后半段就跑在了下一代上（重复的旧任务迁移、盖掉下一代
+//    刚写的进程级字段）。规则：函数体内不读 `database` / `prefsRepo` / `_session`（只用
+//    参数给的那一代），并且每个 `await` 都经 `session.whileOpen(`——这一代一开始关闭，
+//    流程就停在那个 await 上。
 //
-// 2. **握连接的对象建在登记之外**。流水线运行时的那几样（流水线 / 订阅 / 保活 / 刮削协调 /
+// 2. **这一代的资源在存活期内发出的回调**（[_resourceCallbacks]，握 `SessionCallback
+//    callback`：投递后的 checkpoint、周期 resume 保存、租约变更引发的保留集合刷新）。它们
+//    不是流程：关库排空期间在飞的那一步必须完整跑完（先排空、后关连接），掐掉一半就是
+//    「库里记着任务、内置引擎没有它的 resume」。规则：函数体内同样不读当前的一代，连接
+//    只取 `callback.database`；**不许出现 `whileOpen`**，也不握 `DatabaseSession`；入口
+//    只有 `session.runResourceCallback` / `session.postResourceCallback`
+//    （`SessionCallback` 没有别的构造途径，编译器卡着），不裸 `unawaited`。
+//
+//    两类共用的只读一层（[_sharedReads]）不握任何一代、不写进程级字段：连接由调用方给。
+//
+// 3. **握连接的对象建在登记之外**。流水线运行时的那几样（流水线 / 订阅 / 保活 / 刮削协调 /
 //    补字幕 / 后端）只许在 `_videoDownloadPipelineRuntimeSlot.obtain` 的工厂里构造，不许再
 //    有裸的可空字段缓存它们。
 //
 // 行为断言在 video_download_pipeline_runtime_generation_test.dart 与
-// test/startup/database_session_test.dart（whileOpen / SessionLane）。
+// test/startup/database_session_test.dart（whileOpen / 资源回调 / SessionLane）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// 替某一代跑的流程（签名到参数表左括号为止）。
-const List<String> _sessionBoundFlows = <String>[
+/// 替某一代跑的启动 / 重建流程（签名到参数表左括号为止）。
+const List<String> _startupFlows = <String>[
   'Future<void> startAnimeDownloadService()',
   'Future<void> _launchVideoDownloadPipeline(',
   'Future<void> _importLegacyVideoDownloads(',
   'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
   'Future<void> _restoreEmbeddedTorrentSession(',
-  'Future<void> _checkpointEmbeddedVideoDownload(',
-  'Future<void> _saveEmbeddedTorrentResume(',
   'Future<void> _startVideoDownloadPipelineRuntime(',
   'VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(',
   'VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(',
+];
+
+/// 这一代的资源在存活期内发出的回调：签名（到参数表左括号为止）→ 去掉空白后的完整
+/// 声明头（钉住它握的是 `SessionCallback`，不是 `DatabaseSession`）。
+const Map<String, String> _resourceCallbacks = <String, String>{
+  'Future<void> _checkpointEmbeddedVideoDownload(':
+      'Future<void>_checkpointEmbeddedVideoDownload('
+      'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
+  'Future<void> _saveEmbeddedTorrentResume(':
+      'Future<void>_saveEmbeddedTorrentResume(SessionCallbackcallback)async{',
+  'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(':
+      'Future<Set<String>>_refreshAnimeDownloadPlanIdsInCallback('
+      'AnimeDownloadPlanStorestore,SessionCallbackcallback,)async{',
+};
+
+/// 两类调用方共用的只读一层：连接由调用方按自己握的那一代给。
+const List<String> _sharedReads = <String>[
+  'Future<Set<String>> _loadAnimeDownloadKeepIds(',
 ];
 
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
@@ -54,6 +81,18 @@ final RegExp _readsCurrentGeneration = RegExp(
 
 /// 没经 `session.whileOpen(` 的 await。
 final RegExp _unguardedAwait = RegExp(r'\bawait\b(?!\s+session\.whileOpen\()');
+
+/// 回调体里不许出现的：`whileOpen`（那是流程的规则）与任何 `session` 标识符（回调不握
+/// `DatabaseSession`）。
+final RegExp _flowOnlyInCallback = RegExp(r'\bwhileOpen\b|\bsession\b');
+
+/// 只读共用层里不许出现的：任何一代的持有者，以及对私有字段的赋值。
+final RegExp _holderInSharedRead = RegExp(
+  r'\bwhileOpen\b|\bsession\b|\bcallback\b',
+);
+final RegExp _privateFieldWrite = RegExp(
+  r'(?<![\w.])_\w+\s*(?:\?\?)?=(?![=>])',
+);
 
 /// 握着某一代连接的运行时对象的类型：不许再有这些类型的裸可空字段。
 final RegExp _bareRuntimeField = RegExp(
@@ -84,7 +123,7 @@ void main() {
     'lib/src/models/app_model.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
-  for (final String signature in _sessionBoundFlows) {
+  for (final String signature in _startupFlows) {
     test('$signature…：只用它那一代的连接与偏好仓库，每个 await 都经 '
         'session.whileOpen', () {
       final String body = _withoutEntryCaptures(
@@ -108,27 +147,181 @@ void main() {
     });
   }
 
-  test('下载中心启动流程里调用的每个带 session 的步骤都在守卫清单里', () {
-    final Set<String> listed = <String>{
-      for (final String signature in _sessionBoundFlows)
+  for (final MapEntry<String, String> entry in _resourceCallbacks.entries) {
+    final String signature = entry.key;
+    test('$signature…：资源回调握 SessionCallback，只用它那一代的连接，不经 whileOpen', () {
+      expect(
+        compactCode(source),
+        contains(entry.value),
+        reason:
+            '资源回调的参数是 SessionCallback（只能在 session.runResourceCallback / '
+            'postResourceCallback 里拿到），不是 DatabaseSession',
+      );
+      final String body = methodBody(source, signature);
+      expect(
+        _offendingLines(body, _readsCurrentGeneration),
+        isEmpty,
+        reason:
+            '回调读了「当前的」库 / 偏好仓库 / 一代：换代之后它就读写下一代。'
+            '连接取 callback.database',
+      );
+      expect(
+        _offendingLines(body, _flowOnlyInCallback),
+        isEmpty,
+        reason:
+            '资源回调不是启动流程：关库排空期间在飞的那一步必须跑完，不许经 '
+            'session.whileOpen（一开始关闭就掐断），也不握 DatabaseSession',
+      );
+    });
+  }
+
+  for (final String signature in _sharedReads) {
+    test('$signature…：只读的共用层不握任何一代、不写进程级字段', () {
+      final String body = methodBody(source, signature);
+      expect(_offendingLines(body, _readsCurrentGeneration), isEmpty);
+      expect(
+        _offendingLines(body, _holderInSharedRead),
+        isEmpty,
+        reason: '连接由调用方给：流程给 session.database，回调给 callback.database',
+      );
+      expect(
+        _offendingLines(body, _privateFieldWrite),
+        isEmpty,
+        reason: '写字段是两类调用方各自那一层的事（流程那层带 whileOpen 的丢弃语义）',
+      );
+    });
+  }
+
+  test('每个把 session / callback 往下传的私有步骤都在对应那一类的守卫清单里', () {
+    Set<String> names(Iterable<String> signatures) => <String>{
+      for (final String signature in signatures)
         RegExp(
           r'(\w+)\($',
         ).firstMatch(signature.replaceAll('()', '('))!.group(1)!,
     };
-    final Set<String> called = <String>{};
-    for (final String signature in _sessionBoundFlows) {
-      final String body = maskCommentsAndStrings(methodBody(source, signature));
-      // 把这一代传下去的私有方法调用：`_name(…, session, …)`（直接实参，不含嵌套调用）。
-      for (final RegExpMatch m in RegExp(
-        r'\b(_[a-z]\w*)\(\s*(?:[^;{}()]*,\s*)?session\b(?!\.)',
-      ).allMatches(body)) {
-        called.add(m.group(1)!);
-      }
+    // 把握着的那一代直接传下去的私有方法调用：`_name(…, <holder>, …)`（直接实参，不含
+    // 嵌套调用，不含 `<holder>.database` 这种只传连接的）。
+    Set<String> passesDown(Iterable<String> signatures, String holder) {
+      final RegExp call = RegExp(
+        r'\b(_[a-z]\w*)\(\s*(?:[^;{}()]*,\s*)?' + holder + r'\b(?!\.)',
+      );
+      return <String>{
+        for (final String signature in signatures)
+          for (final RegExpMatch m in call.allMatches(
+            maskCommentsAndStrings(methodBody(source, signature)),
+          ))
+            m.group(1)!,
+      };
     }
+
     expect(
-      called.difference(listed),
+      passesDown(_startupFlows, 'session').difference(names(_startupFlows)),
       isEmpty,
-      reason: '新加的「替这一代跑」的步骤：把它的签名加进 _sessionBoundFlows',
+      reason: '新加的「替这一代跑」的步骤：把它的签名加进 _startupFlows',
+    );
+    expect(
+      passesDown(
+        _resourceCallbacks.keys,
+        'callback',
+      ).difference(names(_resourceCallbacks.keys)),
+      isEmpty,
+      reason: '新加的资源回调步骤：把它的签名加进 _resourceCallbacks',
+    );
+    // 两类各自的提交层都读同一个只读层，连接各给各的。
+    expect(
+      compactCode(
+        methodBody(source, 'Future<Set<String>> _refreshAnimeDownloadPlanIds('),
+      ),
+      contains(
+        'awaitsession.whileOpen('
+        '_loadAnimeDownloadKeepIds(store,session.database),);',
+      ),
+    );
+    expect(
+      compactCode(
+        methodBody(
+          source,
+          'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+        ),
+      ),
+      contains('await_loadAnimeDownloadKeepIds(store,callback.database,);'),
+    );
+  });
+
+  test('资源回调的入口是 session.runResourceCallback / postResourceCallback，'
+      'SessionCallback 没有别的来路', () {
+    final String leases = methodBody(
+      source,
+      'void _onPeerTorrentLeasesChanged(',
+    );
+    expect(
+      compactCode(leases),
+      contains(
+        "session.postResourceCallback('torrent.leaseKeepIds',"
+        '(SessionCallbackcallback)=>'
+        '_refreshAnimeDownloadPlanIdsInCallback(store,callback),);',
+      ),
+      reason: '租约变更引发的刷新是开着的那一代名下的回调：由它的关闭排空，错误有出口',
+    );
+    expect(
+      _offendingLines(leases, RegExp(r'\bunawaited\(|\bwhileOpen\b')),
+      isEmpty,
+      reason: '裸 unawaited 的刷新在关库途中会变成没人接的异步错误',
+    );
+    expect(
+      compactCode(
+        methodBody(source, 'Future<void> startAnimeDownloadService()'),
+      ),
+      contains(
+        "session.postResourceCallback('torrent.resumeTick',"
+        '_saveEmbeddedTorrentResume,);',
+      ),
+      reason: '周期 resume 保存是番剧下载服务（这一代的资源）发出的回调',
+    );
+    expect(
+      compactCode(
+        methodBody(
+          source,
+          'VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(',
+        ),
+      ),
+      contains(
+        'onBackendTaskAdded:(VideoDownloadJobRowjob)=>'
+        'session.runResourceCallback<void>((SessionCallbackcallback)=>'
+        '_checkpointEmbeddedVideoDownload(job,callback),),',
+      ),
+      reason: '投递后的 checkpoint 是流水线（这一代的资源）发出的回调',
+    );
+
+    // SessionCallback 只有私有构造、身上没有 whileOpen：类型把两类调用方分开。
+    final String sessionSource = File(
+      'lib/src/startup/database_session.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int classStart = sessionSource.indexOf(
+      'final class SessionCallback {',
+    );
+    expect(classStart, greaterThanOrEqualTo(0));
+    final String callbackClass = maskCommentsAndStrings(
+      sessionSource.substring(
+        classStart,
+        sessionSource.indexOf('\n}\n', classStart),
+      ),
+    );
+    expect(callbackClass, contains('SessionCallback._(this._session);'));
+    expect(
+      RegExp(r'\bSessionCallback\(').hasMatch(callbackClass),
+      isFalse,
+      reason: 'SessionCallback 不许有公开构造：只能由 session 在跑回调时交出',
+    );
+    expect(
+      RegExp(r'\bwhileOpen\b|\bisOpen\b').hasMatch(callbackClass),
+      isFalse,
+      reason: '回调不问「这一代还开着吗」：关闭途中照常跑完',
+    );
+    expect(
+      'SessionCallback._('.allMatches(maskCommentsAndStrings(sessionSource)),
+      hasLength(2),
+      reason: '构造只出现在类里的声明与 runResourceCallback 里的那一处',
     );
   });
 
@@ -229,6 +422,28 @@ void main() {
       _unguardedAwait.hasMatch('await session.whileOpen(store.loadAll());'),
       isFalse,
     );
+    for (final String line in <String>[
+      'await session.whileOpen(save(keepIds));',
+      'final FushiDatabase db = session.database;',
+    ]) {
+      expect(_flowOnlyInCallback.hasMatch(line), isTrue, reason: line);
+    }
+    for (final String line in <String>[
+      'await save(keepIds, force: true);',
+      'final Set<String> ids = await _load(store, callback.database);',
+      'if (!callback.sessionClosed) _animeDownloadPlanIds = ids;',
+    ]) {
+      expect(_flowOnlyInCallback.hasMatch(line), isFalse, reason: line);
+    }
+    expect(_privateFieldWrite.hasMatch('_animeDownloadPlanIds = ids;'), isTrue);
+    expect(_privateFieldWrite.hasMatch('_cache ??= ids;'), isTrue);
+    expect(
+      _privateFieldWrite.hasMatch(
+        'final PeerTorrentLeaseStore? leases = _peerTorrentLeases;',
+      ),
+      isFalse,
+    );
+    expect(_privateFieldWrite.hasMatch('if (_a == _b) return;'), isFalse);
     expect(
       _bareRuntimeField.hasMatch(
         '  VideoDownloadPipelineService? _videoDownloadPipelineService;',

@@ -162,20 +162,37 @@ void main() {
 
     test('JSON 归档后 keepIds 继续合并 v78 未完成 embedded 旧任务', () {
       // loadEmbeddedTorrentResumeIds = Drift 任务行 + 当前来源（BUG-2776）。
-      // 读的是调用方那一代的库（`session.database`），并进保留集合。
-      final String refreshBody = methodBody(
+      // 读集合的只有一层（`_loadAnimeDownloadKeepIds`），库由调用方按自己握的那一代给：
+      // 启动流程给 `session.database`，资源回调给 `callback.database`。
+      final String loadBody = methodBody(
         appModel,
-        'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
+        'Future<Set<String>> _loadAnimeDownloadKeepIds(',
       );
       expect(
-        refreshBody.contains(
-              'loadEmbeddedTorrentResumeIds(session.database)',
-            ) &&
-            refreshBody.contains('...resumeIds,'),
+        loadBody.contains('await loadEmbeddedTorrentResumeIds(db)') &&
+            loadBody.contains('...resumeIds,'),
         isTrue,
         reason:
             'Importer 会归档 plans JSON；若只读空 store，首次 host 恢复会把仍由 '
             'v78 接管的旧任务 resume 当成孤儿删除；keepIds 必须从 Drift 真相源重建',
+      );
+      expect(
+        methodBody(
+          appModel,
+          'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
+        ).contains('_loadAnimeDownloadKeepIds(store, session.database)'),
+        isTrue,
+        reason: '启动 / 恢复流程的保留集合读自它那一代的库',
+      );
+      expect(
+        compactCode(
+          methodBody(
+            appModel,
+            'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+          ),
+        ).contains('_loadAnimeDownloadKeepIds(store,callback.database,)'),
+        isTrue,
+        reason: '投递后 checkpoint / 周期保存 / 租约变更的保留集合读自回调那一代的库',
       );
     });
 

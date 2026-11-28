@@ -192,6 +192,27 @@ final class OwnedSlot<T extends Object> {
   }
 }
 
+/// 这一代的资源（流水线、下载服务、租约表的变更通知……）在自己存活期内发出的回调所握的
+/// 那一代：只能在 [DatabaseSession.runResourceCallback] /
+/// [DatabaseSession.postResourceCallback] 里拿到，没有别的构造途径。
+///
+/// 与「替这一代跑的启动 / 重建流程」（握 [DatabaseSession]，每个 await 经
+/// [DatabaseSession.whileOpen]，这一代一开始关闭就停）是两类调用方，用类型分开：回调体只
+/// 收得到本类型，它上面没有 `whileOpen`——回调在这一代关闭途中照常读写这一代的连接、跑到
+/// 底，关闭等它落地之后才关连接。
+final class SessionCallback {
+  SessionCallback._(this._session);
+
+  final DatabaseSession _session;
+
+  /// 发出这次回调的资源所属那一代的连接（不是「当前的库」）。那一代关完之后抛
+  /// [DatabaseSessionClosedException]。
+  FushiDatabase get database => _session.database;
+
+  /// 那一代已经关完：回调算出来的结果不该再写进进程级的状态（下一代会整份重算）。
+  bool get sessionClosed => _session.isClosed;
+}
+
 /// 一次「打开的主库连接」的生命周期（架构重构 F6，审计 db-bound-lifecycle-manual-teardown）。
 ///
 /// 绑在这个连接上的一切——仓库、观察者 / 表订阅、绑库定时器、全局单例的 attach、SRS 存储、
@@ -205,8 +226,12 @@ final class OwnedSlot<T extends Object> {
 /// 2. 取消本库名下的后台工作（[FushiDatabase.quiesceBackgroundWork]），与下一步并行；
 /// 3. 按登记逆序收尾每个 [ReleasePhase.withSession] 资源，每个恰好一次；
 /// 4. 等后台工作退出；
-/// 5. 按登记逆序收尾每个 [ReleasePhase.withConnection] 资源；
-/// 6. 关连接。
+/// 5. 等这一代的资源还在飞的回调落地（[runResourceCallback] / [postResourceCallback]）；
+/// 6. 按登记逆序收尾每个 [ReleasePhase.withConnection] 资源；
+/// 7. 关连接。
+///
+/// 第 3、5 步里「等别人落地」的等待共用调用方给的同一个上限（[drainTimeout]，从 [close]
+/// 被调用起算；null = 等到真落地）。
 ///
 /// 从 [close] / [detach] 被调用的那一刻起 [isOpen] 为 false、不再接受新登记（[own] /
 /// [OwnedSlot.obtain] 抛 [DatabaseSessionClosedException]）；[database] 在关闭途中仍可取
@@ -233,6 +258,8 @@ final class DatabaseSession implements ResourceScope {
   final List<_Entry> _closing = <_Entry>[];
   final List<_Entry> _connectionClosing = <_Entry>[];
   final Set<void Function()> _abandonWaits = <void Function()>{};
+  final Set<Future<void>> _callbacksInFlight = <Future<void>>{};
+  final Stopwatch _closingFor = Stopwatch();
   Future<void>? _closeFuture;
   bool _closeStarted = false;
   bool _closed = false;
@@ -305,6 +332,10 @@ final class DatabaseSession implements ResourceScope {
   ///
   /// 流程本身只用开始时拿到的这一代：连接取 [database]，偏好仓库在流程开头取一次，建服务
   /// 用 [OwnedSlot.obtain] / [own]——不读「当前是哪一代」。
+  ///
+  /// **只给启动 / 重建流程用**。这一代的资源在存活期内发出的回调（投递后的 checkpoint、
+  /// 周期保存、变更通知引发的刷新）不是流程：关闭途中它们必须跑完，见
+  /// [runResourceCallback]。
   Future<T> whileOpen<T>(Future<T> operation) {
     if (_closeStarted) {
       operation.ignore();
@@ -334,6 +365,76 @@ final class DatabaseSession implements ResourceScope {
       },
     );
     return out.future;
+  }
+
+  /// 跑一次「这一代的资源在自己存活期内发出的回调」：[callback] 拿到的 [SessionCallback]
+  /// 固定指向这一代的连接。它不被这一代的关闭打断——关闭开始之后发出的、关闭开始时还在飞
+  /// 的都照常跑到底，[close] / [detach] 等它们落地之后才把这一代标成关完、关连接（等待的
+  /// 上限见 [drainTimeout]）。结果与错误原样给调用方（发出回调的资源自己接）。
+  Future<T> runResourceCallback<T>(
+    Future<T> Function(SessionCallback callback) callback,
+  ) {
+    final Future<T> running = Future<T>.sync(
+      () => callback(SessionCallback._(this)),
+    );
+    late final Future<void> landed;
+    landed = running.then<void>(
+      (T _) {
+        _callbacksInFlight.remove(landed);
+      },
+      onError: (Object _, StackTrace _) {
+        _callbacksInFlight.remove(landed);
+      },
+    );
+    _callbacksInFlight.add(landed);
+    return running;
+  }
+
+  /// [runResourceCallback] 的投递式：没有人等结果的回调（周期 tick、变更通知引发的刷新）
+  /// 一律经这里发，不裸 `unawaited(...)`——照样由关闭排空，错误交给本代的错误出口（记成
+  /// `<label>.callback(<name>)`），不会变成没人接的异步错误。
+  void postResourceCallback(
+    String name,
+    Future<void> Function(SessionCallback callback) callback,
+  ) {
+    unawaited(
+      runResourceCallback<void>(callback).then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stack) {
+          _onError('$label.callback($name)', error, stack);
+        },
+      ),
+    );
+  }
+
+  /// 关闭途中等一个「别人的收尾」落地（串行队列里在飞的那一个、还在飞的回调），不超过
+  /// 本次关闭的排空上限里剩下的时间；没有上限（或不在关闭途中）就等到真落地。返回是否
+  /// 等到了。[work] 不能以错误完成。
+  Future<bool> awaitWithinDrain(Future<void> work) async {
+    final Duration? limit = _drainTimeout;
+    if (limit == null) {
+      await work;
+      return true;
+    }
+    final Duration left = limit - _closingFor.elapsed;
+    if (left <= Duration.zero) return false;
+    bool landed = true;
+    await work.timeout(
+      left,
+      onTimeout: () {
+        landed = false;
+      },
+    );
+    return landed;
+  }
+
+  Future<void> _drainResourceCallbacks() async {
+    while (_callbacksInFlight.isNotEmpty) {
+      final Future<void> all = Future.wait<void>(
+        _callbacksInFlight.toList(growable: false),
+      ).then<void>((List<void> _) {});
+      if (!await awaitWithinDrain(all)) return;
+    }
   }
 
   /// 还在栈里的登记项的名字（按登记顺序，两个阶段分开）：给「某个资源确实登记在这一代上」
@@ -382,6 +483,7 @@ final class DatabaseSession implements ResourceScope {
 
   Future<void> _close(Duration? drainTimeout) async {
     _drainTimeout = drainTimeout;
+    _closingFor.start();
     _stopIntake(connectionClosing: true);
     final Future<void> backgroundWorkStopped = _database
         .quiesceBackgroundWork();
@@ -391,6 +493,7 @@ final class DatabaseSession implements ResourceScope {
     } catch (e, stack) {
       _onError('$label.close(background work)', e, stack);
     }
+    await _drainResourceCallbacks();
     await _withConnection.closeAll();
     _closed = true;
     await _database.close();
@@ -399,6 +502,7 @@ final class DatabaseSession implements ResourceScope {
   Future<void> _detach() async {
     _stopIntake(connectionClosing: false);
     await _withSession.closeAll();
+    await _drainResourceCallbacks();
     _closed = true;
   }
 }
@@ -406,7 +510,8 @@ final class DatabaseSession implements ResourceScope {
 /// 一代之内**串行**的异步操作队列：同一套资源的「启动 / 重建」一次只跑一个，后来的排在
 /// 前一个落地之后（两个并发的重建各建一套、后建的把先建的顶掉而没人收——这种状态写不出来）。
 /// 这一代开始关闭之后排进来、或还没轮到的操作不再执行；[settled] 等已排进来的落地，登记成
-/// 这一代的收尾动作即「换代时等在飞的那一个落地」。
+/// 这一代的收尾动作即「换代时等在飞的那一个落地」——等待的上限就是这一代关闭的排空上限
+/// （[DatabaseSession.awaitWithinDrain]）：退出路径给了上限时，卡住的重建拖不住退出。
 final class SessionLane {
   SessionLane(this.session);
 
@@ -426,8 +531,8 @@ final class SessionLane {
     return result;
   }
 
-  /// 已排进来的操作全部落地。
-  Future<void> settled() => _tail;
+  /// 已排进来的操作全部落地（这一代关闭途中调用时，最多等到它的排空上限）。
+  Future<void> settled() => session.awaitWithinDrain(_tail);
 }
 
 /// 进程级常驻服务的生命周期：不随换库重建（互联 host、ctl API server、Texthooker WS 客户端……），

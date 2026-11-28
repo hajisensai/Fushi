@@ -20,6 +20,7 @@ import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -90,6 +91,12 @@ class _PipelineAppModel extends AppModel {
 
   /// 「取内置引擎安装 id」被问了几次。
   int installationIdAsks = 0;
+
+  /// 非 null：内置引擎会话的 resume 落盘口（生产是工作 isolate 里的宿主）。
+  EmbeddedResumeSnapshotSaver? resumeSaver;
+
+  @override
+  EmbeddedResumeSnapshotSaver? get embeddedResumeSnapshotSaver => resumeSaver;
 
   /// 生产由 initialise 定语言表；这里只需要一个确定的界面语言。
   @override
@@ -273,6 +280,129 @@ void main() {
       expect(legacy.existsSync(), isFalse);
       expect(await next.watchVideoDownloadJobs().first, hasLength(1));
 
+      await model.closeDatabase();
+    });
+  });
+
+  group('这一代的资源在关库排空期间发出的回调', () {
+    const String hash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+    /// 流水线刚投给内置引擎的任务。
+    VideoDownloadJobRow embeddedJob() => const VideoDownloadJobRow(
+      jobId: 'job-checkpoint',
+      resourceProvider: 'nyaa:default',
+      selectedResourceId: 'resource',
+      magnetUri: null,
+      resourceTitle: null,
+      torrentHash: hash,
+      metadataProvider: null,
+      externalId: null,
+      mediaKind: 'tv',
+      discoveryCategory: null,
+      title: 'title',
+      year: null,
+      season: null,
+      coverUrl: null,
+      backendKind: 'embedded',
+      backendTaskId: hash,
+      backendProfileId: 'default',
+      fingerprint: 'embedded-test',
+      category: 'fushi-video',
+      targetSourceId: null,
+      collectionId: null,
+      organizationPolicy: 'library',
+      subtitlePolicy: 'bestEffort',
+      observedSavePath: null,
+      targetRelativeRoot: null,
+      lifecycle: VideoDownloadJobLifecycle.active,
+      stage: VideoDownloadJobStage.enqueue,
+      stageProgress: 0,
+      priority: 0,
+      attemptCount: 0,
+      maxAttempts: 3,
+      nextAttemptAt: null,
+      claimedBy: null,
+      claimExpiresAt: null,
+      lastError: null,
+      createdAt: 1,
+      updatedAt: 2,
+      completedAt: null,
+    );
+
+    test('在飞的投递后 checkpoint 完整跑完：保留集合按这一代的库刷新、resume 存完，'
+        '之后连接才关', () async {
+      await downloadsDirectory();
+      final _PipelineAppModel model = await opened();
+      final _CountingDatabase db = model.reopened.single;
+      await model.startAnimeDownloadService();
+      await pumpEventQueue();
+      expect(
+        model.animeDownloadKeepIdsForTesting,
+        isNot(contains(hash)),
+        reason: '启动时算的保留集合里还没有这个任务',
+      );
+      final DatabaseSession session = model.databaseSessionForTesting!;
+      final VideoDownloadJobRow job = embeddedJob();
+      await db.upsertVideoDownloadJob(job.toCompanion(false));
+
+      // 落盘卡在内置引擎那一侧：记下它被调用时连接关没关、拿到的保留集合。
+      final Completer<void> saving = Completer<void>();
+      final List<({Set<String>? keepIds, bool force, int connectionCloses})>
+      saves = <({Set<String>? keepIds, bool force, int connectionCloses})>[];
+      model.resumeSaver = (Set<String>? keepIds, {bool force = false}) async {
+        await saving.future;
+        saves.add((
+          keepIds: keepIds,
+          force: force,
+          connectionCloses: db.closeCalls,
+        ));
+        return keepIds?.length;
+      };
+
+      // 流水线把任务投给后端之后、落 stage=download 之前的那一步——同一拍里关库（备份
+      // 导入 / 数据根迁移：不给排空上限）。
+      bool checkpointLanded = false;
+      final Future<void> checkpoint = model
+          .videoDownloadPipelineService!
+          .onBackendTaskAdded!(job)
+          .whenComplete(() => checkpointLanded = true);
+      final Future<void> closing = model.closeDatabase();
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(session.isOpen, isFalse, reason: '这一代已经在关');
+      expect(
+        checkpointLanded,
+        isFalse,
+        reason: 'checkpoint 没有被这一代的关闭掐断：它还等在 resume 落盘上',
+      );
+      expect(db.closeCalls, 0, reason: '在飞的 checkpoint 没落地，连接不能关');
+
+      saving.complete();
+      await checkpoint;
+      await closing;
+
+      expect(saves, hasLength(1));
+      expect(saves.single.force, isTrue);
+      expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
+      expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
+      expect(
+        model.animeDownloadKeepIdsForTesting,
+        contains(hash),
+        reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
+      );
+      expect(db.closeCalls, 1);
+    });
+
+    test('没有内置引擎会话时 checkpoint 什么都不做（不为存 resume 读库）', () async {
+      final _PipelineAppModel model = await opened();
+      await model.launchVideoDownloadPipelineForTesting();
+
+      await model.videoDownloadPipelineService!.onBackendTaskAdded!(
+        embeddedJob(),
+      );
+
+      expect(model.animeDownloadKeepIdsForTesting, isNull);
       await model.closeDatabase();
     });
   });
