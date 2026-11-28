@@ -204,7 +204,11 @@ final RegExp _shallowFile = RegExp(
 /// 「已经是浅克隆」的判断。
 const String _shallowProbe = '--is-shallow-${'repository'}';
 
-final RegExp _comment = RegExp(r'^\s*(#|//|\*|::|rem\s)', caseSensitive: false);
+/// 整行注释。`*` 只认块注释的续行（` * 文字` / ` */`），不认 `*args` 这种代码。
+final RegExp _comment = RegExp(
+  r'^\s*(#|//|\*(?:\s|/|$)|::|rem\s)',
+  caseSensitive: false,
+);
 
 /// 命令位置上的 `git`：前面不是路径 / 域名 / 变量的一部分，后面不是 `.git` 之类。
 final RegExp _gitToken = RegExp(r'(?<![\w./\\$-])git(?:\.exe)?(?![\w.-])');
@@ -841,6 +845,16 @@ subprocess.run([
     "fetch",
     "$depth",
     "1",
+])
+'''),
+        hasLength(1),
+      );
+      // 参数表里以 `*` 开头的一行是展开，不是注释。
+      expect(
+        shallowFetchProblems('x.py', '''
+subprocess.run([
+    "git", "fetch",
+    *["$depth", "1"],
 ])
 '''),
         hasLength(1),
