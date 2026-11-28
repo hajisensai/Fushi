@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/onboarding_wizard_page.dart';
 import 'package:fushi/src/pages/implementations/shortcut_settings_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_page.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
@@ -740,6 +741,32 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.settings_status_monitor_hint,
             icon: FushiIcons.speed,
             builder: (_) => const StatusMonitorPage(),
+          ),
+          // 用户 2026-11-29：卡顿黑匣子（默认开）——常驻记录卡顿与卡顿前的操作，随反馈附带。
+          // 见 jank_black_box.dart。
+          SettingsSwitchItem(
+            id: 'diagnostics.jank_black_box',
+            title: t.settings_jank_black_box_title,
+            subtitle: t.settings_jank_black_box_hint,
+            icon: Icons.flight_outlined,
+            value: (_) => JankBlackBox.instance.enabled,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await JankBlackBox.instance.setEnabled(value);
+              settingsContext.refresh();
+            },
+          ),
+          // 深度归因（默认关，用户拍板）：记慢任务 / 慢帧的起点调用点，有 CPU 开销。
+          SettingsSwitchItem(
+            id: 'diagnostics.jank_deep_attribution',
+            title: t.settings_jank_deep_attribution_title,
+            subtitle: t.settings_jank_deep_attribution_hint,
+            icon: Icons.manage_search_outlined,
+            visible: (_) => JankBlackBox.instance.enabled,
+            value: (_) => JankBlackBox.instance.deepAttribution,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await JankBlackBox.instance.setDeepAttribution(value);
+              settingsContext.refresh();
+            },
           ),
           SettingsNavigationItem(
             id: 'diagnostics.debug_log',

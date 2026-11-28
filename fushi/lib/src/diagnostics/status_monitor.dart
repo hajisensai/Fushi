@@ -1,8 +1,13 @@
 // 状态监测（设置 › 诊断 › 状态监测，及可选的全局悬浮小窗）：实时看本进程 CPU、内存、
 // 帧耗时与 UI 线程卡顿，以及**是谁在占用**，排查「为什么卡」。
 //
-// 只在有人看的时候采样：状态页打开或悬浮小窗开着时 [StatusMonitor.acquire]，都关了就停
-// 计时器、摘掉帧耗时回调——关着时零开销。
+// 两档采样：
+// - 完整档：状态页打开或悬浮小窗开着时 [StatusMonitor.acquire]——全部读数，含后台 isolate
+//   读各线程 CPU 与各子系统内存探针。
+// - 轻量档：卡顿黑匣子（默认开，`JankBlackBox`）常驻 [StatusMonitor.acquireLight]——只读帧耗时、
+//   UI 线程延迟、进程 CPU / RSS 与解码图缓存（都是 O(1) 读数），不起后台 isolate、不跑内存探针；
+//   卡顿那一秒照样扫页面与动画。
+// 两档都没人要时停计时器、摘掉帧耗时回调。
 //
 // 每秒一个采样点，历史保留 [kStatusMonitorHistoryLength] 个：
 // - CPU：两次 [processCpuTimeMicros] 之差 ÷ 墙钟间隔 ÷ 核数（与 Windows 任务管理器同口径，
@@ -19,8 +24,13 @@
 //   排不上队，这一项直接反映「点了没反应」那种卡。
 //
 // 卡顿记录：某一秒判为卡顿（[isStutterSample]）时，额外扫一遍 widget 树记下当时的可见页面与
-// 活跃动画（[scanUiActivity]），连同最忙的线程存进 [StatusMonitor.stutters]。开着悬浮小窗正常
-// 使用，卡了再回状态页就能看到卡在哪一页、谁在占 CPU。
+// 活跃动画（[scanUiActivity]），连同最忙的线程存进 [StatusMonitor.stutters]。连续卡顿的几秒合成
+// 一段（[StutterEvent] 是一段，最长 [kStatusMonitorStutterEpisodeMaxSeconds] 秒），一段结束时
+// 附上卡顿前后的操作轨迹与深度归因（[StatusMonitor.stutterContext]）并通知
+// [StatusMonitor.onStutterEpisodeClosed]（黑匣子据此落盘）。
+//
+// 不算卡顿的情形：app 不在前台（hidden / paused / detached，计时器被系统推迟，延迟是假的）；
+// 一次延迟 ≥ [kStatusMonitorSuspendLagMs] 而期间进程几乎没用 CPU（系统睡眠 / 进程被挂起）。
 
 import 'dart:async';
 import 'dart:collection';
@@ -30,7 +40,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show ImageCache, PaintingBinding;
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/widgets.dart' show WidgetsBinding;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart'
     show processRssBreakdownProbe;
@@ -52,6 +63,17 @@ const int kStatusMonitorStutterLimit = 50;
 
 /// 每个采样点保留几个最忙的线程组。
 const int kStatusMonitorTopThreads = 8;
+
+/// 一段连续卡顿最长合并几秒（更长的切成多段，长时间持续掉帧也能分段落盘）。
+const int kStatusMonitorStutterEpisodeMaxSeconds = 30;
+
+/// 一次 UI 延迟至少这么长、且期间进程 CPU 低于 [kStatusMonitorSuspendCpuPercentOfOneCore]
+/// 时视为进程被挂起（系统睡眠、调试器暂停），不算卡顿。UI 线程真卡这么久而几乎不用 CPU
+/// 的（死锁式等待）由 Windows hang dump 覆盖。
+const int kStatusMonitorSuspendLagMs = 30000;
+
+/// 见 [kStatusMonitorSuspendLagMs]。
+const double kStatusMonitorSuspendCpuPercentOfOneCore = 5;
 
 /// 悬浮小窗所在角落。
 enum StatusMonitorOverlayCorner { topLeft, topRight, bottomLeft, bottomRight }
@@ -189,20 +211,82 @@ bool isStutterSample(StatusSample s) =>
     math.max(s.frames.worstBuildMs, s.frames.worstRasterMs) >= 50 ||
     s.frames.jankFrames >= 5;
 
-/// 一条卡顿记录：卡顿那一秒的采样，加上当时的可见页面（外层在前）与活跃动画持有者。
+/// 一段卡顿：连续判为卡顿的几秒合成一条。[sample] 是第一秒的采样（页面 / 动画 / 线程都在
+/// 那一秒取），其余字段是整段的汇总。
 @immutable
 class StutterEvent {
-  const StutterEvent({
+  StutterEvent({
     required this.sample,
     required this.pages,
     required this.tickers,
-  });
+    DateTime? end,
+    this.seconds = 1,
+    int? worstLagMs,
+    double? worstFrameMs,
+    int? jankFrames,
+    this.context = const <String>[],
+  }) : end = end ?? sample.time,
+       worstLagMs = worstLagMs ?? sample.uiLagMs,
+       worstFrameMs =
+           worstFrameMs ??
+           math.max(sample.frames.worstBuildMs, sample.frames.worstRasterMs),
+       jankFrames = jankFrames ?? sample.frames.jankFrames;
 
   final StatusSample sample;
   final List<String> pages;
 
   /// widget 类型名 → 活跃 ticker 数（动画在跑就会逐帧出帧）。
   final Map<String, int> tickers;
+
+  /// 最后一秒卡顿采样的时刻。
+  final DateTime end;
+
+  /// 这段包含几秒卡顿采样。
+  final int seconds;
+
+  /// 整段最大的 UI 线程延迟。
+  final int worstLagMs;
+
+  /// 整段最慢一帧（构建或光栅，毫秒）。
+  final double worstFrameMs;
+
+  /// 整段超预算帧数合计。
+  final int jankFrames;
+
+  /// 段结束时附上的上下文（操作轨迹、深度归因），每条一行；段还开着时为空。
+  final List<String> context;
+
+  /// 第一秒采样窗口的开始时刻（采样时刻往前一个间隔）。
+  DateTime get start => sample.time.subtract(kStatusMonitorInterval);
+
+  /// 并入下一秒卡顿采样。
+  StutterEvent extend(StatusSample next) => StutterEvent(
+    sample: sample,
+    pages: pages,
+    tickers: tickers,
+    end: next.time,
+    seconds: seconds + 1,
+    worstLagMs: math.max(worstLagMs, next.uiLagMs),
+    worstFrameMs: math.max(
+      worstFrameMs,
+      math.max(next.frames.worstBuildMs, next.frames.worstRasterMs),
+    ),
+    jankFrames: jankFrames + next.frames.jankFrames,
+    context: context,
+  );
+
+  /// 收尾：附上上下文。
+  StutterEvent withContext(List<String> lines) => StutterEvent(
+    sample: sample,
+    pages: pages,
+    tickers: tickers,
+    end: end,
+    seconds: seconds,
+    worstLagMs: worstLagMs,
+    worstFrameMs: worstFrameMs,
+    jankFrames: jankFrames,
+    context: lines,
+  );
 }
 
 /// 采样所需的平台读数，测试里替换。
@@ -219,6 +303,7 @@ class StatusMonitorSources {
     this.threadTimes,
     this.uiActivity,
     this.memoryNotes,
+    this.foreground,
   });
 
   static StatusMonitorSources platform() => StatusMonitorSources(
@@ -232,6 +317,7 @@ class StatusMonitorSources {
     threadTimes: _platformThreadTimes,
     uiActivity: () => scanUiActivity(WidgetsBinding.instance.rootElement),
     memoryNotes: _platformMemoryNotes,
+    foreground: _platformForeground,
   );
 
   final int? Function() cpuMicros;
@@ -251,6 +337,16 @@ class StatusMonitorSources {
 
   /// 子系统内存读数；null = 不读。
   final List<String> Function()? memoryNotes;
+
+  /// app 此刻是否在前台（resumed / inactive）；null = 视为一直在前台、也不挂生命周期监听。
+  final bool Function()? foreground;
+}
+
+bool _platformForeground() {
+  final AppLifecycleState? state = SchedulerBinding.instance.lifecycleState;
+  return state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
 }
 
 /// 在主 isolate 上取一次自身线程 id（= UI 线程），后台 isolate 读线程时据此标出 UI 线程。
@@ -309,6 +405,20 @@ class StatusMonitor extends ChangeNotifier {
   final List<(int, int)> _pendingFrames = <(int, int)>[];
   Timer? _timer;
   int _holders = 0;
+  int _lightHolders = 0;
+
+  /// [_stutters] 的最后一段是否还开着（上一个采样点也是卡顿）。
+  bool _episodeOpen = false;
+
+  /// 自上一个采样点以来 app 是否离开过前台（这一拍的计时器延迟不可信）。
+  bool _leftForeground = false;
+  AppLifecycleListener? _lifecycle;
+
+  /// 一段卡顿结束（已附上下文）时调用；卡顿黑匣子据此落盘。
+  void Function(StutterEvent event)? onStutterEpisodeClosed;
+
+  /// 一段卡顿结束时取 [from, to] 之间的上下文行（操作轨迹、深度归因）；null = 不附。卡顿黑匣子装上。
+  List<String> Function(DateTime from, DateTime to)? stutterContext;
   int? _lastCpuMicros;
   int _lastTickMicros = 0;
   ThreadCpuSource? _threadSource;
@@ -328,8 +438,11 @@ class StatusMonitor extends ChangeNotifier {
   /// 悬浮小窗所在角落（持久化）。
   StatusMonitorOverlayCorner get overlayCorner => _corner;
 
-  /// 是否正在采样。
+  /// 是否正在采样（任一档）。
   bool get running => _timer != null;
+
+  /// 是否在完整档（有人在看状态页 / 悬浮小窗）。
+  bool get fullSampling => _holders > 0;
 
   /// 历史采样点，旧在前。
   List<StatusSample> get history => List<StatusSample>.unmodifiable(_history);
@@ -383,42 +496,100 @@ class StatusMonitor extends ChangeNotifier {
   void clearStutters() {
     if (_stutters.isEmpty) return;
     _stutters.clear();
+    _episodeOpen = false;
     notifyListeners();
   }
 
-  /// 有人要看：第一个持有者到来时开始采样。与 [release] 成对调用。
+  /// 有人要看（完整档）：第一个持有者到来时开始采样，或从轻量档升上来。与 [release] 成对调用。
   void acquire() {
     _holders++;
-    if (_holders == 1) _start();
+    if (_holders != 1) return;
+    if (_timer == null) {
+      _start();
+    } else {
+      _openThreads();
+    }
   }
 
-  /// 不看了：最后一个持有者离开时停止采样（历史保留，下次打开还能看到之前的曲线）。
+  /// 不看了：最后一个完整档持有者离开时停止采样，或退回轻量档（黑匣子还在用时）。历史保留，
+  /// 下次打开还能看到之前的曲线。
   void release() {
     if (_holders == 0) return;
     _holders--;
-    if (_holders == 0) _stop();
+    if (_holders != 0) return;
+    if (_lightHolders == 0) {
+      _stop();
+    } else {
+      _closeThreads();
+    }
+  }
+
+  /// 轻量档持有（卡顿黑匣子常驻）。与 [releaseLight] 成对调用。
+  void acquireLight() {
+    _lightHolders++;
+    if (_lightHolders == 1 && _timer == null) _start();
+  }
+
+  /// 见 [acquireLight]。
+  void releaseLight() {
+    if (_lightHolders == 0) return;
+    _lightHolders--;
+    if (_lightHolders == 0 && _holders == 0) _stop();
   }
 
   void _start() {
     _generation++;
     _lastTickMicros = _now();
     _lastCpuMicros = _readCpu();
-    _lastThreads = null;
-    _threadSource = _openThreadSource();
+    _leftForeground = false;
     _pendingFrames.clear();
     SchedulerBinding.instance.addTimingsCallback(_onTimings);
+    if (_src.foreground != null) {
+      _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
+    }
     _timer = Timer.periodic(kStatusMonitorInterval, (_) => sample());
-    unawaited(_readThreads(_generation));
+    if (fullSampling) _openThreads();
   }
 
   void _stop() {
     _timer?.cancel();
     _timer = null;
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
+    _lifecycle?.dispose();
+    _lifecycle = null;
     _pendingFrames.clear();
+    _closeThreads();
+    _closeEpisode();
+  }
+
+  void _openThreads() {
+    if (_threadSource != null) return;
+    _generation++;
+    _lastThreads = null;
+    _threadSource = _openThreadSource();
+    unawaited(_readThreads(_generation));
+  }
+
+  void _closeThreads() {
     _lastThreads = null;
     _threadSource?.close();
     _threadSource = null;
+  }
+
+  void _onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _leftForeground = true;
+    }
+  }
+
+  bool _isForeground() {
+    try {
+      return _src.foreground?.call() ?? true;
+    } on Object {
+      return true;
+    }
   }
 
   ThreadCpuSource? _openThreadSource() {
@@ -504,23 +675,30 @@ class StatusMonitor extends ChangeNotifier {
     );
     _lastCpuMicros = cpu;
 
+    // 离开过前台（或此刻不在前台）的这一拍，计时器延迟是系统推迟造成的，不算卡顿。
+    final bool trustLag = !_leftForeground && _isForeground();
+    _leftForeground = false;
+
+    // 内存探针只在完整档读（轻量档只留 O(1) 读数）。
     WindowsMemoryReading? win;
-    try {
-      win = src.windowsMemory();
-    } on Object {
-      win = null;
-    }
     int? heap;
-    try {
-      heap = src.nativeHeapMb();
-    } on Object {
-      heap = null;
-    }
     List<String> notes = const <String>[];
-    try {
-      notes = src.memoryNotes?.call() ?? const <String>[];
-    } on Object {
-      notes = const <String>[];
+    if (fullSampling) {
+      try {
+        win = src.windowsMemory();
+      } on Object {
+        win = null;
+      }
+      try {
+        heap = src.nativeHeapMb();
+      } on Object {
+        heap = null;
+      }
+      try {
+        notes = src.memoryNotes?.call() ?? const <String>[];
+      } on Object {
+        notes = const <String>[];
+      }
     }
 
     final double rate = src.refreshRate();
@@ -559,11 +737,31 @@ class StatusMonitor extends ChangeNotifier {
     while (_history.length > kStatusMonitorHistoryLength) {
       _history.removeFirst();
     }
-    if (isStutterSample(sample)) _recordStutter(sample);
+    if (trustLag && !_looksSuspended(sample) && isStutterSample(sample)) {
+      _recordStutter(sample);
+    } else {
+      _closeEpisode();
+    }
     notifyListeners();
   }
 
+  /// 长延迟而期间几乎没用 CPU：进程被挂起（系统睡眠 / 调试器），不是卡顿。
+  static bool _looksSuspended(StatusSample s) {
+    if (s.uiLagMs < kStatusMonitorSuspendLagMs) return false;
+    final double? oneCore = s.cpuPercentOfOneCore;
+    return oneCore == null ||
+        oneCore < kStatusMonitorSuspendCpuPercentOfOneCore;
+  }
+
   void _recordStutter(StatusSample sample) {
+    if (_episodeOpen && _stutters.isNotEmpty) {
+      final StutterEvent extended = _stutters.removeLast().extend(sample);
+      _stutters.addLast(extended);
+      if (extended.seconds >= kStatusMonitorStutterEpisodeMaxSeconds) {
+        _closeEpisode();
+      }
+      return;
+    }
     UiActivitySnapshot? ui;
     try {
       ui = _src.uiActivity?.call();
@@ -577,10 +775,38 @@ class StatusMonitor extends ChangeNotifier {
         tickers: ui?.tickers ?? const <String, int>{},
       ),
     );
+    _episodeOpen = true;
     while (_stutters.length > kStatusMonitorStutterLimit) {
       _stutters.removeFirst();
     }
   }
+
+  /// 结束开着的那段：附上下文、通知监听者。
+  void _closeEpisode() {
+    if (!_episodeOpen) return;
+    _episodeOpen = false;
+    if (_stutters.isEmpty) return;
+    final StutterEvent open = _stutters.removeLast();
+    List<String> lines = const <String>[];
+    final List<String> Function(DateTime, DateTime)? context = stutterContext;
+    if (context != null) {
+      try {
+        lines = context(open.start, open.end);
+      } on Object {
+        lines = const <String>[];
+      }
+    }
+    final StutterEvent closed = open.withContext(lines);
+    _stutters.addLast(closed);
+    try {
+      onStutterEpisodeClosed?.call(closed);
+    } on Object {
+      // 落盘失败不影响采样。
+    }
+  }
+
+  /// 立刻结束正在进行的那段卡顿（「标记刚才卡了」要把它一并写进去）。
+  void flushOpenStutter() => _closeEpisode();
 
   /// 把当前历史与卡顿记录写成纯文本（复制给开发者用）。
   String describeHistory() {
@@ -595,15 +821,7 @@ class StatusMonitor extends ChangeNotifier {
     if (_stutters.isNotEmpty) {
       b.writeln('\nstutters:');
       for (final StutterEvent e in _stutters) {
-        b.writeln(
-          '${_hms(e.sample.time)} lag=${e.sample.uiLagMs}ms '
-          'jank=${e.sample.frames.jankFrames} '
-          'build=${e.sample.frames.worstBuildMs.toStringAsFixed(1)}ms '
-          'raster=${e.sample.frames.worstRasterMs.toStringAsFixed(1)}ms '
-          'page=[${e.pages.join('>')}] '
-          'tick=[${e.tickers.isEmpty ? '' : describeTickerOwners(e.tickers)}] '
-          'threads=[${describeThreadGroups(e.sample.threads)}]',
-        );
+        b.write(describeStutter(e));
       }
     }
     final StatusSample? last = latest;
@@ -611,6 +829,38 @@ class StatusMonitor extends ChangeNotifier {
       b.writeln('\nmemory: ${last.memoryNotes.join(' ')}');
     }
     return b.toString();
+  }
+
+  /// 一段卡顿的多行文本（状态页复制、黑匣子落盘共用）：首行汇总，其后缩进的上下文行。
+  static String describeStutter(StutterEvent e) {
+    final StringBuffer b = StringBuffer()
+      ..write(_hms(e.sample.time))
+      ..write(e.seconds > 1 ? '~${_hms(e.end)} (${e.seconds}s)' : '')
+      ..writeln(
+        ' lag=${e.worstLagMs}ms jank=${e.jankFrames} '
+        'worstFrame=${e.worstFrameMs.toStringAsFixed(1)}ms '
+        'build=${e.sample.frames.worstBuildMs.toStringAsFixed(1)}ms '
+        'raster=${e.sample.frames.worstRasterMs.toStringAsFixed(1)}ms '
+        'cpu1core=${e.sample.cpuPercentOfOneCore?.toStringAsFixed(0) ?? '-'}% '
+        'page=[${e.pages.join('>')}] '
+        'tick=[${e.tickers.isEmpty ? '' : describeTickerOwners(e.tickers)}] '
+        'threads=[${describeThreadGroups(e.sample.threads)}]',
+      );
+    for (final String line in e.context) {
+      b.writeln('  $line');
+    }
+    return b.toString();
+  }
+
+  /// 最近 [seconds] 个采样点（表头 + 每点一行，「标记刚才卡了」用）。
+  List<String> describeRecentSamples(int seconds) {
+    final List<StatusSample> all = _history.toList();
+    final int from = math.max(0, all.length - seconds);
+    return <String>[
+      'time cpu% rssMB privMB heapMB sysAvailMB imgMB frames jank '
+          'buildMaxMs rasterMaxMs uiLagMs threads(1core%)',
+      for (final StatusSample s in all.sublist(from)) _describeSample(s),
+    ];
   }
 
   static String _hms(DateTime t) {
@@ -642,6 +892,10 @@ class StatusMonitor extends ChangeNotifier {
   void resetForTest() {
     if (_timer != null) _stop();
     _holders = 0;
+    _lightHolders = 0;
+    _episodeOpen = false;
+    onStutterEpisodeClosed = null;
+    stutterContext = null;
     _history.clear();
     _stutters.clear();
     _overlayEnabled = false;

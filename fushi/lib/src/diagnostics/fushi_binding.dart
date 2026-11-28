@@ -12,13 +12,17 @@
 //
 // 另挂 [AxTreeDesyncSentinel]（BUG-4073）：桌面端逐帧复核发往引擎 AXTree 的语义更新，
 // 让引擎失步的帧记进错误日志（引擎自己的报错只进 stderr）。只诊断、不改下发内容。
-// 一个进程只能有一个 binding，所以要帧归因与语义哨兵都收在这一个类里。
+// 卡顿黑匣子的深度归因（[SlowTaskTracer]，默认关）也挂在这里：帧的动画 / 构建 / 帧后回调分段、
+// 根 PipelineOwner 的布局 / 绘制分段、指针分发计时。关着时每个覆写只多一次布尔判断。
+// 一个进程只能有一个 binding，所以要帧归因、语义哨兵与深度归因都收在这一个类里。
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show PipelineOwner;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/diagnostics/slow_task_tracer.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/utils/misc/semantics_ax_tree_contract.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart';
@@ -49,12 +53,115 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
     );
     try {
       return super.scheduleFrameCallback(
-        callback,
+        SlowTaskTracer.enabled ? _timedFrameCallback(callback) : callback,
         rescheduling: rescheduling,
         scheduleNewFrame: scheduleNewFrame,
       );
     } finally {
       UiActivityProbe.endFrameCallbackRegistration();
+    }
+  }
+
+  // ---- 深度归因的帧分段（SlowTaskTracer 关着时都只多一次判断）----
+
+  /// 动画（瞬时帧回调）逐个计时；调用点沿用要帧归因已记下的注册点。
+  static FrameCallback _timedFrameCallback(FrameCallback callback) =>
+      (Duration timeStamp) {
+        final int t0 = SlowTaskTracer.nowMicros;
+        try {
+          callback(timeStamp);
+        } finally {
+          SlowTaskTracer.noteFrameCallback(
+            'anim',
+            SlowTaskTracer.nowMicros - t0,
+            UiActivityProbe.frameCallbackSiteOf(callback) ?? '?',
+          );
+        }
+      };
+
+  @override
+  void addPostFrameCallback(
+    FrameCallback callback, {
+    String debugLabel = 'callback',
+  }) {
+    if (!SlowTaskTracer.enabled) {
+      super.addPostFrameCallback(callback, debugLabel: debugLabel);
+      return;
+    }
+    final StackTrace origin = StackTrace.current;
+    super.addPostFrameCallback((Duration timeStamp) {
+      final int t0 = SlowTaskTracer.nowMicros;
+      try {
+        callback(timeStamp);
+      } finally {
+        final int micros = SlowTaskTracer.nowMicros - t0;
+        if (micros >= kSlowFrameCallbackThreshold.inMicroseconds) {
+          SlowTaskTracer.noteFrameCallback(
+            'post',
+            micros,
+            describeStackOrigin(origin),
+          );
+        }
+      }
+    }, debugLabel: debugLabel);
+  }
+
+  @override
+  void handleBeginFrame(Duration? rawTimeStamp) {
+    if (!SlowTaskTracer.enabled) {
+      super.handleBeginFrame(rawTimeStamp);
+      return;
+    }
+    final int t0 = SlowTaskTracer.beginFrameStart();
+    try {
+      super.handleBeginFrame(rawTimeStamp);
+    } finally {
+      SlowTaskTracer.beginFrameEnd(t0);
+    }
+  }
+
+  @override
+  void handleDrawFrame() {
+    if (!SlowTaskTracer.enabled) {
+      super.handleDrawFrame();
+      return;
+    }
+    final int t0 = SlowTaskTracer.drawStart();
+    try {
+      super.handleDrawFrame();
+    } finally {
+      SlowTaskTracer.drawEnd(t0);
+    }
+  }
+
+  @override
+  void drawFrame() {
+    if (!SlowTaskTracer.enabled) {
+      super.drawFrame();
+      return;
+    }
+    final int t0 = SlowTaskTracer.nowMicros;
+    try {
+      super.drawFrame();
+    } finally {
+      SlowTaskTracer.drawFrameDone(t0);
+    }
+  }
+
+  @override
+  PipelineOwner createRootPipelineOwner() => PhaseTimedRootPipelineOwner();
+
+  @override
+  void handlePointerEvent(PointerEvent event) {
+    if (!SlowTaskTracer.enabled) {
+      super.handlePointerEvent(event);
+      return;
+    }
+    final int t0 = SlowTaskTracer.nowMicros;
+    try {
+      super.handlePointerEvent(event);
+    } finally {
+      SlowTaskTracer.noteInputDispatch(t0, event.runtimeType.toString());
     }
   }
 

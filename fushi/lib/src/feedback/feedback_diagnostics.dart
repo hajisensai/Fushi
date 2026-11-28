@@ -16,6 +16,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/feedback/feedback_gal_lookup_log.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
 import 'package:fushi/src/feedback/feedback_video_diag_log.dart';
@@ -353,6 +354,23 @@ String collectFeedbackLogText({required bool includeDebugLog}) {
       )
       ..writeAll(videoLines, '\n')
       ..writeln();
+  }
+  // 卡顿黑匣子（用户 2026-11-29，默认开）：卡顿段 / 用户标记连同页面、操作轨迹与深度归因
+  // 只写在 jank_log.txt，不摘进来用户「刚才卡了」的现场就到不了开发者手里。只含页面类型名、
+  // 操作种类与坐标、耗时，不含输入文字。与调试日志同一道用户开关；闪退报告不带。
+  final String jank = includeDebugLog
+      ? JankBlackBox.instance.readTailSync()
+      : '';
+  if (jank.trim().isNotEmpty) {
+    buf
+      ..writeln()
+      ..writeln('==== jank black box ====')
+      ..writeln(
+        'jank-black-box-enabled: ${JankBlackBox.instance.enabled} '
+        'deep-attribution: ${JankBlackBox.instance.deepAttribution}',
+      )
+      ..write(jank);
+    if (!jank.endsWith('\n')) buf.writeln();
   }
   // BUG-5490：数据位置取证环（书库根判定 / 重定位 / 迁移 / 词典文件缺失，跨运行保留）
   // 放在最末尾：超出上传上限时 [buildFeedbackLogGzip] 只留尾部，它最后才被丢。闪退报告

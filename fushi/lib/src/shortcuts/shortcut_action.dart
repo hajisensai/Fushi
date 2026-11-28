@@ -508,6 +508,11 @@ enum ShortcutAction {
   // wrapWithGlobalNavigation 的键盘 / Android 手柄键事件 / 鼠标，桌面手柄经
   // GamepadService 的 global 兜底），都交给 [runGlobalCommandAction]。三平台默认空绑定。
   globalOpenPendingCards(ShortcutScope.global, 'global_open_pending_cards'),
+  // 卡顿黑匣子「标记刚才卡了」（用户 2026-11-29）：把最近 30 s 的采样、操作轨迹与深度
+  // 归因冻结成一条记录（jank_black_box.dart），给工具没判成卡顿、但用户觉得不顺的情形。
+  // 执行体与「打开待发卡片」同一条路（[runGlobalCommandAction]），不依赖导航与模块，
+  // 总是认领。默认桌面 Ctrl+Shift+J（macOS ⌘⇧J），手柄留空。
+  globalMarkJank(ShortcutScope.global, 'global_mark_jank'),
 
   // 「唤出上下文菜单（右键菜单）」的**按钮归属声明**。它不进任何执行回调表——菜单的
   // 执行体分散在各卡片 / 各媒体表面自己的 `showMenu`，本动作只回答一件事：这次按下的

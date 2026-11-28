@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/diagnostics/status_monitor.dart';
 import 'package:fushi/src/diagnostics/thread_cpu_sampler.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
@@ -57,6 +59,12 @@ class _StatusMonitorPageState extends State<StatusMonitorPage> {
       leadingTone: SettingsIconTone.gray,
       title: t.settings_status_monitor_title,
       actions: <Widget>[
+        // 卡顿黑匣子「标记刚才卡了」：把最近 30 s 冻结成一条（与全局快捷键同一个执行体）。
+        FushiIconButton(
+          icon: Icons.flag_outlined,
+          tooltip: t.shortcut_action_global_mark_jank,
+          onTap: markJankFromUser,
+        ),
         FushiIconButton(
           icon: FushiIcons.copy,
           tooltip: t.status_monitor_copy,
@@ -98,6 +106,9 @@ class _StatusMonitorPageState extends State<StatusMonitorPage> {
     );
   }
 }
+
+/// 卡顿列表里每段最多预览几行上下文（完整的在复制文本与黑匣子日志里）。
+const int kStatusMonitorStutterContextPreviewLines = 6;
 
 String _fmtPercent(double? v) =>
     v == null ? t.status_monitor_unavailable : '${v.toStringAsFixed(1)}%';
@@ -588,12 +599,18 @@ class _StuttersSection extends StatelessWidget {
                   t.status_monitor_stutter_threads(
                     threads: describeThreadGroups(e.sample.threads, max: 3),
                   ),
+                // 黑匣子附上的卡顿前操作与深度归因（原文，开发者看的）。
+                ...e.context.take(kStatusMonitorStutterContextPreviewLines),
               ].join('\n'),
-              subtitleMaxLines: 8,
+              subtitleMaxLines: 8 + kStatusMonitorStutterContextPreviewLines,
             ),
           AdaptiveSettingsRow(
             title: t.status_monitor_stutters_clear,
-            onTap: monitor.clearStutters,
+            // 连同黑匣子的落盘记录一起清（否则下次反馈还会带上已清掉的卡顿）。
+            onTap: () {
+              monitor.clearStutters();
+              unawaited(JankBlackBox.instance.clearLog());
+            },
           ),
         ],
       ],

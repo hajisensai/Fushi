@@ -1,5 +1,11 @@
 # Fushi 快捷键清单（TODO-048a 统计）
 
+> **2026-11-29 增补（标记刚才卡了）：** global scope 新增 `globalMarkJank`（`global_mark_jank`），默认桌面
+> Ctrl + Shift + J（macOS ⌘⇧J），手柄留空；执行体是卡顿黑匣子 `markJankFromUser`
+> （`diagnostics/jank_black_box.dart`），经 `runGlobalCommandAction` 与「打开待发卡片」同一条路，总是认领。
+> 守卫 `test/shortcuts/global_mark_jank_shortcut_test.dart` 核全部 scope 默认表不撞键。手机上没有键盘时点状态监测
+> 悬浮小窗的读数块也是同一个动作。
+
 > **2026-11-27 增补（打开待发卡片）：** global scope 新增 `globalOpenPendingCards`（`global_open_pending_cards`），
 > 三平台默认空绑定（用户拍板，应用内反馈 OElRvCndxk），不在播放器 / 阅读器工具栏放常驻按钮。全屏 / AI 助手 / 待发卡片
 > 三个「直接做一件事」的 global 动作收口到 `runGlobalCommandAction`（`shortcuts/global_navigation.dart`）；桌面手柄
