@@ -913,6 +913,21 @@ bool viaRuntimeType(void Function() f) {
 }
 bool viaRuntimeTypeReversed(Object e) =>
     FushiDemoUnavailableError != e.runtimeType;
+bool viaRuntimeTypeSwitch(Object e) => switch (e.runtimeType) {
+  FushiDemoUnavailableError => false,
+  _ => true,
+};
+bool viaTypedArm(Object e) => switch (e) {
+  FushiDemoUnavailableError _ => false,
+  _ => true,
+};
+bool viaOrPattern(Object e) {
+  switch (e) {
+    case StateError() || FushiDemoUnavailableError():
+      return false;
+  }
+  return true;
+}
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
@@ -920,6 +935,9 @@ bool viaRuntimeTypeReversed(Object e) =>
         '4 catch 罩住 DemoIndex.warmUp',
         '5 runtimeType == FushiDemoUnavailableError',
         '5 runtimeType != FushiDemoUnavailableError',
+        '5 pattern FushiDemoUnavailableError',
+        '5 pattern FushiDemoUnavailableError',
+        '5 pattern FushiDemoUnavailableError',
       ]);
     });
 
@@ -1048,6 +1066,26 @@ Object? forwardsThenDerivedValue(dynamic done) {
     return done.isCompleted ? null : 1;
   }
 }
+Object? finallyOverridesRethrow() {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    rethrow;
+  } finally {
+    return null;
+  }
+}
+Object? outerFinallyOverridesThrow() {
+  try {
+    try {
+      return FushiDemo.load();
+    } catch (e) {
+      rethrow;
+    }
+  } finally {
+    return null;
+  }
+}
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
@@ -1059,6 +1097,8 @@ Object? forwardsThenDerivedValue(dynamic done) {
         '4 catch 罩住 FushiDemo.load',
         '4 catch 罩住 FushiDemo.instance',
         '4 catch 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
         '4 catch 罩住 FushiDemo.load',
       ]);
     });
@@ -2144,6 +2184,7 @@ final class _FlowScope {
   /// 处理块 [h]（连同 `try` 之后的代码）是否一定把加载异常传出去。
   bool handlerPasses(_Handler h) => _settle(
     _range(h.bodyStart, h.bodyEnd, _start),
+    h.bodyEnd,
     (_Flow how, _State sent) => _afterTryPart(h.bodyEnd + 1, how, sent),
   );
 
@@ -2155,19 +2196,57 @@ final class _FlowScope {
       block?.$2 ?? code.length,
       _start,
     );
-    return _settle(outs, (_Flow how, _State sent) => _after(end, how, sent));
+    return _settle(
+      outs,
+      at,
+      (_Flow how, _State sent) => _after(end, how, sent),
+    );
   }
 
-  bool _settle(Set<_Out> outs, bool Function(_Flow how, _State sent) next) {
+  /// [outs] 是位于 [at] 所在块里的一段代码的全部去向：每一条都传出去才算。还没定的（走完了 /
+  /// `break` / `continue`）交给 [next] 接着走。
+  bool _settle(
+    Set<_Out> outs,
+    int at,
+    bool Function(_Flow how, _State sent) next,
+  ) {
     for (final (_Flow flow, _State sent) in outs) {
       final bool ok = switch (flow) {
-        _Flow.passes => true,
+        _Flow.passes => _leavesFunction(at),
         _Flow.swallows => false,
         _ => next(flow, sent),
       };
       if (!ok) return false;
     }
     return true;
+  }
+
+  /// 从 [at] 所在的块里抛出（或转交后返回）时，能不能原样离开函数：途中每个 `try` 的 `finally` 都会
+  /// 执行，它自己带着值返回 / 跳走了，这次抛出就被它盖掉了（`try { … } catch (e) { rethrow; }
+  /// finally { return null; }`）。
+  bool _leavesFunction(int at) {
+    int pos = at;
+    while (true) {
+      final (int, int, _BlockKind)? block = _enclosing(pos);
+      if (block == null) return true;
+      final (_, int close, _BlockKind kind) = block;
+      if (kind == _BlockKind.function) return true;
+      pos = close + 1;
+      if (kind != _BlockKind.tryPart) continue;
+      while (true) {
+        final Match? tail = _tryTail.matchAsPrefix(code, pos);
+        if (tail == null) break;
+        final int tailClose = _matchBrace(code, tail.end);
+        pos = tailClose + 1;
+        if (!tail.group(0)!.trimLeft().startsWith('finally')) continue;
+        final bool overrides = _range(
+          tail.end + 1,
+          tailClose,
+          _start,
+        ).any((_Out out) => out.$1 != _Flow.falls && out.$1 != _Flow.passes);
+        if (overrides) return false;
+      }
+    }
   }
 
   /// `[from, to)` 这串语句的去向（进来时已转交给 [sent]）。
@@ -2518,6 +2597,7 @@ final class _FlowScope {
     }
     return _settle(
       _range(at, end, sent),
+      close,
       (_Flow next, _State state) => next == _Flow.falls
           ? _leave(open, close, kind, state)
           : _after(close, next, state),
@@ -2574,6 +2654,7 @@ final class _FlowScope {
       final int afterTry = end;
       return _settle(
         _range(tail.end + 1, close, sent),
+        close,
         (_Flow next, _State state) =>
             _after(afterTry, next == _Flow.falls ? how : next, state),
       );
@@ -2889,12 +2970,17 @@ final class _Scan {
             '\\bruntimeType\\s*(==|!=)\\s*(?:[A-Za-z_]\\w*\\s*\\.\\s*)?($errorAlt)\\b'
             '|\\b($errorAlt)\\s*(==|!=)\\s*[\\w.\\s]*?\\bruntimeType\\b',
           );
-    // 模式匹配也是类型测试：`case XError():`、`XError() => …`、`case final XError e`。
+    // 模式匹配也是类型测试：`case XError():`、`case A() || XError():`、`case final XError e`；
+    // `switch` 表达式的分支 `XError() => …`、`XError e => …`、`XError() || A() => …`，以及对
+    // `runtimeType` 做 `switch` 时的类型常量分支 `XError => …`。
     final RegExp typePattern = scan.errorTypes.isEmpty
         ? RegExp(r'(?!)')
         : RegExp(
-            '\\bcase\\s+(?:final\\s+)?($errorAlt)\\b'
-            '|\\b($errorAlt)\\s*\\([^()]*\\)\\s*(?:=>|when\\b)',
+            '\\bcase\\b[^:;{}]*?\\b($errorAlt)\\b'
+            // `e is X || …`、`t == X && …` 是上面的类型测试，不是模式。
+            '|(?<!\\b(?:is|as)\\s*!?\\s*)(?<![=!]=\\s*)'
+            '\\b($errorAlt)(?:\\s*\\([^()]*\\))?(?:\\s+[A-Za-z_]\\w*)?'
+            '\\s*(?:=>|when\\b|\\|\\||&&)',
           );
     // 错误信封：[offset] 所在的类除了类型测试 / 模式之外，还构造了同一个 [type]。
     bool rebuildsInSameClass(_Parsed file, int offset, String type) {
