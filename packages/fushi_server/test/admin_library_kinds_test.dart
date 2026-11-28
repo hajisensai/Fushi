@@ -69,7 +69,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     final AdminContext ctx = AdminContext(
       config: config,

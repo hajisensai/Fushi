@@ -157,7 +157,6 @@ class HeadlessHost {
     required this.db,
     required this.prefs,
     required this.identity,
-    bool Function()? p2pAvailable,
     ServerDictionaryHost? dictionaryHost,
     HostSelfUpdater Function({
       required Future<bool> Function() isAllowed,
@@ -175,9 +174,7 @@ class HeadlessHost {
            selfUpdaterFactory ?? ServerSelfUpdater.forRunningBundle,
        _subtitleRegistryFactory =
            subtitleRegistryFactory ??
-           (() => buildServerSubtitleRegistry(prefs)),
-       _p2pAvailable =
-           p2pAvailable ?? (() => InterconnectP2pRuntime.isAvailable);
+           (() => buildServerSubtitleRegistry(prefs));
 
   ServerConfig _config;
 
@@ -185,9 +182,6 @@ class HeadlessHost {
   /// 实时读（公网地址 / 局域网 PIN / P2P）；端口、绑定、TLS 这类要重启的，在
   /// [start] 时取快照（见 [_loopbackOnly]），不跟着新配置漂。
   ServerConfig get config => _config;
-
-  /// 原生 libfushi_p2p 是否可用（测试可注入）。
-  final bool Function() _p2pAvailable;
 
   /// 互联远程自更新的装配（测试可注入；生产按运行中的发布包建）。
   final HostSelfUpdater Function({
@@ -707,7 +701,7 @@ class HeadlessHost {
 
   // ── P2P 隧道 ──────────────────────────────────────────────────────────
   //
-  // 配置 `p2p: true` 且随包带了 libfushi_p2p 时：起 iroh 端点、开信任区监听口、
+  // 配置 `p2p: true` 时：起 iroh 端点、开信任区监听口、
   // 把 `p2p://<nodeId>` 加进地址集。私钥存服务端偏好表（设备身份，不进用户手改
   // 的配置文件）。失败只留痕，不影响互联本身。
   //
@@ -737,16 +731,6 @@ class HeadlessHost {
   /// 开：起端点 → 信任区监听口 → iroh 入站转发 → 地址集带上 `p2p://`。
   Future<void> _attachP2p(FushiSyncServer server) => _serializeP2p(() async {
     if (!_p2pWanted(server) || _p2pListening) return;
-    if (!_p2pAvailable()) {
-      engineLog.logDiagnostic(
-        'HeadlessHost',
-        tr(
-          'p2p: true 但没找到 libfushi_p2p（放在 bin/../lib/ 或设 FUSHI_P2P_LIB），P2P 隧道未启用',
-          'p2p: true but libfushi_p2p was not found (put it in bin/../lib/ or set FUSHI_P2P_LIB); P2P tunnel not enabled',
-        ),
-      );
-      return;
-    }
     _p2pLastError = null;
     final InterconnectP2pRuntime runtime = _p2p ??= InterconnectP2pRuntime(
       loadSecret: () async =>
@@ -818,12 +802,10 @@ class HeadlessHost {
       a.length == b.length &&
       Iterable<int>.generate(a.length).every((int i) => a[i] == b[i]);
 
-  /// 原生库是否可用（WebUI 据此置灰开关）。
-  bool get p2pAvailable => _p2pAvailable();
-
   /// 给 WebUI / admin API 的 P2P 状态。未生效时 `reason` 说明原因：
-  /// `unavailable`（没有原生库）/ `disabled`（没开）/ `host_stopped` /
-  /// `loopback_bind`（只监听本机）/ `start_failed`（见 `lastError` 与日志）。
+  /// `disabled`（没开）/ `host_stopped` / `loopback_bind`（只监听本机）/
+  /// `start_failed`（见 `lastError` 与日志；libfushi_p2p 加载不了也在这里，`lastError`
+  /// 带库名与试过的路径）。
   Map<String, Object?> p2pStatus() {
     final InterconnectP2pRuntime? runtime = _p2p;
     final InterconnectP2pNode? node = runtime?.current;
@@ -843,7 +825,6 @@ class HeadlessHost {
     })?
     hints = p2pUrl == null ? null : parseInterconnectP2pUrl(p2pUrl);
     return <String, Object?>{
-      'available': p2pAvailable,
       'enabled': config.p2p,
       'active': active,
       'nodeId': node?.nodeId,
@@ -856,7 +837,6 @@ class HeadlessHost {
   }
 
   String _p2pInactiveReason() {
-    if (!p2pAvailable) return 'unavailable';
     if (!config.p2p) return 'disabled';
     if (_server == null) return 'host_stopped';
     if (_loopbackOnly) return 'loopback_bind';

@@ -59,7 +59,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,

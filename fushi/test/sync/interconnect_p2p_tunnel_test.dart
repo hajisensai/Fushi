@@ -224,14 +224,12 @@ void main() {
   });
 
   group('真隧道端到端', () {
-    final bool available = InterconnectP2pRuntime.isAvailable;
     late InterconnectP2pRuntime hostRuntime;
     late FushiDatabase db;
     late SyncRepository repo;
     final List<String?> resolvedPeers = <String?>[];
 
     setUp(() async {
-      if (!available) return;
       resolvedPeers.clear();
       resetInterconnectRaceCache();
       await startHost();
@@ -257,7 +255,6 @@ void main() {
     });
 
     tearDown(() async {
-      if (!available) return;
       await currentAppInterconnectP2pRuntime?.dispose();
       await hostRuntime.dispose();
       await server.stop();
@@ -297,7 +294,7 @@ void main() {
         currentAppInterconnectP2pRuntime!.current!.nodeId,
         reason: 'host 从连接源端口查出的对端就是客户端端点的 NodeId',
       );
-    }, skip: available ? false : 'fushi_p2p 原生库不可用');
+    });
 
     test('host 地址集经鉴权端点公布 p2p 地址', () async {
       final http.Response resp = await http.get(
@@ -319,7 +316,7 @@ void main() {
         ),
         isTrue,
       );
-    }, skip: available ? false : 'fushi_p2p 原生库不可用');
+    });
   });
 }
 

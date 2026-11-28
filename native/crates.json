@@ -150,6 +150,7 @@
       "server": true,
       "dart_package": "packages/fushi_p2p",
       "abi_symbol": null,
+      "host_test_lib": true,
       "build": {
         "windows": "build_windows_dll.ps1",
         "linux": "build_linux_so.sh",

@@ -558,8 +558,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '自建中继（每行一个，空 = iroh 公共中继）':
       'Self-hosted relays (one per line; empty = iroh public relays)',
   '这三项保存即生效，无需重启。': 'These three apply on save; no restart needed.',
-  '不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设环境变量 FUSHI_P2P_LIB）':
-      'Unavailable: libfushi_p2p not found (put it in bin/../lib/ or set FUSHI_P2P_LIB)',
   '未开启': 'Off',
   '互联 host 未运行': 'Interconnect host not running',
   '未生效：bind 只监听本机（127.0.0.1），隧道不对外开':

@@ -1993,39 +1993,37 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               minLines: 1,
               onChanged: _setPublicUrls,
             ),
-            // P2P 隧道：原生库随包的平台才出现（缺库时整个能力不可用）。
-            if (InterconnectP2pRuntime.isAvailable) ...<Widget>[
-              const SizedBox(height: 8),
-              AdaptiveSettingsSwitchRow(
-                title: t.sync_p2p_enable,
-                subtitle: t.sync_p2p_enable_hint,
-                value: _p2pEnabled,
-                onChanged: (bool v) async {
-                  setState(() => _p2pEnabled = v);
-                  await _serverController.setP2pEnabled(v);
-                },
+            // P2P 隧道（fushi_p2p 是硬依赖，每个平台都随包）。
+            const SizedBox(height: 8),
+            AdaptiveSettingsSwitchRow(
+              title: t.sync_p2p_enable,
+              subtitle: t.sync_p2p_enable_hint,
+              value: _p2pEnabled,
+              onChanged: (bool v) async {
+                setState(() => _p2pEnabled = v);
+                await _serverController.setP2pEnabled(v);
+              },
+            ),
+            if (_p2pEnabled) ...<Widget>[
+              FushiTextField(
+                controller: _p2pRelayController,
+                labelText: t.sync_p2p_relay_urls,
+                hintText: t.sync_p2p_relay_urls_hint,
+                keyboardType: TextInputType.multiline,
+                maxLines: 3,
+                minLines: 1,
               ),
-              if (_p2pEnabled) ...<Widget>[
-                FushiTextField(
-                  controller: _p2pRelayController,
-                  labelText: t.sync_p2p_relay_urls,
-                  hintText: t.sync_p2p_relay_urls_hint,
-                  keyboardType: TextInputType.multiline,
-                  maxLines: 3,
-                  minLines: 1,
-                ),
-                // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
-                // 地址上反复断连。
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FushiTextButton(
-                    onPressed: () => _serverController.setP2pRelayUrls(
-                      _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
-                    ),
-                    child: Text(t.dialog_save),
+              // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
+              // 地址上反复断连。
+              Align(
+                alignment: Alignment.centerRight,
+                child: FushiTextButton(
+                  onPressed: () => _serverController.setP2pRelayUrls(
+                    _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
                   ),
+                  child: Text(t.dialog_save),
                 ),
-              ],
+              ),
             ],
             const SizedBox(height: 12),
             Text(

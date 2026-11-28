@@ -85,10 +85,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 #   release   missing = Debug warns, Profile / Release fails.
 #   optional  copy-if-present; `fallback` says what degrades at runtime.
 # A Rust crate with a Dart binding package has no second implementation in Dart (CLAUDE.md: the native
-# library is a hard dependency), so it can only be `always` (rejected at load time otherwise). Some
-# Dart loaders still report "unavailable" when the library cannot be opened (fushi_p2p, fushi_srs):
-# that is a runtime state of an installed app (wrong ABI, damaged install), not a supported way to
-# build or ship one. `release` / `optional` are left for what really is optional: the C++ torrent
+# library is a hard dependency), so it can only be `always` (rejected at load time otherwise). The
+# Dart loaders agree: a library that cannot be opened is an error naming the library and the paths
+# tried, never an "unavailable" capability (fushi/test/build/native_always_no_fallback_guard_test.dart).
+# `release` / `optional` are left for what really is optional: the C++ torrent
 # engine (falls back to an external qBittorrent), the installer-only Explorer shell extension, the
 # galgame helper dist.
 REQUIRED_MODES = ("always", "release", "optional")

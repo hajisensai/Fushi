@@ -545,7 +545,7 @@ function scrapeSummary(sc){
   return (sc.enabled ? T('空闲') : T('自动补刮已关闭')) + last + tail;
 }
 // 运行状态里要人处理的项提到顶上，点一下去能修它的那一页。
-const P2P_BAD = new Set(['unavailable','start_failed','loopback_bind']);
+const P2P_BAD = new Set(['start_failed','loopback_bind']);
 function renderAttention(s){
   const items = [];
   if (s.ocr && !s.ocr.ready) items.push(['models', T('漫画 OCR 模型缺失'), T('在「模型」页下载后才能识别漫画文字。')]);
@@ -1273,20 +1273,17 @@ $('#btn-subs-save').onclick = guard(async()=>{
 
 // ── 远程访问（公网地址 / P2P / 自建中继：保存即生效）──
 const lines = (s)=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-const P2P_REASON = {unavailable:T('不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设环境变量 FUSHI_P2P_LIB）'), disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
+const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
 function p2pSummary(st){ if(!st) return '—'; return st.active ? T('已启用') : (P2P_REASON[st.reason]||st.reason||'—'); }
 function renderP2pState(st){
   if(!st) return;
-  const cb=$('#rr-p2p');
-  // 不可用时置灰；但原本就开着（手写 yaml）时仍允许关掉。
-  cb.disabled = !st.available && !cb.checked;
   const el=$('#rr-state');
   if(st.active){
     el.innerHTML = `${tag('ok', T('已启用'))} NodeId <code>${esc(st.nodeId)}</code>`
       + (st.relayUrl?`<br><span class="muted">${esc(T('中继 {0}', st.relayUrl))}</span>`:'')
       + ((st.directAddrs||[]).length?`<br><span class="muted">${esc(T('直连 {0}', st.directAddrs.join(', ')))}</span>`:'');
   } else {
-    const bad = st.reason==='unavailable'||st.reason==='start_failed'||st.reason==='loopback_bind';
+    const bad = P2P_BAD.has(st.reason);
     el.innerHTML = tag(bad?'err':'', p2pSummary(st))
       + (st.nodeId?` NodeId <code>${esc(st.nodeId)}</code>`:'')
       + (st.lastError?`<br><span style="color:var(--md-sys-color-error)">${esc(st.lastError)}</span>`:'');

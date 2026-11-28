@@ -13,7 +13,7 @@ export 'package:fushi_p2p/fushi_p2p.dart'
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §5 / §6）。
 ///
 /// 一个进程一个 iroh 端点：host 用它接受入站隧道，client 用它开本地转发口。
-/// 原生库缺失（该平台没随包 / 开发机没编）时整个能力判不可用，其余互联照常。
+/// 原生库（fushi_p2p）是硬依赖：加载不了是部署缺陷，[InterconnectP2pRuntime.ensure] 原样抛出。
 
 /// host 侧「允许经 P2P 隧道远程连接」（默认关：开启后会连 iroh 公共中继与发现
 /// 服务，对端 / 中继能看到本机 IP，属于隐私选择）。app 与无头服务端同一个键。
@@ -282,9 +282,6 @@ class InterconnectP2pRuntime {
   InterconnectP2pNode? _node;
   Future<InterconnectP2pNode?>? _starting;
 
-  /// 原生库是否可用（不可用时 [ensure] 恒 null）。
-  static bool get isAvailable => FushiP2p.isAvailable;
-
   /// 已启动的端点（未启动 → null，不触发启动）。
   InterconnectP2pNode? get current => _node;
 
@@ -292,7 +289,8 @@ class InterconnectP2pRuntime {
   @visibleForTesting
   void debugInstall(InterconnectP2pNode? node) => _node = node;
 
-  /// 确保端点已启动；原生库不可用或启动失败 → null（已留痕）。
+  /// 确保端点已启动；启动失败 → null（已留痕）。原生库加载不了不算「启动失败」：
+  /// fushi_p2p 是硬依赖，那是部署缺陷，[FushiP2pUnavailableError] 原样抛给调用方。
   Future<InterconnectP2pNode?> ensure() {
     final InterconnectP2pNode? node = _node;
     if (node != null) return Future<InterconnectP2pNode?>.value(node);
@@ -300,10 +298,12 @@ class InterconnectP2pRuntime {
   }
 
   Future<InterconnectP2pNode?> _start() async {
-    if (!isAvailable) return null;
+    // 放在 try 之外：加载失败要带着库名与试过的路径抛出去，不并进下面的「启动失败 → null」。
+    final FushiP2p library = FushiP2p.instance;
     try {
       final String? secret = await loadSecret();
       final FushiP2pEndpoint endpoint = FushiP2pEndpoint.create(
+        library: library,
         secretKeyHex: (secret != null && secret.isNotEmpty) ? secret : null,
         relayUrls: await loadRelayUrls(),
       );

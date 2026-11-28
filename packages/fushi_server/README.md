@@ -277,7 +277,7 @@ WebUI「设置」页改的就是这个文件；端口 / TLS / 绑定 / torrent /
 「设置」页的「远程访问」卡片管 `public_urls` / `p2p` / `p2p_relays` 三项，**保存即生效、不用重启**：
 公网地址由地址集实时读；打开 P2P 会在正在跑的 host 上起 iroh 端点 + 信任区监听口，关掉则停入站、关监听口、关端点（不再连中继）；
 改自建中继会关掉旧端点按新中继重建（NodeId 不变，私钥存在数据目录的偏好表里）。多次快速切换按提交顺序串行执行，以最后一次为准。
-没随包 `libfushi_p2p`（`bin/../lib/` 或 `FUSHI_P2P_LIB`）时开关置灰，API 拒绝从关到开（409）；`bind` 只监听本机时隧道不启用。
+`libfushi_p2p` 随包（`bin/../lib/`，或 `FUSHI_P2P_LIB` 指定）是硬依赖：加载不了时端点启动失败并报出库名与试过的路径；`bind` 只监听本机时隧道不启用。
 卡片里显示 P2P 是否生效、本机 NodeId、当前中继与直连地址。
 
 ## CLI
@@ -462,15 +462,15 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 ```
 
 - `publicUrls` / `p2pRelays` 必须是字符串数组；每条去首尾空白，空行与重复项丢弃；必须 `http://` 或 `https://` 且带主机名，任一条不合法整个请求 400、什么都不写。空数组 = 清空。
-- `p2p` 必须是布尔；没有原生库时从关到开返回 409 `{"error": …, "reason": "p2p_unavailable"}`（原本就开着时仍能保存别的项、也能关掉）。
+- `p2p` 必须是布尔。libfushi_p2p 是硬依赖（随包）：加载不了不是一种「不可用」状态，开启后端点启动失败，`p2pStatus.reason` 为 `start_failed`，`lastError` 带库名与试过的路径。
 - 返回同 `GET settings`，其中 `p2pStatus`（也是 `GET p2p` 的返回）：
 
 ```json
-{"available": true, "enabled": true, "active": true, "nodeId": "…", "address": "p2p://…?tls=1&addr=…",
+{"enabled": true, "active": true, "nodeId": "…", "address": "p2p://…?tls=1&addr=…",
  "relayUrl": null, "directAddrs": ["192.168.1.30:50506"], "reason": null, "lastError": null}
 ```
 
-`reason` 在未生效时说明原因：`unavailable`（没原生库）/ `disabled` / `host_stopped` / `loopback_bind`（`bind` 只监听本机）/ `start_failed`（看 `lastError` 与日志）。
+`reason` 在未生效时说明原因：`disabled` / `host_stopped` / `loopback_bind`（`bind` 只监听本机）/ `start_failed`（看 `lastError` 与日志）。
 
 ### AI 下视频（`/api/assistant`）
 

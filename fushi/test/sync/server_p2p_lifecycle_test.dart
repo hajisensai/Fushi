@@ -29,9 +29,6 @@ class _FakeP2pPort implements InterconnectP2pHostPort {
   void Function()? onEnsure;
 
   @override
-  bool get available => true;
-
-  @override
   Future<bool> ensure() async {
     onEnsure?.call();
     return true;
