@@ -40,8 +40,9 @@ echo "==> Generating i18n (fushi/tool/gen_i18n.dart)"
 echo "==> git hooks (tool/git_hooks/install.sh)"
 sh tool/git_hooks/install.sh
 
-# Rust 原生库（登记表 native/crates.json 里 `host_test_lib: true` 的 crate，经 tool/native_crates.py 读）是 app 与
-# flutter test 的硬依赖：CMake / Xcode / Gradle 缺库直接构建失败，测试成片报库不可用。按主机平台各编一次；没有 cargo 就失败。
+# Rust 原生库是 app 与 flutter test 的硬依赖：CMake / Xcode / Gradle 缺库直接构建失败（Debug 也一样），测试成片报库不可用。
+# 备哪些由登记表 native/crates.json 派生（`tool/native_crates.py list --host-local <平台>`：flutter test 加载的
+# `host_test_lib`，加上本平台 `required: always` 且随 app 打包的 Rust crate），本脚本不列名字。按主机平台各编一次；没有 cargo 就失败。
 # （Windows 的 tool/native_libs.ps1 读同一份登记表，还会复用兄弟 worktree 的同源码产物；这里只编。）
 # 登记表的 test_features（测试专用的 cargo feature，例：原始 SQL 通道 raw_sql）与 id_audit（另编一份带 ID 审计的库给调试构建 /
 # 测试宿主，不随包）经 `tool/native_crates.py build-env` 变成构建脚本读的环境变量（<CRATE>_FEATURES / <CRATE>_ID_AUDIT_VARIANT，
@@ -51,7 +52,11 @@ sh tool/git_hooks/install.sh
 # 显式跳过：FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1（之后手动跑对应的 build_* 脚本）。
 py=python3
 python3 -c '' >/dev/null 2>&1 || py=python
-native_crates="$("$py" tool/native_crates.py list --host-test | tr '\n' ' ')"
+case "$(uname -s)" in
+  Darwin) platform=macos ;;
+  *) platform=linux ;;
+esac
+native_crates="$("$py" tool/native_crates.py list --host-local "$platform" | tr '\n' ' ')"
 if [ -n "${FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE:-}" ]; then
   echo "WARNING: skipped native/{${native_crates% }} (required); run native/<crate>/build_<platform> before flutter build/test" >&2
 else
@@ -60,9 +65,9 @@ else
     echo "       install Rust (https://rustup.rs) and re-run, or set FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1 to skip explicitly." >&2
     exit 1
   fi
-  case "$(uname -s)" in
-    Darwin) platform=macos; echo "==> native Rust libraries (macOS arm64 dylib)" ;;
-    *) platform=linux; echo "==> native Rust libraries (Linux x64 .so)" ;;
+  case "$platform" in
+    macos) echo "==> native Rust libraries (macOS arm64 dylib)" ;;
+    *) echo "==> native Rust libraries (Linux x64 .so)" ;;
   esac
   for crate in $native_crates; do
     script="$("$py" tool/native_crates.py get "$crate" "build.$platform")"
