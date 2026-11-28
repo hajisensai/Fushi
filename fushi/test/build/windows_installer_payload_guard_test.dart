@@ -19,31 +19,41 @@
 //      门禁的覆盖面也从登记表派生：Windows 上 `required: always`、由 app 的 CMake 从源码编进包的
 //      库（`bundled_by` 不是 `app`；`app` 的那批 Rust 库由 native_crate_registry_guard_test
 //      的出包核对管）一个都不能漏。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
+import '../helpers/native_registry.dart';
 import '../helpers/source_guard.dart';
 
-/// 登记表里 Windows 上 `required: always`、且不是从 prebuilt 打包（`bundled_by != app`）的库：
-/// 库名 → `platforms.windows.artifact`。
-Map<String, String> _windowsSourceBuiltArtifacts(File registryFile) {
-  final Map<String, Object?> registry =
-      jsonDecode(registryFile.readAsStringSync()) as Map<String, Object?>;
-  final Map<String, String> out = <String, String>{};
-  for (final Object? raw in registry['crates']! as List<Object?>) {
-    final Map<String, Object?> crate = raw! as Map<String, Object?>;
-    final Map<String, Object?>? windows =
-        (crate['platforms'] as Map<String, Object?>?)?['windows']
-            as Map<String, Object?>?;
-    if (windows == null) continue;
-    if (windows['required'] != 'always' || windows['bundled_by'] == 'app') {
-      continue;
-    }
-    out[crate['name']! as String] = windows['artifact']! as String;
-  }
-  return out;
+/// 登记表里 Windows 上 `required: always`、且不是从 prebuilt 打包（`bundled_by` 不是 `app`）的库：
+/// 库名 → `platforms.windows.artifact`。经 `tool/native_crates.py` 读（登记表的唯一读取实现）。
+Map<String, String> _windowsSourceBuiltArtifacts(String repo) {
+  final Set<String> fromPrebuilt = nativeCrates(repo, <String>[
+    'list',
+    '--platform',
+    'windows',
+    '--bundled-by',
+    'app',
+  ]).toSet();
+  final Map<String, String> artifactOf = <String, String>{
+    for (final String row in nativeCrates(repo, <String>[
+      'artifacts',
+      'windows',
+    ]))
+      row.split('\t')[0]: row.split('\t')[1],
+  };
+  return <String, String>{
+    for (final String name in nativeCrates(repo, <String>[
+      'list',
+      '--platform',
+      'windows',
+      '--required',
+      'always',
+    ]))
+      if (!fromPrebuilt.contains(name)) name: artifactOf[name]!,
+  };
 }
 
 void main() {
@@ -51,7 +61,7 @@ void main() {
   final File bindingsFile = File(
     '../packages/fushi_dictionary/lib/src/ffi/fushidicts_ffi_bindings.dart',
   );
-  final File registryFile = File('../native/crates.json');
+  final String repo = p.normalize(p.absolute('..'));
 
   test('release-desktop.yml 在 ISCC 之前硬校验核心运行时', () {
     expect(
@@ -90,16 +100,9 @@ void main() {
       isTrue,
       reason: '找不到 ${bindingsFile.path}；守卫的扫描面失效了',
     );
-    expect(
-      registryFile.existsSync(),
-      isTrue,
-      reason: '找不到 ${registryFile.path}；守卫的扫描面失效了',
-    );
 
     // 名字从登记表读，不在测试里硬编码——否则改名时测试会跟着一起「对」，几边一起漂。
-    final Map<String, String> artifacts = _windowsSourceBuiltArtifacts(
-      registryFile,
-    );
+    final Map<String, String> artifacts = _windowsSourceBuiltArtifacts(repo);
     final String? dllName = artifacts['fushidicts'];
     expect(
       dllName,

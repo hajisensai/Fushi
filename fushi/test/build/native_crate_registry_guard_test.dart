@@ -661,6 +661,21 @@ void main() {
     test('tool/bootstrap.sh', () {
       final String sh = maskHashComments(read('tool/bootstrap.sh'));
       expect(sh, contains(r'native_crates.py list --host-local "$platform"'));
+      // 出发布包只编进包的 prebuilt（--host-build），不编只当测试库用的那份（fushidicts 进包的
+      // 由 app 的 CMake / Xcode 阶段从源码编）：两份清单各在 FUSHI_RELEASE_NATIVE 的一支里。
+      final int release = sh.indexOf(
+        r'if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then'
+        '\n'
+        r'''  native_crates="$("$py" tool/native_crates.py list --host-build "$platform"''',
+      );
+      expect(release, greaterThanOrEqualTo(0), reason: '发布模式必须取 --host-build');
+      final int devBranch = sh.indexOf('\nelse\n', release);
+      expect(devBranch, greaterThan(release));
+      expect(
+        sh.substring(devBranch, sh.indexOf('\nfi\n', devBranch)),
+        contains(r'native_crates.py list --host-local "$platform"'),
+        reason: '开发 / 测试主机取 --host-local（随包库 + 主机测试库）',
+      );
       final int cargo = sh.indexOf(
         'if ! command -v cargo >/dev/null 2>&1; then',
       );
@@ -714,8 +729,35 @@ void main() {
         expect(listed, contains('fushi_p2p'), reason: platform);
       }
     });
+    test('出发布包要备的库 = app 直接打包 prebuilt 的必需库，不含只给测试宿主用的 prebuilt', () {
+      for (final String platform in <String>['windows', 'linux', 'macos']) {
+        final List<String> listed = nativeCrates(repo, <String>[
+          'list',
+          '--host-build',
+          platform,
+        ]);
+        expect(listed, <String>[
+          for (final _Crate c in onPlatform(platform, bundledBy: 'app'))
+            if (c.language == 'rust' &&
+                c.platform(platform)!.required == 'always')
+              c.name,
+        ], reason: platform);
+        // 词典引擎进包的那份由 app 的 CMake / Xcode 阶段从源码编：发布构建不再另编一份 prebuilt。
+        expect(listed, isNot(contains('fushidicts')), reason: platform);
+        expect(
+          nativeCrates(repo, <String>['list', '--host-local', platform]),
+          contains('fushidicts'),
+          reason: '$platform：测试宿主要加载它',
+        );
+      }
+    });
     test('Linux 出包脚本经 bootstrap.sh 备库，不另点名 Rust 库去编', () {
       final String sh = maskHashComments(read('tool/linux/build_bundle.sh'));
+      expect(
+        sh,
+        contains('FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh'),
+        reason: '出包走 bootstrap.sh 的发布模式（只编进包的 prebuilt、不带测试 feature）',
+      );
       final int bootstrap = sh.indexOf('bash tool/bootstrap.sh');
       final int build = sh.indexOf('flutter build linux --release');
       expect(bootstrap, greaterThanOrEqualTo(0));
