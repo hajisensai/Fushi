@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi_engine/media/video/media_path_probe.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -804,6 +805,13 @@ void main() {
       // 移动端首次打开视频不弹 Anime4K 提示，且不置 videoAnime4kPromptShown 标记
       // （零副作用，保证桌面端跨平台同步后仍能首次弹出）。
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      // 本用例会真的推入 VideoFushiPage，起播前的 `_relocateSingleMediaPaths` 走有界
+      // 探测 probeMediaPath（BUG-5605）：底层 stat 是真 IO，在 testWidgets 的 FakeAsync
+      // 里永不返回，探测的 2 秒超时 Timer 就一直挂到用例结束（`!timersPending`）。
+      // 用探测模块自带的注入点给一个当场答复的 stat，Timer 随答复取消。
+      debugOverrideMediaPathExists(
+        (String path) => SynchronousFuture<bool>(File(path).existsSync()),
+      );
       try {
         await seedTaggedVideo();
         await tester.pumpWidget(buildApp());
@@ -826,6 +834,7 @@ void main() {
         );
         expect(appModel.prefsRepo.videoAnime4kPromptShown, isFalse);
       } finally {
+        debugOverrideMediaPathExists(null);
         debugDefaultTargetPlatformOverride = null;
       }
     },
