@@ -408,11 +408,11 @@ void main() {
 
     // 执行设备接下了这句话：界面据此不把它还给输入框。
     expect(
-      await session.send(
+      (await session.send(
         '把字幕调大',
         context: const AgentUiContext(scene: 'video', itemTitle: 'X'),
-      ),
-      AgentSendOutcome.delivered,
+      )).fate,
+      AiAgentSendFate.entered,
     );
     await until(
       session,
@@ -580,9 +580,11 @@ void main() {
     );
     expect(session.running, isFalse);
     expect(session.awaitingConfirm, isFalse);
-    // 这时说的话送不到执行设备：下场不是 delivered，界面把它还给输入框。
-    expect(await session.send('还在吗'), AgentSendOutcome.disposed);
-    expect(await session.send('   '), AgentSendOutcome.empty);
+    // 这时说的话送不到执行设备：没进对话，界面把它还给输入框。
+    final AiAgentSendResult lost = await session.send('还在吗');
+    expect(lost.fate, AiAgentSendFate.undelivered);
+    expect(lost.fate.returnsDraft, isTrue);
+    expect((await session.send('   ')).fate, AiAgentSendFate.empty);
   });
 
   test('BUG-4406：会话中途凭据被吊销 → 401 后停止轮询、不再可用；dispose 不发关会话、'

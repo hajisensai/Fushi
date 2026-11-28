@@ -93,6 +93,7 @@ Future<void> _pumpPanel(
 }
 
 class _RecordingController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController {
   final List<String> sent = <String>[];
 
@@ -119,13 +120,13 @@ class _RecordingController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<AgentSendOutcome> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
   }) async {
     sent.add(text);
-    return AgentSendOutcome.delivered;
+    return const AiAgentSendResult(AiAgentSendFate.entered);
   }
 
   @override

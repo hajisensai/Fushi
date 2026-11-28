@@ -38,6 +38,9 @@ class _FakeLibrary extends ChangeNotifier implements AiAgentSessionLibrary {
   bool _running = false;
 
   @override
+  bool get sending => false;
+
+  @override
   bool get running => _running;
   set running(bool value) {
     _running = value;

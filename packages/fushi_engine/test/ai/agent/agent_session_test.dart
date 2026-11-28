@@ -1018,6 +1018,64 @@ void main() {
     expect(update.indexOf('j2'), greaterThan(update.indexOf('j1')));
   });
 
+  test('send 抛错时话进没进对话看错的类型：起了这一轮之后的错包成 '
+      'AgentSendFailedAfterEntry，之前的原样抛', () async {
+    final StateError boom = StateError('tool runtime');
+    final AgentSession session = AgentSession(
+      id: 's1',
+      llm: _CrashingLlm(boom),
+      toolbox: _Toolbox(),
+      host: _Host(),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000),
+    );
+    // 准备抛的：没进对话，原样抛。
+    final StateError prep = StateError('mcp');
+    await expectLater(
+      session.send('hi', prepare: () async => throw prep),
+      throwsA(same(prep)),
+    );
+    expect(session.entries, isEmpty);
+
+    // 这一轮里抛的：用户条目已经在对话里。
+    await expectLater(
+      session.send('把字幕调大'),
+      throwsA(
+        isA<AgentSendFailedAfterEntry>().having(
+          (AgentSendFailedAfterEntry e) => e.error,
+          'error',
+          same(boom),
+        ),
+      ),
+    );
+    expect(session.entries.single.text, '把字幕调大');
+    expect((session.running, session.sending), (false, false));
+
+    // 紧跟的续轮里抛的（这一轮期间任务结束，结果排着）：同样是进了对话之后。
+    final _GatedLlm gated = _GatedLlm();
+    gated.gates[1] = Completer<void>();
+    final AgentSession chained = _gatedSession(gated);
+    final Future<AgentSendOutcome> sent = chained.send('开始');
+    await _settle(() => gated.seen.length == 1);
+    await chained.continueAfterTask('j1', opId: 'jobs.start', succeeded: true);
+    gated.gates[2] = Completer<void>()..completeError(boom);
+    gated.gates[1]!.complete();
+    await expectLater(
+      sent,
+      throwsA(
+        isA<AgentSendFailedAfterEntry>().having(
+          (AgentSendFailedAfterEntry e) => e.error,
+          'error',
+          same(boom),
+        ),
+      ),
+    );
+    expect(
+      chained.entries.where((AgentEntry e) => e.kind == AgentEntryKind.user),
+      hasLength(1),
+    );
+    expect((chained.running, chained.sending), (false, false));
+  });
+
   test('准备期间（prepare）与排队同一口径：停止 / 关掉都作废这句话；准备完才起轮', () async {
     final _GatedLlm llm = _GatedLlm();
     final AgentSession session = _gatedSession(llm);
@@ -1059,6 +1117,28 @@ void main() {
     expect(await session.send(' '), AgentSendOutcome.empty);
     expect(llm.seen, hasLength(1));
   });
+}
+
+/// 每次请求都抛 [failure]：模型客户端以外的异常（不是 [AiChatFailure]，不会被
+/// 记成停止条目）。
+class _CrashingLlm implements AgentLlm {
+  _CrashingLlm(this.failure);
+
+  final StateError failure;
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    throw failure;
+  }
 }
 
 AgentSession _gatedSession(_GatedLlm llm) => AgentSession(

@@ -768,8 +768,8 @@ class AiAgentPage extends StatelessWidget {
             builder: (BuildContext _, Widget? _) => FushiIconButtonControl(
               key: kAiAgentExecutorSwitchKey,
               tooltip: switchExecutorTooltip,
-              // 一轮跑着时不切（与「新对话」同一判据）。
-              onPressed: controller.running ? null : onSwitchExecutor,
+              // 忙着时不切（与「新对话」、输入栏同一判据）。
+              onPressed: controller.busy ? null : onSwitchExecutor,
               icon: const FushiIcon(FushiIcons.devices),
             ),
           ),
@@ -871,8 +871,8 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   /// 用户点掉了上下文 chip：这一场不再带页面上下文。
   bool _contextDropped = false;
 
-  /// 这里交出去的一句话还没有下场（[_send] 还在等）。
-  bool _sendInFlight = false;
+  /// 这里发过一句话：等对话空下来把焦点还给输入框（忙着时输入框是禁用的）。
+  bool _refocusWhenIdle = false;
 
   /// 正在撤销的条目（按钮转圈、防连点）。
   final Set<String> _undoing = <String>{};
@@ -893,16 +893,18 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     super.initState();
     AiAgentConversation._openCount++;
     _controller.addListener(_onChanged);
+    _controller.attachComposer(this);
     final String? prompt = widget.initialPrompt?.take();
-    if (prompt != null) {
-      _input.text = prompt;
-      // 等首帧：发送失败的引导（没指派提供商）要用到挂好的 context。
-      // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
-      WidgetsBinding.instance.addPostFrameCallback((Duration _) {
-        if (mounted) unawaited(_send());
-      });
-      WidgetsBinding.instance.ensureVisualUpdate();
-    }
+    if (prompt != null) _input.text = prompt;
+    // 等首帧：回执的提示（没指派提供商的引导等）要用到挂好的 context。先发随带的
+    // 第一句，再接别的界面实例留下、还没人取的回执（两边都留在输入框里）。
+    // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
+    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+      if (!mounted) return;
+      if (prompt != null) _send();
+      _collectSendReports();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -910,6 +912,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     AiAgentConversation._openCount--;
     _screenText.dispose();
     _controller.removeListener(_onChanged);
+    _controller.detachComposer(this);
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -918,9 +921,13 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
 
   void _onChanged() {
     if (!mounted) return;
-    setState(() {});
+    setState(_collectSendReports);
+    final bool refocus = _refocusWhenIdle && !_controller.busy;
+    if (refocus) _refocusWhenIdle = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
+      if (!mounted) return;
+      if (refocus) _inputFocus.requestFocus();
+      if (!_scroll.hasClients) return;
       unawaited(
         _scroll.animateTo(
           _scroll.position.maxScrollExtent,
@@ -934,50 +941,54 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   AgentUiContext? get _activeContext =>
       _contextDropped ? null : widget.uiContext;
 
-  /// 一轮在跑，或这里交出去的一句话还没有下场（还在准备 / 排在续轮后面）：此时
-  /// 不再发下一句，输入栏给「停止」。
-  bool get _busy => _controller.running || _sendInFlight;
-
-  /// 发一句话。输入框与附件在交出去时取走，**下场由这里消费**：没进对话的（准备 /
-  /// 排队时被停止、对话被换掉、远端没送到、发送抛错）原样还给输入栏
-  /// （[_returnDraft]），不让用户打的字无提示地消失。
-  Future<void> _send() async {
+  /// 发一句话：输入框与附件交给控制器（[AiAgentConversationController.submit]），
+  /// 这里不等它。没进对话的话由控制器记成回执，[_collectSendReports] 还回输入栏——
+  /// 交出它的可能是已经卸载的另一个界面实例（浮层展开成整页）。
+  void _send() {
     final String text = _input.text.trim();
-    if (text.isEmpty || _busy) return;
+    if (text.isEmpty || _controller.busy) return;
     _input.clear();
-    final AiAgentScreenAttachments attached = _screenText.take();
-    setState(() => _sendInFlight = true);
-    bool entered = false;
-    bool noProvider = false;
-    try {
-      final AgentSendOutcome outcome = await _controller.send(
-        text,
-        context: aiAgentContextWithScreenText(_activeContext, attached.text),
-        // 截图只在模型能收图时附上；发送前模型换成了不能收图的，图就不发。
-        images: _controller.acceptsImages
-            ? aiAgentImagesFor(attached.image)
-            : const [],
-      );
-      entered = outcome == AgentSendOutcome.delivered;
-    } on StateError catch (error) {
-      if (error.message != kAiAgentNoProviderError) rethrow;
-      noProvider = true;
-    } finally {
-      if (mounted) {
-        if (!entered) _returnDraft(text, attached);
-        setState(() => _sendInFlight = false);
-      }
-    }
-    if (!mounted) return;
-    if (noProvider) await _guideToProviderSettings(context);
-    if (mounted) _inputFocus.requestFocus();
+    _refocusWhenIdle = true;
+    _controller.submit((
+      text: text,
+      attachments: _screenText.take(),
+    ), context: _activeContext);
   }
 
-  /// 把没进对话的一句话连同随它提交的附件还给输入栏（[returnAiAgentDraft]、
-  /// [AiAgentScreenTextAttachment.restore]）。
-  void _returnDraft(String text, AiAgentScreenAttachments attached) {
-    returnAiAgentDraft(_input, text);
-    _screenText.restore(attached);
+  /// 取走控制器里待处理的发送回执（只有最后挂上的那个输入栏取得到）：没进对话的
+  /// 一句话连同随它提交的附件还给输入栏（[returnAiAgentDraft]、
+  /// [AiAgentScreenTextAttachment.restore]），并按原因给提示；进了对话之后才出错
+  /// 的不还回，只提示。
+  void _collectSendReports() {
+    for (final AiAgentSendReport report in _controller.takeSendReports(this)) {
+      final AiAgentSendResult result = report.result;
+      if (result.fate.returnsDraft) {
+        returnAiAgentDraft(_input, report.draft.text);
+        _screenText.restore(report.draft.attachments);
+      }
+      switch (result.fate) {
+        case AiAgentSendFate.noProvider:
+          unawaited(_guideToProviderSettings(context));
+        case AiAgentSendFate.busy:
+          _showAiAgentMessage(context, t.ai_agent_send_busy);
+        case AiAgentSendFate.failed:
+          _showAiAgentMessage(
+            context,
+            t.ai_agent_send_failed(reason: '${result.error}'),
+          );
+        case AiAgentSendFate.entered:
+          _showAiAgentMessage(
+            context,
+            t.ai_agent_send_error_after_entry(reason: '${result.error}'),
+          );
+        // 停止 / 换对话是用户自己的动作；远端没送到时对话里已有「连不上」的提示。
+        case AiAgentSendFate.stopped ||
+            AiAgentSendFate.closed ||
+            AiAgentSendFate.undelivered ||
+            AiAgentSendFate.empty:
+          break;
+      }
+    }
   }
 
   Future<void> _undo(AgentEntry entry) async {
@@ -1053,7 +1064,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             children: <Widget>[
               if (entries.isEmpty) _emptyState(context),
               for (final AgentEntry entry in entries) _entry(context, entry),
-              if (_busy && !_awaitingUser)
+              if (_controller.busy && !_awaitingUser)
                 FushiStaggeredEntrance(
                   index: 0,
                   child: Padding(
@@ -1114,14 +1125,14 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             FushiIconButtonControl(
               key: kAiAgentExecutorSwitchKey,
               tooltip: widget.switchExecutorTooltip,
-              onPressed: _controller.running ? null : widget.onSwitchExecutor,
+              onPressed: _controller.busy ? null : widget.onSwitchExecutor,
               icon: const FushiIcon(FushiIcons.devices),
             ),
           ?_sessionsButton(context),
           FushiIconButtonControl(
             key: const ValueKey<String>('ai-agent-new-session'),
             tooltip: t.ai_agent_new_session,
-            onPressed: _controller.running
+            onPressed: _controller.busy
                 ? null
                 : () => unawaited(_controller.newSession()),
             icon: const FushiIcon(FushiIcons.add),
@@ -1208,7 +1219,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
           FushiIconButtonControl(
             key: const ValueKey<String>('ai-agent-new-session'),
             tooltip: t.ai_agent_new_session,
-            onPressed: _controller.running
+            onPressed: _controller.busy
                 ? null
                 : () => unawaited(_controller.newSession()),
             icon: const FushiIcon(FushiIcons.add),
@@ -1728,7 +1739,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final bool panel = !glass && !eink;
-    final bool running = _controller.running;
+    final bool busy = _controller.busy;
     final bool acceptsImages = _controller.acceptsImages;
     final AgentUiContext? uiContext = _activeContext;
     final String? contextTitle =
@@ -1737,12 +1748,12 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       key: const ValueKey<String>('ai-agent-input'),
       controller: _input,
       focusNode: _inputFocus,
-      enabled: !running,
+      enabled: !busy,
       autofocus: true,
       minLines: 1,
       maxLines: 4,
       textInputAction: TextInputAction.send,
-      onSubmitted: (_) => unawaited(_send()),
+      onSubmitted: (_) => _send(),
       style: Theme.of(context).textTheme.bodyLarge,
       decoration: InputDecoration(
         hintText: t.ai_agent_input_hint,
@@ -1791,7 +1802,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             (screenTextCaptureSupported || acceptsImages)) ...<Widget>[
           AiAgentScreenTextButton(
             attachment: _screenText,
-            enabled: !running,
+            enabled: !busy,
             keepImage: acceptsImages,
           ),
           if (!panel) SizedBox(width: tokens.spacing.gap / 2),
@@ -1831,7 +1842,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
         ),
         SizedBox(width: panel ? 4 : tokens.spacing.gap),
         // 交出去的话还在准备 / 排队时也给「停止」：停掉它，话回到输入框。
-        if (_busy)
+        if (busy)
           FushiIconButtonControl(
             key: const ValueKey<String>('ai-agent-stop'),
             tooltip: t.ai_agent_stop,
@@ -1843,7 +1854,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
           FushiIconButtonControl.filledTonal(
             key: const ValueKey<String>('ai-agent-send'),
             tooltip: t.ai_agent_send,
-            onPressed: () => unawaited(_send()),
+            onPressed: _send,
             icon: FushiIcon(
               glass ? CupertinoIcons.arrow_up : FushiIcons.forward,
             ),

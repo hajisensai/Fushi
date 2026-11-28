@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_screen_text.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:material_ui/material_ui.dart';

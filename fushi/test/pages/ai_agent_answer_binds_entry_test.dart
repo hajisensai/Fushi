@@ -15,6 +15,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _RecordingController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController {
   _RecordingController(this.entries);
 
@@ -47,11 +48,11 @@ class _RecordingController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<AgentSendOutcome> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
-  }) async => AgentSendOutcome.delivered;
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+  }) async => const AiAgentSendResult(AiAgentSendFate.entered);
   @override
   Future<AgentUndoResult> undoEntry(String entryId) =>
       throw UnimplementedError();

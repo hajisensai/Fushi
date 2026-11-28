@@ -1,21 +1,220 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 
-/// 本机没指派「AI 助手」提供商时 [AiAgentConversationController.send] 抛出的
-/// `StateError` 的 message：界面只认这一条去引导用户配提供商，别的 `StateError`
-/// 不是这回事。
-const String kAiAgentNoProviderError = 'ai_agent_no_provider';
+/// 附进上下文时用的键（模型在 `screenText` 下读到屏幕全文）。
+const String kAiAgentScreenTextKey = 'screenText';
+
+/// 随一句话提交的附件：屏幕文字（进上下文）与截图（作为这句的图片）。
+typedef AiAgentScreenAttachments = ({String? text, Uint8List? image});
+
+/// 用户交出去的一句话：文字加随它提交的附件。没进对话时原样还给输入栏。
+typedef AiAgentDraft = ({String text, AiAgentScreenAttachments attachments});
+
+/// 截图 → 发给模型的图片；没附图时为空表。
+List<AiChatImage> aiAgentImagesFor(Uint8List? image) => image == null
+    ? const <AiChatImage>[]
+    : <AiChatImage>[AiChatImage(bytes: image)];
+
+/// 把屏幕文字并进本句的上下文：[base] 为空（没有页面上下文 / 用户点掉了上下文
+/// chip）时新起一份 `general` 上下文。[screenText] 为空时原样返回 [base]。
+AgentUiContext? aiAgentContextWithScreenText(
+  AgentUiContext? base,
+  String? screenText,
+) {
+  if (screenText == null || screenText.isEmpty) return base;
+  return AgentUiContext(
+    scene: base?.scene ?? 'general',
+    page: base?.page,
+    itemKind: base?.itemKind,
+    itemId: base?.itemId,
+    itemTitle: base?.itemTitle,
+    position: base?.position,
+    extra: <String, Object?>{
+      ...?base?.extra,
+      kAiAgentScreenTextKey: screenText,
+    },
+  );
+}
+
+/// 一场对话此刻在不在忙。对话界面与会话列表都只看 [AiAgentActivityBusy.busy]
+/// 这一个口径，不各自挑 [running] 或 [sending]。
+abstract interface class AiAgentActivity {
+  /// 一轮正在跑（模型请求 / 工具执行 / 等用户点卡片）。
+  bool get running;
+
+  /// 用户交出去的一句话还没有下场：从接下它到它那一轮跑完，含准备（解析 Profile /
+  /// 连外部工具）、排在长任务续轮后面等、以及发往执行设备的请求在途。这段里
+  /// [running] 可以是 false。
+  bool get sending;
+}
+
+extension AiAgentActivityBusy on AiAgentActivity {
+  /// 忙：此时不发下一句、不新建 / 切换对话、不切换执行端，输入栏给「停止」。
+  bool get busy => running || sending;
+}
+
+/// 一句话的下场（[AiAgentConversationController.send]）。
+enum AiAgentSendFate {
+  /// 进了对话：用户条目与模型历史里都有了。它那一轮怎么停的看条目；之后收尾出的
+  /// 错在 [AiAgentSendResult.error]。
+  entered,
+
+  /// 空白的一句，什么都没做。
+  empty,
+
+  /// 没进对话：还在准备 / 排队时用户按了停止。
+  stopped,
+
+  /// 没进对话：这场对话被换掉 / 删掉 / 关掉了。
+  closed,
+
+  /// 没进对话：本机没指派「AI 助手」提供商。
+  noProvider,
+
+  /// 没进对话：上一句还没有下场。
+  busy,
+
+  /// 没进对话：这一次没送到执行设备（远端会话没了 / 没连上 / 请求出错）。
+  undelivered,
+
+  /// 没进对话：准备这一轮时出了错（[AiAgentSendResult.error]）。
+  failed;
+
+  /// 这句话没进对话，要连同附件还给用户。
+  bool get returnsDraft => this != entered && this != empty;
+}
+
+/// [AiAgentConversationController.send] 的结果：话进没进对话（[fate]）与出没出错
+/// （[error]）是两件事——进了对话之后才出的错（存档写库失败、那一轮里模型客户端
+/// 以外的异常、紧跟的续轮出错）仍是 [AiAgentSendFate.entered]，不还回输入栏。
+final class AiAgentSendResult {
+  const AiAgentSendResult(this.fate, {this.error, this.stackTrace});
+
+  final AiAgentSendFate fate;
+
+  /// 出的错；null = 没出错。
+  final Object? error;
+  final StackTrace? stackTrace;
+
+  bool get entered => fate == AiAgentSendFate.entered;
+}
+
+/// 界面经 [AiAgentConversationController.submit] 交出去的一句话的回执：没进对话
+/// （草稿要还回输入栏），或进了对话之后出了错（只提示）。
+final class AiAgentSendReport {
+  const AiAgentSendReport(this.draft, this.result);
+
+  final AiAgentDraft draft;
+  final AiAgentSendResult result;
+}
+
+/// [AiAgentConversationController] 里「一句话在途 / 回执」那一半的唯一实现（本机
+/// 控制器、远端会话共用）：一个控制器同一时刻只有一句话在途（[sending]），在途时
+/// 再 [send] 回 [AiAgentSendFate.busy]；[submit] 把没顺利进对话的话记成回执，等
+/// 此刻挂着的输入栏取走。实现方只写 [deliver]。
+mixin AiAgentSendOutbox on ChangeNotifier {
+  bool _sending = false;
+  bool _outboxDisposed = false;
+  final List<AiAgentSendReport> _reports = <AiAgentSendReport>[];
+
+  /// 此刻挂着的输入栏，后挂的在后。
+  final List<Object> _composers = <Object>[];
+
+  bool get acceptsImages;
+
+  bool get sending => _sending;
+
+  /// 把这句话送进对话并给出准确的下场。**不抛错**：出的错放进结果。只在没有别的
+  /// 话在途时被调用。
+  @protected
+  Future<AiAgentSendResult> deliver(
+    String text, {
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+  });
+
+  Future<AiAgentSendResult> send(
+    String text, {
+    AgentUiContext? context,
+    List<AiChatImage> images = const <AiChatImage>[],
+  }) async {
+    if (_sending) return const AiAgentSendResult(AiAgentSendFate.busy);
+    _sending = true;
+    _outboxChanged();
+    try {
+      return await deliver(text, context: context, images: images);
+    } finally {
+      _sending = false;
+      _outboxChanged();
+    }
+  }
+
+  void submit(AiAgentDraft draft, {AgentUiContext? context}) =>
+      unawaited(_submit(draft, context));
+
+  Future<void> _submit(AiAgentDraft draft, AgentUiContext? context) async {
+    final AiAgentSendResult result = await send(
+      draft.text,
+      context: aiAgentContextWithScreenText(context, draft.attachments.text),
+      // 截图只在模型能收图时附上；发送前模型换成了不能收图的，图就不发。
+      images: acceptsImages
+          ? aiAgentImagesFor(draft.attachments.image)
+          : const <AiChatImage>[],
+    );
+    final bool settled =
+        result.fate == AiAgentSendFate.empty ||
+        (result.entered && result.error == null);
+    if (settled || _outboxDisposed) return;
+    _reports.add(AiAgentSendReport(draft, result));
+    _outboxChanged();
+  }
+
+  void attachComposer(Object composer) => _composers.add(composer);
+
+  void detachComposer(Object composer) {
+    _composers.remove(composer);
+    // 回执改由前一个输入栏接：它要被叫醒。此刻可能正在拆组件树，不能同步通知。
+    if (_reports.isNotEmpty && _composers.isNotEmpty) {
+      scheduleMicrotask(_outboxChanged);
+    }
+  }
+
+  List<AiAgentSendReport> takeSendReports(Object composer) {
+    if (_reports.isEmpty ||
+        _composers.isEmpty ||
+        !identical(_composers.last, composer)) {
+      return const <AiAgentSendReport>[];
+    }
+    final List<AiAgentSendReport> taken = List<AiAgentSendReport>.of(_reports);
+    _reports.clear();
+    return taken;
+  }
+
+  void _outboxChanged() {
+    if (!_outboxDisposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _outboxDisposed = true;
+    super.dispose();
+  }
+}
 
 /// AI 助手对话界面（`AiAgentConversation`）依赖的控制器面：本机会话
 /// （`AiAgentController`）与远端会话（`RemoteAiAgentSession`，整场在已配对电脑 /
 /// 服务端上跑，spec §6.5）各实现一份，界面不区分两者。
 ///
-/// 监听约定：条目、运行状态、待答卡片任何一样变了都要通知监听者（本机控制器把
-/// 待答卡片的变化也并进来）。
-abstract interface class AiAgentConversationController implements Listenable {
+/// 监听约定：条目、运行状态（[running] / [sending]）、待答卡片、待取的发送回执
+/// （[takeSendReports]）任何一样变了都要通知监听者（本机控制器把待答卡片的变化也
+/// 并进来）。
+abstract interface class AiAgentConversationController
+    implements Listenable, AiAgentActivity {
   /// 当前对话的条目（没有会话时为空）。
   List<AgentEntry> get entries;
 
@@ -31,9 +230,6 @@ abstract interface class AiAgentConversationController implements Listenable {
   /// 本场累计费用（币种 → 金额）；执行设备的提供商没填单价时为空。
   Map<String, double> get cost;
 
-  /// 一轮正在跑（模型请求 / 工具执行 / 等用户点卡片）。
-  bool get running;
-
   /// 有一张确认卡片 / 候选卡片在等用户点。
   bool get awaitingConfirm;
   bool get awaitingChoice;
@@ -47,18 +243,36 @@ abstract interface class AiAgentConversationController implements Listenable {
   /// 不能处理：截图只在本机发给本机配的模型。
   bool get acceptsImages;
 
-  /// 说一句话；[images] 只在 [acceptsImages] 时才给。本机没指派提供商时抛
-  /// `StateError(kAiAgentNoProviderError)`。
+  /// 说一句话并等它的下场；[images] 只在 [acceptsImages] 时才给。**不抛错**：话进没
+  /// 进对话看 [AiAgentSendResult.fate]，出的错在 [AiAgentSendResult.error]——两者
+  /// 互不推断（进了对话之后才出的错仍是 [AiAgentSendFate.entered]）。
   ///
-  /// 返回这句话的下场，**调用方必须消费**：不是 [AgentSendOutcome.delivered] /
-  /// [AgentSendOutcome.empty] 就是没进对话（本机：还在准备 / 排队时被停止、或这场
-  /// 对话被换掉、关掉；远端：这一次没送到执行设备——会话没了或没连上，回
-  /// [AgentSendOutcome.disposed]），界面要把这句话连同随它提交的附件还给用户。
-  Future<AgentSendOutcome> send(
+  /// 远端会话只分「执行设备接没接下这次动作」：接下之后那句话在那边被停止 / 作废，
+  /// 互联回包里没有这一项，仍回 [AiAgentSendFate.entered]。
+  ///
+  /// 这是给不带输入栏的调用方（控制通道、无人值守复查）用的；界面一律走 [submit]。
+  Future<AiAgentSendResult> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
   });
+
+  /// 输入栏的发送入口：交出 [draft] 就返回，不等、不抛。屏幕文字并进 [context]，
+  /// 截图只在 [acceptsImages] 时发给模型。
+  ///
+  /// 这句话的下场不归交出它的那个界面实例管（浮层展开成整页、关掉重开，实例就换
+  /// 了）：没进对话的（[AiAgentSendFate.returnsDraft]）与进了对话之后出错的记成
+  /// 回执留在控制器里，由此刻挂着的输入栏 [takeSendReports] 取走。
+  void submit(AiAgentDraft draft, {AgentUiContext? context});
+
+  /// 输入栏挂上 / 卸下时登记（[composer] 只当身份用）。回执只交给最后挂上、还
+  /// 挂着的那一个；一个都没有时留着，等下一个挂上来的取。
+  void attachComposer(Object composer);
+  void detachComposer(Object composer);
+
+  /// 取走待处理的回执（按交出的先后）。[composer] 不是该接的那一个时回空表。
+  /// 有新回执、或该接的输入栏换了人时通知监听者。
+  List<AiAgentSendReport> takeSendReports(Object composer);
 
   Future<AgentUndoResult> undoEntry(String entryId);
 
@@ -83,11 +297,10 @@ abstract interface class AiAgentConversationController implements Listenable {
 /// 执行设备上这台设备发起的会话）加上「正在说的是哪一场」。会话列表界面只依赖这一面。
 ///
 /// 监听约定同 [AiAgentConversationController]：当前会话 / 运行状态变了通知监听者；
-/// 存档列表的变化另走 [sessionsRevision]。
-abstract interface class AiAgentSessionLibrary implements Listenable {
-  /// 一轮正在跑：此时不切换 / 不新建（与「新对话」按钮同一判据），免得半截打断。
-  bool get running;
-
+/// 存档列表的变化另走 [sessionsRevision]。忙着（[AiAgentActivityBusy.busy]）时界面
+/// 不切换 / 不新建，免得半截打断。
+abstract interface class AiAgentSessionLibrary
+    implements Listenable, AiAgentActivity {
   /// 当前这场的 id；还没开过会话（或刚点了新对话、尚未说话）时为 null。
   String? get currentSessionId;
 
