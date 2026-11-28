@@ -1828,9 +1828,10 @@ const Map<String, String> _registered = <String, String>{
       '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
       '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
       '继续抛会跳过遮罩，留下一个关了库却还在跑的界面',
-  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|catch 罩住 FushiDicts.probeDictContent':
-      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败 = 命令失败：'
-      'stderr 写明缺哪个库、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
+  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|on ArgumentError 罩住 FushiDicts.probeDictContent':
+      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（开库 / 绑符号抛的 '
+      'ArgumentError）= 命令失败：stderr 写与服务端启动同一条 ServerDictionaryEngineLoadError（点名库与'
+      '修法）、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
   '5|packages/fushi_rwkv/lib/src/rwkv_sched.dart|is FushiRwkvUnavailableError':
       '错误信封：排程 worker isolate 的 _Failure.of 把异常拆成（是否加载失败, 文案）发回主 isolate，'
       '_Failure.rebuild 按那一位重建 FushiRwkvUnavailableError 再抛给调用方；加载失败照样到达调用方，'
