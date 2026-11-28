@@ -212,6 +212,18 @@ class AiAgentInitialPrompt {
   }
 }
 
+/// 把交出去却没发成的一句话还给输入框（对话输入栏与首页 AI 块共用，两套设计
+/// 系统同一份）。输入框这期间可能已有用户新打的字：**两边都留**——还回来的在前、
+/// 新打的在后，中间换行隔开，光标落在末尾；不覆盖，也不因为有新字就丢掉旧的。
+void returnAiAgentDraft(TextEditingController input, String text) {
+  final String current = input.text;
+  final String merged = current.trim().isEmpty ? text : '$text\n$current';
+  input.value = TextEditingValue(
+    text: merged,
+    selection: TextSelection.collapsed(offset: merged.length),
+  );
+}
+
 /// 整页（浮层右上角「展开成整页」也走这里）。
 Future<void> pushAiAgentPage(
   BuildContext context, {
@@ -813,6 +825,7 @@ class AiAgentConversation extends StatefulWidget {
     this.onExpand,
     this.onSwitchExecutor,
     this.switchExecutorTooltip,
+    this.screenCapture,
     super.key,
   });
 
@@ -837,6 +850,10 @@ class AiAgentConversation extends StatefulWidget {
   /// 「展开成整页」；null = 已是整页。
   final VoidCallback? onExpand;
 
+  /// 「附上屏幕」的截取实现；null = 真截屏。只给组件测试换掉用。
+  @visibleForTesting
+  final AiAgentScreenCapture? screenCapture;
+
   /// 此刻挂着几个对话界面（浮层 / 侧栏 / 整页）。全局快捷键据此不再叠开第二层
   /// （见 `openAiAgentFromShortcut`）。
   static int get openCount => _openCount;
@@ -854,15 +871,20 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   /// 用户点掉了上下文 chip：这一场不再带页面上下文。
   bool _contextDropped = false;
 
+  /// 这里交出去的一句话还没有下场（[_send] 还在等）。
+  bool _sendInFlight = false;
+
   /// 正在撤销的条目（按钮转圈、防连点）。
   final Set<String> _undoing = <String>{};
 
   /// 「附上屏幕文字」（§6.4）：附上的文字只跟下一句走。
-  final AiAgentScreenTextAttachment _screenText = AiAgentScreenTextAttachment(
-    language: () =>
-        appOpContext?.appModel.prefsRepo.screenOcrLanguage ??
-        kScreenOcrFallbackLanguage,
-  );
+  late final AiAgentScreenTextAttachment _screenText =
+      AiAgentScreenTextAttachment(
+        capture: widget.screenCapture,
+        language: () =>
+            appOpContext?.appModel.prefsRepo.screenOcrLanguage ??
+            kScreenOcrFallbackLanguage,
+      );
 
   AiAgentConversationController get _controller => widget.controller;
 
@@ -912,13 +934,23 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   AgentUiContext? get _activeContext =>
       _contextDropped ? null : widget.uiContext;
 
+  /// 一轮在跑，或这里交出去的一句话还没有下场（还在准备 / 排在续轮后面）：此时
+  /// 不再发下一句，输入栏给「停止」。
+  bool get _busy => _controller.running || _sendInFlight;
+
+  /// 发一句话。输入框与附件在交出去时取走，**下场由这里消费**：没进对话的（准备 /
+  /// 排队时被停止、对话被换掉、远端没送到、发送抛错）原样还给输入栏
+  /// （[_returnDraft]），不让用户打的字无提示地消失。
   Future<void> _send() async {
     final String text = _input.text.trim();
-    if (text.isEmpty || _controller.running) return;
+    if (text.isEmpty || _busy) return;
     _input.clear();
     final AiAgentScreenAttachments attached = _screenText.take();
+    setState(() => _sendInFlight = true);
+    bool entered = false;
+    bool noProvider = false;
     try {
-      await _controller.send(
+      final AgentSendOutcome outcome = await _controller.send(
         text,
         context: aiAgentContextWithScreenText(_activeContext, attached.text),
         // 截图只在模型能收图时附上；发送前模型换成了不能收图的，图就不发。
@@ -926,10 +958,26 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             ? aiAgentImagesFor(attached.image)
             : const [],
       );
-    } on StateError {
-      if (mounted) await _guideToProviderSettings(context);
+      entered = outcome == AgentSendOutcome.delivered;
+    } on StateError catch (error) {
+      if (error.message != kAiAgentNoProviderError) rethrow;
+      noProvider = true;
+    } finally {
+      if (mounted) {
+        if (!entered) _returnDraft(text, attached);
+        setState(() => _sendInFlight = false);
+      }
     }
+    if (!mounted) return;
+    if (noProvider) await _guideToProviderSettings(context);
     if (mounted) _inputFocus.requestFocus();
+  }
+
+  /// 把没进对话的一句话连同随它提交的附件还给输入栏（[returnAiAgentDraft]、
+  /// [AiAgentScreenTextAttachment.restore]）。
+  void _returnDraft(String text, AiAgentScreenAttachments attached) {
+    returnAiAgentDraft(_input, text);
+    _screenText.restore(attached);
   }
 
   Future<void> _undo(AgentEntry entry) async {
@@ -1005,7 +1053,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             children: <Widget>[
               if (entries.isEmpty) _emptyState(context),
               for (final AgentEntry entry in entries) _entry(context, entry),
-              if (_controller.running && !_awaitingUser)
+              if (_busy && !_awaitingUser)
                 FushiStaggeredEntrance(
                   index: 0,
                   child: Padding(
@@ -1782,7 +1830,8 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
                 ),
         ),
         SizedBox(width: panel ? 4 : tokens.spacing.gap),
-        if (running)
+        // 交出去的话还在准备 / 排队时也给「停止」：停掉它，话回到输入框。
+        if (_busy)
           FushiIconButtonControl(
             key: const ValueKey<String>('ai-agent-stop'),
             tooltip: t.ai_agent_stop,

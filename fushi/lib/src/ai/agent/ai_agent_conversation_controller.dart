@@ -4,6 +4,11 @@ import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 
+/// 本机没指派「AI 助手」提供商时 [AiAgentConversationController.send] 抛出的
+/// `StateError` 的 message：界面只认这一条去引导用户配提供商，别的 `StateError`
+/// 不是这回事。
+const String kAiAgentNoProviderError = 'ai_agent_no_provider';
+
 /// AI 助手对话界面（`AiAgentConversation`）依赖的控制器面：本机会话
 /// （`AiAgentController`）与远端会话（`RemoteAiAgentSession`，整场在已配对电脑 /
 /// 服务端上跑，spec §6.5）各实现一份，界面不区分两者。
@@ -43,8 +48,13 @@ abstract interface class AiAgentConversationController implements Listenable {
   bool get acceptsImages;
 
   /// 说一句话；[images] 只在 [acceptsImages] 时才给。本机没指派提供商时抛
-  /// `StateError('ai_agent_no_provider')`。
-  Future<void> send(
+  /// `StateError(kAiAgentNoProviderError)`。
+  ///
+  /// 返回这句话的下场，**调用方必须消费**：不是 [AgentSendOutcome.delivered] /
+  /// [AgentSendOutcome.empty] 就是没进对话（本机：还在准备 / 排队时被停止、或这场
+  /// 对话被换掉、关掉；远端：这一次没送到执行设备——会话没了或没连上，回
+  /// [AgentSendOutcome.disposed]），界面要把这句话连同随它提交的附件还给用户。
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],

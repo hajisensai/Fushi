@@ -349,6 +349,37 @@ void main() {
       expect(aiAgentImagesFor(null), isEmpty);
     });
 
+    test('restore：带着附件的那句话没进对话 → 空着的位置填回，这期间新附的留下', () {
+      AiAgentScreenTextAttachment make() {
+        final AiAgentScreenTextAttachment
+        attachment = AiAgentScreenTextAttachment(
+          language: () => 'ja',
+          capture: ({bool keepImage = false, bool recognize = true}) async =>
+              const ScreenTextCaptureResult(ScreenTextCaptureStatus.empty),
+        );
+        addTearDown(attachment.dispose);
+        return attachment;
+      }
+
+      final AiAgentScreenAttachments taken = (text: '旧文字', image: _realPng);
+
+      final AiAgentScreenTextAttachment empty = make();
+      int notified = 0;
+      empty.addListener(() => notified++);
+      empty.restore(taken);
+      expect(empty.text, '旧文字');
+      expect(empty.image, _realPng);
+      expect(notified, 1);
+      // 没东西可还：不通知。
+      empty.restore((text: null, image: null));
+      expect(notified, 1);
+
+      final AiAgentScreenTextAttachment refilled = make()..editText('新文字');
+      refilled.restore(taken);
+      expect(refilled.text, '新文字');
+      expect(refilled.image, _realPng);
+    });
+
     testWidgets('模型不能收图：只附文字，截图不留', (WidgetTester tester) async {
       final AiAgentScreenTextAttachment attachment =
           AiAgentScreenTextAttachment(

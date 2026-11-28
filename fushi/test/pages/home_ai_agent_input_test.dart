@@ -4,6 +4,8 @@
 //
 // 焦点驱动：Tab 把焦点送进输入框，按键（含回车）一律走 sendKeyEvent；软键盘的
 // 「发送」另走 text input 的 send 动作。
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
@@ -31,13 +33,17 @@ ThemeData _theme() => buildFushiThemeData(
 /// 记下 [HomeAiAgentOpener] 的每次调用（值 = initialPrompt）。[opened] = 浮层
 /// 是否真的开了（false 模拟没指派提供商、只引导去设置）。
 class _OpenerSpy {
-  _OpenerSpy({this.opened = true});
+  _OpenerSpy({this.opened = true, this.gate});
 
   final bool opened;
+
+  /// 给了就等它完成才返回（模拟引导去设置期间用户接着在首页打字）。
+  final Completer<void>? gate;
   final List<String?> prompts = <String?>[];
 
   Future<bool> call(BuildContext context, {String? initialPrompt}) async {
     prompts.add(initialPrompt);
+    await gate?.future;
     return opened;
   }
 }
@@ -113,12 +119,13 @@ class _RecordingController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<void> send(
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
   }) async {
     sent.add(text);
+    return AgentSendOutcome.delivered;
   }
 
   @override
@@ -201,6 +208,29 @@ void main() {
 
     expect(spy.prompts, <String?>['整理一下书架']);
     expect(tester.widget<EditableText>(_field).controller.text, '整理一下书架');
+  });
+
+  testWidgets('浮层没开、这期间输入框又有了新字：还回来的与新打的都留下', (WidgetTester tester) async {
+    final Completer<void> gate = Completer<void>();
+    final _OpenerSpy spy = _OpenerSpy(opened: false, gate: gate);
+    await _pumpPanel(tester, spy, _SinkLog());
+
+    await _tabIntoField(tester);
+    await tester.enterText(_field, '整理一下书架');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(tester.widget<EditableText>(_field).controller.text, isEmpty);
+
+    await tester.enterText(_field, '顺便看看视频库');
+    await tester.pump();
+    gate.complete();
+    await tester.pump();
+
+    expect(
+      tester.widget<EditableText>(_field).controller.text,
+      '整理一下书架\n顺便看看视频库',
+    );
   });
 
   testWidgets('软键盘「发送」动作同样带 initialPrompt', (WidgetTester tester) async {

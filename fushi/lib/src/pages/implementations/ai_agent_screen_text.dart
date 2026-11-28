@@ -124,6 +124,20 @@ class AiAgentScreenTextAttachment extends ChangeNotifier {
     return value;
   }
 
+  /// 把 [take] 取走的附件还回来：带着它的那句话没进对话（见
+  /// `AiAgentConversationController.send` 的返回值）。文字、截图各只有一份的位置：
+  /// 这期间用户又附了新的，新的留下（与「再截一次换掉上一次」同一口径），空着的
+  /// 位置才填回。
+  void restore(AiAgentScreenAttachments taken) {
+    if (_disposed) return;
+    final String? text = _text ?? taken.text;
+    final Uint8List? image = _image ?? taken.image;
+    if (text == _text && image == _image) return;
+    _text = text;
+    _image = image;
+    _notify();
+  }
+
   /// 用户点掉了文字 chip。
   void clear() {
     if (_text == null) return;

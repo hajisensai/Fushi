@@ -295,19 +295,24 @@ class RemoteAiAgentSession extends ChangeNotifier
   @override
   bool get acceptsImages => false;
 
+  /// 下场只分「执行设备接下了这次动作」与否：接下之后那句话在那边被停止 / 作废，
+  /// 互联回包里没有这一项，这里看不出来（仍回 delivered）。没送到（会话没了 / 没
+  /// 连上 / 请求出错）回 [AgentSendOutcome.disposed]，界面据此把话还给输入框；请求
+  /// 出错时对端有没有收到无从得知，宁可让用户看到两份也不丢他打的字。
   @override
-  Future<void> send(
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
-  }) {
+  }) async {
     final String trimmed = text.trim();
-    if (trimmed.isEmpty) return Future<void>.value();
-    return _act(<String, Object?>{
+    if (trimmed.isEmpty) return AgentSendOutcome.empty;
+    final bool accepted = await _act(<String, Object?>{
       'type': 'text',
       'text': trimmed,
       if (context != null) 'context': context.toJson(),
     });
+    return accepted ? AgentSendOutcome.delivered : AgentSendOutcome.disposed;
   }
 
   @override
@@ -432,17 +437,20 @@ class RemoteAiAgentSession extends ChangeNotifier
     unawaited(_pollLoop(_generation));
   }
 
-  Future<void> _act(Map<String, Object?> action) async {
-    if (_disposed) return;
+  /// 把一个动作发给执行设备；返回对端有没有接下（应答回来了）。
+  Future<bool> _act(Map<String, Object?> action) async {
+    if (_disposed) return false;
     final String? id = _id;
     if (_lost || id == null) {
       _markUnavailable();
-      return;
+      return false;
     }
     try {
       _apply(await _client.act(_target, id, action));
+      return true;
     } on Object catch (error) {
       _onError(error, 'act');
+      return false;
     }
   }
 

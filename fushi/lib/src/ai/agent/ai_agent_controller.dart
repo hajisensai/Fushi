@@ -383,7 +383,7 @@ class AiAgentController extends ChangeNotifier
     final AgentSession? existing = _session;
     if (existing != null) return existing;
     final AiProviderConfig? provider = resolveAiAgentProvider(settings);
-    if (provider == null) throw StateError('ai_agent_no_provider');
+    if (provider == null) throw StateError(kAiAgentNoProviderError);
     _scene = scene;
     final AgentSession session = AgentSession(
       id: _newSessionId(),

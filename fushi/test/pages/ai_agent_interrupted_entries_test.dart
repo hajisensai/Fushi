@@ -44,11 +44,11 @@ class _RestoredController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<void> send(
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
-  }) async {}
+  }) async => AgentSendOutcome.delivered;
   @override
   Future<AgentUndoResult> undoEntry(String entryId) =>
       throw UnimplementedError();
