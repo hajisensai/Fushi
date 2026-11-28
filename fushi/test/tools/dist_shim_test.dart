@@ -39,12 +39,17 @@ void main() {
   String workerHome() => home.path.replaceAll(r'\', '/');
 
   /// Runs the shim; [request] null means run by hand (the owner's switch).
-  ProcessResult shim(String? request, {List<String> args = const <String>[]}) {
+  ProcessResult shim(
+    String? request, {
+    List<String> args = const <String>[],
+    Map<String, String> environment = const <String, String>{},
+  }) {
     final Map<String, String> env = <String, String>{
       for (final MapEntry<String, String> e in Platform.environment.entries)
         if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
       'FUSHI_WORKER_HOME': workerHome(),
       'SSH_ORIGINAL_COMMAND': ?request,
+      ...environment,
     };
     return Process.runSync(
       bash,
@@ -109,6 +114,52 @@ void main() {
     expect(shim('finish 1 $_runA').exitCode, 0);
     expect(shim('lock 1 $_runB').exitCode, 0);
   });
+
+  test('prepare: a checkout of the snapshot that hangs is ended at its ceiling, '
+      'reports while it runs, and gives the lock up', () {
+    expect(shim('lock 1 $_runA').exitCode, 0);
+    final String lockDir = '${workerHome()}/work/.git/fushi-dist/lock';
+    expect(Directory(lockDir).existsSync(), isTrue);
+    // A `git` in front of the real one (the owner's ~/.fushi-worker/path)
+    // whose checkout never comes back.
+    final String real =
+        '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+            .trim();
+    final Directory bin = Directory('${home.path}/bin')..createSync();
+    final String pidFile = '${workerHome()}/hung.pid';
+    File('${bin.path}/git').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; '
+      'exec sleep 300; fi\n'
+      'exec "$real" "\$@"\n',
+    );
+    Process.runSync(bash, <String>['-c', 'chmod +x "\$1"', '-', bin.path]);
+    final String binPath =
+        '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path]).stdout}'
+            .trim();
+    File('${home.path}/path').writeAsStringSync('$binPath\n');
+
+    final ProcessResult r = shim(
+      'prepare 1 ${'a' * 40}',
+      environment: <String, String>{
+        'DIST_CHECKOUT_MAX': '4',
+        'DIST_ALIVE_EVERY': '1',
+      },
+    );
+    expect(r.exitCode, 76, reason: '${r.stdout}\n${r.stderr}');
+    expect('${r.stdout}', contains('.. checkout: 1s in'));
+    expect(
+      '${r.stderr}'.trim().split('\n').last,
+      'stalled: checkout ran past its 4s ceiling and was killed',
+    );
+    expect(Directory(lockDir).existsSync(), isFalse);
+    final String hung = File(pidFile).readAsStringSync().trim();
+    expect(
+      Process.runSync(bash, <String>['-c', 'kill -0 $hung']).exitCode,
+      isNot(0),
+      reason: 'the hung checkout (pid $hung) outlived the step',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('slots beyond the owner\'s MAX_SLOTS are not offered', () {
     refused('lock 2 $_runA');
@@ -439,7 +490,14 @@ wait "\$pid"
           reason: 'pid $pid outlived worker_kill.sh',
         );
       }
-      expect(File('${state.path}/holder').existsSync(), isFalse);
+      // Nothing of the batch is left in the state but what this test wrote.
+      expect(
+        state.listSync().map(
+          (FileSystemEntity e) =>
+              e.uri.pathSegments.lastWhere((String s) => s.isNotEmpty),
+        ),
+        <String>['child'],
+      );
     },
     skip: Platform.isWindows
         ? 'the POSIX branch; on Windows it ends the tree with taskkill /F'

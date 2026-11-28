@@ -35,7 +35,9 @@
 //     still uses CPU time; a holder whose caller is gone, or whose whole
 //     tree used none for kHeavyIdleLimit, is ended (HeavyLeaseGuard) -- the
 //     OS lock and, through the Job's kill-on-close, every process it
-//     started go with it.
+//     started go with it. The caller half does not need a slot: a lease
+//     taken on a lane without one (FUSHI_HEAVY=off, CI, nested) is guarded
+//     the same way, since those runs have no Job to end them.
 // Nothing ever "runs anyway", and nothing gives up by default: a run waits in
 // the queue until it is admitted (owner's call, 2026-10-03). An explicit wait
 // limit is still honoured: past it the run fails and says why.
@@ -147,9 +149,15 @@ class HeavyLease {
   /// instead of leaving the process at once: a holder that has more to
   /// clean up than the lease and its own children (a command to kill and
   /// record, remote runs to stop) sets it, and then has to end the run
-  /// itself.
-  set onLost(void Function(HeavyLeaseLoss why) handler) =>
-      _guard?.onLost = handler;
+  /// itself. Every lease has a guard until [release], also one without a
+  /// slot ([skipReason]): only its idle limit needs a slot.
+  set onLost(void Function(HeavyLeaseLoss why) handler) {
+    final HeavyLeaseGuard? guard = _guard;
+    if (guard == null) {
+      throw StateError('onLost set on a released lease');
+    }
+    guard.onLost = handler;
+  }
 
   /// Environment for children: nested tools see the lease as already held.
   Map<String, String> get childEnvironment => slot == null
@@ -360,8 +368,9 @@ Future<void> _admissionChain = Future<void>.value();
 /// [callerGone] says the caller is gone, checked before every admission
 /// attempt; by default that is this process's own [HeavyCallerWatch], so
 /// every tool that takes a lease is bound to its caller, queued or admitted.
-/// Once admitted the slot is watched by a [HeavyLeaseGuard] until
-/// [HeavyLease.release]: the caller as above, and the CPU time of the
+/// The lease that comes back is watched by a [HeavyLeaseGuard] until
+/// [HeavyLease.release]: the caller as above -- also on a lane that takes no
+/// slot ([heavyLeaseSkipReason]) -- and, for a held slot, the CPU time of the
 /// process's Job Object ([joinHeavyJob]) against [idleLimit] -- null for a
 /// holder that keeps its slot while it waits on other machines.
 /// Under a [waitMax], a queued run that is predicted not to get a slot in
@@ -386,38 +395,40 @@ Future<HeavyLease> acquireHeavyLease({
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
   final void Function(String) say = log ?? (String l) => stderr.writeln(l);
-  final String? skip = heavyLeaseSkipReason(env);
-  if (skip != null) {
-    return HeavyLease._(slot: null, skipReason: skip, waited: Duration.zero);
-  }
   if (callerGone == null) {
     final HeavyCallerWatch own = _ownCaller ??=
         HeavyCallerWatch.forThisProcess();
     if (own.watching) callerGone = own.gone;
   }
-  final HeavyLease lease = await _acquire(
-    need: need,
+  final String? skip = heavyLeaseSkipReason(env);
+  final HeavyLease lease = skip != null
+      ? HeavyLease._(slot: null, skipReason: skip, waited: Duration.zero)
+      : await _acquire(
+          need: need,
+          label: label,
+          worktreeRoot: worktreeRoot,
+          runKey: runKey,
+          waitMax: waitMax,
+          rival: rival,
+          callerGone: callerGone,
+          say: say,
+          env: env,
+          readMemory: readMemory,
+          poll: poll,
+          typicalRuns: typicalRuns,
+        );
+  // Every lease is bound to the caller, with a slot or without: a run that
+  // needs no lease (FUSHI_HEAVY=off, CI, nested under a holder) is no less
+  // pointless once nobody reads its result, and off / CI have no Job Object
+  // that would end it either. The idle limit is a held slot's alone -- a run
+  // without one keeps nothing from anybody.
+  lease._guard = HeavyLeaseGuard(
     label: label,
-    worktreeRoot: worktreeRoot,
-    runKey: runKey,
-    waitMax: waitMax,
-    rival: rival,
     callerGone: callerGone,
-    say: say,
-    env: env,
-    readMemory: readMemory,
-    poll: poll,
-    typicalRuns: typicalRuns,
+    cpuTime: lease.slot == null ? null : _joinedJob?.cpuTime,
+    idleLimit: idleLimit,
+    every: guardEvery,
   );
-  if (lease.slot != null) {
-    lease._guard = HeavyLeaseGuard(
-      label: label,
-      callerGone: callerGone,
-      cpuTime: _joinedJob?.cpuTime,
-      idleLimit: idleLimit,
-      every: guardEvery,
-    );
-  }
   return lease;
 }
 

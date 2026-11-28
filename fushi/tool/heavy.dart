@@ -573,11 +573,13 @@ Future<void> main(List<String> args) async {
           );
           _killTree(p);
         });
-  // The slot's guard (heavy_lease.dart HeavyLeaseGuard) found the holder
-  // lost: the caller went while it runs (nobody reads the result), or the
-  // command's whole tree used no CPU time for kHeavyIdleLimit (hung). The
-  // command is killed here so the run still gets its history line; the Job's
-  // kill-on-close only fires once this process ends.
+  // The lease's guard (heavy_lease.dart HeavyLeaseGuard) found the run lost:
+  // the caller went while it runs (nobody reads the result) -- watched with
+  // or without a slot, so also under FUSHI_HEAVY=off / CI / a nested lease --
+  // or, holding a slot, the command's whole tree used no CPU time for
+  // kHeavyIdleLimit (hung). The command is killed here so the run still gets
+  // its history line; the Job's kill-on-close only fires once this process
+  // ends, and off / CI have no Job at all.
   bool callerLeft = false;
   bool idleCut = false;
   lease.onLost = (HeavyLeaseLoss why) {

@@ -447,6 +447,53 @@ void main() {
       expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
     });
 
+    // A lane without a slot has no Job Object to end the run either (off,
+    // CI), so the caller is all that tells it nobody waits any more.
+    for (final MapEntry<String, Map<String, String>> lane
+        in <String, Map<String, String>>{
+          'FUSHI_HEAVY=off': <String, String>{'FUSHI_HEAVY': 'off'},
+          'CI': <String, String>{'CI': 'true'},
+          'held by parent pid 4242': <String, String>{kHeavyLeaseEnv: '4242'},
+        }.entries) {
+      test('a lease without a slot (${lane.key}) is bound to the caller all '
+          'the same', () async {
+        bool gone = false;
+        final HeavyLease lease = await acquireHeavyLease(
+          need: heavyNeedFor(HeavyKind.test),
+          label: 'no slot',
+          environment: <String, String>{...env(1), ...lane.value},
+          readMemory: () => roomy,
+          guardEvery: const Duration(milliseconds: 20),
+          log: (_) {},
+          callerGone: () => gone,
+        );
+        addTearDown(lease.release);
+        expect(lease.slot, isNull);
+        expect(lease.skipReason, lane.key);
+        final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+        lease.onLost = lost.add;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(lost, isEmpty);
+        gone = true;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
+      });
+    }
+
+    test('a handler for a loss cannot be set on a lease that is no longer '
+        'watched: it would never be called', () async {
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'released',
+        environment: <String, String>{...env(1), 'FUSHI_HEAVY': 'off'},
+        readMemory: () => roomy,
+        log: (_) {},
+        callerGone: () => false,
+      );
+      lease.release();
+      expect(() => lease.onLost = (_) {}, throwsStateError);
+    });
+
     test('a released slot is no longer watched', () async {
       bool gone = false;
       final HeavyLease lease = await acquireHeavyLease(
