@@ -13,7 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:material_ui/material_ui.dart';
 
 /// 日期 / 时间选择的设计系统分派入口（页面层不写裸 `showDatePicker` /
-/// `showTimePicker`，守卫 `m3e_raw_component_ratchet_guard_test.dart`）。
+/// `showTimePicker`，analyzer 规则 `fushi_no_raw_design_controls`）。
 ///
 /// - MD3（M3E）：原样调 SDK 的 [showDatePicker] / [showTimePicker]，参数一一透传，
 ///   外观与行为与直接调用一字不差。

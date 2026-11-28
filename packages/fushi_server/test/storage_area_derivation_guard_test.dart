@@ -9,8 +9,10 @@ import '../../../fushi/test/helpers/storage_derivation_scan.dart';
 
 /// D1 守卫（服务端半边）：`data_dir` 下的目录从登记表（[kServerStorageAreas]）派生。
 ///
-/// 服务端还有一批派生点没迁（布局与 app 分叉，统一要搬迁存量目录，见 PR #4624 的
-/// 「未迁完」）。这里用只减不增的棘轮把它们卡住：新增一个「数据根 + 字面量」就红。
+/// 与 app 侧守卫用**同一条**判据（`storage_derivation_scan.dart` 的 [rootDerivations]：
+/// 「根的路径 + 分隔 + 任意段」）。服务端存量的目录已经全部登记成区域（两个宿主都有的
+/// 在引擎，服务端独有的在 [ServerStorageArea]）；剩下的派生点按原因列在
+/// [_knownRootDerivations]，只许减。
 void main() {
   late final List<File> sources = dartSourcesUnder('lib');
 
@@ -18,69 +20,78 @@ void main() {
     expect(sources.length, greaterThanOrEqualTo(80), reason: '实测 110 左右');
   });
 
-  test('已登记区域的目录名不在登记表之外的路径构造里手写（只减不增）', () {
+  test('已登记区域的目录名不在登记表之外的路径构造里手写', () {
     final Set<String> areaNames = <String>{
       for (final StorageArea a in kServerStorageAreas.areas) ...a.topLevelNames,
     };
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(
-      actual: registeredNameLiterals(
+    expect(
+      registeredNameLiterals(
         sources,
         areaNames: areaNames,
         registryFiles: const <String>{'lib/src/server_paths.dart'},
       ),
-      baseline: _registeredNameBaseline,
-    );
-    expect(
-      diff.added,
       isEmpty,
-      reason: '拼路径时手写了已登记区域的目录名，改成从 ServerPaths / 区域取：${diff.added}',
-    );
-    expect(
-      diff.stale,
-      isEmpty,
-      reason: '已经迁走，从 _registeredNameBaseline 里删掉：${diff.stale}',
+      reason: '拼路径时手写了已登记区域的目录名，改成从 ServerPaths / 区域取',
     );
   });
 
-  test('未登记的「数据根 + 字面量」派生点只减不增', () {
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(
-      actual: rootLiteralDerivations(sources),
-      baseline: _rootLiteralBaseline,
+  test('没有不经登记表从数据根手拼的目录 / 状态文件', () {
+    final ({DerivationCounts added, DerivationCounts stale}) diff = ratchetDiff(
+      actual: rootDerivations(sources),
+      baseline: _knownRootDerivations,
     );
     expect(
       diff.added,
       isEmpty,
       reason:
-          '新增了「数据根 .path + 字面量」的目录派生点。先在 server_paths.dart 登记成 '
-          'ServerStorageArea，再经 ServerPaths 取；不要往基线里加：${diff.added}',
+          '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
+          'EngineStorageArea / HostSubsystemArea，服务端独有的放 server_paths.dart 的 '
+          'ServerStorageArea），再经 ServerPaths.area / hostArea 取。'
+          '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
+          '基线：\n'
+          '${describeRootDerivations(sources, diff.added)}',
     );
     expect(
       diff.stale,
       isEmpty,
-      reason: '已经迁走，从 _rootLiteralBaseline 里删掉：${diff.stale}',
+      reason: '已经迁走，从 _knownRootDerivations 里删掉：${diff.stale}',
     );
+  });
+
+  test('两个宿主都有的子系统在服务端都有落点，且落点互不相同', () {
+    expect(
+      kServerHostAreas.areas.map((PlacedHostArea a) => a.declaration).toSet(),
+      HostSubsystemArea.values.toSet(),
+    );
+    // 构造期校验（重复 id / 重复落点 / 缓存根下放非缓存区域）在这里触发。
+    expect(kServerStorageAreas.areas, isNotEmpty);
   });
 }
 
-/// 路径构造里手写的已登记区域名（存量；现在一处都没有，保持为空）。
-const Map<String, Set<String>> _registeredNameBaseline =
-    <String, Set<String>>{};
-
-/// 未登记的「数据根 + 字面量」派生点（存量；只减不增）。
-const Map<String, Set<String>> _rootLiteralBaseline = <String, Set<String>>{
-  'lib/src/admin/admin_api.dart': <String>{'upload_ledger.json'},
-  'lib/src/anki_landing.dart': <String>{'anki_sync'},
-  'lib/src/commands/media_server_commands.dart': <String>{'media_server'},
-  'lib/src/commands/ocr_commands.dart': <String>{'manga_panel_detector'},
-  'lib/src/commands/subs_commands.dart': <String>{'cli'},
-  'lib/src/commands/sync_commands.dart': <String>{'interconnect_client'},
-  'lib/src/download_host.dart': <String>{'downloads', 'manual_torrents'},
-  'lib/src/headless_host.dart': <String>{
-    'fushidicts',
-    'graphic_sub_tracks',
-    'screen_ocr',
+/// 服务端存量的「根 + 段」派生点，按（文件，段文本，处数）记（只许减：同一个文件里再写
+/// 一处段文本相同的也算新增）。
+///
+/// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp`
+///   三个根就是在这里定义的，不是根下面的区域。
+/// - `backup/server_backup.dart`：`<tmp>/backup-<时间戳>.db` 是备份时主库的一次性快照
+///   （临时根整根是缓存）；`p.basename(e.path)` / `name`（两处：换进去的目标与换下来
+///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
+///   条目，不是派生新落点）。
+/// - `commands/ocr_commands.dart`：`cacheDir` 是 OCR 服务解析出来的页缓存目录（跟着图片
+///   目录走，不在任何根下），名字像根而已。
+const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
+  'lib/src/server_paths.dart': <String, int>{
+    'documents': 1,
+    'support': 1,
+    'tmp': 1,
   },
-  'lib/src/leaderboard_store.dart': <String>{'leaderboard'},
+  'lib/src/backup/server_backup.dart': <String, int>{
+    r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'": 1,
+    'p.basename(e.path)': 1,
+    'name': 2,
+  },
+  'lib/src/commands/ocr_commands.dart': <String, int>{
+    'ocrPageCacheFileName(name)': 1,
+    'ocrPageCacheFileName(page.relativeUrl)': 1,
+  },
 };

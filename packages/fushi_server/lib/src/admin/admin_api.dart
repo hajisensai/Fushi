@@ -72,6 +72,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
 shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
   status,
@@ -98,7 +99,7 @@ class AdminApi {
     http.Client Function()? btSiteProbeClient,
     DictArchiveImporter? dictionaryImporter,
   }) : uploads = UploadStore(
-         ledgerFile: File(p.join(ctx.paths.support.path, 'upload_ledger.json')),
+         ledgerFile: File(ctx.paths.area(ServerStorageArea.uploadLedger).path),
          quotaBytes: ctx.config.uploadQuotaBytes,
        ),
        _btSiteProbeClient = btSiteProbeClient ?? createAppHttpIoClient,

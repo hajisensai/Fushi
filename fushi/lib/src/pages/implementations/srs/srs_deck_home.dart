@@ -2339,7 +2339,7 @@ Future<void> _showDeckMenu(
   }
 }
 
-/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 引擎不可用 / 空库）：首页根层树的最前面。
+/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 空库）：首页根层树的最前面。
 List<Widget> _srsDeckBanners(
   BuildContext context, {
   required SrsDeckListData data,

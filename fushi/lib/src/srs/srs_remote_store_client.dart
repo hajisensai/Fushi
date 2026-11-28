@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 export 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteStoreError, SrsRemoteWireError;
@@ -1278,8 +1279,7 @@ class SrsRemoteMediaStore extends SrsMediaStore {
   /// [hostId] 那台主机的缓存目录。
   static Directory directoryFor(Directory tempRoot, String hostId) => Directory(
     p.join(
-      tempRoot.path,
-      'srs_remote_media',
+      AppStorageArea.srsRemoteMediaTemp.pathUnder(tempRoot.path),
       hostId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_'),
     ),
   );

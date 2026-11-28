@@ -358,7 +358,7 @@ void main() {
       final Completer<void> gate = Completer<void>();
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -404,7 +404,7 @@ void main() {
       int runs = 0;
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -439,7 +439,7 @@ void main() {
     test('解码不了的编码 → GraphicSubtitleTrackExportUnsupported（端点 415）', () {
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -492,7 +492,23 @@ void main() {
       final String src = File(
         'lib/src/sync/fushi_server_controller.dart',
       ).readAsStringSync();
-      expect(src.contains('exportGraphicSubtitleTrackForInterconnect'), isTrue);
+      // 缺省值是 app 那一份导出器（引擎的 InterconnectGraphicSubtitleExporter，与
+      // 无头服务端同一个类），导出缓存落登记的区域。
+      final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        flat,
+        contains(
+          'graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export',
+        ),
+      );
+      expect(
+        flat,
+        contains(
+          '_appGraphicSubtitleExporter = InterconnectGraphicSubtitleExporter( '
+          'locateExportDirectory: () => AppPaths.areaDirectory( '
+          'kAppHostAreas[HostSubsystemArea.graphicSubTracks], ), )',
+        ),
+      );
       expect(
         src.contains(
           '..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter',

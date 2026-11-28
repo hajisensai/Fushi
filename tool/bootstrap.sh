@@ -27,6 +27,10 @@ fi
 echo "==> flutter pub get (fushi/)"
 (cd fushi && flutter pub get)
 
+# Packages outside the workspace resolution (the analyzer plugin): list and
+# reasons in the script.
+bash tool/pub_get_standalone.sh
+
 echo "==> Applying pub-cache patches"
 bash ci/apply-patches.sh
 

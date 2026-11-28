@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
+import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_session_archive.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
@@ -20,6 +21,8 @@ import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
+import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
+import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 
@@ -87,6 +90,46 @@ class _CountingLlm implements AgentLlm {
     await _onRequest();
     return _inner.chat(messages, tools);
   }
+}
+
+/// 模型请求等 [gate] 放开；[failure] 非空时抛它（不是 [AiChatFailure]：模型客户端
+/// 以外的异常）。
+class _ScriptedLlm implements AgentLlm {
+  Completer<void>? gate;
+  StateError? failure;
+  int requests = 0;
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    requests++;
+    await gate?.future;
+    final StateError? error = failure;
+    if (error != null) throw error;
+    return const AiChatTurn(text: 'ok', toolCalls: <AiChatToolCall>[]);
+  }
+}
+
+/// 没有 server 的 MCP 工具箱：`prepare` 抛 [failure]（连外部工具出错）。
+class _FailingMcp extends McpClientToolbox {
+  _FailingMcp(this.failure)
+    : super(
+        servers: () => const <McpServerConfig>[],
+        connect: (McpServerConfig _) => throw UnsupportedError('没有 server'),
+      );
+
+  final StateError failure;
+
+  @override
+  Future<void> prepare() async => throw failure;
 }
 
 AiChatTurn _call(
@@ -928,11 +971,11 @@ void main() {
         llmGates[4] = gate.future;
         expect(await c.resume(sessionId), isTrue);
         await until(() async => llmRequests == 4);
-        final Future<AgentSendOutcome> sent = c.send('接着做下一步');
+        final Future<AiAgentSendResult> sent = c.send('接着做下一步');
         expect(c.sending, isTrue);
 
         await leave(c, otherId);
-        expect(await sent, AgentSendOutcome.cancelled);
+        expect((await sent).fate, AiAgentSendFate.stopped);
         expect(c.sending, isFalse);
         gate.complete();
         await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -946,18 +989,126 @@ void main() {
     test('准备期间（认 Profile / 连 MCP）按停止或换对话：这句话同样作废；之后再说照常', () async {
       final AiAgentController c = taskController(const <AiChatTurn>[]);
       addTearDown(c.dispose);
-      final Future<AgentSendOutcome> stopped = c.send('你好');
+      final Future<AiAgentSendResult> stopped = c.send('你好');
       c.cancel();
-      expect(await stopped, AgentSendOutcome.cancelled);
-      final Future<AgentSendOutcome> left = c.send('你好');
+      expect((await stopped).fate, AiAgentSendFate.stopped);
+      final Future<AiAgentSendResult> left = c.send('你好');
       await c.newSession();
-      expect(await left, AgentSendOutcome.cancelled);
+      expect((await left).fate, AiAgentSendFate.stopped);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(llmRequests, 0);
       expect(c.entries, isEmpty);
 
-      expect(await c.send('你好'), AgentSendOutcome.delivered);
+      expect((await c.send('你好')).fate, AiAgentSendFate.entered);
       expect(llmRequests, 1);
+    });
+  });
+
+  group('send 不抛错：话进没进对话（fate）与出没出错（error）分开给', () {
+    AiAgentController scripted(
+      _ScriptedLlm llm, {
+      McpClientToolbox? mcp,
+      bool provider = true,
+    }) {
+      final AiAgentController c = AiAgentController.forTesting(
+        database: db,
+        settings: _Settings(<AiProviderConfig>[
+          if (provider)
+            AiProviderConfig(
+              id: 'p1',
+              presetId: 'openai',
+              name: 'test',
+              baseUrl: Uri.parse('https://api.openai.com/v1'),
+              apiKeys: const <AiApiKey>[AiApiKey('sk-test')],
+              model: 'gpt-test',
+              protocol: AiWireProtocol.openAiCompatible,
+            ),
+        ]),
+        opContext: OpContext(ref: _UnusedRef()),
+        invoker: _invoker(store, deleted),
+        llmFactory: (AiProviderConfig _) => llm,
+        mcpToolbox: mcp,
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('没指派提供商：回 noProvider，不抛、不开会话', () async {
+      final _ScriptedLlm llm = _ScriptedLlm();
+      final AiAgentController c = scripted(llm, provider: false);
+      final AiAgentSendResult result = await c.send('你好');
+      expect((result.fate, result.error), (AiAgentSendFate.noProvider, null));
+      expect(result.fate.returnsDraft, isTrue);
+      expect((c.session, c.sending, llm.requests), (null, false, 0));
+    });
+
+    test('上一句还没有下场时再说一句：回 busy，不抛、不进对话；sending 的变化通知监听者', () async {
+      final _ScriptedLlm llm = _ScriptedLlm()..gate = Completer<void>();
+      final AiAgentController c = scripted(llm);
+      final List<bool> seen = <bool>[];
+      c.addListener(() {
+        if (seen.isEmpty || seen.last != c.sending) seen.add(c.sending);
+      });
+      final Future<AiAgentSendResult> first = c.send('第一句');
+      expect(c.sending, isTrue);
+      final AiAgentSendResult second = await c.send('第二句');
+      expect(second.fate, AiAgentSendFate.busy);
+      expect(c.sending, isTrue, reason: '第一句还在途');
+      llm.gate!.complete();
+      expect((await first).fate, AiAgentSendFate.entered);
+      expect(c.sending, isFalse);
+      expect(seen, <bool>[true, false]);
+      expect(
+        <String>[
+          for (final AgentEntry e in c.entries)
+            if (e.kind == AgentEntryKind.user) e.text,
+        ],
+        <String>['第一句'],
+      );
+    });
+
+    test('准备出错（连外部工具抛错）：回 failed 带原错，话没进对话、不发模型请求', () async {
+      final _ScriptedLlm llm = _ScriptedLlm();
+      final StateError boom = StateError('mcp');
+      final AiAgentController c = scripted(llm, mcp: _FailingMcp(boom));
+      final AiAgentSendResult result = await c.send('你好');
+      expect(result.fate, AiAgentSendFate.failed);
+      expect(result.error, same(boom));
+      expect(result.fate.returnsDraft, isTrue);
+      expect(c.entries, isEmpty);
+      expect((c.sending, llm.requests), (false, 0));
+    });
+
+    test('那一轮里模型客户端以外的异常：话已进对话，回 entered 带原错（不当成没进）', () async {
+      final StateError boom = StateError('tool runtime');
+      final _ScriptedLlm llm = _ScriptedLlm()..failure = boom;
+      final AiAgentController c = scripted(llm);
+      final AiAgentSendResult result = await c.send('把字幕调大');
+      expect(result.fate, AiAgentSendFate.entered);
+      expect(result.error, same(boom));
+      expect(result.fate.returnsDraft, isFalse);
+      expect(c.entries.single.text, '把字幕调大');
+      expect((c.running, c.sending), (false, false));
+    });
+
+    test('收尾存档写库失败：话已进对话，回 entered 带存档的错', () async {
+      final _ScriptedLlm llm = _ScriptedLlm()..gate = Completer<void>();
+      final AiAgentController c = scripted(llm);
+      final Future<AiAgentSendResult> sent = c.send('把字幕调大');
+      for (int i = 0; i < 200 && llm.requests == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(llm.requests, 1);
+      await db.close();
+      llm.gate!.complete();
+      final AiAgentSendResult result = await sent;
+      expect(result.fate, AiAgentSendFate.entered);
+      expect(result.error, isNotNull);
+      expect(
+        <String>[for (final AgentEntry e in c.entries) e.text],
+        <String>['把字幕调大', 'ok'],
+      );
+      expect(c.sending, isFalse);
     });
   });
 

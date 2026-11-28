@@ -472,42 +472,75 @@ void main() {
 
       test('computeParameters is cancellable from another isolate '
           '(${a.wire})', () async {
-        final NativeSrsOptimizerControl control = NativeSrsOptimizerControl();
-        final Future<List<double>> run = _computeInIsolate(
-          libraryPath: libraryPath,
-          algorithm: a,
-          items: _syntheticItems(cards: 6000, seed: 11),
-          cancelAddress: control.cancelAddress,
-          progressAddress: control.progressAddress,
-        );
-        bool finished = false;
-        final Future<void> watch = run.then(
-          (_) => finished = true,
-          onError: (Object _) => finished = true,
-        );
-        // 等原生侧开始报进度（总数 > 0）再取消。
-        final Stopwatch sw = Stopwatch()..start();
-        while (!finished && control.progress.$2 == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-          if (sw.elapsed > const Duration(minutes: 2)) break;
+        // 「运行中途取消」只有取消落在优化还没跑完时才测得到东西，而同一份输入要跑多久取决于机器
+        // （BUG-5622：固定 6000 张卡，macOS worker 上优化在进度被读到之前就跑完）。这里不假设机器多快：
+        // 只在读到的进度证明「按已观察到的最快速率也至少还要跑 [marginMs]」时才取消；这份输入等不到那样的
+        // 时刻（优化自己跑完了）就把输入翻两番重来。断言没变：中途取消 → 抛 isCancelled。
+        //
+        // 速率的上界：原生 watcher 每 [tickMs] 写一次进度（native/fushi_fsrs/src/lib.rs 的 spawn_watcher，
+        // 线程 sleep 只会更长），所以两次读到不同的已完成数之间，原生侧至少过了一个周期。
+        const int tickMs = 50;
+        const int marginMs = 1000;
+        const int maxCards = 6000 * 256;
+        bool cancelledMidRun = false;
+        for (int cards = 6000; !cancelledMidRun; cards *= 4) {
+          expect(
+            cards,
+            lessThanOrEqualTo(maxCards),
+            reason:
+                'never saw the optimizer mid-run with ${marginMs}ms left, '
+                'even on ${cards ~/ 4} cards',
+          );
+          final NativeSrsOptimizerControl control = NativeSrsOptimizerControl();
+          final Future<List<double>> run = _computeInIsolate(
+            libraryPath: libraryPath,
+            algorithm: a,
+            items: _syntheticItems(cards: cards, seed: 11),
+            cancelAddress: control.cancelAddress,
+            progressAddress: control.progressAddress,
+          );
+          bool finished = false;
+          final Future<void> watch = run.then(
+            (_) => finished = true,
+            onError: (Object _) => finished = true,
+          );
+          int? seen;
+          while (!finished) {
+            final (int done, int total) = control.progress;
+            if (total > 0) {
+              final int? before = seen;
+              if (before != null && done > before) {
+                final int leftMs = (total - done) * tickMs ~/ (done - before);
+                if (leftMs >= marginMs) {
+                  control.cancel();
+                  cancelledMidRun = true;
+                  break;
+                }
+              }
+              seen = done;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          if (cancelledMidRun) {
+            expect(control.cancelled, isTrue);
+            await expectLater(
+              run,
+              throwsA(
+                isA<SrsFsrsException>().having(
+                  (SrsFsrsException x) => x.isCancelled,
+                  'isCancelled',
+                  isTrue,
+                ),
+              ),
+            );
+          } else {
+            // 没取消：这一轮必须是正常跑完的（别的失败在这里直接红，不当成「跑得太快」）。
+            expect(await run, isNotEmpty);
+          }
+          await watch;
+          control.dispose();
         }
-        expect(finished, isFalse, reason: 'optimizer finished before cancel');
-        expect(control.progress.$2, greaterThan(0));
-        control.cancel();
-        expect(control.cancelled, isTrue);
-        await expectLater(
-          run,
-          throwsA(
-            isA<SrsFsrsException>().having(
-              (SrsFsrsException x) => x.isCancelled,
-              'isCancelled',
-              isTrue,
-            ),
-          ),
-        );
-        await watch;
-        control.dispose();
-      }, timeout: const Timeout(Duration(minutes: 5)));
+      }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
     test('an already-cancelled control throws before running', () {
