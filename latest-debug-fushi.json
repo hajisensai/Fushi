@@ -18,13 +18,13 @@
       "dbSchemaVersion": 182
     },
     {
-      "name": "fushi-3.4.1-debug.33107-9a14752-debug.apk",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.1-debug.33107-9a14752-debug.apk",
-      "releaseSequence": 33107,
-      "tag": "v3.4.1-debug.33107+9a14752",
-      "version": "3.4.1-debug.33107",
-      "size": 285829921,
-      "sha256": "c702c4c89f2db1aed860488b756564d83a23605a9d04f55ba67b23be873ec3b2",
+      "name": "fushi-3.4.2-debug.33116-f7628a3-debug.apk",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.33116-f7628a3-debug.apk",
+      "releaseSequence": 33116,
+      "tag": "v3.4.2-debug.33116+f7628a3",
+      "version": "3.4.2-debug.33116",
+      "size": 300837665,
+      "sha256": "36d329af762e9e40c039881fb571f707e1880f044ebe80feea3e3e7e7ff71ebb",
       "dbSchemaVersion": 182
     },
     {
