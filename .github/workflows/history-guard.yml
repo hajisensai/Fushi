@@ -10,6 +10,14 @@
 # rename); no rewritten commit does (it is gitignored), so its presence in
 # HEAD's history identifies old history. Fix: rebase the branch's own commits onto the new origin/develop
 # (git rebase --onto origin/develop <old-develop> <branch>) or re-clone.
+#
+# 第二个 job 守的是同一件事的另一面：仓库里的脚本不得把完整克隆的历史截断成浅克隆
+# （2026-11-28 真的截断过一次，本机的 .git 是主 checkout 与全部 worktree 共用的）。
+# 它扫 `git ls-files` 的全部被追踪文件，所以任何文件被改都得跑——这正是它放在本
+# workflow 的原因：这里对每条 PR、每次推 develop / main 都跑，**不带路径过滤**
+# （fushi/test/tools/shallow_fetch_guard_test.dart 钉住这一点；给本 workflow 加
+# paths / paths-ignore 会让一部分改动 PR 上不跑、合并后才把 develop 弄红）。
+# 规则、登记与红了之后怎么办都在 fushi/tool/shallow_fetch_guard.dart。
 name: History guard
 
 on:
@@ -37,3 +45,15 @@ jobs:
             echo "::error title=History guard::This branch contains pre-rewrite history (commit $old touches the generated strings.g.dart). Rebase your own commits onto the current origin/develop or re-clone; see .github/workflows/history-guard.yml."
             exit 1
           fi
+
+  no-shallow-fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # 守卫只用 dart:*，不需要 pub get，也不需要 Flutter。版本与 bug-number-settle.yml 一致。
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: '3.12.0'
+      - name: Reject scripts that would truncate a full clone
+        run: dart fushi/tool/shallow_fetch_guard.dart

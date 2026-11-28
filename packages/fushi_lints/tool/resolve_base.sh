@@ -13,7 +13,7 @@
 #   - 本地缺：交给 tool/git_fetch_commit.sh —— 全仓「在已有仓库里按需补一个提交」
 #     的唯一实现，完整克隆里不带浅取参数，本来就是浅克隆（CI）才只取那一个提交；
 #   - 取不到就报错退出，不换别的取法。
-# 守卫：fushi/test/tools/shallow_fetch_guard_test.dart（全仓不许别处自己浅取）与
+# 守卫：fushi/tool/shallow_fetch_guard.dart（全仓不许别处自己浅取）与
 # packages/fushi_lints/test/resolve_base_test.dart（本脚本在真 git 仓库上的行为）。
 set -euo pipefail
 
