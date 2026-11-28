@@ -161,15 +161,18 @@ wp_holder_clear() {
 # touches the checkout lock and writes one WP_ALIVE line to stderr (the
 # coordinator drops those lines); a write that fails means the ssh session is
 # gone, and this script gets SIGHUP, whose trap ends the work.
-# fd 2 stays the session on purpose; the loop ends with this script, so it
-# cannot keep the channel open on its own.
+# fd 2 of the loop stays the session on purpose; the loop ends with this
+# script, so it cannot keep the channel open on its own. Its `sleep` must
+# not have the session at all: wp_work_end ends the loop, not the sleep it is
+# in, and sshd keeps a connection open until the last process holding its
+# pipes is gone -- every batch would come back up to DIST_ALIVE_EVERY late.
 wp_work_begin() {
   local state=$1 main=$$
   wp_holder "$state" "$2"
   touch -c "$state/lock" 2>/dev/null
   (
     trap '' PIPE
-    while sleep "${DIST_ALIVE_EVERY:-30}"; do
+    while sleep "${DIST_ALIVE_EVERY:-30}" 2> /dev/null; do
       kill -0 "$main" 2>/dev/null || exit 0
       touch -c "$state/lock" 2>/dev/null
       if ! echo "$WP_ALIVE" >&2 2> /dev/null; then

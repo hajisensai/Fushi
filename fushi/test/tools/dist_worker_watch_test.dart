@@ -29,6 +29,18 @@ String _bash() {
   return '$root/bin/bash.exe';
 }
 
+/// The program this test runs in (`flutter_tester`, `dart`), as a process
+/// listing names it.
+String _ownProgram() {
+  final String name = Platform.resolvedExecutable
+      .replaceAll(r'\', '/')
+      .split('/')
+      .last;
+  return name.toLowerCase().endsWith('.exe')
+      ? name.substring(0, name.length - 4)
+      : name;
+}
+
 void main() {
   late Directory home;
   late String bash;
@@ -295,6 +307,29 @@ wait "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    test('a batch that ended gives the session back at once: the heartbeat\'s '
+        'sleep does not hold it open until its next beat', () async {
+      lock(_runA);
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+sleep 1
+wp_work_end "\$1"
+echo done
+''');
+      final Stopwatch sw = Stopwatch()..start();
+      // Process.run returns once stdout and stderr are closed by every
+      // process that has them -- what sshd waits for too.
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('done'));
+      expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),
@@ -463,54 +498,164 @@ wait "\$pid"
       expect(read('lock/owner'), _runB);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test(
-      'a prepare of a snapshot from before 2026-11-29 whose ssh session is '
-      'gone is ended before the lock is judged; one still in its session '
-      'is left alone',
-      () async {
-        lock(_runA);
-        // Like the old worker_prepare.sh: a bare pid file, a child, and no
-        // tie to the session that started it.
-        File('$checkout/worker_prepare.sh').writeAsStringSync('''
+    test('a prepare of a snapshot from before 2026-11-29 whose ssh session is '
+        'gone is ended before the lock is judged; one still in its session '
+        'is left alone', () async {
+      lock(_runA);
+      // Like the old worker_prepare.sh: a bare pid file, a child, and no
+      // tie to the session that started it.
+      File('$checkout/worker_prepare.sh').writeAsStringSync('''
 echo \$\$ > "$state/prepare.pid"
 sleep 300 &
 echo \$! > "$state/grandchild"
 wait
 ''');
-        final Process old = await Process.start(bash, <String>[
-          '$checkout/worker_prepare.sh',
+      final Process old = await Process.start(bash, <String>[
+        '$checkout/worker_prepare.sh',
+      ]);
+      await until(
+        () =>
+            File('$state/grandchild').existsSync() &&
+            read('grandchild').isNotEmpty,
+      );
+      ProcessResult ask(String sessionComm) => Process.runSync(
+        bash,
+        <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
+        environment: <String, String>{'DIST_SESSION_COMM': sessionComm},
+      );
+      // Its own bash counts as the session: attached, nothing happens.
+      ProcessResult r = ask('bash');
+      expect(r.exitCode, kDistShimBusy);
+      expect(alive(read('prepare.pid')), isTrue);
+      // So does an ancestor further up -- this test's own process, which
+      // on Windows is only found on the Windows parent chain.
+      r = ask(_ownProgram());
+      expect(r.exitCode, kDistShimBusy);
+      expect('${r.stdout}', isNot(contains('ended')));
+      expect(alive(read('prepare.pid')), isTrue);
+      // No such ancestor up to init: orphaned.
+      final String pid = read('prepare.pid');
+      final String grandchild = read('grandchild');
+      r = ask('no-such-session-process');
+      expect('${r.stdout}', contains('ended an orphaned prepare.sh'));
+      expect(alive(pid), isFalse);
+      expect(alive(grandchild), isFalse);
+      expect(File('$state/prepare.pid').existsSync(), isFalse);
+      // The lock it kept fresh is still the other run's until it is stale.
+      expect(r.exitCode, kDistShimBusy);
+      expect(read('lock/owner'), _runA);
+      await old.exitCode;
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    /// A batch like a snapshot's from before 2026-11-29 on this checkout:
+    /// no pid file, a heartbeat detached from the script, a test tree.
+    void oldBatch({String begin = ''}) {
+      File('$tool/worker_run.sh').writeAsStringSync('''
+state=\$1
+$begin
+( while sleep 1; do touch -c "\$state/lock"; echo beat >> "\$state/beats"; done ) &
+echo \$! > "\$state/heartbeat"
+sleep 300 &
+echo \$! > "\$state/tree"
+echo \$\$ > "\$state/script"
+wait
+''');
+    }
+
+    Future<void> started() => until(
+      () =>
+          File('$state/script').existsSync() &&
+          read('script').isNotEmpty &&
+          File('$state/beats').existsSync(),
+    );
+
+    test(
+      'an orphaned batch whose pid file is long gone is found by its working '
+      'directory: script, detached heartbeat and test tree are ended, and '
+      'the lock is no longer kept fresh',
+      () async {
+        lock(_runA);
+        oldBatch();
+        // Started and left: the script is a child of init, as after its
+        // coordinator's ssh session went.
+        final ProcessResult left = await Process.run(bash, <String>[
+          '-c',
+          '(bash tool/dist_test/worker_run.sh "$state" '
+              '> /dev/null 2>&1 < /dev/null &)',
+        ], workingDirectory: '$checkout/fushi');
+        expect(left.exitCode, 0, reason: '${left.stderr}');
+        await started();
+        expect(
+          Directory(
+            state,
+          ).listSync().where((FileSystemEntity e) => e.path.endsWith('.pid')),
+          isEmpty,
+        );
+        // The real session name: nothing in this test stands in for it.
+        final ProcessResult r = Process.runSync(bash, <String>[
+          '$tool/worker_slot.sh',
+          'take',
+          checkout,
+          _runB,
+          '0',
         ]);
-        await until(
-          () =>
-              File('$state/grandchild').existsSync() &&
-              read('grandchild').isNotEmpty,
-        );
-        ProcessResult ask(String sessionComm) => Process.runSync(
-          bash,
-          <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
-          environment: <String, String>{'DIST_SESSION_COMM': sessionComm},
-        );
-        // Its own bash counts as the session: attached, nothing happens.
-        ProcessResult r = ask('bash');
-        expect(r.exitCode, kDistShimBusy);
-        expect(alive(read('prepare.pid')), isTrue);
-        // No such ancestor up to init: orphaned.
-        final String pid = read('prepare.pid');
-        final String grandchild = read('grandchild');
-        r = ask('no-such-session-process');
-        expect('${r.stdout}', contains('ended an orphaned prepare.sh'));
-        expect(alive(pid), isFalse);
-        expect(alive(grandchild), isFalse);
-        expect(File('$state/prepare.pid').existsSync(), isFalse);
-        // The lock it kept fresh is still the other run's until it is stale.
+        expect('${r.stdout}', contains('ended an orphaned run.sh'));
+        for (final String f in <String>['script', 'heartbeat', 'tree']) {
+          expect(alive(read(f)), isFalse, reason: f);
+        }
         expect(r.exitCode, kDistShimBusy);
         expect(read('lock/owner'), _runA);
-        await old.exitCode;
+        final int beats = File('$state/beats').readAsLinesSync().length;
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(File('$state/beats').readAsLinesSync().length, beats);
       },
-      // Git Bash has no `ps -o`; a Windows worker is left as it was.
-      skip: Platform.isWindows ? 'needs ps -o (POSIX workers)' : null,
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('the script that works on the checkout right now is never taken for '
+        'an orphan, whatever its session looks like', () async {
+      lock(_runA);
+      oldBatch(begin: '. "$tool/worker_proc.sh"; wp_holder "\$state" run');
+      final Process batch = await Process.start(bash, <String>[
+        'tool/dist_test/worker_run.sh',
+        state,
+      ], workingDirectory: '$checkout/fushi');
+      await started();
+      final ProcessResult r = Process.runSync(
+        bash,
+        <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
+        environment: <String, String>{
+          'DIST_SESSION_COMM': 'no-such-session-process',
+        },
+      );
+      expect(r.exitCode, kDistShimBusy);
+      expect('${r.stdout}', isNot(contains('ended')));
+      for (final String f in <String>['script', 'heartbeat', 'tree']) {
+        expect(alive(read(f)), isTrue, reason: f);
+      }
+      Process.runSync(bash, <String>['$tool/worker_kill.sh']);
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -KILL ${read('heartbeat')} ${read('tree')}',
+      ]);
+      await batch.exitCode;
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('turned away by the order of the queue, not by a lock: the busy line '
+        'says the checkout is free and how many go first', () {
+      // An older ticket of a run that is asking right now; nobody has the
+      // checkout.
+      Directory('$state/queue').createSync(recursive: true);
+      File('$state/queue/$_runA').writeAsStringSync('1\n');
+      final ProcessResult r = take(_runB);
+      expect(r.exitCode, kDistShimBusy);
+      expect(
+        '${r.stderr}'.trim(),
+        'busy: free, but 1 run(s) that asked earlier go first '
+        '(1 other run(s) waiting)',
+      );
+      expect(locked(), isFalse);
+    });
 
     test('a dead batch does not hand the lock over early: its coordinator '
         'may be about to run the next one', () async {
