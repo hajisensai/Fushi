@@ -159,8 +159,12 @@ if (keystorePropertiesFile.exists()) {
 // providers.fileContents：登记表是配置期输入，改了它 Gradle 会重新配置。
 def fushiNativeRegistry = new groovy.json.JsonSlurper().parseText(
     providers.fileContents(layout.projectDirectory.file('../../../native/crates.json')).asText.get())
+// bundled_by 等于本文件 = 预编译 .so（native/<库>/prebuilt/android，经 jniLibs 随包）；别的值指向在本次
+// gradle 构建里把它从源码编出来的构建文件（externalNativeBuild 的 CMake），没有预编译目录，见下面的
+// fushiAndroidSourceBuiltLibs。口径定义在 tool/native_crates.py 的 ANDROID_PREBUILT_OWNER。
+def fushiAndroidPrebuiltOwner = 'fushi/android/app/build.gradle'
 def fushiAndroidNativeLibs = fushiNativeRegistry.crates
-    .findAll { it.platforms?.android?.artifact }
+    .findAll { it.platforms?.android?.artifact && it.platforms.android.bundled_by == fushiAndroidPrebuiltOwner }
     .collect { crate ->
         [
             name    : crate.name as String,
@@ -175,6 +179,18 @@ def fushiAndroidNativeLibs = fushiNativeRegistry.crates
 if (fushiAndroidNativeLibs.isEmpty()) {
     throw new GradleException("native/crates.json lists no library with an Android artifact; the registry is unreadable or empty.")
 }
+// 登记表里由本次构建从源码编的库（蓝光 libaacs 模块随 externalNativeBuild 的 CMake 一起编）。
+def fushiAndroidSourceBuiltLibs = fushiNativeRegistry.crates
+    .findAll { it.platforms?.android?.artifact && it.platforms.android.bundled_by != fushiAndroidPrebuiltOwner }
+    .collect { crate ->
+        [
+            name    : crate.name as String,
+            artifact: crate.platforms.android.artifact as String,
+            required: crate.platforms.android.required as String,
+            abis    : crate.platforms.android.abis as List<String>,
+            owner   : crate.platforms.android.bundled_by as String,
+        ]
+    }
 
 def requireReleaseKeystore = {
     if (!keystorePropertiesFile.exists()) {
@@ -490,6 +506,33 @@ def registerFushiNativeCheck = { String taskName, String required ->
 def checkFushiNativeLibs = registerFushiNativeCheck('checkFushiNativeLibs', 'always')
 def checkFushiReleaseNativeLibs = registerFushiNativeCheck('checkFushiReleaseNativeLibs', 'release')
 
+// 从源码编的那些没有「编之前就该在位」的文件可查，改在收齐 .so 的 merge<Variant>NativeLibs 之后核对：
+// 登记表写了 required: always，就必须真的出现在这个变体要打包的每个 ABI 里（CMake 目标被删、改名、
+// 或没挂进 externalNativeBuild 时在这里失败，而不是装到设备上才加载不了）。
+def verifyFushiSourceBuiltNativeLibs = { Task mergeTask ->
+    List<String> abis = fushiTargetAbis()
+    Set<String> present = [] as Set
+    mergeTask.outputs.files.asFileTree.visit { details ->
+        if (!details.directory) {
+            present << "${details.file.parentFile.name}/${details.name}".toString()
+        }
+    }
+    List<String> missing = []
+    fushiAndroidSourceBuiltLibs.findAll { it.required == 'always' }.each { lib ->
+        List<String> lacking = abis.findAll { abi ->
+            (lib.abis == null || lib.abis.contains(abi)) && !present.contains("${abi}/${lib.artifact}".toString())
+        }
+        if (!lacking.isEmpty()) {
+            missing << "  ${lib.name}: ${lib.artifact} missing for ${lacking.join(', ')} (built by ${lib.owner})".toString()
+        }
+    }
+    if (!missing.isEmpty()) {
+        throw new GradleException(
+            "Required native libraries built from source (native/crates.json, platforms.android.required = always) " +
+            "did not reach ${mergeTask.name}:\n${missing.join('\n')}")
+    }
+}
+
 // 出包前先让 .so 与当前源码对上，再由上面的 check 判定：Windows 开发机上每次都调
 // tool/native_libs.ps1 -Android（它备登记表里 Android 上 required: always 的 Rust 库），由它按源码树戳记决定
 // （同源码 → 几秒跳过；源码变了 / 缺库 → 本机缓存 → 兄弟 worktree → cargo-ndk 现编，同一份 native/<crate>
@@ -581,6 +624,12 @@ tasks.configureEach { task ->
         task.dependsOn(checkFushiNativeLibs)
         if (!task.name.contains("Debug")) {
             task.dependsOn(checkFushiReleaseNativeLibs)
+        }
+    }
+    // 从源码编的 always 库：每个变体收齐 .so 之后核对（见 verifyFushiSourceBuiltNativeLibs）。
+    if (task.name.startsWith("merge") && task.name.endsWith("NativeLibs")) {
+        task.doLast {
+            verifyFushiSourceBuiltNativeLibs(task)
         }
     }
 }

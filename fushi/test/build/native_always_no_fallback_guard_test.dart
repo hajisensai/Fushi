@@ -328,9 +328,11 @@ void main() {
       final List<_Finding> added = mutate(
         'fushi/lib/src/srs/srs_providers.dart',
         RegExp(r'$'),
-        (Match m) => '\nFsrsEngine? currentKernel;\n',
+        (Match m) =>
+            '\nvoid wireKernel(FsrsEngine? Function() kernel) {}\n'
+            'FsrsEngine? get currentKernel => null;\n',
       );
-      expect(added.map((_Finding f) => f.rule), contains(1));
+      expect(added.where((_Finding f) => f.rule == 1), hasLength(2));
     });
   });
 
@@ -366,8 +368,9 @@ class FushiDemo {
     throw FushiDemoUnavailableError();
   }
   int call() {
-    if (_lib.providesSymbol('x')) return 1;
-    throw FushiDemoException();
+    final int rc = _run(_lib.handle.address);
+    if (rc < 0) throw FushiDemoException();
+    return rc;
   }
 }
 ''';

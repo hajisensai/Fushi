@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/bluray_aacs_module.dart'
+    show kFushiAacsLibraryNames;
 import 'package:path/path.dart' as p;
 
 import '../helpers/native_registry.dart';
@@ -388,7 +390,36 @@ void main() {
         ),
         reason: '登记表必须作为配置期输入读入（改登记表 → 重新配置）',
       );
-      expect(gradle, contains('.findAll { it.platforms?.android?.artifact }'));
+      // 预编译（jniLibs）与本次构建从源码编的两类各取各的：口径是 bundled_by 等不等于 build.gradle
+      // 自己（tool/native_crates.py 的 ANDROID_PREBUILT_OWNER）。
+      expect(
+        nativeCrates(repo, <String>['list', '--android-local']),
+        isNotEmpty,
+      );
+      expect(
+        read('tool/native_crates.py'),
+        contains('ANDROID_PREBUILT_OWNER = "fushi/android/app/build.gradle"'),
+      );
+      expect(
+        gradle,
+        contains(
+          "def fushiAndroidPrebuiltOwner = 'fushi/android/app/build.gradle'",
+        ),
+      );
+      expect(
+        gradle,
+        contains(
+          '.findAll { it.platforms?.android?.artifact && '
+          'it.platforms.android.bundled_by == fushiAndroidPrebuiltOwner }',
+        ),
+      );
+      expect(
+        gradle,
+        contains(
+          '.findAll { it.platforms?.android?.artifact && '
+          'it.platforms.android.bundled_by != fushiAndroidPrebuiltOwner }',
+        ),
+      );
       expect(
         gradle,
         contains(
@@ -465,6 +496,58 @@ void main() {
       );
       expect(release, greaterThan(notDebug));
     });
+    test('从源码编的 always 库：每个变体收齐 .so 之后核对它确实进了包', () {
+      final List<_Crate> sourceBuilt = <_Crate>[
+        for (final _Crate c in onPlatform('android'))
+          if (c.platform('android')!.bundledBy !=
+              'fushi/android/app/build.gradle')
+            c,
+      ];
+      expect(
+        sourceBuilt.map((_Crate c) => c.name),
+        contains('fushi_aacs'),
+        reason: 'Android 的 libfushi_aacs.so 由 externalNativeBuild 的 CMake 顺带编',
+      );
+      for (final _Crate c in sourceBuilt) {
+        // 登记的构建文件真的把这个目录编进去了（tool/native_crates.py check 同样核对）。
+        final String owner = c.platform('android')!.bundledBy!.split(' ').first;
+        expect(
+          read(owner),
+          contains('../${c.name}'),
+          reason: '$owner 没有把 native/${c.name} 编进 Android 构建',
+        );
+        expect(
+          gradle,
+          contains('path "../../../$owner"'),
+          reason: 'build.gradle 的 externalNativeBuild 没指向 $owner',
+        );
+      }
+      final int verify = gradle.indexOf(
+        'def verifyFushiSourceBuiltNativeLibs = { Task mergeTask ->',
+      );
+      expect(verify, greaterThanOrEqualTo(0));
+      final String body = gradle.substring(
+        verify,
+        gradle.indexOf('\n}\n', verify),
+      );
+      expect(
+        body,
+        contains(
+          "fushiAndroidSourceBuiltLibs.findAll { it.required == 'always' }",
+        ),
+      );
+      expect(body, contains('mergeTask.outputs.files.asFileTree.visit'));
+      expect(body, contains('throw new GradleException'));
+      final int hook = gradle.indexOf(
+        'if (task.name.startsWith("merge") && task.name.endsWith("NativeLibs")) {',
+      );
+      expect(hook, greaterThanOrEqualTo(0));
+      expect(
+        gradle.indexOf('verifyFushiSourceBuiltNativeLibs(task)', hook),
+        greaterThan(hook),
+        reason: '核对没挂在 merge*NativeLibs 上（每个出包变体都必经）',
+      );
+    });
     test('登记表里 Android 上必需的库：拍板改成必需的三个都在', () {
       expect(<String>[
         for (final _Crate c in onPlatform('android'))
@@ -477,6 +560,23 @@ void main() {
             c.name,
       ]);
     });
+  });
+
+  test('fushi_aacs：Dart 加载点的平台表与登记表逐项相等（没列的平台不加载、列了的加载失败即抛）', () {
+    final _Crate aacs = crates.singleWhere(
+      (_Crate c) => c.name == 'fushi_aacs',
+    );
+    expect(kFushiAacsLibraryNames, <String, String>{
+      for (final String platform in aacs.platformNames)
+        platform: aacs.platform(platform)!.artifact!,
+    });
+    for (final String platform in aacs.platformNames) {
+      expect(
+        aacs.platform(platform)!.required,
+        'always',
+        reason: '加载点对列了的平台一律「加载失败即抛」，登记表不能写成可降级',
+      );
+    }
   });
 
   test('crate 外的 #[path] 源码都列进登记表 external_sources（BUG-4988）', () {
