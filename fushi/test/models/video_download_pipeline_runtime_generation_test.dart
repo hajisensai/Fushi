@@ -22,6 +22,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -35,16 +36,65 @@ class _CountingDatabase extends FushiDatabase {
 
   int closeCalls = 0;
 
+  final Completer<void> _backgroundWorkQuiesced = Completer<void>();
+
+  /// 关库途中「本库名下的后台工作已退出」的那一刻完成。
+  Future<void> get backgroundWorkQuiesced => _backgroundWorkQuiesced.future;
+
   @override
   Future<void> close() {
     closeCalls++;
     return super.close();
+  }
+
+  @override
+  Future<void> quiesceBackgroundWork() =>
+      super.quiesceBackgroundWork().whenComplete(() {
+        if (!_backgroundWorkQuiesced.isCompleted) {
+          _backgroundWorkQuiesced.complete();
+        }
+      });
+}
+
+/// 测试可控的闸：被测流程走到这一步时 [reached] 完成并停在这里，[open] 之后才往下走，
+/// 这一步自己落地（含抛错）之后 [passed] 完成。
+///
+/// 用例要「等流程卡在某一点」「等卡住的那一步落地」时一律等这两个信号，不靠排空事件
+/// 队列去猜：闸前面的步骤里有真实文件 IO（解析数据根、探测下载目录），它们什么时候完成
+/// 与事件队列转了几轮没有关系——慢一点的机器上「转完了、流程还没走到闸」就是伪红。
+class _Gate {
+  final Completer<void> _reached = Completer<void>();
+  final Completer<void> _opened = Completer<void>();
+  final Completer<void> _passed = Completer<void>();
+
+  /// 流程已经走到闸上（正卡在这里）。
+  Future<void> get reached => _reached.future;
+
+  /// 被卡住的那一步已经落地。
+  Future<void> get passed => _passed.future;
+
+  void open() => _opened.complete();
+
+  /// 被测替身在要卡住的那一步调：先报到、等放行，再跑 [step]。
+  Future<T> hold<T>(Future<T> Function() step) async {
+    _reached.complete();
+    try {
+      await _opened.future;
+      return await step();
+    } finally {
+      _passed.complete();
+    }
   }
 }
 
 /// 只为数「被关了几次」的字幕来源。
 class _ProbeSubtitleProvider implements VideoSubtitleProvider {
   int closes = 0;
+
+  final Completer<void> _closed = Completer<void>();
+
+  /// 第一次被关的那一刻完成。
+  Future<void> get closed => _closed.future;
 
   @override
   String get id => 'probe';
@@ -56,7 +106,10 @@ class _ProbeSubtitleProvider implements VideoSubtitleProvider {
   bool get allowsFreeProbeDownload => false;
 
   @override
-  void close() => closes++;
+  void close() {
+    closes++;
+    if (!_closed.isCompleted) _closed.complete();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -77,7 +130,7 @@ class _PipelineAppModel extends AppModel {
   final List<PreferencesRepository> preparedWith = <PreferencesRepository>[];
 
   /// 非 null：下一次准备卡在它上面。
-  Completer<void>? prepareGate;
+  _Gate? prepareGate;
 
   /// 非 null：下一次准备（放行后）抛它。
   Object? prepareError;
@@ -87,7 +140,7 @@ class _PipelineAppModel extends AppModel {
 
   /// 非 null：下一次「取内置引擎安装 id」（下载中心启动里、迁移旧任务之前的那一步）卡在
   /// 它上面。
-  Completer<void>? installationIdGate;
+  _Gate? installationIdGate;
 
   /// 「取内置引擎安装 id」被问了几次。
   int installationIdAsks = 0;
@@ -125,9 +178,12 @@ class _PipelineAppModel extends AppModel {
     PreferencesRepository prefs,
   ) async {
     preparedWith.add(prefs);
-    final Completer<void>? gate = prepareGate;
+    final _Gate? gate = prepareGate;
     prepareGate = null;
-    if (gate != null) await gate.future;
+    return gate == null ? _prepareNow() : gate.hold(_prepareNow);
+  }
+
+  Future<VideoDownloadProviderSet> _prepareNow() async {
     final Object? error = prepareError;
     if (error != null) {
       prepareError = null;
@@ -152,10 +208,11 @@ class _GatedPreferences extends PreferencesRepository {
   @override
   Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
     _model.installationIdAsks++;
-    final Completer<void>? gate = _model.installationIdGate;
+    final _Gate? gate = _model.installationIdGate;
     _model.installationIdGate = null;
-    if (gate != null) await gate.future;
-    return super.ensureVideoDownloadEmbeddedInstallationId();
+    return gate == null
+        ? super.ensureVideoDownloadEmbeddedInstallationId()
+        : gate.hold(super.ensureVideoDownloadEmbeddedInstallationId);
   }
 }
 
@@ -188,7 +245,7 @@ void main() {
   Future<Directory> downloadsDirectory() async {
     AppPaths.debugDataRootReader = () async => tmp.path;
     addTearDown(() => AppPaths.debugDataRootReader = null);
-    return AppPaths.documentsSubdirectory('anime_downloads');
+    return AppPaths.areaDirectory(AppStorageArea.animeDownloads);
   }
 
   group('下载中心启动（startAnimeDownloadService，生产代码全程）', () {
@@ -251,11 +308,11 @@ void main() {
         '${Platform.pathSeparator}stale.json',
       )..createSync(recursive: true);
       legacy.writeAsStringSync('not json');
-      final Completer<void> gate = Completer<void>();
+      final _Gate gate = _Gate();
       model.installationIdGate = gate;
 
       final Future<void> stale = model.ensureAnimeDownloadServiceRunning();
-      await pumpEventQueue();
+      await gate.reached;
       expect(model.installationIdAsks, 1, reason: '启动正卡在迁移旧任务之前');
 
       // 下一代不自己起下载中心：之后库里 / 盘上出现的任何迁移痕迹只可能来自上一代的启动。
@@ -264,9 +321,10 @@ void main() {
       await stale;
       final _CountingDatabase next = model.reopened.last;
 
-      gate.complete();
-      await pumpEventQueue();
-      await pumpEventQueue();
+      // 卡住的那一步在下一代开着的时候落地。它后面没有任何续体可跑（启动早在上一代开始
+      // 关闭时就停在了那个 await 上，`stale` 已落地）：落地的那一刻就是最终状态。
+      gate.open();
+      await gate.passed;
 
       expect(legacy.existsSync(), isTrue, reason: '旧任务迁移没有在下一代打开之后再跑');
       expect(await next.watchVideoDownloadJobs().first, isEmpty);
@@ -334,8 +392,15 @@ void main() {
       await downloadsDirectory();
       final _PipelineAppModel model = await opened();
       final _CountingDatabase db = model.reopened.single;
+      // 登记在下载中心的全部服务之前，所以收在它们之后：它被收掉 = 下载中心登记在这一代
+      // 上的服务（番剧下载 / 订阅 / 流水线运行时）已经全部停完。
+      final Completer<void> downloadCenterReleased = Completer<void>();
+      model.databaseSessionForTesting!.own<void>(
+        () {},
+        (void _) => downloadCenterReleased.complete(),
+        label: 'test.beforeDownloadCenter',
+      );
       await model.startAnimeDownloadService();
-      await pumpEventQueue();
       expect(
         model.animeDownloadKeepIdsForTesting,
         isNot(contains(hash)),
@@ -346,10 +411,12 @@ void main() {
       await db.upsertVideoDownloadJob(job.toCompanion(false));
 
       // 落盘卡在内置引擎那一侧：记下它被调用时连接关没关、拿到的保留集合。
+      final Completer<void> saveReached = Completer<void>();
       final Completer<void> saving = Completer<void>();
       final List<({Set<String>? keepIds, bool force, int connectionCloses})>
       saves = <({Set<String>? keepIds, bool force, int connectionCloses})>[];
       model.resumeSaver = (Set<String>? keepIds, {bool force = false}) async {
+        saveReached.complete();
         await saving.future;
         saves.add((
           keepIds: keepIds,
@@ -367,15 +434,18 @@ void main() {
           .onBackendTaskAdded!(job)
           .whenComplete(() => checkpointLanded = true);
       final Future<void> closing = model.closeDatabase();
-      await pumpEventQueue();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(session.isOpen, isFalse, reason: '关库一被调用，这一代就已经在关');
 
-      expect(session.isOpen, isFalse, reason: '这一代已经在关');
-      expect(
-        checkpointLanded,
-        isFalse,
-        reason: 'checkpoint 没有被这一代的关闭掐断：它还等在 resume 落盘上',
-      );
+      // checkpoint 没有被这一代的关闭掐断：它在关闭开始之后照样读了库、走到了 resume 落盘。
+      await saveReached.future;
+      // 关库走到它能走到的最远处：下载中心的服务停完、库名下的后台工作退出。再往后只剩
+      // 「等在飞的回调落地」——漏了这一步的实现从这里起不经任何 IO 就会一路关到连接，
+      // 所以这里排空一次事件队列足以把它照出来。
+      await downloadCenterReleased.future;
+      await db.backgroundWorkQuiesced;
+      await pumpEventQueue();
+
+      expect(checkpointLanded, isFalse, reason: 'checkpoint 还等在 resume 落盘上');
       expect(db.closeCalls, 0, reason: '在飞的 checkpoint 没落地，连接不能关');
 
       saving.complete();
@@ -438,7 +508,7 @@ void main() {
   test('启动卡在准备来源时这一代开始关闭：握连接的对象一个都不建，准备好的 client 当场关', () async {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase db = model.reopened.single;
-    final Completer<void> gate = Completer<void>();
+    final _Gate gate = _Gate();
     model.prepareGate = gate;
 
     final Future<void> launching = model
@@ -450,7 +520,7 @@ void main() {
         launchError = e;
       },
     );
-    await pumpEventQueue();
+    await gate.reached;
     expect(model.preparedWith, hasLength(1), reason: '启动正卡在准备来源上');
 
     final Future<void> closing = model.closeDatabase();
@@ -459,9 +529,11 @@ void main() {
     expect(db.closeCalls, 1);
     expect(launchError, isA<Exception>(), reason: '启动停在那个 await 上');
 
-    // 准备在关库之后才落地：不能再在已关的这一代上建任何东西。
-    gate.complete();
-    await pumpEventQueue();
+    // 准备在关库之后才落地：不能再在已关的这一代上建任何东西。没人要的那批 client 落地后
+    // 当场关——等到它真的被关（漏关时用例超时而红，不会悄悄过）。
+    gate.open();
+    await gate.passed;
+    await model.prepared.single.closed;
 
     expect(model.videoDownloadPipelineService, isNull);
     expect(model.videoDownloadSubscriptionService, isNull);
@@ -473,19 +545,20 @@ void main() {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase db = model.reopened.single;
     await model.launchVideoDownloadPipelineForTesting();
-    final Completer<void> gate = Completer<void>();
+    final _Gate gate = _Gate();
     model.prepareGate = gate;
 
     final Future<void> reloading = model.reloadVideoDownloadPipelineRuntime();
-    await pumpEventQueue();
+    await gate.reached;
     expect(model.preparedWith, hasLength(2), reason: '重建正卡在准备来源上');
     expect(model.prepared.first.closes, 1, reason: '旧的一套已收掉');
 
     final Future<void> closing = model.closeDatabase();
     await reloading;
     await closing;
-    gate.complete();
-    await pumpEventQueue();
+    gate.open();
+    await gate.passed;
+    await model.prepared.last.closed;
 
     expect(db.closeCalls, 1);
     expect(model.videoDownloadPipelineService, isNull);
@@ -533,12 +606,12 @@ void main() {
 
   test('旧一代卡住的启动在下一代开着的时候落地：不碰下一代，下一代自己的那一套不受影响', () async {
     final _PipelineAppModel model = await opened();
-    final Completer<void> gate = Completer<void>();
+    final _Gate gate = _Gate();
     model.prepareGate = gate;
     final Future<void> stale = model
         .launchVideoDownloadPipelineForTesting()
         .then<void>((_) {}, onError: (Object _) {});
-    await pumpEventQueue();
+    await gate.reached;
 
     await model.retryInitialise();
     await stale;
@@ -546,8 +619,9 @@ void main() {
     final VideoDownloadPipelineService current =
         model.videoDownloadPipelineService!;
 
-    gate.complete();
-    await pumpEventQueue();
+    gate.open();
+    await gate.passed;
+    await model.prepared.last.closed;
 
     expect(identical(model.videoDownloadPipelineService, current), isTrue);
     expect(model.prepared, hasLength(2));
@@ -565,15 +639,15 @@ void main() {
   test('并发的两次重建先后各跑一次，任何时刻只有一套运行时', () async {
     final _PipelineAppModel model = await opened();
     await model.launchVideoDownloadPipelineForTesting();
-    final Completer<void> gate = Completer<void>();
+    final _Gate gate = _Gate();
     model.prepareGate = gate;
 
     final Future<void> a = model.reloadVideoDownloadPipelineRuntime();
     final Future<void> b = model.reloadVideoDownloadPipelineRuntime();
-    await pumpEventQueue();
+    await gate.reached;
     expect(model.preparedWith, hasLength(2), reason: '第二次重建排在第一次后面，还没开始');
 
-    gate.complete();
+    gate.open();
     await Future.wait(<Future<void>>[a, b]);
 
     expect(model.prepared, hasLength(3));
@@ -613,7 +687,7 @@ void main() {
     await model.launchVideoDownloadPipelineForTesting();
 
     model.dispose();
-    await pumpEventQueue();
+    await model.prepared.single.closed;
 
     expect(model.prepared.single.closes, 1);
     expect(db.closeCalls, 0);
