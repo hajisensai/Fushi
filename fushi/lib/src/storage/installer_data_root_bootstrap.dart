@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -179,7 +178,8 @@ Future<void> _applyPickedDataRoot({
 
   await AppPaths.ensureDocumentsContainerDecided();
   final Directory defaultDocs = await AppPaths.defaultLocationDocumentsRoot();
-  final Directory platformSupport = await getApplicationSupportDirectory();
+  final Directory platformSupport =
+      await AppPaths.platformSupportRootDirectory();
   final DataRootMigrationTarget target = resolveDataRootMigrationTarget(
     pickedRoot: picked,
     defaultDocumentsRoot: defaultDocs.path,

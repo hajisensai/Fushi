@@ -132,6 +132,7 @@ void main() {
         InterconnectSyncDataOwner,
         BackupArchivesOwner,
         SubtitleJobsStorageOwner,
+        EpubImageIndexStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);

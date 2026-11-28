@@ -2077,6 +2077,17 @@ jobs:
       working-directory: fushi
       run: flutter analyze
 
+    # PR 上的 fushi_lints 门（main.yml / server-gate.yml）只看得见经 PR 进来的改动。
+    # 合并后的结果、不经 PR 直推的提交在这里再过一次：插件真的加载、没有用 ignore
+    # 注释 / analysis_options 绕过账本、规则的放行面相对这次 push 之前（before）
+    # 只减不增。说明见 packages/fushi_lints/CLAUDE.md。
+    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      if: matrix.part == 'checks' && github.event_name == 'push'
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.before }}
+      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
     # 设置项目录（给官网 fushi.moe/settings.md 用，读者是 AI）：导出器就是一条普通单测，设了
     # FUSHI_SETTINGS_CATALOG_DIR 才落盘。这里只生成并传 artifact；推到 update-manifest 分支由
     # 本 workflow 的 publish-settings-catalog job 做（本 job 没有写权限）。

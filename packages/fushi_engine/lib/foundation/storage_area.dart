@@ -5,10 +5,13 @@
 /// 白名单 / 存储页类目表 / 书库证据豁免 / `ServerPaths` 五处手写，再靠扫源码的守卫
 /// 对齐。现在它只写在这里定义的 [StorageArea] 值上：
 ///
-/// - 引擎只定义值类型与 [StorageAreaRegistry]，外加引擎自己派生目录的那几个区域
-///   （[EngineStorageArea]）。app 与 `fushi_server` 各自用自己的增强枚举实现
-///   [StorageArea]，在装配期把「引擎区域 + 自己的区域」交给 [StorageAreaRegistry]
-///   ——枚举值就是登记项，新加一个区域只加一个枚举值，不存在「声明了却忘了登记」。
+/// - 引擎定义值类型与 [StorageAreaRegistry]，并持有**两个宿主都有**的区域：落点相同的
+///   是 [EngineStorageArea]（app 与服务端逐字节同形）；落点不同的是
+///   [HostSubsystemArea]——区域是什么（id、类目、性质、可删性）只在这里声明一次，
+///   每个宿主用 [HostStorageLayout] 给出它落在哪个根的哪条相对路径。只有一个宿主才有的
+///   区域由那个宿主用自己的增强枚举实现 [StorageArea]。装配期把三者交给
+///   [StorageAreaRegistry]——枚举值就是登记项，新加一个区域只加一个枚举值，不存在
+///   「声明了却忘了登记」；新加一个 [HostSubsystemArea] 两个宿主的落点 switch 都会编不过。
 /// - 所有者从自己登记的区域取目录（`EnginePaths.areaDirectory` /
 ///   `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder]），不再手写
 ///   `p.join(<根>, '<字面量>')`。
@@ -23,6 +26,12 @@ import 'package:path/path.dart' as p;
 /// 磁盘上；数据根搬迁、存储页、证据探测都必须继续认它）。
 const String kLegacyBooksDirectoryName = 'hoshi_books';
 
+/// 协议 3 复习库的文件名（与主库 `fushi.db` 同目录；冻结名）。新代迁移后它原位封存、不删。
+const String kSrsDatabaseFileName = 'srs.db';
+
+/// 新代复习库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
+const String kSrsGen4DatabaseFileName = 'srs4.db';
+
 /// 区域挂在哪个根下。根的绝对路径由宿主解析（app：`AppPaths`；服务端：`ServerPaths`）。
 enum StorageRootId {
   /// 内容 / 书库根（数据根的 documents 半边；老安装扁平布局下 = 共享的用户 Documents）。
@@ -31,6 +40,12 @@ enum StorageRootId {
   /// 数据库 / 模型根（数据根的 support 半边）。它搬不搬由迁移请求整体决定
   /// （BUG-1188：默认根迁移时数据库留在原地），区域自己不单独决定。
   support(migratesWithDataRoot: true, wholeRootIsCache: false),
+
+  /// 平台的 Application Support 目录本身（`getApplicationSupportDirectory()`）。默认
+  /// 数据根下它与 [support] 是同一个目录；用户把数据根搬到别处后 [support] 跟着走，
+  /// 这里的东西（诊断日志、制卡暂存、桌面小组件封面…）**留在原地**——它们从来不经
+  /// 数据根解析，也不参与数据根迁移。无头服务端没有这个根。
+  platformSupport(migratesWithDataRoot: false, wholeRootIsCache: false),
 
   /// 临时根（`getTemporaryDirectory()`）。
   temp(migratesWithDataRoot: false, wholeRootIsCache: true),
@@ -155,6 +170,9 @@ enum StorageCategoryId {
   /// 漫画 OCR 模型。
   ocrModels,
 
+  /// 语音识别 / 语音合成 / 图像等模型与它们的运行时（能重新下载的大件）。
+  models,
+
   /// 缓存与临时文件。
   cache,
 
@@ -170,7 +188,9 @@ abstract interface class StorageArea {
   /// 挂在哪个根下。
   StorageRootId get root;
 
-  /// 相对 [root] 的路径，用 `/` 分隔（可多段，如 `torrent/resume`）。
+  /// 相对 [root] 的路径，用 `/` 分隔（可多段，如 `torrent/resume`）。通常是目录；
+  /// 所有者直接放在根下的单个状态文件（`tts_render_jobs.json` 这类）也登记成区域，
+  /// 这时它就是那个文件的名字。
   String get relativePath;
 
   /// 第一段的存量旧名（只认不写：迁移 / 统计 / 证据探测仍要认它）。只对单段区域有意义。
@@ -190,12 +210,27 @@ abstract interface class StorageArea {
   /// 这个区域里有没有东西就算「书库在这个根」的证据。导出目录（冷启动会放
   /// `.nomedia`）、导入工作目录、推荐包暂存这类过程物不算（#4366）。
   bool get countsAsLibraryEvidence;
+
+  /// 数据根迁移把它留在旧根，不带走。
+  ///
+  /// 只对**共享** documents 根（老扁平布局：documents 根 = 用户自己的 `Documents`）
+  /// 起作用：那里的迁移只搬白名单（[StorageAreaRegistry.dataRootDocumentsEntries]）里的
+  /// 顶层项，设了它的区域不进白名单。专属根整根搬，根下所有东西都跟着走，与它无关。
+  ///
+  /// 用在 app 放在书库根的记账物上：书库消失哨兵（它描述的是**这个根**，带到新根就成了
+  /// 新根「从来有书」的假证据）、整树覆盖导入留在目标旁边的暂存目录（崩溃残留，下次
+  /// 导入开头就清）。只有直接挂在 documents 根下的区域可以设
+  /// （[StorageAreaRegistry] 构造期校验）。
+  bool get staysBehindOnDataRootMove;
 }
 
 /// [StorageArea] 的派生量（全部由字段算出，不另存）。
 extension StorageAreaPath on StorageArea {
-  /// 随数据根迁移与否——完全由所在的根决定，写不出「documents 根下却不随根走」的区域。
-  bool get migratesWithDataRoot => root.migratesWithDataRoot;
+  /// 随数据根迁移与否：所在的根随数据根走、且区域自己没声明留在旧根
+  /// （[StorageArea.staysBehindOnDataRootMove]）。迁移白名单只看这一个量，没有
+  /// 「在 documents 根下就都搬」的隐含约定。
+  bool get migratesWithDataRoot =>
+      root.migratesWithDataRoot && !staysBehindOnDataRootMove;
 
   /// 区域的默认条目可删性。
   StorageEntryDeletability get entryDeletability =>
@@ -210,9 +245,24 @@ extension StorageAreaPath on StorageArea {
   /// 根下第一段的全部名字（现名 + 存量旧名）。
   List<String> get topLevelNames => <String>[topLevelName, ...legacyNames];
 
+  /// 是不是直接挂在根下（单段）。多段区域嵌在根下某个目录里面：那个目录要么是另一个
+  /// 区域（它才是根下那一项的所有者），要么只是路径上的中间目录。
+  bool get isTopLevel => segments.length == 1;
+
+  /// 根下第一段的全部名字在 [rootPath] 下的绝对路径（现名 + 存量旧名）。按根下子项
+  /// 认区域的地方（存储页、迁移）用它，不自己拿根拼名字。
+  List<String> topLevelPathsUnder(String rootPath) => <String>[
+    for (final String name in topLevelNames) p.join(rootPath, name),
+  ];
+
   /// 区域在 [rootPath]（[root] 的绝对路径）下的绝对路径。
   String pathUnder(String rootPath) =>
       p.joinAll(<String>[rootPath, ...segments]);
+
+  /// 存量旧名在 [rootPath] 下的绝对路径（只认不写的那几个：迁移 / 覆盖写旧副本）。
+  List<String> legacyPathsUnder(String rootPath) => <String>[
+    for (final String name in legacyNames) p.join(rootPath, name),
+  ];
 
   /// 存量调用点的历史字符串形态 `<根>/<相对路径>`：恒用 `/` 拼，不随平台换分隔符。
   ///
@@ -250,10 +300,22 @@ class StorageAreaRegistry {
       if (a.migratesWithDataRoot) ...a.topLevelNames,
   };
 
-  /// documents 根下不算书库证据的顶层名。
+  /// 迁移白名单（[dataRootDocumentsEntries]）里不算书库证据的顶层名。书库探测只在白名单
+  /// 里的顶层项下面找书，所以豁免只对白名单成员有意义（它恒是白名单的子集）；留在旧根的
+  /// 记账物不在探测范围里，另见 [libraryRootBookkeepingNames]。
   Set<String> get libraryEvidenceIgnoredDocumentsEntries => <String>{
     for (final StorageArea a in under(StorageRootId.documents))
-      if (!a.countsAsLibraryEvidence) ...a.topLevelNames,
+      if (a.migratesWithDataRoot && !a.countsAsLibraryEvidence)
+        ...a.topLevelNames,
+  };
+
+  /// app 自己放在书库根的记账物的名字：documents 根下既不算书库证据、也不随数据根
+  /// 迁移的顶层项（书库消失哨兵与它写到一半的临时文件、覆盖导入的同级暂存目录）。
+  /// 核对「目标里有没有源里没有的书」这类按文件名认书库内容的地方，用它排除这些名字。
+  Set<String> get libraryRootBookkeepingNames => <String>{
+    for (final StorageArea a in under(StorageRootId.documents))
+      if (a.isTopLevel && !a.countsAsLibraryEvidence && !a.migratesWithDataRoot)
+        ...a.topLevelNames,
   };
 
   /// [root] 下归 [category] 的区域，按登记顺序。
@@ -314,6 +376,13 @@ class StorageAreaRegistry {
           topLevelOwners[nameKey] = a;
         }
       }
+      if (a.staysBehindOnDataRootMove &&
+          (a.root != StorageRootId.documents || segments.length != 1)) {
+        throw ArgumentError(
+          'storage area ${a.id}: only top-level documents areas may stay '
+          'behind on a data root move (the whitelist is per top-level entry)',
+        );
+      }
       if (a.root.wholeRootIsCache && a.lifecycle != StorageLifecycle.cache) {
         throw ArgumentError(
           'storage area ${a.id}: ${a.root.name} is a cache root, only cache '
@@ -330,7 +399,8 @@ class StorageAreaRegistry {
   }
 }
 
-/// 引擎自己派生目录的区域（app 与服务端共用，两边逐字节同形）。
+/// 两个宿主都有、落点也相同的区域（app 与服务端逐字节同形）。落点不同的见
+/// [HostSubsystemArea]。
 enum EngineStorageArea implements StorageArea {
   /// EPUB / 漫画解压正文根 `<documents>/fushi_books`。
   epubBooks(
@@ -404,6 +474,189 @@ enum EngineStorageArea implements StorageArea {
     relativePath: 'ocr_models',
     category: StorageCategoryId.ocrModels,
     lifecycle: StorageLifecycle.redownloadable,
+  ),
+
+  /// 蓝光 AACS 密钥库的本机副本 `<support>/aacs/keydb.cfg`（用户提供的密钥库拷进来）。
+  aacs(
+    id: 'aacs',
+    root: StorageRootId.support,
+    relativePath: 'aacs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 动画刮削的离线目录 `<support>/video_metadata`（AniDB 标题库、Fribb 对照表）。
+  /// 能重新下载，但 AniDB 一天只许拉一次标题库——删了会撞限流，不放开删除。
+  videoMetadata(
+    id: 'video_metadata',
+    root: StorageRootId.support,
+    relativePath: 'video_metadata',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// AniDB 单部作品的应答缓存 `<support>/anidb_anime`（限流下不能随便重取，同上）。
+  anidbAnime(
+    id: 'anidb_anime',
+    root: StorageRootId.support,
+    relativePath: 'anidb_anime',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 刮削补扫账本 `<support>/video_scrape_sweep_ledger.json`（单个状态文件）。
+  videoScrapeSweepLedger(
+    id: 'video_scrape_sweep_ledger',
+    root: StorageRootId.support,
+    relativePath: 'video_scrape_sweep_ledger.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 复习库 `<support>/srs4.db`（`SrsStorage`，Rust 内核持有连接；`-wal` / `-shm` 等
+  /// 伴生文件由 SQLite 自己放在旁边）。
+  srsDatabase(
+    id: 'srs_database',
+    root: StorageRootId.support,
+    relativePath: kSrsGen4DatabaseFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 封存的协议 3 复习库 `<support>/srs.db`（迁移来源，只读不写）。
+  srsLegacyDatabase(
+    id: 'srs_legacy_database',
+    root: StorageRootId.support,
+    relativePath: kSrsDatabaseFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 复习调度 RWKV `<support>/srs_rwkv`：`models/`（可重新下载）与各 Profile 的
+  /// `state*/`、`model_size`（算出来的状态与用户选择）混放，区域级不放开删除。
+  srsRwkv(
+    id: 'srs_rwkv',
+    root: StorageRootId.support,
+    relativePath: 'srs_rwkv',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// GPT-SoVITS 本地引擎的默认安装目录 `<support>/gpt_sovits`。安装物能重新下载，
+  /// 但目录里还有用户训练 / 放进去的模型，由引擎自己的卸载入口管，存储页不放开删除。
+  gptSovits(
+    id: 'gpt_sovits',
+    root: StorageRootId.support,
+    relativePath: 'gpt_sovits',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// Irodori-TTS 本地引擎的默认安装目录 `<support>/irodori_tts`（同 [gptSovits]）。
+  irodoriTts(
+    id: 'irodori_tts',
+    root: StorageRootId.support,
+    relativePath: 'irodori_tts',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// VOICEVOX 系本地引擎（VOICEVOX / AivisSpeech）的默认安装根 `<support>/tts_engines`
+  /// （同 [gptSovits]）。
+  ttsEngines(
+    id: 'tts_engines',
+    root: StorageRootId.support,
+    relativePath: 'tts_engines',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 复习卡片的媒体与卡片样式 `<support>/srs_media/<profile>`（卡片指着，用户数据）。
+  srsMedia(
+    id: 'srs_media',
+    root: StorageRootId.support,
+    relativePath: 'srs_media',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 还没送达 Anki 的待发制卡队列 `<support>/pending_mine_queue`（丢了就丢卡）。
+  pendingMineQueue(
+    id: 'pending_mine_queue',
+    root: StorageRootId.support,
+    relativePath: 'pending_mine_queue',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 互联 host 代跑任务（ASR 等）的输入 / 产物 `<support>/host_jobs`（任务在跑时占着，
+  /// 不放开删除）。
+  hostJobs(
+    id: 'host_jobs',
+    root: StorageRootId.support,
+    relativePath: 'host_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 内置 Anki 同步客户端的集合与媒体 `<support>/anki_sync`。
+  ankiSync(
+    id: 'anki_sync',
+    root: StorageRootId.support,
+    relativePath: 'anki_sync',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 排行榜的本机状态 `<support>/leaderboard/profile_<id>.*`（身份 / 上传标记）。
+  leaderboard(
+    id: 'leaderboard',
+    root: StorageRootId.support,
+    relativePath: 'leaderboard',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 漫画分格检测模型 `<support>/manga_panel_detector`（开着的书持有检测器，不放开删除）。
+  mangaPanelDetector(
+    id: 'manga_panel_detector',
+    root: StorageRootId.support,
+    relativePath: 'manga_panel_detector',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 各功能一次性临时文件的落点 `<临时根>/fushi_scratch`：名字是运行时拼出来的中间文件
+  /// （转码片段、拉回来的远端书、截帧…），用完即弃。固定名字的临时目录各自登记成区域，
+  /// 不放这里。
+  scratch(
+    id: 'scratch',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_scratch',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// EPUB 插图索引缓存 `<support>/epub_image_index/<sha1>.json`：按解压目录内容算出来的
+  /// 派生物，缺了现算。读 / 替换 / 删除走目录里的锁文件互斥（BUG-3519），所以**不是**
+  /// 「删路径」就能删的东西——区域级只读，条目枚举与清空原语由所有者给
+  /// （`measureEpubImageIndexCache` / `clearEpubImageIndexCache`：锁文件不是条目，清空
+  /// 在排他锁里做），存储页经所有者逐条确认删除、不进一键清缓存。
+  epubImageIndex(
+    id: 'epub_image_index',
+    root: StorageRootId.support,
+    relativePath: 'epub_image_index',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
   );
 
   const EngineStorageArea({
@@ -413,6 +666,7 @@ enum EngineStorageArea implements StorageArea {
     required this.category,
     required this.lifecycle,
     this.legacyNames = const <String>[],
+    this.deletabilityOverride,
   });
 
   @override
@@ -427,12 +681,258 @@ enum EngineStorageArea implements StorageArea {
   final StorageCategoryId category;
   @override
   final StorageLifecycle lifecycle;
-
-  /// 引擎区域都按 [lifecycle] 的默认可删性。
   @override
-  StorageEntryDeletability? get deletabilityOverride => null;
+  final StorageEntryDeletability? deletabilityOverride;
 
   /// 引擎区域装的都是书库内容 / 派生物，全部算书库证据。
   @override
   bool get countsAsLibraryEvidence => true;
+
+  /// 引擎区域都随所在的根走。
+  @override
+  bool get staysBehindOnDataRootMove => false;
+}
+
+/// 两个宿主（app / 无头服务端）都有、但**落点不同**的子系统区域。
+///
+/// 「它是什么」只在这里声明一次；「它在这个宿主上落在哪」由宿主的 [HostStorageLayout]
+/// 给（根 + 相对路径）。目录布局本身不动——落点差异是参数，不是两份登记。统一落点要
+/// 搬存量目录，归发版前那一次迁移。
+enum HostSubsystemArea {
+  /// 互联 host 的 WebDAV 根与配对身份（`FushiSyncServer` 的 `sync-data`）。
+  interconnectSyncData(
+    id: 'interconnect_sync_data',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 的远程漫画 OCR 任务（上传的页图，按 TTL 自己回收；任务在跑时占着，
+  /// 不放开删除）。
+  mangaOcrJobs(
+    id: 'manga_ocr_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 下载页「手动添加任务」的 .torrent 元数据（随任务长期持久化）。
+  manualTorrents(
+    id: 'manual_torrents',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 词典资源根（每部词典一个子目录，有库行）。
+  dictionaryResources(
+    id: 'dictionary_resources',
+    category: StorageCategoryId.dictionaries,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 词典过滤器 / 索引缓存 `fushidicts`（缺了重建）。
+  dictionaryFilterCache(
+    id: 'fushidicts_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联 host 的 TLS 自签身份（证书 + 私钥，`FushiTlsIdentityStore`；丢了已配对设备
+  /// 钉扎的指纹就对不上）。目录名见 `kInterconnectTlsDirName`。
+  interconnectTlsIdentity(
+    id: 'interconnect_tls_identity',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 给库里视频算的来源指纹表（`VideoFingerprintStore`，单个状态文件；缺了
+  /// 重算，但重算要把视频读一遍，不放开删除）。文件名见
+  /// `kInterconnectVideoFingerprintsFileName`。
+  videoFingerprints(
+    id: 'video_fingerprints',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 截屏识字的工作目录（`ScreenOcrHost`：收到的截图与识别中间物，请求在跑
+  /// 时占着，不放开删除）。
+  screenOcr(
+    id: 'screen_ocr',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 图形字幕（PGS / VobSub / DVB）整轨导出的缓存
+  /// （`InterconnectGraphicSubtitleExporter`，缺了重抽）。
+  graphicSubTracks(
+    id: 'graphic_sub_tracks',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 文件内容哈希（SHA-256）缓存（`FileContentHashCache`，单个文件；按绝对路径记，缺了
+  /// 重算）。
+  contentHashCache(
+    id: 'content_hash_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 内置下载引擎的默认落盘根（下载下来的视频，有库行 / 任务指着）。
+  downloadSaveRoot(
+    id: 'download_save_root',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 内置 torrent 引擎的 fastResume 目录（续传元数据）。
+  torrentFastResume(
+    id: 'torrent_fast_resume',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
+  );
+
+  const HostSubsystemArea({
+    required this.id,
+    required this.category,
+    required this.lifecycle,
+    this.deletabilityOverride,
+  });
+
+  final String id;
+  final StorageCategoryId category;
+  final StorageLifecycle lifecycle;
+  final StorageEntryDeletability? deletabilityOverride;
+}
+
+/// 一个 [HostSubsystemArea] 在某个宿主上的落点。
+class StoragePlacement {
+  const StoragePlacement(this.root, this.relativePath);
+
+  final StorageRootId root;
+
+  /// 相对 [root] 的路径，用 `/` 分隔。
+  final String relativePath;
+}
+
+/// 放进某个宿主布局里的 [HostSubsystemArea]：声明来自引擎，落点来自宿主。
+class PlacedHostArea implements StorageArea {
+  const PlacedHostArea._(this.declaration, this._placement);
+
+  /// 引擎侧的那一份声明。
+  final HostSubsystemArea declaration;
+  final StoragePlacement _placement;
+
+  @override
+  String get id => declaration.id;
+  @override
+  StorageRootId get root => _placement.root;
+  @override
+  String get relativePath => _placement.relativePath;
+  @override
+  List<String> get legacyNames => const <String>[];
+  @override
+  StorageCategoryId get category => declaration.category;
+  @override
+  StorageLifecycle get lifecycle => declaration.lifecycle;
+  @override
+  StorageEntryDeletability? get deletabilityOverride =>
+      declaration.deletabilityOverride;
+  @override
+  bool get countsAsLibraryEvidence => true;
+  @override
+  bool get staysBehindOnDataRootMove => false;
+}
+
+/// 整树覆盖导入（备份恢复把归档里的一棵目录树换进某个区域）放在**目标区域旁边**的
+/// 同级暂存目录。目标与暂存同目录，换入是同盘改名。
+///
+/// 后缀只写在这里：导入方用 [siblingOf] 拼暂存路径，登记表用 [TreeImportStagingArea]
+/// 把同一个名字登记成区域，两边不会各写一份。
+enum TreeImportStaging {
+  /// 解出来、还没换入的新树 `<目标>.import-tmp`。
+  staged(suffix: '.import-tmp', idSuffix: 'import_tmp'),
+
+  /// 换入时挪到一边的旧树 `<目标>.import-old`（新树没落位就挪回去）。
+  aside(suffix: '.import-old', idSuffix: 'import_old');
+
+  const TreeImportStaging({required this.suffix, required this.idSuffix});
+
+  /// 接在目标目录名后面的后缀（冻结名：升级前崩溃留下的残留仍要认得、清得掉）。
+  final String suffix;
+
+  /// 登记 id 里的后缀。
+  final String idSuffix;
+
+  /// [targetPath]（目标目录的路径，绝对或相对都行）对应的暂存目录路径。
+  String siblingOf(String targetPath) => '$targetPath$suffix';
+}
+
+/// [target] 区域的一个覆盖导入暂存目录（[TreeImportStaging]）登记成的区域：与目标同根、
+/// 同类目，名字是目标的路径加后缀。里面是导入中途的半成品 / 被换下的旧树，正常流程自己
+/// 清掉，崩溃留下的由下一次导入开头清——存储页只读展示，不算书库证据，也不随数据根迁移
+/// （目标在 documents 根顶层时；别的落点整体跟着所在的根 / 外层目录走）。
+class TreeImportStagingArea implements StorageArea {
+  const TreeImportStagingArea(this.target, this.staging);
+
+  /// [target] 的全部暂存目录。
+  static List<TreeImportStagingArea> allOf(StorageArea target) =>
+      <TreeImportStagingArea>[
+        for (final TreeImportStaging s in TreeImportStaging.values)
+          TreeImportStagingArea(target, s),
+      ];
+
+  final StorageArea target;
+  final TreeImportStaging staging;
+
+  @override
+  String get id => '${target.id}.${staging.idSuffix}';
+  @override
+  StorageRootId get root => target.root;
+  @override
+  String get relativePath => staging.siblingOf(target.relativePath);
+  @override
+  List<String> get legacyNames => const <String>[];
+  @override
+  StorageCategoryId get category => target.category;
+  @override
+  StorageLifecycle get lifecycle => StorageLifecycle.control;
+  @override
+  StorageEntryDeletability? get deletabilityOverride => null;
+  @override
+  bool get countsAsLibraryEvidence => false;
+  @override
+  bool get staysBehindOnDataRootMove =>
+      target.root == StorageRootId.documents && target.isTopLevel;
+
+  // 值相等：同一个目标的同一个暂存目录就是同一个登记项（可以当 Set / Map 的键）。
+  @override
+  bool operator ==(Object other) =>
+      other is TreeImportStagingArea &&
+      other.target == target &&
+      other.staging == staging;
+
+  @override
+  int get hashCode => Object.hash(target, staging);
+}
+
+/// 一个宿主的布局：每个 [HostSubsystemArea] 落在哪。宿主只给一个落点函数（写成对
+/// [HostSubsystemArea] 的穷尽 switch，新加一个声明两个宿主都会编不过）；每个声明在一个
+/// 宿主里只有一个 [PlacedHostArea] 实例，可以直接当 Set / Map 的键。
+class HostStorageLayout {
+  HostStorageLayout(
+    StoragePlacement Function(HostSubsystemArea area) placementOf,
+  ) : _areas = <HostSubsystemArea, PlacedHostArea>{
+        for (final HostSubsystemArea a in HostSubsystemArea.values)
+          a: PlacedHostArea._(a, placementOf(a)),
+      };
+
+  final Map<HostSubsystemArea, PlacedHostArea> _areas;
+
+  /// [area] 在这个宿主上的登记项。
+  PlacedHostArea operator [](HostSubsystemArea area) => _areas[area]!;
+
+  /// 这个宿主上的全部 [HostSubsystemArea]（按声明顺序）。
+  Iterable<PlacedHostArea> get areas => _areas.values;
 }

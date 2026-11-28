@@ -212,11 +212,12 @@ melos:
       # fushi/lib/i18n/strings.g.dart（fushi/tool/gen_i18n.dart）。需要 bash（Windows 上是
       # Git Bash）。Windows 原生路径是 tool/bootstrap.ps1 —— melos bootstrap 在
       # Windows 有 CJK 编码 bug。不入库的预编译二进制（tool/vendored_binaries.json）
-      # 也在这里取回，与 tool/bootstrap.sh 同步。
+      # 也在这里取回，与 tool/bootstrap.sh 同步。不参加 workspace 统一求解的包
+      # （tool/pub_get_standalone.sh）同样在这里各自解析。
       hooks:
         post: |
           if python3 -c '' >/dev/null 2>&1; then py=python3; else py=python; fi
-          "$py" tool/vendored_binaries.py fetch && bash ci/apply-patches.sh && dart fushi/tool/gen_i18n.dart
+          "$py" tool/vendored_binaries.py fetch && bash tool/pub_get_standalone.sh && bash ci/apply-patches.sh && dart fushi/tool/gen_i18n.dart
 
   scripts:
     analyze:

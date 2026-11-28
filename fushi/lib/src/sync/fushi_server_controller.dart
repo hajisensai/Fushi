@@ -62,6 +62,18 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_platform/fushi_platform.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+
+/// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
+/// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
+/// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
+final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
+    InterconnectGraphicSubtitleExporter(
+      locateExportDirectory: () => AppPaths.areaDirectory(
+        kAppHostAreas[HostSubsystemArea.graphicSubTracks],
+      ),
+    );
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
 /// remotely launched game, or null when the host streams its running game.
@@ -152,8 +164,7 @@ class FushiSyncServerController extends ChangeNotifier {
        _musicLibraryFactory = musicLibraryFactory,
        _videoSubtitleBackfill = videoSubtitleBackfill,
        _graphicSubtitleTrackExporter =
-           graphicSubtitleTrackExporter ??
-           exportGraphicSubtitleTrackForInterconnect,
+           graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export,
        _hostSelfUpdater = hostSelfUpdater,
        _leaderboardLinkHost = leaderboardLinkHost,
        _sourceShareHost = sourceShareHost,
@@ -214,7 +225,7 @@ class FushiSyncServerController extends ChangeNotifier {
   final VideoSubtitleBackfillRunner? _videoSubtitleBackfill;
 
   /// 图形字幕整轨回传（`GET .../graphicsubtitle`）的抽取实现：缺省为引擎的位图字幕抽轨
-  /// （[exportGraphicSubtitleTrackForInterconnect]，带缓存与在途合并）。
+  /// （[InterconnectGraphicSubtitleExporter.export]，带缓存与在途合并）。
   final GraphicSubtitleTrackExporter _graphicSubtitleTrackExporter;
 
   /// 远程更新本机 app 的实现（反馈 Pp8XPyve0N）。null（headless/单测）= 不接线，
@@ -978,7 +989,7 @@ class FushiSyncServerController extends ChangeNotifier {
           _mangaOcrModelServicesFactory?.call() ??
           const <String, MangaOcrService>{},
       jobRoot: Directory(
-        '${_syncDataDir()}${Platform.pathSeparator}manga_ocr_jobs',
+        kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
       ),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
@@ -997,7 +1008,7 @@ class FushiSyncServerController extends ChangeNotifier {
     return ScreenOcrHost(
       service: factory(),
       workDir: Directory(
-        '${_syncDataDir()}${Platform.pathSeparator}screen_ocr',
+        kAppHostAreas[HostSubsystemArea.screenOcr].pathUnder(_syncDataDir()),
       ),
       externalEngine: _selectScreenOcrEngine,
     );

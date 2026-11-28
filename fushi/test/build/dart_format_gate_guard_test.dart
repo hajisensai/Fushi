@@ -17,6 +17,12 @@ void main() {
     final int check = wf.indexOf('bash tool/dart_format.sh check');
     expect(pubGet, isNonNegative);
     expect(check, greaterThan(pubGet));
+    // Packages outside the root workspace need their own package_config.json
+    // before the check, or the formatter applies the root package's language
+    // version to them (a different style than a bootstrapped checkout gets).
+    final int standalone = wf.indexOf('bash tool/pub_get_standalone.sh');
+    expect(standalone, greaterThan(pubGet));
+    expect(check, greaterThan(standalone));
     // Both triggers (pull_request and push) watch all Dart files and the script.
     expect(RegExp(r"- '\*\*\.dart'").allMatches(wf).length, 2);
     expect(RegExp(r"- 'tool/dart_format\.sh'").allMatches(wf).length, 2);

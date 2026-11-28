@@ -537,6 +537,9 @@ NFO sidecar，随后自动补刮一轮（`scan_scrape`，默认开）。补刮�
 
 - 资料源与 app 相同（默认主源 AniDB，TMDB 补充 / 兜底）。**TMDB 需要自己配 `tmdb_api_key`**
   （服务端没有 app 的内置 key）；AniDB 读偏好表里的账号 / 客户端，缺了就判不可用，不冒用别人的客户端标识。
+- 没配置的资料源不算出错：配好的源都答「查无」、其余只是没配置 → 这部作品是查无（待确认清单里 `notFound`，
+  补刮 / AI 识别任务照常 succeeded）。配好的源请求失败 / 被限流，或一家都没配，才是资料源不可用。
+  之后配上 `tmdb_api_key` 重启，刮削配置变了，之前记成查无的作品不等 7 天、下一轮补刮就重试。
 - 查无 / 歧义的作品留在待确认队列：在客户端经互联「手动指定身份 / 重新刮削」（以前服务端没接这条，恒返回空）。
 - 下载管线导入后的刮削、客户端远程重刮与扫描补刮共用同一个协调器与同一把互斥门。
 - WebUI 状态页「刮削」一行显示进度与上次结果；`GET status` 的 `scrape` 字段同源。
@@ -746,5 +749,5 @@ dart analyze          # CI 用 dart analyze，info 也致命
 dart test             # 配置往返 / 上传分块 / 随包库定位
 ```
 
-引擎纯度守卫：`fushi/test/build/fushi_engine_purity_guard_test.dart`（`fushi_engine` 不得 import
-`package:flutter` / `dart:ui` / 插件 / `package:fushi`）。`dart build cli` 出 bundle 是最终门。
+引擎纯度：analyzer 规则 `fushi_pure_dart_package_imports`（`packages/fushi_lints`；`fushi_engine` / `fushi_server` / `fushi_core` / `fushi_audio` 不得 import
+`package:flutter` / `dart:ui` / 插件 / `package:fushi`，沿传递闭包判定）；pubspec 不声明 Flutter 由 `fushi/test/build/fushi_engine_purity_guard_test.dart` 守。`dart build cli` 出 bundle 是最终门。

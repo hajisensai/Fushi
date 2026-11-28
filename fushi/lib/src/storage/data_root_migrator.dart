@@ -450,7 +450,7 @@ class DataRootMigrator {
       await _rollbackMoves(done);
       final String dbHome =
           File(
-            p.join(req.oldSupportRoot.path, fushiDatabaseFileName),
+            AppStorageArea.mainDatabase.pathUnder(req.oldSupportRoot.path),
           ).existsSync()
           ? req.oldSupportRoot.path
           : newSupport.path;
@@ -1792,13 +1792,12 @@ class DataRootMigrator {
     }
   }
 
-  /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`。
-  /// 派生点与 `AppModel.startAnimeDownloadService`（[AppStorageArea.animeDownloads]
-  /// + [kEmbeddedTorrentFastResumeDirName]）一致。
+  /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
+  /// （[HostSubsystemArea.torrentFastResume] 在 app 上的落点，
+  /// `AppModel.startAnimeDownloadService` 取的是同一个区域）。
   static String embeddedTorrentFastResumeDirectory(String documentsRoot) =>
-      p.join(
-        AppStorageArea.animeDownloads.pathUnder(documentsRoot),
-        kEmbeddedTorrentFastResumeDirName,
+      kAppHostAreas[HostSubsystemArea.torrentFastResume].pathUnder(
+        documentsRoot,
       );
 
   /// BUG-3541：把 [documentsRoot] 下内置引擎 fast-resume 文件里的绝对 `save_path`

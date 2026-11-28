@@ -55,6 +55,9 @@ deps_changed=
 if [ "$(cat "$state/pub.key" 2>/dev/null || true)" != "$pub_key" ]; then
   phase "pub get" 300 1800
   (cd fushi && flutter pub get --enforce-lockfile)
+  # Packages outside the workspace resolution (the analyzer plugin's gate and
+  # tests run from its own package_config); their lockfiles are in pub_key.
+  bash tool/pub_get_standalone.sh --enforce-lockfile
   deps_changed=1
 else
   phase "dependencies unchanged" 300 600

@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/subtitle/subdl_client.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 「用户当前配了哪些在线字幕来源」的**唯一真相源**。
 ///
@@ -80,7 +81,10 @@ Future<List<VideoSubtitleProvider>> createConfiguredVideoSubtitleProviders({
           closesClient: true,
           cache: AjattCatalogCache(
             file: File(
-              path.join(supportRoot.path, 'subtitle_catalogs', 'ajatt.json'),
+              path.join(
+                AppStorageArea.subtitleCatalogs.pathUnder(supportRoot.path),
+                'ajatt.json',
+              ),
             ),
           ),
         ),
