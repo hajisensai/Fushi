@@ -32,6 +32,7 @@ import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/android_library_db_witness.dart';
 
 /// 对账的媒体种类（现场里的键，进日志；冻结名）。
@@ -241,7 +242,7 @@ class LibraryContentAudit {
   const LibraryContentAudit._();
 
   /// support 根里的现场文件名。
-  static const String fileName = 'library_content_audit.json';
+  static String get fileName => AppStorageArea.libraryContentAudit.relativePath;
 
   static const int maxSamplesPerKind = 3;
   static const int massMissingRows = 20;
@@ -249,7 +250,7 @@ class LibraryContentAudit {
   static const int missingFractionDenominator = 10;
 
   static File _file(Directory supportRoot) =>
-      File(p.join(supportRoot.path, fileName));
+      File(AppStorageArea.libraryContentAudit.pathUnder(supportRoot.path));
 
   /// 只读打开 [dbPath] 读出全部受管候选行；打不开返回 null，单条查询失败（老 schema）跳过。
   static List<LibraryContentRow>? readRowsSync(String dbPath) {

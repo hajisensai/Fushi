@@ -326,6 +326,31 @@ void main() {
       final EpubImageIndexClearResult result = await clearing;
       expect(result.deleted, 1);
       expect(json.existsSync(), isFalse);
+      // 只在 Windows 上断言「等着」：POSIX 的文件锁（fcntl）是按进程算的，同一个进程里的
+      // 两个 isolate 互相不挡（dist 的 macOS worker 实测如此）。那边不靠这把锁也安全：
+      // 删掉一个别人正开着的文件不影响已经打开的读者，条目的写入是「临时文件 + 改名」。
+    }, skip: Platform.isWindows ? null : 'POSIX 文件锁按进程算，进程内不互斥');
+
+    test('读者正开着一个条目时清空：读者手里那份读得完整（各平台都成立）', () async {
+      final File json = File('${cache.path}/a.json')
+        ..writeAsStringSync('{"k":1}');
+      final RandomAccessFile open = json.openSync();
+      final String cachePath = cache.path;
+      // Windows 上读者按协议握着共享锁读，清空等它；POSIX 上清空直接删，读者不受影响。
+      final RandomAccessFile lock = File(
+        '${cache.path}/$kEpubImageIndexLockFileName',
+      ).openSync(mode: FileMode.append);
+      lock.lockSync(FileLock.blockingShared);
+      final Future<EpubImageIndexClearResult> clearing = Isolate.run(
+        () => clearEpubImageIndexCache(Directory(cachePath)),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(String.fromCharCodes(open.readSync(64)), '{"k":1}');
+      open.closeSync();
+      lock.unlockSync();
+      lock.closeSync();
+      expect((await clearing).deleted, 1);
+      expect(json.existsSync(), isFalse);
     });
 
     test('目录不存在时清空什么都不做（不为了加锁去建目录）', () {

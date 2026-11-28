@@ -3,8 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart' show legacyHibikiDatabaseFileName;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1404,11 +1403,18 @@ class AppPaths {
   static Future<bool> existingInstallHasDatabase() async {
     try {
       final Directory support = await _resolveSupportRoot();
-      Future<bool> dbExists(String fileName) => File(
-        p.join(support.path, fileName),
-      ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
-      return await dbExists(fushiDatabaseFileName) ||
-          await dbExists(legacyHibikiDatabaseFileName);
+      const AppStorageArea database = AppStorageArea.mainDatabase;
+      for (final String path in <String>[
+        database.pathUnder(support.path),
+        ...database.legacyPathsUnder(support.path),
+      ]) {
+        if (await File(
+          path,
+        ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true)) {
+          return true;
+        }
+      }
+      return false;
     } catch (_) {
       return true;
     }

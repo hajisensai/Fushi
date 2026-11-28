@@ -20,7 +20,8 @@
 /// `StorageAreaOwner` 认领条目（`settings/storage_owners.dart`）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
     show kInterconnectSyncDataDirName;
@@ -683,6 +684,7 @@ enum AppStorageArea implements StorageArea {
     id: 'main_database',
     root: StorageRootId.support,
     relativePath: fushiDatabaseFileName,
+    legacyNames: <String>[legacyHibikiDatabaseFileName],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -722,6 +724,15 @@ enum AppStorageArea implements StorageArea {
     id: 'library_sentinel_record',
     root: StorageRootId.support,
     relativePath: 'library_sentinel.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 书库内容丢失的取证现场 `<support>/library_content_audit.json`（单个状态文件）。
+  libraryContentAudit(
+    id: 'library_content_audit',
+    root: StorageRootId.support,
+    relativePath: 'library_content_audit.json',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),
@@ -845,6 +856,15 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 远端视频列表的落盘缓存 `<缓存根>/remote_video_lists`（离线时照样能列出远端库）。
+  remoteVideoLists(
+    id: 'remote_video_lists',
+    root: StorageRootId.appCache,
+    relativePath: 'remote_video_lists',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 云同步混淆的中间文件 `<缓存根>/fushi_sync_obf`。
   syncObfuscationTemp(
     id: 'sync_obfuscation_temp',
@@ -943,6 +963,25 @@ enum AppStorageArea implements StorageArea {
     id: 'manga_stream_cache_temp',
     root: StorageRootId.temp,
     relativePath: 'manga_stream_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联下载的有声书包暂存 `<临时根>/hibiki_remote_audiobooks`（按任务身份分目录，
+  /// 导入完就删；目录名是冻结的存量名）。
+  remoteAudiobookDownloadsTemp(
+    id: 'remote_audiobook_downloads_temp',
+    root: StorageRootId.temp,
+    relativePath: 'hibiki_remote_audiobooks',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联下载的书包暂存 `<临时根>/hibiki_remote_books`（同上）。
+  remoteBookDownloadsTemp(
+    id: 'remote_book_downloads_temp',
+    root: StorageRootId.temp,
+    relativePath: 'hibiki_remote_books',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

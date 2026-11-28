@@ -208,6 +208,25 @@ void main() {
         ),
         isEmpty,
       );
+      // 标识符段：形参 / 局部变量是运行时的名字，文件里声明成 const 的不是。
+      expect(
+        hits(
+          'Future<File> f(String fileName) async {\n'
+          r"  return File('${tmpDir.path}/$fileName');"
+          '\n}',
+        ),
+        isEmpty,
+      );
+      expect(
+        hits(
+          "static const String directoryName = 'lists';\n"
+          'Directory(p.join(cacheRoot.path, directoryName));',
+        ),
+        <String>{'directoryName'},
+      );
+      expect(hits('File(p.join(support.path, fileName))'), <String>{
+        'fileName',
+      });
       // 缓存根下名字固定的目录照样要登记。
       expect(hits("p.join(tempDir.path, 'fixed_dir', name)"), <String>{
         'fixed_dir',
@@ -218,6 +237,7 @@ void main() {
       expect(hits("'documents': docs.path, 'support': support.path,"), isEmpty);
       expect(hits('AREA.pathUnder(support.path)'), isEmpty);
       expect(hits('p.join(support.path, nameFor(id))'), isEmpty);
+      expect(hits('copy(from: support.path, fileName: name)'), isEmpty);
     });
   });
 

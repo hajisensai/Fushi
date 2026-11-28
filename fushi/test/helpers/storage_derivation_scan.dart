@@ -45,7 +45,10 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 //    都是缓存（`StorageRootId.wholeRootIsCache`），里面没登记的东西按登记表就是纯缓存。
 //    持久根下运行时拼名字的条目照样算命中。
 //
-// 另：字面量后面紧跟 `:` 的是 map 的下一个键（`'documents': docs.path, 'support': …`），
+//    不带限定名、文件里也没有声明成 `const String` 的标识符段（`, fileName`，形参 /
+//    局部变量）同样是运行时的名字，按同一条处理。
+//
+// 另：标识符后面紧跟 `:` 的是下一个命名实参（`x.path, fileName: …`）；字面量后面紧跟 `:` 的是 map 的下一个键（`'documents': docs.path, 'support': …`），
 // 不是路径段。
 //
 // 认不出的写法（根经名字不像根的形参层层传下去再拼）要靠取根函数的返回类型封堵，
@@ -65,7 +68,8 @@ const String _segmentSeparator =
     r'(?:,\s*|\}/|\}\$\{(?:Platform\.pathSeparator|p\.separator)\}|'
     r'\s*\+\s*(?:Platform\.pathSeparator\s*\+\s*)?)';
 const String _namedConstant =
-    r'(?:\w+\.)?(?:_?k[A-Z]\w*|\w*(?:Dir|Directory|File|Folder)Name)';
+    r'(?:\w+\.)?(?:_?k[A-Z]\w*|'
+    r'\w*(?:[dD]ir|[dD]irectory|[fF]ile|[fF]older)Name)';
 const String _quote = '[\'"]';
 
 /// 倒数第 2 组 = 字面量段，最后一组 = 命名常量段。
@@ -76,7 +80,7 @@ const String _segment =
     r'\s*:)'
     r'|(?:(?<=[/}])\$\{?)?'
     '($_namedConstant)'
-    r'(?![\w(.]))';
+    r'(?![\w(.])(?!\s*:))';
 
 final RegExp _identifierDerivation = RegExp(
   r'\b(\w+)\.path'
@@ -96,6 +100,13 @@ const String _nonRootEvidence =
 /// 字面量后面紧跟插值，或隔着一对相邻字面量的引号紧跟插值。
 final RegExp _runtimeNameTail = RegExp('(?:$_quote\\s*$_quote)?\\\$');
 
+/// 命名常量段其实是不是运行时的值：不带限定名、不是 `k…` 常量、同一个文件里也没有
+/// 声明成 `const String`（形参、局部变量）。
+bool _isRuntimeIdentifier(String code, String name) {
+  if (name.contains('.') || RegExp(r'^_?k[A-Z]').hasMatch(name)) return false;
+  return !RegExp('const\\s+String\\s+${RegExp.escape(name)}\\b').hasMatch(code);
+}
+
 typedef _RootVariable = ({bool root, bool cache, bool exempt});
 
 /// [code] 里的全部「根 + 路径段」派生点（判据见上），返回每处的路径段。
@@ -104,8 +115,9 @@ Set<String> rootDerivationsIn(String code) {
   void consider(RegExpMatch m, {required bool cacheRoot}) {
     final String? literal = m.group(m.groupCount - 1);
     final String segment = literal ?? m.group(m.groupCount)!;
-    final bool runtimeName =
-        literal != null && _runtimeNameTail.matchAsPrefix(code, m.end) != null;
+    final bool runtimeName = literal != null
+        ? _runtimeNameTail.matchAsPrefix(code, m.end) != null
+        : _isRuntimeIdentifier(code, segment);
     if (runtimeName && cacheRoot) return;
     out.add(segment);
   }

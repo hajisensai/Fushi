@@ -287,6 +287,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'library_content_audit.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'library_sentinel.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
@@ -373,6 +377,10 @@ void main() {
       ),
       'updates': (StorageCategoryId.cache, StorageEntryDeletability.cacheBulk),
       'music': (StorageCategoryId.cache, StorageEntryDeletability.cacheBulk),
+      'remote_video_lists': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
       'fushi_sync_obf': (
         StorageCategoryId.cache,
         StorageEntryDeletability.cacheBulk,
@@ -422,6 +430,14 @@ void main() {
           StorageEntryDeletability.cacheBulk,
         ),
         'manga_stream_cache': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'hibiki_remote_audiobooks': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'hibiki_remote_books': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
