@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  备好 app 与 flutter test 硬依赖的 Rust 原生库（fushi_compute / fushi_fsrs / fushi_web_core / fushi_rwkv / fushi_music / fushi_corpus）。
+  备好 app 与 flutter test 硬依赖的 Rust 原生库（清单由登记表 native/crates.json 派生，见 .DESCRIPTION）。
 
 .DESCRIPTION
   tool/bootstrap.ps1 在 pub get 之后调用本脚本；已有 worktree 缺库（测试成片报
@@ -21,12 +21,13 @@
 
   备哪些 crate、带什么 feature、要不要 id_audit 那份，全部取自登记表 native/crates.json
   （经 tool/native_crates.py 读；新增 crate 只改登记表，本脚本不列名字）：主机平台备
-  `host_test_lib: true` 的，-Android 备 Android 上不是 optional（always / release）的 Rust crate。它们必须自带
+  `list --host-local <平台>`（flutter test 加载的 `host_test_lib`，加上本平台 `required: always` 且随 app 打包的
+  Rust crate：缺了 flutter build 连 Debug 也失败），-Android 备 Android 上 `required: always` 的 Rust crate。它们必须自带
   登记表 build.<平台> 写的构建脚本、产物落 prebuilt/<平台>/。戳记的源码键也由
   tool/native_crates.py 算（`key`：native/<crate> 加登记表 external_sources 等输入的已提交内容，
   与 dist worker、CI 原生产物库同一个函数；tool/native_crates_test.py 钉住）。
 
-  -Android：改为备 Android 出包硬依赖的 .so（`fushi/android/app/build.gradle` 的 checkFushi*Native 查的那几个），落在
+  -Android：改为备 Android 出包硬依赖的 .so（`fushi/android/app/build.gradle` 的 checkFushiNativeLibs 查的那几个），落在
   native/<crate>/prebuilt/android/<abi>/。新 worktree 不带它们，bootstrap 也不编（多数 worktree 从不出
   Android 包，五个 crate × 三个 ABI 的 release 交叉编译要几十分钟）；需要时由 gradle 的
   ensureFushiAndroidNative 任务自动调用本模式，也可手动跑：
@@ -45,7 +46,7 @@
   备 Android 的 .so 而不是主机平台的库。
 
 .PARAMETER PrintKeys
-  只打印各主机测试库 crate 的源码键（不带 feature 后缀）后退出，不备库。
+  只打印主机平台要备的各 crate 的源码键（不带 feature 后缀）后退出，不备库。
 
 .PARAMETER Abis
   -Android 时要备的 ABI，默认三个（与 split-per-abi 发布包一致）。
@@ -127,13 +128,13 @@ function Get-NativeHostLayout {
     param()
 
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        return @{ Dir = 'windows-x64'; Prefix = ''; Ext = '.dll'; Script = 'build_windows_dll.ps1' }
+        return @{ Platform = 'windows'; Dir = 'windows-x64'; Prefix = ''; Ext = '.dll'; Script = 'build_windows_dll.ps1' }
     }
     $isMac = [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::OSX)
     if ($isMac) {
-        return @{ Dir = 'macos'; Prefix = 'lib'; Ext = '.dylib'; Script = 'build_macos_dylib.sh' }
+        return @{ Platform = 'macos'; Dir = 'macos'; Prefix = 'lib'; Ext = '.dylib'; Script = 'build_macos_dylib.sh' }
     }
-    return @{ Dir = 'linux-x64'; Prefix = 'lib'; Ext = '.so'; Script = 'build_linux_so.sh' }
+    return @{ Platform = 'linux'; Dir = 'linux-x64'; Prefix = 'lib'; Ext = '.so'; Script = 'build_linux_so.sh' }
 }
 
 # native/<crate> 的源码内容键：tool/native_crates.py `key`（dist worker 与 CI 原生产物库调的同一个函数）。
@@ -496,24 +497,27 @@ function Install-NativeAndroidCrate {
 if ($Android) {
     # `powershell -File ... -Abis a,b` 把整串当成一个元素传进来，这里统一拆开。
     $Abis = @($Abis | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    # fushi/android/app/build.gradle 的 checkFushi*Native 查的那一组（与 fushi/tool/dist_test/worker_build.sh 远端备的
-    # 同一组）：登记表里 Android 上不是 optional 的 Rust crate（list --android-local）。
+    # fushi/android/app/build.gradle 的 checkFushiNativeLibs 查的那一组（与 fushi/tool/dist_test/worker_build.sh 远端备的
+    # 同一组）：登记表里 Android 上 required: always 的 Rust crate（list --android-local）。
     foreach ($crate in (Get-NativeCrateList -Filter @('--android-local'))) {
         Install-NativeAndroidCrate -RepoRoot $root -Crate $crate -Abis $Abis
     }
     return
 }
 
+# 主机平台要备的 crate：flutter test 加载的，加上本平台 flutter build 缺了就失败的（登记表派生）。
+$NativeHostLocal = @('--host-local', (Get-NativeHostLayout).Platform)
+
 if ($PrintKeys) {
     # 只打印戳记用的源码键（`<crate> <键>`，有未提交改动的打印 `-`），不备库：核对本机、dist worker、
     # CI 产物库对同一棵源码算出同一个键时用（tool/native_crates_test.py 的说明）。
-    foreach ($crate in (Get-NativeCrateList -Filter @('--host-test'))) {
+    foreach ($crate in (Get-NativeCrateList -Filter $NativeHostLocal)) {
         $key = Get-NativeSourceTree -Crate $crate
         Write-Output "$crate $(if ($key) { $key } else { '-' })"
     }
     return
 }
 
-foreach ($crate in (Get-NativeCrateList -Filter @('--host-test'))) {
+foreach ($crate in (Get-NativeCrateList -Filter $NativeHostLocal)) {
     Install-NativeTestCrate -RepoRoot $root -GitBash $GitBash -Crate $crate
 }

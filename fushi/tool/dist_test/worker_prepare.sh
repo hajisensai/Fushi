@@ -86,13 +86,20 @@ else
   python tool/vendored_binaries.py fetch
 fi
 
-# Rust test hard dependencies: the registry's `host_test_lib` crates
-# (native/crates.json via tool/native_crates.py -- the same list and the same
-# source key as tool/native_libs.ps1 / tool/bootstrap.sh), keyed by the crate's
-# source key in this snapshot.
+# Rust hard dependencies of this host: what `flutter test` loads and what
+# `flutter build <host>` refuses to build without (native/crates.json via
+# tool/native_crates.py `list --host-local` -- the same list and the same source
+# key as tool/native_libs.ps1 / tool/bootstrap.sh), keyed by the crate's source
+# key in this snapshot. A crate that fails to build fails the prepare step.
 py=python3
 python3 -c '' >/dev/null 2>&1 || py=python
-native_crates="$("$py" tool/native_crates.py list --host-test | tr '\n' ' ')"
+case "$(uname -s)" in
+  Darwin) host=macos ;;
+  Linux) host=linux ;;
+  MINGW*|MSYS*) host=windows ;;
+  *) echo "error: unsupported worker OS $(uname -s)" >&2; exit 3 ;;
+esac
+native_crates="$("$py" tool/native_crates.py list --host-local "$host" | tr '\n' ' ')"
 # A crate's registry `test_features` (fushi_fsrs: `raw_sql`, the raw SQL channel
 # that fushi_engine / fushi tests use to poke the database; release builds leave
 # it out) are part of the key (`key --features`), so a library built without
@@ -109,8 +116,8 @@ native_key() {
 # take turns on this checkout batch by batch (worker_slot.sh) with different
 # crate trees copy their set back instead of building it on every turn.
 case "$(uname -s)" in
-  Darwin) plat=macos; host=macos ;;
-  Linux) plat=linux-x64; host=linux ;;
+  Darwin) plat=macos ;;
+  Linux) plat=linux-x64 ;;
   MINGW*|MSYS*)
     # A Windows worker runs this under Git Bash; tool/native_libs.ps1 keeps
     # its own per-crate stamps (and copies from a sibling checkout, e.g. the
@@ -131,7 +138,6 @@ case "$(uname -s)" in
     done
     echo "==> ready (this script: ${SECONDS}s; the rest of the step is checkout and ssh)"
     exit 0 ;;
-  *) echo "error: unsupported worker OS $(uname -s)" >&2; exit 3 ;;
 esac
 # Missing from this checkout's cache: a secondary slot (DIST_NATIVE_PEER = the
 # primary checkout, prepared first) copies a set built from the same source

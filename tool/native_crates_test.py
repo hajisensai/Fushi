@@ -56,6 +56,33 @@ class RealRegistryTest(unittest.TestCase):
             out = run([sys.executable, str(TOOL), "list", flag], ROOT).stdout.decode().split()
             self.assertTrue(out, flag)
 
+    def test_local_tooling_prepares_everything_a_build_requires(self) -> None:
+        # bootstrap / native_libs.ps1 / the dist worker prepare `list --host-local <platform>` and
+        # `list --android-local`. Whatever the platform build refuses to do without (required: always)
+        # must be in there, or a fresh checkout cannot build even a Debug app.
+        crates = native_crates.load(ROOT)
+        host_test = run([sys.executable, str(TOOL), "list", "--host-test"], ROOT).stdout.decode().split()
+        for platform in native_crates.HOST_PLATFORMS:
+            listed = run([sys.executable, str(TOOL), "list", "--host-local", platform], ROOT).stdout.decode().split()
+            self.assertLessEqual(set(host_test), set(listed), platform)
+            for c in crates:
+                entry = c.platforms.get(platform)
+                if c.language == "rust" and entry and entry.required == "always" and entry.bundled_by == "app":
+                    self.assertIn(c.name, listed, f"{c.name} is required on {platform} but not prepared locally")
+        android = run([sys.executable, str(TOOL), "list", "--android-local"], ROOT).stdout.decode().split()
+        for c in crates:
+            entry = c.platforms.get("android")
+            if c.language == "rust" and entry and entry.required == "always":
+                self.assertIn(c.name, android)
+
+    def test_rust_crates_with_a_dart_binding_are_hard_dependencies(self) -> None:
+        # Scale sentinel for the load-time rule (RegistryRulesTest): it has something to bite on.
+        bound = [c for c in native_crates.load(ROOT) if c.language == "rust" and c.dart_package]
+        self.assertGreaterEqual(len(bound), 7)
+        for c in bound:
+            for platform, entry in c.platforms.items():
+                self.assertEqual(entry.required, "always", f"{c.name}.{platform}")
+
     def test_wiring_scan_is_not_empty(self) -> None:
         scan = native_crates.scan_wiring(ROOT, native_crates.load(ROOT))
         self.assertGreaterEqual(len(scan["per_crate_files"]), 40)
@@ -204,6 +231,42 @@ class RegistryRulesTest(FixtureTest):
         }
         self.assert_rejected('required must be "always"')
 
+    def test_rust_crate_with_dart_binding_cannot_be_optional(self) -> None:
+        self.write("packages/fushi_a/pubspec.yaml", "name: fushi_a\n")
+        self.registry["crates"][0]["dart_package"] = "packages/fushi_a"
+        for mode in ({"required": "optional", "fallback": "feature hidden"}, {"required": "release"}):
+            self.registry["crates"][0]["platforms"] = {"linux": {"artifact": "libfushi_a.so", "bundled_by": "app", **mode}}
+            self.assert_rejected("is a hard dependency")
+        # Without a Dart binding package (an installer-only helper, a C++ module) the modes stay available.
+        del self.registry["crates"][0]["dart_package"]
+        self.write_registry()
+        self.assertEqual(self.tool("list", "--platform", "linux", "--required", "release").stdout.decode().split(), ["fushi_a"])
+
+    def test_host_local_follows_required(self) -> None:
+        # Not a test library, but the Linux app build cannot do without it: prepared on Linux only.
+        self.registry["crates"].append(
+            {
+                "name": "fushi_c",
+                "language": "rust",
+                "build": {"linux": "b.sh", "macos": "b.sh"},
+                "platforms": {
+                    "linux": {"artifact": "libfushi_c.so", "required": "always", "bundled_by": "app"},
+                    "macos": {"artifact": "libfushi_c.dylib", "required": "optional", "bundled_by": "app", "fallback": "hidden"},
+                    "android": {"artifact": "libfushi_c.so", "required": "always", "bundled_by": "gradle"},
+                },
+            }
+        )
+        self.write_registry()
+
+        def listed(*flags: str) -> list:
+            return self.tool("list", *flags).stdout.decode().split()
+
+        self.assertEqual(listed("--host-local", "linux"), ["fushi_a", "fushi_b", "fushi_c"])
+        self.assertEqual(listed("--host-local", "macos"), ["fushi_a", "fushi_b"])
+        self.assertEqual(listed("--host-local", "windows"), ["fushi_a", "fushi_b"])
+        self.assertEqual(listed("--android-local"), ["fushi_c"])
+        self.assertEqual(self.tool("list", "--host-local", "android", check=False).returncode, 1)
+
     def test_build_env_names_come_from_the_crate(self) -> None:
         def env(*args: str) -> List[str]:
             return self.tool("build-env", *args).stdout.decode().split()
@@ -251,6 +314,8 @@ class WiringRatchetTest(FixtureTest):
         self.write(".github/workflows/ci.yml", "run: |\n  bash native/fushi_a/verify_abi.sh x\n  test -f lib/libfushi_b.so\n")
         # Comments do not count, and neither does a file that names a single library.
         self.write("tool/one.sh", "# fushi_a fushi_b\necho fushi_a\n")
+        # A loop over the registry is the derived form, not a hand-copied call site.
+        self.write("tool/loop.sh", 'for crate in $crates; do bash "native/$crate/verify_abi.sh" x; bash "native/${crate}/verify_abi.sh" y; done\n')
         scan = self.scan()
         self.assertEqual(
             scan["per_crate_files"],

@@ -5,9 +5,11 @@
     "tool/bootstrap.sh, fushi/tool/dist_test/worker_*.sh, .github/actions/native-store-names/names.sh, the macOS / iOS",
     "Xcode phases call it), native/fushi_native_libs.cmake (Windows / Linux CMake, string(JSON)), and the guard",
     "fushi/test/build/native_crate_registry_guard_test.dart (every consumer that still hand-writes wiring must match this file).",
-    "Fields: see tool/native_crates.py (Crate / PlatformEntry; an unknown key is an error). platforms.<p>.required: always =",
-    "missing artifact fails every build; release = Debug only warns, Profile/Release fails; optional = copy-if-present, with",
-    "`fallback` describing the degradation (docs/agent/build.md). bundled_by: app = packaged by the registry-driven app wiring;",
+    "Fields: see tool/native_crates.py (Crate / PlatformEntry; an unknown key is an error). platforms.<p>.required is defined",
+    "once, at REQUIRED_MODES in tool/native_crates.py: always = missing artifact fails every build (Debug included) and the",
+    "local tooling prepares it; release = Debug only warns, Profile/Release fails; optional = copy-if-present, with `fallback`",
+    "describing the degradation. A Rust crate with a Dart binding package is a hard dependency: it can only be `always`",
+    "(load-time error otherwise). bundled_by: app = packaged by the registry-driven app wiring;",
     "anything else names the hand-written owner (left as is, checked by the guard). platforms.ios.via = linked into that",
     "aggregate library (always; members with an abi_symbol are checked before compiling). server = ships in the headless",
     "fushi_server bundle (required there). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
@@ -53,10 +55,10 @@
         "android": "build_android_so.sh"
       },
       "platforms": {
-        "windows": { "artifact": "fushi_fsrs.dll", "required": "optional", "bundled_by": "app", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
-        "linux": { "artifact": "libfushi_fsrs.so", "required": "optional", "bundled_by": "app", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
-        "macos": { "artifact": "libfushi_fsrs.dylib", "required": "optional", "bundled_by": "app", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
-        "android": { "artifact": "libfushi_fsrs.so", "required": "optional", "bundled_by": "fushi/android/app/build.gradle", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
+        "windows": { "artifact": "fushi_fsrs.dll", "required": "always", "bundled_by": "app" },
+        "linux": { "artifact": "libfushi_fsrs.so", "required": "always", "bundled_by": "app" },
+        "macos": { "artifact": "libfushi_fsrs.dylib", "required": "always", "bundled_by": "app" },
+        "android": { "artifact": "libfushi_fsrs.so", "required": "always", "bundled_by": "fushi/android/app/build.gradle" },
         "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },
@@ -73,10 +75,10 @@
         "android": "build_android_so.sh"
       },
       "platforms": {
-        "windows": { "artifact": "fushi_web_core.dll", "required": "release", "bundled_by": "app" },
-        "linux": { "artifact": "libfushi_web_core.so", "required": "release", "bundled_by": "app" },
-        "macos": { "artifact": "libfushi_web_core.dylib", "required": "release", "bundled_by": "app" },
-        "android": { "artifact": "libfushi_web_core.so", "required": "release", "bundled_by": "fushi/android/app/build.gradle" },
+        "windows": { "artifact": "fushi_web_core.dll", "required": "always", "bundled_by": "app" },
+        "linux": { "artifact": "libfushi_web_core.so", "required": "always", "bundled_by": "app" },
+        "macos": { "artifact": "libfushi_web_core.dylib", "required": "always", "bundled_by": "app" },
+        "android": { "artifact": "libfushi_web_core.so", "required": "always", "bundled_by": "fushi/android/app/build.gradle" },
         "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },
@@ -155,10 +157,10 @@
         "android": "build_android_so.sh"
       },
       "platforms": {
-        "windows": { "artifact": "fushi_p2p.dll", "required": "optional", "bundled_by": "app", "fallback": "P2P capability hidden; the rest of interconnect works (docs/specs/2026-09-28-interconnect-remote-reach.md)" },
-        "linux": { "artifact": "libfushi_p2p.so", "required": "optional", "bundled_by": "app", "fallback": "P2P capability hidden; the rest of interconnect works" },
-        "macos": { "artifact": "libfushi_p2p.dylib", "required": "optional", "bundled_by": "app", "fallback": "P2P capability hidden; the rest of interconnect works" },
-        "android": { "artifact": "libfushi_p2p.so", "required": "optional", "bundled_by": "fushi/android/app/build.gradle", "fallback": "P2P capability hidden; the rest of interconnect works" },
+        "windows": { "artifact": "fushi_p2p.dll", "required": "always", "bundled_by": "app" },
+        "linux": { "artifact": "libfushi_p2p.so", "required": "always", "bundled_by": "app" },
+        "macos": { "artifact": "libfushi_p2p.dylib", "required": "always", "bundled_by": "app" },
+        "android": { "artifact": "libfushi_p2p.so", "required": "always", "bundled_by": "fushi/android/app/build.gradle" },
         "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },

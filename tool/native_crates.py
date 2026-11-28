@@ -4,8 +4,8 @@
 Every script that needs "which native libraries exist / which ones a platform needs / which source tree
 an artifact was built from" calls this file instead of keeping its own list:
 
-  tool/native_libs.ps1                 list --host-test / --android-local, key --require-clean
-  tool/bootstrap.sh                    list --host-test
+  tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean
+  tool/bootstrap.sh                    list --host-local <platform>
   fushi/tool/dist_test/worker_*.sh     list ..., key
   .github/actions/native-store-names   paths, tree-key (artifact store names)
   fushi/macos/bundle_native_libs.sh    bundle macos
@@ -15,9 +15,11 @@ an artifact was built from" calls this file instead of keeping its own list:
 
 Commands (cwd anywhere inside the repo):
 
-  list [--host-test] [--android-local] [--ios-umbrella] [--server] [--language L]
+  list [--host-test] [--host-local P] [--android-local] [--ios-umbrella] [--server] [--language L]
        [--platform P [--bundled-by B] [--required R]]
-      crate names, one per line, registry order.
+      crate names, one per line, registry order. --host-local P: what a desktop host must have
+      before `flutter test` / `flutter build P` (bootstrap, dist worker); --android-local: what an
+      Android build must have. Both are derived from `required` (see REQUIRED_MODES).
   artifacts <platform> [--server]
       `<name>\\t<artifact>\\t<language>` for every library that has an artifact on <platform>
       (--server: only the ones the headless fushi_server bundle ships).
@@ -66,6 +68,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+# platforms.<p>.required -- what a missing artifact means. THE definition; every consumer (CMake module,
+# macOS / iOS Xcode phases, Android gradle, bootstrap, native_libs.ps1, dist worker, CI guard) derives
+# from the registry value and none of them decides per crate:
+#   always    missing = the build fails, every configuration / variant (Debug included), and the local
+#             tooling prepares it up front (`list --host-local` / `--android-local`).
+#   release   missing = Debug warns, Profile / Release fails.
+#   optional  copy-if-present; `fallback` says what degrades at runtime.
+# A Rust crate with a Dart binding package has no Dart fallback (CLAUDE.md: the native library is a
+# hard dependency), so it can only be `always` (rejected at load time otherwise). `release` / `optional`
+# are left for what really is optional: the C++ torrent engine (falls back to an external qBittorrent),
+# the installer-only Explorer shell extension, the galgame helper dist.
 REQUIRED_MODES = ("always", "release", "optional")
 PLATFORMS = ("windows", "linux", "macos", "android", "ios")
 LANGUAGES = ("rust", "cpp", "c")
@@ -189,6 +202,11 @@ def load(root: Optional[Path] = None) -> List[Crate]:
             if platform not in PLATFORMS:
                 raise RegistryError(f"{name}.platforms: unknown platform {platform!r}")
             platforms[platform] = _platform_entry(name, platform, entry)
+            if raw["language"] == "rust" and raw.get("dart_package") and platforms[platform].required != "always":
+                raise RegistryError(
+                    f"{name}.platforms.{platform}: a Rust crate with a Dart binding package is a hard dependency "
+                    f"(no Dart fallback); required must be \"always\", got {platforms[platform].required!r}"
+                )
         crates.append(
             Crate(
                 name=name,
@@ -289,9 +307,16 @@ def build_env(crate: Crate, release: bool, with_id_audit_variant: bool) -> List[
     return env
 
 
+def required_everywhere(crate: Crate, platform: str) -> bool:
+    """The build for `platform` fails without this crate's artifact, whatever the configuration."""
+    entry = crate.platforms.get(platform)
+    return entry is not None and entry.required == "always"
+
+
 def select(
     crates: Sequence[Crate],
     host_test: bool = False,
+    host_local: Optional[str] = None,
     android_local: bool = False,
     ios_umbrella: bool = False,
     server: bool = False,
@@ -304,11 +329,22 @@ def select(
     for c in crates:
         if host_test and not c.host_test_lib:
             continue
-        # Android .so the app build requires and the local tooling prepares (native_libs.ps1 -Android,
-        # dist worker): Rust crates that are not optional on Android (always / release).
-        if android_local and not (
-            c.language == "rust" and "android" in c.platforms and c.platforms["android"].required != "optional"
+        # What the local tooling prepares on a desktop host (bootstrap.sh, native_libs.ps1, dist worker):
+        # the libraries `flutter test` loads plus the Rust libraries `flutter build <host>` cannot do
+        # without -- the latter derived from `required`, so a crate that becomes `always` is prepared
+        # without touching any script.
+        if host_local is not None and not (
+            c.host_test_lib
+            or (
+                c.language == "rust"
+                and required_everywhere(c, host_local)
+                and c.platforms[host_local].bundled_by == "app"
+            )
         ):
+            continue
+        # Android .so the app build requires in every variant and the local tooling prepares
+        # (native_libs.ps1 -Android, dist worker, the CI android-native-libs action).
+        if android_local and not (c.language == "rust" and required_everywhere(c, "android")):
             continue
         if ios_umbrella and not ("ios" in c.platforms and c.platforms["ios"].via == "fushi_ios_umbrella"):
             continue
@@ -537,7 +573,9 @@ def scan_wiring(root: Path, crates: Sequence[Crate]) -> Dict[str, object]:
         mentioned = sorted(n for n, pattern in patterns.items() if n != own and pattern.search(code))
         if len(mentioned) >= 2:
             multi[rel] = mentioned
-        calls = len(re.findall(r"verify_abi\.sh", code))
+        # A call whose crate comes from a variable (`native/$crate/verify_abi.sh` inside a loop over the
+        # registry) is the derived form the ratchet asks for, not one more hand-copied call site.
+        calls = len(re.findall(r"verify_abi\.sh", re.sub(r"\$\{?[A-Za-z_]+\}?/verify_abi\.sh", "", code)))
         if calls and base != "verify_abi.sh":
             verify_calls[rel] = calls
     return {"per_crate_files": sorted(per_crate), "multi_crate_files": multi, "verify_abi_calls": verify_calls}
@@ -624,11 +662,15 @@ def main(argv: Sequence[str]) -> int:
     crates = load(root)
     if cmd == "list":
         opts = {"host_test": False, "android_local": False, "ios_umbrella": False, "server": False}
-        platform = bundled = required = language = None
+        platform = bundled = required = language = host_local = None
         while args:
             a = args.pop(0)
             if a == "--host-test":
                 opts["host_test"] = True
+            elif a == "--host-local":
+                host_local = args.pop(0) if args else None
+                if host_local not in HOST_PLATFORMS:
+                    raise RegistryError(f"list --host-local needs one of {HOST_PLATFORMS}, got {host_local!r}")
             elif a == "--android-local":
                 opts["android_local"] = True
             elif a == "--ios-umbrella":
@@ -645,7 +687,9 @@ def main(argv: Sequence[str]) -> int:
                 required = args.pop(0)
             else:
                 raise RegistryError(f"list: unknown option {a}")
-        for c in select(crates, platform=platform, bundled_by=bundled, required=required, language=language, **opts):
+        for c in select(
+            crates, platform=platform, bundled_by=bundled, required=required, language=language, host_local=host_local, **opts
+        ):
             print(c.name)
         return 0
     if cmd == "artifacts":
