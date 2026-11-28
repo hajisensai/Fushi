@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_core/fushi_core.dart'
     show
         EpubBookRow,
@@ -39,6 +38,8 @@ import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart';
@@ -145,10 +146,18 @@ BackupService _backupServiceFor(AppModel appModel) => BackupService(
   dbDirectory: appModel.databaseDirectory.path,
   dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
   appVersion: appModel.packageInfo.version,
-  booksRootDirectory: p.join(appModel.appDirectory.path, 'fushi_books'),
-  audiobooksRootDirectory: p.join(appModel.appDirectory.path, 'audiobooks'),
-  fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
-  gameCoversRootDirectory: p.join(appModel.appDirectory.path, 'game_covers'),
+  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
+    appModel.appDirectory.path,
+  ),
   srsStorage: appModel.srsStorageForBackup,
 );
 
@@ -1384,19 +1393,20 @@ List<CtlRoute> _storageRoutes(OpContext context, _CtlDataTasks tasks) =>
           'customDataRoot': !p.equals(documents.path, defaultDocuments.path),
         };
       }),
-      // 与设置 › 存储页同一个扫描器，只出类目合计（明细行要书目清单，存储页那份
-      // 组装逻辑在设置 schema 里，CLI 不复制）。
+      // 与设置 › 存储页同一个扫描器、同一份所有者接线，只出类目合计。
       CtlRoute.get('/api/admin/storage/usage', (CtlCall call) async {
-        final AppModel appModel = context.appModel;
         final List<Map<String, Object?>> categories = <Map<String, Object?>>[];
         int total = 0;
         await for (final StorageCategoryUsage usage
             in StorageUsageService().scanCategories(
-              books: const <StorageBookRef>[],
-              dictionaryNames: <String>[
-                for (final Dictionary dictionary in appModel.dictionaries)
-                  dictionary.name,
-              ],
+              owners: StorageUsageActions.forApp(
+                context.appModel,
+                context.ref,
+              ).owners,
+              // 合计不依赖认领：某个所有者这一轮列不出条目时，它的东西照常按
+              // 磁盘子项计入所属类目。
+              onEnumerateError: (Object e) =>
+                  debugPrint('[storage] listing failed: $e'),
             )) {
           total += usage.bytes;
           categories.add(<String, Object?>{

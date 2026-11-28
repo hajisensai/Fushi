@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 ///    「缺 Android 预编译 .so」拦下，而开发机的 worktree 从不带这些 .so。
 ///
 /// 所以 wrapper 入库，硬依赖检查只拦「把 .so 收进包」的任务（缺库仍出不了包，
-/// 由四个 `fushi_*_hard_dependency_guard_test.dart` 钉住）。
+/// 由 `native_crate_registry_guard_test.dart` 按原生库登记表钉住）。
 void main() {
   String read(String path) =>
       File(path).readAsStringSync().replaceAll('\r\n', '\n');
@@ -111,13 +111,14 @@ void main() {
         '    check.configure { dependsOn(ensureFushiAndroidNative) }',
       ),
     );
-    // gradle 与脚本备的是同一组 crate。
-    const String crates =
-        "'fushi_compute', 'fushi_rwkv', 'fushi_music', 'fushi_corpus', "
-        "'fushi_web_core'";
-    expect(gradle, contains('def fushiAndroidNativeCrates = [$crates]'));
+    // gradle 与脚本备的是同一组 crate：脚本读登记表（--android-local），gradle 手写的
+    // fushiAndroidNativeCrates 与登记表一致由 native_crate_registry_guard_test 钉住。
+    expect(gradle, contains('def fushiAndroidNativeCrates = ['));
     final String script = read('../tool/native_libs.ps1');
-    expect(script, contains('\$NativeAndroidCrates = @($crates)'));
+    expect(
+      script,
+      contains("Get-NativeCrateList -Filter @('--android-local')"),
+    );
     expect(script, contains('[switch]\$Android'));
   });
 }

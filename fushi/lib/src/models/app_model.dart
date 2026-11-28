@@ -20,6 +20,7 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
@@ -1074,6 +1075,18 @@ class HomeDictionaryTabRequest {
   int get hashCode => Object.hash(seq, focusSearch);
 }
 
+/// 把 [service] 的偏好读取器接到 [prefs] 上：每次判定现读偏好缓存，不存副本。
+///
+/// [TexthookerService] 是没有 ref 的进程级单例；偏好随 Profile 走，切 Profile 时
+/// [AppModel.refreshPrefCache] 只重载 [prefs] 的缓存，现读的读取器自动跟上，推进去
+/// 的副本却会停在旧值（BUG-5609）。
+void bindTexthookerPreferenceReaders(
+  TexthookerService service,
+  PreferencesRepository prefs,
+) {
+  service.foldProgressiveLinesReader = () => prefs.galHookFoldProgressiveLines;
+}
+
 /// A scoped model for parameters that affect the entire application.
 /// RiverPod is used for global state management across multiple layers,
 /// especially for preferences that persist across application restarts.
@@ -1470,7 +1483,9 @@ class AppModel
       localAudioEntriesProvider: () => localAudioDbsOnThisDevice,
       localAudioStagingDir: temporaryDirectory,
       onLocalAudioImported: importSyncedLocalAudioDb,
-      audioDatabaseRoot: Directory('${appDirectory.path}/audiobooks'),
+      audioDatabaseRoot: Directory(
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(appDirectory.path),
+      ),
       // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
       // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
       // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
@@ -1488,7 +1503,9 @@ class AppModel
           activeId,
           // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
           // 免得对端拿到一堆指向不存在目录的字体路径。
-          fontsRootDirectory: path.join(appDirectory.path, 'custom_fonts'),
+          fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+            appDirectory.path,
+          ),
         );
       },
       // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
@@ -1525,7 +1542,9 @@ class AppModel
       videoDefaultContentLanguage: () => defaultContentLanguage,
       // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
       // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
-      uploadedVideoRoot: Directory('${appDirectory.path}/remote_videos'),
+      uploadedVideoRoot: Directory(
+        EngineStorageArea.remoteVideos.slashJoinedPathUnder(appDirectory.path),
+      ),
       // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
       extractVideoCover:
           ({required String videoPath, required String bookUid}) =>
@@ -3364,7 +3383,7 @@ class AppModel
   late final RecommendedPackDownloadController
   recommendedPackDownloadController = RecommendedPackDownloadController(
     packDirectory: () =>
-        Directory(path.join(appDirectory.path, 'recommended_pack')),
+        Directory(AppStorageArea.recommendedPack.pathUnder(appDirectory.path)),
   );
 
   late FileExportManager _fileExportManager;
@@ -6179,10 +6198,10 @@ class AppModel
           prefsRepo.getPref(kStatDayResetHourPrefKey) == null) {
         await setStatDayResetHour(SrsDayContext.defaultRolloverHour);
       }
-      // 偏好一装载就把折叠开关推给 TexthookerService（进程级单例、无 ref）。漏了这一步
-      // 开关就只在「本次会话里手动改过」时才生效，重启后静默退回默认值。
-      TexthookerService.instance.foldProgressiveLines =
-          prefsRepo.galHookFoldProgressiveLines;
+      // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
+      // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
+      // 旧 Profile 的值上（BUG-5609）。
+      bindTexthookerPreferenceReaders(TexthookerService.instance, prefsRepo);
       // 代理是**进程级**网络出口配置，却只存在偏好里；同步层的单例（GoogleDriveAuth 等）
       // 拿不到 AppModel，以前就只能各自裸连——BUG-1348 的谷歌云盘登录超时正是如此。四个
       // 代理读取器的绑定已下沉到 `PreferencesRepository.loadFromDb()`（偏好变得可读的
@@ -6228,20 +6247,22 @@ class AppModel
 
       StartupTimeline.mark('tracking+theme');
       debugPrint('[Fushi] init: directories + system palette (parallel)');
-      _browserDirectory = Directory(path.join(appDirectory.path, 'browser'));
+      _browserDirectory = Directory(
+        AppStorageArea.browser.pathUnder(appDirectory.path),
+      );
       _thumbnailsDirectory = Directory(
-        path.join(appDirectory.path, 'thumbnails'),
+        AppStorageArea.thumbnails.pathUnder(appDirectory.path),
       );
 
       _dictionaryResourceDirectory = Directory(
-        path.join(appDirectory.path, 'dictionaryResources'),
+        AppStorageArea.dictionaryResources.pathUnder(appDirectory.path),
       );
 
       _dictionaryImportWorkingDirectory = Directory(
-        path.join(appDirectory.path, 'dictionaryImportWorkingDirectory'),
+        AppStorageArea.dictionaryImportWorking.pathUnder(appDirectory.path),
       );
       _webArchiveDirectory = Directory(
-        path.join(appDirectory.path, 'webArchive'),
+        AppStorageArea.webArchive.pathUnder(appDirectory.path),
       );
 
       // TODO-1260：这些目录都派生自数据根（documentsRoot）；盘掉线时 create() 会 hang。
@@ -6352,7 +6373,7 @@ class AppModel
       // (a no-op DB touch when every path already resolves).
       try {
         final int relocated = await readerSettings.healMissingFontFilePaths(
-          path.join(appDirectory.path, 'custom_fonts'),
+          AppStorageArea.customFonts.pathUnder(appDirectory.path),
         );
         if (relocated > 0) {
           debugPrint(
@@ -6830,20 +6851,22 @@ class AppModel
       mediaHistoryRepo = MediaHistoryRepository(_database);
       await mediaHistoryRepo.loadFromDb();
 
-      _browserDirectory = Directory(path.join(appDirectory.path, 'browser'));
+      _browserDirectory = Directory(
+        AppStorageArea.browser.pathUnder(appDirectory.path),
+      );
       _thumbnailsDirectory = Directory(
-        path.join(appDirectory.path, 'thumbnails'),
+        AppStorageArea.thumbnails.pathUnder(appDirectory.path),
       );
       _dictionaryResourceDirectory = Directory(
-        path.join(appDirectory.path, 'dictionaryResources'),
+        AppStorageArea.dictionaryResources.pathUnder(appDirectory.path),
       );
       _dictionaryImportWorkingDirectory = Directory(
-        path.join(appDirectory.path, 'dictionaryImportWorkingDirectory'),
+        AppStorageArea.dictionaryImportWorking.pathUnder(appDirectory.path),
       );
       _exportDirectory = await prepareExportDirectory();
       _alternateExportDirectory = _exportDirectory;
       _webArchiveDirectory = Directory(
-        path.join(appDirectory.path, 'webArchive'),
+        AppStorageArea.webArchive.pathUnder(appDirectory.path),
       );
 
       await Future.wait(<Future<void>>[
@@ -9421,8 +9444,8 @@ class AppModel
   /// 生产代码不要直接调：走 [ensureAnimeDownloadServiceRunning]（模块门 + 并发去重）。
   Future<void> startAnimeDownloadService() async {
     if (_animeDownloadService != null) return;
-    final Directory baseDir = await AppPaths.documentsSubdirectory(
-      'anime_downloads',
+    final Directory baseDir = await AppPaths.areaDirectory(
+      AppStorageArea.animeDownloads,
     );
     final AnimeDownloadPlanStore store = AnimeDownloadPlanStore(
       baseDir: baseDir,
@@ -9878,7 +9901,7 @@ class AppModel
       // 面板的「配对」入口照旧）。
       onDownloadOnlyCompleted: _onDownloadOnlyCompleted,
       manualTorrentDirectory: Directory(
-        path.join(appDirectory.path, 'manual_torrents'),
+        AppStorageArea.manualTorrents.pathUnder(appDirectory.path),
       ),
       updateFeed: updateFeedService,
       // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
@@ -12771,7 +12794,7 @@ class AppModel
     return AppFontLoader.resolveForNativeOverlay(
       settings.floatingLyricFonts,
       allowedDirectories: <String>[
-        path.join(appDirectory.path, 'custom_fonts'),
+        AppStorageArea.customFonts.pathUnder(appDirectory.path),
       ],
     );
   }
@@ -15828,13 +15851,11 @@ class AppModel
       prefsRepo.galHookPassThroughBlocksMouse;
   Future<void> setGalHookPassThroughBlocksMouse(bool value) =>
       prefsRepo.setGalHookPassThroughBlocksMouse(value);
-  // 折叠「同一句台词的多次快照」。TexthookerService 是没有 ref 的进程级单例，
-  // 拿不到偏好；真值由这里单向推给它（启动期一次 + 每次改开关一次）。
+  // 折叠「同一句台词的多次快照」。TexthookerService 经 [bindTexthookerPreferenceReaders]
+  // 现读同一个偏好，这里写完即生效，不另推副本。
   bool get galHookFoldProgressiveLines => prefsRepo.galHookFoldProgressiveLines;
-  Future<void> setGalHookFoldProgressiveLines(bool value) async {
-    await prefsRepo.setGalHookFoldProgressiveLines(value);
-    TexthookerService.instance.foldProgressiveLines = value;
-  }
+  Future<void> setGalHookFoldProgressiveLines(bool value) =>
+      prefsRepo.setGalHookFoldProgressiveLines(value);
 
   // TODO-370: 悬浮字幕透明度（按钮底色 / 文字），0..100 百分比，100=保持现观感。
   int get floatingLyricButtonBgOpacity =>
