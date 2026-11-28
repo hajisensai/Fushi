@@ -11,5 +11,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 base="$(bash "$here/resolve_base.sh" "${1:-}")"
 shift || true
 
+# 本包不参加根 workspace 的统一求解（原因见 tool/pub_get_standalone.sh）：门跑的是
+# 它自己入库的 pubspec.lock 钉住的那一组依赖，lock 与 pubspec 对不上就红。
+bash "$here/../../../tool/pub_get_standalone.sh" --enforce-lockfile
+
 echo "fushi_lints gate: base = $base"
 dart run packages/fushi_lints/tool/gate.dart --base="$base" "$@"

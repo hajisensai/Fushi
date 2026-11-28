@@ -411,7 +411,7 @@ Write-Host "`nWorkspace resolved (single lockfile at repo root)." -ForegroundCol
 # Apply pub-cache patches for the non-vendored packages (single source of truth:
 # ci/apply-patches.sh), run with Git Bash (see Resolve-GitBash; never the WSL bash).
 $gitBash = Resolve-GitBash
-Write-Host "Applying pub-cache patches... (bash: $gitBash)" -ForegroundColor Cyan
+Write-Host "Resolving standalone packages + applying pub-cache patches... (bash: $gitBash)" -ForegroundColor Cyan
 # apply-patches.sh 自己找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
 # flutter —— 必须钉成上面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
 # 用正斜杠：交给 Git Bash 的路径别带反斜杠。
@@ -420,12 +420,19 @@ $previousFlutterRoot = $env:FLUTTER_ROOT
 $env:FLUTTER_ROOT = $flutterSdkRoot
 Push-Location $root
 try {
+    # 不参加 workspace 统一求解的包（analyzer 插件 packages/fushi_lints：它的门与包测试要
+    # 自己的 package_config）各自解析，清单与原因在 tool/pub_get_standalone.sh。
+    & $gitBash tool/pub_get_standalone.sh
+    $standaloneExit = $LASTEXITCODE
     & $gitBash ci/apply-patches.sh
     $patchExit = $LASTEXITCODE
 }
 finally {
     Pop-Location
     $env:FLUTTER_ROOT = $previousFlutterRoot
+}
+if ($standaloneExit -ne 0) {
+    throw "tool/pub_get_standalone.sh failed (bash: $gitBash, exit $standaloneExit)."
 }
 if ($patchExit -ne 0) {
     throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)."
