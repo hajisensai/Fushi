@@ -42,11 +42,10 @@ bool progressOnlyEligibleBook(EpubBookRow book) {
 /// `(书键, 章键)`。收的是身份跨设备一致、而且源站自己不存阅读进度的运行时：
 /// - [OnlineMangaRuntimeKind.mihon]：书键由扩展包名 / 源 id / 作品 url 派生，章键 = 章 url；
 /// - [OnlineMangaRuntimeKind.web]：书键由站点 host / 随包站点规则推出的作品身份派生，章键 =
-///   规则推出的章身份或去掉 fragment 的章节 URL；
-/// - [OnlineMangaRuntimeKind.aidoku]：运行时已移除，旧行的身份同样确定，照收（只在两台设备都留着
-///   旧行时有用）。
+///   规则推出的章身份或去掉 fragment 的章节 URL。
 ///
-/// 不收：[OnlineMangaRuntimeKind.kavita]（源 id 是每台设备各自的服务器配置 id，进度本来就回写
+/// 不收：[OnlineMangaRuntimeKind.aidoku]（运行时已整体移除，只剩冻结的旧书架行，为它记进度几乎
+/// 没有用处）、[OnlineMangaRuntimeKind.kavita]（源 id 是每台设备各自的服务器配置 id，进度本来就回写
 /// Kavita 服务器）、[OnlineMangaRuntimeKind.interconnect]（host 本来就有这部作品，走既有章级同步）。
 ///
 /// 另要求书架行的 `bookKey` 正是按身份派生的那个键（[onlineMangaBookKeyOf]）——推不回来的键别的
@@ -58,9 +57,8 @@ bool progressOnlyEligibleMangaChapters(EpubBookRow book) {
   );
   if (entry == null) return false;
   final bool deviceIndependent = switch (entry.runtime) {
-    OnlineMangaRuntimeKind.mihon ||
-    OnlineMangaRuntimeKind.web ||
-    OnlineMangaRuntimeKind.aidoku => true,
+    OnlineMangaRuntimeKind.mihon || OnlineMangaRuntimeKind.web => true,
+    OnlineMangaRuntimeKind.aidoku ||
     OnlineMangaRuntimeKind.kavita ||
     OnlineMangaRuntimeKind.interconnect => false,
   };

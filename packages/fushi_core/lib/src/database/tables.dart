@@ -4619,7 +4619,7 @@ class ProgressOnlyPositions extends Table {
 /// v184：互联 host 上「只存进度」的在线漫画作品记录（设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md` §7）。
 ///
-/// 同一部在线源（Mihon / 网页 / 旧 Aidoku）作品留在几台 client 的书架上、host 书库里没有
+/// 同一部在线源（Mihon / 网页）作品留在几台 client 的书架上、host 书库里没有
 /// 时，host 替 client 们记住每章阅读状态。每章一行在 [ProgressOnlyMangaChapters]；本表是作品
 /// 那一份：显示名、建立时刻，也是记录上限按「条」计数的单位（一部作品算一条）。
 ///

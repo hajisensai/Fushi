@@ -675,7 +675,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
         // 设计稿 docs/specs/2026-11-28-progress-only-books-design.md）。老 host 无此
         // 字段 → client 不把本机独有的有声书 / 视频算进进度 sweep，并提示升级对端。
         kLiveLibraryProgressOnlyCapability: _libraryService is ProgressOnlyHost,
-        // 同上，在线源（Mihon / 网页 / 旧 Aidoku）章节式漫画的每章状态（同一设计稿
+        // 同上，在线源（Mihon / 网页）章节式漫画的每章状态（同一设计稿
         // §7）。老 host 无此字段 → client 不对本机的在线源漫画发章级请求，并提示升级。
         kLiveLibraryProgressOnlyMangaChaptersCapability:
             _libraryService is ProgressOnlyMangaChapterHost,

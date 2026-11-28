@@ -475,7 +475,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
   /// 章节式漫画的每章阅读进度 live sweep（拍板 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）：
   /// 书进度阶段不带章身份（BUG-5352），这类书的进度在 `manga_chapter_states`，这里逐本按章 LWW。两类书：
   /// - 章节式互联漫画（[InterconnectMangaChapterSync.syncOne]）：host 本来就有这本书；
-  /// - 在线源章节式漫画（[progressOnlyEligibleMangaChapters]，Mihon / 网页 / 旧 Aidoku，
+  /// - 在线源章节式漫画（[progressOnlyEligibleMangaChapters]，Mihon / 网页，
   ///   [InterconnectMangaChapterSync.syncProgressOnly]）：host 书库有同键作品就对它，没有就对 host 替
   ///   配对设备记着的 progress-only 记录（设计稿 2026-11-28 §7.6）。
   ///

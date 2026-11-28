@@ -2,7 +2,7 @@
 
 Status: design, decisions taken 2026-11-28 (section 12). Base: `develop` 357f7d1cc4. Schema: v182 → **v183**.
 
-Kinds covered by this branch: book reading progress (EPUB / PDF / single-volume manga), audiobook positions, video positions. Chapter states of chaptered manga from online sources (Mihon / web / legacy Aidoku) are section 7, implemented in a stacked PR (schema v184).
+Kinds covered by this branch: book reading progress (EPUB / PDF / single-volume manga), audiobook positions, video positions. Chapter states of chaptered manga from online sources (Mihon / web) are section 7, implemented in a stacked PR (schema v184).
 
 ## 1. Problem and what the code really does today
 
@@ -204,15 +204,15 @@ The shelf row's `bookKey` is `onlineMangaBookKeyFor` (`fushi/lib/src/media/manga
 |---|---|---|---|---|
 | `mihon` | extension `packageName` / Mihon source id (decimal string, derived by the extension from name, language and version id) / `SManga.url` | `SChapter.url` | yes, for the same extension package | **yes** |
 | `web` | `fushi.web` / page host, lower-cased / bundled site rule capture `host/<id>`, else the chapter page URL (`web_comic_chapter.dart` `webComicEntryFromScan`) | rule capture, else the URL without fragment (`webComicChapterKey`) | yes, for the same host and the same bundled rule set; a mirror host or a rule change gives another key (no match, never a wrong match) | **yes** |
-| `aidoku` | install package id / package id / series key | `chapter['key']` | yes | **yes**, legacy: the runtime is removed (`LegacyAidokuLibraryAdapter`), so in practice it only relays states between devices that both kept the old row |
+| `aidoku` | install package id / package id / series key | `chapter['key']` | yes | no (2026-11-28 decision): the runtime is removed (`LegacyAidokuLibraryAdapter`); records would only relay states between devices that both kept a frozen old row, not worth the code path |
 | `kavita` | `kKavitaMangaPackage` / **per-device server config id** / Kavita series id | Kavita chapter | no (config id) | no: progress already goes back to the Kavita server (`kavita_progress_sync.dart`) |
 | `interconnect` | `fushi.interconnect` / `library` / host `bookKey` | host chapter key | n/a | no: the host has the item; existing `InterconnectMangaChapterSync` |
 
-The predicate is `progressOnlyEligibleMangaChapters(EpubBookRow)` in `progress_only_eligibility.dart` (the single source of truth): a row whose descriptor runtime is `mihon`, `web` or `aidoku`, with a non-empty `uid`, and whose stored `bookKey` equals `onlineMangaBookKeyOf(entry)` (a row whose key is not reproducible from its identity would never match another device, so it does not ask). The wire key is the row's own `bookKey`.
+The predicate is `progressOnlyEligibleMangaChapters(EpubBookRow)` in `progress_only_eligibility.dart` (the single source of truth): a row whose descriptor runtime is `mihon` or `web`, with a non-empty `uid`, and whose stored `bookKey` equals `onlineMangaBookKeyOf(entry)` (a row whose key is not reproducible from its identity would never match another device, so it does not ask). The wire key is the row's own `bookKey`.
 
 Interplay with interconnect rows: an interconnect row's host key is the host's `bookKey`. When the host has the same Mihon series on its own shelf, that key is the same `mihon-<hash>`, so a device with its own Mihon row and a device reading the host's row through interconnect converge on the host's real `manga_chapter_states`. When the host lacks the series, both converge on the record.
 
-iOS: the online manga hosts are absent there (`StoreRestrictedCapability.onlineMangaSource`), so iOS normally has no eligible rows. A legacy row restored from a backup is still synced: this is progress data only, no source is contacted. No platform check is added.
+iOS: the online manga hosts are absent there (`StoreRestrictedCapability.onlineMangaSource`), so iOS normally has no eligible rows. A Mihon / web row restored from a backup is still synced: this is progress data only, no source is contacted. No platform check is added.
 
 ### 7.3 Wire and capability
 
@@ -318,4 +318,4 @@ The fat-core rule targets new **computational** subsystems that own state and lo
 4. Cleanup surface on the host (section 8).
 5. Cap 20 000 records per host; refusal surfaced in the client sync report.
 6. Fingerprint matching in a later stacked PR (section 10).
-7. D1 (chapter states): option (a). Chapter states of online-source chaptered manga whose identity is device-independent (Mihon, web, legacy Aidoku) are eligible for this kind only; Kavita and interconnect rows are not (section 7.2). Separate stacked PR.
+7. D1 (chapter states): option (a). Chapter states of online-source chaptered manga whose identity is device-independent (Mihon, web) are eligible for this kind only; legacy Aidoku rows are not; Kavita and interconnect rows are not (section 7.2). Separate stacked PR.

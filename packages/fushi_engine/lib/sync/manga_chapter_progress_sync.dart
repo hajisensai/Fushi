@@ -18,7 +18,7 @@
 /// 两端对「谁新」的结论不会漂开（否则同戳不同内容会来回推）。
 ///
 /// **progress-only 记录（v184，设计稿 `docs/specs/2026-11-28-progress-only-books-design.md` §7）**：
-/// 在线源（Mihon / 网页 / 旧 Aidoku）章节式漫画的书架行，书键由「运行时 + 扩展包 + 源 + 作品」派生、
+/// 在线源（Mihon / 网页）章节式漫画的书架行，书键由「运行时 + 扩展包 + 源 + 作品」派生、
 /// 章键是源内章节身份，两台设备从同一个源加进书架时逐字相同。host 书库里没有这部作品时，实现了
 /// [ProgressOnlyMangaChapterHost] 的 host 替 client 记下每章状态：同一条路由，`GET` 在 host 没有作品
 /// 时回记录（都没有仍 404），`PUT` 体带 [kLiveCreateProgressOnlyKey] 才新建记录，能力位

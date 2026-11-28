@@ -1,6 +1,6 @@
 /// 互联 host 的 progress-only 记录，在线源章节式漫画的每章状态（设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md` §7）：
-/// - 判据：Mihon / 网页 / 旧 Aidoku 书架行、键可由身份推回的才收；Kavita / 互联 / 本地书不收；
+/// - 判据：Mihon / 网页书架行、键可由身份推回的才收；旧 Aidoku / Kavita / 互联 / 本地书不收；
 /// - host：没有作品时按请求建记录（作品行 + 章行），已有记录不带请求也更新，GET 回记录，满了回
 ///   `progressOnlyLimitReached`，能力位只在实现了 [ProgressOnlyMangaChapterHost] 时报；
 /// - client：两台设备经 host 的记录接力读同一部作品；host 自己有同键作品时落进它的章状态；
@@ -191,7 +191,7 @@ void main() {
     setUp(() => db = _memDb());
     tearDown(() => db.close());
 
-    test('Mihon / 网页 / 旧 Aidoku 收；Kavita / 互联 / 本地书 / 键推不回来的不收', () async {
+    test('Mihon / 网页收；旧 Aidoku / Kavita / 互联 / 本地书 / 键推不回来的不收', () async {
       final EpubBookRow mihon = await _shelve(
         db,
         _entry(OnlineMangaRuntimeKind.mihon),
@@ -254,7 +254,7 @@ void main() {
 
       expect(progressOnlyEligibleMangaChapters(mihon), isTrue);
       expect(progressOnlyEligibleMangaChapters(web), isTrue);
-      expect(progressOnlyEligibleMangaChapters(aidoku), isTrue);
+      expect(progressOnlyEligibleMangaChapters(aidoku), isFalse);
       expect(progressOnlyEligibleMangaChapters(kavita), isFalse);
       expect(progressOnlyEligibleMangaChapters(interconnect), isFalse);
       expect(progressOnlyEligibleMangaChapters(foreignKey), isFalse);

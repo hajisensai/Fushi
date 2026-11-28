@@ -87,7 +87,7 @@ enum SyncPeerGapDimension {
     reportWhenDeclaredOff: true,
   ),
 
-  /// host 没有的在线源章节式漫画（Mihon / 网页 / 旧 Aidoku）的每章进度：新 host 替配对设备
+  /// host 没有的在线源章节式漫画（Mihon / 网页）的每章进度：新 host 替配对设备
   /// 记 progress-only 章记录（同一设计稿 §7），老 host 不记。
   progressOnlyMangaChapters(
     label: 'live progress-only manga chapters',

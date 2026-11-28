@@ -1820,7 +1820,7 @@ Future<SyncConflict?> syncExitedBookOnChannel({
       ).syncOne(book);
       return null;
     }
-    // 在线源章节式漫画（Mihon / 网页 / 旧 Aidoku）：章状态对 host 的同键作品或它替配对设备记着的
+    // 在线源章节式漫画（Mihon / 网页）：章状态对 host 的同键作品或它替配对设备记着的
     // progress-only 记录按章同步（设计稿 2026-11-28 §7.6）。能力表只在「host 两样都没有、本机有章
     // 进度要推」时才读。书级进度照旧走下面的分支。
     if (progressOnlyEligibleMangaChapters(book)) {
