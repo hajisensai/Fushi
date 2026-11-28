@@ -52,8 +52,13 @@ Dart FFI（`packages/fushi_p2p`，纯 Dart，无 Flutter / 插件依赖）。设
 | macOS | `build_macos_dylib.sh`（只出 arm64：macOS 版不再支持 Intel Mac；部署目标 13.4） | `prebuilt/macos/libfushi_p2p.dylib`（install name `@rpath/…`） | Runner 构建阶段「Bundle native libraries」（`fushi/macos/bundle_native_libs.sh`）随包（登记表 `required: always`：缺库构建失败）到 `Contents/Frameworks` |
 | iOS | `build_ios_staticlib.sh [device\|simulator\|all]`（staticlib，部署目标 15.1） | `prebuilt/ios/{iphoneos,iphonesimulator}/libfushi_p2p.a` + `prebuilt/ios/fushi_p2p.xcconfig` | **app 不接这份**：iOS Runner 链的是伞形库 `native/fushi_ios_umbrella`（fp2p_* + ffsrs_* 合一，std 只有一份），`fushi/ios/Flutter/{Debug,Release}.xcconfig` 可选 `#include?` 它的 xcconfig → Runner `OTHER_LDFLAGS` 的 `$(FUSHI_IOS_NATIVE_LDFLAGS)` = `-force_load <.a>` + rustc 报的系统库；Dart 侧 `DynamicLibrary.process()`。本脚本只留给单独实验 |
 
-- **缺库 = 能力不可用，不是构建失败**：五端都是「prebuilt 有则随包」，没装 Rust 的机器照常出包，
-  P2P 开关不出现。发布包的保证在 CI：见下「CI / 发布」。
+- **缺库 = 构建失败**（登记表 `native/crates.json` 五端都是 `required: always`，2026-11-28 起；以前是「prebuilt
+  有则随包」、缺库时 P2P 开关不出现）：Windows / Linux CMake 配置期 `FATAL_ERROR`，macOS「Bundle native
+  libraries」阶段 `exit 1`，Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS
+  编译前 `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
+  `tool/native_libs.ps1` 事先备好（iroh 冷编几分钟）。Dart 侧「库加载失败 → P2P 能力判不可用」的分支还在：
+  `fushi_p2p` 不是主机测试库（`flutter test` 不加载它），那条分支服务的是测试宿主和运行期的异常状态，
+  不是一种受支持的出包方式。发布包的核对在 CI：见下「CI / 发布」。
 - iOS 为什么是 staticlib + `-force_load`：App 不能加载自带的任意 dylib；静态库没人引用 `fp2p_*`，
   普通链接会整包丢掉。符号在 dead-strip 下靠 Runner 既有的 `-Wl,-export_dynamic` +
   `STRIP_STYLE = non-global` 保住（与 fushidicts 同一套）。系统库清单来自

@@ -99,7 +99,12 @@ native lib 目录、macOS `Contents/Frameworks`、Linux `bundle/lib/`）；iOS �
 | macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_fsrs.dylib`（install name `@rpath/…`） | Runner 构建阶段「Bundle native libraries」（`fushi/macos/bundle_native_libs.sh`）随包（登记表 `required: always`：缺库构建失败）到 `Contents/Frameworks` |
 | iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]`（伞形 staticlib，部署目标 15.1） | `native/fushi_ios_umbrella/prebuilt/ios/{iphoneos,iphonesimulator}/libfushi_ios_umbrella.a` + `fushi_ios_umbrella.xcconfig` | `fushi/ios/Flutter/{Debug,Release}.xcconfig` 可选 `#include?` 那份 xcconfig → Runner `OTHER_LDFLAGS` 的 `$(FUSHI_IOS_NATIVE_LDFLAGS)`（`-force_load`），见下「iOS」 |
 
-- **缺库 = 能力不可用，不是构建失败**：五端都是「prebuilt 有则随包」，没装 Rust 的机器照常出包。
+- **缺库 = 构建失败**（登记表 `native/crates.json` 五端都是 `required: always`，2026-11-28 起；以前是「prebuilt
+  有则随包」）：Windows / Linux CMake 配置期 `FATAL_ERROR`，macOS「Bundle native libraries」阶段 `exit 1`，
+  Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS 编译前
+  `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
+  `tool/native_libs.ps1` 事先备好。Dart 侧 `FushiFsrs.tryLoad` 返回 null 只是已装好的 app 在运行期的状态
+  （ABI 不符、安装损坏），不是一种受支持的出包方式。
 - 构建脚本只断言文件存在；`verify_abi.sh <二进制> [nm]` 按 Dart 绑定里 lookup 的 `ffsrs_*`
   名逐个核对导出表（ELF `.so` / Mach-O dylib 与可执行文件 / ar 静态库）。
 - `target/`、`prebuilt/` 不入库。访问 crates.io（fsrs-rs 是 `=7.0.0` 精确钉版本的 crates.io 依赖）不稳时设
@@ -152,8 +157,9 @@ llvm-nm 核对，12 个 `fp2p_*` + 7 个 `ffsrs_*` 全是 `T`（2026-10-18 加 `
 
 - `fushi/ios/Flutter/Debug.xcconfig` 与 `Release.xcconfig` 可选
   `#include? "../../../native/fushi_ios_umbrella/prebuilt/ios/fushi_ios_umbrella.xcconfig"`；
-  Runner 三个配置的 `OTHER_LDFLAGS` 用 `"$(FUSHI_IOS_NATIVE_LDFLAGS)"`。没编过伞形库 → 变量为空 →
-  不链接，P2P 与 SRS 复习都判不可用，Runner 照常构建。
+  Runner 三个配置的 `OTHER_LDFLAGS` 用 `"$(FUSHI_IOS_NATIVE_LDFLAGS)"`。`#include?` 本身可缺省，但没编过
+  伞形库（变量为空、或 `.a` 不导出各成员的 ABI 符号）时 Runner 在编译前的「Check native libraries (iOS
+  umbrella)」阶段（`fushi/ios/check_native_libs.sh`）直接失败，不会出一个 P2P 与 SRS 都不可用的包。
 - CI：`build-multiplatform.yml` 的 ios job 与 `release-desktop.yml` 的 iOS job 编伞形库 device 切片，
   持久库名 `ios_native`（`.github/actions/native-store-names/names.sh`，输入
   `native/fushi_ios_umbrella` + `native/fushi_p2p` + `native/fushi_fsrs`），出包后在 Runner（debug

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux x86_64 版 libfushi_fsrs.so（无头服务端 bundle 随包：bin/../lib/libfushi_fsrs.so；
-# 社区维护的 Linux 桌面 copy-if-present 进 bundle/lib/）。
+# 社区维护的 Linux 桌面由 fushi/linux/CMakeLists.txt 装进 bundle/lib/，登记表 required: always，缺库配置期失败）。
 #
 # 用法: build_linux_so.sh [target]   缺省 x86_64-unknown-linux-gnu
 # 产物: prebuilt/linux-x64/libfushi_fsrs.so（git 忽略，不入库）
