@@ -222,31 +222,32 @@ void main() {
 
     test('门声明在端点表上（TLS + 已配对 + 已装配），handler 里只剩用户开关', () {
       // 判门的顺序与拒绝回包由端点表统一执行（引擎侧 interconnect_module_layer_test 的「判门」组与
-      // 门的声明快照钉住）；这里钉这条路由用的确实是那扇门，以及用户开关还在 handler 里。
+      // 门的声明快照钉住）；这里钉这条路由用的确实是那个功能声明 + 那扇门，以及用户开关还在 handler 里。
       final int decl = src.indexOf(
-        'final InterconnectGate<InterconnectPairedCaller> profileGate =',
+        'late final InterconnectFeature<InterconnectProfileHost> profile =',
       );
-      expect(decl, greaterThan(0), reason: '找不到配置传输的门声明');
-      final String gateDecl = compactCode(src.substring(decl, decl + 400));
+      expect(decl, greaterThan(0), reason: '找不到配置传输的功能声明');
+      final String featureDecl = compactCode(src.substring(decl, decl + 400));
       expect(
-        gateDecl,
+        featureDecl,
         contains(
           compactCode(
-            'InterconnectGate.pairedPeer('
-            'available: () => _libraryService is InterconnectProfileHost,'
+            "InterconnectFeature<InterconnectProfileHost>('profileTransfer',"
+            '_libraryAs<InterconnectProfileHost>,'
             'tlsRequired: true,)',
           ),
         ),
-        reason: '门必须要求 TLS + 已配对 peer token，且「没装配」先于它们回 404',
+        reason: '功能声明必须要求 TLS，且「没装配」由同一个声明决定（先于 TLS / 配对回 404）',
       );
       expect(
         compactCode(src),
         contains(
           compactCode(
-            '_gated(const InterconnectPath.exact(kInterconnectProfilePath), profileGate,',
+            '_on(const InterconnectPath.exact(kInterconnectProfilePath),'
+            'f.profile, InterconnectGate.pairedPeer(),',
           ),
         ),
-        reason: '配置传输路由必须挂在 profileGate 上',
+        reason: '配置传输路由必须挂在 profile 功能上、只收已配对 peer token',
       );
       final int at = src.indexOf(
         'Future<shelf.Response> _handleInterconnectProfile(',

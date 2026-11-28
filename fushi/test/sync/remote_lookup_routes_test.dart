@@ -347,13 +347,25 @@ void main() {
     // 文件的注释里就写着这个类名——把六条分发全删光、只留注释，那条照样绿。
     // 反馈 biLEesNqWb：fushi_api_server 的按配置生效端点经 `_routesFor(services)` 取同一个
     // 共享壳（按这次扩展请求解析出的配置服务组），也算调用点。
-    const List<String> sharedCallSites = <String>[
-      'handleMine(',
-      'handleMineForward(',
-      'handleAnkiNoteType(',
-      'handleDuplicate(',
-      'handleAudioLookup(',
-    ];
+    // 互联 host 的「挖词 / 查词服务装没装」由端点表判（`InterconnectFeature`），handler 拿到的服务恒非空，
+    // 所以它调的是不带「没装」判断的端点本体（`mine` 等）；扩展服务器没有端点表，调带那一步的外壳
+    // （`handleMine` 等，外壳只多一句判空、转给同一个本体）。
+    const Map<String, List<String>> sharedCallSites = <String, List<String>>{
+      '../packages/fushi_engine/lib/sync/fushi_sync_server.dart': <String>[
+        'mine(',
+        'mineForward(',
+        'ankiNoteType(',
+        'handleDuplicate(',
+        'audioLookup(',
+      ],
+      'lib/src/sync/fushi_api_server.dart': <String>[
+        'handleMine(',
+        'handleMineForward(',
+        'handleAnkiNoteType(',
+        'handleDuplicate(',
+        'handleAudioLookup(',
+      ],
+    };
     // 取音频文件：互联 host 把它拆成端点表的票据门（admit）+ 服务（serve），扩展服务器没有端点表，
     // 用两者的合成 `handleAudioFile`。
     const Map<String, List<String>> audioFileCallSites = <String, List<String>>{
@@ -378,7 +390,7 @@ void main() {
         );
         final String src = sources[path]!();
         for (final String site in <String>[
-          ...sharedCallSites,
+          ...sharedCallSites[path]!,
           ...audioFileCallSites[path]!,
         ]) {
           expect(
