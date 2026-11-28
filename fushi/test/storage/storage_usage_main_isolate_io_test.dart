@@ -11,6 +11,8 @@ import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/storage_test_owners.dart';
+
 // settings-storage-page-open-jank：打开 设置 › 存储 时 UI isolate 卡顿。
 //
 // 1. 开页的清单取数只能读瘦投影：整行读 `epub_books` / `video_books` 会把每本
@@ -306,7 +308,7 @@ void main() {
         );
         return (
           usage: await service
-              .scanCategories(
+              .scanWith(
                 books: <StorageBookRef>[
                   StorageBookRef(
                     id: 'book-a',

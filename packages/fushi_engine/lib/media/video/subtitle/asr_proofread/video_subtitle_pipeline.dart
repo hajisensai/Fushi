@@ -23,6 +23,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/asr/asr_job_tree.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'
@@ -233,13 +234,20 @@ class VideoSubtitleAiConfig {
   final bool regenerateGlossary;
 }
 
+/// 视频字幕管线在 `asr_jobs` 下的任务树：任务根 `video_subtitles`，原盘成员的字幕产物
+/// 落在它下面的 `disc_out`（库行的字幕选择指着，随库行删除回收，见
+/// `deleteVideoSubtitleDiscOutputs`）。布局只在这里写一次，存储页也从它枚举条目。
+const AsrJobTree kVideoSubtitleJobTree = AsrJobTree(
+  name: 'video_subtitles',
+  registeredOutputDirName: 'disc_out',
+);
+
 /// 管线任务目录的根：`<数据根>/asr_jobs/video_subtitles`。app 前台、app 当 host、
 /// 无头服务端（任务与 `subgen` 命令）都用这一处，同一视频在哪条入口跑都续同一份
 /// 缓存。与上游转录任务目录（`<数据根>/asr_jobs/<sha1>`）同级不冲突。
 Directory videoSubtitleJobsRootUnder(Directory supportRoot) => Directory(
-  p.join(
+  kVideoSubtitleJobTree.rootUnder(
     EngineStorageArea.asrJobs.pathUnder(supportRoot.path),
-    'video_subtitles',
   ),
 );
 
@@ -255,7 +263,11 @@ Directory videoSubtitleJobsRootUnder(Directory supportRoot) => Directory(
 Directory? videoSubtitleDiscExportDir(Directory jobsRoot, String mediaPath) =>
     isDiscMemberPath(mediaPath)
     ? Directory(
-        p.join(jobsRoot.path, 'disc_out', videoSubtitleJobId(mediaPath)),
+        p.join(
+          jobsRoot.path,
+          kVideoSubtitleJobTree.registeredOutputDirName!,
+          videoSubtitleJobId(mediaPath),
+        ),
       )
     : null;
 

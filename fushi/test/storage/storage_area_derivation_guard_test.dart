@@ -156,23 +156,15 @@ void main() {
 ///
 /// - `audiobook_storage.dart`：fushi_audio 在登记表（fushi_engine）之下，引用不到区域；
 ///   它的 persist 目录派生是有声书所有者的单一实现，存储页直接调它，不另抄一份。
-/// - `video_subtitle_pipeline.dart` / `storage_usage_service.dart` 的 `video_subtitles`：
-///   `<support>/asr_jobs/video_subtitles` 任务根（与 documents 根的字幕副本区域同名）。
 const Map<String, Set<String>> _registeredNameBaseline = <String, Set<String>>{
   '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
     'audiobooks',
   },
-  '../packages/fushi_engine/lib/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart':
-      <String>{'video_subtitles'},
-  'lib/src/storage/storage_usage_service.dart': <String>{'video_subtitles'},
 };
 
 /// 未登记的「数据根 + 字面量」派生点（存量；只减不增）。support 根下这些子系统登记成
 /// 区域会改变存储页的类目归属，要先拍板（见 PR #4624 的「未迁完」）。
 const Map<String, Set<String>> _rootLiteralBaseline = <String, Set<String>>{
-  '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
-    'audiobooks',
-  },
   '../packages/fushi_engine/lib/asr/cloud_whisper_transcription_service.dart':
       <String>{'chunk.webm', 'window.s16le'},
   '../packages/fushi_engine/lib/media/video/bluray/aacs_configuration.dart':

@@ -13,6 +13,7 @@
 ///   遥控不会把它当成哪个视频的任务。
 library;
 
+import 'package:fushi_engine/asr/asr_job_tree.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -42,13 +43,18 @@ class MusicAsrTrackSlot {
   final int? cueEndMs;
 }
 
-/// `<数据根>/asr_jobs/music_subtitles/out`：与视频任务目录（`asr_jobs/video_subtitles`）
-/// 同级。布局只在这里写一次。
+/// 音乐字幕在 `asr_jobs` 下的任务树：任务根 `music_subtitles`（与视频任务根
+/// `video_subtitles` 同级），歌词库登记着的字幕产物落在它下面的 `out`。布局只在这里
+/// 写一次，存储页也从它枚举条目。
+const AsrJobTree kMusicSubtitleJobTree = AsrJobTree(
+  name: 'music_subtitles',
+  registeredOutputDirName: 'out',
+);
+
+/// `<数据根>/asr_jobs/music_subtitles/out`。
 Directory musicSubtitleOutRootUnder(Directory supportRoot) => Directory(
-  p.join(
+  kMusicSubtitleJobTree.registeredOutputRootUnder(
     EngineStorageArea.asrJobs.pathUnder(supportRoot.path),
-    'music_subtitles',
-    'out',
   ),
 );
 

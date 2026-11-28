@@ -102,6 +102,47 @@ void main() {
       }
     });
 
+    test('整根都是缓存的根下只许挂缓存区域', () {
+      // 这种根下没登记的东西直接进一键清缓存；往里挂一个非缓存区域 = 它的兄弟子项
+      // 会被当成缓存清掉，而它自己又声明不是缓存——登记表构造期就拒绝。
+      for (final StorageRootId root in StorageRootId.values) {
+        if (!root.wholeRootIsCache) continue;
+        for (final StorageLifecycle lifecycle in StorageLifecycle.values) {
+          StorageAreaRegistry build() => StorageAreaRegistry(<StorageArea>[
+            _Area('a', 'x', root: root, lifecycle: lifecycle),
+          ]);
+          if (lifecycle == StorageLifecycle.cache) {
+            expect(build().areas, hasLength(1));
+          } else {
+            expect(
+              build,
+              throwsArgumentError,
+              reason: '${root.name}/$lifecycle',
+            );
+          }
+        }
+      }
+    });
+
+    test('没登记的子项的可删性只由根决定：缓存根 = 纯缓存，其余只读', () {
+      expect(
+        <StorageRootId>{
+          for (final StorageRootId root in StorageRootId.values)
+            if (root.wholeRootIsCache) root,
+        },
+        <StorageRootId>{StorageRootId.temp, StorageRootId.appCache},
+      );
+      for (final StorageRootId root in StorageRootId.values) {
+        expect(
+          root.unregisteredEntryDeletability,
+          root.wholeRootIsCache
+              ? StorageEntryDeletability.cacheBulk
+              : StorageEntryDeletability.no,
+          reason: root.name,
+        );
+      }
+    });
+
     test('坏相对路径 / 多段区域带旧名抛', () {
       for (final String bad in <String>['', 'a//b', '../x', 'a/./b', r'a\b']) {
         expect(

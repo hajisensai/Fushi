@@ -26,30 +26,46 @@ const String kLegacyBooksDirectoryName = 'hoshi_books';
 /// 区域挂在哪个根下。根的绝对路径由宿主解析（app：`AppPaths`；服务端：`ServerPaths`）。
 enum StorageRootId {
   /// 内容 / 书库根（数据根的 documents 半边；老安装扁平布局下 = 共享的用户 Documents）。
-  documents(migratesWithDataRoot: true),
+  documents(migratesWithDataRoot: true, wholeRootIsCache: false),
 
   /// 数据库 / 模型根（数据根的 support 半边）。它搬不搬由迁移请求整体决定
   /// （BUG-1188：默认根迁移时数据库留在原地），区域自己不单独决定。
-  support(migratesWithDataRoot: true),
+  support(migratesWithDataRoot: true, wholeRootIsCache: false),
 
   /// 临时根（`getTemporaryDirectory()`）。
-  temp(migratesWithDataRoot: false),
+  temp(migratesWithDataRoot: false, wholeRootIsCache: true),
 
   /// 本 app 专属缓存根（`getApplicationCacheDirectory()`）。
-  appCache(migratesWithDataRoot: false),
+  appCache(migratesWithDataRoot: false, wholeRootIsCache: true),
 
   /// 用户可见的导出基目录（Android 外部 app 专属目录 / iOS「文件」App 可见的
   /// Documents / 桌面平台 Documents）。直连平台目录，刻意**不**随数据根走：
   /// 那里放的是交给用户的导出物，搬走反而与读写方脱节。
-  userExports(migratesWithDataRoot: false),
+  userExports(migratesWithDataRoot: false, wholeRootIsCache: false),
 
   /// 无头服务端的 `data_dir` 本身（`interconnect/`、`logs/` 挂在这里）。app 没有这个根。
-  hostData(migratesWithDataRoot: false);
+  hostData(migratesWithDataRoot: false, wholeRootIsCache: false);
 
-  const StorageRootId({required this.migratesWithDataRoot});
+  const StorageRootId({
+    required this.migratesWithDataRoot,
+    required this.wholeRootIsCache,
+  });
 
   /// 挂在这个根下的区域是否随数据根迁移。
   final bool migratesWithDataRoot;
+
+  /// 整个根都是缓存 / 暂存（系统随时可能清掉它，里面没有任何库行 / 配置 / 用户产物
+  /// 指着的东西）。只有这种根下**没登记成区域**的东西可以进「一键清除全部缓存」
+  /// （[unregisteredEntryDeletability]）；挂在它下面的区域也只能是
+  /// [StorageLifecycle.cache]（[StorageAreaRegistry] 构造期校验）。
+  final bool wholeRootIsCache;
+
+  /// 这个根下没登记成区域的直接子项的可删性：缓存根 = 纯缓存，其余根 = 不可删
+  /// （不知道是谁的东西，只读展示）。通用文件明细的可删性只有两个出处——区域
+  /// （[StorageAreaPath.entryDeletability]）和这里，扫描器不自己写。
+  StorageEntryDeletability get unregisteredEntryDeletability => wholeRootIsCache
+      ? StorageEntryDeletability.cacheBulk
+      : StorageEntryDeletability.no;
 }
 
 /// 区域里装的东西是什么性质。它决定区域的默认条目可删性
@@ -297,6 +313,12 @@ class StorageAreaRegistry {
           }
           topLevelOwners[nameKey] = a;
         }
+      }
+      if (a.root.wholeRootIsCache && a.lifecycle != StorageLifecycle.cache) {
+        throw ArgumentError(
+          'storage area ${a.id}: ${a.root.name} is a cache root, only cache '
+          'areas may live under it',
+        );
       }
       if (a.deletabilityOverride == StorageEntryDeletability.cacheBulk &&
           a.lifecycle != StorageLifecycle.cache) {

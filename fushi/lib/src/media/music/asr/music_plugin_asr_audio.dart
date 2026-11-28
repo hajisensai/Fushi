@@ -32,6 +32,8 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart'
+    show kMusicSubtitleJobTree;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
@@ -40,8 +42,9 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 /// （`asr_jobs/music_subtitles/out`）同级。布局只在这里写一次。
 Directory musicPluginAsrAudioRootUnder(Directory supportRoot) => Directory(
   p.join(
-    EngineStorageArea.asrJobs.pathUnder(supportRoot.path),
-    'music_subtitles',
+    kMusicSubtitleJobTree.rootUnder(
+      EngineStorageArea.asrJobs.pathUnder(supportRoot.path),
+    ),
     'plugin_audio',
   ),
 );
