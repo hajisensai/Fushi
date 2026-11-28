@@ -5,7 +5,9 @@
 #
 # Walks native/crates.json and handles every crate whose platforms.<platform>.bundled_by is "app":
 # the artifact native/<crate>/prebuilt/<prebuilt_dir>/<artifact> goes next to the executable
-# (INSTALL_BUNDLE_LIB_DIR of the caller) according to platforms.<platform>.required:
+# (INSTALL_BUNDLE_LIB_DIR of the caller) according to platforms.<platform>.required (defined at
+# REQUIRED_MODES in tool/native_crates.py; which crate is in which mode is the registry's business --
+# every Rust crate with a Dart binding package is `always`):
 #   always   missing = configure-time FATAL_ERROR, every configuration (no Dart fallback);
 #   release  missing = configure-time WARNING, and Profile/Release installs fail (Debug builds of
 #            pure UI work keep going; the library reports itself missing at runtime);

@@ -595,13 +595,13 @@ void main() {
         ]);
         expect(
           listed,
-          containsAll(<String>[
+          containsAll(<String>{
             for (final _Crate c in hostTest) c.name,
             for (final _Crate c in onPlatform(platform, bundledBy: 'app'))
               if (c.language == 'rust' &&
                   c.platform(platform)!.required == 'always')
                 c.name,
-          ]),
+          }),
           reason: platform,
         );
         expect(listed, contains('fushi_p2p'), reason: platform);
