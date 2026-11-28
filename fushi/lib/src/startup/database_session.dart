@@ -145,30 +145,35 @@ final class OwnedSlot<T extends Object> {
   /// 当前值；没建过、或所属的那一代已经把它收掉时为 null。
   T? get valueOrNull => _value;
 
-  /// 取当前值；没有就在 [scope] 上用 [create] 建一个并登记。[scope] 已开始关闭时抛
-  /// [DatabaseSessionClosedException]（[create] 不会被调用）。
+  /// 取属于 [scope] 的当前值；没有就在 [scope] 上用 [create] 建一个并登记。[scope] 已开始
+  /// 关闭时抛 [DatabaseSessionClosedException]（[create] 不会被调用）。
+  ///
+  /// 槽位里现有的值属于**别的**生命周期时（例如库还没开时挂在进程级上建的那一份，之后打开了
+  /// 一代）：先收掉它，再在 [scope] 上重建——槽位里的值永远属于调用方所要的那个生命周期。
   T obtain(ResourceScope scope, T Function() create) {
+    final _ResourceStack stack = scope._stackFor(phase, label);
     final T? existing = _value;
-    if (existing != null) return existing;
-    return scope
-        ._stackFor(phase, label)
-        .own<T>(
-          create,
-          (T resource) {
-            if (identical(_value, resource)) {
-              _value = null;
-              _entry = null;
-              _stack = null;
-            }
-            return _close(resource);
-          },
-          label,
-          onOwned: (T resource, _Entry entry) {
-            _value = resource;
-            _entry = entry;
-            _stack = scope._stackFor(phase, label);
-          },
-        );
+    if (existing != null) {
+      if (identical(_stack, stack)) return existing;
+      unawaited(release());
+    }
+    return stack.own<T>(
+      create,
+      (T resource) {
+        if (identical(_value, resource)) {
+          _value = null;
+          _entry = null;
+          _stack = null;
+        }
+        return _close(resource);
+      },
+      label,
+      onOwned: (T resource, _Entry entry) {
+        _value = resource;
+        _entry = entry;
+        _stack = stack;
+      },
+    );
   }
 
   /// 本代内提前收掉当前值（设置变更后要重建的服务）：槽位同步清空，收尾动作恰好跑一次，

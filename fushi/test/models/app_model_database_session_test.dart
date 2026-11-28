@@ -39,6 +39,16 @@ class _GenerationAppModel extends AppModel {
   }
 }
 
+/// 没有任何一代（没走初始化、没接测试 seam），只覆写了 [database] 的模型。
+class _SessionlessAppModel extends AppModel {
+  _SessionlessAppModel(this._db) : super(testPlatformServices());
+
+  final FushiDatabase _db;
+
+  @override
+  FushiDatabase get database => _db;
+}
+
 /// 每条真的关连接的路径（生产代码）。
 final Map<String, Future<void> Function(AppModel model)> _closeBoundaries =
     <String, Future<void> Function(AppModel model)>{
@@ -114,6 +124,8 @@ void main() {
       model.addDatabaseCloseQuiescer(quiesce);
       await boundary.value(model);
       model.removeDatabaseCloseQuiescer(quiesce);
+      // 重试会接上新的一代：收掉它，不把词典仓库的退出 flush 留给后面的用例。
+      await model.closeDatabase();
 
       expect(seen, <String>[
         'initialised=false ready=false connectionClosed=false',
@@ -132,6 +144,7 @@ void main() {
       await boundary.value(model);
 
       expect(collectionsSyncWatcherInstalledForTest, isFalse);
+      await model.closeDatabase();
     });
   }
 
@@ -246,6 +259,34 @@ void main() {
     await model.closeDatabase();
     expect(quiesced, 2, reason: '登记表是进程级的：下一代关闭时同样要等');
     model.removeDatabaseCloseQuiescer(quiesce);
+  });
+
+  test('没有活着的一代时懒建的服务挂在模型自己的生命周期上；打开一代之后换成这一代的', () async {
+    final _CountingDatabase db = _CountingDatabase(NativeDatabase.memory());
+    final _SessionlessAppModel model = _SessionlessAppModel(db);
+    expect(model.isDatabaseReady, isFalse);
+    expect(model.databaseSessionForTesting, isNull);
+
+    final Object before = model.galgameRepo;
+    expect(identical(model.galgameRepo, before), isTrue);
+
+    model.wireDatabaseForTesting(db);
+    final Object after = model.galgameRepo;
+    expect(identical(after, before), isFalse, reason: '开库前建的那份不会被带进这一代');
+    expect(
+      model.databaseSessionForTesting!.debugOwnedLabels.withSession,
+      contains('galgameRepo'),
+    );
+
+    await model.closeDatabase();
+    expect(db.closeCalls, 1);
+  });
+
+  test('没开过库、也没覆写 database 的模型：懒建的绑库服务建不出来，什么都不留下', () {
+    final _GenerationAppModel model = _GenerationAppModel();
+    expect(() => model.galgameRepo, throwsStateError);
+    expect(() => model.videoSpecsService, throwsStateError);
+    model.dispose();
   });
 
   test('后台写手的排空上界只由 closeDatabase 的调用方给（BUG-1505）', () async {

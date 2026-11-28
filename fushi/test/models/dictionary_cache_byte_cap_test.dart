@@ -216,7 +216,8 @@ void main() {
           at,
           (at + 300).clamp(0, src.length),
         );
-        if (window.contains('_database')) {
+        // 生产的两个构造点都建在这一代的连接上（`session.database`）。
+        if (window.contains('session.database')) {
           found++;
           expect(
             window.contains('isLowMemory'),

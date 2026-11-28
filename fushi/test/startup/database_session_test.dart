@@ -384,6 +384,29 @@ void main() {
       expect(closed, <String>['v1', 'v2', 'v3']);
     });
 
+    test('槽位里的值永远属于所要的那个生命周期：属于别处的先收掉再重建', () async {
+      final List<String> closed = <String>[];
+      final OwnedSlot<String> slot = OwnedSlot<String>('registry', closed.add);
+      final ProcessLifetime process = ProcessLifetime(
+        label: 'process',
+        onError: _Errors().call,
+      );
+      // 库还没开：先挂在进程级上。
+      expect(slot.obtain(process, () => 'before-open'), 'before-open');
+      expect(slot.obtain(process, () => 'again'), 'before-open');
+
+      final DatabaseSession session = _session(_RecordingDatabase(<String>[]));
+      expect(slot.obtain(session, () => 'gen1'), 'gen1');
+      expect(closed, <String>['before-open'], reason: '不会被带进之后打开的那一代');
+      expect(session.debugOwnedLabels.withSession, <String>['registry']);
+
+      await process.close();
+      expect(closed, <String>['before-open'], reason: '进程级那边已经没有它了');
+      expect(slot.valueOrNull, 'gen1');
+      await session.close();
+      expect(closed, <String>['before-open', 'gen1']);
+    });
+
     test('与连接同寿命的槽位在 detach 之后原样留着', () async {
       final List<String> closed = <String>[];
       final OwnedSlot<String> slot = OwnedSlot<String>(

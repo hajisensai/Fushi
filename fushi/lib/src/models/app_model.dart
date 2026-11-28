@@ -1174,7 +1174,7 @@ class AppModel
   /// [wireDatabaseForTesting]），同一代里已有的先收掉。
   @visibleForTesting
   void wireMediaTrackingServiceForTesting(MediaTrackingService service) {
-    _mediaTrackingServiceSlot.replace(_requireSession(), () => service);
+    _mediaTrackingServiceSlot.replace(_ownerScope, () => service);
   }
 
   /// 全应用共享的冲突弹窗调度器：三处同步入口（手动 / 关书后 / app 启动）
@@ -1971,7 +1971,18 @@ class AppModel
     await _session?.close(drainTimeout: drainTimeout);
   }
 
-  /// 当前这一代（懒建的绑库服务在创建处登记用）。没开过库时抛，与读 [_database] 同语义。
+  /// 懒建的绑库服务登记在哪：有活着的一代就登记在它上面、随它收尾（它正在关时登记被拒）；
+  /// 没有（还没开过库，或上一代已关完而下一代还没开）就登记在模型自己的生命周期上、随
+  /// [dispose] 收尾。后一种情况下工厂里一读 [database] 就抛（没有可用的连接），建得出来的
+  /// 只有不握连接的那几样（发现源注册表在偏好就绪前就要能建）和 [database] 被子类覆写的
+  /// 模型；这样建出来的对象不会被带进之后打开的那一代——[OwnedSlot.obtain] 发现现有值不属于
+  /// 所要的生命周期时先收掉再重建。
+  ResourceScope get _ownerScope {
+    final DatabaseSession? session = _session;
+    return session == null || session.isClosed ? _processLifetime : session;
+  }
+
+  /// 当前这一代（初始化路径上登记用）。没开过库时抛，与读 [_database] 同语义。
   DatabaseSession _requireSession() {
     final DatabaseSession? session = _session;
     if (session == null) {
@@ -2243,7 +2254,7 @@ class AppModel
         (UpdateFeedService _) {},
       );
   UpdateFeedService get updateFeedService => _updateFeedServiceSlot.obtain(
-    _requireSession(),
+    _ownerScope,
     () => UpdateFeedService(
       database: database,
       prefs: prefsRepo,
@@ -2491,8 +2502,8 @@ class AppModel
       );
   MediaTrackingService? get _mediaTrackingService =>
       _mediaTrackingServiceSlot.valueOrNull;
-  MediaTrackingService get mediaTrackingService => _mediaTrackingServiceSlot
-      .obtain(_requireSession(), _buildMediaTrackingService);
+  MediaTrackingService get mediaTrackingService =>
+      _mediaTrackingServiceSlot.obtain(_ownerScope, _buildMediaTrackingService);
 
   /// Installed tracking plugins (docs/specs/2026-11-10-tracking-plugins.md):
   /// packages, storage and credentials under
@@ -5640,7 +5651,7 @@ class AppModel
       !isDatabaseReady || _remoteDictionaryCatalog == null
       ? null
       : _dictionaryTransferServiceSlot.obtain(
-          _requireSession(),
+          _ownerScope,
           () => DictionaryTransferService(
             db: database,
             dictionaryResourceRoot: dictionaryResourceDirectory,
@@ -8604,7 +8615,7 @@ class AppModel
       );
   MangaDownloadService get mangaDownloadService =>
       _mangaDownloadServiceSlot.obtain(
-        _requireSession(),
+        _ownerScope,
         () => MangaDownloadService(
           database: database,
           serviceFor: onlineMangaLibraryService,
@@ -8624,7 +8635,7 @@ class AppModel
         (OnlineMangaReshelf _) {},
       );
   OnlineMangaReshelf get onlineMangaReshelf => _onlineMangaReshelfSlot.obtain(
-    _requireSession(),
+    _ownerScope,
     () => OnlineMangaReshelf(database: database),
   );
 
@@ -8702,7 +8713,7 @@ class AppModel
       );
 
   VideoSpecsService get videoSpecsService => _videoSpecsServiceSlot.obtain(
-    _requireSession(),
+    _ownerScope,
     () => VideoSpecsService(database),
   );
 
@@ -8729,7 +8740,7 @@ class AppModel
   MihonManager _mihonManagerOf(MihonMediaKind kind) => switch (kind) {
     MihonMediaKind.manga => _mihonManagerSlot,
     MihonMediaKind.anime => _animeMihonManagerSlot,
-  }.obtain(_requireSession(), () => _createMihonManager(kind));
+  }.obtain(_ownerScope, () => _createMihonManager(kind));
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
@@ -10593,7 +10604,7 @@ class AppModel
   /// 域导入器握着这一代的连接与游戏库仓储：随这一代丢弃。
   DiscoveryImportExecutor get discoveryImportExecutor =>
       _discoveryImportExecutorSlot.obtain(
-        _requireSession(),
+        _ownerScope,
         () => DiscoveryImportExecutor(
           // 包里有几份字幕时挑学习语言的那份（全 app 只有日语，与视频 sidecar 同源）。
           subtitleLangCode: kLearningLanguageCode,
@@ -10616,7 +10627,7 @@ class AppModel
   /// 重启后未完成的任务从断点续跑）。
   AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue =>
       _audiobookTranscribeImportQueueSlot.obtain(
-        _requireSession(),
+        _ownerScope,
         () => AudiobookTranscribeImportQueue(
           store: File(
             path.join(databaseDirectory.path, 'audiobook_transcribe_jobs.json'),
@@ -10736,12 +10747,17 @@ class AppModel
   /// 缺席时建的；等偏好就绪后第一次取用时自动重建，免得把「我配的服务器全都
   /// 不见了」latch 到整个进程生命周期。
   MediaDiscoveryService get mediaDiscoveryService {
-    final MediaDiscoveryService? cached = _mediaDiscoveryService;
-    if (cached != null &&
-        !(_discoveryRegistryLacksPrefs && isPreferencesReady)) {
-      return cached;
+    // 偏好就绪前建的那份不含用户自配源：偏好就绪后的第一次读取重建。
+    if (_discoveryRegistryLacksPrefs && isPreferencesReady) {
+      unawaited(_mediaDiscoveryServiceSlot.release());
     }
-    unawaited(_mediaDiscoveryServiceSlot.release());
+    return _mediaDiscoveryServiceSlot.obtain(
+      _ownerScope,
+      _buildMediaDiscoveryService,
+    );
+  }
+
+  MediaDiscoveryService _buildMediaDiscoveryService() {
     _discoveryRegistryLacksPrefs = !isPreferencesReady;
     // 两道判据分开登记（判据本身只写在 store_compliance.dart）：
     //  * 内置 / 预置源与用户添加的 BT 站（种子索引，落地只有 torrent）过
@@ -10757,14 +10773,11 @@ class AppModel
         StoreRestrictedCapability.externalDiscovery.isAvailable;
     final bool userServerSources =
         userConfiguredServersAvailable && isPreferencesReady;
-    return _mediaDiscoveryServiceSlot.obtain(
-      _requireSession(),
-      () => MediaDiscoveryService(
-        sources: <MediaDiscoverySource>[
-          if (builtInSources) ..._builtInDiscoverySources(),
-          if (userServerSources) ..._userServerDiscoverySources(),
-        ],
-      ),
+    return MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[
+        if (builtInSources) ..._builtInDiscoverySources(),
+        if (userServerSources) ..._userServerDiscoverySources(),
+      ],
     );
   }
 
@@ -10825,15 +10838,14 @@ class AppModel
             ),
       ];
 
-  /// 注册表的源握着这一代的连接 / 偏好，自己还有 HTTP client：本代关闭或配置变更重建时
-  /// close 并清槽（不 close 的话每改一次配置就漏一个 client）。
+  /// 注册表的源按这一代的偏好装配，自己还有 HTTP client：本代关闭或配置变更重建时
+  /// close 并清槽（不 close 的话每改一次配置就漏一个 client）。它不握连接，库还没开
+  /// （偏好未就绪）时也要能建，见 [_ownerScope]。
   late final OwnedSlot<MediaDiscoveryService> _mediaDiscoveryServiceSlot =
       OwnedSlot<MediaDiscoveryService>(
         'mediaDiscoveryService',
         (MediaDiscoveryService service) => service.close(),
       );
-  MediaDiscoveryService? get _mediaDiscoveryService =>
-      _mediaDiscoveryServiceSlot.valueOrNull;
 
   /// 上一份注册表是否在偏好就绪前建的（因而必然缺用户自配的 OPDS 源）。
   /// 偏好就绪后第一次取用就据此重建一次，见 [mediaDiscoveryService]。
@@ -11134,14 +11146,14 @@ class AppModel
   /// 发现页直链下载队列（懒建，app 生命周期常驻——关闭发现页不中断下载，
   /// 语义同 [mangaDownloadService]）。
   DiscoveryDownloadQueue get discoveryDownloadQueue {
-    final DatabaseSession session = _requireSession();
+    final ResourceScope scope = _ownerScope;
     final DiscoveryDownloadQueue queue = _discoveryDownloadQueueSlot.obtain(
-      session,
+      scope,
       _buildDiscoveryDownloadQueue,
     );
     // BUG-2714：队列有未结束任务时挂下载保活（后登记先收：保活先于队列撤）。
     _discoveryDownloadKeepAliveSlot.obtain(
-      session,
+      scope,
       () => DiscoveryDownloadKeepAliveBinding(queue),
     );
     return queue;
@@ -14640,7 +14652,7 @@ class AppModel
   ///
   /// 仓储绑的是这一代连接：本代关闭时丢掉，下一代懒建新的。
   GalgameRepository get galgameRepo =>
-      _galgameRepoSlot.obtain(_requireSession(), _buildGalgameRepository);
+      _galgameRepoSlot.obtain(_ownerScope, _buildGalgameRepository);
   late final OwnedSlot<GalgameRepository> _galgameRepoSlot =
       OwnedSlot<GalgameRepository>('galgameRepo', (GalgameRepository _) {});
 
