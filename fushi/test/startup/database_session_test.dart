@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:test/test.dart';
 
 /// 记录 close 调用的内存库：断言「连接最后关、只关一次」。
 class _RecordingDatabase extends FushiDatabase {

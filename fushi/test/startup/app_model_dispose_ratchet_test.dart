@@ -410,16 +410,11 @@ String _appModelSource() => File(
   'lib/src/models/app_model.dart',
 ).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// 去掉行注释（含行尾注释；字符串里没有 `//` 的方法才用得上，这几个方法都满足）。
-String _stripLineComment(String line) {
-  final int at = line.indexOf('//');
-  return (at < 0 ? line : line.substring(0, at)).trim();
-}
-
-/// 方法体的语句行：去首尾空白、去注释、去空行；其余（含括号收尾行）一行不漏。
+/// 方法体的语句行：注释经共享词法掩码掩掉（行注释、行尾注释、块注释都算，字符串里的
+/// 斜杠不会被当成注释起点），再去首尾空白、去空行；其余（含括号收尾行）一行不漏。
 List<String> _bodyLines(String body) => <String>[
-  for (final String raw in body.split('\n'))
-    if (_stripLineComment(raw).isNotEmpty) _stripLineComment(raw),
+  for (final String raw in maskComments(body).split('\n'))
+    if (raw.trim().isNotEmpty) raw.trim(),
 ];
 
 /// [signature]（到参数表的左括号为止）对应方法的方法体：块体取花括号内，箭头体取到分号。
@@ -672,10 +667,10 @@ void main() {
 
   test('AppModel 的 ??= 懒建缓存只减不增：新的缓存字段用 OwnedSlot', () {
     final Map<String, int> actual = _counts(<String>[
-      for (final String raw in source.split('\n'))
+      for (final String raw in maskComments(source).split('\n'))
         for (final RegExpMatch m in RegExp(
           r'([\w.\[\]]+)\s*\?\?=',
-        ).allMatches(_stripLineComment(raw)))
+        ).allMatches(raw))
           m.group(1)!,
     ]);
     expect(
