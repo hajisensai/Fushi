@@ -474,6 +474,10 @@ class PlatformDirsViaAppPaths extends RatchetedRule {
   List<Allowance> get allowances => exemptions;
 
   @override
+  // path_provider 的任何顶层函数都算，不可枚举。
+  Set<String>? get managedKinds => null;
+
+  @override
   // 只管 app：四个无头服务端闭包包连 import path_provider 都不许
   // （fushi_pure_dart_package_imports）；fushi_platform / fushi_anki 这些 Flutter
   // 插件包没有挂 fushi_lints，自有平台目录解析点。

@@ -74,6 +74,9 @@ class NoLegacyDesignImport extends RatchetedRule {
   List<Allowance> get allowances => exemptions;
 
   @override
+  Set<String> get managedKinds => <String>{material, cupertino};
+
+  @override
   bool appliesTo(String repoPath) => repoPath.startsWith('fushi/lib/');
 
   @override

@@ -42,26 +42,159 @@ Widget c() => const ListTile();
         t.lintAt(src, 'ListTile', occurrence: 0),
       ]);
     },
-    'subclass_staticMember_comment_string_clean':
+    'staticMember_comment_string_ownWrapper_clean':
         (NoRawDesignControlsTest t) async {
           await t.assertNoDiagnostics('''
 import 'package:material_ui/material_ui.dart';
 
 // SegmentedButton<int>() in a comment
-class FushiPillSegmentedButton<T> extends SegmentedButton<T> {
-  const FushiPillSegmentedButton() : super();
-}
-
 class FushiSegmentedButton extends Widget {
   const FushiSegmentedButton();
 }
 
 Object style() => SegmentedButton.styleFrom();
 String label() => 'Card()';
-Widget build() => const FushiPillSegmentedButton<int>();
 Widget other() => const FushiSegmentedButton();
 ''');
         },
+    // 旧文本守卫的正则连 `extends SegmentedButton<T>` 一起拦；按构造表达式判定
+    // 会漏掉它（super(...) 不是构造表达式），页面里继承一下就把原控件带进来了。
+    'subclassOnPage_reportedAtExtends': (NoRawDesignControlsTest t) async {
+      const String src = '''
+import 'package:material_ui/material_ui.dart';
+
+class _MySeg<T> extends SegmentedButton<T> {
+  const _MySeg() : super();
+}
+
+Widget build() => const _MySeg<int>();
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'SegmentedButton<T>'),
+      ]);
+    },
+    'indirectSubclass_and_classTypeAlias_reported':
+        (NoRawDesignControlsTest t) async {
+          const String src = '''
+import 'package:fancy/fancy.dart';
+import 'package:material_ui/material_ui.dart';
+
+mixin _M {}
+class _A extends FancySwitch {}
+class _B = Card with _M;
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'FancySwitch', occurrence: 0),
+            t.lintAt(src, 'Card'),
+          ]);
+        },
+    'subclassInInteractiveImplementationLayer_clean':
+        (NoRawDesignControlsTest t) async {
+          final String path = t.writePackageFile(
+            'lib/src/utils/components/glass/fushi_glass_controls.dart',
+            '''
+import 'package:material_ui/material_ui.dart';
+
+class FushiSwitchBase extends Switch {
+  const FushiSwitchBase() : super();
+}
+''',
+          );
+          await t.assertNoDiagnosticsInFile(path);
+        },
+    'pillSegmented_subclassAllowance_exact': (NoRawDesignControlsTest t) async {
+      final String path = t.writePackageFile(
+        'lib/src/utils/components/fushi_pill_segmented_button.dart',
+        '''
+import 'package:material_ui/material_ui.dart';
+
+class FushiPillSegmentedButton<T> extends SegmentedButton<T> {
+  const FushiPillSegmentedButton() : super();
+}
+''',
+      );
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // 登记的是「继承一处」，不是「这个文件随便用 SegmentedButton」。
+    'pillSegmented_allowanceDoesNotCoverConstruction':
+        (NoRawDesignControlsTest t) async {
+          const String src = '''
+import 'package:material_ui/material_ui.dart';
+
+class FushiPillSegmentedButton<T> extends SegmentedButton<T> {
+  const FushiPillSegmentedButton() : super();
+}
+
+Widget raw() => const SegmentedButton<int>();
+''';
+          final String path = t.writePackageFile(
+            'lib/src/utils/components/fushi_pill_segmented_button.dart',
+            src,
+          );
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'SegmentedButton<int>'),
+          ]);
+        },
+    'ownPackageSubclass_constructionClean': (NoRawDesignControlsTest t) async {
+      t.writePackageFile(
+        'lib/src/utils/components/fushi_pill_segmented_button.dart',
+        '''
+import 'package:material_ui/material_ui.dart';
+
+class FushiPillSegmentedButton<T> extends SegmentedButton<T> {
+  const FushiPillSegmentedButton() : super();
+}
+''',
+      );
+      final String path = t.writePackageFile('lib/src/pages/a_page.dart', '''
+import 'package:material_ui/material_ui.dart';
+import 'package:test/src/utils/components/fushi_pill_segmented_button.dart';
+
+Widget build() => const FushiPillSegmentedButton<int>();
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    'thirdPartySubclass_constructionReported':
+        (NoRawDesignControlsTest t) async {
+          const String src = '''
+import 'package:fancy/fancy.dart';
+
+Object build() => const FancySwitch();
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lint(
+              src.indexOf('FancySwitch'),
+              'FancySwitch'.length,
+              messageContainsAll: <Pattern>['FancySwitch extends Switch'],
+            ),
+          ]);
+        },
+    'tearOff_typedef_reported': (NoRawDesignControlsTest t) async {
+      const String src = '''
+import 'package:material_ui/material_ui.dart';
+
+typedef Seg<T> = SegmentedButton<T>;
+
+Object tearOff() => Switch.new;
+Object named() => Card.filled;
+Widget alias() => const Seg<int>();
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'Switch.new'),
+        t.lintAt(src, 'Card.filled'),
+        t.lintAt(src, 'Seg<int>'),
+      ]);
+    },
+    'dotShorthandConstructor_reported': (NoRawDesignControlsTest t) async {
+      const String src = '''
+import 'package:material_ui/material_ui.dart';
+
+Switch build() => const .adaptive();
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'adaptive'),
+      ]);
+    },
     'sameNameOutsideFramework_clean': (NoRawDesignControlsTest t) async {
       await t.assertNoDiagnostics('''
 class Card { const Card(); }
@@ -181,6 +314,10 @@ class Card extends Widget {
   const Card();
   const Card.filled();
 }
+''');
+    newPackage('fancy').addFile('lib/fancy.dart', '''
+import 'package:material_ui/material_ui.dart';
+class FancySwitch extends Switch { const FancySwitch(); }
 ''');
     newPackage('cupertino_ui').addFile('lib/cupertino_ui.dart', '''
 class CupertinoSlidingSegmentedControl<T> { CupertinoSlidingSegmentedControl(); }

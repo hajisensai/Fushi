@@ -71,6 +71,13 @@ abstract class RatchetedRule extends MultiAnalysisRule {
 
   List<Allowance> get allowances;
 
+  /// 这条规则管的全部 kind；null 表示 kind 不可枚举（凡命中都算在管）。
+  ///
+  /// 额度账本（`allowance_budget.json`）靠它区分「这个 kind 以前不归规则管，
+  /// 现在纳入、带着存量豁免进来」和「一直在管、豁免额度被调大」：前者放行，
+  /// 后者由 `tool/gate.dart --base` 判红。
+  Set<String>? get managedKinds;
+
   bool appliesTo(String repoPath);
 
   List<RuleSite> collect(CompilationUnit unit, RuleContext context);

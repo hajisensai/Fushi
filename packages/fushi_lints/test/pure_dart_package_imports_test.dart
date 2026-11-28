@@ -48,6 +48,59 @@ AnkiNote? n;
               ),
             ]);
           },
+      // 旧守卫对子 barrel 闭包查的是全部禁用前缀：纯 Dart 的 riverpod / win32
+      // 不依赖 Flutter，但同样不许进服务端闭包。
+      'transitiveNonFlutterForbidden_reportedWithChain':
+          (PureDartPackageImportsTest t) async {
+            const String src = '''
+import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+
+DictEntry? e;
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lint(
+                0,
+                "import 'package:fushi_dictionary/fushi_dictionary_core.dart';"
+                    .length,
+                messageContainsAll: <Pattern>[
+                  'package:riverpod/',
+                  'package:fushi_dictionary/src/state.dart -> '
+                      'package:riverpod/riverpod.dart',
+                ],
+              ),
+            ]);
+          },
+      // 环 a <-> b，禁用库只从 a 的第二条边可达。先查 a（途中经回边碰到 b），
+      // 再直接查 b：b 不能因为「搜索到它时 a 还在栈上」就被记成干净。
+      'cycle_backEdgeNodeNotCachedClean': (PureDartPackageImportsTest t) async {
+        const String src = '''
+import 'package:cyc/a.dart';
+import 'package:cyc/b.dart';
+
+A? a;
+B? b;
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "import 'package:cyc/a.dart';"),
+          t.lint(
+            src.indexOf("import 'package:cyc/b.dart';"),
+            "import 'package:cyc/b.dart';".length,
+            messageContainsAll: <Pattern>[
+              'package:cyc/b.dart -> package:cyc/a.dart -> '
+                  'package:cyc/d.dart -> package:flutter/foundation.dart',
+            ],
+          ),
+        ]);
+      },
+      'cleanCycle_noDiagnostics': (PureDartPackageImportsTest t) async {
+        await t.assertNoDiagnostics('''
+import 'package:ring/x.dart';
+import 'package:ring/y.dart';
+
+X? x;
+Y? y;
+''');
+      },
       'pureDependency_clean': (PureDartPackageImportsTest t) async {
         await t.assertNoDiagnostics('''
 import 'dart:io';
@@ -113,6 +166,35 @@ import 'package:flutter/foundation.dart';
 class AnkiWidget {}
 ''')
       ..addFile('lib/fushi_anki.dart', "export 'fushi_anki_core.dart';");
+    newPackage('fushi_dictionary')
+      ..addFile('lib/fushi_dictionary_core.dart', "export 'src/state.dart';")
+      ..addFile('lib/src/state.dart', '''
+import 'package:riverpod/riverpod.dart';
+class DictEntry {}
+''');
+    newPackage('cyc')
+      ..addFile('lib/a.dart', '''
+import 'package:cyc/b.dart';
+import 'package:cyc/d.dart';
+class A {}
+''')
+      ..addFile('lib/b.dart', '''
+import 'package:cyc/a.dart';
+class B {}
+''')
+      ..addFile('lib/d.dart', '''
+import 'package:flutter/foundation.dart';
+class D {}
+''');
+    newPackage('ring')
+      ..addFile('lib/x.dart', '''
+import 'package:ring/y.dart';
+class X {}
+''')
+      ..addFile('lib/y.dart', '''
+import 'package:ring/x.dart';
+class Y {}
+''');
     newPackage('fushi_core').addFile('lib/fushi_core.dart', '''
 import 'dart:io';
 class CoreModel {}

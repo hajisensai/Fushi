@@ -19,9 +19,18 @@ final class DesignControl {
 
 /// `fushi/lib` 下禁止直接构造会绕过设计系统分派的原生 Material / Cupertino 控件。
 ///
-/// 按构造调用解析出的**类**判定（不看名字字面量），所以 `FushiSegmentedButton`、
-/// `SegmentedButton.styleFrom`、`extends SegmentedButton<T>`、注释和字符串都不算；
-/// 被别名导入、加前缀也逃不掉。
+/// 按解析出的**元素**判定（不看名字字面量），所以 `FushiSegmentedButton`、
+/// `SegmentedButton.styleFrom`、注释和字符串都不算；别名导入、加前缀、typedef、
+/// 构造函数 tear-off（`IconButton.new`）、点简写（`.filled(...)`）也逃不掉。
+///
+/// 「用到原控件」有三种形状，都算命中：
+/// 1. 引用受管控件自己的构造函数（调用、tear-off、重定向工厂）；
+/// 2. 声明一个继承受管控件的类（`class X extends SegmentedButton<T>`，含经中间
+///    类间接继承、`class X = Y with M`）——`super(...)` 不是构造表达式，但画
+///    出来的就是原控件。kind 记作 `extends <控件>`，与构造分开计数：登记了继承
+///    的实现文件不因此获准再去构造原控件；
+/// 3. 构造别的包里继承受管控件的类（第三方的 `class Fancy extends Switch`）。
+///    本包自己的子类不在这一条里：它的声明已由第 2 条管住。
 ///
 /// 两种放行：
 /// - [DesignControl.implementationLayer]：包装 / 设计系统实现文件，不限次数；
@@ -34,7 +43,7 @@ class NoRawDesignControls extends RatchetedRule {
 
   static const LintCode code = LintCode(
     ruleName,
-    "Don't build a raw {0} here: {1}",
+    "Don't use the raw {0} here: {1}",
     correctionMessage:
         'Use the design-system component; only the component implementation '
         'may build the framework control (see '
@@ -44,7 +53,7 @@ class NoRawDesignControls extends RatchetedRule {
 
   static const LintCode stale = LintCode(
     '${ruleName}_stale_allowance',
-    'fushi_lints allows {1} raw {0} construction(s) in this file but found {2}.',
+    'fushi_lints allows {1} raw {0} use(s) in this file but found {2}.',
     correctionMessage:
         'Lower or delete the Allowance in '
         'packages/fushi_lints/lib/src/rules/no_raw_design_controls.dart.',
@@ -79,8 +88,9 @@ class NoRawDesignControls extends RatchetedRule {
   // 分段选择一律走设计系统（用户 2026-10-16）：原生 SegmentedButton 在 Material
   // 下画旧版 MD3 描边分段，Apple 下拿不到 iOS 分段控件。BUG-4205：段宽只走
   // fushiSegmentWidths / FushiSegmentRow 一处，原生 Cupertino 分段等宽、最长段先
-  // 被截断。M3E 胶囊分段 FushiPillSegmentedButton 只是继承 SegmentedButton，
-  // 不构造它，所以分段控件没有实现层。
+  // 被截断。分段控件没有实现层：唯一用到原 SegmentedButton 的是 M3E 胶囊分段
+  // FushiPillSegmentedButton 的那一处继承，按 `extends SegmentedButton` 精确登记
+  // 在豁免表里。
   static const DesignControl _segmented = DesignControl(
     'use adaptiveSegmentedButton(...) / AdaptiveSettingsSegmentedRow '
     '(M3E capsule / iOS segmented) or FushiSegmentedButton (multi-select, '
@@ -154,8 +164,18 @@ class NoRawDesignControls extends RatchetedRule {
   /// 引用也算了进去，这里只剩真实构造。
   static const String _pending = '待迁移存量（2026-10 统一 M3E 盘点），改用 Fushi* 包装';
 
+  /// 「继承受管控件」这种命中的 kind。
+  static String subclassKind(String control) => 'extends $control';
+
   // ALLOWANCES-BEGIN
   static const List<Allowance> exemptions = <Allowance>[
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_pill_segmented_button.dart',
+      'extends SegmentedButton',
+      1,
+      'M3E 胶囊分段本体：继承 SegmentedButton 复用选择状态机，只换 style 与 '
+          '段宽分配（fushiSegmentWidths）',
+    ),
     Allowance(
       'fushi/lib/src/utils/components/glass/fushi_glass_bars.dart',
       'TabBar',
@@ -254,35 +274,153 @@ class NoRawDesignControls extends RatchetedRule {
   List<Allowance> get allowances => exemptions;
 
   @override
+  Set<String> get managedKinds => <String>{
+    for (final String control in controls.keys) ...<String>[
+      control,
+      subclassKind(control),
+    ],
+  };
+
+  @override
   bool appliesTo(String repoPath) => repoPath.startsWith('fushi/lib/');
+
+  /// [element] 是受管的框架控件时返回它的登记名，否则 null。
+  static String? managedControl(InterfaceElement element) {
+    final String? name = element.name;
+    return name != null &&
+            controls.containsKey(name) &&
+            _isFrameworkLibrary(element.library.uri)
+        ? name
+        : null;
+  }
+
+  /// [element] 的父类链上（不含自己）第一个受管的框架控件；没有返回 null。
+  static String? managedSuperclass(InterfaceElement element) {
+    final Set<InterfaceElement> seen = <InterfaceElement>{element};
+    InterfaceElement? current = element.supertype?.element;
+    while (current != null && seen.add(current)) {
+      final String? control = managedControl(current);
+      if (control != null) return control;
+      current = current.supertype?.element;
+    }
+    return null;
+  }
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
     final String path = repoRelativePath(context)!;
-    final _Collector collector = _Collector(path);
+    final _Collector collector = _Collector(
+      path,
+      _packageOf(context.libraryElement?.uri),
+    );
     unit.accept(collector);
     return collector.sites;
   }
+
+  /// `package:<名字>/…` 的包名；别的 scheme 返回 null。
+  static String? _packageOf(Uri? uri) =>
+      uri != null && uri.isScheme('package') && uri.pathSegments.isNotEmpty
+      ? uri.pathSegments.first
+      : null;
 }
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.path);
+  _Collector(this.path, this.ownPackage);
 
   final String path;
+
+  /// 正在分析的库所属的包；本包里的子类由声明处管，构造它不算命中。
+  final String? ownPackage;
+
   final List<RuleSite> sites = <RuleSite>[];
 
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final Element? type = node.constructorName.type.element;
-    if (type is InterfaceElement) {
-      final String? name = type.name;
-      final DesignControl? control = NoRawDesignControls.controls[name];
-      if (control != null &&
-          NoRawDesignControls._isFrameworkLibrary(type.library.uri) &&
-          !control.implementationLayer.any(path.startsWith)) {
-        sites.add(RuleSite(node.constructorName, name!, control.why));
-      }
+  void _hit(AstNode node, String control, String kind, [String prefix = '']) {
+    final DesignControl spec = NoRawDesignControls.controls[control]!;
+    if (spec.implementationLayer.any(path.startsWith)) return;
+    sites.add(RuleSite(node, kind, '$prefix${spec.why}'));
+  }
+
+  /// 引用了 [constructor]（调用 / tear-off / 重定向工厂 / 点简写）。
+  void _constructorUse(AstNode node, Element? constructor) {
+    if (constructor is! ConstructorElement) return;
+    final InterfaceElement type = constructor.enclosingElement;
+    final String? own = NoRawDesignControls.managedControl(type);
+    if (own != null) {
+      _hit(node, own, own);
+      return;
     }
-    super.visitInstanceCreationExpression(node);
+    if (NoRawDesignControls._packageOf(type.library.uri) == ownPackage) return;
+    final String? inherited = NoRawDesignControls.managedSuperclass(type);
+    if (inherited != null) {
+      _hit(node, inherited, inherited, '${type.name} extends $inherited; ');
+    }
+  }
+
+  /// 声明了一个父类链上有受管控件的类；[superclass] 是报告位置。
+  void _subclass(AstNode superclass, InterfaceElement? declared) {
+    if (declared == null) return;
+    final String? control = NoRawDesignControls.managedSuperclass(declared);
+    if (control != null) {
+      _hit(
+        superclass,
+        control,
+        NoRawDesignControls.subclassKind(control),
+        'subclassing it still renders the raw control; ',
+      );
+    }
+  }
+
+  @override
+  void visitConstructorName(ConstructorName node) {
+    // 不再往下走：下面的标识符解析到同一个构造函数，会重复计数。
+    _constructorUse(node, node.element);
+  }
+
+  @override
+  void visitDotShorthandConstructorInvocation(
+    DotShorthandConstructorInvocation node,
+  ) {
+    _constructorUse(node.constructorName, node.constructorName.element);
+    node.typeArguments?.accept(this);
+    node.argumentList.accept(this);
+  }
+
+  /// 没被解析器改写成 ConstructorReference 的 tear-off（`Card.filled`、
+  /// `m.Switch.new` 落在 PrefixedIdentifier / PropertyAccess 里）：末尾标识符解析
+  /// 到构造函数。报在整个 `类.名字` 表达式上。
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (node.element is! ConstructorElement) return;
+    final AstNode? parent = node.parent;
+    final bool isSelector =
+        (parent is PrefixedIdentifier && parent.identifier == node) ||
+        (parent is PropertyAccess && parent.propertyName == node);
+    _constructorUse(isSelector ? parent! : node, node.element);
+  }
+
+  /// `super(...)` / `super.named(...)` 指向父类构造函数，但这一处已经由类声明的
+  /// `extends <控件>` 命中表达，不再按构造另算一次。
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
+    node.argumentList.accept(this);
+  }
+
+  /// 文档注释里的 `[Switch.new]` 是引用，不是使用。
+  @override
+  void visitComment(Comment node) {}
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    final NamedType? superclass = node.extendsClause?.superclass;
+    if (superclass != null) {
+      _subclass(superclass, node.declaredFragment?.element);
+    }
+    super.visitClassDeclaration(node);
+  }
+
+  @override
+  void visitClassTypeAlias(ClassTypeAlias node) {
+    _subclass(node.superclass, node.declaredFragment?.element);
+    super.visitClassTypeAlias(node);
   }
 }
