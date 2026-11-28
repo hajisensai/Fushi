@@ -13,7 +13,7 @@ import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 
-/// 进程内登记表 / 结果暂存发的 id 跨进程唯一（`newProcessLocalId`）。
+/// 进程内登记表 / 结果暂存发的 id 跨进程唯一（都由 `ProcessLocalTable` 登记时发）。
 ///
 /// 这些 id 会被存档的 AI 对话、CLI 用户记下来，之后按它重新读状态 / 取结果。发号的
 /// 地方若各自从 1 数起（`t1` / `vj1` / `direct:0` / `r1` / `vw1`），app 重启后别的对象
