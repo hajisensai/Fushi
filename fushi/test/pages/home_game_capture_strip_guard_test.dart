@@ -44,10 +44,18 @@ List<String> _libraryHeaderGuardProblems(String header) {
   if (!header.contains('title: const SizedBox.shrink()')) {
     problems.add('missing segmented title');
   }
-  // 提取完整性锚：证明括号配平提取穿过了 title 走到 header 结尾、没在 title 前
-  // 截断。title 之后只剩网格 / 列表切换这一个页头动作（登记进外壳动作组）。
-  if (!header.contains('GamesLibraryLayoutToggle()')) {
+  // 提取完整性：证明括号配平提取走到了 header 调用的右括号、没在 title 前截断。
+  // 旧锚是 title 之后的 `GamesLibraryLayoutToggle()`——那个页头动作只属于已删的
+  // 隐藏 Cupertino 版面（真库页的网格 / 列表切换在游戏库自己的单行页头里），
+  // 页头现在除 title 外没有别的实参，所以直接验括号配平到结尾。
+  if (!header.endsWith(')') ||
+      _occurrences(header, '(') != _occurrences(header, ')')) {
     problems.add('truncated header');
+  }
+  // 页头整行零高度、不挂任何动作：动作都在游戏库自己的单行页头里。统计入口 /
+  // 捕获入口是其中踩过坑的两种，下面单独点名。
+  if (_occurrences(header, 'actions:') != 0) {
+    problems.add('header actions must stay empty');
   }
   // 统计入口已收敛到首页 dashboard（2026-09-01），页头不得再挂。
   if (_occurrences(header, 'onTap: _openStatistics') != 0) {
