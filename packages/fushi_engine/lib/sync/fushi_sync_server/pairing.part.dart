@@ -613,11 +613,9 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   ///
   /// 需鉴权——不放无鉴权的 /api/ping：不向任何能探到端口的人泄露内网拓扑。也不
   /// 并进 capabilities：那是「支持什么」，这是「在哪里」；capabilities 被各功能
-  /// 频繁读，每次都枚举网卡是白费。没有 hostId 的 host（老调用方 / 单测）404，
-  /// client 无从分组也就不学。
-  Future<shelf.Response> _handleHostAddresses() async {
-    final String? id = hostId;
-    if (id == null) return shelf.Response.notFound('No host id');
+  /// 频繁读，每次都枚举网卡是白费。没有 hostId 的 host（老调用方 / 单测）由端点表回
+  /// 「没装」的 404，client 无从分组也就不学。
+  Future<shelf.Response> _handleHostAddresses(String id) async {
     return jsonResponse(<String, dynamic>{
       'hostId': id,
       if (_deviceName != null && _deviceName.isNotEmpty)

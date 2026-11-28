@@ -6,7 +6,8 @@
 /// [InterconnectHostModule]**：它声明自己的端点（[InterconnectRoute]：方法集、路径模式、准入条件
 /// [InterconnectGate]、handler）与能力位（[InterconnectCapability]）。[FushiSyncServer] 只把请求交给
 /// [InterconnectModuleTable.serve]：表找到路由、**由表执行这条路由声明的门**（架构重构 A2）、把校验后的
-/// 调用方凭证交给 handler；能力文档按表拼，要 TLS 的能力位从同一份门声明派生。
+/// 调用方凭证交给 handler；能力文档按表拼。「这台 host 装没装这个功能、要不要 TLS」只写一遍
+/// （[InterconnectFeature]）：路由的门与能力位都引用它，handler 从表手里收到已取好的功能对象。
 /// 表里没有的路径才落进 WebDAV 文件树（最后的兜底，不在表里、不参与冲突检测）。
 library;
 
@@ -20,9 +21,9 @@ export 'package:fushi_engine/sync/interconnect_denial.dart';
 
 /// 一个互联 host 功能。
 ///
-/// 「此刻不提供」由能力值回 null 表达（能力位里不出现这个键），路由照样归本模块，回 404（门上声明了
-/// [InterconnectGate.available] 的由表回，其余由 handler 自己回）——功能关着时它的路径仍被占住，不会掉进
-/// WebDAV 文件树。
+/// 「此刻不提供」由能力值回 null 表达（能力位里不出现这个键），路由照样归本模块：功能没装时由表回
+/// 404 `not_available`（路由声明的 [InterconnectFeature] 取不到功能对象）——它的路径仍被占住，不会掉进
+/// WebDAV 文件树。handler 不判「装没装」：它收到的功能对象恒非空。
 ///
 /// [routes] 与 [capabilities] 在 [InterconnectModuleTable] 构造时各读一次并校验；之后不再重读。
 abstract class InterconnectHostModule {
@@ -48,9 +49,69 @@ abstract class InterconnectHostModule {
 }
 
 /// 端点 handler：请求已过路由的 [InterconnectGate]，[caller] 是门产出的调用方凭证（类型由门决定）。
-/// handler 不再自己判「谁能进」——它拿不到 Authorization 以外的判门入口，要更严的门就换一种门。
+/// handler 不自己判「谁能进」：交给它的请求已摘掉 `Authorization` 头（[InterconnectRequest.raw]），
+/// 「是谁」只有 [caller] 一条取法，拒绝回包只有表造得出来。要更严的门就换一种门。
 typedef InterconnectHandler<C> =
     Future<shelf.Response> Function(InterconnectRequest request, C caller);
+
+/// 声明了 [InterconnectFeature] 的端点的 handler：多收一个表取好的功能对象 [host]（恒非空）。
+typedef InterconnectFeatureHandler<C, H extends Object> =
+    Future<shelf.Response> Function(
+      InterconnectRequest request,
+      C caller,
+      H host,
+    );
+
+/// 一个可能没装的功能：**「这台 host 接没接它、要不要 TLS」只在这里写一遍**。路由的门
+/// （[InterconnectGate.on]）、能力位（[InterconnectCapability.feature]）、同一功能的几条路由（含免 Basic
+/// 的取流票路由）都引用同一个对象——改一处，全部跟着变。
+///
+/// [resolve] 回功能对象（服务 / provider / host 实现）；null = 没装，由表回 404 `not_available`。判门时
+/// 只取一次，取到的对象直接交给 handler：handler 里没有「再判一次装没装」的位置。
+final class InterconnectFeature<H extends Object> {
+  const InterconnectFeature(
+    this.name,
+    this.resolve, {
+    this.tlsRequired = false,
+  });
+
+  /// 功能名（只用于诊断与门的声明快照，不上线）。
+  final String name;
+
+  final H? Function() resolve;
+
+  /// 只在 HTTPS 会话上提供。
+  final bool tlsRequired;
+
+  /// 已装配（不看 TLS）。
+  bool get isAvailable => resolve() != null;
+
+  /// 此刻真能用：已装配，且要 TLS 的话 host 正开着 TLS。
+  bool offered({required bool tlsEnabled}) =>
+      isAvailable && (!tlsRequired || tlsEnabled);
+
+  /// 「这个功能没装」的回包（与表判门回的 404 `not_available` 是同一个）。**只给子资源级的可选能力用**：
+  /// 它挂在 handler 自己做二级分发的子路径上（`/api/library/videos/<id>/…`），路由层声明不了。handler
+  /// [resolve] 取不到时回它——「装没装」仍只有这一个声明、回包仍只有表这一种。整条路由就属于某个功能的，
+  /// 一律用 [InterconnectGate.on] 声明在路由上，不走这里。
+  shelf.Response get notInstalled {
+    assert(!tlsRequired, '要 TLS 的功能必须声明在路由上（判门顺序在表里）：$name');
+    return _denialResponse(InterconnectDenial.notAvailable);
+  }
+
+  @override
+  String toString() => tlsRequired ? '$name+tls' : name;
+}
+
+/// handler 里才知道的条件（请求体里的字段）要求调用方是已配对设备时抛它
+/// （[InterconnectCaller.requirePairedPeer]）：表接住，回与路由判门同一种 403 `paired_peer_required`。
+/// 路径 / 方法就能定的要求不走这里——那是路由的门（[InterconnectGate.pairedPeer]）。
+final class InterconnectPairedPeerRequired implements Exception {
+  const InterconnectPairedPeerRequired();
+
+  @override
+  String toString() => 'InterconnectPairedPeerRequired';
+}
 
 /// 一条端点：方法集 × 路径模式 × 门 × handler。[C] 是门产出的调用方凭证类型。
 final class InterconnectRoute<C> {
@@ -83,6 +144,32 @@ final class InterconnectRoute<C> {
   final InterconnectGate<C> gate;
   final InterconnectHandler<C> handler;
 
+  /// 声明了功能的端点：门按固定顺序多判「功能在不在 / 要不要 TLS」，handler 多收表取好的功能对象。
+  static InterconnectRoute<InterconnectAccess<C, H>> on<C, H extends Object>(
+    InterconnectPath path, {
+    Set<String>? methods,
+    required InterconnectFeature<H> feature,
+    required InterconnectGate<C> gate,
+    required InterconnectFeatureHandler<C, H> handler,
+  }) => InterconnectRoute<InterconnectAccess<C, H>>(
+    path,
+    methods: methods,
+    gate: gate.on(feature),
+    handler: (InterconnectRequest r, InterconnectAccess<C, H> access) =>
+        handler(r, access.caller, access.host),
+  );
+
+  /// [path] 上「前面的路由没受理的方法」：带了凭据回 405。写在同一路径的具名方法路由之后、更宽的子树
+  /// 路由之前，免得别的方法落进子树 handler。
+  static InterconnectRoute<InterconnectCaller> otherMethods(
+    InterconnectPath path,
+  ) => InterconnectRoute<InterconnectCaller>(
+    path,
+    gate: InterconnectGate.credential(),
+    handler: (InterconnectRequest r, InterconnectCaller _) async =>
+        _denialResponse(InterconnectDenial.methodNotAllowed),
+  );
+
   bool accepts(String upperMethod) =>
       methods?.contains(upperMethod) ?? upperMethod != 'OPTIONS';
 
@@ -90,11 +177,18 @@ final class InterconnectRoute<C> {
   Future<shelf.Response> serve(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
-  ) async => switch (await gate.admit(request, authority)) {
-    InterconnectAdmitted<C>(:final C caller) => handler(request, caller),
-    InterconnectRefused<C>(:final InterconnectDenial denial) =>
-      interconnectDenialResponse(denial),
-  };
+  ) async {
+    switch (await gate.admit(request, authority)) {
+      case InterconnectAdmitted<C>(:final C caller):
+        try {
+          return await handler(request._withoutCredentials(), caller);
+        } on InterconnectPairedPeerRequired {
+          return _denialResponse(InterconnectDenial.pairedPeerRequired);
+        }
+      case final InterconnectRefused<C> refused:
+        return refused.response;
+    }
+  }
 }
 
 /// 路由的路径模式。路径一律是规范化路径（带前导 `/`、已解码）。
@@ -261,58 +355,45 @@ bool _pathsOverlap(InterconnectPath a, InterconnectPath b) {
   return interconnectPathUnder(ra, rb) || interconnectPathUnder(rb, ra);
 }
 
-//// 路由的准入条件（门）。**判门只在这里做，顺序固定**，不随功能而变：
+/// 路由的准入条件（门）。**判门只在这里做，顺序固定**，不随功能而变：
 ///
 /// 1. **认人**——Basic 凭据（无效 → 401 `unauthorized`），或免 Basic 的面上 URL 里的票据（无效 → 403
 ///    `invalid_ticket`），或显式声明的匿名面（配对引导 / 可达性探测）。没认出人的请求问不出任何功能状态。
-/// 2. **功能在不在**（[available]）→ 404 `not_available`。
-/// 3. **要不要 TLS**（[tlsRequired]）→ 403 `https_required`。
+/// 2. **功能在不在**（[InterconnectFeature.resolve]）→ 404 `not_available`。
+/// 3. **要不要 TLS**（[InterconnectFeature.tlsRequired]）→ 403 `https_required`。
 /// 4. **是不是已配对设备**（[InterconnectGate.pairedPeer] / [InterconnectGate.ownerDevice]）→ 403
 ///    `paired_peer_required`。
 /// 5. **是不是「我的设备」**（[InterconnectGate.ownerDevice]）→ 403 `not_owner_device`。
 ///
+/// 第 2、3 步只对声明了功能的路由生效（[on]）；门自己不带「装没装 / 要不要 TLS」的参数，写不出第二份。
 /// 过门产出类型化的调用方凭证 [C]，handler 只收它（[InterconnectHandler]）。拒绝一律是
-/// [interconnectDenialResponse] 那一种 JSON。用户开关（「允许已配对设备……」）是功能自己的业务状态，
-/// 在门之后由 handler 判、回功能自己的 `{"error": code}`。
+/// [InterconnectDenial.body] 那一种 JSON，只有本文件造得出来。用户开关（「允许已配对设备……」）是功能
+/// 自己的业务状态，在门之后由 handler 判、回功能自己的 `{"error": code}`。
 ///
 /// 免 Basic 的面只能经 [InterconnectGate.ticket] / [InterconnectGate.queryTicketOrCredential]（必须给
 /// 校验器，由表在 handler 之前执行）或两个具名的匿名门开出来：写不出「免 Basic 而没有校验器」的路由。
 abstract final class InterconnectGate<C> {
-  const InterconnectGate._({this.available, this.tlsRequired = false});
+  const InterconnectGate._();
 
   /// 任一有效 Basic 凭据（host 共享 token / 已配对设备 / legacy 行）。
-  static InterconnectGate<InterconnectCaller> credential({
-    bool Function()? available,
-    bool tlsRequired = false,
-  }) => _CredentialGate(available: available, tlsRequired: tlsRequired);
+  static InterconnectGate<InterconnectCaller> credential() =>
+      const _CredentialGate();
 
   /// 只收已配对设备自己的专属凭据（共享 token / legacy 行不行）。
-  static InterconnectGate<InterconnectPairedCaller> pairedPeer({
-    bool Function()? available,
-    bool tlsRequired = false,
-  }) => _PairedPeerGate(available: available, tlsRequired: tlsRequired);
+  static InterconnectGate<InterconnectPairedCaller> pairedPeer() =>
+      const _PairedPeerGate();
 
-  /// 只收 host 主人标记过「我的设备」的已配对设备。[isOwner] 只在 [available] 为真时被调用。
+  /// 只收 host 主人标记过「我的设备」的已配对设备。[isOwner] 只在功能已装配、TLS 条件满足后才被调用。
   static InterconnectGate<InterconnectOwnerCaller> ownerDevice({
     required Future<bool> Function(String peerToken) isOwner,
-    bool Function()? available,
-    bool tlsRequired = false,
-  }) =>
-      _OwnerDeviceGate(isOwner, available: available, tlsRequired: tlsRequired);
+  }) => _OwnerDeviceGate(isOwner);
 
   /// 播放器 / libmpv / 网页拿裸 URL 取的面：门是 URL 里的短时票据。[validate] 校验票据（含「签发它的
   /// 凭据仍有效」），回票上绑定的授权内容；回 null 即拒绝。[name] 写明是哪种票（诊断用）。
   static InterconnectGate<InterconnectTicket<T>> ticket<T extends Object>(
     String name,
-    FutureOr<T?> Function(InterconnectRequest request) validate, {
-    bool Function()? available,
-    bool tlsRequired = false,
-  }) => _TicketGate<T>(
-    name,
-    validate,
-    available: available,
-    tlsRequired: tlsRequired,
-  );
+    FutureOr<T?> Function(InterconnectRequest request) validate,
+  ) => _TicketGate<T>(name, validate);
 
   /// query 里带有效凭据（[validate] 为真）就免 Basic，否则照常要 Basic。凭证为 null = 经 query 凭据进来。
   static InterconnectGate<InterconnectCaller?> queryTicketOrCredential(
@@ -328,19 +409,14 @@ abstract final class InterconnectGate<C> {
   static const InterconnectGate<InterconnectAnonymous> reachabilityProbe =
       _AnonymousGate('reachabilityProbe');
 
-  /// 这台 host 接没接这个功能；null = 恒在（或由 handler 自己回 404）。
-  final bool Function()? available;
+  /// 本门所属的功能；null = 路由没有「没装」这一态。
+  InterconnectFeature<Object>? get feature => null;
 
-  /// 只在 HTTPS 会话上提供。
-  final bool tlsRequired;
-
-  /// 功能已装配（不看 TLS）。
-  bool get isAvailable => available?.call() ?? true;
-
-  /// 此刻真能用：已装配，且要 TLS 的话 host 正开着 TLS。能力位从这里派生
-  /// （[InterconnectCapability.gate]），不再各写一遍 TLS 判断。
-  bool offered({required bool tlsEnabled}) =>
-      isAvailable && (!tlsRequired || tlsEnabled);
+  /// 同一道门，外加「[feature] 在不在 / 要不要 TLS」两步（固定顺序的第 2、3 步）；过门的凭证多带表取好
+  /// 的功能对象。
+  InterconnectGate<InterconnectAccess<C, H>> on<H extends Object>(
+    InterconnectFeature<H> feature,
+  );
 
   /// 按固定顺序判门。
   Future<InterconnectAdmission<C>> admit(
@@ -352,13 +428,52 @@ abstract final class InterconnectGate<C> {
   String get kind;
 
   @override
-  String toString() => tlsRequired ? '$kind+tls' : kind;
+  String toString() => kind;
 }
 
-/// 固定判门顺序的唯一实现：[I] 是第 1 步认出来的身份，第 4、5 步把它提升成 [C]。
+/// 声明了功能的路由过门后的凭证：[caller] 是门认出的调用方，[host] 是表取好的功能对象。
+final class InterconnectAccess<C, H extends Object> {
+  const InterconnectAccess._(this.caller, this.host);
+
+  final C caller;
+  final H host;
+}
+
+/// **固定判门顺序的唯一实现**：认人 → 功能在不在 → TLS → 提升（已配对 / 我的设备）。[feature] 为 null 时
+/// 没有第 2、3 步。
+Future<InterconnectAdmission<R>>
+_admitInOrder<I extends Object, C, H extends Object, R>(
+  _OrderedGate<I, C> gate,
+  InterconnectFeature<H>? feature,
+  InterconnectRequest request,
+  InterconnectGateAuthority authority,
+  R Function(C caller, H? host) grant,
+) async {
+  final I? identity = await gate.identify(request, authority);
+  if (identity == null) return InterconnectRefused<R>._(gate.unidentified);
+  H? host;
+  if (feature != null) {
+    host = feature.resolve();
+    if (host == null) {
+      return InterconnectRefused<R>._(InterconnectDenial.notAvailable);
+    }
+    if (feature.tlsRequired && !authority.tlsEnabled) {
+      return InterconnectRefused<R>._(InterconnectDenial.httpsRequired);
+    }
+  }
+  return switch (await gate.elevate(identity)) {
+    InterconnectAdmitted<C>(:final C caller) => InterconnectAdmitted<R>(
+      grant(caller, host),
+    ),
+    InterconnectRefused<C>(:final InterconnectDenial denial) =>
+      InterconnectRefused<R>._(denial),
+  };
+}
+
+/// 一种认人方式：[I] 是第 1 步认出来的身份，第 4、5 步把它提升成 [C]。
 abstract final class _OrderedGate<I extends Object, C>
     extends InterconnectGate<C> {
-  const _OrderedGate({super.available, super.tlsRequired}) : super._();
+  const _OrderedGate() : super._();
 
   /// 第 1 步没认出人时的拒绝。
   InterconnectDenial get unidentified;
@@ -371,24 +486,59 @@ abstract final class _OrderedGate<I extends Object, C>
   Future<InterconnectAdmission<C>> elevate(I identity);
 
   @override
+  InterconnectGate<InterconnectAccess<C, H>> on<H extends Object>(
+    InterconnectFeature<H> feature,
+  ) => _FeatureGate<I, C, H>(this, feature);
+
+  @override
   Future<InterconnectAdmission<C>> admit(
     InterconnectRequest request,
     InterconnectGateAuthority authority,
-  ) async {
-    final I? identity = await identify(request, authority);
-    if (identity == null) return InterconnectRefused<C>(unidentified);
-    if (!isAvailable) {
-      return InterconnectRefused<C>(InterconnectDenial.notAvailable);
-    }
-    if (tlsRequired && !authority.tlsEnabled) {
-      return InterconnectRefused<C>(InterconnectDenial.httpsRequired);
-    }
-    return elevate(identity);
-  }
+  ) => _admitInOrder<I, C, Object, C>(
+    this,
+    null,
+    request,
+    authority,
+    (C caller, Object? _) => caller,
+  );
+}
+
+/// [inner] 这道门 + [feature]。
+final class _FeatureGate<I extends Object, C, H extends Object>
+    extends InterconnectGate<InterconnectAccess<C, H>> {
+  const _FeatureGate(this.inner, this.feature) : super._();
+
+  final _OrderedGate<I, C> inner;
+
+  @override
+  final InterconnectFeature<H> feature;
+
+  @override
+  String get kind => inner.kind;
+
+  @override
+  InterconnectGate<InterconnectAccess<InterconnectAccess<C, H>, H2>>
+  on<H2 extends Object>(InterconnectFeature<H2> feature) =>
+      throw StateError('一条路由只属于一个功能：$this 已声明 ${this.feature.name}');
+
+  @override
+  Future<InterconnectAdmission<InterconnectAccess<C, H>>> admit(
+    InterconnectRequest request,
+    InterconnectGateAuthority authority,
+  ) => _admitInOrder<I, C, H, InterconnectAccess<C, H>>(
+    inner,
+    feature,
+    request,
+    authority,
+    (C caller, H? host) => InterconnectAccess<C, H>._(caller, host!),
+  );
+
+  @override
+  String toString() => '$kind @$feature';
 }
 
 abstract final class _BasicGate<C> extends _OrderedGate<InterconnectCaller, C> {
-  const _BasicGate({super.available, super.tlsRequired});
+  const _BasicGate();
 
   @override
   InterconnectDenial get unidentified => InterconnectDenial.unauthorized;
@@ -401,7 +551,7 @@ abstract final class _BasicGate<C> extends _OrderedGate<InterconnectCaller, C> {
 }
 
 final class _CredentialGate extends _BasicGate<InterconnectCaller> {
-  const _CredentialGate({super.available, super.tlsRequired});
+  const _CredentialGate();
 
   @override
   String get kind => 'credential';
@@ -413,7 +563,7 @@ final class _CredentialGate extends _BasicGate<InterconnectCaller> {
 }
 
 final class _PairedPeerGate extends _BasicGate<InterconnectPairedCaller> {
-  const _PairedPeerGate({super.available, super.tlsRequired});
+  const _PairedPeerGate();
 
   @override
   String get kind => 'pairedPeer';
@@ -424,7 +574,7 @@ final class _PairedPeerGate extends _BasicGate<InterconnectPairedCaller> {
   ) async {
     final InterconnectPairedCaller? peer = await identity.asPairedPeer();
     return peer == null
-        ? const InterconnectRefused<InterconnectPairedCaller>(
+        ? const InterconnectRefused<InterconnectPairedCaller>._(
             InterconnectDenial.pairedPeerRequired,
           )
         : InterconnectAdmitted<InterconnectPairedCaller>(peer);
@@ -432,7 +582,7 @@ final class _PairedPeerGate extends _BasicGate<InterconnectPairedCaller> {
 }
 
 final class _OwnerDeviceGate extends _BasicGate<InterconnectOwnerCaller> {
-  const _OwnerDeviceGate(this.isOwner, {super.available, super.tlsRequired});
+  const _OwnerDeviceGate(this.isOwner);
 
   final Future<bool> Function(String peerToken) isOwner;
 
@@ -445,12 +595,12 @@ final class _OwnerDeviceGate extends _BasicGate<InterconnectOwnerCaller> {
   ) async {
     final InterconnectPairedCaller? peer = await identity.asPairedPeer();
     if (peer == null) {
-      return const InterconnectRefused<InterconnectOwnerCaller>(
+      return const InterconnectRefused<InterconnectOwnerCaller>._(
         InterconnectDenial.pairedPeerRequired,
       );
     }
     if (!await isOwner(peer.peerToken)) {
-      return const InterconnectRefused<InterconnectOwnerCaller>(
+      return const InterconnectRefused<InterconnectOwnerCaller>._(
         InterconnectDenial.notOwnerDevice,
       );
     }
@@ -462,12 +612,7 @@ final class _OwnerDeviceGate extends _BasicGate<InterconnectOwnerCaller> {
 
 final class _TicketGate<T extends Object>
     extends _OrderedGate<InterconnectTicket<T>, InterconnectTicket<T>> {
-  const _TicketGate(
-    this.name,
-    this.validate, {
-    super.available,
-    super.tlsRequired,
-  });
+  const _TicketGate(this.name, this.validate);
 
   final String name;
   final FutureOr<T?> Function(InterconnectRequest request) validate;
@@ -565,11 +710,15 @@ final class InterconnectAdmitted<C> extends InterconnectAdmission<C> {
   final C caller;
 }
 
-/// 没过：[denial] 是按判门顺序最先不满足的那一条。
+/// 没过：[denial] 是按判门顺序最先不满足的那一条。只有门造得出来（构造函数私有）——handler 没有办法
+/// 自己拼一条判门拒绝。
 final class InterconnectRefused<C> extends InterconnectAdmission<C> {
-  const InterconnectRefused(this.denial);
+  const InterconnectRefused._(this.denial);
 
   final InterconnectDenial denial;
+
+  /// 这条拒绝的回包（全表唯一的一种格式）。
+  shelf.Response get response => _denialResponse(denial);
 }
 
 /// 判门要问 host 的三件事。[FushiSyncServer] 实现；测试可给假的。
@@ -618,6 +767,12 @@ class InterconnectCaller {
       _pairedPeer ??= _isPairedPeer().then(
         (bool paired) => paired ? InterconnectPairedCaller._(this) : null,
       );
+
+  /// 请求体里的字段才决定要不要「已配对设备」的操作用：是就回它，不是就抛
+  /// [InterconnectPairedPeerRequired]（表回 403 `paired_peer_required`）。路径 / 方法就能定的要求一律声明成
+  /// 路由的门，不用它。
+  Future<InterconnectPairedCaller> requirePairedPeer() async =>
+      await asPairedPeer() ?? (throw const InterconnectPairedPeerRequired());
 }
 
 /// 已配对设备（凭据是它自己的专属口令）。
@@ -647,17 +802,16 @@ final class InterconnectTicket<T extends Object> {
 /// 401 的质询头。
 const String kInterconnectBasicChallenge = 'Basic realm="Fushi Sync"';
 
-/// 判门拒绝的回包：**全表唯一的一种格式**（[InterconnectDenial.body]）。
-shelf.Response interconnectDenialResponse(InterconnectDenial denial) =>
-    shelf.Response(
-      denial.httpStatus,
-      body: denial.body,
-      headers: <String, String>{
-        ...kInterconnectDenialHeaders,
-        if (denial == InterconnectDenial.unauthorized)
-          'WWW-Authenticate': kInterconnectBasicChallenge,
-      },
-    );
+/// 判门拒绝的回包：**全表唯一的一种格式**（[InterconnectDenial.body]）。本文件私有：handler 造不出来。
+shelf.Response _denialResponse(InterconnectDenial denial) => shelf.Response(
+  denial.httpStatus,
+  body: denial.body,
+  headers: <String, String>{
+    ...kInterconnectDenialHeaders,
+    if (denial == InterconnectDenial.unauthorized)
+      'WWW-Authenticate': kInterconnectBasicChallenge,
+  },
+);
 
 /// `/api/capabilities` 里的一项能力声明：**一次求值**，写进一个或多个键。值每次请求现算；null = 此刻不
 /// 提供（键不出现）——与回 `false` 是两种不同的线上形态，按键原样保留。
@@ -696,22 +850,23 @@ final class InterconnectCapability {
   ) : keys = _nonEmptyKeys(keys),
       _evaluate = _ignoringTls(value);
 
-  /// 从路由的门派生的能力位：值是 [InterconnectGate.offered]（已装配，且门要 TLS 的话 host 正开着
-  /// TLS）——「明文下端点一律拒，就别声明」与端点真正判的门是同一份声明，不再各写一遍。
+  /// 从功能声明派生的能力位：值是 [InterconnectFeature.offered]（已装配，且功能要 TLS 的话 host 正开着
+  /// TLS）——「明文下端点一律拒，就别声明」与端点真正判的门读的是同一个 [InterconnectFeature]，不各写
+  /// 一遍。[keys] 同有同无（一次求值写进每一个）。
   ///
   /// [advertiseWithoutTls]：明文下也照常声明（只看装配）。只给「client 要据此告诉用户去开 HTTPS」的
   /// 功能用。[encode] 把布尔值换成线上形态（如「只回 true 或缺键」）。
-  InterconnectCapability.gate(
-    String key,
-    InterconnectGate<Object?> gate, {
+  InterconnectCapability.feature(
+    Iterable<String> keys,
+    InterconnectFeature<Object> feature, {
     this.group,
     bool advertiseWithoutTls = false,
     Object? Function(bool offered)? encode,
-  }) : keys = List<String>.unmodifiable(<String>[key]),
+  }) : keys = _nonEmptyKeys(keys),
        _evaluate = ((bool tlsEnabled) {
          final bool on = advertiseWithoutTls
-             ? gate.isAvailable
-             : gate.offered(tlsEnabled: tlsEnabled);
+             ? feature.isAvailable
+             : feature.offered(tlsEnabled: tlsEnabled);
          return encode == null ? on : encode(on);
        });
 
@@ -922,13 +1077,31 @@ class InterconnectModuleTable {
         return route.serve(authority.request(raw, path), authority);
       case InterconnectRouteMethodNotAllowed():
         if (method != 'OPTIONS' && await authority.authenticate(raw) == null) {
-          return interconnectDenialResponse(InterconnectDenial.unauthorized);
+          return _denialResponse(InterconnectDenial.unauthorized);
         }
-        return interconnectDenialResponse(InterconnectDenial.methodNotAllowed);
+        return _denialResponse(InterconnectDenial.methodNotAllowed);
       case InterconnectRouteMiss():
         return null;
     }
   }
+
+  /// 表外兜底（WebDAV 文件树）的门：任一有效 Basic。表外没有路由可声明门，所以由表在这里判——拒绝回包
+  /// 与表内同一种。
+  static Future<InterconnectAdmission<InterconnectCaller>> admitOffTable(
+    shelf.Request raw,
+    InterconnectGateAuthority authority,
+  ) async {
+    final InterconnectCaller? caller = await authority.authenticate(raw);
+    return caller == null
+        ? const InterconnectRefused<InterconnectCaller>._(
+            InterconnectDenial.unauthorized,
+          )
+        : InterconnectAdmitted<InterconnectCaller>(caller);
+  }
+
+  /// 解不出规范化路径的请求无从路由、也无从判门：统一回 400 `malformed_path`。
+  static shelf.Response malformedPath() =>
+      _denialResponse(InterconnectDenial.malformedPath);
 
   /// 按注册顺序现算能力文档。顶层键按模块注册顺序、模块内按声明顺序；分组出现在第一个提供者的位置，
   /// 组内按 [InterconnectCapabilityGroup.members] 排。值为 null 的键不出现。全部值在同一个同步段里发起
@@ -986,7 +1159,7 @@ class InterconnectModuleTable {
   }
 }
 
-//// 交给门与 handler 的请求。「谁在调」不在这里：那是门产出的凭证（[InterconnectHandler] 的第二个参数）。
+/// 交给门与 handler 的请求。「谁在调」不在这里：那是门产出的凭证（[InterconnectHandler] 的第二个参数）。
 class InterconnectRequest {
   InterconnectRequest({
     required this.raw,
@@ -995,7 +1168,8 @@ class InterconnectRequest {
     required this.streams,
   });
 
-  /// 原始 shelf 请求（读 body / query / header）。
+  /// 原始 shelf 请求（读 body / query / header）。交给 handler 的这份已摘掉 `Authorization` 头：
+  /// 「调用方是谁」只有门产出的凭证一条取法。
   final shelf.Request raw;
 
   /// 规范化路径（带前导 `/`、已解码）。
@@ -1011,6 +1185,22 @@ class InterconnectRequest {
 
   /// 大写的方法名（路由的方法集也是大写）。
   String get upperMethod => raw.method.toUpperCase();
+
+  /// 过门之后交给 handler 的请求：凭据头已摘掉（门已经把它换成了类型化的凭证）。
+  InterconnectRequest _withoutCredentials() {
+    final Map<String, Object?> drop = <String, Object?>{
+      for (final String name in raw.headersAll.keys)
+        if (name.toLowerCase() == 'authorization') name: null,
+    };
+    return drop.isEmpty
+        ? this
+        : InterconnectRequest(
+            raw: raw.change(headers: drop),
+            path: path,
+            hostId: hostId,
+            streams: streams,
+          );
+  }
 }
 
 /// [path] 等于 [prefix] 或在它下面（`prefix/…`）。

@@ -4,15 +4,12 @@ part of '../fushi_sync_server.dart';
 /// `interconnect_leaderboard_link.dart` 文件头）。
 extension _FushiSyncServerLeaderboardLink on FushiSyncServer {
   /// POST [kInterconnectLeaderboardLinkPath] {pubkey, time, proof}。门（已装配 → HTTPS → 已配对 →
-  /// 「我的设备」）声明在端点表上（host_routes.part 的 `leaderboardLinkGate`），能力位从同一份声明派生；
+  /// 「我的设备」）声明在端点表上（host_routes.part 的 `leaderboardLink` 功能声明 + `leaderboardLinkOwner` 门），能力位从同一份声明派生；
   /// 这里只剩 host 开关。
   Future<shelf.Response> _handleInterconnectLeaderboardLink(
     shelf.Request request,
+    InterconnectLeaderboardLinkHost host,
   ) async {
-    final InterconnectLeaderboardLinkHost? host = leaderboardLinkHost;
-    if (host == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     if (!await host.isInterconnectLeaderboardLinkEnabled()) {
       return _leaderboardLinkError(
         403,

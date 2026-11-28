@@ -108,14 +108,6 @@ extension _FushiSyncServerAuth on FushiSyncServer {
     );
   }
 
-  /// 本请求 Basic 凭据的指纹；没有 / 解不出密码时 null。派生凭据（视频流 token、
-  /// 原盘会话、查词音频 id）据此记签发者（BUG-4393）。
-  String? _requestCredentialFingerprint(shelf.Request request) {
-    final String? header = request.headers['authorization'];
-    final String? password = header == null ? null : _basicPassword(header);
-    return password == null ? null : _credentialFingerprint(password);
-  }
-
   /// 签发者指纹仍在当前凭据快照里（共享 token 恒在；peer / legacy 行被吊销即不在）。
   Future<bool> _issuerStillValid(String? issuer) async =>
       issuer != null &&
@@ -123,6 +115,9 @@ extension _FushiSyncServerAuth on FushiSyncServer {
 }
 
 /// 端点表判门时问 host 的三件事：是不是 HTTPS、这条请求的 Basic 凭据是谁、请求怎么包。
+///
+/// **全服务器只有 [authenticate] 读 `Authorization` 头**：「调用方是谁」（是不是已配对设备、凭据指纹）
+/// 一律从它产出的 [InterconnectCaller] 取，handler 收到的请求里这个头已被摘掉。
 final class _HostGateAuthority implements InterconnectGateAuthority {
   const _HostGateAuthority(this._server);
 

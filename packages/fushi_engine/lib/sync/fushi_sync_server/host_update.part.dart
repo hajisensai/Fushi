@@ -17,11 +17,8 @@ extension _FushiSyncServerHostUpdate on FushiSyncServer {
     shelf.Request request,
     String method,
     InterconnectPairedCaller caller,
+    HostSelfUpdater updater,
   ) async {
-    final HostSelfUpdater? updater = hostSelfUpdater;
-    if (updater == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     final String peerKey = hostUpdatePeerKey(caller.peerToken);
     if (method == 'GET') {
       final bool refresh = request.url.queryParameters['refresh'] == '1';

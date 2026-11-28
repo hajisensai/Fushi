@@ -54,8 +54,8 @@ class MusicLibraryHostModule extends InterconnectHostModule {
 
   /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async {
-    final EngineMusicLibraryHost? h = host;
-    if (h == null || !h.available) return null;
+    final EngineMusicLibraryHost? h = feature.resolve();
+    if (h == null) return null;
     return <String, Object?>{
       'v': kRemoteMusicWireVersion,
       'lyrics': true,
@@ -72,12 +72,21 @@ class MusicLibraryHostModule extends InterconnectHostModule {
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
-    InterconnectRoute<InterconnectCaller>(
+    InterconnectRoute.on<InterconnectCaller, EngineMusicLibraryHost>(
       const InterconnectPath.subtree(kRemoteMusicRoutePrefix),
+      feature: feature,
       gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
+
+  /// 「此刻提不提供音乐库」只在这里声明一遍（没给 host，或 host 说自己此刻不可用）：能力位与路由都读它，
+  /// 不提供时由端点表回 404，[handle] 收到的 host 恒可用。
+  late final InterconnectFeature<EngineMusicLibraryHost> feature =
+      InterconnectFeature<EngineMusicLibraryHost>(kRemoteMusicCapability, () {
+        final EngineMusicLibraryHost? h = host;
+        return h != null && h.available ? h : null;
+      });
 
   @override
   Map<LibraryMediaStreamKind, LibraryMediaResolver> get streamResolvers {
@@ -97,11 +106,8 @@ class MusicLibraryHostModule extends InterconnectHostModule {
   Future<shelf.Response> handle(
     InterconnectRequest request,
     InterconnectCaller caller,
+    EngineMusicLibraryHost h,
   ) async {
-    final EngineMusicLibraryHost? h = host;
-    if (h == null || !h.available) {
-      return shelf.Response.notFound('Music library off');
-    }
     final List<String> seg = request.path
         .substring(kRemoteMusicRoutePrefix.length)
         .split('/')

@@ -185,19 +185,23 @@ class HostJobsInterconnectModule extends InterconnectHostModule {
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
-    InterconnectRoute<InterconnectCaller>(
+    InterconnectRoute.on<InterconnectCaller, HostJobManager>(
       const InterconnectPath.subtree('/api/jobs'),
+      feature: feature,
       gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<HostJobManager> feature =
+      InterconnectFeature<HostJobManager>('jobs', () => jobs);
+
   Future<shelf.Response> handle(
     InterconnectRequest request,
     InterconnectCaller caller,
+    HostJobManager j,
   ) async {
-    final HostJobManager? j = jobs;
-    if (j == null) return shelf.Response.notFound('Host jobs off');
     return handleHostJobRequest(
       j,
       request.raw,

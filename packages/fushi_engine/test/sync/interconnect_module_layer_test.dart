@@ -8,8 +8,10 @@
 /// 3. 模块前缀 / 能力键冲突、模块内路由遮蔽在构造时就报错；同有同无的能力键一次求值；
 /// 4. 统一流票：签发 → Range 取流 → 释放即作废；签发凭据吊销即作废（BUG-4393）；视频票不能走统一
 ///    取流路径，音乐票也不能拿去取视频。
-/// 5. 棘轮（文件末尾的几条「守卫」）：端点表之外还没收口的东西——handler 里的二级路径分发、handler 里
-///    各判各的 TLS / 已配对设备门、免 Basic 的面——逐项列名、只减不增。
+/// 5. 判门（架构重构 A2）：顺序只有一种、拒绝回包只有一种、「装没装 / 要不要 TLS」每个功能只声明一遍
+///    （`InterconnectFeature`），handler 收到的请求里没有凭据头、收到的功能对象恒非空。
+/// 6. 棘轮（文件末尾的几条「守卫」）：端点表之外还没收口的东西——handler 里的二级路径分发，以及跟着它
+///    留在 handler 里的「子资源这台 host 不支持」——逐项列名、只减不增；门与功能声明逐条快照。
 library;
 
 import 'dart:convert';
@@ -349,18 +351,22 @@ void main() {
     ]) {
       expect(caps.containsKey(key), isFalse, reason: key);
     }
+    // 「没接」一律由表回统一的判门拒绝（功能声明取不到功能对象），handler 不自己回。音乐库由服务器无条件
+    // 登记：没给 host 时照样占住前缀（PUT 不再落进 WebDAV 树回 201）。
     final Map<String, String> offBodies = <String, String>{
-      '/api/ocr/job': 'Manga OCR off',
-      '/api/jobs': 'Host jobs off',
-      '/api/jobs/x': 'Host jobs off',
-      '/api/downloads': 'Host downloads off',
-      '/api/subscriptions': 'Host subscriptions off',
-      '/api/assistant': 'Host assistant off',
-      // 音乐库由服务器无条件登记：没给 host 时照样占住前缀（PUT 不再落进 WebDAV 树回 201）。
-      '/api/library/music': 'Music library off',
-      '/api/library/music/tracks': 'Music library off',
-      // 带门的功能：「没接」由表回统一的判门拒绝。
-      '/api/torrent-engine/torrents': InterconnectDenial.notAvailable.body,
+      for (final String path in const <String>[
+        '/api/ocr/job',
+        '/api/jobs',
+        '/api/jobs/x',
+        '/api/downloads',
+        '/api/subscriptions',
+        '/api/assistant',
+        '/api/assistant/history',
+        '/api/library/music',
+        '/api/library/music/tracks',
+        '/api/torrent-engine/torrents',
+      ])
+        path: InterconnectDenial.notAvailable.body,
     };
     for (final MapEntry<String, String> e in offBodies.entries) {
       for (final String method in <String>['GET', 'PUT']) {
@@ -829,23 +835,26 @@ void main() {
           _DeclaredModule(
             'gated',
             routes: <InterconnectRoute<Object?>>[
-              InterconnectRoute<InterconnectOwnerCaller>(
+              InterconnectRoute.on<InterconnectOwnerCaller, String>(
                 const InterconnectPath.exact('/api/g'),
                 methods: const <String>{'GET'},
+                feature: InterconnectFeature<String>('g', () {
+                  seen.add('resolve');
+                  return available ? 'the-host' : null;
+                }, tlsRequired: true),
                 gate: InterconnectGate.ownerDevice(
                   isOwner: (String token) async {
                     seen.add('isOwner($token)');
                     return token == 'owner';
                   },
-                  available: () => available,
-                  tlsRequired: true,
                 ),
                 handler:
                     (
                       InterconnectRequest r,
                       InterconnectOwnerCaller caller,
+                      String host,
                     ) async => shelf.Response.ok(
-                      '${caller.peerToken} ${caller.peerIdentity}',
+                      '${caller.peerToken} ${caller.peerIdentity} $host',
                     ),
               ),
             ],
@@ -862,6 +871,7 @@ void main() {
         await serve(table, 'GET', '/api/g', credential: 'bad', tls: false),
         denied(InterconnectDenial.unauthorized),
       );
+      expect(seen, isEmpty, reason: '没认出人：连「功能在不在」都不去取');
       expect(
         await serve(table, 'GET', '/api/g', credential: 'shared', tls: false),
         denied(InterconnectDenial.notAvailable),
@@ -875,16 +885,26 @@ void main() {
         await serve(table, 'GET', '/api/g', credential: 'shared'),
         denied(InterconnectDenial.pairedPeerRequired),
       );
-      expect(seen, isEmpty, reason: '前面的门没过，不问「我的设备」');
+      expect(
+        seen.where((String s) => s.startsWith('isOwner')),
+        isEmpty,
+        reason: '前面的门没过，不问「我的设备」',
+      );
+      seen.clear();
       expect(
         await serve(table, 'GET', '/api/g', credential: 'peer'),
         denied(InterconnectDenial.notOwnerDevice),
       );
       expect(
         await serve(table, 'GET', '/api/g', credential: 'owner'),
-        '200 owner fp-owner',
+        '200 owner fp-owner the-host',
       );
-      expect(seen, <String>['isOwner(peer)', 'isOwner(owner)']);
+      expect(seen, <String>[
+        'resolve',
+        'isOwner(peer)',
+        'resolve',
+        'isOwner(owner)',
+      ], reason: '功能对象一次请求只取一次，取到的那一个直接交给 handler');
       // 方法不受理：先要 Basic，再 405；OPTIONS 预检不带凭据，直接 405，不进 handler。
       expect(
         await serve(table, 'POST', '/api/g'),
@@ -939,22 +959,26 @@ void main() {
           _DeclaredModule(
             'ticket',
             routes: <InterconnectRoute<Object?>>[
-              InterconnectRoute<InterconnectTicket<String>>(
+              InterconnectRoute.on<InterconnectTicket<String>, Object>(
                 const InterconnectPath.exact('/api/s'),
                 methods: const <String>{'GET'},
+                feature: InterconnectFeature<Object>(
+                  's',
+                  () => available ? 'on' : null,
+                  tlsRequired: true,
+                ),
                 gate: InterconnectGate.ticket<String>(
                   '测试票',
                   (InterconnectRequest r) =>
                       r.raw.url.queryParameters['token'] == 'good'
                       ? 'grant-1'
                       : null,
-                  available: () => available,
-                  tlsRequired: true,
                 ),
                 handler:
                     (
                       InterconnectRequest r,
                       InterconnectTicket<String> ticket,
+                      Object _,
                     ) async => shelf.Response.ok(ticket.grant),
               ),
             ],
@@ -986,9 +1010,191 @@ void main() {
       );
     });
 
+    test('handler 拿不到凭据头；请求体才定的「要已配对设备」交回表回同一种拒绝', () async {
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'm',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute<InterconnectCaller>(
+                const InterconnectPath.exact('/api/h'),
+                gate: InterconnectGate.credential(),
+                handler:
+                    (InterconnectRequest r, InterconnectCaller caller) async {
+                      final String body = await r.raw.readAsString();
+                      if (body == 'resume') {
+                        final InterconnectPairedCaller peer = await caller
+                            .requirePairedPeer();
+                        return shelf.Response.ok(
+                          'resumed by ${peer.peerToken}',
+                        );
+                      }
+                      return shelf.Response.ok(
+                        'auth=${r.raw.headers['authorization']} '
+                        'x=${r.raw.headers['x-keep']} '
+                        'who=${caller.credentialFingerprint} body=$body',
+                      );
+                    },
+              ),
+            ],
+          ),
+        ],
+      );
+      Future<String> post(String credential, String body) async {
+        final shelf.Response? res = await table.serve(
+          shelf.Request(
+            'POST',
+            Uri.parse('http://host/api/h'),
+            // 大小写不同的头名也要摘掉。
+            headers: <String, String>{
+              'Authorization': credential,
+              'X-Keep': 'kept',
+            },
+            body: body,
+          ),
+          '/api/h',
+          _FakeAuthority(tlsEnabled: false),
+        );
+        return '${res!.statusCode} ${await res.readAsString()}';
+      }
+
+      expect(
+        await post('shared', 'hello'),
+        '200 auth=null x=kept who=fp-shared body=hello',
+        reason: '凭据头已换成凭证；别的头与请求体原样',
+      );
+      expect(
+        await post('shared', 'resume'),
+        denied(InterconnectDenial.pairedPeerRequired),
+      );
+      expect(await post('peer', 'resume'), '200 resumed by peer');
+    });
+
+    test('表外兜底（WebDAV 树）的门也由表判：任一有效 Basic，拒绝同一种格式', () async {
+      Future<InterconnectAdmission<InterconnectCaller>> admit(
+        String? credential,
+      ) => InterconnectModuleTable.admitOffTable(
+        shelf.Request(
+          'GET',
+          Uri.parse('http://host/some/file'),
+          headers: <String, String>{'authorization': ?credential},
+        ),
+        _FakeAuthority(tlsEnabled: false),
+      );
+      for (final String? bad in <String?>[null, 'nope']) {
+        final InterconnectAdmission<InterconnectCaller> refused = await admit(
+          bad,
+        );
+        expect(refused, isA<InterconnectRefused<InterconnectCaller>>());
+        final shelf.Response res =
+            (refused as InterconnectRefused<InterconnectCaller>).response;
+        expect(
+          '${res.statusCode} ${await res.readAsString()}',
+          denied(InterconnectDenial.unauthorized),
+        );
+      }
+      final InterconnectAdmission<InterconnectCaller> ok = await admit('peer');
+      expect(
+        (ok as InterconnectAdmitted<InterconnectCaller>)
+            .caller
+            .credentialFingerprint,
+        'fp-peer',
+      );
+    });
+
     test('拒绝回包只有一种格式：{error, message} JSON，401 带质询头', () async {
+      // 判门拒绝只有表造得出来：逐条经真实的门触发一遍，[InterconnectDenial] 的每个值都要覆盖到。
+      bool installed = true;
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'denials',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute.on<InterconnectOwnerCaller, Object>(
+                const InterconnectPath.exact('/api/o'),
+                methods: const <String>{'GET'},
+                feature: InterconnectFeature<Object>(
+                  'o',
+                  () => installed ? 'on' : null,
+                  tlsRequired: true,
+                ),
+                gate: InterconnectGate.ownerDevice(
+                  isOwner: (String token) async => token == 'owner',
+                ),
+                handler:
+                    (
+                      InterconnectRequest r,
+                      InterconnectOwnerCaller _,
+                      Object _,
+                    ) async => shelf.Response.ok('in'),
+              ),
+              InterconnectRoute<InterconnectTicket<String>>(
+                const InterconnectPath.exact('/api/t'),
+                gate: InterconnectGate.ticket<String>(
+                  '测试票',
+                  (InterconnectRequest r) => null,
+                ),
+                handler:
+                    (
+                      InterconnectRequest r,
+                      InterconnectTicket<String> _,
+                    ) async => shelf.Response.ok('in'),
+              ),
+            ],
+          ),
+        ],
+      );
+      Future<shelf.Response> raw(
+        String method,
+        String path, {
+        String? credential,
+        bool tls = true,
+      }) async => (await table.serve(
+        shelf.Request(
+          method,
+          Uri.parse('http://host$path'),
+          headers: <String, String>{'authorization': ?credential},
+        ),
+        path,
+        _FakeAuthority(tlsEnabled: tls),
+      ))!;
+      final Map<InterconnectDenial, shelf.Response> produced =
+          <InterconnectDenial, shelf.Response>{
+            InterconnectDenial.malformedPath:
+                InterconnectModuleTable.malformedPath(),
+            InterconnectDenial.unauthorized: await raw('GET', '/api/o'),
+            InterconnectDenial.invalidTicket: await raw('GET', '/api/t'),
+            InterconnectDenial.methodNotAllowed: await raw(
+              'POST',
+              '/api/o',
+              credential: 'owner',
+            ),
+            InterconnectDenial.httpsRequired: await raw(
+              'GET',
+              '/api/o',
+              credential: 'owner',
+              tls: false,
+            ),
+            InterconnectDenial.pairedPeerRequired: await raw(
+              'GET',
+              '/api/o',
+              credential: 'shared',
+            ),
+            InterconnectDenial.notOwnerDevice: await raw(
+              'GET',
+              '/api/o',
+              credential: 'peer',
+            ),
+          };
+      installed = false;
+      produced[InterconnectDenial.notAvailable] = await raw(
+        'GET',
+        '/api/o',
+        credential: 'owner',
+      );
+      expect(produced.keys.toSet(), InterconnectDenial.values.toSet());
       for (final InterconnectDenial d in InterconnectDenial.values) {
-        final shelf.Response res = interconnectDenialResponse(d);
+        final shelf.Response res = produced[d]!;
         expect(res.statusCode, d.httpStatus, reason: d.name);
         expect(res.headers['content-type'], 'application/json; charset=utf-8');
         expect(res.headers['cache-control'], 'no-store');
@@ -1050,10 +1256,11 @@ void main() {
       expect(InterconnectDenial.parseBody('HTTPS required'), isNull);
     });
 
-    test('从门派生的能力位：要 TLS 的明文下不声明；advertiseWithoutTls 只看装配', () async {
+    test('从功能声明派生的能力位：要 TLS 的明文下不声明；advertiseWithoutTls 只看装配', () async {
       bool available = true;
-      final InterconnectGate<Object?> gate = InterconnectGate.pairedPeer(
-        available: () => available,
+      final InterconnectFeature<Object> feature = InterconnectFeature<Object>(
+        'caps',
+        () => available ? 'on' : null,
         tlsRequired: true,
       );
       final InterconnectModuleTable table = InterconnectModuleTable(
@@ -1061,15 +1268,18 @@ void main() {
           _DeclaredModule(
             'caps',
             capabilities: <InterconnectCapability>[
-              InterconnectCapability.gate('strict', gate),
-              InterconnectCapability.gate(
-                'hinted',
-                gate,
+              InterconnectCapability.feature(const <String>[
+                'strict',
+                'strictAlias',
+              ], feature),
+              InterconnectCapability.feature(
+                const <String>['hinted'],
+                feature,
                 advertiseWithoutTls: true,
               ),
-              InterconnectCapability.gate(
-                'sparse',
-                gate,
+              InterconnectCapability.feature(
+                const <String>['sparse'],
+                feature,
                 encode: (bool on) => on ? true : null,
               ),
             ],
@@ -1078,16 +1288,16 @@ void main() {
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: true)),
-        '{"strict":true,"hinted":true,"sparse":true}',
+        '{"strict":true,"strictAlias":true,"hinted":true,"sparse":true}',
       );
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: false)),
-        '{"strict":false,"hinted":true}',
+        '{"strict":false,"strictAlias":false,"hinted":true}',
       );
       available = false;
       expect(
         jsonEncode(await table.capabilities(tlsEnabled: true)),
-        '{"strict":false,"hinted":false}',
+        '{"strict":false,"strictAlias":false,"hinted":false}',
       );
     });
 
@@ -1402,6 +1612,26 @@ void main() {
   });
 
   /// 服务器本体各文件的源码：文件名 → 内容。
+  /// 经构造参数注入的功能模块（各自的 `InterconnectHostModule` 与 handler 正文）。
+  Map<String, String> moduleFiles() => <String, String>{
+    for (final String path in const <String>[
+      'lib/sync/assistant/host_assistant_routes.dart',
+      'lib/sync/downloads/host_download_routes.dart',
+      'lib/sync/fushi_manga_ocr_host.dart',
+      'lib/sync/host_jobs/host_job_routes.dart',
+      'lib/sync/manga_chapter_progress_sync.dart',
+      'lib/sync/music_library_host_module.dart',
+      'lib/sync/subscriptions/host_subscription_routes.dart',
+      'lib/sync/torrent_engine/host_torrent_engine_routes.dart',
+      'lib/sync/ai_relay_routes.dart',
+      'lib/sync/disc_share_routes.dart',
+      'lib/sync/fushi_screen_ocr_host.dart',
+      'lib/sync/game_stream/game_stream_service.dart',
+      'lib/srs/srs_remote_store_routes.dart',
+    ])
+      path.substring('lib/'.length): File(path).readAsStringSync(),
+  };
+
   Map<String, String> serverFiles() => <String, String>{
     for (final File f in <File>[
       File('lib/sync/fushi_sync_server.dart'),
@@ -1435,8 +1665,6 @@ void main() {
           1,
       "fushi_sync_server.dart: reqPath.contains('/fushi-srs/'": 1,
       "fushi_sync_server.dart: reqPath.startsWith('/'": 2,
-      'host_routes.part.dart: reqPath.startsWith(kSrsRemoteStoreV2PathPrefix':
-          1,
       "library.part.dart: reqPath == '/api/library/dictionaries'": 1,
       "library.part.dart: reqPath == '/api/library/books'": 1,
       'library.part.dart: reqPath.startsWith(bookPrefix': 2,
@@ -1448,11 +1676,6 @@ void main() {
       'library.part.dart: reqPath.endsWith(positionSuffix': 1,
       'library.part.dart: reqPath.endsWith(delaySuffix': 1,
       'library.part.dart: reqPath.endsWith(subtitlesSuffix': 1,
-      "lookup.part.dart: reqPath == '/api/lookup/dictionary'": 1,
-      "lookup.part.dart: reqPath == '/api/lookup/dictionary/styles'": 1,
-      "lookup.part.dart: reqPath == '/api/lookup/dictionary/media'": 1,
-      "lookup.part.dart: reqPath == '/api/lookup/audio'": 1,
-      "lookup.part.dart: reqPath == '/api/lookup/audio/list'": 1,
       'lookup.part.dart: path == null': 1,
       'lookup.part.dart: switch (path)': 1,
       'plugin_relay.part.dart: path.startsWith(kInterconnectPluginRelayStreamPrefix':
@@ -1464,10 +1687,6 @@ void main() {
       "video_metadata.part.dart: reqPath == '/api/library/metadata/candidates'":
           1,
       "video_metadata.part.dart: reqPath == '/api/library/metadata/scrape'": 1,
-      "video_metadata.part.dart: reqPath == '/api/library/metadata/episode-groups'":
-          1,
-      "video_metadata.part.dart: reqPath == '/api/library/metadata/episode-group'":
-          1,
       "video_metadata.part.dart: reqPath.endsWith('/episode-groups'": 1,
       "webdav.part.dart: davPath.endsWith('/'": 1,
     };
@@ -1498,9 +1717,9 @@ void main() {
     const Map<String, int> literalsOutsideTable = <String, int>{
       'fushi_sync_server.dart': 2,
       'library.part.dart': 10,
-      'lookup.part.dart': 7,
+      'lookup.part.dart': 2,
       'video.part.dart': 12,
-      'video_metadata.part.dart': 5,
+      'video_metadata.part.dart': 3,
     };
     final RegExp literal = RegExp('[\'"]/api/');
     final Map<String, int> found = <String, int>{};
@@ -1526,25 +1745,97 @@ void main() {
       'auth.part.dart': 2,
       'plugin_relay.part.dart': 1,
     });
-    // 统一判门之前各 handler 自己拼的判门写法，一处都不留。
-    final String all = files.values.join('\n');
+    // 「调用方是谁」只有门产出的凭证一条取法：全服务器只有 `_HostGateAuthority.authenticate` 读
+    // Authorization 头（表交给 handler 的请求里这个头已被摘掉，见「判门」组）。
+    final Map<String, String> hostSide = <String, String>{
+      ...files,
+      ...moduleFiles(),
+    };
+    final RegExp readsCredential = RegExp(
+      r'''headers\[\s*['"]authorization|authorizationHeader|headersAll\[\s*['"]authorization''',
+      caseSensitive: false,
+    );
+    expect(
+      <String, int>{
+        for (final MapEntry<String, String> e in hostSide.entries)
+          if (readsCredential.hasMatch(e.value))
+            e.key: readsCredential.allMatches(e.value).length,
+      },
+      <String, int>{'auth.part.dart': 1},
+    );
+    // 统一判门之前各 handler 自己拼的判门写法，一处都不留。判门拒绝的回包只有表造得出来
+    // （`InterconnectRefused` 的构造函数私有）：handler 这边连码的字面量都不该出现。
+    final String all = hostSide.values.join('\n');
     for (final String banned in <String>[
       '_validatePeerAuth',
       '_validateAuth(',
       '_authMiddleware',
+      '_pairedIdentity',
+      '_requestCredentialFingerprint',
       'InterconnectTrust',
+      'interconnectDenialResponse',
+      'InterconnectDenial.',
       "'https_required'",
       "'paired_peer_required'",
       "'not_owner_device'",
+      "'not_available'",
       'HTTPS required',
     ]) {
       expect(all.contains(banned), isFalse, reason: banned);
     }
   });
 
-  test('门的声明快照：不是「任一有效 Basic」的路由逐条列名', () {
-    // 从真实服务器的端点表派生。免 Basic 的面（票据门 / 匿名门）与更严的门（已配对设备 / 我的设备 / 要
-    // TLS）都在这里：放宽、收紧、多开一个面都会让它变红，改之前先确认是有意的。
+  test('守卫：「没装」只由表回——handler 里剩下的「这台 host 不支持」逐条列名、只减不增', () {
+    // 整条路由属于某个功能的，功能没装由表按 `InterconnectFeature` 回 404 `not_available`，handler 收到的
+    // 功能对象恒非空。这里列的是还留在 handler 里的：**子资源级**的可选能力——它们挂在
+    // `/api/library/videos/<id>/…` 这类 handler 自己做二级分发的子路径上，要等二级分发拆成表上的独立路由
+    // （BUG-5298 登记的剩余项）才能声明成功能；以及由请求体决定的（统一流票的 `kind`）。
+    final RegExp notInstalled = RegExp(
+      r"notFound\(\s*'([^']*(?: off|not supported|unsupported|not available|unavailable|not offered)[^']*)'",
+      caseSensitive: false,
+    );
+    final Map<String, List<String>> found = <String, List<String>>{};
+    <String, String>{...serverFiles(), ...moduleFiles()}.forEach((
+      String name,
+      String source,
+    ) {
+      final List<String> hits = <String>[
+        for (final RegExpMatch m in notInstalled.allMatches(source))
+          m.group(1)!,
+      ];
+      if (hits.isNotEmpty) found[name] = hits;
+    });
+    expect(found, <String, List<String>>{
+      // 由请求体里的 `kind` 决定：这种流此刻没有模块提供。
+      'media_streams.part.dart': <String>['Stream kind not offered'],
+      // 不是「没装」：这一段此刻裁不出来（资源级）。
+      'video.part.dart': <String>['Clip unavailable', 'Clip unavailable'],
+    });
+    // 子资源级的可选能力：handler 在二级分发里读同一个功能声明、取不到回表的那一种 404
+    // （`InterconnectFeature.notInstalled`）。逐文件计数，只减不增——减到 0 就是二级分发全上表了。
+    Map<String, int> count(Pattern needle) => <String, int>{
+      for (final MapEntry<String, String> e in <String, String>{
+        ...serverFiles(),
+        ...moduleFiles(),
+      }.entries)
+        if (needle.allMatches(e.value).isNotEmpty)
+          e.key: needle.allMatches(e.value).length,
+    };
+    expect(count(RegExp(r'\.notInstalled;')), <String, int>{
+      'library.part.dart': 2,
+      'video.part.dart': 9,
+    });
+    // 由请求体决定的「要已配对设备」：只有助手续接存档会话这一处。
+    expect(
+      count(RegExp(r'requirePairedPeer\(|InterconnectPairedPeerRequired\(')),
+      <String, int>{'sync/assistant/host_assistant_routes.dart': 1},
+    );
+  });
+
+  test('门与功能声明快照：不是「任一有效 Basic、恒在」的路由逐条列名', () {
+    // 从真实服务器的端点表派生。免 Basic 的面（票据门 / 匿名门）、更严的门（已配对设备 / 我的设备）、
+    // 路由属于哪个功能（`@功能名`，`+tls` = 只在 HTTPS 上提供）都在这里：放宽、收紧、多开一个面、把一条
+    // 路由从功能上摘下来（它就没有了「没装 → 404」）都会让它变红，改之前先确认是有意的。
     final FushiSyncServer server = FushiSyncServer(
       syncDataDir: tmp.path,
       port: 0,
@@ -1558,38 +1849,79 @@ void main() {
               '${r.path} → ${r.gate}',
     ];
     expect(gated, <String>[
-      'torrentEngine: * /api/torrent-engine/** → pairedPeer',
+      'srsChanges: GET /api/srs/sync-status → credential @srsSyncStatus',
+      'mangaOcr: * /api/ocr/job/** → credential @mangaOcr',
+      'jobs: * /api/jobs/** → credential @jobs',
+      'downloads: * /api/downloads/** → credential @downloads',
+      'torrentEngine: * /api/torrent-engine/** → pairedPeer @torrentEngine',
+      'subscriptions: * /api/subscriptions/** → credential @subscriptions',
+      'assistant: * /api/assistant/history/** → pairedPeer @assistant',
+      'assistant: * /api/assistant/** → credential @assistant',
+      'music: * /api/library/music/** → credential @music',
+      'mangaChapterProgress: * /api/library/manga-chapter-progress/** → credential @mangaChapterProgress',
       'lookup: GET/HEAD /api/lookup/audio/file → ticket(查词音频短时 id)',
-      'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential',
-      'gameStream: * /api/game-stream/sessions → pairedPeer+tls',
-      'gameStream: * /api/game-stream/sessions/* → pairedPeer+tls',
-      'gameStream: * /api/game-stream/join → pairedPeer+tls',
-      'gameStream: * /api/game-stream/signal → pairedPeer+tls',
-      'gameStream: * /api/game-stream/stop → pairedPeer+tls',
-      'gameStream: * /api/game-stream/mine → pairedPeer+tls',
-      'gameStream: * /api/game-stream/library → pairedPeer+tls',
-      'gameStream: * /api/game-stream/library/cover → pairedPeer+tls',
-      'gameStream: * /api/game-stream/launch → pairedPeer+tls',
-      'gameStream: * /api/game-stream/launch/status → pairedPeer+tls',
-      'hostUpdate: GET/POST /api/host/update → pairedPeer',
-      'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token)',
-      'libraryDiscShare: GET /api/library/disc/* → ticket(原盘会话 token)',
+      'lookup: POST /api/lookup/dictionary → credential @lookup',
+      'lookup: POST /api/lookup/dictionary/styles → credential @dictionaryStyles',
+      'lookup: POST /api/lookup/dictionary/media → credential @dictionaryMedia',
+      'lookup: POST /api/lookup/audio → credential @lookup',
+      'lookup: POST /api/lookup/audio/list → credential @lookup',
+      'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential @dictionaryMedia',
+      'mining: POST /api/mine → credential @mining',
+      'mining: POST /api/mine/targets → credential @miningTargets',
+      'mining: POST /api/mine/forward → credential @mining',
+      'mining: POST /api/anki/note-type/* → credential @mining',
+      'mining: POST /api/anki/source/* → credential @sourceNotes',
+      'mining: POST /api/anki/media/dedup/* → credential @mining',
+      'gameStream: * /api/game-stream/sessions → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/sessions/* → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/join → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/signal → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/stop → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/mine → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/library → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/library/cover → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/launch → pairedPeer @gameStream+tls',
+      'gameStream: * /api/game-stream/launch/status → pairedPeer @gameStream+tls',
+      'hostUpdate: GET/POST /api/host/update → pairedPeer @hostUpdate',
+      'libraryDictionaries: * /api/library/dictionaries/** → credential @library',
+      'libraryBooks: * /api/library/book-progress → credential @bookProgressBatch',
+      'libraryBooks: * /api/library/books/** → credential @library',
+      'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
+      'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
+      'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',
+      'libraryVideos: * /api/library/videos/** → credential @library',
+      'libraryDiscShare: GET /api/library/disc/* → ticket(原盘会话 token) @discShare',
+      'libraryManga: * /api/library/manga/* → credential @manga',
+      'libraryVideoMetadata: POST /api/library/metadata/episode-groups → credential @videoMetadataOrdering',
+      'libraryVideoMetadata: POST /api/library/metadata/episode-group → credential @videoMetadataOrdering',
+      'libraryVideoMetadata: * /api/library/metadata/** → credential @videoMetadata',
+      'libraryTags: * /api/library/tags → credential @tags',
+      'libraryMediaLinks: * /api/library/media-links → credential @mediaLinks',
+      'libraryOnlineItems: * /api/library/online-items → credential @onlineItems',
+      'tombstones: * /api/tombstones → credential @tombstones',
+      'libraryState: * /api/library/aggregate → credential @library',
+      'libraryState: * /api/library/activity → credential @library',
+      'libraryState: * /api/library/collections → credential @library',
       'libraryMediaStreams: GET/HEAD /api/library/media/stream → ticket(统一流票)',
-      'serviceConfig: GET /api/interconnect/service-config → pairedPeer+tls',
-      'sourceShare: GET /api/interconnect/source-share → ownerDevice+tls',
-      'sourceShare: GET /api/interconnect/source-share/package → ownerDevice+tls',
-      'pluginRelay: GET /api/interconnect/plugin-relay → ownerDevice+tls',
-      'pluginRelay: POST /api/interconnect/plugin-relay/invoke → ownerDevice+tls',
-      'pluginRelay: POST /api/interconnect/plugin-relay/covers → ownerDevice+tls',
-      'pluginRelay: POST /api/interconnect/plugin-relay/media → ownerDevice+tls',
-      'pluginRelay: GET/HEAD /api/interconnect/plugin-relay/**? → ticket(插件中继流票)+tls',
-      'profileTransfer: GET/PUT /api/interconnect/profile → pairedPeer+tls',
+      'serviceConfig: GET /api/interconnect/service-config → pairedPeer @serviceConfig+tls',
+      'sourceShare: GET /api/interconnect/source-share → ownerDevice @sourceShare+tls',
+      'sourceShare: GET /api/interconnect/source-share/package → ownerDevice @sourceShare+tls',
+      'pluginRelay: GET /api/interconnect/plugin-relay → ownerDevice @pluginRelay+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/invoke → ownerDevice @pluginRelay+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/covers → ownerDevice @pluginRelay+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/media → ownerDevice @pluginRelay+tls',
+      'pluginRelay: GET/HEAD /api/interconnect/plugin-relay/**? → ticket(插件中继流票) @pluginRelay+tls',
+      'profileTransfer: GET/PUT /api/interconnect/profile → pairedPeer @profileTransfer+tls',
       'pairing: POST /api/pair → pairingBootstrap',
       'pairing: POST /api/pair/v2 → pairingBootstrap',
       'pairing: POST /api/pair/v2/confirm → pairingBootstrap',
       'pairing: GET /api/ping → reachabilityProbe',
-      'videoRemote: POST /api/video-remote/* → pairedPeer',
-      'leaderboardLink: POST /api/interconnect/leaderboard-link → ownerDevice+tls',
+      'pairing: GET /api/host/addresses → credential @hostId',
+      'videoRemote: POST /api/video-remote/* → pairedPeer @videoRemote',
+      'leaderboardLink: POST /api/interconnect/leaderboard-link → ownerDevice @leaderboardLink+tls',
+      'srsRemoteStore: * /api/srs/remote/* → credential @srsRemoteStore',
+      'screenOcr: * /api/ocr/screen → credential @screenOcr',
+      'aiRelay: * /api/ai/relay/* → credential @aiRelay',
     ]);
   });
 

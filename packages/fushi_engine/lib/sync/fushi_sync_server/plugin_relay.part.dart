@@ -14,11 +14,9 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
       : _pluginRelayError(403, 'disabled');
 
   /// `GET /api/interconnect/plugin-relay`：可代跑的插件目录。
-  Future<shelf.Response> _handlePluginRelayCatalog() async {
-    final InterconnectPluginRelayHost? host = pluginRelayHost;
-    if (host == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
+  Future<shelf.Response> _handlePluginRelayCatalog(
+    InterconnectPluginRelayHost host,
+  ) async {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
     return _pluginRelayJson(<String, Object?>{
@@ -30,6 +28,7 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   /// 插件侧错误翻成 `{error, message}`。[run] 是各端点自己的那一段。
   Future<shelf.Response> _pluginRelayCall(
     shelf.Request request,
+    InterconnectPluginRelayHost host,
     Future<shelf.Response> Function(
       InterconnectPluginRelayHost host,
       String plugin,
@@ -37,10 +36,6 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     )
     run,
   ) async {
-    final InterconnectPluginRelayHost? host = pluginRelayHost;
-    if (host == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
     final Map<String, Object?> body;
@@ -67,52 +62,57 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   }
 
   /// `POST …/invoke {plugin, method, args}`。
-  Future<shelf.Response> _handlePluginRelayInvoke(shelf.Request request) =>
-      _pluginRelayCall(request, (
-        InterconnectPluginRelayHost host,
-        String plugin,
-        Map<String, Object?> body,
-      ) async {
-        final Object? m = body['method'];
-        final Object args = body['args'] ?? const <String, Object?>{};
-        if (m is! String || m.isEmpty || args is! Map) {
-          return _pluginRelayError(400, kPluginRelayBadRequest);
-        }
-        final Object? value = await host.pluginRelayInvoke(
-          plugin,
-          m,
-          args.cast<String, Object?>(),
-        );
-        return _pluginRelayJson(<String, Object?>{'value': value});
-      });
+  Future<shelf.Response> _handlePluginRelayInvoke(
+    shelf.Request request,
+    InterconnectPluginRelayHost relay,
+  ) => _pluginRelayCall(request, relay, (
+    InterconnectPluginRelayHost host,
+    String plugin,
+    Map<String, Object?> body,
+  ) async {
+    final Object? m = body['method'];
+    final Object args = body['args'] ?? const <String, Object?>{};
+    if (m is! String || m.isEmpty || args is! Map) {
+      return _pluginRelayError(400, kPluginRelayBadRequest);
+    }
+    final Object? value = await host.pluginRelayInvoke(
+      plugin,
+      m,
+      args.cast<String, Object?>(),
+    );
+    return _pluginRelayJson(<String, Object?>{'value': value});
+  });
 
   /// `POST …/covers {plugin, urls}`。
-  Future<shelf.Response> _handlePluginRelayCovers(shelf.Request request) =>
-      _pluginRelayCall(request, (
-        InterconnectPluginRelayHost host,
-        String plugin,
-        Map<String, Object?> body,
-      ) async {
-        final Object? urls = body['urls'];
-        if (urls is! List || urls.length > 500) {
-          return _pluginRelayError(400, kPluginRelayBadRequest);
-        }
-        final Map<String, String> ok = await host.pluginRelayCheckCovers(
-          plugin,
-          <String>[
-            for (final Object? u in urls)
-              if (u is String) u,
-          ],
-        );
-        return _pluginRelayJson(<String, Object?>{'covers': ok});
-      });
+  Future<shelf.Response> _handlePluginRelayCovers(
+    shelf.Request request,
+    InterconnectPluginRelayHost relay,
+  ) => _pluginRelayCall(request, relay, (
+    InterconnectPluginRelayHost host,
+    String plugin,
+    Map<String, Object?> body,
+  ) async {
+    final Object? urls = body['urls'];
+    if (urls is! List || urls.length > 500) {
+      return _pluginRelayError(400, kPluginRelayBadRequest);
+    }
+    final Map<String, String> ok = await host.pluginRelayCheckCovers(
+      plugin,
+      <String>[
+        for (final Object? u in urls)
+          if (u is String) u,
+      ],
+    );
+    return _pluginRelayJson(<String, Object?>{'covers': ok});
+  });
 
   /// `POST …/media {plugin, url, headers}` → 一张流票。[caller] 是门产出的「我的设备」凭证：流票记它的
   /// 口令，取流时据此复核。
   Future<shelf.Response> _handlePluginRelayMedia(
     shelf.Request request,
     InterconnectOwnerCaller caller,
-  ) => _pluginRelayCall(request, (
+    InterconnectPluginRelayHost relay,
+  ) => _pluginRelayCall(request, relay, (
     InterconnectPluginRelayHost host,
     String plugin,
     Map<String, Object?> body,
@@ -158,11 +158,8 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   Future<shelf.Response> _servePluginRelayStream(
     shelf.Request request,
     InterconnectPluginRelayMediaTarget target,
+    InterconnectPluginRelayHost host,
   ) async {
-    final InterconnectPluginRelayHost? host = pluginRelayHost;
-    if (host == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
     final String method = request.method.toUpperCase();

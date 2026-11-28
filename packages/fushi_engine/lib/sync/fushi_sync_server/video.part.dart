@@ -8,10 +8,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     String method,
     String reqPath,
     InterconnectCaller caller,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     // GET /api/library/videos — 列表（需 Basic 鉴权，中间件已处理）
     if (reqPath == '/api/library/videos') {
       if (method != 'GET') return shelf.Response(405);
@@ -43,11 +41,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? discId = _extractVideoId(reqPath, kDiscShareIssueSuffix);
     if (discId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoDiscShareHost) {
-        return shelf.Response.notFound('Disc share off');
-      }
-      final String? root = await (svc as VideoDiscShareHost)
-          .resolveVideoDiscRoot(discId);
+      final VideoDiscShareHost? discHost = _features.discShare.resolve();
+      if (discHost == null) return _features.discShare.notInstalled;
+      final String? root = await discHost.resolveVideoDiscRoot(discId);
       if (root == null) return shelf.Response.notFound('Not a disc title');
       final DiscShareManifest? manifest = await buildDiscShareManifest(root);
       if (manifest == null) {
@@ -65,7 +61,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           token: token,
           requestedUri: request.requestedUri,
           manifest: manifest,
-          titles: await (svc as VideoDiscShareHost).videoTitlesOnDisc(root),
+          titles: await discHost.videoTitlesOnDisc(root),
         ),
       );
     }
@@ -374,7 +370,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           final bool asDefault =
               _decodeHeaderValue(request, kSubtitleDefaultHeader) == '1';
           if (asDefault) {
-            if (svc is! VideoSubtitleDefaultHost) {
+            if (!_features.videoSubtitleDefault.isAvailable) {
               return shelf.Response(
                 409,
                 body: 'Default subtitle import unsupported',
@@ -426,9 +422,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       // DELETE ?which=primary|secondary|all（缺省 primary）[&sidecars=all]：清字幕
       // 源（+ 主字幕 cue），本视频自己的 sidecar 改名备份，不删别处文件、不碰视频。
       if (method == 'DELETE') {
-        if (svc is! VideoSubtitleClearHost) {
-          return shelf.Response.notFound('Subtitle clearing not supported');
-        }
+        final VideoSubtitleClearHost? clearHost = _features.videoSubtitleClear
+            .resolve();
+        if (clearHost == null) return _features.videoSubtitleClear.notInstalled;
         final String whichText =
             request.url.queryParameters['which'] ?? 'primary';
         final VideoSubtitleClearScope? which = VideoSubtitleClearScope.values
@@ -444,8 +440,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           return shelf.Response(400, body: 'sidecars must be all');
         }
         try {
-          final VideoSubtitleClearResult result =
-              await (svc as VideoSubtitleClearHost).clearVideoSubtitle(
+          final VideoSubtitleClearResult result = await clearHost
+              .clearVideoSubtitle(
                 subtitleId,
                 which: which,
                 allSidecars: sidecars == 'all',
@@ -510,14 +506,13 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? danmakuKeyId = _extractVideoId(reqPath, 'danmakukey');
     if (danmakuKeyId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoDanmakuKeyHost) {
-        return shelf.Response.notFound('Video danmaku key not supported');
-      }
-      final DandanplayFileKey? key = await (svc as VideoDanmakuKeyHost)
-          .videoDanmakuKey(
-            danmakuKeyId,
-            episodeIndex: _episodeIndexFromRequest(request),
-          );
+      final VideoDanmakuKeyHost? danmakuHost = _features.videoDanmakuKey
+          .resolve();
+      if (danmakuHost == null) return _features.videoDanmakuKey.notInstalled;
+      final DandanplayFileKey? key = await danmakuHost.videoDanmakuKey(
+        danmakuKeyId,
+        episodeIndex: _episodeIndexFromRequest(request),
+      );
       if (key == null) return shelf.Response.notFound('Video not found');
       return jsonResponse(key.toJson());
     }
@@ -594,12 +589,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     // 吞掉即可（本地 prefs 已持久化）。
     final String? playbackId = _extractVideoId(reqPath, 'playback');
     if (playbackId != null) {
-      // 显式 `as`：[VideoPlaybackSyncHost] 不是 [FushiLibraryHostService] 的子
-      // 类型，Dart 不做交集提升（与 [VideoDeletionHost] 的探测写法一致）。
-      if (svc is! VideoPlaybackSyncHost) {
-        return shelf.Response.notFound('Video playback sync not supported');
-      }
-      final VideoPlaybackSyncHost playbackHost = svc as VideoPlaybackSyncHost;
+      final VideoPlaybackSyncHost? playbackHost = _features.videoPlaybackSync
+          .resolve();
+      if (playbackHost == null) return _features.videoPlaybackSync.notInstalled;
       // 存在性闸门（一次 DB 单行查询）：防任意 id 写脏 prefs / 枚举探测。
       if (!await svc.videoExists(playbackId)) {
         return shelf.Response.notFound('Video not found');
@@ -728,13 +720,15 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       final String? discTitle = request.url.queryParameters['discTitle'];
       final File? clip;
       if (discTitle != null && discTitle.isNotEmpty) {
-        if (svc is! VideoDiscTitleAudioHost) {
-          return shelf.Response.notFound('Disc title clip unsupported');
+        final VideoDiscTitleAudioHost? titleHost = _features.videoDiscTitleAudio
+            .resolve();
+        if (titleHost == null) {
+          return _features.videoDiscTitleAudio.notInstalled;
         }
         if (episodeIndex > 0) {
           return shelf.Response(400, body: 'episode and discTitle conflict');
         }
-        clip = await (svc as VideoDiscTitleAudioHost).clipVideoDiscTitleAudio(
+        clip = await titleHost.clipVideoDiscTitleAudio(
           clipAudioId,
           discTitle: discTitle,
           startMs: startMs,
@@ -782,10 +776,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? clipVideoId = _extractVideoId(reqPath, 'clipvideo');
     if (clipVideoId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoClipExportHost) {
-        return shelf.Response.notFound('Clip export unsupported');
-      }
-      final VideoClipExportHost clipHost = svc as VideoClipExportHost;
+      final VideoClipExportHost? clipHost = _features.videoClipExport.resolve();
+      if (clipHost == null) return _features.videoClipExport.notInstalled;
       final int? startMs = int.tryParse(
         request.url.queryParameters['startMs'] ?? '',
       );
@@ -831,9 +823,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       kStreamVideoEntryPathSuffix,
     );
     if (streamEntryId != null) {
-      if (svc is! StreamVideoSyncHost) {
-        return shelf.Response.notFound('Stream video sync not supported');
-      }
+      final StreamVideoSyncHost? streamHost = _features.streamVideos.resolve();
+      if (streamHost == null) return _features.streamVideos.notInstalled;
       if (method != 'PUT') return shelf.Response(405);
       if (await _peerPushVetoed(
         request,
@@ -851,8 +842,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         return shelf.Response(400, body: e.message);
       }
       try {
-        final bool created = await (svc as StreamVideoSyncHost)
-            .registerStreamVideo(streamEntryId, entry);
+        final bool created = await streamHost.registerStreamVideo(
+          streamEntryId,
+          entry,
+        );
         return jsonResponse(<String, Object?>{'created': created});
       } on ArgumentError catch (e) {
         return shelf.Response(400, body: '${e.message}');
@@ -930,11 +923,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       // 显式 `as` 而不是靠类型提升：[VideoDeletionHost] 不是 [FushiLibraryHostService]
       // 的子类型，Dart 不做交集提升（写 `svc.deleteVideo` 会报未定义）。与
       // [DeletionTombstoneHost] 的探测写法一致。
-      if (svc is! VideoDeletionHost) {
-        return shelf.Response.notFound('Video deletion not supported');
-      }
+      final VideoDeletionHost? deletionHost = _features.videoDeletion.resolve();
+      if (deletionHost == null) return _features.videoDeletion.notInstalled;
       try {
-        await (svc as VideoDeletionHost).deleteVideo(id);
+        await deletionHost.deleteVideo(id);
         return shelf.Response(204);
       } catch (e) {
         return shelf.Response(500, body: 'Video delete failed: $e');
@@ -1034,9 +1026,13 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     int episodeIndex, {
     required File? defaultSubtitle,
   }) async {
-    if (service is! VideoSidecarSubtitleListHost) return const <File>[];
-    final List<File> listed = await (service as VideoSidecarSubtitleListHost)
-        .listVideoSidecarSubtitles(id, episodeIndex: episodeIndex);
+    final VideoSidecarSubtitleListHost? lister = _features.videoSidecarSubtitles
+        .resolve();
+    if (lister == null) return const <File>[];
+    final List<File> listed = await lister.listVideoSidecarSubtitles(
+      id,
+      episodeIndex: episodeIndex,
+    );
     final File? def = defaultSubtitle;
     if (def == null ||
         listed.any((File f) => p.equals(f.path, def.path)) ||
@@ -1097,12 +1093,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     int episodeIndex, {
     required Map<String, String> streamQuery,
   }) async {
-    if (service is! VideoSidecarAudioListHost) {
-      return const <RemoteVideoExternalAudioTrack>[];
-    }
-    final List<SidecarAudioTrackFile> tracks =
-        await (service as VideoSidecarAudioListHost)
-            .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
+    final VideoSidecarAudioListHost? lister = _features.videoSidecarAudio
+        .resolve();
+    if (lister == null) return const <RemoteVideoExternalAudioTrack>[];
+    final List<SidecarAudioTrackFile> tracks = await lister
+        .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
     final String encodedId = Uri.encodeFull(videoId);
     return <RemoteVideoExternalAudioTrack>[
       for (int i = 0; i < tracks.length; i++)
@@ -1154,12 +1149,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     shelf.Request request,
     String reqPath,
     _VideoStreamToken tok,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
+    // 路由只匹配取流路径（`_isVideoStreamPath`），所以这里一定解得出种类。
     final _VideoStreamKind? kind = _videoStreamTarget(reqPath)?.kind;
-    if (svc == null || kind == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
+    if (kind == null) return shelf.Response.notFound('Not found');
     return switch (kind) {
       _VideoStreamKind.direct => _serveVideoDirectStream(svc, request, tok),
       _VideoStreamKind.hlsPlaylist || _VideoStreamKind.hlsSegment =>
@@ -1208,14 +1202,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     _VideoStreamToken tok,
   ) async {
     final String videoId = tok.videoId;
-    if (svc is! VideoSidecarAudioListHost) {
-      return shelf.Response.notFound('Sidecar audio off');
-    }
-    final List<SidecarAudioTrackFile> tracks =
-        await (svc as VideoSidecarAudioListHost).listVideoSidecarAudioTracks(
-          videoId,
-          episodeIndex: tok.episodeIndex,
-        );
+    final VideoSidecarAudioListHost? audioHost = _features.videoSidecarAudio
+        .resolve();
+    if (audioHost == null) return _features.videoSidecarAudio.notInstalled;
+    final List<SidecarAudioTrackFile> tracks = await audioHost
+        .listVideoSidecarAudioTracks(videoId, episodeIndex: tok.episodeIndex);
     final int? index = int.tryParse(request.url.queryParameters['n'] ?? '');
     if (index == null || index < 0 || index >= tracks.length) {
       return shelf.Response.notFound('Audio track out of range');
@@ -1244,7 +1235,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     String name,
     int episodeIndex,
   ) async {
-    if (name.isEmpty || service is! VideoSidecarSubtitleListHost) return null;
+    if (name.isEmpty || !_features.videoSidecarSubtitles.isAvailable) {
+      return null;
+    }
     final List<File> files = await _sidecarSubtitleFiles(
       service,
       id,

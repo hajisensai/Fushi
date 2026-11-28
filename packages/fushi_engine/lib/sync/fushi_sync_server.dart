@@ -140,9 +140,11 @@ part 'fushi_sync_server/host_routes.part.dart';
 ///   升级前已配对的老设备保留兼容。视频流 / 原盘 / 查词音频等派生凭据记签发凭据，
 ///   签发凭据被吊销即连带作废。
 /// - 端点只有一张表（[InterconnectModuleTable]，服务器自带的部分在 host_routes.part）：每条
-///   [InterconnectRoute] 写明方法集、路径模式与门 [InterconnectGate]（票据校验器、已配对设备 /
-///   「我的设备」信任级、是否要求 TLS）。门由表按固定顺序执行，handler 只收门产出的凭证；拒绝回包只有
-///   [interconnectDenialResponse] 一种格式。免 Basic 的只有声明了票据门 / 匿名门的那几条（路径 × 方法）。
+///   [InterconnectRoute] 写明方法集、路径模式、门 [InterconnectGate]（票据校验器、已配对设备 /
+///   「我的设备」信任级）与它属于哪个功能 [InterconnectFeature]（装没装、是否要求 TLS，每个功能只声明
+///   一遍）。门由表按固定顺序执行，handler 只收门产出的凭证与表取好的功能对象，请求里的凭据头已摘掉；
+///   拒绝回包只有 [InterconnectDenial] 的 `{error, message}` 一种格式，只有表造得出来。免 Basic 的只有声明了票据门 /
+///   匿名门的那几条（路径 × 方法）。
 /// - 配对请求来源（局域网 / P2P / 公网含反代）由 pairing.part 的 `_RequestOrigin`
 ///   一处分类：带转发头的请求不算局域网；PIN 失败按来源类别计预算。
 /// - 请求体一律有界读取，超限回 413。
@@ -662,6 +664,9 @@ class FushiSyncServer {
     _hostModules(_injectedModules),
   );
 
+  /// 服务器本体各功能的「装没装 / 要不要 TLS」声明（每个功能一份，见 host_routes.part.dart）。
+  late final _HostFeatures _features = _HostFeatures(this);
+
   /// 端点表本身，供从表派生的守卫读（哪些路由免 Basic、某条路径归谁）。
   @visibleForTesting
   InterconnectModuleTable get endpointTable => _modules;
@@ -730,8 +735,8 @@ class FushiSyncServer {
     audioTokens: _audioTokens,
     lookup: _remoteLookupService,
     mining: _miningService,
-    // BUG-4393：音频 id 记签发凭据，取字节时对照当前快照（吊销即连带作废）。
-    issuerOf: _requestCredentialFingerprint,
+    // BUG-4393：音频 id 记签发凭据（端点表把门产出的凭证指纹交给签发路由），取字节时对照当前快照
+    // （吊销即连带作废）。
     issuerValid: _issuerStillValid,
   );
 
@@ -1364,7 +1369,7 @@ class FushiSyncServer {
     try {
       reqPath = canonicalRequestPath(request);
     } on FormatException {
-      return interconnectDenialResponse(InterconnectDenial.malformedPath);
+      return InterconnectModuleTable.malformedPath();
     }
     final shelf.Response? served = await _modules.serve(
       request,
@@ -1373,9 +1378,17 @@ class FushiSyncServer {
     );
     if (served != null) return served;
     // WebDAV 文件树：CORS 预检（OPTIONS）不带凭据，照旧直接答；其余方法要任一有效 Basic。
-    if (method != 'OPTIONS' &&
-        await _gateAuthority.authenticate(request) == null) {
-      return interconnectDenialResponse(InterconnectDenial.unauthorized);
+    InterconnectCaller? caller;
+    if (method != 'OPTIONS') {
+      switch (await InterconnectModuleTable.admitOffTable(
+        request,
+        _gateAuthority,
+      )) {
+        case InterconnectAdmitted<InterconnectCaller>(caller: final admitted):
+          caller = admitted;
+        case final InterconnectRefused<InterconnectCaller> refused:
+          return refused.response;
+      }
     }
 
     // 真实读写路径：只做词法规整、**保留原始大小写**。p.canonicalize 在
@@ -1405,7 +1418,7 @@ class FushiSyncServer {
           reqPath,
           await _serializeDavWrite(fsPath, () => _handlePut(request, fsPath)),
           published: true,
-          authHeader: request.headers['authorization'],
+          writer: await caller?.asPairedPeer(),
         );
       case 'MKCOL':
         return _serializeDavWrite(fsPath, () => _handleMkcol(fsPath));
@@ -1429,24 +1442,17 @@ class FushiSyncServer {
     }
   }
 
-  /// 已配对设备的身份（它的专属口令，BUG-4382 长轮询分辨「是不是自己写的」）：没带鉴权、或用的是共享口令（多台设备
-  /// 共用，分不出是谁）时为 null。只在内存里比对，不落盘、不进日志。
-  String? _pairedIdentity(String? authHeader) {
-    if (authHeader == null) return null;
-    final String? password = _basicPassword(authHeader);
-    return password == null || password.isEmpty || password == _token
-        ? null
-        : password;
-  }
-
   /// 写成功（2xx）才回调 [onClientWrite]；回调异常不影响响应。[published] = 这次写带来了新内容（PUT）：
   /// 只有它推进复习同步的长轮询令牌。删旧 head（客户端每发一个新 head 就按内核给的清单清掉更早的）没有任何新数据，
   /// 以前也推进令牌，等于每轮多唤醒一次全部设备。
+  ///
+  /// [writer]：写入方是已配对设备时它的凭证（门认出来的那一个，BUG-4382 长轮询据此分辨「是不是自己写
+  /// 的」）；共享口令 / legacy 行多台设备共用、分不出是谁，为 null。口令只在内存里比对，不落盘、不进日志。
   shelf.Response _reportClientWrite(
     String reqPath,
     shelf.Response response, {
     bool published = false,
-    String? authHeader,
+    InterconnectPairedCaller? writer,
   }) {
     if (published &&
         response.statusCode >= 200 &&
@@ -1455,7 +1461,7 @@ class FushiSyncServer {
         // 写，head 落地才说明这一轮的段齐了，只在这时唤醒长轮询。
         reqPath.contains('/fushi-srs/') &&
         p.posix.basename(reqPath).startsWith('head-')) {
-      srsChanges.bump(writer: _pairedIdentity(authHeader));
+      srsChanges.bump(writer: writer?.peerToken);
     }
     final void Function(String relativePath)? cb = onClientWrite;
     if (cb != null && response.statusCode >= 200 && response.statusCode < 300) {
@@ -1470,13 +1476,10 @@ class FushiSyncServer {
         upload != null &&
         response.statusCode >= 200 &&
         response.statusCode < 300) {
-      final String? password = authHeader == null
-          ? null
-          : _basicPassword(authHeader);
       try {
         upload(
           reqPath.startsWith('/') ? reqPath.substring(1) : reqPath,
-          password == null || password == _token ? null : password,
+          writer?.peerToken,
         );
       } catch (e, stack) {
         engineLog.log('FushiSyncServer.onClientUpload', e, stack);
@@ -1489,16 +1492,13 @@ class FushiSyncServer {
     shelf.Request request,
     String path,
     InterconnectPairedCaller caller,
+    VideoRemoteService service,
   ) async {
-    final VideoRemoteService? service = _videoRemoteService;
-    if (service == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     final String operation = path.substring('/api/video-remote/'.length);
     if (!videoRemoteOperations.contains(operation)) {
       return shelf.Response.notFound('Unknown video remote operation');
     }
-    // 独占遥控权绑在已配对凭据上（端点表的 `videoRemoteGate`）：归属键取自门产出的凭证，body 里的
+    // 独占遥控权绑在已配对凭据上（端点表上这条路由的已配对门）：归属键取自门产出的凭证，body 里的
     // peerId 和 Basic 用户名都不是经过认证的身份。
     final String peerId = caller.peerIdentity;
     final BytesBuilder bytes = BytesBuilder(copy: false);

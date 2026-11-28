@@ -201,15 +201,10 @@ class RemoteLookupRoutes {
     required this.audioTokens,
     this.lookup,
     FushiRemoteMiningService? mining,
-    this.issuerOf,
     this.issuerValid,
   }) : _mining = mining;
 
   final RemoteAudioTokenStore audioTokens;
-
-  /// 签发音频 id 时取本请求凭据的指纹（BUG-4393）。null = 不记签发者
-  /// （[FushiApiServer] 的 key 模型独立，不接）。
-  final String? Function(shelf.Request request)? issuerOf;
 
   /// 取音频字节时核对签发凭据仍有效；不再有效即作废该 id、回 403。null = 不核对。
   final Future<bool> Function(String? issuer)? issuerValid;
@@ -221,9 +216,23 @@ class RemoteLookupRoutes {
 
   /// 单词音频①：查到字节就签发 token，返回免鉴权的取字节 URL；未命中返回
   /// `{url:null}`（弹窗降级为 ✕）。
+  ///
+  /// `handleXxx(request)` 这一组给**没有端点表**的宿主（浏览器扩展的本机 API 服务器）用：自己取
+  /// service、没接回 404。互联 host 走端点表：「装没装」由表按功能声明判，表把取好的 service 直接交给
+  /// 不带 `handle` 前缀的那一组正文（[audioLookup] 等）。
   Future<shelf.Response> handleAudioLookup(shelf.Request request) async {
     final FushiRemoteLookupService? service = lookup;
     if (service == null) return shelf.Response.notFound('Remote lookup off');
+    return audioLookup(request, service);
+  }
+
+  /// [handleAudioLookup] 的正文。[issuer]：签发这个音频 id 的凭据指纹（BUG-4393；互联 host 传门产出的
+  /// 凭证指纹，[FushiApiServer] 的 key 模型独立、不记）。
+  Future<shelf.Response> audioLookup(
+    shelf.Request request,
+    FushiRemoteLookupService service, {
+    String? issuer,
+  }) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
 
@@ -240,7 +249,7 @@ class RemoteLookupRoutes {
     final String id = audioTokens.mint(
       found.bytes,
       found.contentType,
-      issuer: issuerOf?.call(request),
+      issuer: issuer,
     );
     final Uri url = request.requestedUri.replace(
       path: '/api/lookup/audio/file',
@@ -260,6 +269,15 @@ class RemoteLookupRoutes {
   Future<shelf.Response> handleAudioList(shelf.Request request) async {
     final FushiRemoteLookupService? service = lookup;
     if (service == null) return shelf.Response.notFound('Remote lookup off');
+    return audioList(request, service);
+  }
+
+  /// [handleAudioList] 的正文（[issuer] 同 [audioLookup]）。
+  Future<shelf.Response> audioList(
+    shelf.Request request,
+    FushiRemoteLookupService service, {
+    String? issuer,
+  }) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
 
@@ -299,7 +317,7 @@ class RemoteLookupRoutes {
                     'id': audioTokens.mint(
                       choice.audio.bytes,
                       choice.audio.contentType,
-                      issuer: issuerOf?.call(request),
+                      issuer: issuer,
                     ),
                   },
                 )
@@ -365,6 +383,16 @@ class RemoteLookupRoutes {
   }) async {
     final FushiRemoteMiningService? svc = mining;
     if (svc == null) return shelf.Response.notFound('Mining off');
+    return mine(request, svc, onMined: onMined);
+  }
+
+  /// [handleMine] 的正文。
+  Future<shelf.Response> mine(
+    shelf.Request request,
+    FushiRemoteMiningService svc, {
+    void Function(Map<String, dynamic> body, Map<String, dynamic> response)?
+    onMined,
+  }) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {
@@ -406,17 +434,23 @@ class RemoteLookupRoutes {
 
   /// 「制卡到服务端」：客户端转发未渲染的制卡请求 + 全部媒体字节，本机用自己的
   /// Anki 配置落卡。rawPayloadJson 缺失/类型错 → 400；未注入挖词 service → 404。
-  /// `POST /api/mine/targets`（§4.8）：主机能让手机挑的落点。主机不支持挑 → 404（客户端据此只显示「主机默认」）。
-  Future<shelf.Response> handleMiningTargets(shelf.Request request) async {
-    if (mining case final FushiRemoteMiningTargetService targeted) {
-      return jsonResponse(await targeted.miningTargets());
-    }
-    return shelf.Response.notFound('Mining targets unavailable');
-  }
+  /// `POST /api/mine/targets`（§4.8）：主机能让手机挑的落点。只有互联 host 提供；主机不支持挑时端点表
+  /// 回「没装」的 404（客户端据此只显示「主机默认」）。
+  Future<shelf.Response> miningTargets(
+    FushiRemoteMiningTargetService targeted,
+  ) async => jsonResponse(await targeted.miningTargets());
 
   Future<shelf.Response> handleMineForward(shelf.Request request) async {
     final FushiRemoteMiningService? svc = mining;
     if (svc == null) return shelf.Response.notFound('Mining off');
+    return mineForward(request, svc);
+  }
+
+  /// [handleMineForward] 的正文。
+  Future<shelf.Response> mineForward(
+    shelf.Request request,
+    FushiRemoteMiningService svc,
+  ) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {
@@ -426,24 +460,18 @@ class RemoteLookupRoutes {
     }
   }
 
-  /// Exposed only by the paired-device server, after its authentication gate.
-  Future<shelf.Response> handleSourceNote(
+  /// Exposed only by the paired-device server, after its gate: the endpoint table answers 404 when the
+  /// mining service cannot edit source notes.
+  Future<shelf.Response> sourceNote(
     shelf.Request request,
+    FushiRemoteSourceNoteService service,
     String path,
   ) async {
-    final FushiRemoteMiningService? service = mining;
-    if (service is! FushiRemoteSourceNoteService) {
-      return shelf.Response.notFound('Source editing unavailable');
-    }
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {
       return jsonResponse(
-        await buildSourceNoteResponse(
-          path,
-          body,
-          mining: service as FushiRemoteSourceNoteService,
-        ),
+        await buildSourceNoteResponse(path, body, mining: service),
       );
     } on FormatException catch (error) {
       return shelf.Response(400, body: error.message);
@@ -464,6 +492,15 @@ class RemoteLookupRoutes {
   ) async {
     final FushiRemoteMiningService? svc = mining;
     if (svc == null) return shelf.Response.notFound('Mining off');
+    return ankiNoteType(request, svc, path);
+  }
+
+  /// [handleAnkiNoteType] 的正文。
+  Future<shelf.Response> ankiNoteType(
+    shelf.Request request,
+    FushiRemoteMiningService svc,
+    String path,
+  ) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {

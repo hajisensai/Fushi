@@ -342,27 +342,32 @@ class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
   ];
 
   /// 能力值；null = 本 host 此刻不提供（键不出现）。
-  Future<Object?> capability() async => host == null
-      ? null
-      : const <String, Object?>{'v': kMangaChapterProgressWireVersion};
+  Future<Object?> capability() async => feature.isAvailable
+      ? const <String, Object?>{'v': kMangaChapterProgressWireVersion}
+      : null;
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
-    InterconnectRoute<InterconnectCaller>(
+    InterconnectRoute.on<InterconnectCaller, MangaChapterProgressHost>(
       const InterconnectPath.subtree(kMangaChapterProgressPath),
+      feature: feature,
       gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<MangaChapterProgressHost> feature =
+      InterconnectFeature<MangaChapterProgressHost>(
+        kMangaChapterProgressCapability,
+        () => host,
+      );
+
   Future<shelf.Response> handle(
     InterconnectRequest request,
     InterconnectCaller caller,
+    MangaChapterProgressHost h,
   ) async {
-    final MangaChapterProgressHost? h = host;
-    if (h == null) {
-      return shelf.Response.notFound('Manga chapter progress unsupported');
-    }
     if (!request.path.startsWith('$kMangaChapterProgressPath/')) {
       return shelf.Response.notFound('Not found');
     }

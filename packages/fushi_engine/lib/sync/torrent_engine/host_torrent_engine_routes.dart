@@ -463,21 +463,26 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
     // 操纵 host 的下载引擎与磁盘：只认已配对设备自己的凭据，共享 token / legacy 行都不行（与视频遥控
     // 同一种门）。
-    InterconnectRoute<InterconnectPairedCaller>(
+    InterconnectRoute.on<InterconnectPairedCaller, HostTorrentEngine>(
       const InterconnectPath.subtree(kTorrentEngineRoutePrefix),
-      gate: InterconnectGate.pairedPeer(available: () => engine != null),
+      feature: feature,
+      gate: InterconnectGate.pairedPeer(),
       handler: handle,
     ),
   ];
 
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的引擎恒非空。
+  late final InterconnectFeature<HostTorrentEngine> feature =
+      InterconnectFeature<HostTorrentEngine>(
+        kTorrentEngineCapability,
+        () => engine,
+      );
+
   Future<shelf.Response> handle(
     InterconnectRequest request,
     InterconnectPairedCaller caller,
+    HostTorrentEngine e,
   ) async {
-    final HostTorrentEngine? e = engine;
-    if (e == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     return handleHostTorrentEngineRequest(
       e,
       request.raw,

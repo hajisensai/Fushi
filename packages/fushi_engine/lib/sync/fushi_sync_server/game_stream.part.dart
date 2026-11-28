@@ -8,11 +8,8 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
     String method,
     String reqPath,
     InterconnectPairedCaller caller,
+    FushiRemoteGameStreamService service,
   ) async {
-    final FushiRemoteGameStreamService? service = _gameStreamService;
-    if (service == null) {
-      return interconnectDenialResponse(InterconnectDenial.notAvailable);
-    }
     shelf.Request routed = request;
     if (method == 'POST' && GameStreamEndpoint.carriesMineBody(reqPath)) {
       final shelf.Request? rewritten = await _resolveGameStreamMineAudio(
