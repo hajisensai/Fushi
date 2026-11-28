@@ -8,8 +8,14 @@
 /// - 书库证据豁免 `AppPaths.libraryEvidenceIgnoredEntries`；
 /// - 存储页类目到目录的映射与区域级可删性（`storage_usage_service.dart`）。
 ///
-/// 新增一个 Fushi 自己的目录：在这里（或引擎的 [EngineStorageArea]）加一个值，所有者
-/// 用 `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder] 取目录，别处不用再改。
+/// 新增一个 Fushi 自己的目录：在这里（或引擎的 [EngineStorageArea]）加一个值，写明类目、
+/// 性质与可删性，所有者用 `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder] 取目录，
+/// 别处不用再改。持久数据根下不经登记表手拼的目录写不进来：
+/// `storage_area_derivation_guard_test.dart` 对「数据根 + 字面量」零容忍、没有基线。
+///
+/// 可删性分两层：这里登记的是**区域级**默认值（拿不准、或运行中会被占着的一律
+/// 不可删）；要按条目放开（「这个引擎装好了且没在跑才能删」），由那个子系统写一个
+/// `StorageAreaOwner` 认领条目（`settings/storage_owners.dart`）。
 library;
 
 import 'package:fushi_engine/foundation/storage_area.dart';
