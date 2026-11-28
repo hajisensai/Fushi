@@ -1,0 +1,285 @@
+{
+  "$comment": [
+    "Hand-written native wiring that is not derived from native/crates.json yet. ONLY SHRINKS.",
+    "per_crate_files: scripts / actions / workflows copied once per crate. multi_crate_files: files that",
+    "name two or more registered libraries (a hand-kept list). verify_abi_calls: call sites per file.",
+    "`python tool/native_crates.py check` fails on any difference; after removing hand-written wiring run",
+    "`python tool/native_crates.py wiring --shrink`. Growth is refused: derive from the registry instead."
+  ],
+  "per_crate_files": [
+    ".github/actions/fushi-web-core-linux/action.yml",
+    ".github/actions/fushidicts-linux/action.yml",
+    ".github/actions/setup-fushi-anki-sync/action.yml",
+    ".github/actions/setup-fushi-compute/action.yml",
+    ".github/actions/setup-fushi-corpus/action.yml",
+    ".github/actions/setup-fushi-music/action.yml",
+    ".github/actions/setup-fushi-rwkv/action.yml",
+    ".github/workflows/native-compute-gate.yml",
+    ".github/workflows/native-fsrs-gate.yml",
+    ".github/workflows/native-fushidicts-gate.yml",
+    ".github/workflows/native-galgame-gate.yml",
+    ".github/workflows/native-music-gate.yml",
+    ".github/workflows/native-onnx-plugin-gate.yml",
+    ".github/workflows/native-p2p-gate.yml",
+    ".github/workflows/native-rwkv-gate.yml",
+    ".github/workflows/native-shell-thumbs-gate.yml",
+    ".github/workflows/native-torrent-gate.yml",
+    ".github/workflows/native-web-core-gate.yml",
+    "native/fushi_anki_sync/build.ps1",
+    "native/fushi_anki_sync/build.sh",
+    "native/fushi_compute/build_android_so.ps1",
+    "native/fushi_compute/build_android_so.sh",
+    "native/fushi_compute/build_linux_so.sh",
+    "native/fushi_compute/build_macos_dylib.sh",
+    "native/fushi_compute/build_windows_dll.ps1",
+    "native/fushi_compute/verify_abi.sh",
+    "native/fushi_corpus/build_android_so.ps1",
+    "native/fushi_corpus/build_android_so.sh",
+    "native/fushi_corpus/build_linux_so.sh",
+    "native/fushi_corpus/build_macos_dylib.sh",
+    "native/fushi_corpus/build_windows_dll.ps1",
+    "native/fushi_corpus/verify_abi.sh",
+    "native/fushi_fsrs/build_android_so.ps1",
+    "native/fushi_fsrs/build_android_so.sh",
+    "native/fushi_fsrs/build_ios_staticlib.sh",
+    "native/fushi_fsrs/build_linux_so.sh",
+    "native/fushi_fsrs/build_macos_dylib.sh",
+    "native/fushi_fsrs/build_windows_dll.ps1",
+    "native/fushi_fsrs/verify_abi.sh",
+    "native/fushi_ios_umbrella/build_ios_staticlib.sh",
+    "native/fushi_music/build_android_so.ps1",
+    "native/fushi_music/build_android_so.sh",
+    "native/fushi_music/build_linux_so.sh",
+    "native/fushi_music/build_macos_dylib.sh",
+    "native/fushi_music/build_windows_dll.ps1",
+    "native/fushi_music/verify_abi.sh",
+    "native/fushi_p2p/build_android_so.ps1",
+    "native/fushi_p2p/build_android_so.sh",
+    "native/fushi_p2p/build_linux_so.sh",
+    "native/fushi_p2p/build_macos_dylib.sh",
+    "native/fushi_p2p/build_windows_dll.ps1",
+    "native/fushi_p2p/verify_abi.sh",
+    "native/fushi_rwkv/build_android_so.ps1",
+    "native/fushi_rwkv/build_android_so.sh",
+    "native/fushi_rwkv/build_linux_so.sh",
+    "native/fushi_rwkv/build_macos_dylib.sh",
+    "native/fushi_rwkv/build_windows_dll.ps1",
+    "native/fushi_rwkv/verify_abi.sh",
+    "native/fushi_shell_thumbs/build_windows_dll.ps1",
+    "native/fushi_torrent/build_android_so.ps1",
+    "native/fushi_torrent/build_android_so.sh",
+    "native/fushi_torrent/build_linux_so.sh",
+    "native/fushi_torrent/build_macos_dylib.sh",
+    "native/fushi_torrent/build_windows_dll.ps1",
+    "native/fushi_web_core/build_android_so.ps1",
+    "native/fushi_web_core/build_android_so.sh",
+    "native/fushi_web_core/build_linux_so.sh",
+    "native/fushi_web_core/build_macos_dylib.sh",
+    "native/fushi_web_core/build_windows_dll.ps1",
+    "native/fushi_web_core/verify_abi.sh",
+    "native/fushidicts/build_linux_so.sh"
+  ],
+  "multi_crate_files": {
+    ".github/actions/native-artifact-store/action.yml": [
+      "fushi_anki_sync",
+      "fushi_p2p"
+    ],
+    ".github/actions/native-store-names/action.yml": [
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_fsrs",
+      "fushi_p2p"
+    ],
+    ".github/actions/native-store-names/names.sh": [
+      "fushi_anki_sync",
+      "fushi_ios_umbrella",
+      "fushi_p2p",
+      "fushi_torrent",
+      "galgame_hook"
+    ],
+    ".github/actions/test-native-linux/action.yml": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_rwkv"
+    ],
+    ".github/workflows/build-multiplatform.yml": [
+      "fushi_aacs",
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_ios_umbrella",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts",
+      "galgame_hook"
+    ],
+    ".github/workflows/golden-tests.yml": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_music",
+      "fushi_rwkv"
+    ],
+    ".github/workflows/main.yml": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts"
+    ],
+    ".github/workflows/native-cache-warm.yml": [
+      "fushi_anki_sync",
+      "fushi_p2p",
+      "fushi_torrent"
+    ],
+    ".github/workflows/native-music-gate.yml": [
+      "fushi_compute",
+      "fushi_music"
+    ],
+    ".github/workflows/native-web-core-gate.yml": [
+      "fushi_ios_umbrella",
+      "fushi_web_core"
+    ],
+    ".github/workflows/release-desktop.yml": [
+      "fushi_aacs",
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_ios_umbrella",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_shell_thumbs",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts",
+      "galgame_hook"
+    ],
+    ".github/workflows/release-server.yml": [
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_fsrs",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushidicts"
+    ],
+    ".github/workflows/release.yml": [
+      "fushi_aacs",
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts"
+    ],
+    ".github/workflows/server-gate.yml": [
+      "fushi_compute",
+      "fushi_fsrs",
+      "fushi_rwkv"
+    ],
+    "fushi/android/app/build.gradle": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts"
+    ],
+    "fushi/linux/CMakeLists.txt": [
+      "fushi_torrent",
+      "fushidicts"
+    ],
+    "fushi/macos/Runner.xcodeproj/project.pbxproj": [
+      "fushi_aacs",
+      "fushidicts"
+    ],
+    "fushi/windows/CMakeLists.txt": [
+      "fushi_aacs",
+      "fushi_torrent",
+      "fushidicts",
+      "galgame_hook"
+    ],
+    "native/fushi_ios_umbrella/Cargo.toml": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_web_core"
+    ],
+    "native/fushi_ios_umbrella/build_ios_staticlib.sh": [
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_web_core"
+    ],
+    "packages/fushi_server/docker/Dockerfile.source": [
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_fsrs",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushidicts"
+    ],
+    "packages/fushi_server/tool/build_linux_bundle.sh": [
+      "fushi_anki_sync",
+      "fushi_torrent",
+      "fushidicts"
+    ],
+    "tool/linux/build_bundle.sh": [
+      "fushi_anki_sync",
+      "fushi_fsrs",
+      "fushi_p2p",
+      "fushi_torrent"
+    ],
+    "tool/remote_adapt/build_packages.ps1": [
+      "fushi_torrent",
+      "galgame_hook"
+    ],
+    "tool/rust_format.sh": [
+      "fushi_aacs",
+      "fushi_torrent",
+      "fushidicts",
+      "galgame_hook"
+    ]
+  },
+  "verify_abi_calls": {
+    ".github/actions/fushi-web-core-linux/action.yml": 1,
+    ".github/actions/setup-fushi-compute/action.yml": 2,
+    ".github/actions/setup-fushi-corpus/action.yml": 2,
+    ".github/actions/setup-fushi-music/action.yml": 2,
+    ".github/actions/setup-fushi-rwkv/action.yml": 2,
+    ".github/actions/test-native-linux/action.yml": 2,
+    ".github/workflows/build-multiplatform.yml": 25,
+    ".github/workflows/native-cache-warm.yml": 1,
+    ".github/workflows/native-compute-gate.yml": 1,
+    ".github/workflows/native-fsrs-gate.yml": 1,
+    ".github/workflows/native-p2p-gate.yml": 1,
+    ".github/workflows/native-rwkv-gate.yml": 1,
+    ".github/workflows/native-web-core-gate.yml": 1,
+    ".github/workflows/release-desktop.yml": 42,
+    ".github/workflows/release.yml": 7,
+    ".github/workflows/server-gate.yml": 1,
+    "packages/fushi_server/tool/build_linux_bundle.sh": 1
+  }
+}

@@ -40,6 +40,8 @@ on:
       - 'CLAUDE.md'
       # tool/check_release_policy.ps1 也守 Inno 安装器的签名契约（BUG-5515）。
       - 'fushi/windows/installer/fushi.iss'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
   # 本仓日常大量直推 develop（不走 PR），而发布 workflow 的 push 已不再因 workflow / tool
   # 改动触发——直推也要有门。
   push:
@@ -67,6 +69,8 @@ on:
       - 'CLAUDE.md'
       # tool/check_release_policy.ps1 也守 Inno 安装器的签名契约（BUG-5515）。
       - 'fushi/windows/installer/fushi.iss'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
 
 permissions:
   contents: read
