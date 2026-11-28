@@ -1140,15 +1140,16 @@ void main() {
       prepare: prepare,
     );
     session.cancel();
-    expect(await stopped, AgentSendOutcome.cancelled);
-    expect(connecting.isCompleted, isFalse, reason: '准备还没收尾，下场已经给了');
-    expect((session.sending, session.running), (false, false));
-
-    // 准备还在后台：下一句话照常接下，等的是同一次准备，准备完才起轮。
+    // 作废当场生效：被作废的那句还没醒来，下一句话已经可以接下——等的是同一次
+    // 准备，准备完才起轮。
+    expect(session.sending, isFalse);
     final Future<AgentSendOutcome> next = session.send(
       '再说一句',
       prepare: prepare,
     );
+    expect(await stopped, AgentSendOutcome.cancelled);
+    expect(connecting.isCompleted, isFalse, reason: '准备还没收尾，下场已经给了');
+    expect((session.sending, session.running), (true, false));
     await _quiet();
     expect((session.sending, llm.seen.length), (true, 0));
     connecting.complete();

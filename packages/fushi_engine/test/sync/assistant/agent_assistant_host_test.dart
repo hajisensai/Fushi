@@ -460,7 +460,6 @@ void main() {
       expect(session.session.sending, isTrue);
 
       await session.act(<String, Object?>{'type': 'cancel'});
-      await Future<void>.delayed(Duration.zero);
       expect(
         (session.session.sending, session.session.running),
         (false, true),

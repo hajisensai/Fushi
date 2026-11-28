@@ -823,9 +823,10 @@ class AgentSession {
   bool _disposed = false;
   int _seq = 0;
 
-  /// 用户的一句话在途：从 [send] 接下它到这一轮跑完，含准备、排在自动续轮后面等
-  /// 的那段。
-  bool _sending = false;
+  /// 在途的那句用户的话：从 [send] 接下它到它那一轮跑完（含准备、排在自动续轮
+  /// 后面等的那段），或到它被作废的那一刻——作废当场清掉（[_voidQueuedSend]），不等
+  /// [send] 自己醒来，所以按停止之后紧跟着说的下一句不会撞上「上一句还没结束」。
+  _QueuedSend? _inFlightSend;
 
   /// [send] 接下了、还没开始它那一轮的那句话（在准备，或排在自动续轮后面）。
   /// [cancel] / [dispose] 作废它（[_voidQueuedSend]），[send] 醒来发现已作废就不
@@ -854,7 +855,7 @@ class AgentSession {
 
   /// 用户的一句话还没跑完（含排队等着的）。[running] 为真而这里为假 = 正在跑的是
   /// 长任务结束后的自动续轮（[continueAfterTask]）：此时 [send] 不拒绝，排在它后面。
-  bool get sending => _sending;
+  bool get sending => _inFlightSend != null;
 
   /// 本会话累计 token 用量（spec §11「费用」）。
   AiChatUsage get usage => _usage;
@@ -891,6 +892,7 @@ class AgentSession {
     final _QueuedSend? queued = _queuedSend;
     if (queued == null) return;
     _queuedSend = null;
+    if (identical(_inFlightSend, queued)) _inFlightSend = null;
     queued.voidWith(why);
   }
 
@@ -924,6 +926,7 @@ class AgentSession {
   /// 自己收尾，它之后出的错只记日志，不算在任何一句话头上。所以 [prepare] 可能在
   /// 上一次还没收尾时又被下一句话调用——调用方要按在途去重（如
   /// `McpClientToolbox.prepare`），而不是再做一遍。
+  ///
   /// 抛错时话进没进对话看错的类型：[AgentSendFailedAfterEntry] = 已经进了，其余
   /// （上一句没结束、[prepare] 抛的）= 没进。
   Future<AgentSendOutcome> send(
@@ -932,12 +935,12 @@ class AgentSession {
     List<AiChatImage> images = const <AiChatImage>[],
     Future<void> Function()? prepare,
   }) async {
-    if (_sending) throw StateError('上一轮还没结束');
+    if (sending) throw StateError('上一轮还没结束');
     final String trimmed = text.trim();
     if (trimmed.isEmpty) return AgentSendOutcome.empty;
     if (_disposed) return AgentSendOutcome.disposed;
-    _sending = true;
     final _QueuedSend queued = _QueuedSend();
+    _inFlightSend = queued;
     _queuedSend = queued;
     try {
       if (prepare != null) {
@@ -958,7 +961,8 @@ class AgentSession {
     } finally {
       // prepare 抛错时它还挂在队上。
       if (identical(_queuedSend, queued)) _queuedSend = null;
-      _sending = false;
+      // 已作废的那句醒来时，下一句话可能已经在途：只清自己的。
+      if (identical(_inFlightSend, queued)) _inFlightSend = null;
     }
     try {
       await _drainTaskEvents();
