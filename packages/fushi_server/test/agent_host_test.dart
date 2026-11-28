@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -168,6 +169,32 @@ class _CountingLlm implements AgentLlm {
     List<AiChatToolSpec> tools,
   ) {
     _onRequest();
+    return _inner.chat(messages, tools);
+  }
+}
+
+/// 第 n 次模型请求（1 起）等 [gates] 里对应的闸放开才交给里面的模型（模拟一轮
+/// 正在跑）。
+class _GatedLlm implements AgentLlm {
+  _GatedLlm(this._inner);
+
+  final AgentLlm _inner;
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+  int requests = 0;
+
+  @override
+  bool get supportsTools => _inner.supportsTools;
+
+  @override
+  AiModelPricing get pricing => _inner.pricing;
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    requests++;
+    await gates[requests]?.future;
     return _inner.chat(messages, tools);
   }
 }
@@ -1024,6 +1051,74 @@ void main() {
       );
       expect(notice['toolName'], 'server.download.add');
       expect(notice['status'], 'done');
+      await sessions.dispose();
+    });
+
+    test('排在自动续轮后面的话被停止：不等续轮收尾就作废，下一句照常接下（装配段）', () async {
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'phone-1',
+          token: 'tok-phone',
+          pairedAtMs: 1,
+        ),
+      );
+      final _GatedLlm llm = _GatedLlm(
+        _StubLlm(<AiChatTurn>[
+          _call('server.download.add', downloadArgs),
+          const AiChatTurn(text: '开始下了', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: '下完了', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: '好的', toolCalls: <AiChatToolCall>[]),
+        ]),
+      );
+      final HostAssistantSessions sessions = HostAssistantSessions(
+        createServerAgentAssistantHost(
+          config: () => config(ai),
+          db: db,
+          dispatch: () => admin.handle,
+          taskPollInterval: const Duration(milliseconds: 5),
+          llmFactory: (AiProviderConfig _) => llm,
+        ),
+      );
+      final Map<String, Object?> first = await sessions.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+        caller: const HostAssistantCaller(peerToken: 'tok-phone'),
+      );
+      final String tableId = first['id']! as String;
+      final String agentId = (first['view']! as Map)['id']! as String;
+      Future<void> act(Map<String, Object?> action) =>
+          sessions.act(tableId, action);
+      await act(<String, Object?>{'type': 'text', 'text': '下这个'});
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '开始下了'),
+        '第一轮存档',
+      );
+      // 下载结束后的续轮（第 3 次模型请求）卡着。
+      llm.gates[3] = Completer<void>();
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await until(() async => llm.requests == 3, '续轮在跑');
+
+      await act(<String, Object?>{'type': 'text', 'text': '排队的话'});
+      await act(<String, Object?>{'type': 'cancel'});
+      // 续轮还没收尾；排队的那句已经作废，所以这一句不会被当成「上一句还在途」忽略。
+      await act(<String, Object?>{'type': 'text', 'text': '再说一句'});
+      llm.gates[3]!.complete();
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '好的'),
+        '下一句那一轮存档',
+      );
+      expect(
+        <Object?>[
+          for (final Map<String, Object?> e in await archived(agentId))
+            if (e['kind'] == 'user') e['text'],
+        ],
+        <String>['下这个', '再说一句'],
+      );
+      expect(llm.requests, 4);
       await sessions.dispose();
     });
 

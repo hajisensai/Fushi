@@ -6,6 +6,7 @@ import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:test/test.dart';
 
 /// 回放固定回合的 stub 模型；记下每次收到的消息与工具。
@@ -1122,6 +1123,112 @@ void main() {
     expect(await session.send(' '), AgentSendOutcome.empty);
     expect(llm.seen, hasLength(1));
   });
+
+  test('准备还没收尾就按停止 / 关掉：立刻给出下场、不等准备；下一句话接着等同一次准备', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    // 调用方按在途去重的准备（如连外部 MCP server）：几次调用拿到同一个 Future。
+    final Completer<void> connecting = Completer<void>();
+    int prepares = 0;
+    Future<void> prepare() {
+      prepares++;
+      return connecting.future;
+    }
+
+    final Future<AgentSendOutcome> stopped = session.send(
+      'hi',
+      prepare: prepare,
+    );
+    session.cancel();
+    // 作废当场生效：被作废的那句还没醒来，下一句话已经可以接下——等的是同一次
+    // 准备，准备完才起轮。
+    expect(session.sending, isFalse);
+    final Future<AgentSendOutcome> next = session.send(
+      '再说一句',
+      prepare: prepare,
+    );
+    expect(await stopped, AgentSendOutcome.cancelled);
+    expect(connecting.isCompleted, isFalse, reason: '准备还没收尾，下场已经给了');
+    expect((session.sending, session.running), (true, false));
+    await _quiet();
+    expect((session.sending, llm.seen.length), (true, 0));
+    connecting.complete();
+    expect(await next, AgentSendOutcome.delivered);
+    expect((prepares, llm.seen.length), (2, 1));
+    expect(
+      <String>[
+        for (final AgentEntry e in session.entries)
+          if (e.kind == AgentEntryKind.user) e.text,
+      ],
+      <String>['再说一句'],
+    );
+
+    // 关掉同理：不等准备。
+    final Completer<void> never = Completer<void>();
+    final Future<AgentSendOutcome> closed = session.send(
+      'hi',
+      prepare: () => never.future,
+    );
+    session.dispose();
+    expect(await closed, AgentSendOutcome.disposed);
+    expect(never.isCompleted, isFalse);
+  });
+
+  test('被作废时放到后台的准备之后出错：只记日志，不成未处理的异步错误、不算在下一句话头上', () async {
+    final _RecordingLog log = _RecordingLog();
+    final EngineLogSink previous = engineLog;
+    engineLog = log;
+    addTearDown(() => engineLog = previous);
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    final Completer<void> doomed = Completer<void>();
+    final Future<AgentSendOutcome> stopped = session.send(
+      'hi',
+      prepare: () => doomed.future,
+    );
+    session.cancel();
+    expect(await stopped, AgentSendOutcome.cancelled);
+
+    // 下一句话有它自己的准备；上一句留下的那次在它准备期间出错。
+    final Completer<void> own = Completer<void>();
+    final Future<AgentSendOutcome> next = session.send(
+      '再说一句',
+      prepare: () => own.future,
+    );
+    final StateError late = StateError('mcp went away');
+    doomed.completeError(late);
+    await _quiet();
+    expect(log.errors, <Object>[late]);
+    expect((session.sending, llm.seen.length), (true, 0));
+    own.complete();
+    expect(await next, AgentSendOutcome.delivered);
+    expect(llm.seen, hasLength(1));
+
+    // 没被作废的话：准备出的错照旧原样抛给它（同步抛的也一样），不进日志。
+    final StateError sync = StateError('sync');
+    await expectLater(
+      session.send('hi', prepare: () => throw sync),
+      throwsA(same(sync)),
+    );
+    expect(log.errors, hasLength(1));
+    expect(session.sending, isFalse);
+  });
+}
+
+/// 记下 [EngineLogSink.log] 收到的错。
+class _RecordingLog implements EngineLogSink {
+  final List<Object> errors = <Object>[];
+
+  @override
+  void log(String source, Object error, [StackTrace? stack]) =>
+      errors.add(error);
+
+  @override
+  void logDiagnostic(String source, Object info) {}
+
+  @override
+  void logFatal(String source, Object error, [StackTrace? stack]) =>
+      errors.add(error);
 }
 
 /// 每次请求都抛 [failure]：模型客户端以外的异常（不是 [AiChatFailure]，不会被

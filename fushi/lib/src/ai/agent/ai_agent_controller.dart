@@ -445,13 +445,16 @@ class AiAgentController extends ChangeNotifier
     if (result.error != null) {
       engineLog.log('AiAgentController.send', result.error!, result.stackTrace);
     }
+    // 没进对话的那句没给这场对话添任何东西，没有要存的：下场立刻交回去（被作废的
+    // 话立刻回到输入框），不排在一次写库后面。它被作废时还在跑的那一轮（长任务结束
+    // 后的续轮）由起它的一方收尾存档（[_continueAfterTask]）；换对话时各自存。
+    if (!result.entered) return result;
     try {
       await _save(session);
     } on Object catch (error, stack) {
       engineLog.log('AiAgentController.send.save', error, stack);
-      // 存档没写成不改变话进没进对话。进了对话、它那一轮没出错时把存档的错报给
-      // 调用方；没进对话的那句与这次存档无关，只记日志。
-      if (result.entered && result.error == null) {
+      // 存档没写成不改变话进没进对话；它那一轮没出错时把存档的错报给调用方。
+      if (result.error == null) {
         result = AiAgentSendResult(
           result.fate,
           error: error,
@@ -470,7 +473,9 @@ class AiAgentController extends ChangeNotifier
       if (identical(session, _session)) _sessionProfileUid ??= active;
     }
     // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次
-    // prepare 的结果。连不上的 server 只记状态，不挡对话。
+    // prepare 的结果。连不上的 server 只记状态，不挡对话。准备期间这句话被作废时
+    // 会话不等它（AgentSession.send），连接留在后台做完；下一句话再调到这里时
+    // 工具箱按在途去重，接着等同一次连接，不重连。
     await mcpToolbox.prepare();
   }
 
