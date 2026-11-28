@@ -1426,8 +1426,20 @@ class AppPaths {
     if (dataRoot != null) {
       return Directory(p.join(dataRoot.path, dataRootSupportChild));
     }
-    return getApplicationSupportDirectory();
+    return platformSupportRootDirectory();
   }
+
+  /// 平台的 Application Support 目录本身（[StorageRootId.platformSupport]）：不经数据根
+  /// 解析，数据根搬走以后它留在原地。
+  ///
+  /// 全应用**唯一**允许调 `getApplicationSupportDirectory()` 的地方
+  /// （`storage_area_derivation_guard_test.dart` 守着）：测试 / 隔离运行模式
+  /// （[fushiTestDirectory]）下它必须落在测试根里，与 [supportRootDirectory] 的测试
+  /// 分支同一个目录——直接调平台接口的派生点会绕过测试根，把开发者 / 用户真实的
+  /// Application Support 当成测试实例的数据来读写。
+  static Future<Directory> platformSupportRootDirectory() async =>
+      fushiTestDirectory('app-support') ??
+      await getApplicationSupportDirectory();
 
   // tempRoot 永远走系统临时目录（可丢弃、与数据根解耦）：迁移不搬 temp，dataRoot 也不接管它。
   static Future<Directory> _resolveTempRoot() async =>
@@ -1538,7 +1550,7 @@ class AppPaths {
     if (test != null || !Platform.isAndroid) return diagnosticsDirectory();
     final Directory dir = Directory(
       AppStorageArea.diagnosticsLogs.pathUnder(
-        (await getApplicationSupportDirectory()).path,
+        (await platformSupportRootDirectory()).path,
       ),
     );
     await dir.create(recursive: true);
@@ -1576,7 +1588,7 @@ class AppPaths {
     if (!isDesktopPlatform && !Platform.isIOS) {
       return getApplicationDocumentsDirectory();
     }
-    final Directory support = await getApplicationSupportDirectory();
+    final Directory support = await platformSupportRootDirectory();
     final Directory dir = Directory(
       AppStorageArea.diagnosticsLogs.pathUnder(support.path),
     );
@@ -1725,7 +1737,7 @@ class AppPaths {
     StorageRootId.documents => _resolveDocumentsRoot(),
     StorageRootId.support => _resolveSupportRoot(),
     // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
-    StorageRootId.platformSupport => getApplicationSupportDirectory(),
+    StorageRootId.platformSupport => platformSupportRootDirectory(),
     StorageRootId.temp => _resolveTempRoot(),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),

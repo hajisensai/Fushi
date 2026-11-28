@@ -7,7 +7,7 @@ import 'package:external_path/external_path.dart';
 import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/startup/test_environment.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// TODO-1000：浏览器扩展「安装助手」。自建 MV3 扩展没有真·一键（浏览器封了商店外侧载），
 /// 助手把随 app 打包的扩展解压到磁盘 + 给出「开发者模式 → 加载已解压 → 粘贴路径」引导。
@@ -204,7 +204,7 @@ Future<Directory> browserExtensionSupportRoot({
         );
     return Directory(p.join(downloads, 'Fushi'));
   }
-  return getApplicationSupportDirectory();
+  return AppPaths.platformSupportRootDirectory();
 }
 
 Future<Directory> _extensionDestDir() async {

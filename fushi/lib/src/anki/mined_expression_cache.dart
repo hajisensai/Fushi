@@ -5,13 +5,13 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/anki/anki_backup_word_reader.dart'
     show ankiFirstFieldKey;
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 反馈 JAEwvc6Lmr：离线已制卡缓存——Anki 里**已有**的词（按查重作用域分份）的本地副本。
 ///
@@ -38,7 +38,7 @@ class MinedExpressionCache {
   static final MinedExpressionCache instance = MinedExpressionCache();
 
   static Future<Directory> _defaultDirectory() async {
-    final Directory support = await getApplicationSupportDirectory();
+    final Directory support = await AppPaths.platformSupportRootDirectory();
     return Directory(
       AppStorageArea.minedExpressionCache.pathUnder(support.path),
     );

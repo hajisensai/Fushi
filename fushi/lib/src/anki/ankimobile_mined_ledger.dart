@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// iOS 上查词的 ✓ 是否由本账本决定（调用方先判 `Platform.isIOS`）：改用了
 /// AnkiConnect 时直接问 Anki；「制卡到服务器」时查重问的是 host。只有剩下这种
@@ -68,7 +68,7 @@ class AnkiMobileMinedLedger {
       'ankimobile_imported_expressions.json';
 
   static Future<String> _defaultImportedSnapshotPath() async {
-    final Directory dir = await getApplicationSupportDirectory();
+    final Directory dir = await AppPaths.platformSupportRootDirectory();
     return '${dir.path}/$importedSnapshotFileName';
   }
 

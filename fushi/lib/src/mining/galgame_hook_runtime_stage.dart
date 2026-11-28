@@ -4,10 +4,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 注入运行时的**暂存副本**：把会被外部进程长期持有的 hook 组件从安装目录搬出去。
 ///
@@ -213,7 +213,7 @@ class GalgameHookRuntimeStage {
   Future<Directory> _stageRoot() async {
     final Future<Directory> Function()? override = _stageRootOverride;
     if (override != null) return override();
-    final Directory base = await getApplicationSupportDirectory();
+    final Directory base = await AppPaths.platformSupportRootDirectory();
     return Directory(
       AppStorageArea.galgameHookRuntimeStage.pathUnder(base.path),
     );

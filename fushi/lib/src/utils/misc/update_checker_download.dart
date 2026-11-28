@@ -1317,7 +1317,7 @@ Future<UpdateDownloadResponse> _openHttpDownload(
 /// （BUG-4118：非 Windows 曾用共享临时根，Linux 上即 `/tmp`）。
 Future<Directory> _updatesDirectoryForCurrentPlatform() async {
   final Directory root = Platform.isWindows
-      ? await getApplicationSupportDirectory()
+      ? await AppPaths.platformSupportRootDirectory()
       : await AppPaths.appCacheRootDirectory();
   return Directory('${root.path}${Platform.pathSeparator}updates');
 }

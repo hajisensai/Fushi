@@ -25,6 +25,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// BUG-1005：把 [resolveLookupAudioUrl] 解析出的单词音频 ref 物化成本地 [File] 供 Anki 落
 /// 媒体。ref 可能是远端 `http(s)://` URL（forvo/jpod101/fushiRemote 等远程发音源）或本地
@@ -222,7 +223,8 @@ class LocalAudioEnhancement extends AudioEnhancement {
         ttsFallback: false,
       );
       if (ref != null && ref.isNotEmpty) {
-        final Directory remoteDir = await getApplicationSupportDirectory();
+        final Directory remoteDir =
+            await AppPaths.platformSupportRootDirectory();
         final File? materialized = await materializeWordAudioRef(
           ref,
           dir: remoteDir,
@@ -261,7 +263,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
       ),
       // 系统语音沿用支持目录下的固定文件名；预设产物按缓存键命名，放临时目录。
       outputDir: choice.kind == MiningTtsFallbackKind.system
-          ? await getApplicationSupportDirectory()
+          ? await AppPaths.platformSupportRootDirectory()
           : Directory(
               '${(await getTemporaryDirectory()).path}/fushi_mining_tts',
             ),

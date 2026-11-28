@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/creator/audio_enhancement.dart';
 import 'package:fushi/src/creator/audio_export_field.dart';
 import 'package:fushi/src/creator/enhancement.dart';
@@ -12,6 +11,7 @@ import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// An enhancement that can be used to record audio.
 class AudioRecorderEnhancement extends AudioEnhancement {
@@ -50,7 +50,7 @@ class AudioRecorderEnhancement extends AudioEnhancement {
   }) async {
     AudioExportField audioField = field as AudioExportField;
 
-    Directory appDirDoc = await getApplicationSupportDirectory();
+    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
     String tempAudioPath =
         '${appDirDoc.path}/${field.uniqueKey}/audioRecorderTemp';
     Directory tempAudioDirectory = Directory(tempAudioPath);

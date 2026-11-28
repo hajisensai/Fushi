@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 桌面 SharedPreferences 落盘文件名（与官方 Windows / Linux 插件一致，存量数据原地沿用）。
 const String kSharedPreferencesFileName = 'shared_preferences.json';
@@ -226,7 +226,7 @@ bool installDurableDesktopSharedPreferences({bool? isWindowsOrLinux}) {
   SharedPreferencesStorePlatform.instance = DurableFileSharedPreferencesStore(
     () async => File(
       p.join(
-        (await getApplicationSupportDirectory()).path,
+        (await AppPaths.platformSupportRootDirectory()).path,
         kSharedPreferencesFileName,
       ),
     ),
