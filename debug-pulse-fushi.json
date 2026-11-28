@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T15:30:57Z",
+ "generatedAt": "2026-11-28T15:31:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
-  "seq": 33107
+  "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
+  "seq": 33108
  },
  "builds": [
   {
@@ -564,10 +564,14 @@
   }
  ],
  "pending": {
-  "headSha": "9a147529a19e008eab076dbd4a9041b118dadd93",
-  "headSeq": 33107,
+  "headSha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
+  "headSeq": 33108,
   "prs": [],
   "direct": [
+   {
+    "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
+    "subject": "chore(bugs): settle BUG number collisions on 9a147529a"
+   },
    {
     "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
     "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
