@@ -250,24 +250,45 @@ void main() {
       await failed.drain<void>();
     });
 
-    test('没注入抽取实现 → 501，能力位 videoGraphicSubtitleTrack 跟着走', () async {
-      Future<Object?> capability() async {
-        final HttpClientResponse res = await get('/api/capabilities');
-        final Map<String, dynamic> json =
-            jsonDecode(utf8.decode(await bytesOf(res))) as Map<String, dynamic>;
-        return (json['liveLibrary']
-            as Map<String, dynamic>)['videoGraphicSubtitleTrack'];
-      }
+    test(
+      '没注入抽取实现 → 功能没装（表回 404 not_available），能力位 videoGraphicSubtitleTrack 同源',
+      () async {
+        Future<Object?> capability() async {
+          final HttpClientResponse res = await get('/api/capabilities');
+          final Map<String, dynamic> json =
+              jsonDecode(utf8.decode(await bytesOf(res)))
+                  as Map<String, dynamic>;
+          return (json['liveLibrary']
+              as Map<String, dynamic>)['videoGraphicSubtitleTrack'];
+        }
 
-      expect(await capability(), isTrue);
-      server.graphicSubtitleTrackExporter = null;
-      expect(await capability(), isFalse);
-      final HttpClientResponse res = await get(
-        '/api/library/videos/$encodedId/graphicsubtitle?embeddedStreamIndex=1',
-      );
-      expect(res.statusCode, 501);
-      await res.drain<void>();
-    });
+        expect(await capability(), isTrue);
+        server.graphicSubtitleTrackExporter = null;
+        expect(await capability(), isFalse);
+        final HttpClientResponse res = await get(
+          '/api/library/videos/$encodedId/graphicsubtitle?embeddedStreamIndex=1',
+        );
+        // 能力位与路由读同一份功能声明：没装由端点表回 404 `not_available`，不是 handler 自己的 501。
+        expect(res.statusCode, 404);
+        expect(
+          (jsonDecode(utf8.decode(await bytesOf(res))) as Map)['error'],
+          'not_available',
+        );
+        // 方法不对：表回 405，不落进视频子树的 handler。
+        final HttpClient c = HttpClient();
+        addTearDown(c.close);
+        final HttpClientRequest post = await c.postUrl(
+          Uri.parse(
+            '$base/api/library/videos/$encodedId/graphicsubtitle'
+            '?embeddedStreamIndex=1',
+          ),
+        );
+        post.headers.set('authorization', auth());
+        final HttpClientResponse wrongMethod = await post.close();
+        expect(wrongMethod.statusCode, 405);
+        await wrongMethod.drain<void>();
+      },
+    );
   });
 
   group('InterconnectSyncBackend 取整轨（client 端）', () {
@@ -463,7 +484,7 @@ void main() {
           r'\.\.graphicSubtitleTrackExporter\s*=\s*InterconnectGraphicSubtitleExporter\(',
         ).hasMatch(src),
         isTrue,
-        reason: '没注入时无头服务端对 /graphicsubtitle 回 501，远端图形字幕没有逐句时间',
+        reason: '没注入时无头服务端的 /graphicsubtitle 是「没装」（404），远端图形字幕没有逐句时间',
       );
     });
 

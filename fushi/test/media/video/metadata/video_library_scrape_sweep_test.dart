@@ -2416,7 +2416,7 @@ void main() {
       final VideoScrapeSweepRound first = await service.sweepRound();
       expect(first.status, VideoScrapeSweepStatus.completed);
       expect(first.report, isNotNull);
-      expect(first.pending, hasLength(1));
+      expect(first.pendingAtPlan, hasLength(1));
       expect(first.fulfilment, isNull);
       expect(runner.runScopes, <String>['sweep']);
 
@@ -2433,7 +2433,7 @@ void main() {
         isEnabled: () => false,
       ).sweepUntilSettled();
       expect(round.status, VideoScrapeSweepStatus.disabled);
-      expect(round.pending, hasLength(1));
+      expect(round.pendingAtPlan, hasLength(1));
       expect(runner.sourceIds, isEmpty);
     });
 
@@ -2513,6 +2513,31 @@ void main() {
       await pumpEventQueue();
       service.dispose();
       expect((await waiting).status, VideoScrapeSweepStatus.cancelled);
+
+      blocking.release.complete();
+      await foreign;
+      await pumpEventQueue();
+      expect(blocking.plannedTitles, hasLength(1), reason: '释放后不再发批次');
+    });
+
+    test('调度器释放之后再被挡下 → 直接 cancelled，不登记一个再没人兑现的等待', () async {
+      final int sourceId = await seedUnscraped();
+      final _BlockingRunner blocking = _BlockingRunner();
+      final VideoSourceScrapeTaskController busy =
+          VideoSourceScrapeTaskController(blocking);
+      addTearDown(busy.dispose);
+      final VideoLibraryScrapeSweep service = build(busy);
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final Future<SourceScrapeReport> foreign = busy.scrapeSource(source);
+      service.dispose();
+
+      // 释放后控制器仍忙：以前这里会新建一个 fulfilment，[sweepUntilSettled]
+      // 永远等不到它。
+      final VideoScrapeSweepRound round = await service
+          .sweepUntilSettled()
+          .timeout(const Duration(seconds: 5));
+      expect(round.status, VideoScrapeSweepStatus.cancelled);
+      expect(round.fulfilment, isNull);
 
       blocking.release.complete();
       await foreign;

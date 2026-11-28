@@ -1993,7 +1993,8 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               minLines: 1,
               onChanged: _setPublicUrls,
             ),
-            // P2P 隧道：原生库随包的平台才出现（缺库时整个能力不可用）。
+            // P2P 隧道：原生库加载得起来才出现。库是五端硬依赖（登记表 required: always，缺库出不了包）；
+            // 加载失败时能力判不可用是运行期状态（这条分支的去留另见拍板台）。
             if (InterconnectP2pRuntime.isAvailable) ...<Widget>[
               const SizedBox(height: 8),
               AdaptiveSettingsSwitchRow(
@@ -2631,7 +2632,9 @@ class _InterconnectProfileTransferWidgetState
     final String json = await repo.exportProfileToJson(
       activeId,
       // 与「配置管理」页导出同参：剥掉指向本机 custom_fonts/ 的绝对路径。
-      fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
+      fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+        appModel.appDirectory.path,
+      ),
     );
     return InterconnectSyncBackend.instance.putRemoteProfileJson(
       json,

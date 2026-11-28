@@ -83,11 +83,11 @@ void main() {
     test('audio：查到即签发 token，URL 指向免鉴权取字节端点；取字节带长度头', () async {
       final RemoteLookupRoutes routes = RemoteLookupRoutes(
         audioTokens: RemoteAudioTokenStore(),
-        lookup: _StubLookup(mp3),
       );
 
-      final shelf.Response res = await routes.handleAudioLookup(
+      final shelf.Response res = await routes.audioLookup(
         post('/api/lookup/audio', {'expression': '猫', 'reading': 'ねこ'}),
+        _StubLookup(mp3),
       );
       expect(res.statusCode, 200);
       expect(res.headers['content-type'], 'application/json; charset=utf-8');
@@ -99,8 +99,8 @@ void main() {
       expect(url.path, '/api/lookup/audio/file');
       expect(url.queryParameters['id'], isNotEmpty);
 
-      final shelf.Response file = await routes.handleAudioFile(
-        shelf.Request('GET', url),
+      final shelf.Response file = routes.serveAudioFile(
+        (await routes.admitAudioFile(shelf.Request('GET', url)))!,
         headOnly: false,
       );
       expect(file.statusCode, 200);
@@ -108,90 +108,64 @@ void main() {
       expect(file.headers['content-length'], '3');
       expect(await file.readAsString(), 'MP3');
 
-      final shelf.Response head = await routes.handleAudioFile(
-        shelf.Request('HEAD', url),
+      final shelf.Response head = routes.serveAudioFile(
+        (await routes.admitAudioFile(shelf.Request('HEAD', url)))!,
         headOnly: true,
       );
       expect(head.statusCode, 200);
       expect(head.headers['content-length'], '3');
     });
 
+    // 「查词 / 制卡接没接」不在共享正文里判：互联 host 由端点表判，扩展服务器在自己的分发里判
+    // （`fushi_api_server_extension_endpoints_test` 的「制卡没接」）。这里的正文只收非空 service。
     test(
-      'audio：空 expression / 未命中 → {url:null}；无 service → 404；非法 JSON → 400',
+      'audio：空 expression / 未命中 → {url:null}；非法 JSON → 400；没带 id 的取字节过不了门',
       () async {
-        final RemoteLookupRoutes hit = RemoteLookupRoutes(
+        final RemoteLookupRoutes routes = RemoteLookupRoutes(
           audioTokens: RemoteAudioTokenStore(),
-          lookup: _StubLookup(mp3),
         );
-        final shelf.Response empty = await hit.handleAudioLookup(
+        final shelf.Response empty = await routes.audioLookup(
           post('/api/lookup/audio', {'expression': '  '}),
+          _StubLookup(mp3),
         );
         expect(jsonDecode(await empty.readAsString())['url'], isNull);
 
-        final RemoteLookupRoutes miss = RemoteLookupRoutes(
-          audioTokens: RemoteAudioTokenStore(),
-          lookup: _StubLookup(null),
-        );
-        final shelf.Response none = await miss.handleAudioLookup(
+        final shelf.Response none = await routes.audioLookup(
           post('/api/lookup/audio', {'expression': '猫'}),
+          _StubLookup(null),
         );
         expect(jsonDecode(await none.readAsString())['url'], isNull);
 
-        final RemoteLookupRoutes off = RemoteLookupRoutes(
-          audioTokens: RemoteAudioTokenStore(),
-        );
         expect(
-          (await off.handleAudioLookup(
-            post('/api/lookup/audio', {'expression': '猫'}),
-          )).statusCode,
-          404,
-        );
-        expect(
-          (await hit.handleAudioLookup(
+          (await routes.audioLookup(
             post('/api/lookup/audio', '{not json'),
+            _StubLookup(mp3),
           )).statusCode,
           400,
         );
         expect(
-          routes404(
-            await hit.handleAudioFile(
-              shelf.Request('GET', Uri.parse('http://h/api/lookup/audio/file')),
-              headOnly: false,
-            ),
+          await routes.admitAudioFile(
+            shelf.Request('GET', Uri.parse('http://h/api/lookup/audio/file')),
           ),
-          isTrue,
+          isNull,
         );
       },
     );
 
     test(
-      'mine / forward / note-type：无挖词 service → 404 Mining off；非法 JSON → 400',
+      'mine / forward / note-type / duplicate：非法 JSON → 400（不碰 service）',
       () async {
-        final RemoteLookupRoutes off = RemoteLookupRoutes(
-          audioTokens: RemoteAudioTokenStore(),
-        );
-        for (final Future<shelf.Response> f in <Future<shelf.Response>>[
-          off.handleMine(post('/api/mine', {})),
-          off.handleMineForward(post('/api/mine/forward', {})),
-          off.handleAnkiNoteType(
-            post('/api/anki/note-type/read', {}),
-            '/api/anki/note-type/read',
-          ),
-        ]) {
-          final shelf.Response r = await f;
-          expect(r.statusCode, 404);
-          expect(await r.readAsString(), 'Mining off');
-        }
-
+        final _NeverCalledMining mining = _NeverCalledMining();
         final RemoteLookupRoutes on = RemoteLookupRoutes(
           audioTokens: RemoteAudioTokenStore(),
-          mining: _NeverCalledMining(),
+          mining: mining,
         );
         for (final Future<shelf.Response> f in <Future<shelf.Response>>[
-          on.handleMine(post('/api/mine', '{bad')),
-          on.handleMineForward(post('/api/mine/forward', '')),
-          on.handleAnkiNoteType(
+          on.mine(post('/api/mine', '{bad'), mining),
+          on.mineForward(post('/api/mine/forward', ''), mining),
+          on.ankiNoteType(
             post('/api/anki/note-type/read', '[1]'),
+            mining,
             '/api/anki/note-type/read',
           ),
           on.handleDuplicate(post('/api/duplicate', 'null')),
@@ -206,10 +180,10 @@ void main() {
     test('note-type：三条子路径之外 → 404 Unknown endpoint（不碰 service）', () async {
       final RemoteLookupRoutes on = RemoteLookupRoutes(
         audioTokens: RemoteAudioTokenStore(),
-        mining: _NeverCalledMining(),
       );
-      final shelf.Response r = await on.handleAnkiNoteType(
+      final shelf.Response r = await on.ankiNoteType(
         post('/api/anki/note-type/bogus', {}),
+        _NeverCalledMining(),
         '/api/anki/note-type/bogus',
       );
       expect(r.statusCode, 404);
@@ -347,15 +321,38 @@ void main() {
     // 文件的注释里就写着这个类名——把六条分发全删光、只留注释，那条照样绿。
     // 反馈 biLEesNqWb：fushi_api_server 的按配置生效端点经 `_routesFor(services)` 取同一个
     // 共享壳（按这次扩展请求解析出的配置服务组），也算调用点。
-    const List<String> callSites = <String>[
-      'handleMine(',
-      'handleMineForward(',
-      'handleAnkiNoteType(',
-      'handleDuplicate(',
-      'handleAudioLookup(',
-      'handleAudioFile(',
-    ];
-    // `dart format` 会把带具名参数的长调用折成 `_routesFor(\n services,\n).handleMine(`，
+    // 两台服务器调的是同一组端点本体（`mine` 等，只收非空 service）。「挖词 / 查词服务装没装」不在本体
+    // 里：互联 host 由端点表判（`InterconnectFeature`），扩展服务器没有端点表、在自己的分发里判一遍
+    // （`_miningOr404`）。
+    const Map<String, List<String>> sharedCallSites = <String, List<String>>{
+      '../packages/fushi_engine/lib/sync/fushi_sync_server.dart': <String>[
+        'mine(',
+        'mineForward(',
+        'ankiNoteType(',
+        'handleDuplicate(',
+        'audioLookup(',
+      ],
+      'lib/src/sync/fushi_api_server.dart': <String>[
+        'mine(',
+        'mineForward(',
+        'ankiNoteType(',
+        'handleDuplicate(',
+        'audioLookup(',
+      ],
+    };
+    // 取音频文件：票据门（admit）+ 服务（serve）两步。互联 host 把 admit 登记成端点表的票据校验器，
+    // 扩展服务器没有端点表、在自己的分发里先 admit 再 serve。
+    const Map<String, List<String>> audioFileCallSites = <String, List<String>>{
+      '../packages/fushi_engine/lib/sync/fushi_sync_server.dart': <String>[
+        'admitAudioFile(',
+        'serveAudioFile(',
+      ],
+      'lib/src/sync/fushi_api_server.dart': <String>[
+        'admitAudioFile(',
+        'serveAudioFile(',
+      ],
+    };
+    // `dart format` 会把带具名参数的长调用折成 `_routesFor(\n services,\n).mine(`，
     // 接收者按空白不敏感匹配。
     final RegExp routesReceiver = RegExp(
       r'(_lookupRoutes|_routesFor\(\s*services,?\s*\))\s*\.',
@@ -369,7 +366,10 @@ void main() {
           reason: '$path 不存在（请从 fushi/ 包根跑测试）',
         );
         final String src = sources[path]!();
-        for (final String site in callSites) {
+        for (final String site in <String>[
+          ...sharedCallSites[path]!,
+          ...audioFileCallSites[path]!,
+        ]) {
           expect(
             RegExp(routesReceiver.pattern + RegExp.escape(site)).hasMatch(src),
             isTrue,
@@ -408,8 +408,6 @@ void main() {
     });
   });
 }
-
-bool routes404(shelf.Response r) => r.statusCode == 404;
 
 class _StubLookup implements FushiRemoteLookupService {
   _StubLookup(this._bytes);

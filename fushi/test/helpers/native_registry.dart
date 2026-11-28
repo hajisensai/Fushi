@@ -1,0 +1,273 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// 原生库登记表（`native/crates.json`）相关守卫共用的工具：调 `tool/native_crates.py`（登记表的
+/// 唯一读取实现，不在 Dart 里再解析一遍规则）、解析 workflow 的 job 与 `paths:` 过滤、找出
+/// 「读登记表的文件」的传递闭包。与设计系统无关，纯工具。
+
+/// 登记表的实现文件：改其中任何一个都可能改变「哪些库随包 / 缺库怎么办 / 产物库名」。
+const List<String> nativeRegistryFiles = <String>[
+  'native/crates.json',
+  'tool/native_crates.py',
+];
+
+/// Windows / Linux runner 的 CMake 读登记表的那一份实现（`flutter build windows|linux` 的输入）。
+const String nativeRegistryCmakeModule = 'native/fushi_native_libs.cmake';
+
+List<String>? _python;
+
+/// 本机可用的 Python 3 命令（含前缀参数）。Windows 上 `py -3` 不一定有（dist worker 只装了
+/// python.org 的 `python`），所以逐个试，不写死一种；一个都没有就抛错（不静默跳过）。
+List<String> resolvePython3() {
+  final List<String>? cached = _python;
+  if (cached != null) return cached;
+  final List<List<String>> candidates = <List<String>>[
+    if (Platform.isWindows) <String>['py', '-3'],
+    <String>['python3'],
+    <String>['python'],
+  ];
+  for (final List<String> c in candidates) {
+    try {
+      final ProcessResult r = Process.runSync(c.first, <String>[
+        ...c.skip(1),
+        '-c',
+        'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)',
+      ]);
+      if (r.exitCode == 0) return _python = c;
+    } on ProcessException {
+      // 这个候选不存在，试下一个。
+    }
+  }
+  throw StateError(
+    '找不到 Python 3（试过 ${candidates.map((List<String> c) => c.join(' ')).join(' / ')}）',
+  );
+}
+
+/// 在仓库根 [repo] 跑一个 Python 脚本。
+ProcessResult runPython(String repo, List<String> args) {
+  final List<String> python = resolvePython3();
+  return Process.runSync(python.first, <String>[
+    ...python.skip(1),
+    ...args,
+  ], workingDirectory: repo);
+}
+
+/// `tool/native_crates.py <args>` 的 stdout 各行（非零退出直接抛）。
+List<String> nativeCrates(String repo, List<String> args) {
+  final ProcessResult r = runPython(repo, <String>[
+    p.join(repo, 'tool', 'native_crates.py'),
+    ...args,
+  ]);
+  if (r.exitCode != 0) {
+    throw StateError('native_crates.py ${args.join(' ')}: ${r.stderr}');
+  }
+  return '${r.stdout}'
+      .split('\n')
+      .map((String s) => s.trimRight())
+      .where((String s) => s.isNotEmpty)
+      .toList();
+}
+
+/// `jobs:` 下两格缩进的 job id → 该 job 的正文。
+Map<String, String> workflowJobs(String workflow) {
+  final List<String> lines = workflow.split('\n');
+  final int start = lines.indexOf('jobs:');
+  final Map<String, String> jobs = <String, String>{};
+  if (start < 0) return jobs;
+  final RegExp header = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
+  String? current;
+  final StringBuffer body = StringBuffer();
+  void flush() {
+    final String? job = current;
+    if (job != null) jobs[job] = body.toString();
+    body.clear();
+  }
+
+  for (int i = start + 1; i < lines.length; i++) {
+    final String line = lines[i];
+    final RegExpMatch? m = header.firstMatch(line);
+    if (m != null) {
+      flush();
+      current = m.group(1);
+      continue;
+    }
+    if (line.isNotEmpty && !line.startsWith(' ')) break;
+    body.writeln(line);
+  }
+  flush();
+  return jobs;
+}
+
+/// workflow 触发器里每个 `paths:` 过滤的清单（`paths-ignore` 不算）。认三种写法：块清单、
+/// `paths: &锚点` + 别处 `paths: *锚点`、行内 `paths: ['a', 'b']`。
+List<List<String>> workflowPathFilters(String workflow) {
+  final List<String> lines = workflow.split('\n');
+  final int jobsAt = lines.indexOf('jobs:');
+  final List<String> head = jobsAt < 0 ? lines : lines.sublist(0, jobsAt);
+  final RegExp key = RegExp(r'^(\s*)paths:\s*(.*)$');
+  final RegExp item = RegExp(r'''^\s*-\s*['"]?([^'"]+?)['"]?\s*$''');
+  final Map<String, List<String>> anchors = <String, List<String>>{};
+  final List<List<String>> filters = <List<String>>[];
+  final List<String> aliases = <String>[];
+  for (int i = 0; i < head.length; i++) {
+    final RegExpMatch? m = key.firstMatch(head[i]);
+    if (m == null) continue;
+    final int indent = m.group(1)!.length;
+    final String rest = m.group(2)!.trim();
+    if (rest.startsWith('*')) {
+      aliases.add(rest.substring(1));
+      continue;
+    }
+    if (rest.startsWith('[')) {
+      filters.add(<String>[
+        for (final RegExpMatch s in RegExp(
+          r'''['"]([^'"]+)['"]''',
+        ).allMatches(rest))
+          s.group(1)!,
+      ]);
+      continue;
+    }
+    final List<String> list = <String>[];
+    for (int j = i + 1; j < head.length; j++) {
+      final String l = head[j];
+      if (l.trim().isEmpty || l.trimLeft().startsWith('#')) continue;
+      if (l.length - l.trimLeft().length <= indent) break;
+      final RegExpMatch? it = item.firstMatch(l);
+      if (it != null) list.add(it.group(1)!);
+    }
+    filters.add(list);
+    if (rest.startsWith('&')) anchors[rest.substring(1)] = list;
+  }
+  for (final String alias in aliases) {
+    final List<String>? list = anchors[alias];
+    if (list == null) throw StateError('paths: *$alias 没有对应的锚点');
+    filters.add(list);
+  }
+  return filters;
+}
+
+/// GitHub paths 过滤语义的最小实现：按顺序求值，后出现的匹配覆盖先出现的，`!` 取反。
+/// 只支持本仓用到的 `**` / `*`。
+bool githubPathFilterMatches(List<String> patterns, String path) {
+  bool included = false;
+  for (final String raw in patterns) {
+    final bool negate = raw.startsWith('!');
+    final String glob = negate ? raw.substring(1) : raw;
+    final StringBuffer re = StringBuffer('^');
+    for (int i = 0; i < glob.length; i++) {
+      final String c = glob[i];
+      if (c == '*' && i + 1 < glob.length && glob[i + 1] == '*') {
+        re.write('.*');
+        i++;
+      } else if (c == '*') {
+        re.write('[^/]*');
+      } else {
+        re.write(RegExp.escape(c));
+      }
+    }
+    re.write(r'$');
+    if (RegExp(re.toString()).hasMatch(path)) included = !negate;
+  }
+  return included;
+}
+
+String _stripHashComments(String text) => text
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map((String l) => l.replaceFirst(RegExp(r'(^|\s)#.*$'), ''))
+    .join('\n');
+
+/// 读登记表的脚本 / action / 构建文件（仓库相对路径）：直接提到 `tool/native_crates.py` 或
+/// `crates.json` 的，加上引用了它们的（传递闭包）。workflow 自己不在返回值里，用
+/// [readsNativeRegistry] 判断一段 workflow / job 文本。
+Set<String> nativeRegistryReaders(String repo) {
+  final Map<String, String> corpus = <String, String>{};
+  void addDir(
+    String rel,
+    bool Function(String name) keep, {
+    bool recursive = true,
+  }) {
+    final Directory d = Directory(p.join(repo, rel));
+    if (!d.existsSync()) return;
+    for (final File f
+        in d
+            .listSync(recursive: recursive, followLinks: false)
+            .whereType<File>()) {
+      if (!keep(p.basename(f.path))) continue;
+      final String key = p.posix.joinAll(
+        p.split(p.relative(f.path, from: repo)),
+      );
+      corpus[key] = _stripHashComments(f.readAsStringSync());
+    }
+  }
+
+  bool script(String n) =>
+      n.endsWith('.sh') ||
+      n.endsWith('.ps1') ||
+      n.endsWith('.py') ||
+      n.endsWith('.yml') ||
+      n.endsWith('.cmake') ||
+      n == 'CMakeLists.txt' ||
+      n.startsWith('Dockerfile');
+  addDir('.github/actions', script);
+  addDir('.github/scripts', script);
+  addDir('tool', script);
+  addDir('fushi/tool', script);
+  addDir('packages/fushi_server/tool', script);
+  addDir('packages/fushi_server/docker', script, recursive: false);
+  addDir('native', script, recursive: false);
+  for (final String platform in <String>['windows', 'linux', 'macos', 'ios']) {
+    addDir('fushi/$platform', script, recursive: false);
+  }
+  corpus.removeWhere(
+    (String k, String _) =>
+        nativeRegistryFiles.contains(k) || k == 'tool/native_crates_test.py',
+  );
+
+  final Set<String> readers = <String>{
+    for (final MapEntry<String, String> e in corpus.entries)
+      if (e.value.contains('native_crates.py') ||
+          e.value.contains('crates.json'))
+        e.key,
+  };
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<String, String> e in corpus.entries) {
+      if (readers.contains(e.key)) continue;
+      if (_references(e.value, readers)) {
+        readers.add(e.key);
+        grew = true;
+      }
+    }
+  }
+  return readers;
+}
+
+bool _references(String text, Set<String> readers) {
+  for (final String r in readers) {
+    if (text.contains(r)) return true;
+    // 本地 action 以目录引用：`uses: ./.github/actions/<name>`。
+    if (r.startsWith('.github/actions/')) {
+      final String dir = r.split('/').take(3).join('/');
+      if (RegExp('${RegExp.escape(dir)}(?![A-Za-z0-9_-])').hasMatch(text)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// 一段 workflow / job 文本（已去注释）读不读登记表：引用了某个读登记表的文件，或者跑
+/// 平台 app 构建（Windows / Linux 的 CMake、macOS / iOS 的 Xcode 构建阶段都读登记表）。
+bool readsNativeRegistry(String text, Set<String> readers) =>
+    _references(text, readers) || nativeAppBuildPlatforms(text).isNotEmpty;
+
+/// 文本里 `flutter build <平台>` 涉及的、由登记表驱动随包的平台。
+Set<String> nativeAppBuildPlatforms(String text) => <String>{
+  for (final RegExpMatch m in RegExp(
+    r'\bflutter(?:\.bat)?\s+build\s+(windows|linux|macos|ios|ipa)\b',
+  ).allMatches(text))
+    m.group(1) == 'ipa' ? 'ios' : m.group(1)!,
+};

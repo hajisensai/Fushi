@@ -22,6 +22,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 
 /// 端点路径（GET = 状态 + 一次性 nonce；POST = 触发更新）。
 const String kHostUpdatePath = '/api/host/update';
@@ -71,8 +72,9 @@ enum HostUpdateDenial {
   /// （反馈 d639PMD5mS），只有旧版 host 还会回它，client 据此提示先更新一次主机。
   zone('zone_not_allowed'),
 
-  /// 没有带已配对设备的专属 token（老的共享 token 不收）。
-  peerTokenRequired('peer_token_required'),
+  /// 没有带已配对设备的专属 token（老的共享 token 不收）。这一项由 host 端点表的门判
+  /// （[InterconnectDenial.pairedPeerRequired]）；旧版 host 回的是 `peer_token_required`，[fromCode] 两个都认。
+  peerTokenRequired('paired_peer_required'),
 
   /// nonce 缺失 / 过期 / 已用过 / 不属于这个 peer。
   invalidNonce('invalid_nonce'),
@@ -88,6 +90,10 @@ enum HostUpdateDenial {
   final String code;
 
   static HostUpdateDenial? fromCode(Object? raw) {
+    if (InterconnectDenial.fromCode(raw) ==
+        InterconnectDenial.pairedPeerRequired) {
+      return HostUpdateDenial.peerTokenRequired;
+    }
     for (final HostUpdateDenial d in HostUpdateDenial.values) {
       if (d.code == raw) return d;
     }

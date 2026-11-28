@@ -204,7 +204,8 @@ void main() {
       );
       final String src = f.readAsStringSync();
 
-      const String marker = 'DictionaryRepository(';
+      // 构造点写成交给 `_ownDictionaryRepository` 的工厂：`() => DictionaryRepository(`。
+      const String marker = '() => DictionaryRepository(';
       int found = 0;
       int from = 0;
       while (true) {
@@ -216,7 +217,8 @@ void main() {
           at,
           (at + 300).clamp(0, src.length),
         );
-        if (window.contains('_database')) {
+        // 生产的两个构造点都建在这一代的连接上（`session.database`）。
+        if (window.contains('session.database')) {
           found++;
           expect(
             window.contains('isLowMemory'),

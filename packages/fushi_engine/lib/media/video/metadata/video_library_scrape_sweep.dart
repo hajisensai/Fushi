@@ -213,7 +213,7 @@ enum VideoScrapeSweepStatus {
 class VideoScrapeSweepRound {
   const VideoScrapeSweepRound({
     required this.status,
-    this.pending = const <VideoPendingScrapeWork>[],
+    this.pendingAtPlan = const <VideoPendingScrapeWork>[],
     this.report,
     this.error,
     this.fulfilment,
@@ -221,8 +221,11 @@ class VideoScrapeSweepRound {
 
   final VideoScrapeSweepStatus status;
 
-  /// 这一轮算出的待确认清单（没重算的轮次是上一份）。
-  final List<VideoPendingScrapeWork> pending;
+  /// 这一轮**计划阶段**算出的待确认清单（没重算的轮次是上一份）——发批次之前
+  /// 的清单，批次跑完后不重算（每次重算都要把所有来源重新规划一遍）。要「这一批
+  /// 跑完之后还剩多少」的调用方必须自己再读一次
+  /// （[VideoLibraryScrapeSweep.pendingWorks]），不能拿它当结果。
+  final List<VideoPendingScrapeWork> pendingAtPlan;
 
   /// 这一轮自己那一批的报告；没发批次或批次出错时为 null。
   final SourceScrapeReport? report;
@@ -406,7 +409,7 @@ class VideoLibraryScrapeSweep {
     _settleDeferred(
       VideoScrapeSweepRound(
         status: VideoScrapeSweepStatus.cancelled,
-        pending: _lastPending,
+        pendingAtPlan: _lastPending,
       ),
     );
   }
@@ -692,7 +695,7 @@ class VideoLibraryScrapeSweep {
   /// BUG-5387：整轮登记成本库的后台工作。关库 / 换库（备份恢复等）时被取消，取消后的
   /// SQL 发不出去，关库等它退出才真关；被取消的这轮沿用上一份清单。
   Future<List<VideoPendingScrapeWork>> sweepAndListPending() async =>
-      (await sweepRound()).pending;
+      (await sweepRound()).pendingAtPlan;
 
   /// 自动补刮一轮，返回这一轮的结果（见 [VideoScrapeSweepRound]）。被挡下的轮次
   /// 立刻以 deferred 返回，要等兑现的那一轮用 [sweepUntilSettled]。
@@ -705,7 +708,7 @@ class VideoLibraryScrapeSweep {
     } on DatabaseWorkCancelledException {
       final VideoScrapeSweepRound cancelled = VideoScrapeSweepRound(
         status: VideoScrapeSweepStatus.cancelled,
-        pending: _lastPending,
+        pendingAtPlan: _lastPending,
       );
       // 库关了，兑现的那一轮也发不出去：还在等的请求一并以 cancelled 结束。
       _settleDeferred(cancelled);
@@ -745,7 +748,7 @@ class VideoLibraryScrapeSweep {
               status: cancelled
                   ? VideoScrapeSweepStatus.cancelled
                   : VideoScrapeSweepStatus.failed,
-              pending: _lastPending,
+              pendingAtPlan: _lastPending,
               error: cancelled ? null : thrown,
             ),
           );
@@ -774,7 +777,7 @@ class VideoLibraryScrapeSweep {
       engineLog.log('VideoLibraryScrapeSweep.plan', error, stack);
       return VideoScrapeSweepRound(
         status: VideoScrapeSweepStatus.failed,
-        pending: _lastPending,
+        pendingAtPlan: _lastPending,
         error: error,
       );
     }
@@ -782,7 +785,7 @@ class VideoLibraryScrapeSweep {
     if (_isEnabled != null && !_isEnabled()) {
       return VideoScrapeSweepRound(
         status: VideoScrapeSweepStatus.disabled,
-        pending: pending,
+        pendingAtPlan: pending,
       );
     }
     // 不排队：已有批次在跑就不发批次，避免和手动刮削抢互斥门；请求记下，
@@ -840,7 +843,7 @@ class VideoLibraryScrapeSweep {
       await _saveLedger();
       return VideoScrapeSweepRound(
         status: VideoScrapeSweepStatus.nothingToDo,
-        pending: pending,
+        pendingAtPlan: pending,
       );
     }
     if (_controller.isBusy) return _deferUntilIdle(pending);
@@ -875,7 +878,7 @@ class VideoLibraryScrapeSweep {
         status: cancelled
             ? VideoScrapeSweepStatus.cancelled
             : VideoScrapeSweepStatus.failed,
-        pending: pending,
+        pendingAtPlan: pending,
         error: cancelled ? null : error,
       );
     }
@@ -903,18 +906,26 @@ class VideoLibraryScrapeSweep {
       status: report.cancelled
           ? VideoScrapeSweepStatus.cancelled
           : VideoScrapeSweepStatus.completed,
-      pending: pending,
+      pendingAtPlan: pending,
       report: report,
     );
   }
 
   VideoScrapeSweepRound _deferUntilIdle(List<VideoPendingScrapeWork> pending) {
+    // 调度器已释放：不会再有兑现的那一轮（[_onControllerChanged] 已摘、收尾也
+    // 不再发起），登记一个等待只会让等它的人永远等下去。
+    if (_disposed) {
+      return VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.cancelled,
+        pendingAtPlan: pending,
+      );
+    }
     _sweepDeferred = true;
     final Completer<VideoScrapeSweepRound> waiting = _deferredFulfilment ??=
         Completer<VideoScrapeSweepRound>();
     return VideoScrapeSweepRound(
       status: VideoScrapeSweepStatus.deferred,
-      pending: pending,
+      pendingAtPlan: pending,
       fulfilment: waiting.future,
     );
   }

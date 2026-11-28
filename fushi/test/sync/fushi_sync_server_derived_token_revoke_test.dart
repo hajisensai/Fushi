@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:path/path.dart' as p;
 
 /// BUG-4393：派生凭据（视频流 token / 原盘会话 / 查词音频 id）挂在签发它的凭据上。
@@ -165,24 +166,27 @@ void main() {
 
     revokePeer();
 
-    // 第一次命中吊销分支（签发者不在快照里）；它要把这张 token 从表里删掉，于是第二次
-    // 落到「未知 token」分支——比响应体才分得清（两条都是 403，评审 tests-1）。
-    expect(await statusAndBody('GET', url), (403, 'Token revoked'));
+    // 第一次命中吊销分支（签发者不在快照里），它把这张 token 从表里删掉；第二次落到「未知 token」
+    // 分支。两条都是端点表票据门的同一个拒绝（403 `invalid_ticket`），对外不区分。
     expect(await statusAndBody('GET', url), (
       403,
-      'Invalid or expired token',
+      InterconnectDenial.invalidTicket.body,
+    ));
+    expect(await statusAndBody('GET', url), (
+      403,
+      InterconnectDenial.invalidTicket.body,
     ), reason: '已作废的派生凭据不留在表里');
   });
 
   // 评审 tests-3：HLS playlist / 分段与蓝光分段各自校验签发者。用直传 token 去点这几条
   // 路径：吊销前 token 被认（落到「不是转码流 / 不是蓝光标题」的 404），吊销后必须在
-  // 那之前就回 403 Token revoked——少了哪个 handler 的签发者校验，它就仍回 404。
+  // 那之前就回 403 `invalid_ticket`——票据门少了签发者校验，它就仍回 404。
   for (final String suffix in <String>[
     'hls.m3u8',
     'hlsseg.ts?n=0',
     'bdclip.m2ts?n=0',
   ]) {
-    test('peer 签出的 token 在吊销后取 $suffix 回 403 Token revoked', () async {
+    test('peer 签出的 token 在吊销后取 $suffix 回 403 invalid_ticket', () async {
       final String token = Uri.parse(
         await streamUrl(peerToken),
       ).queryParameters['token']!;
@@ -198,7 +202,10 @@ void main() {
 
       revokePeer();
 
-      expect(await statusAndBody('GET', url), (403, 'Token revoked'));
+      expect(await statusAndBody('GET', url), (
+        403,
+        InterconnectDenial.invalidTicket.body,
+      ));
     });
   }
 

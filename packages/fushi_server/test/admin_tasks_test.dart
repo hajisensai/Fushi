@@ -8,13 +8,17 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
+import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -149,11 +153,10 @@ void main() {
     test('结束的任务只留最近 keepFinished 条；在跑的不清', () async {
       final AdminTasks tasks = AdminTasks(keepFinished: 2);
       final Completer<AdminTaskOutcome> never = Completer<AdminTaskOutcome>();
-      final String scan = tasks
+      final AdminTask scan = tasks
           .start(AdminTaskKind.scan, run: () => never.future)
-          .task
-          .id;
-      final List<String> pulls = <String>[];
+          .task;
+      final List<AdminTask> pulls = <AdminTask>[];
       for (int i = 0; i < 4; i++) {
         pulls.add(
           tasks
@@ -162,17 +165,13 @@ void main() {
                 subject: 'm$i',
                 run: () async => const AdminTaskOutcome(),
               )
-              .task
-              .id,
+              .task,
         );
         await Future<void>.delayed(Duration.zero);
       }
-      expect(tasks.list().map((AdminTask t) => t.id), <String>[
-        pulls[3],
-        pulls[2],
-        scan,
-      ]);
-      expect(tasks[scan]!.state, AdminTaskState.running);
+      expect(tasks.list(), <AdminTask>[pulls[3], pulls[2], scan]);
+      expect(tasks[scan.id]!.state, AdminTaskState.running);
+      expect(tasks[pulls[0].id], isNull);
     });
   });
 
@@ -442,29 +441,132 @@ void main() {
       expect(done['state'], 'failed');
       expect(done['summary'], 'cancelled');
       expect((done['result'] as Map)['status'], 'cancelled');
+      expect(
+        (done['result'] as Map).containsKey('pending'),
+        isFalse,
+        reason: '补刮器关了读不了库：不拿 0 冒充「没有待确认」',
+      );
     });
 
     test('补刮任务的终态只跟这一轮的结果走', () {
       AdminTaskOutcome of(VideoScrapeSweepRound round) =>
           scrapeSweepTaskOutcome(round, result: const <String, Object?>{});
-      final AdminTaskOutcome completed = of(
-        const VideoScrapeSweepRound(
+      AdminTaskOutcome batch(SourceScrapeReport report) => of(
+        VideoScrapeSweepRound(
           status: VideoScrapeSweepStatus.completed,
-          report: SourceScrapeReport(
-            sourceIds: <int>[1],
-            totalWorks: 3,
-            succeededWorks: 1,
-            failedWorks: 1,
-            pendingConfirmations: 1,
-          ),
+          report: report,
         ),
       );
-      expect(completed.succeeded, isTrue, reason: '批次跑完即成功，个别作品没认出看报告');
-      expect(
-        completed.summary,
-        'batch finished: 3 works, 1 identified, 1 failed, '
-        '1 pending confirmation',
+      // 干净跑完：认出一部、一部待确认、一部查无。
+      final AdminTaskOutcome clean = batch(
+        SourceScrapeReport(
+          sourceIds: const <int>[1],
+          totalWorks: 3,
+          succeededWorks: 1,
+          failedWorks: 1,
+          pendingConfirmations: 1,
+          errors: <SourceScrapeIssue>[
+            scrapeIssue(VideoScrapePendingCause.notFound, '查无'),
+          ],
+        ),
       );
+      expect(clean.succeeded, isTrue);
+      expect(
+        clean.summary,
+        'batch finished: 3 works, 1 identified, 2 not identified, 0 failed',
+      );
+      // 一部都没认出来，但都是干净的结论：仍是成功。
+      final AdminTaskOutcome nothingIdentified = batch(
+        const SourceScrapeReport(
+          sourceIds: <int>[1],
+          totalWorks: 2,
+          pendingConfirmations: 2,
+        ),
+      );
+      expect(nothingIdentified.succeeded, isTrue);
+      expect(nothingIdentified.summary, contains('0 identified'));
+      // 有出错、且没有任何作品成功 → failed，摘要带错误。
+      final AdminTaskOutcome allFailed = batch(
+        SourceScrapeReport(
+          sourceIds: const <int>[1],
+          totalWorks: 3,
+          failedWorks: 3,
+          errors: <SourceScrapeIssue>[
+            scrapeIssue(
+              VideoScrapePendingCause.providerUnavailable,
+              'HTTP 503',
+            ),
+            scrapeIssue(VideoScrapePendingCause.error, 'db is locked'),
+            scrapeIssue(VideoScrapePendingCause.error, 'third'),
+          ],
+        ),
+      );
+      expect(allFailed.succeeded, isFalse);
+      expect(
+        allFailed.summary,
+        'failed: 3 errors: HTTP 503; db is locked (+1 more)',
+      );
+      // AniDB 封禁期间整批被跳过：一条来源级记录，作品一部都没跑。
+      final AdminTaskOutcome skipped = batch(
+        SourceScrapeReport(
+          sourceIds: const <int>[1],
+          totalWorks: 4,
+          failedWorks: 4,
+          errors: <SourceScrapeIssue>[
+            scrapeIssue(
+              VideoScrapePendingCause.providerUnavailable,
+              'AniDB banned, 4 works skipped',
+            ),
+          ],
+        ),
+      );
+      expect(skipped.succeeded, isFalse);
+      expect(skipped.summary, contains('AniDB banned'));
+      // 有成功也有出错 → succeeded，摘要如实带出错数。
+      final AdminTaskOutcome mixed = batch(
+        SourceScrapeReport(
+          sourceIds: const <int>[1],
+          totalWorks: 2,
+          succeededWorks: 1,
+          failedWorks: 1,
+          errors: <SourceScrapeIssue>[
+            scrapeIssue(VideoScrapePendingCause.error, 'boom'),
+          ],
+        ),
+      );
+      expect(mixed.succeeded, isTrue);
+      expect(
+        mixed.summary,
+        'batch finished: 2 works, 1 identified, 0 not identified, 1 failed; '
+        '1 error: boom',
+      );
+      // 成功作品的侧车写入失败（不计 failedWorks）也要带出来。
+      final AdminTaskOutcome sidecar = batch(
+        const SourceScrapeReport(
+          sourceIds: <int>[1],
+          totalWorks: 1,
+          succeededWorks: 1,
+          errors: <SourceScrapeIssue>[
+            SourceScrapeIssue(workTitle: 'w', message: 'nfo write failed'),
+          ],
+        ),
+      );
+      expect(sidecar.succeeded, isTrue);
+      expect(sidecar.summary, endsWith('; 1 error: nfo write failed'));
+      // 报告自己带 cancelled。
+      final AdminTaskOutcome cancelledBatch = batch(
+        const SourceScrapeReport(sourceIds: <int>[1], cancelled: true),
+      );
+      expect(cancelledBatch.succeeded, isFalse);
+      expect(cancelledBatch.summary, 'cancelled');
+      expect(
+        of(
+          const VideoScrapeSweepRound(status: VideoScrapeSweepStatus.completed),
+        ).succeeded,
+        isFalse,
+        reason: '没有报告就无从说这一批成了',
+      );
+
       expect(
         of(
           const VideoScrapeSweepRound(
@@ -494,31 +596,224 @@ void main() {
       }
     });
 
-    test('AI 识别跑完就是 succeeded：没认出来写在摘要里；被取消才是 failed', () {
-      final Map<String, Object?> notIdentified = <String, Object?>{
-        'totalWorks': 1,
-        'succeededWorks': 0,
-        'pendingConfirmations': 1,
-        'cancelled': false,
-      };
-      final AdminTaskOutcome unmatched = scrapeAiIdentifyTaskOutcome(
-        notIdentified,
-      );
-      expect(unmatched.succeeded, isTrue);
-      expect(unmatched.summary, 'not identified');
-      expect(unmatched.result, same(notIdentified));
+    group('AI 识别任务的终态按报告的全部字段判', () {
+      AdminTaskOutcome of(SourceScrapeReport report, {bool ai = true}) =>
+          scrapeAiIdentifyTaskOutcome(report, aiAvailable: ai);
+      Map<String, Object?> resultOf(AdminTaskOutcome outcome) =>
+          Map<String, Object?>.from(outcome.result! as Map);
 
-      final AdminTaskOutcome matched = scrapeAiIdentifyTaskOutcome(
-        <String, Object?>{'succeededWorks': 1, 'cancelled': false},
-      );
-      expect(matched.succeeded, isTrue);
-      expect(matched.summary, 'identified');
+      test('认出来了 → succeeded / identified', () {
+        final AdminTaskOutcome matched = of(
+          const SourceScrapeReport(
+            sourceIds: <int>[1],
+            totalWorks: 1,
+            succeededWorks: 1,
+          ),
+        );
+        expect(matched.succeeded, isTrue);
+        expect(matched.summary, 'identified');
+        expect(resultOf(matched)['succeededWorks'], 1);
+        // 资料源直接认出来的：这台主机有没有 AI 不影响结论。
+        expect(
+          of(
+            const SourceScrapeReport(
+              sourceIds: <int>[1],
+              totalWorks: 1,
+              succeededWorks: 1,
+            ),
+            ai: false,
+          ).summary,
+          'identified',
+        );
+      });
 
-      final AdminTaskOutcome cancelled = scrapeAiIdentifyTaskOutcome(
-        <String, Object?>{'succeededWorks': 0, 'cancelled': true},
+      test('干净跑完但没认出来（AI 没采用 / 查无）→ succeeded / not identified', () {
+        final AdminTaskOutcome declined = of(
+          SourceScrapeReport(
+            sourceIds: const <int>[1],
+            totalWorks: 1,
+            pendingConfirmations: 1,
+            warnings: <SourceScrapeIssue>[
+              SourceScrapeIssue(
+                workTitle: 'w',
+                message: encodeVideoScrapeAiDeclinedNote(
+                  const AiVideoIdentityDecision(key: null, confidence: 0.3),
+                ),
+              ),
+            ],
+          ),
+        );
+        expect(declined.succeeded, isTrue);
+        expect(declined.summary, 'not identified');
+        final AdminTaskOutcome notFound = of(
+          SourceScrapeReport(
+            sourceIds: const <int>[1],
+            totalWorks: 1,
+            failedWorks: 1,
+            errors: <SourceScrapeIssue>[
+              scrapeIssue(VideoScrapePendingCause.notFound, '查无'),
+            ],
+          ),
+        );
+        expect(notFound.succeeded, isTrue);
+        expect(notFound.summary, 'not identified');
+        expect(resultOf(notFound)['faultedWorks'], 0);
+        expect(resultOf(notFound)['notIdentifiedWorks'], 1);
+      });
+
+      test('资料源 5xx / 写库抛错 → failed，摘要带错误', () {
+        for (final VideoScrapePendingCause cause in <VideoScrapePendingCause>[
+          VideoScrapePendingCause.providerUnavailable,
+          VideoScrapePendingCause.error,
+        ]) {
+          final AdminTaskOutcome outcome = of(
+            SourceScrapeReport(
+              sourceIds: const <int>[1],
+              totalWorks: 1,
+              failedWorks: 1,
+              errors: <SourceScrapeIssue>[scrapeIssue(cause, 'HTTP 503')],
+            ),
+          );
+          expect(outcome.succeeded, isFalse, reason: '$cause');
+          expect(outcome.summary, 'failed: 1 error: HTTP 503');
+          expect(resultOf(outcome)['faultedWorks'], 1);
+        }
+      });
+
+      test('AniDB 封禁期间作品整个被跳过（没真正跑）→ failed', () {
+        final AdminTaskOutcome outcome = of(
+          SourceScrapeReport(
+            sourceIds: const <int>[1],
+            totalWorks: 1,
+            failedWorks: 1,
+            errors: <SourceScrapeIssue>[
+              scrapeIssue(
+                VideoScrapePendingCause.providerUnavailable,
+                'AniDB banned, 1 work skipped',
+              ),
+            ],
+          ),
+        );
+        expect(outcome.succeeded, isFalse);
+        expect(outcome.summary, contains('AniDB banned'));
+      });
+
+      test('只有失败计数、没有任何错误记录的报告也不当成没出错', () {
+        final AdminTaskOutcome outcome = of(
+          const SourceScrapeReport(
+            sourceIds: <int>[1],
+            totalWorks: 1,
+            failedWorks: 1,
+          ),
+        );
+        expect(outcome.succeeded, isFalse);
+        expect(outcome.summary, contains('1 works failed'));
+      });
+
+      test('AI 请求失败 → failed（不是「AI 看过了没认出来」）', () {
+        final AdminTaskOutcome outcome = of(
+          SourceScrapeReport(
+            sourceIds: const <int>[1],
+            totalWorks: 1,
+            pendingConfirmations: 1,
+            warnings: <SourceScrapeIssue>[
+              SourceScrapeIssue(
+                workTitle: 'w',
+                message: encodeVideoScrapeAiFailedNote('timeout'),
+              ),
+            ],
+          ),
+        );
+        expect(outcome.succeeded, isFalse);
+        expect(outcome.summary, 'failed: 1 error: AI request failed: timeout');
+      });
+
+      test('这台主机没有装配 / 指派 AI：没认出来 → failed（AI 根本没被问到）', () {
+        final AdminTaskOutcome outcome = of(
+          const SourceScrapeReport(
+            sourceIds: <int>[1],
+            totalWorks: 1,
+            pendingConfirmations: 1,
+          ),
+          ai: false,
+        );
+        expect(outcome.succeeded, isFalse);
+        expect(
+          outcome.summary,
+          contains('AI identification is not configured'),
+        );
+      });
+
+      test('认出来了、但另有出错（侧车写入失败）→ succeeded，摘要带出错数', () {
+        final AdminTaskOutcome outcome = of(
+          const SourceScrapeReport(
+            sourceIds: <int>[1],
+            totalWorks: 1,
+            succeededWorks: 1,
+            errors: <SourceScrapeIssue>[
+              SourceScrapeIssue(workTitle: 'w', message: 'nfo write failed'),
+            ],
+          ),
+        );
+        expect(outcome.succeeded, isTrue);
+        expect(outcome.summary, 'identified; 1 error: nfo write failed');
+        expect(resultOf(outcome)['errors']! as List, hasLength(1));
+      });
+
+      test('被取消 → failed / cancelled', () {
+        final AdminTaskOutcome outcome = of(
+          const SourceScrapeReport(sourceIds: <int>[1], cancelled: true),
+        );
+        expect(outcome.succeeded, isFalse);
+        expect(outcome.summary, 'cancelled');
+      });
+    });
+
+    test('扫描任务：有出错且一个条目都没处理成 → failed；处理成了一部分 → succeeded 带 errors N', () {
+      final ScanSummary clean = ScanSummary()..videosAdded = 2;
+      expect(scanTaskOutcome(clean).succeeded, isTrue);
+      expect(scanTaskOutcome(clean).summary, contains('errors 0'));
+      // 空库、没出错：没有可做的，不是失败。
+      expect(scanTaskOutcome(ScanSummary()).succeeded, isTrue);
+
+      final ScanSummary rootGone = ScanSummary()
+        ..errors.add('anime: directory does not exist D:/gone');
+      final AdminTaskOutcome failed = scanTaskOutcome(rootGone);
+      expect(failed.succeeded, isFalse);
+      expect(
+        failed.summary,
+        'failed: 1 error: anime: directory does not exist D:/gone',
       );
-      expect(cancelled.succeeded, isFalse);
-      expect(cancelled.summary, 'cancelled');
+      expect((failed.result! as Map)['errors'], rootGone.errors);
+
+      final ScanSummary partial = ScanSummary()
+        ..videosSkipped = 3
+        ..errors.add('D:/a.mkv: unreadable');
+      final AdminTaskOutcome mixed = scanTaskOutcome(partial);
+      expect(mixed.succeeded, isTrue);
+      expect(mixed.summary, contains('errors 1'));
+      expect((mixed.result! as Map)['errors'], partial.errors);
+    });
+
+    test('拉模型任务：下载流结束后模型没就绪 → failed', () {
+      final AdminTaskOutcome ready = modelPullTaskOutcome(
+        'ja',
+        ready: true,
+        obtainedBytes: 10,
+        totalBytes: 10,
+      );
+      expect(ready.succeeded, isTrue);
+      expect(ready.summary, 'model ja downloaded');
+      final AdminTaskOutcome notReady = modelPullTaskOutcome(
+        'ocr:custom',
+        ready: false,
+        obtainedBytes: 4,
+        totalBytes: 10,
+      );
+      expect(notReady.succeeded, isFalse);
+      expect(notReady.summary, contains('still not ready'));
+      expect(notReady.summary, contains('4 of 10 bytes'));
+      expect((notReady.result! as Map)['ready'], isFalse);
     });
 
     test('补刮 / AI 识别：刮削没在跑时 503，不登记任务', () async {
@@ -537,3 +832,19 @@ void main() {
     });
   });
 }
+
+/// 协调器记进报告 errors 的一条带挂起原因标记的记录。
+SourceScrapeIssue scrapeIssue(VideoScrapePendingCause cause, String reason) =>
+    SourceScrapeIssue(
+      workTitle: 'w',
+      workKey: 'book:w',
+      message: encodeVideoScrapePendingNote(
+        VideoScrapePendingNote(
+          cause: cause,
+          aiOutcome: VideoScrapeAiOutcome.notAsked,
+          candidateCount: 0,
+          workKeys: const <String>['book:w'],
+          reason: reason,
+        ),
+      ),
+    );

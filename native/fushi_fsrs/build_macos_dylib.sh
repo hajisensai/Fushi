@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS 版 libfushi_fsrs.dylib（只出 Apple Silicon arm64：macOS 版不再支持 Intel Mac），
-# 给 app bundle 的 Contents/Frameworks 用（fushi/macos/bundle_fushi_fsrs.sh 在 Xcode
+# 给 app bundle 的 Contents/Frameworks 用（fushi/macos/bundle_native_libs.sh 在 Xcode
 # 构建阶段拷进去）。
 #
 # 用法: build_macos_dylib.sh
@@ -9,11 +9,12 @@
 # 环境变量 FUSHI_FSRS_ID_AUDIT_VARIANT=1（可选）：另编一份带 ID 审计的库（cargo feature `id_audit`，
 # src/store/ids.rs `audit`；外加 FUSHI_FSRS_FEATURES）到 prebuilt/macos/id_audit/libfushi_fsrs.dylib。只给本机的调试构建与测试宿主用
 # （Dart 侧 packages/fushi_srs 的 kFushiFsrsIdAuditDir：断言开着才去找它），不随包——
-# fushi/macos/bundle_fushi_fsrs.sh 只拷上一级目录里的普通库。tool/bootstrap.sh 设它；发布流水线不设，产物与以前
+# fushi/macos/bundle_native_libs.sh 只拷上一级目录里的普通库。tool/bootstrap.sh 设它；发布流水线不设，产物与以前
 # 相同。不设它重编时会删掉已有的 id_audit 目录：那份库对应的是上一次的源码，留着会被调试构建优先加载。
 #
 # 环境变量 FUSHI_FSRS_FEATURES（可选，逗号分隔）：额外的 cargo feature，只给测试用的库（dist worker、本机备库
-# 脚本带 `raw_sql`，见 build_linux_so.sh）。随包发布的构建不设它。
+# 脚本带 `raw_sql`，见 build_linux_so.sh）。随包发布的构建不设它。每份产物编完都按「这一份该带什么」核对原始
+# 通道与审计（verify_raw_sql.sh / verify_id_audit.sh，三个主机平台同一口径）。
 #
 # 部署目标与 fushi/macos/Runner.xcodeproj 的 MACOSX_DEPLOYMENT_TARGET 对齐（13.4），
 # 否则链接 Runner 时 ld 会对「dylib 比 app 要求更新的系统」报警、老系统上加载失败。
@@ -45,7 +46,8 @@ echo "==> MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET${FUSHI_FSRS_FEATURE
 # 事后 install_name_tool 改写。verify_abi.sh 按 dyld 的同一套规则静态核对对齐；下面的 dlopen
 # 冒烟只有在 macOS 27 上才测得出这一个问题。
 # build_one <产物路径> <absent|present> [额外的 cargo 参数…]：编一份并落到产物路径。两份（普通 / 带审计）共用
-# 一个 target 目录、同名产物轮流覆盖，所以每份编完立刻拷走，并核对它带不带审计（verify_id_audit.sh）。
+# 一个 target 目录、同名产物轮流覆盖，所以每份编完立刻拷走，并核对它带不带审计（verify_id_audit.sh）与原始
+# 通道（verify_raw_sql.sh：两份口径相同，都跟 FUSHI_FSRS_FEATURES 走）。
 build_one() {
   local out="$1" audit="$2"
   shift 2
@@ -63,6 +65,7 @@ build_one() {
     echo "dlopen failed: $out" >&2
     exit 1
   }
+  bash "$SCRIPT_DIR/verify_raw_sql.sh" "$out" "$want_raw"
   bash "$SCRIPT_DIR/verify_id_audit.sh" "$out" "$audit"
   lipo -info "$out"
   otool -L "$out"
@@ -70,7 +73,9 @@ build_one() {
 }
 
 rm -rf "$OUT_DIR/id_audit"
-# 普通库按 FUSHI_FSRS_FEATURES 编；它里头显式带了 id_audit 时审计应在，否则不该在。
+# 普通库按 FUSHI_FSRS_FEATURES 编；它里头显式带了 id_audit 时审计应在，否则不该在。原始通道同理。
+want_raw=absent
+case ",${FUSHI_FSRS_FEATURES:-}," in *,raw_sql,*) want_raw=present ;; esac
 main_audit=absent
 case ",${FUSHI_FSRS_FEATURES:-}," in *,id_audit,*) main_audit=present ;; esac
 build_one "$OUT_DIR/libfushi_fsrs.dylib" "$main_audit" ${FEATURES[@]+"${FEATURES[@]}"}

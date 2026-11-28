@@ -342,9 +342,10 @@ void main() {
       return res.statusCode;
     }
 
+    // 缺 token：端点表的票据门回 403 `invalid_ticket`（与错 token 同一个拒绝）。
     expect(
       await status(clip.replace(queryParameters: <String, String>{'n': '0'})),
-      401,
+      403,
     );
     expect(
       await status(clip.replace(path: '/api/library/videos/plain/bdclip.m2ts')),

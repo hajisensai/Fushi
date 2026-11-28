@@ -1,6 +1,6 @@
 // ID 审计门的自检（协议 4：native/fushi_fsrs/src/store/gen4/id_audit.rs，挂在新代每条连接上，原始通道 `G4Core::exec_raw`
-// 跑完交回）：CI 的主应用单测用 `--features id_audit` 编的库并设 FUSHI_FSRS_ID_AUDIT=1（.github/actions/test-native-linux、
-// main.yml / release.yml 的 unit-tests）。新代的 ID 列（`notes.id`、`cards.note_id` 等，声明成 BLOB / 无类型）存 16 字节
+// 跑完交回）：CI 的测试 job 加载 `--features id_audit` 编的那份库并设 FUSHI_FSRS_ID_AUDIT=1（.github/actions/host-test-libs
+// 按登记表 native/crates.json 的 id_audit 编出并导出）。新代的 ID 列（`notes.id`、`cards.note_id` 等，声明成 BLOB / 无类型）存 16 字节
 // Ref，没有协议 3 的 `srs_id(?)` 包装层：不变量是「拿 UUID **文本**去和 ID 列比较 / 写进 ID 列必报错」，而不是像发布
 // 构建那样静默查不到行。这里走 Dart 侧测试原始通道（`SrsCore.debugSelectRaw` / `debugExecRaw`）故意绑文本，证明这道门是
 // 通电的；按 ID 类型绑定（[srsIdType]，打包成 16 字节）、拿文本和按文本存 uid 的列（`collections.profile_uid`）比较照常
