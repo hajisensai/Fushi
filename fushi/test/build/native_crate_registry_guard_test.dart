@@ -82,7 +82,13 @@ void main() {
     );
     expect(
       hostTest.map((_Crate c) => c.name),
-      containsAll(<String>['fushi_compute', 'fushi_fsrs', 'fushi_music']),
+      containsAll(<String>[
+        'fushi_compute',
+        'fushi_fsrs',
+        'fushi_music',
+        // C++ 的词典引擎同样没有第二份 Dart 实现：与 Rust 库走同一条备库路径，不另起一套。
+        'fushidicts',
+      ]),
     );
     expect(
       serverLibs.map((_Crate c) => c.name),
@@ -1043,7 +1049,7 @@ void main() {
         m.group(1)!: m.group(2)!,
     };
     bool pointsAt(String job, _Crate c) =>
-        RegExp('\\b${c.name.toUpperCase()}_LIB\\b').hasMatch(job);
+        RegExp('\\b${c.envPrefix}_LIB\\b').hasMatch(job);
 
     final Set<String> seen = <String>{};
     for (final MapEntry<String, String> wf in workflows.entries) {
@@ -1197,7 +1203,7 @@ void main() {
         <String>[
           for (final _Crate c in crates)
             if (RegExp(
-              '(?<![A-Za-z0-9_])(?:${c.name}|${c.dashed}|${c.name.toUpperCase()})(?![A-Za-z0-9_])',
+              '(?<![A-Za-z0-9_])(?:${c.name}|${c.dashed}|${c.name.toUpperCase()}|${c.envPrefix})(?![A-Za-z0-9_])',
             ).hasMatch(action))
               c.name,
         ],
@@ -1321,7 +1327,7 @@ void main() {
             names.where((String n) => n.endsWith('_LIB')).toSet(),
             <String>{
               for (final _Crate c in hostTest)
-                if (!server || c.server) '${c.name.toUpperCase()}_LIB',
+                if (!server || c.server) '${c.envPrefix}_LIB',
             },
             reason: '$platform server=$server',
           );
@@ -1448,6 +1454,9 @@ final class _Crate {
       dartPackage = raw['dart_package'] as String?,
       abiSymbol = raw['abi_symbol'] as String?,
       hostTestLib = raw['host_test_lib'] == true,
+      envPrefix =
+          raw['env_prefix'] as String? ??
+          (raw['name']! as String).toUpperCase(),
       server = raw['server'] == true,
       externalSources = <String>[
         for (final Object? s
@@ -1473,6 +1482,10 @@ final class _Crate {
   final String? dartPackage;
   final String? abiSymbol;
   final bool hostTestLib;
+
+  /// `<envPrefix>_LIB` 等环境变量的前缀：crate 名大写，登记表写了 `env_prefix` 的用它
+  /// （`tool/native_crates.py` 的 `Crate.env_prefix`）。
+  final String envPrefix;
   final bool server;
   final List<String> externalSources;
 

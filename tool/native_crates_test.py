@@ -448,6 +448,32 @@ class RegistryRulesTest(FixtureTest):
         # A release build sets the variable to empty instead of leaving an inherited value in place.
         self.assertEqual(env("fushi_b", "--release"), ["FUSHI_B_FEATURES="])
 
+    def test_env_prefix_replaces_the_crate_name_in_every_variable(self) -> None:
+        # A library whose variables predate the registry (fushidicts: FUSHI_DICTS_LIB) names its prefix.
+        self.registry["crates"][1]["env_prefix"] = "FUSHI_BEE"
+        self.write_registry()
+        self.assertEqual(
+            self.tool("build-env", "fushi_b", "--with-id-audit-variant").stdout.decode().split(),
+            ["FUSHI_BEE_FEATURES=raw_sql", "FUSHI_BEE_ID_AUDIT_VARIANT=1"],
+        )
+        for crate in self.registry["crates"]:
+            crate["platforms"] = {"linux": {"artifact": f"lib{crate['name']}.so", "required": "always", "bundled_by": "app"}}
+        self.write_registry()
+        for row in self.tool("host-test-libs", "linux").stdout.decode().splitlines():
+            for rel in row.split("\t")[2:]:
+                self.write(rel, "")
+        names = [
+            line.split("=", 1)[0]
+            for line in self.tool("host-test-env", "linux", "--root", str(self.tmp)).stdout.decode().splitlines()
+        ]
+        self.assertEqual(names, ["FUSHI_A_LIB", "FUSHI_BEE_LIB", "FUSHI_BEE_ID_AUDIT"])
+        for bad, message in (("fushi_bee", "must be an upper-case variable prefix"), ("FUSHI_B", "repeats the default")):
+            self.registry["crates"][1]["env_prefix"] = bad
+            self.write_registry()
+            done = self.tool("list", check=False)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn(message, done.stderr.decode())
+
     def test_fields_the_build_scripts_do_not_honour_fail_check(self) -> None:
         # The scripts read some other crate's variable names: the fields would be silently ignored while
         # `key --features` already stamps the library as carrying the feature.
@@ -728,6 +754,11 @@ class NativeLibsSiblingCopyTest(FixtureTest):
     def setUp(self) -> None:
         super().setUp()
         self.sibling = Path(tempfile.mkdtemp(prefix="native-crates-sibling-")) / "wt"
+        # The artifact name is the registry's, not `<crate>.dll`: fushi_a ships as fushi_a_ffi.dll (the
+        # shape of the C++ dictionary engine, native/fushidicts -> fushidicts_ffi.dll).
+        for crate, artifact in zip(self.registry["crates"], ("fushi_a_ffi.dll", "fushi_b.dll")):
+            crate["platforms"] = {"windows": {"artifact": artifact, "required": "always", "bundled_by": "app"}}
+        self.write_registry()
         self.write(".gitignore", "prebuilt/\n")
         self.commit("ignore")
         self.git("worktree", "add", "-q", "--detach", str(self.sibling))
@@ -739,7 +770,7 @@ class NativeLibsSiblingCopyTest(FixtureTest):
     def libraries(self) -> Dict[str, str]:
         """Repo-relative library -> the tree its stamp names (the key with the test features)."""
         libs = {
-            "native/fushi_a/prebuilt/windows-x64/fushi_a.dll": self.key("fushi_a", "--features"),
+            "native/fushi_a/prebuilt/windows-x64/fushi_a_ffi.dll": self.key("fushi_a", "--features"),
             "native/fushi_b/prebuilt/windows-x64/fushi_b.dll": self.key("fushi_b", "--features"),
             "native/fushi_b/prebuilt/windows-x64/id_audit/fushi_b.dll": self.key("fushi_b", "--features"),
         }

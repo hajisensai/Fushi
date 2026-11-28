@@ -7,7 +7,6 @@
     "`python tool/native_crates.py wiring --shrink`. Growth is refused: derive from the registry instead."
   ],
   "per_crate_files": [
-    ".github/actions/fushidicts-linux/action.yml",
     ".github/actions/setup-fushi-anki-sync/action.yml",
     ".github/actions/setup-fushi-compute/action.yml",
     ".github/workflows/native-compute-gate.yml",
@@ -73,7 +72,9 @@
     "native/fushi_web_core/build_macos_dylib.sh",
     "native/fushi_web_core/build_windows_dll.ps1",
     "native/fushi_web_core/verify_abi.sh",
-    "native/fushidicts/build_linux_so.sh"
+    "native/fushidicts/build_linux_so.sh",
+    "native/fushidicts/build_macos_dylib.sh",
+    "native/fushidicts/build_windows_dll.ps1"
   ],
   "multi_crate_files": {
     ".github/actions/native-artifact-store/action.yml": [
@@ -110,8 +111,7 @@
     ],
     ".github/workflows/main.yml": [
       "fushi_rwkv",
-      "fushi_torrent",
-      "fushidicts"
+      "fushi_torrent"
     ],
     ".github/workflows/native-cache-warm.yml": [
       "fushi_anki_sync",

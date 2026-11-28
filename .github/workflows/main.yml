@@ -47,7 +47,6 @@ on:
       - '.github/actions/gen-shader-bundles/**'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'
-      - '.github/actions/fushidicts-linux/**'
       - '.github/actions/android-native-libs/**'
       # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
       - '.github/actions/native-store-names/names.sh'
@@ -170,7 +169,7 @@ jobs:
         fi
         run false "no Flutter GPU rendering change"
 
-  # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库。
+  # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
   # 只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
   # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
@@ -186,24 +185,8 @@ jobs:
         upload-artifact: host-test-libs-linux-x64
         rust-cache: 'true'
 
-  # 词典引擎（native/fushidicts）Linux .so：packages/fushi_dictionary 的真原生库测试
-  # （background_tokenize_native_test.dart 的后台查词 / redirect 标记迁移两组）缺库直接失败、
-  # 不 skip，所以 packages/*/test 的 runner 要它。与 host-test-libs 并行编一次、以 artifact 下发。
-  fushidicts-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/fushidicts-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: fushidicts-linux-x64
-        path: native/fushidicts/prebuilt/linux-x64/libfushidicts_ffi.so
-        if-no-files-found: error
-        retention-days: 3
-
   build:
-    needs: [plan, host-test-libs, fushidicts-linux]
+    needs: [plan, host-test-libs]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -326,12 +309,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
-    - name: Fetch fushidicts linux-x64 library (hard dependency of the package tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: fushidicts-linux-x64
-        path: native/fushidicts/prebuilt/linux-x64
-    # 包测试要的 Rust 库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道）就是上面下载的那批主机测试库；
+    # 包测试要的原生库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道、词典引擎 fushidicts）就是上面下载的那批主机测试库；
     # Android 验证构建要的 .so 由下面的 android-native-libs 备。
     # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
     # （plan 的 packages 输出；全量时恒为 true）。
@@ -350,8 +328,6 @@ jobs:
 
     - name: Run package tests
       if: needs.plan.outputs.packages == 'true'
-      env:
-        FUSHI_DICTS_LIB: ${{ github.workspace }}/native/fushidicts/prebuilt/linux-x64/libfushidicts_ffi.so
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
