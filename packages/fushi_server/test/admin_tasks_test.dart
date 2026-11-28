@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:fushi_cli/fushi_cli.dart' show processTaskEpoch;
+import 'package:fushi_cli/fushi_cli.dart' show processLocalEpoch;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -39,7 +39,7 @@ void main() {
       expect(r.started, isTrue);
       // id 带本进程的纪元：服务端重启后（空表）旧 id 查不到，也不会被新任务撞上。
       final String id = r.task.id;
-      expect(id, startsWith('task-$processTaskEpoch-'));
+      expect(id, startsWith('task-$processLocalEpoch-'));
       expect(AdminTasks()[id], isNull);
       expect(r.task.toJson(), containsPair('state', 'running'));
       expect(r.task.toJson().containsKey('finishedAt'), isFalse);

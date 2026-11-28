@@ -15,7 +15,7 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
+import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
 
 /// 任务状态。[done] / [failed] / [cancelled] 是终态。
 enum SettingsCliTaskStatus { running, done, failed, cancelled }
@@ -169,7 +169,7 @@ class SettingsCliTaskRegistry {
   }) {
     final int now = _now().millisecondsSinceEpoch;
     final SettingsCliTask task = SettingsCliTask._(
-      id: newProcessTaskId(kind),
+      id: newProcessLocalId(kind),
       kind: kind,
       createdAt: now,
     );

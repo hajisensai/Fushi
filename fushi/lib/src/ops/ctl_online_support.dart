@@ -3,12 +3,11 @@
 /// - [OnlineCtlKind]：`--kind manga|anime|novel` 的解析；
 /// - [parseCtlIndexRanges]：`--chapters 1-10,15,20-` 的解析；
 /// - [CtlOnlineTaskRegistry]：CLI 发起、没有现成下载中心承载的长任务（LNReader 整本下载）；
-/// - [CtlDiscoveryResultCache]：`discover search` 的结果按短 id 暂存，供 `discover get` 取回；
 /// - [homeTabFromCtlName] / [kCtlNavigationNames]：`nav go <页面>` 的名字表；
 /// - [resolveCtlPlaybackTarget]：`play --target video|audiobook` 的选择。
 library;
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, newProcessTaskId;
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, newProcessLocalId;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -154,7 +153,7 @@ class CtlOnlineTaskRegistry {
     required int total,
   }) {
     final CtlOnlineTask task = CtlOnlineTask(
-      id: newProcessTaskId('t'),
+      id: newProcessLocalId('t'),
       kind: kind,
       title: title,
       total: total,
@@ -200,31 +199,6 @@ class CtlOnlineTaskRegistry {
       _tasks.remove(task);
     }
   }
-}
-
-/// `discover search` 的结果按短 id（`r1`、`r2`…）暂存，`discover get <id>` 取回原对象。
-///
-/// 发现条目没有跨进程稳定的短身份（源内 id 常是整条 URL），而下载必须拿到搜索时
-/// 的原对象（带已物化的 payload），所以由 app 进程持有、按 LRU 保留最近 [capacity] 条。
-class CtlDiscoveryResultCache<T> {
-  CtlDiscoveryResultCache({this.capacity = 500});
-
-  final int capacity;
-  final Map<String, T> _byId = <String, T>{};
-  int _next = 0;
-
-  String put(T value) {
-    final String id = 'r${++_next}';
-    _byId[id] = value;
-    while (_byId.length > capacity) {
-      _byId.remove(_byId.keys.first);
-    }
-    return id;
-  }
-
-  T? operator [](String id) => _byId[id];
-
-  int get length => _byId.length;
 }
 
 /// `nav go` 接受的页面名 → 顶层页签（含别名）。

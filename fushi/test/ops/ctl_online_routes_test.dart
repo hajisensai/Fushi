@@ -419,18 +419,6 @@ void main() {
     });
   });
 
-  test('CtlDiscoveryResultCache：短 id 与容量', () {
-    final CtlDiscoveryResultCache<String> cache =
-        CtlDiscoveryResultCache<String>(capacity: 2);
-    final String a = cache.put('a');
-    final String b = cache.put('b');
-    final String c = cache.put('c');
-    expect(<String>[a, b, c], <String>['r1', 'r2', 'r3']);
-    expect(cache[a], isNull);
-    expect(cache[c], 'c');
-    expect(cache.length, 2);
-  });
-
   group('导航名', () {
     test('每个顶层页签的规范名都能解析回自己', () {
       for (final HomeTab tab in HomeTab.values) {

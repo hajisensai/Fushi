@@ -719,15 +719,15 @@ void main() {
     });
   });
 
-  group('newProcessTaskId（进程内任务登记表共用的任务 id）', () {
+  group('newProcessLocalId（进程内任务登记表共用的任务 id）', () {
     test('带本进程的纪元；同一进程里不重号，前缀只是种类', () {
-      final String a = newProcessTaskId('t');
-      final String b = newProcessTaskId('t');
-      final String c = newProcessTaskId('vj');
+      final String a = newProcessLocalId('t');
+      final String b = newProcessLocalId('t');
+      final String c = newProcessLocalId('vj');
       expect(<String>{a, b, c}, hasLength(3));
-      expect(processTaskEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
-      expect(a, startsWith('t-$processTaskEpoch-'));
-      expect(c, startsWith('vj-$processTaskEpoch-'));
+      expect(processLocalEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
+      expect(a, startsWith('t-$processLocalEpoch-'));
+      expect(c, startsWith('vj-$processLocalEpoch-'));
       // 各登记表共用一条序号：不同种类之间也不重。
       expect(
         <String>{a, b, c}.map((String id) => id.split('-').last).toSet(),
@@ -736,8 +736,8 @@ void main() {
     });
 
     test('另一个进程（isolate）的纪元不同：旧进程发出的 id 在新进程里造不出来', () async {
-      final String other = await Isolate.run(() => processTaskEpoch);
-      expect(other, isNot(processTaskEpoch));
+      final String other = await Isolate.run(() => processLocalEpoch);
+      expect(other, isNot(processLocalEpoch));
     });
   });
 

@@ -233,7 +233,7 @@ class MusicAudioCdJobs {
       last?.status == MusicAudioCdJobStatus.running ? last : null;
 
   MusicAudioCdJob start(String dir, int now) =>
-      last = MusicAudioCdJob(newProcessTaskId('audio-cd'), dir, now);
+      last = MusicAudioCdJob(newProcessLocalId('audio-cd'), dir, now);
 }
 
 /// 歌词导出格式（`FushiLyrics.export` 认的两种：ttml 无损，lrc 丢声部 / 和声 / 注音）。

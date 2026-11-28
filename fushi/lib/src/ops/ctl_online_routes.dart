@@ -61,6 +61,7 @@ import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/ops/ctl_online_filters.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult;
@@ -178,9 +179,9 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   ];
 }
 
-/// 发现结果暂存（进程内，见 [CtlDiscoveryResultCache]）。
-final CtlDiscoveryResultCache<DiscoveryResourceItem> _discoveryResults =
-    CtlDiscoveryResultCache<DiscoveryResourceItem>();
+/// 发现结果暂存（进程内，见 [CtlResultCache]）。
+final CtlResultCache<DiscoveryResourceItem> _discoveryResults =
+    CtlResultCache<DiscoveryResourceItem>('r');
 
 class _OnlineCtl {
   _OnlineCtl(this.context);
@@ -1127,16 +1128,23 @@ class _OnlineCtl {
           for (final int i in picked)
             if (!ordered[i].locked) ordered[i],
         ];
-        await appModel.mangaDownloadService.enqueueChapters(
-          entry: entry,
-          chapters: pending,
-          autoOcr: appModel.mangaDownloadAutoOcr,
-        );
+        final List<MangaDownloadJobRow> jobs = await appModel
+            .mangaDownloadService
+            .enqueueChapters(
+              entry: entry,
+              chapters: pending,
+              autoOcr: appModel.mangaDownloadAutoOcr,
+            );
         return <String, Object?>{
           'kind': kind.name,
           'bookKey': row.bookKey,
           'title': entry.series.title,
           'queued': pending.length,
+          // 这一批的身份：同一本书可以再入队别的批次，「这次入队了哪些任务」只有
+          // 这里知道（任务状态汇总与撤销都只认这份 id，见 opOnlineDownloadTaskIdOf）。
+          'jobIds': <String>[
+            for (final MangaDownloadJobRow job in jobs) job.jobId,
+          ],
           'lockedSkipped': picked.length - pending.length,
         };
       case OnlineCtlKind.anime:

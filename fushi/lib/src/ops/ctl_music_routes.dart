@@ -199,7 +199,7 @@ class MusicScrapeJobs {
       last?.status == MusicScrapeJobStatus.running ? last : null;
 
   MusicScrapeJob start(int now) =>
-      last = MusicScrapeJob(newProcessTaskId('music-scrape'), now);
+      last = MusicScrapeJob(newProcessLocalId('music-scrape'), now);
 }
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起

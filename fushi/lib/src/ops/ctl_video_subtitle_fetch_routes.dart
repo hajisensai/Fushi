@@ -12,8 +12,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_video_support.dart'
-    show CtlVideoCandidateCache;
+import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -65,8 +64,8 @@ class CtlVideoSubtitleFetchHandlers {
   final String? Function(String seriesKey) seriesLanguage;
   final bool Function() videoModuleEnabled;
 
-  final CtlVideoCandidateCache<CtlSubtitleSearchHit> _hits =
-      CtlVideoCandidateCache<CtlSubtitleSearchHit>('vs');
+  final CtlResultCache<CtlSubtitleSearchHit> _hits =
+      CtlResultCache<CtlSubtitleSearchHit>('vs');
 
   void _requireVideoModule() {
     if (!videoModuleEnabled()) {

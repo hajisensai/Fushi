@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_cli/fushi_cli.dart' show processTaskEpoch;
+import 'package:fushi_cli/fushi_cli.dart' show processLocalEpoch;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
@@ -10,16 +10,18 @@ import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 
-/// 进程内任务登记表的任务 id 跨进程唯一（`newProcessTaskId`）。
+/// 进程内登记表 / 结果暂存发的 id 跨进程唯一（`newProcessLocalId`）。
 ///
-/// 任务 id 会被存档的 AI 对话记下来，续接时按它重新读状态。登记表若各自从 1 数起
-/// （`t1` / `vj1` / `direct:0`），app 重启后别的任务会拿到同一个 id，续接的对话就把
-/// 那个不相干任务的结果认成自己的。这里逐个登记表钉住：发出的 id 带本进程的纪元，
-/// 换一张新表（= 重启后的空表）拿旧形状的 id 也查不到。
+/// 这些 id 会被存档的 AI 对话、CLI 用户记下来，之后按它重新读状态 / 取结果。发号的
+/// 地方若各自从 1 数起（`t1` / `vj1` / `direct:0` / `r1` / `vw1`），app 重启后别的对象
+/// 会拿到同一个 id，持有者就把那个不相干对象认成自己的。这里逐个钉住：发出的 id
+/// 带本进程的纪元，换一张新表（= 重启后的空表）拿旧形状的 id 也查不到。
+/// 「不许自己写计数器」本身由 process_local_id_guard_test.dart 守。
 void main() {
-  final Matcher ofThisProcess = contains('-$processTaskEpoch-');
+  final Matcher ofThisProcess = contains('-$processLocalEpoch-');
 
   test('在线源任务（online.source.download 的小说下载）', () {
     final CtlOnlineTaskRegistry registry = CtlOnlineTaskRegistry();
@@ -38,6 +40,32 @@ void main() {
     expect(first.id, isNot(anyOf('t1', a.id, b.id)));
     expect(restarted.byId('t1'), isNull);
     expect(restarted.byId(a.id), isNull);
+  });
+
+  test('结果暂存（discover / 视频发现作品与资源 / 在线字幕候选 / 整理撤销回执）', () {
+    final CtlResultCache<String> cache = CtlResultCache<String>(
+      'vw',
+      capacity: 2,
+    );
+    final String a = cache.put('a');
+    final String b = cache.put('b');
+    expect(a, startsWith('vw-$processLocalEpoch-'));
+    expect(b, isNot(a));
+    expect(cache[' $a '], 'a', reason: 'CLI 传来的 id 两端可能带空白');
+    final String c = cache.put('c');
+    expect(cache[a], isNull, reason: '超出容量丢最旧的');
+    expect(cache[b], 'b');
+    expect(cache[c], 'c');
+    expect(cache.length, 2);
+    expect(cache.take(b), 'b');
+    expect(cache[b], isNull, reason: '取走的回执不能再取第二次');
+    // 重启后的新暂存：旧对话 / CLI 用户记着的 id（不管新旧形状）都查不到，而不是
+    // 落到新进程里的第一条结果上。
+    final CtlResultCache<String> restarted = CtlResultCache<String>('vw');
+    final String first = restarted.put('other');
+    expect(first, isNot(anyOf('vw1', a, b, c)));
+    expect(restarted['vw1'], isNull);
+    expect(restarted[c], isNull);
   });
 
   test('视频页任务', () {

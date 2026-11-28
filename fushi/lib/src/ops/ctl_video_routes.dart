@@ -55,6 +55,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
+import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fetch_routes.dart';
@@ -113,13 +114,13 @@ List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
 }
 
 /// `video discover` 的作品结果（`vw1`…）。
-final CtlVideoCandidateCache<VideoDiscoveryItem> _discoveredWorks =
-    CtlVideoCandidateCache<VideoDiscoveryItem>('vw');
+final CtlResultCache<VideoDiscoveryItem> _discoveredWorks =
+    CtlResultCache<VideoDiscoveryItem>('vw');
 
 /// `video resources` 的资源候选（`vr1`…），连同作品身份快照与封面一起暂存——
 /// 入队时要的正是搜索那一刻的身份（资源搜索页提交时同样带当时的 media）。
-final CtlVideoCandidateCache<_ResourceEntry> _discoveredResources =
-    CtlVideoCandidateCache<_ResourceEntry>('vr');
+final CtlResultCache<_ResourceEntry> _discoveredResources =
+    CtlResultCache<_ResourceEntry>('vr');
 
 /// AI 资源搜索里一条候选的学习适用性（反馈 nvXct9coD5）。
 typedef VideoResourceLearningFit = ({

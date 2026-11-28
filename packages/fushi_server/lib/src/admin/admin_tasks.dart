@@ -12,7 +12,7 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
+import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
 
 /// 任务状态（线上值就是枚举名）。
 enum AdminTaskState {
@@ -138,7 +138,7 @@ class AdminTasks {
     if (existing != null) return (task: existing, started: false);
     final AdminTask task = AdminTask._(
       // id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
-      id: newProcessTaskId('task'),
+      id: newProcessLocalId('task'),
       kind: kind,
       subject: subject,
       startedAt: _clock(),

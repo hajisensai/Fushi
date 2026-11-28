@@ -22,7 +22,7 @@ export 'src/ctl_server.dart';
 export 'src/mcp/mcp_http.dart';
 export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
-export 'src/process_task_id.dart';
+export 'src/process_local_id.dart';
 export 'src/ops/fushi_op.dart';
 export 'src/ops/op_catalog.dart';
 export 'src/ops/op_routes.dart';

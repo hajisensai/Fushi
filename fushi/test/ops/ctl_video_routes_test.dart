@@ -260,23 +260,6 @@ void main() {
     });
   });
 
-  group('CtlVideoCandidateCache', () {
-    test('带前缀的递增短 id，超出容量丢最旧的', () {
-      final CtlVideoCandidateCache<String> cache =
-          CtlVideoCandidateCache<String>('vw', capacity: 2);
-      final String a = cache.put('a');
-      final String b = cache.put('b');
-      expect(a, 'vw1');
-      expect(b, 'vw2');
-      expect(cache[' vw1 '], 'a');
-      final String c = cache.put('c');
-      expect(c, 'vw3');
-      expect(cache['vw1'], isNull);
-      expect(cache['vw2'], 'b');
-      expect(cache.length, 2);
-    });
-  });
-
   test('补齐系列关系 JSON：有 TMDB 时带 tmdb 计数，没配时不带', () {
     expect(
       videoSeriesRelationRefreshJson((
@@ -448,7 +431,7 @@ void main() {
 
       final Map<String, Object?> json = ctlVideoConfirmationJson(pending!);
       final String id = json['id']! as String;
-      expect(id, startsWith('sc'));
+      expect(id, startsWith('sc-$processLocalEpoch-'));
       expect(ctlVideoConfirmationId(pending), id, reason: '同一项多次读到同一个 id');
       expect(json['work'], 'Ambiguous');
       expect((json['candidates']! as List<Object?>).length, 2);
@@ -837,7 +820,7 @@ void main() {
       final VideoRemoteJob job = registry.register(
         VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
       );
-      expect(job.id, startsWith('vj-$processTaskEpoch-'));
+      expect(job.id, startsWith('vj-$processLocalEpoch-'));
       expect(registry[job.id], same(job));
       expect(registry['vj1'], isNull, reason: '别的进程发出的 id 查不到');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), same(job));
