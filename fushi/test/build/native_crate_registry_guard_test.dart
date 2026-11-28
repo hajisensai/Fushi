@@ -975,6 +975,11 @@ void main() {
                 '$id 跑 flutter test，必须正好用一次 '
                 '`uses: ./.github/actions/host-test-libs`（读登记表备库并导出 <CRATE>_LIB）',
           );
+          expect(
+            uses.single.start,
+            lessThan(testCommand.firstMatch(job.value)!.start),
+            reason: '$id：库必须在第一条测试命令之前备好',
+          );
           final Map<String, String> inputs = inputsOf(uses.single);
           expect(
             inputs['server'] == 'true',

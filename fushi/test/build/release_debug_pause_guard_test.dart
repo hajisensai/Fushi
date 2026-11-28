@@ -100,8 +100,7 @@ void main() {
       );
     }
     for (final String job in <String>[
-      'web-core-linux',
-      'test-native-linux',
+      'host-test-libs',
       'fushidicts-linux',
       'tests',
     ]) {
