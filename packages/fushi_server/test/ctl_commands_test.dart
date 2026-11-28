@@ -468,12 +468,22 @@ void main() {
             'sectionIndex': 3,
             'normCharOffset': 1200,
           },
+          <String, Object?>{
+            'kind': 'manga_chapters',
+            'key': 'mihon-abc',
+            'title': '作品 A',
+            'updatedAtMs': 1690000000000,
+            'createdAtMs': 1690000000000,
+            'chapterCount': 3,
+            'readChapterCount': 1,
+          },
         ],
       };
       expect(await ctl(<String>['progress-only']), 0, reason: '$err');
       expect('$out', contains('2 / 20000'));
       expect('$out', contains('video/ep01  1:02:03'));
       expect('$out', contains('吾輩 上  §4 +1200'));
+      expect('$out', contains('manga_chapters  mihon-abc  「作品 A」  3 '));
       // 没有 --yes / 缺 key：用法错误，不发请求。
       expect(
         await ctl(<String>['progress-only', 'rm', 'video', 'video/ep01']),
@@ -518,6 +528,12 @@ void main() {
         '1:01',
       );
       expect(progressOnlyPositionText(<String, Object?>{'kind': 'video'}), '-');
+      final String manga = progressOnlyPositionText(<String, Object?>{
+        'kind': 'manga_chapters',
+        'chapterCount': 12,
+        'readChapterCount': 9,
+      });
+      expect(manga, anyOf('12 章 · 已读 9', '12 ch · 9 read'));
     });
 
     test('未知动作 / 空动作 = 用法错误，不发请求', () async {

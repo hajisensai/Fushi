@@ -6,6 +6,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_progress_only.dart';
@@ -219,6 +220,55 @@ void main() {
     );
   });
 
+  test('在线源漫画章记录：一部作品一行（作品名、章数、已读数），按 manga_chapters 删整部', () async {
+    const String mangaKey = 'mihon-0123456789abcdef0123456789abcdef';
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final MangaChapterProgressMerge created = await svc
+        .mergeMangaChapterProgressChecked(
+          mangaKey,
+          <String, RemoteMangaChapterState>{
+            '/chapter/1': RemoteMangaChapterState(
+              lastPage: 19,
+              lastFraction: -1,
+              pageCount: 20,
+              readAt: now - 5000,
+              updatedAtMs: now - 5000,
+            ),
+            '/chapter/2': RemoteMangaChapterState(
+              lastPage: 4,
+              lastFraction: -1,
+              pageCount: null,
+              readAt: null,
+              updatedAtMs: now - 4000,
+            ),
+          },
+          createProgressOnly: true,
+          title: '作品 A',
+        );
+    expect(created.states, hasLength(2));
+
+    final ({int status, Map<String, dynamic> json}) list = await call(
+      'GET',
+      kAdminProgressOnlyPath,
+    );
+    expect(list.json['count'], 1);
+    final Map<Object?, Object?> row =
+        (list.json['records'] as List).single! as Map<Object?, Object?>;
+    expect(row['kind'], 'manga_chapters');
+    expect(row['key'], mangaKey);
+    expect(row['title'], '作品 A');
+    expect(row['chapterCount'], 2);
+    expect(row['readChapterCount'], 1);
+    expect(row['updatedAtMs'], now - 4000);
+
+    final String path =
+        '$kAdminProgressOnlyPath/manga_chapters/${Uri.encodeComponent(mangaKey)}';
+    expect((await call('DELETE', path)).status, 200);
+    expect((await call('DELETE', path)).status, 404);
+    expect(await db.getProgressOnlyMangaChapters(mangaKey), isEmpty);
+    expect((await call('GET', kAdminProgressOnlyPath)).json['count'], 0);
+  });
+
   test('删除：不认识的种类 400，缺 key 404', () async {
     expect(
       (await call('DELETE', '$kAdminProgressOnlyPath/manga/x')).status,
@@ -333,7 +383,7 @@ void main() {
         adminWebUiHtml,
         contains(
           "if(!await ask(T('删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。', "
-          'b.dataset.poKey), true)) return;',
+          'b.dataset.poLabel), true)) return;',
         ),
       );
       expect(
@@ -349,7 +399,25 @@ void main() {
       );
       expect(
         adminWebUiHtml,
-        contains(r'data-po-kind="${esc(x.kind)}" data-po-key="${esc(x.key)}"'),
+        contains(
+          r'data-po-kind="${esc(x.kind)}" data-po-key="${esc(x.key)}" '
+          r'data-po-label="${esc(x.title||x.key)}"',
+        ),
+      );
+    });
+
+    test('在线源漫画：种类标签、章数位置、作品名转义后放在键上面', () {
+      expect(adminWebUiHtml, contains("manga_chapters:[T('在线源漫画'),'manga']"));
+      expect(
+        adminWebUiHtml,
+        contains(
+          "r.kind==='manga_chapters' ? T('{0} 章 · 已读 {1}', "
+          'r.chapterCount??0, r.readChapterCount??0)',
+        ),
+      );
+      expect(
+        adminWebUiHtml,
+        contains(r'<div class="po-key">${esc(x.title)}</div>'),
       );
     });
 

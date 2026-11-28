@@ -24,7 +24,7 @@
 ///                     | anki login --user u [--endpoint e] [--accept-ankiweb]（密码读 stdin）
 ///                     | anki logout [--discard-unsynced] | anki config '<json>'
 /// fushi_server ctl profiles [ls] | profiles share|rm <id>
-/// fushi_server ctl progress-only [ls] | progress-only rm <book|audiobook|video> <key> --yes
+/// fushi_server ctl progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes
 /// fushi_server ctl p2p
 /// fushi_server ctl raw <GET|POST|PUT|DELETE> </api/admin/...> ['<json>']
 /// ```
@@ -253,7 +253,7 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  复习库换代（协议 3 → 新代）：状态与处置说明 / 开始或重跑 / 叫停
   srs retained [status] | delete --yes     旧版本保留副本：状态 / 立即删除（不可撤销）
   profiles [ls] | share|rm <id>
-  progress-only [ls] | rm <book|audiobook|video> <key> --yes
+  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
                                            替已配对设备记着的、本机库里没有的条目的进度：
                                            列出 / 删除一条（还留着它的设备下次同步会重建）
   backup [ls] | create [--no-documents] | rm <name>
@@ -307,7 +307,7 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  Review library upgrade (protocol 3 -> current): state and advice / start or rerun / stop
   srs retained [status] | delete --yes     Old-version retained copy: state / delete now (cannot be undone)
   profiles [ls] | share|rm <id>
-  progress-only [ls] | rm <book|audiobook|video> <key> --yes
+  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
                                            Progress kept for paired devices' items this server's library
                                            lacks: list / delete one (a device that still has it recreates it)
   backup [ls] | create [--no-documents] | rm <name>
@@ -1230,7 +1230,7 @@ _CtlRequest? _parseAction(
           );
       }
       return usage(
-        'progress-only [ls] | progress-only rm <book|audiobook|video> <key> --yes',
+        'progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes',
       );
 
     case 'backup':
@@ -1586,13 +1586,28 @@ void _renderProgressOnly(Object? response, StringSink out) {
         ? DateTime.fromMillisecondsSinceEpoch(updated).toIso8601String()
         : '-';
     out.writeln(
-      '  ${r['kind']}  ${r['key']}  ${progressOnlyPositionText(r)}  $when',
+      '  ${r['kind']}  ${r['key']}${_progressOnlyTitle(r)}  '
+      '${progressOnlyPositionText(r)}  $when',
     );
   }
 }
 
-/// 一条 progress-only 记录的位置：书 `§<节序号> +<偏移>`（节序号从 1 数），有声书 / 视频 `h:mm:ss`。
+/// 在线源漫画记录的作品名（书键是哈希）：`  「名字」`；没有名字的记录与其它种类为空串。
+String _progressOnlyTitle(Map<Object?, Object?> record) {
+  final Object? title = record['title'];
+  return title is String && title.isNotEmpty ? '  「$title」' : '';
+}
+
+/// 一条 progress-only 记录的位置：书 `§<节序号> +<偏移>`（节序号从 1 数），有声书 / 视频 `h:mm:ss`，
+/// 在线源漫画「N 章 · 已读 M」。
 String progressOnlyPositionText(Map<Object?, Object?> record) {
+  if (record['kind'] == 'manga_chapters') {
+    final Object? chapters = record['chapterCount'];
+    final Object? read = record['readChapterCount'];
+    final String n = chapters is int ? '$chapters' : '-';
+    final String m = read is int ? '$read' : '-';
+    return tr('$n 章 · 已读 $m', '$n ch · $m read');
+  }
   if (record['kind'] == 'book') {
     final Object? section = record['sectionIndex'];
     final Object? offset = record['normCharOffset'];

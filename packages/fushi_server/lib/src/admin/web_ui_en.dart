@@ -582,8 +582,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
 
   // ── 仅进度记录 ──
   '仅进度记录': 'Progress-only records',
-  '已配对设备上有、本机库里没有的书、有声书与视频，本机替它们记着阅读 / 播放进度，几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。':
-      'For books, audiobooks and videos that paired devices have but this server\'s library does not, the server keeps their reading / playback progress so the devices can pick up where each other left off. Records never expire. If the same item is later added to this server\'s library, its progress moves into the item and the record goes away.',
+  '已配对设备上有、本机库里没有的书、有声书、视频与在线源漫画，本机替它们记着阅读 / 播放进度（在线源漫画按章记），几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。':
+      'For books, audiobooks, videos and online-source manga that paired devices have but this server\'s library does not, the server keeps their reading / playback progress (per chapter for online-source manga) so the devices can pick up where each other left off. Records never expire. If the same item is later added to this server\'s library, its progress moves into the item and the record goes away.',
   '删除只清掉本机这一条记录；仍留着这个条目的设备下次同步进度时会重新建立。':
       'Deleting removes only the record on this server. A device that still has the item creates it again the next time it syncs progress.',
   '本机的互联库服务不支持仅进度记录':
@@ -591,13 +591,15 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '记录数 {0} / {1}': 'Records: {0} / {1}',
   // 类型列用库分区名（复数），表头写「所属库」，单条记录读作 Library: Books。
   '所属库': 'Library',
-  '还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里':
-      'No progress-only records yet. They appear here when paired devices sync progress for books, audiobooks or videos that are not in this server\'s library',
+  '还没有仅进度记录：已配对设备同步本机库里没有的书、有声书、视频或在线源漫画的进度时会出现在这里':
+      'No progress-only records yet. They appear here when paired devices sync progress for books, audiobooks, videos or online-source manga that are not in this server\'s library',
   '条目': 'Item',
   '位置': 'Position',
   '最后更新': 'Last updated',
   '建立于': 'Created',
   '第 {0} 节 · 偏移 {1}': 'Section {0} · offset {1}',
+  '在线源漫画': 'Online-source manga',
+  '{0} 章 · 已读 {1}': '{0} chapters · {1} read',
   '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
       'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
 

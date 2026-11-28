@@ -1,11 +1,12 @@
 /// admin API 的 progress-only 记录端点（`/api/admin/progress-only`）：互联 host 替已配对设备
-/// 记着的、本机库里**没有**的书 / 有声书 / 视频的进度（设计稿
-/// `docs/specs/2026-11-28-progress-only-books-design.md` §8）。
+/// 记着的、本机库里**没有**的书 / 有声书 / 视频的进度，以及在线源章节式漫画的每章状态（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §8 / §7.7）。
 ///
 /// - `GET    /api/admin/progress-only`               全部记录（新改的在前）+ 条数 + 上限：
 ///                                                    `{"supported": true, "count": n, "limit": 20000,
 ///                                                    "records": [ProgressOnlyRecordInfo.toJson()…]}`；
-/// - `DELETE /api/admin/progress-only/<kind>/<key>`  删一条（`kind` = book / audiobook / video；
+/// - `DELETE /api/admin/progress-only/<kind>/<key>`  删一条（`kind` = book / audiobook / video /
+///                                                    manga_chapters（一部作品连同全部章）；
 ///                                                    `key` 整段 URL 编码，可含 `/`、空格、CJK）：
 ///                                                    删了回 `{"ok": true}`，没有这条回 404。
 ///

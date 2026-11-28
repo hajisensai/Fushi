@@ -267,7 +267,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <section id="s-progress">
 <div class="card"><div class="card-head"><div class="card-head-copy"><h2 class="kit-title-medium">仅进度记录</h2><p class="kit-supporting" id="po-count"></p></div><button class="text-button" id="btn-po-refresh"><span class="msr-slot" data-fushi-icon="refresh"></span>刷新</button></div>
 <div id="po-list"><div class="skeleton"></div></div></div>
-<p class="note">已配对设备上有、本机库里没有的书、有声书与视频，本机替它们记着阅读 / 播放进度，几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。</p>
+<p class="note">已配对设备上有、本机库里没有的书、有声书、视频与在线源漫画，本机替它们记着阅读 / 播放进度（在线源漫画按章记），几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。</p>
 <p class="note">删除只清掉本机这一条记录；仍留着这个条目的设备下次同步进度时会重新建立。</p>
 </section>
 
@@ -1438,10 +1438,11 @@ function renderDictionaries(r){
 // 清单最多两万条：只在进页 / 刷新 / 删除后拉，不跟 2.5 秒轮询。条目键可含 CJK、空格、`/`：进 HTML 一律 esc，
 // 进请求路径一律 encodeURIComponent（`video/ep01` 的 `/` 编成 %2F，服务端只按第一个 `/` 切 kind）。
 let poLoaded=false;
-const PO_KIND = {book:[T('书'),'book'], audiobook:[T('有声书'),'audio'], video:[T('视频'),'video']};
+const PO_KIND = {book:[T('书'),'book'], audiobook:[T('有声书'),'audio'], video:[T('视频'),'video'], manga_chapters:[T('在线源漫画'),'manga']};
 // 毫秒 → h:mm:ss（不足一小时 m:ss）。
 const fmtClock = (ms) => { const t=Math.max(0, Math.floor(Number(ms||0)/1000)); const h=Math.floor(t/3600), m=Math.floor(t%3600/60), sec=t%60; const pad=(n)=>String(n).padStart(2,'0'); return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`; };
-const poPosition = (r) => r.kind==='book' ? T('第 {0} 节 · 偏移 {1}', Number(r.sectionIndex||0)+1, r.normCharOffset??0) : fmtClock(r.positionMs);
+// 在线源漫画按章记：显示记着的章数与读完的章数（书键是哈希，作品名另起一行放在键上面）。
+const poPosition = (r) => r.kind==='book' ? T('第 {0} 节 · 偏移 {1}', Number(r.sectionIndex||0)+1, r.normCharOffset??0) : r.kind==='manga_chapters' ? T('{0} 章 · 已读 {1}', r.chapterCount??0, r.readChapterCount??0) : fmtClock(r.positionMs);
 async function loadProgressOnly(){ renderProgressOnly(await api('progress-only')); }
 function renderProgressOnly(r){
   poLoaded=true;
@@ -1449,17 +1450,17 @@ function renderProgressOnly(r){
   if (!r.supported){ $('#po-count').textContent=''; list.innerHTML=empty(T('本机的互联库服务不支持仅进度记录')); return; }
   $('#po-count').textContent = T('记录数 {0} / {1}', r.count, r.limit);
   const rows = r.records||[];
-  if (!rows.length){ list.innerHTML=empty(T('还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里'), 'progress'); return; }
+  if (!rows.length){ list.innerHTML=empty(T('还没有仅进度记录：已配对设备同步本机库里没有的书、有声书、视频或在线源漫画的进度时会出现在这里'), 'progress'); return; }
   const H = {kind:T('所属库'), key:T('条目'), pos:T('位置'), upd:T('最后更新'), created:T('建立于')};
   list.innerHTML = `<table class="data-table is-responsive"><tr class="is-head"><th>${esc(H.kind)}</th><th>${esc(H.key)}</th><th>${esc(H.pos)}</th><th>${esc(H.upd)}</th><th>${esc(H.created)}</th><th></th></tr>${rows.map(x=>{ const [label, ic]=PO_KIND[x.kind]||[x.kind,'help']; return `<tr>
       <td data-label="${esc(H.kind)}"><span class="po-kind">${icon(ic)}${esc(label)}</span></td>
-      <td data-label="${esc(H.key)}"><span class="mono po-key">${esc(x.key)}</span></td>
+      <td data-label="${esc(H.key)}">${x.title ? `<div class="po-key">${esc(x.title)}</div>` : ''}<span class="mono po-key">${esc(x.key)}</span></td>
       <td class="small" data-label="${esc(H.pos)}">${esc(poPosition(x))}</td>
       <td class="small" data-label="${esc(H.upd)}">${esc(fmtTime(x.updatedAtMs))}</td>
       <td class="small" data-label="${esc(H.created)}">${esc(fmtTime(x.createdAtMs))}</td>
-      <td>${iconBtn('delete', T('删除'), `data-po-kind="${esc(x.kind)}" data-po-key="${esc(x.key)}"`, true)}</td></tr>`; }).join('')}</table>`;
+      <td>${iconBtn('delete', T('删除'), `data-po-kind="${esc(x.kind)}" data-po-key="${esc(x.key)}" data-po-label="${esc(x.title||x.key)}"`, true)}</td></tr>`; }).join('')}</table>`;
   list.querySelectorAll('[data-po-key]').forEach(b=>b.onclick=guard(async()=>{
-    if(!await ask(T('删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。', b.dataset.poKey), true)) return;
+    if(!await ask(T('删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。', b.dataset.poLabel), true)) return;
     await del('progress-only/'+encodeURIComponent(b.dataset.poKind)+'/'+encodeURIComponent(b.dataset.poKey)); toast(T('已删除')); await loadProgressOnly();
   }));
 }
