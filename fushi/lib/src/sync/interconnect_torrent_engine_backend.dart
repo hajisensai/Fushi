@@ -272,12 +272,23 @@ class RemoteFushiTorrentBackend
   }
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) =>
-      _ok(
-        'POST',
-        '${_t(torrentId)}/trackers',
-        body: <String, Object?>{'urls': trackerUrls.toList(growable: false)},
-      );
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) async {
+    // 私有判据在对端引擎里（host 路由 → 内置引擎原生 ht_add_trackers），
+    // 这里只透传结果，不在本机另判。
+    final Map<String, dynamic>? r = await _call(
+      'POST',
+      '${_t(torrentId)}/trackers',
+      body: <String, Object?>{'urls': trackerUrls.toList(growable: false)},
+    );
+    if (r == null) return TorrentTrackerAddResult.failed;
+    return TorrentTrackerAddResult.fromWire(
+      r['result'],
+      legacyOk: r['ok'] == true,
+    );
+  }
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({String? category}) async {

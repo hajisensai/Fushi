@@ -719,19 +719,39 @@ class QBittorrentClient {
   }
 
   /// 给一个种子追加 Tracker；多个 URL 按 qB Web API 要求以换行分隔。
-  Future<bool> addTrackers(String hash, Iterable<String> trackerUrls) async {
+  ///
+  /// 私有种子一律拒绝（qB 后端的**唯一**判据，契约见
+  /// [TorrentTrackerMutationBackend]）：先读 `torrents/properties`，只有确认
+  /// 「元数据已到且 is_private=false」才发 `addTrackers`。qB 不替我们挂起，
+  /// 元数据未到 / 版本太旧不报 is_private 时按私有处理（fail-closed）。
+  Future<TorrentTrackerAddResult> addTrackers(
+    String hash,
+    Iterable<String> trackerUrls,
+  ) async {
     final List<String> urls = trackerUrls
         .map((String value) => value.trim())
         .where((String value) => value.isNotEmpty)
         .toSet()
         .toList(growable: false);
-    if (hash.isEmpty || urls.isEmpty) return false;
+    if (hash.isEmpty || urls.isEmpty) return TorrentTrackerAddResult.failed;
+    final http.Response? props = await _request(
+      'GET',
+      '/api/v2/torrents/properties',
+      query: <String, String>{'hash': hash},
+    );
+    if (props == null || props.statusCode != 200) {
+      return TorrentTrackerAddResult.failed;
+    }
+    final TorrentTrackerAddResult? blocked = qbTrackerAddBlocker(props.body);
+    if (blocked != null) return blocked;
     final http.Response? res = await _request(
       'POST',
       '/api/v2/torrents/addTrackers',
       form: <String, String>{'hash': hash, 'urls': urls.join('\n')},
     );
-    return res != null && isQbActionSuccess(res.statusCode);
+    return res != null && isQbActionSuccess(res.statusCode)
+        ? TorrentTrackerAddResult.added
+        : TorrentTrackerAddResult.failed;
   }
 
   /// TODO-2482：某种子每个文件的优先级（按 index 对位）：复用
@@ -925,4 +945,30 @@ String _safeTorrentFileName(String? raw) {
       .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
   if (leaf.isEmpty) return 'download.torrent';
   return leaf.toLowerCase().endsWith('.torrent') ? leaf : '$leaf.torrent';
+}
+
+/// 由 qB `GET /api/v2/torrents/properties` 响应判断能否给该种子追加 tracker：
+/// 能 → null；不能 → 拒绝原因。私有（`is_private`=true）→
+/// [TorrentTrackerAddResult.privateTorrent]；元数据未到（`has_metadata`=false，
+/// 旧版无该键时看 `pieces_num`<=0）或不报 `is_private`（qB < 4.6）→
+/// [TorrentTrackerAddResult.unverifiable]（fail-closed）；响应解析不了 →
+/// [TorrentTrackerAddResult.failed]。
+TorrentTrackerAddResult? qbTrackerAddBlocker(String body) {
+  final Object? json;
+  try {
+    json = jsonDecode(body);
+  } on FormatException {
+    return TorrentTrackerAddResult.failed;
+  }
+  if (json is! Map<String, dynamic>) return TorrentTrackerAddResult.failed;
+  final Object? isPrivate = json['is_private'];
+  if (isPrivate == true) return TorrentTrackerAddResult.privateTorrent;
+  final Object? hasMetadata = json['has_metadata'];
+  final bool metadataReady = hasMetadata is bool
+      ? hasMetadata
+      : ((json['pieces_num'] as num?) ?? 0) > 0;
+  if (!metadataReady || isPrivate != false) {
+    return TorrentTrackerAddResult.unverifiable;
+  }
+  return null;
 }

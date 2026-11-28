@@ -401,13 +401,19 @@ Future<shelf.Response> _onTorrent(
         for (final Object? u in urls)
           if ('$u'.trim().isNotEmpty) '$u'.trim(),
       ];
-      final bool? ok = await engine.withBackend<bool>(
-        (TorrentBackend b) async =>
-            b is TorrentTrackerMutationBackend &&
-            await b.addTrackers(hash, list),
-      );
-      if (ok == null) return _unavailable();
-      return _json(<String, Object?>{'ok': ok});
+      // 私有种子的拒绝由后端（内置引擎原生 ht_add_trackers）给出，原样回传
+      // 原因，调用方据此提示；`ok` 只在真加上时为 true。
+      final TorrentTrackerAddResult? result = await engine
+          .withBackend<TorrentTrackerAddResult>(
+            (TorrentBackend b) async => b is TorrentTrackerMutationBackend
+                ? await b.addTrackers(hash, list)
+                : TorrentTrackerAddResult.failed,
+          );
+      if (result == null) return _unavailable();
+      return _json(<String, Object?>{
+        'ok': result == TorrentTrackerAddResult.added,
+        'result': result.toWire(),
+      });
     case 'priorities':
       final Map<Object?, Object?> body = await _body(request);
       final TorrentFilePriority? priority = torrentFilePriorityFromWire(

@@ -226,10 +226,10 @@ class EmbeddedTorrentBackend
   }
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
-  ) async => _session.addTrackers(torrentId, trackerUrls);
+  ) async => trackerAddResultOf(_session.addTrackers(torrentId, trackerUrls));
 
   @override
   Future<bool> addTorrentMetainfo(
@@ -667,3 +667,15 @@ String _safeMetainfoFileName(String raw) {
   if (leaf.isEmpty) return 'download.torrent';
   return leaf.toLowerCase().endsWith('.torrent') ? leaf : '$leaf.torrent';
 }
+
+/// 原生 `ht_add_trackers` 结果 → 后端无关结果（私有判据在原生层，见
+/// [TorrentTrackerMutationBackend]）。
+TorrentTrackerAddResult trackerAddResultOf(FtAddTrackersResult r) =>
+    switch (r) {
+      FtAddTrackersResult.added => TorrentTrackerAddResult.added,
+      FtAddTrackersResult.privateTorrent =>
+        TorrentTrackerAddResult.privateTorrent,
+      FtAddTrackersResult.deferredUntilMetadata =>
+        TorrentTrackerAddResult.pendingMetadata,
+      FtAddTrackersResult.failed => TorrentTrackerAddResult.failed,
+    };

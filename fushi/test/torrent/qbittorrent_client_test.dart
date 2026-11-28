@@ -746,6 +746,13 @@ void main() {
       username: 'admin',
       password: 'secret',
       client: _mockWithLogin(logins, (http.Request request) async {
+        if (request.url.path == '/api/v2/torrents/properties') {
+          expect(request.url.queryParameters['hash'], 'aaa111');
+          return http.Response(
+            '{"is_private":false,"has_metadata":true,"pieces_num":12}',
+            200,
+          );
+        }
         expect(request.url.path, '/api/v2/torrents/addTrackers');
         expect(request.method, 'POST');
         expect(request.bodyFields['hash'], 'aaa111');
@@ -762,9 +769,75 @@ void main() {
         'udp://one.example:80/announce',
         'https://two.example/announce',
       ]),
-      isTrue,
+      TorrentTrackerAddResult.added,
     );
     expect(logins, hasLength(1));
     client.close();
+  });
+
+  group('BUG（私有种子 tracker 注入）：addTrackers 先查 properties', () {
+    Future<(TorrentTrackerAddResult, List<String>)> run(
+      String propertiesBody,
+    ) async {
+      final List<String> paths = <String>[];
+      final QBittorrentClient client = QBittorrentClient(
+        baseUrl: 'http://qb.local:8080',
+        username: 'admin',
+        password: 'secret',
+        client: _mockWithLogin(<int>[], (http.Request request) async {
+          paths.add(request.url.path);
+          if (request.url.path == '/api/v2/torrents/properties') {
+            return http.Response(propertiesBody, 200);
+          }
+          return http.Response('', 200);
+        }),
+      );
+      addTearDown(client.close);
+      final TorrentTrackerAddResult r = await client.addTrackers(
+        'aaa111',
+        const <String>['udp://public.example:80/announce'],
+      );
+      return (r, paths);
+    }
+
+    test('is_private=true → 拒绝，不发 addTrackers', () async {
+      final (TorrentTrackerAddResult r, List<String> paths) = await run(
+        '{"is_private":true,"has_metadata":true,"pieces_num":12}',
+      );
+      expect(r, TorrentTrackerAddResult.privateTorrent);
+      expect(paths, isNot(contains('/api/v2/torrents/addTrackers')));
+    });
+
+    test('元数据未到（磁链）→ 无法确认，按私有处理不发', () async {
+      final (TorrentTrackerAddResult r, List<String> paths) = await run(
+        '{"is_private":false,"has_metadata":false,"pieces_num":-1}',
+      );
+      expect(r, TorrentTrackerAddResult.unverifiable);
+      expect(paths, isNot(contains('/api/v2/torrents/addTrackers')));
+    });
+
+    test('旧版 qB：无 has_metadata 时看 pieces_num', () async {
+      final (TorrentTrackerAddResult r, List<String> paths) = await run(
+        '{"is_private":false,"pieces_num":0}',
+      );
+      expect(r, TorrentTrackerAddResult.unverifiable);
+      expect(paths, isNot(contains('/api/v2/torrents/addTrackers')));
+    });
+
+    test('qB 太旧不报 is_private → 无法确认，不发', () async {
+      final (TorrentTrackerAddResult r, List<String> paths) = await run(
+        '{"pieces_num":12}',
+      );
+      expect(r, TorrentTrackerAddResult.unverifiable);
+      expect(paths, isNot(contains('/api/v2/torrents/addTrackers')));
+    });
+
+    test('properties 解析失败 → failed，不发', () async {
+      final (TorrentTrackerAddResult r, List<String> paths) = await run(
+        'not json',
+      );
+      expect(r, TorrentTrackerAddResult.failed);
+      expect(paths, isNot(contains('/api/v2/torrents/addTrackers')));
+    });
   });
 }

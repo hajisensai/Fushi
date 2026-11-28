@@ -125,23 +125,3 @@ List<String> parseTrackerSubscription(String body) {
 
 bool _supportedTracker(Uri uri) =>
     uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'udp';
-
-/// Adds missing `tr=` parameters while preserving the original magnet text.
-String appendTrackersToMagnet(String magnetUri, Iterable<String> trackers) {
-  final Uri? parsed = Uri.tryParse(magnetUri);
-  if (parsed == null || parsed.scheme != 'magnet') return magnetUri;
-  final Set<String> existing = Set<String>.from(
-    parsed.queryParametersAll['tr'] ?? const <String>[],
-  );
-  final StringBuffer out = StringBuffer(magnetUri);
-  bool hasQuery = magnetUri.contains('?');
-  for (final String tracker in trackers) {
-    if (!existing.add(tracker)) continue;
-    out
-      ..write(hasQuery ? '&' : '?')
-      ..write('tr=')
-      ..write(Uri.encodeQueryComponent(tracker));
-    hasQuery = true;
-  }
-  return out.toString();
-}

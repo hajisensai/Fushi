@@ -111,6 +111,10 @@ void main() {
     test('tracker 订阅在任务创建后附加到新磁力下载', () async {
       server.responses['/api/v2/torrents/add'] = http.Response('Ok.', 200);
       server.responses['/api/v2/torrents/addTrackers'] = http.Response('', 200);
+      server.responses['/api/v2/torrents/properties'] = http.Response(
+        '{"is_private":false,"has_metadata":true,"pieces_num":12}',
+        200,
+      );
       final TrackerSubscriptionService subscription =
           TrackerSubscriptionService(
             httpClientFactory: () async => MockClient(
@@ -145,13 +149,57 @@ void main() {
 
       expect(
         server.requests.map((http.Request request) => request.url.path),
-        <String>['/api/v2/torrents/add', '/api/v2/torrents/addTrackers'],
+        <String>[
+          '/api/v2/torrents/add',
+          '/api/v2/torrents/properties',
+          '/api/v2/torrents/addTrackers',
+        ],
       );
       expect(server.requests.last.bodyFields['hash'], hash);
       expect(
         server.requests.last.bodyFields['urls'],
         'udp://tracker.example:1337/announce\n'
         'https://tracker.example/announce',
+      );
+    });
+
+    test('BUG（私有种子 tracker 注入）：私有种子不追加订阅 tracker', () async {
+      server.responses['/api/v2/torrents/add'] = http.Response('Ok.', 200);
+      server.responses['/api/v2/torrents/addTrackers'] = http.Response('', 200);
+      server.responses['/api/v2/torrents/properties'] = http.Response(
+        '{"is_private":true,"has_metadata":true,"pieces_num":12}',
+        200,
+      );
+      final QbTorrentBackend subscribedBackend = QbTorrentBackend(
+        QBittorrentClient(
+          baseUrl: 'http://qb.local:8080',
+          username: 'admin',
+          password: 'secret',
+          client: server.mock,
+        ),
+        trackerSubscriptionService: TrackerSubscriptionService(
+          httpClientFactory: () async => MockClient(
+            (_) async =>
+                http.Response('udp://tracker.example:1337/announce\n', 200),
+          ),
+        ),
+        autoAddTrackerSubscription: true,
+        trackerSubscriptionUrl: kDefaultTrackerSubscriptionUrl,
+      );
+      addTearDown(subscribedBackend.close);
+
+      const String hash = '0123456789abcdef0123456789abcdef01234567';
+      expect(
+        await subscribedBackend.addTorrent(
+          'magnet:?xt=urn:btih:$hash',
+          category: 'hibiki',
+        ),
+        isTrue,
+        reason: '任务照常创建，只是不追加 tracker',
+      );
+      expect(
+        server.requests.map((http.Request request) => request.url.path),
+        <String>['/api/v2/torrents/add', '/api/v2/torrents/properties'],
       );
     });
 

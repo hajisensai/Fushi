@@ -613,7 +613,8 @@ class EmbeddedTorrentHost {
 
   /// 设置宿主级附加 tracker（去重、去空白），并立即追加到 session 里现有的
   /// 每个种子（native 侧对已存在的 URL 去重，重复调用无副作用）。之后经
-  /// [backendView] 新加的种子也会带上它们。传空列表只清空记录——libtorrent
+  /// [backendView] 新加的种子也会带上它们。私有种子由原生 `ht_add_trackers`
+  /// 一律拒绝、元数据未到的先挂起再判，这里不另判。传空列表只清空记录——libtorrent
   /// 没有「撤回已加 tracker」的必要，已追加的保持原样。
   void setExtraTrackers(List<String> trackers) {
     final List<String> normalized = trackers

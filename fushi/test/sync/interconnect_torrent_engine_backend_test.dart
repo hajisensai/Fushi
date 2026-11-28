@@ -43,6 +43,9 @@ class _FakeTorrent {
     TorrentFilePriority.normal,
   ];
   final List<String> trackers = <String>[];
+
+  /// 模拟私有种子：后端（真实环境是原生 ht_add_trackers）拒绝追加。
+  bool isPrivate = false;
 }
 
 class _FakeBackend
@@ -176,12 +179,14 @@ class _FakeBackend
   }
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
   ) async {
-    torrents[torrentId]!.trackers.addAll(trackerUrls);
-    return true;
+    final _FakeTorrent t = torrents[torrentId]!;
+    if (t.isPrivate) return TorrentTrackerAddResult.privateTorrent;
+    t.trackers.addAll(trackerUrls);
+    return TorrentTrackerAddResult.added;
   }
 
   @override
@@ -527,8 +532,20 @@ void main() {
     );
     expect((await b.pieceStates(_hashA))!.states, <int>[2, 0, 1]);
     expect((await b.sessionStatus())!.listenPort, 6881);
-    expect(await b.addTrackers(_hashA, <String>['udp://x']), isTrue);
+    expect(
+      await b.addTrackers(_hashA, <String>['udp://x']),
+      TorrentTrackerAddResult.added,
+    );
     expect(backend.torrents[_hashA]!.trackers, <String>['udp://x']);
+
+    // BUG（私有种子 tracker 注入）：host 端后端拒绝私有种子时，拒绝原因经
+    // POST .../trackers 原样回到本机，不会被折成「成功」。
+    backend.torrents[_hashA]!.isPrivate = true;
+    expect(
+      await b.addTrackers(_hashA, <String>['udp://leak']),
+      TorrentTrackerAddResult.privateTorrent,
+    );
+    expect(backend.torrents[_hashA]!.trackers, isNot(contains('udp://leak')));
 
     expect(await b.removeTorrent(_hashA), isTrue);
     expect(await leases.contains(_hashA), isFalse);

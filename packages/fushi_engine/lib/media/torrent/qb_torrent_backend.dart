@@ -136,8 +136,10 @@ class QbTorrentBackend
   }
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) =>
-      _client.addTrackers(torrentId, trackerUrls);
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) => _client.addTrackers(torrentId, trackerUrls);
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({String? category}) =>

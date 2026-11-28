@@ -1507,9 +1507,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'downloads/Download engine':
       'test/pages/torrent_settings_android_backend_gating_test.dart + test/media/torrent/anime_download_config_backend_test.dart',
   // 「自动为新任务添加订阅 tracker」：生效点是 addTorrent 之后**多打一次**
-  // `/api/v2/torrents/addTrackers`（qB 后端）／把 tracker 追加进 magnet（内置引擎），
+  // `/api/v2/torrents/properties` + `addTrackers`（qB 后端，先确认非私有种子）／原生
+  // ht_add_trackers（内置引擎，私有种子拒绝），
   // 都在 widget 树之外。torrent_backend_test 咬住的是真行为而不只是编解码：开关为真时
-  // 断言请求序列是 add → addTrackers 且 urls 正是订阅拉回来的那两条。
+  // 断言请求序列是 add → properties → addTrackers 且 urls 正是订阅拉回来的那两条。
   'downloads/Automatically add subscription trackers to new downloads':
       'test/torrent/torrent_backend_test.dart',
   // 「限速也作用于局域网」：生效点在 native（ht_apply_limits_ex 把上限写进

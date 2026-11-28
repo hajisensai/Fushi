@@ -63,9 +63,50 @@ abstract interface class TorrentPausedMetainfoBackend
 }
 
 /// 支持给已有种子追加 Tracker 的可选能力。
+///
+/// **私有种子（BEP 27 info.private=1）一律拒绝**：私有种子只许用自带
+/// tracker，追加任何外部 tracker 都等于把 PT 种子 / passkey 泄露到公网
+/// （PT 站规直接封号）。判据在各引擎里只写一次：内置引擎在原生
+/// `ht_add_trackers`（互联 host 路由、宿主附加 tracker 都经它），qBittorrent
+/// 在 [QBittorrentClient.addTrackers]。调用方（订阅自动追加、将来的手动入口）
+/// 只看返回的 [TorrentTrackerAddResult]，不自己判断私有与否。
 abstract interface class TorrentTrackerMutationBackend
     implements TorrentBackend {
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls);
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  );
+}
+
+/// [TorrentTrackerMutationBackend.addTrackers] 的结果。只有 [added] 是成功。
+enum TorrentTrackerAddResult {
+  /// 已追加（含「全都已存在，新增 0 条」）。
+  added,
+
+  /// 私有种子：拒绝，未加。
+  privateTorrent,
+
+  /// 元数据未到、尚不知是否私有：本次未加；引擎已挂起，元数据到达后私有则
+  /// 丢弃、公开则追加（内置引擎）。
+  pendingMetadata,
+
+  /// 无法确认非私有（元数据未到且引擎不能代为挂起，或 qBittorrent 版本太旧
+  /// 不报 is_private）：按私有处理，未加。
+  unverifiable,
+
+  /// 种子不存在 / 参数为空 / 引擎不可达等。
+  failed;
+
+  /// 互联线上的取值（枚举名）。
+  String toWire() => name;
+
+  /// 解析互联线上的取值；旧 host 只回 `ok` 时按 [legacyOk] 兜底。
+  static TorrentTrackerAddResult fromWire(Object? wire, {bool? legacyOk}) {
+    for (final TorrentTrackerAddResult r in values) {
+      if (r.name == wire) return r;
+    }
+    return legacyOk == true ? added : failed;
+  }
 }
 
 /// 某一时刻单个种子任务的快照（后端无关）。
