@@ -124,6 +124,8 @@ void main() {
           ),
           <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
           <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
+          <String>['tasks']: ('GET', '/api/admin/tasks'),
+          <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
           <String>['downloads']: ('GET', '/api/admin/downloads'),
           <String>['downloads', 'cancel', 'd1']: (
             'POST',
@@ -451,6 +453,7 @@ void main() {
       expect(await ctl(<String>[]), 64);
       expect(await ctl(<String>['nope']), 64);
       expect(await ctl(<String>['jobs', 'rm']), 64);
+      expect(await ctl(<String>['tasks', 'get']), 64);
       expect(admin.seen, isEmpty);
     });
   });

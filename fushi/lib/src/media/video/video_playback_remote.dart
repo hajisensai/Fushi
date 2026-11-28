@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
 
 /// 视频播放页对外暴露的最小遥控面（桌面控制通道 `fushi_cli play ...` 用）。
 ///
@@ -315,7 +316,8 @@ class VideoRemoteJob extends ChangeNotifier {
   final DateTime startedAt;
   final DateTime Function() _now;
 
-  /// 进程内短 id（`vj1`…），登记进 [videoRemoteJobs] 时分配。
+  /// 任务 id（`vj-<进程纪元>-<序号>`，`newProcessTaskId`），登记进 [videoRemoteJobs]
+  /// 时分配；重启后旧 id 查不到。
   String id = '';
 
   VideoRemoteJobStatus _status = VideoRemoteJobStatus.running;
@@ -414,11 +416,10 @@ class VideoRemoteJobRegistry {
 
   final int capacity;
   final List<VideoRemoteJob> _jobs = <VideoRemoteJob>[];
-  int _next = 0;
 
   /// 登记并分配 id。
   VideoRemoteJob register(VideoRemoteJob job) {
-    job.id = 'vj${++_next}';
+    job.id = newProcessTaskId('vj');
     _jobs.add(job);
     while (_jobs.length > capacity) {
       final int finished = _jobs.indexWhere((VideoRemoteJob j) => !j.isRunning);

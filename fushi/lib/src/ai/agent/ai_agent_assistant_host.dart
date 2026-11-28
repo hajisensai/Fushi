@@ -138,29 +138,8 @@ AgentAssistantHost createAgentAssistantHostWith({
       return AgentSessionParts(
         llm: llm,
         toolbox: toolbox,
-        // 长任务结束：与本机 AI 页同一路径——在对话里报告并自动续一轮。
-        attach: (AgentSession session) {
-          toolbox.onTaskFinished =
-              (
-                String sessionId,
-                String opId,
-                String taskId,
-                OpTaskStatus status,
-              ) {
-                if (sessionId != session.id) return;
-                final Object? data = status.data;
-                session.continueAfterTask(
-                  taskId,
-                  opId: opId,
-                  succeeded: status.succeeded,
-                  status: <String, Object?>{
-                    if (status.summary != null) 'summary': status.summary,
-                    'data': ?data,
-                  },
-                  summary: status.summary,
-                );
-              };
-        },
+        // 长任务结束：host 会话层接通知——在对话里报告、自动续一轮并存档。
+        tasks: toolbox.tasks,
         release: () {
           toolbox.dispose();
           client?.close();

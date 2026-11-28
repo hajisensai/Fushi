@@ -2,9 +2,9 @@
 # Builds the full Fushi Linux x64 release bundle inside the tool/linux/Dockerfile
 # image (run by tool/linux/build_in_docker.sh; source tree at /src).
 #
-# Every native library is built and REQUIRED here, including the ones the app's
-# CMake treats as copy-if-present (fushi_p2p, fushi_fsrs, fushi_torrent): a
-# shipped bundle must never be "light" by accident. Output:
+# Every native library is built and REQUIRED here, including the one the app's
+# CMake treats as copy-if-present (the C++ torrent engine): a shipped bundle
+# must never be "light" by accident. Output:
 #   /src/fushi/build/linux/x64/release/bundle/
 #   /out/fushi-<version>-linux-x64.tar.gz
 #
@@ -27,12 +27,11 @@ done
 cd /src
 step() { echo; echo "==> $*"; }
 
-# bootstrap.sh builds the required Rust libs (compute, fsrs, web_core, rwkv,
-# music, corpus); p2p and torrent are copy-if-present for the app CMake, so they
-# are built here to make them required for a shipped bundle.
+# bootstrap.sh builds every Rust library the registry requires on Linux
+# (tool/native_crates.py list --host-local linux; the app's CMake fails without
+# any of them). The torrent engine is copy-if-present for the app CMake, so it is
+# built here to make it required for a shipped bundle.
 if [[ "$SKIP_NATIVE" == 0 ]]; then
-  step "native: fushi_p2p"
-  bash native/fushi_p2p/build_linux_so.sh
   step "native: fushi_torrent (vcpkg static)"
   bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
 else

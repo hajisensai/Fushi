@@ -579,7 +579,7 @@ Future<VideoDownloadJobRow> _requireJob(AppModel appModel, String id) async {
 DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
     appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
 
-DiscoveryDownloadTask _requireDirectTask(AppModel appModel, int taskId) {
+DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
   for (final DiscoveryDownloadTask task
       in _directQueue(appModel)?.tasks ?? const <DiscoveryDownloadTask>[]) {
     if (task.taskId == taskId) return task;
@@ -674,7 +674,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       return directDownloadTaskToWire(_requireDirectTask(appModel, directId));
     }
@@ -788,7 +788,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       // 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
       _directQueue(appModel)!.cancel(_requireDirectTask(appModel, directId));
@@ -821,7 +821,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       final DiscoveryDownloadTask task = _requireDirectTask(appModel, directId);
       if (task.status != DiscoveryDownloadStatus.failed &&
@@ -960,7 +960,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(call.params['id']!);
+    final String? directId = parseDirectDownloadTaskId(call.params['id']!);
     if (directId != null) {
       // 与下载页直链行「删除任务」同一入口（[DiscoveryDownloadQueue.remove]）：只摘
       // 行，`.part` 与已入库文件都不动——那边没有「连文件一起删」的语义。

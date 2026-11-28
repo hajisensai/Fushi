@@ -32,10 +32,10 @@ dependencies:
   # （设计 docs/specs/2026-11-23-interconnect-music-library-design.md §4.1）。
   fushi_music:
     path: ../fushi_music
-  # 互联 P2P 隧道（iroh，纯 Dart FFI；原生库缺失时能力判不可用）。
+  # 互联 P2P 隧道（iroh，纯 Dart FFI）。原生库是硬依赖（缺库出不了包）；加载失败时能力判不可用只是运行期状态。
   fushi_p2p:
     path: ../fushi_p2p
-  # Fushi SRS 纯 Dart 内核（含 native/fushi_fsrs 的 FFI，原生库缺失时排程能力判不可用）。
+  # Fushi SRS 纯 Dart 内核（含 native/fushi_fsrs 的 FFI）。原生库是硬依赖（缺库出不了包、测试直接失败）。
   fushi_srs:
     path: ../fushi_srs
   # 控制通道路由 / 操作目录的类型（CtlRoute / CtlCall / OpDescription / OpUndo，纯 Dart）：复习的

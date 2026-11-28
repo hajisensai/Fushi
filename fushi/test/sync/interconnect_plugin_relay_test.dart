@@ -361,7 +361,8 @@ void main() {
       (await _rawGet(
         'https://127.0.0.1:${server.port}${kInterconnectPluginRelayStreamPrefix}forged',
       )).status,
-      404,
+      403,
+      reason: '伪造的流票过不了票据门（invalid_ticket）',
     );
   });
 

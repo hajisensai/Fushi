@@ -1,5 +1,5 @@
-// ID 审计门的自检（新代：native/fushi_fsrs/src/store/gen4/id_audit.rs）：CI 的包测试用 `--features id_audit` 编的库并设
-// FUSHI_FSRS_ID_AUDIT=1（.github/workflows/main.yml「Build fushi_fsrs (Linux x64, id_audit)」）。这里走的是 Dart 侧
+// ID 审计门的自检（新代：native/fushi_fsrs/src/store/gen4/id_audit.rs）：CI 的包测试加载 `--features id_audit` 编的那份库并设
+// FUSHI_FSRS_ID_AUDIT=1（.github/actions/host-test-libs 按登记表 native/crates.json 的 id_audit 编出并导出）。这里走的是 Dart 侧
 // 测试原始通道（`SrsCore.debugExecRaw` / `debugSelectRaw`，内核 G4Core `exec_raw`，与分发器命令同受审计）——故意拿 UUID
 // 文本去比新代的 ID 列（存 16 字节 Ref）、或把 UUID 文本写进 ID 列，证明这道门是通电的：直接报错，而不是像发布构建那样静默
 // 查不到行 / 写进另一个值。只在审计构建里跑；库被换成不带审计的构建时 CI 上这里会红（CI 上 skip 条件看的是它设的环境变量，

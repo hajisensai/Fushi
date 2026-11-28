@@ -4,7 +4,8 @@
 # Contents/Frameworks（Runner 的 LD_RUNPATH_SEARCH_PATHS 含 @executable_path/../Frameworks，Dart 侧按裸名
 # 或 <exe>/../Frameworks 绝对路径加载）。清单与缺库语义只取自登记表（tool/native_crates.py bundle macos），
 # 本脚本不列 crate 名；与 Windows / Linux（native/fushi_native_libs.cmake）同一份判据：
-#   always   缺库本阶段失败、整个构建失败（没有 Dart 回退；Mac 上构建 app 前必须先装 Rust 编它）；
+#   always   缺库本阶段失败、整个构建失败，Debug 也一样（没有 Dart 回退；Mac 上构建 app 前必须先装 Rust 编它。
+#            带 Dart 绑定包的 Rust 库全部在这一档，tool/bootstrap.sh 按登记表事先备好）；
 #   release  Profile/Release 缺库失败，Debug 只告警（运行时用到时如实报错）；
 #   optional 有则随包，缺失时 note 一行（登记表 fallback 写明降级的是什么）。
 # 上一次构建拷进去的旧库在缺库时一律删掉，不能留着冒充本次产物。发布流水线（release-desktop.yml /

@@ -38,7 +38,8 @@ void main() {
               selection.families.any(
                 (PrefKeyFamily<Object?> f) => f.matches(key),
               ) ||
-              selection.shapes.any((PrefShapeRule r) => r.matches(key)) ||
+              (!kFushiPrefRegistry.isDeclared(key) &&
+                  selection.shapes.any((PrefShapeRule r) => r.matches(key))) ||
               (selection.coversUnregistered &&
                   kFushiPrefRegistry.lookup(key) == null);
           expect(
@@ -81,6 +82,170 @@ void main() {
       expect(p.backedUp, isTrue);
       expect(p.backup, PrefBackup.settings);
       expect(p.redacted, isFalse);
+    });
+
+    // BUG-5618：形状兜底以前不看登记，键族的运行时段（书的标识、书名、视频名）撞上
+    // secret / token / password 就被当成凭据，导出备份时整行剔掉、ctl 读值打码。
+    group('已声明键族的运行时段不按形状猜（BUG-5618）', () {
+      const List<String> ids = <String>[
+        'The Secret Garden',
+        'reader_ttu/hoshi://book/token-ring',
+        'video/Password Recovery 101 - S01E01',
+        '秘密 my_credential 物語',
+        'private_key_primer',
+        'api_key_cookbook',
+        // 不可移植形状的切词：视频 / 书名里的普通词。
+        'video/Windows Server path guide',
+        'video/Device Monitor - S01E02',
+      ];
+
+      /// 每个内容键族拿 [id] 当运行时段造出的键。
+      List<String> contentKeysOf(String id) => <String>[
+        for (final PrefKeyFamily<Object?> f in kFushiPrefRegistry.families)
+          if (!f.isOpenNamespace)
+            f.marker.isEmpty
+                ? f.keyFor(id)
+                : 'src:reader_fushi:${f.marker}fushi://book/$id',
+      ];
+
+      test('每个键族的策略只看声明，运行时段带什么字样都不变', () {
+        for (final String id in ids) {
+          for (final String key in contentKeysOf(id)) {
+            expect(kFushiPrefRegistry.isDeclared(key), isTrue, reason: key);
+            PrefPolicy declared = PrefPolicy.profile;
+            for (final PrefKeyFamily<Object?> f
+                in kFushiPrefRegistry.families) {
+              if (f.matches(key)) declared = declared.merge(f.policy);
+            }
+            expect(kFushiPrefRegistry.policyOf(key), declared, reason: key);
+          }
+        }
+      });
+
+      test('听书进度键、改名键：进备份、不打码、类别不变', () {
+        for (final String id in ids) {
+          for (final String key in <String>[
+            'audiobook_pos_$id',
+            'audiobook_pos_at_$id',
+          ]) {
+            expect(
+              kFushiPrefRegistry.policyOf(key),
+              PrefPolicy.progress,
+              reason: key,
+            );
+          }
+          final String rename =
+              'src:reader_fushi:override_title://fushi://book/$id';
+          expect(
+            kFushiPrefRegistry.policyOf(rename),
+            PrefPolicy.content,
+            reason: rename,
+          );
+          for (final String key in <String>[
+            'audiobook_pos_$id',
+            'audiobook_pos_at_$id',
+            'audiobook_speed_$id',
+            'audiobook_delay_$id',
+            rename,
+            'video_watch_coverage_$id',
+            'video_volume_$id',
+            'video_speed_$id',
+            'video_remote_position_$id',
+            'video_remote_position_at_$id',
+            'video_duration_ms_$id',
+            'spread_match:$id',
+            'tts_resume_$id',
+            'bookmarks_$id',
+          ]) {
+            expect(
+              kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
+              isFalse,
+              reason: '$key 应进备份',
+            );
+            expect(
+              PrefRedactionPolicy.isDeviceLocalOrCredential(key),
+              isFalse,
+              reason: '$key 不该打码',
+            );
+          }
+        }
+      });
+
+      test('随 Profile 可同步的内容键族：名字里带 Windows / server / path 的那一条照样同步', () {
+        for (final String id in ids) {
+          for (final String key in <String>[
+            'video_watch_coverage_$id',
+            'video_volume_$id',
+            'video_speed_$id',
+            'video_remote_position_$id',
+            'video_duration_ms_$id',
+            'music_lyric_coverage_$id',
+            'tts_resume_$id',
+          ]) {
+            expect(PortableSettingsPolicy.isPortable(key), isTrue, reason: key);
+          }
+        }
+      });
+
+      test('运行时段是本机路径的键族整族声明成不同步（不靠形状切出 exe）', () {
+        for (final String key in <String>[
+          r'gal_capture_memory::d:\games\yurialice\yurialice.exe',
+          r'gal_capture_memory::d:\games\no extension here',
+          r'gal_lookup_surface_v1::c:\games\atri\atri.exe',
+          'srt_book_audio_missing_dismissed_book-1',
+          'srt_book_detached_audio_paths_book-1',
+        ]) {
+          final PrefPolicy p = kFushiPrefRegistry.policyOf(key);
+          expect(p, PrefPolicy.profileUnsynced, reason: key);
+          expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
+        }
+      });
+
+      test('真凭据键族仍是凭据；开放命名空间与未登记键的形状兜底不变', () {
+        expect(
+          kFushiPrefRegistry.policyOf('media_source_secret_42'),
+          PrefPolicy.credentialOnly,
+        );
+        // `src:<来源>:<设置名>`：末段是键名，没有逐个声明。
+        for (final String key in <String>[
+          'src:some_source:api_token',
+          'src:some_source:login_password',
+          'some_future_api_key',
+          'sync_new_backend_token',
+        ]) {
+          expect(kFushiPrefRegistry.isDeclared(key), isFalse, reason: key);
+          expect(
+            kFushiPrefRegistry.has(key, PrefTrait.credential),
+            isTrue,
+            reason: key,
+          );
+          expect(
+            kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
+            isTrue,
+            reason: key,
+          );
+        }
+        expect(
+          PortableSettingsPolicy.isPortable('src:some_source:cache_dir'),
+          isFalse,
+        );
+        expect(
+          PortableSettingsPolicy.isPortable('src:reader_fushi:font_size'),
+          isTrue,
+        );
+      });
+
+      test('开放命名空间只减不增：只有 src:', () {
+        expect(
+          kFushiPrefRegistry.families
+              .where((PrefKeyFamily<Object?> f) => f.isOpenNamespace)
+              .map((PrefKeyFamily<Object?> f) => f.pattern),
+          <String>['src:*'],
+          reason:
+              '开放命名空间的成员仍按名字形状兜底猜。新的动态键登记成普通键族'
+              '（运行时段是内容标识）或逐个登记成 PrefKey，不要再开命名空间。',
+        );
+      });
     });
 
     test('备份 SQL 条件由登记表拼出，文本与迁移前逐字一致（持久化行为不变）', () {

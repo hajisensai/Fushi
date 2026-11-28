@@ -116,7 +116,8 @@ class BookmarkRepository {
 
   // 遗留偏好键空间冻结在旧 bookKey（`bookmarks_<bookKey>`），与 DB 键（v82 起
   // uid）解耦：迁移需要调用方显式给 legacyBookKey，其余路径纯 uid。
-  String _key(String legacyBookKey) => 'bookmarks_$legacyBookKey';
+  String _key(String legacyBookKey) =>
+      '$kLegacyBookmarksPrefKeyPrefix$legacyBookKey';
 
   Future<List<Bookmark>> getBookmarks(
     String bookUid, {

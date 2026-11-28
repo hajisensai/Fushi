@@ -140,17 +140,24 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
   }
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, HostDownloadHost>(
       const InterconnectPath.subtree('/api/downloads'),
-      trust: InterconnectTrust.credential,
+      feature: feature,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostDownloadHost? h = host;
-    if (h == null) return shelf.Response.notFound('Host downloads off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<HostDownloadHost> feature =
+      InterconnectFeature<HostDownloadHost>('downloads', () => host);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    HostDownloadHost h,
+  ) async {
     return handleHostDownloadRequest(
       h,
       request.raw,

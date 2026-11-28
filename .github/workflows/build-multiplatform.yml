@@ -56,8 +56,6 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/setup-fushi-compute/**'
-      - '.github/actions/setup-fushi-rwkv/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/check_glibc_baseline.sh'
       - '.github/scripts/fetch_onnxruntime_nuget.py'
@@ -170,7 +168,7 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-compute|setup-fushi-rwkv|setup-fushi-music|setup-fushi-corpus)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
           smoke='^fushi/(integration_test/(app_smoke_test\.dart$|test_helpers\.dart$|support/|helpers/)|tool/(comprehensive_test_runner\.dart$|generate_test_fixtures\.dart$|test_flow/))'
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|native/fushi_native_libs\.cmake$|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|native/(fushi_anki_sync|fushi_torrent)/|packages/fushi_torrent/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|\.github/actions/setup-fushi-anki-sync/)'
@@ -320,40 +318,14 @@ jobs:
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # 计算内核 fushi_compute 是硬依赖：x86_64 模拟器上的 flutter drive 要 x86_64 .so，否则
-      # build.gradle 的 checkFushiComputeNative 让构建失败；顺带编 Linux .so 给宿主侧 Dart。
-      - name: Build fushi_compute (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-compute
+      # Android 硬依赖（登记表 native/crates.json 里 platforms.android.required: always 的 Rust 库：计算内核、
+      # SRS 排程内核、网页内容核心、互联 P2P 隧道……）：build.gradle 的 checkFushiNativeLibs 在 Debug 变体
+      # 也查，缺任一个模拟器上的包就出不来。清单由 action 读登记表，这里不列库名。不进持久库（同
+      # release.yml 口径）。
+      - name: Build the required Android libraries (x86_64)
+        uses: ./.github/actions/android-native-libs
         with:
-          android-abis: x86_64
-      # RWKV-Instant 排程推理 fushi_rwkv 同为硬依赖（无 Dart 回退）：同样的输入，导出 FUSHI_RWKV_LIB。
-      - name: Build fushi_rwkv (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-rwkv
-        with:
-          android-abis: x86_64
-      # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
-      - name: Build fushi_music (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-music
-        with:
-          android-abis: x86_64
-      # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
-      - name: Build fushi_corpus (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-corpus
-        with:
-          android-abis: x86_64
-      # SRS 排程内核 fushi_fsrs 同为 app 硬依赖：AppModel 初始化建 SRS 存储时 SrsCoreBindings.load
-      # 找不到 libfushi_fsrs.so 就整轮 init 失败、首页永不就绪（appSmoke 在 x86_64 模拟器上红在
-      # 这里）。产物落 native/fushi_fsrs/prebuilt/android/x86_64/，由 build.gradle 的 jniLibs
-      # copy-if-present 随包。Rust / x86_64-linux-android target / cargo-ndk 已由上面的
-      # setup-fushi-compute 按同一钉版装好，这里只编；冷编约 1 min，不进持久库（同 release.yml 口径）。
-      - name: Build fushi_fsrs (Android x86_64)
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$(sed -n 's/^P2P_RUST=//p' .github/actions/native-store-names/names.sh)"
-          RUSTUP_TOOLCHAIN="$toolchain" bash native/fushi_fsrs/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" x86_64
-          so=native/fushi_fsrs/prebuilt/android/x86_64/libfushi_fsrs.so
-          test -f "$so" || { echo "::error::missing $so"; exit 1; }
+          abis: x86_64
       - name: Run Android comprehensive automation contract
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -993,7 +965,7 @@ jobs:
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
       # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。
       # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac，所以只编 arm64。
       # 持久库命中时跳过 Rust 工具链与 cargo；ABI 校验与出包后的 dylib 核对照跑。
       - name: Restore fushi_p2p dylib from native artifact store
@@ -1026,7 +998,7 @@ jobs:
           fi
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/macos/libfushi_p2p.dylib nm
       # SRS 排程内核（fsrs-rs）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_fsrs, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1044,7 +1016,7 @@ jobs:
           bash native/fushi_fsrs/build_macos_dylib.sh
           bash native/fushi_fsrs/verify_abi.sh native/fushi_fsrs/prebuilt/macos/libfushi_fsrs.dylib nm
       # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（Release 缺库构建失败）。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_web_core, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1062,7 +1034,7 @@ jobs:
           bash native/fushi_web_core/build_macos_dylib.sh
           bash native/fushi_web_core/verify_abi.sh native/fushi_web_core/prebuilt/macos/libfushi_web_core.dylib nm
       # 计算内核（哈希 / 图像 / 文本）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_compute, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1669,7 +1641,8 @@ jobs:
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。
       # 四组都查：fp2p_*（互联 P2P）、ffsrs_*（SRS 排程内核，缺了复习页报「排程内核不可用」）、
-      # ffc_*（计算内核，缺了各域静默退回 Dart 慢路径）与 fwc_*（网页内容核心，硬依赖：缺了运行时
+      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 FushiComputeUnavailableError）与
+      # fwc_*（网页内容核心，硬依赖：缺了运行时
       # FushiWebCoreLibraryMissing），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
       # FushiRwkvUnavailableError）。
       - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (iOS)
@@ -1877,7 +1850,7 @@ jobs:
           name: ${{ steps.native_store.outputs.torrent }}
           path: native\fushi_torrent\prebuilt\windows-x64
       # 互联 P2P 隧道（iroh）Windows DLL：产物落 native/fushi_p2p/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包。失败口径同 libtorrent：
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）。失败口径同 libtorrent：
       # 构建失败即 job 失败。随后用它跑 packages/fushi_p2p 的真隧道 FFI 测试。
       - name: Restore fushi_p2p DLL from native artifact store
         id: p2p_store
@@ -1928,7 +1901,7 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native\fushi_p2p\prebuilt\windows-x64
       # SRS 排程内核（fsrs-rs）Windows DLL：产物落 native/fushi_fsrs/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包；构建失败即 job 失败。
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_fsrs)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1989,7 +1962,7 @@ jobs:
           # 广告拦截核心 + 漫画章末广告页回归向量（native/fushi_web_core/tests/vectors）。
           dart test --reporter expanded
       # 计算内核（哈希 / 图像 / 文本）Windows DLL：产物落 native/fushi_compute/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包；构建失败即 job 失败。
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_compute)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:

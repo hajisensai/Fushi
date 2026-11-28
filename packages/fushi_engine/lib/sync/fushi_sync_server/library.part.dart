@@ -170,10 +170,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     if (reqPath == '/api/library/dictionaries') {
       if (method != 'GET') return shelf.Response(405);
       final List<RemoteDictionaryInfo> list = await svc.listDictionaries();
@@ -215,11 +213,10 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// kM-Gb_Xnu-）。body 是 `{bookKey: RemoteBookProgress.toJson()}`；没有进度的书
   /// 不出现（与逐本端点回 empty 同义）。host 不实现 [BookProgressBatchHost] → 404，
   /// client 回落逐本 GET。只读：写入仍走逐本 `PUT /books/<bookKey>/progress`。
-  Future<shelf.Response> _handleLibraryBookProgressBatch(String method) async {
-    final Object? svc = _libraryService;
-    if (svc is! BookProgressBatchHost) {
-      return shelf.Response.notFound('Book progress batch unsupported');
-    }
+  Future<shelf.Response> _handleLibraryBookProgressBatch(
+    String method,
+    BookProgressBatchHost svc,
+  ) async {
     if (method != 'GET') return shelf.Response(405);
     final Map<String, RemoteBookProgress> all = await svc.getAllBookProgress();
     return shelf.Response.ok(
@@ -260,10 +257,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     if (reqPath == '/api/library/books') {
       if (method != 'GET') return shelf.Response(405);
       final List<RemoteBookInfo> list = await svc.listBooks();
@@ -447,24 +442,17 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// 搬过来」，这条是「我在你那儿翻页」。老 host 没有本路径 → 404，新 client 据此
   /// 显示「对端版本过低」，不会退化成静默空列表。
   ///
-  /// 鉴权：走 [_authMiddleware] 的常规 Basic（与词典 / 书 / 封面同门槛），**没有**视频
+  /// 鉴权：端点表上的常规 Basic 门（与词典 / 书 / 封面同门槛），**没有**视频
   /// `…/stream?token=` 那种豁免——页图由 client 自己的 HTTP 栈按序取，不经外部播放器，
   /// 不需要可外泄的短时 token。
   Future<shelf.Response> _handleLibraryManga(
     shelf.Request request,
     String method,
     String reqPath,
+    // 能力协商（host 是不是 [MangaLibraryHost]）与 `/api/capabilities` 的 `manga` 位读同一份功能声明
+    // （host_routes.part 的 `manga`）。
+    MangaLibraryHost svc,
   ) async {
-    if (_libraryService == null) {
-      return shelf.Response.notFound('Library service off');
-    }
-    // 能力协商（`is MangaLibraryHost`）与 `/api/capabilities` 的 `manga` 位同一判据。
-    // 声明成 Object? 是为了让 `is!` 真的收窄类型——`MangaLibraryHost` 不是
-    // `FushiLibraryHostService` 的子类型，对后者的变量做 `is!` 不产生类型提升。
-    final Object svc = _libraryService;
-    if (svc is! MangaLibraryHost) {
-      return shelf.Response.notFound('Manga library not available');
-    }
     if (method != 'GET') return shelf.Response(405);
 
     const String prefix = '/api/library/manga/';
@@ -586,10 +574,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     if (reqPath == '/api/library/localaudio') {
       if (method != 'GET') return shelf.Response(405);
       final List<RemoteLocalAudioInfo> list = await svc.listLocalAudio();
@@ -629,10 +615,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     if (reqPath == '/api/library/audiobooks') {
       if (method != 'GET') return shelf.Response(405);
       final List<RemoteAudiobookInfo> list = await svc.listAudiobooks();
@@ -740,10 +724,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         'bookKey',
       );
       if (unsafeDelayIdentity != null) return unsafeDelayIdentity;
-      if (svc is! AudiobookDelayHost) {
-        return shelf.Response.notFound('Audiobook delay not supported');
-      }
-      final AudiobookDelayHost delayHost = svc as AudiobookDelayHost;
+      final AudiobookDelayHost? delayHost = _features.audiobookDelay.resolve();
+      if (delayHost == null) return _features.audiobookDelay.notInstalled;
       try {
         if (!await svc.audiobookExists(delayIdentity)) {
           return shelf.Response.notFound('Audiobook not found');
@@ -799,14 +781,14 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         'bookKey',
       );
       if (unsafeIdentity != null) return unsafeIdentity;
-      if (svc is! AudiobookSubtitleHost) {
-        return shelf.Response.notFound('Audiobook subtitles not supported');
+      final AudiobookSubtitleHost? subtitleHost = _features.audiobookSubtitles
+          .resolve();
+      if (subtitleHost == null) {
+        return _features.audiobookSubtitles.notInstalled;
       }
       final File pkg;
       try {
-        pkg = await (svc as AudiobookSubtitleHost).exportAudiobookSubtitles(
-          identity,
-        );
+        pkg = await subtitleHost.exportAudiobookSubtitles(identity);
       } on StateError {
         return shelf.Response.notFound('Audiobook not found');
       } on ArgumentError {

@@ -127,26 +127,26 @@ void main() {
     },
   );
 
-  test('server _validateAuth 仍双接受：共享 _token + 任一 per-peer token', () {
-    // B3 拆分后 _validateAuth / _credentialSnapshot 在 auth.part.dart；读合并语料
-    // （已归一成 LF）。
+  test('server 认凭据（_identifyCredential）仍双接受：共享 _token + 任一 per-peer token', () {
+    // B3 拆分后认凭据 / _credentialSnapshot 在 auth.part.dart；读合并语料（已归一成 LF）。A2 起认凭据
+    // 同时回「这枚凭据归谁」（共享口令 / 某一台设备），函数叫 _identifyCredential。
     final String s = readFushiSyncServerSource();
     final int start = s.indexOf(
-      'Future<bool> _validateAuth(String header) async {',
+      'Future<_CredentialOwner?> _identifyCredential(String password) async {',
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_validateAuth 丢失');
-    final int end = s.indexOf('Future<bool> _validatePeerAuth(', start);
+    expect(start, greaterThanOrEqualTo(0), reason: '_identifyCredential 丢失');
+    final int end = s.indexOf('Future<bool> _isPairedPeerToken(', start);
     expect(end, greaterThan(start));
     final String body = compactCode(s.substring(start, end));
     expect(
       has(body, 'utf8.encode(_token)'),
       isTrue,
-      reason: '_validateAuth 丢了共享令牌兼容路径（Never break userspace）。',
+      reason: '_identifyCredential 丢了共享令牌兼容路径（Never break userspace）。',
     );
     expect(
       has(body, '_credentialSnapshot()'),
       isTrue,
-      reason: '_validateAuth 丢了 per-peer token 受理——UI 澄清不得连带砍掉双接受。',
+      reason: '_identifyCredential 丢了 per-peer token 受理——UI 澄清不得连带砍掉双接受。',
     );
   });
 }

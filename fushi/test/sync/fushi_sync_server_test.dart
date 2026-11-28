@@ -473,7 +473,8 @@ void main() {
         );
         final invalidResponse = await invalidRequest.close();
         await invalidResponse.drain<void>();
-        expect(invalidResponse.statusCode, 404);
+        // 不认得的 id：端点表的票据门回 403 `invalid_ticket`。
+        expect(invalidResponse.statusCode, 403);
 
         final fileRequest = await client.getUrl(Uri.parse(url));
         final fileResponse = await fileRequest.close();
@@ -528,7 +529,8 @@ void main() {
       await fileResponse.drain<void>();
 
       expect(response.statusCode, 200);
-      expect(fileResponse.statusCode, 404);
+      // 过期的 id 过不了票据门：403 `invalid_ticket`。
+      expect(fileResponse.statusCode, 403);
       client.close();
     });
   });
