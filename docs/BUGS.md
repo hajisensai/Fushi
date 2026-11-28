@@ -43,6 +43,7 @@
 | [BUG-5613](bugs/BUG-5613-storage-page-deletes-manual-covers.md) | ✅ | ✅ | storage-page-deletes-manual-covers |
 | [BUG-5610](bugs/BUG-5610-audiobook-delay-write-not-atomic.md) | ✅ | ✅ | audiobook-delay-write-not-atomic |
 | [BUG-5611](bugs/BUG-5611-music-scrape-http-cache-bypassed.md) | ✅ | ✅ | music-scrape-http-cache-bypassed |
+| [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
 | [BUG-5608](bugs/BUG-5608-library-missing-content-reimport-skipped.md) | ✅ | ✅ | 书文件丢了之后重新导入恢复不了：同名判重复只认原来源 |
 | [BUG-5607](bugs/BUG-5607-torrent-dht-test-default-timeout.md) | ✅ | ✅ | torrent-dht-test-default-timeout |
 | [BUG-5606](bugs/BUG-5606-host-isolate-offload.md) | ✅ | ✅ | 电脑当互联 host，iPhone 连过来同步时电脑界面一卡一卡 |
