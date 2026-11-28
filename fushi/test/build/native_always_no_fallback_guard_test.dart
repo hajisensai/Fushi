@@ -463,29 +463,32 @@ void main() {
     });
 
     test('(l) 探针失败只记原因 / 调 setter / 置枚举状态（没有一个布尔常量）', () {
-      for (final String degrade in const <String>[
+      // 五种出口各写一个探针，一次变异里一起加（每次变异都要全仓重扫）。
+      const List<String> degrades = <String>[
         'gDictsWhy = e.toString();',
         'setDictsReady(false);',
         'gDictsState = DictsState.unavailable;',
         'gDictsReady = !true;',
         'return;',
-      ]) {
-        final List<_Finding> added = mutate(
-          'packages/fushi_server/lib/src/headless_host.dart',
-          RegExp(r'$'),
-          (Match m) =>
-              '\nvoid probeDictsQuietly(void Function(bool) setDictsReady) {\n'
-              '  try {\n'
-              '    FushiDicts.initializeTyped();\n'
-              '  } catch (e) {\n'
-              '    $degrade\n'
-              '  }\n'
-              '}\n',
-        );
-        expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+      ];
+      final List<_Finding> added = mutate(
+        'packages/fushi_server/lib/src/headless_host.dart',
+        RegExp(r'$'),
+        (Match m) => <String>[
+          for (final (int i, String degrade) in degrades.indexed)
+            '\nvoid probeDictsQuietly$i(void Function(bool) setDictsReady) {\n'
+                '  try {\n'
+                '    FushiDicts.initializeTyped();\n'
+                '  } catch (e) {\n'
+                '    $degrade\n'
+                '  }\n'
+                '}\n',
+        ].join(),
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        for (final String _ in degrades)
           '4 catch 罩住 FushiDicts.initializeTyped',
-        ], reason: degrade);
-      }
+      ]);
     });
 
     test('(m) 类型测试与布尔常量比较（== false）代替 is!', () {
