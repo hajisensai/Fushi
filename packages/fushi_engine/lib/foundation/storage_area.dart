@@ -197,6 +197,15 @@ extension StorageAreaPath on StorageArea {
   /// 区域在 [rootPath]（[root] 的绝对路径）下的绝对路径。
   String pathUnder(String rootPath) =>
       p.joinAll(<String>[rootPath, ...segments]);
+
+  /// 存量调用点的历史字符串形态 `<根>/<相对路径>`：恒用 `/` 拼，不随平台换分隔符。
+  ///
+  /// 只留给登记表落地前就这样手拼的那几个调用点（上传视频根、有声书音频根、卡片
+  /// 来源草稿根）：它们拼出的字符串会原样进持久化（`video_books.video_path` 等），
+  /// 在 Windows 上换成 [pathUnder] 的 `\` 就是改了存量路径的存储形态——那属于路径
+  /// 存储格式统一（D2），不是登记表这一批能顺手改的。新代码一律用 [pathUnder]；
+  /// 调用点数量由 `storage_area_derivation_guard_test.dart` 只减不增地卡住。
+  String slashJoinedPathUnder(String rootPath) => '$rootPath/$relativePath';
 }
 
 /// 一个宿主的区域登记表。构造期校验，违反约束直接抛 [ArgumentError]

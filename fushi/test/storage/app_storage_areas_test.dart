@@ -139,6 +139,7 @@ void main() {
         'asr_jobs': StorageCategoryId.subtitleJobs,
         'ocr_models': StorageCategoryId.ocrModels,
         'sync-data': StorageCategoryId.database,
+        'srs_backups': StorageCategoryId.database,
       },
     );
   });

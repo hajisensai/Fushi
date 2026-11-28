@@ -458,7 +458,9 @@ Future<void> _openCardSource({
     repository: repository,
     draftStore: SourceReviewDraftStore(
       Directory(
-        AppStorageArea.cardSourceDrafts.pathUnder(app.appDirectory.path),
+        AppStorageArea.cardSourceDrafts.slashJoinedPathUnder(
+          app.appDirectory.path,
+        ),
       ),
     ),
     onReturnToReading:

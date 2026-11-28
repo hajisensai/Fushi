@@ -1060,7 +1060,9 @@ class _HomePageState extends BasePageState<HomePage>
       db: appModel.database,
       dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
       audioDatabaseRoot: Directory(
-        EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(
+          appModel.appDirectory.path,
+        ),
       ),
       tempDir: appModel.temporaryDirectory,
       localAudioEntries: appModel.localAudioDbsOnThisDevice,

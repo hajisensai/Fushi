@@ -204,6 +204,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 旧版复习自动备份第一版的落点 `<support>/srs_backups`（与 [srsBackups] 同名不同根；
+  /// 只由 `srs_legacy_backup_cleanup.dart` 到期回收，不再写入）。
+  srsBackupsFirstGen(
+    id: 'srs_backups_first_gen',
+    root: StorageRootId.support,
+    relativePath: 'srs_backups',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 删 Profile 前自动做的复习数据备份（撤销途径，BUG-3818）。
   srsProfileBackups(
     id: 'srs_profile_backups',

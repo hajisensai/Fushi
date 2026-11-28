@@ -1472,7 +1472,7 @@ class AppModel
       localAudioStagingDir: temporaryDirectory,
       onLocalAudioImported: importSyncedLocalAudioDb,
       audioDatabaseRoot: Directory(
-        EngineStorageArea.audiobooks.pathUnder(appDirectory.path),
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(appDirectory.path),
       ),
       // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
       // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
@@ -1531,7 +1531,7 @@ class AppModel
       // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
       // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
       uploadedVideoRoot: Directory(
-        EngineStorageArea.remoteVideos.pathUnder(appDirectory.path),
+        EngineStorageArea.remoteVideos.slashJoinedPathUnder(appDirectory.path),
       ),
       // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
       extractVideoCover:

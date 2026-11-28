@@ -297,7 +297,9 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
     db: appModel.database,
     dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
     audioDatabaseRoot: Directory(
-      EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
+      EngineStorageArea.audiobooks.slashJoinedPathUnder(
+        appModel.appDirectory.path,
+      ),
     ),
     tempDir: appModel.temporaryDirectory,
     localAudioEntries: appModel.localAudioDbsOnThisDevice,
@@ -351,7 +353,9 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
     scope: scope,
     dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
     audioDatabaseRoot: Directory(
-      EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
+      EngineStorageArea.audiobooks.slashJoinedPathUnder(
+        appModel.appDirectory.path,
+      ),
     ),
     tempDir: appModel.temporaryDirectory,
     localAudioEntries: appModel.localAudioDbsOnThisDevice,
