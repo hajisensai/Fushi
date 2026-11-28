@@ -52,6 +52,7 @@ import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show shelfCoverCard;
@@ -390,29 +391,60 @@ class MusicTrackRowSurface extends StatefulWidget {
 }
 
 class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
+  /// 指针真的在这一行上（[MouseRegion] 的真值，滚动不改它：滚动停下时
+  /// `MouseRegion` 不会补发 enter，清了就铺不回来）。
   bool _hovered = false;
   bool _focused = false;
   bool _pressed = false;
 
+  /// 同一 observer 下共用的滚动判据：滚动中悬停不铺色、封面不抬起。
+  ///
+  /// 桌面滚滚轮时指针不动、行从它底下走过，每一行都会收到一对 enter / exit。
+  /// 不压的话滚动全程都有行在指针底下整行重建、取色、跑铺色 / 抬起 / 偏转缓动，
+  /// 音乐曲目列表滚动掉帧（BUG-5618），铺色也总落在已经滚走的那行上。
+  FushiScrollMotion? _motion;
+
+  bool get _scrolling => _motion?.moving ?? false;
+
   /// 交互态（不含正在播放）：封面抬起只看这个。
-  bool get _engaged => _hovered || _focused || _pressed;
+  bool get _engaged => (_hovered && !_scrolling) || _focused || _pressed;
 
   bool get _tinted => _engaged || widget.playing;
 
+  /// 上一次 build 用的 [_engaged]：真值变了但外观没变（滚动中进出指针）时不重建。
+  bool _builtEngaged = false;
+
   void _set({bool? hovered, bool? focused, bool? pressed}) {
-    final bool h = hovered ?? _hovered;
-    final bool f = focused ?? _focused;
-    final bool p = pressed ?? _pressed;
-    if (h == _hovered && f == _focused && p == _pressed) return;
-    setState(() {
-      _hovered = h;
-      _focused = f;
-      _pressed = p;
-    });
+    _hovered = hovered ?? _hovered;
+    _focused = focused ?? _focused;
+    _pressed = pressed ?? _pressed;
+    _refresh();
+  }
+
+  void _refresh() {
+    if (_engaged != _builtEngaged) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final FushiScrollMotion? motion = FushiScrollMotion.maybeOf(context);
+    if (identical(motion, _motion)) return;
+    _motion?.removeListener(_refresh);
+    _motion = motion;
+    _motion?.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _motion?.removeListener(_refresh);
+    _motion = null;
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _builtEngaged = _engaged;
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     // 面板里（[MusicTrackGridPanel]）：配色跟面板走，不再逐行取封面色；按下多一层
     // 缩放反馈。
