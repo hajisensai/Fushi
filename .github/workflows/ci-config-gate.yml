@@ -20,6 +20,9 @@ on:
     paths:
       - '.github/**'
       - 'tool/**'
+      # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
+      # （standalone_packages_guard_test.dart）读它们。
+      - 'packages/*/tool/**'
       - '.claude/agents/**'
       # 代理定义内嵌根 CLAUDE.md（tool/claude_hooks/sync_agent_claude_md.mjs），改它要跑同步守卫。
       - 'CLAUDE.md'
@@ -34,6 +37,9 @@ on:
     paths:
       - '.github/**'
       - 'tool/**'
+      # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
+      # （standalone_packages_guard_test.dart）读它们。
+      - 'packages/*/tool/**'
       - '.claude/agents/**'
       # 代理定义内嵌根 CLAUDE.md（tool/claude_hooks/sync_agent_claude_md.mjs），改它要跑同步守卫。
       - 'CLAUDE.md'

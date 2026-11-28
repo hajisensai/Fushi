@@ -39,6 +39,9 @@ melos_*.iml
 # 「主 app 与包各锁各的版本」能长期不被发现的条件——包侧的 lock 从来没进过
 # 版本库，CI 每次全新解析，于是生产与包测试可以跑在不同版本上。
 packages/*/pubspec.lock
+# 例外：不参加 workspace 统一求解的包（清单与原因在 tool/pub_get_standalone.sh）
+# 各有自己的 lock，必须入库——否则 CI 每次全新解析，门与包测试跑的版本没人钉。
+!packages/fushi_lints/pubspec.lock
 packages/*/build/
 # Flutter 为插件生成的符号链接目录（纯构建产物）。workspace 下 pub get 会连
 # example 工程一起解析，于是它也会出现在 packages/*/example 里。
