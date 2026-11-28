@@ -100,6 +100,11 @@ abstract class RatchetedRule extends MultiAnalysisRule {
     final String? path = repoRelativePath(context);
     if (path == null || !appliesTo(path)) return;
     final List<RuleSite> sites = collect(unit, context);
+    assert(() {
+      final Set<String>? kinds = managedKinds;
+      return kinds == null ||
+          sites.every((RuleSite site) => kinds.contains(site.kind));
+    }(), '$name: collect() 产出了不在 managedKinds 里的 kind，额度账本会把它当成新纳入的');
     final Map<String, int> budget = <String, int>{
       for (final Allowance a in allowances)
         if (a.path == path) a.kind: a.count,

@@ -17,15 +17,15 @@ fushi_lints 的门：确认规则真的在跑、豁免只减不增。
   --list-mounts     只打印挂了插件的包目录（每行一个）后退出
   --no-sentinel     跳过哨兵（不起分析服务器，只做结构检查）
   --only=<包目录>   哨兵只跑这个挂载点（可重复；给了不是挂载点的目录就红）
-  --timeout-min=<N> 每个挂载点的 analyze 上限，默认 15
+  --timeout-min=<N> 哨兵那一次 analyze 的上限，默认 20
 
 检查项（任何一项不过都非零退出）：
   1. 豁免表结构：文件存在、在作用域内、额度为正、有理由、kind 归规则管、不重复；
   2. 额度账本与规则源码一致；给了 --base 时，全仓豁免总额不比基线大；
   3. 规则作用域内的文件都落在挂了插件的包里，没被嵌套 analysis_options 或
      exclude 挡在分析器之外；
-  4. 哨兵：在每个挂载点起一次 dart analyze，断言插件报回的路径换算、生效规则、
-     注册表与当前源码一致。
+  4. 哨兵：对每个挂载点的一个探针文件跑 dart analyze（一次进程），断言插件报回
+     的路径换算、生效规则、注册表与当前源码一致。
 ''';
 
 Future<void> main(List<String> args) async {
@@ -71,7 +71,7 @@ Future<void> main(List<String> args) async {
   }
 
   if (!args.contains('--no-sentinel')) {
-    final int minutes = int.parse(_option(args, '--timeout-min') ?? '15');
+    final int minutes = int.parse(_option(args, '--timeout-min') ?? '20');
     final List<String> registered = <String>[
       for (final RatchetedRule r in rules) r.name,
     ];
@@ -81,28 +81,34 @@ Future<void> main(List<String> args) async {
         problems.add('--only=$dir: 不是挂了 $pluginName 的包');
       }
     }
-    for (final MountProbe probe in probes) {
-      if (only.isNotEmpty && !only.contains(probe.mount.dir)) continue;
-      final Stopwatch watch = Stopwatch()..start();
-      final String? failure = await runSentinel(
-        repoRoot,
-        probe,
-        registered,
-        timeout: Duration(minutes: minutes),
-      );
+    final List<MountProbe> selected = <MountProbe>[
+      for (final MountProbe probe in probes)
+        if (only.isEmpty || only.contains(probe.mount.dir)) probe,
+    ];
+    final Stopwatch watch = Stopwatch()..start();
+    final List<String> failures = await runSentinel(
+      repoRoot,
+      selected,
+      registered,
+      timeout: Duration(minutes: minutes),
+    );
+    for (final MountProbe probe in selected) {
       stdout.writeln(
-        'sentinel ${failure == null ? 'ok  ' : 'FAIL'} ${probe.mount.dir} '
-        '(${probe.file}; ${probe.applies.join(', ')}) '
-        '${watch.elapsed.inSeconds}s',
+        'sentinel ${probe.mount.dir}: ${probe.file} '
+        '[${probe.applies.join(', ')}]',
       );
-      if (failure != null) problems.add(failure);
     }
+    stdout.writeln(
+      'sentinel ${failures.isEmpty ? 'ok' : 'FAIL'}: ${selected.length} '
+      'mount(s) in ${watch.elapsed.inSeconds}s',
+    );
+    problems.addAll(failures);
   }
 
   if (problems.isEmpty) {
     stdout.writeln(
       'fushi_lints gate: ok — ${rules.length} rules, ${probes.length} mounts'
-      '${base == null || base.isEmpty ? '' : ', budget not above $base'}',
+      '${base == null || base.isEmpty ? '' : ', budget compared with $base'}',
     );
     return;
   }

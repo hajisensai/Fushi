@@ -255,19 +255,30 @@ plugins:
       'fushi_no_raw_design_controls',
       'fushi_pure_dart_package_imports',
     ];
+    final String probeFile = p.join(
+      Directory.current.path,
+      'packages',
+      'fushi_core',
+      'lib',
+      'fushi_core.dart',
+    );
+    // machine 格式把路径里的 `\` 写成 `\\`。
     String line({
+      String? path,
       String file = 'packages/fushi_core/lib/fushi_core.dart',
       String applies = 'fushi_pure_dart_package_imports',
       String rules =
           'fushi_no_raw_design_controls,fushi_pure_dart_package_imports',
     }) =>
-        r'INFO|STATIC_WARNING|FUSHI_LINTS_LOADED|D:\\repo\\a.dart|1|1|0|'
+        'INFO|STATIC_WARNING|FUSHI_LINTS_LOADED|'
+        '${(path ?? probeFile).replaceAll(r'\', r'\\')}|1|1|0|'
         'fushi_lints loaded; file=$file; applies=$applies; rules=$rules';
 
+    String? check(String output) =>
+        sentinelMismatch(parseSentinels(output), probe, probeFile, registered);
+
     test('消息格式与解析共用同一份常量', () {
-      final SentinelReport report = SentinelReport.parse(
-        line().substring(line().lastIndexOf('|') + 1),
-      )!;
+      final SentinelReport report = parseSentinels(line()).values.single;
       expect(report.file, probe.file);
       expect(report.applies, probe.applies);
       expect(report.rules, registered);
@@ -276,47 +287,41 @@ plugins:
         contains(FushiLintsLoaded.fileKey),
       );
       expect(SentinelReport.parse('Unused import'), isNull);
-    });
-
-    test('一致 -> 通过', () {
       expect(
-        sentinelMismatch('Analyzing...\n${line()}\n', probe, registered),
-        isNull,
+        parseSentinels('WARNING|LINT|UNUSED_IMPORT|a.dart|1|1|0|x'),
+        isEmpty,
       );
     });
 
+    test('一致 -> 通过', () {
+      expect(check('Analyzing...\n${line()}\n'), isNull);
+    });
+
     test('没有哨兵（插件没加载）-> 红，即使 analyze 说 No issues found', () {
+      expect(check('No issues found!\n'), contains('插件没有加载'));
+    });
+
+    test('别的文件有哨兵不能替这个挂载点作证', () {
       expect(
-        sentinelMismatch('No issues found!\n', probe, registered),
+        check(line(path: p.join(Directory.current.path, 'other.dart'))),
         contains('插件没有加载'),
       );
     });
 
     test('路径换算失效 -> 红', () {
       expect(
-        sentinelMismatch(
-          line(file: SentinelReport.unresolved, applies: ''),
-          probe,
-          registered,
-        ),
+        check(line(file: SentinelReport.unresolved, applies: '')),
         contains('换算'),
       );
     });
 
     test('生效规则对不上 -> 红', () {
-      expect(
-        sentinelMismatch(line(applies: ''), probe, registered),
-        contains('生效的规则'),
-      );
+      expect(check(line(applies: '')), contains('生效的规则'));
     });
 
     test('注册表是旧的（跑的不是当前源码）-> 红', () {
       expect(
-        sentinelMismatch(
-          line(rules: 'fushi_pure_dart_package_imports'),
-          probe,
-          registered,
-        ),
+        check(line(rules: 'fushi_pure_dart_package_imports')),
         contains('不是这份源码'),
       );
     });
