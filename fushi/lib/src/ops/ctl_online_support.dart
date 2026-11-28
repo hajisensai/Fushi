@@ -8,7 +8,7 @@
 /// - [resolveCtlPlaybackTarget]：`play --target video|audiobook` 的选择。
 library;
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, newProcessTaskId;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -138,7 +138,6 @@ class CtlOnlineTaskRegistry {
   /// 保留的已结束任务条数上限（运行中的不计、不淘汰）。
   final int maxFinished;
   final List<CtlOnlineTask> _tasks = <CtlOnlineTask>[];
-  int _next = 0;
 
   List<CtlOnlineTask> get tasks => List<CtlOnlineTask>.unmodifiable(_tasks);
 
@@ -155,7 +154,7 @@ class CtlOnlineTaskRegistry {
     required int total,
   }) {
     final CtlOnlineTask task = CtlOnlineTask(
-      id: 't${++_next}',
+      id: newProcessTaskId('t'),
       kind: kind,
       title: title,
       total: total,

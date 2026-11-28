@@ -3810,7 +3810,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 本身幂等、受总闸与退避记账约束（拍板台 gtpgyff3l7-oneshot-scrape）。
   void _onVideoSourcesChangedLibrary() {
     _notifyVideoLibraryChanged();
-    unawaited(_videoLibraryScrapeSweep.sweepOnce());
+    unawaited(_videoLibraryScrapeSweep.sweepRound());
   }
 
   VideoSourceScrapeTaskController get _videoSourceScrapeController =>

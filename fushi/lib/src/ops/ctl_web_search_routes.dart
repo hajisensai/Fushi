@@ -4,8 +4,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 
 import 'package:fushi/src/ai/ai_agent_web_search_policy.dart';
-import 'package:fushi/src/models/preference_keys.dart'
-    show kAiAgentWebSearchAllow;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// AI 助手的通用联网搜索（操作 `web.search` / `web.read`，所有者 2026-11-20「ai 可以
@@ -25,7 +23,8 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///
 /// 门：没配后端 → 拒绝、不发任何请求；用户在设置里关了 → 拒绝；还没同意 → 要表态
 /// 参数 `confirm`（AI 助手的确认卡点了同意 / CLI `--yes`），这一次顺带记下同意
-/// （设备本地偏好），之后不再要。
+/// （设备本地偏好），之后不再要。同意门是绑定时声明的 [OpGateRule]，分发器在调实现
+/// 之前执行——实现读不到 `confirm`，不存在「漏查了也照样发请求」。
 ///
 /// 声明（路径、参数、风险、默认 / 最多条数、每段字数）在
 /// `packages/fushi_cli/lib/src/ops/specs/web_search_ops.dart`（[WebSearchOps]）；CLI 侧是
@@ -136,23 +135,38 @@ List<FushiOp> buildWebSearchOpsFor({
   final _WebSearchCtl ctl = _WebSearchCtl(
     config: config,
     consent: consent,
-    grantConsent: grantConsent,
     client: client,
     cache: cache,
   );
   OpAvailability availability() =>
       agentWebSearchAvailability(config(), consent());
   bool granted() => agentWebSearchConsentGranted(consent());
+  // 首次同意：后端可用（没配 / 关掉的由实现回 422，轮不到问同意）且还没同意过才要；
+  // 用户表了态就记成长期同意，再调实现。
+  final Map<OpParam, OpGateRule> gates = <OpParam, OpGateRule>{
+    WebSearchOps.consent: OpGateRule(
+      needed: () => availability().isAvailable && !granted(),
+      refusal: () => CtlFailure(
+        400,
+        'consent_required',
+        '首次联网搜索需要用户确认：搜索词与要读的网页地址会发给 '
+            '${webSearchBackendLabel(config()!)}（confirm=true）',
+      ),
+      onGranted: grantConsent,
+    ),
+  };
   return <FushiOp>[
     WebSearchOps.search.bind(
       handler: ctl.search,
       availability: availability,
       consentGranted: granted,
+      gates: gates,
     ),
     WebSearchOps.read.bind(
       handler: ctl.read,
       availability: availability,
       consentGranted: granted,
+      gates: gates,
     ),
   ];
 }
@@ -161,23 +175,23 @@ class _WebSearchCtl {
   _WebSearchCtl({
     required this.config,
     required this.consent,
-    required this.grantConsent,
     required this.client,
     required this.cache,
   });
 
   final WebSearchConfig? Function() config;
   final String Function() consent;
-  final Future<void> Function() grantConsent;
   final WebSearchClient Function(WebSearchConfig config) client;
   final WebSearchResultCache cache;
 
-  /// 过门：后端配好、没被关掉、已同意（或这次带了表态参数 → 记下同意）。返回要用的
-  /// 后端配置。任何一道不过都在发请求之前拒绝。
-  Future<WebSearchConfig> _gate(OpArgs args) async {
+  /// 要用的后端配置：没配、或用户在设置里关掉了，在发请求之前拒绝（422）。首次同意
+  /// 不在这里——那是绑定时声明的 [OpGateRule]，调到这里时已经过了。
+  WebSearchConfig _backend() {
     final WebSearchConfig? cfg = config();
-    final String state = consent();
-    final OpAvailability availability = agentWebSearchAvailability(cfg, state);
+    final OpAvailability availability = agentWebSearchAvailability(
+      cfg,
+      consent(),
+    );
     if (!availability.isAvailable) {
       throw CtlFailure(
         422,
@@ -187,17 +201,6 @@ class _WebSearchCtl {
             : 'AI 助手联网搜索已在设置里关闭（设置 › AI › 联网搜索）',
       );
     }
-    if (state != kAiAgentWebSearchAllow) {
-      if (!args.gate(WebSearchOps.consent)) {
-        throw CtlFailure(
-          400,
-          'consent_required',
-          '首次联网搜索需要用户确认：搜索词与要读的网页地址会发给 '
-              '${webSearchBackendLabel(cfg!)}（confirm=true）',
-        );
-      }
-      await grantConsent();
-    }
     return cfg!;
   }
 
@@ -206,8 +209,7 @@ class _WebSearchCtl {
     final String query = args.requiredText(WebSearchOps.searchQuery);
     final int limit =
         args.integer(WebSearchOps.searchLimit) ?? WebSearchOps.defaultLimit;
-    if (limit <= 0) throw const CtlFailure.badRequest('limit 必须为正');
-    final WebSearchConfig cfg = await _gate(args);
+    final WebSearchConfig cfg = _backend();
     final WebSearchClient searcher = client(cfg);
     final List<WebSearchHit> hits;
     try {
@@ -242,8 +244,7 @@ class _WebSearchCtl {
   Future<Object?> read(OpArgs args) async {
     final String id = args.requiredText(WebSearchOps.readId);
     final int offset = args.integer(WebSearchOps.readOffset) ?? 0;
-    if (offset < 0) throw const CtlFailure.badRequest('offset 不能为负');
-    final WebSearchConfig cfg = await _gate(args);
+    final WebSearchConfig cfg = _backend();
     final WebSearchResultEntry? entry = cache.lookup(id);
     if (entry == null) {
       throw CtlFailure.notFound(

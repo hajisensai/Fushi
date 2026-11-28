@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:isolate';
+
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
@@ -59,7 +62,7 @@ const OpSpec _gated = OpSpec(
 );
 
 void main() {
-  group('OpArgs.parse（HTTP 与进程内共用一份转换）', () {
+  group('OpArgs.parse（所有调用面同一个口径：进实现之前全部校验完）', () {
     CtlCall get(Map<String, String> query, {Map<String, Object?>? body}) =>
         CtlCall(
           method: 'GET',
@@ -68,10 +71,10 @@ void main() {
           query: query,
           body: body ?? const <String, Object?>{},
         );
+    OpArgs parse(CtlCall call) => OpArgs.parse(_get, call, typedHandler: true);
 
     test('GET 的 query 值按声明类型转换；body 优先于 query', () {
-      final OpArgs args = OpArgs.parse(
-        _get,
+      final OpArgs args = parse(
         const CtlCall(
           method: 'GET',
           path: '/api/admin/things/k%201',
@@ -83,27 +86,22 @@ void main() {
             'tags': ' x ',
           },
         ),
-        surface: OpCallSurface.inProcess,
       );
       expect(args.requiredText(_key), 'k 1');
       expect(args.integer(_limit), 12);
       expect(args.boolean(_flag), isTrue);
       expect(args.text(_mode), 'b');
       expect(args.strings(_tags), <String>['x']);
-      final OpArgs bodyFirst = OpArgs.parse(
-        _get,
+      final OpArgs bodyFirst = parse(
         get(
           <String, String>{'limit': '1'},
           body: <String, Object?>{'limit': 2},
         ),
-        surface: OpCallSurface.inProcess,
       );
       expect(bodyFirst.integer(_limit), 2);
     });
 
-    test('进程内口径：类型 / 枚举 / 必填 / 未知参数在 parse 当场 400', () {
-      OpArgs parse(CtlCall call) =>
-          OpArgs.parse(_get, call, surface: OpCallSurface.inProcess);
+    test('类型 / 枚举 / 必填 / 未知参数在 parse 当场 400；小数不截断', () {
       expect(
         () => parse(get(<String, String>{'limit': 'x'})),
         _bad('limit 必须是整数'),
@@ -115,12 +113,18 @@ void main() {
         _bad('limit 必须是整数'),
       );
       expect(
-        () => parse(get(<String, String>{'mode': 'c'})),
-        _bad('mode 只能是 a / b'),
+        () => parse(get(<String, String>{'limit': '1.5'})),
+        _bad('limit 必须是整数'),
       );
-      // 空白也按枚举判（迁移前进程内调用器的行为）。
+      // 2.0 是整数。
       expect(
-        () => parse(get(<String, String>{'mode': '  '})),
+        parse(
+          get(const <String, String>{}, body: <String, Object?>{'limit': 2.0}),
+        ).integer(_limit),
+        2,
+      );
+      expect(
+        () => parse(get(<String, String>{'mode': 'c'})),
         _bad('mode 只能是 a / b'),
       );
       expect(
@@ -133,56 +137,131 @@ void main() {
       );
     });
 
-    test('HTTP 口径：与手写 CtlCall 取值一致——取值时才校验、数字截断、空白视为没给、'
-        '未知参数只告警', () {
-      OpArgs parse(CtlCall call) =>
-          OpArgs.parse(_get, call, surface: OpCallSurface.http);
-      // parse 本身不报参数错：handler 里先做的模块门 / 只读门仍先于参数错误。
-      final OpArgs bad = parse(
-        get(<String, String>{'limit': 'x', 'mode': 'c', 'extra': '1'}),
-      );
-      expect(() => bad.integer(_limit), _bad('limit 必须是整数'));
-      expect(() => bad.text(_mode), _bad('mode 只能是 a / b'));
-      expect(bad.requiredText(_key), 'k');
-      final OpArgs lenient = parse(
-        get(
-          <String, String>{'mode': '  '},
-          body: <String, Object?>{
-            'limit': 1.5,
-            'tags': <Object?>['a', null, ' '],
-          },
+    test('字符串参数空白 = 没给：可选的读成 null，必填的在 parse 回「缺失」', () {
+      final OpArgs blank = parse(get(<String, String>{'mode': '  '}));
+      expect(blank.text(_mode), isNull);
+      expect(
+        () => parse(
+          const CtlCall(
+            method: 'GET',
+            path: '/api/admin/things/%20',
+            params: <String, String>{'key': ' '},
+          ),
         ),
+        _bad('key 缺失'),
       );
-      expect(lenient.integer(_limit), 1);
-      expect(lenient.text(_mode), isNull);
-      expect(lenient.strings(_tags), <String>['a']);
-      final OpArgs missing = parse(
-        const CtlCall(method: 'GET', path: '/api/admin/things/'),
-      );
-      expect(() => missing.requiredText(_key), _bad('key 缺失'));
     });
 
-    test('httpOnly 在取值时查（两种口径都是）；必填地址的文案不带参数名、可选的带', () {
-      for (final OpCallSurface surface in OpCallSurface.values) {
-        final OpArgs args = OpArgs.parse(
-          _fetch,
+    test('旧路径的实现自己读 body：空白照旧按枚举判、必填的空白不在这里拒', () {
+      OpArgs legacy(CtlCall call) =>
+          OpArgs.parse(_get, call, typedHandler: false);
+      expect(
+        () => legacy(get(<String, String>{'mode': '  '})),
+        _bad('mode 只能是 a / b'),
+      );
+      expect(
+        legacy(
           const CtlCall(
-            method: 'POST',
-            path: '/api/admin/things/k/fetch',
-            params: <String, String>{'key': 'k'},
-            body: <String, Object?>{'link': ' file:///etc/passwd '},
+            method: 'GET',
+            path: '/api/admin/things/%20',
+            params: <String, String>{'key': ' '},
           ),
-          surface: surface,
-        );
-        expect(
-          () => args.text(_link),
-          _bad('link 只认 http(s) 地址：file:///etc/passwd'),
-        );
-        expect(
-          () => args.requiredText(_link),
-          _bad('只认 http(s) 地址：file:///etc/passwd'),
-        );
-      }
+        ).params['key'],
+        ' ',
+      );
+    });
+
+    test('数字下限在 parse 查', () {
+      const OpParam positive = OpParam.integer(
+        'limit',
+        description: 'n',
+        min: 1,
+      );
+      const OpParam nonNegative = OpParam.integer(
+        'offset',
+        description: 'n',
+        min: 0,
+      );
+      const OpParam atLeastFive = OpParam.integer(
+        'size',
+        description: 'n',
+        min: 5,
+      );
+      const OpSpec spec = OpSpec(
+        id: 'thing.page',
+        method: 'GET',
+        pattern: '/api/admin/page',
+        summary: 'Page.',
+        params: <OpParam>[positive, nonNegative, atLeastFive],
+      );
+      OpArgs page(Map<String, Object?> body) => OpArgs.parse(
+        spec,
+        CtlCall(method: 'GET', path: '/api/admin/page', body: body),
+        typedHandler: true,
+      );
+      expect(() => page(<String, Object?>{'limit': 0}), _bad('limit 必须为正'));
+      expect(() => page(<String, Object?>{'offset': -1}), _bad('offset 不能为负'));
+      expect(() => page(<String, Object?>{'size': 4}), _bad('size 不能小于 5'));
+      // 非有限数（HTTP body 里的 1e999 解出来是 Infinity）是参数错误，不是内部错误。
+      expect(
+        () => page(<String, Object?>{'limit': double.infinity}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => page(<String, Object?>{'limit': double.nan}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => page(<String, Object?>{'limit': jsonDecode('1e999')}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => coerceOpParam(
+          const OpParam.number('ratio', description: 'r'),
+          double.infinity,
+        ),
+        _bad('ratio 必须是数字'),
+      );
+      final OpArgs ok = page(<String, Object?>{
+        'limit': 1,
+        'offset': 0,
+        'size': 5,
+      });
+      expect(ok.integer(positive), 1);
+      expect(ok.integer(nonNegative), 0);
+      expect(
+        () => validateOpSpec(
+          const OpSpec(
+            id: 'thing.bad',
+            method: 'GET',
+            pattern: '/api/admin/bad',
+            summary: 'Bad.',
+            params: <OpParam>[
+              OpParam('name', OpParamType.string, description: 'n', min: 1),
+            ],
+          ),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('httpOnly 在 parse 查，文案一律带参数名；空白是没给', () {
+      OpArgs fetch(Object? link) => OpArgs.parse(
+        _fetch,
+        CtlCall(
+          method: 'POST',
+          path: '/api/admin/things/k/fetch',
+          params: const <String, String>{'key': 'k'},
+          body: <String, Object?>{'link': link},
+        ),
+        typedHandler: true,
+      );
+      expect(
+        () => fetch(' file:///etc/passwd '),
+        _bad('link 只认 http(s) 地址：file:///etc/passwd'),
+      );
+      expect(fetch('  ').text(_link), isNull);
+      expect(fetch(' https://a.example/x ').text(_link), 'https://a.example/x');
     });
 
     test('取值传了别的操作的参数对象 / 类型不对 / 读法不对是编程错误', () {
@@ -192,72 +271,123 @@ void main() {
       );
       expect(() => args.text(_link), throwsStateError);
       expect(() => args.integer(_mode), throwsStateError);
-      expect(() => args.gate(_flag), throwsStateError);
-      expect(() => OpArgs.direct(_gated).boolean(_gateParam), throwsStateError);
-    });
-  });
-
-  group('表态参数必须被实现读过（FushiOp.run）', () {
-    const CtlCall call = CtlCall(
-      method: 'POST',
-      path: '/api/admin/things/wipe',
-      body: <String, Object?>{'confirm': true},
-    );
-
-    test('读了：HTTP 与进程内都照常返回', () async {
-      final FushiOp op = _gated.bind(
-        handler: (OpArgs args) async => <String, Object?>{
-          'ok': args.gate(_gateParam),
-        },
-      );
-      expect(await op.route.handler(call), <String, Object?>{'ok': true});
-      final OpInvocation invoked =
-          await OpInvoker(
-            OpCatalog.build(<CtlRoute>[op.route], const <OpDescription>[]),
-          ).invoke(
-            'thing.wipe',
-            const <String, Object?>{},
-            grantedGates: const <String>{'confirm'},
-          );
-      expect(invoked.result, <String, Object?>{'ok': true});
-    });
-
-    test('没读就完成了操作：HTTP 与进程内都抛 StateError', () async {
-      final FushiOp op = _gated.bind(handler: (OpArgs args) async => null);
-      await expectLater(op.route.handler(call), throwsStateError);
-      await expectLater(
-        OpInvoker(
-          OpCatalog.build(<CtlRoute>[op.route], const <OpDescription>[]),
-        ).invoke(
-          'thing.wipe',
-          const <String, Object?>{},
-          grantedGates: const <String>{'confirm'},
-        ),
+      // 非必填参数不许用 requiredText 读（那会把「没给」变成实现里的空指针）。
+      expect(() => args.requiredText(_mode), throwsStateError);
+      // 表态参数实现读不到。
+      expect(
+        () => OpArgs.direct(
+          _gated,
+          body: const <String, Object?>{'confirm': true},
+        ).boolean(_gateParam),
         throwsStateError,
       );
     });
+  });
 
-    test('实现自己拒绝（没读到表态）不算漏读；已有长期同意时不要求再读', () async {
-      final FushiOp refuses = _gated.bind(
-        handler: (OpArgs args) async => throw const CtlFailure.rejected('nope'),
+  group('表态参数由分发器在调实现之前判（FushiOp.run）', () {
+    CtlCall call({bool? confirm}) => CtlCall(
+      method: 'POST',
+      path: '/api/admin/things/wipe',
+      body: <String, Object?>{'confirm': ?confirm},
+    );
+    CtlFailure refusal() =>
+        const CtlFailure(400, 'consent_required', 'ask the user');
+    final Matcher refused = throwsA(
+      isA<CtlFailure>().having(
+        (CtlFailure f) => f.code,
+        'code',
+        'consent_required',
+      ),
+    );
+
+    test('需要表态而没给：HTTP 与进程内都在调实现之前拒绝，实现没被执行', () async {
+      int ran = 0;
+      final FushiOp op = _gated.bind(
+        handler: (OpArgs args) async => ++ran,
+        gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
+      );
+      await expectLater(op.route.handler(call()), refused);
+      await expectLater(op.route.handler(call(confirm: false)), refused);
+      final OpInvoker invoker = OpInvoker(
+        OpCatalog.build(<CtlRoute>[op.route], const <OpDescription>[]),
       );
       await expectLater(
-        refuses.route.handler(call),
-        throwsA(isA<CtlFailure>()),
+        invoker.invoke('thing.wipe', const <String, Object?>{}),
+        refused,
       );
-      bool granted = true;
-      final FushiOp standing = _gated.bind(
-        handler: (OpArgs args) async => 'done',
-        consentGranted: () => granted,
+      expect(ran, 0);
+      expect(await op.route.handler(call(confirm: true)), 1);
+      final OpInvocation invoked = await invoker.invoke(
+        'thing.wipe',
+        const <String, Object?>{},
+        grantedGates: const <String>{'confirm'},
       );
-      expect(await standing.route.handler(call), 'done');
-      granted = false;
-      await expectLater(standing.route.handler(call), throwsStateError);
+      expect(invoked.result, 2);
+    });
+
+    test('规则说不需要（已有长期同意）时不看表态参数；表态后先做完 onGranted 再调实现', () async {
+      bool standing = false;
+      final List<String> order = <String>[];
+      final FushiOp op = _gated.bind(
+        handler: (OpArgs args) async {
+          order.add('run');
+          return 'done';
+        },
+        gates: <OpParam, OpGateRule>{
+          _gateParam: OpGateRule(
+            needed: () => !standing,
+            refusal: refusal,
+            onGranted: () async {
+              order.add('granted');
+              standing = true;
+            },
+          ),
+        },
+      );
+      await expectLater(op.route.handler(call()), refused);
+      expect(order, isEmpty);
+      expect(await op.route.handler(call(confirm: true)), 'done');
+      expect(order, <String>['granted', 'run']);
+      // 同意已记下：之后不带表态参数也放行，不再记一次。
+      expect(await op.route.handler(call()), 'done');
+      expect(order, <String>['granted', 'run', 'run']);
+    });
+
+    test('参数错误的 400 先于表态拒绝', () async {
+      final FushiOp op = _gated.bind(
+        handler: (OpArgs args) async => null,
+        gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
+      );
+      await expectLater(
+        op.route.handler(
+          const CtlCall(
+            method: 'POST',
+            path: '/api/admin/things/wipe',
+            body: <String, Object?>{'stray': 1},
+          ),
+        ),
+        _bad('未知参数：stray'),
+      );
+    });
+
+    test('每个表态参数都要有规则；规则不能挂在别的参数上（构造时炸）', () {
+      expect(
+        () => _gated.bind(handler: (OpArgs args) async => null),
+        throwsArgumentError,
+      );
+      expect(
+        () => _get.bind(
+          handler: (OpArgs args) async => null,
+          gates: <OpParam, OpGateRule>{_flag: OpGateRule(refusal: refusal)},
+        ),
+        throwsArgumentError,
+      );
     });
 
     test('按别的操作的声明解析的参数不许拿来执行', () async {
       final FushiOp op = _gated.bind(
-        handler: (OpArgs args) async => args.gate(_gateParam),
+        handler: (OpArgs args) async => null,
+        gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
       );
       await expectLater(
         op.run(
@@ -265,6 +395,349 @@ void main() {
         ),
         throwsStateError,
       );
+    });
+  });
+
+  group('longRunning 必须带 taskStatus（构造期，app 与服务端目录同一条）', () {
+    const OpSpec job = OpSpec(
+      id: 'thing.rebuild',
+      method: 'POST',
+      pattern: '/api/admin/things/rebuild',
+      summary: 'Rebuild things in the background.',
+      risk: OpRisk.irreversible,
+      longRunning: true,
+    );
+    Future<OpTaskStatus> status(String taskId) async =>
+        const OpTaskStatus(terminal: true, succeeded: true);
+
+    test('OpSpec 来路', () {
+      expect(
+        () => job.bind(handler: (OpArgs args) async => null),
+        throwsArgumentError,
+      );
+      expect(
+        job
+            .bind(handler: (OpArgs args) async => null, taskStatus: status)
+            .longRunning,
+        isTrue,
+      );
+    });
+
+    test('旧描述来路', () {
+      final CtlRoute route = CtlRoute.post(
+        '/api/admin/things/rebuild',
+        (CtlCall call) async => null,
+      );
+      OpDescription describe({
+        Future<OpTaskStatus> Function(String taskId)? taskStatus,
+      }) => OpDescription(
+        id: 'thing.rebuild',
+        method: 'POST',
+        pattern: '/api/admin/things/rebuild',
+        summary: 'Rebuild things in the background.',
+        risk: OpRisk.irreversible,
+        longRunning: true,
+        taskStatus: taskStatus,
+      );
+      expect(() => describe().bind(route), throwsArgumentError);
+      expect(describe(taskStatus: status).bind(route).longRunning, isTrue);
+    });
+  });
+
+  group('OpTaskWatcher', () {
+    const OpSpec job = OpSpec(
+      id: 'thing.rebuild',
+      method: 'POST',
+      pattern: '/api/admin/things/rebuild',
+      summary: 'Rebuild things in the background.',
+      risk: OpRisk.irreversible,
+      longRunning: true,
+    );
+
+    test('按结果里的任务 id 轮询到结束再通知一次；没有任务 id 不盯', () async {
+      int reads = 0;
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads++;
+          if (reads == 1) throw StateError('transient');
+          return OpTaskStatus(
+            terminal: reads >= 3,
+            succeeded: true,
+            summary: 'job $taskId',
+          );
+        },
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String _) => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add('$sessionId $opId $taskId ${status.summary}');
+      expect(watcher.track('s1', op, const <String, Object?>{}), isNull);
+      expect(
+        watcher.track('s1', op, const <String, Object?>{'jobId': 'j7'}),
+        'j7',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(finished, <String>['s1 thing.rebuild j7 job j7']);
+      expect(reads, 3);
+    });
+
+    test('状态路由报 404 当失败结束；dispose 后不再通知', () async {
+      final FushiOp gone = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async =>
+            throw CtlFailure.notFound('job $taskId is gone'),
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String _) => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      final List<OpTaskStatus> finished = <OpTaskStatus>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(status);
+      watcher.track('s1', gone, const <String, Object?>{'taskId': 't1'});
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(finished.single.terminal, isTrue);
+      expect(finished.single.succeeded, isFalse);
+      expect(finished.single.summary, 'job t1 is gone');
+      watcher.dispose();
+      watcher.track('s1', gone, const <String, Object?>{'taskId': 't2'});
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(finished, hasLength(1));
+    });
+
+    test('rewatch：按存档里的 (会话, 操作, 任务) 立刻读一次；结束 / 404 / 操作已不在目录都有终态', () async {
+      final Map<String, OpTaskStatus?> table = <String, OpTaskStatus?>{
+        'done': const OpTaskStatus(
+          terminal: true,
+          succeeded: true,
+          summary: 'finished while nobody watched',
+        ),
+        'gone': null,
+      };
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async =>
+            table[taskId] ?? (throw CtlFailure.notFound('no task $taskId')),
+      );
+      // 轮询间隔一小时：能通知就说明第一次读数不等间隔。
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        pollInterval: const Duration(hours: 1),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      watcher.rewatch('s1', 'thing.rebuild', 'done');
+      expect(finished, isEmpty, reason: '通知一律异步发出');
+      watcher.rewatch('s1', 'thing.rebuild', 'gone');
+      watcher.rewatch('s1', 'thing.removed', 't9');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(finished, <String>[
+        's1 thing.rebuild done true finished while nobody watched',
+        's1 thing.rebuild gone false no task gone',
+        's1 thing.removed t9 false '
+            'operation thing.removed can no longer report task t9',
+      ]);
+      expect(watcher.watchCount, 0);
+    });
+
+    test('同一场会话的同一个任务只有一条轮询；release 只停那一场，之后能重新盯', () async {
+      final Map<String, int> reads = <String, int>{};
+      bool terminal = false;
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads[taskId] = (reads[taskId] ?? 0) + 1;
+          return OpTaskStatus(terminal: terminal, succeeded: true);
+        },
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        pollInterval: const Duration(milliseconds: 20),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add('$sessionId $taskId');
+
+      // 正常盯着时又 rewatch（续接两次也是这条）：不开第二条轮询。
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'a'});
+      watcher.rewatch('s1', op.id, 'a');
+      watcher.rewatch('s1', op.id, 'a');
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'a'});
+      // 另一场会话的同名任务是另一条。
+      watcher.rewatch('s2', op.id, 'b');
+      expect(watcher.watchCount, 2);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(reads, <String, int>{
+        'b': 1,
+      }, reason: 'a 那条是 track 起的，先等一拍；多出来的 rewatch 没有立刻读');
+
+      // s1 离开内存：它的轮询停下，s2 的照常。
+      watcher.release('s1');
+      expect(watcher.watchCount, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(reads['a'], isNull, reason: 'release 之后不再读状态');
+      expect(reads['b'], greaterThan(1));
+
+      // 读回来重新盯：立刻读一次，任务结束后只通知一次。
+      terminal = true;
+      watcher.rewatch('s1', op.id, 'a');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(reads['a'], 1);
+      expect(finished..sort(), <String>['s1 a', 's2 b']);
+      expect(watcher.watchCount, 0);
+
+      // dispose 之后：既不盯也不通知。
+      watcher.dispose();
+      final int before = reads['a']!;
+      watcher.rewatch('s1', op.id, 'a');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(reads['a'], before);
+      expect(finished, hasLength(2));
+    });
+
+    test('同一场会话里两个操作的同名任务各有一条轮询（任务 id 只在各自的登记表里唯一）', () async {
+      // 同一本书的标注与生成：任务 id 都是书的键，状态读的是两张表。
+      const OpSpec other = OpSpec(
+        id: 'thing.render',
+        method: 'POST',
+        pattern: '/api/admin/things/render',
+        summary: 'Render things in the background.',
+        risk: OpRisk.irreversible,
+        longRunning: true,
+      );
+      final List<String> reads = <String>[];
+      final Set<String> finishedOps = <String>{};
+      FushiOp bind(OpSpec spec) => spec.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads.add('${spec.id} $taskId');
+          return OpTaskStatus(
+            terminal: finishedOps.contains(spec.id),
+            succeeded: true,
+            summary: '${spec.id} finished',
+          );
+        },
+      );
+      final FushiOp rebuild = bind(job);
+      final FushiOp render = bind(other);
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) =>
+            <String, FushiOp>{rebuild.id: rebuild, render.id: render}[id],
+        pollInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add('$opId $taskId ${status.summary}');
+
+      const Map<String, Object?> result = <String, Object?>{'taskId': 'book:1'};
+      watcher.track('s1', rebuild, result);
+      watcher.track('s1', render, result);
+      expect(watcher.watchCount, 2);
+      // 续接时也是按（操作, 任务）认：两条都已在盯，不多开。
+      watcher.rewatch('s1', rebuild.id, 'book:1');
+      watcher.rewatch('s1', render.id, 'book:1');
+      expect(watcher.watchCount, 2);
+
+      finishedOps.add(render.id);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>['thing.render book:1 thing.render finished']);
+      expect(watcher.watchCount, 1, reason: '另一个操作的同名任务还在盯');
+      expect(reads, contains('thing.rebuild book:1'));
+
+      finishedOps.add(rebuild.id);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'thing.render book:1 thing.render finished',
+        'thing.rebuild book:1 thing.rebuild finished',
+      ]);
+      expect(watcher.watchCount, 0);
+    });
+
+    test('盯满 maxWatch 还没结束：按超时结束并通知一次（带最后一次读数），不静默停盯', () async {
+      DateTime now = DateTime.utc(2026, 11, 29);
+      int reads = 0;
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads++;
+          // 每读一次过去 40 分钟。
+          now = now.add(const Duration(minutes: 40));
+          return const OpTaskStatus(
+            terminal: false,
+            summary: 'rebuild 12/90',
+            data: <String, Object?>{'done': 12},
+          );
+        },
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        clock: () => now,
+        pollInterval: const Duration(milliseconds: 1),
+        maxWatch: const Duration(hours: 2),
+      );
+      addTearDown(watcher.dispose);
+      final List<OpTaskStatus> finished = <OpTaskStatus>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(status);
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'slow'});
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(reads, 3, reason: '40 分钟一次，2 小时内读 3 次');
+      expect(finished, hasLength(1));
+      expect(finished.single.terminal, isTrue);
+      expect(finished.single.succeeded, isFalse);
+      expect(
+        finished.single.summary,
+        'task slow was still running after 120 min; stopped watching it '
+        '(last status: rebuild 12/90)',
+      );
+      expect(finished.single.data, <String, Object?>{'done': 12});
+      expect(watcher.watchCount, 0);
+
+      // 超时前会话离开内存：不通知（下次续接重新盯）。
+      now = DateTime.utc(2026, 11, 29);
+      watcher.track('s2', op, const <String, Object?>{'taskId': 'slow'});
+      watcher.release('s2');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, hasLength(1));
+    });
+  });
+
+  group('newProcessTaskId（进程内任务登记表共用的任务 id）', () {
+    test('带本进程的纪元；同一进程里不重号，前缀只是种类', () {
+      final String a = newProcessTaskId('t');
+      final String b = newProcessTaskId('t');
+      final String c = newProcessTaskId('vj');
+      expect(<String>{a, b, c}, hasLength(3));
+      expect(processTaskEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
+      expect(a, startsWith('t-$processTaskEpoch-'));
+      expect(c, startsWith('vj-$processTaskEpoch-'));
+      // 各登记表共用一条序号：不同种类之间也不重。
+      expect(
+        <String>{a, b, c}.map((String id) => id.split('-').last).toSet(),
+        hasLength(3),
+      );
+    });
+
+    test('另一个进程（isolate）的纪元不同：旧进程发出的 id 在新进程里造不出来', () async {
+      final String other = await Isolate.run(() => processTaskEpoch);
+      expect(other, isNot(processTaskEpoch));
     });
   });
 
@@ -517,10 +990,22 @@ void main() {
           method: 'GET',
           path: '/api/admin/things/k',
           params: <String, String>{'key': 'k'},
-          query: <String, String>{'limit': '3', 'stray': 'x'},
+          query: <String, String>{'limit': '3'},
         ),
       );
       expect(result, <String, Object?>{'limit': 3});
+      // HTTP 直连与进程内同一口径：未声明的参数 400。
+      await expectLater(
+        op.route.handler(
+          const CtlCall(
+            method: 'GET',
+            path: '/api/admin/things/k',
+            params: <String, String>{'key': 'k'},
+            query: <String, String>{'limit': '3', 'stray': 'x'},
+          ),
+        ),
+        _bad('未知参数：stray'),
+      );
       final OpCatalog catalog = OpCatalog.build(<CtlRoute>[
         op.route,
       ], const <OpDescription>[]);

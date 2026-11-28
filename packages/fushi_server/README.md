@@ -327,7 +327,11 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-fushi_server ctl scan [--prune|--no-prune]
+fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
+fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
+  终态口径：跑完即 succeeded（AI 没认出来 = summary `not identified`；扫描个别文件出错 = summary 里 `errors N`），
+  failed 只留给出错 / 被取消 / 没跑成（补刮总闸 `scan_scrape` 关着）。补刮撞上在跑的刮削批次时任务保持 running，
+  等门空了、它自己的那一轮跑完才进终态。
 fushi_server ctl dl [ls] | cancel|retry|rm <id> | subtitles <id>（该任务的字幕行：来源 / 语言 / 原文件名 / 落盘路径 / 错误）
 fushi_server ctl dl add --title t (<magnet> | --magnet m | --torrent <路径|URL>)
                   [--select <正则>]... [--index n]... [--year y]

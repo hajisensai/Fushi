@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import 'ops/fushi_op.dart' show OpParam;
 import 'ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
@@ -132,6 +133,19 @@ class CtlCommandContext {
     final int? parsed = int.tryParse(raw);
     if (parsed == null) throw CtlUsageError('--$name 必须是整数');
     return parsed;
+  }
+
+  /// 整数选项 [name]，值交给操作参数 [param]：小于它声明的下限（[OpParam.min]）是
+  /// 用法错误（退出码 64，不发请求）。下限只写在声明里，命令这边不另写一遍数字。
+  int? intOptionFor(String name, OpParam param) {
+    final int? value = intOption(name);
+    final int? min = param.min;
+    if (value == null || min == null || value >= min) return value;
+    throw CtlUsageError(switch (min) {
+      1 => '--$name 必须是正整数',
+      0 => '--$name 不能为负',
+      _ => '--$name 不能小于 $min',
+    });
   }
 }
 

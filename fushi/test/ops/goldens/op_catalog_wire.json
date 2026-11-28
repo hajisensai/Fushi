@@ -2956,7 +2956,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -2972,7 +2972,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -2996,7 +2996,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           }
@@ -3007,7 +3007,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           }
         },
         "required": [
@@ -3027,7 +3027,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3043,7 +3043,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3095,7 +3095,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3112,7 +3112,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           },
           "priority": {
             "type": "integer",
@@ -3137,7 +3137,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3164,7 +3164,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3193,7 +3193,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           }
@@ -3204,7 +3204,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           }
         },
         "required": [
@@ -3225,7 +3225,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\").",
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3241,7 +3241,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs look like \"direct:3\")."
+            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",

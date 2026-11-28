@@ -18,6 +18,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/download_gateway_challenge.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -89,10 +90,9 @@ class DiscoveryDownloadTask {
   DiscoveryDownloadTask._({required this.item, required this.destinationDir})
     : createdAt = DateTime.now().millisecondsSinceEpoch;
 
-  static int _nextTaskId = 0;
-
   /// Unique queue entry identity, including repeated downloads of one resource.
-  final int taskId = _nextTaskId++;
+  /// 队列只活在进程内：id 带进程纪元（[newProcessTaskId]），重启后旧 id 查不到。
+  final String taskId = newProcessTaskId('dl');
 
   /// Initial enqueue time; retries keep the same task and timestamp.
   final int createdAt;
