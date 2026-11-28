@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T16:58:23Z",
+ "generatedAt": "2026-11-28T18:17:48Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
-  "seq": 33108
+  "sha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
+  "seq": 33116
  },
  "builds": [
   {
@@ -186,9 +186,11 @@
   }
  ],
  "pending": {
-  "headSha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
-  "headSeq": 33108,
-  "prs": [],
+  "headSha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
+  "headSeq": 33116,
+  "prs": [
+   4645
+  ],
   "direct": [
    {
     "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
@@ -198,16 +200,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020255"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
    }
   }
  },
@@ -237,6 +243,15 @@
    "mergedAt": "2026-11-28T08:24:52Z",
    "additions": 954,
    "deletions": 268,
+   "labels": []
+  },
+  "4645": {
+   "number": 4645,
+   "title": "chore: 3.4.2 发版分支回合 develop（15 种语言补译 + i18n_sync --set-file + 版本号）",
+   "author": "hajisensai",
+   "mergedAt": "2026-11-28T18:06:16Z",
+   "additions": 130896,
+   "deletions": 130744,
    "labels": []
   }
  }
