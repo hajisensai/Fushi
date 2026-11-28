@@ -9,7 +9,7 @@ description: >-
 # packages/fushi_engine, of the headless server) -- there is no Dart fallback. Same shape and
 # same callers as .github/actions/setup-fushi-compute: every job that uses that action uses
 # this one right after it with the same inputs (guard:
-# fushi/test/build/fushi_rwkv_hard_dependency_guard_test.dart).
+# fushi/test/build/native_crate_registry_guard_test.dart).
 #
 # A separate action rather than a second crate inside setup-fushi-compute: the two libraries
 # carry different licenses (GPL-3.0-only vs AGPL-3.0-or-later) and different PR gates
