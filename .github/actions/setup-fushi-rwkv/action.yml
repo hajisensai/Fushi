@@ -3,7 +3,7 @@ description: >-
   Builds native/fushi_rwkv (Rust RWKV-Instant spaced-repetition inference) for the runner's
   own platform and exports FUSHI_RWKV_LIB=<absolute path> to every later step of the job;
   optionally also cross-builds the Android .so for the given ABIs (cargo-ndk), so that
-  fushi/android's checkFushiRwkvNative passes.
+  fushi/android's checkFushiNativeLibs passes.
 
 # Why: fushi_rwkv is a HARD dependency of the app (and, through packages/fushi_srs ->
 # packages/fushi_engine, of the headless server) -- there is no Dart fallback. Same shape and

@@ -3,7 +3,7 @@ description: >-
   Builds native/fushi_compute (Rust compute kernel: hash / image / text) for the runner's
   own platform and exports FUSHI_COMPUTE_LIB=<absolute path> to every later step of the job;
   optionally also cross-builds the Android .so for the given ABIs (cargo-ndk), so that
-  fushi/android's checkFushiComputeNative passes.
+  fushi/android's checkFushiNativeLibs passes.
 
 # Why: fushi_compute is a HARD dependency of the app, packages/fushi_engine and the headless
 # server -- there is no Dart fallback. Every job that runs `flutter test` / `dart test` over

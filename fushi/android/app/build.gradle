@@ -150,6 +150,32 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+// 原生库登记表 native/crates.json 里有 Android 产物的库。随包目录（jniLibs）与缺库检查都从它派生，
+// 本文件不列库名：新增 / 调整一个库只改登记表。缺库语义取登记表的 platforms.android.required
+// （定义只有一处：tool/native_crates.py 的 REQUIRED_MODES）：
+//   always   每个出 APK / AAB 的变体（Debug 也算）缺任一 ABI 即构建失败；
+//   release  Debug 不查，Profile / Release 缺库失败；
+//   optional 有则随包（目录缺失时 Gradle 静默跳过，登记表 fallback 写明运行期降级成什么）。
+// providers.fileContents：登记表是配置期输入，改了它 Gradle 会重新配置。
+def fushiNativeRegistry = new groovy.json.JsonSlurper().parseText(
+    providers.fileContents(layout.projectDirectory.file('../../../native/crates.json')).asText.get())
+def fushiAndroidNativeLibs = fushiNativeRegistry.crates
+    .findAll { it.platforms?.android?.artifact }
+    .collect { crate ->
+        [
+            name    : crate.name as String,
+            artifact: crate.platforms.android.artifact as String,
+            required: crate.platforms.android.required as String,
+            // 登记表没写 abis 的库三个 ABI 都出（tool/native_crates.py 的 DEFAULT_ANDROID_ABIS）。
+            abis    : crate.platforms.android.abis as List<String>,
+            script  : crate.build?.android as String,
+            dir     : file("../../../native/${crate.name}/prebuilt/android"),
+        ]
+    }
+if (fushiAndroidNativeLibs.isEmpty()) {
+    throw new GradleException("native/crates.json lists no library with an Android artifact; the registry is unreadable or empty.")
+}
+
 def requireReleaseKeystore = {
     if (!keystorePropertiesFile.exists()) {
         throw new GradleException("Release signing requires android/key.properties; refusing to build a debug-signed release APK.")
@@ -193,37 +219,10 @@ android {
         main.java.srcDirs += 'src/main/kotlin'
         main.java.srcDirs += mihonSourceOutput
         main.java.srcDirs += aniyomiSourceOutput
-        // 内置 libtorrent 引擎（copy-if-present，与 Windows runner 同姿态）：
-        // native/fushi_torrent/build_android_so.{ps1,sh} 产出的
-        // prebuilt/android/<abi>/libfushi_torrent_ffi.so 存在则随包；目录缺失时
-        // Gradle 静默跳过，app 运行期 EmbeddedTorrentHost.open 因 .so 缺失返回
-        // null → 自动回退外接 qBittorrent。构建本身不依赖 vcpkg/NDK 交叉编译。
-        main.jniLibs.srcDirs += '../../../native/fushi_torrent/prebuilt/android'
-        // 互联 P2P 隧道（iroh，copy-if-present）：native/fushi_p2p/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_p2p.so 则随包；缺失时 P2P 能力判
-        // 不可用，其余互联照常。
-        main.jniLibs.srcDirs += '../../../native/fushi_p2p/prebuilt/android'
-        // SRS 排程内核（fsrs-rs，copy-if-present）：native/fushi_fsrs/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_fsrs.so 则随包；缺失时 SRS 原生内核
-        // 判不可用，构建照常。
-        main.jniLibs.srcDirs += '../../../native/fushi_fsrs/prebuilt/android'
-        // 网页内容核心（fushi_web_core，硬依赖）：native/fushi_web_core/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_web_core.so；Release 构建缺它直接失败
-        // （见下面的 checkFushiWebCoreNative），Debug 构建不挡、运行时用到时如实报错。
-        main.jniLibs.srcDirs += '../../../native/fushi_web_core/prebuilt/android'
-        // 计算内核（哈希 / 图像 / 文本，**硬依赖**）：native/fushi_compute/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_compute.so 随包；本次要出的任一 ABI 缺库时
-        // 下面的 checkFushiComputeNative 让构建失败（不像上面几个 copy-if-present 静默跳过）。
-        main.jniLibs.srcDirs += '../../../native/fushi_compute/prebuilt/android'
-        // RWKV-Instant 排程推理（**硬依赖**，AGPL-3.0-or-later）：native/fushi_rwkv/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_rwkv.so 随包；缺任一 ABI 时 checkFushiRwkvNative 让构建失败。
-        main.jniLibs.srcDirs += '../../../native/fushi_rwkv/prebuilt/android'
-        // 音乐胖核心（曲库扫描 / 标签 / CUE，**硬依赖**）：native/fushi_music/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_music.so 随包；缺任一 ABI 时 checkFushiMusicNative 让构建失败。
-        main.jniLibs.srcDirs += '../../../native/fushi_music/prebuilt/android'
-        // 语料胖核心（「我库里的例句」倒排索引，**硬依赖**）：native/fushi_corpus/build_android_so.*
-        // 产出 prebuilt/android/<abi>/libfushi_corpus.so 随包；缺任一 ABI 时 checkFushiCorpusNative 让构建失败。
-        main.jniLibs.srcDirs += '../../../native/fushi_corpus/prebuilt/android'
+        // 登记表里每个有 Android 产物的原生库：native/<库>/prebuilt/android/<abi>/ 下的 .so 随包。
+        // 目录不存在时 Gradle 静默跳过，所以「必须有」不靠这里，靠下面的 checkFushiNativeLibs
+        // （required: always 的库缺任一 ABI 即构建失败）。
+        main.jniLibs.srcDirs += fushiAndroidNativeLibs.collect { it.dir }
     }
 
     defaultConfig {
@@ -447,141 +446,65 @@ dependencies {
     implementation "com.google.guava:guava:31.0.1-android"
 }
 
-// 计算内核 fushi_compute 是硬依赖：本次构建要出的每个 ABI 都必须已有
-// native/fushi_compute/prebuilt/android/<abi>/libfushi_compute.so，否则失败并说明要跑哪个脚本。
+// 缺库检查：本次构建要出的每个 ABI 都必须已有登记表要求的 .so
+// （native/<库>/prebuilt/android/<abi>/<产物>），否则失败并说明怎么备。
 // ABI 取 Flutter 传的 target-platform（flutter build / run 总会传；裸 gradle 时 Flutter 插件
 // 默认出 arm / arm64 / x64 三个，这里同样按三个查）。
-def fushiComputeAndroidDir = file('../../../native/fushi_compute/prebuilt/android')
-def fushiComputeAbiOfPlatform = [
+def fushiAbiOfPlatform = [
     'android-arm'  : 'armeabi-v7a',
     'android-arm64': 'arm64-v8a',
     'android-x64'  : 'x86_64',
     'android-x86'  : 'x86',
 ]
-def checkFushiComputeNative = tasks.register("checkFushiComputeNative") {
-    doLast {
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
-        List<String> missing = abis.findAll { abi ->
-            !new File(fushiComputeAndroidDir, "${abi}/libfushi_compute.so").isFile()
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException(
-                "fushi_compute is a required native dependency, but libfushi_compute.so is missing for ABI(s) " +
-                "${missing.join(', ')} under ${fushiComputeAndroidDir}. Build it first: " +
-                "native/fushi_compute/build_android_so.ps1 -Abis ${abis.join(',')} (Windows) or " +
-                "bash native/fushi_compute/build_android_so.sh <ndk-root> ${abis.join(' ')} " +
-                "(needs Rust + cargo-ndk; see docs/agent/build.md).")
+def fushiTargetAbis = { ->
+    String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
+    platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+        .collect { fushiAbiOfPlatform[it] ?: it }
+}
+// 一种 required 一个任务（不是一个库一个任务）：查登记表里该档的全部库，一次报全缺的。
+def registerFushiNativeCheck = { String taskName, String required ->
+    tasks.register(taskName) {
+        doLast {
+            List<String> abis = fushiTargetAbis()
+            List<String> missing = []
+            fushiAndroidNativeLibs.findAll { it.required == required }.each { lib ->
+                List<String> lacking = abis.findAll { abi ->
+                    (lib.abis == null || lib.abis.contains(abi)) && !new File(lib.dir, "${abi}/${lib.artifact}").isFile()
+                }
+                if (!lacking.isEmpty()) {
+                    missing << ("  ${lib.name}: ${lib.artifact} missing for ${lacking.join(', ')} under ${lib.dir}" +
+                        (lib.script ? " (bash native/${lib.name}/${lib.script} <ndk-root> ${lacking.join(' ')})" : '')).toString()
+                }
+            }
+            if (!missing.isEmpty()) {
+                throw new GradleException(
+                    "Required native libraries (native/crates.json, platforms.android.required = ${required}) are missing:\n" +
+                    "${missing.join('\n')}\n" +
+                    "Prepare them first: powershell -ExecutionPolicy Bypass -File tool/native_libs.ps1 -Android -Abis ${abis.join(',')} " +
+                    "(Windows; reuses a cached build of the same source), or the build script shown per library " +
+                    "(needs Rust + cargo-ndk + the NDK; see docs/agent/build.md).")
+            }
         }
     }
 }
+def checkFushiNativeLibs = registerFushiNativeCheck('checkFushiNativeLibs', 'always')
+def checkFushiReleaseNativeLibs = registerFushiNativeCheck('checkFushiReleaseNativeLibs', 'release')
 
-// RWKV-Instant 排程推理 fushi_rwkv 与 fushi_compute 同为硬依赖、同一判据（ABI 取法见上）：
-// 本次构建要出的每个 ABI 都必须已有 native/fushi_rwkv/prebuilt/android/<abi>/libfushi_rwkv.so。
-def fushiRwkvAndroidDir = file('../../../native/fushi_rwkv/prebuilt/android')
-def checkFushiRwkvNative = tasks.register("checkFushiRwkvNative") {
-    doLast {
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
-        List<String> missing = abis.findAll { abi ->
-            !new File(fushiRwkvAndroidDir, "${abi}/libfushi_rwkv.so").isFile()
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException(
-                "fushi_rwkv is a required native dependency, but libfushi_rwkv.so is missing for ABI(s) " +
-                "${missing.join(', ')} under ${fushiRwkvAndroidDir}. Build it first: " +
-                "native/fushi_rwkv/build_android_so.ps1 -Abis ${abis.join(',')} (Windows) or " +
-                "bash native/fushi_rwkv/build_android_so.sh <ndk-root> ${abis.join(' ')} " +
-                "(needs Rust + cargo-ndk; see docs/agent/build.md).")
-        }
-    }
-}
-
-// 音乐胖核心 fushi_music：与 fushi_rwkv 同为硬依赖、同一判据。
-def fushiMusicAndroidDir = file('../../../native/fushi_music/prebuilt/android')
-def checkFushiMusicNative = tasks.register("checkFushiMusicNative") {
-    doLast {
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
-        List<String> missing = abis.findAll { abi ->
-            !new File(fushiMusicAndroidDir, "${abi}/libfushi_music.so").isFile()
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException(
-                "fushi_music is a required native dependency, but libfushi_music.so is missing for ABI(s) " +
-                "${missing.join(', ')} under ${fushiMusicAndroidDir}. Build it first: " +
-                "native/fushi_music/build_android_so.ps1 -Abis ${abis.join(',')} (Windows) or " +
-                "bash native/fushi_music/build_android_so.sh <ndk-root> ${abis.join(' ')} " +
-                "(needs Rust + cargo-ndk; see docs/agent/build.md).")
-        }
-    }
-}
-
-// 语料胖核心 fushi_corpus：与 fushi_music 同为硬依赖、同一判据。
-def fushiCorpusAndroidDir = file('../../../native/fushi_corpus/prebuilt/android')
-def checkFushiCorpusNative = tasks.register("checkFushiCorpusNative") {
-    doLast {
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
-        List<String> missing = abis.findAll { abi ->
-            !new File(fushiCorpusAndroidDir, "${abi}/libfushi_corpus.so").isFile()
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException(
-                "fushi_corpus is a required native dependency, but libfushi_corpus.so is missing for ABI(s) " +
-                "${missing.join(', ')} under ${fushiCorpusAndroidDir}. Build it first: " +
-                "native/fushi_corpus/build_android_so.ps1 -Abis ${abis.join(',')} (Windows) or " +
-                "bash native/fushi_corpus/build_android_so.sh <ndk-root> ${abis.join(' ')} " +
-                "(needs Rust + cargo-ndk; see docs/agent/build.md).")
-        }
-    }
-}
-
-// 网页内容核心 fushi_web_core（广告拦截 + 漫画章末广告页识别）是硬依赖：Dart 侧没有「缺库判不可用」
-// 的分支，Release 包缺 .so 在运行时就是 FushiWebCoreLibraryMissing。判据同上，但只挂 Release 的
-// merge*JniLibFolders（Debug 不挡）。以前在 gradle.taskGraph.whenReady 里查：那时任何任务都还没跑，
-// ensureFushiAndroidNative 来不及备库，新 worktree 本机出 Release 包必然死在这里。
-def fushiWebCoreAndroidDir = file('../../../native/fushi_web_core/prebuilt/android')
-def checkFushiWebCoreNative = tasks.register("checkFushiWebCoreNative") {
-    doLast {
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
-        List<String> missing = abis.findAll { abi ->
-            !new File(fushiWebCoreAndroidDir, "${abi}/libfushi_web_core.so").isFile()
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException(
-                "fushi_web_core is a required native dependency of release builds, but libfushi_web_core.so is missing for ABI(s) " +
-                "${missing.join(', ')} under ${fushiWebCoreAndroidDir}. Build it first: " +
-                "native/fushi_web_core/build_android_so.ps1 -Abis ${abis.join(',')} (Windows) or " +
-                "bash native/fushi_web_core/build_android_so.sh <ndk-root> ${abis.join(' ')} " +
-                "(needs Rust + cargo-ndk; see docs/agent/build.md).")
-        }
-    }
-}
-
-// 出包前先让 .so 与当前源码对上，再由上面五个 check 判定：Windows 开发机上每次都调
-// tool/native_libs.ps1 -Android，由它按源码树戳记决定（同源码 → 几秒跳过；源码变了 / 缺库 →
-// 本机缓存 → 兄弟 worktree → cargo-ndk 现编，同一份 native/<crate> 源码一台机器只编一次）。
+// 出包前先让 .so 与当前源码对上，再由上面的 check 判定：Windows 开发机上每次都调
+// tool/native_libs.ps1 -Android（它备登记表里 Android 上 required: always 的 Rust 库），由它按源码树戳记决定
+// （同源码 → 几秒跳过；源码变了 / 缺库 → 本机缓存 → 兄弟 worktree → cargo-ndk 现编，同一份 native/<crate>
+// 源码一台机器只编一次）。
 // 不能只在缺库时才调：.so 在但源码已变（合进了改 native/<crate> 的提交）时，check 只看文件在不在，
 // 旧库会被静默打进包（2026-11-21 合 #3951 时 fushi_compute 就是这样）。
 // 非 Windows 主机（CI 在出包前自己编好）不代劳，缺库仍由 check 报错说明怎么编。
-def fushiAndroidNativeCrates = ['fushi_compute', 'fushi_rwkv', 'fushi_music', 'fushi_corpus', 'fushi_web_core']
 def ensureFushiAndroidNative = tasks.register("ensureFushiAndroidNative") {
     doLast {
         if (!System.getProperty('os.name').toLowerCase().contains('windows')) {
             return
         }
-        String platforms = (project.findProperty('target-platform') ?: 'android-arm,android-arm64,android-x64').toString()
-        List<String> abis = platforms.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-            .collect { fushiComputeAbiOfPlatform[it] ?: it }
+        List<String> abis = fushiTargetAbis()
         File script = file('../../../tool/native_libs.ps1')
-        logger.lifecycle("Matching the Android native libraries (${fushiAndroidNativeCrates.join(', ')}) to the source: ${script} -Android -Abis ${abis.join(',')}")
+        logger.lifecycle("Matching the Android native libraries to the source: ${script} -Android -Abis ${abis.join(',')}")
         ProcessBuilder pb = new ProcessBuilder(
             'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script.absolutePath,
             '-Android', '-Abis', abis.join(','))
@@ -595,8 +518,7 @@ def ensureFushiAndroidNative = tasks.register("ensureFushiAndroidNative") {
         }
     }
 }
-[checkFushiComputeNative, checkFushiRwkvNative, checkFushiMusicNative, checkFushiCorpusNative,
- checkFushiWebCoreNative].each { check ->
+[checkFushiNativeLibs, checkFushiReleaseNativeLibs].each { check ->
     check.configure { dependsOn(ensureFushiAndroidNative) }
 }
 
@@ -648,19 +570,17 @@ tasks.configureEach { task ->
         task.dependsOn(prepareMihonSourceApi)
         task.dependsOn(prepareAniyomiSourceApi)
     }
-    // 硬依赖检查挂在「把 .so 收进包」的任务上（merge<Variant>JniLibFolders：每个出
+    // 缺库检查挂在「把 .so 收进包」的任务上（merge<Variant>JniLibFolders：每个出
     // APK / AAB 的变体都必经），不挂 preBuild：preBuild 连 JVM 单测
     // （:app:testDebugUnitTest）和纯编译任务也拦，而这些任务根本不打包 .so。
     // 2026-11-15～11-20 本机 24 次 testDebugUnitTest 有 22 次失败，找回输出的里面
-    // 8 次死在这四个检查上（开发机 worktree 没有 Android 预编译库）。缺库仍然出
+    // 8 次死在缺库检查上（开发机 worktree 没有 Android 预编译库）。缺库仍然出
     // 不了任何包：实测 :app:mergeDebugJniLibFolders 缺库即失败。
+    // required: always 的库每个变体都查；release 那一档 Debug 不查。
     if (task.name.startsWith("merge") && task.name.endsWith("JniLibFolders")) {
-        task.dependsOn(checkFushiComputeNative)
-        task.dependsOn(checkFushiRwkvNative)
-        task.dependsOn(checkFushiMusicNative)
-        task.dependsOn(checkFushiCorpusNative)
-        if (task.name.contains("Release")) {
-            task.dependsOn(checkFushiWebCoreNative)
+        task.dependsOn(checkFushiNativeLibs)
+        if (!task.name.contains("Debug")) {
+            task.dependsOn(checkFushiReleaseNativeLibs)
         }
     }
 }

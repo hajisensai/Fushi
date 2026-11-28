@@ -53,7 +53,8 @@ on:
       - '.github/actions/setup-fushi-rwkv/**'
       - '.github/actions/setup-fushi-music/**'
       - '.github/actions/setup-fushi-corpus/**'
-      # setup-fushi-compute / setup-fushi-rwkv 从这里读 Rust / cargo-ndk 钉版。
+      - '.github/actions/android-native-libs/**'
+      # setup-fushi-compute / setup-fushi-rwkv / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
       - '.github/actions/native-store-names/names.sh'
       - 'pubspec.yaml'
       - 'pubspec.lock'
@@ -382,7 +383,7 @@ jobs:
         bash native/fushi_fsrs/verify_raw_sql.sh native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so present
     # 计算内核 fushi_compute 是硬依赖：包测试（fushi_compute / fushi_engine）要 Linux .so
     # （导出 FUSHI_COMPUTE_LIB），下面的 Android release 验证构建（android-arm64）要 arm64-v8a .so，
-    # 否则 build.gradle 的 checkFushiComputeNative 让构建失败。
+    # 否则 build.gradle 的 checkFushiNativeLibs 让构建失败。
     - name: Build fushi_compute (Linux .so + Android arm64-v8a)
       if: needs.plan.outputs.packages == 'true'
       uses: ./.github/actions/setup-fushi-compute
@@ -526,7 +527,7 @@ jobs:
     # :app:testDebugUnitTest，红了整个 job 红（不加 continue-on-error / `|| true`）。
     # 与 R8 校验同一个路径门：JVM 单测只看 fushi/android/ 与插件集合，Dart-only PR 改不动它们；
     # workflow_dispatch 上照跑。--config-only 生成 local.properties（gradlew 要 flutter.sdk），
-    # 插件注册由上面的 flutter pub get 生成。-Ptarget-platform=android-arm64：app 的 checkFushi*Native
+    # 插件注册由上面的 flutter pub get 生成。-Ptarget-platform=android-arm64：app 的 checkFushiNativeLibs
     # 硬依赖检查按 target-platform 查 prebuilt/android/<abi>，本 job 上面只编了 arm64 的 .so。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
     - name: Android JVM unit tests (:app:testDebugUnitTest)
       if: github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'
@@ -537,32 +538,15 @@ jobs:
         cd android
         ./gradlew :app:testDebugUnitTest -Ptarget-platform=android-arm64 --no-daemon
 
-    # 网页内容核心是硬依赖：fushi/android/app/build.gradle 的 checkFushiWebCoreNative 在 release 构建里
-    # 逐 ABI 核对 prebuilt/android/<abi>/libfushi_web_core.so，缺就拒绝出包。本验证构建只出
-    # arm64，先编这一个 ABI（工具链与 native-web-core-gate.yml / release.yml 一致）。
-    - name: Set up Rust (fushi_web_core, Android arm64)
+    # Android 硬依赖的原生库：fushi/android/app/build.gradle 的 checkFushiNativeLibs 逐 ABI 核对登记表
+    # （native/crates.json）里 platforms.android.required: always 的每个 Rust 库，缺一个就拒绝出包。
+    # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名），上面
+    # setup-fushi-* 已经备好的不重编；工具链钉版与它们同源（native-store-names/names.sh）。
+    - name: Build the required Android libraries (arm64-v8a)
       if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      uses: ./.github/actions/android-native-libs
       with:
-        toolchain: '1.95.0'
-        targets: aarch64-linux-android
-    - name: Cache Rust build (fushi_web_core, Android)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        workspaces: native/fushi_web_core -> target
-        key: fushi-web-core-android
-    - name: Install cargo-ndk (fushi_web_core)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
-      with:
-        tool: cargo-ndk@4.1.2
-    - name: Build fushi_web_core Android .so (arm64-v8a)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        bash native/fushi_web_core/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a
+        abis: arm64-v8a
 
     - name: Generate throwaway keystore (no signing secret present)
       if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'

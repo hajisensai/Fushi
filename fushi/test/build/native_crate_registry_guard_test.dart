@@ -16,10 +16,12 @@ import '../helpers/source_guard.dart';
 ///   macOS「Bundle native libraries」阶段（`fushi/macos/bundle_native_libs.sh`）、iOS「Check native libraries」
 ///   阶段（`fushi/ios/check_native_libs.sh`）、`tool/native_libs.ps1`、`tool/bootstrap.sh`、dist worker、
 ///   原生产物库命名（names.sh）、Linux app 出包核对（`tool/linux/build_bundle.sh`）、无头服务端 bundle
-///   （`packages/fushi_server/tool/build_linux_bundle.sh`）。缺库语义（always / release / optional）在派生
-///   实现里只写一次。
-/// - **还在手写、由这里逐项对照登记表**：Android gradle 的 jniLibs / checkFushi*Native、iOS 伞形 crate 的
-///   依赖段与 `extern crate`、CI workflow 的构建与出包核对、跑测试的 job 备库。
+///   （`packages/fushi_server/tool/build_linux_bundle.sh`）、Android gradle（jniLibs 与缺库检查）、CI 的
+///   Android 备库 action（`.github/actions/android-native-libs`）。缺库语义（always / release / optional）
+///   的定义只有一处（`tool/native_crates.py` 的 `REQUIRED_MODES`），「哪个库必需」只写在登记表里：带 Dart
+///   绑定包的 Rust 库没有 Dart 回退，只能是 always（登记表加载期校验），Debug 构建缺库同样失败。
+/// - **还在手写、由这里逐项对照登记表**：iOS 伞形 crate 的依赖段与 `extern crate`、CI workflow 的构建
+///   与出包核对、跑测试的 job 备库、构建 app 的 job 备库。
 /// - **手写接线整体只减不增**：`native/crates_wiring_baseline.json`（逐 crate 复制的脚本 / action / workflow
 ///   的清单、点名两个以上原生库的文件及其点名集合、verify_abi.sh 调用点数）由 `tool/native_crates.py check`
 ///   与实际扫描逐项比对，多一个就红。新增 crate 不能再抄一份 CI 块 / 构建脚本，只能先把那一处改成读登记表。
@@ -86,6 +88,41 @@ void main() {
     expect(workflows.length, greaterThan(10));
   });
 
+  test('带 Dart 绑定包的 Rust 库在每个平台都是 required: always（原生库是硬依赖）', () {
+    // 没有 Dart 回退的库不存在「有就拷、没有就跳过」：缺库的包跑起来只会在用到时才出错，带着缺库的
+    // 包跑测试得出的是伪结果。规则本身在 tool/native_crates.py 的加载期（写成 optional / release 时
+    // 每个消费方都拒绝读登记表），这里钉住它确实咬到了东西，并点名拍板台
+    // design-arch-b1-native-hard-deps 改成必需的三个。
+    final List<_Crate> bound = <_Crate>[
+      for (final _Crate c in crates)
+        if (c.language == 'rust' && c.dartPackage != null) c,
+    ];
+    expect(
+      bound.map((_Crate c) => c.name),
+      containsAll(<String>['fushi_fsrs', 'fushi_p2p', 'fushi_web_core']),
+    );
+    for (final _Crate c in bound) {
+      expect(c.platformNames, isNotEmpty, reason: c.name);
+      for (final String platform in c.platformNames) {
+        expect(
+          c.platform(platform)!.required,
+          'always',
+          reason: '${c.name}.platforms.$platform',
+        );
+      }
+    }
+    // 仍然不是 always 的只剩确实可选的：C++ torrent 引擎（回退外接 qBittorrent）、只由安装器
+    // 注册的资源管理器缩略图扩展、galgame helper。多出一个就得在这里写明它为什么可选。
+    expect(
+      <String>{
+        for (final _Crate c in crates)
+          for (final String platform in c.platformNames)
+            if (c.platform(platform)!.required != 'always') c.name,
+      },
+      <String>{'fushi_torrent', 'fushi_shell_thumbs', 'galgame_hook'},
+    );
+  });
+
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
@@ -127,9 +164,13 @@ void main() {
       'fushi/macos/bundle_native_libs.sh',
       'fushi/ios/check_native_libs.sh',
       'native/fushi_native_libs.cmake',
+      '.github/actions/android-native-libs/action.yml',
+      'fushi/android/app/build.gradle',
     ]) {
       test(rel, () {
-        final String code = maskHashComments(read(rel));
+        final String code = rel.endsWith('.gradle')
+            ? maskComments(read(rel))
+            : maskHashComments(read(rel));
         expect(
           code.contains('native_crates.py') || code.contains('crates.json'),
           isTrue,
@@ -336,82 +377,104 @@ void main() {
     },
   );
 
-  group('Android gradle（手写，按登记表对照）', () {
+  group('Android gradle 从登记表派生（jniLibs 与缺库检查）', () {
     final String gradle = maskComments(read('fushi/android/app/build.gradle'));
-    final int hook = gradle.indexOf(
-      'if (task.name.startsWith("merge") && task.name.endsWith("JniLibFolders")) {',
-    );
-    final int releaseOnly = gradle.indexOf(
-      'if (task.name.contains("Release")) {',
-      hook,
-    );
-    for (final _Crate c in onPlatform('android')) {
-      final _Platform a = c.platform('android')!;
-      test('${c.name}（${a.required}）', () {
+    test('读登记表，随包目录取自它，不点名任何原生库', () {
+      expect(
+        gradle,
+        contains(
+          "providers.fileContents(layout.projectDirectory.file('../../../native/crates.json'))",
+        ),
+        reason: '登记表必须作为配置期输入读入（改登记表 → 重新配置）',
+      );
+      expect(gradle, contains('.findAll { it.platforms?.android?.artifact }'));
+      expect(
+        gradle,
+        contains(
+          'main.jniLibs.srcDirs += fushiAndroidNativeLibs.collect { it.dir }',
+        ),
+      );
+      expect(
+        gradle,
+        contains(r'file("../../../native/${crate.name}/prebuilt/android")'),
+      );
+      final List<_Crate> android = onPlatform('android').toList();
+      expect(android.length, greaterThanOrEqualTo(8));
+      for (final _Crate c in android) {
         expect(
           gradle,
-          contains(
-            "main.jniLibs.srcDirs += '../../../native/${c.name}/prebuilt/android'",
-          ),
+          isNot(contains(c.name)),
+          reason: 'build.gradle 不该再点名 ${c.name}（读登记表）',
         );
-        final String task = 'checkFushi${c.camel}Native';
-        if (a.required == 'optional') {
-          expect(
-            gradle,
-            isNot(contains('tasks.register("$task")')),
-            reason: 'optional 不能有缺库检查',
-          );
-          return;
-        }
-        final int reg = gradle.indexOf('tasks.register("$task")');
-        expect(reg, greaterThanOrEqualTo(0), reason: '缺 $task');
-        expect(
-          gradle.indexOf('throw new GradleException', reg),
-          greaterThan(reg),
-        );
-        expect(
-          gradle.substring(reg, gradle.indexOf('\n}\n', reg)),
-          contains(a.artifact!),
-        );
-        final int dep = gradle.indexOf('task.dependsOn($task)', hook);
-        expect(
-          dep,
-          greaterThan(hook),
-          reason: '$task 没挂在 merge*JniLibFolders 上',
-        );
-        if (a.required == 'always') {
-          expect(
-            dep,
-            lessThan(releaseOnly),
-            reason: '$task 是 always，不能只挂 Release',
-          );
-        } else {
-          expect(
-            dep,
-            greaterThan(releaseOnly),
-            reason: '$task 是 release，只挂 Release',
-          );
-        }
-      });
-    }
-    test('fushiAndroidNativeCrates 与登记表的非 optional Rust crate 一致', () {
-      final RegExpMatch? m = RegExp(
-        r'def fushiAndroidNativeCrates = \[([^\]]*)\]',
-      ).firstMatch(gradle);
-      expect(m, isNotNull);
-      final List<String> listed =
-          RegExp(r"'([a-z0-9_]+)'")
-              .allMatches(m!.group(1)!)
-              .map((RegExpMatch x) => x.group(1)!)
-              .toList()
-            ..sort();
-      final List<String> expected = <String>[
+        expect(gradle, isNot(contains('checkFushi${c.camel}Native')));
+      }
+    });
+    test('缺库检查按 required 分档：always 每个变体都查（Debug 也查），release 那档 Debug 不查', () {
+      final int register = gradle.indexOf(
+        'def registerFushiNativeCheck = { String taskName, String required ->',
+      );
+      expect(register, greaterThanOrEqualTo(0));
+      final String body = gradle.substring(
+        register,
+        gradle.indexOf('\n}\n', register),
+      );
+      expect(
+        body,
+        contains('fushiAndroidNativeLibs.findAll { it.required == required }'),
+      );
+      expect(body, contains(r'new File(lib.dir, "${abi}/${lib.artifact}")'));
+      expect(body, contains('throw new GradleException'));
+      expect(
+        gradle,
+        contains(
+          "def checkFushiNativeLibs = registerFushiNativeCheck('checkFushiNativeLibs', 'always')",
+        ),
+      );
+      expect(
+        gradle,
+        contains(
+          "def checkFushiReleaseNativeLibs = registerFushiNativeCheck('checkFushiReleaseNativeLibs', 'release')",
+        ),
+      );
+      final int hook = gradle.indexOf(
+        'if (task.name.startsWith("merge") && task.name.endsWith("JniLibFolders")) {',
+      );
+      expect(hook, greaterThanOrEqualTo(0));
+      final int always = gradle.indexOf(
+        'task.dependsOn(checkFushiNativeLibs)',
+        hook,
+      );
+      final int notDebug = gradle.indexOf(
+        'if (!task.name.contains("Debug")) {',
+        hook,
+      );
+      final int release = gradle.indexOf(
+        'task.dependsOn(checkFushiReleaseNativeLibs)',
+        hook,
+      );
+      expect(
+        always,
+        greaterThan(hook),
+        reason: 'always 档没挂在 merge*JniLibFolders 上',
+      );
+      expect(
+        always,
+        lessThan(notDebug),
+        reason: 'always 档必须每个变体都查，不能缩进「非 Debug」分支',
+      );
+      expect(release, greaterThan(notDebug));
+    });
+    test('登记表里 Android 上必需的库：拍板改成必需的三个都在', () {
+      expect(<String>[
+        for (final _Crate c in onPlatform('android'))
+          if (c.platform('android')!.required == 'always') c.name,
+      ], containsAll(<String>['fushi_fsrs', 'fushi_p2p', 'fushi_web_core']));
+      expect(nativeCrates(repo, <String>['list', '--android-local']), <String>[
         for (final _Crate c in onPlatform('android'))
           if (c.language == 'rust' &&
-              c.platform('android')!.required != 'optional')
+              c.platform('android')!.required == 'always')
             c.name,
-      ]..sort();
-      expect(listed, expected);
+      ]);
     });
   });
 
@@ -471,12 +534,26 @@ void main() {
         contains('throw'),
         reason: '缺 cargo 必须 throw',
       );
-      expect(libs, contains("'--host-test'"));
+      expect(
+        libs,
+        contains(
+          r"$NativeHostLocal = @('--host-local', (Get-NativeHostLayout).Platform)",
+        ),
+      );
+      expect(
+        libs,
+        isNot(contains("'--host-test'")),
+        reason: '主机平台备的是 --host-local（测试库 + 构建必需的库），不是只备测试库',
+      );
+      expect(
+        libs,
+        contains("Get-NativeCrateList -Filter @('--android-local')"),
+      );
       expect(libs, contains("'build-env'"));
     });
     test('tool/bootstrap.sh', () {
       final String sh = maskHashComments(read('tool/bootstrap.sh'));
-      expect(sh, contains('native_crates.py list --host-test'));
+      expect(sh, contains(r'native_crates.py list --host-local "$platform"'));
       final int cargo = sh.indexOf(
         'if ! command -v cargo >/dev/null 2>&1; then',
       );
@@ -489,6 +566,157 @@ void main() {
       expect(sh, contains(r'native_crates.py get "$crate" "build.$platform"'));
       expect(sh, contains(r'native_crates.py build-env "$crate"'));
       expect(sh, contains(r'bash "native/$crate/$script"'));
+    });
+    test('dist worker：prepare 备主机平台必需的库，Android 构建前备 Android 必需的库', () {
+      final String prepare = maskHashComments(
+        read('fushi/tool/dist_test/worker_prepare.sh'),
+      );
+      expect(prepare, contains(r'native_crates.py list --host-local "$host"'));
+      expect(prepare, isNot(contains('--host-test')));
+      final String build = maskHashComments(
+        read('fushi/tool/dist_test/worker_build.sh'),
+      );
+      expect(build, contains('native_crates.py list --android-local'));
+      // 编不出来就是失败，不跳过（之后 gradle 的缺库检查才报错，离原因更远）。
+      expect(
+        build,
+        contains(
+          r'run_child bash "native/$crate/build_android_so.sh" "$ndk" $abis',
+        ),
+      );
+      expect(build, contains(r'[ "$status" -eq 0 ] || finish "$status"'));
+    });
+    test('主机平台要备的库 ⊇ 测试库 ∪ 本平台 app 构建必需的 Rust 库', () {
+      for (final String platform in <String>['windows', 'linux', 'macos']) {
+        final List<String> listed = nativeCrates(repo, <String>[
+          'list',
+          '--host-local',
+          platform,
+        ]);
+        expect(
+          listed,
+          containsAll(<String>[
+            for (final _Crate c in hostTest) c.name,
+            for (final _Crate c in onPlatform(platform, bundledBy: 'app'))
+              if (c.language == 'rust' &&
+                  c.platform(platform)!.required == 'always')
+                c.name,
+          ]),
+          reason: platform,
+        );
+        expect(listed, contains('fushi_p2p'), reason: platform);
+      }
+    });
+    test('Linux 出包脚本经 bootstrap.sh 备库，不另点名 Rust 库去编', () {
+      final String sh = maskHashComments(read('tool/linux/build_bundle.sh'));
+      final int bootstrap = sh.indexOf('bash tool/bootstrap.sh');
+      final int build = sh.indexOf('flutter build linux --release');
+      expect(bootstrap, greaterThanOrEqualTo(0));
+      expect(build, greaterThan(bootstrap));
+      for (final _Crate c in onPlatform('linux', bundledBy: 'app')) {
+        expect(
+          sh,
+          isNot(contains('native/${c.name}/build_linux_so.sh')),
+          reason: '${c.name} 由 bootstrap.sh 按登记表备，build_bundle.sh 不该再点名编它',
+        );
+      }
+    });
+  });
+
+  group('CI：构建 app 的 job 备齐该平台 required: always 的库', () {
+    // 缺任何一个，CMake / Xcode 构建阶段 / Gradle 在构建期直接失败，Debug 构建也一样。按 job 判定
+    // （库是 job 内的文件，别的 job 备了不算），覆盖全部 workflow，不是点名几条发布流水线。
+    // Linux app 只经 tool/linux/build_bundle.sh 构建（上面那条钉住它经 bootstrap.sh 备库）；
+    // iOS 经伞形库整体链入（上面 iOS 两条）。
+    final RegExp androidBuild = RegExp(
+      r'\bflutter(?:\s+--verbose)?\s+build\s+(?:apk|appbundle)\b(?!\s+--config-only)'
+      r'|comprehensive-test\.sh --platform=android'
+      r'|gradlew\S*\s+(?:\S+\s+)*:app:(?:assemble|bundle)',
+    );
+    bool provides(String job, _Crate c, String platform) {
+      if (platform == 'android') {
+        return job.contains('uses: ./.github/actions/android-native-libs\n') ||
+            job.contains('native/${c.name}/${c.build['android']}') ||
+            _abisAfter(
+              job,
+              'setup-${c.dashed}',
+            ).any((String abis) => abis.isNotEmpty);
+      }
+      return job.contains('native/${c.name}/${c.build[platform]}');
+    }
+
+    final Set<String> seen = <String>{};
+    for (final MapEntry<String, String> wf in workflows.entries) {
+      for (final MapEntry<String, String> job in workflowJobs(
+        wf.value,
+      ).entries) {
+        final Set<String> platforms = <String>{
+          ...nativeAppBuildPlatforms(
+            job.value,
+          ).intersection(<String>{'windows', 'macos'}),
+          if (androidBuild.hasMatch(job.value)) 'android',
+        };
+        for (final String platform in platforms) {
+          final String id = '${wf.key}/${job.key}：$platform';
+          seen.add(id);
+          test(id, () {
+            final List<String> missing = <String>[
+              for (final _Crate c in onPlatform(platform))
+                if (c.language == 'rust' &&
+                    c.platform(platform)!.required == 'always' &&
+                    (platform == 'android' ||
+                        c.platform(platform)!.bundledBy == 'app') &&
+                    !provides(job.value, c, platform))
+                  c.name,
+            ];
+            expect(
+              missing,
+              isEmpty,
+              reason:
+                  '$id 构建 app，但没备登记表里 $platform 上必需的 $missing：'
+                  '构建会在缺库检查上失败。Android 用 '
+                  '`uses: ./.github/actions/android-native-libs`（读登记表），'
+                  '桌面跑 native/<crate>/<登记表 build.$platform>。',
+            );
+          });
+        }
+      }
+    }
+    test('规模哨兵：找到了各条构建 app 的 job', () {
+      expect(
+        seen,
+        containsAll(<String>[
+          'build-multiplatform.yml/windows：windows',
+          'build-multiplatform.yml/macos：macos',
+          'build-multiplatform.yml/android：android',
+          'release-desktop.yml/windows：windows',
+          'release-desktop.yml/macos：macos',
+          'main.yml/build：android',
+          'release.yml/build：android',
+        ]),
+      );
+    });
+    test('android-native-libs 的清单取自登记表，缺产物即失败', () {
+      final String action = maskHashComments(
+        read('.github/actions/android-native-libs/action.yml'),
+      );
+      expect(
+        action,
+        contains(
+          r'crates="$(python3 tool/native_crates.py list --android-local)"',
+        ),
+      );
+      expect(
+        action,
+        contains(
+          r'bash "native/$crate/$script" "$ANDROID_NDK_LATEST_HOME" "${need[@]}"',
+        ),
+      );
+      expect(action, contains('Missing Android library'));
+      expect(
+        action,
+        contains(r'bash "native/$crate/verify_abi.sh" "$so" "$nm_bin"'),
+      );
     });
   });
 
@@ -565,7 +793,7 @@ void main() {
           );
         });
       }
-      if (android != null && android.required == 'always' && c.hostTestLib) {
+      if (android != null && android.required == 'always') {
         test('${c.name}：Android', () {
           expect(
             wf['release.yml'],
@@ -874,6 +1102,12 @@ final class _Crate {
             in (raw['external_sources'] as List<Object?>?) ?? <Object?>[])
           s! as String,
       ],
+      build = <String, String>{
+        for (final MapEntry<String, Object?> e
+            in ((raw['build'] as Map<String, Object?>?) ?? <String, Object?>{})
+                .entries)
+          e.key: e.value! as String,
+      },
       _platforms = <String, _Platform>{
         for (final MapEntry<String, Object?> e
             in ((raw['platforms'] as Map<String, Object?>?) ??
@@ -889,9 +1123,14 @@ final class _Crate {
   final bool hostTestLib;
   final bool server;
   final List<String> externalSources;
+
+  /// 平台 → `native/<crate>/` 下的构建脚本名。
+  final Map<String, String> build;
   final Map<String, _Platform> _platforms;
 
   _Platform? platform(String p) => _platforms[p];
+
+  Iterable<String> get platformNames => _platforms.keys;
 
   /// `fushi_web_core` → `web-core`（native-<short>-gate.yml）。
   String get short => name.replaceFirst('fushi_', '').replaceAll('_', '-');

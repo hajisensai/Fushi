@@ -321,7 +321,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       # 计算内核 fushi_compute 是硬依赖：x86_64 模拟器上的 flutter drive 要 x86_64 .so，否则
-      # build.gradle 的 checkFushiComputeNative 让构建失败；顺带编 Linux .so 给宿主侧 Dart。
+      # build.gradle 的 checkFushiNativeLibs 让构建失败；顺带编 Linux .so 给宿主侧 Dart。
       - name: Build fushi_compute (Linux .so + Android x86_64)
         uses: ./.github/actions/setup-fushi-compute
         with:
@@ -341,19 +341,14 @@ jobs:
         uses: ./.github/actions/setup-fushi-corpus
         with:
           android-abis: x86_64
-      # SRS 排程内核 fushi_fsrs 同为 app 硬依赖：AppModel 初始化建 SRS 存储时 SrsCoreBindings.load
-      # 找不到 libfushi_fsrs.so 就整轮 init 失败、首页永不就绪（appSmoke 在 x86_64 模拟器上红在
-      # 这里）。产物落 native/fushi_fsrs/prebuilt/android/x86_64/，由 build.gradle 的 jniLibs
-      # copy-if-present 随包。Rust / x86_64-linux-android target / cargo-ndk 已由上面的
-      # setup-fushi-compute 按同一钉版装好，这里只编；冷编约 1 min，不进持久库（同 release.yml 口径）。
-      - name: Build fushi_fsrs (Android x86_64)
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$(sed -n 's/^P2P_RUST=//p' .github/actions/native-store-names/names.sh)"
-          RUSTUP_TOOLCHAIN="$toolchain" bash native/fushi_fsrs/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" x86_64
-          so=native/fushi_fsrs/prebuilt/android/x86_64/libfushi_fsrs.so
-          test -f "$so" || { echo "::error::missing $so"; exit 1; }
+      # 其余 Android 硬依赖（登记表 native/crates.json 里 platforms.android.required: always 的 Rust 库，
+      # 上面几步没备的那些：SRS 排程内核、网页内容核心、互联 P2P 隧道……）：build.gradle 的
+      # checkFushiNativeLibs 在 Debug 变体也查，缺任一个模拟器上的包就出不来。清单由 action 读登记表，
+      # 这里不列库名；上面已备好的不重编。不进持久库（同 release.yml 口径）。
+      - name: Build the remaining required Android libraries (x86_64)
+        uses: ./.github/actions/android-native-libs
+        with:
+          abis: x86_64
       - name: Run Android comprehensive automation contract
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -993,7 +988,7 @@ jobs:
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
       # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。
       # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac，所以只编 arm64。
       # 持久库命中时跳过 Rust 工具链与 cargo；ABI 校验与出包后的 dylib 核对照跑。
       - name: Restore fushi_p2p dylib from native artifact store
@@ -1026,7 +1021,7 @@ jobs:
           fi
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/macos/libfushi_p2p.dylib nm
       # SRS 排程内核（fsrs-rs）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_fsrs, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1062,7 +1057,7 @@ jobs:
           bash native/fushi_web_core/build_macos_dylib.sh
           bash native/fushi_web_core/verify_abi.sh native/fushi_web_core/prebuilt/macos/libfushi_web_core.dylib nm
       # 计算内核（哈希 / 图像 / 文本）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_compute, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1877,7 +1872,7 @@ jobs:
           name: ${{ steps.native_store.outputs.torrent }}
           path: native\fushi_torrent\prebuilt\windows-x64
       # 互联 P2P 隧道（iroh）Windows DLL：产物落 native/fushi_p2p/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包。失败口径同 libtorrent：
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）。失败口径同 libtorrent：
       # 构建失败即 job 失败。随后用它跑 packages/fushi_p2p 的真隧道 FFI 测试。
       - name: Restore fushi_p2p DLL from native artifact store
         id: p2p_store
@@ -1928,7 +1923,7 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native\fushi_p2p\prebuilt\windows-x64
       # SRS 排程内核（fsrs-rs）Windows DLL：产物落 native/fushi_fsrs/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包；构建失败即 job 失败。
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_fsrs)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1989,7 +1984,7 @@ jobs:
           # 广告拦截核心 + 漫画章末广告页回归向量（native/fushi_web_core/tests/vectors）。
           dart test --reporter expanded
       # 计算内核（哈希 / 图像 / 文本）Windows DLL：产物落 native/fushi_compute/prebuilt/windows-x64/，
-      # 供下面 flutter build windows 的 copy-if-present 随包；构建失败即 job 失败。
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_compute)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:

@@ -3,7 +3,7 @@ description: >-
   Builds native/fushi_corpus (Rust corpus core: example-sentence inverted index / query / split) for the
   runner's own platform and exports FUSHI_CORPUS_LIB=<absolute path> to every later step of the
   job; optionally also cross-builds the Android .so for the given ABIs (cargo-ndk), so that
-  fushi/android's checkFushiCorpusNative passes.
+  fushi/android's checkFushiNativeLibs passes.
 
 # Why: fushi_corpus is a HARD dependency of the app's corpus module (cross-media links, L4) (no Dart fallback). Same shape
 # as .github/actions/setup-fushi-rwkv; jobs that build the app use it right after

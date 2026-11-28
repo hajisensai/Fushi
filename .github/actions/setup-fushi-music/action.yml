@@ -3,7 +3,7 @@ description: >-
   Builds native/fushi_music (Rust music core: library scanning / tags / CUE splitting) for the
   runner's own platform and exports FUSHI_MUSIC_LIB=<absolute path> to every later step of the
   job; optionally also cross-builds the Android .so for the given ABIs (cargo-ndk), so that
-  fushi/android's checkFushiMusicNative passes.
+  fushi/android's checkFushiNativeLibs passes.
 
 # Why: fushi_music is a HARD dependency of the app's music module (no Dart fallback). Same shape
 # as .github/actions/setup-fushi-rwkv; jobs that build the app use it right after
