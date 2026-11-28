@@ -95,6 +95,64 @@ holder() {
   return 0
 }
 
+# Process $1 still hangs off an ssh session (an sshd among its ancestors).
+# True as well when that cannot be told (no `ps -o`, the process went away).
+in_session() {
+  local p=$1 pp comm n=0
+  while [ "$n" -lt 32 ]; do
+    comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 0
+    case "$comm" in *"${DIST_SESSION_COMM:-sshd}"*) return 0 ;; esac
+    pp=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    case "$pp" in
+      ''|*[!0-9]*) return 0 ;;
+      0|1) return 1 ;;
+    esac
+    p=$pp
+    n=$((n + 1))
+  done
+  return 0
+}
+
+# Compatibility with snapshots from before 2026-11-29, to go once no worker
+# checkout runs one any more (no `prepare.pid` / `runner.pid` is written by
+# the scripts since). Their worker scripts were not tied to the ssh session:
+# a prepare or batch whose coordinator was gone ran on as a child of init,
+# and its detached heartbeat touched whatever lock the checkout had -- also
+# the next run's, and a dead run's for ever (seen: a prepare 80 minutes old
+# keeping "in use" alive for every later run). Such a script has nobody to
+# report to, so it is ended here, before the lock is judged; the lock it
+# kept fresh then goes stale like any other.
+sweep_orphans() {
+  local f p cmd victims
+  for f in prepare.pid runner.pid; do
+    p=$(cat "$state/$f" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    kill -0 "$p" 2>/dev/null || continue
+    cmd=$(ps -o args= -p "$p" 2>/dev/null) || continue
+    case "$cmd" in
+      *worker_prepare.sh*|*worker_run.sh*|*worker_analyze.sh*|*worker_build.sh*) ;;
+      *) continue ;;
+    esac
+    in_session "$p" && continue
+    victims=$(descendants "$p")
+    # shellcheck disable=SC2086 # one pid per word
+    kill -TERM $victims 2>/dev/null
+    sleep 2
+    # shellcheck disable=SC2086
+    kill -KILL $victims 2>/dev/null
+    rm -f "$state/$f"
+    echo "ended an orphaned ${cmd##*worker_} (pid $p): its ssh session was gone"
+  done
+}
+
+descendants() {
+  local child
+  echo "$1"
+  for child in $(pgrep -P "$1" 2>/dev/null); do
+    descendants "$child"
+  done
+}
+
 # Who has the checkout, for the run that is turned away.
 occupant() {
   local age phase=
@@ -161,6 +219,7 @@ cmd_take() {
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
   [ "$wait" -le "$MAX_WAIT" ] || wait=$MAX_WAIT
   local deadline=$(( $(now) + wait )) first
+  sweep_orphans
   # Queued at the first ask; a later ask finds the ticket and keeps its place.
   [ -f "$ticket" ] || enqueue
   while :; do

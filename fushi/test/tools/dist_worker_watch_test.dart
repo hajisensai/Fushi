@@ -388,7 +388,9 @@ wait "\$pid"
       final Process holder = await Process.start(bash, <String>[
         '-c',
         '. "$tool/worker_proc.sh"; wp_holder "$state" prepare; '
-            'echo "300 1800 pub get" > "$state/watch.phase"; sleep 60',
+            // `; :` keeps bash from exec'ing the sleep: under Git Bash an
+            // exec'd process is a new Windows process with a new start time.
+            'echo "300 1800 pub get" > "$state/watch.phase"; sleep 60; :',
       ]);
       await until(() => File('$state/watch.phase').existsSync());
       final ProcessResult r = take(_runB);
@@ -425,6 +427,55 @@ wait "\$pid"
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(read('lock/owner'), _runB);
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'a prepare of a snapshot from before 2026-11-29 whose ssh session is '
+      'gone is ended before the lock is judged; one still in its session '
+      'is left alone',
+      () async {
+        lock(_runA);
+        // Like the old worker_prepare.sh: a bare pid file, a child, and no
+        // tie to the session that started it.
+        File('$checkout/worker_prepare.sh').writeAsStringSync('''
+echo \$\$ > "$state/prepare.pid"
+sleep 300 &
+echo \$! > "$state/grandchild"
+wait
+''');
+        final Process old = await Process.start(bash, <String>[
+          '$checkout/worker_prepare.sh',
+        ]);
+        await until(
+          () =>
+              File('$state/grandchild').existsSync() &&
+              read('grandchild').isNotEmpty,
+        );
+        ProcessResult ask(String sessionComm) => Process.runSync(
+          bash,
+          <String>['$tool/worker_slot.sh', 'take', checkout, _runB, '0'],
+          environment: <String, String>{'DIST_SESSION_COMM': sessionComm},
+        );
+        // Its own bash counts as the session: attached, nothing happens.
+        ProcessResult r = ask('bash');
+        expect(r.exitCode, kDistShimBusy);
+        expect(alive(read('prepare.pid')), isTrue);
+        // No such ancestor up to init: orphaned.
+        final String pid = read('prepare.pid');
+        final String grandchild = read('grandchild');
+        r = ask('no-such-session-process');
+        expect('${r.stdout}', contains('ended an orphaned prepare.sh'));
+        expect(alive(pid), isFalse);
+        expect(alive(grandchild), isFalse);
+        expect(File('$state/prepare.pid').existsSync(), isFalse);
+        // The lock it kept fresh is still the other run's until it is stale.
+        expect(r.exitCode, kDistShimBusy);
+        expect(read('lock/owner'), _runA);
+        await old.exitCode;
+      },
+      // Git Bash has no `ps -o`; a Windows worker is left as it was.
+      skip: Platform.isWindows ? 'needs ps -o (POSIX workers)' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
 
     test('a dead batch does not hand the lock over early: its coordinator '
         'may be about to run the next one', () async {

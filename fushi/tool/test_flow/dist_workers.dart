@@ -807,6 +807,13 @@ const Duration kDistPrepareCeiling = Duration(hours: 3);
 /// works, so only a ceiling can bound it).
 const Duration kDistCheckoutCeiling = Duration(minutes: 15);
 
+/// The most one short exchange with a worker may take (`yield`, `drop`,
+/// `kill`, `hello`, the status line): worker_kill.sh at its longest (TERM,
+/// 10 s, KILL) plus the connection, several times over. ssh's own
+/// ServerAlive probes end a connection whose far end is gone; this ends one
+/// whose relay keeps answering them while nothing behind it does.
+const Duration kDistControlCeiling = Duration(minutes: 3);
+
 /// How much longer than the queue wait it asked for an ask for a checkout
 /// (`lock` / `init`) may take: the connection, and worker_kill.sh ending
 /// what a run that is gone left on the checkout (TERM, 10 s, KILL).
@@ -1596,10 +1603,33 @@ class SshDistWorker extends DistWorker {
 
   /// `-n`: no stdin to forward, so ssh can finish as soon as the remote
   /// command does.
-  Future<ProcessResult> _ssh(String remoteCommand) => Process.run(
-    distSshExecutable(),
-    <String>['-n', ..._sshBase, remoteCommand],
-  );
+  Future<ProcessResult> _ssh(String remoteCommand) =>
+      _control(<String>['-n', ..._sshBase, remoteCommand]);
+
+  /// One short exchange with the worker outside a prepare step or a batch
+  /// (`yield`, `drop` / `finish`, `kill`, `hello`, the status line), with
+  /// [input] on its stdin. Bounded by [kDistControlCeiling] like every other
+  /// connection: past it the ssh is killed and the answer is a connection
+  /// failure ([kSshConnectionFailure]) that says so -- a run must be able to
+  /// end, and to release its lease here, whatever a worker does.
+  Future<ProcessResult> _control(List<String> args, {String? input}) async {
+    final Process p = await Process.start(distSshExecutable(), args);
+    await _feed(p, input);
+    final ({ProcessResult result, bool stalled, bool overran}) done =
+        await collectDistProcess(
+          p,
+          ceiling: kDistControlCeiling,
+          kill: () => distKillStepTree(p),
+        );
+    if (!done.overran) return done.result;
+    return ProcessResult(
+      p.pid,
+      kSshConnectionFailure,
+      done.result.stdout,
+      '${done.result.stderr}\n$name did not answer within '
+      '${kDistControlCeiling.inSeconds}s; the connection was dropped\n',
+    );
+  }
 
   /// The prepare step's process (ssh / git push) while one runs.
   Process? _stepProcess;
@@ -1692,18 +1722,8 @@ class SshDistWorker extends DistWorker {
   }
 
   /// A remote command with [input] on its stdin (a script for `bash -s`).
-  Future<ProcessResult> _sshInput(String remoteCommand, String input) async {
-    final Process p = await Process.start(distSshExecutable(), <String>[
-      ..._sshBase,
-      remoteCommand,
-    ]);
-    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
-    final Future<String> out = p.stdout.transform(decoder).join();
-    final Future<String> err = p.stderr.transform(decoder).join();
-    await _feed(p, input);
-    final int code = await p.exitCode;
-    return ProcessResult(p.pid, code, await out, await err);
-  }
+  Future<ProcessResult> _sshInput(String remoteCommand, String input) =>
+      _control(<String>[..._sshBase, remoteCommand], input: input);
 
   /// tool/dist_test/worker_slot.sh as this checkout has it. A trusted
   /// machine gets it on stdin: the checkout there may hold any commit.
@@ -2282,21 +2302,12 @@ class SshDistWorker extends DistWorker {
   /// script goes over on stdin, so both kinds report their toolchains alike.
   Future<ProcessResult> _hello() async {
     if (_shim) return _ssh('hello');
-    final Process p = await Process.start(distSshExecutable(), <String>[
-      ..._sshBase,
+    return _sshInput(
       '${_pathPrefix}SSH_ORIGINAL_COMMAND=hello bash -s',
-    ]);
-    p.stdin.write(
       File(
         '$repoRoot/fushi/tool/dist_test/worker_shim.sh',
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
-    await p.stdin.close();
-    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
-    final Future<String> out = p.stdout.transform(decoder).join();
-    final Future<String> err = p.stderr.transform(decoder).join();
-    final int code = await p.exitCode;
-    return ProcessResult(p.pid, code, await out, await err);
   }
 
   Future<void> _killRemote() async {
