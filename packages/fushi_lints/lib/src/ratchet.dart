@@ -84,10 +84,6 @@ abstract class RatchetedRule extends MultiAnalysisRule {
     severity: DiagnosticSeverity.INFO,
   );
 
-  List<Allowance> get allowances => ledger.allowances;
-
-  bool appliesTo(String repoPath) => ledger.appliesTo(repoPath);
-
   List<RuleSite> collect(CompilationUnit unit, RuleContext context);
 
   @override
@@ -107,7 +103,7 @@ abstract class RatchetedRule extends MultiAnalysisRule {
 
   void _check(CompilationUnit unit, RuleContext context) {
     final String? path = repoRelativePath(context);
-    if (path == null || !appliesTo(path)) return;
+    if (path == null || !ledger.appliesTo(path)) return;
     if (sentinelRequested) {
       reportAtOffset(
         0,
@@ -122,7 +118,7 @@ abstract class RatchetedRule extends MultiAnalysisRule {
       '$name: collect() 产出了不在账本 kinds 里的 kind，门会把它当成新纳入的',
     );
     final Map<String, int> budget = <String, int>{
-      for (final Allowance a in allowances)
+      for (final Allowance a in ledger.allowances)
         if (a.path == path) a.kind: a.count,
     };
     final Map<String, List<RuleSite>> byKind = <String, List<RuleSite>>{};

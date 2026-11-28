@@ -130,14 +130,14 @@ Ref? r;
           'packages/fushi_core/lib/src/db.dart',
           'packages/fushi_audio/lib/fushi_audio_core.dart',
         ]) {
-          expect(r.appliesTo(inScope), isTrue, reason: inScope);
+          expect(r.ledger.appliesTo(inScope), isTrue, reason: inScope);
         }
         for (final String outOfScope in <String>[
           'packages/fushi_engine/test/a_test.dart',
           'packages/fushi_anki/lib/fushi_anki_core.dart',
           'fushi/lib/main.dart',
         ]) {
-          expect(r.appliesTo(outOfScope), isFalse, reason: outOfScope);
+          expect(r.ledger.appliesTo(outOfScope), isFalse, reason: outOfScope);
         }
       },
     },

@@ -366,7 +366,7 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
   for (final String dir in dirs) {
     final List<String> inScope = <String>[
       for (final String file in productionSources(repoRoot, dir))
-        if (rules.any((RatchetedRule r) => r.appliesTo(file))) file,
+        if (rules.any((RatchetedRule r) => r.ledger.appliesTo(file))) file,
     ];
     final File options = File(
       p.join(repoRoot.path, dir, 'analysis_options.yaml'),
@@ -454,9 +454,9 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
     survey.analyzed.addAll(visible);
     final Set<String> probeFiles = <String>{};
     for (final RatchetedRule rule in rules) {
-      if (probeFiles.any(rule.appliesTo)) continue;
+      if (probeFiles.any(rule.ledger.appliesTo)) continue;
       for (final String file in visible) {
-        if (rule.appliesTo(file)) {
+        if (rule.ledger.appliesTo(file)) {
           probeFiles.add(file);
           break;
         }
@@ -469,7 +469,7 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
           file,
           <String>[
             for (final RatchetedRule r in rules)
-              if (r.appliesTo(file)) r.name,
+              if (r.ledger.appliesTo(file)) r.name,
           ]..sort(),
         ),
       );

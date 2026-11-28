@@ -288,8 +288,11 @@ void main() {
 
     test('实现层放行与作用域都从账本读', () {
       final RatchetedRule design = NoRawDesignControls();
-      expect(design.appliesTo('fushi/lib/src/a.dart'), isTrue);
-      expect(design.appliesTo('packages/fushi_core/lib/a.dart'), isFalse);
+      expect(design.ledger.appliesTo('fushi/lib/src/a.dart'), isTrue);
+      expect(
+        design.ledger.appliesTo('packages/fushi_core/lib/a.dart'),
+        isFalse,
+      );
       expect(
         design.ledger.isUncounted(
           'fushi/lib/src/utils/components/glass/x.dart',

@@ -345,18 +345,17 @@ jobs:
     # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
     # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
     # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
-    # 插件报回的路径换算 / 生效规则 / 注册表与当前源码一致；同时核豁免表结构、
-    # 规则作用域内的文件没被挡在分析器之外、豁免总额不比 base 大（只减不增）。
+    # 插件报回的路径换算 / 注册表与当前源码一致、每条该生效的规则都自己报了「在
+    # 跑」；同时核账本结构、规则作用域内的文件没被挡在分析器之外、没有用 ignore
+    # 注释或 analysis_options 绕过账本、规则的放行面不比 base 宽（只减不增——base
+    # 的账由门从 base 提交的源码现算，仓库里不存派生文件）。基线怎么取见
+    # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
     # 说明见 packages/fushi_lints/CLAUDE.md。
     - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
       shell: bash
       env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-      run: |
-        set -euo pipefail
-        # 新分支的首次 push 没有 before（全零），无基线可比。
-        if [[ "$BASE_SHA" =~ ^0*$ ]]; then BASE_SHA=""; fi
-        dart run packages/fushi_lints/tool/gate.dart --base="$BASE_SHA"
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
 
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 

@@ -2108,6 +2108,17 @@ jobs:
       working-directory: fushi
       run: flutter analyze
 
+    # PR 上的 fushi_lints 门（main.yml / server-gate.yml）只看得见经 PR 进来的改动。
+    # 合并后的结果、不经 PR 直推的提交在这里再过一次：插件真的加载、没有用 ignore
+    # 注释 / analysis_options 绕过账本、规则的放行面相对这次 push 之前（before）
+    # 只减不增。说明见 packages/fushi_lints/CLAUDE.md。
+    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      if: matrix.part == 'checks' && github.event_name == 'push'
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.before }}
+      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
     # Anki 搜索的逐卡求值与 AnkiConnect 查重规范形只有 Rust 实现（native/fushi_fsrs/src/search.rs），
     # 计算内核 fushi_compute 与 RWKV-Instant 排程推理 fushi_rwkv 是硬依赖：单测（flutter_tester）与
     # 包测试（fushi_srs / fushi_compute / fushi_engine）都要真实 .so，库缺失时直接判红（不 skip）。
