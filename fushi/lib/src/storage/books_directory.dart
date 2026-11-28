@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
-import 'package:path/path.dart' as p;
 
 export 'package:fushi_engine/foundation/storage_area.dart'
     show kLegacyBooksDirectoryName;
@@ -26,13 +25,16 @@ void migrateLegacyBooksDirectoryAt(
     EngineStorageArea.epubBooks.pathUnder(documentsRootPath),
   );
   if (target.existsSync()) return;
-  final Directory legacy = Directory(
-    p.join(documentsRootPath, kLegacyBooksDirectoryName),
-  );
-  if (!legacy.existsSync()) return;
-  try {
-    legacy.renameSync(target.path);
-  } catch (e, stack) {
-    onMigrationError?.call(e, stack);
+  for (final String legacyPath in EngineStorageArea.epubBooks.legacyPathsUnder(
+    documentsRootPath,
+  )) {
+    final Directory legacy = Directory(legacyPath);
+    if (!legacy.existsSync()) continue;
+    try {
+      legacy.renameSync(target.path);
+    } catch (e, stack) {
+      onMigrationError?.call(e, stack);
+    }
+    return;
   }
 }

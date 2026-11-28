@@ -672,7 +672,8 @@ class _CategoryScan {
     return out;
   }
 
-  /// [category] 的区域根 → 区域：documents 根下每个区域的现名与存量旧名各一个根，
+  /// [category] 的区域根 → 区域：documents 根下每个直接挂在根下的区域（嵌在别的区域
+  /// 里面的不单列，根下那一项归外层区域）的现名与存量旧名各一个根，
   /// support / 平台 support 根下每个区域一个根。「数据库」类目的 support 半边是整个
   /// support 根，由 [database] 单独处理，不在这里——平台 support 目录与 support 根是
   /// 同一个目录时（默认数据根）同理；数据根搬走以后平台目录下归本类目的区域才单列。
@@ -685,8 +686,11 @@ class _CategoryScan {
         category,
         StorageRootId.documents,
       ))
-        for (final String name in area.topLevelNames)
-          p.join(context.documents.path, name): area,
+        if (area.isTopLevel)
+          for (final String path in area.topLevelPathsUnder(
+            context.documents.path,
+          ))
+            path: area,
       if (!database)
         for (final StorageArea area in kAppStorageAreas.inCategory(
           category,
@@ -894,11 +898,11 @@ class _CategoryScan {
       for (final StorageArea area in kAppStorageAreas.under(
         StorageRootId.platformSupport,
       ))
-        p.join(context.platformSupport.path, area.topLevelName): area,
+        if (area.isTopLevel) area.pathUnder(context.platformSupport.path): area,
       for (final StorageArea area in kAppStorageAreas.under(
         StorageRootId.support,
       ))
-        p.join(supportPath, area.topLevelName): area,
+        if (area.isTopLevel) area.pathUnder(supportPath): area,
     };
     final Set<String> claimed = _topLevelOwners(
       paths: <String>[for (final StorageEntryUsage e in m.entries) ...e.paths],

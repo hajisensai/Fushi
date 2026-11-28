@@ -303,7 +303,47 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 复习库（当前协议 4 的库与封存的协议 3 库）。
+      'srs4.db': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'srs.db': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'local_audio_migration.lock': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 互联 host 的子系统（两个宿主都有，声明在引擎，这里是 app 上的落点）。
+      'sync-tls': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'video_fingerprints.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 请求在跑时占着：归缓存类目，但不进一键清缓存。
+      'screen_ocr': (StorageCategoryId.cache, StorageEntryDeletability.no),
     });
+  });
+
+  test('嵌在别的区域里面的区域：根下那一项有顶层区域认领，类目一致', () {
+    // 存储页 / 数据根迁移按根下的直接子项记账，嵌套区域不另外出一项；它在登记表里是
+    // 为了让取路径的代码有登记可依。根下那一项必须已经归一个顶层区域，且类目相同
+    // （否则同一批字节会被两个类目各说一遍）。
+    final List<StorageArea> nested = <StorageArea>[
+      for (final StorageArea a in kAppStorageAreas.areas)
+        if (!a.isTopLevel) a,
+    ];
+    expect(
+      <String>{for (final StorageArea a in nested) a.relativePath},
+      <String>{'anime_downloads/content', 'anime_downloads/resume'},
+    );
+    for (final StorageArea a in nested) {
+      final List<StorageArea> owners = <StorageArea>[
+        for (final StorageArea o in kAppStorageAreas.under(a.root))
+          if (o.isTopLevel &&
+              o.topLevelNames.toSet().containsAll(a.topLevelNames))
+            o,
+      ];
+      expect(owners, hasLength(1), reason: a.id);
+      expect(owners.single.category, a.category, reason: a.id);
+      expect(a.entryDeletability, StorageEntryDeletability.no, reason: a.id);
+    }
   });
 
   test('平台 support 目录下每个区域的类目与区域级可删性', () {
@@ -385,6 +425,10 @@ void main() {
         StorageCategoryId.cache,
         StorageEntryDeletability.cacheBulk,
       ),
+      'content_hash_cache.json': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
     });
     expect(
       under(StorageRootId.temp),
@@ -449,6 +493,10 @@ void main() {
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
+        'fushi_graphic_sub_tracks': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
       },
     );
   });
@@ -488,12 +536,14 @@ void main() {
     }
   });
 
-  test('单文件区域只出现在「数据库」类目，且只在 support / 平台 support 根下', () {
+  test('持久根下的单文件区域只出现在「数据库」类目，且只在 support / 平台 support 根下', () {
     // 存储页把单文件区域当成它自己唯一的子项（storage_usage_service 的
-    // `_childrenSync`）；documents 根下的类目按目录列子项，不放单文件。
+    // `_childrenSync`）；documents 根下的类目按目录列子项，不放单文件。缓存 / 临时根
+    // 整根按直接子项列（文件与目录一视同仁，`cache()` 的第 1 部分），不受这条限制。
     final RegExp fileLike = RegExp(r'\.[a-z0-9]+$');
     for (final StorageArea a in kAppStorageAreas.areas) {
       if (!fileLike.hasMatch(a.relativePath)) continue;
+      if (a.root.wholeRootIsCache) continue;
       expect(a.category, StorageCategoryId.database, reason: a.id);
       expect(
         a.root,

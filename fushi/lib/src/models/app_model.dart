@@ -330,7 +330,7 @@ import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName, kEmbeddedTorrentFastResumeExtension;
+    show kEmbeddedTorrentFastResumeExtension;
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
@@ -1204,12 +1204,15 @@ class AppModel
   /// 上传音频算哈希、host 侧给库里候选音频算哈希，都按 `(路径, 大小, 修改时刻)` 复用，
   /// 同一文件不重算（见 `FileContentHashCache`）。
   ///
-  /// 纯派生缓存（按绝对路径记，换设备 / 换数据位置后全部失效），落平台缓存目录
-  /// （[contentHashCacheFile]）：不进数据根，就不会被「更改数据位置」整树搬走，也不在
-  /// 备份的打包范围里；系统 / 用户清缓存只意味着下次重算。
+  /// 纯派生缓存（按绝对路径记，换设备 / 换数据位置后全部失效），落平台缓存根
+  /// （[HostSubsystemArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
+  /// 整树搬走，也不在备份的打包范围里；系统 / 用户清缓存只意味着下次重算。
   late final FileContentHashCache contentHashCache = FileContentHashCache(
-    locateStore: () async =>
-        contentHashCacheFile(await AppPaths.appCacheRootDirectory()),
+    locateStore: () async => File(
+      (await AppPaths.areaDirectory(
+        kAppHostAreas[HostSubsystemArea.contentHashCache],
+      )).path,
+    ),
   );
 
   /// 手机字幕遥控器的播放器适配宿主：当前视频页登记 / 注销播放绑定，互联服务端
@@ -9486,10 +9489,9 @@ class AppModel
       configuredRoot: configuredRoot,
       history: decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
     );
-    _embeddedTorrentResumeDir = path.join(
-      baseDir.path,
-      kEmbeddedTorrentFastResumeDirName,
-    );
+    _embeddedTorrentResumeDir = (await AppPaths.areaDirectory(
+      kAppHostAreas[HostSubsystemArea.torrentFastResume],
+    )).path;
     // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；必须在下面第一次
     // 刷新计划 id 之前建好，那次刷新的保留集合才含远程任务。
     final String leaseFile = path.join(baseDir.path, kPeerTorrentLeaseFileName);

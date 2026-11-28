@@ -11,9 +11,9 @@
 /// 新增一个 Fushi 自己的目录：在这里（或引擎的 [EngineStorageArea]）加一个值，写明类目、
 /// 性质与可删性，所有者用 `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder] 取目录，
 /// 别处不用再改。绕开登记表从数据根手拼目录由 `storage_area_derivation_guard_test.dart`
-/// 拦：它是**词法**守卫（按「根变量 / 取根调用 + 字面量或命名常量」认），app 与
-/// fushi_server 用同一条判据；认不出的写法（根经参数层层传下去再拼）要靠取根函数的
-/// 返回类型封堵，那是另一条流。
+/// 拦：它是**词法**守卫（按「根的路径 + 分隔 + 任意段」认，段写成字面量、常量、变量、
+/// 函数调用都算），app 与 fushi_server 用同一条判据；认不出的写法（根经名字不像根的
+/// 形参传下去再拼）要靠取根函数的返回类型封堵，那是另一条流。
 ///
 /// 可删性分两层：这里登记的是**区域级**默认值（拿不准、或运行中会被占着的一律
 /// 不可删）；要按条目放开（「这个引擎装好了且没在跑才能删」），由那个子系统写一个
@@ -23,11 +23,15 @@ library;
 import 'package:fushi_core/fushi_core.dart'
     show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show kEmbeddedTorrentFastResumeDirName;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
-    show kInterconnectSyncDataDirName;
+    show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
+import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
+    show kInterconnectTlsDirName;
 
 import 'package:fushi/src/storage/export_directory.dart'
-    show kLegacyExportDirectoryName;
+    show kExportDirectoryName, kLegacyExportDirectoryName;
 
 export 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -83,7 +87,10 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
-  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startAnimeDownloadService`）。
+  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startAnimeDownloadService`）：
+  /// 下载计划与租约直接放在里面；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
+  /// 是它里面的两个子目录，两个宿主都有，声明在引擎的
+  /// [HostSubsystemArea.downloadSaveRoot] / [HostSubsystemArea.torrentFastResume]。
   animeDownloads(
     id: 'anime_downloads',
     relativePath: 'anime_downloads',
@@ -127,7 +134,7 @@ enum AppStorageArea implements StorageArea {
   /// 冷启动会往里放 `.nomedia`，不算书库证据（#4366）。
   exports(
     id: 'fushi_export',
-    relativePath: 'fushiExport',
+    relativePath: kExportDirectoryName,
     legacyNames: <String>[kLegacyExportDirectoryName],
     category: StorageCategoryId.exports,
     lifecycle: StorageLifecycle.userData,
@@ -699,6 +706,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 本地音频库存量迁移的跨进程锁文件 `<support>/local_audio_migration.lock`
+  /// （`LocalAudioManager`：主进程与弹窗进程抢同一把锁）。
+  localAudioMigrationLock(
+    id: 'local_audio_migration_lock',
+    root: StorageRootId.support,
+    relativePath: 'local_audio_migration.lock',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 语音识别模型目录 `<support>/asr_models.json`（单个状态文件）。
   asrModelCatalog(
     id: 'asr_model_catalog',
@@ -1056,6 +1073,36 @@ final HostStorageLayout kAppHostAreas = HostStorageLayout(
     HostSubsystemArea.dictionaryFilterCache => const StoragePlacement(
       StorageRootId.appCache,
       'fushidicts',
+    ),
+    // app 当 host 时互联的基目录就是 support 根本身。
+    HostSubsystemArea.interconnectTlsIdentity => const StoragePlacement(
+      StorageRootId.support,
+      kInterconnectTlsDirName,
+    ),
+    HostSubsystemArea.videoFingerprints => const StoragePlacement(
+      StorageRootId.support,
+      kInterconnectVideoFingerprintsFileName,
+    ),
+    HostSubsystemArea.screenOcr => const StoragePlacement(
+      StorageRootId.support,
+      'screen_ocr',
+    ),
+    HostSubsystemArea.graphicSubTracks => const StoragePlacement(
+      StorageRootId.temp,
+      'fushi_graphic_sub_tracks',
+    ),
+    HostSubsystemArea.contentHashCache => const StoragePlacement(
+      StorageRootId.appCache,
+      'content_hash_cache.json',
+    ),
+    // 下面两个嵌在 [AppStorageArea.animeDownloads] 里面（根下那一项归它）。
+    HostSubsystemArea.downloadSaveRoot => const StoragePlacement(
+      StorageRootId.documents,
+      'anime_downloads/content',
+    ),
+    HostSubsystemArea.torrentFastResume => const StoragePlacement(
+      StorageRootId.documents,
+      'anime_downloads/$kEmbeddedTorrentFastResumeDirName',
     ),
   },
 );

@@ -26,6 +26,12 @@ import 'package:path/path.dart' as p;
 /// 磁盘上；数据根搬迁、存储页、证据探测都必须继续认它）。
 const String kLegacyBooksDirectoryName = 'hoshi_books';
 
+/// 协议 3 复习库的文件名（与主库 `fushi.db` 同目录；冻结名）。新代迁移后它原位封存、不删。
+const String kSrsDatabaseFileName = 'srs.db';
+
+/// 新代复习库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
+const String kSrsGen4DatabaseFileName = 'srs4.db';
+
 /// 区域挂在哪个根下。根的绝对路径由宿主解析（app：`AppPaths`；服务端：`ServerPaths`）。
 enum StorageRootId {
   /// 内容 / 书库根（数据根的 documents 半边；老安装扁平布局下 = 共享的用户 Documents）。
@@ -223,6 +229,16 @@ extension StorageAreaPath on StorageArea {
 
   /// 根下第一段的全部名字（现名 + 存量旧名）。
   List<String> get topLevelNames => <String>[topLevelName, ...legacyNames];
+
+  /// 是不是直接挂在根下（单段）。多段区域嵌在根下某个目录里面：那个目录要么是另一个
+  /// 区域（它才是根下那一项的所有者），要么只是路径上的中间目录。
+  bool get isTopLevel => segments.length == 1;
+
+  /// 根下第一段的全部名字在 [rootPath] 下的绝对路径（现名 + 存量旧名）。按根下子项
+  /// 认区域的地方（存储页、迁移）用它，不自己拿根拼名字。
+  List<String> topLevelPathsUnder(String rootPath) => <String>[
+    for (final String name in topLevelNames) p.join(rootPath, name),
+  ];
 
   /// 区域在 [rootPath]（[root] 的绝对路径）下的绝对路径。
   String pathUnder(String rootPath) =>
@@ -465,6 +481,25 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 复习库 `<support>/srs4.db`（`SrsStorage`，Rust 内核持有连接；`-wal` / `-shm` 等
+  /// 伴生文件由 SQLite 自己放在旁边）。
+  srsDatabase(
+    id: 'srs_database',
+    root: StorageRootId.support,
+    relativePath: kSrsGen4DatabaseFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 封存的协议 3 复习库 `<support>/srs.db`（迁移来源，只读不写）。
+  srsLegacyDatabase(
+    id: 'srs_legacy_database',
+    root: StorageRootId.support,
+    relativePath: kSrsDatabaseFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 复习调度 RWKV `<support>/srs_rwkv`：`models/`（可重新下载）与各 Profile 的
   /// `state*/`、`model_size`（算出来的状态与用户选择）混放，区域级不放开删除。
   srsRwkv(
@@ -661,6 +696,63 @@ enum HostSubsystemArea {
     id: 'fushidicts_cache',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联 host 的 TLS 自签身份（证书 + 私钥，`FushiTlsIdentityStore`；丢了已配对设备
+  /// 钉扎的指纹就对不上）。目录名见 `kInterconnectTlsDirName`。
+  interconnectTlsIdentity(
+    id: 'interconnect_tls_identity',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 给库里视频算的来源指纹表（`VideoFingerprintStore`，单个状态文件；缺了
+  /// 重算，但重算要把视频读一遍，不放开删除）。文件名见
+  /// `kInterconnectVideoFingerprintsFileName`。
+  videoFingerprints(
+    id: 'video_fingerprints',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 截屏识字的工作目录（`ScreenOcrHost`：收到的截图与识别中间物，请求在跑
+  /// 时占着，不放开删除）。
+  screenOcr(
+    id: 'screen_ocr',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 图形字幕（PGS / VobSub / DVB）整轨导出的缓存
+  /// （`InterconnectGraphicSubtitleExporter`，缺了重抽）。
+  graphicSubTracks(
+    id: 'graphic_sub_tracks',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 文件内容哈希（SHA-256）缓存（`FileContentHashCache`，单个文件；按绝对路径记，缺了
+  /// 重算）。
+  contentHashCache(
+    id: 'content_hash_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 内置下载引擎的默认落盘根（下载下来的视频，有库行 / 任务指着）。
+  downloadSaveRoot(
+    id: 'download_save_root',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 内置 torrent 引擎的 fastResume 目录（续传元数据）。
+  torrentFastResume(
+    id: 'torrent_fast_resume',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
   );
 
   const HostSubsystemArea({

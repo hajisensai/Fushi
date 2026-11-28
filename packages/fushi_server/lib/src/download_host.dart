@@ -176,7 +176,8 @@ class ServerDownloadHost implements HostDownloadHost {
     return locateBundledLibrary(torrentLibraryName());
   }
 
-  Directory get downloadRoot => paths.area(ServerStorageArea.downloads);
+  Directory get downloadRoot =>
+      paths.hostArea(HostSubsystemArea.downloadSaveRoot);
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。内置引擎的
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。

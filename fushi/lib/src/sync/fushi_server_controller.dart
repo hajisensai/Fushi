@@ -62,7 +62,29 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_platform/fushi_platform.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+
+/// app 当 host 时共用的一份图形字幕整轨抽取：导出缓存落登记的
+/// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
+final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
+    InterconnectGraphicSubtitleExporter(
+      locateExportDirectory: () => AppPaths.areaDirectory(
+        kAppHostAreas[HostSubsystemArea.graphicSubTracks],
+      ),
+    );
+
+/// `FushiSyncServer.graphicSubtitleTrackExporter` 在 app 上的生产实现（引擎的
+/// [InterconnectGraphicSubtitleExporter]，与无头服务端同一份实现）。
+Future<GraphicSubtitleTrackExport?> exportGraphicSubtitleTrackForInterconnect({
+  required String videoPath,
+  required int streamIndex,
+  required String codec,
+}) => _appGraphicSubtitleExporter.export(
+  videoPath: videoPath,
+  streamIndex: streamIndex,
+  codec: codec,
+);
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
 /// remotely launched game, or null when the host streams its running game.
@@ -999,7 +1021,7 @@ class FushiSyncServerController extends ChangeNotifier {
     return ScreenOcrHost(
       service: factory(),
       workDir: Directory(
-        '${_syncDataDir()}${Platform.pathSeparator}screen_ocr',
+        kAppHostAreas[HostSubsystemArea.screenOcr].pathUnder(_syncDataDir()),
       ),
       externalEngine: _selectScreenOcrEngine,
     );

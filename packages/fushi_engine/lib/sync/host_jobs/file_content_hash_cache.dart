@@ -17,13 +17,6 @@ import 'dart:io';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/foundation/engine_log.dart';
 
-/// 内容哈希缓存在某个**缓存目录**下的落盘文件名（app 传平台缓存目录、无头服务端
-/// 传 `<data_dir>/tmp`）。缓存是纯派生数据，不放数据根 / support 根，免得被备份或
-/// 「更改数据位置」带走。
-File contentHashCacheFile(Directory jobsDirectory) => File(
-  '${jobsDirectory.path}${Platform.pathSeparator}content_hash_cache.json',
-);
-
 /// 一份文件在某一刻的内容指纹。
 class FileContentFingerprint {
   const FileContentFingerprint({
@@ -83,8 +76,9 @@ class _CacheEntry {
 class FileContentHashCache {
   /// [store] / [locateStore] 二选一给缓存落盘位置（都不给 = 只在内存里，测试 /
   /// 不需要跨进程）。[locateStore] 用于落点要异步解析的场合（app 的平台缓存目录），
-  /// 第一次用到缓存时才解析一次。缓存是纯派生数据，落点应在平台缓存目录 / 临时
-  /// 目录，不进数据根（不随备份、不随换数据位置搬走）。
+  /// 第一次用到缓存时才解析一次。落点登记在 `HostSubsystemArea.contentHashCache`
+  /// （app 的平台缓存根、无头服务端的 `<data_dir>/tmp`）：缓存是纯派生数据，不进数据根
+  /// （不随备份、不随换数据位置搬走）。
   FileContentHashCache({
     File? store,
     Future<File> Function()? locateStore,

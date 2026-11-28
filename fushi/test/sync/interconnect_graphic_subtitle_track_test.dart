@@ -337,7 +337,7 @@ void main() {
       final Completer<void> gate = Completer<void>();
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -383,7 +383,7 @@ void main() {
       int runs = 0;
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -418,7 +418,7 @@ void main() {
     test('解码不了的编码 → GraphicSubtitleTrackExportUnsupported（端点 415）', () {
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
