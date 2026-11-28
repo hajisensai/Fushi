@@ -1057,7 +1057,12 @@ void main() {
     final Future<AgentSendOutcome> sent = chained.send('开始');
     await _settle(() => gated.seen.length == 1);
     await chained.continueAfterTask('j1', opId: 'jobs.start', succeeded: true);
-    gated.gates[2] = Completer<void>()..completeError(boom);
+    // 续轮的模型请求（第 2 次）抛错；闸在被等之前就带着错，先标成已处理。
+    final StateError later = StateError('follow-up turn');
+    final Completer<void> crash = Completer<void>();
+    crash.future.ignore();
+    crash.completeError(later);
+    gated.gates[2] = crash;
     gated.gates[1]!.complete();
     await expectLater(
       sent,
@@ -1065,7 +1070,7 @@ void main() {
         isA<AgentSendFailedAfterEntry>().having(
           (AgentSendFailedAfterEntry e) => e.error,
           'error',
-          same(boom),
+          same(later),
         ),
       ),
     );

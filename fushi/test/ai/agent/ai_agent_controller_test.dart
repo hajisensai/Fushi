@@ -1075,7 +1075,8 @@ void main() {
       expect(result.fate, AiAgentSendFate.failed);
       expect(result.error, same(boom));
       expect(result.fate.returnsDraft, isTrue);
-      expect((c.entries, c.sending, llm.requests), (isEmpty, false, 0));
+      expect(c.entries, isEmpty);
+      expect((c.sending, llm.requests), (false, 0));
     });
 
     test('那一轮里模型客户端以外的异常：话已进对话，回 entered 带原错（不当成没进）', () async {

@@ -122,6 +122,9 @@ mixin AiAgentSendOutbox on ChangeNotifier {
   bool _outboxDisposed = false;
   final List<AiAgentSendReport> _reports = <AiAgentSendReport>[];
 
+  /// 接手回执的控制器（[bequeathSendReports]）；null = 自己留着。
+  AiAgentSendOutbox? _heir;
+
   /// 此刻挂着的输入栏，后挂的在后。
   final List<Object> _composers = <Object>[];
 
@@ -169,9 +172,28 @@ mixin AiAgentSendOutbox on ChangeNotifier {
     final bool settled =
         result.fate == AiAgentSendFate.empty ||
         (result.entered && result.error == null);
-    if (settled || _outboxDisposed) return;
-    _reports.add(AiAgentSendReport(draft, result));
+    if (!settled) _report(AiAgentSendReport(draft, result));
+  }
+
+  /// 记一条回执。自己已经关掉也照记（不通知）：等 [bequeathSendReports] 交出去，
+  /// 不因为控制器被换掉就把用户的字丢了。
+  void _report(AiAgentSendReport report) {
+    final AiAgentSendOutbox? heir = _heir;
+    if (heir != null) return heir._report(report);
+    _reports.add(report);
     _outboxChanged();
+  }
+
+  /// 这个控制器被换掉了（远端会话没了、换了执行设备）：还没人取的回执、连同此刻
+  /// 在途那句话日后的回执，都改交给 [heir]——它的输入栏来取。
+  void bequeathSendReports(AiAgentSendOutbox heir) {
+    if (identical(heir, this)) return;
+    _heir = heir;
+    final List<AiAgentSendReport> pending = List<AiAgentSendReport>.of(
+      _reports,
+    );
+    _reports.clear();
+    pending.forEach(heir._report);
   }
 
   void attachComposer(Object composer) => _composers.add(composer);

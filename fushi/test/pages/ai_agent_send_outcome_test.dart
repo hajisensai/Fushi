@@ -314,6 +314,32 @@ VoidCallback? _onPressed(WidgetTester tester, Finder button) =>
     tester.widget<FushiIconButtonControl>(button).onPressed;
 
 void main() {
+  test('控制器被换掉（远端会话没了）：没人取的回执、在途那句日后的回执都交给接手的控制器', () async {
+    final _GatedController gone = _GatedController();
+    final _GatedController heir = _GatedController();
+    // 一句已经有了下场（没送到）、没人取；另一句还在途。
+    gone.submit((text: '第一句', attachments: _noAttachments));
+    gone.settle(AiAgentSendFate.undelivered);
+    await pumpEventQueue();
+    gone.submit((text: '第二句', attachments: (text: '屏幕文字', image: null)));
+
+    gone.bequeathSendReports(heir);
+    gone.settle(AiAgentSendFate.undelivered);
+    await pumpEventQueue();
+
+    final Object composer = Object();
+    gone.attachComposer(composer);
+    expect(gone.takeSendReports(composer), isEmpty, reason: '不留在被换掉的那个上');
+    heir.attachComposer(composer);
+    final List<AiAgentSendReport> taken = heir.takeSendReports(composer);
+    expect(
+      <String>[for (final AiAgentSendReport r in taken) r.draft.text],
+      <String>['第一句', '第二句'],
+    );
+    expect(taken.last.draft.attachments.text, '屏幕文字');
+    expect(heir.takeSendReports(composer), isEmpty, reason: '只交一次');
+  });
+
   for (final bool glass in <bool>[false, true]) {
     final String design = glass ? 'Cupertino' : 'M3E';
 
@@ -623,6 +649,8 @@ void main() {
         expect(_inputLocked(tester, page), isTrue);
 
         await tester.tap(stop);
+        // 停止作废了它；会话等手上的准备收尾后给出下场。
+        mcp.gate!.complete();
         await _frames(tester);
         expect(_inputText(tester, page), '把这本书标成读完');
         expect(_inputLocked(tester, page), isFalse);
@@ -649,6 +677,7 @@ void main() {
         await _frames(tester);
 
         controller.cancel();
+        mcp.gate!.complete();
         await _frames(tester);
         expect(_inputText(tester, find.byKey(pageKey)), '第一句');
         expect(_inputText(tester, find.byKey(overlayKey)), isEmpty);
@@ -673,6 +702,7 @@ void main() {
         await _frames(tester);
         // 别处把它作废（另一个终端的 cancel、删掉这场对话）。
         controller.cancel();
+        mcp.gate!.complete();
         await _frames(tester);
         expect(controller.sending, isFalse);
 

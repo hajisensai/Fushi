@@ -337,6 +337,7 @@ Future<_AiAgentResolution?> _resolveAiAgentConversation(
   }
   final RemoteAiAgentSession? remote = await _openRemoteAiAgent(
     context,
+    local: local,
     repo: repo!,
     url: url,
     deviceLabel: remoteLabel!,
@@ -356,8 +357,13 @@ Future<_AiAgentResolution?> _resolveAiAgentConversation(
 }
 
 /// 在「下载执行设备」上开（或复用）一场远端会话；开不了时提示原因、返回 null。
+///
+/// 手上那场不能再用（会话没了 / 换了执行设备）就关掉换新的。它那里没送到、还没
+/// 人取的话（发送回执）交给接手的控制器：新开的那场；开不了就交给本机控制器
+/// [local]——不随被关掉的会话对象丢弃。
 Future<RemoteAiAgentSession?> _openRemoteAiAgent(
   BuildContext context, {
+  required AiAgentController local,
   required SyncRepository repo,
   required String url,
   required String deviceLabel,
@@ -372,6 +378,29 @@ Future<RemoteAiAgentSession?> _openRemoteAiAgent(
     return existing;
   }
   existing?.dispose();
+  if (!context.mounted) {
+    existing?.bequeathSendReports(local);
+    return null;
+  }
+  final RemoteAiAgentSession? opened = await _openFreshRemoteAiAgent(
+    context,
+    repo: repo,
+    url: url,
+    deviceLabel: deviceLabel,
+    locale: locale,
+  );
+  existing?.bequeathSendReports(opened ?? local);
+  return opened;
+}
+
+/// 探测执行设备并在上面新开一场远端会话；开不了时提示原因、返回 null。
+Future<RemoteAiAgentSession?> _openFreshRemoteAiAgent(
+  BuildContext context, {
+  required SyncRepository repo,
+  required String url,
+  required String deviceLabel,
+  required String locale,
+}) async {
   final InterconnectAssistantClient client = InterconnectAssistantClient(
     repo: repo,
   );
