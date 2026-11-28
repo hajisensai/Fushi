@@ -8,16 +8,6 @@
   "notes": "Automated release-signed debug-channel build from develop @ 36b81e7. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.1-debug.33053-linux-x86_64.flatpak",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.1-debug.33053-linux-x86_64.flatpak",
-      "releaseSequence": 33053,
-      "tag": "v3.4.1-debug.33053+4d853cf",
-      "version": "3.4.1-debug.33053",
-      "size": 261289552,
-      "sha256": "7d9c1b0d418720cbb33c9d603490fb4c46da3f05c8a52eda894ed1ed281dc596",
-      "dbSchemaVersion": 182
-    },
-    {
       "name": "fushi-3.4.2-debug.33142-ios.ipa",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.33142-ios.ipa",
       "releaseSequence": 33142,
