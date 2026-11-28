@@ -6,7 +6,7 @@ an artifact was built from" calls this file instead of keeping its own list:
 
   tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean
   tool/bootstrap.sh                    list --host-local <platform>
-  .github/actions/host-test-libs       host-test-libs / host-test-env, build-env (CI test jobs)
+  .github/actions/host-test-libs       host-test-libs / host-test-checks / host-test-env, build-env (CI test jobs)
   .github/actions/android-native-libs  list --android-local
   fushi/tool/dist_test/worker_*.sh     list ..., key
   .github/actions/native-store-names   paths, tree-key (artifact store names)
@@ -35,6 +35,13 @@ Commands (cwd anywhere inside the repo):
       `<name>\t<build script>\t<library>\t<library the test host loads>` (paths relative to the repo
       root) for every `host_test_lib` crate (--server: the ones fushi_server ships). The fourth column
       is the `id_audit` variant for an `id_audit` crate, the plain library otherwise.
+  host-test-checks <platform> [--server]
+      `<verify script>\t<library>\tabsent|present` (paths relative to the repo root): what each host
+      test library must and must not carry, one line per cargo feature the registry names for it
+      (`test_features`, and `id_audit` for an `id_audit` crate) and per library (the plain one and the
+      audited variant). The script is the crate's own `verify_<feature>.sh <binary> absent|present`
+      (`check` requires it to exist), so a build script that silently drops a feature is caught on
+      the artifact itself, before any test loads it. Nothing is printed for a crate without them.
   host-test-env <platform> --root <dir> [--server]
       `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
       and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`. Exits 1 when a library is not on disk.
@@ -109,6 +116,8 @@ HOST_PREBUILT_DIRS = {"windows": "windows-x64", "linux": "linux-x64", "macos": "
 # Sub-directory of the above that holds the `id_audit` variant (build_* scripts, tool/native_libs.ps1,
 # the Dart loader's kFushiFsrsIdAuditDir).
 ID_AUDIT_DIR = "id_audit"
+# The cargo feature an `id_audit` crate's audited variant is built with.
+ID_AUDIT_FEATURE = "id_audit"
 # Every key a registry entry may carry. An unknown key is an error: a typo'd field would otherwise be
 # silently ignored by every consumer.
 CRATE_KEYS = frozenset(
@@ -350,6 +359,32 @@ def host_test_libs(crates: Sequence[Crate], platform: str, server: bool) -> List
     return out
 
 
+def feature_verify_script(crate: Crate, feature: str) -> str:
+    """The crate's artifact check for one cargo feature: `<script> <binary> absent|present`."""
+    return f"{crate.dir}/verify_{feature}.sh"
+
+
+def host_test_checks(crates: Sequence[Crate], platform: str, server: bool) -> List[Tuple[str, str, str]]:
+    """(verify script, library, absent|present) for every feature a host test library is built around.
+
+    The plain library carries `test_features` and not the audit (unless `test_features` names it); the
+    audited variant carries both. These are the same expectations the build_* scripts are handed
+    through `build_env`; checking the artifact is what tells a script that ignored them apart.
+    """
+    out: List[Tuple[str, str, str]] = []
+    for c, plain, loaded in host_test_libs(crates, platform, server):
+        features = [f for f in c.test_features.split(",") if f]
+        audit = [ID_AUDIT_FEATURE] if c.id_audit and ID_AUDIT_FEATURE not in features else []
+        for feature in features:
+            out.append((feature_verify_script(c, feature), plain, "present"))
+        for feature in audit:
+            out.append((feature_verify_script(c, feature), plain, "absent"))
+        if c.id_audit:
+            for feature in [*features, *audit]:
+                out.append((feature_verify_script(c, feature), loaded, "present"))
+    return out
+
+
 def host_test_env(crates: Sequence[Crate], platform: str, server: bool, root: Path) -> List[Tuple[str, str]]:
     """Environment that points a test host at the host test libraries under `root`."""
     env: List[Tuple[str, str]] = []
@@ -538,9 +573,17 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         problems.append(f"{c.name}: test_features / id_audit describe the host test library; set host_test_lib")
     if features or c.id_audit:
         declared = _cargo_features(root, c)
-        for feature in [*features, *(["id_audit"] if c.id_audit else [])]:
+        for feature in dict.fromkeys([*features, *([ID_AUDIT_FEATURE] if c.id_audit else [])]):
             if feature not in declared:
                 problems.append(f"{c.name}: cargo feature {feature} is not declared in {c.dir}/Cargo.toml [features]")
+            verify = root / feature_verify_script(c, feature)
+            if not verify.is_file():
+                problems.append(
+                    f"{c.name}: {feature_verify_script(c, feature)} does not exist (`host-test-checks` runs it "
+                    f"on every host test library: <binary> absent|present for cargo feature {feature})"
+                )
+            elif not all(word in _read(verify) for word in ("absent", "present")):
+                problems.append(f"{c.name}: {feature_verify_script(c, feature)} does not take absent|present")
     for script in host_scripts.values():
         if not script.is_file():
             continue
@@ -798,6 +841,12 @@ def main(argv: Sequence[str]) -> int:
         crate = by_name(crates, args[0])
         for key, value in build_env(crate, "--release" in args, "--with-id-audit-variant" in args):
             print(f"{key}={value}")
+        return 0
+    if cmd == "host-test-checks":
+        if not args or set(args[1:]) - {"--server"}:
+            raise RegistryError("usage: host-test-checks <platform> [--server]")
+        for script, lib, want in host_test_checks(crates, args[0], "--server" in args[1:]):
+            print(f"{script}\t{lib}\t{want}")
         return 0
     if cmd in ("host-test-libs", "host-test-env"):
         usage = f"usage: {cmd} <platform> [--server]" + (" --root <dir>" if cmd == "host-test-env" else "")

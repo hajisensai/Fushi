@@ -17,7 +17,13 @@ What is pinned:
     to reach that implementation with the same inputs -- this is a wiring check, not two
     implementations compared;
   * the key changes when an external source changes (BUG-4988), and does not change for a Markdown edit;
-  * uncommitted input changes make `key --require-clean` refuse (exit 3, no output).
+  * uncommitted input changes make `key --require-clean` refuse (exit 3, no output);
+  * every cargo feature a host test library is built around is checked on the artifact
+    (`host-test-checks`), and a crate that names a feature without a `verify_<feature>.sh` fails `check`;
+  * tool/native_libs.ps1 seeds a library and its stamp through a per-call temp name and one atomic
+    rename (replayed with concurrent processes through the sibling-worktree copy), and works the same
+    whether it is called with `&` from another script (tool/bootstrap.ps1) or run with -File (gradle,
+    the dist worker): the real script is run both ways in a throwaway repo with a sibling worktree.
 """
 
 from __future__ import annotations
@@ -368,6 +374,70 @@ class RegistryRulesTest(FixtureTest):
             [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}"],
         )
 
+    def test_host_test_checks_cover_every_feature_of_every_library(self) -> None:
+        for crate in self.registry["crates"]:
+            name = crate["name"]
+            crate["platforms"] = {"linux": {"artifact": f"lib{name}.so", "required": "always", "bundled_by": "app"}}
+        self.registry["crates"][0]["server"] = True
+        self.write_registry()
+
+        def rows(*args: str) -> List[List[str]]:
+            return [line.split("\t") for line in self.tool("host-test-checks", *args).stdout.decode().splitlines()]
+
+        plain = "native/fushi_b/prebuilt/linux-x64/libfushi_b.so"
+        audited = "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so"
+        # fushi_a has no test build settings: nothing to check. fushi_b: the plain library carries the
+        # test feature and not the audit, the audited variant carries both.
+        self.assertEqual(
+            rows("linux"),
+            [
+                ["native/fushi_b/verify_raw_sql.sh", plain, "present"],
+                ["native/fushi_b/verify_id_audit.sh", plain, "absent"],
+                ["native/fushi_b/verify_raw_sql.sh", audited, "present"],
+                ["native/fushi_b/verify_id_audit.sh", audited, "present"],
+            ],
+        )
+        self.assertEqual(rows("linux", "--server"), [])
+        self.assertEqual(self.tool("host-test-checks", "android", check=False).returncode, 1)
+
+        # No audited variant: only the plain library, only the test features.
+        self.registry["crates"][1]["id_audit"] = False
+        self.write_registry()
+        self.assertEqual(rows("linux"), [["native/fushi_b/verify_raw_sql.sh", plain, "present"]])
+
+    def test_real_host_test_checks_are_not_empty(self) -> None:
+        # The real registry: every platform checks the test feature on both libraries of the crate that has one.
+        for platform in native_crates.HOST_PLATFORMS:
+            out = run([sys.executable, str(TOOL), "host-test-checks", platform], ROOT).stdout.decode().splitlines()
+            rows = [line.split("\t") for line in out]
+            self.assertTrue(rows, platform)
+            for script, lib, want in rows:
+                self.assertTrue((ROOT / script).is_file(), script)
+                self.assertIn(want, ("absent", "present"))
+            declared = [
+                (c, f)
+                for c in native_crates.load(ROOT)
+                if c.host_test_lib
+                for f in c.test_features.split(",")
+                if f
+            ]
+            self.assertTrue(declared)
+            for c, feature in declared:
+                hits = [r for r in rows if r[0] == f"{c.dir}/verify_{feature}.sh" and r[2] == "present"]
+                self.assertEqual(len(hits), 2 if c.id_audit else 1, f"{platform} {c.name} {feature}")
+
+    def test_feature_without_an_artifact_check_fails_check(self) -> None:
+        self.write("native/fushi_b/Cargo.toml", '[package]\nname = "fushi_b"\n\n[features]\nraw_sql = []\nid_audit = []\n')
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_b")
+        problems = "\n".join(native_crates._check_build_contract(self.tmp, crate))
+        self.assertIn("native/fushi_b/verify_raw_sql.sh does not exist", problems)
+        self.assertIn("native/fushi_b/verify_id_audit.sh does not exist", problems)
+        self.write("native/fushi_b/verify_raw_sql.sh", "# usage: <binary> absent|present\n")
+        self.write("native/fushi_b/verify_id_audit.sh", "# usage: <binary> yes|no\n")
+        problems = "\n".join(native_crates._check_build_contract(self.tmp, crate))
+        self.assertNotIn("verify_raw_sql.sh", problems)
+        self.assertIn("native/fushi_b/verify_id_audit.sh does not take absent|present", problems)
+
     def test_build_env_names_come_from_the_crate(self) -> None:
         def env(*args: str) -> List[str]:
             return self.tool("build-env", *args).stdout.decode().split()
@@ -393,6 +463,8 @@ class RegistryRulesTest(FixtureTest):
 
         self.write("native/fushi_b/b.sh", 'cargo build --features "$FUSHI_B_FEATURES" # FUSHI_B_ID_AUDIT_VARIANT\n')
         self.write("native/fushi_b/b.ps1", "param([switch]$IdAudit)\ncargo build --features $env:FUSHI_B_FEATURES\n")
+        for feature in ("raw_sql", "id_audit"):
+            self.write(f"native/fushi_b/verify_{feature}.sh", "# usage: <binary> absent|present\n")
         self.assertEqual(native_crates._check_build_contract(self.tmp, crate), [])
 
     def test_undeclared_cargo_feature_fails_check(self) -> None:
@@ -454,6 +526,264 @@ class WiringRatchetTest(FixtureTest):
         self.assertIn("wiring --shrink", problems[0])
         self.tool("wiring", "--shrink")
         self.assertEqual(native_crates.check_wiring(self.tmp, crates), [])
+
+
+# Calls a script the way tool/bootstrap.ps1 calls tool/native_libs.ps1: with `&` from another script, so
+# the callee's functions live in its script scope and not in the global one (`powershell -File <script>`
+# puts them in the global scope). A script block rebound with GetNewClosure() looks commands up in
+# "its module, then global" and finds none of them in the first form.
+CALL_PS1 = r"""
+param([string]$Target, [string]$Script, [string]$Work, [switch]$Worker)
+$ErrorActionPreference = 'Stop'
+if ($Work) {
+    & $Target -Script $Script -Work $Work -Worker:$Worker -Caller $PSCommandPath
+}
+else {
+    & $Target
+}
+# A failure is a terminating error (exit 1). $LASTEXITCODE is whatever native command ran last in there.
+exit 0
+"""
+
+# Seeds the libraries of one worktree from its sibling, from several processes at once, with the functions
+# of tool/native_libs.ps1 (dot-sourced from its AST: the script's main part must not run). Every copy goes
+# through Copy-NativeFromSibling and is stamped with Write-NativeStamp, as Install-NativeTestCrate /
+# Install-NativeAndroidCrate do. With -Caller the workers are started through CALL_PS1 too.
+SEED_RACE_PS1 = r"""
+param([string]$Script, [string]$Work, [switch]$Worker, [string]$Caller, [int]$Count = 6, [int]$Rounds = 15)
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "parse errors: $($errors | Out-String)" }
+$wanted = 'Get-NativeStampPath', 'Test-NativeStamp', 'Write-NativeStamp', 'New-NativeTempPath',
+    'Move-NativeFileIntoPlace', 'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
+$defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) |
+        Where-Object { $wanted -contains $_.Name })
+if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
+. ([scriptblock]::Create((($defs | ForEach-Object { $_.Extent.Text }) -join "`n")))
+
+$tree = 'a-source-tree'
+$self = Join-Path $Work 'wt'
+$sibling = Join-Path $Work 'sibling'
+$rels = 'native\x\prebuilt\android\arm64-v8a\lib.so', 'native\x\prebuilt\windows-x64\lib.dll'
+if ($Worker) {
+    trap { Add-Content -LiteralPath (Join-Path $Work 'errors.log') -Value "$PID $($_.Exception.Message)"; exit 1 }
+    for ($i = 0; $i -lt $Rounds; $i++) {
+        foreach ($rel in $rels) {
+            $lib = Join-Path $self $rel
+            $from = Copy-NativeFromSibling -RepoRoot $self -Crate 'x' -RelLib $rel -Lib $lib -Tree $tree
+            if (-not $from) { throw "not copied: $rel" }
+            Write-NativeStamp -Lib $lib -Tree $tree
+        }
+    }
+    exit 0
+}
+function Invoke-Git {
+    param([string[]]$Arguments)
+    $ErrorActionPreference = 'Continue'
+    & git @Arguments 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') failed (exit $LASTEXITCODE)" }
+}
+New-Item -ItemType Directory -Force -Path $self | Out-Null
+Invoke-Git @('-C', $self, 'init', '-q')
+Invoke-Git @('-C', $self, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init')
+Invoke-Git @('-C', $self, 'worktree', 'add', '-q', '--detach', $sibling)
+$bytes = New-Object byte[] (2MB)
+(New-Object Random 7).NextBytes($bytes)
+foreach ($rel in $rels) {
+    $src = Join-Path $sibling $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $src) | Out-Null
+    [IO.File]::WriteAllBytes($src, $bytes)
+    Write-NativeStamp -Lib $src -Tree $tree
+}
+$jni = Join-Path $self $rels[0]
+$desktop = Join-Path $self $rels[1]
+# A sibling whose stamp is for another source tree is not copied, and a copy whose source stopped
+# matching while it was being copied is dropped: neither leaves anything behind.
+if (Copy-NativeFromSibling -RepoRoot $self -Crate 'x' -RelLib $rels[0] -Lib $jni -Tree 'another-tree') {
+    throw 'copied a library built from another source tree'
+}
+if (Copy-NativeFileIntoPlace -Source (Join-Path $sibling $rels[0]) -Lib $jni -SourceTree 'another-tree') {
+    throw 'a copy whose source no longer matches was installed'
+}
+if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
+$procs = 1..$Count | ForEach-Object {
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
+    if ($Caller) { $arguments += @($Caller, '-Target', $PSCommandPath) } else { $arguments += @($PSCommandPath) }
+    $arguments += @('-Script', $Script, '-Work', $Work, '-Worker')
+    Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $arguments
+}
+$procs | Wait-Process
+$want = (Get-FileHash -LiteralPath (Join-Path $sibling $rels[0])).Hash
+"failed=$(@($procs | Where-Object { $_.ExitCode -ne 0 }).Count)"
+"jni=$((Get-FileHash -LiteralPath $jni).Hash -eq $want)"
+"desktop=$((Get-FileHash -LiteralPath $desktop).Hash -eq $want)"
+"jni_stamp=$(Test-NativeStamp -Lib $jni -Tree $tree)"
+"desktop_stamp=$(Test-NativeStamp -Lib $desktop -Tree $tree)"
+"jni_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $jni) | ForEach-Object Name) -join ',')"
+"desktop_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $desktop) | ForEach-Object Name) -join ',')"
+"stamps_dir=$((Get-ChildItem -LiteralPath (Join-Path $self 'native\x\prebuilt\android-stamps\arm64-v8a') | ForEach-Object Name) -join ',')"
+"""
+
+# How a script is started: `-File <script>` (gradle's ensureFushiAndroidNative, the dist worker) or `&`
+# from another script (tool/bootstrap.ps1, which tool/setup_worktree.ps1 runs in every new worktree).
+INVOCATIONS = ("file", "call_operator")
+
+
+def powershell_command(powershell: str, tmp: Path, invocation: str, script: Path) -> List[str]:
+    """The command line that runs `script` in the given invocation form (CALL_PS1 written under tmp)."""
+    head = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+    if invocation == "file":
+        return head + [str(script)]
+    caller = tmp / "call.ps1"
+    caller.write_text(CALL_PS1, encoding="utf-8-sig")
+    return head + [str(caller), "-Target", str(script)]
+
+
+class NativeLibsSeedingTest(unittest.TestCase):
+    """tool/native_libs.ps1 puts a library in place under a per-call temp name and one atomic rename.
+
+    Two prepares of the same worktree at once (two heavy runs, two dist prepares) used to write the
+    same `<library>.seeding` file: the later Copy-Item died with an IOException and the worker was
+    dropped. The harness replays exactly that, with real processes, through the sibling-worktree copy,
+    in both forms the script is started in.
+    """
+
+    def test_no_fixed_temp_name_is_left(self) -> None:
+        text = (ROOT / "tool" / "native_libs.ps1").read_text(encoding="utf-8-sig")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        # Every temp path comes from New-NativeTempPath, every move into place from Move-NativeFileIntoPlace.
+        self.assertNotIn(".seeding", code)
+        self.assertNotIn("Move-Item", code)
+        self.assertEqual(code.count("$PID"), 0)
+        self.assertEqual(code.count("[Guid]::NewGuid()"), 1)
+        # The stamp goes the same way: no write straight onto its fixed name.
+        self.assertEqual(code.count("WriteAllText("), 1)
+        self.assertIn("[IO.File]::WriteAllText($tmp,", code)
+
+    def test_no_script_block_crosses_a_function(self) -> None:
+        # A script block handed to another function needs GetNewClosure() to keep the caller's locals,
+        # and a closure cannot see the functions of a script called with `&`. Conditions are passed as
+        # data instead; no script under tool/ rebinds a block.
+        text = (ROOT / "tool" / "native_libs.ps1").read_text(encoding="utf-8-sig")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#")).lower()
+        self.assertNotIn("[scriptblock]", code)
+        scripts = sorted((ROOT / "tool").rglob("*.ps1"))
+        self.assertGreaterEqual(len(scripts), 10)
+        for script in scripts:
+            body = script.read_text(encoding="utf-8-sig", errors="replace")
+            lines = [line for line in body.splitlines() if not line.lstrip().startswith("#")]
+            self.assertNotIn("getnewclosure", "\n".join(lines).lower(), str(script.relative_to(ROOT)))
+
+    def replay(self, invocation: str) -> None:
+        if sys.platform != "win32":
+            self.skipTest("tool/native_libs.ps1 only runs on Windows hosts (atomic replace is a Win32 call)")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        tmp = Path(tempfile.mkdtemp(prefix="native-libs-seed-"))
+        try:
+            harness = tmp / "seed_race.ps1"
+            harness.write_text(SEED_RACE_PS1, encoding="utf-8-sig")
+            work = tmp / "work"
+            work.mkdir()
+            done = run(
+                powershell_command(powershell, tmp, invocation, harness)
+                + ["-Script", str(ROOT / "tool" / "native_libs.ps1"), "-Work", str(work)],
+                tmp,
+                check=False,
+            )
+            errors = (work / "errors.log").read_bytes().decode("mbcs", "replace") if (work / "errors.log").exists() else ""
+            self.assertEqual(done.returncode, 0, done.stderr.decode("mbcs", "replace") + errors)
+            out = dict(line.split("=", 1) for line in done.stdout.decode("mbcs", "replace").splitlines() if "=" in line)
+            self.assertEqual(out.get("failed"), "0", errors)
+            self.assertEqual((out.get("jni"), out.get("desktop")), ("True", "True"))
+            self.assertEqual((out.get("jni_stamp"), out.get("desktop_stamp")), ("True", "True"))
+            # Nothing but the library: prebuilt/android/ is a gradle jniLibs source directory, a stray
+            # temp file there would be packaged. Its stamp is next door; a host library's is beside it.
+            self.assertEqual(out.get("jni_dir"), "lib.so")
+            self.assertEqual(out.get("desktop_dir"), "lib.dll,lib.dll.source")
+            self.assertEqual(out.get("stamps_dir"), "lib.so.source")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_concurrent_sibling_copies_run_with_file(self) -> None:
+        self.replay("file")
+
+    def test_concurrent_sibling_copies_called_from_another_script(self) -> None:
+        self.replay("call_operator")
+
+
+# .NET ticks (100 ns since 0001-01-01) of the Unix epoch.
+_EPOCH_TICKS = 621355968000000000
+
+
+class NativeLibsSiblingCopyTest(FixtureTest):
+    """The real tool/native_libs.ps1, run in a new worktree whose sibling has the libraries.
+
+    That is what tool/setup_worktree.ps1 -> tool/bootstrap.ps1 does in every new worktree, and for host
+    libraries the sibling copy is the only way not to compile. The fixture has no build script and the
+    libraries are not compilable, so the run passes only by copying.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.sibling = Path(tempfile.mkdtemp(prefix="native-crates-sibling-")) / "wt"
+        self.write(".gitignore", "prebuilt/\n")
+        self.commit("ignore")
+        self.git("worktree", "add", "-q", "--detach", str(self.sibling))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.sibling.parent, ignore_errors=True)
+        super().tearDown()
+
+    def libraries(self) -> Dict[str, str]:
+        """Repo-relative library -> the tree its stamp names (the key with the test features)."""
+        libs = {
+            "native/fushi_a/prebuilt/windows-x64/fushi_a.dll": self.key("fushi_a", "--features"),
+            "native/fushi_b/prebuilt/windows-x64/fushi_b.dll": self.key("fushi_b", "--features"),
+            "native/fushi_b/prebuilt/windows-x64/id_audit/fushi_b.dll": self.key("fushi_b", "--features"),
+        }
+        return libs
+
+    def seed_sibling(self) -> None:
+        for rel, tree in self.libraries().items():
+            lib = self.sibling / rel
+            lib.parent.mkdir(parents=True, exist_ok=True)
+            lib.write_bytes(("built from " + rel).encode("utf-8") * 64)
+            stat = lib.stat()
+            stamp = {"tree": tree, "length": stat.st_size, "mtimeUtcTicks": stat.st_mtime_ns // 100 + _EPOCH_TICKS}
+            Path(str(lib) + ".source").write_text(json.dumps(stamp), encoding="utf-8")
+
+    def prepare(self, invocation: str) -> None:
+        if sys.platform != "win32":
+            self.skipTest("tool/native_libs.ps1 only runs on Windows hosts (atomic replace is a Win32 call)")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        self.seed_sibling()
+        scratch = Path(tempfile.mkdtemp(prefix="native-libs-call-"))
+        try:
+            command = powershell_command(powershell, scratch, invocation, self.tmp / "tool" / "native_libs.ps1")
+            # Twice: the second run finds its own stamps and has nothing to do.
+            for attempt in ("copy", "skip"):
+                done = run(command, self.tmp, check=False)
+                log = done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
+                self.assertEqual(done.returncode, 0, f"{attempt}: {log}")
+                for rel, tree in self.libraries().items():
+                    lib = self.tmp / rel
+                    self.assertEqual(lib.read_bytes(), (self.sibling / rel).read_bytes(), f"{attempt}: {rel}")
+                    stamp = json.loads(Path(str(lib) + ".source").read_text(encoding="utf-8"))
+                    self.assertEqual(stamp["tree"], tree, rel)
+                    self.assertEqual(stamp["length"], lib.stat().st_size, rel)
+                    left = sorted(p.name for p in lib.parent.iterdir() if p.is_file())
+                    self.assertEqual(left, [lib.name, lib.name + ".source"], rel)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_run_with_file(self) -> None:
+        self.prepare("file")
+
+    def test_called_from_another_script_like_bootstrap(self) -> None:
+        self.prepare("call_operator")
 
 
 if __name__ == "__main__":

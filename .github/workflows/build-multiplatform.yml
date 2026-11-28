@@ -1003,7 +1003,7 @@ jobs:
           bash native/fushi_fsrs/build_macos_dylib.sh
           bash native/fushi_fsrs/verify_abi.sh native/fushi_fsrs/prebuilt/macos/libfushi_fsrs.dylib nm
       # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（Release 缺库构建失败）。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_web_core, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1628,7 +1628,8 @@ jobs:
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。
       # 四组都查：fp2p_*（互联 P2P）、ffsrs_*（SRS 排程内核，缺了复习页报「排程内核不可用」）、
-      # ffc_*（计算内核，缺了各域静默退回 Dart 慢路径）与 fwc_*（网页内容核心，硬依赖：缺了运行时
+      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 FushiComputeUnavailableError）与
+      # fwc_*（网页内容核心，硬依赖：缺了运行时
       # FushiWebCoreLibraryMissing），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
       # FushiRwkvUnavailableError）。
       - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (iOS)

@@ -192,14 +192,156 @@ function Write-NativeStamp {
     param([string]$Lib, [string]$Tree)
 
     $stamp = Get-NativeStampPath -Lib $Lib
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stamp) | Out-Null
+    $dir = Split-Path -Parent $stamp
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if (-not $Tree) {
-        if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp -Force }
+        # [IO.File]::Delete 对不存在的文件不报错：并发的另一个调用先删掉了也一样。
+        [IO.File]::Delete($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stamp))
         return
     }
     $f = Get-Item -LiteralPath $Lib
     $json = '{"tree":"' + $Tree + '","length":' + $f.Length + ',"mtimeUtcTicks":' + $f.LastWriteTimeUtc.Ticks + '}'
-    [IO.File]::WriteAllText($stamp, $json, (New-Object Text.UTF8Encoding($false)))
+    # 与产物同一套写法（唯一临时名 + 一步改名）：两个并发的备库调用会几乎同时写同一个戳记，直接往固定名字里写时
+    # 后到的拿到共享冲突的 IOException，读的一方也可能读到写了一半的 JSON。
+    $tmp = New-NativeTempPath -Directory $dir -Name (Split-Path -Leaf $stamp)
+    try {
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+        Move-NativeFileIntoPlace -Temp $tmp -Destination $stamp
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+}
+
+# 临时文件名：每次调用一个唯一的名字。固定名字（以前的 <产物>.seeding）时，同一个 worktree 里两个本脚本并发备
+# 同一个库（两条 heavy / 两个 dist prepare）会往同一个临时文件里写，后到的 Copy-Item 报 IOException。落在
+# $Directory（要与目标同卷，改名才是一步完成的）。顺手清掉同一个目标一小时前留下的临时文件：那是被杀掉的调用
+# 留下的，正在跑的调用不会留这么久。按创建时间判——Copy-Item 会把来源的修改时间带过来，刚拷的也可能「很旧」。
+function New-NativeTempPath {
+    [OutputType([string])]
+    param([string]$Directory, [string]$Name)
+
+    New-Item -ItemType Directory -Force -Path $Directory | Out-Null
+    $stale = [DateTime]::UtcNow.AddHours(-1)
+    $left = @(Get-ChildItem -LiteralPath $Directory -File -Filter "$Name.*.tmp" |
+            Where-Object { $_.CreationTimeUtc -lt $stale })
+    foreach ($f in $left) {
+        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { }
+    }
+    return (Join-Path $Directory ("$Name." + [Guid]::NewGuid().ToString('N') + '.tmp'))
+}
+
+# 把写好的临时文件换到目标名上：一次系统调用的同卷改名，目标在不在都一样，读的一方要么看到旧文件，要么看到
+# 完整的新文件。用 POSIX 语义的改名（SetFileInformationByHandle + FileRenameInfoEx，NTFS / Windows 10 1709 起）：
+# 两个进程同时换同一个目标、或目标正被别人打开着，都照样成功，后到的覆盖先到的。下面三个都不行（2026-11-28
+# 用 8 个进程并发换同一个目标实测）：
+#   Move-Item -Force            目标已在时是先删后移，中间有一段目标不存在；
+#   [IO.File]::Replace          ReplaceFile 是多步操作，并发时互相撞（「要被替换的文件已被改名」），还在目标目录
+#                               留下 <名字>~RF*.TMP——Android 的 jniLibs 目录里不能有别的文件；
+#   MoveFileEx(REPLACE_EXISTING) 另一个进程正在换同一个目标时报拒绝访问（错误 5）。
+# 卷不支持 POSIX 改名（非 NTFS：错误 1 / 50 / 87）时才用 MoveFileEx——仍是一次改名，只是并发换同一目标可能被拒，
+# 那时原样报错。成功失败都不留临时文件。
+function Move-NativeFileIntoPlace {
+    [OutputType([void])]
+    param([string]$Temp, [string]$Destination)
+
+    if (-not ('Fushi.NativeLibs.AtomicFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace Fushi.NativeLibs
+{
+    public static class AtomicFile
+    {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateFileW(
+            string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, IntPtr info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool MoveFileExW(string from, string to, uint flags);
+
+        // Returns 0, or the Win32 error of the step that failed.
+        public static int PosixRename(string from, string to)
+        {
+            // DELETE | SYNCHRONIZE, share read / write / delete, OPEN_EXISTING.
+            using (SafeFileHandle file = CreateFileW(from, 0x00110000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                if (file.IsInvalid) return Marshal.GetLastWin32Error();
+                // FILE_RENAME_INFO: DWORD Flags; HANDLE RootDirectory; DWORD FileNameLength; WCHAR FileName[].
+                byte[] name = System.Text.Encoding.Unicode.GetBytes(to);
+                int rootAt = IntPtr.Size, lengthAt = 2 * IntPtr.Size, nameAt = lengthAt + 4;
+                int size = nameAt + name.Length + 2;
+                IntPtr info = Marshal.AllocHGlobal(size);
+                try
+                {
+                    for (int i = 0; i < size; i++) Marshal.WriteByte(info, i, 0);
+                    // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+                    Marshal.WriteInt32(info, 0, 0x1 | 0x2);
+                    Marshal.WriteIntPtr(info, rootAt, IntPtr.Zero);
+                    Marshal.WriteInt32(info, lengthAt, name.Length);
+                    Marshal.Copy(name, 0, IntPtr.Add(info, nameAt), name.Length);
+                    // 22 = FileRenameInfoEx
+                    return SetFileInformationByHandle(file, 22, info, (uint)size) ? 0 : Marshal.GetLastWin32Error();
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(info);
+                }
+            }
+        }
+
+        // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH; no COPY_ALLOWED (another volume must fail, not copy).
+        public static int Rename(string from, string to)
+        {
+            return MoveFileExW(from, to, 0x9) ? 0 : Marshal.GetLastWin32Error();
+        }
+    }
+}
+'@
+    }
+    # Win32 的当前目录不跟 PowerShell 的 location 走，相对路径先解析成绝对路径。
+    $from = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Temp)
+    $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    try {
+        $code = [Fushi.NativeLibs.AtomicFile]::PosixRename($from, $to)
+        if (@(1, 50, 87) -contains $code) { $code = [Fushi.NativeLibs.AtomicFile]::Rename($from, $to) }
+        if ($code -ne 0) {
+            $why = (New-Object System.ComponentModel.Win32Exception -ArgumentList $code).Message
+            throw "改名 $from -> $to 失败（Win32 错误 ${code}：$why）"
+        }
+    }
+    finally {
+        if ([IO.File]::Exists($from)) { [IO.File]::Delete($from) }
+    }
+}
+
+# 把 $Source 拷成 $Lib：先拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去之前再核一次来源的
+# 戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的目录——Android 的
+# prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，里面不能出现别的文件（见 Get-NativeStampPath）。
+# 判据是数据（来源路径 + 树）而不是调用方传进来的脚本块：脚本块要靠 GetNewClosure 才带得走调用方的局部变量，
+# 而 GetNewClosure 把它绑到一个新的动态模块上，命令查找只走「模块 → 全局」，本脚本被 `& native_libs.ps1` 调用
+# （tool/bootstrap.ps1）时函数都在脚本作用域，闭包里一个也找不到。本脚本不跨函数传脚本块。
+function Copy-NativeFileIntoPlace {
+    [OutputType([bool])]
+    param([string]$Source, [string]$Lib, [string]$SourceTree)
+
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Lib) | Out-Null
+    $tmp = New-NativeTempPath -Directory (Split-Path -Parent (Get-NativeStampPath -Lib $Lib)) `
+        -Name (Split-Path -Leaf $Lib)
+    try {
+        Copy-Item -LiteralPath $Source -Destination $tmp -Force
+        if ($SourceTree -and -not (Test-NativeStamp -Lib $Source -Tree $SourceTree)) { return $false }
+        Move-NativeFileIntoPlace -Temp $tmp -Destination $Lib
+        return $true
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
 }
 
 # 从兄弟 worktree（含主 checkout）找戳记与 $Tree 一致的产物，拷到 $Lib；拷成功返回来源目录。
@@ -214,18 +356,9 @@ function Copy-NativeFromSibling {
         if ((($wt -replace '\\', '/').TrimEnd('/')) -ieq $selfN) { continue }
         $src = Join-Path $wt $RelLib
         if (-not (Test-NativeStamp -Lib $src -Tree $Tree)) { continue }
-        $dir = Split-Path -Parent $Lib
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。
-        $tmp = "$Lib.seeding"
-        Copy-Item -LiteralPath $src -Destination $tmp -Force
-        # 拷完再核一次来源：拷的过程中对方若开始重编，大小 / mtime 会变。
-        if (-not (Test-NativeStamp -Lib $src -Tree $Tree)) {
-            Remove-Item -LiteralPath $tmp -Force
-            continue
-        }
-        Move-Item -LiteralPath $tmp -Destination $Lib -Force
-        return $wt
+        # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。拷完再核一次来源：拷的过程中对方若开始
+        # 重编，大小 / mtime 会变，这份拷贝不能用。
+        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $wt }
     }
     return $null
 }
@@ -407,10 +540,7 @@ function Copy-NativeFromCache {
 
     $src = Get-NativeCachePath -RelLib $RelLib -Tree $Tree
     if (-not (Test-Path -LiteralPath $src) -or (Get-Item -LiteralPath $src).Length -le 0) { return $false }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Lib) | Out-Null
-    $tmp = "$Lib.seeding"
-    Copy-Item -LiteralPath $src -Destination $tmp -Force
-    Move-Item -LiteralPath $tmp -Destination $Lib -Force
+    Copy-NativeFileIntoPlace -Source $src -Lib $Lib | Out-Null
     # 记一次「用过」：清理按目录的最后写入时间留最近的几棵树。
     (Get-Item -LiteralPath (Split-Path -Parent $src)).LastWriteTimeUtc = [DateTime]::UtcNow
     return $true
@@ -424,9 +554,14 @@ function Save-NativeToCache {
     $treeDir = Split-Path -Parent $dst
     New-Item -ItemType Directory -Force -Path $treeDir | Out-Null
     # 先写临时名再改名：别的 worktree 不会拷到写了一半的库。
-    $tmp = "$dst.$PID.tmp"
-    Copy-Item -LiteralPath $Lib -Destination $tmp -Force
-    Move-Item -LiteralPath $tmp -Destination $dst -Force
+    $tmp = New-NativeTempPath -Directory $treeDir -Name (Split-Path -Leaf $dst)
+    try {
+        Copy-Item -LiteralPath $Lib -Destination $tmp -Force
+        Move-NativeFileIntoPlace -Temp $tmp -Destination $dst
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
     $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $treeDir) -Directory |
             Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip $NativeCacheKeepTrees)
     foreach ($d in $old) {

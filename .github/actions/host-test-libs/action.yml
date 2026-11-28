@@ -9,9 +9,10 @@ description: >-
 # (or, worse, skips) whole suites at run time. Which libraries those are, which cargo features the
 # test build carries (test_features), which crate gets an ID-audited variant (id_audit) and which
 # environment variables the Dart loaders read are all decided in ONE place, the registry; this
-# action asks it (`tool/native_crates.py host-test-libs / build-env / host-test-env`, the same
-# definitions tool/bootstrap.sh, tool/native_libs.ps1 and the dist workers build from) and names no
-# library. A crate that becomes a host test library reaches every test job without a workflow edit.
+# action asks it (`tool/native_crates.py host-test-libs / build-env / host-test-checks /
+# host-test-env`, the same definitions tool/bootstrap.sh, tool/native_libs.ps1 and the dist workers
+# build from) and names no library and no feature. A crate that becomes a host test library reaches
+# every test job without a workflow edit.
 # Guard: fushi/test/build/native_crate_registry_guard_test.dart (every job that runs flutter test
 # uses this action; no per-job exception list).
 #
@@ -20,6 +21,13 @@ description: >-
 # <CRATE>_LIB points at the library tests must load (the audited one where there is one) and
 # <CRATE>_ID_AUDIT=1 tells the canary tests the audit has to be on. None of these files is ever
 # bundled or published.
+#
+# Before the tests are pointed at the libraries, every one of them is checked ON THE ARTIFACT for
+# the features the registry says it carries (`host-test-checks`: the crate's own
+# verify_<feature>.sh <library> absent|present, once per feature and per library). A build script
+# that reads the variable but does not hand it to cargo, or a consumer that downloaded the wrong
+# artifact, fails here with one line naming the library and the feature -- not as dozens of test
+# files reporting "channel is not built into this library".
 #
 # Toolchain: the pin every Rust crate here shares, read from
 # .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
@@ -155,7 +163,8 @@ runs:
           done
           # verify_abi.sh checks a library as it ships (exported symbols, and no test-only feature
           # in it). A crate built here without any test setting is exactly that library; one built
-          # with test_features / an audited variant is checked by its own build script instead.
+          # with test_features / an audited variant is checked feature by feature in the
+          # "Verify the test features" step below.
           if [ -z "$build_env" ] && [ "$PLATFORM" != windows ] && [ -f "native/$crate/verify_abi.sh" ]; then
             bash "native/$crate/verify_abi.sh" "$plain" nm
           fi
@@ -193,6 +202,23 @@ runs:
       with:
         name: ${{ inputs.from-artifact }}
         path: ${{ github.workspace }}
+    # Runs in producer and consumer jobs alike (after the build, after the download): what the
+    # tests are about to load is what the registry describes. No `if:` on purpose.
+    - name: Verify the test features of the host test libraries
+      shell: bash
+      env:
+        PY: ${{ steps.plan.outputs.py }}
+        PLATFORM: ${{ steps.plan.outputs.platform }}
+        SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+      run: |
+        set -euo pipefail
+        # shellcheck disable=SC2086
+        checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"
+        # <verify script>\t<library>\tabsent|present; empty when no listed crate has test build settings.
+        while IFS=$'\t' read -r verify lib want <&3; do
+          [ -n "$verify" ] || continue
+          bash "$verify" "$lib" "$want"
+        done 3<<< "$checks"
     # Fails when a library is missing (a producer that built a different set, a wrong artifact):
     # the tests must not start and then report the library as unavailable suite by suite.
     - name: Point the tests at the libraries
