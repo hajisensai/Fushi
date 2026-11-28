@@ -20,6 +20,10 @@ function(fushi_install_native_libs platform prebuilt_dir build_runner)
       "(found ${CMAKE_VERSION}).")
   endif()
   set(native_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  # The registry is read at configure time, so it is a configure input: editing it (a new bundled
+  # crate, a changed `required`) re-runs the configure step of an existing build directory, exactly
+  # as editing the per-crate blocks that used to live in CMakeLists.txt did.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_dir}/crates.json")
   file(READ "${native_dir}/crates.json" registry)
   string(JSON crate_count LENGTH "${registry}" crates)
   math(EXPR last "${crate_count} - 1")

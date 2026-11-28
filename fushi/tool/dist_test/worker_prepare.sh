@@ -99,16 +99,18 @@ native_crates="$("$py" tool/native_crates.py list --host-test | tr '\n' ' ')"
 # them (an older worker state) is rebuilt. The key covers the crate directory
 # and the sources it pulls in from outside it (registry external_sources:
 # fushi_music compiles native/fushi_compute/src/legacy_text.rs in, BUG-4988).
+# The features reach the build script through the variables `build-env` derives
+# from the crate name (one NAME=VALUE per line, values carry no whitespace).
 native_key() {
-  features="$("$py" tool/native_crates.py get "$1" test_features)"
+  build_env="$("$py" tool/native_crates.py build-env "$1")"
   key="$("$py" tool/native_crates.py key "$1" --features)"
 }
 # Each library set is kept under its key (worker_cache.sh): two runs that
 # take turns on this checkout batch by batch (worker_slot.sh) with different
 # crate trees copy their set back instead of building it on every turn.
 case "$(uname -s)" in
-  Darwin) plat=macos; script=build_macos_dylib.sh ;;
-  Linux) plat=linux-x64; script=build_linux_so.sh ;;
+  Darwin) plat=macos; host=macos ;;
+  Linux) plat=linux-x64; host=linux ;;
   MINGW*|MSYS*)
     # A Windows worker runs this under Git Bash; tool/native_libs.ps1 keeps
     # its own per-crate stamps (and copies from a sibling checkout, e.g. the
@@ -136,10 +138,12 @@ esac
 # tree, else the crate is built here.
 for crate in $native_crates; do
   native_key "$crate"
+  script="$("$py" tool/native_crates.py get "$crate" "build.$host")"
+  # shellcheck disable=SC2086
   bash fushi/tool/dist_test/worker_cache.sh native "$state" "$crate" "$key" "$plat" \
     "${DIST_NATIVE_PEER:-}" \
-    env FUSHI_FSRS_FEATURES="$features" bash -c \
-    'echo "==> build native/$1${FUSHI_FSRS_FEATURES:+ (features $FUSHI_FSRS_FEATURES)}" &&
-      bash "native/$1/$2"' build "$crate" "$script"
+    env $build_env bash -c \
+    'echo "==> build native/$1${3:+ ($3)}" &&
+      bash "native/$1/$2"' build "$crate" "$script" "$(printf '%s' "$build_env" | tr '\n' ' ')"
 done
 echo "==> ready (this script: ${SECONDS}s; the rest of the step is checkout and ssh)"

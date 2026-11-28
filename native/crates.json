@@ -5,16 +5,21 @@
     "tool/bootstrap.sh, fushi/tool/dist_test/worker_*.sh, .github/actions/native-store-names/names.sh, the macOS / iOS",
     "Xcode phases call it), native/fushi_native_libs.cmake (Windows / Linux CMake, string(JSON)), and the guard",
     "fushi/test/build/native_crate_registry_guard_test.dart (every consumer that still hand-writes wiring must match this file).",
-    "Fields: see tool/native_crates.py (Crate / PlatformEntry). platforms.<p>.required: always = missing artifact fails every",
-    "build; release = Debug only warns, Profile/Release fails; optional = copy-if-present, with `fallback` describing the",
-    "degradation (docs/agent/build.md). bundled_by: app = packaged by the registry-driven app wiring; anything else names the",
-    "hand-written owner (left as is, checked by the guard)."
+    "Fields: see tool/native_crates.py (Crate / PlatformEntry; an unknown key is an error). platforms.<p>.required: always =",
+    "missing artifact fails every build; release = Debug only warns, Profile/Release fails; optional = copy-if-present, with",
+    "`fallback` describing the degradation (docs/agent/build.md). bundled_by: app = packaged by the registry-driven app wiring;",
+    "anything else names the hand-written owner (left as is, checked by the guard). platforms.ios.via = linked into that",
+    "aggregate library (always; members with an abi_symbol are checked before compiling). server = ships in the headless",
+    "fushi_server bundle (required there). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
+    "<CRATE>_ID_AUDIT_VARIANT (tool/native_crates.py build-env; `check` verifies the scripts read exactly those).",
+    "Hand-written wiring that is not derived yet only shrinks: native/crates_wiring_baseline.json."
   ],
   "schema": 1,
   "crates": [
     {
       "name": "fushi_compute",
       "language": "rust",
+      "server": true,
       "dart_package": "packages/fushi_compute",
       "abi_symbol": "ffc_abi_version",
       "host_test_lib": true,
@@ -35,6 +40,7 @@
     {
       "name": "fushi_fsrs",
       "language": "rust",
+      "server": true,
       "dart_package": "packages/fushi_srs",
       "abi_symbol": "ffsrs_abi_version",
       "host_test_lib": true,
@@ -51,7 +57,7 @@
         "linux": { "artifact": "libfushi_fsrs.so", "required": "optional", "bundled_by": "app", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
         "macos": { "artifact": "libfushi_fsrs.dylib", "required": "optional", "bundled_by": "app", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
         "android": { "artifact": "libfushi_fsrs.so", "required": "optional", "bundled_by": "fushi/android/app/build.gradle", "fallback": "SRS native kernel reported unavailable (docs/agent/build.md fushi_fsrs)" },
-        "ios": { "via": "fushi_ios_umbrella", "required": "optional", "fallback": "linked unconditionally by the umbrella; no separate pre-compile check" }
+        "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },
     {
@@ -71,12 +77,13 @@
         "linux": { "artifact": "libfushi_web_core.so", "required": "release", "bundled_by": "app" },
         "macos": { "artifact": "libfushi_web_core.dylib", "required": "release", "bundled_by": "app" },
         "android": { "artifact": "libfushi_web_core.so", "required": "release", "bundled_by": "fushi/android/app/build.gradle" },
-        "ios": { "via": "fushi_ios_umbrella", "required": "optional", "fallback": "linked unconditionally by the umbrella; no ABI handshake symbol to check yet" }
+        "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },
     {
       "name": "fushi_rwkv",
       "language": "rust",
+      "server": true,
       "dart_package": "packages/fushi_rwkv",
       "abi_symbol": "frwkv_abi_version",
       "host_test_lib": true,
@@ -138,6 +145,7 @@
     {
       "name": "fushi_p2p",
       "language": "rust",
+      "server": true,
       "dart_package": "packages/fushi_p2p",
       "abi_symbol": null,
       "build": {
@@ -151,7 +159,7 @@
         "linux": { "artifact": "libfushi_p2p.so", "required": "optional", "bundled_by": "app", "fallback": "P2P capability hidden; the rest of interconnect works" },
         "macos": { "artifact": "libfushi_p2p.dylib", "required": "optional", "bundled_by": "app", "fallback": "P2P capability hidden; the rest of interconnect works" },
         "android": { "artifact": "libfushi_p2p.so", "required": "optional", "bundled_by": "fushi/android/app/build.gradle", "fallback": "P2P capability hidden; the rest of interconnect works" },
-        "ios": { "via": "fushi_ios_umbrella", "required": "optional", "fallback": "linked unconditionally by the umbrella; no ABI handshake symbol to check yet" }
+        "ios": { "via": "fushi_ios_umbrella", "required": "always" }
       }
     },
     {
@@ -188,6 +196,7 @@
     {
       "name": "fushi_torrent",
       "language": "cpp",
+      "server": true,
       "dart_package": "packages/fushi_torrent",
       "abi_symbol": null,
       "build": {
@@ -206,6 +215,7 @@
     {
       "name": "fushidicts",
       "language": "cpp",
+      "server": true,
       "dart_package": "packages/fushi_dictionary",
       "abi_symbol": null,
       "build": { "linux": "build_linux_so.sh" },

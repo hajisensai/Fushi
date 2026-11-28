@@ -43,10 +43,11 @@ sh tool/git_hooks/install.sh
 # Rust 原生库（登记表 native/crates.json 里 `host_test_lib: true` 的 crate，经 tool/native_crates.py 读）是 app 与
 # flutter test 的硬依赖：CMake / Xcode / Gradle 缺库直接构建失败，测试成片报库不可用。按主机平台各编一次；没有 cargo 就失败。
 # （Windows 的 tool/native_libs.ps1 读同一份登记表，还会复用兄弟 worktree 的同源码产物；这里只编。）
-# 登记表的 test_features（fushi_fsrs 的 raw_sql：测试专用的原始 SQL 通道，native/fushi_fsrs/Cargo.toml）经 FUSHI_FSRS_FEATURES
-# 交给构建脚本：这份库同时给 flutter test 与本机 flutter run / build 用，所以本机自己编的 app 带它（与 tool/native_libs.ps1 同口径）。
-# 出发布包的调用方（tool/linux/build_bundle.sh）设 FUSHI_RELEASE_NATIVE=1：不带，并在出包前核对（verify_raw_sql.sh absent）。
-# `id_audit: true` 的 crate 另编一份带 ID 审计的库给调试构建 / 测试宿主（FUSHI_FSRS_ID_AUDIT_VARIANT=1，不随包，见脚本头）。
+# 登记表的 test_features（测试专用的 cargo feature，例：原始 SQL 通道 raw_sql）与 id_audit（另编一份带 ID 审计的库给调试构建 /
+# 测试宿主，不随包）经 `tool/native_crates.py build-env` 变成构建脚本读的环境变量（<CRATE>_FEATURES / <CRATE>_ID_AUDIT_VARIANT，
+# 变量名由 crate 名派生，`native_crates.py check` 核对各 build_* 脚本确实读它）。这份库同时给 flutter test 与本机 flutter run /
+# build 用，所以本机自己编的 app 带测试 feature（与 tool/native_libs.ps1 同口径）。出发布包的调用方（tool/linux/build_bundle.sh）
+# 设 FUSHI_RELEASE_NATIVE=1：build-env --release 把 feature 显式置空（不继承调用方环境里的值），并在出包前核对。
 # 显式跳过：FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1（之后手动跑对应的 build_* 脚本）。
 py=python3
 python3 -c '' >/dev/null 2>&1 || py=python
@@ -65,15 +66,12 @@ else
   esac
   for crate in $native_crates; do
     script="$("$py" tool/native_crates.py get "$crate" "build.$platform")"
-    features="$("$py" tool/native_crates.py get "$crate" test_features)"
-    build_env=()
-    if [ -n "$features" ]; then
-      # 发布包不带测试 feature；显式置空，不继承调用方环境里的值。
-      if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then features=""; fi
-      build_env+=("FUSHI_FSRS_FEATURES=$features")
-    fi
-    if [ "$("$py" tool/native_crates.py get "$crate" id_audit)" = true ]; then build_env+=(FUSHI_FSRS_ID_AUDIT_VARIANT=1); fi
-    env ${build_env[@]+"${build_env[@]}"} bash "native/$crate/$script"
+    env_flags=(--with-id-audit-variant)
+    if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then env_flags+=(--release); fi
+    # 每行一个 NAME=VALUE（值不含空白）；没有要设的变量时为空，`env` 原样执行命令。
+    build_env="$("$py" tool/native_crates.py build-env "$crate" "${env_flags[@]}")"
+    # shellcheck disable=SC2086
+    env $build_env bash "native/$crate/$script"
   done
 fi
 

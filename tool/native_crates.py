@@ -10,11 +10,23 @@ an artifact was built from" calls this file instead of keeping its own list:
   .github/actions/native-store-names   paths, tree-key (artifact store names)
   fushi/macos/bundle_native_libs.sh    bundle macos
   fushi/ios/check_native_libs.sh       ios-checks
+  tool/linux/build_bundle.sh           artifacts linux
+  packages/fushi_server/tool/build_linux_bundle.sh   list --server --language rust, artifacts linux --server
 
 Commands (cwd anywhere inside the repo):
 
-  list [--host-test] [--android-local] [--ios-umbrella] [--platform P [--bundled-by B] [--required R]]
+  list [--host-test] [--android-local] [--ios-umbrella] [--server] [--language L]
+       [--platform P [--bundled-by B] [--required R]]
       crate names, one per line, registry order.
+  artifacts <platform> [--server]
+      `<name>\\t<artifact>\\t<language>` for every library that has an artifact on <platform>
+      (--server: only the ones the headless fushi_server bundle ships).
+  build-env <crate> [--release] [--with-id-audit-variant]
+      `NAME=VALUE` lines the crate's build_* scripts read when the host test library is built:
+      `<CRATE>_FEATURES=<test_features>` (empty value with --release: a shipped library never carries
+      test features, and an inherited value must not leak in) and, with --with-id-audit-variant,
+      `<CRATE>_ID_AUDIT_VARIANT=1` for an `id_audit` crate. Variable names are derived from the crate
+      name (env_prefix), and `check` verifies every build script of the crate really reads them.
   get <crate> <field[.field...]>
       one registry value (strings raw, lists one item per line, everything else JSON).
   paths <crate>
@@ -30,9 +42,13 @@ Commands (cwd anywhere inside the repo):
   bundle <platform>
       `<name>\\t<artifact>\\t<required>\\t<build script>` for every crate the app wiring bundles on <platform>.
   ios-checks
-      `<name>\\t<abi_symbol>` for every umbrella member iOS requires (`required: always` with a symbol).
+      `<name>\\t<abi_symbol>` for every iOS umbrella member that has an ABI handshake symbol.
   check
-      validate the registry against the tree (exit 1 with one line per problem).
+      validate the registry against the tree (exit 1 with one line per problem), including the
+      hand-written wiring ratchet (native/crates_wiring_baseline.json).
+  wiring [--shrink]
+      print the current hand-written wiring scan as JSON; --shrink rewrites the baseline, and refuses
+      when anything grew (a ratchet only tightens).
 
 Source key: the same function for the local stamps (native_libs.ps1), the dist workers and the CI
 artifact store (names.sh folds runner identity on top of it). Markdown is left out: no build reads a
@@ -43,17 +59,33 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 REQUIRED_MODES = ("always", "release", "optional")
 PLATFORMS = ("windows", "linux", "macos", "android", "ios")
 LANGUAGES = ("rust", "cpp", "c")
 # The ABIs a platform entry without its own `abis` builds (same as split-per-abi release APKs).
 DEFAULT_ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+# Desktop hosts a `host_test_lib` crate is built for (flutter test / flutter run load it there).
+HOST_PLATFORMS = ("windows", "linux", "macos")
+# Every key a registry entry may carry. An unknown key is an error: a typo'd field would otherwise be
+# silently ignored by every consumer.
+CRATE_KEYS = frozenset(
+    {
+        "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
+        "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+    }
+)
+PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
+# Rust crates with a Dart binding package but no ABI handshake symbol yet. Only shrinks: a new crate
+# gets a `<prefix>_abi_version` export (the iOS pre-compile check and a stale-library mismatch need it).
+NO_ABI_HANDSHAKE = ("fushi_web_core", "fushi_p2p")
+WIRING_BASELINE = "native/crates_wiring_baseline.json"
 
 
 class RegistryError(Exception):
@@ -80,6 +112,7 @@ class Crate:
     test_features: str
     id_audit: bool
     aggregate: Optional[str]
+    server: bool
     external_sources: Sequence[str]
     key_extra_inputs: Sequence[str]
     toolchain_file: Optional[str]
@@ -90,12 +123,21 @@ class Crate:
     def dir(self) -> str:
         return f"native/{self.name}"
 
+    @property
+    def env_prefix(self) -> str:
+        """Prefix of the environment variables this crate's scripts / Dart loader read:
+        `<prefix>_FEATURES`, `<prefix>_ID_AUDIT_VARIANT` (build_* scripts), `<prefix>_LIB` (Dart loader)."""
+        return self.name.upper()
+
 
 def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
 def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
+    unknown = sorted(set(raw) - PLATFORM_KEYS)
+    if unknown:
+        raise RegistryError(f"{crate}.platforms.{platform}: unknown key(s) {unknown}")
     required = raw.get("required")
     if required not in REQUIRED_MODES:
         raise RegistryError(f"{crate}.platforms.{platform}.required must be one of {REQUIRED_MODES}, got {required!r}")
@@ -104,6 +146,16 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
         raise RegistryError(f"{crate}.platforms.{platform}: required=optional needs a `fallback` (what degrades)")
     if required != "optional" and fallback:
         raise RegistryError(f"{crate}.platforms.{platform}: `fallback` only makes sense for required=optional")
+    if raw.get("via"):
+        # Linked into an aggregate library (the iOS umbrella): there is no artifact of its own to be
+        # missing and nothing degrades -- the aggregate links every member unconditionally.
+        if required != "always":
+            raise RegistryError(
+                f"{crate}.platforms.{platform}: a member linked `via` an aggregate is always linked; required must be \"always\""
+            )
+        extra = sorted(k for k in ("artifact", "bundled_by", "abis") if k in raw)
+        if extra:
+            raise RegistryError(f"{crate}.platforms.{platform}: `via` entries carry no {extra} (the aggregate owns them)")
     abis = raw.get("abis", list(DEFAULT_ANDROID_ABIS) if platform == "android" else [])
     return PlatformEntry(
         artifact=raw.get("artifact"),
@@ -127,6 +179,9 @@ def load(root: Optional[Path] = None) -> List[Crate]:
         if name in seen:
             raise RegistryError(f"duplicate crate {name}")
         seen.add(name)
+        unknown = sorted(set(raw) - CRATE_KEYS)
+        if unknown:
+            raise RegistryError(f"{name}: unknown key(s) {unknown}")
         if raw.get("language") not in LANGUAGES:
             raise RegistryError(f"{name}.language must be one of {LANGUAGES}")
         platforms = {}
@@ -144,6 +199,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 test_features=raw.get("test_features", ""),
                 id_audit=bool(raw.get("id_audit", False)),
                 aggregate=raw.get("aggregate"),
+                server=bool(raw.get("server", False)),
                 external_sources=tuple(raw.get("external_sources", [])),
                 key_extra_inputs=tuple(raw.get("key_extra_inputs", [])),
                 toolchain_file=raw.get("toolchain_file"),
@@ -223,11 +279,23 @@ def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: 
     return key
 
 
+def build_env(crate: Crate, release: bool, with_id_audit_variant: bool) -> List[Tuple[str, str]]:
+    """Environment for the crate's build_* scripts when the host test library is built."""
+    env: List[Tuple[str, str]] = []
+    if crate.test_features:
+        env.append((f"{crate.env_prefix}_FEATURES", "" if release else crate.test_features))
+    if with_id_audit_variant and crate.id_audit:
+        env.append((f"{crate.env_prefix}_ID_AUDIT_VARIANT", "1"))
+    return env
+
+
 def select(
     crates: Sequence[Crate],
     host_test: bool = False,
     android_local: bool = False,
     ios_umbrella: bool = False,
+    server: bool = False,
+    language: Optional[str] = None,
     platform: Optional[str] = None,
     bundled_by: Optional[str] = None,
     required: Optional[str] = None,
@@ -243,6 +311,10 @@ def select(
         ):
             continue
         if ios_umbrella and not ("ios" in c.platforms and c.platforms["ios"].via == "fushi_ios_umbrella"):
+            continue
+        if server and not c.server:
+            continue
+        if language is not None and c.language != language:
             continue
         if platform is not None:
             entry = c.platforms.get(platform)
@@ -283,9 +355,14 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         if c.dart_package and not (root / c.dart_package / "pubspec.yaml").is_file():
             problems.append(f"{c.name}.dart_package: {c.dart_package}/pubspec.yaml does not exist")
         if c.host_test_lib:
-            for platform in ("windows", "linux", "macos"):
+            for platform in HOST_PLATFORMS:
                 if platform not in c.build:
                     problems.append(f"{c.name}: host_test_lib needs build.{platform}")
+        problems.extend(_check_build_contract(root, c))
+        if c.server:
+            linux = c.platforms.get("linux")
+            if linux is None or not linux.artifact or "linux" not in c.build:
+                problems.append(f"{c.name}: server=true needs platforms.linux.artifact and build.linux (the server bundle ships it)")
         for platform, entry in c.platforms.items():
             if entry.bundled_by == "app":
                 if not entry.artifact:
@@ -294,15 +371,226 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                     problems.append(f"{c.name}.platforms.{platform}: bundled_by=app needs build.{platform}")
             if entry.via and entry.via not in names:
                 problems.append(f"{c.name}.platforms.{platform}.via: unknown aggregate {entry.via}")
-        ios = c.platforms.get("ios")
-        if ios and ios.via and ios.required == "always" and not c.abi_symbol:
-            problems.append(f"{c.name}: iOS required=always needs an abi_symbol to check the umbrella for")
+        if c.language == "rust" and c.dart_package and not c.abi_symbol and c.name not in NO_ABI_HANDSHAKE:
+            problems.append(
+                f"{c.name}: a Rust crate with a Dart binding package needs an abi_symbol "
+                "(NO_ABI_HANDSHAKE in tool/native_crates.py only shrinks)"
+            )
+        if c.abi_symbol and c.name in NO_ABI_HANDSHAKE:
+            problems.append(f"{c.name}: has an abi_symbol now; remove it from NO_ABI_HANDSHAKE in tool/native_crates.py")
         if c.abi_symbol and c.dart_package:
             pkg = root / c.dart_package / "lib"
             needle = f"'{c.abi_symbol}'"
             if pkg.is_dir() and not any(needle in f.read_text(encoding="utf-8", errors="replace") for f in pkg.rglob("*.dart")):
                 problems.append(f"{c.name}: abi_symbol {c.abi_symbol} is not looked up anywhere under {c.dart_package}/lib")
+    for stale in sorted(set(NO_ABI_HANDSHAKE) - names):
+        problems.append(f"NO_ABI_HANDSHAKE names {stale}, which is not registered")
+    problems.extend(check_wiring(root, crates))
     return problems
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _cargo_features(root: Path, crate: Crate) -> List[str]:
+    """Feature names declared in the crate's Cargo.toml `[features]` table."""
+    manifest = root / crate.dir / "Cargo.toml"
+    if not manifest.is_file():
+        return []
+    match = re.search(r"^\[features\]\s*$(.*?)(?=^\[|\Z)", _read(manifest), re.M | re.S)
+    return re.findall(r"^([A-Za-z0-9_-]+)\s*=", match.group(1), re.M) if match else []
+
+
+def _check_build_contract(root: Path, c: Crate) -> List[str]:
+    """The registry fields a consumer acts on must be honoured by the crate's own scripts.
+
+    `test_features` / `id_audit` are generic fields: every consumer passes them through the variables
+    `build_env` derives from the crate name. A crate that sets them while its build scripts read some
+    other name would get a stamp that claims features the library was not built with.
+    """
+    problems: List[str] = []
+    host_scripts = {p: root / c.dir / c.build[p] for p in HOST_PLATFORMS if p in c.build}
+    features = [f for f in c.test_features.split(",") if f]
+    if (features or c.id_audit) and not c.host_test_lib:
+        problems.append(f"{c.name}: test_features / id_audit describe the host test library; set host_test_lib")
+    if features or c.id_audit:
+        declared = _cargo_features(root, c)
+        for feature in [*features, *(["id_audit"] if c.id_audit else [])]:
+            if feature not in declared:
+                problems.append(f"{c.name}: cargo feature {feature} is not declared in {c.dir}/Cargo.toml [features]")
+    for script in host_scripts.values():
+        if not script.is_file():
+            continue
+        text = _read(script)
+        if features and f"{c.env_prefix}_FEATURES" not in text:
+            problems.append(
+                f"{c.name}.test_features: {c.dir}/{script.name} does not read {c.env_prefix}_FEATURES "
+                "(the variable every consumer passes the features through)"
+            )
+        if c.id_audit:
+            needle = "[switch]$IdAudit" if script.suffix == ".ps1" else f"{c.env_prefix}_ID_AUDIT_VARIANT"
+            if needle not in text:
+                problems.append(f"{c.name}.id_audit: {c.dir}/{script.name} does not handle {needle}")
+    if c.host_test_lib and c.dart_package:
+        pkg = root / c.dart_package / "lib"
+        needle = f"{c.env_prefix}_LIB"
+        if pkg.is_dir() and not any(needle in _read(f) for f in pkg.rglob("*.dart")):
+            problems.append(f"{c.name}: {c.dart_package}/lib never reads {needle} (CI points the tests at the library with it)")
+    if c.language == "rust" and c.dart_package:
+        verify = root / c.dir / "verify_abi.sh"
+        if not verify.is_file():
+            problems.append(f"{c.name}: {c.dir}/verify_abi.sh does not exist (exported-symbol check of a shipped library)")
+        elif f"{c.dart_package}/lib" not in _read(verify):
+            problems.append(
+                f"{c.name}: {c.dir}/verify_abi.sh must derive its expected symbols from {c.dart_package}/lib, not a hand-kept list"
+            )
+    android = c.build.get("android")
+    if android and android.endswith(".sh") and not (root / c.dir / (android[:-3] + ".ps1")).is_file():
+        problems.append(f"{c.name}.build.android: {c.dir}/{android[:-3]}.ps1 (the Windows-host twin) does not exist")
+    return problems
+
+
+# ---------------------------------------------------------------------------------------------------
+# Hand-written wiring ratchet.
+#
+# Not everything is derived from the registry yet (CI workflows, the per-crate build / verify scripts,
+# the Android gradle file, ...). Until it is, the hand-written part may only shrink: `check` compares a
+# scan of the tree with native/crates_wiring_baseline.json and fails on any difference. Growth (a new
+# per-crate script, a file that starts naming another library, one more verify_abi.sh call) means
+# "derive it from the registry instead"; shrinkage means "tighten the baseline" (`wiring --shrink`).
+# ---------------------------------------------------------------------------------------------------
+
+_HASH_COMMENT_SUFFIXES = (".sh", ".ps1", ".py", ".yml", ".yaml", ".cmake", ".toml")
+_SLASH_COMMENT_SUFFIXES = (".gradle", ".dart", ".xcconfig", ".pbxproj", ".kts")
+_WIRING_SUFFIXES = _HASH_COMMENT_SUFFIXES + _SLASH_COMMENT_SUFFIXES + (".iss",)
+_WIRING_ROOTS = (
+    ".github/", "tool/", "tools/", "fushi/tool/", "fushi/windows/", "fushi/linux/", "fushi/macos/", "fushi/ios/",
+    "fushi/android/", "native/",
+)
+_WIRING_EXCLUDED = ("tool/native_crates.py", "tool/native_crates_test.py", "native/third_party_licenses/")
+
+
+def _wiring_files(root: Path) -> List[str]:
+    listing = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").decode("utf-8", "replace")
+    files: List[str] = []
+    for rel in listing.split("\0"):
+        if not rel or not (root / rel).is_file():
+            continue
+        name = rel.rsplit("/", 1)[-1]
+        in_scope = rel.startswith(_WIRING_ROOTS) or re.match(r"packages/[^/]+/(tool|docker)/", rel) is not None
+        is_wiring = name.endswith(_WIRING_SUFFIXES) or name == "CMakeLists.txt" or name.startswith("Dockerfile")
+        if not in_scope or not is_wiring or rel.startswith(_WIRING_EXCLUDED):
+            continue
+        if re.search(r"_test\.[a-z0-9]+$", name) or "/test/" in rel or "/tests/" in rel:
+            continue
+        files.append(rel)
+    return sorted(files)
+
+
+def _mask_comments(rel: str, text: str) -> str:
+    name = rel.rsplit("/", 1)[-1]
+    if name.endswith(_SLASH_COMMENT_SUFFIXES):
+        return re.sub(r"(?m)(^|\s)//.*$", r"\1", text)
+    if name.endswith(".iss"):
+        return re.sub(r"(?m)^\s*;.*$", "", text)
+    if name.endswith(".ps1"):
+        text = re.sub(r"(?s)<#.*?#>", "", text)
+    return re.sub(r"(?m)(^|\s)#.*$", r"\1", text)
+
+
+def _crate_tokens(crate: Crate) -> List[str]:
+    """Spellings under which hand-written wiring names a library: the crate name, its dashed form
+    (action names), its upper-case form (environment variables) and its artifact stems."""
+    tokens = {crate.name, crate.name.replace("_", "-"), crate.name.upper()}
+    for entry in crate.platforms.values():
+        if entry.artifact and " " not in entry.artifact:
+            tokens.add(entry.artifact.rsplit(".", 1)[0])
+    return sorted(tokens)
+
+
+def scan_wiring(root: Path, crates: Sequence[Crate]) -> Dict[str, object]:
+    patterns = {
+        c.name: re.compile(
+            r"(?<![A-Za-z0-9_])(?:lib)?(?:"
+            + "|".join(re.escape(t) for t in _crate_tokens(c))
+            + r")(?![A-Za-z0-9])(?!_[a-z0-9])"
+        )
+        for c in crates
+    }
+    names = {c.name for c in crates}
+    dashed = {c.name.replace("_", "-") for c in crates}
+    per_crate: List[str] = []
+    multi: Dict[str, List[str]] = {}
+    verify_calls: Dict[str, int] = {}
+    for rel in _wiring_files(root):
+        parts = rel.split("/")
+        own = parts[1] if parts[0] == "native" and len(parts) > 2 and parts[1] in names else None
+        base = parts[-1]
+        if own and len(parts) == 3 and (base == "verify_abi.sh" or re.match(r"build(_[a-z0-9_]+)?\.(sh|ps1)$", base)):
+            per_crate.append(rel)
+        elif rel.startswith(".github/actions/") and base == "action.yml" and any(d in parts[2] for d in dashed):
+            per_crate.append(rel)
+        elif re.match(r"\.github/workflows/native-[a-z0-9-]+-gate\.yml$", rel):
+            per_crate.append(rel)
+        code = _mask_comments(rel, _read(root / rel))
+        mentioned = sorted(n for n, pattern in patterns.items() if n != own and pattern.search(code))
+        if len(mentioned) >= 2:
+            multi[rel] = mentioned
+        calls = len(re.findall(r"verify_abi\.sh", code))
+        if calls and base != "verify_abi.sh":
+            verify_calls[rel] = calls
+    return {"per_crate_files": sorted(per_crate), "multi_crate_files": multi, "verify_abi_calls": verify_calls}
+
+
+def _wiring_growth(current: Dict[str, object], baseline: Dict[str, object]) -> List[str]:
+    """What the tree has that the baseline does not allow."""
+    grown: List[str] = []
+    for rel in sorted(set(current["per_crate_files"]) - set(baseline.get("per_crate_files", []))):  # type: ignore[arg-type]
+        grown.append(f"{rel}: a new hand-copied per-crate file; drive it from native/crates.json instead of copying one more")
+    base_multi: Dict[str, List[str]] = baseline.get("multi_crate_files", {})  # type: ignore[assignment]
+    for rel, mentioned in current["multi_crate_files"].items():  # type: ignore[union-attr]
+        extra = sorted(set(mentioned) - set(base_multi.get(rel, [])))
+        if extra:
+            grown.append(
+                f"{rel}: hand-written list now names {', '.join(extra)}; read tool/native_crates.py instead of listing libraries"
+            )
+    base_calls: Dict[str, int] = baseline.get("verify_abi_calls", {})  # type: ignore[assignment]
+    for rel, count in current["verify_abi_calls"].items():  # type: ignore[union-attr]
+        if count > base_calls.get(rel, 0):
+            grown.append(
+                f"{rel}: {count} verify_abi.sh call sites (baseline {base_calls.get(rel, 0)}); loop over the registry instead"
+            )
+    return grown
+
+
+def check_wiring(root: Path, crates: Sequence[Crate]) -> List[str]:
+    path = root / WIRING_BASELINE
+    if not path.is_file():
+        return [f"{WIRING_BASELINE} does not exist (it is committed; restore it from git)"]
+    baseline = json.loads(_read(path))
+    current = scan_wiring(root, crates)
+    problems = [f"hand-written wiring grew -- {g}" for g in _wiring_growth(current, baseline)]
+    if not problems and any(current[k] != baseline.get(k) for k in current):
+        problems.append(
+            f"hand-written wiring shrank; tighten the ratchet: python tool/native_crates.py wiring --shrink (rewrites {WIRING_BASELINE})"
+        )
+    return problems
+
+
+def write_wiring_baseline(root: Path, current: Dict[str, object]) -> None:
+    document = {
+        "$comment": [
+            "Hand-written native wiring that is not derived from native/crates.json yet. ONLY SHRINKS.",
+            "per_crate_files: scripts / actions / workflows copied once per crate. multi_crate_files: files that",
+            "name two or more registered libraries (a hand-kept list). verify_abi_calls: call sites per file.",
+            "`python tool/native_crates.py check` fails on any difference; after removing hand-written wiring run",
+            "`python tool/native_crates.py wiring --shrink`. Growth is refused: derive from the registry instead.",
+        ],
+        **current,
+    }
+    with open(root / WIRING_BASELINE, "w", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(document, indent=2) + "\n")
 
 
 def _print_value(value: object) -> None:
@@ -335,8 +623,8 @@ def main(argv: Sequence[str]) -> int:
     cmd, args = argv[0], list(argv[1:])
     crates = load(root)
     if cmd == "list":
-        opts = {"host_test": False, "android_local": False, "ios_umbrella": False}
-        platform = bundled = required = None
+        opts = {"host_test": False, "android_local": False, "ios_umbrella": False, "server": False}
+        platform = bundled = required = language = None
         while args:
             a = args.pop(0)
             if a == "--host-test":
@@ -345,6 +633,10 @@ def main(argv: Sequence[str]) -> int:
                 opts["android_local"] = True
             elif a == "--ios-umbrella":
                 opts["ios_umbrella"] = True
+            elif a == "--server":
+                opts["server"] = True
+            elif a == "--language":
+                language = args.pop(0)
             elif a == "--platform":
                 platform = args.pop(0)
             elif a == "--bundled-by":
@@ -353,8 +645,40 @@ def main(argv: Sequence[str]) -> int:
                 required = args.pop(0)
             else:
                 raise RegistryError(f"list: unknown option {a}")
-        for c in select(crates, platform=platform, bundled_by=bundled, required=required, **opts):
+        for c in select(crates, platform=platform, bundled_by=bundled, required=required, language=language, **opts):
             print(c.name)
+        return 0
+    if cmd == "artifacts":
+        if not args or set(args[1:]) - {"--server"}:
+            raise RegistryError("usage: artifacts <platform> [--server]")
+        if args[0] not in PLATFORMS:
+            raise RegistryError(f"artifacts: unknown platform {args[0]!r}")
+        for c in select(crates, platform=args[0], server="--server" in args):
+            artifact = c.platforms[args[0]].artifact
+            if artifact and " " not in artifact:
+                print(f"{c.name}\t{artifact}\t{c.language}")
+        return 0
+    if cmd == "build-env":
+        if not args or set(args[1:]) - {"--release", "--with-id-audit-variant"}:
+            raise RegistryError("usage: build-env <crate> [--release] [--with-id-audit-variant]")
+        crate = by_name(crates, args[0])
+        for key, value in build_env(crate, "--release" in args, "--with-id-audit-variant" in args):
+            print(f"{key}={value}")
+        return 0
+    if cmd == "wiring":
+        if set(args) - {"--shrink"}:
+            raise RegistryError("usage: wiring [--shrink]")
+        current = scan_wiring(root, crates)
+        if "--shrink" in args:
+            path = root / WIRING_BASELINE
+            grown = _wiring_growth(current, json.loads(_read(path))) if path.is_file() else []
+            if grown:
+                for g in grown:
+                    print(f"error: hand-written wiring grew -- {g}", file=sys.stderr)
+                return 1
+            write_wiring_baseline(root, current)
+            return 0
+        print(json.dumps(current, indent=2))
         return 0
     if cmd == "get":
         if len(args) != 2:
@@ -392,7 +716,7 @@ def main(argv: Sequence[str]) -> int:
             print(f"{c.name}\t{entry.artifact}\t{entry.required}\t{c.build[args[0]]}")
         return 0
     if cmd == "ios-checks":
-        for c in select(crates, ios_umbrella=True, platform="ios", required="always"):
+        for c in select(crates, ios_umbrella=True):
             if c.abi_symbol:
                 print(f"{c.name}\t{c.abi_symbol}")
         return 0

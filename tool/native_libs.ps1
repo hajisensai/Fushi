@@ -112,11 +112,12 @@ function Get-NativeCrateField {
 # 缺 cargo 时（需要编的那一刻）直接失败而不是跳过：跳过的结果是之后 flutter build / test
 # 在 CMake / Gradle / 加载器里才报错，离原因更远。
 # 带 `id_audit: true` 的 crate 另备一份带 ID 审计的库（prebuilt/<平台>/id_audit/<产物>）：构建脚本认 -IdAudit（.ps1）/
-# FUSHI_FSRS_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来。
+# <CRATE>_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来。
 $NativeIdAuditDir = 'id_audit'
 
-# 测试用的库要带的 cargo feature 是登记表的 test_features（经 FUSHI_FSRS_FEATURES 交给 build_* 脚本）：fushi_fsrs 的
-# `raw_sql` 是测试专用的原始 SQL 通道（native/fushi_fsrs/Cargo.toml），fushi_engine / fushi 的测试靠它直接改库造场景。
+# 测试用的库要带的 cargo feature 是登记表的 test_features（经 <CRATE>_FEATURES 交给 build_* 脚本，变量名由
+# `tool/native_crates.py build-env` 按 crate 名派生，`check` 核对构建脚本确实读它）：例如 SRS 内核的
+# `raw_sql` 是测试专用的原始 SQL 通道（它的 Cargo.toml），fushi_engine / fushi 的测试靠它直接改库造场景。
 # feature 记进戳记（源码键后接 `+<features>`，`key --features`）：不带它编出的旧产物不会被当成这棵树的、也不会被兄弟
 # worktree 拷走。注意：这里备的库同时是本机 `flutter run` / 本机 `flutter build` 随包的那一份，所以本机自己编的 app 带
 # 原始通道；CI 出的发布包不带（verify_abi.sh / build_windows_dll.ps1 核对）。
@@ -276,18 +277,30 @@ function Invoke-NativeCrateBuild {
             Write-Host "  未装 sccache：依赖每个 worktree 都要从零编。装上（winget install Mozilla.sccache）后自动跨 worktree 共用缓存。" -ForegroundColor DarkYellow
         }
     }
-    # 两份库（普通 / id_audit）都带登记表 test_features 的 feature：构建脚本把 FUSHI_FSRS_FEATURES 并进审计那份。
-    $features = Get-NativeCrateField -Crate $Crate -Field 'test_features'
-    $previousFeatures = $env:FUSHI_FSRS_FEATURES
-    if ($features) { $env:FUSHI_FSRS_FEATURES = $features }
-    Write-Host "Building native/$Crate (cargo: $($cargo.Source))$(if ($features) { " features $features" })..." -ForegroundColor Cyan
-    $previousVariant = $env:FUSHI_FSRS_ID_AUDIT_VARIANT
+    # 构建脚本读的环境变量（测试 feature、ID 审计那份库）取自登记表：`build-env` 按 crate 名派生变量名
+    # （<CRATE>_FEATURES / <CRATE>_ID_AUDIT_VARIANT），本脚本不写任何 crate 的变量名。两份库（普通 / id_audit）都带
+    # test_features：构建脚本把 <CRATE>_FEATURES 并进审计那份。.ps1 构建脚本的审计开关是 -IdAudit 参数。
+    $envArgs = @('build-env', $Crate)
+    if ($IdAudit) { $envArgs += '--with-id-audit-variant' }
+    $r = Invoke-NativeCrates -Arguments $envArgs
+    if ($r.Code -ne 0) { throw "tool/native_crates.py build-env $Crate 失败（exit $($r.Code)）。" }
+    $buildEnv = [ordered]@{}
+    foreach ($line in $r.Lines) {
+        $name, $value = $line -split '=', 2
+        if ($name) { $buildEnv[$name] = $value }
+    }
+    $previousEnv = @{}
+    foreach ($name in $buildEnv.Keys) {
+        $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+    }
+    $envNote = @($buildEnv.Keys | ForEach-Object { "$_=$($buildEnv[$_])" }) -join ' '
+    Write-Host "Building native/$Crate (cargo: $($cargo.Source))$(if ($envNote) { " $envNote" })..." -ForegroundColor Cyan
     $runBuild = {
         if ($Layout.Script.EndsWith('.ps1')) {
             if ($IdAudit) { & $script -IdAudit } else { & $script }
             return
         }
-        if ($IdAudit) { $env:FUSHI_FSRS_ID_AUDIT_VARIANT = '1' }
         & $GitBash $script
         if ($LASTEXITCODE -ne 0) { throw "native/$Crate/$($Layout.Script) failed (exit $LASTEXITCODE)." }
     }
@@ -307,8 +320,9 @@ function Invoke-NativeCrateBuild {
     }
     finally {
         $env:RUSTC_WRAPPER = $previousWrapper
-        $env:FUSHI_FSRS_FEATURES = $previousFeatures
-        $env:FUSHI_FSRS_ID_AUDIT_VARIANT = $previousVariant
+        foreach ($name in $previousEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previousEnv[$name], 'Process')
+        }
     }
 }
 
