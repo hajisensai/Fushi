@@ -66,15 +66,21 @@ void main() {
     expect(source, contains('if (aacs->fopen_fp) return read_disc_file_cb('));
   });
 
-  test('Dart preloads the same file names and ABI version', () {
+  test('Dart preloads the registry file names and the same ABI version', () {
     final String dart = _read('lib/src/media/video/bluray_aacs_module.dart');
     final String source = _read('../native/fushi_aacs/src/fushi_aacs.c');
-    expect(dart, contains("if (Platform.isWindows) return 'libaacs.dll';"));
+    // The per-platform file names live in the registry (native/crates.json,
+    // fushi_aacs.platforms.<p>.artifact). The loader's kFushiAacsLibraryNames
+    // repeats them and native_crate_registry_guard_test.dart compares the two
+    // entry for entry; what is pinned here is that the loader takes the name
+    // from that map.
     expect(
       dart,
-      contains("if (Platform.isAndroid) return 'libfushi_aacs.so';"),
+      contains(
+        'String? fushiAacsLibraryName() =>\n'
+        '    kFushiAacsLibraryNames[Platform.operatingSystem];',
+      ),
     );
-    expect(dart, contains("if (Platform.isMacOS) return 'libaacs.dylib';"));
     final RegExpMatch native = RegExp(
       r'#define FUSHI_AACS_ABI_VERSION (\d+)',
     ).firstMatch(source)!;
