@@ -36,8 +36,7 @@ void main() {
   });
 
   test('没有不经登记表从数据根手拼的目录 / 状态文件', () {
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(
+    final ({DerivationCounts added, DerivationCounts stale}) diff = ratchetDiff(
       actual: rootDerivations(sources),
       baseline: _knownRootDerivations,
     );
@@ -48,7 +47,8 @@ void main() {
           '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
           'EngineStorageArea / HostSubsystemArea，服务端独有的放 server_paths.dart 的 '
           'ServerStorageArea），再经 ServerPaths.area / hostArea 取。'
-          '_knownRootDerivations 只许减，不是可以往里加的基线：\n'
+          '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
+          '基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
     );
     expect(
@@ -68,24 +68,30 @@ void main() {
   });
 }
 
-/// 服务端存量的「根 + 段」派生点（只许减）。
+/// 服务端存量的「根 + 段」派生点，按（文件，段文本，处数）记（只许减：同一个文件里再写
+/// 一处段文本相同的也算新增）。
 ///
 /// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp`
 ///   三个根就是在这里定义的，不是根下面的区域。
 /// - `backup/server_backup.dart`：`<tmp>/backup-<时间戳>.db` 是备份时主库的一次性快照
-///   （临时根整根是缓存）；`p.basename(e.path)` / `name` 是恢复时把暂存目录里的顶层项
-///   逐个换进 `data_dir`（搬的是备份包里已有的条目，不是派生新落点）。
+///   （临时根整根是缓存）；`p.basename(e.path)` / `name`（两处：换进去的目标与换下来
+///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
+///   条目，不是派生新落点）。
 /// - `commands/ocr_commands.dart`：`cacheDir` 是 OCR 服务解析出来的页缓存目录（跟着图片
 ///   目录走，不在任何根下），名字像根而已。
-const Map<String, Set<String>> _knownRootDerivations = <String, Set<String>>{
-  'lib/src/server_paths.dart': <String>{'documents', 'support', 'tmp'},
-  'lib/src/backup/server_backup.dart': <String>{
-    r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'",
-    'p.basename(e.path)',
-    'name',
+const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
+  'lib/src/server_paths.dart': <String, int>{
+    'documents': 1,
+    'support': 1,
+    'tmp': 1,
   },
-  'lib/src/commands/ocr_commands.dart': <String>{
-    'ocrPageCacheFileName(name)',
-    'ocrPageCacheFileName(page.relativeUrl)',
+  'lib/src/backup/server_backup.dart': <String, int>{
+    r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'": 1,
+    'p.basename(e.path)': 1,
+    'name': 2,
+  },
+  'lib/src/commands/ocr_commands.dart': <String, int>{
+    'ocrPageCacheFileName(name)': 1,
+    'ocrPageCacheFileName(page.relativeUrl)': 1,
   },
 };

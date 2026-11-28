@@ -24,28 +24,43 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 // 形参、函数调用、插值），因为受管目录只该从区域接口取，根后面根本不该再手拼一段。
 //
 // 根的路径（[_Scan.isRootPath]）：
-//  1. `<根目录>.path`，根目录是下面任一种：
+//  1. `<根目录>.path`（中间夹 `.absolute` 也算），根目录是下面任一种：
+//     - 取根调用（[_rootAccessorName]）与 `Directory.systemTemp`；同一个文件里函数体
+//       就是根的无参函数 / getter 也算。
+//     - 绑定自上面这种的变量，不论叫什么
+//       （`final Directory dir = await getTemporaryDirectory();` 之后的 `dir`）。
 //     - 名字像根的变量 / 字段 / 形参（[_rootName]：`support*`、`doc*`、`databaseDir*`、
 //       `appDir*`、`appDoc*`、`dataDir*`、`temp*`、`tmp*`、`cache*`，以及带前缀的
 //       `oldSupportRoot`、`platformDocumentsDir` 这类）。**这些名字留给根用**：区域内部
 //       的目录叫它自己的名字（`runtimeDirectory`、`indexDir`…），不叫 `cacheDir`。
-//     - 取根调用（[_rootAccessorName]）与 `Directory.systemTemp`；同一个文件里函数体
-//       就是根的无参函数 / getter 也算。
-//     - 同一个文件里绑定自上面两种的变量，不论叫什么
-//       （`final Directory dir = await getTemporaryDirectory();` 之后的 `dir`）。
-//  2. 同一个文件里绑定自「根的路径」的 String 变量，不论叫什么
+//  2. 绑定自「根的路径」的 String 变量，不论叫什么
 //     （`final String base = (await AppPaths.supportRootDirectory()).path;` 之后的 `base`）。
 //  3. 同一个文件里函数体就是「根的路径」的无参函数 / getter 调用
 //     （`String _dataDir() => support.path;` 之后的 `_dataDir()`）。
 //
-// 分隔（三种拼法）：`p.join(根, 段…)` / `p.joinAll([根, 段…])`；字符串插值
-// `'${根}/段'`、`'$根${Platform.pathSeparator}段'`（含 `\\`、`p.separator`、名字里带
-// sep 的局部变量）；字符串相加 `根 + '/段'`、`根 + Platform.pathSeparator + 段`。
+// 变量按**词法作用域**解析（[_Scan._resolve]）：使用点往外找最近一层声明了这个名字的
+// 作用域（块、函数形参表、箭头函数、类体、文件），只看落在同一个声明上的绑定——别的
+// 函数里同名的局部变量绑成什么都与这里无关。带限定前缀的（`x.dir`、`this.dir`）是某个
+// 对象的成员，看文件里成员级（类体 / 文件顶层 / 找不到声明）的同名绑定。
 //
-// 唯一的排除有证据、不看名字：变量在同一个文件里绑定自一次性目录工厂
-// （`createTemp(…)`、`createSourceScanTempDir(…)` 这类 `create…Temp…(`）或区域接口
-// （`areaDirectory(` / `pathUnder(` / `.area(`）——它是一次性目录或某个区域的目录，
-// 后面拼的是区域内部子路径，不是根下的新条目。
+// 证据的强弱（[_Scan._variableIsRoot]）：
+//  - 任一处绑定的右侧（`??`、三目的任一分支）是根 → 是根。「是根」的证据不会被别的
+//    绑定压过：同一个变量既可能是根又可能不是，按根算。
+//  - 否则，每一处绑定都有「不是根」的证据（见下）→ 不是根。
+//  - 否则（没有绑定：形参、没初始化的字段；或有绑定看不透：别的函数的返回值）→ 看
+//    名字像不像根。
+//
+// 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createSourceScanTempDir(…)`
+// 这类 `create…Temp…(`）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
+// 一次性目录或某个区域的目录，后面拼的是区域内部子路径；或者右侧是就地拼出来的路径
+// （`join(` / `Directory(` / 字符串）——它是根下面的某个目录，拼它的那一处自己会按
+// 「根 + 段」被查。
+//
+// 分隔（五种拼法）：`p.join(根, 段…)` / `p.joinAll([根, 段…])` / `p.absolute(根, 段…)`
+// （path 包的别名从文件自己的 import 取，`p.posix.join` 这类带风格的也算）；字符串插值
+// `'${根}/段'`、`'$根${Platform.pathSeparator}段'`（含 `\\`、`p.separator`、名字里带
+// sep 的局部变量；根与分隔之间断成相邻字面量的也算）；字符串相加 `根 + '/段'`、
+// `根 + Platform.pathSeparator + 段`；`根目录.uri.resolve(段)`。
 //
 // 认不出的写法：根以形参传进来、且形参名字不像根（`void f(String directory)`），或者
 // 根经别的文件的函数 / 字段转一手。那要靠取根函数的返回类型封堵，不是词法判据能做到的；
@@ -58,7 +73,8 @@ const String _rootName =
     '_?(?:$_rootToken'
     r'\w*|[a-z]+(?:[A-Z][a-z]+)*?'
     '(?=[A-Z])$_rootToken'
-    r'(?:Root|Dir|Directory|Folder)\w*)';
+    r'(?:Root|Dir|Directory|Folder)\w*|'
+    r'(?:platform|old|legacy)(?:Support|Docs|Documents|Temp|Tmp|Cache))';
 
 /// 取根函数的名字：path_provider 的四个取目录函数，或者「限定词* + 根 + Root[Directory]」
 /// （`supportRootDirectory`、`_resolveTempRoot`、`platformSupportRootDirectory`、
@@ -71,24 +87,41 @@ final RegExp _rootAccessorName = RegExp(
   r'(?:support|documents|temp|cache|data)root(?:directory)?)$',
   caseSensitive: false,
 );
-const String _nonRootEvidence =
-    r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\()';
+final RegExp _nonRootEvidence = RegExp(
+  r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\()',
+);
 const String _separatorExpression =
     r'(?:Platform\.pathSeparator|(?:p|path)\.separator|\w*[sS]ep(?:arator)?)';
 
 final RegExp _rootNameOnly = RegExp('^$_rootName\$');
 final RegExp _callTail = RegExp(r'(?:^|\.)(\w+)\(\)$');
-final RegExp _memberChain = RegExp(r'^[\w.!?]*?(\w+)[!?]?$');
+final RegExp _memberChain = RegExp(r'^([\w.!?]*?)(\w+)[!?]?$');
 final RegExp _bareIdentifier = RegExp(r'^\w+$');
 final RegExp _directoryOf = RegExp(r'^Directory\((.+)\)$', dotAll: true);
 final RegExp _alternativeSplit = RegExp(r'\?\?|\s\?\s|\s:\s');
-final RegExp _constructedPath = RegExp(r'''join\(|Directory\(|File\(|['"]''');
+final RegExp _constructedPath = RegExp(
+  r'''\b(?:join|joinAll|absolute|Directory|File)\(|['"]''',
+);
+final RegExp _soleInterpolation = RegExp(
+  r'''^r?['"]\$(?:\{([^{}]+)\}|(\w+))['"]$''',
+);
+final RegExp _lastWord = RegExp(r'([A-Za-z_$][\w$]*)\s*$');
+final RegExp _receiverChar = RegExp(r'[\w$.!?\s]');
+const Set<String> _notACallee = <String>{
+  'catch',
+  'for',
+  'if',
+  'while',
+  'switch',
+  'on',
+};
 final RegExp _bareCall = RegExp(r'^(\w+)\(\)$');
-final RegExp _joinCall = RegExp(
-  r'(?<![\w.])(?:(?:p|path)\.)?join(All)?\(\s*(?:<String>\s*)?',
+final RegExp _pathImportAlias = RegExp(
+  r'''import\s+['"]package:path/path\.dart['"]\s+as\s+(\w+)''',
 );
 final RegExp _interpolatedRoot = RegExp(
   r'\$(?:\{([^{}]+)\}|(\w+))'
+  r'''(?:['"]\s*r?['"])?'''
   r'(?:/|\\\\|\$\{?'
   '$_separatorExpression'
   r'\}?)',
@@ -96,36 +129,160 @@ final RegExp _interpolatedRoot = RegExp(
 final RegExp _interpolatedSegment = RegExp(
   r'(?:[A-Za-z0-9_.\-]|\$\w+|\$\{[^{}]*\})*',
 );
-final RegExp _concatenatedRoot = RegExp(
-  r'((?:\(\s*await\s+)?[\w.!?]+(?:\(\))?\)?\.path|\b\w+(?:\(\))?)\s*\+\s*'
+
+// 字符串相加与 `.uri.resolve(` 都先找右边的锚点（`+ 分隔` / `.uri.resolve(`），再从锚点
+// 往回取左操作数：锚点很少，直接拿「左操作数 + 锚点」的整条正则扫全文，每个标识符都要
+// 回溯一遍（全仓 180 MB 源码上两条正则合计 48 秒）。
+final RegExp _concatenationAnchor = RegExp(
+  r'\+\s*'
   '(?:($_separatorExpression)'
   r'''\s*\+\s*|(?=['"][/\\]))''',
 );
-final RegExp _continuedLiteral = RegExp(r'''['"]\s*(?:\+|['"])''');
+final RegExp _concatenatedOperand = RegExp(
+  r'((?:\(\s*await\s+)?[\w.!?]+(?:\(\))?\)?\.path|\b\w+(?:\(\))?)\s*$',
+);
 final RegExp _concatenatedLiteral = RegExp(r'''['"][/\\]+([^'"/\\]*)''');
+final RegExp _uriResolveAnchor = RegExp(r'\.uri\.resolve(?:Uri)?\(');
+final RegExp _uriResolvedOperand = RegExp(
+  r'((?:\(\s*await\s+)?[\w.!?]+(?:\(\))?\)?)$',
+);
+
+/// 往回取左操作数时看的最长距离（一个取根表达式远短于它）。
+const int _operandWindow = 240;
+final RegExp _whitespace = RegExp(r'\s');
+final RegExp _word = RegExp(r'[A-Za-z_$][\w$]*');
+final RegExp _identifierChar = RegExp(r'[A-Za-z0-9_$]');
+
+/// 不会是类型名的关键字：`return dir;`、`await dir;` 里的 `dir` 不是在声明变量。
+const String _notATypeName =
+    r'(?!(?:return|await|in|is|as|case|else|yield|throw|new|when|do)\b)';
+
+/// 一处派生点：段文本与它所在的行号（从 1 起）。
+typedef RootDerivationSite = ({int line, String segment});
+
+/// 每个文件（或每张清单）里各段文本出现的次数：文件 → 段 → 处数。
+typedef DerivationCounts = Map<String, Map<String, int>>;
 
 /// [code] 里的全部「根 + 分隔 + 段」派生点（判据见上），返回每处的段（原样的表达式
-/// 文本；纯字面量去掉引号）。
+/// 文本；纯字面量去掉引号）。同一段文本出现几处见 [rootDerivationSitesIn]。
 Set<String> rootDerivationsIn(String code) => <String>{
   for (final RootDerivationSite site in rootDerivationSitesIn(code))
     site.segment,
 };
 
-/// 一处派生点：段文本与它所在的行号（从 1 起）。
-typedef RootDerivationSite = ({int line, String segment});
-
-/// 同 [rootDerivationsIn]，带行号（守卫报红时指到具体那一行）。
+/// 同 [rootDerivationsIn]，一处一条、带行号（守卫按处数比对、报红时指到具体那一行）。
 List<RootDerivationSite> rootDerivationSitesIn(String code) =>
     _Scan(code).derivations();
+
+/// 一个词法作用域：`{…}` 块（函数体连同它的形参表）、箭头函数、类体，或整个文件。
+class _Scope {
+  _Scope(
+    this.start,
+    this.end, {
+    required this.memberLevel,
+    this.paramsStart = -1,
+    this.paramsEnd = -1,
+    this.typedParamsOnly = false,
+  });
+
+  /// `[start, end)`。函数 / `for` / `catch` 从形参表的 `(` 起算，其余从 `{` 起算。
+  final int start;
+  final int end;
+
+  /// 类体或文件顶层：声明在这里的是成员（字段 / 顶层变量），不是局部变量。
+  final bool memberLevel;
+
+  /// 形参表的内容区间（不含括号）；没有形参表为 -1。
+  final int paramsStart;
+  final int paramsEnd;
+
+  /// `for (…)` 的头：只认带类型 / `final` / `var` 的声明（`for (x in xs)` 不声明变量）。
+  final bool typedParamsOnly;
+
+  _Scope? parent;
+  final List<_Scope> children = <_Scope>[];
+}
+
+/// 变量的一处绑定（`名字 = 右侧`、getter 的函数体）。
+class _Binding {
+  const _Binding(
+    this.rhs,
+    this.at,
+    this.declaredIn, {
+    required this.qualified,
+    this.argument = false,
+  });
+
+  final String rhs;
+
+  /// 右侧在源码里的位置（右侧里的名字从这里解析作用域）。
+  final int at;
+
+  /// 被赋值的那个变量声明在哪个作用域；null = 文件里找不到它的声明（继承来的字段、
+  /// 主库文件里声明而在 part 文件里赋值的字段）。
+  final _Scope? declaredIn;
+
+  /// 写成 `x.名字 = …` 的：赋给某个对象的成员。
+  final bool qualified;
+
+  /// 形参从同一个文件的调用点 / `.then` 的接收者拿到的实参。它只能提供「是根」的证据：
+  /// 别的文件里的调用点看不到，所以实参不是根时照样看形参的名字。
+  final bool argument;
+}
 
 class _Scan {
   _Scan(this.code);
 
   final String code;
+
+  /// 注释与字符串内容都换成等长空白的 [code]：花括号 / 圆括号配对、声明与赋值的定位
+  /// 都在它上面做（字符串里的 `{`、`=` 不参与）。
+  late final String _structure = maskCommentsAndStrings(code);
+
   final Map<String, bool> _directories = <String, bool>{};
   final Map<String, bool> _paths = <String, bool>{};
   final Map<String, bool> _pathCalls = <String, bool>{};
   final Map<String, bool> _directoryCalls = <String, bool>{};
+  final Map<String, Set<_Scope>> _declarations = <String, Set<_Scope>>{};
+  final Map<String, List<_Scope>> _parameterScopes = <String, List<_Scope>>{};
+  final Map<String, List<_Binding>> _bindings = <String, List<_Binding>>{};
+
+  late final _Scope _file = _buildScopes();
+
+  /// 形参表里出现过某个名字的作用域（先按名字筛一遍，再对候选跑声明的正则）。
+  late final Map<String, List<_Scope>> _scopesMentioningInParams = () {
+    final Map<String, List<_Scope>> out = <String, List<_Scope>>{};
+    void visit(_Scope scope) {
+      if (scope.paramsStart >= 0) {
+        for (final String word in <String>{
+          for (final RegExpMatch m in _word.allMatches(
+            _structure.substring(scope.paramsStart, scope.paramsEnd),
+          ))
+            m.group(0)!,
+        }) {
+          (out[word] ??= <_Scope>[]).add(scope);
+        }
+      }
+      scope.children.forEach(visit);
+    }
+
+    visit(_file);
+    return out;
+  }();
+
+  late final RegExp _joinCall = () {
+    final Set<String> aliases = <String>{
+      'p',
+      'path',
+      for (final RegExpMatch m in _pathImportAlias.allMatches(code))
+        m.group(1)!,
+    };
+    return RegExp(
+      '(?<![\\w.])(?:(?:${aliases.map(RegExp.escape).join('|')})\\.'
+      r'(?:(?:posix|windows|url|context)\.)?)?'
+      r'(?:join(All)?|absolute)\(\s*(?:<String>\s*)?',
+    );
+  }();
 
   List<RootDerivationSite> derivations() {
     final List<RootDerivationSite> out = <RootDerivationSite>[];
@@ -139,133 +296,610 @@ class _Scan {
         start++;
       }
       final List<String> arguments = _argumentsFrom(start);
-      if (arguments.length < 2 || !isRootPath(arguments.first)) continue;
+      if (arguments.length < 2 || !isRootPath(arguments.first, m.start)) {
+        continue;
+      }
       add(m.start, _segmentText(arguments[1]));
     }
     for (final RegExpMatch m in _interpolatedRoot.allMatches(code)) {
-      if (!isRootPath(m.group(1) ?? m.group(2)!)) continue;
-      final Match segment = _interpolatedSegment.matchAsPrefix(code, m.end)!;
-      // `'${root.path}/'` 自己不是派生点（前缀比较用）；后面紧跟相邻字面量 / `+` 才是。
-      if (segment.end == m.end &&
-          _continuedLiteral.matchAsPrefix(code, m.end) == null) {
-        continue;
-      }
-      add(m.start, segment.group(0)!.isEmpty ? '<拼接>' : segment.group(0)!);
+      if (!isRootPath(m.group(1) ?? m.group(2)!, m.start)) continue;
+      // `'${root.path}/'` 自己不是派生点（前缀比较用）；后面有段才是。
+      final String? segment = _literalSegment(m.end);
+      if (segment != null) add(m.start, segment);
     }
-    for (final RegExpMatch m in _concatenatedRoot.allMatches(code)) {
-      if (!isRootPath(m.group(1)!)) continue;
-      if (m.group(2) == null) {
+    for (final RegExpMatch m in _concatenationAnchor.allMatches(code)) {
+      final ({int start, String text})? operand = _operandBefore(
+        m.start,
+        _concatenatedOperand,
+      );
+      if (operand == null || !isRootPath(operand.text, operand.start)) continue;
+      if (m.group(1) == null) {
         add(
-          m.start,
+          operand.start,
           _concatenatedLiteral.matchAsPrefix(code, m.end)!.group(1)!,
         );
       } else {
-        add(m.start, _segmentText(_argumentsFrom(m.end).first));
+        add(operand.start, _segmentText(_argumentsFrom(m.end).first));
       }
     }
+    for (final RegExpMatch m in _uriResolveAnchor.allMatches(code)) {
+      final ({int start, String text})? operand = _operandBefore(
+        m.start,
+        _uriResolvedOperand,
+      );
+      if (operand == null || !isRootDirectory(operand.text, operand.start)) {
+        continue;
+      }
+      final List<String> arguments = _argumentsFrom(m.end);
+      if (arguments.isNotEmpty) {
+        add(operand.start, _segmentText(arguments.first));
+      }
+    }
+    out.sort(
+      (RootDerivationSite a, RootDerivationSite b) => a.line.compareTo(b.line),
+    );
     return out;
   }
 
-  /// [raw] 是不是某个根的路径字符串。
-  bool isRootPath(String raw, [int depth = 0]) {
+  /// 紧贴在 [end] 之前、形状是 [shape]（以 `$` 收尾的正则，第 1 组是操作数）的左操作数。
+  ({int start, String text})? _operandBefore(int end, RegExp shape) {
+    final int from = end < _operandWindow ? 0 : end - _operandWindow;
+    final RegExpMatch? m = shape.firstMatch(code.substring(from, end));
+    if (m == null) return null;
+    return (start: from + m.start, text: m.group(1)!);
+  }
+
+  /// 字符串字面量里从 [from] 起的那一段路径（到下一个分隔符或字面量结束为止）。字面量
+  /// 断成相邻的几截（`'…/' 'name_' '$stamp'`）就接着往后读，所以固定的名字前缀留在
+  /// 段文本里；后面是 `+ 表达式` 就带上那个表达式。没有段返回 null。
+  String? _literalSegment(int from) {
+    final StringBuffer segment = StringBuffer();
+    int i = from;
+    while (true) {
+      final Match part = _interpolatedSegment.matchAsPrefix(code, i)!;
+      segment.write(part.group(0));
+      i = part.end;
+      if (i >= code.length || (code[i] != "'" && code[i] != '"')) break;
+      int next = i + 1;
+      while (next < code.length && _whitespace.hasMatch(code[next])) {
+        next++;
+      }
+      if (next >= code.length) break;
+      if (code[next] == '+') {
+        final List<String> rest = _argumentsFrom(next + 1);
+        if (rest.isEmpty) break;
+        final String expression = _segmentText(rest.first);
+        return segment.isEmpty ? expression : "'$segment' + $expression";
+      }
+      if (code[next] == 'r' && next + 1 < code.length) next++;
+      if (code[next] != "'" && code[next] != '"') break;
+      i = next + 1;
+    }
+    return segment.isEmpty ? null : segment.toString();
+  }
+
+  /// [at] 处的 [raw] 是不是某个根的路径字符串。
+  bool isRootPath(String raw, int at, [int depth = 0]) {
     if (depth > 4) return false;
     final String e = _unwrap(raw);
     if (e.endsWith('.path')) {
-      return isRootDirectory(e.substring(0, e.length - '.path'.length), depth);
+      return isRootDirectory(
+        e.substring(0, e.length - '.path'.length),
+        at,
+        depth,
+      );
     }
     if (_bareIdentifier.hasMatch(e)) {
-      return _paths[e] ??= _classify(
+      return _variableIsRoot(
         e,
-        (String rhs) => isRootPath(rhs, depth + 1),
+        at,
+        qualified: false,
+        cache: _paths,
+        isRoot: (String rhs, int rhsAt) => isRootPath(rhs, rhsAt, depth + 1),
       );
     }
     final RegExpMatch? call = _bareCall.firstMatch(e);
     if (call != null) {
       return _pathCalls[call.group(1)!] ??= _classifyCall(
         call.group(1)!,
-        (String body) => isRootPath(body, depth + 1),
+        (String body, int bodyAt) => isRootPath(body, bodyAt, depth + 1),
         orElse: false,
       );
     }
     return false;
   }
 
-  /// [raw] 是不是某个根目录（`Directory`）。
-  bool isRootDirectory(String raw, [int depth = 0]) {
+  /// [at] 处的 [raw] 是不是某个根目录（`Directory`）。
+  bool isRootDirectory(String raw, int at, [int depth = 0]) {
     if (depth > 4) return false;
-    final String e = _unwrap(raw);
+    String e = _unwrap(raw);
+    while (e.endsWith('.absolute')) {
+      e = _unwrap(e.substring(0, e.length - '.absolute'.length));
+    }
     if (e == 'Directory.systemTemp') return true;
     final RegExpMatch? call = _callTail.firstMatch(e);
     if (call != null) {
       final String name = call.group(1)!;
       return _directoryCalls[name] ??= _classifyCall(
         name,
-        (String body) => isRootDirectory(body, depth + 1),
+        (String body, int bodyAt) => isRootDirectory(body, bodyAt, depth + 1),
         orElse: _rootAccessorName.hasMatch(name),
       );
     }
     final RegExpMatch? wrapped = _directoryOf.firstMatch(e);
-    if (wrapped != null) return isRootPath(wrapped.group(1)!, depth + 1);
+    if (wrapped != null) return isRootPath(wrapped.group(1)!, at, depth + 1);
     final RegExpMatch? chain = _memberChain.firstMatch(e);
     if (chain == null) return false;
-    final String name = chain.group(1)!;
-    return _directories[name] ??= _classify(
-      name,
-      (String rhs) => isRootDirectory(rhs, depth + 1),
+    return _variableIsRoot(
+      chain.group(2)!,
+      at,
+      qualified: chain.group(1)!.isNotEmpty,
+      cache: _directories,
+      isRoot: (String rhs, int rhsAt) => isRootDirectory(rhs, rhsAt, depth + 1),
     );
   }
 
-  /// 变量 [name] 是不是根（[isRoot] 判它的绑定右侧）。按证据强弱：
-  ///  1. 绑定自一次性目录工厂 / 区域接口 → 不是；
-  ///  2. 任一处绑定的右侧（`??`、三目的任一分支）是根 → 是；
-  ///  3. 每一处绑定的右侧都是就地拼出来的路径（`join(` / `Directory(` / 字符串）→ 不是：
-  ///     它是根下面的某个目录，拼它的那一处自己会按「根 + 段」被查；
-  ///  4. 没有绑定（形参、字段）或右侧看不透（别的函数的返回值）→ 看名字像不像根。
-  bool _classify(String name, bool Function(String rhs) isRoot) {
-    final String escaped = RegExp.escape(name);
-    if (RegExp('\\b$escaped\\s*=(?!=)[^;]*?$_nonRootEvidence').hasMatch(code)) {
-      return false;
+  /// [at] 处用到的变量 [name] 是不是根（[isRoot] 判它的绑定右侧）。作用域与证据强弱的
+  /// 规则见文件头。
+  bool _variableIsRoot(
+    String name,
+    int at, {
+    required bool qualified,
+    required Map<String, bool> cache,
+    required bool Function(String rhs, int at) isRoot,
+  }) {
+    final _Scope? declaredIn = qualified ? null : _resolve(name, at);
+    final String key = qualified
+        ? '.$name'
+        : '$name@${declaredIn?.start}:${declaredIn?.end}';
+    final bool? cached = cache[key];
+    if (cached != null) return cached;
+    final bool memberLevel = declaredIn == null || declaredIn.memberLevel;
+    bool relevant(_Binding b) {
+      // 成员：成员级声明上的绑定，加上写成 `x.名字 = …` 的。
+      if (qualified) {
+        return b.qualified || b.declaredIn == null || b.declaredIn!.memberLevel;
+      }
+      if (b.qualified) return memberLevel;
+      return identical(b.declaredIn, declaredIn);
     }
-    final List<String> bindings = <String>[
-      for (final RegExpMatch m in RegExp(
-        '\\b$escaped\\s*=(?!=)\\s*([^;=]+);',
-      ).allMatches(code))
-        m.group(1)!,
-      // getter 的函数体同样是它的「绑定」。
-      for (final RegExpMatch m in RegExp(
-        '\\bget\\s+$escaped\\s*(?:async\\s*)?=>\\s*([^;]+);',
-      ).allMatches(code))
-        m.group(1)!,
-    ];
-    if (bindings.any(
-      (String rhs) => rhs.split(_alternativeSplit).any(isRoot),
-    )) {
-      return true;
+
+    bool sawBinding = false;
+    bool opaque = false;
+    bool result = false;
+    for (final _Binding b in _bindingsOf(name)) {
+      if (!relevant(b)) continue;
+      sawBinding = true;
+      if (b.rhs
+          .split(_alternativeSplit)
+          .any((String alternative) => isRoot(alternative, b.at))) {
+        result = true;
+        break;
+      }
+      if (b.argument ||
+          (!_nonRootEvidence.hasMatch(b.rhs) &&
+              !_constructedPath.hasMatch(b.rhs))) {
+        opaque = true;
+      }
     }
-    if (bindings.isNotEmpty && bindings.every(_constructedPath.hasMatch)) {
-      return false;
+    if (!result && (!sawBinding || opaque)) {
+      result = _rootNameOnly.hasMatch(name);
     }
-    return _rootNameOnly.hasMatch(name);
+    return cache[key] = result;
   }
 
   /// 无参函数 / getter [name] 的返回值是不是根。函数体写在同一个文件里
-  /// （`=> x;` 或 `{ return x; }`）就按函数体判；看不到函数体时用 [orElse]。
+  /// （`=> x;` 或 `{ return x; }`）就按函数体判，任一个同名函数体是根就算；看不到函数体
+  /// 时用 [orElse]。
   bool _classifyCall(
     String name,
-    bool Function(String body) isRoot, {
+    bool Function(String body, int at) isRoot, {
     required bool orElse,
   }) {
-    final List<String> bodies = <String>[
-      for (final RegExpMatch m in RegExp(
-        '\\b${RegExp.escape(name)}\\b(?:\\(\\))?\\s*(?:async\\s*)?'
-        r'(?:=>\s*|\{\s*return\s+)([^;]+);',
-      ).allMatches(code))
-        m.group(1)!,
-    ];
+    final List<RegExpMatch> bodies = RegExp(
+      '\\b${RegExp.escape(name)}\\b(?:\\(\\))?\\s*(?:async\\s*)?'
+      r'(?:=>\s*|\{\s*return\s+)([^;]+);',
+    ).allMatches(code).toList();
     if (bodies.isEmpty) return orElse;
     return bodies.any(
-      (String body) => body.split(_alternativeSplit).any(isRoot),
+      (RegExpMatch m) => m
+          .group(1)!
+          .split(_alternativeSplit)
+          .any((String alternative) => isRoot(alternative, m.start)),
     );
+  }
+
+  // ── 作用域 ────────────────────────────────────────────────────────────────
+
+  /// [at] 处的名字 [name] 指的那个变量声明在哪个作用域：从使用点往外，第一层声明了它
+  /// 的作用域。null = 这个文件里没有它的声明。
+  _Scope? _resolve(String name, int at) {
+    final Set<_Scope> declaring = _declaringScopes(name);
+    if (declaring.isEmpty) return null;
+    for (_Scope? s = _scopeAt(at); s != null; s = s.parent) {
+      if (declaring.contains(s)) return s;
+    }
+    return null;
+  }
+
+  _Scope _scopeAt(int offset) {
+    _Scope scope = _file;
+    while (true) {
+      // 子作用域按起点排好、互不重叠：二分找最后一个起点不晚于 offset 的。
+      final List<_Scope> children = scope.children;
+      int low = 0;
+      int high = children.length;
+      while (low < high) {
+        final int mid = (low + high) >> 1;
+        if (children[mid].start <= offset) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      if (low == 0 || offset >= children[low - 1].end) return scope;
+      scope = children[low - 1];
+    }
+  }
+
+  /// 声明了 [name] 的全部作用域：语句级声明（`final Directory dir = …`、`Directory dir;`）、
+  /// getter、形参（带类型的、`this.` / `super.` 的、闭包里不带类型的）。
+  Set<_Scope> _declaringScopes(String name) => _declarations[name] ??= () {
+    final String n = RegExp.escape(name);
+    final Set<_Scope> out = <_Scope>{};
+    final RegExp statement = RegExp(
+      '(?:(?<![\\w\$])$_notATypeName[A-Za-z_\$][\\w\$]*\\??|<[^;{}()]*>\\??)'
+      '\\s+$n\\b(?=\\s*(?:=(?![=>])|;))|\\bget\\s+$n\\b',
+    );
+    for (final RegExpMatch m in statement.allMatches(_structure)) {
+      out.add(_scopeAt(m.end - 1));
+    }
+    final RegExp typedParam = RegExp(
+      '(?:(?:(?<![\\w\$])$_notATypeName[A-Za-z_\$][\\w\$]*\\??|>\\??)\\s+'
+      '|\\b(?:this|super)\\.)$n\\b(?=\\s*(?:[,)=}\\]]|\$|in\\b))',
+    );
+    final RegExp untypedParam = RegExp(
+      '(?:^|[(,{\\[])\\s*$n\\b(?=\\s*(?:[,)}\\]]|\$))',
+    );
+    for (final _Scope scope
+        in _scopesMentioningInParams[name] ?? const <_Scope>[]) {
+      final String params = _structure.substring(
+        scope.paramsStart,
+        scope.paramsEnd,
+      );
+      if (typedParam.hasMatch(params) ||
+          (!scope.typedParamsOnly && untypedParam.hasMatch(params))) {
+        out.add(scope);
+        if (!scope.typedParamsOnly) {
+          (_parameterScopes[name] ??= <_Scope>[]).add(scope);
+        }
+      }
+    }
+    return out;
+  }();
+
+  /// [name] 的全部绑定：`名字 = 右侧`（含 `??=`）与 getter 的函数体。
+  List<_Binding> _bindingsOf(String name) => _bindings[name] ??= () {
+    final String n = RegExp.escape(name);
+    final List<_Binding> out = <_Binding>[];
+    for (final RegExpMatch m in RegExp(
+      '(?<![\\w\$])$n\\s*(?:\\?\\?)?=(?![=>])',
+    ).allMatches(_structure)) {
+      final List<String> rhs = _argumentsFrom(m.end);
+      if (rhs.isEmpty) continue;
+      final bool qualified = m.start > 0 && _structure[m.start - 1] == '.';
+      out.add(
+        _Binding(
+          rhs.first,
+          m.end,
+          qualified ? null : _resolve(name, m.start),
+          qualified: qualified,
+        ),
+      );
+    }
+    for (final RegExpMatch m in RegExp(
+      '\\bget\\s+$n\\s*(?:async\\s*)?(?:=>\\s*|\\{\\s*return\\s+)([^;]+);',
+    ).allMatches(code)) {
+      if (_structure[m.start] != 'g') continue;
+      out.add(
+        _Binding(
+          m.group(1)!,
+          m.start,
+          _resolve(name, m.start),
+          qualified: false,
+        ),
+      );
+    }
+    _declaringScopes(name);
+    for (final _Scope scope in _parameterScopes[name] ?? const <_Scope>[]) {
+      out.addAll(_argumentBindings(name, scope));
+    }
+    return out;
+  }();
+
+  /// 形参 [name]（声明在 [scope] 的形参表里）在这个文件里能看到的实参：同名函数 / 构造
+  /// 函数的调用点上对应位置（或同名命名实参）的表达式，以及 `接收者.then((x) => …)` 的
+  /// 接收者。`this.x` / `super.x` 形参的实参算在它初始化的那个字段上。
+  List<_Binding> _argumentBindings(String name, _Scope scope) {
+    final String s = _structure;
+    final String params = s.substring(scope.paramsStart, scope.paramsEnd);
+    final ({int index, bool named, bool initializing})? slot = _parameterSlot(
+      params,
+      name,
+    );
+    if (slot == null) return const <_Binding>[];
+    _Scope? target = scope;
+    if (slot.initializing) {
+      final Set<_Scope> declaring = _declaringScopes(name);
+      target = scope.parent;
+      while (target != null && !declaring.contains(target)) {
+        target = target.parent;
+      }
+    }
+    final List<_Binding> out = <_Binding>[];
+    final bool parenthesized = scope.paramsStart == scope.start + 1;
+    final int before = _skipSpaceBack(scope.start - 1);
+    final String callee = parenthesized ? _wordEndingAt(before) : '';
+    if (callee.isNotEmpty) {
+      if (_notACallee.contains(callee)) return out;
+      for (final RegExpMatch m in RegExp(
+        '(?<![\\w\$])${RegExp.escape(callee)}\\(',
+      ).allMatches(s)) {
+        if (m.end - 1 == scope.start) continue;
+        final List<String> arguments = _argumentsFrom(m.end);
+        final String label = '$name:';
+        String? rhs;
+        if (slot.named) {
+          for (final String argument in arguments) {
+            final String a = argument.trimLeft();
+            if (a.startsWith(label)) rhs = a.substring(label.length);
+          }
+        } else if (slot.index < arguments.length) {
+          rhs = arguments[slot.index];
+        }
+        if (rhs == null || rhs.trim().isEmpty) continue;
+        out.add(_Binding(rhs, m.end, target, qualified: false, argument: true));
+      }
+      return out;
+    }
+    // 闭包：`接收者.then((Directory dir) => …)` / `接收者.then((dir) { … })`。
+    if (slot.index != 0 || before < 0 || s[before] != '(') return out;
+    int methodEnd = _skipSpaceBack(before - 1);
+    if (methodEnd >= 0 && s[methodEnd] == '>') {
+      int depth = 0;
+      for (; methodEnd >= 0; methodEnd--) {
+        if (s[methodEnd] == '>') depth++;
+        if (s[methodEnd] == '<' && --depth == 0) break;
+      }
+      methodEnd = _skipSpaceBack(methodEnd - 1);
+    }
+    if (_wordEndingAt(methodEnd) != 'then') return out;
+    final int dot = _skipSpaceBack(methodEnd - 'then'.length);
+    if (dot < 0 || s[dot] != '.') return out;
+    int from = dot - 1;
+    while (from >= 0) {
+      if (s[from] == ')') {
+        from = _openParen(from) - 1;
+      } else if (_receiverChar.hasMatch(s[from])) {
+        from--;
+      } else {
+        break;
+      }
+    }
+    String receiver = code.substring(from + 1, dot).trim();
+    if (receiver.startsWith('return ')) {
+      receiver = receiver.substring('return '.length);
+    }
+    if (receiver.isNotEmpty) {
+      out.add(
+        _Binding(receiver, from + 1, target, qualified: false, argument: true),
+      );
+    }
+    return out;
+  }
+
+  /// [name] 在形参表 [params]（已掩码）里是第几个位置形参、或是不是命名形参。
+  static ({int index, bool named, bool initializing})? _parameterSlot(
+    String params,
+    String name,
+  ) {
+    int depth = 0;
+    int index = 0;
+    bool named = false;
+    int segmentStart = 0;
+    ({int index, bool named, bool initializing})? check(int end) {
+      final String segment = params
+          .substring(segmentStart, end)
+          .split('=')
+          .first;
+      final RegExpMatch? last = _lastWord.firstMatch(segment);
+      if (last == null || last.group(1) != name) return null;
+      return (
+        index: index,
+        named: named,
+        initializing: RegExp(
+          r'\b(?:this|super)\.\s*$',
+        ).hasMatch(segment.substring(0, last.start)),
+      );
+    }
+
+    for (int i = 0; i < params.length; i++) {
+      final String c = params[i];
+      final bool groupOpener =
+          depth == 0 && params.substring(segmentStart, i).trim().isEmpty;
+      if (c == '{' && groupOpener) {
+        named = true;
+        segmentStart = i + 1;
+      } else if (c == '[' && groupOpener) {
+        segmentStart = i + 1;
+      } else if (c == '(' || c == '[' || c == '{' || c == '<') {
+        depth++;
+      } else if (c == ')' || c == ']' || c == '}' || c == '>') {
+        if (depth == 0) {
+          final ({int index, bool named, bool initializing})? hit = check(i);
+          if (hit != null) return hit;
+          segmentStart = i + 1;
+        } else {
+          depth--;
+        }
+      } else if (c == ',' && depth == 0) {
+        final ({int index, bool named, bool initializing})? hit = check(i);
+        if (hit != null) return hit;
+        index++;
+        segmentStart = i + 1;
+      }
+    }
+    return check(params.length);
+  }
+
+  _Scope _buildScopes() {
+    final String s = _structure;
+    final List<_Scope> all = <_Scope>[];
+    final List<int> open = <int>[];
+    for (int i = 0; i < s.length; i++) {
+      final String c = s[i];
+      if (c == '{') {
+        open.add(i);
+      } else if (c == '}' && open.isNotEmpty) {
+        all.add(_braceScope(open.removeLast(), i + 1));
+      } else if (c == '=' && i + 1 < s.length && s[i + 1] == '>') {
+        final _Scope? arrow = _arrowScope(i);
+        if (arrow != null) all.add(arrow);
+      }
+    }
+    all.sort((_Scope a, _Scope b) {
+      final int byStart = a.start.compareTo(b.start);
+      return byStart != 0 ? byStart : b.end.compareTo(a.end);
+    });
+    final _Scope file = _Scope(0, s.length + 1, memberLevel: true);
+    final List<_Scope> stack = <_Scope>[file];
+    for (final _Scope scope in all) {
+      while (stack.length > 1 && scope.start >= stack.last.end) {
+        stack.removeLast();
+      }
+      scope.parent = stack.last;
+      stack.last.children.add(scope);
+      stack.add(scope);
+    }
+    return file;
+  }
+
+  /// `{` 在 [open]、`}` 之后是 [end] 的那个块。
+  _Scope _braceScope(int open, int end) {
+    final String s = _structure;
+    final int before = _skipModifiers(_skipSpaceBack(open - 1));
+    if (before >= 0 && s[before] == ')') {
+      final int paren = _openParen(before);
+      if (paren >= 0) {
+        final String keyword = _wordEndingAt(_skipSpaceBack(paren - 1));
+        // 条件 / switch 的括号里不声明变量：块从 `{` 起，括号里用到的名字属于外层。
+        if (keyword == 'if' || keyword == 'while' || keyword == 'switch') {
+          return _Scope(open, end, memberLevel: false);
+        }
+        return _Scope(
+          paren,
+          end,
+          memberLevel: false,
+          paramsStart: paren + 1,
+          paramsEnd: before,
+          typedParamsOnly: keyword == 'for',
+        );
+      }
+    }
+    int headerStart = open - 1;
+    while (headerStart >= 0 &&
+        s[headerStart] != ';' &&
+        s[headerStart] != '{' &&
+        s[headerStart] != '}') {
+      headerStart--;
+    }
+    return _Scope(
+      open,
+      end,
+      memberLevel: RegExp(
+        r'\b(?:class|mixin|extension|enum)\b',
+      ).hasMatch(s.substring(headerStart + 1, open)),
+    );
+  }
+
+  /// `=>` 在 [arrow] 的箭头函数：形参表到表达式结束。不是函数（getter）返回 null。
+  _Scope? _arrowScope(int arrow) {
+    final String s = _structure;
+    final int before = _skipModifiers(_skipSpaceBack(arrow - 1));
+    if (before < 0) return null;
+    int start;
+    int paramsStart;
+    int paramsEnd;
+    if (s[before] == ')') {
+      start = _openParen(before);
+      if (start < 0) return null;
+      paramsStart = start + 1;
+      paramsEnd = before;
+    } else {
+      // 不带括号的单个形参：`dir => …`（前面是 `(`、`,`、`=`、`:` 这类，不是 `get`）。
+      final String word = _wordEndingAt(before);
+      if (word.isEmpty) return null;
+      start = before - word.length + 1;
+      final int lead = _skipSpaceBack(start - 1);
+      if (lead >= 0 && !'(,=:[{?'.contains(s[lead])) return null;
+      paramsStart = start;
+      paramsEnd = before + 1;
+    }
+    int depth = 0;
+    int end = arrow + 2;
+    for (; end < s.length; end++) {
+      final String c = s[end];
+      if (c == '(' || c == '[' || c == '{') {
+        depth++;
+      } else if (c == ')' || c == ']' || c == '}') {
+        if (depth == 0) break;
+        depth--;
+      } else if (depth == 0 && (c == ';' || c == ',')) {
+        break;
+      }
+    }
+    return _Scope(
+      start,
+      end,
+      memberLevel: false,
+      paramsStart: paramsStart,
+      paramsEnd: paramsEnd,
+    );
+  }
+
+  int _skipSpaceBack(int i) {
+    while (i >= 0 && _whitespace.hasMatch(_structure[i])) {
+      i--;
+    }
+    return i;
+  }
+
+  /// 跳过函数体前的 `async` / `async*` / `sync*`。
+  int _skipModifiers(int i) {
+    final int wordEnd = i >= 0 && _structure[i] == '*' ? i - 1 : i;
+    final String word = _wordEndingAt(wordEnd);
+    if (word == 'async' || word == 'sync') {
+      return _skipSpaceBack(wordEnd - word.length);
+    }
+    return i;
+  }
+
+  String _wordEndingAt(int i) {
+    int start = i;
+    while (start >= 0 && _identifierChar.hasMatch(_structure[start])) {
+      start--;
+    }
+    return i < 0 ? '' : _structure.substring(start + 1, i + 1);
+  }
+
+  /// [close] 处那个右括号对应的左括号下标（找不到返回 -1）。
+  int _openParen(int close) {
+    int depth = 0;
+    for (int i = close; i >= 0; i--) {
+      if (_structure[i] == ')') depth++;
+      if (_structure[i] == '(' && --depth == 0) return i;
+    }
+    return -1;
   }
 
   /// 去掉 `await`、包着的一层括号、尾部的 `!`。
@@ -278,6 +912,9 @@ class _Scan {
       if (e.startsWith('(') && _closes(e, 0) == e.length - 1) {
         e = e.substring(1, e.length - 1).trim();
       }
+      // 整个字面量只是一个插值（`'${root.path}'`）：就是那个表达式。
+      final RegExpMatch? sole = _soleInterpolation.firstMatch(e);
+      if (sole != null) e = (sole.group(1) ?? sole.group(2)!).trim();
       if (e == before) return e;
     }
   }
@@ -361,27 +998,35 @@ String codeOf(File file) => maskComments(file.readAsStringSync());
 
 String posixPath(File file) => file.path.replaceAll(r'\', '/');
 
-/// 每个文件里的「根 + 路径段」派生点（[rootDerivationsIn]）。
-Map<String, Set<String>> rootDerivations(Iterable<File> sources) {
-  final Map<String, Set<String>> out = <String, Set<String>>{};
+void _count(DerivationCounts counts, String file, String segment) {
+  final Map<String, int> ofFile = counts[file] ??= <String, int>{};
+  ofFile[segment] = (ofFile[segment] ?? 0) + 1;
+}
+
+/// 每个文件里的「根 + 路径段」派生点（[rootDerivationSitesIn]），按段文本计处数。
+DerivationCounts rootDerivations(Iterable<File> sources) {
+  final DerivationCounts out = <String, Map<String, int>>{};
   for (final File f in sources) {
-    final Set<String> hits = rootDerivationsIn(codeOf(f));
-    if (hits.isNotEmpty) out[posixPath(f)] = hits;
+    for (final RootDerivationSite site in rootDerivationSitesIn(codeOf(f))) {
+      _count(out, posixPath(f), site.segment);
+    }
   }
   return out;
 }
 
-/// [hits]（文件 → 段）里每一处的 `文件:行号  段`，守卫报红时直接指到那一行。
-String describeRootDerivations(
-  Iterable<File> sources,
-  Map<String, Set<String>> hits,
-) => <String>[
-  for (final File f in sources)
-    if (hits.containsKey(posixPath(f)))
-      for (final RootDerivationSite site in rootDerivationSitesIn(codeOf(f)))
-        if (hits[posixPath(f)]!.contains(site.segment))
-          '${posixPath(f)}:${site.line}  ${site.segment}',
-].join('\n');
+/// [hits]（文件 → 段 → 多出来的处数）里每个段的全部出现位置 `文件:行号  段`。同一段
+/// 文本在清单里已有几处时，多出来的是其中哪一处词法上分不出来，全部列出。
+String describeRootDerivations(Iterable<File> sources, DerivationCounts hits) =>
+    <String>[
+      for (final File f in sources)
+        if (hits[posixPath(f)] case final Map<String, int> ofFile)
+          for (final RootDerivationSite site in rootDerivationSitesIn(
+            codeOf(f),
+          ))
+            if (ofFile[site.segment] case final int extra)
+              '${posixPath(f)}:${site.line}  ${site.segment}'
+                  '（这段文本比清单多 $extra 处）',
+    ].join('\n');
 
 /// 直接调平台接口取 Application Support 目录的文件（应当只有 `AppPaths` 自己）。
 List<String> directPlatformSupportCalls(Iterable<File> sources) => <String>[
@@ -389,9 +1034,9 @@ List<String> directPlatformSupportCalls(Iterable<File> sources) => <String>[
     if (codeOf(f).contains('getApplicationSupportDirectory(')) posixPath(f),
 ];
 
-/// 每个文件里在路径构造上下文中手写出来的登记区域名（[areaNames] 来自登记表）。
-/// [registryFiles]（登记表自己的定义文件）不算。
-Map<String, Set<String>> registeredNameLiterals(
+/// 每个文件里在路径构造上下文中手写出来的登记区域名（[areaNames] 来自登记表），按名字
+/// 计处数。[registryFiles]（登记表自己的定义文件）不算。
+DerivationCounts registeredNameLiterals(
   Iterable<File> sources, {
   required Set<String> areaNames,
   required Set<String> registryFiles,
@@ -399,7 +1044,7 @@ Map<String, Set<String>> registeredNameLiterals(
   final RegExp quoted = RegExp(
     '[\'"](${areaNames.map(RegExp.escape).join('|')})[\'"]',
   );
-  final Map<String, Set<String>> out = <String, Set<String>>{};
+  final DerivationCounts out = <String, Map<String, int>>{};
   for (final File f in sources) {
     final String path = posixPath(f);
     if (registryFiles.any(path.endsWith)) continue;
@@ -407,25 +1052,43 @@ Map<String, Set<String>> registeredNameLiterals(
     for (final RegExpMatch m in quoted.allMatches(code)) {
       final int from = m.start < 120 ? 0 : m.start - 120;
       if (!_pathContext.hasMatch(code.substring(from, m.start))) continue;
-      (out[path] ??= <String>{}).add(m.group(1)!);
+      _count(out, path, m.group(1)!);
     }
   }
   return out;
 }
 
-/// 清单的两个方向：[actual] 里清单没有的 = 新增（要拦）；[baseline] 里 [actual] 已经
-/// 没有的 = 迁走了却没收紧清单（也要红，否则腾出来的额度会被新的字面量悄悄用掉）。
-({Map<String, Set<String>> added, Map<String, Set<String>> stale}) ratchetDiff({
-  required Map<String, Set<String>> actual,
-  required Map<String, Set<String>> baseline,
+/// 清单的两个方向，按（文件，段文本，处数）比：[actual] 比清单多出来的处数 = 新增
+/// （要拦——同一个文件里再写一处段文本相同的派生点也算）；清单比 [actual] 多出来的处数
+/// = 迁走了却没收紧清单（也要红，否则腾出来的额度会被新的派生点悄悄用掉）。
+({DerivationCounts added, DerivationCounts stale}) ratchetDiff({
+  required DerivationCounts actual,
+  required DerivationCounts baseline,
 }) {
-  Map<String, Set<String>> minus(
-    Map<String, Set<String>> a,
-    Map<String, Set<String>> b,
-  ) => <String, Set<String>>{
-    for (final MapEntry<String, Set<String>> e in a.entries)
-      if (e.value.difference(b[e.key] ?? const <String>{}).isNotEmpty)
-        e.key: e.value.difference(b[e.key] ?? const <String>{}),
-  };
+  DerivationCounts minus(DerivationCounts a, DerivationCounts b) {
+    final DerivationCounts out = <String, Map<String, int>>{};
+    for (final MapEntry<String, Map<String, int>> file in a.entries) {
+      for (final MapEntry<String, int> e in file.value.entries) {
+        final int extra = e.value - (b[file.key]?[e.key] ?? 0);
+        if (extra > 0) (out[file.key] ??= <String, int>{})[e.key] = extra;
+      }
+    }
+    return out;
+  }
+
   return (added: minus(actual, baseline), stale: minus(baseline, actual));
+}
+
+/// 几张按原因分开的清单合成一张（同一个文件的同一段文本，处数相加）。
+DerivationCounts mergeDerivationCounts(Iterable<DerivationCounts> lists) {
+  final DerivationCounts out = <String, Map<String, int>>{};
+  for (final DerivationCounts list in lists) {
+    for (final MapEntry<String, Map<String, int>> file in list.entries) {
+      for (final MapEntry<String, int> e in file.value.entries) {
+        final Map<String, int> ofFile = out[file.key] ??= <String, int>{};
+        ofFile[e.key] = (ofFile[e.key] ?? 0) + e.value;
+      }
+    }
+  }
+  return out;
 }

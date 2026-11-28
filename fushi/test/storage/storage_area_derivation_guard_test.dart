@@ -27,8 +27,10 @@ import '../helpers/storage_derivation_scan.dart';
 ///     （测试 / 隔离运行模式下它落在测试根里）；
 ///  5. 生产迁移入口确实把登记表派生的白名单接给了迁移引擎。
 ///
-/// 第 3 层是词法守卫：根以名字不像根的形参传进来、或经别的文件转一手再拼的写法它认
-/// 不出，那要靠取根函数的返回类型封堵（另一条流）；这类已知落点逐个登记在登记表里。
+/// 第 3 层是词法守卫：变量按词法作用域解析（别处的同名变量绑成什么与这里无关），形参
+/// 认同一个文件里调用点传进来的实参；根以名字不像根的形参从**别的文件**传进来、或经
+/// 别的文件转一手再拼的写法它认不出，那要靠取根函数的返回类型封堵（另一条流）；这类
+/// 已知落点逐个登记在登记表里。
 void main() {
   const List<String> scanRoots = <String>[
     'lib',
@@ -39,6 +41,10 @@ void main() {
   late final List<File> sources = <File>[
     for (final String root in scanRoots) ...dartSourcesUnder(root),
   ];
+
+  // 全仓扫一遍要十几秒（4500 个文件各建一次作用域）：放宽这两条全仓扫描的超时，
+  // 不是放宽判据。
+  const Timeout wholeRepoScan = Timeout(Duration(minutes: 5));
 
   test('扫描规模哨兵（cwd = fushi/）', () {
     expectScanScale(
@@ -75,7 +81,7 @@ void main() {
       for (final StorageArea a in kAppStorageAreas.areas) ...a.topLevelNames,
     };
     expect(areaNames.length, greaterThan(30));
-    final Map<String, Set<String>> actual = registeredNameLiterals(
+    final DerivationCounts actual = registeredNameLiterals(
       sources,
       areaNames: areaNames,
       registryFiles: const <String>{
@@ -85,8 +91,10 @@ void main() {
         'fushi_engine/lib/sync/fushi_sync_server.dart',
       },
     );
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(actual: actual, baseline: _registeredNameBaseline);
+    final ({DerivationCounts added, DerivationCounts stale}) diff = ratchetDiff(
+      actual: actual,
+      baseline: _registeredNameBaseline,
+    );
     expect(
       diff.added,
       isEmpty,
@@ -144,7 +152,59 @@ void main() {
       expect(hits(r"'${support.path}\\win_dir'"), <String>{'win_dir'});
       // 前缀比较不是派生点；紧跟相邻字面量才是。
       expect(hits(r"path.startsWith('${support.path}/')"), isEmpty);
-      expect(hits(r"'${support.path}/' 'tail'"), <String>{'<拼接>'});
+      expect(hits(r"'${support.path}/' 'tail'"), <String>{'tail'});
+    });
+
+    test('字面量与插值拼在一起的段保留字面量部分（固定的名字前缀看得见）', () {
+      // gal_hook_session_controller：系统临时目录下的固定名，断成相邻的两截。
+      expect(
+        hits(
+          r"Directory('${Directory.systemTemp.path}${Platform.pathSeparator}'"
+          "\n    'fushi_gal_track_preview')",
+        ),
+        <String>{'fushi_gal_track_preview'},
+      );
+      expect(
+        hits(
+          r"'${temp.path}/anki_backup_import_'"
+          '\n'
+          r"    '${DateTime.now().microsecondsSinceEpoch}'",
+        ),
+        <String>{
+          r'anki_backup_import_${DateTime.now().microsecondsSinceEpoch}',
+        },
+      );
+      expect(
+        hits(
+          r"File('${Directory.systemTemp.path}'"
+          '\n'
+          r"    '${Platform.pathSeparator}fushi_word_audio_'"
+          '\n'
+          r"    '${stamp}.${data.extension}')",
+        ),
+        <String>{r'fushi_word_audio_${stamp}.${data.extension}'},
+      );
+      expect(hits(r"'${support.path}/fixed_' + name"), <String>{
+        "'fixed_' + name",
+      });
+    });
+
+    test('别的拼法：p.absolute、带风格的 join、自起别名的 path、uri.resolve', () {
+      expect(hits("p.absolute(support.path, 'abs_dir')"), <String>{'abs_dir'});
+      expect(hits("p.posix.join(support.path, 'posix_dir')"), <String>{
+        'posix_dir',
+      });
+      expect(
+        hits(
+          "import 'package:path/path.dart' as pathlib;\n"
+          "pathlib.join(support.path, 'aliased')",
+        ),
+        <String>{'aliased'},
+      );
+      expect(hits("support.uri.resolve('resolved.json')"), <String>{
+        'resolved.json',
+      });
+      expect(hits("p.join(support.absolute.path, 'abs2')"), <String>{'abs2'});
     });
 
     test('段写成什么都算：常量、局部变量、形参、函数调用、插值', () {
@@ -292,6 +352,212 @@ void main() {
       );
     });
 
+    test('根 / 非根按作用域判：别处的同名变量洗不白这里的根', () {
+      // 复审实测的绕过：函数 a 里 dir 是区域目录，函数 b 里 dir 是根。
+      expect(
+        hits(
+          'Future<void> a() async {\n'
+          '  final Directory dir = await AppPaths.areaDirectory(area);\n'
+          "  File(p.join(dir.path, 'index.json'));\n"
+          '}\n'
+          'Future<void> b() async {\n'
+          '  final Directory dir =\n'
+          '      await AppPaths.platformSupportRootDirectory();\n'
+          "  File(p.join(dir.path, 'new_state.json'));\n"
+          '}\n',
+        ),
+        <String>{'new_state.json'},
+      );
+      // 另一个函数里绑成一次性目录的同名变量。
+      expect(
+        hits(
+          'Future<void> a() async {\n'
+          "  final Directory dir = await Directory.systemTemp.createTemp('x');\n"
+          "  File(p.join(dir.path, 'scratch.bin'));\n"
+          '}\n'
+          'Future<void> b() async {\n'
+          '  final Directory dir = await getTemporaryDirectory();\n'
+          "  File(p.join(dir.path, 'fixed.bin'));\n"
+          '}\n',
+        ),
+        <String>{'fixed.bin'},
+      );
+      // 类字段是区域目录，方法里同名的局部变量是根。
+      expect(
+        hits(
+          'class Store {\n'
+          '  Directory? dir;\n'
+          '  Future<void> open() async {\n'
+          '    dir = await AppPaths.areaDirectory(area);\n'
+          '  }\n'
+          '  Future<File> state() async {\n'
+          '    final Directory dir = await AppPaths.supportRootDirectory();\n'
+          "    return File(p.join(dir.path, 'store_state.json'));\n"
+          '  }\n'
+          '}\n',
+        ),
+        <String>{'store_state.json'},
+      );
+      // 内层块里重新声明的同名变量遮住外层的。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir = await AppPaths.areaDirectory(area);\n'
+          '  if (flag) {\n'
+          '    final Directory dir = await AppPaths.supportRootDirectory();\n'
+          "    File(p.join(dir.path, 'inner.json'));\n"
+          '  }\n'
+          "  File(p.join(dir.path, 'outer.json'));\n"
+          '}\n',
+        ),
+        <String>{'inner.json'},
+      );
+      // 闭包自己的形参与外层同名变量各算各的。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir = await AppPaths.areaDirectory(area);\n'
+          '  await AppPaths.supportRootDirectory().then((Directory dir) {\n'
+          "    File(p.join(dir.path, 'from_then.json'));\n"
+          '  });\n'
+          "  File(p.join(dir.path, 'area_file.json'));\n"
+          '}\n',
+        ),
+        <String>{'from_then.json'},
+      );
+    });
+
+    test('同一个作用域里既可能是根又可能不是：按根算', () {
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  Directory dir = await AppPaths.areaDirectory(area);\n'
+          '  if (fallback) dir = await AppPaths.supportRootDirectory();\n'
+          "  File(p.join(dir.path, 'either.json'));\n"
+          '}\n',
+        ),
+        <String>{'either.json'},
+      );
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir = useArea\n'
+          '      ? await AppPaths.areaDirectory(area)\n'
+          '      : await AppPaths.supportRootDirectory();\n'
+          "  File(p.join(dir.path, 'ternary.json'));\n"
+          '}\n',
+        ),
+        <String>{'ternary.json'},
+      );
+      // 先声明后在两个分支里赋值。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir;\n'
+          '  if (a) {\n'
+          "    dir = Directory(p.join(other, 'x'));\n"
+          '  } else {\n'
+          '    dir = await getTemporaryDirectory();\n'
+          '  }\n'
+          "  File(p.join(dir.path, 'branch.json'));\n"
+          '}\n',
+        ),
+        <String>{'branch.json'},
+      );
+    });
+
+    test('形参认同一个文件里调用点传进来的根；非根实参不压过像根的名字', () {
+      // 名字不像根的形参，调用点传的是根。
+      expect(
+        hits(
+          'File _stateIn(Directory directory) =>\n'
+          "    File(p.join(directory.path, 'param_state.json'));\n"
+          'Future<File> open() async =>\n'
+          '    _stateIn(await AppPaths.supportRootDirectory());\n',
+        ),
+        <String>{'param_state.json'},
+      );
+      // 命名形参。
+      expect(
+        hits(
+          'File _stateIn({required String base}) {\n'
+          "  return File(p.join(base, 'named_state.json'));\n"
+          '}\n'
+          'Future<File> open() async => _stateIn(\n'
+          '  base: (await AppPaths.supportRootDirectory()).path,\n'
+          ');\n',
+        ),
+        <String>{'named_state.json'},
+      );
+      // 经两层形参传下去。
+      expect(
+        hits(
+          'File _leaf(Directory where) =>\n'
+          "    File(p.join(where.path, 'two_hops.json'));\n"
+          'File _middle(Directory folder) => _leaf(folder);\n'
+          'Future<File> open() async =>\n'
+          '    _middle(await AppPaths.supportRootDirectory());\n',
+        ),
+        <String>{'two_hops.json'},
+      );
+      // `.then` 的闭包形参绑的是接收者。
+      expect(
+        hits(
+          'final Future<String> out = getTemporaryDirectory().then(\n'
+          "  (Directory dir) => p.join(dir.path, 'then_fixed.mkv'),\n"
+          ');',
+        ),
+        <String>{'then_fixed.mkv'},
+      );
+      // 调用点传的不是根：名字不像根的形参不算。
+      expect(
+        hits(
+          'File _indexIn(Directory directory) =>\n'
+          "    File(p.join(directory.path, 'index.json'));\n"
+          'Future<File> open() async =>\n'
+          '    _indexIn(await AppPaths.areaDirectory(area));\n',
+        ),
+        isEmpty,
+      );
+      // 调用点传的不是根，但形参名字像根：别的文件的调用点看不到，照名字算。
+      expect(
+        hits(
+          'File _indexIn(Directory supportDir) =>\n'
+          "    File(p.join(supportDir.path, 'by_name.json'));\n"
+          'Future<File> open() async =>\n'
+          '    _indexIn(await AppPaths.areaDirectory(area));\n',
+        ),
+        <String>{'by_name.json'},
+      );
+      // 「限定词 + 根」的形参名（AppPaths 里解析根的那几个函数）。
+      expect(
+        hits(
+          'Directory _container(Directory platformDocuments) =>\n'
+          '    Directory(p.join(platformDocuments.path, container));\n',
+        ),
+        <String>{'container'},
+      );
+    });
+
+    test('看不透的右侧不算「不是根」的证据', () {
+      // `tempDirectory()` 不是 `Directory(…)` 构造：右侧看不透，照名字算。
+      expect(
+        hits(
+          'final Directory temp = await tempDirectory();\n'
+          "final Directory dir = Directory(p.join(temp.path, 'opaque_rhs'));",
+        ),
+        <String>{'opaque_rhs'},
+      );
+      // 整个字面量只是一个插值：还是那个根。
+      expect(
+        hits(
+          r"final String base = '${support.path}';"
+          "\nfinal File f = File(p.join(base, 'sole_interp.json'));",
+        ),
+        <String>{'sole_interp.json'},
+      );
+    });
+
     test('map 的键、区域接口、命名实参都不是派生点', () {
       expect(hits("'documents': docs.path, 'support': support.path,"), isEmpty);
       expect(hits('AREA.pathUnder(support.path)'), isEmpty);
@@ -300,9 +566,68 @@ void main() {
     });
   });
 
-  test('没有不经登记表从数据根手拼的目录 / 状态文件', () {
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(
+  group('清单按（文件，段文本，处数）比，只许减', () {
+    const DerivationCounts baseline = <String, Map<String, int>>{
+      'a.dart': <String, int>{'name': 1, r'$name': 2},
+    };
+
+    test('同一个文件里再写一处段文本相同的派生点：算新增', () {
+      final ({DerivationCounts added, DerivationCounts stale}) diff =
+          ratchetDiff(
+            actual: <String, Map<String, int>>{
+              'a.dart': <String, int>{'name': 2, r'$name': 2},
+            },
+            baseline: baseline,
+          );
+      expect(diff.added, <String, Map<String, int>>{
+        'a.dart': <String, int>{'name': 1},
+      });
+      expect(diff.stale, isEmpty);
+    });
+
+    test('迁走一处：清单要跟着减', () {
+      final ({DerivationCounts added, DerivationCounts stale}) diff =
+          ratchetDiff(
+            actual: <String, Map<String, int>>{
+              'a.dart': <String, int>{'name': 1, r'$name': 1},
+            },
+            baseline: baseline,
+          );
+      expect(diff.added, isEmpty);
+      expect(diff.stale, <String, Map<String, int>>{
+        'a.dart': <String, int>{r'$name': 1},
+      });
+    });
+
+    test('扫描结果一处一条：两处相同的段记成 2', () {
+      expect(
+        rootDerivationSitesIn(
+          'p.join(platformSupport.path, name);\n'
+          'p.join(platformSupport.path, name);\n',
+        ).map((RootDerivationSite s) => s.segment),
+        <String>['name', 'name'],
+      );
+    });
+
+    test('几张清单合计时同一个文件的同一段处数相加', () {
+      expect(
+        mergeDerivationCounts(<DerivationCounts>[
+          baseline,
+          <String, Map<String, int>>{
+            'a.dart': <String, int>{'name': 2},
+            'b.dart': <String, int>{'x': 1},
+          },
+        ]),
+        <String, Map<String, int>>{
+          'a.dart': <String, int>{'name': 3, r'$name': 2},
+          'b.dart': <String, int>{'x': 1},
+        },
+      );
+    });
+  });
+
+  test('没有不经登记表从数据根手拼的目录 / 状态文件', timeout: wholeRepoScan, () {
+    final ({DerivationCounts added, DerivationCounts stale}) diff = ratchetDiff(
       actual: rootDerivations(sources),
       baseline: _knownRootDerivations(),
     );
@@ -316,7 +641,8 @@ void main() {
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
           'AppPaths.scratchDirectory()（fushi_scratch 区域）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
-          '根的名字（见判据说明）。下面几张清单都只许减，不是可以往里加的基线：\n'
+          '根的名字（见判据说明）。下面几张清单按（文件，段文本，处数）记，都只许减，'
+          '不是可以往里加的基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
     );
     expect(diff.stale, isEmpty, reason: '已经迁走，从清单里删掉：${diff.stale}');
@@ -381,46 +707,40 @@ void main() {
 ///
 /// - `audiobook_storage.dart`：fushi_audio 在登记表（fushi_engine）之下，引用不到区域；
 ///   它的 persist 目录派生是有声书所有者的单一实现，存储页直接调它，不另抄一份。
-const Map<String, Set<String>> _registeredNameBaseline = <String, Set<String>>{
-  '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
-    'audiobooks',
-  },
+const DerivationCounts _registeredNameBaseline = <String, Map<String, int>>{
+  '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart':
+      <String, int>{'audiobooks': 1},
 };
 
-/// 第 3 层的全部已知派生点：下面几张清单的并集。每张都**只许减**——清单外多出一处
-/// 就红（去登记，或用 fushi_scratch 区域），清单里的迁走了也红（把那一条删掉）。
-Map<String, Set<String>> _knownRootDerivations() {
-  final Map<String, Set<String>> out = <String, Set<String>>{};
-  for (final Map<String, Set<String>> list in <Map<String, Set<String>>>[
-    _rootLayout,
-    _pendingLayoutMigration,
-    _hostBaseDirectoryNames,
-    _existingEntries,
-    _registryOutOfReach,
-    _areaInternals,
-    _systemTempFixedNames,
-    _temporaryWorkFiles,
-  ]) {
-    for (final MapEntry<String, Set<String>> e in list.entries) {
-      (out[e.key] ??= <String>{}).addAll(e.value);
-    }
-  }
-  return out;
-}
+/// 第 3 层的全部已知派生点：下面几张清单的合计，按（文件，段文本，处数）记。每张都
+/// **只许减**——清单外多出一处就红（去登记，或用 fushi_scratch 区域；同一个文件里再写
+/// 一处段文本相同的也算多出一处），清单里的迁走了也红（把那一条删掉 / 把处数减下来）。
+DerivationCounts _knownRootDerivations() =>
+    mergeDerivationCounts(<DerivationCounts>[
+      _rootLayout,
+      _pendingLayoutMigration,
+      _hostBaseDirectoryNames,
+      _existingEntries,
+      _registryOutOfReach,
+      _areaInternals,
+      _platformPublicDirectories,
+      _systemTempFixedNames,
+      _temporaryWorkFiles,
+    ]);
 
 /// 根自己的布局，不是根下面的区域：`AppPaths` 从平台目录 / 数据根解析出 documents 根与
 /// support 根（容器目录 `Fushi` / 旧名 `Hibiki`、数据根下的 `documents` / `support` 两半、
 /// 老安装扁平布局的存量搬迁）。这些段决定「根在哪」，登记表登记的是根下面有什么。
-const Map<String, Set<String>> _rootLayout = <String, Set<String>>{
-  'lib/src/storage/app_paths.dart': <String>{
-    r'container',
-    r'...defaultDocumentsChildSegments',
-    r'dataRootDocumentsChild',
-    r'containerName',
-    r'name',
-    r'documentsContainerHibiki',
-    r'documentsContainerFushi',
-    r'dataRootSupportChild',
+const DerivationCounts _rootLayout = <String, Map<String, int>>{
+  'lib/src/storage/app_paths.dart': <String, int>{
+    r'container': 1,
+    r'...defaultDocumentsChildSegments': 2,
+    r'dataRootDocumentsChild': 1,
+    r'containerName': 1,
+    r'name': 1,
+    r'documentsContainerHibiki': 1,
+    r'documentsContainerFushi': 1,
+    r'dataRootSupportChild': 1,
   },
 };
 
@@ -439,22 +759,26 @@ const Map<String, Set<String>> _rootLayout = <String, Set<String>>{
 ///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
-const Map<String, Set<String>> _pendingLayoutMigration = <String, Set<String>>{
-  '../packages/fushi_engine/lib/sync/local_audio_library_store.dart': <String>{
-    r"'local_audio_$stamp.db'",
-    r'_basenameAnySep(storedPath)',
+const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
+  '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
+      <String, int>{
+        r"'local_audio_$stamp.db'": 2,
+        r'_basenameAnySep(storedPath)': 1,
+      },
+  'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
+    r'${field.uniqueKey}': 2,
   },
-  'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String>{
-    r'${field.uniqueKey}',
+  'lib/src/models/local_audio_manager.dart': <String, int>{
+    r'internalName': 1,
+    r'_basenameAnySep(storedPath)': 1,
   },
-  'lib/src/models/local_audio_manager.dart': <String>{r'internalName'},
-  'lib/src/settings/database_check_action.dart': <String>{
-    r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)',
+  'lib/src/settings/database_check_action.dart': <String, int>{
+    r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)': 1,
   },
-  'lib/src/utils/misc/app_icon_preferences.dart': <String>{
-    r'window_icon_$presetKey.png',
+  'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
+    r'window_icon_$presetKey.png': 1,
   },
-  'lib/src/utils/misc/shortcut_icon_sync.dart': <String>{r'$name'},
+  'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{r'$name': 1},
 };
 
 /// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（app 是 support
@@ -462,34 +786,54 @@ const Map<String, Set<String>> _pendingLayoutMigration = <String, Set<String>>{
 /// （`kAppHostAreas` / `kServerHostAreas`）是同一个，所以路径与登记逐字节一致。
 /// `sync-data`、`video_fingerprints.json` 在 `fushi_sync_server.dart` 里是同样的写法
 /// （那里的形参名字不像根，词法上看不到）。
-const Map<String, Set<String>> _hostBaseDirectoryNames = <String, Set<String>>{
-  '../packages/fushi_engine/lib/sync/tls/fushi_tls_identity.dart': <String>{
-    r'kInterconnectTlsDirName',
-  },
+const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
+  '../packages/fushi_engine/lib/sync/tls/fushi_tls_identity.dart':
+      <String, int>{r'kInterconnectTlsDirName': 1},
 };
 
 /// 不是派生新落点：把库里一条过期的绝对路径按它相对 documents 的那一截重新接到当前
 /// documents 根上（BUG-1115 的沙盒重定位），段是存量路径本身。
-const Map<String, Set<String>> _existingEntries = <String, Set<String>>{
-  'lib/src/media/video/video_resource_check.dart': <String>{r'relative'},
+const DerivationCounts _existingEntries = <String, Map<String, int>>{
+  'lib/src/media/video/video_resource_check.dart': <String, int>{
+    r'relative': 1,
+  },
+  'lib/src/storage/app_paths.dart': <String, int>{r'metricKitDirectoryName': 1},
+  'lib/src/sync/backup_service/restore.part.dart': <String, int>{
+    r'normalizedRelative': 1,
+  },
 };
 
 /// 登记表够不着的包：fushi_audio 在 fushi_engine 之下，引用不到区域；它的 persist 目录
 /// 派生是有声书所有者的单一实现，存储页直接调它，名字与 `EngineStorageArea.audiobooks`
 /// 一致（第 2 层的 [_registeredNameBaseline] 记的是同一处）。
-const Map<String, Set<String>> _registryOutOfReach = <String, Set<String>>{
-  '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
-    r'audiobooks',
-  },
+const DerivationCounts _registryOutOfReach = <String, Map<String, int>>{
+  '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart':
+      <String, int>{r'audiobooks': 1},
 };
 
 /// 名字像根、实际是区域内部的目录：`ErrorLogService.appDirectory` 是诊断目录
 /// （[AppStorageArea.diagnosticsLogs]），崩溃取证的状态文件与 MetricKit 目录都在它里面。
-const Map<String, Set<String>> _areaInternals = <String, Set<String>>{
-  'lib/src/diagnostics/previous_exit_log.dart': <String>{
-    r'session_marker.json',
-    r'$_kExitReportStateFileName',
-    r'${AppPaths.metricKitDirectoryName}',
+const DerivationCounts _areaInternals = <String, Map<String, int>>{
+  '../packages/fushi_engine/lib/ocr/manga_ocr_folder_job.dart': <String, int>{
+    r'ocrPageCacheFileName(pageNames[pageIndex])': 1,
+  },
+  'lib/src/diagnostics/previous_exit_log.dart': <String, int>{
+    r'session_marker.json': 1,
+    r'$_kExitReportStateFileName': 1,
+    r'${AppPaths.metricKitDirectoryName}': 1,
+  },
+};
+
+/// 平台的公共目录（不是 Fushi 的任何一个根）下的固定落点：Android 共享 `Documents` 里
+/// 老包（`Hibiki`）与新包交接数据的中转目录 `Hibiki/migration`——两个包各自的沙盒互相
+/// 看不见，只能约定一个公共位置；它不在数据根里，不参与数据根迁移 / 存储页统计。导出侧
+/// 与导入侧各一处，是同一个约定。
+const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
+  'lib/src/pages/implementations/migration_import_page.dart': <String, int>{
+    r'Hibiki': 1,
+  },
+  'lib/src/pages/implementations/migration_page.dart': <String, int>{
+    r'Hibiki': 1,
   },
 };
 
@@ -498,67 +842,70 @@ const Map<String, Set<String>> _areaInternals = <String, Set<String>>{
 /// 同一个目录，测试 / 隔离运行模式下后者落测试根），所以现在登记不上；要登记得先把取根
 /// 改经 `AppPaths` / `enginePaths`（多数是同步调用点，要连带改成异步）。存储页不受影响：
 /// 它们不在任何受管根里。
-const Map<String, Set<String>> _systemTempFixedNames = <String, Set<String>>{
+const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
-      <String>{r'fushi_music_streams'},
+      <String, int>{r'fushi_music_streams': 1},
   '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
-      <String>{r'fushi_vsub_cache'},
-  '../packages/fushi_engine/lib/sync/online_manga_host_reader.dart': <String>{
-    r'fushi_interconnect_manga',
+      <String, int>{r'fushi_vsub_cache': 1},
+  '../packages/fushi_engine/lib/sync/online_manga_host_reader.dart':
+      <String, int>{r'fushi_interconnect_manga': 1},
+  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart':
+      <String, int>{r'kAtomicWriteReplaceLockFileName': 1},
+  'lib/src/lookup/global_lookup_log.dart': <String, int>{
+    r'hibiki_glookup.log': 1,
   },
-  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart': <String>{
-    r'kAtomicWriteReplaceLockFileName',
+  'lib/src/media/audiobook/audiobook_subtitle_export_flow.dart': <String, int>{
+    r'kAudiobookSubtitleShareStagingDirName': 1,
   },
-  'lib/src/lookup/global_lookup_log.dart': <String>{r'hibiki_glookup.log'},
-  'lib/src/media/audiobook/audiobook_subtitle_export_flow.dart': <String>{
-    r'kAudiobookSubtitleShareStagingDirName',
+  'lib/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart':
+      <String, int>{r'kTtsAudiobookShareStagingDirName': 1},
+  'lib/src/media/links/theme_song/theme_song_detector.dart': <String, int>{
+    r'fushi_theme_song': 1,
   },
-  'lib/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart': <String>{
-    r'kTtsAudiobookShareStagingDirName',
+  'lib/src/media/manga/audio/manga_audio_package_page.dart': <String, int>{
+    r'fushi_manga_audio_share': 1,
   },
-  'lib/src/media/links/theme_song/theme_song_detector.dart': <String>{
-    r'fushi_theme_song',
+  'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': <String, int>{
+    r'fushi_mokuro_moe': 1,
   },
-  'lib/src/media/manga/audio/manga_audio_package_page.dart': <String>{
-    r'fushi_manga_audio_share',
+  'lib/src/media/music/analysis/music_audio_analysis_service.dart':
+      <String, int>{r'fushi_music_analysis': 1},
+  'lib/src/media/music/metadata/music_scrape_service.dart': <String, int>{
+    r'fushi_music_acoustid': 1,
   },
-  'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': <String>{
-    r'fushi_mokuro_moe',
+  'lib/src/media/nsfw/nsfw_card_image.dart': <String, int>{
+    r'fushi_nsfw_card_images': 1,
   },
-  'lib/src/media/music/analysis/music_audio_analysis_service.dart': <String>{
-    r'fushi_music_analysis',
+  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
+    r'kSourceScanTempRootName': 1,
   },
-  'lib/src/media/music/metadata/music_scrape_service.dart': <String>{
-    r'fushi_music_acoustid',
+  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart':
+      <String, int>{r'fushi_remote_subtitle_jobs': 1},
+  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
+    r'fushi_graphic_sub_regions': 1,
   },
-  'lib/src/media/nsfw/nsfw_card_image.dart': <String>{
-    r'fushi_nsfw_card_images',
+  'lib/src/media/video/video_player_controller.dart': <String, int>{
+    r'fushi_lua_subtitle_mirror': 1,
   },
-  'lib/src/media/source_library/source_scan_temp.dart': <String>{
-    r'kSourceScanTempRootName',
+  'lib/src/mining/gal_hook_session_controller.dart': <String, int>{
+    r'fushi_gal_track_preview': 2,
   },
-  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart': <String>{
-    r'fushi_remote_subtitle_jobs',
+  'lib/src/mining/galgame_audio_source.dart': <String, int>{
+    r'fushi_gal_voice': 1,
   },
-  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String>{
-    r'fushi_graphic_sub_regions',
+  'lib/src/ocr/local_screen_ocr.dart': <String, int>{r'fushi_screen_ocr': 1},
+  'lib/src/ops/ctl_game_routes.dart': <String, int>{r'fushi_cli': 1},
+  'lib/src/pages/implementations/music/music_mv_page.dart': <String, int>{
+    r'fushi_karaoke': 1,
   },
-  'lib/src/media/video/video_player_controller.dart': <String>{
-    r'fushi_lua_subtitle_mirror',
+  'lib/src/pages/implementations/music/music_playlist_actions.dart':
+      <String, int>{r'fushi_playlist_export': 1},
+  'lib/src/updates/local_update_notifier.dart': <String, int>{
+    r'fushi_notification_attachments': 1,
   },
-  'lib/src/mining/galgame_audio_source.dart': <String>{r'fushi_gal_voice'},
-  'lib/src/ocr/local_screen_ocr.dart': <String>{r'fushi_screen_ocr'},
-  'lib/src/ops/ctl_game_routes.dart': <String>{r'fushi_cli'},
-  'lib/src/pages/implementations/music/music_mv_page.dart': <String>{
-    r'fushi_karaoke',
+  'lib/src/utils/misc/word_audio_cache.dart': <String, int>{
+    r'fushi_word_audio': 1,
   },
-  'lib/src/pages/implementations/music/music_playlist_actions.dart': <String>{
-    r'fushi_playlist_export',
-  },
-  'lib/src/updates/local_update_notifier.dart': <String>{
-    r'fushi_notification_attachments',
-  },
-  'lib/src/utils/misc/word_audio_cache.dart': <String>{r'fushi_word_audio'},
 };
 
 /// 临时根 / 缓存根 / 系统临时目录下**一次性**的工作文件与目录（名字运行时拼：时间戳、
@@ -567,135 +914,170 @@ const Map<String, Set<String>> _systemTempFixedNames = <String, Set<String>>{
 /// 都是缓存（`StorageRootId.wholeRootIsCache`），这些条目不登记也按纯缓存算；新代码的
 /// 一次性文件放 `AppPaths.scratchDirectory()`（fushi_scratch 区域），缓存目录从区域取并
 /// 起它自己的名字。
-const Map<String, Set<String>> _temporaryWorkFiles = <String, Set<String>>{
-  '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart': <String>{
-    r"'$key.json'",
-  },
+const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
+  '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart':
+      <String, int>{r"'$key.json'": 1},
   '../packages/fushi_engine/lib/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart':
-      <String>{r"'abs_${itemId}_$safeName'"},
+      <String, int>{r"'abs_${itemId}_$safeName'": 1},
   '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart':
-      <String>{
-        r"'cues_to_epub_$uid.epub'",
-        r"'cues_to_epub_${uid}_rebuild.epub'",
+      <String, int>{
+        r"'cues_to_epub_$uid.epub'": 1,
+        r"'cues_to_epub_${uid}_rebuild.epub'": 1,
       },
-  '../packages/fushi_engine/lib/media/metadata/image_download.dart': <String>{
-    r"'fushi_scrape_${url.hashCode.toRadixString(16)}.img'",
-  },
+  '../packages/fushi_engine/lib/media/metadata/image_download.dart':
+      <String, int>{r"'fushi_scrape_${url.hashCode.toRadixString(16)}.img'": 1},
   '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
-      <String>{r"'$key.$ext'"},
+      <String, int>{r"'$key.$ext'": 1},
   '../packages/fushi_engine/lib/media/video/subtitle/asr_proofread/subtitle_proofreader.dart':
-      <String>{r"'${range.$1.toString().padLeft(5, '0')}.json'"},
+      <String, int>{r"'${range.$1.toString().padLeft(5, '0')}.json'": 1},
   '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
-      <String>{
-        r"'sub_$index${_ext(format)}'",
-        r"'sub_$streamIndex${subtitleExtensionForFormat(format)}'",
-        r"'sub_${track.streamIndex}${subtitleExtensionForFormat(format)}'",
-        r"'sub_${track.streamIndex}${_ext(fmt)}'",
+      <String, int>{
+        r"'sub_$index${_ext(format)}'": 1,
+        r"'sub_$streamIndex${subtitleExtensionForFormat(format)}'": 1,
+        r"'sub_${track.streamIndex}${subtitleExtensionForFormat(format)}'": 1,
+        r"'sub_${track.streamIndex}${_ext(fmt)}'": 1,
       },
-  '../packages/fushi_engine/lib/srs/srs_media_sync.dart': <String>{
-    r"'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_' '${rand.nextInt(1 << 30)}'",
+  '../packages/fushi_engine/lib/srs/srs_media_sync.dart': <String, int>{
+    r"'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_' '${rand.nextInt(1 << 30)}'":
+        1,
   },
-  '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart': <String>{
-    r"'fushi_srs2_${DateTime.now().microsecondsSinceEpoch}_${_rand.nextInt(1 << 30)}'",
+  '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart': <String, int>{
+    r"'fushi_srs2_${DateTime.now().microsecondsSinceEpoch}_${_rand.nextInt(1 << 30)}'":
+        1,
   },
-  'lib/src/anki/ankimobile_repository.dart': <String>{r'<拼接>'},
-  'lib/src/media/audiobook/book_import_dialog.dart': <String>{
-    r"'audio_cover_${DateTime.now().millisecondsSinceEpoch}.jpg'",
+  'lib/src/anki/ankimobile_repository.dart': <String, int>{
+    r'fushi_word_audio_${DateTime.now().microsecondsSinceEpoch}.${data.extension}':
+        1,
+    r'$id-$sourceName': 1,
   },
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String>{
-    r'_digest(bookKey)',
+  'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
+    r'word_audio_remote.$ext': 1,
   },
-  'lib/src/media/music/analysis/music_audio_analysis_service.dart': <String>{
-    r"'mana_${_tempTag}_$token.s16le'",
+  'lib/src/media/audiobook/book_import_dialog.dart': <String, int>{
+    r"'audio_cover_${DateTime.now().millisecondsSinceEpoch}.jpg'": 1,
   },
-  'lib/src/media/source_library/source_scan_temp.dart': <String>{
-    r'name',
-    r"'$name$_lockSuffix'",
+  'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
+    r'_digest(bookKey)': 1,
   },
-  'lib/src/media/video/remote_video_subtitle_refetch.dart': <String>{
-    r'option.localFileName(video.id)',
+  'lib/src/media/music/analysis/music_audio_analysis_service.dart':
+      <String, int>{r"'mana_${_tempTag}_$token.s16le'": 1},
+  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
+    r'name': 1,
+    r"'$name$_lockSuffix'": 2,
   },
-  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String>{
-    r"'fushi_graphic_sub_track_${pid}_' '${DateTime.now().microsecondsSinceEpoch}_${_seq++}'",
-    r"'$key.json'",
+  'lib/src/media/video/remote_video_subtitle_refetch.dart': <String, int>{
+    r'option.localFileName(video.id)': 1,
   },
-  'lib/src/media/video/video_thumbnail_preview_controller.dart': <String>{
-    r'fushi_thumb_${identityHashCode(this)}_${_ffmpegSeq++}.jpg',
+  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
+    r"'fushi_graphic_sub_track_${pid}_' '${DateTime.now().microsecondsSinceEpoch}_${_seq++}'":
+        1,
+    r"'$key.json'": 1,
   },
-  'lib/src/mining/gal_hook_session_controller.dart': <String>{r'<拼接>'},
-  'lib/src/mining/galgame_audio_encode.dart': <String>{
-    r'gal_pcm_${pcm.length}',
-    r'gal_voice_${resourcePath.hashCode}',
+  'lib/src/media/video/video_thumbnail_preview_controller.dart': <String, int>{
+    r'fushi_thumb_${identityHashCode(this)}_${_ffmpegSeq++}.jpg': 1,
   },
-  'lib/src/mining/immersion_capture_channel.dart': <String>{
-    r'nf_clip_${clipBytes.length}',
+  'lib/src/mining/galgame_audio_encode.dart': <String, int>{
+    r'gal_pcm_${pcm.length}': 1,
+    r'gal_voice_${resourcePath.hashCode}': 1,
   },
-  'lib/src/mining/immersion_mining_engine.dart': <String>{
-    r'immersion_clip',
-    r'immersion_frame.${attempt.fileExtension}',
-    r'immersion_audio_host.aac',
-    r'immersion_audio_src',
-    r'immersion_audio.${immersionMiningAudioExtension()}',
-    r'immersion_audio_gain.${immersionMiningAudioExtension()}',
+  'lib/src/mining/immersion_capture_channel.dart': <String, int>{
+    r'nf_clip_${clipBytes.length}': 1,
   },
-  'lib/src/pages/implementations/anki_settings_page.dart': <String>{
-    r'anki_backup_import_',
+  'lib/src/mining/immersion_mining_engine.dart': <String, int>{
+    r'immersion_clip': 1,
+    r'immersion_frame.${attempt.fileExtension}': 1,
+    r'immersion_audio_host.aac': 1,
+    r'immersion_audio_src': 1,
+    r'immersion_audio.${immersionMiningAudioExtension()}': 2,
+    r'immersion_audio_gain.${immersionMiningAudioExtension()}': 1,
+    r'$name': 1,
   },
-  'lib/src/pages/implementations/media_sources_view.dart': <String>{
-    r'fileName',
+  'lib/src/pages/implementations/anki_settings_page.dart': <String, int>{
+    r'anki_backup_import_${DateTime.now().microsecondsSinceEpoch}': 1,
   },
-  'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': <String>{
-    r"'audiobook_clip_$stamp'",
+  'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart':
+      <String, int>{
+        r"'mine_snapshot_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
+      },
+  'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String, int>{
+    r"'preview_$seq.jpg'": 1,
   },
+  'lib/src/media/video/subtitle_embedded_fonts.dart': <String, int>{
+    r"'font_${font.attachmentOrdinal}$ext'": 1,
+  },
+  'lib/src/sync/external_reader_import/external_reader_import_service.dart':
+      <String, int>{r"'$bookIndex.epub'": 1},
+  '../packages/fushi_engine/lib/asr/cloud_whisper_transcription_service.dart':
+      <String, int>{
+        r'window.s16le': 1,
+        r'chunk.cacheName': 1,
+        r'chunk.webm': 1,
+      },
+  'lib/src/pages/implementations/media_sources_view.dart': <String, int>{
+    r'fileName': 1,
+  },
+  'lib/src/pages/implementations/reader_fushi/audiobook.part.dart':
+      <String, int>{r"'audiobook_clip_$stamp'": 1},
   'lib/src/pages/implementations/video_fushi/advanced_mining.part.dart':
-      <String>{
-        r"'advanced_mining_${DateTime.now().microsecondsSinceEpoch}.mkv'",
-        r"'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg'",
+      <String, int>{
+        r"'advanced_mining_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
+        r"'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg'":
+            1,
       },
-  'lib/src/pages/implementations/video_fushi/clip_export.part.dart': <String>{
-    r'name',
-    r'uniqueName',
+  'lib/src/pages/implementations/video_fushi/clip_export.part.dart':
+      <String, int>{r'name': 1, r'uniqueName': 1},
+  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
+    r"_remoteSubtitleTempFileName( info.id, track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
+        1,
+    r"_remoteSubtitleTempFileName( '${info.id}_sec${track.streamIndex}', track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
+        1,
+    r"_remoteSubtitleTempFileName( '${info.id}_sec$streamIndex', 'embedded_$streamIndex.srt', )":
+        1,
+    r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
+        1,
   },
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String>{
-    r"_remoteSubtitleTempFileName( info.id, track.fileName ?? 'embedded_${track.streamIndex}.srt', )",
-    r"_remoteSubtitleTempFileName( '${info.id}_sec${track.streamIndex}', track.fileName ?? 'embedded_${track.streamIndex}.srt', )",
-    r"_remoteSubtitleTempFileName( '${info.id}_sec$streamIndex', 'embedded_$streamIndex.srt', )",
-    r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'",
+  'lib/src/pages/implementations/video_fushi_page.dart': <String, int>{
+    r"_remoteSubtitleTempFileName( '${info.id}_emb$streamIndex', track?.fileName ?? 'embedded_$streamIndex.srt', )":
+        1,
+    r"_remoteSubtitleTempFileName('${info.id}_ep$index', fileName)": 1,
+    r"_remoteSubtitleTempFileName( '${info.id}_ep${index}_sc', sidecar.fileName, )":
+        1,
   },
-  'lib/src/pages/implementations/video_fushi_page.dart': <String>{
-    r"_remoteSubtitleTempFileName( '${info.id}_emb$streamIndex', track?.fileName ?? 'embedded_$streamIndex.srt', )",
-    r"_remoteSubtitleTempFileName('${info.id}_ep$index', fileName)",
-    r"_remoteSubtitleTempFileName( '${info.id}_ep${index}_sc', sidecar.fileName, )",
+  'lib/src/second_screen/second_screen_pipe.dart': <String, int>{r'$client': 1},
+  'lib/src/sync/font_sync.dart': <String, int>{
+    r"'font-sync-${DateTime.now().microsecondsSinceEpoch}'": 1,
   },
-  'lib/src/second_screen/second_screen_pipe.dart': <String>{r'$client'},
-  'lib/src/sync/font_sync.dart': <String>{
-    r"'font-sync-${DateTime.now().microsecondsSinceEpoch}'",
+  'lib/src/sync/ftp_sync_backend.dart': <String, int>{r'$name': 1},
+  'lib/src/sync/fushi_remote_lookup_client.dart': <String, int>{
+    r"'$digest.$extension'": 1,
   },
-  'lib/src/sync/ftp_sync_backend.dart': <String>{r'$name'},
-  'lib/src/sync/fushi_remote_lookup_client.dart': <String>{
-    r"'$digest.$extension'",
+  'lib/src/sync/obfuscating_sync_backend.dart': <String, int>{
+    r'_registryLockName': 1,
   },
-  'lib/src/sync/obfuscating_sync_backend.dart': <String>{r'_registryLockName'},
-  'lib/src/sync/sync_compare_dialog.dart': <String>{
-    r"'fushi-compare-audio-' '${DateTime.now().microsecondsSinceEpoch}.fushiaudio'",
-    r"'fushi-compare-${DateTime.now().microsecondsSinceEpoch}.epub'",
+  'lib/src/sync/sync_compare_dialog.dart': <String, int>{
+    r"'fushi-compare-audio-' '${DateTime.now().microsecondsSinceEpoch}.fushiaudio'":
+        1,
+    r"'fushi-compare-${DateTime.now().microsecondsSinceEpoch}.epub'": 1,
   },
-  'lib/src/sync/sync_orchestrator.dart': <String>{
-    r"'fushi_sync_$_tmpCounter$suffix'",
-    r"'fushi_sync_pull_$id$suffix'",
-    r"'fushi_remote_${DateTime.now().microsecondsSinceEpoch}.epub'",
-    r"'fushi_remote_audio_${DateTime.now().microsecondsSinceEpoch}.fushiaudio'",
+  'lib/src/sync/sync_orchestrator.dart': <String, int>{
+    r"'fushi_sync_$_tmpCounter$suffix'": 1,
+    r"'fushi_sync_pull_$id$suffix'": 1,
+    r"'fushi_remote_${DateTime.now().microsecondsSinceEpoch}.epub'": 1,
+    r"'fushi_remote_audio_${DateTime.now().microsecondsSinceEpoch}.fushiaudio'":
+        1,
   },
-  'lib/src/sync/sync_settings_schema/backup.part.dart': <String>{r'filename'},
-  'lib/src/utils/misc/fushi_share.dart': <String>{r'name'},
-  'lib/src/utils/misc/local_audio_db.dart': <String>{
-    r'local_audio_$key$ext',
-    r'local_audio_$legacyKey$ext',
+  'lib/src/sync/sync_settings_schema/backup.part.dart': <String, int>{
+    r'filename': 1,
   },
-  'lib/src/utils/misc/log_exporter.dart': <String>{r'$fileName'},
-  'lib/src/utils/misc/word_audio_cache.dart': <String>{r'$name'},
-  'lib/src/web_browser/tab_view/web_browser_downloader.dart': <String>{
-    r'fileName',
-    r"'$base ($i)$ext'",
+  'lib/src/utils/misc/fushi_share.dart': <String, int>{r'name': 1},
+  'lib/src/utils/misc/local_audio_db.dart': <String, int>{
+    r'local_audio_$key$ext': 1,
+    r'local_audio_$legacyKey$ext': 1,
+  },
+  'lib/src/utils/misc/log_exporter.dart': <String, int>{r'$fileName': 1},
+  'lib/src/utils/misc/word_audio_cache.dart': <String, int>{r'$name': 1},
+  'lib/src/web_browser/tab_view/web_browser_downloader.dart': <String, int>{
+    r'fileName': 1,
+    r"'$base ($i)$ext'": 1,
   },
 };
