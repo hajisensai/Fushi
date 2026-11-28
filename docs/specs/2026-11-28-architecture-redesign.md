@@ -211,7 +211,7 @@
 | 审计与核验 | 完成，原始结论在 `docs/reviews/2026-11-28-architecture-audit/` |
 | 本方案 | 已拍板（§4） |
 | 第 0 批 bug 修复 | 7 个已开 PR（#4615～#4621，BUG-5609～5615），2 条验证后不成立；遗留见 §6 |
-| 第 1 批 | 八条流第一轮已开 PR（#4623～#4626、#4628、#4630～#4632），独立审查 1 条通过、7 条要返修；返修进行中，见 §7 |
+| 第 1 批 | 八条流已开 PR（#4623～#4626、#4628、#4630～#4632）；返修后 5 条复审通过，F6、P1、O1 第二轮返修进行中，见 §7、§8 |
 | i18n 拆分（P5） | 等第 1 批的 PR 合完再做，避免与它们的 i18n 改动冲突 |
 | 第 2 批及以后 | 未开始 |
 
@@ -260,3 +260,24 @@
 - 凭据名单原来有两份且内容不一致（`PrefRedactionPolicy.sensitiveKeys` 与 `kCredentialPreferenceKeys`），登记表取并集。
 - 功能模块开关是第三种策略组合：不随 Profile、任何备份类别都不出境，但 ctl 读值不打码。单一 scope 枚举表达不了，策略必须是正交字段。
 - `analysis_server_plugin` 不能配 workspace 原来的 analyzer 13.3，版本不对时插件装不上且不报错；已升到 analyzer 14.7。
+
+## 8. 第 1 批返修后的状态与遗留归属
+
+第一轮返修（实现与复审都由独立代理做）之后：F1、D1、A1、C1、P2 复审通过；F6、P1、O1 还有未解决项，第二轮返修进行中。所有 PR 都没合并。
+
+要拍板的 9 条已写进拍板台（`design-arch-b1-*`）：F6 关库期间的三处生命周期变化、凭据形状兜底误伤内容键、约 20 个子系统目录登记成存储区域、封面按条目删除与 Anime4K 收编、app 与服务端目录布局统一、控制通道 HTTP 急切校验、互联 host 判门收到路由表、fsrs / p2p / web_core 硬依赖、两处按平台选外观。
+
+不需要拍板、归入后续工作流的遗留：
+
+- F2：读写改成 `prefs.get(PrefKey)`，让字符串键写不出来。动态拼键的调用点现在在守卫扫描面外，只有这一步能根治；`kKnownPreferenceKeys` 剩 529 个只登记名字的键随之迁完。
+- C2：`server.download.add` 的磁力参数「不带地址」的依据还在转发层的特例分支里，要收进参数类型；`page_backdrop` 这类枚举值来自 app 运行时枚举的操作，迁之前先定枚举放哪。
+- P1：`fushi_platform_dirs_via_app_paths` 的作用域扩到其余自有包；lint 门与 `flutter analyze` 步骤合并成一次分析（有 10 个守卫按步骤名引用那一步，要一起改）。
+- P2：`fushi/windows`、`fushi/linux` 的 `cmake_minimum_required` 抬到 3.19；golden-tests 与 ci-config-gate/guards 补齐主机测试库的 setup 步骤（现在记在只减不增清单里）。
+- F6：`dispose` 基线里的进程级存量、`initialise` 里的全局装配闭包，归 F7（启动装配拆分）。
+
+合并任务要照办的：
+
+- #4616（BUG-5613）先合，#4624 后合并 rebase；#4616 新增的 `storage_usage_service_test` 用例要跟两处改名（`entry.kind == StorageEntryKind.readOnly` → `entry.wireKind == 'readOnly'`；`scanCategories(...)` → 测试辅助 `scanWith(...)`）。
+- #4625 第一轮改过 `CLAUDE.md` 的操作目录规则那一行，与同批其它 PR 可能冲突。
+- `fushi/test/sync/interconnect_video_fingerprint_test.dart` 的「同一文件本机制卡也在等」在 24-suite 批里红过一次（`stop()` 10 秒超时），换机和单独重跑都绿，没有分型到根因；读 PR CI 时留意，确认是负载下的既有不稳定就按 BUG 流程单独立项。
+- #4631 的全量测试没在最终 HEAD 上整批跑过（约 450 个构造 AppModel 的测试），合并时的全量必须覆盖它。
