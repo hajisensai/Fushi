@@ -9,8 +9,6 @@
 /// 处理，名字像凭据的照旧按凭据拦（[PrefKeyRegistry.policyOf] 的形状兜底）。
 library;
 
-import 'package:fushi_audio/fushi_audio.dart'
-    show kLegacyBookmarksPrefKeyPrefix;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show kLyricsModeBookPrefDbPrefix;

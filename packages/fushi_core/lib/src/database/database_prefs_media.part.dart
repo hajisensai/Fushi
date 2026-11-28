@@ -3,6 +3,13 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 遗留书签偏好键族的前缀：`bookmarks_<旧 bookKey>`（书签进 `bookmarks` 表之前存在偏好
+/// 里，值是 JSON 列表；更早是 `bookmarks_<ttu_book_id>`）。旧 bookKey 由书名派生，所以这是
+/// 一个**内容键族**：读写它的两处（[_FushiDbPrefsMedia.migrateLegacyBookmarkPreferences]、
+/// fushi_audio 的 `BookmarkRepository`）与 app 偏好键登记表里的键族声明共用这个常量
+/// （BUG-5618）。键名冻结，不追改。
+const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -397,9 +404,9 @@ mixin _FushiDbPrefsMedia
     final Map<String, String> allPrefs = await getAllPrefs();
     await transaction(() async {
       for (final MapEntry<String, String> entry in allPrefs.entries) {
-        if (!entry.key.startsWith('bookmarks_')) continue;
+        if (!entry.key.startsWith(kLegacyBookmarksPrefKeyPrefix)) continue;
         final int? ttuBookId = int.tryParse(
-          entry.key.substring('bookmarks_'.length),
+          entry.key.substring(kLegacyBookmarksPrefKeyPrefix.length),
         );
         if (ttuBookId == null || entry.value.isEmpty) continue;
         final QueryRow countRow = await customSelect(

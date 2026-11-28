@@ -109,11 +109,6 @@ class Bookmark {
   };
 }
 
-/// 遗留书签偏好键族的前缀：`bookmarks_<旧 bookKey>`（v82 之前书签存在偏好里，值是
-/// JSON 列表）。旧 bookKey 由书名派生，所以这是一个**内容键族**，在 app 的偏好键登记表里
-/// 按这个常量登记（BUG-5618）。键名冻结，不追改。
-const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
-
 class BookmarkRepository {
   BookmarkRepository(this._db);
 
