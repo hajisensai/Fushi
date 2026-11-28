@@ -93,8 +93,10 @@ void main() {
     );
   });
 
-  test('子系统缓存进「缓存」类目：纯缓存进一键清缓存，朗读缓存逐条确认', () async {
+  test('子系统缓存进「缓存」类目：有自己删除协议的缓存经所有者逐条确认，不进一键清缓存', () async {
     writeFile(p.join(support.path, 'epub_image_index', 'abc.json'), 30);
+    // 缓存自己的锁文件：互斥协议本身，不是条目。
+    writeFile(p.join(support.path, 'epub_image_index', '.lock'), 0);
     writeFile(p.join(support.path, 'tts_cache', 'k1.json'), 5);
     writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
     writeFile(p.join(cache.path, 'scratch.tmp'), 7);
@@ -115,11 +117,16 @@ void main() {
       },
       <String, StorageEntryDeletability>{
         'cache/scratch.tmp': StorageEntryDeletability.cacheBulk,
-        'epub_image_index/abc.json': StorageEntryDeletability.cacheBulk,
+        // 整个插图索引缓存是一条明细：锁文件不成条目。
+        'epub_image_index': StorageEntryDeletability.confirm,
         // 整个朗读缓存是一条明细，不把按句哈希命名的文件逐个铺出来。
         'tts_cache': StorageEntryDeletability.confirm,
       },
     );
+    final StorageEntryUsage epub = entryOf(cacheUsage, 'epub_image_index');
+    expect(epub.bytes, 30);
+    expect(epub.itemCount, 1);
+    expect(epub.wireKind, EpubImageIndexStorageOwner.kWireKind);
     final StorageEntryUsage tts = entryOf(cacheUsage, 'tts_cache');
     expect(tts.bytes, 100);
     expect(tts.itemCount, 2);
@@ -129,7 +136,8 @@ void main() {
       isEmpty,
       reason: '登记到别的类目的 support 区域不再出现在「数据库」里',
     );
-    // 一键清缓存只收纯缓存：朗读缓存（重新合成要花额度）不在里面。
+    // 一键清缓存只收「删除 = 删路径」的纯缓存：朗读缓存（重新合成要花额度）与插图索引
+    // （删除要持它的目录锁）都不在里面。
     expect(
       <String>{
         for (final StorageEntryUsage e in buildStorageCacheClearPlan(
@@ -137,7 +145,22 @@ void main() {
         ).entries)
           e.label,
       },
-      <String>{'cache/scratch.tmp', 'epub_image_index/abc.json'},
+      <String>{'cache/scratch.tmp'},
+    );
+
+    // 插图索引的删除走缓存自己的清空原语：缓存文件没了，锁文件还在。
+    final StorageEntryDeleteOutcome epubOutcome = await deleteStorageEntry(
+      epub,
+    );
+    expect(epubOutcome.failure, isNull);
+    expect(epubOutcome.changed, isTrue);
+    expect(
+      File(p.join(support.path, 'epub_image_index', 'abc.json')).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(p.join(support.path, 'epub_image_index', '.lock')).existsSync(),
+      isTrue,
     );
 
     // 删除走缓存自己的清空原语，不是裸删路径。
@@ -150,14 +173,14 @@ void main() {
     );
   });
 
-  test('没有接朗读缓存所有者时，缓存目录按区域登记铺成逐条确认的子项', () async {
+  test('没有接朗读缓存所有者时，缓存目录只读（删除只经所有者的清空原语，不许裸删）', () async {
     writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
     final StorageCategoryUsage cacheUsage = (await scan(
       service(),
     ))[StorageCategoryId.cache]!;
     expect(
       entryOf(cacheUsage, 'tts_cache/k1.audio').deletability,
-      StorageEntryDeletability.confirm,
+      StorageEntryDeletability.no,
     );
   });
 

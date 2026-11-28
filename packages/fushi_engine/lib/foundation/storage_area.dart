@@ -518,13 +518,17 @@ enum EngineStorageArea implements StorageArea {
   ),
 
   /// EPUB 插图索引缓存 `<support>/epub_image_index/<sha1>.json`：按解压目录内容算出来的
-  /// 派生物，缺了现算，读写方不持有句柄。
+  /// 派生物，缺了现算。读 / 替换 / 删除走目录里的锁文件互斥（BUG-3519），所以**不是**
+  /// 「删路径」就能删的东西——区域级只读，条目枚举与清空原语由所有者给
+  /// （`measureEpubImageIndexCache` / `clearEpubImageIndexCache`：锁文件不是条目，清空
+  /// 在排他锁里做），存储页经所有者逐条确认删除、不进一键清缓存。
   epubImageIndex(
     id: 'epub_image_index',
     root: StorageRootId.support,
     relativePath: 'epub_image_index',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
   );
 
   const EngineStorageArea({

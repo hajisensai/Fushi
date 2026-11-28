@@ -173,7 +173,7 @@ void main() {
       ),
       'epub_image_index': (
         StorageCategoryId.cache,
-        StorageEntryDeletability.cacheBulk,
+        StorageEntryDeletability.no,
       ),
       'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
@@ -193,7 +193,7 @@ void main() {
         StorageCategoryId.models,
         StorageEntryDeletability.no,
       ),
-      'tts_cache': (StorageCategoryId.cache, StorageEntryDeletability.confirm),
+      'tts_cache': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'tts_cast': (StorageCategoryId.database, StorageEntryDeletability.no),
       'tts_render': (StorageCategoryId.database, StorageEntryDeletability.no),
       'tts_render_jobs.json': (
@@ -333,8 +333,6 @@ void main() {
       'card_source_drafts',
       'ocr_models',
       'asr_jobs',
-      'tts_cache',
-      'epub_image_index',
       'manga_upscale',
       'music_analysis',
       'fushidicts',
@@ -348,12 +346,7 @@ void main() {
           if (a.entryDeletability == StorageEntryDeletability.cacheBulk)
             a.relativePath,
       },
-      <String>{
-        'epub_image_index',
-        'manga_upscale',
-        'music_analysis',
-        'fushidicts',
-      },
+      <String>{'manga_upscale', 'music_analysis', 'fushidicts'},
     );
   });
 

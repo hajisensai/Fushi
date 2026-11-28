@@ -16,6 +16,11 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/asr/asr_job_tree.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart'
+    show
+        EpubImageIndexClearResult,
+        clearEpubImageIndexCache,
+        measureEpubImageIndexCache;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show kVideoSubtitleJobTree;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
@@ -831,7 +836,8 @@ class TtsCacheStorageOwner extends StorageAreaOwner
         owner: this,
         paths: <String>[root],
         bytes: files.fold<int>(0, (int sum, StorageChild f) => sum + f.bytes),
-        deletability: AppStorageArea.ttsCache.entryDeletability,
+        // 区域级登记是只读（没接所有者时不许裸删）；按条目放开是所有者的判定。
+        deletability: StorageEntryDeletability.confirm,
         itemCount: files.length,
       ),
     ];
@@ -862,6 +868,93 @@ class TtsCacheStorageOwner extends StorageAreaOwner
   Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async {
     await clear();
     return const StorageEntryDeleteOutcome(failure: null, changed: true);
+  }
+}
+
+// ── EPUB 插图索引缓存 ────────────────────────────────────────────────────────
+
+/// EPUB 插图索引缓存（`<support>/epub_image_index`）的所有者：整个缓存是一条明细。
+///
+/// 缓存的读 / 替换 / 删除走目录里的锁文件互斥（fushi_engine
+/// `epub_image_index_cache.dart`，BUG-3519），所以条目枚举与删除都用缓存自己的原语：
+/// 锁文件不是条目（不计数、不列出、不删），清空在排他锁里做——阅读器 / 书架插图库的
+/// 后台 isolate 正读着某本书的索引时，这里等它读完再删，不会留下「部分未删」，也不会
+/// 把互斥协议本身删掉。
+class EpubImageIndexStorageOwner extends StorageAreaOwner
+    implements StorageEntryOwner {
+  const EpubImageIndexStorageOwner({this.clear = _clearInBackground});
+
+  /// 清空缓存目录（真实现 fushi_engine `clearEpubImageIndexCache`，放后台 isolate：
+  /// 它会阻塞着等目录锁）。
+  final Future<EpubImageIndexClearResult> Function(String cacheDir) clear;
+
+  static Future<EpubImageIndexClearResult> _clearInBackground(
+    String cacheDir,
+  ) => Isolate.run(() => clearEpubImageIndexCache(Directory(cacheDir)));
+
+  /// 线上 `kind` 名。
+  static const String kWireKind = 'epubImageIndex';
+
+  @override
+  StorageCategoryId get category => EngineStorageArea.epubImageIndex.category;
+
+  @override
+  Set<StorageArea> get exhaustiveAreas => const <StorageArea>{
+    EngineStorageArea.epubImageIndex,
+  };
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = EngineStorageArea.epubImageIndex.pathUnder(
+      context.support.path,
+    );
+    final ({int count, int bytes}) usage = await context.run(
+      () => measureEpubImageIndexCache(Directory(root)),
+    );
+    if (usage.count == 0) return const <StorageClaim>[];
+    return <StorageClaim>[
+      StorageClaim(
+        id: root,
+        label: p.basename(root),
+        owner: this,
+        paths: <String>[root],
+        bytes: usage.bytes,
+        // 区域级登记是只读（没接所有者时不许裸删）；按条目放开是所有者的判定。
+        deletability: StorageEntryDeletability.confirm,
+        itemCount: usage.count,
+      ),
+    ];
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => kWireKind;
+
+  @override
+  String titleOf(StorageEntryUsage entry) =>
+      t.storage_entry_epub_image_index_label;
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) => StorageDeletePrompt(
+    body: t.storage_entry_delete_epub_image_index_confirm_body,
+  );
+
+  @override
+  String? blockedReasonOf(StorageEntryUsage entry) => null;
+
+  @override
+  Listenable? get blockStatus => null;
+
+  /// 删除走缓存自己的清空原语（持目录锁），不是裸删路径。
+  @override
+  bool get deletesPlainFiles => false;
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async {
+    final EpubImageIndexClearResult result = await clear(entry.paths.single);
+    return StorageEntryDeleteOutcome(
+      failure: result.failures.isEmpty ? null : result.failures.join('; '),
+      changed: result.deleted > 0,
+    );
   }
 }
 

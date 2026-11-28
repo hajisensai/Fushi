@@ -324,16 +324,17 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 朗读合成音频缓存 `<support>/tts_cache`（`TtsAudioCache`：缺了重新合成）。重新合成云端
-  /// 声音要花额度，所以逐条确认、不进一键清缓存；正在朗读 / 制卡引用着的条目由它的
-  /// 所有者（`TtsCacheStorageOwner`）拦住。
+  /// 朗读合成音频缓存 `<support>/tts_cache`（`TtsAudioCache`：缺了重新合成）。正在朗读 /
+  /// 制卡引用着的句子被缓存自己钉着，裸删路径会删掉正在用的音频——区域级只读，删除只
+  /// 经它的所有者（`TtsCacheStorageOwner`：走缓存自己的清空原语，逐条确认；重新合成
+  /// 云端声音要花额度，所以不进一键清缓存）。
   ttsCache(
     id: 'tts_cache',
     root: StorageRootId.support,
     relativePath: 'tts_cache',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
-    deletabilityOverride: StorageEntryDeletability.confirm,
+    deletabilityOverride: StorageEntryDeletability.no,
   ),
 
   /// 有声书 / 漫画有声的选角与台本 `<support>/tts_cast`（用户做的）。
