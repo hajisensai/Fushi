@@ -401,12 +401,14 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
     for (final String sub in const <String>['lib', 'bin']) {
       final Directory tree = Directory(p.join(repoRoot.path, dir, sub));
       if (!tree.existsSync()) continue;
-      for (final FileSystemEntity e in tree.listSync(recursive: true)) {
-        if (e is! File) continue;
-        final String nested = p
-            .relative(e.path, from: repoRoot.path)
-            .replaceAll(r'\', '/');
-        switch (p.basename(e.path)) {
+      // 目录枚举顺序因平台而异，排过序报告才稳定。
+      final List<String> files = <String>[
+        for (final FileSystemEntity e in tree.listSync(recursive: true))
+          if (e is File)
+            p.relative(e.path, from: repoRoot.path).replaceAll(r'\', '/'),
+      ]..sort();
+      for (final String nested in files) {
+        switch (p.posix.basename(nested)) {
           case 'analysis_options.yaml':
             problems.add(
               '$nested: 嵌套的 analysis_options.yaml 会顶掉 $dir 的 plugins 段，'
