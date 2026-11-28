@@ -17,7 +17,11 @@ What is pinned:
     to reach that implementation with the same inputs -- this is a wiring check, not two
     implementations compared;
   * the key changes when an external source changes (BUG-4988), and does not change for a Markdown edit;
-  * uncommitted input changes make `key --require-clean` refuse (exit 3, no output).
+  * uncommitted input changes make `key --require-clean` refuse (exit 3, no output);
+  * every cargo feature a host test library is built around is checked on the artifact
+    (`host-test-checks`), and a crate that names a feature without a `verify_<feature>.sh` fails `check`;
+  * tool/native_libs.ps1 seeds a library through a per-call temp name and one atomic rename (replayed
+    with concurrent processes).
 """
 
 from __future__ import annotations
@@ -337,6 +341,70 @@ class RegistryRulesTest(FixtureTest):
             [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}"],
         )
 
+    def test_host_test_checks_cover_every_feature_of_every_library(self) -> None:
+        for crate in self.registry["crates"]:
+            name = crate["name"]
+            crate["platforms"] = {"linux": {"artifact": f"lib{name}.so", "required": "always", "bundled_by": "app"}}
+        self.registry["crates"][0]["server"] = True
+        self.write_registry()
+
+        def rows(*args: str) -> List[List[str]]:
+            return [line.split("\t") for line in self.tool("host-test-checks", *args).stdout.decode().splitlines()]
+
+        plain = "native/fushi_b/prebuilt/linux-x64/libfushi_b.so"
+        audited = "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so"
+        # fushi_a has no test build settings: nothing to check. fushi_b: the plain library carries the
+        # test feature and not the audit, the audited variant carries both.
+        self.assertEqual(
+            rows("linux"),
+            [
+                ["native/fushi_b/verify_raw_sql.sh", plain, "present"],
+                ["native/fushi_b/verify_id_audit.sh", plain, "absent"],
+                ["native/fushi_b/verify_raw_sql.sh", audited, "present"],
+                ["native/fushi_b/verify_id_audit.sh", audited, "present"],
+            ],
+        )
+        self.assertEqual(rows("linux", "--server"), [])
+        self.assertEqual(self.tool("host-test-checks", "android", check=False).returncode, 1)
+
+        # No audited variant: only the plain library, only the test features.
+        self.registry["crates"][1]["id_audit"] = False
+        self.write_registry()
+        self.assertEqual(rows("linux"), [["native/fushi_b/verify_raw_sql.sh", plain, "present"]])
+
+    def test_real_host_test_checks_are_not_empty(self) -> None:
+        # The real registry: every platform checks the test feature on both libraries of the crate that has one.
+        for platform in native_crates.HOST_PLATFORMS:
+            out = run([sys.executable, str(TOOL), "host-test-checks", platform], ROOT).stdout.decode().splitlines()
+            rows = [line.split("\t") for line in out]
+            self.assertTrue(rows, platform)
+            for script, lib, want in rows:
+                self.assertTrue((ROOT / script).is_file(), script)
+                self.assertIn(want, ("absent", "present"))
+            declared = [
+                (c, f)
+                for c in native_crates.load(ROOT)
+                if c.host_test_lib
+                for f in c.test_features.split(",")
+                if f
+            ]
+            self.assertTrue(declared)
+            for c, feature in declared:
+                hits = [r for r in rows if r[0] == f"{c.dir}/verify_{feature}.sh" and r[2] == "present"]
+                self.assertEqual(len(hits), 2 if c.id_audit else 1, f"{platform} {c.name} {feature}")
+
+    def test_feature_without_an_artifact_check_fails_check(self) -> None:
+        self.write("native/fushi_b/Cargo.toml", '[package]\nname = "fushi_b"\n\n[features]\nraw_sql = []\nid_audit = []\n')
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_b")
+        problems = "\n".join(native_crates._check_build_contract(self.tmp, crate))
+        self.assertIn("native/fushi_b/verify_raw_sql.sh does not exist", problems)
+        self.assertIn("native/fushi_b/verify_id_audit.sh does not exist", problems)
+        self.write("native/fushi_b/verify_raw_sql.sh", "# usage: <binary> absent|present\n")
+        self.write("native/fushi_b/verify_id_audit.sh", "# usage: <binary> yes|no\n")
+        problems = "\n".join(native_crates._check_build_contract(self.tmp, crate))
+        self.assertNotIn("verify_raw_sql.sh", problems)
+        self.assertIn("native/fushi_b/verify_id_audit.sh does not take absent|present", problems)
+
     def test_build_env_names_come_from_the_crate(self) -> None:
         def env(*args: str) -> List[str]:
             return self.tool("build-env", *args).stdout.decode().split()
@@ -362,6 +430,8 @@ class RegistryRulesTest(FixtureTest):
 
         self.write("native/fushi_b/b.sh", 'cargo build --features "$FUSHI_B_FEATURES" # FUSHI_B_ID_AUDIT_VARIANT\n')
         self.write("native/fushi_b/b.ps1", "param([switch]$IdAudit)\ncargo build --features $env:FUSHI_B_FEATURES\n")
+        for feature in ("raw_sql", "id_audit"):
+            self.write(f"native/fushi_b/verify_{feature}.sh", "# usage: <binary> absent|present\n")
         self.assertEqual(native_crates._check_build_contract(self.tmp, crate), [])
 
     def test_undeclared_cargo_feature_fails_check(self) -> None:
@@ -423,6 +493,101 @@ class WiringRatchetTest(FixtureTest):
         self.assertIn("wiring --shrink", problems[0])
         self.tool("wiring", "--shrink")
         self.assertEqual(native_crates.check_wiring(self.tmp, crates), [])
+
+
+# Seeds one destination from several processes at once with the helper functions of tool/native_libs.ps1
+# (dot-sourced from its AST: the script's main part must not run).
+SEED_RACE_PS1 = r"""
+param([string]$Script, [string]$Work, [switch]$Worker, [int]$Count = 6, [int]$Rounds = 15)
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "parse errors: $($errors | Out-String)" }
+$wanted = 'Get-NativeStampPath', 'New-NativeTempPath', 'Move-NativeFileIntoPlace', 'Copy-NativeFileIntoPlace'
+$defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) |
+        Where-Object { $wanted -contains $_.Name })
+if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
+. ([scriptblock]::Create((($defs | ForEach-Object { $_.Extent.Text }) -join "`n")))
+
+$src = Join-Path $Work 'src\lib.bin'
+$jni = Join-Path $Work 'wt\native\x\prebuilt\android\arm64-v8a\lib.so'
+$desktop = Join-Path $Work 'wt\native\x\prebuilt\windows-x64\lib.dll'
+if ($Worker) {
+    trap { Add-Content -LiteralPath (Join-Path $Work 'errors.log') -Value "$PID $($_.Exception.Message)"; exit 1 }
+    for ($i = 0; $i -lt $Rounds; $i++) {
+        if (-not (Copy-NativeFileIntoPlace -Source $src -Lib $jni)) { throw 'not copied' }
+        if (-not (Copy-NativeFileIntoPlace -Source $src -Lib $desktop -Accept { $true })) { throw 'not copied' }
+    }
+    exit 0
+}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $src) | Out-Null
+$bytes = New-Object byte[] (2MB)
+(New-Object Random 7).NextBytes($bytes)
+[IO.File]::WriteAllBytes($src, $bytes)
+# A copy the caller rejects leaves nothing behind.
+if (Copy-NativeFileIntoPlace -Source $src -Lib $jni -Accept { $false }) { throw 'rejected copy was installed' }
+if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
+$procs = 1..$Count | ForEach-Object {
+    Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Script', $Script, '-Work', $Work, '-Worker')
+}
+$procs | Wait-Process
+$want = (Get-FileHash -LiteralPath $src).Hash
+"failed=$(@($procs | Where-Object { $_.ExitCode -ne 0 }).Count)"
+"jni=$((Get-FileHash -LiteralPath $jni).Hash -eq $want)"
+"desktop=$((Get-FileHash -LiteralPath $desktop).Hash -eq $want)"
+"jni_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $jni) | ForEach-Object Name) -join ',')"
+"desktop_dir=$((Get-ChildItem -LiteralPath (Split-Path -Parent $desktop) | ForEach-Object Name) -join ',')"
+"stamps_dir=$((Get-ChildItem -LiteralPath (Join-Path $Work 'wt\native\x\prebuilt\android-stamps\arm64-v8a') | ForEach-Object Name) -join ',')"
+"""
+
+
+class NativeLibsSeedingTest(unittest.TestCase):
+    """tool/native_libs.ps1 puts a library in place under a per-call temp name and one atomic rename.
+
+    Two prepares of the same worktree at once (two heavy runs, two dist prepares) used to write the
+    same `<library>.seeding` file: the later Copy-Item died with an IOException and the worker was
+    dropped. The harness replays exactly that, with real processes.
+    """
+
+    def test_no_fixed_temp_name_is_left(self) -> None:
+        text = (ROOT / "tool" / "native_libs.ps1").read_text(encoding="utf-8-sig")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        # Every temp path comes from New-NativeTempPath, every move into place from Move-NativeFileIntoPlace.
+        self.assertNotIn(".seeding", code)
+        self.assertNotIn("Move-Item", code)
+        self.assertEqual(code.count("$PID"), 0)
+        self.assertEqual(code.count("[Guid]::NewGuid()"), 1)
+
+    def test_concurrent_seeding_of_one_library(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("tool/native_libs.ps1 only runs on Windows hosts (atomic replace is a Win32 call)")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        tmp = Path(tempfile.mkdtemp(prefix="native-libs-seed-"))
+        try:
+            harness = tmp / "seed_race.ps1"
+            harness.write_text(SEED_RACE_PS1, encoding="utf-8-sig")
+            work = tmp / "work"
+            work.mkdir()
+            done = run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness),
+                 "-Script", str(ROOT / "tool" / "native_libs.ps1"), "-Work", str(work)],
+                tmp,
+                check=False,
+            )
+            errors = (work / "errors.log").read_bytes().decode("mbcs", "replace") if (work / "errors.log").exists() else ""
+            self.assertEqual(done.returncode, 0, done.stderr.decode("mbcs", "replace") + errors)
+            out = dict(line.split("=", 1) for line in done.stdout.decode("mbcs", "replace").splitlines() if "=" in line)
+            self.assertEqual(out.get("failed"), "0", errors)
+            self.assertEqual((out.get("jni"), out.get("desktop")), ("True", "True"))
+            # Nothing but the library: prebuilt/android/ is a gradle jniLibs source directory, a stray
+            # temp file there would be packaged.
+            self.assertEqual(out.get("jni_dir"), "lib.so")
+            self.assertEqual(out.get("desktop_dir"), "lib.dll")
+            self.assertEqual(out.get("stamps_dir"), "")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
