@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 /// - 两条出 iOS 包的 workflow 在 Runner 上同时跑 fushi_p2p / fushi_fsrs / fushi_compute 的
 ///   verify_abi.sh；
 /// - iOS Runner（主二进制 / xcarchive）的每条 ffsrs_* 核对旁都有同参数的 fwc_* 与 frwkv_*
-///   （RWKV 排程推理，硬依赖；其 Runner 构建阶段由 fushi_rwkv_hard_dependency_guard_test 钉）核对；
+///   （RWKV 排程推理，硬依赖；其 Runner 构建阶段由 native_crate_registry_guard_test 钉）核对；
 /// - fushi_compute 是硬依赖：Runner 有一个在编译前跑 `check_native_libs.sh` 的构建阶段，
 ///   伞形库缺失（`#include?` 静默缺席）或是不含 `ffc_*` 的旧件时让构建失败。
 void main() {

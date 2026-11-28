@@ -618,7 +618,7 @@ crate 的 AES 指令，跳过）。
 
 `.github/actions/setup-fushi-compute`：Rust / cargo-ndk 版本取 `native-store-names/names.sh` 的
 `P2P_RUST` / `CARGO_NDK`，按 runner 平台编库并把 `FUSHI_COMPUTE_LIB` 写进后续步骤（可选同时编
-Android ABI）。守卫 `fushi/test/build/fushi_compute_hard_dependency_guard_test.dart`。
+Android ABI）。守卫 `fushi/test/build/native_crate_registry_guard_test.dart`。
 
 ## 本地开发前提
 

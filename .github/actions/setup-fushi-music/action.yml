@@ -8,7 +8,7 @@ description: >-
 # Why: fushi_music is a HARD dependency of the app's music module (no Dart fallback). Same shape
 # as .github/actions/setup-fushi-rwkv; jobs that build the app use it right after
 # setup-fushi-rwkv with the same inputs (guard:
-# fushi/test/build/fushi_music_hard_dependency_guard_test.dart). Toolchain pin read from
+# fushi/test/build/native_crate_registry_guard_test.dart). Toolchain pin read from
 # .github/actions/native-store-names/names.sh like the other crates; no rust-cache (quota).
 inputs:
   host:
