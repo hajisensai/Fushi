@@ -377,7 +377,7 @@ void main() {
     expect(zh, isNot(contains('热键')));
   });
 
-  test('阶段F/G：搜索面包屑在分区与分类同名时去重', () {
+  test('阶段F/G：搜索结果的位置行在分区与分类同名时去重', () {
     SettingsSearchEntry make(String dest, String? section) {
       return SettingsSearchEntry(
         destination: SettingsDestination(
@@ -391,12 +391,13 @@ void main() {
       );
     }
 
-    // 分区名为空 / 与分类同名 → 只显示分类（消灭「系统 › 系统」整类重复）。
-    expect(settingsSearchBreadcrumb(make('系统', '系统')), '系统');
-    expect(settingsSearchBreadcrumb(make('系统', null)), '系统');
-    expect(settingsSearchBreadcrumb(make('系统', '')), '系统');
-    // 分区名有独立含义 → 拼成「分类 › 分区」。
-    expect(settingsSearchBreadcrumb(make('系统', '更新')), '系统 › 更新');
+    // 结果按分类分组展示，位置行不重复分类名：分区名为空 / 与分类同名 → 空串
+    // （消灭「系统 › 系统」整类重复）。
+    expect(settingsSearchLocation(make('系统', '系统')), '');
+    expect(settingsSearchLocation(make('系统', null)), '');
+    expect(settingsSearchLocation(make('系统', '')), '');
+    // 分区名有独立含义 → 只显示分区。
+    expect(settingsSearchLocation(make('系统', '更新')), '更新');
   });
 }
 
