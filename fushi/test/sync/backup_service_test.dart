@@ -305,6 +305,84 @@ void main() {
       }
     });
 
+    // BUG-5618：凭据形状兜底以前不看登记，书的标识 / 书名里带 secret / token /
+    // password 的那一本，听书进度键与改名键在导出时被当成凭据整行剔掉。
+    test('createBackup 保留标识里带 secret / token / password 的书的听书进度与改名'
+        '（BUG-5618）', () async {
+      final dbDir = await Directory.systemTemp.createTemp('backup_shape_');
+      final onDiskDb = FushiDatabase(dbDir.path);
+      const Map<String, String> contentPrefs = <String, String>{
+        'audiobook_pos_The Secret Garden': 'i:123456',
+        'audiobook_pos_at_The Secret Garden': 'i:1700000000000',
+        'audiobook_pos_reader_ttu/hoshi://book/token-ring': 'i:42',
+        'audiobook_pos_Password Recovery 101': 'i:7',
+        'audiobook_speed_The Secret Garden': 'd:1.5',
+        'src:reader_fushi:override_title://fushi://book/The Secret Garden':
+            's:秘密の花園',
+        'src:reader_fushi:override_title://fushi://book/api_key_cookbook':
+            's:API キー入門',
+        'video_watch_coverage_video/My Secret Password - S01E01': 's:[[0,417]]',
+        'video_volume_video/Token Ring - S01E01': 'd:80.0',
+      };
+      // 真凭据（声明成凭据的键族、未登记但名字像凭据的键、开放命名空间里的凭据名）
+      // 照旧不出境。
+      const Map<String, String> credentialPrefs = <String, String>{
+        'media_source_secret_42': 's:{"password":"pw"}',
+        'some_future_api_key': 's:KEY',
+        'src:some_source:api_token': 's:TOKEN',
+      };
+      try {
+        for (final MapEntry<String, String> e in <MapEntry<String, String>>[
+          ...contentPrefs.entries,
+          ...credentialPrefs.entries,
+        ]) {
+          await onDiskDb.setPref(e.key, e.value);
+        }
+
+        final service = BackupService(
+          db: onDiskDb,
+          dbDirectory: dbDir.path,
+          appVersion: '2.0.0',
+        );
+        final outputPath = '${tmpDir.path}/shape_test.zip';
+        await service.createBackup(outputPath);
+
+        final archive = ZipDecoder().decodeBytes(
+          await File(outputPath).readAsBytes(),
+        );
+        final dbBytes = archive.findFile('fushi.db')!.content as List<int>;
+        final restoreDir = await Directory.systemTemp.createTemp(
+          'backup_shape_r_',
+        );
+        await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
+        final restored = FushiDatabase(restoreDir.path);
+        try {
+          for (final MapEntry<String, String> e in contentPrefs.entries) {
+            expect(
+              await restored.getPref(e.key),
+              e.value,
+              reason: '${e.key} 是内容键，必须进备份',
+            );
+          }
+          for (final String key in credentialPrefs.keys) {
+            expect(
+              await restored.getPref(key),
+              isNull,
+              reason: '$key 是凭据，不得出境',
+            );
+          }
+        } finally {
+          await restored.close();
+          if (restoreDir.existsSync()) {
+            await cleanupTempDir(restoreDir);
+          }
+        }
+      } finally {
+        await onDiskDb.close();
+        if (dbDir.existsSync()) await cleanupTempDir(dbDir);
+      }
+    });
+
     test(
       'createBackup strips dictionary state without touching source DB',
       () async {
