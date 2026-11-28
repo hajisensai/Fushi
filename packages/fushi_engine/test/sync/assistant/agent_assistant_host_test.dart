@@ -301,7 +301,7 @@ void main() {
         _reply('task seen'),
       ]);
       final List<String> persisted = <String>[];
-      final OpTaskWatcher tasks = OpTaskWatcher();
+      final OpTaskWatcher tasks = OpTaskWatcher(opOf: (String _) => null);
       final ({AgentAssistantHost host, _Toolbox toolbox, List<int> released})
       parts = _host(llm, persisted: persisted, tasks: tasks);
       final HostAssistantSession session = await parts.host.open(

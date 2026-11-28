@@ -84,6 +84,7 @@ class AgentSessionParts {
   /// 工具箱的长任务轮询（没有长任务的工具箱不给）。装配方只交出这个对象：结束通知
   /// 由 [AgentAssistantHost] 接到 [AgentAssistantHostSession.continueAfterOpTask]
   /// （只认本场会话、出错记日志、跑完存档）——装配方拿不到会话对象，绕不开这条路径。
+  /// 续接存档会话时 host 也用它重新盯存档里仍是 running 的任务。
   final OpTaskWatcher? tasks;
 
   /// 会话关闭时调用（释放模型客户端、停任务轮询…）。
@@ -336,6 +337,9 @@ class AgentAssistantHost
             ),
           );
         };
+    final OpTaskWatcher? tasks = parts.tasks;
+    // 续接的会话带着存档里仍是 running 的任务：重新盯（新开的会话没有，空转）。
+    if (tasks != null) rewatchAgentSessionOpTasks(session, tasks);
     return hosted;
   }
 

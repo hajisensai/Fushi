@@ -697,9 +697,7 @@ void main() {
       final ServerAgentToolbox polling = ServerAgentToolbox(
         invoker: toolbox.invoker,
         db: db,
-        taskWatcher: OpTaskWatcher(
-          pollInterval: const Duration(milliseconds: 5),
-        ),
+        taskPollInterval: const Duration(milliseconds: 5),
       );
       polling.tasks.onFinished =
           (String sessionId, String opId, String taskId, OpTaskStatus status) =>
@@ -751,9 +749,7 @@ void main() {
       final ServerAgentToolbox polling = ServerAgentToolbox(
         invoker: toolbox.invoker,
         db: db,
-        taskWatcher: OpTaskWatcher(
-          pollInterval: const Duration(milliseconds: 5),
-        ),
+        taskPollInterval: const Duration(milliseconds: 5),
       );
       polling.tasks.onFinished =
           (String sessionId, String opId, String taskId, OpTaskStatus status) =>

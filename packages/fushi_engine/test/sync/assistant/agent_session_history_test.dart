@@ -2,6 +2,15 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        CtlFailure,
+        FushiOp,
+        OpArgs,
+        OpRisk,
+        OpSpec,
+        OpTaskStatus,
+        OpTaskWatcher;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
@@ -455,6 +464,226 @@ void main() {
     expect(live.contains('rm1'), isFalse);
     await s.close();
     expect(history.rows, isEmpty, reason: '关闭收尾不把删掉的会话写回');
+  });
+
+  group('续接时重新盯存档里仍是 running 的长任务', () {
+    const OpSpec job = OpSpec(
+      id: 'download.add',
+      method: 'POST',
+      pattern: '/api/admin/downloads',
+      summary: 'Start a download.',
+      risk: OpRisk.irreversible,
+      longRunning: true,
+    );
+    late Future<OpTaskStatus> Function(String taskId) status;
+    late int reads;
+    late List<OpTaskWatcher> watchers;
+
+    setUp(() {
+      reads = 0;
+      watchers = <OpTaskWatcher>[];
+    });
+
+    // 与真实装配同形：每开一场会话一个工具箱 / 一个轮询，会话关闭时停掉。
+    AgentAssistantHost taskHost() => AgentAssistantHost(
+      blocker: () async => null,
+      source: 'test',
+      history: history,
+      live: live,
+      newSessionId: () => 'rm${nextId++}',
+      open: (String locale) async {
+        final FushiOp op = job.bind(
+          handler: (OpArgs args) async => null,
+          taskStatus: (String taskId) {
+            reads++;
+            return status(taskId);
+          },
+        );
+        final OpTaskWatcher tasks = OpTaskWatcher(
+          opOf: (String id) => id == op.id ? op : null,
+          pollInterval: const Duration(milliseconds: 5),
+        );
+        watchers.add(tasks);
+        return AgentSessionParts(
+          llm: llm,
+          toolbox: _Toolbox(),
+          tasks: tasks,
+          release: tasks.dispose,
+        );
+      },
+    );
+
+    /// 说过一句、存档里带一条仍是 running 的长任务条目的 rm1（任务是那场对话里
+    /// 起的，存档时还没结束）。
+    Future<void> archiveWithRunningTask(AgentAssistantHost h) async {
+      await (await talk(h, _phone, '下第三集')).close();
+      final AgentArchivedSession row = history.rows['rm1']!;
+      history.rows['rm1'] = AgentArchivedSession(
+        id: row.id,
+        title: row.title,
+        scene: row.scene,
+        originPeerId: row.originPeerId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        totalTokens: row.totalTokens,
+        payload: <String, Object?>{
+          ...row.payload,
+          'entries': <Object?>[
+            ...row.payload['entries']! as List,
+            <String, Object?>{
+              'id': 'rm1-task',
+              'kind': 'toolCall',
+              'createdAt': 1,
+              'toolName': 'download.add',
+              'status': 'done',
+              'taskId': 't1',
+              'taskState': 'running',
+            },
+          ],
+        },
+      );
+    }
+
+    Future<HostAssistantSession> resume(AgentAssistantHost h) => h.resume(
+      kHostAssistantFeatureAgent,
+      'rm1',
+      locale: 'zh',
+      caller: _phone,
+    );
+
+    Map<String, Object?> entryOf(List<Object?> entries, String id) =>
+        Map<String, Object?>.from(
+          entries.firstWhere((Object? e) => (e! as Map)['id'] == id)! as Map,
+        );
+
+    String? archivedTaskState() =>
+        entryOf(
+              history.rows['rm1']!.payload['entries']! as List,
+              'rm1-task',
+            )['taskState']
+            as String?;
+
+    List<Map<String, Object?>> noticesOf(HostAssistantSession s) =>
+        <Map<String, Object?>>[
+          for (final Object? e in s.snapshot()['entries']! as List)
+            if ((e! as Map)['errorCode'] == AgentStopCode.taskFinished)
+              Map<String, Object?>.from(e as Map),
+        ];
+
+    test('任务在存档后结束：续接后条目进终态、插通知、自动续一轮并落盘', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'ep3.mkv downloaded',
+      );
+      final HostAssistantSession resumed = await resume(h);
+      await _until(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:a2'),
+      );
+      expect(
+        entryOf(
+          resumed.snapshot()['entries']! as List,
+          'rm1-task',
+        )['taskState'],
+        'done',
+      );
+      final Map<String, Object?> notice = noticesOf(resumed).single;
+      expect(notice['toolName'], 'download.add');
+      expect(notice['status'], 'done');
+      expect(notice['text'], 'ep3.mkv downloaded');
+      expect(llm.seen, hasLength(2), reason: '没有客户端动作也续了一轮');
+      expect(
+        llm.seen.last.last.content,
+        allOf(contains('Background task update'), contains('t1')),
+      );
+      // 落盘：存档里那条不再是 running，下次续接不会再问一遍。
+      await _until(() => archivedTaskState() == 'done');
+      await resumed.close();
+      final int readsAtClose = reads;
+      final HostAssistantSession again = await resume(h);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose, reason: '已是终态的任务不再盯');
+      expect(llm.seen, hasLength(2));
+      await again.close();
+    });
+
+    test('任务已不存在（host 重启后任务表清空 → 状态路由 404）：按失败收尾、续一轮并落盘', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async =>
+          throw CtlFailure.notFound('no task $taskId');
+      final HostAssistantSession resumed = await resume(h);
+      await _until(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:a2'),
+      );
+      expect(
+        entryOf(
+          resumed.snapshot()['entries']! as List,
+          'rm1-task',
+        )['taskState'],
+        'failed',
+      );
+      expect(noticesOf(resumed).single['status'], 'failed');
+      expect(noticesOf(resumed).single['text'], 'no task t1');
+      await _until(() => archivedTaskState() == 'failed');
+      await resumed.close();
+    });
+
+    test('任务还在跑：续接两次（同一台设备接管）只有一条轮询；结束只续一轮；关闭后不再轮询', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      bool terminal = false;
+      status = (String taskId) async =>
+          OpTaskStatus(terminal: terminal, succeeded: true, summary: 'ok');
+      final HostAssistantSession first = await resume(h);
+      await _until(() => reads >= 2);
+      expect(noticesOf(first), isEmpty);
+      // 还盯着时同一台设备又续接：旧连接被接管，它那条轮询随之停掉。
+      final HostAssistantSession second = await resume(h);
+      expect((first as AgentAssistantHostSession).isClosed, isTrue);
+      // watchers：[开那场, 第一次续接, 第二次续接]。
+      expect(
+        <int>[for (final OpTaskWatcher w in watchers) w.watchCount],
+        <int>[0, 0, 1],
+      );
+      expect(llm.seen, hasLength(1), reason: '任务没结束，不发模型请求');
+
+      terminal = true;
+      await _until(
+        () =>
+            second.snapshot()['running'] == false &&
+            _texts(second).contains('assistant:a2'),
+      );
+      expect(noticesOf(second), hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(llm.seen, hasLength(2), reason: '同一个任务只续一轮');
+
+      await second.close();
+      final int readsAtClose = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose);
+      expect(watchers.every((OpTaskWatcher w) => w.watchCount == 0), isTrue);
+    });
+
+    test('还在跑的任务：关闭会话（没等到结束）后不再轮询，条目留在 running 等下次续接', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(terminal: false);
+      final HostAssistantSession resumed = await resume(h);
+      await _until(() => reads >= 2);
+      await resumed.close();
+      final int readsAtClose = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose);
+      expect(llm.seen, hasLength(1));
+      expect(archivedTaskState(), 'running');
+    });
   });
 
   group('路由', () {

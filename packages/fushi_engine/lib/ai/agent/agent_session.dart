@@ -881,11 +881,20 @@ class AgentSession {
   /// 本场做过、还能撤销的写操作数。
   int get undoableCount => entries.where((AgentEntry e) => e.canUndo).length;
 
-  /// 还在跑的长任务 id。
-  List<String> get runningTaskIds => <String>[
-    for (final AgentEntry e in entries)
-      if (e.taskId != null && e.taskState == 'running') e.taskId!,
-  ];
+  /// 还在跑的长任务（每个任务一条）：哪个操作起的、任务 id。会话从存档读回时
+  /// 据此重新盯（`rewatchAgentSessionOpTasks`）——条目的 running 只是存档那一刻
+  /// 的读数，任务之后的下场要重新去问。
+  List<({String opId, String taskId})> get runningTasks {
+    final Set<String> seen = <String>{};
+    return <({String opId, String taskId})>[
+      for (final AgentEntry e in entries)
+        if (e.taskId case final String taskId
+            when e.taskState == 'running' &&
+                e.toolName != null &&
+                seen.add(taskId))
+          (opId: e.toolName!, taskId: taskId),
+    ];
+  }
 
   /// 等本轮结束再报告的任务结果（任务在模型还在说话时结束）。随存档落盘：
   /// 这一轮没跑完进程就没了时，读回后随下一句话交给模型（[send]）。

@@ -95,10 +95,14 @@ class AiAgentToolbox
     this.resident = kAiAgentResidentOps,
     this.promptNotes = kAiAgentOpPromptNotes,
     List<AiAgentAppSkill>? skills,
-    OpTaskWatcher? taskWatcher,
+    Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
   }) : _clock = clock ?? DateTime.now,
        _skills = skills ?? buildAiAgentSkills(),
-       tasks = taskWatcher ?? OpTaskWatcher(clock: clock);
+       tasks = OpTaskWatcher(
+         opOf: (String id) => invoker.catalog[id],
+         clock: clock,
+         pollInterval: taskPollInterval,
+       );
 
   final List<AiAgentAppSkill> _skills;
 

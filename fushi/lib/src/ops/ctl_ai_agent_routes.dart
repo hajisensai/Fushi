@@ -50,7 +50,9 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
           throw CtlFailure.notFound('没有这场对话：$resumeId');
         }
       }
-      if (controller.running) {
+      // 只挡用户自己的上一句；长任务结束后的自动续轮（续接带未完成任务的对话时
+      // 立刻就有一轮）不挡，这句话排在它后面。
+      if (controller.sending) {
         throw const CtlFailure.conflict('上一句还在执行');
       }
       final AgentSession agent = controller.ensureSession(scene: 'cli');

@@ -88,9 +88,13 @@ class ServerAgentToolbox implements AgentToolbox {
     required this.db,
     DateTime Function()? clock,
     this.resident = kServerAgentResidentOps,
-    OpTaskWatcher? taskWatcher,
+    Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
   }) : _clock = clock ?? DateTime.now,
-       tasks = taskWatcher ?? OpTaskWatcher(clock: clock);
+       tasks = OpTaskWatcher(
+         opOf: (String id) => invoker.catalog[id],
+         clock: clock,
+         pollInterval: taskPollInterval,
+       );
 
   /// 长任务轮询；结束时经 [OpTaskWatcher.onFinished] 通知。
   final OpTaskWatcher tasks;
@@ -314,7 +318,7 @@ AgentAssistantHost createServerAgentAssistantHost({
   ServerSrs? Function()? srs,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
-  Duration taskPollInterval = const Duration(seconds: 3),
+  Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
 }) {
   final ServerAiSettings settings = ServerAiSettings(() => config().ai);
   OpInvoker? cached;
@@ -370,10 +374,7 @@ AgentAssistantHost createServerAgentAssistantHost({
         invoker: ops,
         db: db,
         clock: clock,
-        taskWatcher: OpTaskWatcher(
-          clock: clock,
-          pollInterval: taskPollInterval,
-        ),
+        taskPollInterval: taskPollInterval,
       );
       return AgentSessionParts(
         llm: llm,

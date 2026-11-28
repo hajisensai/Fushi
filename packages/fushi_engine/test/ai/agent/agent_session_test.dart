@@ -649,7 +649,9 @@ void main() {
       (AgentEntry e) => e.kind == AgentEntryKind.toolCall,
     );
     expect((call.taskId, call.taskState), ('j1', 'running'));
-    expect(session.runningTaskIds, <String>['j1']);
+    expect(session.runningTasks, <({String opId, String taskId})>[
+      (opId: 'video.discovery.acquire', taskId: 'j1'),
+    ]);
 
     await session.continueAfterTask(
       'j1',
@@ -659,7 +661,7 @@ void main() {
       summary: 'ep3.mkv',
     );
     expect(call.taskState, 'done');
-    expect(session.runningTaskIds, isEmpty);
+    expect(session.runningTasks, isEmpty);
     final AgentEntry notice = session.entries.firstWhere(
       (AgentEntry e) => e.errorCode == AgentStopCode.taskFinished,
     );

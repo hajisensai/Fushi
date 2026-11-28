@@ -468,6 +468,7 @@ void main() {
         },
       );
       final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String _) => null,
         pollInterval: const Duration(milliseconds: 1),
       );
       final List<String> finished = <String>[];
@@ -491,6 +492,7 @@ void main() {
             throw CtlFailure.notFound('job $taskId is gone'),
       );
       final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String _) => null,
         pollInterval: const Duration(milliseconds: 1),
       );
       final List<OpTaskStatus> finished = <OpTaskStatus>[];
@@ -506,6 +508,104 @@ void main() {
       watcher.track('s1', gone, const <String, Object?>{'taskId': 't2'});
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(finished, hasLength(1));
+    });
+
+    test('rewatch：按存档里的 (会话, 操作, 任务) 立刻读一次；结束 / 404 / 操作已不在目录都有终态', () async {
+      final Map<String, OpTaskStatus?> table = <String, OpTaskStatus?>{
+        'done': const OpTaskStatus(
+          terminal: true,
+          succeeded: true,
+          summary: 'finished while nobody watched',
+        ),
+        'gone': null,
+      };
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async =>
+            table[taskId] ?? (throw CtlFailure.notFound('no task $taskId')),
+      );
+      // 轮询间隔一小时：能通知就说明第一次读数不等间隔。
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        pollInterval: const Duration(hours: 1),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      watcher.rewatch('s1', 'thing.rebuild', 'done');
+      expect(finished, isEmpty, reason: '通知一律异步发出');
+      watcher.rewatch('s1', 'thing.rebuild', 'gone');
+      watcher.rewatch('s1', 'thing.removed', 't9');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(finished, <String>[
+        's1 thing.rebuild done true finished while nobody watched',
+        's1 thing.rebuild gone false no task gone',
+        's1 thing.removed t9 false '
+            'operation thing.removed can no longer report task t9',
+      ]);
+      expect(watcher.watchCount, 0);
+    });
+
+    test('同一场会话的同一个任务只有一条轮询；release 只停那一场，之后能重新盯', () async {
+      final Map<String, int> reads = <String, int>{};
+      bool terminal = false;
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads[taskId] = (reads[taskId] ?? 0) + 1;
+          return OpTaskStatus(terminal: terminal, succeeded: true);
+        },
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        pollInterval: const Duration(milliseconds: 20),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add('$sessionId $taskId');
+
+      // 正常盯着时又 rewatch（续接两次也是这条）：不开第二条轮询。
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'a'});
+      watcher.rewatch('s1', op.id, 'a');
+      watcher.rewatch('s1', op.id, 'a');
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'a'});
+      // 另一场会话的同名任务是另一条。
+      watcher.rewatch('s2', op.id, 'b');
+      expect(watcher.watchCount, 2);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(reads, <String, int>{
+        'b': 1,
+      }, reason: 'a 那条是 track 起的，先等一拍；多出来的 rewatch 没有立刻读');
+
+      // s1 离开内存：它的轮询停下，s2 的照常。
+      watcher.release('s1');
+      expect(watcher.watchCount, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(reads['a'], isNull, reason: 'release 之后不再读状态');
+      expect(reads['b'], greaterThan(1));
+
+      // 读回来重新盯：立刻读一次，任务结束后只通知一次。
+      terminal = true;
+      watcher.rewatch('s1', op.id, 'a');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(reads['a'], 1);
+      expect(finished..sort(), <String>['s1 a', 's2 b']);
+      expect(watcher.watchCount, 0);
+
+      // dispose 之后：既不盯也不通知。
+      watcher.dispose();
+      final int before = reads['a']!;
+      watcher.rewatch('s1', op.id, 'a');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(reads['a'], before);
+      expect(finished, hasLength(2));
     });
   });
 
