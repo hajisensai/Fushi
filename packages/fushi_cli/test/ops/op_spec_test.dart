@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
@@ -199,6 +201,26 @@ void main() {
       expect(() => page(<String, Object?>{'limit': 0}), _bad('limit 必须为正'));
       expect(() => page(<String, Object?>{'offset': -1}), _bad('offset 不能为负'));
       expect(() => page(<String, Object?>{'size': 4}), _bad('size 不能小于 5'));
+      // 非有限数（HTTP body 里的 1e999 解出来是 Infinity）是参数错误，不是内部错误。
+      expect(
+        () => page(<String, Object?>{'limit': double.infinity}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => page(<String, Object?>{'limit': double.nan}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => page(<String, Object?>{'limit': jsonDecode('1e999')}),
+        _bad('limit 必须是整数'),
+      );
+      expect(
+        () => coerceOpParam(
+          const OpParam.number('ratio', description: 'r'),
+          double.infinity,
+        ),
+        _bad('ratio 必须是数字'),
+      );
       final OpArgs ok = page(<String, Object?>{
         'limit': 1,
         'offset': 0,

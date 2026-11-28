@@ -451,7 +451,10 @@ Object coerceOpParam(OpParam param, Object value) {
       final int? parsed = value is int
           ? value
           : value is num
-          ? (value == value.roundToDouble() ? value.toInt() : null)
+          // 非有限数（JSON 里的 1e999 解出来是 Infinity）不是整数：`toInt()` 会抛。
+          ? (value.isFinite && value == value.roundToDouble()
+                ? value.toInt()
+                : null)
           : int.tryParse('$value'.trim());
       if (parsed == null) {
         throw CtlFailure.badRequest('${param.name} 必须是整数');
@@ -460,7 +463,8 @@ Object coerceOpParam(OpParam param, Object value) {
       return parsed;
     case OpParamType.number:
       final num? parsed = value is num ? value : num.tryParse('$value'.trim());
-      if (parsed == null) {
+      // NaN / Infinity 不是能用的数字（也过不了任何下限比较）。
+      if (parsed == null || !parsed.isFinite) {
         throw CtlFailure.badRequest('${param.name} 必须是数字');
       }
       _requireMin(param, parsed);
