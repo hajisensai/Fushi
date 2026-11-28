@@ -46,6 +46,7 @@
 | [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
 | [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
+| [BUG-5609](bugs/BUG-5609-texthooker-fold-lines-profile-switch.md) | ✅ | ✅ | texthooker-fold-lines-profile-switch |
 | [BUG-5608](bugs/BUG-5608-library-missing-content-reimport-skipped.md) | ✅ | ✅ | 书文件丢了之后重新导入恢复不了：同名判重复只认原来源 |
 | [BUG-5607](bugs/BUG-5607-torrent-dht-test-default-timeout.md) | ✅ | ✅ | torrent-dht-test-default-timeout |
 | [BUG-5606](bugs/BUG-5606-host-isolate-offload.md) | ✅ | ✅ | 电脑当互联 host，iPhone 连过来同步时电脑界面一卡一卡 |
