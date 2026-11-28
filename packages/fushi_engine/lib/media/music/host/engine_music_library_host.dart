@@ -62,7 +62,8 @@ typedef MusicHostNetworkSource =
 typedef MusicHostCover = ({File? file, Uint8List? bytes});
 
 /// host 上的 MV 匹配器（design-imusic-q9：客户端请 host 重新匹配 / 手动绑定）。匹配要解码、算声纹，
-/// 只在 host 本机对 host 文件跑；实现由 app 注入（`MusicVideoService`），无头服务端没有（路由回 501）。
+/// 只在 host 本机对 host 文件跑；实现由 app 注入（`MusicVideoService`），无头服务端没有（这组路由没装，
+/// 端点表回 404，见 [EngineMusicLibraryHost.videoMatching]）。
 abstract interface class MusicHostVideoMatcher {
   /// 重新找本机 MV（文件名预筛 + 声纹对齐，过门自动绑定）。回这次绑上的个数。
   Future<int> rematch(String trackUid);
@@ -116,6 +117,13 @@ class EngineMusicLibraryHost {
 
   /// MV 匹配器（null = 这台 host 不接受远程匹配 / 绑定）。
   final MusicHostVideoMatcher? videoMatcher;
+
+  /// 远程 MV 匹配 / 绑定这一组操作；没装匹配器为 null。「装没装」只有这一个出口：互联模块的功能声明
+  /// 读它（能力位 `videoMatch` 与那三条路由同源），拿到的对象上没有「再判一次」的位置。
+  late final MusicHostVideoMatching? videoMatching = switch (videoMatcher) {
+    final MusicHostVideoMatcher m => MusicHostVideoMatching._(this, m),
+    null => null,
+  };
 
   /// CDDA 能不能截：只有 Windows 有按扇区读光驱的实现（macOS 的 CD 挂成 AIFF 文件，入库就是本机文件）。
   final bool _cddaSupported;
@@ -720,52 +728,12 @@ class EngineMusicLibraryHost {
         updatedAt: row.updatedAt,
       );
 
-  MusicHostVideoMatcher _matcher() {
-    final MusicHostVideoMatcher? m = videoMatcher;
-    if (m == null) {
-      throw const MusicHostWriteError(501, 'MV matching not available');
-    }
-    return m;
-  }
-
   Future<MusicTrackRow> _liveTrack(String trackUid) async {
     final MusicTrackRow? t = await _db.getMusicTrack(trackUid);
     if (t == null || t.deletedAt != null) {
       throw const MusicHostWriteError(404, 'Track not found');
     }
     return t;
-  }
-
-  /// 请 host 重新找本机 MV（design-imusic-q9）。回这次绑上的个数。
-  Future<int> rematchVideos(String trackUid) async {
-    final MusicHostVideoMatcher m = _matcher();
-    await _liveTrack(trackUid);
-    return m.rematch(trackUid);
-  }
-
-  /// host 给的待确认 MV 候选（design-imusic-q9）。
-  Future<List<RemoteMusicVideoCandidate>> videoCandidates(
-    String trackUid,
-    String source,
-  ) async {
-    final MusicHostVideoMatcher m = _matcher();
-    if (source != RemoteMusicVideoCandidateSource.anime &&
-        source != RemoteMusicVideoCandidateSource.online) {
-      throw const MusicHostWriteError(400, 'Unknown candidate source');
-    }
-    await _liveTrack(trackUid);
-    return m.candidates(trackUid, source);
-  }
-
-  /// 客户端选定的候选绑到这首（用户确认绑定，design-imusic-q9）。回绑定后的列表。
-  Future<List<RemoteMusicVideo>> bindVideo(
-    String trackUid,
-    RemoteMusicVideoCandidate candidate,
-  ) async {
-    final MusicHostVideoMatcher m = _matcher();
-    await _liveTrack(trackUid);
-    await m.bind(trackUid, candidate);
-    return videos(trackUid);
   }
 
   /// 解绑这首的一条 MV（只认属于 [trackUid] 的绑定）。绑定不存在回 false。
@@ -1172,5 +1140,43 @@ Future<Uint8List?> _readEmbeddedCover(String audioPath) async {
     return await Isolate.run(() => readMusicEmbeddedCover(audioPath));
   } on Object {
     return null;
+  }
+}
+
+/// 远程 MV 匹配 / 绑定（design-imusic-q9）：只有装了匹配器的 host 才有这个对象
+/// （[EngineMusicLibraryHost.videoMatching]）。
+final class MusicHostVideoMatching {
+  MusicHostVideoMatching._(this._host, this._matcher);
+
+  final EngineMusicLibraryHost _host;
+  final MusicHostVideoMatcher _matcher;
+
+  /// 请 host 重新找本机 MV。回这次绑上的个数。
+  Future<int> rematch(String trackUid) async {
+    await _host._liveTrack(trackUid);
+    return _matcher.rematch(trackUid);
+  }
+
+  /// host 给的待确认 MV 候选。
+  Future<List<RemoteMusicVideoCandidate>> candidates(
+    String trackUid,
+    String source,
+  ) async {
+    if (source != RemoteMusicVideoCandidateSource.anime &&
+        source != RemoteMusicVideoCandidateSource.online) {
+      throw const MusicHostWriteError(400, 'Unknown candidate source');
+    }
+    await _host._liveTrack(trackUid);
+    return _matcher.candidates(trackUid, source);
+  }
+
+  /// 客户端选定的候选绑到这首（用户确认绑定）。回绑定后的列表。
+  Future<List<RemoteMusicVideo>> bind(
+    String trackUid,
+    RemoteMusicVideoCandidate candidate,
+  ) async {
+    await _host._liveTrack(trackUid);
+    await _matcher.bind(trackUid, candidate);
+    return _host.videos(trackUid);
   }
 }

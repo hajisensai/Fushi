@@ -352,7 +352,7 @@ class _CredentialSnapshot {
   /// 带稳定 deviceId 配上的设备 token：过普通鉴权，也过「已配对设备」门（`_isPairedPeerToken`）。
   final Set<String> peerTokens;
 
-  /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_validatePassword`）。
+  /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_identifyCredential`），认得出是哪台设备、但不到已配对设备信任级。
   /// 只有 [FushiSyncServer.pairedPeerCredentialsProvider] 能区分出来。
   final Set<String> legacyPeerTokens;
 
@@ -872,8 +872,10 @@ class FushiSyncServer {
   /// 一轮本机同步。host 经本机文件系统写，不走这里，所以不会自己触发自己。
   void Function(String relativePath)? onClientWrite;
 
-  /// 同 [onClientWrite]，只在写入（PUT）成功时回调，并带上这次请求鉴权用的口令（per-peer token；共享 token / 没有
-  /// 时为 null）。host 据此认出是哪个已配对对端写的（复习同步：没自报名字的设备用对端名补全，devices.rs）。
+  /// 同 [onClientWrite]，只在写入（PUT）成功时回调，并带上写入方那台设备的 token
+  /// （[InterconnectCaller.deviceToken]：已配对设备的专属口令或 `legacy-` 行 token，都是每台设备一枚；共享
+  /// token 分不出是谁，为 null）。host 据此认出是配对表里的哪一行写的（复习同步：没自报名字的设备用对端名
+  /// 补全，devices.rs）。
   void Function(String relativePath, String? peerToken)? onClientUpload;
 
   /// 复习同步的「有新段」通知（`GET /api/srs/changes` 长轮询，srs_change_feed.dart）。对端写进 `fushi-srs/`
@@ -955,13 +957,13 @@ class FushiSyncServer {
 
   /// 「立即给这个视频补字幕」（`POST /api/library/videos/<id>/subtitle/backfill`）。
   /// 服务本体是引擎的 `VideoSubtitleBackfillService`（media/video/subtitle/），app 与
-  /// 无头服务端各自装配字幕来源后注入。null（单测 / 旧调用方）时该端点回 501，
-  /// 能力位 `videoSubtitleBackfill=false`。
+  /// 无头服务端各自装配字幕来源后注入。null（单测 / 旧调用方）= 这个功能没装：端点表回
+  /// 404 `not_available`，能力位 `videoSubtitleBackfill=false`（两处读同一份功能声明）。
   VideoSubtitleBackfillRunner? videoSubtitleBackfill;
 
   /// 图形字幕整轨回传（`GET /api/library/videos/<id>/graphicsubtitle`）用的抽取实现。
   /// 由装配方注入（app 与无头服务端都注入引擎的
-  /// `InterconnectGraphicSubtitleExporter`，见 `interconnect_graphic_subtitle_export.dart`）——null 时该端点回 501，能力位 `videoGraphicSubtitleTrack=false`，client 的
+  /// `InterconnectGraphicSubtitleExporter`，见 `interconnect_graphic_subtitle_export.dart`）——null = 这个功能没装：端点表回 404 `not_available`，能力位 `videoGraphicSubtitleTrack=false`（两处读同一份功能声明），client 的
   /// 图形字幕时间表退回边播边记。见 `graphic_subtitle_track_export.dart`。
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter;
 
@@ -1418,7 +1420,7 @@ class FushiSyncServer {
           reqPath,
           await _serializeDavWrite(fsPath, () => _handlePut(request, fsPath)),
           published: true,
-          writer: await caller?.asPairedPeer(),
+          writer: caller?.deviceToken,
         );
       case 'MKCOL':
         return _serializeDavWrite(fsPath, () => _handleMkcol(fsPath));
@@ -1446,13 +1448,14 @@ class FushiSyncServer {
   /// 只有它推进复习同步的长轮询令牌。删旧 head（客户端每发一个新 head 就按内核给的清单清掉更早的）没有任何新数据，
   /// 以前也推进令牌，等于每轮多唤醒一次全部设备。
   ///
-  /// [writer]：写入方是已配对设备时它的凭证（门认出来的那一个，BUG-4382 长轮询据此分辨「是不是自己写
-  /// 的」）；共享口令 / legacy 行多台设备共用、分不出是谁，为 null。口令只在内存里比对，不落盘、不进日志。
+  /// [writer]：写入方那台设备的 token（门产出的 [InterconnectCaller.deviceToken]——已配对设备的专属口令
+  /// 与 `legacy-` 行 token 都算，每台设备各一枚；BUG-4382 长轮询据此分辨「是不是自己写的」，上传回执据此
+  /// 查设备名）。只有共享口令多台设备共用、分不出是谁，为 null。只在内存里比对，不落盘、不进日志。
   shelf.Response _reportClientWrite(
     String reqPath,
     shelf.Response response, {
     bool published = false,
-    InterconnectPairedCaller? writer,
+    String? writer,
   }) {
     if (published &&
         response.statusCode >= 200 &&
@@ -1461,7 +1464,7 @@ class FushiSyncServer {
         // 写，head 落地才说明这一轮的段齐了，只在这时唤醒长轮询。
         reqPath.contains('/fushi-srs/') &&
         p.posix.basename(reqPath).startsWith('head-')) {
-      srsChanges.bump(writer: writer?.peerToken);
+      srsChanges.bump(writer: writer);
     }
     final void Function(String relativePath)? cb = onClientWrite;
     if (cb != null && response.statusCode >= 200 && response.statusCode < 300) {
@@ -1479,7 +1482,7 @@ class FushiSyncServer {
       try {
         upload(
           reqPath.startsWith('/') ? reqPath.substring(1) : reqPath,
-          writer?.peerToken,
+          writer,
         );
       } catch (e, stack) {
         engineLog.log('FushiSyncServer.onClientUpload', e, stack);

@@ -17,7 +17,7 @@
 /// `{reason}`；会话不存在 → 404。历史路由：共享口令 / 认不出的设备 → 403
 /// `{error: paired_peer_required}`（端点表判，先于任何参数校验）；会话不在或不是这台设备发起的 → 404
 /// （不区分）。`POST sessions` 带 `resume` 同样要已配对设备——这一条由请求体决定，路由的门判不了，
-/// 由 handler 经 [InterconnectPairedPeerRequired] 交回表回同一种 403。
+/// handler 读出 `resume` 后在门产出的凭证上判（[InterconnectCaller.requirePairedPeer]），表回同一种 403。
 ///
 /// 兼容：老 host 没有 `history` 路由也不认 `resume` 字段——客户端只在能力位宣告了
 /// `agentHistory` 时才发它们；老客户端从不发，行为同升级前。
@@ -56,8 +56,9 @@ List<String> _segments(String reqPath) => reqPath
     .map(Uri.decodeComponent)
     .toList(growable: false);
 
-/// 会话与历史两组路由共用的错误翻译。「要已配对设备」不在这里回包：抛
-/// [InterconnectPairedPeerRequired]，由端点表回与路由判门同一种拒绝。
+/// 会话与历史两组路由共用的错误翻译。「要已配对设备」在进服务之前就已经在门的凭证上判过（历史路由的
+/// `pairedPeer` 门、续接的 [InterconnectCaller.requirePairedPeer]）；服务再抛 [HostAssistantPeerRequired]
+/// 只剩一种情况——判门之后这台设备在配对表里被吊销了，照样交回表回同一种拒绝。
 Future<shelf.Response> _translating(
   Future<shelf.Response> Function() run,
 ) async {
@@ -81,9 +82,9 @@ Future<shelf.Response> handleHostAssistantRequest(
   HostAssistantSessions sessions,
   shelf.Request request,
   String method,
-  String reqPath, {
-  HostAssistantCaller caller = HostAssistantCaller.anonymous,
-}) {
+  String reqPath,
+  InterconnectCaller caller,
+) {
   final List<String> seg = _segments(reqPath);
   return _translating(() async {
     if (seg.isEmpty || seg.first != 'sessions') {
@@ -102,11 +103,19 @@ Future<shelf.Response> handleHostAssistantRequest(
       if (resume != null && (resume is! String || _badId(resume))) {
         return shelf.Response(400, body: 'resume must be a session id');
       }
+      // 会话归属（BUG-4067）：够已配对设备信任级的才算「哪台设备」发起的；共享口令 / legacy 行 / 老
+      // client 是匿名调用方——能开会话。续接存档会话则**必须**是已配对设备：这条要求由请求体决定，在门
+      // 产出的凭证上判，不够就由表回 403，进不了服务。
+      final InterconnectPairedCaller? peer = resume == null
+          ? await caller.asPairedPeer()
+          : await caller.requirePairedPeer();
       return _json(
         await sessions.open(
           feature,
           locale: locale,
-          caller: caller,
+          caller: peer == null
+              ? HostAssistantCaller.anonymous
+              : HostAssistantCaller(peerToken: peer.peerToken),
           resume: resume as String?,
         ),
       );
@@ -260,20 +269,13 @@ class HostAssistantInterconnectModule extends InterconnectHostModule {
     InterconnectRequest request,
     InterconnectCaller caller,
     HostAssistantSessions s,
-  ) async {
-    // 会话归属（BUG-4067）：认得出的 per-peer 口令才算「哪台设备」；共享口令 / 老 client 是匿名
-    // 调用方——能开会话，但续接不了存档会话（那要已配对设备，见文件头）。
-    final String? peerToken = (await caller.asPairedPeer())?.peerToken;
-    return handleHostAssistantRequest(
-      s,
-      request.raw,
-      request.method.toUpperCase(),
-      request.path,
-      caller: peerToken != null
-          ? HostAssistantCaller(peerToken: peerToken)
-          : HostAssistantCaller.anonymous,
-    );
-  }
+  ) => handleHostAssistantRequest(
+    s,
+    request.raw,
+    request.method.toUpperCase(),
+    request.path,
+    caller,
+  );
 
   @override
   Future<void> dispose() async => sessions?.dispose();

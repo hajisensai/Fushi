@@ -103,7 +103,7 @@ final class InterconnectFeature<H extends Object> {
   String toString() => tlsRequired ? '$name+tls' : name;
 }
 
-/// handler 里才知道的条件（请求体里的字段）要求调用方是已配对设备时抛它
+/// handler 里才知道的条件（请求体里的字段）要求调用方是已配对设备、而门的凭证不够时抛它
 /// （[InterconnectCaller.requirePairedPeer]）：表接住，回与路由判门同一种 403 `paired_peer_required`。
 /// 路径 / 方法就能定的要求不走这里——那是路由的门（[InterconnectGate.pairedPeer]）。
 final class InterconnectPairedPeerRequired implements Exception {
@@ -738,18 +738,30 @@ final class InterconnectAnonymous {
   const InterconnectAnonymous._();
 }
 
-/// 带着有效 Basic 凭据的调用方。
+/// 带着有效 Basic 凭据的调用方。凭证分两层，两层不是一回事：
+///
+/// 1. **这枚凭据认不认得出是哪一台设备**（[deviceToken]）：共享口令之外的每一枚 token 都认得出——已配对
+///    设备的专属口令，以及没有稳定 deviceId 的配对拿到的 `legacy-` 行 token（每台设备各一枚、可单独
+///    吊销）。记归属用（「这次写是不是提问的这台设备自己写的」「这次上传是哪台设备的」）。
+/// 2. **够不够「已配对设备」信任级**（[asPairedPeer]）：只有带稳定 deviceId 配上的设备的专属口令够，
+///    `legacy-` 行 token 与共享口令都不够。过敏感服务门用。
+///
+/// 第 2 层成立必有第 1 层；反过来不成立（`legacy-` 行：认得出是谁，但信任级只到共享口令）。
 class InterconnectCaller {
+  /// [sharedCredential]：凭据是 host 的共享口令（多台设备共用）。
   InterconnectCaller({
     required this.credentialFingerprint,
     required String password,
+    required bool sharedCredential,
     required Future<bool> Function() isPairedPeer,
   }) : _password = password,
+       _sharedCredential = sharedCredential,
        _isPairedPeer = isPairedPeer;
 
   InterconnectCaller._from(InterconnectCaller other)
     : credentialFingerprint = other.credentialFingerprint,
       _password = other._password,
+      _sharedCredential = other._sharedCredential,
       _isPairedPeer = other._isPairedPeer,
       _pairedPeer = other._pairedPeer;
 
@@ -757,16 +769,25 @@ class InterconnectCaller {
   final String credentialFingerprint;
 
   final String _password;
+  final bool _sharedCredential;
   final Future<bool> Function() _isPairedPeer;
   Future<InterconnectPairedCaller?>? _pairedPeer;
 
-  /// 凭据是某台已配对设备自己的专属口令（不是共享 token / legacy 行）时回它，否则 null。结果在本请求内
-  /// 缓存。**不是门**：只给「认得出是哪台设备就多给一点」的可选身份用；要拒绝非配对设备就声明
-  /// [InterconnectGate.pairedPeer]。
+  /// 第 1 层：这枚凭据所属设备的 token（配对表里的那一枚，据此比对是不是同一台 / 查设备名）。共享口令
+  /// 多台设备共用、分不出是谁，为 null；其余每一枚 token（已配对设备的专属口令、`legacy-` 行 token）
+  /// 都有。**不代表信任级**：要拒绝非配对设备用路由的门 [InterconnectGate.pairedPeer]，不拿它判。只在
+  /// 内存里比对，不落盘、不进日志。
+  String? get deviceToken => _sharedCredential ? null : _password;
+
+  /// 第 2 层：凭据是某台已配对设备自己的专属口令（不是共享 token / legacy 行）时回它，否则 null。结果在
+  /// 本请求内缓存。**不是门**：只给「够已配对设备信任级就多给一点」的可选能力用；要拒绝非配对设备就声明
+  /// [InterconnectGate.pairedPeer]。只要「是哪台设备」（记归属）的用 [deviceToken]。
   Future<InterconnectPairedCaller?> asPairedPeer() =>
-      _pairedPeer ??= _isPairedPeer().then(
-        (bool paired) => paired ? InterconnectPairedCaller._(this) : null,
-      );
+      _pairedPeer ??= _sharedCredential
+      ? Future<InterconnectPairedCaller?>.value()
+      : _isPairedPeer().then(
+          (bool paired) => paired ? InterconnectPairedCaller._(this) : null,
+        );
 
   /// 请求体里的字段才决定要不要「已配对设备」的操作用：是就回它，不是就抛
   /// [InterconnectPairedPeerRequired]（表回 403 `paired_peer_required`）。路径 / 方法就能定的要求一律声明成

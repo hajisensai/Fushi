@@ -210,7 +210,7 @@ class FushiSyncServerController extends ChangeNotifier {
   final EngineMusicLibraryHost Function()? _musicLibraryFactory;
 
   /// 「立即给这个视频补字幕」（`POST /api/library/videos/<id>/subtitle/backfill`）。
-  /// null（headless/单测）= 端点 501。
+  /// null（headless/单测）= 功能没装（端点表回 404 `not_available`）。
   final VideoSubtitleBackfillRunner? _videoSubtitleBackfill;
 
   /// 图形字幕整轨回传（`GET .../graphicsubtitle`）的抽取实现：缺省为引擎的位图字幕抽轨

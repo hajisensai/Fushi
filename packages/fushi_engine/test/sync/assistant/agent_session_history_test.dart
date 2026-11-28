@@ -191,6 +191,7 @@ class _Authority implements InterconnectGateAuthority {
     return InterconnectCaller(
       credentialFingerprint: 'fp-${peer ?? 'shared'}',
       password: peer ?? 'shared',
+      sharedCredential: peer == null,
       isPairedPeer: () async => peer != null,
     );
   }
@@ -614,6 +615,22 @@ void main() {
         )).statusCode,
         400,
       );
+
+      // 续接要已配对设备：这条要求由请求体决定，判在门的凭证上——共享口令进不了服务，回与历史路由
+      // 同一种 403（连「这场会话在不在」都问不出来）。
+      for (final String resume in <String>['rm1', 'nope']) {
+        final shelf.Response refused = await call(
+          module,
+          'POST',
+          '/api/assistant/sessions',
+          body: <String, Object?>{'feature': 'agent', 'resume': resume},
+        );
+        expect(refused.statusCode, 403, reason: resume);
+        expect(
+          (jsonDecode(await refused.readAsString()) as Map)['error'],
+          'paired_peer_required',
+        );
+      }
 
       final shelf.Response deleted = await call(
         module,

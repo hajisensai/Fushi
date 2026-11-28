@@ -339,61 +339,66 @@ void main() {
       },
     );
 
-    test('POST subtitle/backfill：未接线 501；接线后透传语言，未知视频 404', () async {
-      expect(
-        (await send(
+    test(
+      'POST subtitle/backfill：未接线是「没装」（表回 404 not_available）；接线后透传语言，未知视频 404',
+      () async {
+        final (int offStatus, String offBody) = await send(
           'POST',
           '/api/library/videos/video%2Fmovie/subtitle/backfill',
-        )).$1,
-        501,
-        reason: '无头服务端不接补字幕服务',
-      );
-
-      server.videoSubtitleBackfill = (String id, {String? language}) async {
-        backfillCalls.add((id, language));
-        if (id != 'video/movie') return null;
-        return const VideoSubtitleBackfillReport(
-          outcome: 'installed',
-          installedPath: '/x/movie.ja.srt',
-          language: 'ja',
         );
-      };
-      final (int status, String body) = await send(
-        'POST',
-        '/api/library/videos/video%2Fmovie/subtitle/backfill',
-        body: <String, Object?>{'language': 'ja'},
-      );
-      expect(status, 200, reason: body);
-      expect(jsonDecode(body), <String, Object?>{
-        'outcome': 'installed',
-        'installed': true,
-        'installedPath': '/x/movie.ja.srt',
-        'language': 'ja',
-      });
-      expect(backfillCalls.single, ('video/movie', 'ja'));
-      expect(
-        (await send(
-          'POST',
-          '/api/library/videos/video%2Fghost/subtitle/backfill',
-        )).$1,
-        404,
-      );
-      expect(
-        (await send(
+        expect(offStatus, 404, reason: '无头服务端不接补字幕服务');
+        expect(
+          (jsonDecode(offBody) as Map)['error'],
+          'not_available',
+          reason: '能力位与路由读同一份功能声明，没装由端点表回',
+        );
+
+        server.videoSubtitleBackfill = (String id, {String? language}) async {
+          backfillCalls.add((id, language));
+          if (id != 'video/movie') return null;
+          return const VideoSubtitleBackfillReport(
+            outcome: 'installed',
+            installedPath: '/x/movie.ja.srt',
+            language: 'ja',
+          );
+        };
+        final (int status, String body) = await send(
           'POST',
           '/api/library/videos/video%2Fmovie/subtitle/backfill',
-          body: <String, Object?>{'language': '../etc'},
-        )).$1,
-        400,
-      );
-      expect(
-        (await send(
-          'GET',
-          '/api/library/videos/video%2Fmovie/subtitle/backfill',
-        )).$1,
-        405,
-      );
-    });
+          body: <String, Object?>{'language': 'ja'},
+        );
+        expect(status, 200, reason: body);
+        expect(jsonDecode(body), <String, Object?>{
+          'outcome': 'installed',
+          'installed': true,
+          'installedPath': '/x/movie.ja.srt',
+          'language': 'ja',
+        });
+        expect(backfillCalls.single, ('video/movie', 'ja'));
+        expect(
+          (await send(
+            'POST',
+            '/api/library/videos/video%2Fghost/subtitle/backfill',
+          )).$1,
+          404,
+        );
+        expect(
+          (await send(
+            'POST',
+            '/api/library/videos/video%2Fmovie/subtitle/backfill',
+            body: <String, Object?>{'language': '../etc'},
+          )).$1,
+          400,
+        );
+        expect(
+          (await send(
+            'GET',
+            '/api/library/videos/video%2Fmovie/subtitle/backfill',
+          )).$1,
+          405,
+        );
+      },
+    );
 
     test('能力位声明两条新端点', () async {
       final Map<String, Object?> live =

@@ -132,6 +132,12 @@ InterconnectCapability _liveFeature(
   InterconnectFeature<Object> feature,
 ) => InterconnectCapability.feature(keys, feature, group: _kLiveLibraryGroup);
 
+/// 图形字幕整轨回传要的两样：反查视频文件的库服务，与装配方注入的抽取实现。
+typedef _GraphicSubtitleTrackHost = ({
+  FushiLibraryHostService library,
+  GraphicSubtitleTrackExporter exporter,
+});
+
 const Set<String> _kGet = <String>{'GET'};
 const Set<String> _kGetHead = <String>{'GET', 'HEAD'};
 const Set<String> _kPost = <String>{'POST'};
@@ -206,6 +212,27 @@ final class _HostFeatures {
         'discShare',
         _libraryAs<VideoDiscShareHost>,
       );
+
+  // 「立即补字幕」：要有库服务，也要装配方注入了补字幕实现，两样齐了才算装了。
+  late final InterconnectFeature<VideoSubtitleBackfillRunner>
+  videoSubtitleBackfill = InterconnectFeature<VideoSubtitleBackfillRunner>(
+    'videoSubtitleBackfill',
+    () => _s._libraryService == null ? null : _s.videoSubtitleBackfill,
+  );
+
+  // 图形字幕整轨回传：同上，库服务 + 装配方注入的抽取实现。
+  late final InterconnectFeature<_GraphicSubtitleTrackHost>
+  videoGraphicSubtitleTrack = InterconnectFeature<_GraphicSubtitleTrackHost>(
+    'videoGraphicSubtitleTrack',
+    () => switch ((_s._libraryService, _s.graphicSubtitleTrackExporter)) {
+      (
+        final FushiLibraryHostService library,
+        final GraphicSubtitleTrackExporter exporter,
+      ) =>
+        (library: library, exporter: exporter),
+      _ => null,
+    },
+  );
 
   // 以下是 `/api/library/videos/<id>/…`、`/api/library/audiobooks/<id>/…` 子资源级的可选能力：能力位读它，
   // handler 在二级分发里也读它（取不到回 [InterconnectFeature.notInstalled]）。
@@ -820,15 +847,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             kVideoClipAudioDiscTitleDvdCapability,
             kVideoClipAudioDiscTitleDvdAngleCapability,
           ], f.videoDiscTitleAudio),
-          _live(
+          // 立即补字幕（`POST .../subtitle/backfill`）。
+          _liveFeature(const <String>[
             'videoSubtitleBackfill',
-            () => lib() && videoSubtitleBackfill != null,
-          ),
+          ], f.videoSubtitleBackfill),
           // 图形字幕整轨回传（`GET .../graphicsubtitle?embeddedStreamIndex=`）。
-          _live(
+          _liveFeature(const <String>[
             'videoGraphicSubtitleTrack',
-            () => lib() && graphicSubtitleTrackExporter != null,
-          ),
+          ], f.videoGraphicSubtitleTrack),
         ],
         routes: <InterconnectRoute<Object?>>[
           // 视频流 / HLS / 蓝光码流 / 外挂音轨：media_kit 拿裸 URL 播放，门是 URL 里的短时流 token。
@@ -854,6 +880,45 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             const InterconnectPath.where(
               '/api/library/videos',
               _isVideoStreamPath,
+            ),
+          ),
+          // 立即补字幕 / 图形字幕整轨回传：各是一个可选功能（库服务 + 装配方注入的实现），没装由表回
+          // 404，能力位读同一份声明。各只有一个方法，别的方法不落进下面的子树 handler。
+          _of(
+            const InterconnectPath.where(
+              '/api/library/videos',
+              _isVideoSubtitleBackfillPath,
+            ),
+            f.videoSubtitleBackfill,
+            (InterconnectRequest r, VideoSubtitleBackfillRunner runner) =>
+                _handleVideoSubtitleBackfill(r.raw, r.path, runner),
+            methods: _kPost,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/videos',
+              _isVideoSubtitleBackfillPath,
+            ),
+          ),
+          _of(
+            const InterconnectPath.where(
+              '/api/library/videos',
+              _isVideoGraphicSubtitlePath,
+            ),
+            f.videoGraphicSubtitleTrack,
+            (InterconnectRequest r, _GraphicSubtitleTrackHost host) =>
+                _handleGraphicSubtitleTrack(
+                  host.library,
+                  host.exporter,
+                  r.raw,
+                  r.path,
+                ),
+            methods: _kGet,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/videos',
+              _isVideoGraphicSubtitlePath,
             ),
           ),
           _on(
@@ -1431,8 +1496,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
   ) async {
     final SrsChangePoll poll = await srsChanges.poll(
       int.tryParse(request.url.queryParameters['after'] ?? ''),
-      // 「是不是自己写的」只认已配对设备自己的专属口令：共享口令 / legacy 行多台设备共用，分不出是谁。
-      reader: (await caller.asPairedPeer())?.peerToken,
+      // 「是不是自己写的」按设备 token 比（已配对设备的专属口令与 `legacy-` 行 token 都是每台设备一枚）；
+      // 只有共享口令多台设备共用、分不出是谁。这里要的是「哪台设备」，不是已配对设备信任级。
+      reader: caller.deviceToken,
     );
     return jsonResponse(<String, dynamic>{
       'token': poll.token,

@@ -588,18 +588,46 @@ void main() {
         _obj(await _send(withMatcher, 'GET', '/api/capabilities'))['music']!
             as Map<String, Object?>;
     expect(caps['videoMatch'], isTrue);
-    // 没装匹配器的 host：能力位为假，写路由 501。
+    // 没装匹配器的 host：能力位为假，这一组三条路由都是「没装」——端点表回的那一种 404（能力位与路由
+    // 读同一份功能声明）。同路径的 GET（列出绑定）不属于这个功能，照常可用。
     final Map<String, Object?> bareCaps =
         _obj(await _send(server, 'GET', '/api/capabilities'))['music']!
             as Map<String, Object?>;
     expect(bareCaps['videoMatch'], isFalse);
+    for (final (String method, String path, Object? json)
+        in <(String, String, Object?)>[
+          ('POST', '/api/library/music/tracks/t1/videos/rematch', null),
+          (
+            'GET',
+            '/api/library/music/tracks/t1/videos/candidates?source=anime',
+            null,
+          ),
+          (
+            'POST',
+            '/api/library/music/tracks/t1/videos',
+            <String, Object?>{'kind': 'anime', 'ref': 'x'},
+          ),
+        ]) {
+      final _Res off = await _send(server, method, path, json: json);
+      expect(off.status, 404, reason: '$method $path');
+      expect(off.body, InterconnectDenial.notAvailable.body, reason: path);
+    }
     expect(
       (await _send(
         server,
-        'POST',
+        'GET',
+        '/api/library/music/tracks/t1/videos',
+      )).status,
+      200,
+    );
+    // 方法不对：表回 405（装没装都一样，先于「没装」）。
+    expect(
+      (await _send(
+        withMatcher,
+        'GET',
         '/api/library/music/tracks/t1/videos/rematch',
       )).status,
-      501,
+      405,
     );
 
     final _Res re = await _send(

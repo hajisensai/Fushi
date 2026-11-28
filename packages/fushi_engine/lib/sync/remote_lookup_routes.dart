@@ -189,8 +189,13 @@ shelf.Response jsonResponse(Object body) => jsonRawResponse(jsonEncode(body));
 
 /// 两台 HTTP 服务器（互联 host [FushiSyncServer]、浏览器扩展 [FushiApiServer]）
 /// 共同服务的查词/制卡端点的 handler 正文。payload 契约本就共享在
-/// `fushi_remote_api_handlers.dart`（BUG-530 单一真相源）；这里再把「读体 → 404/400
-/// 门 → 调 builder → JSON 信封」这层壳也收成一份。
+/// `fushi_remote_api_handlers.dart`（BUG-530 单一真相源）；这里再把「读体 → 400 门 →
+/// 调 builder → JSON 信封」这层壳也收成一份。
+///
+/// **「查词 / 制卡接没接」不在这里判**：各条正文只收已经取好的（非空）service。互联 host 由端点表按
+/// 功能声明判（没装回 404 `not_available`），扩展服务器没有端点表、在它自己的分发里判一遍（回它协议里
+/// 既有的 404 文本）。例外只有 [handleDuplicate] / [handleOpenInAnki]：协议规定制卡没接时照常回 200 的
+/// 降级结果（弹窗不阻断），那不是「没装」的拒绝。
 ///
 /// **不在这里的东西**（两边有真实差异，各留各的）：路由分发与 405 门、鉴权、
 /// `/api/lookup/dictionary`（扩展侧多下发主题/音频源/自动朗读/扩展版本/弹窗 CSS）、
@@ -215,18 +220,7 @@ class RemoteLookupRoutes {
   FushiRemoteMiningService? get mining => activeRemoteMiningService(_mining);
 
   /// 单词音频①：查到字节就签发 token，返回免鉴权的取字节 URL；未命中返回
-  /// `{url:null}`（弹窗降级为 ✕）。
-  ///
-  /// `handleXxx(request)` 这一组给**没有端点表**的宿主（浏览器扩展的本机 API 服务器）用：自己取
-  /// service、没接回 404。互联 host 走端点表：「装没装」由表按功能声明判，表把取好的 service 直接交给
-  /// 不带 `handle` 前缀的那一组正文（[audioLookup] 等）。
-  Future<shelf.Response> handleAudioLookup(shelf.Request request) async {
-    final FushiRemoteLookupService? service = lookup;
-    if (service == null) return shelf.Response.notFound('Remote lookup off');
-    return audioLookup(request, service);
-  }
-
-  /// [handleAudioLookup] 的正文。[issuer]：签发这个音频 id 的凭据指纹（BUG-4393；互联 host 传门产出的
+  /// `{url:null}`（弹窗降级为 ✕）。[issuer]：签发这个音频 id 的凭据指纹（BUG-4393；互联 host 传门产出的
   /// 凭证指纹，[FushiApiServer] 的 key 模型独立、不记）。
   Future<shelf.Response> audioLookup(
     shelf.Request request,
@@ -264,15 +258,9 @@ class RemoteLookupRoutes {
 
   /// 单词音频「选择音频源」菜单：`POST /api/lookup/audio/list {expression, reading}`
   /// → `{type:'audioSourceList', audioSources:[{name, variant, url}]}`，每项与
-  /// [handleAudioLookup] 一样签发免鉴权的短命取字节 URL。service 没实现
+  /// [audioLookup] 一样签发免鉴权的短命取字节 URL。service 没实现
   /// [FushiRemoteAudioListService] 时回落成默认源单项（名字留空，弹窗按「默认」显示）。
-  Future<shelf.Response> handleAudioList(shelf.Request request) async {
-    final FushiRemoteLookupService? service = lookup;
-    if (service == null) return shelf.Response.notFound('Remote lookup off');
-    return audioList(request, service);
-  }
-
-  /// [handleAudioList] 的正文（[issuer] 同 [audioLookup]）。
+  /// [issuer] 同 [audioLookup]。
   Future<shelf.Response> audioList(
     shelf.Request request,
     FushiRemoteLookupService service, {
@@ -341,17 +329,6 @@ class RemoteLookupRoutes {
     return token;
   }
 
-  /// 单词音频②：GET/HEAD `?id=` 取字节。给没有端点表的宿主（浏览器扩展的本机 API 服务器）用：门没过
-  /// 回 404。
-  Future<shelf.Response> handleAudioFile(
-    shelf.Request request, {
-    required bool headOnly,
-  }) async {
-    final RemoteAudioToken? token = await admitAudioFile(request);
-    if (token == null) return shelf.Response.notFound('Not found');
-    return serveAudioFile(token, headOnly: headOnly);
-  }
-
   /// 把一张已过门（[admitAudioFile]）的音频回出去。
   shelf.Response serveAudioFile(
     RemoteAudioToken token, {
@@ -372,21 +349,10 @@ class RemoteLookupRoutes {
     'contentType': null,
   });
 
-  /// 制卡（BUG-530）。未注入挖词 service → 404；fields 缺失/类型错 → 400。
+  /// 制卡（BUG-530）。fields 缺失/类型错 → 400。
   ///
   /// [onMined]：制卡有了结果（任意 `result`）后回调请求体与响应体，供调用方按请求里的
   /// 额外字段做旁路记账（浏览器扩展把成功的卡记到网页视频名下）。回调同步、不影响响应。
-  Future<shelf.Response> handleMine(
-    shelf.Request request, {
-    void Function(Map<String, dynamic> body, Map<String, dynamic> response)?
-    onMined,
-  }) async {
-    final FushiRemoteMiningService? svc = mining;
-    if (svc == null) return shelf.Response.notFound('Mining off');
-    return mine(request, svc, onMined: onMined);
-  }
-
-  /// [handleMine] 的正文。
   Future<shelf.Response> mine(
     shelf.Request request,
     FushiRemoteMiningService svc, {
@@ -432,21 +398,14 @@ class RemoteLookupRoutes {
     return found == null ? null : remoteAudioLookupToDataUri(found);
   }
 
-  /// 「制卡到服务端」：客户端转发未渲染的制卡请求 + 全部媒体字节，本机用自己的
-  /// Anki 配置落卡。rawPayloadJson 缺失/类型错 → 400；未注入挖词 service → 404。
   /// `POST /api/mine/targets`（§4.8）：主机能让手机挑的落点。只有互联 host 提供；主机不支持挑时端点表
   /// 回「没装」的 404（客户端据此只显示「主机默认」）。
   Future<shelf.Response> miningTargets(
     FushiRemoteMiningTargetService targeted,
   ) async => jsonResponse(await targeted.miningTargets());
 
-  Future<shelf.Response> handleMineForward(shelf.Request request) async {
-    final FushiRemoteMiningService? svc = mining;
-    if (svc == null) return shelf.Response.notFound('Mining off');
-    return mineForward(request, svc);
-  }
-
-  /// [handleMineForward] 的正文。
+  /// 「制卡到服务端」：客户端转发未渲染的制卡请求 + 全部媒体字节，本机用自己的
+  /// Anki 配置落卡。rawPayloadJson 缺失/类型错 → 400。
   Future<shelf.Response> mineForward(
     shelf.Request request,
     FushiRemoteMiningService svc,
@@ -483,19 +442,9 @@ class RemoteLookupRoutes {
   }
 
   /// Lapis 客制化：客户端（手机 AnkiDroid 等无模板 API 的平台）读写本机 Anki 的
-  /// note type（读定义 / 写 styling / 写卡模板）。未注入挖词 service → 404（旧版主机
-  /// 对新客户端返回 404 → 客户端按「后端不支持」降级）；modelName/css/templates
-  /// 缺失或类型错 → 400；[path] 不是三者之一 → 404。
-  Future<shelf.Response> handleAnkiNoteType(
-    shelf.Request request,
-    String path,
-  ) async {
-    final FushiRemoteMiningService? svc = mining;
-    if (svc == null) return shelf.Response.notFound('Mining off');
-    return ankiNoteType(request, svc, path);
-  }
-
-  /// [handleAnkiNoteType] 的正文。
+  /// note type（读定义 / 写 styling / 写卡模板）。制卡没接时宿主回 404（旧版主机对新客户端
+  /// 返回 404 → 客户端按「后端不支持」降级）；modelName/css/templates 缺失或类型错 → 400；
+  /// [path] 不是三者之一 → 404。
   Future<shelf.Response> ankiNoteType(
     shelf.Request request,
     FushiRemoteMiningService svc,

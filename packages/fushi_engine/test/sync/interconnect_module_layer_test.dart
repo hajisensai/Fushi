@@ -32,6 +32,7 @@ import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
@@ -214,7 +215,8 @@ InterconnectRoute<Object?> _ok(
   handler: (InterconnectRequest _, Object? _) async => shelf.Response.ok(body),
 );
 
-/// 判门单测用的假 host：Authorization 头原样就是口令，`shared` / `peer` / `owner` 三种有效。
+/// 判门单测用的假 host：Authorization 头原样就是口令，`shared` / `legacy` / `peer` / `owner` 四种有效
+/// （`legacy` = `legacy-` 行 token：是一台认得出的设备，但不到已配对设备信任级）。
 class _FakeAuthority implements InterconnectGateAuthority {
   _FakeAuthority({required this.tlsEnabled});
 
@@ -226,13 +228,19 @@ class _FakeAuthority implements InterconnectGateAuthority {
   @override
   Future<InterconnectCaller?> authenticate(shelf.Request request) async {
     final String? password = request.headers['authorization'];
-    if (!const <String>{'shared', 'peer', 'owner'}.contains(password)) {
+    if (!const <String>{
+      'shared',
+      'legacy',
+      'peer',
+      'owner',
+    }.contains(password)) {
       return null;
     }
     return InterconnectCaller(
       credentialFingerprint: 'fp-$password',
       password: password!,
-      isPairedPeer: () async => password != 'shared',
+      sharedCredential: password == 'shared',
+      isPairedPeer: () async => password == 'peer' || password == 'owner',
     );
   }
 
@@ -947,8 +955,48 @@ void main() {
         denied(InterconnectDenial.pairedPeerRequired),
       );
       expect(
+        await serve(table, 'GET', '/api/p', credential: 'legacy', tls: false),
+        denied(InterconnectDenial.pairedPeerRequired),
+        reason: 'legacy 行认得出是哪台设备，但不到已配对设备信任级',
+      );
+      expect(
         await serve(table, 'GET', '/api/p', credential: 'peer', tls: false),
         '200 peer fp-peer',
+      );
+    });
+
+    test('凭证分两层：「是哪台设备」每枚非共享凭据都有，「已配对设备信任级」只有专属口令有', () async {
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'layers',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute<InterconnectCaller>(
+                const InterconnectPath.exact('/api/who'),
+                gate: InterconnectGate.credential(),
+                handler:
+                    (InterconnectRequest r, InterconnectCaller caller) async =>
+                        shelf.Response.ok(
+                          'device=${caller.deviceToken} '
+                          'paired=${await caller.asPairedPeer() != null}',
+                        ),
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(
+        await serve(table, 'GET', '/api/who', credential: 'shared'),
+        '200 device=null paired=false',
+        reason: '共享口令多台设备共用：分不出是谁',
+      );
+      expect(
+        await serve(table, 'GET', '/api/who', credential: 'legacy'),
+        '200 device=legacy paired=false',
+      );
+      expect(
+        await serve(table, 'GET', '/api/who', credential: 'peer'),
+        '200 device=peer paired=true',
       );
     });
 
@@ -1611,27 +1659,53 @@ void main() {
     });
   });
 
-  /// 服务器本体各文件的源码：文件名 → 内容。
-  /// 经构造参数注入的功能模块（各自的 `InterconnectHostModule` 与 handler 正文）。
+  /// 端点表所在的库（`fushi_sync_server.dart`）经 `import` / `export` / `part` 能到的全部引擎源码：
+  /// `lib/` 下的相对路径 → 内容。表上每条路由的 handler、每个注入模块的类，都必须被这个库引用到才进得了
+  /// 表，所以这个闭包就是「端点表实际引用的代码」——不是手抄清单，新模块 / 新 handler 文件自动进来。
+  Map<String, String> tableClosure() {
+    final RegExp directive = RegExp(
+      r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
+      multiLine: true,
+    );
+    final Map<String, String> seen = <String, String>{};
+    final List<String> queue = <String>['lib/sync/fushi_sync_server.dart'];
+    while (queue.isNotEmpty) {
+      final String path = queue.removeLast();
+      if (seen.containsKey(path)) continue;
+      final String source = File(path).readAsStringSync();
+      seen[path] = source;
+      for (final RegExpMatch m in directive.allMatches(source)) {
+        final String uri = m.group(1)!;
+        if (uri.startsWith('package:fushi_engine/')) {
+          queue.add('lib/${uri.substring('package:fushi_engine/'.length)}');
+        } else if (!uri.contains(':')) {
+          queue.add(
+            p.posix.normalize(p.posix.join(p.posix.dirname(path), uri)),
+          );
+        }
+      }
+    }
+    return seen;
+  }
+
+  /// 端点表本身（门、功能声明、拒绝回包的唯一实现）：它不是 handler，判门拒绝的字面量只该在它里面。
+  const String tableFile = 'lib/sync/interconnect_module.dart';
+  bool isServerFile(String path) =>
+      path == 'lib/sync/fushi_sync_server.dart' ||
+      path.startsWith('lib/sync/fushi_sync_server/');
+
+  /// 服务器本体之外、端点表引用到的 handler 所在文件（注入模块与它们的 handler 正文、与扩展服务器共用的
+  /// 查词 / 制卡正文……）：[tableClosure] 里造得出 HTTP 回包的文件（import 了 shelf），去掉服务器本体
+  /// （[serverFiles]）与端点表本身。键是 `lib/` 之下的路径。
   Map<String, String> moduleFiles() => <String, String>{
-    for (final String path in const <String>[
-      'lib/sync/assistant/host_assistant_routes.dart',
-      'lib/sync/downloads/host_download_routes.dart',
-      'lib/sync/fushi_manga_ocr_host.dart',
-      'lib/sync/host_jobs/host_job_routes.dart',
-      'lib/sync/manga_chapter_progress_sync.dart',
-      'lib/sync/music_library_host_module.dart',
-      'lib/sync/subscriptions/host_subscription_routes.dart',
-      'lib/sync/torrent_engine/host_torrent_engine_routes.dart',
-      'lib/sync/ai_relay_routes.dart',
-      'lib/sync/disc_share_routes.dart',
-      'lib/sync/fushi_screen_ocr_host.dart',
-      'lib/sync/game_stream/game_stream_service.dart',
-      'lib/srs/srs_remote_store_routes.dart',
-    ])
-      path.substring('lib/'.length): File(path).readAsStringSync(),
+    for (final MapEntry<String, String> e in tableClosure().entries)
+      if (!isServerFile(e.key) &&
+          e.key != tableFile &&
+          e.value.contains("import 'package:shelf/shelf.dart'"))
+        e.key.substring('lib/'.length): e.value,
   };
 
+  /// 服务器本体各文件的源码：文件名 → 内容。
   Map<String, String> serverFiles() => <String, String>{
     for (final File f in <File>[
       File('lib/sync/fushi_sync_server.dart'),
@@ -1642,6 +1716,42 @@ void main() {
     ])
       f.uri.pathSegments.last: f.readAsStringSync(),
   };
+
+  test('守卫的扫描范围从端点表派生：表引用到的 handler 文件都在里面', () {
+    final Map<String, String> modules = moduleFiles();
+    // 与扩展服务器共用的查词 / 制卡正文：端点表的查词音频、制卡、Anki 路由正文都在这个文件里。
+    expect(modules.keys, contains('sync/remote_lookup_routes.dart'));
+    // 反向用目录枚举核一遍：`lib/` 下凡是写得出端点 handler / 模块的文件（提到 `InterconnectRequest`
+    // 或 `InterconnectHostModule`），不是服务器本体与端点表本身，就必须在扫描范围里。
+    final Set<String> scanned = <String>{
+      for (final String k in modules.keys) 'lib/$k',
+    };
+    final RegExp handlerish = RegExp(
+      r'\bInterconnectRequest\b|\bInterconnectHostModule\b',
+    );
+    final List<String> escaped = <String>[
+      for (final FileSystemEntity f in Directory(
+        'lib',
+      ).listSync(recursive: true))
+        if (f is File && f.path.endsWith('.dart'))
+          if (f.path.replaceAll(r'\', '/') case final String path
+              when !isServerFile(path) &&
+                  path != tableFile &&
+                  !scanned.contains(path) &&
+                  handlerish.hasMatch(f.readAsStringSync()))
+            path,
+    ];
+    expect(escaped, isEmpty, reason: '这些文件写了互联 handler / 模块，却不在守卫的扫描范围里');
+    // 服务器本体的每个文件也都在闭包里（part 都挂在库上，没有游离的）。
+    final Set<String> closure = tableClosure().keys.toSet();
+    for (final FileSystemEntity f in Directory(
+      'lib/sync/fushi_sync_server',
+    ).listSync()) {
+      if (f is File && f.path.endsWith('.dart')) {
+        expect(closure, contains(f.path.replaceAll(r'\', '/')));
+      }
+    }
+  });
 
   test('守卫：服务器本体不手写路径分支，端点只经端点表登记', () {
     // 放宽名单：服务器本体里现存的每一处「拿路径做判断」，`文件: 原文片段` → 出现次数。A1 已把
@@ -1740,7 +1850,7 @@ void main() {
         if (primitive.allMatches(e.value).isNotEmpty)
           e.key: primitive.allMatches(e.value).length,
     };
-    expect(callers('_validatePassword('), <String, int>{'auth.part.dart': 2});
+    expect(callers('_identifyCredential('), <String, int>{'auth.part.dart': 2});
     expect(callers('_isPairedPeerToken('), <String, int>{
       'auth.part.dart': 2,
       'plugin_relay.part.dart': 1,
@@ -1825,11 +1935,22 @@ void main() {
       'library.part.dart': 2,
       'video.part.dart': 9,
     });
-    // 由请求体决定的「要已配对设备」：只有助手续接存档会话这一处。
-    expect(
-      count(RegExp(r'requirePairedPeer\(|InterconnectPairedPeerRequired\(')),
-      <String, int>{'sync/assistant/host_assistant_routes.dart': 1},
-    );
+    // 「没装」的另一种旧写法——handler / 服务自己回 501——同样一处不留：扫端点表引用到的全部源码
+    // （不只是造回包的文件：服务里抛「带状态码的错误」再由 handler 转成回包也算）。
+    final RegExp status501 = RegExp(r'\(\s*501\s*[,)]');
+    expect(<String, int>{
+      for (final MapEntry<String, String> e in tableClosure().entries)
+        if (status501.hasMatch(e.value))
+          e.key: status501.allMatches(e.value).length,
+    }, isEmpty);
+    // 由请求体决定的「要已配对设备」：只有助手续接存档会话这一处，判在门产出的凭证上
+    // （`requirePairedPeer`）。服务再抛「认不出设备」只剩判门之后被吊销的竞态，转回表的同一种拒绝。
+    expect(count(RegExp(r'\brequirePairedPeer\(\)')), <String, int>{
+      'sync/assistant/host_assistant_routes.dart': 1,
+    });
+    expect(count(RegExp(r'InterconnectPairedPeerRequired\(')), <String, int>{
+      'sync/assistant/host_assistant_routes.dart': 1,
+    });
   });
 
   test('门与功能声明快照：不是「任一有效 Basic、恒在」的路由逐条列名', () {
@@ -1857,6 +1978,9 @@ void main() {
       'subscriptions: * /api/subscriptions/** → credential @subscriptions',
       'assistant: * /api/assistant/history/** → pairedPeer @assistant',
       'assistant: * /api/assistant/** → credential @assistant',
+      'music: POST /api/library/music/**? → credential @music.videoMatch',
+      'music: GET /api/library/music/**? → credential @music.videoMatch',
+      'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: * /api/library/music/** → credential @music',
       'mangaChapterProgress: * /api/library/manga-chapter-progress/** → credential @mangaChapterProgress',
       'lookup: GET/HEAD /api/lookup/audio/file → ticket(查词音频短时 id)',
@@ -1889,6 +2013,8 @@ void main() {
       'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
       'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
       'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',
+      'libraryVideos: POST /api/library/videos/**? → credential @videoSubtitleBackfill',
+      'libraryVideos: GET /api/library/videos/**? → credential @videoGraphicSubtitleTrack',
       'libraryVideos: * /api/library/videos/** → credential @library',
       'libraryDiscShare: GET /api/library/disc/* → ticket(原盘会话 token) @discShare',
       'libraryManga: * /api/library/manga/* → credential @manga',

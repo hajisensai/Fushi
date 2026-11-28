@@ -614,7 +614,7 @@ class HeadlessHost {
               dictionaries: dictionaries,
             ),
             // 游戏串流需要 Windows 桌面 app 与正在跑的游戏，服务端恒不提供：不注入，
-            // 路由回 501 unsupported、capabilities 报 `gameStream: false`。
+            // 这个功能没装：端点表回 404 `not_available`，capabilities 报 `gameStream: false`。
             gameStreamService: null,
           )
           // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。

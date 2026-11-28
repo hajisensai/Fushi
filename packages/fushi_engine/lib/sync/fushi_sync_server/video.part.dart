@@ -287,60 +287,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
 
     // 取流（`/stream`、转码 HLS、蓝光码流、外挂音轨）是端点表里单独的票据路由，见 [_serveVideoStream]。
 
-    // GET /api/library/videos/<id>/graphicsubtitle?embeddedStreamIndex=N[&episode=E][&part=header]
-    // 图形字幕（PGS / VobSub / DVB）整轨回传：host 在本机把那一条字幕轨原样抽出来，
-    // client 解析出逐句起止（制卡锚句 / 句子音频），不为字幕把整片再读一遍。需 Basic
-    // 鉴权（不在 /stream 豁免名单）。embeddedStreamIndex 与 `/subtitle` 同义（ffmpeg
-    // `0:s:N`，即 `embeddedSubtitleTracks[].streamIndex`）。文本轨走 `/subtitle`，这里 404。
-    final String? graphicSubtitleId = _extractVideoId(
-      reqPath,
-      'graphicsubtitle',
-    );
-    if (graphicSubtitleId != null) {
-      if (method != 'GET') return shelf.Response(405);
-      return _handleGraphicSubtitleTrack(svc, request, graphicSubtitleId);
-    }
-
-    // POST /api/library/videos/<id>/subtitle/backfill  {language?}
-    // 立即给这一个视频补字幕（刮削后自动补的同一条服务，单视频入口）。必须在
-    // `/subtitle` 之前匹配：bookUid 允许含 `/`，`subtitle` 后缀匹配不到这条，但
-    // 顺序写明白免得以后有人调换。
-    final String? backfillId = _extractVideoId(reqPath, 'subtitle/backfill');
-    if (backfillId != null) {
-      if (method != 'POST') return shelf.Response(405);
-      final VideoSubtitleBackfillRunner? runner = videoSubtitleBackfill;
-      if (runner == null) {
-        return shelf.Response(501, body: 'Subtitle backfill not available');
-      }
-      String? language;
-      final String body = await readBoundedBodyString(request);
-      if (body.trim().isNotEmpty) {
-        final Object? decoded;
-        try {
-          decoded = jsonDecode(body);
-        } on FormatException {
-          return shelf.Response(400, body: 'Invalid JSON');
-        }
-        if (decoded is! Map) {
-          return shelf.Response(400, body: 'JSON object body required');
-        }
-        final String lang = (decoded['language'] ?? '').toString().trim();
-        if (lang.isNotEmpty) {
-          if (!RegExp(
-            r'^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$',
-          ).hasMatch(lang)) {
-            return shelf.Response(400, body: 'Invalid language tag');
-          }
-          language = lang;
-        }
-      }
-      final VideoSubtitleBackfillReport? report = await runner(
-        backfillId,
-        language: language,
-      );
-      if (report == null) return shelf.Response.notFound('Video not found');
-      return jsonResponse(report.toJson());
-    }
+    // `…/graphicsubtitle`（图形字幕整轨回传）与 `…/subtitle/backfill`（立即补字幕）是端点表里单独的路由
+    // （各属一个可选功能，没装由表回 404），见 [_handleGraphicSubtitleTrack] / [_handleVideoSubtitleBackfill]。
 
     // GET /api/library/videos/<id>/subtitle — 字幕（需 Basic 鉴权，中间件已处理）
     // PUT 同路径 — client→host 上传该视频的外挂字幕 sidecar（BUG-964，随
@@ -1280,17 +1228,60 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     return null;
   }
 
-  /// `GET .../graphicsubtitle` 的处理：反查文件 → 按流号找轨（必须是图形轨）→ 交注入
-  /// 的抽取实现 → 原样回传整轨字节。
+  /// `POST /api/library/videos/<id>/subtitle/backfill  {language?}`：立即给这一个视频补字幕（刮削后自动
+  /// 补的同一条服务，单视频入口）。端点表上单独的路由：[runner] 是表按功能声明取好的补字幕实现。
+  Future<shelf.Response> _handleVideoSubtitleBackfill(
+    shelf.Request request,
+    String reqPath,
+    VideoSubtitleBackfillRunner runner,
+  ) async {
+    // 路由只匹配这条路径（`_isVideoSubtitleBackfillPath`），所以这里一定解得出视频 id。
+    final String? id = _extractVideoId(reqPath, _kVideoSubtitleBackfillSuffix);
+    if (id == null) return shelf.Response.notFound('Not found');
+    String? language;
+    final String body = await readBoundedBodyString(request);
+    if (body.trim().isNotEmpty) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(body);
+      } on FormatException {
+        return shelf.Response(400, body: 'Invalid JSON');
+      }
+      if (decoded is! Map) {
+        return shelf.Response(400, body: 'JSON object body required');
+      }
+      final String lang = (decoded['language'] ?? '').toString().trim();
+      if (lang.isNotEmpty) {
+        if (!RegExp(r'^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$').hasMatch(lang)) {
+          return shelf.Response(400, body: 'Invalid language tag');
+        }
+        language = lang;
+      }
+    }
+    final VideoSubtitleBackfillReport? report = await runner(
+      id,
+      language: language,
+    );
+    if (report == null) return shelf.Response.notFound('Video not found');
+    return jsonResponse(report.toJson());
+  }
+
+  /// `GET /api/library/videos/<id>/graphicsubtitle?embeddedStreamIndex=N[&episode=E][&part=header]`：图形
+  /// 字幕（PGS / VobSub / DVB）整轨回传——host 在本机把那一条字幕轨原样抽出来，client 解析出逐句起止
+  /// （制卡锚句 / 句子音频），不为字幕把整片再读一遍。embeddedStreamIndex 与 `/subtitle` 同义（ffmpeg
+  /// `0:s:N`，即 `embeddedSubtitleTracks[].streamIndex`）；文本轨走 `/subtitle`，这里 404。
+  ///
+  /// 端点表上单独的路由：[exporter] 是表按功能声明取好的抽取实现。反查文件 → 按流号找轨（必须是图形
+  /// 轨）→ 交 [exporter] → 原样回传整轨字节。
   Future<shelf.Response> _handleGraphicSubtitleTrack(
     FushiLibraryHostService service,
+    GraphicSubtitleTrackExporter exporter,
     shelf.Request request,
-    String id,
+    String reqPath,
   ) async {
-    final GraphicSubtitleTrackExporter? exporter = graphicSubtitleTrackExporter;
-    if (exporter == null) {
-      return shelf.Response(501, body: 'Graphic subtitle export not available');
-    }
+    // 路由只匹配这条路径（`_isVideoGraphicSubtitlePath`），所以这里一定解得出视频 id。
+    final String? id = _extractVideoId(reqPath, _kVideoGraphicSubtitleSuffix);
+    if (id == null) return shelf.Response.notFound('Not found');
     final int? streamIndex = int.tryParse(
       request.url.queryParameters['embeddedStreamIndex'] ?? '',
     );
@@ -2005,3 +1996,14 @@ enum _VideoStreamKind {
 /// 端点表登记取流路由用的路径谓词。播放器拿到 playlist 后会自己去取每个分段，那些请求同样是裸 GET，
 /// 不带 Authorization。
 bool _isVideoStreamPath(String path) => _videoStreamTarget(path) != null;
+
+const String _kVideoSubtitleBackfillSuffix = 'subtitle/backfill';
+const String _kVideoGraphicSubtitleSuffix = 'graphicsubtitle';
+
+/// 端点表登记「立即补字幕」路由用的路径谓词（`/api/library/videos/<id>/subtitle/backfill`）。
+bool _isVideoSubtitleBackfillPath(String path) =>
+    _extractVideoId(path, _kVideoSubtitleBackfillSuffix) != null;
+
+/// 端点表登记「图形字幕整轨回传」路由用的路径谓词（`/api/library/videos/<id>/graphicsubtitle`）。
+bool _isVideoGraphicSubtitlePath(String path) =>
+    _extractVideoId(path, _kVideoGraphicSubtitleSuffix) != null;

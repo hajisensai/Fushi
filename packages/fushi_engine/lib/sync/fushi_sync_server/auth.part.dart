@@ -5,8 +5,9 @@ part of '../fushi_sync_server.dart';
 /// `interconnect_module.dart` 的 [InterconnectGate] 实现一次（架构重构 A2）。
 /// 公开入口（start / stop / invalidatePeerTokenCache）留在 [FushiSyncServer] 本体。
 extension _FushiSyncServerAuth on FushiSyncServer {
-  /// 任一有效凭据：共享 [_token]、任一未吊销的 per-peer token、legacy 行。
-  Future<bool> _validatePassword(String password) async {
+  /// [password] 是哪一种有效凭据；无效回 null。共享 [_token] 多台设备共用；其余每一枚（per-peer token、
+  /// `legacy-` 行 token）都只属于一台设备。
+  Future<_CredentialOwner?> _identifyCredential(String password) async {
     try {
       // 兼容路径：共享 [_token] 仍受理（未重新配对的老设备继续可用，Never break
       // userspace）。常量时间比较防计时侧信道泄漏 token 前缀。
@@ -14,7 +15,7 @@ extension _FushiSyncServerAuth on FushiSyncServer {
         Uint8List.fromList(utf8.encode(password)),
         Uint8List.fromList(utf8.encode(_token)),
       )) {
-        return true;
+        return _CredentialOwner.shared;
       }
       // TODO-961 M1b：再比对任一未吊销的 per-peer token（含 legacy- 行，BUG-4393）。
       // 惰性加载 + 缓存，避免每请求打库；配对/吊销经 [invalidatePeerTokenCache]
@@ -29,12 +30,12 @@ extension _FushiSyncServerAuth on FushiSyncServer {
           pw,
           Uint8List.fromList(utf8.encode(peerToken)),
         )) {
-          return true;
+          return _CredentialOwner.device;
         }
       }
-      return false;
+      return null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -114,6 +115,9 @@ extension _FushiSyncServerAuth on FushiSyncServer {
       (await _credentialSnapshot()).fingerprints.contains(issuer);
 }
 
+/// 一枚有效凭据归谁：host 的共享口令（多台设备共用，分不出是谁），还是某一台设备自己的 token。
+enum _CredentialOwner { shared, device }
+
 /// 端点表判门时问 host 的三件事：是不是 HTTPS、这条请求的 Basic 凭据是谁、请求怎么包。
 ///
 /// **全服务器只有 [authenticate] 读 `Authorization` 头**：「调用方是谁」（是不是已配对设备、凭据指纹）
@@ -130,12 +134,14 @@ final class _HostGateAuthority implements InterconnectGateAuthority {
   Future<InterconnectCaller?> authenticate(shelf.Request request) async {
     final String? header = request.headers['authorization'];
     final String? password = header == null ? null : _basicPassword(header);
-    if (password == null || !await _server._validatePassword(password)) {
-      return null;
-    }
+    final _CredentialOwner? owner = password == null
+        ? null
+        : await _server._identifyCredential(password);
+    if (password == null || owner == null) return null;
     return InterconnectCaller(
       credentialFingerprint: _credentialFingerprint(password),
       password: password,
+      sharedCredential: owner == _CredentialOwner.shared,
       isPairedPeer: () => _server._isPairedPeerToken(password),
     );
   }

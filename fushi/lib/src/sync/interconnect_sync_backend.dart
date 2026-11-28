@@ -4008,7 +4008,7 @@ class InterconnectSyncBackend extends SyncBackend
   ///
   /// host 要先在本机整片读一遍抽轨（之后命中它的缓存），首字节可能要等几十秒——走
   /// [downloadContentFile] 的打包型首字节余量（[packageFirstByteTimeout]）。老 host 无
-  /// 该端点 → 404、没接入抽取 → 501、编码不支持 → 415，一律抛错由调用方退回边播边记。
+  /// 该端点 → 404、没接入抽取 → 404 `not_available`（更早的 host 回 501）、编码不支持 → 415，一律抛错由调用方退回边播边记。
   @override
   Future<void> getRemoteVideoGraphicSubtitleTrack(
     String id,
