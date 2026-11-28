@@ -34,6 +34,8 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.pdfBooks => t.sync_peer_gap_dim_pdf_books,
   SyncPeerGapDimension.localAudioIdentity => t.sync_peer_gap_dim_local_audio,
   SyncPeerGapDimension.progressOnly => t.sync_peer_gap_dim_progress_only,
+  SyncPeerGapDimension.progressOnlyMangaChapters =>
+    t.sync_peer_gap_dim_progress_only_manga_chapters,
 };
 
 /// 「host 的 progress-only 记录已满」的本地化说明（任务面板行与手动同步摘要共用）。

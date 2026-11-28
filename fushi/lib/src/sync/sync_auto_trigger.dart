@@ -16,8 +16,14 @@ import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show BookProgressSyncAction;
+    show
+        BookProgressSyncAction,
+        LiveLibraryCapabilityState,
+        liveLibraryCapabilityState;
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
+    show kLiveLibraryProgressOnlyMangaChaptersCapability;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart'
@@ -1813,6 +1819,23 @@ Future<SyncConflict?> syncExitedBookOnChannel({
         backend: backend,
       ).syncOne(book);
       return null;
+    }
+    // 在线源章节式漫画（Mihon / 网页 / 旧 Aidoku）：章状态对 host 的同键作品或它替配对设备记着的
+    // progress-only 记录按章同步（设计稿 2026-11-28 §7.6）。能力表只在「host 两样都没有、本机有章
+    // 进度要推」时才读。书级进度照旧走下面的分支。
+    if (progressOnlyEligibleMangaChapters(book)) {
+      await InterconnectMangaChapterSync(
+        db: db,
+        backend: backend,
+      ).syncProgressOnly(
+        book,
+        hostKeepsRecords: () async =>
+            liveLibraryCapabilityState(
+              await backend.readHostCapabilities(),
+              kLiveLibraryProgressOnlyMangaChaptersCapability,
+            ) ==
+            LiveLibraryCapabilityState.supported,
+      );
     }
     if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
     final InterconnectBookProgressSync sync = InterconnectBookProgressSync(

@@ -5,6 +5,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
         kLiveLibraryProgressOnlyCapability,
         kLiveLibraryVideoDeletionCapability,
         kProgressOnlyRecordLimit;
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
+    show kLiveLibraryProgressOnlyMangaChaptersCapability;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show kLiveLibraryOnlineItemsCapability;
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -82,6 +84,17 @@ enum SyncPeerGapDimension {
         'progress of items the host does not have (kept only on this device) '
         'was not synced',
     capabilityKey: kLiveLibraryProgressOnlyCapability,
+    reportWhenDeclaredOff: true,
+  ),
+
+  /// host 没有的在线源章节式漫画（Mihon / 网页 / 旧 Aidoku）的每章进度：新 host 替配对设备
+  /// 记 progress-only 章记录（同一设计稿 §7），老 host 不记。
+  progressOnlyMangaChapters(
+    label: 'live progress-only manga chapters',
+    consequence:
+        'chapter progress of online-source manga the host does not have '
+        '(kept only on this device) was not synced',
+    capabilityKey: kLiveLibraryProgressOnlyMangaChaptersCapability,
     reportWhenDeclaredOff: true,
   ),
   localAudioIdentity(

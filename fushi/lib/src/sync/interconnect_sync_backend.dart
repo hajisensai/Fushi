@@ -725,24 +725,53 @@ class InterconnectSyncBackend extends SyncBackend
   Future<Map<String, RemoteMangaChapterState>?> getLiveMangaChapterProgress(
     String bookKey, {
     InterconnectHostPin? pin,
-  }) => _pinned(pin, () => _mangaChapterProgressRequest('GET', bookKey));
+  }) => _pinned(pin, () => _mangaChapterProgressGet(bookKey));
 
   /// 钉住 [pin] 把本端较新的章 [states] 推给 host（`PUT` [kMangaChapterProgressPath]），host 按章
   /// LWW 合并后回合并后的全部章状态。404 → null（同 [getLiveMangaChapterProgress]）。只在同一本书的
-  /// GET 成功之后调：老 host 会把这条路径上的 PUT 当 WebDAV 写文件。
-  Future<Map<String, RemoteMangaChapterState>?> putLiveMangaChapterProgress(
+  /// GET 成功之后调，或 host 报了 [kLiveLibraryProgressOnlyMangaChaptersCapability] 之后：老 host
+  /// 会把这条路径上的 PUT 当 WebDAV 写文件。
+  ///
+  /// [createProgressOnly] / [title]：host 书库里没有这部作品时请它建 progress-only 记录（设计稿
+  /// 2026-11-28 §7.3），只对合格的在线源书架行发。host 记录数已满时回包带
+  /// [kLiveProgressOnlyLimitReachedKey]，见 [MangaChapterProgressPut.progressOnlyLimitReached]。
+  Future<MangaChapterProgressPut?> putLiveMangaChapterProgress(
     String bookKey,
     Map<String, RemoteMangaChapterState> states, {
     InterconnectHostPin? pin,
-  }) => _pinned(
-    pin,
-    () => _mangaChapterProgressRequest('PUT', bookKey, body: states),
-  );
+    bool createProgressOnly = false,
+    String title = '',
+  }) => _pinned(pin, () async {
+    final Object? json = await _mangaChapterProgressRequest(
+      'PUT',
+      bookKey,
+      body: <String, Object?>{
+        ...encodeMangaChapterStates(states),
+        if (createProgressOnly) kLiveCreateProgressOnlyKey: true,
+        if (createProgressOnly && title.isNotEmpty)
+          kMangaChapterProgressTitleKey: title,
+      },
+    );
+    if (json == null) return null;
+    return (
+      states: decodeMangaChapterStates(json),
+      progressOnlyLimitReached:
+          json is Map && json[kLiveProgressOnlyLimitReachedKey] == true,
+    );
+  });
 
-  Future<Map<String, RemoteMangaChapterState>?> _mangaChapterProgressRequest(
+  Future<Map<String, RemoteMangaChapterState>?> _mangaChapterProgressGet(
+    String bookKey,
+  ) async {
+    final Object? json = await _mangaChapterProgressRequest('GET', bookKey);
+    return json == null ? null : decodeMangaChapterStates(json);
+  }
+
+  /// 章状态端点的一次请求：404 / 405 → null，其余错误照抛，成功回解码后的 JSON。
+  Future<Object?> _mangaChapterProgressRequest(
     String method,
     String bookKey, {
-    Map<String, RemoteMangaChapterState>? body,
+    Map<String, Object?>? body,
   }) async {
     await _resolvedForLive();
     final HttpClientRequest req = await _ops!.buildRequest(
@@ -751,7 +780,7 @@ class InterconnectSyncBackend extends SyncBackend
     );
     if (body != null) {
       req.headers.set('Content-Type', 'application/json; charset=utf-8');
-      req.add(utf8.encode(jsonEncode(encodeMangaChapterStates(body))));
+      req.add(utf8.encode(jsonEncode(body)));
     }
     final HttpClientResponse res = await _sendBounded(req);
     if (res.statusCode == 404 || res.statusCode == 405) {
@@ -765,7 +794,7 @@ class InterconnectSyncBackend extends SyncBackend
         serverReason: await readSyncErrorBody(res),
       );
     }
-    return decodeMangaChapterStates(jsonDecode(await _readBodyBounded(res)));
+    return jsonDecode(await _readBodyBounded(res));
   }
 
   /// 钉住 [pin] 读 host 视频播放位置（内容同 [remoteVideoPosition]）。
