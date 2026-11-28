@@ -10,8 +10,8 @@ import 'package:fushi/i18n/strings.g.dart';
 /// 渲染）在控制通道上的条目。
 ///
 /// - `storage.cli.categories`（`config items … ls`）：各类目占用；
-/// - `storage.cli.entries`（`config items … ls|rm`）：全部明细，`rm` 走页面同一条
-///   删除分流 [deleteStorageEntry]（书 / 词典 / 快照 / 派生文件），只读明细拒删；
+/// - `storage.cli.entries`（`config items … ls|rm`）：全部明细，`rm` 与页面同一条路
+///   [deleteStorageEntry]（交给明细的所有者），只读明细拒删；
 /// - `storage.cli.bundled`（`config items … ls`）：随包组件（只读——更新会被
 ///   安装器整体重写，没有删除入口，与页面一致）；
 /// - `storage.cli.anime4k_delete`（`config run --yes`）：删除 Anime4K 预设文件。
@@ -84,12 +84,12 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
               );
               if (!isStorageEntryDeletable(entry)) {
                 throw ArgumentError(
-                  '「${storageEntryTitle(entry)}」是只读明细（删它会绕过墓碑 / '
+                  '「${entry.title}」是只读明细（删它会绕过墓碑 / '
                   '引用护栏），不能在这里删除',
                 );
               }
               final StorageEntryDeleteOutcome outcome =
-                  await deleteStorageEntry(a, entry);
+                  await deleteStorageEntry(entry);
               if (outcome.failure != null) {
                 throw StateError(
                   t.storage_entry_delete_failed(reason: outcome.failure!),
@@ -149,8 +149,8 @@ Map<String, Object?> _entryRecord(
 ) => <String, Object?>{
   'id': '${category.name}$_kEntryIdSeparator${entry.id}',
   'category': category.name,
-  'kind': entry.kind.name,
-  'label': storageEntryTitle(entry),
+  'kind': entry.wireKind,
+  'label': entry.title,
   'bytes': entry.bytes,
   'size': formatStorageBytes(entry.bytes),
   'deletable': isStorageEntryDeletable(entry),

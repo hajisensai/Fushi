@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/pages/implementations/storage_usage_view.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -20,6 +21,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog;
 import 'package:fushi/src/utils/components/settings_shared.dart';
+
+import '../helpers/storage_test_owners.dart';
 
 void main() {
   late Directory tempRoot;
@@ -56,18 +59,12 @@ void main() {
   /// 红）；`documentsRootIsFushiOwned` 的默认实现读宿主真实的 SharedPreferences。
   /// 临时 docs 根本就归测试所有，按「专属根」统计。
   ///
-  /// 互联同步数据的归类默认走真 isolate + 异步 IO（FakeAsync 里不完成），用例按需注
-  /// [measureSyncData]。
-  StorageUsageService service({
-    Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
-    measureSyncData,
-  }) => StorageUsageService(
+  StorageUsageService service() => StorageUsageService(
     documentsRoot: () async => docs,
     supportRoot: () async => support,
     cacheRoots: () async => <Directory>[cache],
     documentsRootIsFushiOwned: () async => true,
     isolateRunner: <R>(R Function() computation) async => computation(),
-    measureInterconnectSyncDataUsage: measureSyncData,
   );
 
   Widget wrap(Widget child) {
@@ -80,6 +77,8 @@ void main() {
     );
   }
 
+  /// 互联同步数据的归类默认走真 isolate + 异步 IO（FakeAsync 里不完成），用例按需注
+  /// [measureSyncData]。
   StorageUsageView view({
     required StorageUsageService service,
     Future<List<StorageBookRef>> Function()? books,
@@ -92,32 +91,29 @@ void main() {
     Future<List<StorageVideoRef>> Function()? videos,
     Future<String?> Function(String bookUid)? deleteVideo,
     Future<List<String>> Function(String syncDataDir)? pruneInterconnect,
+    Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
+    measureSyncData,
     ValueNotifier<bool>? hostRunning,
   }) {
     return StorageUsageView(
-      interconnectHostStatus: hostRunning,
-      isInterconnectHostRunning: hostRunning == null
-          ? null
-          : () => hostRunning.value,
-      pruneInterconnectFileBox:
-          pruneInterconnect ?? (String _) async => const <String>[],
       service: service,
-      booksProvider: books ?? () async => const <StorageBookRef>[],
-      dictionaryNamesProvider: () async => const <String>[],
-      deleteBook: deleteBook ?? (String _) async => null,
-      deleteSrtBook: deleteSrtBook ?? (String _) async => null,
-      deleteDictionary: (String _) async => null,
-      deleteDatabaseSnapshots:
-          deleteDatabaseSnapshots ??
-          () async => const DatabaseSnapshotDeletionResult(
-            deleted: <String>[],
-            failures: <String, String>{},
-          ),
-      deleteFiles: deleteFiles ?? (List<String> _) async => null,
-      anime4kBytesProvider: anime4kBytes ?? () async => 0,
-      anime4kDelete: anime4kDelete ?? () async => const <String>[],
-      videosProvider: videos,
-      deleteVideo: deleteVideo,
+      actions: fakeStorageActions(
+        booksProvider: books,
+        videosProvider: videos,
+        deleteBook: deleteBook,
+        deleteSrtBook: deleteSrtBook,
+        deleteDatabaseSnapshots: deleteDatabaseSnapshots,
+        deleteFiles: deleteFiles,
+        deleteVideo: deleteVideo,
+        anime4kBytes: anime4kBytes,
+        anime4kDelete: anime4kDelete,
+        pruneInterconnectFileBox: pruneInterconnect,
+        measureInterconnectSyncData: measureSyncData,
+        interconnectHostStatus: hostRunning,
+        isInterconnectHostRunning: hostRunning == null
+            ? null
+            : () => hostRunning.value,
+      ),
     );
   }
 
@@ -221,7 +217,7 @@ void main() {
               title: 'ひとりぼっち',
               extractDir: '',
               audioPaths: <String>[audioDir],
-              kind: StorageEntryKind.srtBook,
+              standaloneSubtitleBook: true,
             ),
           ],
           deleteBook: (String bookKey) async {
@@ -503,86 +499,41 @@ void main() {
     expect(File(ep2).existsSync(), isFalse);
   });
 
-  testWidgets('设置页接线（fromActions）：视频明细与删除原语原样透传，不退回空列表', (
-    WidgetTester tester,
-  ) async {
-    final String dir = p.join(docs.path, 'remote_videos', 'anime_sources');
-    final String ep1 = p.join(dir, 'ep1.mp4');
-    writeFile(ep1, 3000);
-
-    await tester.pumpWidget(
-      wrap(
-        StorageUsageView.fromActions(
-          service: service(),
-          actions: StorageUsageActions(
-            booksProvider: () async => const <StorageBookRef>[],
-            dictionaryNamesProvider: () async => const <String>[],
-            deleteBook: (String _) async => null,
-            deleteSrtBook: (String _) async => null,
-            deleteDictionary: (String _) async => null,
-            deleteDatabaseSnapshots: () async =>
-                const DatabaseSnapshotDeletionResult(
-                  deleted: <String>[],
-                  failures: <String, String>{},
-                ),
-            deleteFiles: (List<String> _) async => null,
-            anime4kBytesProvider: () async => 0,
-            anime4kDelete: () async => const <String>[],
-            videosProvider: () async => <StorageVideoRef>[
-              StorageVideoRef(
-                id: 'uid1',
-                title: 'Episode 1',
-                videoPath: ep1,
-                group: '作品B',
-              ),
-            ],
-            deleteVideo: (String _) async => null,
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.ensureVisible(_rowText(t.storage_category_video_downloads));
-    await tester.pumpAndSettle();
-    await tester.tap(_rowText(t.storage_category_video_downloads));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.byKey(const ValueKey<String>('storage_entry_group:作品B')),
-      findsOneWidget,
-      reason: 'videosProvider 必须透传：漏传时视频类目只剩磁盘目录一行',
-    );
-    expect(find.text('Episode 1'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey<String>('storage_entry:uid1')),
-        matching: find.byTooltip(t.dialog_delete),
-      ),
-      findsOneWidget,
-      reason: 'deleteVideo 必须透传：漏传时视频明细没有删除按钮',
-    );
-  });
-
-  test('正式设置页正文经 fromActions 接线（不手写逐参转发）', () {
-    // 正文 body 要真 AppModel 才能求值，这里钉住接线形态；fromActions 的透传行为
-    // 由上一条 widget 用例咬住。
+  test('正式设置页正文只把一份原语接线交给页面（不逐个原语转发）', () {
+    // 以前页面逐个原语收参，设置页手写转发时漏过 videosProvider / deleteVideo：
+    // 视频明细在正式设置页里静默退回空列表。现在页面的构造参数只有扫描服务与
+    // 一份 StorageUsageActions（所有者由它装配），结构上没有可漏的转发；这里钉住
+    // 设置页交进去的就是真实接线。视频明细 / 删除按钮的行为由上面的用例咬住。
     final String source = File(
       'lib/src/settings/settings_schema_storage.dart',
     ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
     expect(
       source,
       contains(
-        'StorageUsageView.fromActions( service: StorageUsageService(), '
+        'StorageUsageView( service: StorageUsageService(), '
         'actions: StorageUsageActions.of(c), )',
       ),
     );
-    expect(source, isNot(contains('StorageUsageView(')));
+    final String view = File(
+      'lib/src/pages/implementations/storage_usage_view.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
+    expect(
+      view,
+      contains(
+        'const StorageUsageView({ required this.service, '
+        'required this.actions, super.key, });',
+      ),
+    );
   });
 
   testWidgets('可选模块区已移除：OCR 模型只剩占用行，没有下载/删除按钮', (WidgetTester tester) async {
     writeFile(
-      p.join(support.path, kOcrModelsSupportChild, 'manga', 'a.onnx'),
+      p.join(
+        support.path,
+        EngineStorageArea.ocrModels.relativePath,
+        'manga',
+        'a.onnx',
+      ),
       300,
     );
 
@@ -870,7 +821,7 @@ void main() {
     writeFile(p.join(support.path, 'fushi.db'), 1000);
     final String syncData = p.join(
       support.path,
-      kInterconnectSyncDataSupportChild,
+      AppStorageArea.interconnectSyncData.relativePath,
     );
     Directory(syncData).createSync(recursive: true);
     bool pruned = false;
@@ -880,18 +831,17 @@ void main() {
     await tester.pumpWidget(
       wrap(
         view(
-          service: service(
-            measureSyncData: (String dir) async {
-              measuredDirs.add(dir);
-              return InterconnectSyncDataUsage(
-                sharedBytes: 3 * 1024,
-                srsBytes: 2 * 1024,
-                deadFileBoxBytes: pruned ? 0 : 7 * 1024,
-                deadFileBoxFolders: pruned ? 0 : 2,
-                otherBytes: 0,
-              );
-            },
-          ),
+          service: service(),
+          measureSyncData: (String dir) async {
+            measuredDirs.add(dir);
+            return InterconnectSyncDataUsage(
+              sharedBytes: 3 * 1024,
+              srsBytes: 2 * 1024,
+              deadFileBoxBytes: pruned ? 0 : 7 * 1024,
+              deadFileBoxFolders: pruned ? 0 : 2,
+              otherBytes: 0,
+            );
+          },
           pruneInterconnect: (String dir) async {
             prunedDirs.add(dir);
             pruned = true;
@@ -928,7 +878,7 @@ void main() {
       find.descendant(
         of: find.byKey(
           const ValueKey<String>(
-            'storage_entry:${StorageUsageService.kInterconnectLegacyEntryId}',
+            'storage_entry:${InterconnectSyncDataOwner.kLegacyEntryId}',
           ),
         ),
         matching: clean,
@@ -979,22 +929,20 @@ void main() {
 
   testWidgets('BUG-4991：取消确认框不调清理原语', (WidgetTester tester) async {
     Directory(
-      p.join(support.path, kInterconnectSyncDataSupportChild),
+      p.join(support.path, AppStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     int pruneCalls = 0;
 
     await tester.pumpWidget(
       wrap(
         view(
-          service: service(
-            measureSyncData: (String _) async =>
-                const InterconnectSyncDataUsage(
-                  sharedBytes: 0,
-                  srsBytes: 0,
-                  deadFileBoxBytes: 4096,
-                  deadFileBoxFolders: 1,
-                  otherBytes: 0,
-                ),
+          service: service(),
+          measureSyncData: (String _) async => const InterconnectSyncDataUsage(
+            sharedBytes: 0,
+            srsBytes: 0,
+            deadFileBoxBytes: 4096,
+            deadFileBoxFolders: 1,
+            otherBytes: 0,
           ),
           pruneInterconnect: (String _) async {
             pruneCalls++;
@@ -1027,7 +975,7 @@ void main() {
     WidgetTester tester,
   ) async {
     Directory(
-      p.join(support.path, kInterconnectSyncDataSupportChild),
+      p.join(support.path, AppStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     // 代替 FushiSyncServerController：同为 Listenable，起停时 notify。
     final ValueNotifier<bool> running = ValueNotifier<bool>(true);
@@ -1037,15 +985,13 @@ void main() {
     await tester.pumpWidget(
       wrap(
         view(
-          service: service(
-            measureSyncData: (String _) async =>
-                const InterconnectSyncDataUsage(
-                  sharedBytes: 0,
-                  srsBytes: 0,
-                  deadFileBoxBytes: 4096,
-                  deadFileBoxFolders: 1,
-                  otherBytes: 0,
-                ),
+          service: service(),
+          measureSyncData: (String _) async => const InterconnectSyncDataUsage(
+            sharedBytes: 0,
+            srsBytes: 0,
+            deadFileBoxBytes: 4096,
+            deadFileBoxFolders: 1,
+            otherBytes: 0,
           ),
           pruneInterconnect: (String _) async {
             pruneCalls++;
