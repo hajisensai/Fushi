@@ -124,27 +124,27 @@ void main() {
   });
 
   test('书库证据豁免与切换前一致', () {
-    // 探测只在白名单里的顶层项下面找书（`AppPaths.probeLibraryFiles`），所以生效的
-    // 豁免是白名单里的这几项；书库根里的记账物本来就不在探测范围内。
+    expect(AppPaths.libraryEvidenceIgnoredEntries, <String>{
+      'fushiExport',
+      kLegacyExportDirectoryName,
+      'dictionaryImportWorkingDirectory',
+      'recommended_pack',
+      'onboarding_tutorial',
+      // 过滤规则缺了重新下，只有它不说明这里是书库。
+      'web_adblock',
+    });
+    expect(
+      AppPaths.fushiOwnedDocumentsEntries.containsAll(
+        AppPaths.libraryEvidenceIgnoredEntries,
+      ),
+      isTrue,
+    );
+    // 书库根里的记账物不在白名单里（探测不看它们），也就不在这份豁免里。
     expect(
       AppPaths.libraryEvidenceIgnoredEntries.intersection(
-        AppPaths.fushiOwnedDocumentsEntries,
+        AppPaths.libraryRootBookkeepingNames,
       ),
-      <String>{
-        'fushiExport',
-        kLegacyExportDirectoryName,
-        'dictionaryImportWorkingDirectory',
-        'recommended_pack',
-        'onboarding_tutorial',
-        // 过滤规则缺了重新下，只有它不说明这里是书库。
-        'web_adblock',
-      },
-    );
-    expect(
-      AppPaths.libraryEvidenceIgnoredEntries.difference(
-        AppPaths.fushiOwnedDocumentsEntries,
-      ),
-      AppPaths.libraryRootBookkeepingNames,
+      isEmpty,
     );
   });
 

@@ -225,6 +225,8 @@ void main() {
         'old_books',
         'export',
       });
+      // 证据豁免是白名单的子集，登记记账物前后同样逐项相同。
+      expect(after.libraryEvidenceIgnoredDocumentsEntries, <String>{'export'});
       // 书库根里 app 自己的记账物：不算证据、也不随根走的顶层项。
       expect(after.libraryRootBookkeepingNames, <String>{
         '.marker',

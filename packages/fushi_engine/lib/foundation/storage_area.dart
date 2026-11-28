@@ -300,10 +300,13 @@ class StorageAreaRegistry {
       if (a.migratesWithDataRoot) ...a.topLevelNames,
   };
 
-  /// documents 根下不算书库证据的顶层名。
+  /// 迁移白名单（[dataRootDocumentsEntries]）里不算书库证据的顶层名。书库探测只在白名单
+  /// 里的顶层项下面找书，所以豁免只对白名单成员有意义（它恒是白名单的子集）；留在旧根的
+  /// 记账物不在探测范围里，另见 [libraryRootBookkeepingNames]。
   Set<String> get libraryEvidenceIgnoredDocumentsEntries => <String>{
     for (final StorageArea a in under(StorageRootId.documents))
-      if (!a.countsAsLibraryEvidence) ...a.topLevelNames,
+      if (a.migratesWithDataRoot && !a.countsAsLibraryEvidence)
+        ...a.topLevelNames,
   };
 
   /// app 自己放在书库根的记账物的名字：documents 根下既不算书库证据、也不随数据根
