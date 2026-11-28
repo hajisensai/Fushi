@@ -6,6 +6,7 @@ import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/storage_test_owners.dart';
 
 /// D1 守卫：存储条目的知识只在所有者那里（`StorageAreaOwner` / `StorageEntryOwner`）。
@@ -22,11 +23,8 @@ import '../helpers/storage_test_owners.dart';
 void main() {
   String source(String path) => File(path).readAsStringSync();
 
-  /// 去掉注释后的代码（文档里提到符号名不算依赖）。
-  String codeOf(String path) => source(path)
-      .split('\n')
-      .where((String line) => !line.trimLeft().startsWith('//'))
-      .join('\n');
+  /// 注释换成等长空白后的代码（文档里提到符号名不算依赖）。
+  String codeOf(String path) => maskComments(source(path));
 
   Set<String> importsOf(String path) => <String>{
     for (final RegExpMatch m in RegExp(

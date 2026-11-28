@@ -35,6 +35,9 @@ on:
       - 'native/**'
       - 'ci/**'
       - 'third_party/**'
+      # 原生库登记表（native/crates.json，已在 native/** 里）的读取实现：四个平台 job 的随包 /
+      # 缺库语义（CMake、Xcode 构建阶段）与持久库件名（names.sh）都经它读登记表。
+      - 'tool/native_crates.py'
       - 'tool/vendored_binaries.json'
       - 'tool/vendored_binaries.py'
       - '.github/actions/fetch-vendored-binaries/**'
@@ -92,7 +95,10 @@ jobs:
   #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 还读 packages/fushi_p2p / packages/fushi_srs /
   #     packages/fushi_compute / packages/fushi_web_core / packages/fushi_rwkv 的 Dart 绑定）、本文件、三个平台 job 都
   #     uses 的本地 action（含生成不入库 strings.g.dart 的 gen-i18n 与它调的 fushi/tool/gen_i18n.dart），以及
-  #     vendored 插件的 pubspec.yaml（原生依赖声明在那里）。
+  #     vendored 插件的 pubspec.yaml（原生依赖声明在那里）。原生库登记表 native/crates.json 与它的
+  #     读取实现 tool/native_crates.py 也在这里（server 同）：每个平台 job 的随包清单、缺库语义、
+  #     持久库件名都从它派生，job 正文里看不到这层依赖（CMake / Xcode 构建阶段 / names.sh 间接读）。
+  #     Windows 的 CMake 读取实现 native/fushi_native_libs.cmake 进 windows_only。
   #     fushi/pubspec.yaml 故意不在里面：原生插件的增删一定会改 pubspec.lock；单改它的 PR
   #     实测（09-20 以来 5 条）全是 +build 版本号、资产目录、纯 Dart 依赖。
   #   * smoke：Windows / macOS 的 appSmoke 契约自己的装置（app_smoke_test 与它 import 的
@@ -164,12 +170,12 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-compute|setup-fushi-rwkv|setup-fushi-music|setup-fushi-corpus)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-compute|setup-fushi-rwkv|setup-fushi-music|setup-fushi-corpus)/)'
           smoke='^fushi/(integration_test/(app_smoke_test\.dart$|test_helpers\.dart$|support/|helpers/)|tool/(comprehensive_test_runner\.dart$|generate_test_fixtures\.dart$|test_flow/))'
-          windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
+          windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|native/fushi_native_libs\.cmake$|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|native/(fushi_anki_sync|fushi_torrent)/|packages/fushi_torrent/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|\.github/actions/setup-fushi-anki-sync/)'
           ios_only='^(fushi/(ios|apple)/|native/fushi_ios_umbrella/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
-          server_only='^(pubspec\.(yaml|lock)$|ci/|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(pubspec\.(yaml|lock)$|ci/|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # route <output> <正则变量名...>：清单里任一路径命中这些正则之一即开。
           route() {
@@ -986,8 +992,8 @@ jobs:
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
-      # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle fushi_p2p dylib」构建阶段
-      # （fushi/macos/bundle_fushi_p2p.sh）copy-if-present 进 Contents/Frameworks。
+      # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。
       # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac，所以只编 arm64。
       # 持久库命中时跳过 Rust 工具链与 cargo；ABI 校验与出包后的 dylib 核对照跑。
       - name: Restore fushi_p2p dylib from native artifact store
@@ -1019,8 +1025,8 @@ jobs:
             bash native/fushi_p2p/build_macos_dylib.sh
           fi
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/macos/libfushi_p2p.dylib nm
-      # SRS 排程内核（fsrs-rs）dylib：Runner 的「Bundle fushi_fsrs dylib」构建阶段
-      # （fushi/macos/bundle_fushi_fsrs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # SRS 排程内核（fsrs-rs）dylib：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
       - name: Set up Rust (fushi_fsrs, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1037,8 +1043,8 @@ jobs:
           set -euo pipefail
           bash native/fushi_fsrs/build_macos_dylib.sh
           bash native/fushi_fsrs/verify_abi.sh native/fushi_fsrs/prebuilt/macos/libfushi_fsrs.dylib nm
-      # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle fushi_web_core dylib」构建阶段
-      # （fushi/macos/bundle_fushi_web_core.sh）拷进 Contents/Frameworks（Release 缺库构建失败）。只编 arm64。
+      # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（Release 缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_web_core, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1055,8 +1061,8 @@ jobs:
           set -euo pipefail
           bash native/fushi_web_core/build_macos_dylib.sh
           bash native/fushi_web_core/verify_abi.sh native/fushi_web_core/prebuilt/macos/libfushi_web_core.dylib nm
-      # 计算内核（哈希 / 图像 / 文本）dylib：Runner 的「Bundle fushi_compute dylib」构建阶段
-      # （fushi/macos/bundle_fushi_compute.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
+      # 计算内核（哈希 / 图像 / 文本）dylib：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）copy-if-present 进 Contents/Frameworks。只编 arm64。
       - name: Set up Rust (fushi_compute, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -1075,8 +1081,8 @@ jobs:
           bash native/fushi_compute/verify_abi.sh native/fushi_compute/prebuilt/macos/libfushi_compute.dylib nm
           # 硬依赖：本 job 之后所有 dart / flutter 测试都按这个绝对路径加载。
           echo "FUSHI_COMPUTE_LIB=$GITHUB_WORKSPACE/native/fushi_compute/prebuilt/macos/libfushi_compute.dylib" >> "$GITHUB_ENV"
-      # RWKV-Instant 排程推理 arm64 dylib（硬依赖）：Runner 的「Bundle fushi_rwkv dylib」构建阶段
-      # （fushi/macos/bundle_fushi_rwkv.sh）拷进 Contents/Frameworks，缺库时整个构建失败。
+      # RWKV-Instant 排程推理 arm64 dylib（硬依赖）：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks，缺库时整个构建失败。
       - name: Cache Rust build (fushi_rwkv)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -1109,7 +1115,7 @@ jobs:
           # 硬依赖：本 job 之后所有 dart / flutter 测试都按这个绝对路径加载。
           echo "FUSHI_CORPUS_LIB=$GITHUB_WORKSPACE/native/fushi_corpus/prebuilt/macos/libfushi_corpus.dylib" >> "$GITHUB_ENV"
       # 内置 torrent 引擎 bridge（libtorrent，vcpkg 静态链）arm64 dylib：Runner 的
-      # 「Bundle fushi_torrent dylib」构建阶段（fushi/macos/bundle_fushi_torrent.sh）
+      # 「Bundle native libraries」构建阶段（fushi/macos/bundle_native_libs.sh）
       # copy-if-present 进 Contents/Frameworks。此前 macOS 从没编过它，app 把 macOS 算作
       # 支持内置引擎的平台、加载失败后却只能判不可用（BUG-2865）。持久库与
       # release-desktop.yml macos job 同名；命中时整段 vcpkg 冷编跳过，
@@ -1290,7 +1296,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_p2p.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_p2p dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           # otool -D 首行是「path:」表头，其余是 id。
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_p2p.dylib"
           lipo -info "$dylib"
@@ -1314,7 +1320,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_fsrs.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_fsrs dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_fsrs.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1337,7 +1343,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_web_core.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_web_core dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_web_core.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1358,7 +1364,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_compute.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_compute dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_compute.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1381,7 +1387,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_rwkv.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_rwkv dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_rwkv.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1405,7 +1411,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_music.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_music dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_music.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1429,7 +1435,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_corpus.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_corpus dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_corpus.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
           otool -L "$dylib"
@@ -1460,7 +1466,7 @@ jobs:
           set -euo pipefail
           app_dir="build/macos/Build/Products/Debug/fushi.app"
           dylib="$app_dir/Contents/Frameworks/libfushi_torrent_ffi.dylib"
-          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_torrent dylib' phase did not copy it"; exit 1; }
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
           test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_torrent_ffi.dylib"
           lipo -info "$dylib"
           test "$(lipo -archs "$dylib")" = "arm64"

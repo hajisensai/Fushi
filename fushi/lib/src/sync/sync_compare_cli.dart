@@ -13,7 +13,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';

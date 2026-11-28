@@ -57,6 +57,8 @@ on:
       - '.github/actions/native-store-names/names.sh'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'tool/native_crates.py'
       - '!packages/fushi_server/**'
   workflow_dispatch:
 

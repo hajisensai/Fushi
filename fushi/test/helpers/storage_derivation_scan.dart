@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'source_mask.dart';
+
 /// 「从数据根手拼目录」派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
 /// fushi_server 的同名守卫共用**同一条**判据，见 [rootDerivationsIn]）。
 ///
@@ -173,11 +175,8 @@ List<File> dartSourcesUnder(String root) {
       .toList();
 }
 
-/// 去掉整行注释后的源码（文档里举的目录名不算派生点）。
-String codeOf(File file) => file
-    .readAsLinesSync()
-    .where((String line) => !line.trimLeft().startsWith('//'))
-    .join('\n');
+/// 注释换成等长空白后的源码（文档里举的目录名不算派生点）。
+String codeOf(File file) => maskComments(file.readAsStringSync());
 
 String posixPath(File file) => file.path.replaceAll(r'\', '/');
 
