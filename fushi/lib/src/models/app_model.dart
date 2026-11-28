@@ -9985,7 +9985,8 @@ class AppModel
     }
     // 被放弃的那一次（这一代在迁移途中开始关闭）只可能继续写它自己这一代的连接：连接是
     // 上面按 session 取的。它没有登记成库的后台工作（不在取消令牌的 Zone 里），关库不等
-    // 它；连接关掉之后它的下一条 SQL 由 drift 报「连接已关」，所在事务没有提交。JSON 在
+    // 它；[FushiDatabase.close] 一开始就封口，此后它的下一条 SQL 抛
+    // [DatabaseWorkCancelledException]（不论出自哪里），所在事务没有提交。JSON 在
     // 事务提交之后才归档、迁移按稳定 legacy id 幂等，下一代重跑一遍即可。
     final LegacyVideoDownloadImportReport report = await session.whileOpen(
       VideoDownloadLegacyImporter(

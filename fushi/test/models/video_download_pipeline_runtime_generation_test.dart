@@ -437,7 +437,13 @@ void main() {
       expect(session.isOpen, isFalse, reason: '关库一被调用，这一代就已经在关');
 
       // checkpoint 没有被这一代的关闭掐断：它在关闭开始之后照样读了库、走到了 resume 落盘。
-      await saveReached.future;
+      // （被掐断的 checkpoint 会不经落盘就先落地：一并等，红在下面这条断言上而不是超时。）
+      await Future.any<void>(<Future<void>>[saveReached.future, checkpoint]);
+      expect(
+        saveReached.isCompleted,
+        isTrue,
+        reason: '在飞的 checkpoint 被这一代的关闭掐断了：没走到 resume 落盘',
+      );
       // 关库走到它能走到的最远处：下载中心的服务停完、库名下的后台工作退出。再往后只剩
       // 「等在飞的回调落地」——漏了这一步的实现从这里起不经任何 IO 就会一路关到连接，
       // 所以这里排空一次事件队列足以把它照出来。
