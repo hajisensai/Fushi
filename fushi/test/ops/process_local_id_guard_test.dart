@@ -16,9 +16,16 @@ import 'process_local_id_guard_registry.dart';
 ///
 /// 1. **类型收口**（[_definitionProblems]）：`ProcessLocalId` 是 final class、构造
 ///    器库私有，全仓唯一的构造点在 `ProcessLocalTable` 的登记口里（没有单独的发号
-///    函数）；表只有这一个写入口。守的是定义文件：没有第二个构造点（含私有构造器的
-///    tear-off、静态工厂），`_byId` 的每一处引用都是认得的读 / 删 / 唯一的那次写
-///    （`putIfAbsent` / `addAll` / `update` / 起别名都算开第二个口）。
+///    函数）；表只有这一个写入口。库外由语言保证（final class 出了库不能继承 / 实现 /
+///    混入，私有构造器出了库叫不到）。库内语言不管——Dart 的私有按库算，同库的子类
+///    （`super._`）、`implements`、别名（`typedef`）、扩展都拿得到私有成员——所以守的
+///    是「定义库就是登记的这几个声明」：[_declarationSet] 把定义文件按结构切成顶层
+///    声明与各类型的成员，整份清单必须与 [_definitionDeclarations] 逐条相同（新增任何
+///    类 / mixin / 扩展 / extension type / typedef / 函数 / 顶层变量 / 成员 / import，
+///    或给现有类型加 extends / implements / with，都要改这份登记）。清单内的声明再
+///    逐个守函数体：私有构造器只被叫一次（含 tear-off、静态工厂），`_byId` 的每一处
+///    引用都是认得的读 / 删 / 唯一的那次写（`putIfAbsent` / `addAll` / `update` /
+///    起别名都算开第二个口）。
 /// 2. **发号动作**（按写法认，[_counterHits] / [_flowHits] / [_lengthIdHits]）：
 ///    - 操作层：私有计数器的自增 / 自加（`++_x`、`_x++`、`_x += 1`、`_x = _x + 1`），
 ///      以及任何自增的值被拿去用；
@@ -512,6 +519,228 @@ List<String> _problems(Map<String, String> sources) {
 
 String _stripComments(String source) => _codeLines(source).join('\n');
 
+/// 把源码扫成两份等长的文本：[code] 里注释换成了空白，[mask] 里字符串的内容（含
+/// 插值里的代码）也换成了空白——括号 / 分号只在 [mask] 上数，字符串和注释里的不算。
+class _Scanner {
+  _Scanner(this.source)
+    : code = source.codeUnits.toList(),
+      mask = source.codeUnits.toList() {
+    _code(0, interpolation: false);
+  }
+
+  final String source;
+  final List<int> code;
+  final List<int> mask;
+
+  String get codeText => String.fromCharCodes(code);
+  String get maskText => String.fromCharCodes(mask);
+
+  bool _at(int i, String text) => source.startsWith(text, i);
+
+  void _blank(List<int> out, int from, int to) {
+    for (int k = from; k < to && k < out.length; k++) {
+      if (out[k] != 0x0A) out[k] = 0x20;
+    }
+  }
+
+  int _comment(int i) {
+    if (_at(i, '//')) {
+      final int end = source.indexOf('\n', i);
+      return end < 0 ? source.length : end;
+    }
+    int depth = 0;
+    int k = i;
+    while (k < source.length) {
+      if (_at(k, '/*')) {
+        depth++;
+        k += 2;
+      } else if (_at(k, '*/')) {
+        depth--;
+        k += 2;
+        if (depth == 0) return k;
+      } else {
+        k++;
+      }
+    }
+    return k;
+  }
+
+  /// 从开引号 [i] 扫到闭引号之后。
+  int _string(int i, {required bool raw}) {
+    final String one = source[i];
+    final String quote = _at(i, one * 3) ? one * 3 : one;
+    int k = i + quote.length;
+    while (k < source.length) {
+      if (_at(k, quote)) return k + quote.length;
+      if (!raw && source[k] == r'\') {
+        k += 2;
+      } else if (!raw && _at(k, r'${')) {
+        k = _code(k + 2, interpolation: true);
+      } else {
+        k++;
+      }
+    }
+    return source.length;
+  }
+
+  /// 扫代码：整个文件（到末尾），或一段插值（到配对的 `}` 之后）。
+  int _code(int start, {required bool interpolation}) {
+    int depth = 0;
+    int i = start;
+    while (i < source.length) {
+      final String c = source[i];
+      if (_at(i, '//') || _at(i, '/*')) {
+        final int end = _comment(i);
+        _blank(code, i, end);
+        _blank(mask, i, end);
+        i = end;
+      } else if (c == "'" || c == '"') {
+        final bool raw =
+            i > 0 &&
+            source[i - 1] == 'r' &&
+            (i < 2 || !RegExp(r'[\w$]').hasMatch(source[i - 2]));
+        final int end = _string(i, raw: raw);
+        _blank(mask, i + 1, end - 1);
+        i = end;
+      } else if (interpolation && c == '{') {
+        depth++;
+        i++;
+      } else if (interpolation && c == '}') {
+        if (depth == 0) return i + 1;
+        depth--;
+        i++;
+      } else {
+        i++;
+      }
+    }
+    return i;
+  }
+}
+
+final RegExp _typeDeclaration = RegExp(r'\b(?:class|mixin|extension|enum)\b');
+
+/// 一个文件的声明清单：顶层声明的头（到函数体 / 初始化式 / 初始化列表之前，空白
+/// 归一），类型声明后面跟它的成员（缩进两格）。按结构切（括号深度 + 语句结束），
+/// 不按写法认；切不准的写法得到的清单也对不上登记，只会红不会漏。
+List<String> _declarationSet(String source) {
+  final _Scanner scanner = _Scanner(source);
+  final String code = scanner.codeText;
+  final String mask = scanner.maskText;
+  final List<String> out = <String>[];
+
+  void walk(int from, int to, String indent) {
+    int i = from;
+    while (true) {
+      while (i < to && mask[i].trim().isEmpty) {
+        i++;
+      }
+      if (i >= to) return;
+      final int start = i;
+      int depth = 0;
+      bool expression = false;
+      int headEnd = -1;
+      int body = -1;
+      int end = to;
+      for (; i < to; i++) {
+        final String c = mask[i];
+        if (c == '(' || c == '[') {
+          depth++;
+        } else if (c == ')' || c == ']') {
+          depth--;
+        } else if (c == '{') {
+          if (depth == 0 && !expression && body < 0) {
+            body = i;
+            if (headEnd < 0) headEnd = i;
+          }
+          depth++;
+        } else if (c == '}') {
+          depth--;
+          if (depth == 0 && body >= 0) {
+            end = i + 1;
+            break;
+          }
+        } else if (depth == 0) {
+          if (c == ';') {
+            end = i + 1;
+            if (headEnd < 0) headEnd = i;
+            break;
+          }
+          if (c == ':' && headEnd < 0) headEnd = i;
+          if (c == '=') {
+            final String prev = i > 0 ? mask[i - 1] : ' ';
+            final String next = i + 1 < to ? mask[i + 1] : ' ';
+            if (next == '>' ||
+                (!'=!<>'.contains(prev) && !'=!<>'.contains(next))) {
+              expression = true;
+              if (headEnd < 0) headEnd = i;
+            }
+          }
+        }
+      }
+      i = end;
+      final String head = code
+          .substring(start, headEnd < 0 ? end : headEnd)
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      out.add('$indent$head');
+      if (body >= 0 && _typeDeclaration.hasMatch(head)) {
+        walk(body + 1, end - 1, '$indent  ');
+      }
+    }
+  }
+
+  walk(0, source.length, '');
+  return out;
+}
+
+/// 定义库的全部声明（[_declarationSet] 的输出）。Dart 的私有按库算：这个文件里多
+/// 出来的任何声明都够得着 `ProcessLocalId._` 和表的 `_byId`，所以这里是登记制——
+/// 加一个声明就得来改这份清单，改的人要回答「它是不是又开了一个构造口 / 写入口」。
+const List<String> _definitionDeclarations = <String>[
+  'library',
+  "import 'dart:math'",
+  'final String processLocalEpoch',
+  'String _newEpoch()',
+  'int _sequence',
+  'final class ProcessLocalId',
+  '  ProcessLocalId._(this.value)',
+  '  final String value',
+  '  bool matches(String wire)',
+  '  @override bool operator ==(Object other)',
+  '  @override int get hashCode',
+  '  @override String toString()',
+  'final class _Slot<T>',
+  '  _Slot(this.id, this.value, this.storedAt)',
+  '  final ProcessLocalId id',
+  '  final T value',
+  '  final DateTime storedAt',
+  'final class ProcessLocalTable<T extends Object>',
+  '  ProcessLocalTable( this.kind, { this.capacity, this.maxAge, '
+      'bool Function(T value)? evictable, DateTime Function()? clock, })',
+  '  final String kind',
+  '  final int? capacity',
+  '  final Duration? maxAge',
+  '  final bool Function(T value)? _evictable',
+  '  final DateTime Function() _clock',
+  '  final Map<String, _Slot<T>> _byId',
+  '  ProcessLocalId put(T value, {String? kind})',
+  '  T add(T Function(ProcessLocalId id) build, {String? kind})',
+  '  ProcessLocalId idOf(T value)',
+  '  _Slot<T> _store(T Function(ProcessLocalId id) build, String? kind)',
+  '  void prune()',
+  '  bool _canEvict(T value)',
+  '  void _expire()',
+  '  T? operator [](String wire)',
+  '  T? take(String wire)',
+  '  bool remove(ProcessLocalId id)',
+  '  void removeWhere(bool Function(T value) test)',
+  '  Iterable<T> get values',
+  '  int get length',
+];
+
+/// 声明清单对不上登记时的那条问题（[_definitionProblems] 用；变异用例按它认）。
+const String _declarationSetProblem = '定义文件的声明清单变了';
+
 /// 发号表达式（空白归一后）：种类前缀 + 本进程纪元 + 全进程共用的序号。
 const String _mint =
     r"ProcessLocalId._( '${kind ?? this.kind}-$processLocalEpoch-' "
@@ -522,6 +751,27 @@ List<String> _definitionProblems(String source) {
   final String code = _stripComments(source);
   final String flat = code.replaceAll(RegExp(r'\s+'), ' ');
   final List<String> problems = <String>[];
+  // 库内的第二个构造口 / 写入口（子类的 super._、implements、typedef 别名、扩展、
+  // 顶层函数……）都得先多一个声明或改一个声明头：整份清单逐条对登记。
+  final List<String> declared = _declarationSet(source);
+  final List<String> added = <String>[
+    for (final String item in declared)
+      if (!_definitionDeclarations.contains(item)) item.trim(),
+  ];
+  final List<String> missing = <String>[
+    for (final String item in _definitionDeclarations)
+      if (!declared.contains(item)) item.trim(),
+  ];
+  if (added.isNotEmpty ||
+      missing.isNotEmpty ||
+      declared.length != _definitionDeclarations.length) {
+    problems.add(
+      '$_declarationSetProblem（同库的任何声明都拿得到私有构造器和表的私有 Map；'
+      '确实要加就改 _definitionDeclarations，并确认它没有开第二个构造口 / 写入口）：'
+      '多出 $added；少了 $missing；共 ${declared.length} 条'
+      '（登记 ${_definitionDeclarations.length} 条）',
+    );
+  }
   if (!code.contains('final class ProcessLocalId {')) {
     problems.add('ProcessLocalId 必须是 final class（不能被继承 / 实现 / 混入）');
   }
@@ -720,6 +970,217 @@ void main() {
       ]) {
         expect(mutated(anchor, '$port\n$anchor'), isNotEmpty, reason: port);
       }
+    });
+  });
+
+  group('类型收口：定义库的声明清单是登记制（同库也开不出第二个口）', () {
+    /// 变异后必须由「声明清单」这一条判红（不靠别的写法判据碰巧命中）。
+    void expectDeclarationRed(String name, String mutatedSource) {
+      expect(
+        _definitionProblems(mutatedSource),
+        anyElement(contains(_declarationSetProblem)),
+        reason: '$name 应该被声明清单判红',
+      );
+    }
+
+    const String top = 'int _sequence = 0;';
+    const String idCtor = '  ProcessLocalId._(this.value);';
+    const String tableAnchor = '  /// 删掉 [id] 这一条；返回它原来在不在。';
+
+    test('切出来的清单就是登记的那份；注释和字符串里的声明不算', () {
+      final String source = real(_definingFile);
+      expect(_declarationSet(source), _definitionDeclarations);
+      expect(
+        _declarationSet(
+          '$source\n'
+          '// final class FakeId extends ProcessLocalId {}\n'
+          '/* class A { /* 嵌套 */ } */\n',
+        ),
+        _definitionDeclarations,
+      );
+      expect(
+        _declarationSet(
+          "const String a = 'class X { } ; \${b ? '}' : \"{\"}';\n"
+          "const String r = r'\${';\n"
+          'void f() {\n  g(() {});\n}\n'
+          'final x = () {\n  return 1;\n};\n'
+          'class B<T> extends C with D implements E {\n'
+          '  B() : a = 1;\n'
+          '  @override\n  bool operator ==(Object o) => true;\n'
+          '  int get n {\n    return 1;\n  }\n'
+          '}\n',
+        ),
+        <String>[
+          'const String a',
+          'const String r',
+          'void f()',
+          'final x',
+          'class B<T> extends C with D implements E',
+          '  B()',
+          '  @override bool operator ==(Object o)',
+          '  int get n',
+        ],
+      );
+    });
+
+    test('复审变异：同库子类经 super._ 造 id', () {
+      final String source = real(_definingFile);
+      expectDeclarationRed(
+        'FakeId extends',
+        mutate(
+          source,
+          top,
+          '$top\n'
+          'final class FakeId extends ProcessLocalId {\n'
+          '  FakeId(String v) : super._(v);\n'
+          '}',
+        ),
+      );
+      expectDeclarationRed(
+        'FakeId extends（单行）',
+        mutate(
+          source,
+          top,
+          '$top\nfinal class FakeId extends ProcessLocalId '
+          '{ FakeId(String v) : super._(v); }',
+        ),
+      );
+    });
+
+    test('同类变异：implements / mixin / with / extension type / typedef 别名', () {
+      final String source = real(_definingFile);
+      for (final String declaration in <String>[
+        // 自己实现一个：不经构造器就有了一个 ProcessLocalId。
+        'final class FakeId implements ProcessLocalId {\n'
+            '  FakeId(this.value);\n'
+            '  @override\n  final String value;\n'
+            '  @override\n  bool matches(String wire) => true;\n'
+            '}',
+        'mixin FakeMixin on ProcessLocalId {}',
+        'base mixin FakeMixin implements ProcessLocalId {}',
+        'mixin M {}\n'
+            'final class FakeId extends ProcessLocalId with M {\n'
+            '  FakeId(String v) : super._(v);\n}',
+        'extension type FakeId(ProcessLocalId id) implements ProcessLocalId {}',
+        'extension type FakeId._(String value) {}',
+        // 别名之后 `Alias._(…)` 不带 ProcessLocalId 这个名字，按写法数不到。
+        'typedef Alias = ProcessLocalId;\n'
+            'Object fake(String v) => Alias._(v);',
+        'typedef Alias = ProcessLocalId;',
+        'enum FakeKind { a, b }',
+        'extension Fake on String {\n'
+            '  Object get asId => (ProcessLocalId as dynamic)._(this);\n}',
+      ]) {
+        expectDeclarationRed(
+          declaration,
+          mutate(source, top, '$top\n$declaration'),
+        );
+      }
+      // 给现有类型加 extends / implements / with、去掉 final 也是改了声明头。
+      for (final (String from, String to) in <(String, String)>[
+        (
+          'final class ProcessLocalId {',
+          'final class ProcessLocalId implements Comparable<ProcessLocalId> {',
+        ),
+        (
+          'final class ProcessLocalId {',
+          'final class ProcessLocalId extends Base {',
+        ),
+        (
+          'final class ProcessLocalId {',
+          'final class ProcessLocalId with Mix {',
+        ),
+        ('final class ProcessLocalId {', 'class ProcessLocalId {'),
+        ('final class ProcessLocalId {', 'base class ProcessLocalId {'),
+        (
+          'final class ProcessLocalTable<T extends Object> {',
+          'base class ProcessLocalTable<T extends Object> {',
+        ),
+      ]) {
+        expectDeclarationRed(to, mutate(source, from, to));
+      }
+    });
+
+    test('同类变异：顶层函数 / 变量 / 类成员直接叫私有构造器（含 tear-off）', () {
+      final String source = real(_definingFile);
+      for (final String declaration in <String>[
+        'final ProcessLocalId Function(String) mintLoose = ProcessLocalId._;',
+        'var mintLoose = ProcessLocalId._;',
+        'const Function mintLoose = ProcessLocalId._;',
+        'ProcessLocalId mintLoose(String v) => ProcessLocalId._(v);',
+        'Object mintLoose(String v) =>\n'
+            '    Function.apply(ProcessLocalId._, <Object>[v])!;',
+        'dynamic get loose => ProcessLocalId._;',
+        'set loose(String v) => _last = ProcessLocalId._(v);',
+        "import 'dart:mirrors';",
+        "export 'other.dart';",
+        "part 'more.dart';",
+      ]) {
+        expectDeclarationRed(
+          declaration,
+          mutate(source, top, '$top\n$declaration'),
+        );
+      }
+      for (final String member in <String>[
+        '  ProcessLocalId.parse(String wire) : this._(wire);',
+        '  factory ProcessLocalId.parse(String wire) = ProcessLocalId._;',
+        '  factory ProcessLocalId.parse(String wire) => ProcessLocalId._(wire);',
+        '  static const Function make = ProcessLocalId._;',
+        '  static Object of(String wire) => ProcessLocalId._(wire);',
+        '  ProcessLocalId operator +(String more) =>\n'
+            '      ProcessLocalId._(value + more);',
+      ]) {
+        expectDeclarationRed(
+          member,
+          mutate(source, idCtor, '$idCtor\n$member'),
+        );
+      }
+    });
+
+    test('表同形：同库子类覆写登记口 / 同库扩展直接碰私有 Map / 多一个成员', () {
+      final String source = real(_definingFile);
+      for (final String declaration in <String>[
+        'final class LooseTable<T extends Object> extends ProcessLocalTable<T> {\n'
+            '  LooseTable(super.kind);\n'
+            '  @override\n'
+            '  ProcessLocalId put(T value, {String? kind}) => idOf(value);\n'
+            '}',
+        'extension Backdoor<T extends Object> on ProcessLocalTable<T> {\n'
+            '  void force(ProcessLocalId id, T value) =>\n'
+            '      _byId[id.value] = _Slot<T>(id, value, DateTime.now());\n'
+            '}',
+        'void force<T extends Object>(ProcessLocalTable<T> t, _Slot<T> s) =>\n'
+            '    t._byId[s.id.value] = s;',
+        'extension type Peek<T extends Object>(ProcessLocalTable<T> t) {\n'
+            '  Map<String, Object?> get raw => t._byId;\n}',
+      ]) {
+        expectDeclarationRed(
+          declaration,
+          mutate(source, top, '$top\n$declaration'),
+        );
+      }
+      for (final String member in <String>[
+        '  void force(ProcessLocalId id, T v) =>\n'
+            '      _byId[id.value] = _Slot<T>(id, v, _clock());',
+        '  Map<String, Object?> get raw => _byId;',
+        '  set raw(Map<String, _Slot<T>> m) => _byId.addAll(m);',
+      ]) {
+        expectDeclarationRed(
+          member,
+          mutate(source, tableAnchor, '$member\n$tableAnchor'),
+        );
+      }
+      // 槽多一个构造器（拿旧 id 包另一个对象）。
+      expectDeclarationRed(
+        '_Slot 第二个构造器',
+        mutate(
+          source,
+          '  _Slot(this.id, this.value, this.storedAt);',
+          '  _Slot(this.id, this.value, this.storedAt);\n'
+              '  _Slot.reuse(_Slot<Object> other, this.value)\n'
+              '    : id = other.id,\n      storedAt = other.storedAt;',
+        ),
+      );
     });
   });
 

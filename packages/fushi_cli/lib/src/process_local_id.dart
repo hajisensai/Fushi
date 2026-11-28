@@ -15,9 +15,16 @@
 /// 要 id 就得把对象登记进表。按 id 存取的进程内表只有 [ProcessLocalTable] 一个
 /// 实现，条数上限 / 按时间过期 / 「在跑的不淘汰」这些淘汰策略都在表上。登记表的
 /// 记录把 `id` 字段声明成 [ProcessLocalId]，出进程时取 [ProcessLocalId.value]。
-/// `fushi/test/ops/process_local_id_guard_test.dart` 守：本文件没有第二个构造点、
-/// 表没有第二个写入口；操作层够得着的文件里没有自己数出来的 id、没有来历不明的
-/// 按字符串键存对象的表。
+///
+/// 库外由语言保证（final class 出了库不能继承 / 实现 / 混入，私有构造器出了库叫
+/// 不到）。库内语言不管：Dart 的私有按库算，本文件里的任何声明（子类的 `super._`、
+/// `implements`、`typedef` 别名、扩展、顶层函数）都够得着私有构造器和表的私有 Map。
+/// 所以**本文件的声明是登记制**：`fushi/test/ops/process_local_id_guard_test.dart`
+/// 把本文件切成顶层声明与各类型的成员，整份清单必须与守卫里登记的逐条相同——在这里
+/// 加 / 改任何声明（类、mixin、扩展、函数、变量、成员、import、继承子句）都要去改
+/// 登记，并回答它是不是开了第二个构造口 / 写入口。同一个守卫还守：私有构造器只被
+/// 叫一次、表没有第二个写入口；操作层够得着的文件里没有自己数出来的 id、没有来历
+/// 不明的按字符串键存对象的表。不要往本文件里放无关的东西，也不要把它拆成 part。
 ///
 /// 持久化在库 / 磁盘里的对象（下载流水线、有声书转录队列、制作队列、漫画下载
 /// 队列）id 本来就跨进程稳定，不走这里。
@@ -60,7 +67,7 @@ final class ProcessLocalId {
   String toString() => value;
 }
 
-class _Slot<T> {
+final class _Slot<T> {
   _Slot(this.id, this.value, this.storedAt);
 
   final ProcessLocalId id;
