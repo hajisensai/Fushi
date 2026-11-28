@@ -140,9 +140,10 @@ void main() {
     clock = clock.add(const Duration(minutes: 6));
     expect(
       await getFile(url),
-      404,
+      403,
       reason:
-          'an audio token never accessed within 5 minutes must still be pruned',
+          'an audio token never accessed within 5 minutes must still be pruned '
+          '(the ticket gate answers 403 invalid_ticket)',
     );
   });
 }

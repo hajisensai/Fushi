@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -20,6 +22,14 @@ import 'fushi_sync_server_source_corpus.dart';
 /// 这里覆盖不需要真 TLS 也能判定的两类不变式：
 ///   * 明文会话上端点恒 403（整份配置不允许降级到明文，与 service-config 同规矩）；
 ///   * host 能力位与「开关默认关 / 依赖未接线即不可用」的判据。
+/// 只为让配置搬运「已装配」：端点表的门先看装没装（404 `not_available`），再看 HTTPS（403）。
+/// 明文会话过不了门，方法一个都不会被调到。
+class _ProfileCapableLibrary
+    implements FushiLibraryHostService, InterconnectProfileHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   group('端点安全门（明文会话）', () {
     late Directory tempDir;
@@ -33,6 +43,7 @@ void main() {
         port: 0,
         token: token,
         allowLan: false,
+        libraryService: _ProfileCapableLibrary(),
       );
       await server.start();
     });
@@ -73,6 +84,26 @@ void main() {
         parseInterconnectProfileDenialBody(res.body),
         InterconnectProfileDenial.httpsRequired,
         reason: '拒绝回结构化码，不回英文自由文本（反馈 G-ebgSnoK8）',
+      );
+    });
+
+    test('没装配配置搬运的 host：404 not_available，先于 HTTPS 那道门', () async {
+      final FushiSyncServer bare = FushiSyncServer(
+        syncDataDir: '${tempDir.path}/bare',
+        port: 0,
+        token: token,
+        allowLan: false,
+      );
+      await bare.start();
+      addTearDown(bare.stop);
+      final http.Response res = await http.get(
+        Uri.parse('http://127.0.0.1:${bare.port}$kInterconnectProfilePath'),
+        headers: authHeaders(),
+      );
+      expect(res.statusCode, 404);
+      expect(
+        InterconnectDenial.parseBody(res.body),
+        InterconnectDenial.notAvailable,
       );
     });
 

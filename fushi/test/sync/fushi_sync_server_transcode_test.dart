@@ -804,14 +804,14 @@ void main() {
   });
 
   group('鉴权', () {
-    test('缺 token → 401；错 token → 403', () async {
+    test('缺 token / 错 token → 403（票据门）', () async {
       await startServer();
       expect(
         (await get(
           '/api/library/videos/v1/hls.m3u8',
           withAuth: false,
         )).statusCode,
-        401,
+        403,
       );
       expect(
         (await get(
