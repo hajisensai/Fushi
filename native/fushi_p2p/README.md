@@ -73,8 +73,8 @@ Dart FFI（`packages/fushi_p2p`，纯 Dart，无 Flutter / 插件依赖）。设
 
 工具链钉 Rust 1.95.0（`dtolnay/rust-toolchain`），`Swatinem/rust-cache` 按平台分 key，
 Android 用 `taiki-e/install-action` 装 cargo-ndk 4.1.2。**失败口径与内置 libtorrent 一致：
-构建失败即 job 失败**，不降级出一个悄悄少了 P2P 的包（缺库只在运行期表现为能力隐藏，出包时
-没人会发现）。出包后每个平台再核对一次「真的进包了」：
+构建失败即 job 失败**，不降级出一个悄悄少了 P2P 的包（库编不出来，后面的 app 构建也会因登记表
+`required: always` 的缺库检查失败）。出包后每个平台再核对一次「真的进包了」：
 
 | workflow | 平台 | 构建 | 出包后核对 |
 |---|---|---|---|

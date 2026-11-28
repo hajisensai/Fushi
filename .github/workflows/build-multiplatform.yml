@@ -1016,7 +1016,7 @@ jobs:
           bash native/fushi_fsrs/build_macos_dylib.sh
           bash native/fushi_fsrs/verify_abi.sh native/fushi_fsrs/prebuilt/macos/libfushi_fsrs.dylib nm
       # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle native libraries」构建阶段
-      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（Release 缺库构建失败）。只编 arm64。
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_web_core, macOS targets)
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
