@@ -56,6 +56,9 @@ on:
       - '.github/actions/setup-fushi-compute/**'
       - '.github/actions/setup-fushi-rwkv/**'
       - '.github/actions/native-store-names/names.sh'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
   push:
     branches: ['develop']
     paths:
@@ -86,6 +89,9 @@ on:
       - '.github/actions/setup-fushi-compute/**'
       - '.github/actions/setup-fushi-rwkv/**'
       - '.github/actions/native-store-names/names.sh'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
 
 permissions:
   contents: read

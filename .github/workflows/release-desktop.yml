@@ -71,6 +71,8 @@ on:
       - '.github/actions/flutter-engine-overlay/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'tool/native_crates.py'
       # 无头服务端不进桌面/Apple 包（它有自己的 release-server.yml 与 server-gate.yml）。
       - '!packages/fushi_server/**'
   release:
