@@ -790,3 +790,201 @@ class SubtitleJobsStorageOwner extends StorageAreaOwner {
     ];
   }
 }
+
+// ── 朗读合成缓存 ─────────────────────────────────────────────────────────────
+
+/// 朗读合成音频缓存（`<support>/tts_cache`）的所有者：整个缓存是一条明细。
+///
+/// 缓存里是按句子哈希命名的扁平文件，逐个列出来没有意义；能不能删也不是文件级的——
+/// 正在朗读 / 制卡引用着的句子被缓存自己钉住（`TtsAudioCache.pin`）。所以删除走缓存
+/// 自己的清空原语（跳过钉住的与正在写的），有句子钉着时整条先不让删。
+class TtsCacheStorageOwner extends StorageAreaOwner
+    implements StorageEntryOwner {
+  const TtsCacheStorageOwner({required this.clear, required this.inUse});
+
+  /// 清空未被使用的缓存（真实现 `TtsAudioCache.clear`）。
+  final Future<void> Function() clear;
+
+  /// 此刻有没有句子被钉着（真实现 `TtsAudioCache.hasPins`）。
+  final bool Function() inUse;
+
+  /// 线上 `kind` 名。
+  static const String kWireKind = 'ttsCache';
+
+  @override
+  StorageCategoryId get category => AppStorageArea.ttsCache.category;
+
+  @override
+  Set<StorageArea> get exhaustiveAreas => const <StorageArea>{
+    AppStorageArea.ttsCache,
+  };
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = AppStorageArea.ttsCache.pathUnder(context.support.path);
+    final List<StorageChild> files = await context.childrenOf(root);
+    if (files.isEmpty) return const <StorageClaim>[];
+    return <StorageClaim>[
+      StorageClaim(
+        id: root,
+        label: p.basename(root),
+        owner: this,
+        paths: <String>[root],
+        bytes: files.fold<int>(0, (int sum, StorageChild f) => sum + f.bytes),
+        deletability: AppStorageArea.ttsCache.entryDeletability,
+        itemCount: files.length,
+      ),
+    ];
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => kWireKind;
+
+  @override
+  String titleOf(StorageEntryUsage entry) => t.storage_entry_tts_cache_label;
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
+      StorageDeletePrompt(body: t.storage_entry_delete_tts_cache_confirm_body);
+
+  @override
+  String? blockedReasonOf(StorageEntryUsage entry) =>
+      inUse() ? t.storage_entry_tts_cache_in_use : null;
+
+  @override
+  Listenable? get blockStatus => null;
+
+  /// 删除走缓存自己的清空原语，不是裸删路径。
+  @override
+  bool get deletesPlainFiles => false;
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async {
+    await clear();
+    return const StorageEntryDeleteOutcome(failure: null, changed: true);
+  }
+}
+
+// ── 本地语音合成引擎 ─────────────────────────────────────────────────────────
+
+/// 一个本地一键部署的语音合成引擎在存储页眼里的样子（由 `StorageUsageActions` 从
+/// `TtsServices` 的引擎对象接出来，这里不依赖引擎类型）。
+class LocalTtsEngineRef {
+  const LocalTtsEngineRef({
+    required this.label,
+    required this.installDir,
+    required this.canDeleteFiles,
+    required this.isBusy,
+    required this.remove,
+  });
+
+  /// 引擎名（专有名词，不翻译）。
+  final String label;
+
+  /// 引擎记着的安装目录；没装 = null。
+  final String? Function() installDir;
+
+  /// 卸载时会不会真删文件：只有 app 自己装的、且记着的是专属子目录才会
+  /// （引擎的 `canDeleteFiles`；用户「使用已有目录」接进来的不归存储页删）。
+  final bool Function() canDeleteFiles;
+
+  /// 服务正在运行 / 正在安装。
+  final bool Function() isBusy;
+
+  /// 引擎自己的卸载原语（停服务、删专属目录、忘掉记录）。
+  final Future<void> Function() remove;
+}
+
+/// 本地语音合成引擎（GPT-SoVITS / Irodori-TTS / VOICEVOX / AivisSpeech）装在默认位置
+/// 时的所有者：每个装好的引擎一条明细，删除 = 引擎自己的卸载。
+///
+/// 三个安装根（[EngineStorageArea.gptSovits] / [EngineStorageArea.irodoriTts] /
+/// [EngineStorageArea.ttsEngines]）区域级不可删——里面还可能有用户接进来的目录、
+/// 做了一半的安装；只有引擎认得、且它自己愿意删的那个专属目录才放开，运行或安装
+/// 进行中先拦住。装到别的盘的引擎不占应用数据目录，不在这里出现。
+class LocalTtsEnginesStorageOwner extends StorageAreaOwner
+    implements StorageEntryOwner {
+  const LocalTtsEnginesStorageOwner({required this.engines});
+
+  final List<LocalTtsEngineRef> Function() engines;
+
+  /// 线上 `kind` 名。
+  static const String kWireKind = 'localTtsEngine';
+
+  static const List<StorageArea> _installRoots = <StorageArea>[
+    EngineStorageArea.gptSovits,
+    EngineStorageArea.irodoriTts,
+    EngineStorageArea.ttsEngines,
+  ];
+
+  @override
+  StorageCategoryId get category => StorageCategoryId.models;
+
+  @override
+  Set<StorageArea> get exhaustiveAreas => const <StorageArea>{};
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final List<String> roots = <String>[
+      for (final StorageArea area in _installRoots)
+        area.pathUnder(context.support.path),
+    ];
+    return <StorageClaim>[
+      for (final LocalTtsEngineRef engine in engines())
+        if (engine.installDir() case final String dir
+            when engine.canDeleteFiles() &&
+                roots.any((String root) => p.isWithin(root, dir)))
+          StorageClaim(
+            id: dir,
+            label: engine.label,
+            owner: this,
+            paths: <String>[dir],
+          ),
+    ];
+  }
+
+  LocalTtsEngineRef? _engineOf(StorageEntryUsage entry) {
+    for (final LocalTtsEngineRef engine in engines()) {
+      final String? dir = engine.installDir();
+      if (dir != null && p.equals(dir, entry.id)) return engine;
+    }
+    return null;
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => kWireKind;
+
+  @override
+  String titleOf(StorageEntryUsage entry) => entry.label;
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
+      StorageDeletePrompt(body: t.storage_entry_delete_tts_engine_confirm_body);
+
+  @override
+  String? blockedReasonOf(StorageEntryUsage entry) =>
+      (_engineOf(entry)?.isBusy() ?? false)
+      ? t.storage_entry_tts_engine_busy
+      : null;
+
+  @override
+  Listenable? get blockStatus => null;
+
+  @override
+  bool get deletesPlainFiles => false;
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async {
+    final LocalTtsEngineRef? engine = _engineOf(entry);
+    // 引擎已经不记着这个目录（别处刚卸载过）= 目标状态已达成。
+    if (engine == null) {
+      return const StorageEntryDeleteOutcome(failure: null, changed: true);
+    }
+    await engine.remove();
+    final bool left = await Directory(entry.id).exists();
+    return StorageEntryDeleteOutcome(
+      failure: left ? t.storage_entry_tts_engine_delete_incomplete : null,
+      changed: true,
+    );
+  }
+}

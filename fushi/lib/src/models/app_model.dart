@@ -1250,7 +1250,9 @@ class AppModel
     // 服务 / registry 经 [appDownloadHost] 每次现取）。
     hostJobsFactory: () async {
       final HostJobManager jobs = HostJobManager(
-        jobRoot: Directory(path.join(databaseDirectory.path, 'host_jobs')),
+        jobRoot: Directory(
+          AppStorageArea.hostJobs.pathUnder(databaseDirectory.path),
+        ),
         // 对端交来的有声书转录：本机有声书库里已有内容相同的音频就不必上传。
         inputMatcher: HostInputMatcher(
           candidates: () => hostAudiobookInputCandidates(database),
@@ -2333,7 +2335,9 @@ class AppModel
 
   TrackingPluginManager? _createTrackingPluginManager() {
     if (!isTrackingPluginsAvailable) return null;
-    final String root = path.join(databaseDirectory.path, 'tracking_plugins');
+    final String root = AppStorageArea.trackingPlugins.pathUnder(
+      databaseDirectory.path,
+    );
     return TrackingPluginManager(
       rootDir: Directory(root),
       engine: SharedTrackingPluginEngine.forApp(
@@ -3083,7 +3087,7 @@ class AppModel
 
   MusicPluginManager _createMusicPluginManager() {
     final Directory pluginRoot = Directory(
-      path.join(databaseDirectory.path, 'music_plugins'),
+      AppStorageArea.musicPlugins.pathUnder(databaseDirectory.path),
     );
     final MusicPluginManager manager = MusicPluginManager(
       rootDir: pluginRoot,
@@ -4754,10 +4758,9 @@ class AppModel
   Future<void> _ensureDictIndexCacheDirectory() async {
     if (FushiDicts.unionFilterCacheDirectory != null) return;
     try {
-      FushiDicts.unionFilterCacheDirectory = path.join(
-        (await AppPaths.appCacheRootDirectory()).path,
-        'fushidicts',
-      );
+      FushiDicts.unionFilterCacheDirectory = AppStorageArea
+          .dictionaryFilterCache
+          .pathUnder((await AppPaths.appCacheRootDirectory()).path);
     } on Exception catch (e) {
       debugPrint(
         '[Fushi] dict index cache dir unavailable, in-memory only: $e',
@@ -8610,7 +8613,7 @@ class AppModel
       );
     }
     final MihonRuntime runtime = MihonRuntimeFactory.create(
-      Directory(path.join(databaseDirectory.path, 'mihon')),
+      Directory(AppStorageArea.mihon.pathUnder(databaseDirectory.path)),
     );
     _mihonRuntime = runtime;
     if (MihonRuntimeFactory.usesDesktopSidecar) {
@@ -8627,10 +8630,10 @@ class AppModel
   MihonManager _createMihonManager(MihonMediaKind kind) {
     final MihonRuntime runtime = _sharedMihonRuntime;
     final Directory root = Directory(
-      path.join(databaseDirectory.path, switch (kind) {
-        MihonMediaKind.manga => 'mihon',
-        MihonMediaKind.anime => 'mihon_anime',
-      }),
+      switch (kind) {
+        MihonMediaKind.manga => AppStorageArea.mihon,
+        MihonMediaKind.anime => AppStorageArea.mihonAnime,
+      }.pathUnder(databaseDirectory.path),
     );
     final MihonManager manager = MihonManager(
       database: database,
@@ -8658,7 +8661,7 @@ class AppModel
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;
     final Directory root = Directory(
-      path.join(databaseDirectory.path, 'lnreader'),
+      AppStorageArea.lnreader.pathUnder(databaseDirectory.path),
     );
     // Cloudflare 放行 cookie 落在 LNReader 根目录下（删目录即彻底卸载）。
     final LnReaderCloudflare cloudflare = LnReaderCloudflare(
@@ -8762,25 +8765,26 @@ class AppModel
   /// 网页漫画书架条目的旧落盘根（只为 [OnlineMangaLibraryService] 的构造参数；
   /// 新条目一律住 `fushi_books`，这里从不写东西）。目录名是持久化名，冻结。
   Directory get webComicLibraryRoot =>
-      Directory(path.join(databaseDirectory.path, 'web_comic'));
+      Directory(AppStorageArea.webComic.pathUnder(databaseDirectory.path));
 
   /// Kavita 漫画书架条目的旧式落盘根（新条目住 `<fushi_books>/<bookKey>`，见
   /// [OnlineMangaLibraryService.rootDirectory]）。
   Directory get kavitaMangaLibraryRoot =>
-      Directory(path.join(databaseDirectory.path, 'kavita_manga'));
+      Directory(AppStorageArea.kavitaManga.pathUnder(databaseDirectory.path));
 
   /// 互联漫画源书架条目的本地落盘根（占位 manga.json、封面、章节页缓存）。
   ///
   /// 与 Aidoku 的根平级、各自独立：删一个源的缓存不该波及另一个。
-  Directory get interconnectMangaLibraryRoot =>
-      Directory(path.join(databaseDirectory.path, 'interconnect_manga'));
+  Directory get interconnectMangaLibraryRoot => Directory(
+    AppStorageArea.interconnectManga.pathUnder(databaseDirectory.path),
+  );
 
   /// 旧 Aidoku 书架条目的本地落盘根（占位 manga.json、封面、已下载章节）。
   ///
   /// Aidoku 宿主已移除，但目录名 `aidoku` 是磁盘持久化名（冻结）：旧条目的封面与
   /// 已下载章节仍在这里，删除条目时也要按它清理。
   Directory get aidokuLibraryRoot =>
-      Directory(path.join(databaseDirectory.path, 'aidoku'));
+      Directory(AppStorageArea.aidoku.pathUnder(databaseDirectory.path));
 
   AnimeDownloadSubscriptionService? _animeDownloadSubscriptionService;
   AnimeDownloadSubscriptionService? get animeDownloadSubscriptionService =>
@@ -10304,7 +10308,9 @@ class AppModel
   AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue =>
       _audiobookTranscribeImportQueue ??= AudiobookTranscribeImportQueue(
         store: File(
-          path.join(databaseDirectory.path, 'audiobook_transcribe_jobs.json'),
+          AppStorageArea.audiobookTranscribeJobs.pathUnder(
+            databaseDirectory.path,
+          ),
         ),
         transcriber: AppAudiobookTranscriber(
           serviceFactory: createAsrTranscriptionService,

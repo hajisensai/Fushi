@@ -7,6 +7,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 插图表的盘上缓存（BUG-3433）。
 ///
@@ -23,9 +24,6 @@ import 'package:path/path.dart' as p;
 /// [EpubBook.images] 的扫描语义（字数口径、位置换算、`sharesLineWithText` 判据等）一旦
 /// 改动，必须把 [kEpubImageIndexCacheVersion] 加一，否则旧缓存会继续顶替新结果。
 const int kEpubImageIndexCacheVersion = 1;
-
-/// support 根下的缓存目录名。
-const String kEpubImageIndexCacheDirName = 'epub_image_index';
 
 /// 缓存目录里所有读 / 替换 / 删除共用的锁文件名（见 [_withCacheLock]）。
 const String kEpubImageIndexLockFileName = '.lock';
@@ -48,7 +46,7 @@ Future<File?> epubImageIndexCacheFileFor(String extractDir) async {
   try {
     final Directory root = await enginePaths.supportRootDirectory();
     return epubImageIndexCacheFile(
-      Directory(p.join(root.path, kEpubImageIndexCacheDirName)),
+      Directory(EngineStorageArea.epubImageIndex.pathUnder(root.path)),
       extractDir,
     );
   } on Object catch (error, stack) {

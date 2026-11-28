@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate;
 import 'package:fushi/src/utils/net/app_http_image.dart'
     show AppImageCacheManager;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Longest edge of a widget cover file, in pixels.
 const int kWidgetCoverMaxEdge = 512;
@@ -36,9 +37,8 @@ class WidgetCoverCache {
     final Directory dir =
         _directoryOverride ??
         Directory(
-          p.join(
+          AppStorageArea.widgetCovers.pathUnder(
             (await getApplicationSupportDirectory()).path,
-            'widget_covers',
           ),
         );
     if (!dir.existsSync()) await dir.create(recursive: true);

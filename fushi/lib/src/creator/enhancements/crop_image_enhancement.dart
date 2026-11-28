@@ -14,6 +14,7 @@ import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// An enhancement that can be used to crop the current image.
 class CropImageEnhancement extends ImageEnhancement {
@@ -52,7 +53,9 @@ class CropImageEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cropImagePath = '${appDirDoc.path}/copyCrop';
+    String cropImagePath = AppStorageArea.creatorCopyCrop.slashJoinedPathUnder(
+      appDirDoc.path,
+    );
     Directory cropImageDir = Directory(cropImagePath);
     if (cropImageDir.existsSync()) {
       cropImageDir.deleteSync(recursive: true);

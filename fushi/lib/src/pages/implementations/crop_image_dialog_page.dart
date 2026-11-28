@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// The content of the dialog when using the crop image enhancement.
 class CropImageDialogPage extends BasePage {
@@ -183,7 +184,9 @@ class _CropImageDialogPageState extends BasePageState<CropImageDialogPage> {
   void executeCrop() async {
     final navigator = Navigator.of(context);
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cropImagePath = '${appDirDoc.path}/crop';
+    String cropImagePath = AppStorageArea.creatorCrop.slashJoinedPathUnder(
+      appDirDoc.path,
+    );
     Directory cropImageDir = Directory(cropImagePath);
     if (cropImageDir.existsSync()) {
       cropImageDir.deleteSync(recursive: true);

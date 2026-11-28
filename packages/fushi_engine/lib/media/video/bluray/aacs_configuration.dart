@@ -12,6 +12,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// Uses the shared app/headless proxy policy; tests may override or disable it.
 Future<http.Client> Function()? aacsHttpClientFactory = () async =>
@@ -119,7 +120,9 @@ loadAacsConfigurationForUnitKeyFile(Uint8List unitBytes) async {
   }
 
   final io.Directory support = await enginePaths.supportRootDirectory();
-  final io.File cache = io.File(p.join(support.path, 'aacs', 'keydb.cfg'));
+  final io.File cache = io.File(
+    p.join(EngineStorageArea.aacs.pathUnder(support.path), 'keydb.cfg'),
+  );
   bool sawUnreadable = false;
   for (final String candidate in [..._standardConfigurations(), cache.path]) {
     final io.File file = io.File(candidate);

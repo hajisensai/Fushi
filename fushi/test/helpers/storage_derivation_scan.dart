@@ -24,6 +24,23 @@ final RegExp kRootLiteralDerivation = RegExp(
   r'''\.path(?:,\s*['"]|\}/)([A-Za-z0-9_.\-]+)''',
 );
 
+/// app 侧零容忍用的口径：「**持久**数据根（documents / support / 平台 support）的
+/// `.path` 后面直接拼字面量」。与 [kRootLiteralDerivation] 的差别，都是为了让它能
+/// 做到一处不留、不需要基线：
+///
+/// - 不按变量名猜 `temp*` / `cache*` / `dataDir*`：app 里叫这些名字的几乎都是
+///   `createTemp` 出来的一次性目录、某个视频自己的缓存目录、某个区域目录本身，不是
+///   数据根。缓存 / 临时根用取根函数的写法（`…RootDirectory()).path, 'x'`）照样会被
+///   抓到；而那两种根整根都是缓存（`StorageRootId.wholeRootIsCache`），里面没登记的
+///   东西按登记表就是纯缓存，不存在「漏登记所以归类错」。
+/// - 字面量后面紧跟 `:` 的是 map 的下一个键（`'documents': docs.path, 'support': …`），
+///   不是路径段。
+final RegExp kPersistentRootLiteralDerivation = RegExp(
+  r'(?:\b(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|appDir|appDoc|'
+  r'platformDocuments)\w*|\w*Root(?:Directory)?\(\)\))'
+  r"""\.path(?:,\s*['"]|\}/)([A-Za-z0-9_.\-]+)(?![A-Za-z0-9_.\-])(?!['"]\s*:)""",
+);
+
 /// 路径构造的上下文：字面量前 120 个字符里出现过它，才算「在拼路径」。
 final RegExp _pathContext = RegExp(
   r'(?:\b(?:p|path)\.join(?:All)?\(|Directory\(|File\()',
@@ -50,12 +67,17 @@ String codeOf(File file) => file
 
 String posixPath(File file) => file.path.replaceAll(r'\', '/');
 
-/// 每个文件里「数据根 `.path` + 字面量」拼出来的第一段名字。
-Map<String, Set<String>> rootLiteralDerivations(Iterable<File> sources) {
+/// 每个文件里「数据根 `.path` + 字面量」拼出来的第一段名字。[pattern] 的第 1 组是
+/// 那个名字（默认 [kRootLiteralDerivation]）。
+Map<String, Set<String>> rootLiteralDerivations(
+  Iterable<File> sources, {
+  RegExp? pattern,
+}) {
+  final RegExp re = pattern ?? kRootLiteralDerivation;
   final Map<String, Set<String>> out = <String, Set<String>>{};
   for (final File f in sources) {
     final String code = codeOf(f);
-    for (final RegExpMatch m in kRootLiteralDerivation.allMatches(code)) {
+    for (final RegExpMatch m in re.allMatches(code)) {
       (out[posixPath(f)] ??= <String>{}).add(m.group(1)!);
     }
   }

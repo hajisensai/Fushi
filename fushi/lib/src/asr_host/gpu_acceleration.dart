@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 import 'package:fushi/src/onnx/onnx_inference_ort.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 这条路只在 Windows 上有：随包 core 的替换 / CUDA 插件都是 Windows 机制。其它
 /// 平台没有「GPU 环境」概念：macOS 走 CoreML / CPU，Android / iOS / Linux 走各自
@@ -127,7 +128,7 @@ Future<GpuRuntimeKind?> _effective() async => effectiveGpuRuntime(
 /// `<数据根>/gpu_runtime`。
 Future<Directory> _gpuRuntimeRoot() async {
   final Directory support = await AppPaths.supportRootDirectory();
-  return Directory(p.join(support.path, 'gpu_runtime'));
+  return Directory(AppStorageArea.gpuRuntime.pathUnder(support.path));
 }
 
 /// 某种环境的磁盘安装。

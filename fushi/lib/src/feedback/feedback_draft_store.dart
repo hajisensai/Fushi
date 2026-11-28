@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 提交页的一份草稿。
 class FeedbackComposeDraft {
@@ -48,10 +49,13 @@ class FeedbackDraftStore {
 
   final Directory supportRoot;
 
-  Directory get dir => Directory(p.join(supportRoot.path, 'feedback', 'draft'));
+  Directory get dir => Directory(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'draft'),
+  );
 
-  Directory get _tmp =>
-      Directory(p.join(supportRoot.path, 'feedback', 'draft.tmp'));
+  Directory get _tmp => Directory(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'draft.tmp'),
+  );
 
   Future<void> _queue = Future<void>.value();
 

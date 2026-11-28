@@ -17,9 +17,9 @@ import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/metadata/tmdb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 enum VideoMetadataResolutionStatus {
   matched,
@@ -148,7 +148,9 @@ class VideoMetadataProviderRegistry {
       language: locale,
       followOriginalLanguage: followOriginalLanguage,
       xmlCacheDirectory: () async => Directory(
-        p.join((await enginePaths.supportRootDirectory()).path, 'anidb_anime'),
+        EngineStorageArea.anidbAnime.pathUnder(
+          (await enginePaths.supportRootDirectory()).path,
+        ),
       ),
     ),
     MalVideoMetadataProvider(

@@ -40,6 +40,7 @@ import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 日志 source 标签（不是 i18n key）。
 const String kPreviousExitUncleanSource = 'Process.previousExitUnclean';
@@ -1708,6 +1709,9 @@ String? summarizeMetricKitCrash(
 
 const String kActivityCrashRecoveredSource = 'Process.activityCrashRecovered';
 const String _kActivityBreadcrumbPrefix = 'activity_';
+
+/// macOS 崩溃报告「已看到哪一份」的游标文件（诊断目录内，与日志同住）。
+const String _kExitReportStateFileName = 'previous_exit_state.json';
 const String _kActivityBreadcrumbSuffix = '.breadcrumb';
 final RegExp _kActivityNamePattern = RegExp(r'^[a-z0-9_]+$');
 
@@ -2406,7 +2410,7 @@ abstract final class PreviousExitLog {
           macProcessName ??
           File(Platform.resolvedExecutable).uri.pathSegments.last;
       final _ExitReportState state = _ExitReportState(
-        File('${appDir.path}/previous_exit_state.json'),
+        File('${appDir.path}/$_kExitReportStateFileName'),
       );
       final int seen = state.readMacSeenAt();
       // 只收上次会话启动之后的报告：更早的属于更早的进程，不是「上次怎么没的」
@@ -2479,7 +2483,8 @@ abstract final class PreviousExitLog {
 
     if (isIOS ?? Platform.isIOS) {
       final Directory dir =
-          iosMetricKitDir ?? Directory('${appDir.path}/metrickit');
+          iosMetricKitDir ??
+          Directory('${appDir.path}/${AppPaths.metricKitDirectoryName}');
       if (dir.existsSync()) {
         final List<File> files =
             dir

@@ -12,6 +12,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// An enhancement that can be used to select an audio file.
 class PickAudioEnhancement extends AudioEnhancement {
@@ -54,7 +55,9 @@ class PickAudioEnhancement extends AudioEnhancement {
     File file = File(pickedPath);
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String pickAudioPath = '${appDirDoc.path}/audioRecorder';
+    String pickAudioPath = AppStorageArea.creatorPickAudio.slashJoinedPathUnder(
+      appDirDoc.path,
+    );
     Directory pickAudioDir = Directory(pickAudioPath);
     if (pickAudioDir.existsSync()) {
       pickAudioDir.deleteSync(recursive: true);

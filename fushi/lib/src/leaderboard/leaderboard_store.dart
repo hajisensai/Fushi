@@ -6,6 +6,7 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 本机排行榜账户（每 Profile 一份）。
 ///
@@ -135,15 +136,22 @@ class LeaderboardStore {
   final Directory supportRoot;
   final int profileId;
 
-  File get file =>
-      File(p.join(supportRoot.path, 'leaderboard', 'profile_$profileId.json'));
+  File get file => File(
+    p.join(
+      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      'profile_$profileId.json',
+    ),
+  );
 
   /// 「本机这个 Profile 登录过账户」标记：`profile_<id>.signed_in`（空文件，不含任何
   /// 账户信息）。任何一次登录 / 注册 / 导入都写它，退出（含账户在别处被删、本机被解绑）
   /// 时也补写。存在时不再跟随已配对设备自动登录——用户主动退出后不会被自动登回去。
   /// 与账户文件同目录：同样不进偏好表、不进备份（「本机」标记）。
   File get signedInMarker => File(
-    p.join(supportRoot.path, 'leaderboard', 'profile_$profileId.signed_in'),
+    p.join(
+      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      'profile_$profileId.signed_in',
+    ),
   );
 
   /// 本机这个 Profile 登录过账户（标记或账户文件任一存在）。
@@ -163,7 +171,9 @@ class LeaderboardStore {
   /// 本机正在上传的 Profile：账户文件存在、同意上传、没被别的设备顶掉。用来选同机
   /// 代表 Profile（`leaderboardUnattributedOwner`，BUG-2870）。
   static Future<Set<int>> uploadingProfileIds(Directory supportRoot) async {
-    final Directory dir = Directory(p.join(supportRoot.path, 'leaderboard'));
+    final Directory dir = Directory(
+      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+    );
     if (!await dir.exists()) return <int>{};
     final Set<int> out = <int>{};
     for (final FileSystemEntity e in dir.listSync()) {
@@ -220,7 +230,10 @@ class LeaderboardStore {
   /// （反馈 hDfesbQvxB：iOS 冷启动网络还没就绪，`me()` 超时，头像整个进程空白）。
   /// 只含服务端公开给自己的字段，不含钥匙；与账户文件同目录、同样不进备份。
   File get selfCacheFile => File(
-    p.join(supportRoot.path, 'leaderboard', 'profile_$profileId.self.json'),
+    p.join(
+      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      'profile_$profileId.self.json',
+    ),
   );
 
   /// 读缓存的自己；不存在 / 坏了 / 不是 [accountId] 这个账户的返回 null（坏文件记日志，

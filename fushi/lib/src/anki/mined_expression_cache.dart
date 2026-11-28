@@ -11,6 +11,7 @@ import 'package:fushi/src/anki/anki_backup_word_reader.dart'
     show ankiFirstFieldKey;
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 反馈 JAEwvc6Lmr：离线已制卡缓存——Anki 里**已有**的词（按查重作用域分份）的本地副本。
 ///
@@ -36,12 +37,11 @@ class MinedExpressionCache {
 
   static final MinedExpressionCache instance = MinedExpressionCache();
 
-  /// 应用支持目录下的子目录名。
-  static const String directoryName = 'anki_mined_expression_cache';
-
   static Future<Directory> _defaultDirectory() async {
     final Directory support = await getApplicationSupportDirectory();
-    return Directory('${support.path}/$directoryName');
+    return Directory(
+      AppStorageArea.minedExpressionCache.slashJoinedPathUnder(support.path),
+    );
   }
 
   final Future<Directory> Function() _directory;

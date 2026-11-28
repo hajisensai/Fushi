@@ -13,6 +13,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// An enhancement that can be used to select a picture with the
 class PickImageEnhancement extends ImageEnhancement {
@@ -52,7 +53,9 @@ class PickImageEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String pickImagePath = '${appDirDoc.path}/imagePicker';
+    String pickImagePath = AppStorageArea.creatorPickImage.slashJoinedPathUnder(
+      appDirDoc.path,
+    );
     Directory pickImageDir = Directory(pickImagePath);
     if (pickImageDir.existsSync()) {
       pickImageDir.deleteSync(recursive: true);

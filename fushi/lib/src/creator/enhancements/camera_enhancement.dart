@@ -14,6 +14,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// An enhancement that can be used to take a picture to set a new image.
 class CameraEnhancement extends ImageEnhancement {
@@ -56,7 +57,9 @@ class CameraEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cameraImagePath = '${appDirDoc.path}/camera';
+    String cameraImagePath = AppStorageArea.creatorCamera.slashJoinedPathUnder(
+      appDirDoc.path,
+    );
     Directory cameraImageDir = Directory(cameraImagePath);
     if (cameraImageDir.existsSync()) {
       cameraImageDir.deleteSync(recursive: true);

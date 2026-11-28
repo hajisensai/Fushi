@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerAssetPlacement, lyricVisualizerIsValidPackName;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 包目录里存逐张摆放的文件名（不是图片扩展名，[LyricVisualizerAssetStore.list] 不会列出它）。
 const String kLyricVisualizerPlacementFile = 'placement.json';
@@ -49,7 +50,7 @@ class LyricVisualizerAssetStore {
     if (s != null) return s;
     final Directory support = await getApplicationSupportDirectory();
     return _shared = LyricVisualizerAssetStore(
-      Directory(p.join(support.path, 'visualizer_assets')),
+      Directory(AppStorageArea.visualizerAssets.pathUnder(support.path)),
     );
   }
 

@@ -136,7 +136,9 @@ class ServerPaths extends EnginePaths {
     StorageRootId.support => support,
     StorageRootId.temp => temp,
     StorageRootId.hostData => Directory(dataDir),
-    StorageRootId.appCache || StorageRootId.userExports => throw StateError(
+    StorageRootId.platformSupport ||
+    StorageRootId.appCache ||
+    StorageRootId.userExports => throw StateError(
       'storage root ${root.name} is not available on the headless server',
     ),
   };

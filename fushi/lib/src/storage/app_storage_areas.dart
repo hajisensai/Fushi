@@ -239,6 +239,511 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'video_clips',
     category: StorageCategoryId.exports,
     lifecycle: StorageLifecycle.userData,
+  ),
+
+  // ── support / 平台 support / 缓存根下各子系统自己的目录（拍板台
+  //    design-arch-b1-storage-areas）。可删性按所有者能保证的最粗粒度登记：拿不准、
+  //    或运行中会被占着的一律不可删（`deletabilityOverride: no`）。──────────────
+
+  /// Anki 侧批量操作前的自动快照 `<support>/backups/<用途>`（牌组重排、媒体去重、
+  /// 笔记模板改写的撤销途径）。
+  ankiBackups(
+    id: 'anki_backups',
+    root: StorageRootId.support,
+    relativePath: 'backups',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// GPU 加速运行时 `<support>/gpu_runtime`：下载的运行库能重新下载，但同一个目录里还放着
+  /// 用户的加速偏好文件，转写进行中运行库被进程占着——区域级不放开删除。
+  gpuRuntime(
+    id: 'gpu_runtime',
+    root: StorageRootId.support,
+    relativePath: 'gpu_runtime',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 语音识别模型 `<support>/asr_models/<模型包 id>`。目录由上游 `fushi_subtitles` 的
+  /// `AsrModelStore` 派生（本仓只登记名字）；转写进行中模型被进程占着，删除走设置里
+  /// 模型管理自己的入口，存储页不放开。
+  asrModels(
+    id: 'asr_models',
+    root: StorageRootId.support,
+    relativePath: 'asr_models',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 语音识别运行时 `<support>/asr_runtimes/<版本>`（同 [asrModels]：上游派生，只登记名字）。
+  asrRuntimes(
+    id: 'asr_runtimes',
+    root: StorageRootId.support,
+    relativePath: 'asr_runtimes',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 漫画超分模型 `<support>/manga_upscale_models/<版本>`（阅读中被超分引擎占着，不放开删除）。
+  mangaUpscaleModels(
+    id: 'manga_upscale_models',
+    root: StorageRootId.support,
+    relativePath: 'manga_upscale_models',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 音乐分析模型 `<support>/music_analysis_models/<版本>`（分析进行中被占着，不放开删除）。
+  musicAnalysisModels(
+    id: 'music_analysis_models',
+    root: StorageRootId.support,
+    relativePath: 'music_analysis_models',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 漫画分格检测模型 `<support>/manga_panel_detector`（开着的书持有检测器，不放开删除）。
+  mangaPanelDetector(
+    id: 'manga_panel_detector',
+    root: StorageRootId.support,
+    relativePath: 'manga_panel_detector',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 朗读合成音频缓存 `<support>/tts_cache`（`TtsAudioCache`：缺了重新合成）。重新合成云端
+  /// 声音要花额度，所以逐条确认、不进一键清缓存；正在朗读 / 制卡引用着的条目由它的
+  /// 所有者（`TtsCacheStorageOwner`）拦住。
+  ttsCache(
+    id: 'tts_cache',
+    root: StorageRootId.support,
+    relativePath: 'tts_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.confirm,
+  ),
+
+  /// 有声书 / 漫画有声的选角与台本 `<support>/tts_cast`（用户做的）。
+  ttsCast(
+    id: 'tts_cast',
+    root: StorageRootId.support,
+    relativePath: 'tts_cast',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 有声书制作台的渲染工作目录 `<support>/tts_render`（排队 / 做了一半的成品）。
+  ttsRender(
+    id: 'tts_render',
+    root: StorageRootId.support,
+    relativePath: 'tts_render',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 有声书渲染队列 `<support>/tts_render_jobs.json`（单个状态文件）。
+  ttsRenderJobs(
+    id: 'tts_render_jobs',
+    root: StorageRootId.support,
+    relativePath: 'tts_render_jobs.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 声音包清单 `<support>/tts_voice_packs.json`（单个文件，用户配的）。
+  ttsVoicePacks(
+    id: 'tts_voice_packs',
+    root: StorageRootId.support,
+    relativePath: 'tts_voice_packs.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 声音预设的参考音频 `<support>/tts_reference_audio`（用户选的原件副本）。
+  ttsReferenceAudio(
+    id: 'tts_reference_audio',
+    root: StorageRootId.support,
+    relativePath: 'tts_reference_audio',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 漫画有声成品 `<support>/manga_audio/<书>`。
+  mangaAudio(
+    id: 'manga_audio',
+    root: StorageRootId.support,
+    relativePath: 'manga_audio',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 漫画广播剧轨 `<support>/manga_drama/<书>`。
+  mangaDrama(
+    id: 'manga_drama',
+    root: StorageRootId.support,
+    relativePath: 'manga_drama',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 有声书转写导入队列 `<support>/audiobook_transcribe_jobs.json`（单个状态文件）。
+  audiobookTranscribeJobs(
+    id: 'audiobook_transcribe_jobs',
+    root: StorageRootId.support,
+    relativePath: 'audiobook_transcribe_jobs.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 应用内反馈 `<support>/feedback`：草稿、待发附件、工单与回复状态。
+  feedback(
+    id: 'feedback',
+    root: StorageRootId.support,
+    relativePath: 'feedback',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 排行榜的本机状态 `<support>/leaderboard/profile_<id>.*`（身份 / 上传标记）。
+  leaderboard(
+    id: 'leaderboard',
+    root: StorageRootId.support,
+    relativePath: 'leaderboard',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// Galgame 查词校准草稿 `<support>/gal_lookup_calibration`。
+  galLookupCalibration(
+    id: 'gal_lookup_calibration',
+    root: StorageRootId.support,
+    relativePath: 'gal_lookup_calibration',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Galgame Hook 的本机档案 `<support>/galgame`（各游戏的 hook code 记录）。
+  galgame(
+    id: 'galgame',
+    root: StorageRootId.support,
+    relativePath: 'galgame',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Mihon 漫画源运行时数据 `<support>/mihon`（装的扩展、偏好、Cookie）。
+  mihon(
+    id: 'mihon',
+    root: StorageRootId.support,
+    relativePath: 'mihon',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Mihon 动画源运行时数据 `<support>/mihon_anime`。
+  mihonAnime(
+    id: 'mihon_anime',
+    root: StorageRootId.support,
+    relativePath: 'mihon_anime',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// LNReader 小说源数据 `<support>/lnreader`（装的插件、Cookie）。
+  lnreader(
+    id: 'lnreader',
+    root: StorageRootId.support,
+    relativePath: 'lnreader',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Aidoku 源的本机书库根 `<support>/aidoku`。
+  aidoku(
+    id: 'aidoku',
+    root: StorageRootId.support,
+    relativePath: 'aidoku',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 网页漫画的本机书库根 `<support>/web_comic`。
+  webComic(
+    id: 'web_comic',
+    root: StorageRootId.support,
+    relativePath: 'web_comic',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// Kavita 漫画的本机书库根 `<support>/kavita_manga`。
+  kavitaManga(
+    id: 'kavita_manga',
+    root: StorageRootId.support,
+    relativePath: 'kavita_manga',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 互联漫画的本机书库根 `<support>/interconnect_manga`。
+  interconnectManga(
+    id: 'interconnect_manga',
+    root: StorageRootId.support,
+    relativePath: 'interconnect_manga',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 在线音源插件 `<support>/music_plugins`（用户装的）。
+  musicPlugins(
+    id: 'music_plugins',
+    root: StorageRootId.support,
+    relativePath: 'music_plugins',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 进度追踪插件 `<support>/tracking_plugins`（用户装的）。
+  trackingPlugins(
+    id: 'tracking_plugins',
+    root: StorageRootId.support,
+    relativePath: 'tracking_plugins',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 歌词可视化的 AI 主题 `<support>/music_visualizer_ai_themes`（生成一次要花额度）。
+  musicVisualizerAiThemes(
+    id: 'music_visualizer_ai_themes',
+    root: StorageRootId.support,
+    relativePath: 'music_visualizer_ai_themes',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 字幕站目录的本机副本 `<support>/subtitle_catalogs`（能重新拉，但拉取方有自己的
+  /// 刷新节奏，不放开删除）。
+  subtitleCatalogs(
+    id: 'subtitle_catalogs',
+    root: StorageRootId.support,
+    relativePath: 'subtitle_catalogs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 批量补字幕的撤销数据 `<support>/subtitle_fill`。
+  subtitleFill(
+    id: 'subtitle_fill',
+    root: StorageRootId.support,
+    relativePath: 'subtitle_fill',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 互联 host 代跑任务的工作目录 `<support>/host_jobs`（任务在跑时占着，不放开删除）。
+  hostJobs(
+    id: 'host_jobs',
+    root: StorageRootId.support,
+    relativePath: 'host_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 的远程漫画 OCR 任务 `<support>/manga_ocr_jobs`（上传的页图，按 TTL 自己回收）。
+  mangaOcrJobs(
+    id: 'manga_ocr_jobs',
+    root: StorageRootId.support,
+    relativePath: 'manga_ocr_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 远程查词取回的发音文件 `<support>/remote_lookup_audio_cache`。制卡时卡片字段可能直接
+  /// 指着这里的文件，不放开删除。
+  remoteLookupAudioCache(
+    id: 'remote_lookup_audio_cache',
+    root: StorageRootId.support,
+    relativePath: 'remote_lookup_audio_cache',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 同步的本机清单缓存 `<support>/sync_cache`（清单 / 聚合；丢了会触发整轮重新对账，
+  /// 不放开删除）。
+  syncCache(
+    id: 'sync_cache',
+    root: StorageRootId.support,
+    relativePath: 'sync_cache',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 书库语料索引 `<support>/corpus`（重建很慢，不放开删除）。
+  corpus(
+    id: 'corpus',
+    root: StorageRootId.support,
+    relativePath: 'corpus',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 内置 Anki 同步客户端的集合与媒体 `<support>/anki_sync`。
+  ankiSync(
+    id: 'anki_sync',
+    root: StorageRootId.support,
+    relativePath: 'anki_sync',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 视频稍后制卡队列的截图 / 音频 `<support>/video_mine_queue`。
+  videoMineQueue(
+    id: 'video_mine_queue',
+    root: StorageRootId.support,
+    relativePath: 'video_mine_queue',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 制卡「拍照」的暂存 `<平台 support>/camera`（制卡对话框开着时引用着，不放开删除；
+  /// 下同四项）。
+  creatorCamera(
+    id: 'creator_camera',
+    root: StorageRootId.platformSupport,
+    relativePath: 'camera',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 制卡「裁剪图片」的暂存 `<平台 support>/copyCrop`。
+  creatorCopyCrop(
+    id: 'creator_copy_crop',
+    root: StorageRootId.platformSupport,
+    relativePath: 'copyCrop',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 裁剪对话框的暂存 `<平台 support>/crop`。
+  creatorCrop(
+    id: 'creator_crop',
+    root: StorageRootId.platformSupport,
+    relativePath: 'crop',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 制卡「选择音频」的暂存 `<平台 support>/audioRecorder`。
+  creatorPickAudio(
+    id: 'creator_pick_audio',
+    root: StorageRootId.platformSupport,
+    relativePath: 'audioRecorder',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 制卡「选择图片」的暂存 `<平台 support>/imagePicker`。
+  creatorPickImage(
+    id: 'creator_pick_image',
+    root: StorageRootId.platformSupport,
+    relativePath: 'imagePicker',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 歌词可视化素材 `<平台 support>/visualizer_assets`。
+  visualizerAssets(
+    id: 'visualizer_assets',
+    root: StorageRootId.platformSupport,
+    relativePath: 'visualizer_assets',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 桌面小组件用的封面副本 `<平台 support>/widget_covers`（小组件进程读着，不放开删除）。
+  widgetCovers(
+    id: 'widget_covers',
+    root: StorageRootId.platformSupport,
+    relativePath: 'widget_covers',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 已制卡词条的本机索引 `<平台 support>/anki_mined_expression_cache`。
+  minedExpressionCache(
+    id: 'anki_mined_expression_cache',
+    root: StorageRootId.platformSupport,
+    relativePath: 'anki_mined_expression_cache',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// Galgame Hook 运行时的展开目录 `<平台 support>/voice_hook_runtime`（注入进游戏的 DLL
+  /// 被游戏进程占着，不放开删除）。
+  galgameHookRuntimeStage(
+    id: 'voice_hook_runtime',
+    root: StorageRootId.platformSupport,
+    relativePath: 'voice_hook_runtime',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 诊断日志 `<平台 support>/logs`（桌面 / iOS 的诊断目录，Android 的持久取证落点）：
+  /// 当前日志文件一直开着，丢数据后的取证也在这里，不放开删除。
+  diagnosticsLogs(
+    id: 'logs',
+    root: StorageRootId.platformSupport,
+    relativePath: 'logs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 漫画超分结果缓存 `<缓存根>/manga_upscale`。
+  mangaUpscaleCache(
+    id: 'manga_upscale_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'manga_upscale',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 音乐分析结果缓存 `<缓存根>/music_analysis`。
+  musicAnalysisCache(
+    id: 'music_analysis_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'music_analysis',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 词典过滤器缓存 `<缓存根>/fushidicts`。
+  dictionaryFilterCache(
+    id: 'fushidicts_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'fushidicts',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
   );
 
   const AppStorageArea({

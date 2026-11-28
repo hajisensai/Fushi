@@ -32,6 +32,12 @@ enum StorageRootId {
   /// （BUG-1188：默认根迁移时数据库留在原地），区域自己不单独决定。
   support(migratesWithDataRoot: true, wholeRootIsCache: false),
 
+  /// 平台的 Application Support 目录本身（`getApplicationSupportDirectory()`）。默认
+  /// 数据根下它与 [support] 是同一个目录；用户把数据根搬到别处后 [support] 跟着走，
+  /// 这里的东西（诊断日志、制卡暂存、桌面小组件封面…）**留在原地**——它们从来不经
+  /// 数据根解析，也不参与数据根迁移。无头服务端没有这个根。
+  platformSupport(migratesWithDataRoot: false, wholeRootIsCache: false),
+
   /// 临时根（`getTemporaryDirectory()`）。
   temp(migratesWithDataRoot: false, wholeRootIsCache: true),
 
@@ -155,6 +161,9 @@ enum StorageCategoryId {
   /// 漫画 OCR 模型。
   ocrModels,
 
+  /// 语音识别 / 语音合成 / 图像等模型与它们的运行时（能重新下载的大件）。
+  models,
+
   /// 缓存与临时文件。
   cache,
 
@@ -170,7 +179,9 @@ abstract interface class StorageArea {
   /// 挂在哪个根下。
   StorageRootId get root;
 
-  /// 相对 [root] 的路径，用 `/` 分隔（可多段，如 `torrent/resume`）。
+  /// 相对 [root] 的路径，用 `/` 分隔（可多段，如 `torrent/resume`）。通常是目录；
+  /// 所有者直接放在根下的单个状态文件（`tts_render_jobs.json` 这类）也登记成区域，
+  /// 这时它就是那个文件的名字。
   String get relativePath;
 
   /// 第一段的存量旧名（只认不写：迁移 / 统计 / 证据探测仍要认它）。只对单段区域有意义。
@@ -404,6 +415,116 @@ enum EngineStorageArea implements StorageArea {
     relativePath: 'ocr_models',
     category: StorageCategoryId.ocrModels,
     lifecycle: StorageLifecycle.redownloadable,
+  ),
+
+  /// 蓝光 AACS 密钥库的本机副本 `<support>/aacs/keydb.cfg`（用户提供的密钥库拷进来）。
+  aacs(
+    id: 'aacs',
+    root: StorageRootId.support,
+    relativePath: 'aacs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 动画刮削的离线目录 `<support>/video_metadata`（AniDB 标题库、Fribb 对照表）。
+  /// 能重新下载，但 AniDB 一天只许拉一次标题库——删了会撞限流，不放开删除。
+  videoMetadata(
+    id: 'video_metadata',
+    root: StorageRootId.support,
+    relativePath: 'video_metadata',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// AniDB 单部作品的应答缓存 `<support>/anidb_anime`（限流下不能随便重取，同上）。
+  anidbAnime(
+    id: 'anidb_anime',
+    root: StorageRootId.support,
+    relativePath: 'anidb_anime',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 刮削补扫账本 `<support>/video_scrape_sweep_ledger.json`（单个状态文件）。
+  videoScrapeSweepLedger(
+    id: 'video_scrape_sweep_ledger',
+    root: StorageRootId.support,
+    relativePath: 'video_scrape_sweep_ledger.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 复习调度 RWKV `<support>/srs_rwkv`：`models/`（可重新下载）与各 Profile 的
+  /// `state*/`、`model_size`（算出来的状态与用户选择）混放，区域级不放开删除。
+  srsRwkv(
+    id: 'srs_rwkv',
+    root: StorageRootId.support,
+    relativePath: 'srs_rwkv',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// GPT-SoVITS 本地引擎的默认安装目录 `<support>/gpt_sovits`。安装物能重新下载，
+  /// 但目录里还有用户训练 / 放进去的模型，由引擎自己的卸载入口管，存储页不放开删除。
+  gptSovits(
+    id: 'gpt_sovits',
+    root: StorageRootId.support,
+    relativePath: 'gpt_sovits',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// Irodori-TTS 本地引擎的默认安装目录 `<support>/irodori_tts`（同 [gptSovits]）。
+  irodoriTts(
+    id: 'irodori_tts',
+    root: StorageRootId.support,
+    relativePath: 'irodori_tts',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// VOICEVOX 系本地引擎（VOICEVOX / AivisSpeech）的默认安装根 `<support>/tts_engines`
+  /// （同 [gptSovits]）。
+  ttsEngines(
+    id: 'tts_engines',
+    root: StorageRootId.support,
+    relativePath: 'tts_engines',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 复习卡片的媒体与卡片样式 `<support>/srs_media/<profile>`（卡片指着，用户数据）。
+  srsMedia(
+    id: 'srs_media',
+    root: StorageRootId.support,
+    relativePath: 'srs_media',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 还没送达 Anki 的待发制卡队列 `<support>/pending_mine_queue`（丢了就丢卡）。
+  pendingMineQueue(
+    id: 'pending_mine_queue',
+    root: StorageRootId.support,
+    relativePath: 'pending_mine_queue',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// EPUB 插图索引缓存 `<support>/epub_image_index/<sha1>.json`：按解压目录内容算出来的
+  /// 派生物，缺了现算，读写方不持有句柄。
+  epubImageIndex(
+    id: 'epub_image_index',
+    root: StorageRootId.support,
+    relativePath: 'epub_image_index',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
   );
 
   const EngineStorageArea({
@@ -413,6 +534,7 @@ enum EngineStorageArea implements StorageArea {
     required this.category,
     required this.lifecycle,
     this.legacyNames = const <String>[],
+    this.deletabilityOverride,
   });
 
   @override
@@ -427,10 +549,8 @@ enum EngineStorageArea implements StorageArea {
   final StorageCategoryId category;
   @override
   final StorageLifecycle lifecycle;
-
-  /// 引擎区域都按 [lifecycle] 的默认可删性。
   @override
-  StorageEntryDeletability? get deletabilityOverride => null;
+  final StorageEntryDeletability? deletabilityOverride;
 
   /// 引擎区域装的都是书库内容 / 派生物，全部算书库证据。
   @override

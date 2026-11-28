@@ -1372,10 +1372,10 @@ class AppPaths {
       final Directory platformDocuments =
           await getApplicationDocumentsDirectory();
       final bool legacyExists = await Directory(
-        p.join(platformDocuments.path, 'Hibiki', 'data'),
+        p.join(platformDocuments.path, documentsContainerHibiki, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
       final bool newExists = await Directory(
-        p.join(platformDocuments.path, 'Fushi', 'data'),
+        p.join(platformDocuments.path, documentsContainerFushi, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => false);
       decided = (legacyExists && !newExists) ? 'Hibiki' : 'Fushi';
     } catch (_) {
@@ -1537,7 +1537,9 @@ class AppPaths {
     final Directory? test = fushiTestDirectory('app-documents');
     if (test != null || !Platform.isAndroid) return diagnosticsDirectory();
     final Directory dir = Directory(
-      p.join((await getApplicationSupportDirectory()).path, 'logs'),
+      AppStorageArea.diagnosticsLogs.pathUnder(
+        (await getApplicationSupportDirectory()).path,
+      ),
     );
     await dir.create(recursive: true);
     return dir;
@@ -1572,7 +1574,9 @@ class AppPaths {
       return getApplicationDocumentsDirectory();
     }
     final Directory support = await getApplicationSupportDirectory();
-    final Directory dir = Directory(p.join(support.path, 'logs'));
+    final Directory dir = Directory(
+      AppStorageArea.diagnosticsLogs.pathUnder(support.path),
+    );
     await dir.create(recursive: true);
     final Directory legacy = await getApplicationDocumentsDirectory();
     if (Platform.isIOS) {
@@ -1717,6 +1721,8 @@ class AppPaths {
   static Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => _resolveDocumentsRoot(),
     StorageRootId.support => _resolveSupportRoot(),
+    // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
+    StorageRootId.platformSupport => getApplicationSupportDirectory(),
     StorageRootId.temp => _resolveTempRoot(),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),

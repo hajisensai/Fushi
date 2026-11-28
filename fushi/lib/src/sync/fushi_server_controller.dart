@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_platform/fushi_platform.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
 /// remotely launched game, or null when the host streams its running game.
@@ -978,9 +979,7 @@ class FushiSyncServerController extends ChangeNotifier {
       modelServices:
           _mangaOcrModelServicesFactory?.call() ??
           const <String, MangaOcrService>{},
-      jobRoot: Directory(
-        '${_syncDataDir()}${Platform.pathSeparator}manga_ocr_jobs',
-      ),
+      jobRoot: Directory(AppStorageArea.mangaOcrJobs.pathUnder(_syncDataDir())),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
     _lastMangaOcrJobs = manager;

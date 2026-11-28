@@ -15,11 +15,13 @@ import '../helpers/storage_derivation_scan.dart';
 /// 变成「有没有人绕开登记表手拼目录」——绕开了，那个目录就不在迁移白名单 / 存储类目 /
 /// 证据豁免里，数据根迁移会把它留在旧位置（TODO-1226 同型）。
 ///
-/// 四层，从硬到软：
+/// 四层：
 ///  1. documents 根的三种手拼写法：**零容忍**（迁完了，一处都不该再有）；
 ///  2. 已登记区域的目录名不许在登记表之外的路径构造里手写：从登记表**派生**出要查的
 ///     名字，新登记一个区域自动纳入；存量只减不增；
-///  3. 其它数据根（support / temp / 缓存）下还没登记的字面量派生点：只减不增的棘轮；
+///  3. 持久数据根（documents / support / 平台 support）下「根 + 字面量」的派生点：
+///     **零容忍、没有基线**（拍板台 design-arch-b1-storage-areas 把存量全部登记成了
+///     区域，原来那份只减不增的棘轮清单已经清空并删除）；
 ///  4. 生产迁移入口确实把登记表派生的白名单接给了迁移引擎。
 void main() {
   const List<String> scanRoots = <String>[
@@ -94,21 +96,19 @@ void main() {
     );
   });
 
-  test('未登记的「数据根 + 字面量」派生点只减不增', () {
-    final Map<String, Set<String>> actual = rootLiteralDerivations(sources);
-    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
-    diff = ratchetDiff(actual: actual, baseline: _rootLiteralBaseline);
+  test('持久数据根下没有任何手拼字面量的派生点（零容忍，没有基线）', () {
     expect(
-      diff.added,
+      rootLiteralDerivations(
+        sources,
+        pattern: kPersistentRootLiteralDerivation,
+      ),
       isEmpty,
       reason:
-          '新增了「数据根 .path + 字面量」的目录派生点。新目录先登记成 StorageArea，'
-          '再从区域取路径；不要往基线里加（基线只是还没迁完的存量）：${diff.added}',
-    );
-    expect(
-      diff.stale,
-      isEmpty,
-      reason: '这些派生点已经迁走了，把它们从 _rootLiteralBaseline 里删掉：${diff.stale}',
+          '数据根（documents / support / 平台 support）下的目录或状态文件必须先登记成'
+          '区域（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
+          'EngineStorageArea，写明类目、性质与可删性），再用 AppPaths.areaDirectory / '
+          'area.pathUnder(根路径) 取路径。手拼字面量的目录不在登记表里：存储页会把它'
+          '归进「数据库 · 只读」，迁移 / 清理也不认识它。这里没有基线可加。',
     );
   });
 
@@ -160,166 +160,4 @@ const Map<String, Set<String>> _registeredNameBaseline = <String, Set<String>>{
   '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
     'audiobooks',
   },
-};
-
-/// 未登记的「数据根 + 字面量」派生点（存量；只减不增）。support 根下这些子系统登记成
-/// 区域会改变存储页的类目归属，要先拍板（见 PR #4624 的「未迁完」）。
-const Map<String, Set<String>> _rootLiteralBaseline = <String, Set<String>>{
-  '../packages/fushi_engine/lib/asr/cloud_whisper_transcription_service.dart':
-      <String>{'chunk.webm', 'window.s16le'},
-  '../packages/fushi_engine/lib/media/video/bluray/aacs_configuration.dart':
-      <String>{'aacs'},
-  '../packages/fushi_engine/lib/media/video/discovery/anime_tmdb_cross_reference.dart':
-      <String>{'video_metadata'},
-  '../packages/fushi_engine/lib/media/video/metadata/anidb_title_catalog.dart':
-      <String>{'video_metadata'},
-  '../packages/fushi_engine/lib/media/video/metadata/video_collection_relation_sync.dart':
-      <String>{'anidb_anime'},
-  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_resolver.dart':
-      <String>{'anidb_anime'},
-  '../packages/fushi_engine/lib/media/video/metadata/video_scrape_sweep_ledger.dart':
-      <String>{'video_scrape_sweep_ledger.json'},
-  '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
-      <String>{'sub_'},
-  '../packages/fushi_engine/lib/srs/srs_rwkv_attach.dart': <String>{'srs_rwkv'},
-  '../packages/fushi_engine/lib/tts/local/gpt_sovits_local_engine.dart':
-      <String>{'gpt_sovits'},
-  '../packages/fushi_engine/lib/tts/local/irodori_local_engine.dart': <String>{
-    'irodori_tts',
-  },
-  '../packages/fushi_engine/lib/tts/local/voicevox_local_engine.dart': <String>{
-    'tts_engines',
-  },
-  'lib/src/anki/anki_deck_reposition_runner.dart': <String>{'backups'},
-  'lib/src/anki/anki_media_dedup_runner.dart': <String>{'backups'},
-  'lib/src/anki/anki_video_template_service.dart': <String>{'backups'},
-  'lib/src/anki/lapis_template_service.dart': <String>{'backups'},
-  'lib/src/asr_host/gpu_acceleration.dart': <String>{'gpu_runtime'},
-  'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String>{
-    'audio.m4a',
-  },
-  'lib/src/creator/enhancements/camera_enhancement.dart': <String>{'camera'},
-  'lib/src/creator/enhancements/crop_image_enhancement.dart': <String>{
-    'copyCrop',
-  },
-  'lib/src/creator/enhancements/pick_audio_enhancement.dart': <String>{
-    'audioRecorder',
-  },
-  'lib/src/creator/enhancements/pick_image_enhancement.dart': <String>{
-    'imagePicker',
-  },
-  'lib/src/diagnostics/previous_exit_log.dart': <String>{
-    'metrickit',
-    'previous_exit_state.json',
-  },
-  'lib/src/feedback/feedback_draft_store.dart': <String>{'feedback'},
-  'lib/src/feedback/feedback_reply_state.dart': <String>{'feedback'},
-  'lib/src/feedback/feedback_service.dart': <String>{'feedback'},
-  'lib/src/feedback/feedback_store.dart': <String>{'feedback'},
-  'lib/src/leaderboard/leaderboard_store.dart': <String>{'leaderboard'},
-  'lib/src/lookup/gal_lookup_calibration_draft.dart': <String>{
-    'gal_lookup_calibration',
-  },
-  'lib/src/media/audiobook/tts/cast/series_cast_resolver.dart': <String>{
-    'tts_cast',
-  },
-  'lib/src/media/audiobook/tts/irodori_voice_packs.dart': <String>{
-    'tts_voice_packs.json',
-  },
-  'lib/src/media/audiobook/tts/studio/tts_series_cast.dart': <String>{
-    'tts_cast',
-  },
-  'lib/src/media/audiobook/tts/studio/tts_studio_service.dart': <String>{
-    'tts_cast',
-    'tts_render',
-    'tts_render_jobs.json',
-  },
-  'lib/src/media/audiobook/tts/tts_services.dart': <String>{'tts_cache'},
-  'lib/src/media/favorites/favorite_batch_mining_runner.dart': <String>{
-    'sentence.',
-  },
-  'lib/src/media/manga/audio/manga_audio_stores.dart': <String>{
-    'manga_audio',
-    'manga_drama',
-    'tts_cast',
-  },
-  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart': <String>{
-    'logs',
-    'preferences',
-  },
-  'lib/src/media/manga/mihon/mihon_cookie_jar.dart': <String>{'mihon'},
-  'lib/src/media/manga/mihon/mihon_sidecar_temp_dir.dart': <String>{
-    'sidecar-tmp',
-  },
-  'lib/src/media/manga/reader/manga_upscale_controller.dart': <String>{
-    'manga_upscale',
-    'manga_upscale_models',
-  },
-  'lib/src/media/music/analysis/music_audio_analysis_service.dart': <String>{
-    'music_analysis',
-    'music_analysis_models',
-  },
-  'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart':
-      <String>{'music_visualizer_ai_themes'},
-  'lib/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart':
-      <String>{'visualizer_assets'},
-  'lib/src/media/novel/online/lnreader_online_book.dart': <String>{'book.epub'},
-  'lib/src/media/novel/web/web_novel_library.dart': <String>{'book.epub'},
-  'lib/src/media/video/bluray_java_runtime.dart': <String>{'runtime.zip'},
-  'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String>{
-    'cover.jpg',
-    'preview_',
-  },
-  'lib/src/media/video/subtitle/configured_subtitle_providers.dart': <String>{
-    'subtitle_catalogs',
-  },
-  'lib/src/media/video/subtitle/library_subtitle_fill_controller.dart':
-      <String>{'subtitle_fill'},
-  'lib/src/media/video/subtitle_embedded_fonts.dart': <String>{'font_'},
-  'lib/src/mining/gal_loopback_voice_detector.dart': <String>{'asr_models'},
-  'lib/src/models/app_model.dart': <String>{
-    'aidoku',
-    'audiobook_transcribe_jobs.json',
-    'fushidicts',
-    'host_jobs',
-    'interconnect_manga',
-    'kavita_manga',
-    'lnreader',
-    'mihon',
-    'music_plugins',
-    'tracking_plugins',
-    'web_comic',
-  },
-  'lib/src/ops/ctl_data_routes.dart': <String>{
-    'customDataRoot',
-    'database',
-    'defaultLocation',
-    'support',
-    'supportRoot',
-    'temp',
-  },
-  'lib/src/pages/implementations/anki_settings_page.dart': <String>{
-    'anki_backup_import_',
-  },
-  'lib/src/pages/implementations/crop_image_dialog_page.dart': <String>{'crop'},
-  'lib/src/pages/implementations/music/music_lyrics_page.dart': <String>{
-    'sentence.',
-  },
-  'lib/src/pages/implementations/reader_pdf_page.dart': <String>{'page.png'},
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String>{
-    'fushi_remote_graphic_',
-  },
-  'lib/src/srs/srs_profile_cleanup.dart': <String>{'srs_rwkv'},
-  'lib/src/srs/srs_remote_store_client.dart': <String>{'srs_remote_media'},
-  'lib/src/storage/app_paths.dart': <String>{'Fushi', 'Hibiki', 'logs'},
-  'lib/src/sync/fushi_remote_lookup_client.dart': <String>{
-    'remote_lookup_audio_cache',
-  },
-  'lib/src/sync/sync_orchestrator.dart': <String>{
-    'fushi_remote_',
-    'fushi_remote_audio_',
-    'sync_cache',
-  },
-  'lib/src/sync/sync_orchestrator/aggregate.part.dart': <String>{'sync_cache'},
-  'lib/src/utils/misc/local_audio_db.dart': <String>{'local_audio_'},
 };
