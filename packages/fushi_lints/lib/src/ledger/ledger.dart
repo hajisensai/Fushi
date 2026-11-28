@@ -48,7 +48,9 @@ final class RuleLedger {
   /// 现存违规的精确豁免。
   final List<Allowance> allowances;
 
-  /// kind → 不计数的仓库相对路径前缀（「组件实现层」这类本职就要用原对象的位置）。
+  /// kind → 不计数的位置（「组件实现层」这类本职就要用原对象的地方）。每条要么
+  /// 是以 `/` 结尾的目录（它下面的全部文件），要么是一个 `.dart` 文件的完整路径
+  /// （只那一个文件）；怎么算「盖住」见 [placeCovers]。
   final Map<String, List<String>> uncounted;
 
   bool appliesTo(String repoPath) => scope.any(repoPath.startsWith);
@@ -57,5 +59,16 @@ final class RuleLedger {
 
   /// [repoPath] 里的 [kind] 命中是否不计数。
   bool isUncounted(String repoPath, String kind) =>
-      (uncounted[kind] ?? const <String>[]).any(repoPath.startsWith);
+      (uncounted[kind] ?? const <String>[]).any(
+        (String place) => placeCovers(place, repoPath),
+      );
 }
+
+/// 不计数的位置 [place] 是否盖住仓库相对路径 [path]（文件，或另一条位置）。
+///
+/// 目录（以 `/` 结尾）盖住它下面的一切；文件只盖住它自己。**不做裸前缀匹配**：
+/// 那样登记一个新建的 `fushi/lib/src/p` 就盖住整个 `fushi/lib/src/pages/`，而
+/// 「基线里已有的路径不许新划成不计数」查的是登记的那个路径本身，查不到它实际
+/// 盖住了谁。
+bool placeCovers(String place, String path) =>
+    place.endsWith('/') ? path.startsWith(place) : path == place;

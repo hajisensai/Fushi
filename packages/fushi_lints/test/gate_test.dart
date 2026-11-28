@@ -205,6 +205,27 @@ void main() {
         hasLength(1),
       );
       expect(diff(closed, withLayer('fushi/lib/components/new.dart')), isEmpty);
+      // 基线登记的是一个文件：它只盖自己，不替名字以它开头的别的路径作保。
+      final RuleSnapshot fileLayer = variant(
+        uncounted: <String, List<String>>{
+          'Switch': <String>['fushi/lib/components/wrap.dart'],
+        },
+      );
+      expect(
+        diff(
+          fileLayer,
+          variant(
+            uncounted: <String, List<String>>{
+              'Switch': <String>[
+                'fushi/lib/components/wrap.dart',
+                'fushi/lib/components/wrap.dart_pages/',
+              ],
+            },
+          ),
+          inBase: <String>{'fushi/lib/components/wrap.dart_pages'},
+        ),
+        hasLength(1),
+      );
       // 已在基线实现层下面的更细前缀不是放宽。
       expect(
         diff(
@@ -313,6 +334,99 @@ void main() {
           'SegmentedButton',
         ),
         isFalse,
+      );
+    });
+  });
+
+  group('账本在真实目录上的结构', () {
+    late Directory repo;
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('fushi_lints_table');
+      for (final String file in const <String>[
+        'fushi/pubspec.yaml',
+        'fushi/lib/src/kit/a.dart',
+        'fushi/lib/src/wrap.dart',
+        'fushi/lib/src/p',
+        'fushi/lib/src/pages/home.dart',
+      ]) {
+        File(p.join(repo.path, file)).createSync(recursive: true);
+      }
+    });
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    RuleLedger ledger({
+      List<String> scope = const <String>['fushi/lib/'],
+      List<String> places = const <String>[],
+    }) => RuleLedger(
+      name: 'fushi_r',
+      scope: scope,
+      kinds: const <String>{'Switch'},
+      allowances: const <Allowance>[],
+      uncounted: <String, List<String>>{'Switch': places},
+    );
+
+    // 不带规则对象：只看账本自己的结构，「没有规则在用」那一条是预期内的。
+    List<String> check(RuleLedger l) => tableProblems(
+      repo,
+      const <RatchetedRule>[],
+      <RuleLedger>[l],
+    ).where((String s) => !s.contains('没有规则在用')).toList();
+
+    test('不计数的位置：目录盖住下面全部，文件只盖自己，不做裸前缀匹配', () {
+      final RuleLedger l = ledger(
+        places: <String>['fushi/lib/src/kit/', 'fushi/lib/src/wrap.dart'],
+      );
+      expect(check(l), isEmpty);
+      expect(l.isUncounted('fushi/lib/src/kit/a.dart', 'Switch'), isTrue);
+      expect(l.isUncounted('fushi/lib/src/wrap.dart', 'Switch'), isTrue);
+      expect(l.isUncounted('fushi/lib/src/kitchen/a.dart', 'Switch'), isFalse);
+      expect(
+        l.isUncounted('fushi/lib/src/wrap.dart_pages/home.dart', 'Switch'),
+        isFalse,
+      );
+      expect(l.isUncounted('fushi/lib/src/kit/a.dart', 'Card'), isFalse);
+    });
+
+    test('登记一个诱饵前缀盖住整片目录 -> 红，而且它也盖不住', () {
+      final RuleLedger decoy = ledger(places: <String>['fushi/lib/src/p']);
+      expect(check(decoy), <String>[
+        'fushi_r: 不计数的位置必须是以 / 结尾的目录，或一个 .dart 文件的完整路径：'
+            'fushi/lib/src/p',
+      ]);
+      expect(
+        decoy.isUncounted('fushi/lib/src/pages/home.dart', 'Switch'),
+        isFalse,
+      );
+    });
+
+    test('不计数的目录 / 文件不存在、把文件写成目录 -> 红', () {
+      expect(check(ledger(places: <String>['fushi/lib/src/gone/'])), <String>[
+        'fushi_r: 不计数的目录已不存在：fushi/lib/src/gone/',
+      ]);
+      expect(
+        check(ledger(places: <String>['fushi/lib/src/gone.dart'])),
+        <String>['fushi_r: 不计数的文件已不存在：fushi/lib/src/gone.dart'],
+      );
+      expect(
+        check(ledger(places: <String>['fushi/lib/src/wrap.dart/'])),
+        <String>['fushi_r: 不计数的目录已不存在：fushi/lib/src/wrap.dart/'],
+      );
+    });
+
+    test('作用域前缀不属于任何现存的包（包改名后账本没跟）-> 红', () {
+      expect(
+        check(
+          ledger(scope: <String>['fushi/lib/', 'packages/renamed_away/lib/']),
+        ),
+        <String>[
+          'fushi_r: 作用域前缀不属于任何现存的包：packages/renamed_away/lib/'
+              '（包改名 / 挪走了就写新位置，真的删了就删掉这一条）',
+        ],
+      );
+      // 包还在、只是这个子目录还没建（bin/）不算。
+      expect(
+        check(ledger(scope: <String>['fushi/lib/', 'fushi/bin/'])),
+        isEmpty,
       );
     });
   });

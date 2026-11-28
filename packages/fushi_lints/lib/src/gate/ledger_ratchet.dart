@@ -1,3 +1,4 @@
+import '../ledger/ledger.dart';
 import '../ledger/snapshot.dart';
 
 /// [head] 相对 [base] 放宽了的地方，每处一句话；没有返回空表。
@@ -71,7 +72,7 @@ List<String> ledgerLoosenings({
       if (!before.manages(kind)) continue;
       final List<String> known = before.uncounted[kind] ?? const <String>[];
       for (final String prefix in after.uncounted[kind]!) {
-        if (known.any(prefix.startsWith)) continue;
+        if (known.any((String place) => placeCovers(place, prefix))) continue;
         if (!existedInBase(bare(prefix))) continue;
         problems.add('$rule: 把基线里已有的 $prefix 划成 `$kind` 不计数的位置');
       }

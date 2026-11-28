@@ -253,10 +253,7 @@ List<String> tableProblems(
   List<RatchetedRule> rules,
   List<RuleLedger> ledgers,
 ) {
-  bool exists(String path) =>
-      File(p.join(repoRoot.path, path)).existsSync() ||
-      Directory(p.join(repoRoot.path, path)).existsSync();
-
+  final List<String> packages = packageDirs(repoRoot);
   final List<String> problems = <String>[];
   final Set<String> names = <String>{};
   for (final RatchetedRule rule in rules) {
@@ -276,6 +273,14 @@ List<String> tableProblems(
     for (final String prefix in ledger.scope) {
       if (!prefix.endsWith('/')) {
         problems.add('${ledger.name}: 作用域前缀必须以 / 结尾：$prefix');
+      }
+      // 包改名 / 挪走之后账本还写着旧名字的话，规则在新位置上整条静默失效
+      // （只减不增对「目录已不存在」的作用域放行）。逼着在账本里显式改。
+      if (!packages.any((String dir) => prefix.startsWith('$dir/'))) {
+        problems.add(
+          '${ledger.name}: 作用域前缀不属于任何现存的包：$prefix'
+          '（包改名 / 挪走了就写新位置，真的删了就删掉这一条）',
+        );
       }
     }
     final Set<String> seen = <String>{};
@@ -303,11 +308,24 @@ List<String> tableProblems(
         if (!ledger.appliesTo(prefix)) {
           problems.add('${ledger.name}: 不计数的位置不在作用域内：$prefix');
         }
-        final String bare = prefix.endsWith('/')
-            ? prefix.substring(0, prefix.length - 1)
-            : prefix;
-        if (!exists(bare)) {
-          problems.add('${ledger.name}: 不计数的位置已不存在：$prefix');
+        // 形状与 placeCovers 的两种匹配一一对应：目录盖住下面全部，文件只盖自己。
+        final String onDisk = p.joinAll(<String>[
+          repoRoot.path,
+          ...prefix.split('/').where((String s) => s.isNotEmpty),
+        ]);
+        if (prefix.endsWith('/')) {
+          if (!Directory(onDisk).existsSync()) {
+            problems.add('${ledger.name}: 不计数的目录已不存在：$prefix');
+          }
+        } else if (prefix.endsWith('.dart')) {
+          if (!File(onDisk).existsSync()) {
+            problems.add('${ledger.name}: 不计数的文件已不存在：$prefix');
+          }
+        } else {
+          problems.add(
+            '${ledger.name}: 不计数的位置必须是以 / 结尾的目录，或一个 .dart 文件的'
+            '完整路径：$prefix',
+          );
         }
       }
     });
