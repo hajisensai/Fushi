@@ -1024,6 +1024,11 @@ final class _Parsed {
   final List<_Container> containers = <_Container>[];
   final List<_Try> tries = <_Try>[];
 
+  /// 出现过的全部标识符（粗筛用：没出现某个名字的文件不必拿它的正则去扫）。
+  late final Set<String> identifiers = <String>{
+    for (final RegExpMatch m in _identifier.allMatches(code)) m[0]!,
+  };
+
   _Container? containerOf(int offset) {
     for (final _Container c in containers) {
       if (offset >= c.start && offset < c.end) return c;
@@ -1522,9 +1527,6 @@ final class _Entries {
   final Map<String, Set<String>> _members = <String, Set<String>>{};
   final Map<String, Set<String>> _privates = <String, Set<String>>{};
   final Set<String> _publics = <String>{};
-  RegExp _qualified = RegExp(r'(?!)');
-  final Map<String, RegExp> _bare = <String, RegExp>{};
-
   Set<String> get keys => <String>{
     for (final MapEntry<String, Set<String>> e in _members.entries)
       for (final String m in e.value) '${e.key}.$m',
@@ -1542,49 +1544,54 @@ final class _Entries {
     return _publics.add(u.name);
   }
 
-  /// 加完一轮后重建匹配用的正则。
-  void seal() {
-    final List<String> parts = <String>[
-      for (final MapEntry<String, Set<String>> e in _members.entries)
-        for (final String m in e.value)
-          m == 'new'
-              ? '\\b${RegExp.escape(e.key)}\\s*\\('
-              : '\\b${RegExp.escape(e.key)}\\s*\\.\\s*${RegExp.escape(m)}\\b',
-      if (_publics.isNotEmpty)
-        '(?<![\\w.])(?:${_publics.map(RegExp.escape).join('|')})\\b(?!\\s*:)',
-    ];
-    _qualified = parts.isEmpty ? RegExp(r'(?!)') : RegExp(parts.join('|'));
-    _bare.clear();
-    for (final MapEntry<String, Set<String>> e in _privates.entries) {
-      _bare['file:${e.key}'] = RegExp(
-        '(?<![\\w.])(?:${e.value.map(RegExp.escape).join('|')})\\b',
-      );
-    }
-    for (final MapEntry<String, Set<String>> e in _members.entries) {
-      final List<String> names = <String>[
-        for (final String m in e.value)
-          if (m != 'new') m,
-      ];
-      if (names.isEmpty) continue;
-      _bare['class:${e.key}'] = RegExp(
-        '(?<![\\w.])(?:${names.map(RegExp.escape).join('|')})\\b(?!\\s*:)',
-      );
-    }
-  }
-
-  /// [file] 里有没有可能引用到入口（粗筛）。
+  /// [file] 里有没有可能引用到入口（粗筛：出现过某个入口的类名 / 顶层名）。
   bool mayTouch(_Parsed file) =>
-      _qualified.hasMatch(file.code) ||
       _privates.containsKey(file.file) ||
-      file.containers.any((_Container c) => _members.containsKey(c.name));
+      file.containers.any((_Container c) => _members.containsKey(c.name)) ||
+      _members.keys.any(file.identifiers.contains) ||
+      _publics.any(file.identifiers.contains);
 
-  /// [text]（位于 [file] 的 [container] 里）有没有引用任何入口。
-  bool refs(String text, String file, String? container) =>
-      _qualified.hasMatch(text) ||
-      (_bare['file:$file']?.hasMatch(text) ?? false) ||
-      (container != null &&
-          (_bare['class:$container']?.hasMatch(text) ?? false));
+  /// [text]（位于 [file] 的 [container] 里）有没有引用任何入口：`类.成员`、`类(`（默认构造）、公开的
+  /// 顶层名、本文件私有的顶层名、类内不带限定名的成员。后三种前面不能是 `.` / 标识符字符（那是别人的
+  /// 成员）；公开顶层名与类内成员后面不能跟 `:`（那是命名实参 / 标签）。
+  ///
+  /// 逐个标识符查表，不拼「所有入口」的大交替正则：入口有几百个，那样的正则在每个位置都要把分支试
+  /// 一遍，全仓扫一次要一分多钟。
+  bool refs(String text, String file, String? container) {
+    final Set<String>? privates = _privates[file];
+    final Set<String>? own = container == null ? null : _members[container];
+    for (final RegExpMatch m in _identifier.allMatches(text)) {
+      final String id = m[0]!;
+      final Set<String>? members = _members[id];
+      if (members != null) {
+        final String? member = _thenMember.matchAsPrefix(text, m.end)?.group(1);
+        if (member != null && member != 'new' && members.contains(member)) {
+          return true;
+        }
+        if (members.contains('new') &&
+            _thenCall.matchAsPrefix(text, m.end) != null) {
+          return true;
+        }
+      }
+      final bool private = privates != null && privates.contains(id);
+      final bool labelled =
+          _publics.contains(id) ||
+          (own != null && id != 'new' && own.contains(id));
+      if (!private && !labelled) continue;
+      if (m.start > 0 && _memberOrWordBefore.hasMatch(text[m.start - 1])) {
+        continue;
+      }
+      if (private || _thenColon.matchAsPrefix(text, m.end) == null) return true;
+    }
+    return false;
+  }
 }
+
+final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
+final RegExp _thenMember = RegExp(r'\s*\.\s*([A-Za-z_]\w*)');
+final RegExp _thenCall = RegExp(r'\s*\(');
+final RegExp _thenColon = RegExp(r'\s*:');
+final RegExp _memberOrWordBefore = RegExp(r'[\w.]');
 
 final class _Scan {
   _Scan._();
@@ -1706,7 +1713,6 @@ final class _Scan {
     bool grew = true;
     while (grew) {
       grew = false;
-      scan.reach.seal();
       for (final _Parsed file in parsed.values) {
         if (!scan.reach.mayTouch(file)) continue;
         for (final _Unit u in file.units) {
@@ -1718,8 +1724,6 @@ final class _Scan {
         }
       }
     }
-    scan.reach.seal();
-    scan.acquire.seal();
 
     // 加载异常：绑定文件里声明、且在开库 / 绑符号的成员或「返回绑定类的入口」里抛出的类型。
     for (final (Set<String> files, Set<String> classes, Set<String> declared)
@@ -1826,8 +1830,15 @@ final class _Scan {
 
     for (final _Parsed file in parsed.values) {
       final String code = file.code;
+      final bool namesHandle = scan.handleTypes.any(file.identifiers.contains);
+      final bool namesError = scan.errorTypes.any(file.identifiers.contains);
+      final bool touchesReach = scan.reach.mayTouch(file);
+      final bool touchesAcquire = scan.acquire.mayTouch(file);
       // 规则 1：句柄类型不可空。绑定文件里私有的缓存槽除外。
-      for (final RegExpMatch m in nullableHandle.allMatches(code)) {
+      for (final RegExpMatch m
+          in namesHandle
+              ? nullableHandle.allMatches(code)
+              : const <RegExpMatch>[]) {
         scan.findings.add(
           _Finding(
             1,
@@ -1841,8 +1852,10 @@ final class _Scan {
       for (final _Try t in file.tries) {
         scan.handlersSeen += t.handlers.length;
         final String? container = file.containerAt(t.offset);
-        final bool reaches = scan.reach.refs(t.body, file.file, container);
-        final bool acquires = scan.acquire.refs(t.body, file.file, container);
+        final bool reaches =
+            touchesReach && scan.reach.refs(t.body, file.file, container);
+        final bool acquires =
+            touchesAcquire && scan.acquire.refs(t.body, file.file, container);
         final bool loads =
             _dynamicLibrary.hasMatch(t.body) ||
             constructsLoader.hasMatch(t.body) ||
@@ -1888,6 +1901,7 @@ final class _Scan {
         }
       }
       // 规则 5：类型测试只能用来「测中了就报出去」。
+      if (!namesError) continue;
       for (final RegExpMatch m in typeTest.allMatches(code)) {
         final String op = m[1]!.replaceAll(RegExp(r'\s+'), '');
         if (op == 'is' && reportsWhenMatched(code, m.end)) continue;
