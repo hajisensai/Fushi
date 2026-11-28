@@ -51,7 +51,7 @@
 //
 // 触发面与扫描面对齐（扫的是全仓，所以任何文件被改都得跑）：
 //   - CI：.github/workflows/history-guard.yml 的 no-shallow-fetch job 直接跑本
-//     文件（`dart fushi/tool/shallow_fetch_guard.dart`，只用 dart:*，不要 pub get），
+//     文件（`dart fushi/test/tools/shallow_fetch_guard.dart`，只用 dart:*，不要 pub get），
 //     那条 workflow 对每条 PR、每次推 develop / main 都跑，不带路径过滤；
 //   - 本地预检与 main.yml 快门（tool/pre_push_check.dart）：测试文件
 //     fushi/test/tools/shallow_fetch_guard_test.dart 声明触发 glob `**`。
@@ -74,7 +74,8 @@
 // 行为层面的守卫（真的起 git 仓库跑脚本、量跑完是否仍非浅）在
 // packages/fushi_lints/test/resolve_base_test.dart。
 //
-// 纯 dart:io，不 import 任何 package：CI 上只装 Dart SDK 就能跑。单测（词法规则的
+// 纯 dart:io，不 import 任何 package：CI 上只装 Dart SDK 就能跑（所以它不是
+// _test.dart，而是测试树里一个带 main 的普通文件）。单测（词法规则的
 // 正反例、登记对账）在 fushi/test/tools/shallow_fetch_guard_test.dart。
 
 import 'dart:convert';
@@ -634,7 +635,7 @@ const String howToResolve =
     '（后面紧跟 == != < > ; ) ] ? && || 的）不命中，不用登记；后面跟逗号的算数。';
 
 /// 本文件（仓库相对路径）。
-const String guardSource = 'fushi/tool/shallow_fetch_guard.dart';
+const String guardSource = 'fushi/test/tools/shallow_fetch_guard.dart';
 
 /// 本守卫的单测与触发声明所在的文件。
 const String guardTest = 'fushi/test/tools/shallow_fetch_guard_test.dart';
@@ -853,7 +854,7 @@ Directory? findRepositoryRoot(Directory start) {
   return null;
 }
 
-/// `dart fushi/tool/shallow_fetch_guard.dart`（仓库内任何目录下都行）：扫全仓，
+/// `dart fushi/test/tools/shallow_fetch_guard.dart`（仓库内任何目录下都行）：扫全仓，
 /// 不合规退出 1。.github/workflows/history-guard.yml 每条 PR / 每次推送都跑它。
 void main() {
   final Directory? root = findRepositoryRoot(Directory.current);

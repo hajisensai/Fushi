@@ -60,7 +60,7 @@ void main() {
 
   Directory clone(String name, {int? depth}) {
     final Directory dir = Directory(p.join(sandbox.path, name));
-    // 下面带浅取参数的那一行在全仓的浅取守卫（fushi/tool/
+    // 下面带浅取参数的那一行在全仓的浅取守卫（fushi/test/tools/
     // shallow_fetch_guard.dart）里逐行登记过：是 clone 进沙箱里的新目录，
     // 不是在已有仓库里取。改那一行要同步改登记。
     run(sandbox, <String>[

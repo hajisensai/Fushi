@@ -17,7 +17,7 @@
 # workflow 的原因：这里对每条 PR、每次推 develop / main 都跑，**不带路径过滤**
 # （fushi/test/tools/shallow_fetch_guard_test.dart 钉住这一点；给本 workflow 加
 # paths / paths-ignore 会让一部分改动 PR 上不跑、合并后才把 develop 弄红）。
-# 规则、登记与红了之后怎么办都在 fushi/tool/shallow_fetch_guard.dart。
+# 规则、登记与红了之后怎么办都在 fushi/test/tools/shallow_fetch_guard.dart。
 name: History guard
 
 on:
@@ -56,4 +56,4 @@ jobs:
         with:
           sdk: '3.12.0'
       - name: Reject scripts that would truncate a full clone
-        run: dart fushi/tool/shallow_fetch_guard.dart
+        run: dart fushi/test/tools/shallow_fetch_guard.dart

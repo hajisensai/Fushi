@@ -1,6 +1,6 @@
 // 守卫：仓库里的脚本不得把一个完整克隆变成浅克隆。
 //
-// 规则、登记与全仓扫描的实现都在 fushi/tool/shallow_fetch_guard.dart（纯 dart:io，
+// 规则、登记与全仓扫描的实现都在 fushi/test/tools/shallow_fetch_guard.dart（纯 dart:io，
 // 背景、词法规则的逐条结论、挡不住的写法都写在它的文件头）。这里是它的单测，
 // 加上两件只有测试能做的事：在全量 / 快门里跑同一次全仓扫描，以及钉住
 // 「触发面与扫描面对齐」。
@@ -16,7 +16,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../tool/shallow_fetch_guard.dart' hide main;
+import 'shallow_fetch_guard.dart' hide main;
 import '../../tool/tests_for_changes.dart'
     show extractDeclaredTriggerGlobs, globToRegExp;
 import '../helpers/scan_scale.dart';
