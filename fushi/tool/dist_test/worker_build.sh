@@ -15,6 +15,8 @@
 # throwaway one made here, so a compile check never needs the real one.
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
+# shellcheck source=worker_proc.sh
+. fushi/tool/dist_test/worker_proc.sh
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
@@ -160,28 +162,11 @@ case "$need" in
     ;;
 esac
 
-# Heartbeat of the checkout lock and the pid files worker_kill.sh reads, as in
-# worker_run.sh.
-(while sleep 60; do touch -c "$state/lock"; done) > /dev/null 2>&1 < /dev/null &
-heartbeat=$!
+# The holder record and the heartbeat of the checkout lock, as in
+# worker_run.sh (worker_proc.sh).
 pid=
-kill_tree() {
-  if [ -n "$windows" ]; then
-    local winpid
-    winpid=$(cat "/proc/$1/winpid" 2>/dev/null) &&
-      taskkill //F //T //PID "$winpid" > /dev/null 2>&1
-    kill -TERM "$1" 2>/dev/null || true
-    return
-  fi
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do
-    kill_tree "$child"
-  done
-  kill -TERM "$1" 2>/dev/null || true
-}
-trap 'kill "$heartbeat" 2>/dev/null; [ -n "$pid" ] && kill_tree "$pid"; rm -f "$state/run.pid" "$state/runner.pid"; exit 143' TERM INT HUP
-touch -c "$state/lock" 2>/dev/null
-echo "$$" > "$state/runner.pid"
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
+wp_work_begin "$state" build
 
 # Everything goes to a file, printed at the end: Gradle and the Flutter tool
 # leave daemons behind that would inherit stdout and hold the ssh channel
@@ -191,7 +176,7 @@ log="$state/build.log"
 run_child() {
   "$@" >> "$log" 2>&1 < /dev/null &
   pid=$!
-  echo "$pid" > "$state/run.pid"
+  wp_holder "$state" build "$pid"
   wait "$pid"
 }
 finish() {
@@ -203,8 +188,7 @@ finish() {
       (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
-  kill "$heartbeat" 2>/dev/null
-  rm -f "$state/run.pid" "$state/runner.pid"
+  wp_work_end "$state"
   cat "$log"
   exit "$1"
 }

@@ -12,7 +12,8 @@ import 'test_flow/dist_snapshot.dart';
 import 'test_flow/dist_stop.dart';
 import 'test_flow/dist_workers.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
-import 'test_flow/heavy_lease.dart' show heavyStateDir;
+import 'test_flow/heavy_lease.dart'
+    show HeavyCallerWatch, heavyStateDir, joinHeavyJob;
 import 'test_flow/heavy_offload_rival.dart'
     show DistOffloadTally, HeavyOffloadClaim;
 import 'test_flow/suite_timings.dart';
@@ -69,10 +70,17 @@ import 'test_flow/suite_timings.dart';
 /// release their checkouts before exiting (130 / 124).
 Future<void> main(List<String> args) async {
   final _Options options = _Options.parse(args);
+  // Everything this run starts here (its ssh connections, a local worker's
+  // flutter_tester) ends with this process, however it ends: the Job's
+  // kill-on-close (Windows). The remote work follows its ssh session
+  // (tool/dist_test/worker_proc.sh).
+  joinHeavyJob(null, log: stderr.writeln);
+  final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   _stop.watch(
     deadline: options.maxMinutes > 0
         ? Duration(minutes: options.maxMinutes)
         : null,
+    callerGone: caller.watching ? caller.gone : null,
   );
   try {
     await _main(options);
@@ -240,6 +248,13 @@ Future<void> _main(_Options options) async {
           ...createDistWorkers(c, repoRoot: repoRoot),
   ];
   _stop.register(<DistWorker>[...workers, ...fallback]);
+  for (final DistWorker w in <DistWorker>[...workers, ...fallback]) {
+    // The lease's own guard would leave at once; the other machines' work
+    // is stopped and their checkouts released first.
+    if (w is LocalDistWorker) {
+      w.onCallerGone = () => unawaited(_stop.stopForCallerGone());
+    }
+  }
   final String? claimPath = options.offloadClaim;
   if (offMachine && claimPath != null) {
     _tally = DistOffloadTally(HeavyOffloadClaim(claimPath));

@@ -421,6 +421,169 @@ void main() {
   // waiting; once admitted its command died in the dead console
   // (0xC0000142) and the next orphan took the slot (heavy_lease.dart
   // HeavyCallerWatch).
+  group('a held slot is bound to its holder (HeavyLeaseGuard)', () {
+    // 2026-11-29: a pre_push_check whose caller had been stopped held a slot
+    // for 67 minutes; only heavy.dart watched its caller then.
+    test('the caller going while the slot is held is a loss, reported once, '
+        'for any tool that took the lease', () async {
+      bool gone = false;
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'pre-push tests',
+        environment: env(1),
+        readMemory: () => roomy,
+        poll: const Duration(milliseconds: 50),
+        guardEvery: const Duration(milliseconds: 20),
+        log: (_) {},
+        callerGone: () => gone,
+      );
+      addTearDown(lease.release);
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      lease.onLost = lost.add;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(lost, isEmpty);
+      gone = true;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
+    });
+
+    // A lane without a slot has no Job Object to end the run either (off,
+    // CI), so the caller is all that tells it nobody waits any more.
+    for (final MapEntry<String, Map<String, String>> lane
+        in <String, Map<String, String>>{
+          'FUSHI_HEAVY=off': <String, String>{'FUSHI_HEAVY': 'off'},
+          'CI': <String, String>{'CI': 'true'},
+          'held by parent pid 4242': <String, String>{kHeavyLeaseEnv: '4242'},
+        }.entries) {
+      test('a lease without a slot (${lane.key}) is bound to the caller all '
+          'the same', () async {
+        bool gone = false;
+        final HeavyLease lease = await acquireHeavyLease(
+          need: heavyNeedFor(HeavyKind.test),
+          label: 'no slot',
+          environment: <String, String>{...env(1), ...lane.value},
+          readMemory: () => roomy,
+          guardEvery: const Duration(milliseconds: 20),
+          log: (_) {},
+          callerGone: () => gone,
+        );
+        addTearDown(lease.release);
+        expect(lease.slot, isNull);
+        expect(lease.skipReason, lane.key);
+        final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+        lease.onLost = lost.add;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(lost, isEmpty);
+        gone = true;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
+      });
+    }
+
+    test('a handler for a loss cannot be set on a lease that is no longer '
+        'watched: it would never be called', () async {
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'released',
+        environment: <String, String>{...env(1), 'FUSHI_HEAVY': 'off'},
+        readMemory: () => roomy,
+        log: (_) {},
+        callerGone: () => false,
+      );
+      lease.release();
+      expect(() => lease.onLost = (_) {}, throwsStateError);
+    });
+
+    test('a released slot is no longer watched', () async {
+      bool gone = false;
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'done',
+        environment: env(1),
+        readMemory: () => roomy,
+        guardEvery: const Duration(milliseconds: 20),
+        log: (_) {},
+        callerGone: () => gone,
+      );
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      lease.onLost = lost.add;
+      lease.release();
+      gone = true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(lost, isEmpty);
+    });
+
+    test('a tree that uses no CPU time for the idle limit is a loss; one '
+        'that works is not, however long it runs', () async {
+      Duration cpu = Duration.zero;
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      final HeavyLeaseGuard guard = HeavyLeaseGuard(
+        label: 'flutter test',
+        cpuTime: () => cpu,
+        idleLimit: const Duration(milliseconds: 150),
+        every: const Duration(hours: 1),
+        onLost: lost.add,
+      );
+      addTearDown(guard.stop);
+      // Working: a second of CPU time between looks, past the limit.
+      for (int i = 0; i < 4; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        cpu += const Duration(seconds: 2);
+        guard.check();
+      }
+      expect(lost, isEmpty);
+      // Hung: an idle VM's timers, far below kHeavyIdleCpu.
+      for (int i = 0; i < 4; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        cpu += const Duration(milliseconds: 10);
+        guard.check();
+      }
+      expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.idle]);
+      expect(guard.watching, isFalse);
+    });
+
+    test('no idle limit, or no CPU time to read: only the caller is '
+        'watched; neither: nothing is', () {
+      expect(
+        HeavyLeaseGuard(
+          label: 'dist local worker',
+          cpuTime: () => Duration.zero,
+          idleLimit: null,
+        ).watching,
+        isFalse,
+      );
+      final HeavyLeaseGuard caller = HeavyLeaseGuard(
+        label: 'x',
+        callerGone: () => false,
+        cpuTime: () => null,
+        every: const Duration(hours: 1),
+        onLost: (_) => fail('nothing is lost'),
+      );
+      addTearDown(caller.stop);
+      expect(caller.watching, isTrue);
+      caller.check();
+    });
+
+    test('a lost holder leaves with the code of its loss', () {
+      expect(heavyLeaseLossExit(HeavyLeaseLoss.callerGone), 78);
+      expect(heavyLeaseLossExit(HeavyLeaseLoss.idle), 76);
+    });
+
+    test('the job says how much CPU time its tree used', () {
+      final HeavyJob? job = joinHeavyJob(null);
+      if (job == null) return; // not Windows x64, or CI
+      final Duration? before = job.cpuTime();
+      expect(before, isNotNull);
+      int spin = 0;
+      final Stopwatch sw = Stopwatch()..start();
+      while (sw.elapsedMilliseconds < 300) {
+        spin++;
+      }
+      expect(spin, greaterThan(0));
+      expect(job.cpuTime()! - before!, greaterThan(Duration.zero));
+    });
+  });
+
   group('the caller is gone', () {
     Future<HeavyLease> queue({
       required bool Function() callerGone,

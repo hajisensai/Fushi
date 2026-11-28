@@ -26,6 +26,18 @@
 //     first still queues takes over its place: the queued one is told through
 //     <ticket>.superseded and leaves (HeavyLeaseSuperseded), so a re-launched
 //     script does not queue the run twice.
+//   * A held slot is bound to its holder's caller and to its progress, in
+//     this library, for every tool that takes one (2026-11-29: a
+//     pre_push_check whose caller had been stopped held a slot for 67
+//     minutes; only heavy.dart watched its caller then). While a slot is
+//     held a guard checks every few seconds that whoever started the holder
+//     is still there (HeavyCallerWatch) and that the holder's Job Object
+//     still uses CPU time; a holder whose caller is gone, or whose whole
+//     tree used none for kHeavyIdleLimit, is ended (HeavyLeaseGuard) -- the
+//     OS lock and, through the Job's kill-on-close, every process it
+//     started go with it. The caller half does not need a slot: a lease
+//     taken on a lane without one (FUSHI_HEAVY=off, CI, nested) is guarded
+//     the same way, since those runs have no Job to end them.
 // Nothing ever "runs anyway", and nothing gives up by default: a run waits in
 // the queue until it is admitted (owner's call, 2026-10-03). An explicit wait
 // limit is still honoured: past it the run fails and says why.
@@ -131,6 +143,21 @@ class HeavyLease {
   RandomAccessFile? _slotLock;
   _WorktreeLock? _worktreeLock;
   final File? _slotInfo;
+  HeavyLeaseGuard? _guard;
+
+  /// What happens when the guard finds the holder lost ([HeavyLeaseLoss])
+  /// instead of leaving the process at once: a holder that has more to
+  /// clean up than the lease and its own children (a command to kill and
+  /// record, remote runs to stop) sets it, and then has to end the run
+  /// itself. Every lease has a guard until [release], also one without a
+  /// slot ([skipReason]): only its idle limit needs a slot.
+  set onLost(void Function(HeavyLeaseLoss why) handler) {
+    final HeavyLeaseGuard? guard = _guard;
+    if (guard == null) {
+      throw StateError('onLost set on a released lease');
+    }
+    guard.onLost = handler;
+  }
 
   /// Environment for children: nested tools see the lease as already held.
   Map<String, String> get childEnvironment => slot == null
@@ -138,6 +165,8 @@ class HeavyLease {
       : <String, String>{kHeavyLeaseEnv: '$pid'};
 
   void release() {
+    _guard?.stop();
+    _guard = null;
     final RandomAccessFile? s = _slotLock;
     if (s != null) {
       _slotLock = null;
@@ -156,6 +185,113 @@ class HeavyLease {
     }
   }
 }
+
+/// Why a held slot's holder counts as lost.
+enum HeavyLeaseLoss {
+  /// Whoever started the holder is gone ([HeavyCallerWatch]).
+  callerGone,
+
+  /// Nothing in the holder's Job Object used CPU time for [kHeavyIdleLimit].
+  idle,
+}
+
+/// How long a holder's whole process tree may use no CPU time
+/// ([kHeavyIdleCpu] in all) before it counts as hung. A test run, an analyze
+/// or a build that still works uses a core most of the time; one that waits
+/// on a connection that went dead uses none.
+const Duration kHeavyIdleLimit = Duration(minutes: 30);
+
+/// CPU time below which a holder's tree counts as having done nothing since
+/// the last look (an idle Dart VM's timers add up to a fraction of this).
+const Duration kHeavyIdleCpu = Duration(seconds: 1);
+
+/// Watches a held slot's holder (this process): every [every] it asks
+/// [callerGone], and reads [cpuTime] (the CPU time the holder's tree has
+/// used so far; null when it cannot be read) against [idleLimit]. The first
+/// loss ends the watch and goes to [onLost]; by default the process leaves
+/// at once ([kHeavyCallerGoneExit] / [kHeavyIdleExit]) -- its OS locks and,
+/// on Windows, everything inside its Job Object go with it.
+class HeavyLeaseGuard {
+  HeavyLeaseGuard({
+    required this.label,
+    bool Function()? callerGone,
+    Duration? Function()? cpuTime,
+    Duration? idleLimit = kHeavyIdleLimit,
+    Duration every = kHeavyCallerCheckEvery,
+    void Function(HeavyLeaseLoss why)? onLost,
+  }) : _callerGone = callerGone,
+       _cpuTime = idleLimit == null ? null : cpuTime,
+       _idleLimit = idleLimit,
+       onLost = onLost ?? _leave(label) {
+    if (_callerGone == null && _cpuTime == null) return;
+    _mark = _cpuTime?.call();
+    _timer = Timer.periodic(every, (_) => check());
+  }
+
+  final String label;
+  final bool Function()? _callerGone;
+  final Duration? Function()? _cpuTime;
+  final Duration? _idleLimit;
+  void Function(HeavyLeaseLoss why) onLost;
+  Timer? _timer;
+  Duration? _mark;
+  final Stopwatch _idle = Stopwatch()..start();
+
+  /// Whether anything is watched at all.
+  bool get watching => _timer != null;
+
+  /// One look (the timer's; tests call it). Reports a loss once.
+  void check() {
+    if (_timer == null) return;
+    final bool Function()? gone = _callerGone;
+    if (gone != null && gone()) return _lost(HeavyLeaseLoss.callerGone);
+    final Duration? cpu = _cpuTime?.call();
+    final Duration? mark = _mark;
+    if (cpu == null) return;
+    if (mark == null || cpu - mark >= kHeavyIdleCpu || cpu < mark) {
+      _mark = cpu;
+      _idle.reset();
+      return;
+    }
+    if (_idle.elapsed >= _idleLimit!) _lost(HeavyLeaseLoss.idle);
+  }
+
+  void _lost(HeavyLeaseLoss why) {
+    stop();
+    onLost(why);
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  static void Function(HeavyLeaseLoss why) _leave(String label) =>
+      (HeavyLeaseLoss why) {
+        stderr.writeln('heavy: $label: ${heavyLeaseLossText(why)}');
+        exit(heavyLeaseLossExit(why));
+      };
+}
+
+/// What a lost holder says before it goes.
+String heavyLeaseLossText(HeavyLeaseLoss why) => switch (why) {
+  HeavyLeaseLoss.callerGone =>
+    'whoever started this run is gone; leaving, and everything it started '
+        'goes with it',
+  HeavyLeaseLoss.idle =>
+    'nothing this run started used any CPU time for '
+        '${kHeavyIdleLimit.inMinutes} min -- it is hung, holding a slot; '
+        'ending it',
+};
+
+/// The exit code of a holder lost for [why].
+int heavyLeaseLossExit(HeavyLeaseLoss why) => switch (why) {
+  HeavyLeaseLoss.callerGone => kHeavyCallerGoneExit,
+  HeavyLeaseLoss.idle => kHeavyIdleExit,
+};
+
+/// This process's own caller watch, made at the first lease it asks for.
+HeavyCallerWatch? _ownCaller;
 
 /// Thrown when no slot was free within the wait limit.
 class HeavyLeaseTimeout implements Exception {
@@ -228,9 +364,15 @@ Future<void> _admissionChain = Future<void>.value();
 /// took the run, and a slot is only used once [HeavyLeaseRival.claimHere]
 /// said so. With a [runKey] (heavy_budget.dart heavyRunKey) a queued run of
 /// the same key is superseded: it leaves with [HeavyLeaseSuperseded] and this
-/// one queues in its place. With [callerGone] (heavy.dart passes
-/// [HeavyCallerWatch.gone]) the wait ends in [HeavyLeaseCallerGone] once it
-/// says the caller is gone, checked before every admission attempt.
+/// one queues in its place. The wait ends in [HeavyLeaseCallerGone] once
+/// [callerGone] says the caller is gone, checked before every admission
+/// attempt; by default that is this process's own [HeavyCallerWatch], so
+/// every tool that takes a lease is bound to its caller, queued or admitted.
+/// The lease that comes back is watched by a [HeavyLeaseGuard] until
+/// [HeavyLease.release]: the caller as above -- also on a lane that takes no
+/// slot ([heavyLeaseSkipReason]) -- and, for a held slot, the CPU time of the
+/// process's Job Object ([joinHeavyJob]) against [idleLimit] -- null for a
+/// holder that keeps its slot while it waits on other machines.
 /// Under a [waitMax], a queued run that is predicted not to get a slot in
 /// time (heavy_wait_estimate.dart, at [typicalRuns]: kind name -> typical
 /// run, by default this machine's history) gives up at once with
@@ -243,6 +385,8 @@ Future<HeavyLease> acquireHeavyLease({
   Duration? waitMax,
   HeavyLeaseRival? rival,
   bool Function()? callerGone,
+  Duration? idleLimit = kHeavyIdleLimit,
+  Duration guardEvery = kHeavyCallerCheckEvery,
   void Function(String line)? log,
   Map<String, String>? environment,
   MemorySnapshot? Function() readMemory = readMemorySnapshot,
@@ -251,10 +395,57 @@ Future<HeavyLease> acquireHeavyLease({
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
   final void Function(String) say = log ?? (String l) => stderr.writeln(l);
-  final String? skip = heavyLeaseSkipReason(env);
-  if (skip != null) {
-    return HeavyLease._(slot: null, skipReason: skip, waited: Duration.zero);
+  if (callerGone == null) {
+    final HeavyCallerWatch own = _ownCaller ??=
+        HeavyCallerWatch.forThisProcess();
+    if (own.watching) callerGone = own.gone;
   }
+  final String? skip = heavyLeaseSkipReason(env);
+  final HeavyLease lease = skip != null
+      ? HeavyLease._(slot: null, skipReason: skip, waited: Duration.zero)
+      : await _acquire(
+          need: need,
+          label: label,
+          worktreeRoot: worktreeRoot,
+          runKey: runKey,
+          waitMax: waitMax,
+          rival: rival,
+          callerGone: callerGone,
+          say: say,
+          env: env,
+          readMemory: readMemory,
+          poll: poll,
+          typicalRuns: typicalRuns,
+        );
+  // Every lease is bound to the caller, with a slot or without: a run that
+  // needs no lease (FUSHI_HEAVY=off, CI, nested under a holder) is no less
+  // pointless once nobody reads its result, and off / CI have no Job Object
+  // that would end it either. The idle limit is a held slot's alone -- a run
+  // without one keeps nothing from anybody.
+  lease._guard = HeavyLeaseGuard(
+    label: label,
+    callerGone: callerGone,
+    cpuTime: lease.slot == null ? null : _joinedJob?.cpuTime,
+    idleLimit: idleLimit,
+    every: guardEvery,
+  );
+  return lease;
+}
+
+Future<HeavyLease> _acquire({
+  required HeavyNeed need,
+  required String label,
+  required String? worktreeRoot,
+  required String? runKey,
+  required Duration? waitMax,
+  required HeavyLeaseRival? rival,
+  required bool Function()? callerGone,
+  required void Function(String) say,
+  required Map<String, String> env,
+  required MemorySnapshot? Function() readMemory,
+  required Duration poll,
+  required Map<String, Duration>? typicalRuns,
+}) async {
   final Stopwatch sw = Stopwatch()..start();
   final Directory dir = heavyStateDir(env)..createSync(recursive: true);
   final Map<String, Duration> typical = waitMax == null
@@ -1202,6 +1393,11 @@ int _consoleProcessCount() {
 // PeakJobMemoryUsed 136; 144 in all.
 const int _kExtendedLimitInformation = 9;
 const int _kExtendedLimitSize = 144;
+// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: TotalUserTime at 0 and
+// TotalKernelTime at 8 (100 ns units, every process the job ever held);
+// 48 bytes in all.
+const int _kBasicAccountingInformation = 1;
+const int _kBasicAccountingSize = 48;
 const int _kLimitPriorityClass = 0x20;
 const int _kLimitJobMemory = 0x200;
 const int _kLimitKillOnJobClose = 0x2000;
@@ -1223,6 +1419,26 @@ class HeavyJob {
 
   /// The tree's memory ceiling in MB; null when the job has none.
   final int? capMb;
+
+  /// CPU time (user + kernel) the whole tree has used so far, the processes
+  /// that already ended included; null when the OS does not say.
+  Duration? cpuTime() {
+    final Pointer<Uint8> info = calloc<Uint8>(_kBasicAccountingSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kBasicAccountingInformation,
+        info.cast(),
+        _kBasicAccountingSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      final Pointer<Int64> t = info.cast<Int64>();
+      return Duration(microseconds: (t[0] + t[1]) ~/ 10);
+    } finally {
+      calloc.free(info);
+    }
+  }
 
   /// Peak committed memory of the whole tree so far, in MB.
   int? peakMb() {
@@ -1302,5 +1518,9 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
   }
   // The handle stays open for the life of this process: closing it (here, or
   // by exiting) kills whatever the run left behind.
-  return HeavyJob._(job, capMb);
+  return _joinedJob = HeavyJob._(job, capMb);
 }
+
+/// The job this process joined ([joinHeavyJob]): what a held slot's guard
+/// reads the tree's CPU time from.
+HeavyJob? _joinedJob;
