@@ -57,12 +57,7 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/setup-fushi-compute/**'
-      - '.github/actions/setup-fushi-rwkv/**'
-      - '.github/actions/setup-fushi-music/**'
-      - '.github/actions/setup-fushi-corpus/**'
-      - '.github/actions/fushi-web-core-linux/**'
-      - '.github/actions/test-native-linux/**'
+      - '.github/actions/host-test-libs/**'
       - '.github/actions/fushidicts-linux/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - 'pubspec.yaml'
@@ -137,7 +132,7 @@ jobs:
     # 暂停调试版发布（2026-11-27；2026-11-28 扩到手动 debug）：仓库变量 FUSHI_PAUSE_DEBUG_RELEASE = 'true'
     # 时，debug 通道的两个入口（push 事件、workflow_dispatch channel=debug）的 build / publish-android
     # 在 job 级直接跳过，连 runner 都不占；dispatch 的 beta / formal 与 release 事件不看这个变量。只挡这两个 job：
-    # 下面的 web-core-linux / test-native-linux / fushidicts-linux / tests 是 develop 上唯一的
+    # 下面的 host-test-libs / fushidicts-linux / tests 是 develop 上唯一的
     # app 全量单测门，与发包无关，暂停期间照跑。恢复 = 删变量或改成别的值。
     # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/build.md「暂停调试版自动发布」。
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
@@ -1943,47 +1938,26 @@ jobs:
         echo "::error title=main sync failed::推 main 三次都被拒（有人同时在推 main）。请人工把 develop 合进 main。"
         exit 1
 
-  # 网页内容核心（native/fushi_web_core）Linux .so：packages/fushi_web_core 把原生库当硬依赖
-  # （没有「缺库判不可用」的分支，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的
-  # 单测 job 都要它。只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。
-  web-core-linux:
+  # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库。
+  # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
+  # 只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
+  # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
+  # 这里和下游 job 都不列库名。
+  host-test-libs:
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/fushi-web-core-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+    - name: Build the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
-        if-no-files-found: error
-        retention-days: 3
-
-  # 测试矩阵的另几个 Rust 硬依赖（fushi_fsrs / fushi_compute / fushi_rwkv）同理只编一次、与
-  # web-core-linux 并行，以 artifact 交给五份矩阵（原来每份各编一遍，约 2 分钟压在每份的关键路径上）。
-  test-native-linux:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/test-native-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: fushi-test-native-linux-x64
-        path: |
-          native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-          native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so
-          native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so
-          native/fushi_music/prebuilt/linux-x64/libfushi_music.so
-          native/fushi_corpus/prebuilt/linux-x64/libfushi_corpus.so
-        if-no-files-found: error
-        retention-days: 3
+        upload-artifact: host-test-libs-linux-x64
+        rust-cache: 'true'
 
   # 词典引擎（native/fushidicts）Linux .so：packages/fushi_dictionary 的真原生库测试
   # （background_tokenize_native_test.dart 的后台查词 / redirect 标记迁移两组）缺库直接失败、
-  # 不 skip，所以 tests (checks) 的包测试要它。与 web-core-linux 并行编一次、以 artifact 下发。
+  # 不 skip，所以 tests (checks) 的包测试要它。与 host-test-libs 并行编一次、以 artifact 下发。
   fushidicts-linux:
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
@@ -2028,23 +2002,14 @@ jobs:
     # 矩阵 5 份：4 片主应用单测 + checks（analyze + 包测试），各自独立 runner 并行；
     # 分片数改 matrix 和 --file-shard 分母两处。
     # 2026-10-21：--experimental-faster-testing 试过又撤回（随机 SIGSEGV，见 main.yml 的
-    # unit-tests 注释）；分片仍按实测 suite 耗时均衡，Rust 测试库由 test-native-linux 只编一次。
+    # unit-tests 注释）；分片仍按实测 suite 耗时均衡，Rust 测试库由 host-test-libs 只编一次。
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         part: ['0', '1', '2', '3', checks]
     name: tests (${{ matrix.part }})
-    needs: [web-core-linux, test-native-linux, fushidicts-linux]
-    env:
-      FUSHI_WEB_CORE_LIB: ${{ github.workspace }}/native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
-      FUSHI_FSRS_LIB: ${{ github.workspace }}/native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-      # 上面这份库由 test-native-linux 带 `id_audit` 编：告诉金丝雀（fushi/test/srs/srs_id_audit_gate_test.dart）审计该开着。
-      FUSHI_FSRS_ID_AUDIT: '1'
-      FUSHI_COMPUTE_LIB: ${{ github.workspace }}/native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so
-      FUSHI_RWKV_LIB: ${{ github.workspace }}/native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so
-      FUSHI_MUSIC_LIB: ${{ github.workspace }}/native/fushi_music/prebuilt/linux-x64/libfushi_music.so
-      FUSHI_CORPUS_LIB: ${{ github.workspace }}/native/fushi_corpus/prebuilt/linux-x64/libfushi_corpus.so
+    needs: [host-test-libs, fushidicts-linux]
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
@@ -2089,11 +2054,12 @@ jobs:
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
 
-    - name: Fetch fushi_web_core linux-x64 library (hard dependency of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+    # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
+    # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
+    - name: Fetch the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64
+        from-artifact: host-test-libs-linux-x64
     - name: Fetch fushidicts linux-x64 library (hard dependency of the package tests)
       if: matrix.part == 'checks'
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -2110,17 +2076,6 @@ jobs:
       if: matrix.part == 'checks'
       working-directory: fushi
       run: flutter analyze
-
-    # Anki 搜索的逐卡求值与 AnkiConnect 查重规范形只有 Rust 实现（native/fushi_fsrs/src/search.rs），
-    # 计算内核 fushi_compute 与 RWKV-Instant 排程推理 fushi_rwkv 是硬依赖：单测（flutter_tester）与
-    # 包测试（fushi_srs / fushi_compute / fushi_engine）都要真实 .so，库缺失时直接判红（不 skip）。
-    # 由 test-native-linux 编好，五份矩阵只下载（路径与 job 级 FUSHI_FSRS_LIB / FUSHI_COMPUTE_LIB /
-    # FUSHI_RWKV_LIB 对应）。
-    - name: Fetch fushi_fsrs + fushi_compute + fushi_rwkv linux-x64 libraries (hard dependencies of the tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: fushi-test-native-linux-x64
-        path: native
 
     # 设置项目录（给官网 fushi.moe/settings.md 用，读者是 AI）：导出器就是一条普通单测，设了
     # FUSHI_SETTINGS_CATALOG_DIR 才落盘。这里只生成并传 artifact；推到 update-manifest 分支由

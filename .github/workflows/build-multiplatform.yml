@@ -56,8 +56,6 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/setup-fushi-compute/**'
-      - '.github/actions/setup-fushi-rwkv/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/check_glibc_baseline.sh'
       - '.github/scripts/fetch_onnxruntime_nuget.py'
@@ -320,32 +318,11 @@ jobs:
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # 计算内核 fushi_compute 是硬依赖：x86_64 模拟器上的 flutter drive 要 x86_64 .so，否则
-      # build.gradle 的 checkFushiNativeLibs 让构建失败；顺带编 Linux .so 给宿主侧 Dart。
-      - name: Build fushi_compute (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-compute
-        with:
-          android-abis: x86_64
-      # RWKV-Instant 排程推理 fushi_rwkv 同为硬依赖（无 Dart 回退）：同样的输入，导出 FUSHI_RWKV_LIB。
-      - name: Build fushi_rwkv (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-rwkv
-        with:
-          android-abis: x86_64
-      # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
-      - name: Build fushi_music (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-music
-        with:
-          android-abis: x86_64
-      # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
-      - name: Build fushi_corpus (Linux .so + Android x86_64)
-        uses: ./.github/actions/setup-fushi-corpus
-        with:
-          android-abis: x86_64
-      # 其余 Android 硬依赖（登记表 native/crates.json 里 platforms.android.required: always 的 Rust 库，
-      # 上面几步没备的那些：SRS 排程内核、网页内容核心、互联 P2P 隧道……）：build.gradle 的
-      # checkFushiNativeLibs 在 Debug 变体也查，缺任一个模拟器上的包就出不来。清单由 action 读登记表，
-      # 这里不列库名；上面已备好的不重编。不进持久库（同 release.yml 口径）。
-      - name: Build the remaining required Android libraries (x86_64)
+      # Android 硬依赖（登记表 native/crates.json 里 platforms.android.required: always 的 Rust 库：计算内核、
+      # SRS 排程内核、网页内容核心、互联 P2P 隧道……）：build.gradle 的 checkFushiNativeLibs 在 Debug 变体
+      # 也查，缺任一个模拟器上的包就出不来。清单由 action 读登记表，这里不列库名。不进持久库（同
+      # release.yml 口径）。
+      - name: Build the required Android libraries (x86_64)
         uses: ./.github/actions/android-native-libs
         with:
           abis: x86_64

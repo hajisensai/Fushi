@@ -267,6 +267,76 @@ class RegistryRulesTest(FixtureTest):
         self.assertEqual(listed("--android-local"), ["fushi_c"])
         self.assertEqual(self.tool("list", "--host-local", "android", check=False).returncode, 1)
 
+    def test_android_local_is_what_gradle_checks(self) -> None:
+        # gradle checks `always` in every variant and `release` in release variants; both are prepared.
+        for required in ("always", "release", "optional"):
+            self.registry["crates"][0]["build"]["android"] = "b.sh"
+            entry = {"artifact": "libfushi_a.so", "required": required, "bundled_by": "gradle"}
+            if required == "optional":
+                entry["fallback"] = "hidden"
+            self.registry["crates"][0]["platforms"] = {"android": entry}
+            self.write_registry()
+            listed = self.tool("list", "--android-local").stdout.decode().split()
+            self.assertEqual(listed, [] if required == "optional" else ["fushi_a"], required)
+
+    def test_host_test_libs_and_env(self) -> None:
+        for crate in self.registry["crates"]:
+            name = crate["name"]
+            crate["platforms"] = {
+                "linux": {"artifact": f"lib{name}.so", "required": "always", "bundled_by": "app"},
+                "windows": {"artifact": f"{name}.dll", "required": "always", "bundled_by": "app"},
+            }
+        self.registry["crates"][0]["server"] = True
+        self.write_registry()
+
+        def rows(*args: str) -> List[List[str]]:
+            return [line.split("\t") for line in self.tool("host-test-libs", *args).stdout.decode().splitlines()]
+
+        self.assertEqual(
+            rows("linux"),
+            [
+                ["fushi_a", "b.sh", "native/fushi_a/prebuilt/linux-x64/libfushi_a.so", "native/fushi_a/prebuilt/linux-x64/libfushi_a.so"],
+                [
+                    "fushi_b",
+                    "b.sh",
+                    "native/fushi_b/prebuilt/linux-x64/libfushi_b.so",
+                    "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so",
+                ],
+            ],
+        )
+        self.assertEqual([r[0] for r in rows("linux", "--server")], ["fushi_a"])
+        self.assertEqual(rows("windows")[1][1:], [
+            "b.ps1",
+            "native/fushi_b/prebuilt/windows-x64/fushi_b.dll",
+            "native/fushi_b/prebuilt/windows-x64/id_audit/fushi_b.dll",
+        ])
+        # No macOS artifact registered, no Android host: an error, not an empty list.
+        self.assertEqual(self.tool("host-test-libs", "macos", check=False).returncode, 1)
+        self.assertEqual(self.tool("host-test-libs", "android", check=False).returncode, 1)
+
+        # host-test-env refuses to point a test at a library that is not there.
+        missing = self.tool("host-test-env", "linux", "--root", str(self.tmp), check=False)
+        self.assertEqual(missing.returncode, 1)
+        self.assertEqual(missing.stdout.decode(), "")
+        self.write("native/fushi_a/prebuilt/linux-x64/libfushi_a.so", "a")
+        self.write("native/fushi_b/prebuilt/linux-x64/libfushi_b.so", "plain")
+        # The plain library alone is not enough for an id_audit crate: tests load the audited one.
+        self.assertEqual(self.tool("host-test-env", "linux", "--root", str(self.tmp), check=False).returncode, 1)
+        self.write("native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so", "audited")
+        env = self.tool("host-test-env", "linux", "--root", str(self.tmp)).stdout.decode().splitlines()
+        self.assertEqual(
+            env,
+            [
+                f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}",
+                f"FUSHI_B_LIB={self.tmp / 'native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so'}",
+                "FUSHI_B_ID_AUDIT=1",
+            ],
+        )
+        self.assertEqual(
+            self.tool("host-test-env", "linux", "--server", "--root", str(self.tmp)).stdout.decode().splitlines(),
+            [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}"],
+        )
+
     def test_build_env_names_come_from_the_crate(self) -> None:
         def env(*args: str) -> List[str]:
             return self.tool("build-env", *args).stdout.decode().split()

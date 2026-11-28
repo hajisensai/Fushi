@@ -6,6 +6,8 @@ an artifact was built from" calls this file instead of keeping its own list:
 
   tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean
   tool/bootstrap.sh                    list --host-local <platform>
+  .github/actions/host-test-libs       host-test-libs / host-test-env, build-env (CI test jobs)
+  .github/actions/android-native-libs  list --android-local
   fushi/tool/dist_test/worker_*.sh     list ..., key
   .github/actions/native-store-names   paths, tree-key (artifact store names)
   fushi/macos/bundle_native_libs.sh    bundle macos
@@ -29,6 +31,13 @@ Commands (cwd anywhere inside the repo):
       test features, and an inherited value must not leak in) and, with --with-id-audit-variant,
       `<CRATE>_ID_AUDIT_VARIANT=1` for an `id_audit` crate. Variable names are derived from the crate
       name (env_prefix), and `check` verifies every build script of the crate really reads them.
+  host-test-libs <platform> [--server]
+      `<name>\t<build script>\t<library>\t<library the test host loads>` (paths relative to the repo
+      root) for every `host_test_lib` crate (--server: the ones fushi_server ships). The fourth column
+      is the `id_audit` variant for an `id_audit` crate, the plain library otherwise.
+  host-test-env <platform> --root <dir> [--server]
+      `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
+      and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`. Exits 1 when a library is not on disk.
   get <crate> <field[.field...]>
       one registry value (strings raw, lists one item per line, everything else JSON).
   paths <crate>
@@ -75,10 +84,13 @@ from typing import Dict, List, Optional, Sequence, Tuple
 #             tooling prepares it up front (`list --host-local` / `--android-local`).
 #   release   missing = Debug warns, Profile / Release fails.
 #   optional  copy-if-present; `fallback` says what degrades at runtime.
-# A Rust crate with a Dart binding package has no Dart fallback (CLAUDE.md: the native library is a
-# hard dependency), so it can only be `always` (rejected at load time otherwise). `release` / `optional`
-# are left for what really is optional: the C++ torrent engine (falls back to an external qBittorrent),
-# the installer-only Explorer shell extension, the galgame helper dist.
+# A Rust crate with a Dart binding package has no second implementation in Dart (CLAUDE.md: the native
+# library is a hard dependency), so it can only be `always` (rejected at load time otherwise). Some
+# Dart loaders still report "unavailable" when the library cannot be opened (fushi_p2p, fushi_srs):
+# that is a runtime state of an installed app (wrong ABI, damaged install), not a supported way to
+# build or ship one. `release` / `optional` are left for what really is optional: the C++ torrent
+# engine (falls back to an external qBittorrent), the installer-only Explorer shell extension, the
+# galgame helper dist.
 REQUIRED_MODES = ("always", "release", "optional")
 PLATFORMS = ("windows", "linux", "macos", "android", "ios")
 LANGUAGES = ("rust", "cpp", "c")
@@ -86,6 +98,12 @@ LANGUAGES = ("rust", "cpp", "c")
 DEFAULT_ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 # Desktop hosts a `host_test_lib` crate is built for (flutter test / flutter run load it there).
 HOST_PLATFORMS = ("windows", "linux", "macos")
+# native/<crate>/prebuilt/<dir>/ of a desktop host: where the build_* scripts put the library and where
+# the Dart loaders, CMake and the Xcode phase look for it.
+HOST_PREBUILT_DIRS = {"windows": "windows-x64", "linux": "linux-x64", "macos": "macos"}
+# Sub-directory of the above that holds the `id_audit` variant (build_* scripts, tool/native_libs.ps1,
+# the Dart loader's kFushiFsrsIdAuditDir).
+ID_AUDIT_DIR = "id_audit"
 # Every key a registry entry may carry. An unknown key is an error: a typo'd field would otherwise be
 # silently ignored by every consumer.
 CRATE_KEYS = frozenset(
@@ -139,7 +157,8 @@ class Crate:
     @property
     def env_prefix(self) -> str:
         """Prefix of the environment variables this crate's scripts / Dart loader read:
-        `<prefix>_FEATURES`, `<prefix>_ID_AUDIT_VARIANT` (build_* scripts), `<prefix>_LIB` (Dart loader)."""
+        `<prefix>_FEATURES`, `<prefix>_ID_AUDIT_VARIANT` (build_* scripts), `<prefix>_LIB` and
+        `<prefix>_ID_AUDIT` (Dart loader / tests)."""
         return self.name.upper()
 
 
@@ -307,6 +326,38 @@ def build_env(crate: Crate, release: bool, with_id_audit_variant: bool) -> List[
     return env
 
 
+def host_test_libs(crates: Sequence[Crate], platform: str, server: bool) -> List[Tuple[Crate, str, str]]:
+    """(crate, library, library the test host loads) for every host test library on `platform`.
+
+    Paths are relative to the repo root. An `id_audit` crate is built twice by its build script (the
+    plain library plus the audited one under ID_AUDIT_DIR); tests load the audited one.
+    """
+    if platform not in HOST_PLATFORMS:
+        raise RegistryError(f"host test libraries exist for {HOST_PLATFORMS}, got {platform!r}")
+    out: List[Tuple[Crate, str, str]] = []
+    for c in select(crates, host_test=True, server=server):
+        entry = c.platforms.get(platform)
+        if entry is None or not entry.artifact or platform not in c.build:
+            raise RegistryError(f"{c.name}: host_test_lib needs platforms.{platform}.artifact and build.{platform}")
+        base = f"{c.dir}/prebuilt/{HOST_PREBUILT_DIRS[platform]}"
+        plain = f"{base}/{entry.artifact}"
+        out.append((c, plain, f"{base}/{ID_AUDIT_DIR}/{entry.artifact}" if c.id_audit else plain))
+    return out
+
+
+def host_test_env(crates: Sequence[Crate], platform: str, server: bool, root: Path) -> List[Tuple[str, str]]:
+    """Environment that points a test host at the host test libraries under `root`."""
+    env: List[Tuple[str, str]] = []
+    for c, _plain, loaded in host_test_libs(crates, platform, server):
+        lib = root / loaded
+        if not lib.is_file():
+            raise RegistryError(f"{c.name}: host test library {lib} does not exist (build it first)")
+        env.append((f"{c.env_prefix}_LIB", str(lib)))
+        if c.id_audit:
+            env.append((f"{c.env_prefix}_ID_AUDIT", "1"))
+    return env
+
+
 def required_everywhere(crate: Crate, platform: str) -> bool:
     """The build for `platform` fails without this crate's artifact, whatever the configuration."""
     entry = crate.platforms.get(platform)
@@ -342,9 +393,13 @@ def select(
             )
         ):
             continue
-        # Android .so the app build requires in every variant and the local tooling prepares
-        # (native_libs.ps1 -Android, dist worker, the CI android-native-libs action).
-        if android_local and not (c.language == "rust" and required_everywhere(c, "android")):
+        # Android .so the local tooling prepares (native_libs.ps1 -Android, dist worker, the CI
+        # android-native-libs action): every library gradle refuses to package without, in whichever
+        # variant (`always`: checkFushiNativeLibs, `release`: checkFushiReleaseNativeLibs). `check`
+        # keeps non-Rust libraries `optional` on Android, so nothing gradle checks goes unprepared.
+        if android_local and not (
+            c.language == "rust" and "android" in c.platforms and c.platforms["android"].required != "optional"
+        ):
             continue
         if ios_umbrella and not ("ios" in c.platforms and c.platforms["ios"].via == "fushi_ios_umbrella"):
             continue
@@ -394,6 +449,15 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
             for platform in HOST_PLATFORMS:
                 if platform not in c.build:
                     problems.append(f"{c.name}: host_test_lib needs build.{platform}")
+                entry = c.platforms.get(platform)
+                if entry is None or not entry.artifact:
+                    problems.append(f"{c.name}: host_test_lib needs platforms.{platform}.artifact")
+        android = c.platforms.get("android")
+        if android is not None and android.required != "optional" and (c.language != "rust" or "android" not in c.build):
+            problems.append(
+                f"{c.name}.platforms.android: required={android.required} needs a Rust crate with build.android "
+                "(`list --android-local` is what prepares the libraries gradle checks; anything else stays optional)"
+            )
         problems.extend(_check_build_contract(root, c))
         if c.server:
             linux = c.platforms.get("linux")
@@ -473,6 +537,9 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         needle = f"{c.env_prefix}_LIB"
         if pkg.is_dir() and not any(needle in _read(f) for f in pkg.rglob("*.dart")):
             problems.append(f"{c.name}: {c.dart_package}/lib never reads {needle} (CI points the tests at the library with it)")
+        audit = f"{c.env_prefix}_ID_AUDIT"
+        if c.id_audit and pkg.is_dir() and not any(re.search(rf"\b{audit}\b", _read(f)) for f in pkg.rglob("*.dart")):
+            problems.append(f"{c.name}.id_audit: {c.dart_package}/lib never reads {audit} (`host-test-env` exports it)")
     if c.language == "rust" and c.dart_package:
         verify = root / c.dir / "verify_abi.sh"
         if not verify.is_file():
@@ -574,8 +641,9 @@ def scan_wiring(root: Path, crates: Sequence[Crate]) -> Dict[str, object]:
         if len(mentioned) >= 2:
             multi[rel] = mentioned
         # A call whose crate comes from a variable (`native/$crate/verify_abi.sh` inside a loop over the
-        # registry) is the derived form the ratchet asks for, not one more hand-copied call site.
-        calls = len(re.findall(r"verify_abi\.sh", re.sub(r"\$\{?[A-Za-z_]+\}?/verify_abi\.sh", "", code)))
+        # registry) is the derived form the ratchet asks for, not one more hand-copied call site. Only
+        # that exact shape: `"$SCRIPT_DIR/verify_abi.sh"` and the like still name one crate's script.
+        calls = len(re.findall(r"verify_abi\.sh", re.sub(r"native/\$\{?[A-Za-z_]+\}?/verify_abi\.sh", "", code)))
         if calls and base != "verify_abi.sh":
             verify_calls[rel] = calls
     return {"per_crate_files": sorted(per_crate), "multi_crate_files": multi, "verify_abi_calls": verify_calls}
@@ -708,6 +776,27 @@ def main(argv: Sequence[str]) -> int:
         crate = by_name(crates, args[0])
         for key, value in build_env(crate, "--release" in args, "--with-id-audit-variant" in args):
             print(f"{key}={value}")
+        return 0
+    if cmd in ("host-test-libs", "host-test-env"):
+        usage = f"usage: {cmd} <platform> [--server]" + (" --root <dir>" if cmd == "host-test-env" else "")
+        if not args:
+            raise RegistryError(usage)
+        platform, rest = args[0], list(args[1:])
+        env_root: Optional[str] = None
+        if "--root" in rest:
+            at = rest.index("--root")
+            if at + 1 >= len(rest):
+                raise RegistryError(usage)
+            env_root = rest[at + 1]
+            del rest[at : at + 2]
+        if set(rest) - {"--server"} or (cmd == "host-test-env") != (env_root is not None):
+            raise RegistryError(usage)
+        if cmd == "host-test-libs":
+            for c, plain, loaded in host_test_libs(crates, platform, "--server" in rest):
+                print(f"{c.name}\t{c.build[platform]}\t{plain}\t{loaded}")
+        else:
+            for key, value in host_test_env(crates, platform, "--server" in rest, Path(env_root or "")):
+                print(f"{key}={value}")
         return 0
     if cmd == "wiring":
         if set(args) - {"--shrink"}:

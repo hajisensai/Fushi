@@ -1,0 +1,208 @@
+name: Host test libraries (registry-driven)
+description: >-
+  Puts every native library `flutter test` / `dart test` loads on the runner's own platform in
+  place (native/crates.json: host_test_lib) and exports the environment that points the tests at
+  them. Builds them, or takes them from an artifact an earlier job of the run built with this
+  same action.
+
+# Why: these libraries have no second implementation in Dart, so a test job that lacks one fails
+# (or, worse, skips) whole suites at run time. Which libraries those are, which cargo features the
+# test build carries (test_features), which crate gets an ID-audited variant (id_audit) and which
+# environment variables the Dart loaders read are all decided in ONE place, the registry; this
+# action asks it (`tool/native_crates.py host-test-libs / build-env / host-test-env`, the same
+# definitions tool/bootstrap.sh, tool/native_libs.ps1 and the dist workers build from) and names no
+# library. A crate that becomes a host test library reaches every test job without a workflow edit.
+# Guard: fushi/test/build/native_crate_registry_guard_test.dart (every job that runs flutter test
+# uses this action; no per-job exception list).
+#
+# What a test host gets is what a developer machine gets: the plain library built with the crate's
+# test_features and, for an id_audit crate, the audited variant under prebuilt/<platform>/id_audit/.
+# <CRATE>_LIB points at the library tests must load (the audited one where there is one) and
+# <CRATE>_ID_AUDIT=1 tells the canary tests the audit has to be on. None of these files is ever
+# bundled or published.
+#
+# Toolchain: the pin every Rust crate here shares, read from
+# .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
+# runner, so no dtolnay step.
+inputs:
+  server:
+    description: >-
+      'true' = only the libraries the headless fushi_server loads (registry server: true), for
+      jobs that test nothing but the server.
+    required: false
+    default: 'false'
+  upload-artifact:
+    description: >-
+      Producer jobs: after building, upload the libraries as a workflow artifact of this name
+      (artifacts do not count against the Actions cache quota). Empty = no upload.
+    required: false
+    default: ''
+  from-artifact:
+    description: >-
+      Consumer jobs: do not build; download the artifact of this name (uploaded by a producer job
+      of the same run on the same platform) into the checkout. Empty = build here.
+    required: false
+    default: ''
+  rust-cache:
+    description: >-
+      'true' = keep the crates' cargo target directories in the Actions cache (Swatinem/rust-cache).
+      Only for a producer job other jobs wait on; test jobs that build for themselves stay cold
+      (cache quota: fushi/test/build/workflow_cache_quota_guard_test.dart).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read the registry (native/crates.json)
+      id: plan
+      shell: bash
+      env:
+        SERVER: ${{ inputs.server }}
+        UPLOAD_ARTIFACT: ${{ inputs.upload-artifact }}
+        FROM_ARTIFACT: ${{ inputs.from-artifact }}
+      run: |
+        set -euo pipefail
+        if [ -n "$UPLOAD_ARTIFACT" ] && [ -n "$FROM_ARTIFACT" ]; then
+          echo "::error title=host-test-libs::upload-artifact and from-artifact are mutually exclusive"
+          exit 1
+        fi
+        py=python3
+        python3 -c '' >/dev/null 2>&1 || py=python
+        case "$RUNNER_OS" in
+          Linux) platform=linux ;;
+          macOS) platform=macos ;;
+          Windows) platform=windows ;;
+          *) echo "::error title=Unsupported runner::$RUNNER_OS"; exit 1 ;;
+        esac
+        server_flag=
+        if [ "$SERVER" = true ]; then server_flag=--server; fi
+        # shellcheck disable=SC2086 # an empty flag must vanish
+        libs="$("$py" tool/native_crates.py host-test-libs "$platform" $server_flag)"
+        if [ -z "$libs" ]; then
+          echo "::error title=Empty registry::tool/native_crates.py host-test-libs $platform $server_flag listed nothing (native/crates.json)"
+          exit 1
+        fi
+        names=.github/actions/native-store-names/names.sh
+        toolchain="$(sed -n 's/^P2P_RUST=//p' "$names")"
+        if [ -z "$toolchain" ]; then
+          echo "::error title=No Rust pin::$names has no P2P_RUST= line"
+          exit 1
+        fi
+        {
+          echo "py=$py"
+          echo "platform=$platform"
+          echo "server_flag=$server_flag"
+          echo "toolchain=$toolchain"
+          echo "workspaces<<__HOST_TEST_LIBS__"
+          cut -f1 <<< "$libs" | sed 's|.*|native/& -> target|'
+          echo "__HOST_TEST_LIBS__"
+        } >> "$GITHUB_OUTPUT"
+        cut -f1 <<< "$libs" | sed 's/^/host test library: /'
+    - name: Install pinned Rust toolchain
+      if: inputs.from-artifact == ''
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        rustup toolchain install "$TOOLCHAIN" --profile minimal
+        if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
+        rustup run "$TOOLCHAIN" cargo --version
+    - name: Cache Rust build (host test libraries)
+      if: inputs.from-artifact == '' && inputs.rust-cache == 'true'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ steps.plan.outputs.workspaces }}
+        key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
+    - name: Build the host test libraries
+      if: inputs.from-artifact == ''
+      shell: bash
+      env:
+        PY: ${{ steps.plan.outputs.py }}
+        PLATFORM: ${{ steps.plan.outputs.platform }}
+        SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+        # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
+        # rust-toolchain.toml in later steps of the same job.
+        RUSTUP_TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        # shellcheck disable=SC2086
+        libs="$("$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG)"
+        # fd 3: cargo / powershell must not swallow the list from stdin.
+        while IFS=$'\t' read -r crate script plain loaded <&3; do
+          # NAME=VALUE per line (no whitespace in values); empty when the crate has no test build settings.
+          build_env="$("$PY" tool/native_crates.py build-env "$crate" --with-id-audit-variant)"
+          echo "::group::build native/$crate ($build_env)"
+          case "$script" in
+            *.ps1)
+              # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
+              audit=
+              case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
+              # shellcheck disable=SC2086
+              env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
+              ;;
+            *)
+              # shellcheck disable=SC2086
+              env $build_env bash "native/$crate/$script"
+              ;;
+          esac
+          echo "::endgroup::"
+          for lib in "$plain" "$loaded"; do
+            if [ ! -f "$lib" ]; then
+              echo "::error title=Missing host test library::$lib was not produced by native/$crate/$script"
+              exit 1
+            fi
+          done
+          # verify_abi.sh checks a library as it ships (exported symbols, and no test-only feature
+          # in it). A crate built here without any test setting is exactly that library; one built
+          # with test_features / an audited variant is checked by its own build script instead.
+          if [ -z "$build_env" ] && [ "$PLATFORM" != windows ] && [ -f "native/$crate/verify_abi.sh" ]; then
+            bash "native/$crate/verify_abi.sh" "$plain" nm
+          fi
+        done 3<<< "$libs"
+    - name: Stage the libraries for upload
+      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      shell: bash
+      env:
+        PY: ${{ steps.plan.outputs.py }}
+        PLATFORM: ${{ steps.plan.outputs.platform }}
+        SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+      run: |
+        set -euo pipefail
+        # Repo-relative layout under one directory: the artifact unpacks straight into a checkout,
+        # whatever the set of libraries is (no dependence on upload-artifact's common-ancestor rule).
+        stage="$RUNNER_TEMP/host-test-libs-upload"
+        rm -rf "$stage"
+        # shellcheck disable=SC2086
+        "$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG | cut -f3,4 | tr '\t' '\n' | sort -u |
+          while IFS= read -r rel; do
+            mkdir -p "$stage/$(dirname "$rel")"
+            cp "$rel" "$stage/$rel"
+          done
+    - name: Upload the host test libraries
+      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.upload-artifact }}
+        path: ${{ runner.temp }}/host-test-libs-upload
+        if-no-files-found: error
+        retention-days: 3
+    - name: Fetch the host test libraries
+      if: inputs.from-artifact != ''
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: ${{ inputs.from-artifact }}
+        path: ${{ github.workspace }}
+    # Fails when a library is missing (a producer that built a different set, a wrong artifact):
+    # the tests must not start and then report the library as unavailable suite by suite.
+    - name: Point the tests at the libraries
+      shell: bash
+      env:
+        PY: ${{ steps.plan.outputs.py }}
+        PLATFORM: ${{ steps.plan.outputs.platform }}
+        SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+      run: |
+        set -euo pipefail
+        # shellcheck disable=SC2086
+        env_lines="$("$PY" tool/native_crates.py host-test-env "$PLATFORM" $SERVER_FLAG --root "$GITHUB_WORKSPACE")"
+        printf '%s\n' "$env_lines" | tee -a "$GITHUB_ENV"

@@ -4,12 +4,13 @@
 //    只许出现在测试里。生产代码（各包的 lib / bin / tool）一处都不许调：发布构建的原生库不带它（cargo feature
 //    `raw_sql`），调用报 `kSrsRawSqlAbsent`；而测试用的库带着，生产代码里的调用在测试里是绿的、到发布包里才失败。
 // 1b. 原始通道只编进测试用的库：内核三处入口都在 `cfg(any(test, feature = "raw_sql"))` 之下、feature 不在 default 里；
-//    发布 / 随包的 workflow 不出现 `raw_sql`（只有包测试那一步与 test-native-linux 带）；verify_abi.sh 核对产物里没有它；
+//    workflow 与 action 里不出现 `raw_sql`（测试用的库由 host-test-libs 按登记表的 test_features 带上）；verify_abi.sh 核对产物里没有它；
 //    报错文案 Dart 与内核同文。
 // 2. `ffsrs_store_exec` 只剩这条测试通道（mode 4 / 5）：srs.db 上的 Drift 执行器（mode 0–3、只读报错
 //    `READ_ONLY`）已删，读只有内核读命令 `read` / `read_lib`（store/reads.rs）。
 // 3. Dart 的改投影命令集合与内核新代分发器（`store/gen4/dispatch.rs`）的 `PROJECTING_OPS` 同一组（Dart 据此断言这些命令
 //    在独占区里发、吸收回包里的投影变化）。内核那边另有测试核对它们都接了线、且覆盖每条走 `local_write` 的命令。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -147,11 +148,10 @@ void main() {
     });
 
     test('发布 / 随包的流水线不带它，产物核对接在 verify_abi.sh 上', () {
-      // 只有这两处编测试用的库：包测试那一步（main.yml）与单测矩阵的 test-native-linux。
-      const Set<String> allowed = <String>{
-        '.github/workflows/main.yml',
-        '.github/actions/test-native-linux/action.yml',
-      };
+      // 流水线里一处都不写这个 feature 名：测试用的库由 .github/actions/host-test-libs 编，带哪些测试 feature
+      // 取登记表 native/crates.json 的 test_features（经 `tool/native_crates.py build-env`），本机的
+      // tool/native_libs.ps1 / tool/bootstrap.sh 读的是同一个字段。
+      const String testLibsAction = '.github/actions/host-test-libs/action.yml';
       final List<String> offenders = <String>[];
       int scanned = 0;
       for (final String dir in const <String>[
@@ -163,18 +163,26 @@ void main() {
         ).listSync(recursive: true).whereType<File>()) {
           if (!f.path.endsWith('.yml') && !f.path.endsWith('.yaml')) continue;
           scanned++;
-          final String rel = _relative(f.path);
-          if (allowed.contains(rel)) continue;
-          if (f.readAsStringSync().contains('raw_sql')) offenders.add(rel);
+          if (f.readAsStringSync().contains('raw_sql')) {
+            offenders.add(_relative(f.path));
+          }
         }
       }
       expect(scanned, greaterThan(10));
       expect(offenders, isEmpty, reason: offenders.join('\n'));
-      // 两处测试库都核对真的带上了（不带的话几十个测试文件成片红，先给出明确原因）。
-      for (final String rel in allowed) {
-        expect(read(rel), contains('verify_raw_sql.sh'), reason: rel);
-        expect(read(rel), contains('.so present'), reason: rel);
-      }
+      expect(
+        read(testLibsAction),
+        contains(
+          r'tool/native_crates.py build-env "$crate" --with-id-audit-variant',
+        ),
+      );
+      final Map<String, Object?> registry =
+          jsonDecode(read('native/crates.json')) as Map<String, Object?>;
+      final Map<String, Object?> fsrs = (registry['crates']! as List<Object?>)
+          .cast<Map<String, Object?>>()
+          .singleWhere((Map<String, Object?> c) => c['name'] == 'fushi_fsrs');
+      expect(fsrs['host_test_lib'], isTrue);
+      expect('${fsrs['test_features']}'.split(','), contains('raw_sql'));
       expect(
         read('native/fushi_fsrs/verify_abi.sh'),
         contains(r'verify_raw_sql.sh" "$BIN" absent'),

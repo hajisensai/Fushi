@@ -7,13 +7,9 @@
     "`python tool/native_crates.py wiring --shrink`. Growth is refused: derive from the registry instead."
   ],
   "per_crate_files": [
-    ".github/actions/fushi-web-core-linux/action.yml",
     ".github/actions/fushidicts-linux/action.yml",
     ".github/actions/setup-fushi-anki-sync/action.yml",
     ".github/actions/setup-fushi-compute/action.yml",
-    ".github/actions/setup-fushi-corpus/action.yml",
-    ".github/actions/setup-fushi-music/action.yml",
-    ".github/actions/setup-fushi-rwkv/action.yml",
     ".github/workflows/native-compute-gate.yml",
     ".github/workflows/native-fsrs-gate.yml",
     ".github/workflows/native-fushidicts-gate.yml",
@@ -97,13 +93,6 @@
       "fushi_torrent",
       "galgame_hook"
     ],
-    ".github/actions/test-native-linux/action.yml": [
-      "fushi_compute",
-      "fushi_corpus",
-      "fushi_fsrs",
-      "fushi_music",
-      "fushi_rwkv"
-    ],
     ".github/workflows/build-multiplatform.yml": [
       "fushi_aacs",
       "fushi_anki_sync",
@@ -119,20 +108,9 @@
       "fushidicts",
       "galgame_hook"
     ],
-    ".github/workflows/golden-tests.yml": [
-      "fushi_compute",
-      "fushi_corpus",
-      "fushi_music",
-      "fushi_rwkv"
-    ],
     ".github/workflows/main.yml": [
-      "fushi_compute",
-      "fushi_corpus",
-      "fushi_fsrs",
-      "fushi_music",
       "fushi_rwkv",
       "fushi_torrent",
-      "fushi_web_core",
       "fushidicts"
     ],
     ".github/workflows/native-cache-warm.yml": [
@@ -252,12 +230,7 @@
     ]
   },
   "verify_abi_calls": {
-    ".github/actions/fushi-web-core-linux/action.yml": 1,
-    ".github/actions/setup-fushi-compute/action.yml": 2,
-    ".github/actions/setup-fushi-corpus/action.yml": 2,
-    ".github/actions/setup-fushi-music/action.yml": 2,
-    ".github/actions/setup-fushi-rwkv/action.yml": 2,
-    ".github/actions/test-native-linux/action.yml": 2,
+    ".github/actions/setup-fushi-compute/action.yml": 1,
     ".github/workflows/build-multiplatform.yml": 25,
     ".github/workflows/native-cache-warm.yml": 1,
     ".github/workflows/native-compute-gate.yml": 1,
@@ -266,7 +239,6 @@
     ".github/workflows/native-rwkv-gate.yml": 1,
     ".github/workflows/native-web-core-gate.yml": 1,
     ".github/workflows/release-desktop.yml": 42,
-    ".github/workflows/release.yml": 7,
-    ".github/workflows/server-gate.yml": 1
+    ".github/workflows/release.yml": 7
   }
 }
