@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// F6 棘轮：`AppModel` 里还没迁到 `DatabaseSession` / `ProcessLifetime` 的手写生命周期代码
-/// 只减不增（`lib/src/startup/database_session.dart`）。三道：
+/// 只减不增（`lib/src/startup/database_session.dart`）。五道：
 ///
 /// 1. `dispose()` 方法体与 [_disposeBaseline] 逐行相同（按出现次数比，重复行也计数；注释与
 ///    空行除外，括号收尾行照样算）。里面剩下的是迁移前的进程级存量；新的常驻服务在创建处
@@ -16,7 +18,11 @@ import 'package:test/test.dart';
 ///    「建了却没人收、换库后还握着旧连接」的裸字段。
 /// 4. `app_model.dart` 里可变的缓存字段（可空 / `late` 非 final）与
 ///    [_mutableFieldBaseline] 相同：第 3 道只认 `??=` 一种写法，这一道按字段声明卡，
-///    `if (_x == null) _x = …`、initialise 里直接赋值都挡得住。
+///    `if (_x == null) _x = …`、initialise 里直接赋值都挡得住。按声明解析（不按行）：
+///    `dart format` 折成两行的字段、摊成多行的记录类型同样认得。
+/// 5. `late final` 字段的初始化式里读「当前的库 / 偏好仓库 / 一代」的次数与
+///    [_lateFinalGenerationReadBaseline] 相同：`late final X _x = X(database)` 在首次访问
+///    时绑住当时那一代的连接，前四道都看不见它。
 const List<String> _disposeBaseline = <String>[
   'unawaited(_session?.detach());',
   'unawaited(_processLifetime.close());',
@@ -240,25 +246,165 @@ const List<String> _mutableFieldBaseline = <String>[
   'srsProfileNoteOpener',
   'ankiRepositoryReader',
   'hostMiningRepositoryReader',
+  // 以下 6 个是按行匹配时认不出的存量（类型被 dart format 折行 / 记录类型），按声明解析
+  // 之后才进基线；都不握连接。
+  'videoScrapeControllerResolver',
+  '_dataRootMigrationProgress',
+  '_lastScheduledDictBuckets',
+  '_dictStyleRulesMemo',
+  '_effectiveGlobalDictCssMemo',
+  '_effectiveCustomDictCssMemo',
 ];
 
-/// 成员缩进（两格）上的可空字段声明。
-final RegExp _nullableFieldDeclaration = RegExp(
-  r'^  (?:static )?(?:late )?(?!final |const |late |return )[A-Za-z_][\w<>,.? ()]*\? (\w+)(?:;| =)',
+/// `late final` 字段的初始化式里现存的「读当前一代」次数（字段名 → 次数）。存量都是进程级
+/// 服务的初始化式里的闭包（每次调用现读当前的库 / 偏好仓库，不绑定某一代）；新的一律
+/// 不许加，握连接的缓存用 `OwnedSlot`。
+const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
+  'videoRemoteHost': 3,
+  'syncServerController': 25,
+  'musicLyrics': 2,
+  'musicScrape': 2,
+  'musicVideoAutoMatch': 1,
+  'musicLoudness': 1,
+  'alignDownloadedSubtitle': 1,
+  'appDownloadHost': 1,
+};
+
+/// 成员缩进（两格）上的每个声明，各折成一行（注释与字符串内容已掩成空白）。
+///
+/// 按声明而不是按行：`dart format` 会把类型太长的字段折成两行（`late final OwnedSlot<X>`
+/// 换行 `_slot = …`）、把记录类型摊成多行——按行匹配的正则认不出这些声明。一个声明到
+/// 「括号配平且以 `;` 或 `}` 结尾」的那一行为止；前面的注解行并进同一个声明。
+List<String> _memberDeclarations(String source) {
+  final List<String> out = <String>[];
+  final StringBuffer current = StringBuffer();
+  final RegExp memberStart = RegExp(r'^  \S');
+  bool open = false;
+  int depth = 0;
+  for (final String raw in maskCommentsAndStrings(source).split('\n')) {
+    final String line = raw.trimRight();
+    if (!open) {
+      if (!memberStart.hasMatch(line)) continue;
+      open = true;
+      depth = 0;
+      current
+        ..clear()
+        ..write(line.trim());
+    } else if (line.trim().isNotEmpty) {
+      current
+        ..write(' ')
+        ..write(line.trim());
+    }
+    for (final int c in line.codeUnits) {
+      // ( [ {
+      if (c == 0x28 || c == 0x5B || c == 0x7B) depth++;
+      // ) ] }
+      if (c == 0x29 || c == 0x5D || c == 0x7D) depth--;
+    }
+    if (depth <= 0 && (line.endsWith(';') || line.endsWith('}'))) {
+      out.add(current.toString());
+      open = false;
+    }
+  }
+  return out;
+}
+
+/// 一个字段声明：修饰符、类型、名字、初始化式（没有则为空串）。
+typedef _Field = ({
+  bool isFinal,
+  bool isLate,
+  String type,
+  String name,
+  String initializer,
+});
+
+final RegExp _leadingAnnotations = RegExp(r'^(?:@\w+(?:\([^)]*\))?\s+)+');
+final RegExp _fieldHeader = RegExp(
+  r'^(static )?(late )?(final |const |var )?(.*?)\s*\b(\w+)$',
 );
 
-/// 成员缩进上的 `late` 非 final 字段声明。
-final RegExp _lateFieldDeclaration = RegExp(
-  r'^  (?:static )?late (?!final )[A-Za-z_][\w<>,.? ()]* (\w+);',
-);
+/// [declaration]（[_memberDeclarations] 的一项）是字段声明就拆开，否则 null（方法、
+/// getter / setter、构造函数、语句）。
+_Field? _fieldOf(String declaration) {
+  final String text = declaration.replaceFirst(_leadingAnnotations, '');
+  // 声明头 = 第一个括号外的 `=`（不是 `==` / `=>` / `<=` 这些）或 `;` 之前。
+  int depth = 0;
+  int headerEnd = -1;
+  bool hasInitializer = false;
+  for (int i = 0; i < text.length; i++) {
+    final String c = text[i];
+    if (c == '(' || c == '[' || c == '{') depth++;
+    if (c == ')' || c == ']' || c == '}') depth--;
+    if (depth != 0) continue;
+    if (c == ';') {
+      headerEnd = i;
+      break;
+    }
+    if (c == '=') {
+      final String next = i + 1 < text.length ? text[i + 1] : '';
+      final String previous = i > 0 ? text[i - 1] : '';
+      if (next == '>' ||
+          next == '=' ||
+          (previous.isNotEmpty && '=!<>'.contains(previous))) {
+        return null;
+      }
+      headerEnd = i;
+      hasInitializer = true;
+      break;
+    }
+  }
+  if (headerEnd < 0) return null;
+  final String header = text.substring(0, headerEnd).trim();
+  // 方法 / 构造函数 / 调用以 `)` 收尾；getter / setter / operator 带关键字。
+  if (header.endsWith(')') ||
+      RegExp(r'\b(?:get|set|operator|return|await|throw)\b').hasMatch(header)) {
+    return null;
+  }
+  final RegExpMatch? m = _fieldHeader.firstMatch(header);
+  if (m == null) return null;
+  final String type = m.group(4)!.trim();
+  final String modifier = (m.group(3) ?? '').trim();
+  // 没有类型也没有 final / var 的是赋值语句（`x = y;`），不是声明。
+  if (type.isEmpty && modifier.isEmpty) return null;
+  return (
+    isFinal: modifier == 'final' || modifier == 'const',
+    isLate: m.group(2) != null,
+    type: type,
+    name: m.group(5)!,
+    initializer: hasInitializer
+        ? text.substring(headerEnd + 1, text.length - 1).trim()
+        : '',
+  );
+}
 
+/// 可变的缓存字段：可空类型的非 final 字段，与 `late` 非 final 的字段。
 List<String> _mutableFields(String source) => <String>[
-  for (final String line in source.split('\n'))
-    if ((_nullableFieldDeclaration.firstMatch(line) ??
-            _lateFieldDeclaration.firstMatch(line))
-        case final RegExpMatch m)
-      m.group(1)!,
+  for (final String declaration in _memberDeclarations(source))
+    if (_fieldOf(declaration) case final _Field field)
+      if (!field.isFinal && (field.isLate || field.type.endsWith('?')))
+        field.name,
 ];
+
+/// 读「当前是哪一代 / 当前的库 / 当前的偏好仓库」：裸的 `database`（不是 `x.database`、
+/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_database`、`_session`、
+/// `_requireSession(`。
+final RegExp _readsCurrentGeneration = RegExp(
+  r'(?<![\w.])database\b(?!\s*:)'
+  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_database|_session)\b'
+  r'|\b_requireSession\(',
+);
+
+/// 每个 `late final` 字段的初始化式里读了几次「当前的库 / 偏好仓库 / 一代」。
+Map<String, int> _lateFinalGenerationReads(String source) => <String, int>{
+  for (final String declaration in _memberDeclarations(source))
+    if (_fieldOf(declaration) case final _Field field)
+      if (field.isFinal &&
+          field.isLate &&
+          _readsCurrentGeneration.hasMatch(field.initializer))
+        field.name: _readsCurrentGeneration
+            .allMatches(field.initializer)
+            .length,
+};
 
 String _appModelSource() => File(
   'lib/src/models/app_model.dart',
@@ -452,6 +598,76 @@ void main() {
       '_cache',
       '_callback',
     ]);
+    // dart format 折行的声明、摊成多行的记录类型、带注解的字段、late 带初始化式的字段
+    // 照样认得；带可空命名参数默认值的方法 / 构造函数、getter、赋值语句不算。
+    const String wrapped = '''
+  Future<VideoSourceScrapeTaskController?> Function()?
+  videoScrapeControllerResolver;
+  ({
+    List<int> buckets,
+    String key,
+  })?
+  _lastBuckets;
+  @visibleForTesting
+  Foo? annotated;
+  late Foo _lateWithInitializer = Foo();
+  late final OwnedSlot<VideoDownloadPipelineRuntime>
+  _runtimeSlot = OwnedSlot<VideoDownloadPipelineRuntime>(
+    'runtime',
+    (VideoDownloadPipelineRuntime runtime) => runtime.dispose(),
+  );
+  void configure({int? retries = 3, Foo? foo}) {
+    _lastBuckets = null;
+  }
+  AppModel(this.services, {Foo? foo = null});
+  @override
+  Foo? get viaGetter => annotated;
+  Future<void> start() async {}
+''';
+    expect(_mutableFields(wrapped), <String>[
+      'videoScrapeControllerResolver',
+      '_lastBuckets',
+      'annotated',
+      '_lateWithInitializer',
+    ]);
+  });
+
+  test('late final 字段的初始化式里读当前一代的次数只减不增：首次访问时绑住某一代连接的缓存'
+      '用 OwnedSlot', () {
+    final Map<String, int> actual = _lateFinalGenerationReads(source);
+    expect(
+      _surplus(actual, _lateFinalGenerationReadBaseline),
+      isEmpty,
+      reason:
+          '`late final X _x = X(database)` 在第一次访问时绑住当时那一代的连接，换库后'
+          '还握着旧的：改用 OwnedSlot.obtain(_requireSession(), …)。初始化式里的闭包'
+          '每次调用现读当前一代的，也照样计数——新写的闭包从它所属的那一代拿连接',
+    );
+    expect(
+      _surplus(_lateFinalGenerationReadBaseline, actual),
+      isEmpty,
+      reason: '这些读取已经迁走：把 _lateFinalGenerationReadBaseline 里的数字改小',
+    );
+  });
+
+  test('late final 棘轮自检：认得出折行声明里绑库的初始化式，不把命名实参 / 别人的 '
+      '.database 算进去', () {
+    const String sample = '''
+  late final FooRepository _fooRepo = FooRepository(database);
+  late final BarService
+  _barService = BarService(
+    database: database,
+    prefs: () => prefsRepo,
+  );
+  late final Baz _baz = Baz(database: session.database, name: 'database');
+  late final OwnedSlot<Foo> _fooSlot = OwnedSlot<Foo>('foo', (Foo _) {});
+  final Qux _qux = Qux(_requireSession());
+  Qux? _mutable = Qux(database);
+''';
+    expect(_lateFinalGenerationReads(sample), <String, int>{
+      '_fooRepo': 1,
+      '_barService': 2,
+    });
   });
 
   test('AppModel 的 ??= 懒建缓存只减不增：新的缓存字段用 OwnedSlot', () {
