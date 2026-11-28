@@ -27,7 +27,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -841,7 +841,7 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Ctl> {
-        self.ctl.lock().unwrap_or_else(|e| e.into_inner())
+        self.ctl.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn emit(&self, kind: i64, code: i64) {
@@ -922,7 +922,7 @@ impl Engine {
                 .shared
                 .cv
                 .wait_timeout(ctl, deadline - now)
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
         drop(ctl);
@@ -984,7 +984,13 @@ impl Worker {
         let mut ctl = self.shared.lock();
         while !ctl.dirty && !ctl.stopping {
             match deadline {
-                None => ctl = self.shared.cv.wait(ctl).unwrap_or_else(|e| e.into_inner()),
+                None => {
+                    ctl = self
+                        .shared
+                        .cv
+                        .wait(ctl)
+                        .unwrap_or_else(PoisonError::into_inner)
+                }
                 Some(d) => {
                     let now = Instant::now();
                     if now >= d {
@@ -994,7 +1000,7 @@ impl Worker {
                         .shared
                         .cv
                         .wait_timeout(ctl, d - now)
-                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(PoisonError::into_inner)
                         .0;
                 }
             }
@@ -1074,7 +1080,7 @@ impl Worker {
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
 fn engine_slot() -> MutexGuard<'static, Option<Engine>> {
-    ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+    ENGINE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 读调用方的 UTF-8 字节。指针为空回 Err(NULL_ARGUMENT)，不是 UTF-8 回 Err(INVALID_ARGUMENT)。
