@@ -12081,7 +12081,6 @@
   "srs_stats_retention_hint": "复习卡到期时你记住的比例。FSRS 按期望保留率排程，两者越接近，说明参数越贴合你。",
   "srs_stats_retention_title": "保留率",
   "srs_stats_retention_true": "真实保留率",
-  "srs_stats_retrievability_unavailable": "本机没有排程内核，无法计算可提取度。",
   "srs_stats_reviews_count": "${n} 次复习",
   "srs_stats_reviews_title": "复习量",
   "srs_stats_rwkv_now_avg": "近 30 天日均复习",
