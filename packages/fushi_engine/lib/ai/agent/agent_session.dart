@@ -335,6 +335,22 @@ enum AgentSendOutcome {
   disposed,
 }
 
+/// [AgentSession.send] 抛出的错：这句话**已经进了对话**（用户条目与模型历史里都
+/// 有了），之后它那一轮或紧跟的续轮出了错（模型客户端以外的异常；模型请求失败
+/// 不抛，记成停止条目）。[error] 是原来的错。
+///
+/// 没进对话时的错原样抛出、不包这一层：上一句还没结束的 `StateError`、`prepare`
+/// 抛的错。调用方据此区分「可以把话还给用户」与「话已经在对话里」，不靠猜。
+final class AgentSendFailedAfterEntry implements Exception {
+  const AgentSendFailedAfterEntry(this.error, this.stackTrace);
+
+  final Object error;
+  final StackTrace stackTrace;
+
+  @override
+  String toString() => 'AgentSendFailedAfterEntry: $error';
+}
+
 /// 存档读回的模型历史：补齐没跑完那一轮留下的半截工具调用。
 ///
 /// 一轮里先把 assistant 的 tool_calls 记进历史，每个工具跑完再补它的结果；存档在
@@ -891,6 +907,8 @@ class AgentSession {
   /// 接下（[sending] 为真），[cancel] / [dispose] 都能作废它。
   ///
   /// 返回这句话的下场（[AgentSendOutcome]）；排队时被作废就不再等在途的那一轮。
+  /// 抛错时话进没进对话看错的类型：[AgentSendFailedAfterEntry] = 已经进了，其余
+  /// （上一句没结束、[prepare] 抛的）= 没进。
   Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
@@ -923,7 +941,11 @@ class AgentSession {
       if (identical(_queuedSend, queued)) _queuedSend = null;
       _sending = false;
     }
-    await _drainTaskEvents();
+    try {
+      await _drainTaskEvents();
+    } on Object catch (error, stack) {
+      Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
+    }
     return AgentSendOutcome.delivered;
   }
 
@@ -958,6 +980,9 @@ class AgentSession {
         AiChatMessage.user('$taskBlock$trimmed$contextBlock', images: images),
       );
       await _runTurn();
+    } on Object catch (error, stack) {
+      // 起了这一轮就算进了对话：用户条目是上面第一步加的。
+      Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
     } finally {
       _endTurn();
     }

@@ -21,6 +21,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController {
   /// 每次 [send] 收到的上下文（null = 没带上下文）。
   final List<AgentUiContext?> sentContexts = <AgentUiContext?>[];
@@ -62,12 +63,13 @@ class _FakeController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
   }) async {
     sentContexts.add(context);
+    return const AiAgentSendResult(AiAgentSendFate.entered);
   }
 
   @override

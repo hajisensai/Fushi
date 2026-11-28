@@ -48,6 +48,7 @@ import 'package:fushi/src/srs/srs_generation_kind.dart'
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// [SrsProfileCleanup] 的依赖（测试注入）。
 class SrsProfileCleanupDeps {
@@ -290,7 +291,10 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
   /// 本机这个 uid 的 RWKV 排程快照（`<support>/srs_rwkv/state/rwkv-<uid>-<模型>.snap`，见 srs_rwkv_service.dart）。
   Future<void> _deleteRwkvSnapshots(String uid) async {
     final Directory dir = Directory(
-      p.join((await _deps.supportRoot()).path, 'srs_rwkv', 'state'),
+      p.join(
+        EngineStorageArea.srsRwkv.pathUnder((await _deps.supportRoot()).path),
+        'state',
+      ),
     );
     if (!dir.existsSync()) return;
     final String prefix = 'rwkv-$uid-';

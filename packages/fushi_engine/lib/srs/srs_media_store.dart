@@ -14,9 +14,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-
-/// 支持目录下的媒体根目录名。
-const String kSrsMediaDirName = 'srs_media';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 final RegExp _extensionPattern = RegExp(r'^[a-z0-9]{1,10}$');
 final RegExp _drivePrefix = RegExp(r'^[A-Za-z]:');
@@ -35,7 +33,7 @@ class SrsMediaStore {
   /// [supportRoot] 下全部 profile 的媒体根（`<support>/srs_media`，不创建）。
   /// 备份的「复习」类别按这个根原样打包 / 恢复各 profile 子目录。
   static Directory mediaRootFor(Directory supportRoot) =>
-      Directory(p.join(supportRoot.path, kSrsMediaDirName));
+      Directory(EngineStorageArea.srsMedia.pathUnder(supportRoot.path));
 
   /// [supportRoot] 下某 profile 的媒体目录（不创建）。
   static Directory directoryFor(Directory supportRoot, String profileUid) =>

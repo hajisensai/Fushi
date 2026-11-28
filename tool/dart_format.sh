@@ -15,8 +15,11 @@
 #   ci/patches/                     patch payloads applied verbatim to the pub cache
 #   packages/flutter_inappwebview_{linux,windows}/  forks rebased against upstream
 #   *.g.dart / *.freezed.dart / *.mocks.dart        generator output
-# Run after pub get: the formatter reads each package's language version from
-# .dart_tool/package_config.json.
+# Run after pub get — the workspace one AND tool/pub_get_standalone.sh (bootstrap
+# does both): the formatter reads each package's language version from the
+# nearest .dart_tool/package_config.json. A standalone package that was not
+# resolved has none of its own, so its files fall under the root package
+# `fushi_workspace` and get that package's language version (another style).
 set -euo pipefail
 
 mode="${1:-}"

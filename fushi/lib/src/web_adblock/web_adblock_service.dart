@@ -9,6 +9,7 @@ import 'package:fushi/src/web_adblock/web_adblock_wiring.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// app 侧的广告拦截服务：Rust 胖核心（`AdblockCore`，状态全在 Rust 并落盘）的薄壳。
 ///
@@ -43,7 +44,7 @@ class WebAdblockService extends ChangeNotifier
   factory WebAdblockService.forApp(AppModel appModel) => WebAdblockService(
     dataDir: () => appModel.isInitialised
         ? Directory(
-            '${appModel.appDirectory.path}${Platform.pathSeparator}web_adblock',
+            AppStorageArea.webAdblock.pathUnder(appModel.appDirectory.path),
           )
         : null,
     fetcher: httpClientAdblockFetcher(clientFactory: createAppHttpClient),
