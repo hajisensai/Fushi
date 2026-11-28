@@ -31,8 +31,9 @@ abstract final class AdminTaskKind {
 }
 
 /// 一个后台动作跑完的结果。抛异常 = 失败；正常返回但**没跑成**（被取消、被跳过、
-/// 静默批次内部出错）用 [succeeded] `false`。跑完了但结果不如意（AI 没认出来、
-/// 扫描里个别文件出错）仍是成功，细节写进 [summary] / [result]。
+/// 一项都没成又记了错）用 [succeeded] `false`。干净跑完只是没有收获（AI 没认出
+/// 来），或成了一部分、另有个别出错的，仍是成功，细节写进 [summary] / [result]。
+/// 结果对象 → 终态的口径只在 `admin_task_outcomes.dart` 写一次。
 class AdminTaskOutcome {
   const AdminTaskOutcome({this.succeeded = true, this.summary, this.result});
 

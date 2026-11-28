@@ -49,6 +49,7 @@ import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_srs.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
+import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
@@ -417,7 +418,7 @@ class AdminApi {
             final VideoScrapeSweepRound round = await scrape.sweep();
             return scrapeSweepTaskOutcome(
               round,
-              result: scrape.sweepRoundJson(round),
+              result: await scrape.sweepRoundJson(round),
             );
           },
           onError: (Object e, StackTrace st) =>
@@ -441,17 +442,20 @@ class AdminApi {
           return _err(404, 'work "$id" is not in the pending list');
         }
         // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态按
-        // 回包里的 taskId 读 tasks/<id>。跑完就是 succeeded——认没认出来看 summary
-        // （identified / not identified）与 result 里的刮削报告；failed 只留给出错
-        // 与被取消。
+        // 回包里的 taskId 读 tasks/<id>，口径见 [scrapeAiIdentifyTaskOutcome]：
+        // 协调器不把单部作品的错抛出来，要把报告读完才知道是认出来了、干净地没认
+        // 出来，还是出了错 / 根本没真正跑。
         final ({AdminTask task, bool started}) identify = tasks.start(
           AdminTaskKind.scrapeAiIdentify,
           subject: id,
           run: () async {
-            final Map<String, Object?> report = await scrape
+            final SourceScrapeReport report = await scrape
                 .identifyPendingWithAi(id);
-            ctx.log.info('scrape ai-identify $id: $report');
-            return scrapeAiIdentifyTaskOutcome(report);
+            ctx.log.info('scrape ai-identify $id: ${scrapeReportJson(report)}');
+            return scrapeAiIdentifyTaskOutcome(
+              report,
+              aiAvailable: scrape.aiIdentityAvailable,
+            );
           },
           onError: (Object e, StackTrace st) =>
               ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
@@ -914,19 +918,10 @@ class AdminApi {
     final ({AdminTask task, bool started}) scan = tasks.start(
       AdminTaskKind.scan,
       run: () async {
-        final ScanSummary summary = await ctx.scanLibraries(
-          prune: raw as bool?,
-        );
         // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
-        // 扫完了但个别文件 / 库根出错仍是 succeeded（口径同 AI 识别：跑完即成功），
-        // 摘要里带 `errors N`、明细在 result.errors。
-        return AdminTaskOutcome(
-          summary: '$summary',
-          result: <String, Object?>{
-            'errors': summary.errors,
-            'notes': summary.pruneNotes,
-          },
-        );
+        // 扫描器逐文件 / 逐库根出的错不抛、只记在摘要里，终态按摘要判
+        // （[scanTaskOutcome]）。
+        return scanTaskOutcome(await ctx.scanLibraries(prune: raw as bool?));
       },
       onError: (Object e, StackTrace st) => ctx.log.log('AdminApi.scan', e, st),
     );
@@ -1498,6 +1493,15 @@ class AdminApi {
             : ctx.host.ocrModelServices[which.substring(4)];
         if (ocr == null) throw StateError('ocr service unavailable: $which');
         await for (final MangaOcrDownloadEvent _ in ocr.downloadModels()) {}
+        // 流正常结束不等于模型就绪：跑完再读一次状态定终态。
+        final MangaOcrModelStatus status = await ocr.modelStatus();
+        ctx.log.info('model pull done: $which (ready: ${status.allReady})');
+        return modelPullTaskOutcome(
+          which,
+          ready: status.allReady,
+          obtainedBytes: status.obtainedBytes,
+          totalBytes: status.totalBytes,
+        );
       } else {
         // `<tag>` = 有声书档；`<tag>@mixedAudio` = 视频档（同一语言可能是另一个包）。
         final List<String> parts = which.split('@');
@@ -1519,9 +1523,18 @@ class AdminApi {
           language: language,
           variant: plan.variant,
         )) {}
+        final asr.AsrTranscribePlan after = await service.plan(
+          language: language,
+          preference: asr.AsrAccelerationPreference.auto,
+        );
+        ctx.log.info('model pull done: $which (ready: ${after.modelReady})');
+        return modelPullTaskOutcome(
+          which,
+          ready: after.modelReady,
+          obtainedBytes: after.modelStatus.obtainedBytes,
+          totalBytes: after.modelStatus.totalBytes,
+        );
       }
-      ctx.log.info('model pull done: $which');
-      return AdminTaskOutcome(summary: 'model $which downloaded');
     }
 
     // 后台跑：同一个模型已在拉就不起第二份（`started: false`，taskId 是在跑的那条）。
@@ -2094,65 +2107,6 @@ class _BtSiteNotFound implements Exception {
   const _BtSiteNotFound(this.id);
 
   final String id;
-}
-
-/// 一次 AI 识别的刮削报告（[scrapeReportJson]）→ AI 识别任务的终态。
-///
-/// **跑完就是 succeeded**：认没认出来写在 summary（`identified` /
-/// `not identified`），细节看 result 里的报告。failed 只留给被取消（这里）与出错
-/// （实现抛异常，由任务表记成 failed + error）。
-AdminTaskOutcome scrapeAiIdentifyTaskOutcome(Map<String, Object?> report) {
-  if (report['cancelled'] == true) {
-    return AdminTaskOutcome(
-      succeeded: false,
-      summary: 'cancelled',
-      result: report,
-    );
-  }
-  return AdminTaskOutcome(
-    summary: (report['succeededWorks'] as int? ?? 0) > 0
-        ? 'identified'
-        : 'not identified',
-    result: report,
-  );
-}
-
-/// 一轮补刮的结果 → 补刮任务的终态（`POST /api/admin/scrape/sweep` 登记的任务）。
-///
-/// 口径与 AI 识别同一条：**这一批跑完**就是 succeeded（认出几部、几部待确认看
-/// summary 与 result 里的报告），没有可补刮的作品也算跑完；failed 留给没跑成的——
-/// 批次 / 计划出错、被取消、总闸关着没发批次。
-AdminTaskOutcome scrapeSweepTaskOutcome(
-  VideoScrapeSweepRound round, {
-  required Map<String, Object?> result,
-}) {
-  final SourceScrapeReport? report = round.report;
-  final (bool succeeded, String summary) = switch (round.status) {
-    VideoScrapeSweepStatus.completed => (
-      true,
-      report == null
-          ? 'batch finished'
-          : 'batch finished: ${report.totalWorks} works, '
-                '${report.succeededWorks} identified, '
-                '${report.failedWorks} failed, '
-                '${report.pendingConfirmations} pending confirmation',
-    ),
-    VideoScrapeSweepStatus.nothingToDo => (true, 'nothing to scrape'),
-    VideoScrapeSweepStatus.disabled => (false, 'skipped: scan_scrape is off'),
-    // [ServerVideoScrape.sweep] 等到兑现的那一轮才返回，正常读不到这个状态；
-    // 真读到了也只能如实说没跑。
-    VideoScrapeSweepStatus.deferred => (
-      false,
-      'skipped: another scrape batch is running',
-    ),
-    VideoScrapeSweepStatus.failed => (false, 'failed: ${round.error}'),
-    VideoScrapeSweepStatus.cancelled => (false, 'cancelled'),
-  };
-  return AdminTaskOutcome(
-    succeeded: succeeded,
-    summary: summary,
-    result: result,
-  );
 }
 
 /// 订阅来源的显示名（WebUI 下拉 + 列表「源」栏）。`labelOf` 返回 null = 当前没有能接手的来源。
