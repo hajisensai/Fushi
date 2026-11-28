@@ -45,7 +45,13 @@ void main() {
   String read(String repoPath) =>
       File('../$repoPath').readAsStringSync().replaceAll('\r\n', '\n');
 
-  final List<String> standalone = _standalone(read(_script));
+  // 路径照测试的 cwd 写全（../tool/…）：ci-config-gate.yml 按这个字样挑「守着根 tool/
+  // 脚本」的测试，改那个脚本的 PR 才会跑到本文件。
+  final List<String> standalone = _standalone(
+    File(
+      '../tool/pub_get_standalone.sh',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
   final WorkspacePubspec workspace = WorkspacePubspec.load();
 
   test('packages/ 下每个包：workspace 成员，或登记为各自求解，二者恰居其一', () {

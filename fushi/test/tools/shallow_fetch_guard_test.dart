@@ -403,8 +403,11 @@ RegExp _commentRegExp(String path) => switch (_commentsOf(path)) {
 /// 命令位置上的 `git`：前面不是路径 / 域名 / 变量的一部分，后面不是 `.git` 之类。
 final RegExp _gitToken = RegExp(r'(?<![\w./\\$-])git(?:\.exe)?(?![\w.-])');
 
-/// 命令分隔符：隔开之后前面那个 `git` 就管不着后面的参数了。
-final RegExp _separator = RegExp(r';|&&|\|\||\||(?<![>&\d])&(?![&>\d])|\n');
+/// 命令分隔符：隔开之后前面那个 `git` 就管不着后面的参数了。命令替换 / 进程替换
+/// 的开头（`$(`、反引号、`<(`、`>(`）也算：里面是另一条命令。
+final RegExp _separator = RegExp(
+  r';|&&|\|\||\||(?<![>&\d])&(?![&>\d])|\n|\$\(|`|[<>]\(',
+);
 
 /// 自己也有同名参数、但不是 git 的命令（命令词 -> 为什么不算）。只认命令词本身
 /// （一条命令的第一个词），语句里别处出现这个词不算。
@@ -1080,6 +1083,15 @@ GIT_DIR="\$ROOT/.git" git -C "\$d" fetch $depth=1
 '''),
         10,
       );
+      // 命令替换 / 进程替换里是另一条命令，外层的 clone 管不着它。
+      expect(
+        count('x.sh', '''
+git clone u "\$d" \$("\$GIT" fetch $depth=1)
+git clone u "\$d" `"\$GIT" fetch $depth=1`
+git clone u "\$d" <("\$GIT" fetch $depth=1)
+'''),
+        3,
+      );
     });
   });
 
@@ -1455,7 +1467,7 @@ codesign --force ${_abbrev(1, 6)} --sign - "\$app"
       scannedPaths.length,
       what: '被追踪的文本文件',
       atLeast: 18000,
-      measured: 23237,
+      measured: 23269,
     );
     for (final MapEntry<String, int> e in _surfaceProbes.entries) {
       expect(
@@ -1469,7 +1481,7 @@ codesign --force ${_abbrev(1, 6)} --sign - "\$app"
     }
     // 匹配器没瞎：扫描面里确实有这些参数的字样（各第三方源码的 clone、代码里的
     // 自减、别的工具的同名参数、共享实现与登记过的那几处）。
-    expectScanScale(candidates, what: '浅取参数字样', atLeast: 60, measured: 80);
+    expectScanScale(candidates, what: '浅取参数字样', atLeast: 70, measured: 90);
 
     final String shared = File(
       '${root.path}/$sharedImplementation',
