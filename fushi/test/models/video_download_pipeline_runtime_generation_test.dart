@@ -18,7 +18,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -60,7 +62,10 @@ class _ProbeSubtitleProvider implements VideoSubtitleProvider {
 }
 
 class _PipelineAppModel extends AppModel {
-  _PipelineAppModel() : super(testPlatformServices());
+  _PipelineAppModel(this.dataDirectory) : super(testPlatformServices());
+
+  /// 数据库目录 / 书库根（生产由 initialise 定）。
+  final Directory dataDirectory;
 
   final List<_CountingDatabase> reopened = <_CountingDatabase>[];
 
@@ -76,17 +81,35 @@ class _PipelineAppModel extends AppModel {
   /// 非 null：下一次准备（放行后）抛它。
   Object? prepareError;
 
+  /// 下一代打开时「浏览」（下载中心）模块开不开。
+  bool browseEnabledOnOpen = true;
+
+  /// 非 null：下一次「取内置引擎安装 id」（下载中心启动里、迁移旧任务之前的那一步）卡在
+  /// 它上面。
+  Completer<void>? installationIdGate;
+
+  /// 「取内置引擎安装 id」被问了几次。
+  int installationIdAsks = 0;
+
   /// 生产由 initialise 定语言表；这里只需要一个确定的界面语言。
   @override
   Locale get appLocale => const Locale('en', 'US');
+
+  /// 测试机上没有内置引擎的原生库。
+  @override
+  bool probeEmbeddedTorrentRuntime() => false;
 
   @override
   Future<void> initialise() async {
     final _CountingDatabase db = _CountingDatabase(NativeDatabase.memory());
     reopened.add(db);
-    final PreferencesRepository prefs = PreferencesRepository(db);
+    final PreferencesRepository prefs = _GatedPreferences(db, this);
     await prefs.loadFromDb();
-    wirePreferencesForTesting(prefs);
+    await prefs.setModuleEnabled(ModuleId.browse, browseEnabledOnOpen);
+    wireLocalAudioForTesting(
+      prefsRepo: prefs,
+      databaseDirectory: dataDirectory,
+    );
     wireDatabaseForTesting(db);
   }
 
@@ -113,6 +136,22 @@ class _PipelineAppModel extends AppModel {
   }
 }
 
+/// 偏好仓库：只把「取内置引擎安装 id」换成可卡住的。
+class _GatedPreferences extends PreferencesRepository {
+  _GatedPreferences(FushiDatabase database, this._model) : super(database);
+
+  final _PipelineAppModel _model;
+
+  @override
+  Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
+    _model.installationIdAsks++;
+    final Completer<void>? gate = _model.installationIdGate;
+    _model.installationIdGate = null;
+    if (gate != null) await gate.future;
+    return super.ensureVideoDownloadEmbeddedInstallationId();
+  }
+}
+
 const String _runtimeLabel = 'videoDownloadPipelineRuntime';
 
 void main() {
@@ -129,7 +168,7 @@ void main() {
   });
 
   Future<_PipelineAppModel> opened() async {
-    final _PipelineAppModel model = _PipelineAppModel()
+    final _PipelineAppModel model = _PipelineAppModel(tmp)
       ..wireAppDirectoryForTesting(tmp);
     await model.initialise();
     return model;
@@ -137,6 +176,106 @@ void main() {
 
   List<String> ownedBySession(AppModel model) =>
       model.databaseSessionForTesting!.debugOwnedLabels.withSession;
+
+  /// 下载中心的数据目录落在本用例的临时目录下（生产读 SharedPreferences 的 data_root）。
+  Future<Directory> downloadsDirectory() async {
+    AppPaths.debugDataRootReader = () async => tmp.path;
+    addTearDown(() => AppPaths.debugDataRootReader = null);
+    return AppPaths.documentsSubdirectory('anime_downloads');
+  }
+
+  group('下载中心启动（startAnimeDownloadService，生产代码全程）', () {
+    test('重试开库后下一代重建番剧下载 / 订阅服务与流水线运行时，旧的随上一代停', () async {
+      await downloadsDirectory();
+      final _PipelineAppModel model = await opened();
+      // 直接调（不经吞错的入口）：启动里任何一步抛错都让用例红在原地。
+      await model.startAnimeDownloadService();
+      final Object oldDownloads = model.animeDownloadService!;
+      final Object oldSubscriptions = model.animeDownloadSubscriptionService!;
+      final Object oldPipeline = model.videoDownloadPipelineService!;
+      expect(
+        ownedBySession(model),
+        containsAll(<String>[
+          'animeDownloadService',
+          'animeDownloadSubscriptionService',
+          'videoDownloadPipelineLaunch',
+          _runtimeLabel,
+        ]),
+      );
+
+      await model.retryInitialise();
+
+      expect(model.reopened.first.closeCalls, 1);
+      expect(model.animeDownloadService, isNull);
+      expect(model.animeDownloadSubscriptionService, isNull);
+      expect(model.videoDownloadPipelineService, isNull);
+
+      await model.ensureAnimeDownloadServiceRunning();
+
+      expect(model.animeDownloadService, isNotNull);
+      expect(identical(model.animeDownloadService, oldDownloads), isFalse);
+      expect(
+        identical(model.animeDownloadSubscriptionService, oldSubscriptions),
+        isFalse,
+      );
+      expect(model.animeDownloadSubscriptionService, isNotNull);
+      expect(model.videoDownloadPipelineService, isNotNull);
+      expect(
+        identical(model.videoDownloadPipelineService, oldPipeline),
+        isFalse,
+      );
+      expect(
+        identical(model.preparedWith.last, model.prefsRepo),
+        isTrue,
+        reason: '下一代的运行时按下一代的偏好仓库建',
+      );
+
+      await model.closeDatabase();
+      expect(model.reopened.last.closeCalls, 1);
+    });
+
+    test('上一代卡在「迁移旧任务」之前的启动，在下一代打开之后才醒：不在下一代的库上跑迁移，'
+        '不起任何服务', () async {
+      final Directory downloads = await downloadsDirectory();
+      final _PipelineAppModel model = await opened();
+      // 一份坏掉的旧任务 JSON：迁移一旦跑过，它会被挪进隔离目录，并在库里留一行报告。
+      final File legacy = File(
+        '${downloads.path}${Platform.pathSeparator}plans'
+        '${Platform.pathSeparator}stale.json',
+      )..createSync(recursive: true);
+      legacy.writeAsStringSync('not json');
+      final Completer<void> gate = Completer<void>();
+      model.installationIdGate = gate;
+
+      final Future<void> stale = model.ensureAnimeDownloadServiceRunning();
+      await pumpEventQueue();
+      expect(model.installationIdAsks, 1, reason: '启动正卡在迁移旧任务之前');
+
+      // 下一代不自己起下载中心：之后库里 / 盘上出现的任何迁移痕迹只可能来自上一代的启动。
+      model.browseEnabledOnOpen = false;
+      await model.retryInitialise();
+      await stale;
+      final _CountingDatabase next = model.reopened.last;
+
+      gate.complete();
+      await pumpEventQueue();
+      await pumpEventQueue();
+
+      expect(legacy.existsSync(), isTrue, reason: '旧任务迁移没有在下一代打开之后再跑');
+      expect(await next.watchVideoDownloadJobs().first, isEmpty);
+      expect(model.installationIdAsks, 1);
+      expect(model.animeDownloadService, isNull);
+      expect(model.videoDownloadPipelineService, isNull);
+      expect(ownedBySession(model), isNot(contains('animeDownloadService')));
+
+      // 对照：下一代自己的启动照常做迁移（坏文件进隔离、库里留报告行）。
+      await model.startAnimeDownloadService();
+      expect(legacy.existsSync(), isFalse);
+      expect(await next.watchVideoDownloadJobs().first, hasLength(1));
+
+      await model.closeDatabase();
+    });
+  });
 
   test('建出来的那一套登记在它那一代上：关库时先停它、再关连接，槽位清空', () async {
     final _PipelineAppModel model = await opened();
