@@ -27,6 +27,9 @@ import 'package:fushi/src/media/music/server/music_server_loudness_measurer.dart
     show MusicServerLoudnessMeasurer;
 import 'package:fushi/src/media/music/server/music_server_playback_reporter.dart';
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
+import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -96,7 +99,9 @@ class MusicSession extends ChangeNotifier {
     required bool hasSystemMediaSession,
     Stream<MediaNsfwSnapshot> Function(FushiDatabase db)? watchNsfw,
     ValueListenable<bool>? blurNsfwCovers,
+    PresenceHub? presenceHub,
   }) : _audio = audio,
+       _presence = PresencePlaybackReporter(hub: presenceHub),
        _watchNsfw = watchNsfw,
        _blurNsfwCovers = blurNsfwCovers,
        _hasSystemMediaSession = hasSystemMediaSession,
@@ -161,6 +166,12 @@ class MusicSession extends ChangeNotifier {
 
   final MusicPlayerEngine engine;
   final AudioController _audio;
+
+  /// Discord 动态的音乐来源（`presence_hub.dart`）：当前开播的曲目 + 播放锚点。
+  final PresencePlaybackReporter _presence;
+
+  /// [_presence] 此刻报的曲目（换曲才重建作品事实）。
+  String? _presenceTrackUid;
 
   /// 电台式续播（在线插件的个人电台 / 以某首起电台）：快放完时再取一批拼到队尾。
   late final MusicQueueFeedRunner queueFeeds = MusicQueueFeedRunner(engine);
@@ -388,7 +399,13 @@ class MusicSession extends ChangeNotifier {
     serverReporting?.trackStarted(item);
     // 引擎此时已把位置清零给新曲：上一首播到哪要读它清零前存下的值（同步读，免得被后续
     // 位置推送覆盖）。
-    unawaited(_rotatePlayEvent(item, listened: engine.listenedBeforeStart));
+    // 刮削封面排在播放事件落库之后查：只是给动态补图，不挡最近播放的那笔写。
+    unawaited(
+      _rotatePlayEvent(
+        item,
+        listened: engine.listenedBeforeStart,
+      ).then((_) => _resolvePresenceCover(item.trackUid)),
+    );
   }
 
   Future<void> _rotatePlayEvent(
@@ -446,7 +463,48 @@ class MusicSession extends ChangeNotifier {
     serverReporting?.engineChanged();
     _publishMediaSession();
     _maybeWriteResumePoint();
+    _syncPresence();
     notifyListeners();
+  }
+
+  /// 动态跟着「已开播的那一首」走：换曲重报作品事实，同一首里的播放 / 暂停 / 跳转由
+  /// 上报器盯引擎自己判（只在锚点变化时 update）。没有开播的曲目就清空。
+  void _syncPresence() {
+    final MusicPlayItem? item = engine.startedItem;
+    if (item == null) {
+      if (_presenceTrackUid != null) {
+        _presenceTrackUid = null;
+        _presence.clear();
+      }
+      return;
+    }
+    if (item.trackUid == _presenceTrackUid) return;
+    _presenceTrackUid = item.trackUid;
+    _presence.report(
+      musicPresenceActivity(item, startedAt: DateTime.now()),
+      source: engine,
+      isPlaying: () => engine.isPlaying,
+      position: () => engine.position,
+      duration: () => engine.duration ?? item.playbackDuration,
+    );
+  }
+
+  /// 刮削到的 Cover Art Archive 封面（`music_scrape_meta.cover_url`）；本地封面不报。
+  Future<void> _resolvePresenceCover(String trackUid) async {
+    final FushiDatabase? db = _database();
+    if (db == null) return;
+    try {
+      final MusicScrapeMetaRow? meta = await db.getMusicScrapeMeta(trackUid);
+      final Uri? cover = presenceRemoteCoverUrl(meta?.coverUrl);
+      if (cover == null || _presenceTrackUid != trackUid) return;
+      _presence.updateBase(
+        (PresenceActivity base) => presenceWithCover(base, cover),
+      );
+    } on DatabaseWorkCancelledException {
+      // 库正在关（退出 / 换库）：这首不补图。
+    } on Object catch (e, st) {
+      ErrorLogService.instance.log('MusicSession.presenceCover', e, st);
+    }
   }
 
   // ── 逐曲断点续播（music_resume.dart）──
@@ -714,9 +772,30 @@ class MusicSession extends ChangeNotifier {
     appleMusicFavorites?.removeListener(notifyListeners);
     appleMusicFavorites?.dispose();
     engine.removeListener(_onEngineChanged);
+    _presence.dispose();
     unawaited(_resumeChanges.close());
     queueFeeds.dispose();
     engine.dispose();
     super.dispose();
   }
 }
+
+/// 一首曲目的动态作品事实（播放事实由 [PresencePlaybackReporter] 补）。主体的键与
+/// `MediaNsfwSnapshot.isMusicItemNsfw` / `MediaLockSnapshot.isMusicTrackLocked` 的入参一致。
+PresenceActivity musicPresenceActivity(
+  MusicPlayItem item, {
+  required DateTime startedAt,
+}) => PresenceActivity(
+  kind: PresenceKind.music,
+  subject: PresenceMusicSubject(
+    albumUid: item.albumUid,
+    trackUid: item.trackUid,
+    coverPath: item.coverPath,
+    embeddedFromPath: item.embeddedCoverPath,
+  ),
+  title: item.title,
+  progress: PresenceTrackProgress(artist: item.artist, album: item.album),
+  startedAt: startedAt,
+  studyMediaKind: kActivityMediaMusic,
+  studyMediaKey: item.trackUid,
+);

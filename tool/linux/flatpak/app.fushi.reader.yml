@@ -35,6 +35,12 @@ finish-args:
   # Steam Deck Game Mode screen OCR reads Gamescope's PipeWire stream
   # (linux/runner/screen_capture.h).
   - --filesystem=xdg-run/pipewire-0
+  # Discord activity (docs/specs/2026-11-28-discord-presence.md): the Discord
+  # client's local IPC socket, for native Discord ($XDG_RUNTIME_DIR/discord-ipc-0)
+  # and Flathub Discord (app/com.discordapp.Discord/). Fushi only connects to it
+  # when the user leaves "Show my activity on Discord" on; nothing else is read.
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
   # Books, dictionaries and media live anywhere in the user's home, or on an SD
   # card / USB drive (SteamOS mounts them under /run/media).
   - --filesystem=home

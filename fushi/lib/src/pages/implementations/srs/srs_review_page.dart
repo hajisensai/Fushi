@@ -56,6 +56,10 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/second_screen/companion/companion_page_link.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dart';
@@ -269,6 +273,36 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   bool _busy = false;
   bool _finished = false;
   Object? _error;
+
+  /// Discord 动态的「在复习闪卡」来源（`presence_hub.dart`）。只报牌组语言与剩余张数（D7：
+  /// 不报连胜 / 保持率）；每答一张计数就变，hub 据此判「人还在」。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到剩余张数；排空了（复习完）就清空。牌组没有自己的语言，复习页给卡面
+  /// 用的是默认内容语言，这里同口径。
+  void _syncPresence() {
+    // 计数可能在本页卸载后的 await 回来才落（`ref` 那时已不可读）。
+    if (!mounted || _presence.isClosed) return;
+    final int left = _newCount + _learnCount + _reviewCount;
+    if (left <= 0) {
+      _presence.update(null);
+      return;
+    }
+    final String language = ref.read(appProvider).defaultContentLanguage;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.review,
+        subject: const PresenceReviewSubject(),
+        title: '',
+        progress: PresenceReviewProgress(
+          language: language.isEmpty ? null : srsPresenceLanguageName(language),
+          cardsLeft: left,
+        ),
+        startedAt: _presenceStartedAt,
+      ),
+    );
+  }
 
   /// 队列空了之后，库在本页之外变了（同步拉入新卡、别处取消暂停 / 改期）又排得出卡：「复习完」页给一个回到复习的
   /// 入口（[_recheckFinished]），不自动把卡塞到用户眼前。只在 [_finished] 时有意义，出卡 / 再次排空时清掉。
@@ -489,6 +523,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _companion.dispose();
     unawaited(_rwkvSubscription?.cancel());
     _activeSessions.value--;
+    _presence.close();
     WidgetsBinding.instance.removeObserver(this);
     _focusNode.removeListener(_onPageFocusChanged);
     _lookup.dispose();
@@ -585,6 +620,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _reviewCount = sum?.reviewCount ?? 0;
     _reviewMinutesLeft = sum?.reviewMinutesLeft;
     _deckTitle = sum?.fullName;
+    _syncPresence();
   }
 
   Future<void> _refreshCounts() async => _applyCounts(await _deckSummary());
@@ -3745,4 +3781,14 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
       ),
     );
   }
+}
+
+/// 动态里的语言名：语言自称（「日本語」），去掉 [contentLanguageLabelOf] 附带的
+/// ` (标签)`；不认识的标签原样返回。
+String srsPresenceLanguageName(String tag) {
+  final String label = contentLanguageLabelOf(tag);
+  final String suffix = ' ($tag)';
+  return label.endsWith(suffix)
+      ? label.substring(0, label.length - suffix.length)
+      : label;
 }

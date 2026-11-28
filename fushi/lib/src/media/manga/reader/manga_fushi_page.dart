@@ -32,7 +32,10 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/models/fushi_reader_palette.dart';
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -1371,6 +1374,50 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   double _barrierHoverLastDy = -1;
   EpubBookRow? _bookRow;
 
+  /// Discord 动态的「在读这部漫画」来源（`presence_hub.dart`）；空闲判定靠本页
+  /// StudyClock 的 touch（studyMediaKey = widget.bookKey，与时钟同一身份）。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前作品 / 章 / 页（页级粒度；重复内容由 hub 去重）。回看态、
+  /// 加载失败、本章未下载时不报。在线书架条目的标题报作品名、话号报章号；
+  /// 本地卷报书名（过 display-title 门面）。
+  void _syncPresence() {
+    final EpubBookRow? row = _bookRow;
+    if (row == null ||
+        _loadFailed ||
+        _chapterNotDownloaded ||
+        _sourceReviewActive) {
+      _presence.update(null);
+      return;
+    }
+    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaChapter? chapter =
+        entry != null &&
+            _shelfChapterIndex >= 0 &&
+            _shelfChapterIndex < entry.chapters.length
+        ? entry.chapters[_shelfChapterIndex]
+        : null;
+    final int pageCount = _payload?.images.length ?? 0;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.manga,
+        subject: PresenceBookSubject(row.bookKey),
+        title: entry != null && entry.series.title.trim().isNotEmpty
+            ? entry.series.title.trim()
+            : displayTitleForBook(bookKey: row.bookKey, rawTitle: row.title),
+        progress: PresenceMangaProgress(
+          chapter: mangaPresenceChapterNumber(chapter?.number),
+          page: pageCount > 0 ? _currentPage.clamp(0, pageCount - 1) + 1 : null,
+          pageCount: pageCount > 0 ? pageCount : null,
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   // ── 书架在线条目的「章」上下文 ──────────────────────────────────────
   //
   // 只在从书架打开一条在线漫画时非空。三个字段一起构成「我现在读的是这本书的
@@ -1785,6 +1832,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (row != null) _bookRow = row;
       _loadFailed = true;
     });
+    _syncPresence();
   }
 
   /// 旧选区 payload 的制卡卡图回退：当前 spread 首页图的绝对文件路径。新 payload
@@ -2266,6 +2314,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _idleTimeoutPrefs?.removeListener(_syncStudyClockIdleTimeout);
     _idleTimeoutPrefs = null;
     _studyClock?.detach();
+    _presence.close();
     ExitFlushRegistry.instance.defer(_flushPosition);
     // 异常拆栈兜底（正常退出已在 onSourcePagePop 收掉）：只推已排队的进度，
     // 不 await 网络。
@@ -2837,6 +2886,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _streamingChapter = streaming;
       _loadFailed = false;
     });
+    _syncPresence();
     _resetPanelNavigation();
     _prewarmPanels();
     _pageNotifier.value = _currentPage;
@@ -6795,6 +6845,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     _currentPage = page;
     _pageNotifier.value = page;
+    _syncPresence();
     _noteVisiblePages();
     _upscaleAround(page);
     unawaited(_maybePrefetchNextChapter());
@@ -10254,4 +10305,12 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
 
   @override
   Future<bool> goToBookPercent(double percent) async => false;
+}
+
+/// 动态里的话号（原文形态）：12.0 → `12`，12.5 → `12.5`；没有章号时为 null。
+String? mangaPresenceChapterNumber(double? number) {
+  if (number == null || number.isNaN || number.isInfinite) return null;
+  return number == number.roundToDouble()
+      ? number.toInt().toString()
+      : number.toString();
 }

@@ -143,6 +143,8 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/range_playback.dart';
@@ -2090,6 +2092,53 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   EpubBook? _book;
 
+  /// Discord 动态的「在读这本书」来源（`presence_hub.dart`）。空闲判定靠本页 StudyClock
+  /// 经 `StudyClock.activitySink` 喂的 touch（[PresenceActivity.studyMediaKey] = bookKey）。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 本书在 `epub_books` 里有行（开书定位时置）：独立字幕书没有，隐私改按 srt uid 判。
+  bool _presenceHasBookRow = false;
+
+  /// 把动态对齐到当前书与进度（章级粒度；重复内容由 hub 去重）。回看态 / 身份还查不清
+  /// （无 EPUB 行、字幕书 uid 未解析）时不报——隐私要能判才发。
+  void _syncReaderPresence() {
+    final EpubBook? book = _book;
+    final String? srtUid = _srtBookUid;
+    final PresenceSubject? subject = _presenceHasBookRow
+        ? PresenceBookSubject(widget.bookKey)
+        : (srtUid == null ? null : PresenceSrtBookSubject(srtUid));
+    if (book == null || subject == null || _sourceReviewActive) {
+      _presence.update(null);
+      return;
+    }
+    final int chapterCount = book.chapters.length;
+    final int chapter = _currentChapter;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.book,
+        subject: subject,
+        title: _presenceHasBookRow
+            ? displayTitleForBook(bookKey: widget.bookKey, rawTitle: book.title)
+            : displayTitleForBook(srtUid: srtUid, rawTitle: book.title),
+        progress: PresenceReadingProgress(
+          chapter: chapter >= 0 && chapter < chapterCount ? chapter + 1 : null,
+          chapterCount: chapterCount > 0 ? chapterCount : null,
+          fraction: readerPresenceBookFraction(
+            _chapterCharCounts,
+            chapter: chapter,
+            chapterProgress: _lastProgressSection == chapter
+                ? _lastProgressValue
+                : 0.0,
+          ),
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   /// 歌词模式下按 cue 反查 EPUB 原文的解析器，与 [_book] 同生命周期；只经
   /// `_lyricsCueTextResolverFor` 取（audiobook.part.dart）。
   LyricsCueTextResolver? _lyricsCueTextResolver;
@@ -3673,6 +3722,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
     final String? locatedUid = bookRow?.uid;
     _bookUid = (locatedUid == null || locatedUid.isEmpty) ? null : locatedUid;
+    _presenceHasBookRow = bookRow != null;
 
     // TODO-131: charsFromDb 命中 = 跳过整本 html_parser 计数（导入时已落库）。
     // 缺失（旧书 / 异常）时为 null → 后台 compute 补算，首屏不阻塞。
@@ -4322,6 +4372,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // [ExitFlushRegistry] 的退出汇合点统一 await。时钟为空 = 本页从没开始计时，
     // 整段跳过。
     _studyClock?.detach();
+    _presence.close();
     readerSessionRemotes.unregister(_sessionRemote);
     _detachControllerLookup();
     _companion.dispose();
@@ -6574,4 +6625,25 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 全书进度（0..1，取两位小数——动态只需百分比粒度，免得逐像素滚动刷新）：前面各章字数 +
+/// 本章已读比例 × 本章字数，除以全书字数。字数还没算出来时为 null。
+double? readerPresenceBookFraction(
+  List<int> chapterCharCounts, {
+  required int chapter,
+  required double chapterProgress,
+}) {
+  if (chapter < 0 || chapter >= chapterCharCounts.length) return null;
+  int total = 0;
+  int before = 0;
+  for (int i = 0; i < chapterCharCounts.length; i++) {
+    total += chapterCharCounts[i];
+    if (i < chapter) before += chapterCharCounts[i];
+  }
+  if (total <= 0) return null;
+  final double read =
+      (before + chapterProgress.clamp(0.0, 1.0) * chapterCharCounts[chapter]) /
+      total;
+  return (read.clamp(0.0, 1.0) * 100).round() / 100;
 }

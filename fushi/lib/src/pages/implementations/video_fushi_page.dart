@@ -541,6 +541,8 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart'
@@ -7799,9 +7801,135 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     };
   }
 
+  /// Discord 动态的「在看这个视频」来源（`presence_hub.dart`）：跟观看统计同一个身份点
+  /// （[_ensureWatchTracker]）走，播放 / 暂停 / 跳转由上报器盯控制器按锚点判。
+  final PresencePlaybackReporter _presence = PresencePlaybackReporter();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// [_presence] 此刻报的视频（换片才重查封面）。
+  String? _presenceUid;
+
+  /// 把动态对齐到本页此刻播的视频。只报有本地 `video_books` 行的视频（隐私要能按
+  /// bookUid 判）：互联远端 / 直接播放的媒体服务器集没有本地身份，不报；回看态与原盘
+  /// 菜单里也不报。合集连播报合集名 + 集号（与选集轨道同一套解析），否则报视频标题。
+  void _syncVideoPresence(VideoPlayerController controller, String title) {
+    final VideoBookRow? row = _bookRow;
+    final String uid = _watchStatsIdentity.$1;
+    if (_sourceReviewActive ||
+        _discLearningBlocked ||
+        _isRemote ||
+        // 流式原盘的 [_bookRow] 是只作身份的伪行（[_initRemoteDisc]），库里没有它。
+        widget.remoteDisc != null ||
+        row == null ||
+        row.bookUid != uid) {
+      _presenceUid = null;
+      _presence.clear();
+      return;
+    }
+    final String? series = _playlistTitle?.trim();
+    final bool inSeries =
+        series != null && series.isNotEmpty && _episodes.length > 1;
+    int? episode;
+    String? episodeTitle;
+    if (inSeries &&
+        _currentEpisode >= 0 &&
+        _currentEpisode < _episodes.length &&
+        _episodes[_currentEpisode].bookUid == uid) {
+      final _PlaylistEpisodeRef ref = _episodes[_currentEpisode];
+      episode = ref.episodeNumber;
+      if (episode == null) {
+        // 与选集轨道（[_episodePanelEntries]）同口径：整批解析文件名集号，原盘分集按顺序编号。
+        final List<String> keys = <String>[
+          for (final _PlaylistEpisodeRef e in _episodes)
+            e.path.isNotEmpty ? e.path : e.title,
+        ];
+        episode =
+            discEpisodeOrdinalsOf(keys)[_currentEpisode] ??
+            parsedEpisodeNumbersOf(keys)[_currentEpisode];
+      }
+      episodeTitle = ref.displayTitle;
+    }
+    final BlurayMenuEpisode? axis = _discMenuActiveEpisode;
+    final int axisStart = axis?.startMs ?? 0;
+    final int? axisLength = axis == null || axis.endMs <= axis.startMs
+        ? null
+        : axis.endMs - axis.startMs;
+    final Uri? knownCover = _presenceUid == uid
+        ? _presence.base?.remoteCoverUrl
+        : null;
+    _presence.report(
+      PresenceActivity(
+        kind: PresenceKind.video,
+        subject: PresenceVideoSubject(uid),
+        title: inSeries ? series : (title.isEmpty ? row.title : title),
+        progress: PresenceEpisodeProgress(
+          episode: episode,
+          episodeTitle: episodeTitle,
+        ),
+        remoteCoverUrl: knownCover,
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaVideo,
+        studyMediaKey: uid,
+      ),
+      source: controller,
+      isPlaying: () => controller.isPlaying,
+      position: () {
+        final int? ms = controller.positionMs;
+        return ms == null
+            ? null
+            : Duration(milliseconds: (ms - axisStart).clamp(0, 1 << 52));
+      },
+      duration: () {
+        final int? ms = axisLength ?? controller.durationMs;
+        return ms == null || ms <= 0 ? null : Duration(milliseconds: ms);
+      },
+      speed: () => controller.speed,
+    );
+    if (_presenceUid != uid) {
+      _presenceUid = uid;
+      unawaited(_resolveVideoPresenceCover(uid));
+    }
+  }
+
+  /// 刮削到的海报远程地址（`video_metadata_images` 的 poster，作品挂在合集或单视频上）；
+  /// 本地封面不报。
+  Future<void> _resolveVideoPresenceCover(String uid) async {
+    try {
+      final FushiDatabase db = appModel.database;
+      final int? collectionId = widget.playlistCollectionId;
+      final VideoMetadataWorkRow? work =
+          (collectionId == null
+              ? null
+              : await db.resolveVideoMetadataWorkForCollection(collectionId)) ??
+          await db.getVideoMetadataWorkByBook(uid);
+      if (work == null) return;
+      final List<VideoMetadataImageRow> images = await db
+          .getVideoMetadataImages(workId: work.id);
+      final List<VideoMetadataImageRow> posters =
+          images.where((VideoMetadataImageRow i) => i.kind == 'poster').toList()
+            ..sort(
+              (VideoMetadataImageRow a, VideoMetadataImageRow b) =>
+                  a.position.compareTo(b.position),
+            );
+      Uri? cover;
+      for (final VideoMetadataImageRow poster in posters) {
+        cover = presenceRemoteCoverUrl(poster.remoteUrl);
+        if (cover != null) break;
+      }
+      if (cover == null || !mounted || _presenceUid != uid) return;
+      final Uri found = cover;
+      _presence.updateBase(
+        (PresenceActivity base) => presenceWithCover(base, found),
+      );
+    } on Object catch (e, st) {
+      ErrorLogService.instance.log('VideoFushiPage.presenceCover', e, st);
+    }
+  }
+
   /// Start fresh at the explicit continue action; review playback never feeds
   /// the watch coverage ledger, completion callbacks, or study clock.
   void _ensureWatchTracker(VideoPlayerController controller, String title) {
+    _syncVideoPresence(controller, title);
     if (_sourceReviewActive || _discLearningBlocked) return;
     // 每次 load 按当前身份建 / 复用观看统计采集器（换片复用同一 controller 实例）。
     // BUG-2587 之前门是「[_bookRow] 非空 = 书架书」：媒体服务器（Jellyfin / Emby）与
@@ -8519,6 +8647,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       unawaited(_remoteTeardown.track(watchTracker.close));
     }
     _watchTracker = null;
+    _presence.dispose();
     GlobalLookupController.instance.removeHiddenListener(_studyClockGate.sync);
     _studyClockGate.dispose();
     _studyAccrualClaim.release();

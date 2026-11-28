@@ -4136,13 +4136,13 @@ class VideoSubtitleTextOverrides extends Table {
 
 // ── media_privacy_flags（v122：作品级「私密」标记）──────────────────────
 /// 用户手动把一部作品标成私密：不上传排行榜、不推 Bangumi 进度（也不拿它的标题去
-/// Bangumi 搜自动映射）。外部分级（扩展 contentWarning / 刮削 contentRating / 游戏
+/// Bangumi 搜自动映射）、不发 Discord 动态。外部分级（扩展 contentWarning / 刮削 contentRating / 游戏
 /// nsfw）只能模糊封面，本地书 / 本地漫画根本没有分级信号，所以要一个用户自己说了算
 /// 的开关。
 ///
 /// 键与 [TagAssignments] 同一套逻辑外键（[mediaKind] = `TagHostKind.dbValue`，
-/// [entryKey]：epub=bookKey / video=bookUid / collection=合集 id 字符串 /
-/// game=Galgames.id），跨端身份换算也复用互联标签同步（标签清单条目上的可选
+/// [entryKey]：epub=bookKey / srt=uid / video=bookUid / collection=合集 id 字符串 /
+/// game=Galgames.id / music_album=albumUid），跨端身份换算也复用互联标签同步（标签清单条目上的可选
 /// `privacy` 字段）：只有一台设备是排行榜上传设备，在别的设备上标的私密必须到得了它。
 ///
 /// 一行两只时钟（LWW）：[privateAt] = 最近一次设为私密，[clearedAt] = 最近一次取消；

@@ -153,6 +153,7 @@ import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart'
     show TrackingPageTab;
 import 'package:fushi/src/media/tracking/tracking_auto_link_notice.dart';
+import 'package:fushi/src/presence/discord_presence_wiring.dart';
 import 'package:fushi/src/updates/app_update_check.dart'
     show appUpdateChannelOf;
 import 'package:fushi/src/updates/build_listing.dart';
@@ -1203,6 +1204,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// Notices for links media tracking made by itself ([TrackingAutoLinkNotices]).
   TrackingAutoLinkNotices? _trackingAutoLinks;
 
+  /// Discord 动态（[startDiscordPresence]；非桌面端 / 未配置应用 ID 时为 null）。
+  DiscordPresenceHandle? _discordPresence;
+
   void _listenTrackingAutoLinks() {
     if (_trackingAutoLinks != null) return;
     final AppModel appModel = ref.read(appProvider);
@@ -1956,6 +1960,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       unawaited(s.cancel());
     }
     _trackingAutoLinks?.dispose();
+    _discordPresence?.dispose();
     _noticeFeed?.dispose();
     _noticeFeed = null;
     _exitRequestListener?.dispose();
@@ -3472,6 +3477,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         PreviousExitLog.markInitialised();
         _listenRemotePush();
         _listenTrackingAutoLinks();
+        // Discord 动态（桌面端、配置了应用 ID 时；其余平台返回 null）。
+        _discordPresence ??= startDiscordPresence(ref.read(appProvider));
         // 服务端通知：先展示缓存，再后台拉一次（不支持的平台内部直接跳过）。
         _noticeFeed?.start();
         // 连续收听提醒：开关关着时只挂一个偏好监听，不起计时器。

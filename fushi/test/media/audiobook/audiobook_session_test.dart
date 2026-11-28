@@ -13,6 +13,8 @@ import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:just_audio/just_audio.dart'
@@ -84,8 +86,10 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
   }) {
     return AudiobookSession(
+      presenceHub: presenceHub,
       audioHandler: () => handler,
       showFloatingLyric: () => false,
       showMediaNotification: showMediaNotification ?? () => false,
@@ -140,12 +144,15 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
+    bool srtBook = false,
   }) async {
     installPlatform();
     final AudiobookSession session = makeSession(
       db: db,
       handler: handler,
       showMediaNotification: showMediaNotification,
+      presenceHub: presenceHub,
     );
     addTearDown(session.dispose);
     await session.start(
@@ -154,6 +161,7 @@ void main() {
         audiobook: ab(key),
         title: 'Book $key',
         mediaIdentifier: 'fushi://book/$key',
+        isSrtBookSource: srtBook,
       ),
       audioFiles: <File>[makeFile('fushi-session-$key.mp3')],
       prefs: SessionPrefs(
@@ -791,6 +799,71 @@ void main() {
           'the live controller adopts the new cues before any stop, so '
           'periodic writes are encoded with the new per-file durations',
     );
+  });
+
+  group('Discord 动态：后台听书来源', () {
+    PresenceHub hub() {
+      final PresenceHub h = PresenceHub();
+      addTearDown(h.dispose);
+      return h;
+    }
+
+    test('无 reader 时报有声书事实；只在出声时生效；reader 在场交给阅读页', () async {
+      final PresenceHub h = hub();
+      final AudiobookSession session = await startedSession(
+        'a',
+        presenceHub: h,
+      );
+      final PresenceActivity? idle = session.debugPresenceActivity;
+      expect(idle, isNotNull);
+      expect(idle!.kind, PresenceKind.audiobook);
+      expect(idle.subject, const PresenceBookSubject('a'));
+      expect(idle.title, 'Book a');
+      expect(idle.playing, isFalse);
+      expect(idle.studyMediaKey, 'a');
+      expect(h.current, isNull, reason: '没在播放的有声书不生效');
+
+      final AudiobookPlayerController c = session.controller!;
+      await c.play();
+      await pumpEventQueue();
+      expect(h.current?.playing, isTrue);
+      expect(h.current?.subject, const PresenceBookSubject('a'));
+
+      final _FakeReader reader = _FakeReader(section: 0);
+      session.attachReader(reader);
+      expect(session.debugPresenceActivity, isNull, reason: '阅读页自己报「在读这本书」');
+      expect(h.current, isNull);
+
+      session.detachReader(reader);
+      expect(h.current?.kind, PresenceKind.audiobook);
+
+      await c.pause();
+      await pumpEventQueue();
+      expect(h.current, isNull);
+      expect(session.debugPresenceActivity?.playing, isFalse);
+    });
+
+    test('字幕书按 srt_books uid 判隐私；停会话清空、释放会话关槽', () async {
+      final PresenceHub h = hub();
+      // 先登记、后执行：teardown 逆序跑，这条在会话 dispose 之后才断言。
+      addTearDown(
+        () => expect(h.debugSlotCount, 0, reason: '释放会话要关掉动态槽位'),
+      );
+      final AudiobookSession session = await startedSession(
+        'srt-uid',
+        presenceHub: h,
+        srtBook: true,
+      );
+      expect(
+        session.debugPresenceActivity?.subject,
+        const PresenceSrtBookSubject('srt-uid'),
+      );
+      expect(h.debugSlotCount, 1);
+
+      await session.stop();
+      expect(session.debugPresenceActivity, isNull);
+      expect(h.current, isNull);
+    });
   });
 
   group('remote (streaming) audio', () {
