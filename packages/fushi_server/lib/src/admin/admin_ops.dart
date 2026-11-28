@@ -31,6 +31,7 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
+import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/config/server_config.dart'
     show kServerLibraryRootKinds;
 import 'package:fushi_server/src/server_srs.dart';
@@ -282,6 +283,39 @@ Future<OpTaskStatus> serverDownloadTaskStatus(
   };
 }
 
+/// 后台动作任务的状态读数（`server.scan` / `server.scrape.sweep` /
+/// `server.scrape.ai-identify` / `server.model.pull` 的 [FushiOp.taskStatus]）：读一次
+/// `GET /api/admin/tasks/<id>`（[AdminTask.toJson]）。任务表只在服务端进程内，重启后
+/// 旧 id 是 404——原样抛出，轮询方当失败结束。
+Future<OpTaskStatus> serverAdminTaskStatus(
+  AdminDispatch dispatch,
+  String taskId,
+) async {
+  final Map<String, Object?> task = await _getMap(
+    dispatch,
+    '${ServerTaskOps.root}/${_enc(taskId)}',
+  );
+  final String state = '${task['state']}';
+  final Object? subject = task['subject'];
+  final String label =
+      '${task['kind']}${subject == null ? '' : ' $subject'} $state';
+  final Object? detail = task['error'] ?? task['summary'];
+  final String summary = detail == null ? label : '$label: $detail';
+  if (state == AdminTaskState.succeeded.name) {
+    return OpTaskStatus(
+      terminal: true,
+      succeeded: true,
+      summary: summary,
+      data: task,
+    );
+  }
+  return OpTaskStatus(
+    terminal: state == AdminTaskState.failed.name,
+    summary: summary,
+    data: task,
+  );
+}
+
 Future<Map<String, Object?>?> _subscription(
   AdminDispatch dispatch,
   String id,
@@ -407,6 +441,8 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     ),
   );
 
+  // [backgroundTask]：admin API 把这个动作登记成后台任务、回包带 `taskId`
+  // （admin_tasks.dart）——于是它是 longRunning，状态按任务 id 读。
   void irreversible(
     String id,
     String method,
@@ -414,6 +450,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     String summary, {
     List<OpParam> params = const <OpParam>[],
     Object? Function(Object? result)? view,
+    bool backgroundTask = false,
   }) => op(
     OpDescription(
       id: id,
@@ -421,6 +458,10 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
       pattern: path,
       summary: summary,
       risk: OpRisk.irreversible,
+      longRunning: backgroundTask,
+      taskStatus: backgroundTask
+          ? (String taskId) => serverAdminTaskStatus(dispatch(), taskId)
+          : null,
       params: <OpParam>[...params, _confirmGate],
     ),
     handler: view == null ? null : _forward(dispatch, gated: true, view: view),
@@ -435,6 +476,19 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
   );
 
   // ── 只读 ───────────────────────────────────────────────────────────
+  routes.add(
+    ServerTaskOps.get
+        .bind(
+          handler: (OpArgs args) => adminCall(
+            dispatch(),
+            'GET',
+            ServerTaskOps.get.fillPath(<String, String>{
+              ServerTaskOps.id.name: args.requiredText(ServerTaskOps.id),
+            }),
+          ),
+        )
+        .route,
+  );
   read(
     'server.status',
     '/api/admin/status',
@@ -1259,32 +1313,33 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
   );
 
   // ── 不可逆（用户在确认卡片上点了才跑）──────────────────────────────
-  // 扫描 / 补刮 / AI 识别 / 拉模型都是「启动后台动作就返回」：admin API 只回
-  // `{started: true}`，没有任务 id，也没有能按任务读终态的路由，所以不是 longRunning
-  // （那要求回任务 id + taskStatus，构造期校验）。说明里写明去哪条只读操作看结果。
+  // 扫描 / 补刮 / AI 识别 / 拉模型是「启动后台动作就返回」：admin API 把它们登记成
+  // 任务、回包带 taskId，AI 运行时按它轮询 `tasks/<id>` 到终态再报告、续一轮。
   irreversible(
     'server.scan',
     'POST',
     '/api/admin/scan',
-    'Scan all library roots now. With pruning (the configured default) index entries whose files are gone are deleted. Returns at once and scans in the background: see scanning / lastScan in server.status.',
+    'Scan all library roots now. With pruning (the configured default) index entries whose files are gone are deleted.',
     params: const <OpParam>[
       OpParam.boolean(
         'prune',
         description: 'Override the configured prune behaviour for this scan.',
       ),
     ],
+    backgroundTask: true,
   );
   irreversible(
     'server.scrape.sweep',
     'POST',
     '/api/admin/scrape/sweep',
-    'Scrape metadata for all pending video works now (writes identified metadata into the index). Returns at once and runs in the background: see scrape in server.status and server.scrape.pending.',
+    'Scrape metadata for all pending video works now (writes identified metadata into the index).',
+    backgroundTask: true,
   );
   irreversible(
     'server.scrape.ai-identify',
     'POST',
     '/api/admin/scrape/ai-identify',
-    "Identify one pending video work with the server's AI provider and write the result into the index. Returns at once and runs in the background: the work leaves server.scrape.pending once identified.",
+    "Identify one pending video work with the server's AI provider and write the result into the index.",
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -1292,6 +1347,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
+    backgroundTask: true,
   );
   irreversible(
     'server.subscription.check',
@@ -1363,7 +1419,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     'server.model.pull',
     'POST',
     '/api/admin/models/pull',
-    'Download an ASR or OCR model onto the server (large download). Returns at once and downloads in the background: see pulling / ready in server.model.list.',
+    'Download an ASR or OCR model onto the server (large download).',
     params: const <OpParam>[
       OpParam.string(
         'model',
@@ -1372,6 +1428,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
+    backgroundTask: true,
   );
 
   // ── 复习库内容（与 app 同一份 engine 路由 / 描述 / 撤销）────────────────

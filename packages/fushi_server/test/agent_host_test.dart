@@ -17,6 +17,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
+import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/agent_host.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -38,6 +39,13 @@ class _FakeAdmin {
   ];
   final List<String> requests = <String>[];
   final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
+
+  /// 后台动作任务 t1 此刻的状态（null = 任务表里没有，如服务端重启过）。
+  Map<String, Object?>? backgroundTask = <String, Object?>{
+    'taskId': 't1',
+    'kind': AdminTaskKind.scan,
+    'state': 'running',
+  };
 
   /// 下载任务 j1 此刻的状态（null = 任务记录已不在）。
   Map<String, Object?>? downloadJob = <String, Object?>{
@@ -101,7 +109,13 @@ class _FakeAdmin {
         libraries.removeWhere((Map<String, Object?> l) => l['id'] == id);
         return _json(<String, Object?>{'libraries': libraries});
       case ('POST', '/api/admin/scan'):
-        return _json(const <String, Object?>{'started': true});
+        return _json(const <String, Object?>{
+          'started': true,
+          'scanning': true,
+          'taskId': 't1',
+        });
+      case ('GET', '/api/admin/tasks/t1') when backgroundTask != null:
+        return _json(backgroundTask!);
       case ('POST', '/api/admin/downloads'):
         return _json(const <String, Object?>{'jobId': 'j1'});
       case ('GET', '/api/admin/downloads'):
@@ -189,20 +203,78 @@ void main() {
         unorderedEquals(<String>[
           'server.download.add',
           'server.download.add-with-trackers',
+          // admin API 登记成后台任务、回包带 taskId 的四个动作。
+          'server.scan',
+          'server.scrape.sweep',
+          'server.scrape.ai-identify',
+          'server.model.pull',
         ]),
       );
       for (final FushiOp op in catalog.ops) {
         expect(op.longRunning, op.taskStatus != null, reason: op.id);
       }
-      // 启动后台动作就返回、admin API 不回任务 id 的那几条：说明里写明去哪看结果。
-      for (final String id in <String>[
-        'server.scan',
-        'server.scrape.sweep',
-        'server.scrape.ai-identify',
-        'server.model.pull',
-      ]) {
-        expect(catalog[id]!.summary, contains('in the background'), reason: id);
-      }
+    });
+
+    test('后台任务状态：按 state 映射；失败带上错误；任务表里没有回 404', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      Future<OpTaskStatus> status() =>
+          serverAdminTaskStatus(admin.handle, 't1');
+      OpTaskStatus s = await status();
+      expect(s.terminal, isFalse);
+      expect(s.summary, 'scan running');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.modelPull,
+        'subject': 'ja',
+        'state': AdminTaskState.succeeded.name,
+        'summary': 'model ja downloaded',
+      };
+      s = await status();
+      expect((s.terminal, s.succeeded), (true, true));
+      expect(s.summary, 'model.pull ja succeeded: model ja downloaded');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': AdminTaskState.failed.name,
+        'error': 'disk gone',
+      };
+      s = await status();
+      expect((s.terminal, s.succeeded), (true, false));
+      expect(s.summary, 'scan failed: disk gone');
+      expect((s.data! as Map)['error'], 'disk gone');
+      // 服务端重启过：任务表是空的。
+      admin.backgroundTask = null;
+      await expectLater(
+        status(),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
+        ),
+      );
+    });
+
+    test('server.task.get：按 id 读任务；是 OpSpec 声明的只读操作', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      final OpInvoker invoker = OpInvoker(
+        buildServerAdminOpCatalog(() => admin.handle),
+      );
+      final FushiOp op = invoker.catalog['server.task.get']!;
+      expect(op.risk, OpRisk.read);
+      expect(op.declared, isTrue);
+      final OpInvocation got = await invoker.invoke(
+        'server.task.get',
+        const <String, Object?>{'id': 't1'},
+        caller: OpCaller.model,
+      );
+      expect((got.result! as Map)['state'], 'running');
+      expect(admin.requests, <String>['GET /api/admin/tasks/t1']);
+      await expectLater(
+        invoker.invoke('server.task.get', const <String, Object?>{
+          'id': 'gone',
+        }, caller: OpCaller.model),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
+        ),
+      );
     });
 
     test('下载任务状态：按 lifecycle 映射；任务记录没了回 404', () async {
@@ -238,7 +310,12 @@ void main() {
 
     test('id 唯一、点分小写、不含 __、server. 前缀、说明非空', () {
       final RegExp shape = RegExp(r'^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$');
-      expect(catalog.ops.length, ops.descriptions.length);
+      // 目录 = 旧写法的描述 + OpSpec 声明的路由，一条不多一条不少。
+      expect(
+        catalog.ops.length,
+        ops.descriptions.length +
+            ops.routes.where((CtlRoute r) => r.op != null).length,
+      );
       for (final FushiOp op in catalog.ops) {
         expect(shape.hasMatch(op.id), isTrue, reason: op.id);
         expect(op.id.contains('__'), isFalse, reason: op.id);
@@ -613,6 +690,60 @@ void main() {
         ),
       );
       expect(missing.errorCode, 'not_found');
+    });
+
+    test('server.scan 是长任务：按回包里的 taskId 轮询任务表；失败 / 服务端重启都有终态', () async {
+      final List<String> finished = <String>[];
+      final ServerAgentToolbox polling = ServerAgentToolbox(
+        invoker: toolbox.invoker,
+        db: db,
+        taskWatcher: OpTaskWatcher(
+          pollInterval: const Duration(milliseconds: 5),
+        ),
+      );
+      polling.tasks.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      addTearDown(polling.dispose);
+      Future<AgentToolResult> scan(String sessionId) => polling.execute(
+        AgentToolInvocation(
+          sessionId: sessionId,
+          name: 'server.scan',
+          arguments: const <String, Object?>{},
+          confirmed: true,
+        ),
+      );
+      final AgentToolResult started = await scan('sc1');
+      expect(started.errorCode, isNull);
+      expect(started.taskId, 't1');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, isEmpty, reason: '还在扫');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': AdminTaskState.failed.name,
+        'error': 'disk gone',
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'sc1 server.scan t1 false scan failed: disk gone',
+      ]);
+
+      // 任务还在跑时服务端重启：任务表空了，读出来 404 → 当失败结束，不会一直盯。
+      finished.clear();
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': 'running',
+      };
+      expect((await scan('sc2')).taskId, 't1');
+      admin.backgroundTask = null;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, hasLength(1));
+      expect(finished.single, startsWith('sc2 server.scan t1 false '));
     });
 
     test('server.download.add 是长任务：按回包里的 jobId 轮询下载列表，结束后通知一次', () async {
