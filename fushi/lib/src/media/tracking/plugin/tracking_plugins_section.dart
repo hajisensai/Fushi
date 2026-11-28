@@ -20,6 +20,8 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_labels.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_login_dialog.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_models.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -368,40 +370,84 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection> {
     return t.media_tracking_plugins_state_active;
   }
 
-  List<Widget> _pluginRows(InstalledTrackingPlugin plugin) {
+  /// One card per plugin: name, facts and the on/off switch on top; a footer
+  /// with this device's sign-in on the start side and the plugin's actions on
+  /// the end side. One tile instead of three stacked rows (switch row, account
+  /// row, an actions row that was empty but for buttons pushed to the edge).
+  Widget _pluginCard(InstalledTrackingPlugin plugin) {
     final TrackingPluginInfo? info = plugin.info;
     final String id = plugin.id;
-    return <Widget>[
-      AdaptiveSettingsSwitchRow(
-        key: ValueKey<String>('tracking-plugin-$id'),
-        icon: plugin.valid ? FushiIcons.browserExtension : FushiIcons.warning,
-        showIcon: true,
-        title: _nameOf(plugin),
-        subtitle: <String>[
-          if (info != null)
-            t.media_tracking_plugins_version_label(version: info.version),
-          if (info?.site != null) info!.site!.siteHost,
-          _stateOf(plugin),
-          if (plugin.builtIn) t.media_tracking_plugins_built_in_label,
-          if (plugin.included) t.media_tracking_plugins_included_label,
-        ].join(' · '),
-        subtitleMaxLines: 3,
-        value: plugin.enabled,
-        onChanged: _busy
-            ? null
-            : (bool on) => unawaited(_setEnabled(plugin, on)),
+    final ValueChanged<bool>? onChanged = _busy
+        ? null
+        : (bool on) => unawaited(_setEnabled(plugin, on));
+    return AdaptiveSettingsRow(
+      key: ValueKey<String>('tracking-plugin-$id'),
+      icon: plugin.valid ? FushiIcons.browserExtension : FushiIcons.warning,
+      showIcon: true,
+      title: _nameOf(plugin),
+      subtitle: <String>[
+        if (info != null)
+          t.media_tracking_plugins_version_label(version: info.version),
+        if (info?.site != null) info!.site!.siteHost,
+        _stateOf(plugin),
+        if (plugin.builtIn) t.media_tracking_plugins_built_in_label,
+        if (plugin.included) t.media_tracking_plugins_included_label,
+      ].join(' · '),
+      subtitleMaxLines: 3,
+      // The switch sits on the title line; the footer takes the full width.
+      titleTrailing: Semantics(
+        label: _nameOf(plugin),
+        child: isGlassDesign(context) && !isCupertinoPlatform(context)
+            ? glassSettingsSwitch(
+                context: context,
+                value: plugin.enabled,
+                onChanged: onChanged,
+              )
+            : adaptiveSwitch(
+                context: context,
+                value: plugin.enabled,
+                onChanged: onChanged,
+              ),
       ),
-      if (plugin.registered) _accountRow(plugin),
-      _actionsRow(plugin),
-    ];
+      controlBelow: true,
+      trailing: _pluginFooter(plugin),
+    );
   }
 
-  Widget _accountRow(InstalledTrackingPlugin plugin) {
+  Widget _pluginFooter(InstalledTrackingPlugin plugin) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Widget? account = plugin.registered ? _accountStatus(plugin) : null;
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        // Wide: sign-in state on the start side, actions on the end side.
+        // Narrow: the actions wrap onto their own line.
+        alignment: account == null
+            ? WrapAlignment.end
+            : WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: tokens.spacing.gap,
+        runSpacing: tokens.spacing.gap / 2,
+        children: <Widget>[
+          ?account,
+          Wrap(
+            spacing: tokens.spacing.gap / 2,
+            runSpacing: tokens.spacing.gap / 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: _actionsOf(plugin),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountStatus(InstalledTrackingPlugin plugin) {
     final String id = plugin.id;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final TextTheme text = Theme.of(context).textTheme;
     final TrackingPluginAccount account = _manager.accountOf(id);
     final bool rejected = _rejectedSites.contains(plugin.info!.site!.siteId);
     final Object? error = _accountErrors[id];
-    final bool signedIn = account.loggedIn && !rejected;
     final String title = rejected
         ? t.media_tracking_plugins_account_rejected
         : account.loggedIn
@@ -411,101 +457,122 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection> {
                 )
               : t.media_tracking_plugins_account_signed_in_no_name
         : t.media_tracking_plugins_account_signed_out;
-    return AdaptiveSettingsRow(
+    final Color tone = rejected
+        ? scheme.error
+        : account.loggedIn
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
+    return Row(
       key: ValueKey<String>('tracking-plugin-account-$id'),
-      icon: rejected ? FushiIcons.error : FushiIcons.account,
-      showIcon: true,
-      title: title,
-      titleMaxLines: 3,
-      subtitle: error == null ? null : trackingPluginErrorText(error),
-      subtitleMaxLines: 3,
-      // A plugin without a sign-in capability only reports its account.
-      trailing: !plugin.info!.can(TrackingPluginCapability.login)
-          ? null
-          : FushiPressScale(
-              child: signedIn
-                  ? FushiTextButton.icon(
-                      key: ValueKey<String>('tracking-plugin-sign-out-$id'),
-                      onPressed: _busy
-                          ? null
-                          : () => unawaited(_signOut(plugin)),
-                      icon: const FushiIcon(FushiIcons.logout),
-                      label: Text(t.media_tracking_plugins_sign_out_action),
-                    )
-                  : FushiFilledButton.tonalIcon(
-                      key: ValueKey<String>('tracking-plugin-sign-in-$id'),
-                      onPressed: _busy
-                          ? null
-                          : () => unawaited(_signIn(plugin)),
-                      icon: const FushiIcon(FushiIcons.login),
-                      label: Text(t.media_tracking_plugins_sign_in_action),
-                    ),
-            ),
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIcon(
+          rejected ? FushiIcons.error : FushiIcons.account,
+          size: 18,
+          color: tone,
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: text.labelLarge?.copyWith(color: tone),
+              ),
+              if (error != null)
+                Text(
+                  trackingPluginErrorText(error),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall?.copyWith(color: scheme.error),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _actionsRow(InstalledTrackingPlugin plugin) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  /// Details, watched list and remove, then the sign-in action last (the end
+  /// edge, right after the sign-in state).
+  List<Widget> _actionsOf(InstalledTrackingPlugin plugin) {
     final TrackingPluginInfo? info = plugin.info;
+    final String id = plugin.id;
     final String? siteId = plugin.registered ? info?.site?.siteId : null;
+    final bool loggedIn = _manager.accountOf(id).loggedIn;
     // The account's watched anime, for a signed-in site that lists entries
     // (`trackingList`): the bundled Bangumi plugin's former settings action.
     final bool canListWatched =
         siteId != null &&
-        _manager.accountOf(plugin.id).loggedIn &&
+        loggedIn &&
         widget.service.canListWatchedAnime(siteId);
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap),
-      child: Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: Wrap(
-          spacing: tokens.spacing.gap,
-          children: <Widget>[
-            if (info != null)
-              FushiPressScale(
-                child: FushiTextButton.icon(
-                  key: ValueKey<String>('tracking-plugin-details-${plugin.id}'),
-                  onPressed: () => unawaited(
-                    showTrackingPluginDetails(
-                      context,
-                      info: info,
-                      builtIn: plugin.builtIn,
-                      included: plugin.included,
-                    ),
-                  ),
-                  icon: const FushiIcon(FushiIcons.info),
-                  label: Text(t.media_tracking_plugins_details_action),
-                ),
+    // A plugin without a sign-in capability only reports its account.
+    final bool canSignIn =
+        siteId != null && info!.can(TrackingPluginCapability.login);
+    final bool signedIn = loggedIn && !_rejectedSites.contains(siteId);
+    return <Widget>[
+      if (info != null)
+        FushiPressScale(
+          child: FushiTextButton.icon(
+            key: ValueKey<String>('tracking-plugin-details-$id'),
+            onPressed: () => unawaited(
+              showTrackingPluginDetails(
+                context,
+                info: info,
+                builtIn: plugin.builtIn,
+                included: plugin.included,
               ),
-            if (canListWatched)
-              FushiPressScale(
-                child: FushiTextButton.icon(
-                  key: ValueKey<String>('tracking-plugin-watched-${plugin.id}'),
-                  onPressed: () => unawaited(
-                    showTrackingWatchedDialog(
-                      context,
-                      widget.service,
-                      providerId: siteId,
-                    ),
-                  ),
-                  icon: const FushiIcon(FushiIcons.visibility),
-                  label: Text(t.media_tracking_watched_show),
-                ),
-              ),
-            // Built in: turned off with the switch, never removed.
-            if (!plugin.builtIn)
-              FushiPressScale(
-                child: FushiTextButton.icon(
-                  key: ValueKey<String>('tracking-plugin-remove-${plugin.id}'),
-                  onPressed: _busy ? null : () => unawaited(_remove(plugin)),
-                  icon: const FushiIcon(FushiIcons.delete),
-                  label: Text(t.media_tracking_plugins_remove_action),
-                ),
-              ),
-          ],
+            ),
+            icon: const FushiIcon(FushiIcons.info),
+            label: Text(t.media_tracking_plugins_details_action),
+          ),
         ),
-      ),
-    );
+      if (canListWatched)
+        FushiPressScale(
+          child: FushiTextButton.icon(
+            key: ValueKey<String>('tracking-plugin-watched-$id'),
+            onPressed: () => unawaited(
+              showTrackingWatchedDialog(
+                context,
+                widget.service,
+                providerId: siteId,
+              ),
+            ),
+            icon: const FushiIcon(FushiIcons.visibility),
+            label: Text(t.media_tracking_watched_show),
+          ),
+        ),
+      // Built in: turned off with the switch, never removed.
+      if (!plugin.builtIn)
+        FushiPressScale(
+          child: FushiTextButton.icon(
+            key: ValueKey<String>('tracking-plugin-remove-$id'),
+            onPressed: _busy ? null : () => unawaited(_remove(plugin)),
+            icon: const FushiIcon(FushiIcons.delete),
+            label: Text(t.media_tracking_plugins_remove_action),
+          ),
+        ),
+      if (canSignIn)
+        FushiPressScale(
+          child: signedIn
+              ? FushiTextButton.icon(
+                  key: ValueKey<String>('tracking-plugin-sign-out-$id'),
+                  onPressed: _busy ? null : () => unawaited(_signOut(plugin)),
+                  icon: const FushiIcon(FushiIcons.logout),
+                  label: Text(t.media_tracking_plugins_sign_out_action),
+                )
+              : FushiFilledButton.tonalIcon(
+                  key: ValueKey<String>('tracking-plugin-sign-in-$id'),
+                  onPressed: _busy ? null : () => unawaited(_signIn(plugin)),
+                  icon: const FushiIcon(FushiIcons.login),
+                  label: Text(t.media_tracking_plugins_sign_in_action),
+                ),
+        ),
+    ];
   }
 
   @override
@@ -519,35 +586,42 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection> {
           key: const ValueKey<String>('tracking-plugins-empty'),
           title: t.media_tracking_plugins_empty_label,
         ),
-      for (final InstalledTrackingPlugin plugin in plugins)
-        ..._pluginRows(plugin),
+      for (final InstalledTrackingPlugin plugin in plugins) _pluginCard(plugin),
       if (!_loading)
         for (final TrackingPluginInfo info in _manager.removedIncluded)
           _restoreRow(info),
-      // About installing a file, so it sits with the install button, not
-      // above the bundled Bangumi plugin (T1 F11 a).
+      // About installing a file, so it carries the install button, below
+      // every installed plugin (T1 F11 a). One row: a separate row titled
+      // "Install from file" only repeated its own button's label. The note
+      // keeps the full width (beside the button it was cut off on a phone);
+      // the button sits on the end side below it, like the plugin cards'
+      // actions.
       AdaptiveSettingsRow(
         key: const ValueKey<String>('tracking-plugins-install-hint'),
         title: t.media_tracking_plugins_intro_hint,
-        titleMaxLines: 5,
+        titleMaxLines: 8,
         icon: FushiIcons.info,
         showIcon: true,
-      ),
-      AdaptiveSettingsRow(
-        title: t.media_tracking_plugins_install_action,
-        trailing: _busy
-            ? const SizedBox.square(
-                dimension: 22,
-                child: FushiCircularProgressIndicator(strokeWidth: 2),
-              )
-            : FushiPressScale(
-                child: FushiFilledButton.tonalIcon(
-                  key: const ValueKey<String>('tracking-plugins-install'),
-                  onPressed: () => unawaited(_install()),
-                  icon: const FushiIcon(FushiIcons.importFile),
-                  label: Text(t.media_tracking_plugins_install_action),
-                ),
-              ),
+        controlBelow: true,
+        trailing: SizedBox(
+          width: double.infinity,
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: _busy
+                ? const SizedBox.square(
+                    dimension: 22,
+                    child: FushiCircularProgressIndicator(strokeWidth: 2),
+                  )
+                : FushiPressScale(
+                    child: FushiFilledButton.tonalIcon(
+                      key: const ValueKey<String>('tracking-plugins-install'),
+                      onPressed: () => unawaited(_install()),
+                      icon: const FushiIcon(FushiIcons.importFile),
+                      label: Text(t.media_tracking_plugins_install_action),
+                    ),
+                  ),
+          ),
+        ),
       ),
     ];
     // Dropping a .fushiplug on the section installs it like the button does.
