@@ -258,6 +258,7 @@ class FtTorrentStatus {
     required this.downloaded,
     required this.numPeers,
     required this.hasMetadata,
+    this.isPrivate = false,
     required this.isFinished,
     required this.isSeeding,
     required this.sequential,
@@ -298,6 +299,10 @@ class FtTorrentStatus {
   final int downloaded;
   final int numPeers;
   final bool hasMetadata;
+
+  /// BEP 27 私有种子（info.private=1）。元数据未就绪时恒为 false——此时
+  /// 「不知道」，不代表公开（追加 tracker 的判据在原生层，见 [addTrackers]）。
+  final bool isPrivate;
   final bool isFinished;
   final bool isSeeding;
   final bool sequential;
@@ -345,6 +350,7 @@ class FtTorrentStatus {
       downloaded: (json['downloaded'] as num?)?.toInt() ?? 0,
       numPeers: (json['num_peers'] as num?)?.toInt() ?? 0,
       hasMetadata: json['has_metadata'] == true,
+      isPrivate: json['is_private'] == true,
       isFinished: json['is_finished'] == true,
       isSeeding: json['is_seeding'] == true,
       sequential: json['sequential'] == true,
@@ -1210,19 +1216,26 @@ class EmbeddedTorrentSession {
     }
   }
 
-  /// 给已有种子追加 tracker。旧 DLL 缺能力或参数为空时返回 false。
-  bool addTrackers(String infoHash, Iterable<String> trackerUrls) {
-    if (isClosed || !_b.hasTrackerMutation) return false;
+  /// 给已有种子追加 tracker。私有种子一律拒绝、元数据未到先挂起（判据只在
+  /// 原生 `ht_add_trackers` 里写一次，见 fushi_torrent.h）。旧 DLL 缺能力或
+  /// 参数为空时返回 [FtAddTrackersResult.failed]。
+  FtAddTrackersResult addTrackers(
+    String infoHash,
+    Iterable<String> trackerUrls,
+  ) {
+    if (isClosed || !_b.hasTrackerMutation) return FtAddTrackersResult.failed;
     final String joined = trackerUrls
         .map((String value) => value.trim())
         .where((String value) => value.isNotEmpty)
         .toSet()
         .join('\n');
-    if (joined.isEmpty) return false;
+    if (joined.isEmpty) return FtAddTrackersResult.failed;
     final Pointer<Char> id = infoHash.toNativeUtf8().cast<Char>();
     final Pointer<Char> urls = joined.toNativeUtf8().cast<Char>();
     try {
-      return _b.ht_add_trackers(_session, id, urls) >= 0;
+      return FtAddTrackersResult.fromNativeCode(
+        _b.ht_add_trackers(_session, id, urls),
+      );
     } finally {
       malloc.free(urls);
       malloc.free(id);
@@ -1347,3 +1360,33 @@ class EmbeddedTorrentSession {
     _engine.destroySession(s);
   }
 }
+
+/// `ht_add_trackers` 的结果（返回码见 fushi_torrent.h）。
+enum FtAddTrackersResult {
+  /// 已追加（含「全都已存在，新增 0 条」）。
+  added,
+
+  /// 私有种子（BEP 27）：拒绝，未加。
+  privateTorrent,
+
+  /// 元数据未到、尚不知是否私有：本次未加；原生层挂起，元数据到达后
+  /// 私有则丢弃、公开则追加。
+  deferredUntilMetadata,
+
+  /// 种子不存在 / 参数无效 / 旧 DLL 缺能力 / 异常。
+  failed;
+
+  /// 把原生返回码映射成结果。
+  static FtAddTrackersResult fromNativeCode(int code) => switch (code) {
+    >= 0 => added,
+    _htTrackersPrivate => privateTorrent,
+    _htTrackersDeferred => deferredUntilMetadata,
+    _ => failed,
+  };
+}
+
+/// fushi_torrent.h `HT_TRACKERS_PRIVATE`。
+const int _htTrackersPrivate = -2;
+
+/// fushi_torrent.h `HT_TRACKERS_DEFERRED`。
+const int _htTrackersDeferred = -3;

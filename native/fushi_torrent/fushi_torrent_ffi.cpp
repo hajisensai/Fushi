@@ -523,6 +523,14 @@ struct ht_session_ctx {
   // ht_set_file_priority 用它有界等待「文件优先级已在磁盘线程落地」的回执
   // （回执处理里会重放首尾提优），保证函数返回时重放已排队。
   std::uint64_t file_prio_events = 0;
+
+  // BUG-private-torrent-tracker-injection：元数据还没到的种子（磁链）不知道
+  // 是不是私有种子（private 标志在 info 字典里），ht_add_trackers 不能先加——
+  // 加了就已经向那些 tracker announce 出去了。追加请求先挂在这里（handle →
+  // 待加 URL），由 settle_deferred_trackers 在元数据到达后按同一判据处理：
+  // 私有种子整批丢弃，公开种子照常追加。
+  std::vector<std::pair<lt::torrent_handle, std::vector<std::string>>>
+      deferred_trackers;
 };
 
 ht_session_ctx* as_ctx(void* session) {
@@ -592,10 +600,67 @@ bool settle_failed_resume(ht_session_ctx* ctx, const lt::torrent_handle& h) {
   return false;
 }
 
+// BUG-private-torrent-tracker-injection：私有种子（BEP 27，info.private=1）
+// 的**唯一**判据。私有种子只许用种子自带的 tracker：给它追加任何外部 tracker
+// 都会把 PT 站的种子 / passkey 泄露到公网（PT 站规直接封号）。元数据未就绪时
+// 返回 false 不代表「公开」——调用方必须先看 has_metadata（见 ht_add_trackers）。
+bool is_private_torrent(const lt::torrent_handle& h) {
+  std::shared_ptr<const lt::torrent_info> ti = h.torrent_file();
+  return ti != nullptr && ti->priv();
+}
+
+bool has_metadata(const lt::torrent_handle& h) {
+  return h.torrent_file() != nullptr;
+}
+
+// 把 urls 中尚未存在的 tracker 追加到 h，返回新增数。只在确认「元数据已到 +
+// 非私有」后调用。
+int append_trackers(const lt::torrent_handle& h,
+                    const std::vector<std::string>& urls) {
+  const std::vector<lt::announce_entry> current = h.trackers();
+  std::vector<std::string> known;
+  known.reserve(current.size() + urls.size());
+  for (const lt::announce_entry& entry : current) known.push_back(entry.url);
+  int added = 0;
+  for (const std::string& url : urls) {
+    if (url.empty()) continue;
+    if (std::find(known.begin(), known.end(), url) != known.end()) continue;
+    h.add_tracker(lt::announce_entry(url));
+    known.push_back(url);
+    ++added;
+  }
+  if (added > 0) h.force_reannounce();
+  return added;
+}
+
+// 处理挂起的追加请求（见 ht_session_ctx::deferred_trackers）：种子已移除的
+// 丢弃；元数据已到的按私有判据决定追加或丢弃；仍在取元数据的继续挂着。
+// 由 drain_alerts 与 ht_list_torrents（宿主每 tick 轮询）调用，不依赖 alert。
+void settle_deferred_trackers(ht_session_ctx* ctx) {
+  auto& pending = ctx->deferred_trackers;
+  for (auto it = pending.begin(); it != pending.end();) {
+    try {
+      if (!it->first.is_valid()) {
+        it = pending.erase(it);
+        continue;
+      }
+      if (!has_metadata(it->first)) {
+        ++it;
+        continue;
+      }
+      if (!is_private_torrent(it->first)) append_trackers(it->first, it->second);
+    } catch (...) {
+      // handle 在两次调用之间失效（种子刚被移除）：整条丢弃。
+    }
+    it = pending.erase(it);
+  }
+}
+
 // **唯一**的 alert 收割点：pop 一次，按类型分派进 ctx 的各队列，其余丢弃。
 // 任何需要 alert 的入口都只调它，绝不自己 pop_alerts（理由见 ht_session_ctx）。
 void drain_alerts(ht_session_ctx* ctx) {
   if (ctx == nullptr) return;
+  settle_deferred_trackers(ctx);
   std::vector<lt::alert*> alerts;
   ctx->ses.pop_alerts(&alerts);
   for (const lt::alert* a : alerts) {
@@ -1288,6 +1353,7 @@ HT_EXPORT int ht_connect_peer(void* session, const char* info_hash,
 HT_EXPORT char* ht_list_torrents(void* session) {
   if (session == nullptr) return dup_string("[]");
   try {
+    settle_deferred_trackers(as_ctx(session));
     std::string out = "[";
     bool first = true;
     for (const lt::torrent_handle& h : as_session(session)->get_torrents()) {
@@ -1334,6 +1400,8 @@ HT_EXPORT char* ht_list_torrents(void* session) {
              std::to_string(std::int64_t(st.finished_duration.count()));
       out += std::string(",\"has_metadata\":") +
              (st.has_metadata ? "true" : "false");
+      out += std::string(",\"is_private\":") +
+             (is_private_torrent(h) ? "true" : "false");
       out += std::string(",\"is_finished\":") +
              (st.is_finished ? "true" : "false");
       out += std::string(",\"is_seeding\":") +
@@ -2100,14 +2168,11 @@ HT_EXPORT int ht_add_trackers(void* session, const char* info_hash,
     return -1;
   }
   try {
-    lt::torrent_handle h = find_torrent(as_session(session), info_hash);
+    ht_session_ctx* ctx = as_ctx(session);
+    lt::torrent_handle h = find_torrent(&ctx->ses, info_hash);
     if (!h.is_valid()) return -1;
-    const std::vector<lt::announce_entry> current = h.trackers();
-    std::vector<std::string> known;
-    known.reserve(current.size());
-    for (const lt::announce_entry& entry : current) known.push_back(entry.url);
 
-    int added = 0;
+    std::vector<std::string> urls;
     std::string input(tracker_urls);
     std::size_t start = 0;
     while (start <= input.size()) {
@@ -2115,17 +2180,32 @@ HT_EXPORT int ht_add_trackers(void* session, const char* info_hash,
       std::string url = input.substr(
           start, end == std::string::npos ? std::string::npos : end - start);
       if (!url.empty() && url.back() == '\r') url.pop_back();
-      if (!url.empty() &&
-          std::find(known.begin(), known.end(), url) == known.end()) {
-        h.add_tracker(lt::announce_entry(url));
-        known.push_back(url);
-        ++added;
+      if (!url.empty() && std::find(urls.begin(), urls.end(), url) == urls.end()) {
+        urls.push_back(std::move(url));
       }
       if (end == std::string::npos) break;
       start = end + 1;
     }
-    if (added > 0) h.force_reannounce();
-    return added;
+
+    // 判据见 is_private_torrent。元数据未到 = 还不知道私有与否，绝不先加：
+    // 挂起，元数据到了再判（settle_deferred_trackers）。
+    if (!has_metadata(h)) {
+      for (auto& entry : ctx->deferred_trackers) {
+        if (entry.first == h) {
+          for (std::string& url : urls) {
+            if (std::find(entry.second.begin(), entry.second.end(), url) ==
+                entry.second.end()) {
+              entry.second.push_back(std::move(url));
+            }
+          }
+          return HT_TRACKERS_DEFERRED;
+        }
+      }
+      ctx->deferred_trackers.emplace_back(h, std::move(urls));
+      return HT_TRACKERS_DEFERRED;
+    }
+    if (is_private_torrent(h)) return HT_TRACKERS_PRIVATE;
+    return append_trackers(h, urls);
   } catch (...) {
     return -1;
   }

@@ -311,7 +311,14 @@ HT_EXPORT char* ht_load_resume_dir(void* session, const char* dir);
 HT_EXPORT char* ht_torrent_trackers(void* session, const char* info_hash);
 
 // 给已有种子追加 tracker。tracker_urls 为 UTF-8 换行分隔列表；空行、重复项
-// 忽略。返回成功新增数量，-1 = session/种子/参数无效或发生异常。
+// 忽略。返回成功新增数量（>=0），或：
+//   -1 = session/种子/参数无效或发生异常；
+//   HT_TRACKERS_PRIVATE  = 私有种子（BEP 27 info.private=1），一律拒绝、未加；
+//   HT_TRACKERS_DEFERRED = 元数据未到（磁链），尚不知是否私有：本次未加，
+//     挂起到元数据到达后再判——私有则丢弃、公开则追加。
+// 私有种子只许用自带 tracker：追加外部 tracker 会把 PT 种子泄露到公网。
+#define HT_TRACKERS_PRIVATE (-2)
+#define HT_TRACKERS_DEFERRED (-3)
 HT_EXPORT int ht_add_trackers(void* session, const char* info_hash,
                               const char* tracker_urls);
 
