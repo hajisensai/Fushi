@@ -184,7 +184,7 @@ void main() {
     );
     final double pixelsBefore = scrollable.position.pixels;
 
-    // 鼠标一动不动，只滚滚轮；滚轮补间（kDesktopWheelScrollDuration 140ms）
+    // 鼠标一动不动，只滚滚轮；滚轮补间（kDesktopWheelScrollDuration）
     // 与抬升缓动（120ms）都在这些中间帧里，用户看到的正是它们。
     //
     // 判据是**每一帧**都不许有放大的卡落在指针之外：抬升走显式 controller，

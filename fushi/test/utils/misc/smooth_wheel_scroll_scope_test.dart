@@ -111,6 +111,96 @@ void main() {
     expect(controller.offset, 120, reason: '对照组证明上面的补间来自本层');
   });
 
+  testWidgets('每一档的第一帧就有位移（无空帧）', (WidgetTester tester) async {
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(buildList(controller));
+
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(20, 20),
+        scrollDelta: Offset(0, 120),
+      ),
+    );
+    await tester.pump(); // 事件后的第一帧
+    expect(controller.offset, greaterThan(0.0), reason: '第一帧原地不动 = 每档一顿');
+    expect(controller.offset, lessThan(120.0));
+    await tester.pumpAndSettle();
+    expect(controller.offset, 120);
+  });
+
+  testWidgets('连拨时速度连续：不再每档冲刺再刹车（锯齿）', (WidgetTester tester) async {
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(buildList(controller));
+
+    // 每 48ms 一档（3 帧），共 12 档；记录每帧位移。
+    final List<double> perFrame = <double>[];
+    double last = controller.offset;
+    for (int i = 0; i < 12; i++) {
+      await tester.sendEventToBinding(
+        const PointerScrollEvent(
+          position: Offset(20, 20),
+          scrollDelta: Offset(0, 100),
+        ),
+      );
+      for (int f = 0; f < 3; f++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        perFrame.add(controller.offset - last);
+        last = controller.offset;
+      }
+    }
+    // 前几档是加速段，取稳态（后半段）比较帧间速度起伏。
+    final List<double> steady = perFrame.sublist(perFrame.length ~/ 2);
+    final double lo = steady.reduce((double a, double b) => a < b ? a : b);
+    final double hi = steady.reduce((double a, double b) => a > b ? a : b);
+    expect(lo, greaterThan(0.0));
+    expect(lo / hi, greaterThan(0.75), reason: '稳态帧速起伏过大：$steady');
+    await tester.pumpAndSettle();
+    expect(controller.offset, 1200, reason: '距离 1:1（BUG-2009）');
+  });
+
+  group('WheelGlideSimulation', () {
+    test('单调、不过冲、落点精确', () {
+      for (final double v in <double>[0, 500, 2000, 100000]) {
+        final WheelGlideSimulation sim = WheelGlideSimulation(
+          from: 10,
+          to: 110.3,
+          startVelocity: v,
+        );
+        double prev = sim.x(0);
+        for (double t = 0; t <= 0.3; t += 0.004) {
+          final double x = sim.x(t);
+          expect(x, greaterThanOrEqualTo(prev - 1e-9));
+          expect(x, lessThanOrEqualTo(110.3));
+          prev = x;
+        }
+        expect(sim.x(1), 110.3);
+        expect(sim.isDone(1), isTrue);
+      }
+    });
+
+    test('接续速度：起步初速等于传入速度（在上下限之间时）', () {
+      const double t = 0.24;
+      final WheelGlideSimulation sim = WheelGlideSimulation(
+        from: 0,
+        to: 300,
+        startVelocity: 2.7 * 300 / t,
+      );
+      expect(sim.dx(0), closeTo(2.7 * 300 / t, 1e-6));
+    });
+
+    test('lead 让时间轴前移', () {
+      final WheelGlideSimulation sim = WheelGlideSimulation(
+        from: 0,
+        to: 100,
+        startVelocity: 0,
+        lead: const Duration(milliseconds: 16),
+      );
+      expect(sim.x(0), greaterThan(0.0));
+    });
+  });
+
   testWidgets('连拨同向从未到达的目标累加，不吃距离', (WidgetTester tester) async {
     final ScrollController controller = ScrollController();
     addTearDown(controller.dispose);
