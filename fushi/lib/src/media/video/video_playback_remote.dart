@@ -310,7 +310,9 @@ class VideoRemoteJob extends ChangeNotifier {
     required this.kind,
     required this.bookUid,
     DateTime Function()? now,
+    void Function()? onSettled,
   }) : _now = now ?? DateTime.now,
+       _onSettled = onSettled,
        startedAt = (now ?? DateTime.now)();
 
   /// 任务 id（进程内，重启后旧 id 查不到）；登记表发的，按它取回。
@@ -320,6 +322,9 @@ class VideoRemoteJob extends ChangeNotifier {
   final String bookUid;
   final DateTime startedAt;
   final DateTime Function() _now;
+
+  /// 任务落了结论之后通知登记表（已结束的任务才可淘汰）。
+  final void Function()? _onSettled;
 
   VideoRemoteJobStatus _status = VideoRemoteJobStatus.running;
   String _phase = 'starting';
@@ -407,6 +412,7 @@ class VideoRemoteJob extends ChangeNotifier {
     _phase = status.name;
     _onCancel = null;
     if (!_done.isCompleted) _done.complete();
+    _onSettled?.call();
     notifyListeners();
   }
 }
@@ -430,8 +436,13 @@ class VideoRemoteJobRegistry {
     required String bookUid,
     DateTime Function()? now,
   }) => _jobs.add(
-    (ProcessLocalId id) =>
-        VideoRemoteJob._(id: id, kind: kind, bookUid: bookUid, now: now),
+    (ProcessLocalId id) => VideoRemoteJob._(
+      id: id,
+      kind: kind,
+      bookUid: bookUid,
+      now: now,
+      onSettled: _jobs.prune,
+    ),
   );
 
   VideoRemoteJob? operator [](String id) => _jobs[id];

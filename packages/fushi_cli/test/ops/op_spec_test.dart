@@ -805,10 +805,10 @@ void main() {
       expect(tasks.length, 3, reason: '可淘汰性变了要持有方调 prune');
       tasks.prune();
       expect(tasks.length, 2);
-      expect(tasks[runningId.value], same(running));
-      expect(tasks[finished[1].value], isNull);
-      tasks.removeWhere((List<String> task) => identical(task, running));
-      expect(tasks[runningId.value], isNull);
+      expect(tasks[runningId.value], isNull, reason: '它结束了，又是最早登记的');
+      expect(tasks[finished[1].value], isNotNull);
+      tasks.removeWhere((List<String> task) => task.first == 'done');
+      expect(tasks.length, 0);
 
       // 按时间过期：登记满 maxAge 的条目查不到，也不计入 length / values。
       DateTime now = DateTime.utc(2026, 11, 29, 12);
