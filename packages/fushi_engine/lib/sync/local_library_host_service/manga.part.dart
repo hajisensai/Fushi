@@ -585,32 +585,96 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   }
 
   /// 章级阅读进度（[MangaChapterProgressHost]，拍板 design-ic-manga-chapter-progress）：漫画
-  /// [bookKey] 的全部 `manga_chapter_states`。书不在库 / 不是漫画 → null。
+  /// [bookKey] 的全部 `manga_chapter_states`。书不在库时回它的 progress-only 章记录
+  /// （[ProgressOnlyMangaChapterHost]，v184）；两样都没有 → null（端点 404）。
   @override
   Future<Map<String, RemoteMangaChapterState>?> readMangaChapterProgress(
     String bookKey,
   ) async {
+    if (bookKey.isEmpty) return null;
+    await _ensureProgressOnlyAdopted();
     final EpubBookRow? row = await _mangaRowOrNull(bookKey);
-    if (row == null) return null;
-    return readMangaChapterStates(_db, row.uid);
+    if (row != null) return readMangaChapterStates(_db, row.uid);
+    final Map<String, RemoteMangaChapterState> record =
+        await readProgressOnlyMangaChapterStates(_db, bookKey);
+    return record.isEmpty ? null : record;
   }
 
-  /// 按章 LWW 合并对端上报的章状态（[landMangaChapterStates]，一个事务内读-比较-写），返回合并后的
-  /// 全部章状态。书不在库 / 不是漫画 → null，不写孤儿行（同书进度 `putBookProgressChecked`）。
+  /// 按章 LWW 合并对端上报的章状态，返回合并后的全部章状态；书不在库时更新已有的
+  /// progress-only 记录，但不新建（[mergeMangaChapterProgressChecked] 的
+  /// `createProgressOnly: false`）。都没有 → null，不写孤儿行。
   @override
   Future<Map<String, RemoteMangaChapterState>?> mergeMangaChapterProgress(
     String bookKey,
     Map<String, RemoteMangaChapterState> incoming,
-  ) async {
-    final EpubBookRow? row = await _mangaRowOrNull(bookKey);
-    if (row == null) return null;
-    await landMangaChapterStates(
-      _db,
-      bookUid: row.uid,
-      incoming: incoming,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+  ) async => (await mergeMangaChapterProgressChecked(
+    bookKey,
+    incoming,
+    createProgressOnly: false,
+  )).states;
+
+  /// [ProgressOnlyMangaChapterHost]：一把窄锁 + 一个事务内判定「落进书库条目 / 落进记录 / 新建记录 /
+  /// 不写」并写下（上限计数与新建原子）。书在库 → 落进它的 `manga_chapter_states`
+  /// （[landMangaChapterStates]）；不在库 → 落进 progress-only 记录（[landProgressOnlyMangaChapters]，
+  /// 同一个按章 LWW）。
+  @override
+  Future<MangaChapterProgressMerge> mergeMangaChapterProgressChecked(
+    String bookKey,
+    Map<String, RemoteMangaChapterState> incoming, {
+    required bool createProgressOnly,
+    String title = '',
+  }) async {
+    if (bookKey.isEmpty) return const MangaChapterProgressMerge.missing();
+    await _ensureProgressOnlyAdopted();
+    late MangaChapterProgressMerge outcome;
+    await _runSyncStateExclusive(
+      () => _db.transaction(() async {
+        final int nowMs = DateTime.now().millisecondsSinceEpoch;
+        final EpubBookRow? row = await _mangaRowOrNull(bookKey);
+        if (row != null) {
+          await landMangaChapterStates(
+            _db,
+            bookUid: row.uid,
+            incoming: incoming,
+            nowMs: nowMs,
+          );
+          outcome = MangaChapterProgressMerge.merged(
+            await readMangaChapterStates(_db, row.uid),
+          );
+          return;
+        }
+        if (await _db.getProgressOnlyMangaSeries(bookKey) == null) {
+          if (incoming.isEmpty) {
+            outcome = const MangaChapterProgressMerge.missing();
+            return;
+          }
+          switch (await _progressOnlyCreation(requested: createProgressOnly)) {
+            case _ProgressOnlyCreation.allowed:
+              break;
+            case _ProgressOnlyCreation.notRequested:
+              outcome = const MangaChapterProgressMerge.missing();
+              return;
+            case _ProgressOnlyCreation.limitReached:
+              outcome = const MangaChapterProgressMerge.limitReached();
+              return;
+          }
+        }
+        await landProgressOnlyMangaChapters(
+          _db,
+          bookKey: bookKey,
+          title: title,
+          incoming: incoming,
+          nowMs: nowMs,
+          createdAtMs: nowMs,
+        );
+        final Map<String, RemoteMangaChapterState> record =
+            await readProgressOnlyMangaChapterStates(_db, bookKey);
+        outcome = record.isEmpty
+            ? const MangaChapterProgressMerge.missing()
+            : MangaChapterProgressMerge.merged(record);
+      }),
     );
-    return readMangaChapterStates(_db, row.uid);
+    return outcome;
   }
 
   /// [_requireMangaRow] 的「没有就 null」版（uid 为空的行也当没有：章状态按 uid 记）。

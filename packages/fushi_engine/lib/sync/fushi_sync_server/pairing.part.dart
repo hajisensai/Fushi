@@ -671,13 +671,17 @@ extension _FushiSyncServerPairing on FushiSyncServer {
         // 互联标签同步（`/api/library/tags`）。老 host 无此字段 / false → client
         // 跳过标签维度（下载时搬一次标签的旧行为不受影响）。
         'tags': _libraryService is TagSyncHost,
-        // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。app host 接了 PDF 导入器 →
-        // true；无头服务端没有 PDF 渲染引擎 → false。老 host 无此字段 → client
-        // 不推 PDF（老 host 会把 PDF 当 EPUB 导入、必然失败）。
         // 替 client 记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录，
         // 设计稿 docs/specs/2026-11-28-progress-only-books-design.md）。老 host 无此
         // 字段 → client 不把本机独有的有声书 / 视频算进进度 sweep，并提示升级对端。
         kLiveLibraryProgressOnlyCapability: _libraryService is ProgressOnlyHost,
+        // 同上，在线源（Mihon / 网页 / 旧 Aidoku）章节式漫画的每章状态（同一设计稿
+        // §7）。老 host 无此字段 → client 不对本机的在线源漫画发章级请求，并提示升级。
+        kLiveLibraryProgressOnlyMangaChaptersCapability:
+            _libraryService is ProgressOnlyMangaChapterHost,
+        // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。app host 接了 PDF 导入器 →
+        // true；无头服务端没有 PDF 渲染引擎 → false。老 host 无此字段 → client
+        // 不推 PDF（老 host 会把 PDF 当 EPUB 导入、必然失败）。
         kLiveLibraryPdfBooksCapability: switch (_libraryService) {
           final PdfBookImportHost host => host.acceptsPdfBooks,
           _ => false,

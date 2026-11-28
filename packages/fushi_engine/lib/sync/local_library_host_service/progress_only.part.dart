@@ -153,6 +153,17 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
             createdAtMs: r.createdAt,
             positionMs: r.positionMs,
           ),
+      for (final ProgressOnlyMangaSeriesSummary s
+          in await _db.getProgressOnlyMangaSeriesSummaries())
+        ProgressOnlyRecordInfo(
+          kind: ProgressOnlyRecordKind.mangaChapters,
+          key: s.bookKey,
+          updatedAtMs: s.updatedAt,
+          createdAtMs: s.createdAt,
+          title: s.title,
+          chapterCount: s.chapterCount,
+          readChapterCount: s.readChapterCount,
+        ),
     ];
     out.sort(
       (ProgressOnlyRecordInfo a, ProgressOnlyRecordInfo b) =>
@@ -169,10 +180,20 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
     late int deleted;
     // 与写入同一把窄锁：删除不插进某条 PUT 的读-比较-写中间。
     await _runSyncStateExclusive(() async {
-      final ProgressOnlyPositionKind? positionKind = kind.positionKind;
-      deleted = positionKind == null
-          ? await _db.deleteProgressOnlyBook(key)
-          : await _db.deleteProgressOnlyPosition(positionKind, key);
+      deleted = switch (kind) {
+        ProgressOnlyRecordKind.book => await _db.deleteProgressOnlyBook(key),
+        ProgressOnlyRecordKind.audiobook =>
+          await _db.deleteProgressOnlyPosition(
+            ProgressOnlyPositionKind.audiobook,
+            key,
+          ),
+        ProgressOnlyRecordKind.video => await _db.deleteProgressOnlyPosition(
+          ProgressOnlyPositionKind.video,
+          key,
+        ),
+        ProgressOnlyRecordKind.mangaChapters =>
+          await _db.deleteProgressOnlyMangaSeries(key),
+      };
     });
     return deleted > 0;
   }

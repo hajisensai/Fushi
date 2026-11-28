@@ -178,6 +178,7 @@ abstract class _LocalLibraryHostBase
         BookProgressBatchHost,
         MangaLibraryHost,
         MangaChapterProgressHost,
+        ProgressOnlyMangaChapterHost,
         LivePositionWriteHost,
         PdfBookImportHost,
         DeletionTombstoneHost,
