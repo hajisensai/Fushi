@@ -277,7 +277,7 @@ void main() {
       expect(utf8.decode(br), 'AUDIO');
     });
 
-    test('缺 token 401、错 token 403、下标越界 404、释放流票后作废', () async {
+    test('缺 token / 错 token 403、下标越界 404、释放流票后作废', () async {
       final Map<String, Object?> json = await streamUrl();
       final RemoteVideoStreamUrls urls = RemoteVideoStreamUrls.fromJson(json);
       final Uri good = Uri.parse(urls.externalAudioTracks[0].url);
@@ -287,7 +287,7 @@ void main() {
         withQuery(<String, String>{'n': '0'}).toString(),
         basic: false,
       );
-      expect(missing, 401);
+      expect(missing, 403);
       final (int wrong, _) = await _get(
         withQuery(<String, String>{'token': 'nope', 'n': '0'}).toString(),
         basic: false,

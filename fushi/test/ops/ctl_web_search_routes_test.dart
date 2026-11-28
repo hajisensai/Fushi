@@ -162,6 +162,60 @@ void main() {
       expect(env.grants, 1, reason: '同意过就不再写');
       expect(env.searchRequests, hasLength(2));
     });
+
+    test('参数错误的 400 先于同意门：坏参数的调用不记同意、不发请求', () async {
+      Matcher bad(String message) => throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 400)
+            .having((CtlFailure f) => f.message, 'message', message),
+      );
+      Future<Object?> raw(String pattern, Map<String, Object?> body) =>
+          env.call(pattern, body);
+      final String search = WebSearchOps.search.pattern;
+      final String read = WebSearchOps.read.pattern;
+      // 没同意、也没带 confirm：先报参数错误，而不是先要同意。
+      await expectLater(raw(search, <String, Object?>{}), bad('query 缺失'));
+      await expectLater(
+        raw(search, <String, Object?>{'query': '  '}),
+        bad('query 缺失'),
+      );
+      // 带了 confirm 的坏调用：照样 400，同意不记。
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'limit': 0,
+          'confirm': true,
+        }),
+        bad('limit 必须为正'),
+      );
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'limit': 2.9,
+          'confirm': true,
+        }),
+        bad('limit 必须是整数'),
+      );
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'engine': 'other',
+          'confirm': true,
+        }),
+        bad('未知参数：engine'),
+      );
+      await expectLater(
+        raw(read, <String, Object?>{'id': 'r1', 'offset': -1, 'confirm': true}),
+        bad('offset 不能为负'),
+      );
+      expect(env.grants, 0);
+      expect(env.searchRequests, isEmpty);
+      // 参数没问题才轮到同意门。
+      await expectLater(
+        raw(search, <String, Object?>{'query': 'x', 'limit': 3}),
+        _fails('consent_required'),
+      );
+    });
   });
 
   group('web.search', () {
@@ -204,14 +258,17 @@ void main() {
         env.searchRequests[1].queryParameters['count'],
         '${WebSearchOps.maxLimit}',
       );
-      // HTTP 直连的数字按 CtlCall.optInt 截断（迁移到 OpSpec 之前的行为）。
-      await env.call(WebSearchOps.search.pattern, <String, Object?>{
-        'query': 'd',
-        'limit': 2.9,
-      });
-      expect(env.searchRequests[2].queryParameters['count'], '2');
+      // 小数不截断：直接 400，不发请求。
+      await expectLater(
+        env.call(WebSearchOps.search.pattern, <String, Object?>{
+          'query': 'd',
+          'limit': 2.9,
+        }),
+        _fails('bad_request'),
+      );
       await expectLater(env.search('c', limit: 0), _fails('bad_request'));
       await expectLater(env.search('  '), _fails('bad_request'));
+      expect(env.searchRequests, hasLength(2));
     });
   });
 

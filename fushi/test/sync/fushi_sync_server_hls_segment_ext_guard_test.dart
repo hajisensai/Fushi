@@ -291,7 +291,7 @@ void main() {
         playlistUrl.resolve('$kTranscodeSegmentPathSuffix?n=0'),
       );
       final HttpClientResponse badRes = await bad.close();
-      expect(badRes.statusCode, 401, reason: '没 token 仍是 401，门没被放开');
+      expect(badRes.statusCode, 403, reason: '没 token 过不了票据门，门没被放开');
       await badRes.drain<void>();
     });
   });

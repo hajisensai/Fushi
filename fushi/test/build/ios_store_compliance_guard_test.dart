@@ -427,7 +427,7 @@ void main() {
           'StoreRestrictedCapability.externalDiscovery.isAvailable;'
           'finalbooluserServerSources='
           'userConfiguredServersAvailable&&isPreferencesReady;'
-          'return_mediaDiscoveryService=MediaDiscoveryService('
+          'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
           'if(builtInSources)..._builtInDiscoverySources(),'
           'if(userServerSources)..._userServerDiscoverySources(),],);',

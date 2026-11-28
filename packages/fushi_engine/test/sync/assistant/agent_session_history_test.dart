@@ -2,6 +2,15 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        CtlFailure,
+        FushiOp,
+        OpArgs,
+        OpRisk,
+        OpSpec,
+        OpTaskStatus,
+        OpTaskWatcher;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
@@ -11,6 +20,8 @@ import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
@@ -67,6 +78,33 @@ class _HangingLlm implements AgentLlm {
         toolCalls: const <AiChatToolCall>[],
         usage: const AiChatUsage(inputTokens: 1, outputTokens: 1),
       ),
+    );
+  }
+}
+
+/// 第 n 次请求（1 起）等 [gates] 里对应的闸放开才答（模拟一轮正在跑）。
+class _GatedLlm implements AgentLlm {
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+  final List<List<AiChatMessage>> seen = <List<AiChatMessage>>[];
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    seen.add(List<AiChatMessage>.of(messages));
+    final int n = seen.length;
+    await gates[n]?.future;
+    return AiChatTurn(
+      text: 'g$n',
+      toolCalls: const <AiChatToolCall>[],
+      usage: const AiChatUsage(inputTokens: 1, outputTokens: 1),
     );
   }
 }
@@ -174,6 +212,35 @@ const HostAssistantCaller _phone = HostAssistantCaller(peerToken: 'tok-phone');
 const HostAssistantCaller _tablet = HostAssistantCaller(
   peerToken: 'tok-tablet',
 );
+
+/// 端点表的门要的「认人」：`x-test-peer` 头里是设备口令就是那台已配对设备，没有这个头就是共享口令
+/// （认得出是合法调用方、认不出是哪台设备）。
+class _Authority implements InterconnectGateAuthority {
+  final LibraryMediaStreams _streams = LibraryMediaStreams(now: DateTime.now);
+
+  @override
+  bool get tlsEnabled => false;
+
+  @override
+  Future<InterconnectCaller?> authenticate(shelf.Request request) async {
+    final String? peer = request.headers['x-test-peer'];
+    return InterconnectCaller(
+      credentialFingerprint: 'fp-${peer ?? 'shared'}',
+      password: peer ?? 'shared',
+      sharedCredential: peer == null,
+      isPairedPeer: () async => peer != null,
+    );
+  }
+
+  @override
+  InterconnectRequest request(shelf.Request raw, String path) =>
+      InterconnectRequest(
+        raw: raw,
+        path: path,
+        hostId: null,
+        streams: _streams,
+      );
+}
 
 Future<void> _until(bool Function() ready) async {
   for (int i = 0; i < 200; i++) {
@@ -457,46 +524,459 @@ void main() {
     expect(history.rows, isEmpty, reason: '关闭收尾不把删掉的会话写回');
   });
 
+  group('续接时重新盯存档里仍是 running 的长任务', () {
+    const OpSpec job = OpSpec(
+      id: 'download.add',
+      method: 'POST',
+      pattern: '/api/admin/downloads',
+      summary: 'Start a download.',
+      risk: OpRisk.irreversible,
+      longRunning: true,
+    );
+    // 另一个操作：它的任务与 [job] 的任务可以同名（各自的登记表里才唯一）。
+    const OpSpec otherJob = OpSpec(
+      id: 'download.verify',
+      method: 'POST',
+      pattern: '/api/admin/downloads/verify',
+      summary: 'Verify a download.',
+      risk: OpRisk.irreversible,
+      longRunning: true,
+    );
+    late Future<OpTaskStatus> Function(String taskId) status;
+    late Future<OpTaskStatus> Function(String opId, String taskId) statusOf;
+    late int reads;
+    late List<OpTaskWatcher> watchers;
+
+    setUp(() {
+      reads = 0;
+      watchers = <OpTaskWatcher>[];
+      statusOf = (String opId, String taskId) => status(taskId);
+    });
+
+    // 与真实装配同形：每开一场会话一个工具箱 / 一个轮询，会话关闭时停掉。
+    AgentAssistantHost taskHost({AgentLlm? model}) => AgentAssistantHost(
+      blocker: () async => null,
+      source: 'test',
+      history: history,
+      live: live,
+      newSessionId: () => 'rm${nextId++}',
+      open: (String locale) async {
+        final Map<String, FushiOp> ops = <String, FushiOp>{
+          for (final OpSpec spec in <OpSpec>[job, otherJob])
+            spec.id: spec.bind(
+              handler: (OpArgs args) async => null,
+              taskStatus: (String taskId) {
+                reads++;
+                return statusOf(spec.id, taskId);
+              },
+            ),
+        };
+        final OpTaskWatcher tasks = OpTaskWatcher(
+          opOf: (String id) => ops[id],
+          pollInterval: const Duration(milliseconds: 5),
+        );
+        watchers.add(tasks);
+        return AgentSessionParts(
+          llm: model ?? llm,
+          toolbox: _Toolbox(),
+          tasks: tasks,
+          release: tasks.dispose,
+        );
+      },
+    );
+
+    /// 说过一句、存档里带一条仍是 running 的长任务条目的 rm1（任务是那场对话里
+    /// 起的，存档时还没结束）。[alsoOtherOp]：另一个操作起的同名任务也还在跑。
+    Future<void> archiveWithRunningTask(
+      AgentAssistantHost h, {
+      bool alsoOtherOp = false,
+    }) async {
+      await (await talk(h, _phone, '下第三集')).close();
+      final AgentArchivedSession row = history.rows['rm1']!;
+      history.rows['rm1'] = AgentArchivedSession(
+        id: row.id,
+        title: row.title,
+        scene: row.scene,
+        originPeerId: row.originPeerId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        totalTokens: row.totalTokens,
+        payload: <String, Object?>{
+          ...row.payload,
+          'entries': <Object?>[
+            ...row.payload['entries']! as List,
+            <String, Object?>{
+              'id': 'rm1-task',
+              'kind': 'toolCall',
+              'createdAt': 1,
+              'toolName': 'download.add',
+              'status': 'done',
+              'taskId': 't1',
+              'taskState': 'running',
+            },
+            if (alsoOtherOp)
+              <String, Object?>{
+                'id': 'rm1-task2',
+                'kind': 'toolCall',
+                'createdAt': 2,
+                'toolName': 'download.verify',
+                'status': 'done',
+                'taskId': 't1',
+                'taskState': 'running',
+              },
+          ],
+        },
+      );
+    }
+
+    /// 等真实时间（轮询按毫秒间隔走，[_until] 的零延时循环等不到下一拍）。
+    Future<void> waitFor(bool Function() ready) async {
+      for (int i = 0; i < 1000; i++) {
+        if (ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      fail('condition never became true');
+    }
+
+    Future<HostAssistantSession> resume(AgentAssistantHost h) => h.resume(
+      kHostAssistantFeatureAgent,
+      'rm1',
+      locale: 'zh',
+      caller: _phone,
+    );
+
+    Map<String, Object?> entryOf(List<Object?> entries, String id) =>
+        Map<String, Object?>.from(
+          entries.firstWhere((Object? e) => (e! as Map)['id'] == id)! as Map,
+        );
+
+    String? archivedTaskState([String entryId = 'rm1-task']) =>
+        entryOf(
+              history.rows['rm1']!.payload['entries']! as List,
+              entryId,
+            )['taskState']
+            as String?;
+
+    List<Map<String, Object?>> noticesOf(HostAssistantSession s) =>
+        <Map<String, Object?>>[
+          for (final Object? e in s.snapshot()['entries']! as List)
+            if ((e! as Map)['errorCode'] == AgentStopCode.taskFinished)
+              Map<String, Object?>.from(e as Map),
+        ];
+
+    test('任务在存档后结束：续接后条目进终态、插通知、自动续一轮并落盘', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'ep3.mkv downloaded',
+      );
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:a2'),
+      );
+      expect(
+        entryOf(
+          resumed.snapshot()['entries']! as List,
+          'rm1-task',
+        )['taskState'],
+        'done',
+      );
+      final Map<String, Object?> notice = noticesOf(resumed).single;
+      expect(notice['toolName'], 'download.add');
+      expect(notice['status'], 'done');
+      expect(notice['text'], 'ep3.mkv downloaded');
+      expect(llm.seen, hasLength(2), reason: '没有客户端动作也续了一轮');
+      expect(
+        llm.seen.last.last.content,
+        allOf(contains('Background task update'), contains('t1')),
+      );
+      // 落盘：存档里那条不再是 running，下次续接不会再问一遍。
+      await waitFor(() => archivedTaskState() == 'done');
+      await resumed.close();
+      final int readsAtClose = reads;
+      final HostAssistantSession again = await resume(h);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose, reason: '已是终态的任务不再盯');
+      expect(llm.seen, hasLength(2));
+      await again.close();
+    });
+
+    test('任务已不存在（host 重启后任务表清空 → 状态路由 404）：按失败收尾、续一轮并落盘', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async =>
+          throw CtlFailure.notFound('no task $taskId');
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:a2'),
+      );
+      expect(
+        entryOf(
+          resumed.snapshot()['entries']! as List,
+          'rm1-task',
+        )['taskState'],
+        'failed',
+      );
+      expect(noticesOf(resumed).single['status'], 'failed');
+      expect(noticesOf(resumed).single['text'], 'no task t1');
+      await waitFor(() => archivedTaskState() == 'failed');
+      await resumed.close();
+    });
+
+    test('任务还在跑：续接两次（同一台设备接管）只有一条轮询；结束只续一轮；关闭后不再轮询', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      bool terminal = false;
+      status = (String taskId) async =>
+          OpTaskStatus(terminal: terminal, succeeded: true, summary: 'ok');
+      final HostAssistantSession first = await resume(h);
+      await waitFor(() => reads >= 2);
+      expect(noticesOf(first), isEmpty);
+      // 还盯着时同一台设备又续接：旧连接被接管，它那条轮询随之停掉。
+      final HostAssistantSession second = await resume(h);
+      expect((first as AgentAssistantHostSession).isClosed, isTrue);
+      // watchers：[开那场, 第一次续接, 第二次续接]。
+      expect(
+        <int>[for (final OpTaskWatcher w in watchers) w.watchCount],
+        <int>[0, 0, 1],
+      );
+      expect(llm.seen, hasLength(1), reason: '任务没结束，不发模型请求');
+
+      terminal = true;
+      await waitFor(
+        () =>
+            second.snapshot()['running'] == false &&
+            _texts(second).contains('assistant:a2'),
+      );
+      expect(noticesOf(second), hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(llm.seen, hasLength(2), reason: '同一个任务只续一轮');
+
+      await second.close();
+      final int readsAtClose = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose);
+      expect(watchers.every((OpTaskWatcher w) => w.watchCount == 0), isTrue);
+    });
+
+    test('两个操作的同名任务并存（同一本书的标注与生成）：续接后两条都被盯，各按各的结局收尾', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h, alsoOtherOp: true);
+      final Set<String> finished = <String>{};
+      statusOf = (String opId, String taskId) async => OpTaskStatus(
+        terminal: finished.contains(opId),
+        succeeded: opId == 'download.add',
+        summary: '$opId $taskId',
+      );
+      final HostAssistantSession resumed = await resume(h);
+      expect(watchers.last.watchCount, 2, reason: '同名但不是同一个任务');
+
+      // 先结束的是另一个操作的那条：只有它进终态，同名的另一条还在盯。
+      finished.add('download.verify');
+      await waitFor(() => archivedTaskState('rm1-task2') == 'failed');
+      expect(archivedTaskState(), 'running');
+      expect(watchers.last.watchCount, 1);
+      expect(noticesOf(resumed).single['toolName'], 'download.verify');
+
+      finished.add('download.add');
+      await waitFor(() => archivedTaskState() == 'done');
+      expect(archivedTaskState('rm1-task2'), 'failed');
+      expect(
+        <String>[
+          for (final Map<String, Object?> n in noticesOf(resumed))
+            '${n['toolName']} ${n['status']} ${n['text']}',
+        ],
+        <String>[
+          'download.verify failed download.verify t1',
+          'download.add done download.add t1',
+        ],
+      );
+      await waitFor(() => resumed.snapshot()['running'] == false);
+      await resumed.close();
+    });
+
+    test('自动续轮正在跑时客户端说的话排在它后面；自己的上一句没跑完时再说照旧忽略', () async {
+      final _GatedLlm gated = _GatedLlm();
+      final AgentAssistantHost h = taskHost(model: gated);
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'ep3.mkv downloaded',
+      );
+      // 第 2 次请求 = 续接后的自动续轮，第 3 次 = 排队的那句话。
+      gated.gates[2] = Completer<void>();
+      gated.gates[3] = Completer<void>();
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(() => gated.seen.length == 2);
+      expect(resumed.snapshot()['running'], isTrue);
+
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '顺便补字幕'});
+      // 已有一句在排队：再说一句是「自己的上一句没跑完」，照旧忽略。
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '第二句'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(gated.seen, hasLength(2), reason: '续轮没结束，排队的话还没发');
+      expect(_texts(resumed), isNot(contains('user:顺便补字幕')));
+
+      gated.gates[2]!.complete();
+      await waitFor(() => gated.seen.length == 3);
+      expect(
+        _texts(resumed),
+        containsAllInOrder(<String>['assistant:g2', 'user:顺便补字幕']),
+      );
+      expect(gated.seen[2].last.content, contains('顺便补字幕'));
+      // 这句正在跑：再说一句照旧忽略。
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '第三句'});
+      gated.gates[3]!.complete();
+      await waitFor(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:g3'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(gated.seen, hasLength(3));
+      expect(
+        _texts(resumed).where((String t) => t.startsWith('user:')),
+        <String>['user:下第三集', 'user:顺便补字幕'],
+      );
+      // 排队的那句也落了盘。
+      await waitFor(
+        () => (history.rows['rm1']!.payload['entries']! as List).any(
+          (Object? e) => (e! as Map)['text'] == '顺便补字幕',
+        ),
+      );
+      await resumed.close();
+    });
+
+    /// 续接 rm1（任务已结束）、自动续轮卡在第 2 次模型请求上时，客户端排上一句话。
+    Future<(HostAssistantSession, _GatedLlm)> queueBehindTaskTurn() async {
+      final _GatedLlm gated = _GatedLlm();
+      final AgentAssistantHost h = taskHost(model: gated);
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'ep3.mkv downloaded',
+      );
+      gated.gates[2] = Completer<void>();
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(() => gated.seen.length == 2);
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '顺便补字幕'});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(gated.seen, hasLength(2));
+      return (resumed, gated);
+    }
+
+    bool archived(String text) =>
+        (history.rows['rm1']!.payload['entries']! as List).any(
+          (Object? e) => (e! as Map)['text'] == text,
+        );
+
+    test('排队中关闭会话：排队的那句话不再发模型请求（也就不执行任何工具）、不进存档，'
+        '会话让出后别处可以再开', () async {
+      final (HostAssistantSession resumed, _GatedLlm gated) =
+          await queueBehindTaskTurn();
+      await resumed.close();
+      expect(live.contains('rm1'), isFalse);
+      // 被关掉的续轮此刻才从模型请求里回来：它停下，排队的那句不得接着起一轮。
+      gated.gates[2]!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(gated.seen, hasLength(2), reason: '已关闭的会话上不得再有模型请求');
+      expect(archived('顺便补字幕'), isFalse);
+    });
+
+    test('排队中按停止：续轮停下，排队的那句话作废；之后再说一句照常', () async {
+      final (HostAssistantSession resumed, _GatedLlm gated) =
+          await queueBehindTaskTurn();
+      await resumed.act(<String, Object?>{'type': 'cancel'});
+      gated.gates[2]!.complete();
+      await waitFor(() => resumed.snapshot()['running'] == false);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(gated.seen, hasLength(2), reason: '按了停止：排队的话不发');
+      expect(_texts(resumed), isNot(contains('user:顺便补字幕')));
+
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '现在继续'});
+      await waitFor(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:g3'),
+      );
+      expect(gated.seen, hasLength(3));
+      expect(gated.seen[2].last.content, contains('现在继续'));
+      await resumed.close();
+      expect(archived('顺便补字幕'), isFalse);
+      expect(archived('现在继续'), isTrue);
+    });
+
+    test('还在跑的任务：关闭会话（没等到结束）后不再轮询，条目留在 running 等下次续接', () async {
+      final AgentAssistantHost h = taskHost();
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(terminal: false);
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(() => reads >= 2);
+      await resumed.close();
+      final int readsAtClose = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtClose);
+      expect(llm.seen, hasLength(1));
+      expect(archivedTaskState(), 'running');
+    });
+  });
+
   group('路由', () {
+    // 走端点表：history 的「要已配对设备」是表上的门，不是 handler 里的判断。
     Future<shelf.Response> call(
-      HostAssistantSessions sessions,
+      HostAssistantInterconnectModule module,
       String method,
       String path, {
       Object? body,
       HostAssistantCaller caller = HostAssistantCaller.anonymous,
-    }) => handleHostAssistantRequest(
-      sessions,
-      shelf.Request(
-        method,
-        Uri.parse('http://host$path'),
-        body: body == null ? null : jsonEncode(body),
-      ),
-      method,
-      Uri.parse(path).path,
-      caller: caller,
-    );
+    }) async {
+      final String? peer = caller.peerToken;
+      final shelf.Response? res =
+          await InterconnectModuleTable(<InterconnectHostModule>[module]).serve(
+            shelf.Request(
+              method,
+              Uri.parse('http://host$path'),
+              headers: <String, String>{'x-test-peer': ?peer},
+              body: body == null ? null : jsonEncode(body),
+            ),
+            Uri.parse(path).path,
+            _Authority(),
+          );
+      return res!;
+    }
 
     test('history：403 / 200 / PATCH / DELETE；resume 未知 404、别人的 404', () async {
       final AgentAssistantHost h = host();
-      final HostAssistantSessions sessions = HostAssistantSessions(
-        CompositeHostAssistantProvider(<String, HostAssistantProvider>{
-          kHostAssistantFeatureAgent: h,
-        }),
-      );
+      final HostAssistantInterconnectModule module =
+          HostAssistantInterconnectModule(
+            CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+              kHostAssistantFeatureAgent: h,
+            }),
+          );
+      final HostAssistantSessions sessions = module.sessions!;
       await (await talk(h, _phone, '路由里的')).close();
 
       final shelf.Response anon = await call(
-        sessions,
+        module,
         'GET',
         '/api/assistant/history?feature=agent',
       );
       expect(anon.statusCode, 403);
-      expect(jsonDecode(await anon.readAsString()), <String, Object?>{
-        'error': 'paired_peer_required',
-      });
+      expect(
+        InterconnectDenial.parseBody(await anon.readAsString()),
+        InterconnectDenial.pairedPeerRequired,
+      );
 
       final shelf.Response listed = await call(
-        sessions,
+        module,
         'GET',
         '/api/assistant/history?feature=agent',
         caller: _phone,
@@ -509,7 +989,7 @@ void main() {
 
       expect(
         (await call(
-          sessions,
+          module,
           'GET',
           '/api/assistant/history?feature=videoAcquire',
           caller: _phone,
@@ -519,7 +999,7 @@ void main() {
       );
 
       final shelf.Response renamed = await call(
-        sessions,
+        module,
         'PATCH',
         '/api/assistant/history/rm1',
         body: <String, Object?>{'feature': 'agent', 'title': '改过'},
@@ -529,7 +1009,7 @@ void main() {
       expect(history.rows['rm1']!.title, '改过');
 
       final shelf.Response resumed = await call(
-        sessions,
+        module,
         'POST',
         '/api/assistant/sessions',
         body: <String, Object?>{
@@ -548,7 +1028,7 @@ void main() {
 
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'rm1'},
@@ -558,7 +1038,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'nope'},
@@ -568,7 +1048,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': '../x'},
@@ -577,8 +1057,24 @@ void main() {
         400,
       );
 
+      // 续接要已配对设备：这条要求由请求体决定，判在门的凭证上——共享口令进不了服务，回与历史路由
+      // 同一种 403（连「这场会话在不在」都问不出来）。
+      for (final String resume in <String>['rm1', 'nope']) {
+        final shelf.Response refused = await call(
+          module,
+          'POST',
+          '/api/assistant/sessions',
+          body: <String, Object?>{'feature': 'agent', 'resume': resume},
+        );
+        expect(refused.statusCode, 403, reason: resume);
+        expect(
+          (jsonDecode(await refused.readAsString()) as Map)['error'],
+          'paired_peer_required',
+        );
+      }
+
       final shelf.Response deleted = await call(
-        sessions,
+        module,
         'DELETE',
         '/api/assistant/history/rm1?feature=agent',
         caller: _phone,
@@ -588,12 +1084,12 @@ void main() {
     });
 
     test('老装配（无存档）：history 404，resume 404，普通开会话照旧', () async {
-      final HostAssistantSessions sessions = HostAssistantSessions(
-        host(withHistory: false),
-      );
+      final HostAssistantInterconnectModule module =
+          HostAssistantInterconnectModule(host(withHistory: false));
+      final HostAssistantSessions sessions = module.sessions!;
       expect(
         (await call(
-          sessions,
+          module,
           'GET',
           '/api/assistant/history?feature=agent',
           caller: _phone,
@@ -602,7 +1098,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'rm1'},
@@ -611,7 +1107,7 @@ void main() {
         404,
       );
       final shelf.Response opened = await call(
-        sessions,
+        module,
         'POST',
         '/api/assistant/sessions',
         body: <String, Object?>{'feature': 'agent', 'locale': 'zh'},

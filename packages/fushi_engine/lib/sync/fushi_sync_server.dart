@@ -68,6 +68,8 @@ import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
+import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
@@ -90,7 +92,6 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
-import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
@@ -139,9 +140,11 @@ part 'fushi_sync_server/host_routes.part.dart';
 ///   升级前已配对的老设备保留兼容。视频流 / 原盘 / 查词音频等派生凭据记签发凭据，
 ///   签发凭据被吊销即连带作废。
 /// - 端点只有一张表（[InterconnectModuleTable]，服务器自带的部分在 host_routes.part）：每条
-///   [InterconnectRoute] 写明方法集、路径模式与信任级 [InterconnectTrust]。免 Basic 的只有声明了
-///   `pairingBootstrap` / `reachabilityProbe` / `urlTicket` / `queryTicketOrCredential` 的那几条
-///   （路径 × 方法），各自的门（配对窗口 / URL 票据 / query 凭据）写在声明里。
+///   [InterconnectRoute] 写明方法集、路径模式、门 [InterconnectGate]（票据校验器、已配对设备 /
+///   「我的设备」信任级）与它属于哪个功能 [InterconnectFeature]（装没装、是否要求 TLS，每个功能只声明
+///   一遍）。门由表按固定顺序执行，handler 只收门产出的凭证与表取好的功能对象，请求里的凭据头已摘掉；
+///   拒绝回包只有 [InterconnectDenial] 的 `{error, message}` 一种格式，只有表造得出来。免 Basic 的只有声明了票据门 /
+///   匿名门的那几条（路径 × 方法）。
 /// - 配对请求来源（局域网 / P2P / 公网含反代）由 pairing.part 的 `_RequestOrigin`
 ///   一处分类：带转发头的请求不算局域网；PIN 失败按来源类别计预算。
 /// - 请求体一律有界读取，超限回 413。
@@ -346,10 +349,10 @@ class _CredentialSnapshot {
            Uint8List.fromList(utf8.encode(dictionaryMediaKeyFor(t))),
        ]);
 
-  /// 带稳定 deviceId 配上的设备 token：过 `_validateAuth` 也过 `_validatePeerAuth`。
+  /// 带稳定 deviceId 配上的设备 token：过普通鉴权，也过「已配对设备」门（`_isPairedPeerToken`）。
   final Set<String> peerTokens;
 
-  /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过 `_validateAuth`。
+  /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_identifyCredential`），认得出是哪台设备、但不到已配对设备信任级。
   /// 只有 [FushiSyncServer.pairedPeerCredentialsProvider] 能区分出来。
   final Set<String> legacyPeerTokens;
 
@@ -565,6 +568,7 @@ class FushiSyncServer {
     HostDownloadHost? downloads,
     HostTorrentEngine? torrentEngine,
     HostAssistantProvider? assistant,
+    EngineMusicLibraryHost? musicLibrary,
     List<InterconnectHostModule> modules = const <InterconnectHostModule>[],
     SecurityContext? securityContext,
     String? hostFingerprint,
@@ -604,8 +608,9 @@ class FushiSyncServer {
        _historyService = historyService,
        _libraryService = libraryService,
        _screenOcr = screenOcr,
-       // 构造参数带进来的模块（前六个是迁进模块层的既有功能，构造参数保留为装配糖，未接线时模块照样占住
-       // 路径、回 404）。它们与服务器自带的模块排成一张表（[_modules]，见 host_routes.part.dart）。
+       // 构造参数带进来的模块（前七个是服务器无条件登记的功能，构造参数只给它们的 host：未接线时模块
+       // 照样占住路径、回 404，不会落进 WebDAV 文件树）。它们与服务器自带的模块排成一张表（[_modules]，
+       // 见 host_routes.part.dart）。
        _injectedModules = <InterconnectHostModule>[
          MangaOcrInterconnectModule(mangaOcrJobs),
          HostJobsInterconnectModule(hostJobs),
@@ -613,6 +618,7 @@ class FushiSyncServer {
          HostTorrentEngineInterconnectModule(torrentEngine),
          HostSubscriptionsInterconnectModule(subscriptions),
          HostAssistantInterconnectModule(assistant),
+         MusicLibraryHostModule(musicLibrary),
          ...modules,
          // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一项可选能力（同
          // [BookProgressBatchHost]），按库服务是否实现自动装配，不另设装配点。
@@ -661,6 +667,9 @@ class FushiSyncServer {
   late final InterconnectModuleTable _modules = InterconnectModuleTable(
     _hostModules(_injectedModules),
   );
+
+  /// 服务器本体各功能的「装没装 / 要不要 TLS」声明（每个功能一份，见 host_routes.part.dart）。
+  late final _HostFeatures _features = _HostFeatures(this);
 
   /// 端点表本身，供从表派生的守卫读（哪些路由免 Basic、某条路径归谁）。
   @visibleForTesting
@@ -730,8 +739,8 @@ class FushiSyncServer {
     audioTokens: _audioTokens,
     lookup: _remoteLookupService,
     mining: _miningService,
-    // BUG-4393：音频 id 记签发凭据，取字节时对照当前快照（吊销即连带作废）。
-    issuerOf: _requestCredentialFingerprint,
+    // BUG-4393：音频 id 记签发凭据（端点表把门产出的凭证指纹交给签发路由），取字节时对照当前快照
+    // （吊销即连带作废）。
     issuerValid: _issuerStillValid,
   );
 
@@ -867,8 +876,10 @@ class FushiSyncServer {
   /// 一轮本机同步。host 经本机文件系统写，不走这里，所以不会自己触发自己。
   void Function(String relativePath)? onClientWrite;
 
-  /// 同 [onClientWrite]，只在写入（PUT）成功时回调，并带上这次请求鉴权用的口令（per-peer token；共享 token / 没有
-  /// 时为 null）。host 据此认出是哪个已配对对端写的（复习同步：没自报名字的设备用对端名补全，devices.rs）。
+  /// 同 [onClientWrite]，只在写入（PUT）成功时回调，并带上写入方那台设备的 token
+  /// （[InterconnectCaller.deviceToken]：已配对设备的专属口令或 `legacy-` 行 token，都是每台设备一枚；共享
+  /// token 分不出是谁，为 null）。host 据此认出是配对表里的哪一行写的（复习同步：没自报名字的设备用对端名
+  /// 补全，devices.rs）。
   void Function(String relativePath, String? peerToken)? onClientUpload;
 
   /// 复习同步的「有新段」通知（`GET /api/srs/changes` 长轮询，srs_change_feed.dart）。对端写进 `fushi-srs/`
@@ -950,13 +961,13 @@ class FushiSyncServer {
 
   /// 「立即给这个视频补字幕」（`POST /api/library/videos/<id>/subtitle/backfill`）。
   /// 服务本体是引擎的 `VideoSubtitleBackfillService`（media/video/subtitle/），app 与
-  /// 无头服务端各自装配字幕来源后注入。null（单测 / 旧调用方）时该端点回 501，
-  /// 能力位 `videoSubtitleBackfill=false`。
+  /// 无头服务端各自装配字幕来源后注入。null（单测 / 旧调用方）= 这个功能没装：端点表回
+  /// 404 `not_available`，能力位 `videoSubtitleBackfill=false`（两处读同一份功能声明）。
   VideoSubtitleBackfillRunner? videoSubtitleBackfill;
 
   /// 图形字幕整轨回传（`GET /api/library/videos/<id>/graphicsubtitle`）用的抽取实现。
   /// 由装配方注入（app 与无头服务端都注入引擎的
-  /// `InterconnectGraphicSubtitleExporter`，见 `interconnect_graphic_subtitle_export.dart`）——null 时该端点回 501，能力位 `videoGraphicSubtitleTrack=false`，client 的
+  /// `InterconnectGraphicSubtitleExporter`，见 `interconnect_graphic_subtitle_export.dart`）——null = 这个功能没装：端点表回 404 `not_available`，能力位 `videoGraphicSubtitleTrack=false`（两处读同一份功能声明），client 的
   /// 图形字幕时间表退回边播边记。见 `graphic_subtitle_track_export.dart`。
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter;
 
@@ -1123,7 +1134,6 @@ class FushiSyncServer {
       .addMiddleware(_requestObserver.middleware())
       .addMiddleware(_gzipTextMiddleware())
       .addMiddleware(bodyLimitMiddleware())
-      .addMiddleware(_authMiddleware())
       .addHandler(_handleRequest);
 
   shelf.Handler? _inProcessHandler;
@@ -1346,7 +1356,7 @@ class FushiSyncServer {
   }
 
   /// TODO-961 M1b：配对新增一台设备 / 吊销一台设备后调用，清 per-peer token 缓存，
-  /// 使下一次 [_validateAuth] 从 [pairedPeerTokensProvider] 重新拉取最新集合。
+  /// 使下一次凭据校验从 [pairedPeerTokensProvider] 重新拉取最新集合。
   /// controller 在 upsert / revoke 后调它，保证吊销即时生效、新 token 立即受理。
   void invalidatePeerTokenCache() {
     _credentialGeneration++;
@@ -1354,17 +1364,37 @@ class FushiSyncServer {
     _credentialsLoading = null;
   }
 
-  /// 按端点表分发；表里没有的路径落进 WebDAV 文件树（最后的兜底）。
+  late final _HostGateAuthority _gateAuthority = _HostGateAuthority(this);
+
+  /// 请求入口：路由与判门都交给端点表（[InterconnectModuleTable.serve]：找路由、执行它声明的门、过了才进
+  /// handler）；表里没有的路径落进 WebDAV 文件树（最后的兜底），那里只要 Basic。
   Future<shelf.Response> _handleRequest(shelf.Request request) async {
     final method = request.method.toUpperCase();
-    final String reqPath = canonicalRequestPath(request);
-    switch (_modules.lookup(reqPath, method)) {
-      case InterconnectRouteHit(:final InterconnectRoute route):
-        return route.handler(_interconnectRequest(request, reqPath));
-      case InterconnectRouteMethodNotAllowed():
-        return shelf.Response(405);
-      case InterconnectRouteMiss():
-        break;
+    // 解不出规范化路径（`%FF` 这类非法 UTF-8 转义）的请求无从路由，也无从判门：统一回 400。
+    final String reqPath;
+    try {
+      reqPath = canonicalRequestPath(request);
+    } on FormatException {
+      return InterconnectModuleTable.malformedPath();
+    }
+    final shelf.Response? served = await _modules.serve(
+      request,
+      reqPath,
+      _gateAuthority,
+    );
+    if (served != null) return served;
+    // WebDAV 文件树：CORS 预检（OPTIONS）不带凭据，照旧直接答；其余方法要任一有效 Basic。
+    InterconnectCaller? caller;
+    if (method != 'OPTIONS') {
+      switch (await InterconnectModuleTable.admitOffTable(
+        request,
+        _gateAuthority,
+      )) {
+        case InterconnectAdmitted<InterconnectCaller>(caller: final admitted):
+          caller = admitted;
+        case final InterconnectRefused<InterconnectCaller> refused:
+          return refused.response;
+      }
     }
 
     // 真实读写路径：只做词法规整、**保留原始大小写**。p.canonicalize 在
@@ -1394,7 +1424,7 @@ class FushiSyncServer {
           reqPath,
           await _serializeDavWrite(fsPath, () => _handlePut(request, fsPath)),
           published: true,
-          authHeader: request.headers['authorization'],
+          writer: caller?.deviceToken,
         );
       case 'MKCOL':
         return _serializeDavWrite(fsPath, () => _handleMkcol(fsPath));
@@ -1418,24 +1448,18 @@ class FushiSyncServer {
     }
   }
 
-  /// 已配对设备的身份（它的专属口令，BUG-4382 长轮询分辨「是不是自己写的」）：没带鉴权、或用的是共享口令（多台设备
-  /// 共用，分不出是谁）时为 null。只在内存里比对，不落盘、不进日志。
-  String? _pairedIdentity(String? authHeader) {
-    if (authHeader == null) return null;
-    final String? password = _basicPassword(authHeader);
-    return password == null || password.isEmpty || password == _token
-        ? null
-        : password;
-  }
-
   /// 写成功（2xx）才回调 [onClientWrite]；回调异常不影响响应。[published] = 这次写带来了新内容（PUT）：
   /// 只有它推进复习同步的长轮询令牌。删旧 head（客户端每发一个新 head 就按内核给的清单清掉更早的）没有任何新数据，
   /// 以前也推进令牌，等于每轮多唤醒一次全部设备。
+  ///
+  /// [writer]：写入方那台设备的 token（门产出的 [InterconnectCaller.deviceToken]——已配对设备的专属口令
+  /// 与 `legacy-` 行 token 都算，每台设备各一枚；BUG-4382 长轮询据此分辨「是不是自己写的」，上传回执据此
+  /// 查设备名）。只有共享口令多台设备共用、分不出是谁，为 null。只在内存里比对，不落盘、不进日志。
   shelf.Response _reportClientWrite(
     String reqPath,
     shelf.Response response, {
     bool published = false,
-    String? authHeader,
+    String? writer,
   }) {
     if (published &&
         response.statusCode >= 200 &&
@@ -1444,7 +1468,7 @@ class FushiSyncServer {
         // 写，head 落地才说明这一轮的段齐了，只在这时唤醒长轮询。
         reqPath.contains('/fushi-srs/') &&
         p.posix.basename(reqPath).startsWith('head-')) {
-      srsChanges.bump(writer: _pairedIdentity(authHeader));
+      srsChanges.bump(writer: writer);
     }
     final void Function(String relativePath)? cb = onClientWrite;
     if (cb != null && response.statusCode >= 200 && response.statusCode < 300) {
@@ -1459,13 +1483,10 @@ class FushiSyncServer {
         upload != null &&
         response.statusCode >= 200 &&
         response.statusCode < 300) {
-      final String? password = authHeader == null
-          ? null
-          : _basicPassword(authHeader);
       try {
         upload(
           reqPath.startsWith('/') ? reqPath.substring(1) : reqPath,
-          password == null || password == _token ? null : password,
+          writer,
         );
       } catch (e, stack) {
         engineLog.log('FushiSyncServer.onClientUpload', e, stack);
@@ -1476,30 +1497,17 @@ class FushiSyncServer {
 
   Future<shelf.Response> _handleVideoRemote(
     shelf.Request request,
-    String method,
     String path,
+    InterconnectPairedCaller caller,
+    VideoRemoteService service,
   ) async {
-    if (method != 'POST') return shelf.Response(405);
-    final VideoRemoteService? service = _videoRemoteService;
-    if (service == null) return shelf.Response.notFound('Video remote off');
     final String operation = path.substring('/api/video-remote/'.length);
     if (!videoRemoteOperations.contains(operation)) {
       return shelf.Response.notFound('Unknown video remote operation');
     }
-    // The middleware accepts legacy shared credentials for old library clients.
-    // Exclusive remote ownership must instead be tied to a paired credential;
-    // neither a body peerId nor the Basic username is an authenticated identity.
-    final String? authorization = request.headers['authorization'];
-    if (!await _validatePeerAuth(authorization)) {
-      return shelf.Response(
-        403,
-        body: '{"error":"paired_peer_required"}',
-        headers: <String, String>{'content-type': 'application/json'},
-      );
-    }
-    final String peerId = sha256
-        .convert(utf8.encode(_basicPassword(authorization!)!))
-        .toString();
+    // 独占遥控权绑在已配对凭据上（端点表上这条路由的已配对门）：归属键取自门产出的凭证，body 里的
+    // peerId 和 Basic 用户名都不是经过认证的身份。
+    final String peerId = caller.peerIdentity;
     final BytesBuilder bytes = BytesBuilder(copy: false);
     await for (final List<int> chunk in request.read()) {
       bytes.add(chunk);
@@ -2044,9 +2052,12 @@ class _DavEntry {
 /// 视频流票的视图（P4-2）：票本身在统一流票表 [LibraryMediaStreams] 里（6 小时 TTL、128 上限、按签发
 /// 凭据吊销），视频专属的签发参数在 [_VideoStreamOptions]。
 class _VideoStreamToken {
-  const _VideoStreamToken(this._grant);
+  const _VideoStreamToken(this._grant, this.value);
 
   final LibraryMediaGrant _grant;
+
+  /// 票值本身（转码工作按它登记，释放 / 吊销时据此取消）。
+  final String value;
 
   _VideoStreamOptions get _options =>
       _grant.options as _VideoStreamOptions? ?? const _VideoStreamOptions();

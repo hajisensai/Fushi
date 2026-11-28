@@ -7,10 +7,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    InterconnectCaller caller,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     // GET /api/library/videos — 列表（需 Basic 鉴权，中间件已处理）
     if (reqPath == '/api/library/videos') {
       if (method != 'GET') return shelf.Response(405);
@@ -42,19 +41,16 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? discId = _extractVideoId(reqPath, kDiscShareIssueSuffix);
     if (discId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoDiscShareHost) {
-        return shelf.Response.notFound('Disc share off');
-      }
-      final String? root = await (svc as VideoDiscShareHost)
-          .resolveVideoDiscRoot(discId);
+      final VideoDiscShareHost? discHost = _features.discShare.resolve();
+      if (discHost == null) return _features.discShare.notInstalled;
+      final String? root = await discHost.resolveVideoDiscRoot(discId);
       if (root == null) return shelf.Response.notFound('Not a disc title');
       final DiscShareManifest? manifest = await buildDiscShareManifest(root);
       if (manifest == null) {
         return shelf.Response.notFound('Disc structure unreadable');
       }
-      // BUG-4393：会话记签发凭据，吊销即连带作废。签发路由要 Basic，取不到就是没鉴权。
-      final String? issuer = _requestCredentialFingerprint(request);
-      if (issuer == null) return shelf.Response(401);
+      // BUG-4393：会话记签发凭据，吊销即连带作废。
+      final String issuer = caller.credentialFingerprint;
       final String token = _discShares.issue(
         discRoot: root,
         manifest: manifest,
@@ -65,7 +61,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           token: token,
           requestedUri: request.requestedUri,
           manifest: manifest,
-          titles: await (svc as VideoDiscShareHost).videoTitlesOnDisc(root),
+          titles: await discHost.videoTitlesOnDisc(root),
         ),
       );
     }
@@ -82,8 +78,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       );
       if (file == null) return shelf.Response.notFound('Video not found');
       // BUG-4393：流 token 记签发凭据，取流时对照当前快照（吊销即连带作废）。
-      final String? issuer = _requestCredentialFingerprint(request);
-      if (issuer == null) return shelf.Response(401);
+      final String issuer = caller.credentialFingerprint;
       // 弱网转码：client 报画质档（`?maxWidth=1280&maxBitrate=3000000`），host 决定
       // 认不认。四个闸门缺一不可——档位有效、用户没关开关、本机真能 exec ffmpeg
       // （移动端 host 的进程内 ffmpeg-kit 没有可接管的 stdout，见
@@ -290,151 +285,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       return shelf.Response(204);
     }
 
-    // GET /api/library/videos/<id>/stream — 流式传输（豁免 Basic，靠 token 鉴权）
-    final String? streamId = _extractVideoId(reqPath, 'stream');
-    if (streamId != null) {
-      if (method != 'GET') return shelf.Response(405);
-      _mediaStreams.prune();
-      final String? tokenValue = request.url.queryParameters['token'];
-      if (tokenValue == null || tokenValue.isEmpty) {
-        return shelf.Response(
-          401,
-          body: 'Missing token',
-          headers: <String, String>{'Content-Type': 'text/plain'},
-        );
-      }
-      final _VideoStreamToken? tok = _videoGrant(tokenValue);
-      if (tok == null || tok.videoId != streamId) {
-        return shelf.Response(
-          403,
-          body: 'Invalid or expired token',
-          headers: <String, String>{'Content-Type': 'text/plain'},
-        );
-      }
-      if (!await _issuerStillValid(tok.issuer)) {
-        return _revokedVideoToken(tokenValue);
-      }
-      // TODO-885: 用 token 绑定的集下标反查（token 是 streamurl 签发时定的，client 不能
-      // 自己改集——?episode 只决定 streamurl 阶段，stream 阶段以 token 为准）。
-      final File? file = await svc.resolveVideoFile(
-        streamId,
-        episodeIndex: tok.episodeIndex,
-      );
-      if (file == null) return shelf.Response.notFound('Video not found');
-      // 带 ETag + 按需校验 If-Range：client 下载续传会带上次记下的验证器，文件在
-      // host 上被替换时降级 200 全量；播放器的盲 Range（seek）不带 If-Range，照常
-      // 206（ifRangeRequired: false）。
-      // 全程 async stat：视频常在网络盘上，同步 stat 会冻结 host 所在 isolate（BUG-3756）。
-      final String etag;
-      try {
-        etag = await videoFileEtag(file);
-      } on FileSystemException {
-        return shelf.Response.notFound('Video not found');
-      }
-      return serveFileWithRange(
-        file,
-        request,
-        etag: etag,
-        ifRangeRequired: false,
-      );
-    }
+    // 取流（`/stream`、转码 HLS、蓝光码流、外挂音轨）是端点表里单独的票据路由，见 [_serveVideoStream]。
 
-    // GET /api/library/videos/<id>/hls.m3u8         — 转码播放列表
-    // GET /api/library/videos/<id>/hlsseg.ts?n=<i>  — 第 i 个分段（MPEG-TS）
-    // 两条都豁免 Basic（播放器取 playlist / 分段都是裸 GET），门是 URL 里的短时
-    // token；画质档绑在 token 上，不从 query 取——分段谁拿到 URL 谁能取，让它自带
-    // 编码参数就等于把「在 host 上起一个任意参数的 ffmpeg」敞开给 URL 持有者。
-    //
-    // 两条路径**必须带 FFmpeg 认的扩展名**（BUG-2630）：FFmpeg 6.1.3+ / 7.1.1+ / 8.0
-    // （2025 年安全加固回移）的 hls demuxer 对每个分段 URL 先查
-    // `allowed_segment_extensions` 白名单（扩展名取 query 之前的路径尾，
-    // `ff_match_url_ext`），不在名单上直接 `Invalid data found`——随包 libmpv 四端
-    // （Android / iOS / macOS 6.1.6，Windows master 构建）都在门内，裸 `hlsseg?token=`
-    // 让转码流一开就死。分段为什么是 TS 不是 fMP4 见 `live_transcode.dart` 文件头。
-    // 守卫 `fushi/test/sync/fushi_sync_server_hls_segment_ext_guard_test.dart`。
-    // GET /api/library/videos/<id>/bdclip.m2ts?token=&n=<i> — 蓝光标题第 i 个码流
-    // （豁免 Basic，靠 token；加密盘先解密再发，支持 Range）。
-    final String? clipId = _extractVideoId(reqPath, kBlurayClipPathSuffix);
-    if (clipId != null) {
-      if (method != 'GET') return shelf.Response(405);
-      return _handleBlurayClip(svc, request, clipId);
-    }
-
-    // GET /api/library/videos/<id>/sidecaraudio?token=&n=<i> — 这一集第 i 条外挂音轨
-    // （M9OEh1PeYH；豁免 Basic，靠 `/streamurl` 签的同一张 token，支持 Range）。
-    final String? sidecarAudioId = _extractVideoId(
-      reqPath,
-      kVideoSidecarAudioPathSuffix,
-    );
-    if (sidecarAudioId != null) {
-      if (method != 'GET') return shelf.Response(405);
-      return _handleSidecarAudio(svc, request, sidecarAudioId);
-    }
-
-    for (final String suffix in const <String>[
-      'hls.m3u8',
-      kTranscodeSegmentPathSuffix,
-    ]) {
-      final String? hlsId = _extractVideoId(reqPath, suffix);
-      if (hlsId == null) continue;
-      if (method != 'GET') return shelf.Response(405);
-      return _handleTranscodeHls(svc, request, hlsId, suffix);
-    }
-
-    // GET /api/library/videos/<id>/graphicsubtitle?embeddedStreamIndex=N[&episode=E][&part=header]
-    // 图形字幕（PGS / VobSub / DVB）整轨回传：host 在本机把那一条字幕轨原样抽出来，
-    // client 解析出逐句起止（制卡锚句 / 句子音频），不为字幕把整片再读一遍。需 Basic
-    // 鉴权（不在 /stream 豁免名单）。embeddedStreamIndex 与 `/subtitle` 同义（ffmpeg
-    // `0:s:N`，即 `embeddedSubtitleTracks[].streamIndex`）。文本轨走 `/subtitle`，这里 404。
-    final String? graphicSubtitleId = _extractVideoId(
-      reqPath,
-      'graphicsubtitle',
-    );
-    if (graphicSubtitleId != null) {
-      if (method != 'GET') return shelf.Response(405);
-      return _handleGraphicSubtitleTrack(svc, request, graphicSubtitleId);
-    }
-
-    // POST /api/library/videos/<id>/subtitle/backfill  {language?}
-    // 立即给这一个视频补字幕（刮削后自动补的同一条服务，单视频入口）。必须在
-    // `/subtitle` 之前匹配：bookUid 允许含 `/`，`subtitle` 后缀匹配不到这条，但
-    // 顺序写明白免得以后有人调换。
-    final String? backfillId = _extractVideoId(reqPath, 'subtitle/backfill');
-    if (backfillId != null) {
-      if (method != 'POST') return shelf.Response(405);
-      final VideoSubtitleBackfillRunner? runner = videoSubtitleBackfill;
-      if (runner == null) {
-        return shelf.Response(501, body: 'Subtitle backfill not available');
-      }
-      String? language;
-      final String body = await readBoundedBodyString(request);
-      if (body.trim().isNotEmpty) {
-        final Object? decoded;
-        try {
-          decoded = jsonDecode(body);
-        } on FormatException {
-          return shelf.Response(400, body: 'Invalid JSON');
-        }
-        if (decoded is! Map) {
-          return shelf.Response(400, body: 'JSON object body required');
-        }
-        final String lang = (decoded['language'] ?? '').toString().trim();
-        if (lang.isNotEmpty) {
-          if (!RegExp(
-            r'^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$',
-          ).hasMatch(lang)) {
-            return shelf.Response(400, body: 'Invalid language tag');
-          }
-          language = lang;
-        }
-      }
-      final VideoSubtitleBackfillReport? report = await runner(
-        backfillId,
-        language: language,
-      );
-      if (report == null) return shelf.Response.notFound('Video not found');
-      return jsonResponse(report.toJson());
-    }
+    // `…/graphicsubtitle`（图形字幕整轨回传）与 `…/subtitle/backfill`（立即补字幕）是端点表里单独的路由
+    // （各属一个可选功能，没装由表回 404），见 [_handleGraphicSubtitleTrack] / [_handleVideoSubtitleBackfill]。
 
     // GET /api/library/videos/<id>/subtitle — 字幕（需 Basic 鉴权，中间件已处理）
     // PUT 同路径 — client→host 上传该视频的外挂字幕 sidecar（BUG-964，随
@@ -464,14 +318,17 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           final bool asDefault =
               _decodeHeaderValue(request, kSubtitleDefaultHeader) == '1';
           if (asDefault) {
-            if (svc is! VideoSubtitleDefaultHost) {
+            // 由请求头决定、路由层声明不了；读的仍是能力位那一份功能声明，取一次、取到的对象直接用。
+            // 409 是这条上传协议自己的回法（「这份字幕没落盘」），不是路由「没装」的 404。
+            final VideoSubtitleDefaultHost? host = _features
+                .videoSubtitleDefault
+                .resolve();
+            if (host == null) {
               return shelf.Response(
                 409,
                 body: 'Default subtitle import unsupported',
               );
             }
-            final VideoSubtitleDefaultHost host =
-                svc as VideoSubtitleDefaultHost;
             // `?episode=N`：播放列表第 N 集（client 先看
             // `liveLibrary.videoSubtitleDefaultEpisode` 才带）。
             final String placed = await host.importDefaultVideoSubtitle(
@@ -516,9 +373,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       // DELETE ?which=primary|secondary|all（缺省 primary）[&sidecars=all]：清字幕
       // 源（+ 主字幕 cue），本视频自己的 sidecar 改名备份，不删别处文件、不碰视频。
       if (method == 'DELETE') {
-        if (svc is! VideoSubtitleClearHost) {
-          return shelf.Response.notFound('Subtitle clearing not supported');
-        }
+        final VideoSubtitleClearHost? clearHost = _features.videoSubtitleClear
+            .resolve();
+        if (clearHost == null) return _features.videoSubtitleClear.notInstalled;
         final String whichText =
             request.url.queryParameters['which'] ?? 'primary';
         final VideoSubtitleClearScope? which = VideoSubtitleClearScope.values
@@ -534,8 +391,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           return shelf.Response(400, body: 'sidecars must be all');
         }
         try {
-          final VideoSubtitleClearResult result =
-              await (svc as VideoSubtitleClearHost).clearVideoSubtitle(
+          final VideoSubtitleClearResult result = await clearHost
+              .clearVideoSubtitle(
                 subtitleId,
                 which: which,
                 allSidecars: sidecars == 'all',
@@ -600,14 +457,13 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? danmakuKeyId = _extractVideoId(reqPath, 'danmakukey');
     if (danmakuKeyId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoDanmakuKeyHost) {
-        return shelf.Response.notFound('Video danmaku key not supported');
-      }
-      final DandanplayFileKey? key = await (svc as VideoDanmakuKeyHost)
-          .videoDanmakuKey(
-            danmakuKeyId,
-            episodeIndex: _episodeIndexFromRequest(request),
-          );
+      final VideoDanmakuKeyHost? danmakuHost = _features.videoDanmakuKey
+          .resolve();
+      if (danmakuHost == null) return _features.videoDanmakuKey.notInstalled;
+      final DandanplayFileKey? key = await danmakuHost.videoDanmakuKey(
+        danmakuKeyId,
+        episodeIndex: _episodeIndexFromRequest(request),
+      );
       if (key == null) return shelf.Response.notFound('Video not found');
       return jsonResponse(key.toJson());
     }
@@ -684,12 +540,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     // 吞掉即可（本地 prefs 已持久化）。
     final String? playbackId = _extractVideoId(reqPath, 'playback');
     if (playbackId != null) {
-      // 显式 `as`：[VideoPlaybackSyncHost] 不是 [FushiLibraryHostService] 的子
-      // 类型，Dart 不做交集提升（与 [VideoDeletionHost] 的探测写法一致）。
-      if (svc is! VideoPlaybackSyncHost) {
-        return shelf.Response.notFound('Video playback sync not supported');
-      }
-      final VideoPlaybackSyncHost playbackHost = svc as VideoPlaybackSyncHost;
+      final VideoPlaybackSyncHost? playbackHost = _features.videoPlaybackSync
+          .resolve();
+      if (playbackHost == null) return _features.videoPlaybackSync.notInstalled;
       // 存在性闸门（一次 DB 单行查询）：防任意 id 写脏 prefs / 枚举探测。
       if (!await svc.videoExists(playbackId)) {
         return shelf.Response.notFound('Video not found');
@@ -818,13 +671,15 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       final String? discTitle = request.url.queryParameters['discTitle'];
       final File? clip;
       if (discTitle != null && discTitle.isNotEmpty) {
-        if (svc is! VideoDiscTitleAudioHost) {
-          return shelf.Response.notFound('Disc title clip unsupported');
+        final VideoDiscTitleAudioHost? titleHost = _features.videoDiscTitleAudio
+            .resolve();
+        if (titleHost == null) {
+          return _features.videoDiscTitleAudio.notInstalled;
         }
         if (episodeIndex > 0) {
           return shelf.Response(400, body: 'episode and discTitle conflict');
         }
-        clip = await (svc as VideoDiscTitleAudioHost).clipVideoDiscTitleAudio(
+        clip = await titleHost.clipVideoDiscTitleAudio(
           clipAudioId,
           discTitle: discTitle,
           startMs: startMs,
@@ -872,10 +727,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     final String? clipVideoId = _extractVideoId(reqPath, 'clipvideo');
     if (clipVideoId != null) {
       if (method != 'GET') return shelf.Response(405);
-      if (svc is! VideoClipExportHost) {
-        return shelf.Response.notFound('Clip export unsupported');
-      }
-      final VideoClipExportHost clipHost = svc as VideoClipExportHost;
+      final VideoClipExportHost? clipHost = _features.videoClipExport.resolve();
+      if (clipHost == null) return _features.videoClipExport.notInstalled;
       final int? startMs = int.tryParse(
         request.url.queryParameters['startMs'] ?? '',
       );
@@ -921,9 +774,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       kStreamVideoEntryPathSuffix,
     );
     if (streamEntryId != null) {
-      if (svc is! StreamVideoSyncHost) {
-        return shelf.Response.notFound('Stream video sync not supported');
-      }
+      final StreamVideoSyncHost? streamHost = _features.streamVideos.resolve();
+      if (streamHost == null) return _features.streamVideos.notInstalled;
       if (method != 'PUT') return shelf.Response(405);
       if (await _peerPushVetoed(
         request,
@@ -941,8 +793,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         return shelf.Response(400, body: e.message);
       }
       try {
-        final bool created = await (svc as StreamVideoSyncHost)
-            .registerStreamVideo(streamEntryId, entry);
+        final bool created = await streamHost.registerStreamVideo(
+          streamEntryId,
+          entry,
+        );
         return jsonResponse(<String, Object?>{'created': created});
       } on ArgumentError catch (e) {
         return shelf.Response(400, body: '${e.message}');
@@ -1020,11 +874,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       // 显式 `as` 而不是靠类型提升：[VideoDeletionHost] 不是 [FushiLibraryHostService]
       // 的子类型，Dart 不做交集提升（写 `svc.deleteVideo` 会报未定义）。与
       // [DeletionTombstoneHost] 的探测写法一致。
-      if (svc is! VideoDeletionHost) {
-        return shelf.Response.notFound('Video deletion not supported');
-      }
+      final VideoDeletionHost? deletionHost = _features.videoDeletion.resolve();
+      if (deletionHost == null) return _features.videoDeletion.notInstalled;
       try {
-        await (svc as VideoDeletionHost).deleteVideo(id);
+        await deletionHost.deleteVideo(id);
         return shelf.Response(204);
       } catch (e) {
         return shelf.Response(500, body: 'Video delete failed: $e');
@@ -1124,9 +977,13 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     int episodeIndex, {
     required File? defaultSubtitle,
   }) async {
-    if (service is! VideoSidecarSubtitleListHost) return const <File>[];
-    final List<File> listed = await (service as VideoSidecarSubtitleListHost)
-        .listVideoSidecarSubtitles(id, episodeIndex: episodeIndex);
+    final VideoSidecarSubtitleListHost? lister = _features.videoSidecarSubtitles
+        .resolve();
+    if (lister == null) return const <File>[];
+    final List<File> listed = await lister.listVideoSidecarSubtitles(
+      id,
+      episodeIndex: episodeIndex,
+    );
     final File? def = defaultSubtitle;
     if (def == null ||
         listed.any((File f) => p.equals(f.path, def.path)) ||
@@ -1187,12 +1044,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     int episodeIndex, {
     required Map<String, String> streamQuery,
   }) async {
-    if (service is! VideoSidecarAudioListHost) {
-      return const <RemoteVideoExternalAudioTrack>[];
-    }
-    final List<SidecarAudioTrackFile> tracks =
-        await (service as VideoSidecarAudioListHost)
-            .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
+    final VideoSidecarAudioListHost? lister = _features.videoSidecarAudio
+        .resolve();
+    if (lister == null) return const <RemoteVideoExternalAudioTrack>[];
+    final List<SidecarAudioTrackFile> tracks = await lister
+        .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
     final String encodedId = Uri.encodeFull(videoId);
     return <RemoteVideoExternalAudioTrack>[
       for (int i = 0; i < tracks.length; i++)
@@ -1211,41 +1067,97 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     ];
   }
 
+  /// 视频取流的门（端点表的票据校验器）：URL 里的短时流 token 在、绑的就是路径上这个视频、签发它的
+  /// 凭据仍有效才放行。`/stream`、转码 HLS、蓝光码流、外挂音轨共用这一张 token。
+  Future<_VideoStreamToken?> _admitVideoStream(InterconnectRequest r) async {
+    _mediaStreams.prune();
+    final String? tokenValue = r.raw.url.queryParameters['token'];
+    if (tokenValue == null || tokenValue.isEmpty) return null;
+    final _VideoStreamToken? tok = _videoGrant(tokenValue);
+    if (tok == null || tok.videoId != _videoStreamTarget(r.path)?.videoId) {
+      return null;
+    }
+    if (!await _issuerStillValid(tok.issuer)) {
+      // 签发凭据已被吊销（BUG-4393）：删掉这张票。正在发送的单个直传响应不被切断，下一次 Range /
+      // 下一个 HLS 分段即被拒。
+      _mediaStreams.drop(tokenValue);
+      return null;
+    }
+    return tok;
+  }
+
+  /// 已过门（[_admitVideoStream]）的视频取流，只有 GET：按路径后缀分到直传 / 转码 HLS / 蓝光码流 /
+  /// 外挂音轨。集号、画质档都绑在 token 上，不从 query 取——分段谁拿到 URL 谁能取，让它自带编码参数就
+  /// 等于把「在 host 上起一个任意参数的 ffmpeg」敞开给 URL 持有者。
+  ///
+  /// 转码的两条路径**必须带 FFmpeg 认的扩展名**（BUG-2630）：FFmpeg 6.1.3+ / 7.1.1+ / 8.0（2025 年安全
+  /// 加固回移）的 hls demuxer 对每个分段 URL 先查 `allowed_segment_extensions` 白名单（扩展名取 query
+  /// 之前的路径尾，`ff_match_url_ext`），不在名单上直接 `Invalid data found`——随包 libmpv 四端
+  /// （Android / iOS / macOS 6.1.6，Windows master 构建）都在门内，裸 `hlsseg?token=` 让转码流一开就死。
+  /// 分段为什么是 TS 不是 fMP4 见 `live_transcode.dart` 文件头。守卫
+  /// `fushi/test/sync/fushi_sync_server_hls_segment_ext_guard_test.dart`。
+  Future<shelf.Response> _serveVideoStream(
+    shelf.Request request,
+    String reqPath,
+    _VideoStreamToken tok,
+    FushiLibraryHostService svc,
+  ) async {
+    // 路由只匹配取流路径（`_isVideoStreamPath`），所以这里一定解得出种类。
+    final _VideoStreamKind? kind = _videoStreamTarget(reqPath)?.kind;
+    if (kind == null) return shelf.Response.notFound('Not found');
+    return switch (kind) {
+      _VideoStreamKind.direct => _serveVideoDirectStream(svc, request, tok),
+      _VideoStreamKind.hlsPlaylist || _VideoStreamKind.hlsSegment =>
+        _handleTranscodeHls(svc, request, tok, kind.suffix),
+      _VideoStreamKind.blurayClip => _handleBlurayClip(svc, request, tok),
+      _VideoStreamKind.sidecarAudio => _handleSidecarAudio(svc, request, tok),
+    };
+  }
+
+  /// `GET /api/library/videos/<id>/stream`：原文件直传（支持 Range）。
+  Future<shelf.Response> _serveVideoDirectStream(
+    FushiLibraryHostService svc,
+    shelf.Request request,
+    _VideoStreamToken tok,
+  ) async {
+    // TODO-885: 用 token 绑定的集下标反查（token 是 streamurl 签发时定的，client 不能
+    // 自己改集——?episode 只决定 streamurl 阶段，stream 阶段以 token 为准）。
+    final File? file = await svc.resolveVideoFile(
+      tok.videoId,
+      episodeIndex: tok.episodeIndex,
+    );
+    if (file == null) return shelf.Response.notFound('Video not found');
+    // 带 ETag + 按需校验 If-Range：client 下载续传会带上次记下的验证器，文件在
+    // host 上被替换时降级 200 全量；播放器的盲 Range（seek）不带 If-Range，照常
+    // 206（ifRangeRequired: false）。
+    // 全程 async stat：视频常在网络盘上，同步 stat 会冻结 host 所在 isolate（BUG-3756）。
+    final String etag;
+    try {
+      etag = await videoFileEtag(file);
+    } on FileSystemException {
+      return shelf.Response.notFound('Video not found');
+    }
+    return serveFileWithRange(
+      file,
+      request,
+      etag: etag,
+      ifRangeRequired: false,
+    );
+  }
+
   /// 外挂音轨流：token 绑定视频与集（与 `/stream` 同一张），`n` 只能落在 host 此刻
   /// 为这一集枚举出的音轨表里——URL 持有者拿不到目录里别的文件。
   Future<shelf.Response> _handleSidecarAudio(
     FushiLibraryHostService svc,
     shelf.Request request,
-    String videoId,
+    _VideoStreamToken tok,
   ) async {
-    _mediaStreams.prune();
-    final String? tokenValue = request.url.queryParameters['token'];
-    if (tokenValue == null || tokenValue.isEmpty) {
-      return shelf.Response(
-        401,
-        body: 'Missing token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    final _VideoStreamToken? tok = _videoGrant(tokenValue);
-    if (tok == null || tok.videoId != videoId) {
-      return shelf.Response(
-        403,
-        body: 'Invalid or expired token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    if (!await _issuerStillValid(tok.issuer)) {
-      return _revokedVideoToken(tokenValue);
-    }
-    if (svc is! VideoSidecarAudioListHost) {
-      return shelf.Response.notFound('Sidecar audio off');
-    }
-    final List<SidecarAudioTrackFile> tracks =
-        await (svc as VideoSidecarAudioListHost).listVideoSidecarAudioTracks(
-          videoId,
-          episodeIndex: tok.episodeIndex,
-        );
+    final String videoId = tok.videoId;
+    final VideoSidecarAudioListHost? audioHost = _features.videoSidecarAudio
+        .resolve();
+    if (audioHost == null) return _features.videoSidecarAudio.notInstalled;
+    final List<SidecarAudioTrackFile> tracks = await audioHost
+        .listVideoSidecarAudioTracks(videoId, episodeIndex: tok.episodeIndex);
     final int? index = int.tryParse(request.url.queryParameters['n'] ?? '');
     if (index == null || index < 0 || index >= tracks.length) {
       return shelf.Response.notFound('Audio track out of range');
@@ -1274,7 +1186,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     String name,
     int episodeIndex,
   ) async {
-    if (name.isEmpty || service is! VideoSidecarSubtitleListHost) return null;
+    if (name.isEmpty || !_features.videoSidecarSubtitles.isAvailable) {
+      return null;
+    }
     final List<File> files = await _sidecarSubtitleFiles(
       service,
       id,
@@ -1317,17 +1231,60 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     return null;
   }
 
-  /// `GET .../graphicsubtitle` 的处理：反查文件 → 按流号找轨（必须是图形轨）→ 交注入
-  /// 的抽取实现 → 原样回传整轨字节。
+  /// `POST /api/library/videos/<id>/subtitle/backfill  {language?}`：立即给这一个视频补字幕（刮削后自动
+  /// 补的同一条服务，单视频入口）。端点表上单独的路由：[runner] 是表按功能声明取好的补字幕实现。
+  Future<shelf.Response> _handleVideoSubtitleBackfill(
+    shelf.Request request,
+    String reqPath,
+    VideoSubtitleBackfillRunner runner,
+  ) async {
+    // 路由只匹配这条路径（`_isVideoSubtitleBackfillPath`），所以这里一定解得出视频 id。
+    final String? id = _extractVideoId(reqPath, _kVideoSubtitleBackfillSuffix);
+    if (id == null) return shelf.Response.notFound('Not found');
+    String? language;
+    final String body = await readBoundedBodyString(request);
+    if (body.trim().isNotEmpty) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(body);
+      } on FormatException {
+        return shelf.Response(400, body: 'Invalid JSON');
+      }
+      if (decoded is! Map) {
+        return shelf.Response(400, body: 'JSON object body required');
+      }
+      final String lang = (decoded['language'] ?? '').toString().trim();
+      if (lang.isNotEmpty) {
+        if (!RegExp(r'^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$').hasMatch(lang)) {
+          return shelf.Response(400, body: 'Invalid language tag');
+        }
+        language = lang;
+      }
+    }
+    final VideoSubtitleBackfillReport? report = await runner(
+      id,
+      language: language,
+    );
+    if (report == null) return shelf.Response.notFound('Video not found');
+    return jsonResponse(report.toJson());
+  }
+
+  /// `GET /api/library/videos/<id>/graphicsubtitle?embeddedStreamIndex=N[&episode=E][&part=header]`：图形
+  /// 字幕（PGS / VobSub / DVB）整轨回传——host 在本机把那一条字幕轨原样抽出来，client 解析出逐句起止
+  /// （制卡锚句 / 句子音频），不为字幕把整片再读一遍。embeddedStreamIndex 与 `/subtitle` 同义（ffmpeg
+  /// `0:s:N`，即 `embeddedSubtitleTracks[].streamIndex`）；文本轨走 `/subtitle`，这里 404。
+  ///
+  /// 端点表上单独的路由：[exporter] 是表按功能声明取好的抽取实现。反查文件 → 按流号找轨（必须是图形
+  /// 轨）→ 交 [exporter] → 原样回传整轨字节。
   Future<shelf.Response> _handleGraphicSubtitleTrack(
     FushiLibraryHostService service,
+    GraphicSubtitleTrackExporter exporter,
     shelf.Request request,
-    String id,
+    String reqPath,
   ) async {
-    final GraphicSubtitleTrackExporter? exporter = graphicSubtitleTrackExporter;
-    if (exporter == null) {
-      return shelf.Response(501, body: 'Graphic subtitle export not available');
-    }
+    // 路由只匹配这条路径（`_isVideoGraphicSubtitlePath`），所以这里一定解得出视频 id。
+    final String? id = _extractVideoId(reqPath, _kVideoGraphicSubtitleSuffix);
+    if (id == null) return shelf.Response.notFound('Not found');
     final int? streamIndex = int.tryParse(
       request.url.queryParameters['embeddedStreamIndex'] ?? '',
     );
@@ -1409,18 +1366,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     if (grant == null || grant.kind != LibraryMediaStreamKind.video) {
       return null;
     }
-    return _VideoStreamToken(grant);
-  }
-
-  /// 签发凭据已被吊销的流 token：删掉并回 403（BUG-4393）。正在发送的单个直传
-  /// 响应不被切断，下一次 Range / 下一个 HLS 分段即 403。
-  shelf.Response _revokedVideoToken(String tokenValue) {
-    _mediaStreams.drop(tokenValue);
-    return shelf.Response(
-      403,
-      body: 'Token revoked',
-      headers: <String, String>{'Content-Type': 'text/plain'},
-    );
+    return _VideoStreamToken(grant, tokenValue);
   }
 
   /// 释放流票 [ticket]（BUG-4461）：作废它本身与随它签发的 token（光盘制卡 token），
@@ -1614,29 +1560,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
   Future<shelf.Response> _handleTranscodeHls(
     FushiLibraryHostService svc,
     shelf.Request request,
-    String videoId,
+    _VideoStreamToken tok,
     String suffix,
   ) async {
-    _mediaStreams.prune();
-    final String? tokenValue = request.url.queryParameters['token'];
-    if (tokenValue == null || tokenValue.isEmpty) {
-      return shelf.Response(
-        401,
-        body: 'Missing token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    final _VideoStreamToken? tok = _videoGrant(tokenValue);
-    if (tok == null || tok.videoId != videoId) {
-      return shelf.Response(
-        403,
-        body: 'Invalid or expired token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    if (!await _issuerStillValid(tok.issuer)) {
-      return _revokedVideoToken(tokenValue);
-    }
+    final String videoId = tok.videoId;
+    final String tokenValue = tok.value;
     final VideoTranscodeProfile? profile = tok.transcodeProfile;
     final int durationMs = tok.transcodeDurationMs ?? 0;
     if (profile == null || durationMs <= 0) {
@@ -1728,28 +1656,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
   Future<shelf.Response> _handleBlurayClip(
     FushiLibraryHostService svc,
     shelf.Request request,
-    String videoId,
+    _VideoStreamToken tok,
   ) async {
-    _mediaStreams.prune();
-    final String? tokenValue = request.url.queryParameters['token'];
-    if (tokenValue == null || tokenValue.isEmpty) {
-      return shelf.Response(
-        401,
-        body: 'Missing token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    final _VideoStreamToken? tok = _videoGrant(tokenValue);
-    if (tok == null || tok.videoId != videoId) {
-      return shelf.Response(
-        403,
-        body: 'Invalid or expired token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
-    if (!await _issuerStillValid(tok.issuer)) {
-      return _revokedVideoToken(tokenValue);
-    }
+    final String videoId = tok.videoId;
+    final String tokenValue = tok.value;
     final File? file = await svc.resolveVideoFile(
       videoId,
       episodeIndex: tok.episodeIndex,
@@ -2051,9 +1961,7 @@ String? _extractBareVideoId(String reqPath) {
   if (id.contains('..') || id.contains('\\')) return null;
   // 以免鉴权流子路径结尾的不是裸 id（那条路径归 token 鉴权的流 handler），显式拒，
   // 不靠分支顺序保护。
-  for (final String suffix in _kVideoStreamSuffixes) {
-    if (reqPath.endsWith(suffix)) return null;
-  }
+  if (_videoStreamTarget(reqPath) != null) return null;
   return id;
 }
 
@@ -2062,32 +1970,43 @@ String _safeDownloadStem(String value) {
   return safe.isEmpty ? 'video' : safe;
 }
 
-/// 判断规范化路径 [path] 是否为视频流路径
-/// （`/api/library/videos/<id>/<stream|hls.m3u8|hlsseg.ts|bdclip.m2ts|sidecaraudio>`，id 非空，id 可含 `/`）。
-///
-/// 这些子路径免 Basic（端点表里的 `urlTicket` 路由）：播放器拿到 playlist 后会自己去取每个分段，那些请求
-/// 同样是裸 GET，不带 Authorization。它们的门是 URL 里的短时 token（handler 内校验），与 `/stream` 是同一套。
-bool _isVideoStreamPath(String path) {
-  const String prefix = '/api/library/videos/';
-  if (!path.startsWith(prefix)) return false;
-  for (final String suffix in _kVideoStreamSuffixes) {
-    if (!path.endsWith(suffix)) continue;
-    final String idPart = path.substring(
-      prefix.length,
-      path.length - suffix.length,
-    );
-    if (idPart.isNotEmpty) return true;
-  }
-  return false;
+/// 免 Basic 的视频取流子路径（`/api/library/videos/<id>/<后缀>`）。新增一种就是新开一个「谁拿到 URL
+/// 谁能取」的面：它们共用端点表上同一条票据路由（[_FushiSyncServerVideo._admitVideoStream] 校验流
+/// token），`_serveVideoStream` 的 switch 漏处理编不过。
+enum _VideoStreamKind {
+  direct('stream'),
+  hlsPlaylist('hls.m3u8'),
+  hlsSegment(kTranscodeSegmentPathSuffix),
+  blurayClip(kBlurayClipPathSuffix),
+
+  /// 外挂音轨流（M9OEh1PeYH）：播放器 `audio-add` 是裸 GET。
+  sidecarAudio(kVideoSidecarAudioPathSuffix);
+
+  const _VideoStreamKind(this.suffix);
+
+  final String suffix;
 }
 
-/// 免 Basic 的视频子路径后缀。新增一条就是新开一个「谁拿到 URL 谁能取」的面，
-/// 所以它们的 handler 必须各自校验 token。
-const List<String> _kVideoStreamSuffixes = <String>[
-  '/stream',
-  '/hls.m3u8',
-  '/$kTranscodeSegmentPathSuffix',
-  '/$kBlurayClipPathSuffix',
-  // 外挂音轨流（M9OEh1PeYH）：播放器 `audio-add` 是裸 GET；handler 校验同一张流 token。
-  '/$kVideoSidecarAudioPathSuffix',
-];
+/// 规范化路径 [path] 若是视频取流路径，回它的视频 id（可含 `/`）与种类；否则 null。
+({String videoId, _VideoStreamKind kind})? _videoStreamTarget(String path) {
+  for (final _VideoStreamKind kind in _VideoStreamKind.values) {
+    final String? videoId = _extractVideoId(path, kind.suffix);
+    if (videoId != null) return (videoId: videoId, kind: kind);
+  }
+  return null;
+}
+
+/// 端点表登记取流路由用的路径谓词。播放器拿到 playlist 后会自己去取每个分段，那些请求同样是裸 GET，
+/// 不带 Authorization。
+bool _isVideoStreamPath(String path) => _videoStreamTarget(path) != null;
+
+const String _kVideoSubtitleBackfillSuffix = 'subtitle/backfill';
+const String _kVideoGraphicSubtitleSuffix = 'graphicsubtitle';
+
+/// 端点表登记「立即补字幕」路由用的路径谓词（`/api/library/videos/<id>/subtitle/backfill`）。
+bool _isVideoSubtitleBackfillPath(String path) =>
+    _extractVideoId(path, _kVideoSubtitleBackfillSuffix) != null;
+
+/// 端点表登记「图形字幕整轨回传」路由用的路径谓词（`/api/library/videos/<id>/graphicsubtitle`）。
+bool _isVideoGraphicSubtitlePath(String path) =>
+    _extractVideoId(path, _kVideoGraphicSubtitleSuffix) != null;

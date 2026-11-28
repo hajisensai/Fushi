@@ -9,30 +9,18 @@ part of '../fushi_sync_server.dart';
 ///
 /// 视频不经这里签发（要带转码档 / 集号 / 蓝光段表），仍走 `/api/library/videos/<id>/streamurl` 老路径，
 /// 但票在同一张 [LibraryMediaStreams] 表里，吊销 / 释放 / TTL / 上限同一套。
-extension _MediaStreamsDomain on FushiSyncServer {
-  /// 把已过鉴权的请求打包给模块：凭据指纹、已配对身份一次算好。
-  InterconnectRequest _interconnectRequest(
-    shelf.Request request,
-    String reqPath,
-  ) {
-    final String? authorization = request.headers['authorization'];
-    final String? password = authorization == null
-        ? null
-        : _basicPassword(authorization);
-    return InterconnectRequest(
-      raw: request,
-      path: reqPath,
-      credentialFingerprint: () =>
-          password == null ? null : _credentialFingerprint(password),
-      basicPassword: password,
-      isPairedPeer: () => _validatePeerAuth(authorization),
-      hostId: hostId,
-      streams: _mediaStreams,
-    );
-  }
+/// 一条已过门的统一流票请求：票 + 它那个种类的解析器。
+typedef _MediaStreamAccess = ({
+  LibraryMediaGrant grant,
+  LibraryMediaResolver resolver,
+});
 
+extension _MediaStreamsDomain on FushiSyncServer {
   /// `POST streamrelease?ticket=`：释放一张统一流票。
-  shelf.Response _releaseLibraryMediaStream(shelf.Request request) {
+  shelf.Response _releaseLibraryMediaStream(
+    shelf.Request request,
+    InterconnectCaller caller,
+  ) {
     final String? ticket = request.url.queryParameters['ticket'];
     if (ticket == null || ticket.isEmpty) {
       return shelf.Response(400, body: 'Missing ticket');
@@ -42,13 +30,16 @@ extension _MediaStreamsDomain on FushiSyncServer {
     // 那里要连带取消转码工作。票已不在 → 幂等 204。
     if (grant != null &&
         grant.kind != LibraryMediaStreamKind.video &&
-        grant.issuer == _requestCredentialFingerprint(request)) {
+        grant.issuer == caller.credentialFingerprint) {
       _mediaStreams.release(kind: grant.kind, id: grant.id, ticket: ticket);
     }
     return shelf.Response(204);
   }
 
-  Future<shelf.Response> _issueLibraryMediaStream(shelf.Request request) async {
+  Future<shelf.Response> _issueLibraryMediaStream(
+    shelf.Request request,
+    InterconnectCaller caller,
+  ) async {
     final Object? body;
     try {
       body = jsonDecode(await request.readAsString());
@@ -82,12 +73,10 @@ extension _MediaStreamsDomain on FushiSyncServer {
     }
     if (source == null) return shelf.Response.notFound('Media not found');
     // BUG-4393：票记签发凭据，取流时对照当前快照（吊销即连带作废）。
-    final String? issuer = _requestCredentialFingerprint(request);
-    if (issuer == null) return shelf.Response(401);
     final String token = _mediaStreams.issue(
       kind: kind,
       id: id,
-      issuer: issuer,
+      issuer: caller.credentialFingerprint,
       options: options,
     );
     final Uri url = request.requestedUri.replace(
@@ -101,35 +90,31 @@ extension _MediaStreamsDomain on FushiSyncServer {
     });
   }
 
-  Future<shelf.Response> _serveLibraryMediaStream(shelf.Request request) async {
+  /// 统一流票的门（端点表的票据校验器）：票在、它的种类有人提供、签发它的凭据仍有效才放行。
+  Future<_MediaStreamAccess?> _admitLibraryMediaStream(
+    InterconnectRequest r,
+  ) async {
     _mediaStreams.prune();
-    final String? token = request.url.queryParameters['token'];
-    if (token == null || token.isEmpty) {
-      return shelf.Response(
-        401,
-        body: 'Missing token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
+    final String? token = r.raw.url.queryParameters['token'];
+    if (token == null || token.isEmpty) return null;
     final LibraryMediaGrant? grant = _mediaStreams[token];
     final LibraryMediaResolver? resolver = grant == null
         ? null
         : _mediaStreams.resolverFor(grant.kind);
-    if (grant == null || resolver == null) {
-      return shelf.Response(
-        403,
-        body: 'Invalid or expired token',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
-    }
+    if (grant == null || resolver == null) return null;
     if (!await _issuerStillValid(grant.issuer)) {
       _mediaStreams.drop(token);
-      return shelf.Response(
-        403,
-        body: 'Token revoked',
-        headers: <String, String>{'Content-Type': 'text/plain'},
-      );
+      return null;
     }
+    return (grant: grant, resolver: resolver);
+  }
+
+  Future<shelf.Response> _serveLibraryMediaStream(
+    shelf.Request request,
+    _MediaStreamAccess access,
+  ) async {
+    final LibraryMediaGrant grant = access.grant;
+    final LibraryMediaResolver resolver = access.resolver;
     // 只认票上的 id 与参数，不认 URL 里的任何东西。
     final Object? options = grant.options;
     final LibraryMediaSource? source;

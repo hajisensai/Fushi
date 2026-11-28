@@ -16,13 +16,13 @@ void main() {
           ttl: const Duration(hours: 6),
           now: () => now,
         );
-    final String a = tickets.issue(_target, 'Basic abc');
-    final String b = tickets.issue(_target, 'Basic abc');
+    final String a = tickets.issue(_target, 'peer-abc');
+    final String b = tickets.issue(_target, 'peer-abc');
     expect(a, isNot(b));
     expect(a.length, greaterThanOrEqualTo(43), reason: '32 字节 base64url');
     expect(a, isNot(contains('/')));
     expect(tickets.lookup(a)!.target.url, _target.url);
-    expect(tickets.lookup(a)!.authorization, 'Basic abc');
+    expect(tickets.lookup(a)!.peerToken, 'peer-abc');
     expect(tickets.lookup('nope'), isNull);
 
     now = now.add(const Duration(hours: 6));

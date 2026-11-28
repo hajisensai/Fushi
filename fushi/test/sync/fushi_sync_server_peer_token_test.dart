@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:http/http.dart' as http;
 
@@ -35,13 +37,24 @@ class _FakeUpdater implements HostSelfUpdater {
   Future<HostUpdateStatus> startUpdate() => status();
 }
 
+/// Only makes the service-config capability "wired"; a plaintext session
+/// never gets past the gate, so none of its methods are reached.
+class _ServiceConfigCapableLibrary
+    implements FushiLibraryHostService, InterconnectServiceConfigHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late Directory tempDir;
   late FushiSyncServer server;
   // Fake per-peer 表：peerId -> token。onPeerPaired 写入、provider 读出全部 token。
   late Map<String, String> peerTable;
 
-  Future<void> startServer({bool wirePeerCallbacks = true}) async {
+  Future<void> startServer({
+    bool wirePeerCallbacks = true,
+    FushiLibraryHostService? libraryService,
+  }) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_peer_token_test');
     peerTable = <String, String>{};
     server =
@@ -50,6 +63,7 @@ void main() {
             port: 0,
             token: 'shared-token',
             allowLan: true,
+            libraryService: libraryService,
           )
           ..onPairRequest = ((FushiPairRequest _) async => true)
           ..lanRequiresPinProvider = (() async => false);
@@ -151,7 +165,9 @@ void main() {
   test(
     'service config refuses plaintext HTTP even for a paired peer',
     () async {
-      await startServer();
+      // The capability has to be wired: the route table answers 404
+      // `not_available` for a host without it before it looks at HTTPS.
+      await startServer(libraryService: _ServiceConfigCapableLibrary());
       final String sid = await startSession(
         'cn-secure',
         clientDeviceId: 'device-secure',

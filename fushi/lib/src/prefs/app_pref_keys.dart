@@ -577,14 +577,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.progress,
     kind: PrefKind.state,
   ),
+  // 这两族的运行时段是游戏 exe 的**本机全路径**（`_captureMemoryKeyForGame` /
+  // `GalLookupSurfaceProfileV1.preferenceKeyForExePath`），换一台设备路径就对不上，所以
+  // 整族不作为设置跨设备同步。以前靠不可移植形状兜底在路径里切出 `exe` 才拦住；键族的
+  // 运行时段不再按形状猜（BUG-5618）之后由声明承担，判定结果不变。
   PrefKeyFamily.untyped(
     prefix: 'gal_capture_memory::',
-    policy: PrefPolicy.profile,
+    policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(
     prefix: 'gal_lookup_surface_v1::',
-    policy: PrefPolicy.profile,
+    policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.state,
   ),
   // JSON：单游戏 gal 制卡设置覆盖层（后缀 = galgames.id，GalGameMiningOverrides，
@@ -602,7 +606,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
-  PrefKeyFamily.untyped(
+  // `src:<来源 uniqueKey>:<设置名>`（`dbSourcePrefKey`）：每个来源自己起名的设置，上百个，
+  // 还没逐个登记。这是开放命名空间而不是内容键族——末段是**键名**不是内容标识，所以名字
+  // 形状兜底照常管着它（哪个来源写了 `…:api_token` / `…:cache_dir` 不会因此出境或同步）。
+  // 落在里面的内容键各有自己的声明：书名改名（`override_title://` 族）、每本书的歌词模式
+  // （`kLyricsModeBookPrefDbPrefix` 族）、字体目录（`backupContentPrefKeyDefs`）。
+  PrefKeyFamily.openNamespace(
     prefix: 'src:',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
@@ -674,6 +683,66 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     prefix: 'video_duration_ms_',
     defaultValue: 0,
     policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // 下面几族的运行时段都是内容标识（视频 bookUid 里有文件名 / 作品名，书的标识里有书名），
+  // 一直经拼接的键名读写、没登记过，于是标识里撞上 `secret` / `token` / `password` 的
+  // 那一条被凭据形状兜底当成凭据，导出备份时整行剔掉（BUG-5618）。按现状的默认策略登记，
+  // 登记之后运行时段不再按形状猜。
+  //
+  // JSON：`video_watch_coverage_<bookUid>`——已看时间窗并集（fushi_core 的
+  // kVideoWatchCoveragePrefPrefix，学习统计的观看时长来源）。
+  PrefKeyFamily<String>(
+    prefix: kVideoWatchCoveragePrefPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // double：`video_volume_<bookUid>` / `video_volume_collection_<合集 id>`、
+  // `video_speed_<bookUid>` / `video_speed_collection_<合集 id>`——每集 / 每系列记住的
+  // 音量与倍速（video_volume_pref.dart、video_speed_pref.dart）。缺行 = 跟随全局默认。
+  PrefKeyFamily<double?>(
+    prefix: 'video_volume_',
+    defaultValue: null,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<double?>(
+    prefix: 'video_speed_',
+    defaultValue: null,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // JSON：`spread_match:<bookId>`——EPUB 跨页配对分析的缓存（epub_spread_analyzer.dart）。
+  PrefKeyFamily<String>(
+    prefix: 'spread_match:',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // JSON：`bookmarks_<旧 bookKey>`——v82 之前存在偏好里的遗留书签（fushi_audio 的
+  // BookmarkRepository，打开那本书的书签时才迁进 `bookmarks` 表并删掉这一行）。旧 bookKey
+  // 由书名派生；还没迁走的行要跟着备份走，否则换设备恢复后这本书的旧书签就没了。
+  PrefKeyFamily<String>(
+    prefix: kLegacyBookmarksPrefKeyPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // JSON（本机音频路径列表）：`srt_book_audio_missing_dismissed_<uid>` /
+  // `srt_book_detached_audio_paths_<uid>`（srt_book_missing_audio.dart）。值是这台设备的
+  // 文件路径，整族不作为设置跨设备同步——以前由族名里的 `dismissed` / `paths` 命中不可
+  // 移植形状得出同一结论。
+  PrefKeyFamily<String>(
+    prefix: 'srt_book_audio_missing_dismissed_',
+    defaultValue: '',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: 'srt_book_detached_audio_paths_',
+    defaultValue: '',
+    policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(

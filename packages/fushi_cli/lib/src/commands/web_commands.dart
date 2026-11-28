@@ -244,8 +244,7 @@ void _configureSearch(ArgParser parser) {
 CtlOpCall _callSearch(CtlCommandContext c) {
   final String query = c.rest.join(' ').trim();
   if (query.isEmpty) throw const CtlUsageError('缺少参数 <搜索词>');
-  final int? limit = c.intOption('limit');
-  if (limit != null && limit <= 0) throw const CtlUsageError('--limit 必须是正整数');
+  final int? limit = c.intOptionFor('limit', WebSearchOps.searchLimit);
   return CtlOpCall(
     args: <String, Object?>{
       WebSearchOps.searchQuery.name: query,
@@ -268,8 +267,7 @@ void _configureRead(ArgParser parser) {
 
 CtlOpCall _callRead(CtlCommandContext c) {
   final String id = c.positional(0, '结果 id').trim();
-  final int? offset = c.intOption('offset');
-  if (offset != null && offset < 0) throw const CtlUsageError('--offset 不能为负');
+  final int? offset = c.intOptionFor('offset', WebSearchOps.readOffset);
   return CtlOpCall(
     args: <String, Object?>{
       WebSearchOps.readId.name: id,
