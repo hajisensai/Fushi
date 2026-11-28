@@ -318,14 +318,17 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           final bool asDefault =
               _decodeHeaderValue(request, kSubtitleDefaultHeader) == '1';
           if (asDefault) {
-            if (!_features.videoSubtitleDefault.isAvailable) {
+            // 由请求头决定、路由层声明不了；读的仍是能力位那一份功能声明，取一次、取到的对象直接用。
+            // 409 是这条上传协议自己的回法（「这份字幕没落盘」），不是路由「没装」的 404。
+            final VideoSubtitleDefaultHost? host = _features
+                .videoSubtitleDefault
+                .resolve();
+            if (host == null) {
               return shelf.Response(
                 409,
                 body: 'Default subtitle import unsupported',
               );
             }
-            final VideoSubtitleDefaultHost host =
-                svc as VideoSubtitleDefaultHost;
             // `?episode=N`：播放列表第 N 集（client 先看
             // `liveLibrary.videoSubtitleDefaultEpisode` 才带）。
             final String placed = await host.importDefaultVideoSubtitle(
