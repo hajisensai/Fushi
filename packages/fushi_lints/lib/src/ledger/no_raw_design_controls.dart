@@ -210,26 +210,8 @@ abstract final class DesignControls {
       _pending,
     ),
     Allowance(
-      'fushi/lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-      'CupertinoButton',
-      1,
-      _pending,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/profile_management_page.dart',
-      'CupertinoButton',
-      1,
-      _pending,
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       'IconButton',
-      1,
-      _pending,
-    ),
-    Allowance(
-      'fushi/lib/src/profile/profile_selector.dart',
-      'CupertinoButton',
       1,
       _pending,
     ),
@@ -246,26 +228,8 @@ abstract final class DesignControls {
       _pending,
     ),
     Allowance(
-      'fushi/lib/src/settings/master_detail_settings_sheet.dart',
-      'CupertinoButton',
-      1,
-      _pending,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/sync_settings_schema/account.part.dart',
-      'CupertinoButton',
-      2,
-      _pending,
-    ),
-    Allowance(
       'fushi/lib/src/utils/components/fushi_m3e_overlays.dart',
       'Checkbox',
-      1,
-      _pending,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/components/settings_shared.dart',
-      'CupertinoButton',
       1,
       _pending,
     ),

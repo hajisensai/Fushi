@@ -33,7 +33,6 @@ import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_screen_text.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -240,7 +239,6 @@ Future<void> _pumpApp(
       seedColor: kFushiDefaultSeed,
       brightness: Brightness.light,
     ),
-    designSystem: FushiDesignSystem.auto,
     glassDesign: glass,
     textTheme: FushiTypeScale.buildTextTheme(const TextStyle()),
   );

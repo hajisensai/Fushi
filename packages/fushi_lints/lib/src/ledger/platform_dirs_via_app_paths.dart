@@ -13,80 +13,8 @@ abstract final class PlatformDirs {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/anki/ankimobile_mined_ledger.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/anki/mined_expression_cache.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/audio_recorder_enhancement.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/camera_enhancement.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/crop_image_enhancement.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/local_audio_enhancement.dart',
-      'getApplicationSupportDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/local_audio_enhancement.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/pick_audio_enhancement.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/creator/enhancements/pick_image_enhancement.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/diagnostics/storage_footprint_log.dart',
       'getApplicationDocumentsDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/diagnostics/storage_footprint_log.dart',
-      'getApplicationSupportDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/lookup/browser_extension_installer.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/lookup/lookup_audio_playback.dart',
-      'getTemporaryDirectory',
       1,
       _legacy,
     ),
@@ -109,38 +37,8 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/mining/galgame_hook_runtime_stage.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/models/app_model.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/anki_settings_page.dart',
       'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/collections_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/crop_image_dialog_page.dart',
-      'getApplicationSupportDirectory',
       1,
       _legacy,
     ),
@@ -163,21 +61,9 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/srs/srs_anki_migration_page.dart',
       'getTemporaryDirectory',
       1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_field_editors.dart',
-      'getTemporaryDirectory',
-      2,
       _legacy,
     ),
     Allowance(
@@ -213,7 +99,7 @@ abstract final class PlatformDirs {
     Allowance(
       'fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart',
       'getTemporaryDirectory',
-      8,
+      6,
       _legacy,
     ),
     Allowance(
@@ -241,18 +127,6 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/platform/widget_cover_cache.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/platform/widget_snapshot_source.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/srs/donation/srs_donation_flow.dart',
       'getTemporaryDirectory',
       1,
@@ -265,20 +139,8 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/srs/srs_starter_pack_controller.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/srs/srs_storage_host.dart',
       'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/startup/durable_shared_preferences.dart',
-      'getApplicationSupportDirectory',
       1,
       _legacy,
     ),
@@ -297,7 +159,7 @@ abstract final class PlatformDirs {
     Allowance(
       'fushi/lib/src/storage/app_paths.dart',
       'getApplicationSupportDirectory',
-      3,
+      1,
       '唯一入口本身',
     ),
     Allowance(
@@ -319,12 +181,6 @@ abstract final class PlatformDirs {
       '唯一入口本身',
     ),
     Allowance(
-      'fushi/lib/src/storage/installer_data_root_bootstrap.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/storage/legacy_support_dir_migration.dart',
       'getApplicationSupportDirectory',
       1,
@@ -343,31 +199,7 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/sync/sync_settings_schema/data_root.part.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/app_icon_preferences.dart',
-      'getApplicationSupportDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/clipboard_image.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/utils/misc/collection_exporter.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/desktop_audio_playback.dart',
       'getTemporaryDirectory',
       1,
       _legacy,
@@ -375,18 +207,12 @@ abstract final class PlatformDirs {
     Allowance(
       'fushi/lib/src/utils/misc/fushi_share.dart',
       'getTemporaryDirectory',
-      2,
+      1,
       _legacy,
     ),
     Allowance(
       'fushi/lib/src/utils/misc/log_exporter.dart',
       'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/shortcut_icon_sync.dart',
-      'getApplicationSupportDirectory',
       1,
       _legacy,
     ),
@@ -397,26 +223,8 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/utils/misc/update_checker_download.dart',
-      'getApplicationSupportDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
-      'getApplicationDocumentsDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
       'getDownloadsDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
-      'getExternalStorageDirectory',
       1,
       _legacy,
     ),

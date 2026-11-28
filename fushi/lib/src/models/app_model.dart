@@ -9844,8 +9844,10 @@ class AppModel
       configuredRoot: configuredRoot,
       history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
     );
-    _embeddedTorrentResumeDir = (await AppPaths.areaDirectory(
-      kAppHostAreas[HostSubsystemArea.torrentFastResume],
+    _embeddedTorrentResumeDir = (await session.whileOpen(
+      AppPaths.areaDirectory(
+        kAppHostAreas[HostSubsystemArea.torrentFastResume],
+      ),
     )).path;
     // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；必须在下面第一次
     // 刷新计划 id 之前建好，那次刷新的保留集合才含远程任务。
