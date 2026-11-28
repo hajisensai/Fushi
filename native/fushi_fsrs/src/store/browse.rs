@@ -711,8 +711,7 @@ struct Ctx {
     today: i64,
     /// 影响搜索语料结构的那部分原文（笔记类型、牌组名）：与 [View::ctx] 比较决定要不要重建语料。
     shape: Value,
-    /// 保持率用的 FSRS 模型原文（Dart `srsBrowseModels`）：`[算法, 参数]`、牌组 → 下标、其余牌组的下标。没带
-    /// （旧调用方）= 不算保持率。
+    /// 保持率用的 FSRS 模型原文（Dart `srsBrowseModels`）：`[算法, 参数]`、牌组 → 下标、其余牌组的下标。
     models: Vec<(String, Value)>,
     deck_models: HashMap<String, usize>,
     fallback_model: Option<usize>,
@@ -758,11 +757,13 @@ impl Ctx {
                 .map(str::to_owned)
                 .collect()
         });
+        // 浏览与排程内核是同一个库：调用方一定给得出模型表（Dart `srsBrowseContext` 恒带），没有
+        // 「不带模型 = 不算保持率」这种请求（统计命令同）。
         let models = req
             .get("models")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+            .ok_or_else(|| "browse: missing models".to_string())?
+            .iter()
             .map(|m| {
                 (
                     m.get(0).and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -4070,18 +4071,21 @@ mod tests {
         assert_eq!(rows.s[n4][10], json!("owl.ogg"));
         assert!(rows.int(n4, 9) > 1, "modifiedAt follows the new edit");
 
-        // 没带模型（旧调用方）：保持率一律没有。
-        let mut req = browse_req(&deck, json!({"sort": {"col": "created", "asc": true}}));
-        req.as_object_mut().unwrap().remove("models");
-        let gen = call(&d, "browse_query", req)["gen"].as_u64().unwrap();
-        let (_, files) = call_files(&d, "browse_rows", json!({"owner": "page:test", "gen": gen}));
-        let f64s = &files.iter().find(|f| f.0 == "rows.f64").unwrap().1;
-        assert!(
-            f64s.chunks(8)
-                .skip(1)
-                .step_by(2)
-                .all(|b| f64::from_le_bytes(b.try_into().unwrap()).is_nan())
-        );
+        // 模型表是必带的：带上下文的三条命令缺了它都直接报错，没有「不算保持率」这条路。
+        for (op, extra) in [
+            ("browse_query", json!({"sort": {"col": "created", "asc": true}})),
+            ("browse_counts", json!({"nodes": [null]})),
+            ("anki_find", json!({"owner": "ankiconnect"})),
+        ] {
+            let mut req = browse_req(&deck, extra);
+            req.as_object_mut().unwrap().remove("models");
+            let mut files = Vec::new();
+            assert_eq!(
+                d.core.browse(op, P, &req, &mut files),
+                Err("browse: missing models".to_string()),
+                "{op}"
+            );
+        }
     }
 
     /// 行详情缓存只存取行要的投影：字段原文再长，会话里留下的也只是摘要（≤120 字符）和媒体文件名。
