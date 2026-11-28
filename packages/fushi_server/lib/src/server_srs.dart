@@ -735,7 +735,7 @@ class ServerSrs {
     required this.deviceId,
     required String hostId,
     required ServerSrsConfig Function() config,
-    FsrsEngine? Function()? engine,
+    FsrsEngine Function()? engine,
     void Function()? onPublished,
     String Function()? deviceName,
     HttpClient Function()? rwkvHttpClient,
@@ -748,7 +748,7 @@ class ServerSrs {
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,
-       _engineFactory = engine ?? FfiFsrsEngine.tryCreate,
+       _engineFactory = engine ?? FfiFsrsEngine.create,
        _onPublishedCb = onPublished,
        _deviceName = deviceName,
        _rwkvHttpClient = rwkvHttpClient ?? createAppHttpClient,
@@ -765,7 +765,7 @@ class ServerSrs {
   final String directoryKey;
   final String deviceId;
   final ServerSrsConfig Function() _config;
-  final FsrsEngine? Function() _engineFactory;
+  final FsrsEngine Function() _engineFactory;
   final void Function()? _onPublishedCb;
 
   /// 服务端的设备名（`fushi_server.yaml` 的 `device_name`）：交给内核当型号，随 head 发布，别的设备的设备列表与
@@ -940,8 +940,6 @@ class ServerSrs {
       if (prof.store != null) prof,
   ];
 
-  bool get schedulerAvailable => _engine != null;
-
   /// 实际的默认 profile：配置的默认可用就是它，否则第一份可用的。
   ServerSrsProfile? get defaultProfile {
     final String? configured = _config().effectiveDefault;
@@ -1037,7 +1035,7 @@ class ServerSrs {
     }
     final SrsStorage? storage = await _openStorage(wanted);
     if (storage == null) return;
-    _engine ??= _engineFactory();
+    final FsrsEngine engine = _engine ??= _engineFactory();
     // 档位每次对齐都重读（不是只在挂载时读一次）：WebUI 改了、或有人手改了设置文件，已打开的库在这里换过去。
     final SrsRwkvModelSize rwkvSize = rwkvModelSize;
     final Map<String, SrsRemoteProfile> found = await _discover();
@@ -1071,7 +1069,7 @@ class ServerSrs {
           core: storage.core,
           profileUid: uid,
           deviceId: deviceId,
-          engine: _engine,
+          engine: engine,
           fallbackRolloverHour: () => _config().rolloverHour,
           styles: SrsStyleStore(SrsStyleStore.directoryFor(support, uid)),
         );
@@ -1713,7 +1711,6 @@ class ServerSrs {
     final String? def = defaultProfile?.uid ?? cfg.effectiveDefault;
     return <String, Object?>{
       'enabled': cfg.enabled,
-      'scheduler': _engine != null,
       'defaultProfile': def,
       'miningTarget': cfg.miningTarget.wire,
       // 库目录的代际状态（换代迁移，G10-3）：状态、迁移进度、上次结论与处置说明。

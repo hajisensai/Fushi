@@ -12,7 +12,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsReviewLog;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsReviewLog;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -44,7 +44,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'server-srs-migration-e2e',
     config: () => config,
-    engine: () => null,
     migrationPollInterval: const Duration(milliseconds: 20),
   );
 
@@ -122,6 +121,7 @@ void main() {
       core: storage.core,
       profileUid: kMain,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect(await main.userNoteCount(), 3);
     // 复习记录：一条本机复习（r1）+ 一条协议 1 时代的旧日志，迁移后都还在。
@@ -144,6 +144,7 @@ void main() {
       core: storage.core,
       profileUid: kOrphan,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect((await orphan.deckTree()).decks, isNotEmpty);
     final Map<String, List<SrsReviewLog>> orphanLogs = await orphan.logsOfCards(
@@ -240,6 +241,7 @@ void main() {
       core: storage.core,
       profileUid: kMain,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect(await main.userNoteCount(), 3);
     await storage.close();

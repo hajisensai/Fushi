@@ -422,7 +422,7 @@ fn reads_through_the_dispatcher_match_protocol_3_before_migration() {
         if op == "stats_report" {
             close(&pair, &old, &new, op);
         } else {
-            for k in ["today", "sources", "retrievabilityAvailable"] {
+            for k in ["today", "sources"] {
                 close(&pair, &old[k], &new[k], &format!("{op}.{k}"));
             }
             for k in ["cards", "reviews"] {

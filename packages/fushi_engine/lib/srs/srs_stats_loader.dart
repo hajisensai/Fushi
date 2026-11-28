@@ -120,7 +120,7 @@ Future<SrsStatsLoad> _loadSrsStats(
 
   // 每个牌组的排程配置（算法 / 参数 / 目标保留率）：可提取度与期望保留率用。不在牌组树里的牌组归默认牌组
   // （`effectiveDeckOf`），内核按 `fallback*` 取。
-  final FsrsEngine? engine = store.engine;
+  final FsrsEngine engine = store.engine;
   const String missing = '\u0000';
   SrsSchedulingConfig configOf(String deckId) {
     final String id = tree.effectiveDeckOf(
@@ -128,7 +128,7 @@ Future<SrsStatsLoad> _loadSrsStats(
       fallback: store.defaultDeckId,
     );
     if (tree[id] == null) return const SrsSchedulingConfig();
-    return tree.schedulingConfig(id, defaultsOf: engine?.defaultParams);
+    return tree.schedulingConfig(id, defaultsOf: engine.defaultParams);
   }
 
   final List<Object?> models = <Object?>[];
@@ -160,11 +160,9 @@ Future<SrsStatsLoad> _loadSrsStats(
     'now': now,
     'utcOff': dayCtx.utcOffsetMin,
     'rollover': dayCtx.rolloverHour,
-    if (engine != null) ...<String, Object?>{
-      'models': models,
-      'deckModels': deckModels,
-      'fallbackModel': modelOf(fallback),
-    },
+    'models': models,
+    'deckModels': deckModels,
+    'fallbackModel': modelOf(fallback),
     'desired': desired,
     'fallbackDesired': fallback.desiredRetention,
     'recallDecks': recallDecks,

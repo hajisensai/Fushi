@@ -98,7 +98,6 @@ void main() {
         db: db,
         prefs: prefs,
         identity: identity,
-        p2pAvailable: () => false,
       );
       dicts = AdminDictionaries(
         AdminContext(
@@ -389,7 +388,6 @@ void main() {
         db: db,
         prefs: prefs,
         identity: identity,
-        p2pAvailable: () => false,
         dictionaryHost: dictionaryHost,
       );
       if (start) {

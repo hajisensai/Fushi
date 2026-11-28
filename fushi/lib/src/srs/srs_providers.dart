@@ -2,8 +2,8 @@
 ///
 /// - [srsModuleEnabledProvider]：复习模块（[ModuleId.srs]，默认关）此刻是否可见。
 ///   **模块关着时一切 SRS 状态都不建**：[srsStoreProvider] 直接给 null，不碰数据库。
-/// - [srsEngineProvider]：FSRS 原生内核；库缺失时为 null（页面显示「排程内核不可用」，
-///   允许浏览 / 编辑，不能复习）。测试里覆写成假引擎。
+/// - [srsEngineProvider]：FSRS 原生内核（fushi_fsrs 是硬依赖：加载不了直接抛
+///   `FushiFsrsUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
 /// - [srsStorageProvider]：进程级 SRS 存储（`srs.db`，[AppModel.srsStorage]）；模块关着时为 null，
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
 /// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
@@ -241,18 +241,10 @@ final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
       );
     });
 
-/// FSRS 排程内核。原生库不可用时为 null（不抛）。
-final Provider<FsrsEngine?> srsEngineProvider = Provider<FsrsEngine?>((
-  Ref ref,
-) {
-  try {
-    return FfiFsrsEngine.tryCreate();
-  } catch (e, stack) {
-    // tryCreate 约定不抛；真抛了（符号缺失等）同样当「不可用」，并留痕。
-    ErrorLogService.instance.log('srsEngineProvider', e, stack);
-    return null;
-  }
-});
+/// FSRS 排程内核。原生库加载不了抛 `FushiFsrsUnavailableError`（带库名与试过的路径）。
+final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
+  (Ref ref) => FfiFsrsEngine.create(),
+);
 
 /// 进程级 SRS 存储；模块关着时为 null（不打开 srs.db）。存储本身归 [AppModel.srsStorage]
 /// 管（关主库时一起关），这里不在 dispose 时关它：同一进程里重建 provider 复用同一份连接。
@@ -294,7 +286,7 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
   final int activeProfileId = ref.watch(
     profileViewModelProvider.select((ProfileUiState s) => s.activeProfileId),
   );
-  final FsrsEngine? engine = ref.watch(srsEngineProvider);
+  final FsrsEngine engine = ref.watch(srsEngineProvider);
   final AppModel app = ref.read(appProvider);
   final int profileId = activeProfileId > 0
       ? activeProfileId

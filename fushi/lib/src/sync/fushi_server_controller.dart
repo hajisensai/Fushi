@@ -1091,28 +1091,41 @@ class FushiSyncServerController extends ChangeNotifier {
   }
 
   /// P2P 隧道（docs/specs/2026-09-28-interconnect-remote-reach.md §5）：用户开了
-  /// 「允许经 P2P 隧道远程连接」且原生库可用时，起端点、开信任区监听口、把
-  /// `p2p://<nodeId>` 加进地址集。失败只留痕，不影响 host 本身。
+  /// 「允许经 P2P 隧道远程连接」开着时，起端点、开信任区监听口、把
+  /// `p2p://<nodeId>` 加进地址集。失败不影响 host 本身，原因记进 [p2pLastError]。
   /// P2P 挂载 / 卸载 / 换中继一律串行（审查问题 5）：并发的「开了又立刻关」会让
   /// 后到的 detach 先落空、先到的 attach 随后才挂上，偏好显示已关、隧道却对公网
   /// 开着。每一步 await 之后都重核「偏好还开着 / 还是这台 server」。
   Future<void> _p2pOps = Future<void>.value();
 
   Future<void> _serializeP2p(Future<void> Function() op) {
-    final Future<void> next = _p2pOps.then((_) => op());
+    final Future<void> next = _p2pOps.then((_) {
+      _p2pLastError = null;
+      return op();
+    });
     _p2pOps = next.then<void>(
       (_) {},
       onError: (Object e, StackTrace st) {
         ErrorLogService.instance.log('FushiServerController.p2p', e, st);
+        _p2pLastError = '$e';
+        notifyListeners();
       },
     );
     return _p2pOps;
   }
 
+  /// 最近一次 P2P 挂载 / 卸载 / 换中继为什么失败；下一次操作开始时清掉，null = 没失败。
+  ///
+  /// 失败不影响 host 本身，但必须让用户看得到：设置页把它显示在 P2P 开关下面，
+  /// [setP2pEnabled] / [setP2pRelayUrls] 的调用方操作完也读它报一次。原生库 fushi_p2p 加载
+  /// 不了（`FushiP2pUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
+  /// 不能只进日志、界面上开关照常显示已开。
+  String? get p2pLastError => _p2pLastError;
+  String? _p2pLastError;
+
   Future<void> _attachP2p(FushiSyncServer server, {required bool tls}) =>
       _serializeP2p(() async {
         final InterconnectP2pHostPort p2p = _p2p;
-        if (!p2p.available) return;
         // 每次 await 之后的检查都把 stillWanted() 放在**最后**求值：先求它再 await
         // 偏好，stop 落在这次 await 里就会漏判（BUG-4396）。最后一道检查之后到
         // hostListen 之间不再有 await。
@@ -1622,10 +1635,7 @@ class FushiSyncServerController extends ChangeNotifier {
 /// [InterconnectP2pNode] 只有私有构造，测试造不出假 node，所以 [hostListen]
 /// 收进接口、接口不暴露 node。
 abstract interface class InterconnectP2pHostPort {
-  /// 原生库是否可用。
-  bool get available;
-
-  /// 确保端点已启动；不可用 / 启动失败 → false。
+  /// 确保端点已启动；启动失败 → false。
   Future<bool> ensure();
 
   /// 把隧道入站流量转到本机信任区监听口。
@@ -1649,9 +1659,6 @@ class _AppInterconnectP2pHostPort implements InterconnectP2pHostPort {
   _AppInterconnectP2pHostPort(this._repo);
 
   final SyncRepository Function() _repo;
-
-  @override
-  bool get available => InterconnectP2pRuntime.isAvailable;
 
   @override
   Future<bool> ensure() async =>

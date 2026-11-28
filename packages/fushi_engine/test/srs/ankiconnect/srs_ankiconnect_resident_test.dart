@@ -381,6 +381,7 @@ void main() {
       profileUid: kAcProfile,
       deviceId: 'dev',
       fallbackRolloverHour: () => 4,
+      engine: const SrsFakeEngine(),
     );
     await s.noteIdForAnkiNumericId(1); // 首次：回填。
     counter.reset();

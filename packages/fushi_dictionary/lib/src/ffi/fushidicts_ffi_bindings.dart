@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+/// 打开 fushidicts 原生库。打不开一律抛（`DynamicLibrary.open` 的 [ArgumentError]）：下面几个
+/// 「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身加载
+/// 不了不是「不支持」，不并进去。
 DynamicLibrary _openNativeLib() {
   // 宿主显式给了绝对路径（无头服务端按 bundle 布局 `bin/../lib/` 定位）就只认它：
   // 找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
@@ -632,14 +635,11 @@ typedef EnsureRedirectFlagDart = int Function(Pointer<Utf8> dir);
 /// 大小一致的标记文件就直接读它返回；否则整本扫描（单本最多约 1 s）并写回标记。
 /// 返回 1 = 含纯重定向 glossary，0 = 不含，-1 = 读不了。不需要查询句柄。
 EnsureRedirectFlagDart? lookupEnsureRedirectFlag() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
-          'fushidicts_ensure_redirect_flag',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_ensure_redirect_flag')) return null;
+  return lib.lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
+    'fushidicts_ensure_redirect_flag',
+  );
 }
 
 // ── 存量词典原地升级（按需解析） ───────────────────────────────────
@@ -659,14 +659,11 @@ typedef UpgradeDictionaryDart =
 /// 旧文件）/ 1 已升级 / 2 不适用（保持旧式、照常可用）/ -1 失败（词典原样可用）。
 /// 不需要查询句柄；大词典单本可达秒级，必须放后台 isolate。
 UpgradeDictionaryDart? lookupUpgradeDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
-          'fushidicts_upgrade_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_upgrade_dictionary')) return null;
+  return lib.lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
+    'fushidicts_upgrade_dictionary',
+  );
 }
 
 typedef _TidyDictionaryNative = Int32 Function(Pointer<Utf8> dictDir);
@@ -680,14 +677,11 @@ typedef TidyDictionaryDart = int Function(Pointer<Utf8> dictDir);
 /// 返回 3（待升级）；装不进新索引的返回 2；读不了返回 -1。宿主每次启动静默调用，有待
 /// 升级的先征得用户同意再调 [lookupUpgradeDictionary]。会碰磁盘，放后台 isolate。
 TidyDictionaryDart? lookupTidyDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
-          'fushidicts_tidy_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_tidy_dictionary')) return null;
+  return lib.lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
+    'fushidicts_tidy_dictionary',
+  );
 }
 
 // ── zstd 文件解压（按需解析） ───────────────────────────────────────
@@ -703,14 +697,11 @@ typedef ZstdDecompressFileDart =
 /// 的原生库若还是没有这个导出的旧版本，整套查词绑定会在构造时一起抛。单独解析
 /// 让缺符号只影响这一个功能（返回 null，调用方报「本平台不支持」）。
 ZstdDecompressFileDart? lookupZstdDecompressFile() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
-          'fushidicts_zstd_decompress_file',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_zstd_decompress_file')) return null;
+  return lib.lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
+    'fushidicts_zstd_decompress_file',
+  );
 }
 
 // ── 语料词元（「我库里的例句」，按需解析） ───────────────────────────────
@@ -740,17 +731,17 @@ typedef FreeBytesDart = void Function(Pointer<Uint8> p);
 /// [lookupZstdDecompressFile]：这是「我库里的例句」建索引的喂入路径，随包旧库缺这个导出
 /// 时只让建索引报不可用，不连累查词绑定）。线格式见 native/fushidicts/fushidicts_ffi.cpp。
 ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? lookupCorpusTerms() {
-  try {
-    final DynamicLibrary lib = _openNativeLib();
-    return (
-      corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
-        'fushidicts_corpus_terms',
-      ),
-      freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
-        'fushidicts_free_bytes',
-      ),
-    );
-  } on ArgumentError {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_corpus_terms') ||
+      !lib.providesSymbol('fushidicts_free_bytes')) {
     return null;
   }
+  return (
+    corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
+      'fushidicts_corpus_terms',
+    ),
+    freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
+      'fushidicts_free_bytes',
+    ),
+  );
 }

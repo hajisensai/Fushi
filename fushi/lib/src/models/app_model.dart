@@ -4430,12 +4430,14 @@ class AppModel
       // records only, no term) keeps type 'kanji' and is left untouched.
       if (d.type == DictionaryType.kanji) {
         _dictTypeProbeAttempted.add(probeDir);
+        // 目录不在（词典文件已被删/未落盘）时不落标记：这本压根没被探过，
+        // 等文件回来再探。
+        if (!Directory(probeDir).existsSync()) continue;
+        // 探测放在下面的兜底之外：内容读不了它返回 0、不抛；能从这里抛出来的只有
+        // 原生库加载失败（它不需要引擎句柄，可能是本进程第一个碰原生库的调用）。
+        // 那是硬依赖缺失，不是「这一本改判失败」，照常抛给启动 / 重建路径。
+        final int mask = FushiDicts.probeDictContent(probeDir);
         try {
-          final dir = probeDir;
-          // 目录不在（词典文件已被删/未落盘）时不落标记：这本压根没被探过，
-          // 等文件回来再探。
-          if (!Directory(dir).existsSync()) continue;
-          final int mask = FushiDicts.probeDictContent(dir);
           const int hasTerm = 0x1;
           const int hasKanji = 0x2;
 

@@ -43,7 +43,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: await ServerIdentity.loadOrCreate(prefs),
-      p2pAvailable: () => false,
     );
     await host.start();
   });

@@ -1,7 +1,8 @@
 /// srs.db 的 Dart 句柄（docs/specs/2026-10-23-srs-rust-store.md）。连接由 Rust 独占
 /// （native/fushi_fsrs/src/store），这里只发粗粒度命令。
 ///
-/// 原生库是硬依赖：加载失败抛 [SrsCoreUnavailableError]，没有 Drift 回退。
+/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，库里缺 `ffsrs_store_*` 符号抛
+/// [SrsCoreUnavailableError]，没有 Drift 回退。
 library;
 
 import 'dart:convert';
@@ -15,7 +16,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import '../ffi/fushi_fsrs_library.dart';
 import 'srs_rows.dart';
 
-/// 原生库不可用（没编 / ABI 不符 / 缺 `ffsrs_store_*` 符号）。
+/// 加载到的 fushi_fsrs 缺 `ffsrs_store_*` 符号（库比绑定旧）。
 final class SrsCoreUnavailableError extends StateError {
   SrsCoreUnavailableError(String detail)
     : super(
@@ -605,13 +606,13 @@ final class SrsCoreBindings {
 
   static SrsCoreBindings? _instance;
 
-  /// 按 [FushiFsrs] 的定位规则加载（[libraryPath] 只试这一个）。失败抛 [SrsCoreUnavailableError]。
+  /// 按 [FushiFsrs] 的定位规则加载（[libraryPath] 只试这一个）。库加载不了抛
+  /// [FushiFsrsUnavailableError]，缺符号抛 [SrsCoreUnavailableError]。
   static SrsCoreBindings load({String? libraryPath}) {
     if (libraryPath == null && _instance != null) return _instance!;
-    final FushiFsrs? lib = libraryPath == null
+    final FushiFsrs lib = libraryPath == null
         ? FushiFsrs.instance
-        : FushiFsrs.tryLoad(libraryPath: libraryPath);
-    if (lib == null) throw SrsCoreUnavailableError('library not found');
+        : FushiFsrs.load(libraryPath: libraryPath);
     final SrsCoreBindings b;
     try {
       b = SrsCoreBindings._(lib, _reopen(lib.libraryPath));
@@ -811,14 +812,9 @@ final class SrsCore {
       open(dir, mode: mode, libraryPath: libraryPath).address;
 
   /// 进程级内存诊断计数（`ffsrs_store_diag_counts`，不需要打开的库，任意 isolate 可调）：
-  /// 移动端内存耗尽闪退（BUG-4075）的取证面包屑用。原生库加载不了返回 null。
+  /// 移动端内存耗尽闪退（BUG-4075）的取证面包屑用。原生侧给的计数不够一组时返回 null。
   static SrsCoreDiagCounts? diagCounts({String? libraryPath}) {
-    final SrsCoreBindings b;
-    try {
-      b = SrsCoreBindings.load(libraryPath: libraryPath);
-    } on SrsCoreUnavailableError {
-      return null;
-    }
+    final SrsCoreBindings b = SrsCoreBindings.load(libraryPath: libraryPath);
     return using((Arena arena) {
       final ffi.Pointer<ffi.Int64> out = arena<ffi.Int64>(
         SrsCoreDiagCounts.length,

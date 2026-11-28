@@ -1716,16 +1716,6 @@ class AdminApi {
         throw FormatException('$key must be a boolean');
       }
     }
-    // 只拦「从关到开」：原本就开着（手写 yaml）时照常能保存别的项、也能关掉。
-    if (p2p == true && !ctx.config.p2p && !ctx.host.p2pAvailable) {
-      return _json(<String, Object?>{
-        'error': tr(
-          'P2P 隧道不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设 FUSHI_P2P_LIB）',
-          'P2P tunnel unavailable: libfushi_p2p not found (put it in bin/../lib/ or set FUSHI_P2P_LIB)',
-        ),
-        'reason': 'p2p_unavailable',
-      }, status: 409);
-    }
     final ({ServerAiConfig? ai, bool clear})? ai = _aiFromBody(
       body['ai'],
       ctx.config.ai,

@@ -285,6 +285,37 @@ class RegistryRulesTest(FixtureTest):
             listed = self.tool("list", "--android-local").stdout.decode().split()
             self.assertEqual(listed, [] if required == "optional" else ["fushi_a"], required)
 
+    def test_android_required_non_rust_library_must_be_built_by_the_gradle_build(self) -> None:
+        # A C module may be required on Android only when the gradle build compiles it from source:
+        # nothing prepares a prebuilt non-Rust .so, so that combination is refused; and the named
+        # owner has to be a real build file that references the module's directory.
+        self.registry["crates"].append(
+            {
+                "name": "fushi_c",
+                "language": "c",
+                "build": {},
+                "platforms": {"android": {"artifact": "libfushi_c.so", "required": "always", "bundled_by": ""}},
+            }
+        )
+        entry = self.registry["crates"][-1]["platforms"]["android"]
+        self.write("native/fushi_c/src/fushi_c.c", "int fushi_c(void) { return 0; }\n")
+
+        def problems() -> str:
+            self.write_registry()
+            proc = self.tool("check", check=False)
+            return (proc.stdout + proc.stderr).decode("utf-8", "replace")
+
+        entry["bundled_by"] = "fushi/android/app/build.gradle"
+        self.assertIn("fushi_c.platforms.android: required=always for a prebuilt non-Rust library", problems())
+        entry["bundled_by"] = "native/other/CMakeLists.txt (externalNativeBuild)"
+        self.assertIn("must be an existing build file that references native/fushi_c", problems())
+        self.write("native/other/CMakeLists.txt", "add_subdirectory(../fushi_a)\n")
+        self.assertIn("must be an existing build file that references native/fushi_c", problems())
+        self.write("native/other/CMakeLists.txt", 'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../fushi_c")\n')
+        self.assertNotIn("fushi_c.platforms.android", problems())
+        # Built by gradle itself: not something the local tooling / CI action prepares.
+        self.assertNotIn("fushi_c", self.tool("list", "--android-local").stdout.decode().split())
+
     def test_host_test_libs_and_env(self) -> None:
         for crate in self.registry["crates"]:
             name = crate["name"]

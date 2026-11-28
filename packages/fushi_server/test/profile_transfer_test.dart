@@ -77,7 +77,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       // 单元测试不碰外网：RWKV 权重下载一律当场失败（服务转「出错」）。
       srsRwkvHttpClient: noNetworkHttpClient,
     );

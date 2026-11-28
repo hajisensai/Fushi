@@ -26,7 +26,7 @@ Matcher get _idAuditError =>
 void main() {
   final Object skip =
       Platform.environment['FUSHI_FSRS_ID_AUDIT'] == '1' ||
-          (FushiFsrs.instance?.isIdAuditVariant ?? false)
+          FushiFsrs.instance.isIdAuditVariant
       ? false
       : 'needs a fushi_fsrs built with --features id_audit '
             '(FUSHI_FSRS_ID_AUDIT=1, or the prebuilt id_audit variant)';

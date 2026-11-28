@@ -120,7 +120,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       srsMigration: migration,
     );
     await host.start();

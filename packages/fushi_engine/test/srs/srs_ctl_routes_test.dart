@@ -98,8 +98,12 @@ class _Env {
 
   static Future<_Env> open() async {
     final SrsStorage st = await openTestSrsStorage();
-    Future<SrsDbStore> store(String uid) =>
-        SrsDbStore.open(core: st.core, profileUid: uid, deviceId: 'dev');
+    Future<SrsDbStore> store(String uid) => SrsDbStore.open(
+      core: st.core,
+      profileUid: uid,
+      deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
+    );
     return _Env(await store(kJa), await store(kZh));
   }
 }

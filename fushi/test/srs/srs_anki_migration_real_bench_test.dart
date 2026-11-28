@@ -64,7 +64,7 @@ void main() {
         core: srs.core,
         profileUid: uid,
         deviceId: 'bench',
-        engine: FfiFsrsEngine.tryCreate(),
+        engine: FfiFsrsEngine.create(),
         fallbackRolloverHour: () => 4,
         styles: SrsStyleStore(mediaDir),
       );

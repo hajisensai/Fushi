@@ -667,23 +667,20 @@ class MusicAudioAnalysisService {
   }
 
   Future<bool> _ensureStarted() => _started ??= () async {
-    try {
-      final MusicAudioAnalysisEngine engine = _engineFactory();
-      final int status = engine.start();
-      if (status != FfcStatus.ok) {
-        _log('start', 'ffc_mana_start status $status');
-        return false;
-      }
-      _engine = engine;
-      _sub = engine.events.listen(_onEvent);
-      await _configureModels();
-      final Directory cache = await _cacheDir();
-      if (!cache.existsSync()) await cache.create(recursive: true);
-      return true;
-    } on FushiComputeUnavailableError catch (e, st) {
-      _log('start', e, st);
+    // fushi_compute 是硬依赖：库加载不了 / 缺 music_analysis 符号是部署缺陷，
+    // `FushiComputeUnavailableError` 原样抛，不并进「引擎没起来 → false」。
+    final MusicAudioAnalysisEngine engine = _engineFactory();
+    final int status = engine.start();
+    if (status != FfcStatus.ok) {
+      _log('start', 'ffc_mana_start status $status');
       return false;
     }
+    _engine = engine;
+    _sub = engine.events.listen(_onEvent);
+    await _configureModels();
+    final Directory cache = await _cacheDir();
+    if (!cache.existsSync()) await cache.create(recursive: true);
+    return true;
   }();
 
   /// 把本机已有的模型交给引擎（下载完 / 删掉后再调一次）。

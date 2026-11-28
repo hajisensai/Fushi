@@ -47,6 +47,7 @@ void main() {
         core: plainDb.core,
         profileUid: kProfile,
         deviceId: 'plain',
+        engine: FfiFsrsEngine.create(),
       );
       final Directory styleDir = Directory(p.join(tmp.path, 'media'));
       final SrsDbStore dedup = await SrsDbStore.open(
@@ -54,6 +55,7 @@ void main() {
         profileUid: kProfile,
         deviceId: 'dedup',
         styles: SrsStyleStore(styleDir),
+        engine: FfiFsrsEngine.create(),
       );
       String fid(String k) => srsFushiCardFieldId(kProfile, k);
       final List<(String, String)> ids = <(String, String)>[];

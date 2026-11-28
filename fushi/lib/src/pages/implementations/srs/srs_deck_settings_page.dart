@@ -679,7 +679,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       );
       if (!mounted) return;
       if (round == null) {
-        FushiToast.show(msg: t.srs_engine_unavailable);
+        FushiToast.show(msg: t.srs_sync_store_unavailable);
       } else if (round.applied.isEmpty) {
         FushiToast.show(msg: t.srs_settings_optimize_not_enough);
       } else if (round.applied.any((SrsOptimizationResult r) => r.adopted)) {
@@ -754,7 +754,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     final double? loss = set?.logLoss;
     final bool canOptimize =
         !_optimizing &&
-        (_store?.canSchedule ?? false) &&
+        _store != null &&
         ref.watch(srsAppRuntimeProvider) != null;
     return <Widget>[
       Text(
@@ -1662,7 +1662,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     add(
       FushiOutlinedButton.icon(
         key: const ValueKey<String>('srs-settings-reschedule'),
-        onPressed: _store?.canSchedule ?? false
+        onPressed: _store != null
             ? () => srsRunLogged('SrsDeckSettings.reschedule', _rescheduleAll)
             : null,
         icon: const FushiIcon(FushiIcons.schedule),

@@ -14,6 +14,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
 
@@ -109,6 +110,7 @@ void main() {
         core: srs.core,
         profileUid: 'href-profile',
         deviceId: 'probe_abc=',
+        engine: FfiFsrsEngine.create(),
       );
       for (int round = 1; round <= 3; round++) {
         // 每轮先有新操作：内容没变的一轮不写 head、也就不列设备目录取服务端时间（空 head 会唤醒连着同一 host

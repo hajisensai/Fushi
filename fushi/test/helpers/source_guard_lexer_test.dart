@@ -26,6 +26,20 @@ final b = \'\'\'{ js }\'\'\';
     });
   });
 
+  group('插值里的原始串', () {
+    test(r"`${v.replaceAll(r'\', '/')}` 的 r'\' 不吞掉后面的代码", () {
+      const String src =
+          'String f(String v) {\n'
+          "  return '\${v.replaceAll(r'\\', '/')}';\n"
+          '}\n'
+          'void g() { marker(); }\n';
+      final String masked = maskCommentsAndStrings(src);
+      expect(masked.length, src.length);
+      expect(masked, contains('void g() { marker(); }'));
+      expect('{'.allMatches(masked).length, '}'.allMatches(masked).length);
+    });
+  });
+
   group('① 整行注释', () {
     test('普通整行注释被清掉', () {
       expect(containsCodeLine('  // needleToken\n', 'needleToken'), isFalse);

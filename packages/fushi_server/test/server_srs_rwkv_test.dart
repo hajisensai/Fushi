@@ -75,7 +75,7 @@ void main() {
       core: storage.core,
       profileUid: kJa,
       deviceId: deviceId,
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
       trustedClock: SrsTrustedClock(
         wallClockMs: () => clock[0],
         bootClockMs: () => clock[0],

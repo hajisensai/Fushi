@@ -20,8 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
-import 'package:fushi_srs/fushi_srs.dart'
-    show FushiFsrs, SrsNoteView, kFushiFsrsLibEnv;
+import 'package:fushi_srs/fushi_srs.dart' show FushiFsrs, SrsNoteView;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
@@ -154,15 +153,7 @@ void main() {
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
-  setUpAll(
-    () => expect(
-      FushiFsrs.isAvailable,
-      isTrue,
-      reason:
-          'fushi_fsrs native library not loadable: build it with '
-          'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-    ),
-  );
+  setUpAll(() => FushiFsrs.instance);
 
   testWidgets('批量菜单列出设卡型 / 设字段 / 查找替换', (WidgetTester tester) async {
     final SrsDbStore store = await _openStore(tester);

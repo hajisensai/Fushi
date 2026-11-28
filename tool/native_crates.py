@@ -92,10 +92,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 #   release   missing = Debug warns, Profile / Release fails.
 #   optional  copy-if-present; `fallback` says what degrades at runtime.
 # A Rust crate with a Dart binding package has no second implementation in Dart (CLAUDE.md: the native
-# library is a hard dependency), so it can only be `always` (rejected at load time otherwise). Some
-# Dart loaders still report "unavailable" when the library cannot be opened (fushi_p2p, fushi_srs):
-# that is a runtime state of an installed app (wrong ABI, damaged install), not a supported way to
-# build or ship one. `release` / `optional` are left for what really is optional: the C++ torrent
+# library is a hard dependency), so it can only be `always` (rejected at load time otherwise). The
+# Dart loaders agree: a library that cannot be opened is an error naming the library and the paths
+# tried, never an "unavailable" capability (fushi/test/build/native_always_no_fallback_guard_test.dart).
+# `release` / `optional` are left for what really is optional: the C++ torrent
 # engine (falls back to an external qBittorrent), the installer-only Explorer shell extension, the
 # galgame helper dist.
 REQUIRED_MODES = ("always", "release", "optional")
@@ -103,6 +103,11 @@ PLATFORMS = ("windows", "linux", "macos", "android", "ios")
 LANGUAGES = ("rust", "cpp", "c")
 # The ABIs a platform entry without its own `abis` builds (same as split-per-abi release APKs).
 DEFAULT_ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+# platforms.android.bundled_by of a library gradle packages as a PREBUILT .so (jniLibs under
+# native/<crate>/prebuilt/android, checked by checkFushiNativeLibs before the merge). Any other owner is
+# the build file that compiles the library from source inside the gradle build (externalNativeBuild):
+# there is nothing to prepare, and gradle verifies the result in the merged native libs instead.
+ANDROID_PREBUILT_OWNER = "fushi/android/app/build.gradle"
 # Desktop hosts a `host_test_lib` crate is built for (flutter test / flutter run load it there).
 HOST_PLATFORMS = ("windows", "linux", "macos")
 # native/<crate>/prebuilt/<dir>/ of a desktop host: where the build_* scripts put the library and where
@@ -431,7 +436,8 @@ def select(
         # Android .so the local tooling prepares (native_libs.ps1 -Android, dist worker, the CI
         # android-native-libs action): every library gradle refuses to package without, in whichever
         # variant (`always`: checkFushiNativeLibs, `release`: checkFushiReleaseNativeLibs). `check`
-        # keeps non-Rust libraries `optional` on Android, so nothing gradle checks goes unprepared.
+        # lets a non-Rust library be required on Android only when the gradle build compiles it from
+        # source (see ANDROID_PREBUILT_OWNER), so nothing gradle checks goes unprepared.
         if android_local and not (
             c.language == "rust" and "android" in c.platforms and c.platforms["android"].required != "optional"
         ):
@@ -488,11 +494,27 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                 if entry is None or not entry.artifact:
                     problems.append(f"{c.name}: host_test_lib needs platforms.{platform}.artifact")
         android = c.platforms.get("android")
-        if android is not None and android.required != "optional" and (c.language != "rust" or "android" not in c.build):
-            problems.append(
-                f"{c.name}.platforms.android: required={android.required} needs a Rust crate with build.android "
-                "(`list --android-local` is what prepares the libraries gradle checks; anything else stays optional)"
-            )
+        if android is not None and android.required != "optional":
+            owner = (android.bundled_by or "").split(" ", 1)[0]
+            if c.language == "rust":
+                # Prebuilt: `list --android-local` is what prepares the libraries gradle checks.
+                if "android" not in c.build:
+                    problems.append(
+                        f"{c.name}.platforms.android: required={android.required} needs build.android "
+                        "(`list --android-local` is what prepares the libraries gradle checks)"
+                    )
+            elif owner == ANDROID_PREBUILT_OWNER:
+                problems.append(
+                    f"{c.name}.platforms.android: required={android.required} for a prebuilt non-Rust library; nothing "
+                    "prepares it (`list --android-local` is Rust only). Keep it optional, or name the build file that "
+                    "compiles it from source inside the gradle build as bundled_by"
+                )
+            elif not (root / owner).is_file() or c.dir not in (root / owner).read_text(encoding="utf-8").replace("../", "native/"):
+                # Built from source inside the gradle build: the owner must really build this directory.
+                problems.append(
+                    f"{c.name}.platforms.android: bundled_by {owner!r} must be an existing build file that "
+                    f"references {c.dir} (it compiles the library from source inside the gradle build)"
+                )
         problems.extend(_check_build_contract(root, c))
         if c.server:
             linux = c.platforms.get("linux")

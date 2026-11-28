@@ -39,8 +39,7 @@ import 'package:fushi_srs/fushi_srs.dart'
         SrsCustomStudyState,
         SrsDeckTree,
         SrsSourceRef,
-        SrsTemplateDef,
-        kFushiFsrsLibEnv;
+        SrsTemplateDef;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
@@ -226,13 +225,7 @@ Future<String> _addIn(
   return id;
 }
 
-void _expectNativeSearch() => expect(
-  FushiFsrs.isAvailable,
-  isTrue,
-  reason:
-      'fushi_fsrs native library not loadable: build it with '
-      'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-);
+void _expectNativeSearch() => FushiFsrs.instance;
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -246,13 +239,7 @@ void main() {
       WidgetTester tester,
     ) async {
       // 搜索求值只有 Rust 实现（native/fushi_fsrs/src/search.rs）：库缺失直接判红，不 skip。
-      expect(
-        FushiFsrs.isAvailable,
-        isTrue,
-        reason:
-            'fushi_fsrs native library not loadable: build it with '
-            'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-      );
+      FushiFsrs.instance;
       final SrsDbStore store = await _openStore(tester);
       await _add(tester, store, '食べる', 'to eat');
       await _add(tester, store, '飲む', 'to drink');

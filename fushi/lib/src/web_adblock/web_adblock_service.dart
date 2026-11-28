@@ -67,29 +67,30 @@ class WebAdblockService extends ChangeNotifier
   String? _contentRuleListId;
   bool _disposed = false;
 
-  AdblockCore? _tryOpen() {
+  /// 核心能不能开：已经开着，或数据目录就绪了。「还不能开」只有数据目录没就绪这一种——
+  /// 原生库加载不了不是这里的 false，[_live] 会照实抛。
+  bool get _ready => _core != null || _dataDir() != null;
+
+  AdblockCore get _live {
     final AdblockCore? open = _core;
     if (open != null) return open;
     final Directory? dir = _dataDir();
-    if (dir == null) return null;
+    if (dir == null) {
+      throw StateError('web adblock data directory is not ready yet');
+    }
     return _core = AdblockCore.open(
       dir.path,
       wantContentBlocking: _mode == WebAdblockNetworkMode.contentBlockers,
     );
   }
 
-  AdblockCore get _live =>
-      _tryOpen() ??
-      (throw StateError('web adblock data directory is not ready yet'));
-
   /// Rust 核心的最新快照（首次读取时打开核心；数据目录未就绪时是
   /// [AdblockSnapshot.notOpened]，不缓存）。
   AdblockSnapshot get snapshot {
     final AdblockSnapshot? cached = _snapshot;
     if (cached != null) return cached;
-    final AdblockCore? core = _tryOpen();
-    if (core == null) return AdblockSnapshot.notOpened;
-    return _snapshot = core.snapshot();
+    if (!_ready) return AdblockSnapshot.notOpened;
+    return _snapshot = _live.snapshot();
   }
 
   void _publish(AdblockSnapshot next) {
@@ -126,7 +127,7 @@ class WebAdblockService extends ChangeNotifier
   /// （缓存新鲜且引擎已是最新时什么也不做）。
   @override
   Future<void> ensureLoaded() {
-    if (_tryOpen() == null) return Future<void>.value();
+    if (!_ready) return Future<void>.value();
     return ensureEngineWarm().then((_) {
       // 暖机期间被 dispose：别在已关的服务上重开核心。
       if (_disposed) return Future<void>.value();
@@ -147,7 +148,7 @@ class WebAdblockService extends ChangeNotifier
   /// 不会排到某次联网同步后面。
   @override
   Future<void> ensureEngineWarm() {
-    if (_tryOpen() == null) return Future<void>.value();
+    if (!_ready) return Future<void>.value();
     final Future<void>? pending = _warming;
     if (pending != null) return pending;
     if (_warmed) return Future<void>.value();
@@ -268,18 +269,19 @@ class WebAdblockService extends ChangeNotifier
     String? sourceUrl,
     Uri? pageUrl,
     AdblockRequestType type = AdblockRequestType.other,
-  }) =>
-      (_core ?? _tryOpen())?.check(
-        url,
-        sourceUrl: sourceUrl,
-        pageUrl: pageUrl?.toString(),
-        type: type,
-      ) ??
-      AdblockDecision.allow;
+  }) => !_ready
+      ? AdblockDecision.allow
+      : _live.check(
+          url,
+          sourceUrl: sourceUrl,
+          pageUrl: pageUrl?.toString(),
+          type: type,
+        );
 
   @override
-  String? cosmeticPayload(String href, {Uri? pageUrl}) =>
-      _tryOpen()?.cosmeticPayload(href, pageUrl: pageUrl?.toString());
+  String? cosmeticPayload(String href, {Uri? pageUrl}) => !_ready
+      ? null
+      : _live.cosmeticPayload(href, pageUrl: pageUrl?.toString());
 
   @override
   String? genericPayload(
@@ -287,12 +289,14 @@ class WebAdblockService extends ChangeNotifier
     Uri? pageUrl,
     required String classes,
     required String ids,
-  }) => _tryOpen()?.genericPayload(
-    href,
-    pageUrl: pageUrl?.toString(),
-    classes: classes,
-    ids: ids,
-  );
+  }) => !_ready
+      ? null
+      : _live.genericPayload(
+          href,
+          pageUrl: pageUrl?.toString(),
+          classes: classes,
+          ids: ids,
+        );
 
   @override
   String? get contentRuleListIdentifier => _contentRuleListId;

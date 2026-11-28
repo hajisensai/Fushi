@@ -72,7 +72,12 @@ void main() {
 
   Future<SrsDbStore> device(String id) async {
     final SrsStorage srs = await openSrsTestStorage();
-    return SrsDbStore.open(core: srs.core, profileUid: kProfile, deviceId: id);
+    return SrsDbStore.open(
+      core: srs.core,
+      profileUid: kProfile,
+      deviceId: id,
+      engine: FfiFsrsEngine.create(),
+    );
   }
 
   Future<String> addNote(SrsDbStore s, String expression) => s.createNote(
@@ -554,5 +559,6 @@ class _LinkedDevice {
     core: srs.core,
     profileUid: await db.profileUidOf(profileId),
     deviceId: deviceId,
+    engine: FfiFsrsEngine.create(),
   );
 }

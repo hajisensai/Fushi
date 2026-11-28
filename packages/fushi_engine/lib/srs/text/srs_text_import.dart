@@ -166,31 +166,16 @@ class SrsTextFile {
 }
 
 /// 在后台 isolate 里解析 [path]（原生内核 `text_import_parse`）。[delimiter] / [html] 为 null 时按文件头或猜；
-/// [limit] 只取前几条（预览）。内核不可用抛 [SrsImportException]（needsKernel）。
+/// [limit] 只取前几条（预览）。
 Future<SrsTextFile> parseSrsTextFile(
   String path, {
   String? delimiter,
   bool? html,
   int? limit,
 }) async {
-  final FushiFsrs? lib = FushiFsrs.instance;
-  if (lib == null) {
-    throw const SrsImportException(
-      SrsImportException.needsKernel,
-      'scheduling kernel unavailable',
-    );
-  }
-  final String? libraryPath = lib.libraryPath;
+  final String? libraryPath = FushiFsrs.instance.libraryPath;
   final Map<String, Object?> raw = await Isolate.run(() {
-    final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-      libraryPath: libraryPath,
-    );
-    if (engine == null) {
-      throw const SrsImportException(
-        SrsImportException.needsKernel,
-        'scheduling kernel unavailable',
-      );
-    }
+    final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,
       delimiter: delimiter,

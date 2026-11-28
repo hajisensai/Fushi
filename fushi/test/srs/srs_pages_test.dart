@@ -584,11 +584,6 @@ void main() {
         findsNothing,
         reason: '没有卡：没有今日计划，页头也不给「开始复习」',
       );
-      // 排程内核可用：不出「内核不可用」横幅。
-      expect(
-        find.byKey(const ValueKey<String>('srs-engine-missing')),
-        findsNothing,
-      );
 
       await _unmount(tester);
       await _addLapis(tester, store, '食べる');
@@ -4174,25 +4169,6 @@ void main() {
     face().onImageTap!('https://example.com/a.png');
     await _settle(tester);
     expect(find.byType(InteractiveViewer), findsNothing);
-    await _unmount(tester);
-  });
-
-  testWidgets('排程内核不可用：横幅提示，复习页不给评分', (WidgetTester tester) async {
-    final SrsStorage srs = (await tester.runAsync(openSrsTestStorage))!;
-    final SrsDbStore store = (await tester.runAsync(
-      () =>
-          SrsDbStore.open(core: srs.core, profileUid: _kProfile, deviceId: 'd'),
-    ))!;
-    await _pumpPage(
-      tester,
-      store: store,
-      apple: false,
-      page: const SrsDeckListPage(),
-    );
-    expect(
-      find.byKey(const ValueKey<String>('srs-engine-missing')),
-      findsOneWidget,
-    );
     await _unmount(tester);
   });
 

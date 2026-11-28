@@ -252,7 +252,12 @@ Future<String> srsPickRemoteProfile({
 ///
 /// 回包一律经 [SrsRemoteWire] 的解码器校验（[_call]）：不合契约抛 [SrsRemoteBadResponse]，不漏成 `TypeError`。
 class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
-  SrsRemoteStore._(this._client, this.profileUid, {this.prefetchMedia});
+  SrsRemoteStore._(
+    this._client,
+    this.profileUid, {
+    required this.engine,
+    this.prefetchMedia,
+  });
 
   /// 握手：读主机当前的 profile 与状态。
   ///
@@ -261,6 +266,7 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   /// [SrsRemoteProfileChoiceCancelled]）。主机只有一份（桌面 host、老服务端）时照旧打开主机的那一份。
   static Future<SrsRemoteStore> connect(
     SrsRemoteHostClient client, {
+    required FsrsEngine engine,
     String? preferProfile,
     Future<String?> Function(List<SrsRemoteServedProfile> profiles)?
     chooseProfile,
@@ -289,6 +295,7 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     final SrsRemoteStore store = SrsRemoteStore._(
       client,
       envelope.profile!,
+      engine: engine,
       prefetchMedia: prefetchMedia,
     );
     // V2 主机的信封总带集合与内置 ID：缺了说明对端不合契约，不用派生值顶上。
@@ -327,7 +334,6 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   int _revision = 0;
   String _fingerprint = '';
   String _treeTag = '';
-  bool _canSchedule = false;
   bool _rwkvReady = false;
   String? _device;
   int _clockOffsetMs = 0;
@@ -374,7 +380,6 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     _revision = e.revision ?? _revision;
     _fingerprint = e.fingerprint ?? _fingerprint;
     _treeTag = e.treeTag ?? _treeTag;
-    _canSchedule = e.canSchedule;
     _rwkvReady = e.rwkvReady;
     hostRwkv._absorb(e.rwkvReady, e.rwkvStatus);
     _device = e.device ?? _device;
@@ -493,8 +498,6 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   }
 
   @override
-  bool get canSchedule => _canSchedule;
-  @override
   int get revision => _revision;
   @override
   String get contentFingerprint => _fingerprint;
@@ -502,8 +505,11 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   String get deckTreeKey => _treeTag;
   @override
   bool get isClosed => false;
+
+  /// 本机的排程内核。评分与预览在主机上算（走 [_call]）；本机这份只给在本机算的展示用（记忆曲线、
+  /// 算法默认参数）。
   @override
-  FsrsEngine? get engine => null;
+  final FsrsEngine engine;
 
   /// 远程库没有本机的缓存行变更日志：[cacheChangesSince] 一律答 null（调用方按「答不了」整份重读 / 逐项比对，
   /// 见 srs_review_freshness.dart）。

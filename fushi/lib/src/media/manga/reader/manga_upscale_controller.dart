@@ -317,6 +317,9 @@ class MangaUpscaleService {
         downgraded: tier != requested,
         generation: generation,
       );
+    } on FushiComputeUnavailableError {
+      // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这一档起不来 → null」。
+      rethrow;
     } on Object catch (error, stackTrace) {
       ErrorLogService.instance.log(
         'MangaUpscaleService.activate',

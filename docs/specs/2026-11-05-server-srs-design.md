@@ -70,10 +70,10 @@ Admin surfaces:
 
 - `SrsStorage.open(path: <support>/srs.db)`, next to `fushi.db`, the same place the app uses.
 - One `srs.db` holds every served profile (rows are already keyed by `profileUid`, as in the app). One `SrsDbStore` per served profile:
-- `SrsDbStore.open(profileUid: <uid>, deviceId: ServerIdentity.deviceId, engine: FfiFsrsEngine.tryCreate(), deferMigration: false, styles: SrsStyleStore(...))`. There's no legacy SRS data on a server, so no deferred migration and no first-sync confirmation; the admin's pick is the confirmation.
+- `SrsDbStore.open(profileUid: <uid>, deviceId: ServerIdentity.deviceId, engine: FfiFsrsEngine.create(), deferMigration: false, styles: SrsStyleStore(...))` (`create()` throws when the native library cannot be loaded; there is no nullable `tryCreate()` any more — the scheduling kernel is a hard dependency on the server as well). There's no legacy SRS data on a server, so no deferred migration and no first-sync confirmation; the admin's pick is the confirmation.
 - Media store: `<support>/srs_media/<uid>/`. `SrsMediaStore` is pure Dart (`crypto`, `path`) but lives in `fushi/lib/src/srs/`. **Move it to `fushi_engine/lib/srs/`**, delete the app copy, and update app imports.
 - The day rollover hour comes from the synced profile settings when present (`SrsDbStore.dayContext`); otherwise it falls back to a new config `srs.rollover_hour` (default 4, same as the app default).
-- If the native FSRS library is missing, the store still opens (browse and AnkiConnect work) and the envelope reports `sched: false`. This is the app's behaviour too.
+- ~~If the native FSRS library is missing, the store still opens (browse and AnkiConnect work) and the envelope reports `sched: false`.~~ Superseded 2026-11-28: the FSRS library is a hard dependency on the server and in the app (`required: always` in `native/crates.json`). A library that cannot be loaded is an error (`FushiFsrsUnavailableError`), not a state the store runs in. The envelope still carries `sched`, always `true`, only because released clients read it (`kSrsRemoteLegacySchedKey`).
 
 ### 4.3 Host-side sync (the server as a device)
 
