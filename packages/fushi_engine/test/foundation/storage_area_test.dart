@@ -15,6 +15,7 @@ class _Area implements StorageArea {
     this.lifecycle = StorageLifecycle.userData,
     this.deletabilityOverride,
     this.countsAsLibraryEvidence = true,
+    this.staysBehindOnDataRootMove = false,
   });
 
   @override
@@ -33,6 +34,8 @@ class _Area implements StorageArea {
   final StorageEntryDeletability? deletabilityOverride;
   @override
   final bool countsAsLibraryEvidence;
+  @override
+  final bool staysBehindOnDataRootMove;
 }
 
 void main() {

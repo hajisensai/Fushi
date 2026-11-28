@@ -1121,7 +1121,7 @@ class BackupService {
 
   final String _appVersion;
 
-  String get _dbPath => p.join(_dbDirectory, _dbName);
+  String get _dbPath => AppStorageArea.mainDatabase.pathUnder(_dbDirectory);
 
   /// A streaming (URL) video book — its `video_path` is a network stream
   /// address ([isNetworkOnlyVideoPath]: http(s) and the live protocols such as

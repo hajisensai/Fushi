@@ -210,12 +210,27 @@ abstract interface class StorageArea {
   /// 这个区域里有没有东西就算「书库在这个根」的证据。导出目录（冷启动会放
   /// `.nomedia`）、导入工作目录、推荐包暂存这类过程物不算（#4366）。
   bool get countsAsLibraryEvidence;
+
+  /// 数据根迁移把它留在旧根，不带走。
+  ///
+  /// 只对**共享** documents 根（老扁平布局：documents 根 = 用户自己的 `Documents`）
+  /// 起作用：那里的迁移只搬白名单（[StorageAreaRegistry.dataRootDocumentsEntries]）里的
+  /// 顶层项，设了它的区域不进白名单。专属根整根搬，根下所有东西都跟着走，与它无关。
+  ///
+  /// 用在 app 放在书库根的记账物上：书库消失哨兵（它描述的是**这个根**，带到新根就成了
+  /// 新根「从来有书」的假证据）、整树覆盖导入留在目标旁边的暂存目录（崩溃残留，下次
+  /// 导入开头就清）。只有直接挂在 documents 根下的区域可以设
+  /// （[StorageAreaRegistry] 构造期校验）。
+  bool get staysBehindOnDataRootMove;
 }
 
 /// [StorageArea] 的派生量（全部由字段算出，不另存）。
 extension StorageAreaPath on StorageArea {
-  /// 随数据根迁移与否——完全由所在的根决定，写不出「documents 根下却不随根走」的区域。
-  bool get migratesWithDataRoot => root.migratesWithDataRoot;
+  /// 随数据根迁移与否：所在的根随数据根走、且区域自己没声明留在旧根
+  /// （[StorageArea.staysBehindOnDataRootMove]）。迁移白名单只看这一个量，没有
+  /// 「在 documents 根下就都搬」的隐含约定。
+  bool get migratesWithDataRoot =>
+      root.migratesWithDataRoot && !staysBehindOnDataRootMove;
 
   /// 区域的默认条目可删性。
   StorageEntryDeletability get entryDeletability =>
@@ -291,6 +306,15 @@ class StorageAreaRegistry {
       if (!a.countsAsLibraryEvidence) ...a.topLevelNames,
   };
 
+  /// app 自己放在书库根的记账物的名字：documents 根下既不算书库证据、也不随数据根
+  /// 迁移的顶层项（书库消失哨兵与它写到一半的临时文件、覆盖导入的同级暂存目录）。
+  /// 核对「目标里有没有源里没有的书」这类按文件名认书库内容的地方，用它排除这些名字。
+  Set<String> get libraryRootBookkeepingNames => <String>{
+    for (final StorageArea a in under(StorageRootId.documents))
+      if (a.isTopLevel && !a.countsAsLibraryEvidence && !a.migratesWithDataRoot)
+        ...a.topLevelNames,
+  };
+
   /// [root] 下归 [category] 的区域，按登记顺序。
   List<StorageArea> inCategory(
     StorageCategoryId category,
@@ -348,6 +372,13 @@ class StorageAreaRegistry {
           }
           topLevelOwners[nameKey] = a;
         }
+      }
+      if (a.staysBehindOnDataRootMove &&
+          (a.root != StorageRootId.documents || segments.length != 1)) {
+        throw ArgumentError(
+          'storage area ${a.id}: only top-level documents areas may stay '
+          'behind on a data root move (the whitelist is per top-level entry)',
+        );
       }
       if (a.root.wholeRootIsCache && a.lifecycle != StorageLifecycle.cache) {
         throw ArgumentError(
@@ -653,6 +684,10 @@ enum EngineStorageArea implements StorageArea {
   /// 引擎区域装的都是书库内容 / 派生物，全部算书库证据。
   @override
   bool get countsAsLibraryEvidence => true;
+
+  /// 引擎区域都随所在的根走。
+  @override
+  bool get staysBehindOnDataRootMove => false;
 }
 
 /// 两个宿主（app / 无头服务端）都有、但**落点不同**的子系统区域。
@@ -803,6 +838,70 @@ class PlacedHostArea implements StorageArea {
       declaration.deletabilityOverride;
   @override
   bool get countsAsLibraryEvidence => true;
+  @override
+  bool get staysBehindOnDataRootMove => false;
+}
+
+/// 整树覆盖导入（备份恢复把归档里的一棵目录树换进某个区域）放在**目标区域旁边**的
+/// 同级暂存目录。目标与暂存同目录，换入是同盘改名。
+///
+/// 后缀只写在这里：导入方用 [siblingOf] 拼暂存路径，登记表用 [TreeImportStagingArea]
+/// 把同一个名字登记成区域，两边不会各写一份。
+enum TreeImportStaging {
+  /// 解出来、还没换入的新树 `<目标>.import-tmp`。
+  staged(suffix: '.import-tmp', idSuffix: 'import_tmp'),
+
+  /// 换入时挪到一边的旧树 `<目标>.import-old`（新树没落位就挪回去）。
+  aside(suffix: '.import-old', idSuffix: 'import_old');
+
+  const TreeImportStaging({required this.suffix, required this.idSuffix});
+
+  /// 接在目标目录名后面的后缀（冻结名：升级前崩溃留下的残留仍要认得、清得掉）。
+  final String suffix;
+
+  /// 登记 id 里的后缀。
+  final String idSuffix;
+
+  /// [targetPath]（目标目录的路径，绝对或相对都行）对应的暂存目录路径。
+  String siblingOf(String targetPath) => '$targetPath$suffix';
+}
+
+/// [target] 区域的一个覆盖导入暂存目录（[TreeImportStaging]）登记成的区域：与目标同根、
+/// 同类目，名字是目标的路径加后缀。里面是导入中途的半成品 / 被换下的旧树，正常流程自己
+/// 清掉，崩溃留下的由下一次导入开头清——存储页只读展示，不算书库证据，也不随数据根迁移
+/// （目标在 documents 根顶层时；别的落点整体跟着所在的根 / 外层目录走）。
+class TreeImportStagingArea implements StorageArea {
+  const TreeImportStagingArea(this.target, this.staging);
+
+  /// [target] 的全部暂存目录。
+  static List<TreeImportStagingArea> allOf(StorageArea target) =>
+      <TreeImportStagingArea>[
+        for (final TreeImportStaging s in TreeImportStaging.values)
+          TreeImportStagingArea(target, s),
+      ];
+
+  final StorageArea target;
+  final TreeImportStaging staging;
+
+  @override
+  String get id => '${target.id}.${staging.idSuffix}';
+  @override
+  StorageRootId get root => target.root;
+  @override
+  String get relativePath => staging.siblingOf(target.relativePath);
+  @override
+  List<String> get legacyNames => const <String>[];
+  @override
+  StorageCategoryId get category => target.category;
+  @override
+  StorageLifecycle get lifecycle => StorageLifecycle.control;
+  @override
+  StorageEntryDeletability? get deletabilityOverride => null;
+  @override
+  bool get countsAsLibraryEvidence => false;
+  @override
+  bool get staysBehindOnDataRootMove =>
+      target.root == StorageRootId.documents && target.isTopLevel;
 }
 
 /// 一个宿主的布局：每个 [HostSubsystemArea] 落在哪。宿主只给一个落点函数（写成对

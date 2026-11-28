@@ -142,6 +142,8 @@ enum ServerStorageArea implements StorageArea {
   StorageEntryDeletability? get deletabilityOverride => null;
   @override
   bool get countsAsLibraryEvidence => true;
+  @override
+  bool get staysBehindOnDataRootMove => false;
 
   /// [ServerPaths.ensureLayout] 启动时就建好它。
   final bool ensuredAtStartup;

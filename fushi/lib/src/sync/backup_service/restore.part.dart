@@ -26,12 +26,6 @@ typedef _ContentRowCounts = ({
 class BackupRestoreService {
   BackupRestoreService._();
 
-  /// Sidecar file holding this device's sync config across an import. Written
-  /// BEFORE the destructive DB overwrite so a crash mid-import is recoverable
-  /// (a startup sweep re-applies it). Deleted once the import completes.
-  static final String _preserveSidecar =
-      AppStorageArea.restorePendingMarker.relativePath;
-
   /// Item counts per file-tree category present in a backup's [archiveFileNames]
   /// (posix or windows separators). Pure over the name list + [meta] so it is
   /// trivially unit-testable and never opens the archive body / DB (TODO-1358).
@@ -1046,7 +1040,9 @@ class BackupRestoreService {
           ? SrsMediaStore.mediaRootFor(Directory(dbDirectory)).path
           : null;
 
-      final sidecar = File(p.join(dbDirectory, _preserveSidecar));
+      final sidecar = File(
+        AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+      );
       final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
         dbDirectory,
       );
@@ -1466,26 +1462,9 @@ class BackupRestoreService {
   /// 覆盖前快照的保留期（维护者 2026-11-16 拍板「加过期」）：整份旧主库和主库
   /// 一样大，无期限留在支持目录里既占空间，也让「有意清空旧数据」的用户的旧书库、
   /// 进度、统计静默留在盘上。30 天足够发现「覆盖导入是误操作」，过期后启动时删除
-  /// （[pruneExpiredOverwriteSnapshot]）。计时起点是 [_overwriteSnapshotCreatedName]
+  /// （[pruneExpiredOverwriteSnapshot]）。计时起点是 [AppStorageArea.overwriteSnapshotCreated]
   /// 记录的覆盖导入完成时刻，不是快照文件的修改时刻。
   static const Duration overwriteSnapshotRetention = Duration(days: 30);
-
-  /// 「覆盖导入完成」提示的待显示标记（[_retainOverwriteSnapshot] 落、
-  /// [takeOverwriteSnapshotNotice] 消费）。不是快照形态，存储页的快照白名单不认它；
-  /// 名字里不含 `pre-overwrite`，不会被当成快照本体。
-  static final String _overwriteSnapshotNoticeName =
-      AppStorageArea.overwriteSnapshotNotice.relativePath;
-
-  /// 覆盖前快照的保留期起点记录：内容是覆盖导入完成时刻的 ISO-8601 UTC 字符串，
-  /// 是「快照留到哪天」的唯一真相（[pruneExpiredOverwriteSnapshot] 与
-  /// [previewOverwriteSnapshot] 都读它）。
-  ///
-  /// 不再用快照文件的修改时刻：改名保留的是旧主库最后一次写入的时刻，此前靠改名后
-  /// `setLastModified` 钉成「现在」，而钉失败时快照就带着旧主库的时刻，很久没写过库
-  /// 的用户下次启动快照就被当成过期删掉（误操作的覆盖导入本可找回的书库随之丢失）。
-  /// 与提示标记一样不是快照形态、名字不含 `pre-overwrite`。
-  static final String _overwriteSnapshotCreatedName =
-      AppStorageArea.overwriteSnapshotCreated.relativePath;
 
   /// 快照到期时刻（保留期起点 + [overwriteSnapshotRetention]）。
   static DateTime overwriteSnapshotExpiresAt(DateTime createdAt) =>
@@ -1496,7 +1475,7 @@ class BackupRestoreService {
     String dbDirectory,
   ) async {
     final File record = File(
-      p.join(dbDirectory, _overwriteSnapshotCreatedName),
+      AppStorageArea.overwriteSnapshotCreated.pathUnder(dbDirectory),
     );
     if (!record.existsSync()) return null;
     try {
@@ -1518,7 +1497,7 @@ class BackupRestoreService {
   ) async {
     try {
       await File(
-        p.join(dbDirectory, _overwriteSnapshotCreatedName),
+        AppStorageArea.overwriteSnapshotCreated.pathUnder(dbDirectory),
       ).writeAsString(createdAt.toUtc().toIso8601String(), flush: true);
       return true;
     } on FileSystemException catch (e, st) {
@@ -1539,7 +1518,7 @@ class BackupRestoreService {
   /// 持有者、可随时删除的名字。改名失败只记日志并删掉 bak——导入本身已成功，丢掉
   /// 的只是这次恢复机会，不能把成功的导入翻成失败。
   ///
-  /// 改名成功后的两步各自独立：保留期起点记录（[_overwriteSnapshotCreatedName]）
+  /// 改名成功后的两步各自独立：保留期起点记录（[AppStorageArea.overwriteSnapshotCreated]）
   /// 与下次进首页的提示标记（[takeOverwriteSnapshotNotice]）。任何一步失败都不影响
   /// 另一步，也绝不回头删已经保住的快照。
   static Future<void> _retainOverwriteSnapshot(
@@ -1552,7 +1531,9 @@ class BackupRestoreService {
     // 上一份快照连同它的起点记录一起作废：新记录万一写不成，也不能让新快照
     // 沿用上一份的（更早的）起点。
     await _safeDelete(target);
-    await _safeDelete(p.join(dbDirectory, _overwriteSnapshotCreatedName));
+    await _safeDelete(
+      AppStorageArea.overwriteSnapshotCreated.pathUnder(dbDirectory),
+    );
     try {
       await bak.rename(target);
     } on FileSystemException catch (e, st) {
@@ -1566,7 +1547,7 @@ class BackupRestoreService {
     await _writeOverwriteSnapshotCreatedAt(dbDirectory, DateTime.now());
     try {
       await File(
-        p.join(dbDirectory, _overwriteSnapshotNoticeName),
+        AppStorageArea.overwriteSnapshotNotice.pathUnder(dbDirectory),
       ).writeAsString('');
     } on FileSystemException catch (e, st) {
       debugPrint(
@@ -1588,9 +1569,8 @@ class BackupRestoreService {
   }) async {
     final DateTime current = now ?? DateTime.now();
     final File snapshot = File(overwriteSnapshotPath(dbDirectory));
-    final String recordPath = p.join(
+    final String recordPath = AppStorageArea.overwriteSnapshotCreated.pathUnder(
       dbDirectory,
-      _overwriteSnapshotCreatedName,
     );
     if (!snapshot.existsSync()) {
       await _safeDelete(recordPath);
@@ -1605,7 +1585,9 @@ class BackupRestoreService {
     }
     if (current.isBefore(overwriteSnapshotExpiresAt(createdAt))) return false;
     await _safeDelete(snapshot.path);
-    await _safeDelete(p.join(dbDirectory, _overwriteSnapshotNoticeName));
+    await _safeDelete(
+      AppStorageArea.overwriteSnapshotNotice.pathUnder(dbDirectory),
+    );
     await _safeDelete(recordPath);
     return true;
   }
@@ -1620,7 +1602,9 @@ class BackupRestoreService {
     required String dbDirectory,
     required FushiDatabase liveDb,
   }) async {
-    final File marker = File(p.join(dbDirectory, _overwriteSnapshotNoticeName));
+    final File marker = File(
+      AppStorageArea.overwriteSnapshotNotice.pathUnder(dbDirectory),
+    );
     if (!marker.existsSync()) return null;
     await _safeDelete(marker.path);
     final OverwriteSnapshotPreview? preview = await previewOverwriteSnapshot(
@@ -1656,7 +1640,9 @@ class BackupRestoreService {
     // 没有起点记录时按「现在」显示，与 [pruneExpiredOverwriteSnapshot] 补记同口径。
     final DateTime createdAt =
         await _readOverwriteSnapshotCreatedAt(dbDirectory) ?? DateTime.now();
-    final String srcPath = p.join(dbDirectory, _mergePreviewSrcName);
+    final String srcPath = AppStorageArea.mergePreviewSourceDatabase.pathUnder(
+      dbDirectory,
+    );
     await _safeDelete(srcPath);
     await _safeDelete('$srcPath-wal');
     await _safeDelete('$srcPath-shm');
@@ -1766,11 +1752,15 @@ class BackupRestoreService {
       throw StateError('No pre-overwrite snapshot in $dbDirectory');
     }
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
-    final String mergeSrcPath = p.join(dbDirectory, _mergeSrcName);
+    final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
+      dbDirectory,
+    );
     final String bakPath = AppStorageArea.preMergeSnapshot.pathUnder(
       dbDirectory,
     );
-    final File sidecar = File(p.join(dbDirectory, _mergeSidecar));
+    final File sidecar = File(
+      AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
+    );
 
     await _safeDelete(mergeSrcPath);
     await _safeDelete('$mergeSrcPath-wal');
@@ -1844,19 +1834,6 @@ class BackupRestoreService {
     await _safeDelete(sidecar.path);
   }
 
-  /// Sidecar file marking a pending MERGE import (TODO-888). The merge runs in
-  /// one Drift transaction, so a crash leaves the DB already-consistent (the
-  /// transaction either committed or rolled back); this sidecar only drives
-  /// startup cleanup of the temp `merge-src` + `pre-merge.bak` files.
-  static final String _mergeSidecar =
-      AppStorageArea.mergePendingMarker.relativePath;
-  static final String _mergeSrcName =
-      AppStorageArea.mergeSourceDatabase.relativePath;
-
-  /// 合并导入时备份 `srs.db` 条目解出的副本（只由 Rust 打开）。
-  static final String _mergeSrcSrsName =
-      AppStorageArea.mergeSourceSrsDatabase.relativePath;
-
   /// MERGE a backup into the current database instead of overwriting it
   /// (TODO-888). The device keeps everything it has; the backup only ADDS what
   /// is missing and MAX-unions statistics, so re-importing the same backup is
@@ -1898,12 +1875,17 @@ class BackupRestoreService {
         ?.map((BackupCategory c) => c.name)
         .toSet();
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
-    final String mergeSrcPath = p.join(dbDirectory, _mergeSrcName);
-    final String mergeSrcSrsPath = p.join(dbDirectory, _mergeSrcSrsName);
+    final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
+      dbDirectory,
+    );
+    final String mergeSrcSrsPath = AppStorageArea.mergeSourceSrsDatabase
+        .pathUnder(dbDirectory);
     final String bakPath = AppStorageArea.preMergeSnapshot.pathUnder(
       dbDirectory,
     );
-    final File sidecar = File(p.join(dbDirectory, _mergeSidecar));
+    final File sidecar = File(
+      AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
+    );
 
     final InputFileStream input = InputFileStream(zipPath);
     try {
@@ -2189,10 +2171,6 @@ class BackupRestoreService {
     }
   }
 
-  /// Temp filename for the preview-only extracted backup DB (TODO-1195 part B).
-  static final String _mergePreviewSrcName =
-      AppStorageArea.mergePreviewSourceDatabase.relativePath;
-
   /// Read-only estimate of what a MERGE import of [zipPath] would change on this
   /// device, for the import confirm dialog (TODO-1195 part B). Extracts ONLY the
   /// backup's main-DB entry to a temp file, migrates it to the current schema,
@@ -2207,7 +2185,9 @@ class BackupRestoreService {
     required String dbDirectory,
     required String zipPath,
   }) async {
-    final String tmpSrc = p.join(dbDirectory, _mergePreviewSrcName);
+    final String tmpSrc = AppStorageArea.mergePreviewSourceDatabase.pathUnder(
+      dbDirectory,
+    );
     try {
       final InputFileStream input = InputFileStream(zipPath);
       final Archive archive;
@@ -2349,7 +2329,9 @@ class BackupRestoreService {
   /// The DB itself is untouched: the merge transaction is all-or-nothing, so the
   /// live DB is already consistent regardless of when a crash happened.
   static Future<bool> recoverMergeRestore(String dbDirectory) async {
-    final File sidecar = File(p.join(dbDirectory, _mergeSidecar));
+    final File sidecar = File(
+      AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
+    );
     if (!sidecar.existsSync()) return false;
     try {
       final Map<String, dynamic> decoded =
@@ -2363,10 +2345,18 @@ class BackupRestoreService {
     } catch (e, st) {
       debugPrint('BackupRestoreService.recoverMergeRestore failed: $e\n$st');
     }
-    await _safeDelete(p.join(dbDirectory, _mergeSrcName));
-    await _safeDelete(p.join(dbDirectory, '$_mergeSrcName-wal'));
-    await _safeDelete(p.join(dbDirectory, '$_mergeSrcName-shm'));
-    await _deleteSrsDbFiles(p.join(dbDirectory, _mergeSrcSrsName));
+    await _safeDelete(
+      AppStorageArea.mergeSourceDatabase.pathUnder(dbDirectory),
+    );
+    await _safeDelete(
+      '${AppStorageArea.mergeSourceDatabase.pathUnder(dbDirectory)}-wal',
+    );
+    await _safeDelete(
+      '${AppStorageArea.mergeSourceDatabase.pathUnder(dbDirectory)}-shm',
+    );
+    await _deleteSrsDbFiles(
+      AppStorageArea.mergeSourceSrsDatabase.pathUnder(dbDirectory),
+    );
     await _safeDelete(AppStorageArea.preMergeSnapshot.pathUnder(dbDirectory));
     await _safeDelete(sidecar.path);
     return true;
@@ -2386,7 +2376,9 @@ class BackupRestoreService {
     // tests; keep the sweep there.)
     if (await recoverMergeRestore(dbDirectory)) return;
 
-    final sidecar = File(p.join(dbDirectory, _preserveSidecar));
+    final sidecar = File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+    );
     if (!sidecar.existsSync()) return;
     final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
       dbDirectory,
@@ -2908,8 +2900,12 @@ class BackupRestoreService {
     return plan;
   }
 
-  static String _importTmpPath(String root) => '$root.import-tmp';
-  static String _importOldPath(String root) => '$root.import-old';
+  /// 目标树旁边的两个同级暂存目录。名字的唯一定义在引擎的 [TreeImportStaging]，
+  /// 登记表按同一个定义把它们登记成区域（`kTreeImportTargetAreas`）。
+  static String _importTmpPath(String root) =>
+      TreeImportStaging.staged.siblingOf(root);
+  static String _importOldPath(String root) =>
+      TreeImportStaging.aside.siblingOf(root);
 
   /// Removes any stale `.import-tmp` / `.import-old` siblings left by a prior
   /// import that crashed mid-swap. Called on entry to every prepare so a stale

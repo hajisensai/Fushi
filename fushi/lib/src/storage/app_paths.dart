@@ -651,17 +651,20 @@ class AppPaths {
         kAppStorageAreas.libraryEvidenceIgnoredDocumentsEntries,
       );
 
-  /// 书库消失哨兵文件名（BUG-5492，`LibrarySentinel`）：放在书库根，内容是随机 token。
-  static const String librarySentinelFileName = '.fushi_library_sentinel';
+  /// 书库根里 app 自己放的记账物的名字（书库消失哨兵及其写到一半的那份、覆盖导入的
+  /// 同级暂存目录）：由区域登记表派生——documents 根下既不算书库证据、也不随数据根
+  /// 迁移的顶层项（`StorageAreaRegistry.libraryRootBookkeepingNames`）。
+  static final Set<String> libraryRootBookkeepingNames =
+      Set<String>.unmodifiable(kAppStorageAreas.libraryRootBookkeepingNames);
 
   /// 不算书库证据的文件名：`.nomedia` 是排除媒体扫描的占位（0 字节），任何目录都可能被
-  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书；书库消失
-  /// 哨兵（及其写到一半的 `.tmp`）是 app 自己放的标记，不能让迁移目标核对把它当成
-  /// 「目标里有源里没有的书」挡住迁移。
+  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书；书库根里
+  /// app 自己的记账物（[libraryRootBookkeepingNames]：书库消失哨兵及其写到一半的那份）
+  /// 是 app 放的标记，不能让迁移目标核对把它当成「目标里有源里没有的书」挡住迁移。
   static bool isLibraryEvidenceFileName(String name) =>
       name != '.nomedia' &&
       !name.endsWith(kDirectoryCopyPartSuffix) &&
-      !name.startsWith(librarySentinelFileName);
+      !libraryRootBookkeepingNames.contains(name);
 
   /// [root] 下 Fushi 自有顶层项（[fushiOwnedDocumentsEntries]，去掉
   /// [libraryEvidenceIgnoredEntries]）里是否至少有一个书库**文件**。只认文件不认目录：

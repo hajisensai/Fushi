@@ -466,6 +466,290 @@ void main() {
       );
     });
 
+    test('同一处绑定里可能是根的写法：switch 表达式的分支、级联、括号包着的 await', () {
+      // 复审实测的漏判：右侧含 areaDirectory( 就整个判成非根，把根分支压掉了。
+      expect(
+        hits(
+          'Future<void> f(int k) async {\n'
+          '  final Directory dir = switch (k) {\n'
+          '    1 => await AppPaths.platformSupportRootDirectory(),\n'
+          '    _ => await AppPaths.areaDirectory(area),\n'
+          '  };\n'
+          "  File(p.join(dir.path, 'new_state.json'));\n"
+          '}\n',
+        ),
+        <String>{'new_state.json'},
+      );
+      // 分支顺序反过来、带 when 守卫、分支里再套三目。
+      expect(
+        hits(
+          'Future<void> f(Object k) async {\n'
+          '  final Directory dir = switch (k) {\n'
+          '    int n when n > 0 => await AppPaths.areaDirectory(area),\n'
+          '    String _ => flag\n'
+          '        ? await AppPaths.areaDirectory(other)\n'
+          '        : await getTemporaryDirectory(),\n'
+          "    _ => Directory(p.join(base, 'x')),\n"
+          '  };\n'
+          "  File(p.join(dir.path, 'nested.json'));\n"
+          '}\n',
+        ),
+        <String>{'nested.json'},
+      );
+      // 级联调用的值还是接收者。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir =\n'
+          '      (await AppPaths.platformSupportRootDirectory())\n'
+          '        ..createSync(recursive: true);\n'
+          "  File(p.join(dir.path, 'cascade.json'));\n"
+          '}\n',
+        ),
+        <String>{'cascade.json'},
+      );
+      expect(
+        hits(
+          'void f() {\n'
+          '  final Directory dir = support..createSync()..statSync();\n'
+          "  File(p.join(dir.path, 'cascade2.json'));\n"
+          '}\n',
+        ),
+        <String>{'cascade2.json'},
+      );
+      // 不绑定变量、就地写在拼接处的同样算。
+      expect(
+        hits(
+          'p.join(((await AppPaths.supportRootDirectory())..createSync()).path, '
+          "'inline_cascade.json');",
+        ),
+        <String>{'inline_cascade.json'},
+      );
+      expect(
+        hits(
+          "p.join((useArea ? areaDir : supportDir).path, 'inline_ternary.json');",
+        ),
+        <String>{'inline_ternary.json'},
+      );
+      // 括号包着的 await，包几层都一样。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir = ((await getTemporaryDirectory()));\n'
+          "  File(p.join(dir.path, 'paren.json'));\n"
+          '}\n',
+        ),
+        <String>{'paren.json'},
+      );
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final String base = (await (AppPaths.supportRootDirectory())).path;\n'
+          "  File(p.join(base, 'paren_path.json'));\n"
+          '}\n',
+        ),
+        <String>{'paren_path.json'},
+      );
+      // 分支里有一个看不透（别的函数的返回值）：不算「不是根」的证据，退回看名字。
+      expect(
+        hits(
+          'Future<void> f(int k) async {\n'
+          '  final Directory supportDir = switch (k) {\n'
+          '    1 => await AppPaths.areaDirectory(area),\n'
+          '    _ => await someHelper(),\n'
+          '  };\n'
+          "  File(p.join(supportDir.path, 'opaque_arm.json'));\n"
+          '}\n',
+        ),
+        <String>{'opaque_arm.json'},
+      );
+      // 每个分支都有证据不是根：不是派生点（判据没有因此变成「switch 一律算根」）。
+      expect(
+        hits(
+          'Future<void> f(int k) async {\n'
+          '  final Directory cacheDir = switch (k) {\n'
+          '    1 => await AppPaths.areaDirectory(a),\n'
+          '    _ => await AppPaths.areaDirectory(b),\n'
+          '  };\n'
+          "  File(p.join(cacheDir.path, 'index.json'));\n"
+          '}\n',
+        ),
+        isEmpty,
+      );
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory cacheDir =\n'
+          '      (await AppPaths.areaDirectory(a))..createSync();\n'
+          "  File(p.join(cacheDir.path, 'index.json'));\n"
+          '}\n',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('带限定前缀的成员：别的类的同名成员洗不白它', () {
+      // 复审实测的绕过：不相干的类里同名成员绑了区域目录，`widget.supportDir` 就不红了。
+      const String state =
+          'class _State {\n'
+          "  File f() => File(p.join(widget.supportDir.path, 'state.json'));\n"
+          '}\n';
+      const String other =
+          'class Other {\n'
+          '  Directory? supportDir;\n'
+          '  Future<void> init() async {\n'
+          '    supportDir = await AppPaths.areaDirectory(area);\n'
+          '  }\n'
+          '}\n';
+      expect(hits(state), <String>{'state.json'});
+      expect(hits('$state$other'), <String>{'state.json'});
+      expect(hits('$other$state'), <String>{'state.json'});
+      // 别的类用 `x.名字 = 区域目录` 赋值、用 getter 返回区域目录，同样洗不白。
+      expect(
+        hits(
+          '$state'
+          'void wire(Other o, Directory d) {\n'
+          '  o.supportDir = Directory(p.join(d.path, "sub"));\n'
+          '}\n',
+        ),
+        <String>{'state.json'},
+      );
+      expect(
+        hits(
+          '$state'
+          'class Other {\n'
+          '  Directory get supportDir => AppPaths.areaDirectorySync(area);\n'
+          '}\n',
+        ),
+        <String>{'state.json'},
+      );
+      // 反方向：`x.dir = 区域目录` 压不过所在类里不带前缀、像根的同名成员。
+      expect(
+        hits(
+          'class Holder {\n'
+          '  Holder(this.supportDir);\n'
+          '  final Directory supportDir;\n'
+          "  File f() => File(p.join(supportDir.path, 'holder.json'));\n"
+          '}\n'
+          'void wire(Other o) {\n'
+          '  o.supportDir = AppPaths.areaDirectorySync(area);\n'
+          '}\n',
+        ),
+        <String>{'holder.json'},
+      );
+      // 名字不像根的成员：别的类给同名成员绑了根，按根算（分不清就取「是根」的证据）。
+      expect(
+        hits(
+          'class _State {\n'
+          "  File f() => File(p.join(widget.dir.path, 'maybe.json'));\n"
+          '}\n'
+          'class Other {\n'
+          '  Directory? dir;\n'
+          '  Future<void> init() async {\n'
+          '    dir = await getApplicationSupportDirectory();\n'
+          '  }\n'
+          '}\n',
+        ),
+        <String>{'maybe.json'},
+      );
+      // `this.名字` 是所在类的成员：本类里绑成区域目录就不是根，别的类里的不相干。
+      expect(
+        hits(
+          'class A {\n'
+          '  Directory? cacheDir;\n'
+          '  Future<void> init() async {\n'
+          '    this.cacheDir = await AppPaths.areaDirectory(area);\n'
+          '  }\n'
+          "  File f() => File(p.join(this.cacheDir!.path, 'index.json'));\n"
+          '}\n',
+        ),
+        isEmpty,
+      );
+      expect(
+        hits(
+          'class A {\n'
+          '  A(this.cacheDir);\n'
+          '  final Directory cacheDir;\n'
+          "  File f() => File(p.join(this.cacheDir.path, 'own.json'));\n"
+          '}\n'
+          'class B {\n'
+          '  Directory? cacheDir;\n'
+          '  Future<void> init() async {\n'
+          '    this.cacheDir = await AppPaths.areaDirectory(area);\n'
+          '  }\n'
+          '}\n',
+        ),
+        <String>{'own.json'},
+      );
+      // 这个文件里找不到声明的成员（part 文件 / 继承来的字段）：只认同一个类体里的绑定。
+      expect(
+        hits(
+          'extension A on Host {\n'
+          "  File f() => File(p.join(supportDir.path, 'part.json'));\n"
+          '}\n'
+          'extension B on Unrelated {\n'
+          '  Future<void> init() async {\n'
+          '    supportDir = await AppPaths.areaDirectory(area);\n'
+          '  }\n'
+          '}\n',
+        ),
+        <String>{'part.json'},
+      );
+    });
+
+    test('路径字符串的成员 / 形参：名字像根的照样认（dbDirectory 这一类）', () {
+      expect(
+        hits('String f(String dbDirectory) => p.join(dbDirectory, name);'),
+        <String>{'name'},
+      );
+      expect(
+        hits(
+          'class S {\n'
+          '  S(this._dbDirectory);\n'
+          '  final String _dbDirectory;\n'
+          '  String get path => p.join(_dbDirectory, _dbName);\n'
+          '}\n',
+        ),
+        <String>{'_dbName'},
+      );
+      expect(hits(r"File('$dbDir/x.json')"), <String>{'x.json'});
+      expect(hits("p.join(widget.supportPath, 'w.json')"), <String>{'w.json'});
+      expect(hits("p.join(this._dbDirectory, 'x.bak')"), <String>{'x.bak'});
+      expect(hits(r"'${config.dbDirectory}/y.bak'"), <String>{'y.bak'});
+      // 经区域取的不是派生点。
+      expect(
+        hits('AppStorageArea.mainDatabase.pathUnder(dbDirectory)'),
+        isEmpty,
+      );
+    });
+
+    test('追得太深而放弃的结果不进缓存：换个近一点的入口照样认得出根', () {
+      // dir ← 形参 ← 调用点的局部变量 ← … 这条链先被别的变量从远处问到一次（跳数用完
+      // 而放弃），之后从它自己的使用点问，仍然要判成根。
+      expect(
+        hits(
+          'void take2(Directory dir2) {\n'
+          "  File(p.join(dir2.path, 'far.json'));\n"
+          '}\n'
+          'void take(Directory dir) {\n'
+          '  take2(dir);\n'
+          '}\n'
+          'class X {\n'
+          '  Future<void> run() async {\n'
+          '    final Directory? d0 = ErrorLogService.instance.appDirectory;\n'
+          '    final Directory? d1 = d0;\n'
+          '    await collect(evidenceDir: d1);\n'
+          '  }\n'
+          '  Future<void> collect({required Directory evidenceDir}) async {\n'
+          '    take(evidenceDir);\n'
+          "    File(p.join(evidenceDir.path, 'near.json'));\n"
+          '  }\n'
+          '}\n',
+        ),
+        contains('near.json'),
+      );
+    });
+
     test('形参认同一个文件里调用点传进来的根；非根实参不压过像根的名字', () {
       // 名字不像根的形参，调用点传的是根。
       expect(
@@ -759,6 +1043,12 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 ///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
+/// - `backup_service/restore.part.dart` 的 `name`：备份包里的本地音频库解回
+///   `<support>/local_audio_<时间戳>.db`（同上面那个家族；名字来自归档条目，先过
+///   `_localAudioFileName` 的形状校验）。
+/// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
+///   `<support>/srs4.db.pre-restore-<时间>[-序号]`（存储页的「数据库备份快照」所有者按
+///   名字形状认领）。
 const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
       <String, int>{
@@ -774,6 +1064,11 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   },
   'lib/src/settings/database_check_action.dart': <String, int>{
     r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)': 1,
+  },
+  'lib/src/sync/backup_service/restore.part.dart': <String, int>{r'name': 1},
+  'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
+    r'rollbackName': 1,
+    r"'$rollbackName-$i'": 1,
   },
   'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
     r'window_icon_$presetKey.png': 1,

@@ -5,7 +5,8 @@
 ///
 /// - 数据根迁移白名单 `AppPaths.fushiOwnedDocumentsEntries`（迁移 / Android 迷途库
 ///   合并 / 沙盒重定位 / 库见证的判据）；
-/// - 书库证据豁免 `AppPaths.libraryEvidenceIgnoredEntries`；
+/// - 书库证据豁免 `AppPaths.libraryEvidenceIgnoredEntries` 与
+///   `AppPaths.isLibraryEvidenceFileName`（书库根里 app 自己的记账物）；
 /// - 存储页类目到目录的映射与区域级可删性（`storage_usage_service.dart`）。
 ///
 /// 新增一个 Fushi 自己的目录：在这里（或引擎的 [EngineStorageArea]）加一个值，写明类目、
@@ -41,6 +42,15 @@ import 'package:fushi/src/storage/export_directory.dart'
     show kExportDirectoryName, kLegacyExportDirectoryName;
 
 export 'package:fushi_engine/foundation/storage_area.dart';
+
+/// 书库消失哨兵的文件名（BUG-5492，`LibrarySentinel`；冻结名）。
+const String kLibrarySentinelFileName = '.fushi_library_sentinel';
+
+/// 书库哨兵记录的文件名（冻结名）。
+const String kLibrarySentinelRecordFileName = 'library_sentinel.json';
+
+/// 「临时文件 + 改名」整份替换时，写到一半的那份接在正式名后面的后缀。
+const String kAtomicWritePendingSuffix = '.tmp';
 
 /// app 独有的区域。两个宿主都有的在引擎：落点相同的是 [EngineStorageArea]，落点不同的是
 /// [HostSubsystemArea]（app 上的落点见 [kAppHostAreas]）。
@@ -737,7 +747,9 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 「覆盖导入完成」提示的待显示标记 `<support>/fushi.db.overwrite-snapshot-notice`。
+  /// 「覆盖导入完成」提示的待显示标记 `<support>/fushi.db.overwrite-snapshot-notice`
+  /// （覆盖导入保住快照时落、下次进首页的提示消费）。不是快照形态，存储页的快照白名单
+  /// 不认它；名字里不含 `pre-overwrite`，不会被当成快照本体。
   overwriteSnapshotNotice(
     id: 'overwrite_snapshot_notice',
     root: StorageRootId.support,
@@ -746,7 +758,14 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
-  /// 覆盖前快照的保留期起点 `<support>/fushi.db.overwrite-snapshot-created`。
+  /// 覆盖前快照的保留期起点 `<support>/fushi.db.overwrite-snapshot-created`：内容是
+  /// 覆盖导入完成时刻的 ISO-8601 UTC 字符串，是「快照留到哪天」的唯一真相（过期清理
+  /// 与快照预览都读它）。
+  ///
+  /// 不用快照文件的修改时刻：改名保留的是旧主库最后一次写入的时刻，此前靠改名后
+  /// `setLastModified` 钉成「现在」，而钉失败时快照就带着旧主库的时刻，很久没写过库
+  /// 的用户下次启动快照就被当成过期删掉（误操作的覆盖导入本可找回的书库随之丢失）。
+  /// 与提示标记一样不是快照形态、名字不含 `pre-overwrite`。
   overwriteSnapshotCreated(
     id: 'overwrite_snapshot_created',
     root: StorageRootId.support,
@@ -755,7 +774,9 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
-  /// 合并导入的待清理标记 `<support>/fushi.db.merge-preserve.json`。
+  /// 合并导入的待清理标记 `<support>/fushi.db.merge-preserve.json`（TODO-888）。合并在
+  /// 一个 Drift 事务里跑，崩了库也是一致的（要么提交要么回滚）；这个标记只驱动启动时
+  /// 清掉 `merge-src` 与 `pre-merge.bak`。
   mergePendingMarker(
     id: 'merge_pending_marker',
     root: StorageRootId.support,
@@ -859,9 +880,42 @@ enum AppStorageArea implements StorageArea {
   librarySentinelRecord(
     id: 'library_sentinel_record',
     root: StorageRootId.support,
-    relativePath: 'library_sentinel.json',
+    relativePath: kLibrarySentinelRecordFileName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 书库哨兵记录写到一半的那份 `<support>/library_sentinel.json.tmp`（写完改名成
+  /// [librarySentinelRecord]；崩在半途才留得下来）。
+  librarySentinelRecordPending(
+    id: 'library_sentinel_record_pending',
+    root: StorageRootId.support,
+    relativePath: '$kLibrarySentinelRecordFileName$kAtomicWritePendingSuffix',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 书库消失哨兵 `<documents>/.fushi_library_sentinel`（BUG-5492：书库根里的隐藏文件，
+  /// 内容是随机 token，与 [librarySentinelRecord] 里记的对不上 / 文件没了就是书库根被
+  /// 换过或清过）。它是 app 自己放的标记，不是书（不算书库证据）；它描述的是**这个根**，
+  /// 共享 Documents 根的白名单迁移不带它走——带到新根就成了新根「从来有书」的假证据。
+  librarySentinel(
+    id: 'library_sentinel',
+    relativePath: kLibrarySentinelFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+    countsAsLibraryEvidence: false,
+    staysBehindOnDataRootMove: true,
+  ),
+
+  /// 书库消失哨兵写到一半的那份 `<documents>/.fushi_library_sentinel.tmp`（同上）。
+  librarySentinelPending(
+    id: 'library_sentinel_pending',
+    relativePath: '$kLibrarySentinelFileName$kAtomicWritePendingSuffix',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+    countsAsLibraryEvidence: false,
+    staysBehindOnDataRootMove: true,
   ),
 
   /// 书库内容丢失的取证现场 `<support>/library_content_audit.json`（单个状态文件）。
@@ -1149,6 +1203,7 @@ enum AppStorageArea implements StorageArea {
     this.legacyNames = const <String>[],
     this.deletabilityOverride,
     this.countsAsLibraryEvidence = true,
+    this.staysBehindOnDataRootMove = false,
   });
 
   @override
@@ -1167,6 +1222,8 @@ enum AppStorageArea implements StorageArea {
   final StorageEntryDeletability? deletabilityOverride;
   @override
   final bool countsAsLibraryEvidence;
+  @override
+  final bool staysBehindOnDataRootMove;
 }
 
 /// 两个宿主都有、落点不同的区域在 **app** 上落在哪（声明在引擎的 [HostSubsystemArea]，
@@ -1226,10 +1283,25 @@ final HostStorageLayout kAppHostAreas = HostStorageLayout(
   },
 );
 
-/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域；
-/// 构造期校验唯一性与可删性约束）。
+/// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
+/// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
+/// 登记表从这张表派生它们（[TreeImportStagingArea]）；`backup_tree_import_targets_test.dart`
+/// 钉住生产调用点传给恢复的根都在这张表里。
+const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
+  EngineStorageArea.epubBooks,
+  EngineStorageArea.audiobooks,
+  AppStorageArea.customFonts,
+  AppStorageArea.restoredVideos,
+  AppStorageArea.gameCovers,
+  EngineStorageArea.srsMedia,
+];
+
+/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域 +
+/// 覆盖导入目标旁边的暂存目录；构造期校验唯一性与可删性约束）。
 final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...EngineStorageArea.values,
   ...kAppHostAreas.areas,
   ...AppStorageArea.values,
+  for (final StorageArea target in kTreeImportTargetAreas)
+    ...TreeImportStagingArea.allOf(target),
 ]);

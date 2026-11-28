@@ -30,25 +30,34 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 //     - 绑定自上面这种的变量，不论叫什么
 //       （`final Directory dir = await getTemporaryDirectory();` 之后的 `dir`）。
 //     - 名字像根的变量 / 字段 / 形参（[_rootName]：`support*`、`doc*`、`databaseDir*`、
-//       `appDir*`、`appDoc*`、`dataDir*`、`temp*`、`tmp*`、`cache*`，以及带前缀的
-//       `oldSupportRoot`、`platformDocumentsDir` 这类）。**这些名字留给根用**：区域内部
-//       的目录叫它自己的名字（`runtimeDirectory`、`indexDir`…），不叫 `cacheDir`。
+//       `dbDir*`、`appDir*`、`appDoc*`、`dataDir*`、`temp*`、`tmp*`、`cache*`，以及带
+//       前缀的 `oldSupportRoot`、`platformDocumentsDir` 这类）。**这些名字留给根用**：
+//       区域内部的目录叫它自己的名字（`runtimeDirectory`、`indexDir`…），不叫 `cacheDir`。
 //  2. 绑定自「根的路径」的 String 变量，不论叫什么
-//     （`final String base = (await AppPaths.supportRootDirectory()).path;` 之后的 `base`）。
+//     （`final String base = (await AppPaths.supportRootDirectory()).path;` 之后的 `base`），
+//     以及名字像根的 String 变量 / 字段 / 形参（`dbDirectory`、`widget.supportPath`）。
 //  3. 同一个文件里函数体就是「根的路径」的无参函数 / getter 调用
 //     （`String _dataDir() => support.path;` 之后的 `_dataDir()`）。
 //
 // 变量按**词法作用域**解析（[_Scan._resolve]）：使用点往外找最近一层声明了这个名字的
 // 作用域（块、函数形参表、箭头函数、类体、文件），只看落在同一个声明上的绑定——别的
-// 函数里同名的局部变量绑成什么都与这里无关。带限定前缀的（`x.dir`、`this.dir`）是某个
-// 对象的成员，看文件里成员级（类体 / 文件顶层 / 找不到声明）的同名绑定。
+// 函数里同名的局部变量绑成什么都与这里无关。这个文件里找不到声明的名字（继承来的字段、
+// 主库文件里声明而在 part 文件里用的字段）按它所在的类体算：同一个类体里的同名绑定才是
+// 它的。`this.dir` 是所在类的成员。
+//
+// 带别的限定前缀的（`widget.dir`、`other.dir`）是**某个对象**的成员，词法上分不清是
+// 哪个类的：文件里别的类给同名成员绑了什么，只能当「是根」的证据，不能当「不是根」的
+// 证据——否则一个不相干的类里的 `Directory? supportDir = await areaDirectory(…)` 就能
+// 把这里的 `widget.supportDir` 洗白。反过来，`x.dir = …` 这种赋给某个对象成员的绑定，
+// 对别处不带前缀的同名成员也只算「是根」的证据。
 //
 // 证据的强弱（[_Scan._variableIsRoot]）：
-//  - 任一处绑定的右侧（`??`、三目的任一分支）是根 → 是根。「是根」的证据不会被别的
-//    绑定压过：同一个变量既可能是根又可能不是，按根算。
-//  - 否则，每一处绑定都有「不是根」的证据（见下）→ 不是根。
-//  - 否则（没有绑定：形参、没初始化的字段；或有绑定看不透：别的函数的返回值）→ 看
-//    名字像不像根。
+//  - 任一处绑定的右侧可能取到的值（[_Scan._alternatives]：`??`、三目、switch 表达式的
+//    各个分支，级联 `..f()` 的接收者，包着的括号 / `await`）里有一个是根 → 是根。
+//    「是根」的证据不会被别的绑定、别的分支压过：既可能是根又可能不是，按根算。
+//  - 否则，每一处绑定的每一个可能值都有「不是根」的证据（见下）→ 不是根。
+//  - 否则（没有绑定：形参、没初始化的字段；或有绑定 / 分支看不透：别的函数的返回值）
+//    → 看名字像不像根。
 //
 // 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createSourceScanTempDir(…)`
 // 这类 `create…Temp…(`）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
@@ -67,7 +76,7 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 // 这类已知落点在登记表里逐个登记，不靠守卫发现。
 
 const String _rootToken =
-    r'(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|[aA]ppDir|[aA]ppDoc|'
+    r'(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|[dD]bDir|[aA]ppDir|[aA]ppDoc|'
     r'[dD]ataDir|[tT]emp|[tT]mp|[cC]ache)';
 const String _rootName =
     '_?(?:$_rootToken'
@@ -96,9 +105,12 @@ const String _separatorExpression =
 final RegExp _rootNameOnly = RegExp('^$_rootName\$');
 final RegExp _callTail = RegExp(r'(?:^|\.)(\w+)\(\)$');
 final RegExp _memberChain = RegExp(r'^([\w.!?]*?)(\w+)[!?]?$');
-final RegExp _bareIdentifier = RegExp(r'^\w+$');
 final RegExp _directoryOf = RegExp(r'^Directory\((.+)\)$', dotAll: true);
-final RegExp _alternativeSplit = RegExp(r'\?\?|\s\?\s|\s:\s');
+final RegExp _alternativeSeparator = RegExp(r'\?\?|\s\?\s|\s:\s');
+final RegExp _cascade = RegExp(r'\?\.\.(?!\.)|(?<!\.)\.\.(?!\.)');
+final RegExp _switchHead = RegExp(r'switch\s*\(');
+final RegExp _comma = RegExp(',');
+final RegExp _arrow = RegExp('=>');
 final RegExp _constructedPath = RegExp(
   r'''\b(?:join|joinAll|absolute|Directory|File)\(|['"]''',
 );
@@ -205,25 +217,16 @@ class _Scope {
 
 /// 变量的一处绑定（`名字 = 右侧`、getter 的函数体）。
 class _Binding {
-  const _Binding(
-    this.rhs,
-    this.at,
-    this.declaredIn, {
-    required this.qualified,
-    this.argument = false,
-  });
+  const _Binding(this.rhs, this.at, this.owner, {this.argument = false});
 
   final String rhs;
 
   /// 右侧在源码里的位置（右侧里的名字从这里解析作用域）。
   final int at;
 
-  /// 被赋值的那个变量声明在哪个作用域；null = 文件里找不到它的声明（继承来的字段、
-  /// 主库文件里声明而在 part 文件里赋值的字段）。
-  final _Scope? declaredIn;
-
-  /// 写成 `x.名字 = …` 的：赋给某个对象的成员。
-  final bool qualified;
+  /// 被赋值的那个变量归哪个作用域管（[_Scan._ownerScope]）；null = 写成 `x.名字 = …`，
+  /// 赋给某个对象的成员，词法上分不清是哪个类的。
+  final _Scope? owner;
 
   /// 形参从同一个文件的调用点 / `.then` 的接收者拿到的实参。它只能提供「是根」的证据：
   /// 别的文件里的调用点看不到，所以实参不是根时照样看形参的名字。
@@ -378,10 +381,38 @@ class _Scan {
     return segment.isEmpty ? null : segment.toString();
   }
 
+  /// 顺着绑定往回追的最多跳数（变量 → 它的右侧 → 右侧里的变量 …）。
+  static const int _maxHops = 4;
+
+  /// 追到 [_maxHops] 还没追到头而放弃的次数。放弃时得到的「不是根」只是没看完，
+  /// 不是结论：这种结果不进缓存（[_memoized]），否则从别的入口、跳数够用时本来判得出
+  /// 是根的变量，会因为先被一条更长的链路过一次而一直被当成不是根。
+  int _gaveUpCount = 0;
+
+  bool _gaveUp() {
+    _gaveUpCount++;
+    return false;
+  }
+
+  /// [cache] 里 [key] 的结论；没有就 [compute] 并记住——除非这次计算途中放弃过、且
+  /// 结果是「不是根」（见 [_gaveUpCount]）。
+  bool _memoized(Map<String, bool> cache, String key, bool Function() compute) {
+    final bool? cached = cache[key];
+    if (cached != null) return cached;
+    final int gaveUpBefore = _gaveUpCount;
+    final bool result = compute();
+    if (result || _gaveUpCount == gaveUpBefore) cache[key] = result;
+    return result;
+  }
+
   /// [at] 处的 [raw] 是不是某个根的路径字符串。
   bool isRootPath(String raw, int at, [int depth = 0]) {
-    if (depth > 4) return false;
-    final String e = _unwrap(raw);
+    if (depth > _maxHops) return _gaveUp();
+    final List<String> alternatives = _alternatives(raw);
+    if (alternatives.length > 1) {
+      return alternatives.any((String a) => isRootPath(a, at, depth));
+    }
+    final String e = alternatives.single;
     if (e.endsWith('.path')) {
       return isRootDirectory(
         e.substring(0, e.length - '.path'.length),
@@ -389,30 +420,37 @@ class _Scan {
         depth,
       );
     }
-    if (_bareIdentifier.hasMatch(e)) {
-      return _variableIsRoot(
-        e,
-        at,
-        qualified: false,
-        cache: _paths,
-        isRoot: (String rhs, int rhsAt) => isRootPath(rhs, rhsAt, depth + 1),
-      );
-    }
     final RegExpMatch? call = _bareCall.firstMatch(e);
     if (call != null) {
-      return _pathCalls[call.group(1)!] ??= _classifyCall(
+      return _memoized(
+        _pathCalls,
         call.group(1)!,
-        (String body, int bodyAt) => isRootPath(body, bodyAt, depth + 1),
-        orElse: false,
+        () => _classifyCall(
+          call.group(1)!,
+          (String body, int bodyAt) => isRootPath(body, bodyAt, depth + 1),
+          orElse: false,
+        ),
       );
     }
-    return false;
+    final RegExpMatch? chain = _memberChain.firstMatch(e);
+    if (chain == null) return false;
+    return _variableIsRoot(
+      chain.group(2)!,
+      at,
+      prefix: chain.group(1)!,
+      cache: _paths,
+      isRoot: (String rhs, int rhsAt) => isRootPath(rhs, rhsAt, depth + 1),
+    );
   }
 
   /// [at] 处的 [raw] 是不是某个根目录（`Directory`）。
   bool isRootDirectory(String raw, int at, [int depth = 0]) {
-    if (depth > 4) return false;
-    String e = _unwrap(raw);
+    if (depth > _maxHops) return _gaveUp();
+    final List<String> alternatives = _alternatives(raw);
+    if (alternatives.length > 1) {
+      return alternatives.any((String a) => isRootDirectory(a, at, depth));
+    }
+    String e = alternatives.single;
     while (e.endsWith('.absolute')) {
       e = _unwrap(e.substring(0, e.length - '.absolute'.length));
     }
@@ -420,10 +458,14 @@ class _Scan {
     final RegExpMatch? call = _callTail.firstMatch(e);
     if (call != null) {
       final String name = call.group(1)!;
-      return _directoryCalls[name] ??= _classifyCall(
+      return _memoized(
+        _directoryCalls,
         name,
-        (String body, int bodyAt) => isRootDirectory(body, bodyAt, depth + 1),
-        orElse: _rootAccessorName.hasMatch(name),
+        () => _classifyCall(
+          name,
+          (String body, int bodyAt) => isRootDirectory(body, bodyAt, depth + 1),
+          orElse: _rootAccessorName.hasMatch(name),
+        ),
       );
     }
     final RegExpMatch? wrapped = _directoryOf.firstMatch(e);
@@ -433,59 +475,59 @@ class _Scan {
     return _variableIsRoot(
       chain.group(2)!,
       at,
-      qualified: chain.group(1)!.isNotEmpty,
+      prefix: chain.group(1)!,
       cache: _directories,
       isRoot: (String rhs, int rhsAt) => isRootDirectory(rhs, rhsAt, depth + 1),
     );
   }
 
-  /// [at] 处用到的变量 [name] 是不是根（[isRoot] 判它的绑定右侧）。作用域与证据强弱的
-  /// 规则见文件头。
+  /// [at] 处用到的变量 [name] 是不是根（[isRoot] 判它的绑定右侧）。[prefix] 是它前面
+  /// 的限定前缀（`''`、`'this.'`、`'widget.'`…）。作用域与证据强弱的规则见文件头。
   bool _variableIsRoot(
     String name,
     int at, {
-    required bool qualified,
+    required String prefix,
     required Map<String, bool> cache,
     required bool Function(String rhs, int at) isRoot,
   }) {
-    final _Scope? declaredIn = qualified ? null : _resolve(name, at);
-    final String key = qualified
+    // 某个对象的成员：词法上分不清是哪个类的。
+    final bool foreign = prefix.isNotEmpty && prefix != 'this.';
+    final _Scope? owner = foreign
+        ? null
+        : _ownerScope(name, at, member: prefix == 'this.');
+    final String key = foreign
         ? '.$name'
-        : '$name@${declaredIn?.start}:${declaredIn?.end}';
-    final bool? cached = cache[key];
-    if (cached != null) return cached;
-    final bool memberLevel = declaredIn == null || declaredIn.memberLevel;
-    bool relevant(_Binding b) {
-      // 成员：成员级声明上的绑定，加上写成 `x.名字 = …` 的。
-      if (qualified) {
-        return b.qualified || b.declaredIn == null || b.declaredIn!.memberLevel;
+        : '$name@${owner!.start}:${owner.end}';
+    return _memoized(cache, key, () {
+      bool sawBinding = false;
+      bool opaque = false;
+      for (final _Binding b in _bindingsOf(name)) {
+        final bool same = !foreign && identical(b.owner, owner);
+        // 不是（或分不清是不是）同一个变量：可能是同一个成员的才看，且只取「是根」的
+        // 证据。
+        final bool maybeSameMember = foreign
+            ? (b.owner == null || b.owner!.memberLevel)
+            : (b.owner == null && owner!.memberLevel);
+        if (!same && !maybeSameMember) continue;
+        final List<String> alternatives = _alternatives(b.rhs);
+        if (alternatives.any(
+          (String alternative) => isRoot(alternative, b.at),
+        )) {
+          return true;
+        }
+        if (!same) continue;
+        sawBinding = true;
+        if (b.argument ||
+            alternatives.any(
+              (String alternative) =>
+                  !_nonRootEvidence.hasMatch(alternative) &&
+                  !_constructedPath.hasMatch(alternative),
+            )) {
+          opaque = true;
+        }
       }
-      if (b.qualified) return memberLevel;
-      return identical(b.declaredIn, declaredIn);
-    }
-
-    bool sawBinding = false;
-    bool opaque = false;
-    bool result = false;
-    for (final _Binding b in _bindingsOf(name)) {
-      if (!relevant(b)) continue;
-      sawBinding = true;
-      if (b.rhs
-          .split(_alternativeSplit)
-          .any((String alternative) => isRoot(alternative, b.at))) {
-        result = true;
-        break;
-      }
-      if (b.argument ||
-          (!_nonRootEvidence.hasMatch(b.rhs) &&
-              !_constructedPath.hasMatch(b.rhs))) {
-        opaque = true;
-      }
-    }
-    if (!result && (!sawBinding || opaque)) {
-      result = _rootNameOnly.hasMatch(name);
-    }
-    return cache[key] = result;
+      return (!sawBinding || opaque) && _rootNameOnly.hasMatch(name);
+    });
   }
 
   /// 无参函数 / getter [name] 的返回值是不是根。函数体写在同一个文件里
@@ -502,10 +544,9 @@ class _Scan {
     ).allMatches(code).toList();
     if (bodies.isEmpty) return orElse;
     return bodies.any(
-      (RegExpMatch m) => m
-          .group(1)!
-          .split(_alternativeSplit)
-          .any((String alternative) => isRoot(alternative, m.start)),
+      (RegExpMatch m) => _alternatives(
+        m.group(1)!,
+      ).any((String alternative) => isRoot(alternative, m.start)),
     );
   }
 
@@ -520,6 +561,20 @@ class _Scan {
       if (declaring.contains(s)) return s;
     }
     return null;
+  }
+
+  /// [at] 处的名字 [name] 归哪个作用域管：声明它的那个作用域（[_resolve]）；这个文件里
+  /// 找不到声明（继承来的字段、主库文件里声明而在 part 文件里用的字段）就算在它所在的
+  /// 类体 / 文件顶层上。[member]（写成 `this.名字`）：所在类的成员，不看局部变量。
+  _Scope _ownerScope(String name, int at, {bool member = false}) {
+    if (!member) {
+      final _Scope? declared = _resolve(name, at);
+      if (declared != null) return declared;
+    }
+    for (_Scope? s = _scopeAt(at); s != null; s = s.parent) {
+      if (s.memberLevel) return s;
+    }
+    return _file;
   }
 
   _Scope _scopeAt(int offset) {
@@ -587,13 +642,15 @@ class _Scan {
     ).allMatches(_structure)) {
       final List<String> rhs = _argumentsFrom(m.end);
       if (rhs.isEmpty) continue;
-      final bool qualified = m.start > 0 && _structure[m.start - 1] == '.';
+      final bool dotted = m.start > 0 && _structure[m.start - 1] == '.';
+      final bool viaThis = dotted && _wordEndingAt(m.start - 2) == 'this';
       out.add(
         _Binding(
           rhs.first,
           m.end,
-          qualified ? null : _resolve(name, m.start),
-          qualified: qualified,
+          dotted && !viaThis
+              ? null
+              : _ownerScope(name, m.start, member: viaThis),
         ),
       );
     }
@@ -601,14 +658,7 @@ class _Scan {
       '\\bget\\s+$n\\s*(?:async\\s*)?(?:=>\\s*|\\{\\s*return\\s+)([^;]+);',
     ).allMatches(code)) {
       if (_structure[m.start] != 'g') continue;
-      out.add(
-        _Binding(
-          m.group(1)!,
-          m.start,
-          _resolve(name, m.start),
-          qualified: false,
-        ),
-      );
+      out.add(_Binding(m.group(1)!, m.start, _ownerScope(name, m.start)));
     }
     _declaringScopes(name);
     for (final _Scope scope in _parameterScopes[name] ?? const <_Scope>[]) {
@@ -628,14 +678,10 @@ class _Scan {
       name,
     );
     if (slot == null) return const <_Binding>[];
-    _Scope? target = scope;
-    if (slot.initializing) {
-      final Set<_Scope> declaring = _declaringScopes(name);
-      target = scope.parent;
-      while (target != null && !declaring.contains(target)) {
-        target = target.parent;
-      }
-    }
+    // `this.x` / `super.x` 形参初始化的是所在类的字段。
+    final _Scope target = slot.initializing
+        ? _ownerScope(name, scope.start, member: true)
+        : scope;
     final List<_Binding> out = <_Binding>[];
     final bool parenthesized = scope.paramsStart == scope.start + 1;
     final int before = _skipSpaceBack(scope.start - 1);
@@ -658,7 +704,7 @@ class _Scan {
           rhs = arguments[slot.index];
         }
         if (rhs == null || rhs.trim().isEmpty) continue;
-        out.add(_Binding(rhs, m.end, target, qualified: false, argument: true));
+        out.add(_Binding(rhs, m.end, target, argument: true));
       }
       return out;
     }
@@ -691,9 +737,7 @@ class _Scan {
       receiver = receiver.substring('return '.length);
     }
     if (receiver.isNotEmpty) {
-      out.add(
-        _Binding(receiver, from + 1, target, qualified: false, argument: true),
-      );
+      out.add(_Binding(receiver, from + 1, target, argument: true));
     }
     return out;
   }
@@ -902,11 +946,82 @@ class _Scan {
     return -1;
   }
 
-  /// 去掉 `await`、包着的一层括号、尾部的 `!`。
+  /// [raw] 可能取到的各个值：`??`、三目、switch 表达式的每个分支各算一个（嵌套的接着
+  /// 拆），每个都去掉了包着的括号 / `await` / 级联（[_unwrap]）。拆不开就是它自己。
+  static List<String> _alternatives(String raw, [int depth = 0]) {
+    final String e = _unwrap(raw);
+    if (depth > 6) return <String>[e];
+    List<String> parts = _switchArms(e) ?? const <String>[];
+    if (parts.isEmpty) {
+      parts = _splitTopLevel(e, _alternativeSeparator);
+      if (parts.length == 1) return <String>[e];
+    }
+    return <String>[
+      for (final String part in parts) ..._alternatives(part, depth + 1),
+    ];
+  }
+
+  /// switch 表达式 `switch (x) { 模式 => 值, … }` 各个分支的值；[e] 不是 switch 表达式
+  /// 返回 null。
+  static List<String>? _switchArms(String e) {
+    final Match? head = _switchHead.matchAsPrefix(e);
+    if (head == null) return null;
+    final int subjectEnd = _closes(e, head.end - 1);
+    if (subjectEnd < 0) return null;
+    final String body = e.substring(subjectEnd + 1).trim();
+    if (!body.startsWith('{') || !body.endsWith('}')) return null;
+    return <String>[
+      for (final String arm in _splitTopLevel(
+        body.substring(1, body.length - 1),
+        _comma,
+      ))
+        if (_splitTopLevel(arm, _arrow) case final List<String> sides
+            when sides.length > 1)
+          sides.sublist(1).join('=>'),
+    ];
+  }
+
+  /// [text] 按**顶层**（不在括号 / 方括号 / 花括号 / 字符串里）出现的 [separator] 切开。
+  static List<String> _splitTopLevel(String text, RegExp separator) {
+    final List<String> out = <String>[];
+    int depth = 0;
+    String quote = '';
+    int start = 0;
+    for (int i = 0; i < text.length; i++) {
+      final String c = text[i];
+      if (quote.isNotEmpty) {
+        if (c == r'\') {
+          i++;
+        } else if (c == quote) {
+          quote = '';
+        }
+        continue;
+      }
+      if (c == "'" || c == '"') {
+        quote = c;
+      } else if (c == '(' || c == '[' || c == '{') {
+        depth++;
+      } else if (c == ')' || c == ']' || c == '}') {
+        depth--;
+      }
+      if (depth != 0 || quote.isNotEmpty) continue;
+      final Match? m = separator.matchAsPrefix(text, i);
+      if (m == null || m.end == m.start) continue;
+      out.add(text.substring(start, m.start));
+      start = m.end;
+      i = m.end - 1;
+    }
+    out.add(text.substring(start));
+    return out;
+  }
+
+  /// 去掉 `await`、包着的一层括号、尾部的 `!`、级联调用（`根..createSync()` 的值还是
+  /// 那个根）。
   static String _unwrap(String raw) {
     String e = raw.trim();
     while (true) {
       final String before = e;
+      e = _splitTopLevel(e, _cascade).first.trim();
       if (e.startsWith('await ')) e = e.substring('await '.length).trim();
       if (e.endsWith('!')) e = e.substring(0, e.length - 1).trim();
       if (e.startsWith('(') && _closes(e, 0) == e.length - 1) {
