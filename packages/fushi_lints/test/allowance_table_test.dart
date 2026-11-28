@@ -1,14 +1,16 @@
 import 'dart:io';
 
-import 'package:fushi_lints/src/gate/budget.dart';
 import 'package:fushi_lints/src/gate/repo_checks.dart';
+import 'package:fushi_lints/src/gate/suppressions.dart';
+import 'package:fushi_lints/src/ledger/ledgers.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// 真实仓库上的结构校验。同一批检查也在 `tool/gate.dart` 里跑（CI 每条 PR 都跑，
+/// 真实仓库上的静态校验。同一批检查也在 `tool/gate.dart` 里跑（CI 每条 PR 都跑，
 /// 不看 packages/ 有没有改动）；这里是给改规则的人一个随包测试就能看到的入口。
+/// 跨提交的「只减不增」与哨兵要起子进程，只在门里跑。
 void main() {
   // 包测试从 packages/fushi_lints 跑，仓库根在两级之上。
   final Directory repoRoot = Directory.current.parent.parent;
@@ -22,32 +24,39 @@ void main() {
     );
   });
 
-  test('豁免表：文件存在、在作用域内、kind 归规则管、带理由、不重复', () {
-    final List<String> problems = tableProblems(repoRoot, rules);
-    expect(problems, isEmpty, reason: problems.join('\n'));
-  });
-
-  test('规则作用域内的文件都落在挂了插件的包里，没被挡在分析器之外', () {
-    final List<MountProbe> probes = <MountProbe>[];
-    final List<String> problems = mountProblems(
+  test('账本：规则与账一一对应，豁免的文件存在、在作用域内、kind 归规则管、带理由、不重复', () {
+    final List<String> problems = tableProblems(
       repoRoot,
       rules,
-      probes: probes,
+      fushiLedgers(),
     );
     expect(problems, isEmpty, reason: problems.join('\n'));
-    expect(<String>[
-      for (final MountProbe probe in probes) probe.mount.dir,
-    ], containsAll(<String>['fushi', 'packages/fushi_engine']));
   });
 
-  test('额度账本与规则源码一致', () {
-    final File file = File(p.join(repoRoot.path, budgetPath));
-    expect(file.existsSync(), isTrue, reason: '$budgetPath 不存在');
+  final MountSurvey survey = surveyMounts(repoRoot, rules);
+
+  test('规则作用域内的文件都落在挂了插件的包里，没被挡在分析器之外，配置里没关规则', () {
+    expect(survey.problems, isEmpty, reason: survey.problems.join('\n'));
     expect(
-      file.readAsStringSync().replaceAll('\r\n', '\n'),
-      encodeBudget(budgetOf(rules)),
-      reason:
-          '跑 `dart run packages/fushi_lints/tool/gate.dart --write-budget` 并提交',
+      survey.mountDirs,
+      containsAll(<String>['fushi', 'packages/fushi_engine']),
     );
+  });
+
+  test('作用域内的源文件里没有能压掉插件诊断的 ignore 注释', () {
+    final Set<String> codeNames = pluginCodeNames(rules);
+    final Set<String> ignorableTypes = pluginIgnorableTypes(rules);
+    expect(survey.analyzed.length, greaterThan(1000), reason: '没扫到文件，枚举坏了');
+    final List<String> problems = <String>[
+      for (final String file in survey.analyzed)
+        ...suppressionProblems(
+          file,
+          File(p.joinAll(<String>[repoRoot.path, ...file.split('/')]))
+              .readAsStringSync(),
+          codeNames: codeNames,
+          ignorableTypes: ignorableTypes,
+        ),
+    ];
+    expect(problems, isEmpty, reason: problems.join('\n'));
   });
 }

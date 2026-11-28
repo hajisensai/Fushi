@@ -3,3 +3,10 @@
 plugins:
   fushi_lints:
     path: ../fushi_lints
+
+# drift 生成的 database.g.dart 自带 `// ignore_for_file: type=lint`，那一行会连
+# fushi_lints 的诊断一起压掉（门不许作用域内被分析的文件带这种注释）。生成文件
+# 不手写、不归规则管，和 fushi/、fushi_engine 一样挡在分析器之外。
+analyzer:
+  exclude:
+    - '**.g.dart'

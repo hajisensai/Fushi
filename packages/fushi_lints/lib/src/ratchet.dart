@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
@@ -5,6 +7,20 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 import 'package:analyzer/file_system/file_system.dart';
+
+import 'ledger/ledger.dart';
+
+export 'ledger/ledger.dart' show Allowance, RuleLedger;
+
+/// 设为 `1` 时，插件在每个被分析的文件上额外报「在跑」的 info 诊断（哨兵
+/// `fushi_lints_loaded` 与各规则自己的 `<规则名>_active`），供 `tool/gate.dart`
+/// 对账；分析服务器与插件进程都继承 `dart analyze` 的环境。平时不设，什么都不报。
+const String sentinelEnvVar = 'FUSHI_LINTS_SENTINEL';
+
+bool get sentinelRequested => Platform.environment[sentinelEnvVar] == '1';
+
+/// 规则「在跑」诊断的 code 后缀：`<规则名>_active`。
+const String activeCodeSuffix = '_active';
 
 /// 规则在一个编译单元里找到的一处命中。
 ///
@@ -18,19 +34,6 @@ final class RuleSite {
   final String kind;
   final String detail;
   final bool allowable;
-}
-
-/// 一条精确豁免：仓库相对路径 [path] 里允许 [count] 处 [kind] 命中。
-///
-/// 豁免是棘轮：命中数多于 [count] 时这个文件的全部命中都报（新增即红）；
-/// 少于 [count] 时在文件头报「豁免过期」，逼着把数字往下调，所以只减不增。
-final class Allowance {
-  const Allowance(this.path, this.kind, this.count, this.reason);
-
-  final String path;
-  final String kind;
-  final int count;
-  final String reason;
 }
 
 /// 把一个文件换算成仓库相对路径（`fushi/lib/...`、`packages/fushi_engine/lib/...`）。
@@ -57,11 +60,14 @@ String? repoRelativePath(RuleContext context) {
 
 /// 「找命中 → 按精确豁免计数 → 报违规或报豁免过期」的公共骨架。
 ///
-/// 子类只声明三件事：作用域 [appliesTo]、命中 [collect]、豁免 [allowances]。
-/// 豁免写在规则自己的源码里（一处登记、规则单测校验它们都指向存在的文件），
-/// 不用 `// ignore:` 在业务代码里铺。
+/// 子类只写两件事：自己的诊断 code 与命中 [collect]。作用域、豁免、kind 一律从
+/// [ledger] 读——那是规则放行面的唯一真相（`lib/src/ledger/`），门跨提交比较的
+/// 也是它，规则类不许另写一份。豁免不用 `// ignore:` 在业务代码里铺（门会拒）。
 abstract class RatchetedRule extends MultiAnalysisRule {
-  RatchetedRule({required super.name, required super.description});
+  RatchetedRule(this.ledger, {required super.description})
+    : super(name: ledger.name);
+
+  final RuleLedger ledger;
 
   /// 违规诊断；消息里的 `{0}` 是命中的 [RuleSite.kind]，`{1}` 是 [RuleSite.detail]。
   LintCode get violationCode;
@@ -69,16 +75,18 @@ abstract class RatchetedRule extends MultiAnalysisRule {
   /// 豁免过期诊断；`{0}` kind，`{1}` 登记的额度，`{2}` 实际命中数。
   LintCode get staleCode;
 
-  List<Allowance> get allowances;
+  /// 「这条规则在这个文件上真的跑了」：[sentinelRequested] 时在作用域内的每个
+  /// 文件头上报一条。由规则自己报而不是由哨兵代答——规则被
+  /// `plugins: fushi_lints: diagnostics:` 之类的配置关掉时，这条就不会出现。
+  late final LintCode activeCode = LintCode(
+    '$name$activeCodeSuffix',
+    'fushi_lints rule active: {0}',
+    severity: DiagnosticSeverity.INFO,
+  );
 
-  /// 这条规则管的全部 kind；null 表示 kind 不可枚举（凡命中都算在管）。
-  ///
-  /// 额度账本（`allowance_budget.json`）靠它区分「这个 kind 以前不归规则管，
-  /// 现在纳入、带着存量豁免进来」和「一直在管、豁免额度被调大」：前者放行，
-  /// 后者由 `tool/gate.dart --base` 判红。
-  Set<String>? get managedKinds;
+  List<Allowance> get allowances => ledger.allowances;
 
-  bool appliesTo(String repoPath);
+  bool appliesTo(String repoPath) => ledger.appliesTo(repoPath);
 
   List<RuleSite> collect(CompilationUnit unit, RuleContext context);
 
@@ -86,6 +94,7 @@ abstract class RatchetedRule extends MultiAnalysisRule {
   List<DiagnosticCode> get diagnosticCodes => <DiagnosticCode>[
     violationCode,
     staleCode,
+    activeCode,
   ];
 
   @override
@@ -99,12 +108,19 @@ abstract class RatchetedRule extends MultiAnalysisRule {
   void _check(CompilationUnit unit, RuleContext context) {
     final String? path = repoRelativePath(context);
     if (path == null || !appliesTo(path)) return;
+    if (sentinelRequested) {
+      reportAtOffset(
+        0,
+        0,
+        diagnosticCode: activeCode,
+        arguments: <Object>[name],
+      );
+    }
     final List<RuleSite> sites = collect(unit, context);
-    assert(() {
-      final Set<String>? kinds = managedKinds;
-      return kinds == null ||
-          sites.every((RuleSite site) => kinds.contains(site.kind));
-    }(), '$name: collect() 产出了不在 managedKinds 里的 kind，额度账本会把它当成新纳入的');
+    assert(
+      sites.every((RuleSite site) => ledger.manages(site.kind)),
+      '$name: collect() 产出了不在账本 kinds 里的 kind，门会把它当成新纳入的',
+    );
     final Map<String, int> budget = <String, int>{
       for (final Allowance a in allowances)
         if (a.path == path) a.kind: a.count,
@@ -155,16 +171,4 @@ class _UnitVisitor extends SimpleAstVisitor<void> {
 
   @override
   void visitCompilationUnit(CompilationUnit node) => rule._check(node, context);
-}
-
-/// 只在 `fushi/` 与 `packages/*/` 的 `lib/`、`bin/` 下生效的作用域判据。
-bool isProductionSource(String repoPath) {
-  final List<String> parts = repoPath.split('/');
-  if (parts.first == 'fushi') {
-    return parts.length > 2 && (parts[1] == 'lib' || parts[1] == 'bin');
-  }
-  if (parts.first == 'packages') {
-    return parts.length > 3 && (parts[2] == 'lib' || parts[2] == 'bin');
-  }
-  return false;
 }

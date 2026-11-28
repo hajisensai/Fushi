@@ -2,6 +2,7 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../ledger/no_legacy_design_import.dart';
 import '../ratchet.dart';
 
 /// 禁止 `fushi/lib` 下 import / export SDK 内的 `package:flutter/material.dart`
@@ -17,9 +18,12 @@ import '../ratchet.dart';
 /// 必须带 `as legacy` 前缀（不和新符号混名）；不带前缀的旧 import 不吃豁免。
 class NoLegacyDesignImport extends RatchetedRule {
   NoLegacyDesignImport()
-    : super(name: ruleName, description: 'SDK 内旧 Material / Cupertino import');
+    : super(
+        LegacyDesignImports.ledger,
+        description: 'SDK 内旧 Material / Cupertino import',
+      );
 
-  static const String ruleName = 'fushi_no_legacy_design_import';
+  static const String ruleName = LegacyDesignImports.ruleName;
 
   static const LintCode code = LintCode(
     ruleName,
@@ -36,48 +40,18 @@ class NoLegacyDesignImport extends RatchetedRule {
     'fushi_lints allows {1} legacy {0} import(s) in this file but found {2}.',
     correctionMessage:
         'Lower or delete the Allowance in '
-        'packages/fushi_lints/lib/src/rules/no_legacy_design_import.dart.',
+        'packages/fushi_lints/lib/src/ledger/no_legacy_design_import.dart.',
     severity: DiagnosticSeverity.WARNING,
   );
 
-  static const String material = 'package:flutter/material.dart';
-  static const String cupertino = 'package:flutter/cupertino.dart';
-
-  static const List<Allowance> exemptions = <Allowance>[
-    Allowance(
-      'fushi/lib/src/utils/adaptive/legacy_design_compat.dart',
-      material,
-      1,
-      '把新主题 / 本地化桥给未迁移第三方组件，需要旧 Material 祖先',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/changelog_page.dart',
-      material,
-      1,
-      'flutter_markdown 0.6 的 MarkdownStyleSheet.fromTheme 只收旧 ThemeData',
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/update_checker.dart',
-      material,
-      1,
-      'flutter_markdown 0.6 的 MarkdownStyleSheet.fromTheme 只收旧 ThemeData',
-    ),
-  ];
+  static const String material = LegacyDesignImports.material;
+  static const String cupertino = LegacyDesignImports.cupertino;
 
   @override
   LintCode get violationCode => code;
 
   @override
   LintCode get staleCode => stale;
-
-  @override
-  List<Allowance> get allowances => exemptions;
-
-  @override
-  Set<String> get managedKinds => <String>{material, cupertino};
-
-  @override
-  bool appliesTo(String repoPath) => repoPath.startsWith('fushi/lib/');
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {

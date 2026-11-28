@@ -1,31 +1,41 @@
 import 'dart:io';
 
-import 'package:fushi_lints/src/gate/budget.dart';
+import 'package:fushi_lints/src/gate/base_ledger.dart';
+import 'package:fushi_lints/src/gate/ledger_ratchet.dart';
 import 'package:fushi_lints/src/gate/repo_checks.dart';
 import 'package:fushi_lints/src/gate/sentinel_probe.dart';
+import 'package:fushi_lints/src/gate/suppressions.dart';
+import 'package:fushi_lints/src/ledger/ledgers.dart';
+import 'package:fushi_lints/src/ledger/snapshot.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules.dart';
 import 'package:path/path.dart' as p;
 
 const String _usage = '''
-fushi_lints 的门：确认规则真的在跑、豁免只减不增。
+fushi_lints 的门：确认规则真的在跑、放行只走账本、账本只减不增。
 
-  dart run packages/fushi_lints/tool/gate.dart [选项]
+  dart run packages/fushi_lints/tool/gate.dart --base=<提交> [选项]
 
-  --base=<提交>     拿额度账本和这个提交里的那一份比，涨了就红（CI 传 PR 的 base）
-  --write-budget    按规则源码里的豁免表重写 allowance_budget.json 后退出
+  --base=<提交>     拿规则的账和这个提交里的那一份比，放宽了就红（CI 传 PR 的 base）
+  --no-base         明说这次不做跨提交比较（没有基线可比的场合；CI 不用）
   --list-mounts     只打印挂了插件的包目录（每行一个）后退出
-  --no-sentinel     跳过哨兵（不起分析服务器，只做结构检查）
+  --no-sentinel     跳过哨兵（不起分析服务器，只做静态检查）
   --only=<包目录>   哨兵只跑这个挂载点（可重复；给了不是挂载点的目录就红）
   --timeout-min=<N> 哨兵那一次 analyze 的上限，默认 20
 
+--base 与 --no-base 必须给一个：不比较不等于没放宽，不许靠漏传参数跳过。
+
 检查项（任何一项不过都非零退出）：
-  1. 豁免表结构：文件存在、在作用域内、额度为正、有理由、kind 归规则管、不重复；
-  2. 额度账本与规则源码一致；给了 --base 时，全仓豁免总额不比基线大；
-  3. 规则作用域内的文件都落在挂了插件的包里，没被嵌套 analysis_options 或
-     exclude 挡在分析器之外；
-  4. 哨兵：对每个挂载点的一个探针文件跑 dart analyze（一次进程），断言插件报回
-     的路径换算、生效规则、注册表与当前源码一致。
+  1. 账本结构：规则与账一一对应；豁免的文件存在、在作用域内、额度为正、有理由、
+     kind 归规则管、不重复；不计数的位置存在；
+  2. 放行只走账本：作用域内的源文件里没有能压掉插件诊断的 ignore 注释；挂载点的
+     analysis_options.yaml 没有关规则 / 改严重度 / include 仓库内文件；
+  3. 规则作用域内的文件都落在挂了插件的包里，没被嵌套 analysis_options /
+     pubspec 或未登记的 exclude 挡在分析器之外；
+  4. 只减不增：账本（lib/src/ledger/）能脱离依赖单独求值；相对 --base，豁免总额
+     不变大、管的 kind 不变少、作用域不收窄、不把已有文件划成不计数；
+  5. 哨兵：对每个挂载点的探针文件跑 dart analyze（一次进程），断言插件报回的
+     路径换算、注册表与当前源码一致，每条该生效的规则都自己报了「在跑」。
 ''';
 
 Future<void> main(List<String> args) async {
@@ -35,39 +45,71 @@ Future<void> main(List<String> args) async {
   }
   final Directory repoRoot = _repoRoot();
   final List<RatchetedRule> rules = fushiRules();
-  final File budgetFile = File(p.join(repoRoot.path, budgetPath));
-  final String budgetText = encodeBudget(budgetOf(rules));
+  final List<RuleLedger> ledgers = fushiLedgers();
 
-  if (args.contains('--write-budget')) {
-    budgetFile.writeAsStringSync(budgetText);
-    stdout.writeln('wrote $budgetPath');
-    return;
-  }
-
-  final List<MountProbe> probes = <MountProbe>[];
-  final List<String> problems = <String>[
-    ...tableProblems(repoRoot, rules),
-    ...mountProblems(repoRoot, rules, probes: probes),
-  ];
+  final MountSurvey survey = surveyMounts(repoRoot, rules);
   if (args.contains('--list-mounts')) {
-    for (final MountProbe probe in probes) {
-      stdout.writeln(probe.mount.dir);
-    }
+    survey.mountDirs.forEach(stdout.writeln);
     return;
   }
 
-  final String committed = budgetFile.existsSync()
-      ? budgetFile.readAsStringSync().replaceAll('\r\n', '\n')
-      : '';
-  if (committed != budgetText) {
-    problems.add(
-      '$budgetPath 与规则源码里的豁免表不一致：'
-      '跑 `dart run packages/fushi_lints/tool/gate.dart --write-budget` 并提交',
+  final String? base = _option(args, '--base');
+  final bool hasBase = base != null && base.isNotEmpty;
+  final bool noBase = args.contains('--no-base');
+  if (hasBase == noBase) {
+    stderr.writeln('fushi_lints gate: --base=<提交> 与 --no-base 必须给且只给一个\n');
+    stderr.write(_usage);
+    exitCode = 64;
+    return;
+  }
+
+  final List<String> problems = <String>[
+    ...tableProblems(repoRoot, rules, ledgers),
+    ...survey.problems,
+  ];
+
+  final Set<String> codeNames = pluginCodeNames(rules);
+  final Set<String> ignorableTypes = pluginIgnorableTypes(rules);
+  for (final String file in survey.analyzed) {
+    problems.addAll(
+      suppressionProblems(
+        file,
+        File(_absolute(repoRoot, file)).readAsStringSync(),
+        codeNames: codeNames,
+        ignorableTypes: ignorableTypes,
+      ),
     );
   }
-  final String? base = _option(args, '--base');
-  if (base != null && base.isNotEmpty) {
-    problems.addAll(_budgetAgainst(repoRoot, base, budgetOf(rules)));
+  stdout.writeln('suppressions: scanned ${survey.analyzed.length} file(s)');
+
+  final LedgerSnapshot head = snapshotOf(ledgers);
+  try {
+    if (encodeSnapshot(isolatedLedger(repoRoot)) != encodeSnapshot(head)) {
+      problems.add('$dumpScript 打出来的账与插件实际用的账不一致');
+    }
+    if (hasBase) {
+      final LedgerSnapshot? before = ledgerAt(repoRoot, base);
+      if (before == null) {
+        stdout.writeln('ledger: $base 里还没有 $pluginDir，无基线可比（规则首次入库）');
+      } else {
+        final List<String> loosenings = ledgerLoosenings(
+          base: before,
+          head: head,
+          existedInBase: (String path) =>
+              _git(repoRoot, <String>['cat-file', '-e', '$base:$path']),
+          existsInHead: (String path) =>
+              FileSystemEntity.typeSync(_absolute(repoRoot, path)) !=
+              FileSystemEntityType.notFound,
+        );
+        problems.addAll(<String>[
+          for (final String loosening in loosenings)
+            '规则放行面只减不增（相对 $base）—— $loosening。新违规要改掉，不是放宽'
+                '规则；确实要放宽是拍板事项',
+        ]);
+      }
+    }
+  } on LedgerUnavailable catch (e) {
+    problems.add(e.message);
   }
 
   if (!args.contains('--no-sentinel')) {
@@ -77,12 +119,12 @@ Future<void> main(List<String> args) async {
     ];
     final List<String> only = _options(args, '--only');
     for (final String dir in only) {
-      if (!probes.any((MountProbe probe) => probe.mount.dir == dir)) {
+      if (!survey.mountDirs.contains(dir)) {
         problems.add('--only=$dir: 不是挂了 $pluginName 的包');
       }
     }
     final List<MountProbe> selected = <MountProbe>[
-      for (final MountProbe probe in probes)
+      for (final MountProbe probe in survey.probes)
         if (only.isEmpty || only.contains(probe.mount.dir)) probe,
     ];
     final Stopwatch watch = Stopwatch()..start();
@@ -100,15 +142,16 @@ Future<void> main(List<String> args) async {
     }
     stdout.writeln(
       'sentinel ${failures.isEmpty ? 'ok' : 'FAIL'}: ${selected.length} '
-      'mount(s) in ${watch.elapsed.inSeconds}s',
+      'probe(s) in ${watch.elapsed.inSeconds}s',
     );
     problems.addAll(failures);
   }
 
   if (problems.isEmpty) {
     stdout.writeln(
-      'fushi_lints gate: ok — ${rules.length} rules, ${probes.length} mounts'
-      '${base == null || base.isEmpty ? '' : ', budget compared with $base'}',
+      'fushi_lints gate: ok — ${rules.length} rules, '
+      '${survey.mountDirs.length} mounts'
+      '${hasBase ? ', ledger compared with $base' : ', NOT compared with a base'}',
     );
     return;
   }
@@ -118,6 +161,12 @@ Future<void> main(List<String> args) async {
   }
   exitCode = 1;
 }
+
+bool _git(Directory repoRoot, List<String> args) =>
+    Process.runSync('git', args, workingDirectory: repoRoot.path).exitCode == 0;
+
+String _absolute(Directory repoRoot, String repoPath) =>
+    p.joinAll(<String>[repoRoot.path, ...repoPath.split('/')]);
 
 /// 本脚本在 `<仓库>/packages/fushi_lints/tool/` 下，仓库根在三级之上。
 Directory _repoRoot() {
@@ -137,32 +186,3 @@ List<String> _options(List<String> args, String name) => <String>[
 
 String? _option(List<String> args, String name) =>
     _options(args, name).firstOrNull;
-
-/// 拿 [head] 和提交 [base] 里的额度账本比。基线提交不在本地（浅克隆）算不通过：
-/// 比不了不等于没涨。基线里还没有账本（引入这道门的那一次）则无可比较。
-List<String> _budgetAgainst(Directory repoRoot, String base, Budget head) {
-  final ProcessResult commit = Process.runSync('git', <String>[
-    'cat-file',
-    '-e',
-    '$base^{commit}',
-  ], workingDirectory: repoRoot.path);
-  if (commit.exitCode != 0) {
-    return <String>['--base=$base: 本地没有这个提交，无法比较豁免额度（需要完整历史）'];
-  }
-  final ProcessResult show = Process.runSync('git', <String>[
-    'show',
-    '$base:$budgetPath',
-  ], workingDirectory: repoRoot.path);
-  if (show.exitCode != 0) {
-    stdout.writeln('budget: $base 里还没有 $budgetPath，无基线可比（账本首次入库）');
-    return <String>[];
-  }
-  final List<String> increases = budgetIncreases(
-    base: decodeBudget('${show.stdout}'),
-    head: head,
-  );
-  return <String>[
-    for (final String increase in increases)
-      '豁免额度只减不增（相对 $base）—— $increase。新违规要改掉，不是加豁免',
-  ];
-}

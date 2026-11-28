@@ -4,22 +4,42 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../ratchet.dart';
 import '../sentinel.dart';
 import 'repo_checks.dart';
 
-/// 从 `dart analyze --format=machine` 的输出里取出哨兵诊断：
+/// 插件在一个文件上报回来的实况。
+final class ProbeReport {
+  /// 哨兵 `fushi_lints_loaded`；没有 = 插件没在这个文件上跑。
+  SentinelReport? loaded;
+
+  /// 报了 `<规则名>_active` 的规则：真的在这个文件上执行了的规则。
+  final Set<String> active = <String>{};
+}
+
+/// 从 `dart analyze --format=machine` 的输出里取出哨兵与各规则的「在跑」诊断：
 /// 被分析文件的绝对路径（已规范化）→ 插件报回的实况。
 ///
 /// machine 格式一行是 `严重度|类型|CODE|路径|行|列|长度|消息`，字段里的 `\` 与 `|`
 /// 用反斜杠转义；哨兵消息本身不含这两个字符。
-Map<String, SentinelReport> parseSentinels(String analyzeOutput) {
-  final String code = FushiLintsLoaded.ruleName.toUpperCase();
-  final Map<String, SentinelReport> reports = <String, SentinelReport>{};
+Map<String, ProbeReport> parseSentinels(String analyzeOutput) {
+  final String loaded = FushiLintsLoaded.ruleName.toUpperCase();
+  final String active = activeCodeSuffix.toUpperCase();
+  final Map<String, ProbeReport> reports = <String, ProbeReport>{};
   for (final String line in const LineSplitter().convert(analyzeOutput)) {
     final List<String> fields = _machineFields(line);
-    if (fields.length < 8 || fields[2] != code) continue;
-    final SentinelReport? report = SentinelReport.parse(fields[7]);
-    if (report != null) reports[_canonical(fields[3])] = report;
+    if (fields.length < 8) continue;
+    final String code = fields[2];
+    ProbeReport report() =>
+        reports.putIfAbsent(_canonical(fields[3]), ProbeReport.new);
+    if (code == loaded) {
+      final SentinelReport? sentinel = SentinelReport.parse(fields[7]);
+      if (sentinel != null) report().loaded = sentinel;
+    } else if (code.endsWith(active)) {
+      report().active.add(
+        code.substring(0, code.length - active.length).toLowerCase(),
+      );
+    }
   }
   return reports;
 }
@@ -52,14 +72,15 @@ String _canonical(String path) {
 /// 名：和哨兵报回来的注册表不一致，说明分析服务器里跑的不是当前这份插件源码
 /// （旧编译产物）。
 String? sentinelMismatch(
-  Map<String, SentinelReport> reports,
+  Map<String, ProbeReport> reports,
   MountProbe probe,
   String probeFile,
   List<String> registered,
 ) {
   final String where = '${probe.mount.dir}（探针 ${probe.file}）';
-  final SentinelReport? report = reports[_canonical(probeFile)];
-  if (report == null) {
+  final ProbeReport? found = reports[_canonical(probeFile)];
+  final SentinelReport? report = found?.loaded;
+  if (found == null || report == null) {
     return '$where: analyze 输出里没有它的 ${FushiLintsLoaded.ruleName}——插件没有'
         '加载，这个包里的全部 fushi_lints 规则都没在跑';
   }
@@ -67,10 +88,10 @@ String? sentinelMismatch(
     return '$where: 插件把这个文件换算成了 `${report.file}`，规则按仓库相对路径判'
         '作用域与豁免，换算不对就整条静默跳过';
   }
-  final List<String> applies = report.applies.toList()..sort();
-  if (applies.join(',') != probe.applies.join(',')) {
-    return '$where: 插件里对它生效的规则是 [${applies.join(', ')}]，'
-        '按当前源码应为 [${probe.applies.join(', ')}]';
+  final List<String> active = found.active.toList()..sort();
+  if (active.join(',') != probe.applies.join(',')) {
+    return '$where: 真的在它上面跑的规则是 [${active.join(', ')}]，按账本的作用域'
+        '应为 [${probe.applies.join(', ')}]——规则被配置关掉了，或没有执行到';
   }
   final List<String> rules = report.rules.toList()..sort();
   final List<String> expected = registered.toList()..sort();
@@ -100,7 +121,7 @@ Future<List<String>> runSentinel(
     Platform.resolvedExecutable,
     <String>['analyze', '--format=machine', ...probes.map(absolute)],
     workingDirectory: repoRoot.path,
-    environment: <String, String>{FushiLintsLoaded.envVar: '1'},
+    environment: <String, String>{sentinelEnvVar: '1'},
   );
   final Future<String> out = process.stdout
       .transform(const Utf8Decoder(allowMalformed: true))
@@ -124,7 +145,7 @@ Future<List<String>> runSentinel(
     ];
   }
   final String output = '${await out}\n${await err}';
-  final Map<String, SentinelReport> reports = parseSentinels(output);
+  final Map<String, ProbeReport> reports = parseSentinels(output);
   final List<String> failures = <String>[
     for (final MountProbe probe in probes)
       ?sentinelMismatch(reports, probe, absolute(probe), registered),

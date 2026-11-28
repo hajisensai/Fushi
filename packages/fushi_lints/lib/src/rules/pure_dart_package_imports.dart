@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../ledger/pure_dart_package_imports.dart';
 import '../ratchet.dart';
 
 /// 无头服务端闭包里的包不得碰 Flutter、method-channel 插件或反向 import app。
@@ -26,9 +27,9 @@ import '../ratchet.dart';
 /// 设计：docs/specs/2026-09-08-fushi-server-headless-design.md §3.1。
 class PureDartPackageImports extends RatchetedRule {
   PureDartPackageImports()
-    : super(name: ruleName, description: '无头服务端闭包的 import 纯度');
+    : super(PureDartPackages.ledger, description: '无头服务端闭包的 import 纯度');
 
-  static const String ruleName = 'fushi_pure_dart_package_imports';
+  static const String ruleName = PureDartPackages.ruleName;
 
   static const LintCode code = LintCode(
     ruleName,
@@ -45,67 +46,18 @@ class PureDartPackageImports extends RatchetedRule {
     'fushi_lints allows {1} {0} import(s) in this file but found {2}.',
     correctionMessage:
         'Lower or delete the Allowance in '
-        'packages/fushi_lints/lib/src/rules/pure_dart_package_imports.dart.',
+        'packages/fushi_lints/lib/src/ledger/pure_dart_package_imports.dart.',
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// 受约束的包（`packages/<名字>`），整包 `lib/` 与 `bin/`。
-  static const Set<String> pureDartPackages = <String>{
-    'fushi_engine',
-    'fushi_server',
-    'fushi_core',
-    'fushi_audio',
-  };
-
-  static const List<String> forbiddenPrefixes = <String>[
-    'package:flutter/',
-    'package:flutter_riverpod/',
-    'package:riverpod/',
-    'package:fushi/',
-    'package:path_provider/',
-    'package:shared_preferences/',
-    'package:flutter_onnxruntime/',
-    'package:ffmpeg_kit_next_flutter',
-    'package:bonsoir/',
-    'package:file_picker/',
-    'package:share_plus/',
-    'package:url_launcher/',
-    'package:flutter_charset_detector/',
-    'package:package_info_plus/',
-    'package:device_info_plus/',
-    'package:permission_handler/',
-    'package:media_kit',
-    'package:flutter_inappwebview',
-    'package:just_audio',
-    'package:audio_session/',
-    'package:flutter_archive/',
-    'package:win32/',
-    'package:sqlite3_flutter_libs/',
-    'package:fushi_audio/fushi_audio.dart',
-    'package:fushi_anki/fushi_anki.dart',
-    'package:fushi_dictionary/fushi_dictionary.dart',
-  ];
+  static const List<String> forbiddenPrefixes =
+      PureDartPackages.forbiddenPrefixes;
 
   @override
   LintCode get violationCode => code;
 
   @override
   LintCode get staleCode => stale;
-
-  @override
-  List<Allowance> get allowances => const <Allowance>[];
-
-  @override
-  Set<String> get managedKinds => <String>{dartUi, ...forbiddenPrefixes};
-
-  @override
-  bool appliesTo(String repoPath) {
-    final List<String> parts = repoPath.split('/');
-    return parts.length > 3 &&
-        parts[0] == 'packages' &&
-        pureDartPackages.contains(parts[1]) &&
-        (parts[2] == 'lib' || parts[2] == 'bin');
-  }
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
@@ -138,7 +90,7 @@ class PureDartPackageImports extends RatchetedRule {
     return sites;
   }
 
-  static const String dartUi = 'dart:ui';
+  static const String dartUi = PureDartPackages.dartUi;
 
   /// URI [text] 命中的禁用项（[dartUi] 或 [forbiddenPrefixes] 里的那一条）；干净返回
   /// null。直接 import 与传递闭包都只用这一个判据。
