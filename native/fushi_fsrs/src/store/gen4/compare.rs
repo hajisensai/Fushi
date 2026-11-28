@@ -291,7 +291,7 @@ const CARD_DERIVED: &[&str] = &[
 /// `note_row` / `card_row` / `TypeInfo`）。宁窄勿宽：漏了列 = 多报一条差异、结论判失败（看得见，回来补表）；多盖了列
 /// = 把真差异藏起来（看不见）。认不出的键按「这个实体全部派生列」盖，但行的有无照比。
 ///
-/// - 笔记类型：`name` / `css` / `fieldDesc/…` 不进 `TypeInfo`，不牵动任何缓存行；其余（字段 / 模板定义、词条 / 词频字段、
+/// - 笔记类型：`name` / `css` / `fieldDesc/…` / `browseFields` / `mediaAliases` 不进 `TypeInfo`，不牵动任何缓存行；其余（字段 / 模板定义、词条 / 词频字段、
 ///   删除……）牵动这个类型下全部笔记的取字段列与它们的卡的 `hidden` / `freq_rank` / `queue`。
 /// - 笔记：`f/…` → 取字段算的列与卡的 `hidden`（填空）/ `freq_rank`；`deck` → `deck_id`（卡没设牌组时跟笔记）；
 ///   `deleted` → 删除两列与卡的 `hidden`；`tags` / `source` → 标签 / 出处几列。`pending_decision` 看删除与内容修改的
@@ -309,8 +309,10 @@ pub(crate) fn cache_effect(kind: EntKind, key: &str) -> Effect {
         "pending_decision",
     ];
     match (kind, head) {
-        // `browseFields` 只给浏览页挑副字段，不进任何缓存列。
-        (EntKind::NoteType, "name" | "css" | "fieldDesc" | "browseFields") => NO_EFFECT,
+        // `browseFields` 只给浏览页挑副字段，`mediaAliases` 只在卡面渲染与媒体回收时读，都不进任何缓存列。
+        (EntKind::NoteType, "name" | "css" | "fieldDesc" | "browseFields" | "mediaAliases") => {
+            NO_EFFECT
+        }
         (EntKind::NoteType, _) => Effect {
             note: &[
                 "term_key",
@@ -1981,6 +1983,7 @@ mod tests {
             "freqField",
             "sortField",
             "browseFields",
+            "mediaAliases",
             "deleted",
             "f/x",
             "deck",

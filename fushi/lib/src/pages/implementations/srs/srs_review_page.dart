@@ -2006,8 +2006,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 那个可缩放的全屏查看；关掉后焦点回复习页（WebView 拿走过 OS 焦点）。
   void _viewCardImage(String src) {
     final Uri? url = src.startsWith('data:') ? null : Uri.tryParse(src);
-    final String? name = url == null ? src : srsMediaNameFromUrl(url);
-    if (name == null) return;
+    final String? requested = url == null ? src : srsMediaNameFromUrl(url);
+    if (requested == null) return;
+    // 卡片脚本运行时拼出的原名（BUG-5618）按笔记类型的媒体别名换成内容名，与卡面拦截器同一规则。
+    final String name =
+        _rendered?.mediaAliases.storedNameOf(requested) ?? requested;
     srsRunLogged('SrsReview.viewCardImage', () async {
       final Widget? picture = srsCardImageWidget(
         name,
@@ -2778,6 +2781,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           ? rendered.answer
           : rendered.question,
       css: rendered?.css ?? '',
+      mediaAliases: rendered?.mediaAliases ?? SrsMediaAliases.empty,
       languageCode: language.isEmpty ? null : language,
       onBridgeKey: _onBridgeKey,
       bridgeKeys: bridgeKeys,

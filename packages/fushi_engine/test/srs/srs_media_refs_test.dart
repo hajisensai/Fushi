@@ -9,6 +9,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -106,5 +107,31 @@ void main() {
     );
     expect(await srsReferencedMedia(s), want);
     expect(await srsReferencedMedia(await open()), want);
+  });
+
+  // BUG-5618：笔记类型运行时媒体别名指向的本机文件不出现在任何模板正文里（卡面脚本运行时才拼出名字），
+  // 媒体同步的引用集要把它们算进来，否则永远不上传 / 不下载；渲染结果带上同一张别名表给卡面。
+  test('笔记类型的运行时媒体别名：目标文件进引用集，渲染结果带别名表', () async {
+    final SrsDbStore s = await open();
+    final String stored = '${'a' * 40}.webp';
+    final SrsMediaAliases aliases = SrsMediaAliases.fromMap(<String, String>{
+      '_bg_day.webp': stored,
+    });
+    expect(await srsReferencedMedia(s), isNot(contains(stored)));
+    await s.editFields(
+      SrsEntityKind.noteType,
+      s.lapisNoteTypeId,
+      <String, Object?>{SrsFieldKeys.mediaAliases: aliases.toWire()},
+    );
+    final Set<String> refs = await srsReferencedMedia(s);
+    expect(refs, contains(stored));
+    expect(refs, isNot(contains('_bg_day.webp')), reason: '原名不是本机文件');
+
+    final String n = await s.createNote(
+      noteTypeId: s.lapisNoteTypeId,
+      fieldsById: <String, String>{lapis('Expression'): '猫'},
+    );
+    final String cardId = (await s.cardsOfNote(n)).first.id;
+    expect((await s.renderCard(cardId))!.mediaAliases, aliases);
   });
 }

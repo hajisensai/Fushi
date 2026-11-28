@@ -647,6 +647,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
                 showingAnswer: _previewBack,
                 bodyHtml: _previewBack ? card.answer : card.question,
                 css: type.css,
+                mediaAliases: type.mediaAliases,
                 languageCode: language.isEmpty ? null : language,
                 fushiCard: type.builtinKey == kSrsBuiltinFushiCardKey,
                 onBridgeKey: (_) {},

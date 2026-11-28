@@ -225,6 +225,7 @@ class SrsRenderedCard {
     this.fushiCardFront = const <FushiCardItem>[],
     this.fushiCardBack = const <FushiCardItem>[],
     this.nativeFallback,
+    this.mediaAliases = SrsMediaAliases.empty,
   });
 
   final String question;
@@ -251,6 +252,10 @@ class SrsRenderedCard {
   /// [SrsCardNativeFallbackCode.notBuiltin]，远程老主机没带原因时是
   /// [SrsCardNativeFallbackCode.remoteUnknown]。app 侧再判的区块 / HTML 子集原因不在这里。
   final SrsCardNativeFallback? nativeFallback;
+
+  /// 这张卡的笔记类型的运行时媒体别名（[SrsNoteTypeView.mediaAliases]）：卡面脚本运行时拼出的下划线
+  /// 原名 → 本机媒体库里的文件名。卡面请求的名字不是本机文件时按它换成本机文件（BUG-5618）。
+  final SrsMediaAliases mediaAliases;
 }
 
 /// [SrsDbStore.writeEdits] 的一项：给某实体的某个字段键写一个值。
@@ -5884,6 +5889,7 @@ class SrsDbStore implements SrsSync2Host {
       fushiCardFront: native?.front ?? const <FushiCardItem>[],
       fushiCardBack: native?.back ?? const <FushiCardItem>[],
       nativeFallback: probe.fallback,
+      mediaAliases: d.noteType.mediaAliases,
     );
   }
 

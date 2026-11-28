@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'causal_context.dart';
 import 'hlc.dart';
 import 'ids.dart';
+import 'media_aliases.dart';
 
 /// 被修改的实体种类。持久化名冻结。
 enum SrsEntityKind {
@@ -96,6 +97,12 @@ abstract final class SrsFieldKeys {
   /// 浏览预览的副字段（fieldId 列表；null = 自动：排序字段之外按字段顺序的前两个非空字段；空列表 = 不显示副字段；选过的字段一个都不剩时回到自动）。
   /// 按字段顺序显示，最多 [srsBrowseFieldsMax] 个。
   static const String browseFields = 'browseFields';
+
+  /// 媒体别名表（BUG-5618）：Anki 原媒体名 → 内容寻址的存储名，值是 `[[原名, 存储名], ...]`
+  /// （[SrsMediaAliases.toWire]；不用 JSON 对象，见 media_aliases.dart 文件头）。导入时由机器写，LWW，
+  /// 不进任何缓存列（内核 compare.rs `cache_effect` / sync2 `note_type_key_affects_caches`），存储名算媒体
+  /// 回收的存活引用（caches.rs `note_type_view_media_names`）。
+  static const String mediaAliases = 'mediaAliases';
 
   // card
   static const String suspended = 'suspended';
@@ -214,6 +221,9 @@ const Map<SrsEntityKind, _SrsFieldClassRule> _kSrsFieldClassRules =
           SrsFieldKeys.freqField: SrsFieldClass.setting,
           SrsFieldKeys.sortField: SrsFieldClass.setting,
           SrsFieldKeys.browseFields: SrsFieldClass.setting,
+          // 机器写的别名表（导入时并入，BUG-5618）：决定卡面取哪份媒体，属于内容——改它必须推进
+          // 内容指纹（界面状态只推进 view 计数，笔记类型视图缓存与远程 fp 就看不到新别名）。
+          SrsFieldKeys.mediaAliases: SrsFieldClass.setting,
         },
       ),
       // 卡片：新卡位置是一整批机械重排的产物，两台设备各自重排同一牌组是常态，每张卡都进「同步冲突记录」只会

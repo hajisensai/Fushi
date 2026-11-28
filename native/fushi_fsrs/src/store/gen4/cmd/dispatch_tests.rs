@@ -1887,6 +1887,19 @@ fn with_media(d: &Device) {
         "",
     ));
     events.push(edit("notetype", MGC_NT_DEAD, "deleted", json!(MT)));
+    // 媒体别名表（BUG-5618）：存储名是存活引用，迁移前后同一份。
+    events.push(edit(
+        "notetype",
+        MGC_NT,
+        "mediaAliases",
+        json!([["_mascot_a.webp", "aaaa.webp"]]),
+    ));
+    events.push(edit(
+        "notetype",
+        MGC_NT_DEAD,
+        "mediaAliases",
+        json!([["_d.png", "dddd.png"]]),
+    ));
     events.extend(note(
         MGC_LIVE,
         "<img src=\"live.png\"><img src=\"c:colon.png\"><img src=\"sub/dir.png\">",
@@ -1969,6 +1982,8 @@ fn media_gc_through_the_dispatcher_matches_protocol_3() {
         "_dead.js",
         "Shared.PNG",
         "live.png",
+        "aaaa.webp",
+        "dddd.png",
     ] {
         assert!(
             names_of(&refs["refs"]).contains(&n.to_owned()),

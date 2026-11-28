@@ -518,6 +518,7 @@ class _SrsNotePreviewState extends ConsumerState<SrsNotePreview> {
               showingAnswer: _showAnswer,
               bodyHtml: _showAnswer ? shown.answer : shown.question,
               css: widget.type.css,
+              mediaAliases: widget.type.mediaAliases,
               languageCode: language.isEmpty ? null : language,
               fushiCard: widget.type.builtinKey == kSrsBuiltinFushiCardKey,
               onBridgeKey: (_) {},

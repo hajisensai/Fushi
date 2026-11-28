@@ -601,10 +601,18 @@ window.getComputedStyle = function(n){ return { cursor: n.cursor }; };
 window.getSelection = function(){ return { isCollapsed: !selection, toString(){ return selection; } }; };
 window.flutter_inappwebview = { callHandler(name, v){ calls.push([name, v]); } };
 window.fushiSelection = { selectText(x, y, max, hover){ selects.push([x, y, max, hover]); } };
+// window 级（冒泡阶段最后）监听与 location：链接脚本的页内锚点接管在这一层（BUG-5618）。
+const winListeners = {};
+window.addEventListener = function(t, f){ (winListeners[t] = winListeners[t] || []).push(f); };
+globalThis.location = { hash: '' };
+// ev.templateCancels：模拟卡片模板自己的点击脚本（捕获之后、window 冒泡之前）取消了默认动作。
 function fire(type, ev){
   let prevented = false;
   ev.preventDefault = function(){ prevented = true; };
+  Object.defineProperty(ev, 'defaultPrevented', { get(){ return prevented; } });
   (listeners[type] || []).forEach(f => f(ev));
+  if (ev.templateCancels) prevented = true;
+  (winListeners[type] || []).forEach(f => f(ev));
   return prevented;
 }
 function tap(x, y, dx){
@@ -639,7 +647,7 @@ $body
       }
     }
 
-    test('来源链接交给宿主；外链拦下导航后交宿主用系统浏览器打开（#16）；页内锚点放行', () async {
+    test('来源链接交给宿主；外链拦下导航后交宿主用系统浏览器打开（#16）；页内锚点同文档跳转（BUG-5618）', () async {
       await runJs(
         harness(r'''
 const p = el('p', {}, body);
@@ -649,8 +657,17 @@ assert.equal(fire('click', {target: span}), true);
 assert.deepEqual(calls, [['onSrsSourceLink', 'fushi://source?v=1&kind=book']]);
 assert.equal(fire('click', {target: el('a', {href: 'https://example.com/'}, p)}), true);
 assert.deepEqual(calls[1], ['onSrsCardLink', {kind: 'external', href: 'https://example.com/'}]);
-assert.equal(fire('click', {target: el('a', {href: '#top'}, p)}), false);
+// 外壳有 <base href=媒体域>：#锚点 默认会跨文档导航走，改由脚本做同文档 location.hash 跳转。
+assert.equal(fire('click', {target: el('a', {href: '#top'}, p)}), true);
+assert.equal(location.hash, 'top');
+assert.equal(fire('click', {target: el('a', {href: '#'}, p)}), true);
+assert.equal(location.hash, '');
+// 模板自己取消了（href="#" 当按钮用、onclick 里 return false）：不动 hash。
+location.hash = 'keep';
+assert.equal(fire('click', {target: el('a', {href: '#tab2'}, p), templateCancels: true}), true);
+assert.equal(location.hash, 'keep');
 assert.equal(fire('click', {target: p}), false);
+assert.equal(calls.length, 2, '锚点不交宿主');
 '''),
       );
     });

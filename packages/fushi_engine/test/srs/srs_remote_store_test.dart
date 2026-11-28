@@ -172,6 +172,39 @@ void main() {
     });
   });
 
+  // BUG-5618：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
+  group('运行时媒体别名 ma 线格式', () {
+    SrsRenderedCard card(SrsMediaAliases a) => SrsRenderedCard(
+      question: 'q',
+      answer: 'a',
+      css: '',
+      isEmpty: false,
+      mediaAliases: a,
+    );
+
+    test('有别名时发 ma，往返值相等', () {
+      final SrsMediaAliases a = SrsMediaAliases.fromMap(<String, String>{
+        '_bg_day.webp': '${'1' * 40}.webp',
+        '_Logo.png': '${'2' * 40}.png',
+      });
+      final Map<String, Object?> json = SrsRemoteWire.rendered(card(a));
+      expect(json['ma'], a.toWire());
+      final SrsRenderedCard back = SrsRemoteWire.renderedFrom(
+        jsonDecode(jsonEncode(json)),
+      )!;
+      expect(back.mediaAliases, a);
+      expect(back.mediaAliases.storedNameOf('_logo.png'), '${'2' * 40}.png');
+    });
+
+    test('没有别名时不发 ma；老主机不发 ma 解码为空表', () {
+      final Map<String, Object?> json = SrsRemoteWire.rendered(
+        card(SrsMediaAliases.empty),
+      );
+      expect(json.containsKey('ma'), isFalse);
+      expect(SrsRemoteWire.renderedFrom(json)!.mediaAliases.isEmpty, isTrue);
+    });
+  });
+
   test('牌组行线格式往返保留 RWKV 状态（rp / rs）', () async {
     final SrsDbStore store = await openTestStore(
       profileUid: _uid,
@@ -377,6 +410,7 @@ void main() {
     expect(rendered.answer, hostRendered.answer);
     expect(rendered.css, hostRendered.css);
     expect(rendered.fields, hostRendered.fields);
+    expect(rendered.mediaAliases, hostRendered.mediaAliases);
 
     final SrsAnswerPreview preview = SrsRemoteWire.previewFrom(
       await _call(service, 'preview', <String, Object?>{'card': cardId}),

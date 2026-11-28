@@ -913,6 +913,9 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         &live_fields,
         sort_effective.as_deref(),
     )?;
+    // 媒体别名表（BUG-5618，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
+    // 笔记类型物化失败：不是列表 / 校验后一对都不剩 = null（Dart 读成空表）。
+    let media_aliases = media_aliases(ent.value("mediaAliases"));
     Ok(json!({
         "ak": as_int(get(payload, "ankiNum"), "ankiNum")?.unwrap_or(0),
         "nk": as_str(get(payload, "ntKind"), "ntKind")?.unwrap_or("standard"),
@@ -928,9 +931,66 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         "sf": sort,
         "se": sort_effective,
         "bf": browse,
+        "ma": media_aliases,
         "da": ent.deleted_at(),
         "bk": as_str(get(payload, "builtin"), "builtin")?,
     }))
+}
+
+/// 一张媒体别名表最多几对（Dart `kSrsMediaAliasesMaxPairs`）。
+pub(crate) const MEDIA_ALIASES_MAX_PAIRS: usize = 2048;
+
+/// 一张媒体别名表全部名字（原名 + 存储名）的 UTF-8 字节总数上限（Dart `kSrsMediaAliasesMaxBytes`）。
+pub(crate) const MEDIA_ALIASES_MAX_BYTES: usize = 256 * 1024;
+
+/// 媒体别名表里单个名字最多几个 UTF-16 码元（Dart `kSrsMediaAliasNameMax`）。
+pub(crate) const MEDIA_ALIAS_NAME_MAX: usize = 255;
+
+/// 能不能当媒体别名表里的名字（Dart `srsIsMediaAliasName`，逐条一致）：非空、不超过 [MEDIA_ALIAS_NAME_MAX] 个
+/// UTF-16 码元、裸文件名（不含 `/`、反斜杠、`:`，不是 `.` / `..`）、不含控制字符（U+0000–U+001F、U+007F）。
+pub(crate) fn is_media_alias_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.encode_utf16().count() <= MEDIA_ALIAS_NAME_MAX
+        && n != "."
+        && n != ".."
+        && !n
+            .chars()
+            .any(|c| c < '\u{20}' || c == '\u{7f}' || matches!(c, '/' | '\\' | ':'))
+}
+
+/// 见 [note_type_view] 里 `ma` 的说明。校验与 Dart `SrsMediaAliases.fromWire` 逐条一致：只认恰好两个字符串的项、
+/// 两个名字都合规（[is_media_alias_name]）；同一原名后出现的胜出；按原名 UTF-16 序排好，截到
+/// [MEDIA_ALIASES_MAX_PAIRS] 对、[MEDIA_ALIASES_MAX_BYTES] 字节（放不下的第一对起都不要）。一对都不剩 = None。
+fn media_aliases(v: &Value) -> Option<Vec<[String; 2]>> {
+    let Value::Array(items) = v else {
+        return None;
+    };
+    let mut by_orig: HashMap<&str, &str> = HashMap::new();
+    for item in items {
+        let Some([Value::String(orig), Value::String(stored)]) = item.as_array().map(Vec::as_slice)
+        else {
+            continue;
+        };
+        if is_media_alias_name(orig) && is_media_alias_name(stored) {
+            by_orig.insert(orig, stored);
+        }
+    }
+    let mut sorted: Vec<(&str, &str)> = by_orig.into_iter().collect();
+    sorted.sort_by(|a, b| cmp_utf16(a.0, b.0));
+    let mut out: Vec<[String; 2]> = Vec::new();
+    let mut bytes = 0usize;
+    for (orig, stored) in sorted {
+        if out.len() >= MEDIA_ALIASES_MAX_PAIRS {
+            break;
+        }
+        let size = orig.len() + stored.len();
+        if bytes + size > MEDIA_ALIASES_MAX_BYTES {
+            break;
+        }
+        bytes += size;
+        out.push([orig.to_owned(), stored.to_owned()]);
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// 浏览预览最多显示几个副字段（浏览列表两行摘要、表格「字段 1 / 2」两列）。
@@ -2069,6 +2129,97 @@ mod tests {
         ]);
         assert_eq!(v["sf"], "c");
         assert_eq!(v["se"], "a");
+    }
+
+    /// 媒体别名表（视图键 `ma`，Dart `SrsMediaAliases.fromWire` 同一套校验）：没设 / 不是列表 / 一对都不剩 = null；
+    /// 只认恰好两个合规名字的项，同一原名后出现的胜出，按原名 UTF-16 序排好；对数与字节数截断取原名序的前缀。
+    #[test]
+    fn media_aliases_materialize_validated_and_sorted() {
+        let edit = |seq: i64, v: Value| {
+            json!({
+                "p": "p", "k": "notetype", "e": "NT", "f": "mediaAliases", "w": "dev", "s": seq,
+                "v": v, "hlc": format!("{}:0:dev", 1_700_000_000_000i64 + seq),
+            })
+            .to_string()
+        };
+        let payload = json!({"ankiNum": 1, "ntKind": "standard"});
+        let view = |edits: &[String]| -> Value {
+            let stored: Vec<StoredEdit<'_>> =
+                edits.iter().map(|j| (j.as_str(), None, None)).collect();
+            note_type_view_of(&payload, &stored, &Value::Null).unwrap()
+        };
+        assert_eq!(view(&[])["ma"], Value::Null);
+        // 不是列表：不让整个笔记类型物化失败，读成没有。
+        assert_eq!(
+            view(&[edit(1, json!({"_a.png": "b.png"}))])["ma"],
+            Value::Null
+        );
+        assert_eq!(view(&[edit(1, json!([]))])["ma"], Value::Null);
+        let long = "x".repeat(MEDIA_ALIAS_NAME_MAX + 1);
+        let v = view(&[edit(
+            1,
+            json!([
+                ["_z.webp", "zzzz.webp"],
+                ["_a.webp", "first.webp"],
+                ["_a.webp", "aaaa.webp"],
+                ["_b.png"],
+                ["_c.png", "cccc.png", "extra"],
+                ["_d.png", 4],
+                ["", "e.png"],
+                ["_f.png", "sub/f.png"],
+                ["_g.png", "g\\h.png"],
+                ["_h.png", "c:h.png"],
+                ["..", "i.png"],
+                ["_j.png", "j\u{0}.png"],
+                ["_k.png", long],
+                ["\u{e9}_m.png", "mmmm.png"],
+                ["_L.png", "llll.png"],
+            ]),
+        )]);
+        assert_eq!(
+            v["ma"],
+            json!([
+                ["_L.png", "llll.png"],
+                ["_a.webp", "aaaa.webp"],
+                ["_z.webp", "zzzz.webp"],
+                ["\u{e9}_m.png", "mmmm.png"],
+            ])
+        );
+        // 后写的修改记录整份盖掉先写的（LWW）。
+        let v = view(&[
+            edit(1, json!([["_a.png", "old.png"]])),
+            edit(2, json!([["_b.png", "new.png"]])),
+        ]);
+        assert_eq!(v["ma"], json!([["_b.png", "new.png"]]));
+        // 对数上限：按原名序留前 MEDIA_ALIASES_MAX_PAIRS 对。
+        let many: Vec<Value> = (0..MEDIA_ALIASES_MAX_PAIRS + 5)
+            .rev()
+            .map(|i| json!([format!("_{i:05}.png"), format!("{i:05}.png")]))
+            .collect();
+        let v = view(&[edit(1, Value::Array(many))]);
+        let got = v["ma"].as_array().unwrap();
+        assert_eq!(got.len(), MEDIA_ALIASES_MAX_PAIRS);
+        assert_eq!(got[0], json!(["_00000.png", "00000.png"]));
+        assert_eq!(
+            got[MEDIA_ALIASES_MAX_PAIRS - 1],
+            json!([
+                format!("_{:05}.png", MEDIA_ALIASES_MAX_PAIRS - 1),
+                format!("{:05}.png", MEDIA_ALIASES_MAX_PAIRS - 1)
+            ])
+        );
+        // 字节上限：每对 2 × 200 字节，放得下的前缀之后一对都不要。
+        let per_pair = 400;
+        let fit = MEDIA_ALIASES_MAX_BYTES / per_pair;
+        let big: Vec<Value> = (0..fit + 3)
+            .map(|i| {
+                let o = format!("_{i:04}{}", "o".repeat(195));
+                let s = format!("{i:04}{}", "s".repeat(196));
+                assert_eq!((o.len(), s.len()), (200, 200));
+                json!([o, s])
+            })
+            .collect();
+        let v = view(&[edit(1, Value::Array(big))]);
+        assert_eq!(v["ma"].as_array().unwrap().len(), fit);
     }
 
     #[test]

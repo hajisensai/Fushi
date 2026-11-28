@@ -253,6 +253,14 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
             SrsFieldKeys.browseFields,
             nt.browseFieldIds,
           ),
+        // 复制笔记类型时带上运行时媒体别名（BUG-5618）：模板照抄，脚本拼的原名也得能解析。
+        if (nt.mediaAliases.isNotEmpty)
+          SrsEditSpec(
+            SrsEntityKind.noteType,
+            nt.id,
+            SrsFieldKeys.mediaAliases,
+            nt.mediaAliases.toWire(),
+          ),
       ],
       records: <SrsEntityRecord>[nt.record],
     );

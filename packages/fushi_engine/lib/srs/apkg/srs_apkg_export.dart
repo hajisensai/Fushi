@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart'
     show srsFushiExtEntry;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
@@ -376,7 +377,10 @@ class _Exporter {
             'profileUid': store.profileUid,
           });
     final Database db = sqlite3.open(dbFile.path);
-    final Set<String> mediaRefs = <String>{};
+    // 包内媒体：导出名 → 本机媒体库里的文件名。字段 / 模板引用的是本机名，两边相同；笔记类型的
+    // 运行时媒体别名（[SrsNoteTypeView.mediaAliases]）另把本机文件按原下划线名再放一份，卡面脚本在
+    // 运行时拼出的名字到 Anki 里照样找得到（BUG-5618）。
+    final Map<String, String> mediaRefs = <String, String>{};
     try {
       db.execute(_schema11);
       final PreparedStatement insNote = db.prepare(
@@ -419,7 +423,7 @@ class _Exporter {
                     await store.expandStyles(n.field(f.id)),
                 ];
           for (final String v in values) {
-            mediaRefs.addAll(srsMediaRefsIn(v));
+            _addMediaRefs(mediaRefs, srsMediaRefsIn(v));
           }
           final String sort = values.isEmpty
               ? ''
@@ -639,8 +643,8 @@ class _Exporter {
       final Map<String, String> mediaJson = <String, String>{};
       if (loadMedia != null) {
         int i = 0;
-        for (final String name in mediaRefs.toList()..sort()) {
-          final Uint8List? b = await loadMedia(name);
+        for (final String name in mediaRefs.keys.toList()..sort()) {
+          final Uint8List? b = await loadMedia(mediaRefs[name]!);
           if (b == null) continue;
           zip.addArchiveFile(nativeDeflatedArchiveFile('$i', b));
           mediaJson['$i'] = name;
@@ -810,10 +814,34 @@ class _Exporter {
     radix: 16,
   );
 
+  /// 引用到的本机媒体：导出名就是本机名。
+  static void _addMediaRefs(Map<String, String> media, Iterable<String> refs) {
+    for (final String r in refs) {
+      media.putIfAbsent(r, () => r);
+    }
+  }
+
+  /// 笔记类型 [t] 的运行时媒体别名：本机文件按原下划线名再导出一份（模板正文不反向改写）。两个笔记类型
+  /// 把同一个原名指向内容不同的文件时先到的算数（Anki 的媒体目录是平的，一个名字只能有一份），记日志。
+  static void _addMediaAliases(Map<String, String> media, SrsNoteTypeView t) {
+    for (final MapEntry<String, String> e in t.mediaAliases.asMap.entries) {
+      final String? had = media[e.key];
+      if (had == null) {
+        media[e.key] = e.value;
+      } else if (had != e.value) {
+        engineLog.logDiagnostic(
+          'SrsApkgExport',
+          'media alias ${e.key} of note type ${t.id} -> ${e.value} '
+              'conflicts with $had already exported under that name; kept the first',
+        );
+      }
+    }
+  }
+
   Map<String, Object?> _modelJson(
     SrsNoteTypeView t,
     int nowSecs,
-    Set<String> mediaRefs,
+    Map<String, String> mediaRefs,
   ) {
     final Map<String, String> idToName = <String, String>{
       for (final SrsFieldDef f in t.fields) f.id: f.name,
@@ -823,9 +851,8 @@ class _Exporter {
       final SrsTemplateDef tpl = t.templates[i];
       final String q = templateIdsToNames(tpl.front, idToName);
       final String a = templateIdsToNames(tpl.back, idToName);
-      mediaRefs
-        ..addAll(srsMediaRefsIn(q, includeStatic: true))
-        ..addAll(srsMediaRefsIn(a, includeStatic: true));
+      _addMediaRefs(mediaRefs, srsMediaRefsIn(q, includeStatic: true));
+      _addMediaRefs(mediaRefs, srsMediaRefsIn(a, includeStatic: true));
       tmpls.add(<String, Object?>{
         'name': tpl.name,
         'ord': i,
@@ -839,7 +866,8 @@ class _Exporter {
         if (tpl.ankiNum != null) 'id': tpl.ankiNum,
       });
     }
-    mediaRefs.addAll(srsMediaRefsIn(t.css, includeStatic: true));
+    _addMediaRefs(mediaRefs, srsMediaRefsIn(t.css, includeStatic: true));
+    _addMediaAliases(mediaRefs, t);
     final List<int> allOrds = <int>[
       for (int i = 0; i < t.fields.length; i++) i,
     ];

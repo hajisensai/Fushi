@@ -1194,6 +1194,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
                       showingAnswer: _previewAnswer,
                       bodyHtml: _previewAnswer ? shown.answer : shown.question,
                       css: _css.text,
+                      mediaAliases:
+                          _type?.mediaAliases ?? SrsMediaAliases.empty,
                       languageCode: language.isEmpty ? null : language,
                       fushiCard: _type?.builtinKey == kSrsBuiltinFushiCardKey,
                       onBridgeKey: (_) {},

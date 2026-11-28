@@ -56,7 +56,10 @@ import 'package:fushi/src/srs/srs_card_remote_audio.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
+import 'package:fushi/src/srs/srs_html_scan.dart';
+import 'package:fushi/src/srs/srs_sound_tag.dart' show srsEscapeHtml;
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsMediaAliases;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
@@ -99,7 +102,12 @@ class SrsCardFace {
     this.onEditSelection,
     this.onVisibleSounds,
     this.pageWindow,
+    this.mediaAliases = SrsMediaAliases.empty,
   });
+
+  /// 这张卡的笔记类型的运行时媒体别名（BUG-5618）：卡片脚本运行时拼出的原名（`_mascot.webp`）
+  /// 经外壳 `<base>` 请求到卡面媒体域时，拦截器按它换成媒体库里的内容名。
+  final SrsMediaAliases mediaAliases;
 
   final String cardId;
 
@@ -255,6 +263,7 @@ class SrsCardFace {
     onEditSelection: onEditSelection,
     onVisibleSounds: onVisibleSounds,
     pageWindow: pageWindow,
+    mediaAliases: mediaAliases,
   );
 
   SrsCardFace _rebuilt({
@@ -286,6 +295,7 @@ class SrsCardFace {
     onEditSelection: onEditSelection,
     onVisibleSounds: onVisibleSounds,
     pageWindow: pageWindow,
+    mediaAliases: mediaAliases,
   );
 }
 
@@ -678,6 +688,20 @@ const String kSrsCardLinkScript =
     call('onSrsCardLink', {kind: 'lookup', query: query, x: r.left, y: r.top,
       width: r.width, height: r.height});
   }, true);
+  // 页内 `#锚点`：外壳有 `<base href>`（媒体域，BUG-5618），浏览器会把 `#x` 解析成媒体域上的
+  // 跨文档地址、把外壳导航走。冒泡阶段最后接管：卡片模板自己的点击脚本先跑（取消了就不管），
+  // 没取消才换成同文档的 `location.hash` 跳转——与没有 `<base>` 时的行为一致（滚动、:target、
+  // hashchange 都照旧）。
+  window.addEventListener('click', function(e){
+    if (e.defaultPrevented) return;
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a[href]') : null;
+    if (!a) return;
+    var href = (a.getAttribute('href') || '').trim();
+    if (href.charAt(0) !== '#') return;
+    e.preventDefault();
+    try { location.hash = href.substring(1); } catch (err) {}
+  });
 })();
 ''';
 
@@ -1321,13 +1345,23 @@ const String kSrsTypeAnswerCss =
 ///
 /// [bridgeScript]：卡面的键盘桥（[srsCardFaceBridgeScript]），排在一切卡片内容之前装好，
 /// 连同按键取证脚本（[kSrsCardKeyDiagScript]）。
+///
+/// [mediaBaseHref]（缺省 = 本平台的 [srsCardMediaUrlPrefix]）写成 `<base href>`：卡片脚本
+/// 运行时才拼出来的相对文件名（`img.src = '_mascot.webp'`、`new Audio('x.mp3')`、`fetch('_x.json')`）
+/// 也解析到卡面媒体域，与 Anki 从媒体文件夹出卡一致（BUG-5618）。静态写在 HTML 里的引用照旧由
+/// [srsLocalizeCardHtml] 改成绝对 URL。用 `<base>` 而不是 loadData 的 baseUrl：Windows 的
+/// WebView2 实现（NavigateToString）丢掉 baseUrl，只有 `<base>` 五端都认；页内 `#锚点` 因此
+/// 会解析到媒体域，由 [kSrsCardLinkScript] 接管成同文档跳转。
 String srsCardShellHtml({
   required String themeCss,
   required String classes,
   String bridgeScript = '',
+  String? mediaBaseHref,
 }) {
   final String cls = classes.isEmpty ? 'card' : 'card $classes';
+  final String base = srsEscapeHtml(mediaBaseHref ?? srsCardMediaUrlPrefix);
   return '<!doctype html><html><head><meta charset="utf-8">'
+      '<base href="$base">'
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
       '${bridgeScript.isEmpty ? '' : '<script>$bridgeScript</script><script>$kSrsCardKeyDiagScript</script>'}'
       '<style>html,body{margin:0;padding:0;}'
@@ -1425,14 +1459,7 @@ String srsCardStyleHash(String css) {
   return hash;
 }
 
-final RegExp _cardScriptBlock = RegExp(
-  r'<script\b[\s\S]*?</script\s*>',
-  caseSensitive: false,
-);
-final RegExp _cardStyleBlock = RegExp(
-  r'<style(\s[^>]*)?>([\s\S]*?)</style\s*>',
-  caseSensitive: false,
-);
+/// `<style>` 开始标签里 `<style` 之后、`>` 之前的部分：空，或只有 `type="text/css"`。
 final RegExp _plainStyleAttrs = RegExp(
   r'''^\s*(type\s*=\s*["']?text/css["']?\s*)?$''',
   caseSensitive: false,
@@ -1488,24 +1515,20 @@ final Map<String, ({String body, List<String> styles})> _preparedBodyMemo =
     return hit;
   }
   final List<String> styles = <String>[];
-  String strip(String chunk) =>
-      chunk.replaceAllMapped(_cardStyleBlock, (Match m) {
-        if (!_plainStyleAttrs.hasMatch(m.group(1) ?? '')) return m.group(0)!;
-        final String css = m.group(2)!;
-        if (css.trim().isNotEmpty && !styles.contains(css)) styles.add(css);
-        return '';
-      });
-  final StringBuffer body = StringBuffer();
-  int last = 0;
-  for (final Match m in _cardScriptBlock.allMatches(html)) {
-    body
-      ..write(strip(html.substring(last, m.start)))
-      ..write(m.group(0));
-    last = m.end;
-  }
-  body.write(strip(html.substring(last)));
+  // 按 HTML 语境找 `<style>` 元素（BUG-5617）：脚本里、注释里的 `<style>` 字样不算，注释里写着
+  // 字面 `<script>` 也不会把后面真正的样式块吞进「脚本」里。
+  final String body = srsRewriteHtml(
+    html,
+    rawElement: (String tag, String openTag, String css, bool closed) {
+      if (tag != 'style' || !closed || !openTag.endsWith('>')) return null;
+      final String attrs = openTag.substring(6, openTag.length - 1);
+      if (!_plainStyleAttrs.hasMatch(attrs)) return null;
+      if (css.trim().isNotEmpty && !styles.contains(css)) styles.add(css);
+      return '';
+    },
+  );
   final ({String body, List<String> styles}) out = (
-    body: body.toString(),
+    body: body,
     styles: List<String>.unmodifiable(styles),
   );
   _extractMemo[html] = out;
@@ -1536,6 +1559,7 @@ class SrsCardFaceDocument {
     this.autoplayMedia = true,
     this.hostScript = '',
     this.bridgeScript = '',
+    this.mediaUrlPrefix,
   });
 
   /// 由一面卡与主题算出（媒体引用改写在这里做；`lang` 挂到外壳的 `#qa` 上，不包裹正文）。
@@ -1557,6 +1581,7 @@ class SrsCardFaceDocument {
       mediaUrlPrefix,
     );
     return SrsCardFaceDocument(
+      mediaUrlPrefix: mediaUrlPrefix,
       hostScript: hostScript,
       bridgeScript: srsCardFaceBridgeScriptFor(face.bridgeKeys),
       themeCss: srsCardThemeCss(
@@ -1597,6 +1622,10 @@ class SrsCardFaceDocument {
   final String classes;
   final String cardId;
   final bool showingAnswer;
+
+  /// 卡面媒体 URL 前缀：正文静态引用改写用它，外壳的 `<base href>` 也用它（两边必须一致）。
+  /// null = 本平台缺省（[srsCardMediaUrlPrefix]）。
+  final String? mediaUrlPrefix;
 
   /// 笔记类型 CSS（媒体引用已改写）。
   final String cardCss;
@@ -1664,6 +1693,7 @@ class SrsCardFaceDocument {
     themeCss: themeCss,
     classes: classes,
     bridgeScript: bridgeScript,
+    mediaBaseHref: mediaUrlPrefix,
   );
 }
 
@@ -1856,13 +1886,20 @@ ValueChanged<SelectedContent?>? srsCardSelectionReporter(SrsCardFace face) {
 
 /// 卡面媒体请求的响应：[store] 里按名字取字节；不是卡面媒体 URL 时返回 null。
 @visibleForTesting
+///
+/// [aliases]：笔记类型的运行时媒体别名（BUG-5618）。请求名命中别名先取别名指向的内容名——
+/// 别名属于这张卡自己的笔记类型，媒体库里碰巧同名的文件可能是别的牌组的；没命中再按原名取。
+/// MIME 按请求名判断（内容名与原名扩展名相同）。
 Future<WebResourceResponse?> srsCardMediaResponse(
   Uri url,
-  SrsMediaStore? store,
-) async {
+  SrsMediaStore? store, {
+  SrsMediaAliases aliases = SrsMediaAliases.empty,
+}) async {
   final String? name = srsMediaNameFromUrl(url);
   if (name == null) return null;
-  final Uint8List? bytes = await store?.load(name);
+  final String? aliased = aliases.storedNameOf(name);
+  Uint8List? bytes = aliased == null ? null : await store?.load(aliased);
+  bytes ??= await store?.load(name);
   if (bytes == null) {
     return WebResourceResponse(
       contentType: 'text/plain',
@@ -2300,7 +2337,11 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       );
     }
     if (srsMediaNameFromUrl(url) == null) return null;
-    return srsCardMediaResponse(url, await _mediaStore());
+    return srsCardMediaResponse(
+      url,
+      await _mediaStore(),
+      aliases: widget.face.mediaAliases,
+    );
   }
 
   Future<CustomSchemeResponse?> _interceptCustomScheme(

@@ -1,0 +1,314 @@
+// 导入牌组卡面探针（Windows 离屏 runner，手动跑；BUG-5617 / BUG-5618）：可选先播种一份已有库，
+// 把已有牌组逐个打开（证明旧卡照常渲染），再走 app 的导入入口导入给定的 .apkg，打开导入出的每个
+// 顶层牌组，问题面 / 答案面各记一次卡面 DOM 状态（脚本是否跑完、回退文字是否隐藏、图片是否都加载、
+// 媒体请求命中与否、页内锚点是否同文档跳转）并截图。
+//
+//   .\tool\run_windows_itest.ps1 integration_test/srs_apkg_card_media_itest.dart `
+//     -DartDefine @('FUSHI_PROBE_APKG=C:/decks', 'FUSHI_PROBE_SRS_SEED=C:/seed-dir')
+//
+// - FUSHI_PROBE_APKG：放 .apkg 的目录（按文件名顺序导入）或分号分隔的包路径（必填）。
+// - FUSHI_PROBE_SRS_SEED：可选，含 fushi.db（连 -wal / -shm）、srs.db 与 srs_media/ 的目录；只读拷进隔离根。
+// 证据：每面一行 `[srs-media] …` + `srs-media-<n>-<deck>-<side>.png`，同时写进隔离根的 srs_media_probe.txt。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
+import 'package:fushi/src/srs/srs_import_entry.dart';
+import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_engine/srs/apkg/srs_import_report.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import 'helpers/library_fixture.dart';
+import 'helpers/observe_capture.dart';
+import 'support/test_app_launcher.dart';
+import 'test_helpers.dart';
+
+const String _apkgs = String.fromEnvironment('FUSHI_PROBE_APKG');
+const String _seed = String.fromEnvironment('FUSHI_PROBE_SRS_SEED');
+
+/// 卡面状态：通用字段（任何牌组都能看）+ 合成陷阱牌组的专用标记（`__trap` / `#fallback` / `#target`）。
+const String _stateScript = '''
+(function(){
+  var qa = document.getElementById('qa') || document.getElementById('fushi-card-root') || document.body;
+  var imgs = [].slice.call(document.images).map(function(i){
+    return { s: (i.getAttribute('src') || '').slice(-48), c: i.complete, w: i.naturalWidth };
+  });
+  function vis(id){
+    var e = document.getElementById(id);
+    if (!e) return null;
+    var cs = getComputedStyle(e);
+    return cs.display + '/' + cs.visibility;
+  }
+  var base = document.querySelector('base');
+  return JSON.stringify({
+    trap: window.__trap || null,
+    fallback: vis('fallback'),
+    text: (qa.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
+    nimg: imgs.length,
+    loaded: imgs.filter(function(i){ return i.c && i.w > 0; }).length,
+    broken: imgs.filter(function(i){ return i.c && i.w === 0; }).map(function(i){ return i.s; }),
+    base: base ? base.href : null,
+    url: location.href.slice(0, 40),
+  });
+})()
+''';
+
+/// 点合成牌组的 `#jump`（`href="#target"`），看是否同文档跳转（hash 变、页面没换、滚到了目标）。
+const String _anchorScript = '''
+(function(){
+  var a = document.getElementById('jump');
+  if (!a) return JSON.stringify({ anchor: null });
+  var before = location.href;
+  a.click();
+  var t = document.getElementById('target');
+  var out = JSON.stringify({
+    anchor: location.hash,
+    sameDoc: location.href.split('#')[0] === before.split('#')[0],
+    cardStillThere: !!document.getElementById('qa'),
+    targetTop: t ? Math.round(t.getBoundingClientRect().top) : null,
+  });
+  window.scrollTo(0, 0);
+  return out;
+})()
+''';
+
+void _copyTree(Directory from, Directory to) {
+  to.createSync(recursive: true);
+  for (final FileSystemEntity e in from.listSync(recursive: true)) {
+    final String rel = p.relative(e.path, from: from.path);
+    if (e is Directory) {
+      Directory(p.join(to.path, rel)).createSync(recursive: true);
+    } else if (e is File) {
+      e.copySync(p.join(to.path, rel));
+    }
+  }
+}
+
+/// 探针行同时写进隔离根里的文件：runner 卡住被杀时 stdout 会丢。
+void _log(String line) {
+  debugPrint(line);
+  final Directory? docs = fushiTestDirectory('app-documents');
+  if (docs == null) return;
+  File(
+    p.join(docs.path, 'srs_media_probe.txt'),
+  ).writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+}
+
+/// [_apkgs] 是目录时取其中全部 .apkg（按文件名排序），否则按分号拆成路径。
+/// 目录形式给 runner 用：它经 cmd.exe 转发参数，值里的分号会被拆开。
+List<String> _packagePaths() {
+  final Directory dir = Directory(_apkgs);
+  if (dir.existsSync()) {
+    return dir
+        .listSync()
+        .whereType<File>()
+        .map((File f) => f.path)
+        .where((String path) => path.toLowerCase().endsWith('.apkg'))
+        .toList()
+      ..sort();
+  }
+  return _apkgs.split(';').where((String s) => s.isNotEmpty).toList();
+}
+
+String _slug(String s) =>
+    s.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_').replaceAll(RegExp(r'_+$'), '');
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('导入牌组：已有卡照常、导入卡的脚本 / 运行时媒体 / 锚点都可用', (WidgetTester tester) async {
+    if (_seed.isNotEmpty) {
+      final Directory support = fushiTestDirectory('app-support')!;
+      for (final String name in <String>[
+        'fushi.db',
+        'fushi.db-wal',
+        'fushi.db-shm',
+        'srs.db',
+        'srs.db-wal',
+        'srs.db-shm',
+      ]) {
+        final File f = File(p.join(_seed, name));
+        if (f.existsSync()) f.copySync(p.join(support.path, name));
+      }
+      final Directory media = Directory(p.join(_seed, 'srs_media'));
+      if (media.existsSync()) {
+        _copyTree(media, Directory(p.join(support.path, 'srs_media')));
+      }
+    }
+
+    await launchFushiTestApp();
+    expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
+    final AppModel appModel = await readyAppModel(tester);
+    await appModel.setModuleEnabled(ModuleId.srs, true);
+    await tester.pump(const Duration(seconds: 1));
+    final ProviderContainer container = ProviderScope.containerOf(
+      appModel.navigatorKey.currentContext!,
+    );
+    final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
+    final SrsMediaStore media = (await container.read(
+      srsMediaStoreProvider.future,
+    ))!;
+    expect(store.canSchedule, isTrue, reason: '排程内核不可用时复习页不出卡面');
+
+    int shotNo = 0;
+
+    /// 打开一个牌组的复习页，问题面 / 答案面各记一次状态并截图；返回问题面状态（没出卡面 = ''）。
+    Future<String> openDeck(String deckId, String label) async {
+      final String tag = '${++shotNo}-${_slug(label)}';
+      SrsWebCardFace.debugController = null;
+      int served = 0;
+      final List<String> misses = <String>[];
+      SrsWebCardFace.debugMediaServed = (Uri url, int bytes, int ms) {
+        final String name = url.pathSegments.isEmpty
+            ? '$url'
+            : url.pathSegments.last;
+        if (bytes > 0) {
+          served++;
+        } else {
+          misses.add(name);
+        }
+      };
+      unawaited(
+        appModel.navigatorKey.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (BuildContext _) =>
+                SrsReviewPage(deckId: deckId, deckName: label),
+          ),
+        ),
+      );
+      final Stopwatch clock = Stopwatch()..start();
+      InAppWebViewController? controller;
+      String state = '';
+      while (clock.elapsed < const Duration(seconds: 60)) {
+        await tester.pump(const Duration(milliseconds: 100));
+        controller ??= SrsWebCardFace.debugController;
+        if (controller == null) continue;
+        try {
+          state =
+              '${await controller.evaluateJavascript(source: _stateScript).timeout(const Duration(seconds: 2))}';
+        } catch (_) {
+          continue;
+        }
+        if (state.contains('"text":"') && !state.contains('"text":""')) break;
+      }
+
+      Future<void> settle() async {
+        // 留 4 s 让卡片脚本把运行时媒体请求发完。
+        final Stopwatch tail = Stopwatch()..start();
+        while (tail.elapsed < const Duration(seconds: 4)) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      Future<String> capture(String side) async {
+        await settle();
+        String s = '';
+        String anchor = '';
+        try {
+          s = '${await controller?.evaluateJavascript(source: _stateScript)}';
+        } catch (e) {
+          s = 'eval error: $e';
+        }
+        // 先截图（卡面原样），再点页内锚点（会滚动）。
+        final Uint8List? png = await controller?.takeScreenshot();
+        if (png != null) {
+          final String path =
+              '${observeScreenshotDir().path}/srs-media-$tag-$side.png';
+          await File(path).writeAsBytes(png, flush: true);
+        }
+        try {
+          anchor =
+              '${await controller?.evaluateJavascript(source: _anchorScript)}';
+        } catch (e) {
+          anchor = 'eval error: $e';
+        }
+        _log(
+          '[srs-media] $tag $side state=$s anchor=$anchor '
+          'served=$served misses=$misses',
+        );
+        return s;
+      }
+
+      final String front = controller == null ? '' : await capture('front');
+      if (controller != null) {
+        // 显示答案：复习页的主操作键（Enter），焦点驱动，不点坐标。
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await capture('back');
+      } else {
+        _log('[srs-media] $tag no card face within 60 s');
+      }
+      SrsWebCardFace.debugMediaServed = null;
+      appModel.navigatorKey.currentState!.pop();
+      for (int i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      return front;
+    }
+
+    Future<List<SrsDeckSummary>> openable() async =>
+        (await store.deckSummaries())
+            .where((SrsDeckSummary d) => d.depth == 0 && d.totalCards > 0)
+            .toList();
+
+    // 1. 已有牌组（播种的库；旧版本导入的卡没有媒体别名）。
+    final List<SrsDeckSummary> existing = await openable();
+    final Set<String> existingIds = <String>{
+      for (final SrsDeckSummary d in existing) d.deck.id,
+    };
+    _log('[srs-media] existing decks: ${existing.length}');
+    int existingRendered = 0;
+    for (final SrsDeckSummary d in existing) {
+      if ((await openDeck(d.deck.id, 'existing ${d.fullName}')).isNotEmpty) {
+        existingRendered++;
+      }
+    }
+
+    // 2. 导入。
+    for (final String path in _packagePaths()) {
+      final Stopwatch clock = Stopwatch()..start();
+      final SrsImportReport report = await runSrsAnkiImport(
+        store: store,
+        media: media,
+        file: File(path),
+      );
+      _log(
+        '[srs-media] imported ${p.basename(path)} in ${clock.elapsedMilliseconds} ms: '
+        'notes+${report.notesAdded} cards+${report.cardsAdded} '
+        'media=${report.mediaStored} missing=${report.mediaMissing.length}',
+      );
+    }
+    container.invalidate(srsRevisionProvider);
+    await tester.pump(const Duration(seconds: 1));
+
+    // 3. 导入出的牌组。
+    final List<SrsDeckSummary> imported = (await openable())
+        .where((SrsDeckSummary d) => !existingIds.contains(d.deck.id))
+        .toList();
+    _log('[srs-media] imported decks: ${imported.length}');
+    int importedRendered = 0;
+    for (final SrsDeckSummary d in imported) {
+      if ((await openDeck(d.deck.id, d.fullName)).isNotEmpty) {
+        importedRendered++;
+      }
+    }
+    _log(
+      '[srs-media] rendered existing=$existingRendered/${existing.length} '
+      'imported=$importedRendered/${imported.length}',
+    );
+    expect(existingRendered, existing.length, reason: '已有牌组都应出卡面');
+    expect(imported, isNotEmpty, reason: '导入应建出至少一个牌组');
+    expect(importedRendered, imported.length, reason: '导入的牌组都应出卡面');
+  }, skip: _apkgs.isEmpty);
+}

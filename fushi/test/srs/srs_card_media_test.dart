@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsMediaAliases;
 
 void main() {
   late Directory tmp;
@@ -67,7 +68,8 @@ void main() {
       expect(out, contains('src="https://x.org/y.png"'));
       expect(out, contains('src="data:image/png;base64,AA"'));
       expect(out, contains('src="/abs.png"'));
-      expect(out, contains('url("${prefix}_bg.png")'));
+      // style 属性里的 url() 按属性引号转义（以前直接塞双引号，把 style="…" 拆坏了）。
+      expect(out, contains('url(&quot;${prefix}_bg.png&quot;)'));
     });
 
     test('不带引号的 src（<img src=x.jpg>）同样改写并补上引号、算进引用', () {
@@ -126,6 +128,39 @@ void main() {
         await srsCardMediaResponse(Uri.parse('https://fushi.local/x'), store),
         isNull,
       );
+    });
+
+    // BUG-5618：卡片脚本运行时拼出的原名经 <base> 请求过来，按笔记类型的媒体别名取内容名。
+    test('拦截响应：请求名命中媒体别名 → 取别名指向的内容；别名优先于媒体库里同名文件', () async {
+      final SrsMediaStore store = SrsMediaStore(tmp);
+      final String mascot = await store.store(
+        '_mascot.webp',
+        Uint8List.fromList(<int>[1, 2, 3]),
+      );
+      final SrsMediaAliases aliases = SrsMediaAliases.fromMap(<String, String>{
+        '_mascot.webp': mascot,
+      });
+      final dynamic hit = await srsCardMediaResponse(
+        Uri.parse('${prefix}_mascot.webp'),
+        store,
+        aliases: aliases,
+      );
+      expect(hit.statusCode, 200);
+      expect(hit.contentType, 'image/webp');
+      expect(hit.data, <int>[1, 2, 3]);
+      // 没有别名时原名在媒体库里不存在 → 404（修复前的行为）。
+      final dynamic miss = await srsCardMediaResponse(
+        Uri.parse('${prefix}_mascot.webp'),
+        store,
+      );
+      expect(miss.statusCode, 404);
+      // 内容名本身照常可取（别名不挡直接引用）。
+      final dynamic direct = await srsCardMediaResponse(
+        Uri.parse('$prefix$mascot'),
+        store,
+        aliases: aliases,
+      );
+      expect(direct.statusCode, 200);
     });
   });
 }

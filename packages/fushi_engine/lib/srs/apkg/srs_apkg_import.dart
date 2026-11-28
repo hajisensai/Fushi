@@ -415,6 +415,21 @@ class _Importer {
   final Map<int, String> _deckOf = <int, String>{};
   final Map<String, String> _mediaRenames = <String, String>{};
 
+  /// 包里下划线开头的媒体（共享样式文件除外、名字能当别名的）：原名 → 本机名。[run] 一开头就把它们全部存好，
+  /// 映射笔记类型时已齐；带脚本的笔记类型（[_templatesRunScript]）据此记运行时媒体别名，首次用到时算一次。
+  late final Map<String, String> _packageUnderscoreMedia = <String, String>{
+    for (final MapEntry<String, String> e in _mediaRenames.entries)
+      if (e.key.startsWith('_') &&
+          !_isPackagedStyleFile(e.key) &&
+          srsIsMediaAliasName(e.key) &&
+          srsIsMediaAliasName(e.value))
+        e.key: e.value,
+  };
+
+  /// [_packageUnderscoreMedia] 做成别名表（可能已按上限截断；截掉多少由 [_mapInto] 记进报告）。
+  late final SrsMediaAliases _packageUnderscoreAliases =
+      SrsMediaAliases.fromMap(_packageUnderscoreMedia);
+
   /// 每个媒体条目只存一次：并发请求同一个名字共用同一个 future（预存与逐条导入可能
   /// 同时要它；以前「先记已处理、再 await 存」会让并发的第二个请求拿到还没算出的名字）。
   final Map<String, Future<String>> _mediaJobs = <String, Future<String>>{};
@@ -721,6 +736,27 @@ class _Importer {
     return out;
   }
 
+  /// 共享样式文件（`_fushi_style_<sha1>.css`）：引用行在导入时展开回内联样式（[_inlinePackagedStyles]），
+  /// 不当运行时媒体。
+  static bool _isPackagedStyleFile(String name) =>
+      name.startsWith(kSrsStyleMediaPrefix) && name.endsWith('.css');
+
+  /// 模板里有 `<script>` 或行内事件处理器（`onclick=` 之类）：卡面可能在运行时拼媒体名。
+  static final RegExp _scriptInTemplate = RegExp(
+    r'<script\b|<[a-z][^>]*\son[a-z]+\s*=',
+    caseSensitive: false,
+  );
+
+  /// 来源笔记类型 [src] 的模板会不会跑脚本：会的话运行时媒体别名是包里全部下划线媒体（运行时拼出的名字静态
+  /// 看不出来，只能全记），否则不记。
+  static bool _templatesRunScript(SrsAnkiNoteType src) => src.templates.any(
+    (SrsAnkiTemplate t) =>
+        _scriptInTemplate.hasMatch(t.qfmt) ||
+        _scriptInTemplate.hasMatch(t.afmt),
+  );
+
+  // 运行时媒体别名（[SrsFieldKeys.mediaAliases]）不算「内容」：它跟着模板正文的写入走（见 [_mapInto]），
+  // 不参与「较新时更新」的比较。
   static bool _isNoteTypeContentKey(String key) =>
       key == SrsFieldKeys.name ||
       key == SrsFieldKeys.css ||
@@ -1040,9 +1076,30 @@ class _Importer {
       edits[SrsFieldKeys.deleted] = null;
       report.noteTypesRestored.add(src.name);
     }
+    // 运行时媒体别名（BUG-5618）：模板正文写入时（新建 / 恢复 / 按选项更新）来源的覆盖本机同名的，本机多出来
+    // 的旧别名保留（旧卡片 / 旧模板可能还在用）；不写正文时只补本机没有的。值没变（同一个包再导一次）不写。
+    final bool countsAsUpdate = edits.isNotEmpty;
+    if (_templatesRunScript(src) && _packageUnderscoreMedia.isNotEmpty) {
+      final SrsMediaAliases haveAliases = view.mediaAliases;
+      final SrsMediaAliases wantAliases = haveAliases.merged(
+        _packageUnderscoreAliases,
+        addOnly: !update,
+      );
+      // 上限截掉的（别名表按原名序截断，[SrsMediaAliases] 构造时统一做）进报告。
+      final int wanted = <String>{
+        ...haveAliases.asMap.keys,
+        ..._packageUnderscoreMedia.keys,
+      }.length;
+      if (wanted > wantAliases.length) {
+        report.mediaAliasesDropped[src.name] = wanted - wantAliases.length;
+      }
+      if (wantAliases != haveAliases) {
+        edits[SrsFieldKeys.mediaAliases] = wantAliases.toWire();
+      }
+    }
     if (edits.isNotEmpty) {
       await store.editFields(SrsEntityKind.noteType, ntId, edits);
-      if (!created && !restored) report.noteTypesUpdated++;
+      if (countsAsUpdate && !created && !restored) report.noteTypesUpdated++;
     }
     return _NtMap(
       id: ntId,

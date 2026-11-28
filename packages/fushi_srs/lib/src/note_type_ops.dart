@@ -17,6 +17,7 @@ import 'entities.dart';
 import 'field_edit.dart' show SrsEntityKind;
 import 'ids.dart';
 import 'kernel_ids.dart';
+import 'media_aliases.dart';
 
 /// Anki 不许笔记字段用的名字（会被模板的特殊字段遮住）。与 fushi_anki 的
 /// `kAnkiSpecialFieldNames` 同一份清单（fushi_srs 零依赖，这里另写一次）。
@@ -129,6 +130,7 @@ class SrsNewNoteType {
     this.freqFieldId,
     this.sortFieldId,
     this.browseFieldIds,
+    this.mediaAliases = SrsMediaAliases.empty,
   });
 
   final SrsEntityRecord record;
@@ -146,6 +148,9 @@ class SrsNewNoteType {
 
   /// 显式的浏览副字段（[SrsFieldKeys.browseFields]）；null = 不写，自动。
   final List<String>? browseFieldIds;
+
+  /// 媒体别名表（[SrsFieldKeys.mediaAliases]）；空 = 不写。
+  final SrsMediaAliases mediaAliases;
 
   String get id => record.id;
 }
@@ -287,6 +292,8 @@ SrsNewNoteType srsCloneNoteType({
             for (final String id in source.browseFieldIds!)
               if (oldToNew[id] case final String mapped) mapped,
           ],
+    // 别名表只认媒体名、不含字段 / 模板 ID，原样带过去：克隆出的模板里同样的 JS 拼出同样的原名。
+    mediaAliases: source.mediaAliases,
   );
 }
 
