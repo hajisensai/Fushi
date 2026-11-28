@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T09:21:16Z",
+ "generatedAt": "2026-11-28T15:30:57Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "4d853cf79195e335c36454886fed25e9ec0d235e",
-  "seq": 33053
+  "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
+  "seq": 33107
  },
  "builds": [
   {
@@ -563,7 +563,84 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "9a147529a19e008eab076dbd4a9041b118dadd93",
+  "headSeq": 33107,
+  "prs": [],
+  "direct": [
+   {
+    "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
+    "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
+   },
+   {
+    "sha": "4d26cd12f8532d321a8b30b083be1d5d7e35b86e",
+    "subject": "Merge remote-tracking branch 'origin/arch/native-crate-registry' into integration/arch-merge-1"
+   },
+   {
+    "sha": "ba6202930aa70823758f7945ed07b52f3997be7d",
+    "subject": "Merge remote-tracking branch 'origin/arch/storage-area-registry' into integration/arch-merge-1"
+   },
+   {
+    "sha": "107fef29f290c3f874137a076177d30e60c065f2",
+    "subject": "Merge remote-tracking branch 'origin/fix/backup-merge-reader-positions-poison-stamp' into integration/arch-merge-1"
+   },
+   {
+    "sha": "8b9463870ca82d0d549845df11062bd9d2a762ad",
+    "subject": "Merge remote-tracking branch 'origin/fix/texthooker-fold-lines-profile-switch' into integration/arch-merge-1"
+   },
+   {
+    "sha": "206e253dc76eb29d64725c00cb018c23eaab0046",
+    "subject": "Merge remote-tracking branch 'origin/arch/op-spec' into integration/arch-merge-1"
+   },
+   {
+    "sha": "b223787baf2b4fdf7733361cd02539f4f692c549",
+    "subject": "Merge remote-tracking branch 'origin/fix/drift-dev-version-pin-mismatch' into integration/arch-merge-1"
+   },
+   {
+    "sha": "f855b8a05fdf9243171a9aa8cb971bd25987001a",
+    "subject": "Merge remote-tracking branch 'origin/arch/pref-key-registry' into integration/arch-merge-1"
+   },
+   {
+    "sha": "c7b97083a6986665dff54886e9e6f3a143b57c06",
+    "subject": "Merge remote-tracking branch 'origin/arch/interconnect-route-table' into integration/arch-merge-1"
+   },
+   {
+    "sha": "132d973c0c9adb7ea8add499db6be0bc1f977a42",
+    "subject": "Merge remote-tracking branch 'origin/fix/sync-dimension-swallows-cancel-and-auth' into integration/arch-merge-1"
+   },
+   {
+    "sha": "85490f04243a6c1d8cea0bd5a8331b9a32f6f9e3",
+    "subject": "Merge remote-tracking branch 'origin/fix/music-scrape-http-cache-bypassed' into integration/arch-merge-1"
+   },
+   {
+    "sha": "227b4db6c0654d7c43891cb95033108f0622c80e",
+    "subject": "Merge remote-tracking branch 'origin/fix/audiobook-delay-write-not-atomic' into integration/arch-merge-1"
+   },
+   {
+    "sha": "82424e6ff3e76b231d6b5e6fa74e03ec9de4536f",
+    "subject": "Merge remote-tracking branch 'origin/fix/storage-page-deletes-manual-covers' into integration/arch-merge-1"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049313"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049331"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049331"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049331"
+   }
+  }
+ },
  "prs": {
   "4534": {
    "number": 4534,
