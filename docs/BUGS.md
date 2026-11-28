@@ -48,6 +48,7 @@
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
 | [BUG-5609](bugs/BUG-5609-texthooker-fold-lines-profile-switch.md) | ✅ | ✅ | texthooker-fold-lines-profile-switch |
 | [BUG-5612](bugs/BUG-5612-backup-merge-reader-positions-poison-stamp.md) | ✅ | ✅ | 备份合并的 LWW 没有毒戳防护：备份里的未来时间戳永久压住本机真实进度 |
+| [BUG-5618](bugs/BUG-5618-credential-shape-drops-content-keys.md) | ✅ | ✅ | 标识里带 secret / token / password 的书，听书进度与改名不进备份 |
 | [BUG-5608](bugs/BUG-5608-library-missing-content-reimport-skipped.md) | ✅ | ✅ | 书文件丢了之后重新导入恢复不了：同名判重复只认原来源 |
 | [BUG-5607](bugs/BUG-5607-torrent-dht-test-default-timeout.md) | ✅ | ✅ | torrent-dht-test-default-timeout |
 | [BUG-5606](bugs/BUG-5606-host-isolate-offload.md) | ✅ | ✅ | 电脑当互联 host，iPhone 连过来同步时电脑界面一卡一卡 |
