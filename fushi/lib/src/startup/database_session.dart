@@ -232,6 +232,7 @@ final class DatabaseSession implements ResourceScope {
   final _ResourceStack _withConnection;
   final List<_Entry> _closing = <_Entry>[];
   final List<_Entry> _connectionClosing = <_Entry>[];
+  final Set<void Function()> _abandonWaits = <void Function()>{};
   Future<void>? _closeFuture;
   bool _closeStarted = false;
   bool _closed = false;
@@ -296,6 +297,45 @@ final class DatabaseSession implements ResourceScope {
     _connectionClosing.add(_Entry(label, signal));
   }
 
+  /// 替这一代跑的多步异步流程（启动一组服务、重建一套运行时）里的**每一个** await 都经
+  /// 这里：这一代开始关闭的那一刻就不再等 [operation]，抛 [DatabaseSessionClosedException]
+  /// ——流程停在这个 await 上，后面的步骤（读写连接、写进程级字段、建服务）一行都不会执行，
+  /// 也就不可能跑到下一代的库上。调用时已经在关则直接抛。被放弃的 [operation] 自己跑完，
+  /// 结果与错误都丢弃；它握着要收尾的东西时由调用方接住处理。
+  ///
+  /// 流程本身只用开始时拿到的这一代：连接取 [database]，偏好仓库在流程开头取一次，建服务
+  /// 用 [OwnedSlot.obtain] / [own]——不读「当前是哪一代」。
+  Future<T> whileOpen<T>(Future<T> operation) {
+    if (_closeStarted) {
+      operation.ignore();
+      return Future<T>.error(
+        DatabaseSessionClosedException(label, 'whileOpen'),
+        StackTrace.current,
+      );
+    }
+    final Completer<T> out = Completer<T>();
+    void abandon() {
+      if (out.isCompleted) return;
+      out.completeError(
+        DatabaseSessionClosedException(label, 'whileOpen'),
+        StackTrace.current,
+      );
+    }
+
+    _abandonWaits.add(abandon);
+    operation.then<void>(
+      (T value) {
+        _abandonWaits.remove(abandon);
+        if (!out.isCompleted) out.complete(value);
+      },
+      onError: (Object error, StackTrace stack) {
+        _abandonWaits.remove(abandon);
+        if (!out.isCompleted) out.completeError(error, stack);
+      },
+    );
+    return out.future;
+  }
+
   /// 还在栈里的登记项的名字（按登记顺序，两个阶段分开）：给「某个资源确实登记在这一代上」
   /// 的测试用。
   ({List<String> withSession, List<String> withConnection})
@@ -321,6 +361,12 @@ final class DatabaseSession implements ResourceScope {
     _closeStarted = true;
     _withSession.seal();
     _withConnection.seal();
+    // 替这一代跑的流程停在各自的 await 上（见 [whileOpen]）。
+    final List<void Function()> waits = _abandonWaits.toList(growable: false);
+    _abandonWaits.clear();
+    for (final void Function() abandon in waits) {
+      abandon();
+    }
     if (connectionClosing) {
       for (final _Entry entry in _connectionClosing) {
         // 同步回调：run 的第一步在本轮事件循环里执行完。
@@ -355,6 +401,33 @@ final class DatabaseSession implements ResourceScope {
     await _withSession.closeAll();
     _closed = true;
   }
+}
+
+/// 一代之内**串行**的异步操作队列：同一套资源的「启动 / 重建」一次只跑一个，后来的排在
+/// 前一个落地之后（两个并发的重建各建一套、后建的把先建的顶掉而没人收——这种状态写不出来）。
+/// 这一代开始关闭之后排进来、或还没轮到的操作不再执行；[settled] 等已排进来的落地，登记成
+/// 这一代的收尾动作即「换代时等在飞的那一个落地」。
+final class SessionLane {
+  SessionLane(this.session);
+
+  /// 这条队列替哪一代跑。
+  final DatabaseSession session;
+
+  Future<void> _tail = Future<void>.value();
+
+  /// 排在前面的操作落地之后跑 [operation]；轮到时这一代已开始关闭就不跑。[operation] 抛的
+  /// 错原样给调用方，不影响排在后面的操作。
+  Future<void> run(Future<void> Function() operation) {
+    final Future<void> result = _tail.then<void>((_) async {
+      if (!session.isOpen) return;
+      await operation();
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  /// 已排进来的操作全部落地。
+  Future<void> settled() => _tail;
 }
 
 /// 进程级常驻服务的生命周期：不随换库重建（互联 host、ctl API server、Texthooker WS 客户端……），

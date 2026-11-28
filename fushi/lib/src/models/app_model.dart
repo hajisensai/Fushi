@@ -387,6 +387,7 @@ import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
+import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -1126,8 +1127,8 @@ class AppModel
     FushiDatabase db, {
     DictionaryRepository? dictionaryRepository,
   }) {
-    // 与生产同一套生命周期：关库 / 重试 / dispose 都经这一代收尾（不建 SRS 存储，
-    // 需要的测试用 [wireSrsStorageForTesting]）。同步接线：测试 seam 不 await。
+    // 与生产同一套生命周期：关库 / 重试 / dispose 都经这一代收尾（不建 SRS 存储）。
+    // 同步接线：测试 seam 不 await。
     final DatabaseSession session = _beginDatabaseSession(db, 'test');
     _ownDatabaseCloseQuiescers(session);
     if (dictionaryRepository != null) {
@@ -1153,6 +1154,12 @@ class AppModel
   @visibleForTesting
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) {
     _prefsRepo = prefsRepo;
+  }
+
+  /// Test seam：书库根目录（[appDirectory]；生产由 [initialise] 定）。
+  @visibleForTesting
+  void wireAppDirectoryForTesting(Directory directory) {
+    _appDirectory = directory;
   }
 
   /// Test seam：像 [initialise] 那样把偏好仓库的变更转发成本模型的通知（首页等
@@ -1779,7 +1786,7 @@ class AppModel
       await refreshPrefCache();
       // 导入的服务配置不是「静态设置」，它们是 provider runtime 的构造入参：
       // Jimaku / OpenSubtitles / Torznab / TMDB 的 client 在
-      // [_startVideoDownloadPipeline] 里按当时的 key 一次性建好，key 为空的
+      // [prepareVideoDownloadProviders] 里按当时的 key 一次性建好，key 为空的
       // provider 干脆不进 registry。不重建 runtime，互联搬过来的字幕/索引器
       // 凭据要等到下次冷启动才生效（用户视角＝「同步了但还是搜不到字幕」）。
       await reloadVideoDownloadPipelineRuntime();
@@ -9066,41 +9073,50 @@ class AppModel
   AnimeDownloadSubscriptionService? get animeDownloadSubscriptionService =>
       _animeDownloadSubscriptionService;
 
-  /// schema v78 的通用视频下载闭环。旧 JSON service 仅继续兼容本次启动后由旧
-  /// 对话框新写入的计划；启动前已有 JSON 会先迁入这里并归档。
-  VideoDownloadPipelineService? _videoDownloadPipelineService;
-
-  /// BUG-2714：内置引擎有活动任务时挂下载保活（随管线 runtime 起停）。
-  VideoDownloadJobsKeepAliveBinding? _videoDownloadKeepAlive;
-
-  /// 下载管线 runtime「应当活着」的语义位（BUG-1738）。
+  /// schema v78 的通用视频下载闭环的整套运行时（流水线 / 订阅 / 保活 / 刮削协调 / 补字幕 /
+  /// 来源注册表 / 后端 / 缺字幕重试，见 [VideoDownloadPipelineRuntime]）。旧 JSON service
+  /// 仅继续兼容本次启动后由旧对话框新写入的计划；启动前已有 JSON 会先迁入这里并归档。
   ///
-  /// [reloadVideoDownloadPipelineRuntime] 曾拿 `_videoDownloadPipelineService
-  /// == null` 当门闩，把「还没到启动时机」和「重启中途失败死掉」混成一态：一旦
-  /// `_startVideoDownloadPipeline()` 抛出，service 永久留 null，此后所有设置
-  /// 变更都在门闩上原地返回，管线再也救不回来。改用本位表达意图：
-  /// 意图就是这个槽位里有没有值：[startAnimeDownloadService] 把「要运行时的那一代」登记
-  /// 进来，那一代关闭时整套运行时（管线 / 订阅 / 保活 / 刮削协调 / 后端，本代内可因设置
-  /// 变更重建多次）被收掉、槽位清空；service 是否存在只是结果，不再当开关用。
+  /// 槽位里存的就是握着这一代连接的那些对象本身：它们只在 [OwnedSlot.obtain] 的工厂里
+  /// 构造（[_buildVideoDownloadPipelineRuntime]，工厂之前的异步准备只建不握连接的来源
+  /// client），构造即登记在这一代上、随这一代收尾，下一代拿到的一定是按新连接重建的一套。
   /// 排空上限只由退出路径给（[DatabaseSession.drainTimeout]，见
   /// [VideoDownloadPipelineService.stop]）：迁移导入 / 备份导入 / 数据根迁移要等到真收尾。
-  late final OwnedSlot<DatabaseSession> _videoDownloadPipelineRuntimeSlot =
-      OwnedSlot<DatabaseSession>(
-        'videoDownloadPipelineRuntime',
-        (DatabaseSession session) => _disposeVideoDownloadPipelineRuntime(
-          pipelineDrainTimeout: session.drainTimeout,
-        ),
-      );
-  bool get _videoDownloadPipelineRuntimeWanted =>
-      _videoDownloadPipelineRuntimeSlot.valueOrNull != null;
+  late final OwnedSlot<VideoDownloadPipelineRuntime>
+  _videoDownloadPipelineRuntimeSlot = OwnedSlot<VideoDownloadPipelineRuntime>(
+    'videoDownloadPipelineRuntime',
+    (VideoDownloadPipelineRuntime runtime) => runtime.dispose(),
+  );
+  VideoDownloadPipelineRuntime? get _videoDownloadPipelineRuntime =>
+      _videoDownloadPipelineRuntimeSlot.valueOrNull;
+
+  /// 「这一代要下载流水线运行时」（BUG-1738 的语义位）+ 这一代运行时的启动 / 重建队列。
+  ///
+  /// [reloadVideoDownloadPipelineRuntime] 曾拿 `_videoDownloadPipelineService
+  /// == null` 当门闩，把「还没到启动时机」和「重启中途失败死掉」混成一态：一旦启动抛出，
+  /// service 永久留 null，此后所有设置变更都在门闩上原地返回，管线再也救不回来。意图与
+  /// 结果分开存：[startAnimeDownloadService] 走到该起运行时那一步时把这一项登记在它那一代
+  /// 上（意图），运行时本身在 [_videoDownloadPipelineRuntimeSlot]（结果，可能因启动失败
+  /// 而空着，下一次设置变更再建）。这一代关闭时两者都清空；这一项的收尾等在飞的启动 /
+  /// 重建落地（它们停在各自的 await 上，见 [DatabaseSession.whileOpen]）。
+  late final OwnedSlot<_VideoDownloadPipelineLaunch>
+  _videoDownloadPipelineLaunchSlot = OwnedSlot<_VideoDownloadPipelineLaunch>(
+    'videoDownloadPipelineLaunch',
+    (_VideoDownloadPipelineLaunch launch) => launch.lane.settled(),
+  );
+  VideoDownloadPipelineService? get _videoDownloadPipelineService =>
+      _videoDownloadPipelineRuntime?.pipeline;
   VideoDownloadPipelineService? get videoDownloadPipelineService =>
       _videoDownloadPipelineService;
-  VideoDownloadSubscriptionService? _videoDownloadSubscriptionService;
+  VideoDownloadSubscriptionService? get _videoDownloadSubscriptionService =>
+      _videoDownloadPipelineRuntime?.subscriptions;
   VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
       _videoDownloadSubscriptionService;
-  VideoResourceRegistry? _videoResourceRegistry;
+  VideoResourceRegistry? get _videoResourceRegistry =>
+      _videoDownloadPipelineRuntime?.providers.resources;
   VideoResourceRegistry? get videoResourceRegistry => _videoResourceRegistry;
-  VideoSubtitleRegistry? _videoSubtitleRegistry;
+  VideoSubtitleRegistry? get _videoSubtitleRegistry =>
+      _videoDownloadPipelineRuntime?.providers.subtitles;
   VideoSubtitleRegistry? get videoSubtitleRegistry => _videoSubtitleRegistry;
 
   // 交互式查字幕（字幕工作台 / 浏览器扩展桥）按需建的字幕来源 registry（下载管线
@@ -9146,7 +9162,8 @@ class AppModel
 
   /// 刮削后自动补字幕（BUG-1698）。与 [_videoSubtitleRegistry] 同生命周期：
   /// 用户改了字幕来源/语言后 `reloadVideoDownloadPipelineRuntime` 会一起重建。
-  VideoSubtitleBackfillService? _videoSubtitleBackfillService;
+  VideoSubtitleBackfillService? get _videoSubtitleBackfillService =>
+      _videoDownloadPipelineRuntime?.subtitleBackfill;
 
   /// 控制通道（`fushi_cli video sub-fetch / sub-search / sub-get`）用的同一个服务；
   /// 下载管线运行时没起来时为 null。
@@ -9157,19 +9174,22 @@ class AppModel
   String? seriesSubtitleLanguage(String seriesKey) =>
       _seriesSubtitleLanguage(seriesKey);
 
-  /// 下载后缺字幕的定期重试（[retryUnavailableDownloadSubtitles]），与下载管线
-  /// 同起停。每行自带退避间隔，这里的周期只决定多久看一眼有没有到期的行。
-  Timer? _downloadSubtitleRetryTimer;
+  /// 下载后缺字幕的定期重试（[retryUnavailableDownloadSubtitles]）在跑一轮。定时器本身
+  /// 属于运行时（[VideoDownloadPipelineRuntime]），与下载管线同起停；每行自带退避间隔，
+  /// 周期只决定多久看一眼有没有到期的行。
   bool _downloadSubtitleRetryRunning = false;
 
-  /// 跑一轮下载后缺字幕重试。闸门与刮削后补字幕相同：偏好关了 / 没配任何在线
-  /// 字幕来源时整轮静默跳过；上一轮还没跑完就不叠加。
-  Future<void> _retryDownloadSubtitles() async {
+  /// 跑一轮下载后缺字幕重试，[database] 与 [service] 是定时器所属那套运行时的。闸门与
+  /// 刮削后补字幕相同：偏好关了 / 没配任何在线字幕来源时整轮静默跳过；上一轮还没跑完就
+  /// 不叠加。
+  Future<void> _retryDownloadSubtitles(
+    FushiDatabase database,
+    VideoSubtitleBackfillService service,
+  ) async {
     if (_downloadSubtitleRetryRunning || !videoSubtitleBackfillAfterScrape) {
       return;
     }
-    final VideoSubtitleBackfillService? service = _videoSubtitleBackfillService;
-    if (service == null || service.registry.providers.isEmpty) return;
+    if (service.registry.providers.isEmpty) return;
     _downloadSubtitleRetryRunning = true;
     try {
       final DownloadSubtitleRetryReport report =
@@ -9195,10 +9215,6 @@ class AppModel
       _downloadSubtitleRetryRunning = false;
     }
   }
-
-  VideoSourceScrapeCoordinator? _videoDownloadScrapeCoordinator;
-  TorrentBackend? _videoDownloadBackend;
-  String? _videoDownloadBackendCacheKey;
 
   /// 内置 libtorrent 下载宿主。**懒建**：只在第一次真的要用下载后端时才创建
   /// （见 [_ensureEmbeddedTorrentHost]）；DLL 缺失/加载失败为 null，服务回退外接
@@ -9696,8 +9712,8 @@ class AppModel
   /// 下次调用由 [startAnimeDownloadService] 自身的幂等判断兜住。失败只记日志、
   /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
   Future<void> ensureAnimeDownloadServiceRunning() {
-    // 在飞的启动只对它所属的那一代算数：换过库之后（重试开库）上一代的启动会在登记处被
-    // 拒，不能让新一代的调用搭它的车。
+    // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
+    // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
     final DatabaseSession? session = _session;
     final Future<void>? inFlight = _animeDownloadServiceStarting;
     if (inFlight != null &&
@@ -9712,11 +9728,19 @@ class AppModel
       try {
         await startAnimeDownloadService();
       } catch (e, s) {
-        ErrorLogService.instance.log(
-          'AppModel.startAnimeDownloadService',
-          e,
-          s,
-        );
+        // 启动所属的那一代在途中开始关闭：启动按设计停在那一步，不是失败，不记错误日志
+        // （与 DatabaseWorkCancelledException 同一口径）。其余一律照记。
+        final bool endedWithItsSession =
+            e is DatabaseSessionClosedException &&
+            session != null &&
+            !session.isOpen;
+        if (!endedWithItsSession) {
+          ErrorLogService.instance.log(
+            'AppModel.startAnimeDownloadService',
+            e,
+            s,
+          );
+        }
       } finally {
         if (identical(_animeDownloadServiceStarting, starting)) {
           _animeDownloadServiceStarting = null;
@@ -9737,11 +9761,15 @@ class AppModel
   /// 生产代码不要直接调：走 [ensureAnimeDownloadServiceRunning]（模块门 + 并发去重）。
   Future<void> startAnimeDownloadService() async {
     if (_animeDownloadService != null) return;
-    // 整个启动只认这一代：中途这一代开始关闭，后面的登记直接被拒（不会有哪个服务先
-    // 启动了却没人收），已登记的由这一代的关闭收掉。
+    // 整个启动只认它开始时的这一代：连接只取 `session.database`，偏好仓库只用这里取的
+    // 这一份，每个 await 都经 `session.whileOpen`——这一代一开始关闭，启动就停在当时那个
+    // await 上，后面的步骤（旧任务迁移、写进程级字段、建服务）不会跑到下一代的库上。已
+    // 登记的服务由这一代的关闭收掉。`test/models/download_start_generation_guard_test.dart`
+    // 守着这条写法。
     final DatabaseSession session = _requireSession();
-    final Directory baseDir = await AppPaths.documentsSubdirectory(
-      'anime_downloads',
+    final PreferencesRepository prefs = prefsRepo;
+    final Directory baseDir = await session.whileOpen(
+      AppPaths.documentsSubdirectory('anime_downloads'),
     );
     final AnimeDownloadPlanStore store = AnimeDownloadPlanStore(
       baseDir: baseDir,
@@ -9759,11 +9787,13 @@ class AppModel
     // TODO-1961：配置目录不可写/建不出时**回退默认根并记下原因**（设置页显示警告），
     // 绝不静默把下载丢进一个写不进去的目录。默认根本身不预检——它是既有行为，
     // 首次 add 时 prepareCategory 会建，失败路径与改动前逐字节一致。
-    final String defaultSaveRoot = await _resolveDownloadDefaultSaveRoot();
-    String configuredRoot = prefsRepo.downloadSaveRoot.trim();
+    final String defaultSaveRoot = await session.whileOpen(
+      _resolveDownloadDefaultSaveRoot(),
+    );
+    String configuredRoot = prefs.downloadSaveRoot.trim();
     if (configuredRoot.isNotEmpty) {
-      final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(
-        configuredRoot,
+      final DownloadSaveRootIssue? issue = await session.whileOpen(
+        checkDownloadSaveRoot(configuredRoot),
       );
       if (issue != null) {
         _downloadSaveRootIssue = issue;
@@ -9774,7 +9804,7 @@ class AppModel
     _embeddedTorrentSaveRoots = resolveTorrentSaveRoots(
       defaultRoot: defaultSaveRoot,
       configuredRoot: configuredRoot,
-      history: decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
+      history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
     );
     _embeddedTorrentResumeDir = path.join(
       baseDir.path,
@@ -9792,7 +9822,9 @@ class AppModel
 
     // schema v78 cut-over 必须先于两个 JSON service 的首次 tick。每个 JSON 文件
     // 事务提交后才归档；崩溃重放依靠稳定 legacy id 幂等，不移动字幕 staging。
-    await _importLegacyVideoDownloads(baseDir);
+    await session.whileOpen(
+      _importLegacyVideoDownloads(session, prefs, baseDir),
+    );
 
     // 🔴 顺序不可调换：下面两个 service 的 `..start()` 会**立刻** tick →
     // `_torrentBackendFor` → `_ensureEmbeddedTorrentHost()` → `open()` →
@@ -9801,14 +9833,13 @@ class AppModel
     // （重启后续传/继续做种）被反向实现成一次静默的数据销毁。
     // 兜底见 [pruneResumeFiles] 的 null 哨兵：真被后来的重构调乱顺序，剪枝会
     // 拒绝执行而不是删光；但正确顺序才是第一道防线，别指望兜底。
-    await _refreshAnimeDownloadPlanIds(store);
+    await session.whileOpen(_refreshAnimeDownloadPlanIds(store, session));
 
     _animeDownloadServiceSlot.obtain(
       session,
       () => AnimeDownloadService(
         store: store,
-        configProvider: () =>
-            effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
+        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
         importer: buildAnimeDownloadImporter(session.database),
         // BUG-5387 审查遗留：下载完成后的入库都是后台写手，一律登记成这一代库的后台工作
         // ——换库时关库等它们停稳，它们的 SQL / 网络 / 抽帧随关库中断。
@@ -9825,11 +9856,10 @@ class AppModel
             ),
         // BUG-1206：字幕在下载完成时按包内真实文件名反查补取，不在选种时预下。
         subtitleResolver: JimakuPlanSubtitleResolver(
-          apiKeyProvider: () => prefsRepo.jimakuApiKey,
+          apiKeyProvider: () => prefs.jimakuApiKey,
           httpClientFactory: createDownloadHttpClient,
           stagingDirFor: store.subsDirFor,
-          defaultContentLanguageProvider: () =>
-              prefsRepo.defaultContentLanguage,
+          defaultContentLanguageProvider: () => prefs.defaultContentLanguage,
         ).resolve,
         // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
         subtitleAligner: alignDownloadedSubtitle,
@@ -9838,7 +9868,7 @@ class AppModel
           // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
           final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
           host?.postMaintenanceSweep();
-          unawaited(_saveEmbeddedTorrentResume());
+          unawaited(_saveEmbeddedTorrentResume(session));
         },
       )..start(),
     );
@@ -9850,12 +9880,11 @@ class AppModel
       () => AnimeDownloadSubscriptionService(
         store: subscriptionStore,
         planStore: store,
-        configProvider: () =>
-            effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
+        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
         backendFactory: _torrentBackendFor,
-        jimakuApiKeyProvider: () => prefsRepo.jimakuApiKey,
+        jimakuApiKeyProvider: () => prefs.jimakuApiKey,
         httpClientFactory: createDownloadHttpClient,
-        animeSiteProvider: () => prefsRepo.btSites
+        animeSiteProvider: () => prefs.btSites
             .where(
               (BtSiteConfig site) =>
                   site.enabled &&
@@ -9872,19 +9901,40 @@ class AppModel
     // 判据是「resume 目录里有属于现存计划的 .resume 文件」——从没下载过东西的
     // 用户永远没有这种文件，于是永远不建 session、不绑端口、不起 DHT，与
     // BUG-1053 修复后的行为逐字节一致。
-    await _restoreEmbeddedTorrentSession(store);
-    // 这一代要下载流水线运行时（见 [_videoDownloadPipelineRuntimeSlot]）：先登记再启动。
-    _videoDownloadPipelineRuntimeSlot.obtain(session, () => session);
-    await _startVideoDownloadPipeline();
+    await session.whileOpen(_restoreEmbeddedTorrentSession(store, session));
+    await session.whileOpen(_launchVideoDownloadPipeline(session, prefs));
   }
 
-  Future<void> _importLegacyVideoDownloads(Directory baseDir) async {
+  /// [session] 这一代要下载流水线运行时：先把意图登记在这一代上（见
+  /// [_videoDownloadPipelineLaunchSlot]），再经它的队列起第一套。
+  Future<void> _launchVideoDownloadPipeline(
+    DatabaseSession session,
+    PreferencesRepository prefs,
+  ) {
+    final _VideoDownloadPipelineLaunch launch = _videoDownloadPipelineLaunchSlot
+        .obtain(session, () => _VideoDownloadPipelineLaunch(session, prefs));
+    return launch.lane.run(() => _startVideoDownloadPipelineRuntime(launch));
+  }
+
+  /// 把这一代标成「要下载流水线运行时」并起第一套，不跑下载中心启动的其余步骤。
+  @visibleForTesting
+  Future<void> launchVideoDownloadPipelineForTesting() =>
+      _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
+
+  /// schema v78 cut-over：旧 JSON 任务迁进 [session] 这一代的库。
+  Future<void> _importLegacyVideoDownloads(
+    DatabaseSession session,
+    PreferencesRepository prefs,
+    Directory baseDir,
+  ) async {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
+      prefs.qbConnectionConfig,
     );
     VideoDownloadBackendIdentity? identity;
     try {
-      identity = await _currentVideoDownloadBackendIdentity(config);
+      identity = await session.whileOpen(
+        _currentVideoDownloadBackendIdentity(config, prefs),
+      );
     } on VideoDownloadBackendUnavailable {
       // Release 包缺少内置引擎时也必须完成迁移并继续启动；新旧任务会在
       // pipeline 中得到可操作的 needsAttention 原因。
@@ -9894,47 +9944,51 @@ class AppModel
       // needsAttention，而不是让整个下载 runtime 因身份无法构造而启动失败。
       identity = null;
     }
-    final LegacyVideoDownloadImportReport report =
-        await VideoDownloadLegacyImporter(
-          database: database,
-          baseDirectory: baseDir,
-          torrentMatcher: (LegacyTorrentProbe probe) async {
-            final VideoDownloadBackendIdentity? confirmedIdentity = identity;
-            if (confirmedIdentity == null) return null;
-            // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
-            // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
-            // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
-            final TorrentBackend? backend = _createExactTorrentBackend(config);
-            if (backend == null) return null;
-            try {
-              final List<TorrentSnapshot> snapshots = await backend
-                  .listTorrents(category: probe.category);
-              for (final TorrentSnapshot snapshot in snapshots) {
-                if (snapshot.hash.toLowerCase() ==
-                        probe.torrentHash.toLowerCase() &&
-                    snapshot.name.trim() == probe.title.trim()) {
-                  return LegacyTorrentBinding(
-                    torrentHash: snapshot.hash.toLowerCase(),
-                    title: snapshot.name,
-                    category: probe.category,
-                    backendKind: confirmedIdentity.kind,
-                    backendProfileId: confirmedIdentity.profileId,
-                    fingerprint: confirmedIdentity.fingerprint,
-                    backendTaskId: snapshot.hash.toLowerCase(),
-                    observedSavePath: snapshot.savePath,
-                  );
-                }
+    // 被放弃的那一次（这一代在迁移途中开始关闭）只可能继续写它自己这一代的连接：连接是
+    // 上面按 session 取的，封口之后它的下一条 SQL 被拦下、所在事务回滚。
+    final LegacyVideoDownloadImportReport report = await session.whileOpen(
+      VideoDownloadLegacyImporter(
+        database: session.database,
+        baseDirectory: baseDir,
+        torrentMatcher: (LegacyTorrentProbe probe) async {
+          final VideoDownloadBackendIdentity? confirmedIdentity = identity;
+          if (confirmedIdentity == null) return null;
+          // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
+          // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
+          // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
+          final TorrentBackend? backend = _createExactTorrentBackend(config);
+          if (backend == null) return null;
+          try {
+            final List<TorrentSnapshot> snapshots = await session.whileOpen(
+              backend.listTorrents(category: probe.category),
+            );
+            for (final TorrentSnapshot snapshot in snapshots) {
+              if (snapshot.hash.toLowerCase() ==
+                      probe.torrentHash.toLowerCase() &&
+                  snapshot.name.trim() == probe.title.trim()) {
+                return LegacyTorrentBinding(
+                  torrentHash: snapshot.hash.toLowerCase(),
+                  title: snapshot.name,
+                  category: probe.category,
+                  backendKind: confirmedIdentity.kind,
+                  backendProfileId: confirmedIdentity.profileId,
+                  fingerprint: confirmedIdentity.fingerprint,
+                  backendTaskId: snapshot.hash.toLowerCase(),
+                  observedSavePath: snapshot.savePath,
+                );
               }
-              return null;
-            } finally {
-              backend.close();
             }
-          },
-          // 旧订阅 JSON 没有可同时核对的 torrent hash/title/category，不能仅因
-          // “当前恰好配置了一个后端”就把它接管。Importer 会保留记录、禁用并标成
-          // needsAttention，等待用户明确重新确认实例与严格版本规则。
-          subscriptionBackendResolver: null,
-        ).importAll();
+            return null;
+          } finally {
+            backend.close();
+          }
+        },
+        // 旧订阅 JSON 没有可同时核对的 torrent hash/title/category，不能仅因
+        // “当前恰好配置了一个后端”就把它接管。Importer 会保留记录、禁用并标成
+        // needsAttention，等待用户明确重新确认实例与严格版本规则。
+        subscriptionBackendResolver: null,
+      ).importAll(),
+    );
     for (final LegacyImportIssue issue in report.issues) {
       ErrorLogService.instance.log(
         'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
@@ -9946,11 +10000,12 @@ class AppModel
 
   Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
     QbConnectionConfig config,
+    PreferencesRepository prefs,
   ) async {
     final String resolved = config.resolveBackend(
       embeddedSupported: _supportsEmbeddedTorrent(),
     );
-    final String installationId = await prefsRepo
+    final String installationId = await prefs
         .ensureVideoDownloadEmbeddedInstallationId();
     return buildVideoDownloadBackendIdentity(
       config: config,
@@ -9975,7 +10030,7 @@ class AppModel
       prefsRepo.qbConnectionConfig,
     );
     return VideoDownloadBackendTarget(
-      identity: await _currentVideoDownloadBackendIdentity(config),
+      identity: await _currentVideoDownloadBackendIdentity(config, prefsRepo),
       category: config.category,
     );
   }
@@ -10106,63 +10161,163 @@ class AppModel
     );
   }
 
-  Future<void> _startVideoDownloadPipeline() async {
-    if (_videoDownloadPipelineService != null) return;
+  /// 起 [launch] 那一代的下载流水线运行时（已有一套就什么都不做）。只经
+  /// `launch.lane` 调用：同一代里的启动与重建一次只跑一个。
+  ///
+  /// 两段：先异步准备不握连接的来源 client（[prepareVideoDownloadProviders]），再在
+  /// [OwnedSlot.obtain] 的工厂里**同步**构造握连接的全部对象——登记被拒（准备途中这一代
+  /// 开始关闭）时工厂不会执行，准备好的 client 当场关掉，什么都不留。
+  Future<void> _startVideoDownloadPipelineRuntime(
+    _VideoDownloadPipelineLaunch launch,
+  ) async {
+    if (_videoDownloadPipelineRuntime != null) return;
+    final DatabaseSession session = launch.session;
+    final PreferencesRepository prefs = launch.prefs;
+    final Future<VideoDownloadProviderSet> preparing =
+        prepareVideoDownloadProviders(prefs);
+    final VideoDownloadProviderSet providers;
+    try {
+      providers = await session.whileOpen(preparing);
+    } on DatabaseSessionClosedException {
+      // 这一代在准备途中开始关闭：还在路上的那批 client 没人要了，落地后当场关。
+      unawaited(
+        preparing.then<void>(
+          (VideoDownloadProviderSet abandoned) => abandoned.close(),
+          onError: (Object _, StackTrace _) {},
+        ),
+      );
+      rethrow;
+    }
+    bool adopted = false;
+    final VideoDownloadPipelineRuntime runtime;
+    try {
+      runtime = _videoDownloadPipelineRuntimeSlot.obtain(session, () {
+        final VideoDownloadPipelineRuntime built =
+            _buildVideoDownloadPipelineRuntime(session, prefs, providers);
+        adopted = true;
+        return built;
+      });
+    } finally {
+      if (!adopted) providers.close();
+    }
+    // 钩子之前入库的任务里的 CD 从没交过：启动补交一遍（幂等，已覆盖的目录不再登记）。
+    unawaited(_replayReleaseAudioHandOff(runtime.pipeline));
+    // 上次没跑完的「转录后入库」任务从断点续跑（转录进度落在 ASR 服务自己的
+    // 任务目录里）。没有 ASR 的平台不建队列。
+    if (isAsrSupported) unawaited(audiobookTranscribeImportQueue.load());
+    // BrowsePage may have rendered while this fire-and-forget runtime was
+    // still starting. Publish the new service identity so its cached resource
+    // dependencies are rebuilt instead of remaining permanently unavailable.
+    notifyListeners();
+  }
+
+  /// 下载流水线运行时的外部来源 client（资源站 + 字幕站），按 [prefs] 当时的配置建。
+  /// 不碰数据库。中途失败时已建好的那一半当场关掉。
+  @protected
+  @visibleForTesting
+  Future<VideoDownloadProviderSet> prepareVideoDownloadProviders(
+    PreferencesRepository prefs,
+  ) async {
     final List<TorznabIndexerConfig> torznabIndexers =
-        prefsRepo.videoResourceTorznabConfigs;
+        prefs.videoResourceTorznabConfigs;
     // 没有内置 BT 站：资源来源只有用户添加的 BT 站（每个启用站点一个 provider，
     // 装配点在引擎 createBtSiteResourceProviders，与无头服务端同一份）和 Torznab。
     // 改站点配置走 [setBtSites]，它会重建整条运行时。Torznab 没有启用的索引器
     // 就不是一个源，判据见 [torznabHasEnabledIndexer]（BUG-2818）。
     final List<VideoResourceProvider> resourceProviders =
-        <VideoResourceProvider>[
-          ...await createBtSiteResourceProviders(
-            prefsRepo.btSites,
-            createDownloadHttpClient,
+        <VideoResourceProvider>[];
+    try {
+      resourceProviders.addAll(
+        await createBtSiteResourceProviders(
+          prefs.btSites,
+          createDownloadHttpClient,
+        ),
+      );
+      if (torznabHasEnabledIndexer(torznabIndexers)) {
+        resourceProviders.add(
+          TorznabClient(
+            indexers: torznabIndexers,
+            client: await createDownloadHttpClient(),
+            closesClient: true,
           ),
-          if (torznabHasEnabledIndexer(torznabIndexers))
-            TorznabClient(
-              indexers: torznabIndexers,
-              client: await createDownloadHttpClient(),
-              closesClient: true,
-            ),
-        ];
-    // 字幕来源的装配判据在 [createConfiguredVideoSubtitleProviders] 一处（浏览器
-    // 扩展的查字幕桥用的是同一份工厂，不再自己判「哪家算配好了」）。
-    final List<VideoSubtitleProvider> subtitleProviders =
-        await createConfiguredVideoSubtitleProviders(
-          prefs: prefsRepo,
-          httpClientFactory: createDownloadHttpClient,
-          supportRootProvider: AppPaths.supportRootDirectory,
         );
-    final VideoResourceRegistry resources = VideoResourceRegistry(
-      resourceProviders,
-    );
-    final VideoSubtitleRegistry subtitles = VideoSubtitleRegistry(
-      subtitleProviders,
-    );
+      }
+      // 字幕来源的装配判据在 [createConfiguredVideoSubtitleProviders] 一处（浏览器
+      // 扩展的查字幕桥用的是同一份工厂，不再自己判「哪家算配好了」）。
+      final List<VideoSubtitleProvider> subtitleProviders =
+          await createConfiguredVideoSubtitleProviders(
+            prefs: prefs,
+            httpClientFactory: createDownloadHttpClient,
+            supportRootProvider: AppPaths.supportRootDirectory,
+          );
+      return VideoDownloadProviderSet(
+        resources: VideoResourceRegistry(resourceProviders),
+        subtitles: VideoSubtitleRegistry(subtitleProviders),
+      );
+    } catch (_) {
+      VideoResourceRegistry(resourceProviders).close();
+      rethrow;
+    }
+  }
+
+  /// 构造 [session] 这一代的整套下载流水线运行时。**同步**，只在
+  /// [_videoDownloadPipelineRuntimeSlot] 的 `obtain` 工厂里调用；连接只取
+  /// `session.database`、偏好只用 [prefs]。中途抛错时已建好的部分逆序收掉，不留半套。
+  VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(
+    DatabaseSession session,
+    PreferencesRepository prefs,
+    VideoDownloadProviderSet providers,
+  ) {
+    final FushiDatabase db = session.database;
+    // 已建好、还没交给运行时对象的部分：后面的构造抛错时逆序收掉。
+    final List<void Function()> undo = <void Function()>[];
+    try {
+      return _assembleVideoDownloadPipelineRuntime(
+        session,
+        db,
+        prefs,
+        providers,
+        undo,
+      );
+    } catch (_) {
+      for (final void Function() step in undo.reversed) {
+        step();
+      }
+      rethrow;
+    }
+  }
+
+  /// [_buildVideoDownloadPipelineRuntime] 的构造本体；每建好一个要收尾的对象就把它的收尾
+  /// 记进 [undo]。
+  VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(
+    DatabaseSession session,
+    FushiDatabase db,
+    PreferencesRepository prefs,
+    VideoDownloadProviderSet providers,
+    List<void Function()> undo,
+  ) {
+    final VideoResourceRegistry resources = providers.resources;
+    final VideoSubtitleRegistry subtitles = providers.subtitles;
     final String configuredTmdbKey =
-        prefsRepo.getPref(kVideoScraperTmdbApiKeyPref, defaultValue: '')
-            as String;
-    final String preferredLanguage = prefsRepo.jimakuDefaultLanguage.trim();
-    _videoSubtitleBackfillService = VideoSubtitleBackfillService(
+        prefs.getPref(kVideoScraperTmdbApiKeyPref, defaultValue: '') as String;
+    final String preferredLanguage = prefs.jimakuDefaultLanguage.trim();
+    final VideoSubtitleBackfillService backfill = VideoSubtitleBackfillService(
       registry: subtitles,
       subtitleAligner: alignDownloadedSubtitle,
       preferredLanguages: <String>[
         if (preferredLanguage.isNotEmpty) preferredLanguage,
       ],
-      defaultContentLanguage: prefsRepo.defaultContentLanguage,
+      defaultContentLanguage: prefs.defaultContentLanguage,
       // 真下载前由 AI 在候选里挑先下哪几条；提供商每次调用时现解析，未指派 / 失败
       // 都退回本地顺序（见 aiSubtitleBackfillReorder）。
       aiReorder: aiSubtitleBackfillReorder(
-        resolveProvider: () =>
-            isPreferencesReady ? resolveVideoSearchAiProvider(prefsRepo) : null,
+        resolveProvider: () => resolveVideoSearchAiProvider(prefs),
       ),
     );
     final VideoSourceScrapeCoordinator scrape = VideoSourceScrapeCoordinator(
-      database: database,
+      database: db,
       config: VideoSourceScrapeGlobalConfig.fromPreferences(
-        prefsRepo,
+        prefs,
         resolvedTmdbApiKey: resolveTmdbApiKey(configuredTmdbKey),
         uiLocaleTag: appLocale.toLanguageTag(),
       ),
@@ -10170,32 +10325,34 @@ class AppModel
       enableOfflineTitleIndex: true,
       // 歧义 / 查无交 AI 协助；顾问每次现取指派，未指派时完全不问 AI。判定缓存
       // 按能力键分，这个协调器终身持有也不会沿用换提供商之前的结论。
-      aiIdentityAdvisor: PreferencesAiVideoIdentityAdvisor(prefsRepo),
+      aiIdentityAdvisor: PreferencesAiVideoIdentityAdvisor(prefs),
       // 刮削完成 → 给仍缺字幕的视频补字幕。刮削是全仓唯一解析出规范身份
       // （AniDB 主身份 + TMDB/AniList crossref + 原名）的地方，而字幕准确率几乎完全取决于身份准不准
       // ——不接这一刀，播放页只能拿文件名里的中文译名去 AniList 现猜。
       onWorkScraped: _backfillSubtitlesForScrapedWork,
     );
-    _videoResourceRegistry = resources;
-    _videoSubtitleRegistry = subtitles;
-    _videoDownloadScrapeCoordinator = scrape;
+    undo.add(scrape.close);
+    final VideoDownloadBackendCache backend = VideoDownloadBackendCache();
+    undo.add(backend.close);
     final VideoDownloadPipelineService pipeline = VideoDownloadPipelineService(
-      database: database,
+      database: db,
       resourceRegistry: resources,
       subtitleRegistry: subtitles,
       subtitleAligner: alignDownloadedSubtitle,
       preferredSubtitleLanguages: <String>[
         if (preferredLanguage.isNotEmpty) preferredLanguage,
       ],
-      defaultContentLanguage: prefsRepo.defaultContentLanguage,
+      defaultContentLanguage: prefs.defaultContentLanguage,
       // 按作品的字幕语言：读字幕工作台 / AI 下载写的每系列记忆，键与导入落库的
       // 合集名同源；没记过就走上面的全局默认语言链。
       subtitleLanguageResolver: _resolveVideoDownloadSubtitleLanguage,
       // 现读偏好：设置里一改，还没拿到文件表的任务就按新值跳过特典。
-      skipDownloadExtras: () => prefsRepo.videoDownloadSkipExtras,
-      backendResolver: _resolveVideoDownloadBackend,
+      skipDownloadExtras: () => prefs.videoDownloadSkipExtras,
+      backendResolver: (VideoDownloadJobRow job) =>
+          _resolveVideoDownloadBackend(job, prefs, backend),
       scrapeCoordinator: scrape,
-      onBackendTaskAdded: _checkpointEmbeddedVideoDownload,
+      onBackendTaskAdded: (VideoDownloadJobRow job) =>
+          _checkpointEmbeddedVideoDownload(job, session),
       // 手动添加任务（下载页「添加任务」）：非视频内容整包交发现导入执行器
       // 按域入库；.torrent 元数据落 app 目录随任务持久化。
       discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
@@ -10212,57 +10369,56 @@ class AppModel
       defaultTargetSourceId: _defaultVideoDownloadSourceId,
       // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
       onDiscCollectionImported: (int collectionId, String discRootPath) =>
-          applyBlurayDiscCollectionArtwork(
-            database,
-            collectionId,
-            discRootPath,
-          ),
+          applyBlurayDiscCollectionArtwork(db, collectionId, discRootPath),
       // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
       // 自动扫描时这些音频永远进不了音乐库）。
       onReleaseAudioImported: (MediaSourceRow source, List<String> audio) =>
           adoptDownloadedReleaseAudio(
-            db: database,
-            intake: MusicAudioIntake(database),
+            db: db,
+            intake: MusicAudioIntake(db),
             source: source,
             audioPaths: audio,
           ),
       // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
       onReleaseCompanionsRelocated: (List<String> movedFrom) =>
           rescanMusicSourcesOfMovedFiles(
-            db: database,
+            db: db,
             movedFromPaths: movedFrom,
             rescan: (MediaSourceRow source) => SourceLibraryScanner(
-              database,
+              db,
               transcribeAudiobook: null,
             ).scan(source),
           ),
     )..start();
-    _videoDownloadPipelineService = pipeline;
-    // 钩子之前入库的任务里的 CD 从没交过：启动补交一遍（幂等，已覆盖的目录不再登记）。
-    unawaited(_replayReleaseAudioHandOff(pipeline));
-    // 上次没跑完的「转录后入库」任务从断点续跑（转录进度落在 ASR 服务自己的
-    // 任务目录里）。没有 ASR 的平台不建队列。
-    if (isAsrSupported) unawaited(audiobookTranscribeImportQueue.load());
-    _videoDownloadKeepAlive = VideoDownloadJobsKeepAliveBinding(
-      database.watchVideoDownloadJobs(),
-    );
-    _videoDownloadSubscriptionService = VideoDownloadSubscriptionService(
-      database: database,
-      resourceRegistry: resources,
-      enqueue: pipeline.enqueue,
-      autoDisableAfterDays: () =>
-          readVideoDownloadSubscriptionAutoDisableDays(prefsRepo),
-    )..start();
+    undo.add(() => unawaited(pipeline.dispose()));
+    final VideoDownloadJobsKeepAliveBinding keepAlive =
+        VideoDownloadJobsKeepAliveBinding(db.watchVideoDownloadJobs());
+    undo.add(() => unawaited(keepAlive.dispose()));
+    final VideoDownloadSubscriptionService subscriptions =
+        VideoDownloadSubscriptionService(
+          database: db,
+          resourceRegistry: resources,
+          enqueue: pipeline.enqueue,
+          autoDisableAfterDays: () =>
+              readVideoDownloadSubscriptionAutoDisableDays(prefs),
+        )..start();
+    undo.add(() => unawaited(subscriptions.dispose()));
     // 下载那一刻没搜到字幕的分集，过几小时再找（连载番字幕常晚一两天上传）。
     // 起管线时立刻看一轮：移动端很少连续前台 30 分钟，只靠周期首轮基本触发不到。
-    _downloadSubtitleRetryTimer?.cancel();
-    _downloadSubtitleRetryTimer = startDownloadSubtitleRetryLoop(
-      () => unawaited(_retryDownloadSubtitles()),
+    final Timer subtitleRetryTimer = startDownloadSubtitleRetryLoop(
+      () => unawaited(_retryDownloadSubtitles(db, backfill)),
     );
-    // BrowsePage may have rendered while this fire-and-forget runtime was
-    // still starting. Publish the new service identity so its cached resource
-    // dependencies are rebuilt instead of remaining permanently unavailable.
-    notifyListeners();
+    return VideoDownloadPipelineRuntime(
+      pipeline: pipeline,
+      subscriptions: subscriptions,
+      keepAlive: keepAlive,
+      subtitleBackfill: backfill,
+      providers: providers,
+      scrape: scrape,
+      backend: backend,
+      subtitleRetryTimer: subtitleRetryTimer,
+      drainTimeout: () => session.drainTimeout,
+    );
   }
 
   Future<void> _replayReleaseAudioHandOff(
@@ -10327,53 +10483,64 @@ class AppModel
   /// 外部来源、凭据、字幕语言或网络代理变化后重建 provider runtime。持久任务
   /// 和订阅均留在 Drift；旧 worker 先释放 lease/连接，再由新配置立即对账恢复。
   ///
-  /// BUG-1738：门闩看 [_videoDownloadPipelineRuntimeWanted]（意图）而不是
-  /// service 是否存在（结果）——后者会把「上次重启失败」冻结成永久死亡。重启
-  /// 失败记日志后返回，service 留 null，但 wanted 仍为 true，下一次设置变更
-  /// 就能救活。
+  /// BUG-1738：门闩看「这一代要不要运行时」（意图，[_videoDownloadPipelineLaunchSlot]）
+  /// 而不是 service 是否存在（结果）——后者会把「上次重启失败」冻结成永久死亡。重启失败
+  /// 记日志后返回，运行时槽位空着，但意图还在，下一次设置变更就能救活。
+  ///
+  /// 重建排在这一代的队列里（[SessionLane]）：并发的两次设置变更先后各重建一次，后一次
+  /// 一定用上最新配置，不会各建一套。这一代在重建途中开始关闭时，重建停在当时那个 await
+  /// 上，不会在正在关的连接上再建一套。
   Future<void> reloadVideoDownloadPipelineRuntime() async {
     // 查字幕（工作台 / 扩展桥）那套按需建的 registry 必须先作废，且**在 wanted
     // 门闩之前**：关掉下载模块的用户永远不满足门闩，但他改 Jimaku key /
     // OpenSubtitles 配置时同样得立刻用上新凭据（这里是所有字幕来源设置项的共同
     // 汇合点）。
     _disposeOnDemandSubtitleRegistry();
-    if (!_videoDownloadPipelineRuntimeWanted) return;
-    await _disposeVideoDownloadPipelineRuntime();
-    notifyListeners();
-    try {
-      await _startVideoDownloadPipeline();
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'AppModel.reloadVideoDownloadPipelineRuntime',
-        e,
-        stack,
-      );
-    }
-    notifyListeners();
+    final _VideoDownloadPipelineLaunch? launch =
+        _videoDownloadPipelineLaunchSlot.valueOrNull;
+    if (launch == null) return;
+    final DatabaseSession session = launch.session;
+    await launch.lane.run(() async {
+      // 旧 worker 的收尾不受这一代关闭打断：必须等它真的放掉 lease / 连接。
+      await _videoDownloadPipelineRuntimeSlot.release();
+      if (!session.isOpen) return;
+      notifyListeners();
+      try {
+        await _startVideoDownloadPipelineRuntime(launch);
+      } catch (e, stack) {
+        // 这一代在重建途中开始关闭：不是失败（见 [ensureAnimeDownloadServiceRunning]）。
+        if (e is DatabaseSessionClosedException && !session.isOpen) return;
+        ErrorLogService.instance.log(
+          'AppModel.reloadVideoDownloadPipelineRuntime',
+          e,
+          stack,
+        );
+      }
+      notifyListeners();
+    });
   }
 
   Future<VideoDownloadBackendBinding?> _resolveVideoDownloadBackend(
     VideoDownloadJobRow job,
+    PreferencesRepository prefs,
+    VideoDownloadBackendCache cache,
   ) async {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
+      prefs.qbConnectionConfig,
     );
     final VideoDownloadBackendIdentity identity;
     try {
-      identity = await _currentVideoDownloadBackendIdentity(config);
+      identity = await _currentVideoDownloadBackendIdentity(config, prefs);
     } on VideoDownloadBackendUnavailable catch (error) {
       throw VideoDownloadPipelineActionRequired(error.message);
     }
     final String cacheKey =
         '${encodeQbConnectionConfig(config)}\u0000'
         '${identity.fingerprint}';
-    if (_videoDownloadBackend == null ||
-        _videoDownloadBackendCacheKey != cacheKey) {
-      _videoDownloadBackend?.close();
-      _videoDownloadBackend = _createExactTorrentBackend(config);
-      _videoDownloadBackendCacheKey = cacheKey;
-    }
-    final TorrentBackend? backend = _videoDownloadBackend;
+    final TorrentBackend? backend = cache.resolve(
+      cacheKey,
+      () => _createExactTorrentBackend(config),
+    );
     if (backend == null) return null;
     final List<VideoDownloadPathMapping> mappings =
         downloadPathMappingsForProfile(identity.profileId);
@@ -10382,36 +10549,6 @@ class AppModel
       identity: identity,
       pathMappings: mappings,
     );
-  }
-
-  Future<void> _disposeVideoDownloadPipelineRuntime({
-    Duration? pipelineDrainTimeout,
-  }) async {
-    _downloadSubtitleRetryTimer?.cancel();
-    _downloadSubtitleRetryTimer = null;
-    final VideoDownloadJobsKeepAliveBinding? keepAlive =
-        _videoDownloadKeepAlive;
-    _videoDownloadKeepAlive = null;
-    if (keepAlive != null) await keepAlive.dispose();
-    final VideoDownloadSubscriptionService? subscriptions =
-        _videoDownloadSubscriptionService;
-    _videoDownloadSubscriptionService = null;
-    if (subscriptions != null) await subscriptions.dispose();
-    final VideoDownloadPipelineService? pipeline =
-        _videoDownloadPipelineService;
-    _videoDownloadPipelineService = null;
-    if (pipeline != null) {
-      await pipeline.dispose(drainTimeout: pipelineDrainTimeout);
-    }
-    _videoResourceRegistry?.close();
-    _videoResourceRegistry = null;
-    _videoSubtitleRegistry?.close();
-    _videoSubtitleRegistry = null;
-    _videoDownloadScrapeCoordinator?.close();
-    _videoDownloadScrapeCoordinator = null;
-    _videoDownloadBackend?.close();
-    _videoDownloadBackend = null;
-    _videoDownloadBackendCacheKey = null;
   }
 
   /// TODO-1961-c+d：下载内容改名 / 移动（引擎侧动，做种不断；库路径同步迁移）。
@@ -10431,6 +10568,7 @@ class AppModel
           final VideoDownloadBackendIdentity identity =
               await _currentVideoDownloadBackendIdentity(
                 effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
+                prefsRepo,
               );
           return downloadPathMappingsForProfile(identity.profileId);
         },
@@ -10466,6 +10604,7 @@ class AppModel
         final VideoDownloadBackendIdentity identity =
             await _currentVideoDownloadBackendIdentity(
               effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
+              prefsRepo,
             );
         return downloadPathMappingsForProfile(identity.profileId);
       },
@@ -10500,15 +10639,28 @@ class AppModel
 
   /// 刷新 [_animeDownloadPlanIds]（resume 剪枝的真相源）并返回它。
   /// 返回值非空：调用过一次之后哨兵就不再是 null。
+  ///
+  /// 保留集合的一部分读自 [session] 这一代的库：这一代在读的途中开始关闭就抛
+  /// [DatabaseSessionClosedException]、不写字段——上一代读到一半的集合不会晚到一步盖掉
+  /// 下一代刚算好的那份（盖掉 = 下一次剪枝按旧集合删 resume）。
   Future<Set<String>> _refreshAnimeDownloadPlanIds(
     AnimeDownloadPlanStore store,
+    DatabaseSession session,
   ) async {
-    final List<AnimeDownloadPlan> plans = await store.loadAll();
+    final List<AnimeDownloadPlan> plans = await session.whileOpen(
+      store.loadAll(),
+    );
     final PeerTorrentLeaseStore? leases = _peerTorrentLeases;
+    final Set<String> resumeIds = await session.whileOpen(
+      loadEmbeddedTorrentResumeIds(session.database),
+    );
+    final Set<String> leased = leases == null
+        ? const <String>{}
+        : await session.whileOpen(leases.hashes());
     final Set<String> ids = <String>{
       for (final AnimeDownloadPlan plan in plans) plan.id.toLowerCase(),
-      ...await loadEmbeddedTorrentResumeIds(database),
-      if (leases != null) ...await leases.hashes(),
+      ...resumeIds,
+      ...leased,
     };
     _animeDownloadPlanIds = ids;
     return ids;
@@ -10521,7 +10673,12 @@ class AppModel
     // null 是「还没加载过」的哨兵，不能被局部集合顶掉（见字段注释）。
     if (ids != null) _animeDownloadPlanIds = <String>{...ids, ...hashes};
     final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    if (store != null) unawaited(_refreshAnimeDownloadPlanIds(store));
+    // 租约表是进程级的，变更可能落在两代之间：没有开着的一代就没有可读的任务表，下一代
+    // 启动时会整份重算。
+    final DatabaseSession? session = _session;
+    if (store != null && session != null && session.isOpen) {
+      unawaited(_refreshAnimeDownloadPlanIds(store, session));
+    }
   }
 
   /// 借给已配对设备的 BT 引擎（互联 host 的 `/api/torrent-engine`）。
@@ -11204,16 +11361,23 @@ class AppModel
   /// The pipeline persists `stage=download` only after this checkpoint. This
   /// closes the one-minute periodic-save gap where an unclean app exit could
   /// leave Drift tracking a torrent that the embedded engine cannot restore.
-  Future<void> _checkpointEmbeddedVideoDownload(VideoDownloadJobRow job) async {
+  ///
+  /// [session] 是发起这次投递的流水线所属的那一代。
+  Future<void> _checkpointEmbeddedVideoDownload(
+    VideoDownloadJobRow job,
+    DatabaseSession session,
+  ) async {
     if (job.backendKind != QbConnectionConfig.backendEmbedded) return;
     final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
     if (host == null) return;
     try {
       final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-      final Set<String> keepIds = store == null
-          ? await loadEmbeddedTorrentResumeIds(database)
-          : await _refreshAnimeDownloadPlanIds(store);
-      await host.saveResumeSnapshot(keepIds, force: true);
+      final Set<String> keepIds = await session.whileOpen(
+        store == null
+            ? loadEmbeddedTorrentResumeIds(session.database)
+            : _refreshAnimeDownloadPlanIds(store, session),
+      );
+      await session.whileOpen(host.saveResumeSnapshot(keepIds, force: true));
     } catch (e) {
       debugPrint('[torrent] post-enqueue resume checkpoint failed: $e');
     }
@@ -11221,18 +11385,27 @@ class AppModel
 
   /// TODO-1961-a：启动时按需恢复上次的内置引擎会话。
   /// 没有可恢复的种子就**不建 session**（见 BUG-1053）。
+  ///
+  /// 保留集合读自 [session] 这一代的库；这一代在途中开始关闭就停下（见
+  /// [DatabaseSession.whileOpen]），不拿上一代的集合去恢复 / 剪枝。
   Future<void> _restoreEmbeddedTorrentSession(
     AnimeDownloadPlanStore store,
+    DatabaseSession session,
   ) async {
     final String? resumeDir = _embeddedTorrentResumeDir;
     if (resumeDir == null || !_supportsEmbeddedTorrent()) return;
-    final Set<String> planIds = await _refreshAnimeDownloadPlanIds(store);
+    final Set<String> planIds = await session.whileOpen(
+      _refreshAnimeDownloadPlanIds(store, session),
+    );
     if (planIds.isEmpty) return;
     bool hasRestorable = false;
     try {
       final Directory dir = Directory(resumeDir);
-      if (!await dir.exists()) return;
-      await for (final FileSystemEntity entity in dir.list()) {
+      if (!await session.whileOpen(dir.exists())) return;
+      final List<FileSystemEntity> entries = await session.whileOpen(
+        dir.list().toList(),
+      );
+      for (final FileSystemEntity entity in entries) {
         if (entity is! File || !entity.path.endsWith('.resume')) continue;
         final String id = path
             .basenameWithoutExtension(entity.path)
@@ -11246,26 +11419,32 @@ class AppModel
       return;
     }
     if (!hasRestorable) return;
-    final EmbeddedTorrentHostClient? host = await _ensureEmbeddedTorrentHost();
+    final EmbeddedTorrentHostClient? host = await session.whileOpen(
+      _ensureEmbeddedTorrentHost(),
+    );
     // host 已经被别处（下载服务 tick）先建出来时，那次 open 可能因为计划 id
     // 还没加载而跳过了恢复（[EmbeddedTorrentHost.hasRestored] = false）。
     // 真相源到位了就在这里补做一次，别让「本次启动不续传」变成常态。
     if (host != null && !host.hasRestored) {
-      await host.restoreFromResume(planIds);
+      await session.whileOpen(host.restoreFromResume(planIds));
       // 这个防御性延迟恢复发生在 host 已应用用户配置之后；恢复出的活跃下载
       // 需要立即重开 discovery，不能等下一次维护 tick。
-      await host.reconcileNetworkDiscoveryState();
+      await session.whileOpen(host.reconcileNetworkDiscoveryState());
     }
   }
 
   /// TODO-1961-a：周期性把 resume data 落盘（host 内部按
   /// [EmbeddedTorrentHost.resumeSaveInterval] 节流，这里每 tick 调是安全的）。
-  Future<void> _saveEmbeddedTorrentResume() async {
+  /// [session] 是发起这一 tick 的下载服务所属的那一代。
+  Future<void> _saveEmbeddedTorrentResume(DatabaseSession session) async {
     final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
     final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
     if (host == null || store == null) return;
     try {
-      await host.saveResumeSnapshot(await _refreshAnimeDownloadPlanIds(store));
+      final Set<String> keepIds = await session.whileOpen(
+        _refreshAnimeDownloadPlanIds(store, session),
+      );
+      await session.whileOpen(host.saveResumeSnapshot(keepIds));
     } catch (e) {
       // 保存失败不打断下载轮询（下轮再试），但必须留痕：resume 长期写不进去
       // 等于「重启后所有下载蒸发」，静默吞掉用户和开发者都看不见。
@@ -16618,6 +16797,16 @@ String youtubeMineAbortMessage(String? abortReason) {
         '\n原因：$reason';
   }
   return 'YouTube 制卡失败：$reason';
+}
+
+/// 「某一代要下载流水线运行时」的登记项：那一代、它开始时的偏好仓库、它的启动 / 重建队列。
+final class _VideoDownloadPipelineLaunch {
+  _VideoDownloadPipelineLaunch(this.session, this.prefs)
+    : lane = SessionLane(session);
+
+  final DatabaseSession session;
+  final PreferencesRepository prefs;
+  final SessionLane lane;
 }
 
 class _AppModelRemoteLookupService

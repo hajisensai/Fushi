@@ -14,6 +14,9 @@ import 'package:test/test.dart';
 /// 3. `app_model.dart` 里的 `??=` 懒建缓存与 [_lazyCacheBaseline] 相同：新的懒建缓存一律用
 ///    `OwnedSlot`（写槽位与登记是同一步），不再新写 `_x ??= X(database: database)` 这种
 ///    「建了却没人收、换库后还握着旧连接」的裸字段。
+/// 4. `app_model.dart` 里可变的私有缓存字段（可空 / `late` 非 final）与
+///    [_mutableFieldBaseline] 相同：第 3 道只认 `??=` 一种写法，这一道按字段声明卡，
+///    `if (_x == null) _x = …`、initialise 里直接赋值都挡得住。
 const List<String> _disposeBaseline = <String>[
   'unawaited(_session?.detach());',
   'unawaited(_processLifetime.close());',
@@ -123,6 +126,120 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   '_remoteLookupHttpClient': 1,
   '_extensionApiCore': 1,
 };
+
+/// `app_model.dart` 里现存的「可变的私有缓存字段」：可空类型的（`T? _x;` / `T? _x = …;`）
+/// 与 `late` 非 final 的（`late T _x;`）。`??=` 棘轮只认得一种写法——
+/// `if (_x == null) _x = X(database)`、在 initialise 里直接给 late 字段赋值的绑库对象它
+/// 都看不见；这一道按**字段声明**卡，怎么赋值都一样。握着某一代连接（或它的仓库）的新
+/// 缓存一律用 `OwnedSlot`，进程级的用 `OwnedSlot.obtain(_processLifetime, …)`；确实只是
+/// 一个普通状态位时才往这里加。
+const List<String> _mutableFieldBaseline = <String>[
+  '_session',
+  '_relaySrsNoteWriter',
+  '_prefsRepo',
+  '_systemNotifier',
+  '_updateCheckScheduler',
+  '_usageHeartbeat',
+  '_trackingPluginManager',
+  '_trackingPluginProviders',
+  '_appleMusicRatingsClient',
+  '_musicLyricsLive',
+  '_musicFavorites',
+  '_musicStudy',
+  '_musicPluginManager',
+  '_musicPluginRelay',
+  '_dictImportManager',
+  '_fileExportManager',
+  '_localAudioManagerOrNull',
+  '_packageInfo',
+  '_initInFlight',
+  '_initError',
+  '_downgradeError',
+  '_unrecoverableDbError',
+  '_legacySchemaError',
+  '_dataRootUnavailable',
+  '_cacheManager',
+  '_emojiRegexInstance',
+  '_dataRootMigrationFailure',
+  '_dataRootMigrationFailureHint',
+  '_backupImportPhase',
+  '_backupImportMessage',
+  '_appPaths',
+  '_temporaryDirectory',
+  '_appDirectory',
+  '_databaseDirectory',
+  '_libraryContentAudit',
+  '_dictionaryResourceDirectory',
+  '_browserDirectory',
+  '_thumbnailsDirectory',
+  '_exportDirectory',
+  '_webArchiveDirectory',
+  '_alternateExportDirectory',
+  '_dictionaryImportWorkingDirectory',
+  '_dictFormatUpgradeRunning',
+  '_currentMediaSource',
+  '_currentMediaItem',
+  '_cachedFontChainLocale',
+  '_cachedFontChainSource',
+  '_subtitleFontFamily',
+  '_overrideDictionaryColor',
+  '_overrideDictionaryTheme',
+  '_browserExtensionPopupCss',
+  '_animeDownloadPlanStore',
+  '_animeDownloadSubscriptionStore',
+  '_mihonRuntime',
+  '_mihonRuntimeExitShutdown',
+  '_mihonRuntimeShutdown',
+  '_onDemandSubtitleRegistry',
+  '_embeddedTorrentExitFlush',
+  '_trackerSubscriptionService',
+  '_embeddedTorrentSaveRoots',
+  '_downloadDefaultSaveRoot',
+  '_embeddedTorrentResumeDir',
+  '_animeDownloadPlanIds',
+  '_peerTorrentLeases',
+  '_downloadSaveRootIssue',
+  '_downloadSaveRootRejectedPath',
+  '_torrentNetworkTimer',
+  '_torrentDhtRunningSince',
+  '_downloadSaveRootProbed',
+  '_animeDownloadServiceStarting',
+  '_animeDownloadServiceStartingSession',
+  '_audiobookMaterialService',
+  '_remoteDictionaryLookupClient',
+  '_remoteDictionaryLookupDatabase',
+  '_remoteDictionaryLookupHttpClient',
+  '_remoteDictionaryCatalogLifecycle',
+  '_publishedWorkSession',
+  '_mirroredWorkSession',
+  '_remoteLookupHttpClient',
+  '_yomitanServerManager',
+  '_browserVideoStudyBridge',
+  '_srsAnkiConnectEndpoint',
+  '_extensionApiCore',
+  '_browserExtensionBuild',
+  '_browserExtensionLastSeenAt',
+  '_browserExtensionReportedAt',
+  '_whatsNew',
+];
+
+/// 成员缩进（两格）上的可空私有字段声明。
+final RegExp _nullableFieldDeclaration = RegExp(
+  r'^  (?:static )?(?:late )?(?!final |const )[A-Za-z_][\w<>,.? ()]*\? (_\w+)(?:;| =)',
+);
+
+/// 成员缩进上的 `late` 非 final 私有字段声明。
+final RegExp _lateFieldDeclaration = RegExp(
+  r'^  (?:static )?late (?!final )[A-Za-z_][\w<>,.? ()]* (_\w+);',
+);
+
+List<String> _mutableFields(String source) => <String>[
+  for (final String line in source.split('\n'))
+    if ((_nullableFieldDeclaration.firstMatch(line) ??
+            _lateFieldDeclaration.firstMatch(line))
+        case final RegExpMatch m)
+      m.group(1)!,
+];
 
 String _appModelSource() => File(
   'lib/src/models/app_model.dart',
@@ -275,6 +392,46 @@ void main() {
     ]) {
       expect(_handWrittenTeardown.hasMatch(line), isTrue, reason: line);
     }
+  });
+
+  test('AppModel 的可变私有缓存字段只减不增：不管怎么赋值，新的绑库缓存都得用 OwnedSlot', () {
+    final Map<String, int> actual = _counts(_mutableFields(source));
+    final Map<String, int> baseline = _counts(_mutableFieldBaseline);
+    expect(
+      _surplus(actual, baseline),
+      isEmpty,
+      reason:
+          '新的可空 / late 私有字段：握着某一代连接（或它的仓库、它的服务）就用 '
+          'OwnedSlot（写槽位与登记是同一步，随那一代清空），进程级的用 '
+          'OwnedSlot.obtain(_processLifetime, …)',
+    );
+    expect(
+      _surplus(baseline, actual),
+      isEmpty,
+      reason: '这些字段已经迁走：把它们从 _mutableFieldBaseline 删掉，让棘轮收紧',
+    );
+  });
+
+  test('字段棘轮自检：认得出各种写法的可变缓存字段，不把 getter / final / 局部变量算进去', () {
+    const String sample = '''
+  VideoDownloadPipelineService? _pipeline;
+  TorrentBackend? _backend = null;
+  late DictionaryImportManager _dictImportManager;
+  static Map<String, List<int>>? _cache;
+  void Function()? _callback;
+  late final OwnedSlot<Foo> _fooSlot = OwnedSlot<Foo>('foo', (Foo _) {});
+  final Foo? _fixed = null;
+  Foo? get _viaSlot => _fooSlot.valueOrNull;
+  bool _running = false;
+    final Foo? _local = bar();
+''';
+    expect(_mutableFields(sample), <String>[
+      '_pipeline',
+      '_backend',
+      '_dictImportManager',
+      '_cache',
+      '_callback',
+    ]);
   });
 
   test('AppModel 的 ??= 懒建缓存只减不增：新的缓存字段用 OwnedSlot', () {

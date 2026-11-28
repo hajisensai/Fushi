@@ -99,13 +99,25 @@ void main() {
         contains('Future<void> dispose({Duration? drainTimeout}) async {'),
         reason: 'dispose 要能把「不设上界」传下去',
       );
+      // 运行时收尾时现读这一代关闭时调用方给的上界：运行时对象拿到的是「现读」的闭包，
+      // 收尾里把它原样交给管线。握连接的对象只在登记槽位的工厂里构造、登记在它那一代上
+      // 由 test/models/video_download_pipeline_runtime_generation_test.dart（行为）与
+      // test/models/download_start_generation_guard_test.dart（结构）守着。
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       expect(
         appModel,
-        contains('pipelineDrainTimeout: session.drainTimeout,'),
+        contains('drainTimeout: () => session.drainTimeout,'),
         reason: '管线运行时的收尾现读这一代关闭时调用方给的上界',
+      );
+      final String runtime = File(
+        'lib/src/media/downloads/video_download_pipeline_runtime.dart',
+      ).readAsStringSync();
+      expect(
+        runtime,
+        contains('await pipeline.dispose(drainTimeout: _drainTimeout());'),
+        reason: '上界原样传给管线，不在运行时里写死',
       );
     });
   });

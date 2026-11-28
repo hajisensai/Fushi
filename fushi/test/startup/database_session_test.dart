@@ -427,6 +427,144 @@ void main() {
     });
   });
 
+  group('DatabaseSession.whileOpen（替这一代跑的多步流程）', () {
+    test('这一代开着：原样交出结果与错误', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+
+      expect(await session.whileOpen(Future<int>.value(7)), 7);
+      await expectLater(
+        session.whileOpen(Future<int>.error(StateError('boom'))),
+        throwsStateError,
+      );
+      await session.close();
+    });
+
+    for (final String boundary in <String>['close', 'detach']) {
+      test('$boundary 开始的那一刻，卡在 await 上的流程就停下：后面的步骤一行都不跑', () async {
+        final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+        final DatabaseSession session = _session(db);
+        final Completer<void> hung = Completer<void>();
+        final List<String> steps = <String>[];
+        Future<void> flow() async {
+          steps.add('before');
+          await session.whileOpen(hung.future);
+          steps.add('after');
+        }
+
+        final Future<void> running = flow();
+        final Future<void> expectation = expectLater(
+          running,
+          throwsA(isA<DatabaseSessionClosedException>()),
+        );
+        final Future<void> closing = boundary == 'close'
+            ? session.close()
+            : session.detach();
+        await expectation;
+        await closing;
+        // 被等的那一步之后才落地：结果丢弃，流程不会「复活」。
+        hung.complete();
+        await pumpEventQueue();
+
+        expect(steps, <String>['before']);
+        if (boundary == 'detach') await db.close();
+      });
+    }
+
+    test('已经在关：直接抛，被丢下的操作的错误不会变成未处理的异步错误', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      await session.close();
+
+      await expectLater(
+        session.whileOpen(Future<int>.error(StateError('late'))),
+        throwsA(isA<DatabaseSessionClosedException>()),
+      );
+      await pumpEventQueue();
+    });
+
+    test('关闭不等被放弃的操作：挂死的那一步不会把关库拖住', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final Completer<void> never = Completer<void>();
+      final Future<void> waiting = session.whileOpen(never.future);
+      final Future<void> expectation = expectLater(
+        waiting,
+        throwsA(isA<DatabaseSessionClosedException>()),
+      );
+
+      await session.close();
+      await expectation;
+
+      expect(db.closeCalls, 1);
+    });
+  });
+
+  group('SessionLane（一代之内串行）', () {
+    test('排进来的操作一个接一个跑，不重叠；前一个抛错不挡后一个', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final SessionLane lane = SessionLane(session);
+      final List<String> events = <String>[];
+      final Completer<void> firstGate = Completer<void>();
+
+      final Future<void> first = lane.run(() async {
+        events.add('first:start');
+        await firstGate.future;
+        events.add('first:end');
+        throw StateError('first failed');
+      });
+      final Future<void> second = lane.run(() async {
+        events.add('second');
+      });
+      final Future<void> firstFails = expectLater(first, throwsStateError);
+      await pumpEventQueue();
+      expect(events, <String>['first:start']);
+
+      firstGate.complete();
+      await firstFails;
+      await second;
+
+      expect(events, <String>['first:start', 'first:end', 'second']);
+      await session.close();
+    });
+
+    test('这一代开始关闭后，还没轮到的与新排进来的操作都不执行；settled 等在飞的落地', () async {
+      final _RecordingDatabase db = _RecordingDatabase(<String>[]);
+      final DatabaseSession session = _session(db);
+      final SessionLane lane = SessionLane(session);
+      final List<String> events = <String>[];
+      final Completer<void> gate = Completer<void>();
+      session.own<SessionLane>(() => lane, (SessionLane l) async {
+        await l.settled();
+        events.add('lane settled');
+      }, label: 'lane');
+
+      final Future<void> inFlight = lane.run(() async {
+        events.add('inFlight:start');
+        await gate.future;
+        events.add('inFlight:end');
+      });
+      final Future<void> queued = lane.run(() async => events.add('queued'));
+      await pumpEventQueue();
+
+      final Future<void> closing = session.close();
+      final Future<void> late = lane.run(() async => events.add('late'));
+      await pumpEventQueue();
+      expect(db.closeCalls, 0, reason: '在飞的那一个还没落地，连接不能关');
+
+      gate.complete();
+      await Future.wait(<Future<void>>[inFlight, queued, late, closing]);
+
+      expect(events, <String>[
+        'inFlight:start',
+        'inFlight:end',
+        'lane settled',
+      ]);
+      expect(db.closeCalls, 1);
+    });
+  });
+
   group('ProcessLifetime', () {
     test('逆序收尾、每项恰好一次、关后不再接受登记', () async {
       final ProcessLifetime lifetime = ProcessLifetime(

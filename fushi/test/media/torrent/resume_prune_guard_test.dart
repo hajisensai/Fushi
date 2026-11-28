@@ -136,7 +136,9 @@ void main() {
 
       // needle 用赋值形式：方法名 `startAnimeDownloadService()` 自身就含子串
       // `AnimeDownloadService(`，直接找会命中函数签名（永远在最前面）。
-      final int refresh = body.indexOf('await _refreshAnimeDownloadPlanIds(');
+      final int refresh = body.indexOf(
+        'await session.whileOpen(_refreshAnimeDownloadPlanIds(',
+      );
       final int service = body.indexOf('_animeDownloadServiceSlot.obtain(');
       final int subscription = body.indexOf(
         '_animeDownloadSubscriptionServiceSlot.obtain(',
@@ -160,8 +162,16 @@ void main() {
 
     test('JSON 归档后 keepIds 继续合并 v78 未完成 embedded 旧任务', () {
       // loadEmbeddedTorrentResumeIds = Drift 任务行 + 当前来源（BUG-2776）。
+      // 读的是调用方那一代的库（`session.database`），并进保留集合。
+      final String refreshBody = methodBody(
+        appModel,
+        'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
+      );
       expect(
-        appModel.contains('...await loadEmbeddedTorrentResumeIds(database)'),
+        refreshBody.contains(
+              'loadEmbeddedTorrentResumeIds(session.database)',
+            ) &&
+            refreshBody.contains('...resumeIds,'),
         isTrue,
         reason:
             'Importer 会归档 plans JSON；若只读空 store，首次 host 恢复会把仍由 '
