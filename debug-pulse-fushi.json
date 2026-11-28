@@ -1,12 +1,142 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T21:25:59Z",
+ "generatedAt": "2026-11-28T22:44:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0ee5c408025697ae515ac6df785adfb8ee766809",
-  "seq": 33204
+  "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
+  "seq": 33260
  },
  "builds": [
+  {
+   "seq": 33203,
+   "version": "3.4.2",
+   "sha": "36b81e7e98550e4f7d1782e013ba4f37dd8a9b08",
+   "unknown": false,
+   "publishedAt": "2026-11-28T22:43:46Z",
+   "testflight": false,
+   "baseSeq": 33142,
+   "prs": [],
+   "direct": [
+    {
+     "sha": "36b81e7e98550e4f7d1782e013ba4f37dd8a9b08",
+     "subject": "docs(agent): repo-map 的服务端任务终态一句跟上 admin_task_outcomes 的按结果判"
+    },
+    {
+     "sha": "3991cf78672da063d6cc44071f43da28aab63c51",
+     "subject": "Merge remote-tracking branch 'origin/arch/ctl-eager-validation' into integration/arch-merge-2"
+    },
+    {
+     "sha": "04c4d8f28bde01b355fb2a5b4aa11596eb26b70b",
+     "subject": "Merge remote-tracking branch 'origin/arch/task-rewatch-on-resume' into integration/arch-merge-2"
+    },
+    {
+     "sha": "766805610bec324d7826b5b430c9bf1d17d8a120",
+     "subject": "Merge remote-tracking branch 'origin/arch/native-hard-deps' into integration/arch-merge-2"
+    },
+    {
+     "sha": "6988ba4c4237b06c664c909759c96da28089804f",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
+    },
+    {
+     "sha": "aa17d072432f692840bb0c92293f874a20fbb369",
+     "subject": "Merge remote-tracking branch 'origin/fix/interconnect-netmount-sync-io-linux' into integration/arch-merge-2"
+    },
+    {
+     "sha": "7db91db969318b923a0704d2db0d7652f5cd3b2b",
+     "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-lock-contention' into integration/arch-merge-2"
+    },
+    {
+     "sha": "1b915df63c6c54daa848f727e608476f52166e8c",
+     "subject": "Merge remote-tracking branch 'origin/arch/interconnect-gates' into integration/arch-merge-2"
+    },
+    {
+     "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
+     "subject": "Merge remote-tracking branch 'origin/arch/database-session' into integration/arch-merge-2"
+    },
+    {
+     "sha": "ca591b3d32603175973b1596f65bc40ce6d277cc",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
+    },
+    {
+     "sha": "9d348dddb0880ff8aabc06c143bc8644b6e5591e",
+     "subject": "Merge remote-tracking branch 'origin/arch/pref-credential-shape' into integration/arch-merge-2"
+    },
+    {
+     "sha": "63b95f35857f8f3c9ca1f14a9f6b3f8743b828a9",
+     "subject": "Merge remote-tracking branch 'origin/arch/remove-hidden-design-systems' into integration/arch-merge-2"
+    },
+    {
+     "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
+     "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
+    },
+    {
+     "sha": "4d26cd12f8532d321a8b30b083be1d5d7e35b86e",
+     "subject": "Merge remote-tracking branch 'origin/arch/native-crate-registry' into integration/arch-merge-1"
+    },
+    {
+     "sha": "ba6202930aa70823758f7945ed07b52f3997be7d",
+     "subject": "Merge remote-tracking branch 'origin/arch/storage-area-registry' into integration/arch-merge-1"
+    },
+    {
+     "sha": "107fef29f290c3f874137a076177d30e60c065f2",
+     "subject": "Merge remote-tracking branch 'origin/fix/backup-merge-reader-positions-poison-stamp' into integration/arch-merge-1"
+    },
+    {
+     "sha": "8b9463870ca82d0d549845df11062bd9d2a762ad",
+     "subject": "Merge remote-tracking branch 'origin/fix/texthooker-fold-lines-profile-switch' into integration/arch-merge-1"
+    },
+    {
+     "sha": "206e253dc76eb29d64725c00cb018c23eaab0046",
+     "subject": "Merge remote-tracking branch 'origin/arch/op-spec' into integration/arch-merge-1"
+    },
+    {
+     "sha": "b223787baf2b4fdf7733361cd02539f4f692c549",
+     "subject": "Merge remote-tracking branch 'origin/fix/drift-dev-version-pin-mismatch' into integration/arch-merge-1"
+    },
+    {
+     "sha": "f855b8a05fdf9243171a9aa8cb971bd25987001a",
+     "subject": "Merge remote-tracking branch 'origin/arch/pref-key-registry' into integration/arch-merge-1"
+    },
+    {
+     "sha": "c7b97083a6986665dff54886e9e6f3a143b57c06",
+     "subject": "Merge remote-tracking branch 'origin/arch/interconnect-route-table' into integration/arch-merge-1"
+    },
+    {
+     "sha": "132d973c0c9adb7ea8add499db6be0bc1f977a42",
+     "subject": "Merge remote-tracking branch 'origin/fix/sync-dimension-swallows-cancel-and-auth' into integration/arch-merge-1"
+    },
+    {
+     "sha": "85490f04243a6c1d8cea0bd5a8331b9a32f6f9e3",
+     "subject": "Merge remote-tracking branch 'origin/fix/music-scrape-http-cache-bypassed' into integration/arch-merge-1"
+    },
+    {
+     "sha": "227b4db6c0654d7c43891cb95033108f0622c80e",
+     "subject": "Merge remote-tracking branch 'origin/fix/audiobook-delay-write-not-atomic' into integration/arch-merge-1"
+    },
+    {
+     "sha": "82424e6ff3e76b231d6b5e6fa74e03ec9de4536f",
+     "subject": "Merge remote-tracking branch 'origin/fix/storage-page-deletes-manual-covers' into integration/arch-merge-1"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "superseded",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    },
+    "macos": {
+     "state": "superseded",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    },
+    "ios": {
+     "state": "superseded",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    }
+   }
+  },
   {
    "seq": 33142,
    "version": "3.4.2",
@@ -450,7 +580,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049313"
     },
     "windows": {
      "state": "ok"
@@ -537,132 +668,52 @@
   }
  ],
  "pending": {
-  "headSha": "0ee5c408025697ae515ac6df785adfb8ee766809",
-  "headSeq": 33204,
+  "headSha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
+  "headSeq": 33260,
   "prs": [],
   "direct": [
    {
-    "sha": "0ee5c408025697ae515ac6df785adfb8ee766809",
-    "subject": "chore(bugs): settle BUG number collisions on 36b81e7e9"
+    "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
+    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-3"
    },
    {
-    "sha": "36b81e7e98550e4f7d1782e013ba4f37dd8a9b08",
-    "subject": "docs(agent): repo-map 的服务端任务终态一句跟上 admin_task_outcomes 的按结果判"
+    "sha": "b5d1f7b9bf01010f7410d83c80a3a86120c77597",
+    "subject": "fix(merge): 第三批集成的交叉红——续传目录取根经 whileOpen、纯 Dart 测试换 package:test、测试跟上已删的 designSystem 参数、lint 账本按已迁走的旧写法调低"
    },
    {
-    "sha": "3991cf78672da063d6cc44071f43da28aab63c51",
-    "subject": "Merge remote-tracking branch 'origin/arch/ctl-eager-validation' into integration/arch-merge-2"
+    "sha": "51dad0e58847e3edfea2a8effc7d36cc1116e73e",
+    "subject": "Merge remote-tracking branch 'origin/arch/analyzer-lints' into integration/arch-merge-3"
    },
    {
-    "sha": "04c4d8f28bde01b355fb2a5b4aa11596eb26b70b",
-    "subject": "Merge remote-tracking branch 'origin/arch/task-rewatch-on-resume' into integration/arch-merge-2"
+    "sha": "3cf2a039e63d854328768d09ff162ba5ceff3adb",
+    "subject": "Merge remote-tracking branch 'origin/arch/ai-send-outcome-consumers' into integration/arch-merge-3"
    },
    {
-    "sha": "766805610bec324d7826b5b430c9bf1d17d8a120",
-    "subject": "Merge remote-tracking branch 'origin/arch/native-hard-deps' into integration/arch-merge-2"
+    "sha": "22d79f29d79c1a1b2379038a02a599c35c823a59",
+    "subject": "Merge remote-tracking branch 'origin/arch/storage-support-areas' into integration/arch-merge-3"
    },
    {
-    "sha": "6988ba4c4237b06c664c909759c96da28089804f",
-    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
-   },
-   {
-    "sha": "aa17d072432f692840bb0c92293f874a20fbb369",
-    "subject": "Merge remote-tracking branch 'origin/fix/interconnect-netmount-sync-io-linux' into integration/arch-merge-2"
-   },
-   {
-    "sha": "7db91db969318b923a0704d2db0d7652f5cd3b2b",
-    "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-lock-contention' into integration/arch-merge-2"
-   },
-   {
-    "sha": "1b915df63c6c54daa848f727e608476f52166e8c",
-    "subject": "Merge remote-tracking branch 'origin/arch/interconnect-gates' into integration/arch-merge-2"
-   },
-   {
-    "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
-    "subject": "Merge remote-tracking branch 'origin/arch/database-session' into integration/arch-merge-2"
-   },
-   {
-    "sha": "ca591b3d32603175973b1596f65bc40ce6d277cc",
-    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
-   },
-   {
-    "sha": "9d348dddb0880ff8aabc06c143bc8644b6e5591e",
-    "subject": "Merge remote-tracking branch 'origin/arch/pref-credential-shape' into integration/arch-merge-2"
-   },
-   {
-    "sha": "63b95f35857f8f3c9ca1f14a9f6b3f8743b828a9",
-    "subject": "Merge remote-tracking branch 'origin/arch/remove-hidden-design-systems' into integration/arch-merge-2"
-   },
-   {
-    "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
-    "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
-   },
-   {
-    "sha": "4d26cd12f8532d321a8b30b083be1d5d7e35b86e",
-    "subject": "Merge remote-tracking branch 'origin/arch/native-crate-registry' into integration/arch-merge-1"
-   },
-   {
-    "sha": "ba6202930aa70823758f7945ed07b52f3997be7d",
-    "subject": "Merge remote-tracking branch 'origin/arch/storage-area-registry' into integration/arch-merge-1"
-   },
-   {
-    "sha": "107fef29f290c3f874137a076177d30e60c065f2",
-    "subject": "Merge remote-tracking branch 'origin/fix/backup-merge-reader-positions-poison-stamp' into integration/arch-merge-1"
-   },
-   {
-    "sha": "8b9463870ca82d0d549845df11062bd9d2a762ad",
-    "subject": "Merge remote-tracking branch 'origin/fix/texthooker-fold-lines-profile-switch' into integration/arch-merge-1"
-   },
-   {
-    "sha": "206e253dc76eb29d64725c00cb018c23eaab0046",
-    "subject": "Merge remote-tracking branch 'origin/arch/op-spec' into integration/arch-merge-1"
-   },
-   {
-    "sha": "b223787baf2b4fdf7733361cd02539f4f692c549",
-    "subject": "Merge remote-tracking branch 'origin/fix/drift-dev-version-pin-mismatch' into integration/arch-merge-1"
-   },
-   {
-    "sha": "f855b8a05fdf9243171a9aa8cb971bd25987001a",
-    "subject": "Merge remote-tracking branch 'origin/arch/pref-key-registry' into integration/arch-merge-1"
-   },
-   {
-    "sha": "c7b97083a6986665dff54886e9e6f3a143b57c06",
-    "subject": "Merge remote-tracking branch 'origin/arch/interconnect-route-table' into integration/arch-merge-1"
-   },
-   {
-    "sha": "132d973c0c9adb7ea8add499db6be0bc1f977a42",
-    "subject": "Merge remote-tracking branch 'origin/fix/sync-dimension-swallows-cancel-and-auth' into integration/arch-merge-1"
-   },
-   {
-    "sha": "85490f04243a6c1d8cea0bd5a8331b9a32f6f9e3",
-    "subject": "Merge remote-tracking branch 'origin/fix/music-scrape-http-cache-bypassed' into integration/arch-merge-1"
-   },
-   {
-    "sha": "227b4db6c0654d7c43891cb95033108f0622c80e",
-    "subject": "Merge remote-tracking branch 'origin/fix/audiobook-delay-write-not-atomic' into integration/arch-merge-1"
-   },
-   {
-    "sha": "82424e6ff3e76b231d6b5e6fa74e03ec9de4536f",
-    "subject": "Merge remote-tracking branch 'origin/fix/storage-page-deletes-manual-covers' into integration/arch-merge-1"
+    "sha": "712f02b75da4d387fbf31af3acb95acc7ec5acea",
+    "subject": "Merge remote-tracking branch 'origin/arch/scrape-notfound-vs-unconfigured' into integration/arch-merge-3"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994253"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662889"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46188994355"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
    }
   }
  },
