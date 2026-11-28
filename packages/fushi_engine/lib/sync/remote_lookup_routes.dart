@@ -309,19 +309,36 @@ class RemoteLookupRoutes {
     });
   }
 
-  /// 单词音频②：GET/HEAD `?id=` 取字节（免鉴权，靠不可猜 id）；命中即续期。
+  /// 单词音频②的门：`?id=` 是不可猜的短时 id（免 Basic）；命中即续期。id 不在 / 过期，或签发它的凭据
+  /// 已被吊销（连带作废）→ null。互联 host 把它登记成端点表的票据校验器。
+  Future<RemoteAudioToken?> admitAudioFile(shelf.Request request) async {
+    final String? id = request.url.queryParameters['id'];
+    final RemoteAudioToken? token = audioTokens.take(id);
+    if (token == null) return null;
+    final Future<bool> Function(String? issuer)? valid = issuerValid;
+    if (valid != null && !await valid(token.issuer)) {
+      audioTokens.revoke(id!);
+      return null;
+    }
+    return token;
+  }
+
+  /// 单词音频②：GET/HEAD `?id=` 取字节。给没有端点表的宿主（浏览器扩展的本机 API 服务器）用：门没过
+  /// 回 404。
   Future<shelf.Response> handleAudioFile(
     shelf.Request request, {
     required bool headOnly,
   }) async {
-    final String? id = request.url.queryParameters['id'];
-    final RemoteAudioToken? token = audioTokens.take(id);
+    final RemoteAudioToken? token = await admitAudioFile(request);
     if (token == null) return shelf.Response.notFound('Not found');
-    final Future<bool> Function(String? issuer)? valid = issuerValid;
-    if (valid != null && !await valid(token.issuer)) {
-      audioTokens.revoke(id!);
-      return shelf.Response.forbidden('Token revoked');
-    }
+    return serveAudioFile(token, headOnly: headOnly);
+  }
+
+  /// 把一张已过门（[admitAudioFile]）的音频回出去。
+  shelf.Response serveAudioFile(
+    RemoteAudioToken token, {
+    required bool headOnly,
+  }) {
     return shelf.Response.ok(
       headOnly ? null : token.bytes,
       headers: <String, String>{

@@ -71,10 +71,10 @@ class MusicLibraryHostModule extends InterconnectHostModule {
   }
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       const InterconnectPath.subtree(kRemoteMusicRoutePrefix),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
@@ -94,7 +94,10 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     };
   }
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async {
     final EngineMusicLibraryHost? h = host;
     if (h == null || !h.available) {
       return shelf.Response.notFound('Music library off');

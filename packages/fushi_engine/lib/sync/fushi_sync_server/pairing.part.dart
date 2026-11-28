@@ -591,7 +591,9 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   /// 设有效期（host 改了设置，下一次探测就看到），又省掉每次切页面都整份传一遍、整份
   /// 解析。`Cache-Control: no-cache` 让中间层也只能「带条件重验后复用」。
   Future<shelf.Response> _capabilitiesRoute(shelf.Request request) async {
-    final String body = jsonEncode(await _modules.capabilities());
+    final String body = jsonEncode(
+      await _modules.capabilities(tlsEnabled: _securityContext != null),
+    );
     final String etag = weakContentEtag(utf8.encode(body));
     final Map<String, String> headers = <String, String>{
       'ETag': etag,

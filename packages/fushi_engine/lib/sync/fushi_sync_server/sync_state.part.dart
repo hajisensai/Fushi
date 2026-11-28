@@ -348,20 +348,13 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// HTTPS is mandatory, only a per-peer token is accepted, and no write method
   /// exists. The legacy shared server token remains valid elsewhere for
   /// compatibility but is explicitly rejected here.
-  Future<shelf.Response> _handleInterconnectServiceConfig(
-    shelf.Request request,
-    String method,
-  ) async {
-    if (method != 'GET') return shelf.Response(405);
-    if (_securityContext == null) {
-      return shelf.Response.forbidden('HTTPS required for service config');
-    }
-    if (!await _validatePeerAuth(request.headers['authorization'])) {
-      return shelf.Response.forbidden('Paired-device token required');
-    }
+  ///
+  /// 这三道门（HTTPS、已配对设备、只有 GET）声明在端点表上（host_routes.part 的 `serviceConfigGate`），
+  /// 由表判，能力位从同一份声明派生。
+  Future<shelf.Response> _handleInterconnectServiceConfig() async {
     final FushiLibraryHostService? library = _libraryService;
     if (library is! InterconnectServiceConfigHost) {
-      return shelf.Response.notFound('Service config capability off');
+      return interconnectDenialResponse(InterconnectDenial.notAvailable);
     }
     final InterconnectServiceConfigSnapshot snapshot =
         await (library as InterconnectServiceConfigHost)
@@ -379,9 +372,10 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   ///
   /// 与 `service-config`（自动跟随的小白名单、单向下行）分工不同：这条是用户**显式点
   /// 一次**的整份 Profile 搬运，双向。安全门与 service-config 同级并更严一档：
-  ///   * **必须 TLS**（`_securityContext != null`）——载荷是用户的整套设置，明文链路上
+  ///   * **必须 TLS**——载荷是用户的整套设置，明文链路上
   ///     不给（同 BUG-1311 给 service-config 立的规矩）；
-  ///   * **必须已配对 peer token**（`_validatePeerAuth`，未进鉴权豁免名单）；
+  ///   * **必须已配对 peer token**；以上两道声明在端点表上（host_routes.part 的 `profileGate`），
+  ///     由表判，不在这里；
   ///   * **host 侧用户开关**：默认关。没有这道门，入站 PUT 就是一条「无 UI 无开关的
   ///     隐形写入通道」，正是 BUG-988 点名要避免的形状。开关关着返回 403（而不是 404），
   ///     好让 client 把「host 不支持」与「host 关着」两种情况分开报。
@@ -394,20 +388,9 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     shelf.Request request,
     String method,
   ) async {
-    if (method != 'GET' && method != 'PUT') return shelf.Response(405);
-    if (_securityContext == null) {
-      return _interconnectProfileDenied(
-        InterconnectProfileDenial.httpsRequired,
-      );
-    }
-    if (!await _validatePeerAuth(request.headers['authorization'])) {
-      return _interconnectProfileDenied(
-        InterconnectProfileDenial.peerTokenRequired,
-      );
-    }
     final FushiLibraryHostService? library = _libraryService;
     if (library is! InterconnectProfileHost) {
-      return shelf.Response.notFound('Profile transfer capability off');
+      return interconnectDenialResponse(InterconnectDenial.notAvailable);
     }
     final InterconnectProfileHost host = library as InterconnectProfileHost;
     if (!await host.isInterconnectProfileTransferEnabled()) {

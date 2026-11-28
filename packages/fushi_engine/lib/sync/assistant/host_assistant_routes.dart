@@ -123,9 +123,9 @@ Future<shelf.Response> handleHostAssistantRequest(
   } on HostAssistantUnavailable catch (e) {
     return _json(<String, Object?>{'reason': e.reason}, status: 409);
   } on HostAssistantPeerRequired {
-    return _json(const <String, Object?>{
-      'error': 'paired_peer_required',
-    }, status: 403);
+    // 与端点表判门同一种拒绝回包：这一步要「已配对设备」，但同一路由上别的操作匿名调用方也能做，
+    // 所以不能声明成路由的门。
+    return interconnectDenialResponse(InterconnectDenial.pairedPeerRequired);
   } on HostAssistantHistoryNotFound {
     return shelf.Response.notFound('No such session');
   } on ArgumentError catch (e) {
@@ -200,20 +200,23 @@ class HostAssistantInterconnectModule extends InterconnectHostModule {
   Future<Object?> capability() async => sessions?.capability();
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       const InterconnectPath.subtree('/api/assistant'),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async {
     final HostAssistantSessions? s = sessions;
     if (s == null) return shelf.Response.notFound('Host assistant off');
     // 会话归属（BUG-4067）：认得出的 per-peer 口令才算「哪台设备」；共享口令 / 老 client 是匿名
     // 调用方——能开会话，但看不到任何会话历史。
-    final String? peerToken = await request.pairedPeerToken();
+    final String? peerToken = (await caller.asPairedPeer())?.peerToken;
     return handleHostAssistantRequest(
       s,
       request.raw,

@@ -9,7 +9,7 @@ part of '../fushi_sync_server.dart';
 final class _HostModule extends InterconnectHostModule {
   _HostModule(
     this.name, {
-    this.routes = const <InterconnectRoute>[],
+    this.routes = const <InterconnectRoute<Object?>>[],
     this.capabilities = const <InterconnectCapability>[],
   });
 
@@ -17,7 +17,7 @@ final class _HostModule extends InterconnectHostModule {
   final String name;
 
   @override
-  final List<InterconnectRoute> routes;
+  final List<InterconnectRoute<Object?>> routes;
 
   @override
   final List<InterconnectCapability> capabilities;
@@ -64,15 +64,43 @@ const InterconnectCapabilityGroup _kLiveLibraryGroup =
 /// 只回 `true` 或「缺键」的能力位（老 client 以缺键判不支持）。
 Object? _trueOrAbsent(bool on) => on ? true : null;
 
-InterconnectRoute _route(
+/// 普通端点：任一有效 Basic 凭据，handler 用不到「是谁」。
+InterconnectRoute<InterconnectCaller> _route(
   InterconnectPath path,
-  InterconnectHandler handler, {
+  Future<shelf.Response> Function(InterconnectRequest request) handler, {
   Set<String>? methods,
-  InterconnectTrust trust = InterconnectTrust.credential,
-}) => InterconnectRoute(path, methods: methods, trust: trust, handler: handler);
+}) => InterconnectRoute<InterconnectCaller>(
+  path,
+  methods: methods,
+  gate: InterconnectGate.credential(),
+  handler: (InterconnectRequest r, InterconnectCaller _) => handler(r),
+);
+
+/// 带门的端点：[gate] 写明准入条件，[handler] 收门产出的凭证。返回类型不带 [C]：凭证类型只由 [gate]
+/// 定，不让列表字面量的上下文类型把它推成 `Object?`。
+InterconnectRoute<Object?> _gated<C>(
+  InterconnectPath path,
+  InterconnectGate<C> gate,
+  InterconnectHandler<C> handler, {
+  Set<String>? methods,
+}) =>
+    InterconnectRoute<C>(path, methods: methods, gate: gate, handler: handler);
+
+/// [path] 上「前面的路由没受理的方法」：带了凭据回 405。写在同一路径的具名方法路由之后、更宽的子树
+/// 路由之前，免得别的方法落进子树 handler。
+InterconnectRoute<InterconnectCaller> _otherMethods(InterconnectPath path) =>
+    _route(
+      path,
+      (InterconnectRequest r) async =>
+          interconnectDenialResponse(InterconnectDenial.methodNotAllowed),
+    );
 
 InterconnectCapability _live(String key, FutureOr<Object?> Function() value) =>
     InterconnectCapability.member(_kLiveLibraryGroup, key, value);
+
+/// 从门派生的 `liveLibrary` 能力位（要 TLS 的功能：明文下不声明）。
+InterconnectCapability _liveGate(String key, InterconnectGate<Object?> gate) =>
+    InterconnectCapability.gate(key, gate, group: _kLiveLibraryGroup);
 
 /// 同有同无的几个 `liveLibrary` 键：一次求值写进每一个。
 InterconnectCapability _liveAll(
@@ -91,6 +119,55 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
     List<InterconnectHostModule> injected,
   ) {
     bool lib() => _libraryService != null;
+    // 带门的功能：门只声明一次，路由与能力位都引用它（明文下拒 ⇔ 明文下不声明）。
+    final InterconnectGate<InterconnectPairedCaller> gameStreamGate =
+        InterconnectGate.pairedPeer(
+          available: () => _gameStreamService != null,
+          // WebRTC 的 DTLS-SRTP 机密性全靠信令通道的完整性：明文 HTTP 上路径中的攻击者换掉 answer 里的
+          // `a=fingerprint` 就成了真正的对端（游戏画面、回环音频、往 host 游戏窗口注入输入）。TLS 在这里是
+          // 信任链的根。
+          tlsRequired: true,
+        );
+    final InterconnectGate<InterconnectPairedCaller> hostUpdateGate =
+        InterconnectGate.pairedPeer(available: () => hostSelfUpdater != null);
+    // 载荷带 API key 与连接凭据：必须 HTTPS + 已配对设备自己的 token，没有写方法。
+    final InterconnectGate<InterconnectPairedCaller> serviceConfigGate =
+        InterconnectGate.pairedPeer(
+          available: () => _libraryService is InterconnectServiceConfigHost,
+          tlsRequired: true,
+        );
+    // 载荷是用户的整套设置：同 serviceConfig 的门；host 侧用户开关由 handler 判（关着回 403）。
+    final InterconnectGate<InterconnectPairedCaller> profileGate =
+        InterconnectGate.pairedPeer(
+          available: () => _libraryService is InterconnectProfileHost,
+          tlsRequired: true,
+        );
+    // 载荷带服务器密码 / API key 与插件包：必须 HTTPS +「我的设备」。
+    final InterconnectGate<InterconnectOwnerCaller> sourceShareGate =
+        InterconnectGate.ownerDevice(
+          isOwner: (String peerToken) async =>
+              await sourceShareHost?.isOwnerDevicePeer(peerToken) ?? false,
+          available: () => sourceShareHost != null,
+          tlsRequired: true,
+        );
+    final InterconnectGate<InterconnectOwnerCaller> pluginRelayGate =
+        InterconnectGate.ownerDevice(
+          isOwner: _isPluginRelayOwner,
+          available: () => pluginRelayHost != null,
+          tlsRequired: true,
+        );
+    final InterconnectGate<InterconnectOwnerCaller> leaderboardLinkGate =
+        InterconnectGate.ownerDevice(
+          isOwner: (String peerToken) async =>
+              await leaderboardLinkHost?.isOwnerDevicePeer(peerToken) ?? false,
+          available: () => leaderboardLinkHost != null,
+          tlsRequired: true,
+        );
+    // 独占遥控权必须绑在已配对凭据上：body 里的 peerId 和 Basic 用户名都不是经过认证的身份。
+    final InterconnectGate<InterconnectPairedCaller> videoRemoteGate =
+        InterconnectGate.pairedPeer(
+          available: () => _videoRemoteService != null,
+        );
     return <InterconnectHostModule>[
       // 复习同步的长轮询通知与参与状态。老 host 没有 `srsChangesV1`，客户端只按定时同步。
       _HostModule(
@@ -98,7 +175,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           InterconnectCapability('srsChangesV1', () => true),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/srs/changes'),
             (InterconnectRequest r) => _handleSrsChanges(r.raw),
@@ -124,15 +201,24 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             },
           ),
         ],
-        routes: <InterconnectRoute>[
-          // 查词音频文件交给平台播放器裸 GET；门是 RemoteLookupRoutes 里的短时不透明 id。
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          // 查词音频文件交给平台播放器裸 GET；门是 URL 里的短时不透明 id。
+          _gated(
             const InterconnectPath.exact('/api/lookup/audio/file'),
-            (InterconnectRequest r) =>
-                _handleLookupApi(r.raw, r.upperMethod, r.path),
+            InterconnectGate.ticket<RemoteAudioToken>(
+              '查词音频短时 id',
+              (InterconnectRequest r) => _lookupRoutes.admitAudioFile(r.raw),
+            ),
+            (InterconnectRequest r, InterconnectTicket<RemoteAudioToken> t) =>
+                Future<shelf.Response>.value(
+                  _lookupRoutes.serveAudioFile(
+                    t.grant,
+                    headOnly: r.upperMethod == 'HEAD',
+                  ),
+                ),
             methods: _kGetHead,
-            trust: const InterconnectTrust.urlTicket('查词音频短时 id'),
           ),
+          _otherMethods(const InterconnectPath.exact('/api/lookup/audio/file')),
           _route(
             const InterconnectPath.under('/api/lookup/'),
             (InterconnectRequest r) =>
@@ -140,14 +226,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
           // TODO-1215：词典媒体由网页 <img src> 取，带不了 Authorization，改用 query 凭据；无效 / 缺省的
           // query 凭据落到 Basic（app 内 / Basic 客户端照常用）。
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/media/dictionary'),
-            (InterconnectRequest r) async =>
-                _handleDictionaryMedia(r.raw, r.upperMethod == 'HEAD'),
-            methods: _kGetHead,
-            trust: InterconnectTrust.queryTicketOrCredential(
+            InterconnectGate.queryTicketOrCredential(
               _dictionaryMediaTokenValid,
             ),
+            (InterconnectRequest r, InterconnectCaller? _) async =>
+                _handleDictionaryMedia(r.raw, r.upperMethod == 'HEAD'),
+            methods: _kGetHead,
           ),
           _route(
             const InterconnectPath.exact('/api/extension/status'),
@@ -165,7 +251,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => activeRemoteMiningService(_miningService) != null,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/mine'),
             (InterconnectRequest r) => _lookupRoutes.handleMine(r.raw),
@@ -209,31 +295,39 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'gameStream',
         capabilities: <InterconnectCapability>[
-          InterconnectCapability(
+          // 明文 host 也照常声明：存量局域网 host 默认明文，client 要据此告诉用户「去开 HTTPS」，而不是
+          // 把串流入口整个藏掉。
+          InterconnectCapability.gate(
             'gameStream',
-            () => _gameStreamService != null,
+            gameStreamGate,
+            advertiseWithoutTls: true,
           ),
         ],
         // 路径只登记在 [GameStreamEndpoint]（串流服务按同一个枚举分发）：这里不另抄一份。
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           for (final GameStreamEndpoint endpoint in GameStreamEndpoint.values)
-            _route(
+            _gated(
               endpoint.pattern,
-              (InterconnectRequest r) =>
-                  _handleGameStream(r.raw, r.upperMethod, r.path),
+              gameStreamGate,
+              (InterconnectRequest r, InterconnectPairedCaller caller) =>
+                  _handleGameStream(r.raw, r.upperMethod, r.path, caller),
             ),
         ],
       ),
-      // 远程更新 host（反馈 Pp8XPyve0N）：client 据此决定是否显示「主机版本」行。
+      // 远程更新 host（反馈 Pp8XPyve0N）：client 据此决定是否显示「主机版本」行。只收已配对设备自己的
+      // token（共享 token 不收）；不按信任区拒（反馈 d639PMD5mS）。
       _HostModule(
         'hostUpdate',
         capabilities: <InterconnectCapability>[
-          InterconnectCapability('hostUpdate', () => hostSelfUpdater != null),
+          InterconnectCapability.gate('hostUpdate', hostUpdateGate),
         ],
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.exact(kHostUpdatePath),
-            (InterconnectRequest r) => _handleHostUpdate(r.raw, r.upperMethod),
+            hostUpdateGate,
+            (InterconnectRequest r, InterconnectPairedCaller caller) =>
+                _handleHostUpdate(r.raw, r.upperMethod, caller),
+            methods: const <String>{'GET', 'POST'},
           ),
         ],
       ),
@@ -253,7 +347,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'libraryDictionaries',
         capabilities: <InterconnectCapability>[_live('dictionaries', lib)],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.subtree('/api/library/dictionaries'),
             (InterconnectRequest r) =>
@@ -273,7 +367,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             };
           }),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact(kBookProgressBatchPath),
             (InterconnectRequest r) =>
@@ -295,7 +389,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             kLiveLibraryLocalAudioContentIdCapability,
           ], lib),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.subtree('/api/library/localaudio'),
             (InterconnectRequest r) =>
@@ -305,7 +399,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       ),
       _HostModule(
         'libraryAudiobooks',
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.subtree('/api/library/audiobooks'),
             (InterconnectRequest r) =>
@@ -373,22 +467,34 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => lib() && graphicSubtitleTrackExporter != null,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           // 视频流 / HLS / 蓝光码流 / 外挂音轨：media_kit 拿裸 URL 播放，门是 URL 里的短时流 token。
-          _route(
+          _gated(
             const InterconnectPath.where(
               '/api/library/videos',
               _isVideoStreamPath,
             ),
-            (InterconnectRequest r) =>
-                _handleLibraryVideos(r.raw, r.upperMethod, r.path),
+            InterconnectGate.ticket<_VideoStreamToken>(
+              '视频流 token',
+              _admitVideoStream,
+              available: lib,
+            ),
+            (InterconnectRequest r, InterconnectTicket<_VideoStreamToken> t) =>
+                _serveVideoStream(r.raw, r.path, t.grant),
             methods: _kGet,
-            trust: const InterconnectTrust.urlTicket('视频流 token'),
           ),
-          _route(
+          // 取流路径只有 GET：别的方法不落进下面的子树 handler。
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/videos',
+              _isVideoStreamPath,
+            ),
+          ),
+          _gated(
             const InterconnectPath.subtree('/api/library/videos'),
-            (InterconnectRequest r) =>
-                _handleLibraryVideos(r.raw, r.upperMethod, r.path),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) =>
+                _handleLibraryVideos(r.raw, r.upperMethod, r.path, caller),
           ),
         ],
       ),
@@ -401,20 +507,23 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => _libraryService is VideoDiscShareHost,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           // libbluray / libdvdnav 在 libmpv 里直接取文件，带不了 Authorization；门是路径里的会话 token
-          // （handler 内校验、按空闲过期）。
-          _route(
+          // （按空闲过期；签发凭据被吊销即作废）。只有 GET：别的方法由表回 405。
+          _gated(
             const InterconnectPath.under(kDiscShareRoutePrefix),
-            (InterconnectRequest r) =>
-                _handleDiscShare(r.raw, r.upperMethod, r.path),
+            InterconnectGate.ticket<DiscShareAccess>(
+              '原盘会话 token',
+              (InterconnectRequest r) => admitDiscShareRequest(
+                _discShares,
+                r.path,
+                issuerValid: _issuerStillValid,
+              ),
+              available: () => _libraryService is VideoDiscShareHost,
+            ),
+            (InterconnectRequest r, InterconnectTicket<DiscShareAccess> t) =>
+                serveDiscShareRequest(t.grant, r.raw),
             methods: _kGet,
-            trust: const InterconnectTrust.urlTicket('原盘会话 token'),
-          ),
-          _route(
-            const InterconnectPath.under(kDiscShareRoutePrefix),
-            (InterconnectRequest r) =>
-                _handleDiscShare(r.raw, r.upperMethod, r.path),
           ),
         ],
       ),
@@ -424,7 +533,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           _live('manga', () => _libraryService is MangaLibraryHost),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.under('/api/library/manga/'),
             (InterconnectRequest r) =>
@@ -442,7 +551,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => _libraryService is VideoMetadataOrderingHost,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.subtree('/api/library/metadata'),
             (InterconnectRequest r) =>
@@ -455,7 +564,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           _live('tags', () => _libraryService is TagSyncHost),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/library/tags'),
             (InterconnectRequest r) => _handleLibraryTags(r.raw, r.upperMethod),
@@ -467,7 +576,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           _live('mediaLinks', () => _libraryService is MediaLinkSyncHost),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/library/media-links'),
             (InterconnectRequest r) =>
@@ -484,7 +593,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => _libraryService is OnlineLibrarySyncHost,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact(kOnlineLibraryItemsPath),
             (InterconnectRequest r) =>
@@ -501,7 +610,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => _libraryService is DeletionTombstoneHost,
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/tombstones'),
             (InterconnectRequest r) => _handleTombstones(r.raw, r.upperMethod),
@@ -511,7 +620,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       // 聚合清单 / 活动 / 收藏集（没有自己的能力位：随 `liveLibrary` 一起存在）。
       _HostModule(
         'libraryState',
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(
             const InterconnectPath.exact('/api/library/aggregate'),
             (InterconnectRequest r) =>
@@ -529,25 +638,33 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
       ),
-      // 统一流票（设计 2026-11-23 §4.3）：签发 / 释放要 Basic，取流免 Basic（门是 URL 里的短时票，handler
-      // 内校验签发凭据仍有效）。
+      // 统一流票（设计 2026-11-23 §4.3）：签发 / 释放要 Basic，取流免 Basic（门是 URL 里的短时票，签发凭据
+      // 被吊销即作废）。
       _HostModule(
         'libraryMediaStreams',
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.exact(kLibraryMediaStreamPath),
-            (InterconnectRequest r) => _serveLibraryMediaStream(r.raw),
+            InterconnectGate.ticket<_MediaStreamAccess>(
+              '统一流票',
+              _admitLibraryMediaStream,
+            ),
+            (InterconnectRequest r, InterconnectTicket<_MediaStreamAccess> t) =>
+                _serveLibraryMediaStream(r.raw, t.grant),
             methods: _kGetHead,
-            trust: const InterconnectTrust.urlTicket('统一流票'),
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact(kLibraryMediaStreamUrlPath),
-            (InterconnectRequest r) => _issueLibraryMediaStream(r.raw),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) =>
+                _issueLibraryMediaStream(r.raw, caller),
             methods: _kPost,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact(kLibraryMediaStreamReleasePath),
-            (InterconnectRequest r) async => _releaseLibraryMediaStream(r.raw),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) async =>
+                _releaseLibraryMediaStream(r.raw, caller),
             methods: _kPost,
           ),
         ],
@@ -555,62 +672,111 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'serviceConfig',
         capabilities: <InterconnectCapability>[
-          _live(
-            'serviceConfig',
-            () =>
-                _securityContext != null &&
-                _libraryService is InterconnectServiceConfigHost,
-          ),
+          _liveGate('serviceConfig', serviceConfigGate),
         ],
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.exact('/api/interconnect/service-config'),
-            (InterconnectRequest r) =>
-                _handleInterconnectServiceConfig(r.raw, r.upperMethod),
+            serviceConfigGate,
+            (InterconnectRequest r, InterconnectPairedCaller _) =>
+                _handleInterconnectServiceConfig(),
+            methods: _kGet,
           ),
         ],
       ),
-      // 互联「来源共享」（服务器来源 + 插件包）：必须 TLS，端点另查开关与「我的设备」。
+      // 互联「来源共享」（服务器来源 + 插件包）：必须 TLS +「我的设备」；host 开关由 handler 判。
       _HostModule(
         'sourceShare',
         capabilities: <InterconnectCapability>[
-          _live(kInterconnectSourceShareFeature, () => _sourceShareAvailable),
+          _liveGate(kInterconnectSourceShareFeature, sourceShareGate),
         ],
-        routes: <InterconnectRoute>[
-          for (final String path in const <String>[
-            kInterconnectSourceSharePath,
-            kInterconnectSourceSharePackagePath,
-          ])
-            _route(
-              InterconnectPath.exact(path),
-              (InterconnectRequest r) =>
-                  _handleInterconnectSourceShare(r.raw, r.upperMethod, r.path),
-            ),
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
+            const InterconnectPath.exact(kInterconnectSourceSharePath),
+            sourceShareGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handleSourceShareCatalog(),
+            methods: _kGet,
+          ),
+          _gated(
+            const InterconnectPath.exact(kInterconnectSourceSharePackagePath),
+            sourceShareGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handleSourceSharePackage(r.raw),
+            methods: _kGet,
+          ),
         ],
       ),
-      // 互联「插件中继」（替没有插件运行时的「我的设备」代跑插件）：同来源共享，必须 TLS。
+      // 互联「插件中继」（替没有插件运行时的「我的设备」代跑插件）：同来源共享，必须 TLS +「我的设备」。
       _HostModule(
         'pluginRelay',
         capabilities: <InterconnectCapability>[
-          _live(kInterconnectPluginRelayFeature, () => _pluginRelayAvailable),
+          _liveGate(kInterconnectPluginRelayFeature, pluginRelayGate),
         ],
-        routes: <InterconnectRoute>[
-          // 插件中继的媒体流：播放器拿裸 URL 取流；门是路径里的流票，handler 再现查签发凭据
-          // （仍是已配对的「我的设备」、host 开关开着）。
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
+            const InterconnectPath.exact(kInterconnectPluginRelayPath),
+            pluginRelayGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handlePluginRelayCatalog(),
+            methods: _kGet,
+          ),
+          _gated(
+            const InterconnectPath.exact(kInterconnectPluginRelayInvokePath),
+            pluginRelayGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handlePluginRelayInvoke(r.raw),
+            methods: _kPost,
+          ),
+          _gated(
+            const InterconnectPath.exact(kInterconnectPluginRelayCoversPath),
+            pluginRelayGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handlePluginRelayCovers(r.raw),
+            methods: _kPost,
+          ),
+          _gated(
+            const InterconnectPath.exact(kInterconnectPluginRelayMediaPath),
+            pluginRelayGate,
+            (InterconnectRequest r, InterconnectOwnerCaller caller) =>
+                _handlePluginRelayMedia(r.raw, caller),
+            methods: _kPost,
+          ),
+          // 插件中继的媒体流：播放器拿裸 URL 取流；门是路径里的流票，校验时现查签发凭据仍是已配对的
+          // 「我的设备」。
+          _gated(
             const InterconnectPath.where(
               kInterconnectPluginRelayPath,
               _isPluginRelayStreamPath,
             ),
-            (InterconnectRequest r) =>
-                _handleInterconnectPluginRelay(r.raw, r.upperMethod, r.path),
+            InterconnectGate.ticket<InterconnectPluginRelayMediaTarget>(
+              '插件中继流票',
+              _admitPluginRelayStream,
+              available: () => pluginRelayHost != null,
+              tlsRequired: true,
+            ),
+            (
+              InterconnectRequest r,
+              InterconnectTicket<InterconnectPluginRelayMediaTarget> t,
+            ) => _servePluginRelayStream(r.raw, t.grant),
             methods: _kGetHead,
-            trust: const InterconnectTrust.urlTicket('插件中继流票'),
           ),
+          // 上面几条路径上别的方法 → 405；子树里其余的路径不是端点 → 404（都不落进 WebDAV 文件树）。
+          for (final InterconnectPath path in const <InterconnectPath>[
+            InterconnectPath.exact(kInterconnectPluginRelayPath),
+            InterconnectPath.exact(kInterconnectPluginRelayInvokePath),
+            InterconnectPath.exact(kInterconnectPluginRelayCoversPath),
+            InterconnectPath.exact(kInterconnectPluginRelayMediaPath),
+            InterconnectPath.where(
+              kInterconnectPluginRelayPath,
+              _isPluginRelayStreamPath,
+            ),
+          ])
+            _otherMethods(path),
           _route(
             const InterconnectPath.subtree(kInterconnectPluginRelayPath),
-            (InterconnectRequest r) =>
-                _handleInterconnectPluginRelay(r.raw, r.upperMethod, r.path),
+            (InterconnectRequest r) async =>
+                shelf.Response.notFound('Unknown plugin relay route'),
           ),
         ],
       ),
@@ -619,18 +785,15 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'profileTransfer',
         capabilities: <InterconnectCapability>[
-          _live(
-            'profileTransfer',
-            () =>
-                _securityContext != null &&
-                _libraryService is InterconnectProfileHost,
-          ),
+          _liveGate('profileTransfer', profileGate),
         ],
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.exact(kInterconnectProfilePath),
-            (InterconnectRequest r) =>
+            profileGate,
+            (InterconnectRequest r, InterconnectPairedCaller _) =>
                 _handleInterconnectProfile(r.raw, r.upperMethod),
+            methods: const <String>{'GET', 'PUT'},
           ),
         ],
       ),
@@ -650,33 +813,37 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => <String, dynamic>{'v2': true},
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           // 配对：client 还没有 token——这正是它在获取的东西。门是 handler 里的配对窗口 / PIN proof +
           // host 人工确认（TODO-961 M1）。
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/pair'),
-            (InterconnectRequest r) => _handlePair(r.raw),
+            InterconnectGate.pairingBootstrap,
+            (InterconnectRequest r, InterconnectAnonymous _) =>
+                _handlePair(r.raw),
             methods: _kPost,
-            trust: InterconnectTrust.pairingBootstrap,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/pair/v2'),
-            (InterconnectRequest r) => _handlePairV2(r.raw),
+            InterconnectGate.pairingBootstrap,
+            (InterconnectRequest r, InterconnectAnonymous _) =>
+                _handlePairV2(r.raw),
             methods: _kPost,
-            trust: InterconnectTrust.pairingBootstrap,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/pair/v2/confirm'),
-            (InterconnectRequest r) => _handlePairConfirm(r.raw),
+            InterconnectGate.pairingBootstrap,
+            (InterconnectRequest r, InterconnectAnonymous _) =>
+                _handlePairConfirm(r.raw),
             methods: _kPost,
-            trust: InterconnectTrust.pairingBootstrap,
           ),
           // TODO-963 M2：无鉴权轻量探测（配对前确认地址可达 + 取能力 / 指纹做 TOFU），只读。
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/ping'),
-            (InterconnectRequest r) async => _handlePing(),
+            InterconnectGate.reachabilityProbe,
+            (InterconnectRequest r, InterconnectAnonymous _) async =>
+                _handlePing(),
             methods: _kGet,
-            trust: InterconnectTrust.reachabilityProbe,
           ),
           _route(
             const InterconnectPath.exact('/api/capabilities'),
@@ -693,32 +860,39 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'videoRemote',
         capabilities: <InterconnectCapability>[
-          InterconnectCapability(
+          InterconnectCapability.gate(
             'videoRemoteControlV1',
-            () => _trueOrAbsent(_videoRemoteService != null),
+            videoRemoteGate,
+            encode: _trueOrAbsent,
           ),
         ],
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.under('/api/video-remote/'),
-            (InterconnectRequest r) =>
-                _handleVideoRemote(r.raw, r.upperMethod, r.path),
+            videoRemoteGate,
+            (InterconnectRequest r, InterconnectPairedCaller caller) =>
+                _handleVideoRemote(r.raw, r.path, caller),
+            methods: _kPost,
           ),
         ],
       ),
+      // 「跟随已配对设备自动登录 Fushi 账户」：必须 TLS +「我的设备」；host 开关由 handler 判。
       _HostModule(
         'leaderboardLink',
         capabilities: <InterconnectCapability>[
-          InterconnectCapability(
+          InterconnectCapability.gate(
             kInterconnectLeaderboardLinkCapability,
-            () => _trueOrAbsent(_leaderboardLinkAvailable),
+            leaderboardLinkGate,
+            encode: _trueOrAbsent,
           ),
         ],
-        routes: <InterconnectRoute>[
-          _route(
+        routes: <InterconnectRoute<Object?>>[
+          _gated(
             const InterconnectPath.exact(kInterconnectLeaderboardLinkPath),
-            (InterconnectRequest r) =>
-                _handleInterconnectLeaderboardLink(r.raw, r.upperMethod),
+            leaderboardLinkGate,
+            (InterconnectRequest r, InterconnectOwnerCaller _) =>
+                _handleInterconnectLeaderboardLink(r.raw),
+            methods: _kPost,
           ),
         ],
       ),
@@ -732,7 +906,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             kSrsRemoteStoreCapability,
           ], () => _trueOrAbsent(srsRemoteStoreProvider?.call() != null)),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           for (final String prefix in const <String>[
             kSrsRemoteStoreV2PathPrefix,
             kSrsRemoteStorePathPrefix,
@@ -753,7 +927,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () async => _trueOrAbsent(await _screenOcr?.isAvailable() ?? false),
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(const InterconnectPath.exact(kScreenOcrPath), (
             InterconnectRequest r,
           ) async {
@@ -773,7 +947,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             () => _trueOrAbsent(_aiRelayAdvertised),
           ),
         ],
-        routes: <InterconnectRoute>[
+        routes: <InterconnectRoute<Object?>>[
           _route(const InterconnectPath.under(kAiRelayPathPrefix), (
             InterconnectRequest r,
           ) async {
@@ -844,22 +1018,4 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
     // BUG-4394：能力位——扩展见到它才把词典图片 URL 的 token 换成派生 key。
     'dictionaryMediaKey': kDictionaryMediaKeyScheme,
   });
-
-  /// 远端原盘的只读盘目录（会话 token 鉴权）。
-  Future<shelf.Response> _handleDiscShare(
-    shelf.Request request,
-    String method,
-    String reqPath,
-  ) async {
-    if (_libraryService is! VideoDiscShareHost) {
-      return shelf.Response.notFound('Disc share off');
-    }
-    return handleDiscShareRequest(
-      _discShares,
-      request,
-      method,
-      reqPath,
-      issuerValid: _issuerStillValid,
-    );
-  }
 }

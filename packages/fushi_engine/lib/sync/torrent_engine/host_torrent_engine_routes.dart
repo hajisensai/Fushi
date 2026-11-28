@@ -460,33 +460,30 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
   Future<Object?> capability() async => (await engine?.capability())?.toJson();
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    // 操纵 host 的下载引擎与磁盘：只认已配对设备自己的凭据，共享 token / legacy 行都不行（与视频遥控
+    // 同一种门）。
+    InterconnectRoute<InterconnectPairedCaller>(
       const InterconnectPath.subtree(kTorrentEngineRoutePrefix),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.pairedPeer(available: () => engine != null),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectPairedCaller caller,
+  ) async {
     final HostTorrentEngine? e = engine;
-    if (e == null) return shelf.Response.notFound('Host torrent engine off');
-    // 操纵 host 的下载引擎与磁盘：只认已配对设备自己的凭据，共享 token / legacy 行都不行（与 AI
-    // 中继、视频遥控同一道门）。
-    final String? owner = request.credentialFingerprint;
-    if (owner == null || !await request.isPairedPeer()) {
-      return shelf.Response(
-        403,
-        body: '{"error":"paired_peer_required"}',
-        headers: <String, String>{'content-type': 'application/json'},
-      );
+    if (e == null) {
+      return interconnectDenialResponse(InterconnectDenial.notAvailable);
     }
     return handleHostTorrentEngineRequest(
       e,
       request.raw,
       request.method.toUpperCase(),
       request.path,
-      owner: owner,
+      owner: caller.peerIdentity,
     );
   }
 }

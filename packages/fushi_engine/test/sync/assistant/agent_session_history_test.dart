@@ -11,6 +11,7 @@ import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
@@ -491,9 +492,10 @@ void main() {
         '/api/assistant/history?feature=agent',
       );
       expect(anon.statusCode, 403);
-      expect(jsonDecode(await anon.readAsString()), <String, Object?>{
-        'error': 'paired_peer_required',
-      });
+      expect(
+        InterconnectDenial.parseBody(await anon.readAsString()),
+        InterconnectDenial.pairedPeerRequired,
+      );
 
       final shelf.Response listed = await call(
         sessions,

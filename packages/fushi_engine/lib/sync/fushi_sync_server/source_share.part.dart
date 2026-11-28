@@ -1,51 +1,50 @@
 part of '../fushi_sync_server.dart';
 
 /// 互联「来源共享」端点（协议与门见 `interconnect_source_share.dart` 文件头）。
+///
+/// 载荷带服务器密码 / API key 与插件包：门（已装配 → HTTPS → 已配对 → 「我的设备」）声明在端点表上
+/// （host_routes.part 的 `sourceShareGate`），没有写方法；这里只剩 host 开关。拒绝一律带短码
+/// `{error}`，client 据此区分「关着」与「不是我的设备」，不当成故障反复重试。
 extension _FushiSyncServerSourceShare on FushiSyncServer {
-  /// 本 host 是否在 `/api/capabilities` 声明 [kInterconnectSourceShareFeature]：
-  /// 装配了能力且走 HTTPS（明文下端点一律拒，声明了也用不了）。
-  bool get _sourceShareAvailable =>
-      _securityContext != null && sourceShareHost != null;
-
-  /// GET [kInterconnectSourceSharePath] / [kInterconnectSourceSharePackagePath]。
-  ///
-  /// 载荷带服务器密码 / API key 与插件包：必须 HTTPS + per-peer token + 「我的设备」+
-  /// host 开关开着，没有写方法。拒绝一律带短码 `{error}`，client 据此区分「关着」与
-  /// 「不是我的设备」，不当成故障反复重试。
-  Future<shelf.Response> _handleInterconnectSourceShare(
-    shelf.Request request,
-    String method,
-    String reqPath,
-  ) async {
-    if (method != 'GET') return shelf.Response(405);
+  /// 已装配且 host 开关开着的来源共享 host；否则是该回的拒绝。
+  Future<({InterconnectSourceShareHost? host, shelf.Response? refused})>
+  _sourceShareOpen() async {
     final InterconnectSourceShareHost? host = sourceShareHost;
     if (host == null) {
-      return shelf.Response.notFound('Source share capability off');
-    }
-    if (_securityContext == null) {
-      return _sourceShareError(403, 'https_required');
-    }
-    final String? authorization = request.headers['authorization'];
-    if (!await _validatePeerAuth(authorization)) {
-      return _sourceShareError(403, 'paired_peer_required');
-    }
-    if (!await host.isSourceShareEnabled()) {
-      return _sourceShareError(403, 'disabled');
-    }
-    if (!await host.isOwnerDevicePeer(_basicPassword(authorization!)!)) {
-      return _sourceShareError(403, 'not_owner_device');
-    }
-    if (reqPath == kInterconnectSourceSharePath) {
-      final InterconnectSourceShareCatalog catalog = await host
-          .sourceShareCatalog();
-      return shelf.Response.ok(
-        jsonEncode(catalog.toJson()),
-        headers: const <String, String>{
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        },
+      return (
+        host: null,
+        refused: interconnectDenialResponse(InterconnectDenial.notAvailable),
       );
     }
+    if (!await host.isSourceShareEnabled()) {
+      return (host: null, refused: _sourceShareError(403, 'disabled'));
+    }
+    return (host: host, refused: null);
+  }
+
+  /// GET [kInterconnectSourceSharePath]：共享目录。
+  Future<shelf.Response> _handleSourceShareCatalog() async {
+    final (:InterconnectSourceShareHost? host, :shelf.Response? refused) =
+        await _sourceShareOpen();
+    if (host == null) return refused!;
+    final InterconnectSourceShareCatalog catalog = await host
+        .sourceShareCatalog();
+    return shelf.Response.ok(
+      jsonEncode(catalog.toJson()),
+      headers: const <String, String>{
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    );
+  }
+
+  /// GET [kInterconnectSourceSharePackagePath]`?kind=&id=`：一个插件包。
+  Future<shelf.Response> _handleSourceSharePackage(
+    shelf.Request request,
+  ) async {
+    final (:InterconnectSourceShareHost? host, :shelf.Response? refused) =
+        await _sourceShareOpen();
+    if (host == null) return refused!;
     final String? kind = request.url.queryParameters['kind'];
     final String? id = request.url.queryParameters['id'];
     if (kind == null || kind.isEmpty || id == null || id.isEmpty) {

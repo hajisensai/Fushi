@@ -447,7 +447,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// 搬过来」，这条是「我在你那儿翻页」。老 host 没有本路径 → 404，新 client 据此
   /// 显示「对端版本过低」，不会退化成静默空列表。
   ///
-  /// 鉴权：走 [_authMiddleware] 的常规 Basic（与词典 / 书 / 封面同门槛），**没有**视频
+  /// 鉴权：端点表上的常规 Basic 门（与词典 / 书 / 封面同门槛），**没有**视频
   /// `…/stream?token=` 那种豁免——页图由 client 自己的 HTTP 栈按序取，不经外部播放器，
   /// 不需要可外泄的短时 token。
   Future<shelf.Response> _handleLibraryManga(

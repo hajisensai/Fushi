@@ -14,9 +14,7 @@ import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
-import 'package:fushi_engine/sync/music_library_host_module.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:test/test.dart';
 
@@ -196,11 +194,10 @@ void main() {
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[
-        MusicLibraryHostModule(
-          EngineMusicLibraryHost(database: () => db, cddaSupported: false),
-        ),
-      ],
+      musicLibrary: EngineMusicLibraryHost(
+        database: () => db,
+        cddaSupported: false,
+      ),
     );
     await server.start();
   });
@@ -556,7 +553,7 @@ void main() {
       syncDataDir: '${tmp.path}/bare',
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[MusicLibraryHostModule(null)],
+      musicLibrary: null,
     );
     await bare.start();
     addTearDown(bare.stop);
@@ -575,15 +572,11 @@ void main() {
       syncDataDir: '${tmp.path}/q9',
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[
-        MusicLibraryHostModule(
-          EngineMusicLibraryHost(
-            database: () => db,
-            cddaSupported: false,
-            videoMatcher: matcher,
-          ),
-        ),
-      ],
+      musicLibrary: EngineMusicLibraryHost(
+        database: () => db,
+        cddaSupported: false,
+        videoMatcher: matcher,
+      ),
     );
     await withMatcher.start();
     addTearDown(withMatcher.stop);
@@ -744,19 +737,15 @@ void main() {
         syncDataDir: tmp.path,
         port: 0,
         token: _token,
-        modules: <InterconnectHostModule>[
-          MusicLibraryHostModule(
-            EngineMusicLibraryHost(
-              database: () => db,
-              cddaSupported: true,
-              materializer: materializer,
-              networkSource: (MusicTrackRow t) async => (
-                url: Uri.parse('http://127.0.0.1:${upstream.port}/x.flac'),
-                headers: <String, String>{'Authorization': 'Basic nas'},
-              ),
-            ),
+        musicLibrary: EngineMusicLibraryHost(
+          database: () => db,
+          cddaSupported: true,
+          materializer: materializer,
+          networkSource: (MusicTrackRow t) async => (
+            url: Uri.parse('http://127.0.0.1:${upstream.port}/x.flac'),
+            headers: <String, String>{'Authorization': 'Basic nas'},
           ),
-        ],
+        ),
       );
       await full.start();
     });

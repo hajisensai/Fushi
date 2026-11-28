@@ -1,56 +1,12 @@
 part of '../fushi_sync_server.dart';
 
-/// 认证域（B3 按域拆出）：auth 中间件、host token / peer token / Basic 校验、peer token 缓存。
-/// 公开入口（start / stop / invalidatePeerTokenCache）留在 [FushiSyncServer] 本体；
-/// 方法逐字搬自 FushiSyncServer，共享库私有作用域。
+//// 认证域（B3 按域拆出）：凭据校验（host token / peer token / legacy 行）、peer token 缓存，以及端点表
+/// 判门时问 host 的那三件事（[_HostGateAuthority]）。判门本身不在这里：顺序与拒绝回包只在
+/// `interconnect_module.dart` 的 [InterconnectGate] 实现一次（架构重构 A2）。
+/// 公开入口（start / stop / invalidatePeerTokenCache）留在 [FushiSyncServer] 本体。
 extension _FushiSyncServerAuth on FushiSyncServer {
-  shelf.Middleware _authMiddleware() {
-    return (shelf.Handler innerHandler) {
-      return (shelf.Request request) async {
-        // CORS 预检不带凭据，照旧直接放行。
-        if (request.method == 'OPTIONS') return innerHandler(request);
-        // 豁免判定与路由分发看同一张端点表、同一份规范化路径（[canonicalRequestPath]）：只有命中的那条
-        // 路由（路径 × 方法）声明了免 Basic 的信任级才豁免；路径命中但方法不受理的请求照常走 Basic。
-        // 解不出规范化路径（`%FF` 这类非法 UTF-8 转义）的请求无从路由，也无从判豁免：
-        // 在这里统一回 400，不让它在鉴权前变成 500、也不进路由。
-        final String path;
-        try {
-          path = canonicalRequestPath(request);
-        } on FormatException {
-          return shelf.Response(400, body: 'Malformed request path');
-        }
-        final InterconnectRouteLookup hit = _modules.lookup(
-          path,
-          request.method.toUpperCase(),
-        );
-        if (hit is InterconnectRouteHit) {
-          switch (hit.route.trust) {
-            case InterconnectCredentialTrust():
-              break;
-            case InterconnectPairingBootstrapTrust():
-            case InterconnectProbeTrust():
-            case InterconnectUrlTicketTrust():
-              return innerHandler(request);
-            case InterconnectQueryTicketTrust(:final validate):
-              // 无效 / 缺省的 query 凭据落到下方 Basic。
-              if (await validate(request)) return innerHandler(request);
-          }
-        }
-        final auth = request.headers['authorization'];
-        if (auth == null || !await _validateAuth(auth)) {
-          return shelf.Response(
-            401,
-            headers: {'WWW-Authenticate': 'Basic realm="Fushi Sync"'},
-          );
-        }
-        return innerHandler(request);
-      };
-    };
-  }
-
-  Future<bool> _validateAuth(String header) async {
-    final String? password = _basicPassword(header);
-    if (password == null) return false;
+  /// 任一有效凭据：共享 [_token]、任一未吊销的 per-peer token、legacy 行。
+  Future<bool> _validatePassword(String password) async {
     try {
       // 兼容路径：共享 [_token] 仍受理（未重新配对的老设备继续可用，Never break
       // userspace）。常量时间比较防计时侧信道泄漏 token 前缀。
@@ -82,14 +38,9 @@ extension _FushiSyncServerAuth on FushiSyncServer {
     }
   }
 
-  /// Sensitive service configuration is stricter than ordinary library APIs:
-  /// it accepts only a currently paired device token, never the legacy shared
-  /// server token nor a `legacy-` row token (BUG-4393: same rights as the
-  /// shared token it replaces).
-  Future<bool> _validatePeerAuth(String? header) async {
-    if (header == null) return false;
-    final String? password = _basicPassword(header);
-    if (password == null) return false;
+  /// [password] 是不是某台**当前已配对**设备自己的专属 token：不认 legacy 共享 token，也不认 `legacy-`
+  /// 行（BUG-4393：它与被它取代的共享 token 权限相同）。
+  Future<bool> _isPairedPeerToken(String password) async {
     final Uint8List supplied = Uint8List.fromList(utf8.encode(password));
     final _CredentialSnapshot credentials = await _credentialSnapshot();
     for (final String peerToken in credentials.peerTokens) {
@@ -169,6 +120,39 @@ extension _FushiSyncServerAuth on FushiSyncServer {
   Future<bool> _issuerStillValid(String? issuer) async =>
       issuer != null &&
       (await _credentialSnapshot()).fingerprints.contains(issuer);
+}
+
+/// 端点表判门时问 host 的三件事：是不是 HTTPS、这条请求的 Basic 凭据是谁、请求怎么包。
+final class _HostGateAuthority implements InterconnectGateAuthority {
+  const _HostGateAuthority(this._server);
+
+  final FushiSyncServer _server;
+
+  @override
+  bool get tlsEnabled => _server._securityContext != null;
+
+  @override
+  Future<InterconnectCaller?> authenticate(shelf.Request request) async {
+    final String? header = request.headers['authorization'];
+    final String? password = header == null ? null : _basicPassword(header);
+    if (password == null || !await _server._validatePassword(password)) {
+      return null;
+    }
+    return InterconnectCaller(
+      credentialFingerprint: _credentialFingerprint(password),
+      password: password,
+      isPairedPeer: () => _server._isPairedPeerToken(password),
+    );
+  }
+
+  @override
+  InterconnectRequest request(shelf.Request raw, String path) =>
+      InterconnectRequest(
+        raw: raw,
+        path: path,
+        hostId: _server.hostId,
+        streams: _server._mediaStreams,
+      );
 }
 
 // ── 本域私有的顶层 helper（原 FushiSyncServer 的 private static；extension 体内看不到

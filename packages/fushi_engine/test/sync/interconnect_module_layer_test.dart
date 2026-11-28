@@ -130,22 +130,24 @@ class _StreamModule extends InterconnectHostModule {
   ];
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       InterconnectPath.subtree(prefix),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async =>
-      shelf.Response.ok(
-        jsonEncode(<String, Object?>{
-          'path': request.path,
-          'pairedPeer': await request.isPairedPeer(),
-          'hasFingerprint': request.credentialFingerprint != null,
-        }),
-      );
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async => shelf.Response.ok(
+    jsonEncode(<String, Object?>{
+      'path': request.path,
+      'pairedPeer': await caller.asPairedPeer() != null,
+      'hasFingerprint': caller.credentialFingerprint.isNotEmpty,
+    }),
+  );
 
   @override
   Map<LibraryMediaStreamKind, LibraryMediaResolver> get streamResolvers =>
@@ -159,12 +161,13 @@ class _StreamModule extends InterconnectHostModule {
 
 class _PrefixModule extends InterconnectHostModule {
   _PrefixModule(this.name, List<String> prefixes)
-    : routes = <InterconnectRoute>[
+    : routes = <InterconnectRoute<Object?>>[
         for (final String prefix in prefixes)
-          InterconnectRoute(
+          InterconnectRoute<InterconnectCaller>(
             InterconnectPath.subtree(prefix),
-            trust: InterconnectTrust.credential,
-            handler: (InterconnectRequest _) async => shelf.Response.ok(''),
+            gate: InterconnectGate.credential(),
+            handler: (InterconnectRequest _, InterconnectCaller _) async =>
+                shelf.Response.ok(''),
           ),
       ];
 
@@ -172,14 +175,14 @@ class _PrefixModule extends InterconnectHostModule {
   final String name;
 
   @override
-  final List<InterconnectRoute> routes;
+  final List<InterconnectRoute<Object?>> routes;
 }
 
 /// 任意路由 / 能力位的测试模块。
 class _DeclaredModule extends InterconnectHostModule {
   _DeclaredModule(
     this.name, {
-    this.routes = const <InterconnectRoute>[],
+    this.routes = const <InterconnectRoute<Object?>>[],
     this.capabilities = const <InterconnectCapability>[],
   });
 
@@ -187,23 +190,56 @@ class _DeclaredModule extends InterconnectHostModule {
   final String name;
 
   @override
-  final List<InterconnectRoute> routes;
+  final List<InterconnectRoute<Object?>> routes;
 
   @override
   final List<InterconnectCapability> capabilities;
 }
 
-InterconnectRoute _ok(
+/// 一条回固定正文的路由；[gate] 缺省是普通 Basic。
+InterconnectRoute<Object?> _ok(
   InterconnectPath path, {
   Set<String>? methods,
-  InterconnectTrust trust = InterconnectTrust.credential,
+  InterconnectGate<Object?>? gate,
   String body = '',
-}) => InterconnectRoute(
+}) => InterconnectRoute<Object?>(
   path,
   methods: methods,
-  trust: trust,
-  handler: (InterconnectRequest _) async => shelf.Response.ok(body),
+  gate: gate ?? InterconnectGate.credential(),
+  handler: (InterconnectRequest _, Object? _) async => shelf.Response.ok(body),
 );
+
+/// 判门单测用的假 host：Authorization 头原样就是口令，`shared` / `peer` / `owner` 三种有效。
+class _FakeAuthority implements InterconnectGateAuthority {
+  _FakeAuthority({required this.tlsEnabled});
+
+  @override
+  final bool tlsEnabled;
+
+  final LibraryMediaStreams _streams = LibraryMediaStreams(now: DateTime.now);
+
+  @override
+  Future<InterconnectCaller?> authenticate(shelf.Request request) async {
+    final String? password = request.headers['authorization'];
+    if (!const <String>{'shared', 'peer', 'owner'}.contains(password)) {
+      return null;
+    }
+    return InterconnectCaller(
+      credentialFingerprint: 'fp-$password',
+      password: password!,
+      isPairedPeer: () async => password != 'shared',
+    );
+  }
+
+  @override
+  InterconnectRequest request(shelf.Request raw, String path) =>
+      InterconnectRequest(
+        raw: raw,
+        path: path,
+        hostId: null,
+        streams: _streams,
+      );
+}
 
 bool _always(String _) => true;
 
@@ -315,9 +351,13 @@ void main() {
       '/api/jobs': 'Host jobs off',
       '/api/jobs/x': 'Host jobs off',
       '/api/downloads': 'Host downloads off',
-      '/api/torrent-engine/torrents': 'Host torrent engine off',
       '/api/subscriptions': 'Host subscriptions off',
       '/api/assistant': 'Host assistant off',
+      // 音乐库由服务器无条件登记：没给 host 时照样占住前缀（PUT 不再落进 WebDAV 树回 201）。
+      '/api/library/music': 'Music library off',
+      '/api/library/music/tracks': 'Music library off',
+      // 带门的功能：「没接」由表回统一的判门拒绝。
+      '/api/torrent-engine/torrents': InterconnectDenial.notAvailable.body,
     };
     for (final MapEntry<String, String> e in offBodies.entries) {
       for (final String method in <String>['GET', 'PUT']) {
@@ -333,7 +373,7 @@ void main() {
     final FushiSyncServer server = await start(full: true);
     final shared = await _send(server, 'GET', '/api/torrent-engine/torrents');
     expect(shared.status, 403);
-    expect(shared.body, '{"error":"paired_peer_required"}');
+    expect(shared.body, InterconnectDenial.pairedPeerRequired.body);
   });
 
   test('新模块：经 modules 注册即分发、拼能力位，请求带上身份', () async {
@@ -410,8 +450,8 @@ void main() {
     test('精确路径 / under / where 的跨模块冲突', () {
       InterconnectModuleTable two(InterconnectPath a, InterconnectPath b) =>
           InterconnectModuleTable(<InterconnectHostModule>[
-            _DeclaredModule('a', routes: <InterconnectRoute>[_ok(a)]),
-            _DeclaredModule('b', routes: <InterconnectRoute>[_ok(b)]),
+            _DeclaredModule('a', routes: <InterconnectRoute<Object?>>[_ok(a)]),
+            _DeclaredModule('b', routes: <InterconnectRoute<Object?>>[_ok(b)]),
           ]);
       expect(
         () => two(
@@ -447,7 +487,7 @@ void main() {
       InterconnectModuleTable(<InterconnectHostModule>[
         _DeclaredModule(
           'a',
-          routes: <InterconnectRoute>[
+          routes: <InterconnectRoute<Object?>>[
             _ok(
               const InterconnectPath.exact('/api/a/s'),
               methods: <String>{'GET'},
@@ -474,7 +514,7 @@ void main() {
         <InterconnectHostModule>[
           _DeclaredModule(
             'a',
-            routes: <InterconnectRoute>[
+            routes: <InterconnectRoute<Object?>>[
               _ok(
                 const InterconnectPath.exact('/api/a'),
                 methods: <String>{'POST'},
@@ -492,11 +532,14 @@ void main() {
     });
 
     test('模块内遮蔽：一条路由声明的每个方法都必须到得了', () {
-      InterconnectModuleTable build(List<InterconnectRoute> routes) =>
+      InterconnectModuleTable build(List<InterconnectRoute<Object?>> routes) =>
           InterconnectModuleTable(<InterconnectHostModule>[
             _DeclaredModule('m', routes: routes),
           ]);
-      const InterconnectTrust ticket = InterconnectTrust.urlTicket('测试票');
+      final InterconnectGate<Object?> ticket = InterconnectGate.ticket<String>(
+        '测试票',
+        (InterconnectRequest _) => 'ok',
+      );
       const Set<String> get = <String>{'GET'};
 
       // 宽的写在了窄的前面：免 Basic 的取流子路径永远到不了（会悄悄变成要 Basic）。
@@ -514,10 +557,11 @@ void main() {
           final bool shadowed =
               !(wide is InterconnectUnderPath &&
                   narrow is InterconnectWherePath);
-          final List<InterconnectRoute> routes = <InterconnectRoute>[
-            _ok(wide),
-            _ok(narrow, methods: get, trust: ticket),
-          ];
+          final List<InterconnectRoute<Object?>> routes =
+              <InterconnectRoute<Object?>>[
+                _ok(wide),
+                _ok(narrow, methods: get, gate: ticket),
+              ];
           expect(
             () => build(routes),
             shadowed ? throwsArgumentError : returnsNormally,
@@ -532,31 +576,32 @@ void main() {
       }
 
       // 原盘那种写法：同一路径模式，前一条只收 GET（免 Basic），后一条不限方法兜底——合法；反过来不行。
-      final List<InterconnectRoute> disc = <InterconnectRoute>[
-        _ok(
-          const InterconnectPath.under('/api/d/'),
-          methods: get,
-          trust: ticket,
-        ),
-        _ok(const InterconnectPath.under('/api/d/')),
-      ];
+      final List<InterconnectRoute<Object?>> disc =
+          <InterconnectRoute<Object?>>[
+            _ok(
+              const InterconnectPath.under('/api/d/'),
+              methods: get,
+              gate: ticket,
+            ),
+            _ok(const InterconnectPath.under('/api/d/')),
+          ];
       expect(() => build(disc), returnsNormally);
       expect(() => build(disc.reversed.toList()), throwsArgumentError);
 
       // 方法集只要有一个被前面盖住就算（那个方法在后一条上是死的）；不相交则各收各的。
       expect(
-        () => build(<InterconnectRoute>[
+        () => build(<InterconnectRoute<Object?>>[
           _ok(const InterconnectPath.subtree('/api/s'), methods: get),
           _ok(
             const InterconnectPath.exact('/api/s/x'),
             methods: <String>{'GET', 'HEAD'},
-            trust: ticket,
+            gate: ticket,
           ),
         ]),
         throwsArgumentError,
       );
       expect(
-        () => build(<InterconnectRoute>[
+        () => build(<InterconnectRoute<Object?>>[
           _ok(const InterconnectPath.subtree('/api/s'), methods: get),
           _ok(
             const InterconnectPath.exact('/api/s/x'),
@@ -567,7 +612,7 @@ void main() {
       );
       // 同一条路由写了两遍。
       expect(
-        () => build(<InterconnectRoute>[
+        () => build(<InterconnectRoute<Object?>>[
           _ok(const InterconnectPath.exact('/api/e'), methods: get),
           _ok(const InterconnectPath.exact('/api/e'), methods: get),
         ]),
@@ -575,14 +620,14 @@ void main() {
       );
       // where 的谓词不透明：只认「同一棵子树、同一个谓词」。
       expect(
-        () => build(<InterconnectRoute>[
+        () => build(<InterconnectRoute<Object?>>[
           _ok(const InterconnectPath.where('/api/w', _always), methods: get),
           _ok(const InterconnectPath.where('/api/w', _always), methods: get),
         ]),
         throwsArgumentError,
       );
       expect(
-        () => build(<InterconnectRoute>[
+        () => build(<InterconnectRoute<Object?>>[
           _ok(const InterconnectPath.where('/api/w', _always), methods: get),
           _ok(const InterconnectPath.subtree('/api/w')),
         ]),
@@ -616,13 +661,13 @@ void main() {
         ],
       );
       expect(
-        jsonEncode(await table.capabilities()),
+        jsonEncode(await table.capabilities(tlsEnabled: false)),
         '{"v2":true,"v1":true,"g":{"x":true,"y":true}}',
       );
       expect((topCalls, memberCalls), (1, 1));
       on = false;
       expect(
-        jsonEncode(await table.capabilities()),
+        jsonEncode(await table.capabilities(tlsEnabled: false)),
         '{"g":{"x":false,"y":false}}',
         reason: '两个顶层键一起缺',
       );
@@ -666,7 +711,7 @@ void main() {
         ],
       );
       expect(
-        jsonEncode(await table.capabilities()),
+        jsonEncode(await table.capabilities(tlsEnabled: false)),
         '{"before":true,"slow":true,"after":true}',
       );
     });
@@ -742,35 +787,301 @@ void main() {
         ],
       );
       expect(
-        jsonEncode(await table.capabilities()),
+        jsonEncode(await table.capabilities(tlsEnabled: false)),
         '{"first":1,"g":{"x":true,"y":false},"last":true}',
       );
     });
   });
 
-  group('信任级', () {
-    test('urlTicket / probe / bootstrap 只对声明的方法免 Basic；其余照常 401', () async {
+  group('判门', () {
+    /// 经表受理一条请求，回 `状态码 正文`。
+    Future<String> serve(
+      InterconnectModuleTable table,
+      String method,
+      String path, {
+      String? credential,
+      bool tls = true,
+    }) async {
+      final shelf.Response? res = await table.serve(
+        shelf.Request(
+          method,
+          Uri.parse('http://host$path'),
+          headers: <String, String>{'authorization': ?credential},
+        ),
+        Uri.parse(path).path,
+        _FakeAuthority(tlsEnabled: tls),
+      );
+      return res == null
+          ? 'miss'
+          : '${res.statusCode} ${await res.readAsString()}';
+    }
+
+    String denied(InterconnectDenial d) => '${d.httpStatus} ${d.body}';
+
+    test('顺序固定：认人 → 功能在不在 → TLS → 已配对设备 → 我的设备，过了才进 handler', () async {
+      bool available = false;
+      final List<String> seen = <String>[];
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'gated',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute<InterconnectOwnerCaller>(
+                const InterconnectPath.exact('/api/g'),
+                methods: const <String>{'GET'},
+                gate: InterconnectGate.ownerDevice(
+                  isOwner: (String token) async {
+                    seen.add('isOwner($token)');
+                    return token == 'owner';
+                  },
+                  available: () => available,
+                  tlsRequired: true,
+                ),
+                handler:
+                    (
+                      InterconnectRequest r,
+                      InterconnectOwnerCaller caller,
+                    ) async => shelf.Response.ok(
+                      '${caller.peerToken} ${caller.peerIdentity}',
+                    ),
+              ),
+            ],
+          ),
+        ],
+      );
+      // 每一步都把后面的门全弄成「不满足」：回的必须是最靠前的那一条。
+      expect(
+        await serve(table, 'GET', '/api/g', tls: false),
+        denied(InterconnectDenial.unauthorized),
+        reason: '没认出人：功能状态一概问不出来',
+      );
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'bad', tls: false),
+        denied(InterconnectDenial.unauthorized),
+      );
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'shared', tls: false),
+        denied(InterconnectDenial.notAvailable),
+      );
+      available = true;
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'shared', tls: false),
+        denied(InterconnectDenial.httpsRequired),
+      );
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'shared'),
+        denied(InterconnectDenial.pairedPeerRequired),
+      );
+      expect(seen, isEmpty, reason: '前面的门没过，不问「我的设备」');
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'peer'),
+        denied(InterconnectDenial.notOwnerDevice),
+      );
+      expect(
+        await serve(table, 'GET', '/api/g', credential: 'owner'),
+        '200 owner fp-owner',
+      );
+      expect(seen, <String>['isOwner(peer)', 'isOwner(owner)']);
+      // 方法不受理：先要 Basic，再 405；OPTIONS 预检不带凭据，直接 405，不进 handler。
+      expect(
+        await serve(table, 'POST', '/api/g'),
+        denied(InterconnectDenial.unauthorized),
+      );
+      expect(
+        await serve(table, 'POST', '/api/g', credential: 'shared'),
+        denied(InterconnectDenial.methodNotAllowed),
+      );
+      expect(
+        await serve(table, 'OPTIONS', '/api/g'),
+        denied(InterconnectDenial.methodNotAllowed),
+      );
+      expect(await serve(table, 'GET', '/api/other'), 'miss');
+    });
+
+    test('pairedPeer：共享凭据进不了，已配对设备的凭证带口令与身份键', () async {
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'paired',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute<InterconnectPairedCaller>(
+                const InterconnectPath.exact('/api/p'),
+                gate: InterconnectGate.pairedPeer(),
+                handler:
+                    (
+                      InterconnectRequest r,
+                      InterconnectPairedCaller caller,
+                    ) async => shelf.Response.ok(
+                      '${caller.peerToken} ${caller.peerIdentity}',
+                    ),
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(
+        await serve(table, 'GET', '/api/p', credential: 'shared', tls: false),
+        denied(InterconnectDenial.pairedPeerRequired),
+      );
+      expect(
+        await serve(table, 'GET', '/api/p', credential: 'peer', tls: false),
+        '200 peer fp-peer',
+      );
+    });
+
+    test('票据门：校验器由表执行，handler 只收到票上的授权内容；带 Basic 也替不了票', () async {
+      bool available = true;
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'ticket',
+            routes: <InterconnectRoute<Object?>>[
+              InterconnectRoute<InterconnectTicket<String>>(
+                const InterconnectPath.exact('/api/s'),
+                methods: const <String>{'GET'},
+                gate: InterconnectGate.ticket<String>(
+                  '测试票',
+                  (InterconnectRequest r) =>
+                      r.raw.url.queryParameters['token'] == 'good'
+                      ? 'grant-1'
+                      : null,
+                  available: () => available,
+                  tlsRequired: true,
+                ),
+                handler:
+                    (
+                      InterconnectRequest r,
+                      InterconnectTicket<String> ticket,
+                    ) async => shelf.Response.ok(ticket.grant),
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(await serve(table, 'GET', '/api/s?token=good'), '200 grant-1');
+      for (final String path in <String>['/api/s', '/api/s?token=bad']) {
+        expect(
+          await serve(table, 'GET', path, credential: 'owner'),
+          denied(InterconnectDenial.invalidTicket),
+          reason: path,
+        );
+      }
+      // 票有效之后才轮到「功能在不在」与 TLS。
+      expect(
+        await serve(table, 'GET', '/api/s?token=good', tls: false),
+        denied(InterconnectDenial.httpsRequired),
+      );
+      available = false;
+      expect(
+        await serve(table, 'GET', '/api/s?token=good', tls: false),
+        denied(InterconnectDenial.notAvailable),
+      );
+      expect(
+        await serve(table, 'GET', '/api/s?token=bad', tls: false),
+        denied(InterconnectDenial.invalidTicket),
+        reason: '票没过：功能状态问不出来',
+      );
+    });
+
+    test('拒绝回包只有一种格式：{error, message} JSON，401 带质询头', () async {
+      for (final InterconnectDenial d in InterconnectDenial.values) {
+        final shelf.Response res = interconnectDenialResponse(d);
+        expect(res.statusCode, d.httpStatus, reason: d.name);
+        expect(res.headers['content-type'], 'application/json; charset=utf-8');
+        expect(res.headers['cache-control'], 'no-store');
+        expect(
+          res.headers['www-authenticate'],
+          d == InterconnectDenial.unauthorized
+              ? 'Basic realm="Fushi Sync"'
+              : isNull,
+          reason: d.name,
+        );
+        final String body = await res.readAsString();
+        expect(jsonDecode(body), <String, Object?>{
+          'error': d.code,
+          'message': d.message,
+        });
+        expect(InterconnectDenial.parseBody(body), d);
+      }
+      // 旧版 host 的码仍解析得出（对端没升级）；不认得的回 null。
+      expect(
+        InterconnectDenial.fromCode('peer_token_required'),
+        InterconnectDenial.pairedPeerRequired,
+      );
+      expect(
+        InterconnectDenial.fromCode('unauthorized_peer'),
+        InterconnectDenial.pairedPeerRequired,
+      );
+      expect(InterconnectDenial.fromCode('disabled'), isNull);
+      expect(InterconnectDenial.parseBody('HTTPS required'), isNull);
+    });
+
+    test('从门派生的能力位：要 TLS 的明文下不声明；advertiseWithoutTls 只看装配', () async {
+      bool available = true;
+      final InterconnectGate<Object?> gate = InterconnectGate.pairedPeer(
+        available: () => available,
+        tlsRequired: true,
+      );
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'caps',
+            capabilities: <InterconnectCapability>[
+              InterconnectCapability.gate('strict', gate),
+              InterconnectCapability.gate(
+                'hinted',
+                gate,
+                advertiseWithoutTls: true,
+              ),
+              InterconnectCapability.gate(
+                'sparse',
+                gate,
+                encode: (bool on) => on ? true : null,
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(
+        jsonEncode(await table.capabilities(tlsEnabled: true)),
+        '{"strict":true,"hinted":true,"sparse":true}',
+      );
+      expect(
+        jsonEncode(await table.capabilities(tlsEnabled: false)),
+        '{"strict":false,"hinted":true}',
+      );
+      available = false;
+      expect(
+        jsonEncode(await table.capabilities(tlsEnabled: true)),
+        '{"strict":false,"hinted":false}',
+      );
+    });
+
+    test('真实服务器：匿名门 / 票据门只对声明的方法免 Basic；其余照常 401', () async {
       final FushiSyncServer server = await start(
         modules: <InterconnectHostModule>[
           _DeclaredModule(
             'trust',
-            routes: <InterconnectRoute>[
+            routes: <InterconnectRoute<Object?>>[
               _ok(
                 const InterconnectPath.exact('/api/t/stream'),
                 methods: <String>{'GET'},
-                trust: const InterconnectTrust.urlTicket('测试票'),
+                gate: InterconnectGate.ticket<String>(
+                  '测试票',
+                  (InterconnectRequest r) => r.raw.url.queryParameters['token'],
+                ),
                 body: 'ticket',
               ),
               _ok(
                 const InterconnectPath.exact('/api/t/probe'),
                 methods: <String>{'GET'},
-                trust: InterconnectTrust.reachabilityProbe,
+                gate: InterconnectGate.reachabilityProbe,
                 body: 'probe',
               ),
               _ok(
                 const InterconnectPath.exact('/api/t/pair'),
                 methods: <String>{'POST'},
-                trust: InterconnectTrust.pairingBootstrap,
+                gate: InterconnectGate.pairingBootstrap,
                 body: 'pair',
               ),
               _ok(const InterconnectPath.subtree('/api/t'), body: 'basic'),
@@ -783,14 +1094,28 @@ void main() {
         return '${r.status} ${r.body}';
       }
 
-      expect(await anon('GET', '/api/t/stream'), '200 ticket');
-      expect(await anon('POST', '/api/t/stream'), '401 ');
+      final String unauthorized = denied(InterconnectDenial.unauthorized);
+      expect(await anon('GET', '/api/t/stream?token=x'), '200 ticket');
+      expect(
+        await anon('GET', '/api/t/stream'),
+        denied(InterconnectDenial.invalidTicket),
+      );
+      expect(await anon('POST', '/api/t/stream'), unauthorized);
       expect(await anon('GET', '/api/t/probe'), '200 probe');
       expect(await anon('POST', '/api/t/pair'), '200 pair');
-      expect(await anon('GET', '/api/t/pair'), '401 ');
-      expect(await anon('GET', '/api/t/other'), '401 ');
+      expect(await anon('GET', '/api/t/pair'), unauthorized);
+      expect(await anon('GET', '/api/t/other'), unauthorized);
+      expect(await anon('GET', '/some/webdav/file'), unauthorized);
       final r = await _send(server, 'POST', '/api/t/stream');
       expect('${r.status} ${r.body}', '200 basic', reason: '带凭据走宽路由');
+      // OPTIONS：表里的路径不进 handler（405）；WebDAV 树照旧免凭据答预检。
+      expect(
+        await anon('OPTIONS', '/api/t/other'),
+        denied(InterconnectDenial.methodNotAllowed),
+      );
+      final dav = await _send(server, 'OPTIONS', '/x', password: null);
+      expect(dav.status, 200);
+      expect(dav.headers['dav'], '1');
     });
 
     test('queryTicketOrCredential：票有效免 Basic，无效落到 Basic', () async {
@@ -798,11 +1123,11 @@ void main() {
         modules: <InterconnectHostModule>[
           _DeclaredModule(
             'query',
-            routes: <InterconnectRoute>[
+            routes: <InterconnectRoute<Object?>>[
               _ok(
                 const InterconnectPath.exact('/api/q'),
                 methods: <String>{'GET'},
-                trust: InterconnectTrust.queryTicketOrCredential(
+                gate: InterconnectGate.queryTicketOrCredential(
                   (shelf.Request r) async =>
                       r.url.queryParameters['key'] == 'good',
                 ),
@@ -901,7 +1226,10 @@ void main() {
       server.invalidatePeerTokenCache();
       final revoked = await _send(server, 'GET', path, password: null);
       expect(revoked.status, 403);
-      expect(revoked.body, 'Token revoked');
+      expect(
+        InterconnectDenial.parseBody(revoked.body),
+        InterconnectDenial.invalidTicket,
+      );
       expect(server.mediaStreamCount, 0);
     });
 
@@ -1091,30 +1419,13 @@ void main() {
       "lookup.part.dart: reqPath == '/api/lookup/dictionary/media'": 1,
       "lookup.part.dart: reqPath == '/api/lookup/audio'": 1,
       "lookup.part.dart: reqPath == '/api/lookup/audio/list'": 1,
-      "lookup.part.dart: reqPath == '/api/lookup/audio/file'": 1,
       'lookup.part.dart: path == null': 1,
       'lookup.part.dart: switch (path)': 1,
-      'plugin_relay.part.dart: reqPath.startsWith(kInterconnectPluginRelayStreamPrefix':
-          1,
-      'plugin_relay.part.dart: reqPath == kInterconnectPluginRelayPath': 1,
-      'plugin_relay.part.dart: reqPath != kInterconnectPluginRelayInvokePath':
-          1,
-      'plugin_relay.part.dart: reqPath != kInterconnectPluginRelayCoversPath':
-          1,
-      'plugin_relay.part.dart: reqPath != kInterconnectPluginRelayMediaPath': 1,
-      'plugin_relay.part.dart: reqPath == kInterconnectPluginRelayInvokePath':
-          1,
-      'plugin_relay.part.dart: reqPath == kInterconnectPluginRelayCoversPath':
-          1,
       'plugin_relay.part.dart: path.startsWith(kInterconnectPluginRelayStreamPrefix':
           1,
-      'source_share.part.dart: reqPath == kInterconnectSourceSharePath': 1,
       "video.part.dart: reqPath == '/api/library/videos'": 1,
       "video.part.dart: reqPath.startsWith('/api/library/videos/'": 2,
       'video.part.dart: reqPath.startsWith(prefix': 1,
-      'video.part.dart: reqPath.endsWith(suffix': 1,
-      'video.part.dart: path.startsWith(prefix': 1,
-      'video.part.dart: path.endsWith(suffix': 1,
       "video_metadata.part.dart: reqPath == '/api/library/metadata'": 1,
       "video_metadata.part.dart: reqPath == '/api/library/metadata/candidates'":
           1,
@@ -1153,8 +1464,8 @@ void main() {
     const Map<String, int> literalsOutsideTable = <String, int>{
       'fushi_sync_server.dart': 2,
       'library.part.dart': 10,
-      'lookup.part.dart': 8,
-      'video.part.dart': 13,
+      'lookup.part.dart': 7,
+      'video.part.dart': 12,
       'video_metadata.part.dart': 5,
     };
     final RegExp literal = RegExp('[\'"]/api/');
@@ -1167,52 +1478,84 @@ void main() {
     expect(found, literalsOutsideTable, reason: '只减不增；减了要同步改小这里的数');
   });
 
-  test('守卫：handler 里各判各的 TLS / 已配对设备 /「我的设备」门只减不增', () {
-    // 「必须 HTTPS」「仅已配对设备」「仅我的设备」今天由各 handler 按各自的顺序和错误体判，端点表的信任级
-    // 只管要不要 Basic。把它们收成路由上的声明（pairedPeer / ownerDevice / tlsRequired）要连判门顺序和
-    // 错误体一起统一，会改 wire，属于 A2（docs/bugs/BUG-5298 的「剩余」段）。在那之前按现存次数卡住：
-    // 新端点不许再手写一道，要先把声明式的门做出来。
-    const Map<String, int> handlerGates = <String, int>{
-      // 7 处 handler 内的「没开 TLS 就拒」。
-      '_securityContext == null': 7,
-      // 9 处调用 + 1 处定义。
-      '_validatePeerAuth(': 10,
-      'isOwnerDevicePeer(': 3,
+  test('守卫：判门原语只在门的实现里调用，handler 拿不到', () {
+    // 凭据校验的两个原语只该出现在 auth.part（定义 + `_HostGateAuthority`）；例外一处：插件中继的流票
+    // 校验器要现查「签发它的凭据仍是已配对设备」。handler 要更严的门，就在路由上换一种 InterconnectGate。
+    final Map<String, String> files = serverFiles();
+    Map<String, int> callers(String primitive) => <String, int>{
+      for (final MapEntry<String, String> e in files.entries)
+        if (primitive.allMatches(e.value).isNotEmpty)
+          e.key: primitive.allMatches(e.value).length,
     };
-    final String all = serverFiles().values.join('\n');
-    expect(<String, int>{
-      for (final String gate in handlerGates.keys)
-        gate: gate.allMatches(all).length,
-    }, handlerGates);
+    expect(callers('_validatePassword('), <String, int>{'auth.part.dart': 2});
+    expect(callers('_isPairedPeerToken('), <String, int>{
+      'auth.part.dart': 2,
+      'plugin_relay.part.dart': 1,
+    });
+    // 统一判门之前各 handler 自己拼的判门写法，一处都不留。
+    final String all = files.values.join('\n');
+    for (final String banned in <String>[
+      '_validatePeerAuth',
+      '_validateAuth(',
+      '_authMiddleware',
+      'InterconnectTrust',
+      "'https_required'",
+      "'paired_peer_required'",
+      "'not_owner_device'",
+      'HTTPS required',
+    ]) {
+      expect(all.contains(banned), isFalse, reason: banned);
+    }
   });
 
-  test('守卫：免 Basic 的面逐条列名，多开一个即红', () {
-    // 端点表里信任级不是 credential 的全部路由（从真实服务器的表派生）。urlTicket / pairingBootstrap /
-    // reachabilityProbe 的门在各自的 handler 里，类型只保证「显式选了一种」，保证不了「门真的在」——所以
-    // 新开一个免 Basic 的面必须过这里的人工复核：确认 handler 里有票据 / 配对窗口校验，再把它加进名单。
+  test('门的声明快照：不是「任一有效 Basic」的路由逐条列名', () {
+    // 从真实服务器的端点表派生。免 Basic 的面（票据门 / 匿名门）与更严的门（已配对设备 / 我的设备 / 要
+    // TLS）都在这里：放宽、收紧、多开一个面都会让它变红，改之前先确认是有意的。
     final FushiSyncServer server = FushiSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
     );
-    final List<String> exempt = <String>[
-      for (final (InterconnectHostModule m, InterconnectRoute r)
+    final List<String> gated = <String>[
+      for (final (InterconnectHostModule m, InterconnectRoute<Object?> r)
           in server.endpointTable.routes)
-        if (r.trust is! InterconnectCredentialTrust)
+        if ('${r.gate}' != 'credential')
           '${m.name}: ${(r.methods?.toList()?..sort())?.join('/') ?? '*'} '
-              '${r.path} → ${r.trust}',
+              '${r.path} → ${r.gate}',
     ];
-    expect(exempt, <String>[
-      'lookup: GET/HEAD /api/lookup/audio/file → urlTicket(查词音频短时 id)',
+    expect(gated, <String>[
+      'torrentEngine: * /api/torrent-engine/** → pairedPeer',
+      'lookup: GET/HEAD /api/lookup/audio/file → ticket(查词音频短时 id)',
       'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential',
-      'libraryVideos: GET /api/library/videos/**? → urlTicket(视频流 token)',
-      'libraryDiscShare: GET /api/library/disc/* → urlTicket(原盘会话 token)',
-      'libraryMediaStreams: GET/HEAD /api/library/media/stream → urlTicket(统一流票)',
-      'pluginRelay: GET/HEAD /api/interconnect/plugin-relay/**? → urlTicket(插件中继流票)',
+      'gameStream: * /api/game-stream/sessions → pairedPeer+tls',
+      'gameStream: * /api/game-stream/sessions/* → pairedPeer+tls',
+      'gameStream: * /api/game-stream/join → pairedPeer+tls',
+      'gameStream: * /api/game-stream/signal → pairedPeer+tls',
+      'gameStream: * /api/game-stream/stop → pairedPeer+tls',
+      'gameStream: * /api/game-stream/mine → pairedPeer+tls',
+      'gameStream: * /api/game-stream/library → pairedPeer+tls',
+      'gameStream: * /api/game-stream/library/cover → pairedPeer+tls',
+      'gameStream: * /api/game-stream/launch → pairedPeer+tls',
+      'gameStream: * /api/game-stream/launch/status → pairedPeer+tls',
+      'hostUpdate: GET/POST /api/host/update → pairedPeer',
+      'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token)',
+      'libraryDiscShare: GET /api/library/disc/* → ticket(原盘会话 token)',
+      'libraryMediaStreams: GET/HEAD /api/library/media/stream → ticket(统一流票)',
+      'serviceConfig: GET /api/interconnect/service-config → pairedPeer+tls',
+      'sourceShare: GET /api/interconnect/source-share → ownerDevice+tls',
+      'sourceShare: GET /api/interconnect/source-share/package → ownerDevice+tls',
+      'pluginRelay: GET /api/interconnect/plugin-relay → ownerDevice+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/invoke → ownerDevice+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/covers → ownerDevice+tls',
+      'pluginRelay: POST /api/interconnect/plugin-relay/media → ownerDevice+tls',
+      'pluginRelay: GET/HEAD /api/interconnect/plugin-relay/**? → ticket(插件中继流票)+tls',
+      'profileTransfer: GET/PUT /api/interconnect/profile → pairedPeer+tls',
       'pairing: POST /api/pair → pairingBootstrap',
       'pairing: POST /api/pair/v2 → pairingBootstrap',
       'pairing: POST /api/pair/v2/confirm → pairingBootstrap',
       'pairing: GET /api/ping → reachabilityProbe',
+      'videoRemote: POST /api/video-remote/* → pairedPeer',
+      'leaderboardLink: POST /api/interconnect/leaderboard-link → ownerDevice+tls',
     ]);
   });
 
@@ -1241,7 +1584,7 @@ void main() {
     expect(
       table.routes
           .where(
-            ((InterconnectHostModule, InterconnectRoute) e) =>
+            ((InterconnectHostModule, InterconnectRoute<Object?>) e) =>
                 e.$1.name == 'gameStream',
           )
           .length,

@@ -426,8 +426,6 @@ import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/interconnect_module.dart';
-import 'package:fushi_engine/sync/music_library_host_module.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi/src/asr_host/asr_host.dart'
     show
@@ -1299,36 +1297,30 @@ class AppModel
     assistantFactory: () => createAppAssistantHost(this),
     // 互联共享音乐库（设计 2026-11-23，拍板 design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走，
     // 不另设开关）：与无头服务端同一个引擎实现。
-    modulesFactory: () => <InterconnectHostModule>[
-      MusicLibraryHostModule(
-        EngineMusicLibraryHost(
-          database: () => isDatabaseReady ? database : null,
-          // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
-          // 与本机播放同一个解析器（按来源缓存连接）。
-          networkSource: (MusicTrackRow row) async {
-            final MusicRemoteMediaResolver? resolver = musicRemoteMediaResolver;
-            if (resolver == null) return null;
-            final MusicRemoteStream? s = await resolver.resolve(
-              MusicPlayItem(
-                trackUid: row.trackUid,
-                path: row.path,
-                title: row.title,
-                sourceId: row.sourceId,
-              ),
-            );
-            return s == null
-                ? null
-                : (url: Uri.parse(s.url), headers: s.headers);
-          },
-          // 客户端请这台 host 重新匹配 / 绑定 MV（design-imusic-q9）：host 用自己的 MV 服务对自己的
-          // 文件跑；在线搜索受这台 host 自己的 YouTube 合规门约束。
-          videoMatcher: AppMusicHostVideoMatcher(
-            () => MusicVideoService(database: database),
-            online: () => isYoutubeMusicSourceAvailable,
+    musicLibraryFactory: () => EngineMusicLibraryHost(
+      database: () => isDatabaseReady ? database : null,
+      // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
+      // 与本机播放同一个解析器（按来源缓存连接）。
+      networkSource: (MusicTrackRow row) async {
+        final MusicRemoteMediaResolver? resolver = musicRemoteMediaResolver;
+        if (resolver == null) return null;
+        final MusicRemoteStream? s = await resolver.resolve(
+          MusicPlayItem(
+            trackUid: row.trackUid,
+            path: row.path,
+            title: row.title,
+            sourceId: row.sourceId,
           ),
-        ),
+        );
+        return s == null ? null : (url: Uri.parse(s.url), headers: s.headers);
+      },
+      // 客户端请这台 host 重新匹配 / 绑定 MV（design-imusic-q9）：host 用自己的 MV 服务对自己的
+      // 文件跑；在线搜索受这台 host 自己的 YouTube 合规门约束。
+      videoMatcher: AppMusicHostVideoMatcher(
+        () => MusicVideoService(database: database),
+        online: () => isYoutubeMusicSourceAvailable,
       ),
-    ],
+    ),
     // 对端点名「给这个视频补字幕」：与刮削后自动补同一个服务（运行时随下载管线
     // 起停，每次现取）。
     videoSubtitleBackfill: (String videoId, {String? language}) =>

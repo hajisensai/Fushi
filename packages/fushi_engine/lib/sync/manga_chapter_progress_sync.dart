@@ -347,15 +347,18 @@ class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
       : const <String, Object?>{'v': kMangaChapterProgressWireVersion};
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       const InterconnectPath.subtree(kMangaChapterProgressPath),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async {
     final MangaChapterProgressHost? h = host;
     if (h == null) {
       return shelf.Response.notFound('Manga chapter progress unsupported');

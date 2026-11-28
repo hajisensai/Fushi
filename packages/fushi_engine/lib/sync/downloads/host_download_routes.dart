@@ -140,15 +140,18 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
   }
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       const InterconnectPath.subtree('/api/downloads'),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async {
     final HostDownloadHost? h = host;
     if (h == null) return shelf.Response.notFound('Host downloads off');
     return handleHostDownloadRequest(

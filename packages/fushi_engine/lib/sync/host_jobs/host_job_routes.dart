@@ -184,15 +184,18 @@ class HostJobsInterconnectModule extends InterconnectHostModule {
   Future<Object?> capability() async => jobs?.capability();
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute<InterconnectCaller>(
       const InterconnectPath.subtree('/api/jobs'),
-      trust: InterconnectTrust.credential,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+  ) async {
     final HostJobManager? j = jobs;
     if (j == null) return shelf.Response.notFound('Host jobs off');
     return handleHostJobRequest(
