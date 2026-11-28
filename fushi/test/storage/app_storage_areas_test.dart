@@ -51,6 +51,72 @@ void main() {
     });
   });
 
+  // 书库根里 app 自己的记账物（书库消失哨兵、覆盖导入的同级暂存目录）登记成了区域，
+  // 但数据根迁移搬哪些东西不许变：共享 Documents 根的白名单迁移从来不带它们。上面那条
+  // 钉的是白名单与登记它们之前逐项相同；这里钉它们确实登记了、且靠显式属性留在旧根
+  // （不是靠「没登记所以不在白名单里」）。
+  test('书库哨兵与覆盖导入暂存目录登记在 documents 根，声明不随数据根迁移', () {
+    final Map<String, StorageArea> stayBehind = <String, StorageArea>{
+      for (final StorageArea a in kAppStorageAreas.under(
+        StorageRootId.documents,
+      ))
+        if (a.staysBehindOnDataRootMove) a.relativePath: a,
+    };
+    expect(stayBehind.keys.toSet(), <String>{
+      '.fushi_library_sentinel',
+      '.fushi_library_sentinel.tmp',
+      'fushi_books.import-tmp',
+      'fushi_books.import-old',
+      'audiobooks.import-tmp',
+      'audiobooks.import-old',
+      'custom_fonts.import-tmp',
+      'custom_fonts.import-old',
+      'videos.import-tmp',
+      'videos.import-old',
+      'game_covers.import-tmp',
+      'game_covers.import-old',
+    });
+    for (final StorageArea a in stayBehind.values) {
+      expect(a.migratesWithDataRoot, isFalse, reason: a.id);
+      expect(a.countsAsLibraryEvidence, isFalse, reason: a.id);
+      expect(a.entryDeletability, StorageEntryDeletability.no, reason: a.id);
+      expect(
+        AppPaths.fushiOwnedDocumentsEntries,
+        isNot(contains(a.relativePath)),
+        reason: a.id,
+      );
+    }
+    // 白名单 = documents 根下全部顶层名去掉这些：没有第三种「在根下却不知道搬不搬」。
+    expect(
+      AppPaths.fushiOwnedDocumentsEntries,
+      kAppStorageAreas
+          .topLevelNamesUnder(StorageRootId.documents)
+          .difference(stayBehind.keys.toSet()),
+    );
+    expect(AppPaths.libraryRootBookkeepingNames, stayBehind.keys.toSet());
+    // 存储页：哨兵归「数据库与内部数据」，暂存目录跟着目标的类目。
+    expect(AppStorageArea.librarySentinel.category, StorageCategoryId.database);
+    for (final StorageArea target in kTreeImportTargetAreas) {
+      for (final TreeImportStagingArea a in TreeImportStagingArea.allOf(
+        target,
+      )) {
+        expect(kAppStorageAreas.areas, contains(a), reason: a.id);
+        expect(a.category, target.category, reason: a.id);
+      }
+    }
+  });
+
+  test('覆盖导入的目标区域（暂存目录从它派生）', () {
+    expect(kTreeImportTargetAreas, <StorageArea>[
+      EngineStorageArea.epubBooks,
+      EngineStorageArea.audiobooks,
+      AppStorageArea.customFonts,
+      AppStorageArea.restoredVideos,
+      AppStorageArea.gameCovers,
+      EngineStorageArea.srsMedia,
+    ]);
+  });
+
   test('刻意不随数据根走的导出物（video_clips）登记在用户导出根下', () {
     expect(AppStorageArea.videoClips.root, StorageRootId.userExports);
     expect(AppStorageArea.videoClips.migratesWithDataRoot, isFalse);
@@ -58,21 +124,49 @@ void main() {
   });
 
   test('书库证据豁免与切换前一致', () {
-    expect(AppPaths.libraryEvidenceIgnoredEntries, <String>{
-      'fushiExport',
-      kLegacyExportDirectoryName,
-      'dictionaryImportWorkingDirectory',
-      'recommended_pack',
-      'onboarding_tutorial',
-      // 过滤规则缺了重新下，只有它不说明这里是书库。
-      'web_adblock',
-    });
+    // 探测只在白名单里的顶层项下面找书（`AppPaths.probeLibraryFiles`），所以生效的
+    // 豁免是白名单里的这几项；书库根里的记账物本来就不在探测范围内。
     expect(
-      AppPaths.fushiOwnedDocumentsEntries.containsAll(
-        AppPaths.libraryEvidenceIgnoredEntries,
+      AppPaths.libraryEvidenceIgnoredEntries.intersection(
+        AppPaths.fushiOwnedDocumentsEntries,
       ),
-      isTrue,
+      <String>{
+        'fushiExport',
+        kLegacyExportDirectoryName,
+        'dictionaryImportWorkingDirectory',
+        'recommended_pack',
+        'onboarding_tutorial',
+        // 过滤规则缺了重新下，只有它不说明这里是书库。
+        'web_adblock',
+      },
     );
+    expect(
+      AppPaths.libraryEvidenceIgnoredEntries.difference(
+        AppPaths.fushiOwnedDocumentsEntries,
+      ),
+      AppPaths.libraryRootBookkeepingNames,
+    );
+  });
+
+  test('按文件名认书库内容时排除的名字：占位、半截复制、书库根里的记账物', () {
+    expect(AppPaths.isLibraryEvidenceFileName('.nomedia'), isFalse);
+    expect(AppPaths.isLibraryEvidenceFileName('a.mp3.fushi-part'), isFalse);
+    expect(
+      AppPaths.isLibraryEvidenceFileName('.fushi_library_sentinel'),
+      isFalse,
+    );
+    expect(
+      AppPaths.isLibraryEvidenceFileName('.fushi_library_sentinel.tmp'),
+      isFalse,
+    );
+    for (final String name in AppPaths.libraryRootBookkeepingNames) {
+      expect(AppPaths.isLibraryEvidenceFileName(name), isFalse, reason: name);
+    }
+    // 白名单里「目录不算证据」的那几项只是目录名，同名的文件照样是书库内容。
+    for (final String name in AppPaths.fushiOwnedDocumentsEntries) {
+      expect(AppPaths.isLibraryEvidenceFileName(name), isTrue, reason: name);
+    }
+    expect(AppPaths.isLibraryEvidenceFileName('book.epub'), isTrue);
   });
 
   test('documents 根下的存储类目归属与切换前一致', () {
@@ -84,7 +178,9 @@ void main() {
                 id,
                 StorageRootId.documents,
               ))
-                ...a.topLevelNames,
+                // 书库根里的记账物（哨兵、覆盖导入暂存目录）是这之后登记的，类目见上面
+                // 「书库哨兵与覆盖导入暂存目录…」那条。
+                if (a.migratesWithDataRoot) ...a.topLevelNames,
             },
         }..removeWhere((StorageCategoryId _, Set<String> v) => v.isEmpty);
     expect(byCategory, <StorageCategoryId, Set<String>>{
@@ -308,6 +404,19 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'library_sentinel.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'library_sentinel.json.tmp': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 复习媒体的覆盖导入暂存目录（目标在 support 根，跟着所在的根走）。
+      'srs_media.import-tmp': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'srs_media.import-old': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
@@ -554,16 +663,28 @@ void main() {
 
   test('持久根下的单文件区域只出现在「数据库」类目，且只在 support / 平台 support 根下', () {
     // 存储页把单文件区域当成它自己唯一的子项（storage_usage_service 的
-    // `_childrenSync`）；documents 根下的类目按目录列子项，不放单文件。缓存 / 临时根
-    // 整根按直接子项列（文件与目录一视同仁，`cache()` 的第 1 部分），不受这条限制。
+    // `_childrenSync`）。documents 根下放的是内容目录，单个状态文件一律放 support /
+    // 平台 support——唯一的例外是书库消失哨兵（及其写到一半的那份）：它描述的就是书库
+    // 根本身，只能放在那里（存储页对它的处理由 storage_usage_service_test 的「书库根里
+    // 的记账物」那条钉住）。缓存 / 临时根整根按直接子项列（文件与目录一视同仁，
+    // `cache()` 的第 1 部分），不受这条限制。
+    const Set<StorageArea> libraryRootMarkers = <StorageArea>{
+      AppStorageArea.librarySentinel,
+      AppStorageArea.librarySentinelPending,
+    };
     final RegExp fileLike = RegExp(r'\.[a-z0-9]+$');
     for (final StorageArea a in kAppStorageAreas.areas) {
-      if (!fileLike.hasMatch(a.relativePath)) continue;
+      if (!fileLike.hasMatch(a.relativePath) &&
+          !libraryRootMarkers.contains(a)) {
+        continue;
+      }
       if (a.root.wholeRootIsCache) continue;
       expect(a.category, StorageCategoryId.database, reason: a.id);
       expect(
         a.root,
-        anyOf(StorageRootId.support, StorageRootId.platformSupport),
+        libraryRootMarkers.contains(a)
+            ? StorageRootId.documents
+            : anyOf(StorageRootId.support, StorageRootId.platformSupport),
         reason: a.id,
       );
     }

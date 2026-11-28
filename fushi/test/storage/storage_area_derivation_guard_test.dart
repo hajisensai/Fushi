@@ -550,6 +550,36 @@ void main() {
         ),
         <String>{'paren_path.json'},
       );
+      // 类型转换、不换目录的路径包装都还是那个根。
+      expect(
+        hits(
+          'Future<void> f() async {\n'
+          '  final Directory dir =\n'
+          '      (await getTemporaryDirectory()) as Directory;\n'
+          "  File(p.join(dir.path, 'cast.json'));\n"
+          '}\n',
+        ),
+        <String>{'cast.json'},
+      );
+      expect(
+        hits("p.join(p.normalize(support.path), 'normalized.json')"),
+        <String>{'normalized.json'},
+      );
+      expect(
+        hits(
+          'final String base = p.canonicalize(p.absolute(docs.path));\n'
+          "File(p.join(base, 'canonical.json'));",
+        ),
+        <String>{'canonical.json'},
+      );
+      // 包的是区域目录的路径：不是派生点。
+      expect(
+        hits(
+          'final Directory cacheDir = await AppPaths.areaDirectory(a);\n'
+          "File(p.join(p.normalize(cacheDir.path), 'index.json'));",
+        ),
+        isEmpty,
+      );
       // 分支里有一个看不透（别的函数的返回值）：不算「不是根」的证据，退回看名字。
       expect(
         hits(

@@ -184,11 +184,124 @@ void main() {
       });
     });
 
-    test('随数据根迁移只由根决定', () {
+    test('随数据根迁移 = 根随数据根走，且区域没声明留在旧根', () {
       expect(
         registry.areas.map((StorageArea a) => a.migratesWithDataRoot),
         <bool>[true, true, true, false],
       );
+      expect(
+        const _Area(
+          'marker',
+          '.marker',
+          staysBehindOnDataRootMove: true,
+        ).migratesWithDataRoot,
+        isFalse,
+      );
+    });
+
+    test('声明留在旧根的区域不进迁移白名单；登记它前后白名单逐项相同', () {
+      const List<StorageArea> before = <StorageArea>[
+        _Area('books', 'books', legacyNames: <String>['old_books']),
+        _Area('export', 'export', countsAsLibraryEvidence: false),
+      ];
+      final StorageAreaRegistry after = StorageAreaRegistry(<StorageArea>[
+        ...before,
+        const _Area(
+          'marker',
+          '.marker',
+          countsAsLibraryEvidence: false,
+          staysBehindOnDataRootMove: true,
+        ),
+        // 留在旧根、但算书库证据的：同样不进白名单，也不是记账物。
+        const _Area('pinned', 'pinned', staysBehindOnDataRootMove: true),
+        ...TreeImportStagingArea.allOf(before.first),
+      ]);
+      expect(
+        after.dataRootDocumentsEntries,
+        StorageAreaRegistry(before).dataRootDocumentsEntries,
+      );
+      expect(after.dataRootDocumentsEntries, <String>{
+        'books',
+        'old_books',
+        'export',
+      });
+      // 书库根里 app 自己的记账物：不算证据、也不随根走的顶层项。
+      expect(after.libraryRootBookkeepingNames, <String>{
+        '.marker',
+        'books.import-tmp',
+        'books.import-old',
+      });
+      expect(
+        StorageAreaRegistry(before).libraryRootBookkeepingNames,
+        isEmpty,
+        reason: '只是不算证据（export）不够：它随根走，是白名单里的普通目录',
+      );
+    });
+
+    test('留在旧根只对 documents 根顶层区域有意义，别处声明就抛', () {
+      expect(
+        () => StorageAreaRegistry(const <StorageArea>[
+          _Area(
+            'a',
+            'a',
+            root: StorageRootId.support,
+            staysBehindOnDataRootMove: true,
+          ),
+        ]),
+        throwsArgumentError,
+        reason: 'support 根搬不搬由迁移请求整体决定',
+      );
+      expect(
+        () => StorageAreaRegistry(const <StorageArea>[
+          _Area('a', 'outer/inner', staysBehindOnDataRootMove: true),
+        ]),
+        throwsArgumentError,
+        reason: '白名单按根下顶层项搬，嵌在里面的跟外层目录走',
+      );
+    });
+
+    test('覆盖导入的暂存目录：名字与导入方拼的路径同一个定义，落点跟目标走', () {
+      const _Area books = _Area('books', 'books');
+      final List<TreeImportStagingArea> staging = TreeImportStagingArea.allOf(
+        books,
+      );
+      expect(staging.map((StorageArea a) => a.relativePath), <String>[
+        'books.import-tmp',
+        'books.import-old',
+      ], reason: '冻结名：升级前崩溃留下的残留仍要认得、清得掉');
+      expect(staging.map((StorageArea a) => a.id), <String>[
+        'books.import_tmp',
+        'books.import_old',
+      ]);
+      for (final TreeImportStagingArea a in staging) {
+        expect(
+          a.pathUnder('root'),
+          a.staging.siblingOf(books.pathUnder('root')),
+          reason: '登记的路径 = 导入方实际用的路径',
+        );
+        expect(a.root, books.root);
+        expect(a.category, books.category);
+        expect(a.entryDeletability, StorageEntryDeletability.no);
+        expect(a.countsAsLibraryEvidence, isFalse);
+        expect(a.staysBehindOnDataRootMove, isTrue);
+      }
+      // 目标不在 documents 根顶层：暂存目录整体跟着所在的根 / 外层目录走，不单独声明。
+      const _Area media = _Area('media', 'media', root: StorageRootId.support);
+      const _Area nested = _Area('nested', 'outer/inner');
+      for (final StorageArea target in const <StorageArea>[media, nested]) {
+        for (final TreeImportStagingArea a in TreeImportStagingArea.allOf(
+          target,
+        )) {
+          expect(a.staysBehindOnDataRootMove, isFalse);
+        }
+        expect(
+          () => StorageAreaRegistry(<StorageArea>[
+            target,
+            ...TreeImportStagingArea.allOf(target),
+          ]),
+          returnsNormally,
+        );
+      }
     });
 
     test('区域可删性默认取生命周期，覆盖优先', () {

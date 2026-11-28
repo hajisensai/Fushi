@@ -1214,6 +1214,52 @@ void main() {
       );
     });
 
+    test('书库根里的记账物（哨兵单文件、覆盖导入暂存目录）归登记的类目、只读，'
+        '不进 other、不重复计数', () async {
+      // documents 根下的单文件区域：它自己就是唯一的子项。
+      writeFile(p.join(docs.path, '.fushi_library_sentinel'), 32);
+      writeFile(p.join(docs.path, '.fushi_library_sentinel.tmp'), 5);
+      // 覆盖导入崩在半途留下的两棵暂存树（跟着目标的类目）。
+      writeFile(
+        p.join(docs.path, 'fushi_books.import-old', 'b1', 'a.html'),
+        70,
+      );
+      writeFile(p.join(docs.path, 'custom_fonts.import-tmp', 'f.ttf'), 11);
+      writeFile(p.join(support.path, 'srs_media.import-tmp', 'u', 'm.png'), 13);
+
+      final List<StorageCategoryUsage> all = await service()
+          .scanWith(
+            books: const <StorageBookRef>[],
+            dictionaryNames: const <String>[],
+          )
+          .toList();
+      StorageCategoryUsage of(StorageCategoryId id) =>
+          all.singleWhere((StorageCategoryUsage u) => u.id == id);
+      Map<String, String> kinds(StorageCategoryId id) => <String, String>{
+        for (final StorageEntryUsage e in of(id).entries) e.label: e.wireKind,
+      };
+
+      expect(kinds(StorageCategoryId.database), <String, String>{
+        '.fushi_library_sentinel': 'readOnly',
+        '.fushi_library_sentinel.tmp': 'readOnly',
+        'support/srs_media.import-tmp': 'readOnly',
+      });
+      expect(of(StorageCategoryId.database).bytes, 32 + 5 + 13);
+      expect(kinds(StorageCategoryId.books), <String, String>{
+        'fushi_books.import-old/b1': 'readOnly',
+      });
+      expect(of(StorageCategoryId.books).bytes, 70);
+      expect(kinds(StorageCategoryId.customFonts), <String, String>{
+        'custom_fonts.import-tmp/f.ttf': 'readOnly',
+      });
+      expect(of(StorageCategoryId.other).bytes, 0);
+      expect(
+        all.fold<int>(0, (int sum, StorageCategoryUsage u) => sum + u.bytes),
+        32 + 5 + 70 + 11 + 13,
+        reason: '每个字节只算进一个类目',
+      );
+    });
+
     test('other 类目收白名单之外的顶层项（video_clips / 日志，BUG-1905）', () async {
       // 白名单内的目录：必须归它自己的类目，绝不能在 other 里被重复计一次。
       writeFile(p.join(docs.path, 'video_covers', 'c.jpg'), 100);

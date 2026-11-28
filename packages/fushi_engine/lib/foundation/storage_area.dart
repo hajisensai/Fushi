@@ -902,6 +902,16 @@ class TreeImportStagingArea implements StorageArea {
   @override
   bool get staysBehindOnDataRootMove =>
       target.root == StorageRootId.documents && target.isTopLevel;
+
+  // 值相等：同一个目标的同一个暂存目录就是同一个登记项（可以当 Set / Map 的键）。
+  @override
+  bool operator ==(Object other) =>
+      other is TreeImportStagingArea &&
+      other.target == target &&
+      other.staging == staging;
+
+  @override
+  int get hashCode => Object.hash(target, staging);
 }
 
 /// 一个宿主的布局：每个 [HostSubsystemArea] 落在哪。宿主只给一个落点函数（写成对

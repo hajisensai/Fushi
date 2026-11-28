@@ -65,6 +65,9 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 // （`join(` / `Directory(` / 字符串）——它是根下面的某个目录，拼它的那一处自己会按
 // 「根 + 段」被查。
 //
+// 根的路径外面包一层不换目录的调用（`p.normalize(根的路径)`、`p.canonicalize(…)`、单参的
+// `p.absolute(…)`）、类型转换（`根 as Directory`）、级联（`根..createSync()`）都还是那个根。
+//
 // 分隔（五种拼法）：`p.join(根, 段…)` / `p.joinAll([根, 段…])` / `p.absolute(根, 段…)`
 // （path 包的别名从文件自己的 import 取，`p.posix.join` 这类带风格的也算）；字符串插值
 // `'${根}/段'`、`'$根${Platform.pathSeparator}段'`（含 `\\`、`p.separator`、名字里带
@@ -113,6 +116,10 @@ final RegExp _comma = RegExp(',');
 final RegExp _arrow = RegExp('=>');
 final RegExp _constructedPath = RegExp(
   r'''\b(?:join|joinAll|absolute|Directory|File)\(|['"]''',
+);
+final RegExp _cast = RegExp(r'\s+as\s+');
+final RegExp _samePathWrapper = RegExp(
+  r'^(?:\w+\.)+(?:normalize|canonicalize|absolute)\(',
 );
 final RegExp _soleInterpolation = RegExp(
   r'''^r?['"]\$(?:\{([^{}]+)\}|(\w+))['"]$''',
@@ -419,6 +426,18 @@ class _Scan {
         at,
         depth,
       );
+    }
+    // `p.normalize(根的路径)` / `p.canonicalize(…)` / 单参的 `p.absolute(…)` 还是那个根。
+    final Match? wrapper = _samePathWrapper.matchAsPrefix(e);
+    if (wrapper != null && _closes(e, wrapper.end - 1) == e.length - 1) {
+      final List<String> arguments = <String>[
+        for (final String a in _splitTopLevel(
+          e.substring(wrapper.end, e.length - 1),
+          _comma,
+        ))
+          if (a.trim().isNotEmpty) a,
+      ];
+      return arguments.length == 1 && isRootPath(arguments.single, at, depth);
     }
     final RegExpMatch? call = _bareCall.firstMatch(e);
     if (call != null) {
@@ -1016,12 +1035,13 @@ class _Scan {
   }
 
   /// 去掉 `await`、包着的一层括号、尾部的 `!`、级联调用（`根..createSync()` 的值还是
-  /// 那个根）。
+  /// 那个根）、类型转换（`根 as Directory`）。
   static String _unwrap(String raw) {
     String e = raw.trim();
     while (true) {
       final String before = e;
       e = _splitTopLevel(e, _cascade).first.trim();
+      e = _splitTopLevel(e, _cast).first.trim();
       if (e.startsWith('await ')) e = e.substring('await '.length).trim();
       if (e.endsWith('!')) e = e.substring(0, e.length - 1).trim();
       if (e.startsWith('(') && _closes(e, 0) == e.length - 1) {
