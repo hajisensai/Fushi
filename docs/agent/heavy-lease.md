@@ -51,12 +51,12 @@
 - **起因**：`pre_push_check` 被停掉之后留下一个持有租约 67 分钟的孤儿进程（`heavy.dart --status` 可见）。槽位是 OS 文件锁，持有进程死了自动释放；但「调用方没了」只有 `heavy.dart` 自己在看（`HeavyCallerWatch`，2026-11-20），直接调 `acquireHeavyLease` 的另外三个入口（`pre_push_check`、`flutter_test_failures`、dist_test 本机 worker）不看，「持有者还活着但不再前进」则谁都不看。
 - **现在由租约库自己管**（`heavy_lease.dart`，对每个入口都生效，入口不用各写一遍）：
   - 排队时：`acquireHeavyLease` 缺省用本进程的 `HeavyCallerWatch`，调用方没了就以 `HeavyLeaseCallerGone` 离队（原来只有 heavy.dart 传了 `callerGone`）。
-  - 持槽时：拿到槽即起一个 `HeavyLeaseGuard`，每 5 秒看两件事，`release()` 时停——① 调用方还在不在；② 本进程 Job Object（`joinHeavyJob`）的累计 CPU 时间（`QueryInformationJobObject` 的 TotalUserTime + TotalKernelTime，含已结束的子进程）还在不在涨：整棵进程树 30 分钟（`kHeavyIdleLimit`）累计不到 1 秒 CPU 判为挂死。
+  - 拿到租约后：`acquireHeavyLease` 返回的每个租约都带一个 `HeavyLeaseGuard`，每 5 秒看一次，`release()` 时停——① 调用方还在不在，**有没有槽位都看**：免租约通道（`FUSHI_HEAVY=off`、CI、嵌套在持有者底下）拿到的是 `slot == null` 的租约，这些运行同样没人读结果了，而 off / CI 连 Job Object 都没有，调用方是唯一的线索（`lease.onLost` 对已 `release()` 的租约会抛 `StateError`，不再悄悄变成空操作）；② 只对持槽者：本进程 Job Object（`joinHeavyJob`）的累计 CPU 时间（`QueryInformationJobObject` 的 TotalUserTime + TotalKernelTime，含已结束的子进程）还在不在涨：整棵进程树 30 分钟（`kHeavyIdleLimit`）累计不到 1 秒 CPU 判为挂死。
   - 判定丢失后的缺省动作是**本进程立即退出**（调用方没了 78 `kHeavyCallerGoneExit`，挂死 76 `kHeavyIdleExit`）：文件锁随进程释放，Job 的 kill-on-close 把它起的 `flutter_tester` / dartvm 全带走。要先收尾的持有者设 `lease.onLost`：`heavy.dart` 杀掉命令树后照常写 history（退出码 78 / 76）；dist_test 本机 worker 转给 `DistStopper`（先停各机器的远端运行、放 checkout 锁，再退 78）。
   - dist_test 本机 worker 传 `idleLimit: null`：它整轮持槽、大部分时间在等别的机器，本机没有 CPU 说明不了什么（它的批次有自己的超时）。
-  - CPU 进展只在 Windows x64 且进了 Job 时读得到；别处（CI、`FUSHI_HEAVY=off`、非 Windows）只看调用方或什么都不看，与此前一致。
+  - CPU 进展只在 Windows x64 且进了 Job、并且持有槽位时看；别处（CI、`FUSHI_HEAVY=off`、嵌套、非 Windows）只看调用方（调用方靠控制台判断，起动时没有控制台的进程——CI、服务——不判）。
 - dist_test 自己也看调用方（`DistStopper.watch(callerGone:)`）并加入 Job：不管有没有本机 worker，调用方没了都走一遍正常收尾。worker 侧（远端 prepare / 批次的停滞上限、会话绑定、陈旧锁接管）见 [dist 规格](../specs/2026-10-24-distributed-unit-tests.md)「worker 上的活绑定会话与进展」。
-- 测试：`heavy_lease_test.dart`「a held slot is bound to its holder」、`dist_stop_test.dart`「a caller that is gone …」。
+- 测试：`heavy_lease_test.dart`「a held slot is bound to its holder」（含三条免租约通道各一例）、`dist_stop_test.dart`「a caller that is gone …」。
 
 ## 排队预测等不完就立刻放弃（2026-11-22）
 

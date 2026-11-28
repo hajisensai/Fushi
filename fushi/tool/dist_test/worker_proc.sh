@@ -58,11 +58,28 @@ wp_cmdline() {
   fi
 }
 
+# The children of process $1. Git Bash has no pgrep; its msys processes say
+# their parent in /proc/<pid>/ppid.
+wp_children() {
+  local f pp
+  if command -v pgrep > /dev/null 2>&1; then
+    pgrep -P "$1" 2>/dev/null
+    return 0
+  fi
+  for f in /proc/[0-9]*/ppid; do
+    pp=
+    read -r pp 2>/dev/null < "$f" || true
+    [ "$pp" = "$1" ] || continue
+    f=${f%/ppid}
+    echo "${f#/proc/}"
+  done
+}
+
 # $1 and every descendant of it, one pid per line.
 wp_tree() {
   local child
   echo "$1"
-  for child in $(pgrep -P "$1" 2>/dev/null); do
+  for child in $(wp_children "$1"); do
     wp_tree "$child"
   done
 }
@@ -100,18 +117,28 @@ wp_group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 wp_kill() {
   local p winpid victims v waited alive
   [ $# -gt 0 ] || return 0
+  victims=$(for p in "$@"; do wp_tree "$p"; done | sort -u)
   if wp_windows; then
-    # Git Bash: the Windows tree (dart, flutter_tester) hangs off the msys
-    # pid's Windows pid, and taskkill /F /T ends it at once.
-    for p in "$@"; do
-      winpid=$(cat "/proc/$p/winpid" 2>/dev/null) &&
-        taskkill //F //T //PID "$winpid" > /dev/null 2>&1
-      kill -TERM -- "-$p" 2>/dev/null
-      kill -TERM "$p" 2>/dev/null
+    # Git Bash: two trees, and neither holds the other. Windows programs
+    # (dart, flutter_tester) hang off an msys process's Windows pid, where
+    # only taskkill /F /T reaches them; an msys program that was exec'd (a
+    # script that ends in `exec`) is a new Windows process whose Windows
+    # parent is gone, so only the msys tree still has it (measured: taskkill
+    # /T on a subshell left the `sleep` its child had exec'd). So every msys
+    # descendant is ended by both.
+    # taskkill is named with its extension: bash takes a file called just
+    # `taskkill` on the PATH first, and a stray empty one in system32 (seen
+    # 2026-11-29, left by a redirect) turns the kill into a silent no-op
+    # that exits 0.
+    for v in $victims; do
+      winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
+        taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
     done
+    for p in "$@"; do kill -KILL -- "-$p" 2>/dev/null; done
+    # shellcheck disable=SC2086 # one pid per word
+    kill -KILL $victims 2>/dev/null
     return 0
   fi
-  victims=$(for p in "$@"; do wp_tree "$p"; done | sort -u)
   # shellcheck disable=SC2086 # one pid per word
   kill -TERM $victims 2>/dev/null
   for p in "$@"; do kill -TERM -- "-$p" 2>/dev/null; done

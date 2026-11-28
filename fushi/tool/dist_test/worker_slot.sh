@@ -259,12 +259,11 @@ checkout_scripts() {
 }
 
 children() {
-  local f
+  local f pp
   if command -v pgrep > /dev/null 2>&1; then
     pgrep -P "$1" 2>/dev/null
     return 0
   fi
-  local pp
   for f in /proc/[0-9]*/ppid; do
     pp=
     read -r pp 2>/dev/null < "$f" || true
@@ -283,14 +282,18 @@ descendants() {
 }
 
 # Ends process $1 with its descendants: TERM, up to 2 s to go, then KILL. On
-# Windows the tree under an msys pid (dart, flutter_tester) is one of Windows
-# processes, which only taskkill reaches.
+# Windows each msys descendant's Windows tree goes too (worker_proc.sh
+# wp_kill has the why: dart / flutter_tester are only in the Windows tree,
+# an exec'd msys program only in the msys one; `taskkill.exe` by its full
+# name because a stray file called `taskkill` would be run instead).
 end_tree() {
   local victims v winpid alive n=0
   victims=$(descendants "$1")
   if windows; then
-    winpid=$(cat "/proc/$1/winpid" 2>/dev/null) &&
-      taskkill //F //T //PID "$winpid" > /dev/null 2>&1
+    for v in $victims; do
+      winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
+        taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
+    done
   fi
   # shellcheck disable=SC2086 # one pid per word
   kill -TERM $victims 2>/dev/null

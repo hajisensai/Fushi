@@ -321,6 +321,26 @@ checkout_snapshot() {
     git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'
 }
 
+# Process $1 and every descendant of it, one pid per line (Git Bash has no
+# pgrep; its msys processes say their parent in /proc/<pid>/ppid).
+tree_of() {
+  local child f pp
+  echo "$1"
+  if command -v pgrep > /dev/null 2>&1; then
+    for child in $(pgrep -P "$1" 2>/dev/null); do
+      tree_of "$child"
+    done
+    return 0
+  fi
+  for f in /proc/[0-9]*/ppid; do
+    pp=
+    read -r pp 2>/dev/null < "$f" || true
+    [ "$pp" = "$1" ] || continue
+    f=${f%/ppid}
+    tree_of "${f#/proc/}"
+  done
+}
+
 # Runs <command...> (a shell function; the checkout's directory is the
 # current one), a step that prints nothing while it works and has no watch
 # in front of it: worker_watch.sh is part of the snapshot this step checks
@@ -334,7 +354,7 @@ checkout_snapshot() {
 # leaves with 76 `stalled: ...` / 77. Otherwise: the command's exit code.
 quiet_step() { # <what> <command...>
   local what=$1 max=${DIST_CHECKOUT_MAX:-900} every=${DIST_ALIVE_EVERY:-30}
-  local state=.git/fushi-dist owner pid dog rc why winpid
+  local state=.git/fushi-dist owner pid dog rc why winpid victims v
   shift
   owner=$(cat "$state/lock/owner" 2>/dev/null)
   rm -f "$state/step.ended"
@@ -353,15 +373,23 @@ quiet_step() { # <what> <command...>
       else
         continue
       fi
+      # Gathered before the first signal: a parent that dies hands its
+      # children on. On Windows each msys descendant's Windows tree goes too
+      # (git.exe and what it starts are only there; an exec'd msys program
+      # only in the msys tree) -- `taskkill.exe` by its full name, a stray
+      # file called `taskkill` on the PATH would be run instead.
+      victims=$(tree_of "$pid")
       if [ "$(os_kind)" = windows ]; then
-        winpid=$(cat "/proc/$pid/winpid" 2>/dev/null) &&
-          taskkill //F //T //PID "$winpid" > /dev/null 2>&1
+        for v in $victims; do
+          winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
+            taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
+        done
       fi
-      pkill -TERM -P "$pid" 2>/dev/null
-      kill -TERM "$pid" 2>/dev/null
+      # shellcheck disable=SC2086 # one pid per word
+      kill -TERM $victims 2>/dev/null
       sleep 2 > /dev/null 2>&1
-      pkill -KILL -P "$pid" 2>/dev/null
-      kill -KILL "$pid" 2>/dev/null
+      # shellcheck disable=SC2086
+      kill -KILL $victims 2>/dev/null
       exit 0
     done
   ) < /dev/null &

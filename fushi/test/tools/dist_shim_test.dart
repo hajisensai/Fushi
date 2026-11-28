@@ -130,7 +130,7 @@ void main() {
     File('${bin.path}/git').writeAsStringSync(
       '#!/usr/bin/env bash\n'
       'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; '
-      'exec sleep 300; fi\n'
+      'exec sleep 120; fi\n'
       'exec "$real" "\$@"\n',
     );
     Process.runSync(bash, <String>['-c', 'chmod +x "\$1"', '-', bin.path]);
@@ -139,6 +139,7 @@ void main() {
             .trim();
     File('${home.path}/path').writeAsStringSync('$binPath\n');
 
+    final Stopwatch sw = Stopwatch()..start();
     final ProcessResult r = shim(
       'prepare 1 ${'a' * 40}',
       environment: <String, String>{
@@ -147,6 +148,9 @@ void main() {
       },
     );
     expect(r.exitCode, 76, reason: '${r.stdout}\n${r.stderr}');
+    // Back once the step was killed, not once the hung checkout ended by
+    // itself: it had the connection's pipes.
+    expect(sw.elapsed, lessThan(const Duration(seconds: 60)));
     expect('${r.stdout}', contains('.. checkout: 1s in'));
     expect(
       '${r.stderr}'.trim().split('\n').last,
