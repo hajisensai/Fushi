@@ -148,7 +148,7 @@ class AdminDictionaries {
   /// 导入：协议见 [AdminDictionaryImport]。回 `{name, format, type, termCount,
   /// kanjiCount, replaced, language, dictionary}`（`format` 是 `fushidict` / `archive`；
   /// `.fushidict` 不带词条数，两个 count 为 null；`dictionary` 是 [dictionaryEntry]）。
-  /// 拒收：400 空文件 / 认不出的包，409 词典引擎不可用，413 超上传配额，415 扩展名
+  /// 拒收：400 空文件 / 认不出的包，409 互联主机没在运行（引擎随它起停），413 超上传配额，415 扩展名
   /// 不收，422 原生导入器报错。
   Future<shelf.Response> _import(shelf.Request request) async {
     final AdminDictionaryImportOutcome r;
