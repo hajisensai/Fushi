@@ -2076,7 +2076,6 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
     this.subtitle,
     this.icon,
     this.showIcon = false,
-    this.controlBelow = true,
   });
 
   final String title;
@@ -2088,17 +2087,6 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
   final List<ButtonSegment<T>> segments;
   final T selected;
   final ValueChanged<T> onChanged;
-
-  /// A segmented strip is an intrinsically WIDE, multi-option control. Hosted
-  /// inline ([controlBelow] false) it shares the row with an `Expanded` label,
-  /// and RenderFlex splits the width by flex (≈50/50) — so a strip wider than
-  /// its share is clipped/scrolled and trailing segments fall off the right
-  /// edge (the reported 设计系统/深色模式 bug, BUG-008). Default is therefore
-  /// [controlBelow] true: the strip gets its own full-width row below the
-  /// label, showing every segment and scrolling only when the pane is genuinely
-  /// narrower than the strip. Pass `controlBelow: false` only for a short strip
-  /// that must sit inline next to a short label.
-  final bool controlBelow;
 
   @override
   Widget build(BuildContext context) {
@@ -2872,9 +2860,9 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
 /// `_calculateHorizontalChildSize`），所以窄屏上**不会**抛 overflow，而是静默
 /// 把标签裁字——`qBittorrent`、`Built-in engine (desktop only)` 这类不可断行的
 /// 长标签在 360dp 下只剩几个字符，用户根本认不出选项是什么。设置行里的分段控件
-/// 早就用 [_SegmentedStripHost] 解决了同一问题（BUG-008），但那套逻辑是私有的、
-/// 只服务设置行。本类把同一条契约开放给任意调用点，消除「两套分段控件、只有一套
-/// 不裁字」这个特殊情况——而不是在每个调用点各自补一层滚动。
+/// （[AdaptiveSettingsSegmentedRow]）自己按 [settingsSegmentedPlacement] 换形态，
+/// 不会裁字，但那只服务设置行。本类给设置行之外的任意调用点同一条「不裁字」
+/// 契约——而不是在每个调用点各自补一层滚动。
 ///
 /// [alignment] 只在装得下时生效（默认左对齐，与既有裸调用点的外观一致）；装不下
 /// 时整条让位给横向滚动视图。
@@ -2912,7 +2900,8 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double fontSize = tokens.type.controlLabel.fontSize ?? 14.0;
     final double textScale = MediaQuery.textScalerOf(context).scale(1);
-    // 与 [_SegmentedStripHost] 同一份估算：只取 Text 段的文案，图标段按固定宽计。
+    // 与设置行（[AdaptiveSettingsSegmentedRow]）同一份估算：只取 Text 段的文案，
+    // 图标段按固定宽计。
     final List<String?> segmentLabels = segments
         .map<String?>((ButtonSegment<T> s) {
           final Widget? label = s.label;
@@ -2991,9 +2980,9 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
               : SizedBox(width: target, child: strip);
           return Align(alignment: alignment, child: sized);
         }
-        // 与上面 [_SegmentedStripHost] 同一契约：装不下就横向滚动，且桌面端要能用
-        // 鼠标左键拖着滚（默认 dragDevices 不含 mouse，否则只有滚轮能动）。段内
-        // 只有点击目标、没有横拖手势，不存在竞技场之争。
+        // 装不下就横向滚动，且桌面端要能用鼠标左键拖着滚（默认 dragDevices 不含
+        // mouse，否则只有滚轮能动）。段内只有点击目标、没有横拖手势，不存在竞技场
+        // 之争。
         // 滚动兜底带两侧渐隐 + 选中段自动滚入可视区（可发现性：此前被截断的
         // 尾部分段没有任何「还有更多」的提示，用户以为 tab 没了）。
         return HorizontalDragScrollable(

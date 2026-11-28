@@ -1115,7 +1115,6 @@ class _DictionaryDialogPageState extends BasePageState {
           if (autoUpdate)
             AdaptiveSettingsSegmentedRow<DictionaryUpdateInterval>(
               title: t.dict_auto_update_hint,
-              controlBelow: false,
               segments: <ButtonSegment<DictionaryUpdateInterval>>[
                 ButtonSegment<DictionaryUpdateInterval>(
                   value: DictionaryUpdateInterval.daily,

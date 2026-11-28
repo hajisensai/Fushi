@@ -407,7 +407,6 @@ class SettingsSchemaItem extends StatefulWidget
           )
           .toList(growable: false),
       selected: segmented.selected(settingsContext),
-      controlBelow: segmented.controlBelow,
       onChanged: (T value) async {
         if (!enabled) return;
         // 类型安全派发：SettingsSegmentedItem.dispatchChange 在实例真实 T 上下文里

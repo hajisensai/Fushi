@@ -2970,7 +2970,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       title: t.lyrics_controls_style,
       subtitle: t.lyrics_controls_style_hint,
       icon: FushiIcons.dashboardCustomize,
-      controlBelow: true,
       segments: <ButtonSegment<LyricsControlsStyle>>[
         ButtonSegment<LyricsControlsStyle>(
           value: LyricsControlsStyle.modern,
@@ -2997,7 +2996,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       title: t.lyrics_illustration_cue,
       subtitle: t.lyrics_illustration_cue_hint,
       icon: FushiIcons.collections,
-      controlBelow: true,
       segments: <ButtonSegment<LyricsIllustrationCue>>[
         ButtonSegment<LyricsIllustrationCue>(
           value: LyricsIllustrationCue.popup,

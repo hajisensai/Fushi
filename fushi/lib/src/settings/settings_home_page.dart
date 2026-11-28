@@ -392,7 +392,8 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
           ),
         ),
       ),
-      // 详情窗格按 destination id 编码身份（同 MD3 分支的 KeyedSubtree 说明）。
+      // 详情窗格按 destination id 编码身份（理由见 [_buildMd3WideLayout] 的
+      // KeyedSubtree 说明）。
       primary: searching
           ? _buildKitSearchResults(
               settingsContext: settingsContext,
@@ -648,8 +649,10 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
           ),
         ),
       ),
-      // 详情窗格按 destination id 编码身份（同 _buildWideLayout 的 KeyedSubtree
-      // 说明）。全宽：不封顶、不居中（用户 2026-10-04）。
+      // 详情窗格的身份就是当前 destination：用 KeyedSubtree 按 id 编码，切换目标
+      // 时整棵子树作废重建，避免 Flutter 复用上一目标同位置的 Switch Element 触发
+      // didUpdateWidget（value 变化）→ 圆点滑动（以及分段滑动、滚动位置串页等
+      // 同类复用副作用）。全宽：不封顶、不居中（用户 2026-10-04）。
       // 搜索结果的内边距按 State context 算、读不到状态栏让位：整体让开。
       primary: _searchQuery.trim().isNotEmpty
           ? SafeArea(
