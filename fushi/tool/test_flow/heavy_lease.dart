@@ -377,6 +377,7 @@ Future<HeavyLease> acquireHeavyLease({
   HeavyLeaseRival? rival,
   bool Function()? callerGone,
   Duration? idleLimit = kHeavyIdleLimit,
+  Duration guardEvery = kHeavyCallerCheckEvery,
   void Function(String line)? log,
   Map<String, String>? environment,
   MemorySnapshot? Function() readMemory = readMemorySnapshot,
@@ -414,6 +415,7 @@ Future<HeavyLease> acquireHeavyLease({
       callerGone: callerGone,
       cpuTime: _joinedJob?.cpuTime,
       idleLimit: idleLimit,
+      every: guardEvery,
     );
   }
   return lease;

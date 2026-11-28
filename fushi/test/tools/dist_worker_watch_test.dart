@@ -1,0 +1,447 @@
+// Contract of the worker scripts that bind work on a checkout to its ssh
+// session and to its own progress (tool/dist_test/worker_watch.sh,
+// worker_proc.sh, worker_kill.sh, worker_slot.sh), run for real under bash
+// with commands that hang.
+//
+// 2026-11-29: prepares stuck on a dead connection were found 17-37 minutes
+// old with CPU at 0, a dozen of them as children of init after their
+// coordinators were gone, each one's detached heartbeat keeping the checkout
+// lock fresh -- the machine answered "in use" to every later run.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/test_flow/dist_workers.dart';
+
+const String _scripts = 'tool/dist_test';
+const String _runA = '20261129-120000-aaaa';
+const String _runB = '20261129-120001-bbbb';
+
+/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
+/// `bash` elsewhere.
+String _bash() {
+  if (!Platform.isWindows) return 'bash';
+  final String exec =
+      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
+  final String root = File(exec).parent.parent.parent.path;
+  return '$root/bin/bash.exe';
+}
+
+void main() {
+  late Directory home;
+  late String bash;
+
+  /// A checkout laid out like a worker's: the scripts under
+  /// fushi/tool/dist_test, the state under .git/fushi-dist.
+  late String checkout;
+  late String state;
+  late String tool;
+
+  setUp(() {
+    bash = _bash();
+    home = Directory.systemTemp.createTempSync('dist_watch_');
+    checkout = '${home.path.replaceAll(r'\', '/')}/work';
+    Directory(checkout).createSync();
+    final ProcessResult init = Process.runSync('git', <String>[
+      'init',
+      '-q',
+      checkout,
+    ]);
+    expect(init.exitCode, 0, reason: '${init.stderr}');
+    state = '$checkout/.git/fushi-dist';
+    Directory(state).createSync(recursive: true);
+    tool = '$checkout/fushi/tool/dist_test';
+    Directory(tool).createSync(recursive: true);
+    for (final String f in <String>[
+      'worker_proc.sh',
+      'worker_watch.sh',
+      'worker_kill.sh',
+      'worker_slot.sh',
+    ]) {
+      File('$_scripts/$f').copySync('$tool/$f');
+    }
+  });
+
+  tearDown(() {
+    // Whatever a failed test left running.
+    Process.runSync(bash, <String>['$tool/worker_kill.sh']);
+    try {
+      home.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A process that is still going holds a file (Windows): the next
+      // run's temp cleanup takes it.
+    }
+  });
+
+  void lock(String run) {
+    Directory('$state/lock').createSync(recursive: true);
+    File('$state/lock/owner').writeAsStringSync('$run\n');
+  }
+
+  bool locked() => Directory('$state/lock').existsSync();
+
+  bool alive(String pid) =>
+      Process.runSync(bash, <String>['-c', 'kill -0 $pid']).exitCode == 0;
+
+  String read(String name) => File('$state/$name').readAsStringSync().trim();
+
+  Future<void> until(bool Function() done, {int seconds = 30}) async {
+    final Stopwatch sw = Stopwatch()..start();
+    while (!done()) {
+      if (sw.elapsed.inSeconds >= seconds) fail('not within $seconds s');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// `worker_watch.sh <state> prepare bash -c <command>`, one look a second.
+  Future<ProcessResult> watch(
+    String command, {
+    Map<String, String> env = const <String, String>{},
+  }) => Process.run(
+    bash,
+    <String>['$tool/worker_watch.sh', state, 'prepare', 'bash', '-c', command],
+    environment: <String, String>{'DIST_WATCH_TICK': '1', ...env},
+  );
+
+  /// A command that names its phase, leaves a grandchild and hangs.
+  String hang(String phase) =>
+      'echo "$phase" > "\$DIST_WATCH_PHASE"; echo started; '
+      'sleep 300 & echo \$! > "$state/grandchild"; sleep 300';
+
+  group('worker_watch.sh', () {
+    test(
+      'passes a command through: output, exit code, the lock kept',
+      () async {
+        lock(_runA);
+        final ProcessResult r = await watch('echo one; sleep 2; echo two');
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect('${r.stdout}', allOf(contains('one'), contains('two')));
+        expect(locked(), isTrue);
+        expect(File('$state/holder').existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a failed command keeps its exit code and says why on stderr',
+      () async {
+        final ProcessResult r = await watch(
+          'echo "3 60 flutter sdk" > "\$DIST_WATCH_PHASE"; sleep 2; '
+          'echo "error: this worker runs Flutter 1, pinned 2" >&2; exit 3',
+        );
+        expect(r.exitCode, 3);
+        expect(
+          '${r.stderr}'.trim().split('\n').last,
+          'error: prepare (flutter sdk) failed (exit 3): '
+          'error: this worker runs Flutter 1, pinned 2',
+        );
+      },
+    );
+
+    test('a phase without progress is killed with its whole process group, '
+        'the lock released, exit 76 and the phase named', () async {
+      lock(_runA);
+      final Stopwatch sw = Stopwatch()..start();
+      // 1 s without output or CPU time (4 s where CPU cannot be read).
+      final ProcessResult r = await watch(hang('1 200 pub get'));
+      expect(r.exitCode, kDistWorkerStalledExit, reason: '${r.stderr}');
+      expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
+      final String last = '${r.stderr}'.trim().split('\n').last;
+      expect(last, startsWith('stalled: prepare (pub get) made no progress'));
+      expect(distWorkerSaidStalled(1, '${r.stderr}'), isTrue);
+      expect(locked(), isFalse, reason: 'the next run takes it at once');
+      expect(alive(read('grandchild')), isFalse);
+      expect(File('$state/holder').existsSync(), isFalse);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'a phase past its ceiling is killed even while it keeps printing',
+      () async {
+        lock(_runA);
+        final ProcessResult r = await watch(
+          'echo "200 3 warm native-asset hooks" > "\$DIST_WATCH_PHASE"; '
+          'while :; do echo tick; sleep 1; done',
+        );
+        expect(r.exitCode, kDistWorkerStalledExit, reason: '${r.stderr}');
+        expect(
+          '${r.stderr}'.trim().split('\n').last,
+          'stalled: prepare (warm native-asset hooks) ran past its 3s '
+          'ceiling and was killed',
+        );
+        expect(locked(), isFalse);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('steady output keeps a phase alive far past its stall limit, and '
+        'only that gives the lock its heartbeat', () async {
+      lock(_runA);
+      // `touch -t [[CC]YY]MMDDhhmm`: the form GNU and BSD touch share.
+      String two(int n) => n.toString().padLeft(2, '0');
+      final DateTime then = DateTime.now().subtract(
+        const Duration(minutes: 10),
+      );
+      Process.runSync(bash, <String>[
+        '-c',
+        'touch -t ${then.year}${two(then.month)}${two(then.day)}'
+            '${two(then.hour)}${two(then.minute)} "$state/lock"',
+      ]);
+      final DateTime old = Directory('$state/lock').statSync().modified;
+      // 24 s of output every half second under a 1 s (4 s) stall limit.
+      final ProcessResult r = await watch(
+        'echo "1 200 native/fushi_fsrs" > "\$DIST_WATCH_PHASE"; '
+        'for i in \$(seq 1 48); do echo "Compiling \$i"; sleep 0.5; done',
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('Compiling 48'));
+      expect(locked(), isTrue);
+      expect(
+        Directory('$state/lock').statSync().modified.difference(old),
+        greaterThan(const Duration(minutes: 5)),
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'a lock another run took meanwhile is not released by the watch',
+      () async {
+        lock(_runA);
+        final ProcessResult r = await watch(
+          'echo $_runB > "$state/lock/owner"; ${hang('1 200 pub get')}',
+        );
+        expect(r.exitCode, kDistWorkerStalledExit);
+        expect(read('lock/owner'), _runB);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test(
+      'the session gone: the command is killed, the lock released (77)',
+      () async {
+        lock(_runA);
+        // `head -n 1` reads the first line and leaves: the watch's next
+        // write (its report, every second here) finds the pipe closed, as
+        // it finds an ssh channel whose coordinator was killed.
+        final ProcessResult r = await Process.run(
+          bash,
+          <String>[
+            '-c',
+            'bash "$tool/worker_watch.sh" "$state" prepare bash -c '
+                '\'${hang('200 200 pub get')}\' | head -n 1; '
+                'echo "watch=\${PIPESTATUS[0]}"',
+          ],
+          environment: <String, String>{
+            'DIST_WATCH_TICK': '1',
+            'DIST_WATCH_REPORT': '1',
+          },
+        );
+        expect('${r.stdout}', contains('watch=77'), reason: '${r.stderr}');
+        expect(locked(), isFalse);
+        expect(alive(read('grandchild')), isFalse);
+        expect(File('$state/holder').existsSync(), isFalse);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  });
+
+  group('worker_proc.sh heartbeat of a batch', () {
+    test(
+      'the session gone: the script gets HUP and its trap ends the work',
+      () async {
+        lock(_runA);
+        File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+sleep 300 &
+pid=\$!
+echo "\$pid" > "\$state/child"
+trap 'wp_kill "\$pid"; wp_work_end "\$state"; exit 143' TERM INT HUP
+wp_work_begin "\$state" run
+wp_holder "\$state" run "\$pid"
+wait "\$pid"
+''');
+        // stderr is the session; `true` leaves at once.
+        final ProcessResult r = await Process.run(
+          bash,
+          <String>[
+            '-c',
+            'bash "$checkout/runner.sh" "$state" 2>&1 > /dev/null | true; '
+                'echo "runner=\${PIPESTATUS[0]}"',
+          ],
+          environment: <String, String>{'DIST_ALIVE_EVERY': '1'},
+        );
+        expect('${r.stdout}', contains('runner=143'), reason: '${r.stderr}');
+        expect(alive(read('child')), isFalse);
+        expect(File('$state/holder').existsSync(), isFalse);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('the probe line is the one the coordinator drops', () {
+      expect(
+        File('$_scripts/worker_proc.sh').readAsStringSync(),
+        contains("WP_ALIVE='$kDistAliveMarker'"),
+      );
+    });
+
+    test('every script that works on a checkout binds itself the same way', () {
+      for (final String f in <String>[
+        'worker_run.sh',
+        'worker_analyze.sh',
+        'worker_build.sh',
+      ]) {
+        final String text = File('$_scripts/$f').readAsStringSync();
+        expect(text, contains('wp_work_begin "\$state"'), reason: f);
+        expect(text, contains('wp_work_end "\$state"'), reason: f);
+        // No heartbeat of its own that could outlive it or the session.
+        expect(text, isNot(contains('while sleep')), reason: f);
+      }
+      final String prepare = File(
+        '$_scripts/worker_prepare.sh',
+      ).readAsStringSync();
+      expect(prepare, contains('worker_watch.sh "\$state" prepare'));
+      expect(prepare, isNot(contains('while sleep')));
+      // Every `==>` step of the prepare names its limits.
+      expect(
+        prepare,
+        isNot(
+          contains(RegExp(r'^\s*echo "==> (?!ready|\$1")', multiLine: true)),
+        ),
+      );
+    });
+  });
+
+  group('worker_kill.sh', () {
+    /// A watch whose output goes to a file (nothing tells it the session is
+    /// gone), hanging in a phase with a long limit.
+    Future<Process> leftBehind() async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          'bash "$tool/worker_watch.sh" "$state" prepare bash -c '
+              '\'${hang('900 900 pub get')}\' > "$state/out.log" 2>&1',
+        ],
+        environment: <String, String>{'DIST_WATCH_TICK': '1'},
+      );
+      await until(
+        () =>
+            File('$state/holder').existsSync() &&
+            File('$state/grandchild').existsSync() &&
+            read('grandchild').isNotEmpty,
+      );
+      return p;
+    }
+
+    test(
+      'ends a prepare a run that is gone left behind, process group and all',
+      () async {
+        final Process p = await leftBehind();
+        final String grandchild = read('grandchild');
+        expect(alive(grandchild), isTrue);
+        final ProcessResult r = Process.runSync(bash, <String>[
+          '$tool/worker_kill.sh',
+        ]);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        await p.exitCode.timeout(const Duration(seconds: 20));
+        expect(alive(grandchild), isFalse);
+        expect(File('$state/holder').existsSync(), isFalse);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('a holder whose start time is another process\'s is not touched '
+        '(a reused pid)', () async {
+      final Process bystander = await Process.start(bash, <String>[
+        '-c',
+        'echo \$\$ > "$state/bystander"; exec sleep 120',
+      ]);
+      await until(() => File('$state/bystander').existsSync());
+      await until(() => read('bystander').isNotEmpty);
+      final String pid = read('bystander');
+      File(
+        '$state/holder',
+      ).writeAsStringSync('$pid 12345 prepare $pid 12345\n');
+      // A pid file from before the holder record: only trusted when the
+      // command line still is a worker script or its test tree.
+      File('$state/run.pid').writeAsStringSync('$pid\n');
+      final ProcessResult r = Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(alive(pid), isTrue);
+      expect(File('$state/holder').existsSync(), isFalse);
+      Process.runSync(bash, <String>['-c', 'kill -KILL $pid']);
+      await bystander.exitCode;
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+
+  group('worker_slot.sh', () {
+    ProcessResult take(String run, {String grace = '120'}) => Process.runSync(
+      bash,
+      <String>['$tool/worker_slot.sh', 'take', checkout, run, '0'],
+      environment: <String, String>{'DIST_HOLDER_GRACE': grace},
+    );
+
+    test('a run that is turned away is told who has the checkout', () async {
+      lock(_runA);
+      final Process holder = await Process.start(bash, <String>[
+        '-c',
+        '. "$tool/worker_proc.sh"; wp_holder "$state" prepare; '
+            'echo "300 1800 pub get" > "$state/watch.phase"; sleep 60',
+      ]);
+      await until(() => File('$state/watch.phase').existsSync());
+      final ProcessResult r = take(_runB);
+      expect(r.exitCode, kDistShimBusy);
+      expect(
+        '${r.stderr}',
+        matches(
+          RegExp(
+            'busy: in use by dist_test run $_runA '
+            r"\(prepare at 'pub get', pid \d+ alive, last progress \d+s ago; "
+            r'0 other run\(s\) waiting\)',
+          ),
+        ),
+      );
+      holder.kill();
+      await holder.exitCode;
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('the lock of a prepare that is dead is taken over after the grace, '
+        'not after the 15 minutes of a silent lock', () async {
+      lock(_runA);
+      // A process that is gone: its pid with any start time.
+      final ProcessResult gone = Process.runSync(bash, <String>[
+        '-c',
+        'echo \$\$',
+      ]);
+      File(
+        '$state/holder',
+      ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 prepare\n');
+      expect(take(_runB).exitCode, kDistShimBusy, reason: 'within the grace');
+      expect(read('lock/owner'), _runA);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final ProcessResult r = take(_runB, grace: '1');
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(read('lock/owner'), _runB);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a dead batch does not hand the lock over early: its coordinator '
+        'may be about to run the next one', () async {
+      lock(_runA);
+      final ProcessResult gone = Process.runSync(bash, <String>[
+        '-c',
+        'echo \$\$',
+      ]);
+      File(
+        '$state/holder',
+      ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 run\n');
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final ProcessResult r = take(_runB, grace: '1');
+      expect(r.exitCode, kDistShimBusy);
+      expect('${r.stderr}', contains('run, pid'));
+      expect('${r.stderr}', contains('dead'));
+      expect(read('lock/owner'), _runA);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+}

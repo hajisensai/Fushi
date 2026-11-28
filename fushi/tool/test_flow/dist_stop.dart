@@ -44,9 +44,13 @@ class DistStopper {
   /// [deadline] once it has passed (124; dist_test `--max-minutes=N`), and
   /// once [callerGone] says whoever started the run is gone
   /// ([kHeavyCallerGoneExit]; asked every [kHeavyCallerCheckEvery]).
-  void watch({Duration? deadline, bool Function()? callerGone}) {
+  void watch({
+    Duration? deadline,
+    bool Function()? callerGone,
+    Duration callerCheckEvery = kHeavyCallerCheckEvery,
+  }) {
     if (callerGone != null) {
-      _caller = Timer.periodic(kHeavyCallerCheckEvery, (_) {
+      _caller = Timer.periodic(callerCheckEvery, (_) {
         if (callerGone()) unawaited(stopForCallerGone());
       });
     }

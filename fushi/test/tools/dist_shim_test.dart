@@ -396,25 +396,29 @@ void main() {
       Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
-      File(
-        'tool/dist_test/worker_kill.sh',
-      ).copySync('${co.path}/fushi/tool/dist_test/worker_kill.sh');
-      // Like worker_run.sh: pid files, a TERM trap that removes run.pid; the
-      // test tree under it ignores TERM (and so does its child).
+      for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
+        File(
+          'tool/dist_test/$f',
+        ).copySync('${co.path}/fushi/tool/dist_test/$f');
+      }
+      // Like worker_run.sh: the holder record (itself and its child), a
+      // TERM trap that clears it; the test tree under it ignores TERM (and
+      // so does its child).
       File('${co.path}/runner.sh').writeAsStringSync('''
+. "${co.path}/fushi/tool/dist_test/worker_proc.sh"
 state=\$1
-echo \$\$ > "\$state/runner.pid"
 bash -c 'trap "" TERM; sleep 600; :' &
 pid=\$!
-echo "\$pid" > "\$state/run.pid"
-trap 'kill -TERM "\$pid"; rm -f "\$state/run.pid"; exit 143' TERM
+trap 'kill -TERM "\$pid"; wp_holder_clear "\$state"; exit 143' TERM
+wp_holder "\$state" run "\$pid"
+echo "\$pid" > "\$state/child"
 wait "\$pid"
 ''');
       final Process runner = await Process.start(bash, <String>[
         '${co.path}/runner.sh',
         state.path,
       ]);
-      final File runPid = File('${state.path}/run.pid');
+      final File runPid = File('${state.path}/child');
       while (!runPid.existsSync() || runPid.readAsStringSync().trim().isEmpty) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
@@ -435,7 +439,7 @@ wait "\$pid"
           reason: 'pid $pid outlived worker_kill.sh',
         );
       }
-      expect(state.listSync(), isEmpty);
+      expect(File('${state.path}/holder').existsSync(), isFalse);
     },
     skip: Platform.isWindows
         ? 'the POSIX branch; on Windows it ends the tree with taskkill /F'
