@@ -73,7 +73,8 @@ AgentAssistantHost createAppAgentAssistantHost(AppModel appModel) {
 ///   默认放行；
 /// - [settings]：解析「AI 助手」指派，没指派 → `no_provider`，不发任何请求；
 /// - [invoker]：本机操作目录；null（app 还没初始化完）→ `not_ready`；
-/// - [live]：进程里正打开着的会话（与本机 AI 页共用 [appAgentLiveSessions]）。
+/// - [live]：进程里正打开着的会话（与本机 AI 页共用 [appAgentLiveSessions]）；
+/// - [taskPollInterval]：盯长任务的轮询间隔（测试里调短）。
 ///
 /// 远端会话按发起设备存进本机对话存档（[DatabaseAgentSessionHistory]，BUG-4067）：
 /// 发起的设备能经互联列出 / 续接它们，本机 AI 页的会话列表也列（标「来自 X」）。
@@ -86,6 +87,7 @@ AgentAssistantHost createAgentAssistantHostWith({
   AgentLiveSessions? live,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
+  Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
 }) {
   Future<String?> blocker() async {
     if (!aiModuleEnabled()) return kHostAssistantReasonDisabled;
@@ -126,6 +128,7 @@ AgentAssistantHost createAgentAssistantHostWith({
         invoker: ops,
         database: database,
         clock: clock,
+        taskPollInterval: taskPollInterval,
       );
       AiChatClient? client;
       final AgentLlm llm;

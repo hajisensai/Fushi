@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
@@ -19,6 +20,9 @@ class _StubLlm implements AgentLlm {
   final Queue<AiChatTurn> _turns;
   int requests = 0;
 
+  /// 第 n 次请求（1 起）等这里对应的闸放开才答（模拟一轮正在跑）。
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+
   @override
   bool get supportsTools => true;
 
@@ -31,6 +35,7 @@ class _StubLlm implements AgentLlm {
     List<AiChatToolSpec> tools,
   ) async {
     requests++;
+    await gates[requests]?.future;
     if (_turns.isEmpty) throw const AiChatFailure('empty_response');
     return _turns.removeFirst();
   }
@@ -422,6 +427,60 @@ void main() {
         session.act(<String, Object?>{'type': 'cancel'}),
         throwsA(isA<StateError>()),
       );
+    });
+
+    test('排在自动续轮后面的话被 cancel 动作作废：不等续轮收尾就不再占着「上一句在途」，'
+        '下一句照常接下', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[
+        _reply('started'),
+        _reply('task seen'),
+        _reply('answered'),
+      ]);
+      final List<String> persisted = <String>[];
+      final OpTaskWatcher tasks = OpTaskWatcher(opOf: (String _) => null);
+      final ({AgentAssistantHost host, _Toolbox toolbox, List<int> released})
+      parts = _host(llm, persisted: persisted, tasks: tasks);
+      final AgentAssistantHostSession session =
+          await parts.host.open(kHostAssistantFeatureAgent, locale: 'zh')
+              as AgentAssistantHostSession;
+      await session.act(<String, Object?>{'type': 'text', 'text': 'download'});
+      await _until(
+        () => session.snapshot()['running'] == false && persisted.isNotEmpty,
+      );
+      // 长任务结束后的续轮（第 2 次模型请求）卡着。
+      llm.gates[2] = Completer<void>();
+      tasks.onFinished!(
+        'rmtest',
+        'download.add',
+        't1',
+        const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok'),
+      );
+      await _until(() => llm.requests == 2);
+      await session.act(<String, Object?>{'type': 'text', 'text': 'queued'});
+      expect(session.session.sending, isTrue);
+
+      await session.act(<String, Object?>{'type': 'cancel'});
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        (session.session.sending, session.session.running),
+        (false, true),
+        reason: '续轮还没收尾，排队的话已经作废',
+      );
+      // 所以下一句不会被当成「上一句还在途」忽略。
+      await session.act(<String, Object?>{'type': 'text', 'text': 'again'});
+      expect(session.session.sending, isTrue);
+      llm.gates[2]!.complete();
+      await _until(
+        () => llm.requests == 3 && session.snapshot()['running'] == false,
+      );
+      expect(
+        <Object?>[
+          for (final Map<String, Object?> e in _entries(session))
+            if (e['kind'] == 'user') e['text'],
+        ],
+        <String>['download', 'again'],
+      );
+      await session.close();
     });
 
     test('cancel 动作：待答确认按拒绝收尾，loop 停下', () async {

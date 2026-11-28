@@ -23,6 +23,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
+import 'package:fushi_engine/ai/mcp_client/mcp_client_transport.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 
@@ -1077,6 +1078,57 @@ void main() {
       expect(result.fate.returnsDraft, isTrue);
       expect(c.entries, isEmpty);
       expect((c.sending, llm.requests), (false, 0));
+    });
+
+    test('连外部 MCP server 的那几秒里按停止：话立刻有下场（不等连接）；连接留在后台做完，'
+        '下一句接着等同一次连接、不重连', () async {
+      final _ScriptedLlm llm = _ScriptedLlm();
+      // 真工具箱 + 一个连不上的 server：连接卡到 [answered] 放开才失败。
+      final Completer<void> answered = Completer<void>();
+      int connects = 0;
+      final McpClientToolbox mcp = McpClientToolbox(
+        servers: () => const <McpServerConfig>[
+          McpServerConfig(
+            id: 'm1',
+            name: 'slow',
+            url: 'https://mcp.example.com/mcp',
+          ),
+        ],
+        connect: (McpServerConfig _) async {
+          connects++;
+          await answered.future;
+          throw const McpClientException('connect_failed', 'unreachable');
+        },
+      );
+      final AiAgentController c = scripted(llm, mcp: mcp);
+      final Future<AiAgentSendResult> sent = c.send('你好');
+      for (int i = 0; i < 200 && connects == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect((connects, c.sending, c.running), (1, true, false));
+
+      c.cancel();
+      final AiAgentSendResult stopped = await sent;
+      expect(stopped.fate, AiAgentSendFate.stopped);
+      expect(stopped.fate.returnsDraft, isTrue);
+      expect(answered.isCompleted, isFalse, reason: '连接还没收尾，下场已经给了');
+      expect((c.sending, c.busy), (false, false));
+
+      // 连接还在后台：下一句照常接下，等的是同一次连接。
+      final Future<AiAgentSendResult> next = c.send('再说一句');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect((connects, c.sending, llm.requests), (1, true, 0));
+      answered.complete();
+      final AiAgentSendResult entered = await next;
+      expect((entered.fate, entered.error), (AiAgentSendFate.entered, null));
+      expect((connects, llm.requests), (1, 1));
+      expect(
+        <String>[
+          for (final AgentEntry e in c.entries)
+            if (e.kind == AgentEntryKind.user) e.text,
+        ],
+        <String>['再说一句'],
+      );
     });
 
     test('那一轮里模型客户端以外的异常：话已进对话，回 entered 带原错（不当成没进）', () async {

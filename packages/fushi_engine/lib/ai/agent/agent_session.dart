@@ -25,6 +25,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 模型调用的抽象：测试用 stub 回放固定的工具调用序列，不打真网。
 abstract interface class AgentLlm {
@@ -746,8 +747,21 @@ Map<String, Object?> agentDescribeResult(
 
 /// [AgentSession.send] 接下、还没开始它那一轮的一句话。
 class _QueuedSend {
+  final Completer<AgentSendOutcome> _voided = Completer<AgentSendOutcome>();
+
   /// 非空 = 已作废，值是它的下场。
   AgentSendOutcome? voided;
+
+  /// 作废的那一刻完成，值同 [voided]；没被作废就一直不完成。这句话在等的每样东西
+  /// （准备、排在前面的那一轮）都拿它来赛跑，作废不必等手上那样东西收尾。
+  Future<AgentSendOutcome> get whenVoided => _voided.future;
+
+  /// 作废；先到的原因算数。
+  void voidWith(AgentSendOutcome why) {
+    if (voided != null) return;
+    voided = why;
+    _voided.complete(why);
+  }
 }
 
 /// 一场 AI 助手对话。
@@ -818,7 +832,7 @@ class AgentSession {
   /// 起轮。
   _QueuedSend? _queuedSend;
 
-  /// 排队的那句话在等的信号：一轮结束、被作废时都会响。
+  /// 排队的那句话在等的信号：一轮结束时响（被作废走 [_QueuedSend.whenVoided]）。
   Completer<void>? _queueWake;
 
   /// 本轮的工具调用上限：每轮开头重置为 [AgentLimits.maxToolCallsPerTurn]，
@@ -876,9 +890,8 @@ class AgentSession {
   void _voidQueuedSend(AgentSendOutcome why) {
     final _QueuedSend? queued = _queuedSend;
     if (queued == null) return;
-    queued.voided = why;
     _queuedSend = null;
-    _wakeQueuedSend();
+    queued.voidWith(why);
   }
 
   void _wakeQueuedSend() {
@@ -906,7 +919,11 @@ class AgentSession {
   /// 而不是调用方自己先 await，是为了让准备期间与排队期间同一口径：这句话已被
   /// 接下（[sending] 为真），[cancel] / [dispose] 都能作废它。
   ///
-  /// 返回这句话的下场（[AgentSendOutcome]）；排队时被作废就不再等在途的那一轮。
+  /// 返回这句话的下场（[AgentSendOutcome]）。还没起它那一轮时被作废就**立刻**给出
+  /// 下场，不等手上在等的东西：排在前面的那一轮照跑；没做完的 [prepare] 留在后台
+  /// 自己收尾，它之后出的错只记日志，不算在任何一句话头上。所以 [prepare] 可能在
+  /// 上一次还没收尾时又被下一句话调用——调用方要按在途去重（如
+  /// `McpClientToolbox.prepare`），而不是再做一遍。
   /// 抛错时话进没进对话看错的类型：[AgentSendFailedAfterEntry] = 已经进了，其余
   /// （上一句没结束、[prepare] 抛的）= 没进。
   Future<AgentSendOutcome> send(
@@ -923,12 +940,14 @@ class AgentSession {
     final _QueuedSend queued = _QueuedSend();
     _queuedSend = queued;
     try {
-      if (prepare != null) await prepare();
+      if (prepare != null) {
+        await _unlessVoided(queued, Future<void>.sync(prepare));
+      }
       // 用户自己的上一句已在上面挡掉，此刻还在跑的只可能是长任务结束后的自动续轮
       // （续接带未完成任务的存档对话时几乎必然）：排在它后面，不拒绝、不丢。续轮
       // 结束时若还排着别的任务结果会紧接着再续一轮，所以循环等到真的空下来。
       while (_running && queued.voided == null) {
-        await (_queueWake ??= Completer<void>()).future;
+        await _unlessVoided(queued, (_queueWake ??= Completer<void>()).future);
       }
       final AgentSendOutcome? voided = queued.voided;
       if (voided != null) return voided;
@@ -947,6 +966,32 @@ class AgentSession {
       Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
     }
     return AgentSendOutcome.delivered;
+  }
+
+  /// 等 [wait]，[queued] 先被作废就不等了——[send] 起轮之前等任何东西的唯一方式。
+  ///
+  /// [wait] 先出错就原样抛出。作废在先时 [wait] 留在后台自己收尾：之后出的错只记
+  /// 日志（那句话已经有了下场，不能变成没人接的异步错误，也不属于下一句话）。
+  Future<void> _unlessVoided(_QueuedSend queued, Future<void> wait) {
+    final Completer<void> first = Completer<void>();
+    wait.then<void>(
+      (_) {
+        if (!first.isCompleted) first.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        if (first.isCompleted) {
+          engineLog.log('AgentSession.send.abandonedWait', error, stack);
+        } else {
+          first.completeError(error, stack);
+        }
+      },
+    );
+    unawaited(
+      queued.whenVoided.then<void>((_) {
+        if (!first.isCompleted) first.complete();
+      }),
+    );
+    return first.future;
   }
 
   /// 起用户这句话的一轮；会话已关掉时不起，回 false。

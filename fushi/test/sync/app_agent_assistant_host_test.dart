@@ -88,6 +88,32 @@ class _StubLlm implements AgentLlm {
   }
 }
 
+/// 第 n 次模型请求（1 起）等 [gates] 里对应的闸放开才交给里面的模型（模拟一轮
+/// 正在跑）。
+class _GatedLlm implements AgentLlm {
+  _GatedLlm(this._inner);
+
+  final AgentLlm _inner;
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+  int requests = 0;
+
+  @override
+  bool get supportsTools => _inner.supportsTools;
+
+  @override
+  AiModelPricing get pricing => _inner.pricing;
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    requests++;
+    await gates[requests]?.future;
+    return _inner.chat(messages, tools);
+  }
+}
+
 /// 记下手机发出的每个动作；[lastAct] 等最后一个动作的往返结束，让测试按序投递。
 class _RecordingAssistantClient extends InterconnectAssistantClient {
   _RecordingAssistantClient(SyncRepository repo) : super(repo: repo);
@@ -171,9 +197,18 @@ AiChatTurn _call(String id, Map<String, Object?> args) => AiChatTurn(
   ],
 );
 
-/// 与 `ai_agent_controller_test.dart` 同形的最小目录：可撤销的设置写 + 不可逆删文件。
-OpInvoker _invoker(Map<String, Object?> store, List<String> deleted) {
+/// 与 `ai_agent_controller_test.dart` 同形的最小目录：可撤销的设置写 + 不可逆删文件
+/// + 一个长任务 `jobs.start`（回 `{taskId: t1}`，状态读数由 [taskStatus] 给）。
+OpInvoker _invoker(
+  Map<String, Object?> store,
+  List<String> deleted, {
+  Future<OpTaskStatus> Function(String taskId)? taskStatus,
+}) {
   final List<CtlRoute> routes = <CtlRoute>[
+    CtlRoute.post(
+      '/api/admin/jobs/start',
+      (CtlCall call) async => <String, Object?>{'taskId': 't1'},
+    ),
     CtlRoute.put('/api/admin/settings/:key', (CtlCall call) async {
       store[call.params['key']!] = call.body['value'];
       return <String, Object?>{'value': store[call.params['key']]};
@@ -238,6 +273,24 @@ OpInvoker _invoker(Map<String, Object?> store, List<String> deleted) {
           OpParam.userGate('confirm', description: 'user confirmed'),
         ],
       ),
+      OpDescription(
+        id: 'jobs.start',
+        method: 'POST',
+        pattern: '/api/admin/jobs/start',
+        summary: 'Start a background job.',
+        risk: OpRisk.write,
+        longRunning: true,
+        undo: OpUndo(
+          capture: (CtlCall call) async => const <String, Object?>{},
+          record: (CtlCall call, Map<String, Object?> before, Object? result) =>
+              const OpUndoRecord(payload: <String, Object?>{}),
+          revert: (Map<String, Object?> payload) async =>
+              const OpUndoOutcome.done(),
+        ),
+        taskStatus:
+            taskStatus ??
+            (String taskId) async => const OpTaskStatus(terminal: false),
+      ),
     ]),
   );
 }
@@ -273,17 +326,21 @@ void main() {
     bool ready = true,
     void Function()? onLlm,
     DateTime Function()? clock,
+    AgentLlm? llm,
+    Future<OpTaskStatus> Function(String taskId)? taskStatus,
   }) => createAgentAssistantHostWith(
     aiModuleEnabled: () => aiEnabled,
     allowPeers: () => allowPeers,
     settings: _Settings(providers ?? <AiProviderConfig>[_provider]),
     database: hostDb,
-    invoker: () => ready ? _invoker(store, deleted) : null,
+    invoker: () =>
+        ready ? _invoker(store, deleted, taskStatus: taskStatus) : null,
     llmFactory: (AiProviderConfig _) {
       onLlm?.call();
-      return _StubLlm(turns);
+      return llm ?? _StubLlm(turns);
     },
     clock: clock ?? () => DateTime.fromMillisecondsSinceEpoch(1700000000000),
+    taskPollInterval: const Duration(milliseconds: 5),
   );
 
   Future<(FushiSyncServer, String)> startHost(
@@ -457,6 +514,68 @@ void main() {
       (await hostDb.getAiAgentAction(actions.single.id))!.undoStatus,
       'done',
     );
+  });
+
+  test('排在自动续轮后面的话被手机按停止：电脑上不等续轮收尾就作废，手机再说一句照常接下', () async {
+    bool finished = false;
+    final _GatedLlm llm = _GatedLlm(
+      _StubLlm(<AiChatTurn>[
+        _call('jobs.start', const <String, Object?>{}),
+        const AiChatTurn(text: 'started', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'task seen', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'answered', toolCalls: <AiChatToolCall>[]),
+      ]),
+    );
+    final (_, String url) = await startHost(
+      agentHost(
+        llm: llm,
+        taskStatus: (String taskId) async =>
+            OpTaskStatus(terminal: finished, succeeded: true, summary: 'ok'),
+      ),
+    );
+    final _RecordingAssistantClient c = _RecordingAssistantClient(repo);
+    final HostAssistantTarget target = (await c.probeUrl(url))!;
+    final RemoteAiAgentSession session = await RemoteAiAgentSession.open(
+      client: c,
+      target: target,
+      locale: 'zh-CN',
+      longPollWait: const Duration(seconds: 2),
+    );
+    addTearDown(session.dispose);
+    List<String> userTexts() => <String>[
+      for (final AgentEntry e in session.entries)
+        if (e.kind == AgentEntryKind.user) e.text,
+    ];
+
+    expect((await session.send('开始任务')).fate, AiAgentSendFate.entered);
+    await until(
+      session,
+      () =>
+          !session.running &&
+          session.entries.any((AgentEntry e) => e.text == 'started'),
+    );
+    // 长任务结束后的续轮（第 3 次模型请求）卡着。
+    llm.gates[3] = Completer<void>();
+    finished = true;
+    for (int i = 0; i < 400 && llm.requests < 3; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(llm.requests, 3);
+
+    expect((await session.send('排队的话')).fate, AiAgentSendFate.entered);
+    session.cancel();
+    await c.lastAct;
+    // 续轮还没收尾；排队的那句已经作废，所以这一句不会被当成「上一句还在途」忽略。
+    expect((await session.send('再说一句')).fate, AiAgentSendFate.entered);
+    llm.gates[3]!.complete();
+    await until(
+      session,
+      () =>
+          !session.running &&
+          session.entries.any((AgentEntry e) => e.text == 'answered'),
+    );
+    expect(userTexts(), <String>['开始任务', '再说一句']);
+    expect(llm.requests, 4);
   });
 
   test('不可逆操作：确认卡片由手机作答，同意后才在电脑上执行', () async {

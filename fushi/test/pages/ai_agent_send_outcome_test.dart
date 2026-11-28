@@ -649,14 +649,23 @@ void main() {
         expect(_inputLocked(tester, page), isTrue);
 
         await tester.tap(stop);
-        // 停止作废了它；会话等手上的准备收尾后给出下场。
-        mcp.gate!.complete();
+        // 停止作废了它：不等手上的准备（还卡着）收尾，话立刻回到输入框。
         await _frames(tester);
+        expect(mcp.gate!.isCompleted, isFalse);
         expect(_inputText(tester, page), '把这本书标成读完');
         expect(_inputLocked(tester, page), isFalse);
+        expect(
+          find.descendant(of: page, matching: find.byKey(_stopKey)),
+          findsNothing,
+        );
         expect(controller.sending, isFalse);
         expect(controller.entries, isEmpty, reason: '没进对话');
         expect(llm.requests, 0);
+        // 留在后台的准备之后收尾：什么都不再发生。
+        mcp.gate!.complete();
+        await _frames(tester);
+        expect(_inputText(tester, page), '把这本书标成读完');
+        expect((controller.entries.length, llm.requests), (0, 0));
         expect(tester.takeException(), isNull);
       });
 
@@ -677,10 +686,10 @@ void main() {
         await _frames(tester);
 
         controller.cancel();
-        mcp.gate!.complete();
         await _frames(tester);
         expect(_inputText(tester, find.byKey(pageKey)), '第一句');
         expect(_inputText(tester, find.byKey(overlayKey)), isEmpty);
+        mcp.gate!.complete();
       });
 
       testWidgets('浮层关掉后（没有界面挂着）才被作废：重开时这句话在输入框里', (WidgetTester tester) async {
@@ -702,9 +711,9 @@ void main() {
         await _frames(tester);
         // 别处把它作废（另一个终端的 cancel、删掉这场对话）。
         controller.cancel();
-        mcp.gate!.complete();
         await _frames(tester);
         expect(controller.sending, isFalse);
+        mcp.gate!.complete();
 
         shown.value = <ValueKey<String>>[pageKey];
         await _frames(tester);
