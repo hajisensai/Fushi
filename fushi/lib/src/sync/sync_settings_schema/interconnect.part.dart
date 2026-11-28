@@ -1708,6 +1708,14 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     super.dispose();
   }
 
+  /// P2P 开关 / 中继保存之后：隧道没挂上就把原因报出来（与启动失败同一条提示通道）。
+  void _reportP2pFailure() {
+    final String? error = _serverController.p2pLastError;
+    if (error != null && mounted) {
+      _showSnackBar(context, t.sync_error(message: error));
+    }
+  }
+
   void _onRoleRevision() {
     if (mounted) setState(() {});
   }
@@ -1997,11 +2005,19 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
             const SizedBox(height: 8),
             AdaptiveSettingsSwitchRow(
               title: t.sync_p2p_enable,
-              subtitle: t.sync_p2p_enable_hint,
+              // 隧道没挂上（含原生库加载不了）时这一行直接显示原因：开关表示的是用户的
+              // 选择，不能让它在失败时看起来和成功一样。
+              subtitle: switch (_serverController.p2pLastError) {
+                final String error when _p2pEnabled => t.sync_error(
+                  message: error,
+                ),
+                _ => t.sync_p2p_enable_hint,
+              },
               value: _p2pEnabled,
               onChanged: (bool v) async {
                 setState(() => _p2pEnabled = v);
                 await _serverController.setP2pEnabled(v);
+                _reportP2pFailure();
               },
             ),
             if (_p2pEnabled) ...<Widget>[
@@ -2018,9 +2034,12 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               Align(
                 alignment: Alignment.centerRight,
                 child: FushiTextButton(
-                  onPressed: () => _serverController.setP2pRelayUrls(
-                    _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
-                  ),
+                  onPressed: () async {
+                    await _serverController.setP2pRelayUrls(
+                      _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
+                    );
+                    _reportP2pFailure();
+                  },
                   child: Text(t.dialog_save),
                 ),
               ),

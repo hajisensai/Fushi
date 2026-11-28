@@ -7,7 +7,12 @@ import 'package:fushi_p2p/fushi_p2p.dart';
 import 'package:meta/meta.dart';
 
 export 'package:fushi_p2p/fushi_p2p.dart'
-    show FushiP2pConnStatus, FushiP2pException, FushiP2pInfo, FushiP2pPathKind;
+    show
+        FushiP2pConnStatus,
+        FushiP2pException,
+        FushiP2pInfo,
+        FushiP2pPathKind,
+        FushiP2pUnavailableError;
 
 /// 互联 P2P 隧道（iroh，dumbpipe 形态）的进程级运行时
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §5 / §6）。
@@ -317,6 +322,9 @@ class InterconnectP2pRuntime {
       );
       _node = node;
       return node;
+    } on FushiP2pUnavailableError {
+      // 同上：哪一步触发的加载都不并进「启动失败 → null」。
+      rethrow;
     } on Object catch (e, st) {
       engineLog.log('InterconnectP2p.start', e, st);
       return null;

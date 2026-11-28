@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show InterconnectSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:meta/meta.dart';
 
@@ -60,14 +61,23 @@ void bindInterconnectP2pClient(InterconnectP2pRuntime runtime) {
     })?
     p2p = parseInterconnectP2pUrl(candidate.url);
     if (p2p == null) return null;
+    // 原生库加载不了（`FushiP2pUnavailableError`）从这里原样抛给选路的调用方：
+    // 硬依赖缺失不是「这条候选不通」。
     final InterconnectP2pNode? node = await runtime.ensure();
     if (node == null) return null;
-    final int port = node.forwardTo(
-      p2p.nodeId,
-      relayUrl: p2p.relayUrl,
-      directAddrs: p2p.directAddrs,
-      originUrl: candidate.url,
-    );
+    final int port;
+    try {
+      port = node.forwardTo(
+        p2p.nodeId,
+        relayUrl: p2p.relayUrl,
+        directAddrs: p2p.directAddrs,
+        originUrl: candidate.url,
+      );
+    } on FushiP2pException catch (e, st) {
+      // 这一条隧道建不起来（NodeId 不合法、端点刚被关）：只丢这条候选。
+      engineLog.log('InterconnectP2p.resolve', e, st);
+      return null;
+    }
     return candidate.copyWith(
       url: '${p2p.tls ? 'https' : 'http'}://127.0.0.1:$port',
     );

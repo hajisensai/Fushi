@@ -188,6 +188,41 @@ void main() {
     });
   });
 
+  group('原生库 fushi_p2p 加载不了：选路把错误抛给调用方，不当成「没有 p2p 候选」', () {
+    final String p2pUrl = 'p2p://${'b' * 64}';
+    tearDown(() => setInterconnectP2pResolver(null));
+
+    void installBrokenLibrary() {
+      setInterconnectP2pResolver(
+        (FushiClientUrl c) async => throw FushiP2pUnavailableError(
+          'cannot load fushi_p2p',
+          const <String>['fushi_p2p.dll: not found'],
+        ),
+      );
+    }
+
+    test('直连全死、要建隧道时：抛 FushiP2pUnavailableError', () async {
+      installBrokenLibrary();
+      await expectLater(
+        rankInterconnectCandidates(<FushiClientUrl>[
+          url('http://lan:1', host: 'H'),
+          url(p2pUrl, host: 'H', learned: true),
+        ], probe: (FushiClientUrl c, String? hostId) async => false),
+        throwsA(isA<FushiP2pUnavailableError>()),
+      );
+    });
+
+    test('只有一条 p2p 地址的组（不探测、直接换转发口）：同样抛', () async {
+      installBrokenLibrary();
+      await expectLater(
+        rankInterconnectCandidates(<FushiClientUrl>[
+          url(p2pUrl, host: 'H', learned: true),
+        ], probe: (FushiClientUrl c, String? hostId) async => true),
+        throwsA(isA<FushiP2pUnavailableError>()),
+      );
+    });
+  });
+
   group('V-B4：明文地址拿凭据前必须当场核对 hostId', () {
     final String p2pUrl = 'p2p://${'a' * 64}';
     tearDown(() => setInterconnectP2pResolver(null));

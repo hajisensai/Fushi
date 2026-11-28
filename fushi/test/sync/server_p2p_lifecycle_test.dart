@@ -13,7 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
-    show kInterconnectP2pEnabledPref;
+    show FushiP2pUnavailableError, kInterconnectP2pEnabledPref;
 
 /// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走控制器的
 /// `_serializeP2p` 串行队列。修复前 `stop()` 直连运行时 `hostStop()`、启动回滚
@@ -28,9 +28,14 @@ class _FakeP2pPort implements InterconnectP2pHostPort {
   /// 端点启动这一次 await 上要做的事（测试在此插入 stop）。
   void Function()? onEnsure;
 
+  /// 非 null：端点启动时抛它（模拟原生库 fushi_p2p 加载不了）。
+  Error? ensureError;
+
   @override
   Future<bool> ensure() async {
     onEnsure?.call();
+    final Error? error = ensureError;
+    if (error != null) throw error;
     return true;
   }
 
@@ -247,5 +252,58 @@ void main() {
     expect(controller.isRunning, isFalse);
     expect(setup.port.calls, contains('hostListen'), reason: '广播之前隧道已挂上');
     expect(setup.port.calls.last, 'hostStop', reason: '回滚必须把隧道一起卸下');
+  });
+
+  // 守卫 native_always_no_fallback_guard_test 看不见「把起端点当回调传进串行队列再统一兜底」
+  // 这条调用链，靠这里钉住：加载失败必须出现在界面读得到的地方，不能只进日志。
+  group('原生库加载失败', () {
+    FushiP2pUnavailableError broken() => FushiP2pUnavailableError(
+      'cannot load fushi_p2p',
+      const <String>['fushi_p2p.dll: not found'],
+    );
+
+    test('启动时 P2P 开着：host 照常起，p2pLastError 带库名与试过的路径', () async {
+      final setup = await _setUp(
+        p2pEnabled: true,
+        broadcastFactory: _NoopBroadcast.new,
+      );
+      final FushiSyncServerController controller = setup.controller;
+      addTearDown(controller.dispose);
+      setup.port.ensureError = broken();
+
+      final FushiServerStartOutcome outcome = await controller.start();
+
+      expect(outcome, isA<FushiServerStarted>());
+      expect(controller.p2pLastError, contains('cannot load fushi_p2p'));
+      expect(controller.p2pLastError, contains('fushi_p2p.dll: not found'));
+      expect(setup.port.calls, isNot(contains('hostListen')));
+    });
+
+    test('运行中打开开关：setP2pEnabled 返回后已能读到原因，并通知了界面；修好后清掉', () async {
+      final setup = await _setUp(
+        p2pEnabled: false,
+        broadcastFactory: _NoopBroadcast.new,
+      );
+      final FushiSyncServerController controller = setup.controller;
+      addTearDown(controller.dispose);
+      await controller.start();
+      expect(controller.p2pLastError, isNull);
+
+      setup.port.ensureError = broken();
+      final List<String?> seen = <String?>[];
+      void listener() => seen.add(controller.p2pLastError);
+      controller.addListener(listener);
+      addTearDown(() => controller.removeListener(listener));
+
+      await controller.setP2pEnabled(true);
+
+      expect(controller.p2pLastError, contains('cannot load fushi_p2p'));
+      expect(seen.whereType<String>(), isNotEmpty, reason: '设置页靠这次通知重建出报错那一行');
+
+      setup.port.ensureError = null;
+      await controller.setP2pEnabled(true);
+      expect(controller.p2pLastError, isNull);
+      expect(setup.port.calls, contains('hostListen'));
+    });
   });
 }
