@@ -401,6 +401,23 @@ wait "\$pid"
       environment: <String, String>{'DIST_HOLDER_GRACE': grace},
     );
 
+    test('between two steps nobody works on the checkout: the busy line says '
+        'so, and it is the only line', () {
+      lock(_runA);
+      final ProcessResult r = take(_runB);
+      expect(r.exitCode, kDistShimBusy);
+      expect(
+        '${r.stderr}'.trim(),
+        matches(
+          RegExp(
+            '^busy: in use by dist_test run $_runA '
+            r'\(between steps, last heartbeat \d+s ago; '
+            r'0 other run\(s\) waiting\)$',
+          ),
+        ),
+      );
+    });
+
     test('a run that is turned away is told who has the checkout', () async {
       lock(_runA);
       final Process holder = await Process.start(bash, <String>[

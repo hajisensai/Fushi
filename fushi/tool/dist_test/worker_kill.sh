@@ -15,7 +15,7 @@ pids=
 # with its start time. The script goes first: its trap takes the work down
 # and it starts no further chunk; the child is named too because a script
 # that was killed outright leaves it running.
-if read -r hp hs _ hc hcs < "$state/holder" 2>/dev/null; then
+if [ -f "$state/holder" ] && read -r hp hs _ hc hcs 2>/dev/null < "$state/holder"; then
   wp_alive_as "$hp" "$hs" && pids="$pids $hp"
   wp_alive_as "${hc:-}" "${hcs:-}" && pids="$pids $hc"
 fi

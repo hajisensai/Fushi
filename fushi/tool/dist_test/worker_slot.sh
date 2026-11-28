@@ -87,7 +87,8 @@ started() {
 holder() {
   local start
   h_pid= h_what= h_alive=
-  read -r h_pid start h_what _ < "$state/holder" 2>/dev/null || return 1
+  [ -f "$state/holder" ] || return 1
+  read -r h_pid start h_what _ 2>/dev/null < "$state/holder" || return 1
   case "$h_pid" in ''|*[!0-9]*) return 1 ;; esac
   if kill -0 "$h_pid" 2>/dev/null && [ "$(started "$h_pid")" = "$start" ]; then
     h_alive=1

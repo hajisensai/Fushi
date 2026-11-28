@@ -150,7 +150,8 @@ wp_holder() {
 # Takes this script's entry out of <state>/holder (another script's stays).
 wp_holder_clear() {
   local hp
-  read -r hp _ < "$1/holder" 2>/dev/null || return 0
+  [ -f "$1/holder" ] || return 0
+  read -r hp _ 2>/dev/null < "$1/holder" || return 0
   [ "$hp" != "$$" ] || rm -f "$1/holder"
 }
 
