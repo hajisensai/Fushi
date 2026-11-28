@@ -532,23 +532,11 @@ Object? load() {
 }
 
 /// 还没收掉的同类遗留：文件 → 拍板项与该文件现存的 finding 数。只减不增——数目对不上就红（见上面
-/// 「遗留表只减不增」）。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处里，SRS 排程内核与
-/// fushi_aacs 加载点已收掉，只剩一处：
-///
-/// - **服务端词典宿主**：`ServerDictionaryHost.start` 接住 fushidicts 加载失败后 `available=false`
-///   照常起服务。收掉它的前提是跑服务端测试的每台主机都有 fushidicts 动态库——它是 C++ 库，登记表里
-///   没有 `host_test_lib`，Windows 上只随 app 的 CMake 编、没有独立构建脚本，host-test-libs /
-///   bootstrap / dist worker 都不备它（`packages/fushi_dictionary/test` 里按 `FUSHI_DICTS_LIB` 整组
-///   skip 的那批测试是同一个缺口）。先把它做成主机测试库，再删 `available` / `unavailableReason` 与
-///   admin / WebUI 的词典可用性契约；在那之前改成「加载失败即抛」只会让没有这份库的主机上整套服务端
-///   测试全红。
+/// 「遗留表只减不增」）。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处（SRS 排程内核、
+/// fushi_aacs 加载点、服务端词典宿主）都已收掉：fushidicts 成了主机测试库（登记表 `host_test_lib`）
+/// 之后，`ServerDictionaryHost.start` 加载失败直接抛。表是空的，新增条目必须对应一条拍板项。
 const String _restDecision = 'design-arch-b1-native-no-fallback-rest';
-const Map<String, _Legacy> _legacy = <String, _Legacy>{
-  'packages/fushi_server/lib/src/dictionary_host.dart': _Legacy(
-    1,
-    'ServerDictionaryHost.start 把 fushidicts 加载失败收成 available=false',
-  ),
-};
+const Map<String, _Legacy> _legacy = <String, _Legacy>{};
 
 final class _Legacy {
   const _Legacy(this.count, this.why);

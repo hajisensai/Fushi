@@ -1356,12 +1356,10 @@ function renderDictionaries(r){
   dictsLoaded=true;
   const e = r.engine || {};
   $('#dict-engine').innerHTML = kvHtml([
-    [T('引擎'), e.available ? tag('ok', T('已加载')) : tag('err', e.reason ? T('不可用：{0}', e.reason) : T('不可用')), true],
-    [T('已装载'), e.available ? T('{0} 本', e.loadedCount) : '—'],
+    [T('已装载'), T('{0} 本', e.loadedCount || 0)],
     [T('变形表（去屈折）'), e.transformsLoaded ? tag('ok', T('已加载')) : `<span style="color:var(--md-sys-color-error)">${esc(T('缺失：只能查原形（设 FUSHI_TRANSFORMS_DIR 或随包放 share/fushi/transforms）'))}</span>`, true],
     [T('原生库'), e.libraryPath || T('默认搜索路径')],
   ]);
-  $('#btn-dict-reload').disabled = !e.available;
   const rows = r.dictionaries || [];
   dictNames = rows.map(d=>d.name);
   const list = $('#dicts');

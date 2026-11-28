@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show FushiDicts, kFushiDictsLibEnv;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/headless_host.dart';
@@ -62,7 +64,6 @@ void main() {
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
         transformsDir: Directory(
           p.join('..', '..', 'fushi', 'assets', 'transforms'),
         ),
@@ -79,5 +80,51 @@ void main() {
       ],
       <String>['fresh'],
     );
+  });
+
+  test('fushidicts 原生库加载不了：服务端启动失败并点名库，不带着查不了词的引擎起服务', () async {
+    final ServerConfig config = ServerConfig.defaults(
+      dataDir: p.join(tmp.path, 'data'),
+    ).copyWith(port: 0, bind: '127.0.0.1', tls: false);
+    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
+    final ServerPaths paths = ServerPaths(config.dataDir);
+    await paths.ensureLayout();
+    final String missing = p.join(tmp.path, 'missing', 'libfushidicts_ffi.so');
+    final HeadlessHost host = HeadlessHost(
+      srsRwkvHttpClient: noNetworkHttpClient,
+      config: config,
+      paths: paths,
+      db: db,
+      prefs: prefs,
+      identity: identity,
+      dictionaryHost: ServerDictionaryHost(
+        db: db,
+        dictionaryResourceRoot: paths.dictionaryResources,
+        libraryPath: missing,
+      ),
+    );
+    addTearDown(() => FushiDicts.nativeLibraryPath = null);
+    // 绑定是 isolate 级缓存：本文件里排在前面的用例若已加载成功，就测不到「加载失败」。
+    FushiDicts.disposeInstance();
+    await expectLater(
+      host.start(),
+      throwsA(
+        isA<ServerDictionaryEngineLoadError>()
+            .having(
+              (ServerDictionaryEngineLoadError e) => e.libraryPath,
+              'libraryPath',
+              missing,
+            )
+            .having(
+              (ServerDictionaryEngineLoadError e) => '$e',
+              'message',
+              allOf(contains(missing), contains(kFushiDictsLibEnv)),
+            ),
+      ),
+    );
+    // 没起来：没有端口、没有引擎，再 start 之前起的定时任务也已收掉（stop 幂等）。
+    expect(host.dictionaries, isNull);
+    await host.stop();
   });
 }

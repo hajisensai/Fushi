@@ -14,9 +14,10 @@ import 'package:test/test.dart';
 
 /// 服务端词典引擎（[ServerDictionaryHost]）+ 互联查词 / 历史 service。
 ///
-/// 纯逻辑（分桶 / 清洗 / 路径定位）与「原生库缺失」路径在任何机器上都跑；真查词的
-/// 端到端需要 libfushidicts_ffi：设 `FUSHI_DICTS_LIB=<.so 绝对路径>`（CI 的 linux-server
-/// job 用随包那份），没有时整组 skip 并说明原因。
+/// 纯逻辑（分桶 / 清洗 / 路径定位）、「原生库缺失」路径与真查词的端到端都在每台机器上跑：
+/// libfushidicts_ffi 是硬依赖（登记表 host_test_lib），加载器按 `FUSHI_DICTS_LIB`（CI 的
+/// linux-server job 指向随包那份）→ 本仓 `native/fushidicts/prebuilt/<平台>/` 的顺序找，
+/// 缺库直接失败、不 skip。
 void main() {
   group('bucketDictPaths（服务端与 app 共用 fushi_dictionary 同一份）', () {
     DictPathEntry e(
@@ -360,7 +361,7 @@ void main() {
   });
 
   group('原生库缺失', () {
-    test('start 返回 false 并给出原因；查词 / 媒体一律空，不抛', () async {
+    test('start 抛 ServerDictionaryEngineLoadError 并点名库与修法', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -371,20 +372,31 @@ void main() {
         libraryPath: '/nonexistent/libfushidicts_ffi.so',
         transformsDir: null,
       );
-      // 绑定是进程级缓存：同一进程里别的用例先加载成功过就测不到「加载失败」。
-      if (FushiDicts.isInitialized) {
-        markTestSkipped('同进程已加载过 fushidicts，加载失败路径不可测');
-        return;
-      }
-      expect(await host.start(), isFalse);
-      expect(host.available, isFalse);
-      expect(
-        host.unavailableReason,
-        contains('/nonexistent/libfushidicts_ffi.so'),
+      addTearDown(() => FushiDicts.nativeLibraryPath = null);
+      // 绑定是 isolate 级缓存：同一 isolate 里先加载成功过就测不到「加载失败」。这一组排在
+      // 端到端那组之前，此刻必须还没加载过——不成立就红，不悄悄跳过。
+      expect(FushiDicts.isInitialized, isFalse);
+      await expectLater(
+        host.start(),
+        throwsA(
+          isA<ServerDictionaryEngineLoadError>()
+              .having(
+                (ServerDictionaryEngineLoadError e) => e.libraryPath,
+                'libraryPath',
+                '/nonexistent/libfushidicts_ffi.so',
+              )
+              .having(
+                (ServerDictionaryEngineLoadError e) => '$e',
+                'message',
+                allOf(
+                  contains('/nonexistent/libfushidicts_ffi.so'),
+                  contains(kFushiDictsLibEnv),
+                ),
+              ),
+        ),
       );
-      expect(host.search('食べる', maximumTerms: 10), isNull);
       expect(host.mediaFile('d', 'a.svg'), isNull);
-      FushiDicts.nativeLibraryPath = null;
+      expect(host.styles(), isEmpty);
     });
   });
 
@@ -430,267 +442,254 @@ void main() {
   });
 
   // ── 端到端：真原生库 ──────────────────────────────────────────────────
-  final String? libPath = resolveFushiDictsLibraryPath();
-  final bool haveLib = libPath != null && File(libPath).existsSync();
-  group(
-    '端到端（libfushidicts_ffi）',
-    () {
-      late Directory tmp;
-      late FushiDatabase db;
-      late ServerDictionaryHost host;
+  group('端到端（libfushidicts_ffi）', () {
+    late Directory tmp;
+    late FushiDatabase db;
+    late ServerDictionaryHost host;
 
-      setUpAll(() async {
-        tmp = await Directory.systemTemp.createTemp('fushi_dict_e2e_');
-        db = FushiDatabase.forTesting(NativeDatabase.memory());
-        final Directory resources = Directory(
-          p.join(tmp.path, 'dictionaryResources'),
-        )..createSync();
-        host = ServerDictionaryHost(
-          db: db,
-          dictionaryResourceRoot: resources,
-          libraryPath: libPath,
-          transformsDir: Directory(
-            p.join('..', '..', 'fushi', 'assets', 'transforms'),
-          ),
-        );
-        expect(await host.start(), isTrue, reason: host.unavailableReason);
-        await importTestDictionary(db, resources, tmp, title: 'ServerTestDict');
-        // 第二本：同一个 食べる 的另一条释义，外加更长的 食べたい（最长匹配排第一）。
-        await importTestDictionary(
-          db,
-          resources,
-          tmp,
-          title: 'SecondDict',
-          order: 1,
-          terms: <List<Object>>[
-            <Object>[
-              '食べる',
-              'たべる',
-              'v1',
-              'v1',
-              100,
-              <String>['second eat'],
-              1,
-              '',
-            ],
-            <Object>[
-              '食べたい',
-              'たべたい',
-              '',
-              '',
-              100,
-              <String>['want to eat'],
-              2,
-              '',
-            ],
+    setUpAll(() async {
+      tmp = await Directory.systemTemp.createTemp('fushi_dict_e2e_');
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      final Directory resources = Directory(
+        p.join(tmp.path, 'dictionaryResources'),
+      )..createSync();
+      host = ServerDictionaryHost(
+        db: db,
+        dictionaryResourceRoot: resources,
+        transformsDir: Directory(
+          p.join('..', '..', 'fushi', 'assets', 'transforms'),
+        ),
+      );
+      await host.start();
+      await importTestDictionary(db, resources, tmp, title: 'ServerTestDict');
+      // 第二本：同一个 食べる 的另一条释义，外加更长的 食べたい（最长匹配排第一）。
+      await importTestDictionary(
+        db,
+        resources,
+        tmp,
+        title: 'SecondDict',
+        order: 1,
+        terms: <List<Object>>[
+          <Object>[
+            '食べる',
+            'たべる',
+            'v1',
+            'v1',
+            100,
+            <String>['second eat'],
+            1,
+            '',
           ],
-        );
-        await host.refresh();
-      });
+          <Object>[
+            '食べたい',
+            'たべたい',
+            '',
+            '',
+            100,
+            <String>['want to eat'],
+            2,
+            '',
+          ],
+        ],
+      );
+      await host.refresh();
+    });
 
-      tearDownAll(() async {
-        FushiDicts.disposeInstance();
-        await db.close();
-        await tmp.delete(recursive: true);
-      });
+    tearDownAll(() async {
+      FushiDicts.disposeInstance();
+      await db.close();
+      await tmp.delete(recursive: true);
+    });
 
-      test('去屈折查词：食べた → 食べる，带 popupJson', () async {
-        expect(host.loadedCount, greaterThan(0));
-        final ServerRemoteLookupService lookup = ServerRemoteLookupService(
-          host,
-        );
-        final DictionarySearchResult? r = await lookup.searchDictionary(
-          term: '「食べた」',
-          wildcards: false,
-          maximumTerms: 10,
-        );
-        expect(r, isNotNull);
-        expect(r!.searchTerm, '食べた');
-        expect(r.entries.map((DictionaryEntry e) => e.word), contains('食べる'));
-        expect(r.entries.first.dictionaryName, 'ServerTestDict');
-        expect(
-          r.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
-          <String>{'ServerTestDict', 'SecondDict'},
-        );
-        expect(r.bestLength, 3);
-        expect(r.popupJson, contains('to eat'));
-        final RemoteDictionaryPopupLookup? popup = await lookup
-            .searchDictionaryPopup(
-              term: '食べた',
-              wildcards: false,
-              maximumTerms: 10,
-            );
-        expect(popup?.popupJson, contains('食べる'));
-        expect(popup?.bestLength, 3);
-        expect(
-          await lookup.lookupAudio(expression: '食べる', reading: 'たべる'),
-          isNull,
-        );
-      });
-
-      Future<DictionaryMetaRow> rowOf(String name) async =>
-          (await db.getAllDictionaryMetadata()).firstWhere(
-            (DictionaryMetaRow r) => r.name == name,
+    test('去屈折查词：食べた → 食べる，带 popupJson', () async {
+      expect(host.loadedCount, greaterThan(0));
+      final ServerRemoteLookupService lookup = ServerRemoteLookupService(host);
+      final DictionarySearchResult? r = await lookup.searchDictionary(
+        term: '「食べた」',
+        wildcards: false,
+        maximumTerms: 10,
+      );
+      expect(r, isNotNull);
+      expect(r!.searchTerm, '食べた');
+      expect(r.entries.map((DictionaryEntry e) => e.word), contains('食べる'));
+      expect(r.entries.first.dictionaryName, 'ServerTestDict');
+      expect(
+        r.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
+        <String>{'ServerTestDict', 'SecondDict'},
+      );
+      expect(r.bestLength, 3);
+      expect(r.popupJson, contains('to eat'));
+      final RemoteDictionaryPopupLookup? popup = await lookup
+          .searchDictionaryPopup(
+            term: '食べた',
+            wildcards: false,
+            maximumTerms: 10,
           );
+      expect(popup?.popupJson, contains('食べる'));
+      expect(popup?.bestLength, 3);
+      expect(
+        await lookup.lookupAudio(expression: '食べる', reading: 'たべる'),
+        isNull,
+      );
+    });
 
-      Future<void> setHidden(DictionaryMetaRow row, bool hidden) async {
-        await db.upsertDictionaryMeta(
-          row
-              .toCompanion(true)
-              .copyWith(
-                hiddenLanguagesJson: Value<String>(hidden ? '["ja"]' : '[]'),
-              ),
+    Future<DictionaryMetaRow> rowOf(String name) async =>
+        (await db.getAllDictionaryMetadata()).firstWhere(
+          (DictionaryMetaRow r) => r.name == name,
         );
-        await host.refresh();
-      }
 
-      test('服务端关掉的词典是「没带选择」时的默认排除：全部关掉 ⇒ 无结果；删掉元数据后重载即查不到', () async {
-        final DictionaryMetaRow a = await rowOf('ServerTestDict');
-        final DictionaryMetaRow b = await rowOf('SecondDict');
-        await setHidden(a, true);
-        await setHidden(b, true);
-        // BUG-3454 的语义不变：全部关掉就是「无结果」，而不是引擎命中后再在 popupJson
-        // 里滤空（排除在引擎截断前生效，见 excludedDictionaries）。
-        expect(host.search('食べる', maximumTerms: 10), isNull);
-        expect(host.searchPopup('食べる', maximumTerms: 10), isNull);
-        await setHidden(a, false);
-        await setHidden(b, false);
-        await db.deleteDictionaryMeta('ServerTestDict');
-        await db.deleteDictionaryMeta('SecondDict');
-        await host.refresh();
-        expect(host.search('食べる', maximumTerms: 10), isNull);
-        // 恢复给后续用例。
-        await db.upsertDictionaryMeta(a.toCompanion(true));
-        await db.upsertDictionaryMeta(b.toCompanion(true));
-        await host.refresh();
-      });
+    Future<void> setHidden(DictionaryMetaRow row, bool hidden) async {
+      await db.upsertDictionaryMeta(
+        row
+            .toCompanion(true)
+            .copyWith(
+              hiddenLanguagesJson: Value<String>(hidden ? '["ja"]' : '[]'),
+            ),
+      );
+      await host.refresh();
+    }
 
-      test('引擎装全部词典；没带选择时的输出与服务端开关一致（关掉的那本不出现）', () async {
-        final DictionaryMetaRow b = await rowOf('SecondDict');
-        await setHidden(b, true);
-        addTearDown(() => setHidden(b, false));
-        // 关掉的那本也在引擎里（装全部），只是默认排除。
-        expect(host.loadedCount, 2);
-        final DictionarySearchResult? r = host.search('食べたい', maximumTerms: 10);
-        expect(r, isNotNull);
-        expect(
-          r!.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
-          <String>{'ServerTestDict'},
-        );
-        expect(r.popupJson, isNot(contains('SecondDict')));
-        // 请求方的选择是唯一真相：带了选择就不叠加服务端的隐藏。
-        final DictionarySearchResult? withConfig = host.search(
-          '食べたい',
-          maximumTerms: 10,
-          config: const RemoteLookupDictionaryConfig(
-            excluded: <String>{},
+    test('服务端关掉的词典是「没带选择」时的默认排除：全部关掉 ⇒ 无结果；删掉元数据后重载即查不到', () async {
+      final DictionaryMetaRow a = await rowOf('ServerTestDict');
+      final DictionaryMetaRow b = await rowOf('SecondDict');
+      await setHidden(a, true);
+      await setHidden(b, true);
+      // BUG-3454 的语义不变：全部关掉就是「无结果」，而不是引擎命中后再在 popupJson
+      // 里滤空（排除在引擎截断前生效，见 excludedDictionaries）。
+      expect(host.search('食べる', maximumTerms: 10), isNull);
+      expect(host.searchPopup('食べる', maximumTerms: 10), isNull);
+      await setHidden(a, false);
+      await setHidden(b, false);
+      await db.deleteDictionaryMeta('ServerTestDict');
+      await db.deleteDictionaryMeta('SecondDict');
+      await host.refresh();
+      expect(host.search('食べる', maximumTerms: 10), isNull);
+      // 恢复给后续用例。
+      await db.upsertDictionaryMeta(a.toCompanion(true));
+      await db.upsertDictionaryMeta(b.toCompanion(true));
+      await host.refresh();
+    });
+
+    test('引擎装全部词典；没带选择时的输出与服务端开关一致（关掉的那本不出现）', () async {
+      final DictionaryMetaRow b = await rowOf('SecondDict');
+      await setHidden(b, true);
+      addTearDown(() => setHidden(b, false));
+      // 关掉的那本也在引擎里（装全部），只是默认排除。
+      expect(host.loadedCount, 2);
+      final DictionarySearchResult? r = host.search('食べたい', maximumTerms: 10);
+      expect(r, isNotNull);
+      expect(
+        r!.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
+        <String>{'ServerTestDict'},
+      );
+      expect(r.popupJson, isNot(contains('SecondDict')));
+      // 请求方的选择是唯一真相：带了选择就不叠加服务端的隐藏。
+      final DictionarySearchResult? withConfig = host.search(
+        '食べたい',
+        maximumTerms: 10,
+        config: const RemoteLookupDictionaryConfig(
+          excluded: <String>{},
+          order: <String>[],
+        ),
+      );
+      expect(
+        withConfig!.entries.map((DictionaryEntry e) => e.dictionaryName),
+        contains('SecondDict'),
+      );
+    });
+
+    test('被排除的词典即使本该排第一也不出现、不挤占名额（截断前排除）', () async {
+      const RemoteLookupDictionaryConfig excludeSecond =
+          RemoteLookupDictionaryConfig(
+            excluded: <String>{'SecondDict'},
             order: <String>[],
-          ),
-        );
-        expect(
-          withConfig!.entries.map((DictionaryEntry e) => e.dictionaryName),
-          contains('SecondDict'),
-        );
+          );
+      // 不排除时 top-1 是 SecondDict 的 食べたい（最长匹配）。
+      final DictionarySearchResult? plain = host.search(
+        '食べたい',
+        maximumTerms: 1,
+        config: const RemoteLookupDictionaryConfig(
+          excluded: <String>{},
+          order: <String>[],
+        ),
+      );
+      expect(plain!.entries.first.word, '食べたい');
+      expect(plain.entries.first.dictionaryName, 'SecondDict');
+      // 排除后名额给了 ServerTestDict 的 食べる（去屈折），而不是被滤空。
+      final DictionarySearchResult? r = host.search(
+        '食べたい',
+        maximumTerms: 1,
+        config: excludeSecond,
+      );
+      expect(r, isNotNull);
+      expect(r!.entries.map((DictionaryEntry e) => e.word).toSet(), <String>{
+        '食べる',
       });
+      expect(
+        r.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
+        <String>{'ServerTestDict'},
+      );
+      expect(r.popupJson, isNot(contains('want to eat')));
+      expect(r.popupJson, isNot(contains('second eat')));
+      final RemoteDictionaryPopupLookup? popup = host.searchPopup(
+        '食べたい',
+        maximumTerms: 1,
+        config: excludeSecond,
+      );
+      expect(popup, isNotNull);
+      expect(popup!.popupJson, contains('to eat'));
+      expect(popup.popupJson, isNot(contains('SecondDict')));
+      expect(popup.bestLength, 4);
+    });
 
-      test('被排除的词典即使本该排第一也不出现、不挤占名额（截断前排除）', () async {
-        const RemoteLookupDictionaryConfig excludeSecond =
-            RemoteLookupDictionaryConfig(
-              excluded: <String>{'SecondDict'},
-              order: <String>[],
-            );
-        // 不排除时 top-1 是 SecondDict 的 食べたい（最长匹配）。
-        final DictionarySearchResult? plain = host.search(
-          '食べたい',
-          maximumTerms: 1,
-          config: const RemoteLookupDictionaryConfig(
-            excluded: <String>{},
-            order: <String>[],
-          ),
-        );
-        expect(plain!.entries.first.word, '食べたい');
-        expect(plain.entries.first.dictionaryName, 'SecondDict');
-        // 排除后名额给了 ServerTestDict 的 食べる（去屈折），而不是被滤空。
-        final DictionarySearchResult? r = host.search(
-          '食べたい',
-          maximumTerms: 1,
-          config: excludeSecond,
-        );
-        expect(r, isNotNull);
-        expect(r!.entries.map((DictionaryEntry e) => e.word).toSet(), <String>{
-          '食べる',
-        });
-        expect(
-          r.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
-          <String>{'ServerTestDict'},
-        );
-        expect(r.popupJson, isNot(contains('want to eat')));
-        expect(r.popupJson, isNot(contains('second eat')));
-        final RemoteDictionaryPopupLookup? popup = host.searchPopup(
-          '食べたい',
-          maximumTerms: 1,
-          config: excludeSecond,
-        );
-        expect(popup, isNotNull);
-        expect(popup!.popupJson, contains('to eat'));
-        expect(popup.popupJson, isNot(contains('SecondDict')));
-        expect(popup.bestLength, 4);
-      });
-
-      test('排序：请求方 order 在前，没提到 / 不认识的名字照服务端顺序追加', () async {
-        List<String> dictsOf(DictionarySearchResult? r) => <String>[
-          for (final DictionaryEntry e in r!.entries)
-            if (e.word == '食べる') e.dictionaryName,
-        ];
-        expect(
-          dictsOf(
-            host.search(
-              '食べる',
-              maximumTerms: 10,
-              config: const RemoteLookupDictionaryConfig(
-                excluded: <String>{},
-                order: <String>['Unknown', 'SecondDict'],
-              ),
+    test('排序：请求方 order 在前，没提到 / 不认识的名字照服务端顺序追加', () async {
+      List<String> dictsOf(DictionarySearchResult? r) => <String>[
+        for (final DictionaryEntry e in r!.entries)
+          if (e.word == '食べる') e.dictionaryName,
+      ];
+      expect(
+        dictsOf(
+          host.search(
+            '食べる',
+            maximumTerms: 10,
+            config: const RemoteLookupDictionaryConfig(
+              excluded: <String>{},
+              order: <String>['Unknown', 'SecondDict'],
             ),
           ),
-          <String>['SecondDict', 'ServerTestDict'],
-        );
-        expect(dictsOf(host.search('食べる', maximumTerms: 10)), <String>[
-          'ServerTestDict',
-          'SecondDict',
-        ]);
-      });
+        ),
+        <String>['SecondDict', 'ServerTestDict'],
+      );
+      expect(dictsOf(host.search('食べる', maximumTerms: 10)), <String>[
+        'ServerTestDict',
+        'SecondDict',
+      ]);
+    });
 
-      test('ServerRemoteLookupService 经 handler：带选择回执 true 且按选择查', () async {
-        final ServerRemoteLookupService lookup = ServerRemoteLookupService(
-          host,
-        );
-        final Map<String, dynamic> resp =
-            await buildRemoteDictionaryLookupResponse(<String, dynamic>{
-              'term': '食べたい',
-              'popupOnly': true,
-              kRemoteLookupDictionariesField: <String, Object?>{
-                'excluded': <String>['SecondDict'],
-              },
-            }, lookup: lookup);
-        expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
-        expect(resp['popupJson'] as String, isNot(contains('SecondDict')));
-        final Map<String, dynamic> legacy =
-            await buildRemoteDictionaryLookupResponse(<String, dynamic>{
-              'term': '食べたい',
-              'popupOnly': true,
-            }, lookup: lookup);
-        expect(
-          legacy.containsKey(kRemoteLookupDictionaryConfigAppliedField),
-          isFalse,
-        );
-        expect(legacy['popupJson'] as String, contains('SecondDict'));
-      });
-    },
-    skip: haveLib
-        ? false
-        : '没有 libfushidicts_ffi（设 $kFushiDictsLibEnv 指向构建好的 .so）',
-  );
+    test('ServerRemoteLookupService 经 handler：带选择回执 true 且按选择查', () async {
+      final ServerRemoteLookupService lookup = ServerRemoteLookupService(host);
+      final Map<String, dynamic> resp =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': '食べたい',
+            'popupOnly': true,
+            kRemoteLookupDictionariesField: <String, Object?>{
+              'excluded': <String>['SecondDict'],
+            },
+          }, lookup: lookup);
+      expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
+      expect(resp['popupJson'] as String, isNot(contains('SecondDict')));
+      final Map<String, dynamic> legacy =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': '食べたい',
+            'popupOnly': true,
+          }, lookup: lookup);
+      expect(
+        legacy.containsKey(kRemoteLookupDictionaryConfigAppliedField),
+        isFalse,
+      );
+      expect(legacy['popupJson'] as String, contains('SecondDict'));
+    });
+  });
 }
 
 /// 现造一本最小 Yomitan 词典（ichidan 动词 食べる），经原生导入器落进 [resources]，

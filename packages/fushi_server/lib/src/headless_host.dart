@@ -312,8 +312,8 @@ class HeadlessHost {
   /// AnkiConnect 兼容监听（`ankiconnect:` 段，默认关）。[start] 之后非空。
   ServerAnkiConnect? get ankiConnect => _ankiConnect;
 
-  /// 词典引擎（互联查词 / 词典媒体）。[start] 之后非空；原生库不可用时
-  /// `available == false`，查词路由不接线（对端按 capabilities `lookup.dictionary` 判断）。
+  /// 词典引擎（互联查词 / 词典媒体）。[start] 之后非空：原生库加载不了时 [start] 直接抛
+  /// （[ServerDictionaryEngineLoadError]），没有「起来了但查不了词」的状态。
   ServerDictionaryHost? get dictionaries => _dictionaries;
 
   /// 吊销 peer 后让服务器重读 token 集（否则旧 token 还在缓存里能用到重启）。
@@ -474,8 +474,9 @@ class HeadlessHost {
     _agentHistoryPruner = agentHistoryPruner;
     await agentHistoryPruner.start();
 
-    // 词典引擎：原生库随包（bin/../lib/libfushidicts_ffi.so）或 FUSHI_DICTS_LIB 指定；
-    // 加载不了只留痕，服务端照常起，词典退回纯存储中转。
+    // 词典引擎：原生库随包（bin/../lib/libfushidicts_ffi.so）或 FUSHI_DICTS_LIB 指定。它是硬依赖：
+    // 加载不了 [ServerDictionaryHost.start] 抛 ServerDictionaryEngineLoadError，服务端启动失败
+    // （先收掉上面已经起来的定时任务，再把错误原样抛给调用方）。
     final ServerDictionaryHost dictionaries =
         _injectedDictionaryHost ??
         ServerDictionaryHost(
@@ -483,18 +484,13 @@ class HeadlessHost {
           dictionaryResourceRoot: paths.dictionaryResources,
           indexCacheDirectory: Directory(p.join(paths.temp.path, 'fushidicts')),
         );
-    _dictionaries = dictionaries;
-    if (!await dictionaries.start()) {
-      engineLog.logDiagnostic(
-        'HeadlessHost',
-        tr(
-          '${dictionaries.unavailableReason}；互联查词不可用（放 libfushidicts_ffi 到 bin/../lib/ 或设 '
-              '$kFushiDictsLibEnv）',
-          '${dictionaries.unavailableReason}; interconnect lookups unavailable (put libfushidicts_ffi in bin/../lib/ or set '
-              '$kFushiDictsLibEnv)',
-        ),
-      );
+    try {
+      await dictionaries.start();
+    } catch (_) {
+      await _stopPipelines();
+      rethrow;
     }
+    _dictionaries = dictionaries;
 
     // Anki 落地 / 互联制卡共用一份同步客户端会话；没带 fushi-anki-sync 时制卡路由不接线。
     final ServerAnkiLanding anki = ServerAnkiLanding(
@@ -586,24 +582,15 @@ class HeadlessHost {
                 ),
               },
             ),
-            // 互联查词 / 查词历史 / 词典媒体：装了词典引擎才接线。
-            remoteLookupService: dictionaries.available
-                ? ServerRemoteLookupService(
-                    dictionaries,
-                    // 运行期现读：WebUI / `ctl settings set` 改完即生效。
-                    scriptVariantsEnabled: () =>
-                        config.lookupChineseScriptVariants,
-                  )
-                : null,
-            historyService: dictionaries.available
-                ? ServerRemoteHistoryService(db)
-                : null,
-            dictionaryMediaProvider: dictionaries.available
-                ? dictionaries.mediaFile
-                : null,
-            dictionaryStylesProvider: dictionaries.available
-                ? dictionaries.styles
-                : null,
+            // 互联查词 / 查词历史 / 词典媒体。
+            remoteLookupService: ServerRemoteLookupService(
+              dictionaries,
+              // 运行期现读：WebUI / `ctl settings set` 改完即生效。
+              scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
+            ),
+            historyService: ServerRemoteHistoryService(db),
+            dictionaryMediaProvider: dictionaries.mediaFile,
+            dictionaryStylesProvider: dictionaries.styles,
             // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
             // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
             // profile），手机可挑落点；两样都没配时回 notConfigured。
@@ -879,7 +866,7 @@ class HeadlessHost {
     _videoScrape = null;
     // 引擎持有词典文件映射：停机释放（与 app 切数据根同一个出口）。启动半途失败
     // 也走这里——词典引擎在绑端口之前就装好了。
-    if (_dictionaries?.available ?? false) FushiDicts.disposeInstance();
+    if (_dictionaries != null) FushiDicts.disposeInstance();
     _dictionaries = null;
   }
 

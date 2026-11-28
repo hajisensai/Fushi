@@ -110,10 +110,6 @@ class AdminDictionaries {
     final List<DictionaryMetaRow> rows = await _sortedRows();
     return <String, Object?>{
       'engine': <String, Object?>{
-        'available': engine?.available ?? false,
-        'reason':
-            engine?.unavailableReason ??
-            (engine == null ? 'the interconnect host is not running' : null),
         'libraryPath': engine?.libraryPath,
         'transformsLoaded': engine?.transformsLoaded ?? false,
         'transformsPath': engine?.transformsPath,
@@ -303,14 +299,12 @@ class AdminDictionaries {
   }
 
   /// `POST /api/admin/dictionaries/reload`：按 DB 重载引擎（手工改过资源目录后用），
-  /// 在库锁里跑，不与导入 / 删除交错。引擎没加载时 409。
+  /// 在库锁里跑，不与导入 / 删除交错。互联主机没在运行（引擎随它起停）时 409。
   Future<shelf.Response> _reload() async {
-    final ServerDictionaryHost? engine = ctx.host.dictionaries;
-    if (engine == null || !engine.available) {
+    if (ctx.host.dictionaries == null) {
       return _err(
         409,
-        'dictionary engine unavailable: '
-        '${engine?.unavailableReason ?? 'the interconnect host is not running'}',
+        'dictionary engine unavailable: the interconnect host is not running',
       );
     }
     await _mutate(() async {});
@@ -329,7 +323,7 @@ class AdminDictionaries {
 
   Future<shelf.Response> _lookup(String query) async {
     final ServerDictionaryHost? engine = ctx.host.dictionaries;
-    if (engine == null || !engine.available) {
+    if (engine == null) {
       return _err(409, 'dictionary engine unavailable');
     }
     if (query.trim().isEmpty) return _err(400, 'q is required');
