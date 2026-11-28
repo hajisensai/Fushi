@@ -17,6 +17,10 @@ environment:
 dependencies:
   analysis_server_plugin: ^0.3.26
   analyzer: ^14.7.0
+  # 下面三个只给 tool/gate.dart 的仓库检查用（都是 analyzer 自己的依赖）。
+  glob: ^2.1.2
+  path: ^1.9.0
+  yaml: ^3.1.2
 
 dev_dependencies:
   analyzer_testing: ^0.4.5

@@ -342,6 +342,22 @@ jobs:
       working-directory: fushi
       run: flutter analyze
 
+    # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
+    # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
+    # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
+    # 插件报回的路径换算 / 生效规则 / 注册表与当前源码一致；同时核豁免表结构、
+    # 规则作用域内的文件没被挡在分析器之外、豁免总额不比 base 大（只减不增）。
+    # 说明见 packages/fushi_lints/CLAUDE.md。
+    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        set -euo pipefail
+        # 新分支的首次 push 没有 before（全零），无基线可比。
+        if [[ "$BASE_SHA" =~ ^0*$ ]]; then BASE_SHA=""; fi
+        dart run packages/fushi_lints/tool/gate.dart --base="$BASE_SHA"
+
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 
     - name: Fetch fushi_web_core linux-x64 library (hard dependency of the unit tests)
@@ -453,18 +469,29 @@ jobs:
           exit 1
         fi
 
-    # 无头服务端闭包的 import 纯度（analyzer 规则 fushi_pure_dart_package_imports，
-    # packages/fushi_lints）只在分析这四个包时生效：上面的 flutter analyze 只分析
-    # fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有改动就把
-    # 规则的整个作用域分析一遍（插件由各包 analysis_options.yaml 的 plugins 段挂上）。
-    - name: Analyze pure-Dart packages (fushi_lints)
+    # packages/fushi_lints 的规则只在分析挂了插件的包时生效：上面的 flutter analyze
+    # 只分析 fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有
+    # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
+    # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
+    - name: Analyze packages that mount fushi_lints
       if: needs.plan.outputs.packages == 'true'
+      shell: bash
       run: |
-        for pkg in fushi_core fushi_audio fushi_engine fushi_server; do
-          echo "::group::dart analyze $pkg"
-          (cd "packages/$pkg" && dart analyze)
+        set -euo pipefail
+        mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
+        analyzed=0
+        while IFS= read -r dir; do
+          # fushi/ 已由上面的 flutter analyze 覆盖。
+          if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
+          echo "::group::dart analyze $dir"
+          (cd "$dir" && dart analyze)
           echo "::endgroup::"
-        done
+          analyzed=$((analyzed + 1))
+        done <<< "$mounts"
+        if [ "$analyzed" -lt 4 ]; then
+          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 $analyzed 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
+          exit 1
+        fi
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
     # source-scan guards can't execute compareDocumentPosition semantics; this runs

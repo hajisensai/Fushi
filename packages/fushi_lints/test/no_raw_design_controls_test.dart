@@ -195,6 +195,55 @@ Switch build() => const .adaptive();
         t.lintAt(src, 'adaptive'),
       ]);
     },
+    // 原文本守卫 m3e_raw_component_ratchet_guard_test 管的那一批：类按构造判，
+    // showXxxPicker 按解析出的顶层函数判（调用与 tear-off 都算）。
+    'feedbackControls_and_pickerFunctions_reported':
+        (NoRawDesignControlsTest t) async {
+          const String src = '''
+import 'package:material_ui/material_ui.dart' show Badge, Tooltip, Widget, showDatePicker, showTimePicker;
+
+/// [showDatePicker] in a doc comment is a reference, not a use.
+Widget a() => const Tooltip();
+Widget b() => const Badge.count();
+Future<void> c() => showDatePicker();
+Object d() => showTimePicker;
+''';
+          final String path = t.writePackageFile(
+            'lib/src/pages/b_page.dart',
+            src,
+          );
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'Tooltip', occurrence: 1),
+            t.lintAt(src, 'Badge.count'),
+            t.lintAt(src, 'showDatePicker', occurrence: 2),
+            t.lintAt(src, 'showTimePicker', occurrence: 1),
+          ]);
+        },
+    'pickerFunction_sameNameOutsideFramework_clean':
+        (NoRawDesignControlsTest t) async {
+          await t.assertNoDiagnostics('''
+Future<void> showDatePicker() async {}
+
+Future<void> open() => showDatePicker();
+''');
+        },
+    'pickerWrapper_allowanceIsPerFunction': (NoRawDesignControlsTest t) async {
+      const String src = '''
+import 'package:material_ui/material_ui.dart';
+
+Future<void> date() => showDatePicker();
+Future<void> time() => showTimePicker();
+Future<void> again() => showTimePicker();
+''';
+      final String path = t.writePackageFile(
+        'lib/src/utils/components/fushi_date_time_picker.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'showTimePicker', occurrence: 0),
+        t.lintAt(src, 'showTimePicker', occurrence: 1),
+      ]);
+    },
     'sameNameOutsideFramework_clean': (NoRawDesignControlsTest t) async {
       await t.assertNoDiagnostics('''
 class Card { const Card(); }
@@ -210,6 +259,8 @@ Widget a() => const ListTile();
 Widget b() => const Card();
 Widget b2() => const Card.filled();
 Widget b3() => const Card();
+Widget g1() => const Badge();
+Widget g2() => const Badge.count();
 ''';
       final String path = t.writePackageFile(
         'lib/src/utils/components/glass/fushi_glass_lists.dart',
@@ -226,6 +277,8 @@ Widget b() => const ListTile();
 Widget c() => const Card();
 Widget c2() => const Card.filled();
 Widget c3() => const Card();
+Widget g1() => const Badge();
+Widget g2() => const Badge.count();
 ''';
       final String path = t.writePackageFile(
         'lib/src/utils/components/glass/fushi_glass_lists.dart',
@@ -241,6 +294,8 @@ Widget c3() => const Card();
 import 'package:material_ui/material_ui.dart';
 
 Widget a() => const ListTile();
+Widget g1() => const Badge();
+Widget g2() => const Badge.count();
 ''';
       final String path = t.writePackageFile(
         'lib/src/utils/components/glass/fushi_glass_lists.dart',
@@ -314,6 +369,13 @@ class Card extends Widget {
   const Card();
   const Card.filled();
 }
+class Badge extends Widget {
+  const Badge();
+  const Badge.count();
+}
+class Tooltip extends Widget { const Tooltip(); }
+Future<void> showDatePicker() async {}
+Future<void> showTimePicker() async {}
 ''');
     newPackage('fancy').addFile('lib/fancy.dart', '''
 import 'package:material_ui/material_ui.dart';

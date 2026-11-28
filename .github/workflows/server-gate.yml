@@ -123,6 +123,11 @@ jobs:
       - name: Analyze fushi_server
         working-directory: packages/fushi_server
         run: dart analyze
+      # 上一步的绿包含 packages/fushi_lints 的插件规则（无头服务端闭包的 import
+      # 纯度）；插件装不上时分析器不报错。只改服务端的 PR 不触发 main.yml，所以这里
+      # 自己确认一次插件在这个包里真的加载了（说明见 packages/fushi_lints/CLAUDE.md）。
+      - name: fushi_lints gate (plugin-loaded sentinel)
+        run: dart run packages/fushi_lints/tool/gate.dart --only=packages/fushi_server
       # 计算内核 fushi_compute 是硬依赖（经 fushi_engine）：先编 Linux .so、导出 FUSHI_COMPUTE_LIB。
       - name: Build fushi_compute (Linux .so)
         uses: ./.github/actions/setup-fushi-compute

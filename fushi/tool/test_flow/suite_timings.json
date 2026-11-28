@@ -165,7 +165,6 @@
     "test/build/linux_fushidicts_toolchain_guard_test.dart": 100,
     "test/build/linux_torrent_bundle_guard_test.dart": 100,
     "test/build/log_upload_workflow_injection_guard_test.dart": 100,
-    "test/build/m3e_raw_component_ratchet_guard_test.dart": 2600,
     "test/build/macos_adhoc_designated_requirement_guard_test.dart": 100,
     "test/build/macos_mihon_bundle_guard_test.dart": 100,
     "test/build/macos_webview_transparent_background_guard_test.dart": 100,
