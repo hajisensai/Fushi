@@ -49,6 +49,9 @@ const String kLibrarySentinelFileName = '.fushi_library_sentinel';
 /// 书库哨兵记录的文件名（冻结名）。
 const String kLibrarySentinelRecordFileName = 'library_sentinel.json';
 
+/// 书库内容丢失取证现场的文件名（冻结名）。
+const String kLibraryContentAuditFileName = 'library_content_audit.json';
+
 /// 「临时文件 + 改名」整份替换时，写到一半的那份接在正式名后面的后缀。
 const String kAtomicWritePendingSuffix = '.tmp';
 
@@ -825,6 +828,47 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
+  /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
+  restoreSchemaProbe(
+    id: 'restore_schema_probe',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-probe',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 合并导入动手前的同一种探针 `<support>/fushi.db.merge-src.probe`（同上）。
+  mergeSourceSchemaProbe(
+    id: 'merge_source_schema_probe',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.merge-src.probe',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 协议 3 时代覆盖还原的复习库暂存文件 `<support>/srs.db.restore-new`：这一版不再写
+  /// 它，只在启动恢复认到旧版留下的待恢复标记时处理（改名成
+  /// [legacySrsRestoreUnapplied] 留着，不删）。
+  legacySrsRestoreStaged(
+    id: 'legacy_srs_restore_staged',
+    root: StorageRootId.support,
+    relativePath: '$kSrsDatabaseFileName.restore-new',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 上面那份没能应用、改名留底的副本 `<support>/srs.db.restore-new-unapplied`。
+  legacySrsRestoreUnapplied(
+    id: 'legacy_srs_restore_unapplied',
+    root: StorageRootId.support,
+    relativePath: '$kSrsDatabaseFileName.restore-new-unapplied',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 覆盖还原新代复习库时的暂存目录 `<support>/srs-restore-staged`（换库是同盘改名，
   /// 还原进行中占着，不放开删除）。
   srsRestoreStaging(
@@ -922,7 +966,17 @@ enum AppStorageArea implements StorageArea {
   libraryContentAudit(
     id: 'library_content_audit',
     root: StorageRootId.support,
-    relativePath: 'library_content_audit.json',
+    relativePath: kLibraryContentAuditFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 取证现场写到一半的那份 `<support>/library_content_audit.json.tmp`（写完改名成
+  /// [libraryContentAudit]；崩在半途才留得下来）。
+  libraryContentAuditPending(
+    id: 'library_content_audit_pending',
+    root: StorageRootId.support,
+    relativePath: '$kLibraryContentAuditFileName$kAtomicWritePendingSuffix',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),

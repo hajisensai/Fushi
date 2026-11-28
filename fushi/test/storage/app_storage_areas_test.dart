@@ -384,6 +384,10 @@ void main() {
         'fushi.db.merge-src',
         'fushi.db.merge-src-srs',
         'fushi.db.merge-preview-src',
+        'fushi.db.restore-probe',
+        'fushi.db.merge-src.probe',
+        'srs.db.restore-new',
+        'srs.db.restore-new-unapplied',
         'srs-restore-staged',
       ])
         name: (StorageCategoryId.database, StorageEntryDeletability.no),
@@ -400,6 +404,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'library_content_audit.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'library_content_audit.json.tmp': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),

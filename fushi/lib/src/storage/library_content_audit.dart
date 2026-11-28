@@ -542,7 +542,9 @@ class LibraryContentAudit {
   }) async {
     final File target = _file(supportRoot);
     await target.parent.create(recursive: true);
-    final File tmp = File('${target.path}.tmp');
+    final File tmp = File(
+      AppStorageArea.libraryContentAuditPending.pathUnder(supportRoot.path),
+    );
     await tmp.writeAsString(
       jsonEncode(<String, Object?>{
         'reportedMissingRows': reported,

@@ -364,7 +364,9 @@ Future<void> _recoverSrsRestorePlan(String dbDirectory, Object? plan) async {
   if (plan is! String) return;
   final File staged = File(BackupRestoreService._srsStagedPath(dbDirectory));
   if (staged.existsSync()) {
-    final String kept = '${staged.path}-unapplied';
+    final String kept = AppStorageArea.legacySrsRestoreUnapplied.pathUnder(
+      dbDirectory,
+    );
     await staged.rename(kept);
     debugPrint(
       'srs restore recovery: a protocol 3 restore plan ($plan) was left by an '

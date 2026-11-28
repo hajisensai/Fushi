@@ -789,7 +789,7 @@ class BackupRestoreService {
   /// 协议 3 时代（这一版之前）覆盖还原的暂存文件（`srs.db` 旁）：只在启动恢复里认旧 sidecar 时用
   /// （[_recoverSrsRestorePlan]），这一版不再写它。
   static String _srsStagedPath(String dbDirectory) =>
-      '${SrsStorage.legacyPathIn(dbDirectory)}.restore-new';
+      AppStorageArea.legacySrsRestoreStaged.pathUnder(dbDirectory);
 
   /// 删 [srsPath] 及其 -wal / -shm（-wal 先删）。只用于还原自己解出来的临时副本，绝不用于本机的复习库。
   static Future<void> _deleteSrsDbFiles(String srsPath) async {
@@ -944,7 +944,7 @@ class BackupRestoreService {
       await _checkArchivedDbSchemaSupported(
         zipPath: zipPath,
         dbFile: dbFile,
-        probePath: '$dbPath.restore-probe',
+        probePath: AppStorageArea.restoreSchemaProbe.pathUnder(dbDirectory),
       );
 
       // TODO-1183: determinate progress across every streamed byte.
@@ -1898,7 +1898,7 @@ class BackupRestoreService {
       await _checkArchivedDbSchemaSupported(
         zipPath: zipPath,
         dbFile: dbFile,
-        probePath: '$mergeSrcPath.probe',
+        probePath: AppStorageArea.mergeSourceSchemaProbe.pathUnder(dbDirectory),
       );
 
       // TODO-1183: determinate progress across every streamed byte.
