@@ -474,7 +474,6 @@ void main() {
       'working-directory: packages/fushi_torrent',
       'native/fushi_p2p/verify_abi.sh',
       'FUSHI_P2P_LIB:',
-      "grep -q 'native library not found'",
       'native/fushi_anki_sync/build.sh --debug --install-dir build/fushi_server_linux/bundle/bin',
       'dart build cli --target packages/fushi_server/bin/fushi_server.dart',
       '.github/scripts/fetch_onnxruntime_nuget.py "\$ORT_VERSION" linux-x64',

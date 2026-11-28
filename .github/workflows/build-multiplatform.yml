@@ -659,7 +659,7 @@ jobs:
       # (c) 互联 P2P 隧道 .so（上面已编好）。随后拿 **bundle 里那一份** 跑
       # packages/fushi_p2p 的真隧道测试（同进程两端点经直连地址互拨，不依赖外网）：
       # 验的是实际发出去的文件能 dlopen、绑定与 C ABI 对得上。main.yml / release.yml 的
-      # 包测试没有原生产物，这个包在那里整组 skip，所以这里是 Linux 上唯一的真 ABI 门。
+      # 包测试用的是 host-test-libs 备的那一份；这里验的是 bundle 里要发出去的这一份。
       - name: Bundle fushi_p2p into fushi_server and run its FFI tests (Linux)
         shell: bash
         working-directory: packages/fushi_p2p
@@ -670,13 +670,8 @@ jobs:
           mkdir -p "$(dirname "$FUSHI_P2P_LIB")"
           cp "$GITHUB_WORKSPACE/native/fushi_p2p/prebuilt/linux-x64/libfushi_p2p.so" "$FUSHI_P2P_LIB"
           dart pub get
-          # 库加载失败时这组测试整组 skip 而不是红（tryLoad 永不抛），退出码照样是 0。
-          # 所以除了退出码，还要断言 skip 原因没出现，否则「库坏了」会读成绿。
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          # 原生库是硬依赖：加载不了测试直接红（FushiP2pUnavailableError），退出码就是判据。
+          dart test --reporter expanded
       - name: Save fushi_p2p .so to native artifact store
         if: steps.p2p_store.outputs.hit != 'true'
         continue-on-error: true
@@ -686,8 +681,8 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/linux-x64
       # (d) SRS 排程内核 .so：装进服务端 bundle，拿 bundle 里那一份跑 packages/fushi_srs
-      # 的真 FFI 测试（排程 / 记忆状态 / 参数优化与跨 isolate 取消 / zstd）。库加载失败时
-      # 整组 skip、退出码 0，所以同样断言 skip 原因没出现。
+      # 的真 FFI 测试（排程 / 记忆状态 / 参数优化与跨 isolate 取消 / zstd）。库加载失败
+      # 测试直接红，退出码就是判据。
       - name: Bundle fushi_fsrs into fushi_server and run its FFI tests (Linux)
         shell: bash
         working-directory: packages/fushi_srs
@@ -698,14 +693,10 @@ jobs:
           mkdir -p "$(dirname "$FUSHI_FSRS_LIB")"
           cp "$GITHUB_WORKSPACE/native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so" "$FUSHI_FSRS_LIB"
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
       # (e) 计算内核 .so：同上，装进服务端 bundle，拿 bundle 里那一份跑 packages/fushi_compute
-      # 的**整个** test 目录（各域的真 FFI 测试新增后自动纳入）。库加载失败时那组 skip、
-      # 退出码 0，所以断言 skip 原因没出现。
+      # 的**整个** test 目录（各域的真 FFI 测试新增后自动纳入）。库加载失败测试直接红，
+      # 退出码就是判据。
       - name: Bundle fushi_compute into fushi_server and run its FFI tests (Linux)
         shell: bash
         working-directory: packages/fushi_compute
@@ -716,11 +707,7 @@ jobs:
           mkdir -p "$(dirname "$FUSHI_COMPUTE_LIB")"
           cp "$GITHUB_WORKSPACE/native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so" "$FUSHI_COMPUTE_LIB"
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # (e') RWKV-Instant 排程推理 .so：装进服务端 bundle，对 bundle 里那一份做 dlopen 冒烟（ABI 版本取自
       # src/lib.rs），并把 FUSHI_RWKV_LIB 改指向它，让之后的服务端测试加载随包的那一份。
       - name: Bundle fushi_rwkv into fushi_server and smoke-load it (Linux)
@@ -1876,7 +1863,7 @@ jobs:
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_p2p/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_p2p) failed" }
-      # bash 而不是 pwsh：要 tee 日志再断言没有被 skip（库加载失败时整组 skip、退出码 0）。
+      # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: Run fushi_p2p FFI tests against the freshly built DLL
         shell: bash
         working-directory: packages/fushi_p2p
@@ -1886,11 +1873,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_P2P_LIB" || { echo "::error::DLL not found at $FUSHI_P2P_LIB"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       - name: Save fushi_p2p DLL to native artifact store
         if: steps.p2p_store.outputs.hit != 'true'
         continue-on-error: true
@@ -1925,11 +1908,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_FSRS_LIB" || { echo "::error::DLL not found at $FUSHI_FSRS_LIB"; exit 1; }
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
       # 网页内容核心（fushi_web_core：广告拦截 + 漫画章末广告页识别）Windows DLL：产物落
       # native/fushi_web_core/prebuilt/windows-x64/，供下面 flutter build windows 随包（硬依赖）；
       # 构建失败即 job 失败。
@@ -1989,11 +1968,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::DLL not found at $FUSHI_COMPUTE_LIB"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # RWKV-Instant 排程推理 Windows DLL（硬依赖）：产物落 native/fushi_rwkv/prebuilt/windows-x64/，
       # fushi/windows/CMakeLists.txt 缺库即 FATAL_ERROR；构建失败即 job 失败。
       - name: Cache Rust build (fushi_rwkv)

@@ -454,7 +454,7 @@ jobs:
           kill $pid; wait $pid || true
       # 用 **bundle 里那一份** .so 跑 packages/fushi_p2p 的真隧道测试（同进程两端点经直连
       # 地址互拨，不依赖外网）：验的是要发出去的文件能 dlopen、与 Dart 绑定的 ABI 对得上。
-      # 库加载失败时测试整组 skip 且退出码 0，所以还要断言 skip 原因没出现。
+      # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: fushi_p2p FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_p2p
@@ -464,12 +464,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_P2P_LIB" || { echo "::error::$FUSHI_P2P_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_srs 的真 FFI 测试，并断言没有整组 skip。
+          dart test --reporter expanded
+      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_srs 的真 FFI 测试。
       - name: fushi_fsrs FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_srs
@@ -479,12 +475,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_FSRS_LIB" || { echo "::error::$FUSHI_FSRS_LIB missing"; exit 1; }
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_compute 的整个 test 目录，断言没有 skip。
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
+      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_compute
@@ -494,11 +486,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::$FUSHI_COMPUTE_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # 拿 bundle 里那一份 libfushi_rwkv.so 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Linux)
         shell: bash
@@ -738,7 +726,7 @@ jobs:
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
-      # 同 linux job：拿 bundle 里那一份 DLL 跑真隧道测试，并断言没有整组 skip。
+      # 同 linux job：拿 bundle 里那一份 DLL 跑真隧道测试（加载不了直接红）。
       - name: fushi_p2p FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_p2p
@@ -748,11 +736,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_P2P_LIB" || { echo "::error::$FUSHI_P2P_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       - name: fushi_fsrs FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_srs
@@ -762,12 +746,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_FSRS_LIB" || { echo "::error::$FUSHI_FSRS_LIB missing"; exit 1; }
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 DLL 跑 packages/fushi_compute 的整个 test 目录，断言没有 skip。
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
+      # 同上：拿 bundle 里那一份 DLL 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_compute
@@ -777,11 +757,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::$FUSHI_COMPUTE_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # 拿 bundle 里那一份 fushi_rwkv.dll 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Windows)
         shell: bash

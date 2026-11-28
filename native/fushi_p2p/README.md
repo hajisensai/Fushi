@@ -83,7 +83,7 @@ Android 用 `taiki-e/install-action` 装 cargo-ndk 4.1.2。**失败口径与内�
 | `build-multiplatform.yml`（PR） | Linux / Windows / macOS / iOS | 同上 | Linux、Windows 跑真隧道测试；macOS ctypes 冒烟；iOS 查 Runner 符号 |
 | `native-p2p-gate.yml`（PR，paths） | Android 三 ABI | 同上 | ELF 架构 + 符号 |
 
-真隧道测试在库加载失败时整组 skip 且退出码 0，所以 CI 额外断言输出里没有 skip 原因。
+真隧道测试在库加载失败时直接红（`FushiP2pUnavailableError`），CI 以退出码为判据。
 
 体积（release，`opt-level="s"` + fat LTO + `codegen-units=1` + strip，2026-09-28 实测）：
 Windows x64 DLL 7.68 MB；Android arm64-v8a 6.6 MB、x86_64 7.4 MB（只依赖 libc/libm/libdl）。
@@ -98,4 +98,4 @@ FUSHI_P2P_LIB=<绝对路径>/fushi_p2p.dll dart test   # 在 packages/fushi_p2p 
 ```
 
 同进程两个端点经直连地址提示互拨：并发 HTTP、3 MB 请求体回显、8 MB blob 的多段
-Range、半关闭、连接状态、停止转发口；库缺失时整组 skip。
+Range、半关闭、连接状态、停止转发口；库缺失时直接失败，不 skip。

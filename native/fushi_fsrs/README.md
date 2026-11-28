@@ -178,8 +178,8 @@ llvm-nm 核对，12 个 `fp2p_*` + 7 个 `ffsrs_*` 全是 `T`（2026-10-18 加 `
 | | ubuntu | `cargo test --release --locked`（lib.rs 单元测试） |
 | `release-server.yml` | Linux x64 / Windows x64 | 编 → 放 `bundle/lib/` → 拿 bundle 里那份跑真 FFI 测试 |
 
-真 FFI 测试在库加载失败时整组 skip 且退出码 0，所以 CI 额外断言输出里没有
-`native library not found`。路径门正则（`changes` job）已把 `native/fushi_fsrs/`、
+真 FFI 测试在库加载失败时直接红（`FushiFsrsUnavailableError`，带库名与试过的每条路径），
+CI 以退出码为判据。路径门正则（`changes` job）已把 `native/fushi_fsrs/`、
 `packages/fushi_srs/` 路由给四个平台 job、`native/fushi_ios_umbrella/` 路由给 iOS，守卫
 `fushi/test/build/multiplatform_pr_gating_guard_test.dart`。
 
@@ -195,7 +195,7 @@ FUSHI_FSRS_LIB=<绝对路径>/fushi_fsrs.dll dart test test/ffi_fsrs_engine_test
 
 不设环境变量时测试按平台找本目录 `prebuilt/` 下的产物。覆盖：默认参数 21 / 34、参数校验
 （个数错、FSRS-6/7 参数互换、NaN）、可提取度衰减、两种算法在合成数据上的参数优化、从另一个 isolate 在进度
-> 0 后取消、外样本 / 训练集内评估、zstd 解码（预生成帧）与坏帧返回 null。库缺失时整组 skip。
+> 0 后取消、外样本 / 训练集内评估、zstd 解码（预生成帧）与坏帧返回 null。库缺失时直接失败，不 skip。
 Rust 侧单元测试（本目录）：开发时 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，见
 [docs/agent/build.md](../../docs/agent/build.md)「Rust 本地开发循环」）；CI 跑的是 `cargo test --release --locked`。
 
