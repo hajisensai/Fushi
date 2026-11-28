@@ -124,6 +124,7 @@ CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
         "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+        "env_prefix",
     }
 )
 PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
@@ -163,6 +164,9 @@ class Crate:
     toolchain_file: Optional[str]
     build: Dict[str, str]
     platforms: Dict[str, PlatformEntry] = field(default_factory=dict)
+    # Registry `env_prefix`: only for a library whose variables predate the registry and are read
+    # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
+    env_prefix_override: Optional[str] = None
 
     @property
     def dir(self) -> str:
@@ -172,8 +176,9 @@ class Crate:
     def env_prefix(self) -> str:
         """Prefix of the environment variables this crate's scripts / Dart loader read:
         `<prefix>_FEATURES`, `<prefix>_ID_AUDIT_VARIANT` (build_* scripts), `<prefix>_LIB` and
-        `<prefix>_ID_AUDIT` (Dart loader / tests)."""
-        return self.name.upper()
+        `<prefix>_ID_AUDIT` (Dart loader / tests). The crate name in upper case unless the registry
+        entry names another one (`env_prefix`)."""
+        return self.env_prefix_override or self.name.upper()
 
 
 def repo_root() -> Path:
@@ -230,6 +235,13 @@ def load(root: Optional[Path] = None) -> List[Crate]:
             raise RegistryError(f"{name}: unknown key(s) {unknown}")
         if raw.get("language") not in LANGUAGES:
             raise RegistryError(f"{name}.language must be one of {LANGUAGES}")
+        env_prefix = raw.get("env_prefix")
+        if env_prefix is not None and not (
+            isinstance(env_prefix, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*[A-Z0-9]", env_prefix)
+        ):
+            raise RegistryError(f"{name}.env_prefix must be an upper-case variable prefix, got {env_prefix!r}")
+        if env_prefix == name.upper():
+            raise RegistryError(f"{name}.env_prefix repeats the default (the crate name in upper case); drop it")
         platforms = {}
         for platform, entry in raw.get("platforms", {}).items():
             if platform not in PLATFORMS:
@@ -256,6 +268,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 toolchain_file=raw.get("toolchain_file"),
                 build=dict(raw.get("build", {})),
                 platforms=platforms,
+                env_prefix_override=env_prefix,
             )
         )
     return crates
@@ -670,7 +683,7 @@ def _mask_comments(rel: str, text: str) -> str:
 def _crate_tokens(crate: Crate) -> List[str]:
     """Spellings under which hand-written wiring names a library: the crate name, its dashed form
     (action names), its upper-case form (environment variables) and its artifact stems."""
-    tokens = {crate.name, crate.name.replace("_", "-"), crate.name.upper()}
+    tokens = {crate.name, crate.name.replace("_", "-"), crate.name.upper(), crate.env_prefix}
     for entry in crate.platforms.values():
         if entry.artifact and " " not in entry.artifact:
             tokens.add(entry.artifact.rsplit(".", 1)[0])

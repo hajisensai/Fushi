@@ -3,24 +3,90 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+/// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
+/// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
+/// `.github/actions/host-test-libs` 用它把测试指向按登记表编出的那份库。
+const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
+
 /// 打开 fushidicts 原生库。打不开一律抛（`DynamicLibrary.open` 的 [ArgumentError]）：下面几个
 /// 「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身加载
 /// 不了不是「不支持」，不并进去。
+///
+/// 定位顺序（与 `FushiP2p` / `FushiFsrs` 等原生库同一口径）：
+/// 1. [FushidictsFfiBindings.libraryPathOverride]（宿主点名的文件）；
+/// 2. 环境变量 [kFushiDictsLibEnv]；
+/// 3. 仅测试宿主（`dart` / `flutter_tester`）：从当前目录向上找到的本仓
+///    `native/fushidicts/prebuilt/<平台>/<库名>`（`tool/native_libs.ps1` / `tool/bootstrap.sh` /
+///    dist worker 按登记表编出的主机测试库）；
+/// 4. 各平台随包位置 / 裸名。
+///
+/// 1、2 点名了文件就只认它：找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
 DynamicLibrary _openNativeLib() {
-  // 宿主显式给了绝对路径（无头服务端按 bundle 布局 `bin/../lib/` 定位）就只认它：
-  // 找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
   final String? override = FushidictsFfiBindings.libraryPathOverride;
   if (override != null && override.isNotEmpty) {
     return DynamicLibrary.open(override);
   }
-  if (Platform.isAndroid) return DynamicLibrary.open('libfushidicts_ffi.so');
-  if (Platform.isWindows) return DynamicLibrary.open('fushidicts_ffi.dll');
-  if (Platform.isMacOS) return DynamicLibrary.open('libfushidicts_ffi.dylib');
-  if (Platform.isLinux) return _openLinuxBundled('libfushidicts_ffi.so');
+  final String? fromEnv = Platform.environment[kFushiDictsLibEnv]?.trim();
+  if (fromEnv != null && fromEnv.isNotEmpty) {
+    return DynamicLibrary.open(fromEnv);
+  }
   if (Platform.isIOS) return DynamicLibrary.process();
+  final String name = _nativeLibName();
+  final String? prebuilt = _isTestHost(Platform.resolvedExecutable)
+      ? _findRepoPrebuilt(Directory.current.path, name)
+      : null;
+  if (prebuilt != null) return DynamicLibrary.open(prebuilt);
+  if (Platform.isLinux) return _openLinuxBundled(name);
+  return DynamicLibrary.open(name);
+}
+
+String _nativeLibName() {
+  if (Platform.isWindows) return 'fushidicts_ffi.dll';
+  if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
+  if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';
   throw UnsupportedError(
     'fushidicts: unsupported platform ${Platform.operatingSystem}',
   );
+}
+
+/// 进程是不是测试宿主（`dart test` / `flutter test` / `dart run`）。只有它才去仓库里找
+/// prebuilt：正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
+bool _isTestHost(String executablePath) {
+  final String base = executablePath.split(RegExp(r'[\\/]')).last.toLowerCase();
+  return base == 'dart' ||
+      base == 'dart.exe' ||
+      base == 'flutter_tester' ||
+      base == 'flutter_tester.exe';
+}
+
+String? _findRepoPrebuilt(String start, String name) {
+  final String? platformDir = Platform.isWindows
+      ? 'windows-x64'
+      : Platform.isMacOS
+      ? 'macos'
+      : Platform.isLinux
+      ? 'linux-x64'
+      : null;
+  if (platformDir == null) return null;
+  final String sep = Platform.pathSeparator;
+  Directory dir = Directory(start).absolute;
+  for (int depth = 0; depth < 8; depth++) {
+    final File candidate = File(
+      '${dir.path}${sep}native${sep}fushidicts${sep}prebuilt'
+      '$sep$platformDir$sep$name',
+    );
+    if (candidate.existsSync()) return candidate.path;
+    // 找到仓库根（worktree 的 `.git` 是文件）为止：本仓 worktree 嵌在主 checkout 里，
+    // 再往上找会悄悄加载主 checkout 用别的分支编出的库，掩盖「本 worktree 缺库」。
+    if (FileSystemEntity.typeSync('${dir.path}$sep.git') !=
+        FileSystemEntityType.notFound) {
+      break;
+    }
+    final Directory parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  return null;
 }
 
 /// Linux bundle 把随包 .so 装在 `<exe 目录>/lib/`。runner 的 RUNPATH

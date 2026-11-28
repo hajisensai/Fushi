@@ -17,6 +17,9 @@
     "aggregate library (always; members with an abi_symbol are checked before compiling). server = ships in the headless",
     "fushi_server bundle (required there). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
     "<CRATE>_ID_AUDIT_VARIANT (tool/native_crates.py build-env; `check` verifies the scripts read exactly those).",
+    "host_test_lib = `flutter test` / `dart test` load it on the desktop hosts: tool/native_libs.ps1, tool/bootstrap.sh, the dist",
+    "workers and .github/actions/host-test-libs build it with build.<platform> into native/<crate>/prebuilt/<host dir>/ and the",
+    "tests are pointed at it through <CRATE>_LIB. <CRATE> is the crate name in upper case unless env_prefix names another prefix.",
     "Hand-written wiring that is not derived yet only shrinks: native/crates_wiring_baseline.json."
   ],
   "schema": 1,
@@ -224,10 +227,17 @@
       "server": true,
       "dart_package": "packages/fushi_dictionary",
       "abi_symbol": null,
-      "build": { "linux": "build_linux_so.sh" },
+      "host_test_lib": true,
+      "env_prefix": "FUSHI_DICTS",
+      "build": {
+        "windows": "build_windows_dll.ps1",
+        "linux": "build_linux_so.sh",
+        "macos": "build_macos_dylib.sh"
+      },
       "platforms": {
         "windows": { "artifact": "fushidicts_ffi.dll", "required": "always", "bundled_by": "fushi/windows/CMakeLists.txt (add_subdirectory)" },
-        "linux": { "artifact": "libfushidicts_ffi.so", "required": "always", "bundled_by": "fushi/linux/CMakeLists.txt (add_subdirectory)" }
+        "linux": { "artifact": "libfushidicts_ffi.so", "required": "always", "bundled_by": "fushi/linux/CMakeLists.txt (add_subdirectory)" },
+        "macos": { "artifact": "libfushidicts_ffi.dylib", "required": "always", "bundled_by": "fushi/macos/Runner.xcodeproj (Build FushiDicts FFI phase: CMake from source)" }
       }
     },
     {

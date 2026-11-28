@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  备好 app 与 flutter test 硬依赖的 Rust 原生库（清单由登记表 native/crates.json 派生，见 .DESCRIPTION）。
+  备好 app 与 flutter test 硬依赖的原生库（Rust crate 与 C++ 的 fushidicts；清单由登记表 native/crates.json 派生，见 .DESCRIPTION）。
 
 .DESCRIPTION
   tool/bootstrap.ps1 在 pub get 之后调用本脚本；已有 worktree 缺库（测试成片报
@@ -10,8 +10,9 @@
   每个 crate 按顺序：
     1) 本地 prebuilt/<平台>/ 旁的戳记（<产物>.source：native/<crate> 的源码内容键 + 产物大小 + mtime）
        与 HEAD 一致 → 跳过；
-    2) 兄弟 worktree（含主 checkout）里有戳记一致的产物 → 拷过来（秒级，免 cargo）；
-    3) 否则跑 native/<crate>/build_* 编译，编完写戳记（此时才需要 cargo）。
+    2) 兄弟 worktree（含主 checkout）里有戳记一致的产物 → 拷过来（秒级，免编译）；
+    3) 否则跑 native/<crate>/ 下登记表 build.<平台> 写的脚本编译，编完写戳记（此时才需要工具链：Rust crate 要
+       cargo，C++ 库要 cmake + 本平台的 C++ 编译器）。
   native/<crate> 有未提交改动时不复用也不写戳记，按工作区源码编。
   产物落在 native/<crate>/prebuilt/<平台>/，测试宿主下的加载器会向上找到它，不必设 FUSHI_*_LIB。
 
@@ -23,7 +24,7 @@
   （经 tool/native_crates.py 读；新增 crate 只改登记表，本脚本不列名字）：主机平台备
   `list --host-local <平台>`（flutter test 加载的 `host_test_lib`，加上本平台 `required: always` 且随 app 打包的
   Rust crate：缺了 flutter build 连 Debug 也失败），-Android 备 Android 上 `required: always` 的 Rust crate。它们必须自带
-  登记表 build.<平台> 写的构建脚本、产物落 prebuilt/<平台>/。戳记的源码键也由
+  登记表 build.<平台> 写的构建脚本，产物名取登记表 platforms.<平台>.artifact、落 prebuilt/<平台>/。戳记的源码键也由
   tool/native_crates.py 算（`key`：native/<crate> 加登记表 external_sources 等输入的已提交内容，
   与 dist worker、CI 原生产物库同一个函数；tool/native_crates_test.py 钉住）。
 
@@ -127,14 +128,27 @@ function Get-NativeHostLayout {
     [OutputType([hashtable])]
     param()
 
+    # 只有「本机是哪个平台、产物放 prebuilt/ 下哪个目录」；构建脚本名与产物名逐 crate 取登记表
+    # （build.<平台> / platforms.<平台>.artifact），不按命名约定拼：C++ 的 fushidicts 产物叫 fushidicts_ffi。
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        return @{ Platform = 'windows'; Dir = 'windows-x64'; Prefix = ''; Ext = '.dll'; Script = 'build_windows_dll.ps1' }
+        return @{ Platform = 'windows'; Dir = 'windows-x64' }
     }
     $isMac = [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::OSX)
     if ($isMac) {
-        return @{ Platform = 'macos'; Dir = 'macos'; Prefix = 'lib'; Ext = '.dylib'; Script = 'build_macos_dylib.sh' }
+        return @{ Platform = 'macos'; Dir = 'macos' }
     }
-    return @{ Platform = 'linux'; Dir = 'linux-x64'; Prefix = 'lib'; Ext = '.so'; Script = 'build_linux_so.sh' }
+    return @{ Platform = 'linux'; Dir = 'linux-x64' }
+}
+
+# 登记表里必须有值的字段（build.<平台>、platforms.<平台>.artifact、language）：空值说明登记表与
+# `list --host-local` 对不上，直接失败。
+function Get-NativeCrateRequiredField {
+    [OutputType([string])]
+    param([string]$Crate, [string]$Field)
+
+    $value = Get-NativeCrateField -Crate $Crate -Field $Field
+    if (-not $value) { throw "native/crates.json：$Crate 没有 $Field（主机平台要备的库必须登记它）。" }
+    return $value
 }
 
 # native/<crate> 的源码内容键：tool/native_crates.py `key`（dist worker 与 CI 原生产物库调的同一个函数）。
@@ -365,18 +379,24 @@ function Copy-NativeFromSibling {
 
 function Invoke-NativeCrateBuild {
     [OutputType([void])]
-    param([string]$RepoRoot, [string]$GitBash, [string]$Crate, [hashtable]$Layout, [bool]$IdAudit)
+    param([string]$RepoRoot, [string]$GitBash, [string]$Crate, [string]$ScriptName, [bool]$IdAudit)
 
-    $cargo = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $cargo) {
-        throw @"
+    # 工具链按登记表的 language 分：Rust crate 要 cargo（下面还会挂 sccache）；其余（C++ 的 fushidicts）由它
+    # 自己的构建脚本找 cmake / 编译器，缺了脚本自己报错。
+    $isRust = (Get-NativeCrateRequiredField -Crate $Crate -Field 'language') -eq 'rust'
+    $cargo = $null
+    if ($isRust) {
+        $cargo = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cargo) {
+            throw @"
 找不到 cargo：native/$Crate（Rust）是 app 与 flutter test 的硬依赖，本机 / 兄弟 worktree 都没有同源码的现成产物，必须编出来。
   - 安装 Rust：https://rustup.rs （Windows 需 MSVC 工具链：rustup target add x86_64-pc-windows-msvc）
   - 装好后重跑本脚本；或先用 -SkipNativeCompute（FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1）跳过，
     之后手动跑 native/$Crate/ 下对应平台的 build_* 脚本。
 "@
+        }
     }
-    $script = Join-Path (Join-Path $RepoRoot "native/$Crate") $Layout.Script
+    $script = Join-Path (Join-Path $RepoRoot "native/$Crate") $ScriptName
     # 跨 worktree 共用编译缓存：每个 worktree 的 target/ 各自独立，不能共用一个 target 目录
     # （cdylib 产物不带哈希，别的 worktree 编的库会被当成新鲜产物链进来；并发构建还会互相等锁）。
     # sccache 按内容哈希缓存 rustc 输出，crates.io 依赖在所有 worktree 里路径相同（~/.cargo/registry），
@@ -385,7 +405,7 @@ function Invoke-NativeCrateBuild {
     # OUT_DIR 编进产物，下游跟着失配），冷编约省四成；见 docs/agent/build.md「Rust 本地开发循环」。
     # 装了就用（调用方已设 RUSTC_WRAPPER 时尊重调用方），没装照常编。
     $previousWrapper = $env:RUSTC_WRAPPER
-    if (-not $previousWrapper) {
+    if ($isRust -and -not $previousWrapper) {
         $sccache = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         # 缓存是可选的加速，不能变成硬依赖。2026-11-20 本机实测：cargo 拉起的 sccache 客户端间歇性报
         # 「Server startup failed: A Windows port exclusion is blocking use of the configured port …
@@ -429,14 +449,15 @@ function Invoke-NativeCrateBuild {
         [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
     }
     $envNote = @($buildEnv.Keys | ForEach-Object { "$_=$($buildEnv[$_])" }) -join ' '
-    Write-Host "Building native/$Crate (cargo: $($cargo.Source))$(if ($envNote) { " $envNote" })..." -ForegroundColor Cyan
+    $toolNote = if ($cargo) { "cargo: $($cargo.Source)" } else { $ScriptName }
+    Write-Host "Building native/$Crate ($toolNote)$(if ($envNote) { " $envNote" })..." -ForegroundColor Cyan
     $runBuild = {
-        if ($Layout.Script.EndsWith('.ps1')) {
+        if ($ScriptName.EndsWith('.ps1')) {
             if ($IdAudit) { & $script -IdAudit } else { & $script }
             return
         }
         & $GitBash $script
-        if ($LASTEXITCODE -ne 0) { throw "native/$Crate/$($Layout.Script) failed (exit $LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) { throw "native/$Crate/$ScriptName failed (exit $LASTEXITCODE)." }
     }
     try {
         # 本函数自己挂上的 sccache 才有「不挂再编一次」：调用方设的 RUSTC_WRAPPER 是调用方的选择，
@@ -465,7 +486,8 @@ function Install-NativeTestCrate {
     param([string]$RepoRoot, [string]$GitBash, [string]$Crate)
 
     $layout = Get-NativeHostLayout
-    $name = "$($layout.Prefix)$Crate$($layout.Ext)"
+    $name = Get-NativeCrateRequiredField -Crate $Crate -Field "platforms.$($layout.Platform).artifact"
+    $scriptName = Get-NativeCrateRequiredField -Crate $Crate -Field "build.$($layout.Platform)"
     $idAudit = (Get-NativeCrateField -Crate $Crate -Field 'id_audit') -eq 'true'
     # 这个 crate 要备的全部产物（相对仓库根）：普通库，加上带 ID 审计的那份（如有）。
     $relLibs = @("native/$Crate/prebuilt/$($layout.Dir)/$name")
@@ -500,7 +522,7 @@ function Install-NativeTestCrate {
         Write-Host "native/$Crate 有未提交改动，按当前工作区源码编译。" -ForegroundColor Yellow
     }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-NativeCrateBuild -RepoRoot $RepoRoot -GitBash $GitBash -Crate $Crate -Layout $layout -IdAudit $idAudit
+    Invoke-NativeCrateBuild -RepoRoot $RepoRoot -GitBash $GitBash -Crate $Crate -ScriptName $scriptName -IdAudit $idAudit
     foreach ($rel in $relLibs) {
         $lib = Join-Path $RepoRoot $rel
         if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
