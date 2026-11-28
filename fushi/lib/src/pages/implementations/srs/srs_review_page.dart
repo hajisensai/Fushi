@@ -298,6 +298,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 同一高度的可监听版本，交给原生卡面（身份不变，不进卡面缓存键，见 [_cardFace]）。
   final ValueNotifier<double> _bottomBarInset = ValueNotifier<double>(0);
 
+  /// 底栏最上面那行重播键（连同它与下方按钮之间的间距）的实测高度；没有这行时为 0。
+  /// 这行只有一两颗实心小键、其余是空白，原生卡面的裁切线不算它（见 [_buildCard]）。
+  double _replayRowHeight = 0;
+
   /// 卡面区域（单击分区按它横向三等分）。
   final GlobalKey _cardSurfaceKey = GlobalKey(debugLabel: 'srs-card-surface');
 
@@ -2856,9 +2860,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // [_cardScrollsUnderHeader]）。
     final bool underBar = _nativeFace(rendered);
     // 底栏一律不画底（含卡面自定义配色时）：背后是路由层的页面背景（柔光 / 形状 / 自定义
-    // 图片）。滚到底栏背后的原生卡面内容在底栏上沿裁掉（[_SrsBottomCutClipper]），不从
-    // 按钮之间透出来；末尾内容靠卡面的底部滚动内边距（底栏高度）滚到底栏以上，不被遮住。
-    final double barCut = underBar ? _bottomBarHeight : 0;
+    // 图片）。滚到底栏背后的原生卡面内容在「显示答案」/ 评分按钮那一块的上沿裁掉
+    // （[_SrsBottomCutClipper]），不从按钮之间透出来；上面那行重播键不算——那行只有一两颗
+    // 实心小键、其余全是空白，按整条底栏裁会在卡面底部留一大条空白、把释义挡掉一截。重播键
+    // 像浮动按钮一样压在卡面上。末尾内容靠卡面的底部滚动内边距（整条底栏高度）滚到底栏
+    // 以上，不被遮住。
+    final double barCut = underBar
+        ? math.max(0.0, _bottomBarHeight - _replayRowHeight)
+        : 0;
     final Widget cardFace = _cardFace(
       context,
       detail: detail,
@@ -2993,6 +3002,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     setState(() => _bottomBarHeight = height);
   }
 
+  void _onReplayRowHeight(double height) {
+    if (!mounted || (height - _replayRowHeight).abs() < 0.5) return;
+    setState(() => _replayRowHeight = height);
+  }
+
   /// 底栏按钮的设计系统高度：MD3 = M3E 中号按钮（56），Apple = 50（大于 HIG 44 的 iOS
   /// 大按钮档）；两者都 ≥ 48dp 命中区。
   static const double _kBarButtonHeightApple = 50;
@@ -3052,18 +3066,19 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 这张卡完全没有音频时整行收起。
   Widget _withBottomReplay(BuildContext context, Widget row) {
     final SrsReviewReplayButton side = ref.watch(srsReviewReplayButtonProvider);
-    if (side == SrsReviewReplayButton.off || _detail == null) return row;
+    // 关掉 / 还没有卡时按「没有音频」处理：结构恒定，整行收成 0 高，回报的行高随之归零。
+    final bool off = side == SrsReviewReplayButton.off || _detail == null;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     const double extent = _kReplayButtonExtent;
-    final List<String> slots = _replayNames(
-      includeQuestion: true,
-      answerSide: true,
-      layout: true,
-    );
-    final Set<String> playable = _replayNames(includeQuestion: true).toSet();
-    final bool canReplayFace = _replayNames(
-      includeQuestion: _replayIncludesQuestion,
-    ).isNotEmpty;
+    final List<String> slots = off
+        ? const <String>[]
+        : _replayNames(includeQuestion: true, answerSide: true, layout: true);
+    final Set<String> playable = off
+        ? const <String>{}
+        : _replayNames(includeQuestion: true).toSet();
+    final bool canReplayFace =
+        !off &&
+        _replayNames(includeQuestion: _replayIncludesQuestion).isNotEmpty;
 
     Widget replayButton(int i, {required bool split}) {
       final String? name = split ? slots[i] : null;
@@ -3144,17 +3159,21 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 换到没有音频的卡时整行平滑收起，有音频时展开（不让评分按钮上下跳）。
-        FushiAnimatedSize(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiMotion.enter,
-          alignment: Alignment.bottomCenter,
-          child: slots.isEmpty
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-                  child: replay,
-                ),
+        // 换到没有音频的卡时整行平滑收起，有音频时展开（不让评分按钮上下跳）。行高回报给
+        // 卡面裁切（[_buildCard]）：这行的空白处让卡面内容透出来。
+        _SrsHeightReporter(
+          onHeight: _onReplayRowHeight,
+          child: FushiAnimatedSize(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: FushiMotion.enter,
+            alignment: Alignment.bottomCenter,
+            child: slots.isEmpty
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+                    child: replay,
+                  ),
+          ),
         ),
         row,
       ],
