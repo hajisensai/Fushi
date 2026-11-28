@@ -829,7 +829,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Auto-fetch series info':
       'test/media/video/scraper/auto_scrape_service_test.dart',
   // 库内自动补刮总闸。写 prefsRepo（changed=true），生效点在
-  // VideoLibraryScrapeSweep.sweepOnce 的进场门（关=不发起任何补刮批次），不是
+  // VideoLibraryScrapeSweep.sweepRound 的进场门（关=不发起任何补刮批次），不是
   // reader CSS / 主题树，无适用探针；由专项测试咬住（总闸关=不补刮但队列仍可见、
   // 总闸开=只补无规范身份的作品）。
   'video/Auto-fill missing series info':

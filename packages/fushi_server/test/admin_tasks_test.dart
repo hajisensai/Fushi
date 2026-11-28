@@ -6,6 +6,8 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
@@ -16,6 +18,7 @@ import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
+import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -55,49 +58,44 @@ void main() {
       expect(tasks.running(AdminTaskKind.scan), isNull);
     });
 
-    test(
-      '失败有终态：抛异常 → failed + error，并交给 onError；没达到目的 → failed + 摘要',
-      () async {
-        final AdminTasks tasks = AdminTasks();
-        final List<Object> logged = <Object>[];
-        final AdminTask thrown = tasks
-            .start(
-              AdminTaskKind.modelPull,
-              subject: 'ja',
-              run: () async => throw StateError('disk full'),
-              onError: (Object e, StackTrace _) => logged.add(e),
-            )
-            .task;
-        // 同步抛的实现也一样进终态。
-        final AdminTask thrownSync = tasks
-            .start(
-              AdminTaskKind.modelPull,
-              subject: 'en',
-              run: () => throw const FormatException('unknown language'),
-            )
-            .task;
-        final AdminTask unmet = tasks
-            .start(
-              AdminTaskKind.scrapeAiIdentify,
-              subject: 'w1',
-              run: () async => const AdminTaskOutcome(
-                succeeded: false,
-                summary: 'not identified',
-              ),
-            )
-            .task;
-        await Future<void>.delayed(Duration.zero);
-        expect(thrown.state, AdminTaskState.failed);
-        expect(thrown.toJson()['error'], contains('disk full'));
-        expect(thrown.toJson()['subject'], 'ja');
-        expect(logged.single, isA<StateError>());
-        expect(thrownSync.state, AdminTaskState.failed);
-        expect(thrownSync.error, contains('unknown language'));
-        expect(unmet.state, AdminTaskState.failed);
-        expect(unmet.summary, 'not identified');
-        expect(unmet.error, isNull);
-      },
-    );
+    test('失败有终态：抛异常 → failed + error，并交给 onError；没跑成 → failed + 摘要', () async {
+      final AdminTasks tasks = AdminTasks();
+      final List<Object> logged = <Object>[];
+      final AdminTask thrown = tasks
+          .start(
+            AdminTaskKind.modelPull,
+            subject: 'ja',
+            run: () async => throw StateError('disk full'),
+            onError: (Object e, StackTrace _) => logged.add(e),
+          )
+          .task;
+      // 同步抛的实现也一样进终态。
+      final AdminTask thrownSync = tasks
+          .start(
+            AdminTaskKind.modelPull,
+            subject: 'en',
+            run: () => throw const FormatException('unknown language'),
+          )
+          .task;
+      final AdminTask unmet = tasks
+          .start(
+            AdminTaskKind.scrapeAiIdentify,
+            subject: 'w1',
+            run: () async =>
+                const AdminTaskOutcome(succeeded: false, summary: 'cancelled'),
+          )
+          .task;
+      await Future<void>.delayed(Duration.zero);
+      expect(thrown.state, AdminTaskState.failed);
+      expect(thrown.toJson()['error'], contains('disk full'));
+      expect(thrown.toJson()['subject'], 'ja');
+      expect(logged.single, isA<StateError>());
+      expect(thrownSync.state, AdminTaskState.failed);
+      expect(thrownSync.error, contains('unknown language'));
+      expect(unmet.state, AdminTaskState.failed);
+      expect(unmet.summary, 'cancelled');
+      expect(unmet.error, isNull);
+    });
 
     test('同一动作同一对象不并发跑第二份；对象不同各跑各的；跑完后可以再起', () async {
       final AdminTasks tasks = AdminTasks();
@@ -363,6 +361,8 @@ void main() {
       final Map<String, dynamic> result = Map<String, dynamic>.from(
         done['result'] as Map,
       );
+      expect(done['summary'], 'nothing to scrape');
+      expect(result['status'], 'nothingToDo');
       expect(result['pending'], 0);
       expect((result['scrape'] as Map)['busy'], isFalse);
 
@@ -376,6 +376,140 @@ void main() {
       expect(api.tasks.list().map((AdminTask t) => t.kind), <String>[
         AdminTaskKind.scrapeSweep,
       ]);
+    });
+
+    test('补刮撞上在跑的刮削 / 扫描：任务一直 running，再调一次回同一条；'
+        '门空了、兑现的那一轮跑完才进终态', () async {
+      final AdminApi api = await build(startHost: true);
+      final ServerVideoScrape scrape = api.ctx.host.videoScrape!;
+      // 占住刮削互斥门（与来源扫描、手动刮削批次占的是同一把）。
+      final Completer<void> gate = Completer<void>();
+      final Future<void> holding = scrape.controller.tryRunSourceScan<void>(
+        1,
+        () => gate.future,
+      )!;
+      expect(scrape.controller.isBusy, isTrue);
+
+      final ({int status, Map<String, dynamic> json}) started = await call(
+        api,
+        'POST',
+        '/api/admin/scrape/sweep',
+      );
+      expect(started.json['started'], isTrue);
+      final String taskId = started.json['taskId'] as String;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        (await call(api, 'GET', '/api/admin/tasks/$taskId')).json['state'],
+        'running',
+        reason: '这次请求对应的那一轮还没跑：不能报终态',
+      );
+      final ({int status, Map<String, dynamic> json}) again = await call(
+        api,
+        'POST',
+        '/api/admin/scrape/sweep',
+      );
+      expect(again.json['started'], isFalse);
+      expect(again.json['taskId'], taskId);
+
+      gate.complete();
+      await holding;
+      final Map<String, dynamic> done = await settled(api, taskId);
+      expect(done['state'], 'succeeded');
+      expect((done['result'] as Map)['status'], 'nothingToDo');
+    });
+
+    test('补刮器已关：任务如实落成 failed（cancelled），不报成功', () async {
+      final AdminApi api = await build(startHost: true);
+      api.ctx.host.videoScrape!.close();
+      final ({int status, Map<String, dynamic> json}) started = await call(
+        api,
+        'POST',
+        '/api/admin/scrape/sweep',
+      );
+      final Map<String, dynamic> done = await settled(
+        api,
+        started.json['taskId'] as String,
+      );
+      expect(done['state'], 'failed');
+      expect(done['summary'], 'cancelled');
+      expect((done['result'] as Map)['status'], 'cancelled');
+    });
+
+    test('补刮任务的终态只跟这一轮的结果走', () {
+      AdminTaskOutcome of(VideoScrapeSweepRound round) =>
+          scrapeSweepTaskOutcome(round, result: const <String, Object?>{});
+      final AdminTaskOutcome completed = of(
+        const VideoScrapeSweepRound(
+          status: VideoScrapeSweepStatus.completed,
+          report: SourceScrapeReport(
+            sourceIds: <int>[1],
+            totalWorks: 3,
+            succeededWorks: 1,
+            failedWorks: 1,
+            pendingConfirmations: 1,
+          ),
+        ),
+      );
+      expect(completed.succeeded, isTrue, reason: '批次跑完即成功，个别作品没认出看报告');
+      expect(
+        completed.summary,
+        'batch finished: 3 works, 1 identified, 1 failed, '
+        '1 pending confirmation',
+      );
+      expect(
+        of(
+          const VideoScrapeSweepRound(
+            status: VideoScrapeSweepStatus.nothingToDo,
+          ),
+        ).succeeded,
+        isTrue,
+      );
+      final AdminTaskOutcome failed = of(
+        VideoScrapeSweepRound(
+          status: VideoScrapeSweepStatus.failed,
+          error: StateError('batch exploded'),
+        ),
+      );
+      expect(failed.succeeded, isFalse);
+      expect(failed.summary, contains('batch exploded'));
+      for (final VideoScrapeSweepStatus notRun in <VideoScrapeSweepStatus>[
+        VideoScrapeSweepStatus.cancelled,
+        VideoScrapeSweepStatus.disabled,
+        VideoScrapeSweepStatus.deferred,
+      ]) {
+        expect(
+          of(VideoScrapeSweepRound(status: notRun)).succeeded,
+          isFalse,
+          reason: '$notRun：这一批没跑成',
+        );
+      }
+    });
+
+    test('AI 识别跑完就是 succeeded：没认出来写在摘要里；被取消才是 failed', () {
+      final Map<String, Object?> notIdentified = <String, Object?>{
+        'totalWorks': 1,
+        'succeededWorks': 0,
+        'pendingConfirmations': 1,
+        'cancelled': false,
+      };
+      final AdminTaskOutcome unmatched = scrapeAiIdentifyTaskOutcome(
+        notIdentified,
+      );
+      expect(unmatched.succeeded, isTrue);
+      expect(unmatched.summary, 'not identified');
+      expect(unmatched.result, same(notIdentified));
+
+      final AdminTaskOutcome matched = scrapeAiIdentifyTaskOutcome(
+        <String, Object?>{'succeededWorks': 1, 'cancelled': false},
+      );
+      expect(matched.succeeded, isTrue);
+      expect(matched.summary, 'identified');
+
+      final AdminTaskOutcome cancelled = scrapeAiIdentifyTaskOutcome(
+        <String, Object?>{'succeededWorks': 0, 'cancelled': true},
+      );
+      expect(cancelled.succeeded, isFalse);
+      expect(cancelled.summary, 'cancelled');
     });
 
     test('补刮 / AI 识别：刮削没在跑时 503，不登记任务', () async {

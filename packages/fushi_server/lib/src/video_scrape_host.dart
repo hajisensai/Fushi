@@ -105,12 +105,28 @@ class ServerVideoScrape {
 
   /// 扫描 / 导入之后调用：对所有本地视频来源里「从未刮出规范身份」的作品补刮一轮。
   ///
-  /// `scan_scrape: false` 时只算待确认清单、不发请求；已有批次在跑时直接放弃本轮
-  /// （下次触发再试）。等批次跑完才返回（CLI `scan` 据此同步等结果）。
-  Future<void> sweep() async {
-    if (_closed) return;
-    await _sweep.sweepOnce();
+  /// 返回**这次请求对应的那一轮**的结果，等它真的收场才返回（CLI `scan` 据此同步
+  /// 等结果，admin 的补刮任务据此定终态）：`scan_scrape: false` 时只算待确认清单、
+  /// 不发请求（disabled）；已有批次在跑时本轮不发批次，等门空了由补刮器兑现的那
+  /// 一轮；批次出错 / 被取消如实带在结果里，不抛。
+  Future<VideoScrapeSweepRound> sweep() async {
+    if (_closed) {
+      return const VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.cancelled,
+      );
+    }
+    return _sweep.sweepUntilSettled();
   }
+
+  /// 一轮补刮结果的 JSON（admin 任务的 `result`、CLI 输出共用）。
+  Map<String, Object?> sweepRoundJson(VideoScrapeSweepRound round) =>
+      <String, Object?>{
+        'status': round.status.name,
+        if (round.report != null) 'report': scrapeReportJson(round.report!),
+        if (round.error != null) 'error': '${round.error}',
+        'scrape': status(),
+        'pending': round.pending.length,
+      };
 
   /// 仍待人工指定身份的作品数（查无 / 歧义；客户端经互联的「待确认」处理）。
   Future<int> pendingCount() async => (await _sweep.pendingWorks()).length;

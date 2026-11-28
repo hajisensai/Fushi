@@ -30,8 +30,9 @@ abstract final class AdminTaskKind {
   static const String modelPull = 'model.pull';
 }
 
-/// 一个后台动作跑完的结果。抛异常 = 失败；正常返回但没达到目的（如 AI 没认出来）
-/// 用 [succeeded] `false`。
+/// 一个后台动作跑完的结果。抛异常 = 失败；正常返回但**没跑成**（被取消、被跳过、
+/// 静默批次内部出错）用 [succeeded] `false`。跑完了但结果不如意（AI 没认出来、
+/// 扫描里个别文件出错）仍是成功，细节写进 [summary] / [result]。
 class AdminTaskOutcome {
   const AdminTaskOutcome({this.succeeded = true, this.summary, this.result});
 

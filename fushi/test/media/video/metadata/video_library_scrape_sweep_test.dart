@@ -327,7 +327,7 @@ void main() {
     );
     await seedIdentityForBook('movie-b');
 
-    await sweep().sweepOnce();
+    await sweep().sweepRound();
 
     expect(runner.sourceIds, <int>[sourceId]);
     expect(runner.plannedTitles.single, <String>['Unscraped Movie']);
@@ -364,7 +364,7 @@ void main() {
       reason: '行与进度原样保留（#792 语义不变）',
     );
 
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.plannedTitles.single, <String>['Present Movie']);
 
     File(deleted).writeAsBytesSync(<int>[0]);
@@ -524,7 +524,7 @@ void main() {
       '特典 S00E01',
     ]);
 
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, isEmpty);
   });
 
@@ -534,7 +534,7 @@ void main() {
     final int sourceId = await addSource('D:/A');
     await addVideo('extra-1', 'D:/A/extra1.mkv', sourceId, title: '特典 S00E01');
 
-    await sweep(isHashReady: () => true).sweepOnce();
+    await sweep(isHashReady: () => true).sweepRound();
 
     expect(runner.sourceIds, <int>[sourceId]);
     expect(runner.plannedTitles.single, <String>['特典 S00E01']);
@@ -586,7 +586,7 @@ void main() {
 
     runner.sourceIds.clear();
     runner.plannedTitles.clear();
-    await hashOn.sweepOnce();
+    await hashOn.sweepRound();
     expect(runner.sourceIds, isEmpty, reason: '同一进程只排一次');
   });
 
@@ -648,7 +648,7 @@ void main() {
 
     final VideoLibraryScrapeSweep service = sweep();
     expect(await service.pendingWorks(), isEmpty);
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, isEmpty);
   });
 
@@ -663,7 +663,7 @@ void main() {
 
     final VideoLibraryScrapeSweep service = sweep(isEnabled: () => false);
     expect(await service.pendingWorks(), hasLength(1));
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, isEmpty);
   });
 
@@ -758,8 +758,8 @@ void main() {
     );
 
     final VideoLibraryScrapeSweep service = sweep();
-    await service.sweepOnce();
-    await service.sweepOnce();
+    await service.sweepRound();
+    await service.sweepRound();
     // 查无/歧义的作品永远满足「无规范身份」判据：没有按作品的记账，它们会被
     // 每一轮 sweep 重新塞进批次，白占 AniDB 的进程级限流队列。
     expect(runner.sourceIds, hasLength(1));
@@ -893,15 +893,15 @@ void main() {
       now: () => current,
       ledger: ledger,
     );
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, hasLength(1));
 
     // 用户库实测：资料源连不上时同一作品 42 秒、甚至 2 秒就被重刮一轮——
     // 临时失败被直接撤账，任何一次触发都会重新认领它。
     current = current.add(const Duration(seconds: 42));
-    await service.sweepOnce();
+    await service.sweepRound();
     current = current.add(const Duration(minutes: 30));
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(
       runner.sourceIds,
       hasLength(1),
@@ -910,7 +910,7 @@ void main() {
 
     // 过了临时退避间隔就重试：一次资料源宕机不能把作品挡 7 天（BUG-2796）。
     current = current.add(ledger.transientRetryAfter);
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, hasLength(2), reason: '临时故障不是「查无」，不能被记账挡 7 天');
   });
 
@@ -938,10 +938,10 @@ void main() {
       ledger: VideoScrapeSweepLedger(file: file),
     );
 
-    await relaunch(t0).sweepOnce();
-    await relaunch(t0.add(const Duration(minutes: 5))).sweepOnce();
+    await relaunch(t0).sweepRound();
+    await relaunch(t0.add(const Duration(minutes: 5))).sweepRound();
     expect(runner.sourceIds, hasLength(1));
-    await relaunch(t0.add(const Duration(hours: 2))).sweepOnce();
+    await relaunch(t0.add(const Duration(hours: 2))).sweepRound();
     expect(runner.sourceIds, hasLength(2));
   });
 
@@ -959,7 +959,7 @@ void main() {
     expect(await service.refreshPendingAfterScrapeResults(), hasLength(1));
     expect(runner.sourceIds, isEmpty, reason: '展示层变更通知（含补刮批次自己写的运行记录）不是补刮请求');
 
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.sourceIds, hasLength(1));
     // 批次写完运行记录 → 展示层通知 → 视频页重算待确认数：不得再起一轮。
     await service.refreshPendingAfterScrapeResults();
@@ -1091,12 +1091,12 @@ void main() {
         aiCapabilityKey: () => aiKey,
       );
 
-      await service.sweepOnce();
-      await service.sweepOnce();
+      await service.sweepRound();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(1), reason: '没配 AI：试过没中进 7 天退避');
 
       aiKey = 'p1|openai|https://api.example|gpt-x';
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(
         runner.sourceIds,
         hasLength(2),
@@ -1104,15 +1104,15 @@ void main() {
       );
       expect(runner.plannedTitles.last, <String>['Unscraped Movie']);
 
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(2), reason: '能力键不变：照常退避');
 
       aiKey = 'p2|anthropic|https://api.example|claude-x';
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(3), reason: '换了提供商 / 模型同样作废');
 
       aiKey = null;
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(4), reason: '撤掉 AI 也是换了一套配置');
     });
 
@@ -1136,11 +1136,11 @@ void main() {
         ledger: ledger,
         aiCapabilityKey: () => 'p1|m',
       );
-      await service.sweepOnce();
-      await service.sweepOnce();
+      await service.sweepRound();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(1), reason: '间隔内不重认领（BUG-3072）');
       current = current.add(ledger.transientRetryAfter);
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(
         runner.sourceIds,
         hasLength(2),
@@ -1163,8 +1163,8 @@ void main() {
       final VideoLibraryScrapeSweep service = sweep(
         aiCapabilityKey: () => 'p1|m',
       );
-      await service.sweepOnce();
-      await service.sweepOnce();
+      await service.sweepRound();
+      await service.sweepRound();
       expect(
         runner.sourceIds,
         hasLength(1),
@@ -1207,7 +1207,7 @@ void main() {
       ),
     );
 
-    await sweep().sweepOnce();
+    await sweep().sweepRound();
 
     expect(runner.plannedTitles.single, <String>['S01E01']);
   });
@@ -1222,7 +1222,7 @@ void main() {
     );
 
     final VideoLibraryScrapeSweep service = sweep();
-    await service.sweepOnce();
+    await service.sweepRound();
     expect(runner.plannedTitles.single, <String>['Unscraped Movie']);
 
     // 下载管线的 import 落库必然晚于进页面那一轮 sweep（实测差 6 秒）。旧实现拿
@@ -1234,7 +1234,7 @@ void main() {
       sourceId,
       title: 'Fresh Download',
     );
-    await service.sweepOnce();
+    await service.sweepRound();
 
     expect(runner.sourceIds, hasLength(2));
     // 第二轮只带新作品：老作品已经自动试过，不重复打 AniDB。
@@ -1278,28 +1278,28 @@ void main() {
       );
       final DateTime day0 = DateTime(2026, 9, 20, 12);
 
-      await relaunch(day0).sweepOnce();
+      await relaunch(day0).sweepRound();
       expect(runner.sourceIds, hasLength(1));
       expect(await ledgerFile.exists(), isTrue);
 
       // 「重启」= 全新的 sweep 实例、只共享盘上的账本。旧实现记在内存里，
       // 每次打开 app 都把它重新塞进批次、排 AniDB 限流队列。
-      await relaunch(day0.add(const Duration(hours: 1))).sweepOnce();
-      await relaunch(day0.add(const Duration(days: 3))).sweepOnce();
+      await relaunch(day0.add(const Duration(hours: 1))).sweepRound();
+      await relaunch(day0.add(const Duration(days: 3))).sweepRound();
       expect(runner.sourceIds, hasLength(1));
 
       // 换了刮削配置（开了哈希 / 换主源）：上一套配置下的「没中」不作数。
       await relaunch(
         day0.add(const Duration(days: 3)),
         fingerprint: 'cfg-b',
-      ).sweepOnce();
+      ).sweepRound();
       expect(runner.sourceIds, hasLength(2));
 
       // 过了重试期：再自动试一次。
       await relaunch(
         day0.add(const Duration(days: 11)),
         fingerprint: 'cfg-b',
-      ).sweepOnce();
+      ).sweepRound();
       expect(runner.sourceIds, hasLength(3));
     });
 
@@ -1323,14 +1323,14 @@ void main() {
         return <int>{30984};
       }
 
-      await relaunch(now, probe: probe).sweepOnce();
+      await relaunch(now, probe: probe).sweepRound();
       expect(probes, 1);
       expect(runner.plannedTitles.single, <String>['Changed Show']);
 
       await relaunch(
         now.add(const Duration(hours: 2)),
         probe: probe,
-      ).sweepOnce();
+      ).sweepRound();
       expect(probes, 1, reason: '探针间隔跨进程生效');
       expect(runner.sourceIds, hasLength(1), reason: '刚刷过的作品不重刷');
     });
@@ -1350,7 +1350,7 @@ void main() {
       await relaunch(
         DateTime(2026, 9, 20),
         fingerprint: secretFingerprint,
-      ).sweepOnce();
+      ).sweepRound();
 
       final String onDisk = await ledgerFile.readAsString();
       expect(onDisk, isNot(contains('anidb-secret-password')));
@@ -1370,7 +1370,7 @@ void main() {
         title: 'Unscraped Movie',
       );
       final DateTime day0 = DateTime(2026, 9, 20, 12);
-      await relaunch(day0).sweepOnce();
+      await relaunch(day0).sweepRound();
       expect(runner.sourceIds, hasLength(1));
 
       // 还原成旧版本落盘的样子：fingerprint 字段是明文。
@@ -1379,7 +1379,7 @@ void main() {
       legacy['fingerprint'] = 'cfg-a';
       await ledgerFile.writeAsString(jsonEncode(legacy));
 
-      await relaunch(day0.add(const Duration(hours: 1))).sweepOnce();
+      await relaunch(day0.add(const Duration(hours: 1))).sweepRound();
       expect(runner.sourceIds, hasLength(1), reason: '升级后同一套配置不该平白重刮');
       expect(
         (jsonDecode(await ledgerFile.readAsString())
@@ -1399,7 +1399,7 @@ void main() {
       );
       await ledgerFile.writeAsString('{not json');
 
-      await relaunch(DateTime(2026, 9, 20)).sweepOnce();
+      await relaunch(DateTime(2026, 9, 20)).sweepRound();
       expect(runner.sourceIds, hasLength(1));
     });
   });
@@ -1689,7 +1689,7 @@ void main() {
           return <int>{30984, 42};
         },
       );
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(probed, hasLength(1));
       expect(
         probed.single,
@@ -1700,7 +1700,7 @@ void main() {
       expect(runner.runScopes.single, 'sweep');
 
       // 间隔内再 sweep：不再问 TMDB，也不重复刷同一部。
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(probed, hasLength(1));
       expect(runner.sourceIds, hasLength(1));
     });
@@ -1731,7 +1731,7 @@ void main() {
           return const <int>{};
         },
       );
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(probes, 0, reason: '全是过期作品，没有需要问 changes 的');
       expect(runner.plannedTitles.single, hasLength(2), reason: '每轮最多 2 部');
     });
@@ -1754,7 +1754,7 @@ void main() {
         memberExists: _allMembersPresent,
         controller: controller,
         now: () => now,
-      ).sweepOnce();
+      ).sweepRound();
       expect(runner.sourceIds, isEmpty);
       await VideoLibraryScrapeSweep(
         database: db,
@@ -1763,7 +1763,7 @@ void main() {
         now: () => now,
         tmdbChangedTvIds: ({required DateTime since}) async =>
             throw StateError('tmdb down'),
-      ).sweepOnce();
+      ).sweepRound();
       expect(runner.sourceIds, isEmpty);
     });
   });
@@ -1864,11 +1864,11 @@ void main() {
         now: () => now,
         isAniDbDetailReady: () => true,
       );
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(runner.plannedTitles.single, <String>['Catalog Show']);
       expect(runner.runScopes.single, 'sweep');
 
-      await service.sweepOnce();
+      await service.sweepRound();
       expect(runner.sourceIds, hasLength(1), reason: '刷新间隔内不再重刮同一部');
     });
 
@@ -1882,7 +1882,7 @@ void main() {
         controller: controller,
         now: () => now,
         isAniDbDetailReady: () => false,
-      ).sweepOnce();
+      ).sweepRound();
       expect(runner.sourceIds, isEmpty);
     });
 
@@ -1916,7 +1916,7 @@ void main() {
         now: () => now,
         maxRefreshPerSweep: 3,
         isAniDbDetailReady: () => true,
-      ).sweepOnce();
+      ).sweepRound();
       final List<String> titles = runner.plannedTitles.single;
       expect(titles, hasLength(3));
       expect(titles, containsAll(<String>['Catalog Show 0', 'Catalog Show 1']));
@@ -2296,7 +2296,7 @@ void main() {
       );
 
       expect(await sweep().pendingWorks(), isEmpty, reason: '临时行随时会被删，不立项');
-      await sweep().sweepOnce();
+      await sweep().sweepRound();
       expect(runner.sourceIds, isEmpty);
 
       await db.deleteMediaSource(temp);
@@ -2309,7 +2309,7 @@ void main() {
       );
       expect(isSourcelessVideoScrapeScope(pending.single.source), isTrue);
 
-      await sweep().sweepOnce();
+      await sweep().sweepRound();
       expect(runner.sourceIds, <int>[kSourcelessLocalVideoScrapeScopeId]);
       expect(runner.plannedTitles.single, <String>['Liz and the Blue Bird']);
       expect(runner.runScopes.single, 'sweep');
@@ -2378,4 +2378,196 @@ void main() {
       expect(await db.getUnresolvedVideoSourceScrapeRuns(sourceId: 1), isEmpty);
     });
   });
+
+  // 服务端把一次补刮登记成带终态的任务：终态只能来自「这一轮自己的结果」，不能靠
+  // 调用方 await 一个可能立刻返回的调用后猜。
+  group('一轮补刮给出自己的结果（sweepRound / sweepUntilSettled）', () {
+    Future<int> seedUnscraped() async {
+      final int sourceId = await addSource('D:/A');
+      await addVideo(
+        'movie-a',
+        'D:/A/Unscraped Movie (2020).mkv',
+        sourceId,
+        title: 'Unscraped Movie',
+      );
+      return sourceId;
+    }
+
+    VideoLibraryScrapeSweep build(
+      VideoSourceScrapeTaskController on, {
+      bool Function()? isEnabled,
+      VideoScrapeSweepLedger? ledger,
+    }) {
+      final VideoLibraryScrapeSweep service = VideoLibraryScrapeSweep(
+        database: db,
+        memberExists: _allMembersPresent,
+        controller: on,
+        isEnabled: isEnabled,
+        ledger: ledger,
+      );
+      addTearDown(service.dispose);
+      return service;
+    }
+
+    test('发了批次并跑完 → completed，带这一批的报告；再来一轮没有可刮的 → nothingToDo', () async {
+      await seedUnscraped();
+      final VideoLibraryScrapeSweep service = build(controller);
+
+      final VideoScrapeSweepRound first = await service.sweepRound();
+      expect(first.status, VideoScrapeSweepStatus.completed);
+      expect(first.report, isNotNull);
+      expect(first.pending, hasLength(1));
+      expect(first.fulfilment, isNull);
+      expect(runner.runScopes, <String>['sweep']);
+
+      final VideoScrapeSweepRound second = await service.sweepUntilSettled();
+      expect(second.status, VideoScrapeSweepStatus.nothingToDo);
+      expect(second.report, isNull);
+      expect(runner.runScopes, hasLength(1), reason: '试过的作品不再发批次');
+    });
+
+    test('总闸关着 → disabled，不发批次，清单照常算', () async {
+      await seedUnscraped();
+      final VideoScrapeSweepRound round = await build(
+        controller,
+        isEnabled: () => false,
+      ).sweepUntilSettled();
+      expect(round.status, VideoScrapeSweepStatus.disabled);
+      expect(round.pending, hasLength(1));
+      expect(runner.sourceIds, isEmpty);
+    });
+
+    test('批次抛错 → failed 带原因，不抛给调用方', () async {
+      await seedUnscraped();
+      final VideoSourceScrapeTaskController throwing =
+          VideoSourceScrapeTaskController(_ThrowingRunner());
+      addTearDown(throwing.dispose);
+      final EngineLogSink previous = engineLog;
+      engineLog = _RecordingEngineLog();
+      addTearDown(() => engineLog = previous);
+
+      final VideoScrapeSweepRound round = await build(
+        throwing,
+      ).sweepUntilSettled();
+      expect(round.status, VideoScrapeSweepStatus.failed);
+      expect('${round.error}', contains('batch exploded'));
+      expect(round.report, isNull);
+    });
+
+    test('批次被取消 → cancelled', () async {
+      await seedUnscraped();
+      final _CancellableRunner cancellable = _CancellableRunner();
+      final VideoSourceScrapeTaskController on =
+          VideoSourceScrapeTaskController(cancellable);
+      addTearDown(on.dispose);
+      final Future<VideoScrapeSweepRound> round = build(on).sweepUntilSettled();
+      await cancellable.started.future;
+      on.cancel();
+      cancellable.release.complete();
+      expect((await round).status, VideoScrapeSweepStatus.cancelled);
+    });
+
+    test('已有批次在跑：本轮是 deferred；sweepUntilSettled 等到兑现的那一轮真的跑完才返回', () async {
+      final int sourceId = await seedUnscraped();
+      final _BlockingRunner blocking = _BlockingRunner();
+      final VideoSourceScrapeTaskController busy =
+          VideoSourceScrapeTaskController(blocking);
+      addTearDown(busy.dispose);
+      final VideoLibraryScrapeSweep service = build(busy);
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final Future<SourceScrapeReport> foreign = busy.scrapeSource(source);
+
+      final VideoScrapeSweepRound blocked = await service.sweepRound();
+      expect(blocked.status, VideoScrapeSweepStatus.deferred);
+      expect(blocked.fulfilment, isNotNull);
+
+      bool settled = false;
+      final Future<VideoScrapeSweepRound> waiting = service
+          .sweepUntilSettled()
+          .whenComplete(() => settled = true);
+      await pumpEventQueue();
+      expect(settled, isFalse, reason: '别人的批次还在跑，这次请求的那一轮还没发生');
+      expect(blocking.plannedTitles, hasLength(1));
+
+      blocking.release.complete();
+      await foreign;
+      final VideoScrapeSweepRound round = await waiting;
+      expect(round.status, VideoScrapeSweepStatus.completed);
+      expect(round.report, isNotNull);
+      expect(blocking.plannedTitles.last, <String>['Unscraped Movie']);
+      // 两次被挡下的请求由同一轮兑现。
+      expect(identical(await blocked.fulfilment, round), isTrue);
+    });
+
+    test('等兑现期间调度器被释放 → cancelled，不会一直挂着', () async {
+      final int sourceId = await seedUnscraped();
+      final _BlockingRunner blocking = _BlockingRunner();
+      final VideoSourceScrapeTaskController busy =
+          VideoSourceScrapeTaskController(blocking);
+      addTearDown(busy.dispose);
+      final VideoLibraryScrapeSweep service = build(busy);
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final Future<SourceScrapeReport> foreign = busy.scrapeSource(source);
+
+      final Future<VideoScrapeSweepRound> waiting = service.sweepUntilSettled();
+      await pumpEventQueue();
+      service.dispose();
+      expect((await waiting).status, VideoScrapeSweepStatus.cancelled);
+
+      blocking.release.complete();
+      await foreign;
+      await pumpEventQueue();
+      expect(blocking.plannedTitles, hasLength(1), reason: '释放后不再发批次');
+    });
+
+    test('记账落盘期间别处起了批次：本轮提交的仍是自己的那一批（判忙到提交之间不让出）', () async {
+      final int sourceId = await seedUnscraped();
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final _SaveHookLedger ledger = _SaveHookLedger();
+      final VideoLibraryScrapeSweep service = build(controller, ledger: ledger);
+      Future<SourceScrapeReport>? foreign;
+      ledger.onSave = () {
+        foreign ??= controller.scrapeSource(source);
+      };
+
+      final VideoScrapeSweepRound round = await service.sweepRound();
+      await foreign;
+      expect(round.status, VideoScrapeSweepStatus.completed);
+      expect(runner.runScopes.first, 'sweep', reason: '先跑的是补刮自己的批次，报告也是它的');
+      expect(runner.plannedTitles.first, <String>['Unscraped Movie']);
+    });
+  });
+}
+
+/// 开跑后等放行，放行时若已被取消就按取消收场（与协调器在阶段边界查取消同形）。
+class _CancellableRunner implements VideoSourceScrapeRunner {
+  final Completer<void> started = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<SourceScrapeReport> scrapeSource(
+    SourceLibraryRow source, {
+    required VideoSourceScrapeCancellationToken cancellationToken,
+    required VideoSourceScrapeProgressCallback onProgress,
+    VideoSourceScrapeConfirmationCallback? onConfirmation,
+    VideoSourceScrapeBatchContext? batchContext,
+    List<VideoSourceScrapeWork>? plannedWorks,
+    String runScope = 'source',
+  }) async {
+    started.complete();
+    await release.future;
+    cancellationToken.throwIfCancelled();
+    return SourceScrapeReport(sourceIds: <int>[source.id]);
+  }
+}
+
+/// 每次落盘前回调一次的内存账本。
+class _SaveHookLedger extends VideoScrapeSweepLedger {
+  void Function()? onSave;
+
+  @override
+  Future<void> save({required DateTime now, required Duration refreshWindow}) {
+    onSave?.call();
+    return super.save(now: now, refreshWindow: refreshWindow);
+  }
 }

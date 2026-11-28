@@ -183,6 +183,59 @@ bool videoBookHasScrapePlan(VideoBookRow book, SourceLibraryRow? source) {
       videoBookJoinsScrapePlan(book);
 }
 
+/// 一轮补刮（[VideoLibraryScrapeSweep.sweepRound]）怎么收的场。
+enum VideoScrapeSweepStatus {
+  /// 发了批次并跑完；[VideoScrapeSweepRound.report] 是这一批自己的报告。
+  completed,
+
+  /// 没有可自动补刮的作品（都试过 / 都已识别），没发批次。
+  nothingToDo,
+
+  /// 自动补刮总闸关着，没发批次。
+  disabled,
+
+  /// 已有一轮补刮或别的刮削批次在跑，本轮没发批次；请求已记下，门空了由调度器
+  /// 兑现（[VideoScrapeSweepRound.fulfilment]）。
+  deferred,
+
+  /// 计划或批次出错（[VideoScrapeSweepRound.error]）。
+  failed,
+
+  /// 被取消：批次被取消、关库 / 换库、调度器已释放。
+  cancelled,
+}
+
+/// 一轮补刮的结果。
+///
+/// 补刮是静默的后台动作，出错只记日志、不抛给页面；但「这一轮到底做没做、做成
+/// 没有」必须能被调用方读到——服务端把一次补刮登记成带终态的任务，CLI 据此如实
+/// 报告。所以结果是返回值，不靠调用方事后去猜控制器的状态。
+class VideoScrapeSweepRound {
+  const VideoScrapeSweepRound({
+    required this.status,
+    this.pending = const <VideoPendingScrapeWork>[],
+    this.report,
+    this.error,
+    this.fulfilment,
+  });
+
+  final VideoScrapeSweepStatus status;
+
+  /// 这一轮算出的待确认清单（没重算的轮次是上一份）。
+  final List<VideoPendingScrapeWork> pending;
+
+  /// 这一轮自己那一批的报告；没发批次或批次出错时为 null。
+  final SourceScrapeReport? report;
+
+  /// [VideoScrapeSweepStatus.failed] 的原因。
+  final Object? error;
+
+  /// 只有 [VideoScrapeSweepStatus.deferred] 有：兑现这次请求的那一轮的结果（那一轮
+  /// 又被挡下就接着等，永远不是 deferred）。调度器释放时以 cancelled 结束，不会
+  /// 一直挂着。
+  final Future<VideoScrapeSweepRound>? fulfilment;
+}
+
 /// 自动补刮调度器。生命周期跟随 HomePage 的刮削 controller。
 class VideoLibraryScrapeSweep {
   VideoLibraryScrapeSweep({
@@ -307,6 +360,10 @@ class VideoLibraryScrapeSweep {
   /// 触发下一轮，临时失败的作品被无限重刮（BUG-3072）。
   bool _sweepDeferred = false;
 
+  /// 被挡下的请求在等的那一轮的结果（[VideoScrapeSweepRound.fulfilment]）。与
+  /// [_sweepDeferred] 同时置位；真正起跑的那一轮把它取走、收尾时填上。
+  Completer<VideoScrapeSweepRound>? _deferredFulfilment;
+
   /// 最近一次由调度器自己发起的兑现（见 [whenDeferredSettled]）。
   Future<void>? _deferredRun;
 
@@ -320,7 +377,7 @@ class VideoLibraryScrapeSweep {
   }
 
   void _runDeferred() {
-    final Future<void> run = sweepAndListPending().then<void>(
+    final Future<void> run = sweepRound().then<void>(
       (_) {},
       onError: (Object error, StackTrace stack) =>
           engineLog.log('VideoLibraryScrapeSweep.deferred', error, stack),
@@ -345,6 +402,19 @@ class VideoLibraryScrapeSweep {
     if (_disposed) return;
     _disposed = true;
     _controller.removeListener(_onControllerChanged);
+    // 之后不会再有兑现的那一轮：还在等的请求以 cancelled 结束。
+    _settleDeferred(
+      VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.cancelled,
+        pending: _lastPending,
+      ),
+    );
+  }
+
+  void _settleDeferred(VideoScrapeSweepRound round) {
+    final Completer<VideoScrapeSweepRound>? waiting = _deferredFulfilment;
+    _deferredFulfilment = null;
+    waiting?.complete(round);
   }
 
   /// 最近一次算出的待确认清单。批次在跑（含本调度器自己发起的那一批）时，
@@ -610,7 +680,7 @@ class VideoLibraryScrapeSweep {
     ];
   }
 
-  /// 自动补刮一轮，并返回当前待确认作品清单。
+  /// 自动补刮一轮，并返回当前待确认作品清单（[sweepRound] 的清单那一半）。
   ///
   /// 只在「库里可能有新作品」时调用（进视频页、条目集合变化、服务端扫描后）；
   /// 刮削结果变化走 [refreshPendingAfterScrapeResults]。
@@ -621,129 +691,69 @@ class VideoLibraryScrapeSweep {
   ///
   /// BUG-5387：整轮登记成本库的后台工作。关库 / 换库（备份恢复等）时被取消，取消后的
   /// SQL 发不出去，关库等它退出才真关；被取消的这轮沿用上一份清单。
-  Future<List<VideoPendingScrapeWork>> sweepAndListPending() async {
+  Future<List<VideoPendingScrapeWork>> sweepAndListPending() async =>
+      (await sweepRound()).pending;
+
+  /// 自动补刮一轮，返回这一轮的结果（见 [VideoScrapeSweepRound]）。被挡下的轮次
+  /// 立刻以 deferred 返回，要等兑现的那一轮用 [sweepUntilSettled]。
+  Future<VideoScrapeSweepRound> sweepRound() async {
     try {
-      return await _database.runBackgroundWork<List<VideoPendingScrapeWork>>(
+      return await _database.runBackgroundWork<VideoScrapeSweepRound>(
         'video.scrapeSweep',
-        (DatabaseWorkToken _) => _sweepAndListPendingInWork(),
+        (DatabaseWorkToken _) => _sweepRoundInWork(),
       );
     } on DatabaseWorkCancelledException {
-      return _lastPending;
+      final VideoScrapeSweepRound cancelled = VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.cancelled,
+        pending: _lastPending,
+      );
+      // 库关了，兑现的那一轮也发不出去：还在等的请求一并以 cancelled 结束。
+      _settleDeferred(cancelled);
+      return cancelled;
     }
   }
 
-  Future<List<VideoPendingScrapeWork>> _sweepAndListPendingInWork() async {
+  /// 补刮到「这次请求对应的那一轮」真的收场为止：本轮被挡下就等兑现它的那一轮。
+  /// 返回值永远不是 deferred。
+  Future<VideoScrapeSweepRound> sweepUntilSettled() async {
+    final VideoScrapeSweepRound round = await sweepRound();
+    final Future<VideoScrapeSweepRound>? fulfilment = round.fulfilment;
+    return fulfilment == null ? round : await fulfilment;
+  }
+
+  Future<VideoScrapeSweepRound> _sweepRoundInWork() async {
     if (_sweeping || _controller.isBusy) return _deferUntilIdle(_lastPending);
     _sweeping = true;
     _sweepDeferred = false;
+    // 这一轮兑现此前被挡下的请求：收尾时把结果交给等它的人。
+    final Completer<VideoScrapeSweepRound>? serving = _deferredFulfilment;
+    _deferredFulfilment = null;
+    VideoScrapeSweepRound? settled;
+    Object? thrown;
     try {
-      final _PlannedWorks planned;
-      try {
-        planned = await _plannedWorks();
-      } catch (error, stack) {
-        if (error is DatabaseWorkCancelledException) rethrow;
-        // 计划失败 ≠ 「没有待确认作品」：留痕，沿用上一份清单（不拿空清单盖掉
-        // 提醒条），本轮不发批次。
-        engineLog.log('VideoLibraryScrapeSweep.plan', error, stack);
-        return _lastPending;
-      }
-      final List<VideoPendingScrapeWork> pending = _lastPending =
-          planned.pending;
-      if (_isEnabled != null && !_isEnabled()) return pending;
-      // 不排队：已有批次在跑就不发批次，避免和手动刮削抢互斥门；请求记下，
-      // 批次结束时兑现。
-      if (_controller.isBusy) return _deferUntilIdle(pending);
-      await _ledger.ensureLoaded(fingerprint: _ledgerFingerprint);
-      final DateTime startedAt = _now();
-      final bool hashReady = _isHashReady?.call() ?? false;
-      final Map<SourceLibraryRow, List<VideoSourceScrapeWork>> subsets =
-          <SourceLibraryRow, List<VideoSourceScrapeWork>>{};
-      final List<String> claimed = <String>[];
-      void claim(VideoPendingScrapeWork entry) {
-        if (_ledger.wasAttemptedRecently(entry.work.stableKey, startedAt)) {
-          return;
-        }
-        claimed.add(entry.work.stableKey);
-        subsets
-            .putIfAbsent(entry.source, () => <VideoSourceScrapeWork>[])
-            .add(entry.work);
-      }
-
-      // 下载任务确认过身份的作品不看标题能不能认：协调器会照那份身份直取
-      // （见 `downloadConfirmedLookupsForWorks`）。
-      final Set<String> downloadConfirmed = (await _downloadConfirmedKeys(
-        pending,
-      ));
-      for (final VideoPendingScrapeWork entry in pending) {
-        if (!entry.work.hasIdentifiableTitle &&
-            !hashReady &&
-            !downloadConfirmed.contains(entry.work.stableKey)) {
-          continue;
-        }
-        claim(entry);
-      }
-      if (hashReady) {
-        for (final VideoPendingScrapeWork entry in await _hashBacklog(
-          planned.identified,
-        )) {
-          claim(entry);
-        }
-      }
-      // 资料刷新（变过的 / 过期的已识别作品）：不走「自动试过」记账（那是
-      // 「查无就不再自动试」的记账，刷新要能周期性重来），按刷新时刻自己记。
-      final List<String> refreshing = <String>[];
-      for (final VideoPendingScrapeWork entry in await _refreshBacklog(
-        planned.identified,
-      )) {
-        if (claimed.contains(entry.work.stableKey)) continue;
-        refreshing.add(entry.work.stableKey);
-        subsets
-            .putIfAbsent(entry.source, () => <VideoSourceScrapeWork>[])
-            .add(entry.work);
-      }
-      if (subsets.isEmpty) {
-        await _saveLedger();
-        return pending;
-      }
-      if (_controller.isBusy) return _deferUntilIdle(pending);
-      // 记账放在真正提交批次前一刻：中途被互斥门挡回的作品不算「已尝试」，
-      // 否则再也不会自动碰它们。
-      final DateTime submittedAt = _now();
-      _ledger.markAttempted(claimed, submittedAt);
-      _ledger.markRefreshed(refreshing, submittedAt);
-      await _saveLedger();
-      try {
-        final SourceScrapeReport report = await _controller.scrapeWorkSubsets(
-          subsets,
-        );
-        // 只因资料源 / AI 临时不可用（504 / 握手失败 / 超时 / 限流 / AI 请求失败）
-        // 而没认出的作品不是「查无」：改按短间隔
-        // （[VideoScrapeSweepLedger.transientRetryAfter]）退避，而不是挡 7 天
-        // （BUG-2796）；也不是直接撤账——撤账后任意一次触发都会重新认领它，
-        // 资料源连不上期间同一作品被反复重刮（BUG-3072）。AI 失败记在 warnings
-        // （作品本身是待确认，不算错）。
-        final List<String> transient = <String>[
-          for (final SourceScrapeIssue issue in <SourceScrapeIssue>[
-            ...report.errors,
-            ...report.warnings,
-          ])
-            if (issue.providerUnavailable &&
-                issue.workKey != null &&
-                claimed.contains(issue.workKey))
-              issue.workKey!,
-        ];
-        if (transient.isNotEmpty) {
-          _ledger.markTransientFailure(transient, _now());
-          await _saveLedger();
-        }
-      } catch (error, stack) {
-        // 后台静默批次：单轮失败不打扰页面（不抛、不提示），但原因必须留痕。
-        // 失败的作品已记账，不反复重试。
-        engineLog.log('VideoLibraryScrapeSweep.batch', error, stack);
-      }
-      return pending;
+      return settled = await _runRound();
+    } catch (error) {
+      thrown = error;
+      rethrow;
     } finally {
       _sweeping = false;
+      if (serving != null) {
+        if (settled == null) {
+          final bool cancelled = thrown is DatabaseWorkCancelledException;
+          serving.complete(
+            VideoScrapeSweepRound(
+              status: cancelled
+                  ? VideoScrapeSweepStatus.cancelled
+                  : VideoScrapeSweepStatus.failed,
+              pending: _lastPending,
+              error: cancelled ? null : thrown,
+            ),
+          );
+        } else {
+          // 这一轮中途又被挡下：接着等兑现它的那一轮。
+          serving.complete(settled.fulfilment ?? settled);
+        }
+      }
       // 本轮在飞期间有条目变化被挡下：这里兑现（控制器仍忙则等它忙→闲时由
       // [_onControllerChanged] 兑现）。
       if (!_disposed && _sweepDeferred && !_controller.isBusy) {
@@ -752,20 +762,165 @@ class VideoLibraryScrapeSweep {
     }
   }
 
-  List<VideoPendingScrapeWork> _deferUntilIdle(
-    List<VideoPendingScrapeWork> pending,
-  ) {
+  /// 一轮的正文：计划 → 选作品 → 发批次并等它跑完。调用方已置 [_sweeping]。
+  Future<VideoScrapeSweepRound> _runRound() async {
+    final _PlannedWorks planned;
+    try {
+      planned = await _plannedWorks();
+    } catch (error, stack) {
+      if (error is DatabaseWorkCancelledException) rethrow;
+      // 计划失败 ≠ 「没有待确认作品」：留痕，沿用上一份清单（不拿空清单盖掉
+      // 提醒条），本轮不发批次。
+      engineLog.log('VideoLibraryScrapeSweep.plan', error, stack);
+      return VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.failed,
+        pending: _lastPending,
+        error: error,
+      );
+    }
+    final List<VideoPendingScrapeWork> pending = _lastPending = planned.pending;
+    if (_isEnabled != null && !_isEnabled()) {
+      return VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.disabled,
+        pending: pending,
+      );
+    }
+    // 不排队：已有批次在跑就不发批次，避免和手动刮削抢互斥门；请求记下，
+    // 批次结束时兑现。
+    if (_controller.isBusy) return _deferUntilIdle(pending);
+    await _ledger.ensureLoaded(fingerprint: _ledgerFingerprint);
+    final DateTime startedAt = _now();
+    final bool hashReady = _isHashReady?.call() ?? false;
+    final Map<SourceLibraryRow, List<VideoSourceScrapeWork>> subsets =
+        <SourceLibraryRow, List<VideoSourceScrapeWork>>{};
+    final List<String> claimed = <String>[];
+    void claim(VideoPendingScrapeWork entry) {
+      if (_ledger.wasAttemptedRecently(entry.work.stableKey, startedAt)) {
+        return;
+      }
+      claimed.add(entry.work.stableKey);
+      subsets
+          .putIfAbsent(entry.source, () => <VideoSourceScrapeWork>[])
+          .add(entry.work);
+    }
+
+    // 下载任务确认过身份的作品不看标题能不能认：协调器会照那份身份直取
+    // （见 `downloadConfirmedLookupsForWorks`）。
+    final Set<String> downloadConfirmed = (await _downloadConfirmedKeys(
+      pending,
+    ));
+    for (final VideoPendingScrapeWork entry in pending) {
+      if (!entry.work.hasIdentifiableTitle &&
+          !hashReady &&
+          !downloadConfirmed.contains(entry.work.stableKey)) {
+        continue;
+      }
+      claim(entry);
+    }
+    if (hashReady) {
+      for (final VideoPendingScrapeWork entry in await _hashBacklog(
+        planned.identified,
+      )) {
+        claim(entry);
+      }
+    }
+    // 资料刷新（变过的 / 过期的已识别作品）：不走「自动试过」记账（那是
+    // 「查无就不再自动试」的记账，刷新要能周期性重来），按刷新时刻自己记。
+    final List<String> refreshing = <String>[];
+    for (final VideoPendingScrapeWork entry in await _refreshBacklog(
+      planned.identified,
+    )) {
+      if (claimed.contains(entry.work.stableKey)) continue;
+      refreshing.add(entry.work.stableKey);
+      subsets
+          .putIfAbsent(entry.source, () => <VideoSourceScrapeWork>[])
+          .add(entry.work);
+    }
+    if (subsets.isEmpty) {
+      await _saveLedger();
+      return VideoScrapeSweepRound(
+        status: VideoScrapeSweepStatus.nothingToDo,
+        pending: pending,
+      );
+    }
+    if (_controller.isBusy) return _deferUntilIdle(pending);
+    // 记账放在真正提交批次前一刻：中途被互斥门挡回的作品不算「已尝试」，
+    // 否则再也不会自动碰它们。
+    //
+    // 从上面这次 isBusy 判定到提交批次之间**没有 await**：控制器在「已有批次
+    // 在跑」时会把那个批次原样交回来，中间一让出，别处起的批次就会被当成本轮
+    // 的——作品记了账却没刮，报告也不是这一批的。记账先落内存，落盘与批次
+    // 并行。
+    final DateTime submittedAt = _now();
+    _ledger.markAttempted(claimed, submittedAt);
+    _ledger.markRefreshed(refreshing, submittedAt);
+    final Future<_BatchOutcome> batch = _controller
+        .scrapeWorkSubsets(subsets)
+        .then<_BatchOutcome>(
+          (SourceScrapeReport report) =>
+              (report: report, error: null, stack: null),
+          onError: (Object error, StackTrace stack) =>
+              (report: null, error: error, stack: stack),
+        );
+    await _saveLedger();
+    final _BatchOutcome outcome = await batch;
+    final SourceScrapeReport? report = outcome.report;
+    if (report == null) {
+      // 后台静默批次：单轮失败不打扰页面（不抛、不提示），但原因必须留痕。
+      // 失败的作品已记账，不反复重试。
+      final Object error = outcome.error!;
+      engineLog.log('VideoLibraryScrapeSweep.batch', error, outcome.stack);
+      final bool cancelled = error is DatabaseWorkCancelledException;
+      return VideoScrapeSweepRound(
+        status: cancelled
+            ? VideoScrapeSweepStatus.cancelled
+            : VideoScrapeSweepStatus.failed,
+        pending: pending,
+        error: cancelled ? null : error,
+      );
+    }
+    // 只因资料源 / AI 临时不可用（504 / 握手失败 / 超时 / 限流 / AI 请求失败）
+    // 而没认出的作品不是「查无」：改按短间隔
+    // （[VideoScrapeSweepLedger.transientRetryAfter]）退避，而不是挡 7 天
+    // （BUG-2796）；也不是直接撤账——撤账后任意一次触发都会重新认领它，
+    // 资料源连不上期间同一作品被反复重刮（BUG-3072）。AI 失败记在 warnings
+    // （作品本身是待确认，不算错）。
+    final List<String> transient = <String>[
+      for (final SourceScrapeIssue issue in <SourceScrapeIssue>[
+        ...report.errors,
+        ...report.warnings,
+      ])
+        if (issue.providerUnavailable &&
+            issue.workKey != null &&
+            claimed.contains(issue.workKey))
+          issue.workKey!,
+    ];
+    if (transient.isNotEmpty) {
+      _ledger.markTransientFailure(transient, _now());
+      await _saveLedger();
+    }
+    return VideoScrapeSweepRound(
+      status: report.cancelled
+          ? VideoScrapeSweepStatus.cancelled
+          : VideoScrapeSweepStatus.completed,
+      pending: pending,
+      report: report,
+    );
+  }
+
+  VideoScrapeSweepRound _deferUntilIdle(List<VideoPendingScrapeWork> pending) {
     _sweepDeferred = true;
-    return pending;
+    final Completer<VideoScrapeSweepRound> waiting = _deferredFulfilment ??=
+        Completer<VideoScrapeSweepRound>();
+    return VideoScrapeSweepRound(
+      status: VideoScrapeSweepStatus.deferred,
+      pending: pending,
+      fulfilment: waiting.future,
+    );
   }
 
   Future<void> _saveLedger() =>
       _ledger.save(now: _now(), refreshWindow: refreshProbeInterval);
-
-  /// 只补刮、不看清单的调用方入口。
-  Future<void> sweepOnce() async {
-    await sweepAndListPending();
-  }
 
   /// 本机全部可刮削范围（来源 + 无来源本机视频；「仅此一次」导入的临时行不在内，
   /// 见 [localVideoScrapeScopes]）。
@@ -923,6 +1078,13 @@ class VideoCanonicalIdentityIndex {
     return work.members.isNotEmpty;
   }
 }
+
+/// 一批补刮的收场：报告，或批次抛出的错误。
+typedef _BatchOutcome = ({
+  SourceScrapeReport? report,
+  Object? error,
+  StackTrace? stack,
+});
 
 class _PlannedWorks {
   const _PlannedWorks({

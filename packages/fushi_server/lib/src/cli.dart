@@ -21,6 +21,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference;
@@ -541,11 +542,26 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
           'Fetching metadata (only for titles never identified)…',
         ),
       );
-      await videoScrape.sweep();
+      final VideoScrapeSweepRound round = await videoScrape.sweep();
       final Map<String, Object?> st = videoScrape.status();
+      // 按这一轮自己的结果报：批次出错 / 被取消不说「刮削完成」。
+      final String outcome = switch (round.status) {
+        VideoScrapeSweepStatus.completed =>
+          '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
+        VideoScrapeSweepStatus.nothingToDo =>
+          '${tr('刮削完成', 'Metadata done')}: '
+              '${tr('没有需要刮削的作品', 'nothing to fetch')}',
+        VideoScrapeSweepStatus.failed =>
+          '${tr('刮削失败', 'Metadata fetch failed')}: ${round.error}',
+        VideoScrapeSweepStatus.cancelled => tr(
+          '刮削被取消',
+          'Metadata fetch cancelled',
+        ),
+        VideoScrapeSweepStatus.disabled || VideoScrapeSweepStatus.deferred =>
+          tr('刮削没有运行', 'Metadata fetch did not run'),
+      };
       stdout.writeln(
-        '${tr('刮削完成', 'Metadata done')}: '
-        '${st['lastReport'] ?? tr('没有需要刮削的作品', 'nothing to fetch')}'
+        '$outcome'
         '${st['tmdbAvailable'] == true ? '' : tr('（未配置 tmdb_api_key，TMDB 不可用）', ' (no tmdb_api_key set; TMDB unavailable)')}',
       );
       final int pending = await videoScrape.pendingCount();

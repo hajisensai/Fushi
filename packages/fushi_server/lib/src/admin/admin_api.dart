@@ -33,6 +33,9 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
+    show SourceScrapeReport;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
@@ -406,16 +409,15 @@ class AdminApi {
         final ServerVideoScrape? scrape = ctx.host.videoScrape;
         if (scrape == null) return _err(503, 'video scrape is not running');
         // 不等它跑完：一轮补刮可能很久。进度看 status.scrape / scrape/pending，
-        // 终态按回包里的 taskId 读 tasks/<id>。
+        // 终态按回包里的 taskId 读 tasks/<id>。任务跟着这次请求对应的那一轮补刮
+        // 走：已有批次在跑时任务一直是 running，等兑现的那一轮收场才进终态。
         final ({AdminTask task, bool started}) sweep = tasks.start(
           AdminTaskKind.scrapeSweep,
           run: () async {
-            await scrape.sweep();
-            return AdminTaskOutcome(
-              result: <String, Object?>{
-                'scrape': scrape.status(),
-                'pending': await scrape.pendingCount(),
-              },
+            final VideoScrapeSweepRound round = await scrape.sweep();
+            return scrapeSweepTaskOutcome(
+              round,
+              result: scrape.sweepRoundJson(round),
             );
           },
           onError: (Object e, StackTrace st) =>
@@ -438,8 +440,10 @@ class AdminApi {
         )) {
           return _err(404, 'work "$id" is not in the pending list');
         }
-        // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态
-        // （认没认出来、出没出错）按回包里的 taskId 读 tasks/<id>。
+        // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态按
+        // 回包里的 taskId 读 tasks/<id>。跑完就是 succeeded——认没认出来看 summary
+        // （identified / not identified）与 result 里的刮削报告；failed 只留给出错
+        // 与被取消。
         final ({AdminTask task, bool started}) identify = tasks.start(
           AdminTaskKind.scrapeAiIdentify,
           subject: id,
@@ -447,14 +451,7 @@ class AdminApi {
             final Map<String, Object?> report = await scrape
                 .identifyPendingWithAi(id);
             ctx.log.info('scrape ai-identify $id: $report');
-            final bool identified =
-                report['cancelled'] != true &&
-                (report['succeededWorks'] as int? ?? 0) > 0;
-            return AdminTaskOutcome(
-              succeeded: identified,
-              summary: identified ? 'identified' : 'not identified',
-              result: report,
-            );
+            return scrapeAiIdentifyTaskOutcome(report);
           },
           onError: (Object e, StackTrace st) =>
               ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
@@ -2094,6 +2091,65 @@ class _BtSiteNotFound implements Exception {
   const _BtSiteNotFound(this.id);
 
   final String id;
+}
+
+/// 一次 AI 识别的刮削报告（[scrapeReportJson]）→ AI 识别任务的终态。
+///
+/// **跑完就是 succeeded**：认没认出来写在 summary（`identified` /
+/// `not identified`），细节看 result 里的报告。failed 只留给被取消（这里）与出错
+/// （实现抛异常，由任务表记成 failed + error）。
+AdminTaskOutcome scrapeAiIdentifyTaskOutcome(Map<String, Object?> report) {
+  if (report['cancelled'] == true) {
+    return AdminTaskOutcome(
+      succeeded: false,
+      summary: 'cancelled',
+      result: report,
+    );
+  }
+  return AdminTaskOutcome(
+    summary: (report['succeededWorks'] as int? ?? 0) > 0
+        ? 'identified'
+        : 'not identified',
+    result: report,
+  );
+}
+
+/// 一轮补刮的结果 → 补刮任务的终态（`POST /api/admin/scrape/sweep` 登记的任务）。
+///
+/// 口径与 AI 识别同一条：**这一批跑完**就是 succeeded（认出几部、几部待确认看
+/// summary 与 result 里的报告），没有可补刮的作品也算跑完；failed 留给没跑成的——
+/// 批次 / 计划出错、被取消、总闸关着没发批次。
+AdminTaskOutcome scrapeSweepTaskOutcome(
+  VideoScrapeSweepRound round, {
+  required Map<String, Object?> result,
+}) {
+  final SourceScrapeReport? report = round.report;
+  final (bool succeeded, String summary) = switch (round.status) {
+    VideoScrapeSweepStatus.completed => (
+      true,
+      report == null
+          ? 'batch finished'
+          : 'batch finished: ${report.totalWorks} works, '
+                '${report.succeededWorks} identified, '
+                '${report.failedWorks} failed, '
+                '${report.pendingConfirmations} pending confirmation',
+    ),
+    VideoScrapeSweepStatus.nothingToDo => (true, 'nothing to scrape'),
+    VideoScrapeSweepStatus.disabled => (false, 'skipped: scan_scrape is off'),
+    // [ServerVideoScrape.sweep] 等到兑现的那一轮才返回，正常读不到这个状态；
+    // 真读到了也只能如实说没跑。
+    VideoScrapeSweepStatus.deferred => (
+      false,
+      'skipped: another scrape batch is running',
+    ),
+    VideoScrapeSweepStatus.failed => (false, 'failed: ${round.error}'),
+    VideoScrapeSweepStatus.cancelled => (false, 'cancelled'),
+  };
+  return AdminTaskOutcome(
+    succeeded: succeeded,
+    summary: summary,
+    result: result,
+  );
 }
 
 /// 订阅来源的显示名（WebUI 下拉 + 列表「源」栏）。`labelOf` 返回 null = 当前没有能接手的来源。
