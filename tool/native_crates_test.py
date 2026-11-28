@@ -272,6 +272,47 @@ class RegistryRulesTest(FixtureTest):
         self.assertEqual(listed("--host-local", "windows"), ["fushi_a", "fushi_b"])
         self.assertEqual(listed("--android-local"), ["fushi_c"])
         self.assertEqual(self.tool("list", "--host-local", "android", check=False).returncode, 1)
+        # A release build prepares only what the app build packages from prebuilt/: fushi_a / fushi_b
+        # are host test libraries with no platform entry here, so nothing but fushi_c is listed.
+        self.assertEqual(listed("--host-build", "linux"), ["fushi_c"])
+        self.assertEqual(listed("--host-build", "macos"), [])
+        self.assertEqual(self.tool("list", "--host-build", "android", check=False).returncode, 1)
+
+    def test_host_build_leaves_out_test_only_prebuilts(self) -> None:
+        # fushi_a: a host test library the app build compiles from source itself (the fushidicts shape:
+        # bundled_by names the build file). Its prebuilt is loaded by test hosts and never packaged.
+        # fushi_b: a host test library whose prebuilt IS what the app packages.
+        self.registry["crates"][0]["platforms"] = {
+            "linux": {"artifact": "libfushi_a.so", "required": "always", "bundled_by": "fushi/linux/CMakeLists.txt"}
+        }
+        self.registry["crates"][1]["platforms"] = {
+            "linux": {"artifact": "libfushi_b.so", "required": "always", "bundled_by": "app"}
+        }
+        self.write_registry()
+
+        def listed(*flags: str) -> list:
+            return self.tool("list", *flags).stdout.decode().split()
+
+        self.assertEqual(listed("--host-local", "linux"), ["fushi_a", "fushi_b"])
+        self.assertEqual(listed("--host-build", "linux"), ["fushi_b"])
+
+    def test_real_host_build_is_host_local_minus_test_only_prebuilts(self) -> None:
+        crates = native_crates.load(ROOT)
+        for platform in native_crates.HOST_PLATFORMS:
+            local = run([sys.executable, str(TOOL), "list", "--host-local", platform], ROOT).stdout.decode().split()
+            build = run([sys.executable, str(TOOL), "list", "--host-build", platform], ROOT).stdout.decode().split()
+            self.assertTrue(build, platform)
+            self.assertLessEqual(set(build), set(local), platform)
+            for name in set(local) - set(build):
+                entry = native_crates.by_name(crates, name).platforms.get(platform)
+                self.assertTrue(
+                    entry is None or entry.bundled_by != native_crates.HOST_PREBUILT_OWNER,
+                    f"{name}: {platform} packages its prebuilt, a release build must prepare it",
+                )
+            # The dictionary engine is the one test-only prebuilt today: packaged from source by the
+            # app's CMake / Xcode phase, so a release bootstrap must not compile it a second time.
+            self.assertIn("fushidicts", local, platform)
+            self.assertNotIn("fushidicts", build, platform)
 
     def test_android_local_is_what_gradle_checks(self) -> None:
         # gradle checks `always` in every variant and `release` in release variants; both are prepared.
@@ -425,6 +466,30 @@ class RegistryRulesTest(FixtureTest):
             for c, feature in declared:
                 hits = [r for r in rows if r[0] == f"{c.dir}/verify_{feature}.sh" and r[2] == "present"]
                 self.assertEqual(len(hits), 2 if c.id_audit else 1, f"{platform} {c.name} {feature}")
+
+    def test_dart_loader_must_name_the_registry_artifact(self) -> None:
+        self.registry["crates"][0]["dart_package"] = "packages/fushi_a"
+        self.registry["crates"][0]["platforms"] = {
+            "windows": {"artifact": "fushi_a.dll", "required": "always", "bundled_by": "app"},
+            "linux": {"artifact": "libfushi_a.so", "required": "always", "bundled_by": "app"},
+        }
+        self.write_registry()
+        self.write("packages/fushi_a/pubspec.yaml", "name: fushi_a\n")
+
+        def problems() -> str:
+            crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+            return "\n".join(native_crates._check_build_contract(self.tmp, crate))
+
+        # Renamed in the loader only (or in the registry only): the Windows name is gone, and a name
+        # that survives in a comment does not count.
+        self.write(
+            "packages/fushi_a/lib/a.dart",
+            "// was 'fushi_a.dll'\nString n(bool w) => w ? 'fushi_a_ffi.dll' : 'libfushi_a.so';\n",
+        )
+        self.assertIn("fushi_a.platforms.windows.artifact: packages/fushi_a/lib never names 'fushi_a.dll'", problems())
+        self.assertNotIn("platforms.linux.artifact", problems())
+        self.write("packages/fushi_a/lib/a.dart", "String n(bool w) => w ? 'fushi_a.dll' : 'libfushi_a.so';\n")
+        self.assertNotIn("never names", problems())
 
     def test_feature_without_an_artifact_check_fails_check(self) -> None:
         self.write("native/fushi_b/Cargo.toml", '[package]\nname = "fushi_b"\n\n[features]\nraw_sql = []\nid_audit = []\n')

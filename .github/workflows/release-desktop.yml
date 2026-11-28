@@ -1097,9 +1097,10 @@ jobs:
       # 少什么就少什么，它自己不会知道）。本仓已经改过一次名
       # （hoshidicts_ffi.dll → fushidicts_ffi.dll），正是最容易漏的那类改动。
       #
-      # 只列「缺了 app 就不可用」的：DLL 名与 fushidicts_ffi_bindings.dart 的
-      # DynamicLibrary.open 参数逐字一致（守卫
-      # fushi/test/build/windows_installer_payload_guard_test.dart 钉住两侧同名）。
+      # 只列「缺了 app 就不可用」的：DLL 名是登记表 native/crates.json 的
+      # platforms.windows.artifact，fushidicts_ffi_bindings.dart 打开的也是它（守卫
+      # fushi/test/build/windows_installer_payload_guard_test.dart 把这里和加载器都对到登记表上，
+      # 登记表里 Windows 必需、由 CMake 从源码编进包的库漏列一个就红）。
       - name: Verify Windows installer payload has the core runtime
         shell: pwsh
         run: |

@@ -31,7 +31,7 @@ DynamicLibrary _openNativeLib() {
     return DynamicLibrary.open(fromEnv);
   }
   if (Platform.isIOS) return DynamicLibrary.process();
-  final String name = _nativeLibName();
+  final String name = fushiDictsLibraryFileName();
   final String? prebuilt = _isTestHost(Platform.resolvedExecutable)
       ? _findRepoPrebuilt(Directory.current.path, name)
       : null;
@@ -40,7 +40,13 @@ DynamicLibrary _openNativeLib() {
   return DynamicLibrary.open(name);
 }
 
-String _nativeLibName() {
+/// 本平台 fushidicts 原生库的文件名。
+///
+/// 文件名的真相源是登记表 `native/crates.json`（fushidicts 的 `platforms.<平台>.artifact`）：构建
+/// 脚本、CMake、打包与 CI 的出包核对都从那里取。Dart 运行时读不到登记表，这里只能把名字再写一遍，
+/// 由 `python tool/native_crates.py check` 逐平台核对这里的字面量就是登记表的那个（改名只改一边
+/// 即红）。Dart 侧也只写这一处：服务端定位随包库（`resolveFushiDictsLibraryPath`）调本函数，不另抄。
+String fushiDictsLibraryFileName() {
   if (Platform.isWindows) return 'fushidicts_ffi.dll';
   if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
   if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';

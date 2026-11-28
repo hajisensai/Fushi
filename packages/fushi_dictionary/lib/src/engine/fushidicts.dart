@@ -26,7 +26,8 @@ import 'transform_asset_loader_stub.dart'
     if (dart.library.ui) 'transform_asset_loader_flutter.dart';
 import 'fushidicts_models.dart';
 
-export '../ffi/fushidicts_ffi_bindings.dart' show kFushiDictsLibEnv;
+export '../ffi/fushidicts_ffi_bindings.dart'
+    show fushiDictsLibraryFileName, kFushiDictsLibEnv;
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger, borrowNativeHandle;
 export 'lookup_scheduler.dart' show LookupJobScheduler;

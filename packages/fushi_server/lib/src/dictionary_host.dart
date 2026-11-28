@@ -879,7 +879,7 @@ String? resolveFushiDictsLibraryPath({
   final String? env = (environment ?? Platform.environment)[kFushiDictsLibEnv];
   if (env != null && env.trim().isNotEmpty) return env.trim();
   return locateBundledLibrary(
-    fushiDictsLibraryName(),
+    fushiDictsLibraryFileName(),
     executablePath: executablePath,
   );
 }
