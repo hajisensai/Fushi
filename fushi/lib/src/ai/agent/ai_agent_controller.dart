@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -297,7 +298,7 @@ class AiAgentController extends ChangeNotifier
     ),
     database: database,
     clock: _clock,
-  )..onTaskFinished = _onTaskFinished;
+  )..tasks.onFinished = _onTaskFinished;
 
   /// 用户接入的外部 MCP server 的工具箱（spec
   /// `docs/specs/2026-11-05-ai-mcp-client-design.md`）。每轮对话前 [send] 先
@@ -327,20 +328,13 @@ class AiAgentController extends ChangeNotifier
   ) {
     final AgentSession? session = _session;
     if (session == null || session.id != sessionId) return;
-    final Object? data = status.data;
     unawaited(
-      session
-          .continueAfterTask(
-            taskId,
-            opId: opId,
-            succeeded: status.succeeded,
-            status: <String, Object?>{
-              if (status.summary != null) 'summary': status.summary,
-              if (data != null) 'data': data,
-            },
-            summary: status.summary,
-          )
-          .whenComplete(() => _save(session)),
+      continueAgentSessionAfterOpTask(
+        session,
+        opId: opId,
+        taskId: taskId,
+        status: status,
+      ).whenComplete(() => _save(session)),
     );
   }
 

@@ -89,6 +89,7 @@ class OpParam {
     this.spread = false,
     this.role = OpParamRole.plain,
     this.httpOnly = false,
+    this.min,
   });
 
   const OpParam.string(
@@ -107,7 +108,7 @@ class OpParam {
        );
 
   /// 会被请求的外部地址（[OpParamRole.remoteUrl]）：声明即要求操作先确认。
-  /// [httpOnly]：只收 http(s) 且有主机的地址（[OpArgs] 取值时校验）。
+  /// [httpOnly]：只收 http(s) 且有主机的地址（[OpArgs.parse] 时校验）。
   const OpParam.remoteUrl(
     String name, {
     required String description,
@@ -167,15 +168,18 @@ class OpParam {
          role: OpParamRole.entityRef,
        );
 
+  /// [min]：下限（含），小于它回 400。
   const OpParam.integer(
     String name, {
     required String description,
     bool required = false,
+    int? min,
   }) : this(
          name,
          OpParamType.integer,
          description: description,
          required: required,
+         min: min,
        );
 
   const OpParam.number(
@@ -260,9 +264,12 @@ class OpParam {
   /// 语义角色（[OpParamRole]）。不进线上 schema。
   final OpParamRole role;
 
-  /// 只收 http(s) 且有主机的地址（[OpArgs.text] / [OpArgs.requiredText] 取值时校验，
-  /// 错误 400）。不进线上 schema。
+  /// 只收 http(s) 且有主机的地址（[OpArgs.parse] 时校验，错误 400
+  /// `name 只认 http(s) 地址：…`）。不进线上 schema。
   final bool httpOnly;
+
+  /// 数字参数的下限（含）：小于它在 [OpArgs.parse] 回 400。不进线上 schema。
+  final int? min;
 
   Map<String, Object?> toJsonSchema() => <String, Object?>{
     'type': type.schemaType,
@@ -504,10 +511,12 @@ class FushiOpSpec {
 /// - 旧路径 [FushiOp.new]：还没迁到 [OpSpec] 的域（经 [OpDescription.bind]）与
 ///   进程内操作，拿一条现成的 [CtlRoute]，声明由路由的 method / pattern 现拼。
 ///
-/// 两种来路都在构造时跑同一组约束（id 形状、[validateOpSpec]、风险与撤销的对应），
-/// 违反抛 [ArgumentError]——描述写错在组目录时就炸，不靠事后守卫。执行都经 [run]：
-/// [OpSpec] 来路的操作在实现成功返回后查表态参数读没读
-/// （[OpArgs.requireGatesConsulted]）；旧路径的实现直接读 body，这条查不了，由
+/// 两种来路都在构造时跑同一组约束（id 形状、[validateOpSpec]、风险与撤销的对应、
+/// [longRunning] 必须带 [taskStatus]），违反抛 [ArgumentError]——描述写错在组目录时就
+/// 炸，不靠事后守卫；app 目录与服务端目录（`server.*`）是同一条规则。
+///
+/// 参数在进实现之前校验完（[parse]）。[OpSpec] 来路的操作，表态参数由 [run] 按
+/// [gates] 在调实现之前判，实现读不到它；旧路径的实现直接读 body，这条管不到，由
 /// `op_catalog_ratchet_guard_test.dart` 的读源码检查顶着，随旧路径一起只减不增。
 class FushiOp {
   /// 旧路径（还没迁到 [OpSpec] 的域、进程内操作）：描述 + 现成路由。
@@ -562,6 +571,7 @@ class FushiOp {
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
     String? Function(Object? result)? taskIdOf,
     bool Function()? consentGranted,
+    Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
   }) : this._(
          decl,
          run: handler,
@@ -570,6 +580,7 @@ class FushiOp {
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
          consentGranted: consentGranted,
+         gates: gates,
        );
 
   FushiOp._(
@@ -581,16 +592,17 @@ class FushiOp {
     this.taskStatus,
     this.taskIdOf,
     this.consentGranted,
+    this.gates = const <OpParam, OpGateRule>{},
   }) : _run = run,
-       _declared = legacyRoute == null {
+       declared = legacyRoute == null {
     _validate();
     route =
         legacyRoute ??
         CtlRoute(
           decl.method,
           decl.pattern,
-          (CtlCall call) =>
-              this.run(OpArgs.parse(decl, call, surface: OpCallSurface.http)),
+          // async：参数错误也以 Future 的错误交出去，与实现里抛的同一种形态。
+          (CtlCall call) async => this.run(parse(call)),
           requiresReady: decl.requiresReady,
           op: this,
         );
@@ -601,12 +613,21 @@ class FushiOp {
 
   final OpHandler _run;
 
-  /// [OpSpec.bind] 来路（声明与实现同处）；false = 旧路径（实现是手写路由的 handler）。
-  final bool _declared;
+  /// [OpSpec.bind] 来路（声明与实现同处，实现用 [OpArgs] 的带类型取值）；false =
+  /// 旧路径（实现是手写路由的 handler，自己读 body）。
+  final bool declared;
 
-  /// 控制通道路由：[OpSpec] 来路的由声明派生（HTTP 直连按声明解析参数后调同一个
-  /// 实现）；旧路径的是传进来的那条。
+  /// 表态参数的规则（[OpSpec.bind] 来路：每个表态参数恰好一条）。
+  final Map<OpParam, OpGateRule> gates;
+
+  /// 控制通道路由：[OpSpec] 来路的由声明派生（HTTP 直连经同一个 [parse] 校验参数后
+  /// 调同一个 [run]）；旧路径的是传进来的那条。
   late final CtlRoute route;
+
+  /// 按本操作的声明解析并校验一次调用的参数（[OpArgs.parse]）：所有调用面——HTTP
+  /// 直连、进程内调用器——都从这里拿 [OpArgs]，进实现之前参数已全部校验完。
+  OpArgs parse(CtlCall call) =>
+      OpArgs.parse(decl, call, typedHandler: declared);
 
   String get id => decl.id;
   String get summary => decl.summary;
@@ -638,21 +659,17 @@ class FushiOp {
   /// MCP / 远端宿主照旧逐次确认。
   final bool Function()? consentGranted;
 
-  /// 用已解析的参数执行——唯一的执行入口：进程内调用器、撤销、组合操作直接调，
-  /// HTTP 经 [route] 解析后也调到这里。[args] 必须是按本操作的声明解析的。
+  /// 用已解析的参数执行：进程内调用器、撤销、组合操作直接调，[OpSpec] 来路的 HTTP
+  /// 直连经 [route] 解析后也调到这里。[args] 必须是按本操作的声明解析的。
   ///
-  /// [OpSpec] 来路的操作：实现成功返回后，声明了的表态参数必须都被读过
-  /// （[OpArgs.requireGatesConsulted]），否则抛 [StateError]。唯一不要求读的情形是
-  /// 执行前用户已有长期同意（[consentAlreadyGranted]，绑定时给的同一个判据）——那时
-  /// 同意已经记在本机，这次调用不需要再表态。
+  /// 调实现之前先按 [gates] 判表态参数（[OpArgs.enforceGates]）：需要用户表态而没给
+  /// 的在这里就拒绝，实现不会被执行。
   Future<Object?> run(OpArgs args) async {
     if (!identical(args.spec, decl)) {
       throw StateError('$id：参数是按 ${args.spec.id} 的声明解析的');
     }
-    final bool standingConsent = consentAlreadyGranted;
-    final Object? result = await _run(args);
-    if (_declared && !standingConsent) args.requireGatesConsulted();
-    return result;
+    await args.enforceGates(gates);
+    return _run(args);
   }
 
   /// 此刻是否已有长期同意（见 [consentGranted]）。
@@ -690,6 +707,31 @@ class FushiOp {
     }
     if (summary.trim().isEmpty) throw ArgumentError('$id：summary 为空');
     validateOpSpec(decl);
+    if (longRunning && taskStatus == null) {
+      throw ArgumentError(
+        '$id：longRunning 操作必须给 taskStatus（按结果里的任务 id 读一次现有的状态'
+        '路由，AI 据此轮询、结束后报告并续一轮）；结果里没有任务 id、读不出状态的'
+        '后台动作不是 longRunning',
+      );
+    }
+    if (declared) {
+      final List<OpParam> gateParams = <OpParam>[
+        for (final OpParam p in params)
+          if (p.userGate) p,
+      ];
+      final bool matched =
+          gates.length == gateParams.length &&
+          gateParams.every(
+            (OpParam p) => gates.keys.any((OpParam k) => identical(k, p)),
+          );
+      if (!matched) {
+        throw ArgumentError(
+          '$id：每个表态参数都要在 bind 时给一条 OpGateRule（声明了 '
+          '${gateParams.map((OpParam p) => p.name).join(' / ')}，规则给了 '
+          '${gates.keys.map((OpParam p) => p.name).join(' / ')}）',
+        );
+      }
+    }
     if (risk == OpRisk.read && undo != null) {
       throw ArgumentError('$id：read 操作不该声明撤销');
     }

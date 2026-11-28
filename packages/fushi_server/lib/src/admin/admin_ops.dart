@@ -250,6 +250,38 @@ Future<Map<String, Object?>?> _downloadJob(
   return null;
 }
 
+/// 下载任务的状态读数（`server.download.add` 的 [FushiOp.taskStatus]）：读一次现有的
+/// `GET /api/admin/downloads`，按 `lifecycle`（`VideoDownloadJobLifecycle`：active /
+/// needsAttention / completed / failed / cancelled，与 app 下载中心同一套值）映射。
+/// `needsAttention` = 流水线停下等人处理，不会自己再推进，对轮询而言是终点。任务记录
+/// 已不在了回 404（轮询方当失败结束）。
+Future<OpTaskStatus> serverDownloadTaskStatus(
+  AdminDispatch dispatch,
+  String jobId,
+) async {
+  final Map<String, Object?>? job = await _downloadJob(dispatch, jobId);
+  if (job == null) {
+    throw CtlFailure.notFound('download job $jobId no longer exists');
+  }
+  final String lifecycle = '${job['lifecycle']}';
+  final String label = 'download ${job['title'] ?? jobId} $lifecycle';
+  final Object? error = job['lastError'];
+  return switch (lifecycle) {
+    'completed' => OpTaskStatus(
+      terminal: true,
+      succeeded: true,
+      summary: label,
+      data: job,
+    ),
+    'needsAttention' || 'failed' || 'cancelled' => OpTaskStatus(
+      terminal: true,
+      summary: error == null ? label : '$label: $error',
+      data: job,
+    ),
+    _ => OpTaskStatus(terminal: false, summary: label, data: job),
+  };
+}
+
 Future<Map<String, Object?>?> _subscription(
   AdminDispatch dispatch,
   String id,
@@ -381,7 +413,6 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     String path,
     String summary, {
     List<OpParam> params = const <OpParam>[],
-    bool longRunning = false,
     Object? Function(Object? result)? view,
   }) => op(
     OpDescription(
@@ -390,7 +421,6 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
       pattern: path,
       summary: summary,
       risk: OpRisk.irreversible,
-      longRunning: longRunning,
       params: <OpParam>[...params, _confirmGate],
     ),
     handler: view == null ? null : _forward(dispatch, gated: true, view: view),
@@ -653,7 +683,9 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
               'it already finished.',
     risk: OpRisk.write,
     confirm: withAddresses,
+    // 回包里的 jobId 就是任务 id；AI 运行时按它轮询到下载结束再报告、续一轮。
     longRunning: true,
+    taskStatus: (String jobId) => serverDownloadTaskStatus(dispatch(), jobId),
     params: <OpParam>[
       withAddresses ? _magnetWithAddresses : _magnetHashOnly,
       ..._downloadAddParams,
@@ -1227,31 +1259,32 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
   );
 
   // ── 不可逆（用户在确认卡片上点了才跑）──────────────────────────────
+  // 扫描 / 补刮 / AI 识别 / 拉模型都是「启动后台动作就返回」：admin API 只回
+  // `{started: true}`，没有任务 id，也没有能按任务读终态的路由，所以不是 longRunning
+  // （那要求回任务 id + taskStatus，构造期校验）。说明里写明去哪条只读操作看结果。
   irreversible(
     'server.scan',
     'POST',
     '/api/admin/scan',
-    'Scan all library roots now. With pruning (the configured default) index entries whose files are gone are deleted.',
+    'Scan all library roots now. With pruning (the configured default) index entries whose files are gone are deleted. Returns at once and scans in the background: see scanning / lastScan in server.status.',
     params: const <OpParam>[
       OpParam.boolean(
         'prune',
         description: 'Override the configured prune behaviour for this scan.',
       ),
     ],
-    longRunning: true,
   );
   irreversible(
     'server.scrape.sweep',
     'POST',
     '/api/admin/scrape/sweep',
-    'Scrape metadata for all pending video works now (writes identified metadata into the index).',
-    longRunning: true,
+    'Scrape metadata for all pending video works now (writes identified metadata into the index). Returns at once and runs in the background: see scrape in server.status and server.scrape.pending.',
   );
   irreversible(
     'server.scrape.ai-identify',
     'POST',
     '/api/admin/scrape/ai-identify',
-    "Identify one pending video work with the server's AI provider and write the result into the index.",
+    "Identify one pending video work with the server's AI provider and write the result into the index. Returns at once and runs in the background: the work leaves server.scrape.pending once identified.",
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -1259,7 +1292,6 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
-    longRunning: true,
   );
   irreversible(
     'server.subscription.check',
@@ -1331,7 +1363,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     'server.model.pull',
     'POST',
     '/api/admin/models/pull',
-    'Download an ASR or OCR model onto the server (large download).',
+    'Download an ASR or OCR model onto the server (large download). Returns at once and downloads in the background: see pulling / ready in server.model.list.',
     params: const <OpParam>[
       OpParam.string(
         'model',
@@ -1340,7 +1372,6 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
-    longRunning: true,
   );
 
   // ── 复习库内容（与 app 同一份 engine 路由 / 描述 / 撤销）────────────────

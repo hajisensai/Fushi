@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -79,14 +80,24 @@ AgentToolSpec serverAgentToolSpecOf(FushiOp op) {
 ///
 /// 与 app 的 `AiAgentToolbox` 同一套执行规则（app 那份依赖 Flutter 侧装配，服务端
 /// 不能直接复用）：可逆操作直接注入表态参数、不可逆 / 强制确认的只在
-/// [AgentToolInvocation.confirmed] 时注入；撤销按记录里的载荷调 [OpUndo.revert]。
+/// [AgentToolInvocation.confirmed] 时注入；撤销按记录里的载荷调 [OpUndo.revert]；
+/// 长任务（`longRunning`，如 `server.download.add`）用与 app 同一份 [OpTaskWatcher]
+/// 轮询，结束后在对话里报告并自动续一轮（spec §6.1）。
 class ServerAgentToolbox implements AgentToolbox {
   ServerAgentToolbox({
     required this.invoker,
     required this.db,
     DateTime Function()? clock,
     this.resident = kServerAgentResidentOps,
-  }) : _clock = clock ?? DateTime.now;
+    OpTaskWatcher? taskWatcher,
+  }) : _clock = clock ?? DateTime.now,
+       tasks = taskWatcher ?? OpTaskWatcher(clock: clock);
+
+  /// 长任务轮询；结束时经 [OpTaskWatcher.onFinished] 通知。
+  final OpTaskWatcher tasks;
+
+  /// 停掉所有在途的长任务轮询。
+  void dispose() => tasks.dispose();
 
   final OpInvoker invoker;
   final FushiDatabase db;
@@ -155,7 +166,10 @@ class ServerAgentToolbox implements AgentToolbox {
       return AgentToolResult.error('internal', '$error');
     }
     if (spec.risk == OpRisk.read) {
-      return AgentToolResult.ok(result.result, taskId: _taskId(result.result));
+      return AgentToolResult.ok(
+        result.result,
+        taskId: op.taskIdFrom(result.result),
+      );
     }
     final int actionId = await _record(
       invocation,
@@ -168,7 +182,7 @@ class ServerAgentToolbox implements AgentToolbox {
       actionId: result.undo == null ? null : '$actionId',
       before: result.undo?.before,
       after: result.undo?.after,
-      taskId: _taskId(result.result),
+      taskId: tasks.track(invocation.sessionId, op, result.result),
     );
   }
 
@@ -237,12 +251,6 @@ class ServerAgentToolbox implements AgentToolbox {
     }
     return AgentUndoResult(status, outcome.message);
   }
-
-  static String? _taskId(Object? result) {
-    if (result is! Map) return null;
-    final Object? id = result['taskId'] ?? result['jobId'];
-    return id == null ? null : '$id';
-  }
 }
 
 /// 服务端多久清一次过期的 AI 助手存档。
@@ -299,7 +307,7 @@ AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
 
 /// 装配服务端的 AI 助手 provider。[dispatch] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作
-/// （admin_srs_ctl.dart）。[llmFactory] / [clock] 只给测试注入。
+/// （admin_srs_ctl.dart）。[llmFactory] / [clock] / [taskPollInterval] 只给测试注入。
 AgentAssistantHost createServerAgentAssistantHost({
   required ServerConfig Function() config,
   required FushiDatabase db,
@@ -307,6 +315,7 @@ AgentAssistantHost createServerAgentAssistantHost({
   ServerSrs? Function()? srs,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
+  Duration taskPollInterval = const Duration(seconds: 3),
 }) {
   final ServerAiSettings settings = ServerAiSettings(() => config().ai);
   OpInvoker? cached;
@@ -358,10 +367,40 @@ AgentAssistantHost createServerAgentAssistantHost({
         client = AiChatClient();
         llm = AiClientAgentLlm(client: client, provider: provider);
       }
+      final ServerAgentToolbox toolbox = ServerAgentToolbox(
+        invoker: ops,
+        db: db,
+        clock: clock,
+        taskWatcher: OpTaskWatcher(
+          clock: clock,
+          pollInterval: taskPollInterval,
+        ),
+      );
       return AgentSessionParts(
         llm: llm,
-        toolbox: ServerAgentToolbox(invoker: ops, db: db, clock: clock),
-        release: () => client?.close(),
+        toolbox: toolbox,
+        // 长任务结束：与 app 当 host 同一路径——在对话里报告并自动续一轮。
+        attach: (AgentSession session) {
+          toolbox.tasks.onFinished =
+              (
+                String sessionId,
+                String opId,
+                String taskId,
+                OpTaskStatus status,
+              ) {
+                if (sessionId != session.id) return;
+                continueAgentSessionAfterOpTask(
+                  session,
+                  opId: opId,
+                  taskId: taskId,
+                  status: status,
+                );
+              };
+        },
+        release: () {
+          toolbox.dispose();
+          client?.close();
+        },
       );
     },
   );

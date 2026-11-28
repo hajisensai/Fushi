@@ -39,6 +39,13 @@ class _FakeAdmin {
   final List<String> requests = <String>[];
   final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
 
+  /// 下载任务 j1 此刻的状态（null = 任务记录已不在）。
+  Map<String, Object?>? downloadJob = <String, Object?>{
+    'jobId': 'j1',
+    'title': 'Work',
+    'lifecycle': 'active',
+  };
+
   shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
     status,
     body: jsonEncode(body),
@@ -97,6 +104,10 @@ class _FakeAdmin {
         return _json(const <String, Object?>{'started': true});
       case ('POST', '/api/admin/downloads'):
         return _json(const <String, Object?>{'jobId': 'j1'});
+      case ('GET', '/api/admin/downloads'):
+        return _json(<String, Object?>{
+          'jobs': <Object?>[?downloadJob],
+        });
     }
     return _json(<String, Object?>{
       'error': 'unknown admin route $method $path',
@@ -145,6 +156,62 @@ void main() {
           .replaceAll(r"'$kAdminSrsPath", "'/api/admin/srs")
           .replaceAll('kAdminSrsPath', "'/api/admin/srs'"),
     ].join('\n');
+
+    test('longRunning 只给回任务 id、读得出任务状态的操作（构造期规则，与 app 目录同一条）', () {
+      expect(
+        <String>[
+          for (final FushiOp op in catalog.ops)
+            if (op.longRunning) op.id,
+        ],
+        unorderedEquals(<String>[
+          'server.download.add',
+          'server.download.add-with-trackers',
+        ]),
+      );
+      for (final FushiOp op in catalog.ops) {
+        expect(op.longRunning, op.taskStatus != null, reason: op.id);
+      }
+      // 启动后台动作就返回、admin API 不回任务 id 的那几条：说明里写明去哪看结果。
+      for (final String id in <String>[
+        'server.scan',
+        'server.scrape.sweep',
+        'server.scrape.ai-identify',
+        'server.model.pull',
+      ]) {
+        expect(catalog[id]!.summary, contains('in the background'), reason: id);
+      }
+    });
+
+    test('下载任务状态：按 lifecycle 映射；任务记录没了回 404', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      Future<OpTaskStatus> status() =>
+          serverDownloadTaskStatus(admin.handle, 'j1');
+      OpTaskStatus s = await status();
+      expect(s.terminal, isFalse);
+      expect(s.summary, 'download Work active');
+      admin.downloadJob!['lifecycle'] = 'completed';
+      s = await status();
+      expect(s.terminal, isTrue);
+      expect(s.succeeded, isTrue);
+      for (final String ended in <String>[
+        'needsAttention',
+        'failed',
+        'cancelled',
+      ]) {
+        admin.downloadJob!
+          ..['lifecycle'] = ended
+          ..['lastError'] = 'no peers';
+        s = await status();
+        expect(s.terminal, isTrue, reason: ended);
+        expect(s.succeeded, isFalse, reason: ended);
+        expect(s.summary, 'download Work $ended: no peers');
+      }
+      admin.downloadJob = null;
+      await expectLater(
+        status(),
+        throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 404)),
+      );
+    });
 
     test('id 唯一、点分小写、不含 __、server. 前缀、说明非空', () {
       final RegExp shape = RegExp(r'^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$');
@@ -523,6 +590,44 @@ void main() {
         ),
       );
       expect(missing.errorCode, 'not_found');
+    });
+
+    test('server.download.add 是长任务：按回包里的 jobId 轮询下载列表，结束后通知一次', () async {
+      final List<String> finished = <String>[];
+      final ServerAgentToolbox polling = ServerAgentToolbox(
+        invoker: toolbox.invoker,
+        db: db,
+        taskWatcher: OpTaskWatcher(
+          pollInterval: const Duration(milliseconds: 5),
+        ),
+      );
+      polling.tasks.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      addTearDown(polling.dispose);
+      final AgentToolResult started = await polling.execute(
+        const AgentToolInvocation(
+          sessionId: 'dl1',
+          name: 'server.download.add',
+          arguments: <String, Object?>{
+            'magnet':
+                'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+            'title': 'Work',
+          },
+        ),
+      );
+      expect(started.errorCode, isNull);
+      expect(started.taskId, 'j1');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, isEmpty, reason: '还在下载');
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'dl1 server.download.add j1 true download Work completed',
+      ]);
     });
   });
 

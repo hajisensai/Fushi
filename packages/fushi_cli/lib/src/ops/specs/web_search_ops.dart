@@ -39,6 +39,7 @@ abstract final class WebSearchOps {
     description:
         'Max results (default $defaultLimit, '
         'at most $maxLimit).',
+    min: 1,
   );
 
   static const OpSpec search = OpSpec(
@@ -62,6 +63,7 @@ abstract final class WebSearchOps {
   static const OpParam readOffset = OpParam.integer(
     'offset',
     description: 'Character offset (nextOffset of the previous call).',
+    min: 0,
   );
 
   static const OpSpec read = OpSpec(

@@ -429,15 +429,13 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) async {
     final FushiOp op = catalog[id]!;
-    final OpArgs c = OpArgs.parse(
-      op.decl,
+    final OpArgs c = op.parse(
       CtlCall(
         method: op.route.method,
         path: op.route.pattern,
         params: params,
         body: body,
       ),
-      surface: OpCallSurface.http,
     );
     final OpUndo undo = op.undo!;
     final Map<String, Object?> before =

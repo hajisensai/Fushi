@@ -11,6 +11,7 @@ library;
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -140,7 +141,7 @@ AgentAssistantHost createAgentAssistantHostWith({
         toolbox: toolbox,
         // 长任务结束：与本机 AI 页同一路径——在对话里报告并自动续一轮。
         attach: (AgentSession session) {
-          toolbox.onTaskFinished =
+          toolbox.tasks.onFinished =
               (
                 String sessionId,
                 String opId,
@@ -148,16 +149,11 @@ AgentAssistantHost createAgentAssistantHostWith({
                 OpTaskStatus status,
               ) {
                 if (sessionId != session.id) return;
-                final Object? data = status.data;
-                session.continueAfterTask(
-                  taskId,
+                continueAgentSessionAfterOpTask(
+                  session,
                   opId: opId,
-                  succeeded: status.succeeded,
-                  status: <String, Object?>{
-                    if (status.summary != null) 'summary': status.summary,
-                    'data': ?data,
-                  },
-                  summary: status.summary,
+                  taskId: taskId,
+                  status: status,
                 );
               };
         },
