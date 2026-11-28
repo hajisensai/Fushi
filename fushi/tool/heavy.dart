@@ -35,13 +35,16 @@
 // times, test_flow/heavy_wait_estimate.dart: a `gives up now` line); 79 when
 // the same command
 // was submitted again from this directory and took this run's place in the
-// queue; 124 when --max-minutes cut it off; 78 (kHeavyCallerGoneExit) when
+// queue; 124 when --max-minutes cut it off; 76 (kHeavyIdleExit) when nothing
+// the command started used any CPU time for 30 minutes (hung, holding a
+// slot: heavy_lease.dart HeavyLeaseGuard); 78 (kHeavyCallerGoneExit) when
 // whoever started it is gone -- on Windows, the console it was started from
 // no longer exists (a stopped tool call): a queued run leaves the queue, one
 // about to start does not, one running here is killed with its tree, and one
-// followed on another machine is still waited for (only dist_test can stop
-// that remote run cleanly) but no longer counts as its result. CI /
-// FUSHI_HEAVY=off run the command directly.
+// followed on another machine is waited for while dist_test -- which watches
+// the same console -- stops the remote run and releases the worker's
+// checkout (test_flow/dist_stop.dart), and no longer counts as its result.
+// CI / FUSHI_HEAVY=off run the command directly.
 //
 // Before queueing here, the work goes to the other machines of the dist_test
 // worker config (FUSHI_DIST_CONFIG, else fushi/tool/dist_test/
@@ -864,11 +867,13 @@ class _DistAttempt implements HeavyOffloadAttempt {
   /// worker before it exits. Its exit code; 124 past --max-minutes, 130
   /// after Ctrl-C, [kHeavyCallerGoneExit] once [caller] is gone.
   ///
-  /// A caller that goes does not cut the run short: on Windows only Ctrl-C
-  /// or dist_test's own deadline make it stop the remote run and release
-  /// the worker's checkout (test_flow/dist_stop.dart), the dead console
-  /// carries no Ctrl-C, and killing dist_test (or leaving, which kills it
-  /// through the Job) would leave the remote run holding that checkout.
+  /// A caller that goes is not a reason to kill dist_test from here: it
+  /// watches the same console itself and ends the run in order -- stops the
+  /// remote run, releases the worker's checkout, then exits
+  /// [kHeavyCallerGoneExit] (test_flow/dist_stop.dart). Killing it (or
+  /// leaving, which kills it through the Job) would end the remote work too
+  /// (it follows its ssh session) but leave a batch's checkout lock to go
+  /// stale.
   Future<int> follow({
     required int maxMinutes,
     required HeavyCallerWatch caller,

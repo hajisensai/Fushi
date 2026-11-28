@@ -139,6 +139,24 @@ void main() {
       },
     );
 
+    test('the command keeps its SIGPIPE: the watch ignoring the signal for '
+        'its own writes is not inherited', () async {
+      // Inherited, a writer whose reader left would get EPIPE and print an
+      // error instead of ending quietly on the signal (128 + 13).
+      const String probe =
+          'yes | head -n 1 > /dev/null; echo "yes=\${PIPESTATUS[0]}"';
+      final ProcessResult direct = Process.runSync(bash, <String>['-c', probe]);
+      if (!'${direct.stdout}'.contains('yes=141')) {
+        // This test process itself hands SIGPIPE on ignored (an ssh session
+        // does not): nothing to tell apart here.
+        markTestSkipped('SIGPIPE is already ignored in this process tree');
+        return;
+      }
+      final ProcessResult r = await watch(probe);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('yes=141'));
+    });
+
     test('a phase without progress is killed with its whole process group, '
         'the lock released, exit 76 and the phase named', () async {
       lock(_runA);
