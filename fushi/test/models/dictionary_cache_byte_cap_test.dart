@@ -204,7 +204,8 @@ void main() {
       );
       final String src = f.readAsStringSync();
 
-      const String marker = 'DictionaryRepository(';
+      // 构造点写成交给 `_ownDictionaryRepository` 的工厂：`() => DictionaryRepository(`。
+      const String marker = '() => DictionaryRepository(';
       int found = 0;
       int from = 0;
       while (true) {
