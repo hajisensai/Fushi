@@ -126,19 +126,24 @@ Future<GpuRuntimeKind?> _effective() async => effectiveGpuRuntime(
 );
 
 /// `<数据根>/gpu_runtime`。
-Future<Directory> _gpuRuntimeRoot() async {
+Future<Directory> _gpuRuntimeDirectory() async {
   final Directory support = await AppPaths.supportRootDirectory();
   return Directory(AppStorageArea.gpuRuntime.pathUnder(support.path));
 }
 
 /// 某种环境的磁盘安装。
 Future<GpuRuntimeStore> gpuRuntimeStore(GpuRuntimeKind kind) async =>
-    GpuRuntimeStore(await _gpuRuntimeRoot(), gpuRuntimeEnvironmentOf(kind));
+    GpuRuntimeStore(
+      await _gpuRuntimeDirectory(),
+      gpuRuntimeEnvironmentOf(kind),
+    );
 
 /// 读偏好；文件缺失 / 损坏按 [GpuRuntimePreference.auto]。
 Future<GpuRuntimePreference> readGpuRuntimePreference() async {
   try {
-    final File f = File(p.join((await _gpuRuntimeRoot()).path, _kPrefFile));
+    final File f = File(
+      p.join((await _gpuRuntimeDirectory()).path, _kPrefFile),
+    );
     if (!await f.exists()) return GpuRuntimePreference.auto;
     final Object? json = jsonDecode(await f.readAsString());
     final Object? name = json is Map ? json['preference'] : null;
@@ -154,7 +159,7 @@ Future<GpuRuntimePreference> readGpuRuntimePreference() async {
 
 /// 写偏好（下次启动生效；CUDA 若本进程还没注册，下次用到时就按新偏好走）。
 Future<void> writeGpuRuntimePreference(GpuRuntimePreference preference) async {
-  final Directory root = await _gpuRuntimeRoot();
+  final Directory root = await _gpuRuntimeDirectory();
   await root.create(recursive: true);
   await File(
     p.join(root.path, _kPrefFile),

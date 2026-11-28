@@ -488,7 +488,9 @@ class HeadlessHost {
         ServerDictionaryHost(
           db: db,
           dictionaryResourceRoot: paths.dictionaryResources,
-          indexCacheDirectory: Directory(p.join(paths.temp.path, 'fushidicts')),
+          indexCacheDirectory: paths.area(
+            kServerHostAreas[HostSubsystemArea.dictionaryFilterCache],
+          ),
         );
     _dictionaries = dictionaries;
     if (!await dictionaries.start()) {
@@ -551,7 +553,7 @@ class HeadlessHost {
             // 截屏识字（Steam Deck 游戏内识字插件）：用默认本地模型，常驻会话空闲 5 分钟关。
             screenOcr: ScreenOcrHost(
               service: ocrService,
-              workDir: Directory(p.join(paths.temp.path, 'screen_ocr')),
+              workDir: paths.area(ServerStorageArea.screenOcr),
             ),
             hostJobs: jobs,
             downloads: downloads,
@@ -647,7 +649,7 @@ class HeadlessHost {
           // 引擎 ffmpeg 后端解析——配置里的 ffmpeg 路径 / `FUSHI_FFMPEG` / PATH），缓存落
           // 服务端自己的临时目录。
           ..graphicSubtitleTrackExporter = InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory(p.join(paths.temp.path, 'graphic_sub_tracks')),
+            cacheDir: paths.area(ServerStorageArea.graphicSubTracks),
           ).export
           // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
           // 现读）；不是发布包时端点照挂、回 unsupported。

@@ -862,7 +862,7 @@ void main() {
     test('BUG-4991：互联 sync-data 拆成共享 / 复习同步 / 旧版残留 / 其他，总量不少算', () async {
       final String syncData = p.join(
         support.path,
-        AppStorageArea.interconnectSyncData.relativePath,
+        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
       );
       final String root = p.join(syncData, 'fushi-data');
       writeFile(p.join(support.path, 'fushi.db'), 1000);
@@ -938,7 +938,7 @@ void main() {
     test('BUG-4991：无旧版残留 / 无其他时只出共享与复习同步两条（0 也显示）', () async {
       final String syncData = p.join(
         support.path,
-        AppStorageArea.interconnectSyncData.relativePath,
+        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
       );
       Directory(p.join(syncData, 'fushi-data')).createSync(recursive: true);
 

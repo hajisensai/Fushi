@@ -197,7 +197,6 @@ import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
-import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
 import 'package:fushi/src/models/home_dashboard_panel.dart';
@@ -1251,7 +1250,7 @@ class AppModel
     hostJobsFactory: () async {
       final HostJobManager jobs = HostJobManager(
         jobRoot: Directory(
-          AppStorageArea.hostJobs.pathUnder(databaseDirectory.path),
+          EngineStorageArea.hostJobs.pathUnder(databaseDirectory.path),
         ),
         // 对端交来的有声书转录：本机有声书库里已有内容相同的音频就不必上传。
         inputMatcher: HostInputMatcher(
@@ -1908,9 +1907,8 @@ class AppModel
     return _relaySrsNoteWriter ??= RelaySrsNoteWriter(
       transport: srsWriteRelayForward,
       // 两个进程共用 app 的 cache 目录。
-      spoolDirectory: () async => Directory(
-        path.join((await getTemporaryDirectory()).path, 'srs_write_relay'),
-      ),
+      spoolDirectory: () =>
+          AppPaths.areaDirectory(AppStorageArea.srsWriteRelayTemp),
     );
   }
 
@@ -4758,9 +4756,9 @@ class AppModel
   Future<void> _ensureDictIndexCacheDirectory() async {
     if (FushiDicts.unionFilterCacheDirectory != null) return;
     try {
-      FushiDicts.unionFilterCacheDirectory = AppStorageArea
-          .dictionaryFilterCache
-          .pathUnder((await AppPaths.appCacheRootDirectory()).path);
+      FushiDicts.unionFilterCacheDirectory = (await AppPaths.areaDirectory(
+        kAppHostAreas[HostSubsystemArea.dictionaryFilterCache],
+      )).path;
     } on Exception catch (e) {
       debugPrint(
         '[Fushi] dict index cache dir unavailable, in-memory only: $e',
@@ -6246,7 +6244,9 @@ class AppModel
       );
 
       _dictionaryResourceDirectory = Directory(
-        AppStorageArea.dictionaryResources.pathUnder(appDirectory.path),
+        kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
+          appDirectory.path,
+        ),
       );
 
       _dictionaryImportWorkingDirectory = Directory(
@@ -6849,7 +6849,9 @@ class AppModel
         AppStorageArea.thumbnails.pathUnder(appDirectory.path),
       );
       _dictionaryResourceDirectory = Directory(
-        AppStorageArea.dictionaryResources.pathUnder(appDirectory.path),
+        kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
+          appDirectory.path,
+        ),
       );
       _dictionaryImportWorkingDirectory = Directory(
         AppStorageArea.dictionaryImportWorking.pathUnder(appDirectory.path),
@@ -9893,7 +9895,9 @@ class AppModel
       // 面板的「配对」入口照旧）。
       onDownloadOnlyCompleted: _onDownloadOnlyCompleted,
       manualTorrentDirectory: Directory(
-        AppStorageArea.manualTorrents.pathUnder(appDirectory.path),
+        kAppHostAreas[HostSubsystemArea.manualTorrents].pathUnder(
+          appDirectory.path,
+        ),
       ),
       updateFeed: updateFeedService,
       // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。

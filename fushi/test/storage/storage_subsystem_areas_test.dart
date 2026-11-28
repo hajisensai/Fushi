@@ -344,6 +344,30 @@ void main() {
       );
     });
 
+    test('平台目录下登记成区域的单个状态文件也算得进来（它自己就是唯一的子项），只读', () async {
+      writeFile(p.join(platform.path, 'shared_preferences.json'), 25);
+      writeFile(p.join(platform.path, 'fushi-browser-extension', 'm.json'), 5);
+      final Map<StorageCategoryId, StorageCategoryUsage> usage = await scan(
+        service(platformSupport: platform),
+      );
+      final StorageCategoryUsage database = usage[StorageCategoryId.database]!;
+      expect(
+        <String, int>{
+          for (final StorageEntryUsage e in database.entries) e.label: e.bytes,
+        },
+        <String, int>{
+          'support/fushi.db': 10,
+          'logs/error.log': 40,
+          'shared_preferences.json': 25,
+          'fushi-browser-extension/m.json': 5,
+        },
+      );
+      expect(
+        database.entries.every((StorageEntryUsage e) => !e.deletable),
+        true,
+      );
+    });
+
     test('与 support 根是同一个目录（默认数据根）：不重复计数', () async {
       final Map<StorageCategoryId, StorageCategoryUsage> usage = await scan(
         StorageUsageService(

@@ -277,9 +277,8 @@ class DictionaryStorageOwner extends StorageAreaOwner
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    final String root = AppStorageArea.dictionaryResources.pathUnder(
-      context.documents.path,
-    );
+    final String root = kAppHostAreas[HostSubsystemArea.dictionaryResources]
+        .pathUnder(context.documents.path);
     final Map<String, String> display =
         await displayNames?.call() ?? const <String, String>{};
     return <StorageClaim>[
@@ -650,7 +649,8 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    const StorageArea area = AppStorageArea.interconnectSyncData;
+    final StorageArea area =
+        kAppHostAreas[HostSubsystemArea.interconnectSyncData];
     final String syncDataDir = area.pathUnder(context.support.path);
     final bool exists = (await context.childrenOf(
       context.support.path,

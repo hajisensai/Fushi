@@ -10,14 +10,17 @@
 ///
 /// 新增一个 Fushi 自己的目录：在这里（或引擎的 [EngineStorageArea]）加一个值，写明类目、
 /// 性质与可删性，所有者用 `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder] 取目录，
-/// 别处不用再改。持久数据根下不经登记表手拼的目录写不进来：
-/// `storage_area_derivation_guard_test.dart` 对「数据根 + 字面量」零容忍、没有基线。
+/// 别处不用再改。绕开登记表从数据根手拼目录由 `storage_area_derivation_guard_test.dart`
+/// 拦：它是**词法**守卫（按「根变量 / 取根调用 + 字面量或命名常量」认），app 与
+/// fushi_server 用同一条判据；认不出的写法（根经参数层层传下去再拼）要靠取根函数的
+/// 返回类型封堵，那是另一条流。
 ///
 /// 可删性分两层：这里登记的是**区域级**默认值（拿不准、或运行中会被占着的一律
 /// 不可删）；要按条目放开（「这个引擎装好了且没在跑才能删」），由那个子系统写一个
 /// `StorageAreaOwner` 认领条目（`settings/storage_owners.dart`）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
     show kInterconnectSyncDataDirName;
@@ -27,7 +30,8 @@ import 'package:fushi/src/storage/export_directory.dart'
 
 export 'package:fushi_engine/foundation/storage_area.dart';
 
-/// app 独有的区域（引擎派生的那几个在 [EngineStorageArea]）。
+/// app 独有的区域。两个宿主都有的在引擎：落点相同的是 [EngineStorageArea]，落点不同的是
+/// [HostSubsystemArea]（app 上的落点见 [kAppHostAreas]）。
 enum AppStorageArea implements StorageArea {
   /// 游戏库封面 `<documents>/game_covers`：手选与自动获取同名混放，还进备份包。
   gameCovers(
@@ -84,14 +88,6 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'anime_downloads',
     category: StorageCategoryId.videoDownloads,
     lifecycle: StorageLifecycle.libraryContent,
-  ),
-
-  /// 下载页「手动添加任务」的 .torrent 元数据（随任务长期持久化）。
-  manualTorrents(
-    id: 'manual_torrents',
-    relativePath: 'manual_torrents',
-    category: StorageCategoryId.videoDownloads,
-    lifecycle: StorageLifecycle.control,
   ),
 
   /// 音频 CD 抓轨产物（BUG-3312，`<documents>/audio_cd/<卷标> (<光盘id>)/`）。
@@ -165,14 +161,6 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.confirm,
   ),
 
-  /// 词典资源 `<documents>/dictionaryResources/<词典名>`（每部词典有库行）。
-  dictionaryResources(
-    id: 'dictionary_resources',
-    relativePath: 'dictionaryResources',
-    category: StorageCategoryId.dictionaries,
-    lifecycle: StorageLifecycle.libraryContent,
-  ),
-
   /// 词典导入工作目录（过程物，不算书库证据）。
   dictionaryImportWorking(
     id: 'dictionary_import_working',
@@ -226,15 +214,6 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'srs_profile_backups',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 互联 host 的 WebDAV 根与配对 / TLS 身份 `<support>/sync-data`（`FushiSyncServer`）。
-  interconnectSyncData(
-    id: 'interconnect_sync_data',
-    root: StorageRootId.support,
-    relativePath: kInterconnectSyncDataDirName,
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.control,
   ),
 
   /// 视频剪辑导出 `<导出基目录>/video_clips`：交给用户的导出物，直连平台目录，
@@ -309,16 +288,6 @@ enum AppStorageArea implements StorageArea {
     id: 'music_analysis_models',
     root: StorageRootId.support,
     relativePath: 'music_analysis_models',
-    category: StorageCategoryId.models,
-    lifecycle: StorageLifecycle.redownloadable,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 漫画分格检测模型 `<support>/manga_panel_detector`（开着的书持有检测器，不放开删除）。
-  mangaPanelDetector(
-    id: 'manga_panel_detector',
-    root: StorageRootId.support,
-    relativePath: 'manga_panel_detector',
     category: StorageCategoryId.models,
     lifecycle: StorageLifecycle.redownloadable,
     deletabilityOverride: StorageEntryDeletability.no,
@@ -416,15 +385,6 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'feedback',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 排行榜的本机状态 `<support>/leaderboard/profile_<id>.*`（身份 / 上传标记）。
-  leaderboard(
-    id: 'leaderboard',
-    root: StorageRootId.support,
-    relativePath: 'leaderboard',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.control,
   ),
 
   /// Galgame 查词校准草稿 `<support>/gal_lookup_calibration`。
@@ -555,26 +515,6 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 互联 host 代跑任务的工作目录 `<support>/host_jobs`（任务在跑时占着，不放开删除）。
-  hostJobs(
-    id: 'host_jobs',
-    root: StorageRootId.support,
-    relativePath: 'host_jobs',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.derived,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 互联 host 的远程漫画 OCR 任务 `<support>/manga_ocr_jobs`（上传的页图，按 TTL 自己回收）。
-  mangaOcrJobs(
-    id: 'manga_ocr_jobs',
-    root: StorageRootId.support,
-    relativePath: 'manga_ocr_jobs',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.derived,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
   /// 远程查词取回的发音文件 `<support>/remote_lookup_audio_cache`。制卡时卡片字段可能直接
   /// 指着这里的文件，不放开删除。
   remoteLookupAudioCache(
@@ -605,15 +545,6 @@ enum AppStorageArea implements StorageArea {
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.derived,
     deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 内置 Anki 同步客户端的集合与媒体 `<support>/anki_sync`。
-  ankiSync(
-    id: 'anki_sync',
-    root: StorageRootId.support,
-    relativePath: 'anki_sync',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
   ),
 
   /// 视频稍后制卡队列的截图 / 音频 `<support>/video_mine_queue`。
@@ -726,6 +657,158 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 内置浏览器广告拦截的规则列表与编译产物 `<documents>/web_adblock`（下载来的列表，
+  /// 缺了重新拉；拉取方有自己的刷新节奏，不放开删除）。过程数据，不算书库证据。
+  webAdblock(
+    id: 'web_adblock',
+    relativePath: 'web_adblock',
+    category: StorageCategoryId.web,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+    countsAsLibraryEvidence: false,
+  ),
+
+  /// 用户选的页面背景图 `<support>/page_backdrop`（主题配置指着）。
+  pageBackdrop(
+    id: 'page_backdrop',
+    root: StorageRootId.support,
+    relativePath: 'page_backdrop',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 主库 `<support>/fushi.db`（它的 `-wal` / `-shm` 与快照残留由数据库自己和
+  /// `DatabaseSnapshotsOwner` 管）。
+  mainDatabase(
+    id: 'main_database',
+    root: StorageRootId.support,
+    relativePath: fushiDatabaseFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 卡片来源搬迁的进度 `<support>/card_source_relocation_v1.json`（单个状态文件；
+  /// 版本号随迁移算法走）。
+  cardSourceRelocationState(
+    id: 'card_source_relocation_state',
+    root: StorageRootId.support,
+    relativePath: 'card_source_relocation_v1.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 语音识别模型目录 `<support>/asr_models.json`（单个状态文件）。
+  asrModelCatalog(
+    id: 'asr_model_catalog',
+    root: StorageRootId.support,
+    relativePath: 'asr_models.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// YouTube 流地址缓存 `<support>/youtube_stream_cache.json`（单个文件，可丢弃重建；
+  /// 播放中读着，不放开删除）。
+  youtubeStreamCache(
+    id: 'youtube_stream_cache',
+    root: StorageRootId.support,
+    relativePath: 'youtube_stream_cache.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 书库哨兵记录 `<support>/library_sentinel.json`（丢数据取证用的单个状态文件）。
+  librarySentinelRecord(
+    id: 'library_sentinel_record',
+    root: StorageRootId.support,
+    relativePath: 'library_sentinel.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// Android 书库位置锚点 `<support>/android_library_location.json`（单个状态文件）。
+  androidLibraryAnchor(
+    id: 'android_library_anchor',
+    root: StorageRootId.support,
+    relativePath: 'android_library_location.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 浏览器扩展的展开副本 `<平台 support>/fushi-browser-extension`（Android 落公共
+  /// Download 下的 `Fushi/`，同名）。用户的浏览器按绝对路径指着它，不放开删除；改名前的
+  /// 旧目录仍会被覆盖写入（老用户浏览器里装的是那一份）。
+  browserExtension(
+    id: 'browser_extension',
+    root: StorageRootId.platformSupport,
+    relativePath: 'fushi-browser-extension',
+    legacyNames: <String>['hibiki-browser-extension'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 更新包下载暂存 `<平台 support>/updates`（Windows；安装器运行时读着，更新器自己
+  /// 回收，不放开删除）。其它平台落缓存根，见 [updateDownloadsCache]。
+  updateDownloads(
+    id: 'update_downloads',
+    root: StorageRootId.platformSupport,
+    relativePath: 'updates',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 下载下来的复习入门卡包 `<平台 support>/srs_starter_packs`（能重新下载；导入进行中
+  /// 读着，不放开删除）。
+  srsStarterPacks(
+    id: 'srs_starter_packs',
+    root: StorageRootId.platformSupport,
+    relativePath: 'srs_starter_packs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 桌面的偏好文件 `<平台 support>/shared_preferences.json`（Windows / Linux 的持久化
+  /// 偏好存储；测试根隔离运行时也是这个名字）。
+  sharedPreferences(
+    id: 'shared_preferences',
+    root: StorageRootId.platformSupport,
+    relativePath: 'shared_preferences.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 从 AnkiMobile 备份导入的已制卡词条快照
+  /// `<平台 support>/ankimobile_imported_expressions.json`（单个文件，用户导入的）。
+  ankiMobileImportedExpressions(
+    id: 'ankimobile_imported_expressions',
+    root: StorageRootId.platformSupport,
+    relativePath: 'ankimobile_imported_expressions.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 用户自选的窗口图标 `<平台 support>/window_icon_custom.png`（单个文件）。
+  windowIconCustom(
+    id: 'window_icon_custom',
+    root: StorageRootId.platformSupport,
+    relativePath: 'window_icon_custom.png',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 内置浏览器下载的私有落点 `<导出基目录>/Download`（Android 公共 Download 写不进去时
+  /// 才用）。交给用户的文件，直连平台目录。
+  browserDownloads(
+    id: 'browser_downloads',
+    root: StorageRootId.userExports,
+    relativePath: 'Download',
+    category: StorageCategoryId.exports,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 漫画超分结果缓存 `<缓存根>/manga_upscale`。
   mangaUpscaleCache(
     id: 'manga_upscale_cache',
@@ -744,11 +827,140 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 词典过滤器缓存 `<缓存根>/fushidicts`。
-  dictionaryFilterCache(
-    id: 'fushidicts_cache',
+  /// 更新包下载暂存 `<缓存根>/updates`（Windows 以外的平台；Windows 见 [updateDownloads]）。
+  updateDownloadsCache(
+    id: 'update_downloads_cache',
     root: StorageRootId.appCache,
-    relativePath: 'fushidicts',
+    relativePath: 'updates',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 音乐的本机缓存 `<缓存根>/music`（碟面图索引等，缺了重取）。
+  musicCache(
+    id: 'music_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'music',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 云同步混淆的中间文件 `<缓存根>/fushi_sync_obf`。
+  syncObfuscationTemp(
+    id: 'sync_obfuscation_temp',
+    root: StorageRootId.appCache,
+    relativePath: 'fushi_sync_obf',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  // ── 临时根下固定名字的目录（名字是运行时拼出来的一次性文件放
+  //    `EngineStorageArea.scratch`）。──────────────────────────────────────────
+
+  /// 制卡的朗读合成产物 `<临时根>/fushi_mining_tts`。
+  miningTtsTemp(
+    id: 'mining_tts_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_mining_tts',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 查词发音的朗读合成产物 `<临时根>/fushi_lookup_tts`。
+  lookupTtsTemp(
+    id: 'lookup_tts_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_lookup_tts',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 复习卡片字段的朗读合成产物 `<临时根>/fushi_srs_tts`。
+  srsTtsTemp(
+    id: 'srs_tts_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_srs_tts',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 字幕对轴抽出来的音频 `<临时根>/fushi_timing_audio`。
+  timingAudioTemp(
+    id: 'timing_audio_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_timing_audio',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 桌面小组件「正在播放」的封面 `<临时根>/widget_now_playing`。
+  widgetNowPlayingTemp(
+    id: 'widget_now_playing_temp',
+    root: StorageRootId.temp,
+    relativePath: 'widget_now_playing',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 系统分享面板要交出去的文件副本 `<临时根>/fushi_share`。
+  shareTemp(
+    id: 'share_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 复习写入中继的暂存 `<临时根>/srs_write_relay`。
+  srsWriteRelayTemp(
+    id: 'srs_write_relay_temp',
+    root: StorageRootId.temp,
+    relativePath: 'srs_write_relay',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 远程复习取回的卡片媒体 `<临时根>/srs_remote_media`。
+  srsRemoteMediaTemp(
+    id: 'srs_remote_media_temp',
+    root: StorageRootId.temp,
+    relativePath: 'srs_remote_media',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 「选目录导入」的暂存根 `<临时根>/import_staging`。
+  importStagingTemp(
+    id: 'import_staging_temp',
+    root: StorageRootId.temp,
+    relativePath: 'import_staging',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 在线漫画边看边下的页图缓存 `<临时根>/manga_stream_cache`。
+  mangaStreamCacheTemp(
+    id: 'manga_stream_cache_temp',
+    root: StorageRootId.temp,
+    relativePath: 'manga_stream_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 复制到剪贴板的图片 `<临时根>/clipboard_image`。
+  clipboardImageTemp(
+    id: 'clipboard_image_temp',
+    root: StorageRootId.temp,
+    relativePath: 'clipboard_image',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联 / 远端书架封面的本机缓存 `<临时根>/remote_cover_cache`。
+  remoteCoverCacheTemp(
+    id: 'remote_cover_cache_temp',
+    root: StorageRootId.temp,
+    relativePath: 'remote_cover_cache',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   );
@@ -782,8 +994,37 @@ enum AppStorageArea implements StorageArea {
   final bool countsAsLibraryEvidence;
 }
 
-/// app 进程的区域登记表（引擎区域 + app 区域；构造期校验唯一性与可删性约束）。
+/// 两个宿主都有、落点不同的区域在 **app** 上落在哪（声明在引擎的 [HostSubsystemArea]，
+/// 这里只给落点；服务端的落点见 fushi_server `server_paths.dart`）。
+final HostStorageLayout kAppHostAreas = HostStorageLayout(
+  (HostSubsystemArea area) => switch (area) {
+    HostSubsystemArea.interconnectSyncData => const StoragePlacement(
+      StorageRootId.support,
+      kInterconnectSyncDataDirName,
+    ),
+    HostSubsystemArea.mangaOcrJobs => const StoragePlacement(
+      StorageRootId.support,
+      'manga_ocr_jobs',
+    ),
+    HostSubsystemArea.manualTorrents => const StoragePlacement(
+      StorageRootId.documents,
+      'manual_torrents',
+    ),
+    HostSubsystemArea.dictionaryResources => const StoragePlacement(
+      StorageRootId.documents,
+      'dictionaryResources',
+    ),
+    HostSubsystemArea.dictionaryFilterCache => const StoragePlacement(
+      StorageRootId.appCache,
+      'fushidicts',
+    ),
+  },
+);
+
+/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域；
+/// 构造期校验唯一性与可删性约束）。
 final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...EngineStorageArea.values,
+  ...kAppHostAreas.areas,
   ...AppStorageArea.values,
 ]);

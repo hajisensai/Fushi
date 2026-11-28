@@ -42,6 +42,7 @@ import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 钉死色上的文字色：黑 / 白里取 WCAG 对比度更高的那个。
 ///
@@ -1174,8 +1175,7 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   static Future<Directory> _defaultPageBackdropImageDirectory() async {
-    final Directory root = await AppPaths.supportRootDirectory();
-    return Directory('${root.path}${Platform.pathSeparator}page_backdrop');
+    return AppPaths.areaDirectory(AppStorageArea.pageBackdrop);
   }
 
   /// 解析本机背景图目录（[pageBackdropImageDirectory]，测试可替换），交给

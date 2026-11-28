@@ -105,7 +105,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
         HostCookieMihonRuntime,
         ChallengeMihonRuntime {
   DesktopMihonRuntime({
-    required this.dataDirectory,
+    required this.runtimeDirectory,
     Directory? resourceDirectory,
     http.Client? httpClient,
     MihonCookieJar? cookieJar,
@@ -114,7 +114,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
        _http = httpClient ?? http.Client(),
        _cookies = cookieJar ?? MihonCookieJar.shared;
 
-  final Directory dataDirectory;
+  final Directory runtimeDirectory;
   final Directory resourceDirectory;
   final http.Client _http;
   final MihonChildProcessContainment _processContainment;
@@ -606,9 +606,9 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
             '${resourceDirectory.path}',
       );
     }
-    await dataDirectory.create(recursive: true);
+    await runtimeDirectory.create(recursive: true);
     final Directory preferences = Directory(
-      p.join(dataDirectory.path, 'preferences'),
+      p.join(runtimeDirectory.path, 'preferences'),
     );
     await preferences.create(recursive: true);
     final Random random = Random.secure();
@@ -622,7 +622,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     // JVM 的临时目录归宿主管、随这个进程退出删掉（BUG-5046）：上传的扩展 APK、解出的
     // 扩展 jar（强杀后会残留）都在这里，以前落在系统临时目录里永不回收。
     final MihonSidecarTempDir tempDir = await MihonSidecarTempDir.create(
-      dataDirectory,
+      runtimeDirectory,
     );
     final Process process;
     try {
@@ -642,7 +642,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
           // Bearer token to a stranger. It also made a benign port collision
           // fail the whole start with START_TIMEOUT.
           '0',
-          dataDirectory.path,
+          runtimeDirectory.path,
         ],
         environment: <String, String>{
           'FUSHI_MIHON_TOKEN': token,
@@ -695,7 +695,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     // logback 打到 stdout 的 Java 栈。此前这两条流一个在 ready 行之后被丢弃、一个
     // 被整段扔空，栈随进程退出永久消失，桌面端只剩 UI 上一行没有出处的错误文本。
     // 落盘到数据目录，跟随用户自定义数据根。
-    final _SidecarLogSink log = await _SidecarLogSink.open(dataDirectory);
+    final _SidecarLogSink log = await _SidecarLogSink.open(runtimeDirectory);
     _log = log;
     // Never cancelled: stdout has to keep being drained or the pipe fills up
     // and blocks the JVM.
@@ -1135,9 +1135,9 @@ class _SidecarLogSink {
   bool _closed = false;
   Future<void>? _closing;
 
-  static Future<_SidecarLogSink> open(Directory dataDirectory) async {
+  static Future<_SidecarLogSink> open(Directory runtimeDirectory) async {
     final Directory logs = Directory(
-      p.join(dataDirectory.path, _kSidecarLogsDirName),
+      p.join(runtimeDirectory.path, _kSidecarLogsDirName),
     );
     final File file = File(p.join(logs.path, 'sidecar.log'));
     final File backup = File(p.join(logs.path, 'sidecar.log.1'));

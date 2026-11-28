@@ -979,7 +979,9 @@ class FushiSyncServerController extends ChangeNotifier {
       modelServices:
           _mangaOcrModelServicesFactory?.call() ??
           const <String, MangaOcrService>{},
-      jobRoot: Directory(AppStorageArea.mangaOcrJobs.pathUnder(_syncDataDir())),
+      jobRoot: Directory(
+        kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
+      ),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
     _lastMangaOcrJobs = manager;

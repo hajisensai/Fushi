@@ -24,6 +24,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一次「书库被外部清空」的现场。
 class LibraryVanishIncident {
@@ -131,7 +132,8 @@ class LibrarySentinel {
   static const String sentinelFileName = AppPaths.librarySentinelFileName;
 
   /// support 根里的记录文件名。
-  static const String recordFileName = 'library_sentinel.json';
+  static String get recordFileName =>
+      AppStorageArea.librarySentinelRecord.relativePath;
 
   /// 计条目数的顶层目录：Fushi 自有顶层项去掉不算书库证据的运行目录。
   static Set<String> get countedTopLevelNames => AppPaths
@@ -171,7 +173,7 @@ class LibrarySentinel {
   }
 
   static File _recordFile(Directory supportRoot) =>
-      File(p.join(supportRoot.path, recordFileName));
+      File(AppStorageArea.librarySentinelRecord.pathUnder(supportRoot.path));
 
   static File _sentinelFile(Directory libraryRoot) =>
       File(p.join(libraryRoot.path, sentinelFileName));

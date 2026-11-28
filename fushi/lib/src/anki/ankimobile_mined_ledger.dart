@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// iOS 上查词的 ✓ 是否由本账本决定（调用方先判 `Platform.isIOS`）：改用了
 /// AnkiConnect 时直接问 Anki；「制卡到服务器」时查重问的是 host。只有剩下这种
@@ -64,12 +65,12 @@ class AnkiMobileMinedLedger {
            importedSnapshotPath ?? _defaultImportedSnapshotPath;
 
   /// 导入快照的文件名（应用支持目录下）。
-  static const String importedSnapshotFileName =
-      'ankimobile_imported_expressions.json';
+  static String get importedSnapshotFileName =>
+      AppStorageArea.ankiMobileImportedExpressions.relativePath;
 
   static Future<String> _defaultImportedSnapshotPath() async {
     final Directory dir = await AppPaths.platformSupportRootDirectory();
-    return '${dir.path}/$importedSnapshotFileName';
+    return AppStorageArea.ankiMobileImportedExpressions.pathUnder(dir.path);
   }
 
   final Future<String> Function() _importedSnapshotPath;

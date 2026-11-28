@@ -5,10 +5,13 @@
 /// 白名单 / 存储页类目表 / 书库证据豁免 / `ServerPaths` 五处手写，再靠扫源码的守卫
 /// 对齐。现在它只写在这里定义的 [StorageArea] 值上：
 ///
-/// - 引擎只定义值类型与 [StorageAreaRegistry]，外加引擎自己派生目录的那几个区域
-///   （[EngineStorageArea]）。app 与 `fushi_server` 各自用自己的增强枚举实现
-///   [StorageArea]，在装配期把「引擎区域 + 自己的区域」交给 [StorageAreaRegistry]
-///   ——枚举值就是登记项，新加一个区域只加一个枚举值，不存在「声明了却忘了登记」。
+/// - 引擎定义值类型与 [StorageAreaRegistry]，并持有**两个宿主都有**的区域：落点相同的
+///   是 [EngineStorageArea]（app 与服务端逐字节同形）；落点不同的是
+///   [HostSubsystemArea]——区域是什么（id、类目、性质、可删性）只在这里声明一次，
+///   每个宿主用 [HostStorageLayout] 给出它落在哪个根的哪条相对路径。只有一个宿主才有的
+///   区域由那个宿主用自己的增强枚举实现 [StorageArea]。装配期把三者交给
+///   [StorageAreaRegistry]——枚举值就是登记项，新加一个区域只加一个枚举值，不存在
+///   「声明了却忘了登记」；新加一个 [HostSubsystemArea] 两个宿主的落点 switch 都会编不过。
 /// - 所有者从自己登记的区域取目录（`EnginePaths.areaDirectory` /
 ///   `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder]），不再手写
 ///   `p.join(<根>, '<字面量>')`。
@@ -225,6 +228,11 @@ extension StorageAreaPath on StorageArea {
   String pathUnder(String rootPath) =>
       p.joinAll(<String>[rootPath, ...segments]);
 
+  /// 存量旧名在 [rootPath] 下的绝对路径（只认不写的那几个：迁移 / 覆盖写旧副本）。
+  List<String> legacyPathsUnder(String rootPath) => <String>[
+    for (final String name in legacyNames) p.join(rootPath, name),
+  ];
+
   /// 存量调用点的历史字符串形态 `<根>/<相对路径>`：恒用 `/` 拼，不随平台换分隔符。
   ///
   /// 只留给登记表落地前就这样手拼的那几个调用点（上传视频根、有声书音频根、卡片
@@ -341,7 +349,8 @@ class StorageAreaRegistry {
   }
 }
 
-/// 引擎自己派生目录的区域（app 与服务端共用，两边逐字节同形）。
+/// 两个宿主都有、落点也相同的区域（app 与服务端逐字节同形）。落点不同的见
+/// [HostSubsystemArea]。
 enum EngineStorageArea implements StorageArea {
   /// EPUB / 漫画解压正文根 `<documents>/fushi_books`。
   epubBooks(
@@ -517,6 +526,56 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 互联 host 代跑任务（ASR 等）的输入 / 产物 `<support>/host_jobs`（任务在跑时占着，
+  /// 不放开删除）。
+  hostJobs(
+    id: 'host_jobs',
+    root: StorageRootId.support,
+    relativePath: 'host_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 内置 Anki 同步客户端的集合与媒体 `<support>/anki_sync`。
+  ankiSync(
+    id: 'anki_sync',
+    root: StorageRootId.support,
+    relativePath: 'anki_sync',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 排行榜的本机状态 `<support>/leaderboard/profile_<id>.*`（身份 / 上传标记）。
+  leaderboard(
+    id: 'leaderboard',
+    root: StorageRootId.support,
+    relativePath: 'leaderboard',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 漫画分格检测模型 `<support>/manga_panel_detector`（开着的书持有检测器，不放开删除）。
+  mangaPanelDetector(
+    id: 'manga_panel_detector',
+    root: StorageRootId.support,
+    relativePath: 'manga_panel_detector',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 各功能一次性临时文件的落点 `<临时根>/fushi_scratch`：名字是运行时拼出来的中间文件
+  /// （转码片段、拉回来的远端书、截帧…），用完即弃。固定名字的临时目录各自登记成区域，
+  /// 不放这里。
+  scratch(
+    id: 'scratch',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_scratch',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// EPUB 插图索引缓存 `<support>/epub_image_index/<sha1>.json`：按解压目录内容算出来的
   /// 派生物，缺了现算。读 / 替换 / 删除走目录里的锁文件互斥（BUG-3519），所以**不是**
   /// 「删路径」就能删的东西——区域级只读，条目枚举与清空原语由所有者给
@@ -559,4 +618,117 @@ enum EngineStorageArea implements StorageArea {
   /// 引擎区域装的都是书库内容 / 派生物，全部算书库证据。
   @override
   bool get countsAsLibraryEvidence => true;
+}
+
+/// 两个宿主（app / 无头服务端）都有、但**落点不同**的子系统区域。
+///
+/// 「它是什么」只在这里声明一次；「它在这个宿主上落在哪」由宿主的 [HostStorageLayout]
+/// 给（根 + 相对路径）。目录布局本身不动——落点差异是参数，不是两份登记。统一落点要
+/// 搬存量目录，归发版前那一次迁移。
+enum HostSubsystemArea {
+  /// 互联 host 的 WebDAV 根与配对身份（`FushiSyncServer` 的 `sync-data`）。
+  interconnectSyncData(
+    id: 'interconnect_sync_data',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 的远程漫画 OCR 任务（上传的页图，按 TTL 自己回收；任务在跑时占着，
+  /// 不放开删除）。
+  mangaOcrJobs(
+    id: 'manga_ocr_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 下载页「手动添加任务」的 .torrent 元数据（随任务长期持久化）。
+  manualTorrents(
+    id: 'manual_torrents',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 词典资源根（每部词典一个子目录，有库行）。
+  dictionaryResources(
+    id: 'dictionary_resources',
+    category: StorageCategoryId.dictionaries,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 词典过滤器 / 索引缓存 `fushidicts`（缺了重建）。
+  dictionaryFilterCache(
+    id: 'fushidicts_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  );
+
+  const HostSubsystemArea({
+    required this.id,
+    required this.category,
+    required this.lifecycle,
+    this.deletabilityOverride,
+  });
+
+  final String id;
+  final StorageCategoryId category;
+  final StorageLifecycle lifecycle;
+  final StorageEntryDeletability? deletabilityOverride;
+}
+
+/// 一个 [HostSubsystemArea] 在某个宿主上的落点。
+class StoragePlacement {
+  const StoragePlacement(this.root, this.relativePath);
+
+  final StorageRootId root;
+
+  /// 相对 [root] 的路径，用 `/` 分隔。
+  final String relativePath;
+}
+
+/// 放进某个宿主布局里的 [HostSubsystemArea]：声明来自引擎，落点来自宿主。
+class PlacedHostArea implements StorageArea {
+  const PlacedHostArea._(this.declaration, this._placement);
+
+  /// 引擎侧的那一份声明。
+  final HostSubsystemArea declaration;
+  final StoragePlacement _placement;
+
+  @override
+  String get id => declaration.id;
+  @override
+  StorageRootId get root => _placement.root;
+  @override
+  String get relativePath => _placement.relativePath;
+  @override
+  List<String> get legacyNames => const <String>[];
+  @override
+  StorageCategoryId get category => declaration.category;
+  @override
+  StorageLifecycle get lifecycle => declaration.lifecycle;
+  @override
+  StorageEntryDeletability? get deletabilityOverride =>
+      declaration.deletabilityOverride;
+  @override
+  bool get countsAsLibraryEvidence => true;
+}
+
+/// 一个宿主的布局：每个 [HostSubsystemArea] 落在哪。宿主只给一个落点函数（写成对
+/// [HostSubsystemArea] 的穷尽 switch，新加一个声明两个宿主都会编不过）；每个声明在一个
+/// 宿主里只有一个 [PlacedHostArea] 实例，可以直接当 Set / Map 的键。
+class HostStorageLayout {
+  HostStorageLayout(
+    StoragePlacement Function(HostSubsystemArea area) placementOf,
+  ) : _areas = <HostSubsystemArea, PlacedHostArea>{
+        for (final HostSubsystemArea a in HostSubsystemArea.values)
+          a: PlacedHostArea._(a, placementOf(a)),
+      };
+
+  final Map<HostSubsystemArea, PlacedHostArea> _areas;
+
+  /// [area] 在这个宿主上的登记项。
+  PlacedHostArea operator [](HostSubsystemArea area) => _areas[area]!;
+
+  /// 这个宿主上的全部 [HostSubsystemArea]（按声明顺序）。
+  Iterable<PlacedHostArea> get areas => _areas.values;
 }

@@ -1,7 +1,7 @@
 import 'dart:io';
 
-/// 「根 + 字面量」目录派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
-/// fushi_server 的同名守卫共用同一套口径）。
+/// 「从数据根手拼目录」派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
+/// fushi_server 的同名守卫共用**同一条**判据，见 [rootDerivationsIn]）。
 ///
 /// 受管目录只该从登记表（fushi_engine `storage_area.dart`）取：`AppPaths.areaDirectory`
 /// / `EnginePaths.areaDirectory` / `StorageAreaPath.pathUnder`。本文件找的是绕开它的写法。
@@ -15,31 +15,133 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
   RegExp(r'appDirectory\.path\}/[A-Za-z0-9_.\-]'),
 ];
 
-/// 「某个数据根变量 `.path` 后面直接拼字面量」：`p.join(support.path, 'x')`、
-/// `'${docs.path}/x'`、`(await AppPaths.supportRootDirectory()).path, 'x'`。
-/// 第 1 组 = 字面量的第一段。
-final RegExp kRootLiteralDerivation = RegExp(
-  r'(?:\b(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|appDir|appDoc|'
-  r'platformDocuments|[tT]emp|dataDir|[cC]ache)\w*|\w*Root(?:Directory)?\(\)\))'
-  r'''\.path(?:,\s*['"]|\}/)([A-Za-z0-9_.\-]+)''',
-);
+// ── 「从数据根手拼目录 / 状态文件」的判据 ─────────────────────────────────────
+//
+// app 与 fushi_server 的守卫共用这**一条**，没有第二套口径。它是词法判据，认的是
+// 「**根表达式** `.path` + **路径段**」。
+//
+// 根表达式（三种来源，任一即算）：
+//  1. 名字像根的变量 / 字段 / 形参（可带前导 `_`）：`support*`、`doc*` / `docs*` /
+//     `documents*`、`databaseDir*`、`appDir*`、`appDoc*`、`platformDocuments*`、
+//     `dataDir*`（持久根）；`temp*`、`tmp*`、`cache*`（缓存根）。**这些名字留给根用**：
+//     区域内部的目录叫它自己的名字（`runtimeDirectory`、`indexDir`…），不叫
+//     `cacheDir` / `dataDirectory`。
+//  2. 取根调用直接跟 `.path`：`xxxRoot()` / `xxxRootDirectory()` /
+//     `getApplicationSupportDirectory()` / `getTemporaryDirectory()` 等。
+//  3. 同一个文件里由取根调用绑定的变量，不论叫什么
+//     （`final Directory dir = await getTemporaryDirectory();` 之后的 `dir.path`）。
+//
+// 路径段：字面量（`, 'x'`、`}/x`、`}${Platform.pathSeparator}x`、`+ '/x'`）或命名常量
+// （`, _kFooDirName`、`}/$kFooFileName`、`Foo.barFileName`）。
+//
+// 两种**有证据**的排除（都不是按名字放过一类变量）：
+//  - 变量在同一个文件里绑定自一次性目录工厂（`createTemp(…)`、
+//    `createSourceScanTempDir(…)` 这类 `create…Temp…(`）或区域接口（`areaDirectory(` /
+//    `pathUnder(` / `.area(`）：它是一次性目录或某个区域的目录，后面拼的是区域内部
+//    子路径，不是根下的新目录。
+//  - 名字是运行时拼出来的条目（字面量后面紧跟 `$` 插值，`'clip_$stamp.aac'`，含相邻
+//    字面量 `'clip_' '${stamp}.aac'`）且根是
+//    **缓存根**（由名字或取根调用可判）：这种条目没有固定名字、登记不了，而缓存根整根
+//    都是缓存（`StorageRootId.wholeRootIsCache`），里面没登记的东西按登记表就是纯缓存。
+//    持久根下运行时拼名字的条目照样算命中。
+//
+// 另：字面量后面紧跟 `:` 的是 map 的下一个键（`'documents': docs.path, 'support': …`），
+// 不是路径段。
+//
+// 认不出的写法（根经名字不像根的形参层层传下去再拼）要靠取根函数的返回类型封堵，
+// 不是这条词法判据能做到的。
 
-/// app 侧零容忍用的口径：「**持久**数据根（documents / support / 平台 support）的
-/// `.path` 后面直接拼字面量」。与 [kRootLiteralDerivation] 的差别，都是为了让它能
-/// 做到一处不留、不需要基线：
-///
-/// - 不按变量名猜 `temp*` / `cache*` / `dataDir*`：app 里叫这些名字的几乎都是
-///   `createTemp` 出来的一次性目录、某个视频自己的缓存目录、某个区域目录本身，不是
-///   数据根。缓存 / 临时根用取根函数的写法（`…RootDirectory()).path, 'x'`）照样会被
-///   抓到；而那两种根整根都是缓存（`StorageRootId.wholeRootIsCache`），里面没登记的
-///   东西按登记表就是纯缓存，不存在「漏登记所以归类错」。
-/// - 字面量后面紧跟 `:` 的是 map 的下一个键（`'documents': docs.path, 'support': …`），
-///   不是路径段。
-final RegExp kPersistentRootLiteralDerivation = RegExp(
-  r'(?:\b(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|appDir|appDoc|'
-  r'platformDocuments)\w*|\w*Root(?:Directory)?\(\)\))'
-  r"""\.path(?:,\s*['"]|\}/)([A-Za-z0-9_.\-]+)(?![A-Za-z0-9_.\-])(?!['"]\s*:)""",
+const String _persistentRootName =
+    r'_?(?:[sS]upport|[dD]oc(?:s|uments)?|[dD]atabaseDir|appDir|appDoc|'
+    r'platformDocuments|dataDir)\w*';
+const String _cacheRootName = r'_?(?:[tT]emp|[tT]mp|[cC]ache)\w*';
+const String _cacheRootAccessor =
+    r'(?:getTemporaryDirectory|getApplicationCacheDirectory|'
+    r'tempRootDirectory|appCacheRootDirectory)\(\)';
+const String _rootAccessor =
+    r'(?:\w*Root(?:Directory)?|get(?:ApplicationSupport|ApplicationDocuments|'
+    r'Temporary|ApplicationCache)Directory)\(\)';
+const String _segmentSeparator =
+    r'(?:,\s*|\}/|\}\$\{(?:Platform\.pathSeparator|p\.separator)\}|'
+    r'\s*\+\s*(?:Platform\.pathSeparator\s*\+\s*)?)';
+const String _namedConstant =
+    r'(?:\w+\.)?(?:_?k[A-Z]\w*|\w*(?:Dir|Directory|File|Folder)Name)';
+const String _quote = '[\'"]';
+
+/// 倒数第 2 组 = 字面量段，最后一组 = 命名常量段。
+const String _segment =
+    '(?:(?:$_quote/?|(?<=[/}]))'
+    r'([A-Za-z0-9_.\-]+)(?![A-Za-z0-9_.\-])'
+    '(?!$_quote'
+    r'\s*:)'
+    r'|(?:(?<=[/}])\$\{?)?'
+    '($_namedConstant)'
+    r'(?![\w(.]))';
+
+final RegExp _identifierDerivation = RegExp(
+  r'\b(\w+)\.path'
+  '$_segmentSeparator$_segment',
 );
+final RegExp _inlineAccessorDerivation = RegExp(
+  '($_rootAccessor)'
+  r'\)?\.path'
+  '$_segmentSeparator$_segment',
+);
+final RegExp _persistentRootNameOnly = RegExp('^$_persistentRootName\$');
+final RegExp _cacheRootNameOnly = RegExp('^$_cacheRootName\$');
+final RegExp _cacheRootAccessorOnly = RegExp('^$_cacheRootAccessor\$');
+const String _nonRootEvidence =
+    r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\()';
+
+/// 字面量后面紧跟插值，或隔着一对相邻字面量的引号紧跟插值。
+final RegExp _runtimeNameTail = RegExp('(?:$_quote\\s*$_quote)?\\\$');
+
+typedef _RootVariable = ({bool root, bool cache, bool exempt});
+
+/// [code] 里的全部「根 + 路径段」派生点（判据见上），返回每处的路径段。
+Set<String> rootDerivationsIn(String code) {
+  final Set<String> out = <String>{};
+  void consider(RegExpMatch m, {required bool cacheRoot}) {
+    final String? literal = m.group(m.groupCount - 1);
+    final String segment = literal ?? m.group(m.groupCount)!;
+    final bool runtimeName =
+        literal != null && _runtimeNameTail.matchAsPrefix(code, m.end) != null;
+    if (runtimeName && cacheRoot) return;
+    out.add(segment);
+  }
+
+  for (final RegExpMatch m in _inlineAccessorDerivation.allMatches(code)) {
+    consider(m, cacheRoot: _cacheRootAccessorOnly.hasMatch(m.group(1)!));
+  }
+  final Map<String, _RootVariable> variables = <String, _RootVariable>{};
+  for (final RegExpMatch m in _identifierDerivation.allMatches(code)) {
+    final String name = m.group(1)!;
+    final _RootVariable v = variables[name] ??= _classifyVariable(code, name);
+    if (!v.root || v.exempt) continue;
+    consider(m, cacheRoot: v.cache);
+  }
+  return out;
+}
+
+_RootVariable _classifyVariable(String code, String name) {
+  final String escaped = RegExp.escape(name);
+  final RegExpMatch? bound = RegExp(
+    '\\b$escaped\\s*=(?!=)\\s*(?:await\\s+)?(?:\\w+\\.)*($_rootAccessor)\\s*;',
+  ).firstMatch(code);
+  final bool persistentName = _persistentRootNameOnly.hasMatch(name);
+  final bool cacheName = _cacheRootNameOnly.hasMatch(name);
+  return (
+    root: persistentName || cacheName || bound != null,
+    cache:
+        !persistentName &&
+        (cacheName ||
+            (bound != null &&
+                _cacheRootAccessorOnly.hasMatch(bound.group(1)!))),
+    exempt: RegExp(
+      '\\b$escaped\\s*=(?!=)[^;]*?$_nonRootEvidence',
+    ).hasMatch(code),
+  );
+}
 
 /// 路径构造的上下文：字面量前 120 个字符里出现过它，才算「在拼路径」。
 final RegExp _pathContext = RegExp(
@@ -67,22 +169,21 @@ String codeOf(File file) => file
 
 String posixPath(File file) => file.path.replaceAll(r'\', '/');
 
-/// 每个文件里「数据根 `.path` + 字面量」拼出来的第一段名字。[pattern] 的第 1 组是
-/// 那个名字（默认 [kRootLiteralDerivation]）。
-Map<String, Set<String>> rootLiteralDerivations(
-  Iterable<File> sources, {
-  RegExp? pattern,
-}) {
-  final RegExp re = pattern ?? kRootLiteralDerivation;
+/// 每个文件里的「根 + 路径段」派生点（[rootDerivationsIn]）。
+Map<String, Set<String>> rootDerivations(Iterable<File> sources) {
   final Map<String, Set<String>> out = <String, Set<String>>{};
   for (final File f in sources) {
-    final String code = codeOf(f);
-    for (final RegExpMatch m in re.allMatches(code)) {
-      (out[posixPath(f)] ??= <String>{}).add(m.group(1)!);
-    }
+    final Set<String> hits = rootDerivationsIn(codeOf(f));
+    if (hits.isNotEmpty) out[posixPath(f)] = hits;
   }
   return out;
 }
+
+/// 直接调平台接口取 Application Support 目录的文件（应当只有 `AppPaths` 自己）。
+List<String> directPlatformSupportCalls(Iterable<File> sources) => <String>[
+  for (final File f in sources)
+    if (codeOf(f).contains('getApplicationSupportDirectory(')) posixPath(f),
+];
 
 /// 每个文件里在路径构造上下文中手写出来的登记区域名（[areaNames] 来自登记表）。
 /// [registryFiles]（登记表自己的定义文件）不算。
@@ -108,8 +209,8 @@ Map<String, Set<String>> registeredNameLiterals(
   return out;
 }
 
-/// 棘轮的两个方向：[actual] 里基线没有的 = 新增（要拦）；[baseline] 里 [actual] 已经
-/// 没有的 = 迁走了却没收紧基线（也要红，否则腾出来的额度会被新的字面量悄悄用掉）。
+/// 清单的两个方向：[actual] 里清单没有的 = 新增（要拦）；[baseline] 里 [actual] 已经
+/// 没有的 = 迁走了却没收紧清单（也要红，否则腾出来的额度会被新的字面量悄悄用掉）。
 ({Map<String, Set<String>> added, Map<String, Set<String>> stale}) ratchetDiff({
   required Map<String, Set<String>> actual,
   required Map<String, Set<String>> baseline,

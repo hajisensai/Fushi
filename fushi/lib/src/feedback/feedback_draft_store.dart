@@ -53,7 +53,7 @@ class FeedbackDraftStore {
     p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'draft'),
   );
 
-  Directory get _tmp => Directory(
+  Directory get _staging => Directory(
     p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'draft.tmp'),
   );
 
@@ -103,18 +103,18 @@ class FeedbackDraftStore {
 
   /// 整份覆盖写入。
   Future<void> write(FeedbackComposeDraft draft) => _serial(() async {
-    final Directory tmp = _tmp;
-    if (tmp.existsSync()) await tmp.delete(recursive: true);
-    await tmp.create(recursive: true);
+    final Directory staging = _staging;
+    if (staging.existsSync()) await staging.delete(recursive: true);
+    await staging.create(recursive: true);
     final List<String> names = <String>[];
     for (int i = 0; i < draft.screenshots.length; i++) {
       final String name = 'shot_$i.img';
       await File(
-        p.join(tmp.path, name),
+        p.join(staging.path, name),
       ).writeAsBytes(draft.screenshots[i], flush: true);
       names.add(name);
     }
-    await File(p.join(tmp.path, 'draft.json')).writeAsString(
+    await File(p.join(staging.path, 'draft.json')).writeAsString(
       jsonEncode(<String, dynamic>{
         'version': 1,
         'category': draft.category.wire,
@@ -131,12 +131,12 @@ class FeedbackDraftStore {
     );
     final Directory target = dir;
     if (target.existsSync()) await target.delete(recursive: true);
-    await tmp.rename(target.path);
+    await staging.rename(target.path);
   });
 
   /// 删掉草稿（提交成功 / 用户丢弃 / 内容清空）。
   Future<void> clear() => _serial(() async {
-    for (final Directory d in <Directory>[dir, _tmp]) {
+    for (final Directory d in <Directory>[dir, _staging]) {
       if (d.existsSync()) await d.delete(recursive: true);
     }
   });

@@ -23,7 +23,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' as legacy show Theme;
 import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';
@@ -56,6 +55,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/update_check_cache.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 part 'update_checker_net.dart';
 part 'update_checker_download.dart';

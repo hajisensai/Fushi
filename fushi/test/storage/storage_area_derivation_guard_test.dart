@@ -19,10 +19,15 @@ import '../helpers/storage_derivation_scan.dart';
 ///  1. documents 根的三种手拼写法：**零容忍**（迁完了，一处都不该再有）；
 ///  2. 已登记区域的目录名不许在登记表之外的路径构造里手写：从登记表**派生**出要查的
 ///     名字，新登记一个区域自动纳入；存量只减不增；
-///  3. 持久数据根（documents / support / 平台 support）下「根 + 字面量」的派生点：
-///     **零容忍、没有基线**（拍板台 design-arch-b1-storage-areas 把存量全部登记成了
-///     区域，原来那份只减不增的棘轮清单已经清空并删除）；
-///  4. 生产迁移入口确实把登记表派生的白名单接给了迁移引擎。
+///  3. 「根 + 路径段」的派生点（判据见 `storage_derivation_scan.dart` 的
+///     [rootDerivationsIn]，与 fushi_server 的守卫是**同一条**）：除了
+///     [_pendingLayoutMigration] 里那几处「登记要先改布局」的，一处都不许有；
+///  4. 平台 Application Support 目录只经 `AppPaths.platformSupportRootDirectory` 取
+///     （测试 / 隔离运行模式下它落在测试根里）；
+///  5. 生产迁移入口确实把登记表派生的白名单接给了迁移引擎。
+///
+/// 第 3 层是词法守卫：根经名字不像根的形参传下去再拼的写法它认不出，那要靠取根函数的
+/// 返回类型封堵（另一条流）。
 void main() {
   const List<String> scanRoots = <String>[
     'lib',
@@ -96,21 +101,164 @@ void main() {
     );
   });
 
-  test('持久数据根下没有任何手拼字面量的派生点（零容忍，没有基线）', () {
+  group('判据本身（app 与 fushi_server 共用的那一条）', () {
+    Set<String> hits(String code) => rootDerivationsIn(code);
+
+    test('根变量 / 取根调用后面拼字面量', () {
+      expect(hits("p.join(support.path, 'x_dir')"), <String>{'x_dir'});
+      expect(hits(r"'${docs.path}/y_dir'"), <String>{'y_dir'});
+      expect(
+        hits("p.join((await AppPaths.supportRootDirectory()).path, 'z')"),
+        <String>{'z'},
+      );
+      expect(hits("File(p.join(_supportRoot.path, 'state.json'))"), <String>{
+        'state.json',
+      });
+      expect(hits("p.join(paths.temp.path, 'work')"), <String>{'work'});
+      expect(hits("p.join(dataDir.path, 'sync-x')"), <String>{'sync-x'});
+    });
+
+    test('用平台分隔符、字符串相加拼出来的同样算', () {
+      expect(
+        hits(
+          r"'${appModel.appDirectory.path}${Platform.pathSeparator}adblock'",
+        ),
+        <String>{'adblock'},
+      );
+      expect(hits("support.path + '/joined'"), <String>{'joined'});
+      expect(
+        hits("support.path + Platform.pathSeparator + 'joined2'"),
+        <String>{'joined2'},
+      );
+    });
+
+    test('把字面量换成命名常量绕不过去', () {
+      expect(hits('p.join(support.path, _kExtensionDirName)'), <String>{
+        '_kExtensionDirName',
+      });
+      expect(hits(r"File('${appDir.path}/$_kStateFileName')"), <String>{
+        '_kStateFileName',
+      });
+      expect(
+        hits(r"Directory('${appDir.path}/${AppPaths.metricKitDirectoryName}')"),
+        <String>{'AppPaths.metricKitDirectoryName'},
+      );
+      expect(hits('p.join(supportRoot.path, recordFileName)'), <String>{
+        'recordFileName',
+      });
+    });
+
+    test('由取根调用绑定的变量不论叫什么都算根', () {
+      expect(
+        hits(
+          'final Directory root = await AppPaths.supportRootDirectory();\n'
+          r"return Directory('${root.path}${Platform.pathSeparator}backdrop');",
+        ),
+        <String>{'backdrop'},
+      );
+      expect(
+        hits(
+          'final Directory dir = await getTemporaryDirectory();\n'
+          "final String out = p.join(dir.path, 'fixed.aac');",
+        ),
+        <String>{'fixed.aac'},
+      );
+    });
+
+    test('有证据不是根的变量：绑定自 createTemp / 区域接口', () {
+      expect(
+        hits(
+          "final Directory tmp = createSourceScanTempDir('scan_');\n"
+          "final Directory root = Directory(p.join(tmp.path, 'volume'));",
+        ),
+        isEmpty,
+      );
+      expect(
+        hits(
+          "final Directory tempDir = await Directory.systemTemp.createTemp('x');\n"
+          "final File f = File(p.join(tempDir.path, 'cover.jpg'));",
+        ),
+        isEmpty,
+      );
+      expect(
+        hits(
+          'final Directory cacheDir = await AppPaths.areaDirectory(area);\n'
+          "final File f = File(p.join(cacheDir.path, 'index.json'));",
+        ),
+        isEmpty,
+      );
+    });
+
+    test('运行时拼名字的条目：缓存根下不算，持久根下照样算', () {
+      expect(hits(r"p.join(tempDir.path, 'clip_$stamp.aac')"), isEmpty);
+      expect(
+        hits(
+          'final Directory dir = await getTemporaryDirectory();\n'
+          r"p.join(dir.path, 'frame_${now}.jpg');",
+        ),
+        isEmpty,
+      );
+      expect(hits(r"p.join(support.path, 'local_$stamp.db')"), <String>{
+        'local_',
+      });
+      expect(
+        hits(
+          'final Directory temp = await getTemporaryDirectory();\n'
+          r"'${temp.path}/work_' '${DateTime.now().microsecondsSinceEpoch}'",
+        ),
+        isEmpty,
+      );
+      // 缓存根下名字固定的目录照样要登记。
+      expect(hits("p.join(tempDir.path, 'fixed_dir', name)"), <String>{
+        'fixed_dir',
+      });
+    });
+
+    test('map 的下一个键、区域接口、函数调用都不是路径段', () {
+      expect(hits("'documents': docs.path, 'support': support.path,"), isEmpty);
+      expect(hits('AREA.pathUnder(support.path)'), isEmpty);
+      expect(hits('p.join(support.path, nameFor(id))'), isEmpty);
+    });
+  });
+
+  test('没有不经登记表从数据根手拼的目录 / 状态文件', () {
+    final ({Map<String, Set<String>> added, Map<String, Set<String>> stale})
+    diff = ratchetDiff(
+      actual: rootDerivations(sources),
+      baseline: _pendingLayoutMigration,
+    );
     expect(
-      rootLiteralDerivations(
-        sources,
-        pattern: kPersistentRootLiteralDerivation,
-      ),
+      diff.added,
       isEmpty,
       reason:
-          '数据根（documents / support / 平台 support）下的目录或状态文件必须先登记成'
-          '区域（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
-          'EngineStorageArea，写明类目、性质与可删性），再用 AppPaths.areaDirectory / '
-          'area.pathUnder(根路径) 取路径。手拼字面量的目录不在登记表里：存储页会把它'
-          '归进「数据库 · 只读」，迁移 / 清理也不认识它。这里没有基线可加。',
+          '数据根下的目录或状态文件必须先登记成区域（app_storage_areas.dart 的 '
+          'AppStorageArea / fushi_engine 的 EngineStorageArea、HostSubsystemArea，'
+          '写明类目、性质与可删性），再用 AppPaths.areaDirectory / area.pathUnder(根路径) '
+          '取路径。手拼的目录不在登记表里：存储页会把它归进「数据库 · 只读」，迁移 / 清理'
+          '也不认识它。区域内部的目录别起根的名字（见判据说明）。'
+          '_pendingLayoutMigration 不是可以往里加的基线：${diff.added}',
+    );
+    expect(
+      diff.stale,
+      isEmpty,
+      reason: '已经迁走，从 _pendingLayoutMigration 里删掉：${diff.stale}',
     );
   });
+
+  test(
+    '平台 Application Support 目录只经 AppPaths.platformSupportRootDirectory 取',
+    () {
+      expect(
+        directPlatformSupportCalls(sources),
+        <String>['lib/src/storage/app_paths.dart'],
+        reason:
+            '直接调 getApplicationSupportDirectory() 会绕过测试根：测试 / 隔离运行模式下'
+            '读写到开发者 / 用户真实的 Application Support。改用 '
+            'AppPaths.platformSupportRootDirectory() 或 '
+            'AppPaths.areaDirectory(<平台 support 下的区域>)。',
+      );
+    },
+  );
 
   test('历史 `/` 拼接形态的调用点只减不增（路径存储格式统一前的冻结形态）', () {
     final Map<String, int> actual = <String, int>{};
@@ -160,4 +308,19 @@ const Map<String, Set<String>> _registeredNameBaseline = <String, Set<String>>{
   '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart': <String>{
     'audiobooks',
   },
+};
+
+/// 持久数据根下**运行时拼名字**的条目：没有固定名字，登记不了；要登记得先把它们收进
+/// 一个登记过的目录，那是改磁盘布局（归发版前那一次迁移）。在那之前它们留在存储页的
+/// 「数据库 · 只读」里。这不是基线：只许减，不许加（加 = 又多了一处登记不了的布局）。
+///
+/// - `local_audio_library_store.dart`：`<support>/local_audio_<时间戳>.db`（本地音频库，
+///   文件名带导入时间戳）。
+/// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标
+///   的导出副本，每个预设一个文件）。
+const Map<String, Set<String>> _pendingLayoutMigration = <String, Set<String>>{
+  '../packages/fushi_engine/lib/sync/local_audio_library_store.dart': <String>{
+    'local_audio_',
+  },
+  'lib/src/utils/misc/app_icon_preferences.dart': <String>{'window_icon_'},
 };

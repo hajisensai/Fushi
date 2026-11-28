@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/accent_logo_image.dart';
 import 'package:fushi/src/utils/misc/logo_accent_tint.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 图标预设偏好键（与已有 Android 切换共用同一 key）。
 const String iconPresetPrefKey = 'app_icon_preset';
@@ -178,7 +179,7 @@ Future<String> exportPresetIconToFile(String presetKey) async {
 Future<String> persistCustomIconFile(String sourcePath) async {
   final Directory dir = await AppPaths.platformSupportRootDirectory();
   // 固定单一落点：原生 WIC 按内容解码不依赖扩展名，固定路径避免换图时残留孤儿文件。
-  final File dest = File('${dir.path}/window_icon_custom.png');
+  final File dest = File(AppStorageArea.windowIconCustom.pathUnder(dir.path));
   await File(sourcePath).copy(dest.path);
   return dest.path;
 }

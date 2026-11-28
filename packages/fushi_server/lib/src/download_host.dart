@@ -61,6 +61,7 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 class ServerDownloadHost implements HostDownloadHost {
   ServerDownloadHost({
@@ -175,8 +176,7 @@ class ServerDownloadHost implements HostDownloadHost {
     return locateBundledLibrary(torrentLibraryName());
   }
 
-  Directory get downloadRoot =>
-      Directory(p.join(paths.documents.path, 'downloads'));
+  Directory get downloadRoot => paths.area(ServerStorageArea.downloads);
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。内置引擎的
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
@@ -426,8 +426,8 @@ class ServerDownloadHost implements HostDownloadHost {
       subtitleAligner: serverSubtitleAligner(prefs),
       backendResolver: _resolveBackend,
       scrapeCoordinator: scrape.coordinator,
-      manualTorrentDirectory: Directory(
-        p.join(paths.support.path, 'manual_torrents'),
+      manualTorrentDirectory: paths.area(
+        kServerHostAreas[HostSubsystemArea.manualTorrents],
       ),
       workerId: 'fushi-server-${identity.deviceId}',
       pollInterval: pollInterval,

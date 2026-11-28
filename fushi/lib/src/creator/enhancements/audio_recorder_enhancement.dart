@@ -57,11 +57,9 @@ class AudioRecorderEnhancement extends AudioEnhancement {
 
     String tempTimestamp = DateFormat('yyyyMMddTkkmmss').format(DateTime.now());
 
-    Directory tempTimestampDirectory = Directory(
-      '$tempAudioPath/$tempTimestamp',
-    );
-    tempTimestampDirectory.createSync(recursive: true);
-    String tempFilePath = '${tempTimestampDirectory.path}/audio.m4a';
+    Directory recordingDirectory = Directory('$tempAudioPath/$tempTimestamp');
+    recordingDirectory.createSync(recursive: true);
+    String tempFilePath = '${recordingDirectory.path}/audio.m4a';
     if (context.mounted) {
       await showAppDialog<File?>(
         context: context,

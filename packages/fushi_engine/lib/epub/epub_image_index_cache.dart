@@ -80,10 +80,10 @@ const Duration kEpubImageIndexOrphanTmpAge = Duration(minutes: 10);
 /// 缓存目录 [cacheDir] 的占用：缓存条目的个数与字节数。**不含锁文件**——它是缓存的
 /// 互斥协议本身，不是一条缓存（见 [_withCacheDirLock]）。目录不存在 = 空。同步执行，
 /// 供后台 isolate 调用。
-({int count, int bytes}) measureEpubImageIndexCache(Directory cacheDir) {
+({int count, int bytes}) measureEpubImageIndexCache(Directory indexDir) {
   int count = 0;
   int bytes = 0;
-  for (final File file in _cacheEntriesIn(cacheDir)) {
+  for (final File file in _cacheEntriesIn(indexDir)) {
     count++;
     bytes += file.statSync().size;
   }
@@ -109,17 +109,17 @@ class EpubImageIndexClearResult {
 /// 旧锁的读者不再互斥。写到一半的临时文件只回收孤儿（[kEpubImageIndexOrphanTmpAge]）。
 ///
 /// 删掉的只是派生缓存，下次读插图表时现算并写回。同步执行，供后台 isolate 调用。
-EpubImageIndexClearResult clearEpubImageIndexCache(Directory cacheDir) {
-  if (!cacheDir.existsSync()) {
+EpubImageIndexClearResult clearEpubImageIndexCache(Directory indexDir) {
+  if (!indexDir.existsSync()) {
     return const EpubImageIndexClearResult(deleted: 0);
   }
-  return _withCacheDirLock(cacheDir, FileLock.blockingExclusive, () {
+  return _withCacheDirLock(indexDir, FileLock.blockingExclusive, () {
     final DateTime orphanBefore = DateTime.now().subtract(
       kEpubImageIndexOrphanTmpAge,
     );
     int deleted = 0;
     final List<String> failures = <String>[];
-    for (final File file in _cacheEntriesIn(cacheDir)) {
+    for (final File file in _cacheEntriesIn(indexDir)) {
       try {
         if (file.path.endsWith(_kTmpSuffix) &&
             file.statSync().modified.isAfter(orphanBefore)) {
@@ -139,10 +139,10 @@ const String _kTmpSuffix = '.tmp';
 
 /// [cacheDir] 里属于缓存的文件：`<sha1>.json` 与写入用的临时文件。锁文件、以及目录里
 /// 任何别的东西（不是本缓存写的）都不算。
-List<File> _cacheEntriesIn(Directory cacheDir) {
-  if (!cacheDir.existsSync()) return const <File>[];
+List<File> _cacheEntriesIn(Directory indexDir) {
+  if (!indexDir.existsSync()) return const <File>[];
   return <File>[
-    for (final FileSystemEntity e in cacheDir.listSync(followLinks: false))
+    for (final FileSystemEntity e in indexDir.listSync(followLinks: false))
       if (e is File &&
           p.basename(e.path) != kEpubImageIndexLockFileName &&
           (e.path.endsWith('.json') || e.path.endsWith(_kTmpSuffix)))
@@ -284,8 +284,8 @@ List<EpubImageRef>? _readCache(
 /// 缓存目录 [cacheDir] 的锁文件。整个缓存目录一把锁：临界区只有读一份 JSON、一次
 /// rename 或一次清空，书与书之间的争用可以忽略，也免得每本书多留一个锁文件、删书时
 /// 还要管它。
-File _lockFileIn(Directory cacheDir) =>
-    File(p.join(cacheDir.path, kEpubImageIndexLockFileName));
+File _lockFileIn(Directory indexDir) =>
+    File(p.join(indexDir.path, kEpubImageIndexLockFileName));
 
 /// 在缓存目录锁里执行 [body]：读者持共享锁（[FileLock.blockingShared]），替换 / 删除
 /// 持排他锁（[FileLock.blockingExclusive]）。
@@ -303,9 +303,9 @@ File _lockFileIn(Directory cacheDir) =>
 T _withCacheLock<T>(File cacheFile, FileLock mode, T Function() body) =>
     _withCacheDirLock(cacheFile.parent, mode, body);
 
-T _withCacheDirLock<T>(Directory cacheDir, FileLock mode, T Function() body) {
+T _withCacheDirLock<T>(Directory indexDir, FileLock mode, T Function() body) {
   final RandomAccessFile lock = _lockFileIn(
-    cacheDir,
+    indexDir,
   ).openSync(mode: FileMode.append);
   try {
     lock.lockSync(mode);

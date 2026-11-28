@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// TODO-1000：浏览器扩展「安装助手」。自建 MV3 扩展没有真·一键（浏览器封了商店外侧载），
 /// 助手把随 app 打包的扩展解压到磁盘 + 给出「开发者模式 → 加载已解压 → 粘贴路径」引导。
@@ -116,21 +117,19 @@ String? parseBrowserExtensionBuild(String defaultsJs) {
   return m?.group(1);
 }
 
-/// 解压目标目录名。改名（Hibiki → Fushi）时这里是最后一处硬编码旧名。
-const String _kExtensionDirName = 'fushi-browser-extension';
-
-/// 改名前的解压目录名。**不得删除对它的维护**：浏览器的「加载已解压的扩展程序」
-/// 按**绝对路径**记住扩展，老用户的 Chrome/Edge 里那份仍指着这个目录。只改新名会让
-/// 他们的扩展路径失效，且「目录不存在就不刷新」的门会让旧副本永远停在改名当天的版本
-/// （BUG-726 的老病复发）。策略：新安装只写新名，旧目录**存在才维护、绝不新建**，
-/// 随用户自然淘汰。
-const String _kLegacyExtensionDirName = 'hibiki-browser-extension';
+// 解压目录名登记在 `AppStorageArea.browserExtension`：现名 `fushi-browser-extension`，
+// 存量旧名 `hibiki-browser-extension`（Hibiki → Fushi 改名前的解压目录）。
+//
+// **不得删除对旧目录的维护**：浏览器的「加载已解压的扩展程序」按**绝对路径**记住扩展，
+// 老用户的 Chrome/Edge 里那份仍指着旧目录。只改新名会让他们的扩展路径失效，且「目录
+// 不存在就不刷新」的门会让旧副本永远停在改名当天的版本（BUG-726 的老病复发）。策略：
+// 新安装只写新名，旧目录**存在才维护、绝不新建**，随用户自然淘汰。
 
 /// 把随 app 打包的扩展文件解压到 `<appSupport>/fushi-browser-extension/`，返回该目录
 /// 绝对路径（供用户在浏览器「加载已解压的扩展程序」时粘贴）。每次调用覆盖写入，保证与
 /// app 内置版本一致（升级即刷新）。父目录见 [browserExtensionSupportRoot]。
 ///
-/// 旧目录（[_kLegacyExtensionDirName]）已存在时一并覆盖写入，保证老用户浏览器里那份
+/// 旧目录（[_legacyExtensionDestDir]）已存在时一并覆盖写入，保证老用户浏览器里那份
 /// 跟着更新，不因改名停更。
 ///
 /// TODO-1087：传入 [serverConfig] 时，用其真值重写解压出的 `fushi-defaults.js`，
@@ -209,12 +208,14 @@ Future<Directory> browserExtensionSupportRoot({
 
 Future<Directory> _extensionDestDir() async {
   final Directory support = await browserExtensionSupportRoot();
-  return Directory(p.join(support.path, _kExtensionDirName));
+  return Directory(AppStorageArea.browserExtension.pathUnder(support.path));
 }
 
 Future<Directory> _legacyExtensionDestDir() async {
   final Directory support = await browserExtensionSupportRoot();
-  return Directory(p.join(support.path, _kLegacyExtensionDirName));
+  return Directory(
+    AppStorageArea.browserExtension.legacyPathsUnder(support.path).single,
+  );
 }
 
 /// 读出随 app 打包的全部扩展资产（相对路径 → 字节）。
@@ -251,7 +252,7 @@ String? _bundledFingerprintCache;
 /// 当前内置版本。此前该副本只在用户手动跑「安装扩展」助手时写入，app 升级从不刷新——
 /// 用户浏览器里的扩展弹窗永远停在安装当天的旧版（BUG-621/688 修了也到不了浏览器）。
 ///
-/// 改名后同时检查旧目录 [_kLegacyExtensionDirName]：老用户浏览器仍按绝对路径指着它，
+/// 改名后同时检查旧目录（[_legacyExtensionDestDir]）：老用户浏览器仍按绝对路径指着它，
 /// 不一并刷新就等于对他们复发 BUG-726。两个目录各自独立判断陈旧、各自重解压。
 ///
 /// - 两个副本目录都不存在（用户从没装过扩展）→ 不落盘、返回 false；

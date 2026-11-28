@@ -17,7 +17,7 @@ AnkiSyncSession? get sharedAnkiSyncSession {
   final String? exe = resolveFushiAnkiSyncExecutable();
   if (exe == null) return null;
   return _session = AnkiSyncSession(
-    root: () => AppPaths.areaDirectory(AppStorageArea.ankiSync),
+    root: () => AppPaths.areaDirectory(EngineStorageArea.ankiSync),
     startClient: () => FushiAnkiSyncClient.start(exe),
   );
 }

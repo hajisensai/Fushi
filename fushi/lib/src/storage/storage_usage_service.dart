@@ -253,9 +253,22 @@ int _pathsSizeSync(final List<String> paths) {
 ///
 /// 子项之和恒等于整树之和（根目录自身不占字节），所以类目总量直接由子项求和得出，
 /// 不再额外扫一遍整树。
+///
+/// 根是单个文件（登记成区域的状态文件）时，它自己就是唯一的子项。
 List<StorageChild> _childrenSync(final String root) {
   final Directory dir = Directory(root);
-  if (!dir.existsSync()) return const <StorageChild>[];
+  if (!dir.existsSync()) {
+    final File file = File(root);
+    if (!file.existsSync()) return const <StorageChild>[];
+    return <StorageChild>[
+      StorageChild(
+        path: root,
+        label: p.basename(root),
+        bytes: directorySizeSync(root),
+        isFile: true,
+      ),
+    ];
+  }
   List<FileSystemEntity> children;
   try {
     children = dir.listSync(followLinks: false);
@@ -587,11 +600,14 @@ StorageArea? _areaOfChild(
   final Map<String, StorageArea> areaRoots,
   final StorageChild child,
 ) {
+  // 单文件区域：区域根自己就是那个子项（见 [_childrenSync]）。
   final String parent = p.dirname(child.path);
-  final StorageArea? direct = areaRoots[parent];
+  final StorageArea? direct = areaRoots[parent] ?? areaRoots[child.path];
   if (direct != null) return direct;
   for (final MapEntry<String, StorageArea> root in areaRoots.entries) {
-    if (p.equals(root.key, parent)) return root.value;
+    if (p.equals(root.key, parent) || p.equals(root.key, child.path)) {
+      return root.value;
+    }
   }
   return null;
 }

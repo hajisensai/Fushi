@@ -2215,15 +2215,15 @@ abstract final class PreviousExitLog {
   /// [collector] 只给测试替换收集实现（免得在开发机上读走真实的崩溃摘要文件）。
   static Future<void> foldIntoErrorLog({
     @visibleForTesting
-    Future<List<ExitReportEntry>> Function(Directory appDir)? collector,
+    Future<List<ExitReportEntry>> Function(Directory diagnosticsDir)? collector,
   }) async {
     try {
-      final Directory? appDir = ErrorLogService.instance.appDirectory;
-      if (appDir == null) return;
+      final Directory? diagnosticsDir = ErrorLogService.instance.appDirectory;
+      if (diagnosticsDir == null) return;
       final List<ExitReportEntry> entries = collector != null
-          ? await collector(appDir)
+          ? await collector(diagnosticsDir)
           : await collect(
-              appDir: appDir,
+              diagnosticsDir: diagnosticsDir,
               version: fushiRunningCodeVersion ?? kUnknownSessionVersion,
             );
       final String? previousVersion = _previous?.version;
@@ -2264,7 +2264,7 @@ abstract final class PreviousExitLog {
   /// 可注入的收集实现（测试缝）。平台开关与各来源的位置都可替换。
   @visibleForTesting
   static Future<List<ExitReportEntry>> collect({
-    required Directory appDir,
+    required Directory diagnosticsDir,
     required String version,
     bool? isAndroid,
     bool? isWindows,
@@ -2286,11 +2286,13 @@ abstract final class PreviousExitLog {
     // 启动早期（复习同步等长活动开跑之前）收走上次进程留下的活动面包屑；严重级等下面
     // 会话判定出来后统一定（[describeActivityBreadcrumb]）。
     final List<ActivityBreadcrumbRecord> breadcrumbs = takeActivityBreadcrumbs(
-      appDir,
+      diagnosticsDir,
     );
 
     final SessionMarker marker = SessionMarker(
-      File('${appDir.path}${Platform.pathSeparator}session_marker.json'),
+      File(
+        '${diagnosticsDir.path}${Platform.pathSeparator}session_marker.json',
+      ),
       pid: pid,
       version: version,
     );
@@ -2410,7 +2412,7 @@ abstract final class PreviousExitLog {
           macProcessName ??
           File(Platform.resolvedExecutable).uri.pathSegments.last;
       final _ExitReportState state = _ExitReportState(
-        File('${appDir.path}/$_kExitReportStateFileName'),
+        File('${diagnosticsDir.path}/$_kExitReportStateFileName'),
       );
       final int seen = state.readMacSeenAt();
       // 只收上次会话启动之后的报告：更早的属于更早的进程，不是「上次怎么没的」
@@ -2484,7 +2486,9 @@ abstract final class PreviousExitLog {
     if (isIOS ?? Platform.isIOS) {
       final Directory dir =
           iosMetricKitDir ??
-          Directory('${appDir.path}/${AppPaths.metricKitDirectoryName}');
+          Directory(
+            '${diagnosticsDir.path}/${AppPaths.metricKitDirectoryName}',
+          );
       if (dir.existsSync()) {
         final List<File> files =
             dir

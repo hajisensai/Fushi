@@ -20,8 +20,9 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 /// 内容哈希缓存在某个**缓存目录**下的落盘文件名（app 传平台缓存目录、无头服务端
 /// 传 `<data_dir>/tmp`）。缓存是纯派生数据，不放数据根 / support 根，免得被备份或
 /// 「更改数据位置」带走。
-File contentHashCacheFile(Directory cacheRoot) =>
-    File('${cacheRoot.path}${Platform.pathSeparator}content_hash_cache.json');
+File contentHashCacheFile(Directory jobsDirectory) => File(
+  '${jobsDirectory.path}${Platform.pathSeparator}content_hash_cache.json',
+);
 
 /// 一份文件在某一刻的内容指纹。
 class FileContentFingerprint {

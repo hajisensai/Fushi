@@ -138,7 +138,7 @@ class LeaderboardStore {
 
   File get file => File(
     p.join(
-      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      EngineStorageArea.leaderboard.pathUnder(supportRoot.path),
       'profile_$profileId.json',
     ),
   );
@@ -149,7 +149,7 @@ class LeaderboardStore {
   /// 与账户文件同目录：同样不进偏好表、不进备份（「本机」标记）。
   File get signedInMarker => File(
     p.join(
-      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      EngineStorageArea.leaderboard.pathUnder(supportRoot.path),
       'profile_$profileId.signed_in',
     ),
   );
@@ -172,7 +172,7 @@ class LeaderboardStore {
   /// 代表 Profile（`leaderboardUnattributedOwner`，BUG-2870）。
   static Future<Set<int>> uploadingProfileIds(Directory supportRoot) async {
     final Directory dir = Directory(
-      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      EngineStorageArea.leaderboard.pathUnder(supportRoot.path),
     );
     if (!await dir.exists()) return <int>{};
     final Set<int> out = <int>{};
@@ -231,7 +231,7 @@ class LeaderboardStore {
   /// 只含服务端公开给自己的字段，不含钥匙；与账户文件同目录、同样不进备份。
   File get selfCacheFile => File(
     p.join(
-      AppStorageArea.leaderboard.pathUnder(supportRoot.path),
+      EngineStorageArea.leaderboard.pathUnder(supportRoot.path),
       'profile_$profileId.self.json',
     ),
   );

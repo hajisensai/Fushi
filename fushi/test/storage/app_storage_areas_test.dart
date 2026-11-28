@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:fushi/src/storage/export_directory.dart'
     show kLegacyExportDirectoryName;
 
@@ -46,6 +47,7 @@ void main() {
       'music_downloads',
       'srs_backups',
       'inbox_imports',
+      'web_adblock',
     });
   });
 
@@ -62,6 +64,8 @@ void main() {
       'dictionaryImportWorkingDirectory',
       'recommended_pack',
       'onboarding_tutorial',
+      // 过滤规则缺了重新下，只有它不说明这里是书库。
+      'web_adblock',
     });
     expect(
       AppPaths.fushiOwnedDocumentsEntries.containsAll(
@@ -112,7 +116,7 @@ void main() {
       StorageCategoryId.subtitles: <String>{'video_subtitles'},
       StorageCategoryId.shaders: <String>{'mpv_shaders', 'mpv_scripts'},
       StorageCategoryId.customFonts: <String>{'custom_fonts'},
-      StorageCategoryId.web: <String>{'webArchive', 'browser'},
+      StorageCategoryId.web: <String>{'webArchive', 'browser', 'web_adblock'},
       StorageCategoryId.exports: <String>{
         'fushiExport',
         kLegacyExportDirectoryName,
@@ -267,6 +271,34 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'page_backdrop': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'card_source_relocation_v1.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'asr_models.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'youtube_stream_cache.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'library_sentinel.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'android_library_location.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      fushiDatabaseFileName: (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
     });
   });
 
@@ -296,29 +328,113 @@ void main() {
           StorageEntryDeletability.no,
         ),
         'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
+        'fushi-browser-extension': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'srs_starter_packs': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'shared_preferences.json': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'ankimobile_imported_expressions.json': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'window_icon_custom.png': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
+        'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
       },
     );
   });
 
   test('缓存根下登记的区域都是纯缓存', () {
+    expect(under(StorageRootId.appCache), <
+      String,
+      (StorageCategoryId, StorageEntryDeletability)
+    >{
+      'manga_upscale': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+      'music_analysis': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+      'fushidicts': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+      'updates': (StorageCategoryId.cache, StorageEntryDeletability.cacheBulk),
+      'music': (StorageCategoryId.cache, StorageEntryDeletability.cacheBulk),
+      'fushi_sync_obf': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+    });
     expect(
-      under(StorageRootId.appCache),
+      under(StorageRootId.temp),
       <String, (StorageCategoryId, StorageEntryDeletability)>{
-        'manga_upscale': (
+        'fushi_scratch': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
-        'music_analysis': (
+        'fushi_mining_tts': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
-        'fushidicts': (
+        'fushi_lookup_tts': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushi_srs_tts': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushi_timing_audio': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'widget_now_playing': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushi_share': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'srs_write_relay': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'srs_remote_media': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'import_staging': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'manga_stream_cache': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'clipboard_image': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'remote_cover_cache': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
       },
     );
-    expect(under(StorageRootId.temp), isEmpty);
   });
 
   test('区域级可删的只有这些（其余一律只读，条目级放开由所有者认领）', () {
@@ -333,29 +449,41 @@ void main() {
       'card_source_drafts',
       'ocr_models',
       'asr_jobs',
-      'manga_upscale',
-      'music_analysis',
-      'fushidicts',
+      // 缓存 / 临时根整根都是缓存：登记只是给目录一个名字，可删性与登记前
+      // （没登记的子项 = 纯缓存）一致。
+      for (final StorageRootId root in <StorageRootId>[
+        StorageRootId.appCache,
+        StorageRootId.temp,
+      ])
+        for (final StorageArea a in kAppStorageAreas.under(root))
+          a.relativePath,
     });
   });
 
-  test('进一键清缓存的区域：只有读写方不持有句柄、缺了就现算的纯缓存', () {
-    expect(
-      <String>{
-        for (final StorageArea a in kAppStorageAreas.areas)
-          if (a.entryDeletability == StorageEntryDeletability.cacheBulk)
-            a.relativePath,
-      },
-      <String>{'manga_upscale', 'music_analysis', 'fushidicts'},
-    );
+  test('进一键清缓存的区域全在整根都是缓存的根下，那里的区域也全都进', () {
+    // 持久根下的缓存（朗读合成缓存、插图索引…）有自己的删除协议，区域级只读、由所有者
+    // 逐条放开；缓存 / 临时根下的东西系统随时会清，登记前后都是纯缓存。
+    for (final StorageArea a in kAppStorageAreas.areas) {
+      expect(
+        a.entryDeletability == StorageEntryDeletability.cacheBulk,
+        a.root.wholeRootIsCache,
+        reason: a.id,
+      );
+    }
   });
 
-  test('单文件区域只出现在「数据库」类目（别的类目按目录列直接子项）', () {
+  test('单文件区域只出现在「数据库」类目，且只在 support / 平台 support 根下', () {
+    // 存储页把单文件区域当成它自己唯一的子项（storage_usage_service 的
+    // `_childrenSync`）；documents 根下的类目按目录列子项，不放单文件。
     final RegExp fileLike = RegExp(r'\.[a-z0-9]+$');
     for (final StorageArea a in kAppStorageAreas.areas) {
       if (!fileLike.hasMatch(a.relativePath)) continue;
       expect(a.category, StorageCategoryId.database, reason: a.id);
-      expect(a.root, StorageRootId.support, reason: a.id);
+      expect(
+        a.root,
+        anyOf(StorageRootId.support, StorageRootId.platformSupport),
+        reason: a.id,
+      );
     }
   });
 }

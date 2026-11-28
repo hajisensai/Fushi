@@ -851,15 +851,17 @@ class AppPaths {
   // ---- Android 书库位置锚点文件 ----
 
   /// support 根（Android `filesDir`）下的锚点文件名。
-  static const String androidLibraryAnchorFileName =
-      'android_library_location.json';
+  static String get androidLibraryAnchorFileName =>
+      AppStorageArea.androidLibraryAnchor.relativePath;
 
   /// 读锚点文件；不存在 / 损坏返回 null（按旧版 prefs 种子与安装状态重判）。
   static Future<AndroidLibraryAnchor?> readAndroidLibraryAnchor(
     Directory support,
   ) async {
     try {
-      final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+      final File f = File(
+        AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+      );
       if (!await f.exists()) return null;
       return AndroidLibraryAnchor.tryParse(await f.readAsString());
     } catch (_) {
@@ -874,7 +876,7 @@ class AppPaths {
     AndroidLibraryAnchor anchor,
   ) async {
     final File target = File(
-      p.join(support.path, androidLibraryAnchorFileName),
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
     );
     final File tmp = File('${target.path}.$pid.tmp');
     await tmp.writeAsString(anchor.encode(), flush: true);
@@ -903,7 +905,9 @@ class AppPaths {
       await writeAndroidLibraryAnchor(support, previous);
       return;
     }
-    final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+    final File f = File(
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+    );
     if (await f.exists()) await f.delete();
   }
 
@@ -1745,6 +1749,14 @@ class AppPaths {
       'the app has no ${root.name} root (headless server only)',
     ),
   };
+
+  /// 各功能一次性临时文件的落点（`EngineStorageArea.scratch`），保证存在。固定名字的
+  /// 临时目录各有自己的区域，不放这里。
+  static Future<Directory> scratchDirectory() async {
+    final Directory dir = await areaDirectory(EngineStorageArea.scratch);
+    await dir.create(recursive: true);
+    return dir;
+  }
 
   /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上
   /// （`app_storage_areas.dart` / fushi_engine `storage_area.dart`），各模块经这里拿到

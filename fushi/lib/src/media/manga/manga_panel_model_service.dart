@@ -30,7 +30,7 @@ int mangaPanelModelRevision = 0;
 
 Future<Directory> mangaPanelModelDirectory() async {
   final Directory root = await enginePaths.supportRootDirectory();
-  return Directory(AppStorageArea.mangaPanelDetector.pathUnder(root.path));
+  return Directory(EngineStorageArea.mangaPanelDetector.pathUnder(root.path));
 }
 
 Future<File> mangaPanelModelFile() async {
