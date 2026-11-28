@@ -668,7 +668,8 @@ class FushiOp {
     if (!identical(args.spec, decl)) {
       throw StateError('$id：参数是按 ${args.spec.id} 的声明解析的');
     }
-    await args.enforceGates(gates);
+    // 没有表态参数的操作不多绕一轮事件循环：实现与调用方在同一个同步段里开始跑。
+    if (gates.isNotEmpty) await args.enforceGates(gates);
     return _run(args);
   }
 
