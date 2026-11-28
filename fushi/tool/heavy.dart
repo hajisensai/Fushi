@@ -570,17 +570,23 @@ Future<void> main(List<String> args) async {
           );
           _killTree(p);
         });
-  // The caller went while it runs: nobody reads the result, and the Job's
+  // The slot's guard (heavy_lease.dart HeavyLeaseGuard) found the holder
+  // lost: the caller went while it runs (nobody reads the result), or the
+  // command's whole tree used no CPU time for kHeavyIdleLimit (hung). The
+  // command is killed here so the run still gets its history line; the Job's
   // kill-on-close only fires once this process ends.
   bool callerLeft = false;
-  final Timer? watch = !caller.watching
-      ? null
-      : Timer.periodic(kHeavyCallerCheckEvery, (Timer t) {
-          if (!caller.gone()) return;
-          t.cancel();
-          callerLeft = true;
-          _killTree(p);
-        });
+  bool idleCut = false;
+  lease.onLost = (HeavyLeaseLoss why) {
+    stderr.writeln('heavy: $label: ${heavyLeaseLossText(why)}');
+    switch (why) {
+      case HeavyLeaseLoss.callerGone:
+        callerLeft = true;
+      case HeavyLeaseLoss.idle:
+        idleCut = true;
+    }
+    _killTree(p);
+  };
   final Future<void>? piped = via != null
       ? forwardHeavyAnalyzeOutput(p, via)
       : tail != null
@@ -599,15 +605,18 @@ Future<void> main(List<String> args) async {
   final int exited = await p.exitCode;
   await piped;
   limit?.cancel();
-  watch?.cancel();
   ran.stop();
   // Ended by itself before the next check came: a command that failed
   // because its console was gone (a grandchild started into it) is the
   // caller's going too, not a red run.
-  if (!callerLeft && !cut && exited != 0 && await caller.settle()) {
+  if (!callerLeft && !idleCut && !cut && exited != 0 && await caller.settle()) {
     callerLeft = true;
   }
-  final int code = callerLeft ? kHeavyCallerGoneExit : exited;
+  final int code = callerLeft
+      ? kHeavyCallerGoneExit
+      : idleCut
+      ? kHeavyIdleExit
+      : exited;
   closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
   lease.release();
   // An attempt still out lost the claim to this machine and backs out by
