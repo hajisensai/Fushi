@@ -231,10 +231,13 @@ class AiAgentToolbox
     final String? userPreview = spec.sensitiveResult
         ? _preview(result.result)
         : null;
+    // 任务 id 一律经 tasks.track 取（长任务随即开始盯）：只读操作不记操作日志，
+    // 但它起的长任务同样要有人盯到终态。
+    final String? taskId = tasks.track(invocation.sessionId, op, result.result);
     if (spec.risk == OpRisk.read) {
       return AgentToolResult.ok(
         modelData,
-        taskId: op.taskIdFrom(result.result),
+        taskId: taskId,
         userPreview: userPreview,
       );
     }
@@ -244,7 +247,6 @@ class AiAgentToolbox
       resultCode: 'ok',
       undo: result.undo,
     );
-    final String? taskId = tasks.track(invocation.sessionId, op, result.result);
     return AgentToolResult.ok(
       modelData,
       actionId: result.undo == null ? null : '$actionId',

@@ -220,11 +220,8 @@ class AiAgentController extends ChangeNotifier
   /// 删掉的会话 id：在途一轮结束时的收尾存档不能把它写回来。
   final Set<String> _deletedSessionIds = <String>{};
 
-  /// 在途的「长任务结束 → 自动续轮」。[send] 排在它们后面：续接带未完成任务的
-  /// 存档对话时，收尾那一轮与用户紧跟着说的话不抢同一场会话。
-  final Set<Future<void>> _taskTurns = <Future<void>>{};
-
-  /// 在途的 [send] 数（从接下这句话到这一轮跑完，含排在任务续轮后面等的那段）。
+  /// 在途的 [send] 数（从接下这句话到这一轮跑完，含排在任务续轮后面等的那段：
+  /// 排队本身在 [AgentSession.send] 里，各宿主同一口径）。
   int _sending = 0;
 
   final ValueNotifier<int> _sessionsRevision = ValueNotifier<int>(0);
@@ -350,14 +347,9 @@ class AiAgentController extends ChangeNotifier
   ) {
     final AgentSession? session = _session;
     if (session == null || session.id != sessionId) return;
-    late final Future<void> turn;
-    turn = _continueAfterTask(
-      session,
-      opId: opId,
-      taskId: taskId,
-      status: status,
-    ).whenComplete(() => _taskTurns.remove(turn));
-    _taskTurns.add(turn);
+    unawaited(
+      _continueAfterTask(session, opId: opId, taskId: taskId, status: status),
+    );
   }
 
   /// 任务结束后的续轮：出错记日志，无论如何都存档（与互联 host 会话层的
@@ -421,11 +413,8 @@ class AiAgentController extends ChangeNotifier
       // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次
       // prepare 的结果。连不上的 server 只记状态，不挡对话。
       await mcpToolbox.prepare();
-      // 长任务刚结束、收尾那一轮正在跑（续接存档对话时几乎必然）：等它跑完再说。
-      // 判空与 session.send 之间没有 await，期间不会再插进一轮。
-      while (_taskTurns.isNotEmpty) {
-        await Future.wait(_taskTurns.toList());
-      }
+      // 长任务刚结束、收尾那一轮正在跑时（续接存档对话时几乎必然），session.send
+      // 自己排在它后面。
       try {
         await session.send(text, context: context, images: images);
       } finally {

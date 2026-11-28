@@ -20,8 +20,14 @@ typedef OpTaskFinished =
 /// 盯长任务直到结束。一个工具箱一个；[release] 停掉一场会话的轮询，[dispose] 停掉
 /// 全部。
 ///
-/// 同一场会话的同一个任务同一时刻只有一条轮询：[track]（刚执行完）与 [rewatch]
-/// （会话从存档读回）撞上已在盯的任务时什么都不做。
+/// 任务的身份是（会话 id, 操作 id, 任务 id）：任务 id 只在起它的那个操作背后的
+/// 登记表里唯一（同一本书的标注与生成各有一个任务，两条都要盯）。同一个任务同一
+/// 时刻只有一条轮询：[track]（刚执行完）与 [rewatch]（会话从存档读回）撞上已在盯
+/// 的任务时什么都不做。
+///
+/// 开始盯的任务一定会得到一次 [onFinished]（除非会话先 [release] / 整个 [dispose]）：
+/// 任务结束、任务记录没了（404）、操作已不在目录里、盯满 [maxWatch] 还没结束，都按
+/// 终态通知——条目不会停在「进行中」却没人盯。
 class OpTaskWatcher {
   OpTaskWatcher({
     required FushiOp? Function(String opId) opOf,
@@ -44,9 +50,9 @@ class OpTaskWatcher {
   /// 任务结束时通知（会话据此在对话里报告并自动续一轮）。
   OpTaskFinished? onFinished;
 
-  /// 在途的轮询：(会话 id, 任务 id) → 这条轮询的令牌。令牌被换掉 / 拿掉的轮询在
-  /// 下一拍自己退出，不再读状态、不再通知。
-  final Map<(String, String), Object> _watches = <(String, String), Object>{};
+  /// 在途的轮询：(会话 id, 操作 id, 任务 id) → 这条轮询的令牌。令牌被换掉 / 拿掉
+  /// 的轮询在下一拍自己退出，不再读状态、不再通知。
+  final Map<_WatchKey, Object> _watches = <_WatchKey, Object>{};
 
   bool _disposed = false;
 
@@ -62,11 +68,14 @@ class OpTaskWatcher {
   /// 停掉 [sessionId] 这场会话的轮询（会话离开内存：切走 / 关闭）。它存档里仍是
   /// running 的任务，下次读回时由 [rewatch] 接着盯。
   void release(String sessionId) => _watches.removeWhere(
-    ((String, String) key, Object _) => key.$1 == sessionId,
+    (_WatchKey key, Object _) => key.sessionId == sessionId,
   );
 
   /// [op] 这次执行的结果 [result] 对应的任务 id；是 [FushiOp.longRunning] 且结果里
   /// 带任务 id 时在后台开始轮询。没有任务 id 返回 null。
+  ///
+  /// 工具箱执行完任何操作（不分风险等级）都从这里取任务 id：会话把「长任务 + 有
+  /// 任务 id」的条目标成进行中，这里按同一个条件开始盯，两边不会对不上。
   String? track(String sessionId, FushiOp op, Object? result) {
     final String? taskId = op.taskIdFrom(result);
     if (op.longRunning && taskId != null) {
@@ -98,70 +107,80 @@ class OpTaskWatcher {
     required bool readFirst,
   }) {
     if (_disposed) return;
-    final (String, String) key = (sessionId, taskId);
+    final _WatchKey key = (sessionId: sessionId, opId: opId, taskId: taskId);
     if (_watches.containsKey(key)) return;
     final Object token = Object();
     _watches[key] = token;
-    unawaited(_watch(key, token, opId, read, readFirst: readFirst));
+    unawaited(_watch(key, token, read, readFirst: readFirst));
   }
 
-  /// 轮询一个任务直到结束（或超过 [maxWatch] / 已 [release] / 已 [dispose]）。状态
-  /// 路由报 404（任务记录已没了）当失败结束；其它错误继续轮询。
+  /// 轮询一个任务直到拿到终态，然后通知一次。已 [release] / 已 [dispose] 的轮询
+  /// 直接退出、不通知。
   Future<void> _watch(
-    (String, String) key,
+    _WatchKey key,
     Object token,
-    String opId,
     Future<OpTaskStatus> Function(String taskId)? read, {
     required bool readFirst,
   }) async {
     bool live() => !_disposed && identical(_watches[key], token);
-    final (String sessionId, String taskId) = key;
-    try {
-      if (read == null) {
-        // 通知一律异步发出：调用方（会话刚读回）此刻还没装配完。
-        await Future<void>.value();
-        if (!live()) return;
-        _watches.remove(key);
-        onFinished?.call(
-          sessionId,
-          opId,
-          taskId,
-          OpTaskStatus(
-            terminal: true,
-            summary: 'operation $opId can no longer report task $taskId',
-          ),
-        );
-        return;
-      }
-      final DateTime deadline = _clock().add(maxWatch);
-      bool wait = !readFirst;
-      while (live() && _clock().isBefore(deadline)) {
-        if (wait) {
-          await Future<void>.delayed(pollInterval);
-          if (!live()) return;
-        }
-        wait = true;
-        OpTaskStatus status;
-        try {
-          status = await read(taskId);
-        } on CtlFailure catch (failure) {
-          if (failure.status != 404) continue;
-          status = OpTaskStatus(
-            terminal: true,
-            summary: failure.message ?? failure.code,
-          );
-        } on Object {
-          continue;
-        }
-        // 读状态的这一拍里会话可能已经关了：不再对关掉的会话续轮。
-        if (!live()) return;
-        if (!status.terminal) continue;
-        _watches.remove(key);
-        onFinished?.call(sessionId, opId, taskId, status);
-        return;
-      }
-    } finally {
-      if (identical(_watches[key], token)) _watches.remove(key);
+    final OpTaskStatus? status;
+    if (read == null) {
+      // 通知一律异步发出：调用方（会话刚读回）此刻还没装配完。
+      await Future<void>.value();
+      status = OpTaskStatus(
+        terminal: true,
+        summary:
+            'operation ${key.opId} can no longer report task ${key.taskId}',
+      );
+    } else {
+      status = await _poll(key.taskId, read, live, readFirst: readFirst);
     }
+    if (status == null || !live()) return;
+    _watches.remove(key);
+    onFinished?.call(key.sessionId, key.opId, key.taskId, status);
+  }
+
+  /// 读状态直到终态。状态路由报 404（任务记录已没了）当失败结束；其它错误继续
+  /// 轮询；盯满 [maxWatch] 还没结束按超时结束（带上最后一次读数）。[live] 变假
+  /// （会话已关）返回 null。
+  Future<OpTaskStatus?> _poll(
+    String taskId,
+    Future<OpTaskStatus> Function(String taskId) read,
+    bool Function() live, {
+    required bool readFirst,
+  }) async {
+    final DateTime deadline = _clock().add(maxWatch);
+    OpTaskStatus? last;
+    bool wait = !readFirst;
+    while (live() && _clock().isBefore(deadline)) {
+      if (wait) await Future<void>.delayed(pollInterval);
+      wait = true;
+      if (!live()) return null;
+      try {
+        last = await read(taskId);
+      } on CtlFailure catch (failure) {
+        if (failure.status != 404) continue;
+        return OpTaskStatus(
+          terminal: true,
+          summary: failure.message ?? failure.code,
+        );
+      } on Object {
+        continue;
+      }
+      if (last.terminal) return last;
+    }
+    if (!live()) return null;
+    final String waited = maxWatch.inMinutes >= 1
+        ? '${maxWatch.inMinutes} min'
+        : '${maxWatch.inSeconds} s';
+    return OpTaskStatus(
+      terminal: true,
+      summary:
+          'task $taskId was still running after $waited; stopped watching it'
+          '${last?.summary == null ? '' : ' (last status: ${last!.summary})'}',
+      data: last?.data,
+    );
   }
 }
+
+typedef _WatchKey = ({String sessionId, String opId, String taskId});

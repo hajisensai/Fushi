@@ -168,11 +168,11 @@ class ServerAgentToolbox implements AgentToolbox {
       }
       return AgentToolResult.error('internal', '$error');
     }
+    // 任务 id 一律经 tasks.track 取（长任务随即开始盯）：只读操作不记操作日志，
+    // 但它起的长任务同样要有人盯到终态。
+    final String? taskId = tasks.track(invocation.sessionId, op, result.result);
     if (spec.risk == OpRisk.read) {
-      return AgentToolResult.ok(
-        result.result,
-        taskId: op.taskIdFrom(result.result),
-      );
+      return AgentToolResult.ok(result.result, taskId: taskId);
     }
     final int actionId = await _record(
       invocation,
@@ -185,7 +185,7 @@ class ServerAgentToolbox implements AgentToolbox {
       actionId: result.undo == null ? null : '$actionId',
       before: result.undo?.before,
       after: result.undo?.after,
-      taskId: tasks.track(invocation.sessionId, op, result.result),
+      taskId: taskId,
     );
   }
 

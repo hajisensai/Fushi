@@ -597,7 +597,8 @@ class AgentAssistantHostSession
   }
 
   /// 只校验形状（400）；「此刻能不能点」按会话状态判断，不合时宜的动作原样忽略
-  /// （与本机页面同一口径：跑着时再说一句、没有待答卡片时点确认）。对话一轮与
+  /// （与本机页面同一口径：自己的上一句没跑完时再说一句、没有待答卡片时点确认）。
+  /// 长任务结束后的自动续轮期间说的话不算不合时宜：排在续轮后面。对话一轮与
   /// 撤销在后台跑，不等它结束——撤销结果随后经 `lastUndo` 推给客户端。
   @override
   Future<void> act(Map<String, Object?> action) async {
@@ -615,7 +616,9 @@ class AgentAssistantHostSession
         final AgentUiContext? context = rawContext is Map
             ? AgentUiContext.fromJson(Map<String, Object?>.from(rawContext))
             : null;
-        if (_session.running) return;
+        // 用户自己的上一句还在执行（或已在排队）：原样忽略。长任务结束后的自动续轮
+        // 正在跑时不忽略——这句话排在它后面（AgentSession.send），与本机同一口径。
+        if (_session.sending) return;
         unawaited(
           _runGuarded('send', () => _session.send(text, context: context)),
         );

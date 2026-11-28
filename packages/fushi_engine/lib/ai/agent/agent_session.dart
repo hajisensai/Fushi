@@ -765,6 +765,12 @@ class AgentSession {
   bool _cancelled = false;
   int _seq = 0;
 
+  /// 用户的一句话在途：从 [send] 接下它到这一轮跑完，含排在自动续轮后面等的那段。
+  bool _sending = false;
+
+  /// 等「这一轮结束」的人（[send] 排在任务结束后的自动续轮后面时）。
+  Completer<void>? _turnEnded;
+
   /// 本轮的工具调用上限：每轮开头重置为 [AgentLimits.maxToolCallsPerTurn]，
   /// 技能调 [AgentSkillContext.beginLongTask] 后提高。
   int _turnToolCap = 0;
@@ -781,6 +787,10 @@ class AgentSession {
   Stream<void> get changes => _changes.stream;
 
   bool get running => _running;
+
+  /// 用户的一句话还没跑完（含排队等着的）。[running] 为真而这里为假 = 正在跑的是
+  /// 长任务结束后的自动续轮（[continueAfterTask]）：此时 [send] 不拒绝，排在它后面。
+  bool get sending => _sending;
 
   /// 本会话累计 token 用量（spec §11「费用」）。
   AiChatUsage get usage => _usage;
@@ -814,9 +824,29 @@ class AgentSession {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
   }) async {
-    if (_running) throw StateError('上一轮还没结束');
+    if (_sending) throw StateError('上一轮还没结束');
     final String trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    _sending = true;
+    try {
+      // 用户自己的上一句已在上面挡掉，此刻还在跑的只可能是长任务结束后的自动续轮
+      // （续接带未完成任务的存档对话时几乎必然）：排在它后面，不拒绝、不丢。续轮
+      // 结束时若还排着别的任务结果会紧接着再续一轮，所以循环等到真的空下来。
+      while (_running) {
+        await (_turnEnded ??= Completer<void>()).future;
+      }
+      await _sendNow(trimmed, context: context, images: images);
+    } finally {
+      _sending = false;
+    }
+    await _drainTaskEvents();
+  }
+
+  Future<void> _sendNow(
+    String trimmed, {
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+  }) async {
     _running = true;
     _cancelled = false;
     try {
@@ -834,8 +864,8 @@ class AgentSession {
           : '\n\n<ui_context>${jsonEncode(context.toJson())}</ui_context>';
       // 这里还排着任务结果，只可能是存档读回的：上一轮跑到一半进程没了，那时排队
       // 的结果没来得及交给模型。随这句话一起交出去，模型才知道那些任务的下场
-      // （反馈 qg_L2sVx3p）。活的会话在跑一轮时不接受新话，排队的结果在那一轮
-      // 结束时就已续上。
+      // （反馈 qg_L2sVx3p）。活的会话里排队的结果在那一轮结束时就已续上，这句话
+      // 要等续轮全部跑完才走到这里。
       final String taskBlock = _pendingTaskEvents.isEmpty
           ? ''
           : '${_taskUpdateText(_takePendingTaskEvents())}\n\n';
@@ -844,10 +874,17 @@ class AgentSession {
       );
       await _runTurn();
     } finally {
-      _running = false;
-      _notify();
+      _endTurn();
     }
-    await _drainTaskEvents();
+  }
+
+  /// 一轮结束：放行排在后面的 [send]，通知界面。
+  void _endTurn() {
+    _running = false;
+    final Completer<void>? ended = _turnEnded;
+    _turnEnded = null;
+    ended?.complete();
+    _notify();
   }
 
   /// 撤销一条工具调用。
@@ -884,15 +921,18 @@ class AgentSession {
   /// 还在跑的长任务（每个任务一条）：哪个操作起的、任务 id。会话从存档读回时
   /// 据此重新盯（`rewatchAgentSessionOpTasks`）——条目的 running 只是存档那一刻
   /// 的读数，任务之后的下场要重新去问。
+  ///
+  /// 任务的身份是（操作 id, 任务 id）：任务 id 只在起它的那个操作背后的登记表里
+  /// 唯一，两个操作各自的任务可以同名。
   List<({String opId, String taskId})> get runningTasks {
-    final Set<String> seen = <String>{};
+    final Set<(String, String)> seen = <(String, String)>{};
     return <({String opId, String taskId})>[
       for (final AgentEntry e in entries)
-        if (e.taskId case final String taskId
-            when e.taskState == 'running' &&
-                e.toolName != null &&
-                seen.add(taskId))
-          (opId: e.toolName!, taskId: taskId),
+        if ((e.toolName, e.taskId) case (
+          final String opId,
+          final String taskId,
+        ) when e.taskState == 'running' && seen.add((opId, taskId)))
+          (opId: opId, taskId: taskId),
     ];
   }
 
@@ -903,6 +943,9 @@ class AgentSession {
   /// 长任务结束（spec §6.1）：把条目标成 done / failed，在对话里插一条通知，
   /// 再**自动续一轮**——模型拿到结果去汇报或做下一步（如下载完再补字幕）。
   /// 正在跑一轮时先排队，这一轮结束后再续。任务结果是不可信数据。
+  ///
+  /// 续轮期间用户说的话排在它后面（[send]），所有宿主（本机 AI 页、
+  /// `ai ask`、app / 服务端当互联 host）同一口径。
   Future<void> continueAfterTask(
     String taskId, {
     required String opId,
@@ -911,7 +954,9 @@ class AgentSession {
     String? summary,
   }) async {
     for (final AgentEntry e in entries) {
-      if (e.taskId == taskId) e.taskState = succeeded ? 'done' : 'failed';
+      if (e.taskId == taskId && e.toolName == opId) {
+        e.taskState = succeeded ? 'done' : 'failed';
+      }
     }
     _add(
       AgentEntry(
@@ -944,8 +989,7 @@ class AgentSession {
       _history.add(AiChatMessage.user(_taskUpdateText(events)));
       await _runTurn();
     } finally {
-      _running = false;
-      _notify();
+      _endTurn();
     }
     await _drainTaskEvents();
   }
