@@ -6,7 +6,7 @@
 /// （canonical JSON 的 UTF-8 + 服务器时刻）整块交过去，不在 Dart 侧解析；结果里的寄存器只带下标，
 /// 某条记录真要用到时才按需解析（[SrsEditItem.edit]）。
 ///
-/// 原生库是硬依赖：加载失败抛 [SrsRegisterKernelUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';
@@ -24,22 +24,10 @@ import 'field_edit.dart';
 import 'scheduler.dart';
 import 'source_ref.dart';
 
-/// 原生字段寄存器内核（fushi_fsrs）不可用：库没随包 / 编出来的库缺 `ffsrs_materialize`。
-final class SrsRegisterKernelUnavailableError extends StateError {
-  SrsRegisterKernelUnavailableError()
-    : super(
-        'field register kernel (fushi_fsrs ffsrs_materialize) is not available; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
-}
-
 /// 「没有」在 i64 列里的哨兵（registers.rs `NONE_I64`）。
 const int _none = -0x8000000000000000;
 
-FushiFsrs _library(FushiFsrs? library) =>
-    library ??
-    FushiFsrs.instance ??
-    (throw SrsRegisterKernelUnavailableError());
+FushiFsrs _library(FushiFsrs? library) => library ?? FushiFsrs.instance;
 
 /// 一个要物化的实体：身份记录的 payload（规范 JSON 原文，落库的 `payload_json`）与它的全部修改记录。
 class SrsEntitySource {

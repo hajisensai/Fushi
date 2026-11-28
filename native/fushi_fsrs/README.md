@@ -15,7 +15,7 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 | `ffsrs_free_string(char*)` | 释放上面三个返回的串 |
 | `ffsrs_zstd_decompress(const u8*, usize, usize* out_len) -> u8*` | zstd 解码（.apkg 新格式），失败返回 NULL |
 | `ffsrs_free_bytes(u8*, usize)` | 释放解码缓冲区 |
-| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即判不可用 |
+| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `FushiFsrsUnavailableError`） |
 | `ffsrs_boot_time_ms() -> i64` | 自本次开机以来的毫秒，含睡眠、不受改系统时间影响（Linux / Android `CLOCK_BOOTTIME`、Apple `CLOCK_MONOTONIC`、Windows `GetTickCount64`；见 `src/boot_clock.rs`）；取不到返回 -1。SRS 可信时间按它推算 |
 | `ffsrs_search_corpus_new(const u8* text, usize, const u32* layout, usize, char** err) -> Corpus*` | Anki 搜索语料的结构：笔记类型 / 字段名 / 标签 / 牌组 / 模板名（UTF-8 拼接）与字段排布（u32 布局，见 `src/search.rs` `Corpus::new`），**不含字段值**；失败返回 NULL 并在 `err`（可空）写错误串。句柄内部带锁，可跨线程调用 |
 | `ffsrs_search_corpus_free(Corpus*)` | 释放语料（Dart 侧挂在 `NativeFinalizer` 上） |
@@ -103,8 +103,8 @@ native lib 目录、macOS `Contents/Frameworks`、Linux `bundle/lib/`）；iOS �
   有则随包」）：Windows / Linux CMake 配置期 `FATAL_ERROR`，macOS「Bundle native libraries」阶段 `exit 1`，
   Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS 编译前
   `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
-  `tool/native_libs.ps1` 事先备好。Dart 侧 `FushiFsrs.tryLoad` 返回 null 只是已装好的 app 在运行期的状态
-  （ABI 不符、安装损坏），不是一种受支持的出包方式。
+  `tool/native_libs.ps1` 事先备好。Dart 侧加载不了（缺库、ABI 不符、安装损坏）一律抛
+  `FushiFsrsUnavailableError`（带库名与逐个候选路径的失败原因），没有「复习不可用」这种运行状态。
 - 构建脚本只断言文件存在；`verify_abi.sh <二进制> [nm]` 按 Dart 绑定里 lookup 的 `ffsrs_*`
   名逐个核对导出表（ELF `.so` / Mach-O dylib 与可执行文件 / ar 静态库）。
 - `target/`、`prebuilt/` 不入库。访问 crates.io（fsrs-rs 是 `=7.0.0` 精确钉版本的 crates.io 依赖）不稳时设

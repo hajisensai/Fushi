@@ -120,7 +120,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'server-srs-migration-test',
     config: () => config,
-    engine: () => null,
     migration: fake,
     migrationPollInterval: poll,
     migrationRetryDelay: retry,

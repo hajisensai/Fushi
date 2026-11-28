@@ -40,7 +40,7 @@ class _CountingRuntime extends SrsAppRuntime {
         app: app,
         readStore: () async => null,
         readMedia: () async => null,
-        engine: () => null,
+        engine: () => const SrsTestEngine(),
         bumpRevision: () {},
         bumpPulledRevision: () {},
       );

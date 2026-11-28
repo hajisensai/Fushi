@@ -735,7 +735,7 @@ class ServerSrs {
     required this.deviceId,
     required String hostId,
     required ServerSrsConfig Function() config,
-    FsrsEngine? Function()? engine,
+    FsrsEngine Function()? engine,
     void Function()? onPublished,
     String Function()? deviceName,
     HttpClient Function()? rwkvHttpClient,
@@ -748,7 +748,7 @@ class ServerSrs {
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,
-       _engineFactory = engine ?? FfiFsrsEngine.tryCreate,
+       _engineFactory = engine ?? FfiFsrsEngine.create,
        _onPublishedCb = onPublished,
        _deviceName = deviceName,
        _rwkvHttpClient = rwkvHttpClient ?? createAppHttpClient,
@@ -765,7 +765,7 @@ class ServerSrs {
   final String directoryKey;
   final String deviceId;
   final ServerSrsConfig Function() _config;
-  final FsrsEngine? Function() _engineFactory;
+  final FsrsEngine Function() _engineFactory;
   final void Function()? _onPublishedCb;
 
   /// 服务端的设备名（`fushi_server.yaml` 的 `device_name`）：交给内核当型号，随 head 发布，别的设备的设备列表与

@@ -33,7 +33,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'host',
     config: () => config,
-    engine: () => null,
   );
 
   setUp(() async {

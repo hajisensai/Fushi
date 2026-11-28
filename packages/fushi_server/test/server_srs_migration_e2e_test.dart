@@ -44,7 +44,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'server-srs-migration-e2e',
     config: () => config,
-    engine: () => null,
     migrationPollInterval: const Duration(milliseconds: 20),
   );
 

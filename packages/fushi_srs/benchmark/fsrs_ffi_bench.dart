@@ -14,14 +14,9 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 void main(List<String> args) {
   final int n = args.isEmpty ? 50000 : int.parse(args.first);
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(
     libraryPath: Platform.environment['FUSHI_FSRS_LIB'],
   );
-  if (engine == null) {
-    stderr.writeln('native library not found');
-    exitCode = 1;
-    return;
-  }
   for (final SrsAlgorithm alg in SrsAlgorithm.values) {
     final List<double> params = engine.defaultParams(alg);
     final List<SrsMemory> memories = <SrsMemory>[

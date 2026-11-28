@@ -29,8 +29,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
-import 'package:fushi_srs/fushi_srs.dart'
-    show FushiFsrs, SrsNoteView, kFushiFsrsLibEnv;
+import 'package:fushi_srs/fushi_srs.dart' show FushiFsrs, SrsNoteView;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
@@ -224,13 +223,7 @@ final Finder _editField = find.byKey(
   const ValueKey<String>('srs-browse-field-MainDefinition'),
 );
 
-void _expectNativeSearch() => expect(
-  FushiFsrs.isAvailable,
-  isTrue,
-  reason:
-      'fushi_fsrs native library not loadable: build it with '
-      'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-);
+void _expectNativeSearch() => FushiFsrs.instance;
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;

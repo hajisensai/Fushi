@@ -173,7 +173,7 @@ class SrsAppRuntime {
     required this.app,
     required Future<SrsDbStore?> Function() readStore,
     required Future<SrsMediaStore?> Function() readMedia,
-    required FsrsEngine? Function() engine,
+    required FsrsEngine Function() engine,
     required void Function() bumpRevision,
     required void Function() bumpPulledRevision,
     Future<SrsDbStore?> Function()? readRemoteStore,
@@ -192,7 +192,7 @@ class SrsAppRuntime {
   /// 远程复习服务读库：与 [_readStore] 同一份，但库在换代途中时抛 [SrsStoreOpenBlocked]（服务据此回机读码）。
   final Future<SrsDbStore?> Function() _readRemoteStore;
   final Future<SrsMediaStore?> Function() _readMedia;
-  final FsrsEngine? Function() _engine;
+  final FsrsEngine Function() _engine;
 
   /// 本机写入（自动优化应用了新参数）：界面重读 + 推给别的设备。
   final void Function() _bumpRevision;
@@ -379,7 +379,7 @@ class SrsAppRuntime {
     readStore: _readStore,
     engine: _engine,
     jobFactory: () {
-      final FsrsEngine? e = _engine();
+      final FsrsEngine e = _engine();
       return SrsIsolateOptimizationJob(
         libraryPath: e is FfiFsrsEngine ? e.library.libraryPath : null,
       );

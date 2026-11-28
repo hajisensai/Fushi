@@ -25,7 +25,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: id,
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
     );
   }
 

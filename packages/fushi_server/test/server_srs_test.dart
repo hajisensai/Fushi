@@ -52,7 +52,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => config,
-      engine: () => null,
       onPublished: () => published++,
     );
   });
@@ -207,7 +206,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => const ServerSrsConfig(profiles: <String>[kJa]),
-      engine: () => null,
     );
     addTearDown(broken.stop);
     await broken.start();
@@ -320,7 +318,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => config,
-      engine: () => null,
       deviceName: () => 'NAS',
     );
     // 几份说明文件之间怎么挑名字不看目录列举顺序（[serverSrsPickReportedName]，两种顺序在下面的单测里各跑一遍）；

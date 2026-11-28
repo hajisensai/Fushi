@@ -1,9 +1,7 @@
 // native/fushi_fsrs（fsrs-rs C ABI）的真实 FFI 调用测试。
 //
 // 库定位：环境变量 FUSHI_FSRS_LIB，缺省用本仓 native/fushi_fsrs/prebuilt/<平台>/ 下
-// 构建脚本的产物。库不可用时排程那组 skip 并打印原因（CI 用输出里的 'native library not found'
-// 断言没有被静默跳过，与 packages/fushi_p2p 同一约定）；批量可提取度那组是搬进原生的新路径，
-// 库加载失败直接判红、不 skip。
+// 构建脚本的产物。原生库是硬依赖（native/crates.json 的主机测试库）：加载失败本文件直接判红，不 skip。
 @TestOn('vm')
 library;
 
@@ -79,9 +77,7 @@ Future<List<double>> _computeInIsolate({
   required int progressAddress,
 }) {
   return Isolate.run<List<double>>(() {
-    final FfiFsrsEngine engine = FfiFsrsEngine.tryCreate(
-      libraryPath: libraryPath,
-    )!;
+    final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     final NativeSrsOptimizerControl control =
         NativeSrsOptimizerControl.fromAddress(
           cancelAddress: cancelAddress,
@@ -96,22 +92,49 @@ Future<List<double>> _computeInIsolate({
 }
 
 void main() {
-  test('库缺失 => 不可用且不抛', () {
+  test('点名的库加载不了 => 抛 FushiFsrsUnavailableError，带库名与那条路径', () {
     final String bogus =
         '${Directory.systemTemp.path}'
         '${Platform.pathSeparator}no_such_dir_fushi_fsrs'
         '${Platform.pathSeparator}${FushiFsrs.defaultLibraryName()}';
-    expect(FushiFsrs.tryLoad(libraryPath: bogus), isNull);
-    expect(FfiFsrsEngine.tryCreate(libraryPath: bogus), isNull);
-    // 不测「默认规则全落空 → null」：main() 声明下面那组测试时已把真库加载进本进程，
+    final Matcher missing = throwsA(
+      isA<FushiFsrsUnavailableError>()
+          .having(
+            (FushiFsrsUnavailableError e) => e.message,
+            'message',
+            contains(FushiFsrs.defaultLibraryName()),
+          )
+          .having(
+            (FushiFsrsUnavailableError e) => e.attempts,
+            'attempts',
+            <String>['$bogus: not found'],
+          )
+          .having(
+            (FushiFsrsUnavailableError e) => '$e',
+            'toString',
+            allOf(contains(bogus), contains(kFushiFsrsLibEnv)),
+          ),
+    );
+    expect(() => FushiFsrs.load(libraryPath: bogus), missing);
+    expect(() => FfiFsrsEngine.create(libraryPath: bogus), missing);
+    // 不测「默认规则全落空」：main() 声明下面那组测试时已把真库加载进本进程，
     // Windows 上裸名 LoadLibrary 会直接命中已加载的模块，结论与库在不在磁盘无关。
-    // 指向一个存在但不是动态库的文件：打开失败也只是不可用。
+    // 指向一个存在但不是动态库的文件：点名的就是它，打不开同样报错，不换别的副本。
     final File notALib = File(
       '${Directory.systemTemp.createTempSync('fushi_fsrs_bad').path}'
       '${Platform.pathSeparator}${FushiFsrs.defaultLibraryName()}',
     )..writeAsStringSync('not a library');
     addTearDown(() => notALib.parent.deleteSync(recursive: true));
-    expect(FushiFsrs.tryLoad(libraryPath: notALib.path), isNull);
+    expect(
+      () => FushiFsrs.load(libraryPath: notALib.path),
+      throwsA(
+        isA<FushiFsrsUnavailableError>().having(
+          (FushiFsrsUnavailableError e) => e.attempts.single,
+          'attempt',
+          startsWith('${notALib.path}: cannot open'),
+        ),
+      ),
+    );
   });
 
   test('candidate order: explicit, env, exe dir, bin/../lib, bare name', () {
@@ -340,21 +363,10 @@ void main() {
   });
 
   final String libraryPath = _libraryPath();
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-    libraryPath: libraryPath,
-  );
-  final String? skipReason = engine == null
-      ? 'fushi_fsrs native library not found at $libraryPath '
-            '(build native/fushi_fsrs or set $kFushiFsrsLibEnv)'
-      : null;
-  if (skipReason != null) {
-    // ignore: avoid_print
-    print('SKIP: $skipReason');
-  }
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
 
-  group('FfiFsrsEngine (real native library)', skip: skipReason, () {
-    late FfiFsrsEngine e;
-    setUpAll(() => e = engine!);
+  group('FfiFsrsEngine (real native library)', () {
+    final FfiFsrsEngine e = engine;
 
     test('fsrsRev is the pinned fsrs-rs revision', () {
       expect(e.fsrsRev, matches(RegExp(r'^[0-9a-f]{40}$')));
@@ -569,20 +581,8 @@ void main() {
     });
   });
 
-  // 批量可提取度是搬进原生的新路径（Dart 不留回退）：库加载失败直接判红，不跟上面那组一起 skip。
-  group('retrievabilityBatch (native library required)', () {
-    late FfiFsrsEngine e;
-    setUpAll(() {
-      final FfiFsrsEngine? loaded = engine;
-      if (loaded == null) {
-        throw StateError(
-          'fushi_fsrs native library not loadable at $libraryPath '
-          '(build it with native/fushi_fsrs/build_*.{ps1,sh} '
-          'or set $kFushiFsrsLibEnv)',
-        );
-      }
-      e = loaded;
-    });
+  group('retrievabilityBatch', () {
+    final FfiFsrsEngine e = engine;
 
     for (final SrsAlgorithm a in SrsAlgorithm.values) {
       test('retrievabilityBatch equals per-card calls (${a.wire})', () {

@@ -832,7 +832,8 @@ class SrsDbStore implements SrsSync2Host {
   final String profileUid;
   final String deviceId;
 
-  /// 排程内核；null = 原生库不可用（只能浏览 / 编辑，不能复习）。
+  /// 排程内核；null = 这份副本没装配排程内核（离线工具 / 裸 store 的单测，只能浏览 / 编辑）。app 与服务端
+  /// 打开的副本一律装配（fushi_fsrs 是硬依赖，加载不了在取内核时就抛了）。
   FsrsEngine? get engine => _engine;
   FsrsEngine? _engine;
 
@@ -4744,7 +4745,9 @@ class SrsDbStore implements SrsSync2Host {
 
   /// [_previewRaw]；卡不存在（没有缓存行）= null。
   Future<_PreviewRaw?> _previewRawOrNull(String cardId) async {
-    if (engine == null) throw StateError('FSRS native library unavailable');
+    if (engine == null) {
+      throw StateError('SrsDbStore was opened without a scheduling engine');
+    }
     final SrsDayContext day = await dayContext();
     final (int nowMs, SrsTimeSource source) = now();
     final Map<String, Object?> r = await _sync2(<String, Object?>{

@@ -52,8 +52,7 @@ typedef SrsImportMediaSink =
 /// - [options]：对齐 Anki 导入页的五个选项（合并笔记类型 / 更新笔记 / 更新笔记类型 /
 ///   包含排程 / 包含牌组预设），默认值与 Anki 相同，见 [SrsAnkiImportOptions]。
 ///   .colpkg（整库包）也走这条合并路径：Anki 会用它替换整个集合，Fushi 不替换、不删本机任何数据。
-/// - [zstdDecompress]：新格式需要的 zstd 解码，缺省用排程内核（FfiFsrsEngine.zstdDecompress）；
-///   内核不可用时新格式抛 [SrsImportException]（code = needsKernel）。
+/// - [zstdDecompress]：新格式需要的 zstd 解码，缺省用排程内核（FfiFsrsEngine.zstdDecompress）。
 Future<SrsImportReport> importAnkiPackage({
   required SrsDbStore store,
   required Uint8List bytes,
@@ -208,19 +207,15 @@ Uint8List? _defaultZstd(Uint8List data) => FfiFsrsEngine.zstdDecompress(data);
 
 /// 缺省 zstd 文件到文件解码（排程内核，一次 FFI 调用解完整个文件）。顶层函数：可随闭包送进
 /// 后台 isolate。
-bool? _defaultZstdFile(String inPath, String outPath) =>
-    switch (FfiFsrsEngine.zstdDecompressFile(inPath, outPath)) {
-      null => null,
-      SrsZstdFileResult.ok => true,
-      _ => false,
-    };
+bool _defaultZstdFile(String inPath, String outPath) =>
+    FfiFsrsEngine.zstdDecompressFile(inPath, outPath) == SrsZstdFileResult.ok;
 
 /// 只给了内存版解码（[SrsZstdDecoder]）时的文件版：读进内存解完再写回。调用方注入解码器
 /// （测试、旧调用点）时语义不变；生产路径不注入，走 [_defaultZstdFile]。
 SrsZstdFileDecoder _fileViaBytes(SrsZstdDecoder zstd) =>
     (String inPath, String outPath) {
       final Uint8List? out = zstd(File(inPath).readAsBytesSync());
-      if (out == null) return null;
+      if (out == null) return false;
       File(outPath).writeAsBytesSync(out);
       return true;
     };

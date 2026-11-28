@@ -25,7 +25,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: 'A',
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
     );
     Future<int> nextSeq() async =>
         (await s.sync2Command(<String, Object?>{
