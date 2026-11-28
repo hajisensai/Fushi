@@ -3,6 +3,7 @@ import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
 
 void main() {
@@ -851,37 +852,74 @@ void main() {
       });
     });
 
-    // 「搜过但查无」是资料源查无后让 AI 出搜索词的唯一判据（BUG-2829）：
-    // 状态本身分不出「搜了没有」与「没搜成」，两者都可能是 providerUnavailable。
-    group('searchedWithoutResult 只认「搜了没有」', () {
+    // 标题搜索链没有候选时的结论只由**配置好的源**决定：没配置的可选资料源没被
+    // 问到，不算出错。服务端默认不带 TMDB key，旧口径下主源查无的作品一律被记成
+    // 「资料源不可用」，一部都没认出来的补刮任务于是是 failed。
+    // `searchedWithoutResult` 是查无后让 AI 出搜索词的唯一判据（BUG-2829）。
+    group('搜索链没有候选时的结论：没配置的源没有发言权', () {
       Future<VideoMetadataResolution> resolveChain(
-        List<VideoMetadataProvider> providers,
-      ) =>
+        List<VideoMetadataProvider> providers, {
+        VideoMetadataProviderKind selected = VideoMetadataProviderKind.anidb,
+        VideoMetadataProviderKind fallback = VideoMetadataProviderKind.tmdb,
+      }) =>
           VideoMetadataResolver(
             registry: VideoMetadataProviderRegistry(providers),
           ).resolve(
             VideoMetadataResolveRequest(
-              selectedProvider: VideoMetadataProviderKind.anidb,
-              fallbackProvider: VideoMetadataProviderKind.tmdb,
+              selectedProvider: selected,
+              fallbackProvider: fallback,
               mediaKind: VideoMetadataMediaKind.tv,
               titleCandidates: const <String>['Show'],
             ),
           );
 
-      test('主源查无 + 兜底源没配置：状态是 providerUnavailable，但算搜了没有', () async {
+      test('主源查无 + 备用源没配置（registry 里没有）→ 查无', () async {
         final VideoMetadataResolution result = await resolveChain(
           <VideoMetadataProvider>[
             _FakeProvider(kind: VideoMetadataProviderKind.anidb),
           ],
         );
-        expect(
-          result.status,
-          VideoMetadataResolutionStatus.providerUnavailable,
-        );
+        expect(result.status, VideoMetadataResolutionStatus.notFound);
         expect(result.searchedWithoutResult, isTrue);
+        expect(result.transient, isFalse);
+        expect(result.providerKind, VideoMetadataProviderKind.anidb);
+        expect(
+          result.reason,
+          contains('tmdb: tmdb is not configured'),
+          reason: '没问到哪一家仍留在诊断串里',
+        );
       });
 
-      test('两家都查无', () async {
+      test('主源查无 + 备用源在 registry 里但没配置 → 查无，且不向它发请求', () async {
+        final _FakeProvider tmdb = _FakeProvider(
+          kind: VideoMetadataProviderKind.tmdb,
+          available: false,
+        );
+        final VideoMetadataResolution result = await resolveChain(
+          <VideoMetadataProvider>[
+            _FakeProvider(kind: VideoMetadataProviderKind.anidb),
+            tmdb,
+          ],
+        );
+        expect(result.status, VideoMetadataResolutionStatus.notFound);
+        expect(result.searchedWithoutResult, isTrue);
+        expect(tmdb.searchCalls, 0);
+      });
+
+      test('主源没配置 + 备用源查无 → 查无（判据与链上位置无关）', () async {
+        final VideoMetadataResolution result = await resolveChain(
+          <VideoMetadataProvider>[
+            _FakeProvider(kind: VideoMetadataProviderKind.mal),
+          ],
+          selected: VideoMetadataProviderKind.tmdb,
+          fallback: VideoMetadataProviderKind.mal,
+        );
+        expect(result.status, VideoMetadataResolutionStatus.notFound);
+        expect(result.searchedWithoutResult, isTrue);
+        expect(result.providerKind, VideoMetadataProviderKind.mal);
+      });
+
+      test('两家都查无 → 查无', () async {
         final VideoMetadataResolution result =
             await resolveChain(<VideoMetadataProvider>[
               _FakeProvider(kind: VideoMetadataProviderKind.anidb),
@@ -891,7 +929,7 @@ void main() {
         expect(result.searchedWithoutResult, isTrue);
       });
 
-      test('任一家鉴权失败（非临时）：没搜成，不算查无', () async {
+      test('主源查无 + 备用源鉴权失败（非临时）→ 资料源不可用：没搜成，不算查无', () async {
         final VideoMetadataResolution result =
             await resolveChain(<VideoMetadataProvider>[
               _FakeProvider(kind: VideoMetadataProviderKind.anidb),
@@ -911,11 +949,87 @@ void main() {
         expect(result.searchedWithoutResult, isFalse);
       });
 
-      test('一家都没配置：没有可搜的源', () async {
+      test('主源查无 + 备用源临时故障（503）→ 资料源不可用且标临时', () async {
+        final VideoMetadataResolution result =
+            await resolveChain(<VideoMetadataProvider>[
+              _FakeProvider(kind: VideoMetadataProviderKind.anidb),
+              _FakeProvider(
+                kind: VideoMetadataProviderKind.tmdb,
+                searchError: const VideoMetadataNetworkException(
+                  'TMDB search HTTP 503',
+                  statusCode: 503,
+                ),
+              ),
+            ]);
+        expect(
+          result.status,
+          VideoMetadataResolutionStatus.providerUnavailable,
+        );
+        expect(result.transient, isTrue);
+        expect(result.searchedWithoutResult, isFalse);
+      });
+
+      test('主源请求失败 + 备用源没配置 → 资料源不可用（唯一问到的那家没答上来）', () async {
+        final VideoMetadataResolution result =
+            await resolveChain(<VideoMetadataProvider>[
+              _FakeProvider(
+                kind: VideoMetadataProviderKind.anidb,
+                searchError: const VideoMetadataNetworkException(
+                  'AniDB HTTP 401',
+                  statusCode: 401,
+                ),
+              ),
+            ]);
+        expect(
+          result.status,
+          VideoMetadataResolutionStatus.providerUnavailable,
+        );
+        expect(result.searchedWithoutResult, isFalse);
+      });
+
+      test('一家都没配置 → 资料源不可用：根本没搜过', () async {
         final VideoMetadataResolution result = await resolveChain(
           const <VideoMetadataProvider>[],
         );
+        expect(
+          result.status,
+          VideoMetadataResolutionStatus.providerUnavailable,
+        );
+        expect(result.transient, isFalse);
         expect(result.searchedWithoutResult, isFalse);
+        expect(result.reason, contains('anidb is not configured'));
+        expect(result.reason, contains('tmdb is not configured'));
+      });
+
+      // 「当时问过哪些源」不另记：生产装配里一家源配没配置只取决于配置快照，而
+      // 配置快照的指纹就是补刮账本的作废判据（VideoScrapeSweepLedger.ensureLoaded）。
+      // 所以后来配上 TMDB key，之前只有主源答过「查无」的作品会被重新认领。
+      test('生产装配：TMDB 配没配置只取决于 key，key 变了配置指纹就变', () {
+        const VideoSourceScrapeGlobalConfig without =
+            VideoSourceScrapeGlobalConfig();
+        const VideoSourceScrapeGlobalConfig withKey =
+            VideoSourceScrapeGlobalConfig(tmdbApiKey: 'test-key');
+        bool available(
+          VideoSourceScrapeGlobalConfig config,
+          VideoMetadataProviderKind kind,
+        ) {
+          final VideoMetadataProviderRegistry registry =
+              VideoMetadataProviderRegistry.production(config);
+          addTearDown(registry.close);
+          return registry.provider(kind)!.isAvailable;
+        }
+
+        expect(available(without, VideoMetadataProviderKind.tmdb), isFalse);
+        expect(available(withKey, VideoMetadataProviderKind.tmdb), isTrue);
+        for (final VideoMetadataProviderKind kind
+            in <VideoMetadataProviderKind>[
+              VideoMetadataProviderKind.anidb,
+              VideoMetadataProviderKind.mal,
+            ]) {
+          expect(available(without, kind), isTrue);
+          expect(available(withKey, kind), isTrue);
+        }
+        expect(without.runtimeFingerprint, isNot(withKey.runtimeFingerprint));
       });
     });
 
