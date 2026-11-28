@@ -193,13 +193,22 @@ class MusicScrapeJobs {
 
   static final MusicScrapeJobs instance = MusicScrapeJobs();
 
-  MusicScrapeJob? last;
+  /// 在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<MusicScrapeJob> _jobs =
+      ProcessLocalTable<MusicScrapeJob>(
+        'music-scrape',
+        capacity: 1,
+        evictable: (MusicScrapeJob job) =>
+            job.status != MusicScrapeJobStatus.running,
+      );
+
+  MusicScrapeJob? get last => _jobs.values.lastOrNull;
 
   MusicScrapeJob? get running =>
       last?.status == MusicScrapeJobStatus.running ? last : null;
 
   MusicScrapeJob start(int now) =>
-      last = MusicScrapeJob(newProcessLocalId('music-scrape'), now);
+      _jobs.add((ProcessLocalId id) => MusicScrapeJob(id, now));
 }
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起

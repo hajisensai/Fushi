@@ -16,7 +16,7 @@ library;
 import 'dart:async';
 
 import 'package:fushi_cli/fushi_cli.dart'
-    show ProcessLocalId, newProcessLocalId;
+    show ProcessLocalId, ProcessLocalTable;
 
 /// 任务状态。[done] / [failed] / [cancelled] 是终态。
 enum SettingsCliTaskStatus { running, done, failed, cancelled }
@@ -130,20 +130,21 @@ class SettingsCliTaskRegistry {
   static const int kMaxFinished = 30;
 
   final DateTime Function() _now;
-  final List<SettingsCliTask> _tasks = <SettingsCliTask>[];
+  final ProcessLocalTable<SettingsCliTask> _tasks =
+      ProcessLocalTable<SettingsCliTask>(
+        'settings',
+        capacity: kMaxFinished,
+        evictable: (SettingsCliTask task) => task.isTerminal,
+      );
 
-  List<SettingsCliTask> get tasks => List<SettingsCliTask>.unmodifiable(_tasks);
+  List<SettingsCliTask> get tasks =>
+      List<SettingsCliTask>.unmodifiable(_tasks.values);
 
-  SettingsCliTask? byId(String id) {
-    for (final SettingsCliTask task in _tasks) {
-      if (task.id.matches(id)) return task;
-    }
-    return null;
-  }
+  SettingsCliTask? byId(String id) => _tasks[id];
 
   /// 同种类未结束的任务（同种任务串行：两次更新下载 / 两轮 PIN 授权会互相踩）。
   SettingsCliTask? activeOf(String kind) {
-    for (final SettingsCliTask task in _tasks) {
+    for (final SettingsCliTask task in _tasks.values) {
       if (task.kind == kind && !task.isTerminal) return task;
     }
     return null;
@@ -151,7 +152,7 @@ class SettingsCliTaskRegistry {
 
   /// 同种类最近一个任务（含已结束的）。
   SettingsCliTask? latestOf(String kind) {
-    for (final SettingsCliTask task in _tasks.reversed) {
+    for (final SettingsCliTask task in _tasks.values.toList().reversed) {
       if (task.kind == kind) return task;
     }
     return null;
@@ -169,13 +170,11 @@ class SettingsCliTaskRegistry {
     bool Function(Object error)? isCancellation,
   }) {
     final int now = _now().millisecondsSinceEpoch;
-    final SettingsCliTask task = SettingsCliTask._(
-      id: newProcessLocalId(kind),
+    final SettingsCliTask task = _tasks.add(
+      (ProcessLocalId id) =>
+          SettingsCliTask._(id: id, kind: kind, createdAt: now),
       kind: kind,
-      createdAt: now,
     );
-    _tasks.add(task);
-    _trimFinished();
     unawaited(() async {
       try {
         task.result = await run(task);
@@ -194,6 +193,7 @@ class SettingsCliTaskRegistry {
           ..progress = null
           ..updatedAt = _now().millisecondsSinceEpoch;
         task._done.complete();
+        _tasks.prune();
       }
     }());
     return task;
@@ -216,17 +216,6 @@ class SettingsCliTaskRegistry {
       return true;
     } on TimeoutException {
       return false;
-    }
-  }
-
-  void _trimFinished() {
-    final List<SettingsCliTask> finished = <SettingsCliTask>[
-      for (final SettingsCliTask t in _tasks)
-        if (t.isTerminal) t,
-    ];
-    final int extra = finished.length - kMaxFinished;
-    for (int i = 0; i < extra; i++) {
-      _tasks.remove(finished[i]);
     }
   }
 }

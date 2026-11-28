@@ -121,8 +121,9 @@ void main() {
       'video.subtitle.generate',
     ]) {
       test('$id：running → 非终态；succeeded / failed / cancelled 各自映射', () async {
-        final VideoRemoteJob job = world.videoJobs.register(
-          VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
+        final VideoRemoteJob job = world.videoJobs.start(
+          kind: VideoRemoteJobKind.values.first,
+          bookUid: 'v/1',
         );
         // 执行结果就是 ctlVideoJobJson（顶层 id，不是 taskId / jobId）。
         expect(op(id).taskIdFrom(ctlVideoJobJson(job)), job.id.value);
@@ -134,16 +135,18 @@ void main() {
         expect(ok.succeeded, isTrue);
         expect(ok.summary, contains('a b.mp4'));
 
-        final VideoRemoteJob bad = world.videoJobs.register(
-          VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
+        final VideoRemoteJob bad = world.videoJobs.start(
+          kind: VideoRemoteJobKind.values.first,
+          bookUid: 'v/1',
         )..fail('asr_failed', 'model missing');
         final OpTaskStatus failed = await status(id, bad.id.value);
         expect(failed.terminal, isTrue);
         expect(failed.succeeded, isFalse);
         expect(failed.summary, contains('model missing'));
 
-        final VideoRemoteJob cancelled = world.videoJobs.register(
-          VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
+        final VideoRemoteJob cancelled = world.videoJobs.start(
+          kind: VideoRemoteJobKind.values.first,
+          bookUid: 'v/1',
         )..fail('cancelled', 'cancelled');
         final OpTaskStatus c = await status(id, cancelled.id.value);
         expect(c.terminal && !c.succeeded, isTrue);

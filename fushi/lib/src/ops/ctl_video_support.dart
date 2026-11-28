@@ -236,16 +236,16 @@ Map<String, Object?> ctlVideoProgressJson(VideoSourceScrapeProgress progress) =>
 ///
 /// CLI 作答时带回它，app 侧核对「答的还是不是这一项」——列出候选到作答之间，
 /// app 内可能已经有人答了、批次已推进到下一部作品；不带 id 核对，序号就会落到
-/// 下一部作品的候选上（写错身份）。待确认项只活在进程内，id 由 [newProcessLocalId]
-/// 发：app 重启后存档对话 / CLI 用户手里的旧 id 对不上任何待确认项，不会落到新进程
-/// 里另一部作品的候选上。
-final Expando<ProcessLocalId> _confirmationIds = Expando<ProcessLocalId>(
-  'ctlVideoConfirmation',
-);
+/// 下一部作品的候选上（写错身份）。待确认项只活在进程内，id 由登记表发（带进程
+/// 纪元）：app 重启后存档对话 / CLI 用户手里的旧 id 对不上任何待确认项，不会落到新
+/// 进程里另一部作品的候选上。同一时刻待确认的只有一项，留最近几项就够认「还是不是
+/// 这一项」。
+final ProcessLocalTable<VideoSourceScrapeConfirmation> _confirmations =
+    ProcessLocalTable<VideoSourceScrapeConfirmation>('sc', capacity: 16);
 
 ProcessLocalId ctlVideoConfirmationId(
   VideoSourceScrapeConfirmation confirmation,
-) => _confirmationIds[confirmation] ??= newProcessLocalId('sc');
+) => _confirmations.idOf(confirmation);
 
 /// 待确认项的 wire 形状：候选带 1 起的序号（`video confirm <序号>` 用它）。
 Map<String, Object?> ctlVideoConfirmationJson(

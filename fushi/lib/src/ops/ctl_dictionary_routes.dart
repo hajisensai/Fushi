@@ -652,7 +652,16 @@ Future<Map<String, Object?>> _importDictionaries(
 /// `dict update` 的后台任务记录。词典下载控制器本身是互斥的（同时最多一个任务），
 /// 这里只额外记住「最近一次 CLI 发起的更新」的逐本结果，供 `dict job` 查询。
 class _CtlDictionaryUpdateJobs {
-  Map<String, Object?>? _last;
+  /// 任务记录只活在进程内：id 由表发（带进程纪元），重启后「最近一次任务」是另一个
+  /// id。在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<Map<String, Object?>> _runs =
+      ProcessLocalTable<Map<String, Object?>>(
+        'dict',
+        capacity: 1,
+        evictable: (Map<String, Object?> run) => run['finished'] == true,
+      );
+
+  Map<String, Object?>? get _last => _runs.values.lastOrNull;
 
   Future<Map<String, Object?>> start(
     AppModel model,
@@ -769,18 +778,17 @@ class _CtlDictionaryUpdateJobs {
         '已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）',
       );
     }
-    // 任务记录只活在进程内：id 带进程纪元，重启后「最近一次任务」是另一个 id。
-    final String id = newProcessLocalId('dict').value;
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
-    final Map<String, Object?> record = <String, Object?>{
-      'id': id,
-      'kind': kind,
-      'startedAt': DateTime.now().millisecondsSinceEpoch,
-      'finished': false,
-      'targets': targetNames,
-      'results': results,
-    };
-    _last = record;
+    final Map<String, Object?> record = _runs.add(
+      (ProcessLocalId id) => <String, Object?>{
+        'id': id.value,
+        'kind': kind,
+        'startedAt': DateTime.now().millisecondsSinceEpoch,
+        'finished': false,
+        'targets': targetNames,
+        'results': results,
+      },
+    );
     final Future<bool> run = controller.run(
       initialMessage: initialMessage,
       body: (DictionaryDownloadJob job) async {

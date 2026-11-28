@@ -95,7 +95,12 @@ class AdminTask {
 /// 进程内任务表。
 class AdminTasks {
   AdminTasks({DateTime Function()? clock, this.keepFinished = 100})
-    : _clock = clock ?? DateTime.now;
+    : _clock = clock ?? DateTime.now,
+      _tasks = ProcessLocalTable<AdminTask>(
+        'task',
+        capacity: keepFinished,
+        evictable: (AdminTask task) => task.state.terminal,
+      );
 
   final DateTime Function() _clock;
 
@@ -103,9 +108,7 @@ class AdminTasks {
   final int keepFinished;
 
   /// 按登记顺序。id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不会撞上新任务。
-  final ProcessLocalTable<AdminTask> _tasks = ProcessLocalTable<AdminTask>(
-    'task',
-  );
+  final ProcessLocalTable<AdminTask> _tasks;
 
   AdminTask? operator [](String id) => _tasks[id];
 
@@ -172,17 +175,7 @@ class AdminTasks {
       onError?.call(error, stack);
     } finally {
       task._finishedAt = _clock();
-      _trim();
-    }
-  }
-
-  void _trim() {
-    final List<ProcessLocalId> finished = <ProcessLocalId>[
-      for (final AdminTask task in _tasks.values)
-        if (task.state.terminal) task.id,
-    ];
-    for (int i = 0; i < finished.length - keepFinished; i++) {
-      _tasks.remove(finished[i]);
+      _tasks.prune();
     }
   }
 }

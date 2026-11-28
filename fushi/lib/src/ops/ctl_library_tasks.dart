@@ -11,7 +11,7 @@ library;
 import 'dart:async';
 
 import 'package:fushi_cli/fushi_cli.dart'
-    show ProcessLocalId, newProcessLocalId;
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show AudiobookAlignmentCancelled;
 
@@ -112,20 +112,21 @@ class LibraryCtlTaskRegistry {
   static const int kMaxFinished = 50;
 
   final DateTime Function() _now;
-  final List<LibraryCtlTask> _tasks = <LibraryCtlTask>[];
+  final ProcessLocalTable<LibraryCtlTask> _tasks =
+      ProcessLocalTable<LibraryCtlTask>(
+        'library',
+        capacity: kMaxFinished,
+        evictable: (LibraryCtlTask task) => task.isTerminal,
+      );
 
-  List<LibraryCtlTask> get tasks => List<LibraryCtlTask>.unmodifiable(_tasks);
+  List<LibraryCtlTask> get tasks =>
+      List<LibraryCtlTask>.unmodifiable(_tasks.values);
 
-  LibraryCtlTask? byId(String id) {
-    for (final LibraryCtlTask task in _tasks) {
-      if (task.id.matches(id)) return task;
-    }
-    return null;
-  }
+  LibraryCtlTask? byId(String id) => _tasks[id];
 
   /// 同一条目上未结束的任务（挂载 / 匹配会互相踩持久目录与 cue，同键串行）。
   LibraryCtlTask? activeFor(String key) {
-    for (final LibraryCtlTask task in _tasks) {
+    for (final LibraryCtlTask task in _tasks.values) {
       if (task.key == key && !task.isTerminal) return task;
     }
     return null;
@@ -140,14 +141,11 @@ class LibraryCtlTaskRegistry {
     required LibraryCtlTaskErrorDescriber describe,
   }) {
     final int now = _now().millisecondsSinceEpoch;
-    final LibraryCtlTask task = LibraryCtlTask._(
-      id: newProcessLocalId(kind),
+    final LibraryCtlTask task = _tasks.add(
+      (ProcessLocalId id) =>
+          LibraryCtlTask._(id: id, kind: kind, key: key, createdAt: now),
       kind: kind,
-      key: key,
-      createdAt: now,
     );
-    _tasks.add(task);
-    _trimFinished();
     unawaited(() async {
       try {
         task.result = await run(task);
@@ -164,6 +162,7 @@ class LibraryCtlTaskRegistry {
           ..progress = null
           ..updatedAt = _now().millisecondsSinceEpoch;
         task._done.complete();
+        _tasks.prune();
       }
     }());
     return task;
@@ -175,16 +174,5 @@ class LibraryCtlTaskRegistry {
     if (task.committing) return LibraryCtlCancelOutcome.committing;
     task._cancelRequested = true;
     return LibraryCtlCancelOutcome.requested;
-  }
-
-  void _trimFinished() {
-    final List<LibraryCtlTask> finished = <LibraryCtlTask>[
-      for (final LibraryCtlTask t in _tasks)
-        if (t.isTerminal) t,
-    ];
-    final int extra = finished.length - kMaxFinished;
-    for (int i = 0; i < extra; i++) {
-      _tasks.remove(finished[i]);
-    }
   }
 }

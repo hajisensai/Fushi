@@ -821,8 +821,9 @@ void main() {
     test('进度 / 取消 / 结论，结束后 done 完成', () async {
       int cancelled = 0;
       final VideoRemoteJobRegistry registry = VideoRemoteJobRegistry();
-      final VideoRemoteJob job = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
+      final VideoRemoteJob job = registry.start(
+        kind: VideoRemoteJobKind.subtitleOcr,
+        bookUid: 'b',
       );
       expect(job.id.value, startsWith('vj-$processLocalEpoch-'));
       expect(registry[job.id.value], same(job));
@@ -850,8 +851,9 @@ void main() {
       expect(job.status, VideoRemoteJobStatus.cancelled, reason: '结论只落一次');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), isNull);
 
-      final VideoRemoteJob clip = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.clip, bookUid: 'b'),
+      final VideoRemoteJob clip = registry.start(
+        kind: VideoRemoteJobKind.clip,
+        bookUid: 'b',
       );
       clip.succeed(<String, Object?>{'path': 'C:/c.mp4'});
       expect(ctlVideoJobJson(clip)['result'], <String, Object?>{
@@ -860,22 +862,23 @@ void main() {
       expect(registry.recent.first, same(clip));
     });
 
-    test('登记表只保留最近的已结束任务，跑着的不丢', () {
+    test('登记表只保留最近的已结束任务，跑着的不计、不丢', () {
       final VideoRemoteJobRegistry registry = VideoRemoteJobRegistry(
         capacity: 2,
       );
-      final VideoRemoteJob running = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.transcribe, bookUid: 'b'),
+      final VideoRemoteJob running = registry.start(
+        kind: VideoRemoteJobKind.transcribe,
+        bookUid: 'b',
       );
       for (int i = 0; i < 3; i++) {
-        registry
-            .register(
-              VideoRemoteJob(kind: VideoRemoteJobKind.clip, bookUid: 'b'),
-            )
-            .succeed();
+        registry.start(kind: VideoRemoteJobKind.clip, bookUid: 'b').succeed();
       }
       expect(registry[running.id.value], same(running));
-      expect(registry.recent.length, 2);
+      expect(
+        registry.recent.where((VideoRemoteJob job) => !job.isRunning),
+        hasLength(2),
+      );
+      expect(registry.recent.length, 3);
     });
   });
 }

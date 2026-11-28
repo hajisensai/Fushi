@@ -8,7 +8,7 @@
 library;
 
 import 'package:fushi_cli/fushi_cli.dart'
-    show CtlFailure, ProcessLocalId, newProcessLocalId;
+    show CtlFailure, ProcessLocalId, ProcessLocalTable;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -137,32 +137,32 @@ class CtlOnlineTaskRegistry {
 
   /// 保留的已结束任务条数上限（运行中的不计、不淘汰）。
   final int maxFinished;
-  final List<CtlOnlineTask> _tasks = <CtlOnlineTask>[];
+  late final ProcessLocalTable<CtlOnlineTask> _tasks =
+      ProcessLocalTable<CtlOnlineTask>(
+        't',
+        capacity: maxFinished,
+        evictable: (CtlOnlineTask task) => task.status != 'running',
+      );
 
-  List<CtlOnlineTask> get tasks => List<CtlOnlineTask>.unmodifiable(_tasks);
+  List<CtlOnlineTask> get tasks =>
+      List<CtlOnlineTask>.unmodifiable(_tasks.values);
 
-  CtlOnlineTask? byId(String id) {
-    for (final CtlOnlineTask task in _tasks) {
-      if (task.id.matches(id)) return task;
-    }
-    return null;
-  }
+  CtlOnlineTask? byId(String id) => _tasks[id];
 
   CtlOnlineTask start({
     required String kind,
     required String title,
     required int total,
   }) {
-    final CtlOnlineTask task = CtlOnlineTask(
-      id: newProcessLocalId('t'),
-      kind: kind,
-      title: title,
-      total: total,
-      createdAt: _clock(),
+    return _tasks.add(
+      (ProcessLocalId id) => CtlOnlineTask(
+        id: id,
+        kind: kind,
+        title: title,
+        total: total,
+        createdAt: _clock(),
+      ),
     );
-    _tasks.add(task);
-    _trim();
-    return task;
   }
 
   /// 请求取消运行中的任务；已结束的任务抛 409，没有这个任务抛 404。
@@ -187,18 +187,7 @@ class CtlOnlineTaskRegistry {
       ..error = error
       ..resultKey = resultKey
       ..finishedAt = _clock();
-    _trim();
-  }
-
-  void _trim() {
-    final List<CtlOnlineTask> finished = _tasks
-        .where((CtlOnlineTask t) => t.status != 'running')
-        .toList();
-    final int excess = finished.length - maxFinished;
-    if (excess <= 0) return;
-    for (final CtlOnlineTask task in finished.take(excess)) {
-      _tasks.remove(task);
-    }
+    _tasks.prune();
   }
 }
 

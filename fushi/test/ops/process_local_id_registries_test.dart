@@ -70,8 +70,9 @@ void main() {
 
   test('视频页任务', () {
     final VideoRemoteJobRegistry registry = VideoRemoteJobRegistry();
-    final VideoRemoteJob job = registry.register(
-      VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
+    final VideoRemoteJob job = registry.start(
+      kind: VideoRemoteJobKind.subtitleOcr,
+      bookUid: 'b',
     );
     expect(job.id.value, ofThisProcess);
     expect(VideoRemoteJobRegistry()['vj1'], isNull);

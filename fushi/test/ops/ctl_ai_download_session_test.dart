@@ -142,6 +142,7 @@ void main() {
       final _FakeBackend backend = _FakeBackend(<String>['甲', '乙', '丙']);
       final List<String> acquired = <String>[];
       final Map<String, ProcessLocalId> taskIds = <String, ProcessLocalId>{};
+      final ProcessLocalTable<String> tasks = ProcessLocalTable<String>('t');
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.manga,
         ai: _fakeAi(),
@@ -150,7 +151,7 @@ void main() {
           acquired.add(c.id);
           return CtlMediaAcquireOutcome(
             started: true,
-            taskId: taskIds[c.id] = newProcessLocalId('t'),
+            taskId: taskIds[c.id] = tasks.put(c.id),
           );
         },
       );
@@ -252,7 +253,7 @@ void main() {
 
     test('cancel 停止搜索并取消已起的可取消任务', () async {
       final List<ProcessLocalId> cancelled = <ProcessLocalId>[];
-      final ProcessLocalId started = newProcessLocalId('t');
+      final ProcessLocalId started = ProcessLocalTable<String>('t').put('task');
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.novel,
         ai: _fakeAi(picks: const <String>[]),

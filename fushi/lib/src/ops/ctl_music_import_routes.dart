@@ -227,13 +227,22 @@ class MusicAudioCdJobs {
 
   static final MusicAudioCdJobs instance = MusicAudioCdJobs();
 
-  MusicAudioCdJob? last;
+  /// 在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<MusicAudioCdJob> _jobs =
+      ProcessLocalTable<MusicAudioCdJob>(
+        'audio-cd',
+        capacity: 1,
+        evictable: (MusicAudioCdJob job) =>
+            job.status != MusicAudioCdJobStatus.running,
+      );
+
+  MusicAudioCdJob? get last => _jobs.values.lastOrNull;
 
   MusicAudioCdJob? get running =>
       last?.status == MusicAudioCdJobStatus.running ? last : null;
 
   MusicAudioCdJob start(String dir, int now) =>
-      last = MusicAudioCdJob(newProcessLocalId('audio-cd'), dir, now);
+      _jobs.add((ProcessLocalId id) => MusicAudioCdJob(id, dir, now));
 }
 
 /// 歌词导出格式（`FushiLyrics.export` 认的两种：ttml 无损，lrc 丢声部 / 和声 / 注音）。
