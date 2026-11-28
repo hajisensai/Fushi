@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
     show parseDvdTitleAnglePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDvdTitlePath;
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
@@ -1641,8 +1642,9 @@ class InterconnectSyncBackend extends SyncBackend
     }
     if (res.statusCode == 403) {
       final SyncErrorBody? body = await readSyncErrorBody(res);
-      final String reason = body?.reason ?? '';
-      if (reason.contains('disabled') || reason.contains('not_owner_device')) {
+      // 「不是我的设备」是端点表的判门拒绝；「关着」是 handler 的业务拒绝（`{"error":"disabled"}`）。
+      if (body?.denial == InterconnectDenial.notOwnerDevice ||
+          (body?.reason ?? '').contains('disabled')) {
         return null;
       }
       _ops!.checkStatus(

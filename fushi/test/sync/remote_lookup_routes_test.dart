@@ -347,14 +347,22 @@ void main() {
     // 文件的注释里就写着这个类名——把六条分发全删光、只留注释，那条照样绿。
     // 反馈 biLEesNqWb：fushi_api_server 的按配置生效端点经 `_routesFor(services)` 取同一个
     // 共享壳（按这次扩展请求解析出的配置服务组），也算调用点。
-    const List<String> callSites = <String>[
+    const List<String> sharedCallSites = <String>[
       'handleMine(',
       'handleMineForward(',
       'handleAnkiNoteType(',
       'handleDuplicate(',
       'handleAudioLookup(',
-      'handleAudioFile(',
     ];
+    // 取音频文件：互联 host 把它拆成端点表的票据门（admit）+ 服务（serve），扩展服务器没有端点表，
+    // 用两者的合成 `handleAudioFile`。
+    const Map<String, List<String>> audioFileCallSites = <String, List<String>>{
+      '../packages/fushi_engine/lib/sync/fushi_sync_server.dart': <String>[
+        'admitAudioFile(',
+        'serveAudioFile(',
+      ],
+      'lib/src/sync/fushi_api_server.dart': <String>['handleAudioFile('],
+    };
     // `dart format` 会把带具名参数的长调用折成 `_routesFor(\n services,\n).handleMine(`，
     // 接收者按空白不敏感匹配。
     final RegExp routesReceiver = RegExp(
@@ -369,7 +377,10 @@ void main() {
           reason: '$path 不存在（请从 fushi/ 包根跑测试）',
         );
         final String src = sources[path]!();
-        for (final String site in callSites) {
+        for (final String site in <String>[
+          ...sharedCallSites,
+          ...audioFileCallSites[path]!,
+        ]) {
           expect(
             RegExp(routesReceiver.pattern + RegExp.escape(site)).hasMatch(src),
             isTrue,

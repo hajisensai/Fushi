@@ -34,7 +34,7 @@ enum InterconnectDenial {
     403,
     'paired_peer_required',
     'Paired-device credential required',
-    legacyCodes: <String>{'peer_token_required', 'unauthorized_peer'},
+    legacyCodes: <String>{'peer_token_required'},
   ),
 
   /// 只收 host 主人标记过「我的设备」的已配对设备。

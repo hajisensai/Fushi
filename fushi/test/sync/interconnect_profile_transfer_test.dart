@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 
+import '../helpers/source_guard.dart';
 import 'fushi_sync_server_source_corpus.dart';
 
 /// 互联「配置文件」（Profile）搬运的端点与门控测试。
@@ -188,20 +189,41 @@ void main() {
       src = readFushiSyncServerSource();
     });
 
-    test('handler 依次过 TLS → peer token → 能力探测 → 用户开关', () {
+    test('门声明在端点表上（TLS + 已配对 + 已装配），handler 里只剩用户开关', () {
+      // 判门的顺序与拒绝回包由端点表统一执行（引擎侧 interconnect_module_layer_test 的「判门」组与
+      // 门的声明快照钉住）；这里钉这条路由用的确实是那扇门，以及用户开关还在 handler 里。
+      final int decl = src.indexOf(
+        'final InterconnectGate<InterconnectPairedCaller> profileGate =',
+      );
+      expect(decl, greaterThan(0), reason: '找不到配置传输的门声明');
+      final String gateDecl = compactCode(src.substring(decl, decl + 400));
+      expect(
+        gateDecl,
+        contains(
+          compactCode(
+            'InterconnectGate.pairedPeer('
+            'available: () => _libraryService is InterconnectProfileHost,'
+            'tlsRequired: true,)',
+          ),
+        ),
+        reason: '门必须要求 TLS + 已配对 peer token，且「没装配」先于它们回 404',
+      );
+      expect(
+        compactCode(src),
+        contains(
+          compactCode(
+            '_gated(const InterconnectPath.exact(kInterconnectProfilePath), profileGate,',
+          ),
+        ),
+        reason: '配置传输路由必须挂在 profileGate 上',
+      );
       final int at = src.indexOf(
         'Future<shelf.Response> _handleInterconnectProfile(',
       );
       expect(at, greaterThan(0), reason: '找不到配置传输端点 handler');
       final String body = src.substring(at, at + 2400);
-      final int tls = body.indexOf('_securityContext == null');
-      final int auth = body.indexOf('_validatePeerAuth(');
-      final int cap = body.indexOf('library is! InterconnectProfileHost');
       final int gate = body.indexOf('isInterconnectProfileTransferEnabled()');
-      expect(tls, greaterThan(0), reason: '必须要求 TLS');
-      expect(auth, greaterThan(tls), reason: '必须要求已配对 peer token');
-      expect(cap, greaterThan(auth), reason: '能力探测在鉴权之后');
-      expect(gate, greaterThan(cap), reason: 'host 侧用户开关是最后一道门');
+      expect(gate, greaterThan(0), reason: 'host 侧用户开关是 handler 的第一件事');
       // 开关关着必须是 403（明确拒绝），不能是 404（会被 client 当成「不支持」而静默）。
       final String gateTail = body.substring(gate, gate + 240);
       expect(

@@ -21,9 +21,12 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
@@ -1008,11 +1011,42 @@ void main() {
         InterconnectDenial.fromCode('peer_token_required'),
         InterconnectDenial.pairedPeerRequired,
       );
-      expect(
-        InterconnectDenial.fromCode('unauthorized_peer'),
-        InterconnectDenial.pairedPeerRequired,
-      );
+      // 游戏串流旧版的 `unauthorized_peer` 是它自己错误体的 `code` 字段，不是这里的 `error` 码。
+      expect(InterconnectDenial.fromCode('unauthorized_peer'), isNull);
       expect(InterconnectDenial.fromCode('disabled'), isNull);
+      // 各功能自己的拒绝枚举把门的那一项读进来（新旧码都认）。
+      expect(
+        HostUpdateDenial.fromCode('paired_peer_required'),
+        HostUpdateDenial.peerTokenRequired,
+      );
+      expect(
+        HostUpdateDenial.fromCode('peer_token_required'),
+        HostUpdateDenial.peerTokenRequired,
+      );
+      expect(
+        InterconnectProfileDenial.fromCode('paired_peer_required'),
+        InterconnectProfileDenial.peerTokenRequired,
+      );
+      expect(
+        InterconnectProfileDenial.fromCode('peer_token_required'),
+        InterconnectProfileDenial.peerTokenRequired,
+      );
+      expect(
+        InterconnectProfileDenial.fromCode('https_required'),
+        InterconnectProfileDenial.httpsRequired,
+      );
+      expect(
+        GameStreamRejection.ofDenial(InterconnectDenial.notAvailable),
+        GameStreamRejection.streamOff,
+      );
+      expect(
+        GameStreamRejection.ofDenial(InterconnectDenial.pairedPeerRequired),
+        GameStreamRejection.unauthorizedPeer,
+      );
+      expect(
+        GameStreamRejection.ofDenial(InterconnectDenial.methodNotAllowed),
+        isNull,
+      );
       expect(InterconnectDenial.parseBody('HTTPS required'), isNull);
     });
 
