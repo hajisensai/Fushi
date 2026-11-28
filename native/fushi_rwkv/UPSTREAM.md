@@ -126,7 +126,7 @@
 是 Fushi 新写的。小模型的来源：JSchoreels/anki-rwkv release `small-model-sm40-2026-10-19`
 （包 `sm40v2-package.zip`，SHA-256 `9bc1e3e4040ce9693f230e905abb5c925b1102f787424b9059543ae900f1e2a2`），按包内
 INTEGRATION.md 与 `reference/small_model_recurrent.py` 实现；不含发布包的代码。2026-10-27 起用的权重换成
-同架构重训的 release `small-model-sm56-2026-10-24`（包 `sm56-package.zip`，当时 5,581,795 字节、SHA-256
+同架构重训的 release `small-model-sm56-2026-10-24`（包 `sm56-package.zip`，SHA-256
 `7b1790f49fdabf1279510247cc9bc3bf3ac461b67cf0135ab8e51589b5efe71a`；`architecture.json` 与参考代码
 与 sm40v2 逐字节相同，代码无需改动）。2026-11-07 起换成无泄漏的 sm72e25：JSchoreels/anki 提交
 `986963d23e7ec9f22771c38998ef9042214c2b98` 的 `qt/aqt/rwkv_inference/sm72e25/weights.{int8,f32}.bin`、

@@ -28,7 +28,6 @@ class SrsRwkvModelFile implements DownloadableModelFile {
     required this.urls,
     required this.expectedBytes,
     required this.sha256,
-    this.fallbackUrls = const <String>[],
   });
 
   @override
@@ -44,9 +43,6 @@ class SrsRwkvModelFile implements DownloadableModelFile {
   @override
   final int expectedBytes;
   final String sha256;
-
-  /// [url] 连不上或返回错误时按序再试的源（同一份字节）。
-  final List<String> fallbackUrls;
 }
 
 /// Fushi 的 RWKV 权重镜像 release（内容寻址：资产名 = SHA-256 前 16 位 + 原名，已发布的资产永不覆盖）。
