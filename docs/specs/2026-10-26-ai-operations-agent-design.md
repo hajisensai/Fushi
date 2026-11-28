@@ -203,7 +203,7 @@ AI 直接执行，不先进草稿，也不逐条审批。唯一的硬要求是�
   - 常驻约 15 个：`ops.search(query)`、`ops.describe(id)`、`settings.search/get/set`、`library.search`、`nav.open`、`task.get/wait`、`downloads.list`、`ui.ask_choice`，等等。
   - 其余的由模型先 `ops.search` 再 `ops.describe` 拿 schema，然后调用。
   - 系统提示与常驻工具定义打 Anthropic `cache_control`（`AiChatMessage.system(cacheable:)` 已有），其它协议走各自的前缀缓存。
-- **长任务**：`longRunning` 操作返回 taskId。会话订阅任务进度，在对话里插入进度条；完成后自动续一轮，让模型汇报或接着做下一步（如下载完再补字幕）。用户可以关掉页面，任务照常跑，回来能看到结果。
+- **长任务**：`longRunning` 操作返回 taskId。会话订阅任务进度，在对话里插入进度条；完成后自动续一轮，让模型汇报或接着做下一步（如下载完再补字幕）。用户可以关掉页面，任务照常跑，回来能看到结果。对话离开内存（切到别的对话、远端连接关闭、进程重启）时轮询停下，存档里那条留在 running；续接那场对话时按存档里的（操作 id, 任务 id）重新盯（`OpTaskWatcher.rewatch`，app 控制器与互联 host 会话层共用 `rewatchAgentSessionOpTasks`）：先立刻读一次状态，任务已结束、或任务记录已经没了（进程内任务表随重启清空，状态路由 404）的当场进终态，并照正常结束那样自动续一轮、存档——所以续接带未完成任务的旧对话会自动多发一轮模型请求。同一场会话的同一个任务同一时刻只有一条轮询。
 
 ### 6.2 只在进程内有的操作（不进 CLI）
 
