@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
@@ -606,6 +607,137 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(reads['a'], before);
       expect(finished, hasLength(2));
+    });
+
+    test('同一场会话里两个操作的同名任务各有一条轮询（任务 id 只在各自的登记表里唯一）', () async {
+      // 同一本书的标注与生成：任务 id 都是书的键，状态读的是两张表。
+      const OpSpec other = OpSpec(
+        id: 'thing.render',
+        method: 'POST',
+        pattern: '/api/admin/things/render',
+        summary: 'Render things in the background.',
+        risk: OpRisk.irreversible,
+        longRunning: true,
+      );
+      final List<String> reads = <String>[];
+      final Set<String> finishedOps = <String>{};
+      FushiOp bind(OpSpec spec) => spec.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads.add('${spec.id} $taskId');
+          return OpTaskStatus(
+            terminal: finishedOps.contains(spec.id),
+            succeeded: true,
+            summary: '${spec.id} finished',
+          );
+        },
+      );
+      final FushiOp rebuild = bind(job);
+      final FushiOp render = bind(other);
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) =>
+            <String, FushiOp>{rebuild.id: rebuild, render.id: render}[id],
+        pollInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(watcher.dispose);
+      final List<String> finished = <String>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add('$opId $taskId ${status.summary}');
+
+      const Map<String, Object?> result = <String, Object?>{'taskId': 'book:1'};
+      watcher.track('s1', rebuild, result);
+      watcher.track('s1', render, result);
+      expect(watcher.watchCount, 2);
+      // 续接时也是按（操作, 任务）认：两条都已在盯，不多开。
+      watcher.rewatch('s1', rebuild.id, 'book:1');
+      watcher.rewatch('s1', render.id, 'book:1');
+      expect(watcher.watchCount, 2);
+
+      finishedOps.add(render.id);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>['thing.render book:1 thing.render finished']);
+      expect(watcher.watchCount, 1, reason: '另一个操作的同名任务还在盯');
+      expect(reads, contains('thing.rebuild book:1'));
+
+      finishedOps.add(rebuild.id);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'thing.render book:1 thing.render finished',
+        'thing.rebuild book:1 thing.rebuild finished',
+      ]);
+      expect(watcher.watchCount, 0);
+    });
+
+    test('盯满 maxWatch 还没结束：按超时结束并通知一次（带最后一次读数），不静默停盯', () async {
+      DateTime now = DateTime.utc(2026, 11, 29);
+      int reads = 0;
+      final FushiOp op = job.bind(
+        handler: (OpArgs args) async => null,
+        taskStatus: (String taskId) async {
+          reads++;
+          // 每读一次过去 40 分钟。
+          now = now.add(const Duration(minutes: 40));
+          return const OpTaskStatus(
+            terminal: false,
+            summary: 'rebuild 12/90',
+            data: <String, Object?>{'done': 12},
+          );
+        },
+      );
+      final OpTaskWatcher watcher = OpTaskWatcher(
+        opOf: (String id) => id == op.id ? op : null,
+        clock: () => now,
+        pollInterval: const Duration(milliseconds: 1),
+        maxWatch: const Duration(hours: 2),
+      );
+      addTearDown(watcher.dispose);
+      final List<OpTaskStatus> finished = <OpTaskStatus>[];
+      watcher.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(status);
+      watcher.track('s1', op, const <String, Object?>{'taskId': 'slow'});
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(reads, 3, reason: '40 分钟一次，2 小时内读 3 次');
+      expect(finished, hasLength(1));
+      expect(finished.single.terminal, isTrue);
+      expect(finished.single.succeeded, isFalse);
+      expect(
+        finished.single.summary,
+        'task slow was still running after 120 min; stopped watching it '
+        '(last status: rebuild 12/90)',
+      );
+      expect(finished.single.data, <String, Object?>{'done': 12});
+      expect(watcher.watchCount, 0);
+
+      // 超时前会话离开内存：不通知（下次续接重新盯）。
+      now = DateTime.utc(2026, 11, 29);
+      watcher.track('s2', op, const <String, Object?>{'taskId': 'slow'});
+      watcher.release('s2');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, hasLength(1));
+    });
+  });
+
+  group('newProcessTaskId（进程内任务登记表共用的任务 id）', () {
+    test('带本进程的纪元；同一进程里不重号，前缀只是种类', () {
+      final String a = newProcessTaskId('t');
+      final String b = newProcessTaskId('t');
+      final String c = newProcessTaskId('vj');
+      expect(<String>{a, b, c}, hasLength(3));
+      expect(processTaskEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
+      expect(a, startsWith('t-$processTaskEpoch-'));
+      expect(c, startsWith('vj-$processTaskEpoch-'));
+      // 各登记表共用一条序号：不同种类之间也不重。
+      expect(
+        <String>{a, b, c}.map((String id) => id.split('-').last).toSet(),
+        hasLength(3),
+      );
+    });
+
+    test('另一个进程（isolate）的纪元不同：旧进程发出的 id 在新进程里造不出来', () async {
+      final String other = await Isolate.run(() => processTaskEpoch);
+      expect(other, isNot(processTaskEpoch));
     });
   });
 

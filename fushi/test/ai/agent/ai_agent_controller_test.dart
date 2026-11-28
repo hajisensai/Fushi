@@ -129,6 +129,10 @@ OpInvoker _invoker(
       '/api/admin/jobs/start',
       (CtlCall call) async => <String, Object?>{'taskId': 't1'},
     ),
+    CtlRoute.get(
+      '/api/admin/jobs/probe',
+      (CtlCall call) async => <String, Object?>{'taskId': 'p1'},
+    ),
   ];
   Future<Object?> read(String key) async => store[key];
   return OpInvoker(
@@ -197,6 +201,17 @@ OpInvoker _invoker(
           revert: (Map<String, Object?> payload) async =>
               const OpUndoOutcome.done(),
         ),
+        taskStatus:
+            taskStatus ??
+            (String taskId) async => const OpTaskStatus(terminal: false),
+      ),
+      // 只读风险的长任务：不记操作日志、没有撤销，但任务同样要有人盯。
+      OpDescription(
+        id: 'jobs.probe',
+        method: 'GET',
+        pattern: '/api/admin/jobs/probe',
+        summary: 'Start a read-only background probe.',
+        longRunning: true,
         taskStatus:
             taskStatus ??
             (String taskId) async => const OpTaskStatus(terminal: false),
@@ -794,6 +809,33 @@ void main() {
       final int readsAtDispose = reads;
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(reads, readsAtDispose);
+    });
+
+    test('只读风险的长任务同样被盯到终态：不留「进行中却没人盯」的条目', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.probe', const <String, Object?>{}),
+        const AiChatTurn(text: 'probing', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'probe seen', toolCalls: <AiChatToolCall>[]),
+      ]);
+      addTearDown(c.dispose);
+      await c.send('查一下');
+      final AgentEntry entry = c.entries.firstWhere(
+        (AgentEntry e) => e.taskId == 'p1',
+      );
+      expect(entry.taskState, 'running');
+      expect(c.toolbox.tasks.watchCount, 1, reason: '标了进行中就一定在盯');
+      expect(await db.listAiAgentActions(), isEmpty, reason: '只读操作不记账');
+
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'probe finished',
+      );
+      await until(() async => !c.running && entry.taskState == 'done');
+      expect(notices(c).single.toolName, 'jobs.probe');
+      expect(notices(c).single.text, 'probe finished');
+      expect(c.entries.last.text, 'probe seen');
+      expect(c.toolbox.tasks.watchCount, 0);
     });
 
     test('续接后紧跟着说一句（ai.ask --resume）：排在收尾那一轮后面，两轮都跑完、都落盘', () async {
