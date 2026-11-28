@@ -31,7 +31,8 @@ final class DesignControl {
 ///    类间接继承、`class X = Y with M`）——`super(...)` 不是构造表达式，但画
 ///    出来的就是原控件。kind 记作 `extends <控件>`，与构造分开计数：登记了继承
 ///    的实现文件不因此获准再去构造原控件；
-/// 3. 构造别的包里继承受管控件的类（第三方的 `class Fancy extends Switch`）。
+/// 3. 构造别的包里继承受管控件的类（第三方的 `class Fancy extends Switch`，
+///    以及框架自带的 `BackButton` / `CloseButton`——它们继承 IconButton）。
 ///    本包自己的子类不在这一条里：它的声明已由第 2 条管住。
 ///
 /// 两种放行：
@@ -219,6 +220,12 @@ class NoRawDesignControls extends RatchetedRule {
   /// 本规则）：包装本体里的原控件，以及还没迁走的页面存量。
   static const String _m3ePending = '2026-10-05 M3E 收口时的存量（包装本体或待迁移），只减不增';
 
+  /// 框架自带的 BackButton / CloseButton 继承 IconButton，画出来就是原 M3 图标
+  /// 按钮。旧文本守卫按名字匹配看不见它们；2026-11-28 改按父类链判定时盘点出
+  /// 这批存量。
+  static const String _frameworkSubclass =
+      '框架的 BackButton / CloseButton（继承 IconButton）存量，待改用 FushiIconButton';
+
   /// 「继承受管控件」这种命中的 kind。
   static String subclassKind(String control) => 'extends $control';
 
@@ -347,12 +354,6 @@ class NoRawDesignControls extends RatchetedRule {
       _m3ePending,
     ),
     Allowance(
-      'fushi/lib/src/utils/components/glass/fushi_glass_buttons.dart',
-      'Tooltip',
-      1,
-      _m3ePending,
-    ),
-    Allowance(
       'fushi/lib/src/utils/components/glass/fushi_glass_feedback.dart',
       'Tooltip',
       2,
@@ -361,13 +362,7 @@ class NoRawDesignControls extends RatchetedRule {
     Allowance(
       'fushi/lib/src/utils/components/glass/fushi_glass_overlays.dart',
       'Tooltip',
-      2,
-      _m3ePending,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/components/glass/fushi_glass_toggles.dart',
-      'Tooltip',
-      2,
+      1,
       _m3ePending,
     ),
     Allowance(
@@ -423,6 +418,54 @@ class NoRawDesignControls extends RatchetedRule {
       'MenuAnchor',
       1,
       _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_overlays.dart',
+      'extends SnackBar',
+      1,
+      'FushiSnackBar 本体：继承 SnackBar 才能交给 ScaffoldMessenger，外观全部自绘',
+    ),
+    Allowance(
+      'fushi/lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/gal_lookup_samples_dialog.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/kavita/kavita_browse_page.dart',
+      'IconButton',
+      3,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/media_server/media_server_aggregate_search_view.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/media_server/media_server_detail_view.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/media_server/media_server_grid_view.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/media_server/media_server_home_view.dart',
+      'IconButton',
+      1,
+      _frameworkSubclass,
     ),
   ];
   // ALLOWANCES-END
