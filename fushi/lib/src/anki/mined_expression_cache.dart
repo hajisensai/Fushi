@@ -40,7 +40,7 @@ class MinedExpressionCache {
   static Future<Directory> _defaultDirectory() async {
     final Directory support = await getApplicationSupportDirectory();
     return Directory(
-      AppStorageArea.minedExpressionCache.slashJoinedPathUnder(support.path),
+      AppStorageArea.minedExpressionCache.pathUnder(support.path),
     );
   }
 

@@ -184,9 +184,7 @@ class _CropImageDialogPageState extends BasePageState<CropImageDialogPage> {
   void executeCrop() async {
     final navigator = Navigator.of(context);
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cropImagePath = AppStorageArea.creatorCrop.slashJoinedPathUnder(
-      appDirDoc.path,
-    );
+    String cropImagePath = AppStorageArea.creatorCrop.pathUnder(appDirDoc.path);
     Directory cropImageDir = Directory(cropImagePath);
     if (cropImageDir.existsSync()) {
       cropImageDir.deleteSync(recursive: true);

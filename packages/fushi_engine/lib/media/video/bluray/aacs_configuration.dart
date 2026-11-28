@@ -14,6 +14,10 @@ import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
+/// libaacs 约定的系统配置目录名（`%APPDATA%/aacs`、`~/.config/aacs`…）：用户自己放
+/// 密钥库的地方，不归 app 管；与 app 的副本区域 [EngineStorageArea.aacs] 只是同名。
+const String _kLibaacsConfigDirName = 'aacs';
+
 /// Uses the shared app/headless proxy policy; tests may override or disable it.
 Future<http.Client> Function()? aacsHttpClientFactory = () async =>
     createAppHttpIoClient();
@@ -180,16 +184,22 @@ List<String> _standardConfigurations() {
   if (io.Platform.isWindows) {
     for (final String name in ['APPDATA', 'PROGRAMDATA']) {
       final String? root = env[name];
-      if (root != null && root.isNotEmpty) roots.add(p.join(root, 'aacs'));
+      if (root != null && root.isNotEmpty) {
+        roots.add(p.join(root, _kLibaacsConfigDirName));
+      }
     }
   } else if (!io.Platform.isAndroid && !io.Platform.isIOS) {
     final String? home = env['HOME'];
     final String? xdg = env['XDG_CONFIG_HOME'];
-    if (xdg != null && xdg.isNotEmpty) roots.add(p.join(xdg, 'aacs'));
+    if (xdg != null && xdg.isNotEmpty) {
+      roots.add(p.join(xdg, _kLibaacsConfigDirName));
+    }
     if (home != null && home.isNotEmpty) {
-      roots.add(p.join(home, '.config', 'aacs'));
+      roots.add(p.join(home, '.config', _kLibaacsConfigDirName));
       if (io.Platform.isMacOS) {
-        roots.add(p.join(home, 'Library', 'Preferences', 'aacs'));
+        roots.add(
+          p.join(home, 'Library', 'Preferences', _kLibaacsConfigDirName),
+        );
       }
     }
   }

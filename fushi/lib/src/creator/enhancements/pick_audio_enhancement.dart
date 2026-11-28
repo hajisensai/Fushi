@@ -55,7 +55,7 @@ class PickAudioEnhancement extends AudioEnhancement {
     File file = File(pickedPath);
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String pickAudioPath = AppStorageArea.creatorPickAudio.slashJoinedPathUnder(
+    String pickAudioPath = AppStorageArea.creatorPickAudio.pathUnder(
       appDirDoc.path,
     );
     Directory pickAudioDir = Directory(pickAudioPath);

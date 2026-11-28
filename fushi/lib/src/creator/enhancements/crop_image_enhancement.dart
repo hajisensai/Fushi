@@ -53,7 +53,7 @@ class CropImageEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cropImagePath = AppStorageArea.creatorCopyCrop.slashJoinedPathUnder(
+    String cropImagePath = AppStorageArea.creatorCopyCrop.pathUnder(
       appDirDoc.path,
     );
     Directory cropImageDir = Directory(cropImagePath);

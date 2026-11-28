@@ -126,25 +126,202 @@ void main() {
     });
   });
 
-  test('support 根下单列类目的区域（OCR 模型、字幕任务）与扫描器的拆分一致', () {
+  // 逐项冻结：一个区域换类目 / 换可删性就是存储页的用户可见变化（挪类目、冒出或
+  // 消失一个删除按钮），必须是有意为之。拍板台 design-arch-b1-storage-areas。
+  Map<String, (StorageCategoryId, StorageEntryDeletability)> under(
+    StorageRootId root,
+  ) => <String, (StorageCategoryId, StorageEntryDeletability)>{
+    for (final StorageArea a in kAppStorageAreas.under(root))
+      a.relativePath: (a.category, a.entryDeletability),
+  };
+
+  test('support 根下每个区域的类目与区域级可删性', () {
+    expect(under(StorageRootId.support), <
+      String,
+      (StorageCategoryId, StorageEntryDeletability)
+    >{
+      'imported_videos': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'asr_jobs': (
+        StorageCategoryId.subtitleJobs,
+        StorageEntryDeletability.confirm,
+      ),
+      'ocr_models': (
+        StorageCategoryId.ocrModels,
+        StorageEntryDeletability.confirm,
+      ),
+      'aacs': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'video_metadata': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'anidb_anime': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'video_scrape_sweep_ledger.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'srs_rwkv': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'gpt_sovits': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'irodori_tts': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'tts_engines': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'srs_media': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'pending_mine_queue': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'epub_image_index': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
+      'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'asr_models': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'asr_runtimes': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'manga_upscale_models': (
+        StorageCategoryId.models,
+        StorageEntryDeletability.no,
+      ),
+      'music_analysis_models': (
+        StorageCategoryId.models,
+        StorageEntryDeletability.no,
+      ),
+      'manga_panel_detector': (
+        StorageCategoryId.models,
+        StorageEntryDeletability.no,
+      ),
+      'tts_cache': (StorageCategoryId.cache, StorageEntryDeletability.confirm),
+      'tts_cast': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'tts_render': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'tts_render_jobs.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'tts_voice_packs.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'tts_reference_audio': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'manga_audio': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'manga_drama': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'audiobook_transcribe_jobs.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'feedback': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'leaderboard': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'gal_lookup_calibration': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'galgame': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'mihon': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'mihon_anime': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'lnreader': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'aidoku': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'web_comic': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'kavita_manga': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'interconnect_manga': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'music_plugins': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'tracking_plugins': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'music_visualizer_ai_themes': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'subtitle_catalogs': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'subtitle_fill': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'host_jobs': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'manga_ocr_jobs': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'remote_lookup_audio_cache': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'sync_cache': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'corpus': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'anki_sync': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'video_mine_queue': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+    });
+  });
+
+  test('平台 support 目录下每个区域的类目与区域级可删性', () {
     expect(
-      <String, StorageCategoryId>{
-        for (final StorageArea a in kAppStorageAreas.under(
-          StorageRootId.support,
-        ))
-          a.relativePath: a.category,
-      },
-      <String, StorageCategoryId>{
-        'imported_videos': StorageCategoryId.database,
-        'asr_jobs': StorageCategoryId.subtitleJobs,
-        'ocr_models': StorageCategoryId.ocrModels,
-        'sync-data': StorageCategoryId.database,
-        'srs_backups': StorageCategoryId.database,
+      under(StorageRootId.platformSupport),
+      <String, (StorageCategoryId, StorageEntryDeletability)>{
+        'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
+        'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+        'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+        'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
+        'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
+        'visualizer_assets': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'widget_covers': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'anki_mined_expression_cache': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'voice_hook_runtime': (
+          StorageCategoryId.database,
+          StorageEntryDeletability.no,
+        ),
+        'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
       },
     );
   });
 
-  test('区域级可删性：只有 web / 导出 / OCR 模型 / 字幕任务的明细逐条可删', () {
+  test('缓存根下登记的区域都是纯缓存', () {
+    expect(
+      under(StorageRootId.appCache),
+      <String, (StorageCategoryId, StorageEntryDeletability)>{
+        'manga_upscale': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'music_analysis': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushidicts': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+      },
+    );
+    expect(under(StorageRootId.temp), isEmpty);
+  });
+
+  test('区域级可删的只有这些（其余一律只读，条目级放开由所有者认领）', () {
     final Set<String> deletable = <String>{
       for (final StorageArea a in kAppStorageAreas.areas)
         if (a.entryDeletability != StorageEntryDeletability.no) a.relativePath,
@@ -156,6 +333,36 @@ void main() {
       'card_source_drafts',
       'ocr_models',
       'asr_jobs',
+      'tts_cache',
+      'epub_image_index',
+      'manga_upscale',
+      'music_analysis',
+      'fushidicts',
     });
+  });
+
+  test('进一键清缓存的区域：只有读写方不持有句柄、缺了就现算的纯缓存', () {
+    expect(
+      <String>{
+        for (final StorageArea a in kAppStorageAreas.areas)
+          if (a.entryDeletability == StorageEntryDeletability.cacheBulk)
+            a.relativePath,
+      },
+      <String>{
+        'epub_image_index',
+        'manga_upscale',
+        'music_analysis',
+        'fushidicts',
+      },
+    );
+  });
+
+  test('单文件区域只出现在「数据库」类目（别的类目按目录列直接子项）', () {
+    final RegExp fileLike = RegExp(r'\.[a-z0-9]+$');
+    for (final StorageArea a in kAppStorageAreas.areas) {
+      if (!fileLike.hasMatch(a.relativePath)) continue;
+      expect(a.category, StorageCategoryId.database, reason: a.id);
+      expect(a.root, StorageRootId.support, reason: a.id);
+    }
   });
 }

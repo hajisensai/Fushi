@@ -19,6 +19,10 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_proxy_policy_server.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_sidecar_temp_dir.dart';
 
+/// sidecar 自己的日志子目录名（在 Mihon 运行时数据目录之内；与诊断日志区域
+/// `AppStorageArea.diagnosticsLogs` 只是同名，不是同一个目录）。
+const String _kSidecarLogsDirName = 'logs';
+
 const Duration kMihonSourceImageHeaderTimeout = Duration(seconds: 90);
 const Duration kMihonSourceImageIdleTimeout = Duration(seconds: 90);
 const int kMihonSourceImageMaxBytes = 32 * 1024 * 1024;
@@ -1132,7 +1136,9 @@ class _SidecarLogSink {
   Future<void>? _closing;
 
   static Future<_SidecarLogSink> open(Directory dataDirectory) async {
-    final Directory logs = Directory(p.join(dataDirectory.path, 'logs'));
+    final Directory logs = Directory(
+      p.join(dataDirectory.path, _kSidecarLogsDirName),
+    );
     final File file = File(p.join(logs.path, 'sidecar.log'));
     final File backup = File(p.join(logs.path, 'sidecar.log.1'));
     try {

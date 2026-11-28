@@ -57,7 +57,7 @@ class CameraEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String cameraImagePath = AppStorageArea.creatorCamera.slashJoinedPathUnder(
+    String cameraImagePath = AppStorageArea.creatorCamera.pathUnder(
       appDirDoc.path,
     );
     Directory cameraImageDir = Directory(cameraImagePath);

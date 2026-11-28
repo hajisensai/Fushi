@@ -53,7 +53,7 @@ class PickImageEnhancement extends ImageEnhancement {
     }
 
     Directory appDirDoc = await getApplicationSupportDirectory();
-    String pickImagePath = AppStorageArea.creatorPickImage.slashJoinedPathUnder(
+    String pickImagePath = AppStorageArea.creatorPickImage.pathUnder(
       appDirDoc.path,
     );
     Directory pickImageDir = Directory(pickImagePath);

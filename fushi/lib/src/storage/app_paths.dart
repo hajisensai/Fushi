@@ -1563,7 +1563,10 @@ class AppPaths {
       final Directory? ext = await androidExternalFilesDirectory();
       // 外部存储本次不可用：留在 app_flutter（下次可用时再搬）。
       if (ext == null) return legacy;
-      final Directory dir = Directory(p.join(ext.path, 'logs'));
+      // 同一个诊断目录名，只是 Android 上落在外部文件目录下（不是登记表里的任何根）。
+      final Directory dir = Directory(
+        p.join(ext.path, AppStorageArea.diagnosticsLogs.topLevelName),
+      );
       await dir.create(recursive: true);
       _diagnosticsMigrationFailures.addAll(
         await migrateLegacyDiagnostics(from: legacy, to: dir),
