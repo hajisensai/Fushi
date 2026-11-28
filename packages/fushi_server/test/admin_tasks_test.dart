@@ -216,7 +216,6 @@ void main() {
         db: db,
         prefs: prefs,
         identity: identity,
-        p2pAvailable: () => false,
       );
       if (startHost) {
         await host.start();
