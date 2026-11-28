@@ -32,23 +32,38 @@ import '../helpers/source_guard.dart';
 ///    （`static FushiP2p? tryLoad(`、`FsrsEngine? get engine`、`FsrsEngine? Function()`）。「没加载上」
 ///    不是一个可以返回给调用方的值。
 /// 2. **绑定文件里不吞加载失败**：`try` 体开库、构造绑定类或引用加载入口时，处理块不得
-///    `return null` / `return false` / 赋 null。逐个候选路径「记下原因、试下一个、最后抛」不受影响。
-/// 3. **点名接加载异常必须接着抛**：任何 `on <加载异常>` 处理块都要 `throw` / `rethrow`，或原样转交
-///    给别的 isolate / Future / 框架错误通道（`.send(` / `completeError(` / `FlutterError.reportError(` /
-///    重新构造同类型）。
+///    `return null` / `return false` / 把什么置成 null 或布尔常量。逐个候选路径「记下原因、试下一个、
+///    最后抛」不受影响。
+/// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块，加载异常那条路径都要以 `throw` /
+///    `rethrow` 收尾，或原样转交给别的 isolate / Future / 框架错误通道（`.send(` / `completeError(` /
+///    `FlutterError.reportError(` / 重新构造同类型）。
 /// 4. **兜底子句不得罩住加载入口**：`try` 体引用了「拿句柄」的入口，它的裸 `catch` / `on Object` /
 ///    `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的父类型处理块同样
-///    必须接着抛——除非前面已有一个点名加载异常并接着抛的子句。要兜别的失败，把取句柄那一句放到
-///    `try` 外面。句柄类里其余会触发加载的成员（`FushiDicts.initializeTyped()` 这类探针）被罩住时，
-///    处理块不得 `return null` / `return false` / 赋 null。
-/// 5. **不靠类型测试分流**：`is <加载异常>` / `as <加载异常>` / 模式匹配只能出现在「测中了就报出去」
-///    的位置（紧跟的语句 / 块里接着抛或转交）；`if (e is X) return false;`、`final ok = e is! X;`
-///    一律红。唯一的例外是跨 isolate 的错误信封：同一个类里既认出它、又原样重建同一类型
-///    （`_Failure.of` / `_Failure.rebuild`），那是搬运，不是分流。
+///    必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的失败，把取句柄那一句
+///    放到 `try` 外面。句柄类里其余会触发加载的成员（`FushiDicts.initializeTyped()` 这类探针）被罩住时，
+///    处理块不得降级成一个值：`return null` / `return false` / 置 null 或布尔标志位（`_available = false;`
+///    再记原因）。
+/// 5. **不靠类型测试分流**：`is <加载异常>` / `as <加载异常>` / 模式匹配 / `runtimeType == <加载异常>`
+///    只能出现在「测中了就报出去」的位置（紧跟的语句 / 块一定传出去）；`if (e is X) return false;`、
+///    `final ok = e is! X;`、`e.runtimeType == X` 再 `return false` 一律红。唯一的例外是跨 isolate 的
+///    错误信封：同一个类里既认出它、又原样重建同一类型（`_Failure.of` / `_Failure.rebuild`），那是搬运，
+///    不是分流。
 ///
-/// 看不见的：经闭包参数、接口实例方法、`.then(onError:)` 这类运行期才连上的调用链（例如把「起 P2P
-/// 端点」当回调传进串行队列再统一兜底）。那一类靠行为测试钉住，见
-/// `test/sync/server_p2p_lifecycle_test.dart` 的「原生库加载失败」组。
+/// **「传出去」怎么判**（[_flowOfBlock]）：不是「处理块里出现过 `throw` 字样」，而是沿处理块的语句走
+/// 加载异常那条路径，看它是不是一定以抛出 / 转交收尾。`if (e is 别的类型) rethrow; return null;` 里加载
+/// 异常走的是 `return null`；`if (cond) rethrow;` 判不出走哪边，两边都得传出去；循环、`switch`、闭包里
+/// 的 `throw` 不保证执行，不算；`return` / `break` / `continue` 之后的 `throw` 到不了。处理块里再套
+/// 一层 `try` 时，体与每个子句都传出去才算。分流只按「点名的是不是加载异常」分，不区分是哪个库的。
+///
+/// 看不见的：
+///
+/// - 经闭包参数、接口实例方法、`.then(onError:)` 这类运行期才连上的调用链（例如把「起 P2P 端点」当
+///   回调传进串行队列再统一兜底）。那一类靠行为测试钉住，见 `test/sync/server_p2p_lifecycle_test.dart`
+///   的「原生库加载失败」组。
+/// - 句柄以可空的**形参 / 字段 / 局部变量**出现（`{FushiFsrs? library}`、`static FushiP2p? _default`）。
+///   这个写法在全仓有一百多处，几乎全是「没给就用共享实例」（`library ?? FushiFsrs.instance`）和私有
+///   缓存槽，与「null = 没加载上」同形，按句法分不开；后者要成立，必须先有一个把加载失败变成 null 的
+///   地方，那正是规则 1 / 2 / 4 挡的。
 ///
 /// 登记表里某平台没列的库（那个平台确实没有它）不在此列：判据是登记表，不是这里。
 void main() {
@@ -334,6 +349,62 @@ void main() {
       );
       expect(added.where((_Finding f) => f.rule == 1), hasLength(2));
     });
+
+    test('(g) 处理块里有 rethrow，但加载异常那条路径走的是 return null', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/srs/srs_providers.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nObject? srsKernelOrNull() {\n'
+            '  try {\n'
+            '    return FfiFsrsEngine.create();\n'
+            '  } catch (e) {\n'
+            '    if (e is StateError) rethrow;\n'
+            '    return null;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => f.rule), contains(4));
+    });
+
+    test('(h) 探针失败只置标志位、记原因（不 return）', () {
+      final List<_Finding> added = mutate(
+        'packages/fushi_server/lib/src/headless_host.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nbool gDictsReady = true;\n'
+            'String? gDictsWhy;\n'
+            'void probeDicts() {\n'
+            '  try {\n'
+            '    FushiDicts.initializeTyped();\n'
+            '  } catch (e) {\n'
+            '    gDictsReady = false;\n'
+            '    gDictsWhy = e.toString();\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => f.rule), contains(4));
+    });
+
+    test('(i) 用 runtimeType 比较代替 is 分流', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/media/music/analysis/music_audio_analysis_service.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nbool nativeAnalysisReady2(void Function() probe) {\n'
+            '  try {\n'
+            '    probe();\n'
+            '    return true;\n'
+            '  } catch (e) {\n'
+            '    if (e.runtimeType == FushiComputeUnavailableError) return false;\n'
+            '    rethrow;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '5 runtimeType == FushiComputeUnavailableError',
+      ]);
+    });
   });
 
   group('规则自检（合成源码）', () {
@@ -528,6 +599,224 @@ Object? load() {
       expect(s.findings.single.file, 'fushi/lib/src/raw_module.dart');
       expect(s.findings.single.rule, 2);
     });
+
+    test('「接着抛」看的是加载异常那条路径，不是处理块里有没有 throw 字样', () {
+      // 每个函数一种「块里出现了 throw / rethrow，加载异常却没传出去」的写法。
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Object? otherTypeRethrown() {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    if (e is StateError) rethrow;
+    return null;
+  }
+}
+Object? loadErrorExcluded() {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    if (e is! FushiDemoUnavailableError) rethrow;
+    return null;
+  }
+}
+Object? unknownCondition(bool strict) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    if (strict) rethrow;
+  }
+  return null;
+}
+Object? throwInClosure(void Function(void Function()) later) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    later(() => throw e);
+  }
+  return null;
+}
+Object? throwInLoop(List<Object> seen) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    for (final Object o in seen) {
+      if (identical(o, e)) rethrow;
+    }
+  }
+  return null;
+}
+Object? unreachableThrow() {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    return null;
+    throw e;
+  }
+}
+bool namedButConditional(bool strict) {
+  try {
+    FushiDemo.instance;
+  } on FushiDemoUnavailableError {
+    if (strict) rethrow;
+  }
+  return false;
+}
+bool testedButConditional(Object e, bool strict) {
+  if (e is FushiDemoUnavailableError) {
+    if (strict) throw e;
+  }
+  return false;
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch',
+        '4 catch',
+        '5 is! FushiDemoUnavailableError',
+        '4 catch',
+        '4 catch',
+        '4 catch',
+        '4 catch',
+        '3 on FushiDemoUnavailableError',
+        '5 is FushiDemoUnavailableError',
+      ]);
+    });
+
+    test('真的传出去的写法不红：点名测中再抛、每条分支都抛、套一层 try 转交', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Object? loadErrorRethrown(void Function(Object) log) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    if (e is FushiDemoUnavailableError) {
+      log(e);
+      rethrow;
+    }
+    return null;
+  }
+}
+Object? everyBranchThrows(bool wrap) {
+  try {
+    return FushiDemo.load();
+  } catch (e, st) {
+    if (wrap) {
+      Error.throwWithStackTrace(StateError('\$e'), st);
+    } else {
+      rethrow;
+    }
+  }
+}
+void forwardOrForwardText(SendPort reply) {
+  try {
+    FushiDemo.instance.call();
+  } catch (e, st) {
+    try {
+      reply.send((false, e, st.toString()));
+    } on ArgumentError {
+      reply.send((false, StateError(e.toString()), st.toString()));
+    }
+  }
+}
+void runtimeTypeThenThrow(Object e) {
+  if (e.runtimeType == FushiDemoUnavailableError) throw e;
+}
+''',
+      });
+      expect(s.findings, isEmpty, reason: s.findings.join('\n'));
+    });
+
+    test('降级换出口：置标志位、runtimeType 比较', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '''
+$demoLibrary
+class DemoIndex {
+  DemoIndex._(this._demo);
+  final FushiDemo _demo;
+  static void warmUp() {
+    FushiDemo.instance.call();
+  }
+}
+''',
+        'fushi/lib/src/demo_user.dart': '''
+bool gReady = true;
+bool gBroken = false;
+String? gWhy;
+void flagFalse() {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    gReady = false;
+    gWhy = e.toString();
+  }
+}
+void flagTrue() {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    gBroken = true;
+  }
+}
+bool viaRuntimeType(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e.runtimeType == FushiDemoUnavailableError) return false;
+    rethrow;
+  }
+}
+bool viaRuntimeTypeReversed(Object e) =>
+    FushiDemoUnavailableError != e.runtimeType;
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch → null / false',
+        '4 catch → null / false',
+        '5 runtimeType == FushiDemoUnavailableError',
+        '5 runtimeType != FushiDemoUnavailableError',
+      ]);
+    });
+
+    test('加载异常的来源：try 体只构造绑定类、处理块换成自己的类型再抛', () {
+      // 开库在 try 外、绑符号在构造函数里：这条来源只靠「try 体构造了绑定类」认出来。
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': '''
+final class FushiDemoSymbolsMissing extends Error {}
+DynamicLibrary _open() => DynamicLibrary.open('fushi_demo.dll');
+class FushiDemo {
+  FushiDemo._(DynamicLibrary lib) : _run = _bind(lib);
+  final int Function(int) _run;
+  static int Function(int) _bind(DynamicLibrary lib) => _table(lib).run;
+  static FushiDemo wrap(DynamicLibrary lib) {
+    try {
+      return FushiDemo._(lib);
+    } on ArgumentError {
+      throw FushiDemoSymbolsMissing();
+    }
+  }
+}
+''',
+        'fushi/lib/src/demo_user.dart': '''
+bool usable(DynamicLibrary lib) {
+  try {
+    FushiDemo.wrap(lib);
+    return true;
+  } on FushiDemoSymbolsMissing {
+    return false;
+  }
+}
+''',
+      });
+      expect(s.errorTypes, <String>{'FushiDemoSymbolsMissing'});
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '3 on FushiDemoSymbolsMissing',
+      ]);
+    });
   });
 }
 
@@ -541,7 +830,8 @@ Object? load() {
 ///   bootstrap / dist worker 都不备它（`packages/fushi_dictionary/test` 里按 `FUSHI_DICTS_LIB` 整组
 ///   skip 的那批测试是同一个缺口）。先把它做成主机测试库，再删 `available` / `unavailableReason` 与
 ///   admin / WebUI 的词典可用性契约；在那之前改成「加载失败即抛」只会让没有这份库的主机上整套服务端
-///   测试全红。
+///   测试全红。**这一条由叠在本分支上的 `arch/fushidicts-host-test-lib` 清空**（那条流把 fushidicts
+///   做成主机测试库并删掉上述契约，同时删掉这张表里的这一行）；这里不再加别的条目。
 const String _restDecision = 'design-arch-b1-native-no-fallback-rest';
 const Map<String, _Legacy> _legacy = <String, _Legacy>{
   'packages/fushi_server/lib/src/dictionary_host.dart': _Legacy(
@@ -640,13 +930,16 @@ final class _Finding {
 }
 
 final class _Handler {
-  _Handler(this.clause, this.type, this.body, this.offset);
+  _Handler(this.clause, this.type, this.variable, this.body, this.offset);
 
   /// `on X` / `catch`。
   final String clause;
 
   /// `on` 后面的类型；裸 `catch` 为 null。
   final String? type;
+
+  /// `catch (e)` 的异常变量名；没写 `catch` 为 null。
+  final String? variable;
   final String body;
   final int offset;
 }
@@ -969,16 +1262,251 @@ final RegExp _loadsOrBinds = RegExp(
   r'|\bprovidesSymbol\s*\(',
 );
 final RegExp _throwsType = RegExp(r'\bthrow\s+([A-Z]\w*)\s*[.(]');
+
+/// 「降级成一个值」的写法：返回 null / false，或把什么置成 null / 布尔常量（`_available = false;`、
+/// `_unavailable = true;` 再记原因，是同一种降级换了个出口）。
 final RegExp _swallowsInLoader = RegExp(
-  r'\breturn\s+null\b|\breturn\s+false\b|=\s*null\s*;',
+  r'\breturn\s+null\b|\breturn\s+false\b'
+  r'|(?<![=!<>])=\s*(?:null|false|true)\s*;',
 );
-final RegExp _passesOn = RegExp(
-  r'\b(?:throw|rethrow)\b'
-  r'|\.send\s*\('
+
+/// 把错误原样交给别的 isolate / Future / 框架错误通道的调用（不是 `throw`，但失败照样到得了对面）。
+final RegExp _forwards = RegExp(
+  r'\.send\s*\('
   r'|\bcompleteError\s*\('
-  r'|\bError\s*\.\s*throwWithStackTrace\s*\('
   r'|\bFlutterError\s*\.\s*reportError\s*\(',
 );
+final RegExp _throwsNow = RegExp(
+  r'^(?:rethrow\b|throw\b|Error\s*\.\s*throwWithStackTrace\s*\()',
+);
+final RegExp _leavesQuietly = RegExp(r'^(?:return|break|continue)\b');
+final RegExp _flowKeyword = RegExp(
+  r'(?:(if|while|switch|do|try)\b|((?:await\s+)?for)\b)',
+);
+final RegExp _elseKeyword = RegExp(r'else\b');
+final RegExp _tryTail = RegExp(
+  r'\s*(?:on\s+[^{;]+?|catch\s*\([^)]*\)|finally)\s*(?=\{)',
+);
+
+/// 处理块里一段代码对「加载异常这条路径」的去向。
+enum _Flow {
+  /// 一定传出去：`throw` / `rethrow` / 转交到错误通道。
+  passes,
+
+  /// 一定不传出去：`return` / `break` / `continue` 离开了处理块。
+  swallows,
+
+  /// 走完了，接着执行后面的语句（处理块走到底 = 没传出去）。
+  falls,
+}
+
+/// 判断处理块去向时的口径：正在处理的是一个加载异常。
+final class _LoadPath {
+  const _LoadPath({
+    required this.variable,
+    required this.loadTypes,
+    required this.wideTypes,
+    this.rebuilds,
+  });
+
+  /// 异常变量名（`catch (e)` 的 `e`）；不知道 = null，所有条件都按「两边都可能」算。
+  final String? variable;
+
+  /// 加载异常类型。
+  final Set<String> loadTypes;
+
+  /// 加载异常可能属于、也可能不属于的宽类型（`Object` / `Error` / `ArgumentError` / 父类型 / `Exception`）。
+  final Set<String> wideTypes;
+
+  /// 点名处理块里「重新构造同一类型」也算转交（跨 isolate 的错误信封）。
+  final RegExp? rebuilds;
+
+  /// [condition] 为真时加载异常走不走 then 分支：true = 只走 then，false = 只走 else，null = 都可能。
+  bool? thenTaken(String condition) {
+    final String? v = variable;
+    if (v == null) return null;
+    String c = condition.replaceAll(RegExp(r'\s+'), ' ').trim();
+    bool negated = false;
+    final RegExpMatch? wrapped = RegExp(r'^!\s*\((.*)\)$').firstMatch(c);
+    if (wrapped != null && _topLevelIndexOf(wrapped[1]!, ')') < 0) {
+      negated = true;
+      c = wrapped[1]!.trim();
+    }
+    final String name = RegExp.escape(v);
+    const String type = r'([A-Za-z_][\w.]*)(?:<[^()]*>)?\??';
+    final RegExpMatch? isTest = RegExp(
+      '^$name is ?(!)? ?$type\$',
+    ).firstMatch(c);
+    final RegExpMatch? runtime = RegExp(
+      '^$name ?\\. ?runtimeType ?(==|!=) ?$type\$',
+    ).firstMatch(c);
+    final RegExpMatch? reversed = RegExp(
+      '^$type ?(==|!=) ?$name ?\\. ?runtimeType\$',
+    ).firstMatch(c);
+    final String? tested;
+    if (isTest != null) {
+      tested = isTest[2];
+      negated ^= isTest[1] != null;
+    } else if (runtime != null) {
+      tested = runtime[2];
+      negated ^= runtime[1] == '!=';
+    } else if (reversed != null) {
+      tested = reversed[1];
+      negated ^= reversed[2] == '!=';
+    } else {
+      return null;
+    }
+    final String t = tested!.split('.').last;
+    if (wideTypes.contains(t)) return null;
+    // 测中的是加载异常 → 加载异常走 then；测的是不相干的类型 → 加载异常走 else。
+    return loadTypes.contains(t) != negated;
+  }
+}
+
+int _skipSpace(String s, int at) {
+  while (at < s.length && (s[at] == ' ' || s[at] == '\n')) {
+    at++;
+  }
+  return at;
+}
+
+/// [open] 处是 `(`，返回与它配对的 `)` 的下标。
+int _matchParen(String code, int open) {
+  int depth = 0;
+  for (int i = open; i < code.length; i++) {
+    final String c = code[i];
+    if (c == '(') depth++;
+    if (c == ')' && --depth == 0) return i;
+  }
+  throw StateError('圆括号不配对（下标 $open）');
+}
+
+/// 一串语句（块的内容，已掩掉注释与串）的去向：第一条不「接着往下走」的语句说了算。
+_Flow _flowOfBlock(String code, _LoadPath path) {
+  int at = 0;
+  while (true) {
+    at = _skipSpace(code, at);
+    if (at >= code.length) return _Flow.falls;
+    final (_Flow flow, int next) = _flowOfStatement(code, at, path);
+    if (flow != _Flow.falls) return flow;
+    at = next;
+  }
+}
+
+/// [at] 处那一条语句的去向与它之后的下标。
+///
+/// 只认「一定」：`if` 按条件能不能判出加载异常走哪边来取分支（[_LoadPath.thenTaken]），判不出就两边
+/// 都得传出去；循环、`switch`、嵌套 `try` 里的 `throw` 不保证执行，一律当作「接着往下走」。
+(_Flow, int) _flowOfStatement(String code, int at, _LoadPath path) {
+  at = _skipSpace(code, at);
+  if (at >= code.length) return (_Flow.falls, code.length);
+  if (code[at] == '{') {
+    final int close = _matchBrace(code, at);
+    return (_flowOfBlock(code.substring(at + 1, close), path), close + 1);
+  }
+  if (code[at] == ';') return (_Flow.falls, at + 1);
+  final Match? keyword = _flowKeyword.matchAsPrefix(code, at);
+  if (keyword != null) {
+    final String word = keyword.group(1) ?? 'for';
+    if (word == 'if') {
+      final int open = code.indexOf('(', keyword.end);
+      final int close = _matchParen(code, open);
+      final (_Flow thenFlow, int afterThen) = _flowOfStatement(
+        code,
+        close + 1,
+        path,
+      );
+      int end = afterThen;
+      _Flow elseFlow = _Flow.falls;
+      final Match? orElse = _elseKeyword.matchAsPrefix(
+        code,
+        _skipSpace(code, afterThen),
+      );
+      if (orElse != null) {
+        (elseFlow, end) = _flowOfStatement(code, orElse.end, path);
+      }
+      final _Flow flow = switch (path.thenTaken(
+        code.substring(open + 1, close),
+      )) {
+        true => thenFlow,
+        false => elseFlow,
+        null =>
+          thenFlow == elseFlow
+              ? thenFlow
+              : (thenFlow == _Flow.swallows || elseFlow == _Flow.swallows)
+              ? _Flow.swallows
+              : _Flow.falls,
+      };
+      return (flow, end);
+    }
+    if (word == 'do') {
+      final (_, int afterBody) = _flowOfStatement(code, keyword.end, path);
+      final int semi = code.indexOf(';', afterBody);
+      return (_Flow.falls, semi < 0 ? code.length : semi + 1);
+    }
+    if (word == 'try') {
+      // 处理块里再套一层 try（「转交；转交不了就换个形状再转交」）：体与每个子句都传出去才算传出去；
+      // `finally` 自己离开了就以它为准。
+      final int open = code.indexOf('{', keyword.end);
+      int end = _matchBrace(code, open) + 1;
+      final Set<_Flow> ways = <_Flow>{
+        _flowOfBlock(code.substring(open + 1, end - 1), path),
+      };
+      while (true) {
+        final Match? tail = _tryTail.matchAsPrefix(code, end);
+        if (tail == null) break;
+        final int close = _matchBrace(code, tail.end);
+        final _Flow way = _flowOfBlock(
+          code.substring(tail.end + 1, close),
+          path,
+        );
+        end = close + 1;
+        if (tail.group(0)!.trimLeft().startsWith('finally')) {
+          if (way != _Flow.falls) return (way, end);
+        } else {
+          ways.add(way);
+        }
+      }
+      return (ways.length == 1 ? ways.single : _Flow.falls, end);
+    }
+    // for / while / switch：条件，再一条语句（或块）。
+    final int close = _matchParen(code, code.indexOf('(', keyword.end));
+    final (_, int end) = _flowOfStatement(code, close + 1, path);
+    return (_Flow.falls, end);
+  }
+  // 普通语句：到深度 0 的 `;`；不带 `;` 的局部函数声明到它的 `}`。
+  int depth = 0;
+  int end = at;
+  for (; end < code.length; end++) {
+    final String c = code[end];
+    if (c == '(' || c == '[' || c == '{') {
+      depth++;
+    } else if (c == ')' || c == ']') {
+      depth--;
+    } else if (c == '}') {
+      depth--;
+      if (depth == 0) {
+        final int next = _skipSpace(code, end + 1);
+        if (next >= code.length ||
+            RegExp(r'[A-Za-z_@{}]').hasMatch(code[next])) {
+          break;
+        }
+      }
+    } else if (c == ';' && depth == 0) {
+      break;
+    }
+  }
+  final int stop = end < code.length ? end + 1 : code.length;
+  final String statement = code.substring(at, stop);
+  if (_throwsNow.hasMatch(statement)) return (_Flow.passes, stop);
+  if (_forwards.hasMatch(statement) ||
+      (path.rebuilds?.hasMatch(statement) ?? false)) {
+    return (_Flow.passes, stop);
+  }
+  if (_leavesQuietly.hasMatch(statement)) return (_Flow.swallows, stop);
+  return (_Flow.falls, stop);
+}
+
 final RegExp _supertypes = RegExp(
   r'\b(?:extends|implements|with)\s+([^{]*?)(?=\bextends\b|\bimplements\b|\bwith\b|$)',
 );
@@ -1199,7 +1727,7 @@ final class _Scan {
       final RegExp constructs = classes.isEmpty
           ? RegExp(r'(?!)')
           : RegExp(
-              '\b(?:${classes.map(RegExp.escape).join('|')})'
+              '\\b(?:${classes.map(RegExp.escape).join('|')})'
               r'(?:\s*\.\s*_?\w*)?\s*\(',
             );
       for (final String f in files) {
@@ -1240,6 +1768,14 @@ final class _Scan {
       'ArgumentError',
       ...errorSupers,
     };
+    // 处理块里按类型分流时，「测的是它」推不出加载异常走哪边的类型。
+    final Set<String> maybeLoadError = <String>{...catchAll, 'Exception'};
+    // 类型测试「测中了」之后那段代码：不知道变量名，条件一律按两边都可能算。
+    final _LoadPath afterTest = _LoadPath(
+      variable: null,
+      loadTypes: scan.errorTypes,
+      wideTypes: maybeLoadError,
+    );
 
     final RegExp constructsLoader = loaderClasses.isEmpty
         ? RegExp(r'(?!)')
@@ -1257,6 +1793,13 @@ final class _Scan {
     final RegExp typeTest = scan.errorTypes.isEmpty
         ? RegExp(r'(?!)')
         : RegExp('\\b(is\\s*!?|as)\\s+($errorAlt)\\b');
+    // `e.runtimeType == XError` 是同一个类型测试换了写法（两个方向都认）。
+    final RegExp runtimeTypeTest = scan.errorTypes.isEmpty
+        ? RegExp(r'(?!)')
+        : RegExp(
+            '\\bruntimeType\\s*(==|!=)\\s*(?:[A-Za-z_]\\w*\\s*\\.\\s*)?($errorAlt)\\b'
+            '|\\b($errorAlt)\\s*(==|!=)\\s*[\\w.\\s]*?\\bruntimeType\\b',
+          );
     // 模式匹配也是类型测试：`case XError():`、`XError() => …`、`case final XError e`。
     final RegExp typePattern = scan.errorTypes.isEmpty
         ? RegExp(r'(?!)')
@@ -1272,6 +1815,13 @@ final class _Scan {
           .substring(c.start, c.end)
           .replaceAll(typePattern, ' ');
       return RegExp('\\b${RegExp.escape(type)}\\s*\\(').hasMatch(body);
+    }
+
+    // 类型测试（结束于 [end]）测中之后那段代码一定把它传出去。
+    bool reportsWhenMatched(String code, int end) {
+      final String guarded = _guardedBy(code, end);
+      return guarded.isNotEmpty &&
+          _flowOfStatement(guarded, 0, afterTest).$1 == _Flow.passes;
     }
 
     for (final _Parsed file in parsed.values) {
@@ -1308,8 +1858,16 @@ final class _Scan {
           }
           final bool named = h.type != null && scan.errorTypes.contains(h.type);
           final bool passesOn =
-              _passesOn.hasMatch(h.body) ||
-              (named && RegExp('\\b${h.type}\\s*\\(').hasMatch(h.body));
+              _flowOfBlock(
+                h.body,
+                _LoadPath(
+                  variable: h.variable,
+                  loadTypes: scan.errorTypes,
+                  wideTypes: maybeLoadError,
+                  rebuilds: named ? RegExp('\\b${h.type}\\s*\\(') : null,
+                ),
+              ) ==
+              _Flow.passes;
           if (named) {
             if (passesOn) {
               typedPassThrough = true;
@@ -1332,12 +1890,23 @@ final class _Scan {
       // 规则 5：类型测试只能用来「测中了就报出去」。
       for (final RegExpMatch m in typeTest.allMatches(code)) {
         final String op = m[1]!.replaceAll(RegExp(r'\s+'), '');
-        if (op == 'is' && _passesOn.hasMatch(_guardedBy(code, m.end))) {
-          continue;
-        }
+        if (op == 'is' && reportsWhenMatched(code, m.end)) continue;
         if (op == 'is' && rebuildsInSameClass(file, m.start, m[2]!)) continue;
         scan.findings.add(
           _Finding(5, file.file, _lineOf(code, m.start), '$op ${m[2]}'),
+        );
+      }
+      for (final RegExpMatch m in runtimeTypeTest.allMatches(code)) {
+        final String op = (m[1] ?? m[4])!;
+        final String type = (m[2] ?? m[3])!;
+        if (op == '==' && reportsWhenMatched(code, m.end)) continue;
+        scan.findings.add(
+          _Finding(
+            5,
+            file.file,
+            _lineOf(code, m.start),
+            'runtimeType $op $type',
+          ),
         );
       }
       for (final RegExpMatch m in typePattern.allMatches(code)) {
@@ -1408,6 +1977,7 @@ final RegExp _onClause = RegExp(
   r'\s*on\s+([A-Za-z_][\w.]*)(?:<[^{]*?>)?\??\s*(?:catch\s*\([^)]*\)\s*)?\{',
 );
 final RegExp _catchClause = RegExp(r'\s*catch\s*\([^)]*\)\s*\{');
+final RegExp _catchVariable = RegExp(r'\bcatch\s*\(\s*([A-Za-z_]\w*)');
 
 /// 源码里的每个带处理块的 `try`。
 Iterable<_Try> _tryBlocks(String code) sync* {
@@ -1427,6 +1997,7 @@ Iterable<_Try> _tryBlocks(String code) sync* {
         _Handler(
           type == null ? 'catch' : 'on $type',
           type,
+          _catchVariable.firstMatch(clause.group(0)!)?.group(1),
           code.substring(hOpen + 1, hClose),
           clause.start +
               (clause.group(0)!.length - clause.group(0)!.trimLeft().length),
