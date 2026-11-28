@@ -5,7 +5,7 @@ part of '../fushi_sync_server.dart';
 /// 门禁顺序（每一道拒绝都带 `{"error": code}`，client 据此说清原因）：
 ///   1. 装配方没接 [FushiSyncServer.hostSelfUpdater] → 404 `not_available`；
 ///   2. 必须是已配对 peer 的专属 token（共享 token 不收）→ 403 `paired_peer_required`；
-///      （这两道声明在端点表上——host_routes.part 的 `hostUpdateGate`——由表判）
+///      （这两道声明在端点表上——host_routes.part 的 `_HostFeatures.hostUpdate` 与路由的 `pairedPeer` 门——由表判）
 ///   3. GET：回状态 + 给这个 peer 签一个一次性 nonce；
 ///   4. POST：平台门 → 用户开关 → nonce 核销 → 交给 [HostSelfUpdater.startUpdate]。
 /// 不按信任区拒（反馈 d639PMD5mS）：能走到这里的请求已经带着配对时发的专属 token

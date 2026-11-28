@@ -9,7 +9,9 @@ library;
 
 import 'dart:convert';
 
-/// 路由表在进 handler 之前给出的拒绝。顺序即判门顺序（同一请求命中多条时回最靠前的那条）。
+/// 路由表在进 handler 之前给出的拒绝。**枚举顺序不是判门顺序**：判门顺序只在
+/// `interconnect_module.dart` 的 `_admitInOrder` 写一次（认人 / 验票 → 功能在不在 → HTTPS → 已配对 →
+/// 我的设备）；`methodNotAllowed` 是「路径归某个功能、没有路由受理这个方法」，在认人之后给出。
 enum InterconnectDenial {
   /// 请求路径解不出来（非法 UTF-8 转义等），无从路由。
   malformedPath(400, 'malformed_path', 'Malformed request path'),

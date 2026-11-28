@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:test/test.dart';
@@ -563,7 +564,10 @@ void main() {
     );
     final _Res r = await _send(bare, 'GET', '/api/library/music/albums');
     expect(r.status, 404);
-    expect(r.body, 'Music library off');
+    expect(
+      InterconnectDenial.parseBody(r.body),
+      InterconnectDenial.notAvailable,
+    );
   });
 
   test('MV 远程匹配 / 候选 / 绑定 / 解绑（design-imusic-q9）', () async {

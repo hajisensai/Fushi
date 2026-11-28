@@ -135,7 +135,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         try {
           keys = (await _credentialSnapshot()).dictionaryMediaKeys;
         } catch (_) {
-          // 凭据快照读不出来：与 `_validateAuth` 同样按不认处理，落到下方 Basic。
+          // 凭据快照读不出来：与 Basic 认人（`authenticate`）同样按不认处理，落到下方 Basic。
           return false;
         }
         bool match = false;

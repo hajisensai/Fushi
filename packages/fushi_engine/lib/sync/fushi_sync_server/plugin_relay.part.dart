@@ -2,7 +2,7 @@ part of '../fushi_sync_server.dart';
 
 /// 互联「插件中继」端点（协议与门见 `interconnect_plugin_relay.dart` 文件头）。
 extension _FushiSyncServerPluginRelay on FushiSyncServer {
-  /// 「我的设备」判定：端点表的 `pluginRelayGate` 与流票校验（[_admitPluginRelayStream]）共用。
+  /// 「我的设备」判定：端点表上插件中继路由的 `ownerDevice` 门与流票校验（[_admitPluginRelayStream]）共用。
   Future<bool> _isPluginRelayOwner(String peerToken) async =>
       await pluginRelayHost?.isOwnerDevicePeer(peerToken) ?? false;
 

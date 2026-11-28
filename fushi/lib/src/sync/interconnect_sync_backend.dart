@@ -1947,7 +1947,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// - [degradeOn404]：只有 videos / activity 这类**后加的**端点才降级——老 host 没有
   ///   它们，降级成空表是为了「不因老 server 缺端点让整页占位卡消失或转圈」。词典 /
   ///   书 / 本地音频 / 有声书是最老的端点，假定必然存在；给它们也加降级，会把「host
-  ///   把库服务关了（404 Library service off）」从可见错误变成静默空列表——那是真实的
+  ///   把库服务关了（404 `not_available`，旧版 host 是文本 `Library service off`）」从可见错误变成静默空列表——那是真实的
   ///   行为回归，不是「更健壮」。
   /// - 超时（BUG-1567）：所有域统一走 [requestTimeout] 封顶。此前只有 videos /
   ///   activity 有（旧 listTimeout），其余域在 host 停摆时永久转圈。

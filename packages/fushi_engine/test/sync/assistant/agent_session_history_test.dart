@@ -11,7 +11,8 @@ import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
-import 'package:fushi_engine/sync/interconnect_denial.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
@@ -175,6 +176,34 @@ const HostAssistantCaller _phone = HostAssistantCaller(peerToken: 'tok-phone');
 const HostAssistantCaller _tablet = HostAssistantCaller(
   peerToken: 'tok-tablet',
 );
+
+/// 端点表的门要的「认人」：`x-test-peer` 头里是设备口令就是那台已配对设备，没有这个头就是共享口令
+/// （认得出是合法调用方、认不出是哪台设备）。
+class _Authority implements InterconnectGateAuthority {
+  final LibraryMediaStreams _streams = LibraryMediaStreams(now: DateTime.now);
+
+  @override
+  bool get tlsEnabled => false;
+
+  @override
+  Future<InterconnectCaller?> authenticate(shelf.Request request) async {
+    final String? peer = request.headers['x-test-peer'];
+    return InterconnectCaller(
+      credentialFingerprint: 'fp-${peer ?? 'shared'}',
+      password: peer ?? 'shared',
+      isPairedPeer: () async => peer != null,
+    );
+  }
+
+  @override
+  InterconnectRequest request(shelf.Request raw, String path) =>
+      InterconnectRequest(
+        raw: raw,
+        path: path,
+        hostId: null,
+        streams: _streams,
+      );
+}
 
 Future<void> _until(bool Function() ready) async {
   for (int i = 0; i < 200; i++) {
@@ -459,35 +488,42 @@ void main() {
   });
 
   group('路由', () {
+    // 走端点表：history 的「要已配对设备」是表上的门，不是 handler 里的判断。
     Future<shelf.Response> call(
-      HostAssistantSessions sessions,
+      HostAssistantInterconnectModule module,
       String method,
       String path, {
       Object? body,
       HostAssistantCaller caller = HostAssistantCaller.anonymous,
-    }) => handleHostAssistantRequest(
-      sessions,
-      shelf.Request(
-        method,
-        Uri.parse('http://host$path'),
-        body: body == null ? null : jsonEncode(body),
-      ),
-      method,
-      Uri.parse(path).path,
-      caller: caller,
-    );
+    }) async {
+      final String? peer = caller.peerToken;
+      final shelf.Response? res =
+          await InterconnectModuleTable(<InterconnectHostModule>[module]).serve(
+            shelf.Request(
+              method,
+              Uri.parse('http://host$path'),
+              headers: <String, String>{'x-test-peer': ?peer},
+              body: body == null ? null : jsonEncode(body),
+            ),
+            Uri.parse(path).path,
+            _Authority(),
+          );
+      return res!;
+    }
 
     test('history：403 / 200 / PATCH / DELETE；resume 未知 404、别人的 404', () async {
       final AgentAssistantHost h = host();
-      final HostAssistantSessions sessions = HostAssistantSessions(
-        CompositeHostAssistantProvider(<String, HostAssistantProvider>{
-          kHostAssistantFeatureAgent: h,
-        }),
-      );
+      final HostAssistantInterconnectModule module =
+          HostAssistantInterconnectModule(
+            CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+              kHostAssistantFeatureAgent: h,
+            }),
+          );
+      final HostAssistantSessions sessions = module.sessions!;
       await (await talk(h, _phone, '路由里的')).close();
 
       final shelf.Response anon = await call(
-        sessions,
+        module,
         'GET',
         '/api/assistant/history?feature=agent',
       );
@@ -498,7 +534,7 @@ void main() {
       );
 
       final shelf.Response listed = await call(
-        sessions,
+        module,
         'GET',
         '/api/assistant/history?feature=agent',
         caller: _phone,
@@ -511,7 +547,7 @@ void main() {
 
       expect(
         (await call(
-          sessions,
+          module,
           'GET',
           '/api/assistant/history?feature=videoAcquire',
           caller: _phone,
@@ -521,7 +557,7 @@ void main() {
       );
 
       final shelf.Response renamed = await call(
-        sessions,
+        module,
         'PATCH',
         '/api/assistant/history/rm1',
         body: <String, Object?>{'feature': 'agent', 'title': '改过'},
@@ -531,7 +567,7 @@ void main() {
       expect(history.rows['rm1']!.title, '改过');
 
       final shelf.Response resumed = await call(
-        sessions,
+        module,
         'POST',
         '/api/assistant/sessions',
         body: <String, Object?>{
@@ -550,7 +586,7 @@ void main() {
 
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'rm1'},
@@ -560,7 +596,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'nope'},
@@ -570,7 +606,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': '../x'},
@@ -580,7 +616,7 @@ void main() {
       );
 
       final shelf.Response deleted = await call(
-        sessions,
+        module,
         'DELETE',
         '/api/assistant/history/rm1?feature=agent',
         caller: _phone,
@@ -590,12 +626,12 @@ void main() {
     });
 
     test('老装配（无存档）：history 404，resume 404，普通开会话照旧', () async {
-      final HostAssistantSessions sessions = HostAssistantSessions(
-        host(withHistory: false),
-      );
+      final HostAssistantInterconnectModule module =
+          HostAssistantInterconnectModule(host(withHistory: false));
+      final HostAssistantSessions sessions = module.sessions!;
       expect(
         (await call(
-          sessions,
+          module,
           'GET',
           '/api/assistant/history?feature=agent',
           caller: _phone,
@@ -604,7 +640,7 @@ void main() {
       );
       expect(
         (await call(
-          sessions,
+          module,
           'POST',
           '/api/assistant/sessions',
           body: <String, Object?>{'feature': 'agent', 'resume': 'rm1'},
@@ -613,7 +649,7 @@ void main() {
         404,
       );
       final shelf.Response opened = await call(
-        sessions,
+        module,
         'POST',
         '/api/assistant/sessions',
         body: <String, Object?>{'feature': 'agent', 'locale': 'zh'},

@@ -13,8 +13,10 @@
 /// 能力表两份是迁移前（develop 4d853cf791）的服务器原样吐出的，A1（端点表）与 A2（判门上表）都没动它。
 /// 端点对照表在 A2 重录过一次（`FUSHI_SURFACE_DUMP=1`）：判门统一成「凭据 / 票 → 已装配 → HTTPS → 已配对 →
 /// 我的设备」一个顺序、一种拒绝格式，票据路由缺票 / 坏票一律 403 `invalid_ticket`，OPTIONS 不再绕过鉴权进
-/// handler（表内路径回 405），音乐库前缀由服务器无条件登记。逐条差异见该 PR 正文。此后的改动只许让它们
-/// 保持不变。
+/// handler（表内路径回 405），音乐库前缀由服务器无条件登记。A2 返修又重录一次：「功能没装」从各 handler 自己
+/// 的文本 404（`Library service off` 等 30 余种）统一成表造的 404 `not_available`，并且先于方法判断
+/// （没接墓碑能力的 `/api/tombstones` 上非 GET 方法从 405 变 404）。逐条差异见该 PR 正文。此后的改动只许
+/// 让它们保持不变。
 library;
 
 import 'dart:convert';
@@ -354,7 +356,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/lookup': '200 / 200',
   'GET /api/mine': '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine': '401 / 405',
-  'POST /api/mine': '401 denied:unauthorized / 404 Mining off',
+  'POST /api/mine': '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/mine': '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/mine': '401 denied:unauthorized / 405 denied:method_not_allowed',
   'PROPFIND /api/mine':
@@ -366,7 +368,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine/targets': '401 / 405',
   'POST /api/mine/targets':
-      '401 denied:unauthorized / 404 Mining targets unavailable',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/mine/targets':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/mine/targets':
@@ -380,7 +382,8 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'GET /api/mine/forward':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine/forward': '401 / 405',
-  'POST /api/mine/forward': '401 denied:unauthorized / 404 Mining off',
+  'POST /api/mine/forward':
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/mine/forward':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/mine/forward':
@@ -400,7 +403,8 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'GET /api/anki/note-type/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/anki/note-type/x': '401 / 405',
-  'POST /api/anki/note-type/x': '401 denied:unauthorized / 404 Mining off',
+  'POST /api/anki/note-type/x':
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/anki/note-type/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/anki/note-type/x':
@@ -415,7 +419,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/anki/source/x': '401 / 405',
   'POST /api/anki/source/x':
-      '401 denied:unauthorized / 404 Source editing unavailable',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/anki/source/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/anki/source/x':
@@ -429,7 +433,8 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'GET /api/anki/media/dedup/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/anki/media/dedup/x': '401 / 405',
-  'POST /api/anki/media/dedup/x': '401 denied:unauthorized / 404 Mining off',
+  'POST /api/anki/media/dedup/x':
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/anki/media/dedup/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/anki/media/dedup/x':
@@ -446,7 +451,8 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'DELETE /api/anki/other': '401 denied:unauthorized / 404 Not found',
   'PROPFIND /api/anki/other': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/anki/other': '200 / 200',
-  'GET /api/media/dictionary': '401 denied:unauthorized / 404 Media off',
+  'GET /api/media/dictionary':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/media/dictionary': '401 / 404',
   'POST /api/media/dictionary':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -461,7 +467,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/media/dictionary':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/media/dictionary?dictionary=d&path=a.svg&key=bad':
-      '401 denied:unauthorized / 404 Media off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/media/dictionary?dictionary=d&path=a.svg&key=bad': '401 / 404',
   'POST /api/media/dictionary?dictionary=d&path=a.svg&key=bad':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -531,7 +537,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/srs/changes':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/srs/sync-status':
-      '401 denied:unauthorized / 404 SRS sync status not reported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/srs/sync-status': '401 / 405',
   'POST /api/srs/sync-status':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -545,16 +551,19 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'OPTIONS /api/srs/sync-status':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/srs/remote/review': '401 denied:unauthorized / 404 SRS review off',
+  'GET /api/srs/remote/review':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/srs/remote/review': '401 / 404',
-  'POST /api/srs/remote/review': '401 denied:unauthorized / 404 SRS review off',
-  'PUT /api/srs/remote/review': '401 denied:unauthorized / 404 SRS review off',
+  'POST /api/srs/remote/review':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/srs/remote/review':
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/srs/remote/review':
-      '401 denied:unauthorized / 404 SRS review off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/srs/remote/review':
-      '401 denied:unauthorized / 404 SRS review off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/srs/remote/review':
-      '401 denied:unauthorized / 404 SRS review off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/srs/remote/review':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/srs/remote2/review':
@@ -578,15 +587,19 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'DELETE /api/srs/other': '401 denied:unauthorized / 404 Not found',
   'PROPFIND /api/srs/other': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/srs/other': '200 / 200',
-  'GET /api/ai/relay/providers': '401 denied:unauthorized / 404 AI relay off',
+  'GET /api/ai/relay/providers':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/ai/relay/providers': '401 / 404',
-  'POST /api/ai/relay/providers': '401 denied:unauthorized / 404 AI relay off',
-  'PUT /api/ai/relay/providers': '401 denied:unauthorized / 404 AI relay off',
+  'POST /api/ai/relay/providers':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/ai/relay/providers':
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/ai/relay/providers':
-      '401 denied:unauthorized / 404 AI relay off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/ai/relay/providers':
-      '401 denied:unauthorized / 404 AI relay off',
-  'MKCOL /api/ai/relay/providers': '401 denied:unauthorized / 404 AI relay off',
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/ai/relay/providers':
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/ai/relay/providers':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/ai/relay': '401 denied:unauthorized / 404 Not found',
@@ -610,7 +623,8 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'OPTIONS /api/capabilities':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/host/addresses': '401 denied:unauthorized / 404 No host id',
+  'GET /api/host/addresses':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/host/addresses': '401 / 405',
   'POST /api/host/addresses':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -637,40 +651,43 @@ const Map<String, String> _kMinimalSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'OPTIONS /api/host/update':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
+  'GET /api/ocr/screen': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/ocr/screen': '401 / 404',
-  'POST /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
-  'PUT /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
-  'DELETE /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
-  'PROPFIND /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
-  'MKCOL /api/ocr/screen': '401 denied:unauthorized / 404 Screen OCR off',
+  'POST /api/ocr/screen': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/ocr/screen': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/ocr/screen':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/ocr/screen':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/ocr/screen': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/ocr/screen':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
+  'GET /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/ocr/job': '401 / 404',
-  'POST /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'PUT /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'DELETE /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'PROPFIND /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'MKCOL /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
+  'POST /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/ocr/job':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
+  'GET /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/jobs': '401 / 404',
-  'POST /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'PUT /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'DELETE /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'PROPFIND /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'MKCOL /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
+  'POST /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/jobs':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
+  'GET /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/downloads': '401 / 404',
-  'POST /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'PUT /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'DELETE /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'PROPFIND /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'MKCOL /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
+  'POST /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/downloads':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/downloads':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/torrent-engine':
@@ -689,53 +706,58 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/torrent-engine':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/subscriptions': '401 / 404',
   'POST /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/subscriptions':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
+  'GET /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/assistant': '401 / 404',
-  'POST /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'PUT /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'DELETE /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'PROPFIND /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'MKCOL /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
+  'POST /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/assistant':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/assistant':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/manga-chapter-progress': '401 / 404',
   'POST /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/manga-chapter-progress':
-      '401 denied:unauthorized / 404 Manga chapter progress unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/manga-chapter-progress':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/library/music': '401 denied:unauthorized / 404 Music library off',
+  'GET /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/music': '401 / 404',
-  'POST /api/library/music': '401 denied:unauthorized / 404 Music library off',
-  'PUT /api/library/music': '401 denied:unauthorized / 404 Music library off',
+  'POST /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/music':
-      '401 denied:unauthorized / 404 Music library off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/music':
-      '401 denied:unauthorized / 404 Music library off',
-  'MKCOL /api/library/music': '401 denied:unauthorized / 404 Music library off',
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/music':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/media/streamurl':
@@ -799,76 +821,78 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/library/media/streamrelease':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/dictionaries': '401 / 404',
   'POST /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/dictionaries':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/dictionaries':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/dictionaries/d1': '401 / 404',
   'POST /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/dictionaries/d1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/dictionaries/d1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/book-progress': '401 / 404',
   'POST /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/book-progress':
-      '401 denied:unauthorized / 404 Book progress batch unsupported',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/book-progress':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/library/books': '401 denied:unauthorized / 404 Library service off',
+  'GET /api/library/books':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/books': '401 / 404',
   'POST /api/library/books':
-      '401 denied:unauthorized / 404 Library service off',
-  'PUT /api/library/books': '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/books':
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/books':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/books':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/books':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/books':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/books/b1': '401 / 404',
   'POST /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/books/b1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/books/b1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/manga': '401 denied:unauthorized / 404 Not found',
@@ -878,153 +902,153 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'PROPFIND /api/library/manga': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/library/manga': '200 / 200',
   'GET /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/manga/m1': '401 / 404',
   'POST /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/manga/m1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/manga/m1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/localaudio': '401 / 404',
   'POST /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/localaudio':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/localaudio':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/localaudio/a1': '401 / 404',
   'POST /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/localaudio/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/localaudio/a1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/audiobooks': '401 / 404',
   'POST /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/audiobooks':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/audiobooks':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/audiobooks/a1': '401 / 404',
   'POST /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/audiobooks/a1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/audiobooks/a1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/metadata': '401 / 404',
   'POST /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/metadata':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/metadata':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/metadata/v1': '401 / 404',
   'POST /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/metadata/v1':
-      '401 denied:unauthorized / 404 Video metadata host off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/metadata/v1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/videos': '401 / 404',
   'POST /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/videos':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/videos':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/videos/v1': '401 / 404',
   'POST /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/videos/v1':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/videos/v1':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/videos/v1/streamurl': '401 / 404',
   'POST /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/videos/v1/streamurl':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/videos/v1/streamurl':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/videos/v1/stream':
@@ -1118,18 +1142,18 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'OPTIONS /api/library/videos/v1/sidecaraudio':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/videos/v1/disc': '401 / 404',
   'POST /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/videos/v1/disc':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/videos/v1/disc':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/disc/t1/BDMV/index.bdmv':
@@ -1154,87 +1178,91 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'PROPFIND /api/library/disc': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/library/disc': '200 / 200',
   'GET /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/aggregate': '401 / 404',
   'POST /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/aggregate':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/aggregate':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/activity': '401 / 404',
   'POST /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/activity':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/activity':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/collections': '401 / 404',
   'POST /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/collections':
-      '401 denied:unauthorized / 404 Library service off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/collections':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
+  'GET /api/library/tags': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/tags': '401 / 404',
-  'POST /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
-  'PUT /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
-  'DELETE /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
-  'PROPFIND /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
-  'MKCOL /api/library/tags': '401 denied:unauthorized / 404 Tag sync off',
+  'POST /api/library/tags':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/tags': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/library/tags':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/library/tags':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/library/tags':
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/tags':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/media-links': '401 / 404',
   'POST /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/media-links':
-      '401 denied:unauthorized / 404 Media link sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/media-links':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/online-items': '401 / 404',
   'POST /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/library/online-items':
-      '401 denied:unauthorized / 404 Online library sync off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/online-items':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/other': '401 denied:unauthorized / 404 Not found',
@@ -1384,13 +1412,15 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'DELETE /api/interconnect/other': '401 denied:unauthorized / 404 Not found',
   'PROPFIND /api/interconnect/other': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/interconnect/other': '200 / 200',
-  'GET /api/tombstones': '401 denied:unauthorized / 404 Library service off',
-  'HEAD /api/tombstones': '401 / 405',
-  'POST /api/tombstones': '401 denied:unauthorized / 405',
-  'PUT /api/tombstones': '401 denied:unauthorized / 405',
-  'DELETE /api/tombstones': '401 denied:unauthorized / 405',
-  'PROPFIND /api/tombstones': '401 denied:unauthorized / 405',
-  'MKCOL /api/tombstones': '401 denied:unauthorized / 405',
+  'GET /api/tombstones': '401 denied:unauthorized / 404 denied:not_available',
+  'HEAD /api/tombstones': '401 / 404',
+  'POST /api/tombstones': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/tombstones': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/tombstones':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/tombstones':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/tombstones': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/tombstones':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/unknown': '401 denied:unauthorized / 404 Not found',
@@ -1684,7 +1714,7 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/mine/targets': '401 / 405',
   'POST /api/mine/targets':
-      '401 denied:unauthorized / 404 Mining targets unavailable',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/mine/targets':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/mine/targets':
@@ -1733,7 +1763,7 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'HEAD /api/anki/source/x': '401 / 405',
   'POST /api/anki/source/x':
-      '401 denied:unauthorized / 404 Source editing unavailable',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/anki/source/x':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
   'DELETE /api/anki/source/x':
@@ -1764,7 +1794,8 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'DELETE /api/anki/other': '401 denied:unauthorized / 404 Not found',
   'PROPFIND /api/anki/other': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/anki/other': '200 / 200',
-  'GET /api/media/dictionary': '401 denied:unauthorized / 404 Media off',
+  'GET /api/media/dictionary':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/media/dictionary': '401 / 404',
   'POST /api/media/dictionary':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -1779,7 +1810,7 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'OPTIONS /api/media/dictionary':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/media/dictionary?dictionary=d&path=a.svg&key=bad':
-      '401 denied:unauthorized / 404 Media off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/media/dictionary?dictionary=d&path=a.svg&key=bad': '401 / 404',
   'POST /api/media/dictionary?dictionary=d&path=a.svg&key=bad':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -1971,31 +2002,32 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
       '401 denied:unauthorized / 500 Internal Server Error',
   'OPTIONS /api/ocr/screen':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
+  'GET /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/ocr/job': '401 / 404',
-  'POST /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'PUT /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'DELETE /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'PROPFIND /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
-  'MKCOL /api/ocr/job': '401 denied:unauthorized / 404 Manga OCR off',
+  'POST /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/ocr/job': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/ocr/job':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
+  'GET /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/jobs': '401 / 404',
-  'POST /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'PUT /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'DELETE /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'PROPFIND /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
-  'MKCOL /api/jobs': '401 denied:unauthorized / 404 Host jobs off',
+  'POST /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/jobs': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/jobs':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
+  'GET /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/downloads': '401 / 404',
-  'POST /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'PUT /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'DELETE /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'PROPFIND /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
-  'MKCOL /api/downloads': '401 denied:unauthorized / 404 Host downloads off',
+  'POST /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/downloads':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/downloads': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/downloads':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/torrent-engine':
@@ -2014,27 +2046,28 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'OPTIONS /api/torrent-engine':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/subscriptions': '401 / 404',
   'POST /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PUT /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'MKCOL /api/subscriptions':
-      '401 denied:unauthorized / 404 Host subscriptions off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/subscriptions':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
+  'GET /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/assistant': '401 / 404',
-  'POST /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'PUT /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'DELETE /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'PROPFIND /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
-  'MKCOL /api/assistant': '401 denied:unauthorized / 404 Host assistant off',
+  'POST /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/assistant':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/assistant': '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/assistant':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/manga-chapter-progress':
@@ -2052,15 +2085,19 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
       '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/library/manga-chapter-progress':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
-  'GET /api/library/music': '401 denied:unauthorized / 404 Music library off',
+  'GET /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'HEAD /api/library/music': '401 / 404',
-  'POST /api/library/music': '401 denied:unauthorized / 404 Music library off',
-  'PUT /api/library/music': '401 denied:unauthorized / 404 Music library off',
+  'POST /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'DELETE /api/library/music':
-      '401 denied:unauthorized / 404 Music library off',
+      '401 denied:unauthorized / 404 denied:not_available',
   'PROPFIND /api/library/music':
-      '401 denied:unauthorized / 404 Music library off',
-  'MKCOL /api/library/music': '401 denied:unauthorized / 404 Music library off',
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/library/music':
+      '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/music':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/media/streamurl':

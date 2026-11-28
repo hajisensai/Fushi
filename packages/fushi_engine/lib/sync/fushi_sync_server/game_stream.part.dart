@@ -1,7 +1,7 @@
 part of '../fushi_sync_server.dart';
 
 extension _FushiSyncServerGameStream on FushiSyncServer {
-  /// 门（已装配 → HTTPS → 已配对设备）声明在端点表上（host_routes.part 的 `gameStreamGate`）；这里
+  /// 门（已装配 → HTTPS → 已配对设备）声明在端点表上（host_routes.part 的 `_HostFeatures.gameStream` 与路由的 `pairedPeer` 门）；这里
   /// 拿到的 [caller] 已是当前已配对的设备。
   Future<shelf.Response> _handleGameStream(
     shelf.Request request,

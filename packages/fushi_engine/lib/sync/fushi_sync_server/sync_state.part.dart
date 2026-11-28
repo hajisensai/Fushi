@@ -354,7 +354,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// 一次**的整份 Profile 搬运，双向。安全门与 service-config 同级并更严一档：
   ///   * **必须 TLS**——载荷是用户的整套设置，明文链路上
   ///     不给（同 BUG-1311 给 service-config 立的规矩）；
-  ///   * **必须已配对 peer token**；以上两道声明在端点表上（host_routes.part 的 `profileGate`），
+  ///   * **必须已配对 peer token**；以上两道声明在端点表上（host_routes.part 的 `_HostFeatures.profile` 与路由的 `pairedPeer` 门），
   ///     由表判，不在这里；
   ///   * **host 侧用户开关**：默认关。没有这道门，入站 PUT 就是一条「无 UI 无开关的
   ///     隐形写入通道」，正是 BUG-988 点名要避免的形状。开关关着返回 403（而不是 404），
