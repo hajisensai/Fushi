@@ -167,6 +167,10 @@ class OnlineMangaReaderSession implements MangaReaderSession {
 
   bool get isClosed => _closed;
 
+  /// 第 [index] 页的真实像素尺寸是否已测出（取到过页字节并解出了尺寸）。没测出的页在
+  /// 阅读器 payload 里是占位尺寸，页面先挂原图、回填尺寸后再换降采样图。
+  bool hasMeasuredDimensions(int index) => _dimensions.containsKey(index);
+
   @override
   int get pageCount => _pageIdentities.length;
 

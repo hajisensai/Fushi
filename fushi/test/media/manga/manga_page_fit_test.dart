@@ -791,6 +791,93 @@ void main() {
       },
     );
 
+    group('online pages with placeholder geometry', () {
+      // 在线直读章没取到的页，payload 里是占位尺寸：按它算的 `fit=` 档与宽高比校验都是错的。
+      // 这类页先挂原图，原图到了回填真实尺寸后才换降采样图；已测出尺寸的页照常直接降采样。
+      String onlineDoc() => mangaWindowDocument(
+        const <MokuroImage>[
+          MokuroImage(
+            url: 'p0.jpg',
+            size: MokuroSize(1350, 1920),
+            blocks: <MokuroBlock>[],
+          ),
+          MokuroImage(
+            url: 'p1.jpg',
+            size: MokuroSize(1350, 1920),
+            blocks: <MokuroBlock>[],
+          ),
+        ],
+        const <String>[
+          'https://manga.local/img/p0.jpg?v=1',
+          'https://manga.local/img/p1.jpg?v=1',
+        ],
+        mode: MangaReadingMode.spread,
+        spreadDirection: 'rtl',
+        inlineSelectionJs: '',
+        pageNumbers: const <int>[0, 1],
+        fitImagesToDisplay: true,
+        geometryPendingPages: const <int>{1},
+        readerPreferences: MangaReaderPreferences(
+          enhancedScaling: true,
+          gammaCorrectScaling: false,
+        ),
+      );
+
+      test('pending page loads the original first and is flagged', () {
+        final String document = onlineDoc();
+        expect(
+          document,
+          contains('<img data-src="https://manga.local/img/p0.jpg?v=1"'),
+        );
+        expect(
+          document,
+          contains(
+            '<img src="https://manga.local/img/p1.jpg?v=1" '
+            'data-src="https://manga.local/img/p1.jpg?v=1"',
+          ),
+        );
+        expect('data-fit-pending="1"'.allMatches(document).length, 1);
+        final int page1 = document.indexOf('data-page="1"');
+        final int flag = document.indexOf('data-fit-pending="1"');
+        expect(flag, greaterThan(page1));
+        expect(
+          mangaWindowDocument(
+            const <MokuroImage>[
+              MokuroImage(
+                url: 'p0.jpg',
+                size: MokuroSize(1350, 1920),
+                blocks: <MokuroBlock>[],
+              ),
+            ],
+            const <String>['https://manga.local/img/p0.jpg?v=1'],
+            mode: MangaReadingMode.spread,
+            spreadDirection: 'rtl',
+            inlineSelectionJs: '',
+            fitImagesToDisplay: false,
+            geometryPendingPages: const <int>{0},
+          ).contains('data-fit-pending="1"'),
+          isFalse,
+          reason: '没开降采样时不打标记，照旧只写 src',
+        );
+      });
+
+      test('the load handler clears the flag before backfilling geometry', () {
+        final String document = onlineDoc();
+        final int clear = document.indexOf(
+          "page.removeAttribute('data-fit-pending');",
+        );
+        final int backfill = document.indexOf(
+          '      window.__mangaUpdatePageGeometry(',
+        );
+        expect(clear, greaterThan(0));
+        expect(backfill, greaterThan(clear));
+      });
+
+      test('_refitPage waits for real geometry, then fits to it', () async {
+        await runHarness(onlineDoc(), _pendingHarness);
+      });
+    });
+
     test('dragging the window edge re-requests only the final tier', () async {
       // manga-22：resize 一秒几十次，每次都直接换 `fit=` 档的话，已加载的页每跨过
       // 一个 128 px 档就排一次整张转码；resize 路径只排版，换图走 200 ms 合并。
@@ -963,6 +1050,35 @@ assert.equal(cur.img.a.src, base+'&fit=2048','离开屏幕退回 1 档');
 const unknown=mkPage(0,3840,0,'https://manga.local/img/p3.jpg');
 _refitPage(unknown);
 assert.equal(unknown.img.a.src,'https://manga.local/img/p3.jpg','还没排版（缩放未知）先取原图，不卡空白');
+''';
+
+const String _pendingHarness = r'''
+const assert=require('node:assert/strict');
+var ZOOM=1, CURRENT=0, IS_WEBTOON=false;
+const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2};
+const orig='https://manga.local/img/p1.jpg?v=1';
+const img={a:{'src':orig,'data-src':orig}, sets:0,
+  getAttribute(k){ return k in this.a ? this.a[k] : null; },
+  setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};
+const attrs={'data-spread':'0','data-fit-pending':'1'};
+// 占位尺寸 1350 宽、排版缩放 0.3。
+const page={dataset:{pw:'1350'}, __fitScale:0.3,
+  getAttribute(k){ return k in attrs ? attrs[k] : null; },
+  removeAttribute(k){ delete attrs[k]; },
+  querySelector(){ return img; },
+  getBoundingClientRect(){ return {top:0,bottom:10}; }};
+const document={querySelectorAll(){ return [page]; }};
+/*SECTION*/
+_refitPage(page);
+assert.equal(img.a.src, orig, '尺寸未知：不按占位尺寸换档，原图照常加载');
+assert.equal(img.sets, 0);
+// 原图到了：加载回调摘掉标记、回填真实尺寸（真实宽 2000），排版缩放按新几何变成 0.2。
+page.removeAttribute('data-fit-pending');
+page.dataset.pw='2000';
+page.__fitScale=0.2;
+_refitPage(page);
+// 2000 × 0.2 × 2 = 800，恰是 32 的整数倍（画质缩放档）。原图还没 complete，直接换 src。
+assert.equal(img.a.src, orig+'&fit=800&fq=1');
 ''';
 
 const String _enhancedHarness = r'''

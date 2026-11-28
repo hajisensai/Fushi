@@ -3629,6 +3629,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
+  /// [pages]（整卷页码）里真实尺寸还不知道的页：只有在线直读章才有，其余页会话的
+  /// manga.json 尺寸都可信，返回 null。
+  Set<int>? _geometryPendingPages(Iterable<int> pages) {
+    final MangaReaderSession? session = _pageSession;
+    if (session is! OnlineMangaReaderSession) return null;
+    return <int>{
+      for (final int page in pages)
+        if (!session.hasMeasuredDimensions(page)) page,
+    };
+  }
+
   /// [pageIndex] 是否属于屏上的当前跨页（条漫里每个跨页单元就是一页）。
   bool _pageOnScreen(int pageIndex) {
     final int spread = _currentSpread;
@@ -3776,9 +3787,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 100ms，常人两击根本打不进这个窗口）。动画开关走 animateDoubleTap，JS 侧的
       // 注释也是这么写的。
       doubleTapAnimationMs: 300,
-      // 在线直读章的 payload 尺寸是占位值（真尺寸要等页图到了才知道），只有本地卷 /
-      // 已下载章的 manga.json 尺寸可信，降采样只对它们开（BUG-4704）。
-      fitImagesToDisplay: _pageSession is! OnlineMangaReaderSession,
+      // 页图按显示尺寸降采样 / 画质缩放（BUG-4704）对所有页会话都开。在线直读章还没取到的
+      // 页在 payload 里是占位尺寸，标成 geometryPendingPages：先挂原图，真实尺寸回填后
+      // 页面脚本再换降采样图；已测出尺寸的页（落点页、取到过的页）直接按显示宽度取图。
+      fitImagesToDisplay: true,
+      geometryPendingPages: _geometryPendingPages(pageNumbers),
       // 气泡放大浮层：展开走 spatial default、收起走 effects default；减弱动态效果
       // 时归零（墨水屏在脚本里按阅读器偏好另判）。
       bubbleZoomOpenMs: fushiMotionDuration(

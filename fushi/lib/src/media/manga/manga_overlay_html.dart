@@ -677,6 +677,11 @@ bool _mangaRegionsHaveWordGap(
 /// 像素尺寸（`data-pw` / `data-ph`）供补扫模式把视口矩形换算回**页图像素坐标**：
 /// div 的 aspect-ratio 与页图一致 + `object-fit:contain`，图恒铺满 div（无信箱
 /// 留白），故 div getBoundingClientRect 与页图像素是纯线性映射。
+///
+/// [geometryPending]（只在 [fitToDisplay] 时有意义）：本页的 `data-pw` / `data-ph` 还是
+/// 占位值（在线直读章没取到的页）。按占位尺寸算不出该要多宽的降采样图，所以这页先直接
+/// 挂原图（`src` 与 `data-src` 同值）并打 `data-fit-pending`；原图到了、真实尺寸回填后
+/// 页面脚本摘掉标记，再按显示宽度换成降采样 / 画质缩放的图。
 String mangaPageDivHtml(
   MokuroImage page,
   String imgSrc, {
@@ -692,7 +697,9 @@ String mangaPageDivHtml(
   bool rotateWidePages = false,
   double spreadGutterPx = 0,
   bool fitToDisplay = false,
+  bool geometryPending = false,
 }) {
+  final bool fitPending = fitToDisplay && geometryPending;
   // div 内联声明：
   // - position:relative —— OCR 框绝对定位的包含块。
   // - container-type:inline-size —— cqi 参照宽（自包含，不依赖外部 style 块）。
@@ -739,6 +746,7 @@ String mangaPageDivHtml(
       'data-crop-borders="${cropBorders ? '1' : '0'}" '
       'data-split-wide="${splitWidePages ? '1' : '0'}" '
       'data-rotate-wide="${rotateWidePages ? '1' : '0'}" '
+      '${fitPending ? 'data-fit-pending="1" ' : ''}'
       // 文字感知 Gamma 校正的文字框签名：_refitPage 挂到 URL 的 `tb=` 上，后台 OCR 补框后由
       // __mangaReplaceOcr 换新签名并重取页图（manga_page_fit.dart 的 mangaTextBoxSignature）。
       '${fitToDisplay ? 'data-tb="${mangaTextBoxSignature(mangaTextBoxesOf(page))}" ' : ''}'
@@ -749,7 +757,9 @@ String mangaPageDivHtml(
       // fitToDisplay（BUG-4704）：不在 HTML 里写 src，只留 data-src；文档脚本按本页排版
       // 宽度 × devicePixelRatio 算出需要的像素宽，再把带 `fit=` 的 src 挂上去（_refitPage），
       // 浏览器就不会先把整张原图取来解码一遍。
-      '<img ${fitToDisplay ? 'data-src' : 'src'}="${_escapeAttr(imgSrc)}" loading="$loading" '
+      // 尺寸未知的页（fitPending）先挂原图：src 照写，data-src 留给回填尺寸后的 _refitPage。
+      '<img ${fitPending ? 'src="${_escapeAttr(imgSrc)}" ' : ''}'
+      '${fitToDisplay ? 'data-src' : 'src'}="${_escapeAttr(imgSrc)}" loading="$loading" '
       'fetchpriority="$fetchPriority" decoding="async" '
       'style="pointer-events:none;object-fit:${scaleType == MangaScaleType.stretch ? 'fill' : 'contain'};">'
       '${mangaOcrBoxesHtml(page)}'
@@ -829,10 +839,12 @@ String mangaWindowDocument(
   bool enableMouseTextSelection = false,
   // 折叠屏书本姿态：双页之间留出的铰链缝（逻辑像素，见 fushiHingeGutterPx）。0 = 无缝。
   double spreadGutterPx = 0,
-  // BUG-4704：页图按显示尺寸降采样（见 manga_page_fit.dart）。只给 manga.json 带真实
-  // 像素尺寸的页（本地卷 / 已下载章）开：降采样图的 naturalWidth 不再是原图宽，页几何
-  // 必须以 manga.json 的尺寸为准。
+  // BUG-4704：页图按显示尺寸降采样（见 manga_page_fit.dart）。降采样图的 naturalWidth
+  // 不再是原图宽，页几何必须以已知的真实像素尺寸为准。
   bool fitImagesToDisplay = false,
+  // 尺寸还是占位值的页（整卷页码，data-page 语义）：在线直读章没取到的页。这些页先挂
+  // 原图，真实尺寸回填后再换降采样图（见 mangaPageDivHtml 的 geometryPending）。
+  Set<int>? geometryPendingPages,
   // 气泡放大浮层的展开 / 收起时长（Dart 侧 fushiMotionDuration(FushiMotion.*) 注入，
   // 减弱动态效果时为 0；墨水屏在脚本里另判归零）。
   int bubbleZoomOpenMs = 325,
@@ -936,6 +948,7 @@ String mangaWindowDocument(
       rotateWidePages: rotateWidePages,
       spreadGutterPx: spreadGutterPx,
       fitToDisplay: fitImagesToDisplay,
+      geometryPending: geometryPendingPages?.contains(pageNumber) ?? false,
       // 当前 spread 与前后相邻 spread 立即解码；窗口里更远的页继续 lazy，
       // 兼顾无白屏翻页与超清页图内存。
       eager: !isWebtoon && (spreadIndex - currentSpread).abs() <= 1,
@@ -1448,6 +1461,8 @@ String _mangaGestureJs({
   }
   function _refitPage(page){
     if (!FIT_IMAGES || page.getAttribute('data-nofit') === '1') return;
+    // 尺寸还是占位值（在线直读没取到的页）：按占位尺寸算的档是错的，等原图回填尺寸。
+    if (page.getAttribute('data-fit-pending') === '1') return;
     var img = page.querySelector('img');
     var base = img && img.getAttribute('data-src');
     if (!base) return;
@@ -2639,6 +2654,10 @@ String _mangaGestureJs({
         }
         return;
       }
+      // 原图到了，真实尺寸就是它的 naturalWidth / naturalHeight：先摘掉「尺寸未知」标记，
+      // 回填几何时 _inspectSource → _layoutSource → _refitPage 就按显示宽度换成降采样图
+      // （_swapPageSrc 先离屏解码再换，不闪）。
+      page.removeAttribute('data-fit-pending');
       window.__mangaUpdatePageGeometry(
         Number(page.getAttribute('data-page')),
         image.naturalWidth,
