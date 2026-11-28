@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:test/test.dart';
 
 /// 无头服务端的编译门在 pubspec 层的镜像：`packages/fushi_engine` 与
 /// `packages/fushi_server` 会被 `dart build cli` 打成不含 Flutter 的 CLI bundle，

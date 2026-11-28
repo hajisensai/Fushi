@@ -6,7 +6,8 @@ import 'package:analyzer/error/error.dart';
 
 import '../ratchet.dart';
 
-/// 一种受管的框架控件：该改用什么，以及哪些「组件实现层」可以构造它。
+/// 一种受管的框架控件（类，或 `showDatePicker` 这类弹出它的顶层函数）：该改用
+/// 什么，以及哪些「组件实现层」可以用它。
 final class DesignControl {
   const DesignControl(this.why, this.implementationLayer);
 
@@ -23,7 +24,8 @@ final class DesignControl {
 /// `SegmentedButton.styleFrom`、注释和字符串都不算；别名导入、加前缀、typedef、
 /// 构造函数 tear-off（`IconButton.new`）、点简写（`.filled(...)`）也逃不掉。
 ///
-/// 「用到原控件」有三种形状，都算命中：
+/// 「用到原控件」有四种形状，都算命中：
+/// 0. 引用受管的框架顶层函数（`showDatePicker(...)`，调用与 tear-off 都算）；
 /// 1. 引用受管控件自己的构造函数（调用、tear-off、重定向工厂）；
 /// 2. 声明一个继承受管控件的类（`class X extends SegmentedButton<T>`，含经中间
 ///    类间接继承、`class X = Y with M`）——`super(...)` 不是构造表达式，但画
@@ -72,7 +74,7 @@ class NoRawDesignControls extends RatchetedRule {
     'fushi/lib/src/utils/components/fushi_download_progress.dart',
     // 视频 M3E chrome：FushiPressMorph 的 builder 里构造原按钮。
     'fushi/lib/src/media/video/video_m3e_chrome.dart',
-    // FushiRefreshIndicator 包装本体：MD3 RefreshIndicator / Apple 下拉菊花。
+    // FushiRefreshIndicator / 波浪进度等反馈件的包装本体。
     'fushi/lib/src/utils/components/fushi_m3e_feedback.dart',
     // FushiIconButton 包装本体：MD3 路径就是官方 M3E IconButton。
     'fushi/lib/src/utils/components/fushi_icon_button.dart',
@@ -98,6 +100,49 @@ class NoRawDesignControls extends RatchetedRule {
     '(BUG-4205).',
     <String>[],
   );
+
+  // 提示条 / tooltip / 徽标 / 下拉刷新 / 头像角标 / 锚定菜单 / 日期时间选择
+  // （2026-10-05「所有组件都是 m3e」；后三类是 2026-11-24「material 就是
+  // material，cupertino 就是 cupertino」收口时加的）：这些 SDK 件只有 M3E 外观，
+  // 页面里直接用就会在 Apple 主题下混搭。它们没有按前缀放行的实现层，包装本体里
+  // 的每一处都在豁免表里精确登记。
+  static const DesignControl _snackBar = DesignControl(
+    'use FushiSnackBar (or FushiToast).',
+    <String>[],
+  );
+  static const DesignControl _tooltip = DesignControl(
+    'use FushiTooltip / FushiRichTooltip.',
+    <String>[],
+  );
+  static const DesignControl _badge = DesignControl(
+    'use FushiBadgeControl.',
+    <String>[],
+  );
+  static const DesignControl _refresh = DesignControl(
+    'use FushiRefreshIndicator (MD3 indicator / Apple pull-to-refresh spinner).',
+    <String>[],
+  );
+  static const DesignControl _avatar = DesignControl(
+    'use FushiThumbnailPlayBadge for thumbnail play badges; a bare '
+    'CircleAvatar only has the M3E look.',
+    <String>[],
+  );
+  static const DesignControl _menuAnchor = DesignControl(
+    'use FushiMenuAnchor (glass menu panel under the Apple theme).',
+    <String>[],
+  );
+  static const DesignControl _picker = DesignControl(
+    'use showFushiDatePicker / showFushiTimePicker (CupertinoDatePicker sheet '
+    'under the Apple theme).',
+    <String>[],
+  );
+
+  /// 受管的框架顶层函数（按函数名；函数必须来自 [_isFrameworkLibrary]）。
+  static const Map<String, DesignControl> functions = <String, DesignControl>{
+    'showDatePicker': _picker,
+    'showTimePicker': _picker,
+    'showDateRangePicker': _picker,
+  };
 
   /// 受管的框架控件（按类名；类必须来自 [_isFrameworkLibrary]）。
   static const Map<String, DesignControl> controls = <String, DesignControl>{
@@ -148,6 +193,12 @@ class NoRawDesignControls extends RatchetedRule {
       'use FushiCard (variant / tone) or FushiCardControl (same parameters).',
       <String>[],
     ),
+    'SnackBar': _snackBar,
+    'Tooltip': _tooltip,
+    'Badge': _badge,
+    'RefreshIndicator': _refresh,
+    'CircleAvatar': _avatar,
+    'MenuAnchor': _menuAnchor,
   };
 
   /// 定义这些控件的库：拆包后的 `material_ui` / `cupertino_ui`，以及 SDK 内的
@@ -163,6 +214,10 @@ class NoRawDesignControls extends RatchetedRule {
   /// 守卫把 books.part.dart 与 reader_quick_settings_sheet.dart 的注释 / 非构造
   /// 引用也算了进去，这里只剩真实构造。
   static const String _pending = '待迁移存量（2026-10 统一 M3E 盘点），改用 Fushi* 包装';
+
+  /// 原文本守卫 m3e_raw_component_ratchet_guard_test 的白名单（2026-11-28 并入
+  /// 本规则）：包装本体里的原控件，以及还没迁走的页面存量。
+  static const String _m3ePending = '2026-10-05 M3E 收口时的存量（包装本体或待迁移），只减不增';
 
   /// 「继承受管控件」这种命中的 kind。
   static String subclassKind(String control) => 'extends $control';
@@ -261,6 +316,114 @@ class NoRawDesignControls extends RatchetedRule {
       1,
       _pending,
     ),
+    Allowance(
+      'fushi/lib/src/media/audiobook/lyrics_player/lyrics_player_md3.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/media/video/video_m3e_chrome.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_m3e_feedback.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_material_components.dart',
+      'Tooltip',
+      2,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_expressive.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_buttons.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_feedback.dart',
+      'Tooltip',
+      2,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_overlays.dart',
+      'Tooltip',
+      2,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_toggles.dart',
+      'Tooltip',
+      2,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_lists.dart',
+      'Badge',
+      2,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_m3e_feedback.dart',
+      'RefreshIndicator',
+      1,
+      'FushiRefreshIndicator 的 MD3 分支本体',
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_date_time_picker.dart',
+      'showDatePicker',
+      1,
+      'showFushiDatePicker 的 M3E 分支本体（Apple 分支是 CupertinoDatePicker）',
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_date_time_picker.dart',
+      'showTimePicker',
+      1,
+      'showFushiTimePicker 的 M3E 分支本体（Apple 分支是 CupertinoDatePicker）',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/stat_range_bar.dart',
+      'showDateRangePicker',
+      1,
+      '区间选择暂无 Apple 版（待补），存量',
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_thumbnail_play_badge.dart',
+      'CircleAvatar',
+      1,
+      'FushiThumbnailPlayBadge 的 M3E 分支本体',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/fushi_web_browser_page.dart',
+      'CircleAvatar',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_glass_overlays.dart',
+      'MenuAnchor',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/glass/fushi_expressive_controls.dart',
+      'MenuAnchor',
+      1,
+      _m3ePending,
+    ),
   ];
   // ALLOWANCES-END
 
@@ -275,6 +438,7 @@ class NoRawDesignControls extends RatchetedRule {
 
   @override
   Set<String> get managedKinds => <String>{
+    ...functions.keys,
     for (final String control in controls.keys) ...<String>[
       control,
       subclassKind(control),
@@ -335,7 +499,10 @@ class _Collector extends RecursiveAstVisitor<void> {
   final List<RuleSite> sites = <RuleSite>[];
 
   void _hit(AstNode node, String control, String kind, [String prefix = '']) {
-    final DesignControl spec = NoRawDesignControls.controls[control]!;
+    _add(node, NoRawDesignControls.controls[control]!, kind, prefix);
+  }
+
+  void _add(AstNode node, DesignControl spec, String kind, String prefix) {
     if (spec.implementationLayer.any(path.startsWith)) return;
     sites.add(RuleSite(node, kind, '$prefix${spec.why}'));
   }
@@ -390,7 +557,16 @@ class _Collector extends RecursiveAstVisitor<void> {
   /// 到构造函数。报在整个 `类.名字` 表达式上。
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    if (node.element is! ConstructorElement) return;
+    final Element? element = node.element;
+    if (element is TopLevelFunctionElement) {
+      final DesignControl? spec = NoRawDesignControls.functions[element.name];
+      if (spec != null &&
+          NoRawDesignControls._isFrameworkLibrary(element.library.uri)) {
+        _add(node, spec, element.name!, '');
+      }
+      return;
+    }
+    if (element is! ConstructorElement) return;
     final AstNode? parent = node.parent;
     final bool isSelector =
         (parent is PrefixedIdentifier && parent.identifier == node) ||
@@ -405,9 +581,16 @@ class _Collector extends RecursiveAstVisitor<void> {
     node.argumentList.accept(this);
   }
 
-  /// 文档注释里的 `[Switch.new]` 是引用，不是使用。
+  /// 文档注释里的 `[Switch.new]` 是引用，不是使用；`show` / `hide` 组合子里的
+  /// 名字同理。
   @override
   void visitComment(Comment node) {}
+
+  @override
+  void visitShowCombinator(ShowCombinator node) {}
+
+  @override
+  void visitHideCombinator(HideCombinator node) {}
 
   @override
   void visitClassDeclaration(ClassDeclaration node) {
