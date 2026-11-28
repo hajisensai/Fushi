@@ -89,12 +89,17 @@ int _scanStringLiteral(
       while (i < n && depth > 0) {
         final String d = src[i];
         if (d == "'" || d == '"') {
+          // 插值里的原始串（`${v.replaceAll(r'\', '/')}`）同样不认反斜杠转义：按普通串扫会把
+          // `r'\'` 的闭引号当成被转义，一路吞到下一个引号，后面的花括号配对全部错位。
+          final bool nestedRaw =
+              (src[i - 1] == 'r' || src[i - 1] == 'R') &&
+              (i < 2 || !_identifierChar.hasMatch(src[i - 2]));
           i = _scanStringLiteral(
             src,
             i,
             out,
             mask: mask,
-            raw: false,
+            raw: nestedRaw,
             tripleSpans: tripleSpans,
           );
           continue;
