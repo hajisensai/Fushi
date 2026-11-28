@@ -399,8 +399,12 @@ class AiAgentController extends ChangeNotifier
 
   /// 说一句话。没指派提供商时抛 `StateError('ai_agent_no_provider')`——调用方
   /// 在此之前已经用 [hasProvider] 引导用户去设置，这里是兜底，不发请求。
+  ///
+  /// 返回这句话的下场：还在准备 / 排在收尾那一轮后面时被 [cancel]、或这场对话
+  /// 被换掉（[newSession] / [resume] / 删除 / 控制器销毁），这句话就不进对话、
+  /// 不发模型请求。
   @override
-  Future<void> send(
+  Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
@@ -408,21 +412,35 @@ class AiAgentController extends ChangeNotifier
     final AgentSession session = ensureSession(scene: context?.scene ?? _scene);
     _sending++;
     try {
-      _sessionProfileUid ??= await database.resolveActiveProfileUid();
       unawaited(_pruneOnce());
-      // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次
-      // prepare 的结果。连不上的 server 只记状态，不挡对话。
-      await mcpToolbox.prepare();
-      // 长任务刚结束、收尾那一轮正在跑时（续接存档对话时几乎必然），session.send
-      // 自己排在它后面。
       try {
-        await session.send(text, context: context, images: images);
+        // 准备交给 session.send 自己等：从这里起这句话就算接下了，准备期间与排队
+        // 期间（长任务刚结束、收尾那一轮正在跑，续接存档对话时几乎必然）同一口径，
+        // 停止 / 换对话都能作废它。
+        return await session.send(
+          text,
+          context: context,
+          images: images,
+          prepare: () => _prepareTurn(session),
+        );
       } finally {
         await _save(session);
       }
     } finally {
       _sending--;
     }
+  }
+
+  /// 一轮开始前的准备：认下这场对话归哪个 Profile、按设置连外部 MCP server。
+  Future<void> _prepareTurn(AgentSession session) async {
+    if (_sessionProfileUid == null) {
+      final String active = await database.resolveActiveProfileUid();
+      // 解析期间对话换掉了：归属是那一场的事，不写到别的对话头上。
+      if (identical(session, _session)) _sessionProfileUid ??= active;
+    }
+    // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次
+    // prepare 的结果。连不上的 server 只记状态，不挡对话。
+    await mcpToolbox.prepare();
   }
 
   @override

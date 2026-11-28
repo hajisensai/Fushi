@@ -823,6 +823,66 @@ void main() {
       await resumed.close();
     });
 
+    /// 续接 rm1（任务已结束）、自动续轮卡在第 2 次模型请求上时，客户端排上一句话。
+    Future<(HostAssistantSession, _GatedLlm)> queueBehindTaskTurn() async {
+      final _GatedLlm gated = _GatedLlm();
+      final AgentAssistantHost h = taskHost(model: gated);
+      await archiveWithRunningTask(h);
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'ep3.mkv downloaded',
+      );
+      gated.gates[2] = Completer<void>();
+      final HostAssistantSession resumed = await resume(h);
+      await waitFor(() => gated.seen.length == 2);
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '顺便补字幕'});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(gated.seen, hasLength(2));
+      return (resumed, gated);
+    }
+
+    bool archived(String text) =>
+        (history.rows['rm1']!.payload['entries']! as List).any(
+          (Object? e) => (e! as Map)['text'] == text,
+        );
+
+    test('排队中关闭会话：排队的那句话不再发模型请求（也就不执行任何工具）、不进存档，'
+        '会话让出后别处可以再开', () async {
+      final (HostAssistantSession resumed, _GatedLlm gated) =
+          await queueBehindTaskTurn();
+      await resumed.close();
+      expect(live.contains('rm1'), isFalse);
+      // 被关掉的续轮此刻才从模型请求里回来：它停下，排队的那句不得接着起一轮。
+      gated.gates[2]!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(gated.seen, hasLength(2), reason: '已关闭的会话上不得再有模型请求');
+      expect(archived('顺便补字幕'), isFalse);
+    });
+
+    test('排队中按停止：续轮停下，排队的那句话作废；之后再说一句照常', () async {
+      final (HostAssistantSession resumed, _GatedLlm gated) =
+          await queueBehindTaskTurn();
+      await resumed.act(<String, Object?>{'type': 'cancel'});
+      gated.gates[2]!.complete();
+      await waitFor(() => resumed.snapshot()['running'] == false);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(gated.seen, hasLength(2), reason: '按了停止：排队的话不发');
+      expect(_texts(resumed), isNot(contains('user:顺便补字幕')));
+
+      await resumed.act(<String, Object?>{'type': 'text', 'text': '现在继续'});
+      await waitFor(
+        () =>
+            resumed.snapshot()['running'] == false &&
+            _texts(resumed).contains('assistant:g3'),
+      );
+      expect(gated.seen, hasLength(3));
+      expect(gated.seen[2].last.content, contains('现在继续'));
+      await resumed.close();
+      expect(archived('顺便补字幕'), isFalse);
+      expect(archived('现在继续'), isTrue);
+    });
+
     test('还在跑的任务：关闭会话（没等到结束）后不再轮询，条目留在 running 等下次续接', () async {
       final AgentAssistantHost h = taskHost();
       await archiveWithRunningTask(h);

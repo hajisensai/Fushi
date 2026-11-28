@@ -882,6 +882,83 @@ void main() {
       ]);
       expect(await archivedTaskState(sessionId), 'done');
     });
+
+    Future<List<String>> archivedTexts(String sessionId) async {
+      final Map<String, Object?> payload = Map<String, Object?>.from(
+        jsonDecode((await db.getAiAgentSession(sessionId))!.payloadJson) as Map,
+      );
+      return <String>[
+        for (final Object? e in payload['entries']! as List)
+          '${(e! as Map)['text'] ?? ''}',
+      ];
+    }
+
+    // 排队的那句话（ai.ask --resume 排在收尾那一轮后面）还没轮到，用户就把这场
+    // 对话换掉 / 按了停止：它不得随后在已脱离的会话上自己起一轮。
+    for (final (
+          String how,
+          Future<void> Function(AiAgentController c, String otherId) leave,
+        )
+        in <(String, Future<void> Function(AiAgentController, String))>[
+          ('点「新对话」', (AiAgentController c, String _) => c.newSession()),
+          (
+            '续接别的对话',
+            (AiAgentController c, String otherId) async =>
+                expect(await c.resume(otherId), isTrue),
+          ),
+          ('按停止', (AiAgentController c, String _) async => c.cancel()),
+        ]) {
+      test('排队中$how：排队的话作废，不再发模型请求、不执行工具、不进存档', () async {
+        final AiAgentController c = taskController(<AiChatTurn>[
+          const AiChatTurn(text: 'other', toolCalls: <AiChatToolCall>[]),
+          _call('jobs.start', const <String, Object?>{}),
+          const AiChatTurn(text: 'started', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: 'task seen', toolCalls: <AiChatToolCall>[]),
+          // 排队的那句若被发出去，模型会让它删文件——不该走到这里。
+          _call('files.delete', <String, Object?>{'name': 'b.epub'}),
+        ]);
+        addTearDown(c.dispose);
+        await c.send('别的对话');
+        final String otherId = c.currentSessionId!;
+        await c.newSession();
+        final String sessionId = await startTaskThenLeave(c);
+        status = (String taskId) async =>
+            const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok');
+        final Completer<void> gate = Completer<void>();
+        llmGates[4] = gate.future;
+        expect(await c.resume(sessionId), isTrue);
+        await until(() async => llmRequests == 4);
+        final Future<AgentSendOutcome> sent = c.send('接着做下一步');
+        expect(c.sending, isTrue);
+
+        await leave(c, otherId);
+        expect(await sent, AgentSendOutcome.cancelled);
+        expect(c.sending, isFalse);
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(llmRequests, 4, reason: '排队的话没有发给模型');
+        expect(c.host.awaitingConfirm, isFalse, reason: '没有弹出确认卡片');
+        expect(deleted, isEmpty);
+        expect(await archivedTexts(sessionId), isNot(contains('接着做下一步')));
+      });
+    }
+
+    test('准备期间（认 Profile / 连 MCP）按停止或换对话：这句话同样作废；之后再说照常', () async {
+      final AiAgentController c = taskController(const <AiChatTurn>[]);
+      addTearDown(c.dispose);
+      final Future<AgentSendOutcome> stopped = c.send('你好');
+      c.cancel();
+      expect(await stopped, AgentSendOutcome.cancelled);
+      final Future<AgentSendOutcome> left = c.send('你好');
+      await c.newSession();
+      expect(await left, AgentSendOutcome.cancelled);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(llmRequests, 0);
+      expect(c.entries, isEmpty);
+
+      expect(await c.send('你好'), AgentSendOutcome.delivered);
+      expect(llmRequests, 1);
+    });
   });
 
   test('参数里的凭据在记账前抹掉（递归），设置键名这类普通 key 不误伤', () {
