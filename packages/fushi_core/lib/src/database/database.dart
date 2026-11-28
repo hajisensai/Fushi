@@ -1244,6 +1244,8 @@ void _requireOneVideoMetadataOwner({
     RemoteAudioBindings,
     ProgressOnlyBooks,
     ProgressOnlyPositions,
+    ProgressOnlyMangaSeries,
+    ProgressOnlyMangaChapters,
   ],
 )
 class FushiDatabase extends _$FushiDatabase
@@ -3909,6 +3911,17 @@ class FushiDatabase extends _$FushiDatabase
         }
         if (!await _tableExists('progress_only_positions')) {
           await m.createTable(progressOnlyPositions);
+        }
+      }
+      if (from < 184) {
+        // v184：在线源章节式漫画的 progress-only 章状态两表（设计稿
+        // docs/specs/2026-11-28-progress-only-books-design.md §7）。纯建表，按表存在性
+        // 守卫，重跑幂等。
+        if (!await _tableExists('progress_only_manga_series')) {
+          await m.createTable(progressOnlyMangaSeries);
+        }
+        if (!await _tableExists('progress_only_manga_chapters')) {
+          await m.createTable(progressOnlyMangaChapters);
         }
       }
       // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建

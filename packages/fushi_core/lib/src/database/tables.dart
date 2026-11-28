@@ -4614,3 +4614,62 @@ class ProgressOnlyPositions extends Table {
   @override
   Set<Column> get primaryKey => <Column>{kind, itemKey};
 }
+
+// ── progress_only_manga_series / progress_only_manga_chapters ─────────
+/// v184：互联 host 上「只存进度」的在线漫画作品记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §7）。
+///
+/// 同一部在线源（Mihon / 网页 / 旧 Aidoku）作品留在几台 client 的书架上、host 书库里没有
+/// 时，host 替 client 们记住每章阅读状态。每章一行在 [ProgressOnlyMangaChapters]；本表是作品
+/// 那一份：显示名、建立时刻，也是记录上限按「条」计数的单位（一部作品算一条）。
+///
+/// 两表同生同灭：只在新 client 显式要求（`createProgressOnly`）且带着章状态时一起建，管理页
+/// 删除与收养时一起删，所以有作品行就有章行。host 书库收下同键的作品（入库单点
+/// `insertEpubBook`），就在同一事务里把章行搬进 `manga_chapter_states` 并删掉两表的这个键
+/// （[FushiDatabase.adoptProgressOnlyMangaChapters]）。设备本地，理由同 [ProgressOnlyBooks]。
+@DataClassName('ProgressOnlyMangaSeriesRow')
+class ProgressOnlyMangaSeries extends Table {
+  /// wire 书键（client 书架行的 `epub_books.bookKey`，`onlineMangaBookKeyFor` 派生）。
+  TextColumn get bookKey => text()();
+
+  /// client 上报的作品名：只给管理页显示（书键是哈希，人看不懂），不参与任何判定。
+  TextColumn get title => text().withDefault(const Constant(''))();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey};
+}
+
+/// v184：[ProgressOnlyMangaSeries] 那部作品的每章阅读状态。
+///
+/// 列与 `manga_chapter_states` 一一对应（同一套按章 LWW、同一个落地函数），只是书身份换成
+/// wire 书键：host 书库里没有这本书，也就没有 uid。章行从不单删（同 `manga_chapter_states`），
+/// 只随作品记录整体删除或收养。
+@DataClassName('ProgressOnlyMangaChapterRow')
+class ProgressOnlyMangaChapters extends Table {
+  /// wire 书键，= [ProgressOnlyMangaSeries.bookKey]。
+  TextColumn get bookKey => text()();
+
+  /// 源内章节身份，与 `manga_chapter_states.chapterKey` 同义。
+  TextColumn get chapterKey => text()();
+
+  /// 该章读到的 0-based 页码。
+  IntColumn get lastPage => integer().withDefault(const Constant(0))();
+
+  /// webtoon 页内千分比；-1 = 无精确偏移。
+  IntColumn get lastFraction => integer().withDefault(const Constant(-1))();
+
+  /// 该章总页数；未知为 NULL。
+  IntColumn get pageCount => integer().nullable()();
+
+  /// 读完时刻（毫秒）；NULL = 未读完。
+  IntColumn get readAt => integer().nullable()();
+
+  /// 最后一次改动的时刻：按章 LWW 的依据，口径同 `manga_chapter_states.updatedAt`。
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey, chapterKey};
+}

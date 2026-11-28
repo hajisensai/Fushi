@@ -438,6 +438,9 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // v183：互联 host 的 progress-only 记录，设备本地（见 _deviceLocalTables）。
   'progress_only_books': BackupTableRule.deviceLocal(),
   'progress_only_positions': BackupTableRule.deviceLocal(),
+  // v184：在线漫画章状态的 progress-only 记录，设备本地（同上）。
+  'progress_only_manga_series': BackupTableRule.deviceLocal(),
+  'progress_only_manga_chapters': BackupTableRule.deviceLocal(),
   // v153：服务器托管词典的本机目录行，键是本机配对的 hostId（见 _deviceLocalTables）。
   'remote_dictionary_metadata': BackupTableRule.deviceLocal(),
 };

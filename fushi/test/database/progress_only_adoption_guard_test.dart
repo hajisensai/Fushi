@@ -16,26 +16,32 @@ import '../helpers/source_guard.dart';
 /// - 在批量路径白名单文件里（[_bulkPathFiles]），且该文件调了 `adoptAllProgressOnlyRecords`。
 ///
 /// 新入库路径要么走单点，要么进白名单并在 DB 阶段末尾收养——不然这里红。
-const Map<String, ({String table, String signature, String adoption})>
-_singleInsertPoints = <String, ({String table, String signature, String adoption})>{
-  'packages/fushi_core/lib/src/database/database_content_misc.part.dart': (
-    table: 'epubBooks',
-    signature: 'Future<String> insertEpubBook(EpubBooksCompanion book)',
-    adoption: 'adoptProgressOnlyBooks',
-  ),
-  'packages/fushi_core/lib/src/database/database_prefs_media.part.dart#audiobooks':
-      (
-        table: 'audiobooks',
-        signature: 'Future<void> ensureAudiobookRow(String bookKey)',
-        adoption: 'adoptProgressOnlyAudiobooks',
+const Map<String, ({String table, String signature, List<String> adoptions})>
+_singleInsertPoints =
+    <String, ({String table, String signature, List<String> adoptions})>{
+      'packages/fushi_core/lib/src/database/database_content_misc.part.dart': (
+        table: 'epubBooks',
+        signature: 'Future<String> insertEpubBook(EpubBooksCompanion book)',
+        // 在线漫画书架行也经它入库（v184）：同键的章状态记录一并收养。
+        adoptions: <String>[
+          'adoptProgressOnlyBooks',
+          'adoptProgressOnlyMangaChapters',
+        ],
       ),
-  'packages/fushi_core/lib/src/database/database_prefs_media.part.dart#videoBooks':
-      (
-        table: 'videoBooks',
-        signature: 'Future<void> _upsertVideoBookInTx(VideoBooksCompanion vb)',
-        adoption: 'adoptProgressOnlyVideos',
-      ),
-};
+      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart#audiobooks':
+          (
+            table: 'audiobooks',
+            signature: 'Future<void> ensureAudiobookRow(String bookKey)',
+            adoptions: <String>['adoptProgressOnlyAudiobooks'],
+          ),
+      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart#videoBooks':
+          (
+            table: 'videoBooks',
+            signature:
+                'Future<void> _upsertVideoBookInTx(VideoBooksCompanion vb)',
+            adoptions: <String>['adoptProgressOnlyVideos'],
+          ),
+    };
 
 /// 整行 SQL 搬运的批量路径（备份合并导入 / 覆盖恢复）。
 const Set<String> _bulkPathFiles = <String>{
@@ -92,7 +98,7 @@ void main() {
           (
             MapEntry<
               String,
-              ({String table, String signature, String adoption})
+              ({String table, String signature, List<String> adoptions})
             >
             e,
           ) =>
@@ -116,7 +122,7 @@ void main() {
   test('入库单点的方法体调了对应的收养', () {
     for (final MapEntry<
           String,
-          ({String table, String signature, String adoption})
+          ({String table, String signature, List<String> adoptions})
         >
         e
         in _singleInsertPoints.entries) {
@@ -129,10 +135,39 @@ void main() {
         isTrue,
         reason: '${e.value.signature} 不再是 ${e.value.table} 的插入点',
       );
+      for (final String adoption in e.value.adoptions) {
+        expect(
+          containsIdentifier(body, adoption),
+          isTrue,
+          reason: '${e.value.signature} 没在自己的事务里调 $adoption',
+        );
+      }
+    }
+  });
+
+  test('adoptAllProgressOnlyRecords 覆盖每一种记录', () {
+    final String code = maskComments(
+      File(
+        p.join(
+          root,
+          'packages/fushi_core/lib/src/database/database_progress_only.part.dart',
+        ),
+      ).readAsStringSync(),
+    );
+    final String body = methodBody(
+      code,
+      'Future<void> adoptAllProgressOnlyRecords()',
+    );
+    for (final String adoption in <String>[
+      'adoptProgressOnlyBooks',
+      'adoptProgressOnlyAudiobooks',
+      'adoptProgressOnlyVideos',
+      'adoptProgressOnlyMangaChapters',
+    ]) {
       expect(
-        containsIdentifier(body, e.value.adoption),
+        containsIdentifier(body, adoption),
         isTrue,
-        reason: '${e.value.signature} 没在自己的事务里调 ${e.value.adoption}',
+        reason: 'adoptAllProgressOnlyRecords 漏了 $adoption',
       );
     }
   });

@@ -90000,6 +90000,779 @@ class ProgressOnlyPositionsCompanion
   }
 }
 
+class $ProgressOnlyMangaSeriesTable extends ProgressOnlyMangaSeries
+    with TableInfo<$ProgressOnlyMangaSeriesTable, ProgressOnlyMangaSeriesRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProgressOnlyMangaSeriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'book_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [bookKey, title, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'progress_only_manga_series';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProgressOnlyMangaSeriesRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('book_key')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['book_key']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookKey};
+  @override
+  ProgressOnlyMangaSeriesRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProgressOnlyMangaSeriesRow(
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_key'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProgressOnlyMangaSeriesTable createAlias(String alias) {
+    return $ProgressOnlyMangaSeriesTable(attachedDatabase, alias);
+  }
+}
+
+class ProgressOnlyMangaSeriesRow extends DataClass
+    implements Insertable<ProgressOnlyMangaSeriesRow> {
+  /// wire 书键（client 书架行的 `epub_books.bookKey`，`onlineMangaBookKeyFor` 派生）。
+  final String bookKey;
+
+  /// client 上报的作品名：只给管理页显示（书键是哈希，人看不懂），不参与任何判定。
+  final String title;
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  final int createdAt;
+  const ProgressOnlyMangaSeriesRow({
+    required this.bookKey,
+    required this.title,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['book_key'] = Variable<String>(bookKey);
+    map['title'] = Variable<String>(title);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ProgressOnlyMangaSeriesCompanion toCompanion(bool nullToAbsent) {
+    return ProgressOnlyMangaSeriesCompanion(
+      bookKey: Value(bookKey),
+      title: Value(title),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ProgressOnlyMangaSeriesRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProgressOnlyMangaSeriesRow(
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      title: serializer.fromJson<String>(json['title']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookKey': serializer.toJson<String>(bookKey),
+      'title': serializer.toJson<String>(title),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ProgressOnlyMangaSeriesRow copyWith({
+    String? bookKey,
+    String? title,
+    int? createdAt,
+  }) => ProgressOnlyMangaSeriesRow(
+    bookKey: bookKey ?? this.bookKey,
+    title: title ?? this.title,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ProgressOnlyMangaSeriesRow copyWithCompanion(
+    ProgressOnlyMangaSeriesCompanion data,
+  ) {
+    return ProgressOnlyMangaSeriesRow(
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      title: data.title.present ? data.title.value : this.title,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyMangaSeriesRow(')
+          ..write('bookKey: $bookKey, ')
+          ..write('title: $title, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(bookKey, title, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProgressOnlyMangaSeriesRow &&
+          other.bookKey == this.bookKey &&
+          other.title == this.title &&
+          other.createdAt == this.createdAt);
+}
+
+class ProgressOnlyMangaSeriesCompanion
+    extends UpdateCompanion<ProgressOnlyMangaSeriesRow> {
+  final Value<String> bookKey;
+  final Value<String> title;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ProgressOnlyMangaSeriesCompanion({
+    this.bookKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProgressOnlyMangaSeriesCompanion.insert({
+    required String bookKey,
+    this.title = const Value.absent(),
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : bookKey = Value(bookKey),
+       createdAt = Value(createdAt);
+  static Insertable<ProgressOnlyMangaSeriesRow> custom({
+    Expression<String>? bookKey,
+    Expression<String>? title,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookKey != null) 'book_key': bookKey,
+      if (title != null) 'title': title,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProgressOnlyMangaSeriesCompanion copyWith({
+    Value<String>? bookKey,
+    Value<String>? title,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ProgressOnlyMangaSeriesCompanion(
+      bookKey: bookKey ?? this.bookKey,
+      title: title ?? this.title,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookKey.present) {
+      map['book_key'] = Variable<String>(bookKey.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyMangaSeriesCompanion(')
+          ..write('bookKey: $bookKey, ')
+          ..write('title: $title, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ProgressOnlyMangaChaptersTable extends ProgressOnlyMangaChapters
+    with
+        TableInfo<
+          $ProgressOnlyMangaChaptersTable,
+          ProgressOnlyMangaChapterRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProgressOnlyMangaChaptersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'book_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterKeyMeta = const VerificationMeta(
+    'chapterKey',
+  );
+  @override
+  late final GeneratedColumn<String> chapterKey = GeneratedColumn<String>(
+    'chapter_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastPageMeta = const VerificationMeta(
+    'lastPage',
+  );
+  @override
+  late final GeneratedColumn<int> lastPage = GeneratedColumn<int>(
+    'last_page',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastFractionMeta = const VerificationMeta(
+    'lastFraction',
+  );
+  @override
+  late final GeneratedColumn<int> lastFraction = GeneratedColumn<int>(
+    'last_fraction',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(-1),
+  );
+  static const VerificationMeta _pageCountMeta = const VerificationMeta(
+    'pageCount',
+  );
+  @override
+  late final GeneratedColumn<int> pageCount = GeneratedColumn<int>(
+    'page_count',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _readAtMeta = const VerificationMeta('readAt');
+  @override
+  late final GeneratedColumn<int> readAt = GeneratedColumn<int>(
+    'read_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookKey,
+    chapterKey,
+    lastPage,
+    lastFraction,
+    pageCount,
+    readAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'progress_only_manga_chapters';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProgressOnlyMangaChapterRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('book_key')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['book_key']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('chapter_key')) {
+      context.handle(
+        _chapterKeyMeta,
+        chapterKey.isAcceptableOrUnknown(data['chapter_key']!, _chapterKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterKeyMeta);
+    }
+    if (data.containsKey('last_page')) {
+      context.handle(
+        _lastPageMeta,
+        lastPage.isAcceptableOrUnknown(data['last_page']!, _lastPageMeta),
+      );
+    }
+    if (data.containsKey('last_fraction')) {
+      context.handle(
+        _lastFractionMeta,
+        lastFraction.isAcceptableOrUnknown(
+          data['last_fraction']!,
+          _lastFractionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('page_count')) {
+      context.handle(
+        _pageCountMeta,
+        pageCount.isAcceptableOrUnknown(data['page_count']!, _pageCountMeta),
+      );
+    }
+    if (data.containsKey('read_at')) {
+      context.handle(
+        _readAtMeta,
+        readAt.isAcceptableOrUnknown(data['read_at']!, _readAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookKey, chapterKey};
+  @override
+  ProgressOnlyMangaChapterRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProgressOnlyMangaChapterRow(
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_key'],
+      )!,
+      chapterKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapter_key'],
+      )!,
+      lastPage: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_page'],
+      )!,
+      lastFraction: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_fraction'],
+      )!,
+      pageCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page_count'],
+      ),
+      readAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_at'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProgressOnlyMangaChaptersTable createAlias(String alias) {
+    return $ProgressOnlyMangaChaptersTable(attachedDatabase, alias);
+  }
+}
+
+class ProgressOnlyMangaChapterRow extends DataClass
+    implements Insertable<ProgressOnlyMangaChapterRow> {
+  /// wire 书键，= [ProgressOnlyMangaSeries.bookKey]。
+  final String bookKey;
+
+  /// 源内章节身份，与 `manga_chapter_states.chapterKey` 同义。
+  final String chapterKey;
+
+  /// 该章读到的 0-based 页码。
+  final int lastPage;
+
+  /// webtoon 页内千分比；-1 = 无精确偏移。
+  final int lastFraction;
+
+  /// 该章总页数；未知为 NULL。
+  final int? pageCount;
+
+  /// 读完时刻（毫秒）；NULL = 未读完。
+  final int? readAt;
+
+  /// 最后一次改动的时刻：按章 LWW 的依据，口径同 `manga_chapter_states.updatedAt`。
+  final int updatedAt;
+  const ProgressOnlyMangaChapterRow({
+    required this.bookKey,
+    required this.chapterKey,
+    required this.lastPage,
+    required this.lastFraction,
+    this.pageCount,
+    this.readAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['book_key'] = Variable<String>(bookKey);
+    map['chapter_key'] = Variable<String>(chapterKey);
+    map['last_page'] = Variable<int>(lastPage);
+    map['last_fraction'] = Variable<int>(lastFraction);
+    if (!nullToAbsent || pageCount != null) {
+      map['page_count'] = Variable<int>(pageCount);
+    }
+    if (!nullToAbsent || readAt != null) {
+      map['read_at'] = Variable<int>(readAt);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ProgressOnlyMangaChaptersCompanion toCompanion(bool nullToAbsent) {
+    return ProgressOnlyMangaChaptersCompanion(
+      bookKey: Value(bookKey),
+      chapterKey: Value(chapterKey),
+      lastPage: Value(lastPage),
+      lastFraction: Value(lastFraction),
+      pageCount: pageCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pageCount),
+      readAt: readAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(readAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ProgressOnlyMangaChapterRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProgressOnlyMangaChapterRow(
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      chapterKey: serializer.fromJson<String>(json['chapterKey']),
+      lastPage: serializer.fromJson<int>(json['lastPage']),
+      lastFraction: serializer.fromJson<int>(json['lastFraction']),
+      pageCount: serializer.fromJson<int?>(json['pageCount']),
+      readAt: serializer.fromJson<int?>(json['readAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookKey': serializer.toJson<String>(bookKey),
+      'chapterKey': serializer.toJson<String>(chapterKey),
+      'lastPage': serializer.toJson<int>(lastPage),
+      'lastFraction': serializer.toJson<int>(lastFraction),
+      'pageCount': serializer.toJson<int?>(pageCount),
+      'readAt': serializer.toJson<int?>(readAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ProgressOnlyMangaChapterRow copyWith({
+    String? bookKey,
+    String? chapterKey,
+    int? lastPage,
+    int? lastFraction,
+    Value<int?> pageCount = const Value.absent(),
+    Value<int?> readAt = const Value.absent(),
+    int? updatedAt,
+  }) => ProgressOnlyMangaChapterRow(
+    bookKey: bookKey ?? this.bookKey,
+    chapterKey: chapterKey ?? this.chapterKey,
+    lastPage: lastPage ?? this.lastPage,
+    lastFraction: lastFraction ?? this.lastFraction,
+    pageCount: pageCount.present ? pageCount.value : this.pageCount,
+    readAt: readAt.present ? readAt.value : this.readAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ProgressOnlyMangaChapterRow copyWithCompanion(
+    ProgressOnlyMangaChaptersCompanion data,
+  ) {
+    return ProgressOnlyMangaChapterRow(
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      chapterKey: data.chapterKey.present
+          ? data.chapterKey.value
+          : this.chapterKey,
+      lastPage: data.lastPage.present ? data.lastPage.value : this.lastPage,
+      lastFraction: data.lastFraction.present
+          ? data.lastFraction.value
+          : this.lastFraction,
+      pageCount: data.pageCount.present ? data.pageCount.value : this.pageCount,
+      readAt: data.readAt.present ? data.readAt.value : this.readAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyMangaChapterRow(')
+          ..write('bookKey: $bookKey, ')
+          ..write('chapterKey: $chapterKey, ')
+          ..write('lastPage: $lastPage, ')
+          ..write('lastFraction: $lastFraction, ')
+          ..write('pageCount: $pageCount, ')
+          ..write('readAt: $readAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    bookKey,
+    chapterKey,
+    lastPage,
+    lastFraction,
+    pageCount,
+    readAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProgressOnlyMangaChapterRow &&
+          other.bookKey == this.bookKey &&
+          other.chapterKey == this.chapterKey &&
+          other.lastPage == this.lastPage &&
+          other.lastFraction == this.lastFraction &&
+          other.pageCount == this.pageCount &&
+          other.readAt == this.readAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ProgressOnlyMangaChaptersCompanion
+    extends UpdateCompanion<ProgressOnlyMangaChapterRow> {
+  final Value<String> bookKey;
+  final Value<String> chapterKey;
+  final Value<int> lastPage;
+  final Value<int> lastFraction;
+  final Value<int?> pageCount;
+  final Value<int?> readAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ProgressOnlyMangaChaptersCompanion({
+    this.bookKey = const Value.absent(),
+    this.chapterKey = const Value.absent(),
+    this.lastPage = const Value.absent(),
+    this.lastFraction = const Value.absent(),
+    this.pageCount = const Value.absent(),
+    this.readAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProgressOnlyMangaChaptersCompanion.insert({
+    required String bookKey,
+    required String chapterKey,
+    this.lastPage = const Value.absent(),
+    this.lastFraction = const Value.absent(),
+    this.pageCount = const Value.absent(),
+    this.readAt = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : bookKey = Value(bookKey),
+       chapterKey = Value(chapterKey),
+       updatedAt = Value(updatedAt);
+  static Insertable<ProgressOnlyMangaChapterRow> custom({
+    Expression<String>? bookKey,
+    Expression<String>? chapterKey,
+    Expression<int>? lastPage,
+    Expression<int>? lastFraction,
+    Expression<int>? pageCount,
+    Expression<int>? readAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookKey != null) 'book_key': bookKey,
+      if (chapterKey != null) 'chapter_key': chapterKey,
+      if (lastPage != null) 'last_page': lastPage,
+      if (lastFraction != null) 'last_fraction': lastFraction,
+      if (pageCount != null) 'page_count': pageCount,
+      if (readAt != null) 'read_at': readAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProgressOnlyMangaChaptersCompanion copyWith({
+    Value<String>? bookKey,
+    Value<String>? chapterKey,
+    Value<int>? lastPage,
+    Value<int>? lastFraction,
+    Value<int?>? pageCount,
+    Value<int?>? readAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ProgressOnlyMangaChaptersCompanion(
+      bookKey: bookKey ?? this.bookKey,
+      chapterKey: chapterKey ?? this.chapterKey,
+      lastPage: lastPage ?? this.lastPage,
+      lastFraction: lastFraction ?? this.lastFraction,
+      pageCount: pageCount ?? this.pageCount,
+      readAt: readAt ?? this.readAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookKey.present) {
+      map['book_key'] = Variable<String>(bookKey.value);
+    }
+    if (chapterKey.present) {
+      map['chapter_key'] = Variable<String>(chapterKey.value);
+    }
+    if (lastPage.present) {
+      map['last_page'] = Variable<int>(lastPage.value);
+    }
+    if (lastFraction.present) {
+      map['last_fraction'] = Variable<int>(lastFraction.value);
+    }
+    if (pageCount.present) {
+      map['page_count'] = Variable<int>(pageCount.value);
+    }
+    if (readAt.present) {
+      map['read_at'] = Variable<int>(readAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyMangaChaptersCompanion(')
+          ..write('bookKey: $bookKey, ')
+          ..write('chapterKey: $chapterKey, ')
+          ..write('lastPage: $lastPage, ')
+          ..write('lastFraction: $lastFraction, ')
+          ..write('pageCount: $pageCount, ')
+          ..write('readAt: $readAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$FushiDatabase extends GeneratedDatabase {
   _$FushiDatabase(QueryExecutor e) : super(e);
   $FushiDatabaseManager get managers => $FushiDatabaseManager(this);
@@ -90274,6 +91047,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
       $ProgressOnlyBooksTable(this);
   late final $ProgressOnlyPositionsTable progressOnlyPositions =
       $ProgressOnlyPositionsTable(this);
+  late final $ProgressOnlyMangaSeriesTable progressOnlyMangaSeries =
+      $ProgressOnlyMangaSeriesTable(this);
+  late final $ProgressOnlyMangaChaptersTable progressOnlyMangaChapters =
+      $ProgressOnlyMangaChaptersTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -90425,6 +91202,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     remoteAudioBindings,
     progressOnlyBooks,
     progressOnlyPositions,
+    progressOnlyMangaSeries,
+    progressOnlyMangaChapters,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -150184,6 +150963,449 @@ typedef $$ProgressOnlyPositionsTableProcessedTableManager =
       PrefetchHooks Function()
     >;
 
+typedef $$ProgressOnlyMangaSeriesTableCreateCompanionBuilder =
+    ProgressOnlyMangaSeriesCompanion Function({
+      required String bookKey,
+      Value<String> title,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ProgressOnlyMangaSeriesTableUpdateCompanionBuilder =
+    ProgressOnlyMangaSeriesCompanion Function({
+      Value<String> bookKey,
+      Value<String> title,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ProgressOnlyMangaSeriesTableFilterComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaSeriesTable> {
+  $$ProgressOnlyMangaSeriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ProgressOnlyMangaSeriesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaSeriesTable> {
+  $$ProgressOnlyMangaSeriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ProgressOnlyMangaSeriesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaSeriesTable> {
+  $$ProgressOnlyMangaSeriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ProgressOnlyMangaSeriesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ProgressOnlyMangaSeriesTable,
+          ProgressOnlyMangaSeriesRow,
+          $$ProgressOnlyMangaSeriesTableFilterComposer,
+          $$ProgressOnlyMangaSeriesTableOrderingComposer,
+          $$ProgressOnlyMangaSeriesTableAnnotationComposer,
+          $$ProgressOnlyMangaSeriesTableCreateCompanionBuilder,
+          $$ProgressOnlyMangaSeriesTableUpdateCompanionBuilder,
+          (
+            ProgressOnlyMangaSeriesRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ProgressOnlyMangaSeriesTable,
+              ProgressOnlyMangaSeriesRow
+            >,
+          ),
+          ProgressOnlyMangaSeriesRow,
+          PrefetchHooks Function()
+        > {
+  $$ProgressOnlyMangaSeriesTableTableManager(
+    _$FushiDatabase db,
+    $ProgressOnlyMangaSeriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProgressOnlyMangaSeriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ProgressOnlyMangaSeriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ProgressOnlyMangaSeriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> bookKey = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyMangaSeriesCompanion(
+                bookKey: bookKey,
+                title: title,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookKey,
+                Value<String> title = const Value.absent(),
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyMangaSeriesCompanion.insert(
+                bookKey: bookKey,
+                title: title,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ProgressOnlyMangaSeriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ProgressOnlyMangaSeriesTable,
+      ProgressOnlyMangaSeriesRow,
+      $$ProgressOnlyMangaSeriesTableFilterComposer,
+      $$ProgressOnlyMangaSeriesTableOrderingComposer,
+      $$ProgressOnlyMangaSeriesTableAnnotationComposer,
+      $$ProgressOnlyMangaSeriesTableCreateCompanionBuilder,
+      $$ProgressOnlyMangaSeriesTableUpdateCompanionBuilder,
+      (
+        ProgressOnlyMangaSeriesRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ProgressOnlyMangaSeriesTable,
+          ProgressOnlyMangaSeriesRow
+        >,
+      ),
+      ProgressOnlyMangaSeriesRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ProgressOnlyMangaChaptersTableCreateCompanionBuilder =
+    ProgressOnlyMangaChaptersCompanion Function({
+      required String bookKey,
+      required String chapterKey,
+      Value<int> lastPage,
+      Value<int> lastFraction,
+      Value<int?> pageCount,
+      Value<int?> readAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ProgressOnlyMangaChaptersTableUpdateCompanionBuilder =
+    ProgressOnlyMangaChaptersCompanion Function({
+      Value<String> bookKey,
+      Value<String> chapterKey,
+      Value<int> lastPage,
+      Value<int> lastFraction,
+      Value<int?> pageCount,
+      Value<int?> readAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ProgressOnlyMangaChaptersTableFilterComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaChaptersTable> {
+  $$ProgressOnlyMangaChaptersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterKey => $composableBuilder(
+    column: $table.chapterKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastPage => $composableBuilder(
+    column: $table.lastPage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastFraction => $composableBuilder(
+    column: $table.lastFraction,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pageCount => $composableBuilder(
+    column: $table.pageCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ProgressOnlyMangaChaptersTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaChaptersTable> {
+  $$ProgressOnlyMangaChaptersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterKey => $composableBuilder(
+    column: $table.chapterKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastPage => $composableBuilder(
+    column: $table.lastPage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastFraction => $composableBuilder(
+    column: $table.lastFraction,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pageCount => $composableBuilder(
+    column: $table.pageCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ProgressOnlyMangaChaptersTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyMangaChaptersTable> {
+  $$ProgressOnlyMangaChaptersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<String> get chapterKey => $composableBuilder(
+    column: $table.chapterKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastPage =>
+      $composableBuilder(column: $table.lastPage, builder: (column) => column);
+
+  GeneratedColumn<int> get lastFraction => $composableBuilder(
+    column: $table.lastFraction,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get pageCount =>
+      $composableBuilder(column: $table.pageCount, builder: (column) => column);
+
+  GeneratedColumn<int> get readAt =>
+      $composableBuilder(column: $table.readAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ProgressOnlyMangaChaptersTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ProgressOnlyMangaChaptersTable,
+          ProgressOnlyMangaChapterRow,
+          $$ProgressOnlyMangaChaptersTableFilterComposer,
+          $$ProgressOnlyMangaChaptersTableOrderingComposer,
+          $$ProgressOnlyMangaChaptersTableAnnotationComposer,
+          $$ProgressOnlyMangaChaptersTableCreateCompanionBuilder,
+          $$ProgressOnlyMangaChaptersTableUpdateCompanionBuilder,
+          (
+            ProgressOnlyMangaChapterRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ProgressOnlyMangaChaptersTable,
+              ProgressOnlyMangaChapterRow
+            >,
+          ),
+          ProgressOnlyMangaChapterRow,
+          PrefetchHooks Function()
+        > {
+  $$ProgressOnlyMangaChaptersTableTableManager(
+    _$FushiDatabase db,
+    $ProgressOnlyMangaChaptersTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProgressOnlyMangaChaptersTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ProgressOnlyMangaChaptersTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ProgressOnlyMangaChaptersTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> bookKey = const Value.absent(),
+                Value<String> chapterKey = const Value.absent(),
+                Value<int> lastPage = const Value.absent(),
+                Value<int> lastFraction = const Value.absent(),
+                Value<int?> pageCount = const Value.absent(),
+                Value<int?> readAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyMangaChaptersCompanion(
+                bookKey: bookKey,
+                chapterKey: chapterKey,
+                lastPage: lastPage,
+                lastFraction: lastFraction,
+                pageCount: pageCount,
+                readAt: readAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookKey,
+                required String chapterKey,
+                Value<int> lastPage = const Value.absent(),
+                Value<int> lastFraction = const Value.absent(),
+                Value<int?> pageCount = const Value.absent(),
+                Value<int?> readAt = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyMangaChaptersCompanion.insert(
+                bookKey: bookKey,
+                chapterKey: chapterKey,
+                lastPage: lastPage,
+                lastFraction: lastFraction,
+                pageCount: pageCount,
+                readAt: readAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ProgressOnlyMangaChaptersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ProgressOnlyMangaChaptersTable,
+      ProgressOnlyMangaChapterRow,
+      $$ProgressOnlyMangaChaptersTableFilterComposer,
+      $$ProgressOnlyMangaChaptersTableOrderingComposer,
+      $$ProgressOnlyMangaChaptersTableAnnotationComposer,
+      $$ProgressOnlyMangaChaptersTableCreateCompanionBuilder,
+      $$ProgressOnlyMangaChaptersTableUpdateCompanionBuilder,
+      (
+        ProgressOnlyMangaChapterRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ProgressOnlyMangaChaptersTable,
+          ProgressOnlyMangaChapterRow
+        >,
+      ),
+      ProgressOnlyMangaChapterRow,
+      PrefetchHooks Function()
+    >;
+
 class $FushiDatabaseManager {
   final _$FushiDatabase _db;
   $FushiDatabaseManager(this._db);
@@ -150569,4 +151791,14 @@ class $FushiDatabaseManager {
       $$ProgressOnlyBooksTableTableManager(_db, _db.progressOnlyBooks);
   $$ProgressOnlyPositionsTableTableManager get progressOnlyPositions =>
       $$ProgressOnlyPositionsTableTableManager(_db, _db.progressOnlyPositions);
+  $$ProgressOnlyMangaSeriesTableTableManager get progressOnlyMangaSeries =>
+      $$ProgressOnlyMangaSeriesTableTableManager(
+        _db,
+        _db.progressOnlyMangaSeries,
+      );
+  $$ProgressOnlyMangaChaptersTableTableManager get progressOnlyMangaChapters =>
+      $$ProgressOnlyMangaChaptersTableTableManager(
+        _db,
+        _db.progressOnlyMangaChapters,
+      );
 }

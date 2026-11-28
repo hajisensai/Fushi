@@ -542,6 +542,9 @@ const List<String> _deviceLocalTables = <String>[
   // 设备会给那台设备可能用别的键存的条目种下进度。
   'progress_only_books',
   'progress_only_positions',
+  // v184：同上，在线漫画章状态记录（作品行 + 章行）。
+  'progress_only_manga_series',
+  'progress_only_manga_chapters',
   'clipboard_history',
   // v124：AI 整理记录（子表先删）。描述「这台设备做过哪些整理」，撤销按合集名找，
   // 恢复后对不上的记录只是撤销时找不到目标，不会误删。
@@ -601,6 +604,8 @@ const List<String> _deviceLocalTables = <String>[
 
 const List<String> _deviceLocalTablesParentFirst = <String>[
   'clipboard_history',
+  'progress_only_manga_chapters',
+  'progress_only_manga_series',
   'progress_only_positions',
   'progress_only_books',
   'remote_audio_bindings',

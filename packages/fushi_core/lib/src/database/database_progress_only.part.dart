@@ -1,6 +1,17 @@
-// 互联 host 的 progress-only 记录（v183，设计稿
+// 互联 host 的 progress-only 记录（v183 书 / 播放位置，v184 在线漫画章状态；设计稿
 // `docs/specs/2026-11-28-progress-only-books-design.md`）：读写、计数与「真条目入库时收养」。
 part of 'database.dart';
+
+/// 管理页一行在线漫画章状态记录的汇总（[FushiDatabase.getProgressOnlyMangaSeriesSummaries]）：
+/// 作品行加上它的章行计数。[updatedAt] = 最新一章的改动时刻（没有章行时 = [createdAt]）。
+typedef ProgressOnlyMangaSeriesSummary = ({
+  String bookKey,
+  String title,
+  int createdAt,
+  int updatedAt,
+  int chapterCount,
+  int readChapterCount,
+});
 
 /// [ProgressOnlyPositions] 一行的条目种类。值进库（`kind` 列）与 wire，冻结。
 enum ProgressOnlyPositionKind {
@@ -106,14 +117,132 @@ mixin _FushiDbProgressOnly
           ))
           .go();
 
-  /// 两张表的记录总数（host 的记录上限按它判）。
+  // ── 在线漫画章状态（v184）───────────────────────────────────────
+
+  Future<ProgressOnlyMangaSeriesRow?> getProgressOnlyMangaSeries(
+    String bookKey,
+  ) => (select(
+    progressOnlyMangaSeries,
+  )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
+
+  /// 作品 [bookKey] 记着的全部章状态，按 `chapterKey` 索引（没有记录 = 空表）。
+  Future<Map<String, ProgressOnlyMangaChapterRow>> getProgressOnlyMangaChapters(
+    String bookKey,
+  ) async {
+    if (bookKey.isEmpty) return const <String, ProgressOnlyMangaChapterRow>{};
+    final List<ProgressOnlyMangaChapterRow> rows = await (select(
+      progressOnlyMangaChapters,
+    )..where((t) => t.bookKey.equals(bookKey))).get();
+    return <String, ProgressOnlyMangaChapterRow>{
+      for (final ProgressOnlyMangaChapterRow row in rows) row.chapterKey: row,
+    };
+  }
+
+  /// 把 [rows] 按章合并进作品 [bookKey] 的记录：[replaces] 判为该盖的才写（与
+  /// `upsertMangaChapterStatesWhere` 同一口径，判定函数由调用方给，引擎用的是同一个按章
+  /// LWW）。返回写下的章 key。
+  ///
+  /// 作品行与章行同生：作品行不在、又真写下了章，就在同一事务里建作品行（[createdAtMs]）。
+  /// [title] 非空且与作品行里的不同就更新（显示用）。[rows] 的 `bookKey` 一律以参数为准。
+  Future<List<String>> upsertProgressOnlyMangaChaptersWhere({
+    required String bookKey,
+    required String title,
+    required int createdAtMs,
+    required List<ProgressOnlyMangaChapterRow> rows,
+    required bool Function(
+      ProgressOnlyMangaChapterRow? existing,
+      ProgressOnlyMangaChapterRow incoming,
+    )
+    replaces,
+  }) async {
+    if (bookKey.isEmpty) return const <String>[];
+    return transaction(() async {
+      final Map<String, ProgressOnlyMangaChapterRow> existing =
+          await getProgressOnlyMangaChapters(bookKey);
+      final List<String> written = <String>[];
+      for (final ProgressOnlyMangaChapterRow row in rows) {
+        if (row.chapterKey.isEmpty) continue;
+        if (!replaces(existing[row.chapterKey], row)) continue;
+        await into(progressOnlyMangaChapters).insertOnConflictUpdate(
+          row.copyWith(bookKey: bookKey).toCompanion(false),
+        );
+        written.add(row.chapterKey);
+      }
+      final ProgressOnlyMangaSeriesRow? series =
+          await getProgressOnlyMangaSeries(bookKey);
+      if (series == null) {
+        if (written.isNotEmpty) {
+          await into(progressOnlyMangaSeries).insert(
+            ProgressOnlyMangaSeriesCompanion.insert(
+              bookKey: bookKey,
+              title: Value<String>(title),
+              createdAt: createdAtMs,
+            ),
+          );
+        }
+      } else if (title.isNotEmpty && title != series.title) {
+        await (update(
+          progressOnlyMangaSeries,
+        )..where((t) => t.bookKey.equals(bookKey))).write(
+          ProgressOnlyMangaSeriesCompanion(title: Value<String>(title)),
+        );
+      }
+      return written;
+    });
+  }
+
+  /// 删掉作品 [bookKey] 的记录（作品行与全部章行，一个事务）；返回删掉的作品行数。
+  Future<int> deleteProgressOnlyMangaSeries(String bookKey) =>
+      transaction(() async {
+        await (delete(
+          progressOnlyMangaChapters,
+        )..where((t) => t.bookKey.equals(bookKey))).go();
+        return (delete(
+          progressOnlyMangaSeries,
+        )..where((t) => t.bookKey.equals(bookKey))).go();
+      });
+
+  /// 全部在线漫画章状态记录的管理页汇总（一条查询）。
+  Future<List<ProgressOnlyMangaSeriesSummary>>
+  getProgressOnlyMangaSeriesSummaries() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT s.book_key AS book_key, s.title AS title, '
+      's.created_at AS created_at, COUNT(c.chapter_key) AS chapters, '
+      'COALESCE(SUM(CASE WHEN c.read_at IS NULL THEN 0 ELSE 1 END), 0) '
+      'AS read_chapters, '
+      'COALESCE(MAX(c.updated_at), s.created_at) AS updated_at '
+      'FROM progress_only_manga_series s '
+      'LEFT JOIN progress_only_manga_chapters c ON c.book_key = s.book_key '
+      'GROUP BY s.book_key',
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        progressOnlyMangaSeries,
+        progressOnlyMangaChapters,
+      },
+    ).get();
+    return <ProgressOnlyMangaSeriesSummary>[
+      for (final QueryRow r in rows)
+        (
+          bookKey: r.read<String>('book_key'),
+          title: r.read<String>('title'),
+          createdAt: r.read<int>('created_at'),
+          updatedAt: r.read<int>('updated_at'),
+          chapterCount: r.read<int>('chapters'),
+          readChapterCount: r.read<int>('read_chapters'),
+        ),
+    ];
+  }
+
+  /// 全部表的记录总数（host 的记录上限按它判）：书一本、播放位置一条、在线漫画一部作品
+  /// 各算一条（章行不单独计数）。
   Future<int> countProgressOnlyRecords() async {
     final QueryRow row = await customSelect(
       'SELECT (SELECT COUNT(*) FROM progress_only_books) + '
-      '(SELECT COUNT(*) FROM progress_only_positions) AS n',
+      '(SELECT COUNT(*) FROM progress_only_positions) + '
+      '(SELECT COUNT(*) FROM progress_only_manga_series) AS n',
       readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
         progressOnlyBooks,
         progressOnlyPositions,
+        progressOnlyMangaSeries,
       },
     ).getSingle();
     return row.read<int>('n');
@@ -198,11 +327,63 @@ mixin _FushiDbProgressOnly
             ),
       );
 
-  /// 三种收养一个事务做完（备份合并 / 覆盖恢复的 DB 阶段末尾、host 进程首次访问进度前）。
+  /// 把书键已在 `epub_books`（uid 非空）里的在线漫画章状态记录搬进该书的
+  /// `manga_chapter_states`，再删掉这个键的作品行与章行。[bookKey] 语义同
+  /// [adoptProgressOnlyBooks]。
+  ///
+  /// 按章一条集合式 upsert：本书没有这一章就写入，有就只在记录的 `updated_at` 更新时覆盖
+  /// （同戳保留已有的一行）。键集合取作品表与章表的并集，所以就算有缺了作品行的章行也一样
+  /// 收走，「一个键不会两边都有」不依赖两表同生的约定。
+  Future<void> adoptProgressOnlyMangaChapters({String? bookKey}) =>
+      transaction(() async {
+        final List<QueryRow> rows = await customSelect(
+          'SELECT k.book_key AS book_key, e.uid AS uid FROM ('
+          'SELECT book_key FROM progress_only_manga_series UNION '
+          'SELECT book_key FROM progress_only_manga_chapters) k '
+          'JOIN epub_books e ON e.book_key = k.book_key '
+          "WHERE e.uid != ''${bookKey == null ? '' : ' AND k.book_key = ?'}",
+          variables: <Variable<Object>>[
+            if (bookKey != null) Variable<String>(bookKey),
+          ],
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            progressOnlyMangaSeries,
+            progressOnlyMangaChapters,
+            epubBooks,
+          },
+        ).get();
+        for (final QueryRow r in rows) {
+          final String key = r.read<String>('book_key');
+          final String uid = r.read<String>('uid');
+          await customUpdate(
+            'INSERT INTO manga_chapter_states (book_uid, chapter_key, '
+            'last_page, last_fraction, page_count, read_at, updated_at) '
+            'SELECT ?, chapter_key, last_page, last_fraction, page_count, '
+            'read_at, updated_at FROM progress_only_manga_chapters '
+            'WHERE book_key = ? '
+            'ON CONFLICT (book_uid, chapter_key) DO UPDATE SET '
+            'last_page = excluded.last_page, '
+            'last_fraction = excluded.last_fraction, '
+            'page_count = excluded.page_count, '
+            'read_at = excluded.read_at, '
+            'updated_at = excluded.updated_at '
+            'WHERE excluded.updated_at > manga_chapter_states.updated_at',
+            variables: <Variable<Object>>[
+              Variable<String>(uid),
+              Variable<String>(key),
+            ],
+            updates: <TableInfo<Table, dynamic>>{mangaChapterStates},
+            updateKind: UpdateKind.update,
+          );
+          await deleteProgressOnlyMangaSeries(key);
+        }
+      });
+
+  /// 全部收养一个事务做完（备份合并 / 覆盖恢复的 DB 阶段末尾、host 进程首次访问进度前）。
   Future<void> adoptAllProgressOnlyRecords() => transaction(() async {
     await adoptProgressOnlyBooks();
     await adoptProgressOnlyAudiobooks();
     await adoptProgressOnlyVideos();
+    await adoptProgressOnlyMangaChapters();
   });
 
   Future<void> _adoptProgressOnlyPositions({

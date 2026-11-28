@@ -976,6 +976,32 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     PathRebaseKind.notAPath,
     '有声书 bookKey / 视频 bookUid（由文件名派生的身份，不含目录），不是路径。',
   ),
+  // progress_only_manga_series / progress_only_manga_chapters（schema v184，device-local）：
+  // 在线漫画章状态记录，书键是身份哈希，章键是源内章节身份。
+  PathRebaseColumn(
+    'ProgressOnlyMangaSeries',
+    'bookKey',
+    PathRebaseKind.notAPath,
+    'client 书架行的 wire 书键（运行时 + 身份三元组的 sha256 前缀），不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaSeries',
+    'title',
+    PathRebaseKind.notAPath,
+    'client 上报的作品显示名，不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaChapters',
+    'bookKey',
+    PathRebaseKind.notAPath,
+    '同 ProgressOnlyMangaSeries.bookKey，不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaChapters',
+    'chapterKey',
+    PathRebaseKind.notAPath,
+    '源内章节身份（Mihon 章 url 的相对路径 / 网页章节 URL），是远端标识不是本机路径。',
+  ),
 
   // ── video_download_*（schema v78，device-local 持久流水线）────────
   PathRebaseColumn(
