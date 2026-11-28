@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 旧备份在升级后保留多久。
 const Duration kSrsLegacyBackupGrace = Duration(days: 30);
@@ -37,9 +38,7 @@ Future<int> srsCleanupLegacyBackups({
       roots ??
       <Directory>[
         await AppPaths.srsBackupsDirectory(),
-        Directory(
-          p.join((await AppPaths.supportRootDirectory()).path, 'srs_backups'),
-        ),
+        await AppPaths.areaDirectory(AppStorageArea.srsBackupsFirstGen),
       ];
   final DateTime at = now ?? DateTime.now();
   final DateTime cutoff = at.subtract(kSrsLegacyBackupGrace);
