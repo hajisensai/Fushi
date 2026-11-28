@@ -34,6 +34,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 const String kAiAgentRemoteUnavailableCode = 'remote_unavailable';
 
 class RemoteAiAgentSession extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController, AiAgentSessionLibrary {
   RemoteAiAgentSession._({
     required InterconnectAssistantClient client,
@@ -155,12 +156,12 @@ class RemoteAiAgentSession extends ChangeNotifier
       _client.listHistory(_target, feature: kHostAssistantFeatureAgent);
 
   /// 续接 host 上的一场存档会话：先在 host 上开成活的，开上了再关掉手上这场
-  /// （续接失败时手上这场不动）。跑着时不切（与本机同一判据）。
+  /// （续接失败时手上这场不动）。忙着时不切（与本机同一判据）。
   @override
   Future<bool> switchToSession(String sessionId) async {
     if (_disposed) return false;
     if (sessionId == currentSessionId) return true;
-    if (running) return false;
+    if (busy) return false;
     final HostAssistantEnvelope envelope;
     try {
       envelope = await _openHost(resume: sessionId);
@@ -295,19 +296,27 @@ class RemoteAiAgentSession extends ChangeNotifier
   @override
   bool get acceptsImages => false;
 
+  /// [send] 的远端实现。下场只分「执行设备接下了这次动作」与否：接下之后那句话
+  /// 在那边被停止 / 作废，互联回包里没有这一项，这里看不出来（仍回 entered）。
+  /// 没送到（会话没了 / 没连上 / 请求出错）回 [AiAgentSendFate.undelivered]，界面
+  /// 据此把话还给输入框；请求出错时对端有没有收到无从得知，宁可让用户看到两份也
+  /// 不丢他打的字。截图不过线（[acceptsImages] 恒为 false）。
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
-  }) {
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+  }) async {
     final String trimmed = text.trim();
-    if (trimmed.isEmpty) return Future<void>.value();
-    return _act(<String, Object?>{
+    if (trimmed.isEmpty) return const AiAgentSendResult(AiAgentSendFate.empty);
+    final bool accepted = await _act(<String, Object?>{
       'type': 'text',
       'text': trimmed,
       if (context != null) 'context': context.toJson(),
     });
+    return AiAgentSendResult(
+      accepted ? AiAgentSendFate.entered : AiAgentSendFate.undelivered,
+    );
   }
 
   @override
@@ -432,17 +441,20 @@ class RemoteAiAgentSession extends ChangeNotifier
     unawaited(_pollLoop(_generation));
   }
 
-  Future<void> _act(Map<String, Object?> action) async {
-    if (_disposed) return;
+  /// 把一个动作发给执行设备；返回对端有没有接下（应答回来了）。
+  Future<bool> _act(Map<String, Object?> action) async {
+    if (_disposed) return false;
     final String? id = _id;
     if (_lost || id == null) {
       _markUnavailable();
-      return;
+      return false;
     }
     try {
       _apply(await _client.act(_target, id, action));
+      return true;
     } on Object catch (error) {
       _onError(error, 'act');
+      return false;
     }
   }
 

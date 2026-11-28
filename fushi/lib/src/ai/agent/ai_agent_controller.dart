@@ -25,6 +25,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
+/// 本机没指派「AI 助手」提供商时 [AiAgentController.ensureSession] 抛出的
+/// `StateError` 的 message（控制通道在调用前已用 `hasProvider` 挡掉）。
+const String kAiAgentNoProviderError = 'ai_agent_no_provider';
+
 /// 「AI 助手」当前可用的提供商；null = 未指派（不发任何请求，引导去设置）。
 AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) => settings
     .aiFeatureAssignments
@@ -102,6 +106,7 @@ class AiAgentUnattendedHost extends AiAgentUiHost {
 /// 重命名、删除。存档每轮对话后整场重存；标题与所属 Profile 首次落库时定下，之后
 /// 不随重存改写（[FushiDatabase.saveAiAgentSessionSnapshot]）。
 class AiAgentController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController, AiAgentSessionLibrary {
   AiAgentController._({
     required this.database,
@@ -220,10 +225,6 @@ class AiAgentController extends ChangeNotifier
   /// 删掉的会话 id：在途一轮结束时的收尾存档不能把它写回来。
   final Set<String> _deletedSessionIds = <String>{};
 
-  /// 在途的 [send] 数（从接下这句话到这一轮跑完，含排在任务续轮后面等的那段：
-  /// 排队本身在 [AgentSession.send] 里，各宿主同一口径）。
-  int _sending = 0;
-
   final ValueNotifier<int> _sessionsRevision = ValueNotifier<int>(0);
   bool _disposed = false;
 
@@ -237,10 +238,6 @@ class AiAgentController extends ChangeNotifier
 
   @override
   bool get running => _session?.running ?? false;
-
-  /// 用户的一句话还没跑完（含排队等着的）。长任务结束后的自动续轮不算——新的
-  /// 一句话会排在它后面（[send]），不必让调用方重试。
-  bool get sending => _sending > 0;
 
   @override
   List<AgentEntry> get entries => _session?.entries ?? const <AgentEntry>[];
@@ -383,7 +380,7 @@ class AiAgentController extends ChangeNotifier
     final AgentSession? existing = _session;
     if (existing != null) return existing;
     final AiProviderConfig? provider = resolveAiAgentProvider(settings);
-    if (provider == null) throw StateError('ai_agent_no_provider');
+    if (provider == null) throw StateError(kAiAgentNoProviderError);
     _scene = scene;
     final AgentSession session = AgentSession(
       id: _newSessionId(),
@@ -397,38 +394,72 @@ class AiAgentController extends ChangeNotifier
     return session;
   }
 
-  /// 说一句话。没指派提供商时抛 `StateError('ai_agent_no_provider')`——调用方
-  /// 在此之前已经用 [hasProvider] 引导用户去设置，这里是兜底，不发请求。
+  /// [send] 的本机实现。长任务结束后的自动续轮不算 [sending]——新的一句话排在
+  /// 续轮后面，不必让调用方重试；排队本身在 [AgentSession.send] 里，各宿主同一口径。
   ///
-  /// 返回这句话的下场：还在准备 / 排在收尾那一轮后面时被 [cancel]、或这场对话
-  /// 被换掉（[newSession] / [resume] / 删除 / 控制器销毁），这句话就不进对话、
-  /// 不发模型请求。
+  /// 下场取自会话本身，不靠「抛没抛错」推断：还在准备 / 排在收尾那一轮后面时被
+  /// [cancel]、或这场对话被换掉（[newSession] / [resume] / 删除 / 控制器销毁），
+  /// 这句话就不进对话、不发模型请求；[AgentSendFailedAfterEntry] 与收尾存档失败
+  /// 都发生在进了对话之后，仍回 [AiAgentSendFate.entered]，错放进结果并记日志。
   @override
-  Future<AgentSendOutcome> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
   }) async {
-    final AgentSession session = ensureSession(scene: context?.scene ?? _scene);
-    _sending++;
-    try {
-      unawaited(_pruneOnce());
-      try {
-        // 准备交给 session.send 自己等：从这里起这句话就算接下了，准备期间与排队
-        // 期间（长任务刚结束、收尾那一轮正在跑，续接存档对话时几乎必然）同一口径，
-        // 停止 / 换对话都能作废它。
-        return await session.send(
-          text,
-          context: context,
-          images: images,
-          prepare: () => _prepareTurn(session),
-        );
-      } finally {
-        await _save(session);
-      }
-    } finally {
-      _sending--;
+    if (_session == null && !hasProvider) {
+      return const AiAgentSendResult(AiAgentSendFate.noProvider);
     }
+    final AgentSession session = ensureSession(scene: context?.scene ?? _scene);
+    unawaited(_pruneOnce());
+    AiAgentSendResult result;
+    try {
+      // 准备交给 session.send 自己等：从这里起这句话就算接下了，准备期间与排队
+      // 期间（长任务刚结束、收尾那一轮正在跑，续接存档对话时几乎必然）同一口径，
+      // 停止 / 换对话都能作废它。
+      result = AiAgentSendResult(switch (await session.send(
+        text,
+        context: context,
+        images: images,
+        prepare: () => _prepareTurn(session),
+      )) {
+        AgentSendOutcome.delivered => AiAgentSendFate.entered,
+        AgentSendOutcome.empty => AiAgentSendFate.empty,
+        AgentSendOutcome.cancelled => AiAgentSendFate.stopped,
+        AgentSendOutcome.disposed => AiAgentSendFate.closed,
+      });
+    } on AgentSendFailedAfterEntry catch (failure) {
+      result = AiAgentSendResult(
+        AiAgentSendFate.entered,
+        error: failure.error,
+        stackTrace: failure.stackTrace,
+      );
+    } on Object catch (error, stack) {
+      // 会话在起这一轮之前抛的（准备出错）：话没进对话。
+      result = AiAgentSendResult(
+        AiAgentSendFate.failed,
+        error: error,
+        stackTrace: stack,
+      );
+    }
+    if (result.error != null) {
+      engineLog.log('AiAgentController.send', result.error!, result.stackTrace);
+    }
+    try {
+      await _save(session);
+    } on Object catch (error, stack) {
+      engineLog.log('AiAgentController.send.save', error, stack);
+      // 存档没写成不改变话进没进对话。进了对话、它那一轮没出错时把存档的错报给
+      // 调用方；没进对话的那句与这次存档无关，只记日志。
+      if (result.entered && result.error == null) {
+        result = AiAgentSendResult(
+          result.fate,
+          error: error,
+          stackTrace: stack,
+        );
+      }
+    }
+    return result;
   }
 
   /// 一轮开始前的准备：认下这场对话归哪个 Profile、按设置连外部 MCP server。
@@ -549,14 +580,14 @@ class AiAgentController extends ChangeNotifier
   }
 
   /// 切过 Profile 之后再打开 AI 助手：手上这场属于别的 Profile（它不会出现在当前
-  /// 会话列表里），没在跑就换成一场新对话；归属不明的旧存档、还没说话的新会话不动。
+  /// 会话列表里），不忙就换成一场新对话；归属不明的旧存档、还没说话的新会话不动。
   Future<void> syncWithActiveProfile() async {
     final AgentSession? session = _session;
     final String? owner = _sessionProfileUid;
-    if (session == null || running || owner == null || owner.isEmpty) return;
+    if (session == null || busy || owner == null || owner.isEmpty) return;
     final String active = await database.resolveActiveProfileUid();
     // 解析期间会话换了 / 开始跑了：以那边为准，不在这里抢着换。
-    if (owner == active || !identical(session, _session) || running) return;
+    if (owner == active || !identical(session, _session) || busy) return;
     await newSession();
   }
 
