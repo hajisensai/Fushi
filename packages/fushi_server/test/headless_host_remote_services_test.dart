@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
-import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart'
-    show GameStreamRejection, kGameStreamWireVersion;
+    show GameStreamRejection;
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart'
     show
         kInterconnectLeaderboardLinkCapability,
