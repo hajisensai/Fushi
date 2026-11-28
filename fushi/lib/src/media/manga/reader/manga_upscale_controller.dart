@@ -27,6 +27,7 @@ import 'package:fushi_asr_core/asr_core.dart'
     show DownloadableModelFile, ModelFileDownloader;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 用户选的超分档（偏好 `aiUpscale`）。
 enum MangaUpscaleTier {
@@ -227,7 +228,9 @@ class MangaUpscaleService {
     final MangaUpscaleRuntime? runtime = await resolveMangaUpscaleRuntime();
     if (runtime == null) return false;
     final Directory cache = Directory(
-      p.join((await AppPaths.appCacheRootDirectory()).path, 'manga_upscale'),
+      AppStorageArea.mangaUpscaleCache.pathUnder(
+        (await AppPaths.appCacheRootDirectory()).path,
+      ),
     );
     final int status = FushiComputeUpscale.instance.start(
       ortPath: runtime.ortPath,
@@ -251,8 +254,9 @@ class MangaUpscaleService {
 
   Future<Directory> _modelsDir() async => Directory(
     p.join(
-      (await AppPaths.supportRootDirectory()).path,
-      'manga_upscale_models',
+      AppStorageArea.mangaUpscaleModels.pathUnder(
+        (await AppPaths.supportRootDirectory()).path,
+      ),
       kMangaUpscaleModelsVersion,
     ),
   );

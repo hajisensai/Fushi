@@ -169,7 +169,7 @@ Get-CimInstance Win32_Process |
 | `test/sync/mime_types_test.dart` | 6 个 `lib` 根 | 禁新增「扩展名 → image MIME」switch 副本 |
 | `test/sync/desktop_lookup_foreground_guard_static_test.dart` | `lib/src` 全树 | 抢前台/任务栏闪烁只能走单一封装 |
 | `test/storage/path_rebase_coverage_guard_test.dart` | `lib` 全树（pref 扫描） | 新增路径形 pref / DB 列必须双向登记 |
-| `test/storage/storage_area_derivation_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_audio/lib` | 受管目录只从存储区域登记表派生：documents 根手拼字面量零容忍，其余数据根的字面量派生点只减不增 |
+| `test/storage/storage_area_derivation_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_audio/lib` | 受管目录只从存储区域登记表派生：「根 + 路径段」（字面量 / 平台分隔符 / 命名常量，持久根与缓存根都算）的手拼派生点零容忍，判据与 `fushi_server` 的同名守卫共用一条（`test/helpers/storage_derivation_scan.dart`）；已登记区域名不在登记表外手写；平台 support 目录只经 `AppPaths.platformSupportRootDirectory` 取 |
 | `test/storage/storage_owner_model_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_server/lib` | 存储条目的知识只在所有者里：扫描器够不着所有者布局，扫描器 / 页面 / 控制通道不写可删性、不裸删、不按种类分流 |
 | `test/focus/focus_architecture_static_test.dart` | `lib/src` 全树 | 焦点滚动必须走 `FushiFocusScroll` |
 | `test/lookup/auto_read_surface_coverage_guard_test.dart` | `lib` 全树 | 每个 `searchDictionary(` 调用点须声明接不接自动朗读 |
@@ -396,6 +396,8 @@ dart run tool/flutter_test_failures.dart --no-pub \
 ```
 
 规则住在拥有它的那个文件里，改守卫的人一眼看得见；守卫断言每条声明至少匹配到一个真实文件，所以声明烂掉是**响的**不是哑的。
+
+**扫全仓的守卫声明 `**`，并且在 CI 上不靠路径过滤。** 目前只有 `shallow_fetch_guard_test.dart`（脚本不得把完整克隆截成浅克隆）：它扫 `git ls-files` 的全部被追踪文件，任何文件被改都可能让它红，所以声明的 glob 是 `**`（本地预检与 `main.yml` 快门每次都选中它），而 PR / 推送上由**不带路径过滤**的 `.github/workflows/history-guard.yml` 直接跑同一份实现 `dart fushi/test/tools/shallow_fetch_guard.dart`（纯 dart:io、十秒左右，不要 pub get）——`main.yml` 与 `ci-config-gate.yml` 的 `paths` 都盖不住 `tools/`、`services/` 这些树。那份测试自己钉住两点：声明的 glob 盖得住扫描面里的每一个文件；`history-guard.yml` 的触发没有 `paths` / `paths-ignore`。新写一条扫描面是「全仓」的守卫照这个形状做，不要给它配一份文件类型清单——上一版就是清单没跟上扫描面，无辜的 PR 过了 PR CI、合并后才把 develop 弄红。
 
 **反方向的例外：只是 fixture 的字面量。** 典型是 `bug_tool_number_pool_test.dart` / `bug_tool_renumber_scope_test.dart`：它们在临时 git 仓库里写 `docs/BUGS.md` 当 fixture，字面量恰好与真仓库的索引同名，于是每个走 BUG 流程的 PR（reindex 必改 `docs/BUGS.md`）都会把这两套起 git 子进程、单跑近 5 分钟、负载一高就 30 秒超时的测试拉进推送前检查。它们真正守的是 `tool/bug.dart`（那条引用照旧触发）。这类测试在**自己文件里**声明：
 

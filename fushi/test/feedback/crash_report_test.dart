@@ -559,7 +559,7 @@ void main() {
     test('停在启动前提示上被关掉 / 杀掉：下次启动按用户结束，不算又一次启动即闪退', () async {
       // 本次会话标记接到 PreviousExitLog（真实装配：闸门默认就写它）。
       await PreviousExitLog.collect(
-        appDir: dir,
+        diagnosticsDir: dir,
         version: '1.2.4',
         isAndroid: false,
         isWindows: false,

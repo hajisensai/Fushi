@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dar
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ignored_works.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_sweep_ledger.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
@@ -147,16 +148,17 @@ void main() {
     late _RecordingProvider provider;
     late ServerConfig config;
 
-    // [withTmdb]：再配一个同样查无的 TMDB。只有主源时解析器的结论是「资料源不可用」
-    // （tmdb is not configured），要得到干净的「查无」得让两个源都答过。
+    // 默认装机的形状：只有主源（AniDB），没有 TMDB key。[tmdb] 非 null = 这台主机
+    // 配了 TMDB（调用方同时把 key 写进 [config]，补刮账本的指纹取自它）。
     ServerVideoScrape build({
       AiVideoIdentityAdvisor? advisor,
-      bool withTmdb = false,
+      VideoScrapeSweepLedger? ledger,
+      _RecordingProvider? tmdb,
     }) => ServerVideoScrape(
       db: db,
       prefs: ServerPrefs(db),
       config: () => config,
-      ledger: VideoScrapeSweepLedger(),
+      ledger: ledger ?? VideoScrapeSweepLedger(),
       coordinatorFactory: (scrapeConfig) => VideoSourceScrapeCoordinator(
         database: db,
         config: scrapeConfig,
@@ -164,8 +166,7 @@ void main() {
         aiIdentityAdvisor: advisor,
         registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
           provider,
-          if (withTmdb)
-            _RecordingProvider(kind: VideoMetadataProviderKind.tmdb),
+          ?tmdb,
         ]),
       ),
     );
@@ -217,14 +218,16 @@ void main() {
       expect(result['pending'], await scrape.pendingCount());
     });
 
-    test('查无：干净跑完没认出来 → 补刮任务 succeeded；AI 识别有 AI 时是 not identified', () async {
+    // 默认装机没有 TMDB key：主源查无就是查无，没配置的备用源不算出错。以前这里
+    // 被记成「资料源不可用」（tmdb is not configured），一部都没认出来的补刮 / AI
+    // 识别任务于是是 failed。
+    test('默认装机（没配 TMDB）主源查无：干净跑完没认出来 → 补刮任务 succeeded；'
+        'AI 识别有 AI 时是 not identified', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build(
-        advisor: _NoIdeaAdvisor(),
-        withTmdb: true,
-      );
+      final ServerVideoScrape scrape = build(advisor: _NoIdeaAdvisor());
       addTearDown(scrape.close);
+      expect(scrape.scrapeConfig.tmdbApiKey, isEmpty);
       final String workKey = await onlyPendingId(scrape);
 
       final VideoScrapeSweepRound round = await scrape.sweep();
@@ -239,6 +242,11 @@ void main() {
         'batch finished: 1 works, 0 identified, 1 not identified, 0 failed',
       );
       expect((sweep.result! as Map)['pending'], 1);
+      expect(
+        (await scrape.pendingWorks()).single['status'],
+        VideoScrapePendingCause.notFound.name,
+        reason: '待确认清单里的原因是查无，不是资料源不可用',
+      );
 
       expect(scrape.aiIdentityAvailable, isTrue);
       final SourceScrapeReport report = await scrape.identifyPendingWithAi(
@@ -250,6 +258,45 @@ void main() {
       );
       expect(identify.succeeded, isTrue);
       expect(identify.summary, 'not identified');
+    });
+
+    // 「查无」是当时那套配置下的结论。补刮账本按配置指纹作废（指纹含 TMDB key），
+    // 所以后来配上 key，之前只有主源答过「查无」的作品不用等 7 天重试期。
+    test('没配 TMDB 时记成查无的作品：配置不变重启不重刮；配上 TMDB key 后立刻重新尝试', () async {
+      writeSeries('Frieren', 3);
+      await scan();
+      final File ledgerFile = File(p.join(tmp.path, 'sweep_ledger.json'));
+      VideoScrapeSweepLedger ledger() =>
+          VideoScrapeSweepLedger(file: ledgerFile);
+
+      final ServerVideoScrape first = build(ledger: ledger());
+      await first.sweep();
+      expect(
+        (await first.pendingWorks()).single['status'],
+        VideoScrapePendingCause.notFound.name,
+      );
+      first.close();
+      final int askedOnce = provider.searchedTitles.length;
+      expect(askedOnce, greaterThan(0));
+
+      // 重启、配置没变：账本还认这次「试过没中」。
+      final ServerVideoScrape unchanged = build(ledger: ledger());
+      await unchanged.sweep();
+      unchanged.close();
+      expect(provider.searchedTitles, hasLength(askedOnce));
+
+      // 配上 TMDB key 再重启：指纹变了，旧结论作废，这一轮两个源都被问到。
+      config = config.copyWith(tmdbApiKey: 'test-key');
+      final _RecordingProvider tmdb = _RecordingProvider(
+        kind: VideoMetadataProviderKind.tmdb,
+      );
+      final ServerVideoScrape withKey = build(ledger: ledger(), tmdb: tmdb);
+      addTearDown(withKey.close);
+      expect(withKey.scrapeConfig.tmdbApiKey, 'test-key');
+      final VideoScrapeSweepRound round = await withKey.sweep();
+      expect(round.status, VideoScrapeSweepStatus.completed);
+      expect(provider.searchedTitles.length, greaterThan(askedOnce));
+      expect(tmdb.searchedTitles, isNotEmpty);
     });
 
     test('这台主机没有装配 AI：AI 识别没认出来 → failed（AI 没被问到）', () async {

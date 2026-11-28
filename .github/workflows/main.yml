@@ -318,6 +318,21 @@ jobs:
       working-directory: fushi
       run: flutter analyze
 
+    # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
+    # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
+    # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
+    # 插件报回的路径换算 / 注册表与当前源码一致、每条该生效的规则都自己报了「在
+    # 跑」；同时核账本结构、规则作用域内的文件没被挡在分析器之外、没有用 ignore
+    # 注释或 analysis_options 绕过账本、规则的放行面不比 base 宽（只减不增——base
+    # 的账由门从 base 提交的源码现算，仓库里不存派生文件）。基线怎么取见
+    # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
+    # 说明见 packages/fushi_lints/CLAUDE.md。
+    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
@@ -379,6 +394,30 @@ jobs:
         # 与「所有包都绿」在退出码上完全一样。实测 4 个（core/anki/audio/platform）。
         if [ "$ran" -lt 3 ]; then
           echo "::error title=Package test enumeration collapsed::只跑了 $ran 个包的测试，实测应有 4 个。去修枚举逻辑，不要调低这个下界。"
+          exit 1
+        fi
+
+    # packages/fushi_lints 的规则只在分析挂了插件的包时生效：上面的 flutter analyze
+    # 只分析 fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有
+    # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
+    # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
+    - name: Analyze packages that mount fushi_lints
+      if: needs.plan.outputs.packages == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
+        analyzed=0
+        while IFS= read -r dir; do
+          # fushi/ 已由上面的 flutter analyze 覆盖。
+          if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
+          echo "::group::dart analyze $dir"
+          (cd "$dir" && dart analyze)
+          echo "::endgroup::"
+          analyzed=$((analyzed + 1))
+        done <<< "$mounts"
+        if [ "$analyzed" -lt 4 ]; then
+          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 $analyzed 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
           exit 1
         fi
 

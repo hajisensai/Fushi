@@ -15,14 +15,16 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 // [SrsRwkvBackend] 签名里的类型：经 [srsAttachRwkv] 的 openBackend 换后端的一方（测试替身）不必另外依赖
 // fushi_rwkv。
 export 'package:fushi_rwkv/fushi_rwkv.dart' show RwkvRows, RwkvScoreLookup;
 
 /// RWKV 权重目录（`<support>/srs_rwkv/models`）：按需下载；也可以事先把权重文件放进来（校验通过即用）。
-Directory srsRwkvModelsDir(Directory support) =>
-    Directory(p.join(support.path, 'srs_rwkv', 'models'));
+Directory srsRwkvModelsDir(Directory support) => Directory(
+  p.join(EngineStorageArea.srsRwkv.pathUnder(support.path), 'models'),
+);
 
 /// RWKV 状态快照目录（每个 profile 一份主快照 + 至多两份检查点）。每档模型一个目录
 /// （[SrsRwkvModelSize.stateDirName]）：Small 沿用 `<support>/srs_rwkv/state`（它曾是默认档位），Tiny 是
@@ -31,12 +33,15 @@ Directory srsRwkvModelsDir(Directory support) =>
 Directory srsRwkvStateDir(
   Directory support, [
   SrsRwkvModelSize size = SrsRwkvModelSize.fallback,
-]) => Directory(p.join(support.path, 'srs_rwkv', size.stateDirName));
+]) => Directory(
+  p.join(EngineStorageArea.srsRwkv.pathUnder(support.path), size.stateDirName),
+);
 
 /// 设备的 RWKV 模型档位设置文件（`<support>/srs_rwkv/model_size`，内容是 [SrsRwkvModelSize.persistedName]）。
 /// 放在 support 目录而不是 app 偏好里：app 与无头服务端（fushi_server）读同一个位置、同一套规则。
-File srsRwkvModelSizeFile(Directory support) =>
-    File(p.join(support.path, 'srs_rwkv', 'model_size'));
+File srsRwkvModelSizeFile(Directory support) => File(
+  p.join(EngineStorageArea.srsRwkv.pathUnder(support.path), 'model_size'),
+);
 
 /// 读档位；文件不存在 / 读不了 / 内容认不出时是默认的 [SrsRwkvModelSize.fallback]（Tiny）。
 ///
