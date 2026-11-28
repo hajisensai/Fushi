@@ -48,8 +48,6 @@ import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
-import 'package:fushi_engine/sync/interconnect_module.dart';
-import 'package:fushi_engine/sync/music_library_host_module.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
@@ -561,11 +559,7 @@ class HeadlessHost {
             // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
             // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出
             // 这台 host、页面提示还没有音乐来源。
-            modules: <InterconnectHostModule>[
-              MusicLibraryHostModule(
-                EngineMusicLibraryHost(database: () => db),
-              ),
-            ],
+            musicLibrary: EngineMusicLibraryHost(database: () => db),
             securityContext: securityContext,
             hostFingerprint: _hostFingerprint,
             deviceName: config.deviceName,
@@ -621,7 +615,7 @@ class HeadlessHost {
               dictionaries: dictionaries,
             ),
             // 游戏串流需要 Windows 桌面 app 与正在跑的游戏，服务端恒不提供：不注入，
-            // 路由回 501 unsupported、capabilities 报 `gameStream: false`。
+            // 这个功能没装：端点表回 404 `not_available`，capabilities 报 `gameStream: false`。
             gameStreamService: null,
           )
           // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。

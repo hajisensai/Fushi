@@ -141,17 +141,24 @@ class HostSubscriptionsInterconnectModule extends InterconnectHostModule {
   Future<Object?> capability() async => host?.capability();
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, HostSubscriptionHost>(
       const InterconnectPath.subtree('/api/subscriptions'),
-      trust: InterconnectTrust.credential,
+      feature: feature,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostSubscriptionHost? h = host;
-    if (h == null) return shelf.Response.notFound('Host subscriptions off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<HostSubscriptionHost> feature =
+      InterconnectFeature<HostSubscriptionHost>('subscriptions', () => host);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    HostSubscriptionHost h,
+  ) async {
     return handleHostSubscriptionRequest(
       h,
       request.raw,

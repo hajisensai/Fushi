@@ -5,7 +5,8 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart'
-    show GameStreamRejection, kGameStreamWireVersion;
+    show GameStreamRejection;
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart'
     show
         kInterconnectLeaderboardLinkCapability,
@@ -29,7 +30,7 @@ import 'dictionary_host_test.dart' show importTestDictionary;
 
 /// 整个 [HeadlessHost] 起来之后，互联的查词 / 历史 / 游戏串流路由与 capabilities
 /// 是否如实：查词随词典引擎可用性接线（有 libfushidicts_ffi 时真查一次），游戏串流
-/// 恒回带版本号的 `game_stream_off` 拒绝（client 据 code 显示「该主机未提供游戏串流」）。
+/// 恒回端点表的 404 `not_available` 拒绝（client 据此显示「该主机未提供游戏串流」）。
 void main() {
   final String? libPath = resolveFushiDictsLibraryPath();
   final bool haveLib = libPath != null && File(libPath).existsSync();
@@ -132,7 +133,7 @@ void main() {
     expect(caps['hostUpdate'], isTrue);
     final HttpClientResponse res = await send('GET', '/api/host/update');
     expect(res.statusCode, 403);
-    expect((await json(res))['error'], 'peer_token_required');
+    expect((await json(res))['error'], 'paired_peer_required');
   });
 
   test('排行榜代登录：明文 host 不声明能力位，端点 403 https_required', () async {
@@ -151,16 +152,22 @@ void main() {
     expect((await json(res))['error'], 'https_required');
   });
 
-  test('游戏串流：路由回 game_stream_off，capabilities 报 gameStream: false', () async {
+  test('游戏串流：路由回 404 not_available，capabilities 报 gameStream: false', () async {
     final HttpClientResponse res = await send(
       'POST',
       '/api/game-stream/sessions',
       <String, String>{'clientId': 'c'},
     );
     expect(res.statusCode, 404);
-    final Map<String, dynamic> body = await json(res);
-    expect(body['version'], kGameStreamWireVersion);
-    expect(body['code'], GameStreamRejection.streamOff);
+    // 端点表的统一拒绝；client 把它读成「该主机未提供游戏串流」（GameStreamRejection.ofDenial）。
+    final InterconnectDenial? denial = InterconnectDenial.fromJson(
+      await json(res),
+    );
+    expect(denial, InterconnectDenial.notAvailable);
+    expect(
+      GameStreamRejection.ofDenial(denial!),
+      GameStreamRejection.streamOff,
+    );
     final Map<String, dynamic> caps = await json(
       await send('GET', '/api/capabilities'),
     );
