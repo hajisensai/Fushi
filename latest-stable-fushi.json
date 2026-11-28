@@ -28,6 +28,36 @@
       "dbSchemaVersion": 182
     },
     {
+      "name": "fushi-3.4.2-ios.ipa",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.2/fushi-3.4.2-ios.ipa",
+      "releaseSequence": 33142,
+      "tag": "v3.4.2",
+      "version": "3.4.2",
+      "size": 104927362,
+      "sha256": "8af34596f33794aabf533a8976593b66d9aefddbf7ba01c7162d1d44ff3ba21c",
+      "dbSchemaVersion": 182
+    },
+    {
+      "name": "fushi-3.4.2-macos-arm64.dmg",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.2/fushi-3.4.2-macos-arm64.dmg",
+      "releaseSequence": 33142,
+      "tag": "v3.4.2",
+      "version": "3.4.2",
+      "size": 304846726,
+      "sha256": "49c5063d042eee010d83da070600073300962515673f53b3519c8f78e05287bb",
+      "dbSchemaVersion": 182
+    },
+    {
+      "name": "fushi-3.4.2-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.2/fushi-3.4.2-macos-arm64.zip",
+      "releaseSequence": 33142,
+      "tag": "v3.4.2",
+      "version": "3.4.2",
+      "size": 288988915,
+      "sha256": "a14738e5f456b8da72339b45e0e920a766745a3edc6127ef156d1ab4c57f28a4",
+      "dbSchemaVersion": 182
+    },
+    {
       "name": "fushi-3.4.2-windows-setup.exe",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.2/fushi-3.4.2-windows-setup.exe",
       "releaseSequence": 33142,

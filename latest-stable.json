@@ -29,13 +29,13 @@
       "version": "2.1.1"
     },
     {
-      "name": "fushi-3.4.1-macos-arm64.zip",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.1/fushi-3.4.1-macos-arm64.zip",
-      "releaseSequence": 33047,
-      "tag": "v3.4.1",
-      "version": "3.4.1",
-      "size": 282022547,
-      "sha256": "2ee0956757fe26dfbcaa7a9df337845312484c691cc180e1a0d7213cb2a7c6e8",
+      "name": "fushi-3.4.2-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/v3.4.2/fushi-3.4.2-macos-arm64.zip",
+      "releaseSequence": 33142,
+      "tag": "v3.4.2",
+      "version": "3.4.2",
+      "size": 288988915,
+      "sha256": "a14738e5f456b8da72339b45e0e920a766745a3edc6127ef156d1ab4c57f28a4",
       "dbSchemaVersion": 182
     },
     {
