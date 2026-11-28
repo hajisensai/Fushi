@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -22,6 +23,8 @@ import 'package:fushi/src/media/links/work_graph_store.dart'
     show debugWorkGraphInline;
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show debugVideoMembershipInline;
+import 'package:fushi_engine/media/video/media_path_probe.dart'
+    show debugOverrideMediaPathExists;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
 import 'package:fushi_web_core/testing.dart';
 
@@ -59,6 +62,9 @@ import 'package:fushi_web_core/testing.dart';
 ///    [installReleaseOfParkedDatabaseWork].
 /// 11. Clears the interconnect capability cache before every test. See
 ///    [installPerTestInterconnectCapabilitiesCache].
+/// 12. Answers the media path probe's underlying stat on the calling isolate
+///    (a real `File.exists()` never completes under FakeAsync, leaving the
+///    probe's 2s timeout timer pending). See [installInlineMediaPathProbe].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -74,6 +80,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoVideoCoverBackfill();
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
+  installInlineMediaPathProbe();
   // 网页内容核心（fushi_web_core）是硬依赖：指向本仓刚编好的原生库（或 FUSHI_WEB_CORE_LIB）。
   // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
   useDevFushiWebCoreLibrary();
@@ -98,6 +105,25 @@ void installInlineStatFacts() {
   // 作品图（WorkGraphStore）同理：生产在后台 isolate 建图，组件测试里在调用方建。
   debugWorkGraphInline = true;
   debugVideoMembershipInline = true;
+}
+
+/// 媒体路径探测（`probeMediaPath` / `awaitMediaPathExists`，BUG-5605）的底层 stat 在整个
+/// `test/` 套件里**在调用方 isolate 上同步答复**。
+///
+/// 生产默认是 `File(path).exists()`：答复由 dart:io 的 IO 线程经真实事件循环投递。组件
+/// 测试跑在 FakeAsync 里，这个答复在用例体内收不到，于是探测为它挂的
+/// `kMediaPathProbeTimeout`（2 秒）定时器一直留到 widget 树销毁之后，用例以
+/// `A Timer is still pending even after the widget tree was disposed` 判红——与被测
+/// 行为无关。触发面是「任何会走到媒体路径探测的界面测试」（导入对话框抽音频元数据、
+/// 视频页起播前的丢失预检、缩略图、字幕……），开放集合，所以在套件级装一次，而不是
+/// 逐个用例补 `pump(2 秒)`。
+///
+/// 同步 stat 给出的「在 / 不在」与异步版逐字节同结论，只是执行位置不同（BUG-5605 之前
+/// 这些调用点本来就是 `existsSync`）；同路径合并、同卷并发上限、超时记卡住、恢复唤醒
+/// 这些状态机行为由 `test/media/video/media_path_probe_test.dart` 注入可阻塞的假 stat
+/// 钉住（它自己的 `debugOverrideMediaPathExists` 晚于本次安装，正常生效）。
+void installInlineMediaPathProbe() {
+  debugOverrideMediaPathExists((String path) async => File(path).existsSync());
 }
 
 /// 封面取色（进程级 [coverColorSchemeCache]）在整个 `test/` 套件里**不设加载超时**。
