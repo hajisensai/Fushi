@@ -9,6 +9,8 @@
 /// 处理，名字像凭据的照旧按凭据拦（[PrefKeyRegistry.policyOf] 的形状兜底）。
 library;
 
+import 'package:fushi_audio/fushi_audio.dart'
+    show kLegacyBookmarksPrefKeyPrefix;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show kLyricsModeBookPrefDbPrefix;
@@ -716,6 +718,15 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // JSON：`spread_match:<bookId>`——EPUB 跨页配对分析的缓存（epub_spread_analyzer.dart）。
   PrefKeyFamily<String>(
     prefix: 'spread_match:',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.state,
+  ),
+  // JSON：`bookmarks_<旧 bookKey>`——v82 之前存在偏好里的遗留书签（fushi_audio 的
+  // BookmarkRepository，打开那本书的书签时才迁进 `bookmarks` 表并删掉这一行）。旧 bookKey
+  // 由书名派生；还没迁走的行要跟着备份走，否则换设备恢复后这本书的旧书签就没了。
+  PrefKeyFamily<String>(
+    prefix: kLegacyBookmarksPrefKeyPrefix,
     defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.state,

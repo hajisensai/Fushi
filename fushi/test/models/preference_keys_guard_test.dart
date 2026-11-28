@@ -24,9 +24,13 @@ import '../helpers/source_guard.dart';
 ///  - **命名常量**：解析回它的字符串值再查登记（同文件的 `const`，或全仓唯一取值的
 ///    `kXxx` 常量 / `Type.member` 静态常量）。只扫字面量时，`getPref(_keyFoo)` 这种写法
 ///    的新键完全不受管——存量里就这样漏了 60 个键和 1 个键族。
-/// 先 [maskComments] 再匹配，注释里的示例键不算调用。解析不到常量的第一参（局部变量、
-/// 参数、函数调用）是动态键，不在扫描面内；它们要等读写改成 `prefs.get(PrefKey)`（F2）
-/// 才能从类型上管住。
+/// 先 [maskComments] 再匹配，注释里的示例键不算调用。
+///
+/// **动态键**（插值字面量、键构造函数、由它们赋值的局部变量）另有一条守卫：把键名里写死的
+/// 那段前后缀解析出来，必须落在登记表的某个键族里（[DynamicPrefKeyScanner]）。运行时段是
+/// 内容标识的键族不登记，就是「没有声明的键」，名字形状兜底会拿书名 / 视频名去猜它是不是
+/// 凭据（BUG-5618）。解析不出写死部分的第一参（纯参数转发的包装函数、字段）不在扫描面内，
+/// 要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。
 void main() {
   final RegExp literalCallPattern = RegExp(
     r'(?:getPref|setPref|getPreference|setPreference)\w*(?:<[^>()]*>)?\(\s*'
@@ -89,7 +93,9 @@ void main() {
     return out;
   }
 
-  List<File> libDartFiles() {
+  /// [includeKeyRegistry]：连 `preference_keys.dart`（只登记名字的那份清单，也是一批前缀
+  /// 常量的声明处）一起给。查「键有没有登记」的扫描不能扫它自己；解析常量的扫描要它。
+  List<File> libDartFiles({bool includeKeyRegistry = false}) {
     final List<Directory> roots = <Directory>[
       Directory('lib'),
       ...Directory('../packages').listSync().whereType<Directory>().map(
@@ -103,7 +109,7 @@ void main() {
           if (e is File &&
               e.path.endsWith('.dart') &&
               !e.path.endsWith('.g.dart') &&
-              !e.path.endsWith('preference_keys.dart'))
+              (includeKeyRegistry || !e.path.endsWith('preference_keys.dart')))
             e,
     ];
   }
@@ -240,6 +246,105 @@ class Repo {
           '发现经命名常量读写、却没有登记的偏好键。新键必须登记进偏好键登记表'
           '（lib/src/prefs/ 或所属域的 PrefKeyDef 清单）。违规：\n'
           '${describe(namedViolations)}',
+    );
+  });
+
+  test('扫描器自检：动态键的写死前后缀（插值字面量、键构造函数、局部变量、前缀常量）', () {
+    const String sample = r'''
+const String kFooPrefix = 'foo_pos_';
+String fooKey(String id) => '$kFooPrefix$id';
+String fooEpisodeKey(String id, int ep) =>
+    ep <= 0 ? fooKey(id) : 'foo_pos_$id#ep$ep';
+String journalPrefix(String id) => '${fooKey(id)}~';
+class Repo {
+  String _key(String legacy) => 'legacy_marks_$legacy';
+  String get scoped => '${base}__$id';
+  Future<void> f(Db db, String id, String passthrough) async {
+    await db.getPref('inline_$id');
+    await db.setPref(fooKey(id), '1');
+    await db.getPrefTyped<int>(fooEpisodeKey(id, 2), 0);
+    await db.getPrefsByPrefix(journalPrefix(id));
+    await db.deletePref(_key(id));
+    final String posKey = '$kFooPrefix$id';
+    await db.getPrefTyped<int>(posKey, 0);
+    await db.setPref('${id}_tail_suffix', '1');
+    await db.getPref(passthrough);
+    await db.getPref(scoped);
+    await db.getPref('fixed_key');
+    // await db.getPref('commented_$id');
+    source.getPreference<String>(key: 'short_$id');
+  }
+}
+''';
+    final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(
+      <String, String>{'sample.dart': maskComments(sample)},
+    );
+    expect(scanner.patterns().keys.toSet(), <String>{
+      'inline_*',
+      'foo_pos_*',
+      'foo_pos_*~',
+      'legacy_marks_*',
+      '*_tail_suffix',
+    });
+  });
+
+  test('lib 全树：动态键（插值 / 键构造函数拼出来的）必须落在登记的键族里', () {
+    final DynamicPrefKeyScanner scanner =
+        DynamicPrefKeyScanner(<String, String>{
+          for (final File f in libDartFiles(includeKeyRegistry: true))
+            f.path: maskComments(f.readAsStringSync()),
+        });
+    final Map<String, Set<String>> patterns = scanner.patterns();
+    expect(
+      patterns.length,
+      greaterThan(_kDynamicPrefKeyPatternsFloor),
+      reason: '解析塌了守卫就是假绿',
+    );
+    // 抽查：四种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
+    // 私有键构造函数、跨文件的顶层键构造函数）。
+    expect(
+      patterns.keys,
+      containsAll(<String>[
+        'video_danmaku_episode/*',
+        'audiobook_pos_*',
+        'bookmarks_*',
+        'video_duration_ms_*',
+      ]),
+    );
+
+    final Map<String, Set<String>> undeclared = <String, Set<String>>{
+      for (final MapEntry<String, Set<String>> e in patterns.entries)
+        // 开放命名空间（`src:`）也算有登记：它的成员另由「开放命名空间只减不增」的棘轮管。
+        if (kFushiPrefRegistry.lookup(e.key.replaceFirst('*', 'x7')) == null)
+          e.key: e.value,
+    };
+    final Map<String, Set<String>> violations = <String, Set<String>>{
+      for (final MapEntry<String, Set<String>> e in undeclared.entries)
+        if (!_kEnumeratedDynamicPrefKeys.containsKey(e.key)) e.key: e.value,
+    };
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          '发现拼出来的偏好键不在任何登记的键族里。把这个键族登记进偏好键登记表'
+          '（PrefKeyFamily，声明各通道策略）：没登记的键按名字形状兜底判定，运行时段是书名 / '
+          '视频名这类内容标识时，撞上 secret / token / password 的那一条会被当成凭据剔出'
+          '备份（BUG-5618）。违规（模式 ← 文件）：\n'
+          '${violations.entries.map((MapEntry<String, Set<String>> e) => '  ${e.key} ← ${e.value.join(', ')}').join('\n')}',
+    );
+    expect(
+      _kEnumeratedDynamicPrefKeys.keys.where(
+        (String pattern) => !undeclared.containsKey(pattern),
+      ),
+      isEmpty,
+      reason: '_kEnumeratedDynamicPrefKeys 里有已经登记成键族或已不存在的模式，删掉',
+    );
+    expect(
+      _kEnumeratedDynamicPrefKeys.length,
+      lessThanOrEqualTo(_kEnumeratedDynamicPrefKeysCeiling),
+      reason:
+          '_kEnumeratedDynamicPrefKeys 只减不增：新的动态键族登记成 PrefKeyFamily，'
+          '不往这份名单里加',
     );
   });
 
@@ -466,3 +571,292 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 默认值对账至少要核到的「登记 × 调用点」对数（2026-11-28 实测 96，防扫描面塌掉；调用点
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
+
+/// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
+const int _kDynamicPrefKeyPatternsFloor = 30;
+
+/// 拼出来、却**不按键族登记**的动态键：运行时段是有限枚举或哈希，不是内容标识，名字形状
+/// 兜底在它们身上判不出别的结果（或者正是靠兜底才判对）。只减不增——新的动态键族一律登记成
+/// [PrefKeyFamily]；这里留着的每条都写明运行时段是什么。
+const Map<String, String> _kEnumeratedDynamicPrefKeys = <String, String>{
+  'music_view_style_*': '运行时段是 MusicViewKind 的枚举后缀（music_view_style.dart）',
+  'tts_*_local': '运行时段是本地 TTS 引擎清单写死的安装目录名（voicevox_local_engine.dart）',
+  'sync_book_change_state|*':
+      '运行时段是基线维度名 + 远端身份的十六进制哈希（book_change_gate.dart）；'
+      '族名命中不可移植形状 sync_，靠兜底才不作为设置同步',
+  'media_tracking_*_enabled':
+      '运行时段是追番服务 id + 媒体种类，都是有限枚举（TrackingProviderPrefKeys）；'
+      '同族的令牌键靠凭据形状兜底拦着，不能整族声明',
+  'media_tracking_*_disabled_at_v1': '同上',
+};
+
+/// [_kEnumeratedDynamicPrefKeys] 的条数上限（2026-11-28 现值）。
+const int _kEnumeratedDynamicPrefKeysCeiling = 5;
+
+/// 把 `preferences` 表读写调用点上的**动态键**解析成「写死的前缀 * 写死的后缀」模式。
+///
+/// 认得的第一参形态：
+///  - 插值字面量 `'audiobook_pos_$bookKey'`；开头的插值若是字符串常量
+///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
+///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：函数体是单个表达式或单条
+///    `return`。本文件的优先，跨文件按写法收窄（见 `_buildersNamed`）；
+///  - 局部变量：向上找本文件里最近的一次 `String x = …;` 声明。
+/// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
+///
+/// 只看库层的读写入口（`getPref*` / `setPref*` / `deletePref*` / `removePref*` /
+/// `watchPref*`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
+/// 那里的成员按设计仍由名字形状兜底管着，不在这条守卫的范围内。
+final class DynamicPrefKeyScanner {
+  DynamicPrefKeyScanner(this._masked) {
+    _masked.forEach((String path, String source) {
+      final Map<String, Set<String>> consts = <String, Set<String>>{};
+      for (final RegExpMatch m in _constPattern.allMatches(source)) {
+        final String value = (m.group(2) ?? m.group(3))!;
+        consts.putIfAbsent(m.group(1)!, () => <String>{}).add(value);
+        _globalConsts.putIfAbsent(m.group(1)!, () => <String>{}).add(value);
+      }
+      _fileConsts[path] = consts;
+      final Map<String, List<String>> builders = <String, List<String>>{};
+      for (final RegExp pattern in <RegExp>[_arrowBuilder, _blockBuilder]) {
+        for (final RegExpMatch m in pattern.allMatches(source)) {
+          builders.putIfAbsent(m.group(1)!, () => <String>[]).add(m.group(2)!);
+          if (!m.group(1)!.startsWith('_')) {
+            _globalBuilders
+                .putIfAbsent(m.group(1)!, () => <String>[])
+                .add(m.group(2)!);
+          }
+        }
+      }
+      _fileBuilders[path] = builders;
+    });
+  }
+
+  final Map<String, String> _masked;
+  final Map<String, Map<String, Set<String>>> _fileConsts =
+      <String, Map<String, Set<String>>>{};
+  final Map<String, Set<String>> _globalConsts = <String, Set<String>>{};
+  final Map<String, Map<String, List<String>>> _fileBuilders =
+      <String, Map<String, List<String>>>{};
+  final Map<String, List<String>> _globalBuilders = <String, List<String>>{};
+
+  static final RegExp _callPattern = RegExp(
+    r'\b(?:get|set|delete|remove|watch)Pref(?!erence)\w*(?:<[^>()]*>)?\(',
+  );
+  static final RegExp _constPattern = RegExp(
+    r'const\s+(?:String\s+)?(\w+)\s*=\s*'
+    r"""(?:'([^'$\\]*)'|"([^"$\\]*)")\s*;""",
+  );
+  static final RegExp _arrowBuilder = RegExp(
+    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*=>\s*([^;]+);',
+  );
+  static final RegExp _blockBuilder = RegExp(
+    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*\{\s*return\s+([^;]+);\s*\}',
+  );
+  static final RegExp _interpolatedLiteral = RegExp(
+    r"""(?<![\w'"])'((?:\\.|\$\{[^}]*\}|[^'\\\n])*)'"""
+    r'''|(?<![\w'"])"((?:\\.|\$\{[^}]*\}|[^"\\\n])*)"''',
+  );
+  static final RegExp _hole = RegExp(r'\$\{([^}]*)\}|\$([A-Za-z_]\w*)');
+  static final RegExp _nameOrCall = RegExp(
+    r'^([\w.]+?)(\(.*\))?$',
+    dotAll: true,
+  );
+  static final RegExp _plainName = RegExp(r'^[\w.]+$');
+  static final RegExp _typeName = RegExp(r'^_?[A-Z]\w*$');
+  static final RegExp _constantLikeName = RegExp(r'^_?k[A-Z]\w*$');
+
+  /// 嵌套解析的深度上限（键构造函数套键构造函数）。
+  static const int _maxDepth = 4;
+
+  /// 模式（`前缀*后缀`）→ 出现它的文件。
+  Map<String, Set<String>> patterns() {
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    _masked.forEach((String path, String source) {
+      for (final RegExpMatch m in _callPattern.allMatches(source)) {
+        final String argument = _firstArgument(source, m.end);
+        for (final (String head, String tail) in _affixesOf(
+          argument,
+          path: path,
+          before: m.start,
+          depth: 0,
+        )) {
+          // 只有后缀时要求它够长：一两个字符的尾巴（`~`、`_`）认不出是哪个键族。
+          if (head.isEmpty && tail.length < 4) continue;
+          out.putIfAbsent('$head*$tail', () => <String>{}).add(path);
+        }
+      }
+    });
+    return out;
+  }
+
+  /// 从 [start]（开括号之后）读到第一参结束：顶层逗号或配对的右括号。
+  static String _firstArgument(String source, int start) {
+    int depth = 0;
+    int i = start;
+    while (i < source.length) {
+      final String c = source[i];
+      if (c == "'" || c == '"') {
+        i = _skipString(source, i);
+        continue;
+      }
+      if (c == '(' || c == '[' || c == '{') depth++;
+      if (c == ')' || c == ']' || c == '}') {
+        if (depth == 0) break;
+        depth--;
+      }
+      if (c == ',' && depth == 0) break;
+      i++;
+    }
+    return source.substring(start, i).trim();
+  }
+
+  /// 跳过从 [i] 处引号开始的字符串字面量，返回闭引号之后的下标。
+  static int _skipString(String source, int i) {
+    final String quote = source[i];
+    int braces = 0;
+    i++;
+    while (i < source.length) {
+      final String c = source[i];
+      if (c == r'\') {
+        i += 2;
+        continue;
+      }
+      if (c == r'$' && i + 1 < source.length && source[i + 1] == '{') {
+        braces++;
+        i += 2;
+        continue;
+      }
+      if (braces > 0) {
+        if (c == '{') braces++;
+        if (c == '}') braces--;
+      } else if (c == quote) {
+        return i + 1;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// [expression] 能拼出的键的（写死前缀, 写死后缀）；解析不出就是空。
+  List<(String, String)> _affixesOf(
+    String expression, {
+    required String path,
+    required int before,
+    required int depth,
+  }) {
+    if (depth > _maxDepth) return const <(String, String)>[];
+    final List<(String, String)> out = <(String, String)>[];
+    bool sawLiteral = false;
+    for (final RegExpMatch m in _interpolatedLiteral.allMatches(expression)) {
+      final String body = (m.group(1) ?? m.group(2))!;
+      final List<RegExpMatch> holes = _hole.allMatches(body).toList();
+      if (holes.isEmpty) continue;
+      sawLiteral = true;
+      final String tail = body.substring(holes.last.end);
+      final String literalHead = body.substring(0, holes.first.start);
+      if (literalHead.isNotEmpty) {
+        out.add((literalHead, tail));
+        continue;
+      }
+      // 开头就是插值：它是字符串常量或另一个键构造函数时，前缀从那里来。
+      final String first = (holes.first.group(1) ?? holes.first.group(2))!
+          .trim();
+      final String? constant = _constantNamed(first, path);
+      if (constant != null) {
+        if (holes.length == 1) continue; // 整个字面量是常量，不是动态键
+        out.add((
+          constant + body.substring(holes.first.end, holes[1].start),
+          tail,
+        ));
+        continue;
+      }
+      final List<(String, String)> inner = _affixesOf(
+        first,
+        path: path,
+        before: before,
+        depth: depth + 1,
+      );
+      if (inner.isEmpty && tail.isNotEmpty) out.add(('', tail));
+      for (final (String head, _) in inner) {
+        if (head.isNotEmpty) out.add((head, tail));
+      }
+    }
+    if (sawLiteral) return out;
+
+    final RegExpMatch? named = _nameOrCall.firstMatch(expression);
+    if (named == null) return out;
+    final String qualified = named.group(1)!;
+    final String name = qualified.split('.').last;
+    final bool isCall = named.group(2) != null;
+    if (!isCall && !qualified.contains('.')) {
+      final String? local = _localStringNamed(name, path, before);
+      if (local != null) {
+        return _affixesOf(local, path: path, before: before, depth: depth + 1);
+      }
+    }
+    for (final String body in _buildersNamed(
+      name,
+      path: path,
+      receiver: qualified.contains('.') ? qualified.split('.').first : null,
+      isCall: isCall,
+    )) {
+      out.addAll(
+        _affixesOf(body.trim(), path: path, before: before, depth: depth + 1),
+      );
+    }
+    return out;
+  }
+
+  /// 名字 [name] 的键构造函数 / getter 的函数体。认错对象比认不出更糟（`e.key`、
+  /// `x.value` 会撞上全仓无数个同名 getter），所以按写法收窄：
+  ///  - 本文件里声明的优先；
+  ///  - 不带接收者的**调用**（顶层函数）、接收者是类型名的（静态成员）：全仓同名的都算；
+  ///  - 接收者是实例的（`keys.kindEnabled(kind)`）：全仓只有一个同名声明时才算；
+  ///  - 不带接收者的裸名字：只认本文件的（别处的同名 getter 与它无关）。
+  List<String> _buildersNamed(
+    String name, {
+    required String path,
+    required String? receiver,
+    required bool isCall,
+  }) {
+    final List<String>? local = _fileBuilders[path]?[name];
+    if (local != null) return local;
+    final List<String> global = _globalBuilders[name] ?? const <String>[];
+    if (receiver == null) return isCall ? global : const <String>[];
+    if (_typeName.hasMatch(receiver)) return global;
+    return global.length == 1 ? global : const <String>[];
+  }
+
+  /// [expression] 对应的字符串常量：本文件的声明优先；跨文件只认「看起来就是常量」的写法
+  /// （`kXxx` / `Type.member`）且全仓取值唯一。
+  String? _constantNamed(String expression, String path) {
+    if (!_plainName.hasMatch(expression)) return null;
+    final List<String> segments = expression.split('.');
+    final String name = segments.last;
+    if (segments.length == 1) {
+      final Set<String>? local = _fileConsts[path]?[name];
+      if (local != null) return local.length == 1 ? local.single : null;
+    }
+    final bool constantLike =
+        _constantLikeName.hasMatch(name) ||
+        (segments.length > 1 && _typeName.hasMatch(segments.first));
+    final Set<String>? global = _globalConsts[name];
+    return constantLike && global != null && global.length == 1
+        ? global.single
+        : null;
+  }
+
+  /// 本文件里 [before] 之前最近的一次 `String name = …;` 的右值。
+  String? _localStringNamed(String name, String path, int before) {
+    final String source = _masked[path]!;
+    final RegExp declaration = RegExp(
+      '\\bString\\s+${RegExp.escape(name)}\\s*=\\s*([^;]+);',
+    );
+    String? found;
+    for (final RegExpMatch m in declaration.allMatches(source)) {
+      if (m.start >= before) break;
+      found = m.group(1);
+    }
+    return found;
+  }
+}

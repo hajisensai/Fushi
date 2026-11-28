@@ -323,6 +323,8 @@ void main() {
             's:API キー入門',
         'video_watch_coverage_video/My Secret Password - S01E01': 's:[[0,417]]',
         'video_volume_video/Token Ring - S01E01': 'd:80.0',
+        // 还没迁进书签表的遗留书签（打开那本书的书签时才迁）。
+        'bookmarks_The Secret Garden': 's:[{"sectionIndex":1}]',
       };
       // 真凭据（声明成凭据的键族、未登记但名字像凭据的键、开放命名空间里的凭据名）
       // 照旧不出境。

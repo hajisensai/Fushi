@@ -15,13 +15,19 @@
     - `src:<来源>:<设置名>` 不是内容键族：末段是各来源自己起名的**键名**，上百个、没逐个登记。改成 `PrefKeyFamily.openNamespace`——只给命名空间定策略下限，成员仍算没声明，形状兜底照常管（日后哪个来源写 `src:x:api_token` 不会出境）。落在里面的内容键（书名改名、每本书的歌词模式、字体目录）各有自己的声明。
     - 运行时段是本机路径的两族 `gal_capture_memory::<exe 路径>`、`gal_lookup_surface_v1::<exe 路径>`：以前靠不可移植形状在路径里切出 `exe` 才不同步，改成整族声明 `PrefPolicy.profileUnsynced`（由 `unsyncableOnly` 改名，现在是正式的声明用预设）。判定结果不变。
   - 同类一并补登：一直经拼接键名读写、没登记过的内容键族 `video_watch_coverage_<bookUid>`、`video_volume_<…>`、`video_speed_<…>`、`spread_match:<bookId>`（默认策略），以及 `srt_book_audio_missing_dismissed_<uid>` / `srt_book_detached_audio_paths_<uid>`（`profileUnsynced`，值是本机路径，与族名命中形状得出的结论相同）。不登记的话它们仍是「没声明的键」，同一个 bug 还在。
+  - 审查补出的同类：遗留书签键族 `bookmarks_<旧 bookKey>`（`packages/fushi_audio/lib/src/audiobook/bookmark_repository.dart` `_key`，旧 bookKey 由书名派生）。v82 之前书签存在偏好里，`_migrateLegacyBookmarks` 只在打开那本书的书签时才迁进表并删掉这一行；还没迁走的行在书名带 secret / token / password 时照样被剔出备份，换设备恢复后旧书签就没了。按默认策略登记（前缀常量 `kLegacyBookmarksPrefKeyPrefix` 由 fushi_audio 给出，读写与登记共用）。第一轮只扫 `fushi/lib` 加本机真实库的键名，本机库里恰好没有这类行，所以漏了。
+  - 让这一类写不出来：`fushi/test/models/preference_keys_guard_test.dart` 以前明文跳过动态键（插值字面量、键构造函数），而且只有 app 的登记能管到 `packages/` 下的调用点。新增 `DynamicPrefKeyScanner`：扫 `fushi/lib` 与 `packages/*/lib` 全部库层读写入口（`getPref*` / `setPref*` / `deletePref*` / `removePref*` / `watchPref*`）的第一参，把插值字面量、键构造函数 / getter、局部变量、前缀常量解析成「写死前缀 * 写死后缀」，每个模式必须落在登记的键族里。运行时段是有限枚举 / 哈希而不按键族登记的 5 个模式写在 `_kEnumeratedDynamicPrefKeys`（各带理由，只减不增）。
+  - 盘点方法（三个互相独立的角度，结果一致，未登记的内容键族只有 `bookmarks_` 一个）：① 调用点——上述入口在 `fushi/lib` + `packages/*/lib` 的 2800 多个调用点里，第一参不是字面量 / 常量的逐个追到赋值处或函数体；② 键构造侧——名字带 `Pref` / `Key` 的字符串函数、`*Prefix` / `*Suffix` 常量、全部含插值且写死前后缀像键名的字符串字面量，逐个对登记表；③ 绕过入口的——直接读写 `preferences` 表的 drift 语句与原生 SQL（全是固定键或已登记键族）。
 - **[x] ② 已加自动化测试** —
   - `packages/fushi_core/test/pref_key_registry_test.dart`：已声明键族的运行时段带六种凭据字样都不是凭据、进备份；开放命名空间与未登记键照样按形状拦；写死的名字像凭据却没声明的键族（前缀 / 后缀 / marker / 开放命名空间）构造期被拦；`select` 的枚举形态与逐键判定一致。把 `policyOf` 改回「一律并形状」后其中两条变红（实测）。
   - `fushi/test/prefs/fushi_pref_registry_test.dart`：真实登记表上，每个内容键族拿带凭据字样 / 不可移植切词的标识造键，策略都等于声明；听书进度键、改名键进备份且不打码；随 Profile 可同步的内容键族照样同步；exe 路径族与 srt 路径族整族不同步；真凭据族、`src:` 里名字像凭据的键、未登记键的兜底不变；开放命名空间只有 `src:` 一个（棘轮）。
   - `fushi/test/sync/backup_service_test.dart`：真 DB 走 `createBackup`，解出备份里的 `fushi.db`，标识带 secret / token / password 的听书进度、时间戳孪生键、倍速、改名、观看覆盖、每集音量都在；`media_source_secret_42`、未登记的 `some_future_api_key`、`src:some_source:api_token` 不在。
   - `fushi/test/ops/ctl_settings_routes_test.dart`：`isCtlSecretSetting` 对上述内容键不打码，对真凭据键照旧打码。
+  - 遗留书签键 `bookmarks_<带 secret 的书名>` 加进上面三处（策略、真 DB 备份、ctl 不打码）。
+  - `fushi/test/models/preference_keys_guard_test.dart`「动态键必须落在登记的键族里」+ 扫描器自检。把 `bookmarks_` 的登记删掉后这条变红并点名 `bookmarks_* ← bookmark_repository.dart`（实测）。
 - **备注**：
   - 改变的外部行为（拍板范围内）：已声明键族里标识撞上凭据字样的键，从「不进备份、不进 Profile 快照 / 分享、ctl 打码、不同步」变成按族的声明处理；随 Profile 可同步的内容键族里标识撞上不可移植切词的键，从「不同步」变成同步。用本机真实库的 2699 个键名加全部登记 / 存量键名（共 3253 个）对拍，改前改后判定零差异——差异只出现在标识撞字样的键上。
   - 已经因为这个 bug 导出过的旧备份里没有那些行，补不回来；本机库里的值一直在，下次导出就带上了。
-  - 还没登记、键名靠局部变量 / 函数拼出来的动态键仍是「没声明的键」，形状兜底照旧猜；静态扫不到这类调用点，要等读写改成 `prefs.get(PrefKey)`（F2）才能让未登记的动态键写不出来。
+  - 兼容性的对称面：导入侧「保留本机值」用的是同一个谓词（`fushi/lib/src/sync/backup_service/restore.part.dart` `_readDeviceLocalPrefs`）。升级后在**同一台设备**上覆盖恢复一份**旧版本导出**的备份时，标识撞字样的那几条内容键以前会被当成设备本地值保留下来，现在不再保留，而旧备份里又没有这些行，于是这几条变成缺行（同族其它键是被备份里的旧值覆盖）。旧备份里分不出「当时没有这一行」和「导出时被剔掉」，没法补；先用新版本导出一次再恢复就没有这个问题。
+  - 守卫解析不出写死部分的调用点（键名由参数原样转发的包装函数、字段、`'${base}__$id'` 这种开头结尾都是变量的拼法）仍不受管，要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。开放命名空间 `src:` 里来源自己的短键（`getPreference(key: …)`）按设计仍由形状兜底管，不在守卫范围内。
   - 没做真机验证（没有 UI 或平台改动）。

@@ -155,6 +155,7 @@ void main() {
             'video_duration_ms_$id',
             'spread_match:$id',
             'tts_resume_$id',
+            'bookmarks_$id',
           ]) {
             expect(
               kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
