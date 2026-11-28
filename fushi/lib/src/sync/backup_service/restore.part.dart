@@ -29,7 +29,8 @@ class BackupRestoreService {
   /// Sidecar file holding this device's sync config across an import. Written
   /// BEFORE the destructive DB overwrite so a crash mid-import is recoverable
   /// (a startup sweep re-applies it). Deleted once the import completes.
-  static const String _preserveSidecar = '$_dbName.sync-preserve.json';
+  static final String _preserveSidecar =
+      AppStorageArea.restorePendingMarker.relativePath;
 
   /// Item counts per file-tree category present in a backup's [archiveFileNames]
   /// (posix or windows separators). Pure over the name list + [meta] so it is
@@ -349,7 +350,7 @@ class BackupRestoreService {
   /// [FushiDatabase.scrubMusicPlayEventCredentials]，幂等）。
   /// 低层调用方换进来的不是 SQLite 库（测试夹具）时没有可清洗的行，跳过。
   static Future<void> _scrubRestoredMusicCredentials(String dbDirectory) async {
-    final String dbPath = p.join(dbDirectory, _dbName);
+    final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     if (!File(dbPath).existsSync() || !await _hasSqliteHeader(dbPath)) return;
     final FushiDatabase db = FushiDatabase(dbDirectory);
     try {
@@ -933,7 +934,7 @@ class BackupRestoreService {
     String? gameCoversRootDirectory,
     void Function(double progress)? onProgress,
   }) async {
-    final dbPath = p.join(dbDirectory, _dbName);
+    final dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     // Stream the central directory instead of buffering the whole (GB-scale)
     // archive in memory. Each entry's bytes are read lazily on `.content`; the
     // stream stays open until every read completes (closed in `finally`).
@@ -1046,7 +1047,9 @@ class BackupRestoreService {
           : null;
 
       final sidecar = File(p.join(dbDirectory, _preserveSidecar));
-      final String bakPath = '$dbPath.pre-restore.bak';
+      final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
+        dbDirectory,
+      );
       final currentDb = File(dbPath);
       final bool haveCurrent = currentDb.existsSync();
       // 复习按 profile 归属。配置档案来自备份（全新安装，或勾了导入设置且备份带着档案）时，复习数据落进备份里的那些
@@ -1458,7 +1461,7 @@ class BackupRestoreService {
 
   /// 覆盖导入成功后保留的「覆盖前」整库快照路径（BUG-4701）。
   static String overwriteSnapshotPath(String dbDirectory) =>
-      p.join(dbDirectory, databasePreOverwriteSnapshotFileName);
+      AppStorageArea.preOverwriteSnapshot.pathUnder(dbDirectory);
 
   /// 覆盖前快照的保留期（维护者 2026-11-16 拍板「加过期」）：整份旧主库和主库
   /// 一样大，无期限留在支持目录里既占空间，也让「有意清空旧数据」的用户的旧书库、
@@ -1470,8 +1473,8 @@ class BackupRestoreService {
   /// 「覆盖导入完成」提示的待显示标记（[_retainOverwriteSnapshot] 落、
   /// [takeOverwriteSnapshotNotice] 消费）。不是快照形态，存储页的快照白名单不认它；
   /// 名字里不含 `pre-overwrite`，不会被当成快照本体。
-  static const String _overwriteSnapshotNoticeName =
-      '$_dbName.overwrite-snapshot-notice';
+  static final String _overwriteSnapshotNoticeName =
+      AppStorageArea.overwriteSnapshotNotice.relativePath;
 
   /// 覆盖前快照的保留期起点记录：内容是覆盖导入完成时刻的 ISO-8601 UTC 字符串，
   /// 是「快照留到哪天」的唯一真相（[pruneExpiredOverwriteSnapshot] 与
@@ -1481,8 +1484,8 @@ class BackupRestoreService {
   /// `setLastModified` 钉成「现在」，而钉失败时快照就带着旧主库的时刻，很久没写过库
   /// 的用户下次启动快照就被当成过期删掉（误操作的覆盖导入本可找回的书库随之丢失）。
   /// 与提示标记一样不是快照形态、名字不含 `pre-overwrite`。
-  static const String _overwriteSnapshotCreatedName =
-      '$_dbName.overwrite-snapshot-created';
+  static final String _overwriteSnapshotCreatedName =
+      AppStorageArea.overwriteSnapshotCreated.relativePath;
 
   /// 快照到期时刻（保留期起点 + [overwriteSnapshotRetention]）。
   static DateTime overwriteSnapshotExpiresAt(DateTime createdAt) =>
@@ -1762,9 +1765,11 @@ class BackupRestoreService {
     if (!snapshot.existsSync()) {
       throw StateError('No pre-overwrite snapshot in $dbDirectory');
     }
-    final String dbPath = p.join(dbDirectory, _dbName);
+    final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     final String mergeSrcPath = p.join(dbDirectory, _mergeSrcName);
-    final String bakPath = '$dbPath.pre-merge.bak';
+    final String bakPath = AppStorageArea.preMergeSnapshot.pathUnder(
+      dbDirectory,
+    );
     final File sidecar = File(p.join(dbDirectory, _mergeSidecar));
 
     await _safeDelete(mergeSrcPath);
@@ -1843,11 +1848,14 @@ class BackupRestoreService {
   /// one Drift transaction, so a crash leaves the DB already-consistent (the
   /// transaction either committed or rolled back); this sidecar only drives
   /// startup cleanup of the temp `merge-src` + `pre-merge.bak` files.
-  static const String _mergeSidecar = '$_dbName.merge-preserve.json';
-  static const String _mergeSrcName = '$_dbName.merge-src';
+  static final String _mergeSidecar =
+      AppStorageArea.mergePendingMarker.relativePath;
+  static final String _mergeSrcName =
+      AppStorageArea.mergeSourceDatabase.relativePath;
 
   /// 合并导入时备份 `srs.db` 条目解出的副本（只由 Rust 打开）。
-  static const String _mergeSrcSrsName = '$_dbName.merge-src-srs';
+  static final String _mergeSrcSrsName =
+      AppStorageArea.mergeSourceSrsDatabase.relativePath;
 
   /// MERGE a backup into the current database instead of overwriting it
   /// (TODO-888). The device keeps everything it has; the backup only ADDS what
@@ -1889,10 +1897,12 @@ class BackupRestoreService {
     final Set<String>? enabledCategoryNames = categories
         ?.map((BackupCategory c) => c.name)
         .toSet();
-    final String dbPath = p.join(dbDirectory, _dbName);
+    final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     final String mergeSrcPath = p.join(dbDirectory, _mergeSrcName);
     final String mergeSrcSrsPath = p.join(dbDirectory, _mergeSrcSrsName);
-    final String bakPath = '$dbPath.pre-merge.bak';
+    final String bakPath = AppStorageArea.preMergeSnapshot.pathUnder(
+      dbDirectory,
+    );
     final File sidecar = File(p.join(dbDirectory, _mergeSidecar));
 
     final InputFileStream input = InputFileStream(zipPath);
@@ -2180,7 +2190,8 @@ class BackupRestoreService {
   }
 
   /// Temp filename for the preview-only extracted backup DB (TODO-1195 part B).
-  static const String _mergePreviewSrcName = '$_dbName.merge-preview-src';
+  static final String _mergePreviewSrcName =
+      AppStorageArea.mergePreviewSourceDatabase.relativePath;
 
   /// Read-only estimate of what a MERGE import of [zipPath] would change on this
   /// device, for the import confirm dialog (TODO-1195 part B). Extracts ONLY the
@@ -2356,7 +2367,7 @@ class BackupRestoreService {
     await _safeDelete(p.join(dbDirectory, '$_mergeSrcName-wal'));
     await _safeDelete(p.join(dbDirectory, '$_mergeSrcName-shm'));
     await _deleteSrsDbFiles(p.join(dbDirectory, _mergeSrcSrsName));
-    await _safeDelete(p.join(dbDirectory, '$_dbName.pre-merge.bak'));
+    await _safeDelete(AppStorageArea.preMergeSnapshot.pathUnder(dbDirectory));
     await _safeDelete(sidecar.path);
     return true;
   }
@@ -2377,7 +2388,9 @@ class BackupRestoreService {
 
     final sidecar = File(p.join(dbDirectory, _preserveSidecar));
     if (!sidecar.existsSync()) return;
-    final String bakPath = p.join(dbDirectory, '$_dbName.pre-restore.bak');
+    final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
+      dbDirectory,
+    );
     bool sidecarStateApplied = false;
     bool shouldReapplyDeviceLocalTables = false;
     try {
@@ -2397,7 +2410,7 @@ class BackupRestoreService {
         if (preserveSettings || preserveProfiles) {
           await _reapplyExcludedSettingsLayers(
             dbDirectory,
-            p.join(dbDirectory, '$_dbName.pre-restore.bak'),
+            AppStorageArea.preRestoreSnapshot.pathUnder(dbDirectory),
             reapplySettings: preserveSettings,
             reapplyProfiles: preserveProfiles,
           );
@@ -2456,7 +2469,9 @@ class BackupRestoreService {
   /// Runs at startup, so both DBs are at the current schema → `SELECT *` columns
   /// align. audiobook positions are content and stay from the backup.
   static Future<void> _reapplySettingsLayer(String dbDirectory) async {
-    final String bakPath = p.join(dbDirectory, '$_dbName.pre-restore.bak');
+    final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
+      dbDirectory,
+    );
     if (!File(bakPath).existsSync()) {
       // bak is the only copy of this device's settings layer (the main DB was
       // already overwritten with the backup). If it's gone we cannot restore —

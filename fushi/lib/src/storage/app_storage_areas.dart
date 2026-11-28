@@ -21,7 +21,14 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
+    show
+        databaseMergePendingMarkerFileName,
+        databasePreMergeSnapshotFileName,
+        databasePreOverwriteSnapshotFileName,
+        databasePreRestoreSnapshotFileName,
+        databaseRestorePendingMarkerFileName,
+        fushiDatabaseFileName,
+        legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
     show kEmbeddedTorrentFastResumeDirName;
@@ -694,6 +701,118 @@ enum AppStorageArea implements StorageArea {
     legacyNames: <String>[legacyHibikiDatabaseFileName],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
+  ),
+
+  // ── 备份导入（覆盖 / 合并）放在主库旁边的固定名伴生文件。名字都以主库名开头，
+  //    换库是同盘改名，所以它们只能与主库同目录。带时间戳 / 序号的快照
+  //    （`.corrupt-bak-<戳>`、`.check-bak-<戳>.db`、复习库的 `.pre-restore-<戳>`）没有
+  //    固定名字，由 fushi_core 的快照形态白名单与 `DatabaseSnapshotsOwner` 认领。──
+
+  /// 覆盖导入的待恢复标记 `<support>/fushi.db.sync-preserve.json`
+  /// （`BackupRestoreService`：先于破坏性覆盖写下，启动恢复读它）。
+  restorePendingMarker(
+    id: 'restore_pending_marker',
+    root: StorageRootId.support,
+    relativePath: databaseRestorePendingMarkerFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 覆盖导入动手前的整库快照 `<support>/fushi.db.pre-restore.bak`（半途失败时的回退
+  /// 副本；可删与否由 `DatabaseSnapshotsOwner` 按恢复流程是否还持有它来定）。
+  preRestoreSnapshot(
+    id: 'pre_restore_snapshot',
+    root: StorageRootId.support,
+    relativePath: databasePreRestoreSnapshotFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 覆盖导入成功后保留的覆盖前快照 `<support>/fushi.db.pre-overwrite.bak`（BUG-4701）。
+  preOverwriteSnapshot(
+    id: 'pre_overwrite_snapshot',
+    root: StorageRootId.support,
+    relativePath: databasePreOverwriteSnapshotFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 「覆盖导入完成」提示的待显示标记 `<support>/fushi.db.overwrite-snapshot-notice`。
+  overwriteSnapshotNotice(
+    id: 'overwrite_snapshot_notice',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.overwrite-snapshot-notice',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 覆盖前快照的保留期起点 `<support>/fushi.db.overwrite-snapshot-created`。
+  overwriteSnapshotCreated(
+    id: 'overwrite_snapshot_created',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.overwrite-snapshot-created',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 合并导入的待清理标记 `<support>/fushi.db.merge-preserve.json`。
+  mergePendingMarker(
+    id: 'merge_pending_marker',
+    root: StorageRootId.support,
+    relativePath: databaseMergePendingMarkerFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 合并导入动手前的整库快照 `<support>/fushi.db.pre-merge.bak`。
+  preMergeSnapshot(
+    id: 'pre_merge_snapshot',
+    root: StorageRootId.support,
+    relativePath: databasePreMergeSnapshotFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 合并导入时从备份包解出的主库副本 `<support>/fushi.db.merge-src`（合并进行中开着，
+  /// 完成 / 启动清理时删；不放开删除）。
+  mergeSourceDatabase(
+    id: 'merge_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.merge-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 合并导入时从备份包解出的复习库副本 `<support>/fushi.db.merge-src-srs`（同上）。
+  mergeSourceSrsDatabase(
+    id: 'merge_source_srs_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.merge-src-srs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 合并预览时从备份包解出的主库副本 `<support>/fushi.db.merge-preview-src`（同上）。
+  mergePreviewSourceDatabase(
+    id: 'merge_preview_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.merge-preview-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 覆盖还原新代复习库时的暂存目录 `<support>/srs-restore-staged`（换库是同盘改名，
+  /// 还原进行中占着，不放开删除）。
+  srsRestoreStaging(
+    id: 'srs_restore_staging',
+    root: StorageRootId.support,
+    relativePath: 'srs-restore-staged',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
   ),
 
   /// 卡片来源搬迁的进度 `<support>/card_source_relocation_v1.json`（单个状态文件；

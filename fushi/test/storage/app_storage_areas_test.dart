@@ -275,6 +275,22 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 备份导入放在主库旁边的固定名伴生文件：全部「数据库 · 只读」（与登记前没人
+      // 认领时的归类一致；到期可删的快照由 DatabaseSnapshotsOwner 认领）。
+      for (final String name in const <String>[
+        'fushi.db.sync-preserve.json',
+        'fushi.db.pre-restore.bak',
+        'fushi.db.pre-overwrite.bak',
+        'fushi.db.overwrite-snapshot-notice',
+        'fushi.db.overwrite-snapshot-created',
+        'fushi.db.merge-preserve.json',
+        'fushi.db.pre-merge.bak',
+        'fushi.db.merge-src',
+        'fushi.db.merge-src-srs',
+        'fushi.db.merge-preview-src',
+        'srs-restore-staged',
+      ])
+        name: (StorageCategoryId.database, StorageEntryDeletability.no),
       'card_source_relocation_v1.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
