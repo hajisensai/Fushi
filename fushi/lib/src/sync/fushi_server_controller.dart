@@ -65,7 +65,8 @@ import 'package:fushi_platform/fushi_platform.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
-/// app 当 host 时共用的一份图形字幕整轨抽取：导出缓存落登记的
+/// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
+/// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
 /// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
 final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
     InterconnectGraphicSubtitleExporter(
@@ -73,18 +74,6 @@ final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
         kAppHostAreas[HostSubsystemArea.graphicSubTracks],
       ),
     );
-
-/// `FushiSyncServer.graphicSubtitleTrackExporter` 在 app 上的生产实现（引擎的
-/// [InterconnectGraphicSubtitleExporter]，与无头服务端同一份实现）。
-Future<GraphicSubtitleTrackExport?> exportGraphicSubtitleTrackForInterconnect({
-  required String videoPath,
-  required int streamIndex,
-  required String codec,
-}) => _appGraphicSubtitleExporter.export(
-  videoPath: videoPath,
-  streamIndex: streamIndex,
-  codec: codec,
-);
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
 /// remotely launched game, or null when the host streams its running game.
@@ -175,8 +164,7 @@ class FushiSyncServerController extends ChangeNotifier {
        _modulesFactory = modulesFactory,
        _videoSubtitleBackfill = videoSubtitleBackfill,
        _graphicSubtitleTrackExporter =
-           graphicSubtitleTrackExporter ??
-           exportGraphicSubtitleTrackForInterconnect,
+           graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export,
        _hostSelfUpdater = hostSelfUpdater,
        _leaderboardLinkHost = leaderboardLinkHost,
        _sourceShareHost = sourceShareHost,
@@ -237,7 +225,7 @@ class FushiSyncServerController extends ChangeNotifier {
   final VideoSubtitleBackfillRunner? _videoSubtitleBackfill;
 
   /// 图形字幕整轨回传（`GET .../graphicsubtitle`）的抽取实现：缺省为引擎的位图字幕抽轨
-  /// （[exportGraphicSubtitleTrackForInterconnect]，带缓存与在途合并）。
+  /// （[InterconnectGraphicSubtitleExporter.export]，带缓存与在途合并）。
   final GraphicSubtitleTrackExporter _graphicSubtitleTrackExporter;
 
   /// 远程更新本机 app 的实现（反馈 Pp8XPyve0N）。null（headless/单测）= 不接线，

@@ -471,7 +471,23 @@ void main() {
       final String src = File(
         'lib/src/sync/fushi_server_controller.dart',
       ).readAsStringSync();
-      expect(src.contains('exportGraphicSubtitleTrackForInterconnect'), isTrue);
+      // 缺省值是 app 那一份导出器（引擎的 InterconnectGraphicSubtitleExporter，与
+      // 无头服务端同一个类），导出缓存落登记的区域。
+      final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        flat,
+        contains(
+          'graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export',
+        ),
+      );
+      expect(
+        flat,
+        contains(
+          '_appGraphicSubtitleExporter = InterconnectGraphicSubtitleExporter( '
+          'locateExportDirectory: () => AppPaths.areaDirectory( '
+          'kAppHostAreas[HostSubsystemArea.graphicSubTracks], ), )',
+        ),
+      );
       expect(
         src.contains(
           '..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter',
