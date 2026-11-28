@@ -22,7 +22,7 @@
 // 行为层面的守卫（真的起 git 仓库跑脚本、量跑完是否仍非浅）在
 // packages/fushi_lints/test/resolve_base_test.dart。
 //
-// 扫描面：.github/、tool/、tools/、script/、ci/、fushi/tool/、packages/*/tool/、
+// 扫描面：.github/、tool/、tools/、script/、ci/、services/、fushi/tool/、packages/*/tool/、
 // native/（各模块的构建脚本）下的脚本与 workflow。纯 dart:io，不依赖 Flutter 运行时。
 
 import 'dart:io';
@@ -51,6 +51,7 @@ const List<String> _fixedRoots = <String>[
   'ci',
   'fushi/tool',
   'native',
+  'services',
 ];
 
 /// 不往里走的目录：构建产物、依赖缓存、原样收进来的第三方源码。
@@ -327,8 +328,8 @@ git -C "\$WORKTREE" fetch -q $flag=1 origin develop
     expectScanScale(
       files.length,
       what: '脚本 / workflow 文件',
-      atLeast: 500,
-      measured: 675,
+      atLeast: 600,
+      measured: 765,
     );
     // 匹配器没瞎：扫描面里确实有浅取（各第三方源码的 clone、临时仓库的 fetch、
     // resolve_base.sh 里浅克隆分支的那一处）。
