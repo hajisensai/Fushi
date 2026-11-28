@@ -120,8 +120,17 @@ void installInlineStatFacts() {
 /// 同步 `existsSync` 的答案与异步 `exists` 相同，只是在微任务里就交回，超时定时器随即
 /// 取消。探测自身的超时 / 卡卷 / 并发语义由 `test/media/video/media_path_probe_test.dart`
 /// 注入可阻塞的假实现来测，优先于此默认。
+///
+/// 例外：调用时处在 [IOOverrides] 里就走生产的异步 `exists`。装 IOOverrides 的用例是在
+/// **审计生产代码的真实 IO 形态**（网络盘零同步调用守卫 BUG-3756 等，跑在真实事件循环
+/// 上，异步 IO 能回来）；这里若一律 `existsSync`，假实现自己就成了被抓的同步调用，
+/// 守卫红的不是生产代码。
 void installInlineMediaPathProbe() {
-  debugOverrideMediaPathExists((String path) async => File(path).existsSync());
+  debugOverrideMediaPathExists(
+    (String path) async => IOOverrides.current != null
+        ? File(path).exists()
+        : File(path).existsSync(),
+  );
 }
 
 /// 封面取色（进程级 [coverColorSchemeCache]）在整个 `test/` 套件里**不设加载超时**。
