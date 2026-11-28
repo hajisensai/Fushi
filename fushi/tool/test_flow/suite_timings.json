@@ -142,7 +142,6 @@
     "test/build/floating_window_offscreen_clamp_guard_test.dart": 100,
     "test/build/flutter_version_single_source_guard_test.dart": 100,
     "test/build/fushi_aacs_packaging_guard_test.dart": 100,
-    "test/build/fushi_compute_hard_dependency_guard_test.dart": 100,
     "test/build/fushi_engine_purity_guard_test.dart": 2100,
     "test/build/fushi_icons_guard_test.dart": 2800,
     "test/build/gal_hook_toolbar_tooltip_guard_test.dart": 100,
