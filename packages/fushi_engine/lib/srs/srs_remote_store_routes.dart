@@ -3,7 +3,7 @@
 ///
 /// ```
 /// POST /api/srs/remote2/call         {g: 4, profile?, op, args, request?, col?, tz?}
-///                                    → {profile, col, ids, rev, fp, tt, now, ts, sched, rwkv, rk?, dev, result}
+///                                    → {profile, col, ids, rev, fp, tt, now, ts, rwkv, rk?, dev, result}
 /// GET  /api/srs/remote2/media/<名字>                                   → 字节
 /// *    /api/srs/remote/*（V1）                                         → 426 upgrade_required（拍板 D31 的拒绝桩）
 /// ```

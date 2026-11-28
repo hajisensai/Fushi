@@ -1456,7 +1456,7 @@ class _Importer {
       return 'expected ${alg.paramCount} params, got ${params.length}';
     }
     if (params.any((double x) => !x.isFinite)) return 'non-finite parameter';
-    return store.engine?.validateParams(alg, params);
+    return store.engine.validateParams(alg, params);
   }
 
   // ------------------------------------------------------------------ 笔记 / 卡片 / 日志

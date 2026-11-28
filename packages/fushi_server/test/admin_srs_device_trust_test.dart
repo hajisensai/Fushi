@@ -21,6 +21,7 @@ import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -114,6 +115,7 @@ void main() {
       core: storage.core,
       profileUid: kJa,
       deviceId: deviceId,
+      engine: FfiFsrsEngine.create(),
     );
   }
 

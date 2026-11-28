@@ -18,7 +18,8 @@ import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
-import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext, SrsNoteView;
+import 'package:fushi_srs/fushi_srs.dart'
+    show FfiFsrsEngine, SrsDayContext, SrsNoteView;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -75,6 +76,7 @@ void main() {
       core: storage.core,
       profileUid: uid,
       deviceId: deviceId,
+      engine: FfiFsrsEngine.create(),
     );
   }
 

@@ -169,7 +169,6 @@ void main() {
       appModel.navigatorKey.currentContext!,
     );
     final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-    expect(store.canSchedule, isTrue, reason: 'FSRS 内核应可用');
     await store.ensureBuiltins();
     final SrsMediaStore media = (await container.read(
       srsMediaStoreProvider.future,

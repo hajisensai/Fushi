@@ -498,7 +498,7 @@ class SrsDbStore implements SrsSync2Host {
     required this.core,
     required this.profileUid,
     required this.deviceId,
-    required FsrsEngine? engine,
+    required FsrsEngine engine,
     required SrsTrustedClock trustedClock,
     required int Function() fallbackRolloverHour,
     required int Function() localOffsetMin,
@@ -515,7 +515,7 @@ class SrsDbStore implements SrsSync2Host {
     required SrsCore core,
     required String profileUid,
     required String deviceId,
-    FsrsEngine? engine,
+    required FsrsEngine engine,
     SrsTrustedClock? trustedClock,
     int Function()? fallbackRolloverHour,
     int Function()? localOffsetMin,
@@ -832,10 +832,10 @@ class SrsDbStore implements SrsSync2Host {
   final String profileUid;
   final String deviceId;
 
-  /// 排程内核；null = 这份副本没装配排程内核（离线工具 / 裸 store 的单测，只能浏览 / 编辑）。app 与服务端
-  /// 打开的副本一律装配（fushi_fsrs 是硬依赖，加载不了在取内核时就抛了）。
-  FsrsEngine? get engine => _engine;
-  FsrsEngine? _engine;
+  /// 排程内核。每份副本都有：fushi_fsrs 是硬依赖，加载不了在取内核时就抛了，没有「这份副本不能排程」
+  /// 这种状态。
+  FsrsEngine get engine => _engine;
+  FsrsEngine _engine;
 
   /// RWKV-Instant 排队时「此刻回忆率」的来源（app 装配 `SrsRwkvService`，见 [_instantInput]）。它没准备好时
   /// RWKV 牌组的复习卡一张都不出（[SrsStudyState.rwkvPending]），**不**退回按 FSRS-7 存下的到期日排队。
@@ -862,7 +862,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 副本，交接会作废在跑的同步 / 维护（srs_profile_stores.dart `activate`）。连接、uid、设备 ID 不在此列——
   /// 它们变了就不是同一份副本。
   void rebind({
-    required FsrsEngine? engine,
+    required FsrsEngine engine,
     required int Function() fallbackRolloverHour,
   }) {
     _engine = engine;
@@ -956,7 +956,6 @@ class SrsDbStore implements SrsSync2Host {
   /// 本机旧身份写的修改记录这里认不出是本机（只影响「谁改的」的显示，不影响合并）。
   bool isOwnWriter(String writer) => writer == _sync2Device;
   SrsTrustedClock get trustedClock => _trusted;
-  bool get canSchedule => engine != null;
 
   // ------------------------------------------------------------------ 写锁
 
@@ -4253,7 +4252,7 @@ class SrsDbStore implements SrsSync2Host {
 
   SrsSchedulingConfig _schedulingConfigIn(SrsDeckTree tree, String deckId) {
     final String id = tree.effectiveDeckOf(deckId, fallback: defaultDeckId);
-    return tree.schedulingConfig(id, defaultsOf: engine?.defaultParams);
+    return tree.schedulingConfig(id, defaultsOf: engine.defaultParams);
   }
 
   // ------------------------------------------------------------------ 笔记
@@ -4745,9 +4744,6 @@ class SrsDbStore implements SrsSync2Host {
 
   /// [_previewRaw]；卡不存在（没有缓存行）= null。
   Future<_PreviewRaw?> _previewRawOrNull(String cardId) async {
-    if (engine == null) {
-      throw StateError('SrsDbStore was opened without a scheduling engine');
-    }
     final SrsDayContext day = await dayContext();
     final (int nowMs, SrsTimeSource source) = now();
     final Map<String, Object?> r = await _sync2(<String, Object?>{

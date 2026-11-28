@@ -6,6 +6,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 import 'srs_test_support.dart' show openSrsTestStorage;
 
@@ -22,6 +23,7 @@ void main() {
       core: srs.core,
       profileUid: _kProfile,
       deviceId: 'memo-test',
+      engine: FfiFsrsEngine.create(),
     );
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
@@ -75,6 +77,7 @@ void main() {
       core: srs.core,
       profileUid: _kProfile,
       deviceId: 'memo-test',
+      engine: FfiFsrsEngine.create(),
     );
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[

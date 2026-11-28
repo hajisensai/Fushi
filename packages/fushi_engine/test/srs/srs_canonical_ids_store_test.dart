@@ -100,6 +100,7 @@ Future<(SrsStorage, SrsDbStore)> _open() async {
     core: srs.core,
     profileUid: _uid,
     deviceId: 'dev-a',
+    engine: FfiFsrsEngine.create(),
   );
   return (srs, s);
 }
@@ -387,6 +388,7 @@ void main() {
       core: core,
       profileUid: _uid,
       deviceId: 'dev-a',
+      engine: FfiFsrsEngine.create(),
     );
     expect(secondary.defaultDeckId, primary.defaultDeckId);
     expect(secondary.lapisNoteTypeId, primary.lapisNoteTypeId);

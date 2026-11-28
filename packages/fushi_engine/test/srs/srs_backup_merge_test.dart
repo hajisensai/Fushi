@@ -39,6 +39,7 @@ void main() {
       core: core,
       profileUid: uid,
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     return s.createNote(
       noteTypeId: s.lapisNoteTypeId,
@@ -131,7 +132,12 @@ void main() {
 
   test('只有内置行 / 没绑定的 profile 不导出（不造空单元）', () async {
     final String uid = uuidV7();
-    await SrsDbStore.open(core: backupSrs.core, profileUid: uid, deviceId: 'd');
+    await SrsDbStore.open(
+      core: backupSrs.core,
+      profileUid: uid,
+      deviceId: 'd',
+      engine: FfiFsrsEngine.create(),
+    );
     expect(
       await exportUnits(<SrsBackupProfile>[
         SrsBackupProfile(uid: uid, name: '只打开过'),
@@ -246,6 +252,7 @@ void main() {
         core: localSrs.core,
         profileUid: localUid,
         deviceId: 'dev',
+        engine: FfiFsrsEngine.create(),
       );
       final Directory usb = Directory(p.join(work.path, 'usb'))..createSync();
       await srsSyncFolderLocation(

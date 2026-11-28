@@ -219,6 +219,15 @@ typedef SrsRemoteRootIds = ({
   String fushiCard,
 });
 
+/// 旧客户端读的信封字段 `sched`（「主机能不能排程」）。排程内核现在是硬依赖，每份副本都能排程，这个状态
+/// 不存在了：新客户端不读它（[SrsRemoteWire.envelopeFrom] 里没有它），主机只是恒发 `true`。
+///
+/// 为什么还发：已发布的客户端按 `m['sched'] == true` 读，主机不发它们就得到 false，远程复习页显示
+/// 「排程内核不可用」并停用评分——旧客户端改不了。影响范围只有这一个常量键（没有分支、没有状态）；
+/// 反过来，新客户端连旧主机不看这个字段，旧主机真没有内核时评分请求由主机报错。
+/// 清理条件：线格式换代（[kSrsRemoteStoreV2Generation] 升到 5，旧客户端被 426 拒在门外）时连同这个键一起删。
+const String kSrsRemoteLegacySchedKey = 'sched';
+
 /// 一次回包的信封（[SrsRemoteStoreService.call] 的回包里 `result` 之外的部分）。缺的字段为 null，
 /// 客户端沿用上次的值。[collection] 是主机这份 profile 绑定的集合（`col`），[roots] 是根上内置实体的规范 ID（`ids`）。
 typedef SrsRemoteEnvelope = ({
@@ -228,7 +237,6 @@ typedef SrsRemoteEnvelope = ({
   int? revision,
   String? fingerprint,
   String? treeTag,
-  bool canSchedule,
   bool rwkvReady,
   SrsRwkvStatus? rwkvStatus,
   String? device,
@@ -267,7 +275,6 @@ abstract final class SrsRemoteWire {
     revision: _J.optInt(m['rev'], 'rev'),
     fingerprint: _J.optStr(m['fp'], 'fp'),
     treeTag: _J.optStr(m['tt'], 'tt'),
-    canSchedule: m['sched'] == true,
     rwkvReady: m['rwkv'] == true,
     rwkvStatus: rwkvStatusFrom(m['rk']),
     device: _J.optStr(m['dev'], 'dev'),
@@ -1225,7 +1232,8 @@ class SrsRemoteStoreService {
   /// 并入 / 认领换了集合，客户端手里的 ID 与缓存都按旧集合）→ 409 [SrsRemoteStoreError.profileChanged]，客户端重新
   /// 握手，不把写入落到它没见过的集合上。
   ///
-  /// 回包：`{profile, col, ids, rev, fp, tt, now, ts, sched, rwkv, rk, dev, result}`——`col` 是这份 profile 绑定的集合，
+  /// 回包：`{profile, col, ids, rev, fp, tt, now, ts, rwkv, rk, dev, result}`（另有一个只给旧客户端看的
+  /// 常量 `sched`，见 [kSrsRemoteLegacySchedKey]）——`col` 是这份 profile 绑定的集合，
   /// `ids` 是根上内置实体的规范 ID（[SrsRemoteWire.rootIds]），`rev` / `fp` 是主机的修订号与统计指纹，
   /// `tt` 是牌组树标签（客户端据此判断缓存的树还新不新），`now` / `ts` 是主机此刻的复习时钟，`rwkv` / `rk` 是
   /// 主机 RWKV 是否就绪与它的准备状态（[SrsRemoteWire.rwkvStatus]；主机没有 RWKV 运行时不带 `rk`），`dev` 是主机
@@ -1338,7 +1346,7 @@ class SrsRemoteStoreService {
       'tt': (await _treeWire(store)).tag,
       'now': nowMs,
       'ts': source.wire,
-      'sched': store.canSchedule,
+      kSrsRemoteLegacySchedKey: true,
       'rwkv': store.rwkv?.ready ?? false,
       if (store.rwkv case final SrsRwkvStatusSource source)
         'rk': SrsRemoteWire.rwkvStatus(source.status),

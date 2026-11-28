@@ -161,7 +161,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   Timer? _debounce;
 
   bool _loading = true;
-  bool _canSchedule = true;
 
   /// 最近一次重算失败的原因（库打不开 / 内核报错 / 结果连着两次被挤掉）。非 null 时列表区换成出错占位页 + 重试，
   /// 不再停在加载态（BUG：以前 [_refresh] 不收口异常，[_loading] 永远是 true，页面一直转圈）。
@@ -305,7 +304,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
         // 复习模块没开 / 库不可用：明说，不停在加载态。
         setState(() {
           _loading = false;
-          _loadError = t.srs_engine_unavailable;
+          _loadError = t.srs_sync_store_unavailable;
         });
         return;
       }
@@ -329,7 +328,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     }
     if (!mounted || generation != _queryGeneration) return;
     setState(() {
-      _canSchedule = store.canSchedule;
       _loading = false;
       _loadError = null;
       _apply(result);
@@ -1337,8 +1335,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     SrsBrowseBatchAction.setCardType,
     SrsBrowseBatchAction.setField,
     SrsBrowseBatchAction.findReplace,
-    if (_canSchedule) SrsBrowseBatchAction.reset,
-    if (_canSchedule) SrsBrowseBatchAction.setDue,
+    SrsBrowseBatchAction.reset,
+    SrsBrowseBatchAction.setDue,
     if (widget.onChangeNoteType != null) SrsBrowseBatchAction.changeNoteType,
     if (widget.onMigrateToFushiCard != null)
       SrsBrowseBatchAction.migrateToFushiCard,

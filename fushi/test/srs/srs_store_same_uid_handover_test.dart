@@ -103,7 +103,7 @@ void main() {
         () => openOn(kSrsTestProfile),
         reuse: (SrsDbStore current) {
           rebound++;
-          current.rebind(engine: null, fallbackRolloverHour: () => 7);
+          current.rebind(engine: current.engine, fallbackRolloverHour: () => 7);
           return true;
         },
       );

@@ -12,6 +12,7 @@ export 'package:fushi/src/pages/implementations/srs/srs_load_error.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteServedProfile;
+import 'package:fushi_srs/fushi_srs.dart' show FsrsEngine;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -49,9 +50,12 @@ class SrsRemoteSession {
 
 /// 找主机、连主机。单独成一个 provider，测试换成打到内存主机的实现。
 class SrsRemoteHostConnector {
-  const SrsRemoteHostConnector(this.app);
+  const SrsRemoteHostConnector(this.app, this.engine);
 
   final AppModel app;
+
+  /// 本机的排程内核（[SrsRemoteStore.engine]：评分在主机上算，本机这份只给在本机算的展示用）。
+  final FsrsEngine engine;
 
   /// 互联配置在 app 库里；库还没开（启动早期 / 测试替身）时没有可用主机。
   SyncRepository? get repository =>
@@ -136,6 +140,7 @@ class SrsRemoteHostConnector {
     );
     final SrsRemoteStore store = await SrsRemoteStore.connect(
       client,
+      engine: engine,
       preferProfile: await _localProfileUid(),
       chooseProfile: chooseProfile,
       prefetchMedia: media.prefetch,
@@ -171,7 +176,10 @@ Future<String?> showSrsRemoteProfileChoice(
 
 final Provider<SrsRemoteHostConnector> srsRemoteHostConnectorProvider =
     Provider<SrsRemoteHostConnector>(
-      (Ref ref) => SrsRemoteHostConnector(ref.watch(appProvider)),
+      (Ref ref) => SrsRemoteHostConnector(
+        ref.watch(appProvider),
+        ref.watch(srsEngineProvider),
+      ),
     );
 
 /// 把主机上的复习库装进子作用域：作用域里的复习页 / 笔记编辑 / 牌组设置 / 浏览读写的都是主机的库。

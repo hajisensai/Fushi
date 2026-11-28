@@ -160,7 +160,8 @@ class _Host {
     }),
   );
 
-  Future<SrsRemoteStore> remote() => SrsRemoteStore.connect(client());
+  Future<SrsRemoteStore> remote() =>
+      SrsRemoteStore.connect(client(), engine: FfiFsrsEngine.create());
 }
 
 /// 主机上的 RWKV 替身：状态由测试拨，记下收到的「开始准备」。
@@ -231,8 +232,9 @@ Future<_Host> _openHost(List<String> expressions, {SrsTestClock? clock}) async {
 /// [hosts] 里有的 hostId（不走网络；「代 → 能不能接上 → 留哪些」走真实的 [probeSrsRemoteHosts]），连主机走对应
 /// [_Host] 的 MockClient。
 class _FakeConnector extends SrsRemoteHostConnector {
-  _FakeConnector(super.app, this.host, this.dir, {Map<String, _Host>? hosts})
-    : hosts = hosts ?? <String, _Host>{'host-1': host};
+  _FakeConnector(AppModel app, this.host, this.dir, {Map<String, _Host>? hosts})
+    : hosts = hosts ?? <String, _Host>{'host-1': host},
+      super(app, FfiFsrsEngine.create());
 
   final _Host host;
   final Directory dir;
@@ -283,6 +285,7 @@ class _FakeConnector extends SrsRemoteHostConnector {
     final SrsRemoteMediaStore media = SrsRemoteMediaStore(dir, client);
     final SrsRemoteStore store = await SrsRemoteStore.connect(
       client,
+      engine: FfiFsrsEngine.create(),
       prefetchMedia: media.prefetch,
     );
     return SrsRemoteSession(client: client, store: store, media: media);
@@ -440,6 +443,7 @@ void main() {
     );
     final SrsRemoteHostConnector connector = SrsRemoteHostConnector(
       SrsTestAppModel(),
+      FfiFsrsEngine.create(),
     );
     expect(connector.readHomeCache(), isNull);
     await connector.writeHomeCache('x');
@@ -568,6 +572,7 @@ void main() {
       int off = hostOff == -300 ? 330 : -300;
       final SrsRemoteStore remote = await SrsRemoteStore.connect(
         host.client(localOffsetMin: () => off),
+        engine: FfiFsrsEngine.create(),
       );
       final SrsDayContext hostDay = await host.store.dayContext();
       final SrsDayContext day = await remote.dayContext();
@@ -594,6 +599,7 @@ void main() {
       final int off = hostOff == -300 ? 330 : -300;
       final SrsRemoteStore remote = await SrsRemoteStore.connect(
         host.client(localOffsetMin: () => off, legacyHost: true),
+        engine: FfiFsrsEngine.create(),
       );
       expect((await remote.dayContext()).utcOffsetMin, hostOff);
       expect(
@@ -609,6 +615,7 @@ void main() {
     test('本机偏移越出现实时区范围：不带偏移，按主机时区算', () async {
       final SrsRemoteStore remote = await SrsRemoteStore.connect(
         host.client(localOffsetMin: () => 15 * 60),
+        engine: FfiFsrsEngine.create(),
       );
       expect(
         (await remote.dayContext()).utcOffsetMin,
@@ -988,7 +995,7 @@ void main() {
         ),
       );
       await expectLater(
-        SrsRemoteStore.connect(oldHost),
+        SrsRemoteStore.connect(oldHost, engine: FfiFsrsEngine.create()),
         throwsA(
           isA<InterconnectHostError>()
               .having(
@@ -1129,7 +1136,11 @@ void main() {
       final SrsRemoteHostClient client = host.client();
       final SrsRemoteMediaStore media = SrsRemoteMediaStore(dir, client);
       final SrsRemoteStore remote = (await tester.runAsync(
-        () => SrsRemoteStore.connect(client, prefetchMedia: media.prefetch),
+        () => SrsRemoteStore.connect(
+          client,
+          engine: FfiFsrsEngine.create(),
+          prefetchMedia: media.prefetch,
+        ),
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
@@ -2030,7 +2041,11 @@ void main() {
       final SrsRemoteHostClient client = host.client();
       final SrsRemoteMediaStore media = SrsRemoteMediaStore(dir, client);
       final SrsRemoteStore remote = (await tester.runAsync(
-        () => SrsRemoteStore.connect(client, prefetchMedia: media.prefetch),
+        () => SrsRemoteStore.connect(
+          client,
+          engine: FfiFsrsEngine.create(),
+          prefetchMedia: media.prefetch,
+        ),
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
@@ -2117,7 +2132,11 @@ void main() {
       final SrsRemoteHostClient client = host.client();
       final SrsRemoteMediaStore media = SrsRemoteMediaStore(dir, client);
       final SrsRemoteStore remote = (await tester.runAsync(
-        () => SrsRemoteStore.connect(client, prefetchMedia: media.prefetch),
+        () => SrsRemoteStore.connect(
+          client,
+          engine: FfiFsrsEngine.create(),
+          prefetchMedia: media.prefetch,
+        ),
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
@@ -2210,7 +2229,11 @@ void main() {
       final SrsRemoteHostClient client = host.client();
       final SrsRemoteMediaStore media = SrsRemoteMediaStore(dir, client);
       final SrsRemoteStore remote = (await tester.runAsync(
-        () => SrsRemoteStore.connect(client, prefetchMedia: media.prefetch),
+        () => SrsRemoteStore.connect(
+          client,
+          engine: FfiFsrsEngine.create(),
+          prefetchMedia: media.prefetch,
+        ),
       ))!;
       final AppModel app = AppModel(testPlatformServices());
       host.malformed['editHistory'] = <String, Object?>{'result': 7};

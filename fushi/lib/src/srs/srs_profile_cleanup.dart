@@ -23,7 +23,8 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_srs/fushi_srs.dart' show SrsColumns, SrsStringColumn;
+import 'package:fushi_srs/fushi_srs.dart'
+    show FsrsEngine, SrsColumns, SrsStringColumn;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -54,6 +55,7 @@ class SrsProfileCleanupDeps {
     required this.storage,
     required this.activeStore,
     required this.deviceId,
+    required this.engine,
     required this.supportRoot,
     required this.backupRoot,
     this.releaseForeign = _noForeignStores,
@@ -69,6 +71,9 @@ class SrsProfileCleanupDeps {
   final Future<SrsDbStore?> Function() activeStore;
 
   final Future<String> Function() deviceId;
+
+  /// 排程内核：为非激活的 profile 另开副本时用（[SrsDbStore.open] 必带）。
+  final FsrsEngine Function() engine;
 
   /// `srs_media` / `srs_rwkv` 所在的支持目录。
   final Future<Directory> Function() supportRoot;
@@ -242,6 +247,7 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
               core: storage.core,
               profileUid: uid,
               deviceId: await _deps.deviceId(),
+              engine: _deps.engine(),
             );
       backup = await _backupFile(label);
       await srsExportFushiSrs(store, backup, mediaRoot: mediaDir);
@@ -371,6 +377,7 @@ SrsProfileCleanup srsProfileCleanupFor(Ref ref) => SrsProfileCleanup(
         : null,
     deviceId: () =>
         SyncRepository(ref.read(appProvider).database).getOrCreateDeviceId(),
+    engine: () => ref.read(srsEngineProvider),
     supportRoot: () => ref.read(srsSupportRootProvider)(),
     backupRoot: AppPaths.srsProfileBackupsDirectory,
     releaseForeign: (String uid) =>

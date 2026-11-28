@@ -97,7 +97,6 @@ void main() {
     final BuildContext rootContext = appModel.navigatorKey.currentContext!;
     final ProviderContainer container = ProviderScope.containerOf(rootContext);
     final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-    expect(store.canSchedule, isTrue, reason: 'FSRS 内核应可用');
     await store.ensureBuiltins();
     final String uid = store.profileUid;
     final String longDefinition = List<String>.generate(

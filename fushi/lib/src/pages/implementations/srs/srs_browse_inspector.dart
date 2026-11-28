@@ -918,22 +918,20 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     final SrsSchedulingConfig config = tree[deck] == null
         ? const SrsSchedulingConfig()
         : tree.schedulingConfig(deck);
-    final FsrsEngine? engine = store.engine;
+    final FsrsEngine engine = store.engine;
     final SrsAlgorithm alg = config.algorithm.memoryAlgorithm;
     final List<SrsReviewLog> logs = history.effective;
     final int interval = widget.row.intervalDays ?? 1;
-    final List<({int atMs, double r})> curve = engine == null
-        ? const <({int atMs, double r})>[]
-        : srsBrowseRetentionCurve(
-            engine: engine,
-            algorithm: alg,
-            params: config.params.length == alg.paramCount
-                ? config.params
-                : engine.defaultParams(alg),
-            logs: logs,
-            nowMs: nowMs,
-            futureDays: math.max(7, interval * 1.5),
-          );
+    final List<({int atMs, double r})> curve = srsBrowseRetentionCurve(
+      engine: engine,
+      algorithm: alg,
+      params: config.params.length == alg.paramCount
+          ? config.params
+          : engine.defaultParams(alg),
+      logs: logs,
+      nowMs: nowMs,
+      futureDays: math.max(7, interval * 1.5),
+    );
     if (!mounted) return;
     setState(() {
       _loadError = null;

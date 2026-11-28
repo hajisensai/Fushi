@@ -479,7 +479,6 @@ void main() {
         deckId: 'deck',
       );
       expect(find.textContaining('srs.db corrupt'), findsOneWidget);
-      expect(find.text(t.srs_engine_unavailable), findsNothing);
       expect(
         find.byKey(const ValueKey<String>('srs-review-load-retry')),
         findsOneWidget,

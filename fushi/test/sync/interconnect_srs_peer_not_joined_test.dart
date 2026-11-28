@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
@@ -71,7 +72,12 @@ void main() {
 
   Future<SrsDbStore> device(String id) async {
     final SrsStorage srs = await openSrsTestStorage();
-    return SrsDbStore.open(core: srs.core, profileUid: kProfile, deviceId: id);
+    return SrsDbStore.open(
+      core: srs.core,
+      profileUid: kProfile,
+      deviceId: id,
+      engine: FfiFsrsEngine.create(),
+    );
   }
 
   Future<String> addNote(SrsDbStore s, String expression) => s.createNote(

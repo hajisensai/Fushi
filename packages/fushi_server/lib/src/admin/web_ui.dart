@@ -1027,7 +1027,6 @@ async function loadSrs(){
   const ac = st.ankiConnect || {};
   const kv = [
     [T('状态'), st.enabled ? T('已开启') : T('未开启（没有勾选配置文件）')],
-    [T('调度器'), st.scheduler ? T('FSRS 可用') : T('没找到 fushi_fsrs（只能浏览 / 加卡）')],
     ['AnkiConnect', ac.listening ? T('监听 {0}:{1}', ac.bind, ac.listeningPort) : (ac.enabled ? T('未监听') + (ac.lastError ? T('：') + ac.lastError : '') : T('关闭'))],
   ];
   $('#srs-status').innerHTML = kvHtml(kv);

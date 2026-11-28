@@ -532,8 +532,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
     if (!mounted) return;
     if (store == null) {
-      // 这里没有复习库（模块关着 / 存储此刻不可用）。排程内核缺失不走这里：库照常打开、只是不能排程
-      // （[SrsDbStore.canSchedule]，见 [_buildBody]）。
+      // 这里没有复习库（模块关着 / 存储此刻不可用）。
       setState(() {
         _loading = false;
         _error = t.module_disabled_hint;
@@ -862,9 +861,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       final SrsDeckSummary? sum = counted ? null : await _deckSummary();
       SrsReviewPage.debugPhase?.call('deckSummary');
       final SrsDayContext day = await store.dayContext();
-      final SrsAnswerPreview? preview = store.canSchedule
-          ? await store.preview(cardId)
-          : null;
+      final SrsAnswerPreview preview = await store.preview(cardId);
       SrsReviewPage.debugPhase?.call('preview');
       if (!mounted || generation != _shownGeneration) return;
       setState(() {
@@ -1130,7 +1127,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final SrsCardDetail? detail = _detail;
     final SrsDbStore? store = _store;
     if (detail == null || store == null || !_showingAnswer) return;
-    if (!store.canSchedule) return;
     // 评分结果提示用按钮上看到的那个间隔（出题时的预览；关了「显示间隔」就只报评分名）。
     final String ratedInterval = ref.read(srsReviewShowIntervalsProvider)
         ? _ratingInterval(rating)
@@ -1210,7 +1206,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         hasError: _error != null,
         finished: _finished,
         rwkvPending: _rwkvPending,
-        canSchedule: _store?.canSchedule ?? true,
         hasCard: _detail != null,
         showingAnswer: _showingAnswer,
       ),
@@ -1755,9 +1750,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final _CardContext ctx = await _cardContextOf(store, fresh, mark);
     final SrsDeckSummary? sum = await _deckSummary();
     final SrsDayContext day = await store.dayContext();
-    final SrsAnswerPreview? preview = store.canSchedule
-        ? await store.preview(id)
-        : null;
+    final SrsAnswerPreview preview = await store.preview(id);
     if (!mounted || generation != _shownGeneration) return;
     final bool wasAutoplay = _autoplayEnabled;
     _stamp = ctx.stamp;
@@ -2242,12 +2235,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   Future<void> _openDeckSettings(String deckId) =>
       _pushOver((_) => SrsDeckSettingsPage(deckId: deckId));
 
-  /// 悬浮态下没有卡面可点（读失败 / 复习完 / 排程不可用）：顶栏常驻，不然连返回键都
+  /// 悬浮态下没有卡面可点（读失败 / 复习完 / 读完了却没有库）：顶栏常驻，不然连返回键都
   /// 唤不出来。
   bool get _chromeForced =>
-      _error != null ||
-      _finished ||
-      (!_loading && !(_store?.canSchedule ?? false));
+      _error != null || _finished || (!_loading && _store == null);
 
   void _toggleChrome() {
     if (!mounted || !ref.read(srsReviewChromeFloatingProvider)) return;
@@ -2556,7 +2547,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       !_loading &&
       _error == null &&
       !_finished &&
-      (_store?.canSchedule ?? false) &&
       _detail != null &&
       _nativeFace(_rendered);
 
@@ -2612,16 +2602,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
     if (_finished && _rwkvPending) return _buildRwkvPending(context);
     if (_finished) return _buildFinished(context);
-    final SrsDbStore store = _store!;
-    if (!store.canSchedule) {
-      return Center(
-        child: FushiPlaceholderMessage(
-          icon: FushiIcons.warning,
-          tone: FushiPlaceholderTone.error,
-          message: t.srs_engine_unavailable,
-        ),
-      );
-    }
     return _buildCard(context);
   }
 

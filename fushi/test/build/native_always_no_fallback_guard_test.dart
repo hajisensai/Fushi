@@ -171,7 +171,7 @@ void main() {
         counts[e.key] ?? 0,
         e.value.count,
         reason:
-            '${e.key}（拍板项 ${e.value.decision}）登记 ${e.value.count} 条，'
+            '${e.key}（拍板项 $_restDecision：${e.value.why}）登记 ${e.value.count} 条，'
             '现在 ${counts[e.key] ?? 0} 条：少了就把登记数调小（清零就删掉这一行），'
             '多了说明又长出新的降级，按规则改掉。\n${here.join('\n')}',
       );
@@ -532,24 +532,29 @@ Object? load() {
 }
 
 /// 还没收掉的同类遗留：文件 → 拍板项与该文件现存的 finding 数。只减不增——数目对不上就红（见上面
-/// 「遗留表只减不增」）。三处都在拍板台 `design-arch-b1-native-no-fallback-rest`，拍板后按根本方案收掉：
+/// 「遗留表只减不增」）。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处里，SRS 排程内核与
+/// fushi_aacs 加载点已收掉，只剩一处：
 ///
-/// - **SRS 排程内核可空**：`SrsDbStore.engine` 仍是 `FsrsEngine?`（连带 `canSchedule`、界面文案
-///   `srs_engine_unavailable`、远端复习库 wire 字段 `sched`）。收成非空要改 wire 契约与对旧版 host 的
-///   兼容口径。下面带 `FsrsEngine?` 的文件都属于这一项。
 /// - **服务端词典宿主**：`ServerDictionaryHost.start` 接住 fushidicts 加载失败后 `available=false`
-///   照常起服务。要改 admin / WebUI 的词典可用性契约与服务端测试的备库。
-/// - **fushi_aacs 加载点**：同一加载点还服务登记表没列的 Android `libfushi_aacs.so`，要先定 Android
-///   那份登记不登记。
+///   照常起服务。收掉它的前提是跑服务端测试的每台主机都有 fushidicts 动态库——它是 C++ 库，登记表里
+///   没有 `host_test_lib`，Windows 上只随 app 的 CMake 编、没有独立构建脚本，host-test-libs /
+///   bootstrap / dist worker 都不备它（`packages/fushi_dictionary/test` 里按 `FUSHI_DICTS_LIB` 整组
+///   skip 的那批测试是同一个缺口）。先把它做成主机测试库，再删 `available` / `unavailableReason` 与
+///   admin / WebUI 的词典可用性契约；在那之前改成「加载失败即抛」只会让没有这份库的主机上整套服务端
+///   测试全红。
 const String _restDecision = 'design-arch-b1-native-no-fallback-rest';
-const Map<String, _Legacy> _legacy = <String, _Legacy>{};
+const Map<String, _Legacy> _legacy = <String, _Legacy>{
+  'packages/fushi_server/lib/src/dictionary_host.dart': _Legacy(
+    1,
+    'ServerDictionaryHost.start 把 fushidicts 加载失败收成 available=false',
+  ),
+};
 
 final class _Legacy {
-  const _Legacy(this.count, this.why, {this.decision = _restDecision});
+  const _Legacy(this.count, this.why);
 
   final int count;
   final String why;
-  final String decision;
 }
 
 final class _AlwaysCrate {

@@ -2468,18 +2468,6 @@ List<Widget> _srsDeckBanners(
           ],
         ),
       ),
-    if (!data.store.canSchedule)
-      FushiCard(
-        key: const ValueKey<String>('srs-engine-missing'),
-        tone: FushiCardTone.error,
-        child: Row(
-          spacing: tokens.spacing.gap * 1.5,
-          children: <Widget>[
-            const FushiIcon(FushiIcons.warning),
-            Expanded(child: Text(t.srs_engine_unavailable)),
-          ],
-        ),
-      ),
     if (data.totalCards == 0)
       FushiCard(
         key: const ValueKey<String>('srs-empty'),

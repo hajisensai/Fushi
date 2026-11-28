@@ -11247,7 +11247,6 @@
   "srs_empty_action": "添加卡片",
   "srs_empty_body": "往默认牌组里加一条笔记，它就会出现在这里等你复习。阅读时制的卡也可以直接进入复习。",
   "srs_empty_title": "添加第一张卡",
-  "srs_engine_unavailable": "本机的排程内核不可用：可以浏览和编辑卡片，但暂时不能复习。",
   "srs_export_anki_compatible": "兼容 Anki",
   "srs_export_anki_compatible_desc": "只写 Anki 认识的内容，去掉 Fushi 专有数据（完整复习日志、FSRS-7 参数、笔记出处）。Anki 本来就会忽略这些数据；之后要无损导回 Fushi 请保持关闭。",
   "srs_export_apkg": "导出（.apkg）",

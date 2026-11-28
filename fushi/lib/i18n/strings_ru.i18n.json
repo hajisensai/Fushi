@@ -11247,7 +11247,6 @@
   "srs_empty_action": "Add a card",
   "srs_empty_body": "Add a note to the default deck and it shows up here for review. Cards you mine while reading can also go straight into review.",
   "srs_empty_title": "Add your first card",
-  "srs_engine_unavailable": "The scheduling engine is not available on this device. You can browse and edit cards, but reviewing is disabled.",
   "srs_export_anki_compatible": "Anki-compatible only",
   "srs_export_anki_compatible_desc": "Leave out Fushi-only data (full review log, FSRS-7 parameters, note sources). Anki ignores it either way; keep this off if you want to import the file back into Fushi without loss.",
   "srs_export_apkg": "Export (.apkg)",
