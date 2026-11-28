@@ -316,7 +316,8 @@ class VideoRemoteJob extends ChangeNotifier {
   final DateTime startedAt;
   final DateTime Function() _now;
 
-  /// 进程内短 id（`vj1`…），登记进 [videoRemoteJobs] 时分配。
+  /// 任务 id（`vj-<进程纪元>-<序号>`，`newProcessTaskId`），登记进 [videoRemoteJobs]
+  /// 时分配；重启后旧 id 查不到。
   String id = '';
 
   VideoRemoteJobStatus _status = VideoRemoteJobStatus.running;

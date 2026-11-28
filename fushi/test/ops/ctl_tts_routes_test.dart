@@ -772,12 +772,23 @@ void main() {
     final Map<String, Object?> status =
         (await call('GET', '$item/status'))! as Map<String, Object?>;
     expect(status['annotate'], containsPair('status', 'running'));
+    // 任务 id 带上「这一次」：回包里的 taskId 只是条目键，同一卷之后再起的标注
+    // 也是它。
+    final FushiOp annotateOp = catalog['tts.manga.annotate']!;
+    final String annotateTask = annotateOp.taskIdFrom(result)!;
     expect(
-      await catalog['tts.manga.annotate']!.taskStatus!(wire).then(
-        (OpTaskStatus s) => s.terminal,
-      ),
-      isFalse,
+      annotateTask,
+      '$wire@${tasks.taskFor(bookKey)!.startedAt.millisecondsSinceEpoch}',
     );
+    expect((await annotateOp.taskStatus!(annotateTask)).terminal, isFalse);
+    // 别的一次（重启前的那次 / 没带标识的旧 id）不拿这一卷现在的任务顶替：按已
+    // 不在结束，不报成功。
+    for (final String stale in <String>['$wire@1', wire]) {
+      final OpTaskStatus gone = await annotateOp.taskStatus!(stale);
+      expect(gone.terminal, isTrue, reason: stale);
+      expect(gone.succeeded, isFalse, reason: stale);
+      expect(gone.summary, contains('no longer tracked'), reason: stale);
+    }
     await expectLater(
       call(
         'PUT',
@@ -802,16 +813,18 @@ void main() {
 
   test('标注跑完后被手改过：撤销不覆盖', () async {
     consent = true;
-    final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
-      'tts.manga.annotate',
-    );
+    final (Object? started, Future<OpUndoOutcome> Function() undo) =
+        await runOp('tts.manga.annotate');
     annotator.gate.complete();
     await tasks.taskFor(bookKey)!.finished;
     expect(tasks.taskFor(bookKey)!.status, MangaAnnotateTaskStatus.completed);
-    final OpTaskStatus done = await catalog['tts.manga.annotate']!.taskStatus!(
-      wire,
+    final FushiOp annotateOp = catalog['tts.manga.annotate']!;
+    final OpTaskStatus done = await annotateOp.taskStatus!(
+      annotateOp.taskIdFrom(started)!,
     );
     expect(done.terminal && done.succeeded, isTrue);
+    // 这一卷的任务跑成功了，但不是「那一次」的不沾它的结果。
+    expect((await annotateOp.taskStatus!('$wire@1')).succeeded, isFalse);
     await call(
       'PUT',
       '$item/lines/:line',
@@ -940,10 +953,17 @@ void main() {
       ),
       failure(409),
     );
-    expect(
-      (await catalog['tts.manga.render']!.taskStatus!(wire)).terminal,
-      isFalse,
-    );
+    final FushiOp renderOp = catalog['tts.manga.render']!;
+    final String renderTask = renderOp.taskIdFrom(queued)!;
+    expect(renderTask, '$wire@${queue.latestFor(bookKey)!.id}');
+    expect(renderOp.taskIdFrom(again), renderTask, reason: '同一个排着的任务');
+    expect((await renderOp.taskStatus!(renderTask)).terminal, isFalse);
+    // 标注与生成的任务 id 不同名：同一场对话里两条各盯各的。
+    for (final String stale in <String>['$wire@other-job', wire]) {
+      final OpTaskStatus gone = await renderOp.taskStatus!(stale);
+      expect(gone.terminal, isTrue, reason: stale);
+      expect(gone.succeeded, isFalse, reason: stale);
+    }
 
     final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
       'tts.manga.render-cancel',
@@ -951,10 +971,9 @@ void main() {
     await until(
       () => queue.latestFor(bookKey)!.status == TtsRenderJobStatus.cancelled,
     );
-    expect(
-      (await catalog['tts.manga.render']!.taskStatus!(wire)).succeeded,
-      isFalse,
-    );
+    final OpTaskStatus cancelled = await renderOp.taskStatus!(renderTask);
+    expect(cancelled.terminal, isTrue);
+    expect(cancelled.succeeded, isFalse);
     await expectLater(call('POST', '$item/render/cancel'), failure(404));
 
     expect((await undo()).status, OpUndoStatus.done);

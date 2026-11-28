@@ -594,9 +594,12 @@ void main() {
 
   group('dl add 直链', () {
     test('任务 id 前缀与内容类型解析', () {
-      expect(parseDirectDownloadTaskId('direct:12'), 12);
+      // 前缀后面是直链队列的任务 id（带进程纪元的不透明串），不按形状解析。
+      expect(
+        parseDirectDownloadTaskId('direct:dl-0k3f9x2a-c'),
+        'dl-0k3f9x2a-c',
+      );
       expect(parseDirectDownloadTaskId('j1'), isNull);
-      expect(parseDirectDownloadTaskId('direct:x'), isNull);
       expect(parseDirectDownloadKind('game'), DiscoveryMediaKind.game);
       expect(() => parseDirectDownloadKind(null), throwsA(isA<CtlFailure>()));
       expect(

@@ -92,24 +92,16 @@ class AdminTask {
 
 /// 进程内任务表。
 class AdminTasks {
-  AdminTasks({
-    DateTime Function()? clock,
-    this.keepFinished = 100,
-    String Function()? newId,
-  }) : _clock = clock ?? DateTime.now,
-       _newId = newId ?? _processTaskId;
+  AdminTasks({DateTime Function()? clock, this.keepFinished = 100})
+    : _clock = clock ?? DateTime.now;
 
   final DateTime Function() _clock;
-  final String Function() _newId;
 
   /// 结束的任务最多留多少条（在跑的不计、不清）。
   final int keepFinished;
 
   /// 按登记顺序。
   final Map<String, AdminTask> _tasks = <String, AdminTask>{};
-
-  // id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
-  static String _processTaskId() => newProcessTaskId('task');
 
   AdminTask? operator [](String id) => _tasks[id];
 
@@ -145,7 +137,8 @@ class AdminTasks {
     final AdminTask? existing = running(kind, subject: subject);
     if (existing != null) return (task: existing, started: false);
     final AdminTask task = AdminTask._(
-      id: _newId(),
+      // id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
+      id: newProcessTaskId('task'),
       kind: kind,
       subject: subject,
       startedAt: _clock(),

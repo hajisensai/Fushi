@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_cli/fushi_cli.dart' show processTaskEpoch;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -29,14 +30,17 @@ import 'support/fake_rwkv.dart';
 void main() {
   group('AdminTasks（进程内任务表）', () {
     test('成功：running → succeeded，带摘要与结果', () async {
-      int n = 0;
-      final AdminTasks tasks = AdminTasks(newId: () => 't${++n}');
+      final AdminTasks tasks = AdminTasks();
       final Completer<AdminTaskOutcome> gate = Completer<AdminTaskOutcome>();
       final ({AdminTask task, bool started}) r = tasks.start(
         AdminTaskKind.scan,
         run: () => gate.future,
       );
       expect(r.started, isTrue);
+      // id 带本进程的纪元：服务端重启后（空表）旧 id 查不到，也不会被新任务撞上。
+      final String id = r.task.id;
+      expect(id, startsWith('task-$processTaskEpoch-'));
+      expect(AdminTasks()[id], isNull);
       expect(r.task.toJson(), containsPair('state', 'running'));
       expect(r.task.toJson().containsKey('finishedAt'), isFalse);
       expect(tasks.running(AdminTaskKind.scan), same(r.task));
@@ -47,8 +51,8 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
-      final Map<String, Object?> json = tasks['t1']!.toJson();
-      expect(json['taskId'], 't1');
+      final Map<String, Object?> json = tasks[id]!.toJson();
+      expect(json['taskId'], id);
       expect(json['kind'], 'scan');
       expect(json['state'], 'succeeded');
       expect(json['summary'], 'videos +1');
@@ -143,27 +147,32 @@ void main() {
     });
 
     test('结束的任务只留最近 keepFinished 条；在跑的不清', () async {
-      int n = 0;
-      final AdminTasks tasks = AdminTasks(
-        keepFinished: 2,
-        newId: () => 't${++n}',
-      );
+      final AdminTasks tasks = AdminTasks(keepFinished: 2);
       final Completer<AdminTaskOutcome> never = Completer<AdminTaskOutcome>();
-      tasks.start(AdminTaskKind.scan, run: () => never.future);
+      final String scan = tasks
+          .start(AdminTaskKind.scan, run: () => never.future)
+          .task
+          .id;
+      final List<String> pulls = <String>[];
       for (int i = 0; i < 4; i++) {
-        tasks.start(
-          AdminTaskKind.modelPull,
-          subject: 'm$i',
-          run: () async => const AdminTaskOutcome(),
+        pulls.add(
+          tasks
+              .start(
+                AdminTaskKind.modelPull,
+                subject: 'm$i',
+                run: () async => const AdminTaskOutcome(),
+              )
+              .task
+              .id,
         );
         await Future<void>.delayed(Duration.zero);
       }
       expect(tasks.list().map((AdminTask t) => t.id), <String>[
-        't5',
-        't4',
-        't1',
+        pulls[3],
+        pulls[2],
+        scan,
       ]);
-      expect(tasks['t1']!.state, AdminTaskState.running);
+      expect(tasks[scan]!.state, AdminTaskState.running);
     });
   });
 
