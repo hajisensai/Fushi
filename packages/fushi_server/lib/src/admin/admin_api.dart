@@ -917,6 +917,9 @@ class AdminApi {
         final ScanSummary summary = await ctx.scanLibraries(
           prune: raw as bool?,
         );
+        // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
+        // 扫完了但个别文件 / 库根出错仍是 succeeded（口径同 AI 识别：跑完即成功），
+        // 摘要里带 `errors N`、明细在 result.errors。
         return AdminTaskOutcome(
           summary: '$summary',
           result: <String, Object?>{
