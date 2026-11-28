@@ -31,29 +31,40 @@ import '../helpers/source_guard.dart';
 /// 1. **没有可空的句柄出口**：句柄类型不作为可空返回类型出现在任何函数 / getter / 工厂类型上
 ///    （`static FushiP2p? tryLoad(`、`FsrsEngine? get engine`、`FsrsEngine? Function()`）。「没加载上」
 ///    不是一个可以返回给调用方的值。
-/// 2. **绑定文件里不吞加载失败**：`try` 体开库、构造绑定类或引用加载入口时，处理块不得
-///    `return null` / `return false` / 把什么置成 null 或布尔常量。逐个候选路径「记下原因、试下一个、
-///    最后抛」不受影响。
-/// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块，加载异常那条路径都要以 `throw` /
-///    `rethrow` 收尾，或原样转交给别的 isolate / Future / 框架错误通道（`.send(` / `completeError(` /
-///    `FlutterError.reportError(` / 重新构造同类型）。
-/// 4. **兜底子句不得罩住加载入口**：`try` 体引用了「拿句柄」的入口，它的裸 `catch` / `on Object` /
-///    `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的父类型处理块同样
-///    必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的失败，把取句柄那一句
-///    放到 `try` 外面。句柄类里其余会触发加载的成员（`FushiDicts.initializeTyped()` 这类探针）被罩住时，
-///    处理块不得降级成一个值：`return null` / `return false` / 置 null 或布尔标志位（`_available = false;`
-///    再记原因）。
-/// 5. **不靠类型测试分流**：`is <加载异常>` / `as <加载异常>` / 模式匹配 / `runtimeType == <加载异常>`
-///    只能出现在「测中了就报出去」的位置（紧跟的语句 / 块一定传出去）；`if (e is X) return false;`、
-///    `final ok = e is! X;`、`e.runtimeType == X` 再 `return false` 一律红。唯一的例外是跨 isolate 的
-///    错误信封：同一个类里既认出它、又原样重建同一类型（`_Failure.of` / `_Failure.rebuild`），那是搬运，
-///    不是分流。
+/// 2. **绑定文件里不吞加载失败**：`try` 体开库、构造绑定类或引用加载入口时，每个处理块都得把加载
+///    失败传出去。逐个候选路径「记下原因、试下一个、最后抛」照样成立——处理块走到底之后接着看
+///    `try` 后面的代码，循环走完那句 `throw` 就是它的去向。
+/// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块。
+/// 4. **兜底子句不得罩住加载入口**：`try` 体引用了会触发加载的入口（拿句柄的工厂、句柄类里其余会
+///    触发加载的成员如 `FushiDicts.initializeTyped()` 这类探针，一视同仁），它的裸 `catch` /
+///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
+///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
+///    失败，把会触发加载的那一句放到 `try` 外面。
+/// 5. **不靠类型测试分流**：`is <加载异常>` / `is! <加载异常>` / `runtimeType ==`、`!=` 只能是某个
+///    `if` 的条件，并且从那个 `if` 起加载异常这条路径一定传出去；`as <加载异常>`、模式匹配、不在
+///    `if` 条件里的测试（`final ok = e is! X;`、三目）一律红。唯一的例外是跨 isolate 的错误信封：
+///    同一个类里既认出它、又原样重建同一类型（`_Failure.of` / `_Failure.rebuild`），那是搬运，不是
+///    分流。
 ///
-/// **「传出去」怎么判**（[_flowOfBlock]）：不是「处理块里出现过 `throw` 字样」，而是沿处理块的语句走
-/// 加载异常那条路径，看它是不是一定以抛出 / 转交收尾。`if (e is 别的类型) rethrow; return null;` 里加载
-/// 异常走的是 `return null`；`if (cond) rethrow;` 判不出走哪边，两边都得传出去；循环、`switch`、闭包里
-/// 的 `throw` 不保证执行，不算；`return` / `break` / `continue` 之后的 `throw` 到不了。处理块里再套
-/// 一层 `try` 时，体与每个子句都传出去才算。分流只按「点名的是不是加载异常」分，不区分是哪个库的。
+/// **「传出去」怎么判**（[_FlowScope]）：规则 2 / 3 / 4 / 5 用的是同一个判据，全部走控制流，不认
+/// 任何「降级的拼写」或「转交的字样」——沿加载异常那条路径一条语句一条语句走，直到函数结束，看它
+/// 是不是在每条可能的路径上都以下面两种方式之一收尾：
+///
+/// - `throw` / `rethrow` / `Error.throwWithStackTrace(`；
+/// - 把**这次的异常**交给了别的 isolate / Future / 框架错误通道（一条语句本身就是
+///   `<通道>.send(…)` / `<通道>.completeError(…)` / `FlutterError.reportError(…)`，实参提到了异常
+///   变量、装着它的变量，或就地构造了加载异常类型），之后不带值地结束（走到函数末尾、`return;`），
+///   或返回的正是那条通道（`return completer.future;`）。
+///
+/// 其余都是没传出去：`return null` / `return false` / `return 0`、置标志位、只记原因、调个 setter、
+/// 什么都不做走到函数末尾；`log.send('load failed')`（发的不是它）；转交完再 `return null`（降级值
+/// 照样回给了调用方）；`if (cond) rethrow;`（判不出走哪边，两边都得传出去）；循环、`switch`、闭包里
+/// 的 `throw` / 转交（不保证执行）；`return` / `break` 之后到不了的 `throw`。条件按三值逻辑算真值
+/// （[_LoadPath.thenTaken]）：`e is X == false`、`!(e is X)` 与 `e is! X` 同值，`e is X && strict`
+/// 未知。分流只按「测的是不是加载异常」分，不区分是哪个库的。
+///
+/// 确实不该再往外抛的出口（进程 / 启动链的终点：把失败显示成专屏、换成退出码）按身份登记在
+/// [_registered]，每条写明理由，只减不增。
 ///
 /// 看不见的：
 ///
@@ -64,6 +75,12 @@ import '../helpers/source_guard.dart';
 ///   这个写法在全仓有一百多处，几乎全是「没给就用共享实例」（`library ?? FushiFsrs.instance`）和私有
 ///   缓存槽，与「null = 没加载上」同形，按句法分不开；后者要成立，必须先有一个把加载失败变成 null 的
 ///   地方，那正是规则 1 / 2 / 4 挡的。
+/// - 表达式内部的控制流（`x ?? (throw e)`、`cond ? throw e : null`、`catchError` / `onError` 链）：
+///   只看语句。它们只会让守卫更严（没看见的 `throw` 当作没传出去），不会放过降级。
+/// - 「通道」按成员名认（`.send` / `.completeError` / `FlutterError.reportError`），不做类型推断：一个
+///   恰好有 `send` 方法的对象收到带着异常的实参，也会被当成转交。转交之后再带值返回仍然红，所以这
+///   只影响不返回值的函数；先取 tear-off 再在 `try` 里调（`final make = X.load; try { make(); }`）
+///   同样看不见。
 ///
 /// 登记表里某平台没列的库（那个平台确实没有它）不在此列：判据是登记表，不是这里。
 void main() {
@@ -164,33 +181,34 @@ void main() {
     expect(scan.handlersSeen, greaterThan(5000));
   });
 
-  test('五条规则：登记在遗留表之外的 finding 为零', () {
+  test('五条规则：没登记的 finding 为零', () {
     final List<String> fresh = <String>[
       for (final _Finding f in scan.findings)
-        if (!_legacy.containsKey(f.file)) '$f',
+        if (!_registered.containsKey(f.identity)) '$f',
     ];
     expect(fresh, isEmpty, reason: fresh.join('\n'));
   });
 
-  test('遗留表只减不增：每个文件的 finding 数恰好等于登记数', () {
+  test('登记只减不增：每条登记恰好对上一个现存的 finding，总数不超过上限', () {
     final Map<String, int> counts = <String, int>{};
     for (final _Finding f in scan.findings) {
-      counts[f.file] = (counts[f.file] ?? 0) + 1;
+      counts[f.identity] = (counts[f.identity] ?? 0) + 1;
     }
-    for (final MapEntry<String, _Legacy> e in _legacy.entries) {
-      final List<String> here = <String>[
-        for (final _Finding f in scan.findings)
-          if (f.file == e.key) '$f',
-      ];
+    for (final MapEntry<String, String> e in _registered.entries) {
       expect(
         counts[e.key] ?? 0,
-        e.value.count,
+        1,
         reason:
-            '${e.key}（拍板项 $_restDecision：${e.value.why}）登记 ${e.value.count} 条，'
-            '现在 ${counts[e.key] ?? 0} 条：少了就把登记数调小（清零就删掉这一行），'
-            '多了说明又长出新的降级，按规则改掉。\n${here.join('\n')}',
+            '登记项 ${e.key}（${e.value}）现在对上 ${counts[e.key] ?? 0} 个处理块：'
+            '0 个 = 已经收掉或换了写法，删掉这一行并把 _registeredCeiling 调小；'
+            '多于 1 个 = 同一个入口又多了一处兜底，按规则改掉。',
       );
     }
+    expect(
+      _registered.length,
+      _registeredCeiling,
+      reason: '登记表只减不增：删了登记项就把 _registeredCeiling 一起调小；要加登记项先过拍板台。',
+    );
   });
 
   group('变异实测（在真实源码上把删掉的旧写法加回去，必须判红）', () {
@@ -405,6 +423,126 @@ void main() {
         '5 runtimeType == FushiComputeUnavailableError',
       ]);
     });
+
+    test('(j) 发一句固定的话（.send 字样）再 return null', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/srs/srs_providers.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nObject? srsKernelOrLogged(dynamic log) {\n'
+            '  try {\n'
+            '    return FfiFsrsEngine.create();\n'
+            '  } catch (e) {\n'
+            "    log.send('kernel load failed');\n"
+            '    return null;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 FfiFsrsEngine.create',
+      ]);
+    });
+
+    test('(k) 真的把异常转交了，却照样 return null', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/srs/srs_providers.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nObject? srsKernelOrReported(dynamic done) {\n'
+            '  try {\n'
+            '    return FfiFsrsEngine.create();\n'
+            '  } catch (e, st) {\n'
+            '    done.completeError(e, st);\n'
+            '    return null;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 FfiFsrsEngine.create',
+      ]);
+    });
+
+    test('(l) 探针失败只记原因 / 调 setter / 置枚举状态（没有一个布尔常量）', () {
+      for (final String degrade in const <String>[
+        'gDictsWhy = e.toString();',
+        'setDictsReady(false);',
+        'gDictsState = DictsState.unavailable;',
+        'gDictsReady = !true;',
+        'return;',
+      ]) {
+        final List<_Finding> added = mutate(
+          'packages/fushi_server/lib/src/headless_host.dart',
+          RegExp(r'$'),
+          (Match m) =>
+              '\nvoid probeDictsQuietly(void Function(bool) setDictsReady) {\n'
+              '  try {\n'
+              '    FushiDicts.initializeTyped();\n'
+              '  } catch (e) {\n'
+              '    $degrade\n'
+              '  }\n'
+              '}\n',
+        );
+        expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 catch 罩住 FushiDicts.initializeTyped',
+        ], reason: degrade);
+      }
+    });
+
+    test('(m) 类型测试与布尔常量比较（== false）代替 is!', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/media/music/analysis/music_audio_analysis_service.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nbool nativeAnalysisReady3(void Function() probe) {\n'
+            '  try {\n'
+            '    probe();\n'
+            '    return true;\n'
+            '  } catch (e) {\n'
+            '    if (e is FushiComputeUnavailableError == false) rethrow;\n'
+            '    return false;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '5 is FushiComputeUnavailableError',
+      ]);
+    });
+
+    test('(n) 点名处理块里重新构造同一类型（不交给任何通道）再 return false', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/diagnostics/status_monitor.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nObject? gLastSrsFailure;\n'
+            'bool srsReady(void Function() probe) {\n'
+            '  try {\n'
+            '    probe();\n'
+            '    return true;\n'
+            '  } on SrsCoreUnavailableError {\n'
+            "    gLastSrsFailure = SrsCoreUnavailableError('gone');\n"
+            '    return false;\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '3 on SrsCoreUnavailableError',
+      ]);
+    });
+
+    test('(o) 把词典类型探测放回「这一本改判失败」的兜底里', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/models/app_model.dart',
+        RegExp(
+          r'final int mask = FushiDicts\.probeDictContent\(probeDir\);\s*try \{',
+        ),
+        (Match m) =>
+            'try {\n'
+            '          final int mask = FushiDicts.probeDictContent(probeDir);',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 FushiDicts.probeDictContent',
+      ]);
+    });
   });
 
   group('规则自检（合成源码）', () {
@@ -569,7 +707,7 @@ bool viaPattern(Object e) => switch (e) {
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '3 on FushiDemoUnavailableError',
-        '4 catch',
+        '4 catch 罩住 FushiDemo.load',
         '5 is FushiDemoUnavailableError',
         '5 is! FushiDemoUnavailableError',
         '5 pattern FushiDemoUnavailableError',
@@ -672,13 +810,13 @@ bool testedButConditional(Object e, bool strict) {
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '4 catch',
-        '4 catch',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
         '5 is! FushiDemoUnavailableError',
-        '4 catch',
-        '4 catch',
-        '4 catch',
-        '4 catch',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
         '3 on FushiDemoUnavailableError',
         '5 is FushiDemoUnavailableError',
       ]);
@@ -775,8 +913,8 @@ bool viaRuntimeTypeReversed(Object e) =>
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '4 catch → null / false',
-        '4 catch → null / false',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
         '5 runtimeType == FushiDemoUnavailableError',
         '5 runtimeType != FushiDemoUnavailableError',
       ]);
@@ -817,11 +955,418 @@ bool usable(DynamicLibrary lib) {
         '3 on FushiDemoSymbolsMissing',
       ]);
     });
+
+    const String demoIndex = '''
+class DemoIndex {
+  DemoIndex._(this._demo);
+  final FushiDemo _demo;
+  static void warmUp() {
+    FushiDemo.instance.call();
+  }
+}
+''';
+
+    test('转交看的是交出去的东西和交完怎么收尾，不是 .send / completeError 字样', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Object? gLast;
+Object? sendsFixedText(dynamic log) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    log.send('load failed');
+    return null;
+  }
+}
+Object? forwardsThenNull(dynamic done) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    done.completeError(e);
+    return null;
+  }
+}
+bool namedRebuildThenFalse() {
+  try {
+    FushiDemo.instance;
+    return true;
+  } on FushiDemoUnavailableError {
+    gLast = FushiDemoUnavailableError();
+    return false;
+  }
+}
+void forwardsInClosure(SendPort port, void Function(void Function()) later) {
+  try {
+    FushiDemo.instance;
+  } catch (e) {
+    later(() => port.send(e));
+  }
+}
+void forwardsMaybe(SendPort port, bool verbose) {
+  try {
+    FushiDemo.instance;
+  } catch (e) {
+    if (verbose) port.send(e);
+  }
+}
+Object? returnsFromLoop(List<Object?> cached) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    for (final Object? c in cached) {
+      if (c != null) return c;
+    }
+    rethrow;
+  }
+}
+void carrierOverwritten(SendPort port) {
+  Object? body;
+  try {
+    FushiDemo.instance;
+  } catch (e) {
+    body = e;
+    body = null;
+  }
+  port.send(body);
+}
+void forwardsStackOnly(dynamic done) {
+  try {
+    FushiDemo.instance;
+  } catch (e, st) {
+    done.completeError(StateError('failed'), st);
+  }
+}
+Object? forwardsThenDerivedValue(dynamic done) {
+  try {
+    return FushiDemo.load();
+  } catch (e) {
+    done.completeError(e);
+    return done.isCompleted ? null : 1;
+  }
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.load',
+        '3 on FushiDemoUnavailableError',
+        '4 catch 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.load',
+        '4 catch 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.load',
+      ]);
+    });
+
+    test('转交成立的写法不红：通道带着异常、之后不带值结束或返回那条通道', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Future<int> viaCompleter(Completer<int> done) {
+  try {
+    FushiDemo.instance;
+    done.complete(1);
+  } catch (e, st) {
+    done.completeError(e, st);
+  }
+  return done.future;
+}
+void viaEnvelopeAfterTry(SendPort reply, int id) {
+  Object? body;
+  try {
+    body = FushiDemo.instance.call();
+  } on FushiDemoUnavailableError {
+    body = _Wire(FushiDemoUnavailableError());
+  } on Object catch (e) {
+    body = _Wire(e);
+  }
+  reply.send(<Object?>[id, body]);
+}
+void viaInterpolation(SendPort port) {
+  try {
+    FushiDemo.instance;
+  } catch (e) {
+    port.send('failed: \${e.toString()}');
+    return;
+  }
+}
+FushiDemo nextCandidate(List<String> names) {
+  for (final String name in names) {
+    try {
+      return FushiDemo.load();
+    } catch (e) {
+      continue;
+    }
+  }
+  throw StateError('none of the candidates loaded');
+}
+void reportThenReturn(Object e) {
+  if (e is FushiDemoUnavailableError) {
+    FlutterError.reportError(FlutterErrorDetails(exception: e));
+    return;
+  }
+}
+void orWithUnknown(Object e, bool quiet) {
+  if (!quiet || e is FushiDemoUnavailableError) {
+    throw e;
+  }
+}
+''',
+      });
+      expect(s.findings, isEmpty, reason: s.findings.join('\n'));
+    });
+
+    test('规则 4 对「会触发加载但不是拿句柄」的入口不认降级的拼写：没传出去就红', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoIndex',
+        'fushi/lib/src/demo_user.dart': '''
+enum S { ok, unavailable }
+S gState = S.ok;
+bool gReady = true;
+String? gWhy;
+void reasonOnly() {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    gWhy = e.toString();
+  }
+}
+void setterCall(void Function(bool) setReady) {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    setReady(false);
+  }
+}
+void enumState() {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    gState = S.unavailable;
+  }
+}
+void notTrue() {
+  try {
+    DemoIndex.warmUp();
+    gReady = true;
+  } catch (e) {
+    gReady = !true;
+  }
+}
+void bareReturn() {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    return;
+  }
+}
+int returnsZero() {
+  try {
+    DemoIndex.warmUp();
+    return 1;
+  } catch (e) {
+    return 0;
+  }
+}
+void emptyHandler() {
+  try {
+    DemoIndex.warmUp();
+  } catch (_) {}
+}
+void acquireReasonOnly() {
+  try {
+    FushiDemo.instance;
+  } catch (e) {
+    gWhy = e.toString();
+  }
+}
+void probeOutsideTheTry(void Function() other) {
+  DemoIndex.warmUp();
+  try {
+    other();
+  } catch (e) {
+    gWhy = e.toString();
+  }
+}
+void logsAndRethrows(void Function(Object) log) {
+  try {
+    DemoIndex.warmUp();
+  } catch (e) {
+    log(e);
+    rethrow;
+  }
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 FushiDemo.instance',
+      ]);
+    });
+
+    test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+bool eqFalse(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e is FushiDemoUnavailableError == false) rethrow;
+    return false;
+  }
+}
+bool neTrue(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if ((e is FushiDemoUnavailableError) != true) rethrow;
+    return false;
+  }
+}
+bool notParen(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (!(e is FushiDemoUnavailableError)) rethrow;
+    return false;
+  }
+}
+bool andFlag(void Function() f, bool strict) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e is FushiDemoUnavailableError && strict) rethrow;
+    return false;
+  }
+}
+bool flagAnd(void Function() f, bool strict) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (strict && e is FushiDemoUnavailableError) throw e;
+    return false;
+  }
+}
+bool runtimeNotEqual(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e.runtimeType != FushiDemoUnavailableError) rethrow;
+    return false;
+  }
+}
+bool eqTrueRethrows(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e is FushiDemoUnavailableError == true) rethrow;
+    return false;
+  }
+}
+bool othersReturnFalse(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if (e is! FushiDemoUnavailableError) return false;
+    rethrow;
+  }
+}
+bool neFalseRethrows(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (e) {
+    if ((e is FushiDemoUnavailableError) != false) {
+      rethrow;
+    }
+    return false;
+  }
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '5 is FushiDemoUnavailableError',
+        '5 is FushiDemoUnavailableError',
+        '5 is FushiDemoUnavailableError',
+        '5 is FushiDemoUnavailableError',
+        '5 is FushiDemoUnavailableError',
+        '5 runtimeType != FushiDemoUnavailableError',
+      ]);
+    });
+
+    test('条件的真值表（加载异常在变量 e 里）', () {
+      final _LoadPath path = _LoadPath(
+        variable: 'e',
+        loadTypes: <String>{'XUnavailable'},
+        wideTypes: <String>{'Object', 'Error'},
+      );
+      expect(
+        <String, bool?>{
+          for (final String c in const <String>[
+            'e is XUnavailable',
+            'e is! XUnavailable',
+            'e is StateError',
+            'e is Error',
+            'other is XUnavailable',
+            'e is XUnavailable == false',
+            'false != (e is XUnavailable)',
+            '!(e is! XUnavailable)',
+            'e.runtimeType == XUnavailable',
+            'XUnavailable != e.runtimeType',
+            'e is XUnavailable && strict',
+            'e is! XUnavailable && strict',
+            'strict || e is XUnavailable',
+            'strict || e is StateError',
+            '(e is XUnavailable || strict) == false',
+            'strict ? e is XUnavailable : true',
+          ])
+            c: path.thenTaken(c),
+        },
+        <String, bool?>{
+          'e is XUnavailable': true,
+          'e is! XUnavailable': false,
+          'e is StateError': false,
+          'e is Error': null,
+          'other is XUnavailable': null,
+          'e is XUnavailable == false': false,
+          'false != (e is XUnavailable)': true,
+          '!(e is! XUnavailable)': true,
+          'e.runtimeType == XUnavailable': true,
+          'XUnavailable != e.runtimeType': false,
+          'e is XUnavailable && strict': null,
+          'e is! XUnavailable && strict': false,
+          'strict || e is XUnavailable': true,
+          'strict || e is StateError': null,
+          '(e is XUnavailable || strict) == false': false,
+          'strict ? e is XUnavailable : true': null,
+        },
+      );
+    });
   });
 }
 
-/// 还没收掉的同类遗留：文件 → 拍板项与该文件现存的 finding 数。只减不增——数目对不上就红（见上面
-/// 「遗留表只减不增」）。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处里，SRS 排程内核与
+/// 登记在案的 finding：身份（规则|文件|内容，见 [_Finding.identity]）→ 理由。只减不增——每条登记必须
+/// 恰好对上一个现存的处理块，总数不超过 [_registeredCeiling]（见上面「登记只减不增」）。
+///
+/// 一条是还没收掉的遗留。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处里，SRS 排程内核与
 /// fushi_aacs 加载点已收掉，只剩一处：
 ///
 /// - **服务端词典宿主**：`ServerDictionaryHost.start` 接住 fushidicts 加载失败后 `available=false`
@@ -832,20 +1377,30 @@ bool usable(DynamicLibrary lib) {
 ///   admin / WebUI 的词典可用性契约；在那之前改成「加载失败即抛」只会让没有这份库的主机上整套服务端
 ///   测试全红。**这一条由叠在本分支上的 `arch/fushidicts-host-test-lib` 清空**（那条流把 fushidicts
 ///   做成主机测试库并删掉上述契约，同时删掉这张表里的这一行）；这里不再加别的条目。
-const String _restDecision = 'design-arch-b1-native-no-fallback-rest';
-const Map<String, _Legacy> _legacy = <String, _Legacy>{
-  'packages/fushi_server/lib/src/dictionary_host.dart': _Legacy(
-    1,
-    'ServerDictionaryHost.start 把 fushidicts 加载失败收成 available=false',
-  ),
+///
+/// 其余三条不是遗留，是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
+/// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
+/// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
+const Map<String, String> _registered = <String, String>{
+  '4|packages/fushi_server/lib/src/dictionary_host.dart|catch 罩住 FushiDicts.initializeTyped':
+      '遗留（拍板项 design-arch-b1-native-no-fallback-rest）：ServerDictionaryHost.start 把 fushidicts '
+      '加载失败收成 available=false，由 arch/fushidicts-host-test-lib 清掉',
+  '4|fushi/lib/src/models/app_model.dart|catch 罩住 FushiDicts.loadPendingAsync':
+      '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
+      '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
+      '可运行状态；它的调用方是启动流程本身，再抛没有人接',
+  '4|fushi/lib/src/sync/sync_settings_schema/data_root.part.dart|catch 罩住 FushiDicts.withMappingsReleased':
+      '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
+      '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
+      '继续抛会跳过遮罩，留下一个关了库却还在跑的界面',
+  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|catch 罩住 FushiDicts.probeDictContent':
+      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败 = 命令失败：'
+      'stderr 写明缺哪个库、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
 };
 
-final class _Legacy {
-  const _Legacy(this.count, this.why);
-
-  final int count;
-  final String why;
-}
+/// [_registered] 的条数上限。只许调小。
+const int _registeredCeiling = 4;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
@@ -1636,7 +2191,10 @@ final class _FlowScope {
       live = next;
       at = end;
     }
-    return <_Out>{...done, for (final _State state in live) (_Flow.falls, state)};
+    return <_Out>{
+      ...done,
+      for (final _State state in live) (_Flow.falls, state),
+    };
   }
 
   /// 循环 / `switch` 的体不保证执行：只留下「可能从里面带着值返回」这一种去向，其余当作没执行。
@@ -1766,7 +2324,8 @@ final class _FlowScope {
       final String value = code
           .substring(returns.end, stop)
           .replaceAll(RegExp(r'\s+|;|[?!](?=\.)'), '');
-      // 转交之后不带值结束，或返回的就是那条通道（`return completer.future;`），才算传出去了。
+      // 转交之后不带值结束，或返回的就是那条通道本身（`return completer.future;` /
+      // `return completer;`），才算传出去了；从通道算出来的别的值（`done.isCompleted ? null : 1`）不算。
       final String? channels = sent.channels;
       final bool passes =
           channels != null &&
@@ -1774,9 +2333,8 @@ final class _FlowScope {
               channels
                   .split('\n')
                   .any(
-                    (String channel) => RegExp(
-                      '(?<![\\w.\$])${RegExp.escape(channel)}\\b',
-                    ).hasMatch(value),
+                    (String channel) =>
+                        value == channel || value == '$channel.future',
                   ));
       return (<_Out>{(passes ? _Flow.passes : _Flow.swallows, sent)}, stop);
     }
