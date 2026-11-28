@@ -20,7 +20,18 @@
 #
 # State, all under <checkout>/.git/fushi-dist/:
 #   lock/owner       the run that has the checkout; the directory's mtime is
-#                    the heartbeat (worker_run.sh), stale after 15 min
+#                    the heartbeat, given only by the script that works on
+#                    the checkout while it lives and makes progress
+#                    (worker_proc.sh, worker_watch.sh). Stale, and taken
+#                    over, after LOCK_STALE_MIN minutes without one -- or
+#                    after HOLDER_GRACE seconds when `holder` names a prepare
+#                    that is dead: a coordinator that is alive drops a
+#                    checkout whose prepare failed within seconds, so that
+#                    lock has nobody behind it.
+#   holder           `<pid> <start> <what> [<child pid> <child start>]`: the
+#                    script at work, written by the worker scripts of the
+#                    checked-out snapshot. <start> is the process's start
+#                    time, so a reused pid is never taken for it.
 #   queue/<runId>    a waiting run: the content is when it queued (epoch
 #                    seconds, kept across asks), the mtime its last sign of
 #                    life. Only a ticket touched within the last PRESENT
@@ -35,6 +46,7 @@ set -uo pipefail
 EX_BUSY=75
 EX_REFUSED=2
 LOCK_STALE_MIN=15
+HOLDER_GRACE=${DIST_HOLDER_GRACE:-120}
 PRESENT=20
 TICKET_STALE=90
 MAX_WAIT=120
@@ -59,6 +71,43 @@ now() { date +%s; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
 owner() { cat "$state/lock/owner" 2>/dev/null; }
+
+# When process $1 started (worker_proc.sh wp_start; this script reaches a
+# machine alone, on stdin or as ~/.fushi-worker/slot.sh).
+started() {
+  if [ -r "/proc/$1/stat" ]; then
+    sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20
+  else
+    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+  fi
+}
+
+# Reads <state>/holder into h_pid / h_what / h_alive (1 or empty); false
+# when nobody says it works on the checkout.
+holder() {
+  local start
+  h_pid= h_what= h_alive=
+  read -r h_pid start h_what _ < "$state/holder" 2>/dev/null || return 1
+  case "$h_pid" in ''|*[!0-9]*) return 1 ;; esac
+  if kill -0 "$h_pid" 2>/dev/null && [ "$(started "$h_pid")" = "$start" ]; then
+    h_alive=1
+  fi
+  return 0
+}
+
+# Who has the checkout, for the run that is turned away.
+occupant() {
+  local age phase=
+  age=$(( $(now) - $(mtime "$state/lock") ))
+  if holder; then
+    if [ "$h_what" = prepare ]; then
+      phase=$(cut -d' ' -f3- "$state/watch.phase" 2>/dev/null)
+    fi
+    echo "$h_what${phase:+ at '$phase'}, pid $h_pid $([ -n "$h_alive" ] && echo alive || echo dead), last progress ${age}s ago"
+  else
+    echo "between steps, last heartbeat ${age}s ago"
+  fi
+}
 
 # The runs asking right now, oldest first, one `<queued-at> <runId>` a line.
 waiting() {
@@ -100,6 +149,10 @@ try_lock() {
   if [ -n "$(find "$state/lock" -maxdepth 0 -mmin +$LOCK_STALE_MIN 2>/dev/null)" ]; then
     rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
   fi
+  if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ] &&
+     [ $(( $(now) - $(mtime "$state/lock") )) -gt "$HOLDER_GRACE" ]; then
+    rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
+  fi
   return 1
 }
 
@@ -137,7 +190,7 @@ cmd_take() {
   done
   local ahead
   ahead=$(waiting | grep -vc " $run\$")
-  echo "busy: in use by dist_test run $(owner) ($ahead other run(s) waiting)" >&2
+  echo "busy: in use by dist_test run $(owner) ($(occupant); $ahead other run(s) waiting)" >&2
   exit "$EX_BUSY"
 }
 

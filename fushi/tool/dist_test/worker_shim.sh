@@ -329,8 +329,17 @@ cmd_prepare() {
   load_prepare_env
   local -a env=(${prep_env[@]+"${prep_env[@]}"})
   [ "$1" != 1 ] && env+=("DIST_NATIVE_PEER=$W/work")
-  # Output to a file, printed afterwards: a daemon left behind by pub / cargo
-  # would inherit the ssh channel and keep the connection open forever.
+  # A snapshot with worker_watch.sh runs its prepare in front of this
+  # connection: the watch passes the output on as it comes, keeps the
+  # command's own output (and any daemon it leaves behind) on a file, and
+  # ends the prepare once the connection is gone.
+  if [ -f fushi/tool/dist_test/worker_watch.sh ]; then
+    exec env ${env[@]+"${env[@]}"} bash fushi/tool/dist_test/worker_prepare.sh \
+      < /dev/null
+  fi
+  # An older snapshot. Output to a file, printed afterwards: a daemon left
+  # behind by pub / cargo would inherit the ssh channel and keep the
+  # connection open forever.
   env ${env[@]+"${env[@]}"} bash fushi/tool/dist_test/worker_prepare.sh \
     > .git/fushi-dist-prepare.log 2>&1 < /dev/null
   local rc=$?
