@@ -118,15 +118,21 @@ class ServerVideoScrape {
     return _sweep.sweepUntilSettled();
   }
 
-  /// 一轮补刮结果的 JSON（admin 任务的 `result`、CLI 输出共用）。
-  Map<String, Object?> sweepRoundJson(VideoScrapeSweepRound round) =>
-      <String, Object?>{
-        'status': round.status.name,
-        if (round.report != null) 'report': scrapeReportJson(round.report!),
-        if (round.error != null) 'error': '${round.error}',
-        'scrape': status(),
-        'pending': round.pending.length,
-      };
+  /// 一轮补刮结果的 JSON（admin 补刮任务的 `result`）。
+  ///
+  /// `pending` 与 `scrape` 都是**这一轮收场之后**现读的值：一轮自己带的清单
+  /// （[VideoScrapeSweepRound.pendingAtPlan]）是发批次之前算的，批次认出几部它
+  /// 就多报几部，不能进结果。补刮器已关（停机）时库读不了，不报这个数——不拿 0
+  /// 冒充「没有待确认」。
+  Future<Map<String, Object?>> sweepRoundJson(
+    VideoScrapeSweepRound round,
+  ) async => <String, Object?>{
+    'status': round.status.name,
+    if (round.report != null) 'report': scrapeReportJson(round.report!),
+    if (round.error != null) 'error': '${round.error}',
+    'scrape': status(),
+    if (!_closed) 'pending': await pendingCount(),
+  };
 
   /// 仍待人工指定身份的作品数（查无 / 歧义；客户端经互联的「待确认」处理）。
   Future<int> pendingCount() async => (await _sweep.pendingWorks()).length;
@@ -136,22 +142,26 @@ class ServerVideoScrape {
   /// 只认待确认清单里的作品（[workKey] 是清单的 `id`，即 `stableKey`）：AI 识别就是
   /// 为「自动刮削没认出来」准备的；已识别的作品要换身份走 identify。
   /// 不在清单里抛 [StateError]。
-  Future<Map<String, Object?>> identifyPendingWithAi(String workKey) async {
+  Future<SourceScrapeReport> identifyPendingWithAi(String workKey) async {
     final VideoPendingScrapeWork? entry = (await _sweep.pendingWorks())
         .where((VideoPendingScrapeWork e) => e.work.stableKey == workKey)
         .firstOrNull;
     if (entry == null) {
       throw StateError('work "$workKey" is not in the pending list');
     }
-    final SourceScrapeReport report = await coordinator.identifyWorkWithAi(
+    return coordinator.identifyWorkWithAi(
       source: entry.source,
       workTitle: entry.work.title,
       workStableKey: workKey,
       cancellationToken: VideoSourceScrapeCancellationToken(),
       onProgress: (VideoSourceScrapeProgress _) {},
     );
-    return scrapeReportJson(report);
   }
+
+  /// 这台主机上 AI 身份消解是否装配并指派了提供商
+  /// （[VideoSourceScrapeCoordinator.aiIdentityAvailable]）。没有时 AI 识别那一趟
+  /// 只是照常重刮一遍，AI 根本没被问到。
+  bool get aiIdentityAvailable => coordinator.aiIdentityAvailable;
 
   /// 待人工指定身份的作品清单（带最近一次没认出来的原因）。`key` 与互联
   /// `/api/library/metadata/*` 的作品键同形，可直接喂给 `ctl scrape search|identify`。
@@ -220,13 +230,19 @@ String resolveServerTmdbApiKey(ServerConfig config, PrefStore prefs) {
       .trim();
 }
 
-/// [SourceScrapeReport] 的 JSON 摘要（admin / CLI 输出用）。
+/// [SourceScrapeReport] 的 JSON 摘要（admin 后台任务的 `result`）。
+///
+/// `failedWorks` 是协调器的原始计数（查无也算在内）；`faultedWorks` 只数出错 /
+/// 被跳过而没有结论的作品，`notIdentifiedWorks` 是干净跑完但没认出来的（待确认
+/// + 查无）。任务终态按后两个判（见 `scrapeReportTaskOutcome`）。
 Map<String, Object?> scrapeReportJson(SourceScrapeReport report) =>
     <String, Object?>{
       'sourceIds': report.sourceIds,
       'totalWorks': report.totalWorks,
       'succeededWorks': report.succeededWorks,
       'failedWorks': report.failedWorks,
+      'faultedWorks': report.faultedWorks,
+      'notIdentifiedWorks': report.unidentifiedWorks,
       'pendingConfirmations': report.pendingConfirmations,
       'cancelled': report.cancelled,
       'errors': <String>[for (final SourceScrapeIssue e in report.errors) '$e'],
