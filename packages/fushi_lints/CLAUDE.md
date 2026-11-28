@@ -28,7 +28,7 @@
 dart run packages/fushi_lints/tool/gate.dart --base=<提交> [--only=<包目录>] [--no-sentinel]
 ```
 
-`--base` 与 `--no-base` 必须给一个（漏传直接退出 64）。CI 每条 PR 都跑（`main.yml` 的 build job，不看 `packages/` 有没有改动；只改服务端的 PR 由 `server-gate.yml` 跑 `--only=packages/fushi_server`），合并 / 直推到 `develop`、`main` 的 push 由 `release.yml` 的 checks 再跑一次。入口是 `tool/ci_gate.sh`，基线由 `tool/resolve_base.sh` 定（PR 的 base、push 的 before，都没有时取 origin 上 `develop` 的尖端）。**`resolve_base.sh` 不改变仓库的浅 / 深状态**：基线提交本地已有就不取；完整克隆（开发者本机，`.git` 是主 checkout 与全部 worktree 共用的）里缺就不带 `--depth` 地取；只有仓库本来就是浅克隆（CI）时才只取那一个提交；取不到就报错退出。在完整克隆里带 `--depth` 的 fetch 会写 `.git/shallow` 把历史截断（2026-11-28 真的截断过一次），行为由 `test/resolve_base_test.dart` 在真 git 仓库上守，全仓脚本的同类写法由 `fushi/test/tools/shallow_fetch_guard_test.dart` 守。五项检查，任何一项不过都非零退出：
+`--base` 与 `--no-base` 必须给一个（漏传直接退出 64）。CI 每条 PR 都跑（`main.yml` 的 build job，不看 `packages/` 有没有改动；只改服务端的 PR 由 `server-gate.yml` 跑 `--only=packages/fushi_server`），合并 / 直推到 `develop`、`main` 的 push 由 `release.yml` 的 checks 再跑一次。入口是 `tool/ci_gate.sh`，基线由 `tool/resolve_base.sh` 定（PR 的 base、push 的 before，都没有时取 origin 上 `develop` 的尖端）。**`resolve_base.sh` 不改变仓库的浅 / 深状态**：基线提交本地已有就不取；完整克隆（开发者本机，`.git` 是主 checkout 与全部 worktree 共用的）里缺就不带 `--depth` 地取；只有仓库本来就是浅克隆（CI）时才只取那一个提交；取不到就报错退出。在完整克隆里带 `--depth` 的 fetch 会写 `.git/shallow` 把历史截断（2026-11-28 真的截断过一次），行为由 `test/resolve_base_test.dart` 在真 git 仓库上守，全仓的同类写法由 `fushi/test/tools/shallow_fetch_guard_test.dart` 守（扫 `git ls-files` 的全部被追踪文件，不是目录白名单；带浅取参数的命令必须是子命令为 `clone` 的 git 命令、或动的是脚本自己 clone / mktemp 后 init 出来的目录、或位于「`--is-shallow-repository` == true」的分支里）。五项检查，任何一项不过都非零退出：
 
 1. **账本结构**：规则与账一一对应且是同一个对象；每条豁免的文件存在、在作用域内、额度为正、带理由、kind 归规则管、不重复；作用域前缀属于某个现存的包（包改名 / 挪走后账本没跟就红，否则规则在新位置上静默失效）；不计数的位置是「以 `/` 结尾的现存目录」或「现存的 `.dart` 文件」、在作用域内。
 2. **放行只走账本**：

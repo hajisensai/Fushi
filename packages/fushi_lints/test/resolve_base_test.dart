@@ -22,23 +22,31 @@ void main() {
   late Directory origin;
   late List<String> commits;
 
-  String git(Directory dir, List<String> args) {
-    final ProcessResult r = Process.runSync('git', <String>[
-      '-c',
-      'user.name=t',
-      '-c',
-      'user.email=t@example.invalid',
-      '-c',
-      'commit.gpgsign=false',
-      '-c',
-      'protocol.file.allow=always',
-      ...args,
-    ], workingDirectory: dir.path);
+  /// 在 [dir] 里跑一条命令行（第一个词是可执行文件），失败即测试失败。
+  String run(Directory dir, List<String> command) {
+    final ProcessResult r = Process.runSync(
+      command.first,
+      command.sublist(1),
+      workingDirectory: dir.path,
+    );
     if (r.exitCode != 0) {
-      fail('git ${args.join(' ')} -> ${r.exitCode}\n${r.stdout}\n${r.stderr}');
+      fail('${command.join(' ')} -> ${r.exitCode}\n${r.stdout}\n${r.stderr}');
     }
     return (r.stdout as String).trim();
   }
+
+  String git(Directory dir, List<String> args) => run(dir, <String>[
+    'git',
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.invalid',
+    '-c',
+    'commit.gpgsign=false',
+    '-c',
+    'protocol.file.allow=always',
+    ...args,
+  ]);
 
   String commit(Directory dir, String name) {
     File(p.join(dir.path, 'f.txt')).writeAsStringSync('$name\n');
@@ -52,7 +60,13 @@ void main() {
 
   Directory clone(String name, {int? depth}) {
     final Directory dir = Directory(p.join(sandbox.path, name));
-    git(sandbox, <String>[
+    // 命令行整条写出来：全仓的浅取守卫（fushi/test/tools/
+    // shallow_fetch_guard_test.dart）要能认出这是 clone（新建仓库），而不是在
+    // 已有仓库里取。
+    run(sandbox, <String>[
+      'git',
+      '-c',
+      'protocol.file.allow=always',
       'clone',
       '-q',
       if (depth != null) '--depth=$depth',
