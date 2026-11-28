@@ -25,13 +25,18 @@ const Map<String, String> _resolvers = <String, String>{
   'pubspec.yaml': 'melos bootstrap 的 post 钩子',
   'fushi/tool/dist_test/worker_prepare.sh': 'dist worker 的 prepare',
   'packages/fushi_lints/tool/ci_gate.sh': 'CI 上 fushi_lints 门的入口',
+  // 格式化器按「文件属于哪个包」取语言版本：各自求解的包没解析时，它只找得到根
+  // package_config，把文件算给根包 fushi_workspace、按根包的语言版本排版，和本机
+  // （bootstrap 解析过）排出来的不是同一种风格。
+  '.github/workflows/dart-format.yml':
+      'CI 的 dart format 门（tool/dart_format.sh）',
 };
 
-/// 一行是不是在**调** [_script]：命令位置（行首，或 `&&` 之后）上的 `bash` /
-/// PowerShell 的 `& $gitBash`，紧跟脚本路径。报错文字、注释、echo 里提到这个
-/// 文件名的不算（tool/bootstrap.ps1 的 throw 文字里就有它）。
+/// 一行是不是在**调** [_script]：命令位置（行首、workflow 步骤的 `run:` 之后，或
+/// `&&` 之后）上的 `bash` / PowerShell 的 `& $gitBash`，紧跟脚本路径。报错文字、
+/// 注释、echo 里提到这个文件名的不算（tool/bootstrap.ps1 的 throw 文字里就有它）。
 final RegExp _call = RegExp(
-  r'(?:^|&&)\s*(?:bash|&\s*\$gitBash)\s+"?[^\s"]*tool/pub_get_standalone\.sh'
+  r'(?:^(?:run:)?|&&)\s*(?:bash|&\s*\$gitBash)\s+"?[^\s"]*tool/pub_get_standalone\.sh'
   r'(?=["\s]|$)',
 );
 
@@ -123,6 +128,7 @@ void main() {
       '  bash tool/pub_get_standalone.sh --enforce-lockfile',
       r'bash "$here/../../../tool/pub_get_standalone.sh" --enforce-lockfile',
       r'    & $gitBash tool/pub_get_standalone.sh',
+      '        run: bash tool/pub_get_standalone.sh --enforce-lockfile',
       r'"$py" tool/x.py fetch && bash tool/pub_get_standalone.sh && bash ci/y.sh',
     ]) {
       expect(_callsScript(line), isTrue, reason: line);
@@ -130,6 +136,7 @@ void main() {
     for (final String line in <String>[
       r'    throw "tool/pub_get_standalone.sh failed (bash: $gitBash, exit 1)."',
       '# bash tool/pub_get_standalone.sh',
+      '      # run: bash tool/pub_get_standalone.sh',
       '      # （tool/pub_get_standalone.sh）同样在这里各自解析。',
       'echo "run: bash tool/pub_get_standalone.sh"',
       'bash tool/other.sh # 不是 tool/pub_get_standalone.sh',
