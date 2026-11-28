@@ -1079,6 +1079,14 @@ void main() {
       );
       expect(action, contains(r'env $build_env bash "native/$crate/$script"'));
       expect(action, contains('Missing host test library'));
+      // 产物级核对：每个库该带 / 不该带哪些测试 feature 取登记表，逐条跑 crate 自己的 verify 脚本。
+      expect(
+        action,
+        contains(
+          r'checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"',
+        ),
+      );
+      expect(action, contains(r'bash "$verify" "$lib" "$want"'));
       expect(
         action,
         contains(
@@ -1096,6 +1104,87 @@ void main() {
         isEmpty,
         reason: 'host-test-libs 不点名任何原生库',
       );
+    });
+    test('产物级核对在备库之后、导出环境变量之前，生产者与消费者 job 都跑', () {
+      // 核对步骤没有 if：自己编的 job 核对刚编出的库，from-artifact 的 job 核对下载到的库。
+      final List<String> steps = read(
+        '.github/actions/host-test-libs/action.yml',
+      ).split(RegExp(r'\n    - name: '));
+      int indexOf(String name) =>
+          steps.indexWhere((String s) => s.startsWith(name));
+      final int build = indexOf('Build the host test libraries');
+      final int fetch = indexOf('Fetch the host test libraries');
+      final int verify = indexOf(
+        'Verify the test features of the host test libraries',
+      );
+      final int export = indexOf('Point the tests at the libraries');
+      expect(build, greaterThan(0));
+      expect(fetch, greaterThan(build));
+      expect(verify, greaterThan(fetch));
+      expect(export, greaterThan(verify));
+      expect(
+        maskHashComments(steps[verify]),
+        isNot(contains(RegExp(r'^\s+if:', multiLine: true))),
+        reason: '核对步骤不带条件：两种 job 都跑',
+      );
+    });
+    test('host-test-checks 对每个声明测试 feature 的主机测试库逐份核对', () {
+      // 登记表声明 test_features / id_audit 的库：普通那份每个测试 feature 都要 present、审计 absent，
+      // 审计那份全部 present。脚本是 crate 自己的 verify_<feature>.sh，必须存在并认 absent|present。
+      final List<Object?> rawCrates =
+          (jsonDecode(read('native/crates.json'))
+                  as Map<String, Object?>)['crates']!
+              as List<Object?>;
+      final Map<String, Map<String, Object?>> byName =
+          <String, Map<String, Object?>>{
+            for (final Map<String, Object?> c
+                in rawCrates.cast<Map<String, Object?>>())
+              '${c['name']}': c,
+          };
+      int withFeatures = 0;
+      for (final String platform in <String>['windows', 'linux', 'macos']) {
+        final Map<String, List<String>> libs = <String, List<String>>{
+          for (final String line in nativeCrates(repo, <String>[
+            'host-test-libs',
+            platform,
+          ]))
+            line.split('\t').first: line.split('\t').sublist(2),
+        };
+        final Set<String> checks = nativeCrates(repo, <String>[
+          'host-test-checks',
+          platform,
+        ]).toSet();
+        final Set<String> expected = <String>{};
+        for (final MapEntry<String, List<String>> lib in libs.entries) {
+          final Map<String, Object?> crate = byName[lib.key]!;
+          final List<String> features = '${crate['test_features'] ?? ''}'
+              .split(',')
+              .where((String f) => f.isNotEmpty)
+              .toList();
+          final bool audit = crate['id_audit'] == true;
+          if (features.isEmpty && !audit) continue;
+          withFeatures++;
+          String script(String feature) =>
+              'native/${lib.key}/verify_$feature.sh';
+          final String plain = lib.value[0];
+          final String loaded = lib.value[1];
+          for (final String f in features) {
+            expected.add('${script(f)}\t$plain\tpresent');
+            if (audit) expected.add('${script(f)}\t$loaded\tpresent');
+            final String text = read(script(f));
+            expect(text, contains('absent'), reason: script(f));
+            expect(text, contains('present'), reason: script(f));
+          }
+          if (audit && !features.contains('id_audit')) {
+            expect(loaded, isNot(plain), reason: lib.key);
+            expected.add('${script('id_audit')}\t$plain\tabsent');
+            expected.add('${script('id_audit')}\t$loaded\tpresent');
+          }
+        }
+        expect(checks, expected, reason: platform);
+      }
+      // 登记表里确实有这样的库（规则没有悄悄空转）。
+      expect(withFeatures, greaterThanOrEqualTo(3));
     });
     test('host-test-env 导出的正是登记表里每个主机测试库的 <CRATE>_LIB', () {
       // 用一棵只有空文件的假树问工具（真库在 CI 上才编），核对变量名集合与服务端子集。
