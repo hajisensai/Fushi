@@ -178,14 +178,14 @@ void main() {
     await index.drain<void>();
   });
 
-  test('坏 token 401；清单外路径 404', () async {
+  test('坏 token 403；清单外路径 404', () async {
     final String baseUrl = (await issue())['baseUrl'] as String;
     final HttpClientResponse bad = await get(
       '$base/api/library/disc/forged/manifest.json',
       withAuth: false,
     );
     await bad.drain<void>();
-    expect(bad.statusCode, 401);
+    expect(bad.statusCode, 403);
     final HttpClientResponse outside = await get(
       '${baseUrl}files/BDMV/../../sync/x',
       withAuth: false,

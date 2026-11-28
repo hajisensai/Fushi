@@ -17,6 +17,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -133,7 +134,6 @@ class MangaAudioPackageTasks extends ChangeNotifier {
 
   final DateTime Function() _now;
   final List<MangaAudioPackageTask> _tasks = <MangaAudioPackageTask>[];
-  int _seq = 0;
 
   List<MangaAudioPackageTask> get tasks =>
       List<MangaAudioPackageTask>.unmodifiable(_tasks);
@@ -221,7 +221,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     }
     final int now = _now().millisecondsSinceEpoch;
     final MangaAudioPackageTask task = MangaAudioPackageTask._(
-      id: 'manga-pkg-${kind.name}-$now-${_seq++}',
+      id: newProcessTaskId('manga-pkg-${kind.name}'),
       kind: kind,
       path: path,
       createdAt: now,

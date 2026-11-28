@@ -10,6 +10,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show AudiobookAlignmentCancelled;
 
@@ -111,7 +112,6 @@ class LibraryCtlTaskRegistry {
 
   final DateTime Function() _now;
   final List<LibraryCtlTask> _tasks = <LibraryCtlTask>[];
-  int _seq = 0;
 
   List<LibraryCtlTask> get tasks => List<LibraryCtlTask>.unmodifiable(_tasks);
 
@@ -140,7 +140,7 @@ class LibraryCtlTaskRegistry {
   }) {
     final int now = _now().millisecondsSinceEpoch;
     final LibraryCtlTask task = LibraryCtlTask._(
-      id: '$kind-$now-${_seq++}',
+      id: newProcessTaskId(kind),
       kind: kind,
       key: key,
       createdAt: now,

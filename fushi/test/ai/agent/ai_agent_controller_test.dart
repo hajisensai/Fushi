@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -64,6 +66,29 @@ class _StubLlm implements AgentLlm {
       : _turns.removeFirst();
 }
 
+/// 数模型请求次数的包装；[_onRequest] 返回的 Future 完成后才放行这次请求。
+class _CountingLlm implements AgentLlm {
+  _CountingLlm(this._inner, this._onRequest);
+
+  final AgentLlm _inner;
+  final Future<void> Function() _onRequest;
+
+  @override
+  bool get supportsTools => _inner.supportsTools;
+
+  @override
+  AiModelPricing get pricing => _inner.pricing;
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    await _onRequest();
+    return _inner.chat(messages, tools);
+  }
+}
+
 AiChatTurn _call(
   String id,
   Map<String, Object?> args, {
@@ -76,7 +101,12 @@ AiChatTurn _call(
 );
 
 /// 一份最小的「设置」路由 + 描述：与真实 settings.set 同一撤销形态（读旧值写回）。
-OpInvoker _invoker(Map<String, Object?> store, List<String> deleted) {
+/// 外加一个长任务 `jobs.start`（回 `{taskId: t1}`），状态读数由 [taskStatus] 给。
+OpInvoker _invoker(
+  Map<String, Object?> store,
+  List<String> deleted, {
+  Future<OpTaskStatus> Function(String taskId)? taskStatus,
+}) {
   final List<CtlRoute> routes = <CtlRoute>[
     CtlRoute.get(
       '/api/admin/settings/:key',
@@ -95,6 +125,14 @@ OpInvoker _invoker(Map<String, Object?> store, List<String> deleted) {
       deleted.add(call.params['name']!);
       return null;
     }),
+    CtlRoute.post(
+      '/api/admin/jobs/start',
+      (CtlCall call) async => <String, Object?>{'taskId': 't1'},
+    ),
+    CtlRoute.get(
+      '/api/admin/jobs/probe',
+      (CtlCall call) async => <String, Object?>{'taskId': 'p1'},
+    ),
   ];
   Future<Object?> read(String key) async => store[key];
   return OpInvoker(
@@ -148,6 +186,35 @@ OpInvoker _invoker(Map<String, Object?> store, List<String> deleted) {
           ),
           OpParam.userGate('confirm', description: 'user confirmed'),
         ],
+      ),
+      OpDescription(
+        id: 'jobs.start',
+        method: 'POST',
+        pattern: '/api/admin/jobs/start',
+        summary: 'Start a background job.',
+        risk: OpRisk.write,
+        longRunning: true,
+        undo: OpUndo(
+          capture: (CtlCall call) async => const <String, Object?>{},
+          record: (CtlCall call, Map<String, Object?> before, Object? result) =>
+              const OpUndoRecord(payload: <String, Object?>{}),
+          revert: (Map<String, Object?> payload) async =>
+              const OpUndoOutcome.done(),
+        ),
+        taskStatus:
+            taskStatus ??
+            (String taskId) async => const OpTaskStatus(terminal: false),
+      ),
+      // 只读风险的长任务：不记操作日志、没有撤销，但任务同样要有人盯。
+      OpDescription(
+        id: 'jobs.probe',
+        method: 'GET',
+        pattern: '/api/admin/jobs/probe',
+        summary: 'Start a read-only background probe.',
+        longRunning: true,
+        taskStatus:
+            taskStatus ??
+            (String taskId) async => const OpTaskStatus(terminal: false),
       ),
     ]),
   );
@@ -576,6 +643,321 @@ void main() {
       expect(await c.switchToSession(sessionA), isTrue);
       await c.send('接着说');
       expect((await db.getAiAgentSession(sessionA))!.profileUid, 'uid-a');
+    });
+  });
+
+  group('续接时重新盯存档里仍是 running 的长任务', () {
+    late Future<OpTaskStatus> Function(String taskId) status;
+    late int reads;
+    late int llmRequests;
+
+    /// 第几次模型请求（从 1 数）要等这个 Future 才放行。
+    late Map<int, Future<void>> llmGates;
+
+    setUp(() {
+      reads = 0;
+      llmRequests = 0;
+      llmGates = <int, Future<void>>{};
+      status = (String taskId) async => const OpTaskStatus(terminal: false);
+    });
+
+    AiAgentController taskController(List<AiChatTurn> turns) {
+      // 一个模型替身贯穿各场会话：续接时控制器会再要一次模型，剧本接着往下走。
+      final AgentLlm llm = _CountingLlm(_StubLlm(turns), () async {
+        llmRequests++;
+        await llmGates[llmRequests];
+      });
+      return AiAgentController.forTesting(
+        database: db,
+        settings: _Settings(<AiProviderConfig>[
+          AiProviderConfig(
+            id: 'p1',
+            presetId: 'openai',
+            name: 'test',
+            baseUrl: Uri.parse('https://api.openai.com/v1'),
+            apiKeys: const <AiApiKey>[AiApiKey('sk-test')],
+            model: 'gpt-test',
+            protocol: AiWireProtocol.openAiCompatible,
+          ),
+        ]),
+        opContext: OpContext(ref: _UnusedRef()),
+        invoker: _invoker(
+          store,
+          deleted,
+          taskStatus: (String taskId) {
+            reads++;
+            return status(taskId);
+          },
+        ),
+        llmFactory: (AiProviderConfig _) => llm,
+        taskPollInterval: const Duration(milliseconds: 5),
+      );
+    }
+
+    AgentEntry taskEntry(AiAgentController c) =>
+        c.entries.firstWhere((AgentEntry e) => e.taskId == 't1');
+
+    List<AgentEntry> notices(AiAgentController c) => c.entries
+        .where((AgentEntry e) => e.errorCode == AgentStopCode.taskFinished)
+        .toList();
+
+    Future<String?> archivedTaskState(String sessionId) async {
+      final Map<String, Object?> payload = Map<String, Object?>.from(
+        jsonDecode((await db.getAiAgentSession(sessionId))!.payloadJson) as Map,
+      );
+      for (final Object? e in payload['entries']! as List) {
+        if ((e! as Map)['taskId'] == 't1') {
+          return (e as Map)['taskState'] as String?;
+        }
+      }
+      return null;
+    }
+
+    Future<void> until(Future<bool> Function() ready) async {
+      for (int i = 0; i < 400; i++) {
+        if (await ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      fail('condition never became true');
+    }
+
+    /// 起一个长任务、对话存档后切走（任务还在跑）；返回那场会话的 id。
+    Future<String> startTaskThenLeave(AiAgentController c) async {
+      await c.send('开始任务');
+      expect(taskEntry(c).taskState, 'running');
+      final String sessionId = c.currentSessionId!;
+      await c.newSession();
+      expect(c.toolbox.tasks.watchCount, 0, reason: '会话离开内存，它的轮询停下');
+      expect(await archivedTaskState(sessionId), 'running');
+      return sessionId;
+    }
+
+    test('任务在存档后结束：续接后条目进终态、插通知、自动续一轮并落盘', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.start', const <String, Object?>{}),
+      ]);
+      addTearDown(c.dispose);
+      final String sessionId = await startTaskThenLeave(c);
+      final int requestsBefore = llmRequests;
+      final int readsBefore = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsBefore, reason: '切走之后不再轮询');
+
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'job finished',
+      );
+      expect(await c.resume(sessionId), isTrue);
+      await until(
+        () async => !c.running && await archivedTaskState(sessionId) == 'done',
+      );
+      expect(taskEntry(c).taskState, 'done');
+      expect(notices(c).single.text, 'job finished');
+      expect(notices(c).single.status, AgentEntryStatus.done);
+      expect(llmRequests, requestsBefore + 1, reason: '自动续了一轮');
+      expect(c.toolbox.tasks.watchCount, 0);
+    });
+
+    test('任务已不存在（状态路由 404）：按失败收尾、续一轮并落盘', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.start', const <String, Object?>{}),
+      ]);
+      addTearDown(c.dispose);
+      final String sessionId = await startTaskThenLeave(c);
+      final int requestsBefore = llmRequests;
+      status = (String taskId) async =>
+          throw CtlFailure.notFound('no task $taskId');
+      expect(await c.resume(sessionId), isTrue);
+      await until(
+        () async =>
+            !c.running && await archivedTaskState(sessionId) == 'failed',
+      );
+      expect(taskEntry(c).taskState, 'failed');
+      expect(notices(c).single.status, AgentEntryStatus.failed);
+      expect(llmRequests, requestsBefore + 1);
+    });
+
+    test('任务还在跑：来回切换 / 重复续接只有一条轮询；结束只续一轮；dispose 后不再轮询', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.start', const <String, Object?>{}),
+      ]);
+      final String sessionId = await startTaskThenLeave(c);
+      final int requestsBefore = llmRequests;
+      expect(await c.resume(sessionId), isTrue);
+      expect(await c.resume(sessionId), isTrue, reason: '已是当前这场');
+      expect(c.toolbox.tasks.watchCount, 1);
+      // 切到别的会话再切回来。
+      await c.newSession();
+      expect(c.toolbox.tasks.watchCount, 0);
+      expect(await c.switchToSession(sessionId), isTrue);
+      expect(c.toolbox.tasks.watchCount, 1);
+      await until(() async => reads >= 3);
+      expect(llmRequests, requestsBefore, reason: '任务没结束，不发模型请求');
+      expect(notices(c), isEmpty);
+
+      status = (String taskId) async =>
+          const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok');
+      await until(
+        () async => !c.running && await archivedTaskState(sessionId) == 'done',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(notices(c), hasLength(1));
+      expect(llmRequests, requestsBefore + 1, reason: '同一个任务只续一轮');
+
+      c.dispose();
+      final int readsAtDispose = reads;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(reads, readsAtDispose);
+    });
+
+    test('只读风险的长任务同样被盯到终态：不留「进行中却没人盯」的条目', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.probe', const <String, Object?>{}),
+        const AiChatTurn(text: 'probing', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'probe seen', toolCalls: <AiChatToolCall>[]),
+      ]);
+      addTearDown(c.dispose);
+      await c.send('查一下');
+      final AgentEntry entry = c.entries.firstWhere(
+        (AgentEntry e) => e.taskId == 'p1',
+      );
+      expect(entry.taskState, 'running');
+      expect(c.toolbox.tasks.watchCount, 1, reason: '标了进行中就一定在盯');
+      expect(await db.listAiAgentActions(), isEmpty, reason: '只读操作不记账');
+
+      status = (String taskId) async => const OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'probe finished',
+      );
+      await until(() async => !c.running && entry.taskState == 'done');
+      expect(notices(c).single.toolName, 'jobs.probe');
+      expect(notices(c).single.text, 'probe finished');
+      expect(c.entries.last.text, 'probe seen');
+      expect(c.toolbox.tasks.watchCount, 0);
+    });
+
+    test('续接后紧跟着说一句（ai.ask --resume）：排在收尾那一轮后面，两轮都跑完、都落盘', () async {
+      final AiAgentController c = taskController(<AiChatTurn>[
+        _call('jobs.start', const <String, Object?>{}),
+        const AiChatTurn(text: 'started', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'task seen', toolCalls: <AiChatToolCall>[]),
+        const AiChatTurn(text: 'next done', toolCalls: <AiChatToolCall>[]),
+      ]);
+      addTearDown(c.dispose);
+      final String sessionId = await startTaskThenLeave(c);
+      status = (String taskId) async =>
+          const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok');
+      // 收尾那一轮的模型请求（第 3 次）卡住：这句话到的时候它正在跑。
+      final Completer<void> gate = Completer<void>();
+      llmGates[3] = gate.future;
+      expect(await c.resume(sessionId), isTrue);
+      expect(c.sending, isFalse);
+      await until(() async => llmRequests == 3);
+      expect(c.running, isTrue);
+      final Future<void> sent = c.send('接着做下一步');
+      expect(c.sending, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(
+        c.entries.where((AgentEntry e) => e.text == '接着做下一步'),
+        isEmpty,
+        reason: '排在收尾那一轮后面，不抢同一场会话',
+      );
+      gate.complete();
+      await sent;
+      expect(c.sending, isFalse);
+      final List<String> said = <String>[
+        for (final AgentEntry e in c.entries)
+          if (e.kind == AgentEntryKind.user ||
+              e.kind == AgentEntryKind.assistant)
+            '${e.kind.name}:${e.text}',
+      ];
+      expect(said, <String>[
+        'user:开始任务',
+        'assistant:started',
+        'assistant:task seen',
+        'user:接着做下一步',
+        'assistant:next done',
+      ]);
+      expect(await archivedTaskState(sessionId), 'done');
+    });
+
+    Future<List<String>> archivedTexts(String sessionId) async {
+      final Map<String, Object?> payload = Map<String, Object?>.from(
+        jsonDecode((await db.getAiAgentSession(sessionId))!.payloadJson) as Map,
+      );
+      return <String>[
+        for (final Object? e in payload['entries']! as List)
+          '${(e! as Map)['text'] ?? ''}',
+      ];
+    }
+
+    // 排队的那句话（ai.ask --resume 排在收尾那一轮后面）还没轮到，用户就把这场
+    // 对话换掉 / 按了停止：它不得随后在已脱离的会话上自己起一轮。
+    for (final (
+          String how,
+          Future<void> Function(AiAgentController c, String otherId) leave,
+        )
+        in <(String, Future<void> Function(AiAgentController, String))>[
+          ('点「新对话」', (AiAgentController c, String _) => c.newSession()),
+          (
+            '续接别的对话',
+            (AiAgentController c, String otherId) async =>
+                expect(await c.resume(otherId), isTrue),
+          ),
+          ('按停止', (AiAgentController c, String _) async => c.cancel()),
+        ]) {
+      test('排队中$how：排队的话作废，不再发模型请求、不执行工具、不进存档', () async {
+        final AiAgentController c = taskController(<AiChatTurn>[
+          const AiChatTurn(text: 'other', toolCalls: <AiChatToolCall>[]),
+          _call('jobs.start', const <String, Object?>{}),
+          const AiChatTurn(text: 'started', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: 'task seen', toolCalls: <AiChatToolCall>[]),
+          // 排队的那句若被发出去，模型会让它删文件——不该走到这里。
+          _call('files.delete', <String, Object?>{'name': 'b.epub'}),
+        ]);
+        addTearDown(c.dispose);
+        await c.send('别的对话');
+        final String otherId = c.currentSessionId!;
+        await c.newSession();
+        final String sessionId = await startTaskThenLeave(c);
+        status = (String taskId) async =>
+            const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok');
+        final Completer<void> gate = Completer<void>();
+        llmGates[4] = gate.future;
+        expect(await c.resume(sessionId), isTrue);
+        await until(() async => llmRequests == 4);
+        final Future<AgentSendOutcome> sent = c.send('接着做下一步');
+        expect(c.sending, isTrue);
+
+        await leave(c, otherId);
+        expect(await sent, AgentSendOutcome.cancelled);
+        expect(c.sending, isFalse);
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(llmRequests, 4, reason: '排队的话没有发给模型');
+        expect(c.host.awaitingConfirm, isFalse, reason: '没有弹出确认卡片');
+        expect(deleted, isEmpty);
+        expect(await archivedTexts(sessionId), isNot(contains('接着做下一步')));
+      });
+    }
+
+    test('准备期间（认 Profile / 连 MCP）按停止或换对话：这句话同样作废；之后再说照常', () async {
+      final AiAgentController c = taskController(const <AiChatTurn>[]);
+      addTearDown(c.dispose);
+      final Future<AgentSendOutcome> stopped = c.send('你好');
+      c.cancel();
+      expect(await stopped, AgentSendOutcome.cancelled);
+      final Future<AgentSendOutcome> left = c.send('你好');
+      await c.newSession();
+      expect(await left, AgentSendOutcome.cancelled);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(llmRequests, 0);
+      expect(c.entries, isEmpty);
+
+      expect(await c.send('你好'), AgentSendOutcome.delivered);
+      expect(llmRequests, 1);
     });
   });
 

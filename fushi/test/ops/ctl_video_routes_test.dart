@@ -837,8 +837,9 @@ void main() {
       final VideoRemoteJob job = registry.register(
         VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
       );
-      expect(job.id, 'vj1');
-      expect(registry['vj1'], same(job));
+      expect(job.id, startsWith('vj-$processTaskEpoch-'));
+      expect(registry[job.id], same(job));
+      expect(registry['vj1'], isNull, reason: '别的进程发出的 id 查不到');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), same(job));
       expect(job.cancel(), isFalse, reason: '没登记取消执行体前不可取消');
       job.onCancel = () => cancelled++;

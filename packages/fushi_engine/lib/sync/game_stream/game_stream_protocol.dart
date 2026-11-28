@@ -7,14 +7,20 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/interconnect_denial.dart';
+
 /// Bump when a field is removed or changes meaning. Additive optional fields do
 /// not require a bump because decoders ignore fields they do not understand.
 const int kGameStreamWireVersion = 1;
 
 /// Why a reachable host refused a game-stream request before any session or
-/// library logic ran. Sent as the versioned `code` of a JSON error body so a
-/// receiver can tell the owner what to change; a host that predates these
-/// codes answers bare text, which receivers still read as "update the host".
+/// library logic ran, so a receiver can tell the owner what to change.
+///
+/// The first three are admission refusals. A current host's route table sends
+/// them in the shared interconnect denial format ([InterconnectDenial], mapped
+/// by [ofDenial]); a host from before that sent these strings as the versioned
+/// `code` of a game-stream error body, which receivers still accept. A host
+/// that predates the codes answers bare text, read as "update the host".
 abstract final class GameStreamRejection {
   /// The host's server runs without the game-stream service.
   static const String streamOff = 'game_stream_off';
@@ -24,6 +30,20 @@ abstract final class GameStreamRejection {
 
   /// The request did not carry a currently paired device credential.
   static const String unauthorizedPeer = 'unauthorized_peer';
+
+  /// The rejection a route-table [denial] on a game-stream path stands for;
+  /// null when the denial is not one a receiver explains (it then reports a
+  /// plain HTTP rejection).
+  static String? ofDenial(InterconnectDenial denial) => switch (denial) {
+    InterconnectDenial.notAvailable => streamOff,
+    InterconnectDenial.httpsRequired => httpsRequired,
+    InterconnectDenial.pairedPeerRequired => unauthorizedPeer,
+    InterconnectDenial.malformedPath ||
+    InterconnectDenial.unauthorized ||
+    InterconnectDenial.invalidTicket ||
+    InterconnectDenial.methodNotAllowed ||
+    InterconnectDenial.notOwnerDevice => null,
+  };
 
   /// The host has no game library attached (not Windows, or its Games module
   /// was off when it started).

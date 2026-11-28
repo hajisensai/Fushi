@@ -539,7 +539,12 @@ class FushiApiServer {
       if (method != 'GET' && method != 'HEAD') {
         return shelf.Response(405, body: 'Method Not Allowed');
       }
-      return _lookupRoutes.handleAudioFile(request, headOnly: method == 'HEAD');
+      // 门是 `?id=` 里不可猜的短时 id（共享的 [RemoteLookupRoutes.admitAudioFile]），没过回 404。
+      final RemoteAudioToken? token = await _lookupRoutes.admitAudioFile(
+        request,
+      );
+      if (token == null) return shelf.Response.notFound('Not found');
+      return _lookupRoutes.serveAudioFile(token, headOnly: method == 'HEAD');
     }
     // 「试一试」页同样是裸 GET/HEAD（用户从 app 点开、浏览器直接访问）→ 405 门之前处理。
     if (path == kBrowserExtensionTestPagePath) {
@@ -640,6 +645,18 @@ class FushiApiServer {
           mining: services.mining,
         );
 
+  /// 本服务器没有端点表：「制卡此刻接没接」（[RemoteLookupRoutes.mining]）只在这里判一遍，接了才把
+  /// service 交给共享正文（[RemoteLookupRoutes] 的正文只收非空 service，不再自己判）。回包是扩展协议
+  /// 既有的 404 文本。查词 service 在本服务器恒在（构造参数必填），没有「没接」这一态。
+  static Future<shelf.Response> _miningOr404(
+    RemoteLookupRoutes routes,
+    Future<shelf.Response> Function(FushiRemoteMiningService service) body,
+  ) async {
+    final FushiRemoteMiningService? service = routes.mining;
+    if (service == null) return shelf.Response.notFound('Mining off');
+    return body(service);
+  }
+
   /// 反馈 biLEesNqWb：`/api/extension/profiles` → `{profiles:[{id,name}], activeProfileId}`。
   Future<shelf.Response> _handleExtensionProfiles() async {
     final ExtensionProfileApi? api = _profileApi;
@@ -670,19 +687,30 @@ class FushiApiServer {
       case '/api/lookup/dictionary':
         return _handleDictionaryLookup(request, services);
       case '/api/lookup/audio':
-        return _routesFor(services).handleAudioLookup(request);
+        return _routesFor(services).audioLookup(request, services.lookup);
       case '/api/lookup/audio/list':
-        return _routesFor(services).handleAudioList(request);
+        return _routesFor(services).audioList(request, services.lookup);
       case '/api/mine':
-        return _routesFor(
-          services,
-        ).handleMine(request, onMined: _reportMineStudyActivity);
+        return _miningOr404(
+          _routesFor(services),
+          (FushiRemoteMiningService service) => _routesFor(
+            services,
+          ).mine(request, service, onMined: _reportMineStudyActivity),
+        );
       case '/api/mine/forward':
-        return _lookupRoutes.handleMineForward(request);
+        return _miningOr404(
+          _lookupRoutes,
+          (FushiRemoteMiningService service) =>
+              _lookupRoutes.mineForward(request, service),
+        );
       case '/api/anki/note-type/read':
       case '/api/anki/note-type/styling':
       case '/api/anki/note-type/templates':
-        return _lookupRoutes.handleAnkiNoteType(request, path);
+        return _miningOr404(
+          _lookupRoutes,
+          (FushiRemoteMiningService service) =>
+              _lookupRoutes.ankiNoteType(request, service, path),
+        );
       case '/api/duplicate':
         return _routesFor(services).handleDuplicate(request);
       // Issue #1409：弹窗 ↗「在 Anki 中打开」（与 app 内 openInAnki 桥同一 repo 方法）。

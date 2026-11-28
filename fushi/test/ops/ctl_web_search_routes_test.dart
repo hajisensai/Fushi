@@ -7,7 +7,6 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
 import 'package:fushi/src/ai/ai_agent_web_search_policy.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
-import 'package:fushi/src/ops/op_descriptions_web_search.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -36,29 +35,32 @@ const WebSearchConfig _brave = WebSearchConfig(
 class _Env {
   _Env() {
     cache = WebSearchResultCache(clock: () => now);
-    routes = buildWebSearchCtlRoutesFor(
-      config: () => config,
-      consent: () => consent,
-      grantConsent: () async {
-        grants++;
-        consent = kAiAgentWebSearchAllow;
-      },
-      client: (WebSearchConfig cfg) => WebSearchClient(
-        config: cfg,
-        client: MockClient((http.Request r) async {
-          searchRequests.add(r.url);
-          return http.Response(searchBody, 200);
-        }),
-        pageClient: MockClient((http.Request r) async {
-          pageRequests.add(r.url);
-          return pages[r.url.toString()] ?? http.Response('not found', 404);
-        }),
-        resolveHost: (String host) async => <InternetAddress>[
-          resolved[host] ?? InternetAddress('93.184.216.34'),
-        ],
-      ),
-      cache: cache,
-    );
+    routes = <CtlRoute>[
+      for (final FushiOp op in buildWebSearchOpsFor(
+        config: () => config,
+        consent: () => consent,
+        grantConsent: () async {
+          grants++;
+          consent = kAiAgentWebSearchAllow;
+        },
+        client: (WebSearchConfig cfg) => WebSearchClient(
+          config: cfg,
+          client: MockClient((http.Request r) async {
+            searchRequests.add(r.url);
+            return http.Response(searchBody, 200);
+          }),
+          pageClient: MockClient((http.Request r) async {
+            pageRequests.add(r.url);
+            return pages[r.url.toString()] ?? http.Response('not found', 404);
+          }),
+          resolveHost: (String host) async => <InternetAddress>[
+            resolved[host] ?? InternetAddress('93.184.216.34'),
+          ],
+        ),
+        cache: cache,
+      ))
+        op.route,
+    ];
   }
 
   WebSearchConfig? config = _brave;
@@ -90,14 +92,16 @@ class _Env {
     String query, {
     bool confirm = false,
     int? limit,
-  }) => call(kWebSearchCtlSearch, <String, Object?>{
+  }) => call(WebSearchOps.search.pattern, <String, Object?>{
     'query': query,
     'limit': ?limit,
     if (confirm) 'confirm': true,
   });
 
-  Future<Map<String, Object?>> read(String id, {int? offset}) =>
-      call(kWebSearchCtlRead, <String, Object?>{'id': id, 'offset': ?offset});
+  Future<Map<String, Object?>> read(String id, {int? offset}) => call(
+    WebSearchOps.read.pattern,
+    <String, Object?>{'id': id, 'offset': ?offset},
+  );
 }
 
 Matcher _fails(String code) =>
@@ -158,6 +162,60 @@ void main() {
       expect(env.grants, 1, reason: '同意过就不再写');
       expect(env.searchRequests, hasLength(2));
     });
+
+    test('参数错误的 400 先于同意门：坏参数的调用不记同意、不发请求', () async {
+      Matcher bad(String message) => throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 400)
+            .having((CtlFailure f) => f.message, 'message', message),
+      );
+      Future<Object?> raw(String pattern, Map<String, Object?> body) =>
+          env.call(pattern, body);
+      final String search = WebSearchOps.search.pattern;
+      final String read = WebSearchOps.read.pattern;
+      // 没同意、也没带 confirm：先报参数错误，而不是先要同意。
+      await expectLater(raw(search, <String, Object?>{}), bad('query 缺失'));
+      await expectLater(
+        raw(search, <String, Object?>{'query': '  '}),
+        bad('query 缺失'),
+      );
+      // 带了 confirm 的坏调用：照样 400，同意不记。
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'limit': 0,
+          'confirm': true,
+        }),
+        bad('limit 必须为正'),
+      );
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'limit': 2.9,
+          'confirm': true,
+        }),
+        bad('limit 必须是整数'),
+      );
+      await expectLater(
+        raw(search, <String, Object?>{
+          'query': 'x',
+          'engine': 'other',
+          'confirm': true,
+        }),
+        bad('未知参数：engine'),
+      );
+      await expectLater(
+        raw(read, <String, Object?>{'id': 'r1', 'offset': -1, 'confirm': true}),
+        bad('offset 不能为负'),
+      );
+      expect(env.grants, 0);
+      expect(env.searchRequests, isEmpty);
+      // 参数没问题才轮到同意门。
+      await expectLater(
+        raw(search, <String, Object?>{'query': 'x', 'limit': 3}),
+        _fails('consent_required'),
+      );
+    });
   });
 
   group('web.search', () {
@@ -194,14 +252,23 @@ void main() {
       await env.search('b', limit: 50);
       expect(
         env.searchRequests[0].queryParameters['count'],
-        '$kWebSearchDefaultLimit',
+        '${WebSearchOps.defaultLimit}',
       );
       expect(
         env.searchRequests[1].queryParameters['count'],
-        '$kWebSearchMaxLimit',
+        '${WebSearchOps.maxLimit}',
+      );
+      // 小数不截断：直接 400，不发请求。
+      await expectLater(
+        env.call(WebSearchOps.search.pattern, <String, Object?>{
+          'query': 'd',
+          'limit': 2.9,
+        }),
+        _fails('bad_request'),
       );
       await expectLater(env.search('c', limit: 0), _fails('bad_request'));
       await expectLater(env.search('  '), _fails('bad_request'));
+      expect(env.searchRequests, hasLength(2));
     });
   });
 
@@ -236,9 +303,9 @@ void main() {
         200,
       );
       final Map<String, Object?> first = await env.read(id);
-      expect((first['text']! as String).length, kWebReadChunkChars);
+      expect((first['text']! as String).length, WebSearchOps.readChunkChars);
       expect(first['offset'], 0);
-      expect(first['nextOffset'], kWebReadChunkChars);
+      expect(first['nextOffset'], WebSearchOps.readChunkChars);
       expect(first['url'], 'https://example.org/long');
       final int total = first['totalChars']! as int;
       expect(total, greaterThanOrEqualTo(10000));
@@ -292,13 +359,10 @@ void main() {
       env.searchBody = _braveBody(<(String, String, String)>[
         ('T', 'https://example.org/a', 's'),
       ]);
+      // 可用性与首次确认由实现按同一份偏好现算（buildWebSearchOpsFor）。
       final OpCatalog catalog = OpCatalog.build(
         env.routes,
-        describeWebSearchOpsFor(
-          availability: () =>
-              agentWebSearchAvailability(env.config, env.consent),
-          granted: () => agentWebSearchConsentGranted(env.consent),
-        ),
+        const <OpDescription>[],
       );
       toolbox = AiAgentToolbox(
         invoker: OpInvoker(catalog),
