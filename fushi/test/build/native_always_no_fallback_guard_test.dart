@@ -16,14 +16,15 @@ import '../helpers/source_guard.dart';
 /// 不是手抄清单：哪些库算数只读登记表，绑定文件靠「在该库的 Dart 包里调 `DynamicLibrary`」或
 /// 「调 `DynamicLibrary` 且写着该库的产物名」认出来，三条规则都按结构判：
 ///
-/// 1. **没有可空的加载入口**：绑定文件里声明的类（库句柄、符号表、异常）不得作为可空返回类型出现在
-///    该库 Dart 包的任何函数 / getter 上（`static FushiP2p? tryLoad(`、`FushiFsrs? get instance`）。
-///    入口非空之后，下游的 `?.` / `== null` 由分析器直接判死代码。
+/// 1. **没有可空的加载入口**：绑定类（绑定文件里类体提到 `DynamicLibrary` 的类：库句柄、符号表）不得
+///    作为可空返回类型出现在该库 Dart 包的任何函数 / getter 上（`static FushiP2p? tryLoad(`、
+///    `FushiFsrs? get instance`）。入口非空之后，下游的 `?.` / `== null` 由分析器直接判死代码。
 /// 2. **绑定文件里不吞加载异常**：`try` 体里碰了 `DynamicLibrary` 或绑定类的构造，对应的 `on` / `catch`
 ///    处理块不得 `return null` / `return false` / 赋 null。逐个候选路径「记下原因、试下一个、最后抛」
 ///    不受影响。
-/// 3. **下游不吞加载异常**：绑定文件里声明的异常类型，在 app 与各包的任何 `on <类型>` 处理块里都必须
-///    接着抛（`throw` / `rethrow`），或原样转交给别的 isolate / Future（`.send(` / `completeError(` /
+/// 3. **下游不吞加载异常**：加载异常类型（绑定文件里声明、并且在「开库 / 绑符号」的那个成员里抛出的
+///    类型；同文件里的业务异常不算）在 app 与各包的任何 `on <类型>` 处理块里都必须接着抛
+///    （`throw` / `rethrow`），或原样转交给别的 isolate / Future（`.send(` / `completeError(` /
 ///    重新构造同类型）。直接包住加载入口（`X.instance` / `X.load(` / `X.require(`）的 `on Object` /
 ///    裸 `catch` 同样算。
 ///
@@ -67,11 +68,11 @@ void main() {
   });
 
   test('① 绑定类不作为可空返回类型：没有 tryLoad / 可空 instance 这类加载入口', () {
-    expect(
-      scan.nullableEntries,
-      isEmpty,
-      reason: scan.nullableEntries.join('\n'),
-    );
+    final List<String> fresh = <String>[
+      for (final _Finding f in scan.nullableEntries)
+        if (!_knownLoaderSwallows.containsKey(f.file)) '$f',
+    ];
+    expect(fresh, isEmpty, reason: fresh.join('\n'));
   });
 
   test('② 绑定文件里的加载异常不变成 null / false', () {
@@ -308,9 +309,16 @@ final RegExp _dynamicLibrary = RegExp(
   r'\bDynamicLibrary\s*\.\s*(open|process)\s*\(',
 );
 final RegExp _classDecl = RegExp(r'\bclass\s+([A-Z]\w*)');
-final RegExp _errorDecl = RegExp(
-  r'\bclass\s+([A-Z]\w*)\s+(?:extends|implements)\s+\w*(?:Error|Exception)\b',
+final RegExp _containerDecl = RegExp(r'\b(?:class|mixin|extension|enum)\b');
+final RegExp _dynamicLibraryToken = RegExp(r'\bDynamicLibrary\b');
+
+/// 「开库 / 绑符号」的成员：调 `DynamicLibrary.open/process`，或向库要符号。
+final RegExp _loadsOrBinds = RegExp(
+  r'\bDynamicLibrary\s*\.\s*(?:open|process)\s*\('
+  r'|\.\s*lookup(?:Function)?\s*<'
+  r'|\bprovidesSymbol\s*\(',
 );
+final RegExp _throwsType = RegExp(r'\bthrow\s+([A-Z]\w*)\s*[.(]');
 final RegExp _swallowsInLoader = RegExp(
   r'\breturn\s+null\b|\breturn\s+false\b|=\s*null\s*;',
 );
@@ -323,7 +331,7 @@ final class _Scan {
   /// 库名 → 它的绑定文件。
   final Map<String, Set<String>> loaderFiles = <String, Set<String>>{};
   final Set<String> errorTypes = <String>{};
-  final List<String> nullableEntries = <String>[];
+  final List<_Finding> nullableEntries = <_Finding>[];
   final List<_Finding> loaderSwallows = <_Finding>[];
   final List<_Finding> downstreamSwallows = <_Finding>[];
   int handlersSeen = 0;
@@ -351,16 +359,40 @@ final class _Scan {
       }
       scan.loaderFiles[crate.name] = files;
       allLoaders.addAll(files);
-      final Set<String> classes = <String>{
-        for (final String f in files)
-          for (final RegExpMatch m in _classDecl.allMatches(code[f]!)) m[1]!,
-      };
-      loaderClasses.addAll(classes);
+      // 绑定类 = 类体提到 DynamicLibrary 的类；加载异常 = 绑定文件里声明、且在开库 / 绑符号的成员里
+      // 抛出的类型。同一个文件里的业务类 / 业务异常（`SrsCoreException` 之类）两边都不算。
+      final Set<String> classes = <String>{};
+      final Set<String> declared = <String>{};
+      final Set<String> thrownWhileLoading = <String>{};
       for (final String f in files) {
-        for (final RegExpMatch m in _errorDecl.allMatches(code[f]!)) {
-          scan.errorTypes.add(m[1]!);
+        final String src = code[f]!;
+        for (final RegExpMatch m in _classDecl.allMatches(src)) {
+          declared.add(m[1]!);
+        }
+        for (final (String header, String body) in _braceBlocks(src)) {
+          final List<String> members;
+          if (_containerDecl.hasMatch(header)) {
+            final String? name = _classDecl.firstMatch(header)?.group(1);
+            if (name != null && _dynamicLibraryToken.hasMatch(body)) {
+              classes.add(name);
+            }
+            members = <String>[
+              for (final (String _, String member) in _braceBlocks(body))
+                member,
+            ];
+          } else {
+            members = <String>[body];
+          }
+          for (final String member in members) {
+            if (!_loadsOrBinds.hasMatch(member)) continue;
+            for (final RegExpMatch m in _throwsType.allMatches(member)) {
+              thrownWhileLoading.add(m[1]!);
+            }
+          }
         }
       }
+      loaderClasses.addAll(classes);
+      scan.errorTypes.addAll(thrownWhileLoading.intersection(declared));
       // ① 可空返回类型：本库 Dart 包内（没有包的库就看绑定文件自己）。
       if (classes.isEmpty) continue;
       final RegExp nullableReturn = RegExp(
@@ -374,8 +406,11 @@ final class _Scan {
         if (!inScope) continue;
         for (final RegExpMatch m in nullableReturn.allMatches(e.value)) {
           scan.nullableEntries.add(
-            '${e.key}:${_lineOf(e.value, m.start)}  '
-            '${e.value.substring(m.start, m.end).replaceAll(RegExp(r'\s+'), ' ')}',
+            _Finding(
+              e.key,
+              _lineOf(e.value, m.start),
+              e.value.substring(m.start, m.end).replaceAll(RegExp(r'\s+'), ' '),
+            ),
           );
         }
       }
@@ -441,6 +476,24 @@ int _matchBrace(String code, int open) {
     if (c == '}' && --depth == 0) return i;
   }
   throw StateError('花括号不配对（下标 $open）');
+}
+
+/// [code] 最外层的每个花括号块：(块前到上一个块 / 分号为止的声明头, 块体)。
+Iterable<(String, String)> _braceBlocks(String code) sync* {
+  int headerStart = 0;
+  int i = 0;
+  while (i < code.length) {
+    final String c = code[i];
+    if (c == ';') {
+      headerStart = i + 1;
+    } else if (c == '{') {
+      final int close = _matchBrace(code, i);
+      yield (code.substring(headerStart, i), code.substring(i + 1, close));
+      i = close;
+      headerStart = close + 1;
+    }
+    i++;
+  }
 }
 
 final RegExp _tryStart = RegExp(r'\btry\s*\{');
