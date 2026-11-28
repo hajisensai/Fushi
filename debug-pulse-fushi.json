@@ -1,12 +1,74 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T18:56:27Z",
+ "generatedAt": "2026-11-28T20:02:53Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
   "seq": 33116
  },
  "builds": [
+  {
+   "seq": 33142,
+   "version": "3.4.2",
+   "sha": null,
+   "unknown": true,
+   "publishedAt": "2026-11-28T19:03:53Z",
+   "testflight": false,
+   "baseSeq": null,
+   "prs": [],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "none"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
+  {
+   "seq": 33116,
+   "version": "3.4.2",
+   "sha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
+   "unknown": false,
+   "publishedAt": "2026-11-28T20:02:40Z",
+   "testflight": false,
+   "baseSeq": 33107,
+   "prs": [
+    4645
+   ],
+   "direct": [
+    {
+     "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
+     "subject": "chore(bugs): settle BUG number collisions on 9a147529a"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+    },
+    "macos": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+    },
+    "ios": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+    }
+   }
+  },
   {
    "seq": 33107,
    "version": "3.4.1",
@@ -93,7 +155,7 @@
    "unknown": false,
    "publishedAt": "2026-11-28T09:21:03Z",
    "testflight": true,
-   "baseSeq": 33039,
+   "baseSeq": 33024,
    "prs": [
     4612,
     4610,
@@ -111,34 +173,7 @@
     {
      "sha": "efce8c85a9068b88a8184b9abc8ad457a7f9618b",
      "subject": "chore(bugs): settle BUG number collisions on 09ad1eb30"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
     },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 33039,
-   "version": "3.4.0",
-   "sha": "09ad1eb307ef4ba5e3a562d74340a0f99807b7be",
-   "unknown": false,
-   "publishedAt": "2026-11-28T03:46:36Z",
-   "testflight": false,
-   "baseSeq": 33024,
-   "prs": [],
-   "direct": [
     {
      "sha": "09ad1eb307ef4ba5e3a562d74340a0f99807b7be",
      "subject": "test(interconnect): BUG-5606 测试守规：纯 Dart 测试改用 package:test，host 路由同步 IO 守卫改用 maskComments（合并后守卫批两红）"
@@ -185,38 +220,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
-  "headSeq": 33116,
-  "prs": [
-   4645
-  ],
-  "direct": [
-   {
-    "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
-    "subject": "chore(bugs): settle BUG number collisions on 9a147529a"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020255"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "4602": {
    "number": 4602,
