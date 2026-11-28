@@ -24,6 +24,7 @@
 ///                     | anki login --user u [--endpoint e] [--accept-ankiweb]（密码读 stdin）
 ///                     | anki logout [--discard-unsynced] | anki config '<json>'
 /// fushi_server ctl profiles [ls] | profiles share|rm <id>
+/// fushi_server ctl progress-only [ls] | progress-only rm <book|audiobook|video> <key> --yes
 /// fushi_server ctl p2p
 /// fushi_server ctl raw <GET|POST|PUT|DELETE> </api/admin/...> ['<json>']
 /// ```
@@ -252,6 +253,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  复习库换代（协议 3 → 新代）：状态与处置说明 / 开始或重跑 / 叫停
   srs retained [status] | delete --yes     旧版本保留副本：状态 / 立即删除（不可撤销）
   profiles [ls] | share|rm <id>
+  progress-only [ls] | rm <book|audiobook|video> <key> --yes
+                                           替已配对设备记着的、本机库里没有的条目的进度：
+                                           列出 / 删除一条（还留着它的设备下次同步会重建）
   backup [ls] | create [--no-documents] | rm <name>
                                            整机备份（落 <data>/backups/；下载走
                                            GET /api/admin/backups/<name>）
@@ -303,6 +307,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  Review library upgrade (protocol 3 -> current): state and advice / start or rerun / stop
   srs retained [status] | delete --yes     Old-version retained copy: state / delete now (cannot be undone)
   profiles [ls] | share|rm <id>
+  progress-only [ls] | rm <book|audiobook|video> <key> --yes
+                                           Progress kept for paired devices' items this server's library
+                                           lacks: list / delete one (a device that still has it recreates it)
   backup [ls] | create [--no-documents] | rm <name>
                                            Whole-machine backup (stored in <data>/backups/; download via
                                            GET /api/admin/backups/<name>)
@@ -1199,6 +1206,33 @@ _CtlRequest? _parseAction(
       }
       return usage('profiles [ls] | profiles share|rm <id>');
 
+    case 'progress-only':
+      switch (sub) {
+        case '' || 'ls':
+          return const _CtlRequest(
+            'GET',
+            '$_api/progress-only',
+            render: _renderProgressOnly,
+          );
+        case 'rm' when arg(0) != null && arg(1) != null:
+          // 删掉的记录在还留着这个条目的设备下次同步时会重建，但这台设备上的进度就此丢掉：要 --yes。
+          if (!(command['yes'] as bool)) {
+            return usage(
+              tr(
+                'progress-only rm <kind> <key> --yes（删除这条进度记录，确认请加 --yes）',
+                'progress-only rm <kind> <key> --yes (deletes this progress record; add --yes to confirm)',
+              ),
+            );
+          }
+          return _CtlRequest(
+            'DELETE',
+            '$_api/progress-only/${adminPathSegment(arg(0)!)}/${adminPathSegment(arg(1)!)}',
+          );
+      }
+      return usage(
+        'progress-only [ls] | progress-only rm <book|audiobook|video> <key> --yes',
+      );
+
     case 'backup':
       switch (sub) {
         case '' || 'ls':
@@ -1520,6 +1554,57 @@ void _renderBackups(Object? response, StringSink out) {
       );
     }
   }
+}
+
+/// `progress-only ls`：条数 / 上限，再每条一行「种类  键  位置  最后更新」。
+void _renderProgressOnly(Object? response, StringSink out) {
+  if (response is! Map) return _renderGeneric(response, out);
+  if (response['supported'] == false) {
+    out.writeln(
+      tr(
+        '本机的互联库服务不支持仅进度记录',
+        "This server's interconnect library service does not support progress-only records",
+      ),
+    );
+    return;
+  }
+  out.writeln(
+    tr(
+      '记录数 ${response['count']} / ${response['limit']}',
+      'Records: ${response['count']} / ${response['limit']}',
+    ),
+  );
+  final Object? records = response['records'];
+  if (records is! List || records.isEmpty) {
+    out.writeln(tr('  （空）', '  (empty)'));
+    return;
+  }
+  for (final Object? r in records) {
+    if (r is! Map) continue;
+    final Object? updated = r['updatedAtMs'];
+    final String when = updated is int
+        ? DateTime.fromMillisecondsSinceEpoch(updated).toIso8601String()
+        : '-';
+    out.writeln(
+      '  ${r['kind']}  ${r['key']}  ${progressOnlyPositionText(r)}  $when',
+    );
+  }
+}
+
+/// 一条 progress-only 记录的位置：书 `§<节序号> +<偏移>`（节序号从 1 数），有声书 / 视频 `h:mm:ss`。
+String progressOnlyPositionText(Map<Object?, Object?> record) {
+  if (record['kind'] == 'book') {
+    final Object? section = record['sectionIndex'];
+    final Object? offset = record['normCharOffset'];
+    return '§${section is int ? section + 1 : '-'} +${offset ?? '-'}';
+  }
+  final Object? ms = record['positionMs'];
+  if (ms is! int) return '-';
+  final int total = ms < 0 ? 0 : ms ~/ 1000;
+  final int h = total ~/ 3600;
+  final String m = (total % 3600 ~/ 60).toString().padLeft(h > 0 ? 2 : 1, '0');
+  final String sec = (total % 60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:$m:$sec' : '$m:$sec';
 }
 
 _Render _listRenderer(String key) => (Object? response, StringSink out) {

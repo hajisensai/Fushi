@@ -100,7 +100,11 @@ import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show SyncTombstoneKind, fushiDebugPrint, mimeTypeForFilePath;
+    show
+        ProgressOnlyPositionKind,
+        SyncTombstoneKind,
+        fushiDebugPrint,
+        mimeTypeForFilePath;
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
@@ -1502,6 +1506,9 @@ class FushiSyncServer {
     }
     if (reqPath == kBookProgressBatchPath) {
       return _handleLibraryBookProgressBatch(method);
+    }
+    if (reqPath == kProgressOnlyPositionsPath) {
+      return _handleProgressOnlyPositions(request, method);
     }
     if (reqPath == '/api/library/books' ||
         reqPath.startsWith('/api/library/books/')) {

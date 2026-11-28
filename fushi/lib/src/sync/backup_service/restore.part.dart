@@ -464,6 +464,10 @@ class BackupRestoreService {
         await db!.reconcileMusicServerDownloadsIntoLibrary(
           at: DateTime.now().millisecondsSinceEpoch,
         );
+        // 互联 host 的 progress-only 记录（v183）随本机回灌回来，而书 / 有声书 / 视频
+        // 换成了备份里的：同键的在这里收养进恢复后的真条目（不变式见
+        // FushiDatabase.adoptAllProgressOnlyRecords）。
+        await db!.adoptAllProgressOnlyRecords();
       });
       await db.customStatement('DETACH DATABASE devbak');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

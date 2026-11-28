@@ -23,6 +23,11 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_core/fushi_core.dart';
+export 'package:fushi_core/fushi_core.dart'
+    show
+        PositionPrefKeys,
+        audiobookPositionPrefKeys,
+        videoRemotePositionPrefKeys;
 import 'package:path/path.dart' as p;
 
 // ── 术语约定（命名统一轮审计词表）────────────────────────────────────────────
@@ -1985,50 +1990,9 @@ Map<String, RemoteBookInfo> remoteAudiobookOnlyCandidates({
 
 // ── 视频 ──────────────────────────────────────────────────────────────────────
 
-/// 播放断点 prefs 键「三件套」生成器：位置键、时间戳键、位置键→id 逆解析。
-///
-/// 视频（`video_remote_position_*`）与有声书（`audiobook_pos_*`）的断点键结构
-/// 完全同构——`<prefix><id>` 位置键（毫秒）、`<prefix>at_<id>` 时间戳键（epoch
-/// 毫秒）、以及从位置键反解 id（**必须排除更长前缀的时间戳键**，否则会把
-/// `<prefix>at_<id>` 误当成以 `at_` 开头的 id）。历史上两组三件套逐字复制（连
-/// 上述坑注释都是复制的），命名统一轮收口成本类；**键字符串逐字节不变**，由
-/// `position_pref_keys_guard_test.dart` 守卫锁死。
-class PositionPrefKeys {
-  const PositionPrefKeys(this.positionPrefix);
-
-  /// 位置键前缀（`video_remote_position_` / `audiobook_pos_`）。
-  final String positionPrefix;
-
-  /// 时间戳键前缀：`<positionPrefix>at_`。
-  String get atPrefix => '${positionPrefix}at_';
-
-  /// [id] 的位置键（值 = 断点毫秒）。
-  String positionKey(String id) => '$positionPrefix$id';
-
-  /// [id] 的「最后更新时间」键（值 = epoch 毫秒；LWW 冲突解决用，见
-  /// [resolvePositionLww]）。
-  String atKey(String id) => '$atPrefix$id';
-
-  /// [positionKey] 的逆：从位置键反解 id；时间戳键（更长前缀 [atPrefix]）、
-  /// 非本键空间、空 id 一律返回 null。
-  String? idFromPositionKey(String key) {
-    if (key.startsWith(atPrefix)) return null;
-    if (!key.startsWith(positionPrefix)) return null;
-    final String id = key.substring(positionPrefix.length);
-    return id.isEmpty ? null : id;
-  }
-}
-
-/// 视频远端断点三件套（TODO-559/653）。前缀冻结：`video_remote_position_`。
-const PositionPrefKeys videoRemotePositionPrefKeys = PositionPrefKeys(
-  'video_remote_position_',
-);
-
-/// 有声书断点三件套（BUG-471）。前缀冻结：`audiobook_pos_`（与
-/// `AudiobookRepository._kPositionMsKeyPrefix` 同公式）。
-const PositionPrefKeys audiobookPositionPrefKeys = PositionPrefKeys(
-  'audiobook_pos_',
-);
+// [PositionPrefKeys] / [videoRemotePositionPrefKeys] / [audiobookPositionPrefKeys] 住在
+// fushi_core（`position_pref_keys.dart`）：host 的进度入库收养（progress-only 记录搬进位置
+// 偏好）在 fushi_core 的入库单点里做，要同一份键公式。本库照旧导出它们。
 
 /// 视频远端断点位置 prefs key（TODO-559/653）——单一真相源，host service 与
 /// video_fushi_page `_remotePositionPrefKey` 共用同一公式。
@@ -2431,7 +2395,9 @@ enum LiveWriteResult {
   /// 无前置条件的旧口径 LWW 下，上报值被 host 已存的较新值胜过，未写。
   stale,
 
-  /// host 没有该条目（书 / 有声书不在库），未写。
+  /// host 没有该条目（书 / 有声书 / 视频不在库，也没有它的 progress-only 记录），未写。
+  /// 回执带 [kLiveProgressOnlyLimitReachedKey] = 是 client 要求建记录、但 host 记录数已到
+  /// [kProgressOnlyRecordLimit]。
   missing,
 
   /// 上报带的前置条件与 host 此刻的值不符（判定后对端又改过），未写；端点回 409。
@@ -2448,6 +2414,27 @@ const String kLiveExpectedPositionsKey = 'expectedPositionsMs';
 /// 书进度 `PUT` 请求体里的可选前置条件键：`[{sectionIndex, normCharOffset}, ...]`。
 const String kLiveExpectedBookProgressKey = 'expected';
 
+/// 书进度 / 有声书位置 / 视频位置 `PUT` 请求体里的可选键（bool）：host 库里没有这个条目时，
+/// 替 client 建一条 progress-only 记录（[ProgressOnlyHost]）。只有跑过合格判定的新 client
+/// 才发；旧 host 不认、照旧回 missing / 404。
+const String kLiveCreateProgressOnlyKey = 'createProgressOnly';
+
+/// live 写入回执里的可选键（bool，只在 true 时出现）：result 是 missing 是因为 host 的
+/// progress-only 记录已到 [kProgressOnlyRecordLimit]，不是 host 没这个条目。旧 client 不认，
+/// 照旧按 missing 处理。
+const String kLiveProgressOnlyLimitReachedKey = 'progressOnlyLimitReached';
+
+/// 解析 `PUT` 体里的 [kLiveCreateProgressOnlyKey]：缺省 / null → false；不是 bool → 抛
+/// [FormatException]（端点回 400）。
+bool parseLiveCreateProgressOnly(Object? raw) => switch (raw) {
+  null => false,
+  final bool v => v,
+  _ => throw const FormatException('createProgressOnly must be a bool'),
+};
+
+bool _limitReachedOf(Map<Object?, Object?> json) =>
+    json[kLiveProgressOnlyLimitReachedKey] == true;
+
 LiveWriteResult? _liveWriteResultOf(Object? raw) {
   if (raw is! String) return null;
   for (final LiveWriteResult r in LiveWriteResult.values) {
@@ -2462,16 +2449,21 @@ class LivePositionWriteOutcome {
     required this.result,
     required this.positionMs,
     required this.updatedAtMs,
+    this.progressOnlyLimitReached = false,
   });
 
   final LiveWriteResult result;
   final int positionMs;
   final int updatedAtMs;
 
+  /// 见 [kLiveProgressOnlyLimitReachedKey]。
+  final bool progressOnlyLimitReached;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'result': result.name,
     'positionMs': positionMs,
     'positionUpdatedAtMs': updatedAtMs,
+    if (progressOnlyLimitReached) kLiveProgressOnlyLimitReachedKey: true,
   };
 
   /// 解析失败（非 Map、缺字段、`result` 未知）返回 null，不抛；调用方按「未确认」处理。
@@ -2485,6 +2477,7 @@ class LivePositionWriteOutcome {
       result: result,
       positionMs: pos.toInt(),
       updatedAtMs: at.toInt(),
+      progressOnlyLimitReached: _limitReachedOf(json),
     );
   }
 }
@@ -2494,14 +2487,19 @@ class LiveBookProgressWriteOutcome {
   const LiveBookProgressWriteOutcome({
     required this.result,
     required this.current,
+    this.progressOnlyLimitReached = false,
   });
 
   final LiveWriteResult result;
   final RemoteBookProgress current;
 
+  /// 见 [kLiveProgressOnlyLimitReachedKey]。
+  final bool progressOnlyLimitReached;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'result': result.name,
     'progress': current.toJson(),
+    if (progressOnlyLimitReached) kLiveProgressOnlyLimitReachedKey: true,
   };
 
   /// 解析失败（非 Map、缺 `progress`、`result` 未知）返回 null，不抛。
@@ -2513,6 +2511,7 @@ class LiveBookProgressWriteOutcome {
     return LiveBookProgressWriteOutcome(
       result: result,
       current: RemoteBookProgress.fromJson(progress.cast<String, Object?>()),
+      progressOnlyLimitReached: _limitReachedOf(json),
     );
   }
 }
@@ -2520,6 +2519,10 @@ class LiveBookProgressWriteOutcome {
 /// 可选 host 能力：带结果回执与前置条件的 live 写入（BUG-4431）。与
 /// [MangaLibraryHost] 同范式，server 用 `is` 协商；没实现的 host 端点照旧回 200 空体、
 /// 不发 [kLiveWriteHeader]。
+///
+/// [createProgressOnly]（[kLiveCreateProgressOnlyKey]）：host 库里没有这个条目时是否替
+/// client 建 progress-only 记录。只有同时实现 [ProgressOnlyHost] 的 host 才看它；已有记录
+/// 的键不论它真假都照常更新（规则见 [ProgressOnlyHost]）。
 abstract interface class LivePositionWriteHost {
   /// [expectedPositionsMs] 非 null 时是前置条件：host 当前位置不在其中 →
   /// [LiveWriteResult.preconditionFailed]，不写。判定口径见 [resolveLivePositionWrite]。
@@ -2529,23 +2532,148 @@ abstract interface class LivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   });
 
-  /// 有声书版；host 无该有声书 → [LiveWriteResult.missing]。
+  /// 有声书版；host 无该有声书（也无它的记录）→ [LiveWriteResult.missing]。
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   });
 
-  /// 书进度版；host 无该书 → [LiveWriteResult.missing]。判定口径见
+  /// 书进度版；host 无该书（也无它的记录）→ [LiveWriteResult.missing]。判定口径见
   /// [resolveLiveBookProgressWrite]。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
+    bool createProgressOnly = false,
   });
+}
+
+// ── progress-only 记录（设计稿 docs/specs/2026-11-28-progress-only-books-design.md）──
+
+/// `/api/capabilities` 的 `liveLibrary` 里声明 [ProgressOnlyHost] 的能力位（书 / 有声书 /
+/// 视频三种）。老 host 无此位 → client 不把本机独有的有声书 / 视频算进进度 sweep，并在同步
+/// 报告里提示升级对端。
+const String kLiveLibraryProgressOnlyCapability = 'progressOnly';
+
+/// 一台 host 最多存多少条 progress-only 记录（三种合计，约 2 MB）。到了上限，新建请求回
+/// missing + [kLiveProgressOnlyLimitReachedKey]；已有记录照常更新。
+const int kProgressOnlyRecordLimit = 20000;
+
+/// 有声书 / 视频 progress-only 记录的批量读端点：`GET <path>?kind=audiobook|video` →
+/// `{"positions": {key: {"positionMs": int, "positionUpdatedAtMs": int}}}`。
+///
+/// 挂在新前缀上（与 [kBookProgressBatchPath] 同理）：老 host 落进 WebDAV 文件分支回 404，
+/// 不会把它当成某个条目的子路由。client 只在 host 报了 [kLiveLibraryProgressOnlyCapability]
+/// 时才请求。
+const String kProgressOnlyPositionsPath =
+    '/api/library/progress-only-positions';
+
+/// [kProgressOnlyPositionsPath] 回包里位置表的键。
+const String kProgressOnlyPositionsKey = 'positions';
+
+/// 管理页列出的一条 progress-only 记录的种类。
+enum ProgressOnlyRecordKind {
+  book('book'),
+  audiobook('audiobook'),
+  video('video');
+
+  const ProgressOnlyRecordKind(this.wireValue);
+
+  final String wireValue;
+
+  /// 播放位置表里对应的种类；书 → null（书记录在自己的表里）。
+  ProgressOnlyPositionKind? get positionKind => switch (this) {
+    ProgressOnlyRecordKind.book => null,
+    ProgressOnlyRecordKind.audiobook => ProgressOnlyPositionKind.audiobook,
+    ProgressOnlyRecordKind.video => ProgressOnlyPositionKind.video,
+  };
+
+  /// [wireValue] 的逆；不认识的值返回 null。
+  static ProgressOnlyRecordKind? fromWire(String? value) {
+    for (final ProgressOnlyRecordKind kind in ProgressOnlyRecordKind.values) {
+      if (kind.wireValue == value) return kind;
+    }
+    return null;
+  }
+}
+
+/// 管理页的一行：一条 progress-only 记录。书记录带 [sectionIndex] / [normCharOffset]，
+/// 有声书 / 视频记录带 [positionMs]。
+class ProgressOnlyRecordInfo {
+  const ProgressOnlyRecordInfo({
+    required this.kind,
+    required this.key,
+    required this.updatedAtMs,
+    required this.createdAtMs,
+    this.sectionIndex,
+    this.normCharOffset,
+    this.positionMs,
+  });
+
+  final ProgressOnlyRecordKind kind;
+
+  /// wire 身份（书键 / 有声书 bookKey / 视频 bookUid）。
+  final String key;
+  final int updatedAtMs;
+  final int createdAtMs;
+  final int? sectionIndex;
+  final int? normCharOffset;
+  final int? positionMs;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind.wireValue,
+    'key': key,
+    'updatedAtMs': updatedAtMs,
+    'createdAtMs': createdAtMs,
+    if (sectionIndex != null) 'sectionIndex': sectionIndex,
+    if (normCharOffset != null) 'normCharOffset': normCharOffset,
+    if (positionMs != null) 'positionMs': positionMs,
+  };
+}
+
+/// 可选 host 能力：替配对 client 记住 host 库里**没有**的条目的进度（progress-only 记录）。
+///
+/// 场景：同一本本地书 / 有声书 / 视频留在几台 client 上，host 不存文件。契约：
+/// - **只按请求建**：live 写入带 [kLiveCreateProgressOnlyKey] 才建记录（client 只对合格的
+///   本地内容条目发）；已有记录的键任何 client 都能更新。判定与真条目同一个函数
+///   （[resolveLiveBookProgressWrite] / [resolveLivePositionWrite]），前置条件照常生效。
+/// - **上限** [kProgressOnlyRecordLimit]：到了上限新建回 missing +
+///   [kLiveProgressOnlyLimitReachedKey]。
+/// - **收养**：真条目进了 host 库，记录在入库的同一事务里搬进真条目的进度并删掉（fushi_core
+///   `adoptProgressOnly*`），任何已提交状态下一个键不会两边都有。
+/// - **与删除无关**：client 删条目不碰记录，记录也不否决任何删除；不过期。只有管理页显式删除
+///   （[deleteProgressOnlyRecord]）或收养会让它消失。
+///
+/// 与 [MangaLibraryHost] 同范式：server 用 `is` 协商能力位 [kLiveLibraryProgressOnlyCapability]，
+/// 不实现的 host（含各测试替身）行为与从前一致。
+abstract interface class ProgressOnlyHost {
+  /// 记录总数上限（[kProgressOnlyRecordLimit]）。
+  int get progressOnlyRecordLimit;
+
+  /// [kind] 的全部播放位置记录：key → 位置（[kProgressOnlyPositionsPath]）。
+  Future<Map<String, ({int positionMs, int updatedAtMs})>>
+  getProgressOnlyPositions(ProgressOnlyPositionKind kind);
+
+  /// [kind] / [key] 这一条播放位置记录；没有 → null（视频位置端点在 host 没这个视频时用）。
+  Future<({int positionMs, int updatedAtMs})?> getProgressOnlyPosition(
+    ProgressOnlyPositionKind kind,
+    String key,
+  );
+
+  /// 全部记录（管理页），新改的在前。
+  Future<List<ProgressOnlyRecordInfo>> listProgressOnlyRecords();
+
+  /// 删掉一条记录（管理页，用户确认过）；返回是否真删了一行。
+  Future<bool> deleteProgressOnlyRecord(
+    ProgressOnlyRecordKind kind,
+    String key,
+  );
 }
 
 /// 解析位置 `PUT` 请求体的 [kLiveExpectedPositionsKey]：缺省 / null → null（不设

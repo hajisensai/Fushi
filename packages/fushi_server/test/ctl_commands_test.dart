@@ -447,6 +447,79 @@ void main() {
       expect(admin.seen.last.body, <String, Object?>{'confirm': true});
     });
 
+    test('progress-only：列出 / 删除要 --yes 才发，kind 与 key 都编码进路径', () async {
+      admin.nextBody = const <String, Object?>{
+        'supported': true,
+        'count': 2,
+        'limit': 20000,
+        'records': <Object?>[
+          <String, Object?>{
+            'kind': 'video',
+            'key': 'video/ep01',
+            'updatedAtMs': 1700000000000,
+            'createdAtMs': 1690000000000,
+            'positionMs': 3723000,
+          },
+          <String, Object?>{
+            'kind': 'book',
+            'key': '吾輩 上',
+            'updatedAtMs': 1690000000000,
+            'createdAtMs': 1690000000000,
+            'sectionIndex': 3,
+            'normCharOffset': 1200,
+          },
+        ],
+      };
+      expect(await ctl(<String>['progress-only']), 0, reason: '$err');
+      expect('$out', contains('2 / 20000'));
+      expect('$out', contains('video/ep01  1:02:03'));
+      expect('$out', contains('吾輩 上  §4 +1200'));
+      // 没有 --yes / 缺 key：用法错误，不发请求。
+      expect(
+        await ctl(<String>['progress-only', 'rm', 'video', 'video/ep01']),
+        64,
+      );
+      expect(await ctl(<String>['progress-only', 'rm', 'video', '--yes']), 64);
+      expect(await ctl(<String>['progress-only', 'nope']), 64);
+      admin.nextBody = const <String, Object?>{'ok': true};
+      expect(
+        await ctl(<String>[
+          'progress-only',
+          'rm',
+          'video',
+          'video/ep01',
+          '--yes',
+        ]),
+        0,
+      );
+      expect(
+        admin.seen.map((_Seen s) => '${s.method} ${s.path}').toList(),
+        <String>[
+          'GET /api/admin/progress-only',
+          'DELETE /api/admin/progress-only/video/video%2Fep01',
+        ],
+      );
+    });
+
+    test('progress-only 位置格式：书节序号从 1 数，媒体不足一小时 m:ss', () {
+      expect(
+        progressOnlyPositionText(<String, Object?>{
+          'kind': 'book',
+          'sectionIndex': 0,
+          'normCharOffset': 0,
+        }),
+        '§1 +0',
+      );
+      expect(
+        progressOnlyPositionText(<String, Object?>{
+          'kind': 'audiobook',
+          'positionMs': 61000,
+        }),
+        '1:01',
+      );
+      expect(progressOnlyPositionText(<String, Object?>{'kind': 'video'}), '-');
+    });
+
     test('未知动作 / 空动作 = 用法错误，不发请求', () async {
       expect(await ctl(<String>[]), 64);
       expect(await ctl(<String>['nope']), 64);

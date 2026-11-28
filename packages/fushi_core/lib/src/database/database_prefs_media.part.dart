@@ -562,6 +562,9 @@ mixin _FushiDbPrefsMedia
 
   /// 保证 [bookKey] 有一行 audiobooks；已存在则**原样不动**（不覆盖任何列）。
   /// NOT NULL 的 alignment 两列新建时填空串，等 [patchAudiobook] 写真值。
+  ///
+  /// 新建行时同事务收养互联 host 替 client 记着的这本有声书的 progress-only 断点
+  /// （v183，[adoptProgressOnlyAudiobooks]）。
   Future<void> ensureAudiobookRow(String bookKey) => transaction(() async {
     final AudiobookRow? existing = await (select(
       audiobooks,
@@ -574,7 +577,15 @@ mixin _FushiDbPrefsMedia
         alignmentPath: '',
       ),
     );
+    await adoptProgressOnlyAudiobooks(bookKey: bookKey);
   });
+
+  /// 把键已是 `audiobooks.bookKey` 的 progress-only 有声书记录搬进断点偏好（实现在
+  /// `_FushiDbProgressOnly`；在这里声明，入库单点才能在自己的事务里调）。
+  Future<void> adoptProgressOnlyAudiobooks({String? bookKey});
+
+  /// 把键已是 `video_books.bookUid` 的 progress-only 视频记录搬进断点偏好（同上）。
+  Future<void> adoptProgressOnlyVideos({String? bookUid});
 
   /// 局部更新 srt_books（按 uid）：**只写 [patch] 里 present 的列**。
   /// 返回受影响行数（0 = 该 uid 尚无行）。
@@ -600,12 +611,19 @@ mixin _FushiDbPrefsMedia
   /// `bookUid`、标题只是显示名（用户改名直写本列），所以在写入单点清洗，导入 / 来源
   /// 扫描 / 下载管线 / 互联登记的每条路径都一样；存量行由 v172 迁移清过一次。用户
   /// 改名走 [updateVideoBookTitle]，原样写、不清洗。
+  ///
+  /// 写入与「收养互联 host 替 client 记着的这条视频的 progress-only 断点」（v183，
+  /// [adoptProgressOnlyVideos]）同一事务。
   Future<void> upsertVideoBook(VideoBooksCompanion input) async {
     final VideoBooksCompanion vb = input.title.present
         ? input.copyWith(
             title: Value<String>(cleanImportedTitle(input.title.value)),
           )
         : input;
+    await transaction(() => _upsertVideoBookInTx(vb));
+  }
+
+  Future<void> _upsertVideoBookInTx(VideoBooksCompanion vb) async {
     await into(videoBooks).insert(
       vb.localAddedAt.present
           ? vb
@@ -620,6 +638,7 @@ mixin _FushiDbPrefsMedia
     // 删除传播：重新加入同 bookUid 的视频清除其 sync 删除墓碑（防误判待删）。
     if (vb.bookUid.present) {
       await clearSyncDeletionTombstone('video', vb.bookUid.value);
+      await adoptProgressOnlyVideos(bookUid: vb.bookUid.value);
     }
   }
 

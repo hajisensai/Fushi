@@ -48,6 +48,7 @@ import 'package:fushi_server/src/admin/admin_srs.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
+import 'package:fushi_server/src/admin/admin_progress_only.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
@@ -151,6 +152,12 @@ class AdminApi {
     uploads: uploads,
   );
 
+  /// progress-only 记录端点（`/api/admin/progress-only*`，见 admin_progress_only.dart）：
+  /// 与互联推送同一个库服务实例。
+  late final AdminProgressOnly progressOnly = AdminProgressOnly(
+    () => ctx.host.libraryService,
+  );
+
   Future<shelf.Response> _route(
     String method,
     String path,
@@ -171,6 +178,11 @@ class AdminApi {
     if (path == kAdminDictionariesPath ||
         path.startsWith('$kAdminDictionariesPath/')) {
       final shelf.Response? r = await dictionaries.route(method, path, request);
+      if (r != null) return r;
+    }
+    if (path == kAdminProgressOnlyPath ||
+        path.startsWith('$kAdminProgressOnlyPath/')) {
+      final shelf.Response? r = await progressOnly.route(method, path, request);
       if (r != null) return r;
     }
     switch ((method, path)) {

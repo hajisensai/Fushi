@@ -1193,7 +1193,7 @@ void main() {
       }
     });
 
-    test('/position 闸门：未知 id 与越界集下标仍 404，界内集下标可写', () async {
+    test('/position 闸门：未知 id 不写脏（missing 回执）、越界集下标仍 404，界内集下标可写', () async {
       final File ep0 = File(p.join(work.path, 'ep0.mp4'))
         ..writeAsBytesSync(<int>[0]);
       await hostDb.upsertVideoBook(
@@ -1239,7 +1239,17 @@ void main() {
         }
       }
 
-      expect(await put('video%2Fno-such'), 404);
+      // host 库里没有的视频：整条（第 0 集）交给 progress-only 记录，没请求建记录 →
+      // 200 + missing 回执，照样不写脏 prefs、不建记录。
+      expect(await put('video%2Fno-such'), 200);
+      expect(
+        await hostDb.getPrefTyped<int>(
+          videoRemotePositionEpisodePrefKey('video/no-such', 0),
+          0,
+        ),
+        0,
+      );
+      expect(await hostDb.countProgressOnlyRecords(), 0);
       expect(await put('video%2Fseries', episode: 5), 404);
       expect(
         await hostDb.getPrefTyped<int>(

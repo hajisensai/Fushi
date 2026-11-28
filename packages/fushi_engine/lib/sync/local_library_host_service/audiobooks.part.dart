@@ -265,6 +265,11 @@ mixin _LocalLibraryHostAudiobooks
   @override
   Future<bool> audiobookExists(String identity) async {
     _assertSafeName(identity);
+    return _audiobookRowExists(identity);
+  }
+
+  /// [audiobookExists] 去掉名字校验的那一半（断点读写用，键可能是任意 client 上报的）。
+  Future<bool> _audiobookRowExists(String identity) async {
     if (await _db.getAudiobookByBookKey(identity) != null) return true;
     // 纯 SRT standalone：无 Audiobooks 行，按 uid 查 SrtBooks。
     return await _db.getSrtBookByUid(identity) != null;
@@ -359,10 +364,22 @@ mixin _LocalLibraryHostAudiobooks
   /// 向后兼容：旧数据只写位置不写时间戳，缺时间戳时记 0，被任何带时间戳的对端进度
   /// 在 [resolvePositionLww] 中盖过——既能读出旧本机播放位置，又不让无时间戳
   /// 旧值盖过更新的对端进度。
+  ///
+  /// host 库里没有这本有声书、但有它的 progress-only 记录（[ProgressOnlyHost]）时回记录；
+  /// 没有记录照旧读断点偏好（收养不变式保证有真条目时不会还有记录）。
   @override
   Future<({int positionMs, int updatedAtMs})> getAudiobookPosition(
     String bookKey,
   ) async {
+    if (!await _audiobookRowExists(bookKey)) {
+      final ProgressOnlyPositionRow? record = await _db.getProgressOnlyPosition(
+        ProgressOnlyPositionKind.audiobook,
+        bookKey,
+      );
+      if (record != null) {
+        return (positionMs: record.positionMs, updatedAtMs: record.updatedAt);
+      }
+    }
     final int pos = await _db.getPrefTyped<int>(
       audiobookPositionPrefKey(bookKey),
       0,
@@ -390,26 +407,19 @@ mixin _LocalLibraryHostAudiobooks
   /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
   /// 不写孤儿 `audiobook_pos_` pref（与视频「视频不存在不写脏」、书「书不存在不写
   /// 孤儿行」同语义）。判定口径只在 [resolveLivePositionWrite] 一处。
+  ///
+  /// host 库里没有这本有声书时写它的 progress-only 记录：已有就照常更新；没有且
+  /// [createProgressOnly] → 新建（受上限约束）；否则 missing（规则见 [ProgressOnlyHost]）。
   @override
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
     final String bookKey = identity;
-    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏 prefs）。
-    // srt-backed 按 bookKey 查 Audiobooks；纯 SRT standalone 按 uid 查 SrtBooks。
-    // 进度 pref key = audiobook_pos_<identity>：standalone 的 identity=uid 恰为
-    // SrtBook 进度键，故写穿即写到正确命名空间。
-    if (await _db.getAudiobookByBookKey(bookKey) == null &&
-        await _db.getSrtBookByUid(bookKey) == null) {
-      return const LivePositionWriteOutcome(
-        result: LiveWriteResult.missing,
-        positionMs: 0,
-        updatedAtMs: 0,
-      );
-    }
+    await _ensureProgressOnlyAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -418,6 +428,23 @@ mixin _LocalLibraryHostAudiobooks
     late LivePositionWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
+        // host 库不存在该有声书 → progress-only 记录（防任意 client 上报任意 key
+        // 写脏 prefs）。srt-backed 按 bookKey 查 Audiobooks；纯 SRT standalone 按
+        // uid 查 SrtBooks。进度 pref key = audiobook_pos_<identity>：standalone 的
+        // identity=uid 恰为 SrtBook 进度键，故写穿即写到正确命名空间。
+        if (!await _audiobookRowExists(bookKey)) {
+          outcome = await _putProgressOnlyPosition(
+            ProgressOnlyPositionKind.audiobook,
+            bookKey,
+            positionMs: positionMs,
+            updatedAtMs: updatedAtMs,
+            expectedPositionsMs: expectedPositionsMs,
+            createProgressOnly: createProgressOnly,
+          );
+          return;
+        }
+        // 正常为空操作：万一有漏收养的记录，先并进断点偏好再判定。
+        await _db.adoptProgressOnlyAudiobooks(bookKey: bookKey);
         final ({int positionMs, int updatedAtMs}) current =
             await getAudiobookPosition(bookKey);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。

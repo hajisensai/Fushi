@@ -29,13 +29,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   /// `.mpls`、DVD title）——路径本身不装媒体字节，整卷 `.mpls` 只是几百字节的索引，
   /// 分集与 DVD title 是虚拟路径（三者合起来就是 [videoPathLacksSingleMediaFile]）；
   /// 多集播放列表（`playlistJson` 非空）——单文件资产模型装不下多集（多集上传是
-  /// 后续批的接缝，见 §2.6 seam）。
-  bool _isUploadableLocalVideo(VideoBookRow v) {
-    if (v.streamSpecJson != null) return false;
-    if (v.playlistJson != null) return false;
-    if (videoPathLacksSingleMediaFile(v.videoPath)) return false;
-    return true;
-  }
+  /// 后续批的接缝，见 §2.6 seam）。判据与 progress-only 共用 [isSingleFileLocalVideo]。
+  bool _isUploadableLocalVideo(VideoBookRow v) => isSingleFileLocalVideo(v);
 
   /// 互联视频播放进度 live 双向同步（TODO-767 + TODO-816）。
   ///
@@ -119,20 +114,52 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     for (final RemoteVideoInfo info in hostList) {
       hostById[info.id] = info;
     }
-    if (hostById.isEmpty) return;
+    // host 没有、但可以请 host 记 progress-only 记录的本地单文件视频（只记整条）：host
+    // 支持就把它们并进本轮，从批量读出的记录取 host 侧（设计稿 2026-11-28 §6.2）。
+    final List<VideoBookRow> progressOnlyCandidates = <VideoBookRow>[
+      for (final VideoBookRow video in localRows)
+        if (progressOnlyEligibleVideo(video) &&
+            !hostById.containsKey(video.bookUid))
+          video,
+    ];
+    final Map<String, PlaybackPosition>? progressOnly =
+        await _progressOnlyPositionsForSweep(
+          report,
+          backend,
+          kind: ProgressOnlyPositionKind.video,
+          errorLabel: 'live video progress',
+          candidates: <String>{
+            for (final VideoBookRow video in progressOnlyCandidates)
+              video.bookUid,
+          },
+          localProgress: <String>{
+            for (final VideoBookRow video in progressOnlyCandidates)
+              if (_hasPlaybackProgress(
+                InterconnectPlaybackPositionSync.positionFromPrefs(
+                  PlaybackPositionKind.video,
+                  video.bookUid,
+                  prefs: allPrefs,
+                  rowPositionMs: video.lastPositionMs,
+                ),
+              ))
+                video.bookUid,
+          },
+        );
+    if (hostById.isEmpty && progressOnly == null) return;
 
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
           backend: backend,
           kind: PlaybackPositionKind.video,
+          progressOnlyKeys: progressOnly?.keys.toSet() ?? const <String>{},
         );
     await _syncPositionsLive(
       report,
       sync: sync,
       errorLabel: 'live video progress',
       localKeys: localUids,
-      hostKeys: hostById.keys.toSet(),
+      hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String uid) {
         final String? title = hostById[uid]?.title;
         return title == null || title.isEmpty ? uid : title;
@@ -144,8 +171,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         prefs: allPrefs,
         rowPositionMs: rowPositionByUid[uid],
       ),
-      // host 清单条目已带 positionMs / positionUpdatedAtMs，无需逐视频 GET。
+      // host 清单条目已带 positionMs / positionUpdatedAtMs，无需逐视频 GET；
+      // progress-only 记录取上面那次批量读。
       readHost: (String uid) async {
+        final PlaybackPosition? record = progressOnly?[uid];
+        if (record != null) return record;
         final RemoteVideoInfo info = hostById[uid]!;
         return (
           positionMs: info.positionMs,

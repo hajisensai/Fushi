@@ -46,6 +46,7 @@ import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
@@ -566,6 +567,21 @@ class SyncRunReport {
   bool hasPeerGap(SyncPeerGapDimension dimension) =>
       peerGaps.any((SyncPeerGap g) => g.dimension == dimension);
 
+  /// 本轮 host 以「progress-only 记录已满」拒建过记录（`progressOnlyLimitReached`，设计稿
+  /// 2026-11-28 progress-only §6.3）。类型留给 UI：手动同步摘要据此提示去 host 清理。
+  bool progressOnlyLimitReached = false;
+
+  /// 记一次「host 的 progress-only 记录已满」：每轮只记一条 [errors] 行
+  /// （[kSyncProgressOnlyLimitReachedMessage]，任务面板经 `localizedSyncTaskError`
+  /// 换成本地化说明）。
+  void noteProgressOnlyLimitReached() {
+    if (progressOnlyLimitReached) return;
+    progressOnlyLimitReached = true;
+    (errors as _ObservedErrorList).addFailure(
+      const SyncFailure.raw(kSyncProgressOnlyLimitReachedMessage),
+    );
+  }
+
   /// 本轮已经按能力位判过的维度——不论判下来记没记、能力表读没读到。同一维度在
   /// 一轮里可能走不通很多次（删除推送逐条墓碑），判定与「能力表读不到」的错误行
   /// 每轮每维度都只该出一次（`_notePeerGapLive`）。
@@ -671,6 +687,8 @@ class SyncRunReport {
     for (final SyncPeerGap g in other.peerGaps) {
       if (!hasPeerGap(g.dimension)) peerGaps.add(g);
     }
+    progressOnlyLimitReached =
+        progressOnlyLimitReached || other.progressOnlyLimitReached;
     conflicts.addAll(other.conflicts);
     deletionCandidates.addAll(other.deletionCandidates);
     // 逐槽位取 max：两条通道的复核时刻各归各的轴，绝不折成一个标量（那会用一条

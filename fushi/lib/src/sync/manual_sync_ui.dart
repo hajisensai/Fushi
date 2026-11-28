@@ -16,6 +16,8 @@ import 'package:fushi/src/sync/sync_conflict_prompter.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_peer_gap_ui.dart'
+    show syncProgressOnlyLimitReachedLine;
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -79,6 +81,10 @@ String summarizeSyncReport(SyncRunReport r) {
   // 降级同步的维度（[SyncPeerGapDimension.degraded]）照样同步了，不能算进「没同步」。
   final String? peerOutdated = _peerOutdatedSummary(r.peerGaps);
   if (peerOutdated != null) failed = '$failed · $peerOutdated';
+  // progress-only 记录满了不是网络抖动：要去 host 清理旧条目，直说。
+  if (r.progressOnlyLimitReached) {
+    failed = '$failed · ${syncProgressOnlyLimitReachedLine()}';
+  }
   // BUG-1324：鉴权类失败不能和网络抖动一样只计进「N 项失败」——那句话里
   // 没有任何可操作信息。「凭据不被接受」要说去重新登录；「服务端拒绝」要把
   // 服务端给的原因原样摆出来，并说明这不是登录问题（否则用户会去反复重配

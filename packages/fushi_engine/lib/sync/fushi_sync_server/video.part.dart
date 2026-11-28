@@ -621,13 +621,35 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       // prefs。与 /playback 同口径只认 DB 行，不用 [resolveVideoFile]——网络流书 /
       // `.strm` 行 host 没有媒体字节、resolveVideoFile 恒 null，旧闸门让它们的
       // 进度推不回 host（BUG-3875）；host 网络盘掉线时本地文件行也同样被误拒。
-      if (!await svc.videoExists(positionId, episodeIndex: episodeIndex)) {
+      //
+      // 例外（progress-only 记录，[ProgressOnlyHost]）：host 没有这条视频时，整条（第 0 集）
+      // 的断点读写交给记录——GET 有记录就回记录、没有照旧 404；PUT 交给
+      // [LivePositionWriteHost.putVideoPositionChecked]，由它按「已有照常更新 / 带
+      // createProgressOnly 才新建 / 否则 missing」回执。
+      final bool exists = await svc.videoExists(
+        positionId,
+        episodeIndex: episodeIndex,
+      );
+      final Object progressOnlyHost = svc;
+      if (!exists &&
+          (episodeIndex > 0 ||
+              progressOnlyHost is! ProgressOnlyHost ||
+              progressOnlyHost is! LivePositionWriteHost)) {
         return shelf.Response.notFound('Video not found');
       }
       switch (method) {
         case 'GET':
-          final ({int positionMs, int updatedAtMs}) p = await svc
-              .getVideoPosition(positionId, episodeIndex: episodeIndex);
+          final ({int positionMs, int updatedAtMs})? p = exists
+              ? await svc.getVideoPosition(
+                  positionId,
+                  episodeIndex: episodeIndex,
+                )
+              : await (progressOnlyHost as ProgressOnlyHost)
+                    .getProgressOnlyPosition(
+                      ProgressOnlyPositionKind.video,
+                      positionId,
+                    );
+          if (p == null) return shelf.Response.notFound('Video not found');
           return jsonResponse(<String, dynamic>{
             'positionMs': p.positionMs,
             'positionUpdatedAtMs': p.updatedAtMs,
@@ -655,9 +677,13 @@ extension _FushiSyncServerVideo on FushiSyncServer {
             return shelf.Response(200);
           }
           final List<int>? expected;
+          final bool createProgressOnly;
           try {
             expected = parseLiveExpectedPositionsMs(
               json[kLiveExpectedPositionsKey],
+            );
+            createProgressOnly = parseLiveCreateProgressOnly(
+              json[kLiveCreateProgressOnlyKey],
             );
           } on FormatException catch (e) {
             return shelf.Response(400, body: e.message);
@@ -669,6 +695,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
                 updatedAtMs,
                 episodeIndex: episodeIndex,
                 expectedPositionsMs: expected,
+                createProgressOnly: createProgressOnly,
               );
           return _liveWriteResponse(outcome.result, outcome.toJson());
         default:

@@ -129,6 +129,9 @@ main .card .empty-state{background:none;padding:16px 8px}
 .dict-lang{min-width:168px;max-width:240px}
 input.dict-lang-other{width:168px;height:40px}
 input.dict-name-edit{width:min(320px,100%);height:36px}
+/* 仅进度记录：条目键可能很长（路径式 / CJK），任意处断行 */
+.po-key{overflow-wrap:anywhere;word-break:break-word}
+.po-kind{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 /* 日志 */
 pre{margin:12px 0 0;background:var(--md-sys-color-surface-container-lowest);border-radius:var(--md-sys-shape-corner-medium);padding:14px;overflow:auto;max-height:65vh;font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;color:var(--md-sys-color-on-surface-variant)}
 .lv-error{color:var(--md-sys-color-error)}
@@ -170,6 +173,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <button class="nav-item" data-s="libraries"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="folder"></span></span><span class="nav-label">库</span></button>
 <button class="nav-item" data-s="upload"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="cloud_upload"></span></span><span class="nav-label">上传</span></button>
 <button class="nav-item" data-s="dictionaries"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="dictionary"></span></span><span class="nav-label">词典</span></button>
+<button class="nav-item" data-s="progress"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="update"></span></span><span class="nav-label">仅进度记录</span></button>
 <div class="nav-group-label">获取</div>
 <button class="nav-item" data-s="jobs"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="task_alt"></span></span><span class="nav-label">任务</span></button>
 <button class="nav-item" data-s="downloads"><span class="nav-indicator"><span class="msr-slot" data-fushi-icon="download"></span></span><span class="nav-label">下载</span></button>
@@ -258,6 +262,13 @@ main{grid-column:1;padding:4px 16px 48px}
 <h3 class="kit-section-title">试查</h3>
 <div class="card"><div class="action-row"><input type="text" id="dict-q" placeholder="食べた" style="flex:1 1 200px;height:40px"><button class="primary-button" id="btn-dict-q"><span class="msr-slot" data-fushi-icon="search"></span>查词</button></div></div>
 <div id="dict-results"></div>
+</section>
+
+<section id="s-progress">
+<div class="card"><div class="card-head"><div class="card-head-copy"><h2 class="kit-title-medium">仅进度记录</h2><p class="kit-supporting" id="po-count"></p></div><button class="text-button" id="btn-po-refresh"><span class="msr-slot" data-fushi-icon="refresh"></span>刷新</button></div>
+<div id="po-list"><div class="skeleton"></div></div></div>
+<p class="note">已配对设备上有、本机库里没有的书、有声书与视频，本机替它们记着阅读 / 播放进度，几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。</p>
+<p class="note">删除只清掉本机这一条记录；仍留着这个条目的设备下次同步进度时会重新建立。</p>
 </section>
 
 <section id="s-jobs">
@@ -422,7 +433,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 const fmtBytes = (n) => { n = Number(n||0); const u=['B','KB','MB','GB','TB']; let i=0; while(n>=1024&&i<u.length-1){n/=1024;i++;} return n.toFixed(i?1:0)+' '+u[i]; };
 const fmtTime = (v) => { if(!v) return ''; const d = typeof v==='number'? new Date(v): new Date(v); return isNaN(d)? String(v): d.toLocaleString(LANG==='en'?'en':'zh-CN'); };
 // 页面里的语义名 → Material Symbols（共享库 icons.js）。动态插入的节点由下面的 MutationObserver 统一填图标、换下拉。
-const ICON = {status:'dashboard', pairing:'link', libraries:'folder', upload:'upload', jobs:'task_alt', downloads:'download', subscriptions:'rss_feed', models:'memory', ai:'auto_awesome', anki:'layers', srs:'school', settings:'settings', logs:'receipt_long', refresh:'refresh', warn:'warning', help:'help', device:'devices', video:'movie', book:'book', manga:'auto_stories', audio:'headphones', empty:'inbox', chevron:'chevron_right', dictionaries:'dictionary', edit:'edit', up:'arrow_upward', down:'arrow_downward', search:'search', more:'more_vert', add:'add'};
+const ICON = {status:'dashboard', pairing:'link', libraries:'folder', upload:'upload', jobs:'task_alt', downloads:'download', subscriptions:'rss_feed', models:'memory', ai:'auto_awesome', anki:'layers', srs:'school', settings:'settings', logs:'receipt_long', refresh:'refresh', warn:'warning', help:'help', device:'devices', video:'movie', book:'book', manga:'auto_stories', audio:'headphones', empty:'inbox', chevron:'chevron_right', dictionaries:'dictionary', progress:'update', edit:'edit', up:'arrow_upward', down:'arrow_downward', search:'search', more:'more_vert', add:'add'};
 const icon = (name, cls) => `<span class="msr-slot${cls?' '+cls:''}" data-fushi-icon="${ICON[name]||name}"></span>`;
 function enhance(root){ try{ window.fushiIcons && fushiIcons.hydrate(root); }catch(e){ console.warn('icons', e); } try{ window.fushiGlassSelect && fushiGlassSelect.enhanceAll(root); }catch(e){ console.warn('select', e); } }
 // 以变动的父节点为根：hydrate 只查后代，直接插进来的图标位本身也要算上。
@@ -522,6 +533,7 @@ function go(s, push){
   const b = navButtons.find(x=>x.dataset.s===s); if(!b) return;
   current=s;
   if (s==='dictionaries') dictsLoaded=false;
+  if (s==='progress') poLoaded=false;
   navButtons.forEach(x=>{ if(x===b) x.setAttribute('aria-current','page'); else x.removeAttribute('aria-current'); });
   document.querySelectorAll('main section').forEach(sec=>sec.classList.toggle('on', sec.id==='s-'+s));
   $('#page-title').textContent = b.querySelector('.nav-label').textContent;
@@ -1422,6 +1434,36 @@ function renderDictionaries(r){
     const r2 = await del('dictionaries/'+encodeURIComponent(b.dataset.drm)); toast(T('已删除')); renderDictionaries(r2);
   }));
 }
+// ── 仅进度记录 ──
+// 清单最多两万条：只在进页 / 刷新 / 删除后拉，不跟 2.5 秒轮询。条目键可含 CJK、空格、`/`：进 HTML 一律 esc，
+// 进请求路径一律 encodeURIComponent（`video/ep01` 的 `/` 编成 %2F，服务端只按第一个 `/` 切 kind）。
+let poLoaded=false;
+const PO_KIND = {book:[T('书'),'book'], audiobook:[T('有声书'),'audio'], video:[T('视频'),'video']};
+// 毫秒 → h:mm:ss（不足一小时 m:ss）。
+const fmtClock = (ms) => { const t=Math.max(0, Math.floor(Number(ms||0)/1000)); const h=Math.floor(t/3600), m=Math.floor(t%3600/60), sec=t%60; const pad=(n)=>String(n).padStart(2,'0'); return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`; };
+const poPosition = (r) => r.kind==='book' ? T('第 {0} 节 · 偏移 {1}', Number(r.sectionIndex||0)+1, r.normCharOffset??0) : fmtClock(r.positionMs);
+async function loadProgressOnly(){ renderProgressOnly(await api('progress-only')); }
+function renderProgressOnly(r){
+  poLoaded=true;
+  const list=$('#po-list');
+  if (!r.supported){ $('#po-count').textContent=''; list.innerHTML=empty(T('本机的互联库服务不支持仅进度记录')); return; }
+  $('#po-count').textContent = T('记录数 {0} / {1}', r.count, r.limit);
+  const rows = r.records||[];
+  if (!rows.length){ list.innerHTML=empty(T('还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里'), 'progress'); return; }
+  const H = {kind:T('类型'), key:T('条目'), pos:T('位置'), upd:T('最后更新'), created:T('建立于')};
+  list.innerHTML = `<table class="data-table is-responsive"><tr class="is-head"><th>${esc(H.kind)}</th><th>${esc(H.key)}</th><th>${esc(H.pos)}</th><th>${esc(H.upd)}</th><th>${esc(H.created)}</th><th></th></tr>${rows.map(x=>{ const [label, ic]=PO_KIND[x.kind]||[x.kind,'help']; return `<tr>
+      <td data-label="${esc(H.kind)}"><span class="po-kind">${icon(ic)}${esc(label)}</span></td>
+      <td data-label="${esc(H.key)}"><span class="mono po-key">${esc(x.key)}</span></td>
+      <td class="small" data-label="${esc(H.pos)}">${esc(poPosition(x))}</td>
+      <td class="small" data-label="${esc(H.upd)}">${esc(fmtTime(x.updatedAtMs))}</td>
+      <td class="small" data-label="${esc(H.created)}">${esc(fmtTime(x.createdAtMs))}</td>
+      <td>${iconBtn('delete', T('删除'), `data-po-kind="${esc(x.kind)}" data-po-key="${esc(x.key)}"`, true)}</td></tr>`; }).join('')}</table>`;
+  list.querySelectorAll('[data-po-key]').forEach(b=>b.onclick=guard(async()=>{
+    if(!await ask(T('删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。', b.dataset.poKey), true)) return;
+    await del('progress-only/'+encodeURIComponent(b.dataset.poKind)+'/'+encodeURIComponent(b.dataset.poKey)); toast(T('已删除')); await loadProgressOnly();
+  }));
+}
+$('#btn-po-refresh').onclick = guard(async()=>{ await loadProgressOnly(); toast(T('已刷新')); });
 // 导入：PUT 整个文件（XHR 才有上传进度），文件名放 ?filename= 让服务端按扩展名认格式。
 function uploadDictionary(file, onProgress){
   return new Promise((resolve, reject)=>{
@@ -1483,7 +1525,7 @@ document.querySelectorAll('input[name="log-lv"]').forEach(x=>x.onchange=renderLo
 $('#btn-log-refresh').onclick = guard(loadLogs);
 
 // ── 轮询 ──
-const loaders = {status:loadStatus, pairing:loadPairing, libraries:loadLibraries, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(false); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(!settingsCache) await loadSettings(); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
+const loaders = {status:loadStatus, pairing:loadPairing, libraries:loadLibraries, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, progress:async()=>{ if(!poLoaded) await loadProgressOnly(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(false); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(!settingsCache) await loadSettings(); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
 let busy=false;
 async function refresh(){ if(busy) return; busy=true; try{ await loaders[current](); }catch(e){ console.warn(e); } finally{ busy=false; } }
 const startPage = location.hash.slice(1);

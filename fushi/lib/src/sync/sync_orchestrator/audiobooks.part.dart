@@ -21,8 +21,9 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     InterconnectSyncBackend backend,
   ) async {
     // 同步基底：本地 Audiobooks 行 ∪ 本地有 audiobook_pos_<key> prefs 的 bookKey。
+    final List<AudiobookRow> audiobookRows = await _db.getAllAudiobooks();
     final Set<String> localKeys = <String>{
-      for (final AudiobookRow ab in await _db.getAllAudiobooks()) ab.bookKey,
+      for (final AudiobookRow ab in audiobookRows) ab.bookKey,
     };
     final Map<String, String> allPrefs = await _db.getAllPrefs();
     for (final String key in allPrefs.keys) {
@@ -45,13 +46,41 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               in await backend.listRemoteAudiobooks())
             if (info.identity.isNotEmpty) info.identity: info,
         };
-    if (hostById.isEmpty) return;
+    // host 没有、但可以请 host 记 progress-only 记录的本地有声书：host 支持就把它们并进
+    // 本轮，从批量读出的记录取 host 侧（设计稿 2026-11-28 §6.2）。
+    final Set<String> progressOnlyCandidates = <String>{
+      for (final AudiobookRow ab in audiobookRows)
+        if (progressOnlyEligibleAudiobook(ab) &&
+            !hostById.containsKey(ab.bookKey))
+          ab.bookKey,
+    };
+    final Map<String, PlaybackPosition>? progressOnly =
+        await _progressOnlyPositionsForSweep(
+          report,
+          backend,
+          kind: ProgressOnlyPositionKind.audiobook,
+          errorLabel: 'live audiobook progress',
+          candidates: progressOnlyCandidates,
+          localProgress: <String>{
+            for (final String key in progressOnlyCandidates)
+              if (_hasPlaybackProgress(
+                InterconnectPlaybackPositionSync.positionFromPrefs(
+                  PlaybackPositionKind.audiobook,
+                  key,
+                  prefs: allPrefs,
+                ),
+              ))
+                key,
+          },
+        );
+    if (hostById.isEmpty && progressOnly == null) return;
 
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
           backend: backend,
           kind: PlaybackPositionKind.audiobook,
+          progressOnlyKeys: progressOnly?.keys.toSet() ?? const <String>{},
         );
     await _syncPositionsLive(
       report,
@@ -62,14 +91,17 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           sync.localPositionFromPrefs(identity, prefs: allPrefs),
       errorLabel: 'live audiobook progress',
       localKeys: localKeys,
-      hostKeys: hostById.keys.toSet(),
+      hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String identity) {
         final String? title = hostById[identity]?.title;
         return title == null || title.isEmpty ? identity : title;
       },
       // 新 host 清单已内联断点（互联完整支持批次）→ 免逐本 GET；旧 host 清单无此
       // 字段（0@0）→ 退回逐本 GET（真无进度的书多打一次也无害，幂等）。
+      // progress-only 记录取上面那次批量读。
       readHost: (String bookKey) async {
+        final PlaybackPosition? record = progressOnly?[bookKey];
+        if (record != null) return record;
         final RemoteAudiobookInfo info = hostById[bookKey]!;
         if (info.positionUpdatedAtMs > 0) {
           return (

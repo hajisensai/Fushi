@@ -171,7 +171,7 @@ One function per kind, used by the sweeps, the exit-item path, the compare dialo
 - `progressOnlyEligibleAudiobook(AudiobookRow row)`: a local `audiobooks` row (identity = `bookKey`, the backing book's sanitized-title key, stable across devices). Standalone SRT books (identity = per-device `srt_books.uid`) and prefs-only keys (remote audiobooks streamed from the host) are not eligible.
 - `progressOnlyEligibleVideo(VideoBookRow row)`: a single-file local video (`streamSpecJson == null`, `playlistJson == null`, not a network or disc-member path; the same test as `_isUploadableLocalVideo`) whose uid is name-derived (`video/<name>`, not `video/ext/<path hash>`, which differs per device). Streamed host videos (prefs-only uids) are not eligible.
 
-Wire keys: `progressOnlyWireKey*` returns the existing key today (fingerprint hook, section 10).
+Wire keys: the existing keys (book key, audiobook `bookKey`, video uid). No separate wire-key wrapper is added; the fingerprint branch (section 10) introduces one where it changes the key. `isSingleFileLocalVideo` is shared with the interconnect video upload (`_isUploadableLocalVideo` delegates to it), and the `video/ext/` prefix is the engine constant `kExternalVideoBookUidPrefix`.
 
 ### 6.2 Sweeps and exit-item sync
 
@@ -181,12 +181,12 @@ Wire keys: `progressOnlyWireKey*` returns the existing key today (fingerprint ho
 
 ### 6.3 Reporting
 
-- Old host: in each sweep, when at least one eligible item is local-only (books: a `createProgressOnly` PUT came back `hostMissing`; media: eligible keys outside the host listing) and the capability is not `supported`, `_notePeerGapLive(report, backend, SyncPeerGapDimension.progressOnly)` — the existing peer-gap path: one line per round, localized in the task panel, counted in the manual-sync "update the peer" summary. Capability unreadable → the existing "peer capabilities unreadable" error line.
+- Old host: in each sweep, when at least one eligible item is local-only (books: a `createProgressOnly` PUT came back `hostMissing`, or, on a pre-BUG-4431 host that only has the legacy PUT, came back `rejected` while the host had no progress for the key; media: eligible keys outside the host listing) and the capability is not `supported`, `_notePeerGapLive(report, backend, SyncPeerGapDimension.progressOnly)` — the existing peer-gap path: one line per round, localized in the task panel, counted in the manual-sync "update the peer" summary. Capability unreadable → the existing "peer capabilities unreadable" error line.
 - Cap: a `hostLimitReached` result calls `report.noteProgressOnlyLimitReached()`: a typed flag on `SyncRunReport` plus one structured error line (`SyncFailure`) per round, rendered with a localized sentence in the task panel and appended to the manual-sync summary.
 
 ### 6.4 Compare dialog and CLI mirror
 
-`_fetchCompareData` (`sync_compare_dialog.dart`) builds live book rows only for local books whose title is in the host's book listing. Under this feature a first-contact conflict can exist for a progress-only book (phone and desktop both read before their first sync). The dialog would show nothing — the phantom-conflict class this codebase has fixed repeatedly. Change: also build a live row when the host declares `progressOnly` and `progressOnlyEligibleBook(b)` holds; the same per-row fetch and resolution then apply, since `InterconnectBookProgressSync` is already the shared IO layer. The same for live audiobook rows. `sync_compare_cli.dart` mirrors the dialog. Video conflicts go through `playback_position_conflict_dialog.dart`, which works per key and needs no listing change.
+`_fetchCompareData` (`sync_compare_dialog.dart`) builds live book rows only for local books whose title is in the host's book listing. Under this feature a first-contact conflict can exist for a progress-only book (phone and desktop both read before their first sync). The dialog would show nothing — the phantom-conflict class this codebase has fixed repeatedly. Change: also build a live row when the host declares `progressOnly` and `progressOnlyEligibleBook(b)` holds; the same per-row fetch and resolution then apply, since `InterconnectBookProgressSync` is already the shared IO layer. Live audiobook rows for progress-only audiobooks are a follow-up: the dialog's audiobook column comes from the host audiobook listing (`_fetchLiveCompareExtras`), and an audiobook conflict is still reported by the sweep and resolvable through `playback_position_conflict_dialog.dart`, which works per key. `sync_compare_cli.dart` mirrors the dialog. Video conflicts go through `playback_position_conflict_dialog.dart`, which works per key and needs no listing change.
 
 ## 7. Chaptered manga chapter states (designed, not implemented)
 
@@ -213,13 +213,13 @@ The BUG-5352 reason for excluding online rows applies to the **book-level** posi
 
 ### 8.2 fushi_server
 
-- Admin API (`admin_api.dart` pattern): `GET /admin/api/progress-only` (records + count + limit) and `DELETE /admin/api/progress-only/<kind>/<key>`.
+- Admin API (`admin/admin_progress_only.dart`, routed from `admin_api.dart`): `GET /api/admin/progress-only` returns `{supported, count, limit, records}`; `DELETE /api/admin/progress-only/<kind>/<key>` (each segment URL-encoded, the key may contain `/`) returns `{ok: true}`, 404 when the record is gone, 400 for an unknown kind, 409 `progress_only_unsupported` when the library service is not a `ProgressOnlyHost`.
 - WebUI page in the existing admin UI (`admin/web_ui.dart`, strings in `web_ui_en.dart` / its i18n mechanism), matching the existing pages' layout and styles: table of records (kind, item, position, last update), per-row delete with a confirmation dialog, count / limit header.
-- Op catalog: a `ctl` command only if the server CLI already mirrors the admin page family; the delete is user-confirmed and recreatable by design, so it is not an AI write op needing undo. No `fushi/lib/src/ops/ctl_*` route is added (that catalog belongs to the app).
+- Server CLI mirrors the admin page family, so it gets `fushi_server ctl progress-only [ls]` and `ctl progress-only rm <kind> <key> --yes` (refuses without `--yes`). The delete is user-confirmed and recreatable by design, so it is not an AI write op: it is listed under "not described" in `admin_ops.dart` and stays out of the remote AI operation catalog. No `fushi/lib/src/ops/ctl_*` route is added (that catalog belongs to the app).
 
 ### 8.3 App as host
 
-Implemented if the desktop app's interconnect host settings have a host-side management place; otherwise logged as a follow-up rather than inventing UI. (Filled in by the implementation, see the PR.)
+The equivalent place exists: the server-mode block of the interconnect settings (`_ServerModeWidget` in `fushi/lib/src/sync/sync_settings_schema/interconnect.part.dart`), whose host is the `LocalLibraryHostService` built by `FushiServerController`. The app as host already keeps records (same engine code), and they are adopted the same way; only the list / delete UI is missing. It is not in this branch: a follow-up adds a "Progress kept for paired devices" entry there that calls the same `ProgressOnlyHost.listProgressOnlyRecords()` / `deleteProgressOnlyRecord()` (both design systems, confirmation dialog, entrance motion per the UI rules).
 
 ## 9. Tests
 

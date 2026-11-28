@@ -364,6 +364,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         _checkpoint();
         await _syncOneBookProgressLive(
           report,
+          backend: backend,
           sync: sync,
           book: localBooks[i],
           index: i,
@@ -382,8 +383,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
 
   /// [_syncBookProgressLive] 里的一本书。会话换了 host 时
   /// [InterconnectHostChangedException] 原样抛出，由阶段统一结束。
+  ///
+  /// host 没有的书（progress-only，设计稿 2026-11-28 §6.3）：推送对 [progressOnlyEligibleBook]
+  /// 的书带 `createProgressOnly`。host 回「记录已满」→ [SyncRunReport.noteProgressOnlyLimitReached]；
+  /// 回「没有这本书」（新式回执 [LivePushStatus.hostMissing]，或兼容层下 host 原本没有进度、
+  /// 推了也没落下）→ 按能力位判一次对端是否过旧（[_notePeerGapLive]，支持就不记）。
   Future<void> _syncOneBookProgressLive(
     SyncRunReport report, {
+    required InterconnectSyncBackend backend,
     required InterconnectBookProgressSync sync,
     required EpubBookRow book,
     required int index,
@@ -400,6 +407,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       itemKind: SyncItemKind.book,
     );
     final String lockKey = syncBookResource(book.bookKey);
+    LivePushStatus? push;
+    int remoteUpdatedAtMs = 0;
     try {
       // 判定 + 落地在这本书的锁里做，与退出书的单本同步互斥（见上）。
       await syncResourceLocks.withResources(<String>{lockKey}, () async {
@@ -421,6 +430,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           remote: remote,
           snapshot: touched ? null : snapshot,
         );
+        push = step.push;
+        remoteUpdatedAtMs = step.remoteUpdatedAtMs;
         if (step.localChanged) report.localBookProgressPulled++;
         // 摘要计数（BUG-4302）只数位置真的挪动了的：落地了 host 的进度 / host 确认
         // 采纳了本机的进度（BUG-4431）。只对齐时间戳（synced）不算变化。
@@ -446,6 +457,18 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       rethrow;
     } catch (e) {
       _noteDimensionError(report, 'live book progress "${book.title}"', e);
+      return;
+    }
+    if (push == LivePushStatus.hostLimitReached) {
+      report.noteProgressOnlyLimitReached();
+    } else if (progressOnlyEligibleBook(book) &&
+        (push == LivePushStatus.hostMissing ||
+            (push == LivePushStatus.rejected && remoteUpdatedAtMs <= 0))) {
+      await _notePeerGapLive(
+        report,
+        backend,
+        SyncPeerGapDimension.progressOnly,
+      );
     }
   }
 
@@ -528,6 +551,58 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         e,
       );
     }
+  }
+
+  /// 断点 sweep 里 host 没有的本地条目（progress-only 候选，设计稿 2026-11-28 §6.2 / §6.3）。
+  ///
+  /// [candidates] = 调用方按 `progressOnlyEligible*` 筛出、host 清单里没有的本地键（本机没
+  /// 进度的也在内：另一台设备可能已经让 host 记下了，要能拉回来）。[localProgress] = 其中本机
+  /// 有进度的那些。
+  ///
+  /// 空集不发请求。host 宣告 `liveLibrary.progressOnly` → 一次批量读出它替配对设备记着的
+  /// [kind] 记录（没有记录的候选按 0@0，两端都空的在模板里判定为已收敛）；不支持 → 只在本机
+  /// 确有进度要同步时走「对端缺能力」（一轮一条），返回 null，候选不进本轮。能力表 / 批量读
+  /// 失败如实记进 [report.errors]（本维度一条），返回 null。
+  Future<Map<String, PlaybackPosition>?> _progressOnlyPositionsForSweep(
+    SyncRunReport report,
+    InterconnectSyncBackend backend, {
+    required ProgressOnlyPositionKind kind,
+    required Set<String> candidates,
+    required Set<String> localProgress,
+    required String errorLabel,
+  }) async {
+    if (candidates.isEmpty) return null;
+    final LiveLibraryCapabilityState state;
+    try {
+      state = liveLibraryCapabilityState(
+        await _roundHostCapabilities(report, backend),
+        kLiveLibraryProgressOnlyCapability,
+      );
+    } catch (e) {
+      _noteDimensionError(
+        report,
+        '$errorLabel: peer capabilities unreadable',
+        e,
+      );
+      return null;
+    }
+    if (state != LiveLibraryCapabilityState.supported) {
+      if (localProgress.isNotEmpty) {
+        _notePeerGapFromState(report, SyncPeerGapDimension.progressOnly, state);
+      }
+      return null;
+    }
+    final Map<String, PlaybackPosition> records;
+    try {
+      records = await backend.getProgressOnlyPositions(kind);
+    } catch (e) {
+      _noteDimensionError(report, '$errorLabel: progress-only records', e);
+      return null;
+    }
+    return <String, PlaybackPosition>{
+      for (final String key in candidates)
+        key: records[key] ?? (positionMs: 0, updatedAtMs: 0),
+    };
   }
 
   /// 互联播放断点 live 双向 sweep 的共享模板（视频 / 有声书）。
@@ -655,6 +730,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           report.notePlaybackPositionMoved(sync.kind, received: true);
         } else if (step.push == LivePushStatus.confirmed) {
           report.notePlaybackPositionMoved(sync.kind, received: false);
+        } else if (step.push == LivePushStatus.hostLimitReached) {
+          report.noteProgressOnlyLimitReached();
         }
         if (step.action == BookProgressSyncAction.conflict) {
           report.conflicts.add(
@@ -675,3 +752,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     }
   }
 }
+
+/// 本机这条断点有没有东西可同步（progress-only 候选只收本机播放过的条目）。
+bool _hasPlaybackProgress(PlaybackPosition p) =>
+    p.positionMs > 0 || p.updatedAtMs > 0;

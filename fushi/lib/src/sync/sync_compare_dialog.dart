@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/position_converter.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
@@ -277,6 +278,25 @@ Future<bool> _remoteFolderHasContent(
   }
 }
 
+/// host 是否宣告 progress-only 记录（`liveLibrary.progressOnly`）。能力表读不到时按不支持
+/// 处理、记诊断：这只决定对比弹窗多不多列几行 live 行，与 bind 失败同纪律。
+Future<bool> _hostKeepsProgressOnly(InterconnectSyncBackend backend) async {
+  try {
+    return liveLibraryCapabilityState(
+          await backend.readHostCapabilities(),
+          kLiveLibraryProgressOnlyCapability,
+        ) ==
+        LiveLibraryCapabilityState.supported;
+  } catch (e) {
+    developer.log(
+      'Failed to read host capabilities for progress-only rows',
+      error: e,
+      name: 'SyncCompare',
+    );
+    return false;
+  }
+}
+
 /// Test seam for [_fetchCompareData] (the production builder is private).
 @visibleForTesting
 Future<List<SyncCompareEntry>> fetchCompareDataForTest(
@@ -386,10 +406,21 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
         name: 'SyncCompare',
       );
     }
+    // host 没有的书：host 宣告了 progress-only（设计稿 2026-11-28 §6.4）时，可记录的书
+    // （[progressOnlyEligibleBook]）照样按 live 行判定——两台设备首次同步前各读过一段，
+    // 那份冲突只在这里能解；不列的话 sweep 报了冲突、弹窗里却什么都没有。
+    final bool progressOnly =
+        bound &&
+        localBooks.any(
+          (EpubBookRow b) =>
+              !liveByTitle.containsKey(b.title) && progressOnlyEligibleBook(b),
+        ) &&
+        await _hostKeepsProgressOnly(backend);
     final List<EpubBookRow> liveJobs = <EpubBookRow>[
       if (bound)
         for (final EpubBookRow b in localBooks)
-          if (liveByTitle.containsKey(b.title) &&
+          if ((liveByTitle.containsKey(b.title) ||
+                  (progressOnly && progressOnlyEligibleBook(b))) &&
               _rowSyncsBookProgress(backend, b))
             b,
     ];

@@ -59,6 +59,7 @@ class _GatedHost extends LocalLibraryHostService {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
     puts++;
     final Completer<void>? g = gate;
@@ -69,6 +70,7 @@ class _GatedHost extends LocalLibraryHostService {
       updatedAtMs,
       episodeIndex: episodeIndex,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: createProgressOnly,
     );
   }
 }

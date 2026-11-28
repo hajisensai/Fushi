@@ -36,6 +36,7 @@ import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
 import 'pref_codec.dart';
+import 'position_pref_keys.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'sync_tombstone_kind.dart';
@@ -72,6 +73,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_progress_only.part.dart';
 
 /// Thrown when the on-disk database was created by a NEWER build of Fushi than
 /// the one currently running (`db user_version > code schemaVersion`).
@@ -1240,6 +1242,8 @@ void _requireOneVideoMetadataOwner({
     AiAgentSessions,
     AiAgentActions,
     RemoteAudioBindings,
+    ProgressOnlyBooks,
+    ProgressOnlyPositions,
   ],
 )
 class FushiDatabase extends _$FushiDatabase
@@ -1252,6 +1256,7 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbLibrary,
         _FushiDbCollectionIdentity,
         _FushiDbPrefsMedia,
+        _FushiDbProgressOnly,
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
@@ -3893,6 +3898,17 @@ class FushiDatabase extends _$FushiDatabase
             await _tableExists('media_images') &&
             await _tableExists('video_scrape_meta')) {
           await purgeDanglingVideoBookRefs();
+        }
+      }
+      if (from < 183) {
+        // v183：互联 host 的 progress-only 记录两表（设计稿
+        // docs/specs/2026-11-28-progress-only-books-design.md）。纯建表，按表存在性
+        // 守卫，重跑幂等。
+        if (!await _tableExists('progress_only_books')) {
+          await m.createTable(progressOnlyBooks);
+        }
+        if (!await _tableExists('progress_only_positions')) {
+          await m.createTable(progressOnlyPositions);
         }
       }
       // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建

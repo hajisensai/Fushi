@@ -137,6 +137,7 @@ part 'local_library_host_service/audiobooks.part.dart';
 part 'local_library_host_service/videos.part.dart';
 part 'local_library_host_service/video_metadata.part.dart';
 part 'local_library_host_service/sync_state.part.dart';
+part 'local_library_host_service/progress_only.part.dart';
 
 /// 没接全局语言时的读数（空串 = 没设）。
 String _noVideoSubtitleLanguage() => '';
@@ -202,7 +203,8 @@ abstract class _LocalLibraryHostBase
         MediaLinkSyncHost,
         HostManifestBodyHost,
         StreamVideoSyncHost,
-        OnlineLibrarySyncHost {
+        OnlineLibrarySyncHost,
+        ProgressOnlyHost {
   FushiDatabase get _db;
   Directory get _dictionaryResourceRoot;
   SyncAssetPackageService get _packages;
@@ -241,6 +243,27 @@ abstract class _LocalLibraryHostBase
   Future<VideoSourceScrapeTaskController?> Function()? get _scrapeController;
   OnlineMangaHostReader? get _onlineMangaReader;
   OnlineLibraryHostEndpoint get _onlineLibrary;
+
+  // progress-only 记录（实现在 [_LocalLibraryHostProgressOnly]；声明在这里，书 / 有声书 /
+  // 视频各域 mixin 的写入路径才看得见）。
+
+  /// 本进程第一次碰进度之前做一次全量收养。
+  Future<void> _ensureProgressOnlyAdopted();
+
+  /// 没有条目也没有记录时能否新建记录。
+  Future<_ProgressOnlyCreation> _progressOnlyCreation({
+    required bool requested,
+  });
+
+  /// 有声书 / 视频不在库时写 progress-only 记录（须在调用方的事务与窄锁内）。
+  Future<LivePositionWriteOutcome> _putProgressOnlyPosition(
+    ProgressOnlyPositionKind kind,
+    String key, {
+    required int positionMs,
+    required int updatedAtMs,
+    required List<int>? expectedPositionsMs,
+    required bool createProgressOnly,
+  });
 }
 
 /// 用真实 Fushi 库（Drift DB + [SyncAssetPackageService]）实现 host 库服务。
@@ -274,7 +297,8 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
         _LocalLibraryHostAudiobooks,
         _LocalLibraryHostVideos,
         _LocalLibraryHostVideoMetadata,
-        _LocalLibraryHostSyncState {
+        _LocalLibraryHostSyncState,
+        _LocalLibraryHostProgressOnly {
   LocalLibraryHostService({
     required FushiDatabase db,
     required Directory dictionaryResourceRoot,

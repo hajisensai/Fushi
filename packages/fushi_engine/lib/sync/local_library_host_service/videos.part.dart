@@ -788,7 +788,9 @@ mixin _LocalLibraryHostVideos
 
   /// 带回执与可选前置条件的视频断点写入（BUG-4431，[LivePositionWriteHost]）。判定
   /// 口径只在 [resolveLivePositionWrite] 一处；host 当前值取 [getVideoPosition]
-  /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复。
+  /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复——除了
+  /// 整条（第 0 集）：host 库里没有这条视频时写它的 progress-only 记录（端点放行，规则见
+  /// [ProgressOnlyHost]：已有照常更新；没有且 [createProgressOnly] → 新建；否则 missing）。
   @override
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
@@ -796,7 +798,9 @@ mixin _LocalLibraryHostVideos
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
+    if (episodeIndex <= 0) await _ensureProgressOnlyAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -805,6 +809,21 @@ mixin _LocalLibraryHostVideos
     late LivePositionWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
+        if (episodeIndex <= 0) {
+          if (await _db.getVideoBookByBookUid(id) == null) {
+            outcome = await _putProgressOnlyPosition(
+              ProgressOnlyPositionKind.video,
+              id,
+              positionMs: positionMs,
+              updatedAtMs: updatedAtMs,
+              expectedPositionsMs: expectedPositionsMs,
+              createProgressOnly: createProgressOnly,
+            );
+            return;
+          }
+          // 正常为空操作：万一有漏收养的记录，先并进断点偏好再判定。
+          await _db.adoptProgressOnlyVideos(bookUid: id);
+        }
         final ({int positionMs, int updatedAtMs}) current =
             await getVideoPosition(id, episodeIndex: episodeIndex);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。

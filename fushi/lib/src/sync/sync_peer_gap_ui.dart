@@ -1,5 +1,7 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/sync_peer_gap.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show kProgressOnlyRecordLimit;
 
 /// 「对端缺能力」那一行在同步任务面板里的本地化文案。
 ///
@@ -31,10 +33,19 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.videoSubtitles => t.sync_peer_gap_dim_video_subtitles,
   SyncPeerGapDimension.pdfBooks => t.sync_peer_gap_dim_pdf_books,
   SyncPeerGapDimension.localAudioIdentity => t.sync_peer_gap_dim_local_audio,
+  SyncPeerGapDimension.progressOnly => t.sync_peer_gap_dim_progress_only,
 };
 
-/// 任务面板的一条错误行：是「对端缺能力」原句就换成本地化说明，否则原样返回。
+/// 「host 的 progress-only 记录已满」的本地化说明（任务面板行与手动同步摘要共用）。
+String syncProgressOnlyLimitReachedLine() =>
+    t.sync_progress_only_limit_reached(count: kProgressOnlyRecordLimit);
+
+/// 任务面板的一条错误行：是「对端缺能力」/「progress-only 记录已满」原句就换成本地化
+/// 说明，否则原样返回。
 String localizedSyncTaskError(String message) {
+  if (message == kSyncProgressOnlyLimitReachedMessage) {
+    return syncProgressOnlyLimitReachedLine();
+  }
   final SyncPeerGap? gap = SyncPeerGap.fromMessage(message);
   return gap == null ? message : syncPeerGapLine(gap);
 }

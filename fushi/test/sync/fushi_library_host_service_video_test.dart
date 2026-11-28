@@ -1296,20 +1296,42 @@ void main() {
       expect(ep1.updatedAtMs, peerAt);
     });
 
-    test('无 VideoBooks 行（流式视频）不建行、prefs 照写', () async {
+    // host 库里没有的视频（无 VideoBooks 行）整条断点归 progress-only 记录：不建行、不写
+    // 孤儿偏好；client 不明确要求就回 missing（设计稿 2026-11-28 progress-only）。
+    test('无 VideoBooks 行不建行、不写偏好；只在 createProgressOnly 时落记录', () async {
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
-      await svc.putVideoPosition('video/stream-only', 800000, 7000);
+      final LivePositionWriteOutcome refused = await svc
+          .putVideoPositionChecked('video/stream-only', 800000, 7000);
+      expect(refused.result, LiveWriteResult.missing);
+      expect(
+        await db.getPrefTyped<int>(
+          videoRemotePositionEpisodePrefKey('video/stream-only', 0),
+          0,
+        ),
+        0,
+      );
 
+      final LivePositionWriteOutcome created = await svc
+          .putVideoPositionChecked(
+            'video/stream-only',
+            800000,
+            7000,
+            createProgressOnly: true,
+          );
+      expect(created.result, LiveWriteResult.applied);
       expect(
         await db.getVideoBookByBookUid('video/stream-only'),
         isNull,
-        reason: '流式视频绝不强建行污染书架',
+        reason: '绝不强建行污染书架',
       );
-      final ({int positionMs, int updatedAtMs}) progress = await svc
-          .getVideoPosition('video/stream-only');
-      expect(progress.positionMs, 800000);
-      expect(progress.updatedAtMs, 7000);
+      final ({int positionMs, int updatedAtMs})? record = await svc
+          .getProgressOnlyPosition(
+            ProgressOnlyPositionKind.video,
+            'video/stream-only',
+          );
+      expect(record?.positionMs, 800000);
+      expect(record?.updatedAtMs, 7000);
     });
   });
 

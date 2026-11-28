@@ -339,6 +339,9 @@ class BackupMergeEngine {
       // 本机曲库并掉过重复曲目（v145）：合进来的歌单项 / 歌词 / 播放记录 / 收藏句可能
       // 还挂着败者 uid（别的设备或旧备份），按别名表改指胜者。放在全部合并之后。
       await _db.applyMusicTrackUidAliases();
+      // 合进来的书 / 有声书 / 视频是整行 SQL 搬运、不经入库单点：本机作为互联 host 替
+      // client 记着的同键 progress-only 进度在这里收养（v183，同一事务）。
+      await _db.adoptAllProgressOnlyRecords();
       // BUG-5290：合进来的播放流快照可能带旧版本落的服务器凭据（备份库迁移到当前
       // schema 时已清洗过一遍；同版本 / 外来拼出的备份不走迁移），合并后再清洗一次。
       if (_wants('music')) await _db.scrubMusicPlayEventCredentials();
@@ -2636,6 +2639,10 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v137：字幕书与远端音频的绑定。服务器配置 id 只在本机设置里有意义，合并进来
       // 只会造出指向不存在服务器的绑定。
       'remote_audio_bindings',
+      // v183：互联 host 的 progress-only 记录——client 重建，合并进来会给本机种下别处
+      // host 替别的 client 记的进度。
+      'progress_only_books',
+      'progress_only_positions',
       // v153：服务器托管词典的本机目录。键含本机配对的 hostId（老配对是本机记的服务器
       // 地址），目录列由本机刷新建立；顺序 / 开关随配置快照走，不靠备份合并。
       'remote_dictionary_metadata',

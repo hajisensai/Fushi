@@ -50,6 +50,7 @@ class _CountingHost extends LocalLibraryHostService {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) {
     puts++;
     return super.putVideoPositionChecked(
@@ -58,6 +59,7 @@ class _CountingHost extends LocalLibraryHostService {
       updatedAtMs,
       episodeIndex: episodeIndex,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: createProgressOnly,
     );
   }
 }

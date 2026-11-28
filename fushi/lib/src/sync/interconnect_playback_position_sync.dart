@@ -133,12 +133,18 @@ class InterconnectPlaybackPositionSync {
     required FushiDatabase db,
     required InterconnectSyncBackend backend,
     required this.kind,
+    this.progressOnlyKeys = const <String>{},
   }) : _db = db,
        _backend = backend;
 
   final FushiDatabase _db;
   final InterconnectSyncBackend _backend;
   final PlaybackPositionKind kind;
+
+  /// host 库里没有、但可以请 host 记 progress-only 记录的键（设计稿 2026-11-28
+  /// progress-only §6.2，由 sweep 按 `progressOnlyEligible*` 与 host 能力位算好传入）：推送
+  /// 这些键时带 `createProgressOnly`。记录的回执与真条目同形，基线 / 待确认 / 前置条件照旧。
+  final Set<String> progressOnlyKeys;
 
   /// 本种类基线的**逻辑** dimension（冲突上报 / 裁决簿用；落库用 [bind] 后的存储
   /// 维度）。
@@ -225,6 +231,16 @@ class InterconnectPlaybackPositionSync {
   /// [rowPositionMs] 是视频的 `VideoBooks.lastPositionMs`（无行 = null，有声书忽略）。
   /// 只用于 sweep 的「已收敛则跳过」判定；需要落地时一律回到 [localPosition] 重读。
   PlaybackPosition localPositionFromPrefs(
+    String key, {
+    required Map<String, String> prefs,
+    int? rowPositionMs,
+  }) =>
+      positionFromPrefs(kind, key, prefs: prefs, rowPositionMs: rowPositionMs);
+
+  /// [localPositionFromPrefs] 的纯函数形态（只看 [kind]，不用绑定 host）：sweep 在建实例
+  /// 之前就要知道哪些本地条目有进度（progress-only 候选）。
+  static PlaybackPosition positionFromPrefs(
+    PlaybackPositionKind kind,
     String key, {
     required Map<String, String> prefs,
     int? rowPositionMs,
@@ -687,6 +703,7 @@ class InterconnectPlaybackPositionSync {
       p.positionMs,
       p.updatedAtMs,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: _pin,
     ),
     PlaybackPositionKind.audiobook => _backend.putLiveAudiobookPosition(
@@ -694,6 +711,7 @@ class InterconnectPlaybackPositionSync {
       p.positionMs,
       p.updatedAtMs,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: _pin,
     ),
   };
