@@ -1141,28 +1141,48 @@ void main() {
     });
   });
 
-  test('逐 crate 的 setup action 只剩 crate 自己的 native-*-gate 在用', () {
+  test('经登记表备库的 job 不再叠一条逐 crate 的 setup action', () {
     // 跑测试的 job 用 host-test-libs、出 Android 包的 job 用 android-native-libs（都读登记表）。
-    // 以前每个 crate 一份的 setup-fushi-<crate> 是第二条备库路径，漏用一个就是一个缺库的 job。
-    int scanned = 0;
+    // 逐 crate 的 setup-fushi-<crate> 只留给出桌面 / 服务端发布包的 job 与 crate 自己的 native-*-gate；
+    // 在已经按登记表备库的 job 里再用它，就是同一个库的第二条备库路径（两边的构建参数、导出的环境
+    // 变量各管各的，后跑的那条悄悄赢）。
+    final RegExp registryAction = RegExp(
+      r'uses: \./\.github/actions/(host-test-libs|android-native-libs)\n',
+    );
+    final RegExp setupAction = RegExp(
+      r'uses: \./\.github/actions/(setup-fushi-[a-z0-9-]+)\n',
+    );
+    int registryJobs = 0;
+    final Set<String> used = <String>{};
     for (final MapEntry<String, String> wf in workflows.entries) {
-      if (wf.key.startsWith('native-') && wf.key.endsWith('-gate.yml')) {
-        continue;
+      for (final RegExpMatch m in setupAction.allMatches(wf.value)) {
+        used.add(m.group(1)!);
       }
-      scanned++;
-      expect(
-        <String>[
-          for (final _Crate c in crates)
-            if (wf.value.contains(
-              'uses: ./.github/actions/setup-${c.dashed}\n',
-            ))
-              c.name,
-        ],
-        isEmpty,
-        reason: '${wf.key} 还在用逐 crate 的 setup action',
-      );
+      for (final MapEntry<String, String> job in workflowJobs(
+        wf.value,
+      ).entries) {
+        if (!registryAction.hasMatch(job.value)) continue;
+        registryJobs++;
+        expect(
+          <String>[
+            for (final RegExpMatch m in setupAction.allMatches(job.value))
+              m.group(1)!,
+          ],
+          isEmpty,
+          reason: '${wf.key}/${job.key} 已经按登记表备库，不再用逐 crate 的 setup action',
+        );
+      }
     }
-    expect(scanned, greaterThan(10));
+    expect(registryJobs, greaterThanOrEqualTo(10));
+    // 没有任何 workflow 在用的 setup action 不留着（留着就会被当成可用的备库路径接回去）。
+    final Set<String> present = <String>{
+      for (final FileSystemEntity e in Directory(
+        p.join(repo, '.github', 'actions'),
+      ).listSync())
+        if (e is Directory && p.basename(e.path).startsWith('setup-fushi-'))
+          p.basename(e.path),
+    };
+    expect(present, used);
   });
 
   group('CI：读登记表的 workflow，其 paths 过滤放行登记表', () {
