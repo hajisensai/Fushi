@@ -239,12 +239,13 @@ Map<String, Object?> ctlVideoProgressJson(VideoSourceScrapeProgress progress) =>
 /// 下一部作品的候选上（写错身份）。待确认项只活在进程内，id 由 [newProcessLocalId]
 /// 发：app 重启后存档对话 / CLI 用户手里的旧 id 对不上任何待确认项，不会落到新进程
 /// 里另一部作品的候选上。
-final Expando<String> _confirmationIds = Expando<String>(
+final Expando<ProcessLocalId> _confirmationIds = Expando<ProcessLocalId>(
   'ctlVideoConfirmation',
 );
 
-String ctlVideoConfirmationId(VideoSourceScrapeConfirmation confirmation) =>
-    _confirmationIds[confirmation] ??= newProcessLocalId('sc');
+ProcessLocalId ctlVideoConfirmationId(
+  VideoSourceScrapeConfirmation confirmation,
+) => _confirmationIds[confirmation] ??= newProcessLocalId('sc');
 
 /// 待确认项的 wire 形状：候选带 1 起的序号（`video confirm <序号>` 用它）。
 Map<String, Object?> ctlVideoConfirmationJson(
@@ -252,7 +253,7 @@ Map<String, Object?> ctlVideoConfirmationJson(
 ) {
   final VideoSourceScrapeAiSuggestion? ai = confirmation.aiSuggestion;
   return <String, Object?>{
-    'id': ctlVideoConfirmationId(confirmation),
+    'id': ctlVideoConfirmationId(confirmation).value,
     'work': confirmation.localWorkTitle,
     'workId': ?confirmation.workStableKey,
     'sourceId': confirmation.sourceId,
@@ -348,7 +349,7 @@ Future<Map<String, Object?>> answerCtlVideoConfirmation(
     controller,
     expectedId,
   );
-  final String id = ctlVideoConfirmationId(confirmation);
+  final String id = ctlVideoConfirmationId(confirmation).value;
   switch (answer) {
     case CtlVideoSkipConfirmation():
       if (!controller.skipPendingConfirmation()) _alreadyAnswered(id);
@@ -400,7 +401,8 @@ VideoSourceScrapeConfirmation _requirePending(
   if (pending == null) {
     throw const CtlFailure.conflict('当前没有等待确认的刮削作品');
   }
-  if (expectedId != null && ctlVideoConfirmationId(pending) != expectedId) {
+  if (expectedId != null &&
+      !ctlVideoConfirmationId(pending).matches(expectedId)) {
     throw CtlFailure.conflict(
       '待确认项已变（现在是 ${ctlVideoConfirmationId(pending)}「'
       '${pending.localWorkTitle}」），先 video confirm 重新查看',

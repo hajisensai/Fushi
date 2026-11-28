@@ -218,12 +218,12 @@ void main() {
         title: 'd',
         total: 1,
       );
-      expect(registry.byId(a.id), same(a));
+      expect(registry.byId(a.id.value), same(a));
       registry
         ..finish(a, status: 'done', resultKey: 'k')
         ..finish(b, status: 'failed', error: 'x')
         ..finish(c, status: 'cancelled');
-      expect(registry.byId(a.id), isNull);
+      expect(registry.byId(a.id.value), isNull);
       expect(registry.tasks, <CtlOnlineTask>[b, c, running]);
       expect(b.toJson()['error'], 'x');
       expect(running.toJson()['status'], 'running');
@@ -237,13 +237,13 @@ void main() {
         title: 'a',
         total: 3,
       );
-      expect(registry.cancel(task.id), same(task));
+      expect(registry.cancel(task.id.value), same(task));
       expect(task.cancelRequested, isTrue);
       expect(task.toJson()['cancelRequested'], isTrue);
       registry.finish(task, status: 'cancelled');
       expect(task.toJson().containsKey('cancelRequested'), isFalse);
       expect(
-        () => registry.cancel(task.id),
+        () => registry.cancel(task.id.value),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 409),
         ),
@@ -320,7 +320,7 @@ void main() {
         onShelfChanged: () => fail('取消后不应刷新书架'),
         registry: registry,
       );
-      registry.cancel(task.id);
+      registry.cancel(task.id.value);
       download.gate.complete();
       await settle(task);
       expect(task.status, 'cancelled');

@@ -141,13 +141,17 @@ void main() {
     test('一句话 → 候选（推荐在前）→ choose → confirm 才下载', () async {
       final _FakeBackend backend = _FakeBackend(<String>['甲', '乙', '丙']);
       final List<String> acquired = <String>[];
+      final Map<String, ProcessLocalId> taskIds = <String, ProcessLocalId>{};
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.manga,
         ai: _fakeAi(),
         backends: <MediaAcquisitionBackend>[backend],
         acquire: (MediaAcquisitionCandidate c) async {
           acquired.add(c.id);
-          return CtlMediaAcquireOutcome(started: true, taskId: 't-${c.id}');
+          return CtlMediaAcquireOutcome(
+            started: true,
+            taskId: taskIds[c.id] = newProcessLocalId('t'),
+          );
         },
       );
       addTearDown(session.close);
@@ -186,7 +190,7 @@ void main() {
       );
       expect(acquired, unorderedEquals(<String>['f:1', 'f:2']));
       expect(_candidates(done).first['status'], 'started');
-      expect(_candidates(done).first['taskId'], 't-f:1');
+      expect(_candidates(done).first['taskId'], taskIds['f:1']!.value);
       expect(_candidates(done)[1]['status'], 'idle');
     });
 
@@ -247,7 +251,8 @@ void main() {
     });
 
     test('cancel 停止搜索并取消已起的可取消任务', () async {
-      final List<String> cancelled = <String>[];
+      final List<ProcessLocalId> cancelled = <ProcessLocalId>[];
+      final ProcessLocalId started = newProcessLocalId('t');
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.novel,
         ai: _fakeAi(picks: const <String>[]),
@@ -255,7 +260,7 @@ void main() {
           _FakeBackend(<String>['甲']),
         ],
         acquire: (MediaAcquisitionCandidate c) async =>
-            const CtlMediaAcquireOutcome(started: true, taskId: 't9'),
+            CtlMediaAcquireOutcome(started: true, taskId: started),
         cancelTask: cancelled.add,
       );
       addTearDown(session.close);
@@ -269,7 +274,7 @@ void main() {
       await _until(session, (Map<String, Object?> v) => v['busy'] == false);
 
       await session.act(<String, Object?>{'type': 'cancel'});
-      expect(cancelled, <String>['t9']);
+      expect(cancelled, <ProcessLocalId>[started]);
       expect(session.snapshot()['stage'], 'cancelled');
     });
   });

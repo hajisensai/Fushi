@@ -61,7 +61,6 @@ import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/ops/ctl_online_filters.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
-import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult;
@@ -179,9 +178,10 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   ];
 }
 
-/// 发现结果暂存（进程内，见 [CtlResultCache]）。
-final CtlResultCache<DiscoveryResourceItem> _discoveryResults =
-    CtlResultCache<DiscoveryResourceItem>('r');
+/// 发现结果暂存：`discover get <id>` / `online.discovery.acquire` 按 id 取回搜索时的
+/// 原对象（带已物化的 payload）。进程内，app 重启后旧 id 查不到。
+final ProcessLocalTable<DiscoveryResourceItem> _discoveryResults =
+    ProcessLocalTable<DiscoveryResourceItem>('r', capacity: 500);
 
 class _OnlineCtl {
   _OnlineCtl(this.context);
@@ -1879,7 +1879,7 @@ class _OnlineCtl {
       for (final DiscoveryEntry entry in slice.page.entries) {
         if (entry is! DiscoveryResourceItem) continue;
         items.add(<String, Object?>{
-          'id': _discoveryResults.put(entry),
+          'id': _discoveryResults.put(entry).value,
           'title': entry.title,
           'source': label,
           'sourceId': entry.sourceId,

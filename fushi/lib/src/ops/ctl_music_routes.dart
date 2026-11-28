@@ -155,7 +155,7 @@ enum MusicScrapeJobStatus { running, done, failed, cancelled }
 class MusicScrapeJob {
   MusicScrapeJob(this.id, this.startedAt);
 
-  final String id;
+  final ProcessLocalId id;
   final int startedAt;
   MusicScrapeJobStatus status = MusicScrapeJobStatus.running;
   int done = 0;
@@ -166,7 +166,7 @@ class MusicScrapeJob {
   String? error;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'status': status.name,
     'done': done,
     'total': total,
@@ -479,14 +479,14 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           job.finishedAt = now();
         }
       }();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
     CtlRoute.post('$kMusicCtlRoot/scrape/cancel', (CtlCall call) async {
       requireMusic();
       final MusicScrapeJob? job = registry.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的整库识别');
       job.cancelRequested = true;
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
 
     // ── 扫描根 ─────────────────────────────────────────────────────────

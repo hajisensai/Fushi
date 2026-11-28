@@ -652,7 +652,6 @@ Future<Map<String, Object?>> _importDictionaries(
 /// `dict update` 的后台任务记录。词典下载控制器本身是互斥的（同时最多一个任务），
 /// 这里只额外记住「最近一次 CLI 发起的更新」的逐本结果，供 `dict job` 查询。
 class _CtlDictionaryUpdateJobs {
-  int _nextId = 1;
   Map<String, Object?>? _last;
 
   Future<Map<String, Object?>> start(
@@ -770,7 +769,8 @@ class _CtlDictionaryUpdateJobs {
         '已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）',
       );
     }
-    final int id = _nextId++;
+    // 任务记录只活在进程内：id 带进程纪元，重启后「最近一次任务」是另一个 id。
+    final String id = newProcessLocalId('dict').value;
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
     final Map<String, Object?> record = <String, Object?>{
       'id': id,

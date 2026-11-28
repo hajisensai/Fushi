@@ -10,7 +10,8 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, newProcessLocalId;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show AudiobookAlignmentCancelled;
 
@@ -37,7 +38,7 @@ class LibraryCtlTask {
     required this.createdAt,
   }) : updatedAt = createdAt;
 
-  final String id;
+  final ProcessLocalId id;
 
   /// `attach` / `rematch`。
   final String kind;
@@ -82,7 +83,7 @@ class LibraryCtlTask {
   void markCommitting() => _committing = true;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'kind': kind,
     'key': key,
     'status': status.name,
@@ -117,7 +118,7 @@ class LibraryCtlTaskRegistry {
 
   LibraryCtlTask? byId(String id) {
     for (final LibraryCtlTask task in _tasks) {
-      if (task.id == id) return task;
+      if (task.id.matches(id)) return task;
     }
     return null;
   }

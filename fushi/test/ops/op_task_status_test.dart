@@ -125,11 +125,11 @@ void main() {
           VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
         );
         // 执行结果就是 ctlVideoJobJson（顶层 id，不是 taskId / jobId）。
-        expect(op(id).taskIdFrom(ctlVideoJobJson(job)), job.id);
-        expect((await status(id, job.id)).terminal, isFalse);
+        expect(op(id).taskIdFrom(ctlVideoJobJson(job)), job.id.value);
+        expect((await status(id, job.id.value)).terminal, isFalse);
 
         job.succeed(<String, Object?>{'path': '/clips/a b.mp4'});
-        final OpTaskStatus ok = await status(id, job.id);
+        final OpTaskStatus ok = await status(id, job.id.value);
         expect(ok.terminal, isTrue);
         expect(ok.succeeded, isTrue);
         expect(ok.summary, contains('a b.mp4'));
@@ -137,7 +137,7 @@ void main() {
         final VideoRemoteJob bad = world.videoJobs.register(
           VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
         )..fail('asr_failed', 'model missing');
-        final OpTaskStatus failed = await status(id, bad.id);
+        final OpTaskStatus failed = await status(id, bad.id.value);
         expect(failed.terminal, isTrue);
         expect(failed.succeeded, isFalse);
         expect(failed.summary, contains('model missing'));
@@ -145,7 +145,7 @@ void main() {
         final VideoRemoteJob cancelled = world.videoJobs.register(
           VideoRemoteJob(kind: VideoRemoteJobKind.values.first, bookUid: 'v/1'),
         )..fail('cancelled', 'cancelled');
-        final OpTaskStatus c = await status(id, cancelled.id);
+        final OpTaskStatus c = await status(id, cancelled.id.value);
         expect(c.terminal && !c.succeeded, isTrue);
       });
     }
@@ -217,11 +217,11 @@ void main() {
           run: (LibraryCtlTask t) => gate.future,
           describe: (Object e) => '$e',
         );
-        expect(op(id).taskIdFrom(task.toJson()), task.id);
-        expect((await status(id, task.id)).terminal, isFalse);
+        expect(op(id).taskIdFrom(task.toJson()), task.id.value);
+        expect((await status(id, task.id.value)).terminal, isFalse);
         gate.complete(<String, Object?>{'cues': 12});
         await task.whenDone;
-        final OpTaskStatus ok = await status(id, task.id);
+        final OpTaskStatus ok = await status(id, task.id.value);
         expect(ok.terminal && ok.succeeded, isTrue);
 
         final LibraryCtlTask bad = world.libraryTasks.start(
@@ -231,7 +231,7 @@ void main() {
           describe: (Object e) => 'boom: $e',
         );
         await bad.whenDone;
-        final OpTaskStatus failed = await status(id, bad.id);
+        final OpTaskStatus failed = await status(id, bad.id.value);
         expect(failed.terminal, isTrue);
         expect(failed.succeeded, isFalse);
         expect(failed.summary, contains('boom'));
@@ -274,16 +274,14 @@ void main() {
     const String id = 'online.source.download';
 
     test('novel：真实任务 JSON → novel:<id>；running / done / failed', () async {
-      final CtlOnlineTask task = CtlOnlineTask(
-        id: 't1',
+      final CtlOnlineTask task = CtlOnlineTaskRegistry().start(
         kind: 'novel',
         title: 'Novel',
         total: 10,
-        createdAt: 0,
       );
-      world.onlineTasks['t1'] = task;
+      world.onlineTasks[task.id.value] = task;
       final String? taskId = op(id).taskIdFrom(task.toJson());
-      expect(taskId, 'novel:t1');
+      expect(taskId, 'novel:${task.id}');
       expect((await status(id, taskId!)).terminal, isFalse);
       task
         ..status = 'done'

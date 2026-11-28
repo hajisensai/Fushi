@@ -426,7 +426,7 @@ class AdminApi {
         );
         return _json(<String, Object?>{
           'started': sweep.started,
-          'taskId': sweep.task.id,
+          'taskId': sweep.task.id.value,
         });
       case ('POST', '/api/admin/scrape/ai-identify'):
         final ServerVideoScrape? scrape = ctx.host.videoScrape;
@@ -463,7 +463,7 @@ class AdminApi {
         return _json(<String, Object?>{
           'started': identify.started,
           'id': id,
-          'taskId': identify.task.id,
+          'taskId': identify.task.id.value,
         });
       case (_, _) when path.startsWith(_hostProxyPrefix):
         return _hostProxy(request, path.substring(_hostProxyPrefix.length));
@@ -928,7 +928,7 @@ class AdminApi {
     return _json(<String, Object?>{
       'started': scan.started && !alreadyScanning,
       'scanning': true,
-      'taskId': scan.task.id,
+      'taskId': scan.task.id.value,
     });
   }
 
@@ -1549,7 +1549,7 @@ class AdminApi {
     return _json(<String, Object?>{
       'started': pull.started,
       'pulling': true,
-      'taskId': pull.task.id,
+      'taskId': pull.task.id.value,
     });
   }
 

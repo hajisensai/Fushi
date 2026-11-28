@@ -11079,7 +11079,7 @@
     "online.discovery.search": {
       "describe": {
         "id": "online.discovery.search",
-        "summary": "Search discovery sources for downloadable resources. Result ids (r1, r2…) are valid for online.discovery.acquire during this app run.",
+        "summary": "Search discovery sources for downloadable resources. Result ids are opaque and valid for online.discovery.acquire during this app run only.",
         "method": "GET",
         "path": "/api/admin/discovery/search",
         "risk": "read",
@@ -12807,7 +12807,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Task id (t1, t2…) from online.task.list / online.source.download.",
+            "description": "Task id from online.task.list / online.source.download.",
             "required": true,
             "inPath": true
           }
@@ -12818,7 +12818,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Task id (t1, t2…) from online.task.list / online.source.download."
+            "description": "Task id from online.task.list / online.source.download."
           }
         },
         "required": [
@@ -12838,7 +12838,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Task id (t1, t2…) from online.task.list / online.source.download.",
+            "description": "Task id from online.task.list / online.source.download.",
             "required": true,
             "inPath": true
           }
@@ -12849,7 +12849,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Task id (t1, t2…) from online.task.list / online.source.download."
+            "description": "Task id from online.task.list / online.source.download."
           }
         },
         "required": [
@@ -17882,7 +17882,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Resource short id (vr…) from video.discovery.resources.",
+            "description": "Resource id from video.discovery.resources.",
             "required": true
           },
           {
@@ -17907,7 +17907,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Resource short id (vr…) from video.discovery.resources."
+            "description": "Resource id from video.discovery.resources."
           },
           "sourceId": {
             "type": "integer",
@@ -17932,7 +17932,7 @@
     "video.discovery.resources": {
       "describe": {
         "id": "video.discovery.resources",
-        "summary": "Search downloadable resources (torrents) for a discovered work. Returns short ids (vr1…) for video.discovery.acquire. Each resource carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
+        "summary": "Search downloadable resources (torrents) for a discovered work. Returns opaque resource ids for video.discovery.acquire, valid during this app run only. Each resource carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
         "method": "GET",
         "path": "/api/admin/video/discovery/works/:id/resources",
         "risk": "read",
@@ -17940,7 +17940,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Work short id (vw…) from video.discovery.search.",
+            "description": "Work id from video.discovery.search.",
             "required": true,
             "inPath": true
           },
@@ -17956,7 +17956,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Work short id (vw…) from video.discovery.search."
+            "description": "Work id from video.discovery.search."
           },
           "q": {
             "type": "string",
@@ -17972,7 +17972,7 @@
     "video.discovery.search": {
       "describe": {
         "id": "video.discovery.search",
-        "summary": "Search anime / TV / movie works in the discovery sources. Returns short ids (vw1…) valid during this app run.",
+        "summary": "Search anime / TV / movie works in the discovery sources. Returns opaque work ids valid during this app run only.",
         "method": "GET",
         "path": "/api/admin/video/discovery/search",
         "risk": "read",
@@ -19438,7 +19438,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Candidate short id (vs…) from video.subtitle.search.",
+            "description": "Candidate id from video.subtitle.search.",
             "required": true
           }
         ]
@@ -19448,7 +19448,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Candidate short id (vs…) from video.subtitle.search."
+            "description": "Candidate id from video.subtitle.search."
           }
         },
         "required": [
@@ -19909,7 +19909,7 @@
     "video.subtitle.search": {
       "describe": {
         "id": "video.subtitle.search",
-        "summary": "Search online subtitle candidates for a scraped video without downloading. Returns short ids (vs1…) for video.subtitle.download; a candidate with \"mismatch\" is for a different work (e.g. a TV episode for a movie) and should not be offered.",
+        "summary": "Search online subtitle candidates for a scraped video without downloading. Returns opaque candidate ids for video.subtitle.download, valid during this app run only; a candidate with \"mismatch\" is for a different work (e.g. a TV episode for a movie) and should not be offered.",
         "method": "POST",
         "path": "/api/admin/video/subtitle-search",
         "risk": "read",

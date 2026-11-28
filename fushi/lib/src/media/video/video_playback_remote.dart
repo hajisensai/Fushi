@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, newProcessLocalId;
 
 /// 视频播放页对外暴露的最小遥控面（桌面控制通道 `fushi_cli play ...` 用）。
 ///
@@ -316,9 +317,9 @@ class VideoRemoteJob extends ChangeNotifier {
   final DateTime startedAt;
   final DateTime Function() _now;
 
-  /// 任务 id（`vj-<进程纪元>-<序号>`，`newProcessLocalId`），登记进 [videoRemoteJobs]
-  /// 时分配；重启后旧 id 查不到。
-  String id = '';
+  /// 任务 id（进程内，重启后旧 id 查不到）。创建时就发好；[videoRemoteJobs] 登记后
+  /// 才能按它取回。
+  final ProcessLocalId id = newProcessLocalId('vj');
 
   VideoRemoteJobStatus _status = VideoRemoteJobStatus.running;
   String _phase = 'starting';
@@ -417,9 +418,8 @@ class VideoRemoteJobRegistry {
   final int capacity;
   final List<VideoRemoteJob> _jobs = <VideoRemoteJob>[];
 
-  /// 登记并分配 id。
+  /// 登记（之后能按 [VideoRemoteJob.id] 取回）。
   VideoRemoteJob register(VideoRemoteJob job) {
-    job.id = newProcessLocalId('vj');
     _jobs.add(job);
     while (_jobs.length > capacity) {
       final int finished = _jobs.indexWhere((VideoRemoteJob j) => !j.isRunning);
@@ -430,9 +430,8 @@ class VideoRemoteJobRegistry {
   }
 
   VideoRemoteJob? operator [](String id) {
-    final String key = id.trim();
     for (final VideoRemoteJob job in _jobs) {
-      if (job.id == key) return job;
+      if (job.id.matches(id)) return job;
     }
     return null;
   }

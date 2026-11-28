@@ -191,7 +191,7 @@ enum MusicAudioCdJobStatus { running, done, failed, cancelled }
 class MusicAudioCdJob {
   MusicAudioCdJob(this.id, this.dir, this.startedAt);
 
-  final String id;
+  final ProcessLocalId id;
   final String dir;
   final int startedAt;
   final AudioCdRipCancellation cancellation = AudioCdRipCancellation();
@@ -205,7 +205,7 @@ class MusicAudioCdJob {
   int? finishedAt;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'status': status.name,
     'dir': dir,
     'track': track,
@@ -707,14 +707,14 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           job.finishedAt = now();
         }
       }();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
     CtlRoute.post('$kMusicCtlRoot/audio-cd/cancel', (CtlCall call) async {
       requireMusic();
       final MusicAudioCdJob? job = cdJobs.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的抓轨');
       job.cancellation.cancel();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
   ];
 }

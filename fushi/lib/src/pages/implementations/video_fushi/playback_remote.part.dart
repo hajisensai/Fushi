@@ -738,7 +738,7 @@ class _VideoPagePlaybackRemote
         try {
           return await transcriber.transcribe(
             AudiobookTranscribeJob(
-              id: job.id,
+              id: job.id.value,
               title: _state._title ?? p.basename(audioPath),
               audioPaths: <String>[audioPath],
               createdAt: now,

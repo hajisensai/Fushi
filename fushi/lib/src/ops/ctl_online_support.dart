@@ -7,7 +7,8 @@
 /// - [resolveCtlPlaybackTarget]：`play --target video|audiobook` 的选择。
 library;
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, newProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show CtlFailure, ProcessLocalId, newProcessLocalId;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -89,7 +90,7 @@ class CtlOnlineTask {
     required this.createdAt,
   });
 
-  final String id;
+  final ProcessLocalId id;
   final String kind;
   final String title;
   final int total;
@@ -108,7 +109,7 @@ class CtlOnlineTask {
   bool cancelRequested = false;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'kind': kind,
     'title': title,
     'status': status,
@@ -142,7 +143,7 @@ class CtlOnlineTaskRegistry {
 
   CtlOnlineTask? byId(String id) {
     for (final CtlOnlineTask task in _tasks) {
-      if (task.id == id) return task;
+      if (task.id.matches(id)) return task;
     }
     return null;
   }

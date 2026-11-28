@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_cli/fushi_cli.dart' show processLocalEpoch;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalTable, processLocalEpoch;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
@@ -10,7 +11,6 @@ import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
-import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 
 /// 进程内登记表 / 结果暂存发的 id 跨进程唯一（`newProcessLocalId`）。
@@ -27,9 +27,9 @@ void main() {
     final CtlOnlineTaskRegistry registry = CtlOnlineTaskRegistry();
     final CtlOnlineTask a = registry.start(kind: 'novel', title: 'A', total: 3);
     final CtlOnlineTask b = registry.start(kind: 'novel', title: 'B', total: 3);
-    expect(a.id, ofThisProcess);
+    expect(a.id.value, ofThisProcess);
     expect(b.id, isNot(a.id));
-    expect(registry.byId(a.id), same(a));
+    expect(registry.byId(a.id.value), same(a));
     // 重启后的新表：第一个任务不再是 t1，旧对话记下的 t1 查不到。
     final CtlOnlineTaskRegistry restarted = CtlOnlineTaskRegistry();
     final CtlOnlineTask first = restarted.start(
@@ -37,22 +37,22 @@ void main() {
       title: 'C',
       total: 1,
     );
-    expect(first.id, isNot(anyOf('t1', a.id, b.id)));
+    expect(first.id.value, isNot(anyOf('t1', a.id.value, b.id.value)));
     expect(restarted.byId('t1'), isNull);
-    expect(restarted.byId(a.id), isNull);
+    expect(restarted.byId(a.id.value), isNull);
   });
 
   test('结果暂存（discover / 视频发现作品与资源 / 在线字幕候选 / 整理撤销回执）', () {
-    final CtlResultCache<String> cache = CtlResultCache<String>(
+    final ProcessLocalTable<String> cache = ProcessLocalTable<String>(
       'vw',
       capacity: 2,
     );
-    final String a = cache.put('a');
-    final String b = cache.put('b');
+    final String a = cache.put('a').value;
+    final String b = cache.put('b').value;
     expect(a, startsWith('vw-$processLocalEpoch-'));
     expect(b, isNot(a));
     expect(cache[' $a '], 'a', reason: 'CLI 传来的 id 两端可能带空白');
-    final String c = cache.put('c');
+    final String c = cache.put('c').value;
     expect(cache[a], isNull, reason: '超出容量丢最旧的');
     expect(cache[b], 'b');
     expect(cache[c], 'c');
@@ -61,8 +61,8 @@ void main() {
     expect(cache[b], isNull, reason: '取走的回执不能再取第二次');
     // 重启后的新暂存：旧对话 / CLI 用户记着的 id（不管新旧形状）都查不到，而不是
     // 落到新进程里的第一条结果上。
-    final CtlResultCache<String> restarted = CtlResultCache<String>('vw');
-    final String first = restarted.put('other');
+    final ProcessLocalTable<String> restarted = ProcessLocalTable<String>('vw');
+    final String first = restarted.put('other').value;
     expect(first, isNot(anyOf('vw1', a, b, c)));
     expect(restarted['vw1'], isNull);
     expect(restarted[c], isNull);
@@ -73,7 +73,7 @@ void main() {
     final VideoRemoteJob job = registry.register(
       VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
     );
-    expect(job.id, ofThisProcess);
+    expect(job.id.value, ofThisProcess);
     expect(VideoRemoteJobRegistry()['vj1'], isNull);
   });
 
@@ -90,12 +90,12 @@ void main() {
         );
     final DiscoveryDownloadTask a = task('a');
     final DiscoveryDownloadTask b = task('b');
-    expect(a.taskId, ofThisProcess);
+    expect(a.taskId.value, ofThisProcess);
     expect(b.taskId, isNot(a.taskId));
     final String jobId = directDownloadTaskToWire(a)['jobId']! as String;
     expect(jobId, '$kCtlDirectDownloadIdPrefix${a.taskId}');
-    expect(parseDirectDownloadTaskId(jobId), a.taskId);
-    expect(parseDirectDownloadTaskId('direct:0'), isNot(a.taskId));
+    expect(parseDirectDownloadTaskId(jobId), a.taskId.value);
+    expect(parseDirectDownloadTaskId('direct:0'), isNot(a.taskId.value));
   });
 
   test('library / 设置 / 有声漫画导出包 / 整库识别 / 音频 CD 的任务', () async {
@@ -119,11 +119,11 @@ void main() {
     final MusicScrapeJob scrape = MusicScrapeJobs().start(1000);
     final MusicAudioCdJob cd = MusicAudioCdJobs().start('D:/', 1000);
     final List<String> ids = <String>[
-      library.id,
-      settings.id,
-      package.id,
-      scrape.id,
-      cd.id,
+      library.id.value,
+      settings.id.value,
+      package.id.value,
+      scrape.id.value,
+      cd.id.value,
     ];
     expect(ids, everyElement(ofThisProcess));
     expect(ids.toSet(), hasLength(ids.length));

@@ -17,7 +17,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
-import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, newProcessLocalId;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -37,7 +38,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
     required this.createdAt,
   });
 
-  final String id;
+  final ProcessLocalId id;
   final MangaAudioPackageTaskKind kind;
 
   /// 导出的目标文件 / 导入的包文件。
@@ -99,7 +100,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'taskId': id,
+    'taskId': id.value,
     'kind': kind.name,
     'path': path,
     'status': status.name,
@@ -140,7 +141,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
 
   MangaAudioPackageTask? byId(String id) {
     for (final MangaAudioPackageTask task in _tasks) {
-      if (task.id == id) return task;
+      if (task.id.matches(id)) return task;
     }
     return null;
   }

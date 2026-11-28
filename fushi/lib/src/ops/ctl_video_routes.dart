@@ -55,7 +55,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
-import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fetch_routes.dart';
@@ -113,14 +112,14 @@ List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
   ];
 }
 
-/// `video discover` 的作品结果（`vw1`…）。
-final CtlResultCache<VideoDiscoveryItem> _discoveredWorks =
-    CtlResultCache<VideoDiscoveryItem>('vw');
+/// `video discover` 的作品结果（进程内暂存，id 不透明）。
+final ProcessLocalTable<VideoDiscoveryItem> _discoveredWorks =
+    ProcessLocalTable<VideoDiscoveryItem>('vw', capacity: 500);
 
-/// `video resources` 的资源候选（`vr1`…），连同作品身份快照与封面一起暂存——
+/// `video resources` 的资源候选（进程内暂存，id 不透明），连同作品身份快照与封面一起暂存——
 /// 入队时要的正是搜索那一刻的身份（资源搜索页提交时同样带当时的 media）。
-final CtlResultCache<_ResourceEntry> _discoveredResources =
-    CtlResultCache<_ResourceEntry>('vr');
+final ProcessLocalTable<_ResourceEntry> _discoveredResources =
+    ProcessLocalTable<_ResourceEntry>('vr', capacity: 500);
 
 /// AI 资源搜索里一条候选的学习适用性（反馈 nvXct9coD5）。
 typedef VideoResourceLearningFit = ({
@@ -589,7 +588,7 @@ class _VideoCtl {
       'pendingConfirmation': confirmation == null
           ? null
           : <String, Object?>{
-              'id': ctlVideoConfirmationId(confirmation),
+              'id': ctlVideoConfirmationId(confirmation).value,
               'work': confirmation.localWorkTitle,
               'source': confirmation.sourceLabel,
               'candidates': confirmation.candidates.length,
@@ -733,7 +732,7 @@ class _VideoCtl {
           continue;
         }
         works.add(<String, Object?>{
-          'id': _discoveredWorks.put(item),
+          'id': _discoveredWorks.put(item).value,
           'title': ref.title,
           'originalTitle': ref.originalTitle,
           'year': ref.year,
@@ -814,7 +813,7 @@ class _VideoCtl {
               media: media,
               resource: r,
               coverUrl: item.posterUrl,
-            )),
+            )).value,
             'title': r.title,
             'provider': r.providerId,
             'size': r.sizeBytes,

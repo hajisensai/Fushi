@@ -435,7 +435,7 @@ void main() {
     test('install / job 渲染', () {
       final String Function(Object?) render = _spec('dict', 'install').render!;
       final String text = render(<String, Object?>{
-        'id': 3,
+        'id': 'dict-0a1b2c3d-3',
         'finished': true,
         'results': <Object?>[
           <String, Object?>{'key': 'jmdict', 'status': 'installed'},
@@ -451,7 +451,7 @@ void main() {
       final String job = _spec('dict', 'job').render!(<String, Object?>{
         'busy': false,
         'last': <String, Object?>{
-          'id': 3,
+          'id': 'dict-0a1b2c3d-3',
           'kind': 'install',
           'finished': true,
           'results': <Object?>[

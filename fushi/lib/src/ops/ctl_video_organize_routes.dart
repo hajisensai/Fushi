@@ -17,7 +17,6 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -96,10 +95,10 @@ List<CtlRoute> buildVideoOrganizeCtlRoutesFor({
 
 // ── 撤销回执（绝对路径不进应答） ──────────────────────────────────────────
 
-final CtlResultCache<Map<String, Object?>> _undoLedger =
-    CtlResultCache<Map<String, Object?>>('vo', capacity: 64);
+final ProcessLocalTable<Map<String, Object?>> _undoLedger =
+    ProcessLocalTable<Map<String, Object?>>('vo', capacity: 64);
 
-String _stashUndo(Map<String, Object?> undo) => _undoLedger.put(undo);
+String _stashUndo(Map<String, Object?> undo) => _undoLedger.put(undo).value;
 
 /// 取走一次整理 / 搬动的撤销数据（[VideoFilenameOrganizeResult.undoPlan] 的 JSON
 /// 形态）。操作描述在执行后立刻取走写进撤销载荷，所以它只需要活过一次调用。

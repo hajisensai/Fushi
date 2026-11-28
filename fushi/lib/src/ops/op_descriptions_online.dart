@@ -444,7 +444,8 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/discovery/search',
       summary:
           'Search discovery sources for downloadable resources. Result ids '
-          '(r1, r2…) are valid for online.discovery.acquire during this app run.',
+          'are opaque and valid for online.discovery.acquire during this app '
+          'run only.',
       params: const <OpParam>[
         _domainOptional,
         OpParam.string('q', description: 'Search keywords.', required: true),

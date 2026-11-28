@@ -42,7 +42,7 @@ void main() {
       );
       expect(r.started, isTrue);
       // id 带本进程的纪元：服务端重启后（空表）旧 id 查不到，也不会被新任务撞上。
-      final String id = r.task.id;
+      final String id = r.task.id.value;
       expect(id, startsWith('task-$processLocalEpoch-'));
       expect(AdminTasks()[id], isNull);
       expect(r.task.toJson(), containsPair('state', 'running'));
@@ -170,8 +170,8 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
       expect(tasks.list(), <AdminTask>[pulls[3], pulls[2], scan]);
-      expect(tasks[scan.id]!.state, AdminTaskState.running);
-      expect(tasks[pulls[0].id], isNull);
+      expect(tasks[scan.id.value]!.state, AdminTaskState.running);
+      expect(tasks[pulls[0].id.value], isNull);
     });
   });
 
@@ -347,7 +347,7 @@ void main() {
       );
       expect(again.json['started'], isFalse);
       expect(again.json['pulling'], isTrue);
-      expect(again.json['taskId'], running.id);
+      expect(again.json['taskId'], running.id.value);
       gate.complete(const AdminTaskOutcome());
     });
 

@@ -582,7 +582,7 @@ DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
 DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
   for (final DiscoveryDownloadTask task
       in _directQueue(appModel)?.tasks ?? const <DiscoveryDownloadTask>[]) {
-    if (task.taskId == taskId) return task;
+    if (task.taskId.matches(taskId)) return task;
   }
   throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
 }

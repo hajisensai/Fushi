@@ -12,7 +12,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_result_cache.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -22,7 +21,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 三条都走刮削后自动补字幕的**同一个** [VideoSubtitleBackfillService]（同一个字幕
 /// registry、同一份由已落库刮削结论构造的身份），不要求视频页开着：
 /// - `subtitle-fetch`：与自动补完全同一条路（搜 → 拒收校验 → 下载 → 落 sidecar）；
-/// - `subtitle-search`：只列候选与各来源的失败原因，候选号（`vs1`…）给 `subtitle-get`；
+/// - `subtitle-search`：只列候选与各来源的失败原因，候选 id（进程内暂存，不透明）给 `subtitle-get`；
 /// - `subtitle-get`：用户点名的那一条直接下载落 sidecar（不覆盖已有同名字幕）。
 List<CtlRoute> buildVideoSubtitleFetchCtlRoutes(OpContext context) {
   AppModel appModel() => context.appModel;
@@ -64,8 +63,8 @@ class CtlVideoSubtitleFetchHandlers {
   final String? Function(String seriesKey) seriesLanguage;
   final bool Function() videoModuleEnabled;
 
-  final CtlResultCache<CtlSubtitleSearchHit> _hits =
-      CtlResultCache<CtlSubtitleSearchHit>('vs');
+  final ProcessLocalTable<CtlSubtitleSearchHit> _hits =
+      ProcessLocalTable<CtlSubtitleSearchHit>('vs', capacity: 500);
 
   void _requireVideoModule() {
     if (!videoModuleEnabled()) {
@@ -150,7 +149,7 @@ class CtlVideoSubtitleFetchHandlers {
       'candidates': <Map<String, Object?>>[
         for (final VideoSubtitleCandidate candidate in result.items)
           <String, Object?>{
-            'id': _hits.put((target: target, candidate: candidate)),
+            'id': _hits.put((target: target, candidate: candidate)).value,
             ...ctlSubtitleCandidateJson(candidate),
             // 与自动补同一道作品核对（BUG-3068）：标明「这条不是这部作品」，调用方
             // （AI 补字幕技能）据此不把已判错的候选拿给用户挑。
@@ -164,7 +163,7 @@ class CtlVideoSubtitleFetchHandlers {
     };
   }
 
-  /// `subtitle-get <vsN>`：下载用户点名的候选并落 sidecar。
+  /// `subtitle-get <候选 id>`：下载用户点名的候选并落 sidecar。
   Future<Object?> install(CtlCall call) async {
     _requireVideoModule();
     final VideoSubtitleBackfillService backfill = _requireService();

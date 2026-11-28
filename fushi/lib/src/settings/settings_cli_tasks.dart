@@ -15,7 +15,8 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, newProcessLocalId;
 
 /// 任务状态。[done] / [failed] / [cancelled] 是终态。
 enum SettingsCliTaskStatus { running, done, failed, cancelled }
@@ -47,7 +48,7 @@ class SettingsCliTask {
     required this.createdAt,
   }) : updatedAt = createdAt;
 
-  final String id;
+  final ProcessLocalId id;
 
   /// 任务种类（`update-download` / `plex-sign-in` / `external-reader-import`…）。
   final String kind;
@@ -100,7 +101,7 @@ class SettingsCliTask {
   void markCommitting() => _committing = true;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'kind': kind,
     'status': status.name,
     if (phase != null) 'phase': phase,
@@ -135,7 +136,7 @@ class SettingsCliTaskRegistry {
 
   SettingsCliTask? byId(String id) {
     for (final SettingsCliTask task in _tasks) {
-      if (task.id == id) return task;
+      if (task.id.matches(id)) return task;
     }
     return null;
   }

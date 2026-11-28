@@ -721,9 +721,9 @@ void main() {
 
   group('newProcessLocalId（进程内任务登记表共用的任务 id）', () {
     test('带本进程的纪元；同一进程里不重号，前缀只是种类', () {
-      final String a = newProcessLocalId('t');
-      final String b = newProcessLocalId('t');
-      final String c = newProcessLocalId('vj');
+      final String a = newProcessLocalId('t').value;
+      final String b = newProcessLocalId('t').value;
+      final String c = newProcessLocalId('vj').value;
       expect(<String>{a, b, c}, hasLength(3));
       expect(processLocalEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
       expect(a, startsWith('t-$processLocalEpoch-'));
@@ -733,6 +733,54 @@ void main() {
         <String>{a, b, c}.map((String id) => id.split('-').last).toSet(),
         hasLength(3),
       );
+    });
+
+    test('ProcessLocalId：按值相等，matches 认进程外带回来的字符串（两端空白不算）', () {
+      final ProcessLocalId id = newProcessLocalId('vw');
+      expect(id.toString(), id.value);
+      expect(id.matches(' ${id.value} '), isTrue);
+      expect(id.matches('vw1'), isFalse);
+      expect(id == newProcessLocalId('vw'), isFalse);
+      expect(<ProcessLocalId>{id, id}, hasLength(1));
+    });
+
+    test('ProcessLocalTable：登记时发号，按字符串取回；别的表 / 旧形状的 id 查不到', () {
+      final ProcessLocalTable<String> table = ProcessLocalTable<String>(
+        'r',
+        capacity: 2,
+      );
+      final ProcessLocalId a = table.put('a');
+      final ProcessLocalId b = table.put('b');
+      expect(a.value, startsWith('r-$processLocalEpoch-'));
+      expect(table[' ${a.value} '], 'a');
+      final ProcessLocalId c = table.put('c');
+      expect(table[a.value], isNull, reason: '超出容量丢最早登记的');
+      expect(table[b.value], 'b');
+      expect(table.length, 2);
+      expect(table.values, <String>['b', 'c']);
+      expect(table.take(b.value), 'b');
+      expect(table[b.value], isNull, reason: '取走的回执不能再取第二次');
+      // 把自己的 id 记在身上的对象：id 由表发，造对象时拿到。
+      final ProcessLocalTable<({ProcessLocalId id, String name})> jobs =
+          ProcessLocalTable<({ProcessLocalId id, String name})>('job');
+      final ({ProcessLocalId id, String name}) job = jobs.add(
+        (ProcessLocalId id) => (id: id, name: 'scan'),
+      );
+      expect(job.id.value, startsWith('job-$processLocalEpoch-'));
+      expect(jobs[job.id.value], job);
+      expect(table[job.id.value], isNull, reason: '别的表发的 id');
+      // 重启后的新表（= 另一张空表）：旧 id、计数器时代的 id、没登记过的 id 都查不到，
+      // 不会落到新表的第一条上。
+      final ProcessLocalTable<String> restarted = ProcessLocalTable<String>(
+        'r',
+      );
+      final ProcessLocalId first = restarted.put('other');
+      expect(restarted['r1'], isNull);
+      expect(restarted[a.value], isNull);
+      expect(restarted[c.value], isNull);
+      expect(restarted.remove(a), isFalse);
+      expect(restarted.remove(first), isTrue);
+      expect(restarted.length, 0);
     });
 
     test('另一个进程（isolate）的纪元不同：旧进程发出的 id 在新进程里造不出来', () async {

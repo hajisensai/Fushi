@@ -432,7 +432,11 @@ void main() {
       final Map<String, Object?> json = ctlVideoConfirmationJson(pending!);
       final String id = json['id']! as String;
       expect(id, startsWith('sc-$processLocalEpoch-'));
-      expect(ctlVideoConfirmationId(pending), id, reason: '同一项多次读到同一个 id');
+      expect(
+        ctlVideoConfirmationId(pending).value,
+        id,
+        reason: '同一项多次读到同一个 id',
+      );
       expect(json['work'], 'Ambiguous');
       expect((json['candidates']! as List<Object?>).length, 2);
       expect(json['ai'], <String, Object?>{
@@ -535,7 +539,7 @@ void main() {
             controller,
             const Duration(seconds: 5),
           ))!;
-      final String id = ctlVideoConfirmationId(pending);
+      final String id = ctlVideoConfirmationId(pending).value;
       // 确认框点了第 1 个（同步完成完成器，清理还在微任务里）。
       expect(controller.confirmPending(pending.candidates.first), isTrue);
       await expectLater(
@@ -820,8 +824,8 @@ void main() {
       final VideoRemoteJob job = registry.register(
         VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
       );
-      expect(job.id, startsWith('vj-$processLocalEpoch-'));
-      expect(registry[job.id], same(job));
+      expect(job.id.value, startsWith('vj-$processLocalEpoch-'));
+      expect(registry[job.id.value], same(job));
       expect(registry['vj1'], isNull, reason: '别的进程发出的 id 查不到');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), same(job));
       expect(job.cancel(), isFalse, reason: '没登记取消执行体前不可取消');
@@ -870,7 +874,7 @@ void main() {
             )
             .succeed();
       }
-      expect(registry[running.id], same(running));
+      expect(registry[running.id.value], same(running));
       expect(registry.recent.length, 2);
     });
   });
