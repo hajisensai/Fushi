@@ -166,15 +166,14 @@ class PlatformServices {
     _useAnkiSyncClient = value && offersAnkiSyncClient;
   }
 
-  /// 运行时后端选择。判据只有 [AnkiSettings.ankiConnectUsableOnMobile] 一份——
-  /// 这里不再自己写一遍 `value && apiKey.isNotEmpty`，否则与 UI 门控、启动期修复
-  /// 三处迟早漂开（BUG-1608）。
-  void setUseAnkiConnectOnMobile(bool value, {String apiKey = ''}) {
+  /// 运行时后端选择，直接跟 [AnkiSettings.useAnkiConnectOnMobile] 走。
+  ///
+  /// 不再以「API key 非空」为前提：要不要 key 是插件配置说了算，设置页打开开关时
+  /// 已当场向插件验过（BUG-5617）；客户端自己的非空检查既挡不住没设 key 的插件，
+  /// 也放行填错的 key，只会逼用户随手填一串没人校验的数字。
+  void setUseAnkiConnectOnMobile(bool value) {
     if (!_isMobile) return;
-    _useAnkiConnectOnMobile = AnkiSettings(
-      useAnkiConnectOnMobile: value,
-      ankiConnectApiKey: apiKey,
-    ).ankiConnectUsableOnMobile;
+    _useAnkiConnectOnMobile = value;
   }
 
   /// Cross-service wiring that requires async initialisation.
@@ -190,30 +189,12 @@ class PlatformServices {
   ///
   /// 启动时由 [init] 调一次；常驻的 `:popup` 进程 / 悬浮词典在发现主 app 改过偏好
   /// （跨进程 prefs_version 变了）时再调，否则主 app 切了后端，应用外制卡仍走旧后端。
-  /// 幂等：只读设置；唯一的写是下面那条存量坏状态修复，修过一次就不再命中。
+  /// 幂等：只读设置，不写。
   Future<void> restoreAnkiBackendSelection() async {
     final AnkiSettings settings = await _createDefaultAnkiRepository()
         .loadSettings();
     setUseAnkiSyncClient(settings.useAnkiSyncClient);
-    if (_isMobile) {
-      setUseAnkiConnectOnMobile(
-        settings.useAnkiConnectOnMobile,
-        apiKey: settings.ankiConnectApiKey,
-      );
-      // 存量坏状态修复：开关记着 true 但 key 空（BUG-1608 之前的版本允许出现这种
-      // 组合）。把存储对齐到运行时事实——运行时已经回落原生后端了，存储再声称
-      // 「开着」只会让设置页显示一个不生效的开关。
-      //
-      // 这条**只**为老数据兜底：BUG-1608 之后，清空 key 的那一刻设置页就会立即
-      // 关掉开关并明确告知用户，正常路径不再产生这种组合，所以这里静默改写不会
-      // 再在用户眼皮底下发生。
-      if (settings.useAnkiConnectOnMobile && !_useAnkiConnectOnMobile) {
-        await _createDefaultAnkiRepository().updateSettings(
-          (AnkiSettings current) =>
-              current.copyWith(useAnkiConnectOnMobile: false),
-        );
-      }
-    }
+    setUseAnkiConnectOnMobile(settings.useAnkiConnectOnMobile);
   }
 
   /// Constructs the correct service bundle for the current platform.

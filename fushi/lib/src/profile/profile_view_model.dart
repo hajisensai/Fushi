@@ -597,7 +597,6 @@ final profileViewModelProvider =
             .loadSettings();
         platformServices.setUseAnkiConnectOnMobile(
           ankiSettings.useAnkiConnectOnMobile,
-          apiKey: ankiSettings.ankiConnectApiKey,
         );
         platformServices.setUseAnkiSyncClient(ankiSettings.useAnkiSyncClient);
         ref.invalidate(ankiRepositoryProvider);

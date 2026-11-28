@@ -939,7 +939,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   /// AnkiConnect；安卓 AnkiDroid / iOS AnkiMobile，移动端可显式改用 AnkiConnect）。
   String _ankiBackendLabel(AnkiSettings settings) {
     final bool mobile = Platform.isAndroid || Platform.isIOS;
-    if (!mobile || settings.ankiConnectUsableOnMobile) {
+    if (!mobile || settings.useAnkiConnectOnMobile) {
       // 括号是排版（中日用全角、其余语言半角），归 i18n 管，不在代码里写死。
       return t.onboarding_anki_backend_ankiconnect(
         address: '${settings.ankiConnectHost}:${settings.ankiConnectPort}',
