@@ -2,28 +2,53 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-String _extractInvocation(String source, String invocation, {int startAt = 0}) {
-  final int invocationStart = source.indexOf(invocation, startAt);
-  if (invocationStart < 0) return '';
-  final int openParen = source.indexOf('(', invocationStart);
-  if (openParen < 0) return '';
+import '../helpers/source_guard.dart';
+
+/// 一次调用的源码（[call]，注释已遮掉）与它后面紧跟的代码（[after]，注释与
+/// 字符串内容都已遮掉）。
+typedef _Invocation = ({String call, String after});
+
+/// 取 [invocation] 的整个调用。
+///
+/// 括号配平在遮掉注释与字符串内容的结构文本上做：实参区的注释或字符串里出现
+/// 一个 `)`（「见上 :)」、`tooltip: 'a) b'`）不会让提取提前收口——提前收口后，
+/// 下面那些「不得出现」的断言会在截短的文本上静默通过。返回的 [call] 遮掉了
+/// 注释，所以注释里提到某个入口不算它回潮，也不能拿注释冒充实现。
+_Invocation? _extractInvocation(
+  String source,
+  String invocation, {
+  int startAt = 0,
+}) {
+  final String structural = maskCommentsAndStrings(source);
+  final String code = maskComments(source);
+  final int invocationStart = structural.indexOf(invocation, startAt);
+  if (invocationStart < 0) return null;
+  final int openParen = structural.indexOf('(', invocationStart);
+  if (openParen < 0) return null;
 
   int depth = 0;
-  for (int index = openParen; index < source.length; index++) {
-    switch (source[index]) {
+  for (int index = openParen; index < structural.length; index++) {
+    switch (structural[index]) {
       case '(':
         depth++;
         break;
       case ')':
         depth--;
         if (depth == 0) {
-          return source.substring(invocationStart, index + 1);
+          return (
+            call: code.substring(invocationStart, index + 1),
+            after: structural.substring(index + 1),
+          );
         }
         break;
     }
   }
-  return '';
+  return null;
 }
+
+/// 库页页头在 `Column` 里的下一个兄弟：提取结果后面必须紧跟它，才说明取到的
+/// 是完整的页头调用。
+final RegExp _nextSiblingAfterHeader = RegExp(r'^\s*,\s*Expanded\s*\(');
 
 int _occurrences(String source, String token) {
   int count = 0;
@@ -36,7 +61,8 @@ int _occurrences(String source, String token) {
   }
 }
 
-List<String> _libraryHeaderGuardProblems(String header) {
+List<String> _libraryHeaderGuardProblems(_Invocation invocation) {
+  final String header = invocation.call;
   final List<String> problems = <String>[];
   // 分区页签由游戏外壳的浮动工具栏画（GameSectionTabsHostScope），库页页头主位
   // 是零尺寸占位：页头整行零高度，不在浮动工具区下面留一条钉死的空白带
@@ -44,12 +70,12 @@ List<String> _libraryHeaderGuardProblems(String header) {
   if (!header.contains('title: const SizedBox.shrink()')) {
     problems.add('missing segmented title');
   }
-  // 提取完整性：证明括号配平提取走到了 header 调用的右括号、没在 title 前截断。
-  // 旧锚是 title 之后的 `GamesLibraryLayoutToggle()`——那个页头动作只属于已删的
-  // 隐藏 Cupertino 版面（真库页的网格 / 列表切换在游戏库自己的单行页头里），
-  // 页头现在除 title 外没有别的实参，所以直接验括号配平到结尾。
-  if (!header.endsWith(')') ||
-      _occurrences(header, '(') != _occurrences(header, ')')) {
+  // 提取完整性：取到的必须是整个页头调用——它后面紧跟 `Column` 里的下一个
+  // 兄弟 `Expanded(`。提取在中途收口（或取到了别的调用）时，后面跟的是页头
+  // 剩下的实参，不是这个兄弟。旧锚是 title 之后的 `GamesLibraryLayoutToggle()`，
+  // 那个页头动作只属于已删的隐藏 Cupertino 版面；「以 `)` 结尾且括号配平」不能
+  // 当锚——括号配平提取的任何结果都满足它，恒真。
+  if (!_nextSiblingAfterHeader.hasMatch(invocation.after)) {
     problems.add('truncated header');
   }
   // 页头整行零高度、不挂任何动作：动作都在游戏库自己的单行页头里。统计入口 /
@@ -128,14 +154,14 @@ void main() {
     test('库页顶部不再放与页签冗余的捕获图标钮', () {
       final int libraryStart = src.indexOf('Widget _buildLibrary(');
       expect(libraryStart, greaterThanOrEqualTo(0));
-      final String header = _extractInvocation(
+      final _Invocation? header = _extractInvocation(
         src,
         'FushiPageHeader.customTitle',
         startAt: libraryStart,
       );
-      expect(header, isNotEmpty, reason: '必须提取完整库页 header 调用，不能在 title 前截断');
+      expect(header, isNotNull, reason: '库页必须有 FushiPageHeader.customTitle 页头');
       expect(
-        _libraryHeaderGuardProblems(header),
+        _libraryHeaderGuardProblems(header!),
         isEmpty,
         reason: '页头不得挂统计动作（已收敛到首页），也不得让捕获入口回潮',
       );
@@ -143,52 +169,118 @@ void main() {
 
     test('动作守卫能杀死截断、统计入口回潮与捕获入口回潮变异', () {
       final int libraryStart = src.indexOf('Widget _buildLibrary(');
-      final String header = _extractInvocation(
+      final _Invocation header = _extractInvocation(
         src,
         'FushiPageHeader.customTitle',
         startAt: libraryStart,
-      );
-      expect(header, isNotEmpty);
+      )!;
 
       // 播种锚从已撤掉的 `onTap: _openStatistics` 改成仍在的 title 参数——旧锚在
       // 源码里不存在时 replaceFirst 是空操作，三条变异会全变成「拿原文比原文」的
       // 空转，守卫看着绿其实什么都没杀。
       const String seed = 'title: const SizedBox.shrink()';
-      expect(header.contains(seed), isTrue, reason: '变异播种锚必须真实存在');
+      expect(header.call.contains(seed), isTrue, reason: '变异播种锚必须真实存在');
+      _Invocation mutated(String replacement) => (
+        call: header.call.replaceFirst(seed, replacement),
+        after: header.after,
+      );
 
-      final String missingTitle = header.replaceFirst(seed, 'title: Text(');
       expect(
-        _libraryHeaderGuardProblems(missingTitle),
+        _libraryHeaderGuardProblems(mutated('title: Text(')),
         contains('missing segmented title'),
         reason: '把分段页签标题换掉的 mutation 必须变红',
       );
 
-      final String truncated = header.substring(0, header.indexOf(seed));
+      // 提取在 title 前收口：页头剩下的部分落到「后面紧跟的代码」里。
+      final int cut = header.call.indexOf(seed);
       expect(
-        _libraryHeaderGuardProblems(truncated),
+        _libraryHeaderGuardProblems((
+          call: header.call.substring(0, cut),
+          after: header.call.substring(cut) + header.after,
+        )),
         contains('truncated header'),
         reason: 'header 提取在 title 前截断的 mutation 必须变红',
       );
 
-      final String statisticsBack = header.replaceFirst(
-        seed,
-        'actions: <Widget>[FushiIconButton(onTap: _openStatistics)], $seed',
-      );
       expect(
-        _libraryHeaderGuardProblems(statisticsBack),
+        _libraryHeaderGuardProblems(
+          mutated(
+            'actions: <Widget>[FushiIconButton(onTap: _openStatistics)], $seed',
+          ),
+        ),
         contains('statistics action must not appear'),
         reason: '把统计入口塞回页头的 mutation 必须变红',
       );
 
-      final String duplicateCapture = header.replaceFirst(
-        seed,
-        'actions: <Widget>[FushiIconButton(onTap: _showMonitor)], $seed',
-      );
       expect(
-        _libraryHeaderGuardProblems(duplicateCapture),
+        _libraryHeaderGuardProblems(
+          mutated(
+            'actions: <Widget>[FushiIconButton(onTap: _showMonitor)], $seed',
+          ),
+        ),
         contains('duplicate capture action'),
         reason: '把捕获入口重新塞回页头的 mutation 必须变红',
       );
+    });
+
+    test('实参区的注释 / 字符串里有右括号时，提取不提前收口、回潮照样抓到', () {
+      // 这段源码的页头里，注释和字符串各有一个多余的 `)`，真正的回潮写在它们
+      // 后面。逐字符数括号的提取会在注释那个 `)` 处收口，后面的回潮看不见。
+      const String tricky = '''
+Widget _buildLibrary(BuildContext context) {
+  return Column(
+    children: <Widget>[
+      FushiPageHeader.customTitle(
+        // 旧入口已撤（见上 :) 不再挂）
+        tooltip: 'a) b',
+        title: const SizedBox.shrink(),
+        actions: <Widget>[FushiIconButton(onTap: _showMonitor)],
+      ),
+      Expanded(child: body),
+    ],
+  );
+}
+''';
+      final _Invocation header = _extractInvocation(
+        tricky,
+        'FushiPageHeader.customTitle',
+      )!;
+      final List<String> problems = _libraryHeaderGuardProblems(header);
+      expect(problems, isNot(contains('truncated header')));
+      expect(problems, contains('duplicate capture action'));
+      expect(problems, contains('header actions must stay empty'));
+
+      // 假如提取真的在注释里那个 `)` 处收了口，完整性锚必须报出来，而不是让
+      // 负向断言在截短的文本上静默通过。
+      final int cut = tricky.indexOf(':)') + 2;
+      final int start = tricky.indexOf('FushiPageHeader.customTitle');
+      final List<String> cutShort = _libraryHeaderGuardProblems((
+        call: tricky.substring(start, cut),
+        after: tricky.substring(cut),
+      ));
+      expect(cutShort, contains('truncated header'));
+      expect(cutShort, isNot(contains('duplicate capture action')));
+    });
+
+    test('注释里提到入口不算回潮，也不能冒充实现', () {
+      const String commented = '''
+Widget _buildLibrary(BuildContext context) {
+  return Column(
+    children: <Widget>[
+      FushiPageHeader.customTitle(
+        // title: const SizedBox.shrink()
+        // actions: <Widget>[FushiIconButton(onTap: _showMonitor)],
+        title: Text(label),
+      ),
+      Expanded(child: body),
+    ],
+  );
+}
+''';
+      final List<String> problems = _libraryHeaderGuardProblems(
+        _extractInvocation(commented, 'FushiPageHeader.customTitle')!,
+      );
+      expect(problems, <String>['missing segmented title']);
     });
 
     test('诊断细节（序号缺口 / 端点连通）不再出现在库页', () {
