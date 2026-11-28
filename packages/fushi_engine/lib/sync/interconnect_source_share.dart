@@ -7,7 +7,7 @@
 /// （`fushi/lib/src/sync/interconnect_source_share_*.dart`）：各来源清单的类型与解码器
 /// 住在 app，插件管理器也在 app，引擎只认不透明的条目。
 ///
-/// 路由（安全门与 `service-config` 同级并更严一档，见 `sync_state.part.dart`）：
+/// 路由（安全门与 `service-config` 同级并更严一档，声明在端点表上：`host_routes.part.dart` 的 `sourceShareGate`）：
 ///
 /// ```
 /// GET /api/interconnect/source-share                      → InterconnectSourceShareCatalog
