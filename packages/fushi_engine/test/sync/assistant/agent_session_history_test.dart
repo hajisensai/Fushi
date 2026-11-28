@@ -544,6 +544,15 @@ void main() {
       );
     }
 
+    /// 等真实时间（轮询按毫秒间隔走，[_until] 的零延时循环等不到下一拍）。
+    Future<void> waitFor(bool Function() ready) async {
+      for (int i = 0; i < 1000; i++) {
+        if (ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      fail('condition never became true');
+    }
+
     Future<HostAssistantSession> resume(AgentAssistantHost h) => h.resume(
       kHostAssistantFeatureAgent,
       'rm1',
@@ -579,7 +588,7 @@ void main() {
         summary: 'ep3.mkv downloaded',
       );
       final HostAssistantSession resumed = await resume(h);
-      await _until(
+      await waitFor(
         () =>
             resumed.snapshot()['running'] == false &&
             _texts(resumed).contains('assistant:a2'),
@@ -601,7 +610,7 @@ void main() {
         allOf(contains('Background task update'), contains('t1')),
       );
       // 落盘：存档里那条不再是 running，下次续接不会再问一遍。
-      await _until(() => archivedTaskState() == 'done');
+      await waitFor(() => archivedTaskState() == 'done');
       await resumed.close();
       final int readsAtClose = reads;
       final HostAssistantSession again = await resume(h);
@@ -617,7 +626,7 @@ void main() {
       status = (String taskId) async =>
           throw CtlFailure.notFound('no task $taskId');
       final HostAssistantSession resumed = await resume(h);
-      await _until(
+      await waitFor(
         () =>
             resumed.snapshot()['running'] == false &&
             _texts(resumed).contains('assistant:a2'),
@@ -631,7 +640,7 @@ void main() {
       );
       expect(noticesOf(resumed).single['status'], 'failed');
       expect(noticesOf(resumed).single['text'], 'no task t1');
-      await _until(() => archivedTaskState() == 'failed');
+      await waitFor(() => archivedTaskState() == 'failed');
       await resumed.close();
     });
 
@@ -642,7 +651,7 @@ void main() {
       status = (String taskId) async =>
           OpTaskStatus(terminal: terminal, succeeded: true, summary: 'ok');
       final HostAssistantSession first = await resume(h);
-      await _until(() => reads >= 2);
+      await waitFor(() => reads >= 2);
       expect(noticesOf(first), isEmpty);
       // 还盯着时同一台设备又续接：旧连接被接管，它那条轮询随之停掉。
       final HostAssistantSession second = await resume(h);
@@ -655,7 +664,7 @@ void main() {
       expect(llm.seen, hasLength(1), reason: '任务没结束，不发模型请求');
 
       terminal = true;
-      await _until(
+      await waitFor(
         () =>
             second.snapshot()['running'] == false &&
             _texts(second).contains('assistant:a2'),
@@ -676,7 +685,7 @@ void main() {
       await archiveWithRunningTask(h);
       status = (String taskId) async => const OpTaskStatus(terminal: false);
       final HostAssistantSession resumed = await resume(h);
-      await _until(() => reads >= 2);
+      await waitFor(() => reads >= 2);
       await resumed.close();
       final int readsAtClose = reads;
       await Future<void>.delayed(const Duration(milliseconds: 30));

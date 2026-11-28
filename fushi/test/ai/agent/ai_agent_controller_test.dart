@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
@@ -65,12 +66,12 @@ class _StubLlm implements AgentLlm {
       : _turns.removeFirst();
 }
 
-/// 数模型请求次数的包装。
+/// 数模型请求次数的包装；[_onRequest] 返回的 Future 完成后才放行这次请求。
 class _CountingLlm implements AgentLlm {
   _CountingLlm(this._inner, this._onRequest);
 
   final AgentLlm _inner;
-  final void Function() _onRequest;
+  final Future<void> Function() _onRequest;
 
   @override
   bool get supportsTools => _inner.supportsTools;
@@ -82,8 +83,8 @@ class _CountingLlm implements AgentLlm {
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
     List<AiChatToolSpec> tools,
-  ) {
-    _onRequest();
+  ) async {
+    await _onRequest();
     return _inner.chat(messages, tools);
   }
 }
@@ -189,6 +190,13 @@ OpInvoker _invoker(
         summary: 'Start a background job.',
         risk: OpRisk.write,
         longRunning: true,
+        undo: OpUndo(
+          capture: (CtlCall call) async => const <String, Object?>{},
+          record: (CtlCall call, Map<String, Object?> before, Object? result) =>
+              const OpUndoRecord(payload: <String, Object?>{}),
+          revert: (Map<String, Object?> payload) async =>
+              const OpUndoOutcome.done(),
+        ),
         taskStatus:
             taskStatus ??
             (String taskId) async => const OpTaskStatus(terminal: false),
@@ -628,39 +636,48 @@ void main() {
     late int reads;
     late int llmRequests;
 
+    /// 第几次模型请求（从 1 数）要等这个 Future 才放行。
+    late Map<int, Future<void>> llmGates;
+
     setUp(() {
       reads = 0;
       llmRequests = 0;
+      llmGates = <int, Future<void>>{};
       status = (String taskId) async => const OpTaskStatus(terminal: false);
     });
 
-    AiAgentController taskController(List<AiChatTurn> turns) =>
-        AiAgentController.forTesting(
-          database: db,
-          settings: _Settings(<AiProviderConfig>[
-            AiProviderConfig(
-              id: 'p1',
-              presetId: 'openai',
-              name: 'test',
-              baseUrl: Uri.parse('https://api.openai.com/v1'),
-              apiKeys: const <AiApiKey>[AiApiKey('sk-test')],
-              model: 'gpt-test',
-              protocol: AiWireProtocol.openAiCompatible,
-            ),
-          ]),
-          opContext: OpContext(ref: _UnusedRef()),
-          invoker: _invoker(
-            store,
-            deleted,
-            taskStatus: (String taskId) {
-              reads++;
-              return status(taskId);
-            },
+    AiAgentController taskController(List<AiChatTurn> turns) {
+      // 一个模型替身贯穿各场会话：续接时控制器会再要一次模型，剧本接着往下走。
+      final AgentLlm llm = _CountingLlm(_StubLlm(turns), () async {
+        llmRequests++;
+        await llmGates[llmRequests];
+      });
+      return AiAgentController.forTesting(
+        database: db,
+        settings: _Settings(<AiProviderConfig>[
+          AiProviderConfig(
+            id: 'p1',
+            presetId: 'openai',
+            name: 'test',
+            baseUrl: Uri.parse('https://api.openai.com/v1'),
+            apiKeys: const <AiApiKey>[AiApiKey('sk-test')],
+            model: 'gpt-test',
+            protocol: AiWireProtocol.openAiCompatible,
           ),
-          llmFactory: (AiProviderConfig _) =>
-              _CountingLlm(_StubLlm(turns), () => llmRequests++),
-          taskPollInterval: const Duration(milliseconds: 5),
-        );
+        ]),
+        opContext: OpContext(ref: _UnusedRef()),
+        invoker: _invoker(
+          store,
+          deleted,
+          taskStatus: (String taskId) {
+            reads++;
+            return status(taskId);
+          },
+        ),
+        llmFactory: (AiProviderConfig _) => llm,
+        taskPollInterval: const Duration(milliseconds: 5),
+      );
+    }
 
     AgentEntry taskEntry(AiAgentController c) =>
         c.entries.firstWhere((AgentEntry e) => e.taskId == 't1');
@@ -790,10 +807,22 @@ void main() {
       final String sessionId = await startTaskThenLeave(c);
       status = (String taskId) async =>
           const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok');
+      // 收尾那一轮的模型请求（第 3 次）卡住：这句话到的时候它正在跑。
+      final Completer<void> gate = Completer<void>();
+      llmGates[3] = gate.future;
       expect(await c.resume(sessionId), isTrue);
       expect(c.sending, isFalse);
+      await until(() async => llmRequests == 3);
+      expect(c.running, isTrue);
       final Future<void> sent = c.send('接着做下一步');
       expect(c.sending, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(
+        c.entries.where((AgentEntry e) => e.text == '接着做下一步'),
+        isEmpty,
+        reason: '排在收尾那一轮后面，不抢同一场会话',
+      );
+      gate.complete();
       await sent;
       expect(c.sending, isFalse);
       final List<String> said = <String>[
