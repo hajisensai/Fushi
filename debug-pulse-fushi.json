@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T22:44:03Z",
+ "generatedAt": "2026-11-28T23:14:48Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
@@ -483,8 +483,8 @@
    "version": "3.4.2",
    "sha": "f7628a3d5eed56954b931e7dec808bda6b503fbc",
    "unknown": false,
-   "publishedAt": "2026-11-28T20:02:40Z",
-   "testflight": false,
+   "publishedAt": "2026-11-28T23:14:36Z",
+   "testflight": true,
    "baseSeq": 33107,
    "prs": [
     4645
@@ -501,16 +501,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+     "state": "ok"
     },
     "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+     "state": "ok"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020272"
+     "state": "ok"
     }
    }
   },
@@ -593,78 +590,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 33053,
-   "version": "3.4.1",
-   "sha": "4d853cf79195e335c36454886fed25e9ec0d235e",
-   "unknown": false,
-   "publishedAt": "2026-11-28T09:21:03Z",
-   "testflight": true,
-   "baseSeq": 33024,
-   "prs": [
-    4612,
-    4610,
-    4602
-   ],
-   "direct": [
-    {
-     "sha": "a166cd9af8d41fe61407c43b60ea55713e2b08b7",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3402e7d86f522b17e3f162a59806c0151c39d56a",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "efce8c85a9068b88a8184b9abc8ad457a7f9618b",
-     "subject": "chore(bugs): settle BUG number collisions on 09ad1eb30"
-    },
-    {
-     "sha": "09ad1eb307ef4ba5e3a562d74340a0f99807b7be",
-     "subject": "test(interconnect): BUG-5606 测试守规：纯 Dart 测试改用 package:test，host 路由同步 IO 守卫改用 maskComments（合并后守卫批两红）"
-    },
-    {
-     "sha": "88232088f48dc59729ec2f7647dd0ed426b7a7d1",
-     "subject": "feat(interconnect): client 清单 GET 带 If-None-Match，304 复用已解析结果（BUG-5606 审查第 8 条）"
-    },
-    {
-     "sha": "41219c1827abe5724834d6218fd657c9fb33f15a",
-     "subject": "Merge PR #4597"
-    },
-    {
-     "sha": "95af714ed61ec50b9fecee3f8f0ea10e7c0c0b40",
-     "subject": "Merge PR #4596"
-    },
-    {
-     "sha": "7a0716a29ec98942d86f83a4172ddf7229edf511",
-     "subject": "Merge PR #4595"
-    },
-    {
-     "sha": "ef013894e41697f171b98522795f54d3dc68078a",
-     "subject": "test(torrent): BUG-5165 DHT 汇总用例补 2 分钟用例超时，60 s 轮询上限不再被默认 30 s 先判死（BUG-5607）"
-    },
-    {
-     "sha": "3706622ff1a5a20e8784fbbb7c053902e785a27d",
-     "subject": "Merge PR #4588"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46125697638"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
@@ -725,33 +650,6 @@
    "mergedAt": "2026-11-16T05:26:11Z",
    "additions": 263,
    "deletions": 78,
-   "labels": []
-  },
-  "4602": {
-   "number": 4602,
-   "title": "ci(release): 暂停开关也挡手动 debug dispatch；准备 3.4.1",
-   "author": "hajisensai",
-   "mergedAt": "2026-11-28T04:24:59Z",
-   "additions": 101,
-   "deletions": 37,
-   "labels": []
-  },
-  "4610": {
-   "number": 4610,
-   "title": "docs(readme): Linux 官方 Flatpak 与服务端描述更新",
-   "author": "hajisensai",
-   "mergedAt": "2026-11-28T05:49:53Z",
-   "additions": 52,
-   "deletions": 52,
-   "labels": []
-  },
-  "4612": {
-   "number": 4612,
-   "title": "fix(import): 同名书受管内容丢了时任何导入入口都按原条目就地恢复（BUG-5608）",
-   "author": "hajisensai",
-   "mergedAt": "2026-11-28T08:24:52Z",
-   "additions": 954,
-   "deletions": 268,
    "labels": []
   },
   "4645": {
