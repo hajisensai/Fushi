@@ -78,7 +78,8 @@ Dart 侧 `SrsSearchCorpus.prepare` 把编码分给多个 isolate（每个 isolat
 `packages/fushi_srs/benchmark/fsrs_ffi_bench.dart`（2026-10-18 本机 Windows x64，5 万张卡）：逐张
 `retrievability` FSRS-7 1529 ms / FSRS-6 1242 ms，`ffsrs_retrievability_batch` 19 ms / 16 ms。
 
-Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对，库缺失返回 null、永不抛）、
+Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对；加载不了——缺库、ABI 不符——抛
+`FushiFsrsUnavailableError`，没有「返回 null」的出口）、
 `FushiFsrsBindings`（lookup 名写成字符串字面量，`verify_abi.sh` 从这里抓期望符号集）、
 `FfiFsrsEngine implements FsrsEngine`（JSON 往返，错误转 `SrsFsrsException`）、
 `NativeSrsOptimizerControl`（calloc 的 int32 取消标志 + int64[2] 进度，地址可跨 isolate 传，
