@@ -28,11 +28,11 @@ import 'package:fushi_anki/fushi_anki.dart' show CardSourceKind, CardSourceLink;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/reader/reader_source_relocation.dart';
 import 'package:fushi/src/srs/srs_word_audio_backfill.dart'
     show srsWordAudioQueryText;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一次迁移（或续跑）的汇总。
 class CardSourceRelocationReport {
@@ -138,7 +138,7 @@ class CardSourceRelocationStateFile {
   static Future<CardSourceRelocationStateFile> standard(
     Directory supportRoot,
   ) async => CardSourceRelocationStateFile(
-    File(p.join(supportRoot.path, kCardSourceRelocationStateFileName)),
+    File(AppStorageArea.cardSourceRelocationState.pathUnder(supportRoot.path)),
   );
 
   final File file;
@@ -167,9 +167,10 @@ class CardSourceRelocationStateFile {
   }
 }
 
-/// 状态文件名（版本号随迁移算法走：算法改了要重跑就换名字）。
-const String kCardSourceRelocationStateFileName =
-    'card_source_relocation_v1.json';
+/// 状态文件名（版本号随迁移算法走：算法改了要重跑就换名字；登记在
+/// `AppStorageArea.cardSourceRelocationState`）。
+final String kCardSourceRelocationStateFileName =
+    AppStorageArea.cardSourceRelocationState.relativePath;
 
 /// 一条待核对的出处。
 class CardSourceRelocationItem {

@@ -29,7 +29,9 @@ import 'package:fushi/src/storage/storage_area_owner.dart';
 ///
 /// 类目由受管存储区域登记表派生（D1，`app_storage_areas.dart`）：每个登记区域归属且只
 /// 归属一个类目（[StorageArea.category]），support 根整体归「数据库与内部数据」，其中
-/// 登记到别的类目的区域（OCR 模型、字幕生成任务）单独拆出。
+/// 登记到别的类目的区域（各种模型、字幕生成任务、子系统自己的缓存）单独拆出。平台
+/// support 目录（[StorageRootId.platformSupport]）下只算登记过的区域：数据根搬走以后
+/// 它不再是 Fushi 的数据根，里面没登记的东西不归这里管。
 ///
 /// 目录求和递归 stat 整棵树（词典是 GB 级），全部经 [Isolate.run] 隔离跑，
 /// 绝不在 UI isolate 同步扫。
@@ -251,9 +253,22 @@ int _pathsSizeSync(final List<String> paths) {
 ///
 /// 子项之和恒等于整树之和（根目录自身不占字节），所以类目总量直接由子项求和得出，
 /// 不再额外扫一遍整树。
+///
+/// 根是单个文件（登记成区域的状态文件）时，它自己就是唯一的子项。
 List<StorageChild> _childrenSync(final String root) {
   final Directory dir = Directory(root);
-  if (!dir.existsSync()) return const <StorageChild>[];
+  if (!dir.existsSync()) {
+    final File file = File(root);
+    if (!file.existsSync()) return const <StorageChild>[];
+    return <StorageChild>[
+      StorageChild(
+        path: root,
+        label: p.basename(root),
+        bytes: directorySizeSync(root),
+        isFile: true,
+      ),
+    ];
+  }
   List<FileSystemEntity> children;
   try {
     children = dir.listSync(followLinks: false);
@@ -277,6 +292,7 @@ class _ScanContext implements StorageScanContext {
   _ScanContext({
     required this.documents,
     required this.support,
+    required this.platformSupport,
     required this.run,
     required Future<List<Directory>> Function() cacheRoots,
   }) : _cacheRoots = cacheRoots;
@@ -285,6 +301,8 @@ class _ScanContext implements StorageScanContext {
   final Directory documents;
   @override
   final Directory support;
+  @override
+  final Directory platformSupport;
   @override
   final StorageIsolateRunner run;
 
@@ -355,12 +373,19 @@ class StorageUsageService {
   StorageUsageService({
     Future<Directory> Function()? documentsRoot,
     Future<Directory> Function()? supportRoot,
+    Future<Directory> Function()? platformSupportRoot,
     Future<List<Directory>> Function()? cacheRoots,
     Future<bool> Function()? documentsRootIsFushiOwned,
     Future<List<Directory>> Function()? sharedDocumentsRoots,
     StorageIsolateRunner? isolateRunner,
   }) : _documentsRoot = documentsRoot ?? AppPaths.documentsRootDirectory,
        _supportRoot = supportRoot ?? AppPaths.supportRootDirectory,
+       // 注入了 support 根（测试 / 无平台通道的调用方）却没给平台目录时，两者按同一个
+       // 目录处理——默认数据根下本来就是。
+       _platformSupportRoot =
+           platformSupportRoot ??
+           supportRoot ??
+           (() => AppPaths.rootDirectory(StorageRootId.platformSupport)),
        _cacheRoots = cacheRoots ?? _defaultCacheRoots,
        _documentsRootIsFushiOwned =
            documentsRootIsFushiOwned ?? AppPaths.documentsRootIsFushiOwned,
@@ -370,6 +395,7 @@ class StorageUsageService {
 
   final Future<Directory> Function() _documentsRoot;
   final Future<Directory> Function() _supportRoot;
+  final Future<Directory> Function() _platformSupportRoot;
 
   /// BUG-1905：此前完全没被扫过的第三类根（缓存/临时）。见 [resolveStorageCacheRoots]。
   final Future<List<Directory>> Function() _cacheRoots;
@@ -405,6 +431,7 @@ class StorageUsageService {
     final _ScanContext context = _ScanContext(
       documents: await _documentsRoot(),
       support: await _supportRoot(),
+      platformSupport: await _platformSupportRoot(),
       run: _run,
       cacheRoots: _cacheRoots,
     );
@@ -573,11 +600,14 @@ StorageArea? _areaOfChild(
   final Map<String, StorageArea> areaRoots,
   final StorageChild child,
 ) {
+  // 单文件区域：区域根自己就是那个子项（见 [_childrenSync]）。
   final String parent = p.dirname(child.path);
-  final StorageArea? direct = areaRoots[parent];
+  final StorageArea? direct = areaRoots[parent] ?? areaRoots[child.path];
   if (direct != null) return direct;
   for (final MapEntry<String, StorageArea> root in areaRoots.entries) {
-    if (p.equals(root.key, parent)) return root.value;
+    if (p.equals(root.key, parent) || p.equals(root.key, child.path)) {
+      return root.value;
+    }
   }
   return null;
 }
@@ -642,24 +672,39 @@ class _CategoryScan {
     return out;
   }
 
-  /// [category] 的区域根 → 区域：documents 根下每个区域的现名与存量旧名各一个根，
-  /// support 根下每个区域一个根。「数据库」类目的 support 半边是整个 support 根，
-  /// 由 [database] 单独处理，不在这里。
-  Map<String, StorageArea> _areaRoots(final StorageCategoryId category) =>
-      <String, StorageArea>{
+  /// [category] 的区域根 → 区域：documents 根下每个直接挂在根下的区域（嵌在别的区域
+  /// 里面的不单列，根下那一项归外层区域）的现名与存量旧名各一个根，
+  /// support / 平台 support 根下每个区域一个根。「数据库」类目的 support 半边是整个
+  /// support 根，由 [database] 单独处理，不在这里——平台 support 目录与 support 根是
+  /// 同一个目录时（默认数据根）同理；数据根搬走以后平台目录下归本类目的区域才单列。
+  Map<String, StorageArea> _areaRoots(final StorageCategoryId category) {
+    final bool database = category == StorageCategoryId.database;
+    final String supportPath = context.support.path;
+    final String platformPath = context.platformSupport.path;
+    return <String, StorageArea>{
+      for (final StorageArea area in kAppStorageAreas.inCategory(
+        category,
+        StorageRootId.documents,
+      ))
+        if (area.isTopLevel)
+          for (final String path in area.topLevelPathsUnder(
+            context.documents.path,
+          ))
+            path: area,
+      if (!database)
         for (final StorageArea area in kAppStorageAreas.inCategory(
           category,
-          StorageRootId.documents,
+          StorageRootId.support,
         ))
-          for (final String name in area.topLevelNames)
-            p.join(context.documents.path, name): area,
-        if (category != StorageCategoryId.database)
-          for (final StorageArea area in kAppStorageAreas.inCategory(
-            category,
-            StorageRootId.support,
-          ))
-            area.pathUnder(context.support.path): area,
-      };
+          area.pathUnder(supportPath): area,
+      if (!database || !p.equals(platformPath, supportPath))
+        for (final StorageArea area in kAppStorageAreas.inCategory(
+          category,
+          StorageRootId.platformSupport,
+        ))
+          area.pathUnder(platformPath): area,
+    };
+  }
 
   /// 一批认领 → 明细，并量出每条的字节数。[managedRoots] 决定引用路径算不算进来
   /// （[resolveStorageClaimPaths]）。
@@ -846,11 +891,18 @@ class _CategoryScan {
           managedRoots: <String>[supportPath, ...documentsAreaRoots.keys],
           listRoots: documentsAreaRoots.keys.toList(),
         );
+    // support 根的直接子项各归哪个区域。平台 support 目录下的区域也在里面：两个根
+    // 是同一个目录时（默认数据根）它们就是 support 根的子项；不是同一个目录时路径
+    // 对不上，自然不生效。
     final Map<String, StorageArea> supportAreas = <String, StorageArea>{
+      for (final StorageArea area in kAppStorageAreas.under(
+        StorageRootId.platformSupport,
+      ))
+        if (area.isTopLevel) area.pathUnder(context.platformSupport.path): area,
       for (final StorageArea area in kAppStorageAreas.under(
         StorageRootId.support,
       ))
-        p.join(supportPath, area.topLevelName): area,
+        if (area.isTopLevel) area.pathUnder(supportPath): area,
     };
     final Set<String> claimed = _topLevelOwners(
       paths: <String>[for (final StorageEntryUsage e in m.entries) ...e.paths],
@@ -866,7 +918,7 @@ class _CategoryScan {
                 _areaOfChild(documentsAreaRoots, child)!.entryDeletability,
               ),
           for (final StorageChild child in supportChildren)
-            // 登记到别的类目的 support 区域单列（OCR 模型、字幕生成任务）。
+            // 登记到别的类目的 support 区域单列（模型、字幕生成任务、子系统缓存）。
             if (!claimed.contains(child.path) &&
                 (supportAreas[child.path]?.category ?? id) == id)
               _childEntry(
@@ -893,23 +945,35 @@ class _CategoryScan {
       ...claim.paths,
   };
 
-  /// BUG-1905：缓存与临时文件。根的选取与理由见 [resolveStorageCacheRoots]；备份包
-  /// 所有者认领的归「备份」类目，这里排除掉不重复计数。
+  /// 缓存与临时文件，两部分：
+  ///
+  /// 1. BUG-1905：缓存 / 临时根的直接子项。根的选取与理由见
+  ///    [resolveStorageCacheRoots]；备份包所有者认领的归「备份」类目，这里排除掉不
+  ///    重复计数。
+  /// 2. support / 平台 support 根下登记成本类目的区域（子系统自己的缓存：朗读合成
+  ///    缓存、插图索引…）——与别的类目同一套「所有者认领 + 区域根下没人认领的子项」，
+  ///    可删性取区域 / 所有者的登记值（进不进一键清缓存也由它定）。
   Future<StorageCategoryUsage> cache() async {
+    const StorageCategoryId id = StorageCategoryId.cache;
     final Set<String> backups = await _backupPaths();
     final StorageEntryDeletability deletability =
         StorageRootId.temp.unregisteredEntryDeletability;
+    final StorageCategoryUsage registered = await areas(
+      id,
+      residual: _Residual.hideClaimedChildren,
+    );
     final List<StorageEntryUsage> entries =
         <StorageEntryUsage>[
           for (final StorageChild child in await context.cacheChildren())
             if (!backups.contains(child.path))
               _childEntry(child, owners.files, deletability),
+          ...registered.entries,
         ]..sort(
           (StorageEntryUsage a, StorageEntryUsage b) =>
               b.bytes.compareTo(a.bytes),
         );
     return StorageCategoryUsage(
-      id: StorageCategoryId.cache,
+      id: id,
       bytes: _sumBytes(entries),
       entries: entries,
     );

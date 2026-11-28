@@ -35,11 +35,12 @@ abstract class EnginePaths {
   }
 
   /// [root] 的绝对路径。三个通用根由上面的抽象方法给出；其余根只有部分宿主有
-  /// （app 的缓存 / 导出根、服务端的 `data_dir`），宿主覆写 [hostRootDirectory]。
+  /// （app 的平台 support / 缓存 / 导出根、服务端的 `data_dir`），宿主覆写 [hostRootDirectory]。
   Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => documentsRootDirectory(),
     StorageRootId.support => supportRootDirectory(),
     StorageRootId.temp => tempRootDirectory(),
+    StorageRootId.platformSupport ||
     StorageRootId.appCache ||
     StorageRootId.userExports ||
     StorageRootId.hostData => hostRootDirectory(root),

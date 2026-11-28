@@ -13,6 +13,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 「防扫盘」字节混淆装饰器（TODO-623 A1）。
 ///
@@ -63,7 +64,8 @@ class ObfuscatingSyncBackend extends SyncBackend
   //       obf_up_<rand>/blob    单次上传 / 下载的临时目录
 
   /// 本功能独占的临时根目录名（位于 app 私有缓存目录下）。
-  static const String tempDirName = 'fushi_sync_obf';
+  static String get tempDirName =>
+      AppStorageArea.syncObfuscationTemp.relativePath;
 
   static const String _registryLockName = '.registry.lock';
   static const String _ownerLockName = '.owner.lock';
@@ -90,9 +92,8 @@ class ObfuscatingSyncBackend extends SyncBackend
   /// 本地用户抢先建成 0777 来读 / 换混淆中间文件。app 缓存目录各平台都是本用户、
   /// 本 app 私有（iOS / Android 是沙盒，桌面是 XDG_CACHE_HOME / LocalAppData /
   /// ~/Library/Caches/<bundle id>）。
-  static Future<Directory> defaultTempRoot() async => Directory(
-    p.join((await AppPaths.appCacheRootDirectory()).path, tempDirName),
-  );
+  static Future<Directory> defaultTempRoot() =>
+      AppPaths.areaDirectory(AppStorageArea.syncObfuscationTemp);
 
   /// 启动时调用：在默认根下认领本进程槽位（顺带删掉已死进程的槽位），并清理旧版本
   /// 散落在 [Directory.systemTemp] 根下的 `obf_*`。返回删掉的目录数。

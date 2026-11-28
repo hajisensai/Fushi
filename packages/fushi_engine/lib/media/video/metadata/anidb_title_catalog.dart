@@ -31,6 +31,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 typedef AniDbCatalogNow = DateTime Function();
 
@@ -316,7 +317,9 @@ class AniDbTitleCatalog {
     final Directory? configured = _cacheDirectory;
     if (configured != null) return configured;
     final Directory support = await enginePaths.supportRootDirectory();
-    return Directory(p.join(support.path, 'video_metadata', 'anidb'));
+    return Directory(
+      p.join(EngineStorageArea.videoMetadata.pathUnder(support.path), 'anidb'),
+    );
   }
 
   Future<void> _recordRefreshAttempt(File marker, DateTime now) async {

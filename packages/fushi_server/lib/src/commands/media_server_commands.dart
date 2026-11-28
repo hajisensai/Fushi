@@ -27,6 +27,8 @@ import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
 const int _exitOk = 0;
 const int _exitFailure = 1;
@@ -70,7 +72,12 @@ class PlexCredentialStore {
   PlexCredentialStore(this.file);
 
   factory PlexCredentialStore.under(Directory support) => PlexCredentialStore(
-    File(p.join(support.path, 'media_server', 'plex.json')),
+    File(
+      p.join(
+        ServerStorageArea.mediaServerCredentials.pathUnder(support.path),
+        'plex.json',
+      ),
+    ),
   );
 
   final File file;
