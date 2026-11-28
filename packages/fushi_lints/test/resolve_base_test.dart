@@ -7,8 +7,8 @@ import 'package:test/test.dart';
 /// `tool/resolve_base.sh` 的行为：定基线、缺的提交向 origin 取，**并且不改变仓库
 /// 的浅 / 深状态**。
 ///
-/// 起因（2026-11-28）：它的前身在基线为空 / 本地缺基线时无条件带 `--depth=1`
-/// 取，在完整克隆里那会写 `.git/shallow`、把历史截断在基线提交——开发者本机
+/// 起因（2026-11-28）：它的前身在基线为空 / 本地缺基线时无条件带浅取参数
+/// 取，在完整克隆里那会写 .git 下的浅边界文件、把历史截断在基线提交——开发者本机
 /// 主 checkout 与全部 worktree 共用的仓库真的被截断过一次。所以每条用例都在
 /// 真 git 仓库上跑脚本，然后直接量「还是不是浅克隆、历史还剩多少提交」。
 void main() {
@@ -60,9 +60,9 @@ void main() {
 
   Directory clone(String name, {int? depth}) {
     final Directory dir = Directory(p.join(sandbox.path, name));
-    // 命令行整条写出来：全仓的浅取守卫（fushi/test/tools/
-    // shallow_fetch_guard_test.dart）要能认出这是 clone（新建仓库），而不是在
-    // 已有仓库里取。
+    // 下面带浅取参数的那一行在全仓的浅取守卫（fushi/test/tools/
+    // shallow_fetch_guard_test.dart）里逐行登记过：是 clone 进沙箱里的新目录，
+    // 不是在已有仓库里取。改那一行要同步改登记。
     run(sandbox, <String>[
       'git',
       '-c',

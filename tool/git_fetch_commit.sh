@@ -10,10 +10,11 @@
 #     历史拖下来；
 #   - 取完再量一次，浅 / 深状态变了就报错退出。
 #
-# 为什么不许各处自己写：在完整克隆里带浅取参数的 fetch 会写 .git/shallow、把历史
-# 在那个提交处截断（2026-11-28 真的截断过一次共享仓库：发布序号、merge-base、
-# rebase --onto、blame 一起坏掉）。fushi/test/tools/shallow_fetch_guard_test.dart
-# 不许仓库里别处出现「在已有仓库里浅取」的命令行，要这个能力就调本脚本。
+# 为什么不许各处自己写：在完整克隆里带浅取参数的 fetch 会写 .git 下的浅边界文件、
+# 把历史在那个提交处截断（2026-11-28 真的截断过一次共享仓库：发布序号、
+# merge-base、rebase --onto、blame 一起坏掉）。
+# fushi/test/tools/shallow_fetch_guard_test.dart 只认本文件里下面那一处浅取参数；
+# 仓库里别的任何一行出现浅取参数都要在那条守卫里逐行登记。要这个能力就调本脚本。
 # 行为守卫：packages/fushi_lints/test/resolve_base_test.dart（真 git 仓库）。
 set -euo pipefail
 

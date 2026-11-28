@@ -27,6 +27,16 @@ const Map<String, String> _resolvers = <String, String>{
   'packages/fushi_lints/tool/ci_gate.sh': 'CI 上 fushi_lints 门的入口',
 };
 
+/// 一行是不是在**调** [_script]：命令位置（行首，或 `&&` 之后）上的 `bash` /
+/// PowerShell 的 `& $gitBash`，紧跟脚本路径。报错文字、注释、echo 里提到这个
+/// 文件名的不算（tool/bootstrap.ps1 的 throw 文字里就有它）。
+final RegExp _call = RegExp(
+  r'(?:^|&&)\s*(?:bash|&\s*\$gitBash)\s+"?[^\s"]*tool/pub_get_standalone\.sh'
+  r'(?=["\s]|$)',
+);
+
+bool _callsScript(String line) => _call.hasMatch(line.trim());
+
 /// [_script] 里 `standalone_packages=( … )` 列出的仓库相对路径。
 List<String> _standalone(String script) {
   final RegExpMatch? block = RegExp(
@@ -107,13 +117,32 @@ void main() {
     }
   });
 
+  test('调用形状：命令位置上的 bash / Git Bash，提到文件名的文字不算', () {
+    for (final String line in <String>[
+      'bash tool/pub_get_standalone.sh',
+      '  bash tool/pub_get_standalone.sh --enforce-lockfile',
+      r'bash "$here/../../../tool/pub_get_standalone.sh" --enforce-lockfile',
+      r'    & $gitBash tool/pub_get_standalone.sh',
+      r'"$py" tool/x.py fetch && bash tool/pub_get_standalone.sh && bash ci/y.sh',
+    ]) {
+      expect(_callsScript(line), isTrue, reason: line);
+    }
+    for (final String line in <String>[
+      r'    throw "tool/pub_get_standalone.sh failed (bash: $gitBash, exit 1)."',
+      '# bash tool/pub_get_standalone.sh',
+      '      # （tool/pub_get_standalone.sh）同样在这里各自解析。',
+      'echo "run: bash tool/pub_get_standalone.sh"',
+      'bash tool/other.sh # 不是 tool/pub_get_standalone.sh',
+      'bash tool/pub_get_standalone.sh.bak',
+    ]) {
+      expect(_callsScript(line), isFalse, reason: line);
+    }
+  });
+
   test('每个装依赖的入口都调 $_script', () {
     for (final MapEntry<String, String> e in _resolvers.entries) {
-      final Iterable<String> code = read(
-        e.key,
-      ).split('\n').where((String line) => !line.trimLeft().startsWith('#'));
       expect(
-        code.any((String line) => line.contains(_script.split('/').last)),
+        read(e.key).split('\n').any(_callsScript),
         isTrue,
         reason: '${e.key}（${e.value}）没有调 $_script：这条路上各自求解的包没被解析',
       );
