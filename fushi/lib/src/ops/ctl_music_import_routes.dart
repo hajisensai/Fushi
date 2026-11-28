@@ -228,13 +228,12 @@ class MusicAudioCdJobs {
   static final MusicAudioCdJobs instance = MusicAudioCdJobs();
 
   MusicAudioCdJob? last;
-  int _seq = 0;
 
   MusicAudioCdJob? get running =>
       last?.status == MusicAudioCdJobStatus.running ? last : null;
 
   MusicAudioCdJob start(String dir, int now) =>
-      last = MusicAudioCdJob('audio-cd-$now-${++_seq}', dir, now);
+      last = MusicAudioCdJob(newProcessTaskId('audio-cd'), dir, now);
 }
 
 /// 歌词导出格式（`FushiLyrics.export` 认的两种：ttml 无损，lrc 丢声部 / 和声 / 注音）。

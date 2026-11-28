@@ -194,13 +194,12 @@ class MusicScrapeJobs {
   static final MusicScrapeJobs instance = MusicScrapeJobs();
 
   MusicScrapeJob? last;
-  int _seq = 0;
 
   MusicScrapeJob? get running =>
       last?.status == MusicScrapeJobStatus.running ? last : null;
 
   MusicScrapeJob start(int now) =>
-      last = MusicScrapeJob('music-scrape-$now-${++_seq}', now);
+      last = MusicScrapeJob(newProcessTaskId('music-scrape'), now);
 }
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起

@@ -11,7 +11,8 @@
 library;
 
 import 'dart:async';
-import 'dart:math';
+
+import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
 
 /// 任务状态（线上值就是枚举名）。
 enum AdminTaskState {
@@ -96,7 +97,7 @@ class AdminTasks {
     this.keepFinished = 100,
     String Function()? newId,
   }) : _clock = clock ?? DateTime.now,
-       _newId = newId ?? _randomId;
+       _newId = newId ?? _processTaskId;
 
   final DateTime Function() _clock;
   final String Function() _newId;
@@ -107,14 +108,8 @@ class AdminTasks {
   /// 按登记顺序。
   final Map<String, AdminTask> _tasks = <String, AdminTask>{};
 
-  // 随机 id：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
-  static String _randomId() {
-    final Random random = Random.secure();
-    return <String>[
-      for (int i = 0; i < 8; i++)
-        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ].join();
-  }
+  // id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
+  static String _processTaskId() => newProcessTaskId('task');
 
   AdminTask? operator [](String id) => _tasks[id];
 
