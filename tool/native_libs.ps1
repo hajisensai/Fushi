@@ -192,14 +192,25 @@ function Write-NativeStamp {
     param([string]$Lib, [string]$Tree)
 
     $stamp = Get-NativeStampPath -Lib $Lib
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stamp) | Out-Null
+    $dir = Split-Path -Parent $stamp
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if (-not $Tree) {
-        if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp -Force }
+        # [IO.File]::Delete 对不存在的文件不报错：并发的另一个调用先删掉了也一样。
+        [IO.File]::Delete($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stamp))
         return
     }
     $f = Get-Item -LiteralPath $Lib
     $json = '{"tree":"' + $Tree + '","length":' + $f.Length + ',"mtimeUtcTicks":' + $f.LastWriteTimeUtc.Ticks + '}'
-    [IO.File]::WriteAllText($stamp, $json, (New-Object Text.UTF8Encoding($false)))
+    # 与产物同一套写法（唯一临时名 + 一步改名）：两个并发的备库调用会几乎同时写同一个戳记，直接往固定名字里写时
+    # 后到的拿到共享冲突的 IOException，读的一方也可能读到写了一半的 JSON。
+    $tmp = New-NativeTempPath -Directory $dir -Name (Split-Path -Leaf $stamp)
+    try {
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+        Move-NativeFileIntoPlace -Temp $tmp -Destination $stamp
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
 }
 
 # 临时文件名：每次调用一个唯一的名字。固定名字（以前的 <产物>.seeding）时，同一个 worktree 里两个本脚本并发备
@@ -309,19 +320,22 @@ namespace Fushi.NativeLibs
     }
 }
 
-# 把 $Source 拷成 $Lib：先拷到唯一的临时名，$Accept（可选）点头后再一步换上去；$Accept 返回 $false 就丢掉这份
-# 拷贝并返回 $false。临时文件放戳记所在的目录——Android 的 prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，
-# 里面不能出现别的文件（见 Get-NativeStampPath）。
+# 把 $Source 拷成 $Lib：先拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去之前再核一次来源的
+# 戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的目录——Android 的
+# prebuilt/android/ 整个是 gradle 的 jniLibs 源目录，里面不能出现别的文件（见 Get-NativeStampPath）。
+# 判据是数据（来源路径 + 树）而不是调用方传进来的脚本块：脚本块要靠 GetNewClosure 才带得走调用方的局部变量，
+# 而 GetNewClosure 把它绑到一个新的动态模块上，命令查找只走「模块 → 全局」，本脚本被 `& native_libs.ps1` 调用
+# （tool/bootstrap.ps1）时函数都在脚本作用域，闭包里一个也找不到。本脚本不跨函数传脚本块。
 function Copy-NativeFileIntoPlace {
     [OutputType([bool])]
-    param([string]$Source, [string]$Lib, [scriptblock]$Accept)
+    param([string]$Source, [string]$Lib, [string]$SourceTree)
 
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Lib) | Out-Null
     $tmp = New-NativeTempPath -Directory (Split-Path -Parent (Get-NativeStampPath -Lib $Lib)) `
         -Name (Split-Path -Leaf $Lib)
     try {
         Copy-Item -LiteralPath $Source -Destination $tmp -Force
-        if ($Accept -and -not (& $Accept)) { return $false }
+        if ($SourceTree -and -not (Test-NativeStamp -Lib $Source -Tree $SourceTree)) { return $false }
         Move-NativeFileIntoPlace -Temp $tmp -Destination $Lib
         return $true
     }
@@ -344,8 +358,7 @@ function Copy-NativeFromSibling {
         if (-not (Test-NativeStamp -Lib $src -Tree $Tree)) { continue }
         # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。拷完再核一次来源：拷的过程中对方若开始
         # 重编，大小 / mtime 会变，这份拷贝不能用。
-        $accept = { Test-NativeStamp -Lib $src -Tree $Tree }.GetNewClosure()
-        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -Accept $accept) { return $wt }
+        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $wt }
     }
     return $null
 }
