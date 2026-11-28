@@ -41,12 +41,16 @@ abstract final class PrefRedactionPolicy {
   ///
   /// 从偏好键登记表派生（[kFushiPrefRegistry]）：声明了 [PrefPolicy.deviceLocal] 或
   /// [PrefPolicy.credential] 的固定键与键族（同步后端凭据、设备本地配置、按 id 展开的设备
-  /// 本地状态、名字不像凭据但值是凭据的键、整族凭据 `media_source_secret_<id>`），再叠上
-  /// 名字形状兜底（[PrefKeyRegistry.defaultCredentialShapes]：键名含 password / token /
+  /// 本地状态、名字不像凭据但值是凭据的键、整族凭据 `media_source_secret_<id>`）；
+  /// **没有声明的键**（没登记的键、开放命名空间 `src:<来源>:<设置名>` 里的键）再叠上名字
+  /// 形状兜底（[PrefKeyRegistry.defaultCredentialShapes]：键名含 password / token /
   /// secret / private_key / credential / api_key 即按凭据拦，**不限前缀**）——将来新增、
   /// 还没登记的凭据键也先拦下来（防漏优先于防误伤：漏一个是泄密，误伤一个只是该 key
-  /// 不跨设备跟随，而导入侧的对称保留会把本机值原样留住）。名字像凭据的固定键在登记表
-  /// 构造期就必须声明成凭据。
+  /// 不跨设备跟随，而导入侧的对称保留会把本机值原样留住）。
+  ///
+  /// 已声明的键不按形状猜（BUG-5618）：键族的运行时段是内容标识，书名里带 secret 的
+  /// 听书进度键不是凭据。名字像凭据的固定键、写死的那段名字像凭据的键族，在登记表构造期
+  /// 就必须声明成凭据。
   static bool isDeviceLocalOrCredential(String key) =>
       kFushiPrefRegistry.has(key, PrefTrait.redacted);
 }

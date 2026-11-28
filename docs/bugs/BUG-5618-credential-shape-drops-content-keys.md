@@ -1,0 +1,27 @@
+## BUG-5618 · 标识里带 secret / token / password 的书，听书进度与改名不进备份
+- **报告**：2026-11-28（架构重构 F1 返修时发现，PR #4630；拍板台 design-arch-b1-credential-shape 拍板「做」）
+- **真实性**：✅ 真 bug（沿代码路径定位，没有用户现场）。判断一个偏好键是不是凭据时，除了登记的名单还按键名形状兜底，而且不看这个键有没有登记：
+  - `packages/fushi_core/lib/src/prefs/pref_key.dart` `PrefKeyRegistry.policyOf`（改前 `:717-728`）对**每个**键都并上命中的形状兜底。`credentialShapeRule`（`:680`）是「键名小写后含 password / token / secret / private_key / credential / api_key 任一子串」，不限位置。
+  - 键族的运行时段是内容标识：`audiobook_pos_<书的标识>`、`src:<来源>:override_title://<mediaIdentifier>`（标识里有书名）、`video_*_<bookUid>`（uid 里有文件名 / 作品名）。标识撞上这些字样的那一条就被判成 `PrefPolicy.credentialOnly`。
+  - 后果一：`fushi/lib/src/sync/backup_service.dart` `_stripCredentials`（`:1902`，谓词 `_isDeviceLocalPrefKey` `:1873`）导出时把这一行从备份库里删掉——这本书的听书进度、改名不进备份，没有任何提示。导入侧的对称保留只保住本机值，换设备 / 重装恢复时这一条就没了。
+  - 后果二：`fushi/lib/src/ops/ctl_settings_values.dart:32` `isCtlSecretSetting` 走同一判定，值被打码。
+  - 同类：不可移植形状兜底（`fushi/lib/src/prefs/non_portable_setting_shape.dart`，按切词判「不作为设置跨设备同步」）同样不看登记，视频名 / 书名里带 `Windows`、`server`、`path`、`device` 这类普通词的那一条，在随 Profile 可同步的键族里单独不同步。
+  - 迁移前的 `PrefRedactionPolicy.credentialSubstrings` 是同一口径，所以这是 develop 上的既有行为，不是登记表引入的。
+- **[x] ① 已修复** — 形状兜底只对**没有声明的键**生效（提交 `24e50bd84b`）：
+  - `PrefKeyRegistry.policyOf`：固定键或键族命中的键，策略只看声明；一条登记都没命中的键才并形状兜底。新增 `isDeclared`，`PrefKeySelection` 的枚举形态同步改成「没声明且形状命中」。
+  - 防漏挪到构造期：固定键的名字、键族写死的那段名字（`PrefKeyFamily.staticName`）命中哪条形状，声明就必须已经含着那条策略，否则登记表构造即抛错。「名字像凭据却没声明成凭据」仍然写不出来，现在连键族也管。
+  - 盘点全部键族（`fushi/lib/src/prefs/app_pref_keys.dart`、`page_backdrop_style.dart`）：
+    - 值是真凭据的只有 `media_source_secret_<id>`，本来就声明成 `credentialOnly`，不依赖兜底。
+    - `src:<来源>:<设置名>` 不是内容键族：末段是各来源自己起名的**键名**，上百个、没逐个登记。改成 `PrefKeyFamily.openNamespace`——只给命名空间定策略下限，成员仍算没声明，形状兜底照常管（日后哪个来源写 `src:x:api_token` 不会出境）。落在里面的内容键（书名改名、每本书的歌词模式、字体目录）各有自己的声明。
+    - 运行时段是本机路径的两族 `gal_capture_memory::<exe 路径>`、`gal_lookup_surface_v1::<exe 路径>`：以前靠不可移植形状在路径里切出 `exe` 才不同步，改成整族声明 `PrefPolicy.profileUnsynced`（由 `unsyncableOnly` 改名，现在是正式的声明用预设）。判定结果不变。
+  - 同类一并补登：一直经拼接键名读写、没登记过的内容键族 `video_watch_coverage_<bookUid>`、`video_volume_<…>`、`video_speed_<…>`、`spread_match:<bookId>`（默认策略），以及 `srt_book_audio_missing_dismissed_<uid>` / `srt_book_detached_audio_paths_<uid>`（`profileUnsynced`，值是本机路径，与族名命中形状得出的结论相同）。不登记的话它们仍是「没声明的键」，同一个 bug 还在。
+- **[x] ② 已加自动化测试** —
+  - `packages/fushi_core/test/pref_key_registry_test.dart`：已声明键族的运行时段带六种凭据字样都不是凭据、进备份；开放命名空间与未登记键照样按形状拦；写死的名字像凭据却没声明的键族（前缀 / 后缀 / marker / 开放命名空间）构造期被拦；`select` 的枚举形态与逐键判定一致。把 `policyOf` 改回「一律并形状」后其中两条变红（实测）。
+  - `fushi/test/prefs/fushi_pref_registry_test.dart`：真实登记表上，每个内容键族拿带凭据字样 / 不可移植切词的标识造键，策略都等于声明；听书进度键、改名键进备份且不打码；随 Profile 可同步的内容键族照样同步；exe 路径族与 srt 路径族整族不同步；真凭据族、`src:` 里名字像凭据的键、未登记键的兜底不变；开放命名空间只有 `src:` 一个（棘轮）。
+  - `fushi/test/sync/backup_service_test.dart`：真 DB 走 `createBackup`，解出备份里的 `fushi.db`，标识带 secret / token / password 的听书进度、时间戳孪生键、倍速、改名、观看覆盖、每集音量都在；`media_source_secret_42`、未登记的 `some_future_api_key`、`src:some_source:api_token` 不在。
+  - `fushi/test/ops/ctl_settings_routes_test.dart`：`isCtlSecretSetting` 对上述内容键不打码，对真凭据键照旧打码。
+- **备注**：
+  - 改变的外部行为（拍板范围内）：已声明键族里标识撞上凭据字样的键，从「不进备份、不进 Profile 快照 / 分享、ctl 打码、不同步」变成按族的声明处理；随 Profile 可同步的内容键族里标识撞上不可移植切词的键，从「不同步」变成同步。用本机真实库的 2699 个键名加全部登记 / 存量键名（共 3253 个）对拍，改前改后判定零差异——差异只出现在标识撞字样的键上。
+  - 已经因为这个 bug 导出过的旧备份里没有那些行，补不回来；本机库里的值一直在，下次导出就带上了。
+  - 还没登记、键名靠局部变量 / 函数拼出来的动态键仍是「没声明的键」，形状兜底照旧猜；静态扫不到这类调用点，要等读写改成 `prefs.get(PrefKey)`（F2）才能让未登记的动态键写不出来。
+  - 没做真机验证（没有 UI 或平台改动）。
