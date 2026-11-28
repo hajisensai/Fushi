@@ -74,6 +74,8 @@ class OpTaskWatcher {
       } on Object {
         continue;
       }
+      // 读状态的这一拍里会话可能已经关了：不再对关掉的会话续轮。
+      if (_disposed) return;
       if (!status.terminal) continue;
       onFinished?.call(sessionId, opId, taskId, status);
       return;

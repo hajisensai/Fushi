@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show OpTaskStatus, OpTaskWatcher;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
@@ -150,6 +151,7 @@ Future<void> _until(bool Function() ready) async {
   _StubLlm llm, {
   String? blocked,
   List<String>? persisted,
+  OpTaskWatcher? tasks,
 }) {
   final _Toolbox toolbox = _Toolbox();
   final List<int> released = <int>[];
@@ -162,6 +164,7 @@ Future<void> _until(bool Function() ready) async {
     open: (String locale) async => AgentSessionParts(
       llm: llm,
       toolbox: toolbox,
+      tasks: tasks,
       release: () => released.add(1),
     ),
   );
@@ -290,6 +293,73 @@ void main() {
       );
       await session.close();
       expect(parts.released, <int>[1]);
+    });
+
+    test('长任务结束：只认本场会话；插通知、自动续一轮并存档（没有客户端动作）；关闭后不再续', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[
+        _reply('started'),
+        _reply('task seen'),
+      ]);
+      final List<String> persisted = <String>[];
+      final OpTaskWatcher tasks = OpTaskWatcher();
+      final ({AgentAssistantHost host, _Toolbox toolbox, List<int> released})
+      parts = _host(llm, persisted: persisted, tasks: tasks);
+      final HostAssistantSession session = await parts.host.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+      );
+      await session.act(<String, Object?>{'type': 'text', 'text': 'download'});
+      await _until(
+        () => session.snapshot()['running'] == false && persisted.isNotEmpty,
+      );
+      final int savedBefore = persisted.length;
+      const OpTaskStatus done = OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'download finished',
+      );
+
+      // 别的会话的任务：不动这场对话，不发模型请求，不存档。
+      tasks.onFinished!('other', 'download.add', 't1', done);
+      await Future<void>.delayed(Duration.zero);
+      expect(llm.requests, 1);
+      expect(persisted.length, savedBefore);
+      expect(
+        _entries(
+          session,
+        ).any((Map<String, Object?> e) => e['kind'] == 'notice'),
+        isFalse,
+      );
+
+      tasks.onFinished!('rmtest', 'download.add', 't1', done);
+      await _until(() => llm.requests == 2 && persisted.length > savedBefore);
+      final Map<String, Object?> notice = _entries(
+        session,
+      ).firstWhere((Map<String, Object?> e) => e['kind'] == 'notice');
+      expect(notice['errorCode'], AgentStopCode.taskFinished);
+      expect(notice['toolName'], 'download.add');
+      expect(notice['text'], 'download finished');
+      expect(
+        _entries(
+          session,
+        ).any((Map<String, Object?> e) => e['text'] == 'task seen'),
+        isTrue,
+      );
+
+      // 续的那一轮模型出错（回合已用完）：仍然存档，不留未处理的异常。
+      final int savedAfterFirst = persisted.length;
+      tasks.onFinished!('rmtest', 'download.add', 't2', done);
+      await _until(
+        () => llm.requests == 3 && persisted.length > savedAfterFirst,
+      );
+
+      await session.close();
+      final int requestsAtClose = llm.requests;
+      final int savedAtClose = persisted.length;
+      tasks.onFinished!('rmtest', 'download.add', 't3', done);
+      await Future<void>.delayed(Duration.zero);
+      expect(llm.requests, requestsAtClose);
+      expect(persisted.length, savedAtClose);
     });
 
     test('不可逆操作：快照报 pending confirm；客户端同意后才执行', () async {

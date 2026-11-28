@@ -19,7 +19,6 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -379,24 +378,8 @@ AgentAssistantHost createServerAgentAssistantHost({
       return AgentSessionParts(
         llm: llm,
         toolbox: toolbox,
-        // 长任务结束：与 app 当 host 同一路径——在对话里报告并自动续一轮。
-        attach: (AgentSession session) {
-          toolbox.tasks.onFinished =
-              (
-                String sessionId,
-                String opId,
-                String taskId,
-                OpTaskStatus status,
-              ) {
-                if (sessionId != session.id) return;
-                continueAgentSessionAfterOpTask(
-                  session,
-                  opId: opId,
-                  taskId: taskId,
-                  status: status,
-                );
-              };
-        },
+        // 长任务结束：host 会话层接通知——在对话里报告、自动续一轮并存档。
+        tasks: toolbox.tasks,
         release: () {
           toolbox.dispose();
           client?.close();

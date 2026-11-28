@@ -35,7 +35,9 @@ library;
 import 'dart:async';
 import 'dart:math';
 
+import 'package:fushi_cli/fushi_cli.dart' show OpTaskStatus, OpTaskWatcher;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
+import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -66,22 +68,23 @@ const String kHostAssistantReasonInUse = 'in_use';
 const String kAgentPendingConfirm = 'confirm';
 const String kAgentPendingChoice = 'choice';
 
-/// 开一场 host 执行的 agent 会话要的零件：模型、工具箱、会话建好后接什么、会话
+/// 开一场 host 执行的 agent 会话要的零件：模型、工具箱、工具箱的长任务轮询、会话
 /// 结束时释放什么。
 class AgentSessionParts {
   const AgentSessionParts({
     required this.llm,
     required this.toolbox,
-    this.attach,
+    this.tasks,
     this.release,
   });
 
   final AgentLlm llm;
   final AgentToolbox toolbox;
 
-  /// 会话对象建好后调用一次（如把工具箱的长任务结束回调接到
-  /// `AgentSession.continueAfterTask`）。
-  final void Function(AgentSession session)? attach;
+  /// 工具箱的长任务轮询（没有长任务的工具箱不给）。装配方只交出这个对象：结束通知
+  /// 由 [AgentAssistantHost] 接到 [AgentAssistantHostSession.continueAfterOpTask]
+  /// （只认本场会话、出错记日志、跑完存档）——装配方拿不到会话对象，绕不开这条路径。
+  final OpTaskWatcher? tasks;
 
   /// 会话关闭时调用（释放模型客户端、停任务轮询…）。
   final void Function()? release;
@@ -295,7 +298,6 @@ class AgentAssistantHost
       parts.release?.call();
       throw const HostAssistantUnavailable(kHostAssistantReasonInUse);
     }
-    parts.attach?.call(session);
     int? count;
     try {
       count = _toolCount?.call();
@@ -323,6 +325,17 @@ class AgentAssistantHost
       },
     );
     _hosted[session.id] = (session: hosted, origin: origin);
+    parts.tasks?.onFinished =
+        (String sessionId, String opId, String taskId, OpTaskStatus status) {
+          if (sessionId != session.id) return;
+          unawaited(
+            hosted.continueAfterOpTask(
+              opId: opId,
+              taskId: taskId,
+              status: status,
+            ),
+          );
+        };
     return hosted;
   }
 
@@ -653,6 +666,26 @@ class AgentAssistantHostSession
       throw ArgumentError('entryId must be a non-empty string');
     }
     return entryId;
+  }
+
+  /// 长任务结束（[OpTaskWatcher] 的通知）：条目标成 done / failed、插通知、自动续
+  /// 一轮，与 `send` / `undo` 同一条受保护路径——出错记日志，跑完存档。客户端此刻
+  /// 连没连着都一样（盯几个小时的下载结束时多半没连着）。会话已关闭的不再续。
+  Future<void> continueAfterOpTask({
+    required String opId,
+    required String taskId,
+    required OpTaskStatus status,
+  }) async {
+    if (_closed) return;
+    await _runGuarded(
+      'taskFinished',
+      () => continueAgentSessionAfterOpTask(
+        _session,
+        opId: opId,
+        taskId: taskId,
+        status: status,
+      ),
+    );
   }
 
   Future<void> _runGuarded(String what, Future<void> Function() run) async {
