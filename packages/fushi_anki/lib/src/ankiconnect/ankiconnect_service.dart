@@ -445,20 +445,36 @@ class AnkiConnectService {
     }
   }
 
-  Future<String?> checkConnection() async {
+  Future<String?> checkConnection() async => switch (await probe()) {
+    AnkiConnectProbeOk() => null,
+    AnkiConnectProbeApiKeyRejected() => kAnkiConnectApiKeyError,
+    AnkiConnectProbeFailed(:final String message) => message,
+  };
+
+  /// 用**当前这组** host / port / apiKey 发一条 `version`，问插件本身接不接受。
+  ///
+  /// 「要不要 API key、key 对不对」的唯一真相在插件配置（`apiKey` 为 null 时插件
+  /// 根本不校验），客户端不能自己定规矩——BUG-5617 之前移动端只查「key 非空」，
+  /// 插件没设 key 时随便填什么都能过，设了 key 时填错也照样放行。
+  Future<AnkiConnectProbeResult> probe() async {
     try {
       await _request('version');
-      return null;
+      return const AnkiConnectProbeOk();
     } on AnkiConnectException catch (e) {
+      if (e.message == kAnkiConnectApiKeyError) {
+        return const AnkiConnectProbeApiKeyRejected();
+      }
       // AnkiConnect 自己的 error 字段 / HTTP / 非 JSON 形状错误：这是**真 AnkiConnect**
-      // 的英文语义文本（如 'unauthorized'、'valid api key must be provided'），安全可
-      // 直接展示在设置页，便于排障；不属于 TODO-752a 的 socket/proxy 乱码源。
-      return e.message;
+      // 的英文语义文本（如 'unauthorized'），安全可直接展示在设置页，便于排障；不属于
+      // TODO-752a 的 socket/proxy 乱码源。
+      return AnkiConnectProbeFailed(e.message);
     } catch (e) {
       // socket / timeout / http 等连接层异常：按稳定码（TODO-752a）返回设置页用的
       // 英文提示——绝不把异常 toString() 透传（其中可能含 latin1 误解码的乱码）。
       final String code = classifyAnkiConnectError(e);
-      return ankiConnectErrorHint(code, host: host, port: port);
+      return AnkiConnectProbeFailed(
+        ankiConnectErrorHint(code, host: host, port: port),
+      );
     }
   }
 
@@ -1251,6 +1267,31 @@ class AnkiConnectService {
 /// 这一个字面量（BUG-1915：判据同源的前提是连错误文本都别各写一份）。
 const String kAnkiConnectDuplicateError =
     'cannot create note because it is a duplicate';
+
+/// 插件配置了 `apiKey`、请求却没带或带错 `key` 时，AnkiConnect 回的固定文案。
+const String kAnkiConnectApiKeyError = 'valid api key must be provided';
+
+/// [AnkiConnectService.probe] 的结论：插件按当前配置接不接受请求。
+sealed class AnkiConnectProbeResult {
+  const AnkiConnectProbeResult();
+}
+
+/// 连上了，插件接受当前 key（或插件根本没设 key）。
+final class AnkiConnectProbeOk extends AnkiConnectProbeResult {
+  const AnkiConnectProbeOk();
+}
+
+/// 连上了，但插件配置了 `apiKey`，当前填的 key 为空或不一致。
+final class AnkiConnectProbeApiKeyRejected extends AnkiConnectProbeResult {
+  const AnkiConnectProbeApiKeyRejected();
+}
+
+/// 连不上，或对端不是正常的 AnkiConnect；[message] 是可展示的英文说明。
+final class AnkiConnectProbeFailed extends AnkiConnectProbeResult {
+  const AnkiConnectProbeFailed(this.message);
+
+  final String message;
+}
 
 String _escapeAnkiQuery(String value) => value.replaceAll('"', '\\"');
 

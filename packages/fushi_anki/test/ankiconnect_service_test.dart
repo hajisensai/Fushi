@@ -260,6 +260,51 @@ void main() {
       expect(message, contains('unauthorized'));
     });
 
+    // BUG-5617：「要不要 key、key 对不对」由插件判，probe 把插件的回答原样分类。
+    test('probe is Ok when the add-on accepts the request', () async {
+      final issued = <http.Request>[];
+      expect(
+        await withMock((s) => s.probe(), sink: issued, result: 6),
+        isA<AnkiConnectProbeOk>(),
+      );
+      expect(bodyOf(issued.single)['action'], 'version');
+    });
+
+    test('probe maps the add-on api key error to ApiKeyRejected', () async {
+      final issued = <http.Request>[];
+      expect(
+        await withMock(
+          (s) => s.probe(),
+          sink: issued,
+          error: kAnkiConnectApiKeyError,
+        ),
+        isA<AnkiConnectProbeApiKeyRejected>(),
+      );
+    });
+
+    test('probe keeps other add-on errors as Failed with the text', () async {
+      final issued = <http.Request>[];
+      final AnkiConnectProbeResult result = await withMock(
+        (s) => s.probe(),
+        sink: issued,
+        error: 'unauthorized',
+      );
+      expect(result, isA<AnkiConnectProbeFailed>());
+      expect((result as AnkiConnectProbeFailed).message, 'unauthorized');
+    });
+
+    test('probe reports a transport failure as Failed', () async {
+      final client = MockClient((http.Request request) async {
+        throw http.ClientException('connection refused');
+      });
+      final AnkiConnectProbeResult result = await AnkiConnectService(
+        host: '192.0.2.1',
+        client: client,
+      ).probe();
+      expect(result, isA<AnkiConnectProbeFailed>());
+      expect((result as AnkiConnectProbeFailed).message, isNotEmpty);
+    });
+
     test('isAvailable is false when the server errors', () async {
       final issued = <http.Request>[];
       expect(

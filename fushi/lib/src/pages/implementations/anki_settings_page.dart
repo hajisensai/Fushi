@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_dialogs.dart';
+import 'package:fushi/src/anki/ankiconnect_probe_message.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
@@ -884,9 +885,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             value: settings.ankiConnectApiKey,
             hint: t.anki_connect_api_key_hint,
             obscureText: true,
-            // 不直接接 vm：移动端清空 key 会让「改用 AnkiConnect」失去前提，
-            // 必须当场处置（见 [_updateAnkiConnectApiKey]）。
-            onChanged: _updateAnkiConnectApiKey,
+            onChanged: vm.updateAnkiConnectApiKey,
           ),
         ),
         // 没有 AnkiConnect，上面这三个字段填得再对也连不上——而装它原本要
@@ -1783,56 +1782,18 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     await promptCreateLapisIfCannotMine(context: context, viewModel: vm);
   }
 
-  /// AnkiConnect 的 API key 编辑入口。
+  /// 移动端「改用 AnkiConnect」开关。
   ///
-  /// BUG-1608：移动端在开关已打开的情况下**清空** API key，会让「改用
-  /// AnkiConnect」失去前提。此前这里直接接 `vm.updateAnkiConnectApiKey`，于是
-  /// 存储与运行时都还声称开着，一直到下次启动 `PlatformServices.init()` 才把
-  /// 设置悄悄改回 false——用户回来发现开关自己关了、Lapis 区不见了，全程零提示。
-  /// 现在在清空的那一刻就把开关关掉、换回原生后端、并明确告诉用户为什么。
-  Future<void> _updateAnkiConnectApiKey(String apiKey) async {
-    final AnkiViewModel vm = ref.read(ankiViewModelProvider.notifier);
-    final AnkiSettings before = ref.read(ankiViewModelProvider).settings;
-    await vm.updateAnkiConnectApiKey(apiKey);
-    if (!mounted) return;
-    final bool losesPrerequisite =
-        _isMobileAnkiPlatform &&
-        before.useAnkiConnectOnMobile &&
-        apiKey.trim().isEmpty;
-    if (!losesPrerequisite) return;
-    await _applyMobileAnkiBackend(vm, useAnkiConnect: false, apiKey: '');
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      FushiSnackBar(content: Text(t.anki_connect_mobile_disabled_key_cleared)),
-    );
-  }
-
+  /// 打开前先用**当前填的** host / port / API key 向插件发一条探测（BUG-5617）：
+  /// 要不要 key、key 对不对，只有插件配置说了算。此前这里只查「key 非空」——插件
+  /// 默认不设 `apiKey`，于是用户被逼着随手填一串没人校验的数字；插件设了 key 时
+  /// 填错也照样放行，要到第一次制卡才报错。探测不过就不打开，并说清是哪种原因。
+  /// 关闭不需要探测：退回原生后端不依赖网络。
   Future<void> _updateMobileAnkiBackend(
     AnkiViewModel vm,
     AnkiSettings settings,
     bool useAnkiConnect,
   ) async {
-    if (_ankiBackendBusy) return;
-    if (useAnkiConnect && settings.ankiConnectApiKey.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        FushiSnackBar(content: Text(t.anki_connect_mobile_api_key_required)),
-      );
-      return;
-    }
-    await _applyMobileAnkiBackend(
-      vm,
-      useAnkiConnect: useAnkiConnect,
-      apiKey: settings.ankiConnectApiKey,
-    );
-  }
-
-  /// 后端切换的**唯一**落地路径：持久化 → 更新运行时选择 → 重建仓库 provider。
-  /// 三步必须一起走完，任何一处单独发生都会制造「存储与运行时不一致」。
-  Future<void> _applyMobileAnkiBackend(
-    AnkiViewModel vm, {
-    required bool useAnkiConnect,
-    required String apiKey,
-  }) async {
     if (_ankiBackendBusy) return;
     final PlatformServices platformServices = ref.read(
       platformServicesProvider,
@@ -1843,11 +1804,28 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     );
     setState(() => _ankiBackendBusy = true);
     try {
+      if (useAnkiConnect) {
+        final String? rejection = mobileAnkiConnectProbeMessage(
+          await AnkiConnectService(
+            host: settings.ankiConnectHost,
+            port: settings.ankiConnectPort,
+            apiKey: settings.ankiConnectApiKey,
+            useHttps: settings.ankiConnectUseHttps,
+          ).probe(),
+        );
+        if (rejection != null) {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(FushiSnackBar(content: Text(rejection)));
+          }
+          return;
+        }
+      }
+      // 后端切换的**唯一**落地路径：持久化 → 更新运行时选择 → 重建仓库 provider。
+      // 三步必须一起走完，任何一处单独发生都会制造「存储与运行时不一致」。
       await vm.updateUseAnkiConnectOnMobile(useAnkiConnect);
-      platformServices.setUseAnkiConnectOnMobile(
-        useAnkiConnect,
-        apiKey: apiKey,
-      );
+      platformServices.setUseAnkiConnectOnMobile(useAnkiConnect);
       // Every mining entry point creates its repository through PlatformServices.
       // Rebuild the settings repository immediately as well. Switching clears
       // deck/model data so the target backend cannot consume the previous
