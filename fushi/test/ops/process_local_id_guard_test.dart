@@ -10,13 +10,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// 在 app 重启后会把旧 id 发给另一个对象，存档对话 / CLI 用户按旧 id 取到的就是
 /// 别人的结果——这类 bug 已经在任务登记表、结果暂存、待确认项上各出过一轮。
 ///
-/// 判据是写法而不是名字，三条都按源码扫：
+/// 判据是写法而不是名字，两条都按源码扫：
 /// 1. 私有标识符（`_x`，按 lint 只能是字段 / 顶层变量）的自增：`++_x`、`_x++`、
 ///    `_x += 1`；
-/// 2. 任何自增的值被拿去用（赋值、传参、拼进字符串），而不是单独一条语句；
-/// 3. 字符串插值里出现自增。
+/// 2. 任何自增的值被拿去用（赋值、传参、拼进字符串），而不是单独一条语句。
 /// 命中的必须在 [_allowed] 里逐个登记「它不是对外的 id」的理由；局部统计计数
-/// （`done++;`、`for (…; i++)`）不在判据内。
+/// （`done++;`、`for (…; i++)`）不在判据内。超过 [_maxCodeLine] 列的行是内嵌资源
+/// （`dart format` 排出的代码行不超过 80 列），不当代码扫。
 ///
 /// 登记表本身也是棘轮：登记了却不再命中的条目会红，改掉计数器时顺手删登记。
 const Map<String, String> _allowed = <String, String>{
@@ -44,7 +44,7 @@ final RegExp _lineComment = RegExp(r'(^|\s)//.*$');
 final RegExp _increment = RegExp(
   r'\+\+\s*((?:\w+\.)*\w+)|((?:\w+\.)*\w+)\s*\+\+|((?:\w+\.)*\w+)\s*\+=\s*1\b',
 );
-final RegExp _interpolatedIncrement = RegExp(r'\$\{[^}]*\+\+[^}]*\}');
+const int _maxCodeLine = 200;
 
 class _Hit {
   const _Hit(this.file, this.line, this.identifier, this.rule, this.text);
@@ -79,7 +79,7 @@ bool _isStatement(String code, RegExpMatch match) {
       after.startsWith(';') ||
       // 折行的 for 头：更新子句独占一行。
       (before.isEmpty && after.isEmpty) ||
-      (after.startsWith(')') && code.trimLeft().startsWith('for (')) ||
+      (after.startsWith(')') && before.contains('for (')) ||
       (ternary && after.startsWith(':'));
   return startsStatement && endsStatement;
 }
@@ -89,14 +89,12 @@ List<_Hit> _scan(String file, String source) {
   final List<String> lines = source.split('\n');
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i].replaceFirst(_lineComment, '');
+    if (code.length > _maxCodeLine) continue;
     if (!code.contains('++') && !code.contains('+=')) continue;
-    final bool interpolated = _interpolatedIncrement.hasMatch(code);
     for (final RegExpMatch match in _increment.allMatches(code)) {
       final String path = (match[1] ?? match[2] ?? match[3])!;
       final String identifier = path.split('.').last;
-      final String? rule = interpolated
-          ? 'increment inside string interpolation'
-          : identifier.startsWith('_')
+      final String? rule = identifier.startsWith('_')
           ? 'private counter'
           : match[3] == null && !_isStatement(code, match)
           ? 'increment used as a value'
@@ -130,6 +128,10 @@ void main() {
     expect(rules('hit ? reverted++ : superseded++;'), isEmpty);
     expect(rules('total += row.bytes;'), isEmpty);
     expect(rules('task.done++; // _next++'), isEmpty);
+    expect(
+      rules(r"'${<String>[for (int i = 0; i < n; i++) '${i + 1}'].join()}'"),
+      isEmpty,
+    );
   });
 
   test('操作层没有自己数的 id 计数器（登记过理由的除外，登记不许过期）', () {

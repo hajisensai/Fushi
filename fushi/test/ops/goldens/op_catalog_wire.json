@@ -12300,7 +12300,7 @@
     "online.source.download": {
       "describe": {
         "id": "online.source.download",
-        "summary": "Download chapters / episodes of an online work. manga: adds to shelf and queues unlocked chapters (online.manga-download.list); anime: queues episodes in the download center (returns taskIds); novel: starts a whole-book download task (returns task id, see online.task.get). Undo cancels / removes what was queued and the shelf entry it created.",
+        "summary": "Download chapters / episodes of an online work. manga: adds to shelf and queues unlocked chapters (returns jobIds, see online.manga-download.list); anime: queues episodes in the download center (returns taskIds); novel: starts a whole-book download task (returns task id, see online.task.get). Undo cancels / removes what was queued and the shelf entry it created.",
         "method": "POST",
         "path": "/api/admin/sources/:sourceId/downloads",
         "risk": "write",

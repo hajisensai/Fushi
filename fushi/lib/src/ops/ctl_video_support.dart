@@ -1,4 +1,4 @@
-/// video 域控制通道的纯函数部分（解析 / 短 id 暂存 / JSON 形状），与路由分开以便单测。
+/// video 域控制通道的纯函数部分（解析 / 待确认项 id / JSON 形状），与路由分开以便单测。
 library;
 
 import 'dart:async';
