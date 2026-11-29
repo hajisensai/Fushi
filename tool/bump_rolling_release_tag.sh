@@ -61,7 +61,7 @@ case "$PUBLISH_TAG" in
 esac
 
 is_sha() {
-  printf '%s' "$1" | grep -Eq '^[0-9a-f]{40}$'
+  grep -Eq '^[0-9a-f]{40}$' <<< "$1"
 }
 
 # 先确认 tag 已存在：release 由前面的 softprops 步骤建好（首次发布时它连 tag 一起建），

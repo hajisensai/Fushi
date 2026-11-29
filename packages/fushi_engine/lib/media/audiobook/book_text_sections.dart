@@ -1,7 +1,12 @@
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show pdfTextSectionsLoader;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show loadEpubSectionsInBackground;
+
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show pdfTextSectionsLoader;
 
 /// 把一本 PDF 书的文本层按页切成匹配器的 [EpubSection]（第 i 页 = section i）。
 ///
@@ -12,7 +17,7 @@ typedef PdfTextSectionsLoader =
     Future<List<EpubSection>> Function(EpubBookRow row);
 
 /// 宿主注入的 PDF 文本层读取器，见 [PdfTextSectionsLoader]。
-PdfTextSectionsLoader? pdfTextSectionsLoader;
+// `pdfTextSectionsLoader` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 /// 有声书对齐「拿哪段正文去匹配字幕」的**唯一分派点**：按 [EpubBookRow.format] 取。
 ///

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_cli/fushi_cli.dart' show processLocalEpoch;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -206,6 +207,7 @@ void main() {
       final ServerPaths paths = ServerPaths(config.dataDir);
       await paths.ensureLayout();
       final ServerLog log = ServerLog(file: File(p.join(tmp.path, 'srv.log')));
+      resetEngineBindings();
       installServerHostBindings(config: config, paths: paths, log: log);
       final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

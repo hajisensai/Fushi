@@ -68,8 +68,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
-import 'package:fushi/src/srs/srs_providers.dart'
-    show srsProfileStoresProvider, srsRevisionProvider;
+import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
     show InterconnectLanRelocator, installInterconnectLanRelocation;
 import 'package:fushi/src/sync/interconnect_p2p_app.dart'
@@ -924,16 +923,11 @@ void main([List<String> args = const <String>[]]) {
             miner,
             noteId,
           );
-      // 互联对端「保存到」激活配置的复习时（主机挖词目标不是复习、不经 hostMiningAnkiRepositoryProvider），
-      // 写入后同样刷新牌组列表 / 首页复习条的计数。
-      appModel.srsCardsAddedNotifier = () =>
-          container.read(srsRevisionProvider.notifier).state++;
       // BUG-5542：Android 辅助进程（`:popup` 查词窗 / 第二块屏面板）只读打开复习库，它们的写入（制卡、覆写、改字段、
-      // 删卡）经原生 `SrsWriteRelayService` 转交到这里，在主界面的复习副本上执行；写完同样刷新牌组列表 / 计数。
+      // 删卡）经原生 `SrsWriteRelayService` 转交到这里，在主界面的复习副本上执行（库自己发事件，列表 / 计数随之重读）。
       if (Platform.isAndroid) {
         final SrsWriteRelayHost srsRelayHost = SrsWriteRelayHost(
           resolveMiner: appModel.srsRelayMiner,
-          onWritten: () => container.read(srsRevisionProvider.notifier).state++,
         );
         unawaited(
           SrsWriteRelayHostChannel.install(

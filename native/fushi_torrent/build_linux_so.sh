@@ -56,7 +56,7 @@ strip --strip-unneeded "$out_dir/libfushi_torrent_ffi.so"
 
 # 自检：静态链的意义就是「不依赖目标机的 libtorrent/ssl 运行库」；ldd 里冒出它们
 # 任何一个 = triplet 没生效（退回动态），当场红，别等用户机器上 dlopen 失败。
-if ldd "$out_dir/libfushi_torrent_ffi.so" | grep -Eq 'torrent-rasterbar|libssl|libcrypto|libboost'; then
+if grep -Eq 'torrent-rasterbar|libssl|libcrypto|libboost' < <(ldd "$out_dir/libfushi_torrent_ffi.so"); then
   echo "libfushi_torrent_ffi.so 仍动态依赖 libtorrent/ssl/boost（静态链未生效）：" >&2
   ldd "$out_dir/libfushi_torrent_ffi.so" >&2
   exit 1

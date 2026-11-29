@@ -53,6 +53,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 import '../helpers/test_platform_services.dart';
+import '../../../packages/fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
 import '../helpers/memory_prefs.dart';
@@ -74,14 +75,18 @@ const FushiClientUrl _peer2 = FushiClientUrl(
 
 /// 一台互联主机：内存库上的复习 + 远程复习库服务；[client] 经 MockClient 打到真实路由。
 class _Host {
-  _Host(this.db, this.store);
+  _Host(this.db, this.store) {
+    // 宿主得知远程写入的唯一途径：主机的库自己的变更流（服务没有写后回调）。
+    store.changes
+        .where((SrsStoreChange c) => c.needsPush)
+        .listen((_) => writes++);
+  }
 
   final FushiDatabase db;
   final SrsDbStore store;
   late final SrsRemoteStoreService service = SrsRemoteStoreService(
     readStore: () async => store,
     readMedia: (String name) async => media[name],
-    onWrite: (String _) => writes++,
   );
 
   int writes = 0;
@@ -107,11 +112,11 @@ class _Host {
 
   late final SyncRepository repository = SyncRepository(db);
 
-  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[legacyHost]：模拟不认识
-  /// [kSrsRemoteDeviceOffsetKey] 的旧主机——请求体里的那个键不交给路由（旧路由只读已知键）。
+  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[oldHost]：模拟线格式第 5 代以前的主机（握手回包
+  /// 不带操作集合，经测试夹具 [SrsLegacyRemoteWire.oldHostHello]）。
   SrsRemoteHostClient client({
     int Function()? localOffsetMin,
-    bool legacyHost = false,
+    bool oldHost = false,
   }) => SrsRemoteHostClient(
     repository: repository,
     peer: _peer,
@@ -122,18 +127,13 @@ class _Host {
         return http.Response('', 404);
       }
       String? op;
-      String? body = r.method == 'GET' ? null : r.body;
+      final String? body = r.method == 'GET' ? null : r.body;
       if (r.method == 'POST') {
         final Map<String, Object?> decoded = (jsonDecode(r.body) as Map)
             .cast<String, Object?>();
         bodies.add(decoded);
         op = decoded['op'] as String?;
         ops.add(op!);
-        if (legacyHost) {
-          body = jsonEncode(
-            Map<String, Object?>.of(decoded)..remove(kSrsRemoteDeviceOffsetKey),
-          );
-        }
       } else {
         ops.add(path.substring(kSrsRemoteStoreV2PathPrefix.length));
       }
@@ -156,6 +156,17 @@ class _Host {
       if (op == 'answerAndStudy' && dropAnswerResponses > 0) {
         dropAnswerResponses--;
         throw const SocketException('response lost');
+      }
+      if (op == 'hello' && oldHost && res.statusCode == 200) {
+        return http.Response(
+          jsonEncode(
+            SrsLegacyRemoteWire.oldHostHello(
+              (jsonDecode(utf8.decode(bytes)) as Map).cast<String, Object?>(),
+            ),
+          ),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
       }
       return http.Response.bytes(bytes, res.statusCode, headers: res.headers);
     }),
@@ -595,22 +606,37 @@ void main() {
       expect((await host.store.dayContext()).utcOffsetMin, hostOff);
     });
 
-    test('新客户端连旧主机：旧主机不认偏移键，按主机时区算，照常复习', () async {
-      final int hostOff = SrsDayContext.localOffsetMin();
-      final int off = hostOff == -300 ? 330 : -300;
-      final SrsRemoteStore remote = await SrsRemoteStore.connect(
-        host.client(localOffsetMin: () => off, legacyHost: true),
-        engine: FfiFsrsEngine.create(),
+    // 线格式换代（第 5 代）：握手必带操作集合。没带的是更旧的主机——探测与请求体代号本该已经把它拦住，这里是
+    // 最后一道：不连，报「主机需要升级」的机读码，不把它当成「只有某些操作的主机」接着用。
+    test('握手回包没带操作集合的主机：426 upgrade_required，不连、不发别的调用', () async {
+      await expectLater(
+        SrsRemoteStore.connect(
+          host.client(oldHost: true),
+          engine: FfiFsrsEngine.create(),
+        ),
+        throwsA(
+          isA<InterconnectHostError>()
+              .having(
+                (InterconnectHostError e) => e.message,
+                'message',
+                SrsRemoteStoreError.upgradeRequired,
+              )
+              .having(
+                (InterconnectHostError e) => e.statusCode,
+                'statusCode',
+                426,
+              ),
+        ),
       );
-      expect((await remote.dayContext()).utcOffsetMin, hostOff);
-      expect(
-        host.bodies.first[kSrsRemoteDeviceOffsetKey],
-        off,
-        reason: '客户端照带',
-      );
-      final String deck = host.store.defaultDeckId;
-      final SrsStudyState study = (await remote.studyState(deck))!;
-      expect(study.next, (await host.store.studyState(deck))!.next);
+      expect(host.ops, <String>['hello']);
+    });
+
+    test('主机握手时列了什么操作，客户端就认它支持什么', () async {
+      final SrsRemoteStore remote = await host.remote();
+      for (final SrsCollectionOp<Object?, Object?> op
+          in SrsCollectionOp.values) {
+        expect(remote.supports(op), isTrue, reason: op.name);
+      }
     });
 
     test('本机偏移越出现实时区范围：不带偏移，按主机时区算', () async {
@@ -661,7 +687,7 @@ void main() {
         'result': <String, Object?>{'a': 1},
       };
       await expectLater(
-        remote.remoteDeviceNames(),
+        remote.sync2DeviceNames(),
         bad('deviceNames', 'result.a'),
       );
 
@@ -870,7 +896,7 @@ void main() {
       expect(
         host.bodies.every(
           (Map<String, Object?> b) =>
-              b[kSrsRemoteGenerationKey] == kSrsRemoteStoreV2Generation,
+              b[kSrsRemoteGenerationKey] == kSrsRemoteWireGeneration,
         ),
         isTrue,
       );
@@ -944,7 +970,7 @@ void main() {
       expect(host.bodies.last['col'], col);
     });
 
-    test('卡片详情里笔记视图没有身份记录：按不合契约报 bad_response，不当成卡不存在', () async {
+    test('卡片详情里的笔记视图不合契约：报 bad_response（带路径），不当成卡不存在', () async {
       final SrsRemoteStore remote = await host.remote();
       final String hostNote = (await host.store.noteIdsOfType(
         host.store.lapisNoteTypeId,
@@ -960,31 +986,34 @@ void main() {
       );
       final String noteId =
           (result['note']! as Map<String, Object?>)['id']! as String;
-      result['note'] = <String, Object?>{
+      Future<void> expectBad(Map<String, Object?> note, String path) async {
+        host.malformed['cardDetail'] = <String, Object?>{
+          ...real,
+          'result': <String, Object?>{...result, 'note': note},
+        };
+        await expectLater(
+          remote.cardDetail(card),
+          throwsA(
+            isA<SrsRemoteBadResponse>()
+                .having((SrsRemoteBadResponse e) => e.op, 'op', 'cardDetail')
+                .having((SrsRemoteBadResponse e) => e.cause.path, 'path', path),
+          ),
+          reason: path,
+        );
+      }
+
+      // 线格式第 4 代的形状（`{id, tag, v: 原料串}`）：在线格式这一层就认不得。
+      await expectBad(<String, Object?>{
         'id': noteId,
         'tag': 'x',
-        'v': jsonEncode(<String, Object?>{
-          'id': noteId,
-          'd': null,
-          'edits': <Object?>[],
-        }),
-      };
-      host.malformed['cardDetail'] = <String, Object?>{
-        ...real,
-        'result': result,
-      };
-      await expectLater(
-        remote.cardDetail(card),
-        throwsA(
-          isA<SrsRemoteBadResponse>()
-              .having((SrsRemoteBadResponse e) => e.op, 'op', 'cardDetail')
-              .having(
-                (SrsRemoteBadResponse e) => e.cause.path,
-                'path',
-                'cardDetail.note',
-              ),
-        ),
-      );
+        'v': jsonEncode(<String, Object?>{'id': noteId, 'd': null}),
+      }, 'result.note.v');
+      // 形状对、内核视图是空的（没有内核算好的那一项）：解成视图时报，不悄悄给出一张空笔记。
+      await expectBad(<String, Object?>{
+        'id': noteId,
+        'e': <Object?>[],
+        'v': <String, Object?>{},
+      }, 'notes');
     });
 
     test('新客户端 → 旧主机（不认 V2 前缀，404 无机读码）：报 upgrade_required，不当成连不上', () async {
@@ -1018,48 +1047,45 @@ void main() {
       );
     });
 
-    test('旧客户端 → 新主机：V1 请求一律 426，不碰库；旧客户端按能力位判「本机需要升级」', () async {
+    test('旧客户端 → 新主机：V1 请求一律 426，不碰库', () async {
       // V1 请求在路由层就被拒，不看参数：卡 ID 用不存在的也一样（不依赖出卡队列）。
       const String card = 'old-client-card';
       final int rev = host.store.revision;
-      for (final String path in <String>[
-        '${kSrsRemoteStorePathPrefix}call',
-        '${kSrsRemoteStorePathPrefix}media/a.png',
-      ]) {
-        final shelf.Response res = await handleSrsRemoteStoreRequest(
+      final (
+        int callStatus,
+        Map<String, Object?> call,
+      ) = await SrsLegacyRemoteWire.v1ClientCall(
+        host.service,
+        <String, Object?>{
+          'profile': host.store.profileUid,
+          'op': 'answerAndStudy',
+          'request': 'old-client',
+          'args': <String, Object?>{
+            'card': card,
+            'rating': 3,
+            'durationMs': 1000,
+          },
+        },
+      );
+      expect(
+        (callStatus, call['error']),
+        (426, SrsRemoteStoreError.upgradeRequired),
+      );
+      for (final String method in <String>['GET', 'POST']) {
+        final shelf.Response media = await SrsLegacyRemoteWire.v1ClientMedia(
           host.service,
-          shelf.Request(
-            'POST',
-            Uri.parse('http://host$path'),
-            body: jsonEncode(<String, Object?>{
-              'profile': host.store.profileUid,
-              'op': 'answerAndStudy',
-              'request': 'old-client',
-              'args': <String, Object?>{
-                'card': card,
-                'rating': 3,
-                'durationMs': 1000,
-              },
-            }),
-          ),
-          'POST',
-          path,
+          'a.png',
+          method: method,
         );
-        expect(res.statusCode, 426, reason: path);
+        expect(media.statusCode, 426, reason: method);
         expect(
-          (jsonDecode(await res.readAsString()) as Map)['error'],
+          (jsonDecode(await media.readAsString()) as Map)['error'],
           SrsRemoteStoreError.upgradeRequired,
+          reason: method,
         );
       }
       expect(host.store.revision, rev);
       expect(host.writes, 0);
-      expect(
-        srsRemoteHostCompat(
-          SrsRemoteHostGeneration.v2,
-          client: SrsRemoteWireVersion.v1,
-        ),
-        SrsRemoteHostCompat.clientNeedsUpgrade,
-      );
     });
 
     test('白名单：经远程通道调身份 / 绑定 / 导入 / 清除类命令一律被拒，库不变', () async {
@@ -1078,7 +1104,17 @@ void main() {
         'sync2Command',
       ]) {
         await expectLater(
-          client.call(op, profile: profile, request: 'x-$op'),
+          // 客户端的入口只收目录里的操作（发不出这些名字），这里直接按线格式发，核对主机一侧的白名单。
+          client.postJson(
+            kSrsRemoteCallPath,
+            body: srsRemoteCallBody(<String, Object?>{
+              'op': op,
+              'args': const <String, Object?>{},
+              'profile': profile,
+              'request': 'x-$op',
+            }),
+            authErrorMessage: 'rejected',
+          ),
           throwsA(
             isA<InterconnectHostError>().having(
               (InterconnectHostError e) => e.message,
@@ -1090,7 +1126,7 @@ void main() {
         );
         await expectLater(
           client.call(
-            'browseCommand',
+            SrsCollectionOp.browseCommand,
             profile: profile,
             args: <String, Object?>{
               'request': <String, Object?>{'op': op},
@@ -1222,10 +1258,13 @@ void main() {
       expect(afterUndo.lastEffective, isNull, reason: '主机库上的评分已撤销');
       expect(host.ops, contains('undo'));
 
-      // 出题之后这张卡在主机上被复习了：作答不记、跳过它，不卡在这张上。
-      await tester.runAsync(() => host.store.answer(first, 4));
+      // 出题之后这张卡在主机上被复习了、而这一侧还没有任何回包带回主机的新修订号（带回了页面会按库重读这张卡，
+      // 与本机库上「别处改了正在显示的卡」同一条路）：作答不记、跳过它，不卡在这张上。所以主机那一笔落在翻面
+      // 之后、评分之前——中间没有别的往返。
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await settle(tester, rounds: 6);
+      await tester.runAsync(() => host.store.answer(first, 4));
+      final int opsBefore = host.ops.length;
       // 这次作答不落库（主机回「卡已变」），没有写入信号：等页面跳过这张、重排出下一张。
       await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
       await srsPumpUntil(
@@ -1239,6 +1278,11 @@ void main() {
         () => host.store.history(first),
       ))!;
       expect(afterStale.lastEffective?.rating, 4, reason: '这次评分没记');
+      expect(
+        host.ops.sublist(opsBefore).first,
+        'answerAndStudy',
+        reason: '评分带着出题时的基准直接发出去，由主机判卡已变',
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
@@ -1918,7 +1962,6 @@ void main() {
       final (_Host host, SrsDbStore local, _CountingConnector connector) =
           await openFixture(tester);
       // 本机这个构建说 V2；主机还是旧代（只声明 V1）→ 主机需要升级。
-      expect(kSrsRemoteClientWire, SrsRemoteWireVersion.v2);
       connector.generations['host-1'] = SrsRemoteHostGeneration.v1Only;
       final ValueNotifier<bool> shown = await pumpReopenableHome(
         tester,

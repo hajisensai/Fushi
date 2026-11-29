@@ -267,8 +267,7 @@ List<Map<String, Object?>> _exportStreams(
   for (final (String uid, String name) in profiles) {
     final Map<String, Object?> info;
     try {
-      info = core.sync2(<String, Object?>{
-        'op': 'collection_info',
+      info = core.sync2(SrsKernelOp.collectionInfo, <String, Object?>{
         'profile': uid,
       }).map;
     } on SrsProfileUnboundException {
@@ -281,11 +280,10 @@ List<Map<String, Object?>> _exportStreams(
       continue;
     }
     final int n = out.length;
-    final Map<String, Object?> r = core.sync2(<String, Object?>{
-      'op': 'export',
-      'profile': uid,
-      'path': p.join(outDir, '$n.bin'),
-    }).map;
+    final Map<String, Object?> r = core.sync2(
+      SrsKernelOp.exportOp,
+      <String, Object?>{'profile': uid, 'path': p.join(outDir, '$n.bin')},
+    ).map;
     final Map<String, Object?> unit = <String, Object?>{
       'n': n,
       'profiles': <Object?>[(uid, name)],
@@ -367,10 +365,14 @@ Future<SrsBackupLanded> srsLandBackupUnit({
   required int nowMs,
   bool preflight = false,
 }) {
+  final SrsKernelOp op = switch (file) {
+    SrsBackupStreamFile() => SrsKernelOp.importOp,
+    SrsBackupLegacyDbFile() ||
+    SrsBackupLegacyEventsFile() => SrsKernelOp.legacyBackupImport,
+  };
   final Map<String, Object?> request = switch (file) {
     SrsBackupStreamFile(:final String path, :final SrsBackupUnit unit) =>
       <String, Object?>{
-        'op': 'import',
         'profile': targetUid,
         'now': nowMs,
         'path': path,
@@ -384,7 +386,6 @@ Future<SrsBackupLanded> srsLandBackupUnit({
       :final String backupProfile,
     ) =>
       <String, Object?>{
-        'op': 'legacy_backup_import',
         'profile': targetUid,
         'now': nowMs,
         'source': 'db',
@@ -401,7 +402,6 @@ Future<SrsBackupLanded> srsLandBackupUnit({
       :final String backupProfile,
     ) =>
       <String, Object?>{
-        'op': 'legacy_backup_import',
         'profile': targetUid,
         'now': nowMs,
         'source': 'events',
@@ -417,7 +417,7 @@ Future<SrsBackupLanded> srsLandBackupUnit({
   final String? lib = core.libraryPath;
   return Isolate.run(
     () => SrsBackupLanded(
-      SrsCore.fromAddress(address, libraryPath: lib).sync2(request).map,
+      SrsCore.fromAddress(address, libraryPath: lib).sync2(op, request).map,
     ),
     debugName: 'srs-backup-land',
   );

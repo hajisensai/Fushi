@@ -22,7 +22,6 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -34,6 +33,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -293,10 +293,9 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+      final LocalLibraryHostService libSvc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // host 侧 fake 导入：把 epub 写入 host DB 而不用真实 EpubImporter
@@ -311,7 +310,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -699,10 +698,9 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y_b');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+      final LocalLibraryHostService libSvc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // syncContent=false 时 host 不应收到导入请求
@@ -711,7 +709,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data_b'),
         port: 0,
         token: token,

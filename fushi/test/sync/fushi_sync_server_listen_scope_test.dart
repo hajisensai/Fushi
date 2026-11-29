@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG：无头服务端 `bind` 配成具体地址或 `::1` 仍监听全部网卡。
 ///
@@ -78,13 +79,17 @@ Future<void> main() async {
   Future<FushiSyncServer> start(
     FushiListenScope scope, {
     SecurityContext? securityContext,
+    String? hostId,
+    Future<List<NetworkInterface>> Function()? interfaceLister,
   }) async {
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'listen-scope-token',
       listenScope: scope,
       securityContext: securityContext,
+      hostId: hostId,
+      interfaceLister: interfaceLister,
     );
     server = s;
     await s.start();
@@ -147,13 +152,12 @@ Future<void> main() async {
     final FushiSyncServer s = await start(
       FushiListenScope.exact(lanV4!),
       securityContext: ctx,
-    );
-    s
-      ..hostId = 'host-listen-scope'
-      ..interfaceLister = () async => <NetworkInterface>[
+      hostId: 'host-listen-scope',
+      interfaceLister: () async => <NetworkInterface>[
         _FakeNic('eth0', <InternetAddress>[lanV4]),
         _FakeNic('eth1', <InternetAddress>[InternetAddress('10.99.99.99')]),
-      ];
+      ],
+    );
     final FushiPairLink link = await s.buildPairLink();
     final List<String> urls = <String>[
       for (final InterconnectHostAddress a in link.addresses) a.url,
@@ -175,7 +179,7 @@ Future<void> main() async {
   });
 
   test('不给 listenScope 时由 allowLan 推出', () async {
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'listen-scope-token',

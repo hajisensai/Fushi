@@ -1,9 +1,24 @@
 part of '../local_library_host_service.dart';
 
 /// 有声书域（B4 按域拆出）：清单、字幕延迟、导出 / 打包 / 导入 / 删除、播放位置。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostAudiobooks
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalAudiobookLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        AudiobookLibraryHost,
+        AudiobookDelayHost,
+        AudiobookSubtitleHost,
+        AudiobookContentRevisionHost {
+  LocalAudiobookLibraryHost({
+    required LibraryHostContext context,
+    required Directory audioDatabaseRoot,
+  }) : _audioDatabaseRoot = audioDatabaseRoot,
+       super(context);
+
+  /// importAudiobook 音频文件落盘根目录。
+  final Directory _audioDatabaseRoot;
+
   /// host 当前可导出的有声书清单。
   ///
   /// 两类：
@@ -259,18 +274,12 @@ mixin _LocalLibraryHostAudiobooks
   }
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
-  /// 需要在构造器传入 [audioDatabaseRoot]；为 null 时抛 [UnsupportedError]。
   @override
   Future<void> importAudiobook(
     File packageFile, {
     String? bookKeyOverride,
   }) async {
-    final Directory? root = _audioDatabaseRoot;
-    if (root == null) {
-      throw UnsupportedError(
-        'importAudiobook requires audioDatabaseRoot to be provided',
-      );
-    }
+    final Directory root = _audioDatabaseRoot;
     await _runExclusive(() async {
       await _packages.importAudioDatabasePackage(
         packageFile: packageFile,
@@ -378,7 +387,6 @@ mixin _LocalLibraryHostAudiobooks
   /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
   /// 不写孤儿 `audiobook_pos_` pref（与视频「视频不存在不写脏」、书「书不存在不写
   /// 孤儿行」同语义）。判定口径只在 [resolveLivePositionWrite] 一处。
-  @override
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
