@@ -168,16 +168,25 @@ void main() {
           isTrue,
           reason: 'orchestrator 必须有 _syncAudiobooksLive live 分流方法',
         );
-        // 本地音频源数据库已从 run() 里整段拿掉：它没有同步开关，只由
-        // syncLocalAudioSources 分派（互联 → live 端点；云 → __local_audio__ 暂存），
-        // 由设置页的显式上传 / 下载动作驱动。断言的字面量是
-        // `syncLocalAudioSources(` … `await _syncLocalAudioLive(`。
+        // 本地音频源数据库不在自动 sweep 里：它没有同步开关，只由 syncLocalAudioSources
+        // 驱动（设置页的显式上传 / 下载动作）。分派不再是 `if (互联)`：
+        // syncLocalAudioSources 只点名种类（SyncKindId.localAudio），由同步计划按通道
+        // 选阶段——互联 → localAudioLive（live 端点），云 → localAudioCloud 暂存。
         expect(
           RegExp(
-            r'syncLocalAudioSources\([\s\S]{0,600}?await _syncLocalAudioLive\(',
+            r'syncLocalAudioSources\([\s\S]{0,400}?runKinds\([\s\S]{0,120}?'
+            r'SyncKindId\.localAudio,',
           ).hasMatch(src),
           isTrue,
-          reason: 'syncLocalAudioSources 的互联分支必须调用 _syncLocalAudioLive',
+          reason: 'syncLocalAudioSources 必须经同步计划按种类分派',
+        );
+        expect(
+          RegExp(
+            r'SyncStageId\.localAudioLive => _SyncStageSpec\([\s\S]{0,300}?'
+            r'_syncLocalAudioLive\(s\.report, _liveHost',
+          ).hasMatch(src),
+          isTrue,
+          reason: '互联通道的本地音频阶段必须调用 _syncLocalAudioLive',
         );
         // 负向：`if (syncLocalAudio` 一旦复活就意味着本地音频又被开关门控着塞回了
         // 自动 sweep —— 正是这次改动要消灭的东西（用户要的是显式上传 / 下载）。
@@ -186,17 +195,15 @@ void main() {
           isFalse,
           reason: '本地音频不得再由开关门控进自动 sweep',
         );
-        // 有声书文件仍是 run() 互联分支里的开关驱动维度（本次不动）。
-        //
-        // 用正则而非整行字面量匹配：门控条件会随功能演进追加（如增量同步的索引跳过
-        // `&& !skipAudiobooks`），而本守卫要钉的是「互联分支走 live 方法、不是走云的
-        // packages 方法」这个分流意图，不是那一行的逐字写法。
+        // 有声书文件是开关驱动的种类：互联通道的阶段走 live 方法，不走云的 packages
+        // 方法。钉的是这个分流，不是那一行的逐字写法。
         expect(
           RegExp(
-            r'if \(syncAudioBookFiles[^)]*\)\s*\{?\s*await _syncAudiobooksLive\(',
+            r'SyncStageId\.audiobookFilesLive => _SyncStageSpec\([\s\S]{0,300}?'
+            r'_syncAudiobooksLive\(s\.report, _liveHost',
           ).hasMatch(src),
           isTrue,
-          reason: '互联分支必须调用 _syncAudiobooksLive',
+          reason: '互联通道的有声书阶段必须调用 _syncAudiobooksLive',
         );
       });
     },

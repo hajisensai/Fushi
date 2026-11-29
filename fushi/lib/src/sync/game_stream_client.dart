@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -70,13 +70,13 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
     required SyncRepository repo,
     http.Client? httpClient,
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
-  }) : _transport = InterconnectPostTransport(
+  }) : _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
        );
 
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
   FushiClientUrl? _boundPeer;
 
   FushiClientUrl? get boundPeer => _boundPeer;

@@ -294,12 +294,10 @@ void main() {
     final SyncChannel cloudChannel = SyncChannel(
       resolveSyncBackend(SyncBackendType.googleDrive),
       type: SyncBackendType.googleDrive,
-      isInterconnect: false,
     );
     final SyncChannel lanChannel = SyncChannel(
       resolveSyncBackend(SyncBackendType.fushiServer),
       type: SyncBackendType.fushiServer,
-      isInterconnect: true,
     );
 
     test('互联通道的凭据类失败**不**触发登出（signOut 会清空整份配对配置）', () {

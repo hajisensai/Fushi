@@ -3672,7 +3672,7 @@
     "test/sync/interconnect_peer_addresses_test.dart": 2200,
     "test/sync/interconnect_peer_credential_test.dart": 100,
     "test/sync/interconnect_pending_pair_supersede_test.dart": 100,
-    "test/sync/interconnect_post_transport_test.dart": 600,
+    "test/sync/interconnect_host_fanout_test.dart": 600,
     "test/sync/interconnect_profile_session_reload_test.dart": 100,
     "test/sync/interconnect_profile_transfer_test.dart": 300,
     "test/sync/interconnect_repair_lingering_dialog_test.dart": 100,

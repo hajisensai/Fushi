@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart' show SyncChoice;
 import 'package:fushi/src/sync/sync_orchestrator.dart' show SyncConflict;
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show formatFushiPlaybackTime;
@@ -45,10 +47,11 @@ class PlaybackPositionConflictView {
 /// 只跳过这一条。
 Future<List<PlaybackPositionConflictView>> loadPlaybackPositionConflicts({
   required FushiDatabase db,
-  required Object backend,
+  required SyncBackend backend,
   required List<SyncConflict> conflicts,
 }) async {
-  if (backend is! InterconnectSyncBackend) {
+  final InterconnectSyncBackend? host = liveHostOf(backend);
+  if (host == null) {
     return const <PlaybackPositionConflictView>[];
   }
   final List<PlaybackPositionConflictView> views =
@@ -64,7 +67,7 @@ Future<List<PlaybackPositionConflictView>> loadPlaybackPositionConflicts({
     );
     if (kind == null) continue;
     final InterconnectPlaybackPositionSync sync = syncs[kind] ??=
-        InterconnectPlaybackPositionSync(db: db, backend: backend, kind: kind);
+        InterconnectPlaybackPositionSync(db: db, backend: host, kind: kind);
     try {
       final PlaybackPosition local = await sync.localPosition(c.assetKey);
       final PlaybackPosition remote = await sync.remotePosition(c.assetKey);

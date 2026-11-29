@@ -234,7 +234,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
       final List<bool> inFlight = <bool>[];
@@ -266,7 +265,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
 
@@ -291,12 +289,8 @@ void main() {
         ..hold = Completer<void>();
       final _HoldingBackend interconnect = _HoldingBackend('interconnect', log);
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
 
       final Future<ManualSyncResult> run = _manual(db, work);

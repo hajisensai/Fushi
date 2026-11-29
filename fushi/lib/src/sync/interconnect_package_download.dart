@@ -28,6 +28,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -211,19 +212,25 @@ ResumableDownloadResponse wrapResumableResponse(HttpClientResponse res) {
 /// （上层认证/重试流依赖这些类型）。416 放行给 [ResumableDownloader]——那是它
 /// 「丢弃旧 part 从 0 重来」的合法信号。
 Future<ResumableDownloadResponse> openInterconnectPackageGet(
-  WebDavOps ops,
+  InterconnectRoute route,
+  HttpClient client,
   Uri uri,
   Map<String, String> headers, {
   required String context,
 }) async {
-  final HttpClientRequest req = await ops.buildRequest('GET', uri.toString());
+  final HttpClientRequest req = await route.openRequest(client, 'GET', uri);
   for (final MapEntry<String, String> entry in headers.entries) {
     req.headers.set(entry.key, entry.value);
   }
   final HttpClientResponse res = await req.close();
   if (res.statusCode >= 400 && res.statusCode != 416) {
     await res.drain<void>().catchError((_) {});
-    ops.checkStatus(res.statusCode, 'GET $context');
+    checkSyncHttpStatus(
+      res.statusCode,
+      'GET $context',
+      // BUG-2377：互联的凭据是配对 token，不是登录会话。
+      unauthorizedKind: SyncAuthFailureKind.pairingRejected,
+    );
   }
   return wrapResumableResponse(res);
 }
@@ -287,14 +294,14 @@ Future<void> _isolatedDownloadMain(
   PinnedPackageDownloadSpec spec,
   SendPort progress,
 ) async {
-  final WebDavOps ops = WebDavOps(
+  // isolate 里建不了通道（拿不到仓库）：在会话已选定的那条地址上直连。
+  final InterconnectRoute route = InterconnectRoute(
     baseUrl: spec.baseUrl,
-    username: 'hibiki',
-    password: spec.token,
+    token: spec.token,
+    fingerprint: spec.pinnedFingerprint,
+  );
+  final HttpClient client = route.openClient(
     connectionTimeout: spec.connectionTimeout,
-    pinnedFingerprint: spec.pinnedFingerprint,
-    // BUG-2377：互联的凭据是配对 token，不是登录会话。
-    unauthorizedKind: SyncAuthFailureKind.pairingRejected,
   );
   final Stopwatch clock = Stopwatch()..start();
   int lastSentMs = -_progressInterval.inMilliseconds;
@@ -308,7 +315,13 @@ Future<void> _isolatedDownloadMain(
       stallTimeout: spec.stallTimeout,
       verifyResponseIntegrity: true,
       open: (Uri uri, Map<String, String> headers) =>
-          openInterconnectPackageGet(ops, uri, headers, context: spec.url),
+          openInterconnectPackageGet(
+            route,
+            client,
+            uri,
+            headers,
+            context: spec.url,
+          ),
       onProgress: (int received, int? total) {
         lastReceived = received;
         lastTotal = total;
@@ -320,6 +333,6 @@ Future<void> _isolatedDownloadMain(
     );
     progress.send(<Object?>[lastReceived, lastTotal]);
   } finally {
-    ops.close(force: true);
+    client.close(force: true);
   }
 }

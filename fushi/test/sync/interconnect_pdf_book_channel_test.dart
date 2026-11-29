@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart';
@@ -64,28 +65,30 @@ void main() {
       expect(await isPdfFile(File(p.join(tmp.path, 'missing.pdf'))), isFalse);
     });
 
-    test('interconnectHostAcceptsPdfBooks：只认显式 true', () {
+    test('HostCapability.pdfBooks：只认显式 true', () {
+      bool accepts(Object? decoded) =>
+          HostCapabilities.fromDecoded(decoded).has(HostCapability.pdfBooks);
       expect(
-        interconnectHostAcceptsPdfBooks(<String, Object?>{
+        accepts(<String, Object?>{
           'liveLibrary': <String, Object?>{'pdfBooks': true},
         }),
         isTrue,
       );
       expect(
-        interconnectHostAcceptsPdfBooks(<String, Object?>{
+        accepts(<String, Object?>{
           'liveLibrary': <String, Object?>{'pdfBooks': false},
         }),
         isFalse,
       );
       // 老 host：无字段 / 无 capabilities 端点。
       expect(
-        interconnectHostAcceptsPdfBooks(<String, Object?>{
+        accepts(<String, Object?>{
           'liveLibrary': <String, Object?>{'books': true},
         }),
         isFalse,
       );
-      expect(interconnectHostAcceptsPdfBooks(null), isFalse);
-      expect(interconnectHostAcceptsPdfBooks('garbage'), isFalse);
+      expect(accepts(null), isFalse);
+      expect(accepts('garbage'), isFalse);
     });
   });
 

@@ -4,7 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -368,7 +368,7 @@ void main() {
       return RemoteDictionaryCatalogService(
         db: db,
         syncRepository: repo,
-        transport: InterconnectPostTransport(
+        transport: InterconnectHostFanout(
           repo: repo,
           httpClient: MockClient((http.Request request) async {
             requested.add(request.url);

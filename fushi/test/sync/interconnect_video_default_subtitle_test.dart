@@ -678,7 +678,11 @@ void main() {
 
         expect(subtitlePuts, 0, reason: '老 host 会按 .ja.srt 覆盖旧字幕，一个 PUT 都不能发');
         expect(hostJa.readAsBytesSync(), before);
-        expect(capabilityProbes, 1, reason: '同一 host 基址的能力位只探一次（缓存）');
+        expect(
+          capabilityProbes,
+          2,
+          reason: '能力表不设有效期：每次都问 host（host 带 ETag 时走 304 重验）',
+        );
       });
     }
 

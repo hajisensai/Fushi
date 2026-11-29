@@ -18,6 +18,15 @@ import 'package:fushi_engine/sync/sync_asset_store.dart' show SyncAssetStore;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 
+/// [backend] 是互联 host 时返回它，否则 null：[SyncRemoteChannel.of] 的可空投影，给
+/// 「只有互联才做 / 才不做」的单分支用；两边都有事要做的地方对 [SyncRemoteChannel] 做
+/// 穷尽 `switch`。
+InterconnectSyncBackend? liveHostOf(SyncBackend backend) =>
+    switch (SyncRemoteChannel.of(backend)) {
+      LiveHostChannel(:final InterconnectSyncBackend host) => host,
+      FileStoreChannel() => null,
+    };
+
 /// 一条同步通道的远端，按同步语义分型。
 sealed class SyncRemoteChannel {
   const SyncRemoteChannel();

@@ -39,7 +39,7 @@ void main() {
       // keeps the invariant exact (one shared client, everyone reuses it): the
       // mining client threads _remoteLookupClient in exactly like the dictionary
       // and audio lookups, never new-ing up its own. PR#3147 added a fourth: the
-      // server-dictionary catalog's InterconnectPostTransport reuses it too.
+      // server-dictionary catalog's InterconnectHostFanout reuses it too.
       final int passes = RegExp(
         r'httpClient:\s*_remoteLookupClient',
       ).allMatches(src).length;

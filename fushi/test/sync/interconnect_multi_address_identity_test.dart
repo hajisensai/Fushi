@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -113,13 +113,18 @@ void main() {
       FushiClientUrl(url: 'http://127.0.0.3:1', token: 'tok', hostId: 'B'),
     ]);
     final List<String> hosts = <String>[];
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
-      httpClient: MockClient((http.Request request) async {
-        hosts.add(request.url.host);
-        if (request.url.host == '127.0.0.1') return http.Response('down', 503);
-        return http.Response(jsonEncode(<String, dynamic>{'ok': true}), 200);
-      }),
+      // 第一条地址建连就被拒（一个请求字节都没发出）：同一台 host 的另一条地址顶上。
+      // host 给出的 HTTP 应答（哪怕 5xx）是这台 host 的回答，不换地址重发。
+      httpClient: _FirstAddressRefused(
+        onSend: (Uri url) => hosts.add(url.host),
+        refusedHost: '127.0.0.1',
+        inner: MockClient(
+          (http.Request request) async =>
+              http.Response(jsonEncode(<String, dynamic>{'ok': true}), 200),
+        ),
+      ),
       // 两条明文地址的 ping 身份核对都通过（V-B4）。
       probe: (FushiClientUrl candidate, String? hostId) async => hostId == 'A',
     );
@@ -152,4 +157,26 @@ void main() {
     expect(target.isPeer('http://10.0.0.9:38765'), isFalse);
     expect(target.isPeer(null), isFalse);
   });
+}
+
+/// 对 [refusedHost] 建连即被拒（不读请求体），其余地址交给 [inner]。
+class _FirstAddressRefused extends http.BaseClient {
+  _FirstAddressRefused({
+    required this.onSend,
+    required this.refusedHost,
+    required this.inner,
+  });
+
+  final void Function(Uri url) onSend;
+  final String refusedHost;
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    onSend(request.url);
+    if (request.url.host == refusedHost) {
+      throw http.ClientException('Connection refused', request.url);
+    }
+    return inner.send(request);
+  }
 }

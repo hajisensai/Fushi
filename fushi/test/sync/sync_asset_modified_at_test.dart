@@ -166,11 +166,6 @@ void main() {
     });
 
     test('解析 RFC 1123 getlastmodified（含带属性的写法）为 UTC 毫秒', () {
-      final WebDavOps ops = WebDavOps(
-        baseUrl: 'https://dav.example',
-        username: 'u',
-        password: 'p',
-      );
       const String xml =
           '<?xml version="1.0"?>'
           '<D:multistatus xmlns:D="DAV:">'
@@ -189,7 +184,7 @@ void main() {
           '<D:getlastmodified>not a date</D:getlastmodified>'
           '</D:prop></D:propstat></D:response>'
           '</D:multistatus>';
-      final List<DavEntry> entries = ops.parsePropfindResponse(
+      final List<DavEntry> entries = WebDavOps.parsePropfindResponse(
         xml,
         'https://dav.example/dav/w/',
       );

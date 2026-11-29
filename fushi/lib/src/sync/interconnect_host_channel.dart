@@ -26,15 +26,21 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart'
-    show InterconnectPostTransport, kInterconnectConnectTimeout;
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:meta/meta.dart';
+
+/// 互联出站连接的建连超时。连不上的地址（防火墙静默丢 SYN）要等 OS 级 TCP 超时
+/// （Windows 约 21 秒）才算失败；封顶后死地址在请求自身超时之前就让出，同组的
+/// 下一条地址才来得及试。
+const Duration kInterconnectConnectTimeout = Duration(seconds: 10);
 
 /// 一台已配对 host 的身份。选路、凭据、钉扎都按它，不按某一条 URL。
 @immutable
@@ -156,9 +162,21 @@ final class InterconnectChannelException implements Exception {
   const InterconnectChannelException(
     this.kind, {
     this.mayHaveDelivered = false,
+    this.cause,
+    this.rejection,
   });
 
   final InterconnectChannelFailure kind;
+
+  /// 最后一次传输层失败的原始异常（[InterconnectChannelFailure.unreachable] /
+  /// [InterconnectChannelFailure.certificateMismatch]）：`SocketException` /
+  /// `TimeoutException` / `TlsException` / `http.ClientException`。只给调用方做错误
+  /// 分型与日志，通道自己不看。
+  final Object? cause;
+
+  /// [InterconnectChannelFailure.authRejected] 时最后一条 401 应答（host 在响应体里
+  /// 给的拒绝原因由调用方读）。流式应答（[InterconnectHostChannel.open]）的 401 不带。
+  final InterconnectChannelResponse? rejection;
 
   /// 请求可能已经到达 host 并被执行（写出后传输中断 / 等应答超时）。只有它为
   /// false 时失败才是「确定没送到」，非幂等请求可以放心重发。
@@ -253,6 +271,9 @@ final class InterconnectChannelResponse {
 
   String get text => utf8.decode(bodyBytes, allowMalformed: true);
 
+  /// 响应头 [name]（大小写不敏感）；没有 → null。
+  String? header(String name) => headers[name.toLowerCase()];
+
   /// 响应体是 JSON 对象时返回它；空体 / 非 JSON / 非对象 → null。
   Map<String, dynamic>? get jsonObject {
     if (bodyBytes.isEmpty) return null;
@@ -266,6 +287,26 @@ final class InterconnectChannelResponse {
 
   /// JSON 对象里 [field] 的字符串形式（没有 / 非 JSON → null）。
   String? jsonString(String field) => jsonObject?[field]?.toString();
+}
+
+/// [InterconnectHostChannel.open] 的应答：响应头已到，响应体由调用方订阅
+/// （只能订阅一次；不再需要时取消订阅即断开传输）。
+final class InterconnectChannelStream {
+  InterconnectChannelStream({
+    required this.statusCode,
+    required this.headers,
+    required this.via,
+    required this.stream,
+    required this.contentLength,
+  });
+
+  final int statusCode;
+  final Map<String, String> headers;
+  final FushiClientUrl via;
+  final Stream<List<int>> stream;
+  final int? contentLength;
+
+  String? header(String name) => headers[name.toLowerCase()];
 }
 
 /// 明文请求能否发往钉扎 host：只有本进程存活的 P2P 转发口可以（隧道认 NodeId）。
@@ -311,7 +352,7 @@ typedef InterconnectCandidateSelection = ({
 
 /// 互联 client 的**唯一**候选来源：已启用地址 → 成员筛选 → 组内选路
 /// （[rankInterconnectCandidatesDetailed]：可达者优先、未核对的明文地址扣下）。
-/// [InterconnectHostChannel]（到某一台 host）与 [InterconnectPostTransport]
+/// [InterconnectHostChannel]（到某一台 host）与 [InterconnectHostFanout]
 /// （跨 host 逐台 fallback）都从这里取候选，不再各写一份筛选。
 ///
 /// - [onlyCandidate]：只留这台 host 的地址（带 hostId 按 host 认，否则按 URL +
@@ -319,7 +360,7 @@ typedef InterconnectCandidateSelection = ({
 ///   换到另一个媒体库。
 /// - [member]：额外的成员判据（通道按 [InterconnectHostRef] + 会话绑定筛）。
 Future<InterconnectCandidateSelection> interconnectRankedCandidates(
-  SyncRepository repo, {
+  InterconnectPairingSource repo, {
   FushiClientUrl? onlyCandidate,
   bool Function(FushiClientUrl row, String? fallbackToken)? member,
   InterconnectAddressProbe? probe,
@@ -374,19 +415,21 @@ void resetInterconnectCapabilitiesCache() => _capabilitiesSlots.clear();
 
 class InterconnectHostChannel {
   InterconnectHostChannel({
-    required SyncRepository repo,
+    required InterconnectPairingSource repo,
     required this.host,
     InterconnectHostBinding? binding,
     http.Client? plainClient,
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
     InterconnectAddressProbe? probe,
+    bool Function(FushiClientUrl row)? rowFilter,
   }) : _repo = repo,
        _binding = binding,
        _borrowedPlain = plainClient,
        _pinnedFactory = pinnedClientFactory,
-       _probe = probe;
+       _probe = probe,
+       _rowFilter = rowFilter;
 
-  final SyncRepository _repo;
+  final InterconnectPairingSource _repo;
   final InterconnectHostRef host;
   final InterconnectHostBinding? _binding;
 
@@ -397,6 +440,10 @@ class InterconnectHostChannel {
   /// 建出的 client 归通道所有。null → 默认钉扎 client（能识别证书不符）。
   final http.Client Function(String expectedFingerprint)? _pinnedFactory;
   final InterconnectAddressProbe? _probe;
+
+  /// 在「属于这台 host」之外再筛一道地址行（跨 host 逐台 fallback 的调用方只发给
+  /// 开着某个开关的地址行）。null = 不筛。
+  final bool Function(FushiClientUrl row)? _rowFilter;
 
   /// 按规范化指纹缓存的钉扎 client（全部归通道所有）。
   final Map<String, http.Client> _pinned = <String, http.Client>{};
@@ -432,10 +479,13 @@ class InterconnectHostChannel {
 
   /// 自建的明文 client 带建连超时：死地址（丢 SYN）不吃满整段 deadline，留出时间
   /// 换同组下一条地址。
+  ///
+  /// 走 [createAppHttpClient]：明文地址可能是公网地址，出站代理的裁决与 app 其余
+  /// 流量同一份（钉扎 https 不经代理，证书只认配对指纹）。
   http.Client get _plain =>
       _borrowedPlain ??
       (_ownedPlain ??= IOClient(
-        HttpClient()..connectionTimeout = kInterconnectConnectTimeout,
+        createAppHttpClient(connectionTimeout: kInterconnectConnectTimeout),
       ));
 
   http.Client _pinnedClientFor(String fingerprint) {
@@ -596,7 +646,9 @@ class InterconnectHostChannel {
     return buffer.toString();
   }
 
-  /// 发一次请求。[timeout] 覆盖「建连 → 响应头 → 读完响应体」整段（跨候选共用）。
+  /// 发一次请求。[timeout] 覆盖「建连 → 响应头 → 读完响应体」整段（跨候选共用）；
+  /// null = 不设整段期限，只给**流式上传**用（请求体发送时长与文件大小成正比，host
+  /// 收尾可能分钟级，固定值封顶会砍断合法的慢传输）。
   /// [idempotent] 缺省 = method 是 GET / HEAD。
   ///
   /// 任何 HTTP 回答（401 除外）都原样返回：那是 host 的回答，换同一台 host 的
@@ -606,9 +658,63 @@ class InterconnectHostChannel {
     String path, {
     Map<String, String> query = const <String, String>{},
     InterconnectRequestBody? body,
-    required Duration timeout,
+    required Duration? timeout,
     bool? idempotent,
     Map<String, String> headers = const <String, String>{},
+  }) async {
+    final _Dispatched out = await _dispatch(
+      method,
+      path,
+      query: query,
+      body: body,
+      timeout: timeout,
+      idempotent: idempotent,
+      headers: headers,
+      buffered: true,
+    );
+    return out.buffered!;
+  }
+
+  /// 发一次请求，响应头到了就返回，响应体交调用方流式读（包下载、Range 读）。
+  ///
+  /// [firstByteTimeout] 覆盖「建连 → 响应头」（跨候选共用，null = 不设）；响应体的
+  /// 停滞由调用方把关。选路、凭据、钉扎、换地址规则与 [send] 相同：响应头到达之前
+  /// 失败的地址照常换下一条，401 换下一条。[abort] 完成时中止在途的建连 / 等响应头，
+  /// 以 [InterconnectChannelFailure.cancelled] 收尾；响应头到了之后的取消由调用方
+  /// 取消订阅完成。
+  Future<InterconnectChannelStream> open(
+    String method,
+    String path, {
+    Map<String, String> query = const <String, String>{},
+    InterconnectRequestBody? body,
+    Duration? firstByteTimeout,
+    Map<String, String> headers = const <String, String>{},
+    Future<void>? abort,
+  }) async {
+    final _Dispatched out = await _dispatch(
+      method,
+      path,
+      query: query,
+      body: body,
+      timeout: firstByteTimeout,
+      idempotent: null,
+      headers: headers,
+      buffered: false,
+      abort: abort,
+    );
+    return out.streamed!;
+  }
+
+  Future<_Dispatched> _dispatch(
+    String method,
+    String path, {
+    required Map<String, String> query,
+    required InterconnectRequestBody? body,
+    required Duration? timeout,
+    required bool? idempotent,
+    required Map<String, String> headers,
+    required bool buffered,
+    Future<void>? abort,
   }) async {
     if (_closed) throw _cancelled;
     final Stopwatch clock = Stopwatch()..start();
@@ -621,6 +727,7 @@ class InterconnectHostChannel {
           _repo,
           member: (FushiClientUrl u, String? fallback) =>
               host.matches(u) &&
+              (_rowFilter == null || _rowFilter(u)) &&
               (binding == null ||
                   (interconnectTokenFor(u, fallback) == binding.token &&
                       (host.hostId != null ||
@@ -658,15 +765,32 @@ class InterconnectHostChannel {
     bool mayHaveDelivered = false;
     int certMismatch = 0;
     int localPinRefusal = 0;
+    // 最后一次传输层失败 / 最后一条 401：随异常带给调用方做错误分型。
+    Object? lastTransportError;
+    InterconnectChannelResponse? lastRejection;
+    bool externallyAborted = false;
+    if (abort != null) {
+      unawaited(
+        abort.then((_) {}, onError: (Object _) {}).then((_) {
+          externallyAborted = true;
+        }),
+      );
+    }
     final bool streaming = body is _StreamBody;
     // 流式请求体一旦打开就不再换地址（见 [InterconnectRequestBody.stream]）。
     bool streamOpened = false;
 
     for (final FushiClientUrl c in ranked.ranked) {
-      if (_closed) throw _cancelled;
-      final Duration remaining = timeout - clock.elapsed;
-      if (remaining <= Duration.zero) {
+      if (_closed || externallyAborted) throw _cancelled;
+      final Duration? remaining = timeout == null
+          ? null
+          : timeout - clock.elapsed;
+      if (remaining != null && remaining <= Duration.zero) {
         transportFailed = true;
+        lastTransportError ??= TimeoutException(
+          'interconnect request',
+          timeout,
+        );
         break;
       }
       final Uri? uri = interconnectRequestUri(c.url, path, query);
@@ -703,11 +827,17 @@ class InterconnectHostChannel {
 
       final http.StreamedResponse streamed;
       try {
-        streamed = await _guard(client.send(req), remaining, attempt.abort);
+        streamed = await _guard(
+          client.send(req),
+          remaining,
+          attempt.abort,
+          cancel: abort,
+        );
       } on Object catch (e) {
         attempt.abandoned = true;
         if (streaming && attempt.bodyStarted) streamOpened = true;
-        if (_closed) throw _cancelled;
+        if (_closed || externallyAborted) throw _cancelled;
+        lastTransportError = e;
         final String endpoint = '${uri.host}:${uri.port}';
         if (e is InterconnectPinRefused ||
             (e is TlsException && _certRejected.remove(endpoint))) {
@@ -722,9 +852,10 @@ class InterconnectHostChannel {
           // 请求体已开始写出：host 可能已收到并执行。非幂等请求不重发，流式
           // 请求体不重放。
           if (!isIdempotent || streaming) {
-            throw const InterconnectChannelException(
+            throw InterconnectChannelException(
               InterconnectChannelFailure.unreachable,
               mayHaveDelivered: true,
+              cause: e,
             );
           }
           mayHaveDelivered = true;
@@ -735,20 +866,46 @@ class InterconnectHostChannel {
       }
       if (streaming && attempt.bodyStarted) streamOpened = true;
 
+      if (!buffered) {
+        // 流式应答：响应头到了就交出去。401 在处理器之前就拒绝了，换下一条。
+        reportInterconnectCandidateReached(c);
+        if (streamed.statusCode == 401) {
+          streamed.stream.listen(null).cancel().ignore();
+          authRejected = true;
+          if (streamOpened) break;
+          continue;
+        }
+        return (
+          buffered: null,
+          streamed: InterconnectChannelStream(
+            statusCode: streamed.statusCode,
+            headers: _streamHeaders(streamed.headers),
+            via: c,
+            stream: streamed.stream,
+            contentLength: streamed.contentLength,
+          ),
+        );
+      }
+
       final Uint8List bytes;
       try {
-        bytes = await _readBody(streamed.stream, timeout - clock.elapsed);
-      } on Object {
+        bytes = await _readBody(
+          streamed.stream,
+          timeout == null ? null : timeout - clock.elapsed,
+        );
+      } on Object catch (e) {
         attempt.abandoned = true;
         if (!attempt.abort.isCompleted) attempt.abort.complete();
         if (_closed) throw _cancelled;
+        lastTransportError = e;
         // 传输失败：这条若是选路缓存的胜者就作废，下一次请求重新竞速。
         reportInterconnectCandidateUnreachable(c);
         // 响应头已经到了：请求已送达。
         if (!isIdempotent || streamOpened) {
-          throw const InterconnectChannelException(
+          throw InterconnectChannelException(
             InterconnectChannelFailure.unreachable,
             mayHaveDelivered: true,
+            cause: e,
           );
         }
         mayHaveDelivered = true;
@@ -761,28 +918,32 @@ class InterconnectHostChannel {
       // 探一轮死地址（BUG-4278）。
       reportInterconnectCandidateReached(c);
 
-      if (streamed.statusCode == 401) {
-        // 401 在处理器之前就拒绝了：非幂等也可以换下一条（per-peer 凭据）。
-        authRejected = true;
-        if (streamOpened) break;
-        continue;
-      }
-      return InterconnectChannelResponse(
+      final InterconnectChannelResponse response = InterconnectChannelResponse(
         statusCode: streamed.statusCode,
         bodyBytes: bytes,
         headers: streamed.headers,
         via: c,
       );
+      if (streamed.statusCode == 401) {
+        // 401 在处理器之前就拒绝了：非幂等也可以换下一条（per-peer 凭据）。
+        authRejected = true;
+        lastRejection = response;
+        if (streamOpened) break;
+        continue;
+      }
+      return (buffered: response, streamed: null);
     }
 
     if (authRejected) {
-      throw const InterconnectChannelException(
+      throw InterconnectChannelException(
         InterconnectChannelFailure.authRejected,
+        rejection: lastRejection,
       );
     }
     if (!transportFailed && certMismatch + localPinRefusal > 0) {
-      throw const InterconnectChannelException(
+      throw InterconnectChannelException(
         InterconnectChannelFailure.certificateMismatch,
+        cause: lastTransportError,
       );
     }
     if (!transportFailed && !hadCredential && ranked.withheld == 0) {
@@ -796,7 +957,21 @@ class InterconnectHostChannel {
     throw InterconnectChannelException(
       InterconnectChannelFailure.unreachable,
       mayHaveDelivered: mayHaveDelivered,
+      cause: lastTransportError,
     );
+  }
+
+  /// 流式应答交给调用方的响应头。client 自动解压了 gzip 时流里是解码后的字节，而
+  /// `Content-Length` 描述的是线上（压缩后）长度：交出去会被下载器当成声明总长做截断
+  /// 校验，所以连同 `Content-Encoding` 一起去掉。
+  static Map<String, String> _streamHeaders(Map<String, String> headers) {
+    final String encoding = (headers['content-encoding'] ?? '').toLowerCase();
+    if (encoding.isEmpty || encoding == 'identity') return headers;
+    return <String, String>{
+      for (final MapEntry<String, String> e in headers.entries)
+        if (e.key != 'content-length' && e.key != 'content-encoding')
+          e.key: e.value,
+    };
   }
 
   http.BaseRequest _buildRequest(
@@ -849,15 +1024,16 @@ class InterconnectHostChannel {
   /// （支持 Abortable 的 client 会真的中止连接），被丢下的 future 的错误吞掉不外溢。
   Future<T> _guard<T>(
     Future<T> future,
-    Duration remaining,
-    Completer<void> abort,
-  ) {
+    Duration? remaining,
+    Completer<void> abort, {
+    Future<void>? cancel,
+  }) {
     final Completer<T> out = Completer<T>();
-    late final Timer timer;
+    Timer? timer;
     late final void Function() onClose;
     void settle(void Function() complete) {
       if (out.isCompleted) return;
-      timer.cancel();
+      timer?.cancel();
       _onClose.remove(onClose);
       complete();
     }
@@ -869,10 +1045,19 @@ class InterconnectHostChannel {
 
     onClose = () => interrupt(_cancelled);
     _onClose.add(onClose);
-    timer = Timer(
-      remaining,
-      () => interrupt(TimeoutException('interconnect request', remaining)),
-    );
+    if (remaining != null) {
+      timer = Timer(
+        remaining,
+        () => interrupt(TimeoutException('interconnect request', remaining)),
+      );
+    }
+    if (cancel != null) {
+      unawaited(
+        cancel
+            .then((_) {}, onError: (Object _) {})
+            .then((_) => interrupt(_cancelled)),
+      );
+    }
     future.then(
       (T value) {
         if (out.isCompleted) {
@@ -891,8 +1076,8 @@ class InterconnectHostChannel {
   }
 
   /// 读完响应体，受剩余 deadline 与通道关闭约束；超时 / 关闭时取消订阅释放连接。
-  Future<Uint8List> _readBody(Stream<List<int>> stream, Duration remaining) {
-    if (remaining <= Duration.zero) {
+  Future<Uint8List> _readBody(Stream<List<int>> stream, Duration? remaining) {
+    if (remaining != null && remaining <= Duration.zero) {
       stream.listen(null).cancel().ignore();
       return Future<Uint8List>.error(
         TimeoutException('interconnect response body', remaining),
@@ -901,11 +1086,11 @@ class InterconnectHostChannel {
     final Completer<Uint8List> out = Completer<Uint8List>();
     final BytesBuilder builder = BytesBuilder(copy: false);
     late final StreamSubscription<List<int>> sub;
-    late final Timer timer;
+    Timer? timer;
     late final void Function() onClose;
     void settle(void Function() complete) {
       if (out.isCompleted) return;
-      timer.cancel();
+      timer?.cancel();
       _onClose.remove(onClose);
       complete();
     }
@@ -917,10 +1102,12 @@ class InterconnectHostChannel {
 
     onClose = () => fail(_cancelled);
     _onClose.add(onClose);
-    timer = Timer(
-      remaining,
-      () => fail(TimeoutException('interconnect response body', remaining)),
-    );
+    if (remaining != null) {
+      timer = Timer(
+        remaining,
+        () => fail(TimeoutException('interconnect response body', remaining)),
+      );
+    }
     sub = stream.listen(
       builder.add,
       onError: fail,
@@ -929,6 +1116,12 @@ class InterconnectHostChannel {
     return out.future;
   }
 }
+
+/// [InterconnectHostChannel._dispatch] 的结局：缓冲应答与流式应答二选一。
+typedef _Dispatched = ({
+  InterconnectChannelResponse? buffered,
+  InterconnectChannelStream? streamed,
+});
 
 /// 一次尝试（一条地址）的请求体状态。
 final class _Attempt {
@@ -1078,4 +1271,134 @@ Future<InterconnectCapabilityOutcome<T>> probeInterconnectCapability<T>(
     label: label,
     target: target,
   );
+}
+
+// ── 数据面：已选定地址上的直连 ────────────────────────────────────────────────
+//
+// 控制面（带配对凭据的 API 请求）一律经 [InterconnectHostChannel]。下面这组是它的
+// 数据面补充，只做「在**一条已经选定的地址**上建连」这一件事，不选路、不重试、不换
+// 地址：
+// - 后台 isolate 里的包下载（isolate 里拿不到 [SyncRepository]，建不了通道）；
+// - 单条地址的可达性 / 凭据探测（选路要回答的正是「这一条通不通」）。
+// 互联 client 里新建 `HttpClient` / 钉扎 client 的地方只有本文件
+// （`interconnect_transport_guard_test.dart`）。
+
+/// 一条已选定的互联地址：基址 + 这条地址的配对凭据 + 钉扎指纹（明文为 null）。
+/// 字段都是可跨 isolate 传递的值。
+@immutable
+final class InterconnectRoute {
+  const InterconnectRoute({
+    required this.baseUrl,
+    required this.token,
+    this.fingerprint,
+  });
+
+  /// [WebDavOps.normalizeUrl] 之后的基址。
+  final String baseUrl;
+  final String token;
+  final String? fingerprint;
+
+  bool get pinned => fingerprint != null && fingerprint!.isNotEmpty;
+
+  String get authorization =>
+      'Basic ${base64Encode(utf8.encode('hibiki:$token'))}';
+
+  /// 这条地址的专用 client：钉了指纹走钉扎 client（只认配对那张自签证书），否则走
+  /// app 出站 client。调用方负责关闭。
+  HttpClient openClient({Duration? connectionTimeout}) => pinned
+      ? createPinnedHttpClient(
+          expectedFingerprint: fingerprint!,
+          connectionTimeout: connectionTimeout,
+        )
+      : createAppHttpClient(connectionTimeout: connectionTimeout);
+
+  /// 在 [client] 上开一条带配对凭据的请求（不跟随重定向）。
+  Future<HttpClientRequest> openRequest(
+    HttpClient client,
+    String method,
+    Uri uri,
+  ) async {
+    final HttpClientRequest request = await client.openUrl(method, uri);
+    request.followRedirects = false;
+    request.headers.set('Authorization', authorization);
+    return request;
+  }
+}
+
+/// 在 [route] 上做一次带凭据的连接测试（`PROPFIND` 基址，`Depth: 0`），整段限时
+/// [timeout]。通过 → 正常返回；凭据被拒（401）→ [SyncAuthError]
+/// （[SyncAuthFailureKind.pairingRejected]）；403 → 带 host 原文的 [SyncAuthError]；
+/// 其余失败 → [SyncBackendError]。
+Future<void> testInterconnectRoute(
+  InterconnectRoute route, {
+  required Duration timeout,
+}) async {
+  // 连接超时与整段限时同值：外层 `.timeout` 管不住底层 connect，不设的话每探一次
+  // 死地址就泄漏一个最长 60s 的挂起 socket。
+  final HttpClient client = route.openClient(connectionTimeout: timeout);
+  try {
+    await () async {
+      final HttpClientRequest request = await route.openRequest(
+        client,
+        'PROPFIND',
+        Uri.parse(route.baseUrl),
+      );
+      request.headers.set('Depth', '0');
+      request.headers.set('Content-Type', 'application/xml; charset=utf-8');
+      request.add(utf8.encode(WebDavOps.propfindBody));
+      final HttpClientResponse response = await request.close();
+      if (response.statusCode == 403) {
+        // BUG-1323：403 是服务端的策略拒绝，把 host 的原文带给用户。
+        checkSyncHttpStatus(
+          403,
+          'PROPFIND ${route.baseUrl}',
+          serverReason: await readSyncErrorBody(response),
+          // BUG-2377：互联的凭据是配对 token，不是登录会话。
+          unauthorizedKind: SyncAuthFailureKind.pairingRejected,
+        );
+      }
+      await response.drain<void>();
+      if (response.statusCode == 401) {
+        throw SyncAuthError(
+          'Authentication failed',
+          kind: SyncAuthFailureKind.pairingRejected,
+        );
+      }
+      if (response.statusCode >= 400) {
+        throw SyncBackendError('Server returned ${response.statusCode}');
+      }
+    }().timeout(timeout);
+  } on SyncAuthError {
+    rethrow;
+  } on SyncBackendError {
+    rethrow;
+  } on TimeoutException {
+    rethrow;
+  } catch (e) {
+    throw SyncBackendError('Connection failed: $e');
+  } finally {
+    // force：普通 close 不会取消卡在 connect 上的 socket。
+    client.close(force: true);
+  }
+}
+
+/// [testInterconnectRoute] 的选路口径：可达 → true；连不上 / 超时 / host 报错 →
+/// false（记一行日志，区分「host 在跑但报错」与「连不上」，HBK-AUDIT-166）；凭据
+/// 被拒 → 抛 [SyncAuthError]（调用方记下后继续问下一条地址，BUG-1550）。
+Future<bool> probeInterconnectRoute(
+  InterconnectRoute route, {
+  required Duration timeout,
+}) async {
+  try {
+    await testInterconnectRoute(route, timeout: timeout);
+    return true;
+  } on SyncAuthError {
+    rethrow;
+  } on SyncBackendError catch (e) {
+    debugPrint('[fushi-client] probe failed for ${route.baseUrl}: $e');
+    return false;
+  } on TimeoutException catch (e) {
+    debugPrint('[fushi-client] probe failed for ${route.baseUrl}: $e');
+    return false;
+  }
 }

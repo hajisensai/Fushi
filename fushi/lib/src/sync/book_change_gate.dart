@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -226,7 +227,7 @@ Future<void> publishOwnBookManifestAfterBookSync({
   final SyncBackend inner = backend is ObfuscatingSyncBackend
       ? backend.inner
       : backend;
-  if (inner is InterconnectSyncBackend) return;
+  if (liveHostOf(inner) != null) return;
   try {
     final String storageDimension = (await progressBaselineStorageFor(
       db,

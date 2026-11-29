@@ -147,7 +147,8 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   /// （书架远端书卡 / 同步对比对话框）补音频。拉取时用本地 EPUB 的 bookKey 作
   /// `bookKeyOverride`，保证写入行与本地 EPUB 字节相等可配对（徽章亮）。
   ///
-  /// 仅当 client syncAudioBookFiles 开且 isInterconnect 时由 [run] 调用。
+  /// 由 [SyncStageId.audiobookFilesLive] 阶段调用：只有互联通道的计划里有它，且受
+  /// [SyncToggle.audiobookFiles] 开关放行（见种类登记表）。
   /// 进度走 [SyncPhase.audiobooks]，临时文件 finally 清理，逐项错误进 report.errors 不中断。
   Future<void> _syncAudiobooksLive(
     SyncRunReport report,

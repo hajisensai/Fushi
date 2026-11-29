@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart'
         InterconnectSyncBackend;
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_round_abort.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
@@ -281,7 +282,7 @@ class SyncManager {
     final SyncBackend inner = _backend is ObfuscatingSyncBackend
         ? _backend.inner
         : _backend;
-    if (inner is InterconnectSyncBackend) inner.checkHostPin(pin);
+    liveHostOf(inner)?.checkHostPin(pin);
   }
 
   /// 文件箱里的进度是否只有本 client 在写（互联 host 从不读回文件箱，见

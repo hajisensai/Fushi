@@ -875,6 +875,9 @@ class _ObservedErrorList extends ListBase<String> {
 ///
 /// 「哪些错误必须中止整轮」只在 [syncErrorAbortsRound] 判一次（BUG-5614）；各维度的
 /// catch 不再各写各的 `on X { rethrow; }`。
+///
+/// [Error]（断言 / 状态 / 类型错误）不是「这一项同步失败」，是程序写错了：原样抛出，
+/// 不进报告——各处的 `catch (e)` 因此不会把 bug 吞成一行「同步错误」。
 void _noteDimensionError(SyncRunReport report, String label, Object error) {
   _rethrowIfAbortsRound(error);
   report.noteError(label, error);
@@ -883,6 +886,8 @@ void _noteDimensionError(SyncRunReport report, String label, Object error) {
 /// 尽力而为、失败不进报告的 catch（只 `debugPrint` 或置标志位）也先过这一道：
 /// 取消 / 凭据失效 / 对端离线照样冲出本轮，不被「尽力而为」吞掉（BUG-5614）。
 void _rethrowIfAbortsRound(Object error) {
+  // 程序错误不归同步的错误边界管。
+  if (error is Error) throw error;
   // 中止类错误全是 [Exception]（判据里三种类型都是），`is` 只为让类型收窄成可抛的。
   if (error is Exception && syncErrorAbortsRound(error)) throw error;
 }
@@ -1178,11 +1183,12 @@ class SyncOrchestrator {
     // 就丢弃中间态、下次启动再同步」。
     // - 中止整轮的错误（取消、通道级鉴权失败、基础设施阶段失败）直接冲出 [run]，到不了
     //   这里；
-    // - 某个阶段把错误抛到了执行器（它没跑完，错误已记进报告、其余阶段照跑）：这一轮
-    //   同样不算跑完，不写冷却戳。
+    // - 某个阶段没跑完（[SyncStageOutcome.aborted]，错误已记进报告、其余阶段照跑）且它
+    //   声明了没跑完要压冷却戳（[_SyncStageSpec.abortBlocksCooldown]）：这一轮同样不算
+    //   跑完。条目级失败（partial）不压，判据见 [SyncStageRunner.cooldownBlocked]。
     // 模块途中被关掉的一轮不算跑完：最后一道检查点必须在写冷却戳之前。
     _checkpoint();
-    if (!runner.anyStageAborted) {
+    if (!runner.cooldownBlocked) {
       await SyncRepository(
         _db,
       ).setLastSyncMs(_scope, DateTime.now().millisecondsSinceEpoch);

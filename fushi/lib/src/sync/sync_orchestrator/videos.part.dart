@@ -385,7 +385,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   /// [putRemoteAudiobook] 同为裸 octet-stream），故 host 清单 [RemoteVideoInfo.sizeBytes]
   /// == 本地明文尺寸，可直接按尺寸判幂等（不必像云后端那样绕物理尺寸走清单）。
   ///
-  /// 仅当 client syncVideoFiles 开且 isInterconnect 时由 [run] 调用。进度走
+  /// 由 [SyncStageId.videoFilesLive] 阶段调用：只有互联通道的计划里有它，且受
+  /// [SyncToggle.videoFiles] 开关放行（见种类登记表）。进度走
   /// [SyncPhase.videos]，逐项错误进 report.errors 不中断，[report.videosExported] 计上传数。
   ///
   /// 返回本轮取到的 host 清单（带年龄），**仅当这一轮没有任何东西要推**（视频、

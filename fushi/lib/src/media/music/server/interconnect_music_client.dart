@@ -69,6 +69,11 @@ abstract interface class InterconnectMusicTransport {
     required Duration timeout,
   });
 
+  /// 这台 host 的能力表（JSON 对象）；连不上 / 没有能力端点 / 不是对象 → null。生产实现
+  /// 读 [InterconnectHostChannel.capabilities]（进程级那一份，带 ETag 重验），这里不另发
+  /// 一个能力请求。
+  Future<Map<String, Object?>?> capabilities({required Duration timeout});
+
   void close();
 }
 
@@ -108,6 +113,23 @@ class ChannelInterconnectMusicTransport implements InterconnectMusicTransport {
           interconnectRequestUri(res.via.url, p, q),
       pin: res.via.fingerprintSha256,
     );
+  }
+
+  @override
+  Future<Map<String, Object?>?> capabilities({
+    required Duration timeout,
+  }) async {
+    try {
+      final InterconnectChannelResponse res = await _channel.capabilities(
+        timeout: timeout,
+      );
+      if (res.statusCode != 200) return null;
+      return res.jsonObject?.cast<String, Object?>();
+    } on InterconnectChannelException {
+      return null;
+    } on InterconnectPinRefused {
+      return null;
+    }
   }
 
   @override
@@ -892,64 +914,33 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     final String label = interconnectHostLabel(rows, host);
     final InterconnectMusicTransport Function(InterconnectHostRef)? factory =
         _transportFactory;
-    if (factory != null) {
-      // 测试：替身传输直接问能力位。
-      final InterconnectMusicTransport t = factory(host);
-      final Map<String, Object?>? music;
-      try {
-        final InterconnectMusicResponse res = await t.send(
-          'GET',
-          '/api/capabilities',
-          timeout: probeTimeout,
-        );
-        music = _musicCaps(res.json);
-        if (music == null) {
-          t.close();
-          return null;
-        }
-      } on Object {
-        t.close();
-        return null;
-      }
-      return _browsers.putIfAbsent(
-        host.key,
-        () => InterconnectMusicBrowser(
-          serverId: host.key,
-          displayName: label,
-          transport: t,
-          maxBitrateKbps: _maxBitrateKbps,
-          canMatchVideos: music!['videoMatch'] == true,
-        ),
-      );
-    }
-    final InterconnectHostChannel channel = InterconnectHostChannel(
-      repo: repo,
-      host: host,
-    );
-    final InterconnectCapabilityOutcome<Map<String, Object?>> outcome =
-        await probeInterconnectCapability<Map<String, Object?>>(
-          channel,
-          label: label,
-          timeout: probeTimeout,
-          parse: (Map<String, dynamic> caps, FushiClientUrl via) =>
-              _musicCaps(caps.cast<String, Object?>()),
-        );
-    if (outcome is! InterconnectCapabilityAvailable<Map<String, Object?>>) {
-      channel.close();
+    final InterconnectMusicTransport transport = factory != null
+        ? factory(host)
+        : ChannelInterconnectMusicTransport(
+            InterconnectHostChannel(repo: repo, host: host),
+          );
+    final Map<String, Object?>? music;
+    try {
+      music = _musicCaps(await transport.capabilities(timeout: probeTimeout));
+    } on Object {
+      transport.close();
       return null;
     }
-    final bool canMatchVideos = outcome.target['videoMatch'] == true;
+    if (music == null) {
+      transport.close();
+      return null;
+    }
     final InterconnectMusicBrowser? existing = _browsers[host.key];
     if (existing != null) {
-      channel.close();
+      transport.close();
       return existing;
     }
     return _browsers[host.key] = InterconnectMusicBrowser(
       serverId: host.key,
       displayName: label,
-      transport: ChannelInterconnectMusicTransport(channel),
+      transport: transport,
       maxBitrateKbps: _maxBitrateKbps,
-      canMatchVideos: canMatchVideos,
+      canMatchVideos: music['videoMatch'] == true,
     );
   }
 

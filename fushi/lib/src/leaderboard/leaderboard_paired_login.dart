@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -84,17 +84,17 @@ class LeaderboardPairedLogin {
   LeaderboardPairedLogin({
     required LeaderboardService service,
     required SyncRepository repository,
-    InterconnectPostTransport Function()? transport,
+    InterconnectHostFanout Function()? transport,
     int Function()? clockMs,
   }) : _service = service,
        _repo = repository,
        _transport =
-           transport ?? (() => InterconnectPostTransport(repo: repository)),
+           transport ?? (() => InterconnectHostFanout(repo: repository)),
        _clockMs = clockMs ?? _systemClockMs;
 
   final LeaderboardService _service;
   final SyncRepository _repo;
-  final InterconnectPostTransport Function() _transport;
+  final InterconnectHostFanout Function() _transport;
   final int Function() _clockMs;
 
   static int _systemClockMs() => DateTime.now().millisecondsSinceEpoch;

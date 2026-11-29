@@ -26,6 +26,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart'
+    show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
@@ -199,6 +201,9 @@ class SyncRemoteException implements Exception {
   String toString() => message;
 }
 
+/// host 聚合端点的路径：取自同步种类登记表，不在 CLI 里另写一份。
+final String _aggregatePath = syncLiveEndpointPath(SyncKindId.aggregate);
+
 /// host 聚合端点的读写。只搬报文体字节（UTF-8 JSON），编解码见
 /// `aggregate_wire_codec.dart`——与 app 互联通道同一契约（HBK-AUDIT-028）。
 abstract class AggregateRemote {
@@ -233,7 +238,7 @@ class HttpAggregateRemote implements AggregateRemote {
   final String _auth;
   final HttpClient _client;
 
-  Uri get _endpoint => baseUrl.replace(path: '/api/library/aggregate');
+  Uri get _endpoint => baseUrl.replace(path: _aggregatePath);
 
   Future<HttpClientResponse> _send(String method, {Uint8List? body}) async {
     try {
@@ -297,7 +302,7 @@ class HttpAggregateRemote implements AggregateRemote {
       await res.drain<void>();
       return null;
     }
-    _checkStatus(res, 'GET /api/library/aggregate');
+    _checkStatus(res, 'GET $_aggregatePath');
     final BytesBuilder body = await res.fold<BytesBuilder>(
       BytesBuilder(copy: false),
       (BytesBuilder b, List<int> chunk) => b..add(chunk),
@@ -309,7 +314,7 @@ class HttpAggregateRemote implements AggregateRemote {
   Future<void> push(Uint8List body) async {
     final HttpClientResponse res = await _send('PUT', body: body);
     await res.drain<void>();
-    _checkStatus(res, 'PUT /api/library/aggregate');
+    _checkStatus(res, 'PUT $_aggregatePath');
   }
 
   @override
@@ -377,8 +382,8 @@ Future<Map<String, Object?>> runAggregatePull(
     throw SyncRemoteException(
       _exitUnavailable,
       tr(
-        'host 没有 /api/library/aggregate 端点（版本过旧），无法拉取',
-        'The host has no /api/library/aggregate endpoint (version too old), cannot pull',
+        'host 没有 $_aggregatePath 端点（版本过旧），无法拉取',
+        'The host has no $_aggregatePath endpoint (version too old), cannot pull',
       ),
     );
   }

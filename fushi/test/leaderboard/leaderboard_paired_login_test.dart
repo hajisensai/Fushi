@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_store.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
@@ -150,12 +150,10 @@ void main() {
 
   /// 互联传输：记下发往 host 的每个请求（断言载荷里没有私钥），https 走信任任意证书的
   /// client（生产是指纹钉扎，钉扎本身另有测试）。
-  InterconnectPostTransport transport() {
+  InterconnectHostFanout transport() {
     http.Client record(http.Client inner) =>
-        _RecordingClient(inner, (http.BaseRequest r) {
-          if (r is http.Request) hostRequests.add(r);
-        });
-    return InterconnectPostTransport(
+        _RecordingClient(inner, hostRequests.add);
+    return InterconnectHostFanout(
       repo: SyncRepository(phoneDb),
       httpClient: record(http.Client()),
       pinnedClientFactory: (String _) => record(
@@ -485,12 +483,17 @@ class _RecordingClient extends http.BaseClient {
   _RecordingClient(this._inner, this._onSend);
 
   final http.Client _inner;
-  final void Function(http.BaseRequest request) _onSend;
+  final void Function(http.Request request) _onSend;
 
+  /// 通道发的是流式请求（要知道请求体开始写出没有）；这里读完请求体、按缓冲请求
+  /// 记下并原样转发，断言才看得到载荷。
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    _onSend(request);
-    return _inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final http.Request copy = http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..bodyBytes = await request.finalize().toBytes();
+    _onSend(copy);
+    return _inner.send(copy);
   }
 
   @override

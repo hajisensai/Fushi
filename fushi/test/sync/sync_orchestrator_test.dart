@@ -1305,9 +1305,10 @@ class _InterruptDuringDictBackend extends FakeSyncBackend {
   _InterruptDuringDictBackend(super.store);
 
   @override
-  Future<String> ensureNamespace(String name) async => throw StateError(
-    'sweep interrupted during dictionary phase (TODO-1332 test)',
-  );
+  Future<String> ensureNamespace(String name) async =>
+      throw const FileSystemException(
+        'sweep interrupted during dictionary phase (TODO-1332 test)',
+      );
 }
 
 /// [FakeSyncBackend] 变体（DRXb43v3fA / y3tzvcnrPU）：记下有声书阶段碰远端的次数。

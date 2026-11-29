@@ -65,27 +65,6 @@ enum SyncToggle {
   dictionaries,
 }
 
-/// 种类的结构族（决定它将来落在哪个内核上：清单 / 寄存器 / 聚合 / 大文件 / 配置）。
-enum SyncKindFamily {
-  /// 整份清单读-合并-写（合集、标签、作品图谱、在线条目、刮削元数据、删除墓碑、可移植设置）。
-  manifest,
-
-  /// 单值寄存器的三方同步（书进度、章级进度、播放断点）。
-  register,
-
-  /// 并集折叠的聚合快照（统计 + 收藏 + 浏览历史）。
-  aggregate,
-
-  /// 大文件 / 资产包（书、有声书、视频、词典、本地音频、字体）。
-  blob,
-
-  /// host → client 的配置下发（服务配置、来源共享）。
-  config,
-
-  /// 不是用户数据：清理与中转。
-  maintenance,
-}
-
 /// 数据种类。
 enum SyncKindId {
   rootSpillPrune,
@@ -137,80 +116,120 @@ enum SyncProduct {
 enum SyncStageId {
   /// 解析同步根。失败即整轮失败（对端离线 / 凭据失效都在这里暴露）。
   remoteRoot(
-    infrastructure: true,
-    produces: <SyncProduct>{SyncProduct.syncRoot},
+    SyncStageFlow(
+      infrastructure: true,
+      produces: <SyncProduct>{SyncProduct.syncRoot},
+    ),
   ),
 
   /// 整树列举（文件箱书阶段把 O(书数) 次列举压成一次）。
   remoteListing(
-    infrastructure: true,
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    produces: <SyncProduct>{SyncProduct.remoteListing},
+    SyncStageFlow(
+      infrastructure: true,
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      produces: <SyncProduct>{SyncProduct.remoteListing},
+    ),
   ),
-  rootSpillPrune(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  rootSpillPrune(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
 
   /// 书阶段之前先读一遍云端删除墓碑：被删的书不被持有旧副本的设备原样建回去。
   cloudTombstoneScan(
-    infrastructure: true,
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    produces: <SyncProduct>{SyncProduct.cloudTombstoneScan},
+    SyncStageFlow(
+      infrastructure: true,
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      produces: <SyncProduct>{SyncProduct.cloudTombstoneScan},
+    ),
   ),
-  serviceConfigLive(),
-  sourceShareLive(),
-  bookRecoveryLive(),
+  serviceConfigLive(SyncStageFlow()),
+  sourceShareLive(SyncStageFlow()),
+  bookRecoveryLive(SyncStageFlow()),
   bookRecoveryCloud(
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    uses: <SyncProduct>{
-      SyncProduct.remoteListing,
-      SyncProduct.cloudTombstoneScan,
-    },
+    SyncStageFlow(
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      uses: <SyncProduct>{
+        SyncProduct.remoteListing,
+        SyncProduct.cloudTombstoneScan,
+      },
+    ),
   ),
-  bookContentLive(),
-  bookProgressLive(),
-  mangaChapterProgressLive(),
+  bookContentLive(SyncStageFlow()),
+  bookProgressLive(SyncStageFlow()),
+  mangaChapterProgressLive(SyncStageFlow()),
 
   /// 文件箱书阶段：每本书的进度 / 统计 / 有声书断点 / 内容在同一趟里判定与传输。
   fileBoxBooks(
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    uses: <SyncProduct>{
-      SyncProduct.remoteListing,
-      SyncProduct.cloudTombstoneScan,
-    },
-    produces: <SyncProduct>{SyncProduct.bookFolderListings},
+    SyncStageFlow(
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      uses: <SyncProduct>{
+        SyncProduct.remoteListing,
+        SyncProduct.cloudTombstoneScan,
+      },
+      produces: <SyncProduct>{SyncProduct.bookFolderListings},
+    ),
   ),
-  dictionariesLive(),
-  dictionariesCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  localAudioLive(),
-  localAudioCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  fonts(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  audiobookFilesLive(),
+  dictionariesLive(SyncStageFlow()),
+  dictionariesCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  localAudioLive(SyncStageFlow()),
+  localAudioCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  fonts(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  audiobookFilesLive(SyncStageFlow()),
   audiobookPackagesCloud(
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    uses: <SyncProduct>{SyncProduct.bookFolderListings},
+    SyncStageFlow(
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      uses: <SyncProduct>{SyncProduct.bookFolderListings},
+    ),
   ),
-  videoFilesLive(produces: <SyncProduct>{SyncProduct.hostVideoList}),
-  videoAssetsCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  videoProgressLive(uses: <SyncProduct>{SyncProduct.hostVideoList}),
-  audiobookProgressLive(),
-  aggregateLive(),
-  aggregateCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  settings(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  onlineLibraryLive(),
-  onlineLibraryCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  collectionsLive(),
-  collectionsCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  tagsLive(),
-  mediaLinksLive(),
-  mediaLinksCloud(requires: <SyncProduct>{SyncProduct.syncRoot}),
-  videoMetadataLive(),
-  deletionTombstonesLive(),
+  videoFilesLive(
+    SyncStageFlow(produces: <SyncProduct>{SyncProduct.hostVideoList}),
+  ),
+  videoAssetsCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  videoProgressLive(
+    SyncStageFlow(uses: <SyncProduct>{SyncProduct.hostVideoList}),
+  ),
+  audiobookProgressLive(SyncStageFlow()),
+  aggregateLive(SyncStageFlow()),
+  aggregateCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  settings(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  onlineLibraryLive(SyncStageFlow()),
+  onlineLibraryCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  collectionsLive(SyncStageFlow()),
+  collectionsCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  tagsLive(SyncStageFlow()),
+  mediaLinksLive(SyncStageFlow()),
+  mediaLinksCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
+  videoMetadataLive(SyncStageFlow()),
+  deletionTombstonesLive(SyncStageFlow()),
   deletionTombstonesCloud(
-    requires: <SyncProduct>{SyncProduct.syncRoot},
-    uses: <SyncProduct>{SyncProduct.cloudTombstoneScan},
+    SyncStageFlow(
+      requires: <SyncProduct>{SyncProduct.syncRoot},
+      uses: <SyncProduct>{SyncProduct.cloudTombstoneScan},
+    ),
   ),
-  pendingMines(requires: <SyncProduct>{SyncProduct.syncRoot});
+  pendingMines(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}));
 
-  const SyncStageId({
+  const SyncStageId(this.flow);
+
+  /// 这个阶段在生产里的数据流声明。[SyncPlan.build] 默认读它；测试可以换一份
+  /// （验证缺产出者 / 多产出者的报错）。
+  final SyncStageFlow flow;
+
+  bool get infrastructure => flow.infrastructure;
+  Set<SyncProduct> get requires => flow.requires;
+  Set<SyncProduct> get uses => flow.uses;
+  Set<SyncProduct> get produces => flow.produces;
+}
+
+/// 一个阶段的数据流：它要什么产物、产出什么产物。
+final class SyncStageFlow {
+  const SyncStageFlow({
     this.infrastructure = false,
     this.requires = const <SyncProduct>{},
     this.uses = const <SyncProduct>{},
@@ -220,10 +239,13 @@ enum SyncStageId {
   /// 基础设施阶段：不属于任何种类，只在计划里有阶段要它的产物时才进计划。
   final bool infrastructure;
 
-  /// 必须拿到的产物：计划里没有产出它的阶段 = 计划构建失败。
+  /// 必须拿到的产物：计划里没有产出它的阶段、也没有能按需拉入的基础设施阶段 = 计划
+  /// 构建失败。
   final Set<SyncProduct> requires;
 
-  /// 拿得到就用的产物：产出它的阶段若在计划里就排在前面，不在也照跑。
+  /// 拿得到就用的产物。产出它的阶段在计划里就排在前面；不在计划里时，产出它的若是
+  /// 基础设施阶段照样按需拉入（它本来就是为消费方存在的），若是某个种类的阶段（那个
+  /// 种类这一轮没选 / 被开关关掉）就不拉、本阶段照跑。
   final Set<SyncProduct> uses;
 
   final Set<SyncProduct> produces;
@@ -276,7 +298,6 @@ final class SyncLiveEndpoint {
 final class SyncKind {
   const SyncKind(
     this.id, {
-    required this.family,
     required this.liveHost,
     required this.fileStore,
     this.dependsOn = const <SyncKindId>{},
@@ -284,7 +305,6 @@ final class SyncKind {
   });
 
   final SyncKindId id;
-  final SyncKindFamily family;
   final SyncBinding liveHost;
   final SyncBinding fileStore;
 
@@ -311,13 +331,11 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // BUG-619 / TODO-1340：清掉早年散落在同步根下的逐书文件，免得被误认成某本书的远端状态。
   SyncKind(
     SyncKindId.rootSpillPrune,
-    family: SyncKindFamily.maintenance,
     liveHost: SyncBound(SyncStageId.rootSpillPrune),
     fileStore: SyncBound(SyncStageId.rootSpillPrune),
   ),
   SyncKind(
     SyncKindId.serviceConfig,
-    family: SyncKindFamily.config,
     liveHost: SyncBound(
       SyncStageId.serviceConfigLive,
       endpoint: SyncLiveEndpoint(
@@ -332,7 +350,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.sourceShare,
-    family: SyncKindFamily.config,
     liveHost: SyncBound(
       SyncStageId.sourceShareLive,
       endpoint: SyncLiveEndpoint(
@@ -347,14 +364,12 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.bookRecovery,
-    family: SyncKindFamily.blob,
     liveHost: SyncBound(SyncStageId.bookRecoveryLive),
     fileStore: SyncBound(SyncStageId.bookRecoveryCloud),
   ),
   // 先补回本机丢失的书，再推本机独有的书。
   SyncKind(
     SyncKindId.bookContent,
-    family: SyncKindFamily.blob,
     dependsOn: <SyncKindId>{SyncKindId.bookRecovery},
     liveHost: SyncBound(
       SyncStageId.bookContentLive,
@@ -367,7 +382,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 不等有声书 / 视频文件上传。
   SyncKind(
     SyncKindId.bookProgress,
-    family: SyncKindFamily.register,
     dependsOn: <SyncKindId>{SyncKindId.bookContent},
     liveHost: SyncBound(
       SyncStageId.bookProgressLive,
@@ -377,7 +391,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.mangaChapterProgress,
-    family: SyncKindFamily.register,
     dependsOn: <SyncKindId>{SyncKindId.bookContent},
     liveHost: SyncBound(
       SyncStageId.mangaChapterProgressLive,
@@ -390,7 +403,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.dictionaries,
-    family: SyncKindFamily.blob,
     liveHost: SyncBound(
       SyncStageId.dictionariesLive,
       enabledBy: <SyncToggle>{SyncToggle.dictionaries},
@@ -402,21 +414,18 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.localAudio,
-    family: SyncKindFamily.blob,
     inSweep: false,
     liveHost: SyncBound(SyncStageId.localAudioLive),
     fileStore: SyncBound(SyncStageId.localAudioCloud),
   ),
   SyncKind(
     SyncKindId.fonts,
-    family: SyncKindFamily.blob,
     inSweep: false,
     liveHost: SyncBound(SyncStageId.fonts),
     fileStore: SyncBound(SyncStageId.fonts),
   ),
   SyncKind(
     SyncKindId.audiobookFiles,
-    family: SyncKindFamily.blob,
     liveHost: SyncBound(
       SyncStageId.audiobookFilesLive,
       enabledBy: <SyncToggle>{SyncToggle.audiobookFiles},
@@ -428,7 +437,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.videoFiles,
-    family: SyncKindFamily.blob,
     liveHost: SyncBound(
       SyncStageId.videoFilesLive,
       enabledBy: <SyncToggle>{SyncToggle.videoFiles},
@@ -442,7 +450,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 这一轮就能对上。
   SyncKind(
     SyncKindId.videoProgress,
-    family: SyncKindFamily.register,
     liveHost: SyncBound(
       SyncStageId.videoProgressLive,
       after: <SyncKindId>{SyncKindId.videoFiles},
@@ -454,7 +461,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.audiobookProgress,
-    family: SyncKindFamily.register,
     liveHost: SyncBound(
       SyncStageId.audiobookProgressLive,
       after: <SyncKindId>{SyncKindId.audiobookFiles},
@@ -464,7 +470,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.aggregate,
-    family: SyncKindFamily.aggregate,
     liveHost: SyncBound(
       SyncStageId.aggregateLive,
       enabledBy: <SyncToggle>{
@@ -482,7 +487,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.settings,
-    family: SyncKindFamily.manifest,
     liveHost: SyncBound(
       SyncStageId.settings,
       enabledBy: <SyncToggle>{SyncToggle.settings},
@@ -494,7 +498,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.onlineLibrary,
-    family: SyncKindFamily.manifest,
     liveHost: SyncBound(
       SyncStageId.onlineLibraryLive,
       endpoint: SyncLiveEndpoint(
@@ -508,7 +511,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 就能把它们认领进去。
   SyncKind(
     SyncKindId.collections,
-    family: SyncKindFamily.manifest,
     dependsOn: <SyncKindId>{SyncKindId.onlineLibrary},
     liveHost: SyncBound(
       SyncStageId.collectionsLive,
@@ -519,7 +521,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 标签紧跟合集之后：合集标签按合集自然键解析，要先让合集行落地。
   SyncKind(
     SyncKindId.tags,
-    family: SyncKindFamily.manifest,
     dependsOn: <SyncKindId>{SyncKindId.collections},
     liveHost: SyncBound(
       SyncStageId.tagsLive,
@@ -539,7 +540,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 作品图谱按合集自然键 / 书 / 游戏身份解析端点，同样要在合集落地之后。
   SyncKind(
     SyncKindId.mediaLinks,
-    family: SyncKindFamily.manifest,
     dependsOn: <SyncKindId>{SyncKindId.collections},
     liveHost: SyncBound(
       SyncStageId.mediaLinksLive,
@@ -553,7 +553,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
   SyncKind(
     SyncKindId.videoMetadata,
-    family: SyncKindFamily.manifest,
     dependsOn: <SyncKindId>{SyncKindId.collections},
     liveHost: SyncBound(
       SyncStageId.videoMetadataLive,
@@ -570,7 +569,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 删除传播放合集之后：本地在库键此刻最稳定，且中断则下轮重跑。
   SyncKind(
     SyncKindId.deletionTombstones,
-    family: SyncKindFamily.manifest,
     dependsOn: <SyncKindId>{SyncKindId.collections},
     liveHost: SyncBound(
       SyncStageId.deletionTombstonesLive,
@@ -584,7 +582,6 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   // 待发制卡跨设备中转：云与互联同走资产层（`__pending_mines__` 命名空间）。
   SyncKind(
     SyncKindId.pendingMines,
-    family: SyncKindFamily.maintenance,
     liveHost: SyncBound(SyncStageId.pendingMines),
     fileStore: SyncBound(SyncStageId.pendingMines),
   ),
@@ -598,6 +595,11 @@ Set<SyncKindId> get kSweepSyncKinds => <SyncKindId>{
   for (final SyncKind kind in kSyncKinds)
     if (kind.inSweep) kind.id,
 };
+
+/// [id] 在 host 上的专属端点路径。host 的路由分派、app 的互联 client、`fushi_server sync`
+/// 都从这里取，不各写一份字面量（`sync_live_endpoint_path_guard_test.dart`）。没有专属
+/// 端点的种类调它是程序错误。
+String syncLiveEndpointPath(SyncKindId id) => syncKindOf(id).liveEndpoint!.path;
 
 /// host 上有专属端点的种类及其端点（host 的同步路由分派从这里取路径与能力位）。
 Map<SyncKindId, SyncLiveEndpoint> get kSyncLiveEndpoints =>

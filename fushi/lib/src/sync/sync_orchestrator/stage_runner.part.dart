@@ -17,6 +17,19 @@ enum SyncStageFailurePolicy {
   propagate,
 }
 
+/// 一个阶段这一轮的结局。执行器在阶段结束时算出来、记进 [SyncStageRunner.outcomes]，
+/// 不靠「错误是在哪一层被接住的」去猜。
+enum SyncStageOutcome {
+  /// 跑到了自己的结尾，没有任何条目失败。
+  completed,
+
+  /// 跑到了自己的结尾，但途中有条目 / 子维度失败（已逐条记进报告）。
+  partial,
+
+  /// 没跑到结尾：阶段体抛了异常（已记进报告，后面的阶段照跑）。
+  aborted,
+}
+
 /// 阶段产物的类型化键：把登记表里的 [SyncProduct] 绑定到它在 app 侧的值类型。
 final class SyncProductKey<T extends Object> {
   const SyncProductKey._(this.product);
@@ -62,6 +75,7 @@ final class _SyncStageSpec {
     required this.timing,
     required this.body,
     this.phase,
+    this.abortBlocksCooldown = true,
   });
 
   /// 阶段自己没接住的错误记进 [SyncRunReport] 时用的维度标签。
@@ -73,6 +87,11 @@ final class _SyncStageSpec {
   /// 全量 sweep 里开工前公布的阶段名。null = 不由执行器公布（阶段自己在真要碰远端时
   /// 公布，或沿用上一个阶段的名字）。
   final SyncPhase? phase;
+
+  /// 这个阶段没跑完（[SyncStageOutcome.aborted]）时，全量 sweep 是否不写冷却戳、让下次
+  /// 打开 app 整轮重试。默认是：没跑完的数据维度要尽快补上。尽力而为的中转 / 清理阶段
+  /// （它的失败不代表用户数据没同步，且自己另有重试时机）标 false。
+  final bool abortBlocksCooldown;
 
   final Future<void> Function(_StageRun stage) body;
 }
@@ -159,10 +178,17 @@ final class SyncStageRunner {
 
   int get elapsedMs => _clock.elapsedMilliseconds;
 
-  /// 有没有阶段把错误抛到了执行器这一层（阶段自己接住、逐项记进报告的不算）。一个阶段
-  /// 抛出来 = 它没跑完；全量 sweep 据此不写冷却戳，下次打开 app 整轮重试。
-  bool get anyStageAborted => _anyStageAborted;
-  bool _anyStageAborted = false;
+  /// 每个已执行阶段的结局（按执行顺序）。
+  Map<SyncStageId, SyncStageOutcome> get outcomes =>
+      Map<SyncStageId, SyncStageOutcome>.unmodifiable(_outcomes);
+  final Map<SyncStageId, SyncStageOutcome> _outcomes =
+      <SyncStageId, SyncStageOutcome>{};
+
+  /// 全量 sweep 这一轮该不该压住冷却戳：有声明了 [_SyncStageSpec.abortBlocksCooldown] 的
+  /// 阶段没跑完。条目级失败（[SyncStageOutcome.partial]）不压——一本坏书不该让每次打开
+  /// app 都整轮重跑；它已在报告里，下一轮 sweep 照常重试那一条。
+  bool get cooldownBlocked => _cooldownBlocked;
+  bool _cooldownBlocked = false;
 
   // XVEF3huDTF：分阶段计时。每次把「上一个计时点到此刻」记到 [key] 名下。
   void _mark(String key) {
@@ -174,8 +200,15 @@ final class SyncStageRunner {
   /// 依次执行 [plan] 的阶段。
   ///
   /// 每个阶段开工前过一次检查点（上一阶段已完整落地、下一阶段还没开始，是安全的取消点）。
-  /// 阶段抛出的错误统一在这里裁决：基础设施阶段失败 = 后面的阶段没有可用的产物，直接
-  /// 抛出；其余按 [failurePolicy]。
+  ///
+  /// **错误边界只有这一层**。阶段体里的 `catch` 只做一件事：把一个条目的失败经
+  /// [_noteDimensionError] 记进报告、接着处理下一个条目；它不决定整轮怎么办。整轮怎么办
+  /// 在这里裁决：
+  /// - [Error]（断言 / 状态 / 类型错误 = 程序写错了）一律原样抛出，不进报告；
+  /// - 会中止整轮的异常（取消、通道级鉴权失败、对端离线，判据 [syncErrorAbortsRound]）
+  ///   由 [_noteDimensionError] 抛出；
+  /// - 基础设施阶段失败 = 后面的阶段没有可用的产物，直接抛出；
+  /// - 其余按 [failurePolicy]，并把阶段结局记成 [SyncStageOutcome.aborted]。
   Future<void> execute(SyncPlan plan) async {
     for (final SyncPlannedStage planned in plan.stages) {
       final SyncStageId id = planned.stage;
@@ -185,17 +218,23 @@ final class SyncStageRunner {
       if (announcePhases && phase != null) {
         _orchestrator._emitPhaseStart(phase);
       }
+      final int failuresBefore = report.errors.length;
+      SyncStageOutcome outcome;
       try {
         await spec.body(_StageRun._(this, id));
-      } catch (e) {
+        outcome = report.errors.length > failuresBefore
+            ? SyncStageOutcome.partial
+            : SyncStageOutcome.completed;
+      } on Exception catch (e) {
         if (id.infrastructure ||
             failurePolicy == SyncStageFailurePolicy.propagate) {
           rethrow;
         }
-        // 会中止整轮的错误（取消、通道级鉴权失败）由 [_noteDimensionError] 重新抛出。
         _noteDimensionError(report, spec.label, e);
-        _anyStageAborted = true;
+        outcome = SyncStageOutcome.aborted;
+        if (spec.abortBlocksCooldown) _cooldownBlocked = true;
       }
+      _outcomes[id] = outcome;
       _mark(spec.timing);
     }
   }
@@ -515,6 +554,9 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     // 碰远端时才公布：本机没认领落地、也没有要中转的卡时它一个请求都不发，挂出「同步
     // 待发制卡」只会让用户以为每轮都在传卡。
     SyncStageId.pendingMines => _SyncStageSpec(
+      // 待发制卡中转是尽力而为：发不出去的卡留在待发队列，由制卡队列自己的重试时机
+      // 再发，不代表这一轮的用户数据没同步完。
+      abortBlocksCooldown: false,
       label: 'pending mines',
       timing: 'pendingMines',
       body: (_StageRun s) async {

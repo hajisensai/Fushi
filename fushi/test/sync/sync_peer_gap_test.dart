@@ -27,6 +27,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 
@@ -82,37 +83,36 @@ Future<void> _runGapDimensions(
 }
 
 void main() {
-  group('liveLibraryCapabilityState', () {
+  group('HostCapabilities.stateOf', () {
     test(
       'true → supported；键在非 true → declaredOff；缺键 / 缺段 / 非表 → undeclared',
       () {
-        const String k = 'tags';
+        const HostCapability k = HostCapability.tags;
+        HostCapabilityState state(Object? decoded) =>
+            HostCapabilities.fromDecoded(decoded).stateOf(k);
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
-            'liveLibrary': <String, Object?>{k: true},
-          }, k),
-          LiveLibraryCapabilityState.supported,
+          state(<String, Object?>{
+            'liveLibrary': <String, Object?>{k.wireKey: true},
+          }),
+          HostCapabilityState.supported,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
-            'liveLibrary': <String, Object?>{k: false},
-          }, k),
-          LiveLibraryCapabilityState.declaredOff,
+          state(<String, Object?>{
+            'liveLibrary': <String, Object?>{k.wireKey: false},
+          }),
+          HostCapabilityState.declaredOff,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
+          state(<String, Object?>{
             'liveLibrary': <String, Object?>{'other': true},
-          }, k),
-          LiveLibraryCapabilityState.undeclared,
+          }),
+          HostCapabilityState.undeclared,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{'tls': true}, k),
-          LiveLibraryCapabilityState.undeclared,
+          state(<String, Object?>{'tls': true}),
+          HostCapabilityState.undeclared,
         );
-        expect(
-          liveLibraryCapabilityState(null, k),
-          LiveLibraryCapabilityState.undeclared,
-        );
+        expect(state(null), HostCapabilityState.undeclared);
       },
     );
   });

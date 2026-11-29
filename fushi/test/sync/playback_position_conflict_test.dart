@@ -17,6 +17,8 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
+import 'fake_asset_store.dart';
+import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
 /// BUG-3367：互联视频 / 有声书播放位置此前是纯「取较新时间戳」LWW——两台设备在
 /// 两次同步之间各自看过同一条目，后同步的一端被静默盖掉，用户毫无察觉。现在按
@@ -590,7 +592,7 @@ void main() {
       expect(
         await loadPlaybackPositionConflicts(
           db: db,
-          backend: Object(),
+          backend: FakeSyncBackend(FakeAssetStore()),
           conflicts: <SyncConflict>[
             SyncConflict(
               assetKey: 'x',

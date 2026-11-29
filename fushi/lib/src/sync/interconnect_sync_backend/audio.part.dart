@@ -1,0 +1,259 @@
+part of '../interconnect_sync_backend.dart';
+
+/// 本地音频与有声书端点。
+///
+/// 这里只有端点代码：建请求、读应答、解析。会话（选哪台 host）、凭据、钉扎、超时与
+/// 换地址都在 [_InterconnectSession] 的请求漏斗里，经 `InterconnectHostChannel` 出去。
+mixin _AudioEndpoints on _InterconnectSession {
+  // ── Live local audio (interconnect-only) ──────────────────────────
+  // 与 live books 对称：直打 /api/library/localaudio，不经 WebDAV 暂存。
+
+  /// 列出对端 host 当前本地音频来源清单（直打 `/api/library/localaudio`）。
+  Future<List<RemoteLocalAudioInfo>> listRemoteLocalAudio() =>
+      _listRemote('/api/library/localaudio', RemoteLocalAudioInfo.fromJson);
+
+  /// 从对端 host 下载 [key] 指向的本地音频库到 [dest] 文件。[key] 用清单条目的
+  /// `RemoteLocalAudioInfo.key`：新 host 给了内容身份就是 contentId，旧 host 是
+  /// displayName。
+  Future<void> getRemoteLocalAudio(
+    String key,
+    File dest, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    await _ensureResolved();
+    await downloadContentFile(
+      fileId: '$_apiBase/api/library/localaudio/${Uri.encodeComponent(key)}',
+      destination: dest,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 把本地 [file] 推送到对端 host，导入 displayName 为 [displayName] 的本地音频来源。
+  Future<void> putRemoteLocalAudio(
+    String displayName,
+    File file, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'PUT',
+      '$_apiBase/api/library/localaudio/${Uri.encodeComponent(displayName)}',
+    );
+    final int length = await file.length();
+    req.setHeader('Content-Type', 'application/octet-stream');
+    req.setHeader('Content-Length', '$length');
+    int sent = 0;
+    req.addStream(
+      file.openRead().map((List<int> chunk) {
+        sent += chunk.length;
+        onProgress?.call(length > 0 ? sent / length : 0, sent);
+        return chunk;
+      }),
+    );
+    final _HostReply res = await _sendUnbounded(req);
+    _checkStatus(res.statusCode, 'PUT /api/library/localaudio/$displayName');
+  }
+
+  /// 通知对端 host 删除内容身份为 [contentId] 的本地音频来源（HBK-AUDIT-022：
+  /// 删除只认内容身份，host 不按显示名删）。
+  Future<void> deleteRemoteLocalAudio(String contentId) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'DELETE',
+      '$_apiBase/api/library/localaudio/${Uri.encodeComponent(contentId)}',
+    );
+    final _HostReply res = await _send(req);
+    _checkStatus(res.statusCode, 'DELETE /api/library/localaudio/$contentId');
+    remoteLibraryMutationRevision.value++;
+  }
+
+  // ── Live audiobooks (interconnect-only) ───────────────────────────
+  // 与 live books 对称：直打 /api/library/audiobooks，不经 WebDAV 暂存。
+
+  /// 列出对端 host 当前有声书清单（直打 `/api/library/audiobooks`）。
+  Future<List<RemoteAudiobookInfo>> listRemoteAudiobooks() =>
+      _listRemote('/api/library/audiobooks', RemoteAudiobookInfo.fromJson);
+
+  /// 从对端 host 下载 bookKey 为 [bookKey] 的有声书到 [dest] 文件。
+  ///
+  /// [fresh]：用户显式「重新下载」——让 host 作废它 15 分钟导出缓存里的旧包
+  /// （`?fresh=1`），否则 host 刚重新转录 / 换了字幕，拿到的仍是改之前打的包。
+  /// 旧 host 不认这个参数，照旧回缓存包（最多旧 15 分钟）。
+  Future<void> getRemoteAudiobook(
+    String bookKey,
+    File dest, {
+    SyncTransferProgress? onProgress,
+    bool fresh = false,
+  }) async {
+    await _ensureResolved();
+    await downloadContentFile(
+      fileId:
+          '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}'
+          '${fresh ? '?fresh=1' : ''}',
+      destination: dest,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 只下载有声书 [identity] 的**字幕侧**包（对齐文件 + 字幕 + cue，不含音频）到
+  /// [dest]，供「只更新字幕」。旧 host 没有这条端点 → 404 抛 [SyncBackendError]，
+  /// 调用方提示用户改走整本重下。
+  Future<void> getRemoteAudiobookSubtitles(
+    String identity,
+    File dest, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    await _ensureResolved();
+    await downloadContentFile(
+      fileId:
+          '$_apiBase/api/library/audiobooks/'
+          '${Uri.encodeComponent(identity)}/subtitles',
+      destination: dest,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 把本地 [file] 推送到对端 host，导入 bookKey 为 [bookKey] 的有声书。
+  /// [presentSinceAt] 同 [putRemoteBook]（删除墓碑闸门，反馈 Et3pmRzo0k）。
+  Future<void> putRemoteAudiobook(
+    String bookKey,
+    File file, {
+    int? presentSinceAt,
+    SyncTransferProgress? onProgress,
+  }) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'PUT',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}',
+    );
+    final int length = await file.length();
+    req.setHeader('Content-Type', 'application/octet-stream');
+    req.setHeader('Content-Length', '$length');
+    _setPresentSinceHeader(req, presentSinceAt);
+    int sent = 0;
+    req.addStream(
+      file.openRead().map((List<int> chunk) {
+        sent += chunk.length;
+        onProgress?.call(length > 0 ? sent / length : 0, sent);
+        return chunk;
+      }),
+    );
+    final _HostReply res = await _sendUnbounded(req);
+    _checkStatus(res.statusCode, 'PUT /api/library/audiobooks/$bookKey');
+  }
+
+  /// 通知对端 host 删除 bookKey 为 [bookKey] 的有声书。
+  Future<void> deleteRemoteAudiobook(String bookKey) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'DELETE',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}',
+    );
+    final _HostReply res = await _send(req);
+    _checkStatus(res.statusCode, 'DELETE /api/library/audiobooks/$bookKey');
+    remoteLibraryMutationRevision.value++;
+  }
+
+  /// 读 host 端有声书 [bookKey] 的播放断点（BUG-471）。host 返回 404（有声书不存在）
+  /// 或网络异常时返回 (0, 0)，让调用方退回本地 prefs（离线/旧 host 无端点不致崩溃）。
+  Future<({int positionMs, int updatedAtMs})> remoteAudiobookPosition(
+    String bookKey,
+  ) async {
+    await _resolvedForLive();
+    final _HostRequest req = _request(
+      'GET',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}/position',
+    );
+    final _HostReply res = await _send(req);
+    if (res.statusCode == 404) {
+      return (positionMs: 0, updatedAtMs: 0);
+    }
+    _checkStatus(
+      res.statusCode,
+      'GET /api/library/audiobooks/$bookKey/position',
+    );
+    _noteLiveWriteSupport(res);
+    final String body = res.text;
+    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
+    return (
+      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+      updatedAtMs: (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// 向 host 上报有声书 [bookKey] 的本端播放断点（BUG-471）。host 端取较新时间戳决定
+  /// 是否覆盖。旧 peer 无此端点经 checkStatus 抛错由调用方逐项容错降级。
+  Future<void> putRemoteAudiobookPosition(
+    String bookKey,
+    int positionMs,
+    int updatedAtMs,
+  ) async {
+    await _resolvedForLive();
+    final _HostRequest req = _request(
+      'PUT',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}/position',
+    );
+    req.setHeader('Content-Type', 'application/json; charset=utf-8');
+    req.add(
+      utf8.encode(
+        jsonEncode(<String, Object?>{
+          'positionMs': positionMs,
+          'positionUpdatedAtMs': updatedAtMs,
+        }),
+      ),
+    );
+    final _HostReply res = await _send(req);
+    _checkStatus(
+      res.statusCode,
+      'PUT /api/library/audiobooks/$bookKey/position',
+    );
+  }
+
+  /// 读 host 端有声书 [identity] 的调轴（互联完整支持批次）。404（旧 host 无端点 /
+  /// 有声书不存在）返回 (0, 0)，与 [remoteAudiobookPosition] 同款降级。
+  Future<({int delayMs, int updatedAtMs})> remoteAudiobookDelay(
+    String identity,
+  ) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'GET',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}/delay',
+    );
+    final _HostReply res = await _send(req);
+    if (res.statusCode == 404) {
+      return (delayMs: 0, updatedAtMs: 0);
+    }
+    _checkStatus(res.statusCode, 'GET /api/library/audiobooks/$identity/delay');
+    final String body = res.text;
+    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
+    return (
+      delayMs: (json['delayMs'] as num?)?.toInt() ?? 0,
+      updatedAtMs: (json['delayUpdatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// 向 host 上报有声书 [identity] 的调轴。host「严格较新时间戳者胜」；旧 host 无
+  /// 端点经 checkStatus 抛错由调用方 best-effort 容错。
+  Future<void> putRemoteAudiobookDelay(
+    String identity,
+    int delayMs,
+    int updatedAtMs,
+  ) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'PUT',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}/delay',
+    );
+    req.setHeader('Content-Type', 'application/json; charset=utf-8');
+    req.add(
+      utf8.encode(
+        jsonEncode(<String, Object?>{
+          'delayMs': delayMs,
+          'delayUpdatedAtMs': updatedAtMs,
+        }),
+      ),
+    );
+    final _HostReply res = await _send(req);
+    _checkStatus(res.statusCode, 'PUT /api/library/audiobooks/$identity/delay');
+  }
+}

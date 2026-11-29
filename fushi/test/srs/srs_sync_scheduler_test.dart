@@ -2500,12 +2500,8 @@ void main() {
         authenticated: false,
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          offline,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(offline, type: SyncBackendType.fushiServer),
       ];
       final SrsSyncScheduler s = scheduler(
         channels: (Future<void> Function(SyncAssetStore) body) =>
@@ -2526,12 +2522,8 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       final List<SyncBackend> ran = <SyncBackend>[];
       final ({int ran, List<Object> errors}) n =
@@ -2551,11 +2543,7 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       final StateError unreachable = StateError('host unreachable');
       final ({int ran, List<Object> errors}) n =
@@ -2575,11 +2563,7 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       bool peerOnline = false;
       // 生产的通道运行器（srs_app_runtime.dart 的互联那条推送）。
@@ -2652,11 +2636,7 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       await ErrorLogService.instance.clear();
       final ({int ran, List<Object> errors}) n =

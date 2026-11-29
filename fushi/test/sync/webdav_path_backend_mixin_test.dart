@@ -209,7 +209,7 @@ void main() {
       'lib/src/sync/webdav_sync_backend.dart':
           'class WebDavSyncBackend extends SyncBackend',
       'lib/src/sync/interconnect_sync_backend.dart':
-          'class InterconnectSyncBackend extends SyncBackend',
+          'abstract class _InterconnectSession extends SyncBackend',
     };
     const List<String> banned = <String>[
       'Future<List<SyncFileRef>> listBooks(',

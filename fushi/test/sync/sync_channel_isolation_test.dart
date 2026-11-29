@@ -65,12 +65,8 @@ class _ProbeBackend implements SyncBackend {
 List<SyncChannel> _channels(
   ({_ProbeBackend cloud, _ProbeBackend interconnect}) p,
 ) => <SyncChannel>[
-  SyncChannel(p.cloud, type: SyncBackendType.webDav, isInterconnect: false),
-  SyncChannel(
-    p.interconnect,
-    type: SyncBackendType.fushiServer,
-    isInterconnect: true,
-  ),
+  SyncChannel(p.cloud, type: SyncBackendType.webDav),
+  SyncChannel(p.interconnect, type: SyncBackendType.fushiServer),
 ];
 
 void main() {
@@ -130,13 +126,11 @@ void main() {
   // （默认关），互联通道读 interconnect_sync_auto（默认开）。断言落在 restoreAuth
   // 上：被开关挡掉的通道连认证都不该碰。云通道这里不抛，免得它的异常掩盖判定。
   group('5nWEirdCs2 自动同步按通道读各自的开关', () {
-    List<SyncChannel> quietPair(
-      _ProbeBackend cloud,
-      _ProbeBackend ic,
-    ) => <SyncChannel>[
-      SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-      SyncChannel(ic, type: SyncBackendType.fushiServer, isInterconnect: true),
-    ];
+    List<SyncChannel> quietPair(_ProbeBackend cloud, _ProbeBackend ic) =>
+        <SyncChannel>[
+          SyncChannel(cloud, type: SyncBackendType.webDav),
+          SyncChannel(ic, type: SyncBackendType.fushiServer),
+        ];
 
     Future<({bool cloud, bool interconnect})> runWith(
       Future<void> Function(SyncRepository repo) arrange,

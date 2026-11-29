@@ -456,7 +456,7 @@ import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/online_library_items.dart'
     show AppOnlineLibraryParticipant;
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
-    show InterconnectHostRef;
+    show InterconnectHostRef, kInterconnectConnectTimeout;
 import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
 import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
@@ -616,8 +616,8 @@ import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi/src/models/anki_integration.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart'
-    show InterconnectPostTransport, kInterconnectConnectTimeout;
+import 'package:fushi/src/sync/interconnect_host_fanout.dart'
+    show InterconnectHostFanout;
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
@@ -12622,7 +12622,7 @@ class AppModel
           return RemoteDictionaryCatalogService(
             db: session.database,
             syncRepository: syncRepository,
-            transport: InterconnectPostTransport(
+            transport: InterconnectHostFanout(
               repo: syncRepository,
               httpClient: _remoteLookupClient,
             ),

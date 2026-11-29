@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
     show recordRemoteAudiobookPackageDownload;
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
@@ -289,12 +290,13 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   SyncBackend backend,
 ) async {
   final repo = SyncRepository(db);
+  final InterconnectSyncBackend? host = liveHostOf(backend);
 
   // 反馈 kM-Gb_Xnu-：互联通道的真相源是 host 数据库，不是 host 上那个 WebDAV 文件箱。
   // 文件箱只有本 client 自己写、host 从不读回（[SyncManager] 的
   // `_fileBoxIsClientOwned`），多个 client 连同一台 host 时还会读到别的 client 的导出。
   // 所以互联一律不列文件箱：远端书 = host 书库，进度 / 统计 / 有声书断点都取 host 的。
-  final bool live = backend is InterconnectSyncBackend;
+  final bool live = host != null;
   final List<SyncFileRef> remoteBooks;
   if (live) {
     remoteBooks = const <SyncFileRef>[];
@@ -308,8 +310,8 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     )).where((SyncFileRef f) => !isReservedSyncFolderName(f.name)).toList();
     backend.cacheBookFolderIds(remoteBooks);
   }
-  final List<RemoteBookInfo> liveBooks = backend is InterconnectSyncBackend
-      ? await backend.listRemoteBooks()
+  final List<RemoteBookInfo> liveBooks = host != null
+      ? await host.listRemoteBooks()
       : [];
   final localBooks = await db.getAllEpubBooks();
 
@@ -367,10 +369,10 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   final Map<String, _LiveProgressRow> liveProgressByTitle =
       <String, _LiveProgressRow>{};
   InterconnectHostPin? liveHostPin;
-  if (backend is InterconnectSyncBackend) {
+  if (host != null) {
     final InterconnectBookProgressSync liveSync = InterconnectBookProgressSync(
       db: db,
-      backend: backend,
+      backend: host,
     );
     // 这次加载绑在此刻所连的 host 上（BUG-4434）；绑不上（连不到 host）时 live 行
     // 都退回文件箱口径，与逐本 GET 失败同纪律。
@@ -406,8 +408,8 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   }
 
   // 互联：统计数与有声书断点同样取 host 的（host 聚合快照 / host 有声书清单）。
-  final _LiveCompareExtras? liveExtras = backend is InterconnectSyncBackend
-      ? await _fetchLiveCompareExtras(backend, localBooks)
+  final _LiveCompareExtras? liveExtras = host != null
+      ? await _fetchLiveCompareExtras(host, localBooks)
       : null;
 
   // 文件箱进度基线的存储维度（BUG-4434）：挂在当前远端名下，与 SyncManager 读写
@@ -465,7 +467,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           // 互联：带时间戳读，「应用」按有声书自己的三方判定落地要用它。
           liveLocalAudio = await InterconnectPlaybackPositionSync(
             db: db,
-            backend: backend as InterconnectSyncBackend,
+            backend: host!,
             kind: PlaybackPositionKind.audiobook,
           ).localPosition(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
@@ -1065,13 +1067,14 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
   final total = actionable.length;
   return runExclusiveWithSync(() async {
     final repo = SyncRepository(db);
+    final InterconnectSyncBackend? host = liveHostOf(backend);
     // BUG-988：手动「解决冲突并应用」与自动同步走**同一份** [resolveChannelSyncFlags]。
     // 原来只有 content 在这里做了分通道三元式，统计仍读云备份的 sync_stats_enabled
     // ——用户关掉互联「共享统计」后，手动应用一本书仍会把它的 `statistics_*.json`
     // 推给互联 host 再 merge 回本地。整份 flags 一起解析就没有漏项可言。
     final ChannelSyncFlags flags = await resolveChannelSyncFlags(
       repo,
-      isInterconnect: backend is InterconnectSyncBackend,
+      isInterconnect: host != null,
     );
     final bool syncStats = flags.syncStats;
     final bool syncAudioBook = flags.syncAudioBookPosition;
@@ -1150,10 +1153,10 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
         outcome = await syncResourceLocks.withResources(
           <String>{syncBookResource(book.bookKey)},
           () async {
-            if (backend is InterconnectSyncBackend) {
+            if (host != null) {
               return _applyLiveChoice(
                 db: db,
-                backend: backend,
+                backend: host,
                 book: book,
                 entry: entry,
                 useLocal: choice == SyncChoice.useLocal,
@@ -1183,7 +1186,7 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
           stack,
         );
       }
-      if (backend is InterconnectSyncBackend) liveBooksTouched = true;
+      if (host != null) liveBooksTouched = true;
       switch (outcome) {
         case SyncApplyOutcome.applied:
           applied++;
@@ -1200,19 +1203,19 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
     }
     // 统计不分方向（按天并集、值取大），与 sweep 的互联聚合阶段同一份实现，只合并
     // 统计这一族。
-    if (backend is! InterconnectSyncBackend && applied > 0) {
+    if (host == null && applied > 0) {
       // wiO0nN8aiG：手动应用改了书文件夹，让对端下一轮按书级清单看见。
       await publishOwnBookManifestAfterBookSync(db: db, backend: backend);
     }
-    if (backend is InterconnectSyncBackend && syncStats && liveBooksTouched) {
+    if (host != null && syncStats && liveBooksTouched) {
       try {
         await AggregateSyncService(
           db,
           scope: syncChannelScopeOf(backend),
           localApplyLock: runExclusiveWithSyncStateApply,
         ).syncOverClient(
-          fetchRemote: backend.getRemoteAggregateBody,
-          pushMerged: backend.putRemoteAggregateBody,
+          fetchRemote: host.getRemoteAggregateBody,
+          pushMerged: host.putRemoteAggregateBody,
           shareStats: true,
           shareFavorites: false,
           shareWebHistory: false,
@@ -1235,7 +1238,7 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
 /// 共用这一个判据（BUG-5359）。互联通道按 [InterconnectBookProgressSync.syncsBookProgress]
 /// （sweep / 退出书同步同一判据）；云通道恒参与。
 bool _rowSyncsBookProgress(SyncBackend backend, EpubBookRow book) =>
-    backend is! InterconnectSyncBackend ||
+    liveHostOf(backend) == null ||
     InterconnectBookProgressSync.syncsBookProgress(book);
 
 /// 互联通道上应用一本书的选择：书进度按选择经 live 端点落地；有声书断点走它自己的
@@ -1490,7 +1493,8 @@ Future<bool> downloadSyncCompareRemoteOnly({
   Directory? audioDatabaseRoot,
 }) async {
   if (!entry.isDownloadableRemoteOnly) return false;
-  if (entry.remoteLiveTitle != null && backend is InterconnectSyncBackend) {
+  final InterconnectSyncBackend? host = liveHostOf(backend);
+  if (entry.remoteLiveTitle != null && host != null) {
     final Directory dir = tempDir;
     if (!dir.existsSync()) dir.createSync(recursive: true);
     final File tmp = File(
@@ -1500,7 +1504,7 @@ Future<bool> downloadSyncCompareRemoteOnly({
       ),
     );
     try {
-      await backend.getRemoteBook(entry.remoteLiveTitle!, tmp);
+      await host.getRemoteBook(entry.remoteLiveTitle!, tmp);
       // 互联 host 的书内容端点对 EPUB、漫画包与 PDF 原件共用 `.epub` 名（内容即
       // 真相），故按内容嗅探分流——与书架页下载同一个入口（[importSyncedBookFile]），
       // 此前两处各写一份，这里曾漏过漫画。标题用远端 raw title（bookKey 由它派生），
@@ -1515,7 +1519,7 @@ Future<bool> downloadSyncCompareRemoteOnly({
       // 互联下载同接线）。bookKeyOverride 绑定到本地刚导入 EPUB 的 bookKey。
       await _downloadLiveAudiobookFor(
         db,
-        backend,
+        host,
         entry,
         localBookKey,
         tempDir: tempDir,

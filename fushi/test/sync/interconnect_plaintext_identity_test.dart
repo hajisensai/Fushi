@@ -6,7 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -59,7 +59,7 @@ void main() {
 
   test('明文地址背后换了 host：凭据不发出，结局是「不可达」', () async {
     final InterconnectPostOutcome outcome =
-        await InterconnectPostTransport(repo: repo).post(
+        await InterconnectHostFanout(repo: repo).post(
           path: '/api/lookup',
           body: const <String, dynamic>{'term': '猫'},
           timeout: const Duration(seconds: 3),

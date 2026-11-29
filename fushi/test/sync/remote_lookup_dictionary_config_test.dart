@@ -4,7 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -136,7 +136,7 @@ void main() {
     ]);
     replies['b'] = <String, Object?>{'ok': true};
     final InterconnectPostOutcome outcome =
-        await InterconnectPostTransport(repo: repo, httpClient: client()).post(
+        await InterconnectHostFanout(repo: repo, httpClient: client()).post(
           path: '/api/x',
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
@@ -149,7 +149,7 @@ void main() {
     // 全部被筛掉：不是「不可达」，是「没有候选」。
     sent.clear();
     final InterconnectPostOutcome none =
-        await InterconnectPostTransport(repo: repo, httpClient: client()).post(
+        await InterconnectHostFanout(repo: repo, httpClient: client()).post(
           path: '/api/x',
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),

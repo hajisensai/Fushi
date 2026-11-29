@@ -194,7 +194,16 @@ int? parseDavLastModified(String? raw) {
   }
 }
 
-class WebDavOps {
+/// 路径式 WebDAV 文件箱（`WebDavPathBackendMixin`）需要的最小操作集。普通 WebDAV 由
+/// [WebDavOps] 实现；互联由经共享通道发请求的实现给出。
+abstract interface class DavPathOps {
+  Future<List<DavEntry>> propfindChildren(String path);
+  Future<void> ensureCollection(String path);
+  Future<bool> headFile(String path);
+  Future<void> putBytes(String path, List<int> bytes, String contentType);
+}
+
+class WebDavOps implements DavPathOps {
   WebDavOps({
     required String baseUrl,
     required String username,
@@ -386,6 +395,7 @@ class WebDavOps {
     }
   }
 
+  @override
   Future<void> ensureCollection(String path) async {
     final checkReq = await buildRequest('PROPFIND', path);
     checkReq.headers.set('Depth', '0');
@@ -430,6 +440,7 @@ class WebDavOps {
     checkStatus(response.statusCode, 'MOVE $fromPath -> $toPath');
   }
 
+  @override
   Future<List<DavEntry>> propfindChildren(String path) =>
       propfindDepth(path, '1');
 
@@ -469,7 +480,7 @@ class WebDavOps {
     return parsePropfindResponse(body, path);
   }
 
-  List<DavEntry> parsePropfindResponse(String xml, String basePath) {
+  static List<DavEntry> parsePropfindResponse(String xml, String basePath) {
     final entries = <DavEntry>[];
     final responsePattern = RegExp(
       r'<(?:[a-zA-Z0-9]+:)?response[>\s](.*?)</(?:[a-zA-Z0-9]+:)?response>',
@@ -629,7 +640,7 @@ class WebDavOps {
     return out.toString();
   }
 
-  String resolveHref(String href, String basePath) {
+  static String resolveHref(String href, String basePath) {
     final baseUri = Uri.parse(basePath);
     if (href.startsWith('http://') || href.startsWith('https://')) {
       final hrefUri = Uri.parse(href);
@@ -784,6 +795,7 @@ class WebDavOps {
   ) =>
       putBytes('$folderId${Uri.encodeComponent(fileName)}', bytes, contentType);
 
+  @override
   Future<void> putBytes(
     String path,
     List<int> bytes,
@@ -798,6 +810,7 @@ class WebDavOps {
     checkStatus(response.statusCode, 'PUT $path');
   }
 
+  @override
   Future<bool> headFile(String path) async {
     final request = await buildRequest('HEAD', path);
     final response = await closeRequest(request);
@@ -824,9 +837,22 @@ class WebDavOps {
     int statusCode,
     String context, {
     SyncErrorBody? serverReason,
+  }) => checkSyncHttpStatus(
+    statusCode,
+    context,
+    serverReason: serverReason,
+    unauthorizedKind: _unauthorizedKind,
+  );
+
+  /// [checkSyncHttpStatus] 的正文（保留在类内，注释与分支逐字不动）。
+  static void _checkStatus(
+    int statusCode,
+    String context, {
+    required SyncErrorBody? serverReason,
+    required SyncAuthFailureKind unauthorizedKind,
   }) {
     if (statusCode == 401) {
-      throw SyncAuthError('Authentication failed', kind: _unauthorizedKind);
+      throw SyncAuthError('Authentication failed', kind: unauthorizedKind);
     }
     // BUG-1323：403 ≠ 401。403 是「凭据已被接受，但服务端按策略拒绝了这一次请求」
     // （host 对明文会话返回 `HTTPS required for service config` 就是有意拒绝，不是
@@ -876,3 +902,18 @@ class WebDavOps {
     return normalized;
   }
 }
+
+/// HTTP 状态码 -> 同步层异常契约（[WebDavOps.checkStatus] 的无实例版）：互联通道与
+/// 后台 isolate 下载没有 [WebDavOps] 实例，与它共用同一份判据。[unauthorizedKind]
+/// 是 401 落成哪一种鉴权失败。
+void checkSyncHttpStatus(
+  int statusCode,
+  String context, {
+  SyncErrorBody? serverReason,
+  SyncAuthFailureKind unauthorizedKind = SyncAuthFailureKind.credentials,
+}) => WebDavOps._checkStatus(
+  statusCode,
+  context,
+  serverReason: serverReason,
+  unauthorizedKind: unauthorizedKind,
+);

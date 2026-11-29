@@ -3,7 +3,8 @@
 ///
 /// 顺序 = 拓扑排序：
 /// - 种类之间的先后依赖（[SyncKind.dependsOn] 与通道专属的 [SyncBound.after]）；
-/// - 阶段产物的数据流（[SyncStageId.requires] / [SyncStageId.uses] ← [SyncStageId.produces]）；
+/// - 阶段产物的数据流（[SyncStageFlow.requires] / [SyncStageFlow.uses] ←
+///   [SyncStageFlow.produces]）；
 /// - 没有依赖关系的阶段按 [SyncStageId] 的声明顺序。
 ///
 /// 轻量路径（只同步合集、只传一类资产）是同一张表上的另一份选集，不是另写一段顺序。
@@ -64,13 +65,16 @@ final class SyncPlan {
   /// [enabled]：用户开关。null = 显式动作（设置页的上传 / 下载、合集防抖轻量同步）：
   /// 选了就跑，不看开关。
   ///
-  /// [table] 只给测试换表（验证成环 / 缺产出者的报错）；生产恒用 [kSyncKinds]。
+  /// [table] / [flowOf] 只给测试换表、换数据流（验证成环 / 缺产出者 / 多产出者的报错）；
+  /// 生产恒用 [kSyncKinds] 与各阶段自己声明的 [SyncStageId.flow]。
   factory SyncPlan.build({
     required SyncChannelSemantics channel,
     required Set<SyncKindId> kinds,
     Set<SyncToggle>? enabled,
     @visibleForTesting List<SyncKind> table = kSyncKinds,
+    @visibleForTesting SyncStageFlow Function(SyncStageId stage)? flowOf,
   }) {
+    SyncStageFlow flow(SyncStageId stage) => flowOf?.call(stage) ?? stage.flow;
     final Map<SyncStageId, Set<SyncKindId>> served =
         <SyncStageId, Set<SyncKindId>>{};
     final Map<SyncKindId, SyncStageId> stageOfKind =
@@ -102,7 +106,7 @@ final class SyncPlan {
     // 基础设施阶段拉进来（它自己的 requires 再递归）。
     SyncStageId? producerInPlan(SyncProduct product) {
       for (final SyncStageId stage in served.keys) {
-        if (stage.produces.contains(product)) return stage;
+        if (flow(stage).produces.contains(product)) return stage;
       }
       return null;
     }
@@ -112,14 +116,14 @@ final class SyncPlan {
       grew = false;
       for (final SyncStageId stage in served.keys.toList()) {
         for (final SyncProduct product in <SyncProduct>{
-          ...stage.requires,
-          ...stage.uses,
+          ...flow(stage).requires,
+          ...flow(stage).uses,
         }) {
           if (producerInPlan(product) != null) continue;
           SyncStageId? infra;
           for (final SyncStageId candidate in SyncStageId.values) {
-            if (candidate.infrastructure &&
-                candidate.produces.contains(product)) {
+            if (flow(candidate).infrastructure &&
+                flow(candidate).produces.contains(product)) {
               infra = candidate;
               break;
             }
@@ -127,7 +131,7 @@ final class SyncPlan {
           if (infra != null) {
             served[infra] = <SyncKindId>{};
             grew = true;
-          } else if (stage.requires.contains(product)) {
+          } else if (flow(stage).requires.contains(product)) {
             throw SyncPlanError(
               'stage ${stage.name} requires ${product.name}, but no stage in '
               'the ${channel.name} plan produces it',
@@ -141,7 +145,7 @@ final class SyncPlan {
     for (final SyncProduct product in SyncProduct.values) {
       final List<SyncStageId> producers = <SyncStageId>[
         for (final SyncStageId stage in served.keys)
-          if (stage.produces.contains(product)) stage,
+          if (flow(stage).produces.contains(product)) stage,
       ];
       if (producers.length > 1) {
         throw SyncPlanError(
@@ -158,8 +162,8 @@ final class SyncPlan {
         };
     for (final SyncStageId stage in served.keys) {
       for (final SyncProduct product in <SyncProduct>{
-        ...stage.requires,
-        ...stage.uses,
+        ...flow(stage).requires,
+        ...flow(stage).uses,
       }) {
         final SyncStageId? producer = producerInPlan(product);
         if (producer != null && producer != stage) before[stage]!.add(producer);

@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/sync/remote_source_note.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -179,7 +179,7 @@ abstract class RemoteMineSender {
   Future<AnkiMediaDedupReport?> runMediaDedup({required bool dryRun});
 }
 
-/// 互联「制卡到服务端」的客户端发送器。传输走共享的 [InterconnectPostTransport]
+/// 互联「制卡到服务端」的客户端发送器。传输走共享的 [InterconnectHostFanout]
 /// （enabled 候选按序 fallback / `Basic base64(hibiki:token)` / https 带指纹走钉扎 client /
 /// 每候选独立回收），本类只管端点 `/api/mine/forward` 与 `/api/duplicate`，以及更长的
 /// 默认超时（制卡请求体带媒体字节，LAN 上可能几 MB）。
@@ -201,7 +201,7 @@ class FushiRemoteMiningClient
        _activeProfileUid = activeProfileUid,
        _chosenTarget = chosenTarget,
        _onTargetUnavailable = onTargetUnavailable,
-       _transport = InterconnectPostTransport(
+       _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
@@ -212,7 +212,7 @@ class FushiRemoteMiningClient
        _mediaDedupTimeout = mediaDedupTimeout;
 
   final SyncRepository _repo;
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
 
   /// 本机当前 profile 的 uid：「主机默认」也带上它，主机服务同一份 profile 时卡落进那份（§4.1）。
   final Future<String?> Function()? _activeProfileUid;

@@ -200,11 +200,10 @@ void main() {
       ]);
     });
 
-    test('后台现算的清单端点都是表里的清单类种类', () {
+    test('后台现算的清单端点都在表里、路径取自表', () {
       final Set<SyncKindId> seen = <SyncKindId>{};
       for (final HostManifestKind kind in HostManifestKind.values) {
         final SyncKind entry = syncKindOf(kind.syncKind);
-        expect(entry.family, SyncKindFamily.manifest, reason: kind.name);
         expect(kind.endpointPath, entry.liveEndpoint!.path);
         expect(seen.add(kind.syncKind), isTrue, reason: kind.name);
       }
@@ -406,14 +405,12 @@ void main() {
       const List<SyncKind> cyclic = <SyncKind>[
         SyncKind(
           SyncKindId.collections,
-          family: SyncKindFamily.manifest,
           dependsOn: <SyncKindId>{SyncKindId.tags},
           liveHost: SyncBound(SyncStageId.collectionsLive),
           fileStore: SyncUnsupported('test table: live host only, not synced'),
         ),
         SyncKind(
           SyncKindId.tags,
-          family: SyncKindFamily.manifest,
           dependsOn: <SyncKindId>{SyncKindId.collections},
           liveHost: SyncBound(SyncStageId.tagsLive),
           fileStore: SyncUnsupported('test table: live host only, not synced'),
@@ -430,6 +427,97 @@ void main() {
             (SyncPlanError e) => e.message,
             'message',
             allOf(contains('collectionsLive'), contains('tagsLive')),
+          ),
+        ),
+      );
+    });
+
+    test('必需的产物没有阶段产出：构建时报错并点名', () {
+      // 换一份数据流：合集阶段要一个谁都不产出的产物（基础设施阶段也不产出）。
+      SyncStageFlow flowOf(SyncStageId stage) => switch (stage) {
+        SyncStageId.collectionsLive => const SyncStageFlow(
+          requires: <SyncProduct>{SyncProduct.hostVideoList},
+        ),
+        SyncStageId.videoFilesLive => const SyncStageFlow(),
+        _ => stage.flow,
+      };
+      expect(
+        () => SyncPlan.build(
+          channel: SyncChannelSemantics.liveHost,
+          kinds: <SyncKindId>{SyncKindId.collections},
+          flowOf: flowOf,
+        ),
+        throwsA(
+          isA<SyncPlanError>().having(
+            (SyncPlanError e) => e.message,
+            'message',
+            allOf(
+              contains('collectionsLive'),
+              contains('requires hostVideoList'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('必需的产物由基础设施阶段产出：按需拉入并排在前面', () {
+      SyncStageFlow flowOf(SyncStageId stage) => switch (stage) {
+        SyncStageId.collectionsLive => const SyncStageFlow(
+          requires: <SyncProduct>{SyncProduct.remoteListing},
+        ),
+        _ => stage.flow,
+      };
+      expect(
+        SyncPlan.build(
+          channel: SyncChannelSemantics.liveHost,
+          kinds: <SyncKindId>{SyncKindId.collections},
+          flowOf: flowOf,
+        ).stageIds,
+        <SyncStageId>[
+          SyncStageId.remoteRoot,
+          SyncStageId.remoteListing,
+          SyncStageId.collectionsLive,
+        ],
+      );
+    });
+
+    test('uses 的产物由种类阶段产出、那个种类没进计划：不拉入，照跑', () {
+      // 生产声明：视频进度 uses 视频文件阶段产出的 host 视频清单。
+      expect(SyncStageId.videoProgressLive.uses, <SyncProduct>{
+        SyncProduct.hostVideoList,
+      });
+      expect(
+        SyncPlan.build(
+          channel: SyncChannelSemantics.liveHost,
+          kinds: <SyncKindId>{SyncKindId.videoProgress},
+        ).stageIds,
+        <SyncStageId>[SyncStageId.videoProgressLive],
+      );
+    });
+
+    test('同一个产物有两个产出者：构建时报错并点名', () {
+      SyncStageFlow flowOf(SyncStageId stage) => switch (stage) {
+        SyncStageId.collectionsLive ||
+        SyncStageId.tagsLive => const SyncStageFlow(
+          produces: <SyncProduct>{SyncProduct.hostVideoList},
+        ),
+        _ => stage.flow,
+      };
+      expect(
+        () => SyncPlan.build(
+          channel: SyncChannelSemantics.liveHost,
+          kinds: <SyncKindId>{SyncKindId.collections, SyncKindId.tags},
+          flowOf: flowOf,
+        ),
+        throwsA(
+          isA<SyncPlanError>().having(
+            (SyncPlanError e) => e.message,
+            'message',
+            allOf(
+              contains('hostVideoList is produced by more than one stage'),
+              contains('collectionsLive'),
+              contains('tagsLive'),
+            ),
           ),
         ),
       );

@@ -34,7 +34,7 @@ void main() {
       );
       final String interconnectBranch = _functionSource(
         body,
-        'if (backend is InterconnectSyncBackend) {',
+        'if (host != null) {',
         'final ChannelSyncFlags flags',
       );
       expect(
@@ -120,7 +120,9 @@ void main() {
       // 互联 client 共用的三件套）。通道还在，只是不再由单个文件独占——所以断言得
       // 跟到组合面上，而不是继续扫一个已经不含该字面量的文件。两半都要：后端不
       // mix in 它就没有这条通道，mixin 不解这个前缀则通道是空的。
-      final int classAt = backend.indexOf('class InterconnectSyncBackend ');
+      final int classAt = backend.indexOf(
+        'abstract class _InterconnectSession ',
+      );
       expect(classAt, isNonNegative, reason: '类改名了，守卫需更新');
       final int braceAt = backend.indexOf('{', classAt);
       expect(braceAt, greaterThan(classAt), reason: '扫不到类头结尾，守卫需更新');

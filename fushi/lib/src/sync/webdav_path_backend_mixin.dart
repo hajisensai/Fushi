@@ -21,7 +21,7 @@ import 'package:fushi/src/sync/webdav_ops.dart';
 mixin WebDavPathBackendMixin on SyncBackend, SyncFolderCache {
   /// 当前会话的 WebDAV 原语；未建立会话时抛出（与原先 `_ops!` 同义）。
   @protected
-  WebDavOps get davOps;
+  DavPathOps get davOps;
 
   /// 封面上传失败时 debugPrint 的前缀（`[webdav]` / `[fushi-client]`）。
   @protected

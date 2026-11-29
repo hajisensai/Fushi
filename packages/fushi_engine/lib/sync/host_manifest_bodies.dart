@@ -45,7 +45,7 @@ enum HostManifestKind {
   final SyncKindId syncKind;
 
   /// host 上的端点路径。
-  String get endpointPath => syncKindOf(syncKind).liveEndpoint!.path;
+  String get endpointPath => syncLiveEndpointPath(syncKind);
 }
 
 /// 编码好的清单报文体（UTF-8 JSON）+ 它的弱 ETag（`weakContentEtag`，可直接放进

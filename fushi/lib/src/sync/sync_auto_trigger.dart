@@ -27,6 +27,7 @@ import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
@@ -374,21 +375,27 @@ void logSyncReportErrors(SyncRunReport report) {
 /// 去重：互联后端 [InterconnectSyncBackend] 是单例；若用户把「备份后端」也选成互联
 /// （互联页的「用互联做备份后端」按钮），云通道解析出的就是同一单例，只保留一条，
 /// 避免同一通道跑两遍。
-/// 一条待跑的同步通道：后端实例 + 它是不是互联通道。isInterconnect 决定分资产开关
-/// 读云备份共享值还是互联专属上传开关（[resolveChannelSyncFlags]，BUG-988）。
+/// 一条**已配置**的同步通道：设置里的哪一格（[type]）+ 它解析出的后端实例。
+///
+/// 与 [SyncRemoteChannel] 的分工：这里回答「用户配的是哪条通道、读谁的开关、记谁的
+/// 账」，[remote] 回答「这条通道的远端按哪种同步语义跑」。两者都只从 [type] / [backend]
+/// 推导，没有第二份「是不是互联」的存值。
 class SyncChannel {
-  const SyncChannel(
-    this.backend, {
-    required this.type,
-    required this.isInterconnect,
-  });
+  const SyncChannel(this.backend, {required this.type});
   final SyncBackend backend;
+
+  /// 远端按同步语义的分型（互联 host / 文件箱）。
+  SyncRemoteChannel get remote => SyncRemoteChannel.of(backend);
 
   /// 这条通道解析自哪个 [SyncBackendType]。带上它，「本机有没有配置过这条通道」
   /// 之类的问题就能复用同一份通道枚举去问 [SyncRepository.hasStoredBackendConfig]，
   /// 不必在别处重抄一遍「云 + 互联」的枚举逻辑（会漂）。
   final SyncBackendType type;
-  final bool isInterconnect;
+
+  /// 这条通道是不是互联那一格：分资产开关读互联专属的上传开关还是云备份共享值
+  /// （[resolveChannelSyncFlags]，BUG-988）。由 [type] 决定，不由「它排在第几格」决定：
+  /// 备份后端被选成互联时 [type] 就是 [SyncBackendType.fushiServer]。
+  bool get isInterconnect => type == SyncBackendType.fushiServer;
 
   /// 本通道的持久化槽位（BUG-1576 / BUG-1578 / BUG-1579 / BUG-1580）。刻意从
   /// [backend] **实例**反查而不是从 [type] 算：真正写这些键的是 SyncManager /
@@ -442,17 +449,10 @@ Future<List<SyncChannel>> enabledSyncChannelBackends(
   if (await repo.isCloudSyncEnabled()) {
     final SyncBackendType cloudType = await repo.getBackendType();
     final SyncBackend cloud = resolveSyncBackend(cloudType);
-    // isInterconnect 由后端身份决定，不由「它排在云通道那一格」决定：备份后端被选成
-    // 互联时只剩这一条通道，它跑的就是互联链路（SyncOrchestrator 内部同样按
-    // `backend is InterconnectSyncBackend` 判断），分资产开关必须跟着读互联专属的
-    // 上传开关——否则用户在互联页看到的四个上传开关会被静默忽略、改由云备份开关决定。
-    channels.add(
-      SyncChannel(
-        cloud,
-        type: cloudType,
-        isInterconnect: cloud is InterconnectSyncBackend,
-      ),
-    );
+    // 备份后端被选成互联时只剩这一条通道，[SyncChannel.isInterconnect] 随 type 为真：
+    // 分资产开关跟着读互联专属的上传开关——否则用户在互联页看到的四个上传开关会被静默
+    // 忽略、改由云备份开关决定。
+    channels.add(SyncChannel(cloud, type: cloudType));
   }
   if (await repo.isInterconnectEnabled()) {
     final SyncBackend interconnect = resolveSyncBackend(
@@ -460,11 +460,7 @@ Future<List<SyncChannel>> enabledSyncChannelBackends(
     );
     if (!channels.any((SyncChannel c) => identical(c.backend, interconnect))) {
       channels.add(
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       );
     }
   }
@@ -1523,7 +1519,6 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
       final SyncChannel channel = SyncChannel(
         backend,
         type: SyncBackendType.fushiServer,
-        isInterconnect: true,
       );
       final HostDictionaryTransferResult result = await _onChannel(
         task,
@@ -1785,20 +1780,18 @@ Future<SyncConflict?> syncExitedBookOnChannel({
   required SyncBackend backend,
   required EpubBookRow book,
 }) async {
-  if (backend is InterconnectSyncBackend) {
+  final InterconnectSyncBackend? host = liveHostOf(backend);
+  if (host != null) {
     // 章节式互联漫画没有可与 host 对齐的书级进度（BUG-5352），进度按章同步（拍板
     // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
     if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
-      await InterconnectMangaChapterSync(
-        db: db,
-        backend: backend,
-      ).syncOne(book);
+      await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
       return null;
     }
     if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
     final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
       db: db,
-      backend: backend,
+      backend: host,
     );
     final BookProgressSyncStep step = await sync.syncOne(
       book,

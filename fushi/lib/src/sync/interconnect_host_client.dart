@@ -1,8 +1,6 @@
 import 'dart:convert';
 
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart'
-    show kInterconnectConnectTimeout;
 import 'package:fushi/src/sync/sync_backend.dart'
     show SyncAuthError, SyncAuthFailureKind;
 import 'package:fushi/src/sync/sync_repository.dart';

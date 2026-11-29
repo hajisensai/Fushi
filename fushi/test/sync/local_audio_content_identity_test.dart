@@ -23,6 +23,7 @@ import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
@@ -253,13 +254,18 @@ void main() {
       'A',
       reason: '格式不对的身份丢弃，退回按名',
     );
-    expect(interconnectHostReportsLocalAudioContentId(null), isFalse);
     expect(
-      interconnectHostReportsLocalAudioContentId(<String, Object?>{
+      HostCapabilities.fromDecoded(
+        null,
+      ).has(HostCapability.localAudioContentId),
+      isFalse,
+    );
+    expect(
+      HostCapabilities.fromDecoded(<String, Object?>{
         'liveLibrary': <String, Object?>{
           kLiveLibraryLocalAudioContentIdCapability: true,
         },
-      }),
+      }).has(HostCapability.localAudioContentId),
       isTrue,
     );
   });

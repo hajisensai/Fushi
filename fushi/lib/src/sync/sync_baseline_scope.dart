@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_manager.dart'
     show progressBaselineDimensionOf;
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -209,8 +210,9 @@ Future<SyncRemoteScope> syncRemoteScopeOf(
       adoption: LegacyBaselineAdoption.move,
     );
   }
-  if (inner is InterconnectSyncBackend) {
-    final InterconnectHostScope scope = await inner.liveHostScope();
+  final InterconnectSyncBackend? host = liveHostOf(inner);
+  if (host != null) {
+    final InterconnectHostScope scope = await host.liveHostScope();
     return SyncRemoteScope(
       tag: scope.pin.tag,
       adoption: scope.adoption,
