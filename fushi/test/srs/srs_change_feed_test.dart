@@ -129,6 +129,35 @@ void main() {
       expect(c.read(srsRevisionProvider), before + 3);
     });
 
+    test('quietly 里改了卡片内容的那一笔（loudly）：列表此刻就重读，之前欠的一并还了', () async {
+      final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
+      final int before = c.read(srsRevisionProvider);
+      await feed.quietly(() async {
+        store.controller.add(_local);
+        expect(c.read(srsRevisionProvider), before, reason: '评分照旧压着');
+        await feed.loudly(() async {
+          // 真库的事件比写入方法的返回晚一个微任务送到：压不压不能按送到的先后定。
+          scheduleMicrotask(() => store.controller.add(_local));
+        });
+        expect(c.read(srsRevisionProvider), before + 1, reason: '编辑字段不压');
+        store.controller.add(_local);
+        expect(
+          c.read(srsRevisionProvider),
+          before + 1,
+          reason: '出了 loudly 又压着',
+        );
+      });
+      feed.settle();
+      expect(c.read(srsRevisionProvider), before + 2, reason: 'loudly 之后欠的那一次');
+      await feed.quietly(
+        () => feed.loudly(() async {
+          store.controller.add(_local);
+        }),
+      );
+      feed.settle();
+      expect(c.read(srsRevisionProvider), before + 3, reason: '还清了就不再欠');
+    });
+
     test('纯界面状态的写入（quietly push: false）：不重读、不推送、也不欠重读', () async {
       final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
       final int before = c.read(srsRevisionProvider);

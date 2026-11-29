@@ -1503,20 +1503,21 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   ) async {
     final SrsCollection? store = _store;
     if (store == null || before == after) return;
+    // 页内改了卡片内容：列表上的预览 / 浏览页此刻就该是新的，这一笔不压（评分欠下的那一次重读也一并还了）。
     _pushEdits(
       detail.card.id,
-      await store.editFieldsUndoable(<SrsFieldChange>[
-        SrsFieldChange(
-          SrsEntityKind.note,
-          detail.note.id,
-          SrsFieldKeys.noteField(fieldId),
-          after,
-        ),
-      ]),
+      await _changeFeed.loudly(
+        () => store.editFieldsUndoable(<SrsFieldChange>[
+          SrsFieldChange(
+            SrsEntityKind.note,
+            detail.note.id,
+            SrsFieldKeys.noteField(fieldId),
+            after,
+          ),
+        ]),
+      ),
     );
     if (mounted) setState(() => _editSelection = null);
-    // 页内改了卡片内容：列表上的预览 / 浏览页此刻就该是新的，把评分欠下的那一次重读一并补上。
-    _changeFeed.settle();
     // 与外部写入同一个入口：这一跳的监听与这里的调用并成一轮，只重读一次。
     await _syncWithStore();
   }

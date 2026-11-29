@@ -522,12 +522,14 @@ class SrsChangeTicks {
 ///   → [SrsChangeTicks.localWrite] +1（互联 / 云盘去抖后推一轮）。同步拉入的事件来源是 pulled，不会又触发推送
 ///   （反馈 I1Bg6uMZ32）——来源由库按发过的命令定，不靠调用方选对递增函数。
 /// - [quietly]：复习页自己的写入（评分 / 撤销 / 搁置……）不叫醒被它盖住的列表（每评一张卡整库重算计数、整页重建，
-///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出、或页内改了卡片内容）时补发。
+///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出）时补发。其中改了卡片内容的那几笔
+///   （复习时编辑字段）包在 [loudly] 里：列表上的预览 / 浏览页此刻就该是新的，不压。
 /// - 要看种类 / 碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）；这里只给界面两个计数。
 class SrsChangeFeed extends Notifier<SrsChangeTicks> {
   SrsCollection? _store;
   StreamSubscription<SrsStoreChange>? _sub;
   int _quiet = 0;
+  int _loud = 0;
   int _noPush = 0;
   bool _owed = false;
   bool _disposed = false;
@@ -567,9 +569,11 @@ class SrsChangeFeed extends Notifier<SrsChangeTicks> {
     final bool local = change.needsPush;
     // 「自己这个会话的写入」：本机写入，或远程复习会话里发给主机的写入（远程库的事件来源都是 remote）。
     final bool own = local || change.origin == SrsChangeOrigin.remote;
-    final bool hold = own && _quiet > 0;
+    final bool hold = own && _quiet > 0 && _loud == 0;
     // 只是界面状态的写入（`quietly(push: false)`）不欠重读：那一行已经按本地覆盖画好了。
     if (hold && _noPush == 0) _owed = true;
+    // 这一条让列表重读了：之前欠的那一次也就一并还了。
+    if (!hold) _owed = false;
     state = SrsChangeTicks(
       data: hold ? state.data : state.data + 1,
       localWrite: local && _noPush == 0
@@ -592,6 +596,21 @@ class SrsChangeFeed extends Notifier<SrsChangeTicks> {
       await null;
       _quiet--;
       if (!push) _noPush--;
+    }
+  }
+
+  /// [quietly] 里的一段写入 [body] 不压：它改了列表上看得见的内容（复习时编辑字段），列表此刻就该重读。
+  ///
+  /// 「压不压」按写入发生在哪一段里定，不按事件送到的先后——库的事件比写入方法的返回晚一个微任务送到，
+  /// 写完再回头补发（`settle()`）会补在事件之前、被随后到的事件又压回去。
+  Future<T> loudly<T>(Future<T> Function() body) async {
+    _loud++;
+    try {
+      return await body();
+    } finally {
+      // 同 [quietly]：让这段写入的事件先送到。
+      await null;
+      _loud--;
     }
   }
 

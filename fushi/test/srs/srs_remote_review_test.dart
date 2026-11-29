@@ -1230,10 +1230,13 @@ void main() {
       expect(afterUndo.lastEffective, isNull, reason: '主机库上的评分已撤销');
       expect(host.ops, contains('undo'));
 
-      // 出题之后这张卡在主机上被复习了：作答不记、跳过它，不卡在这张上。
-      await tester.runAsync(() => host.store.answer(first, 4));
+      // 出题之后这张卡在主机上被复习了、而这一侧还没有任何回包带回主机的新修订号（带回了页面会按库重读这张卡，
+      // 与本机库上「别处改了正在显示的卡」同一条路）：作答不记、跳过它，不卡在这张上。所以主机那一笔落在翻面
+      // 之后、评分之前——中间没有别的往返。
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await settle(tester, rounds: 6);
+      await tester.runAsync(() => host.store.answer(first, 4));
+      final int opsBefore = host.ops.length;
       // 这次作答不落库（主机回「卡已变」），没有写入信号：等页面跳过这张、重排出下一张。
       await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
       await srsPumpUntil(
@@ -1247,6 +1250,11 @@ void main() {
         () => host.store.history(first),
       ))!;
       expect(afterStale.lastEffective?.rating, 4, reason: '这次评分没记');
+      expect(
+        host.ops.sublist(opsBefore).first,
+        'answerAndStudy',
+        reason: '评分带着出题时的基准直接发出去，由主机判卡已变',
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
