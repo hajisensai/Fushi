@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T00:02:24Z",
+ "generatedAt": "2026-11-29T00:41:20Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
    "unknown": false,
-   "publishedAt": "2026-11-29T00:02:12Z",
+   "publishedAt": "2026-11-29T00:41:03Z",
    "testflight": false,
    "baseSeq": 33203,
    "prs": [],
@@ -48,16 +48,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+     "state": "ok"
     },
     "ios": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+     "state": "ok"
     }
    }
   },
@@ -539,7 +536,7 @@
    "unknown": false,
    "publishedAt": "2026-11-28T23:14:36Z",
    "testflight": true,
-   "baseSeq": 33107,
+   "baseSeq": 33053,
    "prs": [
     4645
    ],
@@ -547,35 +544,7 @@
     {
      "sha": "80866269b2fb1e77e769ecdbcfab0a968e803adb",
      "subject": "chore(bugs): settle BUG number collisions on 9a147529a"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020255"
     },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 33107,
-   "version": "3.4.1",
-   "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
-   "unknown": false,
-   "publishedAt": "2026-11-28T16:58:06Z",
-   "testflight": true,
-   "baseSeq": 33053,
-   "prs": [],
-   "direct": [
     {
      "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
      "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
@@ -633,7 +602,7 @@
    "platforms": {
     "android": {
      "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46160049313"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020255"
     },
     "windows": {
      "state": "ok"
