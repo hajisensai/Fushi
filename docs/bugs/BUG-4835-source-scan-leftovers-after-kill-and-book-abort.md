@@ -14,3 +14,4 @@
   - **启动挂点没接**：清扫现在挂在「本进程第一次来源扫描」上，不是 app 启动。原因：启动挂点在 `home_page.dart`（来源自动扫描的 startup 触发旁边），该文件被 `pr/tab-switch-jank`（PR #3534）占着。后果：进程被杀后、下一次任何来源扫描之前，来源页仍会看到那条残留行。#3534 合入后在 `home_page.dart` 首帧回调里补一行 `sweepSourceScanLeftoversOnce(db, releaseAccess: SourceFolderAccess.instance.release)` 即可。
   - 旧版本留在系统临时目录顶层的 `m1c_scan_*` 目录不清：分不清是残留还是另一个旧版本实例正在用。
   - 待真机：一次性导入中途杀进程，重启后触发一次扫描，来源页不应多出一行、临时目录被回收。
+  - **现状（2026-11-29，架构重构 D5）**：来源扫描自带的会话 / 锁（`fushi_source_scan/<会话>/`、`sweepDeadSourceScanSessions`）已并进专属临时根的进程会话（fushi_core `scratch_root.dart`：`<专属临时根>/fushi_sessions/p<pid>/` + 宿主全程持有的 `p<pid>.lock`），扫描的临时目录用 `createScratchTempSync`；死会话由启动清扫 `scratch_root_sweep.dart` 回收（对应测试在 `packages/fushi_core/test/scratch_root_test.dart`、`fushi/test/storage/scratch_root_sweep_test.dart`）。`source_scan_temp.dart` 只剩一次性来源行的清理。
