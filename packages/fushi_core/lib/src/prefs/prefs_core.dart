@@ -267,7 +267,11 @@ final class PrefsCore {
 
   int _generation = 0;
   int _suppressKeyedMirrors = 0;
-  Future<void> _pipeline = Future<void>.value();
+
+  /// 在飞的替换管线的尾巴；空闲时为 null。**不**在空闲时留一个已完成的 Future 给下一次去
+  /// `.then`：Future 的回调调度归它出生的 zone 管，跨 zone 接在一个陈旧 Future 后面，新
+  /// 管线能不能起跑就取决于那个 zone 还转不转（widget 测试的 fake-async zone 就不转）。
+  Future<void>? _pipelineTail;
   static final Object _pipelineZoneKey = Object();
 
   // ── 叠加层 ──────────────────────────────────────────────────────
@@ -490,25 +494,14 @@ final class PrefsCore {
     return _backing!.deletePrefRow(key);
   }
 
-  /// 把一份现成的整表快照当作已装载的表内容（不读持久层）。启动时别处已经读过整表、
-  /// 以及只想喂一份固定偏好的测试用；生效值变了的键照常发信号。
-  void adoptSnapshot(Map<String, String> snapshot) {
-    _ensureWritable('adoptSnapshot');
-    final Map<String, String> before = Map<String, String>.of(
-      effectiveSnapshot(),
-    );
-    _base
-      ..clear()
-      ..addAll(snapshot);
+  /// 把一批现成的行并进缓存、当作已装载（不读、不写持久层；没提到的键不动）。只想喂几行
+  /// 固定偏好的宿主（测试）用。缓存是整条连接共用的，所以这里只并入、不整表替换——替换会
+  /// 把同一连接上别的视图刚写的值一起抹掉。生效值变了的键照常发信号。
+  void seedRows(Map<String, String> rows) {
+    _ensureWritable('seedRows');
     _loaded = true;
-    _reconciledVersion = loadedVersion;
-    final Map<String, String> after = effectiveSnapshot();
-    _emitKeys(<String>{
-      for (final MapEntry<String, String> e in after.entries)
-        if (before[e.key] != e.value) e.key,
-      for (final String key in before.keys)
-        if (!after.containsKey(key)) key,
-    });
+    if (_reconciledVersion < 0) _reconciledVersion = loadedVersion;
+    noteBaseWrites(rows);
   }
 
   /// 类型化写（[PrefKey.encode]；编码为 null 的值按删除处理）。
@@ -648,25 +641,43 @@ final class PrefsCore {
   /// 最近一条替换管线（重载 / 叠加层进出，含镜像重放）跑完时。在管线里（某个镜像的
   /// 重放中）问，得到的是这条管线里就地跑的嵌套替换（镜像装上了作品会话之类）跑完时。
   Future<void> get settled =>
-      Zone.current[_pipelineZoneKey] == this ? _nested : _pipeline;
+      (Zone.current[_pipelineZoneKey] == this ? _nestedTail : _pipelineTail) ??
+      Future<void>.value();
 
-  Future<void> _nested = Future<void>.value();
+  Future<void>? _nestedTail;
 
   Future<void> _serial(Future<void> Function() body) {
     // 管线里的镜像再触发装载 / 叠加层进出时就地跑，不排到自己后面等自己。
     if (Zone.current[_pipelineZoneKey] == this) {
       final Future<void> run = body();
-      final Future<void> previous = _nested;
-      _nested = previous.then((_) => run).catchError((Object _) {});
+      final Future<void>? previous = _nestedTail;
+      final Future<void> tail =
+          (previous == null ? run : previous.then((_) => run)).catchError(
+            (Object _) {},
+          );
+      _nestedTail = tail;
+      unawaited(
+        tail.whenComplete(() {
+          if (identical(_nestedTail, tail)) _nestedTail = null;
+        }),
+      );
       return run;
     }
-    final Future<void> run = _pipeline.then(
-      (_) => runZoned(
-        body,
-        zoneValues: <Object?, Object?>{_pipelineZoneKey: this},
-      ),
+    Future<void> start() =>
+        runZoned(body, zoneValues: <Object?, Object?>{_pipelineZoneKey: this});
+    final Future<void>? previous = _pipelineTail;
+    // 空闲时也隔一个微任务再起跑（调用方——叠加层的 notifyListeners——先走完），但那个
+    // 微任务属于调用方当前的 zone。
+    final Future<void> run = previous == null
+        ? Future<void>.microtask(start)
+        : previous.then((_) => start());
+    final Future<void> tail = run.catchError((Object _) {});
+    _pipelineTail = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_pipelineTail, tail)) _pipelineTail = null;
+      }),
     );
-    _pipeline = run.catchError((Object _) {});
     return run;
   }
 

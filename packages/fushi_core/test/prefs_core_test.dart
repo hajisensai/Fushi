@@ -423,6 +423,47 @@ void main() {
     });
   });
 
+  test('seedRows 只并入：没提到的键不动，也不落库', () {
+    final List<String> changed = <String>[];
+    core
+      ..addChangeListener(changed.addAll)
+      ..seedRows(<String, String>{'theme': _enc('dark'), 'x': _enc(1)});
+    expect(core.rawOf('theme'), _enc('dark'));
+    expect(core.rawOf('x'), _enc(1));
+    expect(core.get(_size), 18, reason: '同一连接上别的视图的值不被抹掉');
+    expect(changed, <String>['theme', 'x']);
+    expect(backing.rows.containsKey('x'), isFalse);
+  });
+
+  test('空闲时起一条管线不接在上一条留下的 Future 后面（跨 zone 也能起跑）', () async {
+    // 上一条管线在一个「微任务要人推才走」的 zone 里跑完（widget 测试的 fake-async zone
+    // 就是这样）。Future 的回调调度归它出生的 zone 管：下一条要是 `.then` 在上一条留下的
+    // Future 后面，从别的 zone 发起时就得等那个 zone 再转一次——没人推就永远起不来。
+    final List<void Function()> held = <void Function()>[];
+    bool firstDone = false;
+    runZoned(
+      () => unawaited(core.load().then((_) => firstDone = true)),
+      zoneSpecification: ZoneSpecification(
+        scheduleMicrotask:
+            (Zone self, ZoneDelegate parent, Zone zone, void Function() f) =>
+                held.add(f),
+      ),
+    );
+    for (int i = 0; i < 200 && !(firstDone && held.isEmpty); i++) {
+      while (held.isNotEmpty) {
+        held.removeAt(0)();
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(firstDone, isTrue);
+
+    // 那个 zone 从此不再转；从这里发起的下一条照样跑完。
+    backing.rows['theme'] = _enc('dark');
+    await core.load().timeout(const Duration(seconds: 5));
+    expect(core.rawOf('theme'), _enc('dark'));
+    expect(held, isEmpty);
+  });
+
   test('只读快照：读照常，写一律抛', () {
     final PrefsCore fixed = PrefsCore.fixed(<String, String>{
       'font_size': _enc(12),

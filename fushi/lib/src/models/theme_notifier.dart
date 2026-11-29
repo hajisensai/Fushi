@@ -2072,12 +2072,12 @@ class ThemeNotifier extends ChangeNotifier {
     }
   }
 
-  /// 把一份现成的整表快照当作已装载的偏好（[PrefsCore.adoptSnapshot]），再跑载入期的归一。
-  /// 只喂一份固定偏好的宿主（测试、还没读过表的旁路）用；app 启动时偏好已经装载，走
+  /// 把几行现成的偏好并进连接的缓存（[PrefsCore.seedRows]：没提到的键不动），再跑载入期
+  /// 的归一。只喂几行固定偏好的宿主（测试）用；app 启动时偏好已经装载，走
   /// [onPreferencesLoaded]。
   void loadFromPrefsSnapshot(Map<String, String> snapshot) {
     _ensureWritable('loadFromPrefsSnapshot');
-    _core.adoptSnapshot(snapshot);
+    _core.seedRows(snapshot);
     onPreferencesLoaded();
   }
 
