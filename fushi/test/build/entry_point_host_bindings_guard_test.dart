@@ -55,10 +55,14 @@ void main() {
       'scratch session lock', () {
     final Directory tmp = Directory.systemTemp.createTempSync('entry_claim_');
     debugScratchRootOverride = Directory(p.join(tmp.path, 'scratch'));
+    // 引擎装配一个 isolate 只能装一次（flutter_test_config 已经装过）：先卸下，测完装回。
+    resetEngineBindings();
     addTearDown(() {
       debugReleaseScratchSession();
       debugScratchRootOverride = null;
       tmp.deleteSync(recursive: true);
+      resetEngineBindings();
+      installEngineHostBindings();
     });
 
     installEntryPointHostBindings();

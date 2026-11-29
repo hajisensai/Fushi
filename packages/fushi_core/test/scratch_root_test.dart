@@ -201,27 +201,41 @@ void main() {
       expect(a.path, isNot(b.path));
     });
 
-    test('第三方删会话目录：Windows 上锁着删不掉；POSIX 上删掉后再取会重新认领、仍被锁着', () {
+    // 用例体里不判平台：dist_test 的排布器（tool/test_flow/dist_plan.dart）见到平台判断
+    // 就把整个文件只排到那个平台上，POSIX 路径就没人跑了。按平台不同的断言拆成带
+    // `testOn:` 的单条用例。
+    test('第三方删会话目录：删掉后再取会重新认领、仍被锁着', () {
       claimScratchSession();
       final String own = scratchSessionDirectory().path;
       File(p.join(own, 'inflight.bin')).writeAsBytesSync(<int>[1]);
-      Object? error;
       try {
         Directory(own).deleteSync(recursive: true);
-      } on FileSystemException catch (e) {
-        error = e;
-      }
-      if (Platform.isWindows) {
-        expect(error, isNotNull, reason: '锁着的目录不共享删除');
-        expect(Directory(own).existsSync(), isTrue);
-      } else {
-        expect(Directory(own).existsSync(), isFalse);
+      } on FileSystemException {
+        // Windows：锁着的目录不共享删除（下一条用例单独钉住）。
       }
       expect(scratchSessionDirectory().path, own);
       expect(Directory(own).existsSync(), isTrue);
       expect(lockedHere(own), isTrue);
       expect(entriesOf(scratchSessionName()), <String>[scratchSessionName()]);
     });
+
+    test('Windows：锁着的会话目录删不掉', () {
+      claimScratchSession();
+      final String own = scratchSessionDirectory().path;
+      expect(
+        () => Directory(own).deleteSync(recursive: true),
+        throwsA(isA<FileSystemException>()),
+        reason: '锁着的目录不共享删除',
+      );
+      expect(Directory(own).existsSync(), isTrue);
+    }, testOn: 'windows');
+
+    test('POSIX：第三方能整个删掉会话目录（所以持有方要按锁身份核对）', () {
+      claimScratchSession();
+      final String own = scratchSessionDirectory().path;
+      Directory(own).deleteSync(recursive: true);
+      expect(Directory(own).existsSync(), isFalse);
+    }, testOn: '!windows');
 
     test('判定：自己的在用；没人锁着的目录、只剩临时名的、旧布局的残留文件都已死', () {
       claimScratchSession();
@@ -464,7 +478,6 @@ void main() {
           } on FileSystemException {
             // Windows：目录本身被锁着。
           }
-          expect(Directory(dir).existsSync(), Platform.isWindows);
           // 别的进程（这里）的清扫：不回收活会话。
           expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
           // 持有方照常再用会话：同一个目录，仍被它锁着，只有一个会话、没有临时名残留。

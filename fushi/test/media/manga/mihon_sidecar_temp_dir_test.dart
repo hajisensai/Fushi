@@ -109,30 +109,33 @@ void main() {
 
   // 复审发现（同类）：以前「目录旁的锁文件不在 = 孤儿」，第三方删掉锁文件（POSIX unlink
   // 不受锁阻拦）后下一次清扫会删掉正在跑的 JVM 的目录。
-  test('第三方删活目录：Windows 上删不掉；清扫从不删还锁着的目录', () async {
+  // 按平台拆成两条带 `testOn:` 的用例，不在用例体里判平台：dist_test 的排布器
+  // （tool/test_flow/dist_plan.dart）见到用例体里的平台判断就把整个文件只排到那个平台上。
+  test('第三方删活目录（Windows）：删不掉；清扫从不删还锁着的目录', () async {
     final MihonSidecarTempDir tmp = await MihonSidecarTempDir.create(data);
     addTearDown(tmp.release);
     File(p.join(tmp.directory.path, 'NanoHTTPD-1')).writeAsBytesSync(<int>[1]);
-    Object? error;
-    try {
-      tmp.directory.deleteSync(recursive: true);
-    } on FileSystemException catch (e) {
-      error = e;
-    }
-    if (Platform.isWindows) {
-      expect(error, isNotNull, reason: '锁着的目录不共享删除');
-      expect(tmp.directory.existsSync(), isTrue);
-      await MihonSidecarTempDir.sweepStale(root());
-      expect(tmp.directory.existsSync(), isTrue);
-      expect(lockedHere(tmp.directory.path), isTrue);
-    } else {
-      // POSIX：删掉的是目录本身（连同 JVM 的在途文件），不存在「只剩目录、锁没了」的
-      // 中间态，清扫也就没有可误删的东西。
-      expect(tmp.directory.existsSync(), isFalse);
-      await MihonSidecarTempDir.sweepStale(root());
-      expect(root().listSync(), isEmpty);
-    }
-  });
+    expect(
+      () => tmp.directory.deleteSync(recursive: true),
+      throwsA(isA<FileSystemException>()),
+      reason: '锁着的目录不共享删除',
+    );
+    expect(tmp.directory.existsSync(), isTrue);
+    await MihonSidecarTempDir.sweepStale(root());
+    expect(tmp.directory.existsSync(), isTrue);
+    expect(lockedHere(tmp.directory.path), isTrue);
+  }, testOn: 'windows');
+
+  test('第三方删活目录（POSIX）：删掉的是目录本身，清扫没有可误删的东西', () async {
+    final MihonSidecarTempDir tmp = await MihonSidecarTempDir.create(data);
+    addTearDown(tmp.release);
+    File(p.join(tmp.directory.path, 'NanoHTTPD-1')).writeAsBytesSync(<int>[1]);
+    // 连同 JVM 的在途文件一起没了，不存在「只剩目录、锁没了」的中间态。
+    tmp.directory.deleteSync(recursive: true);
+    expect(tmp.directory.existsSync(), isFalse);
+    await MihonSidecarTempDir.sweepStale(root());
+    expect(root().listSync(), isEmpty);
+  }, testOn: '!windows');
 
   test('桌面 runtime 把 JVM 临时目录交给 MihonSidecarTempDir，并在进程退出时释放', () {
     final String source = maskComments(
