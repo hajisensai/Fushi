@@ -223,11 +223,20 @@ class PendingMineRelay {
     for (final MapEntry<String, AssetEntry> e in entries.entries) {
       if (!e.key.startsWith(_claimPrefix) || e.key == _myClaim) continue;
       try {
-        final Object? json = await assets.getJsonAsset(e.value.id);
-        if (json is! Map) continue;
-        final Object? id = json['deviceId'];
-        final int at = (json['claimedAt'] as num?)?.toInt() ?? 0;
-        if (id is String && id.isNotEmpty && at > bestAt) {
+        final ({String? id, int at})? claim = await assets.readJsonAsset(
+          e.value.id,
+          (Object? json) {
+            if (json is! Map) return (id: null, at: 0);
+            final Object? id = json['deviceId'];
+            return (
+              id: id is String ? id : null,
+              at: (json['claimedAt'] as num?)?.toInt() ?? 0,
+            );
+          },
+        );
+        final String? id = claim?.id;
+        final int at = claim?.at ?? 0;
+        if (id != null && id.isNotEmpty && at > bestAt) {
           best = id;
           bestAt = at;
         }
@@ -338,22 +347,19 @@ class PendingMineRelay {
       });
 
   Future<bool> _receive(SyncAssetStore assets, String id, AssetEntry e) async {
-    final Object? json = await assets.getJsonAsset(e.id);
-    if (json is! Map) return false;
-    final Object? payload = json['payload'];
-    final Object? origin = json['originDeviceId'];
-    final Object? expression = json['expression'];
-    if (payload is! Map || origin is! String || expression is! String) {
-      return false;
-    }
-    if (origin == _deviceId) return false;
+    final ({_RelayedMine? mine})? read = await assets.readJsonAsset(
+      e.id,
+      (Object? json) => (mine: _RelayedMine.parse(json)),
+    );
+    final _RelayedMine? mine = read?.mine;
+    if (mine == null || mine.origin == _deviceId) return false;
     return _store.insertRemote(
       id: id,
-      createdAt: (json['createdAt'] as num?)?.toInt() ?? _clock(),
-      expression: expression,
-      reading: json['reading'] as String? ?? '',
-      originDeviceId: origin,
-      payloadJson: jsonEncode(payload),
+      createdAt: mine.createdAt ?? _clock(),
+      expression: mine.expression,
+      reading: mine.reading,
+      originDeviceId: mine.origin,
+      payloadJson: mine.payloadJson,
     );
   }
 
@@ -379,3 +385,39 @@ class PendingMineRelay {
 }
 
 enum _Step { none, uploaded, acknowledged }
+
+/// 中继目录里一条待落地记录（`<id>.json`）解析后的形状。远端文件只在 [parse] 里取值
+/// （经 `SyncAssetJson.readJsonAsset` 的形状边界）。
+final class _RelayedMine {
+  const _RelayedMine({
+    required this.origin,
+    required this.expression,
+    required this.reading,
+    required this.createdAt,
+    required this.payloadJson,
+  });
+
+  final String origin;
+  final String expression;
+  final String reading;
+  final int? createdAt;
+  final String payloadJson;
+
+  /// 缺 `payload` / `originDeviceId` / `expression` → null（不是本协议的记录）。
+  static _RelayedMine? parse(Object? json) {
+    if (json is! Map) return null;
+    final Object? payload = json['payload'];
+    final Object? origin = json['originDeviceId'];
+    final Object? expression = json['expression'];
+    if (payload is! Map || origin is! String || expression is! String) {
+      return null;
+    }
+    return _RelayedMine(
+      origin: origin,
+      expression: expression,
+      reading: json['reading'] as String? ?? '',
+      createdAt: (json['createdAt'] as num?)?.toInt(),
+      payloadJson: jsonEncode(payload),
+    );
+  }
+}

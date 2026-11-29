@@ -19,10 +19,10 @@ import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 /// 4. 互联 client 的传输只有 `InterconnectHostChannel` 一份（按**文件内容**在整个
 ///    `fushi/lib` 里查，不按文件名）；能力表只有它那一份缓存；`liveLibrary` 能力位只在
 ///    `HostCapability` 一处解析。
-/// 5. 互联 host 回的 JSON 只在后端的 `_readRemoteJson` 一处解码。取值的约束在类型上：
-///    解码结果只交给 `parse` 回调、回调整段跑在 `_remoteShape` 里（形状不符定型成
-///    `FormatException`，不以 `TypeError` 冲出同步）；`_HostReply` 没有返回解码结果本身的
-///    方法，端点拿不到回调之外的对端数据——这一半由编译器守，这里只守「一处解码」。
+///
+/// 远端 JSON 只在形状边界里取值（互联 host 应答只在 `_decodeRemoteJson` 解码、结果只交给
+/// `parseRemoteJson`，取值入口不交出原始 JSON）不在这里守：按已解析元素与推断类型由
+/// fushi_lints 规则 `fushi_remote_json_parse` 判。
 void main() {
   // 类型判定的全部写法：`is` / `is!` / `as`、对象模式 `InterconnectSyncBackend()` /
   // `InterconnectSyncBackend(:…)`、`case [final] InterconnectSyncBackend x`、
@@ -354,25 +354,6 @@ void main() {
         reason: '${e.key}：路径定义在引擎的同步协议层',
       );
     }
-  });
-
-  // 对端数据是不可信输入：解码与取值只在 `_readRemoteJson` / `_remoteShape` 定型成
-  // FormatException。别处再写 `jsonDecode(...) as Map` 就会在老 host / 反代错误页上以
-  // TypeError（Error）冲出整轮同步——错误边界只收 Exception。
-  test('互联 host 回的 JSON 只在一处解码', () {
-    final RegExp decode = RegExp(r'\bjsonDecode\(|\bjson\.decode\(');
-    final Map<String, int> hits = <String, int>{
-      for (final File f in <File>[
-        File('lib/src/sync/interconnect_sync_backend.dart'),
-        ...dartFilesUnder('lib/src/sync/interconnect_sync_backend'),
-      ])
-        if (decode.hasMatch(codeOf(f)))
-          rel(f): decode.allMatches(codeOf(f)).length,
-    };
-    expect(hits, <String, int>{
-      // `_readRemoteJson`（「不是 JSON 就当没有」版 `_tryReadRemoteJson` 也经它）。
-      'lib/src/sync/interconnect_sync_backend.dart': 1,
-    });
   });
 
   test('轻量路径是同一张登记表上的另一份选集', () {

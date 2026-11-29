@@ -53,14 +53,13 @@ extension _SyncOrchestratorMediaLinks on SyncOrchestrator {
     for (final AssetEntry e in manifests) {
       final bool isOwn = e.name == ownName;
       try {
-        final Object? json = await _readManifestJson(
-          SyncOrchestrator._kMediaLinksMirror,
-          e,
-        );
-        if (json == null) {
-          throw const FormatException('unreadable (null decode)');
-        }
-        final MediaLinkManifest m = MediaLinkManifest.fromJson(json);
+        final MediaLinkManifest m =
+            await _readManifestJson(
+              SyncOrchestrator._kMediaLinksMirror,
+              e,
+              MediaLinkManifest.fromJson,
+            ) ??
+            (throw const FormatException('unreadable (null decode)'));
         peers.add(m);
         if (isOwn) {
           ownExists = true;

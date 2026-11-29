@@ -56,6 +56,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart'
     show SrsChangePoll, kSrsSyncStatusPath;
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -1460,10 +1461,20 @@ abstract class _InterconnectSession extends SyncRemote
     return AssetEntry(id: path, name: name);
   }
 
+  /// 资产层的 JSON 读取原语（[SyncAssetStore.getJsonAsset]）：解码后的文档只交给
+  /// `SyncAssetJson.readJsonAsset` 的解析回调（fushi_lints `fushi_remote_json_parse`）。
   @override
   Future<Object?> getJsonAsset(String assetId) async {
     await _ensureResolved();
-    return _dav.downloadJson(assetId);
+    return _decodeRemoteJson(
+      utf8.decode(
+        await _dav.downloadBytes(
+          assetId,
+          maxBytes: WebDavOps.maxJsonDownloadSize,
+        ),
+      ),
+      'GET ${Uri.tryParse(assetId)?.path ?? assetId}',
+    );
   }
 
   @override
@@ -2013,31 +2024,34 @@ final class _HostRequest {
   }
 }
 
-/// 互联 host 回的 JSON 的**唯一**解码点（`sync_remote_channel_guard_test.dart` 钉住：
-/// 本文件与 `interconnect_sync_backend/` 下只有这一处 `jsonDecode`）。
+/// 互联 host 回的 JSON 的**唯一**解码点：本库里 `dart:convert` 的解码只许出现在这里，
+/// 结果只许直接交给形状边界 [parseRemoteJson]（[_readRemoteJson]）或作为资产层原语
+/// [InterconnectSyncBackend.getJsonAsset] 的返回值（消费方经
+/// `SyncAssetJson.readJsonAsset` 解析）——fushi_lints `fushi_remote_json_parse` 按已解析
+/// 元素钉住。不是 JSON → [FormatException]（带端点）。
+Object? _decodeRemoteJson(String text, String context) {
+  try {
+    return jsonDecode(text);
+  } on FormatException catch (e) {
+    throw FormatException('$context: response is not JSON (${e.message})');
+  }
+}
+
+/// 解码 host 应答并交给 [parse]（`fromJson` 一类）。
 ///
 /// 对端数据是不可信输入：版本偏差、反代回的 200 错误页、别的设备写坏的文件都可能
 /// 让它不是 JSON 或形状不对。那不是本机的程序错误——解码与取值一律定型成
 /// [FormatException]（带端点），由同步错误边界按「这个维度失败」处理，其余维度照常；
 /// 绝不能以 `TypeError` / `NoSuchMethodError`（`Error`）的形式冲出整轮同步。
 ///
-/// 机制在类型上：解码结果**只**交给 [parse]，而 [parse] 整段跑在 [_remoteShape] 里。
-/// 没有返回「解码结果本身」的入口（以前 `_HostReply.json()` 回 `Object?`，端点在回调
-/// 外下标 + `as`，字段类型不符照样以 `TypeError` 冲出），端点代码拿不到回调之外的
-/// 对端数据。
+/// 机制在类型上：解码结果**只**交给 [parse]，而 [parse] 整段跑在形状边界
+/// [parseRemoteJson] 里；[parse] 的结果类型不得是原始 JSON（恒等回调会把文档原样带出
+/// 边界），由 fushi_lints `fushi_remote_json_parse` 按推断出的类型实参钉住。
 T _readRemoteJson<T>(
   String text,
   String context,
   T Function(Object? json) parse,
-) {
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(text);
-  } on FormatException catch (e) {
-    throw FormatException('$context: response is not JSON (${e.message})');
-  }
-  return _remoteShape(context, () => parse(decoded));
-}
+) => parseRemoteJson(context, _decodeRemoteJson(text, context), parse);
 
 /// [_readRemoteJson] 的「不是 JSON / 形状不符就当没有」版（回执 / 可选应答体）。
 T? _tryReadRemoteJson<T>(String text, T? Function(Object? json) parse) {
@@ -2045,22 +2059,6 @@ T? _tryReadRemoteJson<T>(String text, T? Function(Object? json) parse) {
     return _readRemoteJson<T?>(text, 'optional response', parse);
   } on FormatException {
     return null;
-  }
-}
-
-/// 跑 [parse]；对端数据形状不符（裸转型失败、对 `dynamic` 值的调用落空）定型成
-/// [FormatException]。只由 [_readRemoteJson] 调用。
-T _remoteShape<T>(String context, T Function() parse) {
-  try {
-    return parse();
-    // 这里接的正是「不可信远端数据形状不符」这一类，不是程序错误：[parse] 里只有
-    // 对解码结果的取值。
-    // ignore: avoid_catching_errors
-  } on TypeError catch (e) {
-    throw FormatException('$context: unexpected response shape ($e)');
-    // ignore: avoid_catching_errors
-  } on NoSuchMethodError catch (e) {
-    throw FormatException('$context: unexpected response shape ($e)');
   }
 }
 
@@ -2191,17 +2189,6 @@ final class _InterconnectDav implements DavPathOps {
     }
     return res.bodyBytes;
   }
-
-  // 资产层的契约（[SyncAssetStore.getJsonAsset]，与 WebDAV / 云后端同一个）就是交回
-  // 解码后的文档本身，由各资产的消费方按自己的形状解析；这里只负责「不是 JSON →
-  // FormatException」。
-  Future<dynamic> downloadJson(String fileId) async => _readRemoteJson(
-    utf8.decode(
-      await downloadBytes(fileId, maxBytes: WebDavOps.maxJsonDownloadSize),
-    ),
-    'GET ${Uri.tryParse(fileId)?.path ?? fileId}',
-    (Object? document) => document,
-  );
 
   @override
   Future<void> putBytes(

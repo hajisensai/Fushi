@@ -73,6 +73,7 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
@@ -982,32 +983,38 @@ class SyncOrchestrator {
   /// 版本标记（revision 为 null）时不缓存，行为与改动前一致。
   final AggregatePeerSnapshotCache _manifestMirror;
 
-  /// 读一份 per-device 清单的 JSON：版本没变读镜像，否则下载并更新镜像。
-  /// 下载失败 / 读回 null 的语义与直接 `getJsonAsset` 完全相同（照抛 / 照返 null）。
+  /// 读一份 per-device 清单并按 [parse] 解析：版本没变读镜像，否则下载并更新镜像。
+  /// 下载失败 / 读回 null 的语义与 `readJsonAsset` 完全相同（照抛 / 照返 null）；
+  /// 形状不符 → [FormatException]（[parseRemoteJson]）。
   ///
   /// 镜像存的是 UTF-8 JSON 字节（[AggregatePeerSnapshotCache] 是字节级的）；清单是
-  /// 每台设备一份的小文件，这里仍走 `getJsonAsset`，命中时就地解码。镜像解不开
+  /// 每台设备一份的小文件，这里仍走 JSON 资产读取，命中时就地解码。镜像解不开
   /// （坏文件）当未命中，照常下载覆盖。
-  Future<Object?> _readManifestJson(String family, AssetEntry entry) async {
+  Future<T?> _readManifestJson<T extends Object>(
+    String family,
+    AssetEntry entry,
+    T Function(Object? json) parse,
+  ) async {
     final String channel = '${_scope.id}.$family';
+    final String context = '$family manifest ${entry.name}';
     final Uint8List? mirrored = await _manifestMirror.read(channel, entry);
     if (mirrored != null) {
+      Object? json;
       try {
-        final Object? json = jsonDecode(utf8.decode(mirrored));
-        if (json != null) return json;
+        json = jsonDecode(utf8.decode(mirrored));
       } on FormatException {
-        // 坏镜像：下面重新下载并覆盖。
+        json = null; // 坏镜像：下面重新下载并覆盖。
       }
+      if (json != null) return parseRemoteJson(context, json, parse);
     }
-    final Object? json = await _backend.getJsonAsset(entry.id);
-    if (json != null) {
-      await _manifestMirror.write(
-        channel,
-        entry,
-        utf8.encode(jsonEncode(json)),
-      );
-    }
-    return json;
+    Uint8List? fresh;
+    final T? value = await _backend.readJsonAsset(entry.id, (Object? json) {
+      fresh = utf8.encode(jsonEncode(json));
+      return parse(json);
+    });
+    final Uint8List? bytes = fresh;
+    if (bytes != null) await _manifestMirror.write(channel, entry, bytes);
+    return value;
   }
 
   /// 删掉 [family] 下远端已不存在的清单镜像。
@@ -1382,11 +1389,13 @@ class SyncOrchestrator {
         legacySingle = e; // 记下旧单文件，吸收其知识后删除（finding 1）。
       }
       try {
-        final Object? json = await _readManifestJson(_kCollectionsMirror, e);
-        if (json == null) {
-          throw const FormatException('unreadable (null decode)');
-        }
-        final CollectionManifest m = CollectionManifest.fromJson(json);
+        final CollectionManifest m =
+            await _readManifestJson(
+              _kCollectionsMirror,
+              e,
+              CollectionManifest.fromJson,
+            ) ??
+            (throw const FormatException('unreadable (null decode)'));
         peers.add(m);
         if (isOwn) {
           ownExists = true;
@@ -1657,10 +1666,14 @@ class SyncOrchestrator {
       await _retainManifestMirror(_kTombstoneBundleMirror, bundleEntries);
       for (final AssetEntry b in bundleEntries) {
         final bool isOwn = b.name == ownBundleName;
-        Object? json;
+        ({DeletionTombstoneBundle? bundle})? read;
         try {
-          json = await _readManifestJson(_kTombstoneBundleMirror, b);
-          if (json == null) {
+          read = await _readManifestJson(
+            _kTombstoneBundleMirror,
+            b,
+            (Object? json) => (bundle: DeletionTombstoneBundle.tryParse(json)),
+          );
+          if (read == null) {
             _noteDimensionError(
               report,
               'deletion tombstone bundle "${b.name}" unreadable',
@@ -1668,21 +1681,20 @@ class SyncOrchestrator {
             );
           }
         } catch (err) {
-          json = null;
+          read = null;
           _noteDimensionError(
             report,
             'deletion tombstone bundle "${b.name}" unreadable',
             err,
           );
         }
-        if (json == null) {
+        if (read == null) {
           scanComplete = false;
           readFailures++;
           if (isOwn) ownBundleWritable = false;
           continue;
         }
-        final DeletionTombstoneBundle? parsed =
-            DeletionTombstoneBundle.tryParse(json);
+        final DeletionTombstoneBundle? parsed = read.bundle;
         if (parsed == null) {
           // 永久坏文件（同逐条标记的 malformed 口径：不扣基线）。自己的那份坏了就由
           // 本轮重写覆盖。
@@ -1728,9 +1740,12 @@ class SyncOrchestrator {
         continue;
       }
       markerReads++;
-      Object? json;
+      ({({String mediaType, String itemKey, int deletedAt})? parsed})? read;
       try {
-        json = await _backend.getJsonAsset(e.id);
+        read = await _backend.readJsonAsset(
+          e.id,
+          (Object? json) => (parsed: parseDeletionTombstoneJson(json)),
+        );
       } catch (err) {
         scanComplete = false;
         readFailures++;
@@ -1741,7 +1756,7 @@ class SyncOrchestrator {
         );
         continue;
       }
-      if (json == null) {
+      if (read == null) {
         // listChildren 刚列到它、读回来却是空：要么本轮被对端删了（下轮不再列出，
         // 自愈），要么后端把读失败映射成了 null 而不是抛（[SftpSyncBackend
         // .getJsonAsset] 就是这样吞 SyncBackendError 的）。两种都不是「已观测」，
@@ -1755,7 +1770,8 @@ class SyncOrchestrator {
         );
         continue;
       }
-      final parsed = parseDeletionTombstoneJson(json);
+      final ({String mediaType, String itemKey, int deletedAt})? parsed =
+          read.parsed;
       if (parsed == null) {
         // 读到了但内容不合法（截断上传 / 非本协议文件）。这是**永久**状态，重试不会
         // 变好，故不置 scanComplete=false（否则基线被一个坏文件永久钉死，用户每轮
@@ -1943,11 +1959,12 @@ class SyncOrchestrator {
     RemoteVideoManifest remote = RemoteVideoManifest.empty;
     String? remoteCanonical;
     if (manifestAsset != null) {
-      final Object? json = await _readManifestJson(
+      final RemoteVideoManifest? read = await _readManifestJson(
         _kVideoManifestMirror,
         manifestAsset,
+        RemoteVideoManifest.fromJson,
       );
-      if (json == null) {
+      if (read == null) {
         // 清单资产存在但读不出（getJsonAsset 返 null = 下载失败/损坏）：本轮**跳过
         // 视频上传 + 清单回写**并 return（finding 3）。若照传：远端 = 空清单 →
         // priorEntry 恒 null → 每个视频每轮都判「远端无同尺寸」全量重传（无幂等判据的
@@ -1959,7 +1976,7 @@ class SyncOrchestrator {
         );
         return;
       }
-      remote = RemoteVideoManifest.fromJson(json);
+      remote = read;
       remoteCanonical = remote.canonicalJson();
     }
 
@@ -2797,9 +2814,9 @@ Future<void> _applyRemoteBookFolderTags(
     }
   }
   if (sidecar == null) return;
-  final Object? json = await backend.getJsonAsset(sidecar.id);
-  final ({Map<String, int> addedAt, Map<String, int> tombstones}) parsed =
-      parseTagSidecar(json);
+  final ({Map<String, int> addedAt, Map<String, int> tombstones})? parsed =
+      await backend.readJsonAsset(sidecar.id, parseTagSidecar);
+  if (parsed == null) return;
   if (parsed.addedAt.isEmpty && parsed.tombstones.isEmpty) return;
   await db.mergeRemoteBookTags(
     bookKey,
@@ -2825,10 +2842,9 @@ Future<void> _applyRemoteBookFolderCss(
     }
   }
   if (sidecar == null) return;
-  final Object? json = await backend.getJsonAsset(sidecar.id);
-  final Map<String, ({String content, bool deleted, int updatedAt})> remote =
-      parseBookCssSidecar(json);
-  if (remote.isEmpty) return;
+  final Map<String, ({String content, bool deleted, int updatedAt})>? remote =
+      await backend.readJsonAsset(sidecar.id, parseBookCssSidecar);
+  if (remote == null || remote.isEmpty) return;
   // v82：DB 键 = 书 uid（云端文件夹身份仍是 title 派生 bookKey）。书不在库
   // （wire 有 sidecar 但本地没这本书）安全跳过——沿用「反查不到就不落」语义。
   final EpubBookRow? book = await db.getEpubBook(bookKey);
@@ -2872,10 +2888,9 @@ Future<void> _applyRemoteMangaReaderOverride(
     }
   }
   if (sidecar == null) return;
-  final Object? json = await backend.getJsonAsset(sidecar.id);
-  final ({Map<String, Object?> overrides, int updatedAt, bool deleted}) parsed =
-      parseMangaReaderSidecar(json);
-  if (parsed.updatedAt < 0) return;
+  final ({Map<String, Object?> overrides, int updatedAt, bool deleted})?
+  parsed = await backend.readJsonAsset(sidecar.id, parseMangaReaderSidecar);
+  if (parsed == null || parsed.updatedAt < 0) return;
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   if (book == null ||
       book.uid.isEmpty ||

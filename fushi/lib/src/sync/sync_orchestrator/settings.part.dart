@@ -22,9 +22,9 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
     for (final AssetEntry e in await _backend.listChildren(ns)) {
       if (e.isFolder || !isSettingsSnapshotName(e.name)) continue;
       try {
-        final SettingsSnapshot s = SettingsSnapshot.fromJson(
-          await _backend.getJsonAsset(e.id),
-        );
+        final SettingsSnapshot s =
+            await _backend.readJsonAsset(e.id, SettingsSnapshot.fromJson) ??
+            (throw FormatException('settings snapshot "${e.name}" is empty'));
         if (e.name == ownName) {
           ownPrev = s;
         } else {

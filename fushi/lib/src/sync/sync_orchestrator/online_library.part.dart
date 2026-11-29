@@ -55,14 +55,13 @@ extension _SyncOrchestratorOnlineLibrary on SyncOrchestrator {
       _checkpoint();
       final bool isOwn = e.name == ownName;
       try {
-        final Object? json = await _readManifestJson(
-          SyncOrchestrator._kOnlineLibraryMirror,
-          e,
-        );
-        if (json == null) {
-          throw const FormatException('unreadable (null decode)');
-        }
-        final OnlineLibraryManifest m = OnlineLibraryManifest.fromJson(json);
+        final OnlineLibraryManifest m =
+            await _readManifestJson(
+              SyncOrchestrator._kOnlineLibraryMirror,
+              e,
+              OnlineLibraryManifest.fromJson,
+            ) ??
+            (throw const FormatException('unreadable (null decode)'));
         if (isOwn) {
           ownCanonical = m.canonicalJson();
         } else {

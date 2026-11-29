@@ -69,11 +69,13 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
       for (final AssetEntry e in manifests) {
         final String device = bookManifestDeviceOf(e.name)!;
         try {
-          final Object? json = await _readManifestJson(
-            SyncOrchestrator._kBookManifestMirror,
-            e,
-          );
-          final BookChangeManifest m = BookChangeManifest.fromJson(json);
+          final BookChangeManifest m =
+              await _readManifestJson(
+                SyncOrchestrator._kBookManifestMirror,
+                e,
+                BookChangeManifest.fromJson,
+              ) ??
+              BookChangeManifest.fromJson(null);
           if (device == deviceId) {
             ownHash = m.contentHash();
           } else {

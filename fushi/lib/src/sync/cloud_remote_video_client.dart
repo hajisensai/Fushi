@@ -77,9 +77,11 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
       kSyncVideosManifestName,
     );
     if (asset == null) return const <RemoteVideoManifestEntry>[];
-    final Object? json = await backend.getJsonAsset(asset.id);
-    if (json == null) return const <RemoteVideoManifestEntry>[];
-    return RemoteVideoManifest.fromJson(json).videos;
+    return await backend.readJsonAsset(
+          asset.id,
+          (Object? json) => RemoteVideoManifest.fromJson(json).videos,
+        ) ??
+        const <RemoteVideoManifestEntry>[];
   }
 
   /// [RemoteVideoSource] 视图：把云清单条目适配成库页主网格消费的 [RemoteVideoInfo]。
