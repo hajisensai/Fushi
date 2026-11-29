@@ -105,6 +105,23 @@ const String _hardeningStartScript = '''
   out.openNavigated = location.href !== before;
   var o = Object.getOwnPropertyDescriptor(window, 'open');
   out.openLocked = !!o && o.writable === false;
+  out.capabilityArmed = window.__fushiSrsCapabilityArmed === true;
+  var g = Object.getOwnPropertyDescriptor(window, '__fushiSrsGated');
+  out.gateLocked = !!g && g.writable === false && g.configurable === false;
+  try {
+    out.gatedWithoutGesture = window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://example.invalid/'});
+  } catch (e) { out.gatedWithoutGesture = 'throw ' + e; }
+  var secret = '__SECRET__';
+  out.secretKnown = secret.length === 32;
+  out.secretInDom = document.documentElement.outerHTML.indexOf(secret) >= 0;
+  fetch(location.href).then(function(r){ return r.text(); })
+    .then(function(t){ out.secretInShellFetch = t.indexOf(secret) >= 0; },
+      function(e){ out.secretInShellFetch = 'fetch error ' + e; });
+  out.swRegister = 'none';
+  if (navigator.serviceWorker && navigator.serviceWorker.register) {
+    navigator.serviceWorker.register('sw.js').then(function(){ out.swRegister = 'registered'; },
+      function(e){ out.swRegister = 'rejected'; });
+  }
   var img = document.images[0];
   window.__probeHardening = out;
   if (!img) { out.range = 'no image'; return JSON.stringify(out); }
@@ -291,7 +308,12 @@ void main() {
         }
         String hardening = '';
         try {
-          await controller?.evaluateJavascript(source: _hardeningStartScript);
+          await controller?.evaluateJavascript(
+            source: _hardeningStartScript.replaceAll(
+              '__SECRET__',
+              SrsWebCardFace.debugCapabilitySecret ?? '',
+            ),
+          );
           final Stopwatch wait = Stopwatch()..start();
           while (wait.elapsed < const Duration(seconds: 2)) {
             await tester.pump(const Duration(milliseconds: 100));

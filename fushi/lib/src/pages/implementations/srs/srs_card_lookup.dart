@@ -790,7 +790,12 @@ const String kSrsCardLookupScript =
   }
   function send(o){
     o.vw = window.innerWidth; o.vh = window.innerHeight;
-    try { window.flutter_inappwebview.callHandler('$kSrsGestureHandler', JSON.stringify(o)); } catch (e) {}
+    var s = JSON.stringify(o);
+    // 卡面里经能力网关转发（BUG-5638，手势 handler 只以秘密名字注册）；没有网关的宿主
+    // （浏览器标签页）照旧直调公开名。
+    var g = window.__fushiSrsGated;
+    if (typeof g === 'function') { g('$kSrsGestureHandler', s); return; }
+    try { window.flutter_inappwebview.callHandler('$kSrsGestureHandler', s); } catch (e) {}
   }
   function nowMs(){ return Date.now(); }
   var cur = null;      // 当前这一次按下

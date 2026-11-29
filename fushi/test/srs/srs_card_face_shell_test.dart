@@ -669,8 +669,8 @@ assert.equal(fire('click', {target: el('a', {href: 'https://evil.example/'}, p),
 assert.equal(fire('click', {target: el('a', {href: 'fushi://source?v=1&kind=book'}, p), isTrusted: false}), true);
 assert.equal(fire('click', {target: el('a', {href: 'entry://よほど'}, p), isTrusted: false}), true);
 assert.deepEqual(calls, [], '外链 / 来源 / 查词都不交宿主');
-assert.equal(fire('click', {target: el('a', {href: '#sec'}, p), isTrusted: false}), true);
-assert.equal(location.hash, 'sec', '页内锚点跳转不受影响（不出页面）');
+assert.equal(fire('click', {target: el('a', {href: '#sec'}, p), isTrusted: false}), false,
+  '页内锚点不拦：文档地址即外壳，fragment 由浏览器原生同文档跳转');
 fire('click', {target: el('a', {href: 'https://example.com/'}, p)});
 assert.deepEqual(calls, [['onSrsCardLink', {kind: 'external', href: 'https://example.com/'}]],
   '真实点按照常打开');

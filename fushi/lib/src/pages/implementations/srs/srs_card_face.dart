@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -66,6 +67,7 @@ import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -645,10 +647,9 @@ const String kSrsCardLinkScript =
 ''' +
     kSrsGlossImageLinkJs +
     kSrsUserActivatedJs +
+    kSrsGatedCallJs +
     r'''
-  function call(name, arg){
-    try { window.flutter_inappwebview.callHandler(name, arg); } catch (err) {}
-  }
+  function call(name, arg){ gatedCall(name, arg); }
   function baseText(root){
     var out = '';
     (function walk(node){
@@ -717,13 +718,12 @@ const String kSrsCardWindowOpenScript =
   if (window.__fushiSrsWindowOpen) return;
   window.__fushiSrsWindowOpen = true;
 $kSrsUserActivatedJs
+$kSrsGatedCallJs
   function open(url){
     var href = '';
     try { href = String(url == null ? '' : url).trim(); } catch (err) { href = ''; }
     if (/^https?:\\/\\//i.test(href) && userActivated(null)) {
-      try {
-        window.flutter_inappwebview.callHandler('$kSrsCardLinkHandler', {kind: 'external', href: href});
-      } catch (err) {}
+      gatedCall('$kSrsCardLinkHandler', {kind: 'external', href: href});
     }
     return null;
   }
@@ -786,10 +786,14 @@ const String kSrsEditSelectionHandler = 'onSrsEditSelection';
 /// 复习时编辑：页内选区变了（防抖 200 ms）且选中了文字时，把选中的文字与它是文档里第几处同样的文字
 /// （都去掉注音 `<rt>` / `<rp>` 与空白，与 Dart 侧 srsFieldMatchText 同口径）交给宿主。选区清空不报：
 /// 查词弹窗关掉时会清页内选区，宿主留着最后一次选中的文字。幂等：外壳重放时不重复挂。
-const String kSrsCardEditSelectionScript = r'''
+const String kSrsCardEditSelectionScript =
+    r'''
 (function () {
   if (window.__fushiSrsEditSel) return;
   window.__fushiSrsEditSel = true;
+''' +
+    kSrsGatedCallJs +
+    r'''
   var timer = null;
   function plain(range) {
     var f = range.cloneContents();
@@ -810,10 +814,7 @@ const String kSrsCardEditSelectionScript = r'''
     var prefix = plain(before);
     var occ = 0;
     for (var at = prefix.indexOf(text); at >= 0; at = prefix.indexOf(text, at + 1)) occ++;
-    try {
-      window.flutter_inappwebview.callHandler('onSrsEditSelection',
-        JSON.stringify({ text: text, occ: occ }));
-    } catch (e) {}
+    gatedCall('onSrsEditSelection', JSON.stringify({ text: text, occ: occ }));
   }
   document.addEventListener('selectionchange', function () {
     if (timer) clearTimeout(timer);
@@ -879,6 +880,7 @@ const String kSrsCardImageTapScript =
 ''' +
     kSrsGlossImageLinkJs +
     kSrsUserActivatedJs +
+    kSrsGatedCallJs +
     r'''
   document.addEventListener('click', function(e){
     if (e.button !== 0 || !userActivated(e)) return;
@@ -898,7 +900,7 @@ const String kSrsCardImageTapScript =
     if (!img) return;
     var src = img.currentSrc || img.src || '';
     if (!src) return;
-    try { window.flutter_inappwebview.callHandler('onSrsImageTap', src); } catch (err) {}
+    gatedCall('onSrsImageTap', src);
   });
 })();
 ''';
@@ -935,20 +937,57 @@ NavigationActionPolicy srsCardNavigationPolicy(
   return NavigationActionPolicy.CANCEL;
 }
 
-/// [keys] 的卡面键盘桥脚本（每次换内容后注入；生成器自带幂等守卫）。
-///
-/// 挂在 `window` 捕获阶段，并由外壳 `<head>` 先于卡片内容装好（[srsCardShellHtml]）：
-/// 卡片模板（导入的 Lapis 等）自己的 keydown 监听在它之后，截不走翻面 / 评分键
-/// （OO3O-3ljda：macOS 上点过卡面后 WKWebView 持有 first responder，按键只剩这条桥）。
-String srsCardFaceBridgeScript(List<String> keys) => webViewKeyBridgeScript(
-  handlerName: _kSrsBridgeHandler,
-  keys: keys,
-  forwardRepeats: false,
-  stopPropagation: true,
-  listenOnWindow: true,
-  // 卡面里的「展开全文」、词典折叠头：Tab / 手柄移上去后 Enter / 空格归控件自己。
-  yieldActivationToKeyboardFocus: true,
+/// 卡面的能力网关（BUG-5638，[WebViewBridgeCapability]）：敏感 handler 只以秘密名字注册，
+/// 页内脚本经 `window.__fushiSrsGated(基名, 参数)` 转发，网关按真实用户输入放行。
+const String kSrsCardGateGlobal = '__fushiSrsGated';
+
+/// 卡面键盘桥的 token 表入口（网关闭包里的键盘桥，见 [srsCardBridgeKeysScript]）。
+const String kSrsCardKeysGlobal = '__fushiSrsSetBridgeKeys';
+
+/// 网关装好的标记（集成探针读它）。
+const String kSrsCardCapabilityArmedGlobal = '__fushiSrsCapabilityArmed';
+
+/// 经网关可调的卡面 handler 与各自要求的用户输入。外部打开（链接外链 / `window.open` /
+/// 来源链接）每次激活放行一次；手势回报、选区编辑、点图要最近有真实输入。键盘桥
+/// （[_kSrsBridgeHandler]）在网关闭包里直接监听 trusted keydown，不经这张表。
+const Map<String, WebViewBridgeGate> kSrsCardGates =
+    <String, WebViewBridgeGate>{
+      kSrsCardLinkHandler: WebViewBridgeGate.activationIfExternal,
+      kSrsSourceLinkHandler: WebViewBridgeGate.activation,
+      kSrsImageTapHandler: WebViewBridgeGate.recentInput,
+      kSrsEditSelectionHandler: WebViewBridgeGate.recentInput,
+      kSrsGestureHandler: WebViewBridgeGate.recentInput,
+    };
+
+/// 页内脚本的 `gatedCall(name, arg)`：有网关走网关；没有（网关没装上 / 单测 harness）就直调
+/// 公开名——卡面里公开名不注册，等于不发（失败即关）。
+const String kSrsGatedCallJs = r'''
+  function gatedCall(name, arg){
+    var g = window.__fushiSrsGated;
+    if (typeof g === 'function') { g(name, arg); return; }
+    try { window.flutter_inappwebview.callHandler(name, arg); } catch (err) {}
+  }
+''';
+
+/// 卡面网关的文档起始用户脚本（只进 `initialUserScripts`，不写进外壳 HTML：外壳挂在媒体
+/// 根地址上，页面 `fetch(location.href)` 就能读回 HTML）。
+String srsCardCapabilityScript(
+  WebViewBridgeCapability capability,
+  List<String> keys,
+) => capability.script(
+  documentUrl: srsCardShellUrl.toString(),
+  gates: kSrsCardGates,
+  keys: WebViewBridgeKeys(handler: _kSrsBridgeHandler, keys: keys),
+  gateGlobal: kSrsCardGateGlobal,
+  keysGlobal: kSrsCardKeysGlobal,
+  armedGlobal: kSrsCardCapabilityArmedGlobal,
 );
+
+/// [keys] 换成卡面键盘桥的 token 表（外壳 `<head>` 与每次 onLoadStop 注入；网关闭包里的
+/// 键盘桥挂在 window 捕获阶段、先于卡片模板自己的 keydown 监听，截不走翻面 / 评分键，
+/// OO3O-3ljda）。
+String srsCardBridgeKeysScript(List<String> keys) =>
+    'window.$kSrsCardKeysGlobal && window.$kSrsCardKeysGlobal(${jsonEncode(keys)});';
 
 /// 卡面按键诊断回调（[kSrsCardKeyDiagScript]）。
 const String kSrsKeyDiagHandler = 'onSrsKeyDiag';
@@ -995,17 +1034,6 @@ const String kSrsCardKeyDiagScript = r'''
   }, true);
 })();
 ''';
-
-/// 复习页的卡面键盘桥脚本。
-final String srsReviewKeyBridgeScript = srsCardFaceBridgeScript(
-  kSrsReviewBridgeKeys,
-);
-
-/// [keys] 对应的卡面键盘桥脚本（复习页那份只生成一次）。
-String srsCardFaceBridgeScriptFor(List<String> keys) =>
-    identical(keys, kSrsReviewBridgeKeys)
-    ? srsReviewKeyBridgeScript
-    : srsCardFaceBridgeScript(keys);
 
 String _cssColor(Color c) =>
     '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
@@ -1380,7 +1408,7 @@ const String kSrsTypeAnswerCss =
 /// [srsCardSetCardScript] / [srsCardSetThemeScript] 原地换。
 @visibleForTesting
 ///
-/// [bridgeScript]：卡面的键盘桥（[srsCardFaceBridgeScript]），排在一切卡片内容之前装好，
+/// [bridgeScript]：卡面键盘桥的 token 表（[srsCardBridgeKeysScript]），排在一切卡片内容之前，
 /// 连同按键取证脚本（[kSrsCardKeyDiagScript]）。
 ///
 /// 外壳不自带 `<base>`：它由卡面拦截器挂在媒体前缀本身上供给（[srsCardShellUrl]，
@@ -1616,7 +1644,7 @@ class SrsCardFaceDocument {
     return SrsCardFaceDocument(
       mediaUrlPrefix: mediaUrlPrefix,
       hostScript: hostScript,
-      bridgeScript: srsCardFaceBridgeScriptFor(face.bridgeKeys),
+      bridgeScript: srsCardBridgeKeysScript(face.bridgeKeys),
       themeCss: srsCardThemeCss(
         dark: dark,
         background: background,
@@ -2058,6 +2086,31 @@ WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
   data: Uint8List.fromList(utf8.encode(html)),
 );
 
+/// Service Worker 脚本请求（`Service-Worker: script`，键不分大小写）。卡面文档有真实 origin
+/// （[srsCardShellUrl]）后，注册得上的 SW 能截获之后的请求、绕过拦截器；卡面不供给 SW 脚本
+/// （网关同时关掉 `navigator.serviceWorker.register`，BUG-5638）。
+@visibleForTesting
+bool srsIsServiceWorkerScriptRequest(Map<String, String>? headers) {
+  if (headers == null) return false;
+  for (final MapEntry<String, String> e in headers.entries) {
+    if (e.key.toLowerCase() == 'service-worker' &&
+        e.value.trim().toLowerCase() == 'script') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 卡面拒供的请求：`403` 空响应（返回 null 会让 WebView 去真网络取）。
+@visibleForTesting
+WebResourceResponse srsCardRefusedResponse() => WebResourceResponse(
+  contentType: 'text/plain',
+  contentEncoding: 'utf-8',
+  statusCode: 403,
+  reasonPhrase: 'Forbidden',
+  data: Uint8List(0),
+);
+
 /// [srsCardFaceDocumentFor] 的输入（卡面 State 据此判断文档要不要重算）。字符串字段按值比
 /// （同一张卡的正文是同一个对象，`==` 先比引用）；主题 / 外观按各自的 `==`；字体链按引用
 /// （provider 换链才换列表）。
@@ -2234,6 +2287,10 @@ class SrsWebCardFace extends ConsumerStatefulWidget {
   @visibleForTesting
   static InAppWebViewController? debugController;
 
+  /// 集成测试探针：[debugController] 那只卡面的能力秘密（BUG-5638，查它没漏进 DOM / 外壳 HTML）。
+  @visibleForTesting
+  static String? debugCapabilitySecret;
+
   /// 集成测试探针：卡面每个经拦截器供出的媒体 / 字体请求（URL、字节数、耗时毫秒）。
   @visibleForTesting
   static void Function(Uri url, int bytes, int ms)? debugMediaServed;
@@ -2280,6 +2337,10 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   /// 卡面滑动的几何量在宿主侧按全局坐标量（页内坐标随卡面跟手平移而偏，见
   /// [SrsHostPointerTrack]）。
   final SrsHostPointerTrack _pointerTrack = SrsHostPointerTrack();
+
+  /// 这只卡面 WebView 的秘密 handler 能力（BUG-5638）：敏感 handler 只以它的秘密名字注册，
+  /// 秘密只在 [srsCardCapabilityScript] 的文档起始用户脚本闭包里。
+  final WebViewBridgeCapability _capability = WebViewBridgeCapability();
 
   /// 取词脚本整段（选区脚本 + 卡面监听）只拼一次。
   static final String _lookupInstallScript = srsCardLookupInstallScript(
@@ -2454,10 +2515,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       request.url,
       range: carriesHttpStatus ? srsRangeHeaderOf(request.headers) : null,
     );
-    return srsCardCustomSchemeResponse(
-      r,
-      carriesHttpStatus: carriesHttpStatus,
-    );
+    return srsCardCustomSchemeResponse(r, carriesHttpStatus: carriesHttpStatus);
   }
 
   Future<void> _playSound(String name) =>
@@ -2811,7 +2869,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     try {
       // 外壳 `<head>` 已装好桥；这里重放只刷新键表（脚本幂等，listener 只装一次）。
       await controller.evaluateJavascript(
-        source: srsCardFaceBridgeScriptFor(widget.face.bridgeKeys),
+        source: srsCardBridgeKeysScript(widget.face.bridgeKeys),
       );
       await controller.evaluateJavascript(source: kSrsCardLinkScript);
       if (widget.face.onImageTap != null) {
@@ -2859,6 +2917,16 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         // 只在平台视图创建时读一次：外壳页（拦截器在这个地址上供给 [_shellHtml]），
         // 内容由 _sync 在 onLoadStop 后下发。
         initialUrlRequest: URLRequest(url: srsCardShellUrl),
+        // 能力网关（BUG-5638）：文档起始、只主框架、先于外壳与卡片的任何脚本。
+        initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
+          UserScript(
+            source: srsCardCapabilityScript(
+              _capability,
+              widget.face.bridgeKeys,
+            ),
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          ),
+        ]),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           supportZoom: false,
@@ -2909,11 +2977,12 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             (InAppWebViewController controller, CreateWindowAction action) =>
                 Future<bool>.value(srsCardCreateWindowHandled),
         shouldInterceptRequest:
-            (InAppWebViewController controller, WebResourceRequest request) =>
-                _intercept(
-                  request.url,
-                  range: srsRangeHeaderOf(request.headers),
-                ),
+            (
+              InAppWebViewController controller,
+              WebResourceRequest request,
+            ) async => srsIsServiceWorkerScriptRequest(request.headers)
+            ? srsCardRefusedResponse()
+            : _intercept(request.url, range: srsRangeHeaderOf(request.headers)),
         onLoadResourceWithCustomScheme:
             (InAppWebViewController controller, WebResourceRequest request) =>
                 _interceptCustomScheme(request),
@@ -2924,10 +2993,11 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           _noteViewCreated();
           assert(() {
             SrsWebCardFace.debugController = controller;
+            SrsWebCardFace.debugCapabilitySecret = _capability.secret;
             return true;
           }());
           controller.addJavaScriptHandler(
-            handlerName: _kSrsBridgeHandler,
+            handlerName: _capability.handlerName(_kSrsBridgeHandler),
             callback: (List<dynamic> arguments) {
               final Object? token = arguments.isEmpty ? null : arguments.first;
               if (token is String && mounted) widget.face.onBridgeKey(token);
@@ -3001,7 +3071,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             },
           );
           controller.addJavaScriptHandler(
-            handlerName: kSrsSourceLinkHandler,
+            handlerName: _capability.handlerName(kSrsSourceLinkHandler),
             callback: (List<dynamic> arguments) {
               final Object? href = arguments.isEmpty ? null : arguments.first;
               final CardSourceLink? link = href is String
@@ -3012,7 +3082,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             },
           );
           controller.addJavaScriptHandler(
-            handlerName: kSrsEditSelectionHandler,
+            handlerName: _capability.handlerName(kSrsEditSelectionHandler),
             callback: (List<dynamic> arguments) {
               final Object? raw = arguments.isEmpty ? null : arguments.first;
               if (raw is String && mounted) _onEditSelection(raw);
@@ -3020,7 +3090,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             },
           );
           controller.addJavaScriptHandler(
-            handlerName: kSrsImageTapHandler,
+            handlerName: _capability.handlerName(kSrsImageTapHandler),
             callback: (List<dynamic> arguments) {
               final Object? src = arguments.isEmpty ? null : arguments.first;
               if (src is String && src.isNotEmpty && mounted) {
@@ -3041,7 +3111,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           );
           // 卡面手势（点空白 / 双击 / 长按 / 滑动），见 [kSrsCardLookupScript]。
           controller.addJavaScriptHandler(
-            handlerName: kSrsGestureHandler,
+            handlerName: _capability.handlerName(kSrsGestureHandler),
             callback: (List<dynamic> arguments) {
               if (mounted && arguments.isNotEmpty) {
                 _onPageGesture(arguments.first);
@@ -3098,7 +3168,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             },
           );
           controller.addJavaScriptHandler(
-            handlerName: kSrsCardLinkHandler,
+            handlerName: _capability.handlerName(kSrsCardLinkHandler),
             callback: (List<dynamic> arguments) {
               final SrsCardLinkAction? action = SrsCardLinkAction.parse(
                 arguments.isEmpty ? null : arguments.first,

@@ -122,8 +122,16 @@ async function launch() {
   await send('Runtime.enable');
   return {
     async load(html) {
+      await this.loadUrl('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    },
+    // A script that runs at document start of every later navigation (the WebView's
+    // initialUserScripts, AT_DOCUMENT_START).
+    async addInitScript(source) {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source });
+    },
+    async loadUrl(url) {
       events.length = 0;
-      await send('Page.navigate', { url: 'data:text/html;charset=utf-8,' + encodeURIComponent(html) });
+      await send('Page.navigate', { url });
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline && !events.some((e) => e.method === 'Page.loadEventFired')) {
         await new Promise((r) => setTimeout(r, 20));
@@ -323,24 +331,63 @@ try {
     `next card must stop all page media, got ${JSON.stringify(swapped)}`,
   );
 
-  // OO3O-3ljda: the shell's key bridge (installed in <head>, before any card
-  // content) hands Space back to the host even when the card template's own
-  // script hooks keydown on window capture and stops propagation.
-  await driver.load(payload.shell);
-  await driver.evaluate(`(async () => {
-    window.__calls = [];
-    window.flutter_inappwebview = { callHandler: (n, a) => { window.__calls.push([n, a]); } };
-    ${payload.on}
-    window.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); e.stopPropagation(); }, true);
-    document.addEventListener('keydown', (e) => { e.stopPropagation(); }, true);
-    return true;
-  })()`);
-  await driver.pressSpace();
-  const bridged = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 100)); return window.__calls; })()`);
-  check(
-    bridged.some((c) => c[0] === 'onSrsReviewKey' && c[1] === 'Space'),
-    `Space must reach the host bridge despite card script listeners, got ${JSON.stringify(bridged)}`,
-  );
+  // OO3O-3ljda + BUG-5638: the key bridge lives in the capability gate's document-start
+  // closure (initialUserScripts), so it runs before the shell and every card script; it
+  // hands Space back to the host under the secret handler name even when the card template's
+  // own script hooks keydown on window capture and stops propagation. The shell is served
+  // over http at the document URL the gate was built for (it does not arm elsewhere).
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(payload.shell);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const shellUrl = `http://127.0.0.1:${server.address().port}/media/`;
+  try {
+    await driver.addInitScript(
+      "window.__calls = []; window.flutter_inappwebview = { callHandler: function(n, a) { window.__calls.push([n, a]); return Promise.resolve(null); } };\n" +
+        payload.core.split('"__DOC__"').join(JSON.stringify(shellUrl)),
+    );
+    await driver.loadUrl(shellUrl);
+    const armed = await driver.evaluate(`(async () => {
+      ${payload.on}
+      window.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); e.stopPropagation(); }, true);
+      document.addEventListener('keydown', (e) => { e.stopPropagation(); }, true);
+      // A card script calling the public names directly: they are not registered in Dart.
+      window.flutter_inappwebview.callHandler('onSrsReviewKey', 'Space');
+      return {
+        armed: window.__fushiSrsCapabilityArmed === true,
+        noGesture: window.__fushiSrsGated('onSrsCardLink', { kind: 'external', href: 'https://example.invalid/' }),
+        secretInHtml: document.documentElement.outerHTML.indexOf(${JSON.stringify(payload.secret)}) >= 0,
+        scripts: Array.prototype.some.call(document.scripts, (s) => s.textContent.indexOf(${JSON.stringify(payload.secret)}) >= 0),
+      };
+    })()`);
+    check(armed.armed === true, `capability gate must arm on the shell URL, got ${JSON.stringify(armed)}`);
+    check(armed.noGesture === false, 'gate must refuse an external open without a user gesture');
+    check(armed.secretInHtml === false && armed.scripts === false, 'secret must not be in the DOM');
+    await driver.pressSpace();
+    const bridged = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 100)); return window.__calls; })()`);
+    check(
+      bridged.some((c) => c[0] === 'onSrsReviewKey__' + payload.secret && c[1] === 'Space'),
+      `Space must reach the host bridge (secret name) despite card script listeners, got ${JSON.stringify(bridged)}`,
+    );
+    // A real click grants exactly one external open (Chrome's own user activation).
+    await driver.click(5, 5);
+    const opened = await driver.evaluate(`(async () => [
+      window.__fushiSrsGated('onSrsCardLink', { kind: 'external', href: 'https://example.invalid/a' }),
+      window.__fushiSrsGated('onSrsCardLink', { kind: 'external', href: 'https://example.invalid/b' }),
+    ])()`);
+    check(
+      JSON.stringify(opened) === '[true,false]',
+      `one trusted click must allow exactly one external open, got ${JSON.stringify(opened)}`,
+    );
+    const calls = await driver.evaluate('window.__calls');
+    check(
+      calls.filter((c) => c[0] === 'onSrsCardLink__' + payload.secret).length === 1,
+      `exactly one external open must reach the host, got ${JSON.stringify(calls)}`,
+    );
+  } finally {
+    server.close();
+  }
 } finally {
   driver.close();
 }
