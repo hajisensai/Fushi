@@ -58,9 +58,9 @@ void main() {
 
   test('按会话拆开：在用的只读，已死的可删；会话根不再作为一整项出现', () async {
     write('fushi_word_audio/a.mp3', 20);
-    write('$sessions/$kUnclaimedScratchSessionName/f', 5);
-    write('$sessions/p999999951/vol.cbz', 11);
-    write('$sessions/p999999951.lock', 0);
+    write('$sessions/${scratchSessionName()}/f', 5);
+    write('$sessions/p999999951-x/vol.cbz', 11);
+    write('$sessions/p999999951-x.k.lock', 0);
 
     final StorageUsageService s = service();
     final StorageUsageReport report = await s.report(owners: owners());
@@ -71,17 +71,17 @@ void main() {
     };
     expect(entries.keys.toSet(), <String>{
       'scratch/fushi_word_audio',
-      '$sessions/$kUnclaimedScratchSessionName',
-      '$sessions/p999999951',
+      '$sessions/${scratchSessionName()}',
+      '$sessions/p999999951-x',
     });
     expect(report.category(StorageCategoryId.cache).bytes, 36);
 
     final StorageEntryUsage shared =
-        entries['$sessions/$kUnclaimedScratchSessionName']!;
+        entries['$sessions/${scratchSessionName()}']!;
     expect(shared.deletability, StorageEntryDeletability.no);
     expect(shared.bytes, 5);
 
-    final StorageEntryUsage dead = entries['$sessions/p999999951']!;
+    final StorageEntryUsage dead = entries['$sessions/p999999951-x']!;
     expect(dead.bytes, 11);
     // 可删，但不进一键清缓存（那条路径裸删路径、不看锁）。
     expect(dead.deletability, StorageEntryDeletability.confirm);
@@ -94,27 +94,27 @@ void main() {
   });
 
   test('删已死的会话：目录与锁文件一起没，别的会话原样，报告跟着变', () async {
-    write('$sessions/$kUnclaimedScratchSessionName/f', 5);
-    write('$sessions/p999999952/vol.cbz', 11);
-    write('$sessions/p999999952.lock', 0);
+    write('$sessions/${scratchSessionName()}/f', 5);
+    write('$sessions/p999999952-x/vol.cbz', 11);
+    write('$sessions/p999999952-x.k.lock', 0);
     final StorageUsageService s = service();
     final StorageEntryUsage dead = (await cacheEntries(
       s,
-    ))['$sessions/p999999952']!;
+    ))['$sessions/p999999952-x']!;
 
     final StorageEntryDeleteOutcome outcome = await s.deleteEntry(dead);
     expect(outcome.failure, isNull);
     expect(
-      Directory(p.join(scratch.path, sessions, 'p999999952')).existsSync(),
+      Directory(p.join(scratch.path, sessions, 'p999999952-x')).existsSync(),
       isFalse,
     );
     expect(
-      File(p.join(scratch.path, sessions, 'p999999952.lock')).existsSync(),
+      File(p.join(scratch.path, sessions, 'p999999952-x.k.lock')).existsSync(),
       isFalse,
     );
     expect(
       File(
-        p.join(scratch.path, sessions, kUnclaimedScratchSessionName, 'f'),
+        p.join(scratch.path, sessions, scratchSessionName(), 'f'),
       ).existsSync(),
       isTrue,
     );
@@ -128,26 +128,28 @@ void main() {
   });
 
   test(
-    '报告出来之后会话又被认领走了：删的时候在锁里重新判，不删',
+    '报告出来之后会话又挂上了持有锁：删的时候在闸门里重新判，不删',
     () async {
-      write('$sessions/p999999953/vol.cbz', 11);
-      write('$sessions/p999999953.lock', 0);
+      write('$sessions/p999999953-x/vol.cbz', 11);
+      write('$sessions/p999999953-x.k.lock', 0);
       final StorageUsageService s = service();
       final StorageEntryUsage dead = (await cacheEntries(
         s,
-      ))['$sessions/p999999953']!;
+      ))['$sessions/p999999953-x']!;
       expect(dead.deletable, isTrue);
 
-      // 同一个 pid 的新进程认领了这个会话。
-      final RandomAccessFile holder = File(
-        p.join(scratch.path, sessions, 'p999999953.lock'),
-      ).openSync(mode: FileMode.write)..lockSync(FileLock.exclusive);
+      // 那个进程的另一个 isolate 刚认领：挂上一把新的持有锁（锁的是文件末尾之外的锁字节，
+      // 与 fushi_core scratch_root.dart 同一个位置）。
+      final RandomAccessFile holder =
+          File(p.join(scratch.path, sessions, 'p999999953-x.k2.lock')).openSync(
+            mode: FileMode.write,
+          )..lockSync(FileLock.exclusive, 1 << 32, (1 << 32) + 1);
       try {
         final StorageEntryDeleteOutcome outcome = await s.deleteEntry(dead);
         expect(outcome.failure, isNotNull);
         expect(
           File(
-            p.join(scratch.path, sessions, 'p999999953', 'vol.cbz'),
+            p.join(scratch.path, sessions, 'p999999953-x', 'vol.cbz'),
           ).existsSync(),
           isTrue,
         );

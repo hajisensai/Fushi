@@ -1,8 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:fushi_core/scratch_root.dart';
+import 'package:fushi_core/src/utils/process_start_stamp.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'support/dart_executable.dart';
 
 void main() {
   late Directory tmp;
@@ -21,14 +26,24 @@ void main() {
 
   String sessionsRoot() => p.join(scratch.path, kScratchSessionsDirectoryName);
 
-  /// 造一个「别的进程留下的」会话：目录里一个文件 + 锁文件（没人持锁）。
+  /// 造一个「别的进程留下的」会话：目录里一个文件 + 一把没人持着的持有锁 + 闸门。
   String deadSession(String name) {
     final Directory dir = Directory(p.join(sessionsRoot(), name))
       ..createSync(recursive: true);
     File(p.join(dir.path, 'leftover.bin')).writeAsBytesSync(<int>[1, 2, 3]);
-    File(p.join(sessionsRoot(), '$name.lock')).createSync();
+    File(p.join(sessionsRoot(), '$name.abc.lock')).createSync();
+    File(p.join(sessionsRoot(), '$name.gate')).writeAsStringSync('x');
     return dir.path;
   }
+
+  /// 会话 [name] 的持有锁文件名。
+  List<String> holdersOf(String name) => <String>[
+    for (final FileSystemEntity e in Directory(sessionsRoot()).listSync())
+      if (e is File &&
+          p.basename(e.path).startsWith('$name.') &&
+          e.path.endsWith('.lock'))
+        p.basename(e.path),
+  ];
 
   group('Linux 上专属临时根的位置（不在多用户共享的 /tmp 里）', () {
     test('XDG_CACHE_HOME 优先，其次 ~/.cache，最后 XDG_RUNTIME_DIR', () {
@@ -81,16 +96,64 @@ void main() {
   });
 
   group('进程会话', () {
-    test('没认领的进程用共用目录，认领之后用自己的 p<pid>', () {
+    test('会话名 = p<pid>-<启动时刻>，任何 isolate 里都一样', () async {
+      final String name = scratchSessionName();
+      expect(name, startsWith('p$pid-'));
+      expect(name, scratchSessionName());
+      expect(await Isolate.run(scratchSessionName), name);
+    });
+
+    test('/proc/self/stat 的 starttime：进程名里带空格和括号也取对', () {
       expect(
-        scratchSessionDirectory().path,
-        p.join(sessionsRoot(), kUnclaimedScratchSessionName),
+        parseProcStatStartTime(
+          '1234 (a (b) c) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 '
+          '1 0 987654 12345678 300',
+        ),
+        987654,
       );
+      expect(() => parseProcStatStartTime('garbage'), throwsFormatException);
+    });
+
+    test('认领之后：会话目录、一把持有锁、闸门', () {
       claimScratchSession();
       final Directory own = scratchSessionDirectory();
-      expect(own.path, p.join(sessionsRoot(), 'p$pid'));
+      expect(own.path, p.join(sessionsRoot(), scratchSessionName()));
       expect(own.existsSync(), isTrue);
-      expect(File(p.join(sessionsRoot(), 'p$pid.lock')).existsSync(), isTrue);
+      expect(holdersOf(scratchSessionName()), hasLength(1));
+      expect(
+        File(
+          p.join(sessionsRoot(), '${scratchSessionName()}.gate'),
+        ).existsSync(),
+        isTrue,
+      );
+      // 同一个 isolate 再认领不会多挂一把。
+      claimScratchSession();
+      expect(holdersOf(scratchSessionName()), hasLength(1));
+    });
+
+    test('没认领就用会话目录：自己先认领一把，没有「没人持锁」的共用目录', () {
+      final Directory own = scratchSessionDirectory();
+      expect(own.path, p.join(sessionsRoot(), scratchSessionName()));
+      expect(holdersOf(scratchSessionName()), hasLength(1));
+      scratchSessionDirectory();
+      expect(holdersOf(scratchSessionName()), hasLength(1));
+      expect(
+        Directory(sessionsRoot()).listSync().whereType<Directory>().map(
+          (Directory d) => p.basename(d.path),
+        ),
+        <String>[scratchSessionName()],
+      );
+    });
+
+    test('后台 isolate 用会话目录：同一个会话，本进程已经有锁就不另挂', () async {
+      claimScratchSession();
+      final String root = scratch.path;
+      final String background = await Isolate.run(() {
+        debugScratchRootOverride = Directory(root);
+        return scratchSessionDirectory().path;
+      });
+      expect(background, scratchSessionDirectory().path);
+      expect(holdersOf(scratchSessionName()), hasLength(1));
     });
 
     test('一次性工作目录建在本进程的会话目录下', () async {
@@ -111,89 +174,159 @@ void main() {
       expect(scratchSessionDirectory().existsSync(), isTrue);
     });
 
-    test('判定在用：自己的、没有锁文件的；判定已死：锁拿得到的', () {
+    test('判定：自己的在用；持有锁没人持着的、只剩目录的、只剩闸门的都已死', () {
       claimScratchSession();
       createScratchTempSync('job_');
-      scratchSessionDirectory(); // 自己的
-      Directory(
-        p.join(sessionsRoot(), kUnclaimedScratchSessionName),
-      ).createSync();
-      deadSession('p999999991');
-      // 只剩锁文件（目录回收到一半）也是一个会话。
-      File(p.join(sessionsRoot(), 'p999999992.lock')).createSync();
+      deadSession('p999999991-x');
+      Directory(p.join(sessionsRoot(), 'p999999992-x')).createSync();
+      File(p.join(sessionsRoot(), 'p999999993-x.gate')).createSync();
+      // 同一个 pid、不同启动时刻：上一个用过这个 pid 的进程，不是自己。
+      deadSession('p$pid-old');
 
       final Map<String, ScratchSession> sessions = <String, ScratchSession>{
         for (final ScratchSession s in scratchSessionsSync(scratch)) s.name: s,
       };
       expect(sessions.keys.toSet(), <String>{
-        'p$pid',
-        kUnclaimedScratchSessionName,
-        'p999999991',
-        'p999999992',
+        scratchSessionName(),
+        'p999999991-x',
+        'p999999992-x',
+        'p999999993-x',
+        'p$pid-old',
       });
-      expect(sessions['p$pid']!.inUse, isTrue);
-      expect(sessions[kUnclaimedScratchSessionName]!.inUse, isTrue);
-      expect(sessions[kUnclaimedScratchSessionName]!.lockFile, isNull);
-      expect(sessions['p999999991']!.inUse, isFalse);
-      expect(sessions['p999999991']!.paths, <String>[
-        p.join(sessionsRoot(), 'p999999991'),
-        p.join(sessionsRoot(), 'p999999991.lock'),
+      expect(sessions[scratchSessionName()]!.inUse, isTrue);
+      for (final String dead in <String>[
+        'p999999991-x',
+        'p999999992-x',
+        'p999999993-x',
+        'p$pid-old',
+      ]) {
+        expect(sessions[dead]!.inUse, isFalse, reason: dead);
+      }
+      expect(sessions['p999999991-x']!.paths, <String>[
+        p.join(sessionsRoot(), 'p999999991-x'),
+        p.join(sessionsRoot(), 'p999999991-x.abc.lock'),
+        p.join(sessionsRoot(), 'p999999991-x.gate'),
       ]);
-      expect(sessions['p999999992']!.inUse, isFalse);
     });
 
-    test(
-      '别的句柄持着锁的会话按在用算',
-      () {
-        final String dir = deadSession('p999999993');
-        final RandomAccessFile holder = File(
-          p.join(sessionsRoot(), 'p999999993.lock'),
-        ).openSync(mode: FileMode.write)..lockSync(FileLock.exclusive);
-        try {
-          final ScratchSession session = scratchSessionsSync(
-            scratch,
-          ).singleWhere((ScratchSession s) => s.name == 'p999999993');
-          expect(session.inUse, isTrue);
-          expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
-          expect(Directory(dir).existsSync(), isTrue);
-        } finally {
-          holder.closeSync();
-        }
-      },
-      // POSIX 的记录锁按进程记：同一个进程里再锁一次总是成功，这条只能在锁按句柄记的
-      // Windows 上用一个进程演出来。
-      testOn: 'windows',
-    );
-
-    test('回收只动已死的会话：目录与锁文件一起没，活着的与共用的原样', () {
+    test('回收只动已死的会话：目录、持有锁、闸门一起没，自己的原样', () {
       claimScratchSession();
       final Directory mine = createScratchTempSync('job_');
-      final Directory shared = Directory(
-        p.join(sessionsRoot(), kUnclaimedScratchSessionName, 'x'),
-      )..createSync(recursive: true);
-      final String dead = deadSession('p999999994');
+      final String dead = deadSession('p999999994-x');
+      final String recycled = deadSession('p$pid-old');
 
       final List<String> failures = <String>[];
       expect(
-        reclaimDeadScratchSessionsSync(scratch, failures: failures),
-        <String>[dead],
+        reclaimDeadScratchSessionsSync(scratch, failures: failures)..sort(),
+        <String>[recycled, dead]..sort(),
       );
       expect(failures, isEmpty);
-      expect(Directory(dead).existsSync(), isFalse);
       expect(
-        File(p.join(sessionsRoot(), 'p999999994.lock')).existsSync(),
-        isFalse,
+        Directory(
+          sessionsRoot(),
+        ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+        everyElement(startsWith('${scratchSessionName()}')),
       );
       expect(mine.existsSync(), isTrue);
-      expect(shared.existsSync(), isTrue);
-      expect(File(p.join(sessionsRoot(), 'p$pid.lock')).existsSync(), isTrue);
+      expect(holdersOf(scratchSessionName()), hasLength(1));
       // 再跑一次什么都不剩。
       expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
     });
 
+    test('only：只回收点名的那一个', () {
+      final String a = deadSession('p999999995-x');
+      final String b = deadSession('p999999996-x');
+      expect(
+        reclaimDeadScratchSessionsSync(scratch, only: <String>{'p999999995-x'}),
+        <String>[a],
+      );
+      expect(Directory(b).existsSync(), isTrue);
+    });
+
+    test(
+      '有人在闸门里（认领中 / 另一个回收方在判）就按在用算、不删',
+      () {
+        final String dir = deadSession('p999999997-x');
+        final RandomAccessFile gate =
+            File(p.join(sessionsRoot(), 'p999999997-x.gate')).openSync(
+              mode: FileMode.append,
+            )..lockSync(FileLock.exclusive, 1 << 32, (1 << 32) + 1);
+        try {
+          expect(scratchSessionsSync(scratch).single.inUse, isTrue);
+          expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
+          expect(Directory(dir).existsSync(), isTrue);
+        } finally {
+          gate.closeSync();
+        }
+      },
+      // POSIX 的记录锁按进程记：同一个进程里再锁一次总是成功，这条只能在锁按句柄记的
+      // Windows 上用一个进程演；跨进程的情形由下面的子进程用例覆盖（全平台）。
+      testOn: 'windows',
+    );
+
     test('还没有任何会话时是空表', () {
       expect(scratchSessionsSync(scratch), isEmpty);
       expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
+    });
+
+    group('别的进程（真的子进程，全平台）', () {
+      Future<({Process process, String session})> spawn({
+        bool lazy = false,
+      }) async {
+        final Process process = await Process.start(dartExecutable(), <String>[
+          'test/support/scratch_session_child.dart',
+          scratch.path,
+          if (lazy) 'lazy',
+        ]);
+        final Future<String> stderrText = process.stderr
+            .transform(utf8.decoder)
+            .join();
+        final String session = await process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first
+            .timeout(
+              const Duration(minutes: 2),
+              onTimeout: () async =>
+                  throw StateError('子进程没报会话名：${await stderrText}'),
+            );
+        return (process: process, session: session);
+      }
+
+      Future<void> exitChild(Process process) async {
+        await process.stdin.close();
+        expect(await process.exitCode, 0);
+      }
+
+      for (final bool lazy in <bool>[false, true]) {
+        test('${lazy ? '没认领、直接用会话目录' : '认领了'}的子进程：活着时在用、回收不动；'
+            '退出后已死、回收掉', () async {
+          final (:Process process, :String session) = await spawn(lazy: lazy);
+          final String dir = p.join(sessionsRoot(), session);
+          try {
+            expect(session, isNot(scratchSessionName()));
+            expect(File(p.join(dir, 'work.bin')).existsSync(), isTrue);
+            expect(
+              scratchSessionsSync(
+                scratch,
+              ).singleWhere((ScratchSession s) => s.name == session).inUse,
+              isTrue,
+            );
+            expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
+            expect(Directory(dir).existsSync(), isTrue);
+          } finally {
+            await exitChild(process);
+          }
+          expect(
+            scratchSessionsSync(
+              scratch,
+            ).singleWhere((ScratchSession s) => s.name == session).inUse,
+            isFalse,
+          );
+          expect(reclaimDeadScratchSessionsSync(scratch), <String>[dir]);
+          expect(Directory(sessionsRoot()).listSync(), isEmpty);
+        }, timeout: const Timeout(Duration(minutes: 3)));
+      }
     });
   });
 

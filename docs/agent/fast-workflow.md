@@ -171,8 +171,8 @@ Get-CimInstance Win32_Process |
 | `test/storage/path_rebase_coverage_guard_test.dart` | `lib` 全树（pref 扫描） | 新增路径形 pref / DB 列必须双向登记 |
 | `test/storage/storage_area_derivation_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_audio/lib` | 受管目录只从存储区域登记表派生：「根 + 路径段」（字面量 / 平台分隔符 / 命名常量，持久根与缓存根都算）的手拼派生点零容忍，判据与 `fushi_server` 的同名守卫共用一条（`test/helpers/storage_derivation_scan.dart`）；已登记区域名不在登记表外手写；平台 support 目录只经 `AppPaths.platformSupportRootDirectory` 取 |
 | `test/storage/storage_owner_model_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_server/lib` | 存储条目的知识只在所有者里：扫描器够不着所有者布局，扫描器 / 页面 / 控制通道不写可删性、不裸删、不按种类分流 |
-| `test/storage/scratch_root_guard_test.dart` | `lib` + `packages/*/lib` | 临时文件只落专属临时根：产品代码零 `Directory.systemTemp`（唯一入口 fushi_core `scratch_root.dart`，写代码时由 analyzer 规则 `fushi_platform_dirs_via_app_paths` 报），操作系统临时目录本身（`systemTempRootDirectory`）与专属临时根的跨进程共享层（`scratchRootDirectory`）的调用点逐个登记——在途文件一律进本进程的会话目录；会话只由宿主根 isolate 认领 |
-| `test/storage/storage_usage_snapshot_guard_test.dart` | `lib` + `packages/*/lib` | 存储占用只有一份遍历、一份快照：「递归列目录 + 累加文件长度」的第二份实现零容忍（只减清单见守卫），扫描 / 快照 / 服务只在装配处构造，出口一律经 `StorageUsageService.shared` |
+| `test/storage/scratch_root_guard_test.dart` | `lib` + `packages/*/lib` | 临时文件只落专属临时根：产品代码零 `Directory.systemTemp`（唯一入口 fushi_core `scratch_root.dart`，写代码时由 analyzer 规则 `fushi_platform_dirs_via_app_paths` 报），操作系统临时目录本身（`systemTempRootDirectory`）与专属临时根的跨进程共享层（`scratchRootDirectory`）的调用点逐个登记——在途文件一律进本进程的会话目录；能碰到专属临时根（依赖闭包有 fushi_core）且带进程入口的包都在 analyzer 规则 `fushi_process_entry_claims_scratch_session`（每个入口必经会话认领）的作用域里 |
+| `test/storage/storage_usage_snapshot_guard_test.dart` | `lib` + `packages/*/lib` | 存储占用只有一份遍历、一份快照：「递归列目录 + 累加文件大小」的第二份实现在 app 与挂了插件的包里由 analyzer 规则 `fushi_tree_bytes_via_storage_walk` 按 AST 报（存量豁免在它的账本里），没挂插件的包由守卫按源码兜底（零容忍），扫描 / 快照 / 服务只在装配处构造，出口一律经 `StorageUsageService.shared` |
 | `test/focus/focus_architecture_static_test.dart` | `lib/src` 全树 | 焦点滚动必须走 `FushiFocusScroll` |
 | `test/lookup/auto_read_surface_coverage_guard_test.dart` | `lib` 全树 | 每个 `searchDictionary(` 调用点须声明接不接自动朗读 |
 | `test/pages/lookup_overlay_dialog_gate_guard_test.dart` | `lib` 全树 | 查词浮层每个子项都能走到对话框隐藏计数 |

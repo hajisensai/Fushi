@@ -136,7 +136,8 @@ const Set<String> kGalgameHelperInstallerImports = <String>{
   'dart:io',
   'package:archive/archive.dart',
   'package:crypto/crypto.dart',
-  // 只有专属临时根那一个文件（纯 dart:io）；不是 fushi_core 的总入口。
+  // 只有专属临时根那一个文件（dart:io + 读本进程启动时刻的 dart:ffi 调用，没有网络
+  // 通道）；不是 fushi_core 的总入口。
   'package:fushi_core/scratch_root.dart',
   'package:material_ui/material_ui.dart',
   'package:path/path.dart',

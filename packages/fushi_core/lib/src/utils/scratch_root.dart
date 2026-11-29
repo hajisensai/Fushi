@@ -14,23 +14,24 @@
 ///   `<沙盒>/tmp`、Android `code_cache`），由系统托管，不另套一层。
 /// - **测试根**（`FUSHI_TEST_ROOT`）：`<测试根>/temp`，与 app 的临时根同一个目录。
 ///
-/// 这里只用 `dart:io` 与进程环境，**同步、任何 isolate 里结果一致**：后台 isolate 里的
-/// 解包 / 转码不需要宿主先装配任何东西。
+/// 这里只用 `dart:io`、进程环境与读本进程启动时刻的系统调用（[processStartStamp]），
+/// **同步、任何 isolate 里结果一致**：后台 isolate 里的解包 / 转码不需要宿主先装配任何
+/// 东西。
 ///
 /// 根下只有两种东西：
 ///
 /// ```text
 /// <专属临时根>/
-///   <登记过的区域名>/…        ← 名字固定的缓存，同一个用户的各个 Fushi 进程共用
+///   <登记过的区域名>/…               ← 名字固定的缓存，同一个用户的各个 Fushi 进程共用
 ///   fushi_sessions/
-///     p<pid>.lock             ← 宿主进程全程持有的排他锁
-///     p<pid>/                 ← 这个进程的在途文件：一次性工作目录、导出 / 转码暂存
-///     shared/                 ← 没认领会话的进程（单元测试、命令行小工具）
+///     p<pid>-<启动时刻>/             ← 这个进程的在途文件：一次性工作目录、导出 / 转码暂存
+///     p<pid>-<启动时刻>.<随机>.lock  ← 持有锁：进程里每个认领过的 isolate 一把，活多久持多久
+///     p<pid>-<启动时刻>.gate         ← 闸门：认领与回收互斥
 /// ```
 ///
 /// 在途文件按**进程会话**分目录，是因为同一台机器上桌面 app、无头服务端、另一个数据根
-/// 的开发版共用这一个根：「清除缓存」与残留回收只能动**持锁方已死**的会话
-/// （[scratchSessionsSync]），活着的会话——别的进程的、自己的——都不能碰。
+/// 的开发版共用这一个根：「清除缓存」与残留回收只能动**持有锁全都没人持着**的会话
+/// （[reclaimDeadScratchSessionsSync]），活着的会话——别的进程的、自己的——都不能碰。
 ///
 /// 本文件是全仓唯一允许出现 `Directory.systemTemp` 的地方（analyzer 规则
 /// `fushi_platform_dirs_via_app_paths`）。入口：
@@ -46,8 +47,11 @@
 library;
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
+
+import 'process_start_stamp.dart';
 
 const String _dartDefineTestRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
 
@@ -154,52 +158,145 @@ Directory scratchRootDirectory() {
 /// 会话目录的父目录名（专属临时根下，冻结名）。
 const String kScratchSessionsDirectoryName = 'fushi_sessions';
 
-/// 没认领会话的进程共用的目录名。
-const String kUnclaimedScratchSessionName = 'shared';
+const String _gateSuffix = '.gate';
+const String _holderSuffix = '.lock';
 
-const String _sessionLockSuffix = '.lock';
+/// 锁住的是文件末尾之外的这一个字节，不是文件正文：闸门正文里的记号要能被别的句柄
+/// 读到（Windows 上被锁住的字节区间连读都不许）。
+const int _lockOffset = 1 << 32;
 
-String _ownSessionName() => 'p$pid';
+/// 本进程的会话名：`p<pid>-<启动时刻>`（[processStartStamp]）。
+///
+/// 带上启动时刻，名字就只属于这个进程的这一生：进程死后 pid 被新进程复用，新进程的
+/// 会话名也不同，不会把上一个进程留下的会话当成自己的。同一个进程里的每个 isolate、
+/// 每个 engine 算出来的都是同一个名字。
+String scratchSessionName() => 'p$pid-${processStartStamp().toRadixString(36)}';
 
-/// [scratchRoot] 下放各个进程会话的目录（会话目录与它们的锁文件都在里面）。
+/// [scratchRoot] 下放各个进程会话的目录（会话目录、闸门与持有锁都在里面）。
 String scratchSessionsRootPath(String scratchRoot) =>
     p.join(scratchRoot, kScratchSessionsDirectoryName);
 
-/// 本进程会话的锁：句柄活到进程结束（不关 = 一直持锁）。只在认领的那个 isolate 里有值。
-({String sessionsRoot, RandomAccessFile lock})? _claimed;
+/// 这个 isolate 持有的持有锁。句柄活到 isolate 结束（不关 = 一直持锁）。
+({String sessionsRoot, File file, RandomAccessFile handle})? _holder;
 
-/// 宿主进程启动时在**根 isolate** 里调一次：认领本进程的会话（`p<pid>`），全程持有它
-/// 的排他锁。之后任何 isolate 的 [scratchSessionDirectory] 都落在这个会话里；进程一死
-/// （正常退出、闪退、被杀都一样）内核放锁，别的进程才把它当残留回收。
+/// 进程入口（每个根 isolate：app 的每个 engine 入口、服务端的命令行入口）调一次：
+/// 这个 isolate 在本进程的会话上挂一把**自己的**持有锁，活多久持多久。
 ///
-/// 必须是活到进程结束的 isolate：锁跟着打开它的句柄走，后台 isolate 退出后句柄被回收，
-/// 锁就没了。POSIX 的记录锁还是按进程记的——同一进程里任何一处关掉这个文件的句柄都会
-/// 放掉锁，所以别处只看锁文件在不在，从不打开自己进程的锁文件。
+/// 会话「在用」= 至少有一把持有锁还被持着。持有锁一人一个文件，所以同一个进程里的
+/// 几个 engine（Android 主进程的主界面与无界面复习写入引擎、桌面的副窗口）各持各的，
+/// 谁先退出都不影响别人；POSIX 的记录锁按进程记、关掉同一个文件的任何句柄都会放锁，
+/// 一人一个文件也就不会互相放掉。进程一死（正常退出、闪退、被杀都一样）内核放掉全部
+/// 持有锁，别的进程才把会话当残留回收。
 ///
-/// 没调过的进程（单元测试、不落在途文件的小工具）用共用的
-/// [kUnclaimedScratchSessionName]：那里的东西没人能证明已经没人用，不自动回收。
+/// 没调过的 isolate 第一次用会话时（[scratchSessionDirectory]）发现本进程还没有任何
+/// 持有锁，会自己认领一把：在途文件永远落在有锁保护的会话里。入口仍然必须调——后台
+/// isolate 认领的锁随它退出就没了，交回根 isolate 的在途文件要靠根 isolate 的锁。
+/// 入口必经这里由 analyzer 规则 `fushi_process_entry_claims_scratch_session` 守。
 void claimScratchSession() {
   final String sessionsRoot = scratchSessionsRootPath(
     scratchRootDirectory().path,
   );
-  if (_claimed?.sessionsRoot == sessionsRoot) return;
-  Directory(sessionsRoot).createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    p.join(sessionsRoot, '${_ownSessionName()}$_sessionLockSuffix'),
-  ).openSync(mode: FileMode.write);
-  // 阻塞版：同一个 pid 的上一个进程留下的锁文件此刻可能正被回收方试锁，等它放手。
-  lock.lockSync(FileLock.blockingExclusive);
-  _claimed?.lock.closeSync();
-  _claimed = (sessionsRoot: sessionsRoot, lock: lock);
+  if (_holder?.sessionsRoot == sessionsRoot) return;
+  _claimIn(sessionsRoot);
 }
 
-/// 测试收尾：放掉 [claimScratchSession] 持的锁（Windows 上不关句柄删不掉临时根）。
+/// 测试收尾：放掉这个 isolate 的持有锁并删掉它的文件（Windows 上不关句柄删不掉临时
+/// 根）。
 void debugReleaseScratchSession() {
-  _claimed?.lock.closeSync();
-  _claimed = null;
+  final ({String sessionsRoot, File file, RandomAccessFile handle})? held =
+      _holder;
+  _holder = null;
+  if (held == null) return;
+  held.handle.closeSync();
+  try {
+    held.file.deleteSync();
+  } on FileSystemException {
+    // 测试自己已经把整个根删了。
+  }
+}
+
+void _claimIn(String sessionsRoot) {
+  final String session = scratchSessionName();
+  final RandomAccessFile gate = _enterGate(
+    sessionsRoot,
+    p.join(sessionsRoot, '$session$_gateSuffix'),
+  );
+  try {
+    final File file = File(
+      p.join(sessionsRoot, '$session.${_randomToken()}$_holderSuffix'),
+    );
+    // 新文件、名字随机：没有别人知道它，加锁不会等。回收方要先进闸门才看得见它。
+    final RandomAccessFile handle = file.openSync(mode: FileMode.write)
+      ..lockSync(FileLock.exclusive, _lockOffset, _lockOffset + 1);
+    final ({String sessionsRoot, File file, RandomAccessFile handle})?
+    previous = _holder;
+    _holder = (sessionsRoot: sessionsRoot, file: file, handle: handle);
+    // 测试换了临时根：上一个根上的那把不再需要。
+    previous?.handle.closeSync();
+  } finally {
+    gate.closeSync();
+  }
+}
+
+/// 进会话的闸门：认领（挂持有锁）与回收（判死、删除）互斥，回收方删到一半时不会有
+/// 新的持有锁挂上来，挂锁的也不会撞上删到一半的目录。
+///
+/// 回收方删完会把闸门文件也删掉（POSIX 上持着锁 unlink）。等锁期间闸门被删了的话，
+/// 拿到的是一个已经没有名字的文件上的锁——所以拿到之后在正文里追加一个随机记号，再按
+/// 路径读回来：读不到自己的记号就说明路径上已经不是这个文件，重开再等。
+RandomAccessFile _enterGate(String sessionsRoot, String gatePath) {
+  final String mark = _randomToken();
+  while (true) {
+    Directory(sessionsRoot).createSync(recursive: true);
+    final RandomAccessFile gate = File(gatePath).openSync(mode: FileMode.append)
+      ..lockSync(FileLock.blockingExclusive, _lockOffset, _lockOffset + 1);
+    gate
+      ..writeStringSync('$mark\n')
+      ..flushSync();
+    if (_fileContains(gatePath, mark)) return gate;
+    gate.closeSync();
+  }
+}
+
+bool _fileContains(String path, String mark) {
+  try {
+    return File(path).readAsStringSync().contains(mark);
+  } on FileSystemException {
+    return false;
+  }
+}
+
+final Random _random = Random.secure();
+
+String _randomToken() =>
+    _random.nextInt(1 << 32).toRadixString(36).padLeft(7, '0');
+
+/// 本进程是否已经有 isolate 在 [sessionsRoot] 上挂了持有锁。
+///
+/// 会话名只属于本进程这一生（[scratchSessionName]），所以带这个前缀的持有锁文件只可能
+/// 是本进程的 isolate 建的，不用（POSIX 上也不能：同一个进程试锁总是成功，关掉试锁的
+/// 句柄还会把那个 isolate 的锁放掉）去试锁。
+bool _processHolds(String sessionsRoot) {
+  final String prefix = '${scratchSessionName()}.';
+  try {
+    return Directory(sessionsRoot).listSync(followLinks: false).any((
+      FileSystemEntity e,
+    ) {
+      final String base = p.basename(e.path);
+      return e is File &&
+          base.startsWith(prefix) &&
+          base.endsWith(_holderSuffix);
+    });
+  } on FileSystemException {
+    return false;
+  }
 }
 
 /// 本进程的会话目录（见库注释），保证存在。同步、任何 isolate 里结果一致。
+///
+/// 本进程还没有任何持有锁时（入口之前就用到、单元测试、命令行小工具），这个 isolate
+/// 先认领一把（[claimScratchSession]）：会话里的东西永远有锁保护，不存在「没法证明
+/// 没人在用」的共用目录。
 ///
 /// 在途文件——进行中的导出 / 转码 / 解包暂存、交给外部程序读的中间文件——都落在这里：
 /// 进程活着时没人会清它，进程死后整个目录被回收。要跨进程、跨次启动留着的东西不是
@@ -208,13 +305,10 @@ Directory scratchSessionDirectory() {
   final String sessionsRoot = scratchSessionsRootPath(
     scratchRootDirectory().path,
   );
-  final String own = _ownSessionName();
-  final bool claimed = File(
-    p.join(sessionsRoot, '$own$_sessionLockSuffix'),
-  ).existsSync();
-  final Directory dir = Directory(
-    p.join(sessionsRoot, claimed ? own : kUnclaimedScratchSessionName),
-  );
+  if (_holder?.sessionsRoot != sessionsRoot && !_processHolds(sessionsRoot)) {
+    _claimIn(sessionsRoot);
+  }
+  final Directory dir = Directory(p.join(sessionsRoot, scratchSessionName()));
   if (!dir.existsSync()) dir.createSync(recursive: true);
   return dir;
 }
@@ -233,62 +327,104 @@ class ScratchSession {
   const ScratchSession({
     required this.name,
     required this.directory,
-    required this.lockFile,
+    required this.paths,
     required this.inUse,
   });
 
   final String name;
 
-  /// 会话目录的绝对路径（可能已不在盘上：只剩锁文件）。
+  /// 会话目录的绝对路径（可能已不在盘上：只剩锁文件 / 闸门）。
   final String directory;
 
-  /// 锁文件的绝对路径；null = 这个会话没有锁文件。
-  final String? lockFile;
+  /// 属于这个会话的全部路径（会话目录、持有锁、闸门）；回收就是删掉它们。
+  final List<String> paths;
 
-  /// 还有进程在用（或者没法证明没人在用）：只读，不许删。
+  /// 还有 isolate 持着它的持有锁（或者此刻有人在闸门里）：只读，不许删。
   final bool inUse;
-
-  /// 回收它要删的路径。
-  List<String> get paths => <String>[directory, ?lockFile];
 }
 
-/// 试着给 [lockFile] 上锁：拿得到 = 持有者已死。拿到之后先跑 [whileHeld] 再放。
-bool _holderIsDead(File lockFile, {void Function()? whileHeld}) {
+/// 一个会话在盘上的东西（按名字归拢：目录名就是会话名，文件名是 `<会话名>.<…>`）。
+class _SessionFiles {
+  bool directory = false;
+  String? gate;
+  final List<String> others = <String>[];
+}
+
+/// 试锁 [path] 的锁字节：拿得到 = 没人持着，句柄交给调用方（持着它判下去）；拿不到
+/// 返回 null。[create] 为 false 时文件不在也返回 null。
+RandomAccessFile? _tryLock(String path, {required bool create}) {
   final RandomAccessFile handle;
   try {
-    handle = lockFile.openSync(mode: FileMode.append);
+    if (!create && !File(path).existsSync()) return null;
+    handle = File(path).openSync(mode: FileMode.append);
   } on FileSystemException {
-    // 刚被另一个回收方删掉 / 打不开：这一轮当它还活着。
-    return false;
+    return null;
   }
   try {
-    handle.lockSync(FileLock.exclusive);
+    handle.lockSync(FileLock.exclusive, _lockOffset, _lockOffset + 1);
+    return handle;
   } on FileSystemException {
     handle.closeSync();
-    return false;
-  }
-  try {
-    whileHeld?.call();
-    return true;
-  } finally {
-    // 关句柄即放锁；Windows 上不先关就删不掉锁文件。
-    handle.closeSync();
+    return null;
   }
 }
 
-/// 列出 [scratchRoot] 下的全部会话并判定各自是否还在用。同步 IO，调用方放后台。
-///
-/// - 本进程的会话：在用（**不**去碰自己的锁文件，见 [claimScratchSession]）；
-/// - 有锁文件：试锁，拿得到 = 持有者已死；
-/// - 没有锁文件的目录（[kUnclaimedScratchSessionName]、认领之前就被用过的）：没法证明
-///   没人在用，按在用算。
-///
-/// [onDead] 在**持着那把锁**的时候对每个已死的会话调一次（回收用：期间同一个 pid 的新
-/// 进程认领不进来）。[only] 非 null 时只看这几个名字的会话（别的连锁都不去试）。
-List<ScratchSession> scratchSessionsSync(
+/// [sessionsRoot] 里属于会话 [name] 的持有锁（此刻的盘面）。
+List<String> _holdersOf(String sessionsRoot, String name) {
+  final String prefix = '$name.';
+  try {
+    return <String>[
+      for (final FileSystemEntity e in Directory(
+        sessionsRoot,
+      ).listSync(followLinks: false))
+        if (e is File &&
+            p.basename(e.path).startsWith(prefix) &&
+            p.basename(e.path).endsWith(_holderSuffix))
+          e.path,
+    ]..sort();
+  } on FileSystemException {
+    return const <String>[];
+  }
+}
+
+/// 有没有哪把持有锁还被持着。试锁拿到的随手放掉：判死期间新的持有锁挂不上来（闸门
+/// 在调用方手里），放掉的锁也不会再有人去拿。
+bool _anyHolderAlive(List<String> holders) {
+  for (final String holder in holders) {
+    if (!File(holder).existsSync()) continue;
+    final RandomAccessFile? probe = _tryLock(holder, create: false);
+    if (probe == null) {
+      // 打不开 / 锁不上：有人持着（或此刻删不掉也锁不了），按在用算。
+      return true;
+    }
+    probe.closeSync();
+  }
+  return false;
+}
+
+/// 删 [path]（文件或目录）；本来就不在算删掉了。
+void _deletePath(String path) {
+  switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+    case FileSystemEntityType.notFound:
+      return;
+    case FileSystemEntityType.directory:
+      Directory(path).deleteSync(recursive: true);
+    default:
+      try {
+        File(path).deleteSync();
+      } on PathNotFoundException {
+        // 另一个回收方先删了。
+      }
+  }
+}
+
+/// 列出 [scratchRoot] 下的全部会话并判定各自是否还在用；[reclaimed] 非 null 时顺手
+/// 回收已死的（见 [reclaimDeadScratchSessionsSync]）。同步 IO，调用方放后台。
+List<ScratchSession> _surveySessions(
   Directory scratchRoot, {
-  void Function(ScratchSession session)? onDead,
   Set<String>? only,
+  List<String>? reclaimed,
+  List<String>? failures,
 }) {
   final String sessionsRoot = scratchSessionsRootPath(scratchRoot.path);
   final List<FileSystemEntity> entries;
@@ -297,78 +433,130 @@ List<ScratchSession> scratchSessionsSync(
   } on FileSystemException {
     return const <ScratchSession>[];
   }
-  final String own = _ownSessionName();
-  final Set<String> locked = <String>{
-    for (final FileSystemEntity e in entries)
-      if (e is File && e.path.endsWith(_sessionLockSuffix))
-        p.basenameWithoutExtension(e.path),
-  };
-  final Set<String> names = <String>{
-    ...locked,
-    for (final FileSystemEntity e in entries)
-      if (e is Directory) p.basename(e.path),
-  };
+  final Map<String, _SessionFiles> byName = <String, _SessionFiles>{};
+  for (final FileSystemEntity e in entries) {
+    final String base = p.basename(e.path);
+    final int dot = base.indexOf('.');
+    final String name = dot < 0 ? base : base.substring(0, dot);
+    final _SessionFiles files = byName.putIfAbsent(name, _SessionFiles.new);
+    if (dot < 0 && e is Directory) {
+      files.directory = true;
+    } else if (e is File && base == '$name$_gateSuffix') {
+      files.gate = e.path;
+    } else if (!(e is File && base.endsWith(_holderSuffix))) {
+      // 持有锁每次在闸门里现取；别的形状（半截的残留）跟着会话一起删。
+      files.others.add(e.path);
+    }
+  }
+  final String own = scratchSessionName();
+  final bool reclaim = reclaimed != null;
   final List<ScratchSession> out = <ScratchSession>[];
-  for (final String name in names) {
+  for (final MapEntry<String, _SessionFiles> entry in byName.entries) {
+    final String name = entry.key;
     if (only != null && !only.contains(name)) continue;
-    final String? lockFile = locked.contains(name)
-        ? p.join(sessionsRoot, '$name$_sessionLockSuffix')
+    final _SessionFiles files = entry.value;
+    final String directory = p.join(sessionsRoot, name);
+    final String gatePath = p.join(sessionsRoot, '$name$_gateSuffix');
+    List<String> pathsWith(List<String> holders) => <String>[
+      if (files.directory) directory,
+      ...holders,
+      ?files.gate,
+      ...files.others,
+    ];
+    if (name == own) {
+      // 自己的会话：在用。**不**去试自己的持有锁（POSIX 上会把它放掉）。
+      out.add(
+        ScratchSession(
+          name: name,
+          directory: directory,
+          paths: pathsWith(_holdersOf(sessionsRoot, name)),
+          inUse: true,
+        ),
+      );
+      continue;
+    }
+    // 回收时闸门不存在也要建一个来持：判死与删除期间不许有人挂持有锁。只看不删时
+    // 没有闸门就不建（没有闸门 = 从没有人在这里认领过，或认领方已经走完了）。
+    final RandomAccessFile? gate = files.gate != null || reclaim
+        ? _tryLock(gatePath, create: reclaim)
         : null;
-    ScratchSession session({required bool inUse}) => ScratchSession(
-      name: name,
-      directory: p.join(sessionsRoot, name),
-      lockFile: lockFile,
-      inUse: inUse,
-    );
-    final bool dead =
-        name != own &&
-        lockFile != null &&
-        _holderIsDead(
-          File(lockFile),
-          whileHeld: onDead == null
-              ? null
-              : () => onDead(session(inUse: false)),
-        );
-    out.add(session(inUse: !dead));
+    final bool gateBusy = gate == null && (files.gate != null || reclaim);
+    final List<String> holders = _holdersOf(sessionsRoot, name);
+    bool closed = false;
+    try {
+      final bool inUse = gateBusy || _anyHolderAlive(holders);
+      final List<String> paths = pathsWith(holders);
+      out.add(
+        ScratchSession(
+          name: name,
+          directory: directory,
+          paths: paths,
+          inUse: inUse,
+        ),
+      );
+      if (inUse || !reclaim) continue;
+      try {
+        // 目录先删：删到一半失败时持有锁与闸门还在，下一轮照样认得出这是一个会话。
+        for (final String path in paths) {
+          if (path != gatePath) _deletePath(path);
+        }
+      } on FileSystemException catch (e) {
+        failures?.add('$directory: $e');
+        continue;
+      }
+      if (gate != null) {
+        if (!Platform.isWindows) {
+          // POSIX：持着锁 unlink，等在闸门上的人拿到锁后会发现路径上已不是它。
+          _deletePath(gatePath);
+        }
+        gate.closeSync();
+        closed = true;
+        if (Platform.isWindows) {
+          try {
+            // Windows 不许删别人开着的文件：有人正等在闸门上就删不掉，留给它。
+            _deletePath(gatePath);
+          } on FileSystemException {
+            // 见上。
+          }
+        }
+      }
+      reclaimed.add(directory);
+    } finally {
+      if (!closed) gate?.closeSync();
+    }
   }
   return out;
 }
 
-/// 回收 [scratchRoot] 下**已死进程**留下的会话，返回回收掉的会话目录；删不掉的（文件被
-/// 杀毒软件占着等）进 [failures]，留给下一次。活着的会话与没认领的共用目录不碰。
-/// [only] 非 null 时只回收这几个名字的（存储页删某一条：删之前在锁里重新判一次死活，
-/// 报告出来之后同一个 pid 的新进程认领走了就不删）。
+/// 列出 [scratchRoot] 下的全部会话并判定各自是否还在用。同步 IO，调用方放后台。
+///
+/// - 本进程的会话：在用（**不**去试自己的持有锁，见 [_processHolds]）；
+/// - 别的会话：此刻有人在它的闸门里，或者它有哪把持有锁还被持着，就是在用；否则持有
+///   它的进程（或那几个 isolate）都已经不在了。
+///
+/// [only] 非 null 时只看这几个名字的会话（别的连锁都不去试）。
+List<ScratchSession> scratchSessionsSync(
+  Directory scratchRoot, {
+  Set<String>? only,
+}) => _surveySessions(scratchRoot, only: only);
+
+/// 回收 [scratchRoot] 下**已经没人持有**的会话，返回回收掉的会话目录；删不掉的（文件
+/// 被杀毒软件占着等）进 [failures]，留给下一次。判死与删除都在会话的闸门里做：期间
+/// 本进程之外谁也挂不上新的持有锁。[only] 非 null 时只回收这几个名字的（存储页删某
+/// 一条：删之前在闸门里重新判一次死活）。
 List<String> reclaimDeadScratchSessionsSync(
   Directory scratchRoot, {
   List<String>? failures,
   Set<String>? only,
 }) {
-  final List<ScratchSession> reclaimed = <ScratchSession>[];
-  scratchSessionsSync(
+  final List<String> reclaimed = <String>[];
+  _surveySessions(
     scratchRoot,
     only: only,
-    onDead: (ScratchSession session) {
-      try {
-        final Directory dir = Directory(session.directory);
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-        reclaimed.add(session);
-      } on FileSystemException catch (e) {
-        failures?.add('${session.directory}: $e');
-      }
-    },
+    reclaimed: reclaimed,
+    failures: failures,
   );
-  for (final ScratchSession session in reclaimed) {
-    try {
-      // 目录已经没了才删锁文件：先删锁文件的话，半途失败留下的目录就成了「没有锁
-      // 文件、没法证明没人在用」的永久残留。
-      File(session.lockFile!).deleteSync();
-    } on FileSystemException {
-      // 同一个 pid 的新进程刚认领走，或另一个回收方先删了：都不用管。
-    }
-  }
-  return <String>[
-    for (final ScratchSession session in reclaimed) session.directory,
-  ];
+  return reclaimed;
 }
 
 // ── 旧版本留在共享临时目录里的残留 ──────────────────────────────────────────

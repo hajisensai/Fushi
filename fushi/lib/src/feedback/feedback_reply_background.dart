@@ -16,7 +16,8 @@
 //
 // 以下说的是 iOS 的后台 isolate。
 // 后台 isolate 的边界（与 `asr_host.dart` 的 `AsrIsolateBackend` 同一个教训）：主 isolate
-// 的全局装配点**一个都带不过来**——没有 AppModel、没有打开的 Drift、`primeAppProxy` 没跑过、
+// 的全局装配点**一个都带不过来**（入口自己装的宿主装配 `installEntryPointHostBindings` 除外）
+// ——没有 AppModel、没有打开的 Drift、`primeAppProxy` 没跑过、
 // slang 没设语言、排行榜账户没加载。所以这里只用：
 // - 插件（path_provider 解数据根、flutter_local_notifications 发通知），由
 //   `DartPluginRegistrant.ensureInitialized()` 在本 isolate 注册；
@@ -34,6 +35,8 @@ import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:fushi/src/engine_bindings.dart'
+    show installEntryPointHostBindings;
 import 'package:fushi/src/feedback/feedback_reply_state.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart'
     show kLeaderboardDefaultBaseUrl;
@@ -125,6 +128,9 @@ Future<bool> runFeedbackReplyBackgroundTask({
 /// `vm:entry-point`，否则 release 构建的 tree shaking 会把它裁掉。
 @pragma('vm:entry-point')
 void feedbackReplyBackgroundDispatcher() {
+  // 这是一个独立的根 isolate（插件自己起的引擎）：与别的入口一样先装宿主装配——在专属
+  // 临时根的进程会话上挂持有锁、引擎数据根 / 日志等装配点（BUG-4940）。
+  installEntryPointHostBindings();
   Workmanager().executeTask((String task, Map<String, dynamic>? _) async {
     // 注册本 isolate 的 Dart 侧插件实现（path_provider 等）；原生侧插件由宿主引擎注册。
     DartPluginRegistrant.ensureInitialized();

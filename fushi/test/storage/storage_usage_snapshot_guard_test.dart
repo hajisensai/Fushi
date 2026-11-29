@@ -33,30 +33,67 @@ void main() {
       normalized(f): maskComments(f.readAsStringSync()),
   };
 
-  const String walkEntry =
-      '../packages/fushi_engine/lib/storage/storage_tree_walk.dart';
+  test('没挂 fushi_lints 的包也不自己写占用遍历（规则作用域外的兜底）', () {
+    // app 与挂了插件的包由 analyzer 规则 fushi_tree_bytes_via_storage_walk 按 AST 认
+    // （一个声明里既递归列目录、又把文件大小累加成一个数，不论 +=、fold、reduce、
+    // map(...).sum）；存量豁免与唯一实现的入口记在它的账本里。插件没挂到的包（Flutter
+    // 插件包、纯 FFI 包）只能在这里按源码兜（[looksLikeSizedWalk]）：哪些包没挂由各包的
+    // analysis_options.yaml 派生，零容忍。
+    bool mounted(String package) {
+      final File options = File('../packages/$package/analysis_options.yaml');
+      return options.existsSync() &&
+          RegExp(
+            r'^\s+fushi_lints:',
+            multiLine: true,
+          ).hasMatch(options.readAsStringSync());
+    }
 
-  test('求占用的递归遍历只有 storage_tree_walk.dart 一份', () {
-    // 「递归列目录，把文件长度累加进一个数」是自己写占用遍历的形态：`list(recursive:
-    // true)` 之后不远处 `x += …length()`。递归列举本身（拷贝、找文件）、读单个文件的
-    // 长度都不算。
-    final RegExp walk = RegExp(
-      r'\blist(?:Sync)?\((?:[^()]|\([^()]*\))*recursive:\s*true'
-      r'[\s\S]{0,700}?\+=\s*(?:await\s+)?[\w.]+\.(?:length(?:Sync)?\(\)|'
-      r'statSync\(\)\.size)',
-    );
-    final Set<String> hits = <String>{
-      for (final MapEntry<String, String> e in code.entries)
-        if (e.key != walkEntry && walk.hasMatch(e.value)) e.key,
-    };
+    final Set<String> unmounted = <String>{};
+    final Set<String> hits = <String>{};
+    for (final MapEntry<String, String> e in code.entries) {
+      if (!e.key.startsWith('../packages/')) continue;
+      final String package = e.key.split('/')[2];
+      if (mounted(package)) continue;
+      unmounted.add(package);
+      if (looksLikeSizedWalk(e.value)) hits.add(e.key);
+    }
     expect(
       hits,
-      _sizedWalksForOtherPurposes.keys.toSet(),
+      isEmpty,
       reason:
           '要目录 / 路径的字节数用 measureTreeBytes（后台量）/ treeBytesSync / '
           'pathsBytesSync / listChildrenSync，要分层明细用 measureTreeDetailSync'
-          '（fushi_engine storage_tree_walk.dart）。清单只许减：里面是遍历时顺带数'
-          '字节、但目的不是求占用的存量（见各条理由），迁走就删掉。',
+          '（fushi_engine storage_tree_walk.dart）。',
+    );
+    // 防空转：确实有包落在兜底范围里，挂了插件的包不在里面。
+    expect(unmounted, contains('fushi_anki'));
+    expect(unmounted, isNot(contains('fushi_engine')));
+  });
+
+  test('兜底判据认得出各种累加写法，不误报递归拷贝 / 单文件比较', () {
+    const String walk = 'for (final e in d.listSync(recursive: true)) {';
+    for (final String sum in <String>[
+      'if (e is File) total += e.lengthSync();',
+      'total += (await e.stat()).size;',
+      'total += e.statSync().size;',
+      'sum = sum + f.lengthSync();',
+      '.fold<int>(0, (int s, File f) => s + f.lengthSync());',
+      '.map((File f) => f.lengthSync()).sum;',
+      '.reduce((int a, int b) => a + b + f.lengthSync());',
+    ]) {
+      expect(looksLikeSizedWalk('$walk $sum }'), isTrue, reason: sum);
+    }
+    for (final String other in <String>[
+      'if (e is File && e.lengthSync() > max) continue;',
+      'copy(e);',
+    ]) {
+      expect(looksLikeSizedWalk('$walk $other }'), isFalse, reason: other);
+    }
+    expect(
+      looksLikeSizedWalk(
+        'd.listSync(recursive: false); total += e.lengthSync();',
+      ),
+      isFalse,
     );
   });
 
@@ -121,10 +158,19 @@ void main() {
   });
 }
 
-/// 遍历时顺带数字节、但目的不是求占用的存量（只许减）。
-const Map<String, String> _sizedWalksForOtherPurposes = <String, String>{
-  'lib/src/media/manga/audio/manga_audio_package_import.dart':
-      '校验有声包的一卷：逐文件算摘要，字节数与清单比对（完整性校验，不是占用）',
-  '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart':
-      '解包体积预算：边走边累加、超预算立刻中止（防压缩炸弹），不是事后求占用',
-};
+/// 规则 fushi_tree_bytes_via_storage_walk 的文本近似（只给规则作用域外的包用）：
+/// [code]（已去注释）里递归列目录（`list` / `listSync`，`recursive:` 不是 `false`），且
+/// 文件大小（`length()` / `lengthSync()` / `stat().size` / `statSync().size` /
+/// `(await x.stat()).size`）出现在累加的位置：`+=` 右边、`+` 一侧，或 `map` 闭包的返回值。
+bool looksLikeSizedWalk(String code) {
+  final RegExp recursiveList = RegExp(
+    r'\blist(?:Sync)?\((?:[^()]|\([^()]*\))*recursive:\s*(?!false\b)',
+  );
+  const String size =
+      r'\(?\s*(?:await\s+)?[\w.!?]+\.(?:length(?:Sync)?\(\)|'
+      r'stat(?:Sync)?\(\)\s*\)?\s*\.size)';
+  final RegExp accumulated = RegExp(
+    r'(?:\+=?\s*' + size + r'|\bmap\w*\(\s*\([^)]*\)\s*=>\s*' + size + r')',
+  );
+  return recursiveList.hasMatch(code) && accumulated.hasMatch(code);
+}

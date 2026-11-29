@@ -98,21 +98,28 @@ void main() {
       ..writeAsBytesSync(List<int>.filled(bytes, 0));
   }
 
-  StorageUsageSnapshotService service() => StorageUsageSnapshotService(
-    StorageUsageHost(
-      areas: StorageAreaRegistry(EngineStorageArea.values),
-      documentsRoot: () async => documents,
-      supportRoot: () async => support,
-      platformSupportRoot: () async => support,
-      cacheRoots: () async => <Directory>[cache],
-      documentsRootIsOwned: () async => true,
-      sharedDocumentsRoots: () async => const <Directory>[],
-      run: <R>(R Function() computation) async {
-        hops++;
-        return computation();
-      },
-    ),
-  );
+  /// [failDocuments] 返回 true 的那一次解析文档根就抛（扫描在解析根目录阶段失败）。
+  StorageUsageSnapshotService service({bool Function()? failDocuments}) =>
+      StorageUsageSnapshotService(
+        StorageUsageHost(
+          areas: StorageAreaRegistry(EngineStorageArea.values),
+          documentsRoot: () async {
+            if (failDocuments?.call() ?? false) {
+              throw const FileSystemException('documents root unavailable');
+            }
+            return documents;
+          },
+          supportRoot: () async => support,
+          platformSupportRoot: () async => support,
+          cacheRoots: () async => <Directory>[cache],
+          documentsRootIsOwned: () async => true,
+          sharedDocumentsRoots: () async => const <Directory>[],
+          run: <R>(R Function() computation) async {
+            hops++;
+            return computation();
+          },
+        ),
+      );
 
   int bytesOf(StorageUsageReport report, StorageCategoryId id) =>
       report.category(id).bytes;
@@ -256,6 +263,65 @@ void main() {
       expect(
         bytesOf(await s.report(owners: owners), StorageCategoryId.books),
         542,
+      );
+    });
+
+    test('撤掉期间盘上变了，再接上时不沿用订阅之前的测量', () async {
+      write(documents, 'fushi_books/b1/page', 40);
+      final StreamController<void> changes = StreamController<void>.broadcast(
+        sync: true,
+      );
+      addTearDown(changes.close);
+      final StorageUsageSnapshotService s = service()
+        ..track(const <StorageArea>{
+          EngineStorageArea.epubBooks,
+        }, changes.stream);
+      addTearDown(s.untrackAll);
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        40,
+      );
+      // 上一代关库：没人负责通知；这段时间里盘变了。
+      await s.untrackAll();
+      write(documents, 'fushi_books/b1/more', 500);
+      // 下一代接上（还没发过任何事件）。
+      s.track(const <StorageArea>{EngineStorageArea.epubBooks}, changes.stream);
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        540,
+      );
+      // 量过一次之后才沿用。
+      write(documents, 'fushi_books/b1/again', 1);
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        540,
+      );
+    });
+
+    test('扫描失败时取走的改动通知并回去，下一轮照样重量', () async {
+      write(documents, 'fushi_books/b1/page', 40);
+      final StreamController<void> changes = StreamController<void>.broadcast(
+        sync: true,
+      );
+      addTearDown(changes.close);
+      bool fail = false;
+      final StorageUsageSnapshotService s = service(failDocuments: () => fail)
+        ..track(const <StorageArea>{
+          EngineStorageArea.epubBooks,
+        }, changes.stream);
+      addTearDown(s.untrackAll);
+      await s.report(owners: owners);
+      write(documents, 'fushi_books/b1/more', 500);
+      changes.add(null);
+      fail = true;
+      await expectLater(
+        s.report(owners: owners),
+        throwsA(isA<FileSystemException>()),
+      );
+      fail = false;
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        540,
       );
     });
 

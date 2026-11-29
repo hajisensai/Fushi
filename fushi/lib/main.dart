@@ -257,7 +257,6 @@ import 'package:fushi_core/fushi_core.dart'
         BookFormat,
         EpubBookRow,
         FushiDatabaseFailureKind,
-        claimScratchSession,
         fushiTestRootPath,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
@@ -391,9 +390,6 @@ Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
 /// to act on once the app has finished initialising.
 void main([List<String> args = const <String>[]]) {
   StartupTimeline.begin();
-  // 认领本进程在专属临时根里的会话（根 isolate 全程持锁）：在途文件从此落在自己的会话
-  // 目录里，别的 Fushi 进程与「清除缓存」不会动它，进程死后才被回收。
-  claimScratchSession();
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。

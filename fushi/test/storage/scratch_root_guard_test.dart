@@ -146,17 +146,76 @@ void main() {
     );
   });
 
-  test('会话只由宿主的根 isolate 认领（一个进程一把锁）', () {
-    final Set<String> callers = <String>{
-      for (final File f in productSources())
-        if (normalized(f) != entry &&
-            maskComments(f.readAsStringSync()).contains('claimScratchSession('))
-          normalized(f),
-    };
-    expect(callers, <String>{
-      'lib/main.dart',
-      '../packages/fushi_server/lib/src/server_runtime.dart',
-    });
+  test('能碰到专属临时根的包，进程入口都在「入口必经认领」规则的作用域里', () {
+    // 每个进程 / 根 isolate 入口必经会话认领由 analyzer 规则
+    // fushi_process_entry_claims_scratch_session 按机制（vm:entry-point 顶层函数、
+    // bin/ 的 main）枚举；它只看得见挂了插件、且在账本作用域里的包。这里从各包的
+    // pubspec 派生「依赖闭包里有 fushi_core」的包（只有它们碰得到专属临时根），凡是
+    // 带入口（bin/ 或 lib 里的 vm:entry-point）的都必须在作用域里——新加的命令行工具 /
+    // 后台引擎包不会静默漏掉。
+    final Directory packages = Directory('../packages');
+    final Map<String, Set<String>> deps = <String, Set<String>>{};
+    for (final Directory pkg in packages.listSync().whereType<Directory>()) {
+      final File pubspec = File('${pkg.path}/pubspec.yaml');
+      if (!pubspec.existsSync()) continue;
+      deps[pkg.uri.pathSegments.where((String s) => s.isNotEmpty).last] =
+          workspaceDependencies(pubspec.readAsLinesSync());
+    }
+    bool reachesCore(String name, [Set<String>? seen]) {
+      if (name == 'fushi_core') return true;
+      final Set<String> visited = seen ?? <String>{};
+      if (!visited.add(name)) return false;
+      return (deps[name] ?? const <String>{}).any(
+        (String d) => reachesCore(d, visited),
+      );
+    }
+
+    final String ledger = File(
+      '../packages/fushi_lints/lib/src/ledger/'
+      'process_entry_claims_scratch_session.dart',
+    ).readAsStringSync();
+    final List<String> missing = <String>[];
+    final Set<String> checked = <String>{};
+    for (final String name in deps.keys) {
+      if (name == 'fushi_lints' || !reachesCore(name)) continue;
+      final Directory bin = Directory('../packages/$name/bin');
+      final Directory lib = Directory('../packages/$name/lib');
+      final bool hasBin = bin.existsSync();
+      final bool hasEntryPoint =
+          lib.existsSync() &&
+          lib
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))
+              .any(
+                (File f) => maskComments(
+                  f.readAsStringSync(),
+                ).contains("@pragma('vm:entry-point')"),
+              );
+      if (hasBin) {
+        checked.add('$name/bin');
+        if (!ledger.contains("'packages/$name/bin/'")) {
+          missing.add('packages/$name/bin/');
+        }
+      }
+      if (hasEntryPoint) {
+        checked.add('$name/lib');
+        if (!ledger.contains("'packages/$name/lib/'")) {
+          missing.add('packages/$name/lib/');
+        }
+      }
+    }
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          '这些目录里有进程 / 根 isolate 入口、又碰得到专属临时根，但不在规则作用域里：'
+          '给包挂上 fushi_lints 插件，并把目录加进 '
+          'packages/fushi_lints/lib/src/ledger/process_entry_claims_scratch_session.dart '
+          '的 scope。',
+    );
+    // 防空转：服务端的命令行入口一定被扫到。
+    expect(checked, contains('fushi_server/bin'));
   });
 
   test('旧残留清扫只认登记表里的名字与退役名', () {
@@ -173,4 +232,21 @@ void main() {
       ]),
     );
   });
+}
+
+/// pubspec 顶层 `dependencies:` 段里的包名（只取名字；版本 / path / workspace 解析都
+/// 不看）。
+Set<String> workspaceDependencies(List<String> lines) {
+  final Set<String> out = <String>{};
+  bool inDeps = false;
+  for (final String line in lines) {
+    if (line.isEmpty || line.trimLeft().startsWith('#')) continue;
+    if (!line.startsWith(' ')) {
+      inDeps = line.trimRight() == 'dependencies:';
+      continue;
+    }
+    final RegExpMatch? m = RegExp(r'^  ([a-z0-9_]+):').firstMatch(line);
+    if (inDeps && m != null) out.add(m.group(1)!);
+  }
+  return out;
 }

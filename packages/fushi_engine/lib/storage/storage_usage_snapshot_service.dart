@@ -65,8 +65,12 @@ class StorageUsageSnapshotService {
   /// [report] 不再重量它们，直到下一个事件。
   ///
   /// 没声明的区域一律「每次重量」：没人能保证它没变，宁可多走一遍盘也不报旧数字。
+  ///
+  /// 声明这一刻快照里已有的测量不在 [changes] 的担保范围内（订阅之前——比如上一代库关着
+  /// 的那段时间——盘上的变化没人通知），所以这些区域先标脏：下一轮重量一次，之后才沿用。
   void track(Set<StorageArea> areas, Stream<Object?> changes) {
     _tracked.addAll(areas);
+    _dirty.addAll(areas);
     _trackers.add(changes.listen((_) => _dirty.addAll(areas)));
   }
 
@@ -95,23 +99,31 @@ class StorageUsageSnapshotService {
       final StorageUsageFreshness effective = _scans == scansSeen
           ? freshness
           : StorageUsageFreshness.reuse;
+      // 取走这一轮要重量的脏区域；扫描途中再来的通知留在 [_dirty] 里给下一轮。扫描失败
+      // （解析根目录就抛了，drop 还没执行）就把取走的并回去，通知不丢。
       final Set<StorageArea> dirty = _dirty.toSet();
       _dirty.clear();
       if (effective == StorageUsageFreshness.rescan) _snapshot.clear();
       _scanning = true;
       try {
-        final StorageUsageReport report = await scanStorageUsage(
-          host: host,
-          owners: owners,
-          snapshot: _snapshot,
-          now: DateTime.now(),
-          retain: effective == StorageUsageFreshness.remeasureUntracked
-              ? _tracked.difference(dirty)
-              : null,
-          drop: dirty,
-          onCategory: onCategory,
-          onEnumerateError: onEnumerateError,
-        );
+        final StorageUsageReport report;
+        try {
+          report = await scanStorageUsage(
+            host: host,
+            owners: owners,
+            snapshot: _snapshot,
+            now: DateTime.now(),
+            retain: effective == StorageUsageFreshness.remeasureUntracked
+                ? _tracked.difference(dirty)
+                : null,
+            drop: dirty,
+            onCategory: onCategory,
+            onEnumerateError: onEnumerateError,
+          );
+        } on Object {
+          _dirty.addAll(dirty);
+          rethrow;
+        }
         _scans++;
         return _latest = report;
       } finally {
