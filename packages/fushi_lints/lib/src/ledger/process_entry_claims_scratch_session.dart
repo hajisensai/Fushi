@@ -1,4 +1,5 @@
 import 'ledger.dart';
+import 'scratch_root_reach.dart';
 
 /// `fushi_process_entry_claims_scratch_session` 的账。规则说明见
 /// `lib/src/rules/process_entry_claims_scratch_session.dart`。没有豁免。
@@ -23,22 +24,14 @@ abstract final class ProcessEntries {
   static const String claim = 'claimScratchSession';
 
   /// app 代码的作用域前缀：这里的入口走 [appInstaller]。
-  static const String appScope = 'fushi/lib/';
+  static const String appScope = ScratchRootReach.appScope;
 
-  static const RuleLedger ledger = RuleLedger(
+  static final RuleLedger ledger = RuleLedger(
     name: ruleName,
-    // app 与挂了本插件的四个包（lib 与 bin）。没挂插件的包里的进程入口由
-    // fushi/test/storage/scratch_root_guard_test.dart 对齐：能碰到专属临时根的包
-    // （依赖闭包里有 fushi_core）必须挂了插件。
-    scope: <String>[
-      appScope,
-      'packages/fushi_engine/lib/',
-      'packages/fushi_server/lib/',
-      'packages/fushi_server/bin/',
-      'packages/fushi_core/lib/',
-      'packages/fushi_audio/lib/',
-    ],
+    // app 与碰得到专属临时根的全部包（lib 与 bin），名单与对齐守卫见
+    // scratch_root_reach.dart。
+    scope: ScratchRootReach.scope,
     kinds: <String>{entryPointKind, mainKind},
-    allowances: <Allowance>[],
+    allowances: const <Allowance>[],
   );
 }

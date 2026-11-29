@@ -6,13 +6,15 @@
 /// 只有 [walkStorageTreeSync] 一处，别的都是它的投影：
 ///
 /// - [treeBytesSync] / [pathsBytesSync]：整树字节数；
+/// - [treeFilesSync] / [measureTreeFiles]：逐个文件的大小与修改时刻（缓存的容量整理）；
 /// - [listChildrenSync]：一个根的直接子项与各自的整树字节数（占用快照的一层）；
 /// - [measureTreeDetailSync]：总量 + 浅层目录分项 + 大文件（启动诊断日志）。
 ///
 /// 带 `Sync` 的全是同步 IO：调用方放后台 isolate 跑（`Isolate.run`），不在 UI isolate
 /// 调；只要一个数的调用方（「这个模型占多少」「这部词典多大」）用 [measureTreeBytes]。
-/// `fushi/test/storage/storage_usage_snapshot_guard_test.dart` 扫全部产品代码，钉住
-/// 「没有第二个递归遍历求占用的实现」。
+/// analyzer 规则 `fushi_tree_bytes_via_storage_walk`（按数据流认「列目录 + 累加列出来的
+/// 文件的大小」）与 `fushi/test/storage/storage_usage_snapshot_guard_test.dart`（规则
+/// 作用域外的包）钉住「没有第二个列目录求占用的实现」。
 library;
 
 import 'dart:io';
@@ -43,11 +45,12 @@ class StorageChild {
 /// 走一遍 [root] 这棵树（不跟随符号链接），返回整树字节数。
 ///
 /// 每个目录项单独容错：扫描中途被删 / 无权限的文件与目录跳过（计入 [onUnreadable]），
-/// 不炸整棵树。[onFile] 对每个文件调一次；[onDirectory] 在一个目录走完后调，带它的
-/// 整树字节数与它在 [root] 下的层数（[root] 自己 = 0）。
+/// 不炸整棵树。[onFile] 对每个文件调一次，带它的 `stat`（一次系统调用同时拿到大小与
+/// 修改时刻）；[onDirectory] 在一个目录走完后调，带它的整树字节数与它在 [root] 下的层数
+/// （[root] 自己 = 0）。
 int walkStorageTreeSync(
   Directory root, {
-  void Function(File file, int bytes)? onFile,
+  void Function(File file, FileStat stat)? onFile,
   void Function(Directory directory, int depth, int bytes)? onDirectory,
   void Function()? onUnreadable,
 }) {
@@ -65,16 +68,14 @@ int walkStorageTreeSync(
       if (e is Directory) {
         sum += walk(e, depth + 1);
       } else if (e is File) {
-        final int length;
-        try {
-          length = e.lengthSync();
-        } on FileSystemException {
-          // 竞态删除 / 无权限：跳过该文件。
+        final FileStat stat = e.statSync();
+        if (stat.type == FileSystemEntityType.notFound) {
+          // 竞态删除 / 无权限：stat 不抛，给 notFound；跳过该文件。
           onUnreadable?.call();
           continue;
         }
-        sum += length;
-        onFile?.call(e, length);
+        sum += stat.size;
+        onFile?.call(e, stat);
       }
     }
     onDirectory?.call(dir, depth, sum);
@@ -108,6 +109,46 @@ int pathsBytesSync(final Iterable<String> paths) {
   }
   return total;
 }
+
+/// 树里的一个文件（[treeFilesSync] 的结果，纯数据，可跨 isolate 发送）。
+class StorageFileEntry {
+  const StorageFileEntry({
+    required this.path,
+    required this.bytes,
+    required this.modified,
+  });
+
+  final String path;
+  final int bytes;
+
+  /// 最后修改时刻。
+  final DateTime modified;
+}
+
+/// [root] 这棵树里的全部文件（不跟随符号链接，读不了的跳过；[root] 不在返回空表）。
+///
+/// 给容量整理用：按修改时刻淘汰到预算以内的缓存要的是逐个文件的大小与时刻，总量就是
+/// 它们的 [StorageFileEntry.bytes] 之和——与存储页同一个口径，不再自己列目录量一遍。
+List<StorageFileEntry> treeFilesSync(final String root) {
+  final Directory dir = Directory(root);
+  if (!dir.existsSync()) return <StorageFileEntry>[];
+  final List<StorageFileEntry> out = <StorageFileEntry>[];
+  walkStorageTreeSync(
+    dir,
+    onFile: (File file, FileStat stat) => out.add(
+      StorageFileEntry(
+        path: file.path,
+        bytes: stat.size,
+        modified: stat.modified,
+      ),
+    ),
+  );
+  return out;
+}
+
+/// [treeFilesSync] 的后台入口（在后台 isolate 里走树）。
+Future<List<StorageFileEntry>> measureTreeFiles(final String root) =>
+    Isolate.run(() => treeFilesSync(root), debugName: 'tree-files');
 
 /// 列出 [root] 的**直接子项**并逐个求整树大小。label 带根目录名前缀
 /// （`videos/Foo.mkv`、`mpv_shaders/Anime4K_Clamp.glsl`），跨根重名不会混淆。
@@ -199,7 +240,8 @@ StorageTreeDetail measureTreeDetailSync(
   int unreadable = 0;
   final int total = walkStorageTreeSync(
     root,
-    onFile: (File file, int bytes) {
+    onFile: (File file, FileStat stat) {
+      final int bytes = stat.size;
       files++;
       if (bytes >= bigFileBytes) big.add((relative(file.path), bytes));
     },

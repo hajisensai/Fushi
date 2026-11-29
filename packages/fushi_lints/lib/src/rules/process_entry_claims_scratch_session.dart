@@ -8,7 +8,8 @@ import 'package:analyzer/error/error.dart';
 import '../ledger/process_entry_claims_scratch_session.dart';
 import '../ratchet.dart';
 
-/// 每个进程 / 根 isolate 的入口都在专属临时根的进程会话上挂持有锁（架构重构 D5）。
+/// 每个进程 / 根 isolate 的入口都确认本进程在专属临时根的进程会话上持着进程锁（架构
+/// 重构 D5）。
 ///
 /// 被守住的那类问题：入口集合是钉死的名单（以前只有 `main()` 与服务端 `serve` 认领），
 /// 新入口——Android `:popup` / `:second_screen` 进程的 `popupMain` / `secondScreenMain`、
@@ -17,8 +18,9 @@ import '../ratchet.dart';
 ///
 /// 入口按机制枚举，不按名单：
 ///
-/// - `@pragma('vm:entry-point')` 的顶层函数（kind [ProcessEntries.entryPointKind]）：
-///   engine / 插件按名字找来起根 isolate 的入口；
+/// - 注解求值为 `pragma('vm:entry-point')` 的顶层函数（kind
+///   [ProcessEntries.entryPointKind]，按解析出的注解常量认，不按引号写法）：engine /
+///   插件按名字找来起根 isolate 的入口；
 /// - `main`（kind [ProcessEntries.mainKind]）：`fushi/lib/**` 里的（`flutter run -t`
 ///   可以指任何一个）与各包 `bin/` 下的。
 ///
@@ -109,27 +111,26 @@ class ProcessEntryClaimsScratchSession extends RatchetedRule {
     return sites;
   }
 
-  /// [metadata] 里的 `@pragma('vm:entry-point')`（`dart:core` 的 `pragma`）。
+  /// [metadata] 里求值为 `pragma('vm:entry-point')` 的注解：按解析出的注解元素求常量值
+  /// 认（`dart:core` 的 `pragma`、`name` 字段是 `'vm:entry-point'`），单双引号、常量
+  /// 引用（`@pragma(kEntryPoint)`、`@kEntryPoint`）、带 `options` 的写法都一样认。
   static Annotation? _entryPointPragma(NodeList<Annotation> metadata) {
     for (final Annotation annotation in metadata) {
-      final Element? element = annotation.element;
-      final Element? owner = element is ConstructorElement
-          ? element.enclosingElement
-          : element;
-      if (owner is! InterfaceElement ||
-          owner.name != 'pragma' ||
-          owner.library.uri.toString() != 'dart:core') {
-        continue;
-      }
-      final List<Argument>? arguments = annotation.arguments?.arguments;
-      final Argument? first = arguments == null || arguments.isEmpty
-          ? null
-          : arguments.first;
-      if (first is StringLiteral && first.stringValue == 'vm:entry-point') {
+      if (_isEntryPointPragma(
+        annotation.elementAnnotation?.computeConstantValue(),
+      )) {
         return annotation;
       }
     }
     return null;
+  }
+
+  static bool _isEntryPointPragma(DartObject? value) {
+    final Element? type = value?.type?.element;
+    return type is InterfaceElement &&
+        type.name == 'pragma' &&
+        type.library.uri.toString() == 'dart:core' &&
+        value!.getField('name')?.toStringValue() == 'vm:entry-point';
   }
 
   /// 函数体只有一句「调另一个 `@pragma('vm:entry-point')` 顶层函数」。
@@ -145,12 +146,10 @@ class ProcessEntryClaimsScratchSession extends RatchetedRule {
     if (only is! MethodInvocation) return false;
     final Element? target = only.methodName.element;
     return target is TopLevelFunctionElement &&
-        target.metadata.annotations.any((ElementAnnotation a) {
-          final DartObject? value = a.computeConstantValue();
-          return value != null &&
-              value.type?.element?.name == 'pragma' &&
-              value.getField('name')?.toStringValue() == 'vm:entry-point';
-        });
+        target.metadata.annotations.any(
+          (ElementAnnotation a) =>
+              _isEntryPointPragma(a.computeConstantValue()),
+        );
   }
 }
 

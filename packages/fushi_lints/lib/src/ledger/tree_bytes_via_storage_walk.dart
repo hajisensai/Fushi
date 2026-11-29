@@ -1,4 +1,5 @@
 import 'ledger.dart';
+import 'scratch_root_reach.dart';
 
 /// `fushi_tree_bytes_via_storage_walk` 的账。规则说明见
 /// `lib/src/rules/tree_bytes_via_storage_walk.dart`。
@@ -32,18 +33,12 @@ abstract final class TreeBytesWalks {
     // ALLOWANCES-END
   ];
 
-  static const RuleLedger ledger = RuleLedger(
+  static final RuleLedger ledger = RuleLedger(
     name: ruleName,
-    // app 与挂了本插件的四个包（lib 与 bin）。没挂插件的包由
+    // app 与碰得到专属临时根的全部包（lib 与 bin，名单见 scratch_root_reach.dart，都挂了
+    // 本插件）。别的包（Flutter 插件包、纯 FFI 包）由
     // fushi/test/storage/storage_usage_snapshot_guard_test.dart 按源码兜住（零容忍）。
-    scope: <String>[
-      'fushi/lib/',
-      'packages/fushi_engine/lib/',
-      'packages/fushi_server/lib/',
-      'packages/fushi_server/bin/',
-      'packages/fushi_core/lib/',
-      'packages/fushi_audio/lib/',
-    ],
+    scope: ScratchRootReach.scope,
     kinds: <String>{sizedWalkKind},
     allowances: exemptions,
     uncounted: <String, List<String>>{

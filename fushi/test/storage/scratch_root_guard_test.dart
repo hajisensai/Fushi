@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/scratch_root_sweep.dart';
 
+import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
 /// D5 守卫：Fushi 的临时文件只落在专属临时根（fushi_core `scratchRootDirectory()`）下。
@@ -146,76 +147,37 @@ void main() {
     );
   });
 
-  test('能碰到专属临时根的包，进程入口都在「入口必经认领」规则的作用域里', () {
+  test('碰得到专属临时根的包恰好都在规则作用域里，且都挂了 fushi_lints', () {
     // 每个进程 / 根 isolate 入口必经会话认领由 analyzer 规则
-    // fushi_process_entry_claims_scratch_session 按机制（vm:entry-point 顶层函数、
-    // bin/ 的 main）枚举；它只看得见挂了插件、且在账本作用域里的包。这里从各包的
-    // pubspec 派生「依赖闭包里有 fushi_core」的包（只有它们碰得到专属临时根），凡是
-    // 带入口（bin/ 或 lib 里的 vm:entry-point）的都必须在作用域里——新加的命令行工具 /
-    // 后台引擎包不会静默漏掉。
-    final Directory packages = Directory('../packages');
-    final Map<String, Set<String>> deps = <String, Set<String>>{};
-    for (final Directory pkg in packages.listSync().whereType<Directory>()) {
-      final File pubspec = File('${pkg.path}/pubspec.yaml');
-      if (!pubspec.existsSync()) continue;
-      deps[pkg.uri.pathSegments.where((String s) => s.isNotEmpty).last] =
-          workspaceDependencies(pubspec.readAsLinesSync());
-    }
-    bool reachesCore(String name, [Set<String>? seen]) {
-      if (name == 'fushi_core') return true;
-      final Set<String> visited = seen ?? <String>{};
-      if (!visited.add(name)) return false;
-      return (deps[name] ?? const <String>{}).any(
-        (String d) => reachesCore(d, visited),
-      );
-    }
-
-    final String ledger = File(
-      '../packages/fushi_lints/lib/src/ledger/'
-      'process_entry_claims_scratch_session.dart',
-    ).readAsStringSync();
-    final List<String> missing = <String>[];
-    final Set<String> checked = <String>{};
-    for (final String name in deps.keys) {
-      if (name == 'fushi_lints' || !reachesCore(name)) continue;
-      final Directory bin = Directory('../packages/$name/bin');
-      final Directory lib = Directory('../packages/$name/lib');
-      final bool hasBin = bin.existsSync();
-      final bool hasEntryPoint =
-          lib.existsSync() &&
-          lib
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))
-              .any(
-                (File f) => maskComments(
-                  f.readAsStringSync(),
-                ).contains("@pragma('vm:entry-point')"),
-              );
-      if (hasBin) {
-        checked.add('$name/bin');
-        if (!ledger.contains("'packages/$name/bin/'")) {
-          missing.add('packages/$name/bin/');
-        }
-      }
-      if (hasEntryPoint) {
-        checked.add('$name/lib');
-        if (!ledger.contains("'packages/$name/lib/'")) {
-          missing.add('packages/$name/lib/');
-        }
-      }
-    }
+    // fushi_process_entry_claims_scratch_session 按已解析的注解常量（`pragma` 的
+    // name 是 'vm:entry-point'，不论单双引号、是不是常量引用）与 bin/ 的 main 认；
+    // 占用遍历由 fushi_tree_bytes_via_storage_walk 按数据流认。两条规则只在挂了插件、
+    // 又在账本作用域里的包里跑。作用域从 scratch_root_reach.dart 的包名单派生，这里从
+    // 各包 pubspec 派生「依赖闭包里有 fushi_core」的包（只有它们碰得到专属临时根），
+    // 要求两边**恰好相等**——不看包里今天有没有入口：入口随时会加（新的命令行工具、
+    // 后台引擎），加的那一刻规则就得已经在跑。名单里的每个包还必须真的挂了插件：
+    // 写进作用域却没挂，规则在那里根本不跑。
+    final Set<String> reaching = packagesReachingCore();
+    final Set<String> registered = scratchRootReachPackages();
     expect(
-      missing,
-      isEmpty,
+      registered,
+      reaching,
       reason:
-          '这些目录里有进程 / 根 isolate 入口、又碰得到专属临时根，但不在规则作用域里：'
-          '给包挂上 fushi_lints 插件，并把目录加进 '
-          'packages/fushi_lints/lib/src/ledger/process_entry_claims_scratch_session.dart '
-          '的 scope。',
+          '依赖闭包里有 fushi_core 的包 = '
+          'packages/fushi_lints/lib/src/ledger/scratch_root_reach.dart 的名单。'
+          '新包依赖上 fushi_core：把它加进名单，并在它的 analysis_options.yaml '
+          '挂上 fushi_lints（plugins: fushi_lints: path: ../fushi_lints）。',
     );
-    // 防空转：服务端的命令行入口一定被扫到。
-    expect(checked, contains('fushi_server/bin'));
+    expect(
+      <String>[
+        for (final String package in registered)
+          if (!fushiLintsMounted(package)) package,
+      ],
+      isEmpty,
+      reason: '这些包在规则作用域里，但 analysis_options.yaml 没挂 fushi_lints。',
+    );
+    // 防空转：核心、服务端（有命令行入口）一定在里面。
+    expect(reaching, containsAll(<String>['fushi_core', 'fushi_server']));
   });
 
   test('旧残留清扫只认登记表里的名字与退役名', () {
@@ -232,21 +194,4 @@ void main() {
       ]),
     );
   });
-}
-
-/// pubspec 顶层 `dependencies:` 段里的包名（只取名字；版本 / path / workspace 解析都
-/// 不看）。
-Set<String> workspaceDependencies(List<String> lines) {
-  final Set<String> out = <String>{};
-  bool inDeps = false;
-  for (final String line in lines) {
-    if (line.isEmpty || line.trimLeft().startsWith('#')) continue;
-    if (!line.startsWith(' ')) {
-      inDeps = line.trimRight() == 'dependencies:';
-      continue;
-    }
-    final RegExpMatch? m = RegExp(r'^  ([a-z0-9_]+):').firstMatch(line);
-    if (inDeps && m != null) out.add(m.group(1)!);
-  }
-  return out;
 }

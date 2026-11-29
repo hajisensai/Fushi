@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
 /// D4 守卫：存储占用只有一份遍历实现、一份占用快照，所有出口都经快照服务。
@@ -33,28 +34,22 @@ void main() {
       normalized(f): maskComments(f.readAsStringSync()),
   };
 
-  test('没挂 fushi_lints 的包也不自己写占用遍历（规则作用域外的兜底）', () {
-    // app 与挂了插件的包由 analyzer 规则 fushi_tree_bytes_via_storage_walk 按 AST 认
-    // （一个声明里既递归列目录、又把文件大小累加成一个数，不论 +=、fold、reduce、
-    // map(...).sum）；存量豁免与唯一实现的入口记在它的账本里。插件没挂到的包（Flutter
-    // 插件包、纯 FFI 包）只能在这里按源码兜（[looksLikeSizedWalk]）：哪些包没挂由各包的
-    // analysis_options.yaml 派生，零容忍。
-    bool mounted(String package) {
-      final File options = File('../packages/$package/analysis_options.yaml');
-      return options.existsSync() &&
-          RegExp(
-            r'^\s+fushi_lints:',
-            multiLine: true,
-          ).hasMatch(options.readAsStringSync());
-    }
-
-    final Set<String> unmounted = <String>{};
+  test('规则作用域外的包也不自己写占用遍历（兜底）', () {
+    // app 与碰得到专属临时根的包（scratch_root_reach.dart 的名单，都挂了插件——
+    // scratch_root_guard_test 对齐）由 analyzer 规则 fushi_tree_bytes_via_storage_walk
+    // 按数据流认（目录枚举 → 枚举出的实体 → 实体的大小 → 累加，不论 recursive:、
+    // 手写递归、+= / fold / reduce / map、读大小放在 helper 里）；存量豁免与唯一实现的
+    // 入口记在它的账本里。名单外的包（Flutter 插件包、纯 FFI 包）只能在这里按源码兜
+    // （[looksLikeSizedWalk]），零容忍。兜底范围按规则的作用域派生，不按「挂没挂插件」：
+    // 挂了插件却不在作用域里的包，规则同样不在那里跑。
+    final Set<String> inScope = scratchRootReachPackages();
+    final Set<String> fallback = <String>{};
     final Set<String> hits = <String>{};
     for (final MapEntry<String, String> e in code.entries) {
       if (!e.key.startsWith('../packages/')) continue;
       final String package = e.key.split('/')[2];
-      if (mounted(package)) continue;
-      unmounted.add(package);
+      if (inScope.contains(package)) continue;
+      fallback.add(package);
       if (looksLikeSizedWalk(e.value)) hits.add(e.key);
     }
     expect(
@@ -62,39 +57,55 @@ void main() {
       isEmpty,
       reason:
           '要目录 / 路径的字节数用 measureTreeBytes（后台量）/ treeBytesSync / '
-          'pathsBytesSync / listChildrenSync，要分层明细用 measureTreeDetailSync'
+          'pathsBytesSync / listChildrenSync，要逐个文件的大小与时刻（容量整理）用 '
+          'measureTreeFiles / treeFilesSync，要分层明细用 measureTreeDetailSync'
           '（fushi_engine storage_tree_walk.dart）。',
     );
-    // 防空转：确实有包落在兜底范围里，挂了插件的包不在里面。
-    expect(unmounted, contains('fushi_anki'));
-    expect(unmounted, isNot(contains('fushi_engine')));
+    // 防空转：确实有包落在兜底范围里，规则作用域里的包不在里面。
+    expect(fallback, contains('fushi_compute'));
+    expect(fallback, isNot(contains('fushi_engine')));
   });
 
-  test('兜底判据认得出各种累加写法，不误报递归拷贝 / 单文件比较', () {
-    const String walk = 'for (final e in d.listSync(recursive: true)) {';
-    for (final String sum in <String>[
-      'if (e is File) total += e.lengthSync();',
-      'total += (await e.stat()).size;',
-      'total += e.statSync().size;',
-      'sum = sum + f.lengthSync();',
-      '.fold<int>(0, (int s, File f) => s + f.lengthSync());',
-      '.map((File f) => f.lengthSync()).sum;',
-      '.reduce((int a, int b) => a + b + f.lengthSync());',
+  test('兜底判据认得出各种枚举与累加写法，不误报拷贝 / 单文件比较 / 非枚举求和', () {
+    for (final String src in <String>[
+      // recursive: true + 各种累加。
+      for (final String sum in <String>[
+        'if (e is File) total += e.lengthSync();',
+        'total += (await e.stat()).size;',
+        'total += e.statSync().size;',
+        'sum = sum + f.lengthSync();',
+        '.fold<int>(0, (int s, File f) => s + f.lengthSync());',
+        '.map((File f) => f.lengthSync()).sum;',
+        '.reduce((int a, int b) => a + b + f.lengthSync());',
+      ])
+        'for (final e in d.listSync(recursive: true)) { $sum }',
+      // 平铺列举（TtsAudioCache.sizeBytes 原来的写法）。
+      'await for (final e in root.list()) { if (e is File) total += '
+          'await e.length(); }',
+      // 复审变异 M1：手写递归。
+      'int walk(Directory d) { int total = 0; for (final e in d.listSync()) { '
+          'if (e is Directory) { total += walk(e); } else if (e is File) { '
+          'total += e.lengthSync(); } } return total; }',
+      // 复审变异 M2：读大小放在另一个声明里。
+      'int _sizeOf(FileSystemEntity e) => e is File ? e.lengthSync() : 0;\n'
+          'int bytes(Directory d) { int total = 0; for (final e in '
+          'd.listSync(recursive: true)) { total += _sizeOf(e); } return total; }',
+      // 存进局部变量再累加。
+      'for (final e in d.listSync()) { final FileStat stat = e.statSync(); '
+          'total += stat.size; }',
+      'for (final e in d.listSync()) { final int n = e.lengthSync(); '
+          'total += n; }',
     ]) {
-      expect(looksLikeSizedWalk('$walk $sum }'), isTrue, reason: sum);
+      expect(looksLikeSizedWalk(src), isTrue, reason: src);
     }
-    for (final String other in <String>[
-      'if (e is File && e.lengthSync() > max) continue;',
-      'copy(e);',
+    for (final String src in <String>[
+      'for (final e in d.listSync(recursive: true)) { '
+          'if (e is File && e.lengthSync() > max) continue; }',
+      'for (final e in d.listSync(recursive: true)) { copy(e); }',
+      'for (final File f in parts) { total += f.lengthSync(); }',
     ]) {
-      expect(looksLikeSizedWalk('$walk $other }'), isFalse, reason: other);
+      expect(looksLikeSizedWalk(src), isFalse, reason: src);
     }
-    expect(
-      looksLikeSizedWalk(
-        'd.listSync(recursive: false); total += e.lengthSync();',
-      ),
-      isFalse,
-    );
   });
 
   test('扫描与快照只在装配处构造，出口一律经快照服务', () {
@@ -158,19 +169,44 @@ void main() {
   });
 }
 
-/// 规则 fushi_tree_bytes_via_storage_walk 的文本近似（只给规则作用域外的包用）：
-/// [code]（已去注释）里递归列目录（`list` / `listSync`，`recursive:` 不是 `false`），且
-/// 文件大小（`length()` / `lengthSync()` / `stat().size` / `statSync().size` /
-/// `(await x.stat()).size`）出现在累加的位置：`+=` 右边、`+` 一侧，或 `map` 闭包的返回值。
+/// 规则 fushi_tree_bytes_via_storage_walk 的文本近似（只给规则作用域外的包用），按
+/// 整个文件认：[code]（已去注释）里有目录枚举（`list(` / `listSync(`，不论参数），且某个
+/// 文件大小落在累加的位置——大小指 `length()` / `lengthSync()` / `stat().size` /
+/// `statSync().size` / `(await x.stat()).size`、存了它们的局部变量（`n`、`stat.size`）、
+/// 同一个文件里返回它们的函数调用（`_sizeOf(e)`）；累加指 `+=` 右边、`+` 一侧，或
+/// `map` 闭包的返回值。
 bool looksLikeSizedWalk(String code) {
-  final RegExp recursiveList = RegExp(
-    r'\blist(?:Sync)?\((?:[^()]|\([^()]*\))*recursive:(?!\s*false\b)',
-  );
+  if (!RegExp(r'\.list(?:Sync)?\(').hasMatch(code)) return false;
   const String size =
       r'\(?\s*(?:await\s+)?[\w.!?]+\.(?:length(?:Sync)?\(\)|'
       r'stat(?:Sync)?\(\)\s*\)?\s*\.size)';
+  final List<String> operands = <String>[size];
+  // 存了大小的局部变量：`final int n = e.lengthSync();`。
+  for (final RegExpMatch m in RegExp(
+    r'\b(\w+)\s*=\s*' + size,
+  ).allMatches(code)) {
+    operands.add(RegExp.escape(m.group(1)!) + r'\b(?!\s*\()');
+  }
+  // 存了 FileStat 的局部变量：`final FileStat stat = await e.stat();` → `stat.size`。
+  for (final RegExpMatch m in RegExp(
+    r'\b(\w+)\s*=\s*(?:await\s+)?[\w.!?]+\.stat(?:Sync)?\(\)\s*;',
+  ).allMatches(code)) {
+    operands.add(RegExp.escape(m.group(1)!) + r'\.size\b');
+  }
+  // 返回文件大小的函数：`int _sizeOf(...) => …lengthSync()…;` 或块体里 `return …;`。
+  for (final RegExpMatch m in RegExp(
+    r'\b(\w+)\s*\([^()]*\)\s*(?:async\s*)?(?:=>[^;]*?|\{[^{}]*?return\s[^;]*?)' +
+        size,
+  ).allMatches(code)) {
+    operands.add(RegExp.escape(m.group(1)!) + r'\s*\(');
+  }
+  final String operand = '(?:${operands.join('|')})';
   final RegExp accumulated = RegExp(
-    r'(?:\+=?\s*' + size + r'|\bmap\w*\(\s*\([^)]*\)\s*=>\s*' + size + r')',
+    r'(?:\+=?\s*(?:await\s+)?' +
+        operand +
+        r'|\bmap\w*\(\s*\([^)]*\)\s*=>\s*' +
+        size +
+        r')',
   );
-  return recursiveList.hasMatch(code) && accumulated.hasMatch(code);
+  return accumulated.hasMatch(code);
 }

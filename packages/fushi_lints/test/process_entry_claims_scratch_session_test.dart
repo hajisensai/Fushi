@@ -17,6 +17,37 @@ void popupMain() {}
           t.lintAt(src, "@pragma('vm:entry-point')"),
         ]);
       },
+      // 入口按解析出的注解常量认：双引号、常量引用、带 options 的写法都是入口。
+      'entryPoint_doubleQuoted_reported': (AppEntryTest t) async {
+        const String src = '''
+@pragma("vm:entry-point")
+void popupMain() {}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, '@pragma("vm:entry-point")'),
+        ]);
+      },
+      'entryPoint_constReference_reported': (AppEntryTest t) async {
+        const String src = '''
+const String kEntry = 'vm:entry-point';
+const pragma kEntryPoint = pragma(kEntry);
+
+@kEntryPoint
+void popupMain() {}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, '@kEntryPoint'),
+        ]);
+      },
+      'entryPoint_withOptions_reported': (AppEntryTest t) async {
+        const String src = '''
+@pragma('vm:entry-point', 'call')
+void popupMain() {}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "@pragma('vm:entry-point', 'call')"),
+        ]);
+      },
       'entryPoint_installsInsideClosure_clean': (AppEntryTest t) async {
         await t.assertNoDiagnostics('''
 import 'src/engine_bindings.dart';
