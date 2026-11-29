@@ -26,9 +26,9 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../support/app_host_test_assembly.dart';
 
 class _ThumbAppModel extends AppModel {
   _ThumbAppModel(this._thumbs) : super(testPlatformServices());
@@ -142,10 +142,9 @@ void main() {
       .resolveOverrideThumbnailFile(appModel: app, item: itemFor(bookKey));
 
   group('#3722 c37 审查遗留：互联 host 侧删书清 DB 行外资源', () {
-    LocalLibraryHostService hostFor() => LocalLibraryHostService(
-      db: db,
+    LocalLibraryHostService hostFor() => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: root,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与 AppModel 里的接线同一个调用。
@@ -267,12 +266,13 @@ void main() {
       final String src = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int start = src.indexOf(
-        'libraryServiceFactory: () => LocalLibraryHostService(',
-      );
+      final int start = src.indexOf('() => LocalLibraryHostService(');
       expect(start, isNonNegative);
-      final String ctor = src.substring(start, start + 1200);
-      expect(ctor, contains('cleanupBookOnDisk:'));
+      final String ctor = src.substring(start, start + 1600);
+      expect(
+        ctor,
+        contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),
+      );
       expect(ctor, contains('cleanupBookFilesForHostDelete('));
     });
   });

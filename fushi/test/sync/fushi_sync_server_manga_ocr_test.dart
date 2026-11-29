@@ -28,6 +28,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrBlock, OcrPageResult;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// Fake host OCR 服务：按上传目录枚举页图，写 `manga_ocr_out/manga.json`。
 /// [gate] 非 null 时在 finished 前等待（测串行队列/取消）。
@@ -255,7 +256,7 @@ void main() {
     _FakeOcrService service, {
     MangaOcrHostJobManager? manager,
   }) {
-    return FushiSyncServer(
+    return partialSyncServer(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',
@@ -374,7 +375,7 @@ void main() {
   test(
     'endpoints are 404 and capabilities has no mangaOcr when not wired',
     () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
         port: 0,
         token: 'tok',

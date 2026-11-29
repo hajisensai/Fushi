@@ -42,6 +42,7 @@ import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const String _token = 'surface-token';
 
@@ -2790,8 +2791,9 @@ const List<String> _kProbeMethods = <String>[
   'OPTIONS',
 ];
 
-class _Library extends FushiLibraryHostService
+class _Library
     implements
+        FushiLibraryHostService,
         MangaLibraryHost,
         VideoMetadataHost,
         TagSyncHost,
@@ -2813,9 +2815,6 @@ class _Library extends FushiLibraryHostService
         InterconnectProfileHost,
         MangaChapterProgressHost,
         BookProgressBatchHost {
-  @override
-  bool get acceptsPdfBooks => true;
-
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
@@ -2902,7 +2901,7 @@ class _ScreenOcr implements ScreenOcrHost {
 /// 每个能力位取最满一态的 host。[tls] = 是否带 [SecurityContext]（只影响 TLS 相关位；带了就不能
 /// 明文起监听，只走 [FushiSyncServer.handleInProcess]）。
 FushiSyncServer _maximalServer(String dir, {required bool tls}) {
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: dir,
     port: 0,
     token: _token,
@@ -2916,23 +2915,23 @@ FushiSyncServer _maximalServer(String dir, {required bool tls}) {
     securityContext: tls ? SecurityContext() : null,
     hostFingerprint: tls ? 'aa:bb' : null,
     deviceName: 'surface-host',
-  );
-  server
-    ..hostId = 'host-1'
-    ..hostSelfUpdater = _Updater()
-    ..leaderboardLinkHost = _Leaderboard()
-    ..sourceShareHost = _SourceShare()
-    ..pluginRelayHost = _PluginRelay()
-    ..srsRemoteStoreProvider = (() => _SrsReview())
-    ..aiRelaySettings = (() => _AiSettings())
-    ..srsSync2Joined = (() => true)
-    ..videoSubtitleBackfill = ((String id, {String? language}) async => null)
-    ..graphicSubtitleTrackExporter =
+
+    hostId: 'host-1',
+    hostSelfUpdater: _Updater(),
+    leaderboardLinkHost: _Leaderboard(),
+    sourceShareHost: _SourceShare(),
+    pluginRelayHost: _PluginRelay(),
+    srsRemoteStoreProvider: (() => _SrsReview()),
+    aiRelaySettings: (() => _AiSettings()),
+    srsSync2Joined: (() => true),
+    videoSubtitleBackfill: ((String id, {String? language}) async => null),
+    graphicSubtitleTrackExporter:
         (({
           required String videoPath,
           required int streamIndex,
           required String codec,
-        }) async => null);
+        }) async => null),
+  );
   return server;
 }
 
@@ -3038,7 +3037,7 @@ void main() {
 
   test('什么都没接：能力表逐字节不变', () async {
     final String body = await _capabilitiesInProcess(
-      FushiSyncServer(syncDataDir: tmp.path, port: 0, token: _token),
+      partialSyncServer(syncDataDir: tmp.path, port: 0, token: _token),
     );
     _report('minimal capabilities', body);
     expect(body, _kMinimalCapabilitiesJson);
@@ -3053,7 +3052,7 @@ void main() {
   });
 
   test('功能全关：各类端点的鉴权与状态码不变', () async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,

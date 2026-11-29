@@ -28,6 +28,7 @@ import 'package:http/http.dart' as http;
 
 import '../srs/srs_test_support.dart';
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _hostId = 'HOST-P2P';
 const String _token = 'shared-token';
@@ -91,18 +92,18 @@ void main() {
             : null;
       },
     );
-    server =
-        FushiSyncServer(
-            syncDataDir: dir.path,
-            port: 0,
-            token: _token,
-            allowLan: true,
-          )
-          ..hostId = _hostId
-          ..interfaceLister = (() async => <NetworkInterface>[])
-          ..srsRemoteStoreProvider = (() => service);
+    server = partialSyncServer(
+      syncDataDir: dir.path,
+      port: 0,
+      token: _token,
+      allowLan: true,
+
+      hostId: _hostId,
+      srsRemoteStoreProvider: (() => service),
+      interfaceLister: () async => <NetworkInterface>[],
+    );
     await server.start();
-    tunnelPort = await server.startP2pListener();
+    tunnelPort = await server.startP2pListener(peerResolver: (int _) => null);
     deadDirect = await closedLocalUrl();
     node = InterconnectP2pNode.forTesting(
       _TunnelPort(() => tunnelPort),

@@ -91,18 +91,31 @@ void main() {
     }
   });
 
-  test('两个 host 装配点都在绑端口前清理文件箱', () {
+  test('绑端口前清理文件箱：只在互联运行时里做一次，两个宿主都经它起 server', () {
+    // 清理与起 server 的先后顺序在引擎的 InterconnectHostRuntime.start 里写一次。
+    final String runtime = File(
+      p.normalize(
+        '../packages/fushi_engine/lib/sync/interconnect_host_runtime.dart',
+      ),
+    ).readAsStringSync();
+    final int prune = runtime.indexOf(
+      'await pruneDeadInterconnectFileBox(server.syncDataDir);',
+    );
+    final int start = runtime.indexOf('await server.start();');
+    expect(prune, isNonNegative);
+    expect(start, greaterThan(prune));
+    // 宿主不自己调 server.start()（那样就绕过了清理）：只经运行时。
     for (final String path in <String>[
       'lib/src/sync/fushi_server_controller.dart',
       '../packages/fushi_server/lib/src/headless_host.dart',
     ]) {
       final String src = File(p.normalize(path)).readAsStringSync();
-      final int prune = src.indexOf(
-        'await pruneDeadInterconnectFileBox(server.syncDataDir);',
+      expect(
+        src.contains('await _runtime.start(server);'),
+        isTrue,
+        reason: path,
       );
-      final int start = src.indexOf('await server.start();');
-      expect(prune, isNonNegative, reason: path);
-      expect(start, greaterThan(prune), reason: path);
+      expect(src.contains('await server.start();'), isFalse, reason: path);
     }
   });
 }

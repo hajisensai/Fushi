@@ -26,6 +26,7 @@ import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
+import '../support/app_host_test_assembly.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000ee';
 const String kHostId = 'srs-peer-not-joined-host';
@@ -44,17 +45,23 @@ void main() {
   late FushiDatabase clientAppDb;
   late String base;
 
-  setUp(() async {
-    dataDir = Directory.systemTemp.createTempSync('fushi_srs_not_joined_srv');
-    server = FushiSyncServer(
+  // 「host 是否已加入 v2 同步」的钩子在装配时定死：每条用例按自己要的钩子起 server
+  // （不给 = 无头服务端 / 老 host 的形状，端点 404）。
+  Future<void> startServer({HostSrsSync2Joined? srsSync2Joined}) async {
+    server = partialSyncServer(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,
       allowLan: false,
+      hostId: kHostId,
+      srsSync2Joined: srsSync2Joined,
     );
-    server.hostId = kHostId;
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
+  }
+
+  setUp(() async {
+    dataDir = Directory.systemTemp.createTempSync('fushi_srs_not_joined_srv');
     clientAppDb = FushiDatabase.forTesting(
       DatabaseConnection(NativeDatabase.memory()),
     );
@@ -103,7 +110,7 @@ void main() {
   test('host 没确认首次 v2 同步：客户端不说「已同步」，确认后两边互通、提示消失', () async {
     bool hostConfirmed = false;
     // 生产装配：app_model.dart `srsSync2Joined: () => srsSync2MergeConfirmed`。
-    server.srsSync2Joined = () => hostConfirmed;
+    await startServer(srsSync2Joined: () => hostConfirmed);
 
     final SyncRepository repo = SyncRepository(clientAppDb);
     final InterconnectSyncBackend backend = await connectClient(repo);
@@ -198,7 +205,7 @@ void main() {
   });
 
   test('用户关掉对端没加入的那个位置：提示随之消失，不残留在摘要里', () async {
-    server.srsSync2Joined = () => false;
+    await startServer(srsSync2Joined: () => false);
     final SyncRepository repo = SyncRepository(clientAppDb);
     final InterconnectSyncBackend backend = await connectClient(repo);
     final SrsDbStore phone = await device('phone');
@@ -234,7 +241,7 @@ void main() {
   });
 
   test('取消配对（通道没了）：下一轮全部通道跑完后提示随之消失，不为已不存在的对端继续警告', () async {
-    server.srsSync2Joined = () => false;
+    await startServer(srsSync2Joined: () => false);
     final SyncRepository repo = SyncRepository(clientAppDb);
     final InterconnectSyncBackend backend = await connectClient(repo);
     final SrsDbStore phone = await device('phone');
@@ -272,6 +279,7 @@ void main() {
 
   test('没有首次确认这一步的 host（无头服务端 / 老 host）：端点 404，客户端按「不报告」处理', () async {
     // 未注入 srsSync2Joined。
+    await startServer();
     final InterconnectSyncBackend backend = await connectClient(
       SyncRepository(clientAppDb),
     );
@@ -289,6 +297,7 @@ void main() {
   });
 
   test('纯存储后端（本机目录 / 云盘）那头没有对端：不问、不报告', () async {
+    await startServer();
     expect(
       await srsChannelPeerJoined(LocalDirectoryAssetStore(dataDir)),
       isNull,

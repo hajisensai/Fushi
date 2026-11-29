@@ -14,6 +14,9 @@ import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
 
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show enginePaths;
+
 abstract class EnginePaths {
   const EnginePaths();
 
@@ -131,5 +134,5 @@ class UninstalledEnginePaths extends EnginePaths {
   Future<Directory> tempRootDirectory() async => _fail();
 }
 
-/// 全局装配点。宿主进程入口写一次。
-EnginePaths enginePaths = const UninstalledEnginePaths();
+// `enginePaths`：本 isolate 的数据根，读 `EngineHostBindings.paths`（宿主经 `installEngine` 装）。
+// `enginePaths` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
