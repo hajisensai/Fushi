@@ -133,8 +133,6 @@ void main() {
         // 存储页统计整个根（按会话拆开）、启动清扫回收已死会话。
         'lib/src/storage/storage_usage_service.dart',
         'lib/src/storage/scratch_root_sweep.dart',
-        // 进程会话的所有者：枚举 / 回收根下的各个会话。
-        'lib/src/settings/storage_owners.dart',
         // 交给 Anki 的媒体暂存：固定名（Android FileProvider 根按它声明），判断
         // 「文件已经在 FileProvider 覆盖得到的根里」也要认整个根。
         '../packages/fushi_anki/lib/src/anki_models.dart',

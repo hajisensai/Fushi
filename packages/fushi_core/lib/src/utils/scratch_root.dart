@@ -110,7 +110,9 @@ String linuxScratchRootPath(Map<String, String> environment) {
   return p.posix.join(cache, 'fushi', 'scratch');
 }
 
-String _resolveScratchRootPath() {
+/// 专属临时根的路径（见库注释）。不碰盘、不保证存在：只要路径、自己在后台做 IO 的
+/// 调用方（存储页的会话所有者）用它；要往里写东西用 [scratchRootDirectory]。
+String scratchRootPath() {
   final Directory? override = debugScratchRootOverride;
   if (override != null) return override.path;
   final String? testRoot = fushiTestRootPath();
@@ -125,7 +127,7 @@ String _resolveScratchRootPath() {
 
 /// Fushi 专属临时根（见库注释），保证存在。同步、任何 isolate 里结果一致。
 Directory scratchRootDirectory() {
-  final Directory root = Directory(_resolveScratchRootPath());
+  final Directory root = Directory(scratchRootPath());
   // 每次都看一眼：系统清理 / 用户「清除缓存」可能在会话中途把它删掉。
   if (root.existsSync()) return root;
   root.createSync(recursive: true);

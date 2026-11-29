@@ -125,11 +125,12 @@ String? Function() _reclaimScratchSessionJob(
 /// 不进一键清缓存（[deletesPlainFiles] 为 false）：那条路径是裸删路径，不看锁。
 class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
   const ScratchSessionsOwner({
-    this.scratchRoot = scratchRootDirectory,
+    this.scratchRoot = scratchRootPath,
     this.run = Isolate.run,
   });
 
-  final Directory Function() scratchRoot;
+  /// 专属临时根的路径（不碰盘：枚举在调用方 isolate 上发起，IO 全在后台）。
+  final String Function() scratchRoot;
   final StorageIsolateRunner run;
 
   /// 线上 `kind` 名（控制通道 ls，冻结）。
@@ -140,7 +141,7 @@ class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    final String root = scratchRoot().path;
+    final String root = scratchRoot();
     final String sessionsRoot = scratchSessionsRootPath(root);
     final List<_ScratchSessionUsage> sessions = await context
         .computedUnder<List<_ScratchSessionUsage>>(
@@ -174,7 +175,7 @@ class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
       StorageEntryDeleteOutcome.of(
         await run(
           _reclaimScratchSessionJob(
-            scratchRoot().path,
+            scratchRoot(),
             p.basename(entry.id),
             entry.id,
           ),

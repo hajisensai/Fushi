@@ -38,7 +38,7 @@ void main() {
   );
 
   ScratchSessionsOwner owner() => ScratchSessionsOwner(
-    scratchRoot: () => scratch,
+    scratchRoot: () => scratch.path,
     run: <R>(R Function() computation) async => computation(),
   );
 
