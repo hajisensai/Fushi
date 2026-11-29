@@ -101,8 +101,9 @@ ModuleId? parseCtlModuleId(String raw) {
   final String needle = raw.trim();
   final String folded = needle.replaceAll(RegExp(r'[-_]'), '').toLowerCase();
   if (folded == 'browserextension') return ModuleId.web;
+  final ModuleId? byKey = ModuleId.tryParsePrefKey(needle);
+  if (byKey != null) return byKey;
   for (final ModuleId id in ModuleId.values) {
-    if (id.prefKey == needle) return id;
     if (id.name.toLowerCase() == folded) return id;
   }
   return null;

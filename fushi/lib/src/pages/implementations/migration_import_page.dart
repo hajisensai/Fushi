@@ -58,7 +58,7 @@ class MigrationImportPage extends StatefulWidget {
 }
 
 /// Fushi 侧「迁移导入已完成」标志（触发卸载引导 banner；与老包的只读标志
-/// [kMigrationReadonlyPrefKey] 相互独立）。
+/// [MigrationReadonlyPref] 相互独立）。
 const String kMigrationImportDonePrefKey = 'migration_import_done_v1';
 
 /// 老包中转目录（`<共享 Documents>/Hibiki/migration`；与导出侧同一约定）。
@@ -314,7 +314,7 @@ class _MigrationImportPageState extends State<MigrationImportPage>
         encodedValues: <String, String>{
           kMigrationImportDonePrefKey: PrefCodec.encode(true),
           // 清掉随迁移带来的老包只读标志（包名门已挡，这里是 belt+suspenders）。
-          kMigrationReadonlyPrefKey: PrefCodec.encode(false),
+          ...MigrationReadonlyPref.clearedForDirectWrite(),
         },
       );
       // 标志已落盘：现在删已导入批文件；问题批保留（重传通道）。

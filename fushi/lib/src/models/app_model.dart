@@ -3764,7 +3764,7 @@ class AppModel
 
   StreamSubscription<StorageReadonlyException>? _storageReadonlyNotices;
 
-  /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。只给
+  /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [MigrationReadonlyPref]）。只给
   /// [storageReadonly] 与初始化收尾（那时判据的「初始化完成」一项还没置位）读；
   /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
   /// 不跑自动同步与后台写手。
@@ -3773,9 +3773,12 @@ class AppModel
   /// 老包（`app.hibiki.reader`）时才生效——否则 Fushi 导入完成后会误锁自己。
   /// 顺序有意：先查偏好（测试夹具里 [packageInfo] 是未初始化的 late 字段，
   /// 偏好为 false 时短路，不触发 LateInitializationError）。
-  bool get _migrationReadonlyPref =>
-      _prefsRepo?.getPref(kMigrationReadonlyPrefKey) == true &&
-      packageInfo.packageName == kHibikiPackageName;
+  bool get _migrationReadonlyPref {
+    final PreferencesRepository? prefs = _prefsRepo;
+    return prefs != null &&
+        MigrationReadonlyPref.read(prefs) &&
+        packageInfo.packageName == kHibikiPackageName;
+  }
 
   /// BUG-815: the currently-running [_initialiseOnce] future, or null when no
   /// init is in flight. [initialise] uses it to serialise concurrent callers so

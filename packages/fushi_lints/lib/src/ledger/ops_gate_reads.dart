@@ -44,6 +44,12 @@ abstract final class OpsGateReads {
       'AI 模块关着时关联推断只用规则',
     ),
     Allowance(
+      'fushi/lib/src/ops/ctl_music_import_routes.dart',
+      store,
+      1,
+      '插件运行时判据接进路由声明的门（`MusicImportCtlDeps.pluginRuntime` 的唯一来源）',
+    ),
+    Allowance(
       'fushi/lib/src/ops/ctl_online_routes.dart',
       module,
       1,
@@ -64,8 +70,8 @@ abstract final class OpsGateReads {
     Allowance(
       'fushi/lib/src/ops/ctl_settings_body_discovery.dart',
       store,
-      1,
-      '设置项可见性：外部发现源设置在本构建出现',
+      2,
+      '设置项可见性：外部发现源 / 自建服务器设置在本构建出现',
     ),
     Allowance(
       'fushi/lib/src/ops/ctl_settings_body_downloads.dart',
@@ -112,8 +118,14 @@ abstract final class OpsGateReads {
     Allowance(
       'fushi/lib/src/ops/ctl_settings_routes.dart',
       module,
-      5,
-      '`settings modules`：模块开关本身的读写与回显',
+      6,
+      '`settings modules`：模块开关本身的读写与回显（含持久化键）',
+    ),
+    Allowance(
+      'fushi/lib/src/ops/ctl_settings_routes.dart',
+      platform,
+      7,
+      '`settings modules` 回显模块在本平台有没有（4）；快捷键默认值按平台（3）',
     ),
     Allowance(
       'fushi/lib/src/ops/ctl_video_routes.dart',
