@@ -437,9 +437,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       );
     }
     final (InterconnectSyncBackend backend, String id, int episode) = target;
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_remote_clip',
-    );
+    final Directory tmp = await createScratchTemp('fushi_remote_clip');
     try {
       final File source = File(p.join(tmp.path, 'source.mp4'));
       try {

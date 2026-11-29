@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:path/path.dart' as p;
 
 // 与 galgame helper 安装器共用的**纯工具**（sha256 侧车解析/比对、换入式安装与
@@ -383,9 +384,7 @@ class MagpieInstaller {
     required File zip,
     required String sha,
   }) async {
-    final Directory staging = await Directory.systemTemp.createTemp(
-      'fushi_magpie_staging_',
-    );
+    final Directory staging = await createScratchTemp('fushi_magpie_staging_');
     try {
       final Set<String> rootFiles = await _extractZip(zip, staging);
       final List<String> missingFromPackage = magpieMissingFiles(rootFiles);

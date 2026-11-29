@@ -191,6 +191,10 @@ class StorageUsageActions {
   /// 互联 host 起停时通知（真实现就是 `FushiSyncServerController`）。null = 不监听。
   final Listenable? interconnectHostStatus;
 
+  /// 某条明细「此刻能不能删」（`StorageEntryOwner.blockedReasonOf`）可能变化时通知：
+  /// 页面据此重建可删明细的那一行。null = 没有会变的条件。
+  Listenable? get blockStatus => interconnectHostStatus;
+
   /// 互联 host 此刻是否在运行（真实现读 `FushiSyncServerController.isRunning`）。
   /// 运行中不清理「旧版残留」：在跑的旧版本客户端可能正往这些书文件夹里写（用户
   /// 2026-11-21 拍板）。null = 视为没在运行。
@@ -309,22 +313,6 @@ String? storageVideoDeleteFailureReason(VideoLibraryDeleteResult result) {
   return null;
 }
 
-/// 一次性扫完全部类目（控制通道用；页面走渐进的
-/// [StorageUsageService.scanCategories] 流）。按体积降序。
-Future<List<StorageCategoryUsage>> scanAllStorageCategories(
-  StorageUsageService service,
-  StorageUsageActions actions,
-) async {
-  final List<StorageCategoryUsage> usage = await service
-      .scanCategories(owners: actions.owners)
-      .toList();
-  usage.sort((StorageCategoryUsage a, StorageCategoryUsage b) {
-    final int byBytes = b.bytes.compareTo(a.bytes);
-    return byBytes != 0 ? byBytes : a.id.index.compareTo(b.id.index);
-  });
-  return usage;
-}
-
 /// 类目显示名（页面与控制通道共用）。
 String storageCategoryTitle(StorageCategoryId id) => switch (id) {
   StorageCategoryId.books => t.storage_category_books,
@@ -420,6 +408,7 @@ class StorageCacheClearOutcome {
 /// 一条删不掉不影响其余，失败原因逐条汇总进 [StorageCacheClearOutcome.failures]，
 /// 本函数自身不抛。
 Future<StorageCacheClearOutcome> clearStorageCache(
+  StorageUsageService service,
   StorageCacheClearPlan plan,
 ) async {
   int freed = 0;
@@ -428,7 +417,7 @@ Future<StorageCacheClearOutcome> clearStorageCache(
   for (final StorageEntryUsage entry in plan.entries) {
     String? failure;
     try {
-      failure = (await deleteStorageEntry(entry)).failure;
+      failure = (await service.deleteEntry(entry)).failure;
     } catch (e) {
       // 不吞：记成这一条的失败原因逐条报给用户；不中断其余明细（与页面单删
       // `_deleteEntry` 同口径，任何异常都转成失败原因）。

@@ -137,6 +137,7 @@ import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/diagnostics/storage_footprint_log.dart';
+import 'package:fushi/src/storage/legacy_shared_temp_sweep.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
@@ -848,6 +849,8 @@ void main([List<String> args = const <String>[]]) {
           ErrorLogService.instance.logDiagnostic('SrsOpLedger.heavy', line);
       // 同一 bug：启动后在后台量一遍 App 数据根的目录 / 大文件分项，记进诊断日志随反馈上传。
       scheduleStorageFootprintLog();
+      // 桌面旧版本留在共享临时目录里的固定名目录清一次（专属临时根落地之前建的）。
+      scheduleLegacySharedTempSweep();
       // 闪退报告（crash_report.dart）：上次是崩溃 / 异常退出就记进待报，下次问用户要不要
       // 把日志发给开发者。debug 构建（停 `flutter run` 就是强杀）与集成测试根下不问不发——
       // 测试绝不能往线上反馈服务交东西。

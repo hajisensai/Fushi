@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -373,9 +374,7 @@ OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
     String? content;
     if (into != null) {
       targetId = '${list.resolve('$into')['id']}';
-      final Directory dir = await Directory.systemTemp.createTemp(
-        'fushi_ai_undo_',
-      );
+      final Directory dir = await createScratchTemp('fushi_ai_undo_');
       try {
         final String path = p.join(dir.path, 'profile.json');
         await kit.callRoute(
@@ -411,9 +410,7 @@ OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
     final Object? targetId = payload['targetId'];
     final Object? content = payload['content'];
     if (targetId != null && content is String) {
-      final Directory dir = await Directory.systemTemp.createTemp(
-        'fushi_ai_undo_',
-      );
+      final Directory dir = await createScratchTemp('fushi_ai_undo_');
       try {
         final String path = p.join(dir.path, 'profile.json');
         await File(path).writeAsString(content);

@@ -1,4 +1,4 @@
-/// 存储页各类数据的所有者（架构重构 D1，类型见 `storage/storage_area_owner.dart`）。
+/// 存储页各类数据的所有者（架构重构 D1，类型见 fushi_engine `storage/storage_usage.dart`）。
 ///
 /// 每个所有者做两件事：枚举自己的条目（路径取自它写盘时用的同一套函数 / 库里记着的
 /// 路径），以及给出每条的删除原语、标题和确认文案。删除一律是各域既有的删除链，由
@@ -306,9 +306,6 @@ class DictionaryStorageOwner extends StorageAreaOwner
   String? blockedReasonOf(StorageEntryUsage entry) => null;
 
   @override
-  Listenable? get blockStatus => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -383,9 +380,6 @@ class VideoStorageOwner extends StorageAreaOwner implements StorageEntryOwner {
 
   @override
   String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
-  Listenable? get blockStatus => null;
 
   @override
   bool get deletesPlainFiles => false;
@@ -501,9 +495,6 @@ class DatabaseSnapshotsOwner extends StorageAreaOwner
   String? blockedReasonOf(StorageEntryUsage entry) => null;
 
   @override
-  Listenable? get blockStatus => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -588,9 +579,6 @@ class BackupArchivesOwner extends StorageAreaOwner
   String? blockedReasonOf(StorageEntryUsage entry) => null;
 
   @override
-  Listenable? get blockStatus => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -656,7 +644,11 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
       context.support.path,
     )).any((StorageChild child) => p.equals(child.path, syncDataDir));
     if (!exists) return const <StorageClaim>[];
-    final InterconnectSyncDataUsage usage = await measure(syncDataDir);
+    // 按用途拆分要把整棵同步数据树走一遍：结果按区域记进占用快照，区域没被失效就不重量。
+    final InterconnectSyncDataUsage usage = await context.measuredUnder(
+      syncDataDir,
+      () => measure(syncDataDir),
+    );
     final String base =
         '${p.basename(context.support.path)}/${area.relativePath}';
     StorageClaim claim(
@@ -711,9 +703,6 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
     // 一次性整批清理，不是删某个对象：给明确的文字动作。
     actionLabel: t.storage_entry_interconnect_legacy_clean_action,
   );
-
-  @override
-  Listenable? get blockStatus => hostStatus;
 
   @override
   String? blockedReasonOf(StorageEntryUsage entry) =>
@@ -774,12 +763,19 @@ class SubtitleJobsStorageOwner extends StorageAreaOwner {
       context.support.path,
     );
     final List<AsrJobTree> jobTrees = trees;
-    final List<({AsrJobEntry entry, int bytes})> listed = await context.run(
-      () => <({AsrJobEntry entry, int bytes})>[
-        for (final AsrJobEntry entry in listAsrJobEntriesSync(root, jobTrees))
-          (entry: entry, bytes: directorySizeSync(entry.path)),
-      ],
-    );
+    final List<({AsrJobEntry entry, int bytes})> listed = await context
+        .measuredUnder(
+          root,
+          () => context.run(
+            () => <({AsrJobEntry entry, int bytes})>[
+              for (final AsrJobEntry entry in listAsrJobEntriesSync(
+                root,
+                jobTrees,
+              ))
+                (entry: entry, bytes: treeBytesSync(entry.path)),
+            ],
+          ),
+        );
     return <StorageClaim>[
       for (final (:AsrJobEntry entry, :int bytes) in listed)
         StorageClaim(
@@ -857,9 +853,6 @@ class TtsCacheStorageOwner extends StorageAreaOwner
   String? blockedReasonOf(StorageEntryUsage entry) =>
       inUse() ? t.storage_entry_tts_cache_in_use : null;
 
-  @override
-  Listenable? get blockStatus => null;
-
   /// 删除走缓存自己的清空原语，不是裸删路径。
   @override
   bool get deletesPlainFiles => false;
@@ -908,8 +901,9 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
     final String root = EngineStorageArea.epubImageIndex.pathUnder(
       context.support.path,
     );
-    final ({int count, int bytes}) usage = await context.run(
-      () => measureEpubImageIndexCache(Directory(root)),
+    final ({int count, int bytes}) usage = await context.measuredUnder(
+      root,
+      () => context.run(() => measureEpubImageIndexCache(Directory(root))),
     );
     if (usage.count == 0) return const <StorageClaim>[];
     return <StorageClaim>[
@@ -940,9 +934,6 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
 
   @override
   String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
-  Listenable? get blockStatus => null;
 
   /// 删除走缓存自己的清空原语（持目录锁），不是裸删路径。
   @override
@@ -1059,9 +1050,6 @@ class LocalTtsEnginesStorageOwner extends StorageAreaOwner
       (_engineOf(entry)?.isBusy() ?? false)
       ? t.storage_entry_tts_engine_busy
       : null;
-
-  @override
-  Listenable? get blockStatus => null;
 
   @override
   bool get deletesPlainFiles => false;

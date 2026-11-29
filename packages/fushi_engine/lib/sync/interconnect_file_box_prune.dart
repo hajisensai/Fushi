@@ -5,6 +5,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show kSrsSync2Namespace;
 import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
 /// 清掉互联 host 上**已无人读取**的客户端「文件箱」书文件夹（BUG-4991）。
@@ -123,11 +124,11 @@ Future<InterconnectSyncDataUsage> measureInterconnectSyncData(
   int shared = 0, srs = 0, dead = 0, deadFolders = 0, other = 0;
   await for (final FileSystemEntity top in base.list(followLinks: false)) {
     if (top.path != rootPath || top is! Directory) {
-      other += await _treeBytes(top);
+      other += _treeBytes(top);
       continue;
     }
     await for (final FileSystemEntity child in top.list(followLinks: false)) {
-      final int bytes = await _treeBytes(child);
+      final int bytes = _treeBytes(child);
       final String name = p.basename(child.path);
       if (child is! Directory) {
         other += bytes;
@@ -152,25 +153,6 @@ Future<InterconnectSyncDataUsage> measureInterconnectSyncData(
   );
 }
 
-Future<int> _treeBytes(FileSystemEntity entity) async {
-  try {
-    if (entity is File) return await entity.length();
-    if (entity is! Directory) return 0;
-    int total = 0;
-    await for (final FileSystemEntity e in entity.list(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (e is File) {
-        try {
-          total += await e.length();
-        } catch (_) {
-          // 估算：读不了长度的单个文件按 0 计。
-        }
-      }
-    }
-    return total;
-  } catch (_) {
-    return 0;
-  }
-}
+/// 读不了的子项按 0 计（遍历实现与存储占用同一份，见 `storage_tree_walk.dart`）。
+int _treeBytes(FileSystemEntity entity) =>
+    entity is Link ? 0 : treeBytesSync(entity.path);

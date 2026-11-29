@@ -2,6 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:path/path.dart' as p;
 
 /// host 端在线漫画的**按需取页**能力：本机书架上的在线条目（Mihon / 网页漫画）
@@ -74,9 +78,9 @@ String onlineMangaPageExtension(List<int> bytes) {
   return '.bin';
 }
 
-/// host 现取页的缓存根：`<系统临时目录>/fushi_interconnect_manga/<bookKey 摘要>/<章摘要>/`。
+/// host 现取页的缓存根：`<专属临时根>/fushi_interconnect_manga/<bookKey 摘要>/<章摘要>/`。
 Directory onlineMangaPageCacheRoot() =>
-    Directory(p.join(Directory.systemTemp.path, 'fushi_interconnect_manga'));
+    appScratchDirectory(EngineStorageArea.interconnectMangaTemp);
 
 /// 现取页缓存最多保留的章目录数。够覆盖「当前章 + 预取下一章」与来回翻几章；
 /// 一章页图通常几 MB 到几十 MB，上限因此是几百 MB 量级而不是随阅读量无限长。

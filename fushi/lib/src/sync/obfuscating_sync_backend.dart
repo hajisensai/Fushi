@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_obfuscator.dart';
@@ -108,7 +109,7 @@ class ObfuscatingSyncBackend extends SyncBackend
       ErrorLogService.instance.log('ObfuscatingSyncBackend.claimSlot', e, st);
     }
     removed += await (_legacySweepOnce ??=
-        sweepLegacyTempsIn(Directory.systemTemp).then(
+        sweepLegacyTempsIn(systemTempRootDirectory()).then(
           (int n) => n,
           onError: (Object e, StackTrace st) {
             ErrorLogService.instance.log(

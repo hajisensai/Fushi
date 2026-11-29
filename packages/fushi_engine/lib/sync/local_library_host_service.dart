@@ -257,7 +257,7 @@ abstract class _LocalLibraryHostBase
 /// | [importPdfBookFromFile] | 把对端推来的 PDF 原件导入书库（null = 本 host 收不了 PDF，能力位 `liveLibrary.pdfBooks=false`）| app：`PdfImporter.importFromPath`；无头服务端不传 |
 /// | [cleanupBookOnDisk] | deleteBook 删行**成功后**清理 DB 行以外的资源（有声书 / 配对字幕书 persist dir、override 书名与封面）；配对字幕书 uid 由服务在删行前取好传入 | `ReaderFushiSource.instance.cleanupBookFilesForHostDelete`；无头服务端不传 |
 /// | [localAudioEntriesProvider] | 现读已注册的本地音频来源列表（T3.1 / BUG-2815；[localAudioEntries] 是旧的快照形态）| `() => AppModel.localAudioDbs` / 服务端 `LocalAudioLibraryStore.entries` |
-/// | [localAudioStagingDir] | importLocalAudio 解包用临时目录（T3.1）| `Directory.systemTemp` 或应用 temp |
+/// | [localAudioStagingDir] | importLocalAudio 解包用临时目录（T3.1）| 专属临时根（`scratchRootDirectory()`） |
 /// | [onLocalAudioImported] | 注册已解包的本地音频包（T3.1）| `AppModel.importSyncedLocalAudioDb` |
 /// | [audioDatabaseRoot] | importAudiobook 音频文件落盘根目录（T3.1）| AppModel 的 audiobook root |
 /// | [videoSubtitleExplicitLanguage] | 全局显式字幕语言（挑 sidecar 时排在合集系列字幕语言之后，见 `resolveVideoSubtitleLanguageTarget`）| app：字幕工作台默认语言；服务端：配置 `subtitleLanguage` |
@@ -431,7 +431,7 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
   final List<LocalAudioDbEntry> _localAudioEntriesSnapshot;
   final List<LocalAudioDbEntry> Function()? _localAudioEntriesProvider;
 
-  /// importLocalAudio 解包用临时目录。null 时用 Directory.systemTemp。
+  /// importLocalAudio 解包用临时目录。null 时用专属临时根（`scratchRootDirectory()`）。
   @override
   final Directory? _localAudioStagingDir;
 

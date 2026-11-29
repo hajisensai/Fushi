@@ -28,7 +28,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 设置 →「存储」目的地正文（经 [SettingsDestination.body] 逃生口渲染）。
 ///
 /// 两块：
-/// 1. 磁盘占用总览——[StorageUsageService.scanCategories] 逐类目渐进出结果，
+/// 1. 磁盘占用总览——[StorageUsageService.report] 给出全部类目（占用快照的投影），
 ///    **每个类目都可展开明细**：书籍/词典是 DB 已知条目（可单条删除），其余
 ///    类目是类目根下的直接子项（只读，看清是哪个文件在吃盘）；着色器类目行
 ///    额外挂 Anime4K 预设删除（只删清单内文件，恢复走视频设置既有下载入口）；
@@ -39,7 +39,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 本机 OCR 模型」（`manga_ocr_models_storage_section.dart`，走
 /// `MangaOcrService.deleteModels` 原语），本总览只如实显示它占多少。
 ///
-/// 删除一律交给明细自己的所有者（`storage_area_owner.dart`），本文件零裸
+/// 删除一律交给明细自己的所有者（fushi_engine `storage_usage.dart`），本文件零裸
 /// `Directory.delete`，也不按明细种类分流。依赖只有两个：扫描服务与一份原语接线
 /// （[StorageUsageActions]），widget 测试注 fake 即可；真实接线在
 /// `settings_schema_storage.dart`。
@@ -74,7 +74,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   /// 丢弃——否则「GB 级词典类目还在扫时删了一本书」会被 `_scanning` guard
   /// 静默吞掉，数字不刷新（审查 L1）。
   int _scanEpoch = 0;
-  StreamSubscription<StorageCategoryUsage>? _scanSub;
 
   /// 正在删除的条目 id（书 bookKey / 词典名）。非 null 时禁用全部删除入口——
   /// 词典删除原语在 UI isolate 同步删 GB 级目录，期间再点别的删除只会排队
@@ -96,49 +95,48 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   @override
   void initState() {
     super.initState();
+    // 别的出口（控制通道）或上一次打开刚扫过：先把那份画出来，再等新的。
+    final StorageUsageReport? latest = widget.service.latest;
+    if (latest != null) _applyReport(latest);
     _rescan();
   }
 
-  @override
-  void dispose() {
-    unawaited(_scanSub?.cancel());
-    super.dispose();
+  /// 重新取一份占用报告。[onlyInvalidated] = 刚经本页删过东西：快照里只有受影响的
+  /// 区域被失效，只补那几块，不把 GB 级的词典类目再走一遍。否则（打开页面 / 手动刷新）
+  /// 整份重扫。新报告到之前继续显示上一份。
+  Future<void> _rescan({bool onlyInvalidated = false}) async {
+    final int epoch = ++_scanEpoch;
+    setState(() => _scanning = true);
+    unawaited(_loadExtras());
+    try {
+      final StorageUsageReport report = await widget.service.report(
+        owners: widget.actions.owners,
+        maxAge: onlyInvalidated ? null : Duration.zero,
+        // 库读不出来不该让整页没有数字：那个所有者这一轮没有条目，它的东西
+        // 照常以「没人认领的子项」出现。
+        onEnumerateError: (Object e) =>
+            debugPrint('[storage] listing failed: $e'),
+      );
+      if (!mounted || epoch != _scanEpoch) return;
+      setState(() {
+        _applyReport(report);
+        _scanning = false;
+      });
+    } catch (e) {
+      debugPrint('[storage] scan failed: $e');
+      if (mounted && epoch == _scanEpoch) {
+        setState(() => _scanning = false);
+      }
+    }
   }
 
-  Future<void> _rescan() async {
-    final int epoch = ++_scanEpoch;
-    setState(() {
-      _scanning = true;
-      _usage.clear();
-    });
-    unawaited(_loadExtras());
-    await _scanSub?.cancel();
-    if (!mounted || epoch != _scanEpoch) return;
-    _scanSub = widget.service
-        .scanCategories(
-          owners: widget.actions.owners,
-          // 库读不出来不该让整页没有数字：那个所有者这一轮没有条目，它的东西
-          // 照常以「没人认领的子项」出现。
-          onEnumerateError: (Object e) =>
-              debugPrint('[storage] listing failed: $e'),
-        )
-        .listen(
-          (StorageCategoryUsage usage) {
-            if (!mounted || epoch != _scanEpoch) return;
-            setState(() => _usage[usage.id] = usage);
-          },
-          onError: (Object e) {
-            debugPrint('[storage] scan failed: $e');
-            if (mounted && epoch == _scanEpoch) {
-              setState(() => _scanning = false);
-            }
-          },
-          onDone: () {
-            if (mounted && epoch == _scanEpoch) {
-              setState(() => _scanning = false);
-            }
-          },
-        );
+  void _applyReport(StorageUsageReport report) {
+    _usage
+      ..clear()
+      ..addEntries(<MapEntry<StorageCategoryId, StorageCategoryUsage>>[
+        for (final StorageCategoryUsage u in report.categories)
+          MapEntry<StorageCategoryId, StorageCategoryUsage>(u.id, u),
+      ]);
   }
 
   /// 总览之外的附加信息：Anime4K 预设占用（决定着色器类目行给不给删除按钮）
@@ -194,7 +192,8 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     bool changed = false;
     try {
       // 删除交给明细的所有者（与控制通道同一条路），页面只负责确认与提示。
-      final StorageEntryDeleteOutcome outcome = await deleteStorageEntry(entry);
+      final StorageEntryDeleteOutcome outcome = await widget.service
+          .deleteEntry(entry);
       failure = outcome.failure;
       changed = outcome.changed;
     } catch (e) {
@@ -209,7 +208,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_entry_delete_failed(reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (changed) await _rescan();
+    if (changed) await _rescan(onlyInvalidated: true);
   }
 
   // ── 一键清除全部缓存（反馈 jg3XoDVISk）─────────────────────────────────
@@ -238,7 +237,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     setState(() => _clearingCache = true);
     StorageCacheClearOutcome outcome;
     try {
-      outcome = await clearStorageCache(plan);
+      outcome = await clearStorageCache(widget.service, plan);
     } finally {
       if (mounted) setState(() => _clearingCache = false);
     }
@@ -251,7 +250,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_clear_cache_partial(size: freed, reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (outcome.changed) await _rescan();
+    if (outcome.changed) await _rescan(onlyInvalidated: true);
   }
 
   Widget _buildClearCacheRow() {
@@ -312,6 +311,8 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       msg: t.storage_modules_anime4k_delete_done(n: deleted.length),
       severity: ToastSeverity.success,
     );
+    // 专用按钮删的不是某条明细：整份快照作废。
+    widget.service.invalidateAll();
     await _loadExtras();
     await _rescan();
   }
@@ -743,7 +744,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   }
 
   Widget _buildEntryRow(StorageEntryUsage entry) {
-    final Listenable? blockStatus = entry.owner.blockStatus;
+    final Listenable? blockStatus = widget.actions.blockStatus;
     if (entry.deletable && blockStatus != null) {
       // 所有者「此刻能不能删」变化时只重建这一行（按钮可用性与说明跟着变）。
       return ListenableBuilder(

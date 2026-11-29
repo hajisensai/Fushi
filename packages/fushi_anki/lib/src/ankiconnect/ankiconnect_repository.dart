@@ -2407,7 +2407,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           // （下方 storeMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = Directory('${Directory.systemTemp.path}/anki-media');
+          final cacheDir = Directory(ankiDictionaryMediaCacheDirPath());
           if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
           final filename = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
@@ -2459,9 +2459,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = Directory(
-              '${Directory.systemTemp.path}/anki-media',
-            );
+            final cacheDir = Directory(ankiDictionaryMediaCacheDirPath());
             if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
             // HBK-AUDIT-062: derive the real extension from the response
             // Content-Type (falling back to the URL path, then mp3) so non-mp3

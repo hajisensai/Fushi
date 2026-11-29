@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
@@ -146,9 +147,7 @@ class AppLibrarySubtitleFillHost implements LibrarySubtitleFillHost {
     final GraphicSubtitleOcrSession session = GraphicSubtitleOcrSession(
       prepare: prepare,
     );
-    final Directory work = await Directory.systemTemp.createTemp(
-      'fushi_fill_graphic_sub_',
-    );
+    final Directory work = await createScratchTemp('fushi_fill_graphic_sub_');
     final Completer<void> stop = Completer<void>();
     cancel.onCancel(() {
       if (!stop.isCompleted) stop.complete();

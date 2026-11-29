@@ -139,9 +139,7 @@ class ExternalReaderImportService {
     final Map<String, int> deletedAtByKey = await _tombstones(profileId);
     final Set<(int, String)> winningDays = _winningDailyRecords(backup.books);
 
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_ext_import_',
-    );
+    final Directory tempDir = await createScratchTemp('fushi_ext_import_');
     try {
       final int total = backup.books.length;
       for (int i = 0; i < total; i++) {

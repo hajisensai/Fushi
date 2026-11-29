@@ -279,9 +279,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     // 与 EPUB 包同端点、导入侧内容嗅探分流。扩展名仍 .epub（端点/tmp 命名契约
     // 不变，内容即真相）。
     if (format == BookFormat.manga) {
-      final Directory tmpDir = await Directory.systemTemp.createTemp(
-        'fushi_book_export',
-      );
+      final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
       final bool ok = await repackageMangaBook(row.extractDir, out.path);
       if (!ok) {
@@ -298,9 +296,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
       if (!await hasExportablePdfContentAsync(row)) {
         throw StateError('pdf book has no file on disk: $title');
       }
-      final Directory tmpDir = await Directory.systemTemp.createTemp(
-        'fushi_book_export',
-      );
+      final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.pdf'));
       await File(pdfBookFilePath(row)).copy(out.path);
       return out;
@@ -311,9 +307,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
       throw StateError('book has no exportable EPUB root: $title');
     }
 
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
-      'fushi_book_export',
-    );
+    final Directory tmpDir = await createScratchTemp('fushi_book_export');
     // 文件名用 title 但扩展名用 .epub，保证重导入时 fileName 是合法 epub 名。
     final String safeBasename = '${row.bookKey}.epub';
     final File out = File(p.join(tmpDir.path, safeBasename));

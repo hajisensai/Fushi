@@ -20,6 +20,7 @@
 /// 引擎只带 id：类目的标题与图标、确认文案留在 app 层。
 library;
 
+import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
 import 'package:path/path.dart' as p;
 
 /// 书库正文目录 `fushi_books` 的存量旧名（W2-7：启动就地改名，改名失败时仍可能留在
@@ -47,8 +48,20 @@ enum StorageRootId {
   /// 数据根解析，也不参与数据根迁移。无头服务端没有这个根。
   platformSupport(migratesWithDataRoot: false, wholeRootIsCache: false),
 
-  /// 临时根（`getTemporaryDirectory()`）。
+  /// 临时根。app：移动端是 `getTemporaryDirectory()`（沙盒里的缓存目录，系统托管），
+  /// 桌面端就是 [scratch]（系统临时目录全系统共享，Fushi 只用自己的独占子目录）；
+  /// 无头服务端：`<data_dir>/tmp`。
   temp(migratesWithDataRoot: false, wholeRootIsCache: true),
+
+  /// Fushi 专属的工作临时根（fushi_core `scratchRootDirectory()`，D5）：桌面 = 系统
+  /// 临时目录下的独占子目录 `fushi_scratch`；移动端 = 系统临时目录本身（已在沙盒里，
+  /// 系统托管）。只靠 `dart:io` 同步求出、任何 isolate 一致，所以两个宿主同一个落点，
+  /// 不经宿主解析。名字固定的临时目录登记成它下面的区域（`appScratchDirectory`）；
+  /// 一次性工作目录（`createScratchTemp`）直接建在根下，不登记，按纯缓存算。
+  ///
+  /// 桌面 app 上它与 [temp] 是同一个目录，所以两个根下的顶层名共用一个名字空间
+  /// （[StorageAreaRegistry] 构造期校验）。
+  scratch(migratesWithDataRoot: false, wholeRootIsCache: true),
 
   /// 本 app 专属缓存根（`getApplicationCacheDirectory()`）。
   appCache(migratesWithDataRoot: false, wholeRootIsCache: true),
@@ -327,6 +340,11 @@ class StorageAreaRegistry {
       if (a.category == category) a,
   ];
 
+  /// 顶层名的名字空间：桌面 app 上临时根与专属临时根是同一个目录，两个根下的顶层项
+  /// 不能重名。
+  static StorageRootId _nameSpaceOf(StorageRootId root) =>
+      root == StorageRootId.scratch ? StorageRootId.temp : root;
+
   static void _validate(List<StorageArea> areas) {
     final Set<String> ids = <String>{};
     final Map<String, StorageArea> paths = <String, StorageArea>{};
@@ -365,7 +383,8 @@ class StorageAreaRegistry {
       paths[key] = a;
       if (segments.length == 1) {
         for (final String name in a.topLevelNames) {
-          final String nameKey = '${a.root.name}:${name.toLowerCase()}';
+          final String nameKey =
+              '${_nameSpaceOf(a.root).name}:${name.toLowerCase()}';
           final StorageArea? owner = topLevelOwners[nameKey];
           if (owner != null) {
             throw ArgumentError(
@@ -634,13 +653,53 @@ enum EngineStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 各功能一次性临时文件的落点 `<临时根>/fushi_scratch`：名字是运行时拼出来的中间文件
-  /// （转码片段、拉回来的远端书、截帧…），用完即弃。固定名字的临时目录各自登记成区域，
-  /// 不放这里。
-  scratch(
-    id: 'scratch',
-    root: StorageRootId.temp,
-    relativePath: 'fushi_scratch',
+  /// 远端 / 流式曲目落成本地文件的缓存 `<专属临时根>/fushi_music_streams`
+  /// （`MusicStreamMaterializer`，按内容键命名，缺了重取）。
+  musicStreamsTemp(
+    id: 'music_streams_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_music_streams',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 视频内封字幕抽出来的文件缓存 `<专属临时根>/fushi_vsub_cache/<视频键>`
+  /// （`video_subtitle_source.dart`，缺了重抽）。
+  videoSubtitleExtractTemp(
+    id: 'video_subtitle_extract_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_vsub_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 互联 host 替对端取在线漫画页图的缓存 `<专属临时根>/fushi_interconnect_manga`
+  /// （`OnlineMangaHostReader`）。
+  interconnectMangaTemp(
+    id: 'interconnect_manga_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_interconnect_manga',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 原子替换写的跨进程互斥锁文件（`atomic_text_file.dart`，单个文件；本用户的所有
+  /// Fushi 进程要锁同一个文件，所以落点固定）。没人开着它时被清掉无妨，下次用到重新建。
+  atomicWriteReplaceLock(
+    id: 'atomic_write_replace_lock',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi-atomic-write.lock',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 制卡时交给 Anki 的媒体暂存 `<专属临时根>/anki-media`（词典外字图、单词发音；
+  /// Android 上它必须在 FileProvider 声明过的根里，见 `provider_paths.xml`）。目录名在
+  /// fushi_anki（它在登记表之下，引用不到区域）。
+  ankiMediaStaging(
+    id: 'anki_media_staging',
+    root: StorageRootId.scratch,
+    relativePath: kAnkiMediaStagingDirName,
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

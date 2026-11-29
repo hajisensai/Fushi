@@ -1665,8 +1665,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     _load();
   }
 
-  /// 解析下载用临时目录：优先注入值，否则系统临时目录。
-  Directory _resolveTempDir() => widget.tempDir ?? Directory.systemTemp;
+  /// 解析下载用临时目录：优先注入值，否则专属临时根。
+  Directory _resolveTempDir() => widget.tempDir ?? scratchRootDirectory();
 
   Future<void> _load() async {
     try {

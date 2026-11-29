@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 
 /// Longest message (UTF-16 code units) handed to the relay as is.
 ///
@@ -20,7 +21,7 @@ const String _spilledPrefix = '@file:';
 /// directory named [client] in the app's temporary directory, which both
 /// processes share.
 Directory secondScreenSpillRoot(String client) =>
-    Directory('${Directory.systemTemp.path}${Platform.pathSeparator}$client');
+    Directory('${scratchRootDirectory().path}${Platform.pathSeparator}$client');
 
 /// One end of a message pipe between the main engine and the panel on the
 /// second display (game stream panel or companion).

@@ -79,7 +79,7 @@ Future<DictImportOutcome> importDictionaryArchive({
     await stagingParent.create(recursive: true);
     staging = await stagingParent.createTemp('fushi_dict_import_');
   } else {
-    staging = await Directory.systemTemp.createTemp('fushi_dict_import_');
+    staging = await createScratchTemp('fushi_dict_import_');
   }
   try {
     final FushiImportResult result =

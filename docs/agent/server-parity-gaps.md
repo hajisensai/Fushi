@@ -93,6 +93,16 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
 ## Other known gaps
 
+- **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
+  `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the
+  app (`packages/fushi_engine/lib/storage/`, host wiring in
+  `packages/fushi_server/lib/src/server_storage_usage.dart`). What the server does not have:
+  per-entry listing and deletion (the app's `storage.cli.entries` and the Storage page) — the
+  server has no owners with a delete chain, so the route is read-only totals; no
+  `fushi_server ctl` subcommand for it yet (use the admin route or the op); entries placed
+  directly in the data directory that are not a registered area (the config file, anything an
+  admin drops there) are not counted — only registered `hostData` areas are.
+
 - **SRS follow-ups**:
   - Review content (decks, note search, one note, stats, the Conflict Center, duplicate
     merge, batch note edits) is reachable on the server through the same engine routes the

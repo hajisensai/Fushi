@@ -1,7 +1,7 @@
 /// 来源扫描的临时落盘区：按**进程会话**分目录，死会话留下的目录可被安全回收。
 ///
 /// 扫描器把网络来源的书 / 漫画卷 / 字幕 / 清单先下到本机临时盘再交导入器。此前每处
-/// 各自 `Directory.systemTemp.createTempSync('m1c_scan_*')`、只靠 `finally` 删：进程
+/// 各自 `createScratchTempSync('m1c_scan_*')`、只靠 `finally` 删：进程
 /// 被杀（移动端切后台被回收等价于被杀）时整卷漫画、整库书的副本就永远留在系统临时
 /// 目录里，没有任何清理。
 ///
@@ -28,11 +28,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/source_library/source_scan_activity.dart'
     show SourceScanActivity, sourceScanActivity;
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:path/path.dart' as p;
 
 /// 会话根目录名（系统临时目录下）。
-const String kSourceScanTempRootName = 'fushi_source_scan';
 
 const String _lockSuffix = '.lock';
 
@@ -42,7 +44,7 @@ Directory? debugSourceScanTempRoot;
 
 Directory _root() =>
     debugSourceScanTempRoot ??
-    Directory(p.join(Directory.systemTemp.path, kSourceScanTempRootName));
+    appScratchDirectory(AppStorageArea.sourceScanTemp);
 
 /// 本进程的会话：锁文件句柄活到进程结束（不关 = 一直持锁）。
 class _Session {

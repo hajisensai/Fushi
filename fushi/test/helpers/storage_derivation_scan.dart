@@ -95,12 +95,13 @@ const String _rootName =
 final RegExp _rootAccessorName = RegExp(
   r'^(?:get(?:ApplicationSupport|ApplicationDocuments|Temporary|'
   r'ApplicationCache)Directory|_?(?:resolve|default|platform|app|ios|android|'
-  r'internal|external|location|unassigned)*'
-  r'(?:support|documents|temp|cache|data)root(?:directory)?)$',
+  r'internal|external|location|unassigned|system)*'
+  r'(?:support|documents|temp|cache|data|scratch)root(?:directory)?)$',
   caseSensitive: false,
 );
 final RegExp _nonRootEvidence = RegExp(
-  r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\()',
+  r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\(|'
+  r'appScratch(?:Directory|Path)\()',
 );
 const String _separatorExpression =
     r'(?:Platform\.pathSeparator|(?:p|path)\.separator|\w*[sS]ep(?:arator)?)';

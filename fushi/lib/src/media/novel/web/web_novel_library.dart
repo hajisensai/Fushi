@@ -396,9 +396,7 @@ class WebNovelLibrary {
   }
 
   Future<void> _rebuild(EpubBookRow row, Uint8List bytes, String raw) async {
-    final Directory temp = await Directory.systemTemp.createTemp(
-      'fushi-web-novel-',
-    );
+    final Directory temp = await createScratchTemp('fushi-web-novel-');
     try {
       final File epub = File(p.join(temp.path, 'book.epub'));
       await epub.writeAsBytes(bytes, flush: true);

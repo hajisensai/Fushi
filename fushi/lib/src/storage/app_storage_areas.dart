@@ -1119,7 +1119,7 @@ enum AppStorageArea implements StorageArea {
   ),
 
   // ── 临时根下固定名字的目录（名字是运行时拼出来的一次性文件放
-  //    `EngineStorageArea.scratch`）。──────────────────────────────────────────
+  //    专属临时根 `StorageRootId.scratch`）。──────────────────────────────────────────
 
   /// 制卡的朗读合成产物 `<临时根>/fushi_mining_tts`。
   miningTtsTemp(
@@ -1244,6 +1244,208 @@ enum AppStorageArea implements StorageArea {
     id: 'remote_cover_cache_temp',
     root: StorageRootId.temp,
     relativePath: 'remote_cover_cache',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  // ── 专属临时根（`StorageRootId.scratch`，fushi_core `scratchRootDirectory()`）下固定
+  //    名字的目录：同步取（`appScratchDirectory`），任何 isolate 一致。名字运行时才定的
+  //    一次性工作目录用 `createScratchTemp`，不登记。──────────────────────────────
+
+  /// 有声书字幕导出交给系统分享面板的暂存（每次导出前清空） `<专属临时根>/fushi_srt_share`。
+  audiobookSubtitleShareStaging(
+    id: 'audiobook_subtitle_share_staging',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_srt_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 朗读有声书导出交给系统分享面板的暂存（每次导出前清空） `<专属临时根>/fushi_m4b_share`。
+  ttsAudiobookShareStaging(
+    id: 'tts_audiobook_share_staging',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_m4b_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 主题曲识别抽出来的音频片段 `<专属临时根>/fushi_theme_song`。
+  themeSongTemp(
+    id: 'theme_song_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_theme_song',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 漫画有声包导出交给系统分享面板的暂存（每次导出一个子目录） `<专属临时根>/fushi_manga_audio_share`。
+  mangaAudioShareTemp(
+    id: 'manga_audio_share_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_manga_audio_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// mokuro.moe 卷下载的断点续传暂存（`<系列>/<卷>/`） `<专属临时根>/fushi_mokuro_moe`。
+  mokuroMoeTemp(
+    id: 'mokuro_moe_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_mokuro_moe',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 音乐分析解码出来的 PCM 中间文件（结果缓存另在 [musicAnalysisCache]） `<专属临时根>/fushi_music_analysis`。
+  musicAnalysisTemp(
+    id: 'music_analysis_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_music_analysis',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 音乐声纹识别解码出来的 PCM 中间文件 `<专属临时根>/fushi_music_acoustid`。
+  musicAcoustidTemp(
+    id: 'music_acoustid_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_music_acoustid',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 制卡用的打码图片副本（按内容寻址） `<专属临时根>/fushi_nsfw_card_images`。
+  nsfwCardImagesTemp(
+    id: 'nsfw_card_images_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_nsfw_card_images',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 网络来源库扫描的会话暂存根（每个进程一个带锁的子目录，见 `source_scan_temp.dart`） `<专属临时根>/fushi_source_scan`。
+  sourceScanTemp(
+    id: 'source_scan_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_source_scan',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 远端视频字幕生成任务的工作目录 `<专属临时根>/fushi_remote_subtitle_jobs`。
+  remoteSubtitleJobsTemp(
+    id: 'remote_subtitle_jobs_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_remote_subtitle_jobs',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 图形字幕区域识别结果的缓存（按内容键命名） `<专属临时根>/fushi_graphic_sub_regions`。
+  graphicSubRegionsTemp(
+    id: 'graphic_sub_regions_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_graphic_sub_regions',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 交给 mpv 脚本读的当前字幕镜像文件 `<专属临时根>/fushi_lua_subtitle_mirror`。
+  luaSubtitleMirrorTemp(
+    id: 'lua_subtitle_mirror_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_lua_subtitle_mirror',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// Galgame 语音轨 / 台词试听片段 `<专属临时根>/fushi_gal_track_preview`。
+  galTrackPreviewTemp(
+    id: 'gal_track_preview_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_gal_track_preview',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 本机截屏识字的工作目录（互联 host 的那份见 `HostSubsystemArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
+  localScreenOcrTemp(
+    id: 'local_screen_ocr_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_screen_ocr',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 控制通道没指定输出路径时的落点（`fushi game screenshot` 等） `<专属临时根>/fushi_cli`。
+  cliOutputTemp(
+    id: 'cli_output_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_cli',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 卡拉 OK 画布 / ASS 的落盘缓存（按内容哈希命名） `<专属临时根>/fushi_karaoke`。
+  karaokeTemp(
+    id: 'karaoke_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_karaoke',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 播放列表导出交给系统分享面板的暂存 `<专属临时根>/fushi_playlist_export`。
+  playlistExportTemp(
+    id: 'playlist_export_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_playlist_export',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 系统通知附图的副本 `<专属临时根>/fushi_notification_attachments`。
+  notificationAttachmentsTemp(
+    id: 'notification_attachments_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_notification_attachments',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 单词发音的播放缓存（按内容寻址，按 mtime 淘汰） `<专属临时根>/fushi_word_audio`。
+  wordAudioTemp(
+    id: 'word_audio_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_word_audio',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 收藏页试听裁出来的句子音频（单个文件，每次覆盖） `<专属临时根>/collections_audio_segment.aac`。
+  collectionsAudioSegmentTemp(
+    id: 'collections_audio_segment_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'collections_audio_segment.aac',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 复习卡片字段录音的落点（每次录音一个子目录） `<专属临时根>/srs_record`。
+  srsRecordTemp(
+    id: 'srs_record_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'srs_record',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 桌面音频输出预热用的静音片段（单个文件） `<专属临时根>/fushi_audio_warmup.wav`。
+  audioWarmupTemp(
+    id: 'audio_warmup_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_audio_warmup.wav',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   );

@@ -3094,7 +3094,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           cancel.future.then((_) => false),
         ]).whenComplete(() => extractDone = true);
       } else {
-        final Directory dir = work = await Directory.systemTemp.createTemp(
+        final Directory dir = work = await createScratchTemp(
           'fushi_graphic_sub_track_',
         );
         payloadPath = p.join(dir.path, 'track.bin');

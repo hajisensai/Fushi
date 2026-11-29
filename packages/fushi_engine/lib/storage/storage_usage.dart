@@ -1,25 +1,31 @@
-/// 存储条目的所有者（架构重构 D1：`StorageAreaOwner`）。
+/// 存储占用的数据模型（架构重构 D1 的所有者模型 + D4 的占用报告）。
 ///
 /// 「这块数据是什么、占哪些路径、能不能删、怎么删、删之前问用户什么」是**所有者**的
-/// 知识。以前存储页把它重新编码了好几遍：扫描器按各所有者的落盘规则反推路径，
-/// `StorageEntryKind` 上有三个 switch（删除分流 / 标题 / 确认文案），还有一条专门的
-/// 互联分支。现在：
+/// 知识：
 ///
 /// - [StorageAreaOwner] 枚举自己的条目（[StorageClaim]：身份、名字、路径、条目级可删
-///   性）。路径来自所有者写盘时用的同一套函数，扫描器不再猜。
+///   性）。路径来自所有者写盘时用的同一套函数，扫描器不猜。
 /// - [StorageEntryOwner] 是一条明细的删除原语与呈现：标题、确认文案、能否此刻执行、
-///   删除。明细（[StorageEntryUsage]）直接带着它，页面与控制通道只调它，不按种类分流。
-/// - 扫描器（`storage_usage_service.dart`）只做两件事：把路径求和，再用「区域根的直接
+///   删除。明细（[StorageEntryUsage]）直接带着它，各个出口只调它，不按种类分流。
+/// - 扫描器（`storage_usage_scanner.dart`）只做两件事：把路径求和，再用「区域根的直接
 ///   子项减去已认领的」生成没人认领的行。
+/// - 一轮扫描的产物是一份 [StorageUsageReport]：设置页、控制通道、管理接口（app 与
+///   无头服务端）消费的是**同一份**，没有第二套口径。
 ///
-/// 本文件只有类型，不带文案与任何具体所有者；具体所有者在
-/// `settings/storage_owners.dart`。
+/// 本文件只有类型，不带文案（标题、图标、确认文案在宿主层）与任何具体所有者。
 library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show naturalCompare;
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
+import 'package:path/path.dart' as p;
+
+export 'package:fushi_engine/foundation/storage_area.dart'
+    show StorageCategoryId, StorageEntryDeletability;
+export 'package:fushi_engine/storage/storage_tree_walk.dart' show StorageChild;
 
 /// 目录求和 / 列举的执行环境（默认 `Isolate.run`；widget 测试的 FakeAsync 区里真
 /// isolate 永不完成，测试注同步执行版 `<R>(f) async => f()`）。
@@ -71,9 +77,6 @@ abstract class StorageEntryOwner {
   /// 这条明细此刻不能删的原因（例如互联 host 正在运行）；null = 可以。执行端
   /// （[deleteStorageEntry]）会再判一次，不只靠页面把按钮禁掉。
   String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  /// [blockedReasonOf] 的结论变化时通知（页面据此重建那一行）；null = 不会变。
-  Listenable? get blockStatus => null;
 
   /// 删除原语就是「把这些路径删掉」，没有库行 / 引用要一起处理。只有这样的所有者的
   /// 明细才允许标成 [StorageEntryDeletability.cacheBulk]（[StorageEntryUsage] 构造期
@@ -187,26 +190,6 @@ class StorageClaim {
   final int itemCount;
 }
 
-/// 根目录下的一个直接子项（扫描器列举的原始结果）。
-class StorageChild {
-  const StorageChild({
-    required this.path,
-    required this.label,
-    required this.bytes,
-    required this.isFile,
-  });
-
-  final String path;
-
-  /// `<根目录名>/<子项名>`。
-  final String label;
-
-  /// 整棵子树的字节数。
-  final int bytes;
-
-  final bool isFile;
-}
-
 /// 一轮扫描的上下文：所有者枚举条目时能拿到的东西。
 abstract class StorageScanContext {
   /// 内容 / 书库根。
@@ -227,6 +210,14 @@ abstract class StorageScanContext {
 
   /// 缓存 / 临时根的直接子项（同上，只列一次）。
   Future<List<StorageChild>> cacheChildren();
+
+  /// 所有者自己对 [areaPath] 这棵树做的测量（按用途拆分、按任务列举…）：结果是磁盘
+  /// 状态的纯函数，按区域记进快照——[areaPath] 没被失效（[StorageUsageSnapshot.invalidate]）
+  /// 就不重新量。[measure] 里的同步 IO 仍由所有者经 [run] 放后台。
+  Future<T> measuredUnder<T extends Object>(
+    String areaPath,
+    Future<T> Function() measure,
+  );
 }
 
 /// 一个存储类目里某类数据的所有者：枚举自己的条目。
@@ -248,7 +239,8 @@ abstract class StorageAreaOwner {
   Future<List<StorageClaim>> enumerate(StorageScanContext context);
 }
 
-/// 一次存储扫描用到的全部所有者（页面与控制通道由 `StorageUsageActions.owners` 装配）。
+/// 一次存储扫描用到的全部所有者（app 由 `StorageUsageActions.owners` 装配，无头服务端
+/// 见 fushi_server `server_storage_usage.dart`）。
 class StorageOwners {
   const StorageOwners({required this.areaOwners, required this.files});
 
@@ -277,4 +269,215 @@ Future<StorageEntryDeleteOutcome> deleteStorageEntry(
     return StorageEntryDeleteOutcome(failure: blocked, changed: false);
   }
   return entry.owner.delete(entry);
+}
+
+/// 一个存储类目的占用。
+class StorageCategoryUsage {
+  const StorageCategoryUsage({
+    required this.id,
+    required this.bytes,
+    this.entries = const <StorageEntryUsage>[],
+  });
+
+  final StorageCategoryId id;
+
+  /// 类目总字节数 = 类目根整树（孤儿目录、未入库残留也如实计入）。可能大于 [entries]
+  /// 之和的唯一情形：所有者认领的路径比直接子项深、同一个子项里还有没人认领的字节。
+  final int bytes;
+
+  /// 可展开明细：所有者认领的条目 + 没人认领的直接子项。
+  final List<StorageEntryUsage> entries;
+}
+
+/// 一轮扫描的完整结果（D4）：全部类目，按登记顺序。设置页、控制通道、管理接口消费的
+/// 都是这一个对象。
+class StorageUsageReport {
+  StorageUsageReport({
+    required List<StorageCategoryUsage> categories,
+    required this.scannedAt,
+  }) : categories = List<StorageCategoryUsage>.unmodifiable(categories);
+
+  /// 全部类目，按 [StorageCategoryId] 的声明顺序（每个类目恰好一项）。
+  final List<StorageCategoryUsage> categories;
+
+  /// 这份报告是什么时候扫出来的。报告里没被失效的区域可能沿用更早的测量
+  /// （见 `StorageUsageSnapshot`）。
+  final DateTime scannedAt;
+
+  int get totalBytes => categories.fold<int>(
+    0,
+    (int sum, StorageCategoryUsage u) => sum + u.bytes,
+  );
+
+  /// [id] 类目（每个类目都在）。
+  StorageCategoryUsage category(StorageCategoryId id) =>
+      categories.firstWhere((StorageCategoryUsage u) => u.id == id);
+
+  /// 按体积降序（同体积按声明顺序）——列表出口用。
+  List<StorageCategoryUsage> get categoriesBySize =>
+      categories.toList()
+        ..sort((StorageCategoryUsage a, StorageCategoryUsage b) {
+          final int byBytes = b.bytes.compareTo(a.bytes);
+          return byBytes != 0 ? byBytes : a.id.index.compareTo(b.id.index);
+        });
+
+  /// 管理接口的线上形态（`GET /api/admin/storage/usage`，app 与无头服务端同一条）：
+  /// 类目合计。字段只增不改。
+  Map<String, Object?> toWire() => <String, Object?>{
+    'totalBytes': totalBytes,
+    'scannedAt': scannedAt.toUtc().toIso8601String(),
+    'categories': <Map<String, Object?>>[
+      for (final StorageCategoryUsage u in categories)
+        <String, Object?>{
+          'id': u.id.name,
+          'bytes': u.bytes,
+          'entries': u.entries.length,
+        },
+    ],
+  };
+}
+
+/// 一条认领的路径拆解结果（[resolveStorageClaimPaths] 的产物）。
+class StorageClaimPaths {
+  const StorageClaimPaths({required this.counted, required this.external});
+
+  /// 计入体积的绝对路径：已去重、去嵌套。
+  final List<String> counted;
+
+  /// 落在受管根之外的引用路径。见 [StorageEntryUsage.externalPaths]。
+  final List<String> external;
+}
+
+/// [path] 是否等于或位于 [roots] 中任一根之内（空路径/空根跳过）。
+bool isWithinAnyStorageRoot(final List<String> roots, final String path) {
+  if (path.isEmpty) return false;
+  final String target = p.canonicalize(path);
+  for (final String root in roots) {
+    if (root.isEmpty) continue;
+    final String base = p.canonicalize(root);
+    if (p.equals(base, target) || p.isWithin(base, target)) return true;
+  }
+  return false;
+}
+
+/// 去掉重复路径与**被别的路径包住**的路径（保持原序）。
+///
+/// 一条认领的路径常常互相重叠：有声书的 `audioRoot` 是目录、`audioPathsJson` 是它下面
+/// 的文件，本地导入的 persist 目录又常常与 `audioRoot` 是同一个目录——不去嵌套就会把
+/// 同一堆字节数两次三次。
+///
+/// 复杂度 O(n · 路径深度)：每条路径只 [p.canonicalize] 一次，重复靠 Set 判，
+/// 嵌套靠沿规范化路径逐级取父目录查 Set。有声书的文件清单一本几百上千条，两两比较、
+/// 每对都重新规范化是 O(n²) 次 canonicalize，开存储页时整窗冻结十秒级
+/// （storage-scan-ui-freeze）。
+List<String> _dedupeNestedPaths(final List<String> paths) {
+  final List<String> kept = <String>[];
+  final List<String> canonical = <String>[];
+  final Set<String> seen = <String>{};
+  for (final String path in paths) {
+    if (path.isEmpty) continue;
+    final String key = p.canonicalize(path);
+    if (!seen.add(key)) continue;
+    kept.add(path);
+    canonical.add(key);
+  }
+  return <String>[
+    for (int i = 0; i < kept.length; i++)
+      if (!_hasProperAncestorIn(seen, canonical[i])) kept[i],
+  ];
+}
+
+/// 规范化路径 [canonicalPath] 的某个**真祖先**目录是否在 [canonicalSet] 里。
+/// 两边都是 [p.canonicalize] 的产物，父目录逐级 [p.dirname] 得到的仍是同一口径，
+/// 与 `p.isWithin(祖先, canonicalPath)` 等价。
+bool _hasProperAncestorIn(
+  final Set<String> canonicalSet,
+  final String canonicalPath,
+) {
+  String current = canonicalPath;
+  while (true) {
+    final String parent = p.dirname(current);
+    if (parent == current) return false;
+    if (canonicalSet.contains(parent)) return true;
+    current = parent;
+  }
+}
+
+/// 把一条 [claim] 的路径拆成「计入体积的」与「外部引用的」两组。
+///
+/// [managedRoots] 是它所属类目的受管根。[StorageClaim.paths] 无条件计入；
+/// [StorageClaim.referencedPaths] 只有落在受管根之内才计入——落在外面的是「引用原文件」
+/// 导入，本来就不占应用空间、也删不掉，计进去就是假账（而类目总量同样扫不到它，
+/// 明细之和就会大于类目总量）。
+StorageClaimPaths resolveStorageClaimPaths({
+  required final StorageClaim claim,
+  required final List<String> managedRoots,
+}) {
+  final List<String> inside = <String>[];
+  final List<String> external = <String>[];
+  for (final String path in claim.referencedPaths) {
+    if (path.isEmpty) continue;
+    (isWithinAnyStorageRoot(managedRoots, path) ? inside : external).add(path);
+  }
+  return StorageClaimPaths(
+    counted: _dedupeNestedPaths(<String>[
+      for (final String path in claim.paths)
+        if (path.isNotEmpty) path,
+      ...inside,
+    ]),
+    external: _dedupeNestedPaths(external),
+  );
+}
+
+/// 视频明细的排序：同组（同一部作品）连续排列，组按组内总字节降序；组内按标题
+/// 自然序（第 2 集在第 10 集前）；无组的单条视频按自身字节参与组间排序。
+List<StorageEntryUsage> orderGroupedStorageEntries(
+  final List<StorageEntryUsage> entries,
+) {
+  final Map<String, List<StorageEntryUsage>> buckets =
+      <String, List<StorageEntryUsage>>{};
+  final List<List<StorageEntryUsage>> units = <List<StorageEntryUsage>>[];
+  for (final StorageEntryUsage e in entries) {
+    final String? group = e.group;
+    if (group == null) {
+      units.add(<StorageEntryUsage>[e]);
+      continue;
+    }
+    final List<StorageEntryUsage>? bucket = buckets[group];
+    if (bucket != null) {
+      bucket.add(e);
+    } else {
+      final List<StorageEntryUsage> created = <StorageEntryUsage>[e];
+      buckets[group] = created;
+      units.add(created);
+    }
+  }
+  int total(List<StorageEntryUsage> unit) =>
+      unit.fold<int>(0, (int sum, StorageEntryUsage e) => sum + e.bytes);
+  for (final List<StorageEntryUsage> unit in units) {
+    unit.sort(
+      (StorageEntryUsage a, StorageEntryUsage b) =>
+          naturalCompare(a.label, b.label),
+    );
+  }
+  units.sort(
+    (List<StorageEntryUsage> a, List<StorageEntryUsage> b) =>
+        total(b).compareTo(total(a)),
+  );
+  return <StorageEntryUsage>[
+    for (final List<StorageEntryUsage> unit in units) ...unit,
+  ];
+}
+
+/// 人类可读字节数（存储页统一口径：1024 进制，两位小数以内）。
+String formatStorageBytes(final int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const List<String> units = <String>['KB', 'MB', 'GB', 'TB'];
+  double v = bytes / 1024;
+  int u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return '${v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} ${units[u]}';
 }

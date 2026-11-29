@@ -28,12 +28,13 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
   StorageUsageActions Function(SettingsContext c)? actions,
 }) {
   final StorageUsageService Function() serviceOf =
-      service ?? StorageUsageService.new;
+      service ?? () => StorageUsageService.shared;
   final StorageUsageActions Function(SettingsContext c) actionsOf =
       actions ?? StorageUsageActions.of;
 
-  Future<List<StorageCategoryUsage>> scan(SettingsContext c) =>
-      scanAllStorageCategories(serviceOf(), actionsOf(c));
+  // 与设置 › 存储页同一个服务、同一份占用快照：短时间内连着 ls 几次只走一遍盘。
+  Future<List<StorageCategoryUsage>> scan(SettingsContext c) async =>
+      (await serviceOf().report(owners: actionsOf(c).owners)).categoriesBySize;
 
   return <CtlBodyPage>[
     CtlBodyPage(
@@ -78,8 +79,14 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
             ],
             remove: (SettingsContext c, String id) async {
               final StorageUsageActions a = actionsOf(c);
+              final StorageUsageService service = serviceOf();
+              // 用最近的快照找这一条（不为了删一条重扫全部类目）；删之前服务只对它的
+              // 路径再 stat 一次。
               final StorageEntryUsage entry = _requireEntry(
-                await scanAllStorageCategories(serviceOf(), a),
+                (await service.report(
+                  owners: a.owners,
+                  maxAge: null,
+                )).categories,
                 id,
               );
               if (!isStorageEntryDeletable(entry)) {
@@ -88,8 +95,8 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
                   '引用护栏），不能在这里删除',
                 );
               }
-              final StorageEntryDeleteOutcome outcome =
-                  await deleteStorageEntry(entry);
+              final StorageEntryDeleteOutcome outcome = await service
+                  .deleteEntry(entry);
               if (outcome.failure != null) {
                 throw StateError(
                   t.storage_entry_delete_failed(reason: outcome.failure!),
@@ -126,6 +133,7 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
               final StorageUsageActions a = actionsOf(c);
               final int before = await a.anime4kBytesProvider();
               final List<String> deleted = await a.anime4kDelete();
+              serviceOf().invalidateAll();
               return <String, Object?>{
                 'deleted': deleted,
                 'freedBytes': before,
@@ -136,6 +144,7 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
           // 页面里的删除入口带确认框；控制通道只走 cli.run（confirm=true）。
           onTap: (SettingsContext c) async {
             await actionsOf(c).anime4kDelete();
+            serviceOf().invalidateAll();
           },
         ),
       ],

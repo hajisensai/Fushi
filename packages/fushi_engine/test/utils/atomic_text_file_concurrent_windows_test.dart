@@ -17,12 +17,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 File _lockFile() =>
-    File(p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName));
+    File(appScratchPath(EngineStorageArea.atomicWriteReplaceLock));
 
 /// 打开结果按剧本来的锁文件：前几次打开以 [failures] 里的系统错误码失败，之后
 /// [failForever] 为真就一直以最后一个错误码失败，否则打开磁盘上真的那一份。
@@ -77,7 +80,10 @@ Future<List<int>> _writeWithScriptedLockOpens(
       }
     },
     createFile: (String path) {
-      if (p.basename(path) != kAtomicWriteReplaceLockFileName) {
+      if (!p.equals(
+        path,
+        appScratchPath(EngineStorageArea.atomicWriteReplaceLock),
+      )) {
         return Zone.root.run(() => File(path));
       }
       return lock = _ScriptedLockFile(path, failures, failForever: failForever);

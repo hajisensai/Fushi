@@ -55,7 +55,7 @@ mixin _LocalLibraryHostLocalAudio
       throw StateError('local audio DB file not found: ${entry.path}');
     }
 
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
+    final Directory tmpDir = await createScratchTemp(
       'fushi_local_audio_export',
     );
     // 包文件名不取 displayName：key 改认 contentId 后显示名不再经过
@@ -85,7 +85,7 @@ mixin _LocalLibraryHostLocalAudio
     }
     await _runExclusive(() async {
       final Directory stagingDir =
-          _localAudioStagingDir ?? Directory.systemTemp;
+          _localAudioStagingDir ?? scratchRootDirectory();
       final LocalAudioPackageContents contents = await _packages
           .importLocalAudioPackage(
             packageFile: packageFile,

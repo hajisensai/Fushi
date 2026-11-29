@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -353,10 +355,52 @@ void main() {
       expect(json.existsSync(), isFalse);
     });
 
+    test('读者看到文件存在、打开时已被清空删掉：按未命中现算，不报缓存失败'
+        '（POSIX 上同进程 isolate 的清空不与读者互斥）', () {
+      writeChapter(0, '<p>a</p><img src="a.png"/>');
+      final File cache = cacheFileFor();
+      loadEpubImagesWithCache(lazyBook(1), cache);
+      expect(cache.existsSync(), isTrue);
+
+      final EpubImageIndexLoad load = IOOverrides.runZoned(
+        () => loadEpubImagesWithCache(lazyBook(1), cache),
+        createFile: (String path) => path == cache.path
+            ? _VanishingFile(path)
+            : Zone.root.run(() => File(path)),
+      );
+      expect(srcs(load.images), <String>['a.png']);
+      expect(load.failures, isEmpty, reason: '被删掉的缓存 = 未命中，不是读失败');
+    });
+
     test('目录不存在时清空什么都不做（不为了加锁去建目录）', () {
       final Directory missing = Directory('${dir.path}/missing');
       expect(clearEpubImageIndexCache(missing).deleted, 0);
       expect(missing.existsSync(), isFalse);
     });
   });
+}
+
+/// `existsSync` 看得到、读的时候已经不在的文件（存在性检查与打开之间被别的 isolate
+/// 删掉）。其余操作落到磁盘上真的那一份。
+class _VanishingFile implements File {
+  _VanishingFile(this.path);
+
+  @override
+  final String path;
+
+  File get _real => Zone.root.run(() => File(path));
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  String readAsStringSync({Encoding encoding = utf8}) =>
+      throw PathNotFoundException(path, const OSError('No such file', 2));
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('unexpected ${invocation.memberName}');
 }

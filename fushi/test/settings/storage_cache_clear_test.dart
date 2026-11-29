@@ -6,6 +6,8 @@ import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
+import '../helpers/storage_test_owners.dart';
+
 /// 反馈 jg3XoDVISk：存储页「清除全部缓存」的计划与执行原语。
 ///
 /// 红线是「不碰用户数据」：逐条可删（[StorageEntryDeletability.confirm]）≠ 缓存
@@ -204,7 +206,10 @@ void main() {
         }
         return null;
       };
-      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
+      final StorageCacheClearOutcome outcome = await clearStorageCache(
+        inlineStorageService(),
+        plan,
+      );
 
       expect(calls, <List<String>>[
         <String>['/tmp/big'],
@@ -230,7 +235,10 @@ void main() {
         ],
       );
       deleteFiles = (List<String> paths) async => 'denied';
-      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
+      final StorageCacheClearOutcome outcome = await clearStorageCache(
+        inlineStorageService(),
+        plan,
+      );
       expect(outcome.freedBytes, 0);
       expect(outcome.changed, isFalse);
       expect(storageCacheClearFailureReason(outcome), '/tmp/x: denied (+1)');
@@ -245,7 +253,10 @@ void main() {
         ],
       );
       deleteFiles = (List<String> _) async => null;
-      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
+      final StorageCacheClearOutcome outcome = await clearStorageCache(
+        inlineStorageService(),
+        plan,
+      );
       expect(outcome.freedBytes, 7);
       expect(storageCacheClearFailureReason(outcome), isNull);
     });
@@ -264,6 +275,7 @@ void main() {
 
     deleteFiles = deleteStorageDerivedFiles;
     final StorageCacheClearOutcome outcome = await clearStorageCache(
+      inlineStorageService(),
       buildStorageCacheClearPlan(<StorageCategoryUsage>[
         category(StorageCategoryId.cache, <StorageEntryUsage>[
           entry(dir.path, 3),

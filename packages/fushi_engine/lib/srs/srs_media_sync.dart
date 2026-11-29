@@ -19,6 +19,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
@@ -355,7 +356,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
   final Random rand = Random();
   File scratch(String tag) => File(
     p.join(
-      Directory.systemTemp.path,
+      scratchRootDirectory().path,
       'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_'
       '${rand.nextInt(1 << 30)}',
     ),

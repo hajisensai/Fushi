@@ -12,6 +12,7 @@ import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/mining/galgame_window_video.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
@@ -176,7 +177,7 @@ class GalHookMiningCoordinator {
   );
 
   static Future<Directory> _defaultCreateTempDirectory() =>
-      Directory.systemTemp.createTemp('fushi-gal-card-job-');
+      createScratchTemp('fushi-gal-card-job-');
 
   /// 单帧截图落卡前统一降采样。
   ///

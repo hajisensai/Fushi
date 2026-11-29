@@ -17,6 +17,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:fushi_engine/media/audio_cd/audio_cd_ripper.dart'
     show extractAudioCdRange;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -94,8 +98,7 @@ class MusicStreamMaterializer {
     MusicCddaExtractor? cdda,
     this.timeout = const Duration(minutes: 10),
   }) : _cacheDir =
-           cacheDir ??
-           Directory(p.join(Directory.systemTemp.path, 'fushi_music_streams')),
+           cacheDir ?? appScratchDirectory(EngineStorageArea.musicStreamsTemp),
        _ffmpeg = ffmpeg ?? _defaultFfmpeg,
        _cdda = cdda ?? _defaultCdda;
 

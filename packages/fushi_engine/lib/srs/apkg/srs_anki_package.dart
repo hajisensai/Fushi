@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
@@ -527,7 +528,7 @@ class SrsAnkiCollection {
 
   /// 把 SQLite 字节写进临时文件并打开（只读）。用完必须 [close]。
   static Future<SrsAnkiCollection> open(Uint8List sqliteBytes) async {
-    final Directory dir = await Directory.systemTemp.createTemp('fushi_apkg_');
+    final Directory dir = await createScratchTemp('fushi_apkg_');
     final File f = File('${dir.path}${Platform.pathSeparator}collection.db');
     await f.writeAsBytes(sqliteBytes, flush: true);
     final Database db;

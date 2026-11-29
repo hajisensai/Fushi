@@ -81,4 +81,23 @@ extension StorageScanForTest on StorageUsageService {
       measureInterconnectSyncData: measureInterconnectSyncData,
     ).owners,
   );
+
+  /// 全量重扫一遍（`maxAge: Duration.zero`），按类目声明顺序逐个给出——测试改完盘
+  /// 再扫要看到新结果，不吃占用快照。
+  Stream<StorageCategoryUsage> scanCategories({
+    required StorageOwners owners,
+    void Function(Object error)? onEnumerateError,
+  }) async* {
+    final StorageUsageReport report = await this.report(
+      owners: owners,
+      maxAge: Duration.zero,
+      onEnumerateError: onEnumerateError,
+    );
+    yield* Stream<StorageCategoryUsage>.fromIterable(report.categories);
+  }
 }
+
+/// 后台执行环境换成同步执行的服务（不注入根目录）：只用它的删除 / 失效，不扫描。
+StorageUsageService inlineStorageService() => StorageUsageService(
+  isolateRunner: <R>(R Function() computation) async => computation(),
+);

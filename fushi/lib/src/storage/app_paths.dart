@@ -3,7 +3,11 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show legacyHibikiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        legacyHibikiDatabaseFileName,
+        scratchRootDirectory,
+        systemTempRootDirectory;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1454,9 +1458,15 @@ class AppPaths {
       fushiTestDirectory('app-support') ??
       await getApplicationSupportDirectory();
 
-  // tempRoot 永远走系统临时目录（可丢弃、与数据根解耦）：迁移不搬 temp，dataRoot 也不接管它。
-  static Future<Directory> _resolveTempRoot() async =>
-      fushiTestDirectory('temp') ?? await getTemporaryDirectory();
+  // tempRoot 可丢弃、与数据根解耦：迁移不搬 temp，dataRoot 也不接管它。
+  //
+  // 桌面（D5）：`path_provider` 给的是全系统共享的临时目录（`%TEMP%` / `/tmp`，macOS 是
+  // 全用户共享的 `~/Library/Caches`），里面是别的程序的东西——Fushi 只用自己的独占子目录
+  // （专属临时根，fushi_core `scratchRootDirectory()`；测试根下就是 `<测试根>/temp`）。
+  // 移动端：`getTemporaryDirectory()` 已经在 app 沙盒里、由系统托管，原样用。
+  static Future<Directory> _resolveTempRoot() async => isDesktopPlatform
+      ? scratchRootDirectory()
+      : fushiTestDirectory('temp') ?? await getTemporaryDirectory();
 
   static Future<Directory> _resolveAppCacheRoot() async =>
       fushiTestDirectory('app-cache') ?? await getApplicationCacheDirectory();
@@ -1735,8 +1745,18 @@ class AppPaths {
   /// 数据库根目录。等价于过去的 `getApplicationSupportDirectory()`。
   static Future<Directory> supportRootDirectory() => _resolveSupportRoot();
 
-  /// 临时目录。等价于过去的 `getTemporaryDirectory()`。
+  /// 临时根：移动端是 `getTemporaryDirectory()`，桌面端是专属临时根（独占子目录，见
+  /// [_resolveTempRoot]）。两端都只属于 Fushi。
   static Future<Directory> tempRootDirectory() => _resolveTempRoot();
+
+  /// 专属临时根落地（D5）之前，桌面版把固定名临时目录直接建在哪些**共享**目录里：
+  /// 操作系统的临时目录，以及 `path_provider` 的临时目录（macOS 上是全用户共享的
+  /// `~/Library/Caches`，与前者不是同一个）。只给启动时清旧残留用
+  /// （`legacy_shared_temp_sweep.dart`）；这两个目录不属于 Fushi，别往里写。
+  static Future<List<Directory>> legacySharedTempRoots() async => <Directory>[
+    systemTempRootDirectory(),
+    await getTemporaryDirectory(),
+  ];
 
   /// 本 app 专属的缓存目录（`getApplicationCacheDirectory()`）。
   ///
@@ -1752,20 +1772,13 @@ class AppPaths {
     // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
     StorageRootId.platformSupport => platformSupportRootDirectory(),
     StorageRootId.temp => _resolveTempRoot(),
+    StorageRootId.scratch => Future<Directory>.value(scratchRootDirectory()),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),
     StorageRootId.hostData => throw StateError(
       'the app has no ${root.name} root (headless server only)',
     ),
   };
-
-  /// 各功能一次性临时文件的落点（`EngineStorageArea.scratch`），保证存在。固定名字的
-  /// 临时目录各有自己的区域，不放这里。
-  static Future<Directory> scratchDirectory() async {
-    final Directory dir = await areaDirectory(EngineStorageArea.scratch);
-    await dir.create(recursive: true);
-    return dir;
-  }
 
   /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上
   /// （`app_storage_areas.dart` / fushi_engine `storage_area.dart`），各模块经这里拿到

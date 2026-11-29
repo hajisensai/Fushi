@@ -57,22 +57,22 @@ void main() {
     sharedDocumentsRoots: () async => sharedDocumentsRoots,
   );
 
-  group('directorySizeSync', () {
+  group('treeBytesSync', () {
     test('递归求和整棵树', () {
       writeFile(p.join(docs.path, 'a', 'x.bin'), 100);
       writeFile(p.join(docs.path, 'a', 'b', 'y.bin'), 50);
       writeFile(p.join(docs.path, 'z.bin'), 7);
-      expect(directorySizeSync(docs.path), 157);
+      expect(treeBytesSync(docs.path), 157);
     });
 
     test('不存在的路径返回 0', () {
-      expect(directorySizeSync(p.join(docs.path, 'missing')), 0);
+      expect(treeBytesSync(p.join(docs.path, 'missing')), 0);
     });
 
     test('单文件路径按文件长度算（随包组件有单文件项）', () {
       final String file = p.join(docs.path, 'ffmpeg.exe');
       writeFile(file, 42);
-      expect(directorySizeSync(file), 42);
+      expect(treeBytesSync(file), 42);
     });
   });
 
@@ -1512,7 +1512,9 @@ void main() {
       writeFile(p.join(sharedCaches.path, 'Google', 'Chrome', 'y.bin'), 7000);
       writeFile(p.join(owned.path, 'remote_cover_cache', 'a.jpg'), 300);
       int tempCalls = 0;
-      int systemTempCalls = 0;
+      final Directory scratch = Directory(p.join(tempRoot.path, 'scratch'))
+        ..createSync();
+      writeFile(p.join(scratch.path, 'fushi_word_audio', 'w.mp3'), 20);
 
       final List<Directory> roots = await resolveStorageCacheRoots(
         platform: StorageCacheRootPlatform.macOS,
@@ -1520,16 +1522,16 @@ void main() {
           tempCalls++;
           return sharedCaches;
         },
-        systemTemp: () {
-          systemTempCalls++;
-          return sharedCaches;
-        },
+        scratchRoot: () => scratch,
         appCacheRoot: () async => owned,
       );
 
-      expect(roots.map((Directory d) => d.path), <String>[owned.path]);
+      // 专属缓存目录 + 专属临时根（D5）；共享的临时根不解析。
+      expect(roots.map((Directory d) => d.path), <String>[
+        owned.path,
+        scratch.path,
+      ]);
       expect(tempCalls, 0);
-      expect(systemTempCalls, 0);
 
       // 端到端：按这组根扫出来的「缓存」类目里没有别的 app 的目录，
       // 也就没有能删到它们的派生文件条目。
@@ -1548,31 +1550,36 @@ void main() {
       final StorageCategoryUsage cached = all.firstWhere(
         (StorageCategoryUsage u) => u.id == StorageCategoryId.cache,
       );
-      expect(cached.bytes, 300);
+      expect(cached.bytes, 320);
       for (final StorageEntryUsage entry in cached.entries) {
         for (final String path in entry.paths) {
-          expect(p.isWithin(owned.path, path), isTrue, reason: path);
+          expect(
+            p.isWithin(owned.path, path) || p.isWithin(scratch.path, path),
+            isTrue,
+            reason: path,
+          );
         }
       }
     });
 
-    test('Windows / Linux 共享临时目录：一个根都不扫', () async {
+    test('Windows / Linux：只扫专属临时根，共享临时目录与应用缓存目录都不碰', () async {
+      final Directory scratch = Directory(p.join(tempRoot.path, 'scratch'));
       final List<Directory> roots = await resolveStorageCacheRoots(
-        platform: StorageCacheRootPlatform.sharedTempDesktop,
+        platform: StorageCacheRootPlatform.windowsOrLinux,
         tempRoot: () async => fail('不该解析临时根'),
-        systemTemp: () => fail('不该解析 systemTemp'),
+        scratchRoot: () => scratch,
         appCacheRoot: () async => fail('不该解析缓存根'),
       );
-      expect(roots, isEmpty);
+      expect(roots.map((Directory d) => d.path), <String>[scratch.path]);
     });
 
-    test('iOS / Android 沙盒：临时根 + systemTemp，相同则去重', () async {
+    test('iOS / Android 沙盒：临时根 + 专属临时根，相同则去重', () async {
       final Directory caches = Directory(p.join(tempRoot.path, 'Library'));
       final Directory tmp = Directory(p.join(tempRoot.path, 'tmp'));
       final List<Directory> both = await resolveStorageCacheRoots(
         platform: StorageCacheRootPlatform.sandboxedMobile,
         tempRoot: () async => caches,
-        systemTemp: () => tmp,
+        scratchRoot: () => tmp,
         appCacheRoot: () async => fail('沙盒平台不需要专属缓存根'),
       );
       expect(both.map((Directory d) => d.path), <String>[
@@ -1583,7 +1590,7 @@ void main() {
       final List<Directory> same = await resolveStorageCacheRoots(
         platform: StorageCacheRootPlatform.sandboxedMobile,
         tempRoot: () async => caches,
-        systemTemp: () => Directory(caches.path),
+        scratchRoot: () => Directory(caches.path),
         appCacheRoot: () async => fail('沙盒平台不需要专属缓存根'),
       );
       expect(same.map((Directory d) => d.path), <String>[caches.path]);

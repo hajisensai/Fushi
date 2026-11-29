@@ -228,7 +228,7 @@ class FavoriteBatchMiningRunner {
     FavoriteAudioClipPlan plan,
   ) async {
     final MiningMediaCompression compression = _compression();
-    final Directory tempDir = await Directory.systemTemp.createTemp(
+    final Directory tempDir = await createScratchTemp(
       'fushi_favorite_mine_audio_',
     );
     try {

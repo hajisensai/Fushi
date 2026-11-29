@@ -17295,7 +17295,7 @@ class _AppModelRemoteLookupService
           clipFormat: _videoMiningClipFormat,
         ),
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchRootDirectory().path,
         repo: repo,
         // GIF/音频抽取失败摘要写日志，便于排查「没 gif / 只有图片」。
         // TODO-1303：GIF/音频抽取摘要进诊断日志（可导出、不计入用户错误计数）。
@@ -17434,7 +17434,7 @@ class _AppModelRemoteLookupService
           stillFormat: _videoMiningStillFormat,
         ),
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchRootDirectory().path,
         repo: repo,
         onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
           'Anki.mineImmersion.bilibili.extract',
@@ -17491,7 +17491,7 @@ class _AppModelRemoteLookupService
         imageMode: imageMode,
         durationMs: clipDurationMs,
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchRootDirectory().path,
         // 与上面 resolve 的 format 同值：转码按它选编码器 + 输出扩展名 + 降级链，
         // 实际产出格式经 ImmersionCaptureResult.animatedFormat 回传给封面文件名。
         format: animatedFormat,
@@ -17539,7 +17539,7 @@ class _AppModelRemoteLookupService
         imageMode: imageMode,
       ),
       compression: compression,
-      tempDir: Directory.systemTemp.path,
+      tempDir: scratchRootDirectory().path,
       repo: repo,
     );
     if (res.aborted) {

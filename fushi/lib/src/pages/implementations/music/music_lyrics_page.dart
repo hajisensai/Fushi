@@ -24,14 +24,14 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, FushiDatabase, TagHostKind, kStatSourceMusic;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, TagHostKind, kStatSourceMusic;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue, AudioPlaybackRange;
@@ -1336,9 +1336,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               audioTier: appModel.miningAudioQuality,
               format: appModel.videoMiningAnimatedFormat,
             );
-        tempDir = await Directory.systemTemp.createTemp(
-          'fushi_music_mine_audio_',
-        );
+        tempDir = await createScratchTemp('fushi_music_mine_audio_');
         // googlevideo 流先整段物化到本地再裁（远端 -ss 会被限速卡到超时）；下载失败带原因报失败。
         final MusicClipSource cutSource;
         try {

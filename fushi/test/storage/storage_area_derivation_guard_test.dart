@@ -953,7 +953,7 @@ void main() {
           '（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
           'EngineStorageArea、HostSubsystemArea，写明类目、性质与可删性），再用 '
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
-          'AppPaths.scratchDirectory()（fushi_scratch 区域）。手拼的条目不在登记表里：'
+          'createScratchTemp（专属临时根）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
           '根的名字（见判据说明）。下面几张清单按（文件，段文本，处数）记，都只许减，'
           '不是可以往里加的基线：\n'
@@ -1027,7 +1027,7 @@ const DerivationCounts _registeredNameBaseline = <String, Map<String, int>>{
 };
 
 /// 第 3 层的全部已知派生点：下面几张清单的合计，按（文件，段文本，处数）记。每张都
-/// **只许减**——清单外多出一处就红（去登记，或用 fushi_scratch 区域；同一个文件里再写
+/// **只许减**——清单外多出一处就红（去登记，或用 createScratchTemp；同一个文件里再写
 /// 一处段文本相同的也算多出一处），清单里的迁走了也红（把那一条删掉 / 把处数减下来）。
 DerivationCounts _knownRootDerivations() =>
     mergeDerivationCounts(<DerivationCounts>[
@@ -1162,74 +1162,16 @@ const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
   },
 };
 
-/// `Directory.systemTemp` 下名字固定的目录 / 文件。它们与已登记的临时根区域同型，但取的
-/// 是系统临时目录而不是登记的临时根（`AppPaths.tempRootDirectory`：macOS 上两者不是
-/// 同一个目录，测试 / 隔离运行模式下后者落测试根），所以现在登记不上；要登记得先把取根
-/// 改经 `AppPaths` / `enginePaths`（多数是同步调用点，要连带改成异步）。存储页不受影响：
-/// 它们不在任何受管根里。
+/// 落点由**原生侧**约定的文件：hook DLL / 全局查词宿主按 `GetTempPath` 自己拼路径，Dart
+/// 这边只能照着同一个名字去操作系统的临时目录里读（`systemTempRootDirectory()`）。专属
+/// 临时根（D5）落地后 Fushi 自己决定落点的固定名目录全部登记成了 `StorageRootId.scratch`
+/// 下的区域，这张清单只剩这两条。
 const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
-  '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
-      <String, int>{r'fushi_music_streams': 1},
-  '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
-      <String, int>{r'fushi_vsub_cache': 1},
-  '../packages/fushi_engine/lib/sync/online_manga_host_reader.dart':
-      <String, int>{r'fushi_interconnect_manga': 1},
-  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart':
-      <String, int>{r'kAtomicWriteReplaceLockFileName': 1},
   'lib/src/lookup/global_lookup_log.dart': <String, int>{
     r'hibiki_glookup.log': 1,
   },
-  'lib/src/media/audiobook/audiobook_subtitle_export_flow.dart': <String, int>{
-    r'kAudiobookSubtitleShareStagingDirName': 1,
-  },
-  'lib/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart':
-      <String, int>{r'kTtsAudiobookShareStagingDirName': 1},
-  'lib/src/media/links/theme_song/theme_song_detector.dart': <String, int>{
-    r'fushi_theme_song': 1,
-  },
-  'lib/src/media/manga/audio/manga_audio_package_page.dart': <String, int>{
-    r'fushi_manga_audio_share': 1,
-  },
-  'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': <String, int>{
-    r'fushi_mokuro_moe': 1,
-  },
-  'lib/src/media/music/analysis/music_audio_analysis_service.dart':
-      <String, int>{r'fushi_music_analysis': 1},
-  'lib/src/media/music/metadata/music_scrape_service.dart': <String, int>{
-    r'fushi_music_acoustid': 1,
-  },
-  'lib/src/media/nsfw/nsfw_card_image.dart': <String, int>{
-    r'fushi_nsfw_card_images': 1,
-  },
-  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
-    r'kSourceScanTempRootName': 1,
-  },
-  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart':
-      <String, int>{r'fushi_remote_subtitle_jobs': 1},
-  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
-    r'fushi_graphic_sub_regions': 1,
-  },
-  'lib/src/media/video/video_player_controller.dart': <String, int>{
-    r'fushi_lua_subtitle_mirror': 1,
-  },
-  'lib/src/mining/gal_hook_session_controller.dart': <String, int>{
-    r'fushi_gal_track_preview': 2,
-  },
   'lib/src/mining/galgame_audio_source.dart': <String, int>{
     r'fushi_gal_voice': 1,
-  },
-  'lib/src/ocr/local_screen_ocr.dart': <String, int>{r'fushi_screen_ocr': 1},
-  'lib/src/ops/ctl_game_routes.dart': <String, int>{r'fushi_cli': 1},
-  'lib/src/pages/implementations/music/music_mv_page.dart': <String, int>{
-    r'fushi_karaoke': 1,
-  },
-  'lib/src/pages/implementations/music/music_playlist_actions.dart':
-      <String, int>{r'fushi_playlist_export': 1},
-  'lib/src/updates/local_update_notifier.dart': <String, int>{
-    r'fushi_notification_attachments': 1,
-  },
-  'lib/src/utils/misc/word_audio_cache.dart': <String, int>{
-    r'fushi_word_audio': 1,
   },
 };
 
@@ -1237,7 +1179,7 @@ const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
 /// 序号、哈希、对端给的文件名），以及名字带 temp / tmp / cache 的形参——调用方传进来的
 /// 是按任务建的工作目录或某个子系统自己的缓存目录，函数在里面放自己的条目。缓存根整根
 /// 都是缓存（`StorageRootId.wholeRootIsCache`），这些条目不登记也按纯缓存算；新代码的
-/// 一次性文件放 `AppPaths.scratchDirectory()`（fushi_scratch 区域），缓存目录从区域取并
+/// 一次性文件放 `createScratchTemp`（专属临时根），缓存目录从区域取并
 /// 起它自己的名字。
 const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart':

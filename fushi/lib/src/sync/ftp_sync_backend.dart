@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:ftpconnect/ftpconnect.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
@@ -118,7 +119,7 @@ class FtpSyncBackend extends SyncBackend
   static final Random _tempRng = Random.secure();
   int _tempCounter = 0;
 
-  /// Build a collision-proof temp path under [Directory.systemTemp] for the
+  /// Build a collision-proof temp path under the scratch root for the
   /// given [prefix]/[extension]. Combines a per-instance counter with a
   /// secure-random suffix so concurrent or sub-millisecond callers never
   /// collide (HBK-AUDIT-087).
@@ -127,7 +128,7 @@ class FtpSyncBackend extends SyncBackend
     final int token = _tempRng.nextInt(1 << 32);
     final String name =
         'fushi_${prefix}_${seq}_${token.toRadixString(16)}$extension';
-    return File('${Directory.systemTemp.path}/$name');
+    return File('${scratchRootDirectory().path}/$name');
   }
 
   // ── Auth ──────────────────────────────────────────────────────────

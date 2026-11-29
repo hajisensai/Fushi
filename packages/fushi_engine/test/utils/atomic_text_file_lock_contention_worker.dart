@@ -1,6 +1,6 @@
 // atomic_text_file_lock_contention_windows_test.dart 起的子进程入口（不是测试
 // 文件）。父进程把子进程的 TMP / TEMP 指到一个私有目录，所以这里的
-// `Directory.systemTemp`——也就是替换锁文件所在的目录——只属于这一次测试，
+// `Directory.systemTemp`——专属临时根（替换锁文件所在的目录）建在它下面——只属于这一次测试，
 // 不碰整机共用的那一份。
 //
 // 用法：`dart <本文件> <角色> <期望的系统临时目录> <目标文件> <停止标记文件> [写入次数]`
@@ -13,6 +13,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 
@@ -70,7 +73,7 @@ Future<int> _read(File target, File stop) async {
 /// 返回真正删掉的次数。删不掉（有人正开着、或已经不在）是清理工具的日常，不算错。
 int _delete(File stop) {
   final File lock = File(
-    p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName),
+    appScratchPath(EngineStorageArea.atomicWriteReplaceLock),
   );
   int deleted = 0;
   while (!stop.existsSync()) {
