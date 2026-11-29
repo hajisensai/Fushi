@@ -14,6 +14,8 @@ void _landSeek(VideoPlayerController c, {int? positionMs}) {
   c.debugSeekTracker.onLanded(
     targetMs: request.targetMs,
     positionMs: positionMs ?? request.targetMs,
+    // 落地这一刻播放器还吐着的位置（真实路径由控制器在收到后端事件时填）。
+    rawPositionMs: c.positionMs,
   );
 }
 
