@@ -456,20 +456,44 @@ void main() {
         throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 422)),
       );
 
-      // 只进清单的门：HTTP 直连面不在这里拒绝，调用器照常拒绝。
+      // 只列清单的门：HTTP 直连面连求值都不求值（调一次就抛），清单与调用器照常按它判。
+      int listingCalls = 0;
       final CtlRoute listed = CtlRoute.get(
         '/api/admin/listed',
         (CtlCall call) async => 'ran',
-        availability: () => const OpAvailability.unavailableDeferringDirect(
-          'store_restricted',
-          'downloads',
-        ),
+        listingAvailability: () {
+          listingCalls++;
+          return const OpAvailability.unavailable('store_restricted', 'dl');
+        },
       );
       const CtlCall get = CtlCall(method: 'GET', path: '/api/admin/listed');
       expect(await listed.invoke(get), 'ran');
+      expect(listingCalls, 0, reason: '直连面不求值只列清单的门');
+      expect(listed.listedAvailability().code, 'store_restricted');
       await expectLater(
         listed.invoke(get, face: CtlFace.invoker),
-        throwsA(isA<CtlFailure>()),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.message,
+            'message',
+            'store_restricted: dl',
+          ),
+        ),
+      );
+      expect(listingCalls, 2);
+
+      // 两类门都声明时：不看参数的那道先判（清单 / 调用器回它的短码），只列清单的那道
+      // 在直连面上照样不调。
+      final CtlRoute both = CtlRoute.get(
+        '/api/admin/both',
+        (CtlCall call) async => 'ran',
+        availability: () => const OpAvailability.unavailable('module_disabled'),
+        listingAvailability: () => throw StateError('不该在这里被求值'),
+      );
+      expect(both.listedAvailability().code, 'module_disabled');
+      await expectLater(
+        both.invoke(const CtlCall(method: 'GET', path: '/api/admin/both')),
+        throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 422)),
       );
 
       // 按调用判的门可以是异步的（查库才知道归哪个模块）。

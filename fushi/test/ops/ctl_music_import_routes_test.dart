@@ -124,6 +124,7 @@ void main() {
   late List<List<String>> importedBatches;
   late _FakePlugins plugins;
   late bool pluginsAvailable;
+  late int runtimeProbes;
   late bool readonly;
   late List<(String, String, bool)> lyricExports;
   late Map<String, MusicDiscInfo> discs;
@@ -169,6 +170,7 @@ void main() {
     importedBatches = <List<String>>[];
     plugins = _FakePlugins();
     pluginsAvailable = true;
+    runtimeProbes = 0;
     readonly = false;
     lyricExports = <(String, String, bool)>[];
     discDir = p.join(tmp.path, 'live');
@@ -201,7 +203,10 @@ void main() {
         ),
         discCandidates: (String path) async =>
             discs.containsKey(path) ? <String>[path] : const <String>[],
-        pluginRuntime: () => pluginsAvailable,
+        pluginRuntime: () {
+          runtimeProbes++;
+          return pluginsAvailable;
+        },
         plugins: () => plugins,
         prefs: () => prefs,
         exportLyrics:
@@ -568,7 +573,7 @@ void main() {
               ),
         ),
       );
-      // HTTP 直连面：listingOnly 不在这里拒绝，交给按调用的门——没有运行时 501。
+      // HTTP 直连面：只列清单的门不求值，交给按调用的门——没有运行时 501。
       expect(() => call('GET', '$kMusicCtlRoot/plugins'), _status(501));
       expect(
         () => call(
@@ -578,10 +583,12 @@ void main() {
         ),
         _status(501),
       );
-      // 只读与没有运行时同时成立：先报只读（迁移前处理器的顺序）。
+      // 只读与没有运行时同时成立：先报只读，且根本不碰插件运行时（迁移前处理器的顺序：
+      // 只列清单的门在直连面上不求值，按调用的运行时门排在只读门之后）。
       readonly = true;
-      expect(
-        () => call(
+      runtimeProbes = 0;
+      await expectLater(
+        call(
           'POST',
           '$kMusicCtlRoot/plugins/install',
           body: <String, Object?>{'path': package, 'confirm': true},
@@ -596,6 +603,7 @@ void main() {
               ),
         ),
       );
+      expect(runtimeProbes, 0, reason: '只读拒绝之前不问插件运行时');
     });
 
     test('列出 / 停用 / 卸载（卸载要 confirm）', () async {

@@ -48,61 +48,62 @@ List<CtlRoute> buildAiDownloadCtlRoutes(
     open,
     gates ?? context.gates,
   );
-  // 下载中心被上架合规裁掉时不进清单；HTTP 直连面由会话协议自己回 `disabled`。
-  final OpGate downloads = ctl.gates.listingOnly(
-    ctl.gates.storeAllows(StoreRestrictedCapability.downloads),
+  // 下载中心被上架合规裁掉时不进清单（只列清单的门，`listingAvailability:`）；HTTP 直连面
+  // 不求值它，由会话协议自己回 `disabled`。
+  final OpGate downloads = ctl.gates.storeAllows(
+    StoreRestrictedCapability.downloads,
   );
   return <CtlRoute>[
     CtlRoute.get(
       '/api/admin/ai-download/sessions',
       ctl.list,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions',
       ctl.start,
-      availability: downloads,
+      listingAvailability: downloads,
       availabilityFor: ctl.startGate,
     ),
     CtlRoute.get(
       '/api/admin/ai-download/sessions/:id',
       ctl.status,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.delete(
       '/api/admin/ai-download/sessions/:id',
       ctl.close,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/say',
       ctl.say,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/choose',
       ctl.choose,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/confirm',
       ctl.confirm,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/cancel',
       ctl.cancel,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/restart',
       ctl.restart,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/franchise',
       ctl.toggleFranchise,
-      availability: downloads,
+      listingAvailability: downloads,
     ),
   ];
 }

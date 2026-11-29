@@ -155,6 +155,7 @@ class OpSpec {
   FushiOp bind({
     required OpHandler handler,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
@@ -165,6 +166,7 @@ class OpSpec {
     this,
     handler: handler,
     availability: availability,
+    listingAvailability: listingAvailability,
     availabilityFor: availabilityFor,
     undo: undo,
     taskStatus: taskStatus,

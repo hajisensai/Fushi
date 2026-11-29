@@ -155,25 +155,15 @@ class OpGates {
         );
 
   /// [capabilities] 里**任一**过合规门即可（一条路由按 `kind` 服务多个受限生态）。
-  /// 只进清单与进程内调用器：HTTP 直连面上由按调用的门按 `kind` 给既有回包。
+  /// 声明成只列清单的门（`listingAvailability:`）：HTTP 直连面上由按调用的门按 `kind`
+  /// 给既有回包。
   OpGate anyStoreAllows(List<StoreRestrictedCapability> capabilities) =>
       () => capabilities.any((StoreRestrictedCapability c) => c.isAvailable)
       ? _open
-      : OpAvailability.unavailableDeferringDirect(
+      : OpAvailability.unavailable(
           'store_restricted',
           capabilities.map((StoreRestrictedCapability c) => c.name).join('|'),
         );
-
-  /// 把一道门改成只进清单与进程内调用器（HTTP 直连面让给处理链自己的既有回包）。
-  OpGate listingOnly(OpGate gate) => () {
-    final OpAvailability result = gate();
-    return result.isAvailable
-        ? result
-        : OpAvailability.unavailableDeferringDirect(
-            result.code!,
-            result.message,
-          );
-  };
 
   /// 本机 / 本构建有没有这项能力（宿主运行时、插件运行时）。HTTP 直连面回 501。
   OpGate supported(bool Function() supported, String message) =>

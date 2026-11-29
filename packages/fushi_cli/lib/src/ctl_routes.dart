@@ -59,9 +59,12 @@ typedef CtlCallAvailability = FutureOr<OpAvailability> Function(CtlCall call);
 ///
 /// - [direct]：HTTP 直连（`fushi_cli`、互联客户端）与进程内的撤销 / 组合调用。顺序
 ///   「未就绪 → 读 body → 参数校验 → 可用性 → 处理器」，拒绝按短码回既有的状态码
-///   与文案（模块关 422、平台 / 合规 501……）。
-/// - [invoker]：进程内调用器（AI 助手，[OpInvoker]）。不看参数的可用性最先判（模型
-///   连参数都不必填对），一律 422 `rejected`「短码: 说明」；之后与 [direct] 相同。
+///   与文案（模块关 422、平台 / 合规 501……）。可用性只求值 [CtlRoute.availability] 与
+///   按调用的 [CtlRoute.availabilityFor]；只列清单的 [CtlRoute.listingAvailability] 在这
+///   一面上不调。
+/// - [invoker]：进程内调用器（AI 助手，[OpInvoker]）。不看参数的可用性（含只列清单的
+///   那类）最先判（模型连参数都不必填对），一律 422 `rejected`「短码: 说明」；之后与
+///   [direct] 相同。
 enum CtlFace { direct, invoker }
 
 /// 路由模式怎么对路径（每条路由自己的线上契约，声明在端点上：[OpSpec.paths]）。
@@ -201,6 +204,7 @@ class CtlRoute {
     this.requiresReady = true,
     this.op,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
     this.paths = CtlPathStyle.segments,
@@ -208,6 +212,7 @@ class CtlRoute {
        _rawHandler = null,
        _prepare = prepare,
        _availability = availability,
+       _listingAvailability = listingAvailability,
        _availabilityFor = availabilityFor,
        _tailPrefix = null,
        _tailName = null,
@@ -219,6 +224,7 @@ class CtlRoute {
     CtlRouteHandler handler, {
     bool requiresReady = true,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
   }) : this(
@@ -227,6 +233,7 @@ class CtlRoute {
          handler,
          requiresReady: requiresReady,
          availability: availability,
+         listingAvailability: listingAvailability,
          availabilityFor: availabilityFor,
          prepare: prepare,
        );
@@ -236,6 +243,7 @@ class CtlRoute {
     CtlRouteHandler handler, {
     bool requiresReady = true,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
   }) : this(
@@ -244,6 +252,7 @@ class CtlRoute {
          handler,
          requiresReady: requiresReady,
          availability: availability,
+         listingAvailability: listingAvailability,
          availabilityFor: availabilityFor,
          prepare: prepare,
        );
@@ -253,6 +262,7 @@ class CtlRoute {
     CtlRouteHandler handler, {
     bool requiresReady = true,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
   }) : this(
@@ -261,6 +271,7 @@ class CtlRoute {
          handler,
          requiresReady: requiresReady,
          availability: availability,
+         listingAvailability: listingAvailability,
          availabilityFor: availabilityFor,
          prepare: prepare,
        );
@@ -270,6 +281,7 @@ class CtlRoute {
     CtlRouteHandler handler, {
     bool requiresReady = true,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
   }) : this(
@@ -278,6 +290,7 @@ class CtlRoute {
          handler,
          requiresReady: requiresReady,
          availability: availability,
+         listingAvailability: listingAvailability,
          availabilityFor: availabilityFor,
          prepare: prepare,
        );
@@ -330,6 +343,23 @@ class CtlRoute {
   OpAvailability Function()? get availability => _availability;
   OpAvailability Function()? _availability;
 
+  /// **只列清单**的门：「当前可用的操作」清单与进程内调用器（[CtlFace.invoker]）按它判，
+  /// HTTP 直连面（[CtlFace.direct]）**不求值**——那一面由这条路由按调用的门
+  /// （[availabilityFor]）或宿主自己的会话协议给按参数区分的既有回包。
+  ///
+  /// 与 [availability] 是两类门而不是同一类门的两种结果：直连面上连调都不调它（它可能
+  /// 要碰运行时、装原生库），所以按调用的门的先后（「先只读、再看运行时」）不会被它打乱。
+  OpAvailability Function()? get listingAvailability => _listingAvailability;
+  OpAvailability Function()? _listingAvailability;
+
+  /// 不看参数的门合起来此刻的结论：先 [availability] 再 [listingAvailability]，回第一道
+  /// 没过的。清单与进程内调用器用它；HTTP 直连面只求值 [availability]。
+  OpAvailability listedAvailability() {
+    final OpAvailability? now = _availability?.call();
+    if (now != null && !now.isAvailable) return now;
+    return _listingAvailability?.call() ?? const OpAvailability.available();
+  }
+
   /// 要看这次调用的参数才能判的可用性（按库种类决定归哪个模块）。同样只声明一次，
   /// 在 [availability] 之后、处理器之前求值。
   CtlCallAvailability? get availabilityFor => _availabilityFor;
@@ -341,13 +371,17 @@ class CtlRoute {
   /// 两个操作，或建路由时已经给过）是编程错误。
   void bindAvailability(
     OpAvailability Function()? availability, {
+    OpAvailability Function()? listing,
     CtlCallAvailability? forCall,
   }) {
     if (isRaw) throw StateError('$method $pattern 是原始路由，没有可用性门');
-    if (_availability != null || _availabilityFor != null) {
+    if (_availability != null ||
+        _listingAvailability != null ||
+        _availabilityFor != null) {
       throw StateError('$method $pattern 已经声明过可用性（重复声明，或一条路由挂了两个操作？）');
     }
     _availability = availability;
+    _listingAvailability = listing;
     _availabilityFor = forCall;
   }
 
@@ -406,11 +440,10 @@ class CtlRoute {
       throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
     }
     final CtlCall prepared = _prepare?.call(raw) ?? raw;
+    // 直连面只求值 [availability]；[listingAvailability] 在这一面上不调（见它的文档）。
     if (face == CtlFace.direct) {
       final OpAvailability? now = _availability?.call();
-      if (now != null && !now.isAvailable && !now.directDefers) {
-        throw now.toDirectFailure();
-      }
+      if (now != null && !now.isAvailable) throw now.toDirectFailure();
     }
     final FutureOr<OpAvailability>? forCall = _availabilityFor?.call(prepared);
     // 要查库才能判的门（按条目所在的库种类定模块）是异步的；其余的同步判完，处理器
@@ -453,8 +486,8 @@ class CtlRoute {
 
   void _enter(bool ready, CtlFace face) {
     if (face == CtlFace.invoker) {
-      final OpAvailability? now = _availability?.call();
-      if (now != null && !now.isAvailable) throw now.toInvokerFailure();
+      final OpAvailability now = listedAvailability();
+      if (!now.isAvailable) throw now.toInvokerFailure();
     }
     if (requiresReady && !ready) throw const CtlNotReady();
   }

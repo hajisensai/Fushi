@@ -57,7 +57,10 @@ void main() {
     // /api/admin/ops* 才组装」，HTTP 直连一条旧路由有没有门取决于调用顺序。
     final int gated = routes
         .where(
-          (CtlRoute r) => r.availability != null || r.availabilityFor != null,
+          (CtlRoute r) =>
+              r.availability != null ||
+              r.listingAvailability != null ||
+              r.availabilityFor != null,
         )
         .length;
     expect(gated, greaterThan(150));

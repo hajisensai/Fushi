@@ -327,8 +327,7 @@ class OpAvailability {
     : code = null,
       message = null,
       directMessage = null,
-      directReply = null,
-      directDefers = false;
+      directReply = null;
 
   /// [code]：稳定短码（[kOpUnavailableDirectReplies] 的键）；[message]：给模型看的
   /// 说明（模块名、能力名）；[directMessage]：HTTP 直连面上回给人看的既有文案。
@@ -337,17 +336,7 @@ class OpAvailability {
     this.message,
     this.directMessage,
     this.directReply,
-  ]) : directDefers = false;
-
-  /// 不可用，但 HTTP 直连面不在这道不看参数的门上拒绝：这条路由另有按调用判的门
-  /// （或宿主自己的会话协议）给出按参数区分的既有回包。「当前可用的操作」清单与
-  /// 进程内调用器照常按它判。
-  const OpAvailability.unavailableDeferringDirect(
-    String this.code, [
-    this.message,
-  ]) : directMessage = null,
-       directReply = null,
-       directDefers = true;
+  ]);
 
   final String? code;
   final String? message;
@@ -356,9 +345,6 @@ class OpAvailability {
   /// 这一处声明在 HTTP 直连面上的状态码 / 错误短码，顶替 [kOpUnavailableDirectReplies]
   /// 里按短码查到的那一行（既有路由里同一个短码回过不同状态码的，照原样留着）。
   final ({int status, String? error})? directReply;
-
-  /// 见 [OpAvailability.unavailableDeferringDirect]。
-  final bool directDefers;
 
   bool get isAvailable => code == null;
 
@@ -645,6 +631,7 @@ class FushiOp {
     OpSpec decl, {
     required OpHandler handler,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
@@ -655,6 +642,7 @@ class FushiOp {
          decl,
          run: handler,
          availability: availability,
+         listingAvailability: listingAvailability,
          availabilityFor: availabilityFor,
          undo: undo,
          taskStatus: taskStatus,
@@ -668,6 +656,7 @@ class FushiOp {
     OpHandler? run,
     CtlRoute? legacyRoute,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
     CtlCallAvailability? availabilityFor,
     this.undo,
     this.taskStatus,
@@ -693,8 +682,14 @@ class FushiOp {
         );
     // 可用性门只声明这一次：接到路由上，由路由的唯一入口（[CtlRoute.invokeWith]）在
     // 调处理器之前执行——HTTP 直连、进程内调用器、撤销 / 组合全走那一个入口。
-    if (availability != null || availabilityFor != null) {
-      route.bindAvailability(availability, forCall: availabilityFor);
+    if (availability != null ||
+        listingAvailability != null ||
+        availabilityFor != null) {
+      route.bindAvailability(
+        availability,
+        listing: listingAvailability,
+        forCall: availabilityFor,
+      );
     }
   }
 
@@ -793,9 +788,9 @@ class FushiOp {
   String? taskIdFrom(Object? result) => (taskIdOf ?? defaultOpTaskIdOf)(result);
 
   /// 此刻的可用性（平台 / 合规 / 模块开关 / 前置条件）。门只有路由上那一份声明
-  /// （路由构造处声明的，或本操作构造时绑上去的）：清单、调用器、HTTP 直连都读它。
-  OpAvailability currentAvailability() =>
-      route.availability?.call() ?? const OpAvailability.available();
+  /// （路由构造处声明的，或本操作构造时绑上去的）：清单与调用器读不看参数的两类门
+  /// （[CtlRoute.listedAvailability]）；HTTP 直连面只求值其中的 [CtlRoute.availability]。
+  OpAvailability currentAvailability() => route.listedAvailability();
 
   FushiOpSpec get spec => FushiOpSpec(
     id: id,

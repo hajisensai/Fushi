@@ -259,25 +259,20 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
   // 本机能不能自己跑插件：判据只有 [MusicImportCtlDeps.pluginRuntime] 一处，两个面各取
   // 一份——
-  // - 不看参数的那一份（「当前可用的操作」清单、进程内调用器）：没有插件运行时就不可用
-  //   （`plugins_unavailable`，与迁移前的描述一致），iOS 等构建的清单里没有插件操作；
-  //   经 [OpGates.listingOnly] 交出 HTTP 直连面——
-  // - HTTP 直连面由按调用的门判，排在只读门之后（与迁移前处理器里「先只读、再看插件运行
-  //   时」的顺序一致），没有运行时回 501 `platform_unsupported`。
+  // - 只列清单的那一份（`listingAvailability:`，「当前可用的操作」清单、进程内调用器）：
+  //   没有插件运行时就不可用（`plugins_unavailable`，与迁移前的描述一致），iOS 等构建的
+  //   清单里没有插件操作；HTTP 直连面上**不求值**它——
+  // - HTTP 直连面由按调用的门判，排在只读门之后（与迁移前处理器里「先只读、不碰运行时」
+  //   的顺序一致），没有运行时回 501 `platform_unsupported`。
   final OpGate pluginRuntime = gates.supported(
     deps.pluginRuntime,
     '本机不能运行音乐插件（插件管理不可用）',
   );
-  final OpGate plugins = allGates(<OpGate>[
-    music,
-    gates.listingOnly(
-      gates.when(
-        deps.pluginRuntime,
-        'plugins_unavailable',
-        'this device cannot run music plugins',
-      ),
-    ),
-  ]);
+  final OpGate pluginsListed = gates.when(
+    deps.pluginRuntime,
+    'plugins_unavailable',
+    'this device cannot run music plugins',
+  );
   final CtlCallAvailability pluginCall = gateForCall(pluginRuntime);
   final CtlCallAvailability pluginWrite = allCallGates(<CtlCallAvailability>[
     gates.writes,
@@ -562,7 +557,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           ],
         };
       },
-      availability: plugins,
+      availability: music,
+      listingAvailability: pluginsListed,
       availabilityFor: pluginCall,
     ),
     CtlRoute.post(
@@ -576,7 +572,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'signerChanged': await manager.signerChanged(info),
         };
       },
-      availability: plugins,
+      availability: music,
+      listingAvailability: pluginsListed,
       availabilityFor: pluginCall,
     ),
     CtlRoute.post(
@@ -607,7 +604,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         }
         return <String, Object?>{'installed': true, ..._packageJson(installed)};
       },
-      availability: plugins,
+      availability: music,
+      listingAvailability: pluginsListed,
       availabilityFor: pluginWrite,
     ),
     CtlRoute.put(
@@ -628,7 +626,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'previous': plugin.enabled,
         };
       },
-      availability: plugins,
+      availability: music,
+      listingAvailability: pluginsListed,
       availabilityFor: pluginWrite,
     ),
     CtlRoute.delete(
@@ -644,7 +643,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         await uninstallMusicPlugin(manager, deps.prefs?.call(), id);
         return <String, Object?>{'deleted': true, 'id': id};
       },
-      availability: plugins,
+      availability: music,
+      listingAvailability: pluginsListed,
       availabilityFor: pluginWrite,
     ),
 

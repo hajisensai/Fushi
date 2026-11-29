@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -374,11 +373,6 @@ Future<String> _render() async {
 }
 
 void main() {
-  // 插件运行时判据（`isMusicPluginSourcesAvailable`）要先装载原生库：这是进程级的一次性
-  // 初始化，不是调用的副作用。先在封死文件访问之前装好——否则判据在封死的 IOOverrides
-  // 里装库就抛，音乐插件路由在四种状态下都落成 `ERR`，门的回包就看不见了（清单面的插件
-  // 门在 HTTP 面上也会被求值，只是不在这里拒绝，见 `OpGates.listingOnly`）。
-  setUpAll(() => expect(isMusicPluginSourcesAvailable, isA<bool>()));
   setUp(() => gameOpsPlatformSupported = () => true);
   tearDown(() => gameOpsPlatformSupported = () => Platform.isWindows);
 
