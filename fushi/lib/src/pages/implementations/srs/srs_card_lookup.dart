@@ -937,27 +937,33 @@ const String kSrsCardLookupScript =
     flushFirst(q);
   }
   window.__fushiSrsLookupTap = end;
+  // 只认可信输入（BUG-5625）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
+  // 合成的 touch / pointer / mouse 事件不算数。
+  function real(e){ return !!e && e.isTrusted === true; }
   document.addEventListener('touchstart', function(e){
+    if (!real(e)) return;
     if (e.touches.length !== 1) { abort(); return; }
     var t = e.touches[0]; start(t.clientX, t.clientY, e.target, true);
   }, {passive: true});
   document.addEventListener('touchmove', function(e){
+    if (!real(e)) return;
     var t = e.touches[0]; if (t) move(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchend', function(e){
+    if (!real(e)) return;
     var t = e.changedTouches[0]; if (t) end(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchcancel', abort);
   document.addEventListener('pointerdown', function(e){
-    if (e.pointerType === 'touch' || e.button !== 0) return;
+    if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     start(e.clientX, e.clientY, e.target, e.pointerType === 'pen');
   }, {passive: true});
   document.addEventListener('pointermove', function(e){
-    if (e.pointerType === 'touch') return;
+    if (!real(e) || e.pointerType === 'touch') return;
     move(e.clientX, e.clientY);
   }, {passive: true});
   document.addEventListener('pointerup', function(e){
-    if (e.pointerType === 'touch' || e.button !== 0) return;
+    if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     end(e.clientX, e.clientY);
   }, {passive: true});
   document.addEventListener('pointercancel', function(e){
@@ -966,6 +972,7 @@ const String kSrsCardLookupScript =
   });
   var hx = -1, hy = -1;
   document.addEventListener('mousemove', function(e){
+    if (!real(e)) return;
     var g = gate();
     if (g.hostHover || g.open) return;
     if (!e.shiftKey && !g.hover) { hx = -1; hy = -1; return; }

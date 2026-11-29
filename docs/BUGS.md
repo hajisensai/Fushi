@@ -36,10 +36,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4890 条。点号进各自文件。
+> 共 4895 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5628](bugs/BUG-5628-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
+| [BUG-5627](bugs/BUG-5627-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
+| [BUG-5626](bugs/BUG-5626-srs-card-links-open-without-gesture.md) | ✅ | ✅ | 卡面里模板脚本合成的 `a.click()` 不经用户操作就打开外链 / 跳来源 / 查词 |
+| [BUG-5625](bugs/BUG-5625-srs-card-key-bridge-synthetic-events.md) | ✅ | ✅ | 卡面键盘桥 / 手势脚本把页面脚本合成的事件当成用户输入（可替用户评分、撤销） |
+| [BUG-5624](bugs/BUG-5624-srs-card-remote-audio-ssrf.md) | ✅ | ✅ | 卡面远程音频代取可被卡片模板脚本拿来请求本机 / 局域网（SSRF） |
 | [BUG-5618](bugs/BUG-5618-srs-card-runtime-media-unresolvable.md) | ✅ | ✅ | 卡片脚本运行时拼出的媒体文件名（_ 开头的模板素材）解析不到：卡面无 base URL，导入又把文件改成哈希名且不留原名 |
 | [BUG-5617](bugs/BUG-5617-srs-card-media-rewrite-breaks-script.md) | ✅ | ✅ | 导入模板的卡片脚本被媒体改写弄坏：CSS url() 改写不分语境，把 JS 的 glyphUrl( 改成字符串，整段脚本语法错误 |
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |

@@ -196,6 +196,9 @@ String _document(SrsReviewImageSize size) {
       '<style>$kFushiCardStylingCss</style>'
       '<style>${srsDefsIllustrationCss(size, maxHeight: '${_largeMaxHeight}px')}</style>'
       '<style>$_dictCss #fushi-card-root{width:${_rootWidth}px;}</style>'
+      // 页面里的点击是测试合成的（isTrusted=false）；这里测的是插图版式与点按路由，用户激活
+      // 判据（BUG-5626）由 srs_card_face_shell_test 单独测，此处当作用户亲手点的。
+      '<script>window.__fushiSrsUserActivated=function(){return true;};</script>'
       '<script>window.flutter_inappwebview={callHandler:function(){'
       'var c=window.__srsTestCalls;if(c)c.push([].slice.call(arguments));}};'
       'window.__srsTestCase=${jsonEncode(<String, Object?>{'size': size.name, 'w': _w, 'h': _h, 'largeMaxHeight': _largeMaxHeight, 'minWidth': kSrsDefsIllustrationMinWidth})};</script>'

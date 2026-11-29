@@ -1,0 +1,6 @@
+## BUG-5627 · 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走
+- **报告**：2026-11-28（#4662 审查中发现）
+- **真实性**：✅ 真 bug。卡片模板常见「在 Jisho 打开」按钮写 `window.open(url)`。卡面 WebView 没接 `onCreateWindow`（`fushi/lib/src/pages/implementations/srs/srs_card_face.dart:2796` 一带的 `InAppWebView` 参数），插件缺省各走各的：Windows（WebView2 `NewWindowRequested`，未处理 → `loadUrl` 进卡面自己，卡面又不开导航拦截）把卡面整页换成外站；Android（`supportMultipleWindows` 缺省 false）在卡面里导航后被策略取消，没反应；iOS / macOS 返回一个看不见的新 WKWebView 加载目标页。用户点了不是没反应就是卡面被带走，模板脚本无手势调用也会触发。
+- **[x] ① 已修复** — 统一走与 `<a href>` 同一条门：外壳 `<head>` 装 `kSrsCardWindowOpenScript`，把页面主世界的 `window.open` 换成「绝对 http(s) 地址 + 用户激活（BUG-5626 的判据）→ 交宿主用系统浏览器打开，否则不开」，恒返回 null，以不可写不可重配置属性装上；宿主 `onCreateWindow` 恒回「已处理」（`srsCardCreateWindowHandled`），从 iframe 借原生 `open` 绕开的调用不会在卡面里加载、也不另开窗。用脚本层而不是 `onCreateWindow` 的地址开外链，是因为 Android 插件给的地址是点按处的命中链接（`getHitTestResult`），不是 `window.open` 的实参。
+- **[x] ② 已加自动化测试** — `fushi/test/srs/srs_card_face_shell_test.dart`：无激活不开、激活里开 http(s)、`file:` / `javascript:` / 相对地址 / 媒体域不开、恒返回 null、模板改不回原生 `open`；`onCreateWindow` 恒为已处理。
+- **备注**：iOS / macOS 插件（`flutter_inappwebview_ios` 1.1.2 `createWebViewWith`）无论 Dart 回什么都返回新建的 WKWebView，从 iframe 借原生 `open` 且带用户手势的调用仍会在一个看不见的 WebView 里加载目标页（没有 JS 桥、不显示）；要根治得给插件打补丁（已处理时返回 nil），本次未做。Windows 插件在「已处理」时不完成 `NewWindowRequested` 的 deferral（不开窗），同样只在绕开脚本层时出现。

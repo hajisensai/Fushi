@@ -162,6 +162,12 @@ final Uint8List _mp3 = Uint8List.fromList(<int>[
   3,
 ]);
 
+/// 测试服务在本机回环上：现有用例显式放行这一个地址（生产判据只认公网单播，BUG-5624）。
+bool _testServerOnly(InternetAddress a) => a.address == '127.0.0.1';
+
+/// 测试服务收到的请求路径（SSRF 用例据此断言「被拒的目标根本没被请求」）。
+final List<String> _served = <String>[];
+
 /// 本机测试服务：
 /// - `/tts`：不支持 Range 的在线 TTS（带 Range 也回整份 200、audio/mpeg）；
 /// - `/bad`：502；`/page`：text/html；`/octet`：application/octet-stream 的 mp3；
@@ -173,7 +179,23 @@ Future<HttpServer> _serve() async {
   );
   server.listen((HttpRequest req) async {
     final HttpResponse res = req.response;
+    _served.add(req.uri.path);
     switch (req.uri.path) {
+      case '/to-lan':
+        await res.redirect(Uri.parse('http://10.0.0.1/tts'));
+        return;
+      case '/to-file':
+        res.statusCode = HttpStatus.found;
+        res.headers.set(HttpHeaders.locationHeader, 'file:///etc/passwd');
+      case '/to-localhost':
+        await res.redirect(Uri.parse('http://localhost:${server.port}/tts'));
+        return;
+      case '/to-tts':
+        res.statusCode = HttpStatus.movedPermanently;
+        res.headers.set(HttpHeaders.locationHeader, '/tts');
+      case '/loop':
+        res.statusCode = HttpStatus.found;
+        res.headers.set(HttpHeaders.locationHeader, '/loop');
       case '/tts':
         res.headers.contentType = ContentType('audio', 'mpeg');
         res.add(_mp3);
@@ -213,25 +235,30 @@ void main() {
     tearDown(() => server.close(force: true));
 
     test('不支持 Range 的在线 TTS：整份取回，类型按 Content-Type', () async {
-      final SrsRemoteAudio audio = await srsFetchRemoteAudio(<String>[
-        '$base/tts?text=x',
-      ], clientFactory: HttpClient.new);
+      final SrsRemoteAudio audio = await srsFetchRemoteAudio(
+        <String>['$base/tts?text=x'],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+      );
       expect(audio.mime, 'audio/mpeg');
       expect(audio.bytes, _mp3);
     });
 
     test('按候选顺序取：前一个 502 才试下一个（与浏览器选源一致）', () async {
-      final SrsRemoteAudio audio = await srsFetchRemoteAudio(<String>[
-        '$base/bad',
-        '$base/tts',
-      ], clientFactory: HttpClient.new);
+      final SrsRemoteAudio audio = await srsFetchRemoteAudio(
+        <String>['$base/bad', '$base/tts'],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+      );
       expect(audio.bytes, _mp3);
     });
 
     test('octet-stream 的 mp3 按文件头认出', () async {
-      final SrsRemoteAudio audio = await srsFetchRemoteAudio(<String>[
-        '$base/octet',
-      ], clientFactory: HttpClient.new);
+      final SrsRemoteAudio audio = await srsFetchRemoteAudio(
+        <String>['$base/octet'],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+      );
       expect(audio.mime, 'audio/mpeg');
     });
 
@@ -245,6 +272,7 @@ void main() {
             '$base/bad',
           ],
           clientFactory: HttpClient.new,
+          isAllowedAddress: _testServerOnly,
           maxBytes: 1024,
         ),
         throwsA(
@@ -262,10 +290,134 @@ void main() {
       );
     });
 
+    // BUG-5624：候选地址来自卡片模板脚本，宿主不能替它摸本机 / 局域网。
+    test('缺省判据：本机 / 局域网地址一律不连，请求根本发不出去', () async {
+      _served.clear();
+      await expectLater(
+        srsFetchRemoteAudio(<String>[
+          '$base/tts',
+          'http://localhost:${server.port}/tts',
+          'http://192.168.1.1/tts',
+          'http://[::1]:${server.port}/tts',
+        ], clientFactory: HttpClient.new),
+        throwsA(
+          isA<SrsRemoteAudioException>().having(
+            (SrsRemoteAudioException e) => e.failures,
+            'failures',
+            everyElement(contains('refused non-public target')),
+          ),
+        ),
+      );
+      expect(_served, isEmpty);
+    });
+
+    test('域名解析到内网地址同样拒（解析出的每个地址都得是公网）', () async {
+      _served.clear();
+      await expectLater(
+        srsFetchRemoteAudio(
+          <String>['http://tts.example:${server.port}/tts'],
+          clientFactory: HttpClient.new,
+          resolveHost: (String host) async => <InternetAddress>[
+            InternetAddress('93.184.216.34'),
+            InternetAddress.loopbackIPv4,
+          ],
+        ),
+        throwsA(isA<SrsRemoteAudioException>()),
+      );
+      expect(_served, isEmpty);
+    });
+
+    test('重定向逐跳重验：跳去局域网 / file: / localhost 都拒，站内跳转照跟，跳数封顶', () async {
+      _served.clear();
+      await expectLater(
+        srsFetchRemoteAudio(
+          <String>['$base/to-lan', '$base/to-file', '$base/to-localhost'],
+          clientFactory: HttpClient.new,
+          isAllowedAddress: _testServerOnly,
+        ),
+        throwsA(
+          isA<SrsRemoteAudioException>().having(
+            (SrsRemoteAudioException e) => e.failures,
+            'failures',
+            everyElement(contains('refused redirect to non-public target')),
+          ),
+        ),
+      );
+      expect(_served, <String>['/to-lan', '/to-file', '/to-localhost']);
+
+      final SrsRemoteAudio audio = await srsFetchRemoteAudio(
+        <String>['$base/to-tts'],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+      );
+      expect(audio.bytes, _mp3);
+
+      await expectLater(
+        srsFetchRemoteAudio(
+          <String>['$base/loop'],
+          clientFactory: HttpClient.new,
+          isAllowedAddress: _testServerOnly,
+        ),
+        throwsA(
+          isA<SrsRemoteAudioException>().having(
+            (SrsRemoteAudioException e) => e.failures.single,
+            'failure',
+            contains('too many redirects'),
+          ),
+        ),
+      );
+    });
+
+    test('生产客户端按已校验的 IP 建连：解析阶段放过、建连时换成内网地址也连不上', () async {
+      _served.clear();
+      Future<List<InternetAddress>> rebinding(String host) async =>
+          <InternetAddress>[InternetAddress.loopbackIPv4];
+      await expectLater(
+        srsFetchRemoteAudio(
+          <String>['http://tts.example:${server.port}/tts'],
+          clientFactory: () => srsRemoteAudioHttpClient(
+            resolveHost: rebinding,
+            proxyDirective: (Uri _) => 'DIRECT',
+          ),
+          resolveHost: rebinding,
+          // 模拟「校验时还是公网地址」：只让请求过前置校验，留给建连那一道拦。
+          isAllowedAddress: (InternetAddress _) => true,
+        ),
+        throwsA(
+          isA<SrsRemoteAudioException>().having(
+            (SrsRemoteAudioException e) => e.failures.single,
+            'failure',
+            contains('refused connection to non-public address'),
+          ),
+        ),
+      );
+      expect(_served, isEmpty);
+    });
+
+    test('卡在半路的服务按时限放弃，试下一个候选', () async {
+      final HttpServer stall = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => stall.close(force: true));
+      stall.listen((HttpRequest _) {});
+      final SrsRemoteAudio audio = await srsFetchRemoteAudio(
+        <String>['http://127.0.0.1:${stall.port}/tts', '$base/tts'],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+        timeout: const Duration(milliseconds: 300),
+      );
+      expect(audio.bytes, _mp3);
+    });
+
     test('JS 桥应答：成功 {mime, data(base64)}，失败 {error}', () async {
-      final Map<String, Object?> ok = await srsRemoteAudioBridgeReply(<dynamic>[
-        <dynamic>['$base/bad', '$base/tts'],
-      ], clientFactory: HttpClient.new);
+      final Map<String, Object?> ok = await srsRemoteAudioBridgeReply(
+        <dynamic>[
+          <dynamic>['$base/bad', '$base/tts'],
+        ],
+        clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
+      );
       expect(ok['mime'], 'audio/mpeg');
       expect(base64Decode(ok['data']! as String), _mp3);
 
@@ -274,6 +426,7 @@ void main() {
           <dynamic>['$base/bad'],
         ],
         clientFactory: HttpClient.new,
+        isAllowedAddress: _testServerOnly,
       );
       expect(bad.containsKey('data'), isFalse);
       expect(bad['error'], contains('HTTP 502'));

@@ -52,10 +52,11 @@ import 'package:fushi/src/srs/srs_card_autoplay.dart'
 import 'package:fushi/src/srs/srs_card_design_skin.dart';
 import 'package:fushi/src/srs/srs_card_dict_style.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
+import 'package:fushi/src/srs/srs_card_media_range.dart';
 import 'package:fushi/src/srs/srs_card_remote_audio.dart';
-import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
+import 'package:fushi/src/srs/srs_card_user_activation.dart';
 import 'package:fushi/src/srs/srs_html_scan.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsMediaAliases;
@@ -508,7 +509,7 @@ String srsCardMetricsScript({
   }
   if ($wheel) {
     window.addEventListener('wheel', function(e){
-      if (e.ctrlKey || e.metaKey) return;
+      if (e.isTrusted !== true || e.ctrlKey || e.metaKey) return;
       var el = document.scrollingElement || document.documentElement;
       // 窗口态（SrsPageWindowLink）页面本身不滚：滚轮同样交给外层。
       if (el.scrollHeight > window.innerHeight + 1 &&
@@ -518,7 +519,7 @@ String srsCardMetricsScript({
   }
   if ($zoom) {
     window.addEventListener('wheel', function(e){
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.isTrusted !== true || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       call('$kSrsZoomWheelHandler', e.deltaY);
     }, {passive: false});
@@ -630,6 +631,11 @@ const String kSrsCardLinkHandler = 'onSrsCardLink';
 ///   [kSrsCardImageTapScript]（BUG-4734 / BUG-5181）。
 ///
 /// 不 stopPropagation：卡片模板自己挂在链接上的点击脚本照常执行。
+///
+/// 只有真实的用户操作才交给宿主（BUG-5626）：模板脚本在手势之外合成的 `a.click()` /
+/// `dispatchEvent(new MouseEvent('click'))` 照样拦下默认导航，但不开外链、不跳来源、不查词。
+/// 判据是外壳的 [kSrsCardUserActivationScript]（可信事件、可信派发之中，或浏览器的瞬时
+/// 用户激活），所以同一次点按里模板转手的合成点击照常生效。
 const String kSrsCardLinkScript =
     r'''
 (function(){
@@ -637,6 +643,7 @@ const String kSrsCardLinkScript =
   window.__fushiSrsLinks = true;
 ''' +
     kSrsGlossImageLinkJs +
+    kSrsUserActivatedJs +
     r'''
   function call(name, arg){
     try { window.flutter_inappwebview.callHandler(name, arg); } catch (err) {}
@@ -672,6 +679,7 @@ const String kSrsCardLinkScript =
     if (href.charAt(0) === '#' || /^javascript:/i.test(href)) return;
     e.preventDefault();
     if (glossImageLink(a)) return;
+    if (!userActivated(e)) return;
     if (/^fushi:\/\/source/i.test(href)) {
       call('onSrsSourceLink', href);
       return;
@@ -687,6 +695,40 @@ const String kSrsCardLinkScript =
     call('onSrsCardLink', {kind: 'lookup', query: query, x: r.left, y: r.top,
       width: r.width, height: r.height});
   }, true);
+})();
+''';
+
+/// 卡面 WebView 的 `onCreateWindow` 应答：恒为 true（「宿主已处理」），插件就不会把新窗口的地址
+/// 载进卡面自己、也不另开窗口（BUG-5627）。
+@visibleForTesting
+const bool srsCardCreateWindowHandled = true;
+
+/// 外壳里的 `window.open`（BUG-5627）：卡片模板的「在 Jisho 打开」之类按钮常写
+/// `window.open(url)`。各平台原生行为不一（Android 在卡面里导航后被取消、Windows 把卡面整页带走、
+/// iOS 开一个看不见的 WebView），且拿不到可靠的目标地址（Android 只给点按处的命中链接），所以
+/// 在页面主世界里换掉：与点 `<a href>` 同一条门——绝对 http(s) 地址、且是用户激活
+/// （[kSrsCardUserActivationScript]）里调的，交宿主用系统浏览器打开；别的一律不开。恒返回
+/// null（没有可交还给页面的窗口）。以不可写、不可重配置的属性装上，模板脚本改不回原生的；
+/// 从 iframe 里借原生 `open` 的由宿主 `onCreateWindow` 兜底拦下（[srsCardCreateWindowHandled]）。
+const String kSrsCardWindowOpenScript =
+    '''
+(function(){
+  if (window.__fushiSrsWindowOpen) return;
+  window.__fushiSrsWindowOpen = true;
+$kSrsUserActivatedJs
+  function open(url){
+    var href = '';
+    try { href = String(url == null ? '' : url).trim(); } catch (err) { href = ''; }
+    if (/^https?:\\/\\//i.test(href) && userActivated(null)) {
+      try {
+        window.flutter_inappwebview.callHandler('$kSrsCardLinkHandler', {kind: 'external', href: href});
+      } catch (err) {}
+    }
+    return null;
+  }
+  try {
+    Object.defineProperty(window, 'open', {value: open, writable: false, configurable: false});
+  } catch (err) {}
 })();
 ''';
 
@@ -835,9 +877,10 @@ const String kSrsCardImageTapScript =
   window.__fushiSrsImageTap = true;
 ''' +
     kSrsGlossImageLinkJs +
+    kSrsUserActivatedJs +
     r'''
   document.addEventListener('click', function(e){
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !userActivated(e)) return;
     var t = e.target;
     if (!t || !t.closest || !t.closest('.card')) return;
     var img = null;
@@ -861,16 +904,22 @@ const String kSrsCardImageTapScript =
 
 /// 卡面导航策略：Fushi 来源链接交给 [onSourceLink] 后取消；外壳本身（`about:` /
 /// `data:` 载入）、子框架（卡片里嵌的视频等）放行；其余主框架导航一律取消。
+///
+/// 来源链接只在平台明确报了用户手势（[hasGesture] 为 true：Android / Linux 给得出）时才交给
+/// 宿主（BUG-5626）：用户点的链接已由页内链接脚本（[kSrsCardLinkScript]）按用户激活判据接走、
+/// 根本走不到导航这一层，到这里的多半是模板脚本自己 `location = 'fushi://…'`。iOS / macOS
+/// 不给手势信息（null），一律只取消。
 @visibleForTesting
 NavigationActionPolicy srsCardNavigationPolicy(
   Uri? url, {
   required bool isForMainFrame,
+  bool? hasGesture,
   void Function(CardSourceLink link)? onSourceLink,
 }) {
   final String scheme = url?.scheme.toLowerCase() ?? '';
   if (scheme == 'fushi') {
     final CardSourceLink? link = CardSourceLink.tryParse(url.toString());
-    if (link != null) onSourceLink?.call(link);
+    if (link != null && hasGesture == true) onSourceLink?.call(link);
     return NavigationActionPolicy.CANCEL;
   }
   // 主框架只许停在外壳自己身上（[srsCardShellUrl]，带不带 fragment 都是同一文档）：
@@ -921,7 +970,7 @@ const String kSrsCardKeyDiagScript = r'''
   }
   function watched(e){ return e && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter'); }
   window.addEventListener('keydown', function(e){
-    if (!watched(e) || e.repeat) return;
+    if (!watched(e) || e.repeat || e.isTrusted !== true) return;
     var t = e.target;
     var tag = t && t.tagName ? t.tagName.toUpperCase() : '';
     last = { code: e.code, ev: e, bubbled: false,
@@ -1295,7 +1344,7 @@ const String kSrsTypeAnswerScript =
   }, true);
   document.addEventListener('keydown', function(e){
     if (!isInput(e.target) || e.isComposing || e.keyCode === 229) return;
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.isTrusted !== true) return;
     e.preventDefault();
     post(e.target, true);
   }, true);
@@ -1343,6 +1392,9 @@ String srsCardShellHtml({
   final String cls = classes.isEmpty ? 'card' : 'card $classes';
   return '<!doctype html><html><head><meta charset="utf-8">'
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      // 用户激活判据最先装：要在任何卡片内容之前取下原生 getter（BUG-5626）。
+      '<script>$kSrsCardUserActivationScript</script>'
+      '<script>$kSrsCardWindowOpenScript</script>'
       '${bridgeScript.isEmpty ? '' : '<script>$bridgeScript</script><script>$kSrsCardKeyDiagScript</script>'}'
       '<style>html,body{margin:0;padding:0;}'
       'body{padding:16px;box-sizing:border-box;}</style>'
@@ -1864,22 +1916,28 @@ ValueChanged<SelectedContent?>? srsCardSelectionReporter(SrsCardFace face) {
 }
 
 /// 卡面媒体请求的响应：[store] 里按名字取字节；不是卡面媒体 URL 时返回 null。
-@visibleForTesting
 ///
 /// [aliases]：笔记类型的运行时媒体别名（BUG-5618）。请求名命中别名先取别名指向的内容名——
 /// 别名属于这张卡自己的笔记类型，媒体库里碰巧同名的文件可能是别的牌组的；没命中再按原名取。
 /// MIME 按请求名判断（内容名与原名扩展名相同）。
+///
+/// [range]：请求的 `Range` 头（BUG-5628，[srsReadMediaRange]）。有就按范围答 `206` / `416`，
+/// 没有答 `200` 整份；两种都带 `Accept-Ranges: bytes`，音视频才能拖进度条。拿不到请求头 / 回不了
+/// 状态码的平台（自定义 scheme）传 null。
+@visibleForTesting
 Future<WebResourceResponse?> srsCardMediaResponse(
   Uri url,
   SrsMediaStore? store, {
   SrsMediaAliases aliases = SrsMediaAliases.empty,
+  String? range,
 }) async {
   final String? name = srsMediaNameFromUrl(url);
   if (name == null) return null;
-  final String? aliased = aliases.storedNameOf(name);
-  Uint8List? bytes = aliased == null ? null : await store?.load(aliased);
-  bytes ??= await store?.load(name);
-  if (bytes == null) {
+  final File? file = await _srsCardMediaFile(store, name, aliases);
+  final SrsMediaRangeReply? reply = file == null
+      ? null
+      : await _readMediaReply(file, range);
+  if (reply == null) {
     return WebResourceResponse(
       contentType: 'text/plain',
       statusCode: 404,
@@ -1890,14 +1948,39 @@ Future<WebResourceResponse?> srsCardMediaResponse(
   }
   return WebResourceResponse(
     contentType: srsMediaMimeType(name),
-    statusCode: 200,
-    reasonPhrase: 'OK',
-    headers: const <String, String>{
+    statusCode: reply.statusCode,
+    reasonPhrase: reply.reasonPhrase,
+    headers: <String, String>{
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'private, max-age=3600',
+      ...reply.headers,
     },
-    data: bytes,
+    data: reply.bytes,
   );
+}
+
+/// 别名指向的内容名优先，再按原名；不存在 / 名字不安全返回 null。
+Future<File?> _srsCardMediaFile(
+  SrsMediaStore? store,
+  String name,
+  SrsMediaAliases aliases,
+) async {
+  if (store == null) return null;
+  final String? aliased = aliases.storedNameOf(name);
+  for (final String candidate in <String>[?aliased, name]) {
+    final File? file = store.resolve(candidate);
+    if (file != null && await file.exists()) return file;
+  }
+  return null;
+}
+
+/// 读媒体文件；读的途中文件没了（被清理 / 换掉）按不存在处理。
+Future<SrsMediaRangeReply?> _readMediaReply(File file, String? range) async {
+  try {
+    return await srsReadMediaRange(file, range: range);
+  } on FileSystemException {
+    return null;
+  }
 }
 
 /// 卡面字体请求的响应：路径必须在 [fontRoot]（app 字体库目录）之内、在当前外观引用的
@@ -2312,11 +2395,13 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     }
   }
 
-  Future<WebResourceResponse?> _intercept(Uri url) async {
+  /// [range] 是请求的 `Range` 头（只有拦 https 的平台给得到、也回得了 206，见
+  /// [srsCardMediaResponse]）。
+  Future<WebResourceResponse?> _intercept(Uri url, {String? range}) async {
     final void Function(Uri, int, int)? probe = SrsWebCardFace.debugMediaServed;
-    if (probe == null) return _serve(url);
+    if (probe == null) return _serve(url, range: range);
     final Stopwatch sw = Stopwatch()..start();
-    final WebResourceResponse? r = await _serve(url);
+    final WebResourceResponse? r = await _serve(url, range: range);
     if (r != null) probe(url, r.data?.length ?? 0, sw.elapsedMilliseconds);
     return r;
   }
@@ -2329,7 +2414,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     return srsCardShellHtml(themeCss: '', classes: '');
   }
 
-  Future<WebResourceResponse?> _serve(Uri url) async {
+  Future<WebResourceResponse?> _serve(Uri url, {String? range}) async {
     if (srsIsCardShellUrl(url)) return srsCardShellResponse(_shellHtml());
     if (srsFontPathFromUrl(url) != null) {
       return srsCardFontResponse(
@@ -2349,9 +2434,14 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       url,
       await _mediaStore(),
       aliases: widget.face.mediaAliases,
+      range: range,
     );
   }
 
+  /// iOS / macOS / Linux 的自定义 scheme：插件的 [CustomSchemeResponse] 只有字节与类型，
+  /// 没有状态码与响应头（iOS / macOS 回的是不带状态的 `URLResponse`，Linux 走
+  /// `webkit_uri_scheme_request_finish`），答不了 `206`，所以不看 `Range`、整份答——WebKit 的
+  /// 媒体栈拿到整份资源后在内存里跳播（BUG-5628）。
   Future<CustomSchemeResponse?> _interceptCustomScheme(
     WebResourceRequest request,
   ) async {
@@ -2803,11 +2893,22 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             ) async => srsCardNavigationPolicy(
               action.request.url,
               isForMainFrame: action.isForMainFrame,
+              hasGesture: action.hasGesture,
               onSourceLink: widget.face.onSourceLink,
             ),
+        // 原生新窗口请求（BUG-5627）：一律由宿主接下、不开窗也不在卡面里加载。页面主世界的
+        // `window.open` 已由外壳的 [kSrsCardWindowOpenScript] 换成走链接同一条门的版本；能到这里
+        // 的只有绕开它的调用（卡片里 iframe 自己的 `open`）。不处理的话各平台插件的缺省是把
+        // 地址载进卡面自己（Windows 没有导航拦截，卡面会被整页带走）。
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                Future<bool>.value(srsCardCreateWindowHandled),
         shouldInterceptRequest:
             (InAppWebViewController controller, WebResourceRequest request) =>
-                _intercept(request.url),
+                _intercept(
+                  request.url,
+                  range: srsRangeHeaderOf(request.headers),
+                ),
         onLoadResourceWithCustomScheme:
             (InAppWebViewController controller, WebResourceRequest request) =>
                 _interceptCustomScheme(request),
@@ -2971,7 +3072,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
               final Map<String, Object?> reply =
                   await srsRemoteAudioBridgeReply(
                     arguments,
-                    clientFactory: createAppHttpClient,
+                    clientFactory: srsRemoteAudioHttpClient,
                   );
               final Object? error = reply['error'];
               if (error != null) {

@@ -101,7 +101,8 @@ function el(tag, src, matches){
     closest(sel){ return matches[sel] ? {} : null; } };
 }
 function click(target, opts){
-  const e = Object.assign({ target, button: 0, defaultPrevented: false }, opts || {});
+  // isTrusted：真实点按（模板脚本合成的点击不放大，BUG-5626）。
+  const e = Object.assign({ target, button: 0, defaultPrevented: false, isTrusted: true }, opts || {});
   for (const [type, fn] of listeners) if (type === 'click') fn(e);
 }
 $kSrsCardImageTapScript
@@ -159,6 +160,8 @@ const assert = require('assert');
 const calls = [];
 globalThis.window = {
   flutter_inappwebview: { callHandler(name, v){ calls.push([name, v]); } },
+  // 页内锚点的 window 冒泡阶段接管（BUG-5618）在 srs_card_face_shell_test 里测，这里只要能装上。
+  addEventListener(){},
 };
 globalThis.URLSearchParams = URLSearchParams;
 const listeners = [];
@@ -210,7 +213,7 @@ function el(tag, opts, kids){
   return node;
 }
 function click(target, opts){
-  const e = Object.assign({ target, button: 0, defaultPrevented: false,
+  const e = Object.assign({ target, button: 0, defaultPrevented: false, isTrusted: true,
     preventDefault(){ this.defaultPrevented = true; } }, opts || {});
   // 先捕获阶段（链接脚本），再冒泡阶段（点图脚本）。
   for (const [type, fn, capture] of listeners) if (type === 'click' && capture) fn(e);

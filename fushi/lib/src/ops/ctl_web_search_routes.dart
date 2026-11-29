@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/utils/net/public_net_guard.dart'
+    show isPublicNetUrl;
 
 import 'package:fushi/src/ai/ai_agent_web_search_policy.dart';
 import 'package:fushi/src/models/preference_keys.dart'
@@ -224,7 +226,7 @@ class _WebSearchCtl {
       'results': <Map<String, Object?>>[
         for (final WebSearchHit hit in hits)
           // 本机 / 内网地址的结果读不了（SSRF 防护），干脆不给。
-          if (isFetchableWebSearchUrl(hit.url))
+          if (isPublicNetUrl(hit.url))
             <String, Object?>{
               'id': cache.put(hit),
               'title': hit.title,

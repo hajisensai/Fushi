@@ -91,6 +91,42 @@ const String _anchorScript = '''
 })()
 ''';
 
+/// 卡面加固（BUG-5626 / 5627 / 5628）在真 WebView 里的表现：用户激活判据与 `window.open` 是否
+/// 装上且改不动、`window.open` 不导航；卡面第一张图按 `Range: bytes=0-3` 取回是否是 206、4 字节，
+/// 不带 Range 时是否 200 整份。取回是异步的，先发起、结果写进 `window.__probeHardening`，
+/// [_hardeningReadScript] 稍后读。
+const String _hardeningStartScript = '''
+(function(){
+  var out = { activation: typeof window.__fushiSrsUserActivated };
+  var d = Object.getOwnPropertyDescriptor(window, '__fushiSrsUserActivated');
+  out.activationLocked = !!d && d.writable === false && d.configurable === false;
+  var before = location.href;
+  try { out.openReturns = String(window.open('https://example.invalid/')); } catch (e) { out.openReturns = 'throw ' + e; }
+  out.openNavigated = location.href !== before;
+  var o = Object.getOwnPropertyDescriptor(window, 'open');
+  out.openLocked = !!o && o.writable === false;
+  var img = document.images[0];
+  window.__probeHardening = out;
+  if (!img) { out.range = 'no image'; return JSON.stringify(out); }
+  var src = img.currentSrc || img.src;
+  out.src = src.slice(-40);
+  fetch(src, { headers: { Range: 'bytes=0-3' } }).then(function(r){
+    out.rangeStatus = r.status;
+    return r.arrayBuffer();
+  }).then(function(b){ out.rangeBytes = b.byteLength; })
+    .catch(function(e){ out.rangeError = String(e); });
+  fetch(src).then(function(r){
+    out.wholeStatus = r.status;
+    return r.arrayBuffer();
+  }).then(function(b){ out.wholeBytes = b.byteLength; })
+    .catch(function(e){ out.wholeError = String(e); });
+  return JSON.stringify(out);
+})()
+''';
+
+const String _hardeningReadScript =
+    'JSON.stringify(window.__probeHardening || null)';
+
 void _copyTree(Directory from, Directory to) {
   to.createSync(recursive: true);
   for (final FileSystemEntity e in from.listSync(recursive: true)) {
@@ -253,9 +289,21 @@ void main() {
         if (parsed is! Map || parsed['scriptedHash'] != true) {
           scriptedHashLost.add('$tag $side');
         }
+        String hardening = '';
+        try {
+          await controller?.evaluateJavascript(source: _hardeningStartScript);
+          final Stopwatch wait = Stopwatch()..start();
+          while (wait.elapsed < const Duration(seconds: 2)) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          hardening =
+              '${await controller?.evaluateJavascript(source: _hardeningReadScript)}';
+        } catch (e) {
+          hardening = 'eval error: $e';
+        }
         _log(
           '[srs-media] $tag $side state=$s anchor=$anchor '
-          'served=$served misses=$misses',
+          'hardening=$hardening served=$served misses=$misses',
         );
         return s;
       }

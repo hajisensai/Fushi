@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiTypeAnswerInputId;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
+import 'package:fushi/src/srs/srs_card_user_activation.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 复习卡面「外壳只加载一次、换卡经 JS 原地换内容」：
@@ -603,6 +605,8 @@ window.flutter_inappwebview = { callHandler(name, v){ calls.push([name, v]); } }
 window.fushiSelection = { selectText(x, y, max, hover){ selects.push([x, y, max, hover]); } };
 function fire(type, ev){
   let prevented = false;
+  // 真实输入派发的事件都可信；合成事件（模板脚本的 a.click()）的用例显式传 false。
+  if (!('isTrusted' in ev)) ev.isTrusted = true;
   ev.preventDefault = function(){ prevented = true; };
   (listeners[type] || []).forEach(f => f(ev));
   return prevented;
@@ -651,6 +655,25 @@ assert.equal(fire('click', {target: el('a', {href: 'https://example.com/'}, p)})
 assert.deepEqual(calls[1], ['onSrsCardLink', {kind: 'external', href: 'https://example.com/'}]);
 assert.equal(fire('click', {target: el('a', {href: '#top'}, p)}), false);
 assert.equal(fire('click', {target: p}), false);
+'''),
+      );
+    });
+
+    // BUG-5626：模板脚本合成的点击拦下导航，但不开外链、不跳来源、不查词。
+    test('合成点击（isTrusted=false）只拦导航，不交宿主', () async {
+      await runJs(
+        harness(r'''
+const p = el('p', {}, body);
+assert.equal(fire('click', {target: el('a', {href: 'https://evil.example/'}, p), isTrusted: false}), true,
+  '默认导航照样拦下');
+assert.equal(fire('click', {target: el('a', {href: 'fushi://source?v=1&kind=book'}, p), isTrusted: false}), true);
+assert.equal(fire('click', {target: el('a', {href: 'entry://よほど'}, p), isTrusted: false}), true);
+assert.deepEqual(calls, [], '外链 / 来源 / 查词都不交宿主');
+assert.equal(fire('click', {target: el('a', {href: '#sec'}, p), isTrusted: false}), true);
+assert.equal(location.hash, 'sec', '页内锚点跳转不受影响（不出页面）');
+fire('click', {target: el('a', {href: 'https://example.com/'}, p)});
+assert.deepEqual(calls, [['onSrsCardLink', {kind: 'external', href: 'https://example.com/'}]],
+  '真实点按照常打开');
 '''),
       );
     });
@@ -717,4 +740,205 @@ assert.equal(selects.length, 2);
       );
     });
   });
+
+  group('用户激活判据 / window.open（node，BUG-5626 / BUG-5627）', () {
+    /// window 捕获 → document → window 冒泡三段派发；navigator.userActivation 用原型 getter 桩，
+    /// 与浏览器一样挂在 Navigator.prototype / UserActivation.prototype 上。
+    String harness(String body) =>
+        '''
+const assert = require('node:assert/strict');
+globalThis.window = globalThis;
+const calls = [];
+const winCapture = {}, winBubble = {}, docListeners = {};
+window.addEventListener = function(t, f, opt){
+  const capture = opt === true || !!(opt && opt.capture);
+  const table = capture ? winCapture : winBubble;
+  (table[t] = table[t] || []).push(f);
+};
+function el(tag, attrs, parent){
+  return {
+    nodeType: 1, tagName: tag.toUpperCase(), attrs: attrs || {}, parentElement: parent || null,
+    hasAttribute(n){ return Object.prototype.hasOwnProperty.call(this.attrs, n); },
+    getAttribute(n){ return this.hasAttribute(n) ? this.attrs[n] : null; },
+    closest(sel){
+      for (let n = this; n; n = n.parentElement) {
+        if (sel === 'a[href]' && n.tagName === 'A' && n.hasAttribute('href')) return n;
+      }
+      return null;
+    },
+    getBoundingClientRect(){ return {left: 0, top: 0, width: 1, height: 1}; },
+    childNodes: [], textContent: '',
+  };
+}
+const body = el('body');
+globalThis.document = {
+  body,
+  addEventListener(t, f){ (docListeners[t] = docListeners[t] || []).push(f); },
+};
+globalThis.location = { hash: '' };
+let uaActive = false;
+class UserActivation { get isActive(){ return uaActive; } }
+const ua = new UserActivation();
+class Navigator { get userActivation(){ return ua; } }
+globalThis.Navigator = Navigator;
+Object.defineProperty(globalThis, 'navigator', { value: new Navigator(), configurable: true });
+window.flutter_inappwebview = { callHandler(name, v){ calls.push([name, v]); } };
+function fire(type, ev){
+  let prevented = false;
+  if (!('isTrusted' in ev)) ev.isTrusted = true;
+  ev.preventDefault = function(){ prevented = true; };
+  Object.defineProperty(ev, 'defaultPrevented', { get(){ return prevented; } });
+  (winCapture[type] || []).forEach(f => f(ev));
+  (docListeners[type] || []).forEach(f => f(ev));
+  (winBubble[type] || []).forEach(f => f(ev));
+  return prevented;
+}
+const tick = () => new Promise(r => setTimeout(r, 5));
+$kSrsCardUserActivationScript
+$kSrsCardWindowOpenScript
+$kSrsCardLinkScript
+(async () => {
+$body
+})().catch(e => { console.error(e); process.exit(1); });
+''';
+
+    Future<void> runJs(String code) async {
+      final Directory dir = Directory.systemTemp.createTempSync(
+        'srs-activation-',
+      );
+      try {
+        final File script = File('${dir.path}/verify.js')
+          ..writeAsStringSync(code);
+        final ProcessResult result = await Process.run(
+          'node',
+          <String>[script.path],
+          runInShell: Platform.isWindows,
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+
+    test('同一次真实点按里模板转手的合成点击放行；派发结束后、没有激活时不放行', () async {
+      await runJs(
+        harness(r'''
+const link = el('a', {href: 'https://example.com/a'}, body);
+// 模板：真实点按按钮 → 脚本里 link.click()（同一次派发之内）。
+fire('pointerdown', {target: body});
+fire('click', {target: link, isTrusted: false});
+assert.deepEqual(calls, [['onSrsCardLink', {kind: 'external', href: 'https://example.com/a'}]]);
+await tick();
+calls.length = 0;
+fire('click', {target: link, isTrusted: false});
+assert.deepEqual(calls, [], '派发结束后的合成点击不算');
+// 浏览器的瞬时用户激活（用户刚点过，模板在异步回调里开链接）。
+uaActive = true;
+fire('click', {target: link, isTrusted: false});
+assert.equal(calls.length, 1, '有瞬时激活时放行');
+uaActive = false;
+calls.length = 0;
+// 合成的 pointerdown 不能给后面的合成点击「开门」。
+fire('pointerdown', {target: body, isTrusted: false});
+fire('click', {target: link, isTrusted: false});
+assert.deepEqual(calls, []);
+'''),
+      );
+    });
+
+    test('模板脚本篡改 userActivation / 覆盖判据都改不动', () async {
+      await runJs(
+        harness(r'''
+const link = el('a', {href: 'https://example.com/b'}, body);
+Object.defineProperty(navigator, 'userActivation', { get(){ return {isActive: true}; } });
+Object.defineProperty(UserActivation.prototype, 'isActive', { get(){ return true; } });
+const realCall = Function.prototype.call;
+Function.prototype.call = function(){ return true; };
+window.__fushiSrsUserActivated = function(){ return true; };
+let redefined = true;
+try { Object.defineProperty(window, '__fushiSrsUserActivated', {value: () => true}); }
+catch (e) { redefined = false; }
+fire('click', {target: link, isTrusted: false});
+Function.prototype.call = realCall;
+assert.equal(redefined, false, '判据不可重配置');
+assert.deepEqual(calls, []);
+'''),
+      );
+    });
+
+    test('window.open：用户激活里开 http(s) 交宿主外开；无激活 / 非 http(s) 不开；恒返回 null、改不回原生', () async {
+      await runJs(
+        harness(r'''
+assert.equal(window.open('https://jisho.org/search/x'), null);
+assert.deepEqual(calls, [], '没有用户激活不开');
+uaActive = true;
+assert.equal(window.open('https://jisho.org/search/x', '_blank'), null);
+assert.deepEqual(calls, [['onSrsCardLink', {kind: 'external', href: 'https://jisho.org/search/x'}]]);
+calls.length = 0;
+window.open('file:///etc/passwd');
+window.open('javascript:alert(1)');
+window.open('relative.html');
+window.open('fushi-srs://srs.local/media/x.mp3');
+assert.deepEqual(calls, [], '只开绝对 http(s) 地址');
+uaActive = false;
+const before = window.open;
+window.open = function(){ return 'native'; };
+assert.equal(window.open, before, '不可写：模板改不回原生 open');
+'''),
+      );
+    });
+
+    // BUG-5625：打字答案的回车交卷、按键取证、滚轮转交都只认真实输入。
+    test('打字答案 / 按键取证 / 滚轮：合成事件不交宿主，真实输入照常', () async {
+      final String metrics = srsCardMetricsScript(
+        height: false,
+        wheel: true,
+        zoom: true,
+      );
+      await runJs(
+        harness('''
+const listeners2 = {};
+document.addEventListener = function(t, f){ (listeners2[t] = listeners2[t] || []).push(f); };
+window.innerHeight = 100;
+document.documentElement = {scrollHeight: 50};
+document.scrollingElement = document.documentElement;
+window.getComputedStyle = function(){ return {overflowY: 'visible'}; };
+$kSrsTypeAnswerScript
+$kSrsCardKeyDiagScript
+$metrics
+function send(table, type, ev){
+  ev.preventDefault = function(){ ev.defaultPrevented = true; };
+  (table[type] || []).forEach(f => f(ev));
+  return ev;
+}
+const input = {id: '$kAnkiTypeAnswerInputId', tagName: 'INPUT', value: 'ans'};
+send(listeners2, 'keydown', {target: input, key: 'Enter', isTrusted: false});
+assert.deepEqual(calls, [], '合成回车不交卷');
+send(listeners2, 'keydown', {target: input, key: 'Enter', isTrusted: true});
+assert.deepEqual(calls, [['$kSrsTypeAnswerHandler', 'ans']]);
+calls.length = 0;
+send(winCapture, 'keydown', {code: 'Space', target: body, isTrusted: false});
+send(winBubble, 'keydown', {code: 'Space', target: body, isTrusted: false});
+send(winCapture, 'keyup', {code: 'Space', target: body, isTrusted: false});
+send(winCapture, 'wheel', {deltaY: 40, isTrusted: false});
+send(winBubble, 'wheel', {deltaY: 40, isTrusted: false});
+send(winBubble, 'wheel', {deltaY: 40, ctrlKey: true, isTrusted: false});
+assert.deepEqual(calls, [], '合成按键不报取证、合成滚轮不转交');
+send(winBubble, 'wheel', {deltaY: 40, isTrusted: true});
+assert.deepEqual(calls, [['$kSrsWheelHandler', 40]], '真实滚轮照常转交');
+'''),
+      );
+    });
+
+    test('卡面 WebView 的新窗口请求一律由宿主接下（不在卡面里加载、不开窗）', () {
+      expect(srsCardCreateWindowHandled, isTrue);
+    });
+  });
+
 }
