@@ -271,6 +271,19 @@ void main() {
       expect(errors, hasLength(1));
     });
 
+    test('an error outside the portal contract still ends in portalFailed '
+        '(BUG-5624), logged once, and rebind recovers', () async {
+      portal.createSessionError = StateError('AccessDenied');
+      await backend.apply(<GlobalHotKeyRequest>[_request('lookup', 'Look up')]);
+      expect(backend.status.problem, GlobalHotKeyProblem.portalFailed);
+      expect(backend.status.detail, contains('AccessDenied'));
+      expect(errors, hasLength(1));
+
+      portal.createSessionError = null;
+      await backend.rebind();
+      expect(backend.status.bound, isTrue);
+    });
+
     test('ShortcutsChanged (user rebinds in system settings) updates the '
         'triggers', () async {
       await backend.apply(<GlobalHotKeyRequest>[_request('lookup', 'Look up')]);
@@ -414,6 +427,9 @@ class _FakePortal implements GlobalShortcutsPortal {
   int sessionsCreated = 0;
   String? lastSession;
   PortalFailure? createSessionFailure;
+
+  /// Thrown as-is from [createSession] (an error outside the contract).
+  Object? createSessionError;
   PortalFailure? bindResponse;
   Map<String, String> triggers = <String, String>{};
   final List<List<PortalShortcut>> binds = <List<PortalShortcut>>[];
@@ -503,6 +519,9 @@ class _FakePortal implements GlobalShortcutsPortal {
 
   @override
   Future<String> createSession() async {
+    final Object? error = createSessionError;
+    // ignore: only_throw_errors
+    if (error != null) throw error;
     final PortalFailure? failure = createSessionFailure;
     if (failure != null) {
       throw GlobalShortcutsPortalException(failure, 'An app id is required');
