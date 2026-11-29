@@ -1,12 +1,66 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T01:43:45Z",
+ "generatedAt": "2026-11-29T02:18:44Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
   "seq": 33328
  },
  "builds": [
+  {
+   "seq": 33327,
+   "version": "3.4.2",
+   "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
+   "unknown": false,
+   "publishedAt": "2026-11-29T02:18:33Z",
+   "testflight": false,
+   "baseSeq": 33260,
+   "prs": [],
+   "direct": [
+    {
+     "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
+     "subject": "Merge remote-tracking branch 'origin/arch/op-task-identity' into integration/arch-merge-4"
+    },
+    {
+     "sha": "5d52590ecdb2d9239ea2ce25874215f9b28ca640",
+     "subject": "Merge remote-tracking branch 'origin/arch/fushidicts-host-test-lib' into integration/arch-merge-4"
+    },
+    {
+     "sha": "f7dc2f16668644648038e732e5efcb7af2c3f4b0",
+     "subject": "fix(merge): admin_tasks_test 不再传已删掉的 p2pAvailable（#4648 与 develop 的交叉红）"
+    },
+    {
+     "sha": "0120ed38aa95de6c828c10689d6277c91149706f",
+     "subject": "Merge remote-tracking branch 'origin/tool/dist-prepare-stall' into integration/arch-merge-4"
+    },
+    {
+     "sha": "3da7738c17597bf3d2909c640e7a95ddf5315f53",
+     "subject": "Merge remote-tracking branch 'origin/arch/ai-stop-during-prepare' into integration/arch-merge-4"
+    },
+    {
+     "sha": "6dee0328bea58d68a5346a6dfd508fff5b693587",
+     "subject": "Merge remote-tracking branch 'origin/arch/native-no-fallback' into integration/arch-merge-4"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    }
+   }
+  },
   {
    "seq": 33260,
    "version": "3.4.2",
@@ -99,74 +153,6 @@
     {
      "sha": "1b915df63c6c54daa848f727e608476f52166e8c",
      "subject": "Merge remote-tracking branch 'origin/arch/interconnect-gates' into integration/arch-merge-2"
-    },
-    {
-     "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
-     "subject": "Merge remote-tracking branch 'origin/arch/database-session' into integration/arch-merge-2"
-    },
-    {
-     "sha": "ca591b3d32603175973b1596f65bc40ce6d277cc",
-     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
-    },
-    {
-     "sha": "9d348dddb0880ff8aabc06c143bc8644b6e5591e",
-     "subject": "Merge remote-tracking branch 'origin/arch/pref-credential-shape' into integration/arch-merge-2"
-    },
-    {
-     "sha": "63b95f35857f8f3c9ca1f14a9f6b3f8743b828a9",
-     "subject": "Merge remote-tracking branch 'origin/arch/remove-hidden-design-systems' into integration/arch-merge-2"
-    },
-    {
-     "sha": "9a147529a19e008eab076dbd4a9041b118dadd93",
-     "subject": "test(guards): 词法掩码拆成纯 Dart 的 source_mask，存储守卫不再手写注释剥离"
-    },
-    {
-     "sha": "4d26cd12f8532d321a8b30b083be1d5d7e35b86e",
-     "subject": "Merge remote-tracking branch 'origin/arch/native-crate-registry' into integration/arch-merge-1"
-    },
-    {
-     "sha": "ba6202930aa70823758f7945ed07b52f3997be7d",
-     "subject": "Merge remote-tracking branch 'origin/arch/storage-area-registry' into integration/arch-merge-1"
-    },
-    {
-     "sha": "107fef29f290c3f874137a076177d30e60c065f2",
-     "subject": "Merge remote-tracking branch 'origin/fix/backup-merge-reader-positions-poison-stamp' into integration/arch-merge-1"
-    },
-    {
-     "sha": "8b9463870ca82d0d549845df11062bd9d2a762ad",
-     "subject": "Merge remote-tracking branch 'origin/fix/texthooker-fold-lines-profile-switch' into integration/arch-merge-1"
-    },
-    {
-     "sha": "206e253dc76eb29d64725c00cb018c23eaab0046",
-     "subject": "Merge remote-tracking branch 'origin/arch/op-spec' into integration/arch-merge-1"
-    },
-    {
-     "sha": "b223787baf2b4fdf7733361cd02539f4f692c549",
-     "subject": "Merge remote-tracking branch 'origin/fix/drift-dev-version-pin-mismatch' into integration/arch-merge-1"
-    },
-    {
-     "sha": "f855b8a05fdf9243171a9aa8cb971bd25987001a",
-     "subject": "Merge remote-tracking branch 'origin/arch/pref-key-registry' into integration/arch-merge-1"
-    },
-    {
-     "sha": "c7b97083a6986665dff54886e9e6f3a143b57c06",
-     "subject": "Merge remote-tracking branch 'origin/arch/interconnect-route-table' into integration/arch-merge-1"
-    },
-    {
-     "sha": "132d973c0c9adb7ea8add499db6be0bc1f977a42",
-     "subject": "Merge remote-tracking branch 'origin/fix/sync-dimension-swallows-cancel-and-auth' into integration/arch-merge-1"
-    },
-    {
-     "sha": "85490f04243a6c1d8cea0bd5a8331b9a32f6f9e3",
-     "subject": "Merge remote-tracking branch 'origin/fix/music-scrape-http-cache-bypassed' into integration/arch-merge-1"
-    },
-    {
-     "sha": "227b4db6c0654d7c43891cb95033108f0622c80e",
-     "subject": "Merge remote-tracking branch 'origin/fix/audiobook-delay-write-not-atomic' into integration/arch-merge-1"
-    },
-    {
-     "sha": "82424e6ff3e76b231d6b5e6fa74e03ec9de4536f",
-     "subject": "Merge remote-tracking branch 'origin/fix/storage-page-deletes-manual-covers' into integration/arch-merge-1"
     }
    ],
    "truncated": false,
@@ -191,332 +177,34 @@
   {
    "seq": 33142,
    "version": "3.4.2",
-   "sha": "dc08f81f08b3ddea61478a5a9043da1c5c5f0189",
+   "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
    "unknown": false,
-   "publishedAt": "2026-11-28T20:52:56Z",
+   "publishedAt": "2026-11-28T19:03:53Z",
    "testflight": false,
    "baseSeq": 33116,
-   "prs": [
-    3457
-   ],
+   "prs": [],
    "direct": [
     {
-     "sha": "dc08f81f08b3ddea61478a5a9043da1c5c5f0189",
-     "subject": "Merge PR #4644: release 3.4.2 — BUG-5608 修复 + 15 种语言补译"
+     "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
+     "subject": "Merge remote-tracking branch 'origin/arch/database-session' into integration/arch-merge-2"
     },
     {
-     "sha": "0c37996471c618c767f225b473a5411585636569",
-     "subject": "Merge develop into main for v3.4.1 (formal release)"
+     "sha": "ca591b3d32603175973b1596f65bc40ce6d277cc",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
     },
     {
-     "sha": "12ae8029758970892b7b6337e40b8c17e74bab1d",
-     "subject": "Merge develop into main for v3.4.0 (formal release)"
+     "sha": "9d348dddb0880ff8aabc06c143bc8644b6e5591e",
+     "subject": "Merge remote-tracking branch 'origin/arch/pref-credential-shape' into integration/arch-merge-2"
     },
     {
-     "sha": "07940eaef04a871fb3d89457b320abfe6ae2b752",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "cf6624982e2987cd384ff4d6f52477bd8c8cbaaf",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "e3d5870ea3ef09323f696ee2930a05bea20f1ff9",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "60af4de8f0fbfdc739d5f03483e5b39904970539",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "e8a376f977539d12023c1fe553f31c0f84a2057b",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "db3b4b91bf4f4aaabae4ed7b3b5c9e77fa87e92f",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "24373cdf7837bfa1bcaae29915c243dad34e905f",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3860dbb21335221e7a0bc6d01b4d2d55e7b9b6e3",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "7472122e2ffc0304643ca449a164b7e3ead51e36",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "31324110b598c6fe5fa4d9b6eb897dfb9e08f5bc",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "46e417ed78095b24df2805305db14cc179f24e45",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "ce0c93c3532b89aa409da18732d182fed0e7aa60",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "95c923af9878f58e73310c4bbf101f91ff93c4a1",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b3a771972c536478bd452a213169645957ac94a6",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "7b2d99b55f159afbfed43bc70a5b688e2b19294e",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "e09e82fb12a63ae599eb6e2b8f9fc6ccb6693601",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "2f9c15b7c37b6990ba6e464840623332f3e9dd21",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "f7db6c9aaaac0495cfa45e8576aacf6c997dc80e",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "f0afe39586b4dbf1f7c7dd27b4ded5e18e19744f",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "7576c048d07c4e0e5716bd8440e1f45198a41e4b",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "cac070425feb736f44437a3197c344547a73000b",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b0962b0bd95d65c5675a7f8602fdea073a507887",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "a322724fdd8e1fcb3e8cc8e0243b384ed8e752f8",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "60865faee1a5ba6ddb53df01fe33ae9709b02c16",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "6af9d393fff8e82f8c97b3c86204e3b7099999a9",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "5ccd38f5aa04bb9b63817884cbcf6b856605fd27",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3056950ca803037af4929dc28c35657aa520bc5f",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "1b108a3048ed1449223f99c9fe0d71a7201ebf79",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "59cd9246277e3eed9a0a856dc6b7e4366e989a32",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "6ad8660489e3eb497bfc9b067a4167449a7580ad",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "a237ac19da6f55551e59611a46de2f1c0fc35998",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b2adc034f78778559b7a868a774bf200a7a9fc9d",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "da733541f2c6ba911f139a0a23c34184992b2b4f",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "8505d11d164769c3ff6258505fb8ec07953df179",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "a906d00d15cd9eb33f237b17a27f0236d60144ce",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "1bd2b4c42f4c9f4ec1bda802496609b6e9f39f97",
-     "subject": "Merge develop into main for v3.3.0 (formal release)"
-    },
-    {
-     "sha": "aeba0f85f1f6615704323d0161bb02929c87f977",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "191bd6c79832428b9d63f8951b30e45b4f1ad7d6",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "0c0194594a86889ae3f00f1c20ee1ae49f350cb8",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "f4b06964e812101bba5e2154f6da96fd6dd75f06",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "12d76b0dc26f5eedb68966c809e1d9e054564c01",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "1494f62e09029bff960efe7afc58a1c5c0a31f2d",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "4de654db2f58177646deedc692dbfeb8fe5e60b0",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "f64ce0f6cf2b2c6e3fc934a789a39f20e1cfac14",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "2e3e59b6c27b1ae032a1562c05f897d03c191dc0",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "5a93c90ec4a905536e2f531c0f0622251dbe0a35",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "d7ec2866e735661f42197646b101bf3456a37b4a",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "08879f9b9d3e6706a06ac6e45e2622a63bbd5cbd",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "58beb0e92810687dc3c04daa01fb4a5bc8fb8f58",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "b8215db183317c5c8369e8bb7605a40b97ebf25d",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "867683dc1006baf0c1636dd1e9be06fa420ad811",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "c32e4852a98b8bf9de298a0cda1e593287d3f5fc",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "d1c016325123bb207a0003eb4bece72868dbf79d",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "07d4f3465095e30cad1aac7bd2adbb3ca13e7fa8",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "f967241c789e2f4a99b5c2b309f38d14dedfab38",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "6ece96087d12fe6936e807619305efeac16d12fb",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "5ebd32d45a344834638ffbbf4d4872188d2f4f61",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "a4148cc586e0efe3c1c22ef2cc2bc9147a9ca889",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "38a3c4265368d82e009216437ac71f893051beeb",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "ec1a901238ef24a75aa9aa4a4ba3b5270dbd0e19",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "ba3442917652a4995bd0ddca0cf31146ffaa0311",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "e19ee4a272568e60e97969ae4658423cf188971b",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "d89d612b1a099de04aa9c21f71db3a18b1a9d290",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "d126a3776280ac09113a5c47c0330fd5e14f844c",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b840a539984fed4fe4bc2ae1e1be6fc270515597",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "6678b0dd7adb91c473ac10ad5e56b2b0baa3498e",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b0093fbbf4c940bc682efe2c756308e75a4e7428",
-     "subject": "chore(release): 3.0.1+1356"
-    },
-    {
-     "sha": "5cd03d0db44564783f82a1e1ccfd58ecbf6581a2",
-     "subject": "ci(release): formal releases dispatched from main skip the develop sync"
-    },
-    {
-     "sha": "e104123bfe75cb3474f133adb574329323526c9c",
-     "subject": "fix(onboarding): formal builds skip the Fushi review method step and SRS intro"
-    },
-    {
-     "sha": "1e498fbc1dd2fe9c64b479da79fe18eb126fb5e2",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "b7a531ab5005149674ba5fdd09e35b99f343c2d8",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "c43a4b537707e651b1ac737e563072255a391157",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "994114b5a96580ab4f0db0a8b21e073ac1b248dc",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "b9a08c36a00110fa2e6c48ab30582aebf6279cc3",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "dacbda4cb734be3f8c515dcdc0546f7260741483",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+     "sha": "63b95f35857f8f3c9ca1f14a9f6b3f8743b828a9",
+     "subject": "Merge remote-tracking branch 'origin/arch/remove-hidden-design-systems' into integration/arch-merge-2"
     }
    ],
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -624,62 +312,25 @@
    {
     "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
     "subject": "chore(bugs): settle BUG number collisions on d02b183df"
-   },
-   {
-    "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
-    "subject": "Merge remote-tracking branch 'origin/arch/op-task-identity' into integration/arch-merge-4"
-   },
-   {
-    "sha": "5d52590ecdb2d9239ea2ce25874215f9b28ca640",
-    "subject": "Merge remote-tracking branch 'origin/arch/fushidicts-host-test-lib' into integration/arch-merge-4"
-   },
-   {
-    "sha": "f7dc2f16668644648038e732e5efcb7af2c3f4b0",
-    "subject": "fix(merge): admin_tasks_test 不再传已删掉的 p2pAvailable（#4648 与 develop 的交叉红）"
-   },
-   {
-    "sha": "0120ed38aa95de6c828c10689d6277c91149706f",
-    "subject": "Merge remote-tracking branch 'origin/tool/dist-prepare-stall' into integration/arch-merge-4"
-   },
-   {
-    "sha": "3da7738c17597bf3d2909c640e7a95ddf5315f53",
-    "subject": "Merge remote-tracking branch 'origin/arch/ai-stop-during-prepare' into integration/arch-merge-4"
-   },
-   {
-    "sha": "6dee0328bea58d68a5346a6dfd508fff5b693587",
-    "subject": "Merge remote-tracking branch 'origin/arch/native-no-fallback' into integration/arch-merge-4"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290842"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    "state": "none"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+    "state": "none"
    }
   }
  },
  "prs": {
-  "3457": {
-   "number": 3457,
-   "title": "fix(srs): 正式版 RWKV 模型下载失败——改为从自家镜像直接下载权重（BUG-4694）",
-   "author": "hajisensai",
-   "mergedAt": "2026-11-16T05:26:11Z",
-   "additions": 263,
-   "deletions": 78,
-   "labels": []
-  },
   "4645": {
    "number": 4645,
    "title": "chore: 3.4.2 发版分支回合 develop（15 种语言补译 + i18n_sync --set-file + 版本号）",
