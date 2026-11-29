@@ -1,0 +1,17 @@
+## BUG-5633 · 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞
+- **报告**：2026-11-30（审查 wave1e / PR #4679 规则 4 Future 数据流守卫扩面时盘出）
+- **真实性**：✅ 真 bug（同一类，按类登记）。入口的 Future 先经**本文件里一个普通函数 / 方法的返回值**转手，再在兜底 `catch` / `on Object` / `.catchError` 之下被 `await`，原生库加载失败（`Fushi*UnavailableError`）在那里被记日志 / 塞进错误列表后照常往下走，违反「原生库是硬依赖、加载失败不降级」。代表根因：
+  - `fushi/lib/src/models/app_model.dart:4568`：`_warmUpSearchAfterFirstFrame` 的 `catch` 罩住 `lookup(...)` → `runLocalLookup`（词典引擎加载失败只记一条「非致命」日志）；`app_model.dart:12114` 同一入口另一处。
+  - `fushi/lib/src/models/app_model.dart:13065`：`.catchError` 经本文件函数罩住 `FushiDicts.loadPendingAsync`。
+  - `fushi/lib/src/models/dictionary_import_manager.dart:234` / `:590`：逐个导入的 `catch` 罩住 `importFromFile` → `importDictionaryViaFushidicts`，加载失败变成「这本导入失败」。
+  - `fushi/lib/src/sync/font_sync.dart:121` / `:197` / `:227`：`fontAssetNameFor` → `ffcSha256File`，加载失败变成 `report.errors` 里的一行；`fushi/lib/src/utils/misc/update_checker_download.dart:1434`、`packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart:468` 同一入口。
+  - `fushi/lib/src/sync/fushi_server_controller.dart:796` / `:1059`：起服务的总 `catch` 经本文件函数罩住 `FushiDicts.mediaFile`。
+  - `fushi/lib/src/corpus/library_corpus_service.dart:259` / `:336` / `:366` / `:533`（`FushiCorpusIndex.open/attach`、`FushiLyrics.parse` 经 `Isolate.run` 包装函数）。
+  - `fushi/lib/src/media/manga/reader/manga_upscale_controller.dart:270`（`.then(onError:)` 罩住 `FushiComputeUpscale.instance`）。
+  - `packages/fushi_engine/lib/media/video/metadata/anidb_title_catalog.dart:247` / `:293`（`AniDbCatalogBuilderNative.new`）。
+  - `packages/fushi_engine/lib/srs/srs_miner.dart:684`（`SrsIds.ankiNumericId`）。
+  - 机制层根因：`packages/fushi_dictionary/lib/src/engine/engine_isolate.dart:286` / `:305` 把引擎 isolate 里的失败发成 `error.toString()`，宿主侧再构造成 `FushiBackgroundLookupException`——加载失败的**类型**过了 isolate 边界就没了，调用方即使想「只放过业务失败、加载失败照抛」也分不出来。
+- **守卫现状**：`fushi/test/build/native_always_no_fallback_guard_test.dart` 规则 4 只追本文件的局部变量 / 字段 / 集合 / 闭包 / Completer（Future 数据流），**不追本文件普通函数的返回值**（要调用图上的返回值分析，按名字认会把别人的同名成员也算进来）；合成用例 `viaLocalHelper` 钉住「现在不红」。修这张 BUG 时把它挪回红用例，并把函数返回值纳入数据流。
+- **[ ] ① 未修复** — 根本方案（跨模块、改用户可见行为，需拍板）：① 引擎 isolate 回信带错误类别（加载失败 / 业务失败），宿主按类别重建原类型；② 上面各处兜底改成只接业务异常（`on Exception` 或具体类型），加载失败沿调用链抛到各自的总出口（启动专屏 / 页面错误态）；③ 守卫规则 4 纳入本文件函数返回值的数据流。
+- **[ ] ② 未加自动化测试** — 修时每个入口一条「原生库缺失 → 调用方以加载异常结束、不被吞」的行为测试，加守卫红用例 `viaLocalHelper`。
+- **备注**：逐个导入 / 逐个字体这类「一项失败不影响其余」的循环，加载失败时是该整批中止还是保留逐项错误，是产品行为取舍，需维护者拍板。

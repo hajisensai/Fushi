@@ -267,34 +267,83 @@ class _EngineOwner {
 
   /// 串行执行：上一条跑完（含它等待的借用归还）才取下一条。不占队列的只有借出去
   /// 的后台作业与维护扫描本身——它们在各自的 isolate 里跑，回信另发。
+  ///
+  /// **查词优先道**：用户点一个词等的是首个结果，不能排在一整页分词后面（实测 4.8 万
+  /// 字的整页分词期间首个查词结果要等约 140 ms）。两处让查词先跑：
+  ///
+  /// * 取下一条时先取 [_nextLookup]（队列里排在任何控制命令之前的查词）；
+  /// * 批量内容命令（分词 / 匹配长度 / 词频 / 媒体）按 [_kBatchSlice] 切片执行
+  ///   （[_sliced]），片与片之间让出事件循环、把这期间到达的查词跑掉再继续。
+  ///
+  /// 查词只越过内容命令，不越过控制命令（排期 / hold / 释放 / 销毁……）：越过它们会
+  /// 查到旧集合或已释放的句柄。内容命令之间的先后不改变结果（都读同一个已装引擎；
+  /// 跑查词时 `_pending` 一定为空——让它非空的排期是控制命令，不会在批量命令中途执行）。
   Future<void> _pump() async {
     _pumping = true;
     try {
       while (_queue.isNotEmpty) {
-        final _Envelope envelope = _queue.removeFirst();
-        try {
-          final Object? out = await _run(envelope.command);
-          if (out is _Deferred) {
-            unawaited(_replyLater(envelope.id, out.result));
-          } else {
-            _reply(envelope.id, out);
-          }
-        } catch (error, stack) {
-          // 命令的失败（含原生库加载失败）原样发回宿主：在等这条命令的 Future 以
-          // 错误结束。不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
-          _host.send(
-            _Reply(
-              id: envelope.id,
-              error: error.toString(),
-              stack: stack.toString(),
-              isolateName: _isolateName,
-            ),
-          );
-        }
+        await _execute(_nextLookup() ?? _queue.removeFirst());
       }
     } finally {
       _pumping = false;
     }
+  }
+
+  /// 队列里第一条查词，前提是它前面没有控制命令；有就取出返回，否则 null。
+  _Envelope? _nextLookup() {
+    for (final _Envelope envelope in _queue) {
+      if (envelope.command is _ControlCmd) return null;
+      if (envelope.command is _CmdLookup) {
+        _queue.remove(envelope);
+        return envelope;
+      }
+    }
+    return null;
+  }
+
+  /// 执行一条命令并回信。
+  Future<void> _execute(_Envelope envelope) async {
+    try {
+      final Object? out = await _run(envelope.command);
+      if (out is _Deferred) {
+        unawaited(_replyLater(envelope.id, out.result));
+      } else {
+        _reply(envelope.id, out);
+      }
+    } catch (error, stack) {
+      // 命令的失败（含原生库加载失败）原样发回宿主：在等这条命令的 Future 以
+      // 错误结束。不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
+      _host.send(
+        _Reply(
+          id: envelope.id,
+          error: error.toString(),
+          stack: stack.toString(),
+          isolateName: _isolateName,
+        ),
+      );
+    }
+  }
+
+  /// 批量内容命令每跑满这么久就让一次查词。
+  static const Duration _kBatchSlice = Duration(milliseconds: 4);
+
+  /// 对 [items] 逐个求 [each]，每满 [_kBatchSlice] 让出事件循环（让这期间发来的命令
+  /// 进队），再把排在控制命令之前的查词跑掉。单个元素不切（一段文本的分词是一次原生
+  /// 调用），所以让出的粒度是「一个元素」与「4 ms」中较粗的那个。
+  Future<List<T>> _sliced<I, T>(List<I> items, T Function(I item) each) async {
+    final List<T> out = <T>[];
+    final Stopwatch slice = Stopwatch()..start();
+    for (final I item in items) {
+      out.add(each(item));
+      if (slice.elapsed >= _kBatchSlice) {
+        await Future<void>.delayed(Duration.zero);
+        for (_Envelope? e = _nextLookup(); e != null; e = _nextLookup()) {
+          await _execute(e);
+        }
+        slice.reset();
+      }
+    }
+    return out;
   }
 
   Future<void> _replyLater(int id, Future<Object?> result) async {
@@ -406,37 +455,46 @@ class _EngineOwner {
       case _CmdTokenize():
         final FushiDictsEngine? engine = _engine;
         if (engine == null) return null;
-        return <FushiTokenizedText>[
-          for (final String text in command.texts)
-            engine.tokenize(
-              text,
-              scanLength: command.scanLength,
-              withReadings: command.withReadings,
-            ),
-        ];
+        return _sliced<String, FushiTokenizedText>(
+          command.texts,
+          (String text) => engine.tokenize(
+            text,
+            scanLength: command.scanLength,
+            withReadings: command.withReadings,
+          ),
+        );
       case _CmdMatchLengths():
         final FushiDictsEngine? engine = _engine;
-        final Int32List out = Int32List(command.texts.length);
-        if (engine == null) return out;
-        for (int i = 0; i < out.length; i++) {
-          out[i] = engine.matchedLength(
-            command.texts[i],
-            scanLength: command.scanLength,
-          );
-        }
-        return out;
+        if (engine == null) return Int32List(command.texts.length);
+        return _sliced<String, int>(
+          command.texts,
+          (String text) =>
+              engine.matchedLength(text, scanLength: command.scanLength),
+        ).then(Int32List.fromList);
       case _CmdFrequencies(:final List<String> expressions):
         final FushiDictsEngine? engine = _engine;
-        return <List<FushiTermResult>>[
-          for (final String expression in expressions)
-            engine?.queryFrequencies(expression) ?? const <FushiTermResult>[],
-        ];
+        if (engine == null) {
+          return <List<FushiTermResult>>[
+            for (final String _ in expressions) const <FushiTermResult>[],
+          ];
+        }
+        return _sliced<String, List<FushiTermResult>>(
+          expressions,
+          engine.queryFrequencies,
+        );
       case _CmdMedia(:final requests):
         final FushiDictsEngine? engine = _engine;
-        return <TransferableTypedData?>[
-          for (final ({String dictionary, String path}) r in requests)
-            _transferable(engine?.getMediaFile(r.dictionary, r.path)),
-        ];
+        if (engine == null) {
+          return <TransferableTypedData?>[for (final _ in requests) null];
+        }
+        return _sliced<
+          ({String dictionary, String path}),
+          TransferableTypedData?
+        >(
+          requests,
+          (({String dictionary, String path}) r) =>
+              _transferable(engine.getMediaFile(r.dictionary, r.path)),
+        );
       case _CmdBorrowedJob():
         return _lend(command);
       case _CmdMaintain():

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -108,7 +109,12 @@ void main() {
         inner: backend,
         store: store,
         payloadBuilder: ForwardedMinePayloadBuilder(
-          dictMediaLoader: (String d, String p) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
         ),
         openUrl: (Uri uri) async {
           opened.add(uri);

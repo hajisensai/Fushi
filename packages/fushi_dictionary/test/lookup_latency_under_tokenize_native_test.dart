@@ -11,8 +11,12 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 /// 「查词排在一条大分词命令后面」的等待。
 ///
 /// 可重复：同一份合成词典、同一段文本、同样的发起顺序，打印各轮的毫秒数（`[bench]` 行）。
-/// 断言只钉住「查词结果是对的」与「量到了并发」，数字本身写进 PR 正文 / 文件头，不设阈值
-/// （机器忙时会抖，带阈值的用例会假红）。
+/// 数字本身写进 PR 正文，不设毫秒阈值（机器忙时会抖，带阈值的用例会假红）；行为上钉住
+/// 查词优先道（`_EngineOwner._pump` / `_sliced`）：分词进行中发出的查词**先于**那次分词
+/// 完成回来。
+///
+/// 实测（2026-11-30，dist worker，4.8 万字 / 200 段整页）：没有优先道时整页分词约 145 ms，
+/// 期间首个查词结果要等 138～144 ms（排在整条分词命令后面）。
 ///
 /// fushidicts_ffi 动态库是硬依赖（native/crates.json：host_test_lib），缺库直接失败、不 skip。
 void main() {
@@ -118,9 +122,16 @@ void main() {
       final Future<List<FushiTokenizedText>?> tokenizing = FushiDicts.tokenize(
         page,
       );
+      bool tokenizeDone = false;
+      unawaited(tokenizing.then((_) => tokenizeDone = true));
       final FushiLookupOutcome? r = await FushiDicts.lookup(request());
       underTokenize.add(w.elapsedMilliseconds);
       expect(r?.result?.entries, isNotEmpty);
+      expect(
+        tokenizeDone,
+        isFalse,
+        reason: 'the lookup must not wait behind the whole page tokenize',
+      );
       expect((await tokenizing)!, hasLength(page.length));
     }
     final int chars = page.fold<int>(0, (int n, String s) => n + s.length);

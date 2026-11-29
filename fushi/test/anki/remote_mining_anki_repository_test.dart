@@ -162,7 +162,12 @@ void main() {
         final repo = RemoteMiningAnkiRepository(
           local: _FakeLocal(),
           client: sender,
-          dictMediaLoader: (String dictionary, String path) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
           fileByteLoader: (String path) async {
             paths.add(path);
             return Uint8List.fromList(<int>[1, 2, 3]);
@@ -198,8 +203,12 @@ void main() {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
         local: _FakeLocal(),
         client: sender,
-        dictMediaLoader: (String dict, String path) =>
-            Uint8List.fromList(<int>[9, 9]),
+        dictMediaLoader:
+            (List<({String dictionary, String path})> requests) async =>
+                <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    Uint8List.fromList(<int>[9, 9]),
+                ],
         fileByteLoader: (String path) async => path.contains('cover')
             ? Uint8List.fromList(<int>[1])
             : Uint8List.fromList(<int>[2]),
@@ -258,7 +267,12 @@ void main() {
         local: _FakeLocal(),
         client: sender,
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       await repo.mineEntry(
@@ -287,7 +301,12 @@ void main() {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
         local: _FakeLocal(),
         client: sender,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
         fileByteLoader: (String p) async => null,
       );
       await repo.mineEntry(
@@ -306,7 +325,12 @@ void main() {
           local: _FakeLocal(),
           client: _FakeSender(resp),
           fileByteLoader: (String p) async => null,
-          dictMediaLoader: (String d, String p) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
         );
         final MineOutcome o = await repo.mineEntry(
           rawPayloadJson: '{}',
@@ -342,7 +366,12 @@ void main() {
           'errorCode': AnkiErrorCode.connectionRefused,
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -370,7 +399,12 @@ void main() {
           'errorCode': AnkiErrorCode.srsNeedsMigration,
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -396,7 +430,12 @@ void main() {
         local: _FakeLocal(),
         client: _FakeSender(null),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -422,7 +461,12 @@ void main() {
         local: _FakeLocal(),
         client: _FakeSender(null, refuse: true),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -479,7 +523,12 @@ void main() {
           'deckName': 'HostDeck',
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -503,7 +552,13 @@ void main() {
             ),
             client: _FakeSender(response),
             fileByteLoader: (String p) async => null,
-            dictMediaLoader: (String d, String p) => null,
+            dictMediaLoader:
+                (
+                  List<({String dictionary, String path})> requests,
+                ) async => <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    null,
+                ],
             targetResetNotice: () => 'Save to was reset.',
           ).mineEntry(
             rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -542,7 +597,12 @@ void main() {
         ),
         client: _FakeSender(<String, dynamic>{'result': 'success'}),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -557,7 +617,12 @@ void main() {
         local: _FakeLocal(),
         client: _FakeSender(null, throwAuth: true),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: '{}',

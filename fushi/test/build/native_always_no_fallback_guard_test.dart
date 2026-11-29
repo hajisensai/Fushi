@@ -46,8 +46,11 @@ import '../helpers/source_guard.dart';
 ///    在不在 `try` 里无关——所以「碰到入口」按数据流算（[_Carriers]）：`try` 体 / 接收者链直接引用了
 ///    入口，或读了本文件里装着入口产出值的名字——局部变量、字段（`this.x`）、顶层变量、集合元素
 ///    （`xs.add(f)` 后的 `xs`、`for (f in xs)` 的 `f`）、`Completer.complete(f)` 的 completer、闭包
-///    （调用它得到的 Future）、本文件里返回 Future / Stream 并产出入口值的函数。存进去的是 `await`
-///    之后的完成值不算（失败已在那个 `await` 处抛出）。
+///    （调用它得到的 Future）。存进去的是 `await` 之后的完成值不算（失败已在那个 `await` 处抛出）。
+///    本文件里经一个普通函数 / 方法转手（`Future<X> _split(t) => Entry.words(t)` 后
+///    `try { await _split(t); } catch (_) {}`）不在这里追：那要做调用图上的返回值分析，按名字认
+///    会把同名的别人的成员（`other.startIfEnabled()`）也算进来；这一类登记为 BUG-5633，由行为测试
+///    与那张 BUG 的盘点守住。
 ///
 ///    表达式形态的错误处理一视同仁：`<接收者>.catchError(h)`、`.then(…, onError: h)`、
 ///    `.onError<E>(h)`、`.handleError(h)`（含 `?.` / 级联）里，接收者链就是 `try` 体，处理函数 `h`
@@ -2117,14 +2120,6 @@ Future<void> elementOfCollection(List<String> texts) async {
     await f.catchError((Object _) => <String>[]);
   }
 }
-Future<List<String>> _split(String text) => DemoService.words(text);
-Future<List<String>> viaLocalHelper(String text) async {
-  try {
-    return await _split(text);
-  } catch (_) {
-    return <String>[text];
-  }
-}
 Future<int> viaThenChain(String text) async {
   final Future<List<String>> a = DemoService.words(text);
   final Future<int> b = a.then((List<String> w) => w.length);
@@ -2161,16 +2156,17 @@ class ThisWriter {
 ''',
         });
         expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          // 按出现顺序：localThenCatchError、localThenTry、FieldHolder、collected、viaClosure、
+          // elementOfCollection、viaThenChain、CacheHolder、viaCompleter、ThisWriter。
+          '4 .catchError 罩住 DemoService.words',
           '4 on Object 罩住 DemoService.words',
           '4 catch 罩住 DemoService.words',
           '4 catch 罩住 DemoService.words',
           '4 on Error 罩住 DemoService.words',
-          '4 catch 罩住 DemoService.words',
+          '4 .catchError 罩住 DemoService.words',
           '4 on Object 罩住 DemoService.words',
-          '4 catch 罩住 DemoService.words',
-          '4 .catchError 罩住 DemoService.words',
-          '4 .catchError 罩住 DemoService.words',
           '4 .onError 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
           '4 .then(onError:) 罩住 DemoService.words',
         ]);
       },
@@ -2211,6 +2207,16 @@ Future<List<String>> other(Future<List<String>> pending) async {
     return await pending;
   } catch (_) {
     return <String>[];
+  }
+}
+// 分析边界（BUG-5633）：经本文件普通函数的返回值转手不追，这里钉住「现在不红」，收掉那张 BUG
+// 时把它挪回上面的红用例。
+Future<List<String>> _split(String text) => DemoService.words(text);
+Future<List<String>> viaLocalHelper(String text) async {
+  try {
+    return await _split(text);
+  } catch (_) {
+    return <String>[text];
   }
 }
 class Resetter {
@@ -4006,6 +4012,14 @@ final class _Entries {
 
   /// 同 [refs]，返回引用到的第一个入口（`类.成员` / 顶层名）；没有返回 null。
   String? firstRef(String text, String file, String? container) {
+    for (final String key in refsIn(text, file, container)) {
+      return key;
+    }
+    return null;
+  }
+
+  /// [text] 里按出现顺序引用到的每个入口（`类.成员` / 顶层名）。
+  Iterable<String> refsIn(String text, String file, String? container) sync* {
     final Set<String>? privates = _privates[file];
     final Set<String>? own = container == null ? null : _members[container];
     for (final RegExpMatch m in _identifier.allMatches(text)) {
@@ -4015,7 +4029,8 @@ final class _Entries {
         final Match? first = _thenMember.matchAsPrefix(text, m.end);
         final String? member = first?.group(1);
         if (member != null && member != 'new' && members.contains(member)) {
-          return '$id.$member';
+          yield '$id.$member';
+          continue;
         }
         // `类.单例.成员`：经类自己的静态 getter 取到实例再调
         // （`_EngineClient.instance.content(`）。
@@ -4024,12 +4039,14 @@ final class _Entries {
               .matchAsPrefix(text, first.end)
               ?.group(1);
           if (via != null && via != 'new' && members.contains(via)) {
-            return '$id.$via';
+            yield '$id.$via';
+            continue;
           }
         }
         if (members.contains('new') &&
             _thenCall.matchAsPrefix(text, m.end) != null) {
-          return '$id.new';
+          yield '$id.new';
+          continue;
         }
       }
       final bool private = privates != null && privates.contains(id);
@@ -4040,10 +4057,9 @@ final class _Entries {
         continue;
       }
       if (private || _thenColon.matchAsPrefix(text, m.end) == null) {
-        return private || public ? id : '$container.$id';
+        yield private || public ? id : '$container.$id';
       }
     }
-    return null;
   }
 }
 
@@ -4409,8 +4425,15 @@ final class _Scan {
 
     // 库 [c] 的入口产出的值在 [file] 里流进了哪些名字（规则 4 的 Future 数据流，[_Carriers]）。
     final Map<(String, int), _Carriers> carriers = <(String, int), _Carriers>{};
+    // 声明为异步（返回 Future / FutureOr / Stream，或体前写着 `async`）的声明：它们产出的值在
+    // `await` 之前还没把加载失败抛出来。
+    final Set<String> asyncKeys = <String>{
+      for (final _Parsed f in parsed.values)
+        for (final _Unit u in f.units)
+          if (_Carriers.isAsync(u)) u.key,
+    };
     _Carriers carriersOf(_Parsed file, int c) =>
-        carriers[(file.file, c)] ??= _Carriers.of(file, reachBy[c]);
+        carriers[(file.file, c)] ??= _Carriers.of(file, reachBy[c], asyncKeys);
     // [text]（文件下标 [offset] 起，在 [container] 里）碰到了库 [c] 的入口：直接引用，或读了装着它
     // 产出值的名字。返回那个入口。
     String? refBy(
@@ -4956,12 +4979,17 @@ final class _CarrierSite {
     this.valueStart,
     this.valueEnd, {
     required this.viaThis,
+    this.type,
   });
 
   final String name;
   final int at;
   final int valueStart;
   final int valueEnd;
+
+  /// 这一处同时是声明时写下的类型：`final Future<X> f = …` 的 `Future<X>`；`final f = …` /
+  /// `var f = …` 为空串（没写，按值推）；不是声明（`f = …`、`xs.add(…)`）为 null。
+  final String? type;
 
   /// 写成 `this.name`：一定是字段。
   final bool viaThis;
@@ -4991,6 +5019,7 @@ List<_CarrierSite> _carrierSites(_Parsed file) {
         m.end,
         _expressionEnd(code, m.end),
         viaThis: m[1] != null,
+        type: m[1] != null ? null : _declaredTypeBefore(code, m.start),
       ),
     );
   }
@@ -5005,33 +5034,88 @@ List<_CarrierSite> _carrierSites(_Parsed file) {
     final int open = code.indexOf('(', m.start);
     final int close = _matchParen(code, open);
     if (close < 0) continue;
-    out.add(_CarrierSite(m[2]!, m.start, m.end, close, viaThis: false));
+    out.add(
+      _CarrierSite(
+        m[2]!,
+        m.start,
+        m.end,
+        close,
+        viaThis: false,
+        type: _declaredTypeBefore(code, m.start + m[0]!.lastIndexOf(m[2]!)),
+      ),
+    );
   }
   return out;
 }
 
+/// [at] 处的名字若是在声明它（前面是类型或 `final` / `var` / `late` / `const`），返回写下的类型
+/// （没写类型为空串）；不是声明返回 null。
+String? _declaredTypeBefore(String code, int at) {
+  int i = _skipSpaceBack(code, at - 1);
+  if (i < 0) return null;
+  final String c = code[i];
+  if (!(c == '>' || c == '?' || c == ')' || _wordChar.hasMatch(c))) {
+    return null;
+  }
+  // 往回到语句 / 形参的边界（深度 0 的 `;` `{` `}` `(` `,`）。
+  int depth = 0;
+  int j = i;
+  for (; j >= 0; j--) {
+    final String d = code[j];
+    if (d == '>' || d == ')' || d == ']') {
+      depth++;
+    } else if (d == '<' || d == '(' || d == '[') {
+      if (depth == 0) break;
+      depth--;
+    } else if (depth == 0 && (d == ';' || d == '{' || d == '}' || d == ',')) {
+      break;
+    }
+  }
+  final String head = code
+      .substring(j + 1, i + 1)
+      .replaceAll(
+        RegExp(r'\b(?:final|var|late|const|static|covariant|required)\b'),
+        ' ',
+      )
+      .trim();
+  final String raw = code.substring(j + 1, i + 1);
+  if (head.isEmpty) {
+    return RegExp(r'\b(?:final|var|late|const)\b').hasMatch(raw) ? '' : null;
+  }
+  // 前面是一个表达式（`return x`、`a + b`、`await x`）而不是类型：只有标识符、类型实参、
+  // `?`、`.`、函数类型才是类型。
+  if (RegExp(
+        r'\b(?:return|await|yield|throw|case|in|is|as|if|else)\b',
+      ).hasMatch(head) ||
+      RegExp(r'[=+\-*/%!&|^~:]').hasMatch(head.replaceAll('?', ''))) {
+    return null;
+  }
+  return head;
+}
+
+/// 能装着「还没抛出来的加载失败」的类型：Future / FutureOr / Stream / Completer，含函数类型的
+/// 返回值、集合的元素类型。
+final RegExp _asyncCarrierType = RegExp(
+  r'\b(?:Future|FutureOr|Stream|Completer)\b',
+);
+
 /// 异步入口产出的值存在哪些名字里（每个库、每个文件各算一份）。
 ///
-/// 不变式（规则 4）：**一个库的加载入口产出的值，不论直接写在 `try` 体 / 接收者链里，还是先流进
-/// 本文件的局部变量、字段、集合元素、闭包返回值、返回 Future / Stream 的函数，都不得在一个吞掉
-/// 加载异常的兜底处理块之下被 `await` / 处理。** 这里把「流进去」算成一组名字：
+/// 不变式（规则 4）：**一个库的异步入口产出的 Future，不论直接写在 `try` 体 / 接收者链里，还是先
+/// 流进本文件的局部变量、字段、集合元素、闭包返回值，都不得在一个吞掉加载异常的兜底处理块之下被
+/// `await` / 处理。** 这里把「流进去」算成一组名字：
 ///
-/// - **本文件的异步函数**：声明类型是 `Future` / `FutureOr` / `Stream`（或体前写着 `async`），体里
-///   引用了入口或别的这类函数——调用它得到的 Future 带着同一次加载失败；
 /// - **变量 / 字段 / 集合**：写入的值（[_CarrierSite]）引用了入口或已经装着它的名字。写入的值以
 ///   `await` 开头时存的是完成值（加载失败已在那个 `await` 处抛出），不算；写入的是闭包时，闭包体
 ///   引用了就算（调用它得到的 Future 带着它）。局部变量的作用域是所在的声明，字段（`this.x`、
 ///   类里声明的同名字段）是整个类，顶层变量是整个文件；`for (x in xs)` 的循环变量随 `xs`。
 ///
-/// 看不见的：值经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
+/// 看不见的：值经本文件普通函数的返回值转手（BUG-5633，见规则 4）、经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
 /// 普通函数返回入口的 Future——包里的服务转发由「转交层」闭包认）、注入的闭包字段（构造时传进来的
 /// `Future<…> Function(…)`）、经 `Completer.complete(入口的 Future)` 之外的间接容器（`Map` 的
 /// `entries`、记录字段）。这几类由行为测试守住（见文件头「看不见的」）。
 final class _Carriers {
-  _Carriers._(this._functions, this._origins);
-
-  /// 本文件里带着入口的异步函数（按 [_Entries] 的引用方式认）。
-  final _Entries _functions;
+  _Carriers._(this._origins);
 
   /// 键（[_Entries.firstRef] 的返回值 / 名字）→ 它带着的那个入口。
   final Map<String, String> _origins;
@@ -5041,28 +5125,17 @@ final class _Carriers {
   static final RegExp _asyncType = RegExp(r'\b(?:Future|FutureOr|Stream)\b');
   static final RegExp _asyncBody = RegExp(r'\)\s*async\b');
 
-  static _Carriers of(_Parsed file, _Entries reach) {
-    final _Carriers out = _Carriers._(_Entries(), <String, String>{});
-    // 1. 本文件的异步函数（到不动点）。
-    bool grew = true;
-    while (grew) {
-      grew = false;
-      for (final _Unit u in file.units) {
-        if (u.isField || out._origins.containsKey(u.key)) continue;
-        if (!_asyncType.hasMatch(u.type) && !_asyncBody.hasMatch(u.text)) {
-          continue;
-        }
-        final String? origin = out._entryRef(file, reach, u.text, u.container);
-        if (origin == null) continue;
-        out._functions.add(u);
-        out._origins[u.key] = origin;
-        grew = true;
-      }
-    }
-    // 2. 变量 / 字段 / 集合（到不动点）。
+  /// [u] 是异步声明：返回 Future / FutureOr / Stream，或体前写着 `async`。
+  static bool isAsync(_Unit u) =>
+      !u.isField &&
+      (_asyncType.hasMatch(u.type) || _asyncBody.hasMatch(u.text));
+
+  static _Carriers of(_Parsed file, _Entries reach, Set<String> asyncKeys) {
+    final _Carriers out = _Carriers._(<String, String>{});
+    // 变量 / 字段 / 集合（到不动点：`final b = a;` 之后的 `b` 也算）。
     final List<_CarrierSite> sites = file.carrierSites;
     final Set<int> taken = <int>{};
-    grew = true;
+    bool grew = true;
     while (grew) {
       grew = false;
       for (int i = 0; i < sites.length; i++) {
@@ -5074,9 +5147,23 @@ final class _Carriers {
         final bool closure = _closureStart.hasMatch(value);
         if (!closure && value.startsWith('await')) continue;
         final String? container = file.containerAt(site.at);
-        final String? origin =
-            out._entryRef(file, reach, value, container) ??
-            out._nameRef(value, site.valueStart);
+        // 名字的静态类型（声明处写下的，或同一作用域里那个名字的声明）：写了类型就按类型认——
+        // 不是 Future / Stream / Completer（或它们的函数类型 / 集合）的名字装不住没抛出来的加载
+        // 失败（`final Controller c = Controller(onWords: words)` 存的是对象，不是那个 Future）。
+        final String? declared = _declaredType(file, sites, site);
+        if (declared != null &&
+            declared.isNotEmpty &&
+            !_asyncCarrierType.hasMatch(declared)) {
+          continue;
+        }
+        // 存的是闭包：调用它时同步、异步的加载失败都会出来，引用任何入口都算。存的是值：只有
+        // 异步入口的值（还没 await 的 Future / Stream）带着没抛出来的加载失败——同步入口在
+        // 这里已经抛了。
+        final String? origin = closure
+            ? reach.firstRef(value, file.file, container) ??
+                  out._nameRef(value, site.valueStart)
+            : _asyncRef(file, reach, value, container, asyncKeys) ??
+                  out._nameRef(value, site.valueStart);
         if (origin == null) continue;
         taken.add(i);
         final (int start, int end) = _scopeOf(file, site);
@@ -5088,17 +5175,18 @@ final class _Carriers {
     return out;
   }
 
-  /// [text] 引用了入口或本文件带着入口的异步函数：返回那个入口。
-  String? _entryRef(
+  /// [text] 引用了一个异步入口（声明返回 Future / FutureOr / Stream 或带 `async`）：返回它。
+  static String? _asyncRef(
     _Parsed file,
     _Entries reach,
     String text,
     String? container,
+    Set<String> asyncKeys,
   ) {
-    final String? direct = reach.firstRef(text, file.file, container);
-    if (direct != null) return direct;
-    final String? local = _functions.firstRef(text, file.file, container);
-    return local == null ? null : _origins[local];
+    for (final String key in reach.refsIn(text, file.file, container)) {
+      if (asyncKeys.contains(key)) return key;
+    }
+    return null;
   }
 
   /// [text]（从文件下标 [offset] 起）读了一个装着入口产出值的名字：返回那个入口。写它（`x = …`）、
@@ -5137,14 +5225,46 @@ final class _Carriers {
     return null;
   }
 
-  /// 同 [_entryRef]，再加装着入口产出值的名字。
+  /// [text] 直接引用了入口，或读了装着入口产出值的名字：返回那个入口。
   String? firstRef(
     _Parsed file,
     _Entries reach,
     String text,
     int offset,
     String? container,
-  ) => _entryRef(file, reach, text, container) ?? _nameRef(text, offset);
+  ) => reach.firstRef(text, file.file, container) ?? _nameRef(text, offset);
+
+  /// [site] 写入的那个名字的静态类型：这一处就是声明时用它；否则找字段 / 顶层变量的声明类型，
+  /// 再找同一个声明（函数）里同名的那个声明。没写类型为空串，找不到为 null（按值推）。
+  static String? _declaredType(
+    _Parsed file,
+    List<_CarrierSite> sites,
+    _CarrierSite site,
+  ) {
+    if (site.type != null) return site.type;
+    final _Container? owner = file.containerOf(site.at);
+    for (final _Unit u in file.units) {
+      if (!u.isField || u.name != site.name) continue;
+      if (u.container == owner?.name || u.container == null) return u.type;
+    }
+    final _Unit? unit = file.unitAt(site.at);
+    if (unit == null) return null;
+    for (final _CarrierSite other in sites) {
+      if (other.name == site.name &&
+          other.type != null &&
+          other.at >= unit.start &&
+          other.at < unit.end) {
+        return other.type;
+      }
+    }
+    // 形参：`(Future<X> pending)` / `{List<Future<X>> all}`。
+    final int brace = unit.text.indexOf('{');
+    final String header = brace < 0 ? unit.text : unit.text.substring(0, brace);
+    final RegExpMatch? param = RegExp(
+      '([A-Za-z_\$][\\w\$<>?,. ]*?)\\s+${RegExp.escape(site.name)}\\s*[,)}\\]=]',
+    ).firstMatch(header);
+    return param?.group(1)?.trim();
+  }
 
   static (int, int) _scopeOf(_Parsed file, _CarrierSite site) {
     final _Container? owner = file.containerOf(site.at);

@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FushiComputeUnavailableError;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -213,6 +215,44 @@ void main() {
     expect(job.state, MangaOcrHostJobState.done);
     return job;
   }
+
+  group('content hash failure', () {
+    test('a hash library load failure fails the upload instead of being '
+        'swallowed into "no content cache"', () async {
+      final FushiComputeUnavailableError injected =
+          FushiComputeUnavailableError('fushi_compute missing');
+      final MangaOcrHostJobManager manager = MangaOcrHostJobManager(
+        service: _SigningService(),
+        jobRoot: jobRoot(),
+        contentHasher: (String path) async => throw injected,
+      );
+      final MangaOcrHostJob job = manager.createJob(volumeTitle: 'H');
+      await expectLater(
+        manager.uploadPage(job, name: 'p1.jpg', bytes: <int>[1]),
+        throwsA(same(injected)),
+      );
+      expect(job.pageHashes, isEmpty);
+    });
+
+    test(
+      'a read failure of the staged page only skips the content cache',
+      () async {
+        final MangaOcrHostJobManager manager = MangaOcrHostJobManager(
+          service: _SigningService(),
+          jobRoot: jobRoot(),
+          contentHasher: (String path) async =>
+              throw FileSystemException('gone', path),
+        );
+        final MangaOcrHostJob job = manager.createJob(volumeTitle: 'H');
+        expect(
+          await manager.uploadPage(job, name: 'p1.jpg', bytes: <int>[1]),
+          isNull,
+        );
+        expect(job.uploadedNames, contains('p1.jpg'));
+        expect(job.pageHashes, isEmpty);
+      },
+    );
+  });
 
   test('legacy run fills the content cache; a renamed volume with the same '
       'content uploads nothing and runs no OCR', () async {

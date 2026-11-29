@@ -15,6 +15,7 @@
 // 「服务端先升级，客户端还是旧版本」在 packages/fushi_server/test/server_srs_generation_e2e_test.dart（真 HeadlessHost）。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,7 +221,12 @@ void main() {
       local: _NoLocalAnki(),
       client: FushiRemoteMiningClient(repo: repo),
       fileByteLoader: (String path) async => null,
-      dictMediaLoader: (String dict, String path) => null,
+      dictMediaLoader:
+          (
+            List<({String dictionary, String path})> requests,
+          ) async => <Uint8List?>[
+            for (final ({String dictionary, String path}) _ in requests) null,
+          ],
     );
     String payload(String w) =>
         jsonEncode(<String, String>{'expression': w, 'reading': ''});
@@ -253,7 +259,13 @@ void main() {
           inner: _QueueUndelivered(remote),
           store: queue,
           payloadBuilder: ForwardedMinePayloadBuilder(
-            dictMediaLoader: (String dict, String path) => null,
+            dictMediaLoader:
+                (
+                  List<({String dictionary, String path})> requests,
+                ) async => <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    null,
+                ],
           ),
         ).mineEntry(
           rawPayloadJson: payload(word),
