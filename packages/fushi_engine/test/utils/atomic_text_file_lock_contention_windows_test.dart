@@ -12,9 +12,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show kScratchRootDirectoryName;
-import 'package:fushi_engine/foundation/storage_area.dart'
-    show EngineStorageArea;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -132,11 +129,7 @@ void main() {
     );
     // 锁文件确实是私有目录里的那一份（被删的也是它）；它要么不在、要么 0 字节。
     final File lock = File(
-      p.join(
-        privateTemp.path,
-        kScratchRootDirectoryName,
-        EngineStorageArea.atomicWriteReplaceLock.relativePath,
-      ),
+      p.join(privateTemp.path, kAtomicWriteReplaceLockFileName),
     );
     if (lock.existsSync()) expect(lock.lengthSync(), 0);
   }, timeout: const Timeout(Duration(minutes: 3)));
