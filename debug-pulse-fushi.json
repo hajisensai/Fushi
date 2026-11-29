@@ -1,12 +1,66 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-28T23:20:59Z",
+ "generatedAt": "2026-11-29T00:02:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
   "seq": 33260
  },
  "builds": [
+  {
+   "seq": 33260,
+   "version": "3.4.2",
+   "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
+   "unknown": false,
+   "publishedAt": "2026-11-29T00:02:12Z",
+   "testflight": false,
+   "baseSeq": 33203,
+   "prs": [],
+   "direct": [
+    {
+     "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-3"
+    },
+    {
+     "sha": "b5d1f7b9bf01010f7410d83c80a3a86120c77597",
+     "subject": "fix(merge): 第三批集成的交叉红——续传目录取根经 whileOpen、纯 Dart 测试换 package:test、测试跟上已删的 designSystem 参数、lint 账本按已迁走的旧写法调低"
+    },
+    {
+     "sha": "51dad0e58847e3edfea2a8effc7d36cc1116e73e",
+     "subject": "Merge remote-tracking branch 'origin/arch/analyzer-lints' into integration/arch-merge-3"
+    },
+    {
+     "sha": "3cf2a039e63d854328768d09ff162ba5ceff3adb",
+     "subject": "Merge remote-tracking branch 'origin/arch/ai-send-outcome-consumers' into integration/arch-merge-3"
+    },
+    {
+     "sha": "22d79f29d79c1a1b2379038a02a599c35c823a59",
+     "subject": "Merge remote-tracking branch 'origin/arch/storage-support-areas' into integration/arch-merge-3"
+    },
+    {
+     "sha": "712f02b75da4d387fbf31af3acb95acc7ec5acea",
+     "subject": "Merge remote-tracking branch 'origin/arch/scrape-notfound-vs-unconfigured' into integration/arch-merge-3"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+    },
+    "ios": {
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
+    }
+   }
+  },
   {
    "seq": 33203,
    "version": "3.4.2",
@@ -498,7 +552,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46174020255"
     },
     "windows": {
      "state": "ok"
@@ -592,56 +647,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
-  "headSeq": 33260,
-  "prs": [],
-  "direct": [
-   {
-    "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
-    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-3"
-   },
-   {
-    "sha": "b5d1f7b9bf01010f7410d83c80a3a86120c77597",
-    "subject": "fix(merge): 第三批集成的交叉红——续传目录取根经 whileOpen、纯 Dart 测试换 package:test、测试跟上已删的 designSystem 参数、lint 账本按已迁走的旧写法调低"
-   },
-   {
-    "sha": "51dad0e58847e3edfea2a8effc7d36cc1116e73e",
-    "subject": "Merge remote-tracking branch 'origin/arch/analyzer-lints' into integration/arch-merge-3"
-   },
-   {
-    "sha": "3cf2a039e63d854328768d09ff162ba5ceff3adb",
-    "subject": "Merge remote-tracking branch 'origin/arch/ai-send-outcome-consumers' into integration/arch-merge-3"
-   },
-   {
-    "sha": "22d79f29d79c1a1b2379038a02a599c35c823a59",
-    "subject": "Merge remote-tracking branch 'origin/arch/storage-support-areas' into integration/arch-merge-3"
-   },
-   {
-    "sha": "712f02b75da4d387fbf31af3acb95acc7ec5acea",
-    "subject": "Merge remote-tracking branch 'origin/arch/scrape-notfound-vs-unconfigured' into integration/arch-merge-3"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662889"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
-   },
-   "macos": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/46197662842"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "3457": {
    "number": 3457,
