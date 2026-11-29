@@ -110,7 +110,7 @@ void main() {
     });
 
     test('空句 → 空表', () {
-      expect(buildSubtitleSweepTokens(''), isEmpty);
+      expect(buildSubtitleSweepTokens('', words: const <String>[]), isEmpty);
     });
 
     test('空词被跳过，且不推进下标', () {
