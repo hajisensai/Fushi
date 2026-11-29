@@ -11,6 +11,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FushiComputeUnavailableError;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart';
@@ -831,6 +833,14 @@ class SrsMiner with AnkiNoteComposer {
         deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );
+    } on FushiFsrsUnavailableError {
+      // fushi_fsrs 是硬依赖：加载不了是部署缺陷，不换成「这张没制成」。
+      rethrow;
+    } on SrsCoreUnavailableError {
+      rethrow;
+    } on FushiComputeUnavailableError {
+      // 笔记的数字 id（SrsIds.ankiNumericId）走 fushi_compute：同样是硬依赖。
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',

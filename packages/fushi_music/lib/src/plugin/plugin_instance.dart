@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../fushi_music_library.dart';
 import 'plugin_ffi.dart';
 import 'plugin_models.dart';
 import 'plugin_net_guard.dart';
@@ -318,6 +319,9 @@ class MusicPluginInstance implements MusicPluginRuntime {
             .step(_handle, ops, TransferableTypedData.fromList(chunks));
         _consume(r.out, r.blob);
       }
+    } on FushiMusicUnavailableError {
+      // fushi_music 是硬依赖：加载不了是部署缺陷，不换成「这个插件出错停下」。
+      rethrow;
     } catch (e) {
       _die('插件运行时出错：$e');
     } finally {
@@ -404,6 +408,9 @@ class MusicPluginInstance implements MusicPluginRuntime {
       if (value case final Map<String, Object?> v) {
         if (v.remove('body') case final Uint8List body) op[_kBodyBytes] = body;
       }
+    } on FushiMusicUnavailableError {
+      // 同上：加载失败不当成「这次宿主调用失败」交回插件。
+      rethrow;
     } catch (e) {
       op = <String, Object?>{
         'op': 'complete',

@@ -39,7 +39,15 @@ import '../helpers/source_guard.dart';
 ///    触发加载的成员如 `FushiDicts.probeDictContent()` 这类探针、发给引擎 isolate 的命令，一视同仁），它的裸 `catch` /
 ///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
 ///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
-///    失败，把会触发加载的那一句放到 `try` 外面。
+///    失败，把会触发加载的那一句放到 `try` 外面，或只接业务异常（`on Exception`：加载异常全是
+///    `Error`）。
+///
+///    表达式形态的错误处理一视同仁：`<接收者>.catchError(h)`、`.then(…, onError: h)`、
+///    `.onError<E>(h)`、`.handleError(h)`（含 `?.` / 级联）里，接收者链就是 `try` 体，处理函数 `h`
+///    就是处理块（[_ExpressionHandler]）。`h` 正常返回（`=> <String>[text]`、`return null;`、走到
+///    底）就是把失败换成了完成值；它得抛出，或把这次的异常交给错误通道后不带值地结束。`h` 不是
+///    闭包时只认「它本身就是错误通道」（`completer.completeError`），别的 tear-off 看不见体，当作
+///    没传出去。`onError<E>` 的 `E` 与 `on E` 同口径（点名加载异常归规则 3，不相干的类型不算）。
 /// 5. **不靠类型测试分流**：`is <加载异常>` / `is! <加载异常>` / `runtimeType ==`、`!=` 只能是某个
 ///    `if` 的条件，并且从那个 `if` 起加载异常这条路径一定传出去；`as <加载异常>`、模式匹配、不在
 ///    `if` 条件里的测试（`final ok = e is! X;`、三目）一律红，没有按字样放行的例外。跨 isolate 的
@@ -77,15 +85,16 @@ import '../helpers/source_guard.dart';
 ///
 /// 看不见的：
 ///
-/// - 经闭包参数、接口实例方法、`.then(onError:)` 这类运行期才连上的调用链（例如把「起 P2P 端点」当
-///   回调传进串行队列再统一兜底）。那一类靠行为测试钉住，见 `test/sync/server_p2p_lifecycle_test.dart`
-///   的「原生库加载失败」组。
+/// - 经闭包参数、接口实例方法这类运行期才连上的调用链（例如把「起 P2P 端点」当回调传进串行队列再
+///   统一兜底，或把引擎命令注入成 `Future<…> Function(…)` 字段再在 `try` 里调）。那一类靠行为测试
+///   钉住，见 `test/sync/server_p2p_lifecycle_test.dart` 的「原生库加载失败」组、
+///   `test/sync/texthooker_word_cache_test.dart` 的「分词失败不吞」。
 /// - 句柄以可空的**形参 / 字段 / 局部变量**出现（`{FushiFsrs? library}`、`static FushiP2p? _default`）。
 ///   这个写法在全仓有一百多处，几乎全是「没给就用共享实例」（`library ?? FushiFsrs.instance`）和私有
 ///   缓存槽，与「null = 没加载上」同形，按句法分不开；后者要成立，必须先有一个把加载失败变成 null 的
 ///   地方，那正是规则 1 / 2 / 4 挡的。
-/// - 表达式内部的控制流（`x ?? (throw e)`、`cond ? throw e : null`、`catchError` / `onError` 链）：
-///   只看语句。它们只会让守卫更严（没看见的 `throw` 当作没传出去），不会放过降级。
+/// - 处理块里表达式内部的控制流（`x ?? (throw e)`、`cond ? throw e : null`）：只看语句，没看见的
+///   `throw` 当作没传出去（偏严）。Future / Stream 链上的错误处理函数不在此列，见规则 4。
 /// - 「通道」按成员名认（`.send` / `.completeError` / `FlutterError.reportError`），不做类型推断：一个
 ///   恰好有 `send` 方法的对象收到带着异常的实参，也会被当成转交。转交之后再带值返回仍然红，所以这
 ///   只影响不返回值的函数（`telemetry.send(e); gReady = false;` 看不出来）；先取 tear-off 再在 `try`
@@ -671,6 +680,44 @@ void main() {
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 on Object 罩住 TokenizationService.words',
         '4 catch 罩住 JapaneseLanguage.textToWords',
+      ]);
+    });
+
+    test('(t) 手柄步进的分词改成 Future 链上兜底：catchError / then(onError:) / onError', () {
+      final List<_Finding> viaCatchError = mutate(
+        'fushi/lib/src/pages/implementations/video_fushi/controller_lookup.part.dart',
+        'await TokenizationService.words(sentence);',
+        (Match m) =>
+            'await TokenizationService.words(sentence)'
+            '.catchError((Object _) => <String>[sentence]);',
+      );
+      expect(viaCatchError.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .catchError 罩住 TokenizationService.words',
+      ]);
+      final List<_Finding> viaThen = mutate(
+        'fushi/lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart',
+        'await TokenizationService.words(entered.text);',
+        (Match m) =>
+            'await TokenizationService.words(entered.text).then(\n'
+            '        (List<String> w) => w,\n'
+            '        onError: (Object e, StackTrace st) {\n'
+            '          debugPrint(\'\$e\');\n'
+            '          return <String>[entered.text];\n'
+            '        },\n'
+            '      );',
+      );
+      expect(viaThen.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .then(onError:) 罩住 TokenizationService.words',
+      ]);
+      final List<_Finding> viaOnError = mutate(
+        'fushi/lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart',
+        'await TokenizationService.words(context.text),',
+        (Match m) =>
+            'await TokenizationService.words(context.text)'
+            '.onError<Object>((Object e, StackTrace st) => <String>[]),',
+      );
+      expect(viaOnError.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .onError 罩住 TokenizationService.words',
       ]);
     });
   });
@@ -1261,6 +1308,82 @@ void orWithUnknown(Object e, bool quiet) {
   if (!quiet || e is FushiDemoUnavailableError) {
     throw e;
   }
+}
+''',
+      });
+      expect(s.findings, isEmpty, reason: s.findings.join('\n'));
+    });
+
+    test('表达式形态的错误处理：处理函数正常返回就是兜底', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Future<int> arrowValue() =>
+    Future<int>(() => FushiDemo.instance.call()).catchError((Object e) => 0);
+Future<int?> blockNull() => Future<int>(() => FushiDemo.instance.call())
+    .catchError((Object e, StackTrace st) {
+  log(e);
+  return null;
+});
+Future<int> thenOnError() => Future<FushiDemo>(FushiDemo.load)
+    .then((FushiDemo d) => d.call(), onError: (_) => -1);
+Future<int> typedOnError() =>
+    Future<int>(() => FushiDemo.instance.call()).onError<Error>((e, st) => 0);
+Future<int> chained() => fetch()
+    .then((int v) => FushiDemo.instance.call())
+    .catchError((Object e) => 0);
+void cascade() {
+  Future<int>(() => FushiDemo.instance.call())..catchError((Object e) => 0);
+}
+Future<int>? maybe(Future<int>? f) =>
+    FushiDemo.instance.later?.catchError((Object e) => 0);
+Stream<int> stream() =>
+    Stream<int>.fromFuture(Future<int>(() => FushiDemo.instance.call()))
+        .handleError((Object e) {});
+Future<int> namedLoadError() => Future<int>(() => FushiDemo.instance.call())
+    .onError<FushiDemoUnavailableError>((e, st) => 0);
+Future<int> unseenTearOff() =>
+    Future<int>(() => FushiDemo.instance.call()).catchError(_quietly);
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .catchError 罩住 FushiDemo.instance',
+        '4 .catchError 罩住 FushiDemo.instance',
+        '4 .then(onError:) 罩住 FushiDemo.load',
+        '4 .onError 罩住 FushiDemo.instance',
+        '4 .catchError 罩住 FushiDemo.instance',
+        '4 .catchError 罩住 FushiDemo.instance',
+        '4 .catchError 罩住 FushiDemo.instance',
+        '4 .handleError 罩住 FushiDemo.instance',
+        '3 .onError',
+        '4 .catchError 罩住 FushiDemo.instance',
+      ]);
+    });
+
+    test('表达式形态的错误处理：抛出 / 交给错误通道 / 只接不相干的类型 / 接收者不碰入口都不红', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+        'fushi/lib/src/demo_user.dart': '''
+Future<int> rethrows() => Future<int>(() => FushiDemo.instance.call())
+    .catchError((Object e) => throw StateError('wrapped: \$e'));
+Future<int> withStack() => Future<int>(() => FushiDemo.instance.call())
+    .catchError((Object e, StackTrace st) {
+  Error.throwWithStackTrace(e, st);
+});
+Future<int> toCompleter(Completer<int> done) =>
+    Future<int>(() => FushiDemo.instance.call()).catchError(done.completeError);
+Future<void> toCompleterInBody(Completer<int> done) =>
+    Future<int>(() => FushiDemo.instance.call()).then(
+      done.complete,
+      onError: (Object e, StackTrace st) {
+        done.completeError(e, st);
+      },
+    );
+Future<int> unrelatedType() => Future<int>(() => FushiDemo.instance.call())
+    .onError<TimeoutException>((e, st) => 0);
+Future<int> noEntry(Future<int> f) => f.catchError((Object e) => 0);
+void callback(void Function(Object) onError) {
+  onError(1);
 }
 ''',
       });
@@ -1986,6 +2109,233 @@ final class _Try {
   final List<_Handler> handlers;
 }
 
+/// 表达式形态的错误处理：`<接收者>.catchError(h)`、`<接收者>.then(…, onError: h)`、
+/// `<接收者>.onError<E>(h)`、`<接收者>.handleError(h)`（含 `?.` 与级联 `..`）。接收者链就是
+/// 它罩住的「`try` 体」，处理函数 `h` 就是「处理块」：`h` 正常返回（不管返回什么值，或什么都不
+/// 返回）就是把失败换成了一个完成值，与 `catch` 里 `return` 同一回事。
+final class _ExpressionHandler {
+  _ExpressionHandler({
+    required this.offset,
+    required this.form,
+    required this.receiverStart,
+    required this.receiverEnd,
+    required this.type,
+    required this.variable,
+    required this.bodyStart,
+    required this.bodyEnd,
+    required this.tearOff,
+  });
+
+  /// `.catchError` 那个 `.` 的下标。
+  final int offset;
+
+  /// `.catchError` / `.then(onError:)` / `.onError` / `.handleError`。
+  final String form;
+
+  /// 接收者链在文件里的下标范围 `[receiverStart, receiverEnd)`。
+  final int receiverStart;
+  final int receiverEnd;
+
+  /// `.onError<E>` 的 `E`；其余形态（接住一切）为 null。
+  final String? type;
+
+  /// 处理函数第一个形参的名字（装着这次的异常）；`_` / 没有为 null。
+  final String? variable;
+
+  /// 处理函数是闭包时它的体：块体的内容，或 `=>` 后面的表达式。不是闭包时都是 -1。
+  final int bodyStart;
+  final int bodyEnd;
+
+  /// 处理函数不是闭包时它的原文（tear-off：`completer.completeError`、`_onFail`）。
+  final String? tearOff;
+}
+
+final RegExp _expressionHandlerCall = RegExp(
+  r'\.\s*(catchError|onError|then|handleError)\s*'
+  r'(?:<\s*([A-Za-z_][\w.]*)[^<>()]*>)?\s*\(',
+);
+final RegExp _namedArgument = RegExp(r'\s*([A-Za-z_]\w*)\s*:(?!:)');
+final RegExp _closureModifier = RegExp(r'(?:async\*?|sync\*)\s*');
+
+/// 往回找接收者时碰到就停的关键字（它们后面才是表达式）。
+const Set<String> _receiverStops = <String>{
+  'await',
+  'return',
+  'throw',
+  'yield',
+  'if',
+  'while',
+  'switch',
+  'case',
+  'in',
+  'is',
+  'as',
+  'else',
+  'new',
+  'const',
+  'final',
+  'var',
+};
+
+/// 源码里每一处表达式形态的错误处理。
+Iterable<_ExpressionHandler> _expressionHandlers(String code) sync* {
+  for (final RegExpMatch m in _expressionHandlerCall.allMatches(code)) {
+    final int open = m.end - 1;
+    final int close = _matchParen(code, open);
+    // 实参：深度 0 的逗号切开，记下标。
+    final List<(int, int)> args = <(int, int)>[];
+    int depth = 0;
+    int from = open + 1;
+    for (int i = open + 1; i < close; i++) {
+      final String c = code[i];
+      if (c == '(' || c == '[' || c == '{') depth++;
+      if (c == ')' || c == ']' || c == '}') depth--;
+      if (depth == 0 && c == ',') {
+        args.add((from, i));
+        from = i + 1;
+      }
+    }
+    if (code.substring(from, close).trim().isNotEmpty) args.add((from, close));
+    final String form = m[1]!;
+    (int, int)? handler;
+    for (final (int s, int e) in args) {
+      final Match? named = _namedArgument.matchAsPrefix(code, s);
+      if (form == 'then') {
+        if (named != null && named.group(1) == 'onError') {
+          handler = (named.end, e);
+        }
+      } else if (named == null) {
+        handler = (s, e);
+        break;
+      }
+    }
+    if (handler == null) continue;
+    final int receiverEnd = m.start > 0 && code[m.start - 1] == '?'
+        ? m.start - 1
+        : m.start;
+    final int receiverStart = _receiverStart(
+      code,
+      receiverEnd > 0 && code[receiverEnd - 1] == '.'
+          ? receiverEnd - 1
+          : receiverEnd,
+    );
+    final (int hs, int he) = handler;
+    final int t = _skipSpace(code, hs);
+    int bodyStart = -1;
+    int bodyEnd = -1;
+    String? variable;
+    if (t < he && code[t] == '(') {
+      final int params = _matchParen(code, t);
+      int after = _skipSpace(code, params + 1);
+      final Match? modifier = _closureModifier.matchAsPrefix(code, after);
+      if (modifier != null) after = modifier.end;
+      if (code.startsWith('=>', after)) {
+        bodyStart = after + 2;
+        bodyEnd = he;
+      } else if (after < he && code[after] == '{') {
+        bodyStart = after + 1;
+        bodyEnd = _matchBrace(code, after);
+      }
+      if (bodyStart >= 0) {
+        final String first = _splitTopLevel(
+          code.substring(t + 1, params),
+          ',',
+        ).first.replaceAll(RegExp(r'[\[\]{}]'), '');
+        final List<RegExpMatch> words = _identifier.allMatches(first).toList();
+        final String? name = words.isEmpty ? null : words.last[0];
+        variable = name == null || RegExp(r'^_+$').hasMatch(name) ? null : name;
+      }
+    }
+    yield _ExpressionHandler(
+      offset: m.start,
+      form: form == 'then' ? '.then(onError:)' : '.$form',
+      receiverStart: receiverStart,
+      receiverEnd: receiverEnd,
+      type: m[2]?.split('.').last,
+      variable: variable,
+      bodyStart: bodyStart,
+      bodyEnd: bodyEnd,
+      tearOff: bodyStart < 0
+          ? code.substring(hs, he).replaceAll(RegExp(r'\s+'), '')
+          : null,
+    );
+  }
+}
+
+/// [end] 处（`.`、`?.` 或级联 `..` 的下标）之前那条后缀链表达式的起点：沿标识符、`.` / `?.`、
+/// 后缀 `!`、调用 / 下标的括号与类型实参往回走，碰到别的（运算符、关键字、左括号、语句边界）就停。
+int _receiverStart(String code, int end) {
+  int start = end;
+  int i = _skipSpaceBack(code, end - 1);
+  // 刚吃进去的是括号组（前面可以直接接调用名 / 类型实参）。
+  bool afterGroup = false;
+  // 下一个往回吃的得是操作数（刚吃了 `.` / 后缀 `!`，或还什么都没吃）。
+  bool needOperand = true;
+  while (i >= 0) {
+    final String c = code[i];
+    if (c == ')' || c == ']') {
+      if (!needOperand && !afterGroup) break;
+      final String openChar = c == ')' ? '(' : '[';
+      int depth = 0;
+      int j = i;
+      for (; j >= 0; j--) {
+        if (code[j] == c) depth++;
+        if (code[j] == openChar && --depth == 0) break;
+      }
+      if (j < 0) break;
+      start = j;
+      i = _skipSpaceBack(code, j - 1);
+      afterGroup = true;
+      needOperand = false;
+      continue;
+    }
+    if (c == '>' && afterGroup && i > 0 && code[i - 1] != '=') {
+      int depth = 0;
+      int j = i;
+      for (; j >= 0; j--) {
+        if (code[j] == '>') depth++;
+        if (code[j] == '<' && --depth == 0) break;
+        if (code[j] == ';' || code[j] == '{' || code[j] == '}') {
+          j = -1;
+          break;
+        }
+      }
+      if (j < 0) break;
+      start = j;
+      i = _skipSpaceBack(code, j - 1);
+      continue;
+    }
+    if (_wordChar.hasMatch(c)) {
+      if (!needOperand && !afterGroup) break;
+      final String word = _wordEndingAt(code, i);
+      if (_receiverStops.contains(word)) break;
+      start = i - word.length + 1;
+      i = _skipSpaceBack(code, start - 1);
+      afterGroup = false;
+      needOperand = false;
+      continue;
+    }
+    if (c == '!' &&
+        needOperand &&
+        i > 0 &&
+        (code[i - 1] == ')' ||
+            code[i - 1] == ']' ||
+            _wordChar.hasMatch(code[i - 1]))) {
+      // 后缀非空断言（`x!.catchError`）：它前面紧挨着的才是操作数。
+      i--;
+      continue;
+    }
+    if (c == '.' && !needOperand) {
+      i = _skipSpaceBack(code, i - (i > 0 && code[i - 1] == '?' ? 2 : 1));
+      needOperand = true;
+      afterGroup = false;
+      continue;
+    }
+    break;
+  }
+  return start;
+}
+
 /// 一个有名字的声明：顶层函数 / 变量、类成员（方法、getter、构造、字段）。
 final class _Unit {
   _Unit({
@@ -2044,6 +2394,7 @@ final class _Parsed {
     try {
       out._collect(out.code, 0, null);
       out.tries.addAll(_tryBlocks(out.code));
+      out.errorHandlers.addAll(_expressionHandlers(out.code));
     } on StateError catch (e) {
       throw StateError('$file: ${e.message}');
     }
@@ -2060,6 +2411,9 @@ final class _Parsed {
   final List<_Unit> units = <_Unit>[];
   final List<_Container> containers = <_Container>[];
   final List<_Try> tries = <_Try>[];
+
+  /// 表达式形态的错误处理（`.catchError` / `.then(onError:)` / `.onError` / `.handleError`）。
+  final List<_ExpressionHandler> errorHandlers = <_ExpressionHandler>[];
 
   /// 出现过的全部标识符（粗筛用：没出现某个名字的文件不必拿它的正则去扫）。
   late final Set<String> identifiers = <String>{
@@ -2696,6 +3050,35 @@ final class _FlowScope {
     h.bodyEnd,
     (_Flow how, _State sent) => _afterTryPart(h.bodyEnd + 1, how, sent),
   );
+
+  /// 表达式形态的处理函数 [h] 是否一定把加载异常传出去：抛出，或转交到错误通道后不带值地结束。
+  /// 走到底、带值返回（`=> <String>[text]`、`return null;`）都是把失败换成了完成值。处理函数
+  /// 不是闭包时只认「它就是一条错误通道」（`completer.completeError`、`port.send`、
+  /// `FlutterError.reportError`）；别的 tear-off 看不见体，当作没传出去。
+  bool expressionHandlerPasses(_ExpressionHandler h) {
+    final String? tearOff = h.tearOff;
+    if (tearOff != null) {
+      final String chain = tearOff.replaceAll('!', '');
+      final int dot = chain.lastIndexOf('.');
+      return !chain.contains('?') &&
+          (chain == _frameworkErrorChannel ||
+              (dot > 0 &&
+                  _forwardingMembers.contains(chain.substring(dot + 1))));
+    }
+    for (final (_Flow flow, _State sent) in _range(
+      h.bodyStart,
+      h.bodyEnd,
+      _start,
+    )) {
+      final bool ok = switch (flow) {
+        _Flow.passes => true,
+        _Flow.falls => sent.channels != null,
+        _ => false,
+      };
+      if (!ok) return false;
+    }
+    return true;
+  }
 
   /// 从 [at] 处那条语句起（连同它后面的代码）是否一定把加载异常传出去。
   bool passesFrom(int at) {
@@ -3415,12 +3798,9 @@ final class _Scan {
       // 失败。只看声明在包里的成员；包外的调用方经它们进来，按 `类.成员` 引用照样被
       // 闭包认出。
       //
-      // 目前只对句柄归后台 isolate 独占的库（有 [_isolateGates] 出口的）这样算：那里
-      // 宿主侧没有任何句柄可拿，包里的服务是调用方够到引擎的唯一路径。宿主 isolate
-      // 直接持句柄的库（fushi_music / fushi_fsrs / fushi_rwkv……）放开后有 7 处既有兜底
-      // 被认出，属于各自子系统，作为待拍板项写在 PR #4679 里（放开到全部库要同批改那 7 处）。
-      if (crate.dartPackage != null &&
-          _isolateGates.keys.any(bindingLayer.contains)) {
+      // 对每个有 Dart 包的库都这样算，不分句柄在宿主 isolate 还是后台 isolate：包里的
+      // 服务转发的是同一次装载，按「句柄在哪」分口径就是两套判据。
+      if (crate.dartPackage != null) {
         for (final String f in scope) {
           if (!inPackage(f)) continue;
           holderFiles.add(f);
@@ -3711,6 +4091,50 @@ final class _Scan {
                 : named.isNotEmpty
                 ? _Finding(3, file.file, line, h.clause)
                 : _Finding(4, file.file, line, '${h.clause} 罩住 $covered'),
+          );
+        }
+      }
+      // 规则 3 / 4 的表达式形态：Future / Stream 链上的错误处理函数。接收者链当 `try` 体、
+      // 处理函数当处理块，同一套判据。
+      if (touchesReach || namesError) {
+        for (final _ExpressionHandler h in file.errorHandlers) {
+          final String receiver = code.substring(
+            h.receiverStart,
+            h.receiverEnd,
+          );
+          final String? container = file.containerAt(h.offset);
+          final Set<int> touched = <int>{
+            if (touchesReach)
+              for (int c = 0; c < crates.length; c++)
+                if (reachBy[c].refs(receiver, file.file, container)) c,
+          };
+          final Set<int> named = cratesOf(h.type);
+          final bool wide = h.type == null || catchAll.contains(h.type);
+          final Set<int> atStake = named.isNotEmpty
+              ? named
+              : wide
+              ? touched
+              : const <int>{};
+          int? swallowed;
+          for (final int c in atStake) {
+            if (!flowOf(
+              file,
+              h.variable,
+              errorTypesBy[c],
+            ).expressionHandlerPasses(h)) {
+              swallowed = c;
+              break;
+            }
+          }
+          if (swallowed == null) continue;
+          final int line = _lineOf(code, h.offset);
+          final String? covered =
+              acquireBy[swallowed].firstRef(receiver, file.file, container) ??
+              reachBy[swallowed].firstRef(receiver, file.file, container);
+          scan.findings.add(
+            named.isNotEmpty
+                ? _Finding(3, file.file, line, h.form)
+                : _Finding(4, file.file, line, '${h.form} 罩住 $covered'),
           );
         }
       }

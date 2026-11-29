@@ -10,7 +10,7 @@
 library;
 
 import 'package:fushi_compute/fushi_compute.dart'
-    show FfcXmlElement, parseAniDbAnimeXml;
+    show FfcXmlElement, FfcXmlParseError, parseAniDbAnimeXml;
 import 'package:fushi_engine/media/video/metadata/anidb_text.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_json.dart';
 
@@ -206,7 +206,7 @@ List<VideoRelatedWork>? aniDbRelatedWorksFromXml(String xml) {
   final FfcXmlElement root;
   try {
     root = parseAniDbAnimeXml(xml);
-  } on Object {
+  } on FfcXmlParseError {
     return null;
   }
   if (root.localName != 'anime') return null;

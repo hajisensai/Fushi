@@ -1133,15 +1133,10 @@ MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
   return MusicHostTrackOrigin.localFile;
 }
 
-/// 内嵌封面（读整个文件头里的图片块，放后台 isolate）。`fushi_music` 原生库不在（未随包的服务端）
-/// 时没有内嵌封面，只出目录封面。
-Future<Uint8List?> _readEmbeddedCover(String audioPath) async {
-  try {
-    return await Isolate.run(() => readMusicEmbeddedCover(audioPath));
-  } on Object {
-    return null;
-  }
-}
+/// 内嵌封面（读整个文件头里的图片块，放后台 isolate）。没有封面 / 读不出来时
+/// [readMusicEmbeddedCover] 回 null；`fushi_music` 是硬依赖，加载失败照样抛给调用方。
+Future<Uint8List?> _readEmbeddedCover(String audioPath) =>
+    Isolate.run(() => readMusicEmbeddedCover(audioPath));
 
 /// 远程 MV 匹配 / 绑定（design-imusic-q9）：只有装了匹配器的 host 才有这个对象
 /// （[EngineMusicLibraryHost.videoMatching]）。

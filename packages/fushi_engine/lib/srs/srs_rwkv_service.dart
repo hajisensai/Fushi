@@ -305,17 +305,26 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         onDone: _onKernelDone,
       );
       return _kernel = worker;
+    } on FushiRwkvUnavailableError catch (error, stack) {
+      // 原生库是硬依赖：加载不了是部署缺陷。转「出错」，并把它原样交给等这条命令的调用方
+      // （与内核中途出错时在途命令带着原因结束同一口径），不换成「这次没有内核」的 null。
+      _spawnFailed(error, stack);
+      rethrow;
     } on Object catch (error, stack) {
-      // 原生库是硬依赖：走到这里是部署坏了。RWKV 牌组的复习卡不出，界面给错误与「重试」。
-      _log('RWKV kernel unavailable: $error\n$stack');
-      _unavailable = true;
-      if (!_closed) {
-        _set(
-          SrsRwkvStatus(SrsRwkvPhase.failed, error: error),
-          phaseChanged: _current.phase != SrsRwkvPhase.failed,
-        );
-      }
+      // 起内核的其余失败（后台 isolate 起不来、快照目录不可用）：转「出错」，等「重试」。
+      _spawnFailed(error, stack);
       return null;
+    }
+  }
+
+  void _spawnFailed(Object error, StackTrace stack) {
+    _log('RWKV kernel unavailable: $error\n$stack');
+    _unavailable = true;
+    if (!_closed) {
+      _set(
+        SrsRwkvStatus(SrsRwkvPhase.failed, error: error),
+        phaseChanged: _current.phase != SrsRwkvPhase.failed,
+      );
     }
   }
 
