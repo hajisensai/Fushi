@@ -2,12 +2,15 @@ import 'dart:convert';
 
 import 'package:args/args.dart';
 
+import '../agent_ask.dart';
 import '../ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
 /// 挂在 `ai` 组下：
 /// - `fushi_cli ai ask <一句话…>`：AI 在 app 里执行；可逆操作直接执行并打印撤销
 ///   命令，不可逆操作与装扩展在终端里 y/N 确认（模型代答不了）；候选让你按序号选。
+///   这句话没进对话（还没轮到它就被停止、会话关掉了、上一句没跑完、准备出错）时
+///   说明原因并以 [kAiAskExitNotDelivered] 退出，不当成功。
 /// - `fushi_cli ai undo <id>`：按操作记录撤销一条（过了会话也行）。
 /// - `fushi_cli ai log`：最近的 AI 操作记录。
 const List<CtlCommandSpec> aiAgentCommands = <CtlCommandSpec>[
@@ -48,6 +51,8 @@ CtlRequestSpec _buildAsk(CtlCommandContext c) => CtlRequestSpec.post(
   body: <String, Object?>{
     'text': c.joinedRest(0, '一句话'),
     if (c.option('session') != null) 'sessionId': c.option('session'),
+    // 这次提问的 id：app 按它记这句话的下场，[_followAsk] 按它读。
+    kAgentAskIdKey: newAgentAskId(),
     // `--yes` 不进请求：确认仍由终端这一侧逐张作答（见 [_followAsk]）。
   },
 );
@@ -59,6 +64,9 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
     c.err.writeln('app 没返回会话 id');
     return 70;
   }
+  // app 回显了提问 id 才按它读下场；老版本 app 不回显，照旧只看 running。
+  final Object? echoedAskId = first is Map ? first[kAgentAskIdKey] : null;
+  final String? askId = echoedAskId is String ? echoedAskId : null;
   final String path = '$_agentRoot/sessions/${Uri.encodeComponent(sessionId)}';
   final Set<String> printed = <String>{};
   final bool autoYes = c.command.flag('yes');
@@ -134,7 +142,27 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
       }
       continue;
     }
-    if (state['running'] != true) {
+    // 这句话的下场：app 记的那一项（[AgentAskState]），不从 running 去猜。
+    final AgentAskReport? asks = askId == null
+        ? null
+        : AgentAskReport.fromWire(state[kAgentAsksKey]);
+    final AgentAskState? ask = asks?.stateOf(askId!);
+    final String? notDelivered = asks == null
+        ? null
+        : !asks.knows(askId!)
+        ? '这场对话已经不在了'
+        : ask == null
+        ? null
+        : _notDeliveredReason(ask);
+    if (notDelivered != null) {
+      c.err.writeln(
+        '这句话没有送到（没进对话）：$notDelivered。'
+        '再说一遍：fushi_cli ai ask --session $sessionId …',
+      );
+      return kAiAskExitNotDelivered;
+    }
+    // 还在准备 / 排队时 running 可以是 false：等它有了定论再看。
+    if (state['running'] != true && !(ask?.pending ?? false)) {
       c.out.writeln(
         '（会话 $sessionId · ${state['tokens'] ?? 0} tokens；接着说：fushi_cli ai ask --session $sessionId …）',
       );
@@ -142,6 +170,21 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
     }
     await c.delay();
   }
+}
+
+/// 这句话没进对话的原因；进了 / 还没定回 null。判定取自
+/// [AgentAskState.entered]，这里只管怎么对人说。
+String? _notDeliveredReason(AgentAskState state) {
+  if (state.entered != false) return null;
+  return switch (state) {
+    AgentAskState.cancelled => '还没轮到它，这场对话就被停止了',
+    AgentAskState.disposed => '这场对话已经关掉了',
+    AgentAskState.busy => '上一句还在执行',
+    AgentAskState.failed => '开始前的准备出了错（详见 app 日志）',
+    AgentAskState.queued ||
+    AgentAskState.running ||
+    AgentAskState.delivered => null,
+  };
 }
 
 Map<Object?, Object?>? _entryById(List<Object?> entries, Object? id) {
