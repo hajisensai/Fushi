@@ -285,7 +285,11 @@ List<SrsNoteTypeView> srsMaterializeNoteTypes(
   final List<Object?> out = b.run(library);
   return <SrsNoteTypeView>[
     for (int i = 0; i < types.length; i++)
-      _noteTypeView(types[i].$1, (out[i]! as Map).cast<String, Object?>()),
+      srsNoteTypeViewOfKernel(
+        types[i].$1.id,
+        types[i].$1.edits,
+        (out[i]! as Map).cast<String, Object?>(),
+      ),
   ];
 }
 
@@ -314,10 +318,17 @@ SrsTemplateDef _templateDef(Object? j) {
   );
 }
 
-SrsNoteTypeView _noteTypeView(SrsEntitySource s, Map<String, Object?> r) {
+/// 内核算好的一个笔记类型（`ffsrs_materialize` 的 `notetype` 组那一项，或内核读命令 `read note_type_views` 表 `t`
+/// 的 `v`：native/fushi_fsrs/src/store/gen4/cmd/reads.rs）解成 [SrsNoteTypeView]。[edits] 是它的修改记录，按内核
+/// 物化时的顺序（[r] 里寄存器的下标指向它）。
+SrsNoteTypeView srsNoteTypeViewOfKernel(
+  String id,
+  List<SrsEditItem> edits,
+  Map<String, Object?> r,
+) {
   final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
   return SrsNoteTypeView(
-    id: s.id,
+    id: id,
     ankiNum: v['ak']! as int,
     kind: v['nk']! as String,
     name: v['nm']! as String,
@@ -347,7 +358,7 @@ SrsNoteTypeView _noteTypeView(SrsEntitySource s, Map<String, Object?> r) {
     },
     deletedAt: v['da'] as int?,
     builtinKey: v['bk'] as String?,
-    edits: _edits(r, s.edits),
+    edits: _edits(r, edits),
   );
 }
 
@@ -364,7 +375,11 @@ List<SrsDeckView> srsMaterializeDecks(
   final List<Object?> out = b.run(library);
   return <SrsDeckView>[
     for (int i = 0; i < decks.length; i++)
-      _deckView(decks[i], (out[i]! as Map).cast<String, Object?>()),
+      srsDeckViewOfKernel(
+        decks[i].id,
+        decks[i].edits,
+        (out[i]! as Map).cast<String, Object?>(),
+      ),
   ];
 }
 
@@ -375,10 +390,16 @@ List<double> _steps(Object? v, List<double> fallback) => v is List
       )
     : fallback;
 
-SrsDeckView _deckView(SrsEntitySource s, Map<String, Object?> r) {
+/// 内核算好的一个牌组（`ffsrs_materialize` 的 `deck` 组那一项，或内核读命令 `read deck_tree` 表 `t` 的 `v`）解成
+/// [SrsDeckView]。[edits] 是它的修改记录，按内核物化时的顺序（[r] 里寄存器的下标指向它）。
+SrsDeckView srsDeckViewOfKernel(
+  String id,
+  List<SrsEditItem> edits,
+  Map<String, Object?> r,
+) {
   final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
   return SrsDeckView(
-    id: s.id,
+    id: id,
     name: v['nm']! as String,
     parentId: v['pa'] as String?,
     ownParams: v['own'] == true,
@@ -412,7 +433,7 @@ SrsDeckView _deckView(SrsEntitySource s, Map<String, Object?> r) {
     deletedAt: v['da'] as int?,
     builtinKey: v['bk'] as String?,
     createdAt: v['ca']! as int,
-    edits: _edits(r, s.edits),
+    edits: _edits(r, edits),
   );
 }
 

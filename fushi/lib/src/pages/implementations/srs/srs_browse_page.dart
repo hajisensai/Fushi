@@ -364,9 +364,9 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
         // 标签走浏览会话同一份语料（不另开会话、不登记持有者）。
         final List<String> tags = <String>[
           for (final Object? v
-              in (await session.store.browseCommand(<String, Object?>{
-                    'op': 'anki_tags',
-                  })).map['tags']!
+              in (await session.store.browseCommand(
+                    SrsKernelOp.ankiTags,
+                  )).map['tags']!
                   as List<Object?>)
             v! as String,
         ];

@@ -19,7 +19,7 @@ import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
 import 'package:fushi_srs/fushi_srs.dart'
-    show FfiFsrsEngine, SrsDayContext, SrsNoteView;
+    show FfiFsrsEngine, SrsDayContext, SrsKernelOp, SrsNoteView;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -446,8 +446,7 @@ void main() {
 
     // kJa 并入位置目录 `0000-home` 上的集合：之后那个目录的写入叫醒它，它原来的 uid 目录不再算它的。
     final Map<String, Object?> joined =
-        (await ja.sync2Command(<String, Object?>{
-          'op': 'collection_join',
+        (await ja.sync2Command(SrsKernelOp.collectionJoin, <String, Object?>{
           'into': '0193a1b2-0000-7000-8000-0000000000aa',
           'dir': '0000-home',
           'now': ja.now().$1,
@@ -460,8 +459,7 @@ void main() {
 
     // 补充名同样按绑定的目录：落在 kJa 绑定目录里的段补上（再补同名 = 没变），没人绑的目录里的段不碰库。
     Future<bool?> hinted(String device, String name) async =>
-        (await ja.sync2Command(<String, Object?>{
-              'op': 'device_hint',
+        (await ja.sync2Command(SrsKernelOp.deviceHint, <String, Object?>{
               'device': device,
               'hint': name,
             })).map['changed']

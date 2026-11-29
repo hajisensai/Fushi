@@ -66,11 +66,10 @@ extension SrsEditHistory on SrsDbStore {
     if (self is SrsRemoteForwarding) {
       return (self as SrsRemoteForwarding).remoteEditHistory(kind, entityId);
     }
-    final SrsSync2Result r = await sync2Command(<String, Object?>{
-      'op': 'history',
-      'kind': kind.wire,
-      'entity': entityId,
-    });
+    final SrsSync2Result r = await sync2Command(
+      SrsKernelOp.history,
+      <String, Object?>{'kind': kind.wire, 'entity': entityId},
+    );
     return <SrsHistoryEntry>[
       for (final Object? e in (r.json as List<Object?>?) ?? const <Object?>[])
         if (e is Map) SrsHistoryEntry.fromJson(e.cast<String, Object?>()),

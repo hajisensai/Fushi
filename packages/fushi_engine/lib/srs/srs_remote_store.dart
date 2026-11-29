@@ -12,7 +12,7 @@
 ///   `canonicalIds`）。
 /// - 主机侧服务（[SrsRemoteStoreService]）：按操作名分派到当前 profile 的 [SrsDbStore]，写操作按客户端请求 id 幂等。
 ///   远程对端是不可信输入：操作表就是白名单（只开远程复习页面用到的读与复习写），主机替客户端发出的内核命令只限
-///   [kSrsRemoteKernelOps]；身份 / 绑定 / 导入导出 / 清除 / 同步 / 加解密类命令没有任何入口。
+///   策略里标了 `remote` 的那几条（`srs_kernel_op_policy.dart`）；身份 / 绑定 / 导入导出 / 清除 / 同步 / 加解密类命令没有任何入口。
 ///
 /// 路由在 `FushiSyncServer`（srs_remote_store_routes.dart），鉴权由它的 middleware 统一做。
 library;
@@ -30,6 +30,7 @@ import 'package:fushi_engine/srs/srs_canonical_ids.dart'
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart';
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
     show SrsCardNativeFallback, SrsCardNativeFallbackCode;
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
@@ -1090,29 +1091,22 @@ SrsEntityKind srsRemoteEntityKind(Object? wire) {
   return k;
 }
 
-/// 主机替远程客户端发出的内核命令（经 [srsRemoteKernelCommand]）只能是这些：只读的实体视图 / 归一 / 修改历史，加浏览会话命令
-/// （[SrsDbStore.kSrsBrowseOps]，也只读）。身份（`identity` / `collection_*` / `binding_set`）、导入导出、清除
-/// （`purge` / `profile_purge`）、同步一轮、加解密（`seal_file` / `open_file` 按请求给的路径读写主机文件）一律不在内。
-const Set<String> kSrsRemoteKernelOps = <String>{
-  'entity_views',
-  'canonical_ids',
-  'history',
-  ...SrsDbStore.kSrsBrowseOps,
-};
-
-/// 替远程客户端发一条内核命令：不在 [kSrsRemoteKernelOps] 里的 400，不进 store。主机替远程发的内核命令只经这一处
-/// （`editHistory`、`browseCommand`）；`browseCommand` 自己再收窄到浏览会话命令。测试直接调它核对闸门本身。
+/// 替远程客户端发一条内核命令：[request] 是线上来的 `{"op": ..., ...}`。命令不在内核目录里、或宿主策略没放行
+/// （[SrsKernelOpPolicy.remote]：只读的实体视图 / 归一 / 修改历史与浏览会话命令）的 400，不进 store。主机替远程发的
+/// 内核命令只经这一处（`editHistory`、`browseCommand`）。测试直接调它核对闸门本身。
 @visibleForTesting
 Future<SrsSync2Result> srsRemoteKernelCommand(
   SrsDbStore store,
   Map<String, Object?> request,
 ) async {
-  if (!kSrsRemoteKernelOps.contains(request['op'])) {
+  final SrsKernelOp? op = SrsKernelOp.tryParse(request['op']);
+  if (op == null || !op.policy.remote) {
     throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
   }
-  return SrsDbStore.kSrsBrowseOps.contains(request['op'])
-      ? store.browseCommand(request)
-      : store.sync2Command(request);
+  final Map<String, Object?> args = <String, Object?>{...request}..remove('op');
+  return op.session == SrsKernelOpSession.browse
+      ? store.browseCommand(op, args)
+      : store.sync2Command(op, args);
 }
 
 typedef _Run = Future<Object?> Function(SrsDbStore store, _Args a);
@@ -1831,11 +1825,12 @@ class SrsRemoteStoreService {
       ];
     }),
     // 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走上面的写操作。
-    // 只放行浏览会话命令（[SrsDbStore.kSrsBrowseOps]）：其余 sync2 内核命令（`seal_file` / `open_file`
+    // 只放行浏览会话命令（内核目录 [SrsKernelOp.session]）：其余 sync2 内核命令（`seal_file` / `open_file`
     // 按请求给的路径读写主机文件、`apply` 等改库命令）一律 400，不进 store。
     'browseCommand': _Op((SrsDbStore s, _Args a) async {
       final Map<String, Object?> request = a.map('request');
-      if (!SrsDbStore.kSrsBrowseOps.contains(request['op'])) {
+      if (SrsKernelOp.tryParse(request['op'])?.session !=
+          SrsKernelOpSession.browse) {
         throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
       }
       return SrsRemoteWire.sync2Result(

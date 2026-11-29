@@ -876,11 +876,12 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   );
 
   @override
-  Future<SrsSync2Result> browseCommand(Map<String, Object?> request) => _read(
-    'browseCommand',
-    <String, Object?>{'request': request},
-    SrsRemoteWire.sync2ResultFrom,
-  );
+  Future<SrsSync2Result> browseCommand(
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) => _read('browseCommand', <String, Object?>{
+    'request': <String, Object?>{...args, 'op': op.wire},
+  }, SrsRemoteWire.sync2ResultFrom);
 
   @override
   Future<List<String>> remoteNoteIdsOfType(String noteTypeId, {int? limit}) =>

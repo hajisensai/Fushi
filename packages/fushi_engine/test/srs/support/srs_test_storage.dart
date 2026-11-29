@@ -14,6 +14,7 @@ import 'package:fushi_srs/fushi_srs.dart'
         SrsGen4Migration,
         SrsGen4MigrationOutcome,
         SrsGen4MigrationVerdict,
+        SrsKernelOp,
         SrsNoteView,
         SrsOpenMode;
 import 'package:test/test.dart';
@@ -81,13 +82,14 @@ Map<String, Object?> bindTestProfile(
   String profileUid, {
   int? nowMs,
 }) {
-  final Map<String, Object?> id = core.sync2(<String, Object?>{
-    'op': 'identity',
-    'profile': profileUid,
-    'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,
-  }).map;
-  core.sync2(<String, Object?>{
-    'op': 'cache_config_set',
+  final Map<String, Object?> id = core.sync2(
+    SrsKernelOp.identity,
+    <String, Object?>{
+      'profile': profileUid,
+      'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    },
+  ).map;
+  core.sync2(SrsKernelOp.cacheConfigSet, <String, Object?>{
     'profile': profileUid,
     'caches': srsCacheConfigFor(profileUid),
     'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,

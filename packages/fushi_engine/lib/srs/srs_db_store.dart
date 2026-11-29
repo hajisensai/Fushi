@@ -26,15 +26,18 @@ import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_edit_undo.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
 import 'package:fushi_engine/srs/srs_reads.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
+import 'package:fushi_engine/srs/srs_store_change.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 
 export 'package:fushi_engine/srs/srs_edit_undo.dart';
 export 'package:fushi_engine/srs/srs_entity_views.dart' show SrsEntityView;
+export 'package:fushi_engine/srs/srs_store_change.dart';
 
 /// 本机时间（[SrsTrustedClock]）：校时那一刻的服务器时间 + 原生开机时钟（含睡眠、不受改系统时间影响，
 /// [SrsCore.bootTimeMs]）之后走过的量。同一次开机里的新进程从本机状态行接上校时；重新开机（或校时后改过系统时间）
@@ -569,7 +572,9 @@ class SrsDbStore implements SrsSync2Host {
   Future<void> _sync2Open() async {
     final Map<String, Object?> id;
     try {
-      id = await _sync2(<String, Object?>{'op': 'identity', 'now': now().$1});
+      id = await _sync2(SrsKernelOp.identity, <String, Object?>{
+        'now': now().$1,
+      });
     } on SrsCoreReadOnlyException catch (_, stack) {
       Error.throwWithStackTrace(SrsProfileIdentityPending(profileUid), stack);
     }
@@ -577,8 +582,7 @@ class SrsDbStore implements SrsSync2Host {
     final String dir = id['dir']! as String;
     // 盐集合不在 identity 回包里：补盐不换集合也不换目录，却会改别名表（规范 ID 可能变），所以绑定代号要带上它。
     final List<String> salts =
-        ((await _sync2(<String, Object?>{'op': 'collection_info'}))['salts']!
-                as List<Object?>)
+        ((await _sync2(SrsKernelOp.collectionInfo))['salts']! as List<Object?>)
             .cast<String>()
             .toList()
           ..sort();
@@ -622,9 +626,89 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 绑定变化（内核回包的 `bindingChanged`，或辅助进程重取身份时发现集合 / 目录换了）的通知：按「库换了」处理，
   /// 订阅方（app 的 store provider）整份重建依赖这份库的东西——RWKV 服务按 `srsAttachRwkv` 的契约关旧挂新。
-  Stream<void> get bindingChanges => _bindingChanges.stream;
-  final StreamController<void> _bindingChanges =
-      StreamController<void>.broadcast();
+  ///
+  /// 是 [changes] 里带 `binding` 的那些事件，不是另一条流。
+  Stream<void> get bindingChanges =>
+      changes.where((SrsStoreChange c) => c.binding);
+
+  // ------------------------------------------------------------------ 变更流
+
+  /// 这份库的变化，库自己发（见 [SrsStoreChange] 文件头）：写入方不调任何「通知」。
+  ///
+  /// - 每个最外层独占区收尾发一条（独占区里的若干条命令合成一条）；独占区外经 [sync2Command] 发的命令（同步的免锁步骤、重取身份）之后也
+  ///   看一眼，收段通道自己做完的片、别的副本对象 / 进程的写入由此被发现。
+  /// - 种类取自内核的刷新键（[_refreshKeys]）哪一类变了，不是 Dart 按命令名猜的。
+  /// - 来源：这段时间里本副本发过本机的改投影命令 = [SrsChangeOrigin.local]；只发过收段类命令
+  ///   （[SrsKernelOp.pulls]）或正开着收段会话 = pulled；都没有而键变了 = external。
+  /// - 副本作废（[retire]）时关闭。
+  Stream<SrsStoreChange> get changes => _changes.stream;
+  final StreamController<SrsStoreChange> _changes =
+      StreamController<SrsStoreChange>.broadcast();
+
+  /// 上一次发事件（或第一次看到）时的刷新键与缓存变更代号：下一条事件相对它算。不是库状态的镜像，只是
+  /// 「已经告诉过订阅方的那一版」。
+  SrsRefreshKeys? _announcedKeys;
+  int _announcedGeneration = 0;
+
+  /// 自上次发事件以来本副本发过的命令种类（定事件来源）。
+  bool _sentLocalWrite = false;
+  bool _sentPull = false;
+
+  /// 记下将要发的这条命令（[_sync2Raw]）。第一次时顺带记下发之前的刷新键作基线。
+  void _noteCommandForChanges(SrsKernelOp op) {
+    _announcedKeys ??= _refreshKeys;
+    if (op.pulls) {
+      _sentPull = true;
+    } else if (op.projecting) {
+      _sentLocalWrite = true;
+    }
+  }
+
+  /// 刷新键相对上次发的事件变了就发一条。没人写过也可以调：别的副本对象 / 进程写了同一个 profile、而本副本
+  /// 此后没发过命令时，由知情方（收到跨进程通知的装配处、回到前台）调它把变化认出来（来源 = external）。
+  void checkForChanges() {
+    if (_changes.isClosed) return;
+    final bool local = _sentLocalWrite;
+    final bool pull = _sentPull || _ingestSession != null;
+    _sentLocalWrite = false;
+    _sentPull = false;
+    final SrsRefreshKeys? now = _refreshKeys;
+    final SrsRefreshKeys? was = _announcedKeys;
+    if (now == null) return;
+    _announcedKeys = now;
+    final SrsChangeOrigin origin = local
+        ? SrsChangeOrigin.local
+        : pull
+        ? SrsChangeOrigin.pulled
+        : SrsChangeOrigin.external;
+    final int since = _announcedGeneration;
+    _announcedGeneration = cacheGeneration;
+    if (was == null) {
+      // 没有基线（发第一条命令之前内核还没有这个 profile 的键）：发过写命令就按「全变了」报，否则只立基线。
+      if (local || pull) _changes.add(SrsStoreChange.everything(origin));
+      return;
+    }
+    final bool content = now.content != was.content;
+    final bool structure = now.structure != was.structure;
+    final bool stats = now.stats != was.stats;
+    final bool rwkv = now.rwkv != was.rwkv;
+    if (!content && !structure && !stats && !rwkv && now.landed == was.landed) {
+      return;
+    }
+    _changes.add(
+      SrsStoreChange(
+        origin: origin,
+        content: content,
+        structure: structure,
+        stats: stats,
+        rwkv: rwkv,
+        // 只有本副本自己的写入说得清碰了哪些卡（缓存变更日志）；日志答不了（滚掉了 / 整体换过）时为 null。
+        cards: origin == SrsChangeOrigin.local
+            ? cacheChangesSince(since)?.cards
+            : null,
+      ),
+    );
+  }
 
   /// 绑定变了：本对象按库内容记的缓存（根上 ID 的请求形、派生层缓存日志、笔记类型、牌组树、RWKV 候选）全部作废、
   /// 下次整份重读，再通知 [bindingChanges]。根上 ID 的规范形由调用方随后重读（[_loadRootIds]：要发命令，这里是同步的）。
@@ -637,7 +721,13 @@ class SrsDbStore implements SrsSync2Host {
     _rwkvCandidateCache = null;
     _bindingChangeCount++;
     // 副本作废（[retire]）时控制器已关：作废之后还在途的读命令回包不再广播（订阅方也已随 provider 释放）。
-    if (!_bindingChanges.isClosed) _bindingChanges.add(null);
+    if (_changes.isClosed) return;
+    // 库换了：之前记的基线不再可比，订阅方按「全变了」处理；之后的事件从现在的键算起。
+    _announcedKeys = _refreshKeys;
+    _announcedGeneration = cacheGeneration;
+    _changes.add(
+      const SrsStoreChange.everything(SrsChangeOrigin.external, binding: true),
+    );
   }
 
   /// 收到过几次绑定变化（[onBindingChanged]）。
@@ -656,7 +746,7 @@ class SrsDbStore implements SrsSync2Host {
     String q, [
     Map<String, Object?> args = const <String, Object?>{},
   ]) async {
-    await _freshBinding(null);
+    await _freshBinding(SrsKernelOp.read);
     return srsRead(core, profileUid, q, args);
   }
 
@@ -995,6 +1085,8 @@ class SrsDbStore implements SrsSync2Host {
         zoneValues: <Object, Object>{_writeZoneKey: this},
       );
     } finally {
+      // 独占区收尾：这一段里落下的变化（成功的、以及失败前已经提交的）合成一条事件发出去。
+      checkForChanges();
       mine.complete();
       if (identical(_writeTail, mine.future)) _writeTail = null;
     }
@@ -1015,7 +1107,7 @@ class SrsDbStore implements SrsSync2Host {
         final Completer<void>? session = _ingestSession;
         if (session != null) {
           _endIngestSession(session);
-          await _sync2Raw(const <String, Object?>{'op': 'ingest_end'});
+          await _sync2Raw(SrsKernelOp.ingestEnd);
         }
         return await body();
       } finally {
@@ -1024,8 +1116,9 @@ class SrsDbStore implements SrsSync2Host {
           'SRS store is unusable: '
           '${reason ?? 'profile $profileUid was deleted'}',
         );
-        // 副本到此为止：绑定变化的通知不会再有，关掉控制器（订阅方的 done 随之触发）。
-        unawaited(_bindingChanges.close());
+        // 副本到此为止：这一段里落下的变化先报完，之后不会再有，关掉控制器（订阅方的 done 随之触发）。
+        checkForChanges();
+        unawaited(_changes.close());
       }
     });
   }
@@ -1054,10 +1147,13 @@ class SrsDbStore implements SrsSync2Host {
   /// 批量写入开始 / 结束（`bulk_cache`）：不针对 profile、不进 Dart 写锁。
   Future<void> _bulkCache(bool on) async {
     debugCoreCommands++;
-    await _coreSync2(core.address, core.libraryPath, <String, Object?>{
-      'op': 'bulk_cache',
-      'on': on,
-    }, const <Uint8List>[]);
+    await _coreSync2(
+      core.address,
+      core.libraryPath,
+      SrsKernelOp.bulkCache,
+      <String, Object?>{'on': on},
+      const <Uint8List>[],
+    );
   }
 
   /// 排在最后的写入完成时完成（只会正常完成）。
@@ -1079,10 +1175,10 @@ class SrsDbStore implements SrsSync2Host {
   Future<({bool exists, bool epochStored})> _loadLocal() async {
     // `reload`：内核按「这个 profile 按刷新键记的缓存全部作废」推进一次键（store/refresh.rs）——开库（新的副本对象）、
     // [reloadLocal]、命令失败后的重读都是这个意思。
-    final Map<String, Object?> j = await _sync2(const <String, Object?>{
-      'op': 'local_state',
-      'reload': true,
-    });
+    final Map<String, Object?> j = await _sync2(
+      SrsKernelOp.localState,
+      const <String, Object?>{'reload': true},
+    );
     _absorbLocalState(j);
     _absorbLimitUnitSince(j);
     final Object? anchor = j['anchor'];
@@ -1108,10 +1204,10 @@ class SrsDbStore implements SrsSync2Host {
   /// 把本机状态行落下（内核 `local_state_ensure`：没有行就建、没有纪元就补；行里还没有 `limitUnitSince` 时记下此刻）。
   /// 只在开库时调（见 [open]）。
   Future<void> _ensureLocalState() async {
-    final Map<String, Object?> j = await _sync2(<String, Object?>{
-      'op': 'local_state_ensure',
-      'limitUnitSince': now().$1,
-    });
+    final Map<String, Object?> j = await _sync2(
+      SrsKernelOp.localStateEnsure,
+      <String, Object?>{'limitUnitSince': now().$1},
+    );
     _absorbLocalState(j);
     _absorbLimitUnitSince(j);
   }
@@ -1133,7 +1229,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 回包带回的修订号与纪元（内核写下 / 读到的）接进内存。同一纪元里修订号只增不减：回包按到达顺序吸收，而不排
-  /// 独占区的命令（[kSrsSync2LockFreeOps]）的回包可能比它之后提交的写命令的回包晚到，带着更旧的值。纪元不同 =
+  /// 独占区的命令（[SrsKernelOpPolicy.lockFree]）的回包可能比它之后提交的写命令的回包晚到，带着更旧的值。纪元不同 =
   /// 本机状态行重建过，整体换成新的。
   void _adoptRevision(int revision, String epoch) {
     if (epoch != _epoch) {
@@ -1747,8 +1843,8 @@ class SrsDbStore implements SrsSync2Host {
     bool editRows = false,
   }) async {
     final Map<String, Object?> r = await _sync2(
+      existed == null ? SrsKernelOp.apply : SrsKernelOp.importDrafts,
       <String, Object?>{
-        'op': existed == null ? 'apply' : 'import_drafts',
         if (remote) 'remote': true,
         'now': now().$1,
         'legacyDevice': deviceId,
@@ -1760,7 +1856,7 @@ class SrsDbStore implements SrsSync2Host {
         if (editRows) 'editRows': true,
         'anchor': ?_anchorArg(),
       },
-      blobs: <Uint8List>[utf8.encode(jsonEncode(input))],
+      <Uint8List>[utf8.encode(jsonEncode(input))],
     );
     // 前置条件不成立（[expectLast]，内核 `apply`）：什么都没落、本机状态行没动，回包里没有别的东西可接。
     if (expectLast != null && r['stale'] == true) return _Applied.stale;
@@ -1851,7 +1947,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 同步 v2 的命令（看 head / 发件 / 写 head / 身份 / 摘要……）与写事务互斥：内核与本机写入共用一条连接，
   /// 不排队的话 `outbox` / `head` / `plan` 会读到另一笔还没提交的 `apply` 事务里的操作——那笔回滚后同一个 seq
-  /// 被重用、head 的代号回退，已经发出去的段与 head 让对端判本机分叉（P1-4）。不排队的只有 [kSrsSync2LockFreeOps]：
+  /// 被重用、head 的代号回退，已经发出去的段与 head 让对端判本机分叉（P1-4）。不排队的只有 [SrsKernelOpPolicy.lockFree]：
   /// 不碰库的纯计算，以及只读已提交快照的命令——排队等于让复习作答等它们跑完（状态摘要是全库扫描，手机上
   /// 一两秒，每轮同步都可能轮到）。
   ///
@@ -1859,90 +1955,47 @@ class SrsDbStore implements SrsSync2Host {
   /// （`readOnly` → `needsWrite`，内核现在明确拒绝），和别的同步写命令一样进写锁。
   @override
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) async {
-    if (request['op'] == 'dedup' || request['op'] == 'digest_heal') {
+  ]) async {
+    if (op == SrsKernelOp.dedup || op == SrsKernelOp.digestHeal) {
       // 重复流收敛（内核 store/sync2/dedup.rs）改投影（删并存的修改记录行、解除扣留）、摘要不一致的自动重建
       // （store/sync2/heal.rs）重放改写日志：与冲突解决同一条路径，投影变化接进缓存。
       return SrsSync2Result(
-        await _sync2Write(request),
+        await _sync2Write(op, args),
         const <(String, Uint8List)>[],
       );
     }
-    if (request['op'] == 'oldroot_ingest') {
+    if (op == SrsKernelOp.oldrootIngest) {
       // 旧根接手的一批（内核 `gen4/cmd/sync_oldroot.rs`）：和收段一样落真相、推进本机修订号，回包按收段的一步接进
       // 本机缓存（[_sync2IngestStep]）。
       return SrsSync2Result(
-        await _sync2IngestStep(request, blobs),
+        await _sync2IngestStep(op, args, blobs),
         const <(String, Uint8List)>[],
       );
     }
-    if (kSrsSync2LockFreeOps.contains(request['op'])) {
-      return _sync2Raw(request, blobs: blobs);
+    if (op.policy.lockFree) {
+      return _sync2Raw(op, args, blobs);
     }
-    return runExclusive(() => _sync2Raw(request, blobs: blobs));
+    return runExclusive(() => _sync2Raw(op, args, blobs));
   }
 
   /// 卡片浏览的常驻会话命令（native/fushi_fsrs/src/store/browse.rs；srs_browse.dart 的 `SrsBrowseSession` 发）。
   /// 只读（读快照；写连接上有事务时在它的 SAVEPOINT 里读，看得见未提交的行），不进写锁，在后台 isolate 跑。
   ///
-  /// 只接受 [kSrsBrowseOps] 里的命令：这个入口不进写锁、不走 [sync2Command] 的分流，且会被远程复习原样转给
-  /// 已配对设备调用；放任意 op 进来等于把 `seal_file` / `open_file`（按请求给的路径读写文件）与改库命令都开放了。
-  Future<SrsSync2Result> browseCommand(Map<String, Object?> request) {
-    final Object? op = request['op'];
-    if (!kSrsBrowseOps.contains(op)) {
-      throw ArgumentError.value(op, 'op', 'not a browse command');
+  /// 只接受内核分派到浏览会话的命令（[SrsKernelOp.session]，内核 `op_catalog.rs` 登记）：这个入口不进写锁、不走
+  /// [sync2Command] 的分流，且会被远程复习原样转给已配对设备调用；放任意命令进来等于把 `seal_file` / `open_file`
+  /// （按请求给的路径读写文件）与改库命令都开放了。
+  Future<SrsSync2Result> browseCommand(
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) {
+    if (op.session != SrsKernelOpSession.browse) {
+      throw ArgumentError.value(op.wire, 'op', 'not a browse command');
     }
-    return _sync2Raw(request);
+    return _sync2Raw(op, args);
   }
-
-  /// [browseCommand] 接受的命令：与内核 `store/gen4/dispatch.rs` 里分派到浏览会话的那一组相同。
-  static const Set<String> kSrsBrowseOps = <String>{
-    'browse_query',
-    'browse_rows',
-    'browse_ids',
-    'browse_targets',
-    'browse_close',
-    'browse_stats',
-    'browse_counts',
-    'browse_sources',
-    'anki_find',
-    'anki_tags',
-    'anki_dupes',
-  };
-
-  /// 不进写锁的 v2 命令（见 [sync2Command]）。判据：结果不依赖写连接上还没提交的行，也不在别的写入的
-  /// 中途改本机状态。
-  /// - 纯计算（`derive_key` / `seal` / `open`）：不碰库；Argon2 派生要上百毫秒。`seal_file` / `open_file` 同理
-  ///   （媒体文件到文件的流式封 / 解，只读写调用方给的路径）。
-  /// - 只走读连接（WAL 快照，只见已提交的行）：`status` / `media_known` / `conflicts` / `checkpoints` / `history`；
-  ///   `media_hash`（本机媒体文件的 sha256，首次对账要把几万个文件各读一遍；结论交给进写锁的 `media_scan`）。
-  /// - `digest`：新代读快照上算语义摘要（内核 `Index::digest`，派生层 `dg_ix` 增量维护；没有协议 3 的摘要桶与
-  ///   `digest_buckets`），不写库。
-  /// - 同步一轮里只读快照的几步（内核 `gen4/cmd/sync_oldroot.rs` / `media_sync.rs`）：`oldroot_scan`（旧根清单与已收的
-  ///   比对）、`heritage_plan` / `heritage_outbox`（承袭对账与打包，读快照上做，迁移后第一轮可能要打几百个段）、
-  ///   `media_manifests`（位置上还没收的清单）、`relay_outbox`（转发件按目标位置的钥匙重新封装，读快照上做）。
-  @visibleForTesting
-  static const Set<String> kSrsSync2LockFreeOps = <String>{
-    'derive_key',
-    'seal',
-    'open',
-    'status',
-    'media_known',
-    'media_hash',
-    'conflicts',
-    'checkpoints',
-    'history',
-    'digest',
-    'seal_file',
-    'open_file',
-    'oldroot_scan',
-    'heritage_plan',
-    'heritage_outbox',
-    'media_manifests',
-    'relay_outbox',
-  };
 
   /// 开一段收段：先登记（之后来的 [rwkvReplayBytes] 排到它结束），再等在途的回放跑完——收段的投递与整 profile 的
   /// RWKV 回放不同时在内存里。内核同时开收段会话（`ingest_begin`，gen4 `refresh.rs` `rwkv_held`）：会话里每批收段
@@ -1952,7 +2005,7 @@ class SrsDbStore implements SrsSync2Host {
     final Completer<void> session = Completer<void>();
     await sync2IngestSettled();
     _ingestSession = session;
-    await _sync2Raw(const <String, Object?>{'op': 'ingest_begin'});
+    await _sync2Raw(SrsKernelOp.ingestBegin);
     final Completer<void>? replays = _rwkvReplaysIdle;
     if (replays != null) await replays.future;
   }
@@ -1971,7 +2024,7 @@ class SrsDbStore implements SrsSync2Host {
     final Completer<void>? session = _ingestSession;
     if (session == null) return;
     _endIngestSession(session);
-    await _sync2Raw(const <String, Object?>{'op': 'ingest_end'});
+    await _sync2Raw(SrsKernelOp.ingestEnd);
   }
 
   /// 收一批（内核 `ingest`，一个写事务：核对、按因果投递、派生层收尾；本机状态行的修订号在同一事务里推进）。收这一批
@@ -1997,12 +2050,12 @@ class SrsDbStore implements SrsSync2Host {
     await bulkWrites(() async {
       List<Uint8List> rest = segments;
       while (true) {
-        final Map<String, Object?> r = await _sync2IngestStep(<String, Object?>{
-          'op': 'ingest',
-          'key': keyHex,
-          'maxItems': kSrsSync2IngestSliceItems,
-          'location': ?location,
-        }, rest);
+        final Map<String, Object?> r =
+            await _sync2IngestStep(SrsKernelOp.ingest, <String, Object?>{
+              'key': keyHex,
+              'maxItems': kSrsSync2IngestSliceItems,
+              'location': ?location,
+            }, rest);
         _mergeIngestSlice(merged, r);
         final int done = (r['rest'] as int?) ?? rest.length;
         final int spent = (r['spent'] as int?) ?? 0;
@@ -2098,7 +2151,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 收尾（内核 `ingest_finish`）：收段时记下过分叉点就换身份、分叉点之后的本机操作以新身份重签发。
   @override
   Future<Map<String, Object?>> sync2IngestFinish() =>
-      _sync2IngestStep(const <String, Object?>{'op': 'ingest_finish'});
+      _sync2IngestStep(SrsKernelOp.ingestFinish);
 
   /// 收段的一步（收一批 / 收尾换身份）：写锁里跑，投影变化接进本机缓存。
   ///
@@ -2107,15 +2160,16 @@ class SrsDbStore implements SrsSync2Host {
   /// 成功之后才改。
   /// 命令失败时内存没动过，无需重读本机状态。
   Future<Map<String, Object?>> _sync2IngestStep(
-    Map<String, Object?> request, [
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> segments = const <Uint8List>[],
   ]) => runExclusive(() async {
     debugOnIngestSlice?.call();
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      ...request,
+    final Map<String, Object?> r = await _sync2(op, <String, Object?>{
+      ...args,
       'now': now().$1,
       'anchor': ?_anchorArg(),
-    }, blobs: segments);
+    }, segments);
     _absorbLocalWrite(r);
     await _notifyPurged();
     return r;
@@ -2123,27 +2177,28 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 跑一个不改投影之外东西的 v2 写命令（冲突解决、清除、还原点、按时间点恢复、停用设备、信任设备、重复流收敛），投影变化接进
   /// 缓存。本机状态行由内核在命令的同一笔事务里写下（[_absorbLocalWrite]）。
-  Future<Map<String, Object?>> _sync2Write(Map<String, Object?> request) =>
-      runExclusive(() async {
-        late Map<String, Object?> r;
-        await _commandOrReload(() async {
-          r = await _sync2(<String, Object?>{
-            ...request,
-            'now': now().$1,
-            'anchor': ?_anchorArg(),
-          });
-          _absorbLocalWrite(r);
-        });
-        await _notifyPurged();
-        return r;
+  Future<Map<String, Object?>> _sync2Write(
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) => runExclusive(() async {
+    late Map<String, Object?> r;
+    await _commandOrReload(() async {
+      r = await _sync2(op, <String, Object?>{
+        ...args,
+        'now': now().$1,
+        'anchor': ?_anchorArg(),
       });
+      _absorbLocalWrite(r);
+    });
+    await _notifyPurged();
+    return r;
+  });
 
   /// 冲突中心（设计 §5.3）：待用户定的破坏性并发。
   Future<List<Map<String, Object?>>> sync2Conflicts() async =>
       <Map<String, Object?>>[
         for (final Object? c
-            in (await _sync2Raw(<String, Object?>{'op': 'conflicts'})).json!
-                as List<Object?>)
+            in (await _sync2Raw(SrsKernelOp.conflicts)).json! as List<Object?>)
           (c! as Map).cast<String, Object?>(),
       ];
 
@@ -2163,11 +2218,10 @@ class SrsDbStore implements SrsSync2Host {
             }
           }
         }
-        final Map<String, Object?> r = await _sync2Write(<String, Object?>{
-          'op': 'resolve',
-          'conflict': conflictId,
-          'delete': delete,
-        });
+        final Map<String, Object?> r = await _sync2Write(
+          SrsKernelOp.resolve,
+          <String, Object?>{'conflict': conflictId, 'delete': delete},
+        );
         recorder?.noteWritten(
           (r['edits'] as List<Object?>?) ?? const <Object?>[],
         );
@@ -2180,8 +2234,7 @@ class SrsDbStore implements SrsSync2Host {
     List<String> entityIds,
   ) async {
     if (entityIds.isEmpty) return;
-    await _sync2Write(<String, Object?>{
-      'op': 'purge',
+    await _sync2Write(SrsKernelOp.purge, <String, Object?>{
       'kind': kind.wire,
       'entities': entityIds,
     });
@@ -2190,14 +2243,15 @@ class SrsDbStore implements SrsSync2Host {
   /// 打一个还原点（设计 §10.2：批量删除 / 导入 / 改笔记类型 / 重训参数之前自动打）。[reason] 是稳定短码：
   /// `bulk_delete` / `import` / `note_type` / `fsrs_params` / `manual`（`restore` 由内核自己打）。
   Future<void> sync2Checkpoint(String name, String reason) => _sync2Write(
-    <String, Object?>{'op': 'checkpoint', 'name': name, 'reason': reason},
+    SrsKernelOp.checkpoint,
+    <String, Object?>{'name': name, 'reason': reason},
   );
 
   /// 还原点列表（新的在前）。
   Future<List<Map<String, Object?>>> sync2Checkpoints() async =>
       <Map<String, Object?>>[
         for (final Object? c
-            in (await _sync2Raw(<String, Object?>{'op': 'checkpoints'})).json!
+            in (await _sync2Raw(SrsKernelOp.checkpoints)).json!
                 as List<Object?>)
           (c! as Map).cast<String, Object?>(),
       ];
@@ -2205,13 +2259,12 @@ class SrsDbStore implements SrsSync2Host {
   /// 预览恢复到 [atMs]：会改回多少字段 / 复活 / 删除多少实体 / 改多少标签 / 撤回多少次复习。给了
   /// [checkpoint]（还原点的 `{device, seq}`）就按那个还原点的因果截断，不按墙钟（同一毫秒的删除不会被算进去）。
   ///
-  /// 不进写锁（只读；通道没做完时内核会先收通道，见 [kSrsSync2ProjectingOps] 的说明）。
+  /// 不进写锁（只读；通道没做完时内核会先收通道，见 [SrsKernelOp.projecting] 的说明）。
   Future<Map<String, Object?>> sync2PlanRestore(
     int atMs, {
     required bool retractReviews,
     ({String device, int seq})? checkpoint,
-  }) => _sync2(<String, Object?>{
-    'op': 'plan_restore',
+  }) => _sync2(SrsKernelOp.planRestore, <String, Object?>{
     'at': atMs,
     'checkpoint': ?_checkpointJson(checkpoint),
     'retract': retractReviews,
@@ -2226,8 +2279,7 @@ class SrsDbStore implements SrsSync2Host {
     int atMs, {
     required bool retractReviews,
     ({String device, int seq})? checkpoint,
-  }) => _sync2Write(<String, Object?>{
-    'op': 'restore',
+  }) => _sync2Write(SrsKernelOp.restore, <String, Object?>{
     'at': atMs,
     'checkpoint': ?_checkpointJson(checkpoint),
     'retract': retractReviews,
@@ -2238,7 +2290,9 @@ class SrsDbStore implements SrsSync2Host {
   /// `salts` / `peers`）与计数。内核在一个读快照里导出（只含已提交的写入）；这里仍与写事务互斥，导出与紧随其后的
   /// 媒体清单读同一个状态。
   Future<Map<String, Object?>> sync2ExportOps(String path) async =>
-      (await sync2Command(<String, Object?>{'op': 'export', 'path': path})).map;
+      (await sync2Command(SrsKernelOp.exportOp, <String, Object?>{
+        'path': path,
+      })).map;
 
   /// 导入 `.fushisrs` 之前的预检（G11-3）：内核只判「要不要用户确认、会不会被拒」，**什么都不写**（回包
   /// `{format, outcome: ready | needsConfirm, preflight: true, reason?, collection?, dir?, newSalts?, newPeers?}`；拒收照真导入
@@ -2248,8 +2302,7 @@ class SrsDbStore implements SrsSync2Host {
     required String path,
     Map<String, Object?>? manifest,
   }) => runExclusive(
-    () => _sync2(<String, Object?>{
-      'op': 'import',
+    () => _sync2(SrsKernelOp.importOp, <String, Object?>{
       'now': now().$1,
       'path': path,
       'manifest': ?manifest,
@@ -2269,8 +2322,7 @@ class SrsDbStore implements SrsSync2Host {
   }) => runExclusive(() async {
     late Map<String, Object?> r;
     await _commandOrReload(() async {
-      r = await _sync2(<String, Object?>{
-        'op': 'import',
+      r = await _sync2(SrsKernelOp.importOp, <String, Object?>{
         'now': now().$1,
         'anchor': ?_anchorArg(),
         'path': path,
@@ -2302,7 +2354,6 @@ class SrsDbStore implements SrsSync2Host {
     bool preflight = false,
   }) => runExclusive(() async {
     Map<String, Object?> request() => <String, Object?>{
-      'op': 'legacy_backup_import',
       'now': now().$1,
       if (!preflight) 'anchor': ?_anchorArg(),
       'source': 'events',
@@ -2313,10 +2364,12 @@ class SrsDbStore implements SrsSync2Host {
       'confirmed': confirmed,
       'preflight': preflight,
     };
-    if (preflight) return _sync2(request());
+    if (preflight) {
+      return _sync2(SrsKernelOp.legacyBackupImport, request());
+    }
     late Map<String, Object?> r;
     await _commandOrReload(() async {
-      r = await _sync2(request());
+      r = await _sync2(SrsKernelOp.legacyBackupImport, request());
       if (r['outcome'] == 'needsConfirm') return;
       _absorbLocalWrite(r);
       // 旧备份读入整份重建派生层（同 [sync2ImportOps]）：有改动就丢掉全部缓存日志。
@@ -2330,15 +2383,15 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 同步状态（设计 §10.6）。
   Future<Map<String, Object?>> sync2Status() async =>
-      (await sync2Command(<String, Object?>{'op': 'status'})).map;
+      (await sync2Command(SrsKernelOp.status)).map;
 
   /// 彻底清除的字节层收尾（内核 `scrub_state`，`gen4/scrub.rs`；整个库一份，与 profile 无关）：`due` = 有清除提交了、
   /// 磁盘上的旧字节还没抹干净（等下一次写入或开库时收尾）；`error` = 上一次收尾没做成的原因（空间不够等），没有 = null。
   /// `error` 非空时同步 / 清除相关页面提示用户（`srs_scrub_error_notice`）。读快照，不写库。
   Future<SrsScrubState> scrubState() async {
-    final Map<String, Object?> r = (await sync2Command(const <String, Object?>{
-      'op': 'scrub_state',
-    })).map;
+    final Map<String, Object?> r = (await sync2Command(
+      SrsKernelOp.scrubState,
+    )).map;
     return (due: r['due'] == true, error: r['error'] as String?);
   }
 
@@ -2349,8 +2402,7 @@ class SrsDbStore implements SrsSync2Host {
     String? app,
     String? platform,
     String? nick,
-  }) async => (await sync2Command(<String, Object?>{
-    'op': 'device_info',
+  }) async => (await sync2Command(SrsKernelOp.deviceInfo, <String, Object?>{
     'now': now().$1,
     'model': ?model,
     'app': ?app,
@@ -2360,14 +2412,14 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 给没有自报名字的设备 [device] 记一个补充名（互联 host 认出了直接写它的段的已配对对端）。
   Future<void> sync2DeviceHint(String device, String hint) => sync2Command(
-    <String, Object?>{'op': 'device_hint', 'device': device, 'hint': hint},
+    SrsKernelOp.deviceHint,
+    <String, Object?>{'device': device, 'hint': hint},
   );
 
   /// 停用 / 取消停用一台别的设备（「这台设备不用了」）：停用后因等它的数据而卡在缓冲里的操作立即投递，同一次
   /// 调用里接进缓存。不删任何数据；它之后又同步过来会自动取消停用。
   Future<void> sync2Retire(String device, {required bool retire}) =>
-      _sync2Write(<String, Object?>{
-        'op': 'retire',
+      _sync2Write(SrsKernelOp.retire, <String, Object?>{
         'device': device,
         'retire': retire,
       });
@@ -2376,37 +2428,42 @@ class SrsDbStore implements SrsSync2Host {
   /// 设备，它的删除与彻底清除扣到这里确认。信任 = 扣着的同一次调用里放行进投影并接进缓存；拒绝 = 继续扣着（它的
   /// 普通修改照常同步，之后仍可改为信任）。
   Future<void> sync2Trust(String device, {required bool trust}) => _sync2Write(
-    <String, Object?>{'op': 'trust', 'device': device, 'trust': trust},
+    SrsKernelOp.trust,
+    <String, Object?>{'device': device, 'trust': trust},
   );
 
   /// 算并记下状态摘要（写 head 时带上；两台设备在同一版本向量下摘要不同 = 确定性 bug）。
   Future<Map<String, Object?>> sync2Digest() async =>
-      (await sync2Command(<String, Object?>{'op': 'digest'})).map;
+      (await sync2Command(SrsKernelOp.digest)).map;
 
   /// 一条同步 v2 命令（native/fushi_fsrs/src/store/ffi.rs `ffsrs_store_sync2`），在后台 isolate 跑。
   Future<Map<String, Object?>> _sync2(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) async => (await _sync2Raw(request, blobs: blobs)).map;
+  ]) async => (await _sync2Raw(op, args, blobs)).map;
 
   /// 一条交回列式表的只读内核命令（store/bulk.rs）：结果的每个文件是一张 [SrsColumns]，从 worker 以
   /// [TransferableTypedData] 交回，在本 isolate 上直接建视图。
   Future<({Object? json, Map<String, SrsColumns> tables})> _columnsCommand(
-    Map<String, Object?> request,
-  ) async {
-    await _freshBinding(request['op']);
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) async {
+    await _freshBinding(op);
     debugCoreCommands++;
-    final int token = SrsOpLedger.begin('core:${request['op']}');
+    final int token = SrsOpLedger.begin('core:${op.wire}');
     int bytes = 0;
     int rows = 0;
     try {
       final (
         Object? json,
         Map<String, TransferableTypedData> files,
-      ) = await _coreColumns(core.address, core.libraryPath, <String, Object?>{
-        ...request,
-        'profile': profileUid,
-      });
+      ) = await _coreColumns(
+        core.address,
+        core.libraryPath,
+        op,
+        <String, Object?>{...args, 'profile': profileUid},
+      );
       final Map<String, SrsColumns> tables = <String, SrsColumns>{};
       for (final MapEntry<String, TransferableTypedData> f in files.entries) {
         final Uint8List b = f.value.materialize().asUint8List();
@@ -2424,27 +2481,31 @@ class SrsDbStore implements SrsSync2Host {
   /// 发一条内核命令。收段通道在这条命令之前自己做完的片没有回包：内核在每片提交时推进刷新键（[contentFingerprint]
   /// 等现读），这里不用接。
   Future<SrsSync2Result> _sync2Raw(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) async {
+  ]) async {
     assert(
-      !kSrsSync2ProjectingOps.contains(request['op']) || holdsExclusive,
-      'sync2 `${request['op']}` changes the projection outside runExclusive',
+      !op.projecting || holdsExclusive,
+      'sync2 `${op.wire}` changes the projection outside runExclusive',
     );
-    await _freshBinding(request['op']);
+    await _freshBinding(op);
     debugCoreCommands++;
+    _noteCommandForChanges(op);
+    final SrsKernelOpPolicy policy = op.policy;
     final SrsSync2Result r = await SrsOpLedger.track(
-      'core:${request['op']}',
+      'core:${op.wire}',
       () => _coreSync2(
         core.address,
         core.libraryPath,
+        op,
         <String, Object?>{
-          ...request,
+          ...args,
           'profile': profileUid,
-          if (_kSync2CacheOps.contains(request['op'])) 'caches': _cacheConfig,
+          if (policy.caches) 'caches': _cacheConfig,
         },
         blobs,
-        lane: srsCoreLaneOf(request['op']),
+        lane: policy.lane,
       ),
       measure: (SrsSync2Result r) => (
         r.files.fold<int>(0, (int n, (String, Uint8List) f) => n + f.$2.length),
@@ -2458,7 +2519,7 @@ class SrsDbStore implements SrsSync2Host {
       onBindingChanged();
       // 打开途中（还没读过根上 ID）由 [open] 最后统一读；`identity` 自己的回包由发它的 [_sync2Open] /
       // [refreshIdentity] 接着读。其余的绑定变化在这条命令返回之前把身份、绑定代号与根上 ID 重读完。
-      if (_rootIds != null && !_kBindingReloadOps.contains(request['op'])) {
+      if (_rootIds != null && !op.bindingRead) {
         try {
           await _reloadBinding();
         } on Object {
@@ -2467,15 +2528,12 @@ class SrsDbStore implements SrsSync2Host {
         }
       }
     }
+    // 独占区外的命令（读、免锁的同步步骤）：收段通道自己做完的片、别的副本对象的写入在这里被认出来。独占区里的
+    // 等收尾一起报（[_runExclusiveOwn]）；有独占区在跑 / 排着时也等它收尾——在途的写命令还没落库，这里先看一眼
+    // 会把「发过本机写入」的记号提前用掉，等它落库时来源就认错了。
+    if (_writeTail == null) checkForChanges();
     return r;
   }
-
-  /// 重读绑定时自己发的命令：发它们之前不再查「绑定过期」，回包里的 `bindingChanged` 也不在 [_sync2Raw] 里递归重读。
-  static const Set<String> _kBindingReloadOps = <String>{
-    'identity',
-    'collection_info',
-    'canonical_ids',
-  };
 
   /// 绑定变了之后还没重读成功（[_reloadBinding] 中途失败）：下一条命令之前先重读。
   bool _bindingStale = false;
@@ -2503,89 +2561,15 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 发命令之前：上一次绑定变化没重读成功的话先重读（失败抛给这条命令，它还没发出去）。
-  Future<void> _freshBinding(Object? op) async {
-    if (_bindingStale && !_kBindingReloadOps.contains(op)) {
+  Future<void> _freshBinding(SrsKernelOp op) async {
+    if (_bindingStale && !op.bindingRead) {
       await _reloadBinding();
     }
   }
 
-  /// 内核命令走哪条 worker 道（srs_core_workers.dart [SrsCoreLane]，集成审查【中】）：复习页的作答 / 排队 / 预览
-  /// 走交互道，不排在同步的成批命令与媒体文件加解密后面；本机手动排程（`sched`：复习页撤销、浏览页重置 / 改期、
-  /// 立即重排）是从 `apply` 拆出来的同一类本机写入，同走交互道；编辑类撤销的裁决（`undo_check`，只读，紧接着写回）
-  /// 同走交互道；媒体文件的流式加解密 / 哈希走专用的文件道（同步时按
-  /// `kSrsSync2Concurrency` 并发，以前一来就占满整个池）；其余走默认道。
-  @visibleForTesting
-  static SrsCoreLane srsCoreLaneOf(Object? op) => switch (op) {
-    'apply' ||
-    'sched' ||
-    'study' ||
-    'preview' ||
-    'undo_check' => SrsCoreLane.interactive,
-    'seal_file' || 'open_file' || 'media_hash' => SrsCoreLane.file,
-    _ => SrsCoreLane.bulk,
-  };
-
-  /// 改投影的 v2 命令（与内核 native/fushi_fsrs/src/store/gen4/dispatch.rs `PROJECTING_OPS` 同一组）：只能在本副本的独占区里发
-  /// （[_sync2Raw] 断言）：回包要按顺序接进本对象的内存（缓存变更日志、修订号）。
-  ///
-  /// 不在这里、也不排写锁却可能顺带写库的：`digest`（记一行摘要缓存）、`media_hash`、`plan_restore`（只读，但通道没做完时
-  /// 内核先收通道，收下的片在内核里推进刷新键）——见 [kSrsSync2LockFreeOps] 与 [sync2PlanRestore]。
-  @visibleForTesting
-  static const Set<String> kSrsSync2ProjectingOps = <String>{
-    'apply',
-    'import_drafts',
-    'change',
-    'note_fields_if',
-    'merge_notes',
-    'sched',
-    'deck_delete',
-    'retire',
-    'ingest',
-    'ingest_finish',
-    'import',
-    'resolve',
-    'trust',
-    'purge',
-    'checkpoint',
-    'restore',
-    'dedup',
-    'digest_heal',
-  };
-
   /// 发出过的内核命令数（`ffsrs_store_sync2` 一次算一条）：复习路径的 FFI 次数守卫 / 基准用。
   @visibleForTesting
   int debugCoreCommands = 0;
-
-  /// 改投影 / 刷新缓存的 v2 命令：内核在同一次调用里刷新本机缓存行（native/fushi_fsrs/src/store/caches.rs），
-  /// 要带上只有 Dart 知道的缓存配置（[_cacheConfig]）。
-  ///
-  /// 协议 3 收段通道与存储表示的命令（`ingest_batch` / `ingest_commit` / `replay_pending` / `edits_rewrite_repr` /
-  /// `backfill_dupe_norms`）新代没有（内核 `gen4/dispatch.rs` `wiring` 报 Removed），Dart 不再发，已从这里删去（G7-6）。
-  static const Set<String> _kSync2CacheOps = <String>{
-    'apply',
-    'import_drafts',
-    'change',
-    'note_fields_if',
-    'merge_notes',
-    'sched',
-    'deck_delete',
-    'ingest',
-    'ingest_finish',
-    'import',
-    'retire',
-    'resolve',
-    'trust',
-    'purge',
-    'checkpoint',
-    'restore',
-    'dedup',
-    'digest_heal',
-    'refresh_caches',
-    'rebuild_caches',
-    'cache_config_set',
-    'media_gc_collect',
-    'media_live_refs',
-  };
 
   /// 缓存刷新的配置（[srsCacheConfigFor]）。
   late final Map<String, Object?> _cacheConfig = srsCacheConfigFor(profileUid);
@@ -2683,10 +2667,10 @@ class SrsDbStore implements SrsSync2Host {
   Future<List<String>> canonicalIds(List<String> ids) async {
     if (ids.isEmpty) return const <String>[];
     debugCanonicalIdsCalls++;
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'canonical_ids',
-      'ids': ids,
-    });
+    final Map<String, Object?> r = await _sync2(
+      SrsKernelOp.canonicalIds,
+      <String, Object?>{'ids': ids},
+    );
     final List<String> out = (r['ids']! as List<Object?>).cast<String>();
     if (out.length != ids.length) {
       throw StateError(
@@ -2752,7 +2736,7 @@ class SrsDbStore implements SrsSync2Host {
     final String key = contentFingerprint;
     final _NoteTypeCache cache = _noteTypeCacheAt(key);
     if (cache.byId.containsKey(id)) return cache.byId[id];
-    final SrsNoteTypeView? v = (await _materializeNoteTypes(<String>[id]))[id];
+    final SrsNoteTypeView? v = (await _noteTypeViews(<String>[id]))[id];
     if (contentFingerprint == key) {
       cache.byId[id] = v;
       _noteTypeCache = cache;
@@ -2760,35 +2744,61 @@ class SrsDbStore implements SrsSync2Host {
     return v;
   }
 
-  /// 一组笔记类型的物化（身份记录 / 修改记录先查预读）：整组一次 FFI 调用（字段寄存器内核）。
-  /// 不存在的 ID 映射到 null。
-  Future<Map<String, SrsNoteTypeView?>> _materializeNoteTypes(
-    List<String> ids,
-  ) async {
-    final Map<String, SrsNoteTypeView?> out = <String, SrsNoteTypeView?>{};
-    final List<(SrsEntitySource, SrsBuiltinNoteType?)> src =
-        <(SrsEntitySource, SrsBuiltinNoteType?)>[];
-    for (final String id in ids) {
-      out[id] = null;
-      final _EntityRow? row = await _entityRow(id);
-      if (row == null) continue;
-      src.add((
-        SrsEntitySource(
-          id,
-          row.payloadJson,
-          await _editItems(SrsEntityKind.noteType, id),
-        ),
-        srsBuiltinNoteTypeForKey(
-          profileUid,
-          _entityFromRow(row).payload['builtin'] as String?,
-        ),
+  /// 一组配置类实体的物化（内核 `read deck_tree` / `read note_type_views`，
+  /// native/fushi_fsrs/src/store/gen4/cmd/reads.rs `config_views`）：寄存器与视图在内核里就地算好，修改行原文按实体
+  /// 首尾相接跟着带回来（视图的 `edits` 要）。一条命令、一个读快照；以前是 `read entities` + `read edits` 读出来、
+  /// 再整块送回内核 `ffsrs_materialize`（两跳），Dart 还要按修订号自己预读、缓存原料。
+  ///
+  /// 交回 (规范 ID, 修改记录, 视图 JSON) 按内核的顺序，外加回包 JSON（`canon`：请求里的别名成员 → 规范 ID）。
+  Future<({List<_KernelConfigView> views, Map<String, Object?> json})>
+  _configViews(
+    String q, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) async {
+    final SrsReadResult res = await _read(q, args);
+    final SrsColumns t = res.table;
+    final SrsColumns? e = res.tables['e'];
+    if (e == null) throw StateError('$q: reply has no edit table');
+    final SrsStringColumn id = t.strings('id');
+    final SrsStringColumn v = t.strings('v');
+    final SrsIntColumn n = t.ints('n');
+    final SrsStringColumn j = e.strings('j');
+    final SrsIntColumn st = e.ints('st');
+    final List<_KernelConfigView> views = <_KernelConfigView>[];
+    int at = 0;
+    for (int i = 0; i < t.rows; i++) {
+      final int end = at + n[i];
+      views.add((
+        id: id[i],
+        edits: <SrsEditItem>[
+          for (int k = at; k < end; k++)
+            SrsEditItem.stored(j.bytes(k), st.at(k)),
+        ],
+        v: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
       ));
+      at = end;
     }
-    final List<SrsNoteTypeView> views = srsMaterializeNoteTypes(src);
-    for (int i = 0; i < src.length; i++) {
-      out[src[i].$1.id] = views[i];
-    }
-    return out;
+    return (views: views, json: res.json);
+  }
+
+  /// 一组笔记类型的物化（内核 `read note_type_views`，一跳；[ids] 为 null = 全部）。不存在 / 不是笔记类型的 ID
+  /// 映射到 null；别名成员经回包的 `canon` 对回请求里的 ID。内置类型的代码默认值由内核取缓存配置
+  /// （`cache_config_set`，开库时写下），不再每次从这里送过去。
+  Future<Map<String, SrsNoteTypeView?>> _noteTypeViews(
+    List<String>? ids,
+  ) async {
+    final r = await _configViews('note_type_views', <String, Object?>{
+      'ids': ?ids,
+    });
+    final Map<String, SrsNoteTypeView> byId = <String, SrsNoteTypeView>{
+      for (final _KernelConfigView c in r.views)
+        c.id: srsNoteTypeViewOfKernel(c.id, c.edits, c.v),
+    };
+    if (ids == null) return byId;
+    return <String, SrsNoteTypeView?>{
+      for (final String id in ids) id: null,
+      ...srsRowsByRequest(byId, ids, r.json),
+    };
   }
 
   /// 未删除的笔记类型，按名字排（按 [contentFingerprint] 缓存，见 [_noteTypeCache]）。
@@ -2797,9 +2807,7 @@ class SrsDbStore implements SrsSync2Host {
     final _NoteTypeCache cache = _noteTypeCacheAt(key);
     final List<SrsNoteTypeView>? cached = cache.all;
     if (cached != null) return List<SrsNoteTypeView>.of(cached);
-    final Map<String, SrsNoteTypeView?> byId = await noteTypesById(
-      await _entityIdsWhere(kind: SrsEntityKind.noteType),
-    );
+    final Map<String, SrsNoteTypeView?> byId = await _noteTypeViews(null);
     final List<SrsNoteTypeView> out = <SrsNoteTypeView>[
       for (final SrsNoteTypeView? v in byId.values)
         if (v != null && v.deletedAt == null) v,
@@ -2818,16 +2826,13 @@ class SrsDbStore implements SrsSync2Host {
     return out;
   }
 
-  /// 一组笔记类型（含已删除的；不存在的 ID 映射到 null），按 ID 分块预读（每块几次往返）。
+  /// 一组笔记类型（含已删除的；不存在的 ID 映射到 null），按 ID 分块，每块一条内核读命令。
   Future<Map<String, SrsNoteTypeView?>> noteTypesById(
     Iterable<String> ids,
   ) async {
     final Map<String, SrsNoteTypeView?> out = <String, SrsNoteTypeView?>{};
     for (final List<String> chunk in _chunks(ids.toSet())) {
-      final _RefreshPrefetch pre = _RefreshPrefetch();
-      await _prefetchEntities(pre, chunk);
-      await _prefetchEdits(pre, SrsEntityKind.noteType, chunk);
-      out.addAll(await _readWith(pre, () => _materializeNoteTypes(chunk)));
+      out.addAll(await _noteTypeViews(chunk));
     }
     return out;
   }
@@ -2918,14 +2923,14 @@ class SrsDbStore implements SrsSync2Host {
     final Set<String> seen = <String>{};
     for (int at = 0; at < wanted.length; at += kSrsEntityViewsBatchMax) {
       // 视图在列式表 `t` 的字符串列里（原样字节，不套进回包 JSON 再转义一层，内核 views.rs 文件头「线上形状」）。
-      final SrsColumns? t = (await _columnsCommand(<String, Object?>{
-        'op': 'entity_views',
-        'kind': kind.wire,
-        'ids': wanted.sublist(
-          at,
-          min(at + kSrsEntityViewsBatchMax, wanted.length),
-        ),
-      })).tables['t'];
+      final SrsColumns? t =
+          (await _columnsCommand(SrsKernelOp.entityViews, <String, Object?>{
+            'kind': kind.wire,
+            'ids': wanted.sublist(
+              at,
+              min(at + kSrsEntityViewsBatchMax, wanted.length),
+            ),
+          })).tables['t'];
       if (t == null) throw StateError('entity_views: reply has no view table');
       final SrsStringColumn id = t.strings('id');
       final SrsStringColumn tag = t.strings('tag');
@@ -2944,46 +2949,21 @@ class SrsDbStore implements SrsSync2Host {
   /// 库已关（底下的 Rust 句柄已释放）。
   bool get isClosed => core.isClosed;
 
-  /// 牌组树：身份记录一次读、全部牌组的修改记录分块一次预读（以前每个牌组各查两次，
-  /// 导入几百个牌组的包时每建一个牌组都重读一遍整棵树，BUG-3543）。
+  /// 牌组树：内核 `read deck_tree` 一条命令、一个读快照里把全部牌组物化好（[_configViews]）。以前是身份记录一次读、
+  /// 全部牌组的修改记录分块预读、再整块送回内核物化（BUG-3543 之后的两跳）。按 [_structureKey] 记一份不可变快照：
+  /// 键由内核持有并推进（[SrsRefreshKeys.structure]），这里不自己判失效。
   Future<SrsDeckTree> deckTree() async {
     final String key = _structureKey;
     final ({String key, SrsDeckTree tree})? cached = _deckTreeCache;
     if (cached != null && cached.key == key) return cached.tree;
-    final SrsDeckTree tree = await _loadDeckTree();
+    final SrsDeckTree tree = SrsDeckTree(<SrsDeckView>[
+      for (final _KernelConfigView c in (await _configViews('deck_tree')).views)
+        srsDeckViewOfKernel(c.id, c.edits, c.v),
+    ]);
     // 读的途中又落了事件：这份可能是旧的，不缓存（落库在事务里，修订号在事务内推进，之后发出的
     // 读要等事务提交，所以「键没变」= 读到的就是这个键对应的数据）。
     if (_structureKey == key) _deckTreeCache = (key: key, tree: tree);
     return tree;
-  }
-
-  Future<SrsDeckTree> _loadDeckTree() async {
-    final List<_EntityRow> rows = _entityRowsOf(
-      await _readTable('entities', <String, Object?>{
-        'kind': SrsEntityKind.deck.wire,
-      }),
-    );
-    final List<SrsDeckView> views = <SrsDeckView>[];
-    for (final List<String> chunk in _chunks(
-      rows.map((_EntityRow r) => r.id),
-    )) {
-      final _RefreshPrefetch pre = _RefreshPrefetch();
-      await _prefetchEdits(pre, SrsEntityKind.deck, chunk);
-      final Set<String> ids = chunk.toSet();
-      // 整块一次 FFI 调用（字段寄存器内核）。
-      views.addAll(
-        srsMaterializeDecks(<SrsEntitySource>[
-          for (final _EntityRow r in rows)
-            if (ids.contains(r.id))
-              SrsEntitySource(
-                r.id,
-                r.payloadJson,
-                pre.edits['${SrsEntityKind.deck.wire}/${r.id}']!,
-              ),
-        ]),
-      );
-    }
-    return SrsDeckTree(views);
   }
 
   /// 一组实体各自的修改记录（[_entityEdits] 的成批版本：按 ID 分块预读，每块两三次往返）。
@@ -3023,37 +3003,6 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 批量读（历史、血统）每块的卡数：块内的读各合成几次往返。
   static const int _refreshChunk = 200;
-
-  /// 身份记录行（刷新期间先查预读）。
-  Future<_EntityRow?> _entityRow(String id) async {
-    final _RefreshPrefetch? pre = _RefreshPrefetch.current;
-    if (pre != null && pre.entities.containsKey(id)) return pre.entities[id];
-    return _entityRowsOf(
-      await _readTable('entities', <String, Object?>{
-        'ids': <String>[id],
-      }),
-    ).firstOrNull;
-  }
-
-  /// 一组实体的身份记录，按**请求里的** ID 记进预读（不存在 = null）。行按规范 ID 出，请求里的别名成员经回包的
-  /// `canon` 表对回去（同 [_editItemsById]）。
-  Future<void> _prefetchEntities(
-    _RefreshPrefetch pre,
-    Iterable<String> ids,
-  ) async {
-    for (final List<String> chunk in _chunks(ids)) {
-      for (final String id in chunk) {
-        pre.entities[id] = null;
-      }
-      final SrsReadResult res = await _read('entities', <String, Object?>{
-        'ids': chunk,
-      });
-      final Map<String, _EntityRow> byId = <String, _EntityRow>{
-        for (final _EntityRow r in _entityRowsOf(res.table)) r.id: r,
-      };
-      pre.entities.addAll(srsRowsByRequest(byId, chunk, res.json));
-    }
-  }
 
   /// 一组实体的全部修改记录**原文**（canonical JSON 的 UTF-8 字节）+ 这些记录的服务器时刻（同一条
   /// 语句 LEFT JOIN 出来）：物化整块交给字段寄存器内核，修改记录不在 Dart 侧解析。
@@ -3215,10 +3164,12 @@ class SrsDbStore implements SrsSync2Host {
   Future<List<List<String>>> _lineages(List<String> cardIds) async {
     final List<List<String>> out = <List<String>>[];
     for (int i = 0; i < cardIds.length; i += 2000) {
-      final Object? r = (await _sync2Raw(<String, Object?>{
-        'op': 'lineages',
-        'cards': cardIds.sublist(i, min(i + 2000, cardIds.length)),
-      })).json;
+      final Object? r = (await _sync2Raw(
+        SrsKernelOp.lineages,
+        <String, Object?>{
+          'cards': cardIds.sublist(i, min(i + 2000, cardIds.length)),
+        },
+      )).json;
       for (final Object? l in r! as List<Object?>) {
         out.add(<String>[
           for (final Object? id in l! as List<Object?>) id! as String,
@@ -3239,10 +3190,10 @@ class SrsDbStore implements SrsSync2Host {
   /// 顶层，是一笔本机写（随同步传到别的设备），回包 `revive` 带本机状态行的修订号与纪元，这里照本机写命令接
   /// （[_absorbLocalWrite]）。宿主不先读默认牌组。
   Future<void> _registerCacheConfig() => runExclusive(() async {
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'cache_config_set',
-      'now': now().$1,
-    });
+    final Map<String, Object?> r = await _sync2(
+      SrsKernelOp.cacheConfigSet,
+      <String, Object?>{'now': now().$1},
+    );
     final Object? revive = r['revive'];
     if (revive is Map) _absorbLocalWrite(revive.cast<String, Object?>());
     if (r['changed'] == true || revive != null) _invalidateDerivedCaches();
@@ -3275,8 +3226,7 @@ class SrsDbStore implements SrsSync2Host {
     while (!isWindingDown && !isClosed) {
       final Map<String, Object?> r;
       try {
-        r = await _sync2(const <String, Object?>{
-          'op': 'rwkv_last_fill',
+        r = await _sync2(SrsKernelOp.rwkvLastFill, const <String, Object?>{
           'limit': _kRwkvLastFillBatch,
         });
       } on Object {
@@ -3291,7 +3241,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 派生层整层重建（`rebuild_caches`，`Settle::Rebuild`）：新代的派生层是真相的纯函数，重建结果与随写入维护的
   /// 相同；用于诊断 / 覆盖恢复之后。重建不推进修订号，本对象记的缓存一并作废。
   Future<void> rebuildCaches() => runExclusive(() async {
-    await _sync2(const <String, Object?>{'op': 'rebuild_caches'});
+    await _sync2(SrsKernelOp.rebuildCaches);
     _invalidateDerivedCaches();
   });
 
@@ -3798,8 +3748,8 @@ class SrsDbStore implements SrsSync2Host {
     Map<String, Object?> reply = const <String, Object?>{};
     await _commandOrReload(() async {
       final Map<String, Object?> r = await _sync2(
+        SrsKernelOp.change,
         <String, Object?>{
-          'op': 'change',
           'now': now().$1,
           'legacyDevice': deviceId,
           'tickNow': tickNow,
@@ -3818,7 +3768,7 @@ class SrsDbStore implements SrsSync2Host {
           'failAfter': ?debugFailAfter,
           'anchor': ?_anchorArg(),
         },
-        blobs: <Uint8List>[utf8.encode(jsonEncode(input))],
+        <Uint8List>[utf8.encode(jsonEncode(input))],
       );
       _absorbLocalWrite(r);
       reply = r;
@@ -3830,20 +3780,21 @@ class SrsDbStore implements SrsSync2Host {
   /// 在内核的同一笔里（native/fushi_fsrs/src/store/gen4/dispatch.rs `local_write`）。旧版 HLC 时钟每条写入走一步，用这一刻的
   /// 「此刻」。
   Future<Map<String, Object?>> _intentWrite(
+    SrsKernelOp op,
     Map<String, Object?> request, {
     List<Uint8List> blobs = const <Uint8List>[],
   }) => runExclusive(() async {
     late Map<String, Object?> r;
     await _commandOrReload(() async {
       final (int tickNow, SrsTimeSource source) = now();
-      r = await _sync2(<String, Object?>{
+      r = await _sync2(op, <String, Object?>{
         ...request,
         'now': now().$1,
         'legacyDevice': deviceId,
         'tickNow': tickNow,
         'ts': source.wire,
         'anchor': ?_anchorArg(),
-      }, blobs: blobs);
+      }, blobs);
       _absorbLocalWrite(r);
     });
     return r;
@@ -3880,10 +3831,8 @@ class SrsDbStore implements SrsSync2Host {
         },
     ];
     final Map<String, Object?> r = await _intentWrite(
-      <String, Object?>{
-        'op': 'note_fields_if',
-        'mode': wholeNote ? 'note' : 'field',
-      },
+      SrsKernelOp.noteFieldsIf,
+      <String, Object?>{'mode': wholeNote ? 'note' : 'field'},
       blobs: <Uint8List>[utf8.encode(jsonEncode(items))],
     );
     // 在 [undoable] 里：把这条命令写下的修改记进撤销凭据。改前值不必再从库读——内核只写现值 == `expect` 的项，
@@ -3974,8 +3923,7 @@ class SrsDbStore implements SrsSync2Host {
   }) async {
     late Map<String, Object?> r;
     try {
-      r = await _intentWrite(<String, Object?>{
-        'op': 'merge_notes',
+      r = await _intentWrite(SrsKernelOp.mergeNotes, <String, Object?>{
         'keep': keepId,
         'absorb': absorbIds,
         'deletedAt': now().$1,
@@ -4156,8 +4104,7 @@ class SrsDbStore implements SrsSync2Host {
         late Map<String, Object?> r;
         await _commandOrReload(() async {
           final (int tickNow, SrsTimeSource source) = now();
-          r = await _sync2(<String, Object?>{
-            'op': 'deck_delete',
+          r = await _sync2(SrsKernelOp.deckDelete, <String, Object?>{
             ...args,
             'now': now().$1,
             'legacyDevice': deviceId,
@@ -4195,10 +4142,10 @@ class SrsDbStore implements SrsSync2Host {
 
   Future<Set<String>> _mediaGcQueue(Map<String, Object?> args) =>
       runExclusive(() async {
-        final Map<String, Object?> r = await _sync2(<String, Object?>{
-          'op': 'media_gc_queue',
-          ...args,
-        });
+        final Map<String, Object?> r = await _sync2(
+          SrsKernelOp.mediaGcQueue,
+          <String, Object?>{...args},
+        );
         return <String>{...(r['pending']! as List).cast<String>()};
       });
 
@@ -4221,8 +4168,7 @@ class SrsDbStore implements SrsSync2Host {
     String? after;
     do {
       final Map<String, Object?> r = await runExclusive(
-        () => _sync2(<String, Object?>{
-          'op': 'media_gc_collect',
+        () => _sync2(SrsKernelOp.mediaGcCollect, <String, Object?>{
           'root': mediaRoot,
           'aliveAfter': aliveAfterMs,
           'freshAfter': freshAfterMs,
@@ -4240,10 +4186,10 @@ class SrsDbStore implements SrsSync2Host {
   /// 可能被恢复）的模板与 CSS 引用的媒体文件名（只留裸文件名）。口径只在内核（store/media_gc.rs `live_refs`），
   /// 回收用的是同一份。只读，不进写锁。
   Future<Set<String>> liveMediaRefs({required int aliveAfterMs}) async {
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'media_live_refs',
-      'aliveAfter': aliveAfterMs,
-    });
+    final Map<String, Object?> r = await _sync2(
+      SrsKernelOp.mediaLiveRefs,
+      <String, Object?>{'aliveAfter': aliveAfterMs},
+    );
     return <String>{...(r['refs']! as List).cast<String>()};
   }
 
@@ -4494,20 +4440,22 @@ class SrsDbStore implements SrsSync2Host {
       final List<SrsEditUndoKept> kept = <SrsEditUndoKept>[];
       int reverted = 0;
       if (checked.isNotEmpty) {
-        final Map<String, Object?> r = await _sync2(<String, Object?>{
-          'op': 'undo_check',
-          'items': <Map<String, Object?>>[
-            for (final SrsEditUndoItem i in checked)
-              <String, Object?>{
-                'k': i.kind.wire,
-                'e': i.entityId,
-                'f': i.key,
-                'w': ?i.writer,
-                's': ?i.seq,
-                'v': i.after,
-              },
-          ],
-        });
+        final Map<String, Object?> r = await _sync2(
+          SrsKernelOp.undoCheck,
+          <String, Object?>{
+            'items': <Map<String, Object?>>[
+              for (final SrsEditUndoItem i in checked)
+                <String, Object?>{
+                  'k': i.kind.wire,
+                  'e': i.entityId,
+                  'f': i.key,
+                  'w': ?i.writer,
+                  's': ?i.seq,
+                  'v': i.after,
+                },
+            ],
+          },
+        );
         final List<Object?> verdicts = r['r']! as List<Object?>;
         for (int n = 0; n < checked.length; n++) {
           final SrsEditUndoItem i = checked[n];
@@ -4705,8 +4653,7 @@ class SrsDbStore implements SrsSync2Host {
     late Map<String, Object?> r;
     await _commandOrReload(() async {
       // 本机状态行随命令写下（旧版时钟也在这一行里，内核在同一条命令里推进并写下）。
-      r = await _sync2(<String, Object?>{
-        'op': 'sched',
+      r = await _sync2(SrsKernelOp.sched, <String, Object?>{
         'now': nowMs,
         'at': nowMs,
         'ts': source.wire,
@@ -4746,13 +4693,13 @@ class SrsDbStore implements SrsSync2Host {
   Future<_PreviewRaw?> _previewRawOrNull(String cardId) async {
     final SrsDayContext day = await dayContext();
     final (int nowMs, SrsTimeSource source) = now();
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'preview',
-      'card': cardId,
-      'now': nowMs,
-      'utcOff': day.utcOffsetMin,
-      'rollover': day.rolloverHour,
-    });
+    final Map<String, Object?> r =
+        await _sync2(SrsKernelOp.preview, <String, Object?>{
+          'card': cardId,
+          'now': nowMs,
+          'utcOff': day.utcOffsetMin,
+          'rollover': day.rolloverHour,
+        });
     final String? note = r['note'] as String?;
     if (note == null) return null;
     return (
@@ -4958,7 +4905,6 @@ class SrsDbStore implements SrsSync2Host {
         ? null
         : await _instantInput(tree, decks, day, nowMs);
     return <String, Object?>{
-      'op': 'study',
       'deck': ?deckId,
       'now': nowMs,
       'utcOff': day.utcOffsetMin,
@@ -5094,7 +5040,12 @@ class SrsDbStore implements SrsSync2Host {
       exclude: exclude,
       custom: custom,
     );
-    return _studyStateOf(await _sync2(request), tree, deckId, request: request);
+    return _studyStateOf(
+      await _sync2(SrsKernelOp.study, request),
+      tree,
+      deckId,
+      request: request,
+    );
   }
 
   /// 牌组列表：每个牌组（含子树）的新卡 / 学习 / 到期数（一次排队命令）。
@@ -5104,7 +5055,7 @@ class SrsDbStore implements SrsSync2Host {
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
     final Map<Object?, Object?> counts =
-        ((await _sync2(request))['counts'] as Map?) ??
+        ((await _sync2(SrsKernelOp.study, request))['counts'] as Map?) ??
         const <Object?, Object?>{};
     final Map<String?, List<SrsDeckView>> children =
         <String?, List<SrsDeckView>>{};
@@ -5194,7 +5145,7 @@ class SrsDbStore implements SrsSync2Host {
     if (tree[deckId] == null) return null;
     final Map<String, Object?> request = await _studyRequest(tree, deckId);
     return _studyStateOf(
-      await _sync2(request),
+      await _sync2(SrsKernelOp.study, request),
       tree,
       deckId,
       request: request,
@@ -5724,7 +5675,8 @@ class SrsDbStore implements SrsSync2Host {
     if (req['rwkv'] == null) return null;
     return <String>{
       for (final Object? id
-          in ((await _sync2(req))['eligible'] as List?) ?? const <Object?>[])
+          in ((await _sync2(SrsKernelOp.study, req))['eligible'] as List?) ??
+              const <Object?>[])
         id! as String,
     };
   }
@@ -6163,9 +6115,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 本 profile（集合）的绑定状态（内核 `binding_get`，见 srs_collection_binding.dart）；没有记录为 null。
   Future<SrsCollectionBinding?> collectionBinding() async =>
       SrsCollectionBinding.fromJson(
-        (await sync2Command(const <String, Object?>{
-          'op': 'binding_get',
-        })).map['binding'],
+        (await sync2Command(SrsKernelOp.bindingGet)).map['binding'],
       );
 
   /// 写本 profile 的绑定状态（内核 `binding_set`：只进不退，已定下的不改），返回写完之后的状态。
@@ -6173,8 +6123,7 @@ class SrsDbStore implements SrsSync2Host {
     SrsCollectionBindingState state, {
     required String via,
   }) async => SrsCollectionBinding.fromJson(
-    (await sync2Command(<String, Object?>{
-      'op': 'binding_set',
+    (await sync2Command(SrsKernelOp.bindingSet, <String, Object?>{
       'state': state.wire,
       'via': via,
       'now': now().$1,
@@ -6366,8 +6315,7 @@ class SrsDbStore implements SrsSync2Host {
           observedAtBootMs: observedAtBootMs,
         );
         // 内核写进本机状态行（`local_anchor`；没有行就建）。校时之后 [_anchorArg] 必不为空。
-        await _sync2(<String, Object?>{
-          'op': 'local_anchor',
+        await _sync2(SrsKernelOp.localAnchor, <String, Object?>{
           'anchor': _anchorArg(),
         });
       });
@@ -6384,8 +6332,7 @@ class SrsDbStore implements SrsSync2Host {
   Future<SrsColumns> cardColumns({
     List<String>? fields,
     bool visibleOnly = false,
-  }) async => (await _columnsCommand(<String, Object?>{
-    'op': 'card_columns',
+  }) async => (await _columnsCommand(SrsKernelOp.cardColumns, <String, Object?>{
     'fields': ?fields,
     if (visibleOnly) 'visibleOnly': true,
   })).tables['columns']!;
@@ -6393,19 +6340,15 @@ class SrsDbStore implements SrsSync2Host {
   /// 统计命令（内核 native/fushi_fsrs/src/store/stats.rs）：`stats_report` 一次范围 / 牌组的全部聚合、
   /// `stats_recall` 按 RWKV 回忆率排队的复习卡、`stats_rows` 归一化后的逐卡视图（只给回归向量）、`stats_release`
   /// 丢掉内核缓存的统计原料。在后台 isolate 跑；口径与用法见 `loadSrsStats`。
-  Future<Map<String, Object?>> statsCommand(Map<String, Object?> request) {
-    if (!_kStatsOps.contains(request['op'])) {
-      throw ArgumentError.value(request['op'], 'op', 'not a stats command');
+  Future<Map<String, Object?>> statsCommand(
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) {
+    if (op.session != SrsKernelOpSession.stats) {
+      throw ArgumentError.value(op.wire, 'op', 'not a stats command');
     }
-    return _sync2(request);
+    return _sync2(op, args);
   }
-
-  static const Set<String> _kStatsOps = <String>{
-    'stats_report',
-    'stats_recall',
-    'stats_rows',
-    'stats_release',
-  };
 
   /// 本 profile 的全部卡片缓存行（含隐藏）。由 [cardColumns] 组装；只要几列的调用方直接用 [cardColumns]。
   Future<List<SrsCardCacheRow>> allCardRows() async =>
@@ -6435,10 +6378,10 @@ class SrsDbStore implements SrsSync2Host {
   /// 字段值是落库表示（样式引用没展开，见 [expandStylesAll]）。
   Future<List<SrsAnkiNoteInfo?>> ankiNotesInfo(List<int> ankiIds) async {
     if (ankiIds.isEmpty) return const <SrsAnkiNoteInfo?>[];
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'anki_notes_info',
-      'notes': ankiIds,
-    });
+    final Map<String, Object?> r = await _sync2(
+      SrsKernelOp.ankiNotesInfo,
+      <String, Object?>{'notes': ankiIds},
+    );
     return <SrsAnkiNoteInfo?>[
       for (final Object? n in r['notes']! as List)
         n == null
@@ -6449,10 +6392,10 @@ class SrsDbStore implements SrsSync2Host {
 
   Future<List<String?>> _ankiResolve(String kind, List<int> ankiIds) async {
     if (ankiIds.isEmpty) return const <String?>[];
-    final Map<String, Object?> r = await _sync2(<String, Object?>{
-      'op': 'anki_resolve',
-      kind: ankiIds,
-    });
+    final Map<String, Object?> r = await _sync2(
+      SrsKernelOp.ankiResolve,
+      <String, Object?>{kind: ankiIds},
+    );
     return <String?>[for (final Object? id in r[kind]! as List) id as String?];
   }
 
@@ -6631,6 +6574,14 @@ typedef _KernelNote = ({
   Uint8List v,
 });
 
+/// `read deck_tree` / `read note_type_views` 的一个实体（[SrsDbStore._configViews]）：规范 ID、修改记录、内核算好的
+/// 那一项（寄存器 + 视图）。
+typedef _KernelConfigView = ({
+  String id,
+  List<SrsEditItem> edits,
+  Map<String, Object?> v,
+});
+
 /// UTF-8 字节直接解成 JSON（不先建 Dart 字符串；[SrsDbStore._noteViews] 解内核算好的笔记视图）。
 final Converter<List<int>, Object?> _utf8Json = utf8.decoder.fuse(json.decoder);
 
@@ -6641,8 +6592,6 @@ class _RefreshPrefetch {
 
   static _RefreshPrefetch? get current =>
       Zone.current[zoneKey] as _RefreshPrefetch?;
-
-  final Map<String, _EntityRow?> entities = <String, _EntityRow?>{};
 
   /// `<kind>/<entityId>` → 修改记录原文 + 服务器时刻（[SrsDbStore._prefetchEdits]）。
   final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};
@@ -6805,10 +6754,11 @@ Future<Uint8List> _coreRwkvLogTail(
 Future<(Object?, Map<String, TransferableTypedData>)> _coreColumns(
   int address,
   String? libraryPath,
-  Map<String, Object?> request,
+  SrsKernelOp op,
+  Map<String, Object?> args,
 ) => SrsCoreWorkers.of(libraryPath)
     .run<(Object?, Map<String, TransferableTypedData>)>(address, (SrsCore c) {
-      final SrsSync2Result r = c.sync2(request);
+      final SrsSync2Result r = c.sync2(op, args);
       return (
         r.json,
         <String, TransferableTypedData>{
@@ -6821,12 +6771,13 @@ Future<(Object?, Map<String, TransferableTypedData>)> _coreColumns(
 Future<SrsSync2Result> _coreSync2(
   int address,
   String? libraryPath,
-  Map<String, Object?> request,
+  SrsKernelOp op,
+  Map<String, Object?> args,
   List<Uint8List> blobs, {
   SrsCoreLane lane = SrsCoreLane.bulk,
 }) => SrsCoreWorkers.of(libraryPath).run<SrsSync2Result>(
   address,
-  (SrsCore c) => c.sync2(request, blobs: blobs),
+  (SrsCore c) => c.sync2(op, args, blobs),
   lane: lane,
 );
 

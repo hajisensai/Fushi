@@ -3,6 +3,7 @@
 // - 写操作同一请求 id 重发只执行一次；作答带基准时卡变了回 stale；
 // - 主机切了配置回 profile_changed；路由的错误码；
 // - V2：信封带集合与规范内置 ID、归一问主机；V1 请求与代号不对一律 426；白名单拒绝越权命令。
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -693,9 +694,15 @@ void main() {
       );
       expect(status, 400, reason: '${request['op']} → $body');
       expect(body['error'], SrsRemoteStoreError.badRequest);
-      // 本机入口同一判据：这个入口不进写锁，不许被拿来绕开 sync2Command。
+      // 本机入口同一判据：这个入口不进写锁，不许被拿来绕开 sync2Command。入口收的是内核目录里的命令
+      // （SrsKernelOp）：目录里没有的（已移除 / 缺 op）根本表达不出来，目录里有的不是浏览会话命令就拒绝。
+      final SrsKernelOp? op = SrsKernelOp.tryParse(request['op']);
+      if (op == null) continue;
       expect(
-        () => store.browseCommand(request),
+        () => store.browseCommand(
+          op,
+          <String, Object?>{...request}..remove('op'),
+        ),
         throwsA(isA<ArgumentError>()),
         reason: '${request['op']}',
       );
@@ -1400,7 +1407,11 @@ void main() {
       ];
       for (final String op in forbidden) {
         expect(SrsRemoteStoreService.operations, isNot(contains(op)));
-        expect(kSrsRemoteKernelOps, isNot(contains(op)));
+        expect(
+          SrsKernelOp.tryParse(op)?.policy.remote ?? false,
+          isFalse,
+          reason: op,
+        );
         final (int status, Map<String, Object?> body) = await _route(
           service,
           <String, Object?>{

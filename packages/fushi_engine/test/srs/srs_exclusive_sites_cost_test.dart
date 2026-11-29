@@ -211,7 +211,11 @@ void main() {
     print('WRITE_COST reads cold: $coldReads | warm: $warmReads');
     // 路由上剩下的 srs.db 往返都是内核读命令（计数器只数读命令；写在内核命令里），以前是 Drift 的 SELECT。
     // 钉住读了哪几种：多出别的读（例如整表扫日志）就是路由变重了。
-    expect(coldKinds, <String>{'edits', 'entities'}, reason: coldReads);
+    expect(coldKinds, <String>{
+      'edits',
+      'deck_tree',
+      'entities',
+    }, reason: coldReads);
     expect(warmKinds, isEmpty, reason: warmReads);
     expect(costs, <String, _Cost>{
       'applyPlan': (statements: 0, core: 1),
@@ -219,9 +223,9 @@ void main() {
       'mergeNotes': (statements: 0, core: 1),
       'purgeNotesNow': (statements: 0, core: 3),
       'purgeExpired': (statements: 0, core: 2),
-      // 冷的 4 条都是读命令（上面钉了种类），不是这一步收掉的那条读卡缓存行；读站点改成命令归第 14 步。原期望
+      // 冷的 3 条都是读命令（牌组树由内核一跳物化，少了一条实体原料读）（上面钉了种类），不是这一步收掉的那条读卡缓存行；读站点改成命令归第 14 步。原期望
       // （6 条、2 条命令）量的是 V1 路由。
-      'remoteAnswerCold': (statements: 4, core: 3),
+      'remoteAnswerCold': (statements: 3, core: 3),
       'remoteAnswer': (statements: 0, core: 2),
     });
   });

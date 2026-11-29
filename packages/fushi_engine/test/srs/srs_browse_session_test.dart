@@ -83,9 +83,9 @@ Future<List<String>> _probe(SrsBrowseSession session) async {
 Future<({int sessions, int builds, bool live, List<Object?> owners})> _stats(
   SrsDbStore s,
 ) async {
-  final Map<String, Object?> m = (await s.browseCommand(<String, Object?>{
-    'op': 'browse_stats',
-  })).map;
+  final Map<String, Object?> m = (await s.browseCommand(
+    SrsKernelOp.browseStats,
+  )).map;
   return (
     sessions: m['sessions']! as int,
     builds: m['builds']! as int,
@@ -223,8 +223,7 @@ void main() {
       instanceId: 'owner-test',
     );
     Future<List<Object?>> tags() async =>
-        (await s.browseCommand(<String, Object?>{
-              'op': 'anki_tags',
+        (await s.browseCommand(SrsKernelOp.ankiTags, <String, Object?>{
               'owner': SrsAnkiConnectHandler.browseOwner,
             })).map['tags']!
             as List<Object?>;
