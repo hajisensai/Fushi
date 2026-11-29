@@ -8,27 +8,100 @@
 /// 现在：
 /// - 一程起播 = 一个 [VideoEpisodeSession]。它是不是仍然当前，问它自己（[isCurrent]）；
 ///   await 之后要不要继续，用 [guard]。没有可以拿去比较的整数，也就不会拿错计数器比。
-/// - 本集的可变状态挂在会话的 [VideoEpisodeState] 上。新一程 = 新对象，旧状态随旧会话
+/// - 这一程是哪一集是值 [EpisodeIdentity]（选集列表位置、断点 / 字幕偏好键、host 集
+///   序号三种身份各有各的类型），开一程时定下、之后不变。
+/// - 本集的可变状态挂在会话的 [VideoEpisodeState] 上。新一集 = 新对象，旧状态随旧会话
 ///   一起丢掉，不存在「换集忘了清哪个字段」。新增一种本集状态：在 [VideoEpisodeState]
-///   里加字段，不要加到页面 State 上再去换集处补一行复位。
+///   里加字段，不要加到页面 State 上再去换集处补一行复位。异步路径只经**手里那一程**的
+///   `session.state` 读写（`fushi_episode_session_threading` 会红：await 之后读「当前
+///   一程」、包括经 getter 间接读）。
+/// - 远端的「一条流」是 [RemotePlaybackInstance]，属于开出它的那一程：停止上报、释放
+///   服务端资源各只发一次（[RemotePlaybackInstance.claimStopReport] /
+///   [RemotePlaybackInstance.claimRelease]），没有代际整数。
+/// - 收尾顺序写在契约里：换集是 [VideoEpisodeSlot.open]——先按**旧一程的身份**收尾
+///   （释放流 → 落断点 → 上报停止，[VideoEpisodeSession.close]），再开新一程；同一集
+///   重载（换档 / 换线路 / 换版本）是 [VideoEpisodeSlot.reload]——释放、上报停止之后，
+///   在同一份本集状态上续一程。
 /// - 页面只持有一个 [VideoEpisodeSlot]。
 /// - 一集之内「只认最后一次」的异步任务（载弹幕、探测 HLS 档、选字幕……）同样不各配
 ///   一个整数计数器：每类任务在 [VideoEpisodeTaskKind] 里登记一项，开工拿一张
 ///   [VideoEpisodeTask]（[VideoEpisodeSlot.beginTask]），await 之后问它自己还是不是
 ///   最后一次（[VideoEpisodeTask.isCurrent]）。任务票属于开工时的那一程：换集 / 重新
-///   起播（[VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew]）即全部作废，上一集晚到的
-///   任务不会落到新一集上。新增一类这样的任务：加一个枚举项，不要在页面 State 上再立
-///   `int _xxxSeq`。
+///   起播（[VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew] / [VideoEpisodeSlot.reload]）
+///   即全部作废，上一集晚到的任务不会落到新一集上。新增一类这样的任务：加一个枚举项，
+///   不要在页面 State 上再立 `int _xxxSeq`。
 ///
-/// 守卫：`test/media/video/session/video_episode_session_guard_test.dart`。
+/// 守卫：`test/media/video/session/video_episode_session_guard_test.dart` 与 lint
+/// `fushi_episode_session_threading`。
 library;
 
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
+    show SubtitleSource;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeVideoVariant;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RemoteVideoSidecarSubtitle;
+    show
+        RemoteVideoEmbeddedSubtitleTrack,
+        RemoteVideoExternalAudioTrack,
+        RemoteVideoInfo,
+        RemoteVideoSidecarSubtitle;
+
+import 'package:fushi/src/sync/remote_video_client.dart' show RemoteVideoClient;
+
+/// 断点 / 字幕 / 调轴偏好的键：`(uid, 集号)`。合集连播 = `(成员 id, 0)`；host 播放列表 /
+/// 单视频 = `(bookUid, 集号)`；每集一本书的列表 = `(本书 uid, 0)`。
+final class EpisodeProgressKey {
+  const EpisodeProgressKey(this.uid, this.episodeIndex);
+
+  final String uid;
+
+  /// 偏好键里的集号（不是 host 集序号，也不是选集列表位置）。
+  final int episodeIndex;
+
+  @override
+  bool operator ==(Object other) =>
+      other is EpisodeProgressKey &&
+      other.uid == uid &&
+      other.episodeIndex == episodeIndex;
+
+  @override
+  int get hashCode => Object.hash(uid, episodeIndex);
+
+  @override
+  String toString() => 'EpisodeProgressKey($uid#$episodeIndex)';
+}
+
+/// 一程起播播的是哪一集。开一程时定下，之后不变。
+final class EpisodeIdentity {
+  const EpisodeIdentity({
+    required this.listIndex,
+    required this.progressKey,
+    this.hostEpisodeIndex,
+  });
+
+  /// 页面还没开过任何一程（构造到第一次起播之间）。
+  static const EpisodeIdentity unopened = EpisodeIdentity(
+    listIndex: -1,
+    progressKey: EpisodeProgressKey('', 0),
+  );
+
+  /// 在本页选集列表里的位置（合集连播 = 第几个成员）；没有列表时 0。
+  final int listIndex;
+
+  /// 断点 / 字幕偏好键。
+  final EpisodeProgressKey progressKey;
+
+  /// 向 host 按集请求时带的集序号；null = 这一程不向 host 按集取流（本地 / 网页档）。
+  final HostEpisodeIndex? hostEpisodeIndex;
+
+  @override
+  String toString() =>
+      'EpisodeIdentity(#$listIndex $progressKey host=${hostEpisodeIndex?.value})';
+}
 
 /// 本集（一程起播）的可变状态。每个字段的初值就是「新一集刚起播」时的值。
 class VideoEpisodeState {
@@ -43,6 +116,31 @@ class VideoEpisodeState {
   /// 用户在这一集手动关了字幕：后置的自动应用（YouTube 字幕晚到等）不再把它打开。
   bool remoteSubtitleUserDismissed = false;
 
+  /// 本集的本机字幕档（导入 / 下载，BUG-1861 / Xt3RCTPKhX）：渲染时经去重并进字幕菜单。
+  List<SubtitleSource> importedSubtitleSources = const <SubtitleSource>[];
+
+  /// 远端这一集的内嵌 / 外挂字幕轨（取流时 host 下发）。
+  List<RemoteVideoEmbeddedSubtitleTrack> remoteEmbeddedSubtitleTracks =
+      const <RemoteVideoEmbeddedSubtitleTrack>[];
+
+  /// BUG-2590：这一集的流是否原样送出源容器（转码 HLS 不带字幕轨）。
+  bool remoteStreamIsOriginalContainer = false;
+
+  /// 服务器元数据说这一集的流是 DV P5 类（BUG-2691），开片时交给控制器。
+  bool remoteSourceRequiresDolbyVisionReshape = false;
+
+  /// HLS 画质（TODO-1158）：master URL、解析出的档位（高到低）、当前选中档（-1 = 自动）。
+  String? hlsMasterUri;
+  List<HlsVariant> hlsVariants = const <HlsVariant>[];
+  int selectedHlsVariantIndex = -1;
+
+  /// 这条流随载入外挂的可选音轨（EXlaIL2eKQ）：同一集换 URL 重载时原样传下去。
+  List<RemoteVideoExternalAudioTrack> streamExternalAudioTracks =
+      const <RemoteVideoExternalAudioTrack>[];
+
+  /// 本集分离音轨打不开时的回退流（自带音轨的 muxed 流）；null = 无可回退。
+  String? separatedAudioFallbackUrl;
+
   /// YouTube 画质档（per-video 懒解析）与当前选中 / 默认档、分离音频流地址、解析状态。
   List<YoutubeVideoVariant> youtubeVariants = const <YoutubeVideoVariant>[];
   int selectedYoutubeVariantIndex = -1;
@@ -52,11 +150,65 @@ class VideoEpisodeState {
   bool youtubeVariantsResolved = false;
 }
 
-/// 一程起播。由 [VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew] 建，不能自己构造。
+/// 远端一条流的收尾动作（页面提供：怎么上报停止、怎么释放服务端资源）。
+abstract interface class RemotePlaybackTeardown {
+  /// 同步释放 [playback] 在服务端占的资源（不等结果，BUG-4461）。
+  void release(RemotePlaybackInstance playback);
+
+  /// 上报 [playback] 已停在 [positionMs]。
+  Future<void> reportStopped(RemotePlaybackInstance playback, int positionMs);
+}
+
+/// 远端的一条流（一次向来源协商出来的播放）。属于开出它的那一程
+/// （[VideoEpisodeSession.beginRemotePlayback]），每一程至多一条。
+///
+/// 停止上报（Jellyfin 的 Stopped 会触发已播放判定、webhook、统计）与释放服务端资源
+/// （互联的流票 / 转码）各只做一次：自然播完、换集、退出、重载各条路都可能先后想做，
+/// 由 [claimStopReport] / [claimRelease] 认领，第二次认领返回 false。
+final class RemotePlaybackInstance {
+  RemotePlaybackInstance._(this.session, this.info, this.client);
+
+  /// 开出这条流的那一程。
+  final VideoEpisodeSession session;
+
+  /// 这条流播的远端条目与来源（开流时定下，不跟着页面的「当前成员」变）。
+  final RemoteVideoInfo info;
+  final RemoteVideoClient client;
+
+  /// 暂停上报的基线：上一次告诉服务器的「正在播放」状态；null = 这条流还没上报
+  /// Start（不上报暂停 / 继续）。
+  bool? lastReportedPlaying;
+
+  bool _stopClaimed = false;
+  bool _releaseClaimed = false;
+
+  /// 这条流仍是页面正在放的那一条（它的那一程仍是当前）。
+  bool get isCurrent => session.isCurrent;
+
+  /// 认领这条流的停止上报：第一次返回 true，之后恒 false。
+  bool claimStopReport() {
+    if (_stopClaimed) return false;
+    _stopClaimed = true;
+    return true;
+  }
+
+  /// 认领这条流的服务端资源释放：第一次返回 true，之后恒 false。
+  bool claimRelease() {
+    if (_releaseClaimed) return false;
+    _releaseClaimed = true;
+    return true;
+  }
+}
+
+/// 一程起播。由 [VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew] /
+/// [VideoEpisodeSlot.reload] 建，不能自己构造。
 final class VideoEpisodeSession {
-  VideoEpisodeSession._(this._slot, this.state);
+  VideoEpisodeSession._(this._slot, this.identity, this.state);
 
   final VideoEpisodeSlot _slot;
+
+  /// 这一程播的是哪一集。
+  final EpisodeIdentity identity;
 
   /// 这一程的本集状态。
   final VideoEpisodeState state;
@@ -64,6 +216,11 @@ final class VideoEpisodeSession {
   /// 这一程里各类任务最后一次开工的那张票（[VideoEpisodeSlot.beginTask]）。
   final Map<VideoEpisodeTaskKind, VideoEpisodeTask> _tasks =
       <VideoEpisodeTaskKind, VideoEpisodeTask>{};
+
+  RemotePlaybackInstance? _remote;
+
+  /// 这一程开出的远端流；不是远端 / 还没开流时为 null。
+  RemotePlaybackInstance? get remotePlayback => _remote;
 
   /// 这一程仍是页面当前的一程（没被换集 / 重新起播取代，页面也没销毁）。
   bool get isCurrent => identical(_slot._current, this);
@@ -78,6 +235,52 @@ final class VideoEpisodeSession {
       if (!isCurrent) return null;
       rethrow;
     }
+  }
+
+  /// 这一程向来源开了一条流（[info] / [client] 定下这条流的身份）。每一程至多一条：
+  /// 同一集换档 / 换线路是新的一程（[VideoEpisodeSlot.reload]）。
+  RemotePlaybackInstance beginRemotePlayback({
+    required RemoteVideoInfo info,
+    required RemoteVideoClient client,
+  }) {
+    if (_remote != null) {
+      throw StateError('VideoEpisodeSession already opened a remote stream');
+    }
+    return _remote = RemotePlaybackInstance._(this, info, client);
+  }
+
+  /// 释放这一程的流在服务端占的资源（同步、不等结果；每条流只发一次）。
+  void releaseRemote() {
+    final RemotePlaybackInstance? remote = _remote;
+    if (remote == null || !remote.claimRelease()) return;
+    _slot._teardown.release(remote);
+  }
+
+  /// 上报这一程的流停在 [positionMs]（每条流只发一次）。
+  Future<void> reportRemoteStopped(int positionMs) async {
+    final RemotePlaybackInstance? remote = _remote;
+    if (remote == null || !remote.claimStopReport()) return;
+    await _slot._teardown.reportStopped(remote, positionMs);
+  }
+
+  /// 这一程收尾，顺序固定：同步释放流 → 用**这一程的身份**落断点（[flush]）→ 上报停止。
+  ///
+  /// 身份与位置在调用的这一刻同步定下，返回的 future 不必等（退出 / 换集不等落库，
+  /// BUG-2119），晚跑完也写不到别的集上。[positionMs] 为 null（没有播放器位置）时
+  /// 只释放流、照样跑 [flush]。
+  Future<void> close({
+    required int? positionMs,
+    Future<void> Function(EpisodeIdentity identity, int? positionMs)? flush,
+  }) {
+    releaseRemote();
+    final EpisodeIdentity closing = identity;
+    return () async {
+      try {
+        await flush?.call(closing, positionMs);
+      } finally {
+        if (positionMs != null) await reportRemoteStopped(positionMs);
+      }
+    }();
   }
 }
 
@@ -121,6 +324,9 @@ final class VideoEpisodeTask {
 
   final VideoEpisodeSession _session;
 
+  /// 开工时的那一程：任务 await 之后读写本集状态 / 身份经它，不经页面的「当前一程」。
+  VideoEpisodeSession get session => _session;
+
   /// 这张任务票属于哪一类任务。
   final VideoEpisodeTaskKind kind;
 
@@ -130,11 +336,36 @@ final class VideoEpisodeTask {
       _session.isCurrent && identical(_session._tasks[kind], this);
 }
 
+/// 换集时旧一程怎么收尾（[VideoEpisodeSlot.open]）。
+final class VideoEpisodeExit {
+  /// 旧一程停在 [positionMs]：按旧一程的身份 [flush] 落断点后上报停止。
+  const VideoEpisodeExit.flush({required this.positionMs, required this.flush});
+
+  /// 旧一程没有要落的断点（首开、旧一程没在播）：只释放它的流。
+  const VideoEpisodeExit.discard() : positionMs = null, flush = null;
+
+  final int? positionMs;
+  final Future<void> Function(EpisodeIdentity identity, int? positionMs)? flush;
+}
+
 /// 页面的「当前一程起播」槽位。
 class VideoEpisodeSlot {
-  VideoEpisodeSlot() {
-    _current = VideoEpisodeSession._(this, VideoEpisodeState());
+  /// [teardown]：远端流的上报停止 / 释放怎么做。[onClosing]：换集时旧一程的收尾
+  /// future 交给谁托管（退出前登记、错误记日志；换集不等它）。
+  VideoEpisodeSlot({
+    required RemotePlaybackTeardown teardown,
+    required void Function(Future<void> closing) onClosing,
+  }) : _teardown = teardown,
+       _onClosing = onClosing {
+    _current = VideoEpisodeSession._(
+      this,
+      EpisodeIdentity.unopened,
+      VideoEpisodeState(),
+    );
   }
+
+  final RemotePlaybackTeardown _teardown;
+  final void Function(Future<void> closing) _onClosing;
 
   VideoEpisodeSession? _current;
 
@@ -157,16 +388,58 @@ class VideoEpisodeSlot {
 
   /// 当前一程。页面销毁（[close]）后返回的会话 [VideoEpisodeSession.isCurrent] 恒 false。
   VideoEpisodeSession get current =>
-      _current ?? VideoEpisodeSession._(this, VideoEpisodeState());
+      _current ??
+      VideoEpisodeSession._(
+        this,
+        EpisodeIdentity.unopened,
+        VideoEpisodeState(),
+      );
 
-  /// 换集 / 重新起播：旧一程作废（连同它的各类在途任务），本集状态换成全新的。
-  VideoEpisodeSession open() =>
-      _current = VideoEpisodeSession._(this, VideoEpisodeState());
+  /// 换集 / 起播：先按旧一程的身份收尾（[exit]：释放流 → 落断点 → 上报停止，收尾
+  /// future 交给 [VideoEpisodeSlot.new] 的 `onClosing`），再开播 [identity] 的新一程；
+  /// 旧一程连同它的各类在途任务作废，本集状态换成全新的。
+  VideoEpisodeSession open(
+    EpisodeIdentity identity, {
+    required VideoEpisodeExit exit,
+  }) {
+    final VideoEpisodeSession? previous = _current;
+    if (previous != null) {
+      _onClosing(
+        previous.close(positionMs: exit.positionMs, flush: exit.flush),
+      );
+    }
+    return _current = VideoEpisodeSession._(
+      this,
+      identity,
+      VideoEpisodeState(),
+    );
+  }
 
-  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票）作废，本集状态
-  /// 留着。
-  VideoEpisodeSession renew() =>
-      _current = VideoEpisodeSession._(this, current.state);
+  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票）作废，身份与
+  /// 本集状态留着。
+  VideoEpisodeSession renew() {
+    final VideoEpisodeSession previous = current;
+    return _current = VideoEpisodeSession._(
+      this,
+      previous.identity,
+      previous.state,
+    );
+  }
+
+  /// 同一集重载（换档 / 换线路 / 换版本 / 断流换线路）：[from] 是发起时捕获的那一程。
+  /// 次序固定：[from] 已不是当前就放弃 → 同步释放它的流 → 上报停止（会等网络）→ 期间
+  /// 被换集 / 页面销毁接管就放弃 → 在同一份身份与本集状态上续一程（旧一程的在途任务
+  /// 作废）。返回续上的那一程；放弃时返回 null，调用方什么都不做（HBK-AUDIT-005）。
+  Future<VideoEpisodeSession?> reload(
+    VideoEpisodeSession from, {
+    required int positionMs,
+  }) async {
+    if (!from.isCurrent) return null;
+    from.releaseRemote();
+    await from.reportRemoteStopped(positionMs);
+    if (!from.isCurrent) return null;
+    return _current = VideoEpisodeSession._(this, from.identity, from.state);
+  }
 
   /// 页面销毁：没有哪一程还是当前的，各类在途任务也全部作废。
   void close() {

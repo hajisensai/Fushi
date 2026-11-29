@@ -73,7 +73,7 @@ void main() {
   test(
     'remote menu enumerates embedded text tracks from streamurl and downloads by stream index',
     () {
-      expect(src.contains('_remoteEmbeddedSubtitleTracks'), isTrue);
+      expect(src.contains('.remoteEmbeddedSubtitleTracks'), isTrue);
       expect(src.contains('urls.embeddedSubtitleTracks'), isTrue);
       expect(src.contains('_applyRemoteEmbeddedSubtitle('), isTrue);
       expect(src.contains('embeddedStreamIndex:'), isTrue);

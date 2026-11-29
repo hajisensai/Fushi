@@ -6,6 +6,7 @@ import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeAudioStream, YoutubeCaptionTrack;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -93,7 +94,7 @@ void main() {
         final RemoteVideoStreamUrls a = await c.remoteVideoStreamUrls('id');
         final RemoteVideoStreamUrls b = await c.remoteVideoStreamUrls(
           'id',
-          episodeIndex: 7,
+          episodeIndex: HostEpisodeIndex(7),
         );
         expect(a.streamUrl, 'https://a.test/v.mp4');
         expect(b.streamUrl, a.streamUrl);
@@ -165,11 +166,16 @@ void main() {
           streamUrl: 'https://a.test/v.mp4',
         );
         final ({int positionMs, int updatedAtMs}) pos = await c
-            .remoteVideoPosition('id', episodeIndex: 3);
+            .remoteVideoPosition('id', episodeIndex: HostEpisodeIndex(3));
         expect(pos.positionMs, 0);
         expect(pos.updatedAtMs, 0);
         // no-op: must not throw / no observable side-effect.
-        await c.putRemoteVideoPosition('id', 12345, 999, episodeIndex: 3);
+        await c.putRemoteVideoPosition(
+          'id',
+          12345,
+          999,
+          episodeIndex: HostEpisodeIndex(3),
+        );
       },
     );
   });

@@ -43,7 +43,7 @@ void main() {
       final int start = pageSrc.indexOf('Future<void> _initRemote() async {');
       expect(start, isNonNegative);
       final int end = pageSrc.indexOf(
-        'Future<void> _loadRemoteEpisode(',
+        'Future<void> _loadRemoteStream(',
         start,
       );
       expect(end, isNonNegative);
@@ -68,7 +68,7 @@ void main() {
     () {
       // _loadRemoteEpisode 向 host 按主机侧集序号 streamEpisodeIndex 换流式 url 与字幕
       // （绝不用本地 path；合集连播下 index 是合集位置、主机侧恒 0，见 BUG-3804）。
-      final int loadStart = pageSrc.indexOf('Future<void> _loadRemoteEpisode(');
+      final int loadStart = pageSrc.indexOf('Future<void> _loadRemoteStream(');
       expect(loadStart, isNonNegative);
       // TODO-1000：分离流（video-only + 外挂 audio-only）接线把 _loadRemoteEpisode 撑大，
       // getRemoteVideoSubtitle 落到旧 1200 字窗外 → 守卫误报。改切到方法体真实终点（下一
@@ -96,7 +96,7 @@ void main() {
       expect(
         episodeSrc.contains('if (_isRemote && !_streamBookEpisodes) {') &&
             episodeSrc.contains(
-              '_loadRemoteEpisode(index, startIntent: intent)',
+              '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
             ),
         isTrue,
         reason: 'episode switch must route remote videos to _loadRemoteEpisode',

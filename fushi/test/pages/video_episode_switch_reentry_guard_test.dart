@@ -31,7 +31,7 @@ void main() {
 
   test('local branch checks and sets the flag before its first await', () {
     final int remoteReturn = body.indexOf(
-      '_loadRemoteEpisode(index, startIntent: intent)',
+      '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
     );
     final int check = body.indexOf('_localEpisodeSwitchInFlight) return;');
     final int set = body.indexOf('_localEpisodeSwitchInFlight = true;');

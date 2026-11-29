@@ -138,7 +138,7 @@ void main() {
         // 仍绝不硬编码 0（TODO-559 回归守卫保留）。
         final String initRemoteBody = region(
           'Future<void> _initRemote() async {',
-          'Future<void> _loadRemoteEpisode(',
+          'Future<void> _loadRemoteStream(',
         );
         expect(
           _flat(initRemoteBody)
@@ -173,7 +173,7 @@ void main() {
         // （本机库断点 vs 清单 vs 互联 host 此刻断点），不能只读本机断点——否则合集
         // 下一成员 / 播放列表下一集从本机旧断点起播，实时上报再把旧位置写回 host。
         final String loadEpisode = region(
-          'Future<void> _loadRemoteEpisode(',
+          'Future<void> _loadRemoteStream(',
           'final RemoteVideoStreamUrls urls =',
         );
         expect(
@@ -223,19 +223,21 @@ void main() {
     });
 
     test('remote position helpers use the stable bookUid + episode key', () {
-      // TODO-885 / BUG-1011：键经单一真相源 helper _remotePositionKeyForIndex 派生——
-      // 单视频 / host-playlist 返回 (_activeBookUid, index)，合集连播返回 (成员 id, 0)。
+      // TODO-885 / BUG-1011：键经单一真相源 _remoteEpisodeIdentity 派生（一程的身份）——
+      // 单视频 / host-playlist 是 (_activeBookUid, index)，合集连播是 (成员 id, 0)。
       // 仍从稳定 id 派生、绝不硬编码/随机，与 host service / 测试共用同一按集 key 公式。
       expect(
-        src.contains('_remotePositionKeyForIndex(int index)'),
+        src.contains('EpisodeIdentity _remoteEpisodeIdentity(int index)'),
         isTrue,
         reason:
-            'key must derive via single-truth helper _remotePositionKeyForIndex',
+            'key must derive via single-truth helper _remoteEpisodeIdentity',
       );
       // 非合集分支回落稳定 bookUid + 传入集下标（单视频/host-playlist 零行为变化）。
       expect(
-        src.contains('return (_activeBookUid, index);'),
-        isTrue,
+        _flat(src),
+        contains(
+          _flat('progressKey: EpisodeProgressKey(_activeBookUid, index),'),
+        ),
         reason:
             'non-collection branch must key off the stable bookUid + episode',
       );
@@ -248,17 +250,17 @@ void main() {
         ),
         reason: '非原盘会话必须仍回落 widget.bookUid，不能改变远端断点身份',
       );
-      // 读侧用 helper 结果元组读按集断点（BUG-4304：经 resolveRemoteVideoResumeMs →
+      // 读侧用这一程身份里的键读按集断点（BUG-4304：经 resolveRemoteVideoResumeMs →
       // readLocalRemoteVideoPosition 直接读库，键由它按 videoRemotePositionEpisodePrefKey
       // 构造）。
       expect(
         _flat(src),
         contains(
           _flat(
-            'final (String uid, int ep) = _remotePositionKeyForIndex(episodeIndex); return resolveRemoteVideoResumeMs( db: appModel.database, client: _effectiveRemoteClient!, uid: uid, episodeIndex: ep,',
+            'return resolveRemoteVideoResumeMs( db: appModel.database, client: _effectiveRemoteClient!, uid: identity.progressKey.uid,',
           ),
         ),
-        reason: 'read-side key must derive from the helper tuple',
+        reason: 'read-side key must derive from the episode identity',
       );
       // 写侧（_persistRemotePosition）用 helper 结果构造同一按集 key。
       expect(
@@ -273,11 +275,11 @@ void main() {
       'TODO-653: remote position is uploaded to host for cross-device sync',
       () {
         final String persist = region(
-          'Future<void> _persistRemotePosition(String uid, int posMs) async {',
+          'Future<void> _persistRemotePosition(',
           'Future<void> _persistPosition',
         );
-        // 写侧仍落本地按集 prefs（离线可用，TODO-885 / BUG-1011：键经
-        // _remotePositionKeyForIndex 派生，合集连播按成员 id 隔离）。
+        // 写侧仍落本地按集 prefs（离线可用，TODO-885 / BUG-1011：键是这一程的身份
+        // [_remoteEpisodeIdentity]，合集连播按成员 id 隔离）。
         expect(
           persist.contains(
             'videoRemotePositionEpisodePrefKey(keyUid, episodeIndex)',

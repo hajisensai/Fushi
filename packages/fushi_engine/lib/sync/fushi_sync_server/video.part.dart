@@ -1921,7 +1921,9 @@ Future<List<String>> _videoFingerprintWarmPaths(
     if (!video.peerPlayable) continue;
     final List<int> episodes = video.episodes.isEmpty
         ? const <int>[0]
-        : <int>[for (final RemoteVideoEpisode e in video.episodes) e.index];
+        : <int>[
+            for (final RemoteVideoEpisode e in video.episodes) e.index.value,
+          ];
     for (final int episode in episodes) {
       final File? file = await svc.resolveVideoFile(
         video.id,

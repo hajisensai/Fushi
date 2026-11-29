@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
@@ -33,8 +34,8 @@ PlaybackPosition newestRemoteVideoPosition({
 /// 清单条目带回的 host 断点属于哪一集：单视频 / 合集成员恒 0；host 播放列表是
 /// host 的当前集（清单只带这一集的进度，见播放页 `_resolveRemoteInitialPositionMs`
 /// 的 `hostProgressApplies`）。本机断点键按这一集取。
-int remoteVideoListedEpisode(RemoteVideoInfo info) =>
-    info.isPlaylist ? info.currentEpisode : 0;
+HostEpisodeIndex remoteVideoListedEpisode(RemoteVideoInfo info) =>
+    info.isPlaylist ? info.currentEpisode : HostEpisodeIndex.single;
 
 /// 远端视频开播位置（TODO-653/885 → BUG-4304）：本机带戳断点、host 清单快照、
 /// 互联 host 此刻的断点三者「取较新时间戳」（[newestRemoteVideoPosition]）。
@@ -56,14 +57,14 @@ Future<int> resolveRemoteVideoResumeMs({
   required FushiDatabase db,
   required RemoteVideoClient client,
   required String uid,
-  required int episodeIndex,
+  required HostEpisodeIndex episodeIndex,
   required PlaybackPosition listed,
   bool askHost = true,
 }) async {
   final PlaybackPosition local = await readLocalRemoteVideoPosition(
     db,
     uid,
-    episodeIndex: episodeIndex,
+    episodeIndex: episodeIndex.value,
   );
   PlaybackPosition host = listed;
   if (askHost && client is InterconnectSyncBackend) {
@@ -141,17 +142,17 @@ RemoteVideoInfo _withLocalPosition(
   Map<String, String> prefs,
   PlaybackBaselineSnapshot? threeWay,
 ) {
-  final int episode = remoteVideoListedEpisode(info);
+  final HostEpisodeIndex episode = remoteVideoListedEpisode(info);
   final PlaybackPosition local = localRemoteVideoPositionFromPrefs(
     prefs,
     info.id,
-    episodeIndex: episode,
+    episodeIndex: episode.value,
   );
   final PlaybackPosition listed = (
     positionMs: info.positionMs,
     updatedAtMs: info.positionUpdatedAtMs,
   );
-  final PlaybackPosition winner = threeWay != null && episode <= 0
+  final PlaybackPosition winner = threeWay != null && !episode.isPlaylistEpisode
       ? InterconnectPlaybackPositionSync.displayPosition(
           key: info.id,
           local: local,

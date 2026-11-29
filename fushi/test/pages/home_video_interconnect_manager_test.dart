@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -167,7 +168,7 @@ class _GatedClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -176,7 +177,7 @@ class _GatedClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -195,7 +196,7 @@ class _GatedClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -203,6 +204,6 @@ class _GatedClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

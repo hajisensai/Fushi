@@ -2,6 +2,7 @@
 // 接线：EOF 远在片尾之前时，播放页问一次线路故障转移器；换到新线路就收尾旧会话
 // （释放流 → 上报停止）并按 EOF 位置重新取流；换不了按「播完」处理；等待期间换了集
 // 就什么都不做。故障转移器本身的探测 / 写回见 test/sync/media_server_route_failover_test.dart。
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -69,7 +70,7 @@ class _FailoverRemoteClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) {
     events.add('stream:$id');
     return Completer<RemoteVideoStreamUrls>().future;
@@ -78,7 +79,7 @@ class _FailoverRemoteClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override

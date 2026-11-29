@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,7 +59,7 @@ class _LostAckBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video[id] ?? (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -66,7 +67,7 @@ class _LostAckBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     if (dropWrite) throw TimeoutException('interconnect request timed out');
     video[id] = (positionMs: positionMs, updatedAtMs: updatedAtMs);

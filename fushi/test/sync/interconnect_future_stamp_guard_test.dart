@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
@@ -45,7 +46,7 @@ class _RecordingBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video;
 
   @override
@@ -53,7 +54,7 @@ class _RecordingBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     videoPuts.add((positionMs: positionMs, updatedAtMs: updatedAtMs));
   }

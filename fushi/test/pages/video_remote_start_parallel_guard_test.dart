@@ -18,7 +18,7 @@ void main() {
         'lib/src/pages/implementations/video_fushi_page.dart',
       ).readAsStringSync(),
     );
-    final int load = source.indexOf('Future<void> _loadRemoteEpisode(');
+    final int load = source.indexOf('Future<void> _loadRemoteStream(');
     expect(load, greaterThanOrEqualTo(0));
     final String body = source.substring(load);
     final int streamCall = body.indexOf('.remoteVideoStreamUrls(');

@@ -9,6 +9,7 @@
 /// （`FushiSyncServer` + `LocalLibraryHostService`）、真互联后端与真 sweep。
 library;
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -69,7 +70,7 @@ class _UnreachableHostBackend extends InterconnectSyncBackend {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => throw const SocketException('host unreachable');
 }
 
@@ -195,7 +196,7 @@ void main() {
       db: db,
       client: _UnreachableHostBackend(),
       uid: _uid,
-      episodeIndex: 0,
+      episodeIndex: HostEpisodeIndex.single,
       listed: (
         positionMs: cached.positionMs,
         updatedAtMs: cached.positionUpdatedAtMs,
@@ -247,11 +248,11 @@ void main() {
       title: 'playlist',
       positionMs: 10000,
       positionUpdatedAtMs: _t0,
-      currentEpisode: 2,
+      currentEpisode: HostEpisodeIndex(2),
       episodes: <RemoteVideoEpisode>[
-        RemoteVideoEpisode(index: 0, title: 'e1'),
-        RemoteVideoEpisode(index: 1, title: 'e2'),
-        RemoteVideoEpisode(index: 2, title: 'e3'),
+        RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e1'),
+        RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'e2'),
+        RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'e3'),
       ],
     );
     // 整书键（第 0 集）更新但不是 host 当前集：不采用。
@@ -379,11 +380,11 @@ void main() {
         title: 'playlist',
         positionMs: 10000,
         positionUpdatedAtMs: _t2,
-        currentEpisode: 2,
+        currentEpisode: HostEpisodeIndex(2),
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'e1'),
-          RemoteVideoEpisode(index: 1, title: 'e2'),
-          RemoteVideoEpisode(index: 2, title: 'e3'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e1'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'e2'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'e3'),
         ],
       );
       await db.setPrefTyped<int>(

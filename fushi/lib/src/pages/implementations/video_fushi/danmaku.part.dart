@@ -19,30 +19,34 @@ extension _VideoDanmaku on _VideoFushiPageState {
   /// 远端流播时弹幕的来源（BUG-3614）：远端视频 id + host 侧集下标。来源不能算
   /// 弹弹play 指纹（[RemoteVideoDanmakuKeyFetch] 之外的媒体服务器 / 云盘 / 在线源）
   /// 或不是远端 → null，与改动前一样没有弹幕。
-  ({String id, int episodeIndex})? get _remoteDanmakuTarget {
+  ({String id, HostEpisodeIndex episodeIndex})? get _remoteDanmakuTarget =>
+      _remoteDanmakuTargetOf(_episodeSlot.current);
+
+  /// 同 [_remoteDanmakuTarget]，集序号取 [session] 那一程的（异步路径 await 之后用）。
+  ({String id, HostEpisodeIndex episodeIndex})? _remoteDanmakuTargetOf(
+    VideoEpisodeSession session,
+  ) {
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (info == null || _effectiveRemoteClient is! RemoteVideoDanmakuKeyFetch) {
       return null;
     }
-    // 合集连播：每个成员是独立视频（host 侧集下标恒 0）；host 播放列表 / 单视频：
-    // 同一 id 换集下标（与 [_loadRemoteEpisode] 的取流口径一致）。
-    return (
-      id: info.id,
-      episodeIndex: _isRemoteCollection || _streamBookEpisodes
-          ? 0
-          : _currentEpisode,
-    );
+    // host 集序号只有一处来源：这一程的身份（[_remoteEpisodeIdentity]，与取流同一份）。
+    return (id: info.id, episodeIndex: _hostEpisodeIndexOf(session));
   }
 
   /// 弹弹play 选集记忆的键。本地沿用 [_activeBookUid]；远端按「成员 id + 集下标」
   /// 分开记——合集连播里 [_activeBookUid] 恒是起播那一集，按它记会让整部剧共用
   /// 同一集的弹幕。
-  String get _danmakuEpisodeUid {
-    final ({String id, int episodeIndex})? remote = _remoteDanmakuTarget;
+  String get _danmakuEpisodeUid => _danmakuEpisodeUidOf(_episodeSlot.current);
+
+  /// [session] 那一程的弹弹play 选集记忆键（异步路径 await 之后用）。
+  String _danmakuEpisodeUidOf(VideoEpisodeSession session) {
+    final ({String id, HostEpisodeIndex episodeIndex})? remote =
+        _remoteDanmakuTargetOf(session);
     if (remote == null) return _activeBookUid;
-    return remote.episodeIndex == 0
+    return remote.episodeIndex == HostEpisodeIndex.single
         ? remote.id
-        : '${remote.id}#${remote.episodeIndex}';
+        : '${remote.id}#${remote.episodeIndex.value}';
   }
 
   /// 弹幕是否有来源：本地文件，或能向 host 取指纹的远端流（控制条据此显示开关）。
@@ -60,7 +64,8 @@ extension _VideoDanmaku on _VideoFushiPageState {
     if (videoPath == null) {
       // 远端流播：本机没有文件、没有同目录 sidecar，指纹由持有文件的 host 算
       // （BUG-3614）；之后的在线匹配与本地文件同一条链路。
-      final ({String id, int episodeIndex})? remote = _remoteDanmakuTarget;
+      final ({String id, HostEpisodeIndex episodeIndex})? remote =
+          _remoteDanmakuTarget;
       final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
       if (remote == null || remoteClient is! RemoteVideoDanmakuKeyFetch) return;
       if (!appModel.videoDanmakuOnlineEnabled) return;
@@ -248,6 +253,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
 
   /// 用户选定某集 → 拉该集弹幕、持久化 episodeId（供下次自动恢复）、开弹幕、关面板。
   Future<void> _bindDanmakuEpisode(DandanplaySearchEpisode episode) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final DandanplayClient client = DandanplayClient();
     try {
       final DandanplayFetchResult result = await client.fetchCommentsForMatch(
@@ -272,7 +278,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
         return;
       }
       await appModel.setVideoDanmakuEpisodeId(
-        _danmakuEpisodeUid,
+        _danmakuEpisodeUidOf(session),
         episode.episodeId,
       );
       if (!appModel.videoDanmakuEnabled) {

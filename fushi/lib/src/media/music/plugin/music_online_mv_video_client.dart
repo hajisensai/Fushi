@@ -10,6 +10,7 @@
 /// prefs（与作品页预告片 `work-extra:` 同律）。
 library;
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:fushi/src/sync/remote_video_client.dart';
@@ -53,7 +54,7 @@ class MusicOnlineMvVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final ({String url, Map<String, String> headers}) s;
     try {
@@ -85,7 +86,7 @@ class MusicOnlineMvVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {}
 
@@ -104,7 +105,7 @@ class MusicOnlineMvVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -112,6 +113,6 @@ class MusicOnlineMvVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

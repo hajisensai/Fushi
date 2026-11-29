@@ -144,7 +144,7 @@ void main() {
       expect(
         src,
         contains(
-          '_separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);',
+          '.separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);',
         ),
       );
       expect(
@@ -184,7 +184,7 @@ void main() {
       );
       // HLS 切档那一处：挂的确实是本条流的外挂音轨，且收尾按集序号作废。
       final int hlsStart = src.indexOf(
-        'externalAudioTracks: _streamExternalAudioTracks,',
+        'externalAudioTracks: .streamExternalAudioTracks,',
       );
       expect(hlsStart, greaterThanOrEqualTo(0), reason: 'HLS 切档沿用本条流的外挂音轨');
       final int hlsRunLoad = src.lastIndexOf(

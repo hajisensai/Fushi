@@ -53,6 +53,7 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
     show parseDvdTitleAnglePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDvdTitlePath;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart'
     show kVideoSubtitleJobKind, kVideoSubtitleSummaryOutput;
@@ -122,11 +123,11 @@ class RemoteVideoSubtitleEpisode {
   const RemoteVideoSubtitleEpisode({
     required this.videoId,
     required this.title,
-    this.episodeIndex = 0,
+    this.episodeIndex = HostEpisodeIndex.single,
     this.discTitle,
     this.audioTrack,
   }) : assert(
-         discTitle == null || episodeIndex == 0,
+         discTitle == null || episodeIndex == HostEpisodeIndex.single,
          'episodeIndex and discTitle are exclusive',
        ),
        assert(audioTrack == null || audioTrack >= 0, 'audioTrack >= 0');
@@ -135,7 +136,7 @@ class RemoteVideoSubtitleEpisode {
 
   /// host 上这一行播放列表的集下标（0 = 主视频 / 单视频），与播放端点的
   /// `?episode=` 同口径。同一个播放列表的各集共用 [videoId]，靠它区分。
-  final int episodeIndex;
+  final HostEpisodeIndex episodeIndex;
   final String title;
 
   /// 远端原盘会话：[videoId] 那一行所在蓝光盘上的另一条 title（相对盘根，
@@ -150,19 +151,19 @@ class RemoteVideoSubtitleEpisode {
   /// (videoId, 集下标 / 盘上 title) 的稳定标识：任务键、落盘名都按它分。
   String get key => discTitle != null
       ? '$videoId@$discTitle'
-      : episodeIndex == 0
+      : episodeIndex == HostEpisodeIndex.single
       ? videoId
-      : '$videoId#$episodeIndex';
+      : '$videoId#${episodeIndex.value}';
 
   /// 这一集是不是 host 上的 ([videoId], [index])（不是盘上另一条 title）。
-  bool matches(String videoId, int index) =>
+  bool matches(String videoId, HostEpisodeIndex index) =>
       this.videoId == videoId && episodeIndex == index && discTitle == null;
 
   /// 这一集是不是 host 上 ([videoId], [discTitle]) 那条原盘 title（[discTitle] 为 null
   /// = [videoId] 那一行本身）。
   bool matchesDiscTitle(String videoId, String? discTitle) =>
       this.videoId == videoId &&
-      episodeIndex == 0 &&
+      episodeIndex == HostEpisodeIndex.single &&
       this.discTitle == discTitle;
 }
 
@@ -263,8 +264,9 @@ class RemoteVideoSubtitleTarget {
       'remote:${episodes.map((RemoteVideoSubtitleEpisode e) => e.key).join('|')}';
 
   /// 有没有 host 播放列表第 2 集起的集（要 host 声明 `acceptsEpisode`）。
-  bool get needsEpisodeSupport =>
-      episodes.any((RemoteVideoSubtitleEpisode e) => e.episodeIndex > 0);
+  bool get needsEpisodeSupport => episodes.any(
+    (RemoteVideoSubtitleEpisode e) => e.episodeIndex.isPlaylistEpisode,
+  );
 
   /// 有没有要 host 按（盘, title）定位的原盘 title（要 host 声明 `acceptsDiscTitle`）。
   bool get needsDiscTitleSupport =>
@@ -718,7 +720,8 @@ class RemoteVideoSubtitleService {
       target: target,
       params: <String, Object?>{
         'videoId': e.episode.videoId,
-        if (e.episode.episodeIndex > 0) 'episode': e.episode.episodeIndex,
+        if (e.episode.episodeIndex.isPlaylistEpisode)
+          'episode': e.episode.episodeIndex.value,
         'discTitle': ?e.episode.discTitle,
         // 老 host 不认（会按语言挑）：不带，降级由面板提示。
         if (hostAcceptsVideoSubtitleAudioTrack(target))

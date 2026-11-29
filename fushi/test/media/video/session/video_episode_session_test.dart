@@ -1,12 +1,57 @@
 import 'dart:async';
 
-import 'package:test/test.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
+import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteVideoInfo;
+import 'package:test/test.dart';
+
+/// 记录远端流收尾动作的 [RemotePlaybackTeardown]；[stopGate] 非空时停止上报卡在它上面。
+class _Teardown implements RemotePlaybackTeardown {
+  final List<String> events = <String>[];
+  Completer<void>? stopGate;
+
+  @override
+  void release(RemotePlaybackInstance playback) =>
+      events.add('release:${playback.info.id}');
+
+  @override
+  Future<void> reportStopped(
+    RemotePlaybackInstance playback,
+    int positionMs,
+  ) async {
+    events.add('stop:${playback.info.id}@$positionMs');
+    await stopGate?.future;
+  }
+}
+
+class _Client implements RemoteVideoClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final List<Future<void>> _closings = <Future<void>>[];
+
+VideoEpisodeSlot _slot([_Teardown? teardown]) => VideoEpisodeSlot(
+  teardown: teardown ?? _Teardown(),
+  onClosing: _closings.add,
+);
+
+EpisodeIdentity _ep(int index) => EpisodeIdentity(
+  listIndex: index,
+  progressKey: EpisodeProgressKey('vid', index),
+  hostEpisodeIndex: HostEpisodeIndex(index),
+);
+
+RemoteVideoInfo _info(String id) => RemoteVideoInfo(id: id, title: id);
+
+const VideoEpisodeExit _discard = VideoEpisodeExit.discard();
 
 /// 架构重构 H2：一程起播是一个对象，换集即换会话。
 void main() {
-  test('open：旧一程作废，本集状态是全新的', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  test('open：旧一程作废，本集状态是全新的，身份是新一集的', () {
+    final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeSession a = slot.current;
     a.state
       ..remoteSubtitlePath = '/tmp/a.srt'
@@ -15,7 +60,7 @@ void main() {
       ..youtubeVariantsResolved = true;
     a.state.remoteSidecarSubtitlePaths['ja.srt'] = '/tmp/ja.srt';
 
-    final VideoEpisodeSession b = slot.open();
+    final VideoEpisodeSession b = slot.open(_ep(1), exit: _discard);
     expect(a.isCurrent, isFalse);
     expect(b.isCurrent, isTrue);
     expect(slot.current, same(b));
@@ -30,14 +75,20 @@ void main() {
     expect(b.state.youtubeVariantsAudioUrl, isNull);
     expect(b.state.youtubeVariantsLoading, isFalse);
     expect(b.state.youtubeVariantsResolved, isFalse);
+    expect(b.state.importedSubtitleSources, isEmpty);
+    expect(b.state.remoteEmbeddedSubtitleTracks, isEmpty);
+    expect(b.state.hlsVariants, isEmpty);
+    expect(b.state.selectedHlsVariantIndex, -1);
+    expect(b.identity.listIndex, 1);
+    expect(b.identity.hostEpisodeIndex, HostEpisodeIndex(1));
     // 作废那一程晚到的写入落在它自己的状态上，碰不到新一集。
     a.state.remoteSubtitlePath = '/tmp/late.srt';
     expect(slot.current.state.remoteSubtitlePath, isNull);
   });
 
   test('renew：在途任务作废，本集状态留着（光盘换标题）', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
-    final VideoEpisodeSession a = slot.open();
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
     a.state.remoteSubtitlePath = '/tmp/a.srt';
     final VideoEpisodeSession b = slot.renew();
     expect(a.isCurrent, isFalse);
@@ -46,7 +97,7 @@ void main() {
   });
 
   test('close：没有哪一程还是当前的', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeSession a = slot.current;
     slot.close();
     expect(a.isCurrent, isFalse);
@@ -54,8 +105,8 @@ void main() {
   });
 
   test('guard：仍是当前一程原样返回 / 抛出；被取代后结果与晚到的失败都丢弃', () async {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
-    final VideoEpisodeSession a = slot.open();
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
     expect(await a.guard<int>(Future<int>.value(7)), 7);
     await expectLater(
       a.guard<int>(Future<int>.error(StateError('x'))),
@@ -66,7 +117,7 @@ void main() {
     final Completer<int> lateError = Completer<int>();
     final Future<int?> value = a.guard<int>(late.future);
     final Future<int?> error = a.guard<int>(lateError.future);
-    slot.open(); // 换集
+    slot.open(_ep(1), exit: _discard); // 换集
     late.complete(1);
     lateError.completeError(StateError('A 集晚到的失败'));
     expect(await value, isNull);
@@ -74,7 +125,7 @@ void main() {
   });
 
   test('任务票：同类后开工的一次作废先前的，不同类互不影响', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeTask first = slot.beginTask(
       VideoEpisodeTaskKind.danmakuLoad,
     );
@@ -91,7 +142,7 @@ void main() {
   });
 
   test('任务票：currentTask 跟着已开工的那一次；cancelTask 作废它且不开新的', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeSlot slot = _slot();
     // 还没开过工：发一张，之后的 cancel / begin 同样能作废它。
     final VideoEpisodeTask idle = slot.currentTask(
       VideoEpisodeTaskKind.clipExport,
@@ -116,14 +167,14 @@ void main() {
   });
 
   test('任务票属于开工时的那一程：换集 / 同集换内容即全部作废（复审 H2）', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeTask danmaku = slot.beginTask(
       VideoEpisodeTaskKind.danmakuLoad,
     );
     final VideoEpisodeTask export = slot.currentTask(
       VideoEpisodeTaskKind.clipExport,
     );
-    slot.open();
+    slot.open(_ep(1), exit: _discard);
     expect(danmaku.isCurrent, isFalse, reason: '上一集晚到的弹幕不落到新一集上');
     expect(export.isCurrent, isFalse);
     expect(
@@ -139,8 +190,135 @@ void main() {
     expect(slot.beginTask(VideoEpisodeTaskKind.discBinding).isCurrent, isTrue);
   });
 
+  group('远端流（RemotePlaybackInstance）', () {
+    test('换集：旧一程先同步释放流，再按旧身份落断点，最后上报停止', () async {
+      final _Teardown teardown = _Teardown();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(3), exit: _discard);
+      a.beginRemotePlayback(info: _info('A'), client: _Client());
+      final List<String> flushed = <String>[];
+
+      final VideoEpisodeSession b = slot.open(
+        _ep(4),
+        exit: VideoEpisodeExit.flush(
+          positionMs: 61000,
+          flush: (EpisodeIdentity identity, int? pos) async {
+            teardown.events.add('flush:${identity.progressKey}@$pos');
+            flushed.add('${identity.listIndex}');
+          },
+        ),
+      );
+      // 释放是同步的：新一集取流之前旧流已放掉（BUG-4461）。
+      expect(teardown.events, <String>['release:A']);
+      expect(b.identity.listIndex, 4);
+      await Future.wait(_closings);
+      expect(teardown.events, <String>[
+        'release:A',
+        'flush:EpisodeProgressKey(vid#3)@61000',
+        'stop:A@61000',
+      ]);
+      expect(flushed, <String>['3'], reason: '断点按旧一程的身份落，不落到新一集上');
+    });
+
+    test('停止上报 / 释放各认领一次：播完已上报，换集收尾不再上报', () async {
+      final _Teardown teardown = _Teardown();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+      final RemotePlaybackInstance stream = a.beginRemotePlayback(
+        info: _info('A'),
+        client: _Client(),
+      );
+      await a.reportRemoteStopped(1000); // 自然播完
+      await a.close(positionMs: 1000);
+      a.releaseRemote();
+      expect(teardown.events, <String>['stop:A@1000', 'release:A']);
+      expect(stream.claimStopReport(), isFalse);
+      expect(stream.claimRelease(), isFalse);
+      expect(
+        () => a.beginRemotePlayback(info: _info('B'), client: _Client()),
+        throwsStateError,
+        reason: '一程至多一条流：同一集换档是新的一程',
+      );
+    });
+
+    test('reload：没有并发换集 → 释放 → 停止上报 → 同身份同状态续一程', () async {
+      final _Teardown teardown = _Teardown();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(7), exit: _discard);
+      a.beginRemotePlayback(info: _info('A'), client: _Client());
+      a.state.remoteSubtitlePath = '/tmp/a.srt';
+
+      final VideoEpisodeSession? b = await slot.reload(a, positionMs: 61000);
+      expect(b, isNotNull);
+      expect(b!.isCurrent, isTrue);
+      expect(a.isCurrent, isFalse);
+      expect(b.identity, same(a.identity));
+      expect(b.state, same(a.state));
+      expect(b.remotePlayback, isNull, reason: '续上的一程自己开新流');
+      expect(teardown.events, <String>['release:A', 'stop:A@61000']);
+    });
+
+    test('reload：停止上报阻塞期间换集 → 放弃，不续旧集（HBK-AUDIT-005）', () async {
+      final _Teardown teardown = _Teardown()..stopGate = Completer<void>();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(3), exit: _discard);
+      a.beginRemotePlayback(info: _info('A'), client: _Client());
+
+      final Future<VideoEpisodeSession?> reload = slot.reload(
+        a,
+        positionMs: 1234000,
+      );
+      expect(teardown.events, <String>['release:A', 'stop:A@1234000']);
+      final VideoEpisodeSession manual = slot.open(_ep(4), exit: _discard);
+      teardown.stopGate!.complete();
+
+      expect(await reload, isNull);
+      expect(slot.current, same(manual));
+      expect(slot.current.identity.listIndex, 4);
+    });
+
+    test('reload：发起前那一程已被取代 → 不释放、不上报、不续', () async {
+      final _Teardown teardown = _Teardown();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+      final VideoEpisodeSession b = slot.open(_ep(2), exit: _discard);
+      expect(await slot.reload(a, positionMs: 5000), isNull);
+      expect(teardown.events, isEmpty);
+      expect(slot.current, same(b));
+    });
+
+    test('reload：停止上报期间页面销毁 → 放弃', () async {
+      final _Teardown teardown = _Teardown()..stopGate = Completer<void>();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+      a.beginRemotePlayback(info: _info('A'), client: _Client());
+      final Future<VideoEpisodeSession?> reload = slot.reload(
+        a,
+        positionMs: 5000,
+      );
+      slot.close();
+      teardown.stopGate!.complete();
+      expect(await reload, isNull);
+      expect(slot.current.isCurrent, isFalse);
+    });
+
+    test('close：没有位置时只释放流、照样跑 flush、不上报停止', () async {
+      final _Teardown teardown = _Teardown();
+      final VideoEpisodeSlot slot = _slot(teardown);
+      final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+      a.beginRemotePlayback(info: _info('A'), client: _Client());
+      int flushes = 0;
+      await a.close(
+        positionMs: null,
+        flush: (EpisodeIdentity _, int? _) async => flushes++,
+      );
+      expect(flushes, 1);
+      expect(teardown.events, <String>['release:A']);
+    });
+  });
+
   test('任务票：页面销毁后全部作废，之后发的票也不是当前', () {
-    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeTask task = slot.beginTask(
       VideoEpisodeTaskKind.themeSongLoad,
     );

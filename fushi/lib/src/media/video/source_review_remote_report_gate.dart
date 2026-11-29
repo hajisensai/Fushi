@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 
 /// 卡片片段回看期间的远端播放上报闸门（BUG-3490）。
@@ -60,7 +61,7 @@ class SourceReviewRemoteReportGate {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     if (_isReview()) return false;
     await client.putRemoteVideoPosition(

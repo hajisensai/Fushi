@@ -441,7 +441,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         // 与本机原盘换 title 同样清掉。
         _rebuild(() {
           _currentSubtitleSource = null;
-          _importedSubtitleSources = const <SubtitleSource>[];
+          _episode.importedSubtitleSources = const <SubtitleSource>[];
           _subtitleMenuSources = const <SubtitleSource>[];
           _subtitleMenuSourcesPath = null;
           _subtitleMenuLoading = false;
@@ -486,7 +486,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         _delayMs = 0;
         _secondaryDelayMs = null;
         _subtitleMenuSources = const <SubtitleSource>[];
-        _importedSubtitleSources = const <SubtitleSource>[];
+        generation.session.state.importedSubtitleSources =
+            const <SubtitleSource>[];
         _favoritedVideoSentences.clear();
         _danmakuVisibleItems = const <VideoDanmakuItem>[];
         _subtitleMenuSourcesPath = null;

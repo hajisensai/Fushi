@@ -23,11 +23,12 @@ extension _VideoQuality on _VideoFushiPageState {
     final VideoEpisodeTask seq = _episodeSlot.beginTask(
       VideoEpisodeTaskKind.hlsDetect,
     );
+    final VideoEpisodeState episode = seq.session.state;
     if (mounted) {
       _rebuild(() {
-        _hlsMasterUri = null;
-        _hlsVariants = const <HlsVariant>[];
-        _selectedHlsVariantIndex = -1;
+        episode.hlsMasterUri = null;
+        episode.hlsVariants = const <HlsVariant>[];
+        episode.selectedHlsVariantIndex = -1;
       });
     }
     if (mediaUri == null || !_looksLikeM3u8Url(mediaUri)) return;
@@ -54,9 +55,9 @@ extension _VideoQuality on _VideoFushiPageState {
     if (variants.isEmpty) return;
     if (!seq.isCurrent || !mounted) return; // 探测期间换片：丢弃。
     _rebuild(() {
-      _hlsMasterUri = mediaUri;
-      _hlsVariants = variants;
-      _selectedHlsVariantIndex = -1; // 默认自动（master ABR）。
+      episode.hlsMasterUri = mediaUri;
+      episode.hlsVariants = variants;
+      episode.selectedHlsVariantIndex = -1; // 默认自动（master ABR）。
     });
   }
 
@@ -114,7 +115,7 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 画质入口是否可见：HLS master（多档码率）、YouTube 流（懒解析多档）、媒体服务器
   /// （服务器侧转码档）或视频源扩展的多条线路。
   bool get _hasQualityMenu =>
-      _hlsVariants.isNotEmpty ||
+      _episode.hlsVariants.isNotEmpty ||
       _isYoutubeStream ||
       _mediaServerQuality != null ||
       _streamVariants.isNotEmpty;
@@ -126,7 +127,7 @@ extension _VideoQuality on _VideoFushiPageState {
     if (_streamVariants.isNotEmpty) return _streamVariants.length;
     return _episode.youtubeVariants.isNotEmpty
         ? _episode.youtubeVariants.length
-        : _hlsVariants.length;
+        : _episode.hlsVariants.length;
   }
 
   /// 当前画质档标签（控件槽副标题）：媒体服务器 > 扩展线路 > YouTube > HLS；YouTube
@@ -152,11 +153,11 @@ extension _VideoQuality on _VideoFushiPageState {
                 .youtubeVariants[_episode.selectedYoutubeVariantIndex]
                 .label;
     }
-    if (_hlsVariants.isNotEmpty) {
-      return (_selectedHlsVariantIndex < 0 ||
-              _selectedHlsVariantIndex >= _hlsVariants.length)
+    if (_episode.hlsVariants.isNotEmpty) {
+      return (_episode.selectedHlsVariantIndex < 0 ||
+              _episode.selectedHlsVariantIndex >= _episode.hlsVariants.length)
           ? t.video_quality_auto
-          : _hlsVariants[_selectedHlsVariantIndex].qualityLabel;
+          : _episode.hlsVariants[_episode.selectedHlsVariantIndex].qualityLabel;
     }
     return _isYoutubeStream ? t.video_quality_auto : null;
   }
@@ -181,15 +182,15 @@ extension _VideoQuality on _VideoFushiPageState {
   /// bump [_episodeSlot]。故 await 后除 `mounted` 外**必须重校验 seq**——否则 A 集迟到
   /// 的解析结果会覆盖 B 集状态，B 的画质菜单显 A 的档、切档播 A 的流（换集状态泄漏）。
   Future<void> _ensureYoutubeVariantsLoaded() async {
+    final VideoEpisodeSession seq = _episodeSlot.current;
     final RemoteVideoClient? client = _effectiveRemoteClient;
     if (client is! UrlStreamVideoClient || _currentYoutubeWatchUrl == null) {
       return;
     }
-    if (_episode.youtubeVariantsResolved || _episode.youtubeVariantsLoading) {
+    if (seq.state.youtubeVariantsResolved || seq.state.youtubeVariantsLoading) {
       return;
     }
-    final VideoEpisodeSession seq = _episodeSlot.current;
-    _rebuild(() => _episode.youtubeVariantsLoading = true);
+    _rebuild(() => seq.state.youtubeVariantsLoading = true);
     try {
       // 起播那次 getManifest 已算好的各档挂在客户端上：直接用，不再重取 manifest
       // （gap-remote-10）；没有（持久缓存命中起播的）才现取一次。
@@ -199,19 +200,19 @@ extension _VideoQuality on _VideoFushiPageState {
       // 换集：丢弃迟到结果（新集已复位状态、bump seq），绝不覆盖新集画质态。
       if (!mounted || !seq.isCurrent) return;
       _rebuild(() {
-        _episode.youtubeVariants = set.variants;
-        _episode.youtubeVariantsAudioUrl = set.audioStreamUrl;
-        _episode.youtubeVariantsDefaultIndex = set.defaultIndex;
-        _episode.selectedYoutubeVariantIndex = -1; // 默认自动。
-        _episode.youtubeVariantsLoading = false;
-        _episode.youtubeVariantsResolved = true; // 已解析（含空档）——不再重复 getManifest。
+        seq.state.youtubeVariants = set.variants;
+        seq.state.youtubeVariantsAudioUrl = set.audioStreamUrl;
+        seq.state.youtubeVariantsDefaultIndex = set.defaultIndex;
+        seq.state.selectedYoutubeVariantIndex = -1; // 默认自动。
+        seq.state.youtubeVariantsLoading = false;
+        seq.state.youtubeVariantsResolved = true; // 已解析（含空档）——不再重复 getManifest。
       });
       if (set.variants.isEmpty) {
         _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);
       }
     } catch (_) {
       if (!mounted || !seq.isCurrent) return;
-      _rebuild(() => _episode.youtubeVariantsLoading = false);
+      _rebuild(() => seq.state.youtubeVariantsLoading = false);
       _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);
     }
   }
@@ -252,10 +253,10 @@ extension _VideoQuality on _VideoFushiPageState {
     // （与 [UrlStreamVideoClient.remoteVideoStreamUrls] 同一口径）。
     final Map<String, String> headers = _streamHttpHeaderFields;
     final String videoUrl = await relayYoutubeStreamUrl(
-      _episode.youtubeVariants[effectiveIndex].videoUrl,
+      seq.state.youtubeVariants[effectiveIndex].videoUrl,
       headers,
     );
-    final String? audioRaw = _episode.youtubeVariantsAudioUrl;
+    final String? audioRaw = seq.state.youtubeVariantsAudioUrl;
     final String? audioUrl = audioRaw == null
         ? null
         : await relayYoutubeStreamUrl(audioRaw, headers);
@@ -270,7 +271,7 @@ extension _VideoQuality on _VideoFushiPageState {
         : const <AudioCue>[];
     _hideVideoSidePanel();
     // 乐观更新选中档（-1 保留为「自动」显示）。
-    _rebuild(() => _episode.selectedYoutubeVariantIndex = index);
+    _rebuild(() => seq.state.selectedYoutubeVariantIndex = index);
     // detectHls=false：googlevideo URL 非 m3u8，且不碰 YouTube 档列表。音轨保持同一
     // audio-only 流（切档只换画面清晰度）。字幕经现有 cue + 当前 source 保留。
     await _separatedAudio.runLoad<void>(
@@ -292,7 +293,7 @@ extension _VideoQuality on _VideoFushiPageState {
     if (!_separatedAudio.isCurrent(seq)) return;
     final String label = index < 0
         ? t.video_quality_auto
-        : _episode.youtubeVariants[index].label;
+        : seq.state.youtubeVariants[index].label;
     _showOsd(t.video_quality_switched(label: label), icon: Icons.high_quality);
     // 切档后分离音轨同样可能被拒（同一条 audio-only 流）：收尾处理。
     unawaited(_recoverFromExternalAudioFailure());
@@ -307,7 +308,7 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 分离音轨被拒后的处理：403 本身在 YouTube 侧、不可控，这里不重试同一条流，而是
   ///
-  /// - 本集有自带音轨的 muxed 流（[_separatedAudioFallbackUrl]）：原位换到它重载（保持
+  /// - 本集有自带音轨的 muxed 流（[_episode.separatedAudioFallbackUrl]）：原位换到它重载（保持
   ///   播放位置与字幕 cue），OSD 说明已换成低画质兼容流；
   /// - 没有：OSD 明确告诉用户音频流打不开、当前没有声音，而不是静默放无声画面。
   ///
@@ -321,7 +322,7 @@ extension _VideoQuality on _VideoFushiPageState {
     final VideoEpisodeSession session = _episodeSlot.current;
     await _separatedAudio.recover(
       externalAudioFailed: () => controller.externalAudioTrackFailed,
-      fallbackUrl: _separatedAudioFallbackUrl,
+      fallbackUrl: _episode.separatedAudioFallbackUrl,
       onNoFallback: () {
         // 画质菜单若开着，分离档随即变为禁用态。
         _rebuild(() {});
@@ -395,14 +396,6 @@ extension _VideoQuality on _VideoFushiPageState {
     );
   }
 
-  void _stopAdaptiveQuality() {
-    _adaptiveQualityTimer?.cancel();
-    _adaptiveQualityTimer = null;
-    unawaited(_adaptiveSeekSettledSub?.cancel());
-    _adaptiveSeekSettledSub = null;
-    _adaptiveNotedSeek = null;
-  }
-
   /// 这次 seek 还没记过代价就记一次（同一次 seek 在途时被采到、收场时又报一次，只记一次）。
   void _noteAdaptiveSeek(SeekRequest request) {
     if (identical(request, _adaptiveNotedSeek)) return;
@@ -463,7 +456,8 @@ extension _VideoQuality on _VideoFushiPageState {
     _adaptiveQualitySwitching = true;
     try {
       final int posMs = _controller?.resumePositionMs ?? 0;
-      final int generation = _remotePlaybackGeneration;
+      // 采样时的那一程：重载整程绑定它（HBK-AUDIT-005）。
+      final VideoEpisodeSession session = _episodeSlot.current;
       // 写入 → 重载 → 失败回滚（BUG-4460）：取流 / 起播没立起来时，共享的
       // `adaptiveQualityIndex` 回到原档，页面重试与下一次同 scope 起播不会沿用
       // 一个没起来的档。只覆盖取流 / 起播阶段；起播之后播放器异步暴露的失败
@@ -477,8 +471,8 @@ extension _VideoQuality on _VideoFushiPageState {
               // 重载 = 丢掉旧档的流（同步释放，BUG-4461）→ 停止上报 → 回到原位置
               // 重新取流；整程绑定采样时的播放会话（HBK-AUDIT-005）。页面还在而
               // 重载没收尾 = 被换集 / 重试接管：共享档归接管的那一程，不回滚。
-              final bool reloaded = await _reloadRemoteEpisodeInSession(
-                generation: generation,
+              final bool reloaded = await _reloadRemoteEpisode(
+                session,
                 positionMs: posMs,
               );
               if (!reloaded) {
@@ -548,7 +542,8 @@ extension _VideoQuality on _VideoFushiPageState {
       return;
     }
     final int posMs = _controller?.resumePositionMs ?? 0;
-    final int generation = _remotePlaybackGeneration;
+    // 选档时的那一程：写偏好期间换了集就不再拿本集位置重载（HBK-AUDIT-005）。
+    final VideoEpisodeSession session = _episodeSlot.current;
     _hideVideoSidePanel();
     await _writeQualityPresetIndex(server, target);
     if (!mounted) return;
@@ -563,10 +558,7 @@ extension _VideoQuality on _VideoFushiPageState {
       }
     }
     // 写偏好期间换了集：偏好已落，新集起播自己读它；不再拿本集位置重载（HBK-AUDIT-005）。
-    if (!await _reloadRemoteEpisodeInSession(
-      generation: generation,
-      positionMs: posMs,
-    )) {
+    if (!await _reloadRemoteEpisode(session, positionMs: posMs)) {
       return;
     }
     _showOsd(
@@ -606,16 +598,13 @@ extension _VideoQuality on _VideoFushiPageState {
       return;
     }
     final int posMs = _controller?.resumePositionMs ?? 0;
-    final int generation = _remotePlaybackGeneration;
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String label = variants[index].label;
     _hideVideoSidePanel();
     client.streamVariantIndex = index;
     // 媒体服务器换版本 = 换一个文件：先报停旧会话（与换档同口径，服务器据此结束
     // 旧版本的转码）；扩展线路没有会话能力，这一步是空操作。
-    if (!await _reloadRemoteEpisodeInSession(
-      generation: generation,
-      positionMs: posMs,
-    )) {
+    if (!await _reloadRemoteEpisode(session, positionMs: posMs)) {
       return;
     }
     _showOsd(t.video_quality_switched(label: label), icon: Icons.high_quality);
@@ -624,14 +613,14 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 切到第 [index] 档画质（-1=自动/master ABR）：换 variant URL 重载，保持当前播放位置
   /// 与现有字幕 cue。同档早退；重载后弹 OSD。
   Future<void> _switchHlsVariant(int index) async {
-    final String? master = _hlsMasterUri;
+    final String? master = _episode.hlsMasterUri;
     if (master == null) return;
-    if (index >= _hlsVariants.length) return;
-    if (index == _selectedHlsVariantIndex) {
+    if (index >= _episode.hlsVariants.length) return;
+    if (index == _episode.selectedHlsVariantIndex) {
       _hideVideoSidePanel();
       return;
     }
-    final String target = index < 0 ? master : _hlsVariants[index].url;
+    final String target = index < 0 ? master : _episode.hlsVariants[index].url;
     final VideoPlayerController? controller = _controller;
     final int posMs = controller?.resumePositionMs ?? 0;
     final List<AudioCue> cues = controller != null
@@ -639,7 +628,7 @@ extension _VideoQuality on _VideoFushiPageState {
         : const <AudioCue>[];
     _hideVideoSidePanel();
     // 乐观更新选中档（菜单高亮即时反映）。
-    _rebuild(() => _selectedHlsVariantIndex = index);
+    _rebuild(() => _episode.selectedHlsVariantIndex = index);
     final VideoEpisodeSession seq = _episodeSlot.current;
     // explicitCue：不做近尾重置，精确 seek 回当前位置。detectHls=false：不拿
     // variant（media playlist）URL 重探测把档位列表清空。字幕经现有 cue + 当前 source
@@ -657,14 +646,14 @@ extension _VideoQuality on _VideoFushiPageState {
         initialPositionMs: posMs,
         startIntent: EpisodeStartIntent.explicitCue,
         externalSubtitlePath: _currentSubtitleSource,
-        externalAudioTracks: _streamExternalAudioTracks,
+        externalAudioTracks: seq.state.streamExternalAudioTracks,
         detectHls: false,
       ),
     );
     if (!mounted || !_separatedAudio.isCurrent(seq)) return;
     final String label = index < 0
         ? t.video_quality_auto
-        : _hlsVariants[index].qualityLabel;
+        : seq.state.hlsVariants[index].qualityLabel;
     _showOsd(t.video_quality_switched(label: label), icon: Icons.high_quality);
     // 外挂音轨在切档那程里一条都没挂上（且流无自带音轨）：载入在途时只记了账，收尾处理。
     unawaited(_recoverFromExternalAudioFailure());
@@ -769,7 +758,7 @@ extension _VideoQuality on _VideoFushiPageState {
     // 是 HLS master 时把它的码率档接在下面（换线路与换档互不覆盖）。
     final List<RemoteVideoStreamVariant> streamVariants = _streamVariants;
     if (streamVariants.isNotEmpty) {
-      final List<HlsVariant> hls = _hlsVariants;
+      final List<HlsVariant> hls = _episode.hlsVariants;
       return ListView(
         padding: listPadding,
         children: <Widget>[
@@ -863,7 +852,7 @@ extension _VideoQuality on _VideoFushiPageState {
         ),
       );
     }
-    final List<HlsVariant> variants = _hlsVariants;
+    final List<HlsVariant> variants = _episode.hlsVariants;
     if (variants.isEmpty) {
       return Center(
         child: Padding(
@@ -902,7 +891,7 @@ extension _VideoQuality on _VideoFushiPageState {
     required String label,
     required int index,
   }) {
-    final bool selected = _selectedHlsVariantIndex == index;
+    final bool selected = _episode.selectedHlsVariantIndex == index;
     return FushiListTileControl(
       dense: true,
       leading: FushiIcon(icon),

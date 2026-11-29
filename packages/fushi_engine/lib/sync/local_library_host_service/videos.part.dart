@@ -350,7 +350,7 @@ mixin _LocalLibraryHostVideos
       completedAt: playback.completedAt,
       completedMarkedAtMs: playback.completedMarkedAt,
       episodes: episodes,
-      currentEpisode: currentEpisode,
+      currentEpisode: HostEpisodeIndex(currentEpisode),
       tags: tags,
       // tags 稳健档：带上标签 LWW 时钟 + 移除墓碑，供 client mergeRemoteVideoTags 传播
       // host 侧删除/改名、防复活（旧 client 忽略、按 tags 名单只增）。
@@ -409,7 +409,7 @@ mixin _LocalLibraryHostVideos
     if (entries.length <= 1) return const <RemoteVideoEpisode>[];
     return <RemoteVideoEpisode>[
       for (int i = 0; i < entries.length; i++)
-        RemoteVideoEpisode(index: i, title: entries[i].title),
+        RemoteVideoEpisode(index: HostEpisodeIndex(i), title: entries[i].title),
     ];
   }
 

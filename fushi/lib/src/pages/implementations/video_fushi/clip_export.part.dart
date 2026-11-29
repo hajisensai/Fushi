@@ -378,16 +378,16 @@ extension _VideoClipExport on _VideoFushiPageState {
   /// 在线源 / 直链，没有 host 端裁切）与无源 → null，入口据此要求先下载到本机。
   String? _clipExportSourceKey() {
     if (!_isRemote) return _currentVideoPath;
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return null;
-    final (_, String id, int episode) = target;
-    return 'interconnect:$id#$episode';
+    final (_, String id, HostEpisodeIndex episode) = target;
+    return 'interconnect:$id#${episode.value}';
   }
 
   /// 互联 host 是否支持片段原料端点；不支持 / 探测失败时当场给出原因并返回 false。
   Future<bool> _remoteHostSupportsClipExport() async {
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return false;
     try {
@@ -429,14 +429,18 @@ extension _VideoClipExport on _VideoFushiPageState {
     required int? audioStreamIndex,
     required int? audioStreamCount,
   }) async {
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) {
       return const VideoClipExportResult.failure(
         VideoClipExportFailure.inputMissing,
       );
     }
-    final (InterconnectSyncBackend backend, String id, int episode) = target;
+    final (
+      InterconnectSyncBackend backend,
+      String id,
+      HostEpisodeIndex episode,
+    ) = target;
     final Directory tmp = await Directory.systemTemp.createTemp(
       'fushi_remote_clip',
     );

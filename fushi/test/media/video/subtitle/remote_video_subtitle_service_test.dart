@@ -8,6 +8,7 @@ import 'package:fushi/src/media/video/subtitle/remote_video_subtitle_service.dar
 import 'package:fushi/src/sync/interconnect_job_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleStage;
@@ -190,7 +191,7 @@ void main() {
       episodes: <RemoteVideoSubtitleEpisode>[
         RemoteVideoSubtitleEpisode(
           videoId: 'v1',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
           title: 'K-ON 02',
         ),
       ],
@@ -267,8 +268,14 @@ void main() {
       expect(a.path, isNot(b.path), reason: '第 2 集取回的字幕不能覆盖第 1 集的');
       expect(a.existsSync(), isTrue);
       expect(b.existsSync(), isTrue);
-      expect(second.episodes.single.episode.matches('v1', 1), isTrue);
-      expect(second.episodes.single.episode.matches('v1', 0), isFalse);
+      expect(
+        second.episodes.single.episode.matches('v1', HostEpisodeIndex(1)),
+        isTrue,
+      );
+      expect(
+        second.episodes.single.episode.matches('v1', HostEpisodeIndex.single),
+        isFalse,
+      );
     });
   });
 
@@ -549,7 +556,11 @@ void main() {
         isTrue,
       );
       expect(e.matchesDiscTitle('disc-main', null), isFalse);
-      expect(e.matches('disc-main', 0), isFalse, reason: '不能当成锚点那一行');
+      expect(
+        e.matches('disc-main', HostEpisodeIndex.single),
+        isFalse,
+        reason: '不能当成锚点那一行',
+      );
     });
   });
 
@@ -559,7 +570,7 @@ void main() {
       episodes: <RemoteVideoSubtitleEpisode>[
         RemoteVideoSubtitleEpisode(
           videoId: 'v1',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
           title: 'K-ON 02',
           audioTrack: 1,
         ),

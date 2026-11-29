@@ -16,10 +16,13 @@ typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 /// 重载后照样生效；不同源互不影响（ASR 产物每次是新文件 = 新源）。
 extension _VideoSubtitleTextEdit on _VideoFushiPageState {
   /// 当前这一集的覆盖层视频键（与远端字幕偏好同一口径，见 [_remotePositionKeyForIndex]）。
-  String get _subtitleTextOverrideVideoKey {
-    final (String uid, int episode) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+  String get _subtitleTextOverrideVideoKey =>
+      _subtitleTextOverrideVideoKeyOf(_episodeSlot.current);
+
+  /// [session] 那一程的覆盖层视频键（异步路径 await 之后用）。
+  String _subtitleTextOverrideVideoKeyOf(VideoEpisodeSession session) {
+    final EpisodeProgressKey(uid: String uid, episodeIndex: int episode) =
+        _progressKeyOf(session);
     return subtitleTextOverrideVideoKey(uid, episode);
   }
 
@@ -28,8 +31,14 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       subtitleTextOverrideSourceKey(_currentSubtitleSource);
 
   /// 此刻「视频 + 字幕源」的覆盖层键。
-  _SubtitleTextOverrideKeys get _subtitleTextOverrideKeys => (
-    videoKey: _subtitleTextOverrideVideoKey,
+  _SubtitleTextOverrideKeys get _subtitleTextOverrideKeys =>
+      _subtitleTextOverrideKeysOf(_episodeSlot.current);
+
+  /// [session] 那一程此刻的「视频 + 字幕源」覆盖层键。
+  _SubtitleTextOverrideKeys _subtitleTextOverrideKeysOf(
+    VideoEpisodeSession session,
+  ) => (
+    videoKey: _subtitleTextOverrideVideoKeyOf(session),
     sourceKey: _subtitleTextOverrideSourceKey,
   );
 
@@ -98,6 +107,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     String edited,
     _SubtitleTextOverrideKeys keys,
   ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String videoKey = keys.videoKey;
     final String sourceKey = keys.sourceKey;
     final String original = cue.sourceText;
@@ -131,7 +141,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       return;
     }
     if (!mounted) return;
-    if (keys == _subtitleTextOverrideKeys) {
+    if (session.isCurrent && keys == _subtitleTextOverrideKeysOf(session)) {
       await _reloadSubtitleTextOverrides();
       if (!mounted) return;
     }

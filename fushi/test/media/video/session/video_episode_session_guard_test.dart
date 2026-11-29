@@ -54,10 +54,10 @@ void main() {
     // 起播入口 → 它在函数体里开的那一程。新增一条起播路径：在入口开一程并登记到这里；
     // 不开就复用了上一程（上一集在途的任务不作废、本集状态不换新）。
     const Map<String, String> entries = <String, String>{
-      'Future<void> _init() async {': '_episodeSlot.open()',
-      'Future<void> _relinkMissingResource(': '_episodeSlot.open()',
-      'Future<void> _loadRemoteEpisode(': '_episodeSlot.open()',
-      'Future<void> _bindWebEpisode(': '_episodeSlot.open()',
+      'Future<void> _init() async {': '_episodeSlot.open(',
+      'Future<void> _relinkMissingResource(': '_episodeSlot.open(',
+      'Future<void> _openRemoteEpisode(': '_episodeSlot.open(',
+      'Future<void> _bindWebEpisode(': '_episodeSlot.open(',
     };
     entries.forEach((String signature, String open) {
       expect(
@@ -67,10 +67,18 @@ void main() {
       );
     });
     expect(
-      '_episodeSlot.open()'.allMatches(all).length,
+      '_episodeSlot.open('.allMatches(all).length,
       entries.length,
       reason: '开新一程的调用点变了：对照上面的入口清单',
     );
+    // 同一集重载（换档 / 换线路 / 断流换线路）只有一个入口，经槽位按发起时那一程续。
+    expect(
+      '_episodeSlot.reload('
+          .allMatches(bodyOf('Future<bool> _reloadRemoteEpisode('))
+          .length,
+      1,
+    );
+    expect('_episodeSlot.reload('.allMatches(all).length, 1);
     expect('_episodeSlot.renew()'.allMatches(all).length, 1);
     expect('_episodeSlot.close()'.allMatches(all).length, 1);
   });
@@ -90,6 +98,15 @@ void main() {
       'youtubeVariantsAudioUrl',
       'youtubeVariantsLoading',
       'youtubeVariantsResolved',
+      'importedSubtitleSources',
+      'remoteEmbeddedSubtitleTracks',
+      'remoteStreamIsOriginalContainer',
+      'remoteSourceRequiresDolbyVisionReshape',
+      'hlsMasterUri',
+      'hlsVariants',
+      'selectedHlsVariantIndex',
+      'streamExternalAudioTracks',
+      'separatedAudioFallbackUrl',
     ]) {
       expect(
         RegExp('\\b$field\\b').hasMatch(state),
@@ -103,7 +120,7 @@ void main() {
       );
     }
     // 起播处不手写复位：新一程 = 新状态对象。
-    final int at = all.indexOf('Future<void> _loadRemoteEpisode(');
+    final int at = all.indexOf('Future<void> _loadRemoteStream(');
     expect(at, isNonNegative);
     final String body = all.substring(
       at,
@@ -111,7 +128,7 @@ void main() {
     );
     expect(
       RegExp(
-        r'_episode\.(remoteSubtitlePath = null|remoteSidecarSubtitlePaths\.clear\(\)|'
+        r'(?:_episode|seq\.state)\.(remoteSubtitlePath = null|remoteSidecarSubtitlePaths\.clear\(\)|'
         r'remoteSubtitleUserDismissed = false|youtubeVariantsResolved = false|'
         r'selectedYoutubeVariantIndex = -1)',
       ).hasMatch(body),
@@ -120,14 +137,10 @@ void main() {
   });
 
   test('视频页不再有手工比较的任务计数器：只认最后一次的任务走 VideoEpisodeTask', () {
-    // 页面上以 Seq / Generation / Epoch 结尾的整数字段。剩下这个不是「只认最后一次」
-    // 的任务计数器，各自说明为什么是整数：
-    const Map<String, String> allowed = <String, String>{
-      // 远端播放实例号：跨函数传给上报 / 释放流程并存进「已上报停止」的集合，
-      // 页面销毁后仍要用，不是本集任务。
-      // 收成类型的排期在拍板台 review-pk-h2-rest。
-      '_remotePlaybackGeneration': 'remote-instance-id',
-    };
+    // 页面上以 Seq / Generation / Epoch 结尾的整数字段。没有例外：远端流的身份是
+    // [RemotePlaybackInstance]（属于开出它的那一程，停止上报 / 释放各认领一次），
+    // 不再是整数实例号。
+    const Map<String, String> allowed = <String, String>{};
     final Set<String> found = <String>{
       for (final RegExpMatch m in RegExp(
         r'^\s+(?:static )?int (_\w*(?:Seq|Generation|Epoch|Token|Serial|Nonce))\b',
@@ -183,6 +196,10 @@ void main() {
     }
     // 任务票只能由槽位发：没有公开构造函数。
     expect(session, contains('VideoEpisodeTask._(this._session, this.kind);'));
-    expect(session, contains('VideoEpisodeSession._(this._slot, this.state);'));
+    expect(
+      session,
+      contains('VideoEpisodeSession._(this._slot, this.identity, this.state);'),
+    );
+    expect(session, contains('RemotePlaybackInstance._(this.session'));
   });
 }

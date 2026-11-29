@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/card_source_router.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
@@ -505,7 +506,7 @@ class _FakeFingerprints implements RemoteVideoFingerprintSource {
   @override
   Future<String?> fetchRemoteVideoFingerprint(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     bool wait = true,
   }) async {
     calls.add('$id#$episodeIndex');

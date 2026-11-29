@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -176,7 +177,7 @@ void main() {
         dest,
         startMs: 61000,
         endMs: 64500,
-        episodeIndex: 2,
+        episodeIndex: HostEpisodeIndex(2),
         audioStreamIndex: 1,
         audioStreamCount: 2,
       );

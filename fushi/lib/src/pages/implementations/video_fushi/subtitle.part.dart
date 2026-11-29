@@ -11,7 +11,7 @@ part of '../video_fushi_page.dart';
 /// full-qualification rewrite is needed (unlike batch3). All subtitle-related
 /// fields (`_subtitleMenuSources` / `_subtitleMenuLoading` / `_subtitleLoadingShown`
 /// / `_subtitleImportsInFlight` / `_subtitleListVisible` / `_currentSubtitleSource`
-/// / `_subtitleStyle` / `_episode.remoteSubtitlePath` / `_remoteEmbeddedSubtitleTracks`),
+/// / `_subtitleStyle` / `_episode.remoteSubtitlePath` / `_episode.remoteEmbeddedSubtitleTracks`),
 /// the load-path subtitle restore helpers (`_restorePersistedSubtitle` /
 /// `_restoreInheritedSubtitle` / `_loadChosenSubtitleForLoad` /
 /// `_subtitleSourcesForMenu` / `_firstMatching` / `_detectSidecar` /
@@ -309,7 +309,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           ),
       if (_isRemote)
         for (final RemoteVideoEmbeddedSubtitleTrack track
-            in _remoteEmbeddedSubtitleTracks) ...<Widget>[
+            in _episode.remoteEmbeddedSubtitleTracks) ...<Widget>[
           FushiListTileControl(
             leading: FushiIcon(
               !track.isText
@@ -505,7 +505,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
                   ),
           ),
         for (final RemoteVideoEmbeddedSubtitleTrack track
-            in _remoteEmbeddedSubtitleTracks)
+            in _episode.remoteEmbeddedSubtitleTracks)
           FushiListTileControl(
             leading: FushiIcon(
               track.isText
@@ -666,7 +666,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [_clearRemoteSecondarySubtitle]。判「是否当前源」用
   /// [sameExternalSubtitlePathForMenu]（大小写 / 分隔符归一），与列表高亮同一判据。
   ///
-  /// 列表项从 [_subtitleMenuSources]（枚举结果）与 [_importedSubtitleSources]
+  /// 列表项从 [_subtitleMenuSources]（枚举结果）与 [_episode.importedSubtitleSources]
   /// （本会话登记）两份都移除：渲染走 [mergeImportedSubtitleSourcesForMenu] 合并，
   /// 只删一份另一份还会把它合回来。不重跑 ffmpeg 枚举——删的是本地档案，容器内封
   /// 轨的缓存仍然有效。
@@ -677,6 +677,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     SubtitleSource source,
   ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String? path = source.externalPath;
     if (path == null) return;
     // 全 app 统一的「确认销毁」对话框（FushiDestructiveConfirmDialog）；pop null =
@@ -735,7 +736,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
         !sameExternalSubtitlePathForMenu(s, path);
     _rebuild(() {
       _subtitleMenuSources = _subtitleMenuSources.where(notDeleted).toList();
-      _importedSubtitleSources = _importedSubtitleSources
+      session.state.importedSubtitleSources = session
+          .state
+          .importedSubtitleSources
           .where(notDeleted)
           .toList();
     });
@@ -744,7 +747,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _persistRemoteLocalSubtitleFile(
           path,
           add: false,
-          episode: _currentEpisode,
+          key: _progressKeyOf(session),
         ),
       );
     }
@@ -761,6 +764,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _forgetDeletedSubtitleSelection(
     VideoPlayerController controller,
   ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
     if (_primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
@@ -772,7 +776,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 选择正指向这份已删文件，一并作废，继续观看时不能再把它补存回去。
     _reviewDeferredChoiceWrites.discard(_ReviewChoiceKind.primarySubtitle);
     if (_isRemote) {
-      final (String uid, int ep) = _remotePositionKeyForIndex(_currentEpisode);
+      final EpisodeProgressKey(uid: String uid, episodeIndex: int ep) =
+          _progressKeyOf(session);
       unawaited(appModel.setRemoteSubtitleSource(uid, ep, null));
     } else if (_episodes.isEmpty) {
       await widget.repo.saveSubtitleSelection(
@@ -822,7 +827,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 「字幕」分类 chip / 导航行时不走那条路径，字幕轨列表就空着，得关掉重开才加载（用户报
   /// 「字幕轨不即时加载」）。改由「字幕分类被打开」事件
   /// （[VideoQuickSettingsSheet.onSubtitleCategoryShown]）驱动，两个入口统一：
-  ///  - 远端 / 无本地视频路径：字幕轨走 [_youtubeCaptionTracks] / [_remoteEmbeddedSubtitleTracks]，
+  ///  - 远端 / 无本地视频路径：字幕轨走 [_youtubeCaptionTracks] / [_episode.remoteEmbeddedSubtitleTracks]，
   ///    本地源列表清空即可（[_buildSubtitleTrackRows] 远端分支不读 [_subtitleMenuSources]）。
   ///  - 本地视频：ffprobe 枚举内嵌轨 + 同目录外挂（[_subtitleSourcesForMenu]，只探测轨元数据、
   ///    非全量 demux，开销小），loading 期间字幕轨区顶部显 [LinearProgressIndicator]。
@@ -899,7 +904,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ///     带来的唯一新信息，就是我们手里这个已知路径的外挂文件。
   ///
   /// 新档是本 app 刚写下的外挂文件，路径与标签都在手里，没有任何需要向 ffmpeg 求证的
-  /// 东西：直接记进 [_importedSubtitleSources]，渲染时经
+  /// 东西：直接记进 [_episode.importedSubtitleSources]，渲染时经
   /// [mergeImportedSubtitleSourcesForMenu] 排到列表首位（与
   /// [includeCurrentPersistedSubtitleForMenu] 的「当前导入排最前」约定一致），内嵌轨枚举
   /// 缓存保持有效、不重探。
@@ -932,7 +937,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   void _registerImportedSubtitleSource(String path) {
     if (!mounted) return;
     if (!isExternalSubtitleFilePathForMenu(path)) return;
-    final bool alreadyListed = _importedSubtitleSources.any(
+    final bool alreadyListed = _episode.importedSubtitleSources.any(
       (SubtitleSource source) => sameExternalSubtitlePathForMenu(source, path),
     );
     if (alreadyListed) return;
@@ -941,9 +946,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       label: p.basename(path),
     );
     _rebuild(() {
-      _importedSubtitleSources = <SubtitleSource>[
+      _episode.importedSubtitleSources = <SubtitleSource>[
         added,
-        ..._importedSubtitleSources,
+        ..._episode.importedSubtitleSources,
       ];
     });
     // Xt3RCTPKhX：远端没有本地视频文件可枚举，本机档按集持久化，换集 / 重进时据此
@@ -953,7 +958,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _persistRemoteLocalSubtitleFile(
           path,
           add: true,
-          episode: _currentEpisode,
+          key: _currentProgressKey,
         ),
       );
     }
@@ -961,12 +966,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 远端：本集持久化的本机字幕档 → 字幕轨列表（只留磁盘上还在的）。
   Future<List<SubtitleSource>> _restoreRemoteLocalSubtitleFiles(
-    int index,
+    EpisodeProgressKey key,
   ) async {
-    final (String uid, int ep) = _remotePositionKeyForIndex(index);
     final List<String> persisted = appModel.prefsRepo.remoteSubtitleFiles(
-      uid,
-      episodeIndex: ep,
+      key.uid,
+      episodeIndex: key.episodeIndex,
     );
     if (persisted.isEmpty) return const <SubtitleSource>[];
     final Set<String> existing = <String>{
@@ -979,10 +983,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
-  /// 远端：[path] 是不是本机落盘的字幕档（本集列表里登记过，或位于本机字幕目录）。
-  /// 后端默认字幕下载到的临时档不算。
-  Future<bool> _isRemoteLocalSubtitleFile(String path) async {
-    if (_importedSubtitleSources.any(
+  /// 远端：[path] 是不是本机落盘的字幕档（[session] 那一集的列表里登记过，或位于本机
+  /// 字幕目录）。后端默认字幕下载到的临时档不算。
+  Future<bool> _isRemoteLocalSubtitleFile(
+    VideoEpisodeSession session,
+    String path,
+  ) async {
+    if (session.state.importedSubtitleSources.any(
       (SubtitleSource s) => sameExternalSubtitlePathForMenu(s, path),
     )) {
       return true;
@@ -991,13 +998,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return p.isWithin(p.normalize(dir.path), p.normalize(path));
   }
 
-  /// 远端：把本机字幕档登记进 / 移出第 [episode] 集的持久化列表。
+  /// 远端：把本机字幕档登记进 / 移出偏好键 [key] 那一集的持久化列表。
   Future<void> _persistRemoteLocalSubtitleFile(
     String path, {
     required bool add,
-    required int episode,
+    required EpisodeProgressKey key,
   }) async {
-    final (String uid, int ep) = _remotePositionKeyForIndex(episode);
+    final String uid = key.uid;
+    final int ep = key.episodeIndex;
     final List<String> current = appModel.prefsRepo.remoteSubtitleFiles(
       uid,
       episodeIndex: ep,
@@ -1041,7 +1049,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   List<RemoteSubtitleFileEntry> get _remoteSubtitleFileRows =>
       remoteSubtitleFileEntries(
         backendDefaultPath: _episode.remoteSubtitlePath,
-        localFiles: _importedSubtitleSources,
+        localFiles: _episode.importedSubtitleSources,
         hostSidecars: _episode.remoteSidecarSubtitles,
       );
 
@@ -1100,9 +1108,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return null;
-    // 与内嵌轨同口径：按**当前集**取主机侧集序号（合集连播每个成员恒 0）。
-    final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
-    // 用户在菜单里点了这一条：下载属于此刻这一程。
+    // 用户在菜单里点了这一条：下载属于此刻这一程（host 集序号取这一程的身份）。
     final VideoEpisodeSession session = _episodeSlot.current;
     try {
       return await _downloadRemoteHostSidecarSubtitle(
@@ -1110,8 +1116,6 @@ extension _VideoSubtitle on _VideoFushiPageState {
         info,
         sidecar,
         session: session,
-        index: _currentEpisode,
-        streamEpisodeIndex: ep,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoFushi.remoteSubtitle', e, stack);
@@ -1206,9 +1210,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 字幕轨 / 副字幕轨行共用的**最终可选列表**：枚举结果（内封轨 + 视频同目录 sidecar）
   /// 与本会话导入 / 下载的档案合并（BUG-1861）。本地视频专用；远端各类轨各自成行。
   List<SubtitleSource> get _menuSubtitleSources =>
+      _menuSubtitleSourcesOf(_episodeSlot.current);
+
+  /// 同 [_menuSubtitleSources]，导入档取 [session] 那一程的（异步路径 await 之后用）。
+  List<SubtitleSource> _menuSubtitleSourcesOf(VideoEpisodeSession session) =>
       mergeImportedSubtitleSourcesForMenu(
         _subtitleMenuSources,
-        _importedSubtitleSources,
+        session.state.importedSubtitleSources,
       );
 
   /// **纯映射**：把 [SubtitleCueLoadFailure] 翻成给用户看的一句话。
@@ -2030,15 +2038,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 互联 host 上当前远端视频的定位：`(后端, 视频 id, host 集下标)`。合集连播的成员各是
   /// 独立单视频（集下标恒 0，与 [_loadRemoteEpisode] 同口径）；非互联远端（媒体服务器 /
   /// 在线源 / 直链）返回 null——那些后端没有「host 本地裁音频」「收字幕」的端点。
-  (InterconnectSyncBackend, String, int)? _remoteHostVideoTarget() {
+  (InterconnectSyncBackend, String, HostEpisodeIndex)?
+  _remoteHostVideoTarget() {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client is! InterconnectSyncBackend || info == null) return null;
-    return (
-      client,
-      info.id,
-      _isRemoteCollection || _streamBookEpisodes ? 0 : _currentEpisode,
-    );
+    // host 集序号只有一处来源：这一程的身份（与取流同一份）。
+    return (client, info.id, _currentHostEpisodeIndex);
   }
 
   /// 远端原盘会话（盘在互联 host 上，本机没有文件）里当前 title 在 host 上的定位
@@ -2083,10 +2089,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 集看到的默认字幕。
   Future<void> _uploadRemoteSubtitleToHost(String path) async {
     if (!appModel.videoSubtitleAutoUploadToHost) return;
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return;
-    final (InterconnectSyncBackend backend, String id, int episode) = target;
+    final (
+      InterconnectSyncBackend backend,
+      String id,
+      HostEpisodeIndex episode,
+    ) = target;
     final String? suffix = defaultSidecarSubtitleSuffix(
       p.extension(path),
       langCode: _subtitleLanguageTag,
@@ -2177,9 +2187,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 在重进时按路径重放；embedded:<n> 等非文件源退出后落回 host 默认，不阻塞当前应用。
     // 合集连播下按当前成员 id 记忆字幕选择（键 = (成员 id, 0)），与 _loadRemoteEpisode 读取
     // 端同源；单视频/host-playlist 沿用 (_activeBookUid, _currentEpisode)。
-    final (String subUid, int subEp) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
+        _progressKeyOf(loadSeq);
     _rememberRemoteSubtitleSource(subUid, subEp, source);
     _showOsd(t.video_subtitle_switched(label: displayLabel));
     return true;
@@ -2208,7 +2217,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   bool _remoteGraphicTrackSelectable(RemoteVideoEmbeddedSubtitleTrack track) =>
       !track.isText &&
       !track.isExternalFile &&
-      _remoteStreamIsOriginalContainer;
+      _episode.remoteStreamIsOriginalContainer;
 
   bool _remoteEmbeddedTrackSelectable(RemoteVideoEmbeddedSubtitleTrack track) =>
       track.isText || _remoteGraphicTrackSelectable(track);
@@ -2218,6 +2227,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     RemoteVideoEmbeddedSubtitleTrack track, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     if (!track.isText) {
       // 图形轨没有文字可下：直接交给 libmpv 渲染（流里就有这条轨）。
       final bool shown = await _showRemoteGraphicTrackViaPlayer(
@@ -2240,7 +2250,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return;
-    final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
+    final HostEpisodeIndex ep = _hostEpisodeIndexOf(session);
     final String label = _remoteEmbeddedSubtitleLabel(track);
     final String source = _remoteEmbeddedSubtitleSource(track);
     final Directory temp = await getTemporaryDirectory();
@@ -2313,12 +2323,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   // 有意**不**在后台用 ffmpeg 把流再读一遍抽成 cue：那等于把整集流量翻倍（用户
   // 2026-09-19 拍板不要）。
 
-  /// 按流号找当前集的远端内嵌轨（恢复路径只持久化了 `embedded:<n>` 的 n）。
+  /// 按流号找 [session] 那一集的远端内嵌轨（恢复路径只持久化了 `embedded:<n>` 的 n）。
   RemoteVideoEmbeddedSubtitleTrack? _remoteEmbeddedTrackByStreamIndex(
+    VideoEpisodeSession session,
     int streamIndex,
   ) {
     for (final RemoteVideoEmbeddedSubtitleTrack track
-        in _remoteEmbeddedSubtitleTracks) {
+        in session.state.remoteEmbeddedSubtitleTracks) {
       if (track.streamIndex == streamIndex) return track;
     }
     return null;
@@ -2352,7 +2363,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (url == null || url.isEmpty) return false;
       shown = await controller.selectExternalTextSubtitleViaPlayer(url);
     } else {
-      if (!_remoteStreamIsOriginalContainer) return false;
+      if (!seq.state.remoteStreamIsOriginalContainer) return false;
       shown = await controller.selectEmbeddedTextTrackViaPlayer(
         track.containerTrackOrdinal ?? track.streamIndex,
       );
@@ -2360,9 +2371,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!shown || !mounted || !seq.isCurrent) return shown;
     _rebuild(() => _currentSubtitleSource = source);
     if (remember) {
-      final (String subUid, int subEp) = _remotePositionKeyForIndex(
-        _currentEpisode,
-      );
+      final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
+          _progressKeyOf(seq);
       _rememberRemoteSubtitleSource(subUid, subEp, source);
     }
     _showOsd(t.video_subtitle_remote_player_decoded(label: label));
@@ -2388,9 +2398,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    final (String subUid, int subEp) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
+        _currentProgressKey;
+    final HostEpisodeIndex hostEpisode = _currentHostEpisodeIndex;
     final bool shown = await controller.selectEmbeddedGraphicTrack(
       ordinal,
       timingInput: client == null || info == null
@@ -2400,7 +2410,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               videoId: info.id,
               track: track,
               containerOrdinal: ordinal,
-              episodeIndex: subEp,
+              episodeIndex: hostEpisode,
               tempDirectory: getTemporaryDirectory,
             ),
     );
@@ -2417,18 +2427,18 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 远端模式：关闭字幕（清空 cue overlay + 关 libmpv 字幕轨；仅内存，不写本地 DB）。
   Future<void> _clearRemoteSubtitle(VideoPlayerController controller) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     controller.setCues(const <AudioCue>[]);
     await controller.selectSubtitleTrack(SubtitleTrack.no());
     if (!mounted) return;
     // TODO-1307：用户显式关字幕后，字幕后置解析完成也不再自动抢占应用（尊重用户选择，
     // 见 [_resolveDeferredYoutubeCaptions]）；仍回填 cue 使「YouTube 字幕」行可再手选。
-    _episode.remoteSubtitleUserDismissed = true;
+    session.state.remoteSubtitleUserDismissed = true;
     _rebuild(() => _currentSubtitleSource = null);
     // 持久化「显式关闭」（off: 哨兵）：重进 _loadRemoteEpisode 时保持关闭，不再自动加载
     // host 默认字幕（否则用户每次进影片都要重新关一遍）。
-    final (String subUid, int subEp) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
+        _progressKeyOf(session);
     _rememberRemoteSubtitleSource(subUid, subEp, SubtitleSource.offSentinel);
   }
 
@@ -2446,6 +2456,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     String? selectedSource,
     String? label,
   }) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String displayLabel = label ?? p.basename(path);
     // 副字幕只在播放器侧选（见 [_selectSecondarySubtitleSource]）。
     _showSubtitleLoadingOverlay(origin: VideoSubtitlePickOrigin.player);
@@ -2468,7 +2479,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _rebuild(() => _currentSecondarySubtitleSource = source);
     // 带戳键对 + 上报 host（播放偏好同步泛化批）：`embedded:<n>` 对端可直接重放；
     // 本地文件路径对端文件不存在时恢复侧自然跳过。
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
+    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(session);
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
         final int nowMs = await _stampRemoteStringPref(
@@ -2504,7 +2515,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return;
-    final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
+    final HostEpisodeIndex ep = _currentHostEpisodeIndex;
     final Directory temp = await getTemporaryDirectory();
     final File subtitle = File(
       p.join(
@@ -2561,7 +2572,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     RemoteVideoEmbeddedSubtitleTrack track, {
     required String label,
   }) async {
-    if (!_remoteStreamIsOriginalContainer || track.isExternalFile) return false;
+    if (!_episode.remoteStreamIsOriginalContainer || track.isExternalFile) {
+      return false;
+    }
     final VideoEpisodeSession seq = _episodeSlot.current;
     final bool shown = await controller
         .selectEmbeddedSecondaryTextTrackViaPlayer(
@@ -2570,7 +2583,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!shown || !mounted || !seq.isCurrent) return shown;
     final String source = _remoteEmbeddedSubtitleSource(track);
     _rebuild(() => _currentSecondarySubtitleSource = source);
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
+    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(seq);
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
         final int nowMs = await _stampRemoteStringPref(
@@ -2649,7 +2662,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.clearSecondaryCues();
     if (!mounted) return;
     _rebuild(() => _currentSecondarySubtitleSource = null);
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
+    final EpisodeProgressKey(uid: String uid) = _currentProgressKey;
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
         final int nowMs = await _stampRemoteStringPref(
@@ -2680,7 +2693,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final RemoteVideoClient? client = _effectiveRemoteClient;
       final RemoteVideoInfo? info = _effectiveRemoteInfo;
       if (streamIndex == null || client == null || info == null) return;
-      final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
+      final HostEpisodeIndex ep =
+          session.identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
       try {
         final Directory temp = await getTemporaryDirectory();
         final File subtitle = File(
@@ -2703,10 +2717,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         debugPrint('[VideoFushiPage] secondary embedded replay failed: $e');
         // 兼容层抽不出（BUG-2590 同款）：恢复也走 libmpv 副轨解码回落，静默。
         final RemoteVideoEmbeddedSubtitleTrack? track =
-            _remoteEmbeddedTrackByStreamIndex(streamIndex);
+            _remoteEmbeddedTrackByStreamIndex(session, streamIndex);
         if (track == null ||
             !track.isText ||
-            !_remoteStreamIsOriginalContainer ||
+            !session.state.remoteStreamIsOriginalContainer ||
             track.isExternalFile ||
             !mounted ||
             _controller != controller) {
@@ -2724,18 +2738,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final RemoteVideoInfo? info = _effectiveRemoteInfo;
       final RemoteVideoSidecarSubtitle? sidecar = remoteHostSidecarForSource(
         persisted,
-        _episode.remoteSidecarSubtitles,
+        session.state.remoteSidecarSubtitles,
       );
       if (client == null || info == null || sidecar == null) return;
-      final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
       try {
         final File subtitle = await _downloadRemoteHostSidecarSubtitle(
           client,
           info,
           sidecar,
           session: session,
-          index: _currentEpisode,
-          streamEpisodeIndex: ep,
         );
         cues = await _loadExternalSubtitleCues(subtitle.path, _activeBookUid);
       } catch (e) {
@@ -2911,9 +2922,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
             codec: track.codec,
           );
       if (active is GraphicSubtitleTimingHostTrack) return active;
-      final (String _, int episode) = _remotePositionKeyForIndex(
-        _currentEpisode,
-      );
+      final HostEpisodeIndex episode = _currentHostEpisodeIndex;
       return buildRemoteGraphicSubtitleTimingInput(
         client: client,
         videoId: info.id,
@@ -3633,10 +3642,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
     }
     if (_isRemote) {
-      final (InterconnectSyncBackend, String, int)? host =
+      final (InterconnectSyncBackend, String, HostEpisodeIndex)? host =
           _remoteHostVideoTarget();
       if (host == null) return _streamSubtitleStudioPanel(controller, inApp);
-      final (InterconnectSyncBackend _, String videoId, int episode) = host;
+      final (
+        InterconnectSyncBackend _,
+        String videoId,
+        HostEpisodeIndex episode,
+      ) = host;
       final RemoteVideoSubtitleTarget remoteTarget = _remoteHostSubtitleTarget(
         videoId,
         episode,
@@ -4029,10 +4042,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
   }) async {
-    final (InterconnectSyncBackend, String, int)? host =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? host =
         _remoteHostVideoTarget();
     if (host == null) return;
-    final (InterconnectSyncBackend _, String videoId, int episode) = host;
+    final (
+      InterconnectSyncBackend _,
+      String videoId,
+      HostEpisodeIndex episode,
+    ) = host;
     await showRemoteVideoSubtitleSheet(
       context: context,
       service: appRemoteVideoSubtitleService(appModel.database),
@@ -4068,16 +4085,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 为 null，host 按语言挑）。
   RemoteVideoSubtitleTarget _remoteHostSubtitleTarget(
     String videoId,
-    int episode, {
+    HostEpisodeIndex episode, {
     int? audioTrack,
     List<String> audioLanguages = const <String>[],
   }) {
+    // host 播放列表时选集列表与 host 集序号一一对应；合集 / 流媒体书每个成员 host 侧恒 0。
     final _PlaylistEpisodeRef? ref =
         !_isRemoteCollection &&
             !_streamBookEpisodes &&
             _isPlaylist &&
-            episode < _episodes.length
-        ? _episodes[episode]
+            episode.value < _episodes.length
+        ? _episodes[episode.value]
         : null;
     final String title =
         (ref == null ? null : ref.displayTitle ?? ref.title) ??
@@ -4191,7 +4209,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     RemoteVideoSubtitleJob job,
     String videoId,
-    int episodeIndex,
+    HostEpisodeIndex episodeIndex,
   ) async {
     final VideoEpisodeSession loadSeq = _episodeSlot.current;
     await job.done;
@@ -4202,7 +4220,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     // 换集（同一播放列表的另一集同 videoId）后不能把这一集的字幕挂到别的集上。
-    final (InterconnectSyncBackend, String, int)? current =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? current =
         _remoteHostVideoTarget();
     if (current == null ||
         current.$2 != videoId ||
@@ -4444,9 +4462,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (id == null || info == null) return null;
     final AppModel model = appModel;
-    final (String subUid, int subEp) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
+        _currentProgressKey;
     final String? frameVideo = controller.miningSource;
     final Map<String, String> frameHeaders = _streamHttpHeaderFields;
     final RemoteVideoClient client = id.client;
@@ -5796,15 +5813,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
         audioStreamCount: null,
       );
     }
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     final int durationMs = controller.durationMs ?? 0;
     if (target == null || durationMs <= 0) return null;
-    final (InterconnectSyncBackend backend, String id, int episode) = target;
+    final (
+      InterconnectSyncBackend backend,
+      String id,
+      HostEpisodeIndex episode,
+    ) = target;
     final int? audioStreamIndex = controller.currentAudioStreamIndex;
     final int audioStreamCount = controller.realAudioStreamCount;
     return _cachedRemoteTimingAudio(
-      '$id|$episode|${audioStreamIndex ?? '-'}',
+      '$id|${episode.value}|${audioStreamIndex ?? '-'}',
       (File dest) => backend.getRemoteVideoAudioClip(
         id,
         dest,
@@ -6295,7 +6316,7 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
   required String videoId,
   required RemoteVideoEmbeddedSubtitleTrack track,
   required int containerOrdinal,
-  required int episodeIndex,
+  required HostEpisodeIndex episodeIndex,
   required Future<Directory> Function() tempDirectory,
 }) {
   if (client is! RemoteVideoGraphicSubtitleTrackFetch) return null;
@@ -6314,7 +6335,7 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
       // 即删，共用文件名会互相截断 / 删掉对方的载荷。
       final String stem = p.join(
         temp.path,
-        'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}'
+        'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}'
         '_${DateTime.now().microsecondsSinceEpoch}',
       );
       final File payload = File('$stem.bin');

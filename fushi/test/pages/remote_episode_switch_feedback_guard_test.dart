@@ -28,7 +28,7 @@ void main() {
     );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
-      'await _loadRemoteEpisode(index, startIntent: intent);',
+      'await _openRemoteEpisode(index, startIntent: intent, exit: exit);',
       remoteBranch,
     );
     expect(remoteBranch, greaterThanOrEqualTo(0));
@@ -67,7 +67,7 @@ void main() {
     );
     expect(
       compactCode(
-        methodBody(page, 'Future<void> _loadRemoteEpisode('),
+        methodBody(page, 'Future<void> _openRemoteEpisode('),
       ).contains(
         compactCode(
           'finally { '

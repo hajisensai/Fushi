@@ -256,7 +256,7 @@ void main() {
     ).readAsStringSync();
 
     String loadRemoteEpisodeBody() {
-      final int start = page.indexOf('Future<void> _loadRemoteEpisode(');
+      final int start = page.indexOf('Future<void> _loadRemoteStream(');
       expect(start, greaterThanOrEqualTo(0));
       final int end = page.indexOf('_separatedAudio.runLoad', start);
       expect(end, greaterThan(start));
@@ -272,7 +272,7 @@ void main() {
       const String restore =
           'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(index);';
       const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
-      const String assign = '_importedSubtitleSources=restoredLocalSubtitles;';
+      const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);
       expect(restoreAt, greaterThanOrEqualTo(0), reason: '按本集持久化重建');
       // 作废门必须夹在 await 与落列表之间：快速连切时较早那集的 `File.exists` 可能晚回，
@@ -281,12 +281,12 @@ void main() {
       expect(gateAt, greaterThan(restoreAt));
       expect(compact.indexOf(assign, gateAt), greaterThan(gateAt));
       expect(
-        compact.contains('_importedSubtitleSources=await'),
+        compact.contains('.importedSubtitleSources=await'),
         isFalse,
         reason: '不得在集序号校验之前直接落列表',
       );
       expect(
-        body.contains('_importedSubtitleSources = const <SubtitleSource>[];'),
+        body.contains('.importedSubtitleSources = const <SubtitleSource>[];'),
         isFalse,
       );
     });

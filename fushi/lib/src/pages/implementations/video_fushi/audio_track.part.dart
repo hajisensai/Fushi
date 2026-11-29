@@ -69,7 +69,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     // 同构）落带戳键对 + 上报 host（逐字段 LWW，host 本机与其它设备跟随）。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
     final bool remote = _isRemote;
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
+    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(generation);
     final int? collectionId = widget.playlistCollectionId;
     await _saveReviewableChoice(_ReviewChoiceKind.audioTrack, () async {
       if (remote) {

@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi/src/media/video/source_review_remote_report_gate.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 
@@ -12,7 +13,7 @@ class _RecordingClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => calls.add('position $id $positionMs ep$episodeIndex');
 
   @override
@@ -65,7 +66,7 @@ class _PositionOnlyClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => calls.add('position $id $positionMs');
 
   @override
@@ -81,7 +82,13 @@ void main() {
     _RecordingClient client,
   ) async {
     await gate.start(client, 'ep5', 61000);
-    await gate.position(client, 'ep5', 62000, 1, episodeIndex: 0);
+    await gate.position(
+      client,
+      'ep5',
+      62000,
+      1,
+      episodeIndex: HostEpisodeIndex.single,
+    );
     await gate.paused(client, 'ep5', 63000, paused: true);
     await gate.paused(client, 'ep5', 63000, paused: false);
     await gate.stop(client, 'ep5', 64000);

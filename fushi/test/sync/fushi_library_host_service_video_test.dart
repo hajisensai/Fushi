@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -678,11 +679,11 @@ void main() {
       const RemoteVideoInfo info = RemoteVideoInfo(
         id: 'video/s',
         title: 'S',
-        currentEpisode: 2,
+        currentEpisode: HostEpisodeIndex(2),
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
-          RemoteVideoEpisode(index: 1, title: 'B'),
-          RemoteVideoEpisode(index: 2, title: 'C'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'B'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'C'),
         ],
       );
       final Map<String, Object?> json = info.toJson();
@@ -699,7 +700,7 @@ void main() {
         id: 'video/one',
         title: 'One',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
         ],
       );
       expect(info.toJson().containsKey('episodes'), isFalse);

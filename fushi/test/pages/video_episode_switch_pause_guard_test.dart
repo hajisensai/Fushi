@@ -53,7 +53,7 @@ void main() {
       // 不能继续响着播（此前「远端靠 open() 顶替天然不双开」的前提只对互联 / 媒体
       // 服务器的亚秒级建流成立）。本地分支的 pause 仍须落在远端早退之后，两处各一份。
       final int remoteReturnIdx = switchBody.indexOf(
-        '_loadRemoteEpisode(index, startIntent: intent)',
+        '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
       );
       final int remotePauseIdx = switchBody.indexOf(
         'await _controller?.pause();',

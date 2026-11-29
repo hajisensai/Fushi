@@ -27,6 +27,7 @@
 //   「较新时间戳者胜」合并，语义是 last-write-wins；[putRemoteVideoPosition]
 //   的 updatedAtMs 只在本端语境有意义，不上传。
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -4140,7 +4141,7 @@ class JellyfinVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     // Jellyfin 的每一集都是独立条目，episodeIndex 恒 0（多集语义不适用）。
     // 多版本条目换成用户选的版本：MediaSourceId（PlaybackInfo / 直出 URL）、字幕轨
@@ -4237,7 +4238,7 @@ class JellyfinVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     // 字幕轨号属于某一个版本：必须与取流时同一个版本，否则下的是别的文件的轨。
@@ -4279,7 +4280,7 @@ class JellyfinVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final JellyfinItem item = await api.itemDetail(userId: userId, itemId: id);
     // UserData.LastPlayedDate 就是服务器侧的「位置更新时刻」。恒报 0 会让
@@ -4312,7 +4313,7 @@ class JellyfinVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     if (id == _lastReportItemId &&

@@ -28,6 +28,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   }) {
     if (_controller?.isBlurayNavigationSession == true) return;
     if (_sourceReviewActive) return;
+    // EOF 属于此刻在放的这一程：断流重载与「播完」收尾都绑它。
+    final VideoEpisodeSession session = _episodeSlot.current;
     // 媒体服务器的流在播放途中断了（EOF 远在片尾之前）：先问一次线路故障转移器，
     // 换到另一条可达线路就按当前位置重新取流接着播；换不了才按「播完」处理
     // （拍板台 design-media-server-failover-transport）。
@@ -40,25 +42,26 @@ extension _VideoEpisode on _VideoFushiPageState {
         )) {
       unawaited(
         _recoverInterruptedStream(
+          session,
           client as RemoteVideoRouteFailover,
           positionMs!,
         ),
       );
       return;
     }
-    _finishPlaybackCompleted(positionMs);
+    _finishPlaybackCompleted(session, positionMs);
   }
 
   /// 流断了之后换线路重载（[_handlePlaybackCompleted]）：[client] 改走新线路成功时
   /// 与换档同一条路收尾旧会话、按 [positionMs] 重新取流（取流地址带新 host），弹
   /// OSD；没有别的可达线路 / 当前线路其实还通时按「播完」处理。整程绑定发起时的
-  /// 播放会话（[_reloadRemoteEpisodeInSession]）：问线路、停止上报、重新取流任一
-  /// 等待期间用户换了集（播放代际变了）或退出页面，就什么都不做（HBK-AUDIT-005）。
+  /// 那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一等待期间用户
+  /// 换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
   Future<void> _recoverInterruptedStream(
+    VideoEpisodeSession session,
     RemoteVideoRouteFailover client,
     int positionMs,
   ) async {
-    final int generation = _remotePlaybackGeneration;
     _streamRouteFailoverInFlight = true;
     bool switched = false;
     try {
@@ -68,31 +71,21 @@ extension _VideoEpisode on _VideoFushiPageState {
     } finally {
       _streamRouteFailoverInFlight = false;
     }
-    if (!mounted || generation != _remotePlaybackGeneration) return;
+    if (!mounted || !session.isCurrent) return;
     if (!switched) {
-      _finishPlaybackCompleted(positionMs);
+      _finishPlaybackCompleted(session, positionMs);
       return;
     }
-    if (!await _reloadRemoteEpisodeInSession(
-      generation: generation,
-      positionMs: positionMs,
-    )) {
+    if (!await _reloadRemoteEpisode(session, positionMs: positionMs)) {
       return;
     }
     _showOsd(t.video_media_server_route_switched, icon: FushiIcons.swap);
   }
 
-  /// 「播完」的收尾：上报停止，满足条件时进自动连播倒计时。
-  void _finishPlaybackCompleted(int? positionMs) {
+  /// [session] 这一程「播完」的收尾：上报这一程的流停止，满足条件时进自动连播倒计时。
+  void _finishPlaybackCompleted(VideoEpisodeSession session, int? positionMs) {
     if (positionMs != null) {
-      unawaited(
-        _reportRemotePlaybackStopped(
-          info: _effectiveRemoteInfo,
-          client: _effectiveRemoteClient,
-          positionMs: positionMs,
-          generation: _remotePlaybackGeneration,
-        ),
-      );
+      unawaited(session.reportRemoteStopped(positionMs));
     }
     if (!mounted) return;
     // 有目标集才连播：顺序模式单集 / 末集 / 越界不推进，停在本集结束；随机模式
@@ -204,6 +197,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   }) async {
     if (!openBlurayMenu && (index < 0 || index >= _episodes.length)) return;
     if (!openBlurayMenu && index == _currentEpisode) return;
+    // 离开的这一集：任何 await 之前定下，本地换页落断点按它的身份。
+    final EpisodeIdentity leavingIdentity = _episodeIdentity;
     // TODO-639：任何换集（手动上/下一集、列表选集、倒计时推进）都先清掉挂着的自动连播
     // 倒计时 overlay，避免它停在旧目标上。
     _cancelAutoAdvanceCountdown();
@@ -220,49 +215,22 @@ extension _VideoEpisode on _VideoFushiPageState {
       return;
     }
 
-    // TODO-885: 远端播放列表换集——本端无 VideoBooks 行，先把当前集精确位置落按集
-    // prefs（_persistRemotePosition 用 _currentEpisode），再按 episodeIndex 向 host
-    // 重新建流（_loadRemoteEpisode 开新一程起播，取代慢路径旧集）。
+    // TODO-885: 远端播放列表换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
+    // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
+    // 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
     // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
     // （远端键见 [_remotePositionKeyForIndex]）。
     if (_isRemote && !_streamBookEpisodes) {
-      // 换集 = 丢掉本集的流：在新集取流之前同步释放（BUG-4461）。
-      _releaseRemotePlayback(
-        info: _effectiveRemoteInfo,
-        client: _effectiveRemoteClient,
-        generation: _remotePlaybackGeneration,
-      );
-      final int? curPos = _controller?.positionMs;
-      if (curPos != null) {
-        final RemoteVideoInfo? currentInfo = _effectiveRemoteInfo;
-        final RemoteVideoClient? currentClient = _effectiveRemoteClient;
-        final int currentGeneration = _remotePlaybackGeneration;
-        // BUG-2119：与本地分支同律，远端换集也不等落库。
-        // `_persistRemotePosition` 里两次 `setPref` 加一次 `updatePosition` 走同一条
-        // 连接，任一次事务 COMMIT 抛错，异常就从这里逃逸——`_loadRemoteEpisode` 永不
-        // 执行、`_currentEpisode` 不推进，互联 / Jellyfin / 流媒体书的换集按钮、剧集
-        // 列表、连播全部失灵，与本地分支此前那条同形。
-        persistInBackground(
-          persist: () => _remoteTeardown.track(
-            () => _persistRemotePositionAndReportPlaybackStopped(
-              uid: _activeBookUid,
-              positionMs: curPos,
-              info: currentInfo,
-              client: currentClient,
-              generation: currentGeneration,
-            ),
-          ),
-          onPersistError: (Object error, StackTrace stack) => ErrorLogService
-              .instance
-              .log('VideoFushiPage.switchRemoteEpisodePersist', error, stack),
-        );
-      }
+      // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
+      // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都
+      // 挡不住换集。
+      final VideoEpisodeExit exit = _remoteEpisodeExit();
       _watchTracker?.onEpisodeChanged();
       // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
       // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
       await _controller?.pause();
       if (!mounted) return;
-      await _loadRemoteEpisode(index, startIntent: intent);
+      await _openRemoteEpisode(index, startIntent: intent, exit: exit);
       return;
     }
 
@@ -323,7 +291,7 @@ extension _VideoEpisode on _VideoFushiPageState {
           persist: () => _webMode
               ? _persistWebPosition(uid, curPos)
               : _isRemote
-              ? _persistRemotePosition(uid, curPos)
+              ? _persistRemotePosition(leavingIdentity, curPos)
               : _persistPosition(uid, curPos),
           onPersistError: (Object error, StackTrace stack) => ErrorLogService
               .instance

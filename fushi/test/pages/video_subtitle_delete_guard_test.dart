@@ -243,7 +243,7 @@ void main() {
       _flat('_subtitleMenuSources = _subtitleMenuSources.where(notDeleted)'),
     );
     final int removeImported = del.indexOf(
-      _flat('_importedSubtitleSources.where(notDeleted)'),
+      _flat('.importedSubtitleSources.where(notDeleted)'),
     );
     expect(
       confirm,

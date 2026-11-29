@@ -715,8 +715,12 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     final VideoBookRow bound = row;
     // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
-    // 作废。
-    _episodeSlot.open();
+    // 作废。网页档的断点由站点状态回调按书落（[_persistWebPosition]），旧一程没有要
+    // 另落的。
+    _episodeSlot.open(
+      _localEpisodeIdentity(bound.bookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;
       _webBoundEpisodeUrl = url;

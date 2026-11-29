@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -149,7 +150,7 @@ void main() {
     );
     final String? remote = await backend.fetchRemoteVideoFingerprint(
       'video/series',
-      episodeIndex: 2,
+      episodeIndex: HostEpisodeIndex(2),
     );
     expect(remote, sha256.convert(episode2.readAsBytesSync()).toString());
     expect(host.calls.last, ('video/series', 2));

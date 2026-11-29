@@ -21,6 +21,7 @@
 //   停止时位置过 90% 显式 `/:/scrobble`；续播读条目 `viewOffset`。
 // - 不参与「混排进视频库」（`jellyfin_show_in_library` 那条旧路径只认 Jellyfin）。
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -908,7 +909,7 @@ class PlexVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     // 每一集都是独立条目，episodeIndex 恒 0。
     final PlexMetadata m = await _launchMetadata(id);
@@ -956,7 +957,7 @@ class PlexVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     final PlexMetadata m = await _launchMetadata(id);
@@ -991,7 +992,7 @@ class PlexVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final PlexMetadata m = await api.metadata(id);
     return (positionMs: m.viewOffsetMs, updatedAtMs: m.lastViewedAtMs);
@@ -1025,7 +1026,7 @@ class PlexVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     if (id == _lastReportItemId &&

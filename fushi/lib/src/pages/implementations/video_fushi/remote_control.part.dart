@@ -648,9 +648,10 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       }
       await _controller?.pause();
       if (!mounted) throw const VideoRemoteException(409, 'no_video');
-      await _loadRemoteEpisode(
+      await _openRemoteEpisode(
         episode,
         startIntent: EpisodeStartIntent.explicitCue,
+        exit: _remoteEpisodeExit(),
         initialPositionMsOverride: favorite.normCharOffset,
       );
       if (_controller == null || _failed) {
