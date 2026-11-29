@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:media_kit/media_kit.dart';
@@ -15,6 +16,20 @@ AudioCue _cue(int i, int s, int e) => AudioCue()
   ..startMs = s
   ..endMs = e
   ..audioFileIndex = 0;
+
+/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。
+void _landSeek(VideoPlayerController c, {int? positionMs}) {
+  final SeekRequest request = c.debugSeekTracker.inFlight!;
+  c.debugSeekTracker.onLanded(
+    targetMs: request.targetMs,
+    positionMs: positionMs ?? request.targetMs,
+  );
+}
+
+/// 扮演播放后端：在途的那次 seek 没发生（命令被拒 / 媒体被换掉）。
+void _failSeek(VideoPlayerController c) {
+  c.debugSeekTracker.onFailed(targetMs: c.debugSeekTracker.inFlight!.targetMs);
+}
 
 void main() {
   group('VideoPlayerController cue sync', () {
@@ -645,12 +660,11 @@ void main() {
 
   // BUG-179：安卓视频退出重进不从上次位置继续。
   //
-  // 恢复 seek 守护 _restoreTargetMs：seek 落地前禁止三个写入点用过渡期小值（0/小值）
-  // 覆盖真实进度。旧实现的守护**只**靠「position 追上目标」清除；seek 在慢设备 / 软解
-  // （Android 尤甚）上若被 libmpv 丢弃、position 停在 0 附近从头播，守护**永久**不清 →
-  // 这一程进度全被跳过（没回到上次位置，也没记住这次）。修复给守护加有界宽限：连续
-  // _restoreGuardGraceTicks 次仍未追上目标即放弃守护，让写入恢复正常。
-  group('VideoPlayerController BUG-179 恢复守护有界宽限', () {
+  // 恢复进度的 seek 在途时，三个写入点都不写（此刻播放器吐的是过渡期小值 / 0，写下去
+  // 就是「每次进去都回到 0」）。守护就是 [SeekTracker] 里那条 restore 在途记录：后端说
+  // 落地即解除；seek 没发生（被 libmpv 拒绝 / 媒体被换掉）也立刻解除——不靠「位置追上
+  // 目标」去猜，也没有拍数上限（架构重构 H4）。
+  group('VideoPlayerController BUG-179 恢复守护', () {
     test('TODO-250: synthetic 初始位置只同步 cue，不写入也不清恢复守护', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
@@ -674,11 +688,11 @@ void main() {
       expect(
         c.debugRestoreGuardActive,
         isTrue,
-        reason: 'synthetic initialPositionMs 不能被当成 seek 已追上目标',
+        reason: 'synthetic initialPositionMs 不能被当成 seek 已落地',
       );
     });
 
-    test('TODO-250: synthetic 后真实低位 tick 仍被挡，追近目标才写入', () async {
+    test('恢复在途：过渡期小值不写，字幕按恢复目标算；落地后才写入', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
@@ -686,77 +700,43 @@ void main() {
       c.setCues(<AudioCue>[_cue(0, 49000, 51000)]);
       c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 50000);
 
-      c.debugSyncInitialCueForPosition(50000);
-      c.debugUpdateCueForPosition(0);
-      c.debugUpdateCueForPosition(1000);
-
-      expect(writes, isEmpty, reason: '真实播放器还停在 0/1000 时，不能覆盖已保存进度');
+      // 位置哪怕读到了目标附近也不作数：落地与否只听后端的事件。
+      for (final int ms in <int>[0, 1000, 49000, 50000]) {
+        c.debugUpdateCueForPosition(ms);
+      }
+      expect(writes, isEmpty, reason: '恢复未落地，不得覆盖已保存进度');
       expect(c.debugRestoreGuardActive, isTrue);
+      expect(c.currentCueIndex, 0, reason: '在途期间字幕按恢复目标算，不按过渡期小值');
 
-      c.debugUpdateCueForPosition(49000); // 进入 1.5s 容差，视为 seek 已落地。
-
+      _landSeek(c, positionMs: 49800);
       expect(c.debugRestoreGuardActive, isFalse);
-      expect(writes, <int>[49000], reason: '只有真实 tick 追近/追上目标后，本次位置才允许落库');
-    });
 
-    test('正常恢复：position 追上目标后立即清守护、恢复写入', () async {
-      final c = VideoPlayerController();
-      addTearDown(c.dispose);
-      final List<int> writes = <int>[];
-      c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
-      c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 50000);
-
-      // seek 落地前的过渡期小值：被守护跳过，不写。
-      c.debugUpdateCueForPosition(0);
-      c.debugUpdateCueForPosition(1000);
-      expect(writes, isEmpty, reason: '恢复未落地，过渡期小值不得覆盖真实进度');
-      expect(c.debugRestoreGuardActive, isTrue);
-
-      // position 追上目标（容差 1.5s 内）：守护立即清，本次写入放行。
-      c.debugUpdateCueForPosition(49000); // 50000-1500=48500，49000 已追上
-      expect(c.debugRestoreGuardActive, isFalse);
-      expect(writes, <int>[49000]);
-
-      // 守护清除后照常持久化。
+      c.debugUpdateCueForPosition(49800);
       c.debugUpdateCueForPosition(51000);
-      expect(writes, <int>[49000, 51000]);
+      expect(writes, <int>[49800, 51000], reason: '落地后照常持久化');
     });
 
-    test('恢复失败兜底：宽限耗尽后放弃守护，从此正常记住进度', () async {
+    test('恢复的 seek 没发生（被拒 / 媒体被换掉）：立刻放手，这一程的进度照常记住', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
-      // 目标设很大（600000ms）：模拟用户上次看到很后面退出。seek 落地失败时 position
-      // 从 0 起、在低位前进，整程都 < target-1500，永远追不上 → 测「宽限兜底」路径。
+      // 上次看到很后面退出；这次 seek 被丢弃，用户从头看。
       c.debugPrimeRestoreGuardForTesting(
         bookUid: 'v1',
         restoreTargetMs: 600000,
       );
+      c.debugUpdateCueForPosition(1000);
+      expect(writes, isEmpty);
 
-      final int grace = VideoPlayerController.debugRestoreGuardGraceTicks;
-      // 喂 grace-1 次「整秒互不相同、始终远低于目标」的位置：每次未追上 → 跳过写入 +
-      // 消耗一格宽限。用 1000..(grace-1)*1000，最大 ~79000 仍远 < 598500。
-      for (int i = 1; i < grace; i++) {
-        c.debugUpdateCueForPosition(i * 1000);
-      }
-      expect(writes, isEmpty, reason: '宽限耗尽前，未追上目标一律跳过写入');
-      expect(c.debugRestoreGuardActive, isTrue, reason: '宽限尚未耗尽，守护仍在');
+      _failSeek(c);
+      expect(c.debugRestoreGuardActive, isFalse);
 
-      // 第 grace 次观测仍未追上 → 宽限耗尽，主动放弃守护（本次仍不写，下一拍起恢复）。
-      c.debugUpdateCueForPosition(grace * 1000);
-      expect(
-        c.debugRestoreGuardActive,
-        isFalse,
-        reason: '宽限耗尽：判定 seek 落地失败，放弃守护',
-      );
-
-      // 守护放弃后，用户从头看的进度被正常记住（BUG-179 修复核心）。
-      c.debugUpdateCueForPosition((grace + 5) * 1000);
-      expect(writes, contains((grace + 5) * 1000), reason: '守护放弃后，这一程的进度必须能记住');
+      c.debugUpdateCueForPosition(2000);
+      expect(writes, <int>[2000], reason: '守护放手后，从头看的进度必须能记住');
     });
 
-    test('回归：旧实现下该序列永远不写（守护永不清）—— 本测试钉住已修复', () async {
+    test('没有拍数上限：后端没回报之前，等多久都不写', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
@@ -765,17 +745,12 @@ void main() {
         bookUid: 'v1',
         restoreTargetMs: 600000,
       );
-
-      // 喂远超宽限上限次数、始终远低于目标的位置（旧实现：守护永久挡 → writes 恒空）。
-      for (
-        int i = 0;
-        i < VideoPlayerController.debugRestoreGuardGraceTicks + 30;
-        i++
-      ) {
-        c.debugUpdateCueForPosition((i % 5) * 1000); // 在 0..4000 循环，永不接近 600000
+      // 远端流起播前缓冲了一分多钟（旧实现 80 拍 = 10 秒后放弃守护，把 0 写了进去）。
+      for (int i = 0; i < 600; i++) {
+        c.debugUpdateCueForPosition((i % 5) * 1000);
       }
-      expect(c.debugRestoreGuardActive, isFalse, reason: '守护必须已被宽限放弃');
-      expect(writes, isNotEmpty, reason: '放弃守护后写入恢复，进度被记住（旧实现此处为空）');
+      expect(c.debugRestoreGuardActive, isTrue);
+      expect(writes, isEmpty);
     });
   });
 
@@ -2048,6 +2023,7 @@ void main() {
 
       // ② 真落点 tick：seek 落地，position 进入引导窗口 1820（落 cue0 区间 [0,1900]）。
       //    快照仍在 → snap 回目标句 1，而不是按真实位置反推的 cue0（N-1）。
+      _landSeek(c);
       c.debugUpdateCueForPosition(1820);
       expect(
         c.currentCueIndex,
@@ -2056,39 +2032,38 @@ void main() {
       );
       expect(c.currentCue!.text, 'line1');
 
-      // ③ 播放自然进入目标句：宽限已作废、快照已清，纯位置推导接管。
+      // ③ 播放自然进入目标句、再越过句尾：seek 已收场，快照按几何清，纯位置推导接管。
       c.debugUpdateCueForPosition(2100);
       expect(c.currentCueIndex, 1);
       c.debugUpdateCueForPosition(3200);
       expect(c.currentCueIndex, 2, reason: '快照已清，自动跟随不被旧目标污染');
     });
 
-    // 在途 seek 永不落地（慢设备 / libmpv 丢弃，对齐 BUG-179）：宽限有界，耗尽后放弃
-    // 保护、退回纯位置推导，绝不因永久保护把高亮永久钉在旧目标上。
-    test('在途 seek 宽限有界：连续 stale tick 耗尽配额后退回纯位置推导', () async {
+    // 在途 seek 没发生（libmpv 拒绝 / 媒体被换掉）：后端报失败，立刻放弃保护、退回纯位置
+    // 推导，绝不把高亮永久钉在旧目标上。没报之前不数拍——等多久都算在途。
+    test('在途 seek：没回报之前一直保持目标；后端报失败后退回纯位置推导', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000), _cue(1, 5000, 6000)]);
       await c.skipToCue(c.cues[1]); // 目标=1，窗口 [4820,5000)
-      // 宽限只在播放态消耗（BUG-3488：暂停态 position 不推进，不算 seek 失败）。
       c.debugSetIsPlayingForTesting(true);
-      // 喂「宽限格数 + 余量」次 stale tick（都在首句区间、远早于窗口）：耗尽宽限。
-      final int grace = VideoPlayerController.debugSeekSnapGraceTicks;
-      for (int i = 0; i <= grace; i++) {
+      // 都在首句区间、远早于窗口的 stale tick：远超旧的 16 拍上限。
+      for (int i = 0; i < 200; i++) {
         c.debugUpdateCueForPosition(500);
       }
-      expect(
-        c.debugSeekTargetCueIndex,
-        isNull,
-        reason: '宽限耗尽：放弃保护、清快照（seek 落地失败兜底）',
-      );
+      expect(c.debugSeekTargetCueIndex, 1, reason: 'seek 还在途（缓冲中）：不数拍');
+      expect(c.currentCueIndex, 1);
+
+      _failSeek(c);
+      c.debugUpdateCueForPosition(500);
+      expect(c.debugSeekTargetCueIndex, isNull, reason: 'seek 没发生：放弃保护、清快照');
       expect(c.currentCueIndex, 0, reason: '退回纯位置推导，高亮真实位置 cue0');
     });
 
     // BUG-3488：暂停时按「下一句」，在线流 / 长 GOP 的 seek 回报可能要好几秒，暂停态
     // position 一直停在跳转前的旧位置。旧实现照样每拍扣宽限，2 秒后清快照 → 字幕弹回
     // 原句；再按「下一句」锚点已丢、按旧位置又算出同一个目标 → 「这句跳不动、狂点才过去」。
-    // 撤掉 _applySeekTargetSnap 里的 `if (isPlaying)` 此测试转红。
+    // 现在在途与否只听后端的落地事件，不数拍。
     test('暂停态 seek 回报迟迟不到：快照不过期，连按下一句逐句前进', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
@@ -2106,7 +2081,7 @@ void main() {
 
       await c.skipToNextCueOrSeekForward(seekSeconds: 3);
       expect(c.debugSeekTargetCueIndex, 1);
-      final int grace = VideoPlayerController.debugSeekSnapGraceTicks;
+      const int grace = 16; // 旧实现的拍数上限
       for (int i = 0; i < grace * 3; i++) {
         c.debugUpdateCueForPosition(1000);
       }
@@ -2128,12 +2103,11 @@ void main() {
       await c.skipToPrevCueOrSeekBack(seekSeconds: 3);
       expect(c.debugSeekTargetCueIndex, 1);
 
-      // 播放后 seek 仍不落地（真失败）：宽限照旧有界，退回真实位置。
+      // 这次 seek 没发生（真失败）：后端报失败，退回真实位置。
       c.debugSetIsPlayingForTesting(true);
-      for (int i = 0; i <= grace; i++) {
-        c.debugUpdateCueForPosition(1000);
-      }
-      expect(c.debugSeekTargetCueIndex, isNull, reason: '播放态宽限仍有界');
+      _failSeek(c);
+      c.debugUpdateCueForPosition(1000);
+      expect(c.debugSeekTargetCueIndex, isNull, reason: 'seek 失败即放手');
       expect(c.currentCueIndex, 0);
     });
 
@@ -2410,6 +2384,7 @@ void main() {
         expect(c.resumePositionMs, 705000, reason: '第 $i 拍：seek 还没落地');
       }
 
+      _landSeek(c, positionMs: 705120);
       c.debugSetPositionForTesting(705120);
       c.debugUpdateCueForPosition(705120);
       expect(c.resumePositionMs, 705120, reason: '落地后回到真实位置');
@@ -2445,74 +2420,57 @@ void main() {
       expect(c.resumePositionMs, 90000);
     });
 
-    // 按「推进满 [debugSeekSettledAdvanceMs]」算拍数：每拍 125ms，第一拍只记基准。
-    int ticksToSettle() =>
-        VideoPlayerController.debugSeekSettledAdvanceMs ~/ 125;
-
-    test('seek 从未落地但下发后播放已正常推进：在途目标被清掉，不永久残留', () async {
+    test('seek 没发生（不可 seek 的流 / 命令被拒）：后端报失败，在途目标立刻清掉', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
-      c.debugSetIsBufferingForTesting(false);
       c.debugSetPositionForTesting(300000);
-      // seek 被忽略（不可 seek 的流 / Range 出错）：位置从来没去过目标附近。
       c.notifyExternalSeek(600000);
-      c.noteExternalSeekDispatched(Future<void>.value());
-      await Future<void>.delayed(Duration.zero);
-      expect(c.debugPendingSeekDispatched, isTrue);
+      expect(c.resumePositionMs, 600000);
 
-      int pos = 300000;
-      c.debugUpdateCueForPosition(pos); // 记基准
-      for (var i = 0; i < ticksToSettle() - 1; i++) {
-        c.debugUpdateCueForPosition(pos += 125);
-        expect(c.debugPendingSeekLandingMs, 600000, reason: '第 $i 拍还不够证据');
-      }
-      c.debugUpdateCueForPosition(pos += 125);
-      expect(c.debugPendingSeekLandingMs, isNull);
-      c.debugSetPositionForTesting(pos);
-      expect(c.resumePositionMs, pos, reason: '换档应按真实播放位置重开');
+      _failSeek(c);
+      expect(c.seekInFlight, isFalse);
+      expect(c.resumePositionMs, 300000, reason: '换档应按真实播放位置重开');
     });
 
-    test('seek 命令还没确认下发时，旧内容正常推进不算收场（锁被占住的窗口）', () async {
+    test('落地与否只听后端：旧内容照常推进多久都不算收场', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetIsBufferingForTesting(false);
       c.notifyExternalSeek(600000);
-      final Completer<void> dispatch = Completer<void>();
-      c.noteExternalSeekDispatched(dispatch.future);
-
+      // 命令还在 media_kit 的锁后面排队 / 远端流在拉目标分片：位置照常推进、卡住、
+      // 倒退、跳变都可能出现，哪一种都不是这次 seek 的收场证据。
       int pos = 300000;
-      for (var i = 0; i < ticksToSettle() * 5; i++) {
+      for (var i = 0; i < 200; i++) {
         c.debugUpdateCueForPosition(pos += 125);
       }
-      expect(c.debugPendingSeekDispatched, isFalse);
-      expect(c.debugPendingSeekLandingMs, 600000, reason: 'seek 还在排队，目标必须保留');
-
-      dispatch.complete();
-      await Future<void>.delayed(Duration.zero);
-      expect(c.debugPendingSeekDispatched, isTrue);
+      c.debugUpdateCueForPosition(pos -= 500);
+      c.debugUpdateCueForPosition(pos += 5000);
+      c.debugSetIsPlayingForTesting(false);
       c.debugUpdateCueForPosition(pos);
-      for (var i = 0; i < ticksToSettle(); i++) {
-        c.debugUpdateCueForPosition(pos += 125);
-      }
-      expect(c.debugPendingSeekLandingMs, isNull);
+      expect(c.resumePositionMs, 600000, reason: 'seek 还在途，目标必须保留');
+
+      _landSeek(c);
+      expect(c.seekInFlight, isFalse);
     });
 
-    test('下发确认迟到时目标已被新 seek 覆盖：不替新目标背书', () async {
+    test('更早一次 seek 的落地回报不替新目标背书', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
-      final Completer<void> first = Completer<void>();
-      c.noteExternalSeekDispatched(first.future);
       c.notifyExternalSeek(700000);
-      first.complete();
-      await Future<void>.delayed(Duration.zero);
-      expect(c.debugPendingSeekLandingMs, 700000);
-      expect(c.debugPendingSeekDispatched, isFalse);
+      // 第一次 seek 的落地事件迟到：目标对不上在途记录，忽略。
+      c.debugSeekTracker.onLanded(targetMs: 600000, positionMs: 600000);
+      expect(c.resumePositionMs, 700000);
+      c.debugSeekTracker.onFailed(targetMs: 600000);
+      expect(c.resumePositionMs, 700000);
+
+      c.debugSeekTracker.onLanded(targetMs: 700000, positionMs: 700010);
+      expect(c.seekInFlight, isFalse);
     });
 
-    test('seek 下发失败：在途目标作废', () async {
+    test('seek 下发时抛错（播放器已销毁）：在途目标作废', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
@@ -2520,97 +2478,30 @@ void main() {
         Future<void>.error(StateError('seek failed')),
       );
       await Future<void>.delayed(Duration.zero);
-      expect(c.debugPendingSeekLandingMs, isNull);
+      expect(c.seekInFlight, isFalse);
     });
 
-    test('seekMs 在 player.seek 返回后才确认下发', () async {
+    test('下发抛错迟到时目标已被新 seek 覆盖：不动新目标', () async {
+      final c = VideoPlayerController();
+      addTearDown(c.dispose);
+      c.notifyExternalSeek(600000);
+      final Completer<void> first = Completer<void>();
+      c.noteExternalSeekDispatched(first.future);
+      c.notifyExternalSeek(700000);
+      first.completeError(StateError('seek failed'));
+      await Future<void>.delayed(Duration.zero);
+      expect(c.resumePositionMs, 700000);
+    });
+
+    test('seekMs：命令交出去之后仍算在途，直到后端回报', () async {
       final c = VideoPlayerController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(10000);
       await c.seekMs(40000);
-      expect(c.debugPendingSeekLandingMs, 40000);
-      expect(c.debugPendingSeekDispatched, isTrue);
-    });
-
-    test('低帧率 / VFR：相邻两拍位置相同既不加也不归零', () async {
-      final c = VideoPlayerController();
-      addTearDown(c.dispose);
-      c.debugSetIsPlayingForTesting(true);
-      c.debugSetIsBufferingForTesting(false);
-      c.notifyExternalSeek(600000);
-      c.noteExternalSeekDispatched(Future<void>.value());
-      await Future<void>.delayed(Duration.zero);
-
-      // 约 4fps 的片源：每 250ms 才出一帧，125ms 一拍的采样一半读到同一位置。
-      int pos = 300000;
-      c.debugUpdateCueForPosition(pos);
-      final int frames = VideoPlayerController.debugSeekSettledAdvanceMs ~/ 250;
-      for (var i = 0; i < frames - 1; i++) {
-        c.debugUpdateCueForPosition(pos += 250);
-        c.debugUpdateCueForPosition(pos);
-        expect(c.debugPendingSeekLandingMs, 600000);
-      }
-      c.debugUpdateCueForPosition(pos += 250);
-      expect(c.debugPendingSeekLandingMs, isNull, reason: '累计推进够了就收场');
-    });
-
-    test('缓冲中 / 暂停 / 倒退 / 跳变都不算 seek 已收场', () async {
-      final c = VideoPlayerController();
-      addTearDown(c.dispose);
-      c.debugSetPositionForTesting(300000);
-      c.notifyExternalSeek(600000);
-      c.noteExternalSeekDispatched(Future<void>.value());
-      await Future<void>.delayed(Duration.zero);
-      final int n = ticksToSettle() * 3;
-
-      // 在播但缓冲中：位置哪怕在动也不作数（seek 真在途时就是这个形态）。
-      c.debugSetIsPlayingForTesting(true);
-      c.debugSetIsBufferingForTesting(true);
-      int pos = 300000;
-      for (var i = 0; i < n; i++) {
-        c.debugUpdateCueForPosition(pos += 125);
-      }
-      expect(c.debugPendingSeekLandingMs, 600000);
-
-      // 暂停。
-      c.debugSetIsBufferingForTesting(false);
-      c.debugSetIsPlayingForTesting(false);
-      for (var i = 0; i < n; i++) {
-        c.debugUpdateCueForPosition(pos += 125);
-      }
-      expect(c.debugPendingSeekLandingMs, 600000);
-
-      // 在播不缓冲但位置不动（卡住）。
-      c.debugSetIsPlayingForTesting(true);
-      for (var i = 0; i < n; i++) {
-        c.debugUpdateCueForPosition(pos);
-      }
-      expect(c.debugPendingSeekLandingMs, 600000);
-
-      // 推进被打断要重新累积：差一拍够数时插一拍缓冲 / 倒退 / 跳变，累计归零。
-      for (final void Function() interrupt in <void Function()>[
-        () {
-          c.debugSetIsBufferingForTesting(true);
-          c.debugUpdateCueForPosition(pos += 125);
-          c.debugSetIsBufferingForTesting(false);
-        },
-        () => c.debugUpdateCueForPosition(pos -= 500),
-        () => c.debugUpdateCueForPosition(pos += 5000),
-      ]) {
-        // 每种打断各自从一次新登记起算。
-        c.notifyExternalSeek(600000);
-        c.noteExternalSeekDispatched(Future<void>.value());
-        await Future<void>.delayed(Duration.zero);
-        c.debugUpdateCueForPosition(pos);
-        for (var i = 0; i < ticksToSettle() - 1; i++) {
-          c.debugUpdateCueForPosition(pos += 125);
-        }
-        interrupt();
-        for (var i = 0; i < ticksToSettle() - 1; i++) {
-          c.debugUpdateCueForPosition(pos += 125);
-        }
-        expect(c.debugPendingSeekLandingMs, 600000);
-      }
+      expect(c.resumePositionMs, 40000);
+      expect(c.debugSeekTracker.inFlight!.kind, SeekKind.plain);
+      _landSeek(c);
+      expect(c.resumePositionMs, 10000, reason: '测试位置没动；落地后读真实位置');
     });
 
     test('相对 seek 基准快照：captureRelativeSeekBaseMs 记下的值供 HUD 读', () {
@@ -2695,7 +2586,8 @@ void main() {
 
       expect(c.mediaOpened, isTrue);
 
-      c.debugUpdateCueForPosition(1000); // 追上目标 → 清守护 → 放行写入。
+      _landSeek(c); // 恢复落地 → 守护解除 → 放行写入。
+      c.debugUpdateCueForPosition(1000);
 
       expect(writes, <int>[1000], reason: '媒体打开后必须照常记录进度，否则这道门就把正常功能一起关掉了');
     });
@@ -2839,6 +2731,7 @@ void main() {
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 0);
+      _landSeek(c);
       c.debugSetPositionForTesting(5000);
 
       await c.flushPosition();

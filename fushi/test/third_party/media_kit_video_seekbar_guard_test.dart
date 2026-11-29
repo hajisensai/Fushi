@@ -597,16 +597,10 @@ void main() {
       );
       expect(relBody.contains('final int? pos = resumePositionMs;'), isTrue);
 
-      // Settle evidence only counts once the seek command is confirmed.
-      final int check = controller.indexOf('void _checkSeekLanded(');
-      final String checkBody = controller.substring(
-        check,
-        controller.indexOf('@visibleForTesting', check),
-      );
-      expect(
-        checkBody.contains('if (!_pendingSeekDispatched) return;'),
-        isTrue,
-      );
+      // Whether a seek has settled is the backend's call (SeekTracker), never
+      // inferred from polled positions.
+      expect(controller.contains('void _checkSeekLanded('), isFalse);
+      expect(controller.contains('_seekTracker.onLanded('), isTrue);
       for (final String entry in <String>[
         'Future<void> seekMs(',
         'Future<void> _rawSeekMs(',
@@ -618,7 +612,7 @@ void main() {
               .substring(at, at + 2500)
               .contains('await _awaitSeekDispatch('),
           isTrue,
-          reason: '$entry must confirm dispatch after player.seek returns',
+          reason: '$entry must void the in-flight record when dispatch throws',
         );
       }
 
@@ -627,37 +621,26 @@ void main() {
       // duration-checked resolvedStartMs before the restore seek.
       final int load = controller.indexOf('Future<void> load({');
       expect(load, isNonNegative);
-      final int early = controller.indexOf(
-        '_setPendingSeekLanding(preloadStartMs);',
-        load,
-      );
+      final int early = controller.indexOf('targetMs: preloadStartMs,', load);
       final int armed = controller.indexOf(
         'applyMpvStartPosition(player, preloadStartMs)',
         load,
       );
       final int resolved = controller.indexOf(
-        'final int restoreSeekToken = _setPendingSeekLanding(resolvedStartMs);',
+        'targetMs: resolvedStartMs,',
         load,
       );
       final int restoreSeek = controller.indexOf(
-        'await player.seek(Duration(milliseconds: resolvedStartMs));',
+        'player.seek(Duration(milliseconds: resolvedStartMs)),',
         load,
       );
       expect(early, isNonNegative);
       expect(armed, greaterThan(early));
       expect(resolved, greaterThan(armed));
       expect(restoreSeek, greaterThan(resolved));
-      final int confirmed = controller.indexOf(
-        '_confirmSeekDispatched(restoreSeekToken);',
-        load,
-      );
-      expect(confirmed, greaterThan(restoreSeek));
       expect(
-        controller.contains('_pendingSeekLandingMs = null;'),
-        isFalse,
-        reason:
-            'clearing the target must go through _setPendingSeekLanding so '
-            'the settle counters reset with it',
+        controller.substring(early - 200, early).contains('SeekKind.restore'),
+        isTrue,
       );
     });
   });

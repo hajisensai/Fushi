@@ -688,8 +688,7 @@ extension VideoDiscMenuController on VideoPlayerController {
     _activeSecondaryDrawingIndices = const <int>[];
     _blurayChapters = null;
     _clearChaptersForNewLoad();
-    _clearRestoreGuard();
-    _setPendingSeekLanding(null);
+    _seekTracker.clear();
     setCues(const <AudioCue>[]);
   }
 

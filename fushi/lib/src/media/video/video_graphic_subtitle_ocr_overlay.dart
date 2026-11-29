@@ -30,11 +30,11 @@ const Duration kGraphicSubtitleOcrSettleDelay = Duration(milliseconds: 250);
 /// 网络流缓冲、4K / HEVC 长 GOP 时新帧会晚于 [kGraphicSubtitleOcrSettleDelay] 才出来。
 /// 帧键（位置 + 字幕轨）此时已经不变，不重截这一帧就再也不会识别（BUG-3561）。
 ///
-/// 这是对外部时序的兼容层：media_kit 1.2.6 不暴露 mpv 的 `playback-restart` 事件，
-/// 而 `seeking` 属性观测会合并 yes→no 翻转（见 `VideoPlayerController` 的
-/// `_kSeekSettledAdvanceMs` 注释），拿不到可靠的「新帧已显示」信号。影响范围只有暂停
-/// OCR 截帧；帧一变（播放 / seek / 换轨）在途重截即作废。清理条件：播放器能给出
-/// 「新帧已显示」事件后，改成挂在那个事件上重截。
+/// 这是对外部时序的兼容层。绝对 seek 的「新帧已显示」现在有可靠事件
+/// （`VideoPlayerController.seekSettled`，libmpv 的 `playback-restart`），但逐帧步进、
+/// 换字幕轨、相对 seek 之后的那一帧没有归属到某条 seek 上的事件，仍拿不到信号。影响
+/// 范围只有暂停 OCR 截帧；帧一变（播放 / seek / 换轨）在途重截即作废。清理条件：这几条
+/// 路径也有「新帧已显示」事件后，改成挂在事件上重截。
 const List<Duration> kGraphicSubtitleOcrCaptureRetryDelays = <Duration>[
   Duration(milliseconds: 250),
   Duration(milliseconds: 500),

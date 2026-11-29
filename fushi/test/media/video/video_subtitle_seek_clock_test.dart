@@ -412,27 +412,5 @@ void main() {
       c.debugUpdateCueForPosition(3125);
       expect(c.currentCue!.text, 'line0');
     });
-
-    test('plainSeekLanded 纯判据', () {
-      bool landed(int raw, int target, int? from) =>
-          VideoPlayerController.plainSeekLanded(
-            rawPosMs: raw,
-            targetMs: target,
-            fromMs: from,
-          );
-      // 往前跳：旧位置在目标之前，不算；到达容差内算。
-      expect(landed(1500, 5500, 1500), isFalse);
-      expect(landed(5300, 5500, 1500), isTrue);
-      expect(landed(5700, 5500, 1500), isTrue);
-      // 往回跳：旧位置 ≥ 发出时位置，不算；真落点算。
-      expect(landed(9125, 1500, 9000), isFalse);
-      expect(landed(3125, 1500, 3000), isFalse);
-      expect(landed(1520, 1500, 3000), isTrue);
-      // 极短往回跳（≤ 容差）不区分新旧值，按窗口判。
-      expect(landed(1700, 1500, 1650), isTrue);
-      // 发出时位置未知（无 player）：只按窗口。
-      expect(landed(1600, 1500, null), isTrue);
-      expect(landed(9000, 1500, null), isFalse);
-    });
   });
 }

@@ -29,6 +29,7 @@ import 'package:media_kit/src/models/playlist_mode.dart';
 import 'package:media_kit/src/models/playlist.dart';
 import 'package:media_kit/src/models/track.dart';
 import 'package:media_kit/src/models/video_params.dart';
+import 'package:media_kit/native_seek.dart';
 import 'package:media_kit/src/player/native/core/fallback_bitrate_handler.dart';
 import 'package:media_kit/src/player/native/core/initializer.dart';
 import 'package:media_kit/src/player/native/core/native_library.dart';
@@ -1503,6 +1504,10 @@ class NativePlayer extends PlatformPlayer {
     _setPropertyRequests.clear();
     _commandRequests.clear();
     _commandResultRequests.clear();
+    // Fushi patch (seek lifecycle): no reply or restart will come any more.
+    _seekSerialByRequest.clear();
+    _seekPipeline.disposed().forEach(_emitSeekEvent);
+    _seekEventController.close();
     for (final completer in gets) {
       if (!completer.isCompleted) {
         completer.complete(null);
@@ -1761,6 +1766,11 @@ class NativePlayer extends PlatformPlayer {
       }
     }
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_COMMAND_REPLY) {
+      // Fushi patch (seek lifecycle): the reply to an absolute seek.
+      final seekSerial = _seekSerialByRequest.remove(event.ref.reply_userdata);
+      if (seekSerial != null) {
+        _emitSeekEvent(_seekPipeline.replied(seekSerial, event.ref.error));
+      }
       // Fushi patch (BUG-3507): [commandWithResult] shares the request counter,
       // so its IDs never collide with `_command`'s.
       final resultCompleter =
@@ -1793,6 +1803,19 @@ class NativePlayer extends PlatformPlayer {
       event.ref.error,
       'event:${event.ref.event_id} ${event.ref.data.cast<Uint8>()}',
     );
+
+    // Fushi patch (seek lifecycle): see [seekEvents].
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_SEEK) {
+      _seekPipeline.seekStarted();
+    }
+    if (event.ref.event_id ==
+        generated.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART) {
+      _onPlaybackRestart();
+    }
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_START_FILE ||
+        event.ref.event_id == generated.mpv_event_id.MPV_EVENT_END_FILE) {
+      _seekPipeline.fileChanged().forEach(_emitSeekEvent);
+    }
 
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_START_FILE) {
       if (isPlayingStateChangeAllowed) {
@@ -3033,19 +3056,36 @@ class NativePlayer extends PlatformPlayer {
       (arr + i).value = pointers[i];
     }
 
+    // Fushi patch (seek lifecycle): an absolute seek is registered with the
+    // pipeline before libmpv sees it, so its reply and the seek / restart
+    // events that follow in the same queue are attributed to it ([seekEvents]).
+    final seekTargetMs = NativeSeekPipeline.absoluteSeekTargetMs(args);
+    final seekSerial =
+        seekTargetMs == null ? null : _seekPipeline.sent(seekTargetMs);
+
     if (configuration.async) {
       final requestNumber = _asyncRequestNumber++;
       final completer = _commandRequests[requestNumber] = Completer<int>();
+      if (seekSerial != null) {
+        _seekSerialByRequest[requestNumber] = seekSerial;
+      }
       final immediate = mpv.mpv_command_async(ctx, requestNumber, arr.cast());
       final text = '_command(${args.join(', ')})';
       if (immediate < 0) {
         // Sending failed.
+        if (seekSerial != null) {
+          _seekSerialByRequest.remove(requestNumber);
+          _emitSeekEvent(_seekPipeline.replied(seekSerial, immediate));
+        }
         _logError(immediate, text);
         return;
       }
       _logError(await completer.future, text);
     } else {
-      mpv.mpv_command(ctx, arr.cast());
+      final result = mpv.mpv_command(ctx, arr.cast());
+      if (seekSerial != null) {
+        _emitSeekEvent(_seekPipeline.replied(seekSerial, result));
+      }
     }
 
     calloc.free(arr);
@@ -3065,6 +3105,48 @@ class NativePlayer extends PlatformPlayer {
       default:
         return uri;
     }
+  }
+
+  /// Fushi patch (seek lifecycle): what became of each absolute `seek`, as
+  /// libmpv reported it on this handle's event queue. Synchronous, so listeners
+  /// see the events in queue order.
+  ///
+  /// * [NativeSeekPhase.landed] with a `targetMs`: `MPV_EVENT_PLAYBACK_RESTART`
+  ///   for that command (playback has reinitialised there, paused or not);
+  ///   `positionMs` is `time-pos` read right after it.
+  /// * [NativeSeekPhase.landed] without a target: a restart no tracked seek
+  ///   asked for (start of a file, a loop, a relative seek).
+  /// * [NativeSeekPhase.failed]: the command was rejected, or the file was
+  ///   replaced / closed before it ran.
+  Stream<NativeSeekEvent> get seekEvents => _seekEventController.stream;
+
+  final StreamController<NativeSeekEvent> _seekEventController =
+      StreamController<NativeSeekEvent>.broadcast(sync: true);
+  final NativeSeekPipeline _seekPipeline = NativeSeekPipeline();
+
+  /// Async request number of each absolute seek command -> pipeline serial.
+  final Map<int, int> _seekSerialByRequest = <int, int>{};
+
+  void _emitSeekEvent(NativeSeekEvent? event) {
+    if (event == null || _seekEventController.isClosed) return;
+    _seekEventController.add(event);
+  }
+
+  /// `MPV_EVENT_PLAYBACK_RESTART`: settles the seek it belongs to. The position
+  /// is read with a queued request (never a blocking `mpv_get_property`, see
+  /// [getPropertyAsync]); the handler must not await it, the reply arrives on
+  /// the very event loop it runs on.
+  void _onPlaybackRestart() {
+    final targetMs = _seekPipeline.restarted();
+    if (disposed) return;
+    _queuePropertyRead('time-pos').then((value) {
+      final seconds = value == null ? null : double.tryParse(value);
+      _emitSeekEvent(NativeSeekEvent(
+        NativeSeekPhase.landed,
+        targetMs: targetMs,
+        positionMs: seconds == null ? null : (seconds * 1000).round(),
+      ));
+    });
   }
 
   /// Generated libmpv C API bindings.

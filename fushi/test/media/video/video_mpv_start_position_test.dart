@@ -74,14 +74,22 @@ void main() {
     });
 
     test('near-end 复核翻转时把 mpv 拉回 0', () {
-      // startArmed 分支里必须有 seek(Duration.zero)：open 前按断点设了 start，若真实
-      // duration 显示已快看完，mpv 已停在断点，不显式拉回就会「从结尾几秒开始」。
+      // open 前按断点设了 start（startArmed），若真实 duration 显示已快看完
+      // （resolvedStartMs == 0），mpv 已停在断点，不显式 seek 回 0 就会「从结尾几秒开始」。
+      // 对齐 seek 的条件必须含 startArmed，目标是 resolvedStartMs（此时为 0）。
+      final int at = source.indexOf('if (resolvedStartMs > 0 || startArmed) {');
       expect(
-        source.contains('player.seek(Duration.zero)'),
-        isTrue,
+        at,
+        greaterThanOrEqualTo(0),
         reason:
-            'near-end 复核翻转时必须 seek(Duration.zero) 把已按 start 定位的 mpv '
-            '拉回开头，否则 near-end 语义在 start 路径下失效。',
+            'near-end 复核翻转时必须把已按 start 定位的 mpv 拉回开头，'
+            '否则 near-end 语义在 start 路径下失效。',
+      );
+      expect(
+        source
+            .substring(at, at + 1400)
+            .contains('player.seek(Duration(milliseconds: resolvedStartMs))'),
+        isTrue,
       );
     });
   });

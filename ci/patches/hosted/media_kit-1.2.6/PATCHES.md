@@ -280,3 +280,37 @@ Regression test: the source guard
 `fushi/test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart`
 (`destroys the mpv handle off the UI thread`). Remove when upstream stops
 destroying the handle on the caller's thread.
+
+## Seek lifecycle events (architecture redesign H4)
+
+`lib/native_seek.dart` (new) and `lib/src/player/native/player/real.dart` add
+`NativePlayer.seekEvents`: what became of each absolute `seek` command, as
+libmpv reported it on the handle's own event queue.
+
+libmpv already delivers, in order and on the queue media_kit drains: the reply
+to every async command, `MPV_EVENT_SEEK` when the core starts executing the
+queued seek, and `MPV_EVENT_PLAYBACK_RESTART` when playback has reinitialised
+at the new position (paused or not). Upstream drops all three. Without them the
+app could only guess "has this seek landed" from the polled `time-pos`, which
+still shows the pre-seek value until the seek lands and never moves while
+paused; it kept four separate tick-quota guards for that (BUG-179 / 378 / 796 /
+1288 / 2731 / 3313 / 3488).
+
+`NativeSeekPipeline` attributes the events: a restart settles a command only if
+a `MPV_EVENT_SEEK` came after that command's reply (several queued absolute
+seeks collapse into one; a restart between a reply and the next seek event
+still belongs to the previous seek). A rejected command, or a file replaced /
+closed before the seek ran (`MPV_EVENT_START_FILE` / `MPV_EVENT_END_FILE`,
+dispose), is reported as failed. The landing position is read with a queued
+`time-pos` request after the restart, never a blocking `mpv_get_property` from
+the event handler. No second mpv client is created: the main queue has the
+events, so an independent weak-client queue is unnecessary.
+
+Nothing upstream changes behaviour: `seek()` sends the same command, the two
+extra event ids were previously ignored, and `seekEvents` is a new stream.
+
+Regression tests: `fushi/test/third_party/media_kit_seek_events_test.dart`
+(real libmpv; `FUSHI_TEST_LIBMPV` with its DLL directory on `PATH`, or a
+Windows Debug build) and the pure pipeline cases in
+`fushi/test/media/video/seek_tracker_test.dart`. Remove when upstream exposes
+seek / playback-restart events.

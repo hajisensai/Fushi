@@ -25,6 +25,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart'
     show ExternallyRenderedPlatformPlayer;
 
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -68,7 +69,7 @@ Uint8List? decodeWebVideoFrameDataUrl(Object? result) {
 }
 
 class WebVideoPlatformPlayer extends PlatformPlayer
-    implements ExternallyRenderedPlatformPlayer {
+    implements ExternallyRenderedPlatformPlayer, SeekEventSource {
   WebVideoPlatformPlayer({required this.evaluate, this.surfaceCapture})
     : super(configuration: const PlayerConfiguration());
 
@@ -91,6 +92,30 @@ class WebVideoPlatformPlayer extends PlatformPlayer
   /// 在途的 seek：目标与序号（只认最后一次 seek 的回执）。
   int _seekSeq = 0;
   int? _pendingSeekId;
+  int _pendingSeekTargetMs = 0;
+
+  /// 在途 seek 的收场回报给 [SeekTracker]（[SeekEventSource]）：在途状态只有
+  /// [_endPendingSeek] 一处结束，结束即发一项。
+  final StreamController<SeekBackendEvent> _seekEvents =
+      StreamController<SeekBackendEvent>.broadcast(sync: true);
+
+  @override
+  Stream<SeekBackendEvent> get seekEvents => _seekEvents.stream;
+
+  /// 结束在途的 seek（唯一出口）。[landed] false = 这次 seek 没发生（没发出去 / 页面
+  /// 回报失败 / 换了视频）。
+  void _endPendingSeek({required bool landed, int? positionMs}) {
+    if (_pendingSeekId == null) return;
+    _pendingSeekId = null;
+    if (_seekEvents.isClosed) return;
+    _seekEvents.add(
+      SeekBackendEvent(
+        landed: landed,
+        targetMs: _pendingSeekTargetMs,
+        positionMs: positionMs,
+      ),
+    );
+  }
 
   /// seek 回执写日志的判据与限流状态（BUG-4186 诊断）。
   final WebVideoSeekDoneLog _seekDoneLog = WebVideoSeekDoneLog();
@@ -127,7 +152,7 @@ class WebVideoPlatformPlayer extends PlatformPlayer
   }) {
     if (_disposed) return;
     if (_lastVideoKey != null && _lastVideoKey != s.videoKey) {
-      _pendingSeekId = null;
+      _endPendingSeek(landed: false);
       _pendingPlaying = null;
     }
     _lastVideoKey = s.videoKey;
@@ -150,7 +175,7 @@ class WebVideoPlatformPlayer extends PlatformPlayer
     if (_pendingSeekId != null) {
       final Duration expected = _extrapolatedPosition();
       if ((reported - expected).abs() <= kWebVideoSeekLandingTolerance) {
-        _pendingSeekId = null;
+        _endPendingSeek(landed: true, positionMs: reported.inMilliseconds);
       }
     }
     if (_pendingSeekId == null) {
@@ -203,7 +228,9 @@ class WebVideoPlatformPlayer extends PlatformPlayer
     // 诊断每次都记，成功的诊断限流（[WebVideoSeekDoneLog]）。
     final String? line = _seekDoneLog.lineFor(done);
     if (line != null) ErrorLogService.instance.log('web_video', line);
-    if (done.id == null || done.id == _pendingSeekId) _pendingSeekId = null;
+    if (done.id == null || done.id == _pendingSeekId) {
+      _endPendingSeek(landed: done.ok);
+    }
   }
 
   /// 页面命令异步失败（play 被自动播放策略拒绝）：结束对应的在途播放态。
@@ -350,7 +377,9 @@ class WebVideoPlatformPlayer extends PlatformPlayer
   Future<void> seek(Duration duration) async {
     final Duration target = duration < Duration.zero ? Duration.zero : duration;
     final int id = ++_seekSeq;
+    // 上一次还在途的 seek 被这一次顶替（[SeekTracker] 那边新的 begin 已顶替旧记录）。
     _pendingSeekId = id;
+    _pendingSeekTargetMs = target.inMilliseconds;
     _anchor = target;
     _sinceAnchor
       ..reset()
@@ -362,7 +391,7 @@ class WebVideoPlatformPlayer extends PlatformPlayer
     if (_disposed) return;
     if (!_kSeekSent.contains(result) && _pendingSeekId == id) {
       ErrorLogService.instance.log('web_video', 'seek not sent: $result');
-      _pendingSeekId = null;
+      _endPendingSeek(landed: false);
     }
   }
 
@@ -457,6 +486,8 @@ class WebVideoPlatformPlayer extends PlatformPlayer
     _disposed = true;
     _ticker?.cancel();
     _ticker = null;
+    _endPendingSeek(landed: false);
+    await _seekEvents.close();
     await super.dispose();
   }
 }
