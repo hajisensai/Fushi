@@ -12,9 +12,12 @@
 //   本页只在 Windows（WebView2 窗口宿主档）跑，本来就是桌面 UA；文字大小是标签页级状态不是偏好；
 // · 扩展（查词 / 字幕 / 字幕样式 / 外观 / 快捷键 / 学习）：浏览器的扩展宿主在页内画自己的字幕层与
 //   查词，播放器页的字幕叠层 / 查词 / 快捷键是原生的，两套叠上去会重复显示、抢按键；
-// · 弹窗（网站设置 `popups`）：Windows fork 的 `NewWindowRequested`（`in_app_webview.cpp`）里
-//   「不接管」= 在当前视图打开，没有「丢弃」分支（接管又不建窗口会挂住 deferral）；浏览器在
-//   Windows 上「阻止」的实际效果同样是本页打开，本页的默认行为已与之一致，不另接。
+// · 弹窗（网站设置 `popups`）：尚未接，与浏览器标签页不一致。本页不设 `onCreateWindow`，Windows
+//   fork 的 `NewWindowRequested`（`in_app_webview.cpp`）走缺省行为 = 在当前视图打开新窗口的地址，
+//   播放器页会被换走。浏览器标签页按 [webBrowserAllowsNewWindow] 判（「阻止」、或没记住且没有
+//   用户手势 → 不开，BUG-5637），不开时答「已处理、不建窗」（[webBrowserBlockedNewWindowAnswer]；
+//   Windows 的 deferral 由 BUG-5633 的补丁收尾），请求真正被丢弃。本页要同样拦，就在会话的
+//   `onCreateWindow` 里接这同一判据。
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
