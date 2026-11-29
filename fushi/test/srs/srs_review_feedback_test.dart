@@ -850,6 +850,8 @@ globalThis.document = {
     assert.equal(type, 'click'); assert.equal(capture, true); listener = fn;
   },
 };
+// 页内锚点的 window 冒泡阶段接管（BUG-5618）在 srs_card_face_shell_test 里测，这里只要能装上。
+window.addEventListener = function(){};
 globalThis.URLSearchParams = URLSearchParams;
 function text(t){ return { nodeType: 3, textContent: t }; }
 function el(tag, kids, cls){
