@@ -18,8 +18,33 @@ import 'dart:io';
 
 import 'ci_workflows.dart';
 
-/// The steps of pre_push_check that reproduce a CI step.
+/// The steps of pre_push_check that reproduce a CI step, in the order a run
+/// executes them inside their lane (pre_push_gate_plan.dart).
 enum LocalGate {
+  /// history-guard.yml: no pre-rewrite history on the branch.
+  oldHistoryGuard,
+
+  /// history-guard.yml: no script that would truncate a full clone.
+  shallowFetchGuard,
+
+  /// `bash tool/rust_format.sh check`.
+  rustFormat,
+
+  /// `bash tool/dart_format.sh check`.
+  dartFormat,
+
+  /// `node --test tool/claude_hooks/*.test.mjs`.
+  claudeHookTests,
+
+  /// tool/check_release_policy.ps1.
+  releasePolicy,
+
+  /// The `python3 tool/..._test.py` unit tests of ci-config-gate.
+  toolPythonTests,
+
+  /// services/leaderboard `npm test`.
+  leaderboardWorkerTests,
+
   /// The affected app tests (enumeration guards, path-literal guards, direct
   /// importers, changed test files): pre_push_check's own selection.
   appTests,
@@ -30,6 +55,14 @@ enum LocalGate {
 
   /// Tests of the changed packages.
   packageTests,
+
+  /// The golden tests (CI runs them on Windows; a local run on another host
+  /// is skipped with a note).
+  goldenTests,
+
+  /// `bash tool/rust_test.sh <crate>` (quick profile) of every native gate
+  /// workflow the change starts.
+  nativeQuickRustTests,
 
   /// test/js (jsdom).
   jsBehaviorTests,
@@ -45,53 +78,45 @@ enum LocalGate {
 
   /// packages/fushi_lints/tool/ci_gate.sh against the merge base.
   fushiLintsGate,
-
-  /// `bash tool/dart_format.sh check`.
-  dartFormat,
-
-  /// `bash tool/rust_format.sh check`.
-  rustFormat,
-
-  /// history-guard.yml: no pre-rewrite history on the branch.
-  oldHistoryGuard,
-
-  /// history-guard.yml: no script that would truncate a full clone.
-  shallowFetchGuard,
-
-  /// `node --test tool/claude_hooks/*.test.mjs`.
-  claudeHookTests,
-
-  /// tool/check_release_policy.ps1.
-  releasePolicy,
-
-  /// The `python3 tool/..._test.py` unit tests of ci-config-gate.
-  toolPythonTests,
-
-  /// services/leaderboard `npm test`.
-  leaderboardWorkerTests,
-
-  /// `flutter test --tags golden test/goldens` (CI runs it on Windows; a
-  /// local run on another host is skipped with a note).
-  goldenTests,
-
-  /// `bash tool/rust_test.sh fushi_fsrs` (quick profile).
-  fsrsRustTests,
 }
 
 /// What a local run does about one CI `run:` step.
 class GateCoverage {
-  /// pre_push_check runs it as [gate].
-  const GateCoverage.local(LocalGate this.gate) : reason = null;
+  /// pre_push_check runs it as [gate]. With [onlyWithout] the step is one
+  /// that provisions that directory (`npm ci` -> `node_modules`): its
+  /// command runs only where the directory is missing. With [coveredBy] the
+  /// step is left out when that workflow is due as well, because its step of
+  /// the same gate checks a superset. With [hostBound] the verdict belongs
+  /// to the job's host (reference images rendered there): a local run on
+  /// another kind of host skips the step with a note.
+  const GateCoverage.local(
+    LocalGate this.gate, {
+    this.onlyWithout,
+    this.coveredBy,
+    this.hostBound = false,
+  }) : reason = null;
 
   /// It only exists to set the job up (pub get, patches, caches): nothing to
   /// reproduce.
-  const GateCoverage.setup() : gate = null, reason = null;
+  const GateCoverage.setup()
+    : gate = null,
+      reason = null,
+      onlyWithout = null,
+      coveredBy = null,
+      hostBound = false;
 
   /// It stays on CI, for [reason].
-  const GateCoverage.ciOnly(String this.reason) : gate = null;
+  const GateCoverage.ciOnly(String this.reason)
+    : gate = null,
+      onlyWithout = null,
+      coveredBy = null,
+      hostBound = false;
 
   final LocalGate? gate;
   final String? reason;
+  final String? onlyWithout;
+  final String? coveredBy;
+  final bool hostBound;
 
   bool get isSetup => gate == null && reason == null;
 }
@@ -108,6 +133,10 @@ const String _releaseRustTests =
 
 /// Jobs with at least one step a local run reproduces: `<workflow>/<job>` ->
 /// `run:` step name -> coverage. Every `run:` step of the job is listed.
+///
+/// The per-library native gates (`native-*-gate.yml`) are not listed job by
+/// job: [kNativeGateJobShapes] and [nativeGateStepCoverage] classify them by
+/// shape, so the library list stays in native/crates.json alone.
 const Map<String, Map<String, GateCoverage>>
 kPrGateSteps = <String, Map<String, GateCoverage>>{
   'ci-config-gate.yml/guards': <String, GateCoverage>{
@@ -145,7 +174,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'leaderboard-worker.yml/test': <String, GateCoverage>{
-    'run: npm ci --no-audit --no-fund --ignore-scripts': _setup,
+    'run: npm ci --no-audit --no-fund --ignore-scripts': GateCoverage.local(
+      LocalGate.leaderboardWorkerTests,
+      onlyWithout: 'node_modules',
+    ),
     'run: npm test': GateCoverage.local(LocalGate.leaderboardWorkerTests),
   },
   'golden-tests.yml/goldens': <String, GateCoverage>{
@@ -156,7 +188,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Golden tests live under test/goldens': GateCoverage.local(
       LocalGate.appTests,
     ),
-    'Run golden tests': GateCoverage.local(LocalGate.goldenTests),
+    'Run golden tests': GateCoverage.local(
+      LocalGate.goldenTests,
+      hostBound: true,
+    ),
   },
   'main.yml/build': <String, GateCoverage>{
     'Resolve shared release sequence': _setup,
@@ -208,25 +243,16 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Flutter pub get (workspace)': _setup,
     'Apply pub cache patches': _setup,
     'Analyze fushi_server': GateCoverage.local(LocalGate.packageAnalyze),
-    // The whole gate runs locally, which includes this mount.
+    // main.yml's step runs the whole gate, which includes this mount.
     'fushi_lints gate (plugin-loaded sentinel)': GateCoverage.local(
       LocalGate.fushiLintsGate,
+      coveredBy: 'main.yml',
     ),
     'Test fushi_server': GateCoverage.local(LocalGate.packageTests),
     'Build headless fushi_server (Linux) and smoke --help': GateCoverage.ciOnly(
       'builds and starts the Linux bundle (glibc baseline, linked host '
       'libraries): only a Linux host produces it',
     ),
-  },
-  'native-fsrs-gate.yml/rust-tests': <String, GateCoverage>{
-    'cargo test (fushi_fsrs, quick profile, multi-process)': GateCoverage.local(
-      LocalGate.fsrsRustTests,
-    ),
-    'cargo test --features id_audit (fushi_fsrs, quick profile, multi-process)':
-        GateCoverage.ciOnly(
-          'a second full build of the crate: by the repo rule a local run '
-          'does the default build or id_audit, not both',
-        ),
   },
 };
 
@@ -257,30 +283,173 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'build-multiplatform.yml/windows':
       'full Windows release build (15+ min); `dart tool/heavy.dart '
       '--check-only -- flutter build windows` on demand',
-  'native-compute-gate.yml/android': _androidToolchain,
-  'native-compute-gate.yml/rust-tests': _releaseRustTests,
   'native-compute-gate.yml/subtitle-parity-arm64': 'runs on an arm64 runner',
-  'native-fsrs-gate.yml/android': _androidToolchain,
-  'native-fushidicts-gate.yml/ctest-msvc':
-      'configures and builds the C++ engine with CMake + MSVC for ctest',
-  'native-fushidicts-gate.yml/ctest-gcc':
-      'configures and builds the C++ engine with CMake + GCC on Linux',
-  'native-music-gate.yml/rust-tests': _releaseRustTests,
   'native-onnx-plugin-gate.yml/teardown-msvc':
       'builds the plugin teardown test with MSVC',
-  'native-p2p-gate.yml/android': _androidToolchain,
-  'native-rwkv-gate.yml/rust-tests': _releaseRustTests,
-  'native-rwkv-gate.yml/android': _androidToolchain,
-  'native-shell-thumbs-gate.yml/windows-tests': _releaseRustTests,
   'native-torrent-gate.yml/bridge-linux':
       'builds libtorrent and the bridge on Linux and checks its exported ABI',
-  'native-torrent-gate.yml/android-arm64': _androidToolchain,
-  'native-web-core-gate.yml/android': _androidToolchain,
-  'native-web-core-gate.yml/rust-tests': _releaseRustTests,
   'pr-merge-gate.yml/author-allowlist':
       'reads the pull request\'s author and labels on GitHub',
   'server-docker.yml/image': 'builds and smoke-tests the Docker image',
 };
+
+/// The workflows that gate one native library each. The same name shape
+/// tool/native_crates.py counts as per-library wiring.
+final RegExp kNativeGateWorkflow = RegExp(r'^native-[a-z0-9-]+-gate\.yml$');
+
+/// A kind of job the native gate workflows repeat per library, and why a
+/// local run leaves it to CI.
+class NativeGateJobShape {
+  const NativeGateJobShape(this.jobId, this.reason, {this.evidence});
+
+  /// Matches the job id.
+  final String jobId;
+
+  final String reason;
+
+  /// Text one of the job's steps must contain for the shape to apply (so a
+  /// job that stops being this kind stops being excused by its name).
+  final String? evidence;
+
+  bool matches(CiJob job) =>
+      RegExp(jobId).hasMatch(job.id) &&
+      (evidence == null ||
+          job.steps.any(
+            (CiStep s) => s.script.any((String l) => l.contains(evidence!)),
+          ));
+}
+
+/// The CI-only job shapes of [kNativeGateWorkflow]. A job with a quick
+/// profile test step ([nativeGateStepCoverage]) is never one of these: it
+/// has a local gate.
+const List<NativeGateJobShape> kNativeGateJobShapes = <NativeGateJobShape>[
+  NativeGateJobShape(r'^android(-|$)', _androidToolchain),
+  NativeGateJobShape(
+    r'^(rust|windows)-tests$',
+    _releaseRustTests,
+    evidence: 'cargo test --release',
+  ),
+  NativeGateJobShape(
+    r'^ctest-',
+    'configures and builds the C++ engine with CMake and the host compiler '
+        'for ctest',
+    evidence: 'ctest',
+  ),
+];
+
+final RegExp _quickRustTest = RegExp(r'^bash tool/rust_test\.sh [a-z0-9_]+$');
+final RegExp _quickRustTestVariant = RegExp(
+  r'^bash tool/rust_test\.sh [a-z0-9_]+ --features \S+$',
+);
+
+/// The library a quick profile test step ([nativeGateStepCoverage]) tests,
+/// or null when [step] is not one.
+String? quickRustTestCrateOf(CiStep step) =>
+    step.commands.length == 1 && _quickRustTest.hasMatch(step.commands.single)
+    ? step.commands.single.split(' ').last
+    : null;
+
+/// A step of a native gate job that tests through tool/rust_test.sh, by its
+/// command: the library's default build is the local gate; a second build of
+/// it with other features stays on CI. Null for any other step.
+GateCoverage? nativeGateStepCoverage(CiStep step) {
+  if (step.commands.length != 1) return null;
+  final String command = step.commands.single;
+  if (_quickRustTest.hasMatch(command)) {
+    return const GateCoverage.local(LocalGate.nativeQuickRustTests);
+  }
+  if (_quickRustTestVariant.hasMatch(command)) {
+    return const GateCoverage.ciOnly(
+      'a second full build of the library: by the repo rule a local run '
+      'does the default build or a feature variant, not both',
+    );
+  }
+  return null;
+}
+
+/// What the ledger says about one job: its steps one by one, or the reason
+/// none of it runs locally.
+class JobCoverage {
+  const JobCoverage.steps(Map<String, GateCoverage> this.steps) : reason = null;
+  const JobCoverage.ciOnly(String this.reason) : steps = null;
+
+  /// `run:` step name -> coverage. A step of the job that is missing here is
+  /// one the ledger does not account for.
+  final Map<String, GateCoverage>? steps;
+  final String? reason;
+}
+
+/// The ledger's entry for [job] of the workflow [file]; null when it has
+/// none (the parity guard's "not registered").
+JobCoverage? coverageOfJob(String file, CiJob job) {
+  final String key = '$file/${job.id}';
+  final Map<String, GateCoverage>? listed = kPrGateSteps[key];
+  if (listed != null) return JobCoverage.steps(listed);
+  final String? reason = kCiOnlyJobs[key];
+  if (reason != null) return JobCoverage.ciOnly(reason);
+  if (!kNativeGateWorkflow.hasMatch(file)) return null;
+  final Map<String, GateCoverage> byShape = <String, GateCoverage>{
+    for (final CiStep s in job.steps) s.name: ?nativeGateStepCoverage(s),
+  };
+  if (byShape.values.any((GateCoverage c) => c.gate != null)) {
+    return JobCoverage.steps(byShape);
+  }
+  for (final NativeGateJobShape shape in kNativeGateJobShapes) {
+    if (shape.matches(job)) return JobCoverage.ciOnly(shape.reason);
+  }
+  return null;
+}
+
+/// One CI step a local gate reproduces.
+typedef CiGateStep = ({
+  String workflow,
+  CiJob job,
+  CiStep step,
+  GateCoverage coverage,
+});
+
+/// Every CI step mapped to a local gate, in workflow / job / step order.
+/// With [changed], only the steps of the workflows a pull request changing
+/// those files would start (a step [GateCoverage.coveredBy] another due
+/// workflow left out).
+List<CiGateStep> ciGateSteps(
+  Map<String, CiWorkflow> workflows, {
+  Iterable<String>? changed,
+}) {
+  final List<String>? files = changed?.toList();
+  bool due(CiWorkflow w) => files == null || w.triggeredBy(files);
+  final List<CiGateStep> out = <CiGateStep>[];
+  for (final CiWorkflow w in workflows.values) {
+    if (!w.runsOnEveryPush || !due(w)) continue;
+    for (final CiJob job in w.jobs) {
+      final Map<String, GateCoverage>? steps = coverageOfJob(
+        w.file,
+        job,
+      )?.steps;
+      if (steps == null) continue;
+      for (final CiStep s in job.steps) {
+        final GateCoverage? c = steps[s.name];
+        if (c?.gate == null) continue;
+        final CiWorkflow? wider = files == null
+            ? null
+            : workflows[c!.coveredBy];
+        if (wider != null && due(wider)) continue;
+        out.add((workflow: w.file, job: job, step: s, coverage: c!));
+      }
+    }
+  }
+  return out;
+}
+
+/// The CI steps mapped to [gate] ([ciGateSteps]).
+List<CiGateStep> ciStepsOf(
+  LocalGate gate,
+  Map<String, CiWorkflow> workflows, {
+  Iterable<String>? changed,
+}) => <CiGateStep>[
+  for (final CiGateStep s in ciGateSteps(workflows, changed: changed))
+    if (s.coverage.gate == gate) s,
+];
 
 /// The local gates due for [changed]: every [LocalGate] one of whose CI
 /// steps belongs to a workflow that a pull request changing those files
@@ -288,19 +457,19 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
 Set<LocalGate> localGatesDue(
   Iterable<String> changed,
   Map<String, CiWorkflow> workflows,
-) {
-  final List<String> files = changed.toList();
-  final Set<LocalGate> due = <LocalGate>{};
-  for (final MapEntry<String, Map<String, GateCoverage>> job
-      in kPrGateSteps.entries) {
-    final CiWorkflow? workflow = workflows[job.key.split('/').first];
-    if (workflow == null || !workflow.triggeredBy(files)) continue;
-    for (final GateCoverage c in job.value.values) {
-      if (c.gate != null) due.add(c.gate!);
-    }
-  }
-  return due;
-}
+) => <LocalGate>{
+  for (final CiGateStep s in ciGateSteps(workflows, changed: changed))
+    s.coverage.gate!,
+};
+
+/// The command lines of the CI steps mapped to [gate] (`python3 tool/x.py`,
+/// `bash tool/rust_format.sh check`): what a local gate that runs "the
+/// step's own command" executes, so the command is written once, in the
+/// workflow.
+List<String> ciCommandsOf(LocalGate gate, Map<String, CiWorkflow> workflows) =>
+    <String>[
+      for (final CiGateStep s in ciStepsOf(gate, workflows)) ...s.step.commands,
+    ];
 
 /// The pattern ci-config-gate's guard step greps the app tests for (its
 /// `grep -rlE '<pattern>'`), or null when the step no longer has one.
@@ -332,32 +501,91 @@ String resolveBash() {
   return 'bash';
 }
 
+/// The shells a local run can stand in for: the script is command lines,
+/// which [localArgvOfCiCommand] starts directly.
+const Set<String> kReproducibleShells = <String>{'bash', 'sh', 'pwsh'};
+
+/// The variables of [step]'s environment whose value CI computes
+/// (`${{ ... }}`): a local run has them only when the gate provides them.
+Set<String> ciComputedEnvOf(CiStep step) => <String>{
+  for (final MapEntry<String, String> e in step.env.entries)
+    if (e.value.contains(r'${{')) e.key,
+};
+
+/// Why a local run cannot reproduce [step] by running its command lines;
+/// null when it can. [provided] names the CI-computed variables the gate
+/// supplies itself (the merge base for the pull request's base SHA).
+String? ciStepNotReproducible(
+  CiStep step, {
+  Set<String> provided = const <String>{},
+}) {
+  if (step.condition != null) {
+    return 'it runs under `if: ${step.condition}`, which only CI evaluates';
+  }
+  if (step.shell != null && !kReproducibleShells.contains(step.shell)) {
+    return 'its shell is `${step.shell}`';
+  }
+  final Set<String> missing = ciComputedEnvOf(step).difference(provided);
+  if (missing.isNotEmpty) {
+    return 'its environment is computed on CI: ${missing.join(', ')}';
+  }
+  return null;
+}
+
+/// The directory [step] runs in, for the repository at [root].
+String localDirOfCiStep(CiStep step, String root) =>
+    step.workingDirectory == null ? root : '$root/${step.workingDirectory}';
+
+/// The environment [step] adds, with [provided] in place of what CI
+/// computes.
+Map<String, String> localEnvOfCiStep(
+  CiStep step, {
+  Map<String, String> provided = const <String, String>{},
+}) => <String, String>{
+  for (final MapEntry<String, String> e in step.env.entries)
+    if (!e.value.contains(r'${{')) e.key: e.value,
+  ...provided,
+};
+
 /// The argv that runs one CI command line ([ciCommandsOf]) on this machine,
-/// from [root]: `bash <script> ...`, `python3 <script>`, `node --test <glob>`,
-/// `dart <script>`, `./<script>.ps1`. Null for anything else (a pipeline, a
-/// shell construct): such a step needs a gate written for it.
+/// from [cwd] (the step's directory): `bash <script> ...`,
+/// `python3 <script>`, `node --test <glob>`, `npm <verb>`, `dart <script>`,
+/// `./<script>.ps1`. A word that is exactly `$NAME` / `"$NAME"` takes its
+/// value from [env]. Null for anything else (a pipeline, a shell construct):
+/// such a step needs a gate written for it.
 List<String>? localArgvOfCiCommand(
   String line,
-  String root, {
+  String cwd, {
   bool? windows,
   String Function() bash = resolveBash,
+  Map<String, String> env = const <String, String>{},
 }) {
   final bool onWindows = windows ?? Platform.isWindows;
-  final List<String> words = line.trim().split(RegExp(r'\s+'));
-  if (words.any((String w) => RegExp(r'''[|&;<>$`"'(){}]''').hasMatch(w))) {
-    return null;
+  final List<String> words = <String>[];
+  for (final String w in line.trim().split(RegExp(r'\s+'))) {
+    final RegExpMatch? variable = RegExp(
+      r'^"?\$([A-Za-z_][A-Za-z0-9_]*)"?$',
+    ).firstMatch(w);
+    if (variable != null) {
+      final String? value = env[variable.group(1)];
+      if (value == null) return null;
+      words.add(value);
+    } else if (RegExp(r'''[|&;<>$`"'(){}]''').hasMatch(w)) {
+      return null;
+    } else if (w.contains('*')) {
+      words.addAll(_expandGlob(cwd, w));
+    } else {
+      words.add(w);
+    }
   }
-  final List<String> args = <String>[
-    for (final String w in words.skip(1))
-      if (w.contains('*')) ..._expandGlob(root, w) else w,
-  ];
+  final List<String> args = words.sublist(1);
   switch (words.first) {
     case 'bash':
       return <String>[bash(), ...args];
     case 'python3':
       return <String>[onWindows ? 'python' : 'python3', ...args];
-    case 'node':
-      return <String>['node', ...args];
+    case 'node' || 'npm':
+      return <String>[words.first, ...args];
     case 'dart':
       return <String>[Platform.resolvedExecutable, ...args];
   }
@@ -374,36 +602,46 @@ List<String>? localArgvOfCiCommand(
   return null;
 }
 
-/// The files under [root] a one-directory glob (`tool/x/*.test.mjs`) names.
-List<String> _expandGlob(String root, String glob) {
+/// The files under [cwd] a one-directory glob (`tool/x/*.test.mjs`,
+/// `*.test.js`) names.
+List<String> _expandGlob(String cwd, String glob) {
   final int slash = glob.lastIndexOf('/');
-  final String dir = slash < 0 ? '.' : glob.substring(0, slash);
+  final String? dir = slash < 0 ? null : glob.substring(0, slash);
   final RegExp name = ciPathGlob(glob.substring(slash + 1));
-  final Directory at = Directory('$root/$dir');
+  final Directory at = Directory(dir == null ? cwd : '$cwd/$dir');
   if (!at.existsSync()) return const <String>[];
   return <String>[
     for (final File f in at.listSync().whereType<File>())
       if (name.hasMatch(f.uri.pathSegments.last))
-        '$dir/${f.uri.pathSegments.last}',
+        dir == null
+            ? f.uri.pathSegments.last
+            : '$dir/${f.uri.pathSegments.last}',
   ]..sort();
 }
 
-/// The command lines of the CI steps mapped to [gate] (`python3 tool/x.py`,
-/// `bash tool/rust_format.sh check`): what a local gate that runs "the
-/// step's own command" executes, so the command is written once, in the
-/// workflow.
-List<String> ciCommandsOf(LocalGate gate, Map<String, CiWorkflow> workflows) {
-  final List<String> out = <String>[];
-  for (final MapEntry<String, Map<String, GateCoverage>> job
-      in kPrGateSteps.entries) {
-    final List<String> key = job.key.split('/');
-    final CiWorkflow? workflow = workflows[key.first];
-    if (workflow == null) continue;
-    for (final CiJob j in workflow.jobs.where((CiJob j) => j.id == key.last)) {
-      for (final CiStep s in j.steps) {
-        if (job.value[s.name]?.gate == gate) out.addAll(s.commands);
-      }
-    }
+/// The arguments after `flutter <verb>` of a CI command line that is one
+/// such call (`flutter test --no-pub --tags golden test/goldens`); null for
+/// anything else.
+List<String>? flutterArgsOfCiCommand(String line, String verb) {
+  final List<String> words = line.trim().split(RegExp(r'\s+'));
+  if (words.length < 2 || words[0] != 'flutter' || words[1] != verb) {
+    return null;
   }
-  return out;
+  if (words.any((String w) => RegExp(r'''[|&;<>$`"'(){}*]''').hasMatch(w))) {
+    return null;
+  }
+  return words.sublist(2);
+}
+
+/// Whether a job with this `runs-on:` runs on the kind of host this machine
+/// is. A matrix / expression value says nothing, so it counts as yes.
+bool ciJobRunsOnThisHost(String? runsOn, {String? os}) {
+  final String host = os ?? Platform.operatingSystem;
+  if (runsOn == null || runsOn.contains(r'${{')) return true;
+  return switch (runsOn.split('-').first) {
+    'windows' => host == 'windows',
+    'macos' => host == 'macos',
+    'ubuntu' => host == 'linux',
+    _ => true,
+  };
 }

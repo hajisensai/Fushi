@@ -360,18 +360,29 @@ List<(int, int)> processTable() {
   }
 }
 
-/// Kills [root] and every descendant (flutter_tester, frontend_server, ...);
-/// returns how many processes that was.
-int killProcessTree(int root) {
-  final List<int> descendants = descendantPids(root, processTable());
+/// Kills the process [root] and every descendant (flutter_tester,
+/// frontend_server, a shell's child, git push's ssh ...). By exact pid, never
+/// by process name: dart.exe is also the IDE's analysis server.
+///
+/// The one implementation the tools under fushi/tool end a process tree
+/// with (heavy.dart, pre_push_check.dart, flutter_test_failures.dart, the
+/// dist workers); test/tools/suite_load_stall_test.dart keeps it the only
+/// one.
+void killProcessTree(int root) {
   if (Platform.isWindows) {
-    // /T takes the whole tree; the pids above are only counted (taskkill's own
-    // output is localized).
+    // /T takes the whole tree.
     Process.runSync('taskkill.exe', <String>['/PID', '$root', '/T', '/F']);
-  } else {
-    for (final int pid in <int>[...descendants, root]) {
-      Process.killPid(pid, ProcessSignal.sigkill);
-    }
+    return;
   }
-  return descendants.length + 1;
+  for (final int pid in <int>[...descendantPids(root, processTable()), root]) {
+    Process.killPid(pid, ProcessSignal.sigkill);
+  }
+}
+
+/// [killProcessTree], and how many processes that was (one more read of the
+/// process table first: taskkill's own output is localized).
+int killProcessTreeCounted(int root) {
+  final int count = descendantPids(root, processTable()).length + 1;
+  killProcessTree(root);
+  return count;
 }

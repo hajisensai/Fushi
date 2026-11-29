@@ -68,12 +68,18 @@
 //      path filter says the change triggers it: Rust / Dart format, the
 //      history and shallow-fetch guards, the Claude hook and tool/ Python
 //      tests, the release policy, the fushi_lints gate, the leaderboard
-//      worker's tests, the goldens, fushi_fsrs' quick tests. They run the command lines of the workflow step itself
+//      worker's tests, the goldens, the quick profile tests of the changed
+//      native libraries. They run the command lines of the workflow step
+//      itself, in the step's directory and environment
 //      (test_flow/pre_push_ci_gates.dart is the ledger of which CI step is
 //      which local step and which stay on CI and why;
 //      test/tools/pre_push_ci_gate_parity_guard_test.dart fails when a
 //      workflow gains a job or a step that is not in it). 2026-11-29: Rust
 //      format was red on develop because nothing here ran it.
+// The order above is the reading order; a run starts the cheap gates of 5
+// first. Which gates run is decided in one place
+// (test_flow/pre_push_gate_plan.dart: scheduledGates / runGates) and every
+// step is started from there.
 // Every Flutter test batch is judged by exit code AND executed count (BUG-1157).
 // A batch that stops while a suite is loading is ended after minutes, the
 // suite named, and what had not finished is run once more
@@ -90,6 +96,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_lease.dart';
 import 'test_flow/pre_push_ci_gates.dart';
+import 'test_flow/pre_push_gate_plan.dart';
 import 'test_flow/pre_push_selection.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
@@ -259,7 +266,7 @@ class _Budget {
       '${_active.elapsed.inMinutes} min > ${limit.inMinutes}; killing them',
     );
     for (final Process p in _running.toList()) {
-      killed += killProcessTree(p.pid);
+      killed += killProcessTreeCounted(p.pid);
     }
   }
 
@@ -481,6 +488,16 @@ Future<void> main(List<String> args) async {
     changed,
   ).where(kSeparatelyAnalyzedPackages.contains).toList()..sort();
   final bool js = !appTestsOnly && touchesJsSuites(changed);
+  final Set<LocalGate> scheduled = scheduledGates(
+    due,
+    OwnSelection(
+      appTests: appTests.isNotEmpty,
+      packageTests: packages.isNotEmpty,
+      packageAnalyze: analyzePackages.isNotEmpty,
+      jsSuites: js,
+      analyze: !skipAnalyze,
+    ),
+  );
 
   stdout
     ..writeln(
@@ -500,8 +517,8 @@ Future<void> main(List<String> args) async {
       '(deduplicated)',
     )
     ..writeln(
-      '  CI gates due (test_flow/pre_push_ci_gates.dart): '
-      '${due.isEmpty ? '-' : (due.map((LocalGate g) => g.name).toList()..sort()).join(', ')}',
+      '  gates this run executes (test_flow/pre_push_gate_plan.dart): '
+      '${scheduled.isEmpty ? '-' : scheduled.map((LocalGate g) => g.name).join(', ')}',
     )
     ..writeln(
       keys.hubs.isEmpty
@@ -577,156 +594,177 @@ Future<void> main(List<String> args) async {
   );
   if (!steps.last.ok) return _report(steps);
 
-  // Analyze and tests are independent, but each costs 1.5-4 GB: by default the
-  // analyze lane starts only after the test lane (measured sequentially: analyze
-  // 135 s + 69 test files 218 s). --parallel overlaps them on an idle machine.
-  Future<List<_Step>> analyzeLane() async {
+  // Every step below is one gate of [scheduled], started by runGates
+  // (test_flow/pre_push_gate_plan.dart) and by nothing else: the cheap gates
+  // first, then the tests, then analyze. Analyze and tests are independent,
+  // but each costs 1.5-4 GB: by default the analyze lane starts only after
+  // the test lane (measured sequentially: analyze 135 s + 69 test files
+  // 218 s). --parallel overlaps them on an idle machine.
+
+  /// The CI steps of [g]: those of the workflows this change starts when the
+  /// gate follows a workflow, all of them for a gate of the tool's own
+  /// selection.
+  List<CiGateStep> ciSteps(LocalGate g) =>
+      ciStepsOf(g, workflows, changed: due.contains(g) ? changed : null);
+
+  /// What a gate supplies for the variables CI computes; null with the
+  /// reason when it cannot.
+  ({Map<String, String>? env, String? missing}) providedEnv(LocalGate g) {
+    final Map<String, String> out = <String, String>{};
+    for (final String name in providedEnvOf(g)) {
+      switch (name) {
+        case 'BASE_SHA':
+          // CI compares against the pull request's base.
+          final String? forkPoint = _mergeBase(root, base);
+          if (forkPoint == null) {
+            return (env: null, missing: 'no merge base to compare with');
+          }
+          out[name] = forkPoint;
+        default:
+          return (env: null, missing: 'nothing here provides $name');
+      }
+    }
+    return (env: out, missing: null);
+  }
+
+  /// A gate whose CI steps are nothing but commands: runs each step's own
+  /// command lines (read from the workflow), in the step's directory and
+  /// environment, each to the end.
+  Future<List<_Step>> ciCommandGate(LocalGate g) async {
+    final List<CiGateStep> ci = ciSteps(g);
+    if (ci.isEmpty) {
+      return <_Step>[
+        await _timed(g.name, () async => (false, 'no CI step found for $g')),
+      ];
+    }
+    final HeavyKind? leased = leaseKindOf(g);
     final List<_Step> out = <_Step>[];
-    if (skipAnalyze) return out;
-    out.add(
-      await _timed(
-        'flutter analyze (fushi/)',
-        () => gate.run(HeavyKind.analyze, 'flutter analyze', (
-          HeavyStepJob? step,
-        ) async {
+    for (final CiGateStep s in ci) {
+      Future<(bool, String)> body(HeavyStepJob? job) async {
+        final String? no = ciStepNotReproducible(
+          s.step,
+          provided: providedEnvOf(g),
+        );
+        if (no != null) return (false, 'cannot run this CI step here: $no');
+        final ({Map<String, String>? env, String? missing}) provided =
+            providedEnv(g);
+        if (provided.env == null) return (false, provided.missing!);
+        final String cwd = localDirOfCiStep(s.step, root);
+        final String? only = s.coverage.onlyWithout;
+        if (only != null && Directory('$cwd/$only').existsSync()) {
+          return (true, 'not needed: $only is there');
+        }
+        final Map<String, String> env = localEnvOfCiStep(
+          s.step,
+          provided: provided.env!,
+        );
+        for (final String line in s.step.commands) {
+          stdout.writeln('   \$ $line');
+          final List<String>? argv = localArgvOfCiCommand(line, cwd, env: env);
+          if (argv == null) {
+            return (false, 'cannot run this CI command here: $line');
+          }
+          final int code = await _stream(
+            argv.first,
+            argv.sublist(1),
+            cwd,
+            env: env,
+            step: job,
+          );
+          if (code != 0) return (false, 'exit $code: $line');
+        }
+        return (true, '${s.step.commands.length} command(s)');
+      }
+
+      final String name = '${s.step.name} [${s.workflow}]';
+      out.add(
+        await _timed(
+          name,
+          () => leased == null
+              ? body(null)
+              : gate.run(leased, name, (HeavyStepJob? step) => body(step)),
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// A gate whose CI step is one `flutter test ...` / `flutter analyze ...`
+  /// line: the same arguments, under the lease, with this tool's verdict.
+  Future<List<_Step>> ciFlutterGate(LocalGate g) async {
+    final List<CiGateStep> ci = ciSteps(g);
+    if (ci.isEmpty) {
+      return <_Step>[
+        await _timed(g.name, () async => (false, 'no CI step found for $g')),
+      ];
+    }
+    final List<_Step> out = <_Step>[];
+    for (final CiGateStep s in ci) {
+      final String name = '${s.step.name} [${s.workflow}]';
+      final String cwd = localDirOfCiStep(s.step, root);
+      final String? line = s.step.commands.length == 1
+          ? s.step.commands.single
+          : null;
+      final List<String>? test = line == null
+          ? null
+          : flutterArgsOfCiCommand(line, 'test');
+      final List<String>? analyze = line == null
+          ? null
+          : flutterArgsOfCiCommand(line, 'analyze');
+      final String? no = ciStepNotReproducible(s.step);
+      out.add(
+        await _timed(name, () {
+          if (no != null || (test == null && analyze == null)) {
+            return Future<(bool, String)>.value((
+              false,
+              'cannot run this CI step here: '
+                  '${no ?? 'it is not one `flutter test` / `flutter analyze` line'}',
+            ));
+          }
+          if (s.coverage.hostBound && !ciJobRunsOnThisHost(s.job.runsOn)) {
+            // The verdict is the job's host's (the goldens' reference
+            // images): another host has none to give.
+            return Future<(bool, String)>.value((
+              true,
+              'skipped: CI runs this on ${s.job.runsOn}',
+            ));
+          }
+          stdout.writeln('   \$ $line');
           // --no-pub: the worktree is bootstrapped; resolving the whole
           // workspace again on every run only costs time.
-          final int code = await _stream(
-            flutter,
-            <String>['analyze', '--no-pub'],
-            '$root/fushi',
-            step: step,
-          );
-          return (code == 0, 'exit $code');
-        }),
-      ),
-    );
-    for (final String p in analyzePackages) {
-      out.add(
-        await _timed(
-          'dart analyze (packages/$p)',
-          () => gate.run(HeavyKind.analyze, 'packages/$p analyze', (
-            HeavyStepJob? step,
-          ) async {
-            final int code = await _stream(
-              dart,
-              <String>['analyze'],
-              '$root/packages/$p',
-              step: step,
-            );
-            return (code == 0, 'exit $code');
-          }),
-        ),
-      );
-    }
-    if (due.contains(LocalGate.fushiLintsGate)) {
-      out.add(
-        await _timed(
-          'fushi_lints gate (packages/fushi_lints/tool/ci_gate.sh)',
-          () => gate.run(HeavyKind.analyze, 'fushi_lints gate', (
-            HeavyStepJob? step,
-          ) async {
-            // Against the merge base, as CI compares against the PR's base.
-            final String? forkPoint = _mergeBase(root, base);
-            if (forkPoint == null) {
-              return (false, 'no merge base to compare with');
-            }
-            final int code = await _stream(
-              resolveBash(),
-              <String>['packages/fushi_lints/tool/ci_gate.sh', forkPoint],
-              root,
-              step: step,
-            );
-            return (code == 0, 'exit $code');
-          }),
-        ),
-      );
-    }
-    return out;
-  }
-
-  /// A local gate whose CI step is nothing but commands: runs the step's
-  /// own command lines (read from the workflow), each to the end.
-  Future<_Step?> ciCommandGate(LocalGate g, String name) async {
-    if (!due.contains(g)) return null;
-    return _timed(name, () async {
-      final List<String> lines = ciCommandsOf(g, workflows);
-      if (lines.isEmpty) return (false, 'no CI command found for $g');
-      for (final String line in lines) {
-        stdout.writeln('   \$ $line');
-        final List<String>? argv = localArgvOfCiCommand(line, root);
-        if (argv == null) {
-          return (false, 'cannot run this CI command here: $line');
-        }
-        final int code = await _stream(argv.first, argv.sublist(1), root);
-        if (code != 0) return (false, 'exit $code: $line');
-      }
-      return (true, '${lines.length} command(s)');
-    });
-  }
-
-  /// The gates that cost seconds, before anything that compiles.
-  Future<List<_Step>> cheapGates() async {
-    final List<_Step> out = <_Step>[];
-    if (due.contains(LocalGate.oldHistoryGuard)) {
-      out.add(
-        await _timed('history guard (no pre-rewrite history)', () async {
-          // history-guard.yml: a commit that touches the once-tracked
-          // generated strings file only exists in the pre-rewrite history.
-          final ProcessResult r = Process.runSync('git', <String>[
-            'rev-list',
-            '-n',
-            '1',
-            'HEAD',
-            '--',
-            'fushi/lib/i18n/strings.g.dart',
-            'hibiki/lib/i18n/strings.g.dart',
-          ], workingDirectory: root);
-          final String old = (r.stdout as String).trim();
-          if (r.exitCode != 0) return (false, 'git rev-list: ${r.stderr}');
-          return old.isEmpty
-              ? (true, 'clean')
-              : (
-                  false,
-                  'commit $old is pre-rewrite history: rebase your own '
-                      'commits onto the current origin/develop',
-                );
-        }),
-      );
-    }
-    for (final (LocalGate, String) g in <(LocalGate, String)>[
-      (LocalGate.shallowFetchGuard, 'history guard (no shallow fetch)'),
-      (LocalGate.rustFormat, 'rust format (tool/rust_format.sh check)'),
-      (LocalGate.dartFormat, 'dart format (tool/dart_format.sh check)'),
-      (LocalGate.claudeHookTests, 'Claude hook tests'),
-      (LocalGate.releasePolicy, 'release policy'),
-      (LocalGate.toolPythonTests, 'tool unit tests (python)'),
-    ]) {
-      final _Step? step = await ciCommandGate(g.$1, g.$2);
-      if (step != null) out.add(step);
-    }
-    if (due.contains(LocalGate.leaderboardWorkerTests)) {
-      out.add(
-        await _timed('leaderboard worker tests', () async {
-          final String dir = '$root/services/leaderboard';
-          if (!Directory('$dir/node_modules').existsSync()) {
-            final int install = await _stream('npm', <String>[
-              'ci',
-              '--no-audit',
-              '--no-fund',
-              '--ignore-scripts',
-            ], dir);
-            if (install != 0) return (false, 'npm ci exit $install');
+          if (analyze != null) {
+            return gate.run(HeavyKind.analyze, name, (
+              HeavyStepJob? step,
+            ) async {
+              final int code = await _stream(
+                flutter,
+                <String>['analyze', '--no-pub', ...analyze],
+                cwd,
+                step: step,
+              );
+              return (code == 0, 'exit $code');
+            });
           }
-          final int code = await _stream('npm', <String>['test'], dir);
-          return (code == 0, 'exit $code');
+          return gate.run(
+            HeavyKind.test,
+            name,
+            (HeavyStepJob? step) => _flutterTests(
+              flutter,
+              cwd,
+              const <String>[],
+              '$root/.codex-test/pre-push/${g.name}',
+              concurrency,
+              ciArgs: test!.where((String a) => a != '--no-pub').toList(),
+              step: step,
+            ),
+          );
         }),
       );
     }
     return out;
   }
 
-  Future<List<_Step>> testLane() async {
+  Future<List<_Step>> appTestSteps() async {
     final List<_Step> out = <_Step>[];
     final List<List<String>> batches = chunkByCommandLength(
       appTests.map((String t) => t.substring('fushi/'.length)).toList(),
@@ -751,109 +789,60 @@ Future<void> main(List<String> args) async {
         ),
       );
     }
-    for (final String p in packages) {
-      out.add(
-        await _timed(
-          'package tests (packages/$p)',
-          () => gate.run(
-            HeavyKind.test,
-            'packages/$p tests',
-            (HeavyStepJob? step) => _flutterTests(
-              flutter,
-              '$root/packages/$p',
-              const <String>[],
-              '$root/.codex-test/pre-push/pkg-$p',
-              concurrency,
-              step: step,
-            ),
-          ),
-        ),
-      );
-    }
-    if (due.contains(LocalGate.goldenTests)) {
-      out.add(
-        await _timed(
-          'golden tests (test/goldens)',
-          // golden-tests.yml runs on Windows and the reference images are
-          // that host's; another host has no verdict to give.
-          () => !Platform.isWindows
-              ? Future<(bool, String)>.value((
-                  true,
-                  'skipped: CI runs the goldens on Windows',
-                ))
-              : gate.run(
-                  HeavyKind.test,
-                  'golden tests',
-                  (HeavyStepJob? step) => _flutterTests(
-                    flutter,
-                    '$root/fushi',
-                    const <String>['test/goldens'],
-                    '$root/.codex-test/pre-push/goldens',
-                    concurrency,
-                    tags: 'golden',
-                    step: step,
-                  ),
-                ),
-        ),
-      );
-    }
-    if (due.contains(LocalGate.fsrsRustTests)) {
-      final _Step? step = await ciCommandGate(
-        LocalGate.fsrsRustTests,
-        'fushi_fsrs cargo tests (tool/rust_test.sh, quick profile)',
-      );
-      if (step != null) out.add(step);
-    }
-    if (js) {
-      out.add(
-        await _timed('JS behavior tests (test/js)', () async {
-          if (!Directory('$root/test/js/node_modules').existsSync()) {
-            final int install = await _stream('npm', <String>[
-              'install',
-            ], '$root/test/js');
-            if (install != 0) return (false, 'npm install exit $install');
-          }
-          final int code = await _stream('npm', <String>[
-            'test',
-          ], '$root/test/js');
-          return (code == 0, 'exit $code');
-        }),
-      );
-      out.add(
-        await _timed('browser-extension JS tests', () async {
-          final List<String> files =
-              Directory('$root/tools/browser-extension')
-                  .listSync()
-                  .whereType<File>()
-                  .map((File f) => f.uri.pathSegments.last)
-                  .where((String n) => n.endsWith('.test.js'))
-                  .toList()
-                ..sort();
-          final int code = await _stream('node', <String>[
-            '--test',
-            ...files,
-          ], '$root/tools/browser-extension');
-          return (code == 0, 'exit $code, ${files.length} files');
-        }),
-      );
-    }
     return out;
   }
 
-  steps.addAll(await cheapGates());
-  if (parallel) {
-    final List<List<_Step>> lanes = await Future.wait(<Future<List<_Step>>>[
-      testLane(),
-      analyzeLane(),
-    ]);
-    steps
-      ..addAll(lanes[0])
-      ..addAll(lanes[1]);
-  } else {
-    steps
-      ..addAll(await testLane())
-      ..addAll(await analyzeLane());
-  }
+  Future<List<_Step>> packageTestSteps() async => <_Step>[
+    for (final String p in packages)
+      await _timed(
+        'package tests (packages/$p)',
+        () => gate.run(
+          HeavyKind.test,
+          'packages/$p tests',
+          (HeavyStepJob? step) => _flutterTests(
+            flutter,
+            '$root/packages/$p',
+            const <String>[],
+            '$root/.codex-test/pre-push/pkg-$p',
+            concurrency,
+            step: step,
+          ),
+        ),
+      ),
+  ];
+
+  Future<List<_Step>> packageAnalyzeSteps() async => <_Step>[
+    for (final String p in analyzePackages)
+      await _timed(
+        'dart analyze (packages/$p)',
+        () => gate.run(HeavyKind.analyze, 'packages/$p analyze', (
+          HeavyStepJob? step,
+        ) async {
+          final int code = await _stream(
+            dart,
+            <String>['analyze'],
+            '$root/packages/$p',
+            step: step,
+          );
+          return (code == 0, 'exit $code');
+        }),
+      ),
+  ];
+
+  /// The one way a gate turns into steps.
+  Future<List<_Step>> runGate(LocalGate g) => switch (runOf(g)) {
+    GateRun.ciCommands => ciCommandGate(g),
+    GateRun.ciFlutterCommand => ciFlutterGate(g),
+    GateRun.ownTargets => switch (g) {
+      LocalGate.appTests => appTestSteps(),
+      LocalGate.packageTests => packageTestSteps(),
+      LocalGate.packageAnalyze => packageAnalyzeSteps(),
+      _ => throw StateError('$g picks its own targets but has no selection'),
+    },
+    GateRun.inSelection => throw StateError('$g is not a step'),
+  };
+
+  steps.addAll(await runGates(scheduled, parallel: parallel, run: runGate));
   _report(steps, gateNotes: gate.notes);
 }
 
@@ -943,8 +932,9 @@ Future<_TestAttempt> _testAttempt(
   );
 }
 
-/// Runs the tests of [files] (none: the package's whole test/) with the JSON
-/// reporter and applies the shared verdict rule. A run cut off on a stalled
+/// Runs the tests of [files] (none: the package's whole test/, or what
+/// [ciArgs] -- the arguments of a CI step's own `flutter test` -- select)
+/// with the JSON reporter and applies the shared verdict rule. A run cut off on a stalled
 /// suite load is retried once: the suites that had not finished when [files]
 /// names them, else the whole command.
 Future<(bool, String)> _flutterTests(
@@ -953,7 +943,7 @@ Future<(bool, String)> _flutterTests(
   List<String> files,
   String logBase,
   int concurrency, {
-  String? tags,
+  List<String>? ciArgs,
   HeavyStepJob? step,
 }) async {
   Directory(File(logBase).parent.path).createSync(recursive: true);
@@ -963,8 +953,9 @@ Future<(bool, String)> _flutterTests(
     '--no-pub',
     '--reporter',
     'json',
-    if (tags == null) ...<String>['--exclude-tags', 'golden'],
-    if (tags != null) ...<String>['--tags', tags],
+    // The goldens are a gate of their own (the CI step's arguments select
+    // them); everything else leaves them out, as CI's test jobs do.
+    ...ciArgs ?? const <String>['--exclude-tags', 'golden'],
     // The default is one flutter_tester per core (a dozen+ on the agents'
     // 16-core machine, 150-450 MB each); 4 keeps a run near 2 GB.
     '--concurrency=$concurrency',
@@ -1042,11 +1033,13 @@ Future<Process> _spawn(
   String cwd,
   HeavyStepJob? step, {
   ProcessStartMode mode = ProcessStartMode.normal,
+  Map<String, String>? env,
 }) async {
   final Process p = await Process.start(
     exe,
     args,
     workingDirectory: cwd,
+    environment: env,
     runInShell: Platform.isWindows,
     mode: mode,
   );
@@ -1059,8 +1052,16 @@ Future<int> _stream(
   List<String> args,
   String cwd, {
   HeavyStepJob? step,
+  Map<String, String>? env,
 }) async => _budget.run(
-  await _spawn(exe, args, cwd, step, mode: ProcessStartMode.inheritStdio),
+  await _spawn(
+    exe,
+    args,
+    cwd,
+    step,
+    mode: ProcessStartMode.inheritStdio,
+    env: env,
+  ),
 );
 
 /// The commit this branch forked from [base] (default upstream/develop, else

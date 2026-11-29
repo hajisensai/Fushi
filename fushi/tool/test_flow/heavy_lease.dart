@@ -1591,6 +1591,15 @@ class HeavyStepJob {
   /// Puts the process [pid] -- and everything it starts from now on -- into
   /// this job. False when the OS refused (the process already ended, or the
   /// job is closed): it then stays in the tool's job.
+  ///
+  /// The caller starts the process first and adopts it next, so a child the
+  /// process starts in between (cmd.exe starting the real command when the
+  /// caller runs it through a shell) is in the tool's job only: outside this
+  /// step's ceiling and not ended by [close]. The window is the few
+  /// milliseconds between the two calls (test/tools/heavy_step_job_test.dart
+  /// measures the usual case: the shell's child lands in the step's job).
+  /// What slips through is still inside the tool's job ([joinHeavyJob]): its
+  /// memory counts against the tool-wide ceiling and it dies with the tool.
   bool adopt(int pid) {
     if (_handle == 0) return false;
     final int process = _openProcess(

@@ -1,6 +1,7 @@
 // Reads what tool/pre_push_check.dart needs out of .github/workflows/*.yml:
 // which workflows run on every push to a pull request, for which changed
-// paths, and which jobs / `run:` steps they have.
+// paths, which jobs / `run:` steps they have, and for each step where and
+// under which shell / environment / condition its script runs.
 //
 // The workflows are the single source: pre_push_check decides whether a
 // local gate runs by asking the workflow's own `paths` filter, and
@@ -14,13 +15,36 @@ import 'dart:io';
 
 /// One `run:` step of a job.
 class CiStep {
-  const CiStep(this.name, this.script);
+  const CiStep(
+    this.name,
+    this.script, {
+    this.workingDirectory,
+    this.shell,
+    this.condition,
+    this.env = const <String, String>{},
+  });
 
   /// The step's `name:`, or `run: <first line>` for an unnamed one.
   final String name;
 
   /// The script's lines (comments and blank lines left out).
   final List<String> script;
+
+  /// Where the script runs, relative to the repository root: the step's
+  /// `working-directory:`, else the job's / the workflow's
+  /// `defaults.run.working-directory`; null for the root.
+  final String? workingDirectory;
+
+  /// The step's `shell:`, else the job's / the workflow's default; null for
+  /// the runner's own default.
+  final String? shell;
+
+  /// The step's `if:`; null when it always runs.
+  final String? condition;
+
+  /// The environment the script sees on top of the runner's: the
+  /// workflow's, the job's and the step's `env:`, the later one winning.
+  final Map<String, String> env;
 
   /// The commands of a script that is nothing but commands: its lines
   /// without the shell options line (`set -euo pipefail`).
@@ -32,9 +56,13 @@ class CiStep {
 
 /// One job of a workflow.
 class CiJob {
-  const CiJob(this.id, this.steps);
+  const CiJob(this.id, this.steps, {this.runsOn});
 
   final String id;
+
+  /// The job's `runs-on:` as written (`windows-latest`, `${{ matrix.os }}`);
+  /// null for a job that calls another workflow.
+  final String? runsOn;
 
   /// Its `run:` steps in order (`uses:` steps set things up and check
   /// nothing by themselves).
@@ -189,6 +217,63 @@ List<String> _list(List<String> lines, int at) {
   ];
 }
 
+/// A `KEY: value` map: the lines of the block under `lines[at]` that are one
+/// level deeper than it.
+Map<String, String> _map(List<String> lines, int at) {
+  final List<String> body = _block(lines, at);
+  if (body.isEmpty) return const <String, String>{};
+  final int indent = _indent(body.first);
+  return <String, String>{
+    for (final String line in body)
+      if (_indent(line) == indent && line.contains(':'))
+        line.substring(0, line.indexOf(':')).trim(): _unquote(
+          line.substring(line.indexOf(':') + 1),
+        ),
+  };
+}
+
+/// What a scope (the workflow, a job) hands down to its `run:` steps: its
+/// `env:` and its `defaults.run`.
+class _RunScope {
+  const _RunScope({
+    this.env = const <String, String>{},
+    this.shell,
+    this.workingDirectory,
+  });
+
+  final Map<String, String> env;
+  final String? shell;
+  final String? workingDirectory;
+
+  /// This scope with what [inner] (the scope inside it) says on top.
+  _RunScope over(_RunScope inner) => _RunScope(
+    env: <String, String>{...env, ...inner.env},
+    shell: inner.shell ?? shell,
+    workingDirectory: inner.workingDirectory ?? workingDirectory,
+  );
+}
+
+/// The scope a block's own keys (at [indent]) declare.
+_RunScope _scopeOf(List<String> lines, int indent) {
+  Map<String, String> env = const <String, String>{};
+  String? shell;
+  String? workingDirectory;
+  final String pad = ' ' * indent;
+  for (int i = 0; i < lines.length; i++) {
+    if (_blank(lines[i]) || _indent(lines[i]) != indent) continue;
+    if (lines[i].startsWith('${pad}env:')) env = _map(lines, i);
+    if (lines[i].startsWith('${pad}defaults:')) {
+      final List<String> body = _block(lines, i);
+      final int run = body.indexWhere((String l) => l.trim() == 'run:');
+      if (run < 0) continue;
+      final Map<String, String> defaults = _map(body, run);
+      shell = defaults['shell'];
+      workingDirectory = defaults['working-directory'];
+    }
+  }
+  return _RunScope(env: env, shell: shell, workingDirectory: workingDirectory);
+}
+
 /// Parses one workflow's text. Throws [FormatException] for a shape this
 /// reader does not know (a trigger whose `paths:` alias has no anchor).
 CiWorkflow parseCiWorkflow(String file, String text) {
@@ -235,13 +320,26 @@ CiWorkflow parseCiWorkflow(String file, String text) {
   final List<CiJob> jobs = <CiJob>[];
   final int jobsAt = lines.indexWhere((String l) => l.startsWith('jobs:'));
   if (jobsAt >= 0) {
+    final _RunScope workflowScope = _scopeOf(lines, 0);
     final List<String> body = _block(lines, jobsAt);
     for (int i = 0; i < body.length; i++) {
       final RegExpMatch? job = RegExp(
         r'^  ([A-Za-z0-9_-]+):\s*(#.*)?$',
       ).firstMatch(body[i]);
       if (job == null) continue;
-      jobs.add(CiJob(job.group(1)!, _steps(_block(body, i))));
+      final List<String> jobBody = _block(body, i);
+      final int runsOn = jobBody.indexWhere(
+        (String l) => l.startsWith('    runs-on:'),
+      );
+      jobs.add(
+        CiJob(
+          job.group(1)!,
+          _steps(jobBody, workflowScope.over(_scopeOf(jobBody, 4))),
+          runsOn: runsOn < 0
+              ? null
+              : _unquote(jobBody[runsOn].substring('    runs-on:'.length)),
+        ),
+      );
     }
   }
   return CiWorkflow(
@@ -254,7 +352,7 @@ CiWorkflow parseCiWorkflow(String file, String text) {
   );
 }
 
-List<CiStep> _steps(List<String> job) {
+List<CiStep> _steps(List<String> job, _RunScope scope) {
   final int stepsAt = job.indexWhere(
     (String l) => RegExp(r'^    steps:\s*$').hasMatch(l),
   );
@@ -283,10 +381,20 @@ List<CiStep> _steps(List<String> job) {
     ];
     String? name;
     List<String>? script;
+    String? condition;
+    String? shell;
+    String? workingDirectory;
+    Map<String, String> env = const <String, String>{};
     for (int j = 0; j < step.length; j++) {
       if (_indent(step[j]) != dash + 2) continue;
       final String key = step[j].trim();
       if (key.startsWith('name:')) name = _unquote(key.substring(5));
+      if (key.startsWith('if:')) condition = _unquote(key.substring(3));
+      if (key.startsWith('shell:')) shell = _unquote(key.substring(6));
+      if (key.startsWith('working-directory:')) {
+        workingDirectory = _unquote(key.substring(18));
+      }
+      if (key.startsWith('env:')) env = _map(step, j);
       if (key.startsWith('run:')) {
         final String inline = key.substring(4).trim();
         script = RegExp(r'^[|>][+-]?$').hasMatch(inline)
@@ -295,7 +403,19 @@ List<CiStep> _steps(List<String> job) {
       }
     }
     if (script != null) {
-      out.add(CiStep(name ?? 'run: ${script.firstOrNull ?? ''}', script));
+      final _RunScope own = scope.over(
+        _RunScope(env: env, shell: shell, workingDirectory: workingDirectory),
+      );
+      out.add(
+        CiStep(
+          name ?? 'run: ${script.firstOrNull ?? ''}',
+          script,
+          workingDirectory: own.workingDirectory,
+          shell: own.shell,
+          condition: condition,
+          env: own.env,
+        ),
+      );
     }
   }
   return out;

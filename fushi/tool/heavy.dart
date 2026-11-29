@@ -562,7 +562,7 @@ Future<void> main(List<String> args) async {
             'heavy: $label still running after $maxMinutes min; '
             'killing it',
           );
-          _killTree(p);
+          killProcessTree(p.pid);
         });
   // The lease's guard (heavy_lease.dart HeavyLeaseGuard) found the run lost:
   // the caller went while it runs (nobody reads the result) -- watched with
@@ -581,7 +581,7 @@ Future<void> main(List<String> args) async {
       case HeavyLeaseLoss.idle:
         idleCut = true;
     }
-    _killTree(p);
+    killProcessTree(p.pid);
   };
   // A test run is followed through the runner's own JSON events
   // (`--file-reporter`, next to whatever reporter the caller asked for): when
@@ -633,7 +633,7 @@ Future<void> main(List<String> args) async {
                 'heavy: $label: '
                 '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
               );
-              _killTree(p);
+              killProcessTree(p.pid);
             },
             cpuTime: job?.cpuTime,
           );
@@ -972,7 +972,7 @@ class _DistAttempt implements HeavyOffloadAttempt {
               '$maxMinutes min limit; killing it (the remote run may go on '
               'until its own timeout)',
             );
-            _killTree(p);
+            killProcessTree(p.pid);
           });
     bool callerLeft = false;
     final Timer? watch = !caller.watching
@@ -1067,14 +1067,6 @@ Future<int> _gradleConfig(String checkout) async {
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $flutter: ${e.message}');
     return 127;
-  }
-}
-
-void _killTree(Process p) {
-  if (Platform.isWindows) {
-    Process.runSync('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-  } else {
-    p.kill(ProcessSignal.sigkill);
   }
 }
 

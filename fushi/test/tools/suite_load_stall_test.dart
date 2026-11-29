@@ -389,4 +389,61 @@ void main() {
       contains('not retried a second time'),
     );
   });
+
+  // 2026-11-29：杀进程树曾有四份实现（heavy、dist 的本机 worker、dist 的准备步骤、
+  // 这里），POSIX 上三份只杀根进程。现在工具只有 killProcessTree 一份。
+  group('killProcessTree 是 fushi/tool 下杀进程树的唯一实现', () {
+    test('别处不再自己调 taskkill / 发 SIGKILL', () {
+      final List<String> own = <String>[];
+      for (final File f
+          in Directory('tool')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))) {
+        final String path = f.path.replaceAll(r'\', '/');
+        if (path.endsWith('test_flow/suite_load_stall.dart')) continue;
+        final String code = f.readAsStringSync().replaceAll(
+          RegExp(r'(^|\s)//.*$', multiLine: true),
+          '',
+        );
+        if (RegExp(r'''['"]taskkill(\.exe)?['"]''').hasMatch(code) ||
+            code.contains('ProcessSignal.sigkill')) {
+          own.add(path);
+        }
+      }
+      expect(
+        own,
+        isEmpty,
+        reason:
+            '这些文件自己杀进程：改用 test_flow/suite_load_stall.dart 的 killProcessTree',
+      );
+    });
+
+    test('真的把整棵树收掉：外壳连同它起的子进程', () async {
+      // 外壳起一个睡 60 秒的子进程；杀外壳的 pid，子进程也得没。
+      final Process shell = Platform.isWindows
+          ? await Process.start('cmd.exe', <String>[
+              '/c',
+              'ping -n 60 127.0.0.1 > NUL',
+            ])
+          : await Process.start('sh', <String>['-c', 'sleep 60; true']);
+      addTearDown(() => shell.kill(ProcessSignal.sigkill));
+      List<int> children() => <int>[
+        for (final (int pid, int parent) in processTable())
+          if (parent == shell.pid) pid,
+      ];
+      List<int> before = children();
+      for (int i = 0; i < 50 && before.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        before = children();
+      }
+      expect(before, isNotEmpty, reason: '外壳的子进程没起来');
+      expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
+      await shell.exitCode.timeout(const Duration(seconds: 20));
+      final Set<int> alive = <int>{
+        for (final (int pid, int _) in processTable()) pid,
+      };
+      expect(alive.intersection(before.toSet()), isEmpty);
+    });
+  });
 }
