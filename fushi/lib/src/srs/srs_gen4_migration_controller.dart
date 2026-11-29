@@ -128,7 +128,7 @@ class SrsGen4MigrationController extends ChangeNotifier {
   bool get cancelRequested => _cancelRequested;
 
   /// 现在能开始一次迁移：没在跑、主库开着。关库开始之后（关库前的静默已经等过 / 正在等这个控制器）不再开始：不然
-  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前也不能开始（主库的 profile 表还读不了）。
+  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前（主库还没开好）也不能开始。
   bool get canStart =>
       _phase != SrsGen4MigrationPhase.running && _databaseOpen();
 
