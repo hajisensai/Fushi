@@ -5,7 +5,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_gates.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ai/agent/ai_agent_skills.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';

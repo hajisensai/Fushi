@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart'
     show GalAttachedTextStatus;
@@ -89,7 +88,6 @@ class _FakeHost implements GameCtlHost {
   bool isWindows = true;
   bool gamesModuleEnabled = true;
   bool readonly = false;
-  @override
   List<GalgameEntry> games = <GalgameEntry>[_game('g1')];
   GameCtlSessionSnapshot snap = const GameCtlSessionSnapshot(
     state: GalHookSessionState(),
@@ -653,12 +651,23 @@ void main() {
       expect(host.calls, isEmpty);
     });
 
-    test('游戏模块关闭 422', () async {
+    test('游戏模块关闭 422；只读状态拒绝启动', () async {
       final _FakeHost off = _FakeHost()..gamesModuleEnabled = false;
       await expectLater(
         _call(_gameRoutes(off), 'GET', '/api/admin/game/games'),
         _status(422),
       );
+      final _FakeHost ro = _FakeHost()..readonly = true;
+      await expectLater(
+        _call(
+          _gameRoutes(ro),
+          'POST',
+          '/api/admin/game/launch',
+          body: {'id': 'g1'},
+        ),
+        _status(422),
+      );
+      expect(ro.calls, isEmpty);
     });
   });
 

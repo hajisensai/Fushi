@@ -7,7 +7,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
-import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show StreamVideoUrlImporter;
