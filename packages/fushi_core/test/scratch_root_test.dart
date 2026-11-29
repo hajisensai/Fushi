@@ -61,20 +61,20 @@ void main() {
           'HOME': '/home/a',
           'XDG_RUNTIME_DIR': '/run/user/1000',
         }),
-        '/x/cache/fushi/scratch',
+        '/x/cache/fushi_scratch',
       );
       expect(
         linuxScratchRootPath(const <String, String>{
           'HOME': '/home/a',
           'XDG_RUNTIME_DIR': '/run/user/1000',
         }),
-        '/home/a/.cache/fushi/scratch',
+        '/home/a/.cache/fushi_scratch',
       );
       expect(
         linuxScratchRootPath(const <String, String>{
           'XDG_RUNTIME_DIR': '/run/user/1000',
         }),
-        '/run/user/1000/fushi/scratch',
+        '/run/user/1000/fushi_scratch',
       );
     });
 
@@ -84,7 +84,7 @@ void main() {
           'XDG_CACHE_HOME': 'relative/cache',
           'HOME': '/home/a',
         }),
-        '/home/a/.cache/fushi/scratch',
+        '/home/a/.cache/fushi_scratch',
       );
     });
 

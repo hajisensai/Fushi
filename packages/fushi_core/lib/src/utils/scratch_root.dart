@@ -8,7 +8,7 @@
 /// - **Windows / macOS**：系统临时目录（`%TEMP%` / `$TMPDIR`，本来就按用户分）下的
 ///   独占子目录 `fushi_scratch`。
 /// - **Linux**：`/tmp` 是所有用户共用的，名字可预测的目录会被别的用户抢先建好（或建成
-///   符号链接），所以不放那里，放用户自己的缓存目录 `$XDG_CACHE_HOME/fushi/scratch`
+///   符号链接），所以不放那里，放用户自己的缓存目录 `$XDG_CACHE_HOME/fushi_scratch`
 ///   （缺省 `~/.cache`），建的时候收成 0700（[linuxScratchRootPath]）。
 /// - **移动端**（iOS / Android）：系统临时目录本身。它已经在 app 沙盒里（iOS
 ///   `<沙盒>/tmp`、Android `code_cache`），由系统托管，不另套一层。
@@ -117,6 +117,11 @@ Directory systemTempRootDirectory() => Directory.systemTemp;
 /// 只认绝对路径（XDG 规范：相对路径的值无效）。`XDG_RUNTIME_DIR` 排在最后：它是内存
 /// 盘、通常只有内存的一成大，装不下整卷漫画 / apkg 解包。三个都没有就抛——退回 `/tmp`
 /// 下的固定名等于把抢建的口子重新打开。
+///
+/// 名字是 `fushi_scratch`，**不能是 `<缓存目录>/fushi/…`**：`path_provider_linux` 的
+/// `getApplicationCacheDirectory()` 在 `<缓存目录>/<application id>` 还不存在时，退回
+/// 「以可执行文件名命名、且已经存在」的 `<缓存目录>/fushi`。专属临时根若建在那里，
+/// 应用缓存根（`StorageRootId.appCache`）就会落到它的父目录，两个根互相嵌套。
 String linuxScratchRootPath(Map<String, String> environment) {
   String? absolute(String name) {
     final String value = environment[name] ?? '';
@@ -134,7 +139,7 @@ String linuxScratchRootPath(Map<String, String> environment) {
       'XDG_RUNTIME_DIR is an absolute path',
     );
   }
-  return p.posix.join(cache, 'fushi', 'scratch');
+  return p.posix.join(cache, 'fushi_scratch');
 }
 
 /// 专属临时根的路径（见库注释）。不碰盘、不保证存在：只要路径、自己在后台做 IO 的

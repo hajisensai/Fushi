@@ -78,9 +78,7 @@ class StorageUsageService {
       resolveStorageCacheRoots(
         platform: Platform.isIOS || Platform.isAndroid
             ? StorageCacheRootPlatform.sandboxedMobile
-            : Platform.isMacOS
-            ? StorageCacheRootPlatform.macOS
-            : StorageCacheRootPlatform.windowsOrLinux,
+            : StorageCacheRootPlatform.desktop,
         tempRoot: AppPaths.tempRootDirectory,
         scratchRoot: scratchRootDirectory,
         appCacheRoot: AppPaths.appCacheRootDirectory,
@@ -193,16 +191,13 @@ class BundledComponentUsage {
   final String path;
 }
 
-/// [resolveStorageCacheRoots] 按平台分的三种情况。
+/// [resolveStorageCacheRoots] 按平台分的两种情况。
 enum StorageCacheRootPlatform {
   /// iOS / Android：临时与缓存目录都在 app 沙盒内。
   sandboxedMobile,
 
-  /// macOS（未沙盒）。
-  macOS,
-
-  /// Windows / Linux。
-  windowsOrLinux,
+  /// Windows / macOS（未沙盒）/ Linux：系统临时目录全用户或全系统共享。
+  desktop,
 }
 
 /// BUG-1905：存储页「缓存与临时文件」要整根统计的根。
@@ -219,14 +214,19 @@ enum StorageCacheRootPlatform {
 ///   `case .temp: return .cachesDirectory`），专属临时根是 `<沙盒>/tmp`（Dart 的
 ///   `TMPDIR`），两个不同、都要算；Android 上也是两个目录（`path_provider` 给 `cache`，
 ///   Dart 的系统临时目录是 `code_cache`，BUG-827），同样都算。
-/// * **macOS**：发布版已去沙盒，`path_provider` 的临时目录是**全用户共享**的
-///   `~/Library/Caches`（反馈 UjgERnk4jd：别的 app 的缓存被算进 Fushi 且可删），不能算；
-///   [appCacheRoot]（`~/Library/Caches/<bundle id>`）只属于本 app，算。
-/// * **Windows / Linux**：应用缓存目录（`%LOCALAPPDATA%\Fushi`）里还有崩溃转储、更新
-///   安装包这些不是纯缓存的东西，不整根统计，只算专属临时根。
+/// * **桌面（Windows / macOS / Linux）**：系统临时目录是共享的（macOS 发布版已去沙盒，
+///   `path_provider` 的临时目录是**全用户共享**的 `~/Library/Caches`，反馈 UjgERnk4jd：
+///   别的 app 的缓存被算进 Fushi 且可删），不能算；[appCacheRoot]
+///   （`getApplicationCacheDirectory()`：`~/Library/Caches/<bundle id>`、
+///   `%LOCALAPPDATA%\<公司>\<产品>`、`$XDG_CACHE_HOME/<application id>`）只属于本
+///   app，算。它就是登记表里的 `StorageRootId.appCache`（`wholeRootIsCache`：根下登记
+///   的区域只能是缓存），统计口径与登记表同一个判据，不按平台另立例外。Windows 的崩溃
+///   转储（`%LOCALAPPDATA%\Fushi\crashdumps`）与 WebView2 配置目录是它的兄弟目录、不在
+///   根下；Windows 的更新包在平台 support 根下（`AppStorageArea.updateDownloads`）。
 ///
 /// 回调只解析当前平台要用的那几个（`getApplicationCacheDirectory()` 会顺手建目录，不该
-/// 在用不到它的平台上被调用）。结果已去重。
+/// 在用不到它的平台上被调用）。结果已去重；两个根互相嵌套直接抛：外层根会把内层根当成
+/// 一个可随「清除全部缓存」删掉的散件，连同里面在用的进程会话。
 Future<List<Directory>> resolveStorageCacheRoots({
   required StorageCacheRootPlatform platform,
   required Future<Directory> Function() tempRoot,
@@ -234,8 +234,7 @@ Future<List<Directory>> resolveStorageCacheRoots({
   required Future<Directory> Function() appCacheRoot,
 }) async {
   final List<Directory> roots = switch (platform) {
-    StorageCacheRootPlatform.windowsOrLinux => <Directory>[scratchRoot()],
-    StorageCacheRootPlatform.macOS => <Directory>[
+    StorageCacheRootPlatform.desktop => <Directory>[
       await appCacheRoot(),
       scratchRoot(),
     ],
@@ -245,8 +244,18 @@ Future<List<Directory>> resolveStorageCacheRoots({
     ],
   };
   final Set<String> seen = <String>{};
-  return <Directory>[
+  final List<Directory> distinct = <Directory>[
     for (final Directory root in roots)
       if (seen.add(p.canonicalize(root.path))) root,
   ];
+  for (final Directory outer in distinct) {
+    for (final Directory inner in distinct) {
+      if (p.isWithin(p.canonicalize(outer.path), p.canonicalize(inner.path))) {
+        throw StateError(
+          'storage cache roots overlap: ${inner.path} is inside ${outer.path}',
+        );
+      }
+    }
+  }
+  return distinct;
 }
