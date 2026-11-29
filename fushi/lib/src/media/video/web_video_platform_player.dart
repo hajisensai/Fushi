@@ -11,9 +11,9 @@
 //
 // 乐观状态与上报的冲突用**确定的在途状态**裁决，不用计时器：
 // · seek 发出后到「落地」之前，上报里的旧位置不回灌（Netflix 的 seek 要 1–2 s 才落地，旧做法
-//   250 ms 后就把进度条拽回原处）。落地 = 上报位置进入目标的容差（[kWebVideoSeekLandingTolerance]）
-//   或收到这次 seek 的回执（[applySeekDone]，成败都算结束；失败记日志）；命令根本没发出去
-//   （glue 返回 no-video / no-player / null）立即结束。换了视频（videoKey 变）也结束。
+//   250 ms 后就把进度条拽回原处）。落地只认这次 seek 的回执（[applySeekDone]：<video> 的 seeked
+//   事件 / Netflix 桥收敛或超时，成败都算结束；失败记日志），不拿上报位置离目标多近去猜；命令
+//   根本没发出去（glue 返回 no-video / no-player / null）立即结束。换了视频（videoKey 变）也结束。
 // · play / pause 同理：在途期间上报的反向播放态不回灌，上报与目标一致即结束；命令没发出去或页面
 //   回报失败（[applyCommandFailed]）立即结束。
 import 'dart:async';
@@ -29,9 +29,6 @@ import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-/// 上报位置离 seek 目标（按在途期间的播放外推）多近算「已落地」。
-const Duration kWebVideoSeekLandingTolerance = Duration(milliseconds: 1500);
 
 /// 离最近一次权威位置（上报 / seek 目标 / 播放态切换）最多外推多远（墙钟）。上报周期
 /// ~250 ms，正常播放时外推从不超过它；超过 = 页面没在报新位置（卡住 / 节流 / seek 没落地），
@@ -161,12 +158,6 @@ class WebVideoPlatformPlayer extends PlatformPlayer
         _pageFrameCaptureSupported || (s.hasVideo && surfaceCapture != null);
     final Duration reported = Duration(milliseconds: s.positionMs ?? 0);
     final Duration duration = Duration(milliseconds: s.durationMs ?? 0);
-    if (_seekLedger.inFlight) {
-      final Duration expected = _extrapolatedPosition();
-      if ((reported - expected).abs() <= kWebVideoSeekLandingTolerance) {
-        _seekLedger.landedAt(reported.inMilliseconds);
-      }
-    }
     if (!_seekLedger.inFlight) {
       _anchor = reported;
       _sinceAnchor

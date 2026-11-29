@@ -9,8 +9,8 @@ import 'package:fushi/src/media/video/seek_tracker.dart';
 /// 在途记录（最后一次 [begin]）。它只有 [_end] 一个出口，每个出口都对应页面的一个真实
 /// 事实，没有时间寿命：
 ///
+/// - [begin]：下一条命令顶替了它（glue 只执行最后一条）；
 /// - [done]：glue 的 seek 回执（成败都算收场）；
-/// - [landedAt]：页面上报的位置已经到了目标（由调用方按自己的时钟判定）；
 /// - [notSent]：命令没能交给页面；
 /// - [abort]：这条 seek 所在的视频 / 文档 / 渲染进程没了（换集、整页重载、进程死亡），
 ///   回执不会再来。
@@ -37,8 +37,10 @@ class WebVideoSeekLedger implements SeekEventSource {
   int? get pendingTargetMs => _pendingId == null ? null : _pendingTargetMs;
 
   /// 登记一条即将发给页面的 seek，返回要随命令带过去的序号。上一条在途的被顶替
-  /// （glue 也只执行最后一条；[SeekTracker] 那边新的记录已顶替旧记录，不另发事件）。
+  /// （glue 也只执行最后一条），先按它的身份发一项顶替——每条命令恰好收场一次：新这条
+  /// 不带身份（回前台重建解码链的原地 seek）时，旧身份的在途记录不能没人收场。
   int begin(int targetMs) {
+    _end(SeekOutcome.superseded);
     final int id = ++_seq;
     _pendingId = id;
     _pendingTargetMs = targetMs;
@@ -49,29 +51,26 @@ class WebVideoSeekLedger implements SeekEventSource {
 
   /// 序号为 [id] 的命令没发出去。已被顶替的忽略。
   void notSent(int id) {
-    if (_pendingId == id) _end(landed: false);
+    if (_pendingId == id) _end(SeekOutcome.failed);
   }
 
   /// glue 的 seek 回执。[id] 为 null 是不带序号的旧 glue，算在途那一条的。
   void done({required int? id, required bool ok}) {
-    if (id == null || id == _pendingId) _end(landed: ok);
+    if (id == null || id == _pendingId) {
+      _end(ok ? SeekOutcome.landed : SeekOutcome.failed);
+    }
   }
 
-  /// 页面上报的位置已经到了在途 seek 的目标。
-  void landedAt(int positionMs) => _end(landed: true, positionMs: positionMs);
-
   /// 在途 seek 所在的视频 / 文档 / 渲染进程没了：它不会再有回执。
-  void abort() => _end(landed: false);
+  void abort() => _end(SeekOutcome.failed);
 
-  void _end({required bool landed, int? positionMs}) {
+  void _end(SeekOutcome outcome, {int? positionMs}) {
     if (_pendingId == null) return;
     _pendingId = null;
     final Object? tag = _pendingTag;
     _pendingTag = null;
     if (_events.isClosed) return;
-    _events.add(
-      SeekBackendEvent(landed: landed, tag: tag, positionMs: positionMs),
-    );
+    _events.add(SeekBackendEvent(outcome, tag: tag, positionMs: positionMs));
   }
 
   Future<void> dispose() async {

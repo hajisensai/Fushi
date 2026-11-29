@@ -22,13 +22,11 @@ class FakeSeekBackend implements SeekEventSource {
   void tagNextSeek(Object tag) => commands.add(tag);
 
   /// 回报 [tag] 那条命令落地了。
-  void land(Object? tag, {int? positionMs}) => _events.add(
-    SeekBackendEvent(landed: true, tag: tag, positionMs: positionMs),
-  );
+  void land(Object? tag, {int? positionMs}) =>
+      _events.add(SeekBackendEvent.landed(tag: tag, positionMs: positionMs));
 
   /// 回报 [tag] 那条命令没发生（被拒 / 媒体被换掉）。
-  void fail(Object? tag) =>
-      _events.add(SeekBackendEvent(landed: false, tag: tag));
+  void fail(Object? tag) => _events.add(SeekBackendEvent.failed(tag: tag));
 
   /// 一次不属于任何绝对 seek 的重新起播（载入、循环、相对 / 逐帧 seek）。
   void restartWithoutSeek({int? positionMs}) =>

@@ -10,7 +10,8 @@ import 'package:media_kit/native_seek.dart';
 ///
 /// 请求身份走 `NativePlayer.tagNextSeek`：紧接着的那次 `Player.seek` 在进入时同步认领，
 /// 这条命令的每个收场事件都带回同一个对象。没有对应命令的重新起播（载入、循环、相对 /
-/// 逐帧 seek）照样转成一项落地，[SeekBackendEvent.tag] 为 null。
+/// 逐帧 seek）照样转成一项落地，[SeekBackendEvent.tag] 为 null。被 libmpv 并进后一条
+/// seek 的命令转成一项顶替（每条命令恰好收场一次）。
 class NativeSeekEventSource implements SeekEventSource {
   NativeSeekEventSource(this._player);
 
@@ -19,7 +20,11 @@ class NativeSeekEventSource implements SeekEventSource {
   @override
   Stream<SeekBackendEvent> get seekEvents => _player.seekEvents.map(
     (NativeSeekEvent event) => SeekBackendEvent(
-      landed: event.phase == NativeSeekPhase.landed,
+      switch (event.phase) {
+        NativeSeekPhase.landed => SeekOutcome.landed,
+        NativeSeekPhase.failed => SeekOutcome.failed,
+        NativeSeekPhase.superseded => SeekOutcome.superseded,
+      },
       tag: event.tag,
       positionMs: event.positionMs,
     ),

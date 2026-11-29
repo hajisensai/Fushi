@@ -107,7 +107,7 @@ void main() {
       expect(platform.state.rate, 1.5);
     });
 
-    test('seek 在途：旧位置快照不回灌，落进容差 / 收到回执才接受上报', () async {
+    test('seek 在途：旧位置快照不回灌，只有回执才结束在途（不按位置离目标多近去猜）', () async {
       final WebVideoPlatformPlayer p = WebVideoPlatformPlayer(
         evaluate: (String s) async => s.contains('.seek(') ? 'bridge' : 'ok',
       );
@@ -118,9 +118,14 @@ void main() {
       p.applySnapshot(_state(pos: 10250, paused: true));
       expect(p.state.position, const Duration(seconds: 300));
       expect(p.debugSeekInFlight, isTrue);
-      // 落地：上报进入容差 → 结束在途，此后照常跟随上报。
+      // 上报已经到了目标附近，但回执没来：仍在途、不回灌（不按位置猜落地）。
       p.applySnapshot(_state(pos: 300400, paused: true));
+      expect(p.debugSeekInFlight, isTrue);
+      expect(p.state.position, const Duration(seconds: 300));
+      // 回执到：结束在途，此后照常跟随上报。
+      p.applySeekDone(const WebVideoSeekDone(ok: true, err: '', id: 1));
       expect(p.debugSeekInFlight, isFalse);
+      p.applySnapshot(_state(pos: 300400, paused: true));
       expect(p.state.position, const Duration(milliseconds: 300400));
       p.applySnapshot(_state(pos: 300900, paused: true));
       expect(p.state.position, const Duration(milliseconds: 300900));

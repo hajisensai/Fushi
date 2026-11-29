@@ -299,7 +299,12 @@ paused; it kept four separate tick-quota guards for that (BUG-179 / 378 / 796 /
 `NativeSeekPipeline` attributes the events: a restart settles a command only if
 a `MPV_EVENT_SEEK` came after that command's reply (several queued absolute
 seeks collapse into one; a restart between a reply and the next seek event
-still belongs to the previous seek). A rejected command, or a file replaced /
+still belongs to the previous seek). Every command is settled by exactly one
+event: when several queued absolute seeks collapse into one, the earlier ones
+are reported as `superseded` (oldest first) right before the restart of the one
+that ran, whether that later command was tagged or not (a progress-bar drag or
+the resume-from-background decode refresh sends untagged seeks; without this a
+tagged request merged into one of them would never be settled). A rejected command, or a file replaced /
 closed before the seek ran (`MPV_EVENT_START_FILE` / `MPV_EVENT_END_FILE`,
 dispose), is reported as failed. The landing position is read with a queued
 `time-pos` request after the restart, never a blocking `mpv_get_property` from

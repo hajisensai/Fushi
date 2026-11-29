@@ -18,7 +18,8 @@ import 'package:media_kit/native_seek.dart';
 /// 3. 连发多次 seek：最后那次的落地事件一定在它自己的命令被受理之后才来，中途不会
 ///    拿前一次 seek 的落地冒充（BUG-2731 / BUG-378）；
 /// 4. 没有文件时 seek：收到失败事件，而不是永远等不到（BUG-179）；
-/// 5. 载入文件本身的那次重启不带目标（恢复进度靠 `start` 选项，不靠 seek）。
+/// 5. 载入文件本身的那次重启不带目标（恢复进度靠 `start` 选项，不靠 seek）；
+/// 6. 每条绝对 seek 恰好收场一次：被合并进后一条（带不带身份都算）的报顶替。
 ///
 /// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
 String? _libmpvPath() {
@@ -217,6 +218,54 @@ void main() {
   );
 
   test(
+    'tagged seek followed by an untagged one: each command settles exactly once',
+    () async {
+      // 复审 must-fix：进度条拖动途中的直发 seek、回前台重建解码链都不带身份。libmpv
+      // 把排队的 seek 合并后只为最后一条发 RESTART；更早那条带身份的命令必须照样收场
+      // （顶替），否则 SeekTracker 里它的记录永远在途。
+      final _Probe probe = _Probe(Player());
+      try {
+        await probe.open(clip, paused: false);
+        for (int round = 0; round < 5; round++) {
+          probe.events.clear();
+          final Object tagged = Object();
+          probe.native.tagNextSeek(tagged);
+          final List<Future<void>> sent = <Future<void>>[
+            probe.player.seek(const Duration(seconds: 6)),
+            probe.player.seek(Duration(seconds: 18 + round)),
+          ];
+          final int last = (18 + round) * 1000;
+          expect(
+            await _waitFor(() => probe.landedAt(last).isNotEmpty),
+            isTrue,
+            reason: 'round $round events: ${probe.events}',
+          );
+          await Future.wait(sent);
+          final List<NativeSeekEvent> ofTagged = probe.events
+              .where((NativeSeekEvent e) => identical(e.tag, tagged))
+              .toList();
+          expect(
+            ofTagged,
+            hasLength(1),
+            reason: 'round $round: 带身份的那条恰好收场一次: ${probe.events}',
+          );
+          expect(
+            ofTagged.single.phase,
+            anyOf(NativeSeekPhase.landed, NativeSeekPhase.superseded),
+          );
+          expect(probe.landedAt(last).single.tag, isNull);
+        }
+      } finally {
+        await probe.dispose();
+      }
+    },
+    skip: libmpv == null
+        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
+        : false,
+    timeout: const Timeout(Duration(seconds: 120)),
+  );
+
+  test(
     'paused: a seek still lands (BUG-3488), position stays at the target',
     () async {
       final _Probe probe = _Probe(Player());
@@ -288,6 +337,21 @@ void main() {
               (NativeSeekEvent e) => e.phase == NativeSeekPhase.failed,
             ),
             isEmpty,
+          );
+          // 每条绝对 seek 恰好收场一次：被合并掉的报顶替，不会没有下文。
+          final List<int> settledSerials = <int>[
+            for (final NativeSeekEvent e in probe.events)
+              if (e.serial != null) e.serial!,
+          ];
+          expect(
+            settledSerials.toSet().length,
+            settledSerials.length,
+            reason: 'round $round: 一条命令收场了两次: ${probe.events}',
+          );
+          expect(
+            settledSerials,
+            hasLength(4),
+            reason: 'round $round: 四条命令各收场一次: ${probe.events}',
           );
         }
       } finally {

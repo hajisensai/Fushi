@@ -43,10 +43,13 @@ enum SeekOutcome {
   /// 后端确认播放已在新位置重新起来。
   landed,
 
-  /// 没发生：命令被拒、下发时抛错、媒体被换掉 / 关掉。
+  /// 没在目标落地、也不会再落地：命令被拒、下发时抛错、媒体被换掉 / 关掉，或后端把它
+  /// 并进了排在后面的一条**没人认领**的命令（[SeekBackendEvent.superseded]：没有别的
+  /// 在途记录会替它收场，消费者按此刻的可信位置重算）。
   failed,
 
-  /// 被更新的一次 seek 顶替，或追踪被整体清空（换片 / 销毁）。
+  /// 被 [SeekTracker.begin] 登记的新请求顶替（那次 seek 自己会收场），或追踪被整体
+  /// 清空（换片 / 销毁）。
   superseded,
 }
 
@@ -84,10 +87,24 @@ class SeekSettlement {
 
 /// 后端对一次 seek 的回报（[SeekEventSource.seekEvents] 的一项）。
 class SeekBackendEvent {
-  const SeekBackendEvent({required this.landed, this.tag, this.positionMs});
+  const SeekBackendEvent(this.outcome, {this.tag, this.positionMs});
 
-  /// true = 落地（新位置的帧已经显示）；false = 没发生（被拒 / 媒体被换掉）。
-  final bool landed;
+  /// 落地：新位置的帧已经显示。
+  const SeekBackendEvent.landed({this.tag, this.positionMs})
+    : outcome = SeekOutcome.landed;
+
+  /// 没发生：被拒 / 下发失败 / 媒体被换掉。
+  const SeekBackendEvent.failed({this.tag})
+    : outcome = SeekOutcome.failed,
+      positionMs = null;
+
+  /// 后端把这条命令并进了排在它后面的另一条 seek（带不带身份都算），它自己永远不会
+  /// 落地。
+  const SeekBackendEvent.superseded({this.tag})
+    : outcome = SeekOutcome.superseded,
+      positionMs = null;
+
+  final SeekOutcome outcome;
 
   /// 这条命令下发前经 [SeekEventSource.tagNextSeek] 交给后端的请求身份，原样带回。
   /// null = 这条命令没人认领（进度条拖动途中的直发 seek），或是一次不属于任何绝对
@@ -96,14 +113,20 @@ class SeekBackendEvent {
 
   /// 后端报的落点（落地且后端给了才有）。
   final int? positionMs;
+
+  bool get landed => outcome == SeekOutcome.landed;
+
+  @override
+  String toString() => 'SeekBackendEvent(${outcome.name}, $tag @$positionMs)';
 }
 
 /// 会回报 seek 收场的播放后端：libmpv（media_kit 补丁的 `NativePlayer.seekEvents`）、
 /// 网页 `<video>`（seek 回执）。没有这样一个后端的控制器不登记在途记录——没人能让它
 /// 收场。
 abstract interface class SeekEventSource {
-  /// 每条绝对 seek 恰好收场一次：落地或失败。同步送达。不属于任何绝对 seek 的重新
-  /// 起播也发一项落地（[SeekBackendEvent.tag] 为 null）。
+  /// 每条绝对 seek 恰好收场一次：落地、失败，或被排在它后面的另一条命令（带不带
+  /// 身份都算）顶替。同步送达。不属于任何绝对 seek 的重新起播也发一项落地
+  /// （[SeekBackendEvent.tag] 为 null）。
   Stream<SeekBackendEvent> get seekEvents;
 
   /// 把 [tag] 绑到**紧接着**发给本后端的那条 seek 命令上：它的收场事件原样带回。
@@ -157,6 +180,8 @@ class SeekTracker {
     final SeekRequest? request = _inFlight;
     if (request == null || !identical(request, event.tag)) return;
     if (!event.landed) {
+      // 被拒 / 媒体没了 / 被后端并进别的命令：都是「这条记录结束了、没有更新的记录
+      // 接手」（并进带身份的命令时，那条记录早已由 [begin] 顶替了这一条，走不到这里）。
       _settle(SeekOutcome.failed);
       return;
     }

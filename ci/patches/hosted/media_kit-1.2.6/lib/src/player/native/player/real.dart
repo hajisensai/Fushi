@@ -3133,6 +3133,10 @@ class NativePlayer extends PlatformPlayer {
   /// for the same position).
   /// * [NativeSeekPhase.failed]: the command was rejected, or the file was
   ///   replaced / closed before it ran.
+  /// * [NativeSeekPhase.superseded]: libmpv collapsed the command into a later
+  ///   seek queued behind it (tagged or not); emitted right before that later
+  ///   seek's restart is reported. Every absolute seek command is settled by
+  ///   exactly one event.
   Stream<NativeSeekEvent> get seekEvents => _seekEventController.stream;
 
   final StreamController<NativeSeekEvent> _seekEventController =
@@ -3158,7 +3162,14 @@ class NativePlayer extends PlatformPlayer {
   /// [getPropertyAsync]); the handler must not await it, the reply arrives on
   /// the very event loop it runs on.
   void _onPlaybackRestart() {
-    final command = _seekPipeline.restarted();
+    final restart = _seekPipeline.restarted();
+    // Every command is settled exactly once: the ones libmpv collapsed into
+    // this restart are void right now, before the landing below (which waits
+    // for a queued time-pos read).
+    for (final superseded in restart.superseded) {
+      _emitSeekEvent(superseded.event(NativeSeekPhase.superseded));
+    }
+    final command = restart.landed;
     if (disposed) return;
     _queuePropertyRead('time-pos').then((value) {
       final seconds = value == null ? null : double.tryParse(value);

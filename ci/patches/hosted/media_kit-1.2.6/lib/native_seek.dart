@@ -11,6 +11,12 @@ enum NativeSeekPhase {
   /// The seek never took place: libmpv rejected the command, or the file was
   /// replaced / closed before it ran.
   failed,
+
+  /// libmpv accepted the command but collapsed it into a later absolute seek
+  /// queued behind it: playback restarted at the later target, never at this
+  /// one. Emitted, oldest first, right before the event of the command that
+  /// actually landed (or the bare restart when that one was untracked).
+  superseded,
 }
 
 /// One entry of `NativePlayer.seekEvents`.
@@ -69,6 +75,19 @@ class NativeSeekCommand {
       );
 }
 
+/// What one `MPV_EVENT_PLAYBACK_RESTART` settled ([NativeSeekPipeline.restarted]).
+class NativeSeekRestart {
+  const NativeSeekRestart(this.superseded, this.landed);
+
+  /// Commands libmpv collapsed into the seek that restarted, oldest first: each
+  /// is settled as [NativeSeekPhase.superseded].
+  final List<NativeSeekCommand> superseded;
+
+  /// The command the restart belongs to; null when it was not a tracked
+  /// absolute seek (or that command was rejected / aborted already).
+  final NativeSeekCommand? landed;
+}
+
 /// Attributes libmpv's seek lifecycle events to the absolute `seek` commands
 /// sent on the same handle.
 ///
@@ -122,16 +141,29 @@ class NativeSeekPipeline {
     if (_accepted > _settled) _started = _accepted;
   }
 
-  /// `MPV_EVENT_PLAYBACK_RESTART`. Returns the command it settles, or null
-  /// when no tracked seek was in flight.
-  NativeSeekCommand? restarted() {
-    if (_started <= _settled) return null;
+  /// `MPV_EVENT_PLAYBACK_RESTART`. Settles every command up to the one the last
+  /// `MPV_EVENT_SEEK` covered, so each command is settled exactly once:
+  /// [NativeSeekRestart.superseded] holds the earlier commands libmpv collapsed
+  /// into it (oldest first), [NativeSeekRestart.landed] the command the restart
+  /// belongs to. Both empty / null when no tracked seek was in flight (start
+  /// of a file, a loop, a relative or frame-step seek).
+  NativeSeekRestart restarted() {
+    if (_started <= _settled)
+      return const NativeSeekRestart(<NativeSeekCommand>[], null);
     _settled = _started;
-    final NativeSeekCommand? command = _commands[_settled];
+    final NativeSeekCommand? landed = _commands[_settled];
+    final List<NativeSeekCommand> superseded =
+        <NativeSeekCommand>[
+          for (final NativeSeekCommand command in _commands.values)
+            if (command.serial < _settled) command,
+        ]..sort(
+          (NativeSeekCommand a, NativeSeekCommand b) =>
+              a.serial.compareTo(b.serial),
+        );
     _commands.removeWhere((int serial, NativeSeekCommand _) {
       return serial <= _settled;
     });
-    return command;
+    return NativeSeekRestart(superseded, landed);
   }
 
   /// The file was replaced or closed (`MPV_EVENT_START_FILE` /

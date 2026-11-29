@@ -248,7 +248,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
       _seeks.abandon(request);
       rethrow;
     }
-    _seeks.onBackendEvent(SeekBackendEvent(landed: true, tag: request));
+    _seeks.onBackendEvent(SeekBackendEvent.landed(tag: request));
     _sync();
   }
 

@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
+import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:media_kit/native_seek.dart';
 
 /// 架构重构 H4：「这次 seek 落地了没有」的唯一记账处。
@@ -39,7 +40,7 @@ void main() {
         fromMs: 9000,
       );
       t.onBackendEvent(
-        SeekBackendEvent(landed: true, tag: r, positionMs: 1480),
+        SeekBackendEvent.landed(tag: r, positionMs: 1480),
         rawPositionMs: 9000,
       );
       expect(t.inFlight, isNull);
@@ -66,10 +67,8 @@ void main() {
         targetMs: 18000,
         fromMs: 0,
       );
-      t.onBackendEvent(
-        SeekBackendEvent(landed: true, tag: first, positionMs: 6000),
-      );
-      t.onBackendEvent(SeekBackendEvent(landed: false, tag: first));
+      t.onBackendEvent(SeekBackendEvent.landed(tag: first, positionMs: 6000));
+      t.onBackendEvent(SeekBackendEvent.failed(tag: first));
       expect(t.inFlight, same(second));
     });
 
@@ -79,15 +78,9 @@ void main() {
       // 落地同理——目标毫秒数相同，但都不是这条记录的事件。
       final NativeSeekPipeline p = NativeSeekPipeline();
       final SeekTracker t = SeekTracker();
-      void feed(NativeSeekEvent? e, {required bool landed}) {
+      void feed(NativeSeekEvent? e) {
         if (e == null) return;
-        t.onBackendEvent(
-          SeekBackendEvent(
-            landed: landed,
-            tag: e.tag,
-            positionMs: e.positionMs,
-          ),
-        );
+        t.onBackendEvent(_backendEventOf(e));
       }
 
       final SeekRequest plain = t.begin(
@@ -96,7 +89,7 @@ void main() {
         fromMs: 1000,
       );
       final int serial = p.sent(5000, tag: plain);
-      feed(p.replied(serial, 0), landed: false);
+      feed(p.replied(serial, 0));
       final SeekRequest restore = t.begin(
         kind: SeekKind.restore,
         targetMs: 5000,
@@ -105,14 +98,12 @@ void main() {
       for (final NativeSeekEvent e in p.fileChanged()) {
         expect(e.targetMs, 5000);
         expect(e.tag, same(plain));
-        feed(e, landed: false);
+        feed(e);
       }
       expect(t.inFlight, same(restore));
       expect(t.isInFlight(SeekKind.restore), isTrue);
       // 旧 seek 迟到的落地（落点要排队读 time-pos 才发）。
-      t.onBackendEvent(
-        SeekBackendEvent(landed: true, tag: plain, positionMs: 5000),
-      );
+      t.onBackendEvent(SeekBackendEvent.landed(tag: plain, positionMs: 5000));
       expect(t.inFlight, same(restore));
     });
 
@@ -124,8 +115,8 @@ void main() {
         fromMs: null,
       );
       // 载入文件后的重新起播、没人认领的直发 seek：tag 为 null。
-      t.onBackendEvent(const SeekBackendEvent(landed: true, positionMs: 5000));
-      t.onBackendEvent(const SeekBackendEvent(landed: false));
+      t.onBackendEvent(const SeekBackendEvent.landed(positionMs: 5000));
+      t.onBackendEvent(const SeekBackendEvent.failed());
       expect(t.inFlight, same(restore));
       t.abandon(restore);
       expect(t.inFlight, isNull);
@@ -147,7 +138,7 @@ void main() {
       );
       t.abandon(first);
       expect(t.inFlightTargetMs, 2);
-      t.onBackendEvent(SeekBackendEvent(landed: false, tag: second));
+      t.onBackendEvent(SeekBackendEvent.failed(tag: second));
       expect(t.inFlight, isNull);
       final SeekRequest third = t.begin(
         kind: SeekKind.cue,
@@ -163,6 +154,36 @@ void main() {
         SeekOutcome.failed,
         SeekOutcome.superseded,
       ]);
+    });
+  });
+
+  group('WebVideoSeekLedger', () {
+    test('不带身份的 seek 顶替带身份的在途记录：旧身份先收场一次（复审 must-fix）', () async {
+      // 网页档上 refreshDecodeAfterResume 走 Player.seek，不带身份。
+      final WebVideoSeekLedger ledger = WebVideoSeekLedger();
+      final SeekTracker t = SeekTracker();
+      final List<SeekBackendEvent> events = <SeekBackendEvent>[];
+      ledger.seekEvents.listen((SeekBackendEvent e) {
+        events.add(e);
+        t.onBackendEvent(e);
+      });
+      final SeekRequest r = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 5000,
+        fromMs: 0,
+      );
+      ledger.tagNextSeek(r);
+      final int first = ledger.begin(5000);
+      final int second = ledger.begin(1234);
+      expect(events.single.outcome, SeekOutcome.superseded);
+      expect(events.single.tag, same(r));
+      expect(t.inFlight, isNull);
+      ledger.done(id: first, ok: true);
+      expect(events, hasLength(1), reason: '被顶替的那条的迟到回执不再收场');
+      ledger.done(id: second, ok: true);
+      expect(events.last.outcome, SeekOutcome.landed);
+      expect(events.last.tag, isNull);
+      await ledger.dispose();
     });
   });
 
@@ -205,8 +226,14 @@ void main() {
       final int s = p.sent(12000);
       expect(p.replied(s, 0), isNull);
       p.seekStarted();
-      expect(p.restarted()!.targetMs, 12000);
-      expect(p.restarted(), isNull, reason: '之后的重启（循环 / 相对 seek）不属于任何命令');
+      final NativeSeekRestart r = p.restarted();
+      expect(r.landed!.targetMs, 12000);
+      expect(r.superseded, isEmpty);
+      expect(
+        p.restarted().landed,
+        isNull,
+        reason: '之后的重启（循环 / 相对 seek）不属于任何命令',
+      );
     });
 
     test('受理之后、SEEK 之前到的 RESTART 属于上一次 seek', () {
@@ -217,12 +244,12 @@ void main() {
       final int b = p.sent(18000);
       p.replied(b, 0);
       // 上一次 seek 的重启：b 的 SEEK 事件还没来。
-      expect(p.restarted()!.serial, a);
+      expect(p.restarted().landed!.serial, a);
       p.seekStarted();
-      expect(p.restarted()!.serial, b);
+      expect(p.restarted().landed!.serial, b);
     });
 
-    test('排队的多条 seek 合并成一次：落地归最后受理的那条', () {
+    test('排队的多条 seek 合并成一次：落地归最后受理的那条，更早的各收场一次（顶替）', () {
       final NativeSeekPipeline p = NativeSeekPipeline();
       final int a = p.sent(6000);
       final int b = p.sent(18000);
@@ -231,7 +258,42 @@ void main() {
       p.replied(b, 0);
       p.replied(c, 0);
       p.seekStarted();
-      expect(p.restarted()!.serial, c);
+      final NativeSeekRestart r = p.restarted();
+      expect(r.landed!.serial, c);
+      expect(r.superseded.map((NativeSeekCommand x) => x.serial), <int>[a, b]);
+      expect(p.disposed(), isEmpty, reason: '每条命令恰好收场一次，不留尾巴');
+    });
+
+    test('带身份的 seek 被随后不带身份的 seek 合并：在途记录按顶替收场（复审 must-fix）', () {
+      // 进度条拖动途中的直发 seek、回前台重建解码链（refreshDecodeAfterResume）都不带
+      // 身份。libmpv 把排队的 seek 合并后只为最后一条发 RESTART：更早那条带身份的命令
+      // 若不单独收场，SeekTracker 里的记录永远在途（restore 不写进度、字幕钉在目标）。
+      final NativeSeekPipeline p = NativeSeekPipeline();
+      final SeekTracker t = SeekTracker();
+      final List<SeekSettlement> settled = <SeekSettlement>[];
+      t.settled.listen(settled.add);
+      final SeekRequest restore = t.begin(
+        kind: SeekKind.restore,
+        targetMs: 5000,
+        fromMs: null,
+      );
+      final int a = p.sent(5000, tag: restore);
+      expect(p.replied(a, 0), isNull);
+      final int b = p.sent(1234);
+      expect(p.replied(b, 0), isNull);
+      p.seekStarted();
+      final NativeSeekRestart r = p.restarted();
+      for (final NativeSeekCommand c in r.superseded) {
+        t.onBackendEvent(_backendEventOf(c.event(NativeSeekPhase.superseded)));
+      }
+      t.onBackendEvent(
+        _backendEventOf(
+          r.landed!.event(NativeSeekPhase.landed, positionMs: 1234),
+        ),
+      );
+      expect(t.inFlight, isNull);
+      expect(settled.single.request, same(restore));
+      expect(settled.single.outcome, SeekOutcome.failed);
     });
 
     test('被拒 / 换片 / 销毁：报失败', () {
@@ -249,10 +311,21 @@ void main() {
       final List<NativeSeekEvent> aborted = p.fileChanged();
       expect(aborted.single.targetMs, 7000);
       p.seekStarted();
-      expect(p.restarted(), isNull, reason: '换片后的重启不属于旧命令');
+      expect(p.restarted().landed, isNull, reason: '换片后的重启不属于旧命令');
 
       p.sent(9000);
       expect(p.disposed().single.targetMs, 9000);
     });
   });
 }
+
+/// libmpv 补丁事件 → [SeekBackendEvent]（与 `NativeSeekEventSource` 同一映射）。
+SeekBackendEvent _backendEventOf(NativeSeekEvent e) => SeekBackendEvent(
+  switch (e.phase) {
+    NativeSeekPhase.landed => SeekOutcome.landed,
+    NativeSeekPhase.failed => SeekOutcome.failed,
+    NativeSeekPhase.superseded => SeekOutcome.superseded,
+  },
+  tag: e.tag,
+  positionMs: e.positionMs,
+);
