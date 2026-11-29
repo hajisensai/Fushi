@@ -133,7 +133,17 @@ void main() {
       'exec sleep 120; fi\n'
       'exec "$real" "\$@"\n',
     );
-    Process.runSync(bash, <String>['-c', 'chmod +x "\$1"', '-', bin.path]);
+    // The file, not its directory: on Linux / macOS a `git` without the
+    // execute bit is skipped by the PATH lookup and the real git runs (the
+    // step then fails at once instead of hanging; red on develop's Linux
+    // shards since this test was added). Windows has no such bit.
+    final ProcessResult chmod = Process.runSync(bash, <String>[
+      '-c',
+      'chmod +x "\$1"',
+      '-',
+      '${bin.path}/git',
+    ]);
+    expect(chmod.exitCode, 0, reason: '${chmod.stderr}');
     final String binPath =
         '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path]).stdout}'
             .trim();

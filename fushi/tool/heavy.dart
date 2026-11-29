@@ -114,6 +114,8 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/suite_load_stall.dart';
+import 'test_flow/test_entry.dart';
 
 Future<void> main(List<String> args) async {
   if (args.contains('--status')) return _status();
@@ -150,12 +152,17 @@ Future<void> main(List<String> args) async {
   }
   final List<String> asTyped = withDefaultTestConcurrency(sdk.command);
   final HeavyNeed classified = classifyHeavyCommand(asTyped);
-  final _TestPlan? testPlan = classified.kind == HeavyKind.test
-      ? _testPlan(asTyped)
-      : null;
-  // What runs here: a flutter test whose files never reach dart:ui runs as
-  // `dart test` (one VM, no flutter_tools; heavy_budget.dart
-  // dartTestCommandFor). The other machines still get the command as typed.
+  final _TestPlan? testPlan;
+  try {
+    testPlan = classified.kind == HeavyKind.test ? _testPlan(asTyped) : null;
+  } on TestEntryMismatch catch (e) {
+    stderr.writeln('heavy: ${e.message}');
+    exit(64);
+  }
+  // What runs here: the command under the runner of the package it was
+  // started in (test_flow/test_entry.dart: by its pubspec, the same rule as
+  // the dist workers and CI). The other machines get the command as typed
+  // and apply that rule themselves.
   final List<String> command = testPlan?.local ?? asTyped;
   // A command whose executable is not there fails now, not after the queue
   // (test_flow/heavy_command_check.dart).
@@ -543,25 +550,9 @@ Future<void> main(List<String> args) async {
       cacheKey != null && via == null && !stdout.hasTerminal
       ? HeavyOutputTail()
       : null;
-  final Process p;
-  try {
-    p = await Process.start(
-      starts.executable,
-      command.skip(1).toList(),
-      workingDirectory: via?.cwd,
-      runInShell: Platform.isWindows,
-      // Through a junction: piped, to write its paths back as this checkout's.
-      mode: via == null && tail == null
-          ? ProcessStartMode.inheritStdio
-          : ProcessStartMode.normal,
-      environment: lease.childEnvironment,
-    );
-  } on ProcessException catch (e) {
-    closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
-    lease.release();
-    stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');
-    exit(127);
-  }
+  // The process of the current attempt (a test run cut off on a stalled
+  // suite load gets a second one, below).
+  late Process p;
   bool cut = false;
   final Timer? limit = maxMinutes <= 0
       ? null
@@ -571,7 +562,7 @@ Future<void> main(List<String> args) async {
             'heavy: $label still running after $maxMinutes min; '
             'killing it',
           );
-          _killTree(p);
+          killProcessTree(p.pid);
         });
   // The lease's guard (heavy_lease.dart HeavyLeaseGuard) found the run lost:
   // the caller went while it runs (nobody reads the result) -- watched with
@@ -590,25 +581,91 @@ Future<void> main(List<String> args) async {
       case HeavyLeaseLoss.idle:
         idleCut = true;
     }
-    _killTree(p);
+    killProcessTree(p.pid);
   };
-  final Future<void>? piped = via != null
-      ? forwardHeavyAnalyzeOutput(p, via)
-      : tail != null
-      ? Future.wait(<Future<void>>[
-          p.stdout.forEach((List<int> d) {
-            stdout.add(d);
-            tail.add(d);
-          }),
-          p.stderr.forEach((List<int> d) {
-            stderr.add(d);
-            tail.add(d);
-          }),
-        ])
-      : null;
-  if (tail != null) p.stdin.close();
-  final int exited = await p.exitCode;
-  await piped;
+  // A test run is followed through the runner's own JSON events
+  // (`--file-reporter`, next to whatever reporter the caller asked for): when
+  // no event comes for kSuiteLoadStallLimit while a suite is loading, the run
+  // is ended, the suite named, and the command run once more
+  // (test_flow/suite_load_stall.dart). Before, such a run held its slot until
+  // the 30-minute CPU-idle limit and nothing said which suite it was.
+  final bool watchLoad =
+      classified.kind == HeavyKind.test &&
+      typedTestRunnerOf(command) != null &&
+      loadsSuitesOneByOne(command) &&
+      !command.any((String a) => a.startsWith('--file-reporter'));
+  int exited = 0;
+  for (int attempt = 1; ; attempt++) {
+    final File? report = watchLoad
+        ? File('${heavyStateDir().path}/load-watch/$pid-$attempt.jsonl')
+        : null;
+    report?.parent.createSync(recursive: true);
+    try {
+      p = await Process.start(
+        starts.executable,
+        <String>[
+          ...command.skip(1),
+          if (report != null) ...<String>[
+            '--file-reporter',
+            'json:${report.path}',
+          ],
+        ],
+        workingDirectory: via?.cwd,
+        runInShell: Platform.isWindows,
+        // Through a junction: piped, to write its paths back as this
+        // checkout's.
+        mode: via == null && tail == null
+            ? ProcessStartMode.inheritStdio
+            : ProcessStartMode.normal,
+        environment: lease.childEnvironment,
+      );
+    } on ProcessException catch (e) {
+      closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
+      lease.release();
+      stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');
+      exit(127);
+    }
+    final SuiteLoadGuard? loadGuard = report == null
+        ? null
+        : SuiteLoadGuard(
+            onStall: (List<String> suites) {
+              stderr.writeln(
+                'heavy: $label: '
+                '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
+              );
+              killProcessTree(p.pid);
+            },
+            cpuTime: job?.cpuTime,
+          );
+    final JsonReportTail? follow = report == null
+        ? null
+        : (JsonReportTail(report, loadGuard!)..start());
+    final Future<void>? piped = via != null
+        ? forwardHeavyAnalyzeOutput(p, via)
+        : tail != null
+        ? Future.wait(<Future<void>>[
+            p.stdout.forEach((List<int> d) {
+              stdout.add(d);
+              tail.add(d);
+            }),
+            p.stderr.forEach((List<int> d) {
+              stderr.add(d);
+              tail.add(d);
+            }),
+          ])
+        : null;
+    if (tail != null) p.stdin.close();
+    exited = await p.exitCode;
+    await piped;
+    follow?.close();
+    if (loadGuard?.stalledSuites == null ||
+        attempt > 1 ||
+        cut ||
+        callerLeft ||
+        idleCut) {
+      break;
+    }
+  }
   limit?.cancel();
   ran.stop();
   // Ended by itself before the next check came: a command that failed
@@ -915,7 +972,7 @@ class _DistAttempt implements HeavyOffloadAttempt {
               '$maxMinutes min limit; killing it (the remote run may go on '
               'until its own timeout)',
             );
-            _killTree(p);
+            killProcessTree(p.pid);
           });
     bool callerLeft = false;
     final Timer? watch = !caller.watching
@@ -1010,14 +1067,6 @@ Future<int> _gradleConfig(String checkout) async {
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $flutter: ${e.message}');
     return 127;
-  }
-}
-
-void _killTree(Process p) {
-  if (Platform.isWindows) {
-    Process.runSync('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-  } else {
-    p.kill(ProcessSignal.sigkill);
   }
 }
 
@@ -1147,19 +1196,22 @@ void _status() {
 typedef _TestPlan = ({int bookMb, List<String> local});
 
 /// What a test [command] books (its import closure and tester count,
-/// heavy_budget.dart testBookMb) and the command that runs here: `dart test`
-/// when every target's closure stays off dart:ui, else [command] itself.
-/// Whole-directory runs, unreadable targets and a failing closure walk book
-/// the ceiling and run as typed.
+/// heavy_budget.dart testBookMb) and the command that runs here: [command]
+/// under the runner of the package it was started in (test_entry.dart
+/// testCommandFor, which throws [TestEntryMismatch] for a command that
+/// runner cannot take). Whole-directory runs, unreadable targets and a
+/// failing closure walk book the ceiling.
 _TestPlan _testPlan(List<String> command) {
   final List<String>? targets = testTargetsOf(command);
-  TestClosure? closure;
+  int? closureFiles;
   if (targets != null) {
     try {
-      closure = testClosureOf(
+      // v3: v2 files carry the `dart:ui` pseudo edge of the removed
+      // closure-decides-the-runner rule.
+      closureFiles = testClosureFiles(
         Directory.current.path,
         targets,
-        edgeCache: File('${heavyStateDir().path}/closure-edges-v2.json'),
+        edgeCache: File('${heavyStateDir().path}/closure-edges-v3.json'),
       );
     } on Object catch (e) {
       stderr.writeln(
@@ -1167,31 +1219,21 @@ _TestPlan _testPlan(List<String> command) {
       );
     }
   }
-  final String exe = command.first
-      .replaceAll(r'\', '/')
-      .split('/')
-      .last
-      .toLowerCase();
-  List<String> local = command;
-  bool flutter = !exe.startsWith('dart');
-  if (flutter && closure != null && !closure.needsFlutter) {
-    final List<String>? dart = dartTestCommandFor(command);
-    if (dart != null) {
-      stderr.writeln(
-        'heavy: no target reaches dart:ui; running it as dart test '
-        '(one VM, no flutter_tools)',
-      );
-      local = dart;
-      flutter = false;
-    }
+  final List<String> local = testCommandFor(Directory.current.path, command);
+  if (!identical(local, command)) {
+    stderr.writeln(
+      'heavy: this is a pure Dart package; running it as dart test, like '
+      'the dist workers and CI',
+    );
   }
+  final bool flutter = typedTestRunnerOf(local) != TestRunner.dart;
   final int concurrency = testConcurrencyOf(command) ?? kDefaultTestConcurrency;
   final int testers = targets == null
       ? concurrency
       : (targets.length < concurrency ? targets.length : concurrency);
   return (
     bookMb: testBookMb(
-      closureFiles: closure?.files,
+      closureFiles: closureFiles,
       testers: testers,
       flutter: flutter,
     ),
