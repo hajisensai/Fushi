@@ -98,7 +98,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     if (!mounted) return 0;
     // 「高级制卡」的「查词时画面」就是这一刻；对话框试听挪走播放头后也据此放回。
     _lastLookupPositionMs = controller.positionMs;
-    _pauseForLookup();
+    _pauseForLookup(PlaybackHoldReason.lookup);
     _lastLookupSentence = sentence;
     // TODO-393 / BUG-缓存串味：每次新查词都从「只制当前句」起步，丢弃上一个词的
     // 「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，草稿若不
@@ -164,37 +164,24 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     return graphemeCount;
   }
 
-  /// 查词暂停（浮层与副屏查词页同一入口）：仅当视频正在播放才暂停并标记，浮层全关 /
-  /// 副屏查词关闭后据此恢复（BUG-072）。查词前本就暂停 / 递归查词（已暂停）时
-  /// isPlaying==false，不暂停也不覆写标记，故重复调用无副作用（副屏接手查词时调一次，
-  /// 副屏回报「查词已打开」再调一次）。
+  /// 查词按住播放（页内浮层、副屏查词页、选词光标同一入口，各是一个
+  /// [PlaybackHoldReason]）：视频正在播才暂停并欠一次续播，全部放手后据此恢复
+  /// （BUG-072）。查词前本就暂停 / 递归查词（已暂停）时不暂停也不欠，重复调用无副作用
+  /// （副屏接手查词时调一次，副屏回报「查词已打开」再调一次）。
   /// 性能（弹窗弹出慢）：暂停是副作用，不该卡住弹窗推送。media_kit/libmpv 的
-  /// pause() 在桌面有 IPC 往返延迟，原先 `await` 把第一次查词的弹窗整整推迟一个
-  /// 暂停耗时。改为先置标记、fire-and-forget 暂停，弹窗立刻推。
-  void _pauseForLookup() {
-    final VideoPlayerController? controller = _controller;
-    if (controller == null) return;
-    if (controller.isPlaying) {
-      _pausedForLookup = true;
-      unawaited(controller.pause());
-    }
+  /// pause() 在桌面有 IPC 往返延迟，所以 [PlaybackHoldTarget.pause] 不等它。
+  void _pauseForLookup(PlaybackHoldReason reason) {
+    if (_controller == null) return;
+    _playbackHolds.acquire(reason);
   }
 
   /// 副屏查词页上为本页打开的查词关闭了（[resume]：用户关的）或随副屏一起消失
-  /// （[resume] 为 false：屏幕被拔 / 顶屏 stop 让副屏退出）。与 [_popNestedPopupAt]
-  /// 关栈同一判据：页内浮层还开着或选词光标仍激活时由它们继续持有暂停；否则
-  /// 用户关闭则续播，副屏消失只撤标记、保持暂停（不在无人操作时自己播起来）。
+  /// （[resume] 为 false：屏幕被拔 / 顶屏 stop 让副屏退出）。页内浮层还开着或选词
+  /// 光标仍激活时由它们继续按着；否则用户关闭则续播，副屏消失只销账、保持暂停
+  /// （不在无人操作时自己播起来）。
   void _companionLookupClosed({required bool resume}) {
     if (!mounted) return;
-    if (!VideoFushiPage.shouldResumeAfterLookupDismiss(
-      stackEmpty: !_hasVisiblePopup,
-      pausedForLookup: _pausedForLookup,
-      caretHoldsPause: _videoCaretActive,
-    )) {
-      return;
-    }
-    _pausedForLookup = false;
-    if (resume) unawaited(_controller?.resumePlayback());
+    _playbackHolds.release(PlaybackHoldReason.companionLookup, resume: resume);
   }
 
   /// 当前查词字幕句是否已收藏：读收藏镜像 [_favoritedVideoSentences]（video-25）。
@@ -335,7 +322,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 句尾停在 [VideoPlayerController.replayCue] 里由播放器的句尾判定负责（与「字幕
   /// 结束暂停」偏好共用一套时序），这里只负责选对句子和反馈。
   ///
-  /// 不动 [_pausedForLookup]：它记录的是「查词**之前**是否在播」，是关浮层恢复播放
+  /// 不动 [_playbackHolds] 的欠账：它记录的是「查词**之前**是否在播」，是关浮层恢复播放
   /// （BUG-072）的依据；重播是浮层内的临时试听，改写它会让关浮层后的恢复行为跟着
   /// 用户听没听过一句而漂移。
   Future<void> _replayLookupCue() async {

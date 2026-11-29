@@ -204,14 +204,14 @@ void main() {
       expect(button.contains('copied ? t.copied : t.copy'), isTrue);
     });
 
-    test('重播不改写 _pausedForLookup（关浮层恢复播放的依据，BUG-072）', () {
+    test('重播不碰 _playbackHolds（关浮层恢复播放的依据，BUG-072）', () {
       final String body = region(
         partSrc,
         'Future<void> _replayLookupCue() async {',
         '\n  }',
       );
       expect(
-        body.contains('_pausedForLookup'),
+        body.contains('_playbackHolds'),
         isFalse,
         reason: '浮层内试听不得篡改「查词前是否在播」的记录',
       );

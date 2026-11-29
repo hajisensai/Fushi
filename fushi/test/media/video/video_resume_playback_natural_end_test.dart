@@ -143,11 +143,13 @@ void main() {
     });
   });
 
-  group('视频页自动续播点只走 resumePlayback（接线守卫）', () {
+  group('视频页自动续播点只经 PlaybackHoldSet（接线守卫）', () {
     final String corpus = readVideoFushiSource();
 
-    /// 「非用户发起的续播」全集：页内替某个临时暂停把播放续上的地方。新增这类路径必须
-    /// 进这张表并走 [VideoPlayerController.resumePlayback]。
+    /// 「非用户发起的续播」全集：页内替某个临时暂停把播放续上的地方。它们只放手
+    /// （[PlaybackHoldSet.release]），续不续播由集合判，续播口是适配里唯一的
+    /// [VideoPlayerController.resumePlayback]（调用方全集见
+    /// playback_hold_set_guard_test）。
     const Map<String, String> autoResumeSites = <String, String>{
       'void _popNestedPopupAt(': '查词浮层整栈关闭（含悬停离开自动关）',
       'void _finishSubtitleCaretSession(': '选词光标会话结束',
@@ -157,21 +159,30 @@ void main() {
     };
 
     for (final MapEntry<String, String> site in autoResumeSites.entries) {
-      test('${site.value}：调 resumePlayback，不直接 play', () {
+      test('${site.value}：放手交给 PlaybackHoldSet，不直接 play / 续播', () {
         final String body = maskCommentsAndStrings(
           methodBody(corpus, site.key),
         );
         expect(
           body,
-          contains('.resumePlayback()'),
-          reason: '${site.value} 是自动续播，必须走播完即不执行的入口',
+          contains('_playbackHolds.release('),
+          reason: '${site.value} 是自动续播，只能放手、由 PlaybackHoldSet 结账',
         );
         expect(
-          RegExp(r'\.play\(\)').hasMatch(body),
+          RegExp(r'\.(play|resumePlayback)\(\)').hasMatch(body),
           isFalse,
           reason: '${site.value} 直调 play()：媒体播完时会把视频从头重播（ji9GSMzD4E）',
         );
       });
     }
+
+    test('PlaybackHoldSet 的视频适配续播走 resumePlayback', () {
+      expect(
+        corpus,
+        contains(
+          'void resume() => unawaited(_state._controller?.resumePlayback());',
+        ),
+      );
+    });
   });
 }

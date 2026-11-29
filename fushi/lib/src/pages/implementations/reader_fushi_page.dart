@@ -1,6 +1,7 @@
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -2927,7 +2928,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   GlobalKey get _surfaceWebViewKey =>
       _lyricsMode ? _lyricsWebViewKey : _webViewKey;
 
-  bool _pausedForLookup = false;
+  /// 有声书「查词时暂停」的记账（页内弹窗与副屏查词页各是一个持有者）。
+  late final PlaybackHoldSet _lookupHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _audiobookController?.isPlaying ?? false,
+      pause: () => _audiobookController?.pause(),
+      resume: _resumeAudiobookAfterLookup,
+    ),
+  );
 
   /// 关查词弹窗后的「恢复播放」还在途、播放器尚未起播（见 `_clearLookupState`）。
   bool _lookupResumeInFlight = false;
@@ -5894,7 +5902,7 @@ $liveConfigJs
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉有声书的查词暂停标记，
   /// 随后的 [onAllPopupsDismissed] → `_clearLookupState` 就不续播。
   @override
-  void dropLookupPauseMark() => _releaseLookupPause(resume: false);
+  void dropLookupPauseMark() => _dropLookupPauseDebt();
 
   @override
   void onAllPopupsDismissed() {

@@ -62,10 +62,8 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     // 键在暂停 / 弹输入框之前就取：[cue] 属于此刻的字幕源。输入框开着的时候字幕源可能被换掉
     // （整轨转文字 / ASR 恰好完成并换源），那时再取键会把这条改动存到新源名下。
     final _SubtitleTextOverrideKeys keys = _subtitleTextOverrideKeys;
-    // 打字时视频别往前跑：编辑期间暂停，关掉对话框后按原状态恢复。
-    final bool wasPlaying = controller.isPlaying;
-    if (wasPlaying) await controller.pause();
-    if (!context.mounted) return;
+    // 打字时视频别往前跑：编辑期间按住播放，关掉对话框后放手（原来在播才续）。
+    _playbackHolds.acquire(PlaybackHoldReason.dialog);
     final String original = cue.sourceText;
     final String? edited = await showFushiTextInputDialog(
       context: context,
@@ -81,9 +79,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     if (edited != null && edited != cue.text) {
       await _saveCueTextOverride(cue, edited, keys);
     }
-    if (wasPlaying && mounted && identical(_controller, controller)) {
-      await controller.resumePlayback();
-    }
+    if (mounted) _playbackHolds.release(PlaybackHoldReason.dialog);
   }
 
   /// 字幕列表行菜单「还原原文」：删掉 [cue] 的手改覆盖。

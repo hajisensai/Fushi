@@ -13,7 +13,12 @@
 ///
 /// 开关与小说阅读器共用「查词时暂停」（`ReaderFushiSource.pauseOnLookup`）。两种音源
 /// （成品音频驱动 / 现场合成控制器）由阅读器适配成 [MangaLookupPausable] 交进来。
+///
+/// 「谁还按着、放手后续不续播」的记账是媒体无关的 [PlaybackHoldSet]；本类只在它上面
+/// 加漫画自己的两件事：被查句子的认领，和「已按住的不重复按」。
 library;
+
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 
 /// 查词的来源。
 enum MangaLookupSource {
@@ -42,8 +47,8 @@ abstract interface class MangaLookupPausable {
 }
 
 class MangaLookupPause {
-  bool _held = false;
-  final Set<MangaLookupSource> _open = <MangaLookupSource>{};
+  final _MangaHoldTarget _target = _MangaHoldTarget();
+  late final PlaybackHoldSet _holds = PlaybackHoldSet(_target);
 
   /// 主屏刚选中、还没被哪次查词认领的句子（[noteSentence]）。
   MangaLookupSentence? _pending;
@@ -52,11 +57,19 @@ class MangaLookupPause {
   MangaLookupSentence? _sentence;
 
   /// 查词正按住播放。
-  bool get held => _held;
+  bool get held => _holds.resumeOwed;
 
   /// 还开着的查词来源。
-  Set<MangaLookupSource> get openSources =>
-      Set<MangaLookupSource>.unmodifiable(_open);
+  Set<MangaLookupSource> get openSources => <MangaLookupSource>{
+    for (final MangaLookupSource source in MangaLookupSource.values)
+      if (_holds.holds(_reasonOf(source))) source,
+  };
+
+  static PlaybackHoldReason _reasonOf(MangaLookupSource source) =>
+      switch (source) {
+        MangaLookupSource.page => PlaybackHoldReason.lookup,
+        MangaLookupSource.companion => PlaybackHoldReason.companionLookup,
+      };
 
   /// 主屏点 OCR 字要查词了（弹窗或副屏随后打开）：记下被查的句子，由接下来那次
   /// [lookupOpened] 认领。
@@ -69,14 +82,11 @@ class MangaLookupPause {
     MangaLookupPausable? playback, {
     required bool enabled,
   }) {
-    _open.add(source);
     final MangaLookupSentence? noted = _pending;
     _pending = null;
     if (noted != null) _sentence = noted;
-    if (_held) return;
-    if (!enabled || playback == null || !playback.isRunning) return;
-    playback.pause();
-    _held = true;
+    _target.playback = playback;
+    _holds.acquire(_reasonOf(source), pause: enabled && !_holds.resumeOwed);
   }
 
   /// [source] 的查词关闭。[resume]：用户关的（false = 副屏带着开着的查词走了，只放手
@@ -88,19 +98,38 @@ class MangaLookupPause {
     required bool resume,
     required bool restartSentence,
   }) {
-    _open.remove(source);
-    if (_open.isNotEmpty) return;
-    final MangaLookupSentence? sentence = _sentence;
-    _sentence = null;
-    if (!_held) return;
-    _held = false;
-    if (!resume) return;
-    playback?.resume(restartSentence: restartSentence, sentence: sentence);
+    _target
+      ..playback = playback
+      ..restartSentence = restartSentence
+      ..sentence = _sentence;
+    _holds.release(_reasonOf(source), resume: resume);
+    if (!_holds.isHeld) _sentence = null;
   }
 
   /// 用户停掉 / 换了音源：撤掉按住，之后关查词不再恢复。
   void drop() {
-    _held = false;
+    _holds.surrender();
     _sentence = null;
   }
+}
+
+/// 交给 [PlaybackHoldSet] 的漫画音源：音源每次调用时由阅读器现取（成品音频 / 现场
+/// 合成会换），恢复时带上「从哪句重播」。
+class _MangaHoldTarget implements PlaybackHoldTarget {
+  MangaLookupPausable? playback;
+  bool restartSentence = false;
+  MangaLookupSentence? sentence;
+
+  @override
+  bool get isPlaying => playback?.isRunning ?? false;
+
+  @override
+  bool get isAtNaturalEnd => false;
+
+  @override
+  void pause() => playback?.pause();
+
+  @override
+  void resume() =>
+      playback?.resume(restartSentence: restartSentence, sentence: sentence);
 }

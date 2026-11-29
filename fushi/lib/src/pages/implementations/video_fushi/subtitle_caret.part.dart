@@ -23,9 +23,8 @@ part of '../video_fushi_page.dart';
 ///   `_lookupAt` 既有全链路，零第二条查词路径。
 ///
 /// 暂停契约：进入光标即暂停（activeCues 随播放每帧重算，不暂停光标必失锚），
-/// 复用查词的 [_VideoFushiPageState._pausedForLookup] 单一恢复真相源——浮层
-/// 全关时光标仍激活则继续持有暂停（[VideoFushiPage.shouldResumeAfterLookupDismiss]
-/// 的 caretHoldsPause），退出光标才恢复播放。外部恢复播放（触屏点画面 / 空格 /
+/// 与查词共用 [_VideoFushiPageState._playbackHolds] 这一份记账——浮层全关时光标
+/// 仍激活则继续按着（[PlaybackHoldReason.caret]），退出光标才恢复播放。外部恢复播放（触屏点画面 / 空格 /
 /// 自动连播）时光标自动退出（[_onCaretControllerTick] 看到「先暂停后再播放」的
 /// 迁移即退），绝不出现「光标环钉在旧字幕上、cue 已换」的僵尸态。
 extension _VideoSubtitleCaret on _VideoFushiPageState {
@@ -53,8 +52,8 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       _showOsd(t.no_sentence_selected, severity: ToastSeverity.error);
       return;
     }
-    // 与 _lookupAt 同一暂停入口：仅在播时置位标记，fire-and-forget 暂停。
-    _pauseForLookup();
+    // 与 _lookupAt 同一暂停入口：仅在播时欠一次续播，fire-and-forget 暂停。
+    _pauseForLookup(PlaybackHoldReason.caret);
     // 迁移追踪的初值来自**进入时的播放态**（见 [SubtitleCaretPauseTracker]）：
     // 本来就暂停时进光标不会调 pause、播放态不翻转、播放器也不再通知，恒 false 的
     // 初值会让「外部恢复播放自动退光标」永久失效。
@@ -90,15 +89,8 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       _videoCaret.popupState = null;
       _subtitleCaretEntry = null;
     });
-    // 副屏查词页上的查词还开着：暂停归它（关闭时 [_companionLookupClosed] 恢复）。
-    if (resume &&
-        _pausedForLookup &&
-        !_hasVisiblePopup &&
-        !_companionHook.lookupOpen &&
-        _controller != null) {
-      _pausedForLookup = false;
-      unawaited(_controller!.resumePlayback());
-    }
+    // 页内浮层 / 副屏查词还开着时暂停归它们（它们放手时恢复）。
+    _playbackHolds.release(PlaybackHoldReason.caret, resume: resume);
   }
 
   /// 光标会话期间监听播放器：
@@ -112,7 +104,7 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
     if (tracker != null && tracker.onTick(playing: controller.isPlaying)) {
       // 暂停已生效过、现在又在播放 = 外部恢复：退出光标。播放恢复不是我们要撤销的
       // 操作（用户意图优先），只收光标、不再动播放态。
-      _pausedForLookup = false;
+      _playbackHolds.surrender();
       _exitSubtitleCaret(resume: false);
       return;
     }
@@ -326,7 +318,7 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       // 控制器层的共享语义）。对视频页而言这就是「光标会话结束」，必须补做收尾：
       // 否则 [_exitSubtitleCaret] 首行的 `!_videoCaretActive` 早返回会让字幕上留
       // 一圈光标环、[_onCaretControllerTick] 监听器不摘（下次进光标重复注册）、
-      // _pausedForLookup 不复位（视频永远卡在暂停）。
+      // 光标这一份持有不放手（视频永远卡在暂停）。
       if (!_videoCaretActive) _finishSubtitleCaretSession(resume: true);
       return;
     }

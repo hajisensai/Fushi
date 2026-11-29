@@ -380,7 +380,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _lastLookupSentence = '';
       _subtitleLookupHighlight = null;
       _clearClipExportState();
-      _pausedForLookup = false;
+      _playbackHolds.surrender();
       if (_hasVisiblePopup) _popNestedPopupAt(0);
       // Reveal the menu chrome once on entry so it can be found, then let it fade.
       // The previous chrome may have unmounted under the pointer / focus without

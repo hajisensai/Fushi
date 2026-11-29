@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -452,7 +453,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 窗口全屏（Fushi 切的）与站点 DOM 全屏分开记（[WebVideoHostFullscreen]，BUG-5414 备注）。
   final WebVideoHostFullscreen _fullscreen = WebVideoHostFullscreen();
 
-  bool _pausedForLookup = false;
+  /// 查词按住播放的记账（与本地视频页同一个 [PlaybackHoldSet]）。
+  late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _controller.isPlaying,
+      pause: () => unawaited(_pause()),
+      resume: () => unawaited(_play()),
+    ),
+  );
   AudioCue? _lastLookupCue;
 
   OverlayEntry? _popupOverlayEntry;
@@ -608,9 +616,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉查词暂停标记，随后
   /// [_popNestedPopupAt] 关栈时就不续播。
   @override
-  void dropLookupPauseMark() {
-    _pausedForLookup = false;
-  }
+  void dropLookupPauseMark() => _playbackHolds.surrender();
 
   /// 查词 / 制卡计数归属 = 观看时长同一身份（时钟 `mediaKey` = [WebVideoFushiPage.bookUid]），
   /// 与本地视频页 `_studyStatsIdentity` 同律；此前未覆写，网页档的查词 / 制卡只进汇总。
@@ -2172,10 +2178,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    if (_controller.isPlaying) {
-      _pausedForLookup = true;
-      unawaited(_pause());
-    }
+    _playbackHolds.acquire(PlaybackHoldReason.lookup);
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,
@@ -2263,10 +2266,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     setState(() => _popup.dismissAt(index));
     if (!_popup.hasVisiblePopup) {
-      if (_pausedForLookup) {
-        _pausedForLookup = false;
-        unawaited(_play());
-      }
+      _playbackHolds.release(PlaybackHoldReason.lookup);
       _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
     }
   }

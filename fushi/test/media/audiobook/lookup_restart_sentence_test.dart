@@ -98,16 +98,27 @@ void main() {
       final String clear = maskComments(
         methodBody(lookup, 'void _clearLookupState()'),
       );
-      expect(clear, contains('_releaseLookupPause(resume: true)'));
+      expect(
+        clear,
+        contains(
+          '_releaseLookupPause(PlaybackHoldReason.lookup, resume: true)',
+        ),
+      );
       final String companion = maskComments(
         methodBody(
           lookup,
           'void _companionLookupClosed({required bool resume})',
         ),
       );
-      expect(companion, contains('_releaseLookupPause(resume: resume)'));
+      expect(
+        companion,
+        contains(
+          '_releaseLookupPause(PlaybackHoldReason.companionLookup, '
+          'resume: resume)',
+        ),
+      );
       final String body = maskComments(
-        methodBody(lookup, 'void _releaseLookupPause({required bool resume})'),
+        methodBody(lookup, 'void _resumeAudiobookAfterLookup()'),
       );
       expect(body, contains('lookupRestartCue('));
       expect(body, contains('restartSentenceAfterLookup'));
@@ -134,7 +145,7 @@ void main() {
           methodBody(lookup, 'Future<void> _handleTextSelected('),
         );
         final RegExp remember = RegExp(
-          r'if \(_pausedForLookup\) _lookupRestartCue = _lookupCue;',
+          r'if \(_lookupHolds\.resumeOwed\) _lookupRestartCue = _lookupCue;',
         );
         // 正文与歌词两条分支各记一次。
         expect(remember.allMatches(body).length, 2);

@@ -18,7 +18,7 @@ part of '../video_fushi_page.dart';
 ///   结果」（[enterResult]）才把光标交给页内弹窗光标，此后 D-pad / A / B 走页面既有的弹窗
 ///   光标路由（[_handleCaretGamepadButton]），B 逐层关弹窗、全关后光标回落字幕。
 /// * 暂停 / 恢复沿用光标会话语义：进模式即进光标（在播则暂停），退模式退出光标并按
-///   `_pausedForLookup` 恢复。
+///   [PlaybackHoldSet] 的欠账恢复。
 class _VideoControllerLookupTarget extends ControllerLookupTarget {
   _VideoControllerLookupTarget(this._s, {required super.readPref});
 

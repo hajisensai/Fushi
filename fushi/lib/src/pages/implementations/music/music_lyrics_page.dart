@@ -44,6 +44,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex, isLocalMusicTrackPath;
 import 'package:fushi/src/media/music/music_range_preview.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -327,12 +328,6 @@ List<FushiRubySpan> musicLyricsRubySpans(
   return spans;
 }
 
-/// 纯函数：查词时要不要暂停（设置开着且正在播）。
-bool musicLyricsShouldPauseForLookup({
-  required bool settingEnabled,
-  required bool playing,
-}) => settingEnabled && playing;
-
 /// 截一段音频（制卡句子音频）。生产 = ffmpeg（[TtsChannel.extractAudioSegment]）；widget
 /// 测试换成不起子进程的替身。失败返回 null，原因经 [onFailure] 带出。
 ///
@@ -471,7 +466,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   bool _searchingOnline = false;
   Object? _error;
   int _offsetMs = 0;
-  bool _pausedForLookup = false;
+
+  /// 「查词时暂停」的记账（页内弹窗与副屏查词页各是一个持有者）。
+  late final PlaybackHoldSet _lookupHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _engine.isPlaying,
+      pause: () => unawaited(_engine.pause()),
+      resume: () => unawaited(_engine.play()),
+    ),
+  );
 
   /// 最近一次查词所在的行（制卡的句子 / 音频片段取它）。
   int? _lookupLine;
@@ -668,7 +671,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       route: _companionRoute,
       onCommand: _onCompanionCommand,
       onLookupCounted: recordCompanionLookup,
-      onLookupOpened: _pauseForLookup,
+      onLookupOpened: () => _pauseForLookup(PlaybackHoldReason.companionLookup),
       onLookupClosed: _companionLookupClosed,
     );
   }
@@ -977,7 +980,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       }
       if (!mounted) return 0;
     }
-    _pauseForLookup();
+    _pauseForLookup(PlaybackHoldReason.lookup);
     // 换词：已开着的页内查词（连同嵌套层）先收回热槽，新词原地复用热槽，不在上面
     // 再叠一层顶层弹窗。不走 [clearDictionaryResult]：那条是「关查词」，会续播。
     if (dictionaryPopupShown) {
@@ -993,24 +996,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 「查词时暂停」（页内弹窗与副屏查词页同一入口，含副屏歌词上点的词）：设置开着
-  /// 且正在播才暂停并记下，关查词时据此续播。已暂停时不动标记，重复调用无副作用。
-  void _pauseForLookup() {
+  /// 且正在播才暂停并欠一次续播，查词全部关掉时据此续播。重复调用无副作用。
+  void _pauseForLookup(PlaybackHoldReason reason) {
     if (!mounted) return;
-    if (musicLyricsShouldPauseForLookup(
-      settingEnabled: appModel.musicLyricsLookupPause,
-      playing: _engine.isPlaying,
-    )) {
-      _pausedForLookup = true;
-      unawaited(_engine.pause());
-    }
+    _lookupHolds.acquire(reason, pause: appModel.musicLyricsLookupPause);
   }
 
   @override
   void clearDictionaryResult() {
     super.clearDictionaryResult();
-    // 副屏查词页上为本页打开的查词还开着：暂停归它，关它时再续播。
-    if (_companion.lookupOpen) return;
-    _releaseLookupPause(resume: true);
+    // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
+    _lookupHolds.release(PlaybackHoldReason.lookup);
   }
 
   /// 整条查词浮层栈关闭 = 一次查词会话结束：丢掉没用上的前后文选择（制卡成功已清过，
@@ -1021,23 +1017,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     super.onAllPopupsDismissed();
   }
 
-  /// 副屏查词关闭（[resume]：用户关的）或随副屏消失（false：只撤标记、保持暂停）。
+  /// 副屏查词关闭（[resume]：用户关的）或随副屏消失（false：只销账、保持暂停）。
   /// 页内弹窗还开着时暂停归弹窗。
   void _companionLookupClosed({required bool resume}) {
-    if (!mounted || dictionaryPopupShown) return;
-    _releaseLookupPause(resume: resume);
+    if (!mounted) return;
+    _lookupHolds.release(PlaybackHoldReason.companionLookup, resume: resume);
   }
 
-  /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉查词暂停标记，随后的
+  /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：销掉欠的续播，随后的
   /// [clearDictionaryResult] 就不续播。
   @override
-  void dropLookupPauseMark() => _releaseLookupPause(resume: false);
-
-  void _releaseLookupPause({required bool resume}) {
-    if (!_pausedForLookup) return;
-    _pausedForLookup = false;
-    if (resume) unawaited(_engine.play());
-  }
+  void dropLookupPauseMark() => _lookupHolds.surrender();
 
   // ── 学习闭环：统计归属 / 收藏上下文 / 制卡 ──────────────────────────────
 

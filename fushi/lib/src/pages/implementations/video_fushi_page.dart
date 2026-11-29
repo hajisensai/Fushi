@@ -418,6 +418,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
         GraphicSubtitleTrackExtractOutcome;
 import 'package:fushi/src/media/video/video_background_media_session.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_screenshot_compose.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_screenshot_filename.dart';
@@ -1273,25 +1274,6 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     ),
   );
 
-  /// 查词浮层关闭后是否应恢复播放：仅当浮层栈**已全部关闭**（[stackEmpty]）且本次确实
-  /// 是因查词而由我们暂停了正在播放的视频（[pausedForLookup]）。两条件缺一不可——关掉
-  /// 递归查词的子层但父层仍在（栈非空）不恢复；查词前本就暂停的视频（未置位）也不恢复。
-  /// [caretHoldsPause]（videoEnterCaret）：字级选词光标仍激活时**不**恢复——用户关掉
-  /// 浮层后往往还要移动光标继续查下一个词，恢复播放会让 cue 换掉、光标失锚；暂停由
-  /// 光标会话接管，退出光标时按同一 [pausedForLookup] 标记恢复（单一恢复真相源）。
-  /// 纯函数：与 [_VideoFushiPageState._popNestedPopupAt] 共用，供单测直接验证（BUG-072）。
-  @visibleForTesting
-  ///
-  /// [companionHoldsPause]：双屏副屏的查词页上为本页打开的查词还开着——暂停归它，
-  /// 关它时再恢复（副屏与页内浮层共用同一个 [pausedForLookup] 标记）。
-  static bool shouldResumeAfterLookupDismiss({
-    required bool stackEmpty,
-    required bool pausedForLookup,
-    bool caretHoldsPause = false,
-    bool companionHoldsPause = false,
-  }) =>
-      stackEmpty && pausedForLookup && !caretHoldsPause && !companionHoldsPause;
-
   /// BUG-2544：真进后台（`paused`）时是否由本页把播放暂停下来。
   ///
   /// [isPlaying] 是**暂停前那一刻**的播放态——它同时也是「回来要不要续播」的全部依据：
@@ -1321,20 +1303,6 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required bool backgroundPlayEnabled,
     required bool isMobile,
   }) => backgroundPlayEnabled && isMobile;
-
-  /// BUG-2544：回前台（`resumed`）时是否把播放续上。
-  ///
-  /// [pausedForBackground]：本次确实是**我们**因进后台而暂停了正在播的视频
-  /// （[shouldPauseForBackground] 成立时置位）。
-  /// [pausedForLookup]：查词/选词光标那条暂停仍持有——此时不恢复。两条暂停源各自
-  /// 记账、各自恢复（[shouldResumeAfterLookupDismiss] 是那条的恢复判据），谁也不替
-  /// 谁放行：查词浮层还开着就把视频播起来，cue 会换掉、查词锚点当场失锚。
-  /// 纯函数，供单测直接验证。
-  @visibleForTesting
-  static bool shouldResumeAfterBackground({
-    required bool pausedForBackground,
-    required bool pausedForLookup,
-  }) => pausedForBackground && !pausedForLookup;
 
   /// 点查词浮层外的 dismiss barrier 命中了字幕字符时，是否应「换词」（对该字符重新查词、
   /// 替换可见浮层）而非「逐层关顶层」（TODO-758 / BUG-410，纯函数供单测）。
@@ -1386,8 +1354,8 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// - [pointerOverPopup]：指针在浮层上 = 用户正在读词条 / 递归查词，绝不关。
   /// - [overSubtitle]：指针仍在字幕字符（或字幕列表行）上 = 还在查词区里挪，那是换词不是
   ///   离开。
-  /// - [caretHoldsPause]：字级选词光标会话激活时暂停由它接管（与
-  ///   [shouldResumeAfterLookupDismiss] 同一条让位），鼠标放哪儿都不该替它决定续播。
+  /// - [caretHoldsPause]：字级选词光标会话激活时暂停由它持有
+  ///   （[PlaybackHoldReason.caret]），鼠标放哪儿都不该替它决定续播。
   /// - [pointerOverFloatingBall]：指针停在应用内悬浮球上（[appFloatingBallPointerInside]）
   ///   = 要操作应用（反馈 / 截图……），不是离开去看视频（反馈 5yWS2o6U6q）。
   /// - [hiddenByDialog]：制卡 / 选句上下文 / 打开卡片这类对话框期间，浮层被**停靠到
@@ -2727,11 +2695,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_refreshDecodeAfterResumeIfNeeded]。
   bool _enteredRealBackground = false;
 
-  /// BUG-2544：进后台时**我们**把正在播的视频暂停了（[_pauseForBackground]），回前台
-  /// 据它续播（[_resumeAfterBackgroundIfNeeded]）。与 [_enteredRealBackground] 是两件
-  /// 事：那个只问「进没进过后台」（进后台时本就暂停的视频也置位，用于重建解码链），
-  /// 这个只问「是不是我们停的、该不该由我们续上」。
-  bool _pausedForBackground = false;
+  /// 本页全部「临时按住播放」的记账（查词浮层 / 副屏查词 / 选词光标 / 进后台 /
+  /// 编辑字幕对话框）。谁按着、放手后续不续播只在 [PlaybackHoldSet] 里判一次；
+  /// 页面不再各记一个「是不是我停的」布尔量。
+  late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
+    _VideoPlaybackHoldTarget(this),
+  );
 
   /// 拍板台 42UUu_kcwD-media：此刻正「后台继续放声音」（进后台时开关开着、正在播，
   /// 视频轨已挂起）。期间视频挂在系统媒体会话上（锁屏 / 通知 / 耳机键 / Android 前台
@@ -3667,16 +3636,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         current: _lastLookupSentence,
         currentOffset: null,
       );
-
-  /// 「本次查词浮层是我们因查词而主动暂停了正在播放的视频」标记。
-  ///
-  /// 查词暂停 / 关浮层恢复与阅读器 [ReaderFushiPage] 同源：浮层打开时若视频在播放则
-  /// 暂停（让用户读词），浮层栈**全部关闭**后再自动恢复播放。video 页用
-  /// [DictionaryPageMixin]（没有 reader 的 `onAllPopupsDismissed` 钩子），故用本标记 +
-  /// 在 [_popNestedPopupAt] 这唯一的关栈汇聚点恢复，覆盖遮罩点击 / 返回键 / 浮层
-  /// 滑动·Esc 全部关闭路径。仅当查词前视频确在播放才置位，避免把查词前本就暂停的
-  /// 视频自动播起来；递归查词（已暂停，`isPlaying==false`）不会覆写它（BUG-072）。
-  bool _pausedForLookup = false;
 
   /// 本次查词会话是否由**悬停**发起（字幕盒 `onCharHover` / 浮层 barrier 的 hover 换词，
   /// 两条都汇聚到 [_handleSubtitleHoverLookup]）。只有它为真，指针离开字幕与浮层后才
@@ -4694,7 +4653,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     // 拍板台 42UUu_kcwD：开着「后台继续播放声音」时不暂停，只挂起视频轨（`vid=no`，
     // 理由见 [VideoPlayerController.suspendVideoForBackground]），回前台在
-    // `resumed` 分支还原。不置 [_pausedForBackground]：没停过，回来也就不必续播。
+    // `resumed` 分支还原。不按住播放：没停过，回来也就不必续播。
     if (VideoFushiPage.shouldKeepAudioInBackground(
       backgroundPlayEnabled: appModel.videoBackgroundPlay,
       isMobile: isMobilePlatform,
@@ -4703,8 +4662,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _enterBackgroundAudio(controller);
       return;
     }
-    _pausedForBackground = true;
-    unawaited(controller.pause());
+    _playbackHolds.acquire(PlaybackHoldReason.background);
   }
 
   /// 拍板台 42UUu_kcwD-media：进入「后台继续放声音」。
@@ -4808,19 +4766,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// BUG-2544：回前台（`resumed`）时把上面停下的播放续上。
   ///
-  /// 标记**无条件**先清（与 [_refreshDecodeAfterResumeIfNeeded] 同一纪律）：判据不成立
-  /// 只是这一轮不续播，不能让它攒到下一次 resume——那会变成「某次切窗后视频莫名自己
-  /// 播起来」。查词浮层仍持有暂停时交给那条路径恢复（[shouldResumeAfterBackground]）。
+  /// 后台这一份持有**无条件**放手（与 [_refreshDecodeAfterResumeIfNeeded] 同一纪律）：
+  /// 这一轮不续播也不能让它攒到下一次 resume——那会变成「某次切窗后视频莫名自己
+  /// 播起来」。查词浮层 / 选词光标仍按着时不续播，由它们放手时续
+  /// （[PlaybackHoldSet.release]）。
   void _resumeAfterBackgroundIfNeeded() {
-    final bool pausedForBackground = _pausedForBackground;
-    _pausedForBackground = false;
-    if (!VideoFushiPage.shouldResumeAfterBackground(
-      pausedForBackground: pausedForBackground,
-      pausedForLookup: _pausedForLookup,
-    )) {
-      return;
-    }
-    unawaited(_controller?.resumePlayback());
+    _playbackHolds.release(PlaybackHoldReason.background);
   }
 
   /// 进程退出统一 flush（TODO-086/BUG-191）。把当前播放位置写穿（[flushPosition]
@@ -9244,8 +9195,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 查词浮层打开时，点根 Overlay 全屏 dismiss barrier 的处理：**非嵌套**（只有顶层可见）
   /// 时若点到同句另一个字幕字符则**切换查词**（对该字符走 [_lookupAt]：已暂停故不重复暂停、
-  /// 不清 [_pausedForLookup]，`replaceStack` 替换可见浮层）→ 保持暂停、弹窗切到新词；否则
-  /// （命中空白/控件区，或处于嵌套态）[_popNestedPopupAt] 逐层关并据 [_pausedForLookup]
+  /// 页内查词的持有不放手，`replaceStack` 替换可见浮层）→ 保持暂停、弹窗切到新词；否则
+  /// （命中空白/控件区，或处于嵌套态）[_popNestedPopupAt] 逐层关，栈全关时放手并
   /// 恢复播放。门控判据见 [VideoFushiPage.shouldSwitchWordOnBarrierTap]。
   ///
   /// 根因 1（BUG-???，用户报）：barrier 全屏盖在字幕之上、抢走点击 → 单层查词点同句第二个
@@ -9564,18 +9515,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _videoCaret.setSurface(CaretSurface.video);
       }
     }
-    if (VideoFushiPage.shouldResumeAfterLookupDismiss(
-      // "Effectively empty" = no visible popup; the hidden warm slot doesn't
-      // block resume.
-      stackEmpty: stackEmpty,
-      pausedForLookup: _pausedForLookup,
-      // 光标仍激活 = 用户还在选词，暂停由光标会话接管（退出光标时恢复）。
-      caretHoldsPause: _videoCaretActive,
-      companionHoldsPause: _companionHook.lookupOpen,
-    )) {
-      _pausedForLookup = false;
-      unawaited(_controller?.resumePlayback());
-    }
+    // "Effectively empty" = no visible popup; the hidden warm slot doesn't block
+    // resume. 浮层栈全关 = 页内查词这一份持有放手；选词光标 / 副屏查词还按着时不续播，
+    // 由它们放手时续（[PlaybackHoldSet.release]）。
+    if (stackEmpty) _playbackHolds.release(PlaybackHoldReason.lookup);
     // 浮层栈全空 = 查词结束，键盘所有权回到视频。浮层 WebView（原生控件）/遮罩
     // 夺走的焦点不会自动归还；这里与「恢复播放」共用同一个关栈汇聚点，覆盖点遮罩 /
     // 返回键 / Esc / 滑动全部关闭路径（TODO-040 ①「点了外面后快捷键失灵」的查词
@@ -9842,9 +9785,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [resolveVideoMineDispatch]），弹窗关不关、续不续播由视频模块的「制卡后行为」定，
   /// 默认「关闭并续播」。
   @override
-  void dropLookupPauseMark() {
-    _pausedForLookup = false;
-  }
+  void dropLookupPauseMark() => _playbackHolds.surrender();
 
   /// mixin 的纯字段制卡 / 覆盖（不带视频媒体）。网页档没有锚点 cue 时的退路：extension
   /// 里调不到 `super`，经这两个转发器。
@@ -15143,4 +15084,24 @@ enum _ReviewChoiceKind {
   secondarySubtitle,
   primaryDelay,
   secondaryDelay,
+}
+
+/// 视频页交给 [PlaybackHoldSet] 的播放：读页面此刻的控制器（没 load 时什么都不做）。
+/// 续播走 [VideoPlayerController.resumePlayback]（不是用户显式的 `play`：播完不重播）。
+class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
+  _VideoPlaybackHoldTarget(this._state);
+
+  final _VideoFushiPageState _state;
+
+  @override
+  bool get isPlaying => _state._controller?.isPlaying ?? false;
+
+  @override
+  bool get isAtNaturalEnd => _state._controller?.isAtNaturalEnd ?? false;
+
+  @override
+  void pause() => unawaited(_state._controller?.pause());
+
+  @override
+  void resume() => unawaited(_state._controller?.resumePlayback());
 }

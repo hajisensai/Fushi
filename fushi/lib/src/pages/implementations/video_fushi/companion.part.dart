@@ -232,7 +232,9 @@ class _VideoCompanionPageAdapter implements VideoCompanionPage {
   /// The same pause as the in-page popup ([_VideoLookupFavorite]).
   @override
   void lookupOpened() {
-    if (_state.mounted) _state._pauseForLookup();
+    if (_state.mounted) {
+      _state._pauseForLookup(PlaybackHoldReason.companionLookup);
+    }
   }
 
   @override

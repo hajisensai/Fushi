@@ -90,50 +90,8 @@ void main() {
     });
   });
 
-  group('shouldResumeAfterBackground', () {
-    test('是我们因进后台停的 → 回前台续播', () {
-      expect(
-        VideoFushiPage.shouldResumeAfterBackground(
-          pausedForBackground: true,
-          pausedForLookup: false,
-        ),
-        isTrue,
-      );
-    });
-
-    test('没被我们停过 → 不续播', () {
-      // 覆盖「进后台前本就暂停」与「压根没进过后台」两种情形：两者都不置标记。
-      expect(
-        VideoFushiPage.shouldResumeAfterBackground(
-          pausedForBackground: false,
-          pausedForLookup: false,
-        ),
-        isFalse,
-      );
-    });
-
-    test('查词/选词光标仍持有暂停 → 不续播', () {
-      // 两条暂停源各自记账、各自恢复（那条的判据是 [shouldResumeAfterLookupDismiss]）。
-      // 浮层还开着就把视频播起来，cue 会换掉、查词锚点当场失锚。
-      expect(
-        VideoFushiPage.shouldResumeAfterBackground(
-          pausedForBackground: true,
-          pausedForLookup: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('查词持有暂停且没被我们停过 → 不续播', () {
-      expect(
-        VideoFushiPage.shouldResumeAfterBackground(
-          pausedForBackground: false,
-          pausedForLookup: true,
-        ),
-        isFalse,
-      );
-    });
-  });
+  // 续播判据（是我们停的才续、查词 / 选词光标还按着不续、账不攒到下一次）是
+  // [PlaybackHoldSet] 的行为，用例在 test/media/playback/playback_hold_set_test.dart。
 
   group('BUG-2544 接线契约', () {
     final String src = readVideoFushiSource();
@@ -191,22 +149,20 @@ void main() {
       );
     });
 
-    test('续播标记无条件清除，不会攒到下一次 resume', () {
+    test('后台这一份持有无条件放手，不会攒到下一次 resume', () {
       final String body = region(
         'void _resumeAfterBackgroundIfNeeded() {',
         'Future<void> _flushAllForProcessExit() async {',
       );
-      final int read = body.indexOf('final bool pausedForBackground =');
-      final int clear = body.indexOf('_pausedForBackground = false');
-      expect(read, greaterThanOrEqualTo(0), reason: '必须先取快照再清');
-      expect(clear, greaterThan(read));
-      // 清除必须在任何 return 之前：塞进「判据成立」分支里，某次不满足条件的 resume
-      // 就会把标记留到下一次，变成「某次切窗后视频莫名自己播起来」。
-      final int firstReturn = body.indexOf('return');
+      // 放手之前不许有任何 return / 条件：某次不续播的 resume 把持有留到下一次，就是
+      // 「某次切窗后视频莫名自己播起来」。
       expect(
-        firstReturn,
-        greaterThan(clear),
-        reason: '标记要在第一个 return 之前就清掉（BUG-2544）',
+        body.replaceAll(RegExp(r'\s+'), ''),
+        startsWith(
+          'void_resumeAfterBackgroundIfNeeded(){'
+          '_playbackHolds.release(PlaybackHoldReason.background);}',
+        ),
+        reason: '回前台只做一件事：后台这一份持有放手（BUG-2544）',
       );
     });
 
@@ -216,10 +172,16 @@ void main() {
         isTrue,
         reason: '暂停判据是页面上的纯函数（可单测），不得另写一份（BUG-2544）',
       );
+      final String pauseBody = region(
+        'void _pauseForBackground() {',
+        'void _resumeAfterBackgroundIfNeeded() {',
+      );
       expect(
-        code.contains('VideoFushiPage.shouldResumeAfterBackground('),
+        pauseBody.contains(
+          '_playbackHolds.acquire(PlaybackHoldReason.background)',
+        ),
         isTrue,
-        reason: '续播判据是页面上的纯函数（可单测），不得另写一份（BUG-2544）',
+        reason: '续播判据在 PlaybackHoldSet 里，页面只登记持有（BUG-2544）',
       );
     });
   });

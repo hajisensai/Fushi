@@ -1,0 +1,161 @@
+/// 「临时按住播放」的唯一记账处，媒体无关：视频、音乐、有声书、漫画朗读共用。
+///
+/// 会临时暂停播放的功能（查词浮层、副屏查词、字级选词光标、进后台、编辑对话框……）
+/// 各是一个 [PlaybackHoldReason]。入口调 [PlaybackHoldSet.acquire]，出口调
+/// [PlaybackHoldSet.release]；「要不要替用户续播」只在这里判一次：
+///
+/// - 只有本集合暂停过正在播的媒体，才欠一次续播（[PlaybackHoldSet.resumeOwed]）；
+///   按住之前本来就停着的，全部放手后也不播。
+/// - 还有别的持有者时不续播，最后一个持有者放手才续。
+/// - 用户期间自己接管了播放（[PlaybackHoldSet.surrender]，或构造时给了 `playback`
+///   后观察到的「停 → 播」）就不再欠，之后放手不替用户播起来。
+/// - 媒体已自然播完（[PlaybackHoldTarget.isAtNaturalEnd]）不续播。
+///
+/// 新增一个暂停来源：加一个 [PlaybackHoldReason] 值，入口 acquire、出口 release。
+/// 不要在页面里另记「是不是我停的」布尔量，也不要写「别人是否还按着」的组合判定
+/// （`playback_hold_set_guard_test.dart` 会红）。
+///
+/// 自动连播、遥控命令不是「按住」，不经本类。
+library;
+
+import 'package:flutter/foundation.dart';
+
+/// 谁在按住播放。
+enum PlaybackHoldReason {
+  /// 页内查词浮层（整条浮层栈算一个持有者，栈全关才放手）。
+  lookup,
+
+  /// 第二块屏的伴侣查词页上为本页打开的查词。
+  companionLookup,
+
+  /// 字级选词光标会话。
+  caret,
+
+  /// 应用进后台。
+  background,
+
+  /// 编辑类对话框（打字时别往前播）。
+  dialog,
+}
+
+/// 能被按住的播放。各媒体各写一个薄适配。
+abstract interface class PlaybackHoldTarget {
+  /// 此刻在播（或正在为出声做准备）。
+  bool get isPlaying;
+
+  /// 媒体已自然播完：此时续播等于从头重播，不替用户做。
+  bool get isAtNaturalEnd;
+
+  /// 暂停。不等它生效（暂停是副作用，不能卡住弹窗）。
+  void pause();
+
+  /// 续上被按住的播放（不是用户显式的「播放」）。
+  void resume();
+}
+
+/// 用几个闭包拼出来的 [PlaybackHoldTarget]（页面里现成的播放器 / 引擎）。
+class CallbackPlaybackHoldTarget implements PlaybackHoldTarget {
+  CallbackPlaybackHoldTarget({
+    required bool Function() isPlaying,
+    required void Function() pause,
+    required void Function() resume,
+    bool Function()? isAtNaturalEnd,
+  }) : _isPlaying = isPlaying,
+       _pause = pause,
+       _resume = resume,
+       _isAtNaturalEnd = isAtNaturalEnd;
+
+  final bool Function() _isPlaying;
+  final void Function() _pause;
+  final void Function() _resume;
+  final bool Function()? _isAtNaturalEnd;
+
+  @override
+  bool get isPlaying => _isPlaying();
+
+  @override
+  bool get isAtNaturalEnd => _isAtNaturalEnd?.call() ?? false;
+
+  @override
+  void pause() => _pause();
+
+  @override
+  void resume() => _resume();
+}
+
+class PlaybackHoldSet {
+  /// [playback] 非空时监听它：按住期间看到「停 → 播」的跳变就当作用户接管
+  /// （等价于 [surrender]）。本集合自己的续播先清账再起播，不会被算进去。
+  PlaybackHoldSet(this._target, {Listenable? playback}) : _playback = playback {
+    if (playback != null) {
+      _wasPlaying = _target.isPlaying;
+      playback.addListener(_onPlaybackChanged);
+    }
+  }
+
+  final PlaybackHoldTarget _target;
+  final Listenable? _playback;
+  final Set<PlaybackHoldReason> _held = <PlaybackHoldReason>{};
+  bool _resumeOwed = false;
+  bool _wasPlaying = false;
+
+  /// 有人按着。
+  bool get isHeld => _held.isNotEmpty;
+
+  /// [reason] 按着。
+  bool holds(PlaybackHoldReason reason) => _held.contains(reason);
+
+  /// 还按着的来源。
+  Set<PlaybackHoldReason> get reasons =>
+      Set<PlaybackHoldReason>.unmodifiable(_held);
+
+  /// 全部放手后要不要续播：本集合暂停过正在播的媒体，且用户期间没有接管。
+  bool get resumeOwed => _resumeOwed;
+
+  /// [reason] 开始按住。幂等（同一来源每层弹窗 / 每个新查词都可以再调）。
+  ///
+  /// [pause] 为 false 时只登记持有、不碰播放（「查词时暂停」设置关着）。此刻在播就
+  /// 暂停并记一次欠的续播；本来停着就不动。返回这次调用有没有暂停播放。
+  bool acquire(PlaybackHoldReason reason, {bool pause = true}) {
+    _held.add(reason);
+    if (!pause || !_target.isPlaying) return false;
+    _resumeOwed = true;
+    _target.pause();
+    return true;
+  }
+
+  /// [reason] 放手。还有别的持有者就什么都不做；最后一个放手时结账：欠着续播、
+  /// [resume] 为 true、媒体没播完才续播。[resume] 为 false 只销账、保持暂停
+  /// （副屏被拔走这类「无人操作」的放手）。返回这次调用有没有续播。
+  bool release(PlaybackHoldReason reason, {bool resume = true}) {
+    _held.remove(reason);
+    if (_held.isNotEmpty) return false;
+    final bool owed = _resumeOwed;
+    _resumeOwed = false;
+    if (!owed || !resume || _target.isAtNaturalEnd) return false;
+    _target.resume();
+    return true;
+  }
+
+  /// 用户接管了播放（按住期间自己播 / 停，或选了「制卡后不续播」）：销账，持有者
+  /// 照旧按着，但之后放手不再续播。
+  void surrender() {
+    _resumeOwed = false;
+  }
+
+  /// 换了媒体 / 音源：全部持有连同欠账一起作废，不续播。
+  void clear() {
+    _held.clear();
+    _resumeOwed = false;
+  }
+
+  void _onPlaybackChanged() {
+    final bool playing = _target.isPlaying;
+    if (playing && !_wasPlaying) _resumeOwed = false;
+    _wasPlaying = playing;
+  }
+
+  void dispose() {
+    _playback?.removeListener(_onPlaybackChanged);
+  }
+}

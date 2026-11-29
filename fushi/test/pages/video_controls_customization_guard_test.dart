@@ -562,6 +562,6 @@ void main() {
     expect(engine, contains('repo.mineEntry('));
     expect(mineBody, contains('ImmersionMiningEngine().mine('));
     expect(mineBody, isNot(contains('autoRead')));
-    expect(mineBody, isNot(contains('_pausedForLookup')));
+    expect(mineBody, isNot(contains('_playbackHolds')));
   });
 }
