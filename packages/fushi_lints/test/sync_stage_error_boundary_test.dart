@@ -4,6 +4,11 @@ import 'rule_test_base.dart';
 
 /// 编排器库的公共骨架：编排器类、报告、统一边界函数、一个返回 Never 的抛错辅助。
 const String _prelude = '''
+import 'dart:async';
+
+// dart:async 在每条用例里都用得上（否则 unused_import 混进期望）。
+Completer<void>? keepAsync;
+
 class Report {
   void noteError(String label, Object e) {}
   void _noteDimensionError(String label, Object e) {}
@@ -25,11 +30,6 @@ class Abort {
 
 /// 锁闭包（形同 runExclusive / runExclusiveWithSyncStateApply）：不是迭代入口。
 Future<T> runExclusive<T>(Future<T> Function() body) => body();
-
-/// 形同 dart:async 的 FutureExtensions.onError（测试 SDK 里没有）。
-extension FutureOnError<T> on Future<T> {
-  Future<T> onError(Function handleError) => this;
-}
 
 void _swallow(Object e) {}
 
@@ -326,7 +326,7 @@ extension Stages on SyncOrchestrator {
 $_prelude
 extension Stages on SyncOrchestrator {
   Future<void> a() async {
-    await work().onError((Object e) => _noteDimensionError(report, 'a', e));
+    await work().onError((Object e, StackTrace s) => _noteDimensionError(report, 'a', e));
   }
 
   Future<void> b() async {
@@ -340,7 +340,10 @@ extension Stages on SyncOrchestrator {
 ''';
           final String path = t.writePackageFile(_lib, src);
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, "(Object e) => _noteDimensionError(report, 'a', e)"),
+            t.lintAt(
+              src,
+              "(Object e, StackTrace s) => _noteDimensionError(report, 'a', e)",
+            ),
             t.lintAt(src, "(Object e) => report.noteError('b', e)"),
             t.lintAt(src, '_swallow', occurrence: 1),
           ]);
@@ -382,6 +385,286 @@ extension Stages on SyncOrchestrator {
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
         t.lintAt(src, '(Object e) => report.noteError(item, e)'),
       ]);
+    },
+    // ── 控制流判重抛（wave1e 复审变异 1）：任一路径正常离开即不是重抛 ──
+    // 方法级「按条件 return、最后 rethrow」：return 那条路径吞了失败。
+    'methodLevel_conditionalReturnThenRethrow_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThing() async {
+    try {
+      await work();
+    } catch (e) {
+      if (e is Abort) {
+        report.noteError('thing', e);
+        return;
+      }
+      rethrow;
+    }
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "catch (e) {\n      if (e is Abort) {\n        report.noteError('thing', e);\n        return;\n      }\n      rethrow;\n    }",
+            ),
+          ]);
+        },
+    // 逐条目里「按条件 continue、最后 rethrow」，continue 那条路径没经边界。
+    'perItem_conditionalContinueThenRethrow_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThings(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        if (e is Abort) {
+          report.noteError(item, e);
+          continue;
+        }
+        rethrow;
+      }
+    }
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "catch (e) {\n        if (e is Abort) {\n          report.noteError(item, e);\n          continue;\n        }\n        rethrow;\n      }",
+            ),
+          ]);
+        },
+    // catchError 块体回调：有 return 的路径就是把失败换成正常值。
+    'catchErrorBlock_conditionalReturn_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThing() async {
+    await work().catchError((Object e) {
+      if (e is Abort) return null;
+      throw e;
+    });
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              '(Object e) {\n      if (e is Abort) return null;\n      throw e;\n    }',
+            ),
+          ]);
+        },
+    // 自拟变体：逐条目里一条路径经边界，另一条路径 break 出循环没经边界——按路径判，
+    // 不是「体里哪儿调过边界就算」。
+    'perItem_boundaryOnOnePathOnly_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThings(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        if (e is Abort) {
+          _noteDimensionError(report, item, e);
+          continue;
+        }
+        if (item.isEmpty) break;
+        rethrow;
+      }
+    }
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'catch (e) {\n        if (e is Abort) {\n          _noteDimensionError(report, item, e);\n          continue;\n        }\n        if (item.isEmpty) break;\n        rethrow;\n      }',
+            ),
+          ]);
+        },
+    // 自拟变体：带标签的 break 跳出 catch 体到外层循环，同样是正常离开。
+    'perItem_labeledBreakOutOfCatch_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThings(List<String> items) async {
+    outer:
+    for (final String item in items) {
+      for (final String other in items) {
+        try {
+          await work();
+        } catch (e) {
+          if (other.isEmpty) break outer;
+          _noteDimensionError(report, item, e);
+        }
+      }
+    }
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'catch (e) {\n          if (other.isEmpty) break outer;\n          _noteDimensionError(report, item, e);\n        }',
+            ),
+          ]);
+        },
+    // 自拟变体（反向）：所有路径都抛就不离开，与写成哪种语句无关——switch 各分支都抛、
+    // 体内循环自己的 break、finally 里抛、if / else 两边都抛。
+    'allPathsThrow_viaSwitchLoopFinallyIfElse_clean':
+        (SyncStageErrorBoundaryTest t) async {
+          final String path = t.writePackageFile(_lib, '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> a(List<String> items) async {
+    try {
+      await work();
+    } catch (e) {
+      for (final String item in items) {
+        if (item.isEmpty) break;
+      }
+      switch (e) {
+        case Abort():
+          rethrow;
+        default:
+          throw Abort(e);
+      }
+    }
+  }
+
+  Future<void> b() async {
+    try {
+      await work();
+    } catch (e) {
+      try {
+        report.noteError('b', e);
+      } finally {
+        _fail(e);
+      }
+    }
+  }
+
+  Future<void> c() async {
+    try {
+      await work();
+    } catch (e) {
+      if (e is Abort) {
+        report.noteError('c', e);
+        rethrow;
+      } else {
+        throw Abort(e);
+      }
+    }
+  }
+}
+''');
+          await t.assertNoDiagnosticsInFile(path);
+        },
+    // ── 错误回调按形参元素认（wave1e 复审变异 2）──
+    // StreamSubscription.onError（形参 handleError: Function?）、Future.ignore（直接吞）、
+    // timeout 的 onTimeout（把超时换成正常值）。
+    'subscriptionOnErrorIgnoreOnTimeout_methodLevel_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  void watch() {
+    ticks().listen((int _) {}).onError((Object e) {
+      report.noteError('thing', e);
+    });
+  }
+
+  void fireAndForget() {
+    work().ignore();
+  }
+
+  Future<void> bounded() async {
+    await work().timeout(Duration.zero, onTimeout: () {});
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "(Object e) {\n      report.noteError('thing', e);\n    }",
+            ),
+            t.lintAt(src, 'ignore'),
+            t.lintAt(src, '() {}'),
+          ]);
+        },
+    // 自拟变体：runZonedGuarded / runZoned(onError:)（真实 SDK 签名）方法级吞错；
+    // 回调 `=> throw` 的不离开。
+    'zoneErrorHandlers_judgedByParameter':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  void a() {
+    runZonedGuarded(() {}, (Object e, StackTrace s) => report.noteError('a', e));
+  }
+
+  void b() {
+    runZoned(() {}, onError: (Object e) {});
+  }
+
+  void c() {
+    runZonedGuarded(() {}, (Object e, StackTrace s) => throw Abort(e));
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "(Object e, StackTrace s) => report.noteError('a', e)",
+            ),
+            // 第 0 处是骨架里的 _swallow。
+            t.lintAt(src, '(Object e) {}', occurrence: 1),
+          ]);
+        },
+    // 自拟变体（反向）：dart:async 里不接失败的回调（onData、then 的 onValue、
+    // whenComplete、catchError 的 test:）不是位点。
+    'nonFailureCallbacks_notSites': (SyncStageErrorBoundaryTest t) async {
+      const String src =
+          '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> a() async {
+    ticks().listen((int _) {
+      report.noteError('d', Abort());
+    });
+    await work().then((_) {});
+    await work().whenComplete(() {});
+    await work().catchError((Object e) => throw e, test: (Object e) => e is Abort);
+  }
+}
+''';
+      final String path = t.writePackageFile(_lib, src);
+      await t.assertNoDiagnosticsInFile(path);
     },
     // 同名的实例方法不是统一边界：按解析出的元素认，不按名字。
     'sameNamedMethod_isNotTheBoundary': (SyncStageErrorBoundaryTest t) async {
@@ -553,13 +836,17 @@ class SyncStageErrorBoundaryTest extends FushiRuleTest {
   void setUp() {
     rule = SyncStageErrorBoundaryRule();
     super.setUp();
+    patchSdkForAsyncAndJson();
   }
 
   /// 在编排器库里放一个 part，路径就是账本里登记过的 `peer_gaps.part.dart`。
   String writePeerGapsPart(String body) {
     writePackageFile(
       _lib,
-      "part 'sync_orchestrator/peer_gaps.part.dart';\n\n$_prelude",
+      _prelude.replaceFirst(
+        "import 'dart:async';\n",
+        "import 'dart:async';\n\npart 'sync_orchestrator/peer_gaps.part.dart';\n",
+      ),
     );
     return writePackageFile(
       'lib/src/sync/sync_orchestrator/peer_gaps.part.dart',

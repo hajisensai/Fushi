@@ -1,3 +1,4 @@
+import 'package:analyzer/file_system/file_system.dart' show File;
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 // 公开入口只导出 PackageBuilder，期望诊断的类型得从实现库拿（官方示例同样只写字面量列表）。
 // ignore: implementation_imports
@@ -74,7 +75,74 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
     return lint(at, needle.length);
   }
 
+  /// [source] 里以 [prefix] 开头的那次调用（到配平的右括号为止）的违规诊断——多行
+  /// 调用不必把整段原文抄进期望。
+  ExpectedDiagnostic lintCall(String source, String prefix) {
+    final int start = source.indexOf(prefix);
+    if (start < 0) throw ArgumentError('"$prefix" not found in source');
+    int depth = 0;
+    for (int i = source.indexOf('(', start); i < source.length; i++) {
+      final String c = source[i];
+      if (c == '(') depth++;
+      if (c == ')' && --depth == 0) return lint(start, i + 1 - start);
+    }
+    throw ArgumentError('unbalanced call after "$prefix"');
+  }
+
   /// 文件头上的「豁免过期」诊断。
   ExpectedDiagnostic staleAllowance() =>
       lint(0, 0, name: '${rule.name}_stale_allowance');
+
+  /// 给测试 SDK 补上规则要认、但 analyzer 自带的测试 SDK 里没有的 `dart:async` /
+  /// `dart:convert` 声明（签名照抄真实 SDK）：`Future.timeout`、`FutureExtensions`
+  /// （`onError` / `ignore`）、`runZoned` / `runZonedGuarded`、`jsonDecode`、
+  /// `JsonCodec.decode`、`JsonDecoder.convert`。须在 `super.setUp()` 之后、首次解析
+  /// 之前调（测试 SDK 在 setUp 里写成内存文件，首次解析时才读）。
+  void patchSdkForAsyncAndJson() {
+    _patchSdkUnit('async/async.dart', (String s) {
+      const String anchor = 'Future<T> whenComplete(FutureOr<void> action());';
+      return '${_replaceOnce(s, anchor, '$anchor\n\n'
+          '  Future<T> timeout(Duration timeLimit, {FutureOr<T> onTimeout()?});')}\n'
+          'extension FutureExtensions<T> on Future<T> {\n'
+          '  Future<T> onError<E extends Object>(\n'
+          '    FutureOr<T> handleError(E error, StackTrace stackTrace), {\n'
+          '    bool test(E error)?,\n'
+          '  }) => throw 0;\n'
+          '  void ignore() {}\n'
+          '}\n'
+          'R? runZonedGuarded<R>(R body(), '
+          'void onError(Object error, StackTrace stack), '
+          '{Map<Object?, Object?>? zoneValues}) => throw 0;\n'
+          'R runZoned<R>(R body(), '
+          '{Map<Object?, Object?>? zoneValues, Function? onError}) => throw 0;\n';
+    });
+    _patchSdkUnit('convert/convert.dart', (String s) {
+      final String withDecoder = _replaceOnce(
+        s,
+        'final class JsonDecoder extends Converter<String, Object?> {}',
+        'final class JsonDecoder extends Converter<String, Object?> {\n'
+            '  const JsonDecoder();\n'
+            '  Object? convert(String input) => throw 0;\n'
+            '}',
+      );
+      return '${_replaceOnce(withDecoder, 'final class JsonCodec {', 'final class JsonCodec {\n'
+              '  Object? decode(String source) => throw 0;\n')}\n'
+          'Object? jsonDecode(String source, '
+          '{Object? reviver(Object? key, Object? value)?}) => throw 0;\n';
+    });
+  }
+
+  static String _replaceOnce(String source, String anchor, String with_) {
+    if (!source.contains(anchor)) {
+      throw StateError('test SDK changed, anchor not found: $anchor');
+    }
+    return source.replaceFirst(anchor, with_);
+  }
+
+  void _patchSdkUnit(String unitPath, String Function(String source) edit) {
+    final File file = resourceProvider.getFile(
+      convertPath('/sdk/lib/$unitPath'),
+    );
+    file.writeAsStringSync(edit(file.readAsStringSync()));
+  }
 }

@@ -17,26 +17,44 @@ import '../ratchet.dart';
 /// （partial）记，冷却戳照写——整个维度这一轮没同步，却要等过冷却窗才重试；而且「算
 /// aborted 还是 partial」取决于那个 `try` 恰好包到了哪一行。整段失败一律直接抛给执行器。
 ///
-/// 按机制判，不看 catch 写在哪一层语法里、也不看里面调的函数叫什么（返修起因：旧的文本
-/// 守卫只认 catch 后第一句是 `_noteDimensionError(`，换成 `report.noteError` /
-/// `debugPrint` 就漏过；第二版把「任何闭包里」都当逐条目，套一层 `runExclusive` 锁闭包
-/// 再调边界就漏过；只看 catch 子句，`.catchError` 吞错就漏过）：
+/// **不变式**：阶段体里，一次被接住的失败从接住它的位点「正常离开」的每一条控制流路径，
+/// 要么在逐条目迭代里、且这条路径上先经过统一边界 `_noteDimensionError`，要么根本不
+/// 存在（这条路径重抛）。
 ///
-/// - catch 位点 = `catch` 子句，以及按解析出的接收者类型认的错误回调：接收者是
-///   `Future` / `Stream`（或其子类型）的 `catchError` / `onError` / `then(onError:)` /
-///   `handleError` / `listen(onError:)`，`dart:async` 的 `runZonedGuarded` /
-///   `runZoned(onError:)`；
-/// - 逐条目 = 在 `for` / `while` / `do` / 集合 `for` 里，或在交给 `Iterable` / `Stream` /
-///   `Map` 迭代方法（及 `Future.forEach` / `Future.doWhile`）的逐元素回调里；锁闭包、
-///   zone、局部函数只是把方法体换个地方写，不改变层级；
-/// - `method_catch:<方法>`：不在逐条目里的 catch 位点——无论里面写什么都算，只能经账本
-///   按「文件 × 方法 × 个数」登记；
-/// - `swallowed:<方法>`：逐条目里的 catch 位点，既没有以重抛结尾，也没有经统一边界
-///   `_noteDimensionError`（解析出的元素：本库的顶层函数，它先放行中止整轮的异常、再记进
-///   报告）——失败从报告里消失，同样只能登记。
+/// 三个部件各按语义判，不按写法枚举（返修起因：旧文本守卫只认 catch 后第一句；第二版
+/// 把「任何闭包」当逐条目；第三版只看 catch 子句、错误回调按「接收者类型 × 方法名」
+/// 列清单、「重抛」只看最后一句——每一版都被新的写法打穿）：
 ///
-/// 以重抛结尾（最后一句是 `rethrow` / `throw` / 返回 `Never` 的调用；回调是 `=> throw`
-/// 或返回 `Never` 的函数）的位点不拦：它不会让失败停在这里。
+/// - **接住失败的位点**：`catch` 子句；以及实参对应的形参（解析出的形参元素）由
+///   `dart:async` 声明、并且是失败出口的回调——形参类型是裸 `Function`（`dart:async`
+///   只用它声明错误回调：`catchError`、`then(onError:)`、`listen(onError:)`、
+///   `handleError`、`StreamSubscription.onError`、`runZoned(onError:)`），或带
+///   `StackTrace` 形参的函数类型（`runZonedGuarded`、`FutureExtensions.onError`、
+///   `StreamTransformer.fromHandlers(handleError:)`、`ZoneSpecification` 的错误钩子），
+///   或 `timeout` 的 `onTimeout`（把超时失败换成正常值）；还有直接吞错、没有回调体的
+///   `FutureExtensions.ignore`。
+/// - **正常离开的路径**：对位点的体做控制流分析（[_ExitPaths]）——落到末尾、`return`、
+///   跳到体外的 `break` / `continue`；`throw` / `rethrow` / 静态类型 `Never` 的表达式
+///   终止路径；`if` / `switch` / `try` / 循环 / 标签按分支合流，体内循环自己的
+///   `break` / `continue` 不算离开。回调体同理（`return` 即把失败换成正常值）；拆下来
+///   的回调看不到体，只有返回 `Never` 才算不离开。
+/// - **逐条目**：位点在 `for` / `while` / `do` / 集合 `for` 里，或在交给 `Iterable` /
+///   `Stream` / `Map` 迭代方法（按解析出的接收者类型）及 `Future.forEach` /
+///   `Future.doWhile` 的逐元素回调里；锁闭包、zone、局部函数只是把方法体换个地方写，
+///   不改变层级。
+///
+/// 诊断：
+///
+/// - `method_catch:<方法>`：不在逐条目里、却有正常离开路径的位点（无论路径上写什么）；
+/// - `swallowed:<方法>`：逐条目里，存在一条没先经统一边界就正常离开的路径——那次失败
+///   从报告里消失。
+///
+/// 两种都只能经账本按「文件 × 方法 × 个数」登记。统一边界 = 本库的顶层函数
+/// `_noteDimensionError`（解析出的元素；它先放行中止整轮的异常、再记进报告），闭包里的
+/// 调用不算（闭包可能根本不被调用）。
+///
+/// 边界：错误回调按 `dart:async` 的形参元素认，自家包装的「把错误交给回调」的 API
+/// 不在判据内——阶段体不写这种包装（错误由执行器统一接）。
 class SyncStageErrorBoundaryRule extends RatchetedRule {
   SyncStageErrorBoundaryRule()
     : super(SyncStageErrorBoundary.ledger, description: '同步阶段体不自己接住整段失败');
@@ -52,8 +70,8 @@ class SyncStageErrorBoundaryRule extends RatchetedRule {
     'Unregistered {0} in the sync orchestrator: {1}',
     correctionMessage:
         'Let the failure propagate to SyncStageRunner.execute (or record it via '
-        '_noteDimensionError inside the per-item loop). A catch that really '
-        'belongs here is registered in '
+        '_noteDimensionError inside the per-item loop on every path that leaves '
+        'the catch). A catch that really belongs here is registered in '
         'packages/fushi_lints/lib/src/ledger/sync_stage_error_boundary.dart '
         'with a reason.',
     severity: DiagnosticSeverity.WARNING,
@@ -87,6 +105,9 @@ class SyncStageErrorBoundaryRule extends RatchetedRule {
   }
 }
 
+/// 一个接住失败的位点「正常离开」的情况。
+typedef _Exits = ({bool leaves, bool leavesUnnoted});
+
 class _Collector extends RecursiveAstVisitor<void> {
   _Collector(this.library);
 
@@ -96,57 +117,130 @@ class _Collector extends RecursiveAstVisitor<void> {
   @override
   void visitCatchClause(CatchClause node) {
     super.visitCatchClause(node);
-    _judge(
-      node,
-      endsInThrow: _blockEndsInThrow(node.body),
-      callsBoundary: () => _callsBoundary(node.body),
-    );
+    _judge(node, _blockExits(node.body));
   }
 
   @override
-  void visitMethodInvocation(MethodInvocation node) {
-    super.visitMethodInvocation(node);
-    for (final Expression handler in _errorHandlers(node)) {
-      _judgeHandler(handler);
+  void visitArgumentList(ArgumentList node) {
+    super.visitArgumentList(node);
+    final ExecutableElement? callee = _callee(node.parent);
+    int position = 0;
+    for (final Argument argument in node.arguments) {
+      final FormalParameterElement? parameter = _declaredParameter(
+        callee,
+        argument,
+        argument is NamedArgument ? null : position++,
+      );
+      if (parameter != null && _isFailureHandler(parameter)) {
+        final Expression handler = argument.argumentExpression;
+        _judge(handler, _handlerExits(handler));
+      }
     }
   }
 
-  /// 一个错误回调就是一个 catch 位点，按同一套判据；诊断落在回调本身。
-  void _judgeHandler(Expression handler) {
+  static ExecutableElement? _callee(AstNode? invocation) {
+    final Element? element = switch (invocation) {
+      MethodInvocation(:final SimpleIdentifier methodName) =>
+        methodName.element,
+      InstanceCreationExpression(:final ConstructorName constructorName) =>
+        constructorName.element,
+      FunctionExpressionInvocation() => invocation.element,
+      _ => null,
+    };
+    return element is ExecutableElement ? element.baseElement : null;
+  }
+
+  /// [argument] 对应的**声明处**形参：泛型方法 / 泛型类成员上，analyzer 给的
+  /// `correspondingParameter` 可能是实例化后合成的形参（没有声明它的库），这里按被调
+  /// 元素的声明对位（具名按名字、位置按序号），找不到再退回 `correspondingParameter`。
+  static FormalParameterElement? _declaredParameter(
+    ExecutableElement? callee,
+    Argument argument,
+    int? position,
+  ) {
+    if (callee != null) {
+      final List<FormalParameterElement> params = callee.formalParameters;
+      if (argument is NamedArgument) {
+        for (final FormalParameterElement p in params) {
+          if (p.isNamed && p.name == argument.name.lexeme) return p;
+        }
+      } else if (position != null) {
+        final List<FormalParameterElement> positional =
+            <FormalParameterElement>[
+              for (final FormalParameterElement p in params)
+                if (p.isPositional) p,
+            ];
+        if (position < positional.length) return positional[position];
+      }
+    }
+    return argument.correspondingParameter?.baseElement;
+  }
+
+  /// `FutureExtensions.ignore`（调用或拆下来）：没有回调体，直接吞错。
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    super.visitSimpleIdentifier(node);
+    final Element? element = node.element;
+    if (element is MethodElement &&
+        element.name == 'ignore' &&
+        element.library.isDartAsync &&
+        element.enclosingElement is ExtensionElement) {
+      _judge(node, (leaves: true, leavesUnnoted: true));
+    }
+  }
+
+  /// [parameter] 是不是 `dart:async` 里接住失败的回调形参（见类注释「接住失败的位点」）。
+  static bool _isFailureHandler(FormalParameterElement parameter) {
+    final FormalParameterElement base = parameter.baseElement;
+    if (!(base.library?.isDartAsync ?? false)) return false;
+    final DartType type = base.type;
+    if (type is InterfaceType && type.isDartCoreFunction) return true;
+    if (type is FunctionType &&
+        type.formalParameters.any(
+          (FormalParameterElement p) => _isStackTrace(p.type),
+        )) {
+      return true;
+    }
+    final Element? owner = base.enclosingElement;
+    return owner is MethodElement &&
+        owner.name == 'timeout' &&
+        base.name == 'onTimeout';
+  }
+
+  static bool _isStackTrace(DartType type) =>
+      type is InterfaceType &&
+      type.element.name == 'StackTrace' &&
+      type.element.library.isDartCore;
+
+  /// 回调体的离开路径；拆下来的函数 / 变量看不到体，只有返回 `Never` 才不离开。
+  _Exits _handlerExits(Expression handler) {
     if (handler is FunctionExpression) {
       switch (handler.body) {
         case BlockFunctionBody(:final Block block):
-          _judge(
-            handler,
-            endsInThrow: _blockEndsInThrow(block),
-            callsBoundary: () => _callsBoundary(block),
-          );
+          return _blockExits(block);
         case ExpressionFunctionBody(:final Expression expression):
-          _judge(
-            handler,
-            endsInThrow: _isThrow(expression),
-            callsBoundary: () => _callsBoundary(expression),
-          );
+          if (_isThrow(expression)) {
+            return (leaves: false, leavesUnnoted: false);
+          }
+          return (leaves: true, leavesUnnoted: !_callsBoundary(expression));
         default:
-          _judge(handler, endsInThrow: false, callsBoundary: () => false);
+          return (leaves: true, leavesUnnoted: true);
       }
-      return;
     }
-    // 拆下来的函数 / 变量：看不到回调体，只有返回 Never 才算一定重抛。
     final DartType? type = handler.staticType;
-    _judge(
-      handler,
-      endsInThrow: type is FunctionType && type.returnType.isBottom,
-      callsBoundary: () => false,
-    );
+    final bool never = type is FunctionType && type.returnType.isBottom;
+    return (leaves: !never, leavesUnnoted: !never);
   }
 
-  void _judge(
-    AstNode node, {
-    required bool endsInThrow,
-    required bool Function() callsBoundary,
-  }) {
-    if (endsInThrow) return;
+  _Exits _blockExits(Block body) {
+    final _ExitPaths paths = _ExitPaths(body, _callsBoundary);
+    final bool? end = paths.statement(body, false);
+    if (end != null) paths.leave(end);
+    return (leaves: paths.leaves, leavesUnnoted: paths.leavesUnnoted);
+  }
+
+  void _judge(AstNode node, _Exits exits) {
+    if (!exits.leaves) return;
     final ({String member, bool nested}) at = _site(node);
     if (!at.nested) {
       sites.add(
@@ -157,69 +251,18 @@ class _Collector extends RecursiveAstVisitor<void> {
               'return (recorded as partial, cooldown stamp still written).',
         ),
       );
-    } else if (!callsBoundary()) {
+    } else if (exits.leavesUnnoted) {
       sites.add(
         RuleSite(
           node,
           'swallowed:${at.member}',
-          'this catch neither rethrows nor goes through '
+          'a path out of this catch neither rethrows nor goes through '
               '${SyncStageErrorBoundaryRule.boundaryFunction}, so the failure '
               'disappears from the sync report.',
         ),
       );
     }
   }
-
-  /// [node] 这个调用上挂的错误回调实参（不是错误回调的调用返回空）。
-  ///
-  /// 按解析出的接收者类型认：接收者是 `Future` / `Stream`（或其子类型）时，
-  /// `catchError` / `onError`（`FutureExtensions.onError` 这类扩展同样按名字 + 接收者
-  /// 类型认）/ `handleError` 的第一个位置实参，`then` / `listen` 的 `onError:`；
-  /// `dart:async` 顶层的 `runZonedGuarded` 第二个位置实参、`runZoned` 的 `onError:`。
-  static List<Expression> _errorHandlers(MethodInvocation node) {
-    final String name = node.methodName.name;
-    final Expression? target = node.realTarget;
-    final DartType? receiver = target?.staticType;
-    if (_isOrImplements(receiver, _isFuture)) {
-      if (name == 'catchError' || name == 'onError') {
-        return _positional(node, 0);
-      }
-      if (name == 'then') return _named(node, 'onError');
-    }
-    if (_isOrImplements(receiver, _isStream)) {
-      if (name == 'handleError') return _positional(node, 0);
-      if (name == 'listen') return _named(node, 'onError');
-    }
-    final Element? element = node.methodName.element;
-    if (target == null &&
-        element is TopLevelFunctionElement &&
-        element.library.isDartAsync) {
-      if (name == 'runZonedGuarded') return _positional(node, 1);
-      if (name == 'runZoned') return _named(node, 'onError');
-    }
-    return const <Expression>[];
-  }
-
-  static List<Expression> _positional(MethodInvocation node, int index) {
-    final List<Expression> positional = <Expression>[
-      for (final Argument a in node.argumentList.arguments)
-        if (a is Expression) a,
-    ];
-    return index < positional.length
-        ? <Expression>[positional[index]]
-        : const <Expression>[];
-  }
-
-  static List<Expression> _named(MethodInvocation node, String name) {
-    return <Expression>[
-      for (final Argument a in node.argumentList.arguments)
-        if (a is NamedArgument && a.name.lexeme == name) a.argumentExpression,
-    ];
-  }
-
-  static bool _isFuture(InterfaceType t) => t.isDartAsyncFuture;
-
-  static bool _isStream(InterfaceType t) => t.isDartAsyncStream;
 
   static bool _isIterationReceiver(InterfaceType t) =>
       t.isDartCoreIterable || t.isDartAsyncStream || t.isDartCoreMap;
@@ -283,24 +326,154 @@ class _Collector extends RecursiveAstVisitor<void> {
     );
   }
 
-  static bool _blockEndsInThrow(Block body) {
-    if (body.statements.isEmpty) return false;
-    final Statement last = body.statements.last;
-    if (last is! ExpressionStatement) return false;
-    return _isThrow(last.expression);
-  }
-
-  static bool _isThrow(Expression e) {
-    return e is ThrowExpression ||
-        e is RethrowExpression ||
-        (e.staticType?.isBottom ?? false);
-  }
-
   bool _callsBoundary(AstNode body) {
     final _BoundaryCalls finder = _BoundaryCalls(library);
     body.accept(finder);
     return finder.found;
   }
+}
+
+/// 表达式终止它所在的路径：`throw` / `rethrow` / 静态类型 `Never`。
+bool _isThrow(Expression e) =>
+    e is ThrowExpression ||
+    e is RethrowExpression ||
+    (e.staticType?.isBottom ?? false);
+
+/// 一段位点体（catch 体 / 回调块体）的控制流出口分析。
+///
+/// [statement] 返回语句末尾的状态：`null` = 末尾不可达；否则 = 到达末尾的**每一条**
+/// 路径上是否都已调过统一边界。正常离开整段体的路径（`return`、跳到体外的
+/// `break` / `continue`；末尾由调用方按落空记）经 [leave] 记下。体内跳转（循环 /
+/// `switch` / 标签自己的 `break` / `continue`）记在目标上，到目标语句处合流。
+class _ExitPaths {
+  _ExitPaths(this.root, this.callsBoundary);
+
+  final AstNode root;
+  final bool Function(AstNode) callsBoundary;
+
+  bool leaves = false;
+  bool leavesUnnoted = false;
+  final Map<AstNode, List<bool>> _jumps = <AstNode, List<bool>>{};
+
+  void leave(bool noted) {
+    leaves = true;
+    if (!noted) leavesUnnoted = true;
+  }
+
+  static bool? _merge(bool? a, bool? b) =>
+      a == null ? b : (b == null ? a : a && b);
+
+  bool? _jumpsTo(AstNode target) {
+    bool? merged;
+    for (final bool noted in _jumps.remove(target) ?? const <bool>[]) {
+      merged = _merge(merged, noted);
+    }
+    return merged;
+  }
+
+  bool _inside(AstNode node) {
+    for (AstNode? n = node; n != null; n = n.parent) {
+      if (identical(n, root)) return true;
+    }
+    return false;
+  }
+
+  void _jump(AstNode? target, bool noted) {
+    if (target != null && _inside(target)) {
+      (_jumps[target] ??= <bool>[]).add(noted);
+    } else {
+      leave(noted);
+    }
+  }
+
+  bool _with(bool noted, AstNode? node) =>
+      noted || (node != null && callsBoundary(node));
+
+  bool? statements(Iterable<Statement> list, bool noted) {
+    bool? state = noted;
+    for (final Statement s in list) {
+      if (state == null) return null;
+      state = statement(s, state);
+    }
+    return state;
+  }
+
+  bool? statement(Statement s, bool noted) {
+    switch (s) {
+      case Block(:final NodeList<Statement> statements):
+        return this.statements(statements, noted);
+      case ExpressionStatement(:final Expression expression):
+        if (_isThrow(expression)) return null;
+        return _with(noted, expression);
+      case ReturnStatement(:final Expression? expression):
+        if (expression != null && _isThrow(expression)) return null;
+        leave(_with(noted, expression));
+        return null;
+      case BreakStatement():
+        _jump(s.target, noted);
+        return null;
+      case ContinueStatement():
+        _jump(s.target, noted);
+        return null;
+      case IfStatement():
+        final bool c = _with(noted, s.expression);
+        final bool? then = statement(s.thenStatement, c);
+        final Statement? otherwise = s.elseStatement;
+        return _merge(then, otherwise == null ? c : statement(otherwise, c));
+      case TryStatement():
+        bool? out = statement(s.body, noted);
+        for (final CatchClause clause in s.catchClauses) {
+          out = _merge(out, statement(clause.body, noted));
+        }
+        final Block? fin = s.finallyBlock;
+        if (fin == null) return out;
+        final bool? afterFinally = statement(fin, noted);
+        if (afterFinally == null || out == null) return null;
+        return out || afterFinally;
+      case LabeledStatement(:final Statement statement):
+        return _merge(
+          this.statement(statement, noted),
+          _merge(_jumpsTo(s), _jumpsTo(statement)),
+        );
+      case SwitchStatement():
+        final bool c = _with(noted, s.expression);
+        bool? out;
+        bool hasDefault = false;
+        for (final SwitchMember member in s.members) {
+          if (member is SwitchDefault) hasDefault = true;
+          if (member.statements.isEmpty) continue;
+          out = _merge(out, statements(member.statements, c));
+        }
+        out = _merge(out, _jumpsTo(s));
+        return hasDefault ? out : _merge(out, c);
+      case ForStatement(:final ForLoopParts forLoopParts):
+        final bool c = _with(noted, forLoopParts);
+        final bool infinite = switch (forLoopParts) {
+          ForParts(:final Expression? condition) =>
+            condition == null || _isTrue(condition),
+          _ => false,
+        };
+        statement(s.body, c);
+        return _merge(infinite ? null : c, _jumpsTo(s));
+      case WhileStatement(:final Expression condition):
+        final bool c = _with(noted, condition);
+        statement(s.body, c);
+        return _merge(_isTrue(condition) ? null : c, _jumpsTo(s));
+      case DoStatement():
+        final bool? body = statement(s.body, noted);
+        final bool? afterCondition = body == null
+            ? null
+            : _with(body, s.condition);
+        return _merge(
+          _isTrue(s.condition) ? null : afterCondition,
+          _jumpsTo(s),
+        );
+      default:
+        return _with(noted, s);
+    }
+  }
+
+  static bool _isTrue(Expression e) => e is BooleanLiteral && e.value;
 }
 
 class _BoundaryCalls extends RecursiveAstVisitor<void> {

@@ -120,6 +120,108 @@ Future<void> read(SyncAssetStore store) async {
           t.lintAt(src, "parseRemoteJson('d', null, (Object? j) => j)"),
         ]);
       },
+      // wave1e 复审 high：漫画覆写 sidecar 的旧结果形状（记录里带原始 JSON Map）红；
+      // 定型成 JSON 对象文本后不红。顶层解析函数拆下来交给 readJsonAsset。
+      'mangaSidecarShape_oldRed_newClean': (RemoteJsonParseTest t) async {
+        const String src =
+            '''
+$_imports
+({Map<String, Object?> overrides, int updatedAt, bool deleted}) parseOld(
+  Object? json,
+) => (overrides: <String, Object?>{}, updatedAt: 1, deleted: false);
+
+({String overridesJson, int updatedAt, bool deleted}) parseNew(Object? json) =>
+    (overridesJson: '{}', updatedAt: 1, deleted: false);
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', parseOld);
+  await store.readJsonAsset('b', parseNew);
+}
+''';
+        final String path = t.writePackageFile(_consumer, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, "store.readJsonAsset('a', parseOld)"),
+        ]);
+      },
+      // wave1e 复审 low：延迟求值的结果把取值推迟到边界外——惰性 Iterable、thunk；
+      // 自拟同类：记录里的惰性字段（whereType）、Future。
+      'deferredResults_reported': (RemoteJsonParseTest t) async {
+        const String src =
+            '''
+$_imports
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset(
+    'a',
+    (Object? j) => (j as List).map((Object? e) => (e as Map)['n'] as int),
+  );
+  await store.readJsonAsset('b', (Object? j) => () => (j as Map)['n'] as int);
+  await store.readJsonAsset(
+    'c',
+    (Object? j) => (n: 1, later: (j as List).whereType<int>()),
+  );
+  await store.readJsonAsset(
+    'd',
+    (Object? j) => Future<int>.value((j as Map)['n'] as int),
+  );
+}
+''';
+        final String path = t.writePackageFile(_consumer, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintCall(src, "store.readJsonAsset(\n    'a',"),
+          t.lintCall(src, "store.readJsonAsset('b',"),
+          t.lintCall(src, "store.readJsonAsset(\n    'c',"),
+          t.lintCall(src, "store.readJsonAsset(\n    'd',"),
+        ]);
+      },
+      // 类型视图（cast / castFrom）的静态类型是急切集合，取值却在边界外：沿局部数据流
+      // 认——直接返回、经局部变量返回、记录字段里、本库函数拆下来交进去。
+      'castViews_viaLocalDataFlow_reported': (RemoteJsonParseTest t) async {
+        const String src =
+            '''
+$_imports
+({Set<int> ids}) _parseIds(Object? j) => (ids: Set.castFrom<Object?, int>(j as Set));
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => (j as Map).cast<String, int>());
+  await store.readJsonAsset('b', (Object? j) {
+    Map<String, int> m = <String, int>{};
+    if (j is Map) m = j.cast<String, int>();
+    return m;
+  });
+  await store.readJsonAsset('c', _parseIds);
+  final Set<int> Function(Object?) parse = (Object? j) => (j as Set).cast<int>();
+  await store.readJsonAsset('d', parse);
+}
+''';
+        final String path = t.writePackageFile(_consumer, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintCall(src, "store.readJsonAsset('a',"),
+          t.lintCall(src, "store.readJsonAsset('b',"),
+          t.lintAt(src, "store.readJsonAsset('c', _parseIds)"),
+          t.lintAt(src, "store.readJsonAsset('d', parse)"),
+        ]);
+      },
+      // 急切拷贝不拦：List.of、展开、集合 for、Map.of。
+      'eagerCopies_clean': (RemoteJsonParseTest t) async {
+        final String path = t.writePackageFile(_consumer, '''
+$_imports
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset(
+    'a',
+    (Object? j) => List<int>.of((j as List).map((Object? e) => e as int)),
+  );
+  await store.readJsonAsset(
+    'b',
+    (Object? j) => <String, int>{...(j as Map).cast<String, int>()},
+  );
+  await store.readJsonAsset(
+    'c',
+    (Object? j) => <int>[for (final Object? e in j as List) e as int],
+  );
+}
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
       // 覆写原语的实现里转发原语（后端 / 装饰器）不拦。
       'overrideForwardingRaw_clean': (RemoteJsonParseTest t) async {
         final String path = t.writePackageFile(_consumer, '''
@@ -173,8 +275,7 @@ mixin SyncBackendFileTrioMixin {
         ]);
       },
       // 互联 host 后端库：原语 _decodeRemoteJson 的结果只能交给形状边界；_HostReply 的
-      // decode* 不得交出原始 JSON。（同库里 dart:convert 的 jsonDecode / json.decode 同样
-      // 是原语，测试 SDK 没有它们，按真实库验。）
+      // decode* 不得交出原始 JSON。（同库里 dart:convert 的解码见下一条。）
       'interconnectLibrary_rawDecodeAndIdentity_reported':
           (RemoteJsonParseTest t) async {
             const String src =
@@ -206,6 +307,42 @@ Object? leak(_HostReply r) => r.decode((Object? j) => j);
               t.lintAt(src, 'r.decode((Object? j) => j)'),
             ]);
           },
+      // 互联 host 后端库里 dart:convert 的三种 JSON 解码都是原语（测试 SDK 已补真实
+      // 签名）；直接交给 parseRemoteJson 的不拦。
+      'interconnectLibrary_dartConvertDecoders_reported':
+          (RemoteJsonParseTest t) async {
+            const String src =
+                '''
+import 'dart:convert';
+
+$_imports
+int a(String text) => (jsonDecode(text) as Map)['n'] as int;
+
+int b(String text) => (json.decode(text) as Map)['n'] as int;
+
+int c(String text) => (const JsonDecoder().convert(text) as Map)['n'] as int;
+
+Foo ok(String text) => parseRemoteJson('ctx', jsonDecode(text), Foo.fromJson);
+''';
+            final String path = t.writePackageFile(
+              'lib/src/sync/interconnect_sync_backend.dart',
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'jsonDecode(text)'),
+              t.lintAt(src, 'json.decode(text)'),
+              t.lintAt(src, 'const JsonDecoder().convert(text)'),
+            ]);
+          },
+      // 别的库里 jsonDecode 不是远端原语（本地文件、偏好）。
+      'dartConvertOutsideInterconnect_clean': (RemoteJsonParseTest t) async {
+        final String path = t.writePackageFile(_consumer, '''
+import 'dart:convert';
+
+int local(String text) => (jsonDecode(text) as Map)['n'] as int;
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
       // 同名的私有函数在别的库里不是原语（按库认）。
       'decodeRemoteJsonOutsideInterconnect_clean':
           (RemoteJsonParseTest t) async {
@@ -235,5 +372,6 @@ class RemoteJsonParseTest extends FushiRuleTest {
       ..addFile('lib/sync/remote_json.dart', _remoteJson)
       ..addFile('lib/sync/sync_asset_store.dart', _assetStore);
     super.setUp();
+    patchSdkForAsyncAndJson();
   }
 }
