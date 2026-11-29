@@ -7,6 +7,7 @@
 /// - 两侧共用：[CtlEndpoint] 发现文件与 [resolveCtlStateDir] 路径约定。
 library;
 
+export 'src/agent_ask.dart';
 export 'src/ctl_cli.dart';
 export 'src/ctl_client.dart';
 export 'src/ctl_endpoint.dart';
