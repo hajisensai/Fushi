@@ -9,7 +9,7 @@
 // 读）与结果缓存（app 有带代次的 LRU，服务端靠后台的原始结果缓存）。清洗、对齐、
 // 「单汉字才查汉字桶」、引擎请求怎么拼，宿主都不再各写一份——
 // `local_lookup_single_entry_guard_test.dart` 守着：`FushiLookupRequest(` 与
-// `lookupInBackground(` 在各包 lib 里只出现在本文件。
+// `FushiDicts.lookup(` 在各包 lib 里只出现在本文件。
 library;
 
 import '../engine/fushidicts.dart';
@@ -49,10 +49,11 @@ PreparedLookupText prepareLookupText(
 ///
 /// [scanLength]：缓存键已经取过一次扫描窗口的调用方把同一个值传进来；不给就现取。
 ///
-/// 查之前先等引擎跟上最新排期（[FushiDicts.loadPendingAsync]，装载在它自己的后台
-/// isolate 里）：切过词典开关后的第一次查词照样用新集合，等待不占调用方的 isolate。
+/// 引擎收到查词命令时先把待装的集合装完（宿主的 spec 派生也先等落定，见
+/// [FushiDicts.lookup]）：切过词典开关后的第一次查词照样用新集合，等待不占调用方的
+/// isolate。
 ///
-/// 引擎未就绪或实例已 dispose 时返回 null；被同 lane 的新请求取代 / 后台关停时
+/// 引擎里没有装任何集合时返回 null；被同 lane 的新请求取代 / 引擎关停时
 /// [FushiLookupOutcome.superseded] 为 true——两者都不是「查不到」，调用方不得写缓存。
 Future<FushiLookupOutcome?> runLocalLookup({
   required PreparedLookupText text,
@@ -63,12 +64,8 @@ Future<FushiLookupOutcome?> runLocalLookup({
   int? scanLength,
   int ffiCacheMaxBytes = kDefaultLookupFfiCacheMaxBytes,
   String? supersedeLane,
-}) async {
-  if (!FushiDicts.isInitialized) return null;
-  await FushiDicts.loadPendingAsync();
-  // 等装载期间引擎可能被显式销毁（数据根切换 / 弹窗进程收尾）。
-  if (!FushiDicts.isInitialized) return null;
-  return FushiDicts.instance.lookupInBackground(
+}) {
+  return FushiDicts.lookup(
     FushiLookupRequest(
       text: text.term,
       maxResults: maxTerms,

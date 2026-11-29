@@ -9,7 +9,7 @@ export 'src/models/fushi_text_selection.dart';
 export 'src/engine/dictionary.dart';
 export 'src/engine/dictionary_language_tags.dart';
 export 'src/engine/dictionary_utils.dart';
-export 'src/engine/fushidicts.dart';
+export 'src/engine/fushidicts.dart' hide FushiDictsEngine;
 // HBK-AUDIT-098: do NOT export the raw FFI bindings. The Ffi* Struct mirrors
 // hold Pointer<Utf8> fields owned by native malloc/free and are only valid
 // between an FFI call and its matching free. Exposing them as package public

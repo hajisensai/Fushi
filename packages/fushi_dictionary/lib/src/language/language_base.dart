@@ -12,7 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import '../formats/dictionary_format.dart';
 import '../models/dictionary_entry.dart';
 import '../models/dictionary_search_result.dart';
-import 'language.dart';
 import 'language_utils.dart';
 import '../models/fushi_text_selection.dart';
 
@@ -90,13 +89,6 @@ abstract class Language {
   /// Whether or not [initialise] has been called for the language.
   bool _initialised = false;
 
-  /// Some implementations of tap-to-select are very unoptimised for a high
-  /// length of text. It is impractical to run text segmentation in some cases.
-  /// This value sets a length from the center from which input text for
-  /// [wordFromIndex] should be cut if longer. If null, the limit will not be
-  /// used.
-  int? indexMaxDistance;
-
   /// This function is run at startup or when changing languages. It is not
   /// called again if already run.
   Future<void> initialise() async {
@@ -168,130 +160,22 @@ abstract class Language {
   String get languageCountryCode => '$languageCode-$countryCode';
 
   /// Given unsegmented [text], perform text segmentation particular to the
-  /// language and return a list of parsed words.
+  /// language and return a list of parsed words (in order; joined back they
+  /// equal [text]).
   ///
   /// For example, in the case of Japanese, '日本語は難しいです。', this should
   /// ideally return a list containing '日本語', 'は', '難しい', 'です', '。'.
   ///
-  /// In the case of English, 'This is a pen.' should ideally return a list
-  /// containing 'This', ' ', 'is', ' ', 'a', ' ', 'pen', '.'. Delimiters
-  /// should stay intact for languages that feature such, such as spaces.
-  List<String> textToWords(String text);
+  /// 异步：分词在词典引擎 isolate 里跑，宿主 isolate 上没有同步分词。要在 build
+  /// 里用结果的调用方先用 `TokenizationService.peek` 看缓存、没有就显示未分词文本，
+  /// 等这里的结果到了再补上。
+  Future<List<String>> textToWords(String text);
 
-  /// Given an [index] or a character position in given [text], return a word
-  /// such that it corresponds to a whole word from the parsed list of words
-  /// from [textToWords].
+  /// The word starting at [index] of [text] (the engine's longest match at that
+  /// position; one code unit when nothing matches; '' when out of range).
   ///
-  /// For example, in the case of Japanese, the parameters '日本語は難しいです。'
-  /// and given index 2 (語), this should be '日本語'.
-  ///
-  /// In the case of English, 'This is a pen.' at index 10 (p), should return
-  /// the word 'pen'.
-  String wordFromIndex({required String text, required int index}) {
-    /// See [indexMaxDistance] above.
-    /// If the [indexMaxDistance] is not defined...
-    if (indexMaxDistance != null) {
-      /// If the length of text cut into two, incrmeented by one exceeds the
-      /// [indexMaxDistance] multiplied into two and incremented by one...
-      if (((text.length / 2) + 1) > ((indexMaxDistance! * 2) + 1)) {
-        /// Then get a substring of text, with the original index character
-        /// being the center and to its left and right, a maximum number of
-        /// [indexMaxDistance] characters...
-        ///
-        /// Of course, the indexes of those values will have to be in the range
-        /// of (0, length - 1)...
-        final ({String text, int index}) window = windowTextAroundIndex(
-          text: text,
-          index: index,
-          maxDistance: indexMaxDistance!,
-        );
-
-        return wordFromIndex(text: window.text, index: window.index);
-      }
-    }
-
-    if (index < 0) return '';
-    // 各段按序拼回即原文：沿段长累加，第一个盖住 index 的段就是答案。不为取一个
-    // 下标去建与原文等长的「逐码元 → 所属词」表。
-    int end = 0;
-    for (final String word in textToWords(text)) {
-      end += word.length;
-      if (index < end) return word;
-    }
-    return '';
-  }
-
-  /// Gets a search term and for a space-delimited language, assumes the index
-  /// is within the range of the first word, with remainder words included.
-  /// For a language that is not space-delimited, this is simply the substring
-  /// function.
-  String getSearchTermFromIndex({required String text, required int index}) {
-    if (isSpaceDelimited) {
-      final workingBuffer = StringBuffer();
-      final termBuffer = StringBuffer();
-      List<String> words = textToWords(text.replaceAll('\n', ' '));
-
-      for (String word in words) {
-        workingBuffer.write(word);
-        if (workingBuffer.length > index) {
-          termBuffer.write(word);
-        }
-      }
-
-      return termBuffer.toString();
-    } else {
-      if (index < 0 || index >= text.length) return '';
-      return text.substring(index);
-    }
-  }
-
-  /// Returns the starting index from which the search term should be chopped
-  /// from, given a clicked index and full text. For a space-delimited language,
-  /// this will return the starting index of a clicked word. Otherwise, this
-  /// returns the clicked index itself.
-  TextRange getWordRange({required FushiTextSelection selection}) {
-    final workingBuffer = StringBuffer();
-    String selectedWord = '';
-    int start = 0;
-
-    List<String> words = textToWords(selection.text.replaceAll('\n', ' '));
-
-    for (String word in words) {
-      workingBuffer.write(word);
-      selectedWord = word;
-
-      if (workingBuffer.length > selection.range.start) {
-        start = workingBuffer.length - word.length;
-        break;
-      }
-    }
-
-    int end = start + selectedWord.length;
-
-    return TextRange(start: start, end: end);
-  }
-
-  /// Get preliminary highlight length before a dictionary search.
-  FushiTextSelection getGuessHighlight({
-    required FushiTextSelection selection,
-  }) {
-    return FushiTextSelection(
-      text: selection.text,
-      range: getWordRange(selection: selection),
-    );
-  }
-
-  /// Get preliminary highlight length before a dictionary search.
-  int getGuessHighlightLength({required String searchTerm}) {
-    final truncated = searchTerm.length > 40
-        ? searchTerm.substring(0, 40)
-        : searchTerm;
-    final word = textToWords(
-      truncated,
-    ).firstWhere((e) => e.trim().isNotEmpty, orElse: () => '');
-    final length = word.trim().length;
-    return length > 0 ? length : 1;
-  }
+  /// 例：'日本語は難しいです。'、index 0 → '日本語'。
+  Future<String> wordFromIndex({required String text, required int index});
 
   /// Get final highlight length after a dictionary search.
   int getFinalHighlightLength({
@@ -307,29 +191,6 @@ abstract class Language {
       return searchTermWords.sublist(0, numberOfWords).join().length;
     } else {
       return max(1, result?.bestLength ?? 0);
-    }
-  }
-
-  /// Returns the starting index from which the search term should be chopped
-  /// from, given a clicked index and full text. For a space-delimited language,
-  /// this will return the starting index of a clicked word. Otherwise, this
-  /// returns the clicked index itself.
-  int getStartingIndex({required String text, required int index}) {
-    if (isSpaceDelimited) {
-      final workingBuffer = StringBuffer();
-
-      List<String> words = textToWords(text.replaceAll('\n', ' '));
-
-      for (String word in words) {
-        workingBuffer.write(word);
-        if (workingBuffer.length > index) {
-          return workingBuffer.length - word.length;
-        }
-      }
-
-      return index;
-    } else {
-      return index;
     }
   }
 

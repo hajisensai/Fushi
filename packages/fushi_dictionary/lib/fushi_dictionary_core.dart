@@ -16,7 +16,7 @@
 library fushi_dictionary_core;
 
 export 'src/engine/dictionary_buckets.dart';
-export 'src/engine/fushidicts.dart';
+export 'src/engine/fushidicts.dart' hide FushiDictsEngine;
 export 'src/engine/fushidicts_models.dart';
 export 'src/language/language.dart';
 export 'src/language/learning_language.dart';
@@ -26,5 +26,6 @@ export 'src/lookup/dictionary_selection.dart';
 export 'src/lookup/local_lookup.dart';
 export 'src/lookup/lookup_document.dart';
 export 'src/lookup/lookup_text.dart';
+export 'src/lookup/tokenization_service.dart';
 export 'src/models/dictionary_entry.dart';
 export 'src/models/dictionary_search_result.dart';
