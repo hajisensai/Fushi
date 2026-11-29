@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -20,15 +19,20 @@ import 'package:fushi_core/fushi_core.dart'
 /// 控制通道每条路由的**门的回包**逐字节对照（架构重构 C5）。
 ///
 /// 模块门、只读门从处理器里的手写判断迁成了路由上的声明、由唯一入口执行；HTTP 面上
-/// 既有的拒绝（状态码、`error` 短码、文案）是外部契约。基线
-/// `goldens/route_gate_replies.json` 先在 `develop`（6e1e4c3c50，处理器直调——那时 HTTP
-/// 分发就是直调处理器）上用同一套请求录、单独提交，再在本分支上重录：对每条路由，在
-/// 「模块全关」「存储只读」「两者同时」三种状态下各调一次，记下与「全开、可写」时不同的
-/// 回包——也就是门造成的那些。两次提交之间的 diff 就是**相对 develop 的有意变化，共两组**：
+/// 既有的拒绝（状态码、`error` 短码、文案）是外部契约。对每条路由，在「模块全关」
+/// 「存储只读」「两者同时」三种状态下各调一次，记下与「全开、可写」时不同的回包——也就是
+/// 门造成的那些——写成 `goldens/route_gate_replies.json`。
+///
+/// **相对 develop 的对照是入库的测试数据、由本文件自己比**：
+/// `goldens/route_gate_replies.develop.json` 是同一套请求在 develop（7f784b6536；
+/// 6e1e4c3c50 上录出来逐字节相同）上录的基线，录制器入库在
+/// `goldens/route_gate_replies_develop.dart.txt`（文件头写了怎么重录、与本文件只差哪三处、
+/// 为什么不影响结果）。第二条用例逐条比两份：有差异的路由必须恰好是 [_intendedVsDevelop]
+/// 登记的那些，且每条的差异形状符合它所属的那一组——
 /// ① 描述里才有的模块门现在 HTTP 面也执行（有声书 tasks / jobs、漫画 OCR、TTS 漫画语音包
-/// tasks、video jobs / mine-queue——此前 HTTP 直连能绕过模块开关，是 bug）；② 状态门
-/// （模块 / 只读）先于查库与数据相关的参数检查（只在「两种故障同时成立」时回包不同）。
-/// 其余路由与 develop 逐字节一致。
+/// tasks、video jobs / mine-queue——此前 HTTP 直连能绕过模块开关，是 bug）；它在「两者同时」
+/// 下的连带效果是模块门先于只读门；② 只读门先于查库与数据相关的参数检查（此前这些路由先
+/// 查库，假库落成 `ERR`）。其余路由与 develop 逐字节一致。
 ///
 /// 路由拿到的是一个只回答模块开关与只读状态、其它一律抛错的假 [AppModel]；文件与
 /// 网络访问整个封死（[IOOverrides]），所以没过门的调用不会产生任何副作用，只会落成
@@ -37,8 +41,108 @@ import 'package:fushi_core/fushi_core.dart'
 ///
 /// 有意改动时重写：`FUSHI_ROUTE_GATE_REPLIES_WRITE=1 dart tool/heavy.dart --here --
 /// flutter test test/ops/route_gate_replies_test.dart --no-pub`，并在 PR 里说明哪条
-/// 线上回包变了、为什么。
+/// 线上回包变了、为什么；相对 develop 的新差异同时登记进 [_intendedVsDevelop]。
 const String _goldenPath = 'test/ops/goldens/route_gate_replies.json';
+const String _developPath = 'test/ops/goldens/route_gate_replies.develop.json';
+
+/// 相对 develop 基线的有意变化属于哪一组（见文件头）。
+enum _Change {
+  /// ① 模块门在 HTTP 面执行：develop 在「模块全关」「两者同时」下没被门拦，现在两种状态都
+  /// 回同一句模块关闭；「只读」不变。
+  moduleOnHttp,
+
+  /// ① 的连带效果：只在「两者同时」下不同——develop 先报只读，现在先报模块关闭（与
+  /// 「模块全关」同一句）。
+  moduleBeforeReadonly,
+
+  /// ② 只读门先于查库：develop 在「只读」（及「两者同时」）下先查库落成 `ERR`、不进基线，
+  /// 现在回只读；「模块全关」不变。
+  readonlyBeforeLookup,
+}
+
+const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
+  'DELETE /api/admin/library/audiobook/jobs/:id': _Change.moduleOnHttp,
+  'GET /api/admin/library/audiobook/jobs': _Change.moduleOnHttp,
+  'GET /api/admin/library/audiobook/jobs/:id': _Change.moduleOnHttp,
+  'GET /api/admin/library/audiobook/tasks': _Change.moduleOnHttp,
+  'GET /api/admin/library/audiobook/tasks/:id': _Change.moduleOnHttp,
+  'GET /api/admin/library/ocr': _Change.moduleOnHttp,
+  'GET /api/admin/tts/manga-packages/tasks/:id': _Change.moduleOnHttp,
+  'GET /api/admin/video/jobs': _Change.moduleOnHttp,
+  'GET /api/admin/video/jobs/:id': _Change.moduleOnHttp,
+  'GET /api/admin/video/mine-queue': _Change.moduleOnHttp,
+  'POST /api/admin/library/audiobook/jobs': _Change.moduleBeforeReadonly,
+  'POST /api/admin/library/audiobook/jobs/:id/cancel': _Change.moduleOnHttp,
+  'POST /api/admin/library/audiobook/jobs/:id/retry': _Change.moduleOnHttp,
+  'POST /api/admin/library/audiobook/tasks/:id/cancel': _Change.moduleOnHttp,
+  'POST /api/admin/library/collections/:id/sort': _Change.readonlyBeforeLookup,
+  'POST /api/admin/library/items/:key/audiobook': _Change.moduleBeforeReadonly,
+  'POST /api/admin/library/items/:key/audiobook/rematch':
+      _Change.moduleBeforeReadonly,
+  'POST /api/admin/library/ocr/cancel': _Change.moduleOnHttp,
+  'POST /api/admin/tts/manga-packages/tasks/:id/cancel': _Change.moduleOnHttp,
+  'POST /api/admin/tts/manga/:key/annotate': _Change.readonlyBeforeLookup,
+  'POST /api/admin/tts/manga/:key/characters/:name/regenerate':
+      _Change.readonlyBeforeLookup,
+  'POST /api/admin/tts/manga/:key/import': _Change.readonlyBeforeLookup,
+  'POST /api/admin/tts/manga/:key/lines/:line/regenerate':
+      _Change.readonlyBeforeLookup,
+  'POST /api/admin/tts/manga/:key/lines/replace': _Change.readonlyBeforeLookup,
+  'POST /api/admin/tts/manga/:key/render': _Change.readonlyBeforeLookup,
+  'POST /api/admin/video/jobs/:id/cancel': _Change.moduleOnHttp,
+  'POST /api/admin/video/mine-queue/:id/discard': _Change.moduleOnHttp,
+  'POST /api/admin/video/mine-queue/commit': _Change.moduleOnHttp,
+  'PUT /api/admin/library/collections/:id/order': _Change.readonlyBeforeLookup,
+  'PUT /api/admin/tts/manga/:key/characters/:name':
+      _Change.readonlyBeforeLookup,
+  'PUT /api/admin/tts/manga/:key/lines/:line': _Change.readonlyBeforeLookup,
+};
+
+/// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
+String? _shapeMismatch(
+  _Change change,
+  Map<String, Object?> develop,
+  Map<String, Object?> branch,
+) {
+  const String readonlyReply = '422 rejected $kReadonlyDirectMessage';
+  bool isModuleOff(Object? reply) =>
+      reply is String &&
+      reply.startsWith('422 rejected ') &&
+      reply != readonlyReply;
+  switch (change) {
+    case _Change.moduleOnHttp:
+      if (develop['modulesOff'] != null || develop['both'] != null) {
+        return 'develop 在模块全关时已被门拦';
+      }
+      if (!isModuleOff(branch['modulesOff']) ||
+          branch['both'] != branch['modulesOff']) {
+        return '分支在模块全关 / 两者同时下没回同一句模块关闭';
+      }
+      if (develop['readonly'] != branch['readonly']) return '只读状态的回包也变了';
+    case _Change.moduleBeforeReadonly:
+      if (develop['modulesOff'] != branch['modulesOff'] ||
+          develop['readonly'] != branch['readonly']) {
+        return '除「两者同时」外还有别的状态变了';
+      }
+      if (develop['both'] != readonlyReply ||
+          branch['both'] != branch['modulesOff'] ||
+          !isModuleOff(branch['both'])) {
+        return '「两者同时」不是从只读变成模块关闭';
+      }
+    case _Change.readonlyBeforeLookup:
+      if (develop['modulesOff'] != branch['modulesOff']) {
+        return '模块全关的回包也变了';
+      }
+      for (final String state in <String>['readonly', 'both']) {
+        if (develop[state] == branch[state]) continue;
+        if (develop[state] != null || branch[state] != readonlyReply) {
+          return '$state 不是从「先查库」变成只读';
+        }
+      }
+      if (branch['readonly'] != readonlyReply) return '只读状态下没回只读';
+  }
+  return null;
+}
 
 class _Unreached implements Exception {
   const _Unreached();
@@ -288,4 +392,33 @@ void main() {
       reason: '某条路由的门的回包变了：状态码、error 短码、文案是 HTTP 面的既有契约',
     );
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('相对 develop 基线的差异恰好是登记的两组', () {
+    Map<String, Object?> load(String path) =>
+        jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+    final Map<String, Object?> develop = load(_developPath);
+    final Map<String, Object?> branch = load(_goldenPath);
+    const Map<String, Object?> none = <String, Object?>{};
+    final Map<String, String> problems = <String, String>{};
+    final Set<String> changed = <String>{};
+    for (final String route in <String>{...develop.keys, ...branch.keys}) {
+      final Map<String, Object?> d =
+          (develop[route] as Map<String, Object?>?) ?? none;
+      final Map<String, Object?> b =
+          (branch[route] as Map<String, Object?>?) ?? none;
+      if (jsonEncode(d) == jsonEncode(b)) continue;
+      changed.add(route);
+      final _Change? change = _intendedVsDevelop[route];
+      final String? mismatch = change == null
+          ? '没登记的差异'
+          : _shapeMismatch(change, d, b);
+      if (mismatch != null) problems[route] = mismatch;
+    }
+    expect(problems, isEmpty, reason: '相对 develop 的差异只允许登记的两组');
+    expect(
+      changed,
+      _intendedVsDevelop.keys.toSet(),
+      reason: '登记了却与 develop 没有差异的条目要删掉',
+    );
+  });
 }
