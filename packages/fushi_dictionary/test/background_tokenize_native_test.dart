@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -175,7 +176,70 @@ void main() {
         mapped.writeAsBytesSync(bytes); // Windows：装回来的话这里撞 1224
       });
       expect(FushiDicts.hasPendingDicts, isTrue);
+      // 读 instance 不装载（架构重构 J3）：待装的那份要等 loadPendingAsync。
+      expect(FushiDicts.instance.tokenizeLengths(text), isNot(loaded));
+      await FushiDicts.loadPendingAsync();
+      expect(FushiDicts.hasPendingDicts, isFalse);
       expect(FushiDicts.instance.tokenizeLengths(text), loaded);
+    });
+
+    test('装载在后台 isolate 里做：读 instance 不结算，loadPendingAsync 才装', () async {
+      FushiDicts.disposeInstance();
+      debugLastEngineLoadIsolate = null;
+      expect(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir])),
+        isTrue,
+      );
+      // 只排了期：同步消费者拿到的是空引擎，装载没有发生在本 isolate 上。
+      expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
+      expect(FushiDicts.hasPendingDicts, isTrue);
+      expect(debugLastEngineLoadIsolate, isNull);
+
+      // 并发的两次调用共用同一次装载。
+      await Future.wait(<Future<void>>[
+        FushiDicts.loadPendingAsync(),
+        FushiDicts.loadPendingAsync(),
+      ]);
+      expect(debugLastEngineLoadIsolate, kBackgroundEngineLoadIsolateName);
+      expect(FushiDicts.hasPendingDicts, isFalse);
+      expect(FushiDicts.instance.termDictionaryPaths, <String>[dictDir]);
+      expect(FushiDicts.instance.tokenizeLengths(text)!.first, greaterThan(1));
+      // 与已装的那份相等：不再排期。
+      expect(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir])),
+        isFalse,
+      );
+    });
+
+    test('装载途中被取代 / 释放映射：过时的成果不装回引擎，文件可覆盖', () async {
+      final File mapped = File('$dictDir/key.index');
+      final List<int> bytes = mapped.readAsBytesSync();
+      FushiDicts.disposeInstance();
+      FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir]));
+      final Future<void> loading = FushiDicts.loadPendingAsync();
+      await FushiDicts.withMappingsReleased(() async {
+        // 进作用域时已经等过在飞的装载：它的句柄被当场销毁，映射不在了。
+        mapped.writeAsBytesSync(bytes);
+        expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
+      });
+      await loading;
+      expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
+    });
+
+    test('宿主派生 spec 期间发起的装载先等派生落定', () async {
+      FushiDicts.disposeInstance();
+      final Completer<void> derived = Completer<void>();
+      FushiDicts.noteSpecDerivation(derived.future);
+      bool settled = false;
+      final Future<void> load = FushiDicts.loadPendingAsync().then(
+        (void _) => settled = true,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(settled, isFalse, reason: '派生没落定，查词不能拿旧集合先走');
+      FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir]));
+      derived.complete();
+      await load;
+      expect(FushiDicts.instance.termDictionaryPaths, <String>[dictDir]);
     });
   });
 

@@ -133,9 +133,8 @@ void main() {
     // 那里写一次；app 侧两条重建路径必须把整份 metadata 交给它。
     test('path-cache rebuild hands metadata to dictPathEntryOf', () {
       for (final m in <String>[
-        'void _rebuildDictPathsCache(',
-        // BUG-4510：异步重建的分桶落在前半段 _scheduleDictPathsAsync。
-        'Future<bool> _scheduleDictPathsAsync(',
+        // 装载 spec 只有这一处派生（元数据写入的重排也只是请求它跑一次）。
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
       ]) {
         final String body = bodyOf(appModel, m);
         expect(

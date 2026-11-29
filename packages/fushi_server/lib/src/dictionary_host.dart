@@ -202,6 +202,10 @@ class ServerDictionaryHost {
   /// 排除在引擎里截断前做（`excludedDictionaries`），不靠「不装载」。混合词典汉字
   /// 部分的 kanjiHidden 仍按 metadata 在装载时生效（请求方的名单只按名字，表达不了
   /// 「这本的汉字部分」）。
+  ///
+  /// 装载集合是派生值（[EngineLoadSpec]，含磁盘内容版本）：与引擎当前那份相等就不
+  /// 重装；要重装时整套装载在后台 isolate 里做（[FushiDicts.loadPendingAsync]），
+  /// HTTP isolate 不停下来等词典的整读与 mmap 触页。
   Future<void> refresh() async {
     final List<DictionaryMetaRow> rows = await db.getAllDictionaryMetadata()
       ..sort(
@@ -215,7 +219,12 @@ class ServerDictionaryHost {
     final List<String> termOrder = <String>[];
     final Set<String> hidden = <String>{};
     final Set<String> kanjiDictionaries = <String>{};
-    for (final DictionaryMetaRow r in rows) {
+    final List<bool> exists = await Future.wait(<Future<bool>>[
+      for (final DictionaryMetaRow r in rows)
+        Directory(p.join(dictionaryResourceRoot.path, r.name)).exists(),
+    ]);
+    for (int i = 0; i < rows.length; i++) {
+      final DictionaryMetaRow r = rows[i];
       final String dir = p.join(dictionaryResourceRoot.path, r.name);
       if (isServerDictionaryHiddenByDefault(r)) hidden.add(r.name);
       final DictionaryType type = dictionaryTypeFromName(r.type);
@@ -225,7 +234,7 @@ class ServerDictionaryHost {
         dictPathEntryOf(
           type: type,
           path: dir,
-          exists: Directory(dir).existsSync(),
+          exists: exists[i],
           hidden: false,
           metadata: _decodeStringMap(r.metadataJson),
           order: r.order,
@@ -234,13 +243,28 @@ class ServerDictionaryHost {
       );
     }
     final b = bucketDictPaths(entries);
-    FushiDicts.initializeTyped(
-      termPaths: b.term,
-      freqPaths: b.freq,
-      pitchPaths: b.pitch,
-      kanjiPaths: b.kanji,
-      termLanguages: termDictLanguagesOf(entries),
+    final List<String> loaded = <String>{
+      ...b.term,
+      ...b.freq,
+      ...b.pitch,
+      ...b.kanji,
+    }.toList();
+    final List<String> stamps = await Future.wait(<Future<String>>[
+      for (final String dir in loaded) engineContentStampOf(dir),
+    ]);
+    FushiDicts.schedule(
+      EngineLoadSpec(
+        termPaths: b.term,
+        freqPaths: b.freq,
+        pitchPaths: b.pitch,
+        kanjiPaths: b.kanji,
+        termLanguages: termDictLanguagesOf(entries),
+        contentStamps: <String, String>{
+          for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
+        },
+      ),
     );
+    await FushiDicts.loadPendingAsync();
     _selection = DictionarySelection(
       hiddenDictionaryNames: Set<String>.unmodifiable(hidden),
       termDictionaryOrder: List<String>.unmodifiable(termOrder),

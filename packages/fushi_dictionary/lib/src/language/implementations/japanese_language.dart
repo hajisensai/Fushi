@@ -87,12 +87,35 @@ class JapaneseLanguage extends Language {
         for (final String t in texts) _unsegmented(t),
       ];
     }
+    await FushiDicts.loadPendingAsync();
+    if (!FushiDicts.isInitialized) {
+      return <List<({String text, String reading})>>[
+        for (final String t in texts) _unsegmented(t),
+      ];
+    }
     final List<({List<int> lengths, List<String> readings})?>? results =
         await FushiDicts.instance.tokenizeWithReadingsInBackground(texts);
     return <List<({String text, String reading})>>[
       for (int i = 0; i < texts.length; i++)
         _withReadings(texts[i], results?[i]),
     ];
+  }
+
+  /// [textToWords] 的同一次切分，在后台 isolate 里跑（不查读音）。整段文本的分词
+  /// （分词对话框）用它；同步的 [textToWords] 只留给必须在同一帧里出结果的单行文本
+  /// （texthooker 行、暂停句扫词）。引擎未就绪 / 原生失败时退化成逐码元。
+  Future<List<String>> textToWordsInBackground(String text) async {
+    if (!FushiDicts.isInitialized || text.isEmpty) {
+      return text.split('').where((String c) => c.isNotEmpty).toList();
+    }
+    await FushiDicts.loadPendingAsync();
+    if (!FushiDicts.isInitialized) return text.split('');
+    final List<({List<int> lengths, List<String> readings})?>? results =
+        await FushiDicts.instance.tokenizeWithReadingsInBackground(<String>[
+          text,
+        ], withReadings: false);
+    final ({List<int> lengths, List<String> readings})? r = results?.first;
+    return r == null ? text.split('') : _slice(text, r.lengths);
   }
 
   static List<({String text, String reading})> _withReadings(

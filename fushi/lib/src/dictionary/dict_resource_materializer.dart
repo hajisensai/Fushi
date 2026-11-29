@@ -303,15 +303,10 @@ class DictResourceAvailability {
 
   final Set<String> _ready = <String>{};
   final Set<String> _inFlight = <String>{};
-  final Set<String> _probed = <String>{};
   bool _lateReadySinceDrain = false;
 
   /// 已证明字节在本地。
   bool isReady(String dir) => _ready.contains(dir);
-
-  /// 同步装载路径的判据：没探过的目录（本进程刚导入 / 互联落盘的，本就在本地）放行，
-  /// 探过的只放行已证明物化的。
-  bool isLoadable(String dir) => !_probed.contains(dir) || _ready.contains(dir);
 
   /// 仍有探测 worker 在跑的目录数。
   int get inFlightCount => _inFlight.length;
@@ -325,7 +320,6 @@ class DictResourceAvailability {
     ];
     Map<String, String> failed = const <String, String>{};
     if (toProbe.isNotEmpty) {
-      _probed.addAll(toProbe);
       _inFlight.addAll(toProbe);
       final DictResourceMaterializeResult result = await _probe(
         toProbe,

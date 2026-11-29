@@ -175,6 +175,14 @@ const String kBackgroundTokenizeIsolateName = 'fushi-dict-tokenize';
 @visibleForTesting
 String? debugLastBackgroundTokenizeIsolate;
 
+/// [FushiDicts.loadPendingAsync] 的后台装载 isolate debugName。
+@visibleForTesting
+const String kBackgroundEngineLoadIsolateName = 'fushi-dict-load';
+
+/// 最近一次引擎装载实际跑在哪个 isolate 上（debugName）；只给测试观测用。
+@visibleForTesting
+String? debugLastEngineLoadIsolate;
+
 /// 与 fushidicts_ffi.cpp 的 `kLookupFlagChineseSimpToTrad` 同值。
 const int _lookupFlagChineseSimpToTrad = 1;
 
@@ -223,7 +231,7 @@ class FushiDicts {
   /// 变成 O(N²)：导第 100 本时要把前 99 本卸了再装回去。词典一多，导入越来越慢，
   /// 启动更是直接卡死（用户报告：一次性导入很多词典后 app 打不开）。
   ///
-  /// 排期后重建**只发生在真正要用引擎之前**（见 [instance] / [dictionaryStyles]）。
+  /// 排期后重建**只发生在真正要用引擎之前**（见 [loadPendingAsync]）。
   /// 批量写入期间没人查词，于是 N 次排期塌成 1 次重建，而且不需要任何调用方声明
   /// 「我是批量的」——少写一个声明就退化回 O(N²) 的设计不算修好。
   static EngineLoadSpec? _pending;
@@ -266,15 +274,27 @@ class FushiDicts {
     return handle != null && _bindings!.unionFilterState(handle) == 2;
   }
 
+  /// 当前引擎实例。**读它不装载**：待装的集合只由 [loadPendingAsync] 在后台 isolate
+  /// 里装（此前这里会在调用方 isolate 上同步把整套词典卸了重装——切一次词典开关，
+  /// 下一次查词就在 UI isolate 上卡完全部词典的整读与 mmap 触页）。
+  ///
+  /// 要「跟上最新排期」的结果，先 `await` [loadPendingAsync]（本机查词管线
+  /// `runLocalLookup` 已经这么做）。只排了期、还没装过任何集合时给一个空引擎：
+  /// 同步消费者（媒体、匹配长度）退化成空结果，与映射释放期间一致。
   static FushiDicts get instance {
-    _applyPendingIfAny();
-    assert(_instance != null, 'FushiDicts.initialize() must be called first');
-    return _instance!;
+    final FushiDicts? existing = _instance;
+    if (existing != null) return existing;
+    assert(
+      _pending != null || _loadingSpec != null,
+      'FushiDicts.schedule() / initialize() must be called first',
+    );
+    return _instance = FushiDicts();
   }
 
-  /// 引擎是否可用。有待办时同样算已初始化：待办本身就说明词典集合已知，
-  /// 调用方接着就会经 [instance] 触发结算。
-  static bool get isInitialized => _instance != null || _pending != null;
+  /// 引擎是否可用。有待办 / 在装时同样算已初始化：词典集合已知，异步消费者接着
+  /// 就会经 [loadPendingAsync] 等它装完。
+  static bool get isInitialized =>
+      _instance != null || _pending != null || _loadingSpec != null;
 
   /// 把 zstd 压缩文件 [inPath] 流式解压到 [outPath]（覆盖写）。
   ///
@@ -398,8 +418,8 @@ class FushiDicts {
     _applyTyped(termPaths, freqPaths, pitchPaths, kanjiPaths, termLanguages);
   }
 
-  /// 排期一次引擎重建：只记下目标集合，真正装载推迟到下一次要用引擎时
-  /// （[instance] / [dictionaryStyles] / [loadPendingNow]）。见 [_pending]。
+  /// 排期一次引擎重建：只记下目标集合，真正装载推迟到下一次 [loadPendingAsync]
+  /// （本机查词管线每次查词前都会等它）。见 [_pending]。
   ///
   /// 连续排期只保留最后一次——中间那些集合从来没被任何人观察到，装了也是白装。
   ///
@@ -443,6 +463,26 @@ class FushiDicts {
     return true;
   }
 
+  /// 宿主此刻正在派生的那份 spec（没有时为 null），见 [noteSpecDerivation]。
+  static Future<void>? _specDerivation;
+
+  /// 宿主登记「一份新的装载 spec 正在派生」：[derivation] 落定时宿主已经调过
+  /// [schedule]（或派生失败、维持原样）。
+  ///
+  /// 派生要读磁盘（目录在不在、字节是否已物化、内容版本），不能在元数据写入那一帧
+  /// 里同步做完；但写入之后发起的查词必须用新集合。登记之后 [loadPendingAsync] 会
+  /// 先等 [derivation]，查词因此不会跑在派生前面。后登记的取代先登记的——宿主的
+  /// 派生自己串行，后一份落定时前一份必然已经落定。
+  static void noteSpecDerivation(Future<void> derivation) {
+    late final Future<void> tracked;
+    tracked = derivation
+        .then<void>((void _) {}, onError: (Object _) {})
+        .whenComplete(() {
+          if (identical(_specDerivation, tracked)) _specDerivation = null;
+        });
+    _specDerivation = tracked;
+  }
+
   /// 已装实例据以建成的那份 spec；实例不是经 spec 建的（[initialize] /
   /// [initializeTyped] / 释放映射后的空实例）或已销毁时为 null。
   static EngineLoadSpec? _appliedSpec;
@@ -454,20 +494,17 @@ class FushiDicts {
   @visibleForTesting
   static EngineLoadSpec? get debugAppliedSpecForTest => _appliedSpec;
 
-  /// 主动结算待办（如果有）。给「知道自己接下来会用引擎、且希望装载成本落在此处
-  /// 而不是落在某次用户查词里」的调用方用，比如启动流程。
-  static void loadPendingNow() => _applyPendingIfAny();
-
-  /// 是否还有没结算的待办。测试与启动流程用来断言「引擎已经跟上元数据」。
-  static bool get hasPendingDicts => _pending != null;
+  /// 引擎是否还没跟上最新排期（有待装的，或正在后台装）。同步消费者据此判断
+  /// 「现在读到的是不是旧集合」；测试与启动流程用来断言「引擎已经跟上元数据」。
+  static bool get hasPendingDicts => _pending != null || _loadingSpec != null;
 
   /// 测试观察点：当前待办里的 term 路径（无待办时为空）。只读，不触发结算。
   @visibleForTesting
   static List<String> debugPendingTermPathsForTest() =>
       List<String>.unmodifiable(_pending?.termPaths ?? const <String>[]);
 
-  /// 测试收尾：丢掉待办而**不**装载它。用来隔离用例间的静态状态——直接调
-  /// [loadPendingNow] 会真的去装载路径，那需要 native 库。
+  /// 测试收尾：丢掉待办而**不**装载它。用来隔离用例间的静态状态——
+  /// [loadPendingAsync] 会真的去装载路径，那需要 native 库。
   @visibleForTesting
   static void dropPendingForTest() {
     _pending = null;
@@ -478,114 +515,134 @@ class FushiDicts {
   /// 被更新的意图取代（见 [loadPendingAsync]）。
   static int _generation = 0;
 
-  /// 在飞的影子实例：[loadPendingAsync] 装载期间它持有**全部**词典的文件映射。
+  /// 在飞的那一次后台装载（没有时为 null）。同一时刻至多一次：后来的
+  /// [loadPendingAsync] 先等它落定，再看还有没有待装的。
   ///
-  /// 必须登记，否则 [releaseAllMappings] 只释放得掉 `_instance` 那一份，shadow
-  /// 手里那份还在——Windows 上删词典目录照样撞 ERROR_USER_MAPPED_FILE，
-  /// 「释放全部映射」这个不变式直接被证伪（BUG-1756 的形状）。
-  static FushiDicts? _inFlightShadow;
+  /// 装载期间新引擎的原生句柄只在后台 isolate 手里，本 isolate 碰不到它；所以「释放
+  /// 全部映射」的入口（[withMappingsReleased] / [whenBackgroundBorrowsSettled]）必须
+  /// 等这里落定——代次已经被推过，落定时那份成果会被当场销毁、解除映射（BUG-1756
+  /// 的形状：只释放得掉 `_instance` 那一份，在装的那份还映射着，目录照样删不掉）。
+  static Future<void>? _loadInFlight;
 
-  /// **分批让出**地结算待办：每装一本就把控制权交回事件循环一次。
+  /// 把待装的集合装进引擎：**整套装载在后台 isolate 里做**（[_buildEngine]），本
+  /// isolate 只发 spec、收回建好的原生句柄地址再原子替换 [_instance]。
   ///
-  /// 为什么启动路径必须走这条而不是 [loadPendingNow]：装载是同步 FFI，一口气装
-  /// N 本就是 N 本的时间里主 isolate 完全不动——首帧画不出来，更要命的是**所有
-  /// Timer 都不会触发**，于是 `AppModel` 的 12 秒启动 IO 超时和 `main.dart` 的
-  /// 20 秒「加载太久」逃生 UI 双双失效：两层看门狗都是 Timer，被同步代码堵住的
-  /// 事件循环根本轮不到它们。用户那边看到的就是一直转圈、没有任何逃生口。
-  /// 每本之间让出后，装载再慢也只是慢，看门狗照常计时、UI 照常响应。
+  /// 为什么不在调用方 isolate 上装：每本 `add*Dict` 是同步 FFI，C++ 侧整读索引 +
+  /// mmap 触页，N 本就是 N 本的时间里 UI isolate 完全不动——首帧画不出来，所有
+  /// Timer（启动看门狗）也不触发。此前的「每装一本让出一次」只把一次长卡顿切成 N
+  /// 次短卡顿，单本的同步读照样落在 UI isolate 上。
   ///
-  /// 让出必须用 [Future.delayed] 而不是 `await null`：后者只让到 microtask 队列，
-  /// Timer 回调排在 event 队列，microtask 让出救不了看门狗。
+  /// 装载在新句柄上进行，全部装完才替换：期间落进来的同步消费者看到的是完整的旧
+  /// 集合，而不是装到一半的半成品。装载期间有人排了新的集合（或显式销毁 / 释放过
+  /// 映射），本次成果按代次作废并当场销毁，接着装最新的那份——最后一次意图说了算。
   ///
-  /// 装载在**影子实例**上进行，全部装完才原子替换 [_instance]：让出期间落进来的
-  /// 查词看到的是完整的旧集合，而不是装到一半的半成品。若让出期间有人排了新的
-  /// 集合（或直接同步装载过），本次结果按代次作废并丢弃——最后一次意图说了算。
+  /// 返回时引擎已经跟上调用那一刻的排期（或正处于 [withMappingsReleased] 作用域，
+  /// 待装的留到作用域结束）。并发调用共用同一次装载。
   static Future<void> loadPendingAsync() async {
-    final EngineLoadSpec? pending = _pending;
-    if (pending == null) return;
-    // 映射保持释放的作用域里不装（见 [withMappingsReleased]），待办留到作用域结束。
-    if (_mappingHolds > 0) return;
-    _pending = null;
-    final int generation = _generation;
-
-    final FushiDicts shadow = FushiDicts();
-    _inFlightShadow = shadow;
-    _loadingSpec = pending;
-    // 只有真的把 shadow 交给 _instance 之后才算「所有权转移」；在那之前的任何
-    // 出口（作废、抛异常、被外部提前销毁）都必须由 finally 把它销毁掉，否则
-    // shadow 成孤儿：native handle 永不 destroy，文件映射在进程存活期内永久泄漏
-    // （Windows 上对应词典目录永久锁死）。
-    bool handedOver = false;
-    try {
-      shadow._loadCachedTransforms();
-      Future<bool> loadAll(
-        List<String> paths,
-        void Function(String) add,
-      ) async {
-        for (final String p in paths) {
-          // 代次查在 add **之前**：让出期间若有人 releaseAllMappings /
-          // disposeInstance，shadow 已被同步销毁（handle 置空），此时再 add 就会
-          // 撞 null handle。恢复后第一件事就是查代次，撞不上。
-          if (generation != _generation) return false;
-          add(p);
-          await Future<void>.delayed(Duration.zero);
+    while (true) {
+      // 宿主还在派生 spec（磁盘盘点是异步的）：等它落定再看有没有待装的。
+      final Future<void>? deriving = _specDerivation;
+      if (deriving != null) {
+        await deriving;
+        continue;
+      }
+      final Future<void>? inFlight = _loadInFlight;
+      if (inFlight != null) {
+        // 别人发起的那一次失败由它自己的调用方报；这里只等它落定再重新判断。
+        try {
+          await inFlight;
+        } on Object {
+          // ignored: reported by the caller that started this load.
         }
-        return generation == _generation;
+        continue;
       }
-
-      // 让出期间意图变了：丢掉这份成果（连同它持有的文件映射），别把已经过时的
-      // 集合盖回引擎上。新意图会由它自己的结算路径装载。
-      if (!await loadAll(
-        pending.termPaths,
-        (String p) => shadow.addTermDict(p, language: pending.termLanguages[p]),
-      )) {
-        return;
+      // 映射保持释放的作用域里不装（见 [withMappingsReleased]），待装的留到作用域结束。
+      if (_pending == null || _mappingHolds > 0) return;
+      final Future<void> run = _loadPendingOnce();
+      _loadInFlight = run;
+      try {
+        await run;
+      } finally {
+        if (identical(_loadInFlight, run)) _loadInFlight = null;
       }
-      if (!await loadAll(pending.freqPaths, shadow.addFreqDict)) return;
-      if (!await loadAll(pending.pitchPaths, shadow.addPitchDict)) return;
-      if (!await loadAll(pending.kanjiPaths, shadow.addKanjiDict)) return;
-
-      shadow._prepareUnionFilter();
-      _instance?.dispose();
-      _instance = shadow;
-      _appliedSpec = pending;
-      handedOver = true;
-      _loadedDictCount = pending.dictionaryCount;
-      _rebuildStylesCache();
-    } finally {
-      if (!handedOver) shadow.dispose();
-      if (identical(_inFlightShadow, shadow)) _inFlightShadow = null;
-      if (identical(_loadingSpec, pending)) _loadingSpec = null;
     }
   }
 
-  static void _applyPendingIfAny() {
-    final EngineLoadSpec? pending = _pending;
-    if (pending == null) return;
-    if (_mappingHolds > 0) {
-      // 映射保持释放的作用域里（[withMappingsReleased]）：待办留到作用域结束。没有
-      // 实例时给一个空的，查词退化成空结果，与 [releaseAllMappings] 之后一致。
-      if (_instance == null) {
-        _applyTyped(
-          const <String>[],
-          const <String>[],
-          const <String>[],
-          const <String>[],
-        );
-      }
-      return;
-    }
-    // 先清待办再装载：装载过程若抛异常，待办不该留在原地被下一次访问重放一遍
-    // （同一份坏数据会把每一次查词都变成一次全量重建尝试）。
+  static Future<void> _loadPendingOnce() async {
+    final EngineLoadSpec spec = _pending!;
+    // 先清待办再装载：装载若抛异常，待办不该留在原地被下一次调用重放一遍（同一份
+    // 坏数据会把每一次查词都变成一次全量装载尝试）。
     _pending = null;
-    _applyTyped(
-      pending.termPaths,
-      pending.freqPaths,
-      pending.pitchPaths,
-      pending.kanjiPaths,
-      pending.termLanguages,
+    final int generation = _generation;
+    _loadingSpec = spec;
+    try {
+      final List<String> transforms = List<String>.of(
+        _cachedTransformJsons ?? const <String>[],
+      );
+      final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
+      final String? filterDirectory = unionFilterCacheDirectory;
+      final ({int address, String isolateName}) built = await Isolate.run(
+        () => _buildEngine(spec, transforms, libraryPath, filterDirectory),
+        debugName: kBackgroundEngineLoadIsolateName,
+      );
+      debugLastEngineLoadIsolate = built.isolateName;
+      _bindings ??= FushidictsFfiBindings();
+      final Pointer<Void> handle = Pointer<Void>.fromAddress(built.address);
+      if (generation != _generation) {
+        // 装载期间意图变了：这份成果连同它的文件映射一起销毁，别把过时的集合盖回
+        // 引擎上。句柄只在这里有一个引用，destroy 即销毁。
+        _bindings!.destroy(handle);
+        return;
+      }
+      _instance?.dispose();
+      _instance = FushiDicts._adopt(handle, spec.termPaths);
+      _appliedSpec = spec;
+      _loadedDictCount = spec.dictionaryCount;
+      _rebuildStylesCache();
+    } finally {
+      if (identical(_loadingSpec, spec)) _loadingSpec = null;
+    }
+  }
+
+  /// 接手一个已经在后台 isolate 里建好、装完词典的原生句柄（[_buildEngine]）。
+  FushiDicts._adopt(Pointer<Void> handle, List<String> termPaths) {
+    _bindings ??= FushidictsFfiBindings();
+    _handle = handle;
+    _termDictionaryPaths.addAll(termPaths);
+  }
+
+  /// 后台装载 isolate 的本体：按宿主给的库路径在本 isolate 重建绑定（绑定与
+  /// [FushidictsFfiBindings.libraryPathOverride] 都是 isolate 局部的），新建句柄、
+  /// 装变形表与四桶词典、备好联合过滤器，返回句柄地址。句柄的那一个引用随地址移交
+  /// 给宿主 isolate（[FushiDicts._adopt] 或当场 destroy），这里不释放。
+  static ({int address, String isolateName}) _buildEngine(
+    EngineLoadSpec spec,
+    List<String> transforms,
+    String? libraryPath,
+    String? filterDirectory,
+  ) {
+    FushidictsFfiBindings.libraryPathOverride = libraryPath;
+    unionFilterCacheDirectory = filterDirectory;
+    final FushiDicts engine = FushiDicts();
+    try {
+      for (final String json in transforms) {
+        engine.loadTransforms(json);
+      }
+      for (final String p in spec.termPaths) {
+        engine.addTermDict(p, language: spec.termLanguages[p]);
+      }
+      spec.freqPaths.forEach(engine.addFreqDict);
+      spec.pitchPaths.forEach(engine.addPitchDict);
+      spec.kanjiPaths.forEach(engine.addKanjiDict);
+      engine._prepareUnionFilter();
+    } on Object {
+      engine.dispose();
+      rethrow;
+    }
+    return (
+      address: engine._handle!.address,
+      isolateName: Isolate.current.debugName ?? '',
     );
-    _appliedSpec = pending;
   }
 
   static void _applyTyped(
@@ -599,7 +656,7 @@ class FushiDicts {
     // 不把过时集合盖回来。
     _generation++;
     // 这次装载不一定出自某份 spec（[initializeTyped] / 释放映射后的空实例）：先作废
-    // 已装的那份，出自 spec 的调用方（[_applyPendingIfAny]）装完再记上。
+    // 已装的那份；出自 spec 的装载只有后台那条（[loadPendingAsync]），由它记上。
     _appliedSpec = null;
     _loadingSpec = null;
     _instance?.dispose();
@@ -633,11 +690,9 @@ class FushiDicts {
 
   static void disposeInstance() {
     _pending = null;
-    // 代次必须推：否则在飞的 loadPendingAsync 恢复时代次仍相等，会把 shadow 装回
+    // 代次必须推：否则在飞的 loadPendingAsync 落定时代次仍相等，会把新句柄装回
     // _instance —— 刚被显式销毁的引擎凭空复活（数据根切换 / closeForPopup 可达）。
     _generation++;
-    _inFlightShadow?.dispose();
-    _inFlightShadow = null;
     _instance?.dispose();
     _instance = null;
     _appliedSpec = null;
@@ -673,12 +728,10 @@ class FushiDicts {
     // 待办也要一起清：留着它，删完目录后任何一次查词都会把「含已删词典」的那份
     // 排期重放回引擎，等于映射又长回来了。
     _pending = null;
-    // 代次和在飞 shadow 都要在**早退之前**处理：早退路径不经过 initializeTyped，
-    // 代次不变意味着在飞的装载会把含已删词典的集合装回引擎（映射长回来），而
-    // shadow 手里那份映射不释放，目录本身就还删不掉。两者都是 BUG-1756 的形状。
+    // 代次要在**早退之前**推：早退路径不经过 initializeTyped，代次不变意味着在飞的
+    // 后台装载会把含已删词典的集合装回引擎（映射长回来）。在飞那份自己的映射要等它
+    // 落定才销毁——见 [whenBackgroundBorrowsSettled]。两者都是 BUG-1756 的形状。
     _generation++;
-    _inFlightShadow?.dispose();
-    _inFlightShadow = null;
     // 释放之后引擎不再对应任何一份 spec：下一次 [schedule] 必须排期，不能被「与已装
     // 的相等」挡掉（删完 / 覆盖完要把剩余词典装回来）。
     _appliedSpec = null;
@@ -697,8 +750,21 @@ class FushiDicts {
   /// 解除文件映射。所以「dispose 之后马上搬词典文件」必须先等这里——否则后台分词
   /// 恰好在跑时，Windows 上的映射还活着，搬 / 删照样撞 ERROR_USER_MAPPED_FILE
   /// （BUG-1756）。删 / 覆盖词典文件用 [withMappingsReleased]，它已经等过了。
-  static Future<void> whenBackgroundBorrowsSettled() =>
-      _backgroundBorrows.settled();
+  ///
+  /// 在飞的后台装载（[loadPendingAsync]）同样要等：它手里的新句柄映射着全部词典，
+  /// 调用方既然已经推过代次（[disposeInstance] / [releaseAllMappings]），它落定时
+  /// 会把那份成果当场销毁。
+  static Future<void> whenBackgroundBorrowsSettled() async {
+    final Future<void>? loading = _loadInFlight;
+    if (loading != null) {
+      try {
+        await loading;
+      } on Object {
+        // ignored: reported by the caller that started this load.
+      }
+    }
+    await _backgroundBorrows.settled();
+  }
 
   /// 此刻登记在账本里、尚未归还的后台借用 / 扫描数。只给测试观测次序用。
   @visibleForTesting
@@ -727,10 +793,8 @@ class FushiDicts {
     }
   }
 
-  static Map<String, String> get dictionaryStyles {
-    _applyPendingIfAny();
-    return _stylesCache;
-  }
+  /// 当前已装集合的词典自带样式。与 [instance] 一样读它不装载。
+  static Map<String, String> get dictionaryStyles => _stylesCache;
 
   static void _rebuildStylesCache() {
     if (_instance == null) {
@@ -1486,8 +1550,14 @@ class FushiDicts {
   ///
   /// 返回与 [texts] 等长的列表，某段原生失败为 null（与同步路径同一闸门）；本实例已
   /// dispose（借不到引用）时返回 null。
+  ///
+  /// [withReadings] 为 false 时只切分、不逐段查读音（`readings` 为空表）——只要分词
+  /// 结果的调用方（分词对话框）用它，省掉每段一次 lookup。
   Future<List<({List<int> lengths, List<String> readings})?>?>
-  tokenizeWithReadingsInBackground(List<String> texts) {
+  tokenizeWithReadingsInBackground(
+    List<String> texts, {
+    bool withReadings = true,
+  }) {
     final Pointer<Void>? handle = _handle;
     if (handle == null) {
       return Future<
@@ -1507,6 +1577,7 @@ class FushiDicts {
         // 扫描窗口在本 isolate 上取好带过去：读偏好的装配点是 isolate 局部的。
         FushiDicts.scanLength,
         texts,
+        withReadings,
       ),
     );
   }
@@ -1519,13 +1590,20 @@ class FushiDicts {
     String? libraryPath,
     int scanLength,
     List<String> texts,
+    bool withReadings,
   ) async {
     final ({
       List<({List<int> lengths, List<String> readings})?> results,
       String isolateName,
     })
     out = await Isolate.run(
-      () => _tokenizeBorrowedBatch(address, libraryPath, scanLength, texts),
+      () => _tokenizeBorrowedBatch(
+        address,
+        libraryPath,
+        scanLength,
+        texts,
+        withReadings,
+      ),
       debugName: kBackgroundTokenizeIsolateName,
     );
     debugLastBackgroundTokenizeIsolate = out.isolateName;
@@ -1544,6 +1622,7 @@ class FushiDicts {
     String? libraryPath,
     int scanLength,
     List<String> texts,
+    bool withReadings,
   ) {
     FushidictsFfiBindings.libraryPathOverride = libraryPath;
     final FushidictsFfiBindings bindings = FushidictsFfiBindings();
@@ -1556,7 +1635,7 @@ class FushiDicts {
             handle,
             text,
             scanLength: scanLength,
-            withReadings: true,
+            withReadings: withReadings,
           ),
       ],
       isolateName: Isolate.current.debugName ?? '',

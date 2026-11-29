@@ -930,42 +930,6 @@ class _LocalDictionaryLookup {
   final bool isTerminal;
 }
 
-/// 词典目录里装记录的文件，按优先级：导入写的 `blobs.bin`，没有时是存量升级把纯
-/// freq / pitch / ipa 词典的记录重写进去的 `blobs3.bin`（升级提交后 `blobs.bin` 被删；
-/// Windows 上删不掉时两份并存，内容是同一本词典，取哪份结论都一样）。
-const List<String> kDictRecordFileNames = <String>['blobs.bin', 'blobs3.bin'];
-
-String _engineContentStamp(String name, FileStat stat) =>
-    '$name:${stat.modified.microsecondsSinceEpoch}:${stat.size}';
-
-/// [dictDir] 这本词典的内容版本（[EngineLoadSpec.contentStamps]）：记录文件
-/// （[kDictRecordFileNames]）的修改时间 + 大小，从磁盘派生、不进数据库。同名词典
-/// 重导入后路径不变、记录文件是新写的，版本随之变化，引擎照样重装（BUG-171）。
-/// 没有记录文件时退回目录自己的修改时间。
-///
-/// 同步版只给挂在元数据写入上的同步排期用（那条路本来就在同步 `existsSync`）；
-/// 启动 / 视图切换的异步排期用 [engineContentStampOf]。
-String engineContentStampOfSync(String dictDir) {
-  for (final String name in kDictRecordFileNames) {
-    final FileStat stat = File(path.join(dictDir, name)).statSync();
-    if (stat.type != FileSystemEntityType.notFound) {
-      return _engineContentStamp(name, stat);
-    }
-  }
-  return _engineContentStamp('', Directory(dictDir).statSync());
-}
-
-/// [engineContentStampOfSync] 的异步版（同一个值）。
-Future<String> engineContentStampOf(String dictDir) async {
-  for (final String name in kDictRecordFileNames) {
-    final FileStat stat = await File(path.join(dictDir, name)).stat();
-    if (stat.type != FileSystemEntityType.notFound) {
-      return _engineContentStamp(name, stat);
-    }
-  }
-  return _engineContentStamp('', await Directory(dictDir).stat());
-}
-
 /// [dictDir] 里现存的记录文件（见 [kDictRecordFileNames]），都没有时为 null。
 /// 「记录文件是哪一个」只在这里判一次。
 @visibleForTesting
@@ -4571,59 +4535,41 @@ class AppModel
     WorkProfileScope.instance.lookupView?.dictionaries,
   );
 
-  // 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454）；「隐藏」= 激活配置与
-  // 当前作品会话视图都关着（[_engineLoadStates]）。always rebuild 即使全空：删掉最后一本要落进空引擎让
-  // 旧 in-memory 索引失效，查询不再命中（BUG-171）。分桶 switch 收口在 [bucketDictPaths]。
+  /// 词典元数据写了一笔**可能影响装载**的改动（导入每本、类型自愈每本、隐藏 / 语言
+  /// 开关、删除；纯显示写入根本不会走到这里，见 [DictionaryRepository] 的
+  /// `_publishDictionaries`）：请求重新派生一次引擎装载 spec。
+  ///
+  /// **只登记请求，立刻返回**。盘点（逐本目录 exists、物化探测、内容版本）与装载
+  /// 都不在调用方这一帧里做：此前这里同步逐本 `existsSync` + `statSync`，再把整套
+  /// 重装推给下一次查词在 UI isolate 上同步做完。现在盘点走 [_scheduleDictPathsAsync]
+  /// （与启动 / 视图切换同一条），装载走 [FushiDicts.loadPendingAsync] 的后台 isolate。
+  ///
+  /// 连续写入塌成一次：已有一次盘点排着队还没开始读元数据时，它会读到这次写入，
+  /// 不再另排（批量导入 N 本不是 N 次盘点叠着跑）。查词不会跑在盘点前面——
+  /// [FushiDicts.noteSpecDerivation] 让 [FushiDicts.loadPendingAsync] 先等盘点落定。
+  ///
+  /// 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454），全空也照样
+  /// 排期（删掉最后一本要落进空引擎，BUG-171）——都由 [_scheduleDictPathsAsync] 派生。
   void _rebuildDictPathsCache() {
-    _migrateDictionaryTypes();
-    final List<Dictionary> dictList = dictRepo.dictionaries;
-    final states = _engineLoadStates(dictList);
-    final List<DictPathEntry> entries = <DictPathEntry>[];
-    for (var i = 0; i < dictList.length; i++) {
-      final Dictionary d = dictList[i];
-      final p = path.join(dictionaryResourceDirectory.path, d.name);
-      entries.add(
-        dictPathEntryOf(
-          type: d.type,
-          path: p,
-          exists: Directory(p).existsSync() && _dictResources.isLoadable(p),
-          hidden: states[i].hidden,
-          metadata: states[i].metadata,
-          order: d.order,
-          languageOverride: d.languageOverride,
-        ),
-      );
-    }
-    _recheckDictionaryFileHealthSync(dictList, states);
-    // 排期而不是就地重建：这个回调挂在每一次**可能影响装载**的词典元数据写入上
-    // （导入每本、类型自愈每本、隐藏 / 语言开关；纯显示写入根本不会走到这里，见
-    // [DictionaryRepository] 的 `_publishDictionaries`），就地重建会把总代价推成
-    // O(N²)。真正的装载推迟到下次要用引擎时，批量写入期间的 N 次排期塌成 1 次装载。
-    // 派生出的 spec 与引擎当前那份相等时 [FushiDicts.schedule] 什么都不做。
-    final b = bucketDictPaths(entries);
-    final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    dictRepo.noteEngineTermDictionaries(<String>[
-      for (final String p in b.term) path.basename(p),
-    ]);
-    FushiDicts.schedule(
-      EngineLoadSpec(
-        termPaths: b.term,
-        freqPaths: b.freq,
-        pitchPaths: b.pitch,
-        kanjiPaths: b.kanji,
-        termLanguages: termLanguages,
-        contentStamps: <String, String>{
-          for (final String p in <String>{
-            ...b.term,
-            ...b.freq,
-            ...b.pitch,
-            ...b.kanji,
-          })
-            p: engineContentStampOfSync(p),
+    if (_engineRescheduleQueued) return;
+    _engineRescheduleQueued = true;
+    unawaited(
+      _scheduleDictPathsAsync().then<void>(
+        (bool _) {},
+        onError: (Object e, StackTrace st) {
+          ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
         },
       ),
     );
   }
+
+  /// 已有一次由元数据写入请求的盘点排着队、还没开始读元数据（见
+  /// [_rebuildDictPathsCache]）。
+  bool _engineRescheduleQueued = false;
+
+  /// 盘点一次只跑一份、按请求顺序串行：两份并发的盘点谁后落定谁说了算，较早读的
+  /// 元数据可能把较新的排期盖掉。
+  Future<void> _engineScheduleChain = Future<void>.value();
 
   /// 查词视图换了一份（作品会话装上 / 撤下 / 弹窗进程镜像了新会话）后的引擎重排：
   /// 派生出的装载 spec 与引擎当前那份相等就什么都不做（返回 false，
@@ -4638,12 +4584,9 @@ class AppModel
   Future<bool> debugRescheduleDictsForLookupViewForTest() =>
       _rescheduleDictsForLookupView();
 
-  /// BUG-2504 不变式「同步 FFI 装载只碰已物化的字节」对**两条**装载路径都成立。
-  /// [_rebuildDictPathsCacheAsync] 经 [_dictResources] 探；同步的
-  /// [_rebuildDictPathsCache] 挂在每一次词典元数据写入上（隐藏 / 折叠 / 语言开关 /
-  /// 导入每本），它没有预算再探一遍，就复用 [_dictResources] 的结论
-  /// （[DictResourceAvailability.isLoadable]）：探过且没证明可读的目录不进引擎；
-  /// **没探过的目录放行**（刚导入 / 互联传输落盘的词典是本进程自己写的字节）。
+  /// BUG-2504 不变式「引擎装载只碰已物化的字节」：装载 spec 只有
+  /// [_scheduleDictPathsAsync] 一条派生路径，每次都经 [_dictResources] 探，预算内
+  /// 没证明可读的目录不进引擎。
   ///
   /// BUG-4510：物化状态只在这一个对象里，单调累积、同一目录至多一个在途探测；
   /// 在途探测全部回报完且有新目录变可读时只重装一次引擎（[_reloadDictsAfterLateMaterialize]），
@@ -4913,17 +4856,14 @@ class AppModel
 
   /// 启动/Profile 切换用的词典引擎装载。
   ///
-  /// 与同步的 [_rebuildDictPathsCache] 的区别不只是「用 await 包一层」：装载本身
-  /// 是分批让出的（[FushiDicts.loadPendingAsync]），每装一本把控制权还给事件循环
-  /// 一次。词典多的设备上这一步可能要好几秒，一口气同步跑完会连带冻掉两层启动
-  /// 看门狗（它们都是 Timer），把「慢」变成「无逃生口地卡死」。
+  /// 装载本身在后台 isolate 里做（[FushiDicts.loadPendingAsync]）：词典多的设备上
+  /// 这一步可能要好几秒，放在 UI isolate 上会连带冻掉两层启动看门狗（它们都是
+  /// Timer），把「慢」变成「无逃生口地卡死」。
   ///
-  /// 分批让出解决的是「慢」，解决不了「单本装载本身卡死」：每本 `addTermDict` 仍是
-  /// 主 isolate 上的同步 FFI，C++ 侧整读 + mmap 触页。BUG-2504：macOS iCloud
-  /// 「优化储存空间」/ Windows OneDrive「按需文件」会把 `~/Documents` 下的词典文件
-  /// 驱逐成 dataless（「仅云端」），同步读它会在内核里无限期等云端回填，两层 Timer
-  /// 看门狗在同步阻塞期间根本不会触发。所以装载前先在后台 isolate 做触读物化探测
-  /// （[materializeDictResources]），本次只装预算内证明了「字节在本地」的词典。
+  /// BUG-2504：macOS iCloud「优化储存空间」/ Windows OneDrive「按需文件」会把
+  /// `~/Documents` 下的词典文件驱逐成 dataless（「仅云端」），读它会在内核里无限期
+  /// 等云端回填。所以装载前先做触读物化探测（[materializeDictResources]），本次只装
+  /// 预算内证明了「字节在本地」的词典。
   Future<void> _rebuildDictPathsCacheAsync() async {
     await _scheduleDictPathsAsync();
     // 在这里就把它装完（而不是留给第一次查词）：启动期是有预算做这件事的地方，
@@ -4958,7 +4898,26 @@ class AppModel
   ///
   /// 返回是否真的排了期：派生出的 spec（含磁盘内容版本）与引擎当前那份相等时不排期，
   /// 返回 false（[FushiDicts.schedule]）。
+  ///
+  /// 串行（[_engineScheduleChain]）并登记给引擎（[FushiDicts.noteSpecDerivation]）：
+  /// 盘点在飞期间发起的查词先等它落定，不会拿旧集合的结果当新集合的。
   Future<bool> _scheduleDictPathsAsync() async {
+    final Future<void> previous = _engineScheduleChain;
+    final Completer<void> settled = Completer<void>();
+    _engineScheduleChain = settled.future;
+    FushiDicts.noteSpecDerivation(settled.future);
+    try {
+      await previous;
+      // 从这里往后读到的元数据都算数：之后的写入要另排一次盘点。
+      _engineRescheduleQueued = false;
+      return await _deriveEngineLoadSpecAndSchedule();
+    } finally {
+      settled.complete();
+    }
+  }
+
+  /// [_scheduleDictPathsAsync] 的本体（不串行、不登记）：只由它调用。
+  Future<bool> _deriveEngineLoadSpecAndSchedule() async {
     await _ensureDictIndexCacheDirectory();
     final dictList = dictRepo.dictionaries;
     final List<String> paths = <String>[
@@ -5082,31 +5041,6 @@ class AppModel
         probeError: probeFailed[paths[i]],
       );
       if (issue != null) issues[dictList[i].name] = issue;
-    }
-    _publishDictionaryFileHealth(dictList, states, issues);
-  }
-
-  /// 同步重建路径（每次词典元数据写入都会走）上的复查：**只撤销、不新增**——重新导入 /
-  /// 删除之后，已标出问题的那几本若文件回来了（或词典已不在列表里）就撤掉标记；新问题
-  /// 只由异步路径判（它有资源根可读性与物化探测的结论）。没有问题时零 IO。
-  void _recheckDictionaryFileHealthSync(
-    List<Dictionary> dictList,
-    List<({bool hidden, Map<String, String> metadata})> states,
-  ) {
-    final DictionaryFileHealth current =
-        DictionaryFileHealthMonitor.instance.value;
-    if (current.isHealthy) return;
-    final Map<String, DictionaryFileIssue> issues =
-        <String, DictionaryFileIssue>{};
-    for (final Dictionary d in dictList) {
-      final DictionaryFileIssue? issue = current.issueOf(d.name);
-      if (issue == null) continue;
-      final String p = path.join(dictionaryResourceDirectory.path, d.name);
-      final bool recovered =
-          Directory(p).existsSync() &&
-          _dictResources.isLoadable(p) &&
-          dictionaryFilesCompleteSync(p);
-      if (!recovered) issues[d.name] = issue;
     }
     _publishDictionaryFileHealth(dictList, states, issues);
   }
@@ -12895,9 +12829,11 @@ class AppModel
       return;
     }
 
-    segmentedText ??= JapaneseLanguage.instance.textToWords(sourceText);
+    segmentedText ??= await JapaneseLanguage.instance.textToWordsInBackground(
+      sourceText,
+    );
     final ctx = _ctx;
-    if (ctx == null) return;
+    if (ctx == null || !ctx.mounted) return;
     await showAppDialog(
       context: ctx,
       builder: (context) => TextSegmentationDialogPage(

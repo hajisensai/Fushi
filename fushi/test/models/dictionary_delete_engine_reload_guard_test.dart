@@ -79,7 +79,9 @@ void main() {
 
   test('A: _rebuildDictPathsCache rebuilds the engine even when all path '
       'buckets are empty (deleting the last dictionary must reload)', () {
-    final String body = bodyOf('void _rebuildDictPathsCache(');
+    final String body = bodyOf(
+      'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+    );
     // 引擎装载现在是「排期 + 用前结算」：这个回调挂在每一次词典元数据写入上，
     // 就地全量重建会让批量导入变成 O(N²)（导第 N 本要把前 N-1 本卸了再装回）。
     // 守的不变式没变——集合必须被推给引擎，且**不带空集合豁免**；变的只是推的
@@ -111,7 +113,9 @@ void main() {
     () {
       // 异步重建拆成两段（BUG-4510）：_scheduleDictPathsAsync 负责探测 + 排期，
       // _rebuildDictPathsCacheAsync 先 await 排期再装载。
-      final String schedule = bodyOf('Future<bool> _scheduleDictPathsAsync(');
+      final String schedule = bodyOf(
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+      );
       expect(
         schedule.contains('FushiDicts.schedule(') ||
             schedule.contains('FushiDicts.initializeTyped'),

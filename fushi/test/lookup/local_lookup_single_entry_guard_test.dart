@@ -161,6 +161,58 @@ void main() {
       reason: '查词 service 的唯一入口',
     );
   });
+
+  // 架构重构 J3：引擎装载只有「派生 spec → schedule → 后台 isolate 装」一条路。
+  test('宿主代码不在自己的 isolate 上同步装载词典引擎', () {
+    const String engine =
+        'packages/fushi_dictionary/lib/src/engine/fushidicts.dart';
+    // 同步立刻装载的入口只留给引擎自己与测试；宿主唯一的例外是无头服务端启动时
+    // 探原生库的空调用 `FushiDicts.initializeTyped()`（不装任何词典）。
+    final RegExp syncLoad = RegExp(
+      r'FushiDicts\s*\.\s*(initialize|rebuild|scheduleTyped|loadPendingNow)\s*\('
+      r'|FushiDicts\s*\.\s*initializeTyped\s*\(\s*[^)\s]',
+    );
+    final List<String> offenders = <String>[
+      for (final MapEntry<String, String> e in sources().entries)
+        if (e.key != engine && syncLoad.hasMatch(codeOf(e.value))) e.key,
+    ];
+    expect(
+      offenders,
+      isEmpty,
+      reason: '装载走 FushiDicts.schedule + loadPendingAsync',
+    );
+
+    final String src = File(p.join(root, engine)).readAsStringSync();
+    // 读实例 / 读样式不结算待装的集合：那是此前把整套重装落到 UI isolate 上的口子。
+    expect(src, isNot(contains('_applyPendingIfAny')));
+    expect(src, isNot(contains('loadPendingNow')));
+    final int load = src.indexOf(
+      'static Future<void> _loadPendingOnce() async {',
+    );
+    expect(load, greaterThan(0));
+    final String body = src.substring(load, src.indexOf('\n  }\n', load));
+    expect(body, contains('await Isolate.run('), reason: '整套装载在后台 isolate 里做');
+    expect(
+      RegExp(r'\.add(Term|Freq|Pitch|Kanji)Dict\(').hasMatch(body),
+      isFalse,
+      reason: '宿主 isolate 上不逐本装词典',
+    );
+  });
+
+  test('app 的元数据写入不同步盘点磁盘，装载 spec 只在一处派生', () {
+    final String app = File(
+      p.join(root, 'fushi', 'lib', 'src', 'models', 'app_model.dart'),
+    ).readAsStringSync();
+    final String code = codeOf(app);
+    expect('FushiDicts.schedule('.allMatches(code).length, 1);
+    expect(code, isNot(contains('engineContentStampOfSync')));
+    expect(code, isNot(contains('_recheckDictionaryFileHealthSync')));
+    expect(
+      code,
+      contains('FushiDicts.noteSpecDerivation('),
+      reason: '盘点在飞期间的查词要等它落定',
+    );
+  });
 }
 
 String _repoRoot() {

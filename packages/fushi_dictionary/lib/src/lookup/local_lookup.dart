@@ -49,6 +49,9 @@ PreparedLookupText prepareLookupText(
 ///
 /// [scanLength]：缓存键已经取过一次扫描窗口的调用方把同一个值传进来；不给就现取。
 ///
+/// 查之前先等引擎跟上最新排期（[FushiDicts.loadPendingAsync]，装载在它自己的后台
+/// isolate 里）：切过词典开关后的第一次查词照样用新集合，等待不占调用方的 isolate。
+///
 /// 引擎未就绪或实例已 dispose 时返回 null；被同 lane 的新请求取代 / 后台关停时
 /// [FushiLookupOutcome.superseded] 为 true——两者都不是「查不到」，调用方不得写缓存。
 Future<FushiLookupOutcome?> runLocalLookup({
@@ -60,10 +63,11 @@ Future<FushiLookupOutcome?> runLocalLookup({
   int? scanLength,
   int ffiCacheMaxBytes = kDefaultLookupFfiCacheMaxBytes,
   String? supersedeLane,
-}) {
-  if (!FushiDicts.isInitialized) {
-    return Future<FushiLookupOutcome?>.value();
-  }
+}) async {
+  if (!FushiDicts.isInitialized) return null;
+  await FushiDicts.loadPendingAsync();
+  // 等装载期间引擎可能被显式销毁（数据根切换 / 弹窗进程收尾）。
+  if (!FushiDicts.isInitialized) return null;
   return FushiDicts.instance.lookupInBackground(
     FushiLookupRequest(
       text: text.term,

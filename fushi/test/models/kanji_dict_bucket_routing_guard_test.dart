@@ -94,28 +94,11 @@ void main() {
       );
     });
 
-    test('_rebuildDictPathsCache passes the kanji bucket to initializeTyped '
-        '(not folded into termPaths)', () {
-      final String body = bodyOf(appModel, 'void _rebuildDictPathsCache(');
-      expect(
-        body.contains('bucketDictPaths('),
-        isTrue,
-        reason: 'sync rebuild must bucket via bucketDictPaths',
-      );
-      expect(
-        body.contains('kanjiPaths: b.kanji'),
-        isTrue,
-        reason:
-            'initializeTyped must receive the kanji bucket so kanji dicts '
-            'load into the kanji index (TODO-094 S4)',
-      );
-    });
-
     test('_scheduleDictPathsAsync (async rebuild) passes the kanji bucket to '
         'scheduleTyped', () {
       final String body = bodyOf(
         appModel,
-        'Future<bool> _scheduleDictPathsAsync(',
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
       );
       expect(
         body.contains('bucketDictPaths('),

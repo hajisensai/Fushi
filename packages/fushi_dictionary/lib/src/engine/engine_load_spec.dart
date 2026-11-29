@@ -6,6 +6,34 @@
 // 交给 `FushiDicts.schedule`：与引擎当前（已装 / 在装 / 待装）的那份相等就什么都不做。
 library;
 
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// 词典目录里装记录的文件，按优先级：导入写的 `blobs.bin`，没有时是存量升级把纯
+/// freq / pitch / ipa 词典的记录重写进去的 `blobs3.bin`（升级提交后 `blobs.bin` 被删；
+/// Windows 上删不掉时两份并存，内容是同一本词典，取哪份结论都一样）。
+const List<String> kDictRecordFileNames = <String>['blobs.bin', 'blobs3.bin'];
+
+String _engineContentStamp(String name, FileStat stat) =>
+    '$name:${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+
+/// [dictDir] 这本词典的内容版本（[EngineLoadSpec.contentStamps]）：记录文件
+/// （[kDictRecordFileNames]）的修改时间 + 大小，从磁盘派生、不进数据库。同名词典
+/// 重导入后路径不变、记录文件是新写的，版本随之变化，引擎照样重装（BUG-171）。
+/// 没有记录文件时退回目录自己的修改时间。只 stat、不读内容。
+///
+/// app 与无头服务端派生装载 spec 时用同一份。
+Future<String> engineContentStampOf(String dictDir) async {
+  for (final String name in kDictRecordFileNames) {
+    final FileStat stat = await File(p.join(dictDir, name)).stat();
+    if (stat.type != FileSystemEntityType.notFound) {
+      return _engineContentStamp(name, stat);
+    }
+  }
+  return _engineContentStamp('', await Directory(dictDir).stat());
+}
+
 /// 一次引擎装载的完整输入（不可变，可比较）。
 ///
 /// 分四桶而不是一张扁平表：装载时每桶走不同的 native 入口（term / freq / pitch /
@@ -29,8 +57,8 @@ class EngineLoadSpec {
   final Map<String, String> termLanguages;
 
   /// 词典路径 → 内容版本。同名词典重导入后路径不变、字节变了，必须照样重装
-  /// （BUG-171）——版本从磁盘派生（记录文件的修改时间 + 大小，见宿主的
-  /// `engineContentStampOf`），不进数据库。没给版本的路径只按路径比较。
+  /// （BUG-171）——版本从磁盘派生（记录文件的修改时间 + 大小，见
+  /// [engineContentStampOf]），不进数据库。没给版本的路径只按路径比较。
   final Map<String, String> contentStamps;
 
   /// 四桶合计的词典数（不去重）。
