@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
@@ -295,12 +296,7 @@ void main() {
         audioDatabaseRoot: work,
         tempDir: work,
         deviceId: id,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 有书的一端合集还是错序（没打开过书架）：同步合并即按卷序落盘并发布。
@@ -330,16 +326,11 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       final SyncRunReport first = SyncRunReport();
-      await orch().syncCollectionsLiveForTest(first, host);
+      await orch().runKinds(first, const <SyncKindId>{SyncKindId.collections});
       expect(first.errors, isEmpty);
       expect(first.collectionsUpdated, 0);
       expect(await device.order(), _volumeOrder);
@@ -348,7 +339,7 @@ void main() {
 
       await _tick();
       final SyncRunReport again = SyncRunReport();
-      await orch().syncCollectionsLiveForTest(again, host);
+      await orch().runKinds(again, const <SyncKindId>{SyncKindId.collections});
       expect(again.collectionsUpdated, 0);
       expect(host.puts, 1, reason: '收敛：清单字节不变不再 POST');
     });

@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -568,12 +569,7 @@ void main() {
         dictionaryResourceRoot: tmp,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       ).syncDeletionTombstones(report);
     });
 

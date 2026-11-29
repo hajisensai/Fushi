@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
@@ -190,12 +191,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: dictRoot,
   audioDatabaseRoot: audioRoot,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
 );
 
 void main() {
@@ -306,12 +302,10 @@ void main() {
       dictionaryResourceRoot: dictRoot,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: true,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.dictionaries,
+      },
       onProgress: events.add,
     );
     await orchestrator.syncDictionaries(
@@ -399,12 +393,10 @@ void main() {
             dictionaryResourceRoot: tmp,
             audioDatabaseRoot: audioRoot,
             tempDir: tmp,
-            syncStats: false,
-            syncAudioBookPosition: false,
-            syncContent: false,
-            syncMangaContent: false,
-            syncAudioBookFiles: true,
-            syncDictionary: false,
+            enabled: const <SyncToggle>{
+              SyncToggle.favorites,
+              SyncToggle.audiobookFiles,
+            },
           );
 
       // ── Source device: book keyed by title + its audiobook/srt/cues/files ──
@@ -659,12 +651,10 @@ void main() {
         dictionaryResourceRoot: dictRoot,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: true,
+        enabled: const <SyncToggle>{
+          SyncToggle.favorites,
+          SyncToggle.dictionaries,
+        },
         onProgress: events.add,
       ).syncDictionaries(SyncRunReport(), direction: SyncAssetDirection.upload);
 
@@ -719,12 +709,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       localAudioEntries: entries,
       onLocalAudioImported: onImported,
     );
@@ -903,12 +888,10 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: audioRoot,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: true,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.audiobookFiles,
+      },
       onProgress: events.add,
     );
 

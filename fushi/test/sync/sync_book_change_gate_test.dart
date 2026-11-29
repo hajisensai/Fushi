@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show aggregateSnapshotDeviceOf;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -175,12 +176,7 @@ class _Device {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: id,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       onProgress: events.add,
       remoteManifestMirror: DirectoryAggregatePeerSnapshotCache(
         () async => Directory('${work.path}/mirror_$id'),

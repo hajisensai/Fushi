@@ -26,6 +26,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
@@ -227,15 +228,10 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
     expect(await readLocalRemoteVideoPosition(db, _uid), (
@@ -303,14 +299,11 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
-    await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.videoProgress,
+    });
 
     final int resumeMs = await resolveRemoteVideoResumeMs(
       db: db,

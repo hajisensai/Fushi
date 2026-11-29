@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -48,12 +49,7 @@ class _Dev {
     audioDatabaseRoot: tmp,
     tempDir: tmp,
     deviceId: deviceId,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   /// 每轮同步独占一段毫秒：前后各 [_tick]。合集裁决只认毫秒墙钟且用严格 `>`
@@ -507,12 +503,7 @@ void main() {
         audioDatabaseRoot: b.tmp,
         tempDir: b.tmp,
         deviceId: b.deviceId,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 修复前：SyncAuthError 直接冲出 run()，合集阶段整轮到不了。

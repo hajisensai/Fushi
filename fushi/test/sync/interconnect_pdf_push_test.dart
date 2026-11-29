@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -180,12 +181,11 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: true,
-      syncMangaContent: true,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.bookFiles,
+        SyncToggle.mangaFiles,
+      },
     ).run();
   }
 

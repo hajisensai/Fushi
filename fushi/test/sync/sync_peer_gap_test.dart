@@ -27,6 +27,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 
 FushiDatabase _memDb() =>
@@ -63,13 +64,7 @@ SyncOrchestrator _orchestrator(FushiDatabase db, SyncBackend backend) =>
       dictionaryResourceRoot: Directory.systemTemp,
       audioDatabaseRoot: Directory.systemTemp,
       tempDir: Directory.systemTemp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
 /// 跑一遍会撞到「对端缺能力」的几个 live 维度（含一条待推的视频删除墓碑）。
@@ -78,10 +73,12 @@ Future<void> _runGapDimensions(
   SyncRunReport report,
   InterconnectSyncBackend backend,
 ) async {
-  await orch.syncTagsLiveForTest(report, backend);
-  await orch.syncMediaLinksLiveForTest(report, backend);
-  await orch.syncVideoMetadataLiveForTest(report, backend);
-  await orch.syncDeletionTombstonesLiveForTest(report, backend);
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.tags});
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.mediaLinks});
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoMetadata});
+  await orch.runKinds(report, const <SyncKindId>{
+    SyncKindId.deletionTombstones,
+  });
 }
 
 void main() {
@@ -194,7 +191,7 @@ void main() {
       );
 
       final SyncRunReport second = SyncRunReport();
-      await orch.syncTagsLiveForTest(second, backend);
+      await orch.runKinds(second, const <SyncKindId>{SyncKindId.tags});
       expect(second.hasPeerGap(SyncPeerGapDimension.tags), isTrue);
       expect(capabilityReads(), 2, reason: 'host 可能换版本，下一轮必须重新读');
     });
@@ -207,7 +204,7 @@ void main() {
       await _orchestrator(
         db,
         backend,
-      ).syncServiceConfigLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.serviceConfig});
 
       expect(paths, isEmpty, reason: '存量默认就是明文，正常轮次不能为它多发请求');
       expect(report.peerGaps, isEmpty);
@@ -255,7 +252,7 @@ void main() {
       await _orchestrator(
         _memDb(),
         backend,
-      ).syncTagsLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.tags});
       final String s = summarizeSyncReport(report);
       expect(s, contains(t.sync_now_peer_outdated(count: 1)));
     });
@@ -295,7 +292,7 @@ void main() {
     await _orchestrator(
       db,
       backend,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     expect(
       paths.where((String p) => p.startsWith('/api/library/videos/')),

@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
@@ -219,13 +220,11 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  // 统计 / 有声书断点开着：旧实现正是在这两项开着时往文件箱多写。
-  syncStats: true,
-  syncAudioBookPosition: true,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{
+    SyncToggle.statistics,
+    SyncToggle.favorites,
+    SyncToggle.audiobookPosition,
+  },
 );
 
 /// 两端各 [n] 本同名书；本端都读过（第 1 节），host 都没有进度。

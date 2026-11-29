@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart'
         InterconnectSyncBackend;
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_round_abort.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
 import 'package:fushi/src/sync/sync_remote_listing.dart';
@@ -356,6 +357,9 @@ class SyncManager {
       await _persistDriveCache();
       return result;
     } on SyncBackendError catch (e, stack) {
+      // [SyncPeerUnreachableError] 也是 SyncBackendError：对端整个探不到，重试与逐本
+      // 记失败都没有意义。
+      if (syncErrorAbortsRound(e)) rethrow;
       if (e.isRetryable) {
         // 仅丢内存态让重试重新解析；不清磁盘 folder 缓存。否则一次瞬时错误
         // （网络超时等）会逼着重试及之后每个会话对每本书全量重做文件夹查找，
@@ -382,12 +386,16 @@ class SyncManager {
           await _persistDriveCache();
           return result;
         } on SyncBackendError catch (retryError, retryStack) {
+          if (syncErrorAbortsRound(retryError)) rethrow;
           return failure(retryError.message, retryStack);
         } on SyncAuthError {
           rethrow;
         } on InterconnectHostChangedException {
           rethrow;
         } catch (retryError, retryStack) {
+          if (retryError is Exception && syncErrorAbortsRound(retryError)) {
+            rethrow;
+          }
           return failure(retryError.toString(), retryStack);
         }
       }
@@ -399,6 +407,9 @@ class SyncManager {
       // 书的失败，交给调用方结束本阶段。
       rethrow;
     } catch (e, stack) {
+      // 取消 / 对端整个探不到不是这一本书的失败：记成逐本失败会让后面每本书各撞一遍，
+      // 取消也形同虚设。判据与编排器的阶段错误边界是同一个（BUG-5614）。
+      if (e is Exception && syncErrorAbortsRound(e)) rethrow;
       return failure(e.toString(), stack);
     }
   }

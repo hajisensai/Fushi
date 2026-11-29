@@ -18,6 +18,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show BookProgressSyncAction;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart' show SyncToggle;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart'
@@ -506,6 +507,19 @@ class ChannelSyncFlags {
   final bool syncAudioBookFiles;
   final bool syncVideoFiles;
 
+  /// 喂给 [SyncOrchestrator] 的开关集。
+  Set<SyncToggle> get toggles => <SyncToggle>{
+    if (syncStats) SyncToggle.statistics,
+    if (syncFavorites) SyncToggle.favorites,
+    if (syncWebHistory) SyncToggle.webHistory,
+    if (syncSettings) SyncToggle.settings,
+    if (syncAudioBookPosition) SyncToggle.audiobookPosition,
+    if (syncContent) SyncToggle.bookFiles,
+    if (syncMangaContent) SyncToggle.mangaFiles,
+    if (syncAudioBookFiles) SyncToggle.audiobookFiles,
+    if (syncVideoFiles) SyncToggle.videoFiles,
+  };
+
   // 词典不在这里：两条通道都不再自动同步词典（云通道早就改成显式动作；互联通道的
   // 「上传词典」开关 BUG-2762 删掉了），只由设置页的显式上传 / 下载驱动
   // （[SyncOrchestrator.runAssetTransferOnly]）。没有自动并集，也就没有「下轮又被拉
@@ -634,17 +648,9 @@ Future<SyncRunReport?> _runSyncChannelInner({
       deviceName: Platform.localHostname,
       landingClaimedAt: await repo.getPendingMineLandingClaimedAt(),
     ),
-    syncStats: flags.syncStats,
-    syncFavorites: flags.syncFavorites,
-    syncWebHistory: flags.syncWebHistory,
-    syncSettings: flags.syncSettings,
-    syncAudioBookPosition: flags.syncAudioBookPosition,
-    syncContent: flags.syncContent,
-    syncMangaContent: flags.syncMangaContent,
-    syncAudioBookFiles: flags.syncAudioBookFiles,
-    syncVideoFiles: flags.syncVideoFiles,
-    // 自动 sweep 一律不碰词典（两条通道都是），见 [ChannelSyncFlags] 末尾注释。
-    syncDictionary: false,
+    // 自动 sweep 一律不碰词典（两条通道都是），见 [ChannelSyncFlags] 末尾注释：
+    // [ChannelSyncFlags.toggles] 里没有 [SyncToggle.dictionaries]。
+    enabled: flags.toggles,
     localAudioEntries: localAudioEntries,
     onLocalAudioImported: onLocalAudioImported,
     onProgress: onProgress,
@@ -1433,14 +1439,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
       deviceId: await repo.getOrCreateDeviceId(),
       // 其余维度一个都不跑：runAssetTransferOnly 只碰 [kind] 这一类，这些 false 是
       // 说清「本轮不是一次 sweep」，与合集轻量路径同纪律。
-      syncStats: false,
-      syncFavorites: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{},
       localAudioEntries: localAudioEntries,
       onLocalAudioImported: onLocalAudioImported,
       fontSync: fontSync,
@@ -1539,18 +1538,10 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             db: db,
             backend: backend,
             dictionaryResourceRoot: dictionaryResourceRoot,
-            audioDatabaseRoot: tempDir,
             tempDir: tempDir,
             deviceId: await repo.getOrCreateDeviceId(),
             // 只传这一本词典，其余维度一个都不跑（与资产传输同纪律）。
-            syncStats: false,
-            syncFavorites: false,
-            syncAudioBookPosition: false,
-            syncContent: false,
-            syncMangaContent: false,
-            syncAudioBookFiles: false,
-            syncVideoFiles: false,
-            syncDictionary: false,
+            enabled: const <SyncToggle>{},
             onProgress: (SyncProgress p) {
               task.progress(p);
               onProgress?.call(p);
@@ -1714,22 +1705,8 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
                 db: db,
                 backend: backend,
                 onError: task.fail,
-                // 合集维度不触碰词典/音频/临时目录；systemTemp 仅为满足构造器形参，
-                // runCollectionsOnly 保证不落任何文件。
-                dictionaryResourceRoot: Directory.systemTemp,
-                audioDatabaseRoot: Directory.systemTemp,
-                tempDir: Directory.systemTemp,
                 deviceId: await repo.getOrCreateDeviceId(),
-                syncStats: false,
-                syncFavorites: false,
-                syncAudioBookPosition: false,
-                syncContent: false,
-                syncMangaContent: false,
-                syncAudioBookFiles: false,
-                syncVideoFiles: false,
-                syncDictionary: false,
-                localAudioEntries: const <LocalAudioDbEntry>[],
-                onLocalAudioImported: (LocalAudioPackageContents _) async {},
+                enabled: const <SyncToggle>{},
                 cancellation: task.cancellation,
               );
               return orchestrator.runCollectionsOnly();

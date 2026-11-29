@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -70,13 +71,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -151,7 +146,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // host 库里这条真的没了。
     expect(await hostDb.allVideoBooks(), isEmpty);
@@ -199,11 +194,10 @@ void main() {
       base: base,
       token: token,
     );
-    await _orchestrator(
-      db: localDb,
-      backend: backend,
-      tmp: work,
-    ).syncDeletionTombstonesLiveForTest(SyncRunReport(), backend);
+    await _orchestrator(db: localDb, backend: backend, tmp: work).runKinds(
+      SyncRunReport(),
+      const <SyncKindId>{SyncKindId.deletionTombstones},
+    );
 
     // 不变量 ②：互联推送成功后，墓碑行的 remotePublishedAt 必须仍是 0。
     // 它一旦被标非 0，云通道 syncDeletionTombstones 的 `remotePublishedAt == 0` 过滤
@@ -247,7 +241,9 @@ void main() {
       tmp: work,
     );
 
-    await orch.syncDeletionTombstonesLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.deletionTombstones,
+    });
     final int firstBaseline = await SyncRepository(
       localDb,
     ).getDeletionTombstonesPushBaselineMs();
@@ -263,7 +259,9 @@ void main() {
       ),
     );
     final SyncRunReport second = SyncRunReport();
-    await orch.syncDeletionTombstonesLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{
+      SyncKindId.deletionTombstones,
+    });
     expect(
       (await hostDb.allVideoBooks()).length,
       1,
@@ -289,7 +287,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // 聚合通道按设计不传播删除，这里如实跳过：不报错，也不为一件永远做不成的事
     // 把基线永久卡住（那会让书/视频的删除每轮无谓重推）。
@@ -333,7 +331,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // 能力缺失如实记进 report（用户/日志可见），但不是暂时性故障，故不阻塞基线：
     // 否则书/有声书的删除会被一条永远推不成的视频删除拖着每轮重推。
@@ -388,7 +386,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
     return report;
   }
 

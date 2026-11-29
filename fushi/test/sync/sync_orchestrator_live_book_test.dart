@@ -19,6 +19,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -110,12 +111,11 @@ SyncOrchestrator _bookOrchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: syncContent,
-  syncMangaContent: syncMangaContent ?? syncContent,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncContent) SyncToggle.bookFiles,
+    if (syncMangaContent ?? syncContent) SyncToggle.mangaFiles,
+  },
 );
 
 // ── Fake staged backend（云路径用，同 sync_orchestrator_live_dict_test.dart）──
@@ -425,7 +425,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
       expect(report.errors, isEmpty);
       expect(await hostDb.getEpubBook('OnlineManga'), isNull);
       expect(tmp.listSync(), isEmpty);
@@ -486,7 +486,7 @@ void main() {
         report = await orch.run();
       } else {
         report = SyncRunReport();
-        await orch.syncBooksContentLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
       }
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return <String>[
@@ -550,7 +550,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
       expect(
         report.errors,
@@ -592,7 +592,7 @@ void main() {
           syncContent: true,
         );
         final SyncRunReport report = SyncRunReport();
-        await orch.syncBooksContentLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
         expect(
           report.errors,
@@ -629,7 +629,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
       expect(
         report.errors,
@@ -665,7 +665,9 @@ void main() {
         tmp: tmp,
         syncContent: true,
       );
-      await orch.syncBooksContentLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.bookContent,
+      });
 
       // server sync-data 下不应出现以书名命名的书文件夹（epub 内容不经暂存）。
       final String syncDataDir = p.join(work.path, 'server_data', 'sync-data');

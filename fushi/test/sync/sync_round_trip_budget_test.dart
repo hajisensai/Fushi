@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -463,12 +464,10 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: true,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.audiobookFiles,
+      },
     );
 
     setUp(() async {
@@ -587,12 +586,7 @@ void main() {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: deviceId,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       remoteManifestMirror: DirectoryAggregatePeerSnapshotCache(
         () async => Directory('${work.path}/mirror_$deviceId'),
       ),

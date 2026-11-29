@@ -24,6 +24,7 @@ import 'package:fushi/src/models/local_audio_manager.dart'
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -147,12 +148,10 @@ SyncOrchestrator _audioOrchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: syncAudioBookFiles,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncAudioBookFiles) SyncToggle.audiobookFiles,
+  },
   localAudioEntries: localAudioEntries,
   onLocalAudioImported: onLocalAudioImported,
 );
@@ -407,7 +406,7 @@ void main() {
         },
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -451,7 +450,7 @@ void main() {
         },
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -518,7 +517,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -547,7 +546,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       // live 路径绕过暂存：server sync-data 目录下不应出现 __local_audio__ 目录。
       final String syncDataDir = p.join(work.path, 'server_data', 'sync-data');
@@ -672,7 +671,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -725,7 +726,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -817,7 +820,9 @@ void main() {
         audiobookPullTasks: manager,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.audiobooksImported, 1);
@@ -872,7 +877,9 @@ void main() {
         audiobookPullTasks: manager,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.audiobooksImported, 0, reason: '手动任务在拉，sweep 必须让开');
@@ -975,7 +982,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -1049,7 +1058,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '自愈 pull 无错误: ${report.errors}');
       expect(
@@ -1159,7 +1170,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '自愈 push 无错误: ${report.errors}');
       expect(
@@ -1285,7 +1298,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -1336,7 +1351,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '无错误: ${report.errors}');
       // TODO-1291 决策 A：带有声书的远端-only 书也不再自动灌，纯文本书更不该进本地。
@@ -1598,7 +1615,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: 'live push 无错误: ${report.errors}');
       expect(report.audiobooksExported, 1, reason: '有配对 SrtBook → 本端独有有声书应上传');
@@ -1624,7 +1643,9 @@ void main() {
           syncAudioBookFiles: true,
         );
         final SyncRunReport report = SyncRunReport();
-        await orch.syncAudiobooksLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.audiobookFiles,
+        });
 
         expect(
           report.audiobooksExported,
@@ -1779,7 +1800,7 @@ void main() {
             imported.add(c),
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, b);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
       return report;
     }
 

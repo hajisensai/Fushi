@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -27,23 +28,26 @@ void main() {
         audioDatabaseRoot: work,
         tempDir: work,
         deviceId: id,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
   Future<SyncRunReport> syncA() async {
     final SyncRunReport r = SyncRunReport();
-    await orch(dbA, backendA, 'devA').syncMediaLinksCloudForTest(r);
+    await orch(
+      dbA,
+      backendA,
+      'devA',
+    ).runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks});
     return r;
   }
 
   Future<SyncRunReport> syncB() async {
     final SyncRunReport r = SyncRunReport();
-    await orch(dbB, backendB, 'devB').syncMediaLinksCloudForTest(r);
+    await orch(
+      dbB,
+      backendB,
+      'devB',
+    ).runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks});
     return r;
   }
 

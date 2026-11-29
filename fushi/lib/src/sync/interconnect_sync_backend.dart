@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
@@ -1146,9 +1147,8 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<RemoteListingSnapshot?> snapshotListing(String rootFolderId) async {
     try {
-      await _ensureResolved();
       final int levels = interconnectDavTreeListingLevels(
-        await _readHostCapabilities(),
+        await readHostCapabilities(),
       );
       if (levels < 2) return null;
       final List<DavEntry> entries = await _ops!.propfindDepth(
@@ -1165,31 +1165,47 @@ class InterconnectSyncBackend extends SyncBackend
   /// 对端 host 的 `GET /api/capabilities` 原样解码结果；老 host（无该端点，404 / 405）
   /// 返回 null。网络 / 鉴权失败照常抛给调用方记错误。
   ///
-  /// 本方法**每调一次就发一次请求**，不在 backend 上缓存：同一地址上的 host 可能被
-  /// 换成老版本 / 服务端，能力要每轮现问。同一轮里的复用由调用方按轮持有（同步编排器
-  /// 把一轮的读取挂在该轮的 `SyncRunReport` 上，各维度共用一次读取，见
-  /// `peer_gaps.part.dart`）。解析用纯函数：`liveLibraryCapabilityState`（能力位三态，
-  /// PDF 书 / 对端缺能力判定，拍板 other-sync-peer-version-errors）、
-  /// `interconnectHostReportsLocalAudioContentId`（本地音频内容身份，拍板 pr3481）。
+  /// 本方法**每调一次就发一次请求**：同一地址上的 host 可能被换成老版本 / 服务端，同步
+  /// 每轮现问（同一轮里的复用由同步编排器按轮持有，见 `peer_gaps.part.dart`）。读到的
+  /// 结果同时刷新 [hostCapabilities] 的那一份缓存——能力只有这一个读取点、这一份缓存。
+  ///
+  /// `liveLibrary` 分组的能力位一律经 [HostCapabilities] 按 [HostCapability] 读，不在
+  /// 调用点写键名字面量；这里的原始解码结果只给分组之外的字段用（`webdav.*`）。
   Future<Object?> readHostCapabilities() async {
     await _ensureResolved();
-    return _readHostCapabilities();
-  }
-
-  /// `GET /api/capabilities` 的解码结果；老 host（404 / 405）返回 null。网络 / 鉴权
-  /// 等其它失败照常抛。
-  Future<Object?> _readHostCapabilities() async {
+    final String scope = _apiBase;
     final HttpClientRequest req = await _ops!.buildRequest(
       'GET',
       '$_apiBase/api/capabilities',
     );
     final HttpClientResponse res = await _sendBounded(req);
+    Object? decoded;
     if (res.statusCode == 404 || res.statusCode == 405) {
       await res.drain<void>();
-      return null;
+    } else {
+      _ops!.checkStatus(res.statusCode, 'GET /api/capabilities');
+      decoded = jsonDecode(await _readBodyBounded(res));
     }
-    _ops!.checkStatus(res.statusCode, 'GET /api/capabilities');
-    return jsonDecode(await _readBodyBounded(res));
+    _capabilityCache = (
+      scope: scope,
+      capabilities: HostCapabilities.fromDocument(decoded),
+    );
+    return decoded;
+  }
+
+  /// [hostCapabilities] 的缓存：按 host 基址分槽（后端是进程级单例，换 host / 换链路就
+  /// 重探）。探测失败（网络 / 超时）不入缓存，下次再探。
+  ({String scope, HostCapabilities capabilities})? _capabilityCache;
+
+  /// 对端 host 的 `liveLibrary` 能力快照。同一 host 基址只探一次（功能入口的显隐、
+  /// 发请求前的把关都读它）；同步每轮的 [readHostCapabilities] 会顺带刷新它。老 host
+  /// （没有能力端点）= [HostCapabilities.legacyHost]，每一位都未声明。
+  Future<HostCapabilities> hostCapabilities() async {
+    await _ensureResolved();
+    final ({String scope, HostCapabilities capabilities})? cached =
+        _capabilityCache;
+    if (cached != null && cached.scope == _apiBase) return cached.capabilities;
+    return HostCapabilities.fromDocument(await readHostCapabilities());
   }
 
   // ── Metadata sync ─────────────────────────────────────────────────
@@ -3243,8 +3259,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// 推之前必须先问：老 host 没有 `.../streamentry` 路由，带后缀的 PUT 会落进它的
   /// 「裸 id 上传视频」分支，把 JSON 请求体当视频文件入库。同一 host 基址只探一次。
   Future<bool> hostAcceptsStreamVideos() async =>
-      (await _liveLibraryCapabilities())[kLiveLibraryStreamVideosCapability] ==
-      true;
+      (await hostCapabilities()).has(HostCapability.streamVideos);
 
   /// 在对端 host 视频库注册一本流媒体书（只有标题 + URL + 重开规格，不传字节）。
   ///
@@ -3352,9 +3367,10 @@ class InterconnectSyncBackend extends SyncBackend
     required String suffix,
     int episodeIndex = 0,
   }) async {
-    final Map<Object?, Object?> live = await _liveLibraryCapabilities();
-    if (live['videoSubtitleDefault'] != true ||
-        (episodeIndex > 0 && live['videoSubtitleDefaultEpisode'] != true)) {
+    final HostCapabilities capabilities = await hostCapabilities();
+    if (!capabilities.has(HostCapability.videoSubtitleDefault) ||
+        (episodeIndex > 0 &&
+            !capabilities.has(HostCapability.videoSubtitleDefaultEpisode))) {
       return RemoteSubtitleDefaultUpload.hostUnsupported;
     }
     final HttpClientResponse res = await _sendVideoSubtitle(
@@ -3414,43 +3430,10 @@ class InterconnectSyncBackend extends SyncBackend
     return await req.close();
   }
 
-  /// [_liveLibraryCapabilities] 的缓存：按 host 基址分槽（后端是进程级单例，
-  /// 换 host / 换链路就重探）。探测失败（网络 / 超时）不入缓存，下次再探。
-  String? _subtitleDefaultCapabilityScope;
-  Map<Object?, Object?>? _subtitleDefaultCapability;
-
-  /// host 的 `/api/capabilities` 是否声明 `liveLibrary.videoSubtitleDefault == true`。
-  /// 老 host 没有该字段（或整个端点 404）→ false。同一 host 基址只探一次。
+  /// host 是否声明 `liveLibrary.videoSubtitleDefault`。老 host 没有该字段（或整个端点
+  /// 404）→ false。
   Future<bool> hostSupportsVideoSubtitleDefault() async =>
-      (await _liveLibraryCapabilities())['videoSubtitleDefault'] == true;
-
-  /// host `/api/capabilities` 的 `liveLibrary` 段（端点 404 / 没有该段 → 空表）。同一
-  /// host 基址只探一次。
-  Future<Map<Object?, Object?>> _liveLibraryCapabilities() async {
-    await _ensureResolved();
-    final String scope = _apiBase;
-    final Map<Object?, Object?>? cached = _subtitleDefaultCapability;
-    if (cached != null && _subtitleDefaultCapabilityScope == scope) {
-      return cached;
-    }
-    final HttpClientRequest req = await _ops!.buildRequest(
-      'GET',
-      '$_apiBase/api/capabilities',
-    );
-    final HttpClientResponse res = await _sendBounded(req);
-    Map<Object?, Object?> live = const <Object?, Object?>{};
-    if (res.statusCode == 404 || res.statusCode == 405) {
-      await res.drain<void>();
-    } else {
-      _ops!.checkStatus(res.statusCode, 'GET /api/capabilities');
-      final Object? decoded = jsonDecode(await _readBodyBounded(res));
-      final Object? section = decoded is Map ? decoded['liveLibrary'] : null;
-      if (section is Map) live = Map<Object?, Object?>.of(section);
-    }
-    _subtitleDefaultCapabilityScope = scope;
-    _subtitleDefaultCapability = live;
-    return live;
-  }
+      (await hostCapabilities()).has(HostCapability.videoSubtitleDefault);
 
   // ── 画质档（弱网可用）────────────────────────────────────────────────────
   //
@@ -4127,55 +4110,31 @@ class InterconnectSyncBackend extends SyncBackend
   /// host 是否声明 `liveLibrary.videoClipAudioDiscTitle`（`clipaudio?discTitle=`，远端原盘
   /// 会话按盘 + title 裁音频）。与默认字幕上传共用同一份按 host 缓存的能力表。
   Future<bool> hostSupportsDiscTitleAudio() async =>
-      (await _liveLibraryCapabilities())[kVideoClipAudioDiscTitleCapability] ==
-      true;
+      (await hostCapabilities()).has(HostCapability.videoClipAudioDiscTitle);
 
   /// host 是否声明 `liveLibrary.videoClipAudioDiscTitleDvd`（`clipaudio?discTitle=` 认
   /// DVD title `VIDEO_TS/TITLE_nn.dvdtitle`，经 `dvdvideo` demuxer 按 title 裁）。
   Future<bool> hostSupportsDiscTitleDvdAudio() async =>
-      (await _liveLibraryCapabilities())[kVideoClipAudioDiscTitleDvdCapability] ==
-      true;
+      (await hostCapabilities()).has(HostCapability.videoClipAudioDiscTitleDvd);
 
   /// host 是否声明 `liveLibrary.videoClipAudioDiscTitleAngle`（`clipaudio?discTitle=` 认
   /// 多角度 title 的角度成员路径，按会话里正在播的角度裁）。
   Future<bool> hostSupportsDiscTitleAngleAudio() async =>
-      (await _liveLibraryCapabilities())[kVideoClipAudioDiscTitleAngleCapability] ==
-      true;
+      (await hostCapabilities()).has(
+        HostCapability.videoClipAudioDiscTitleAngle,
+      );
 
   /// host 是否声明 `liveLibrary.videoClipAudioDiscTitleDvdAngle`（`clipaudio?discTitle=`
   /// 认 DVD 多角度 title 的角度成员路径 `TITLE_nn.aK.dvdtitle`，按会话里正在播的角度裁）。
   Future<bool> hostSupportsDiscTitleDvdAngleAudio() async =>
-      (await _liveLibraryCapabilities())[kVideoClipAudioDiscTitleDvdAngleCapability] ==
-      true;
-
-  String? _clipExportCapabilityScope;
-  bool? _clipExportCapability;
+      (await hostCapabilities()).has(
+        HostCapability.videoClipAudioDiscTitleDvdAngle,
+      );
 
   /// host 的 `/api/capabilities` 是否声明 `liveLibrary.videoClipExport`（反馈
-  /// 6nBmSBj_2W）。同一 host 基址只探一次；探测失败（网络）抛错、不入缓存。
-  Future<bool> hostSupportsVideoClipExport() async {
-    await _ensureResolved();
-    final String scope = _apiBase;
-    final bool? cached = _clipExportCapability;
-    if (cached != null && _clipExportCapabilityScope == scope) return cached;
-    final HttpClientRequest req = await _ops!.buildRequest(
-      'GET',
-      '$_apiBase/api/capabilities',
-    );
-    final HttpClientResponse res = await _sendBounded(req);
-    bool supported = false;
-    if (res.statusCode == 404 || res.statusCode == 405) {
-      await res.drain<void>();
-    } else {
-      _ops!.checkStatus(res.statusCode, 'GET /api/capabilities');
-      final Object? decoded = jsonDecode(await _readBodyBounded(res));
-      final Object? live = decoded is Map ? decoded['liveLibrary'] : null;
-      supported = live is Map && live[kVideoClipExportCapability] == true;
-    }
-    _clipExportCapabilityScope = scope;
-    _clipExportCapability = supported;
-    return supported;
-  }
+  /// 6nBmSBj_2W）。探测失败（网络）抛错。
+  Future<bool> hostSupportsVideoClipExport() async =>
+      (await hostCapabilities()).has(HostCapability.videoClipExport);
 
   /// 反馈 6nBmSBj_2W：请 host 在其**本地**把视频 [id] 的 `[startMs,endMs)` 逐帧精确
   /// 裁成无字幕 mp4，经已鉴权 / 钉扎的 [downloadContentFile] 通道落到 [dest]。字幕由
@@ -4351,35 +4310,11 @@ class InterconnectSyncBackend extends SyncBackend
 
   // ── 远端原盘（第二期）：只读盘目录共享 ──────────────────────────────────
 
-  String? _discShareCapabilityScope;
-  bool? _discShareCapability;
-
-  /// host 的 `/api/capabilities` 是否声明 `liveLibrary.discShareV1`。同一 host 基址
-  /// 只探一次；探测失败（网络）抛错、不入缓存。
+  /// host 的 `/api/capabilities` 是否声明 `liveLibrary.discShareV1`。探测失败（网络）
+  /// 抛错。
   @override
-  Future<bool> hostSupportsDiscShare() async {
-    await _ensureResolved();
-    final String scope = _apiBase;
-    final bool? cached = _discShareCapability;
-    if (cached != null && _discShareCapabilityScope == scope) return cached;
-    final HttpClientRequest req = await _ops!.buildRequest(
-      'GET',
-      '$_apiBase/api/capabilities',
-    );
-    final HttpClientResponse res = await _sendBounded(req);
-    bool supported = false;
-    if (res.statusCode == 404 || res.statusCode == 405) {
-      await res.drain<void>();
-    } else {
-      _ops!.checkStatus(res.statusCode, 'GET /api/capabilities');
-      final Object? decoded = jsonDecode(await _readBodyBounded(res));
-      final Object? live = decoded is Map ? decoded['liveLibrary'] : null;
-      supported = live is Map && live['discShareV1'] == true;
-    }
-    _discShareCapabilityScope = scope;
-    _discShareCapability = supported;
-    return supported;
-  }
+  Future<bool> hostSupportsDiscShare() async =>
+      (await hostCapabilities()).has(HostCapability.discShare);
 
   /// 签发盘目录共享会话（`GET /api/library/videos/<id>/disc`）。老 host 404 →
   /// [RemoteDiscShareUnsupported]（先看能力位，免得把「不是原盘」误判成老 host）。

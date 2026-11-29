@@ -30,10 +30,7 @@ import 'package:fushi_engine/sync/manga_sync_package.dart'
         isMangaPackage,
         repackageMangaBook;
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show
-        hasExportablePdfContent,
-        kLiveLibraryPdfBooksCapability,
-        pdfBookFilePath;
+    show hasExportablePdfContent, pdfBookFilePath;
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
@@ -73,8 +70,13 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
+import 'package:fushi/src/sync/sync_round_abort.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
 import 'package:fushi/src/sync/sync_remote_listing.dart';
@@ -99,6 +101,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 // 报告里的「对端缺能力」类型随 SyncRunReport 一起给到消费方。
 export 'package:fushi/src/sync/sync_peer_gap.dart';
 export 'package:fushi/src/sync/sync_failure.dart';
+export 'package:fushi/src/sync/sync_round_abort.dart';
 
 part 'sync_orchestrator/aggregate.part.dart';
 part 'sync_orchestrator/collections.part.dart';
@@ -117,6 +120,7 @@ part 'sync_orchestrator/dictionaries.part.dart';
 part 'sync_orchestrator/local_audio.part.dart';
 part 'sync_orchestrator/settings.part.dart';
 part 'sync_orchestrator/peer_gaps.part.dart';
+part 'sync_orchestrator/stage_runner.part.dart';
 
 /// Reserved top-level folder (under the backend root) that holds dictionary
 /// packages. It lives alongside the per-book folders, so every place that
@@ -576,7 +580,8 @@ class SyncRunReport {
   /// PDF 推送、本地音频身份判定共用，**每轮至多一次请求**；读取失败也复用同一个失败，
   /// 不再为每个调用点重发。按轮持有、不跨轮：报告就是一轮的生命周期（host 换成老版本
   /// 后下一轮必须重新读到）。
-  ({InterconnectSyncBackend backend, Future<Object?> read})? _hostCapabilities;
+  ({InterconnectSyncBackend backend, Future<HostCapabilities> read})?
+  _hostCapabilities;
 
   final List<SyncConflict> conflicts = <SyncConflict>[];
 
@@ -882,64 +887,15 @@ void _rethrowIfAbortsRound(Object error) {
   if (error is Exception && syncErrorAbortsRound(error)) throw error;
 }
 
-/// 一个异常是**本轮同步的事实**（必须中止整轮、交给通道层处理），还是只属于某一个
-/// 维度 / 条目的失败（记进报告、流水线继续）。编排器错误边界的唯一判据（BUG-5614）。
-///
-/// - [SyncCancelledException]：模块被关掉。记成维度错误会让流水线接着跑后续阶段，
-///   取消形同虚设，还把「取消」误报成「N 项失败」。
-/// - [SyncPeerUnreachableError]：所有候选地址都探不到对端（见 [_noteDimensionError]）。
-/// - [SyncAuthError]：按 [syncAuthFailureAbortsRound] 分流——凭据类失效必须冲出
-///   `run()`，手动同步才走得到登出 / 重新配对的提示（TODO-836 / BUG-1323），
-///   后续维度拿同一份凭据也只会逐个再被拒一遍。
-@visibleForTesting
-bool syncErrorAbortsRound(Object error) => switch (error) {
-  SyncCancelledException() => true,
-  SyncPeerUnreachableError() => true,
-  SyncAuthError(:final SyncAuthFailureKind kind) => syncAuthFailureAbortsRound(
-    kind,
-  ),
-  _ => false,
-};
-
-/// 鉴权失败是否是**通道级**（这条通道的凭据本身出了问题，整轮都不用跑了）。
-///
-/// 逐值 switch 而非 `!= forbidden`：枚举一加新值，编译器就逼着在这里表态（同
-/// `shouldSignOutOnAuthError` 的理由）。
-///
-/// - 403 一族（[SyncAuthFailureKind.forbidden] / [SyncAuthFailureKind.htmlPage]）：
-///   凭据已被接受或根本没被评估，只是服务端拒了**这一次**请求（如 host 对明文会话
-///   拒发 service config，BUG-1311）。它属于那一个维度：记进报告并带类型进
-///   `authFailures`（BUG-1324），其余维度照常同步。
-/// - 其余：凭据失效 / 配对被拒 / 没配对 / 授权流程超时或被用户取消——同一通道上的
-///   后续请求必然同样失败，中止本轮。
-bool syncAuthFailureAbortsRound(SyncAuthFailureKind kind) => switch (kind) {
-  SyncAuthFailureKind.credentials => true,
-  SyncAuthFailureKind.forbidden => false,
-  SyncAuthFailureKind.browserTimeout => true,
-  SyncAuthFailureKind.cancelled => true,
-  SyncAuthFailureKind.pairingRejected => true,
-  SyncAuthFailureKind.pairingNotConfigured => true,
-  SyncAuthFailureKind.htmlPage => false,
-};
-
 class SyncOrchestrator {
   SyncOrchestrator({
     required FushiDatabase db,
     required SyncBackend backend,
-    required Directory dictionaryResourceRoot,
-    required Directory audioDatabaseRoot,
-    required Directory tempDir,
+    Directory? dictionaryResourceRoot,
+    Directory? audioDatabaseRoot,
+    Directory? tempDir,
     this.deviceId = '',
-    required this.syncStats,
-    this.syncFavorites = true,
-    this.syncWebHistory = false,
-    this.syncSettings = false,
-    required this.syncAudioBookPosition,
-    required this.syncContent,
-    required this.syncMangaContent,
-    required this.syncAudioBookFiles,
-    this.syncVideoFiles = false,
-    required this.syncDictionary,
+    required Set<SyncToggle> enabled,
     this.localAudioEntries = const <LocalAudioDbEntry>[],
     this.onLocalAudioImported,
     this.fontSync,
@@ -964,9 +920,11 @@ class SyncOrchestrator {
              ),
            ),
        _backend = backend,
-       _dictionaryResourceRoot = dictionaryResourceRoot,
-       _audioDatabaseRoot = audioDatabaseRoot,
-       _tempDir = tempDir,
+       _channel = SyncRemoteChannel.of(backend),
+       enabled = Set<SyncToggle>.unmodifiable(enabled),
+       _dictionaryResourceRootOrNull = dictionaryResourceRoot,
+       _audioDatabaseRootOrNull = audioDatabaseRoot,
+       _tempDirOrNull = tempDir,
        _scope = syncChannelScopeOf(backend),
        _packages = SyncAssetPackageService(db: db);
 
@@ -977,9 +935,36 @@ class SyncOrchestrator {
   /// 基线、整轮冷却戳、聚合快照哈希都是「本端相对**某一个远端**」的账，双通道并存
   /// 时共用一份键就会互相覆盖/互相压制，故一律按槽位分开记。
   final SyncChannelScope _scope;
-  final Directory _dictionaryResourceRoot;
-  final Directory _audioDatabaseRoot;
-  final Directory _tempDir;
+
+  /// 这条通道按同步语义分出的形态（互联 host / 文件箱），按通道分叉的地方对它做穷尽
+  /// `switch`。
+  final SyncRemoteChannel _channel;
+
+  /// 本轮放行的同步项（用户开关）。全量 sweep 的计划按它筛种类（[SyncPlan.sweep]）；
+  /// 阶段内部再按具体开关裁剪。显式动作（[runKinds]）不看它。
+  final Set<SyncToggle> enabled;
+
+  // 三个本机目录只有用到它们的阶段才需要（词典 / 本地音频 / 大文件的临时落点）。轻量
+  // 路径（只同步合集）不传；没传而某个阶段要用，是调用方装配错了，直接报出来。
+  final Directory? _dictionaryResourceRootOrNull;
+  final Directory? _audioDatabaseRootOrNull;
+  final Directory? _tempDirOrNull;
+
+  Directory get _dictionaryResourceRoot =>
+      _dictionaryResourceRootOrNull ??
+      (throw StateError(
+        'this sync run needs dictionaryResourceRoot, which was not provided',
+      ));
+
+  Directory get _audioDatabaseRoot =>
+      _audioDatabaseRootOrNull ??
+      (throw StateError(
+        'this sync run needs audioDatabaseRoot, which was not provided',
+      ));
+
+  Directory get _tempDir =>
+      _tempDirOrNull ??
+      (throw StateError('this sync run needs tempDir, which was not provided'));
   final SyncAssetPackageService _packages;
 
   /// 各设备 per-device 清单（删除墓碑合并清单 / 合集清单 / 作品图谱清单 / 云视频
@@ -1035,7 +1020,7 @@ class SyncOrchestrator {
   /// tests of other dimensions); an empty id skips aggregate sync as a no-op.
   final String deviceId;
 
-  final bool syncStats;
+  bool get syncStats => enabled.contains(SyncToggle.statistics);
 
   /// 待发制卡的跨设备中转（见 [PendingMineRelay]）。null = 本轮不跑（轻量路径、
   /// 测试构造）。
@@ -1062,30 +1047,31 @@ class SyncOrchestrator {
   /// 收藏词 / 收藏句是否参与聚合同步。互联通道由「共享收藏夹」开关驱动，与
   /// [syncStats] 互相独立；云通道两者同源（见 [ChannelSyncFlags.syncFavorites]）。
   /// 默认 true：省略该参数的既有调用点行为不变。
-  final bool syncFavorites;
+  bool get syncFavorites => enabled.contains(SyncToggle.favorites);
 
   /// 浏览器历史是否参与聚合同步（设备级「同步浏览历史」，两条通道共用，见
   /// `kSyncWebHistoryPrefKey`）。默认 false：历史不跟收藏走，省略该参数即不外流。
-  final bool syncWebHistory;
+  bool get syncWebHistory => enabled.contains(SyncToggle.webHistory);
 
   /// 可移植偏好设置是否参与本轮同步（设备级「同步设置」，两条通道共用，见
   /// `settings_sync.dart`）。默认 false：省略该参数即不碰设置。
-  final bool syncSettings;
-  final bool syncAudioBookPosition;
+  bool get syncSettings => enabled.contains(SyncToggle.settings);
+  bool get syncAudioBookPosition =>
+      enabled.contains(SyncToggle.audiobookPosition);
 
   /// 「上传书籍文件」：EPUB 等非漫画格式的书文件是否上传（漫画看 [syncMangaContent]）。
-  final bool syncContent;
+  bool get syncContent => enabled.contains(SyncToggle.bookFiles);
 
   /// 「上传漫画文件」：漫画（[BookFormat.manga]）书文件是否上传，与 [syncContent]
   /// 互不牵连（所有者 2026-10-21：书籍和漫画分开）。
-  final bool syncMangaContent;
-  final bool syncAudioBookFiles;
+  bool get syncMangaContent => enabled.contains(SyncToggle.mangaFiles);
+  bool get syncAudioBookFiles => enabled.contains(SyncToggle.audiobookFiles);
 
   /// 是否把本地视频文件上传到云 `__videos__/` 命名空间（多端库联合视图 §2.6）。默认
   /// false：视频体积大，须用户显式 opt-in。仅云后端生效（互联走 host API，暂不接线）。
-  final bool syncVideoFiles;
+  bool get syncVideoFiles => enabled.contains(SyncToggle.videoFiles);
 
-  final bool syncDictionary;
+  bool get syncDictionary => enabled.contains(SyncToggle.dictionaries);
 
   /// 本地音频来源（DB 文件 + 配置）传输所需的数据。orchestrator 不依赖 AppModel：
   /// 导出用的条目列表由 [localAudioEntries] 注入，导入注册经 [onLocalAudioImported]
@@ -1176,377 +1162,15 @@ class SyncOrchestrator {
   /// statistics, and audiobook-position conflicts remain visible.
   Future<SyncRunReport> run() async {
     final SyncRunReport report = SyncRunReport(onError: onError);
-    // XVEF3huDTF：分阶段计时。每个 [mark] 把「上一个 mark 到此刻」记成一个阶段。
-    final Stopwatch total = Stopwatch()..start();
-    int lastMarkMs = 0;
-    void mark(String phase) {
-      final int now = total.elapsedMilliseconds;
-      report.phaseMs[phase] = (report.phaseMs[phase] ?? 0) + now - lastMarkMs;
-      lastMarkMs = now;
-    }
-
-    // ── 增量同步（TODO-2656）：把 O(书数) 次列举压成一次 ──────────────────
-    //
-    // 唯一的改动是「远端那批文件名怎么拿到」：能一次拿全就一次拿全，拿不到就照旧
-    // 逐本问。每本书之后走的判定逻辑一字未改，也没有任何「快照说没变所以跳过」的
-    // 中间结论——跳过是单边不安全的操作，一旦所依赖的结论与远端实情不符，漏掉的
-    // 那次对端更新会被本地 LWW 覆盖掉，那是丢数据而不是慢。
-    _checkpoint();
-    _emitPhaseStart(SyncPhase.remoteListing);
-    final String root = await _backend.findOrCreateRootFolder();
-    final SyncBackend backend = _backend;
-    // 书籍文件开关是上传语义：只把本端已有 epub 内容补到远端。
-    // 远端独有书不会在自动同步中导入本机，必须通过 compare/interconnect UI 点击下载。
-    final SyncBackend b = _backend;
-    final bool isInterconnect = b is InterconnectSyncBackend;
-    // 整树列举只喂给下面的 SyncManager 书阶段；互联不跑那一段（见下），也就不列。
-    final RemoteListingSnapshot? listing =
-        !isInterconnect && backend is RemoteListingCapable
-        ? await (backend as RemoteListingCapable).snapshotListing(root)
-        : null;
-
-    // BUG-619 re-report / TODO-1340: sweep any per-book metadata/cover files
-    // that spilled directly into the sync root (from the old empty-title
-    // `ensureBookFolder('')` collapse, before TODO-1329 blocked it at the
-    // source). TODO-1329 stops new spills but never cleaned the accumulated
-    // residue, which piles into many duplicate copies. Runs before the per-book
-    // sweep so a spilled `progress_*` in the root can't be mistaken for a book's
-    // remote state.
-    mark('resolve+listing');
-    _checkpoint();
-    await pruneRootSpill(root, report);
-    mark('pruneRootSpill');
-
-    if (isInterconnect) {
-      _checkpoint();
-      await _syncServiceConfigLive(report, b);
-      await _syncSourceShareLive(report, b);
-      try {
-        await _recoverMissingLiveBooks(report, b);
-      } on Exception catch (e) {
-        _noteDimensionError(report, 'recover books from peer', e);
-      }
-      // 互联内容（EPUB / 漫画包）走 live 端点，书籍或漫画任一开关开时执行，进去后
-      // 按格式各看各的开关。
-      if (syncContent || syncMangaContent) {
-        await _syncBooksContentLive(report, b);
-      }
-      mark('serviceConfig+booksContentLive');
-      _checkpoint();
-      // 书进度 live 紧跟书内容之后（反馈 kM-Gb_Xnu-）：它只依赖上一步把本机独有书
-      // 推成 host 书（host 的 putBookProgress 对不在库的书是 no-op），与有声书 /
-      // 视频**文件**上传毫无关系。此前它排在那两段大文件上传之后，视频一多，读完
-      // 一本小说的进度要等所有视频传完才到对端。
-      _emitPhaseStart(SyncPhase.readingData);
-      await _syncBookProgressLive(report, b);
-      // 章节式互联漫画的章级进度（书级位置对它们不带章身份，上一步已排除）。
-      await _syncMangaChapterProgressLive(report, b);
-      mark('bookProgressLive');
-    }
-
-    // 云通道：每本本地书的进度 / 统计 / 内容 / 有声书断点经 [SyncManager] 走书文件夹
-    // （互联不跑这段，见下方书阶段的说明）。
-
-    // 云通道：书阶段之前先读一遍远端删除墓碑（反馈 R8duEiqRuy）。书阶段对每本本地书
-    // 都 `ensureBookFolder` + 补传内容，云盘上被「从远端删除」/「从所有设备删除」删掉
-    // 的书文件夹会被持有旧副本的设备原样建回去——删除意图在下一轮同步就蒸发。读到的
-    // 结果在墓碑阶段直接复用做消费，不重复读。读失败（已记进 report）则本轮不做否决，
-    // 墓碑阶段再完整跑一遍。互联通道的等价把关在 [_syncBooksContentLive]。
-    CloudDeletionTombstoneScan? cloudTombstoneScan;
-    Set<String> cloudVetoedBookKeys = const <String>{};
-    if (!isInterconnect) {
-      _checkpoint();
-      cloudTombstoneScan = await _scanCloudDeletionTombstones(report);
-      if (cloudTombstoneScan != null) {
-        cloudVetoedBookKeys = await _cloudPushVetoedBookKeys(
-          cloudTombstoneScan.remote,
-        );
-        if (cloudTombstoneScan.complete) {
-          await _recoverMissingCloudBooks(
-            report,
-            root: root,
-            listing: listing,
-            vetoedBookKeys: cloudVetoedBookKeys,
-          );
-        }
-      }
-      mark('cloudTombstoneScan');
-    }
-
-    int readingDone = 0;
-    int readingTotal = 0;
-    String? readingTitle;
-    // 当前这本书开始的时刻；下一本开始（或阶段结束）时结算上一本的耗时。
-    int? readingBookStartMs;
-    void settleReadingBook() {
-      final int? start = readingBookStartMs;
-      final String? title = readingTitle;
-      if (start == null || title == null) return;
-      report.noteBookDuration(title, total.elapsedMilliseconds - start);
-      readingBookStartMs = null;
-    }
-
-    // 书阶段与后续各阶段（词典/音频/进度/合集/墓碑）互相独立，但它是整条流水线里
-    // 唯一没有自带 try/catch 的阶段——它一抛，合集/墓碑等后续阶段整轮到不了
-    // （客户端设备从不本机建合集、watcher 轻量路径也永远不触发，于是 host 合集
-    // 永远落不了库、库页永远散卡）。对齐其余 _sync*Live 阶段的形状：失败记
-    // report.errors，流水线继续。
-    //
-    // 凭据类 SyncAuthError / 取消例外放行（统一由 [_noteDimensionError] →
-    // [syncErrorAbortsRound] 判）：它冲出 run() 是承重契约——manual_sync_ui 靠捕获它
-    // 登出并引导重新登录（TODO-836 / BUG-1323），吞成 report.errors 会把「凭据已
-    // 失效」降级成一条无操作性的杂项错误；且鉴权死了后续阶段本来也无法工作。
-    //
-    // 反馈 kM-Gb_Xnu-：互联通道**不跑**这一段。它在互联下读写的是 host 上的 WebDAV
-    // 文件箱（每本书 `progress_*` / `statistics_*` / `audioBook_*`），host 从不读回
-    // （[SyncManager] 的 `_fileBoxIsClientOwned`）；互联的三样真相各有 live 通道：
-    // 书进度 → [_syncBookProgressLive]（host `reader_positions`），统计 →
-    // [_syncAggregateLive]（全部统计表的并集折叠），有声书断点 →
-    // [_syncAudiobookProgressLive]。这一段对互联只是每本书多几次往返，外加多 client
-    // 共用一个 host 时把别的 client 的文件箱导出当「远端」读进来，报出冲突弹窗根本
-    // 不显示的幻象冲突。
-    List<SyncBookResult> bookResults = const <SyncBookResult>[];
-    // 书阶段对每个书文件夹的列举所见，同轮有声书包阶段复用（jHQpTfjrNB）。
-    final BookFolderListingObservations bookFolderNames =
-        BookFolderListingObservations();
-    if (!isInterconnect) {
-      // wiO0nN8aiG：哪些书需要进逐本阶段（设计见
-      // docs/specs/2026-11-24-sync-book-change-manifest.md）。准备失败只是这一轮不筛。
-      _checkpoint();
-      final int bookStageStartMs = DateTime.now().millisecondsSinceEpoch;
-      final BookChangeGate? changeGate = await _prepareBookChangeGate(
-        report,
-        listing,
-      );
-      mark('bookChangeGate');
-      _emitPhaseStart(SyncPhase.readingData);
-      bool bookStageComplete = false;
-      try {
-        bookResults =
-            await SyncManager(
-              db: _db,
-              backend: _backend,
-              onContentProgress: (double f, [int? b]) => _emit(
-                SyncPhase.readingData,
-                itemIndex: readingDone,
-                itemTotal: readingTotal,
-                title: readingTitle,
-                itemKind: SyncItemKind.book,
-                fileFraction: f,
-                fileBytes: b,
-              ),
-            ).syncAllBooks(
-              syncStats: syncStats,
-              statsSyncMode: statsSyncMode,
-              syncAudioBook: syncAudioBookPosition,
-              syncContent: syncContent,
-              syncMangaContent: syncMangaContent,
-              listing: listing,
-              observations: bookFolderNames,
-              skipBookKeys: cloudVetoedBookKeys,
-              changeGate: changeGate,
-              onBookProgress: (int done, int itemTotal, String title) {
-                // 安全检查点：在 [SyncManager.syncAllBooks] 的循环头、拿这本书的
-                // 锁之前回调，上一本已整本落地。
-                _checkpoint();
-                settleReadingBook();
-                readingBookStartMs = total.elapsedMilliseconds;
-                readingDone = done;
-                readingTotal = itemTotal;
-                readingTitle = title;
-                _emit(
-                  SyncPhase.readingData,
-                  itemIndex: done,
-                  itemTotal: itemTotal,
-                  title: title,
-                  itemKind: SyncItemKind.book,
-                );
-              },
-            );
-        bookStageComplete = true;
-      } on SyncBooksIncompleteError catch (e) {
-        // 云后端这一轮认不出账号：书阶段已照常跑完能判的书，结果照收，只记一条错。
-        bookResults = e.results;
-        report.errors.add('books: ${e.cause}');
-      } catch (e) {
-        _noteDimensionError(report, 'books', e);
-      }
-      settleReadingBook();
-      mark('readingData');
-      if (changeGate != null) {
-        await _finishBookChangeGate(
-          report,
-          changeGate,
-          bookStageComplete: bookStageComplete,
-          bookStageStartMs: bookStageStartMs,
-        );
-        mark('bookManifestPublish');
-      }
-    }
-    _collectConflicts(bookResults, report);
-    // 进度已落地、补传书文件 / 元数据失败的书：单独进报告（进度结果照实，不改判失败）。
-    for (final SyncBookResult result in bookResults) {
-      final String? contentError = result.contentError;
-      if (contentError != null) {
-        report.errors.add('books: ${result.title}: $contentError');
-      }
-    }
-
-    // 生产侧的自动 sweep 恒传 [syncDictionary]=false（两条通道的词典都改由设置页的
-    // 显式上传 / 下载驱动，见 [runAssetTransferOnly]，BUG-2762）；这里只剩编排器自身
-    // 能力。
-    _checkpoint();
-    if (syncDictionary) {
-      await syncDictionaries(report, direction: SyncAssetDirection.both);
-      mark('dictionaries');
-    }
-
-    // 本地音频源数据库两条通道都不再自动传（无论互联还是云）：它没有任何开关了，
-    // 只由 [runAssetTransferOnly] 的显式动作驱动。
-    //
-    // 互联（InterconnectSyncBackend）有声书包走 live 端点；
-    // 云后端仍走原暂存路径（不变）。
-    _HostVideoListSnapshot? hostVideosAfterFilePush;
-    if (isInterconnect) {
-      if (syncAudioBookFiles) await _syncAudiobooksLive(report, b);
-      // 互联视频文件 live push（client→host）：单文件本地视频经 host 上传端点注册进
-      // host 视频库。与云后端 syncVideoAssets 同为 syncVideoFiles 开关驱动、同为
-      // upload-only（host→client 仍走按需流式/下载）。
-      if (syncVideoFiles) {
-        hostVideosAfterFilePush = await _syncVideosLive(report, b);
-      }
-    } else {
-      if (syncAudioBookFiles) {
-        await syncAudiobookPackages(
-          root,
-          report,
-          bookFolderNames: bookFolderNames,
-        );
-      }
-      // 云视频资产上传（多端库联合视图 §2.6）：仅云后端走 __videos__ 伪装资产。互联
-      // 视频文件走上面 _syncVideosLive 的 host API 上传，不走此云后端分支。
-      if (syncVideoFiles) await syncVideoAssets(report);
-    }
-    mark('audiobook+videoFiles');
-    _checkpoint();
-
-    // 互联视频 + 有声书进度走 live 端点双向同步（TODO-767；书籍进度见上，紧跟书
-    // 内容阶段）。
-    //
-    // 视频：进度此前只在打开远端视频时按需同步（resume 路径），不进全量 sweep。
-    // 这里遍历本地 VideoBooks 推/拉 lastPositionMs，让「立即同步」一次把书+视频
-    // 进度都同步。
-    if (isInterconnect) {
-      // 书进度已在书内容之后跑过（见上）。视频 / 有声书断点只对 host 也有的条目
-      // 同步，留在各自文件上传之后：本轮刚推上去的那一项这一轮就能对上。
-      _emitPhaseStart(SyncPhase.readingData);
-      // 文件阶段没向 host 推任何东西、且那份 host 清单还新（没超过
-      // [hostVideoListReuseMaxAge]）时不再取第二遍；推过或放久了就重取（见
-      // [_syncVideosLive] 的返回值约定）。
-      await _syncVideoProgressLive(
-        report,
-        b,
-        hostVideos: hostVideosAfterFilePush,
-      );
-      mark('videoProgressLive');
-      await _syncAudiobookProgressLive(report, b);
-      mark('audiobookProgressLive');
-      // 互联聚合（统计 + 收藏）live 双向合并（TODO-1056 phase C）。两族各自由互联
-      // 页的「共享统计 / 共享收藏夹」开关控制（默认均 true = 拆开关前的行为），裁剪
-      // 在 [AggregateSyncService.syncOverClient] 内按族做，两族都关时整轮不发请求。
-      // 互联无 per-device 快照文件、不依赖 deviceId：host 单份权威快照，client GET →
-      // 并集折叠 → 写回本地 → PUT 回 host（host 再 MAX/并集折叠进自己 DB）。
-      if (syncStats || syncFavorites || syncWebHistory) {
-        _emitPhaseStart(SyncPhase.statistics);
-        await _syncAggregateLive(report, b);
-      }
-    }
-
-    // 云后端聚合同步（统计 + 收藏跨端共享，TODO-1056 phase B）。互联 live 端点
-    // 是 phase C，这里只做云后端这一条通道，且复用 syncStats 开关（聚合 =
-    // 统计 + 收藏，同属「统计同步」语义，不新增设置项 / schema）。
-    // deviceId 为空（测试构造 / 未配置）时跳过：聚合快照按 deviceId 命名，无 id
-    // 无法安全落每设备快照，降级为 no-op（绝不崩，绝不写错名快照）。
-    // 浏览历史有自己的设备级开关（默认关），与统计各自独立地驱动这一步。
-    if (!isInterconnect &&
-        (syncStats || syncWebHistory) &&
-        deviceId.isNotEmpty) {
-      _emitPhaseStart(SyncPhase.statistics);
-      await _syncAggregate(report);
-    }
-    mark('aggregate');
-    _checkpoint();
-
-    // 可移植设置（反馈 AWp-0BtDDv）：云与互联同走资产层 `__settings__/` 按设备分文件。
-    if (syncSettings && deviceId.isNotEmpty) {
-      _emitPhaseStart(SyncPhase.settings);
-      await _syncPortableSettings(report);
-      mark('settings');
-    }
-
-    // 合集双向同步（多端库联合视图 §2.3）：
-    // - 云后端走 sync 根下 `__collections__/collections.json` 共享清单的读-合并-写；
-    // - 互联（InterconnectSyncBackend）走 host API `/api/library/collections` 端点
-    //   （任务5/6，目录接口带合集归属 + 清单读写），不走 WebDAV 文件箱伪装的
-    //   __collections__ 资产（互联 backend 的资产层是 live 端点适配，语义不同）。
-    // 两条通道调用同一 CollectionSyncEngine.merge / applyCollectionLocalChanges，
-    // 成员并集 + 移出/删除墓碑 + 手动序整合集 LWW，仅通道不同。
-    _checkpoint();
-    _emitPhaseStart(SyncPhase.collections);
-    // 在线源条目放在合集之前：对端在线条目的行先落到本机，同一轮的合集 / 标签 /
-    // 作品图谱就能把它们认领进去。
-    if (isInterconnect) {
-      await _syncOnlineLibraryLive(report, b);
-    } else {
-      await _syncOnlineLibraryCloud(report);
-    }
-    if (isInterconnect) {
-      await _syncCollectionsLive(report, b);
-      // 标签紧跟合集之后：合集标签按合集自然键解析，要先让合集行落地。
-      await _syncTagsLive(report, b);
-      // 作品图谱按合集自然键 / 书 / 游戏身份解析端点，同样要在合集落地之后。
-      await _syncMediaLinksLive(report, b);
-      // 7c：刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
-      await _syncVideoMetadataLive(report, b);
-    } else {
-      await syncCollections(report);
-      await _syncMediaLinksCloud(report);
-    }
-    mark('collections+tags+metadata');
-
-    // 删除传播墓碑（显式确认式）：发布本机未发布删除标记 + 消费远端标记算 deleteLocal
-    // 候选（塞 report，UI 弹逐条确认）。放合集之后、冷却戳之前：本地在库键此刻最稳定，
-    // 且中断则下轮重跑。基线不在此推进（见 syncDeletionTombstones 文档）。
-    _checkpoint();
-    _emitPhaseStart(SyncPhase.deletions);
-    if (isInterconnect) {
-      await _syncDeletionTombstonesLive(report, b);
-    } else if (cloudTombstoneScan != null) {
-      // 书阶段前已读过（推送否决用），直接消费，不再读一遍。
-      await _consumeCloudDeletionTombstones(report, cloudTombstoneScan);
-    } else {
-      await syncDeletionTombstones(report);
-    }
-    mark('deletionTombstones');
-
-    // 待发制卡跨设备中转：云与互联同走资产层（__pending_mines__ 命名空间）。失败只记
-    // 错误，不打断本轮——卡都还在各自设备的本地队列里，下一轮再传。阶段名只在中转
-    // 真要碰远端时才公布：本机没认领落地、也没有要中转的卡时它一个请求都不发，
-    // 挂出「同步待发制卡」只会让用户以为每轮都在传卡。
-    _checkpoint();
-    final PendingMineRelay? relay = pendingMineRelay;
-    if (relay != null) {
-      try {
-        final PendingMineRelayReport r = await relay.run(
-          b,
-          onRemoteWork: () => _emitPhaseStart(SyncPhase.pendingMines),
-        );
-        report.pendingMinesReceived += r.received;
-      } catch (e) {
-        _noteDimensionError(report, 'pending mines', e);
-      }
-      mark('pendingMines');
-    }
+    final SyncStageRunner runner = SyncStageRunner._(
+      this,
+      report: report,
+      failurePolicy: SyncStageFailurePolicy.recordAndContinue,
+      announcePhases: true,
+    );
+    await runner.execute(
+      SyncPlan.sweep(channel: _channel.semantics, enabled: enabled),
+    );
 
     // TODO-1332: 只有整轮 sweep 完整跑到这里（书 / 词典 / 本地音频 / 有声书 / live 进度
     // / 聚合等所有阶段都已尝试、未被异常 / app 退出 / 进程终止打断）才记录同步冷却
@@ -1561,16 +1185,35 @@ class SyncOrchestrator {
       _db,
     ).setLastSyncMs(_scope, DateTime.now().millisecondsSinceEpoch);
 
-    total.stop();
-    if (total.elapsed >= slowRunDiagnosticThreshold) {
+    final int totalMs = runner.elapsedMs;
+    if (totalMs >= slowRunDiagnosticThreshold.inMilliseconds) {
+      final String channelName = switch (_channel) {
+        LiveHostChannel() => 'interconnect',
+        FileStoreChannel() => 'cloud',
+      };
       engineLog.logDiagnostic(
         'SyncRunReport.timing',
-        '${isInterconnect ? 'interconnect' : 'cloud'}: '
-            '${report.describeTiming(totalMs: total.elapsedMilliseconds)}',
+        '$channelName: ${report.describeTiming(totalMs: totalMs)}',
       );
     }
     return report;
   }
+
+  /// 在 [report] 上跑一份**显式选集**：选了就跑，不看开关；阶段顺序与全量 sweep 同出一张
+  /// 登记表（[SyncPlan.build]）。这条通道不同步的种类直接跳过。阶段抛出的错误原样抛给
+  /// 调用方（[SyncStageFailurePolicy.propagate]）——显式动作的失败就是这次动作的结果。
+  ///
+  /// **不写** lastSyncMs 冷却戳：那是完整 sweep 的语义（TODO-1332）。
+  Future<void> runKinds(
+    SyncRunReport report,
+    Set<SyncKindId> kinds, {
+    SyncAssetDirection direction = SyncAssetDirection.both,
+  }) => SyncStageRunner._(
+    this,
+    report: report,
+    failurePolicy: SyncStageFailurePolicy.propagate,
+    direction: direction,
+  ).execute(SyncPlan.build(channel: _channel.semantics, kinds: kinds));
 
   /// [_manifestMirror] 的家族名（各占一个镜像通道，互不串）。
   static const String _kTombstoneBundleMirror = 'tombstone_bundles';
@@ -1588,25 +1231,6 @@ class SyncOrchestrator {
   /// [kHostVideoListReuseMaxAge]。测试改它来走「清单放久了」那一支。
   @visibleForTesting
   Duration hostVideoListReuseMaxAge = kHostVideoListReuseMaxAge;
-
-  /// 测试入口：直接调用 [_syncPortableSettings]（「同步设置」阶段）。
-  @visibleForTesting
-  Future<void> syncPortableSettingsForTest(SyncRunReport report) =>
-      _syncPortableSettings(report);
-
-  /// 测试入口：直接调用 [_syncAggregateLive]（private 方法对测试文件不可见）。
-  @visibleForTesting
-  Future<void> syncAggregateLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncAggregateLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncServiceConfigLive]。
-  @visibleForTesting
-  Future<void> syncServiceConfigLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncServiceConfigLive(report, backend);
 
   /// 合集双向同步（多端库联合视图 §2.3 任务4，云后端通道）。
   ///
@@ -1630,22 +1254,24 @@ class SyncOrchestrator {
   /// sweep 的语义（TODO-1332），轻量路径不得压制下一次 app-open 全量同步。
   Future<SyncRunReport> runCollectionsOnly() async {
     final SyncRunReport report = SyncRunReport(onError: onError);
-    final SyncBackend b = _backend;
-    _checkpoint();
-    if (b is InterconnectSyncBackend) {
-      // 合集防抖轻量路径同步合集 + 标签（标签增删同一个观察者触发，见
-      // installCollectionsSyncWatcher）；刮削元数据整库拉取留给完整 sweep（审查 #4）。
-      await _syncCollectionsLive(report, b);
-      await _syncTagsLive(report, b);
-      await _syncMediaLinksLive(report, b);
-    } else {
-      // 云路径的 ensureNamespace 依赖同步根已解析（与 [run] 开头一致）。
-      await _backend.findOrCreateRootFolder();
-      await syncCollections(report);
-      await _syncMediaLinksCloud(report);
-    }
+    await SyncStageRunner._(
+      this,
+      report: report,
+      failurePolicy: SyncStageFailurePolicy.recordAndContinue,
+    ).execute(
+      SyncPlan.build(channel: _channel.semantics, kinds: collectionsOnlyKinds),
+    );
     return report;
   }
+
+  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱（标签增删与合集变更由同一个
+  /// 观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
+  /// （审查 #4）；这条通道不同步的种类（文件箱上的标签）由计划自己跳过。
+  static const Set<SyncKindId> collectionsOnlyKinds = <SyncKindId>{
+    SyncKindId.collections,
+    SyncKindId.tags,
+    SyncKindId.mediaLinks,
+  };
 
   /// 只跑**一类资产、一个方向**的轻量传输 —— 设置页「词典 / 本地音频数据库」两行
   /// 的显式上传 / 下载动作走这条路。
@@ -1661,22 +1287,13 @@ class SyncOrchestrator {
     required SyncAssetDirection direction,
   }) async {
     final SyncRunReport report = SyncRunReport(onError: onError);
-    // 字体两条通道都走同步根下的 `__fonts__` 命名空间（互联 host 的 WebDAV 存储同样
-    // 提供它），所以不论通道都要先解析根；词典 / 本地音频的互联路径直打 live 端点、
-    // 不需要根。
-    _checkpoint();
-    if (_backend is! InterconnectSyncBackend || kind == SyncAssetKind.fonts) {
-      await _backend.findOrCreateRootFolder();
-    }
-    _checkpoint();
-    switch (kind) {
-      case SyncAssetKind.dictionary:
-        await syncDictionaries(report, direction: direction);
-      case SyncAssetKind.localAudio:
-        await syncLocalAudioSources(report, direction: direction);
-      case SyncAssetKind.fonts:
-        await syncFonts(report, direction: direction);
-    }
+    await runKinds(report, <SyncKindId>{
+      switch (kind) {
+        SyncAssetKind.dictionary => SyncKindId.dictionaries,
+        SyncAssetKind.localAudio => SyncKindId.localAudio,
+        SyncAssetKind.fonts => SyncKindId.fonts,
+      },
+    }, direction: direction);
     return report;
   }
 
@@ -1869,51 +1486,6 @@ class SyncOrchestrator {
       _noteDimensionError(report, 'collections sync', e);
     }
   }
-
-  /// 测试入口：直接调用 [_syncVideoMetadataLive]。
-  @visibleForTesting
-  Future<void> syncVideoMetadataLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncVideoMetadataLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncTagsLive]。
-  @visibleForTesting
-  Future<void> syncTagsLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncTagsLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncMediaLinksLive]。
-  @visibleForTesting
-  Future<void> syncMediaLinksLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncMediaLinksLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncOnlineLibraryLive]。
-  @visibleForTesting
-  Future<void> syncOnlineLibraryLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncOnlineLibraryLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncOnlineLibraryCloud]。
-  @visibleForTesting
-  Future<void> syncOnlineLibraryCloudForTest(SyncRunReport report) =>
-      _syncOnlineLibraryCloud(report);
-
-  /// 测试入口：直接调用 [_syncMediaLinksCloud]。
-  @visibleForTesting
-  Future<void> syncMediaLinksCloudForTest(SyncRunReport report) =>
-      _syncMediaLinksCloud(report);
-
-  /// 测试入口：直接调用 [_syncCollectionsLive]（private 方法对测试文件不可见）。
-  @visibleForTesting
-  Future<void> syncCollectionsLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncCollectionsLive(report, backend);
 
   /// 删除墓碑同步（云后端通道，显式确认式删除传播 Phase C/D）。
   ///
@@ -2349,13 +1921,6 @@ class SyncOrchestrator {
     }
   }
 
-  /// 测试入口：直接调用 [_syncDeletionTombstonesLive]（private 对测试不可见）。
-  @visibleForTesting
-  Future<void> syncDeletionTombstonesLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncDeletionTombstonesLive(report, backend);
-
   /// 云视频资产同步（多端库联合视图 §2.6 / 任务12，云后端通道）。
   ///
   /// 仅云后端 + `sync_video_files` 开启时由 [run] 调用。把本地 `VideoBooks` 里的
@@ -2633,56 +2198,6 @@ class SyncOrchestrator {
     }
   }
 
-  /// 测试入口：直接调用 [_syncBookProgressLive]。
-  @visibleForTesting
-  Future<void> syncBookProgressLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncBookProgressLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncMangaChapterProgressLive]。
-  @visibleForTesting
-  Future<void> syncMangaChapterProgressLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncMangaChapterProgressLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncVideoProgressLive]。
-  @visibleForTesting
-  Future<void> syncVideoProgressLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncVideoProgressLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncAudiobookProgressLive]。
-  @visibleForTesting
-  Future<void> syncAudiobookProgressLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncAudiobookProgressLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncBooksContentLive]（private 方法对测试文件不可见）。
-  @visibleForTesting
-  Future<void> syncBooksContentLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncBooksContentLive(report, backend);
-
-  /// 测试入口：直接调用 [_syncLocalAudioLive]。
-  @visibleForTesting
-  Future<void> syncLocalAudioLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend, {
-    SyncAssetDirection direction = SyncAssetDirection.both,
-  }) => _syncLocalAudioLive(report, backend, direction);
-
-  /// 测试入口：直接调用 [_syncAudiobooksLive]。
-  @visibleForTesting
-  Future<void> syncAudiobooksLiveForTest(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-  ) => _syncAudiobooksLive(report, backend);
-
   /// 按 host 的单本词典传输（词典管理页「推送到 <服务器>」/「下载到本机」）。
   ///
   /// 与词典同步阶段同一份包代码（[_pullLiveDictionary] / [_pushLiveDictionary]）
@@ -2708,10 +2223,12 @@ class SyncOrchestrator {
       direction != SyncAssetDirection.both,
       'single dictionary transfer has one direction',
     );
-    final SyncBackend b = _backend;
-    if (b is! InterconnectSyncBackend) {
-      throw StateError('single dictionary transfer needs an interconnect host');
-    }
+    final InterconnectSyncBackend b = switch (_channel) {
+      LiveHostChannel(:final InterconnectSyncBackend host) => host,
+      FileStoreChannel() => throw StateError(
+        'single dictionary transfer needs an interconnect host',
+      ),
+    };
     final _LocalDictionaries local = await _localDictionaries();
     List<RemoteDictionaryInfo> remote = await b.listRemoteDictionaries();
     final bool onHost = remote.any((RemoteDictionaryInfo d) => d.name == name);
@@ -2769,12 +2286,9 @@ class SyncOrchestrator {
     SyncRunReport report, {
     required SyncAssetDirection direction,
   }) async {
-    final SyncBackend b = _backend;
-    if (b is InterconnectSyncBackend) {
-      await _syncDictionariesLive(report, b, direction);
-      return;
-    }
-    await _syncDictionariesStaged(report, direction);
+    await runKinds(report, const <SyncKindId>{
+      SyncKindId.dictionaries,
+    }, direction: direction);
   }
 
   /// 本地音频源数据库的通道分派（与 [syncDictionaries] 同形）：互联走 live 端点，
@@ -2783,12 +2297,9 @@ class SyncOrchestrator {
     SyncRunReport report, {
     required SyncAssetDirection direction,
   }) async {
-    final SyncBackend b = _backend;
-    if (b is InterconnectSyncBackend) {
-      await _syncLocalAudioLive(report, b, direction);
-      return;
-    }
-    await syncLocalAudioPackages(report, direction: direction);
+    await runKinds(report, const <SyncKindId>{
+      SyncKindId.localAudio,
+    }, direction: direction);
   }
 
   /// Union-syncs local audio source DBs in the `__local_audio__` namespace.

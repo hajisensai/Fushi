@@ -22,6 +22,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -60,12 +61,10 @@ void main() {
         // 在线源条目同步没有 deviceId 时整段跳过（`_syncOnlineLibraryLive`），真实
         // 互联轮次总带本机 deviceId，这里给上才走得到对端探测。
         deviceId: 'device-a',
-        syncStats: true,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{
+          SyncToggle.statistics,
+          SyncToggle.favorites,
+        },
       );
     });
 
@@ -96,43 +95,45 @@ void main() {
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncAggregateLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.aggregate}),
           'collections':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncCollectionsLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.collections}),
           'tags':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncTagsLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.tags}),
           'media links':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncMediaLinksLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks}),
           'video metadata':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncVideoMetadataLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.videoMetadata}),
           'online library':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncOnlineLibraryLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{SyncKindId.onlineLibrary}),
           'deletion tombstones':
               (
                 SyncOrchestrator o,
                 SyncRunReport r,
                 InterconnectSyncBackend b,
-              ) => o.syncDeletionTombstonesLiveForTest(r, b),
+              ) => o.runKinds(r, const <SyncKindId>{
+                SyncKindId.deletionTombstones,
+              }),
         };
 
     for (final MapEntry<

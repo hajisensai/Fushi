@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
@@ -177,12 +178,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -244,7 +240,7 @@ void main() {
       Directory(p.join(work.path, 't'))..createSync(),
     );
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect(
       (await _positionOf(hostA.db, 'BookV'))!.sectionIndex,
@@ -263,7 +259,7 @@ void main() {
     expect(backend.resolvedHostBaseUrl, hostB.base);
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookV'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -365,7 +361,7 @@ void main() {
       localDb,
       backend,
       Directory(p.join(work.path, 't'))..createSync(),
-    ).syncVideoProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
 
     expect(report.errors, hasLength(1), reason: '${report.errors}');
     expect(report.errors.single, contains('host changed'));
@@ -414,7 +410,9 @@ void main() {
       backend: backend,
     );
     await before.bind();
-    await orch.syncBookProgressLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.bookProgress,
+    });
 
     _down.add(hostA.base);
     await backend.probeHostReachability();
@@ -438,7 +436,7 @@ void main() {
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
     expect((await _positionOf(hostA.db, 'BookL'))!.sectionIndex, 3);
@@ -497,7 +495,7 @@ void main() {
     );
     await onA.bind();
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect((await _positionOf(legacyA.db, 'BookW'))!.sectionIndex, 2);
 
@@ -511,7 +509,7 @@ void main() {
     );
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookW'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -572,7 +570,7 @@ void main() {
       localDb,
       backend,
       Directory(p.join(work.path, 't'))..createSync(),
-    ).syncBookProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty, reason: '存量基线没丢');
     expect((await _positionOf(hostA.db, 'BookS'))!.sectionIndex, 4);

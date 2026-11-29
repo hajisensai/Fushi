@@ -114,6 +114,12 @@ final class HostCapabilities {
     return HostCapabilities._(live is Map ? live : null, endpointPresent: true);
   }
 
+  /// [document] 是 `GET /api/capabilities` 的读取结果：解码后的 JSON，老 host（端点
+  /// 404 / 405）为 null。
+  factory HostCapabilities.fromDocument(Object? document) => document == null
+      ? HostCapabilities.legacyHost
+      : HostCapabilities.fromDecoded(document);
+
   final Map<Object?, Object?>? _live;
 
   /// host 有没有 `/api/capabilities` 端点（false = 老 host，见 [legacyHost]）。

@@ -1,12 +1,4 @@
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        kLiveLibraryDeletionTombstonesCapability,
-        kLiveLibraryLocalAudioContentIdCapability,
-        kLiveLibraryVideoDeletionCapability;
-import 'package:fushi_engine/sync/online_library_sync.dart'
-    show kLiveLibraryOnlineItemsCapability;
-import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show kLiveLibraryPdfBooksCapability;
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
 
 /// 互联同步里因为**对端（host）版本 / 能力不够**而没同步、或降级同步的维度（拍板
 /// other-sync-peer-version-errors）。
@@ -23,42 +15,42 @@ enum SyncPeerGapDimension {
   tags(
     label: 'tags live sync',
     consequence: 'tags were not synced',
-    capabilityKey: 'tags',
+    capability: HostCapability.tags,
   ),
   mediaLinks(
     label: 'media links live sync',
     consequence: 'work links (the media graph) were not synced',
-    capabilityKey: 'mediaLinks',
+    capability: HostCapability.mediaLinks,
   ),
   onlineLibrary(
     label: 'online library live sync',
     consequence:
         'library entries added from online sources (manga, novels, videos, '
         'music) were not synced',
-    capabilityKey: kLiveLibraryOnlineItemsCapability,
+    capability: HostCapability.onlineItems,
   ),
   videoMetadata(
     label: 'video metadata live sync',
     consequence: 'scraped video metadata was not synced',
-    capabilityKey: 'videoMetadata',
+    capability: HostCapability.videoMetadata,
   ),
   serviceConfig(
     label: 'service config live sync',
     consequence: "the host's shared service settings were not synced",
-    capabilityKey: 'serviceConfig',
+    capability: HostCapability.serviceConfig,
   ),
   deletionTombstones(
     label: 'deletion tombstones live sync',
     consequence:
         'items deleted on the host were not offered for deletion on this '
         'device',
-    capabilityKey: kLiveLibraryDeletionTombstonesCapability,
+    capability: HostCapability.deletionTombstones,
   ),
   videoDeletion(
     label: 'deletion push video',
     consequence:
         'videos deleted here "from all devices" were not deleted on the host',
-    capabilityKey: kLiveLibraryVideoDeletionCapability,
+    capability: HostCapability.videoDeletion,
     reportWhenDeclaredOff: true,
   ),
   videoSubtitles(
@@ -68,7 +60,7 @@ enum SyncPeerGapDimension {
   pdfBooks(
     label: 'live push books',
     consequence: 'PDF books were not pushed and stay on this device only',
-    capabilityKey: kLiveLibraryPdfBooksCapability,
+    capability: HostCapability.pdfBooks,
     reportWhenDeclaredOff: true,
   ),
   localAudioIdentity(
@@ -76,14 +68,14 @@ enum SyncPeerGapDimension {
     consequence:
         'local audio libraries were matched by display name only (a renamed '
         'copy of the same library may transfer again)',
-    capabilityKey: kLiveLibraryLocalAudioContentIdCapability,
+    capability: HostCapability.localAudioContentId,
     degraded: true,
   );
 
   const SyncPeerGapDimension({
     required this.label,
     required this.consequence,
-    this.capabilityKey,
+    this.capability,
     this.reportWhenDeclaredOff = false,
     this.degraded = false,
   });
@@ -98,9 +90,9 @@ enum SyncPeerGapDimension {
   /// 这一维度没同步 / 降级成了什么。
   final String consequence;
 
-  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的键；null = 没有
+  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的那一位；null = 没有
   /// 对应能力位（只能靠端点 404 判断，404 即版本过旧）。
-  final String? capabilityKey;
+  final HostCapability? capability;
 
   /// host 认识这一位但声明不支持（`declaredOff`）时是否也记一条。默认不记：那是
   /// host 实现主动不提供、用户升级也解决不了的；只有「用户的操作因此落空」的维度

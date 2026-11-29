@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
@@ -163,12 +164,7 @@ void main() {
     dictionaryResourceRoot: work,
     audioDatabaseRoot: work,
     tempDir: work,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   test('只有章节式互联漫画走章级同步', () async {
@@ -197,7 +193,9 @@ void main() {
     final EpubBookRow book = await _seedClientShelfRow(clientDb);
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.localBookProgressPulled, 1);
 
@@ -237,7 +235,9 @@ void main() {
 
     // 再跑一轮：两端已一致，什么都不写。
     final SyncRunReport again = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(again, backend);
+    await orchestrator().runKinds(again, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(again.localBookProgressPulled, 0);
     expect(again.bookProgressSent, 0);
   });
@@ -272,7 +272,9 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.bookProgressSent, 1);
     expect(report.localBookProgressPulled, 1);
@@ -326,7 +328,9 @@ void main() {
     await _putChapter(clientDb, book, 'ch-1', page: 3, at: 1000);
 
     final SyncRunReport report = SyncRunReport();
-    await orchestrator().syncMangaChapterProgressLiveForTest(report, backend);
+    await orchestrator().runKinds(report, const <SyncKindId>{
+      SyncKindId.mangaChapterProgress,
+    });
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.bookProgressSent, 0);
 

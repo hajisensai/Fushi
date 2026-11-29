@@ -32,6 +32,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -492,16 +493,14 @@ void main() {
         audioDatabaseRoot: work,
         tempDir: work,
         deviceId: id,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       final SyncRunReport empty = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(empty);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(empty, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(
         (await store.listChildren(
           kSyncCollectionsNamespace,
@@ -513,11 +512,20 @@ void main() {
       final EpubBookRow manga = await _addManga(a, work, _manga('/m/1', 'M1'));
       await _addAnimeEpisode(b);
       final SyncRunReport ra = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(ra);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport rb = SyncRunReport();
-      await orch(b, 'devB').syncOnlineLibraryCloudForTest(rb);
+      await orch(
+        b,
+        'devB',
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport ra2 = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(ra2);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(ra2, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(<String>[...ra.errors, ...rb.errors, ...ra2.errors], isEmpty);
 
       expect(rb.onlineLibraryItemsApplied, 1);
@@ -566,13 +574,7 @@ void main() {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: id,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     Future<(FushiSyncServer, String)> startServer(
@@ -623,7 +625,7 @@ void main() {
         clientDb,
         backend,
         'client-a',
-      ).syncOnlineLibraryLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(report.errors, isEmpty);
       expect(report.peerGaps, isEmpty);
       expect(report.onlineLibraryItemsApplied, 1);
@@ -636,7 +638,7 @@ void main() {
         clientDb,
         backend,
         'client-a',
-      ).syncOnlineLibraryLiveForTest(again, backend);
+      ).runKinds(again, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(again.errors, isEmpty);
       expect(again.onlineLibraryItemsApplied, 0);
     });
@@ -658,13 +660,13 @@ void main() {
         a,
         backendA,
         'dev-a',
-      ).syncOnlineLibraryLiveForTest(ra, backendA);
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport rb = SyncRunReport();
       await orch(
         b,
         backendB,
         'dev-b',
-      ).syncOnlineLibraryLiveForTest(rb, backendB);
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(<String>[...ra.errors, ...rb.errors], isEmpty);
       expect(rb.onlineLibraryItemsApplied, 1);
       expect(await b.getEpubBook(manga.bookKey), isNotNull);

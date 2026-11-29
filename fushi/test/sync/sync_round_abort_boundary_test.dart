@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 
@@ -67,12 +68,7 @@ SyncOrchestrator _orchestrator(
   audioDatabaseRoot: root,
   tempDir: root,
   deviceId: 'device-a',
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
   onProgress: onProgress,
 );
 
@@ -137,10 +133,10 @@ void main() {
     final Map<String, _LiveDimension> dims = <String, _LiveDimension>{
       'tags':
           (SyncOrchestrator o, SyncRunReport r, InterconnectSyncBackend b) =>
-              o.syncTagsLiveForTest(r, b),
+              o.runKinds(r, const <SyncKindId>{SyncKindId.tags}),
       'media links':
           (SyncOrchestrator o, SyncRunReport r, InterconnectSyncBackend b) =>
-              o.syncMediaLinksLiveForTest(r, b),
+              o.runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks}),
     };
 
     final Map<String, Exception> aborting = <String, Exception>{

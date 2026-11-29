@@ -181,7 +181,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     int index = 0;
     // host 能否收 PDF（`liveLibrary.pdfBooks`）：轮到第一本 PDF 时才问一次，没有
     // PDF 要推的轮次零额外请求。
-    LiveLibraryCapabilityState? hostPdfState;
+    HostCapabilityState? hostPdfState;
 
     // ── Push：本端独有 → 重打包并上传 ───────────────────────────────────────
     for (final String key in diff.toPush) {
@@ -214,12 +214,12 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         // other-sync-peer-version-errors）。
         File? upload;
         if (format == BookFormat.pdf) {
-          final LiveLibraryCapabilityState pdfState = hostPdfState ??=
-              liveLibraryCapabilityState(
-                await _roundHostCapabilities(report, backend),
-                kLiveLibraryPdfBooksCapability,
-              );
-          if (pdfState != LiveLibraryCapabilityState.supported) {
+          final HostCapabilityState pdfState = hostPdfState ??=
+              (await _roundHostCapabilities(
+                report,
+                backend,
+              )).stateOf(HostCapability.pdfBooks);
+          if (pdfState != HostCapabilityState.supported) {
             _notePeerGapFromState(
               report,
               SyncPeerGapDimension.pdfBooks,

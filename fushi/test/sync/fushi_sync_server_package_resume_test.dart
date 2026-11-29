@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 
 /// 互联包端点 Range 续传守卫（提速批次二）：
@@ -214,13 +215,8 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
-      ).syncCollectionsLiveForTest(report, backend);
+        enabled: const <SyncToggle>{SyncToggle.favorites},
+      ).runKinds(report, const <SyncKindId>{SyncKindId.collections});
 
       expect(
         report.peerGaps.any(
