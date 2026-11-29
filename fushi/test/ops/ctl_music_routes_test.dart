@@ -225,7 +225,7 @@ void main() {
       );
     });
 
-    test('专辑 DLsite 资料：认得出编号回资料；认不出 400、不存在 404、请求失败 409、只读 422', () async {
+    test('专辑 DLsite 资料：认得出编号回资料；认不出 400、不存在 404、请求失败 409', () async {
       final Map<String, Object?> hit = asMap(
         await call(
           'POST',
@@ -254,11 +254,6 @@ void main() {
       await expectLater(() => post('nope'), _status(404));
       scraper.dlsiteFails = true;
       await expectLater(() => post('al-1'), _status(409));
-      readonly = true;
-      await expectLater(
-        () => post('al-1'),
-        throwsA(isA<StorageReadonlyException>()),
-      );
     });
 
     test('整库识别后台跑：重复启动 409、进度可查、取消后停在 cancelled', () async {

@@ -57,29 +57,25 @@ class UrlImportYoutubeProbe {
   ) => resolveYoutubeCaptionTracks(url, preferLang: lang);
 }
 
-/// 操作本体：导入门面、模块门、只读闸门按回调注入，测试不必起 AppModel。
+/// 操作本体：导入门面、模块开关按回调注入，测试不必起 AppModel。
 ///
-/// 参数（必填、http(s)、类型、未知参数）在进实现之前由 [OpArgs.parse] 按
-/// [UrlImportOps] 的声明校验完，这里不再手写——参数错误的 400 先于下面的模块门 /
-/// 只读门。[kit] 只给撤销用（删条目还在旧路径的 library 域上）。
+/// 模块门只声明一次（下面的 `availability`），由路由的唯一入口执行，实现里不再判；
+/// 只读门在存储写入层。参数（必填、http(s)、类型、未知参数）在进实现之前由
+/// [OpArgs.parse] 按 [UrlImportOps] 的声明校验完，这里不再手写。[kit] 只给撤销用
+/// （删条目还在旧路径的 library 域上）。
 List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,
   required bool Function() videoEnabled,
   UrlImportYoutubeProbe youtube = const UrlImportYoutubeProbe(),
 }) {
-  void requireVideo() {
-    if (!videoEnabled()) {
-      throw const CtlFailure.rejected('视频模块已在设置里关闭（video）');
-    }
-  }
-
-  final OpAvailability Function() video = kit.whenModule(ModuleId.video);
+  OpAvailability video() => videoEnabled()
+      ? const OpAvailability.available()
+      : OpAvailability.unavailable('module_disabled', ModuleId.video.name);
   return <FushiOp>[
     UrlImportOps.probe.bind(
       availability: video,
       handler: (OpArgs args) async {
-        requireVideo();
         return probeImportUrl(
           args.requiredText(UrlImportOps.probeUrl),
           youtube: youtube,
@@ -92,7 +88,6 @@ List<FushiOp> buildUrlImportOpsFor({
     UrlImportOps.importVideo.bind(
       availability: video,
       handler: (OpArgs args) async {
-        requireVideo();
         final String url = args.requiredText(UrlImportOps.importUrl);
         final StreamVideoUrlImport imported = await importer().importUrl(
           url,

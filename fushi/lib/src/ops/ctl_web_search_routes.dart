@@ -123,7 +123,7 @@ List<FushiOp> buildWebSearchOpsFor({
   OpAvailability availability() =>
       agentWebSearchAvailability(config(), consent());
   bool granted() => agentWebSearchConsentGranted(consent());
-  // 首次同意：后端可用（没配 / 关掉的由实现回 422，轮不到问同意）且还没同意过才要；
+  // 首次同意：后端可用（没配 / 关掉的在入口就被可用性门拒绝，轮不到问同意）且还没同意过才要；
   // 用户表了态就记成长期同意，再调实现。
   final Map<OpParam, OpGateRule> gates = <OpParam, OpGateRule>{
     WebSearchOps.consent: OpGateRule(
@@ -166,25 +166,10 @@ class _WebSearchCtl {
   final WebSearchClient Function(WebSearchConfig config) client;
   final WebSearchResultCache cache;
 
-  /// 要用的后端配置：没配、或用户在设置里关掉了，在发请求之前拒绝（422）。首次同意
-  /// 不在这里——那是绑定时声明的 [OpGateRule]，调到这里时已经过了。
-  WebSearchConfig _backend() {
-    final WebSearchConfig? cfg = config();
-    final OpAvailability availability = agentWebSearchAvailability(
-      cfg,
-      consent(),
-    );
-    if (!availability.isAvailable) {
-      throw CtlFailure(
-        422,
-        availability.code!,
-        availability.code == 'no_search_backend'
-            ? '没配置联网搜索后端（设置 › AI › 联网搜索）'
-            : 'AI 助手联网搜索已在设置里关闭（设置 › AI › 联网搜索）',
-      );
-    }
-    return cfg!;
-  }
+  /// 要用的后端配置。没配、或用户在设置里关掉了的情况到不了这里：那是绑定时声明的
+  /// `availability`（[agentWebSearchAvailability]），由路由的唯一入口在调实现之前拒绝
+  /// （422）；首次同意是绑定时声明的 [OpGateRule]，同样已经过了。
+  WebSearchConfig _backend() => config()!;
 
   /// `web search <搜索词>`：发给用户配置的后端，每条结果发一个结果 id。
   Future<Object?> search(OpArgs args) async {

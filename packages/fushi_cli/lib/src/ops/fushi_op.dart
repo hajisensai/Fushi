@@ -699,8 +699,16 @@ class FushiOp {
   /// 用已解析的参数执行：进程内调用器、撤销、组合操作调它。[args] 必须是按本操作的
   /// 声明解析的。经路由的唯一入口（[CtlRoute.invoke]）：「未就绪」门、可用性门与 HTTP
   /// 直连同一份。
-  Future<Object?> run(OpArgs args, {bool ready = true}) =>
-      runWith(() => args, ready: ready);
+  Future<Object?> run(OpArgs args, {bool ready = true}) {
+    if (!identical(args.spec, decl)) {
+      // 与入口同一条约定：错误一律以 Future 的错误交出去，不同步抛。
+      return Future<Object?>.error(
+        StateError('$id：参数是按 ${args.spec.id} 的声明解析的'),
+        StackTrace.current,
+      );
+    }
+    return route.invoke(args, ready: ready);
+  }
 
   /// 同 [run]，参数现取（门先于 [args] 执行，见 [CtlRoute.invokeWith]）。
   Future<Object?> runWith(

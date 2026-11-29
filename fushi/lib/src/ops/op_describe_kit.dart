@@ -254,28 +254,17 @@ class OpDescribeKit {
     },
   );
 
-  /// 模块开着。判据只有一个：[ModuleVisibility]（用户意愿 + 平台可用性的唯一合成）。
-  /// 模块门的唯一写法——路由处理器里不许再读模块开关
-  /// （`test/ops/handler_gate_guard_test.dart`）。
+  /// 模块开着（[ModuleId.availableOn] 与合规门由模块自己算）。模块门的声明写法：
+  /// 新操作一律写在 `availability` 上，由路由的唯一入口执行，处理器里不再读模块开关
+  /// （存量见 `test/ops/handler_gate_guard_test.dart`）。
   OpAvailability Function() whenModule(ModuleId module) =>
       () => moduleAvailability(module);
 
-  /// [whenModule] 的求值（给按调用参数选模块的 [whenModuleOf] 等复用）。
+  /// [whenModule] 的求值。
   OpAvailability moduleAvailability(ModuleId module) =>
-      context.appModel.moduleVisibility.isEnabled(module)
+      context.appModel.moduleEnabled(module)
       ? const OpAvailability.available()
       : OpAvailability.unavailable('module_disabled', module.name);
-
-  /// 几个模块里任一个开着就行（跨模块的对象：作品图谱的一端可以挂在两个模块下）。
-  OpAvailability anyModuleAvailability(Iterable<ModuleId> modules) {
-    OpAvailability? last;
-    for (final ModuleId module in modules) {
-      final OpAvailability result = moduleAvailability(module);
-      if (result.isAvailable) return result;
-      last = result;
-    }
-    return last ?? const OpAvailability.available();
-  }
 
   /// 归哪个模块要看这次调用的参数（按库种类）：[moduleOf] 回 null = 这次调用不涉及
   /// 任何模块（参数没给种类等，由处理器自己报参数错误）。

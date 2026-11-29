@@ -302,15 +302,16 @@ void main() {
       ),
       _status(422),
     );
+    // 模块门声明在 availability 上、由路由入口执行：先于参数校验。
     enabled = false;
-    expect(() => call('GET', '${UrlImportOps.root}/probe'), bad('url 缺失'));
+    expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(422));
     expect(
       () => call(
         'GET',
         '${UrlImportOps.root}/probe',
         body: <String, Object?>{'url': 'ftp://h/x'},
       ),
-      bad('url 只认 http(s) 地址：ftp://h/x'),
+      _status(422),
     );
     expect(
       () => call(

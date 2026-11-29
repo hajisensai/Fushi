@@ -107,6 +107,13 @@ class _Env {
 Matcher _fails(String code) =>
     throwsA(isA<CtlFailure>().having((CtlFailure f) => f.code, 'code', code));
 
+/// 可用性门的拒绝（声明在 `availability` 上，路由入口执行）：422，消息以短码打头。
+Matcher _unavailable(String code) => throwsA(
+  isA<CtlFailure>()
+      .having((CtlFailure f) => f.status, 'status', 422)
+      .having((CtlFailure f) => f.message, 'message', startsWith(code)),
+);
+
 List<Map<String, Object?>> _results(Map<String, Object?> r) =>
     <Map<String, Object?>>[
       for (final Object? row in r['results']! as List<Object?>)
@@ -123,13 +130,13 @@ void main() {
       env.config = null;
       await expectLater(
         env.search('x', confirm: true),
-        _fails('no_search_backend'),
+        _unavailable('no_search_backend'),
       );
-      await expectLater(env.read('r1'), _fails('no_search_backend'));
+      await expectLater(env.read('r1'), _unavailable('no_search_backend'));
       env.config = const WebSearchConfig(kind: WebSearchKind.brave);
       await expectLater(
         env.search('x', confirm: true),
-        _fails('no_search_backend'),
+        _unavailable('no_search_backend'),
       );
       expect(env.searchRequests, isEmpty);
       expect(env.grants, 0);
@@ -139,7 +146,7 @@ void main() {
       env.consent = kAiAgentWebSearchOff;
       await expectLater(
         env.search('x', confirm: true),
-        _fails('web_search_off'),
+        _unavailable('web_search_off'),
       );
       expect(env.searchRequests, isEmpty);
       expect(env.consent, kAiAgentWebSearchOff);

@@ -318,8 +318,17 @@ class CtlRoute {
   bool get isRaw => _rawHandler != null;
 
   /// 调这条 JSON 路由——唯一入口，见类文档。[ready]：宿主是否已初始化完。
-  Future<Object?> invoke(CtlCall call, {bool ready = true}) =>
-      invokeWith(() => call, ready: ready);
+  ///
+  /// 门过了之后处理器在**同一个同步段**里开始跑（与直接调处理器同一种时序）；被拒绝、
+  /// 参数错误一律以 Future 的错误交出去。
+  Future<Object?> invoke(CtlCall call, {bool ready = true}) {
+    try {
+      _enter(ready);
+      return _translating(_run(call));
+    } on Object catch (error, stack) {
+      return Future<Object?>.error(_translated(error), stack);
+    }
+  }
 
   /// 同 [invoke]，调用现取：「未就绪」与不看参数的可用性门先于 [call] 执行（HTTP 分发
   /// 层在这之后才读 body；进程内调用器在这之后才校验参数、抓撤销快照）。
@@ -327,22 +336,34 @@ class CtlRoute {
     FutureOr<CtlCall> Function() call, {
     required bool ready,
   }) async {
-    final CtlRouteHandler? handler = _handler;
-    if (handler == null) {
-      throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
-    }
-    _enter(ready);
     try {
-      final CtlCall raw = await call();
-      final CtlCall prepared = _prepare?.call(raw) ?? raw;
-      final OpAvailability? forCall = _availabilityFor?.call(prepared);
-      if (forCall != null && !forCall.isAvailable) throw forCall.toFailure();
+      _enter(ready);
       // `return await`：async 函数里 `return future` 的错误不归这个 try 管。
-      return await handler(prepared);
+      return await _run(await call());
     } on Object catch (error, stack) {
       Error.throwWithStackTrace(_translated(error), stack);
     }
   }
+
+  /// 整理调用、按调用判可用性、调处理器。同步段里可能抛（参数错误、被拒绝）。
+  Future<Object?> _run(CtlCall raw) {
+    final CtlRouteHandler? handler = _handler;
+    if (handler == null) {
+      throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
+    }
+    final CtlCall prepared = _prepare?.call(raw) ?? raw;
+    final OpAvailability? forCall = _availabilityFor?.call(prepared);
+    if (forCall != null && !forCall.isAvailable) throw forCall.toFailure();
+    return handler(prepared);
+  }
+
+  Future<Object?> _translating(Future<Object?> result) => _translate == null
+      ? result
+      : result.then<Object?>(
+          (Object? value) => value,
+          onError: (Object error, StackTrace stack) =>
+              Error.throwWithStackTrace(_translated(error), stack),
+        );
 
   /// 调这条原始路由（唯一入口）。
   Future<shelf.Response> invokeRaw(

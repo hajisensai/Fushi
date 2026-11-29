@@ -158,7 +158,13 @@ void main() {
     readonly = true;
     await expectLater(
       call('POST', '$kLibraryAgentCtlRoot/changes', body: changes),
-      throwsA(isA<StorageReadonlyException>()),
+      throwsA(
+        isA<LibraryChangesetFailure>().having(
+          (LibraryChangesetFailure f) => f.error,
+          'error',
+          isA<StorageReadonlyException>(),
+        ),
+      ),
     );
     readonly = false;
 

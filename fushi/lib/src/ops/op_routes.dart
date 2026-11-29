@@ -5,6 +5,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentActionsCompanion, FushiDatabase, StorageReadonlyException;
 
+import 'package:fushi_engine/media/library_agent/library_changeset.dart'
+    show LibraryChangesetFailure;
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
@@ -141,10 +143,19 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
 ///
 /// 只读门在存储写入层（`StorageWriteGate`）：处理器不判只读，写到库那一刻被拒，
 /// 这里回 409 `readonly`。
-CtlFailure? translateStorageFailure(Object error) =>
-    error is StorageReadonlyException
-    ? const CtlFailure(409, StorageReadonlyException.code, '数据已迁移到新版，旧版处于只读状态')
-    : null;
+///
+/// 变更集执行器把中途的错误包进 [LibraryChangesetFailure]（为了不丢撤销载荷）：按它
+/// 包着的原因认。
+CtlFailure? translateStorageFailure(Object error) {
+  final Object cause = error is LibraryChangesetFailure ? error.error : error;
+  return cause is StorageReadonlyException
+      ? const CtlFailure(
+          409,
+          StorageReadonlyException.code,
+          '数据已迁移到新版，旧版处于只读状态',
+        )
+      : null;
+}
 
 Iterable<CtlRoute> _routesOf(List<FushiOp> ops) =>
     ops.map((FushiOp op) => op.route);

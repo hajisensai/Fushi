@@ -4,6 +4,8 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show StorageReadonlyException;
+import 'package:fushi_engine/media/library_agent/library_changeset.dart'
+    show LibraryChangesetFailure, LibraryChangesetOutcome;
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -68,6 +70,17 @@ void main() {
     expect(failure?.status, 409);
     expect(failure?.code, 'readonly');
     expect(translateStorageFailure(StateError('x')), isNull);
+    // 变更集执行器包了一层（带撤销载荷）：按包着的原因认。
+    expect(
+      translateStorageFailure(
+        LibraryChangesetFailure(
+          LibraryChangesetOutcome(dryRun: false),
+          const StorageReadonlyException('UPDATE x'),
+          StackTrace.empty,
+        ),
+      )?.code,
+      'readonly',
+    );
     final List<CtlRoute> domain = buildDomainOpRoutes(
       OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
     );
