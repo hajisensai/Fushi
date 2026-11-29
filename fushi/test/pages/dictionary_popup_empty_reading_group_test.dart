@@ -39,11 +39,10 @@ void main() {
   }
 
   List<Map<String, dynamic>> groups(List<FushiLookupResult> results) {
-    final json = buildPopupJsonFromLookup(
+    final json = buildLookupDocument(
       results: results,
       maximumTerms: 100,
-      hiddenDictionaries: const <String>{},
-    );
+    ).toPopupJson();
     return (jsonDecode(json) as List).cast<Map<String, dynamic>>();
   }
 
@@ -171,10 +170,9 @@ void main() {
       });
 
       test('buildResultFromLookup：同一个词头，MDX entry 读音补全', () {
-        final r = buildResultFromLookup(
+        final r = DictionarySearchResult.ofDocument(
           searchTerm: '取り戻す',
-          results: torimodosu(),
-          maximumTerms: 1,
+          document: buildLookupDocument(results: torimodosu(), maximumTerms: 1),
         );
         expect(r.headwordCount, 1, reason: '合并后只占一个词头预算');
         expect(r.truncated, isFalse);
@@ -185,29 +183,31 @@ void main() {
       });
 
       test('多读音时 buildResultFromLookup 不给空读音 entry 猜读音', () {
-        final r = buildResultFromLookup(
+        final r = DictionarySearchResult.ofDocument(
           searchTerm: '辛い',
-          results: [
-            makeResult(
-              expression: '辛い',
-              reading: 'つらい',
-              dictName: 'A',
-              gloss: 'a',
-            ),
-            makeResult(
-              expression: '辛い',
-              reading: 'からい',
-              dictName: 'B',
-              gloss: 'b',
-            ),
-            makeResult(
-              expression: '辛い',
-              reading: '',
-              dictName: 'C',
-              gloss: 'c',
-            ),
-          ],
-          maximumTerms: 100,
+          document: buildLookupDocument(
+            results: [
+              makeResult(
+                expression: '辛い',
+                reading: 'つらい',
+                dictName: 'A',
+                gloss: 'a',
+              ),
+              makeResult(
+                expression: '辛い',
+                reading: 'からい',
+                dictName: 'B',
+                gloss: 'b',
+              ),
+              makeResult(
+                expression: '辛い',
+                reading: '',
+                dictName: 'C',
+                gloss: 'c',
+              ),
+            ],
+            maximumTerms: 100,
+          ),
         );
         expect(r.headwordCount, 3);
         expect(

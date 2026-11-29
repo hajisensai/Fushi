@@ -497,7 +497,7 @@ void main() {
         ],
       );
 
-      final json = DictionaryPopupWebViewState.buildLookupEntriesJson(result);
+      final json = _entriesPopupJson(result);
       final entries = jsonDecode(json) as List<dynamic>;
       final entry = entries.single as Map<String, dynamic>;
 
@@ -563,7 +563,7 @@ void main() {
         ],
       );
 
-      final json = DictionaryPopupWebViewState.buildLookupEntriesJson(result);
+      final json = _entriesPopupJson(result);
       final entries = jsonDecode(json) as List<dynamic>;
       final entry = entries.single as Map<String, dynamic>;
 
@@ -672,19 +672,18 @@ void main() {
       final lookupResults = makeLookupResults();
       const maxTerms = 100;
 
-      final newJson = buildPopupJsonFromLookup(
+      final newJson = buildLookupDocument(
         results: lookupResults,
         maximumTerms: maxTerms,
-        hiddenDictionaries: const <String>{},
-      );
-      final oldResult = buildResultFromLookup(
+      ).toPopupJson();
+      final oldResult = DictionarySearchResult.ofDocument(
         searchTerm: '食べた',
-        results: lookupResults,
-        maximumTerms: maxTerms,
+        document: buildLookupDocument(
+          results: lookupResults,
+          maximumTerms: maxTerms,
+        ),
       );
-      final oldJson = DictionaryPopupWebViewState.buildLookupEntriesJson(
-        oldResult,
-      );
+      final oldJson = _entriesPopupJson(oldResult);
 
       final newParsed = jsonDecode(newJson) as List;
       final oldParsed = jsonDecode(oldJson) as List;
@@ -772,11 +771,10 @@ void main() {
       // ① 屈折命中（matched≠deinflected 且非空）→ 恰好一条痕迹。
       final withTrace =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: [make(matched: '食べた', deinflected: '食べる')],
                   maximumTerms: 100,
-                  hiddenDictionaries: const <String>{},
-                ),
+                ).toPopupJson(),
               )
               as List;
       expect((withTrace.single as Map<String, dynamic>)['deinflectionTrace'], [
@@ -786,11 +784,10 @@ void main() {
       // ② 原形直查（matched == deinflected）→ 空数组，不生成自指痕迹。
       final noInflection =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: [make(matched: '食べる', deinflected: '食べる')],
                   maximumTerms: 100,
-                  hiddenDictionaries: const <String>{},
-                ),
+                ).toPopupJson(),
               )
               as List;
       expect(
@@ -801,11 +798,10 @@ void main() {
       // ③ 引擎未回填 deinflected（空串）→ 同样空数组，不生成「x → 」残缺痕迹。
       final emptyDeinflected =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: [make(matched: '食べた', deinflected: '')],
                   maximumTerms: 100,
-                  hiddenDictionaries: const <String>{},
-                ),
+                ).toPopupJson(),
               )
               as List;
       expect(
@@ -817,11 +813,13 @@ void main() {
       //    渲染真值）对同一输入产出完全一致的痕迹。
       final oldParsed =
           jsonDecode(
-                DictionaryPopupWebViewState.buildLookupEntriesJson(
-                  buildResultFromLookup(
+                _entriesPopupJson(
+                  DictionarySearchResult.ofDocument(
                     searchTerm: '食べた',
-                    results: [make(matched: '食べた', deinflected: '食べる')],
-                    maximumTerms: 100,
+                    document: buildLookupDocument(
+                      results: [make(matched: '食べた', deinflected: '食べる')],
+                      maximumTerms: 100,
+                    ),
                   ),
                 ),
               )
@@ -837,11 +835,10 @@ void main() {
     // 第三本词典的释义，而真正该被上限约束的「还有几个别的读音/表记」反而不受控。
     test('maximumTerms 约束词头卡数，不腰斩单个词头的注释', () {
       final lookupResults = makeLookupResults();
-      final json = buildPopupJsonFromLookup(
+      final json = buildLookupDocument(
         results: lookupResults,
         maximumTerms: 2,
-        hiddenDictionaries: const <String>{},
-      );
+      ).toPopupJson();
       final parsed = jsonDecode(json) as List;
       expect(parsed.length, 1, reason: '两条结果同属一个词头，只该出一张卡');
       final entry = parsed.single as Map<String, dynamic>;
@@ -853,7 +850,7 @@ void main() {
     });
 
     test('maximumTerms 真的截断词头卡数', () {
-      final json = buildPopupJsonFromLookup(
+      final json = buildLookupDocument(
         results: <FushiLookupResult>[
           ...makeLookupResults(),
           FushiLookupResult(
@@ -879,17 +876,15 @@ void main() {
           ),
         ],
         maximumTerms: 1,
-        hiddenDictionaries: const <String>{},
-      );
+      ).toPopupJson();
       expect((jsonDecode(json) as List).length, 1);
     });
 
     test('returns empty array for empty results', () {
-      final json = buildPopupJsonFromLookup(
+      final json = buildLookupDocument(
         results: [],
         maximumTerms: 100,
-        hiddenDictionaries: const <String>{},
-      );
+      ).toPopupJson();
       expect(json, '[]');
     });
   });
@@ -1044,3 +1039,7 @@ void main() {
     });
   });
 }
+
+/// 「从词条反建文档再投影」这条读回路径（查词历史 / 对端完整结果走它）。
+String _entriesPopupJson(DictionarySearchResult result) =>
+    LookupDocument.fromEntries(result.entries).toPopupJson();

@@ -6,8 +6,8 @@
 ///
 /// `engine/fushidicts.dart`（FFI 引擎封装）也在这里：变形表的 rootBundle 读取经条件
 /// import 只在 Flutter 宿主选中，纯 Dart 宿主改用 `FushiDicts.preloadTransformsFrom`。
-/// 查词结果构建（`buildResultFromLookup` / `buildPopupJsonFromLookup`）在
-/// `language/language.dart`（已零 Flutter；`Language` 抽象类搬到 `language_base.dart`）。
+/// 查词结果文档（`LookupDocument` / `buildLookupDocument`）在
+/// `lookup/lookup_document.dart`（零 Flutter；`Language` 抽象类在 `language_base.dart`）。
 ///
 /// 不在这里的：`engine/dictionary.dart` / `language/language_base.dart`（material）、`formats/*`
 /// （file_picker / flutter_archive / widgets）、`language/ruby_text.dart` 与
@@ -22,5 +22,6 @@ export 'src/language/language.dart';
 export 'src/language/learning_language.dart';
 export 'src/language/merge_search_results.dart';
 export 'src/language/transform_description_i18n.dart';
+export 'src/lookup/lookup_document.dart';
 export 'src/models/dictionary_entry.dart';
 export 'src/models/dictionary_search_result.dart';

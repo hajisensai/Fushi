@@ -17700,17 +17700,10 @@ class _AppModelRemoteLookupService
     if (source.entries.isEmpty) return null;
     // scrollPosition 是 DictionarySearchResult 唯一的可变字段。远端传输复用缓存内容，
     // 但不能把本地历史/页面滚动位置的对象别名暴露给远端 record/full-result 调用方。
-    final DictionarySearchResult result = DictionarySearchResult(
+    return DictionarySearchResult.ofDocument(
       searchTerm: source.searchTerm,
-      entries: source.entries,
-      bestLength: source.bestLength,
-      scrollPosition: 0,
-      kanjiResults: source.kanjiResults,
-      truncated: source.truncated,
-      headwordCount: source.headwordCount,
+      document: source.document,
     );
-    result.popupJson = source.popupJson;
-    return result;
   }
 
   @override
@@ -17865,12 +17858,10 @@ class _AppModelRemoteLookupService
       if (timing != null) {
         timing.fullCacheMicros = finishPhase(fullCacheWatch);
       }
-      if (cachedFull != null &&
-          cachedFull.entries.isNotEmpty &&
-          cachedFull.popupJson != null) {
+      if (cachedFull != null && cachedFull.entries.isNotEmpty) {
         if (timing != null) timing.cache = 'full';
         final DictionaryPopupCacheEntry entry = (
-          popupJson: cachedFull.popupJson!,
+          popupJson: cachedFull.popupJson,
           bestLength: cachedFull.bestLength,
         );
         _appModel.dictRepo.cachePopupSearch(searchCacheKey, entry);
@@ -17882,7 +17873,7 @@ class _AppModelRemoteLookupService
 
       if (!FushiDicts.isInitialized) return null;
       // 后台查词 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
-      // BUG-1307）→ buildPopupJsonFromLookup，不物化 DictionaryEntry（BUG-1525）。
+      // BUG-1307）→ 结果文档的弹窗投影，不物化 DictionaryEntry（BUG-1525）。
       final DictionaryLookupFilters filters =
           requesterFilters ??
           view?.lookupFilters ??

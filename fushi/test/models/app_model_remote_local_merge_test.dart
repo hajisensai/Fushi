@@ -67,15 +67,9 @@ void main() {
   );
 
   DictionarySearchResult resultOf(List<FushiLookupResult> rows) {
-    final DictionarySearchResult result = buildResultFromLookup(
+    final DictionarySearchResult result = DictionarySearchResult.ofDocument(
       searchTerm: term,
-      results: rows,
-      maximumTerms: maxTerms,
-    );
-    result.popupJson = buildPopupJsonFromLookup(
-      results: rows,
-      maximumTerms: maxTerms,
-      hiddenDictionaries: const <String>{},
+      document: buildLookupDocument(results: rows, maximumTerms: maxTerms),
     );
     return result;
   }
@@ -162,7 +156,7 @@ void main() {
   );
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
-    for (final dynamic group in jsonDecode(r.popupJson!) as List<dynamic>)
+    for (final dynamic group in jsonDecode(r.popupJson) as List<dynamic>)
       for (final dynamic g in (group as Map<String, dynamic>)['glossaries'])
         (g as Map<String, dynamic>)['dictionary'] as String,
   ];

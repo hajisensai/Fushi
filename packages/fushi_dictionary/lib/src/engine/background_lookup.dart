@@ -2,9 +2,9 @@ part of 'fushidicts.dart';
 
 // ── 后台查词（常驻 isolate） ──────────────────────────────────────────
 //
-// 查词热路径「原生 lookup → 逐条把 FFI 结构转成 Dart 对象 → buildResultFromLookup →
-// buildPopupJsonFromLookup（→ 查词历史 toJson）」整段搬到一个常驻后台 isolate：
-// UI isolate 只发一条请求、收一份成品（DictionarySearchResult / popupJson 字符串）。
+// 查词热路径「原生 lookup → 逐条把 FFI 结构转成 Dart 对象 → buildLookupDocument →
+// 弹窗 JSON / 词条投影」整段搬到一个常驻后台 isolate：UI isolate 只发一条请求、收一份
+// 成品（带着已算好投影的 LookupDocument）。
 // 跨 isolate 的消息由**发送方**拷贝（SendPort.send 的线性拷贝发生在 send 调用里），
 // 所以成品拷贝成本落在后台，UI 侧收到就是现成对象。
 //
@@ -170,8 +170,9 @@ class FushiLookupRequest {
   /// DictionaryEntry（BUG-1525）。
   final bool popupOnly;
 
-  /// 被用户关掉的词典名。同时交给引擎当排除集（截断前生效：不占 [maxResults] 名额、
-  /// 不影响排序），结果构建期的源头过滤保留为第二道网；原始结果缓存键带它的后缀。
+  /// 被用户关掉的词典名，交给引擎当排除集（截断前生效：不占 [maxResults] 名额、
+  /// 不影响排序）——本机新查询的可见性只在引擎这一处执行，结果构建期不再过滤；
+  /// 原始结果缓存键带它的后缀。
   final Set<String> hiddenDictionaries;
 
   /// 汉字结果按名剔除的**纯汉字型**词典（[withoutExcludedKanjiDictionaries]）。
@@ -205,8 +206,7 @@ class FushiLookupRequest {
 class FushiLookupOutcome {
   const FushiLookupOutcome({
     this.result,
-    this.popupJson,
-    this.bestLength = 0,
+    this.popupDocument,
     this.superseded = false,
     this.ffiCacheHit = false,
     this.ffiCacheMicros = 0,
@@ -218,24 +218,27 @@ class FushiLookupOutcome {
   /// 把它当成「查不到」写进缓存。
   const FushiLookupOutcome.dropped()
     : result = null,
-      popupJson = null,
-      bestLength = 0,
+      popupDocument = null,
       superseded = true,
       ffiCacheHit = false,
       ffiCacheMicros = 0,
       ffiLookupMicros = 0,
       buildMicros = 0;
 
-  /// 完整模式：词条结果（entries 非空，已带 popupJson 与汉字结果），或没有词条命中
-  /// 但汉字桶命中时的纯汉字结果；都没有为 null。
+  /// 完整模式：词条结果（词条与弹窗 JSON 两个投影都已在后台算好，带汉字结果），或
+  /// 没有词条命中但汉字桶命中时的纯汉字结果；都没有为 null。
   final DictionarySearchResult? result;
 
-  /// popupOnly 模式：引擎有结果时的 popupJson；引擎无结果为 null。
-  final String? popupJson;
+  /// popupOnly 模式：引擎有结果时的文档（只算了弹窗 JSON 投影，不物化词条，
+  /// BUG-1525）；引擎无结果为 null。
+  final LookupDocument? popupDocument;
+
+  /// popupOnly 模式：引擎有结果时的弹窗 JSON；引擎无结果为 null。
+  String? get popupJson => popupDocument?.toPopupJson();
 
   /// popupOnly 模式：全部引擎结果里最长的 matched（UTF-16）。隐藏词典已在引擎里
   /// 排除，只命中隐藏词典的词不贡献长度（与完整模式的 bestLength 同口径）。
-  final int bestLength;
+  int get bestLength => popupDocument?.bestLength ?? 0;
 
   final bool superseded;
 
@@ -298,6 +301,8 @@ FushiLookupOutcome _computeLookupOutcome({
     }
   }
 
+  // 结果文档只建这一次；弹窗 JSON 与词条都是它的投影，在后台算好后随文档一起过
+  // isolate 边界（发送方拷贝），UI isolate 收到就是成品。
   final int buildStart = watch.elapsedMicroseconds;
   if (request.popupOnly) {
     if (ffiResults.isEmpty) {
@@ -307,21 +312,13 @@ FushiLookupOutcome _computeLookupOutcome({
         ffiLookupMicros: ffiLookupMicros,
       );
     }
-    int bestLength = 0;
-    for (final FushiLookupResult result in ffiResults) {
-      if (result.matched.length > bestLength) {
-        bestLength = result.matched.length;
-      }
-    }
-    final String popupJson = buildPopupJsonFromLookup(
+    final LookupDocument document = buildLookupDocument(
       results: ffiResults,
       maximumTerms: request.maxResults,
-      hiddenDictionaries: request.hiddenDictionaries,
       dictionaryOrder: request.dictionaryOrder,
-    );
+    )..toPopupJson();
     return FushiLookupOutcome(
-      popupJson: popupJson,
-      bestLength: bestLength,
+      popupDocument: document,
       ffiCacheHit: ffiCacheHit,
       ffiCacheMicros: ffiCacheMicros,
       ffiLookupMicros: ffiLookupMicros,
@@ -330,7 +327,7 @@ FushiLookupOutcome _computeLookupOutcome({
   }
 
   // 汉字桶与 term 索引正交：单个汉字既可能是词头也可能是汉字条目，两边各查各的，
-  // 汉字结果挂到词条结果上；没有词条命中时单独成一个纯汉字结果（TODO-094 S4）。
+  // 汉字结果进同一份文档；没有词条命中时是一份纯汉字文档（TODO-094 S4）。
   final List<FushiKanjiResult> kanjiResults = request.includeKanji
       ? withoutExcludedKanjiDictionaries(
           FushiDicts._queryKanjiWith(bindings, handle, request.text),
@@ -339,33 +336,22 @@ FushiLookupOutcome _computeLookupOutcome({
       : const <FushiKanjiResult>[];
 
   DictionarySearchResult? result;
-  if (ffiResults.isNotEmpty) {
-    final DictionarySearchResult terms = buildResultFromLookup(
-      searchTerm: request.text,
+  if (ffiResults.isNotEmpty || kanjiResults.isNotEmpty) {
+    final LookupDocument document = buildLookupDocument(
       results: ffiResults,
       maximumTerms: request.maxResults,
       dictionaryOrder: request.dictionaryOrder,
-      hiddenDictionaries: request.hiddenDictionaries,
+      kanji: kanjiResults,
     );
-    // 词条全被隐藏词典过滤掉时这份结果会被丢弃（下面落到纯汉字 / 无结果），
-    // 不必再生成 popupJson。
-    if (terms.entries.isNotEmpty) {
-      // popupJson 由同一批 ffiResults 生成（与 C++ build_popup_json 逐字段对齐），
-      // 不再让引擎把同一个词的完整查询管线从零再跑一遍。
-      terms.popupJson = buildPopupJsonFromLookup(
-        results: ffiResults,
-        maximumTerms: request.maxResults,
-        hiddenDictionaries: request.hiddenDictionaries,
-        dictionaryOrder: request.dictionaryOrder,
+    if (!document.isEmpty) {
+      document
+        ..toPopupJson()
+        ..entries;
+      result = DictionarySearchResult.ofDocument(
+        searchTerm: request.text,
+        document: document,
       );
-      result = terms.withKanjiResults(kanjiResults);
     }
-  }
-  if (result == null && kanjiResults.isNotEmpty) {
-    result = DictionarySearchResult(
-      searchTerm: request.text,
-      kanjiResults: kanjiResults,
-    );
   }
   return FushiLookupOutcome(
     result: result,

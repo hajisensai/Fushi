@@ -154,11 +154,7 @@ void main() {
       expect((extra['deinflectionTrace'] as List).first['name'], 'causative');
       TransformDescriptionCatalog.clear();
       expect(deinflectionTagsFromExtra(extra).single.name, 'causative');
-      expect(
-        tags.single.description,
-        '表示让某人做某事的意图。',
-        reason: '原生弹窗 / buildLookupEntriesJson 都走这条读出路径',
-      );
+      expect(tags.single.description, '表示让某人做某事的意图。', reason: '词条 extra 的读出路径');
       expect(
         (extra['deinflectionTrace'] as List).first['description'],
         english,

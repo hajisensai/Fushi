@@ -148,7 +148,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   // 只有令牌变了它才会自行作废，不会把旧词条盖到新卡上。令牌按结果对象稳定，
   // 同一帧同一结果重渲时这段字节不变，宿主照旧跳过父卡重渲。
   final int token = entriesStore.tokenFor(result);
-  final String entriesJson = popupEntriesJsonOf(result);
+  final String entriesJson = result.popupJson;
   final String? url = entriesStore.register(token, entriesJson);
   final String tokenJs = '    window.__fushiRenderToken = $token;\n';
   if (url == null) {

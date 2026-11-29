@@ -3,117 +3,83 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
-/// BUG-2997 守卫：被用户关掉（隐藏）的词典在 `entries` 与 `popupJson` 两条出口上必须
-/// 同口径过滤。
+/// BUG-2997 守卫：被用户关掉（隐藏）的词典在词条与弹窗 JSON 两条出口上必须同口径。
 ///
-/// 此前只有 [buildPopupJsonFromLookup] 过滤隐藏词典，[buildResultFromLookup] 不过滤：
-/// 一个只命中隐藏词典的词，宿主按 `entries.isNotEmpty` 判「有结果」去等 WebView
-/// 渲染，页面拿到的 popupJson 却是 `[]`，于是画出页面自己的「No results」（彩色
-/// emoji 放大镜），且弹窗按最大宽高铺成一大块空面板（真实空结果本该走 Flutter 的
-/// 紧凑空态）。
+/// 此前两条出口各有一个构建器、各自过滤：只有弹窗那个过滤时，一个只命中隐藏词典的
+/// 词，宿主按 `entries.isNotEmpty` 判「有结果」去等 WebView 渲染，页面拿到的弹窗 JSON
+/// 却是 `[]`，于是画出页面自己的「No results」并按最大宽高铺成一大块空面板。
+///
+/// 现在两条出口是同一份 [LookupDocument] 的投影，口径不可能分叉。可见性的执行点
+/// 只有两处，都在文档成形之前：
+/// * 本机新查询：引擎排除集（截断前生效，见 `excluded_dictionaries_native_test.dart`）；
+/// * 不经引擎的结果（查词历史、对端没按请求方选择查的结果）：
+///   [LookupDocument.fromEntries] 的 `excludedDictionaries`——本文件守这一处。
 void main() {
-  FushiLookupResult makeResult({
-    required String expression,
+  DictionaryEntry entry({
+    required String word,
     required String reading,
-    required List<String> dictNames,
-  }) {
-    return FushiLookupResult(
-      matched: expression,
-      deinflected: expression,
-      trace: const [],
-      preprocessorSteps: 0,
-      term: FushiTermResult(
-        expression: expression,
-        reading: reading,
-        rules: '',
-        glossaries: <FushiGlossaryEntry>[
-          for (final String dict in dictNames)
-            FushiGlossaryEntry(
-              dictName: dict,
-              glossary: jsonEncode('$dict の $expression'),
-              definitionTags: '',
-              termTags: '',
-            ),
-        ],
-        frequencies: const [],
-        pitches: const [],
-      ),
-    );
-  }
+    required String dictionary,
+  }) => DictionaryEntry(
+    dictionaryName: dictionary,
+    word: word,
+    reading: reading,
+    meaning: jsonEncode('$dictionary の $word'),
+    extra: jsonEncode(<String, Object?>{
+      'definitionTags': '',
+      'termTags': '',
+      'matched': word,
+      'deinflected': word,
+      'deinflectionTrace': <Object?>[],
+      'frequencies': <Object?>[],
+      'pitches': <Object?>[],
+    }),
+  );
 
-  test('只命中隐藏词典的词：entries 与 popupJson 同为空', () {
-    final List<FushiLookupResult> results = <FushiLookupResult>[
-      makeResult(
-        expression: '永遠',
-        reading: 'えいえん',
-        dictNames: const <String>['隐藏词典'],
-      ),
-    ];
-    const Set<String> hidden = <String>{'隐藏词典'};
-
-    final DictionarySearchResult result = buildResultFromLookup(
-      searchTerm: '永遠',
-      results: results,
-      maximumTerms: 10,
-      hiddenDictionaries: hidden,
-    );
-    final String popupJson = buildPopupJsonFromLookup(
-      results: results,
-      maximumTerms: 10,
-      hiddenDictionaries: hidden,
+  test('只命中隐藏词典的词：词条与弹窗 JSON 同为空', () {
+    final LookupDocument document = LookupDocument.fromEntries(
+      <DictionaryEntry>[entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典')],
+      bestLength: 2,
+      excludedDictionaries: const <String>{'隐藏词典'},
     );
 
-    expect(jsonDecode(popupJson), isEmpty);
+    expect(jsonDecode(document.toPopupJson()), isEmpty);
     expect(
-      result.entries,
+      document.entries,
       isEmpty,
-      reason: 'entries 与 popupJson 必须同口径：宿主据 entries 判有无结果',
+      reason: '词条与弹窗 JSON 是同一份文档的投影：宿主据词条判有无结果',
     );
-    expect(result.bestLength, 0, reason: '隐藏词典的匹配不贡献高亮长度');
+    expect(document.headwords, isEmpty);
+    expect(document.headwordCount, 0);
   });
 
-  test('隐藏词典的词头不占 maximumTerms 预算，可见词典的释义照常保留', () {
-    final List<FushiLookupResult> results = <FushiLookupResult>[
-      makeResult(
-        expression: '永遠',
-        reading: 'えいえん',
-        dictNames: const <String>['隐藏词典'],
-      ),
-      makeResult(
-        expression: '永遠',
-        reading: 'とわ',
-        dictNames: const <String>['大辞林', '隐藏词典'],
-      ),
-    ];
-
-    final DictionarySearchResult result = buildResultFromLookup(
-      searchTerm: '永遠',
-      results: results,
-      maximumTerms: 1,
-      hiddenDictionaries: const <String>{'隐藏词典'},
+  test('只剩隐藏词典释义的词头整个不出现，可见词典的释义照常保留', () {
+    final LookupDocument document = LookupDocument.fromEntries(
+      <DictionaryEntry>[
+        entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
+        entry(word: '永遠', reading: 'とわ', dictionary: '大辞林'),
+        entry(word: '永遠', reading: 'とわ', dictionary: '隐藏词典'),
+      ],
+      excludedDictionaries: const <String>{'隐藏词典'},
     );
 
     expect(
-      result.entries
+      document.entries
           .map((DictionaryEntry e) => '${e.reading}/${e.dictionaryName}')
           .toList(),
       <String>['とわ/大辞林'],
     );
-    expect(result.truncated, isFalse);
+    final List<dynamic> popup =
+        jsonDecode(document.toPopupJson()) as List<dynamic>;
+    expect(popup, hasLength(1));
+    expect((popup.single as Map<String, dynamic>)['reading'], 'とわ');
+    expect(document.headwordCount, 1);
   });
 
-  test('不传隐藏集合时行为不变（默认空集）', () {
-    final DictionarySearchResult result = buildResultFromLookup(
-      searchTerm: '永遠',
-      results: <FushiLookupResult>[
-        makeResult(
-          expression: '永遠',
-          reading: 'えいえん',
-          dictNames: const <String>['隐藏词典'],
-        ),
-      ],
-      maximumTerms: 10,
-    );
-    expect(result.entries, hasLength(1));
+  test('不传排除集时词条原样（同一个列表实例）', () {
+    final List<DictionaryEntry> entries = <DictionaryEntry>[
+      entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
+    ];
+    final LookupDocument document = LookupDocument.fromEntries(entries);
+    expect(identical(document.entries, entries), isTrue);
   });
 }

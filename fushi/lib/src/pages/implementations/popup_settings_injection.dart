@@ -763,7 +763,7 @@ String buildPopupEntriesJs(
   bool pending = false,
   bool idle = false,
 }) {
-  final String entriesJson = popupEntriesJsonOf(result);
+  final String entriesJson = result.popupJson;
   // BUG-3274：词条 JSON 以字符串字面量交给 JSON.parse，而不是当 JS 对象字面量 eval。
   // 结果多时这一段有 MB 级（38 本词典查 トランクルーム 是 2 MB）；V8 解析 JSON 文本比
   // 解析同等体量的对象字面量快（4 倍降速实测 347 → 236 ms），且每次查词的源码都不同，
@@ -776,12 +776,6 @@ String buildPopupEntriesJs(
   return '''    try { window.lookupEntries = JSON.parse($entriesJsonLiteral); } catch(e) { console.warn('[popup] lookupEntries JSON.parse failed', e); window.lookupEntries = []; }
 ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}''';
 }
-
-/// 词条段的 JSON 文本（`window.lookupEntries` 的唯一来源）：引擎随结果带回的
-/// [DictionarySearchResult.popupJson]，缺省时现场序列化。
-String popupEntriesJsonOf(DictionarySearchResult result) =>
-    result.popupJson ??
-    DictionaryPopupWebViewState.buildLookupEntriesJson(result);
 
 /// 词条段里除词条本体以外的三项：汉字卡、`lookupPending`、`lookupIdle`。两种投递
 /// 方式共用，保证「同一份结果两条路渲染出同一个页面」。

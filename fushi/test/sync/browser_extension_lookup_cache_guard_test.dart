@@ -1,7 +1,7 @@
 // BUG-1525：浏览器扩展查词的 popupOnly 快路径不得先物化完整 DictionaryEntry。
 //
 // FFI 原始结果缓存命中后，useCache:false 仍会重新构造全部 DictionaryEntry 并再次
-// buildPopupJsonFromLookup；复杂词首查后每次仍有可感知延迟。词典与排序设置的变更路径
+// 序列化弹窗 JSON；复杂词首查后每次仍有可感知延迟。词典与排序设置的变更路径
 // 已统一 clearDictionaryResultsCache，因此扩展专用本机 HTTP 查询应保持 useCache:true。
 import 'dart:io';
 
@@ -48,8 +48,8 @@ void main() {
       );
       expect(
         source,
-        contains('result.popupJson = source.popupJson;'),
-        reason: '浅快照仍必须复用缓存的 popupJson，不能重新物化弹框内容',
+        contains('document: source.document,'),
+        reason: '浅快照必须复用缓存结果的那一份文档（弹窗 JSON 记在文档上），不能重新物化弹框内容',
       );
     },
   );
@@ -70,14 +70,9 @@ void main() {
     final String fastPath = source.substring(start, end);
     expect(fastPath, contains('getCachedPopupSearch'));
     // 原始结果缓存与构建都在后台查词 isolate：请求必须声明 popupOnly，后台据此
-    // 只跑 buildPopupJsonFromLookup（background_lookup.dart 的 popupOnly 分支）。
+    // 只投影弹窗 JSON（background_lookup.dart 的 popupOnly 分支），不物化词条。
     expect(fastPath, contains('lookupInBackground('));
     expect(fastPath, contains('popupOnly: true,'));
-    expect(
-      fastPath,
-      isNot(contains('buildResultFromLookup')),
-      reason: 'popupOnly 不能再为每条 glossary 构造完整 DictionaryEntry/extra',
-    );
     final String worker = File(
       '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart',
     ).readAsStringSync();
@@ -85,10 +80,10 @@ void main() {
     expect(popupBranch, greaterThanOrEqualTo(0));
     final int branchEnd = worker.indexOf('\n  }\n', popupBranch);
     final String branch = worker.substring(popupBranch, branchEnd);
-    expect(branch, contains('buildPopupJsonFromLookup('));
+    expect(branch, contains('toPopupJson()'));
     expect(
       branch,
-      isNot(contains('buildResultFromLookup(')),
+      isNot(contains('.entries')),
       reason: 'popupOnly 分支不能物化 DictionaryEntry',
     );
   });

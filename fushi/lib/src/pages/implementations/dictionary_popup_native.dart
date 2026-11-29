@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -9,7 +7,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 class _GroupedEntry {
@@ -90,49 +87,26 @@ class _DictionaryPopupNativeState extends ConsumerState<DictionaryPopupNative> {
     }
   }
 
+  /// 结果文档的词头 → 本组件的展示行。分组、表头行、读音补全都已在文档里定好，
+  /// 这里只投影，不再从词条的 extra 重新归组。
   static List<_GroupedEntry> _groupEntries(DictionarySearchResult result) {
-    final Map<String, _GroupedEntry> grouped = {};
-
-    for (final entry in result.entries) {
-      Map<String, dynamic>? extraData;
-      if (entry.extra.isNotEmpty) {
-        try {
-          extraData = jsonDecode(entry.extra) as Map<String, dynamic>;
-        } catch (e, stack) {
-          ErrorLogService.instance.log('DictPopupNative.extraData', e, stack);
-        }
-      }
-
-      final key = '${entry.word}\n${entry.reading}';
-      if (!grouped.containsKey(key)) {
-        // 变形标签（含语法说明）由 buildDeinflectionTags 统一生成、随 extra 送达。
-        final List<DeinflectionTag> trace = extraData == null
-            ? const <DeinflectionTag>[]
-            : deinflectionTagsFromExtra(extraData);
-
-        grouped[key] = _GroupedEntry(
-          expression: entry.word,
-          reading: entry.reading,
-          matched: extraData?['matched'] as String? ?? entry.word,
-          deinflectionTrace: trace,
-          glossaries: [],
-        );
-      }
-
-      final String contentText = DictionaryEntry.meaningToPlainText(
-        entry.meaning,
-      );
-
-      grouped[key]!.glossaries.add(
-        _GlossaryItem(
-          dictionary: entry.dictionaryName,
-          content: contentText,
-          definitionTags: extraData?['definitionTags']?.toString() ?? '',
+    return <_GroupedEntry>[
+      for (final LookupHeadword h in result.document.headwords)
+        _GroupedEntry(
+          expression: h.expression,
+          reading: h.reading,
+          matched: h.matched,
+          deinflectionTrace: localizeDeinflectionTags(h.head.tags),
+          glossaries: <_GlossaryItem>[
+            for (final LookupGlossary g in h.glossaries)
+              _GlossaryItem(
+                dictionary: g.dictionary,
+                content: DictionaryEntry.meaningToPlainText(g.content),
+                definitionTags: g.definitionTags,
+              ),
+          ],
         ),
-      );
-    }
-
-    return grouped.values.toList();
+    ];
   }
 
   @override

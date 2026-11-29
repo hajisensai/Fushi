@@ -1699,7 +1699,7 @@ class GlobalLookupController {
         GalLookupLatencyStage.search,
         detail:
             'entries=${result.entries.length} '
-            'json=${((result.popupJson?.length ?? 0) / 1024).toStringAsFixed(0)}K',
+            'json=${(result.popupJson.length / 1024).toStringAsFixed(0)}K',
       );
       // New card: forget the previous size + reveal state so the overlay
       // re-measures and reveals from scratch.

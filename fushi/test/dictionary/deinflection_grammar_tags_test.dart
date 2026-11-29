@@ -125,13 +125,15 @@ void main() {
   });
 
   group('extra 往返', () {
-    test('buildLookupEntryExtra 写出的标签能被 deinflectionTagsFromExtra 原样读回', () {
-      // 走 extra 的两条路径（原生弹窗、buildLookupEntriesJson）此前只能看到
-      // matched/deinflected，语法说明就是断在这里的。
-      final String extra = buildLookupEntryExtra(
-        lookup(matched: '当たっていた', deinflected: '当たる', trace: ateiruTrace),
-        term().glossaries.single,
-      );
+    test('词条投影写出的标签能被 deinflectionTagsFromExtra 原样读回', () {
+      // 读 extra 的路径（查词历史、对端完整结果）此前只能看到 matched/deinflected，
+      // 语法说明就是断在这里的。
+      final String extra = buildLookupDocument(
+        results: [
+          lookup(matched: '当たっていた', deinflected: '当たる', trace: ateiruTrace),
+        ],
+        maximumTerms: 100,
+      ).entries.single.extra;
 
       final List<DeinflectionTag> tags = deinflectionTagsFromExtra(
         jsonDecode(extra) as Map<String, dynamic>,
@@ -161,11 +163,11 @@ void main() {
     });
   });
 
-  group('两条弹窗路径都送出真实变形链', () {
-    test('buildPopupJsonFromLookup（主路径）', () {
+  group('文档投影与词条读回都送出真实变形链', () {
+    test('文档直接投影（主路径）', () {
       final List decoded =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: [
                     lookup(
                       matched: '当たっていた',
@@ -174,8 +176,7 @@ void main() {
                     ),
                   ],
                   maximumTerms: 100,
-                  hiddenDictionaries: const <String>{},
-                ),
+                ).toPopupJson(),
               )
               as List;
 
@@ -186,28 +187,29 @@ void main() {
       ]);
     });
 
-    test('buildLookupEntriesJson（extra 路径）与主路径逐字段一致', () {
+    test('词条读回（extra 路径）与主路径逐字段一致', () {
       final List<FushiLookupResult> results = [
         lookup(matched: '当たっていた', deinflected: '当たる', trace: ateiruTrace),
       ];
 
       final List viaLookup =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: results,
                   maximumTerms: 100,
-                  hiddenDictionaries: const <String>{},
-                ),
+                ).toPopupJson(),
               )
               as List;
 
       final List viaExtra =
           jsonDecode(
-                DictionaryPopupWebViewState.buildLookupEntriesJson(
-                  buildResultFromLookup(
+                _entriesPopupJson(
+                  DictionarySearchResult.ofDocument(
                     searchTerm: '当たっていた',
-                    results: results,
-                    maximumTerms: 100,
+                    document: buildLookupDocument(
+                      results: results,
+                      maximumTerms: 100,
+                    ),
                   ),
                 ),
               )
@@ -300,41 +302,6 @@ void main() {
         );
       }
     });
-
-    test('C++ 侧：popup_json.cpp 只在 write_deinflection_tags 里拼', () {
-      // 断言字面量（守卫变异测试用，勿删）： \xe2\x86\x92  即 UTF-8 的「→」
-      const String arrow = r'\xe2\x86\x92';
-
-      final String path = p.join(
-        root,
-        'native',
-        'fushidicts',
-        'fushidicts_src',
-        'popup_json.cpp',
-      );
-      final String src = File(path).readAsStringSync();
-
-      expect(
-        arrow.allMatches(src).length,
-        1,
-        reason:
-            'popup_json.cpp 里「→」只允许出现在 write_deinflection_tags 的'
-            '回落分支——多一处就说明有人又在别处现编变形标签了',
-      );
-      expect(
-        src.contains('write_deinflection_tags(os, gd.matched, gd.deinflected'),
-        isTrue,
-        reason:
-            'deinflectionTrace 必须由 write_deinflection_tags 写出，'
-            '它才是与 Dart 侧 buildDeinflectionTags 对齐的那一份',
-      );
-      expect(
-        src.contains('gd.trace = r.trace') ||
-            src.contains('gd.trace') && src.contains('it->second.trace'),
-        isTrue,
-        reason: '分组时必须把真实 trace 一起带上，否则永远只剩回落分支',
-      );
-    });
   });
 }
 
@@ -351,3 +318,7 @@ String _repoRoot() {
   }
   return dir.path;
 }
+
+/// 「从词条反建文档再投影」这条读回路径（查词历史 / 对端完整结果走它）。
+String _entriesPopupJson(DictionarySearchResult result) =>
+    LookupDocument.fromEntries(result.entries).toPopupJson();

@@ -12,9 +12,8 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 
 import '../ffi/fushidicts_ffi_bindings.dart';
-import '../language/language.dart'
-    show buildPopupJsonFromLookup, buildResultFromLookup;
 import '../language/transform_description_i18n.dart';
+import '../lookup/lookup_document.dart';
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
 import 'lookup_scheduler.dart';
@@ -1405,35 +1404,6 @@ class FushiDicts {
       release: () => bindings.release(handle),
       work: () => _BackgroundLookupClient.instance.submit(job),
     );
-  }
-
-  // ── popup JSON (single source of truth — same C++ as JNI) ───────
-  String lookupPopupJson(
-    String text, {
-    int maxResults = defaultMaxResults,
-    int? scanLength,
-    int maxTerms = 100,
-  }) {
-    final tp = text.toNativeUtf8(allocator: calloc);
-    try {
-      final ptr = _bindings!.lookupPopupJson(
-        _handle!,
-        tp,
-        maxResults,
-        scanLength ?? FushiDicts.scanLength,
-        maxTerms,
-      );
-      if (ptr == nullptr) return '[]';
-      try {
-        // 容错解码：词典 popupJson 数据可能含非法 UTF-8 字节（非标准编码导入的
-        // 词典），严格 toDartString 会抛 FormatException 让整个查词失败。
-        return _utf8OrEmpty(ptr);
-      } finally {
-        _bindings!.freeString(ptr);
-      }
-    } finally {
-      calloc.free(tp);
-    }
   }
 
   // ── tokenize（最长匹配分词，一次 FFI 切完整段） ────────────────────

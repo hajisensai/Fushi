@@ -8,8 +8,8 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 /// 与失效、缓存键、extra 编码的逐字节不变。真原生库上的端到端（后台结果 == 旧同步
 /// 路径、重载与在飞查询并发）在 background_tokenize_native_test.dart。
 
-/// 旧版 `buildLookupEntryExtra`（每条 glossary 整体 jsonEncode 一次）的原样拷贝，
-/// 作新实现逐字节对照的参照物。
+/// 词条 extra 的规范形（每条 glossary 整体 jsonEncode 一次），作词条投影逐字节
+/// 对照的参照物。
 String _referenceExtra(FushiLookupResult r, FushiGlossaryEntry g) {
   return jsonEncode({
     'definitionTags': g.definitionTags,
@@ -336,7 +336,7 @@ void main() {
     });
   });
 
-  group('buildLookupEntryExtra（每个词头只编码一次共用段）', () {
+  group('词条投影的 extra（每行只编码一次共用段）', () {
     test('与旧实现逐字节一致', () {
       final List<FushiLookupResult> samples = <FushiLookupResult>[
         _lookupResult(),
@@ -364,11 +364,7 @@ void main() {
         ),
       ];
       for (final FushiLookupResult r in samples) {
-        for (final FushiGlossaryEntry g in r.term.glossaries) {
-          expect(buildLookupEntryExtra(r, g), _referenceExtra(r, g));
-        }
-        final DictionarySearchResult built = buildResultFromLookup(
-          searchTerm: r.matched,
+        final LookupDocument built = buildLookupDocument(
           results: <FushiLookupResult>[r],
           maximumTerms: 10,
         );
@@ -378,7 +374,7 @@ void main() {
             for (final FushiGlossaryEntry g in r.term.glossaries)
               _referenceExtra(r, g),
           ],
-          reason: 'buildResultFromLookup 走的共用段路径与旧实现一致',
+          reason: '共用段拼接与整体编码逐字节一致',
         );
       }
     });

@@ -254,22 +254,29 @@ void main() {
 
         Set<String> resultDictionaries() {
           final DictionaryLookupFilters filters = repo.lookupFilters;
-          final DictionarySearchResult result = buildResultFromLookup(
-            searchTerm: 'test',
-            results: <FushiLookupResult>[
-              _lookup('test', <String>[
-                'JMdict',
-                'OALDPE',
-                '大辞林',
-                'wty-en-en',
-                'mixed-ja',
-                'local-pack',
-              ]),
-            ],
-            maximumTerms: 20,
-            dictionaryOrder: filters.termDictionaryOrder,
-            hiddenDictionaries: filters.hiddenDictionaryNames,
-          );
+          // 引擎按排除集在截断前剔除隐藏词典：结果行里只有可见词典的释义。
+          final Set<String> hidden = filters.hiddenDictionaryNames;
+          final DictionarySearchResult result =
+              DictionarySearchResult.ofDocument(
+                searchTerm: 'test',
+                document: buildLookupDocument(
+                  results: <FushiLookupResult>[
+                    _lookup('test', <String>[
+                      for (final String name in const <String>[
+                        'JMdict',
+                        'OALDPE',
+                        '大辞林',
+                        'wty-en-en',
+                        'mixed-ja',
+                        'local-pack',
+                      ])
+                        if (!hidden.contains(name)) name,
+                    ]),
+                  ],
+                  maximumTerms: 20,
+                  dictionaryOrder: filters.termDictionaryOrder,
+                ),
+              );
           return <String>{
             for (final DictionaryEntry e in result.entries) e.dictionaryName,
           };

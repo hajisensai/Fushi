@@ -76,16 +76,22 @@ void main() {
         final List<FushiLookupResult> full = engineResults(count: 200);
         final List<FushiLookupResult> capped = full.take(maxTerms).toList();
 
-        final DictionarySearchResult fromFull = buildResultFromLookup(
-          searchTerm: '図書館',
-          results: full,
-          maximumTerms: maxTerms,
-        );
-        final DictionarySearchResult fromCapped = buildResultFromLookup(
-          searchTerm: '図書館',
-          results: capped,
-          maximumTerms: maxTerms,
-        );
+        final DictionarySearchResult fromFull =
+            DictionarySearchResult.ofDocument(
+              searchTerm: '図書館',
+              document: buildLookupDocument(
+                results: full,
+                maximumTerms: maxTerms,
+              ),
+            );
+        final DictionarySearchResult fromCapped =
+            DictionarySearchResult.ofDocument(
+              searchTerm: '図書館',
+              document: buildLookupDocument(
+                results: capped,
+                maximumTerms: maxTerms,
+              ),
+            );
 
         expect(
           fromCapped.entries.length,
@@ -112,16 +118,14 @@ void main() {
       test('maxTerms=$maxTerms：popupJson 逐字节一致', () {
         final List<FushiLookupResult> full = engineResults(count: 200);
         expect(
-          buildPopupJsonFromLookup(
+          buildLookupDocument(
             results: full.take(maxTerms).toList(),
             maximumTerms: maxTerms,
-            hiddenDictionaries: const <String>{},
-          ),
-          buildPopupJsonFromLookup(
+          ).toPopupJson(),
+          buildLookupDocument(
             results: full,
             maximumTerms: maxTerms,
-            hiddenDictionaries: const <String>{},
-          ),
+          ).toPopupJson(),
         );
       });
     }
@@ -133,10 +137,12 @@ void main() {
       // 旧断言 `entries.length == 10` 其实是在断言 5 个词头——正是那条 bug 的本体
       // （引擎按词头发 10 条，Dart 只消费得下 5 条，另 5 条白解压且用户看不到）。
       // 现在 10 个结果 ↔ 10 条词头预算恰好对齐，BUG-1307 的前提比以前更紧。
-      final DictionarySearchResult r = buildResultFromLookup(
+      final DictionarySearchResult r = DictionarySearchResult.ofDocument(
         searchTerm: '図書館',
-        results: engineResults(count: 10),
-        maximumTerms: 10,
+        document: buildLookupDocument(
+          results: engineResults(count: 10),
+          maximumTerms: 10,
+        ),
       );
       final Set<String> headwords = r.entries
           .map((DictionaryEntry e) => '${e.word}\n${e.reading}')

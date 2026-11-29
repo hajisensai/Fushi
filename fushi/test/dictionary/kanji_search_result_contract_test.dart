@@ -125,7 +125,7 @@ void main() {
         bestLength: 1,
         scrollPosition: 7,
       );
-      termOnly.popupJson = '[{"term":"日"}]';
+      final String popupBefore = termOnly.popupJson;
 
       final DictionarySearchResult withKanji = termOnly.withKanjiResults(
         const <FushiKanjiResult>[
@@ -147,7 +147,7 @@ void main() {
       expect(withKanji.entries.single.word, '日');
       expect(withKanji.bestLength, 1);
       expect(withKanji.scrollPosition, 7);
-      expect(withKanji.popupJson, termOnly.popupJson);
+      expect(identical(withKanji.popupJson, popupBefore), isTrue);
       // Original unchanged (no kanji leaked onto it).
       expect(termOnly.kanjiResults, isEmpty);
     });

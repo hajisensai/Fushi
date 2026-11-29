@@ -40,9 +40,10 @@ class _FakeLookup
     fullLookupCount++;
     lastTerm = term;
     if (noMatch) return null;
-    final DictionarySearchResult r = DictionarySearchResult(searchTerm: term);
-    r.popupJson = '{"html":"<b>$term</b>"}';
-    return r;
+    return DictionarySearchResult(
+      searchTerm: term,
+      entries: <DictionaryEntry>[DictionaryEntry(word: term, meaning: 'm')],
+    );
   }
 
   @override

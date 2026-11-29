@@ -404,7 +404,7 @@ void main() {
         expect(response.statusCode, 200);
         expect(json['type'], 'dictionaryResult');
         expect(json['result'], isA<Map<String, dynamic>>());
-        expect(json['popupJson'], contains('remote-popup'));
+        expect(json['popupJson'], contains('remote meaning'));
         client.close();
       },
     );
@@ -561,7 +561,6 @@ class _FakeRemoteLookupService implements FushiRemoteLookupService {
         ),
       ],
     );
-    result.popupJson = '{"source":"remote-popup"}';
     return result;
   }
 

@@ -21,28 +21,25 @@ FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 }
 
-/// 造一条估算体积由 [popupJsonChars] 主导的搜索结果（估算 ≈ 2×chars）。
-DictionarySearchResult _bigSearchResult(String term, int popupJsonChars) {
-  final DictionarySearchResult result = DictionarySearchResult(
+/// 造一条估算体积由释义文本主导的搜索结果（[chars] 个字符 → 估算 ≈ 2×chars）。
+DictionarySearchResult _bigSearchResult(String term, int chars) {
+  return DictionarySearchResult(
     searchTerm: term,
-    entries: [DictionaryEntry(word: term, meaning: 'meaning')],
+    entries: [DictionaryEntry(word: term, meaning: 'j' * chars)],
     bestLength: term.length,
   );
-  result.popupJson = 'j' * popupJsonChars;
-  return result;
 }
 
 void main() {
   group('size estimators', () {
-    test('estimateDictionarySearchResultBytes counts popupJson at 2 bytes '
+    test('estimateDictionarySearchResultBytes counts text at 2 bytes '
         'per UTF-16 code unit', () {
-      final DictionarySearchResult without = _bigSearchResult('猫', 0)
-        ..popupJson = null;
+      final DictionarySearchResult without = _bigSearchResult('猫', 0);
       final DictionarySearchResult with100k = _bigSearchResult('猫', 100000);
       final int delta =
           estimateDictionarySearchResultBytes(with100k) -
           estimateDictionarySearchResultBytes(without);
-      expect(delta, 200000, reason: 'popupJson 是缓存大头，必须按 UTF-16 每字符 2 字节精确计入');
+      expect(delta, 200000, reason: '释义文本是缓存大头，必须按 UTF-16 每字符 2 字节精确计入');
       expect(
         estimateDictionarySearchResultBytes(with100k),
         greaterThanOrEqualTo(200000),
@@ -89,7 +86,7 @@ void main() {
       await db.close();
     });
 
-    // 低内存上限 8MB；每条 popupJson 3M 字符 → 估算 ≈ 6MB：单条可驻留，
+    // 低内存上限 8MB；每条释义 3M 字符 → 估算 ≈ 6MB：单条可驻留，
     // 两条 12MB 必超限 → 最旧的被淘汰。
     const int bigChars = 3 * 1000 * 1000;
 

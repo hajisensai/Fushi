@@ -371,9 +371,8 @@ void _backgroundLookupGroup() {
       kanjiPaths: <String>[kanjiDict],
     );
 
-    /// 旧实现（app_model 的 UI isolate 同步路径）的原样复刻：同步 lookup → 汉字桶 →
-    /// buildResultFromLookup → buildPopupJsonFromLookup → withKanjiResults；没有词条
-    /// 时退成纯汉字结果。
+    /// 同步参照：当前 isolate 上同步 lookup（同一排除集）→ 汉字桶 →
+    /// [buildLookupDocument]。后台 isolate 跑的是同一个构建器，结果必须逐字段相同。
     DictionarySearchResult? syncReference(FushiLookupRequest r) {
       final List<FushiKanjiResult> kanji = r.includeKanji
           ? FushiDicts.instance.queryKanji(r.text)
@@ -382,29 +381,20 @@ void _backgroundLookupGroup() {
         r.text,
         maxResults: r.maxResults,
         scanLength: r.scanLength,
+        excludedDictionaries: r.hiddenDictionaries,
       );
-      DictionarySearchResult? result;
-      if (ffi.isNotEmpty) {
-        result = buildResultFromLookup(
-          searchTerm: r.text,
-          results: ffi,
-          maximumTerms: r.maxResults,
-          dictionaryOrder: r.dictionaryOrder,
-          hiddenDictionaries: r.hiddenDictionaries,
-        );
-        result.popupJson = buildPopupJsonFromLookup(
-          results: ffi,
-          maximumTerms: r.maxResults,
-          hiddenDictionaries: r.hiddenDictionaries,
-          dictionaryOrder: r.dictionaryOrder,
-        );
-        result = result.withKanjiResults(kanji);
-      }
-      if (result != null && result.entries.isNotEmpty) return result;
-      if (kanji.isNotEmpty) {
-        return DictionarySearchResult(searchTerm: r.text, kanjiResults: kanji);
-      }
-      return null;
+      final LookupDocument document = buildLookupDocument(
+        results: ffi,
+        maximumTerms: r.maxResults,
+        dictionaryOrder: r.dictionaryOrder,
+        kanji: kanji,
+      );
+      return document.isEmpty
+          ? null
+          : DictionarySearchResult.ofDocument(
+              searchTerm: r.text,
+              document: document,
+            );
     }
 
     void expectSameResult(
@@ -598,12 +588,9 @@ void _backgroundLookupGroup() {
         );
         final DictionarySearchResult? expected = sync.isEmpty
             ? null
-            : buildResultFromLookup(
+            : DictionarySearchResult.ofDocument(
                 searchTerm: request.text,
-                results: sync,
-                maximumTerms: 10,
-                dictionaryOrder: const <String>[],
-                hiddenDictionaries: const <String>{},
+                document: buildLookupDocument(results: sync, maximumTerms: 10),
               );
         expect(
           outcome.result?.entries.map((e) => e.word).toList() ?? <String>[],
@@ -647,11 +634,7 @@ void _backgroundLookupGroup() {
           }
           expect(
             outcome.popupJson,
-            buildPopupJsonFromLookup(
-              results: ffi,
-              maximumTerms: 10,
-              hiddenDictionaries: hidden,
-            ),
+            buildLookupDocument(results: ffi, maximumTerms: 10).toPopupJson(),
             reason: text,
           );
           int best = 0;

@@ -932,9 +932,9 @@ void DictionaryQuery::enrich_pitch(TermResult& term, const QueryScope& scope) co
     // notation once per entry, and the consumer renders it once per element:
     // `[/spəʊk/][/spəʊk/]` on the Anki card, two identical rows in the popup.
     //
-    // The three downstream dedups cannot help — Dart `buildPopupJsonFromLookup`
-    // (pKey), the native popup_json mirror and popup.js
-    // `mergeIdenticalPitchGroups` all key on the WHOLE entry (dict name +
+    // The downstream dedups cannot help — Dart `buildLookupDocument` (pitch
+    // fingerprint) and popup.js
+    // `mergeIdenticalPitchGroups` both key on the WHOLE entry (dict name +
     // positions + patterns + transcriptions), so a single entry carrying a
     // duplicate inside itself is seen once and kept whole. Deduping has to
     // happen here, where the flattening happens.

@@ -39,7 +39,7 @@ class _TaggedServices
     required int maximumTerms,
   }) async {
     _served.add('$tag:lookup');
-    return DictionarySearchResult(searchTerm: term)..popupJson = '{}';
+    return DictionarySearchResult(searchTerm: term);
   }
 
   @override

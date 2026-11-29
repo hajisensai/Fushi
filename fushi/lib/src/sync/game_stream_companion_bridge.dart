@@ -204,9 +204,11 @@ class GameStreamCompanionState extends GameStreamCompanionHostMessage {
 }
 
 /// The current lookup result, sent only when it changes. [resultJson] is
-/// `DictionarySearchResult.toJson()`; [popupJson] and [dictionaryStyles] are
-/// the host-rendered entries and the host's dictionary CSS, which
-/// `toJson()` leaves out. A null [resultJson] clears the panel.
+/// `DictionarySearchResult.toJson()`; [dictionaryStyles] is the host's
+/// dictionary CSS, which `toJson()` leaves out. [popupJson] (the host-rendered
+/// entries) stays on the wire for older companions; current ones rebuild the
+/// document from [resultJson] and ignore it. A null [resultJson] clears the
+/// panel.
 class GameStreamCompanionResult extends GameStreamCompanionHostMessage {
   const GameStreamCompanionResult({
     required this.revision,

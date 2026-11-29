@@ -2221,7 +2221,9 @@ int estimateDictionaryPopupCacheEntryBytes(DictionaryPopupCacheEntry entry) =>
 /// 粗估一条 [DictionarySearchResult] 的常驻字节数。大头是 [popupJson]
 /// （实测 54-231KB）与各 entry 的 meaning JSON。
 int estimateDictionarySearchResultBytes(DictionarySearchResult result) {
-  int chars = result.searchTerm.length + (result.popupJson?.length ?? 0);
+  int chars =
+      result.searchTerm.length +
+      (result.document.popupJsonIfBuilt?.length ?? 0);
   int overhead = _kObjectOverheadBytes;
   for (final DictionaryEntry entry in result.entries) {
     chars +=

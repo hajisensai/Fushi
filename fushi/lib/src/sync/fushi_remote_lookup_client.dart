@@ -229,7 +229,8 @@ class FushiRemoteLookupClient {
     final DictionarySearchResult result = _parseDictionaryResult(
       Map<String, dynamic>.from(resultJson),
     );
-    result.popupJson = json['popupJson']?.toString();
+    // 弹窗 JSON 不取 host 随附的那份：文档由 result 的词条反建（唯一的反序列化入口），
+    // 弹窗投影在本端按本端界面语言生成。
     // BUG-3612：结果在本端渲染 / 导出，随附 host 的词典样式，弹窗按结果判断用哪份
     // （老 host 不认 `stylesRevision` 时为 null，弹窗照旧用本机样式）。
     if (_trackDictionaryStyles) {

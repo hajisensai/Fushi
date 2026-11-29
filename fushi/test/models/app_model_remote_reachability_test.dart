@@ -67,15 +67,9 @@ void main() {
 
   DictionarySearchResult resultOf(String dict, String side) {
     final List<FushiLookupResult> rows = <FushiLookupResult>[row(dict, side)];
-    final DictionarySearchResult result = buildResultFromLookup(
+    final DictionarySearchResult result = DictionarySearchResult.ofDocument(
       searchTerm: term,
-      results: rows,
-      maximumTerms: maxTerms,
-    );
-    result.popupJson = buildPopupJsonFromLookup(
-      results: rows,
-      maximumTerms: maxTerms,
-      hiddenDictionaries: const <String>{},
+      document: buildLookupDocument(results: rows, maximumTerms: maxTerms),
     );
     return result;
   }

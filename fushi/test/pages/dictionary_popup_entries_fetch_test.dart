@@ -15,7 +15,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// ②③ 用 node 真执行生成的脚本（无 node 时 skip）。
 void main() {
   DictionarySearchResult resultWithMarker(String marker) =>
-      DictionarySearchResult(searchTerm: 'x')..popupJson = '[{"w":"$marker"}]';
+      DictionarySearchResult(
+        searchTerm: 'x',
+        entries: <DictionaryEntry>[DictionaryEntry(word: marker, meaning: 'm')],
+      );
 
   String script({
     required int token,
@@ -58,7 +61,6 @@ void main() {
     final String literal = buildPopupEntriesJs(r, pending: true);
     expect(literal, contains('INLINE_MARKER'));
     expect(literal, contains('window.lookupPending = true;'));
-    expect(popupEntriesJsonOf(r), r.popupJson);
     expect(kPopupEntriesFetchMinChars, greaterThan(0));
   });
 

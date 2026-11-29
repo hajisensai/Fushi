@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
-/// 本机 + 服务器查词结果合并（[mergeDictionarySearchResults]）。两边的输入都用真实的
-/// 结果构建器（[buildResultFromLookup] / [buildPopupJsonFromLookup]）产出，守的是
-/// 与引擎产物同形的合并。
+/// 本机 + 服务器查词结果合并（[mergeDictionarySearchResults] → [mergeLookupDocuments]）。
+/// 两边的输入都用真实的结果构建器（[buildLookupDocument]）产出，守的是与引擎产物
+/// 同形的合并；词条与弹窗 JSON 都是合并后那一份文档的投影。
 void main() {
   FushiLookupResult row({
     required String expression,
@@ -50,24 +50,19 @@ void main() {
     List<String> order = const <String>[],
     Map<String, String>? styles,
   }) {
-    final DictionarySearchResult result = buildResultFromLookup(
+    return DictionarySearchResult.ofDocument(
       searchTerm: '食べる',
-      results: rows,
-      maximumTerms: maximumTerms,
-      dictionaryOrder: order,
+      document: buildLookupDocument(
+        results: rows,
+        maximumTerms: maximumTerms,
+        dictionaryOrder: order,
+      ),
+      remoteDictionaryStyles: styles,
     );
-    result.popupJson = buildPopupJsonFromLookup(
-      results: rows,
-      maximumTerms: maximumTerms,
-      hiddenDictionaries: const <String>{},
-      dictionaryOrder: order,
-    );
-    result.remoteDictionaryStyles = styles;
-    return result;
   }
 
   List<Map<String, dynamic>> popup(DictionarySearchResult r) =>
-      (jsonDecode(r.popupJson!) as List<dynamic>).cast<Map<String, dynamic>>();
+      (jsonDecode(r.popupJson) as List<dynamic>).cast<Map<String, dynamic>>();
 
   List<String> glossaryDicts(Map<String, dynamic> group) => <String>[
     for (final dynamic g in group['glossaries'] as List<dynamic>)
@@ -104,7 +99,16 @@ void main() {
       expect(identical(merge(local: only), only), isTrue);
       // 只有服务器那份：副本，释义带 remote 标记，词条原样。
       final DictionarySearchResult remoteOnly = merge(remote: only);
-      expect(identical(remoteOnly.entries, only.entries), isTrue);
+      expect(
+        <String>[
+          for (final DictionaryEntry e in remoteOnly.entries)
+            '${e.dictionaryName}|${e.word}|${e.reading}|${e.meaning}|${e.extra}',
+        ],
+        <String>[
+          for (final DictionaryEntry e in only.entries)
+            '${e.dictionaryName}|${e.word}|${e.reading}|${e.meaning}|${e.extra}',
+        ],
+      );
       expect(
         popup(remoteOnly).single['glossaries'].every(
           (dynamic g) => (g as Map<String, dynamic>)['remote'] == true,
@@ -498,9 +502,7 @@ void main() {
       expect(identical(marked.remoteDictionaryStyles, remoteStyles), isTrue);
     });
 
-    test('popupJson 坏掉退化成拼接；服务器不带样式', () async {
-      final DictionarySearchResult broken = localSide()..popupJson = '{oops';
-      await expectSame(local: broken, remote: remoteSide());
+    test('服务器不带样式', () async {
       await expectSame(
         local: localSide(),
         remote: side(<FushiLookupResult>[
@@ -523,55 +525,7 @@ void main() {
     });
   });
 
-  group('popupJson 坏掉时退化成不去重的拼接，绝不抛', () {
-    for (final String bad in <String>['{not json', '{"a":1}', '[1]', '[{}]']) {
-      test(bad, () {
-        final DictionarySearchResult local = side(<FushiLookupResult>[
-          row(expression: '食べる', reading: 'たべる', dicts: <String>['Jitendex']),
-        ]);
-        final DictionarySearchResult remote = side(<FushiLookupResult>[
-          row(
-            expression: '食べる',
-            reading: 'たべる',
-            dicts: <String>['Jitendex', '大辞林'],
-          ),
-        ])..popupJson = bad;
-        final DictionarySearchResult merged = merge(
-          local: local,
-          remote: remote,
-          localNames: const <String>{'Jitendex'},
-        );
-        expect(merged.popupJson, isNull);
-        expect(
-          merged.entries.map((DictionaryEntry e) => e.dictionaryName).toList(),
-          <String>['Jitendex', '大辞林', 'Jitendex'],
-        );
-      });
-    }
-
-    test('一边 popupJson 为 null：词条照常合并，popupJson 为 null', () {
-      final DictionarySearchResult local = side(<FushiLookupResult>[
-        row(expression: '食べる', reading: 'たべる', dicts: <String>['Jitendex']),
-      ]);
-      final DictionarySearchResult remote = side(<FushiLookupResult>[
-        row(
-          expression: '食べる',
-          reading: 'たべる',
-          dicts: <String>['Jitendex', '大辞林'],
-        ),
-      ])..popupJson = null;
-      final DictionarySearchResult merged = merge(
-        local: local,
-        remote: remote,
-        localNames: const <String>{'Jitendex'},
-      );
-      expect(merged.popupJson, isNull);
-      expect(
-        merged.entries.map((DictionaryEntry e) => e.dictionaryName).toList(),
-        <String>['大辞林', 'Jitendex'],
-      );
-    });
-
+  group('从词条反建的文档（历史 / 对端完整结果）照常合并，绝不抛', () {
     test('词条 extra 坏掉不影响合并', () {
       final DictionarySearchResult local = DictionarySearchResult(
         searchTerm: '食べる',
@@ -602,7 +556,8 @@ void main() {
         merged.entries.map((DictionaryEntry e) => e.dictionaryName).toList(),
         <String>['S', 'L'],
       );
-      expect(merged.entries.last.extra, '{oops');
+      // 弹窗 JSON 从同一份合并文档投影：两本词典都在，服务器那条带标记。
+      expect(glossaryDicts(popup(merged).single), <String>['S', 'L']);
     });
   });
 
@@ -658,7 +613,7 @@ void main() {
           dicts: <String>['大辞林'],
         ),
       ]);
-      final String remoteBefore = remote.popupJson!;
+      final String remoteBefore = remote.popupJson;
       final DictionarySearchResult merged = merge(local: local, remote: remote);
       final Map<String, dynamic> serverGroup = popup(
         merged,
@@ -670,7 +625,7 @@ void main() {
       expect(remote.popupJson, remoteBefore);
     });
 
-    test('popupJson 为 null 时只有服务器那份原样返回', () {
+    test('从词条反建的服务器结果同样打标记', () {
       final DictionarySearchResult remote = DictionarySearchResult(
         searchTerm: '食べる',
         entries: <DictionaryEntry>[
@@ -683,10 +638,14 @@ void main() {
           ),
         ],
       );
+      final DictionarySearchResult marked = markRemoteDictionarySearchResult(
+        remote,
+      );
       expect(
-        identical(markRemoteDictionarySearchResult(remote), remote),
+        (popup(marked).single['glossaries'] as List<dynamic>).single['remote'],
         isTrue,
       );
+      expect(identical(marked.entries, remote.entries), isTrue);
     });
   });
 }

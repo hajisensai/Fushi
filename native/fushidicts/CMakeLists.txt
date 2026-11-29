@@ -94,7 +94,6 @@ add_library(fushidicts STATIC
     fushidicts_src/deinflector.cpp
     fushidicts_src/query.cpp
     fushidicts_src/lookup.cpp
-    fushidicts_src/popup_json.cpp
     fushidicts_src/tokenize.cpp
     fushidicts_src/util/redirect_glossary.cpp
 )

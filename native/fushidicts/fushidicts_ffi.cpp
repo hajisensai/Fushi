@@ -18,7 +18,6 @@
 #include "fushidicts/importer.hpp"
 #include "fushidicts/lookup.hpp"
 #include "fushidicts/query.hpp"
-#include "fushidicts/popup_json.hpp"
 #include "fushidicts/tokenize.hpp"
 #include "fushidicts/upgrade.hpp"
 #include <utf8.h>
@@ -1114,23 +1113,6 @@ void fushidicts_free_media(FfiMediaFile* r) {
   ffi_guard_void("fushidicts_free_media", [&]() {
     if (!r) return;
     free(r->data);
-  });
-}
-
-// ── popup JSON (single source of truth for both FFI and JNI) ───────
-
-FUSHI_EXPORT
-char* fushidicts_lookup_popup_json(void* handle, const char* text,
-                                   int32_t max_results, int32_t scan_length,
-                                   int32_t max_terms) {
-  return ffi_guard("fushidicts_lookup_popup_json", [&]() -> char* {
-    auto* h = static_cast<FushidictsHandle*>(handle);
-    std::shared_lock lock(h->rw);
-    Lookup lookup(h->query, h->deinflector);
-    auto results = lookup.lookup(text, max_results,
-                                 static_cast<size_t>(scan_length));
-    std::string json = build_popup_json(results, max_terms);
-    return dup(json);
   });
 }
 
