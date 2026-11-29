@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 /// WebUI「词典」页的 admin 端点：导入（zip 正文）/ 列出 / 排序 / 隐藏 / 删除 / 试查。
 /// 引擎没加载（测试里不起 host）时导入删除照样落 DB 与资源目录，试查报 409。
@@ -132,11 +133,7 @@ void main() {
         Uri.parse('http://localhost/api/admin/$path'),
         body: body is String ? body : (body == null ? null : jsonEncode(body)),
       );
-      final shelf.Response? r = await dicts.route(
-        method,
-        '/${req.url.path}',
-        req,
-      );
+      final shelf.Response? r = await routeAdminGroup(dicts.register, req);
       expect(r, isNotNull, reason: '$method $path not routed');
       return (
         status: r!.statusCode,
@@ -303,11 +300,7 @@ void main() {
         Uri.parse('http://localhost/api/admin/dictionaries'),
         body: 'zip',
       );
-      final shelf.Response? r = await real.route(
-        'PUT',
-        '/api/admin/dictionaries',
-        req,
-      );
+      final shelf.Response? r = await routeAdminGroup(real.register, req);
       expect(r!.statusCode, 409);
       expect(await r.readAsString(), contains('dictionary engine unavailable'));
     });

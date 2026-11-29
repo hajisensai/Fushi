@@ -257,7 +257,10 @@ class CtlRoute {
         try {
           params[seg.substring(1)] = Uri.decodeComponent(parts[i]);
         } on ArgumentError {
-          // 坏的百分号转义：这一段不是任何 id，当没匹配上。
+          // 坏的百分号转义（`%zz`）：这一段不是任何 id，当没匹配上。
+          return null;
+        } on FormatException {
+          // 转义出来的字节不是 UTF-8（`%E0`）：同上。
           return null;
         }
       } else if (seg != parts[i]) {

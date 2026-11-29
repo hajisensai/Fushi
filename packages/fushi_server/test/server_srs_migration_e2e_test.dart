@@ -18,6 +18,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 /// 夹具里有笔记与复习的 profile（native 测试常量 `P`）。
 const String kMain = '0193a1b2-0000-7000-8000-00000000beef';
@@ -178,9 +179,8 @@ void main() {
       String path, [
       Object? body,
     ]) async {
-      final shelf.Response r = (await ctl.route(
-        method,
-        path,
+      final shelf.Response r = (await routeAdminGroup(
+        ctl.register,
         shelf.Request(
           method,
           Uri.parse('http://localhost$path'),

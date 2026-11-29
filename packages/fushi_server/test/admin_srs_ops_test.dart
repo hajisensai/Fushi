@@ -25,6 +25,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -92,7 +93,7 @@ void main() {
     beforeSrsPut = null;
     invoker = OpInvoker(
       buildServerAdminOpCatalog(
-        () => (shelf.Request r) async {
+        () => shelfAdminInvoke((shelf.Request r) async {
           requests.add('${r.method} /${r.url.path}');
           final Future<void> Function()? hook = beforeSrsPut;
           if (hook != null &&
@@ -102,7 +103,7 @@ void main() {
             await hook();
           }
           return api.handle(r);
-        },
+        }),
       ),
     );
   });

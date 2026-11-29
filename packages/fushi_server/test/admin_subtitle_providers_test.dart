@@ -35,6 +35,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 /// 在线字幕来源的设置入口（WebUI「设置」页 / `PUT /api/admin/settings` /
 /// `ctl settings`）：写与 app 同名的偏好键；key / 密码永不回显；留空 = 不改、
@@ -326,22 +327,18 @@ void main() {
     setUp(() async {
       await buildAdmin();
       forwarded = <String>[];
-      route =
-          buildServerAdminOps(
-            () => (shelf.Request request) async {
-              forwarded.add(await request.readAsString());
-              return api.handle(
-                shelf.Request(
-                  request.method,
-                  request.requestedUri,
-                  body: forwarded.last,
-                ),
-              );
-            },
-          ).routes.firstWhere(
-            (CtlRoute r) =>
-                r.method == 'PUT' && r.pattern == '/api/admin/settings',
+      route = buildServerAdminOps(
+        () => shelfAdminInvoke((shelf.Request request) async {
+          forwarded.add(await request.readAsString());
+          return api.handle(
+            shelf.Request(
+              request.method,
+              request.requestedUri,
+              body: forwarded.last,
+            ),
           );
+        }),
+      ).firstWhere((FushiOp op) => op.id == 'server.settings.set').route;
     });
 
     Future<Object?> invoke(Map<String, Object?> body) => route.handler(

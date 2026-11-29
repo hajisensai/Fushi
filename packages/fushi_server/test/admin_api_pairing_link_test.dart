@@ -133,7 +133,7 @@ void main() {
     return confirmCode;
   }
 
-  Future<shelf.Response> createLink() => api.invoke(
+  Future<shelf.Response> createLink() => api.handle(
     shelf.Request('POST', Uri.parse('http://localhost/api/admin/pairing/link')),
   );
 

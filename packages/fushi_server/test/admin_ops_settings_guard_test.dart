@@ -2,13 +2,16 @@
 // `/api/admin/settings` 同一个端点还收凭据（TMDB / AI / qBittorrent 的 key 与密码）和
 // 要重启的项（端口、监听地址…）。
 //
-// 两道闸：模型实际走的 [OpInvoker] 先按操作声明的参数拒掉未声明的键（`未知参数`），
-// 路由 handler 再按白名单兜底（直接调 handler、绕过目录校验时也不转发）。声明的参数
-// 必须与白名单逐项一致，否则两道闸会悄悄分叉。
+// 一道闸：操作的参数表。模型给的参数先按声明校验（未声明的键 400 `未知参数`），交给
+// 整份设置端点的只有声明过的参数（[OpArgs.declaredValues]）——没有第二份白名单，
+// 也就没有两份悄悄分叉的可能。声明的参数必须与 [kServerAgentSettingKeys] 逐项一致。
+import 'dart:convert';
+
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kSecret = 'agent-guard-secret-value';
 
@@ -18,21 +21,15 @@ void main() {
 
   setUp(() {
     forwarded = <String>[];
-    route =
-        buildServerAdminOps(
-          () => (shelf.Request request) async {
-            forwarded.add(await request.readAsString());
-            return shelf.Response.ok(
-              '{}',
-              headers: const <String, String>{
-                'Content-Type': 'application/json',
-              },
-            );
-          },
-        ).routes.firstWhere(
-          (CtlRoute r) =>
-              r.method == 'PUT' && r.pattern == '/api/admin/settings',
+    route = buildServerAdminOps(
+      () => shelfAdminInvoke((shelf.Request request) async {
+        forwarded.add(await request.readAsString());
+        return shelf.Response.ok(
+          '{}',
+          headers: const <String, String>{'Content-Type': 'application/json'},
         );
+      }),
+    ).firstWhere((FushiOp op) => op.id == 'server.settings.set').route;
   });
 
   Future<Object?> invoke(Map<String, Object?> body) => route.handler(
@@ -77,13 +74,13 @@ void main() {
   test('模型经 OpInvoker 调用：凭据 / 要重启的项 400、不转发', () async {
     final OpInvoker invoker = OpInvoker(
       buildServerAdminOpCatalog(
-        () => (shelf.Request request) async {
+        () => shelfAdminInvoke((shelf.Request request) async {
           forwarded.add(await request.readAsString());
           return shelf.Response.ok(
             '{}',
             headers: const <String, String>{'Content-Type': 'application/json'},
           );
-        },
+        }),
       ),
     );
     for (final Map<String, Object?> args in <Map<String, Object?>>[
@@ -116,24 +113,22 @@ void main() {
   });
 
   test('server.settings.set 声明的参数与白名单逐项一致', () {
-    final OpDescription description =
-        buildServerAdminOps(
-          () =>
-              (shelf.Request request) async => shelf.Response.ok('{}'),
-        ).descriptions.firstWhere(
-          (OpDescription d) => d.id == 'server.settings.set',
-        );
     expect(
-      description.params.map((OpParam p) => p.name).toSet(),
+      ServerOps.settingsSet.params.map((OpParam p) => p.name).toSet(),
       kServerAgentSettingKeys.toSet(),
     );
   });
 
-  test('白名单里的每一项照常转发', () async {
-    for (final String key in kServerAgentSettingKeys) {
+  test('白名单里的每一项照常交给设置端点，且只交声明过的键', () async {
+    for (final OpParam param in ServerOps.settingsSet.params) {
       forwarded.clear();
-      await invoke(<String, Object?>{key: 'x'});
-      expect(forwarded, hasLength(1), reason: key);
+      await invoke(<String, Object?>{
+        param.name: param.type == OpParamType.boolean ? true : 'x',
+      });
+      expect(forwarded, hasLength(1), reason: param.name);
+      expect((jsonDecode(forwarded.single) as Map).keys, <String>[
+        param.name,
+      ], reason: param.name);
     }
   });
 }
