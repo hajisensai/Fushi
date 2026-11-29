@@ -1955,6 +1955,8 @@ class AppModel
       uninstallCollectionsSyncWatcher,
       label: 'collectionsSyncWatcher',
     );
+    // 媒体源偏好读的是「当前这一代连接」：引用随代登记，测试 seam 与生产同一处接上。
+    _attachMediaSourceDatabase(session);
     return session;
   }
 
@@ -6631,7 +6633,6 @@ class AppModel
       // 本地音频库补内容身份 + 收掉内容相同的重复登记（拍板 pr3481）：要扫库，
       // 后台跑，不挡启动；只在主进程跑（弹窗进程不改登记）。
       unawaited(_normalizeLocalAudioLibrariesQuietly());
-      _attachMediaSourceDatabase(session);
       final readerSettings = ReaderSettings(_database);
       await readerSettings.initialise();
       // TODO-1393 self-heal: recover custom-font entries whose stored absolute
@@ -7163,7 +7164,6 @@ class AppModel
       // 与词典引擎里那份英文 transforms JSON 无关，所以放在引擎初始化之后也没问题。
       unawaited(applyTransformDescriptionLocale(appLocale.toLanguageTag()));
       populateMediaTypes();
-      _attachMediaSourceDatabase(session);
       populateMediaSources();
       populateDictionaryFormats();
       populateEnhancements();
