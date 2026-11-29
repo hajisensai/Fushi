@@ -354,12 +354,12 @@ void main() {
     expect(code, isNot(contains('_rebuildDictPathsCacheAsync());')));
 
     final String migrateBody = maskCommentsAndStrings(
-      methodBody(src, 'void _migrateDictionaryTypes() {'),
+      methodBody(src, 'Future<void> _migrateDictionaryTypes() async {'),
     );
     expect(
       migrateBody,
       contains('_dictResources.isReady('),
-      reason: '类型自愈只能同步读已证明物化的目录',
+      reason: '类型自愈只探已证明物化的目录',
     );
   });
 
