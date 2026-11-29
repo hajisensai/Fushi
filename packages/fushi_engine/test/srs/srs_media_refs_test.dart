@@ -134,4 +134,42 @@ void main() {
     final String cardId = (await s.cardsOfNote(n)).first.id;
     expect((await s.renderCard(cardId))!.mediaAliases, aliases);
   });
+
+  test('模板 / CSS 里按内容寻址的本机名（导入改写后的静态引用，BUG-5629）：进同步引用集与内核活引用', () async {
+    final SrsDbStore s = await open();
+    final String font = '${'b' * 40}.woff2';
+    final String script = '${'c' * 40}.js';
+    final String notMedia = '${'d' * 40}.png?v=1';
+    final SrsNoteTypeView before = (await s.noteType(s.lapisNoteTypeId))!;
+    await s.editFields(
+      SrsEntityKind.noteType,
+      s.lapisNoteTypeId,
+      <String, Object?>{
+        SrsFieldKeys.css:
+            '${before.css}\n@font-face { src: url("$font"); }'
+            '.x { background: url($notMedia); }',
+      },
+    );
+    final SrsTemplateDef tpl = before.templates.first;
+    await s.editFields(
+      SrsEntityKind.noteType,
+      s.lapisNoteTypeId,
+      <String, Object?>{
+        SrsFieldKeys.templateDef(tpl.id): SrsTemplateDef(
+          id: tpl.id,
+          name: tpl.name,
+          ord: tpl.ord,
+          front: '${tpl.front}<script src="$script"></script>',
+          back: tpl.back,
+          ankiNum: tpl.ankiNum,
+        ).toValue(),
+      },
+    );
+    final Set<String> refs = await srsReferencedMedia(s);
+    expect(refs, containsAll(<String>[font, script]));
+    expect(refs.where((String n) => n.startsWith('d' * 40)), isEmpty);
+    final Set<String> live = await s.liveMediaRefs(aliveAfterMs: 0);
+    expect(live, containsAll(<String>[font, script]));
+    expect(live.where((String n) => n.startsWith('d' * 40)), isEmpty);
+  });
 }

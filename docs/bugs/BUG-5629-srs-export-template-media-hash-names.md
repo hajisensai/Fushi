@@ -1,0 +1,13 @@
+## BUG-5629 · 导出到 Anki 的模板 / CSS 媒体是哈希名：Anki「检查媒体」把它们列成未使用，删了牌组就坏；CSS 里只剩哈希名的文件根本不进包
+- **报告**：2026-11-28（BUG-5618 的后续审查：导出不把模板里已改成内容名的静态引用改回原名）
+- **真实性**：✅ 真 bug（`7fe13a9b38` 行号）。Anki 侧已核对 rslib：`media/check.rs` `UnusedAndMissingFiles::new` 只在 `!file.starts_with('_') && !references.contains_key(&file)` 时算未使用，引用只从笔记字段收（`check_media_references`），模板 / CSS 不扫；Anki 导出也只带模板 / CSS 里下划线开头的文件（`notetype/mod.rs` `gather_media_names` → `text.rs` `extract_underscored_references` / `extract_underscored_css_imports`）。Fushi 侧三层：
+  - 导入把模板 / CSS 的静态引用改写成按内容寻址的本机名（`packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart:693` `_withMedia` → `srsRewriteMediaRefs`，模板 `:1017` / `:1023`、CSS `:1072`），原名除脚本模板的运行时别名（BUG-5618）外不记任何地方；
+  - 导出按本机名写模板 / CSS 与包内文件名（`packages/fushi_engine/lib/srs/apkg/srs_apkg_export.dart:854-869`，`'css': t.css`），`_x.png` 变成 `<sha1>.png`，Anki「检查媒体」列为未使用；
+  - 静态扫描只认下划线开头的名字（`packages/fushi_engine/lib/srs/apkg/srs_apkg_common.dart:99` `_staticRef`，内核 `native/fushi_fsrs/src/card_cache.rs:974` `media_refs_with_static` 同口径）：导入改写后的 `url("<sha1>.woff2")` 谁都看不见——导出不带这个文件、媒体同步不上传 / 下载、媒体回收不当它是活引用。另外导入只认下划线开头的静态名，CSS 里 `url(bg.png)` 这种不以下划线开头的引用既不存也不改写，卡面找不到文件。
+- **[x] ① 已修复** —
+  - 导入：模板 / CSS 的静态引用另认「引号 / 左括号后面、包里确有其文件」的任意名字（`srsStaticMediaTokensIn`，`srsRewriteMediaRefs(anyStatic: true)`）；凡改了名、且导入后这个笔记类型的模板 / CSS 确实引用着的，原名 → 本机名记进同一张 `mediaAliases` 表（不新增键，不改线格式）。写正文时就是来源的全部静态引用；不写正文（本机较新 / 从不更新）时只记本机正文里仍在用的、不另存媒体。超上限时静态的先占位（`SrsMediaAliases.fromMap(first:)`），挤掉的是脚本模板的运行时猜测。
+  - 导出：模板 / CSS 引用的本机文件依次取别名表里的原名（不以下划线开头的补 `_`）、本机名本身（已是 `_` 开头）、`_<本机名>`；被内容不同的文件占了就退到下一个、再退到 `_<k>_<本机名>`；模板 / CSS 里的引用按同一张表改写。字段引用不动（Anki 数字段引用）。运行时别名先占原名（脚本拼的名字改不了），静态引用让位、改写。只改本机读得到文件的引用，`{{字段}}` 占位与放进引号 / `url()` 不安全的名字不动。
+  - 静态扫描（Dart `_staticRef` 与内核 `media_refs_with_static` 一致）另认按内容寻址的本机名（40 位小写十六进制 + 可选扩展名，后面紧跟引号 / 右括号 / 空白或结尾）：旧装机的 CSS 字体照样进导出、同步与回收的活引用。
+  - 旧装机（本修复以前导入、没有别名）：导出时模板 / CSS 媒体是 `_<sha1>.<ext>`（检查媒体不再列成未使用，但不是原名）；重新导入一次同一个包就补上原名（任何更新策略下都会补，见上）。Fushi 里建的笔记类型同样按 `_<本机名>` 导出。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/srs/apkg/srs_apkg_export_template_media_names_test.dart`（原名 + 引用恢复、不以 `_` 开头的补 `_`、往返稳定、无别名时 `_<本机名>`、旧装机重导补别名、本机正文不再引用的不记、同名不同内容、同内容两个原名、字段引用不动、超上限静态优先；合成夹具）；`srs_apkg_import_media_aliases_test.dart`（非脚本模板只记静态引用）；`packages/fushi_srs/test/media_aliases_test.dart`（`fromMap(first:)`）；`srs_media_refs_test.dart` 与内核 `media_gc.rs` `the_static_scan_matches_the_dart_pattern`（内容名静态引用）。
+- **备注**：原名含空白、引号、括号、`%&<>[]{}#?\` 的不按原名导出（引用里要转义，改写不转义），退到 `_<本机名>`。

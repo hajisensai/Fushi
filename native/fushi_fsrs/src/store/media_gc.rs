@@ -537,6 +537,18 @@ mod tests {
             refs("<img src=\"_s.png\">[sound:t.mp3]"),
             ["_s.png", "t.mp3", "_s.png"]
         );
+        // 按内容寻址的本机名（导入改写过的模板 / CSS 引用，BUG-5629）：40 位小写十六进制、可带 1–10 位扩展名，
+        // 后面紧跟引号 / 右括号 / 空白或结尾；别的形状（大写、扩展名太长、后面还有字符）不算。
+        let h = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(refs(&format!("url({h}.woff2)")), [format!("{h}.woff2")]);
+        assert_eq!(refs(&format!("x = '{h}'")), [h]);
+        assert_eq!(refs(&format!("(\"{h}.png\" ")), [format!("{h}.png")]);
+        assert_eq!(refs(&format!("(\"{h}.png")), [format!("{h}.png")]);
+        assert!(refs(&format!("url({h}.png?v=1)")).is_empty());
+        assert!(refs(&format!("url({h}.abcdefghijk)")).is_empty());
+        assert!(refs(&format!("url({}.png)", h.to_uppercase())).is_empty());
+        assert!(refs(&format!("url({h}0.png)")).is_empty());
+        assert!(refs(&format!("url({h}.)")).is_empty());
     }
 
     #[test]

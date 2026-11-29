@@ -426,10 +426,6 @@ class _Importer {
         e.key: e.value,
   };
 
-  /// [_packageUnderscoreMedia] 做成别名表（可能已按上限截断；截掉多少由 [_mapInto] 记进报告）。
-  late final SrsMediaAliases _packageUnderscoreAliases =
-      SrsMediaAliases.fromMap(_packageUnderscoreMedia);
-
   /// 每个媒体条目只存一次：并发请求同一个名字共用同一个 future（预存与逐条导入可能
   /// 同时要它；以前「先记已处理、再 await 存」会让并发的第二个请求拿到还没算出的名字）。
   final Map<String, Future<String>> _mediaJobs = <String, Future<String>>{};
@@ -685,13 +681,35 @@ class _Importer {
 
   Future<String> _withMedia(String html, {bool includeStatic = false}) async {
     html = await _inlinePackagedStyles(html);
-    final Set<String> refs = srsMediaRefsIn(html, includeStatic: includeStatic);
+    final Set<String> refs = includeStatic
+        ? _staticRefsIn(html)
+        : srsMediaRefsIn(html);
     if (refs.isEmpty) return html;
     for (final String r in refs) {
       await _media(r);
     }
-    return srsRewriteMediaRefs(html, _mediaRenames);
+    return srsRewriteMediaRefs(html, _mediaRenames, anyStatic: includeStatic);
   }
+
+  /// 模板 / CSS（已展开共享样式）引用的媒体：字段写法与下划线开头的静态文件（[srsMediaRefsIn]），再加引号 /
+  /// 左括号后面、包里确有其文件的任意名字（`url(font.woff2)`、`<script src="x.js">`，[srsStaticMediaTokensIn]）。
+  Set<String> _staticRefsIn(String html) => <String>{
+    ...srsMediaRefsIn(html, includeStatic: true),
+    ...srsStaticMediaTokensIn(html, pkg.mediaIndex.containsKey),
+  };
+
+  /// 来源笔记类型 [src] 的模板（正反面）与 CSS 静态引用的包内媒体原名（不存媒体，只扫）。
+  Future<Set<String>> _noteTypeStaticRefs(SrsAnkiNoteType src) async =>
+      <String>{
+        for (final String text in <String>[
+          for (final SrsAnkiTemplate t in src.templates) ...<String>[
+            t.qfmt,
+            t.afmt,
+          ],
+          src.css,
+        ])
+          ..._staticRefsIn(await _inlinePackagedStyles(text)),
+      };
 
   /// 包里带着共享样式文件、字段里是它的引用行（没展开就导出的包）：按包内文件展开回内联
   /// `<style>`，落库时再统一去重成本机的共享样式文件。文件缺失或内容与文件名的哈希不符时原样保留。
@@ -1004,6 +1022,8 @@ class _Importer {
       }
     }
 
+    // 导入后这个笔记类型的模板正文与 CSS（写了的取来源的，没写的取本机的）：静态媒体别名只记它们引用着的。
+    final List<String> finalTexts = <String>[];
     for (final SrsAnkiTemplate t in src.templates) {
       final String id = tmplByOrd[t.ord]!;
       final SrsTemplateDef? have = haveTmpls[id];
@@ -1026,6 +1046,9 @@ class _Importer {
             : have.back,
         ankiNum: t.configId ?? have?.ankiNum,
       );
+      finalTexts
+        ..add(want.front)
+        ..add(want.back);
       if (have == null ||
           srsCanonicalJson(have.toValue()) !=
               srsCanonicalJson(want.toValue())) {
@@ -1067,31 +1090,46 @@ class _Importer {
       edits[SrsFieldKeys.sortField] = fieldIds[src.sortFieldOrd];
     }
 
+    String finalCss = view.css;
     if (update) {
       if (view.name != src.name) edits[SrsFieldKeys.name] = src.name;
-      final String css = await _withMedia(src.css, includeStatic: true);
-      if (view.css != css) edits[SrsFieldKeys.css] = css;
+      finalCss = await _withMedia(src.css, includeStatic: true);
+      if (view.css != finalCss) edits[SrsFieldKeys.css] = finalCss;
     }
+    finalTexts.add(finalCss);
     if (restored) {
       edits[SrsFieldKeys.deleted] = null;
       report.noteTypesRestored.add(src.name);
     }
-    // 运行时媒体别名（BUG-5618）：模板正文写入时（新建 / 恢复 / 按选项更新）来源的覆盖本机同名的，本机多出来
-    // 的旧别名保留（旧卡片 / 旧模板可能还在用）；不写正文时只补本机没有的。值没变（同一个包再导一次）不写。
+    // 媒体别名（[SrsFieldKeys.mediaAliases]）：「原名 → 本机名」，两种来源——
+    // - 静态（BUG-5629）：导入后的模板 / CSS 引用的是本机名（`<sha1>.<ext>`），原名只记在这里，导出时据此把文件
+    //   和引用改回原名（Anki「检查媒体」只放过下划线开头的模板媒体）。只记导入后这个笔记类型的模板 / CSS 真的
+    //   引用着的本机名：写正文时就是来源的全部静态引用，不写正文（本机较新 / 从不更新）时只记本机正文里仍在用的。
+    // - 运行时（BUG-5618）：模板跑脚本时包里全部下划线媒体（运行时拼出的名字静态看不出来）。
+    // 写正文时（新建 / 恢复 / 按选项更新）来源的覆盖本机同名的，本机多出来的旧别名保留（旧卡片 / 旧模板可能还在
+    // 用）；不写正文时只补本机没有的。超上限时静态的先占位（它们确定被引用；运行时的只是猜测）。值没变（同一个
+    // 包再导一次）不写。
     final bool countsAsUpdate = edits.isNotEmpty;
-    if (_templatesRunScript(src) && _packageUnderscoreMedia.isNotEmpty) {
+    final Map<String, String> staticAliases = await _staticAliases(
+      src,
+      finalTexts,
+    );
+    final Map<String, String> fromPackage = <String, String>{
+      if (_templatesRunScript(src)) ..._packageUnderscoreMedia,
+      ...staticAliases,
+    };
+    if (fromPackage.isNotEmpty) {
       final SrsMediaAliases haveAliases = view.mediaAliases;
-      final SrsMediaAliases wantAliases = haveAliases.merged(
-        _packageUnderscoreAliases,
-        addOnly: !update,
+      final Map<String, String> want = update
+          ? <String, String>{...haveAliases.asMap, ...fromPackage}
+          : <String, String>{...fromPackage, ...haveAliases.asMap};
+      final SrsMediaAliases wantAliases = SrsMediaAliases.fromMap(
+        want,
+        first: staticAliases.keys.toSet(),
       );
-      // 上限截掉的（别名表按原名序截断，[SrsMediaAliases] 构造时统一做）进报告。
-      final int wanted = <String>{
-        ...haveAliases.asMap.keys,
-        ..._packageUnderscoreMedia.keys,
-      }.length;
-      if (wanted > wantAliases.length) {
-        report.mediaAliasesDropped[src.name] = wanted - wantAliases.length;
+      // 上限截掉的进报告。
+      if (want.length > wantAliases.length) {
+        report.mediaAliasesDropped[src.name] = want.length - wantAliases.length;
       }
       if (wantAliases != haveAliases) {
         edits[SrsFieldKeys.mediaAliases] = wantAliases.toWire();
@@ -1109,6 +1147,35 @@ class _Importer {
       templateIdByOrd: tmplByOrd,
       restored: restored,
     );
+  }
+
+  /// 笔记类型 [src] 导入后的静态媒体别名（见 [_mapInto]）：来源模板 / CSS 静态引用、导入时改了名（[_mediaRenames]）
+  /// 的原名 → 本机名，只留导入后这个笔记类型的模板 / CSS（[texts]）确实引用着的本机名。不为它另存媒体：只认已经
+  /// 存过的（下划线媒体在 [run] 开头全部存好，写正文时其余的也已由 [_withMedia] 存好）。
+  Future<Map<String, String>> _staticAliases(
+    SrsAnkiNoteType src,
+    List<String> texts,
+  ) async {
+    final Map<String, String> renamed = <String, String>{
+      for (final String o in await _noteTypeStaticRefs(src))
+        if (_mediaRenames[o] case final String stored
+            when srsIsMediaAliasName(o) &&
+                srsIsMediaAliasName(stored) &&
+                !_isPackagedStyleFile(o))
+          o: stored,
+    };
+    if (renamed.isEmpty) return renamed;
+    final Set<String> stored = renamed.values.toSet();
+    final Set<String> used = <String>{
+      for (final String text in texts) ...<String>{
+        ...srsMediaRefsIn(text, includeStatic: true).where(stored.contains),
+        ...srsStaticMediaTokensIn(text, stored.contains),
+      },
+    };
+    return <String, String>{
+      for (final MapEntry<String, String> e in renamed.entries)
+        if (used.contains(e.value)) e.key: e.value,
+    };
   }
 
   // ------------------------------------------------------------------ 牌组

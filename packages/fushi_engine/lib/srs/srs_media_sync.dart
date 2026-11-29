@@ -105,8 +105,8 @@ class SrsMediaSyncReport {
   final List<String> legacyWriterErrors = <String>[];
 }
 
-/// 本 profile 全部未删除笔记（含模板正文里下划线开头的静态文件、笔记类型运行时媒体别名指向的文件）引用的
-/// 媒体文件名。
+/// 本 profile 全部未删除笔记（含模板正文 / CSS 里下划线开头与按内容寻址的静态文件、笔记类型媒体别名指向的文件）
+/// 引用的媒体文件名。
 ///
 /// 笔记字段的引用读笔记缓存的 `media_refs` 列（[SrsDbStore.noteMediaRefs]）：它随笔记缓存同一次刷新算出，
 /// 每轮媒体同步不逐页读全部修改记录解析字段。[deletedAfterMs] 给出时，删除晚于它的已删笔记也算。

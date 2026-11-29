@@ -1,4 +1,4 @@
-// 运行时媒体别名（BUG-5618）测试的合成夹具：带 / 不带脚本的笔记类型、任意下划线媒体的旧格式包、按内容寻址的
+// 媒体别名（运行时 BUG-5618、模板 / CSS 静态引用 BUG-5629）测试的合成夹具：带 / 不带脚本的笔记类型、任意下划线媒体的旧格式包、按内容寻址的
 // 媒体落盘（与 SrsMediaStore 同样是 `<sha1>.<ext>`）。不含任何第三方牌组 / 模板内容。
 import 'dart:convert';
 import 'dart:typed_data';
@@ -36,13 +36,14 @@ Map<String, Object?> aliasModel(
   String name, {
   required String qfmt,
   String afmt = '{{FrontSide}}<hr id=answer>{{Back}}',
+  String css = '.card { color: black; }',
   int mod = 100,
 }) => <String, Object?>{
   'id': id,
   'name': name,
   'type': 0,
   'mod': mod,
-  'css': '.card { color: black; }',
+  'css': css,
   'flds': <Object?>[
     <String, Object?>{'name': 'Front', 'ord': 0, 'id': id * 10 + 1},
     <String, Object?>{'name': 'Back', 'ord': 1, 'id': id * 10 + 2},
@@ -59,9 +60,11 @@ Map<String, Object?> aliasModel(
 };
 
 /// 旧格式包：[models] 里每个笔记类型带一条笔记（一张新卡，在默认牌组），[media] 是「包内名 → 字节」。
+/// [noteFields] 给出第 i 条笔记的字段值（缺省 `front i` / `back i`）。
 Uint8List aliasApkg({
   required List<Map<String, Object?>> models,
   required Map<String, List<int>> media,
+  List<List<String>> noteFields = const <List<String>>[],
 }) {
   final List<String> names = media.keys.toList();
   return zipOf(<String, List<int>>{
@@ -81,7 +84,9 @@ Uint8List aliasApkg({
             id: 1700000000000 + i,
             guid: 'alias-${m['id']}',
             mid: m['id']! as int,
-            fields: <String>['front $i', 'back $i'],
+            fields: i < noteFields.length
+                ? noteFields[i]
+                : <String>['front $i', 'back $i'],
             cards: <FxCard>[FxCard(id: 900 + i, ord: 0, did: 1)],
           ),
       ],
