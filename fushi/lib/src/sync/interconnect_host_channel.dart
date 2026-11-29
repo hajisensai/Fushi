@@ -340,9 +340,10 @@ Uri? interconnectRequestUri(
       path: path,
       queryParameters: query.isEmpty ? null : query,
     );
-  } catch (_) {
-    // 畸形（FormatException）或非 http(s)（normalizeUrl 抛 SyncBackendError）。
-    return null;
+  } on FormatException {
+    return null; // 畸形
+  } on SyncBackendError {
+    return null; // 非 http(s)（normalizeUrl 抛）
   }
 }
 
@@ -694,9 +695,11 @@ class InterconnectHostChannel {
   /// 地址只会得到同样的回答。401 换下一条地址（per-peer 凭据）。
   ///
   /// 5xx 换同组下一条地址重试——公网 / 反代 / 隧道地址前面的中间层报 502 / 503 时，
-  /// host 从局域网地址往往照常可达。重试只在不会重复执行的前提下做：幂等请求任何
-  /// 5xx 都换；非幂等请求只在 502 / 503 / 504（请求没被 host 处理）时换；流式请求体
-  /// 已经写出就不换（流不重放）。其余地址都没给出别的回答时，把那条 5xx 原样交回。
+  /// host 从局域网地址往往照常可达。**只有幂等请求换**：5xx 说明不了请求有没有被 host
+  /// 执行——504 / 部分 502 是反代已经把请求转给 host、等应答超时或连接中断，host 可能
+  /// 已经执行完；非幂等请求（制卡 POST 之类）换地址重发就是重复执行，所以原样交回那条
+  /// 5xx（交给调用方按失败处理）。流式请求体已经写出也不换（流不重放）。其余地址都没
+  /// 给出别的回答时，把最后一条 5xx 原样交回。
   Future<InterconnectChannelResponse> send(
     String method,
     String path, {
@@ -906,9 +909,7 @@ class InterconnectHostChannel {
     final List<FushiClientUrl> serverErrorVia = <FushiClientUrl>[];
     _Dispatched? serverError;
     bool retriesServerError(int status) =>
-        status >= 500 &&
-        !streamOpened &&
-        (isIdempotent || status == 502 || status == 503 || status == 504);
+        status >= 500 && isIdempotent && !streamOpened;
     void noteAnswered(FushiClientUrl winner) {
       for (final FushiClientUrl failed in serverErrorVia) {
         reportInterconnectCandidateUnreachable(failed);
@@ -969,7 +970,8 @@ class InterconnectHostChannel {
           attempt.abort,
           cancel: abort,
         );
-      } on Object catch (e) {
+      } on Exception catch (e) {
+        // 只接传输层异常（建连 / TLS / 超时 / 断开）；Error 是本机程序错误，照常冲出。
         attempt.abandoned = true;
         if (streaming && attempt.bodyStarted) streamOpened = true;
         if (_closed || externallyAborted) throw _cancelled;
@@ -1019,7 +1021,8 @@ class InterconnectHostChannel {
               streamed.stream,
               timeout == null ? null : timeout - clock.elapsed,
             );
-          } on Object {
+          } on Exception {
+            // 错误体读不下来（断开 / 超时）只是没有兜底正文；Error 照常冲出。
             if (_closed) throw _cancelled;
             errorBody = Uint8List(0);
           }
@@ -1055,7 +1058,7 @@ class InterconnectHostChannel {
           streamed.stream,
           timeout == null ? null : timeout - clock.elapsed,
         );
-      } on Object catch (e) {
+      } on Exception catch (e) {
         attempt.abandoned = true;
         if (!attempt.abort.isCompleted) attempt.abort.complete();
         if (_closed) throw _cancelled;
@@ -1595,7 +1598,7 @@ Future<void> testInterconnectRoute(
     rethrow;
   } on TimeoutException {
     rethrow;
-  } catch (e) {
+  } on Exception catch (e) {
     throw SyncBackendError('Connection failed: $e');
   } finally {
     // force：普通 close 不会取消卡在 connect 上的 socket。

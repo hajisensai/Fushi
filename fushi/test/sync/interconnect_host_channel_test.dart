@@ -878,13 +878,10 @@ void main() {
       expect(hits, <String, int>{'10.0.0.1': 1, '10.0.0.2': 1});
     });
 
-    test('非幂等 POST：500 可能已经执行过，不换地址；502 / 503 / 504 是网关没送到，换', () async {
-      for (final (int status, bool retried) in <(int, bool)>[
-        (500, false),
-        (502, true),
-        (503, true),
-        (504, true),
-      ]) {
+    // 5xx 说明不了 host 有没有执行：504 / 部分 502 是反代已经转给 host 再等超时。非幂等
+    // 请求换地址重发就是重复执行（制卡 POST 之类），原样交回那条 5xx。
+    test('非幂等 POST：任何 5xx 都不换地址，原样交回', () async {
+      for (final int status in <int>[500, 502, 503, 504]) {
         resetInterconnectRaceCache();
         final InterconnectHostRef host = await twoAddressHost();
         final List<String> order = <String>[];
@@ -903,14 +900,77 @@ void main() {
           body: const InterconnectRequestBody.json(<String, Object?>{'a': 1}),
           timeout: const Duration(seconds: 5),
         );
-        expect(r.statusCode, retried ? 200 : status, reason: '$status');
-        expect(
-          order,
-          retried ? <String>['10.0.0.1', '10.0.0.2'] : <String>['10.0.0.1'],
-          reason: '$status',
-        );
+        expect(r.statusCode, status, reason: '$status');
+        expect(order, <String>['10.0.0.1'], reason: '$status');
         ch.close();
       }
+    });
+
+    test('调用方声明幂等的 POST：5xx 照样换地址', () async {
+      final InterconnectHostRef host = await twoAddressHost();
+      final List<String> order = <String>[];
+      final InterconnectHostChannel ch = channel(
+        host,
+        plain: MockClient((http.Request req) async {
+          order.add(req.url.host);
+          return req.url.host == '10.0.0.1'
+              ? http.Response('x', 504)
+              : http.Response('{"ok":true}', 200);
+        }),
+      );
+      final InterconnectChannelResponse r = await ch.send(
+        'POST',
+        '/api/x',
+        body: const InterconnectRequestBody.json(<String, Object?>{'a': 1}),
+        timeout: const Duration(seconds: 5),
+        idempotent: true,
+      );
+      expect(r.statusCode, 200);
+      expect(order, <String>['10.0.0.1', '10.0.0.2']);
+    });
+
+    // 钉扎地址（https + 配对指纹）走的是钉扎 client，与明文地址不是同一条发送路径。
+    test('钉扎 https 地址回 5xx：换同组下一条钉扎地址', () async {
+      await repo.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'https://203.0.113.5:8443',
+          hostId: 'h1',
+          token: 'tok',
+          fingerprintSha256: _fp,
+        ),
+        FushiClientUrl(
+          url: 'https://192.168.1.5:8443',
+          hostId: 'h1',
+          token: 'tok',
+          fingerprintSha256: _fp,
+        ),
+      ]);
+      final InterconnectHostRef host = InterconnectHostRef.ofRow(
+        (await repo.getFushiClientUrls()).first,
+      );
+      final List<String> order = <String>[];
+      final List<String> pinnedFor = <String>[];
+      final InterconnectHostChannel ch = channel(
+        host,
+        pinned: (String fp) {
+          pinnedFor.add(fp);
+          return MockClient((http.Request req) async {
+            order.add(req.url.host);
+            return req.url.host == '203.0.113.5'
+                ? http.Response('bad gateway', 502)
+                : http.Response('{"ok":true}', 200);
+          });
+        },
+      );
+      final InterconnectChannelResponse r = await ch.send(
+        'GET',
+        '/api/x',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(r.statusCode, 200);
+      expect(r.via.url, 'https://192.168.1.5:8443');
+      expect(order, <String>['203.0.113.5', '192.168.1.5']);
+      expect(pinnedFor, <String>[_fp], reason: '两条地址同一张证书，共用一个钉扎 client');
     });
   });
 
