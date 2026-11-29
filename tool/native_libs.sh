@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Linux / macOS counterpart of tool/native_libs.ps1: prepares the native libraries the app and
+# `flutter test` / `dart test` load on this host (the list is the registry's, native/crates.json via
+# tool/native_crates.py `host-local-libs <platform>`; this script names no crate).
+#
+#   bash tool/native_libs.sh            prepare: for each crate
+#                                         1) the stamps beside its libraries name the current source
+#                                            (`key <crate> --features`) -> skip;
+#                                         2) a sibling worktree (or the main checkout) has libraries whose
+#                                            stamps do -> copy them (temp name + mv, rechecked after copying);
+#                                         3) otherwise build with the registry's build.<platform> script
+#                                            (with `build-env`: test features, id_audit variant) and stamp.
+#                                         A crate with uncommitted changes is built from the work tree and
+#                                         left unstamped (no stamp can name that source).
+#   bash tool/native_libs.sh --check    only check (tool/native_crates.py `host-stale`): one line per library
+#                                         that does not match; exit 0 all match, 3 only crates with
+#                                         uncommitted changes, 4 something to prepare. What every local entry
+#                                         point that loads the libraries runs first
+#                                         (fushi/tool/test_flow/host_native_libs.dart).
+#   bash tool/native_libs.sh --release  release build (tool/linux/build_bundle.sh through tool/bootstrap.sh
+#                                         with FUSHI_RELEASE_NATIVE=1): builds `list --host-build <platform>`
+#                                         with `build-env --release` (no test features) and removes their
+#                                         stamps -- those libraries are not what the test stamps name.
+#
+# The stamp rule (where, what, when it holds) is implemented once, in tool/native_crates.py
+# (stamp-check / stamp-write / host-stale); tool/native_libs.ps1 calls the same commands.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+cd "$ROOT_DIR"
+
+py=python3
+python3 -c '' >/dev/null 2>&1 || py=python
+nc() { "$py" tool/native_crates.py "$@"; }
+
+case "$(uname -s)" in
+  Darwin) platform=macos ;;
+  *) platform=linux ;;
+esac
+
+mode="${1:-prepare}"
+case "$mode" in
+  prepare | --check | --release) ;;
+  *)
+    echo "usage: bash tool/native_libs.sh [--check | --release]" >&2
+    exit 2
+    ;;
+esac
+
+if [ "$mode" = --check ]; then
+  exec "$py" tool/native_crates.py host-stale "$platform"
+fi
+
+# Builds one crate with its registry build script; extra args go to `build-env`.
+build_crate() {
+  local crate="$1"
+  shift
+  if [ "$(nc get "$crate" language)" = rust ] && ! command -v cargo >/dev/null 2>&1; then
+    echo "error: cargo not found: native/$crate (Rust) is a hard dependency of the app and of flutter test, and" >&2
+    echo "       no stamp-matching library is here or in a sibling worktree. Install Rust (https://rustup.rs) and re-run." >&2
+    return 1
+  fi
+  local script build_env
+  script="$(nc get "$crate" "build.$platform")"
+  # One NAME=VALUE per line (values carry no whitespace); empty when there is nothing to set.
+  build_env="$(nc build-env "$crate" --with-id-audit-variant "$@")"
+  echo "==> building native/$crate ($script${build_env:+ $(echo $build_env)})"
+  # shellcheck disable=SC2086
+  env $build_env bash "native/$crate/$script"
+}
+
+# The libraries of one crate (repo-relative), one per line.
+crate_libs() {
+  nc host-local-libs "$platform" "$1" | cut -f2
+}
+
+if [ "$mode" = --release ]; then
+  for crate in $(nc list --host-build "$platform"); do
+    build_crate "$crate" --release
+    for rel in $(crate_libs "$crate"); do
+      nc stamp-write "$rel"
+    done
+  done
+  exit 0
+fi
+
+# Copies <rel> from the first sibling worktree whose stamp holds for <tree>; prints that worktree.
+copy_from_sibling() {
+  local rel="$1" tree="$2" line wt src tmp
+  local -a candidates=()
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*)
+        wt="$(cd "${line#worktree }" 2>/dev/null && pwd -P)" || continue
+        [ "$wt" = "$ROOT_DIR" ] && continue
+        [ -f "$wt/$rel" ] && candidates+=("$wt/$rel")
+        ;;
+    esac
+  done < <(git -C "$ROOT_DIR" worktree list --porcelain)
+  [ "${#candidates[@]}" -gt 0 ] || return 1
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    mkdir -p "$(dirname "$rel")"
+    tmp="$rel.$$.$RANDOM.tmp"
+    cp "$src" "$tmp"
+    # Rechecked after copying: a sibling that started rebuilding meanwhile changed size / mtime.
+    if nc stamp-check "$tree" "$src" >/dev/null; then
+      mv -f "$tmp" "$rel"
+      echo "${src%/"$rel"}"
+      return 0
+    fi
+    rm -f "$tmp"
+  done < <(nc stamp-check "$tree" "${candidates[@]}" || true)
+  return 1
+}
+
+for crate in $(nc list --host-local "$platform"); do
+  libs="$(crate_libs "$crate")"
+  tree="$(nc key "$crate" --require-clean --features)" || tree=""
+  if [ -z "$tree" ]; then
+    echo "native/$crate has uncommitted changes: building it from the work tree (not stamped)"
+    build_crate "$crate"
+    for rel in $libs; do
+      [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
+      nc stamp-write "$rel"
+    done
+    continue
+  fi
+  missing=""
+  for rel in $libs; do
+    nc stamp-check "$tree" "$rel" >/dev/null || missing="$missing $rel"
+  done
+  if [ -z "$missing" ]; then
+    echo "OK native/$crate is built from this source; skipped"
+    continue
+  fi
+  still=""
+  from=""
+  for rel in $missing; do
+    if src_wt="$(copy_from_sibling "$rel" "$tree")"; then
+      nc stamp-write "$rel" "$tree"
+      from="$src_wt"
+    else
+      still="$still $rel"
+    fi
+  done
+  if [ -z "$still" ]; then
+    echo "OK native/$crate copied from $from (same source ${tree:0:10}); not built"
+    continue
+  fi
+  build_crate "$crate"
+  for rel in $libs; do
+    [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
+    nc stamp-write "$rel" "$tree"
+  done
+  echo "OK native/$crate built"
+done

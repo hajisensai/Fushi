@@ -95,6 +95,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_lease.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
 import 'test_flow/pre_push_selection.dart';
@@ -593,6 +594,25 @@ Future<void> main(List<String> args) async {
     }),
   );
   if (!steps.last.ok) return _report(steps);
+
+  // The tests below load the prebuilt native libraries: they must be what
+  // this source builds, or the run judges the old Rust code -- a false red
+  // (2026-11-30: an SRS kernel change against an older fushi_fsrs.dll), or a
+  // regression hidden as green. Prepared when they do not match; no tests
+  // run when they cannot be (test_flow/host_native_libs.dart).
+  if (scheduled.any(loadsHostNativeLibs) &&
+      hostNativeLibsSkipReason(Platform.environment) == null) {
+    steps.add(
+      await _timed('native libraries', () async {
+        final HostNativeLibsResult native = await ensureHostNativeLibs(
+          repoRoot: root,
+          prepare: runHostNativeStreamed,
+        );
+        return (native.ok, native.message);
+      }),
+    );
+    if (!steps.last.ok) return _report(steps);
+  }
 
   // Every step below is one gate of [scheduled], started by runGates
   // (test_flow/pre_push_gate_plan.dart) and by nothing else: the cheap gates

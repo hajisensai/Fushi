@@ -107,6 +107,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/heavy_lease.dart';
 import 'test_flow/heavy_offload.dart';
 import 'test_flow/heavy_offload_rival.dart';
@@ -344,6 +345,30 @@ Future<void> main(List<String> args) async {
       );
       exit(gen);
     }
+  }
+
+  // Runs here and loads (or packages) the prebuilt native libraries: they
+  // must be what this source builds, or a test runs the old Rust code -- a
+  // false red, or a regression hidden as green (test_flow/host_native_libs.
+  // dart). Offloaded runs never get here: the workers build from the
+  // snapshot's source.
+  if (checkout != null &&
+      hostNativeLibsSkipReason(Platform.environment) == null &&
+      heavyCommandLoadsHostNativeLibs(
+        command,
+        cwd: Directory.current.absolute.path,
+        checkout: checkout,
+        isWindows: Platform.isWindows,
+      )) {
+    final HostNativeLibsResult native = await ensureHostNativeLibs(
+      repoRoot: checkout,
+      prepare: runHostNativeStreamed,
+    );
+    if (!native.ok) {
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
   }
 
   // Runs here: the analyzer checks that every pubspec asset exists, and the

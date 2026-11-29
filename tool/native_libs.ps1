@@ -46,6 +46,12 @@
 .PARAMETER Android
   备 Android 的 .so 而不是主机平台的库。
 
+.PARAMETER Check
+  只核对、不备库：主机平台要备的每个库是否就是当前源码编出的（tool/native_crates.py `host-stale`，戳记判定的唯一实现）。
+  每个对不上的库打印一行 `<状态>	<crate>	<库>`；退出码 0 = 全部一致，3 = 只有有未提交改动的 crate（戳记担保不了，
+  备库时按工作区源码编），4 = 有缺失或过期的库，要备。本机加载这些库跑测试的入口先跑它
+  （fushi/tool/test_flow/host_native_libs.dart），对不上再不带参数跑本脚本，备不了就不跑测试。
+
 .PARAMETER PrintKeys
   只打印主机平台要备的各 crate 的源码键（不带 feature 后缀）后退出，不备库。
 
@@ -57,6 +63,7 @@ param(
     [string]$GitBash = 'bash',
     [switch]$Android,
     [switch]$PrintKeys,
+    [switch]$Check,
     [string[]]$Abis = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
 )
 
@@ -114,8 +121,7 @@ function Get-NativeCrateField {
 # 缺 cargo 时（需要编的那一刻）直接失败而不是跳过：跳过的结果是之后 flutter build / test
 # 在 CMake / Gradle / 加载器里才报错，离原因更远。
 # 带 `id_audit: true` 的 crate 另备一份带 ID 审计的库（prebuilt/<平台>/id_audit/<产物>）：构建脚本认 -IdAudit（.ps1）/
-# <CRATE>_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来。
-$NativeIdAuditDir = 'id_audit'
+# <CRATE>_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来（路径由 tool/native_crates.py host-local-libs 给出）。
 
 # 测试用的库要带的 cargo feature 是登记表的 test_features（经 <CRATE>_FEATURES 交给 build_* 脚本，变量名由
 # `tool/native_crates.py build-env` 按 crate 名派生，`check` 核对构建脚本确实读它）：例如 SRS 内核的
@@ -169,43 +175,47 @@ function Get-NativeSourceTree {
 # 戳记文件的位置：主机平台的库是 <产物>.source；Android 的 .so 所在目录（prebuilt/android/）整个是 gradle 的
 # jniLibs 源目录，放在里面的任何文件都会被 merge<Variant>JniLibFolders 收进去（2026-11-20 实测 .source 出现在
 # merged_jni_libs 里），所以戳记放到旁边的 prebuilt/android-stamps/<abi>/。
+#
+# 戳记的位置、格式与判定（tree / length / mtimeUtcTicks 都要对上：有人手动重编或别的 worktree 正在覆盖后旧戳记
+# 自动失效）只在 tool/native_crates.py 实现一份（stamp-check / stamp-json / host-stale）：本脚本、tool/native_libs.sh
+# 与跑测试前的核对（fushi/tool/test_flow/host_native_libs.dart 经 -Check）都调它。本脚本只负责把戳记原子地换上去。
 function Get-NativeStampPath {
     [OutputType([string])]
     param([string]$Lib)
 
-    $norm = $Lib -replace '\\', '/'
-    if ($norm -match '/prebuilt/android/') {
-        return (($norm -replace '/prebuilt/android/', '/prebuilt/android-stamps/') + '.source')
-    }
-    return "$Lib.source"
+    $r = Invoke-NativeCrates -Arguments @('stamp-json', $Lib)
+    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
+    return $r.Lines[0]
 }
 
-# 戳记 = <产物>.source（JSON：tree / length / mtimeUtcTicks）。大小与 mtime 也要对上：有人手动
-# 重编（或别的 worktree 正在覆盖）后旧戳记自动失效，不会把别的源码编出的库当成这棵树的。
+# $Libs 里戳记对 $Tree 成立的那些（原样返回传入的路径）。一次 Python 调用核对一批。
+function Select-NativeStamped {
+    [OutputType([string[]])]
+    param([string[]]$Libs, [string]$Tree)
+
+    # 不用 `return , $数组`：调用方都写 @(Select-NativeStamped ...)，那样会包成「只有一个元素（整个数组）」的数组。
+    if (-not $Tree -or $Libs.Count -eq 0) { return }
+    $r = Invoke-NativeCrates -Arguments (@('stamp-check', $Tree) + $Libs)
+    if (@(0, 1) -notcontains $r.Code) { throw "tool/native_crates.py stamp-check 失败（exit $($r.Code)）。" }
+    foreach ($line in $r.Lines) { Write-Output $line }
+}
+
 function Test-NativeStamp {
     [OutputType([bool])]
     param([string]$Lib, [string]$Tree)
 
-    $stamp = Get-NativeStampPath -Lib $Lib
-    if (-not $Tree -or -not (Test-Path -LiteralPath $Lib) -or -not (Test-Path -LiteralPath $stamp)) {
-        return $false
-    }
-    try {
-        $s = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
-        $f = Get-Item -LiteralPath $Lib
-        return ($s.tree -eq $Tree) -and ([int64]$s.length -eq $f.Length) -and
-            ([int64]$s.mtimeUtcTicks -eq $f.LastWriteTimeUtc.Ticks)
-    }
-    catch {
-        return $false
-    }
+    return (@(Select-NativeStamped -Libs @($Lib) -Tree $Tree)).Count -eq 1
 }
 
 function Write-NativeStamp {
     [OutputType([void])]
     param([string]$Lib, [string]$Tree)
 
-    $stamp = Get-NativeStampPath -Lib $Lib
+    $jsonArgs = @('stamp-json', $Lib)
+    if ($Tree) { $jsonArgs += $Tree }
+    $r = Invoke-NativeCrates -Arguments $jsonArgs
+    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
+    $stamp = $r.Lines[0]
     $dir = Split-Path -Parent $stamp
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if (-not $Tree) {
@@ -213,8 +223,7 @@ function Write-NativeStamp {
         [IO.File]::Delete($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stamp))
         return
     }
-    $f = Get-Item -LiteralPath $Lib
-    $json = '{"tree":"' + $Tree + '","length":' + $f.Length + ',"mtimeUtcTicks":' + $f.LastWriteTimeUtc.Ticks + '}'
+    $json = $r.Lines[1]
     # 与产物同一套写法（唯一临时名 + 一步改名）：两个并发的备库调用会几乎同时写同一个戳记，直接往固定名字里写时
     # 后到的拿到共享冲突的 IOException，读的一方也可能读到写了一半的 JSON。
     $tmp = New-NativeTempPath -Directory $dir -Name (Split-Path -Leaf $stamp)
@@ -365,14 +374,19 @@ function Copy-NativeFromSibling {
 
     $selfN = ($RepoRoot -replace '\\', '/').TrimEnd('/')
     $lines = & git -C $RepoRoot worktree list --porcelain | Select-String '^worktree '
+    $candidates = [ordered]@{}
     foreach ($line in $lines) {
         $wt = ($line.Line -replace '^worktree ', '').Trim()
         if ((($wt -replace '\\', '/').TrimEnd('/')) -ieq $selfN) { continue }
         $src = Join-Path $wt $RelLib
-        if (-not (Test-NativeStamp -Lib $src -Tree $Tree)) { continue }
+        if (Test-Path -LiteralPath $src) { $candidates[$src] = $wt }
+    }
+    if ($candidates.Count -eq 0) { return $null }
+    # 所有兄弟的戳记一次核对完（一次 Python 调用），再按 worktree 顺序拷第一个能用的。
+    foreach ($src in @(Select-NativeStamped -Libs @($candidates.Keys) -Tree $Tree)) {
         # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。拷完再核一次来源：拷的过程中对方若开始
         # 重编，大小 / mtime 会变，这份拷贝不能用。
-        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $wt }
+        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $candidates[$src] }
     }
     return $null
 }
@@ -486,15 +500,20 @@ function Install-NativeTestCrate {
     param([string]$RepoRoot, [string]$GitBash, [string]$Crate)
 
     $layout = Get-NativeHostLayout
-    $name = Get-NativeCrateRequiredField -Crate $Crate -Field "platforms.$($layout.Platform).artifact"
     $scriptName = Get-NativeCrateRequiredField -Crate $Crate -Field "build.$($layout.Platform)"
     $idAudit = (Get-NativeCrateField -Crate $Crate -Field 'id_audit') -eq 'true'
-    # 这个 crate 要备的全部产物（相对仓库根）：普通库，加上带 ID 审计的那份（如有）。
-    $relLibs = @("native/$Crate/prebuilt/$($layout.Dir)/$name")
-    if ($idAudit) { $relLibs += "native/$Crate/prebuilt/$($layout.Dir)/$NativeIdAuditDir/$name" }
+    # 这个 crate 要备的全部产物（相对仓库根）：普通库，加上带 ID 审计的那份（如有）。清单取 tool/native_crates.py
+    # `host-local-libs`：与 -Check（`host-stale`）核对的是同一份。
+    $r = Invoke-NativeCrates -Arguments @('host-local-libs', $layout.Platform, $Crate)
+    $relLibs = @($r.Lines | ForEach-Object { ($_ -split "`t", 2)[1] } | Where-Object { $_ })
+    if ($r.Code -ne 0 -or $relLibs.Count -eq 0) {
+        throw "tool/native_crates.py host-local-libs $($layout.Platform) $Crate 失败（exit $($r.Code)）。"
+    }
     $tree = Get-NativeSourceTree -Crate $Crate -WithFeatures
 
-    $missing = @($relLibs | Where-Object { -not (Test-NativeStamp -Lib (Join-Path $RepoRoot $_) -Tree $tree) })
+    $absLibs = @($relLibs | ForEach-Object { Join-Path $RepoRoot $_ })
+    $stamped = @(Select-NativeStamped -Libs $absLibs -Tree $tree)
+    $missing = @($relLibs | Where-Object { $stamped -notcontains (Join-Path $RepoRoot $_) })
     if ($missing.Count -eq 0) {
         Write-Host "OK native/$Crate 已是 HEAD 源码编出的产物，跳过。" -ForegroundColor DarkGray
         return
@@ -664,6 +683,12 @@ if ($Android) {
 
 # 主机平台要备的 crate：flutter test 加载的，加上本平台 flutter build 缺了就失败的（登记表派生）。
 $NativeHostLocal = @('--host-local', (Get-NativeHostLayout).Platform)
+
+if ($Check) {
+    $r = Invoke-NativeCrates -Arguments @('host-stale', (Get-NativeHostLayout).Platform)
+    foreach ($line in $r.Lines) { Write-Output $line }
+    exit $r.Code
+}
 
 if ($PrintKeys) {
     # 只打印戳记用的源码键（`<crate> <键>`，有未提交改动的打印 `-`），不备库：核对本机、dist worker、
