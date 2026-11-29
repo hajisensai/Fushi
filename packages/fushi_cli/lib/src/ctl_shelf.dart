@@ -1,9 +1,9 @@
 /// 路由表的 shelf 分发器：app 的本机控制通道（[CtlServer]）与服务端的 admin API
 /// 共用这一份（架构重构 C2 / C5）。
 ///
-/// 分发器只做与宿主无关的事：按 `METHOD path` 在路由表里找路由、「未就绪」门、
-/// **可用性门**（模块开关 / 合规 / 平台，见 [CtlRoute.availability]）、读 body 拼
-/// [CtlCall]、调处理器、把结果或错误交给 [CtlShelfPresenter] 编码。回包长什么样（错误
+/// 分发器只做与宿主无关的事：按 `METHOD path` 在路由表里找路由、读 body 拼
+/// [CtlCall]、经路由的唯一入口（[CtlRoute.invokeWith]：「未就绪」门、**可用性门**、
+/// 宿主异常翻译都在那里）调处理器、把结果或错误交给 [CtlShelfPresenter] 编码。回包长什么样（错误
 /// 体的字段、状态码映射、带不带 `Cache-Control`）是各宿主自己的线上契约，由
 /// presenter 定——分发逻辑不为某个宿主写特例。
 library;
@@ -11,7 +11,6 @@ library;
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'ctl_routes.dart';
-import 'ops/fushi_op.dart';
 
 /// 宿主的线上形状：分发器产出的每一种结果怎么编码成 shelf 响应。
 abstract class CtlShelfPresenter {
@@ -51,6 +50,7 @@ class CtlShelfDispatcher {
     required List<CtlRoute> Function() routes,
     required this.presenter,
     bool Function()? ready,
+    this.exactPaths = false,
   }) : _routes = routes,
        _ready = ready ?? _alwaysReady;
 
@@ -59,6 +59,9 @@ class CtlShelfDispatcher {
   final CtlShelfPresenter presenter;
   final bool Function() _ready;
 
+  /// 路径按字面匹配、空段不丢（见 [CtlRoute.match]）。
+  final bool exactPaths;
+
   static bool _alwaysReady() => true;
 
   Future<shelf.Response> handle(shelf.Request request) async {
@@ -66,14 +69,15 @@ class CtlShelfDispatcher {
     final String method = request.method.toUpperCase();
     bool pathKnown = false;
     for (final CtlRoute route in _routes()) {
-      final Map<String, String>? params = route.match(path);
+      final Map<String, String>? params = route.match(path, exact: exactPaths);
       if (params == null) continue;
       pathKnown = true;
       if (!route.acceptsMethod(method)) continue;
-      if (route.requiresReady && !_ready()) return presenter.notReady(route);
       try {
         // `return await`：async 函数里 `return future` 的错误不归这个 try 管。
         return await _run(route, request, method, path, params);
+      } on CtlNotReady {
+        return presenter.notReady(route);
       } on Object catch (error, stack) {
         return presenter.failure(route, error, stack, method, path);
       }
@@ -88,23 +92,21 @@ class CtlShelfDispatcher {
     String path,
     Map<String, String> params,
   ) async {
-    final OpAvailability? availability = route.availability?.call();
-    if (availability != null && !availability.isAvailable) {
-      throw availability.toFailure();
-    }
-    final CtlRawRouteHandler? raw = route.rawHandler;
-    if (raw != null) return raw(request, params);
-    final Map<String, Object?> body = await presenter.readBody(request, route);
+    // 「未就绪」门、可用性门都在路由的唯一入口里（[CtlRoute.invokeWith]）：这里只管
+    // 匹配、读 body、编码。
+    final bool ready = _ready();
+    if (route.isRaw) return route.invokeRaw(request, params, ready: ready);
     return presenter.reply(
       route,
-      await route.handler(
-        CtlCall(
+      await route.invokeWith(
+        () async => CtlCall(
           method: method,
           path: path,
           params: params,
           query: request.url.queryParameters,
-          body: body,
+          body: await presenter.readBody(request, route),
         ),
+        ready: ready,
       ),
     );
   }

@@ -120,6 +120,8 @@ void main() {
     session = _FakeDiscSession();
     opened = <(DiscRef, int?)>[];
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：判据绑在库上（生产由 AppModel 绑）。
+    db.writeGate.bind(() => readonly);
     dir = await Directory.systemTemp.createTemp('fushi_disc_ctl_');
     final String disc1 = makeBluray('Disc 1', <String>[
       '00001.mpls',
@@ -153,7 +155,6 @@ void main() {
     routes = buildDiscCtlRoutesFor(
       database: () => db,
       videoEnabled: () => enabled,
-      isReadonly: () => readonly,
       probe: (DiscRef disc) async => probeResult,
       open: (DiscRef disc, int? collection) async =>
           opened.add((disc, collection)),
@@ -176,7 +177,7 @@ void main() {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.method == method && r.pattern == pattern,
     );
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: pattern, body: body, query: query),
     );
   }
@@ -296,7 +297,7 @@ void main() {
           '$kDiscCtlRoot/open',
           body: const <String, Object?>{'uid': 'disc2-a'},
         ),
-        _status(422),
+        throwsA(isA<StorageReadonlyException>()),
       );
     });
   });

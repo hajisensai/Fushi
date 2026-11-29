@@ -222,7 +222,6 @@ void main() {
       thumbnailsDirectory: thumbs,
       // 门关着也照样显示：横幅已在本地，门只管联网动作的入口。
       servicesEnabled: () => false,
-      migrationReadonly: () => false,
     );
 
     BookArtRecord recordFor(String bookKey, String? bannerKey) => BookArtRecord(

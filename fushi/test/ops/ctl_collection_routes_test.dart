@@ -73,6 +73,8 @@ void main() {
   setUp(() async {
     readonly = false;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：判据绑在库上（生产由 AppModel 绑）。
+    db.writeGate.bind(() => readonly);
     shelf = LibraryCtlShelf(
       db: db,
       galgameRepo: GalgameRepository(db),
@@ -82,7 +84,6 @@ void main() {
       database: () => db,
       shelf: () => shelf,
       aiSettings: _NoAi.new,
-      isReadonly: () => readonly,
     );
     collectionId = await db.createMediaCollection(
       'Show',
@@ -109,7 +110,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
@@ -238,7 +239,7 @@ void main() {
           'keys': <String>['video:v1'],
         },
       ),
-      _status(422),
+      throwsA(isA<StorageReadonlyException>()),
     );
     await expectLater(
       call(
@@ -246,7 +247,7 @@ void main() {
         '$kCollectionCtlRoot/$collectionId/sort',
         body: <String, Object?>{'by': 'title'},
       ),
-      _status(422),
+      throwsA(isA<StorageReadonlyException>()),
     );
     final Map<String, Object?> dry =
         await call(

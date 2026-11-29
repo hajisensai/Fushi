@@ -122,12 +122,6 @@ class _LibraryManageHandlers {
     finishTracking: _app.libraryFinishTracking,
   );
 
-  void _requireWritable() {
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   void _requireConfirm(CtlCall call) {
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest(
@@ -187,7 +181,6 @@ class _LibraryManageHandlers {
       _shelf.collectionDetail(_intParam(call, 'id'));
 
   Future<Object?> createCollection(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> created = await _shelf.createCollection(
       call.requireString('name'),
       type: call.optString('type') ?? 'collection',
@@ -197,7 +190,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> renameCollection(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> renamed = await _shelf.renameCollection(
       _intParam(call, 'id'),
       call.requireString('name'),
@@ -208,7 +200,6 @@ class _LibraryManageHandlers {
 
   Future<Object?> deleteCollection(CtlCall call) async {
     _requireConfirm(call);
-    _requireWritable();
     final Map<String, Object?> deleted = await _shelf.deleteCollection(
       _intParam(call, 'id'),
     );
@@ -217,7 +208,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> addMembers(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.addMembers(
       _intParam(call, 'id'),
       _keys(call),
@@ -227,7 +217,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> removeMembers(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.removeMembers(
       _intParam(call, 'id'),
       _keys(call),
@@ -239,7 +228,6 @@ class _LibraryManageHandlers {
   /// 合集自有封面（合集详情页「设置封面」）：本地图片路径或 http(s) URL；`reset`
   /// 清掉自有封面、回落成员借用链。
   Future<Object?> collectionCover(CtlCall call) async {
-    _requireWritable();
     final int id = _intParam(call, 'id');
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     if (row == null) throw CtlFailure.notFound('没有 id=$id 的合集');
@@ -264,7 +252,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> tagCollection(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.addTags(
       _tagNames(call),
       collectionId: _intParam(call, 'id'),
@@ -275,7 +262,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> untagCollection(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.removeTags(
       _tagNames(call),
       collectionId: _intParam(call, 'id'),
@@ -307,7 +293,6 @@ class _LibraryManageHandlers {
   };
 
   Future<Object?> createTag(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> created = await _shelf.createTag(
       call.requireString('name'),
       color: _color(call),
@@ -317,7 +302,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> updateTag(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> updated = await _shelf.updateTag(
       _intParam(call, 'id'),
       name: call.optString('name'),
@@ -329,7 +313,6 @@ class _LibraryManageHandlers {
 
   Future<Object?> deleteTag(CtlCall call) async {
     _requireConfirm(call);
-    _requireWritable();
     final Map<String, Object?> deleted = await _shelf.deleteTag(
       _intParam(call, 'id'),
     );
@@ -340,7 +323,6 @@ class _LibraryManageHandlers {
   Future<Object?> itemTags(CtlCall call) => _shelf.itemTags(_key(call));
 
   Future<Object?> tagItem(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.addTags(
       _tagNames(call),
       key: _key(call),
@@ -351,7 +333,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> untagItem(CtlCall call) async {
-    _requireWritable();
     final Map<String, Object?> result = await _shelf.removeTags(
       _tagNames(call),
       key: _key(call),
@@ -366,7 +347,6 @@ class _LibraryManageHandlers {
       _shelf.listBookmarks(_key(call));
 
   Future<Object?> addBookmark(CtlCall call) async {
-    _requireWritable();
     final Object? rawProgress = call.body['progress'] ?? call.query['progress'];
     final double? progress = rawProgress == null
         ? null
@@ -386,7 +366,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> removeBookmark(CtlCall call) async {
-    _requireWritable();
     return _shelf.removeBookmark(_intParam(call, 'id'));
   }
 
@@ -401,13 +380,11 @@ class _LibraryManageHandlers {
       _shelf.listFavorites(key: _optKey(call), limit: call.optInt('limit'));
 
   Future<Object?> removeFavorite(CtlCall call) async {
-    _requireWritable();
     return _shelf.removeFavorite(call.params['id'] ?? '');
   }
 
   Future<Object?> clearFavorites(CtlCall call) async {
     _requireConfirm(call);
-    _requireWritable();
     return _shelf.clearFavorites();
   }
 
@@ -475,7 +452,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> renameItem(CtlCall call) async {
-    _requireWritable();
     final LibraryCtlKey key = _key(call);
     final bool reset = call.optBool('reset') == true;
     final String? title = call.optString('title');
@@ -562,7 +538,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> itemCover(CtlCall call) async {
-    _requireWritable();
     final LibraryCtlKey key = _key(call);
     final bool reset = call.optBool('reset') == true;
     switch (key.store) {
@@ -622,7 +597,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> setCompleted(CtlCall call) async {
-    _requireWritable();
     final bool? completed = call.optBool('completed');
     if (completed == null) throw const CtlFailure.badRequest('completed 缺失');
     final Map<String, Object?> result = await _shelf.setCompleted(
@@ -639,7 +613,6 @@ class _LibraryManageHandlers {
   /// 记录（keep 不动 / last 撤最近一次会话 / all 全部清除）。
   Future<Object?> resetProgress(CtlCall call) async {
     _requireConfirm(call);
-    _requireWritable();
     final LibraryCtlKey key = _key(call);
     final StudyRecordResetScope? records = parseLibraryCtlResetScope(
       call.optString('stats'),
@@ -698,7 +671,6 @@ class _LibraryManageHandlers {
 
   /// 来源页「添加本地文件夹」同一函数（登记后立即扫描）。
   Future<Object?> addSource(CtlCall call) async {
-    _requireWritable();
     final String path = call.requireString('path');
     if (!File(path).isAbsolute) {
       throw CtlFailure.badRequest('路径必须是绝对路径：$path');
@@ -750,7 +722,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> renameSource(CtlCall call) async {
-    _requireWritable();
     final int id = _intParam(call, 'id');
     await _requireSource(id);
     final String label = call.requireString('label');
@@ -762,7 +733,6 @@ class _LibraryManageHandlers {
   /// 任务迁到 `migrateTo` 指定的视频来源，没给就停用（与移除对话框不选迁移一致）。
   Future<Object?> removeSource(CtlCall call) async {
     _requireConfirm(call);
-    _requireWritable();
     final int id = _intParam(call, 'id');
     final MediaSourceRow row = await _requireSource(id);
     final int? migrateTo = call.optInt('migrateTo');

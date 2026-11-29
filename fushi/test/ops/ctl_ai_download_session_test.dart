@@ -333,7 +333,7 @@ void main() {
       Map<String, Object?> body = const <String, Object?>{},
     }) async {
       final CtlRoute route = routes['$method $pattern']!;
-      final Object? result = await route.handler(
+      final Object? result = await route.invoke(
         CtlCall(
           method: method,
           path: pattern,

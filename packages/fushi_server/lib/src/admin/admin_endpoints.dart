@@ -864,6 +864,23 @@ abstract final class AdminEndpoints {
     pattern: _settingsPath,
     summary:
         'Change server settings, including credentials and listen settings.',
+    // 给助手的收窄视图（[ServerOps.settingsSet]）能传的键必须在这里声明过（组目录时
+    // 核对）；凭据与监听地址那些键只有 WebUI / CLI 传，不进这张表。
+    params: <OpParam>[
+      OpParam(
+        'subtitleLanguage',
+        OpParamType.string,
+        description: 'Preferred subtitle language code; empty = auto.',
+        blankIsValue: true,
+      ),
+      OpParam.string('metadataLocale', description: 'Metadata language tag.'),
+      OpParam.boolean('scanPrune', description: 'Prune missing files on scan.'),
+      OpParam.boolean('scanScrape', description: 'Scrape after each scan.'),
+      OpParam.boolean(
+        'lookupChineseScriptVariants',
+        description: 'Cross-look-up Simplified / Traditional forms.',
+      ),
+    ],
     exposeToAgent: false,
   );
 
@@ -1008,6 +1025,12 @@ abstract final class AdminEndpoints {
     method: 'PUT',
     pattern: kAdminSrsPath,
     summary: 'Change the review (SRS) config, including AnkiConnect settings.',
+    // 同 [settingsPut]：收窄视图（`server.srs.*.set`）能传的键。
+    params: <OpParam>[
+      OpParam.string('miningTarget', description: 'auto, review or anki.'),
+      OpParam.integer('rolloverHour', description: 'Hour of day, 0-23.'),
+      OpParam.string('rwkvModel', description: 'small or tiny.'),
+    ],
     exposeToAgent: false,
   );
   static const OpSpec srsDevicesTrust = OpSpec(

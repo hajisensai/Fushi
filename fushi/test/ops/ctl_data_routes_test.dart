@@ -130,7 +130,7 @@ void main() {
                 .firstWhere(
                   (CtlRoute r) => r.pattern == pattern && r.method == method,
                 )
-                .handler(call),
+                .invoke(call),
             throwsA(
               isA<CtlFailure>().having(
                 (CtlFailure f) => f.status,
@@ -174,7 +174,7 @@ void main() {
         (CtlRoute r) => r.pattern == '/api/admin/backups/restore',
       );
       await expectLater(
-        restore.handler(
+        restore.invoke(
           const CtlCall(
             method: 'POST',
             path: '/api/admin/backups/restore',
@@ -195,7 +195,7 @@ void main() {
               .firstWhere(
                 (CtlRoute r) => r.pattern == pattern && r.method == 'POST',
               )
-              .handler(CtlCall(method: 'POST', path: pattern, body: body)),
+              .invoke(CtlCall(method: 'POST', path: pattern, body: body)),
           throwsA(
             isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
           ),
@@ -222,7 +222,7 @@ void main() {
             .firstWhere(
               (CtlRoute r) => r.pattern == pattern && r.method == 'POST',
             )
-            .handler(
+            .invoke(
               CtlCall(method: 'POST', path: pattern, body: <String, Object?>{}),
             ),
         throwsA(
@@ -267,7 +267,7 @@ void main() {
           (CtlRoute r) => r.pattern == pattern && r.method == 'DELETE',
         );
         await expectLater(
-          r.handler(
+          r.invoke(
             CtlCall(method: 'DELETE', path: path, params: r.match(path)!),
           ),
           throwsA(

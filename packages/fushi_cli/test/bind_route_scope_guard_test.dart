@@ -34,9 +34,10 @@ void main() {
             .relative(f.path, from: repo.path)
             .replaceAll(r'\', '/');
         if (allowed.contains(rel)) continue;
-        final List<String> lines = f.readAsLinesSync();
+        final List<String> lines = _maskComments(
+          f.readAsStringSync(),
+        ).split('\n');
         for (int i = 0; i < lines.length; i++) {
-          if (lines[i].trimLeft().startsWith('//')) continue;
           if (call.hasMatch(lines[i])) {
             violations.add('$rel:${i + 1} ${lines[i].trim()}');
           }
@@ -53,11 +54,50 @@ void main() {
     // 扫描真扫到了东西：允许的那个文件里确实有调用点。
     expect(
       call.allMatches(
-        File(p.join(repo.path, allowed.single)).readAsStringSync(),
+        _maskComments(
+          File(p.join(repo.path, allowed.single)).readAsStringSync(),
+        ),
       ),
       hasLength(2),
     );
   });
+}
+
+/// 把注释换成等长空白（行号不变）：`//` 到行尾、`/* … */`；字符串里的不算注释。
+String _maskComments(String src) {
+  final StringBuffer out = StringBuffer();
+  int i = 0;
+  String? quote;
+  while (i < src.length) {
+    final String c = src[i];
+    final String next = i + 1 < src.length ? src[i + 1] : '';
+    if (quote != null) {
+      out.write(c);
+      if (c == r'\' && i + 1 < src.length) {
+        out.write(next);
+        i += 2;
+        continue;
+      }
+      if (c == quote || c == '\n') quote = null;
+      i++;
+    } else if (c == '/' && next == '/') {
+      while (i < src.length && src[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+    } else if (c == '/' && next == '*') {
+      final int end = src.indexOf('*/', i + 2);
+      final int stop = end < 0 ? src.length : end + 2;
+      for (; i < stop; i++) {
+        out.write(src[i] == '\n' ? '\n' : ' ');
+      }
+    } else {
+      if (c == "'" || c == '"') quote = c;
+      out.write(c);
+      i++;
+    }
+  }
+  return out.toString();
 }
 
 Directory _repoRoot() {

@@ -79,8 +79,6 @@ class _FakeHost implements GameCtlHost {
   @override
   bool gamesModuleEnabled = true;
   @override
-  bool isMigrationReadonly = false;
-
   List<GalgameEntry> games = <GalgameEntry>[_game('g1')];
   GameCtlSessionSnapshot snap = const GameCtlSessionSnapshot(
     state: GalHookSessionState(),
@@ -592,7 +590,7 @@ Future<Object?> _call(
   for (final CtlRoute route in routes) {
     final Map<String, String>? params = route.match(path);
     if (route.method == method && params != null) {
-      return route.handler(
+      return route.invoke(
         CtlCall(
           method: method,
           path: path,
@@ -644,20 +642,10 @@ void main() {
       expect(host.calls, isEmpty);
     });
 
-    test('游戏模块关闭 422；只读状态拒绝启动', () async {
+    test('游戏模块关闭 422', () async {
       final _FakeHost off = _FakeHost()..gamesModuleEnabled = false;
       await expectLater(
         _call(buildGameCtlRoutesWith(off), 'GET', '/api/admin/game/games'),
-        _status(422),
-      );
-      final _FakeHost ro = _FakeHost()..isMigrationReadonly = true;
-      await expectLater(
-        _call(
-          buildGameCtlRoutesWith(ro),
-          'POST',
-          '/api/admin/game/launch',
-          body: {'id': 'g1'},
-        ),
         _status(422),
       );
     });
@@ -1914,7 +1902,7 @@ void main() {
             )
             as Map<String, Object?>;
 
-    test('rename 写覆盖层，--clear 回落；只读状态拒绝', () async {
+    test('rename 写覆盖层，--clear 回落', () async {
       final _FakeHost host = _FakeHost();
       final Map<String, Object?> out = await run(
         host,
@@ -1932,15 +1920,6 @@ void main() {
       );
       expect(cleared['customName'], isNull);
       expect(cleared['title'], 'Game g1');
-      await expectLater(
-        _call(
-          buildGameCtlRoutesWith(_FakeHost()..isMigrationReadonly = true),
-          'PUT',
-          '/api/admin/game/games/g1/name',
-          body: {'name': 'x'},
-        ),
-        _status(422),
-      );
     });
 
     test('play-status', () async {

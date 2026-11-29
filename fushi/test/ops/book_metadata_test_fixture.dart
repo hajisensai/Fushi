@@ -55,9 +55,6 @@ class BookMetaTestModel extends AppModel {
   Directory get thumbnailsDirectory => _thumbs;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);
 }
 

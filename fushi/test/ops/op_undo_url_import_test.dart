@@ -29,9 +29,6 @@ class _TestAppModel extends AppModel {
 
   @override
   PreferencesRepository get prefsRepo => _prefs;
-
-  @override
-  bool get isMigrationReadonly => false;
 }
 
 class _Ref implements WidgetRef {

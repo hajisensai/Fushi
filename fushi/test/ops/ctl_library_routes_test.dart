@@ -121,7 +121,7 @@ CtlRoute _route(List<CtlRoute> routes, String method, String pattern) => routes
 Future<Object?> _call(
   CtlRoute route, {
   Map<String, Object?> body = const <String, Object?>{},
-}) => route.handler(
+}) => route.invoke(
   CtlCall(method: route.method, path: route.pattern, body: body),
 );
 

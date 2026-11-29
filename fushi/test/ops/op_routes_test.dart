@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show StorageReadonlyException;
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -46,6 +47,38 @@ void main() {
           reason: '${route.pattern} 会吞掉内置路径 $builtin',
         );
       }
+    }
+  });
+
+  test('旧路径带可用性的路由：建完路由表就有门，不等有人取操作目录', () {
+    // 描述在 buildOpRoutes 里当场挂到手写路由上。以前目录是「第一次访问
+    // /api/admin/ops* 才组装」，HTTP 直连一条旧路由有没有门取决于调用顺序。
+    final int gated = routes
+        .where(
+          (CtlRoute r) => r.availability != null || r.availabilityFor != null,
+        )
+        .length;
+    expect(gated, greaterThan(150));
+  });
+
+  test('存储层的只读拒绝在每条域路由的入口上翻译成 409 readonly', () {
+    final CtlFailure? failure = translateStorageFailure(
+      const StorageReadonlyException('DELETE FROM x'),
+    );
+    expect(failure?.status, 409);
+    expect(failure?.code, 'readonly');
+    expect(translateStorageFailure(StateError('x')), isNull);
+    final List<CtlRoute> domain = buildDomainOpRoutes(
+      OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
+    );
+    expect(domain, isNotEmpty);
+    for (final CtlRoute route in domain) {
+      // 已经接过 translateStorageFailure：再接一个别的会抛。
+      expect(
+        () => route.bindFailureTranslator((Object _) => null),
+        throwsStateError,
+        reason: '${route.method} ${route.pattern}',
+      );
     }
   });
 

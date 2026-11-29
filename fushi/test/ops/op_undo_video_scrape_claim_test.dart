@@ -48,9 +48,6 @@ class _TestAppModel extends AppModel {
   PreferencesRepository get prefsRepo => _prefs;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   Directory get thumbnailsDirectory => _thumbs;
 }
 

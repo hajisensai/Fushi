@@ -120,12 +120,6 @@ class _AudiobookHandlers {
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
 
-  void _requireWritable() {
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   LibraryCtlKey _key(CtlCall call) {
     final String raw = call.params['key'] ?? '';
     final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
@@ -188,7 +182,6 @@ class _AudiobookHandlers {
   }
 
   Future<Object?> attach(CtlCall call) async {
-    _requireWritable();
     _requireListening();
     final LibraryCtlKey key = _key(call);
     final List<String> audio = _existingFiles(call, 'audio');
@@ -370,7 +363,6 @@ class _AudiobookHandlers {
   // ── 重新匹配 ─────────────────────────────────────────────────────────
 
   Future<Object?> rematch(CtlCall call) async {
-    _requireWritable();
     _requireListening();
     final LibraryCtlKey key = _key(call);
     String bookKey = key.id;
@@ -506,7 +498,6 @@ class _AudiobookHandlers {
   /// 成独立字幕书），或 `into` 指定库里已有的书（转完挂到它上面）。同一组音频已有
   /// 未结束任务时队列返回那个，不重复排。
   Future<Object?> transcribe(CtlCall call) async {
-    _requireWritable();
     _requireListening();
     final AudiobookTranscribeImportQueue queue = _queue();
     final List<String> audio = _existingFiles(call, 'audio');

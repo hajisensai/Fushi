@@ -154,7 +154,6 @@ void main() {
       routes = buildMusicCtlRoutesFor(
         database: () => db,
         musicEnabled: () => true,
-        isReadonly: () => false,
         player: () => player,
         scraper: () => FakeMusicScraper(db).port,
         removeSource: (FushiDatabase d, int id) async {},
@@ -182,7 +181,7 @@ void main() {
           (CtlRoute r) =>
               r.method == 'POST' && r.pattern == '$kMusicCtlRoot/player/play',
         )
-        .handler(
+        .invoke(
           CtlCall(
             method: 'POST',
             path: '$kMusicCtlRoot/player/play',

@@ -33,7 +33,6 @@ List<FushiOp> buildUrlImportOps(OpDescribeKit kit) => buildUrlImportOpsFor(
   ),
   videoEnabled: () =>
       kit.context.appModel.moduleVisibility.isEnabled(ModuleId.video),
-  isReadonly: () => kit.context.appModel.isMigrationReadonly,
 );
 
 /// YouTube 探测用到的三段解析（测试注入假件，生产走引擎的同名函数）。
@@ -67,7 +66,6 @@ List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,
   required bool Function() videoEnabled,
-  bool Function()? isReadonly,
   UrlImportYoutubeProbe youtube = const UrlImportYoutubeProbe(),
 }) {
   void requireVideo() {
@@ -95,9 +93,6 @@ List<FushiOp> buildUrlImportOpsFor({
       availability: video,
       handler: (OpArgs args) async {
         requireVideo();
-        if (isReadonly?.call() ?? false) {
-          throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-        }
         final String url = args.requiredText(UrlImportOps.importUrl);
         final StreamVideoUrlImport imported = await importer().importUrl(
           url,

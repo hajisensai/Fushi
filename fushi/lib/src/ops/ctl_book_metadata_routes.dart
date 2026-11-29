@@ -152,9 +152,6 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('$kBookMetadataCtlItems/:key/scrape', (CtlCall call) async {
       requireServices();
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final MediaItem item = await resolveBookMetadataItem(
         app(),
         call.params['key'] ?? '',
@@ -273,9 +270,6 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
     ) async {
       requireServices();
       final bool dryRun = call.optBool('dryRun') ?? false;
-      if (!dryRun && app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final int collectionId = _collectionId(call);
       final BookArtScrapeService service = bookArtServiceFactory(app());
       try {
@@ -310,9 +304,6 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
     CtlRoute.delete('$kBookArtCtlCollections/:id/scrape-art', (
       CtlCall call,
     ) async {
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final int collectionId = _collectionId(call);
       final List<String> keys = await collectionMemberBookKeys(
         app().database,
@@ -323,9 +314,6 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
     CtlRoute.delete('$kBookMetadataCtlItems/:key/scraped-art', (
       CtlCall call,
     ) async {
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final LibraryCtlKey? key = LibraryCtlKey.tryParse(
         call.params['key'] ?? '',
       );

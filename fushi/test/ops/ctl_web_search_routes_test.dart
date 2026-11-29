@@ -82,7 +82,7 @@ class _Env {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.pattern == pattern,
     );
-    final Object? result = await route.handler(
+    final Object? result = await route.invoke(
       CtlCall(method: route.method, path: pattern, body: body),
     );
     return (result! as Map).cast<String, Object?>();

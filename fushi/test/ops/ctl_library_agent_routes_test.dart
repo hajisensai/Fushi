@@ -50,11 +50,10 @@ void main() {
 
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：判据绑在库上（生产由 AppModel 绑）。
+    db.writeGate.bind(() => readonly);
     readonly = false;
-    routes = buildLibraryAgentCtlRoutesFor(
-      database: () => db,
-      isReadonly: () => readonly,
-    );
+    routes = buildLibraryAgentCtlRoutesFor(database: () => db);
   });
   tearDown(() => db.close());
 
@@ -67,7 +66,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
@@ -159,7 +158,7 @@ void main() {
     readonly = true;
     await expectLater(
       call('POST', '$kLibraryAgentCtlRoot/changes', body: changes),
-      throwsA(isA<CtlFailure>()),
+      throwsA(isA<StorageReadonlyException>()),
     );
     readonly = false;
 

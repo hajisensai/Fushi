@@ -112,13 +112,6 @@ class _LibraryCtlHandlers {
     }
   }
 
-  /// 已迁移只读态：与 [AppModel.openMedia] 同一闸门，写库的命令一律挡下。
-  void _requireWritable() {
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   LibraryCtlKey _parseKey(CtlCall call) {
     final String raw = call.params['key'] ?? '';
     final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
@@ -451,7 +444,6 @@ class _LibraryCtlHandlers {
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest('删除需要 confirm: true（CLI 用 --yes）');
     }
-    _requireWritable();
     final DeleteDecision decision = DeleteDecision(
       scope: call.optBool('everywhere') == true
           ? DeleteScope.syncEverywhere
@@ -638,9 +630,8 @@ class _LibraryCtlHandlers {
     if (navigator == null) {
       throw const CtlFailure.conflict('主界面还没就绪');
     }
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态，不能打开媒体');
-    }
+    // 打开媒体会写进度 / 历史：与存储写入层同一道只读门（界面的打开入口也读它）。
+    _db.writeGate.ensureWritable('open media');
     switch (key.store) {
       case LibraryCtlStore.book:
         return _openBook(key, key.id, call);
@@ -853,7 +844,6 @@ class _LibraryCtlHandlers {
   // ── import ───────────────────────────────────────────────────────────
 
   Future<Object?> importPaths(CtlCall call) async {
-    _requireWritable();
     final List<String> paths = call.stringList('paths');
     if (paths.isEmpty) throw const CtlFailure.badRequest('paths 缺失');
     for (final String path in paths) {
@@ -1017,7 +1007,6 @@ class _LibraryCtlHandlers {
   /// 异常并写回 lastScanError）。视频来源扫完**不会**自动刮削——那条编排挂在首页
   /// 的刮削任务控制器上，控制通道拿不到。
   Future<Object?> scan(CtlCall call) async {
-    _requireWritable();
     final int? sourceId = call.optInt('source');
     List<MediaSourceRow> targets = await _sources(call);
     if (sourceId != null) {

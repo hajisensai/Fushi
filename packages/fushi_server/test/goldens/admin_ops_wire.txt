@@ -137,20 +137,20 @@
 < ok {"jobs":[]}
 
 # server.library.add POST /api/admin/libraries risk=write long=false confirm=false undo=true params=path:string!,kind:string,id:string
-> server.library.add [user+gates] {"path":"<TMP>//oplib"}
+> server.library.add [user+gates] {"path":"<TMP>/oplib"}
 < ok {"libraries":[{"id":"<LIBID>","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
   undo payload={"id":"<LIBID>"} before=null after=<TMP>/oplib
   revert done null
 
-> server.library.add [user+gates all] {"path":"<TMP>//oplib","kind":"video","id":"x1"}
+> server.library.add [user+gates all] {"path":"<TMP>/oplib","kind":"video","id":"x1"}
 < ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
   undo payload={"id":"x1"} before=null after=<TMP>/oplib
   revert done null
 
-> server.library.add [model unknown] {"path":"<TMP>//oplib","nope":1}
+> server.library.add [model unknown] {"path":"<TMP>/oplib","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.library.add [model stringly] {"path":"<TMP>//oplib","kind":"video","id":"x1"}
+> server.library.add [model stringly] {"path":"<TMP>/oplib","kind":"video","id":"x1"}
 < ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
   undo payload={"id":"x1"} before=null after=<TMP>/oplib
   revert done null

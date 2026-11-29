@@ -236,7 +236,6 @@ class GameCtlLaunchReport {
 abstract interface class GameCtlHost {
   bool get isWindows;
   bool get gamesModuleEnabled;
-  bool get isMigrationReadonly;
 
   Future<List<GalgameEntry>> loadGames();
   GameCtlSessionSnapshot snapshot();
@@ -403,9 +402,6 @@ class _AppGameCtlHost implements GameCtlHost {
   @override
   bool get gamesModuleEnabled =>
       _app.moduleVisibility.isEnabled(ModuleId.games);
-
-  @override
-  bool get isMigrationReadonly => _app.isMigrationReadonly;
 
   @override
   Future<List<GalgameEntry>> loadGames() async {
@@ -926,12 +922,6 @@ class _GameCtl {
     }
   }
 
-  void _requireWritable() {
-    if (host.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   static bool _sameExe(String? a, String b) =>
       a != null &&
       p.equals(p.normalize(a).toLowerCase(), p.normalize(b).toLowerCase());
@@ -976,7 +966,6 @@ class _GameCtl {
 
   Future<Object?> launch(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final GalgameEntry game = await _findGame(call.requireString('id'));
     final GalHookSessionState before = host.snapshot().state;
     final bool otherRunning =
@@ -1091,7 +1080,6 @@ class _GameCtl {
 
   Future<Object?> attach(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final ExternalWindowInfo window = await _resolveWindow(call);
     final GalHookSessionState before = host.snapshot().state;
     // 已在捕获这个窗口：重来一遍只会丢掉正在跑的 hook 与已收台词（与工作台同判据）。
@@ -1122,7 +1110,6 @@ class _GameCtl {
   /// 默认框）。已在对这个窗口跑 OCR：不重起会话（重起会丢掉已收台词），只套用给出的框 / 开关。
   Future<Object?> startOcr(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final ExternalWindowInfo window = await _resolveWindow(call);
     final GalOcrRegion? askedRegion = _optOcrRegion(call);
     final bool? askedBinarize = call.optBool('binarize');
@@ -1167,7 +1154,6 @@ class _GameCtl {
   /// 会话中换识别区域 / 开关二值化（两者至少给一个）。
   Future<Object?> setOcrRegion(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final GalHookSessionState state = host.snapshot().state;
     if (!state.isActive || !state.isOcrMode) {
       throw const CtlFailure.conflict('没有正在进行的 OCR 捕获会话（先 game ocr start）');
@@ -1341,7 +1327,6 @@ class _GameCtl {
 
   Future<Object?> mine(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final String word = call.requireString('word');
     final GameCtlSessionSnapshot snap = host.snapshot();
     if (!snap.state.isActive) {
@@ -1476,7 +1461,6 @@ class _GameCtl {
 
   Future<Object?> configureGame(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final GalgameEntry game = await _findGame(call.params['id']!);
     final String? locale = call.optString('locale')?.toLowerCase();
     final String? upscaling = call.optString('upscaling');
@@ -2103,7 +2087,6 @@ class _GameCtl {
 
   Future<Object?> calibrateLookup(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     final GameCtlLookupState state = host.lookupState();
     if (!state.sampleCalibrationEnabled) {
       throw const CtlFailure.conflict(
@@ -2237,7 +2220,6 @@ class _GameCtl {
   /// 但游戏库是 Windows 专属车道（exe 启动），与其余 game 路由同一道平台门。
   Future<GalgameEntry> _manageTarget(CtlCall call) async {
     _requireHook();
-    _requireWritable();
     return _findGame(call.params['id']!);
   }
 

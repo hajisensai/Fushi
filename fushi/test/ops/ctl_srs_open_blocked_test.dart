@@ -70,7 +70,7 @@ void main() {
         (CtlRoute r) => r.method == 'GET' && r.match(path) != null,
       );
       await expectLater(
-        route.handler(CtlCall(method: 'GET', path: path)),
+        route.invoke(CtlCall(method: 'GET', path: path)),
         _blocked('srs_needs_migration'),
         reason: path,
       );

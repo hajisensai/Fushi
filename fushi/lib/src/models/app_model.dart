@@ -6125,7 +6125,11 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path),
+        // 只读门的判据绑在主库上（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
+        // 后台任务、控制通道写的是同一个库，不各自在入口判。初始化期间的开库 / 迁移 /
+        // 整理照常写——只读态从初始化完成起生效。
+        FushiDatabase(_databaseDirectory.path)
+          ..writeGate.bind(() => _isInitialised && isMigrationReadonly),
         label: 'main',
         srs: (
           isMainProcess: true,

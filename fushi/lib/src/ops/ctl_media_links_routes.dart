@@ -35,12 +35,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
   AppModel app() => context.appModel;
   FushiDatabase db() => app().database;
 
-  void requireWritable() {
-    if (app().isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   /// 端点所在模块关掉时拒绝（详情页本就进不去）。
   void requireKindModule(MediaLinkKind kind) {
     final List<ModuleId> modules = switch (kind) {
@@ -154,7 +148,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/accept', (CtlCall call) async {
-      requireWritable();
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
       if (view.state != MediaLinkState.suggested) {
@@ -168,7 +161,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/reject', (CtlCall call) async {
-      requireWritable();
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
       if (view.state != MediaLinkState.suggested) {
@@ -183,7 +175,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/add', (CtlCall call) async {
-      requireWritable();
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkEndpoint other = await requireInLibrary(
         parseMediaLinkEndpoint(call.requireString('other')),
@@ -247,7 +238,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/remove', (CtlCall call) async {
-      requireWritable();
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
       if (view.state != MediaLinkState.confirmed) {
@@ -265,7 +255,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/infer', (CtlCall call) async {
-      requireWritable();
       final MediaLinkEndpoint self = await localEndpoint(call);
       final Future<int> Function()? infer =
           (mediaLinkInferOverride?.call(context, self)) ??
@@ -343,7 +332,6 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       return personPageJson(page);
     }),
     CtlRoute.post('$kPeopleCtlRoot/:node/same', (CtlCall call) async {
-      requireWritable();
       final String node = call.params['node'] ?? '';
       final String otherNode = call.requireString('other');
       final bool? same = call.optBool('same');

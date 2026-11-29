@@ -44,7 +44,6 @@ List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
   database: () => context.appModel.database,
   musicEnabled: () =>
       context.appModel.moduleVisibility.isEnabled(ModuleId.music),
-  isReadonly: () => context.appModel.isMigrationReadonly,
   player: () => EngineMusicCtlPlayer(context.appModel.musicSession.engine),
   scraper: () {
     final MusicScrapeService service = context.appModel.musicScrape;
@@ -219,7 +218,6 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   required MusicCtlPlayer Function() player,
   required MusicCtlScraper Function() scraper,
   required Future<void> Function(FushiDatabase db, int sourceId) removeSource,
-  bool Function()? isReadonly,
   MusicScrapeJobs? jobs,
   int Function()? clock,
 }) {
@@ -229,13 +227,6 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   void requireMusic() {
     if (!musicEnabled()) {
       throw const CtlFailure.rejected('音乐模块已在设置里关闭（music）');
-    }
-  }
-
-  void requireWritable() {
-    requireMusic();
-    if (isReadonly?.call() ?? false) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
     }
   }
 
@@ -316,7 +307,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       };
     }),
     CtlRoute.post('$kMusicCtlRoot/albums/:uid/dlsite', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicLibrarySnapshot snap = await snapshot();
       final String uid = call.params['uid'] ?? '';
       if (snap.albumByUid[uid] == null) {
@@ -424,7 +415,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
 
     // ── 识别（刮削）────────────────────────────────────────────────────
     CtlRoute.post('$kMusicCtlRoot/tracks/:uid/scrape', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicTrackRow track = await requireTrack(call);
       final String? manual = call.optString('recordingId')?.trim();
       if (manual != null && !_mbid.hasMatch(manual)) {
@@ -457,7 +448,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
             };
     }),
     CtlRoute.post('$kMusicCtlRoot/scrape', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicScrapeJob? running = registry.running;
       if (running != null) {
         throw CtlFailure.conflict('已有整库识别在跑（任务 ${running.id}）');
@@ -504,7 +495,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       return <String, Object?>{'sources': await musicSources()};
     }),
     CtlRoute.post('$kMusicCtlRoot/sources', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final String path = call.requireString('path');
       if (!File(path).isAbsolute) {
         throw CtlFailure.badRequest('路径必须是绝对路径：$path');
@@ -532,7 +523,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       if (call.optBool('confirm') != true) {
         throw const CtlFailure.badRequest('移除扫描根需要 confirm: true（CLI 用 --yes）');
       }
-      requireWritable();
+      requireMusic();
       final int? id = int.tryParse(call.params['id'] ?? '');
       final FushiDatabase db = database();
       final MediaSourceRow? row = id == null
@@ -557,7 +548,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       };
     }),
     CtlRoute.post('$kMusicCtlRoot/scan', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final FushiDatabase db = database();
       final int? only = call.optInt('source');
       final List<MediaSourceRow> targets = <MediaSourceRow>[

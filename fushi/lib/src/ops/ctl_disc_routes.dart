@@ -37,7 +37,6 @@ List<CtlRoute> buildDiscCtlRoutes(OpContext context) => buildDiscCtlRoutesFor(
   database: () => context.appModel.database,
   videoEnabled: () =>
       context.appModel.moduleVisibility.isEnabled(ModuleId.video),
-  isReadonly: () => context.appModel.isMigrationReadonly,
   probe: probeLocalDiscMenu,
   open: (DiscRef disc, int? collectionId) async {
     if (context.navigator == null) {
@@ -77,7 +76,6 @@ final List<String> kDiscCtlMenuKeys = <String>[
 List<CtlRoute> buildDiscCtlRoutesFor({
   required FushiDatabase Function() database,
   required bool Function() videoEnabled,
-  bool Function()? isReadonly,
   required Future<DiscMenuUnavailableReason?> Function(DiscRef disc) probe,
   required Future<void> Function(DiscRef disc, int? collectionId) open,
   required VideoDiscRemoteControl? Function() session,
@@ -87,7 +85,6 @@ List<CtlRoute> buildDiscCtlRoutesFor({
   final _DiscCtl ctl = _DiscCtl(
     database: database,
     videoEnabled: videoEnabled,
-    isReadonly: isReadonly ?? () => false,
     probe: probe,
     open: open,
     session: session,
@@ -106,7 +103,6 @@ class _DiscCtl {
   _DiscCtl({
     required this.database,
     required this.videoEnabled,
-    required this.isReadonly,
     required this.probe,
     required this.open,
     required this.session,
@@ -115,7 +111,6 @@ class _DiscCtl {
 
   final FushiDatabase Function() database;
   final bool Function() videoEnabled;
-  final bool Function() isReadonly;
   final Future<DiscMenuUnavailableReason?> Function(DiscRef disc) probe;
   final Future<void> Function(DiscRef disc, int? collectionId) open;
   final VideoDiscRemoteControl? Function() session;
@@ -203,9 +198,8 @@ class _DiscCtl {
   /// `disc open <uid>`：进原盘菜单（沉浸式会话）。开不了菜单时如实报原因。
   Future<Object?> openDisc(CtlCall call) async {
     _requireVideo();
-    if (isReadonly()) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态，不能打开媒体');
-    }
+    // 打开媒体会写进度 / 历史：与存储写入层同一道只读门（界面的打开入口也读它）。
+    database().writeGate.ensureWritable('open disc');
     final DiscRef disc = await _discFor(call.requireString('uid'));
     final DiscMenuUnavailableReason? reason = await probe(disc);
     if (reason != null) {

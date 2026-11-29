@@ -266,8 +266,6 @@ class _GameHost implements GameCtlHost {
   bool get isWindows => true;
   @override
   bool get gamesModuleEnabled => true;
-  @override
-  bool get isMigrationReadonly => false;
 
   @override
   Future<List<GalgameEntry>> loadGames() async => repo.entries;

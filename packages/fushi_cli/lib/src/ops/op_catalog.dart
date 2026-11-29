@@ -144,22 +144,18 @@ class OpInvoker {
   }) async {
     final FushiOp? op = catalog[id];
     if (op == null) throw CtlFailure.notFound('没有这个操作：$id');
-    final OpAvailability availability = op.currentAvailability();
-    if (!availability.isAvailable) throw availability.toFailure();
-    if (op.decl.requiresReady && !_ready()) {
-      throw const CtlFailure.conflict('not_ready');
-    }
-    final OpArgs call = buildCall(
-      op,
-      args,
-      caller: caller,
-      grantedGates: grantedGates,
-    );
     final OpUndo? undo = captureUndo ? op.undo : null;
-    final Map<String, Object?> before = undo?.capture == null
-        ? const <String, Object?>{}
-        : await undo!.capture!(call);
-    final Object? result = await op.run(call);
+    late final OpArgs call;
+    Map<String, Object?> before = const <String, Object?>{};
+    // 「未就绪」门与可用性门在操作的唯一入口里（[FushiOp.runWith] →
+    // [CtlRoute.invokeWith]），先于参数校验与撤销快照——这里不再另查一遍。
+    final Object? result = await op.runWith(() async {
+      call = buildCall(op, args, caller: caller, grantedGates: grantedGates);
+      final Future<Map<String, Object?>> Function(OpArgs call)? capture =
+          undo?.capture;
+      if (capture != null) before = await capture(call);
+      return call;
+    }, ready: _ready());
     return OpInvocation(
       op: op,
       result: result,

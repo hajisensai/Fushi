@@ -58,15 +58,15 @@
 < 400 content-type: application/json; charset=utf-8
 {"error":"path required"}
 
-> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"music"}
+> POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"music"}
 < 400 content-type: application/json; charset=utf-8
 {"error":"kind \"music\" is not supported by fushi_server yet (music libraries are deferred; see docs/agent/server-parity-gaps.md); supported: video / book / manga / audiobook"}
 
-> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v1","extra":1}
+> POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"video","id":"v1","extra":1}
 < 200 content-type: application/json; charset=utf-8
 {"libraries":[{"id":"v1","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
 
-> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v1"}
+> POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"video","id":"v1"}
 < 400 content-type: application/json; charset=utf-8
 {"error":"library id \"v1\" already exists"}
 
@@ -82,7 +82,7 @@
 < 200 content-type: application/json; charset=utf-8
 {"libraries":[],"purge":{"considered":0,"missing":0,"deleted":0,"skipped":false}}
 
-> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v 2"}
+> POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"video","id":"v 2"}
 < 200 content-type: application/json; charset=utf-8
 {"libraries":[{"id":"v 2","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
 
@@ -298,7 +298,7 @@
 < 404 content-type: application/json; charset=utf-8
 {"error":"unknown library"}
 
-> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"up"}
+> POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"video","id":"up"}
 < 200 content-type: application/json; charset=utf-8
 {"libraries":[{"id":"up","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
 

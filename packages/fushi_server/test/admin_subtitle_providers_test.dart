@@ -341,7 +341,7 @@ void main() {
       ).firstWhere((FushiOp op) => op.id == 'server.settings.set').route;
     });
 
-    Future<Object?> invoke(Map<String, Object?> body) => route.handler(
+    Future<Object?> invoke(Map<String, Object?> body) => route.invoke(
       CtlCall(
         method: 'PUT',
         path: '/api/admin/settings',

@@ -231,7 +231,8 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   final List<FushiOp> ops = <FushiOp>[];
 
   // [endpoint]：这条操作落在哪条 admin 端点上；缺省 = 声明本身就是那条端点。给了别的
-  // 端点 = 这是它的收窄视图（参数表是端点所收参数的一个子集）。
+  // 端点 = 这是它的收窄视图：参数表必须是端点所声明参数的一个子集，下面当场核对
+  // （声明了端点不认的键会被端点悄悄忽略——组目录时就抛，不留到运行时）。
   // [view]：回给模型之前把结果收窄（如 [srsAgentView]）。
   // [handler]：实现不是「把声明过的参数原样交给端点」时自己写。
   // 不可逆操作的 `confirm` 表态参数、后台任务的状态读数按声明自动接上。
@@ -245,6 +246,21 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
     Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
   }) {
     final OpSpec target = endpoint ?? spec;
+    if (endpoint != null && handler == null) {
+      final Set<String> accepted = <String>{
+        for (final OpParam p in endpoint.params) p.name,
+      };
+      final List<String> unknown = <String>[
+        for (final OpParam p in spec.params)
+          if (!p.userGate && !accepted.contains(p.name)) p.name,
+      ];
+      if (unknown.isNotEmpty) {
+        throw ArgumentError(
+          '${spec.id}：收窄视图的参数 ${unknown.join(' / ')} 不在端点 '
+          '${endpoint.id} 声明的参数里',
+        );
+      }
+    }
     ops.add(
       spec.bind(
         handler:

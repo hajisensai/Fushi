@@ -23,7 +23,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutes(OpContext context) =>
       database: () => context.appModel.database,
       prefs: () => context.appModel.prefsRepo,
       nameLanguage: () => context.appModel.appLocale.toLanguageTag(),
-      isReadonly: () => context.appModel.isMigrationReadonly,
     );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
@@ -31,7 +30,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
   required FushiDatabase Function() database,
   required PreferencesRepository Function() prefs,
   required String Function() nameLanguage,
-  bool Function()? isReadonly,
   LibraryOrganizeService Function()? serviceOverride,
 }) {
   return <CtlRoute>[
@@ -39,9 +37,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
       final CollectionShelfDomain domain = _domain(
         call.requireString('domain'),
       );
-      if (isReadonly?.call() ?? false) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final PreferencesRepository p = prefs();
       // AI 库管家（spec 2026-11-18 §3）经这条路由跑 ①②：`rulesOnly` = 只跑不花钱
       // 的规则那一步（没指派提供商 / 碰到单趟请求上限），不发 AI 请求，也就不需要
@@ -132,9 +127,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
       if (id == null || id <= 0) {
         throw const CtlFailure.badRequest('整理记录 id 必须是正整数');
       }
-      if (isReadonly?.call() ?? false) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       return <String, Object?>{
         'undone': await undoLibraryOrganizeRun(database(), id),
       };
@@ -155,22 +147,14 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
     }),
     CtlRoute.post(
       '$kLibraryOrganizeCtlRoot/proposals/:id/accept',
-      (CtlCall call) => _resolveProposal(
-        call,
-        database,
-        isReadonly,
-        OrganizeProposalDecision.accept,
-      ),
+      (CtlCall call) =>
+          _resolveProposal(call, database, OrganizeProposalDecision.accept),
     ),
     // 「这次不」：设备本地暂缓 [kOrganizeProposalDeferDuration]。
     CtlRoute.post(
       '$kLibraryOrganizeCtlRoot/proposals/:id/defer',
-      (CtlCall call) => _resolveProposal(
-        call,
-        database,
-        isReadonly,
-        OrganizeProposalDecision.defer,
-      ),
+      (CtlCall call) =>
+          _resolveProposal(call, database, OrganizeProposalDecision.defer),
     ),
     // 「永远不」（路径沿用 reject）：记为拒绝并钉住相关成员。
     CtlRoute.post(
@@ -178,7 +162,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
       (CtlCall call) => _resolveProposal(
         call,
         database,
-        isReadonly,
         OrganizeProposalDecision.rejectForever,
       ),
     ),
@@ -186,7 +169,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
     CtlRoute.post('$kLibraryOrganizeCtlRoot/proposals/:id/undo', (
       CtlCall call,
     ) async {
-      final int id = _proposalId(call, isReadonly);
+      final int id = _proposalId(call);
       if (!await undoLibraryOrganizeProposal(database(), id)) {
         throw const CtlFailure.notFound('没有这条已接受、还能撤销的建议');
       }
@@ -198,13 +181,10 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
   ];
 }
 
-int _proposalId(CtlCall call, bool Function()? isReadonly) {
+int _proposalId(CtlCall call) {
   final int? id = int.tryParse(call.params['id'] ?? '');
   if (id == null || id <= 0) {
     throw const CtlFailure.badRequest('建议 id 必须是正整数');
-  }
-  if (isReadonly?.call() ?? false) {
-    throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
   }
   return id;
 }
@@ -212,10 +192,9 @@ int _proposalId(CtlCall call, bool Function()? isReadonly) {
 Future<Map<String, Object?>> _resolveProposal(
   CtlCall call,
   FushiDatabase Function() database,
-  bool Function()? isReadonly,
   OrganizeProposalDecision decision,
 ) async {
-  final int id = _proposalId(call, isReadonly);
+  final int id = _proposalId(call);
   final OrganizeProposalState? state = await resolveLibraryOrganizeProposal(
     database(),
     id,

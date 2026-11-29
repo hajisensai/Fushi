@@ -83,19 +83,14 @@ class AdminSrsCtl {
   /// （[CtlFailure]）换成 admin 复习端点的错误体（`{error, reason}`）。
   void register(AdminRouteTable t) {
     for (final CtlRoute route in routes) {
-      final CtlRouteHandler inner = route.handler;
-      t.route(
-        CtlRoute(route.method, route.pattern, (CtlCall call) async {
-          try {
-            return await inner(call);
-          } on CtlFailure catch (failure) {
-            return CtlReply(failure.status, <String, Object?>{
+      t.engine(
+        route,
+        route.method == 'GET' ? AdminBody.none : AdminBody.objectTrimmed,
+        onFailure: (CtlFailure failure) =>
+            CtlReply(failure.status, <String, Object?>{
               'error': failure.message ?? failure.code,
               'reason': failure.code,
-            });
-          }
-        }),
-        route.method == 'GET' ? AdminBody.none : AdminBody.objectTrimmed,
+            }),
       );
     }
   }

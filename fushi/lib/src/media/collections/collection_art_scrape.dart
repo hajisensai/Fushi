@@ -32,7 +32,6 @@ class CollectionArtScrape {
     required this.database,
     required this.thumbnailsDirectory,
     required this.servicesEnabled,
-    required this.migrationReadonly,
     this.serviceFactory,
   });
 
@@ -41,9 +40,6 @@ class CollectionArtScrape {
 
   /// 「在线服务」模块当前是否开着（每次读，跟随设置变化）。
   final bool Function() servicesEnabled;
-
-  /// 数据是否已迁移到新版、旧版只读。
-  final bool Function() migrationReadonly;
 
   /// 测试接缝：造服务（注入离线 http client）。
   final BookArtScrapeService Function()? serviceFactory;
@@ -105,9 +101,10 @@ class CollectionArtScrape {
     );
   }
 
-  /// 数据已迁移到新版、旧版只读时不写刮削层（与 ops 路由同一道门）。
+  /// 数据已迁移到新版、旧版只读时不写刮削层：判据读存储写入层的那道门
+  /// （[StorageWriteGate]，与库的写语句同一个），这里只负责在联网之前就告诉用户。
   bool _readonly() {
-    if (!migrationReadonly()) return false;
+    if (!database.writeGate.isReadonly) return false;
     FushiToast.show(
       msg: t.migration_readonly_note,
       severity: ToastSeverity.warning,

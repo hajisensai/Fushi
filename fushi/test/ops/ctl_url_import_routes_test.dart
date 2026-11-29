@@ -33,12 +33,10 @@ void main() {
   late List<CtlRoute> routes;
   late List<String> captionLangs;
   bool enabled = true;
-  bool readonly = false;
   bool failVariants = false;
 
   setUp(() {
     enabled = true;
-    readonly = false;
     failVariants = false;
     captionLangs = <String>[];
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -47,7 +45,6 @@ void main() {
         kit: OpDescribeKit(OpContext(ref: _UnusedRef())),
         importer: () => StreamVideoUrlImporter(VideoBookRepository(db)),
         videoEnabled: () => enabled,
-        isReadonly: () => readonly,
         youtube: UrlImportYoutubeProbe(
           metadata: (String url) async => const YoutubeMetadata(
             title: 'Never Gonna Give You Up',
@@ -105,7 +102,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(CtlCall(method: method, path: pattern, body: body));
+      .invoke(CtlCall(method: method, path: pattern, body: body));
 
   Map<String, Object?> asMap(Object? v) => (v! as Map).cast<String, Object?>();
 
@@ -222,15 +219,6 @@ void main() {
       _status(400),
     );
     expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(400));
-    readonly = true;
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
     enabled = false;
     expect(
       () => call(
@@ -296,8 +284,7 @@ void main() {
       ),
       bad('未知参数：quality'),
     );
-    // 顺序：参数错误（400）先于只读门 / 模块门（422）；参数没问题才轮到门。
-    readonly = true;
+    // 参数错误（400）在进实现之前就报。
     expect(
       () => call(
         'POST',

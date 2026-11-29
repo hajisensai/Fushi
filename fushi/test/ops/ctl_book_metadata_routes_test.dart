@@ -71,7 +71,7 @@ void main() {
     Map<String, String> params = const <String, String>{},
     Map<String, String> query = const <String, String>{},
     Map<String, Object?> body = const <String, Object?>{},
-  }) => route(method, pattern).handler(
+  }) => route(method, pattern).invoke(
     CtlCall(
       method: method,
       path: pattern,

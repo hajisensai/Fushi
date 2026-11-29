@@ -52,7 +52,6 @@ List<CtlRoute> buildMusicImportCtlRoutes(
     database: () => context.appModel.database,
     musicEnabled: () =>
         context.appModel.moduleVisibility.isEnabled(ModuleId.music),
-    isReadonly: () => context.appModel.isMigrationReadonly,
     intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
         MusicAudioIntake(db).importMusicFiles(paths),
     discService: (FushiDatabase db) => MusicDiscImportService(db),
@@ -151,14 +150,12 @@ class MusicImportCtlDeps {
     required this.plugins,
     required this.exportLyrics,
     required this.audioCd,
-    this.isReadonly,
     this.prefs,
     this.clock,
   });
 
   final FushiDatabase Function() database;
   final bool Function() musicEnabled;
-  final bool Function()? isReadonly;
   final Future<MusicAudioIntakeResult> Function(
     FushiDatabase db,
     List<String> paths,
@@ -262,13 +259,6 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     }
   }
 
-  void requireWritable() {
-    requireMusic();
-    if (deps.isReadonly?.call() ?? false) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   String absolutePath(CtlCall call, String name) {
     final String raw = call.requireString(name).trim();
     if (!p.isAbsolute(raw)) {
@@ -331,7 +321,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   return <CtlRoute>[
     // ── 导入音频文件 ───────────────────────────────────────────────────
     CtlRoute.post('$kMusicCtlRoot/import', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final List<String> paths = call.stringList('paths');
       if (paths.isEmpty) {
         throw const CtlFailure.badRequest('paths 至少给一个音频 / MV 文件的绝对路径');
@@ -372,7 +362,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       };
     }),
     CtlRoute.post('$kMusicCtlRoot/discs', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final String path = absolutePath(call, 'path');
       if (!FileSystemEntity.isDirectorySync(path) &&
           !FileSystemEntity.isFileSync(path)) {
@@ -417,7 +407,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           '从曲库移除光盘需要 confirm: true（CLI 用 --yes）',
         );
       }
-      requireWritable();
+      requireMusic();
       final MusicDiscSourceRow disc = await requireDisc(call);
       // 专辑详情「从曲库移除」同一方法：盘上的文件不动，曲目软删。
       await deps.database().removeMusicDisc(
@@ -458,7 +448,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       };
     }),
     CtlRoute.post('$kMusicCtlRoot/discs/:uid/chapters', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicDiscSourceRow disc = await requireDisc(call);
       final MusicDiscInfo info = await readDisc(disc);
       final List<String> raw = call.stringList('titles');
@@ -551,7 +541,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       };
     }),
     CtlRoute.post('$kMusicCtlRoot/plugins/install', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicPluginManager manager = requirePlugins();
       final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
       final MusicPluginPackageInfo info = await inspect(manager, bytes);
@@ -578,7 +568,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       return <String, Object?>{'installed': true, ..._packageJson(installed)};
     }),
     CtlRoute.put('$kMusicCtlRoot/plugins/:id/enabled', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final MusicPluginManager manager = requirePlugins();
       final String id = call.params['id'] ?? '';
       final bool? enabled = call.optBool('enabled');
@@ -598,7 +588,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       if (call.optBool('confirm') != true) {
         throw const CtlFailure.badRequest('卸载插件需要 confirm: true（CLI 用 --yes）');
       }
-      requireWritable();
+      requireMusic();
       final MusicPluginManager manager = requirePlugins();
       final String id = call.params['id'] ?? '';
       if (await _installed(manager, id) == null) {
@@ -672,7 +662,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
             };
     }),
     CtlRoute.post('$kMusicCtlRoot/audio-cd', (CtlCall call) async {
-      requireWritable();
+      requireMusic();
       final String dir = absolutePath(call, 'dir');
       final MusicAudioCdJob? running = cdJobs.running;
       if (running != null) {

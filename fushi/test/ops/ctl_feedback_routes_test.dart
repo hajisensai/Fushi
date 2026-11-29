@@ -64,7 +64,7 @@ void main() {
     );
   });
 
-  Future<Object?> post(Map<String, Object?> body) => routes.single.handler(
+  Future<Object?> post(Map<String, Object?> body) => routes.single.invoke(
     CtlCall(method: 'POST', path: kFeedbackCtlRoot, body: body),
   );
 

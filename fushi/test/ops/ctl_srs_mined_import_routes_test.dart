@@ -41,7 +41,7 @@ void main() {
       ),
       database: () => db,
     ).single;
-    Future<Object?> call(Map<String, Object?> body) => route.handler(
+    Future<Object?> call(Map<String, Object?> body) => route.invoke(
       CtlCall(
         method: 'POST',
         path: kSrsMinedImportCtlPath,

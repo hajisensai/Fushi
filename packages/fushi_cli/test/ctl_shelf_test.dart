@@ -175,7 +175,11 @@ void main() {
         '200 DELETE a/b%20c/d',
       );
       expect(routes.first.isRaw, isTrue);
-      expect(() => routes.first.handler, throwsStateError);
+      // 原始路由没有 JSON 入口，JSON 路由没有原始入口。
+      await expectLater(
+        routes.first.invoke(const CtlCall(method: 'GET', path: '/x')),
+        throwsStateError,
+      );
     });
 
     test('处理器抛的错、未就绪都交给 presenter', () async {
@@ -239,6 +243,155 @@ void main() {
       expect(
         () => op.route.bindAvailability(() => const OpAvailability.available()),
         throwsStateError,
+      );
+    });
+
+    test('门在路由的唯一入口里：撤销 / 组合直接调 op.run、route.invoke 也过门', () async {
+      bool enabled = false;
+      int ran = 0;
+      final FushiOp op = _get.bind(
+        handler: (OpArgs args) async => ++ran,
+        availability: () => enabled
+            ? const OpAvailability.available()
+            : const OpAvailability.unavailable('module_disabled', 'things'),
+      );
+      final Matcher refused = throwsA(
+        isA<CtlFailure>().having(
+          (CtlFailure f) => f.message,
+          'message',
+          'module_disabled: things',
+        ),
+      );
+      final OpArgs args = OpArgs.direct(
+        _get,
+        pathArgs: const <String, String>{'id': 'x'},
+      );
+      await expectLater(op.run(args), refused);
+      await expectLater(
+        op.route.invoke(
+          const CtlCall(
+            method: 'GET',
+            path: '/api/admin/things/x',
+            params: <String, String>{'id': 'x'},
+          ),
+        ),
+        refused,
+      );
+      expect(ran, 0);
+      // 未就绪同理：进程内入口与 HTTP 同一道门。
+      enabled = true;
+      await expectLater(
+        op.run(args, ready: false),
+        throwsA(isA<CtlNotReady>()),
+      );
+      expect(ran, 0);
+      expect(await op.run(args), 1);
+    });
+
+    test('旧路径：可用性在描述挂到路由上那一刻就生效，不依赖有没有人取过目录', () async {
+      bool enabled = false;
+      int ran = 0;
+      final CtlRoute route = CtlRoute.get(
+        '/api/admin/legacy',
+        (CtlCall call) async => ++ran,
+      );
+      OpCatalog.build(
+        <CtlRoute>[route],
+        <OpDescription>[
+          OpDescription(
+            id: 'legacy.get',
+            method: 'GET',
+            pattern: '/api/admin/legacy',
+            summary: 'Legacy read.',
+            availability: () => enabled
+                ? const OpAvailability.available()
+                : const OpAvailability.unavailable('module_disabled', 'old'),
+          ),
+        ],
+      );
+      // 只走 HTTP，不碰 /api/admin/ops*。
+      expect(
+        await send(<CtlRoute>[route], _req('GET', '/api/admin/legacy')),
+        '422 rejected|module_disabled: old',
+      );
+      expect(ran, 0);
+      enabled = true;
+      expect(
+        await send(<CtlRoute>[route], _req('GET', '/api/admin/legacy')),
+        '200 1',
+      );
+    });
+
+    test('按调用参数判的可用性：在参数解析之后、处理器之前', () async {
+      int ran = 0;
+      final FushiOp op = _get.bind(
+        handler: (OpArgs args) async => ++ran,
+        availabilityFor: (CtlCall call) => call.params['id'] == 'off'
+            ? const OpAvailability.unavailable('module_disabled', 'kind')
+            : const OpAvailability.available(),
+      );
+      final List<CtlRoute> routes = <CtlRoute>[op.route];
+      expect(
+        await send(routes, _req('GET', '/api/admin/things/off')),
+        '422 rejected|module_disabled: kind',
+      );
+      expect(ran, 0);
+      expect(await send(routes, _req('GET', '/api/admin/things/on')), '200 1');
+      // 建路由时声明过的不许再接一份。
+      final CtlRoute declared = CtlRoute.get(
+        '/api/admin/declared',
+        (CtlCall call) async => null,
+        availability: () => const OpAvailability.available(),
+      );
+      expect(
+        () => declared.bindAvailability(() => const OpAvailability.available()),
+        throwsStateError,
+      );
+    });
+
+    test('宿主异常翻译接在路由上：所有调用面拿到同一条 CtlFailure', () async {
+      final CtlRoute route =
+          CtlRoute.post(
+            '/api/admin/write',
+            (CtlCall call) async =>
+                throw const FormatException('readonly store'),
+          )..bindFailureTranslator(
+            (Object error) => error is FormatException
+                ? const CtlFailure(409, 'readonly', 'storage is read-only')
+                : null,
+          );
+      expect(
+        await send(<CtlRoute>[route], _req('POST', '/api/admin/write')),
+        '409 readonly|storage is read-only',
+      );
+      await expectLater(
+        route.invoke(const CtlCall(method: 'POST', path: '/api/admin/write')),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.code,
+            'code',
+            'readonly',
+          ),
+        ),
+      );
+    });
+
+    test('exactPaths：尾斜杠、连续斜杠不等于原路径', () async {
+      final List<CtlRoute> routes = <CtlRoute>[
+        CtlRoute.get('/api/admin/things', (CtlCall call) async => 'list'),
+        CtlRoute.get(
+          '/api/admin/things/:id',
+          (CtlCall call) async => call.params['id'],
+        ),
+      ];
+      final CtlRoute list = routes.first;
+      expect(list.match('/api/admin/things/'), isNotNull);
+      expect(list.match('/api/admin/things/', exact: true), isNull);
+      expect(list.match('/api/admin//things', exact: true), isNull);
+      expect(list.match('/api/admin/things', exact: true), isNotNull);
+      expect(
+        routes.last.match('/api/admin/things/a%20b', exact: true),
+        <String, String>{'id': 'a b'},
       );
     });
   });
@@ -344,19 +497,19 @@ void main() {
       );
       // 用户亲手调：不查。
       expect(
-        await op.route.handler(call(const <String, Object?>{'count': 1})),
+        await op.route.invoke(call(const <String, Object?>{'count': 1})),
         1,
       );
       // 模型调、这次的参数不需要表态。
       expect(
-        await op.route.handler(
+        await op.route.invoke(
           call(const <String, Object?>{'note': 'n'}, fromModel: true),
         ),
         2,
       );
       // 模型调、需要表态而没给。
       await expectLater(
-        op.route.handler(
+        op.route.invoke(
           call(const <String, Object?>{'count': 1}, fromModel: true),
         ),
         throwsA(

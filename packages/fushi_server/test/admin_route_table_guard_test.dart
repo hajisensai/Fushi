@@ -17,9 +17,49 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+
+final RegExp _ctlRouteCtor = RegExp(r'\bCtlRoute(\.\w+)?\(');
+
+/// 把注释换成等长空白（行号不变）：`//` 到行尾、`/* … */`；字符串里的不算注释。
+String _maskComments(String src) {
+  final StringBuffer out = StringBuffer();
+  int i = 0;
+  String? quote;
+  while (i < src.length) {
+    final String c = src[i];
+    final String next = i + 1 < src.length ? src[i + 1] : '';
+    if (quote != null) {
+      out.write(c);
+      if (c == r'\' && i + 1 < src.length) {
+        out.write(next);
+        i += 2;
+        continue;
+      }
+      if (c == quote || c == '\n') quote = null;
+      i++;
+    } else if (c == '/' && next == '/') {
+      while (i < src.length && src[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+    } else if (c == '/' && next == '*') {
+      final int end = src.indexOf('*/', i + 2);
+      final int stop = end < 0 ? src.length : end + 2;
+      for (; i < stop; i++) {
+        out.write(src[i] == '\n' ? '\n' : ' ');
+      }
+    } else {
+      if (c == "'" || c == '"') quote = c;
+      out.write(c);
+      i++;
+    }
+  }
+  return out.toString();
+}
 
 /// admin API 路由表的结构守卫（架构重构 C2）：同类问题再写就红。
 ///
@@ -158,16 +198,21 @@ void main() {
       '手写的 (method, path) 分发': RegExp(r'switch\s*\(\s*\(\s*method\s*,\s*path'),
       '手切路径': RegExp(r'path\.(startsWith|endsWith|substring)\('),
       '`_forward` 转发层': RegExp(r'\b_forward(Only)?\('),
+      // 路径归分发器匹配：处理器拿到的是路径参数，不读请求的路径自己分发。
+      '读请求路径自己分发': RegExp(r'\.url\.(path\b|pathSegments)'),
+      '绕过路由入口直接取处理器': RegExp(r'\.(handler|rawHandler)\b'),
     };
     final List<String> violations = <String>[];
     for (final FileSystemEntity f in Directory('lib/src/admin').listSync()) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       final String name = p.basename(f.path);
       if (exempt.contains(name)) continue;
-      final List<String> lines = f.readAsLinesSync();
+      // 先掩掉注释（行注释、块注释、行尾注释）再按行扫。
+      final List<String> lines = _maskComments(
+        f.readAsStringSync(),
+      ).split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i];
-        if (line.trimLeft().startsWith('//')) continue;
         for (final MapEntry<String, RegExp> rule in banned.entries) {
           if (rule.value.hasMatch(line)) {
             violations.add('$name:${i + 1} ${rule.key}：${line.trim()}');
@@ -176,6 +221,10 @@ void main() {
         // 互联代调把请求改道给互联 host，是唯一一处要新建 shelf.Request 的地方。
         if (line.contains('shelf.Request(') && name != 'admin_api.dart') {
           violations.add('$name:${i + 1} 拼 shelf.Request：${line.trim()}');
+        }
+        // 路由只由路由表造（admin_wire.dart）：实现文件里不许自己 new 一条。
+        if (_ctlRouteCtor.hasMatch(line) && name != 'admin_wire.dart') {
+          violations.add('$name:${i + 1} 手写 CtlRoute：${line.trim()}');
         }
       }
     }
@@ -186,6 +235,81 @@ void main() {
       ),
       hasLength(1),
       reason: 'admin_api.dart 里只有互联代调（_hostProxy）新建 shelf.Request',
+    );
+  });
+
+  test('表里每条路由要么来自一个 OpSpec 端点声明，要么是 engine 的那批', () {
+    final Set<CtlRoute> declared = Set<CtlRoute>.identity()
+      ..addAll(<CtlRoute>[
+        for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
+      ]);
+    final Set<CtlRoute> engine = api.table.engineRoutes;
+    final Set<String> enginePatterns = <String>{
+      for (final CtlRoute r in api.srsCtl.routes) '${r.method} ${r.pattern}',
+    };
+    for (final CtlRoute route in api.routes) {
+      final bool fromEndpoint = declared.contains(route);
+      final bool fromEngine = engine.contains(route);
+      expect(
+        fromEndpoint != fromEngine,
+        isTrue,
+        reason: '${route.method} ${route.pattern}：既不是端点声明也不是 engine 路由',
+      );
+      if (fromEngine) {
+        expect(
+          enginePatterns,
+          contains('${route.method} ${route.pattern}'),
+          reason: 'engine 入口只收 srsCtlRoutes 的那批',
+        );
+      }
+    }
+    expect(engine, hasLength(api.srsCtl.routes.length));
+    // engine 入口只有复习库那一处调用。
+    final List<String> callers = <String>[
+      for (final FileSystemEntity f in Directory(
+        'lib/src',
+      ).listSync(recursive: true))
+        if (f is File &&
+            f.path.endsWith('.dart') &&
+            RegExp(r'\.engine\(').hasMatch(_maskComments(f.readAsStringSync())))
+          p.basename(f.path),
+    ];
+    expect(callers, <String>['admin_srs_ctl.dart']);
+  });
+
+  test('admin 的路径按字面匹配：尾斜杠 / 连续斜杠回 404，不落到别的端点上', () async {
+    Future<int> status(String method, String path) async => (await api.handle(
+      shelf.Request(method, Uri.parse('http://localhost$path')),
+    )).statusCode;
+    expect(await status('GET', '/api/admin/libraries'), 200);
+    expect(await status('GET', '/api/admin/libraries/'), 404);
+    expect(await status('POST', '/api/admin/libraries/'), 404);
+    expect(await status('GET', '/api/admin//libraries'), 404);
+    expect(await status('GET', '/api/admin/ai/sessions/'), 404);
+  });
+
+  test('收窄视图：端点声明的键就是处理器真读的键，视图多传一个组目录时就抛', () {
+    // 端点声明的每个键，处理器所在文件里都按字面读它（声明不是摆设）。
+    for (final (OpSpec endpoint, String file) in <(OpSpec, String)>[
+      (AdminEndpoints.settingsPut, 'lib/src/admin/admin_api.dart'),
+      (AdminEndpoints.srsPut, 'lib/src/admin/admin_srs.dart'),
+    ]) {
+      expect(endpoint.params, isNotEmpty, reason: endpoint.id);
+      final String src = _maskComments(File(file).readAsStringSync());
+      for (final OpParam param in endpoint.params) {
+        expect(
+          src,
+          contains("'${param.name}'"),
+          reason: '${endpoint.id} 声明了 ${param.name}，$file 里却没有读它',
+        );
+      }
+    }
+    // 现有的收窄视图全部成立：组目录不抛。
+    expect(buildServerAdminOps(() => api.invoke), isNotEmpty);
+    // 核对在 expose 里（视图声明了端点不认的键 → ArgumentError）。
+    expect(
+      _maskComments(File('lib/src/admin/admin_ops.dart').readAsStringSync()),
+      contains('if (endpoint != null && handler == null)'),
     );
   });
 

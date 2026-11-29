@@ -12,22 +12,12 @@ import 'package:fushi/src/ops/op_context.dart';
 const String kLibraryAgentCtlRoot = '/api/admin/library/agent';
 
 List<CtlRoute> buildLibraryAgentCtlRoutes(OpContext context) =>
-    buildLibraryAgentCtlRoutesFor(
-      database: () => context.appModel.database,
-      isReadonly: () => context.appModel.isMigrationReadonly,
-    );
+    buildLibraryAgentCtlRoutesFor(database: () => context.appModel.database);
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
 List<CtlRoute> buildLibraryAgentCtlRoutesFor({
   required FushiDatabase Function() database,
-  bool Function()? isReadonly,
 }) {
-  void requireWritable() {
-    if (isReadonly?.call() ?? false) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   return <CtlRoute>[
     CtlRoute.get('$kLibraryAgentCtlRoot/map', (CtlCall call) async {
       final LibraryMapQuery query;
@@ -43,7 +33,6 @@ List<CtlRoute> buildLibraryAgentCtlRoutesFor({
     }),
     CtlRoute.post('$kLibraryAgentCtlRoot/changes', (CtlCall call) async {
       final bool dryRun = call.optBool('dryRun') ?? false;
-      if (!dryRun) requireWritable();
       final LibraryChangeset changeset;
       try {
         changeset = parseLibraryChangeset(call.body);

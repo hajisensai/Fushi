@@ -274,7 +274,6 @@ void main() {
       database: db,
       thumbnailsDirectory: thumbs,
       servicesEnabled: () => true,
-      migrationReadonly: () => false,
     );
     final File? banner = await art.bannerFor(
       await db.getCollectionItems(collectionId),

@@ -217,7 +217,9 @@ void main() {
       ];
       out
         ..writeln(
-          '> $method ${scrubText(path)}${text == null ? '' : ' ${scrubText(text)}'}',
+          // 请求回显与回包走同一条规整（先解 JSON 再规整）：对 JSON 文本直接做替换时，
+          // Windows 路径分隔符转义成的 `\\` 会剩下一半，基线就只在录制的平台成立。
+          '> $method ${scrubText(path)}${text == null ? '' : ' ${renderBody(text)}'}',
         )
         ..writeln('< ${r.statusCode} ${headers.join('; ')}')
         ..writeln(renderBody(await r.readAsString()))
@@ -529,7 +531,7 @@ void main() {
       required OpCaller caller,
       bool gates = false,
     }) async {
-      out.writeln('> ${op.id} [$label] ${scrubText(jsonEncode(args))}');
+      out.writeln('> ${op.id} [$label] ${jsonEncode(scrub(args))}');
       try {
         final OpInvocation r = await invoker.invoke(
           op.id,

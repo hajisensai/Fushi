@@ -36,7 +36,6 @@ List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
       finishTracking: context.appModel.libraryFinishTracking,
     ),
     aiSettings: () => context.appModel.prefsRepo,
-    isReadonly: () => context.appModel.isMigrationReadonly,
   );
 }
 
@@ -47,15 +46,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
   required LibraryCtlShelf Function() shelf,
   required AiSettingsSource Function() aiSettings,
   CollectionAiClientFactory? aiClientFactory,
-  bool Function()? isReadonly,
 }) {
-  // 与书架管理其它写路由同一闸门：数据已迁到新版时旧版只读。dry-run 不写库，放行。
-  void requireWritable({bool dryRun = false}) {
-    if (!dryRun && (isReadonly?.call() ?? false)) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   return <CtlRoute>[
     CtlRoute.put('$kCollectionCtlRoot/:id/order', (CtlCall call) async {
       final FushiDatabase db = database();
@@ -63,7 +54,6 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
       final MediaCollectionRow collection = await _collection(db, call);
       final List<String> tokens = call.stringList('keys');
       if (tokens.isEmpty) throw const CtlFailure.badRequest('keys 缺失');
-      requireWritable();
       final List<MediaCollectionItemRow> rows = await db.getCollectionItems(
         collection.id,
       );
@@ -82,7 +72,6 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
       final MediaCollectionRow collection = await _collection(db, call);
       final String by = call.requireString('by');
       final bool dryRun = call.optBool('dryRun') ?? false;
-      requireWritable(dryRun: dryRun);
       switch (by) {
         case 'title' || 'imported':
           return _sortByRule(

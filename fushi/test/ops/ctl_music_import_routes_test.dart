@@ -255,7 +255,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }

@@ -2,6 +2,8 @@
 /// 「未就绪回 409」与错误映射，不懂任何 app 语义。
 library;
 
+import 'dart:async';
+
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'ops/fushi_op.dart';
@@ -35,6 +37,20 @@ class CtlFailure implements Exception {
   String toString() =>
       'CtlFailure($status $code${message == null ? '' : ': $message'})';
 }
+
+/// 路由要求宿主已就绪（[CtlRoute.requiresReady]）而宿主还没初始化完。HTTP 分发层按
+/// 各宿主的线上形状回（[CtlShelfPresenter.notReady]）；进程内调用方拿到的就是一条
+/// 409 `conflict` / `not_ready`。
+class CtlNotReady extends CtlFailure {
+  const CtlNotReady() : super.conflict('not_ready');
+}
+
+/// 把宿主自己的类型化异常（存储层的只读拒绝等）翻译成 [CtlFailure]；不认得的回 null
+/// （原样往上抛）。接在路由上（[CtlRoute.bindFailureTranslator]），所有调用面同一份。
+typedef CtlFailureTranslator = CtlFailure? Function(Object error);
+
+/// 按一次具体调用判可用性（如「按库种类决定归哪个模块」）。
+typedef CtlCallAvailability = OpAvailability Function(CtlCall call);
 
 /// 一次路由调用的输入：路径参数、query、JSON body，带几个取值助手。
 class CtlCall {
@@ -139,20 +155,31 @@ typedef CtlRawRouteHandler =
 /// 一条路由：`method` + 路径模式（`/api/admin/library/books/:key`，`:name` 匹配一段）。
 ///
 /// 两种：
-/// - JSON 路由（默认）：分发层把 body 解析成 JSON 对象拼成 [CtlCall] 交给 [handler]，
-///   返回值编码成 JSON；
+/// - JSON 路由（默认）：调用方给一个 [CtlCall]，处理器的返回值编码成 JSON；
 /// - 原始路由（[CtlRoute.raw]，由 [OpSpec.bindRaw] 派生）：上传原始字节、流式代理、
-///   文件下载——分发层不读 body，把 shelf 请求原样交给 [rawHandler]。它不可能有
-///   [op]（进不了操作目录：模型没法给字节流，也收不了文件）。原始路由的模式可以用
-///   `*name` 收尾，匹配剩下的整段路径（不解码）；[method] 为 `*` 时任何方法都收。
+///   文件下载——分发层不读 body，把 shelf 请求原样交给处理器。它不可能有 [op]（进不了
+///   操作目录：模型没法给字节流，也收不了文件），也没有可用性门。原始路由的模式可以
+///   用 `*name` 收尾，匹配剩下的整段路径（不解码）；[method] 为 `*` 时任何方法都收。
+///
+/// **处理器不对外暴露**：调一条路由只有 [invoke] / [invokeWith]（JSON）与 [invokeRaw]
+/// （原始）这一个入口，「未就绪」门、可用性门（模块开关 / 合规 / 平台）、宿主异常的
+/// 翻译都在入口里执行。HTTP 分发（[CtlShelfDispatcher]）、进程内调用器（[OpInvoker]）、
+/// 撤销与组合操作、服务端 admin 表的进程内调用全走它——绕过门直接调处理器写不出来。
 class CtlRoute {
   CtlRoute(
     this.method,
     this.pattern,
-    CtlRouteHandler this._handler, {
+    CtlRouteHandler handler, {
     this.requiresReady = true,
     this.op,
-  }) : rawHandler = null,
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
+    CtlCall Function(CtlCall call)? prepare,
+  }) : _handler = handler,
+       _rawHandler = null,
+       _prepare = prepare,
+       _availability = availability,
+       _availabilityFor = availabilityFor,
        _tailPrefix = null,
        _tailName = null,
        _segments = _split(pattern);
@@ -161,33 +188,71 @@ class CtlRoute {
     String pattern,
     CtlRouteHandler handler, {
     bool requiresReady = true,
-  }) : this('GET', pattern, handler, requiresReady: requiresReady);
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
+  }) : this(
+         'GET',
+         pattern,
+         handler,
+         requiresReady: requiresReady,
+         availability: availability,
+         availabilityFor: availabilityFor,
+       );
 
   CtlRoute.post(
     String pattern,
     CtlRouteHandler handler, {
     bool requiresReady = true,
-  }) : this('POST', pattern, handler, requiresReady: requiresReady);
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
+  }) : this(
+         'POST',
+         pattern,
+         handler,
+         requiresReady: requiresReady,
+         availability: availability,
+         availabilityFor: availabilityFor,
+       );
 
   CtlRoute.put(
     String pattern,
     CtlRouteHandler handler, {
     bool requiresReady = true,
-  }) : this('PUT', pattern, handler, requiresReady: requiresReady);
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
+  }) : this(
+         'PUT',
+         pattern,
+         handler,
+         requiresReady: requiresReady,
+         availability: availability,
+         availabilityFor: availabilityFor,
+       );
 
   CtlRoute.delete(
     String pattern,
     CtlRouteHandler handler, {
     bool requiresReady = true,
-  }) : this('DELETE', pattern, handler, requiresReady: requiresReady);
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
+  }) : this(
+         'DELETE',
+         pattern,
+         handler,
+         requiresReady: requiresReady,
+         availability: availability,
+         availabilityFor: availabilityFor,
+       );
 
   /// 原始路由，见类文档。
   CtlRoute.raw(
     this.method,
     this.pattern,
-    CtlRawRouteHandler this.rawHandler, {
+    CtlRawRouteHandler handler, {
     this.requiresReady = true,
   }) : _handler = null,
+       _rawHandler = handler,
+       _prepare = null,
        op = null,
        _tailPrefix = _tailPrefixOf(pattern),
        _tailName = _tailNameOf(pattern),
@@ -200,13 +265,11 @@ class CtlRoute {
   final String pattern;
 
   final CtlRouteHandler? _handler;
+  final CtlRawRouteHandler? _rawHandler;
 
-  /// JSON 路由的处理器。原始路由没有（它不收 [CtlCall]）：读它是编程错误。
-  CtlRouteHandler get handler =>
-      _handler ?? (throw StateError('$method $pattern 是原始路由，没有 JSON 处理器'));
-
-  /// 原始路由的处理器；JSON 路由为 null。
-  final CtlRawRouteHandler? rawHandler;
+  /// 调处理器之前把调用整理成处理器要的形态（[OpSpec] 来路：按声明解析成 `OpArgs`，
+  /// 参数错误在这里就 400）。在按调用判的可用性之前跑，后者拿到的是解析好的参数。
+  final CtlCall Function(CtlCall call)? _prepare;
 
   /// app 未初始化完成时是否直接回 409（绝大多数路由都要 AppModel）。
   final bool requiresReady;
@@ -215,22 +278,98 @@ class CtlRoute {
   /// 旧路径手写的路由为 null。
   final FushiOp? op;
 
-  /// 这条路由此刻能不能用（模块开关 / 合规 / 平台 / 前置条件）。由挂在它上面的
-  /// [FushiOp] 在构造时接上（[bindAvailability]），分发层在调处理器之前求值——门只
-  /// 声明一次（操作的 `availability`），HTTP 直连、进程内调用都由调用层执行，处理器
-  /// 里不再各写各的。null = 恒可用。
+  /// 这条路由此刻能不能用（模块开关 / 合规 / 平台 / 前置条件），不看调用参数——列
+  /// 「当前可用的操作」时也用它。null = 恒可用。只声明一次：要么建路由时给，要么由
+  /// 挂在它上面的 [FushiOp] 在构造时接上（[bindAvailability]）；[invoke] 在调处理器之前
+  /// 求值，处理器里不再各写各的。
   OpAvailability Function()? get availability => _availability;
   OpAvailability Function()? _availability;
 
-  /// 把操作的可用性接到路由上。一条路由只属于一个操作：重复接是编程错误。
-  void bindAvailability(OpAvailability Function() availability) {
-    if (_availability != null) {
-      throw StateError('$method $pattern 已经接过可用性（一条路由挂了两个操作？）');
+  /// 要看这次调用的参数才能判的可用性（按库种类决定归哪个模块）。同样只声明一次，
+  /// 在 [availability] 之后、处理器之前求值。
+  CtlCallAvailability? get availabilityFor => _availabilityFor;
+  CtlCallAvailability? _availabilityFor;
+
+  CtlFailureTranslator? _translate;
+
+  /// 把操作的可用性接到路由上。一条路由的可用性只有一份声明：重复接（一条路由挂了
+  /// 两个操作，或建路由时已经给过）是编程错误。
+  void bindAvailability(
+    OpAvailability Function()? availability, {
+    CtlCallAvailability? forCall,
+  }) {
+    if (isRaw) throw StateError('$method $pattern 是原始路由，没有可用性门');
+    if (_availability != null || _availabilityFor != null) {
+      throw StateError('$method $pattern 已经声明过可用性（重复声明，或一条路由挂了两个操作？）');
     }
     _availability = availability;
+    _availabilityFor = forCall;
   }
 
-  bool get isRaw => rawHandler != null;
+  /// 接上宿主的异常翻译（建路由表时由宿主统一接一次；同一个翻译重复接不算错）。
+  void bindFailureTranslator(CtlFailureTranslator translate) {
+    if (identical(_translate, translate)) return;
+    if (_translate != null) {
+      throw StateError('$method $pattern 已经接过异常翻译');
+    }
+    _translate = translate;
+  }
+
+  bool get isRaw => _rawHandler != null;
+
+  /// 调这条 JSON 路由——唯一入口，见类文档。[ready]：宿主是否已初始化完。
+  Future<Object?> invoke(CtlCall call, {bool ready = true}) =>
+      invokeWith(() => call, ready: ready);
+
+  /// 同 [invoke]，调用现取：「未就绪」与不看参数的可用性门先于 [call] 执行（HTTP 分发
+  /// 层在这之后才读 body；进程内调用器在这之后才校验参数、抓撤销快照）。
+  Future<Object?> invokeWith(
+    FutureOr<CtlCall> Function() call, {
+    required bool ready,
+  }) async {
+    final CtlRouteHandler? handler = _handler;
+    if (handler == null) {
+      throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
+    }
+    _enter(ready);
+    try {
+      final CtlCall raw = await call();
+      final CtlCall prepared = _prepare?.call(raw) ?? raw;
+      final OpAvailability? forCall = _availabilityFor?.call(prepared);
+      if (forCall != null && !forCall.isAvailable) throw forCall.toFailure();
+      // `return await`：async 函数里 `return future` 的错误不归这个 try 管。
+      return await handler(prepared);
+    } on Object catch (error, stack) {
+      Error.throwWithStackTrace(_translated(error), stack);
+    }
+  }
+
+  /// 调这条原始路由（唯一入口）。
+  Future<shelf.Response> invokeRaw(
+    shelf.Request request,
+    Map<String, String> params, {
+    required bool ready,
+  }) async {
+    final CtlRawRouteHandler? handler = _rawHandler;
+    if (handler == null) throw StateError('$method $pattern 不是原始路由');
+    _enter(ready);
+    try {
+      return await handler(request, params);
+    } on Object catch (error, stack) {
+      Error.throwWithStackTrace(_translated(error), stack);
+    }
+  }
+
+  void _enter(bool ready) {
+    if (requiresReady && !ready) throw const CtlNotReady();
+    final OpAvailability? availability = _availability?.call();
+    if (availability != null && !availability.isAvailable) {
+      throw availability.toFailure();
+    }
+  }
+
+  Object _translated(Object error) =>
+      error is CtlFailure ? error : (_translate?.call(error) ?? error);
 
   bool acceptsMethod(String requestMethod) =>
       method == anyMethod || method == requestMethod;
@@ -242,7 +381,10 @@ class CtlRoute {
   final String? _tailName;
 
   /// 路径匹配则返回路径参数，否则 null。
-  Map<String, String>? match(String path) {
+  ///
+  /// [exact]：空段不丢——`/a/` 与 `//a` 都不等于 `/a`（服务端 admin API 的既有契约：
+  /// 尾斜杠、连续斜杠一律 404）。默认按段比较、忽略空段（app 控制通道的既有行为）。
+  Map<String, String>? match(String path, {bool exact = false}) {
     final String? tailPrefix = _tailPrefix;
     if (tailPrefix != null) {
       if (!path.startsWith(tailPrefix)) return null;
@@ -250,6 +392,7 @@ class CtlRoute {
     }
     final List<String> parts = _split(path);
     if (parts.length != _segments.length) return null;
+    if (exact && path != '/${parts.join('/')}') return null;
     final Map<String, String> params = <String, String>{};
     for (int i = 0; i < parts.length; i++) {
       final String seg = _segments[i];

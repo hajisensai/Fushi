@@ -162,9 +162,6 @@ class _MangaOcrHandlers {
   /// 绝不在 app 里弹框把命令挂住。
   Future<Object?> start(CtlCall call) async {
     _requireManga();
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
     final EpubBookRow row = await _mangaRow(call.requireString('key'));
     final bool force = call.optBool('force') == true;
     final bool consent = call.optBool('consentUpload') == true;

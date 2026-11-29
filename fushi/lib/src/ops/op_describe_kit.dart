@@ -100,7 +100,7 @@ class OpDescribeKit {
           return Uri.encodeComponent(value);
         })
         .join('/');
-    return target.handler(
+    return target.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -254,11 +254,38 @@ class OpDescribeKit {
     },
   );
 
-  /// 模块开着（[ModuleId.availableOn] 与合规门由模块自己算）。
+  /// 模块开着。判据只有一个：[ModuleVisibility]（用户意愿 + 平台可用性的唯一合成）。
+  /// 模块门的唯一写法——路由处理器里不许再读模块开关
+  /// （`test/ops/handler_gate_guard_test.dart`）。
   OpAvailability Function() whenModule(ModuleId module) =>
-      () => context.appModel.moduleEnabled(module)
+      () => moduleAvailability(module);
+
+  /// [whenModule] 的求值（给按调用参数选模块的 [whenModuleOf] 等复用）。
+  OpAvailability moduleAvailability(ModuleId module) =>
+      context.appModel.moduleVisibility.isEnabled(module)
       ? const OpAvailability.available()
       : OpAvailability.unavailable('module_disabled', module.name);
+
+  /// 几个模块里任一个开着就行（跨模块的对象：作品图谱的一端可以挂在两个模块下）。
+  OpAvailability anyModuleAvailability(Iterable<ModuleId> modules) {
+    OpAvailability? last;
+    for (final ModuleId module in modules) {
+      final OpAvailability result = moduleAvailability(module);
+      if (result.isAvailable) return result;
+      last = result;
+    }
+    return last ?? const OpAvailability.available();
+  }
+
+  /// 归哪个模块要看这次调用的参数（按库种类）：[moduleOf] 回 null = 这次调用不涉及
+  /// 任何模块（参数没给种类等，由处理器自己报参数错误）。
+  CtlCallAvailability whenModuleOf(ModuleId? Function(CtlCall call) moduleOf) =>
+      (CtlCall call) {
+        final ModuleId? module = moduleOf(call);
+        return module == null
+            ? const OpAvailability.available()
+            : moduleAvailability(module);
+      };
 
   /// 过 iOS 上架合规门（判据只认 [StoreRestrictedCapability]，spec D6）。
   OpAvailability Function() whenStoreAllows(

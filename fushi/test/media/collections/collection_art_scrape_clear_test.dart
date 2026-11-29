@@ -68,7 +68,6 @@ void main() {
       database: db,
       thumbnailsDirectory: thumbs,
       servicesEnabled: () => true,
-      migrationReadonly: () => model.isMigrationReadonly,
     ).clear(host, collectionId: 1, onChanged: () => changed = true);
     await tester.pumpAndSettle();
     expect(find.text(t.collection_art_scrape_clear_confirm), findsOneWidget);
@@ -111,7 +110,6 @@ void main() {
       database: db,
       thumbnailsDirectory: thumbs,
       servicesEnabled: () => true,
-      migrationReadonly: () => model.isMigrationReadonly,
     ).clear(host, collectionId: collectionId, onChanged: () => changed = true);
     await tester.pumpAndSettle();
     expect(find.text(t.collection_art_scrape_clear_confirm), findsOneWidget);

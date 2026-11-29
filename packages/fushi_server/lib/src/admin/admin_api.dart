@@ -128,6 +128,9 @@ class AdminApi {
   /// 登记进路由表的端点声明（守卫测试用）。
   Iterable<OpSpec> get endpoints => _table.endpoints;
 
+  /// 路由表本身（结构守卫用）。
+  AdminRouteTable get table => _table;
+
   /// 处理器抛的错 → 错误回包。HTTP 与进程内两个入口共用这一份映射。
   CtlReply _errorReply(
     Object error,

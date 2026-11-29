@@ -3949,7 +3949,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             thumbnailsDirectory: appModel.thumbnailsDirectory,
             servicesEnabled: () =>
                 appModel.moduleVisibility.isEnabled(ModuleId.services),
-            migrationReadonly: () => appModel.isMigrationReadonly,
           ),
           // 系列关联（一个关联计入每一卷）在系列卡的「追踪」区管理。
           trackingSection: isMediaTrackingEnabled(appModel.moduleVisibility)

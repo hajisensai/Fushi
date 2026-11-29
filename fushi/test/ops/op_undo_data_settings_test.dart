@@ -110,7 +110,7 @@ void main() {
         (FushiOp op) => op.route.method == 'GET' && op.route.pattern == pattern,
       )
       .route
-      .handler(CtlCall(method: 'GET', path: pattern));
+      .invoke(CtlCall(method: 'GET', path: pattern));
 
   Future<Object?> call(
     String id,

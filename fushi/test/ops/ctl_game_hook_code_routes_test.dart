@@ -91,7 +91,7 @@ void main() {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.method == method && r.pattern == pattern,
     );
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: pattern, params: const {}, body: body),
     );
   }

@@ -79,15 +79,25 @@ class AdminRouteTable {
   final Map<OpSpec, CtlRoute> _byEndpoint = Map<OpSpec, CtlRoute>.identity();
   final Expando<AdminBody> _bodyOf = Expando<AdminBody>();
 
+  final Set<CtlRoute> _engineRoutes = Set<CtlRoute>.identity();
+
   late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
     routes: () => _routes,
     presenter: _AdminPresenter(this),
+    // admin 的路径按字面匹配：尾斜杠、连续斜杠一律 404（改路由表之前就是这样）。
+    exactPaths: true,
   );
 
   List<CtlRoute> get routes => List<CtlRoute>.unmodifiable(_routes);
 
   /// 登记过的端点声明（守卫测试用）。
   Iterable<OpSpec> get endpoints => _byEndpoint.keys;
+
+  /// 端点声明对应的路由（守卫测试用）。
+  CtlRoute? routeOf(OpSpec endpoint) => _byEndpoint[endpoint];
+
+  /// 经 [engine] 登记的路由（守卫测试用：表里的路由要么来自一个端点声明，要么在这里）。
+  Set<CtlRoute> get engineRoutes => Set<CtlRoute>.unmodifiable(_engineRoutes);
 
   void _add(OpSpec? endpoint, CtlRoute route, AdminBody body) {
     for (final CtlRoute other in _routes) {
@@ -116,8 +126,27 @@ class AdminRouteTable {
   void raw(OpSpec endpoint, CtlRawRouteHandler handler) =>
       _add(endpoint, endpoint.bindRaw(handler), AdminBody.none);
 
-  /// 登记一条现成的路由（engine 里与 app 共用的那批，声明在 engine）。
-  void route(CtlRoute route, AdminBody body) => _add(null, route, body);
+  /// 登记一条 engine 里与 app 共用的路由（方法与路径声明在 engine，这里不另写）：
+  /// engine 的路由原样经它的唯一入口调，只把它的拒绝（[CtlFailure]）换成 admin 这组
+  /// 端点的错误体（[onFailure]）。admin 自己的端点一律走 [json] / [raw]（有 [OpSpec]
+  /// 声明）——表上没有「登记任意一条手写路由」的入口。
+  void engine(
+    CtlRoute route,
+    AdminBody body, {
+    required CtlReply Function(CtlFailure failure) onFailure,
+  }) {
+    final CtlRoute wrapped = CtlRoute(route.method, route.pattern, (
+      CtlCall call,
+    ) async {
+      try {
+        return await route.invoke(call);
+      } on CtlFailure catch (failure) {
+        return onFailure(failure);
+      }
+    });
+    _add(null, wrapped, body);
+    _engineRoutes.add(wrapped);
+  }
 
   Future<shelf.Response> handle(shelf.Request request) =>
       _dispatcher.handle(request);
@@ -138,7 +167,8 @@ class AdminRouteTable {
     CtlReply reply;
     try {
       reply = _asReply(
-        await route.handler(
+        // 与 HTTP 入口同一个调用入口（[CtlRoute.invoke]）：门只在那里执行一次。
+        await route.invoke(
           CtlCall(
             method: method,
             path: path,

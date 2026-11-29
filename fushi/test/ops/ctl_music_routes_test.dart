@@ -28,6 +28,8 @@ void main() {
     enabled = true;
     readonly = false;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：判据绑在库上（生产由 AppModel 绑）。
+    db.writeGate.bind(() => readonly);
     player = FakeMusicPlayer();
     scraper = FakeMusicScraper(db);
     jobs = MusicScrapeJobs();
@@ -35,7 +37,6 @@ void main() {
     routes = buildMusicCtlRoutesFor(
       database: () => db,
       musicEnabled: () => enabled,
-      isReadonly: () => readonly,
       player: () => player,
       scraper: () => scraper.port,
       removeSource: (FushiDatabase d, int id) async {
@@ -61,7 +62,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -220,7 +221,7 @@ void main() {
           '$kMusicCtlRoot/tracks/:uid/scrape',
           params: <String, String>{'uid': 't-1'},
         ),
-        _status(422),
+        throwsA(isA<StorageReadonlyException>()),
       );
     });
 
@@ -254,7 +255,10 @@ void main() {
       scraper.dlsiteFails = true;
       await expectLater(() => post('al-1'), _status(409));
       readonly = true;
-      await expectLater(() => post('al-1'), _status(422));
+      await expectLater(
+        () => post('al-1'),
+        throwsA(isA<StorageReadonlyException>()),
+      );
     });
 
     test('整库识别后台跑：重复启动 409、进度可查、取消后停在 cancelled', () async {

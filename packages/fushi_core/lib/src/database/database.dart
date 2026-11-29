@@ -23,6 +23,7 @@ import 'collection_organize.dart';
 import 'collection_book_identity.dart';
 import 'database_background_work.dart';
 import 'db_disk_space.dart';
+import 'storage_write_gate.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'media_kind.dart';
@@ -1297,6 +1298,7 @@ class FushiDatabase extends _$FushiDatabase
         isMainProcess,
         _OpenedExecutorRef(),
         DatabaseBackgroundWork(),
+        StorageWriteGate(),
       );
 
   // 每个库实例自带一份 [DatabaseBackgroundWork]，拦截器绑在它上面：库封口（[close]）后
@@ -1306,14 +1308,13 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess,
     _OpenedExecutorRef ref,
     this.backgroundWork,
+    this.writeGate,
   ) : _isMainProcess = isMainProcess,
       _openedRef = ref,
       super(
-        _openDb(
-          dbDirectory,
-          isMainProcess: isMainProcess,
-          ref: ref,
-        ).interceptWith(DatabaseWorkInterceptor(backgroundWork)),
+        _openDb(dbDirectory, isMainProcess: isMainProcess, ref: ref)
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
       );
 
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
@@ -1324,30 +1325,47 @@ class FushiDatabase extends _$FushiDatabase
         _openDbFile(dbFilePath, isMainProcess: isMainProcess),
         isMainProcess,
         DatabaseBackgroundWork(),
+        StorageWriteGate(),
       );
 
   FushiDatabase.forTesting(QueryExecutor e)
-    : this._intercepted(e, true, DatabaseBackgroundWork());
+    : this._intercepted(e, true, DatabaseBackgroundWork(), StorageWriteGate());
 
   FushiDatabase._intercepted(
     QueryExecutor executor,
     bool isMainProcess,
     this.backgroundWork,
+    this.writeGate,
   ) : _isMainProcess = isMainProcess,
       _openedRef = null,
-      super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+      super(
+        executor
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
+      );
 
   /// 在**另一个 isolate** 里接上同一个库：[connection] 来自
   /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
   /// 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的表更新会通知回
   /// 其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会再跑迁移。
   FushiDatabase.shared(DatabaseConnection connection)
-    : this._sharedWith(connection, DatabaseBackgroundWork());
+    : this._sharedWith(
+        connection,
+        DatabaseBackgroundWork(),
+        StorageWriteGate(),
+      );
 
-  FushiDatabase._sharedWith(DatabaseConnection connection, this.backgroundWork)
-    : _isMainProcess = false,
+  FushiDatabase._sharedWith(
+    DatabaseConnection connection,
+    this.backgroundWork,
+    this.writeGate,
+  ) : _isMainProcess = false,
       _openedRef = null,
-      super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+      super(
+        connection
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
+      );
 
   final bool _isMainProcess;
 
@@ -1357,6 +1375,11 @@ class FushiDatabase extends _$FushiDatabase
   /// 后台写手一律经 [runBackgroundWork] 跑；[close] 先封口（此后发给本库的 SQL 不论
   /// 谁发一律拦下），再取消并等登记的工作全部退出，最后关连接。
   final DatabaseBackgroundWork backgroundWork;
+
+  /// 本库实例的只读门（存储写入层的唯一判据与执行点，见 [StorageWriteGate]）：宿主
+  /// 开库后绑判据，此后发给本库的写语句（本机偏好表除外）在只读时一律抛
+  /// [StorageReadonlyException]。
+  final StorageWriteGate writeGate;
 
   /// 见 [DatabaseBackgroundWork.run]。
   Future<T> runBackgroundWork<T>(

@@ -333,7 +333,7 @@ void main() {
     final CtlRoute call = routes.singleWhere(
       (CtlRoute r) => r.method == 'POST' && r.pattern == kCtlOpsCallPath,
     );
-    final Object? result = await call.handler(
+    final Object? result = await call.invoke(
       CtlCall(
         method: 'POST',
         path: kCtlOpsCallPath,

@@ -287,9 +287,9 @@ void main() {
     final Object? ls = await route(
       'GET',
       kCtlOpsPath,
-    ).handler(const CtlCall(method: 'GET', path: kCtlOpsPath));
+    ).invoke(const CtlCall(method: 'GET', path: kCtlOpsPath));
     expect((ls! as Map)['ops'], hasLength(3));
-    final Object? described = await route('GET', kCtlOpsDescribePath).handler(
+    final Object? described = await route('GET', kCtlOpsDescribePath).invoke(
       const CtlCall(
         method: 'GET',
         path: '/api/admin/ops/describe/things.delete',
@@ -298,7 +298,7 @@ void main() {
     );
     expect((described! as Map)['risk'], 'irreversible');
     expect((described as Map)['available'], isTrue);
-    await route('POST', kCtlOpsCallPath).handler(
+    await route('POST', kCtlOpsCallPath).invoke(
       const CtlCall(
         method: 'POST',
         path: kCtlOpsCallPath,

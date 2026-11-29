@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show AiAgentActionsCompanion, FushiDatabase;
+    show AiAgentActionsCompanion, FushiDatabase, StorageReadonlyException;
 
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
@@ -37,14 +37,18 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 全部按域注册的路由，外加操作目录的通用面（`/api/admin/ops*`，`fushi_cli op`）。
-/// 目录在第一次被访问时才组装（构造路由表本身不碰 AppModel）。
+///
+/// 目录**当场**组装：旧路径的描述在这里就挂到手写路由上，路由的可用性门随之接好
+/// （[CtlRoute.bindAvailability]）。不能等「第一次有人访问 /api/admin/ops*」——那样
+/// HTTP 直连一条带可用性的旧路由有没有门取决于调用顺序。描述与路由的构造都只收
+/// 闭包，不读 AppModel 的状态。
 List<CtlRoute> buildOpRoutes(OpContext context) {
   final List<CtlRoute> domain = buildDomainOpRoutes(context);
-  OpInvoker? invoker;
+  final OpInvoker invoker = OpInvoker(buildAppOpCatalog(context, domain));
   return <CtlRoute>[
     ...domain,
     ...buildOpCatalogRoutes(
-      () => invoker ??= OpInvoker(buildAppOpCatalog(context, domain)),
+      () => invoker,
       recordUndo: (FushiOp op, Map<String, Object?> args, OpUndoRecord undo) =>
           recordCliOpUndo(context.appModel.database, op, args, undo),
     ),
@@ -81,10 +85,16 @@ Future<int> recordCliOpUndo(
 OpInvoker buildInProcessOpInvoker(
   OpContext context, {
   Iterable<FushiOp> extra = const <FushiOp>[],
-}) => OpInvoker(
-  buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: extra),
-  ready: () => context.appModel.isInitialised,
-);
+}) {
+  final List<FushiOp> inProcess = extra.toList(growable: false);
+  for (final FushiOp op in inProcess) {
+    op.route.bindFailureTranslator(translateStorageFailure);
+  }
+  return OpInvoker(
+    buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: inProcess),
+    ready: () => context.appModel.isInitialised,
+  );
+}
 
 /// 全部按域注册的控制通道路由。每个域只改自己的 `ctl_<域>_routes.dart`。
 ///
@@ -120,8 +130,21 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);
+  for (final CtlRoute route in routes) {
+    route.bindFailureTranslator(translateStorageFailure);
+  }
   return routes;
 }
+
+/// 存储层的类型化拒绝 → 控制通道的错误。接在每条路由的唯一入口上
+/// （[CtlRoute.bindFailureTranslator]）：HTTP 直连、AI 助手、撤销拿到的是同一条。
+///
+/// 只读门在存储写入层（`StorageWriteGate`）：处理器不判只读，写到库那一刻被拒，
+/// 这里回 409 `readonly`。
+CtlFailure? translateStorageFailure(Object error) =>
+    error is StorageReadonlyException
+    ? const CtlFailure(409, StorageReadonlyException.code, '数据已迁移到新版，旧版处于只读状态')
+    : null;
 
 Iterable<CtlRoute> _routesOf(List<FushiOp> ops) =>
     ops.map((FushiOp op) => op.route);

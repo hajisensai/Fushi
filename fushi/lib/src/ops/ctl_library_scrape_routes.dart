@@ -42,7 +42,6 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
     CtlRoute.put('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
     ) async {
-      _requireWritable(app());
       final String raw = call.params['key'] ?? '';
       final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app(), raw);
       final ItemScrapeStore store = libraryItemScrapeStoreFactory(
@@ -75,7 +74,6 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
     CtlRoute.delete('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
     ) async {
-      _requireWritable(app());
       final String raw = call.params['key'] ?? '';
       final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app(), raw);
       final ItemScrapeStore store = libraryItemScrapeStoreFactory(
@@ -98,12 +96,6 @@ ItemScrapeStore Function(FushiDatabase db) libraryItemScrapeStoreFactory =
 
 /// 路由前缀（与 `library` 其它条目路由同一根，路由表测试要求 library 路由都在它下面）。
 const String kLibraryScrapeCtlItems = '/api/admin/library/items';
-
-void _requireWritable(AppModel app) {
-  if (app.isMigrationReadonly) {
-    throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-  }
-}
 
 void _refresh(OpContext context) {
   context.ref

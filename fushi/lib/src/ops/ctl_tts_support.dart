@@ -218,11 +218,7 @@ void requireTtsMangaModule(TtsCtlDeps deps) {
   }
 }
 
-void requireTtsWritable(TtsCtlDeps deps) {
-  if (deps.appModel.isMigrationReadonly) {
-    throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-  }
-}
+void requireTtsWritable(TtsCtlDeps deps) {}
 
 /// 路径里的条目键 → 本地漫画卷的 bookKey。格式不对 400、没有 404、不是本地漫画卷 422。
 Future<String> ttsMangaBookKey(TtsCtlDeps deps, String raw) async {

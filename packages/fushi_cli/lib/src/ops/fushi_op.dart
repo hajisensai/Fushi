@@ -6,6 +6,8 @@
 /// 业务逻辑。纯 Dart：app、CLI、服务端都能依赖。
 library;
 
+import 'dart:async';
+
 import '../ctl_routes.dart';
 import 'op_spec.dart';
 
@@ -548,6 +550,7 @@ class FushiOp {
     bool needsUi = false,
     bool confirm = false,
     OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     bool inProcessOnly = false,
     bool sensitiveResult = false,
@@ -571,9 +574,9 @@ class FushiOp {
            requiresReady: route.requiresReady,
            inProcessOnly: inProcessOnly,
          ),
-         run: route.handler,
          legacyRoute: route,
          availability: availability,
+         availabilityFor: availabilityFor,
          undo: undo,
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
@@ -585,6 +588,7 @@ class FushiOp {
     OpSpec decl, {
     required OpHandler handler,
     OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
     String? Function(Object? result)? taskIdOf,
@@ -594,6 +598,7 @@ class FushiOp {
          decl,
          run: handler,
          availability: availability,
+         availabilityFor: availabilityFor,
          undo: undo,
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
@@ -603,9 +608,10 @@ class FushiOp {
 
   FushiOp._(
     this.decl, {
-    required OpHandler run,
+    OpHandler? run,
     CtlRoute? legacyRoute,
     this.availability,
+    this.availabilityFor,
     this.undo,
     this.taskStatus,
     this.taskIdOf,
@@ -619,20 +625,26 @@ class FushiOp {
         CtlRoute(
           decl.method,
           decl.pattern,
-          // async：参数错误也以 Future 的错误交出去，与实现里抛的同一种形态。
-          (CtlCall call) async => this.run(parse(call)),
+          (CtlCall call) => _execute(call as OpArgs),
           requiresReady: decl.requiresReady,
           op: this,
+          // HTTP 直连给的是原始调用：按声明解析（参数错误在这里 400）；进程内调用方
+          // 给的已经是按本声明解析好的。
+          prepare: (CtlCall call) =>
+              call is OpArgs && identical(call.spec, decl) ? call : parse(call),
         );
-    // 可用性门只声明这一次：接到路由上，HTTP 分发层在调处理器之前执行
-    // （[CtlShelfDispatcher]），与进程内调用器（[OpInvoker]）同一个判据。
-    if (availability != null) route.bindAvailability(currentAvailability);
+    // 可用性门只声明这一次：接到路由上，由路由的唯一入口（[CtlRoute.invokeWith]）在
+    // 调处理器之前执行——HTTP 直连、进程内调用器、撤销 / 组合全走那一个入口。
+    if (availability != null || availabilityFor != null) {
+      route.bindAvailability(availability, forCall: availabilityFor);
+    }
   }
 
   /// 声明（[OpSpec.bind] 来路的是 const 声明本身；旧路径的由路由现拼）。
   final OpSpec decl;
 
-  final OpHandler _run;
+  /// [OpSpec] 来路的实现；旧路径为 null（实现就是那条手写路由的处理器）。
+  final OpHandler? _run;
 
   /// [OpSpec.bind] 来路（声明与实现同处，实现用 [OpArgs] 的带类型取值）；false =
   /// 旧路径（实现是手写路由的 handler，自己读 body）。
@@ -663,6 +675,10 @@ class FushiOp {
   /// 平台 / 合规 / 模块开关 / 前置条件。null = 恒可用。
   final OpAvailability Function()? availability;
 
+  /// 要看调用参数才能判的可用性（见 [CtlRoute.availabilityFor]）；[OpSpec] 来路拿到的
+  /// 是解析好的 [OpArgs]。
+  final CtlCallAvailability? availabilityFor;
+
   final OpUndo? undo;
 
   /// [longRunning] 操作的状态读数：按执行结果里的 taskId 读一次（用现有的状态路由）。
@@ -680,18 +696,30 @@ class FushiOp {
   /// MCP / 远端宿主照旧逐次确认。
   final bool Function()? consentGranted;
 
-  /// 用已解析的参数执行：进程内调用器、撤销、组合操作直接调，[OpSpec] 来路的 HTTP
-  /// 直连经 [route] 解析后也调到这里。[args] 必须是按本操作的声明解析的。
-  ///
-  /// 调实现之前先按 [gates] 判表态参数（[OpArgs.enforceGates]）：需要用户表态而没给
-  /// 的在这里就拒绝，实现不会被执行。
-  Future<Object?> run(OpArgs args) async {
-    if (!identical(args.spec, decl)) {
-      throw StateError('$id：参数是按 ${args.spec.id} 的声明解析的');
+  /// 用已解析的参数执行：进程内调用器、撤销、组合操作调它。[args] 必须是按本操作的
+  /// 声明解析的。经路由的唯一入口（[CtlRoute.invoke]）：「未就绪」门、可用性门与 HTTP
+  /// 直连同一份。
+  Future<Object?> run(OpArgs args, {bool ready = true}) =>
+      runWith(() => args, ready: ready);
+
+  /// 同 [run]，参数现取（门先于 [args] 执行，见 [CtlRoute.invokeWith]）。
+  Future<Object?> runWith(
+    FutureOr<OpArgs> Function() args, {
+    required bool ready,
+  }) => route.invokeWith(() async {
+    final OpArgs call = await args();
+    if (!identical(call.spec, decl)) {
+      throw StateError('$id：参数是按 ${call.spec.id} 的声明解析的');
     }
+    return call;
+  }, ready: ready);
+
+  /// [OpSpec] 来路的路由处理器：调实现之前先按 [gates] 判表态参数
+  /// （[OpArgs.enforceGates]）——需要用户表态而没给的在这里就拒绝，实现不会被执行。
+  Future<Object?> _execute(OpArgs args) async {
     // 没有表态参数的操作不多绕一轮事件循环：实现与调用方在同一个同步段里开始跑。
     if (gates.isNotEmpty) await args.enforceGates(gates);
-    return _run(args);
+    return _run!(args);
   }
 
   /// 此刻是否已有长期同意（见 [consentGranted]）。
@@ -788,6 +816,7 @@ class OpDescription {
     this.needsUi = false,
     this.confirm = false,
     this.availability,
+    this.availabilityFor,
     this.undo,
     this.sensitiveResult = false,
     this.installsCode = false,
@@ -806,6 +835,9 @@ class OpDescription {
   final bool needsUi;
   final bool confirm;
   final OpAvailability Function()? availability;
+
+  /// 见 [FushiOp.availabilityFor]。
+  final CtlCallAvailability? availabilityFor;
   final OpUndo? undo;
 
   /// 见 [FushiOpSpec.sensitiveResult]。
@@ -835,6 +867,7 @@ class OpDescription {
     needsUi: needsUi,
     confirm: confirm,
     availability: availability,
+    availabilityFor: availabilityFor,
     undo: undo,
     sensitiveResult: sensitiveResult,
     installsCode: installsCode,
