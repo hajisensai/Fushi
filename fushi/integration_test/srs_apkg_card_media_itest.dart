@@ -37,6 +37,9 @@ import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 const String _apkgs = String.fromEnvironment('FUSHI_PROBE_APKG');
+
+/// 单次卡面取证的上限：WebView 卡住时记一行 TimeoutException 继续，不把整个探针挂死。
+const Duration _evalTimeout = Duration(seconds: 15);
 const String _seed = String.fromEnvironment('FUSHI_PROBE_SRS_SEED');
 
 /// 卡面状态：通用字段（任何牌组都能看）+ 合成陷阱牌组的专用标记（`__trap` / `#fallback` / `#target`）。
@@ -52,7 +55,13 @@ const String _stateScript = '''
     var cs = getComputedStyle(e);
     return cs.display + '/' + cs.visibility;
   }
+  // 卡面用到的 @font-face：error = 字体文件没取到。
+  var faces = [];
+  if (document.fonts) document.fonts.forEach(function(f){ faces.push(f); });
   return JSON.stringify({
+    fonts: faces.filter(function(f){ return f.status === 'loaded'; }).length + '/' + faces.length,
+    fontErrors: faces.filter(function(f){ return f.status === 'error'; })
+      .map(function(f){ return f.family.replace(/["']/g, ''); }).slice(0, 6),
     trap: window.__trap || null,
     fallback: vis('fallback'),
     text: (qa.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
@@ -89,6 +98,61 @@ const String _anchorScript = '''
   window.scrollTo(0, 0);
   return out;
 })()
+''';
+
+/// 外壳就在卡面媒体根上（`fushi-srs://srs.local/media/` / `https://srs.local/media/`）之后各端要一样的
+/// 几件事（问题面跑一次，callAsyncJavaScript 的函数体）：
+/// - 片段引用仍指本文档：SVG `<use href="#…">`、`fill="url(#…)"`、CSS `clip-path:url(#…)`；
+/// - `<style>` 里的相对 `url()` 解析到媒体根；
+/// - 卡片脚本 `fetch('<相对名>')` 拿到卡面媒体的字节（Anki 卡片常这样读 `_x.json`）；
+/// - 文档源与 `localStorage`（卡片脚本常拿它记状态）。
+/// 叠层留在页面上，由调用方截图后移除（`#__probe` 左起：蓝方块 = use，绿 = 渐变填充，品红被剪没 = clip-path）。
+const String _baseScript = r'''
+var out = {};
+var host = document.createElement('div');
+host.id = '__probe';
+host.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;background:#fff;';
+host.innerHTML = '<svg width="200" height="60" xmlns="http://www.w3.org/2000/svg">' +
+  '<defs><linearGradient id="__pg"><stop offset="0" stop-color="#00c000"/>' +
+  '<stop offset="1" stop-color="#00c000"/></linearGradient>' +
+  '<rect id="__pr" width="60" height="60" fill="#0000ff"/>' +
+  '<clipPath id="__pc"><rect width="10" height="10"/></clipPath></defs>' +
+  '<use id="__pu" href="#__pr"/>' +
+  '<rect id="__pf" x="70" width="60" height="60" fill="url(#__pg)"/>' +
+  '<rect id="__pk" x="140" width="60" height="60" fill="#ff00ff" style="clip-path:url(#__pc)"/>' +
+  '</svg><div id="__pb"></div>';
+var st = document.createElement('style');
+st.textContent = '#__pb{background-image:url(_probe_rel.png)}';
+host.appendChild(st);
+document.body.appendChild(host);
+var r = host.getBoundingClientRect();
+out.useW = Math.round(document.getElementById('__pu').getBBox().width);
+out.fillCss = getComputedStyle(document.getElementById('__pf')).fill;
+var hitF = document.elementFromPoint(r.left + 100, r.top + 30);
+out.fillHit = !!(hitF && hitF.id === '__pf');
+var hitK = document.elementFromPoint(r.left + 170, r.top + 30);
+out.clipOk = !(hitK && hitK.id === '__pk');
+out.cssUrl = getComputedStyle(document.getElementById('__pb')).backgroundImage.slice(0, 60);
+out.origin = location.origin;
+try {
+  localStorage.setItem('__probe', '1');
+  out.storage = localStorage.getItem('__probe') === '1' ? 'ok' : 'lost';
+  localStorage.removeItem('__probe');
+} catch (e) {
+  out.storage = 'error ' + e;
+}
+var img = [].slice.call(document.images).filter(function(i){ return i.naturalWidth > 0; })[0];
+if (img) {
+  var name = decodeURIComponent(new URL(img.src).pathname.split('/').pop());
+  out.fetchName = name.slice(-32);
+  try {
+    var res = await fetch(name);
+    out.fetch = res.status + ' ' + (await res.arrayBuffer()).byteLength;
+  } catch (e) {
+    out.fetch = 'error ' + e;
+  }
+}
+return JSON.stringify(out);
 ''';
 
 void _copyTree(Directory from, Directory to) {
@@ -227,12 +291,15 @@ void main() {
         String s = '';
         String anchor = '';
         try {
-          s = '${await controller?.evaluateJavascript(source: _stateScript)}';
+          s = '${await controller?.evaluateJavascript(source: _stateScript).timeout(_evalTimeout)}';
         } catch (e) {
           s = 'eval error: $e';
         }
         // 先截图（卡面原样），再点页内锚点（会滚动）。
-        final Uint8List? png = await controller?.takeScreenshot();
+        final Uint8List? png = await controller?.takeScreenshot().timeout(
+          _evalTimeout,
+          onTimeout: () => null,
+        );
         if (png != null) {
           final String path =
               '${observeScreenshotDir().path}/srs-media-$tag-$side.png';
@@ -240,7 +307,7 @@ void main() {
         }
         try {
           anchor =
-              '${await controller?.evaluateJavascript(source: _anchorScript)}';
+              '${await controller?.evaluateJavascript(source: _anchorScript).timeout(_evalTimeout)}';
         } catch (e) {
           anchor = 'eval error: $e';
         }
@@ -253,9 +320,35 @@ void main() {
         if (parsed is! Map || parsed['scriptedHash'] != true) {
           scriptedHashLost.add('$tag $side');
         }
+        // 媒体计数在叠层探针之前取：探针自己的 fetch 不算卡片的请求。
+        final String mediaCounts = 'served=$served misses=$misses';
+        String based = '';
+        final InAppWebViewController? web = controller;
+        if (side == 'front' && web != null) {
+          try {
+            final CallAsyncJavaScriptResult? r = await web
+                .callAsyncJavaScript(functionBody: _baseScript)
+                .timeout(const Duration(seconds: 10));
+            based = '${r?.error ?? r?.value}';
+            final Uint8List? shot = await web.takeScreenshot();
+            if (shot != null) {
+              await File(
+                '${observeScreenshotDir().path}/srs-media-$tag-base.png',
+              ).writeAsBytes(shot, flush: true);
+            }
+          } catch (e) {
+            based = 'eval error: $e';
+          }
+          try {
+            await web.evaluateJavascript(
+              source:
+                  "var p=document.getElementById('__probe');if(p)p.remove();",
+            );
+          } catch (_) {}
+        }
         _log(
           '[srs-media] $tag $side state=$s anchor=$anchor '
-          'served=$served misses=$misses',
+          '${based.isEmpty ? '' : 'base=$based '}$mediaCounts',
         );
         return s;
       }
