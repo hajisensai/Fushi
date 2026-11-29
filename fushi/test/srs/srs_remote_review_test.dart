@@ -251,10 +251,10 @@ class _FakeConnector extends SrsRemoteHostConnector {
   DateTime clock = DateTime(2026, 11, 7, 9);
 
   @override
-  SyncRepository? get repository => host.repository;
+  SyncRepository get repository => host.repository;
 
   @override
-  String? readHomeCache() => homeCache;
+  String readHomeCache() => homeCache;
 
   @override
   Future<void> writeHomeCache(String value) async => homeCache = value;
@@ -435,7 +435,7 @@ void main() {
     );
   });
 
-  test('首页已配对设备的落盘缓存：偏好键已登记且设备本地；库没开时不读不写', () async {
+  test('首页已配对设备的落盘缓存：偏好键已登记且设备本地；偏好没装载就读写抛（不给「没有缓存」）', () async {
     expect(isKnownPreferenceKey(kSrsHomePairedCachePrefKey), isTrue);
     expect(
       SyncRepository.deviceLocalPrefKeys.keys,
@@ -446,8 +446,8 @@ void main() {
       SrsTestAppModel(),
       FfiFsrsEngine.create(),
     );
-    expect(connector.readHomeCache(), isNull);
-    await connector.writeHomeCache('x');
+    expect(connector.readHomeCache, throwsStateError);
+    await expectLater(connector.writeHomeCache('x'), throwsStateError);
   });
 
   group('远程库 ↔ 主机', () {

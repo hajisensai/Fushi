@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-3811（反馈 XDtB1kYT0C）：Windows 备份合并导入到 Android 后，EPUB 配对的
 /// 有声书「能出声但字幕不跟、进度归零」。
@@ -22,6 +23,8 @@ import 'package:path/path.dart' as p;
 /// 一起被修」：修完后 launcher 落在 `audiobooks` 行、拿到 bookKey 下的 cue 与进度。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 起播读书名覆盖（来源偏好）：生产里初始化时接好，测试接一份内存库。
+  declareMemoryMediaSourceDb();
 
   late Directory docs;
   late Directory root;
