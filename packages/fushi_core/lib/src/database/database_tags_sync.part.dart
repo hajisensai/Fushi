@@ -1126,9 +1126,11 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     );
   });
 
+  /// 按 LWW 落地别的设备的覆写。[overridesJson] 是覆写表的 JSON 对象文本（同步 sidecar /
+  /// 互联书目带来的不透明载荷，在各自的形状边界里已规范化）；不是对象 / 坏文本当空表。
   Future<bool> mergeMangaReaderOverride(
     String bookUid, {
-    required Map<String, Object?> overrides,
+    required String overridesJson,
     required int updatedAt,
     required bool deleted,
   }) => transaction(() async {
@@ -1144,7 +1146,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       bookUid,
     );
     if (current != null && current.updatedAt >= updatedAt) return false;
-    final Map<String, Object?> sparse = Map<String, Object?>.from(overrides)
+    final Map<String, Object?> sparse = _decodeOverrideObject(overridesJson)
       ..removeWhere((String key, Object? value) => value == null);
     await into(mangaReaderOverrides).insertOnConflictUpdate(
       MangaReaderOverrideRow(
@@ -1156,6 +1158,21 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     );
     return true;
   });
+
+  /// 覆写表 JSON 对象文本 → 键值表；不是对象或坏文本当空表（坏值不再传播）。
+  static Map<String, Object?> _decodeOverrideObject(String text) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      return <String, Object?>{};
+    }
+    return <String, Object?>{
+      if (decoded is Map)
+        for (final MapEntry<Object?, Object?> e in decoded.entries)
+          e.key.toString(): e.value,
+    };
+  }
 
   // ── per-book 自定义 CSS 跨端同步（LWW by updatedAt）──────────────────────────
 

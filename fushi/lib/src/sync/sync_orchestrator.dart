@@ -2888,8 +2888,8 @@ Future<void> _applyRemoteMangaReaderOverride(
     }
   }
   if (sidecar == null) return;
-  final ({Map<String, Object?> overrides, int updatedAt, bool deleted})?
-  parsed = await backend.readJsonAsset(sidecar.id, parseMangaReaderSidecar);
+  final ({String overridesJson, int updatedAt, bool deleted})? parsed =
+      await backend.readJsonAsset(sidecar.id, parseMangaReaderSidecar);
   if (parsed == null || parsed.updatedAt < 0) return;
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   if (book == null ||
@@ -2899,29 +2899,29 @@ Future<void> _applyRemoteMangaReaderOverride(
   }
   await db.mergeMangaReaderOverride(
     book.uid,
-    overrides: parsed.overrides,
+    overridesJson: parsed.overridesJson,
     updatedAt: parsed.updatedAt,
     deleted: parsed.deleted,
   );
 }
 
+///
+/// 覆写表对同步层是不透明载荷（键值只由漫画阅读器自己按键校验着读），这里把它定型成
+/// 规范化的 JSON 对象文本 `overridesJson`（空值键已剔除）带出形状边界，不带出原始
+/// JSON `Map`（fushi_lints `fushi_remote_json_parse`）。
 @visibleForTesting
-({Map<String, Object?> overrides, int updatedAt, bool deleted})
-parseMangaReaderSidecar(Object? json) {
+({String overridesJson, int updatedAt, bool deleted}) parseMangaReaderSidecar(
+  Object? json,
+) {
   if (json is! Map) {
-    return (
-      overrides: const <String, Object?>{},
-      updatedAt: -1,
-      deleted: false,
-    );
+    return (overridesJson: '{}', updatedAt: -1, deleted: false);
   }
   final Object? rawOverrides = json['overrides'];
-  final Map<String, Object?> overrides = rawOverrides is Map
-      ? <String, Object?>{
-          for (final MapEntry<Object?, Object?> e in rawOverrides.entries)
-            e.key.toString(): e.value,
-        }
-      : <String, Object?>{};
+  final String overridesJson = jsonEncode(<String, Object?>{
+    if (rawOverrides is Map)
+      for (final MapEntry<Object?, Object?> e in rawOverrides.entries)
+        if (e.value != null) e.key.toString(): e.value,
+  });
   final Object? rawAt = json['updatedAt'];
   final int updatedAt = rawAt is int
       ? rawAt
@@ -2929,7 +2929,7 @@ parseMangaReaderSidecar(Object? json) {
       ? rawAt.toInt()
       : int.tryParse(rawAt?.toString() ?? '') ?? -1;
   return (
-    overrides: overrides,
+    overridesJson: overridesJson,
     updatedAt: updatedAt,
     deleted: json['deleted'] == true,
   );

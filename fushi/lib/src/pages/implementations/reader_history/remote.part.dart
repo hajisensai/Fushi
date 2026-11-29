@@ -1099,7 +1099,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         if (localBook != null && localBook.uid.isNotEmpty) {
           await appModel.database.mergeMangaReaderOverride(
             localBook.uid,
-            overrides: book.mangaReaderOverrides,
+            overridesJson: jsonEncode(book.mangaReaderOverrides),
             updatedAt: book.mangaReaderOverrideUpdatedAt,
             deleted: book.mangaReaderOverrideDeleted,
           );

@@ -37,7 +37,7 @@ void main() {
     expect(
       await db.mergeMangaReaderOverride(
         book.uid,
-        overrides: <String, Object?>{'mode': 'pagedVertical'},
+        overridesJson: '{"mode":"pagedVertical"}',
         updatedAt: first.updatedAt - 1,
         deleted: false,
       ),
@@ -51,7 +51,7 @@ void main() {
     expect(
       await db.mergeMangaReaderOverride(
         book.uid,
-        overrides: const <String, Object?>{},
+        overridesJson: '{}',
         updatedAt: first.updatedAt + 10,
         deleted: true,
       ),
