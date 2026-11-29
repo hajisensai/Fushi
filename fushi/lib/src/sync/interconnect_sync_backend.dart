@@ -89,48 +89,55 @@ final String _tombstonesPath = syncLiveEndpointPath(
   SyncKindId.deletionTombstones,
 );
 
-/// Probes whether a single Fushi server URL is reachable with [token].
-/// Returns true if reachable, false on connectivity failure/timeout, and
-/// throws [SyncAuthError] if the server rejects the token.
+/// 测试缝（[InterconnectSyncBackend.withProbe]）：单条地址 [url] 带凭据 [token] 答不答
+/// 会话探测。true = 答（207）；false = 连不上（传输失败，通道换下一条地址）；抛
+/// [SyncAuthError] = 凭据被拒（401）。它只替换会话探测请求（`PROPFIND /`、`Depth: 0`）
+/// 落到网络上的那一跳（[_ProbeSeamClient]）：选路、组内换地址、钉扎闸、凭据按候选
+/// 取（BUG-1550）、退避都走生产代码。
 typedef FushiProbe = Future<bool> Function(String url, String token);
 
-/// **测试缝**（[InterconnectSyncBackend.withProbe]）的选路：按顺序问注入的 [probe]
-/// （跳过 disabled），返回第一个可达的 [FushiClientUrl]。生产路径不走这里——会话层
-/// 逐台 host 问 [InterconnectHostChannel]（`_resolveViaChannels`），哪条地址能发、凭据
-/// 认不认都由通道一处判定。
-///
-/// BUG-1550：每个候选用**自己那份**凭据（[FushiClientUrl.token]，为空回落
-/// [fallbackToken]）。因此一个候选的 [SyncAuthError] 不再株连其余候选——它只说明
-/// 「这台的 token 过期/被吊销了」，换下一台继续探。全部候选都试完仍无可达者时：
-/// 只要出现过鉴权拒绝就抛 [SyncAuthError]（让 UI 说「凭据被拒，请重新配对」），
-/// 否则抛可重试的 [SyncPeerUnreachableError]。
-@visibleForTesting
-Future<FushiClientUrl> resolveReachableFushiCandidate(
-  List<FushiClientUrl> candidates,
-  String fallbackToken,
-  FushiProbe probe,
-) async {
-  SyncAuthError? authError;
-  for (final FushiClientUrl candidate in candidates) {
-    if (!candidate.enabled) continue;
-    final String? token = interconnectTokenFor(candidate, fallbackToken);
-    if (token == null) continue;
+/// [FushiProbe] 接到通道最底下一跳的 client：只接会话探测请求，别的请求原样交给
+/// 通道自己的 client。
+final class _ProbeSeamClient extends http.BaseClient {
+  _ProbeSeamClient(this._real, this._probe, this._address, this._token);
+
+  final http.Client _real;
+  final FushiProbe _probe;
+  final FushiClientUrl _address;
+  final String _token;
+
+  bool _isSessionProbe(http.BaseRequest request) =>
+      request.method == 'PROPFIND' &&
+      request.headers['Depth'] == '0' &&
+      request.url ==
+          interconnectRequestUri(_address.url, '/', const <String, String>{});
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!_isSessionProbe(request)) return _real.send(request);
+    final bool answered;
     try {
-      if (await probe(candidate.url, token)) {
-        reportInterconnectCandidateReached(candidate);
-        return candidate;
-      }
-      // 连不上：它若是选路缓存的胜出地址就作废，别在 TTL 内继续排组首（BUG-4278）。
-      reportInterconnectCandidateUnreachable(candidate);
-    } on SyncAuthError catch (e) {
-      // 这台拒了我的凭据 —— 记下原因，继续问下一台。
-      authError = e;
+      answered = await _probe(_address.url, _token);
+    } on SyncAuthError {
+      return http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        401,
+        request: request,
+      );
     }
+    if (!answered) {
+      throw http.ClientException('probe seam: unreachable', request.url);
+    }
+    return http.StreamedResponse(
+      Stream<List<int>>.value(utf8.encode('<d:multistatus xmlns:d="DAV:"/>')),
+      207,
+      request: request,
+    );
   }
-  if (authError != null) throw authError;
-  // BUG-1693：类型化，让错误文案层给出「配对设备无法连接（对端可能未运行
-  // Fushi）」的可操作提示，而不是裸英文原文上屏。
-  throw SyncPeerUnreachableError();
+
+  /// [_real] 归通道所有，这里不关。
+  @override
+  void close() {}
 }
 
 /// BUG-2717：互联小请求超时的诊断消息——带方法与路径，便于从日志判断是哪个端点在
@@ -709,8 +716,8 @@ abstract class _InterconnectSession extends SyncRemote
     // BUG-1183：这里原本无条件 `_sessionResolved = false`，而 [restoreAuth] 又是每个
     // 消费方（书架 / 视频页 / 首页 dashboard）取 client 的必经之路，且本类是**单例**。
     // 净效果：每切一次页面就把已经探明可达的地址作废一次，下一次网络操作要重跑
-    // [resolveReachableFushiCandidate] 的全候选串行探测（https 候选还要各做一次带
-    // 指纹钉扎的 TLS 握手），三个页面之间还互相踩。
+    // [_resolveSession] 的逐台探测（https 候选还要各做一次带指纹钉扎的 TLS 握手），
+    // 三个页面之间还互相踩。
     //
     // 会话该不该重来，取决于**配置是否真的变了**——地址集合、启用状态、钉扎指纹、
     // 令牌。没变就保留已解析地址；变了才作废。地址失联的换路由径由 [clearCache]
@@ -817,21 +824,21 @@ abstract class _InterconnectSession extends SyncRemote
       channel.binding?.token == binding.token &&
       channel.binding?.fingerprint == binding.fingerprint;
 
-  /// 测试缝：换掉会话通道的构造（注入假传输）。null → 真通道。
-  @visibleForTesting
-  InterconnectHostChannel Function(
-    InterconnectPairingSource pairing,
-    InterconnectHostRef host,
-    InterconnectHostBinding binding,
-  )?
-  debugChannelFactory;
-
   InterconnectHostChannel _newChannel(
     InterconnectHostRef host,
     InterconnectHostBinding binding,
-  ) =>
-      debugChannelFactory?.call(_pairing, host, binding) ??
-      InterconnectHostChannel(repo: _pairing, host: host, binding: binding);
+  ) {
+    final FushiProbe? seam = _probe;
+    return InterconnectHostChannel(
+      repo: _pairing,
+      host: host,
+      binding: binding,
+      debugTransport: seam == null
+          ? null
+          : (http.Client real, FushiClientUrl address, String token) =>
+                _ProbeSeamClient(real, seam, address, token),
+    );
+  }
 
   /// 把会话暂定在第一条格式合法、带得出凭据的候选上，让 [isAuthenticated] 反映
   /// 「已配置」。真正可达的地址由 [_ensureResolved] 在第一次网络操作时选定。
@@ -951,38 +958,23 @@ abstract class _InterconnectSession extends SyncRemote
       );
     }
     final int epoch = _resolveBackoffEpoch;
-    final FushiClientUrl chosen;
-    final InterconnectHostRef host;
-    final InterconnectHostBinding binding;
-    InterconnectHostChannel? answered;
+    final ({
+      FushiClientUrl via,
+      InterconnectHostRef host,
+      InterconnectHostBinding binding,
+      InterconnectHostChannel channel,
+    })
+    hit;
     try {
-      final FushiProbe? seam = _probe;
-      if (seam != null) {
-        // 测试缝：按地址问注入的探测。同一台 host 的多条地址先组内选路（老条目不探）。
-        chosen = await resolveReachableFushiCandidate(
-          await rankInterconnectCandidates(_candidates),
-          _token ?? '',
-          seam,
-        );
-        host = InterconnectHostRef.ofRow(chosen);
-        binding = _bindingFor(chosen, interconnectTokenFor(chosen, _token)!);
-      } else {
-        final ({
-          FushiClientUrl via,
-          InterconnectHostRef host,
-          InterconnectHostBinding binding,
-          InterconnectHostChannel channel,
-        })
-        hit = await _resolveViaChannels();
-        chosen = hit.via;
-        host = hit.host;
-        binding = hit.binding;
-        answered = hit.channel;
-      }
+      hit = await _resolveViaChannels();
     } on SyncPeerUnreachableError {
       if (epoch == _resolveBackoffEpoch) _noteResolveFailure();
       rethrow;
     }
+    final FushiClientUrl chosen = hit.via;
+    final InterconnectHostRef host = hit.host;
+    final InterconnectHostBinding binding = hit.binding;
+    final InterconnectHostChannel answered = hit.channel;
     resetResolveBackoff();
     final String normalized = WebDavOps.normalizeUrl(chosen.url);
     final InterconnectHostChannel? before = _channel;
@@ -1017,7 +1009,7 @@ abstract class _InterconnectSession extends SyncRemote
     }
   }
 
-  /// 生产路径的选路：逐台 host、逐份绑定问通道。答话的那条通道直接成为会话通道
+  /// 选路：逐台 host、逐份绑定问通道。答话的那条通道直接成为会话通道
   /// （不另建）；会话现有的通道落在同一台 host、同一份绑定上时就问它本身，在途请求
   /// 不受影响。
   Future<
@@ -1111,14 +1103,9 @@ abstract class _InterconnectSession extends SyncRemote
     return res.via;
   }
 
-  /// 原地复核会话已选的那条地址（[probeHostReachability]）：生产路径问会话通道，
-  /// 测试缝问注入的探测。答得上 → true；凭据被拒 → [SyncAuthError]。
-  Future<bool> _probeActive(FushiClientUrl active) async {
-    final FushiProbe? seam = _probe;
-    if (seam != null) {
-      final String? token = interconnectTokenFor(active, _token);
-      return token != null && await seam(active.url, token);
-    }
+  /// 原地复核会话已选的那台 host（[probeHostReachability]）：问会话通道。答得上 →
+  /// true；凭据被拒 → [SyncAuthError]。
+  Future<bool> _probeActive() async {
     final InterconnectHostChannel? channel = _channel;
     if (channel == null) return false;
     try {
@@ -1253,17 +1240,17 @@ abstract class _InterconnectSession extends SyncRemote
     return path;
   }
 
-  /// 对端 host 的 `GET /api/capabilities` 原样解码结果；老 host（无该端点，404 / 405）
-  /// 返回 null。网络 / 鉴权失败照常抛给调用方记错误。
+  /// 对端 host 的 `liveLibrary` 能力快照（功能入口的显隐、发请求前的把关都读它）。
+  /// 老 host（没有能力端点，404 / 405）= [HostCapabilities.legacyHost]，每一位都未声明。
+  /// 网络 / 鉴权失败照常抛给调用方记错误；应答体不是 JSON → [FormatException]。
   ///
   /// 能力只有这一个读取点，读的是 [InterconnectHostChannel.capabilities] 那一份进程级
   /// 缓存（BUG-5603）：每次都问 host，但带 `If-None-Match` 重验，能力表没变时 host 回
   /// 304 空体。不设有效期——同一地址上的 host 可能被换成老版本 / 改了设置；同一轮同步
   /// 里的复用由编排器按轮持有（`peer_gaps.part.dart`）。
   ///
-  /// `liveLibrary` 分组的能力位一律经 [HostCapabilities] 按 [HostCapability] 读，不在
-  /// 调用点写键名字面量；这里的原始解码结果只给分组之外的字段用（`webdav.*`）。
-  Future<Object?> readHostCapabilities() async {
+  /// 能力位一律经 [HostCapabilities] 按 [HostCapability] 读，不在调用点写键名字面量。
+  Future<HostCapabilities> hostCapabilities() async {
     await _ensureResolved();
     final InterconnectChannelResponse res;
     try {
@@ -1277,15 +1264,16 @@ abstract class _InterconnectSession extends SyncRemote
         requestTimeout,
       );
     }
-    if (res.statusCode == 404 || res.statusCode == 405) return null;
+    if (res.statusCode == 404 || res.statusCode == 405) {
+      return HostCapabilities.legacyHost;
+    }
     _checkStatus(res.statusCode, 'GET /api/capabilities');
-    return _decodeRemoteJson(res.text, 'GET /api/capabilities');
+    return _readRemoteJson(
+      res.text,
+      'GET /api/capabilities',
+      HostCapabilities.fromDocument,
+    );
   }
-
-  /// 对端 host 的 `liveLibrary` 能力快照（功能入口的显隐、发请求前的把关都读它）。
-  /// 老 host（没有能力端点）= [HostCapabilities.legacyHost]，每一位都未声明。
-  Future<HostCapabilities> hostCapabilities() async =>
-      HostCapabilities.fromDocument(await readHostCapabilities());
 
   // ── 字节传输 ──────────────────────────────────────────────────────
 
@@ -1546,10 +1534,9 @@ abstract class _InterconnectSession extends SyncRemote
       // BUG-1323：错误路径把服务端给的原因带上（成功路径下面才读完整 body）。
       _checkStatus(res.statusCode, 'GET $path', serverReason: res.errorBody);
     }
-    final List<dynamic> arr = res.jsonList();
-    return res.guard(
-      () => <T>[
-        for (final dynamic e in arr) parse((e as Map).cast<String, Object?>()),
+    return res.decodeList(
+      (List<Object?> arr) => <T>[
+        for (final Object? e in arr) parse((e as Map).cast<String, Object?>()),
       ],
     );
   }
@@ -1633,9 +1620,8 @@ class InterconnectSyncBackend extends _InterconnectSession
   ///
   /// 实例不共享、用完即弃（调用方负责 [dispose]）；它与单例在同一把互联通道锁下
   /// 跑（[syncChannelScopeOf] 按类型给槽位）。
-  InterconnectSyncBackend.scopedToHost(String hostId, {FushiProbe? probe})
+  InterconnectSyncBackend.scopedToHost(String hostId)
     : super(
-        probe: probe,
         candidateFilter: (FushiClientUrl candidate) =>
             remoteDictionaryHostIdOf(candidate) == hostId,
       );
@@ -2027,42 +2013,58 @@ final class _HostRequest {
   }
 }
 
-/// host 的一份完整应答（任何状态码）。
 /// 互联 host 回的 JSON 的**唯一**解码点（`sync_remote_channel_guard_test.dart` 钉住：
 /// 本文件与 `interconnect_sync_backend/` 下只有这一处 `jsonDecode`）。
 ///
 /// 对端数据是不可信输入：版本偏差、反代回的 200 错误页、别的设备写坏的文件都可能
-/// 让它不是 JSON 或形状不对。那不是本机的程序错误——解码与取值一律在这里和
-/// [_remoteShape] 里定型成 [FormatException]（带端点），由同步错误边界按「这个维度
-/// 失败」处理，其余维度照常；绝不能以 `TypeError`（`Error`）的形式冲出整轮同步。
-Object? _decodeRemoteJson(String text, String context) {
+/// 让它不是 JSON 或形状不对。那不是本机的程序错误——解码与取值一律定型成
+/// [FormatException]（带端点），由同步错误边界按「这个维度失败」处理，其余维度照常；
+/// 绝不能以 `TypeError` / `NoSuchMethodError`（`Error`）的形式冲出整轮同步。
+///
+/// 机制在类型上：解码结果**只**交给 [parse]，而 [parse] 整段跑在 [_remoteShape] 里。
+/// 没有返回「解码结果本身」的入口（以前 `_HostReply.json()` 回 `Object?`，端点在回调
+/// 外下标 + `as`，字段类型不符照样以 `TypeError` 冲出），端点代码拿不到回调之外的
+/// 对端数据。
+T _readRemoteJson<T>(
+  String text,
+  String context,
+  T Function(Object? json) parse,
+) {
+  final Object? decoded;
   try {
-    return jsonDecode(text);
+    decoded = jsonDecode(text);
   } on FormatException catch (e) {
     throw FormatException('$context: response is not JSON (${e.message})');
   }
+  return _remoteShape(context, () => parse(decoded));
 }
 
-/// [_decodeRemoteJson] 的「不是 JSON 就当没有」版（回执 / 可选应答体）。
-Object? _tryDecodeRemoteJson(String text) {
+/// [_readRemoteJson] 的「不是 JSON / 形状不符就当没有」版（回执 / 可选应答体）。
+T? _tryReadRemoteJson<T>(String text, T? Function(Object? json) parse) {
   try {
-    return jsonDecode(text);
+    return _readRemoteJson<T?>(text, 'optional response', parse);
   } on FormatException {
     return null;
   }
 }
 
-/// 在 [parse] 里按预期形状取对端 JSON 的字段；形状不符（裸转型失败）定型成
-/// [FormatException]。
+/// 跑 [parse]；对端数据形状不符（裸转型失败、对 `dynamic` 值的调用落空）定型成
+/// [FormatException]。只由 [_readRemoteJson] 调用。
 T _remoteShape<T>(String context, T Function() parse) {
   try {
     return parse();
-    // 这里接的正是「不可信远端数据形状不符」这一类，不是程序错误。
+    // 这里接的正是「不可信远端数据形状不符」这一类，不是程序错误：[parse] 里只有
+    // 对解码结果的取值。
     // ignore: avoid_catching_errors
   } on TypeError catch (e) {
     throw FormatException('$context: unexpected response shape ($e)');
+    // ignore: avoid_catching_errors
+  } on NoSuchMethodError catch (e) {
+    throw FormatException('$context: unexpected response shape ($e)');
   }
 }
+
+/// host 的一份完整应答（任何状态码）。
 
 final class _HostReply {
   _HostReply(this._response, {this.context = 'interconnect response'});
@@ -2072,37 +2074,32 @@ final class _HostReply {
   /// 这次请求的 `METHOD path`（不带查询串），进解析失败的错误消息。
   final String context;
 
-  /// 应答体解成 JSON；不是 JSON → [FormatException]。
-  Object? json() => _decodeRemoteJson(text, context);
-
-  /// 应答体必须是 JSON 对象。
-  Map<String, dynamic> jsonObject() {
-    final Object? decoded = json();
-    if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    throw FormatException('$context: expected a JSON object');
-  }
-
-  /// 应答体必须是 JSON 数组。
-  List<dynamic> jsonList() {
-    final Object? decoded = json();
-    if (decoded is List) return decoded;
-    throw FormatException('$context: expected a JSON array');
-  }
-
-  /// 在 [parse] 里取字段；形状不符 → [FormatException]（见 [_remoteShape]）。
-  T guard<T>(T Function() parse) => _remoteShape(context, parse);
-
   /// 解码并交给 [parse]（`fromJson` 一类）；不是 JSON / 形状不符 → [FormatException]。
-  T decode<T>(T Function(dynamic json) parse) {
-    final Object? decoded = json();
-    return guard(() => parse(decoded));
-  }
+  /// 对端数据只在 [parse] 里可见（见 [_readRemoteJson]）。
+  T decode<T>(T Function(Object? json) parse) =>
+      _readRemoteJson(text, context, parse);
 
   /// [decode] 的「应答体必须是 JSON 对象」版。
-  T decodeObject<T>(T Function(Map<String, dynamic> json) parse) {
-    final Map<String, dynamic> decoded = jsonObject();
-    return guard(() => parse(decoded));
-  }
+  T decodeObject<T>(T Function(Map<String, dynamic> json) parse) =>
+      decode((Object? json) {
+        if (json is! Map) {
+          throw FormatException('$context: expected a JSON object');
+        }
+        return parse(Map<String, dynamic>.from(json));
+      });
+
+  /// [decode] 的「应答体必须是 JSON 数组」版。
+  T decodeList<T>(T Function(List<Object?> json) parse) =>
+      decode((Object? json) {
+        if (json is! List) {
+          throw FormatException('$context: expected a JSON array');
+        }
+        return parse(json);
+      });
+
+  /// 「不是 JSON / 形状不符就当没有」版（回执、可选的拒绝原因）：两种情况都回 null。
+  T? tryDecode<T>(T? Function(Object? json) parse) =>
+      _tryReadRemoteJson(text, parse);
 
   int get statusCode => _response.statusCode;
   String get text => _response.text;
@@ -2111,17 +2108,12 @@ final class _HostReply {
   /// 响应头 [name]（大小写不敏感）。
   String? header(String name) => _response.header(name);
 
-  /// 错误应答体里 host 给的拒绝原因（BUG-1323）；读不出 → null，绝不抛。
+  /// 错误应答体里 host 给的拒绝原因（BUG-1323）；没有可读的原因 → null。应答体按
+  /// UTF-8 宽松解码（[InterconnectChannelResponse.text]），解析是纯字符串处理，没有
+  /// 会失败的输入。
   SyncErrorBody? get errorBody {
-    try {
-      final String type = (header('content-type') ?? '').toLowerCase();
-      return parseSyncErrorBody(
-        text,
-        declaredHtml: type.startsWith('text/html'),
-      );
-    } catch (_) {
-      return null;
-    }
+    final String type = (header('content-type') ?? '').toLowerCase();
+    return parseSyncErrorBody(text, declaredHtml: type.startsWith('text/html'));
   }
 }
 
@@ -2200,11 +2192,15 @@ final class _InterconnectDav implements DavPathOps {
     return res.bodyBytes;
   }
 
-  Future<dynamic> downloadJson(String fileId) async => _decodeRemoteJson(
+  // 资产层的契约（[SyncAssetStore.getJsonAsset]，与 WebDAV / 云后端同一个）就是交回
+  // 解码后的文档本身，由各资产的消费方按自己的形状解析；这里只负责「不是 JSON →
+  // FormatException」。
+  Future<dynamic> downloadJson(String fileId) async => _readRemoteJson(
     utf8.decode(
       await downloadBytes(fileId, maxBytes: WebDavOps.maxJsonDownloadSize),
     ),
     'GET ${Uri.tryParse(fileId)?.path ?? fileId}',
+    (Object? document) => document,
   );
 
   @override

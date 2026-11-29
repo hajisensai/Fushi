@@ -36,9 +36,13 @@ mixin _VideoEndpoints on _InterconnectSession
       return const <RemoteActivityEvent>[]; // 老 host 无活动端点：降级空表。
     }
     _checkStatus(res.statusCode, 'GET /api/library/activity');
-    final List<dynamic> arr = res.jsonList();
+    return res.decodeList(_activityEventsFrom);
+  }
+
+  /// 活动流应答体（JSON 数组）→ 事件；只在 [_HostReply.decodeList] 的回调里调。
+  static List<RemoteActivityEvent> _activityEventsFrom(List<Object?> arr) {
     final List<RemoteActivityEvent> events = <RemoteActivityEvent>[];
-    for (final dynamic e in arr) {
+    for (final Object? e in arr) {
       if (e is! Map) continue;
       final RemoteActivityEvent event = RemoteActivityEvent.fromJson(
         e.cast<String, Object?>(),
@@ -140,10 +144,11 @@ mixin _VideoEndpoints on _InterconnectSession
       res.statusCode,
       'PUT /api/library/videos/$id/$kStreamVideoEntryPathSuffix',
     );
-    final Object? decoded = res.json();
-    return decoded is Map && decoded['created'] == true
-        ? StreamVideoPushResult.created
-        : StreamVideoPushResult.existed;
+    return res.decode(
+      (Object? decoded) => decoded is Map && decoded['created'] == true
+          ? StreamVideoPushResult.created
+          : StreamVideoPushResult.existed,
+    );
   }
 
   /// 通知对端 host 删除 bookUid 为 [id] 的视频（远端视频卡长按删除 / 「从所有设备
@@ -696,15 +701,16 @@ mixin _VideoEndpoints on _InterconnectSession
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/streamurl');
-    final Map<String, dynamic> json = res.jsonObject();
-    _hostTranscodeAvailable = json['transcodeAvailable'] == true;
-    final Object? bitrate = json['sourceBitrate'];
-    _sourceBitrate = bitrate is int && bitrate > 0 ? bitrate : null;
-    final Object? ticket = json['ticket'];
-    return (
-      urls: res.guard(() => RemoteVideoStreamUrls.fromJson(json)),
-      ticket: ticket is String && ticket.isNotEmpty ? ticket : null,
-    );
+    return res.decodeObject((Map<String, dynamic> json) {
+      _hostTranscodeAvailable = json['transcodeAvailable'] == true;
+      final Object? bitrate = json['sourceBitrate'];
+      _sourceBitrate = bitrate is int && bitrate > 0 ? bitrate : null;
+      final Object? ticket = json['ticket'];
+      return (
+        urls: RemoteVideoStreamUrls.fromJson(json),
+        ticket: ticket is String && ticket.isNotEmpty ? ticket : null,
+      );
+    });
   }
 
   /// host 对整份原文件算 SHA-256：几 GB 的片子要几秒到几十秒（host 侧按文件状态缓存，
@@ -739,25 +745,28 @@ mixin _VideoEndpoints on _InterconnectSession
       return null;
     }
     if (res.statusCode == kVideoFingerprintUnavailableStatus) {
-      final Object? reason = _tryDecodeJson(res.text);
       throw RemoteVideoFingerprintUnavailable(
         id,
-        reason is Map && reason['reason'] is String
-            ? reason['reason'] as String
-            : 'unknown',
+        res.tryDecode(
+              (Object? body) => body is Map && body['reason'] is String
+                  ? body['reason'] as String
+                  : null,
+            ) ??
+            'unknown',
       );
     }
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/fingerprint');
-    final Object? decoded = _tryDecodeJson(res.text);
-    final Object? value = decoded is Map ? decoded['fingerprint'] : null;
-    if (value is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+    // 不是 JSON / 形状不对 = 担保不了。
+    final String? value = res.tryDecode(
+      (Object? body) => body is Map && body['fingerprint'] is String
+          ? body['fingerprint'] as String
+          : null,
+    );
+    if (value != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
       return value;
     }
     throw RemoteVideoFingerprintUnavailable(id, 'malformed');
   }
-
-  /// 指纹端点的响应体解析：不是 JSON 时返回 null（由调用方按「担保不了」处理）。
-  static Object? _tryDecodeJson(String body) => _tryDecodeRemoteJson(body);
 
   /// media_kit 兼容接口：当前协议走 token URL，因此无需额外 HTTP headers。
   Map<String, String> remoteVideoAuthHeaders() => const <String, String>{};

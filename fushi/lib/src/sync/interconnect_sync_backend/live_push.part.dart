@@ -297,8 +297,9 @@ mixin _LivePushEndpoints
       if (host != null) _liveWriteSupport[host] = false;
       return confirmByRead();
     }
-    final Object? json = _tryDecodeRemoteJson(text);
-    final ({LiveWriteResult result, T now})? receipt = parseReceipt(json);
+    final ({LiveWriteResult result, T now})? receipt = res.tryDecode(
+      parseReceipt,
+    );
     if (receipt == null) {
       debugPrint('[sync] $label: unrecognised live write receipt: $text');
       return (status: LivePushStatus.rejected, hostNow: null);

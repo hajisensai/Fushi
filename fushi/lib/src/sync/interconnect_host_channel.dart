@@ -420,6 +420,15 @@ final Map<String, _CapabilitiesSlot> _capabilitiesSlots =
 @visibleForTesting
 void resetInterconnectCapabilitiesCache() => _capabilitiesSlots.clear();
 
+/// [InterconnectHostChannel] 的测试缝：给一次发送（发往地址 [address]、带凭据
+/// [token]）换一个 client。返回的 client 不得关掉 [real]（它归通道所有）。
+typedef InterconnectDebugTransport =
+    http.Client Function(
+      http.Client real,
+      FushiClientUrl address,
+      String token,
+    );
+
 class InterconnectHostChannel {
   InterconnectHostChannel({
     required InterconnectPairingSource repo,
@@ -429,12 +438,14 @@ class InterconnectHostChannel {
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
     InterconnectAddressProbe? probe,
     bool Function(FushiClientUrl row)? rowFilter,
+    InterconnectDebugTransport? debugTransport,
   }) : _repo = repo,
        _binding = binding,
        _plainFactory = plainClientFactory,
        _pinnedFactory = pinnedClientFactory,
        _probe = probe,
-       _rowFilter = rowFilter;
+       _rowFilter = rowFilter,
+       _debugTransport = debugTransport;
 
   final InterconnectPairingSource _repo;
   final InterconnectHostRef host;
@@ -453,6 +464,10 @@ class InterconnectHostChannel {
   /// 建出的 client 归通道所有。null → 默认钉扎 client（能识别证书不符）。
   final http.Client Function(String expectedFingerprint)? _pinnedFactory;
   final InterconnectAddressProbe? _probe;
+
+  /// 测试缝：包住每次发送用的 client（选路、钉扎闸、换地址、错误分型照常跑，
+  /// 只换最底下那一跳）。null（生产）→ 原样发。
+  final InterconnectDebugTransport? _debugTransport;
 
   /// 在「属于这台 host」之外再筛一道地址行（跨 host 逐台 fallback 的调用方只发给
   /// 开着某个开关的地址行）。null = 不筛。
@@ -964,8 +979,9 @@ class InterconnectHostChannel {
 
       final http.StreamedResponse streamed;
       try {
+        final InterconnectDebugTransport? wrap = _debugTransport;
         streamed = await _guard(
-          client.send(req),
+          (wrap == null ? client : wrap(client, c, token)).send(req),
           remaining,
           attempt.abort,
           cancel: abort,

@@ -217,21 +217,22 @@ mixin _ManifestEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $kOnlineLibraryItemsPath');
-    final Object? decoded = res.json();
-    final Object? list = decoded is Map ? decoded['manifests'] : null;
-    if (list is! List) {
-      throw const FormatException('online library manifests: bad body');
-    }
-    final List<OnlineLibraryManifest> out = <OnlineLibraryManifest>[];
-    for (final Object? raw in list) {
-      // 单份坏清单只丢那一份（那台设备下次推送时覆盖），不让整轮作废。
-      try {
-        out.add(OnlineLibraryManifest.fromJson(raw));
-      } on FormatException {
-        continue;
+    return res.decode((Object? decoded) {
+      final Object? list = decoded is Map ? decoded['manifests'] : null;
+      if (list is! List) {
+        throw const FormatException('online library manifests: bad body');
       }
-    }
-    return out;
+      final List<OnlineLibraryManifest> out = <OnlineLibraryManifest>[];
+      for (final Object? raw in list) {
+        // 单份坏清单只丢那一份（那台设备下次推送时覆盖），不让整轮作废。
+        try {
+          out.add(OnlineLibraryManifest.fromJson(raw));
+        } on FormatException {
+          continue;
+        }
+      }
+      return out;
+    });
   }
 
   /// PUT 本机在线源条目清单到 host。

@@ -24,6 +24,8 @@ import 'package:fushi/src/models/local_audio_manager.dart'
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
+import 'package:fushi_engine/sync/kinds/host_capability.dart'
+    show HostCapabilities;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
@@ -1996,9 +1998,10 @@ void main() {
 class _OldPeerBackend extends InterconnectSyncBackend {
   _OldPeerBackend() : super.withProbe((String u, String t) async => true);
 
-  /// 老 host 没有 `/api/capabilities`（404 → null）。
+  /// 老 host 没有 `/api/capabilities`（404 → 每一位都未声明）。
   @override
-  Future<Object?> readHostCapabilities() async => null;
+  Future<HostCapabilities> hostCapabilities() async =>
+      HostCapabilities.legacyHost;
 }
 
 /// 写一个 Yomitan 本地音频库（entries + android），每个 [words] 一行。

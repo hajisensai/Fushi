@@ -135,11 +135,10 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     if (res.statusCode >= 400) {
       _checkStatus(res.statusCode, 'GET $path', serverReason: res.errorBody);
     }
-    final Object? decoded = res.json();
-    if (decoded is! Map) {
-      throw const FormatException('Invalid manga manifest response');
-    }
-    return RemoteMangaManifest.fromJson(decoded.cast<String, Object?>());
+    return res.decodeObject(
+      (Map<String, dynamic> json) =>
+          RemoteMangaManifest.fromJson(json.cast<String, Object?>()),
+    );
   }
 
   /// 取对端漫画 [bookKey] 第 [index] 页（0 基）的页图字节。
@@ -225,7 +224,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     if (active != null) {
       bool alive;
       try {
-        alive = await _probeActive(active);
+        alive = await _probeActive();
       } on SyncAuthError {
         // 这台拒了已选地址的凭据：交给下面的全候选选路判定（别的地址可能带着
         // 另一份有效凭据；全被拒时它抛 SyncAuthError → credentialRejected）。
@@ -313,18 +312,14 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
       );
     }
     _noteLiveWriteSupport(res);
-    final Object? decoded = res.json();
-    if (decoded is! Map) {
-      throw FormatException(
-        'GET $kBookProgressBatchPath: expected a JSON object',
-      );
-    }
-    return <String, RemoteBookProgress>{
-      for (final MapEntry<dynamic, dynamic> e in decoded.entries)
-        if (e.value is Map)
-          e.key.toString(): RemoteBookProgress.fromJson(
-            (e.value as Map).cast<String, Object?>(),
-          ),
-    };
+    return res.decodeObject(
+      (Map<String, dynamic> decoded) => <String, RemoteBookProgress>{
+        for (final MapEntry<String, dynamic> e in decoded.entries)
+          if (e.value is Map)
+            e.key: RemoteBookProgress.fromJson(
+              (e.value as Map).cast<String, Object?>(),
+            ),
+      },
+    );
   }
 }

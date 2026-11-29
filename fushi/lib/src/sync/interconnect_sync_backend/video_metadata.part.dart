@@ -30,18 +30,19 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $_videoMetadataPath');
-    final Object? decoded = res.json();
-    final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
-    if (decoded is Map && decoded['works'] is List) {
-      for (final Object? raw in decoded['works'] as List<Object?>) {
-        try {
-          out.add(VideoMetadataWorkEntry.fromJson(raw));
-        } on FormatException {
-          // 单条坏数据跳过，不让整份清单失效。
+    return res.decode((Object? decoded) {
+      final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
+      if (decoded is Map && decoded['works'] is List) {
+        for (final Object? raw in decoded['works'] as List<Object?>) {
+          try {
+            out.add(VideoMetadataWorkEntry.fromJson(raw));
+          } on FormatException {
+            // 单条坏数据跳过，不让整份清单失效。
+          }
         }
       }
-    }
-    return out;
+      return out;
+    });
   }
 
   /// 7a：让 host 按 [query] 搜候选（host 自己的 provider / 主源 / 资料语言配置）。
@@ -50,15 +51,15 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     required VideoMetadataWorkKey key,
     required String query,
   }) async {
-    final Object? decoded = await _postMetadataJson(
+    return _postMetadataJson(
       '$_videoMetadataPath/candidates',
       <String, Object?>{'key': key.toJson(), 'query': query},
+      (Object? decoded) => <VideoMetadataCandidateEntry>[
+        if (decoded is Map && decoded['candidates'] is List)
+          for (final Object? raw in decoded['candidates'] as List<Object?>)
+            VideoMetadataCandidateEntry.fromJson(raw),
+      ],
     );
-    return <VideoMetadataCandidateEntry>[
-      if (decoded is Map && decoded['candidates'] is List)
-        for (final Object? raw in decoded['candidates'] as List<Object?>)
-          VideoMetadataCandidateEntry.fromJson(raw),
-    ];
   }
 
   /// 7a：让 host 用 [lookup] 重刮 [key]。200 / 409 都解成 [VideoMetadataWriteResult]。
@@ -66,14 +67,10 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     required VideoMetadataWorkKey key,
     required VideoMetadataLookup lookup,
   }) async {
-    final Object? decoded = await _postMetadataJson(
-      '$_videoMetadataPath/scrape',
-      <String, Object?>{
-        'key': key.toJson(),
-        'lookup': encodeVideoMetadataLookup(lookup),
-      },
-    );
-    return VideoMetadataWriteResult.fromJson(decoded);
+    return _postMetadataJson('$_videoMetadataPath/scrape', <String, Object?>{
+      'key': key.toJson(),
+      'lookup': encodeVideoMetadataLookup(lookup),
+    }, VideoMetadataWriteResult.fromJson);
   }
 
   /// TMDB 备选排序：host 上 [key] 那部剧的全部 episode groups + 当前选定。
@@ -88,19 +85,18 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
   listRemoteVideoMetadataEpisodeGroups({
     required VideoMetadataWorkKey key,
   }) async {
-    final Object? decoded = await _postMetadataJson(
+    return _postMetadataJson(
       '$_videoMetadataPath/episode-groups',
       <String, Object?>{'key': key.toJson()},
-    );
-    if (decoded is Map && decoded.containsKey('ok')) {
-      return (
-        listing: null,
-        conflict: VideoMetadataWriteResult.fromJson(decoded),
-      );
-    }
-    return (
-      listing: VideoMetadataEpisodeGroupListing.fromJson(decoded),
-      conflict: null,
+      (Object? decoded) => decoded is Map && decoded.containsKey('ok')
+          ? (
+              listing: null,
+              conflict: VideoMetadataWriteResult.fromJson(decoded),
+            )
+          : (
+              listing: VideoMetadataEpisodeGroupListing.fromJson(decoded),
+              conflict: null,
+            ),
     );
   }
 
@@ -109,11 +105,11 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     required VideoMetadataWorkKey key,
     required String? groupId,
   }) async {
-    final Object? decoded = await _postMetadataJson(
+    return _postMetadataJson(
       '$_videoMetadataPath/episode-group',
       <String, Object?>{'key': key.toJson(), 'groupId': groupId},
+      VideoMetadataWriteResult.fromJson,
     );
-    return VideoMetadataWriteResult.fromJson(decoded);
   }
 
   /// 7b：把本机刮好的 [work] 写回 host。409 identity 冲突也解成结果对象由 UI 决定。
@@ -123,21 +119,25 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     required VideoMetadataWork work,
     bool replaceIdentity = false,
   }) async {
-    final Object? decoded =
-        await _postMetadataJson(_videoMetadataPath, <String, Object?>{
-          'key': key.toJson(),
-          'lookup': encodeVideoMetadataLookup(lookup),
-          'work': encodeVideoMetadataWork(work),
-          'replaceIdentity': replaceIdentity,
-        }, method: 'PUT');
-    return VideoMetadataWriteResult.fromJson(decoded);
+    return _postMetadataJson(
+      _videoMetadataPath,
+      <String, Object?>{
+        'key': key.toJson(),
+        'lookup': encodeVideoMetadataLookup(lookup),
+        'work': encodeVideoMetadataWork(work),
+        'replaceIdentity': replaceIdentity,
+      },
+      VideoMetadataWriteResult.fromJson,
+      method: 'PUT',
+    );
   }
 
-  /// 元数据端点共用的 JSON 往返：409 是协议内的可解释拒绝，与 200 一样返回 body；
-  /// 其余非 2xx 走 [checkStatus] 抛错。
-  Future<Object?> _postMetadataJson(
+  /// 元数据端点共用的 JSON 往返：409 是协议内的可解释拒绝，与 200 一样把 body 交给
+  /// [parse]；其余非 2xx 走 [checkStatus] 抛错。
+  Future<T> _postMetadataJson<T>(
     String path,
-    Map<String, Object?> body, {
+    Map<String, Object?> body,
+    T Function(Object? json) parse, {
     String method = 'POST',
   }) async {
     await _ensureResolved();
@@ -153,7 +153,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     if (res.statusCode != 409) {
       _checkStatus(res.statusCode, '$method $path');
     }
-    return res.json();
+    return res.decode(parse);
   }
 
   /// GET 对端 host 当前删除墓碑清单（显式确认式删除传播，host→client 消费方向）。
@@ -169,15 +169,16 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null; // 老 host 无删除墓碑端点：降级跳过，不崩。
     }
     _checkStatus(res.statusCode, 'GET $_tombstonesPath');
-    final Object? decoded = res.json();
-    final List<({String mediaType, String itemKey, int deletedAt})> out =
-        <({String mediaType, String itemKey, int deletedAt})>[];
-    if (decoded is List) {
-      for (final Object? e in decoded) {
-        final parsed = parseDeletionTombstoneJson(e);
-        if (parsed != null) out.add(parsed);
+    return res.decode((Object? decoded) {
+      final List<({String mediaType, String itemKey, int deletedAt})> out =
+          <({String mediaType, String itemKey, int deletedAt})>[];
+      if (decoded is List) {
+        for (final Object? e in decoded) {
+          final parsed = parseDeletionTombstoneJson(e);
+          if (parsed != null) out.add(parsed);
+        }
       }
-    }
-    return out;
+      return out;
+    });
   }
 }

@@ -15,9 +15,7 @@ extension _SyncOrchestratorPeerGaps on SyncOrchestrator {
     final ({InterconnectSyncBackend backend, Future<HostCapabilities> read})?
     held = report._hostCapabilities;
     if (held != null && identical(held.backend, backend)) return held.read;
-    final Future<HostCapabilities> read = backend.readHostCapabilities().then(
-      HostCapabilities.fromDocument,
-    );
+    final Future<HostCapabilities> read = backend.hostCapabilities();
     report._hostCapabilities = (backend: backend, read: read);
     return read;
   }

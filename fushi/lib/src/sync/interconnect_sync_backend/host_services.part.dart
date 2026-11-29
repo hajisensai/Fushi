@@ -37,11 +37,12 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = res.json();
-    if (decoded is! Map) return null;
-    final int? token = (decoded['token'] as num?)?.toInt();
-    if (token == null) return null;
-    return SrsChangePoll(token, ownOnly: decoded['own'] == true);
+    return res.decode((Object? decoded) {
+      if (decoded is! Map) return null;
+      final int? token = (decoded['token'] as num?)?.toInt();
+      if (token == null) return null;
+      return SrsChangePoll(token, ownOnly: decoded['own'] == true);
+    });
   }
 
   /// host 自己是否已加入复习同步 v2（BUG-4320，[kSrsSyncStatusPath]）。host 没确认首次 v2 同步前既不发布自己的
@@ -61,8 +62,9 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = res.json();
-    return decoded is Map ? decoded['joined'] as bool? : null;
+    return res.decode(
+      (Object? decoded) => decoded is Map ? decoded['joined'] as bool? : null,
+    );
   }
 
   /// Pulls the host-owned service configuration over the pinned HTTPS session.
@@ -102,13 +104,11 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = res.json();
-    if (decoded is! Map) {
-      throw const FormatException('Invalid service config response');
-    }
-    return RemoteServiceConfigReceived(
-      InterconnectServiceConfigSnapshot.fromJson(
-        decoded.cast<String, Object?>(),
+    return res.decodeObject(
+      (Map<String, dynamic> json) => RemoteServiceConfigReceived(
+        InterconnectServiceConfigSnapshot.fromJson(
+          json.cast<String, Object?>(),
+        ),
       ),
     );
   }
@@ -148,12 +148,9 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = res.json();
-    if (decoded is! Map) {
-      throw const FormatException('Invalid source share response');
-    }
-    return InterconnectSourceShareCatalog.fromJson(
-      decoded.cast<String, Object?>(),
+    return res.decodeObject(
+      (Map<String, dynamic> json) =>
+          InterconnectSourceShareCatalog.fromJson(json.cast<String, Object?>()),
     );
   }
 
@@ -254,12 +251,10 @@ mixin _HostServiceEndpoints on _InterconnectSession
       return null;
     }
     await _checkProfileResponse(res, 'PUT $kInterconnectProfilePath');
-    final Object? decoded = res.json();
-    if (decoded is! Map) {
-      throw const FormatException('Invalid profile upload response');
-    }
-    final Object? name = decoded['name'];
-    return name is String ? name : '';
+    return res.decodeObject((Map<String, dynamic> json) {
+      final Object? name = json['name'];
+      return name is String ? name : '';
+    });
   }
 
   /// 配置搬运的错误响应：带 `{"error": code}` 的是 host 的明确拒绝 →
@@ -363,11 +358,12 @@ mixin _HostServiceEndpoints on _InterconnectSession
   }
 
   HostUpdateStatus _parseHostUpdateStatus(String body) {
-    final Object? decoded = _decodeRemoteJson(body, 'host update status');
-    if (decoded is! Map) {
-      throw const FormatException('Invalid host update response');
-    }
-    return HostUpdateStatus.fromJson(decoded.cast<String, Object?>());
+    return _readRemoteJson(body, 'host update status', (Object? decoded) {
+      if (decoded is! Map) {
+        throw const FormatException('Invalid host update response');
+      }
+      return HostUpdateStatus.fromJson(decoded.cast<String, Object?>());
+    });
   }
 
   /// TODO-1235（TODO-961 回归）：把对端封面拉成字节，复用互联其余流量同一条钉扎
