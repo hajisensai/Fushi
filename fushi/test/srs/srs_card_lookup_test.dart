@@ -26,6 +26,7 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
@@ -558,6 +559,7 @@ void main() {
       final List<CardSourceLink> opened = <CardSourceLink>[];
       final NavigationActionPolicy policy = srsCardNavigationPolicy(
         link.toUri(),
+        origin: SrsCardOrigin.interceptHttps,
         isForMainFrame: true,
         hasGesture: true,
         onSourceLink: opened.add,
@@ -574,6 +576,7 @@ void main() {
         expect(
           srsCardNavigationPolicy(
             link.toUri(),
+            origin: SrsCardOrigin.interceptHttps,
             isForMainFrame: true,
             hasGesture: gesture,
             onSourceLink: opened.add,
@@ -585,28 +588,44 @@ void main() {
     });
 
     test('其它链接不放行导航；外壳载入与子框架放行', () {
-      NavigationActionPolicy of(String url, {bool main = true}) =>
-          srsCardNavigationPolicy(Uri.parse(url), isForMainFrame: main);
+      NavigationActionPolicy of(
+        String url, {
+        bool main = true,
+        SrsCardOrigin origin = SrsCardOrigin.interceptHttps,
+      }) => srsCardNavigationPolicy(
+        Uri.parse(url),
+        origin: origin,
+        isForMainFrame: main,
+      );
       expect(of('https://example.com/'), NavigationActionPolicy.CANCEL);
       expect(of('fushi://source?bogus=1'), NavigationActionPolicy.CANCEL);
       expect(of('about:blank'), NavigationActionPolicy.ALLOW);
       // 外壳挂在媒体前缀上（BUG-5618）：外壳自己（含 `location.href = '#x'` 的同文档跳转）
       // 放行；指向媒体文件 / 别的地址的主框架导航不许把外壳换掉。
-      for (final String scheme in <String>['https', 'fushi-srs']) {
-        expect(of('$scheme://srs.local/media/'), NavigationActionPolicy.ALLOW);
-        expect(
-          of('$scheme://srs.local/media/#target'),
-          NavigationActionPolicy.ALLOW,
-        );
-        expect(
-          of('$scheme://srs.local/media/_x.png'),
-          NavigationActionPolicy.CANCEL,
-        );
-        expect(
-          of('$scheme://srs.local/media/?q=1'),
-          NavigationActionPolicy.CANCEL,
-        );
+      // Linux 的卡面挂在回环服务上自己的一段（BUG-5640）：同一套判据，别的卡面的源不算外壳。
+      final SrsCardOrigin loopback = SrsCardOrigin.loopback(
+        port: 41234,
+        token: 'a1b2',
+      );
+      for (final SrsCardOrigin origin in <SrsCardOrigin>[
+        SrsCardOrigin.interceptHttps,
+        SrsCardOrigin.customScheme,
+        loopback,
+      ]) {
+        final String m = origin.mediaPrefix;
+        expect(of(m, origin: origin), NavigationActionPolicy.ALLOW);
+        expect(of('${m}#target', origin: origin), NavigationActionPolicy.ALLOW);
+        expect(of('${m}_x.png', origin: origin), NavigationActionPolicy.CANCEL);
+        expect(of('${m}?q=1', origin: origin), NavigationActionPolicy.CANCEL);
       }
+      expect(
+        of('http://127.0.0.1:41234/other/media/', origin: loopback),
+        NavigationActionPolicy.CANCEL,
+      );
+      expect(
+        of('https://srs.local/media/', origin: loopback),
+        NavigationActionPolicy.CANCEL,
+      );
       expect(
         of('https://www.youtube.com/embed/x', main: false),
         NavigationActionPolicy.ALLOW,

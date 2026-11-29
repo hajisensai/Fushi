@@ -19,6 +19,7 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -50,7 +51,7 @@ String _css(
       ),
   dark: dark,
   labels: _labels,
-  fontUrl: (String path) => srsCardFontUrl(path, customScheme: false),
+  fontUrl: SrsCardOrigin.interceptHttps.fontUrl,
   fontRoot: fontRoot,
   fonts: fonts,
 );
@@ -562,7 +563,7 @@ void main() {
 
     Future<WebResourceResponse?> fetch(File f, Set<String> whitelist) =>
         srsCardFontResponse(
-          Uri.parse(srsCardFontUrl(f.path, customScheme: false)),
+          Uri.parse(SrsCardOrigin.interceptHttps.fontUrl(f.path)),
           fontRoot: root.path,
           whitelist: whitelist,
         );

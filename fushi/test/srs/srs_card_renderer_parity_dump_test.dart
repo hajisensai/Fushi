@@ -39,6 +39,7 @@ import 'package:fushi/src/srs/srs_native_template.dart'
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart'
     show kSrsBuiltinFushiCardKey, kSrsBuiltinLapisKey;
@@ -378,7 +379,7 @@ String _webDocument(SrsCardFace face, {required bool dark}) {
     theme: _theme(dark: dark),
     appearance: const SrsCardAppearance(),
     labels: srsCardLabels(),
-    mediaUrlPrefix: srsMediaUrlPrefix(customScheme: false),
+    mediaUrlPrefix: SrsCardOrigin.interceptHttps.mediaPrefix,
     themedScrollbar: true,
     fontUrl: (String path) => 'font://$path',
   );

@@ -2,9 +2,9 @@
 /// `url(x)` 是相对媒体库的裸文件名，`[sound:x.mp3]` 是 Anki 的声音标记。WebView
 /// 拿不到「媒体库」这个概念，这里把它们换成：
 ///
-/// - 裸文件名 → 卡面专属虚拟域上的绝对 URL（[srsMediaUrlPrefix]），由卡面 WebView 的
-///   拦截器从 `SrsMediaStore` 供字节（Android / Windows 拦 `https://srs.local/`，
-///   iOS / macOS / Linux 走自定义 scheme `fushi-srs://`，与漫画 / 阅读器同一套判据）；
+/// - 裸文件名 → 卡面源下的绝对 URL（媒体前缀见 `SrsCardOrigin`），由卡面 WebView 从
+///   `SrsMediaStore` 供字节（Android / Windows 拦 `https://srs.local/`，iOS / macOS 走自定义
+///   scheme `fushi-srs://`，Linux 由本机回环服务供给，BUG-5640）；
 /// - `[sound:x]` → 一个播放按钮，点了经 JS 桥交给 Dart 播放（复用 app 的音频播放器）。
 ///
 /// 纯函数，不依赖 Flutter，单测直接调。
@@ -20,7 +20,7 @@ import 'package:fushi/src/srs/srs_sound_tag.dart';
 /// 卡面媒体的虚拟域。必须与阅读器 `fushi.local`、漫画 `manga.local` 互异。
 const String kSrsMediaHost = 'srs.local';
 
-/// 自定义 scheme 平台（iOS / macOS / Linux）上的卡面媒体 scheme。
+/// 自定义 scheme 平台（iOS / macOS）上的卡面媒体 scheme。
 const String kSrsMediaScheme = 'fushi-srs';
 
 /// 媒体路径前缀。
@@ -31,11 +31,6 @@ const String kSrsSoundButtonClasses = 'fushi-srs-sound replay-button soundLink';
 
 /// 卡面 JS 桥：播放 `[sound:]` 的 handler 名。
 const String kSrsPlaySoundHandler = 'onSrsPlaySound';
-
-/// 卡面媒体 URL 前缀（[customScheme] = 本平台走自定义 scheme）。
-String srsMediaUrlPrefix({required bool customScheme}) => customScheme
-    ? '$kSrsMediaScheme://$kSrsMediaHost$kSrsMediaPath'
-    : 'https://$kSrsMediaHost$kSrsMediaPath';
 
 /// [url] 是不是卡面外壳页自己（媒体前缀本身，不带文件名、不带查询；fragment 不论）。
 ///

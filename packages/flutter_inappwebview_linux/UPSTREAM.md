@@ -128,33 +128,6 @@ App 用每个 WebView 各自的秘密 handler 名调敏感 handler，调用方�
 - 守卫：`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`（node 里跑真实脚本，假
   `webkit.messageHandlers` + with_reply promise）。
 
-### 自定义 scheme 应答带状态码与响应头（BUG-5628）
-
-接口 1.3.0 的 `CustomSchemeResponse` 只有 `data` / `contentType` / `contentEncoding`：卡片 `<audio>` /
-`<video>` 的 `Range` 请求答不了 `206` / `416`，也带不了 `Accept-Ranges` / `Content-Range`。不动 hosted
-的接口包，改为：
-
-- Dart：新增 `lib/src/types/linux_custom_scheme_response.dart` 的 `LinuxCustomSchemeResponse`
-  （`CustomSchemeResponse` 子类，从包入口导出），`toMap()` 多放可选的 `statusCode` /
-  `reasonPhrase` / `headers`，为 null 的键不放。控制器原样把回调返回值的 `toMap()` 交给原生，
-  所以不用改控制器。
-- 原生 `types/custom_scheme_response.{h,cc}`：解析这三个可选键；`hasHttpResponseFields()` =
-  有 `statusCode` 或 `headers`。
-- `in_app_webview.cc`：`webkit_uri_scheme_request_finish`（只能答「200 + 字节 + 类型」）换成
-  `FinishCustomSchemeRequest`，用 `WebKitURISchemeResponse` + `webkit_uri_scheme_request_finish_with_response`
-  收尾：状态码取 app 给的（100–599，否则 `200`），原因短语为空时让 WebKit 按状态码填，app 的响应头
-  原样追加，没给 `Content-Type` 时补上（类型 + charset，BUG-4108）；有这些字段时空 body 合法
-  （`416` / `404`），没有时空 body 仍按「Resource not found」报错。这批 API 都是 2.36，与请求侧上游
-  已在用的 `webkit_uri_scheme_request_get_http_headers` 同一下限。
-- 不把 scheme 登记成 CORS-enabled、原生也不补 `Access-Control-Allow-Origin`：卡面外壳本身就从
-  `fushi-srs://srs.local/` 加载（BUG-5618），卡面的媒体 / `fetch()` 都是同源；`<audio>` / `<video>`
-  的 `Range` 请求是 no-cors。WPE 2.48 实测登记与否 fetch 结果逐字节相同。app 自己在响应头里放的
-  CORS 头照常透传。
-- 请求头：上游已把 `webkit_uri_scheme_request_get_http_headers` 转成 `WebResourceRequest.headers`
-  交给 Dart，`Range` 原样可得，未改。
-- 守卫：`fushi/test/build/inappwebview_linux_custom_scheme_http_response_guard_test.dart`；app 侧组装见
-  `fushi/lib/src/srs/srs_card_custom_scheme_range.dart`。
-
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回

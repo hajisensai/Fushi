@@ -294,8 +294,10 @@ const String kSrsCardRemoteAudioScript =
   function isRemote(u){
     try {
       var x = new URL(u);
+      // 卡面自己的媒体不算远程：虚拟域 srs.local，或与外壳同源（Linux 的回环服务，BUG-5640）。
       return (x.protocol === 'http:' || x.protocol === 'https:') &&
-        x.hostname !== '$kSrsMediaHost';
+        x.hostname !== '$kSrsMediaHost' &&
+        (typeof location === 'undefined' || x.origin !== location.origin);
     } catch (e) { return false; }
   }
   function sources(el){

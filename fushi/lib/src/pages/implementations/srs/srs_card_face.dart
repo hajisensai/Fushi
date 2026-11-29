@@ -54,8 +54,10 @@ import 'package:fushi/src/srs/srs_card_autoplay.dart'
 import 'package:fushi/src/srs/srs_card_design_skin.dart';
 import 'package:fushi/src/srs/srs_card_dict_style.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
-import 'package:fushi/src/srs/srs_card_custom_scheme_range.dart';
+import 'package:fushi/src/srs/srs_card_loopback_server.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi/src/srs/srs_card_media_range.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/srs/srs_card_remote_audio.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
@@ -911,6 +913,7 @@ const String kSrsCardImageTapScript =
 @visibleForTesting
 NavigationActionPolicy srsCardNavigationPolicy(
   Uri? url, {
+  required SrsCardOrigin origin,
   required bool isForMainFrame,
   bool? hasGesture,
   void Function(CardSourceLink link)? onSourceLink,
@@ -921,13 +924,13 @@ NavigationActionPolicy srsCardNavigationPolicy(
     if (link != null && hasGesture == true) onSourceLink?.call(link);
     return NavigationActionPolicy.CANCEL;
   }
-  // 主框架只许停在外壳自己身上（[srsCardShellUrl]，带不带 fragment 都是同一文档）：
+  // 主框架只许停在外壳自己身上（[SrsCardOrigin.shellUrl]，带不带 fragment 都是同一文档）：
   // 卡片里指向媒体文件的链接 / 脚本导航不把外壳换掉。
   if (!isForMainFrame ||
       scheme.isEmpty ||
       scheme == 'about' ||
       scheme == 'data' ||
-      (url != null && srsIsCardShellUrl(url))) {
+      (url != null && origin.isShellUrl(url))) {
     return NavigationActionPolicy.ALLOW;
   }
   return NavigationActionPolicy.CANCEL;
@@ -969,9 +972,10 @@ const String kSrsGatedCallJs = r'''
 /// 根地址上，页面 `fetch(location.href)` 就能读回 HTML）。
 String srsCardCapabilityScript(
   WebViewBridgeCapability capability,
-  List<String> keys,
-) => capability.script(
-  documentUrl: srsCardShellUrl.toString(),
+  List<String> keys, {
+  required String shellUrl,
+}) => capability.script(
+  documentUrl: shellUrl,
   gates: kSrsCardGates,
   keys: WebViewBridgeKeys(handler: _kSrsBridgeHandler, keys: keys),
   gateGlobal: kSrsCardGateGlobal,
@@ -2057,21 +2061,23 @@ Future<WebResourceResponse?> srsCardFontResponse(
   );
 }
 
-/// 本平台卡面媒体的 URL 前缀（自定义 scheme 平台与拦截 https 的平台不同）。
-final String srsCardMediaUrlPrefix = srsMediaUrlPrefix(
-  customScheme: webViewUsesCustomSchemeTransport,
-);
-
-/// 卡面外壳页的地址：就是本平台的媒体前缀（[srsIsCardShellUrl]）。
+/// 本平台固定的卡面源（[SrsCardOrigin]）：Android / Windows 拦 `https://srs.local/`，iOS / macOS
+/// 走自定义 scheme。Linux 为 null：每个卡面向本机回环服务登记自己的源
+/// （[SrsCardLoopbackServer]，BUG-5640——WPE 的媒体管线不认自定义 scheme）。
 ///
-/// 外壳由卡面自己的拦截器在这个地址上供给（[srsCardShellResponse]），不走 `loadData`：
-/// 文档地址即媒体目录，卡片脚本运行时拼的相对名、`#锚点`、`location.href = '#x'`、
-/// SVG `url(#id)` 都与 Anki 从媒体文件夹出卡时一样解析（BUG-5618）。`loadData` 的 baseUrl
-/// 做不到五端一致：Windows WebView2 的实现（NavigateToString）把它丢掉，文档停在
-/// about:blank；拿 `<base>` 补又会让 fragment 引用解析到媒体域、把外壳导航走。
-final WebUri srsCardShellUrl = WebUri(srsCardMediaUrlPrefix);
+/// 外壳挂在源的媒体前缀上（[SrsCardOrigin.shellUrl]），由卡面自己的供给逻辑给出
+/// （[srsCardShellResponse]），不走 `loadData`：文档地址即媒体目录，卡片脚本运行时拼的相对名、
+/// `#锚点`、`location.href = '#x'`、SVG `url(#id)` 都与 Anki 从媒体文件夹出卡时一样解析
+/// （BUG-5618）。`loadData` 的 baseUrl 做不到五端一致：Windows WebView2 的实现
+/// （NavigateToString）把它丢掉，文档停在 about:blank；拿 `<base>` 补又会让 fragment 引用解析到
+/// 媒体域、把外壳导航走。
+SrsCardOrigin? get srsCardPlatformOrigin => hostPlatform.isLinux
+    ? null
+    : webViewUsesCustomSchemeTransport
+    ? SrsCardOrigin.customScheme
+    : SrsCardOrigin.interceptHttps;
 
-/// 外壳页的响应（[srsCardShellUrl] 上供给）。不缓存：外壳随主题 / 平台视图重建而变。
+/// 外壳页的响应（[SrsCardOrigin.shellUrl] 上供给）。不缓存：外壳随主题 / 平台视图重建而变。
 @visibleForTesting
 WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
   contentType: 'text/html',
@@ -2083,7 +2089,7 @@ WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
 );
 
 /// Service Worker 脚本请求（`Service-Worker: script`，键不分大小写）。卡面文档有真实 origin
-/// （[srsCardShellUrl]）后，注册得上的 SW 能截获之后的请求、绕过拦截器；卡面不供给 SW 脚本
+/// （[SrsCardOrigin.shellUrl]）后，注册得上的 SW 能截获之后的请求、绕过拦截器；卡面不供给 SW 脚本
 /// （网关同时关掉 `navigator.serviceWorker.register`，BUG-5638）。
 @visibleForTesting
 bool srsIsServiceWorkerScriptRequest(Map<String, String>? headers) {
@@ -2119,6 +2125,7 @@ class SrsCardFaceDocumentInputs {
     required this.labels,
     required this.fonts,
     required this.fontRoot,
+    required this.mediaUrlPrefix,
   });
 
   final SrsCardFace face;
@@ -2127,6 +2134,9 @@ class SrsCardFaceDocumentInputs {
   final SrsCardLabels labels;
   final List<Map<String, dynamic>> fonts;
   final String? fontRoot;
+
+  /// 卡面源的媒体前缀（[SrsCardOrigin.mediaPrefix]）：正文媒体引用与字体地址都按它改写。
+  final String mediaUrlPrefix;
 
   @override
   bool operator ==(Object other) {
@@ -2146,6 +2156,7 @@ class SrsCardFaceDocumentInputs {
         a.autoplayMedia == b.autoplayMedia &&
         identical(fonts, other.fonts) &&
         fontRoot == other.fontRoot &&
+        mediaUrlPrefix == other.mediaUrlPrefix &&
         appearance == other.appearance &&
         labels.allDefinitions == other.labels.allDefinitions &&
         labels.frequency == other.labels.frequency &&
@@ -2171,7 +2182,11 @@ class SrsCardFaceDocumentCache {
 /// 样式哈希）算进记忆表。真正显示时 [SrsCardFaceDocument.of] 全部命中，主 isolate 上只剩
 /// 拼主题样式与下发。
 void srsWarmCardFace({required String css, required List<String> bodies}) {
-  final String prefix = srsCardMediaUrlPrefix;
+  // Linux 上每个卡面的源各不相同：按最近登记的卡面（复习页那一个）预取，没有就不预取。
+  final String? prefix =
+      srsCardPlatformOrigin?.mediaPrefix ??
+      SrsCardLoopbackServer.instance.newestMediaPrefix;
+  if (prefix == null) return;
   final String localizedCss = _memo(
     _localizedCssMemo,
     '$prefix\u0000$css',
@@ -2299,6 +2314,13 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     implements SrsCardLookupSurface, PopupBodyWebViewProvider {
   InAppWebViewController? _controller;
 
+  /// 这面卡的源（[srsCardPlatformOrigin]）。Linux 上向回环服务登记好之前为 null：那之前不建
+  /// 平台视图、不算文档（BUG-5640）。
+  SrsCardOrigin? _origin = srsCardPlatformOrigin;
+
+  /// Linux：这面卡在回环服务上的登记（销毁时注销）。
+  SrsCardLoopbackRoute? _route;
+
   @override
   Object? get popupBodyWebViewId => _controller?.getViewId();
 
@@ -2417,7 +2439,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     }
   }
 
+  /// 当前文档。只在源定下之后调（[_origin] 非 null，见 [_syncDocument]）。
   SrsCardFaceDocument _document(BuildContext context) {
+    final SrsCardOrigin origin = _origin!;
     final SrsCardFaceDocumentInputs inputs = SrsCardFaceDocumentInputs(
       face: _effectiveFace(),
       theme: Theme.of(context),
@@ -2425,6 +2449,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       labels: srsCardLabels(),
       fonts: ref.read(srsCardFontsProvider),
       fontRoot: ref.read(srsCardFontRootProvider),
+      mediaUrlPrefix: origin.mediaPrefix,
     );
     final SrsCardFaceDocumentCache? hit = _docCache;
     if (hit != null && hit.inputs == inputs) return hit.document;
@@ -2433,10 +2458,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       theme: inputs.theme,
       appearance: inputs.appearance,
       labels: inputs.labels,
-      mediaUrlPrefix: srsCardMediaUrlPrefix,
+      mediaUrlPrefix: inputs.mediaUrlPrefix,
       themedScrollbar: srsCardUsesThemedScrollbar,
-      fontUrl: (String path) =>
-          srsCardFontUrl(path, customScheme: webViewUsesCustomSchemeTransport),
+      fontUrl: origin.fontUrl,
       fonts: inputs.fonts,
       fontRoot: inputs.fontRoot,
     );
@@ -2464,11 +2488,12 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     return r;
   }
 
-  /// 在 [srsCardShellUrl] 上供给的外壳页：当前文档的外壳（平台视图创建 / 重载外壳时请求）。
+  /// 在 [SrsCardOrigin.shellUrl] 上供给的外壳页：当前文档的外壳（平台视图创建 / 重载外壳时
+  /// 请求）。
   String _shellHtml() {
     final SrsCardFaceDocumentCache? cache = _docCache;
     if (cache != null) return cache.shellHtml;
-    if (mounted) return _document(context).shellHtml;
+    if (mounted && _origin != null) return _document(context).shellHtml;
     return srsCardShellHtml(themeCss: '', classes: '');
   }
 
@@ -2496,22 +2521,58 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     );
   }
 
-  /// iOS / macOS / Linux 的自定义 scheme（BUG-5628）：Linux 的 vendored 插件认状态码与响应头
-  /// （[srsCardCustomSchemeResponse]），按 `Range` 答 `206` / `416`；iOS / macOS 插件的
-  /// [CustomSchemeResponse] 只有字节与类型（回的是不带状态的 `URLResponse`），不看 `Range`、
-  /// 整份答，WebKit 的媒体栈拿到整份资源后在内存里跳播。
+  /// 卡面的一次资源请求：Service Worker 脚本拒供（BUG-5638），其余交 [_intercept]，按请求的
+  /// `Range` 答。Android / Windows 的拦截器与 Linux 的回环服务（[SrsCardLoopbackServer]，[url]
+  /// 已换成规范地址）共用。
+  Future<WebResourceResponse?> _respond(
+    Uri url,
+    Map<String, String>? headers,
+  ) async {
+    if (srsIsServiceWorkerScriptRequest(headers)) {
+      return srsCardRefusedResponse();
+    }
+    return _intercept(url, range: srsRangeHeaderOf(headers));
+  }
+
+  /// iOS / macOS 的自定义 scheme：插件的 [CustomSchemeResponse] 只有字节与类型（回的是不带
+  /// 状态的 `URLResponse`），答不了 `206`，所以不看 `Range`、整份答——WebKit 的媒体栈拿到整份
+  /// 资源后在内存里跳播（BUG-5628）。
   Future<CustomSchemeResponse?> _interceptCustomScheme(
     WebResourceRequest request,
   ) async {
     if (request.url.scheme != kSrsMediaScheme) return null;
-    // Linux 的插件认状态码与响应头（BUG-5628），按请求的 `Range` 答 206 / 416；iOS / macOS 的
-    // 插件只能答 200 整份，不看 Range。
-    final bool carriesHttpStatus = srsCustomSchemeCarriesHttpStatus;
-    final WebResourceResponse? r = await _intercept(
-      request.url,
-      range: carriesHttpStatus ? srsRangeHeaderOf(request.headers) : null,
+    final WebResourceResponse? r = await _intercept(request.url);
+    if (r == null || (r.statusCode ?? 200) != 200) return null;
+    return CustomSchemeResponse(
+      data: r.data ?? Uint8List(0),
+      contentType: r.contentType ?? 'application/octet-stream',
+      contentEncoding: r.contentEncoding ?? 'binary',
     );
-    return srsCardCustomSchemeResponse(r, carriesHttpStatus: carriesHttpStatus);
+  }
+
+  /// Linux：向回环服务登记这面卡（BUG-5640），拿到源后再建平台视图、算文档。
+  Future<void> _registerLoopback() async {
+    try {
+      final SrsCardLoopbackRoute route = await SrsCardLoopbackServer.instance
+          .register(_respond);
+      if (!mounted) {
+        route.close();
+        return;
+      }
+      setState(() {
+        _route = route;
+        _origin = route.origin;
+      });
+      _syncDocument();
+    } catch (e, stack) {
+      ErrorLogService.instance.log('SrsWebCardFace.loopback', e, stack);
+    }
+  }
+
+  /// 把当前文档交给 [_sync]（源还没定下时什么也不做，登记好后由 [_registerLoopback] 补上）。
+  void _syncDocument() {
+    if (!mounted || _origin == null) return;
+    _sync.update(_document(context));
   }
 
   Future<void> _playSound(String name) =>
@@ -2522,20 +2583,21 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     super.initState();
     _attachPageWindow(widget.face.pageWindow);
     _liveFaces++;
+    if (_origin == null) unawaited(_registerLoopback());
     // 外观改动（定制页里拖滑块 / 切开关）即时下发：只换主题部分，卡片脚本不重跑。
     ref.listenManual<SrsCardAppearance>(srsCardAppearanceProvider, (_, _) {
-      if (mounted) _sync.update(_document(context));
+      _syncDocument();
     });
     // 字体库里「复习卡片」用途的字体变了（换序 / 增删 / 下载完成）：同样只换主题部分。
     ref.listenManual<List<Map<String, dynamic>>>(srsCardFontsProvider, (_, _) {
-      if (mounted) _sync.update(_document(context));
+      _syncDocument();
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _sync.update(_document(context));
+    _syncDocument();
     final SrsCardLookupController? lookup = SrsCardLookupScope.of(context);
     if (!identical(lookup, _lookup)) {
       _lookup?.unregister(this);
@@ -2574,6 +2636,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   void dispose() {
     _detachPageWindow(widget.face.pageWindow);
     _liveFaces--;
+    _route?.close();
     _lookup?.unregister(this);
     if (identical(SrsWebCardFace.debugController, _controller)) {
       SrsWebCardFace.debugController = null;
@@ -2746,6 +2809,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   void _onCardLink(SrsCardLinkAction action) {
     switch (action) {
       case SrsCardExternalLink(:final String href):
+        // 卡面自己源下的地址（外壳 / 媒体，Linux 上是回环服务）不是外链，不交系统浏览器。
+        final Uri? url = Uri.tryParse(href);
+        if (url != null && _origin?.canonical(url) != null) return;
         unawaited(openDictionaryExternalLink(href));
       case SrsCardLookupLink(:final String query, :final Rect rect):
         final SrsCardLookupController? lookup = _lookup;
@@ -2823,17 +2889,18 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             (oldWidget.face.showingAnswer && !widget.face.showingAnswer))) {
       _typed = null;
     }
-    _sync.update(_document(context));
+    _syncDocument();
     _syncGestureGate();
   }
 
   /// 页面被卡片里的链接导航走了：把外壳装回来（onLoadStop 后重放当前内容）。
   void _reloadShell() {
     final InAppWebViewController? controller = _controller;
-    if (controller == null || !mounted) return;
+    final SrsCardOrigin? origin = _origin;
+    if (controller == null || origin == null || !mounted) return;
     unawaited(
       controller
-          .loadUrl(urlRequest: URLRequest(url: srsCardShellUrl))
+          .loadUrl(urlRequest: URLRequest(url: WebUri(origin.shellUrl)))
           .catchError((Object e, StackTrace stack) {
             ErrorLogService.instance.log('SrsWebCardFace.loadShell', e, stack);
           }),
@@ -2902,6 +2969,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
 
   @override
   Widget build(BuildContext context) {
+    final SrsCardOrigin? origin = _origin;
+    // Linux：向回环服务登记好之前没有地址可载（BUG-5640）。
+    if (origin == null) return const SizedBox.shrink();
     final Widget webView = KeyedSubtree(
       key: ValueKey<(Key, int)>((_deathGuard.rebuildKey, _creationAttempt)),
       child: InAppWebView(
@@ -2912,13 +2982,14 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         ),
         // 只在平台视图创建时读一次：外壳页（拦截器在这个地址上供给 [_shellHtml]），
         // 内容由 _sync 在 onLoadStop 后下发。
-        initialUrlRequest: URLRequest(url: srsCardShellUrl),
+        initialUrlRequest: URLRequest(url: WebUri(origin.shellUrl)),
         // 能力网关（BUG-5638）：文档起始、只主框架、先于外壳与卡片的任何脚本。
         initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
           UserScript(
             source: srsCardCapabilityScript(
               _capability,
               widget.face.bridgeKeys,
+              shellUrl: origin.shellUrl,
             ),
             injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           ),
@@ -2935,9 +3006,12 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           // 透明：卡片底色只来自主题 CSS（[srsCardThemeCss]）与卡片 CSS，模板写透明时
           // 透出复习页背景，而不是平台视图自己的白底。
           transparentBackground: true,
-          // 卡面媒体经拦截器 / 自定义 scheme 从 SrsMediaStore 供字节（见 srs_card_media.dart）。
+          // 卡面媒体经拦截器 / 自定义 scheme 从 SrsMediaStore 供字节（见 srs_card_media.dart）；
+          // Linux 由回环服务供给（[SrsCardLoopbackServer]），不登记自定义 scheme。
           useShouldInterceptRequest: true,
-          resourceCustomSchemes: const <String>[kSrsMediaScheme],
+          resourceCustomSchemes: srsCardPlatformOrigin == null
+              ? const <String>[]
+              : const <String>[kSrsMediaScheme],
           // BUG-3356 同款：WKWebView 默认把屏幕边缘横滑当 WebView 历史前进 / 后退。
           // 本卡面换卡 / 翻面都在同一平台视图上 `loadData`（见 [_syncContent]），历史里
           // 堆着上一张卡 / 正面，侧滑会把画面退回旧卡面而复习状态没动。卡面切换完全由
@@ -2961,6 +3035,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
               NavigationAction action,
             ) async => srsCardNavigationPolicy(
               action.request.url,
+              origin: origin,
               isForMainFrame: action.isForMainFrame,
               hasGesture: action.hasGesture,
               onSourceLink: widget.face.onSourceLink,
@@ -2973,12 +3048,8 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             (InAppWebViewController controller, CreateWindowAction action) =>
                 declineWebViewNewWindow(controller, action),
         shouldInterceptRequest:
-            (
-              InAppWebViewController controller,
-              WebResourceRequest request,
-            ) async => srsIsServiceWorkerScriptRequest(request.headers)
-            ? srsCardRefusedResponse()
-            : _intercept(request.url, range: srsRangeHeaderOf(request.headers)),
+            (InAppWebViewController controller, WebResourceRequest request) =>
+                _respond(request.url, request.headers),
         onLoadResourceWithCustomScheme:
             (InAppWebViewController controller, WebResourceRequest request) =>
                 _interceptCustomScheme(request),
@@ -3090,7 +3161,10 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             callback: (List<dynamic> arguments) {
               final Object? src = arguments.isEmpty ? null : arguments.first;
               if (src is String && src.isNotEmpty && mounted) {
-                widget.face.onImageTap?.call(src);
+                // 页内地址换成规范地址（Linux 回环上的也是），复习页按 srs.local 解析媒体名。
+                widget.face.onImageTap?.call(
+                  _origin?.canonicalString(src) ?? src,
+                );
               }
               return null;
             },

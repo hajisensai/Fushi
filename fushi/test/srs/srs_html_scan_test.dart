@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_html_scan.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 
 const String _prefix = 'https://srs.local/media/';
 
@@ -222,8 +223,14 @@ void main() {
 
   group('外壳挂在媒体前缀上（BUG-5618）', () {
     test('外壳地址就是媒体前缀：相对名、#锚点与 url(#id) 都按媒体目录解析', () {
-      expect(srsCardShellUrl.toString(), srsCardMediaUrlPrefix);
-      expect(srsIsCardShellUrl(srsCardShellUrl), isTrue);
+      for (final SrsCardOrigin origin in <SrsCardOrigin>[
+        SrsCardOrigin.interceptHttps,
+        SrsCardOrigin.customScheme,
+        SrsCardOrigin.loopback(port: 41234, token: 'a1b2'),
+      ]) {
+        expect(origin.shellUrl, origin.mediaPrefix);
+        expect(origin.isShellUrl(Uri.parse(origin.shellUrl)), isTrue);
+      }
       final Uri shell = Uri.parse(_prefix);
       // 卡片脚本运行时拼的相对名落在媒体域上。
       expect(

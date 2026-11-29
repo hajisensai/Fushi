@@ -12,10 +12,10 @@
 /// - 起点越过文件末尾 → `416` + `Content-Range: bytes */total`。
 ///
 /// 解析复用互联服务器的 [parseByteRange]（同一份 RFC 7233 判据）。只在拿得到请求头、也能回
-/// 状态码与响应头的平台上用：Android / Windows 拦 `https://srs.local/`，Linux 的自定义 scheme 经
-/// vendored 插件的 `LinuxCustomSchemeResponse`（srs_card_custom_scheme_range.dart）。iOS / macOS 的
-/// 自定义 scheme 走插件的 `CustomSchemeResponse`（只有字节与类型，没有状态码 / 响应头），
-/// 照旧整份答，见 srs_card_face.dart 的 `_interceptCustomScheme`。
+/// 状态码与响应头的路径上用：Android / Windows 拦 `https://srs.local/`，Linux 的本机回环服务
+/// （`srs_card_loopback_server.dart`，BUG-5640）。iOS / macOS 的自定义 scheme 走插件的
+/// `CustomSchemeResponse`（只有字节与类型，没有状态码 / 响应头），照旧整份答，见
+/// srs_card_face.dart 的 `_interceptCustomScheme`。
 library;
 
 import 'dart:io';

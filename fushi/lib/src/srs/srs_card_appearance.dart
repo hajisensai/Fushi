@@ -479,14 +479,8 @@ const String kSrsCardDefaultFontZh =
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
 
-/// 卡面字体文件的 URL 路径前缀（与媒体同域：`https://srs.local/fonts/…` 或
-/// `fushi-srs://srs.local/fonts/…`）。
+/// 卡面字体文件的 URL 路径前缀（与媒体同源，地址由 `SrsCardOrigin.fontUrl` 拼）。
 const String kSrsFontPath = '/fonts/';
-
-/// 字体文件 → 卡面虚拟域上的 URL（路径整段 percent-encode）。
-String srsCardFontUrl(String path, {required bool customScheme}) =>
-    '${customScheme ? kSrsMediaScheme : 'https'}://$kSrsMediaHost$kSrsFontPath'
-    '${Uri.encodeComponent(path)}';
 
 /// 拦截到的 URL 是不是卡面字体请求；是则返回解码后的本机路径，否则 null。
 String? srsFontPathFromUrl(Uri url) {

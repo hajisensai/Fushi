@@ -122,6 +122,25 @@ const String _hardeningStartScript = '''
     navigator.serviceWorker.register('sw.js').then(function(){ out.swRegister = 'registered'; },
       function(e){ out.swRegister = 'rejected'; });
   }
+  // BUG-5640：页面自己的 <audio> 指向卡面媒体也能出时长、能拖（Linux 上 WPE 的媒体管线不认自定义
+  // scheme）。`[sound:]` 按钮的 data-sound 是真实媒体名（含 shadow root 里的）。
+  var sb = document.querySelector('[data-sound]');
+  if (!sb) {
+    document.querySelectorAll('*').forEach(function(el){
+      if (!sb && el.shadowRoot) sb = el.shadowRoot.querySelector('[data-sound]');
+    });
+  }
+  out.pageAudio = sb ? 'pending' : 'none';
+  if (sb) {
+    var pa = new Audio(); pa.muted = true; pa.preload = 'auto';
+    pa.onloadedmetadata = function(){
+      out.pageAudio = 'ok'; out.pageAudioDuration = pa.duration;
+      try { pa.currentTime = pa.duration / 2; } catch (e) { out.pageAudioSeek = 'throw ' + e; }
+    };
+    pa.onseeked = function(){ out.pageAudioSeek = pa.currentTime > 0 ? 'ok' : 'zero'; };
+    pa.onerror = function(){ out.pageAudio = 'error ' + (pa.error ? pa.error.code : '?'); };
+    pa.src = new URL(encodeURIComponent(sb.getAttribute('data-sound')), location.href).href;
+  }
   var img = document.images[0];
   window.__probeHardening = out;
   if (!img) { out.range = 'no image'; return JSON.stringify(out); }
@@ -227,6 +246,7 @@ void main() {
     /// 打开一个牌组的复习页，问题面 / 答案面各记一次状态并截图；返回问题面状态（没出卡面 = ''）。
     // 脚本 `location.href = '#…'` 没成同文档跳转（把外壳导航走了）的卡面。
     final List<String> scriptedHashLost = <String>[];
+    final List<String> pageAudioFailed = <String>[];
 
     Future<String> openDeck(String deckId, String label) async {
       final String tag = '${++shotNo}-${_slug(label)}';
@@ -315,13 +335,23 @@ void main() {
             ),
           );
           final Stopwatch wait = Stopwatch()..start();
-          while (wait.elapsed < const Duration(seconds: 2)) {
+          while (wait.elapsed < const Duration(seconds: 3)) {
             await tester.pump(const Duration(milliseconds: 100));
           }
           hardening =
               '${await controller?.evaluateJavascript(source: _hardeningReadScript)}';
         } catch (e) {
           hardening = 'eval error: $e';
+        }
+        Object? hard;
+        try {
+          hard = jsonDecode(hardening);
+        } on FormatException {
+          hard = null;
+        }
+        final Object? pageAudio = hard is Map ? hard['pageAudio'] : null;
+        if (pageAudio != 'ok' && pageAudio != 'none') {
+          pageAudioFailed.add('$tag $side: $pageAudio');
         }
         _log(
           '[srs-media] $tag $side state=$s anchor=$anchor '
@@ -403,6 +433,11 @@ void main() {
       scriptedHashLost,
       isEmpty,
       reason: "脚本 location.href = '#x' 应是同文档跳转（外壳挂在媒体前缀上）",
+    );
+    expect(
+      pageAudioFailed,
+      isEmpty,
+      reason: '页面自己的 <audio> 指向卡面媒体应能出时长（BUG-5640）',
     );
   }, skip: _apkgs.isEmpty);
 }
