@@ -159,7 +159,8 @@ const String _sessionLockSuffix = '.lock';
 
 String _ownSessionName() => 'p$pid';
 
-String _sessionsRootPath(String scratchRoot) =>
+/// [scratchRoot] 下放各个进程会话的目录（会话目录与它们的锁文件都在里面）。
+String scratchSessionsRootPath(String scratchRoot) =>
     p.join(scratchRoot, kScratchSessionsDirectoryName);
 
 /// 本进程会话的锁：句柄活到进程结束（不关 = 一直持锁）。只在认领的那个 isolate 里有值。
@@ -176,7 +177,9 @@ String _sessionsRootPath(String scratchRoot) =>
 /// 没调过的进程（单元测试、不落在途文件的小工具）用共用的
 /// [kUnclaimedScratchSessionName]：那里的东西没人能证明已经没人用，不自动回收。
 void claimScratchSession() {
-  final String sessionsRoot = _sessionsRootPath(scratchRootDirectory().path);
+  final String sessionsRoot = scratchSessionsRootPath(
+    scratchRootDirectory().path,
+  );
   if (_claimed?.sessionsRoot == sessionsRoot) return;
   Directory(sessionsRoot).createSync(recursive: true);
   final RandomAccessFile lock = File(
@@ -200,7 +203,9 @@ void debugReleaseScratchSession() {
 /// 进程活着时没人会清它，进程死后整个目录被回收。要跨进程、跨次启动留着的东西不是
 /// 在途文件，登记成区域（`appScratchDirectory`）。
 Directory scratchSessionDirectory() {
-  final String sessionsRoot = _sessionsRootPath(scratchRootDirectory().path);
+  final String sessionsRoot = scratchSessionsRootPath(
+    scratchRootDirectory().path,
+  );
   final String own = _ownSessionName();
   final bool claimed = File(
     p.join(sessionsRoot, '$own$_sessionLockSuffix'),
@@ -283,7 +288,7 @@ List<ScratchSession> scratchSessionsSync(
   void Function(ScratchSession session)? onDead,
   Set<String>? only,
 }) {
-  final String sessionsRoot = _sessionsRootPath(scratchRoot.path);
+  final String sessionsRoot = scratchSessionsRootPath(scratchRoot.path);
   final List<FileSystemEntity> entries;
   try {
     entries = Directory(sessionsRoot).listSync(followLinks: false);

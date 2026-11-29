@@ -1190,10 +1190,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart':
       <String, int>{r"'abs_${itemId}_$safeName'": 1},
   '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart':
-      <String, int>{
-        r"'cues_to_epub_$uid.epub'": 1,
-        r"'cues_to_epub_${uid}_rebuild.epub'": 1,
-      },
+      <String, int>{r"'cues_to_epub_$uid.epub'": 1},
   '../packages/fushi_engine/lib/media/metadata/image_download.dart':
       <String, int>{r"'fushi_scrape_${url.hashCode.toRadixString(16)}.img'": 1},
   '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
@@ -1207,40 +1204,25 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r"'sub_${track.streamIndex}${subtitleExtensionForFormat(format)}'": 1,
         r"'sub_${track.streamIndex}${_ext(fmt)}'": 1,
       },
-  '../packages/fushi_engine/lib/srs/srs_media_sync.dart': <String, int>{
-    r"'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_' '${rand.nextInt(1 << 30)}'":
-        1,
-  },
   '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart': <String, int>{
     r"'fushi_srs2_${DateTime.now().microsecondsSinceEpoch}_${_rand.nextInt(1 << 30)}'":
         1,
   },
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
-    r'fushi_word_audio_${DateTime.now().microsecondsSinceEpoch}.${data.extension}':
-        1,
     r'$id-$sourceName': 1,
   },
   'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
     r'word_audio_remote.$ext': 1,
-  },
-  'lib/src/media/audiobook/book_import_dialog.dart': <String, int>{
-    r"'audio_cover_${DateTime.now().millisecondsSinceEpoch}.jpg'": 1,
   },
   'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
     r'_digest(bookKey)': 1,
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':
       <String, int>{r"'mana_${_tempTag}_$token.s16le'": 1},
-  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
-    r'name': 1,
-    r"'$name$_lockSuffix'": 2,
-  },
   'lib/src/media/video/remote_video_subtitle_refetch.dart': <String, int>{
     r'option.localFileName(video.id)': 1,
   },
   'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
-    r"'fushi_graphic_sub_track_${pid}_' '${DateTime.now().microsecondsSinceEpoch}_${_seq++}'":
-        1,
     r"'$key.json'": 1,
   },
   'lib/src/media/video/video_thumbnail_preview_controller.dart': <String, int>{
@@ -1262,13 +1244,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
     r'immersion_audio_gain.${immersionMiningAudioExtension()}': 1,
     r'$name': 1,
   },
-  'lib/src/pages/implementations/anki_settings_page.dart': <String, int>{
-    r'anki_backup_import_${DateTime.now().microsecondsSinceEpoch}': 1,
-  },
-  'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart':
-      <String, int>{
-        r"'mine_snapshot_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
-      },
   'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String, int>{
     r"'preview_$seq.jpg'": 1,
   },
@@ -1283,41 +1258,13 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r'chunk.cacheName': 1,
         r'chunk.webm': 1,
       },
-  'lib/src/pages/implementations/media_sources_view.dart': <String, int>{
-    r'fileName': 1,
-  },
-  'lib/src/pages/implementations/reader_fushi/audiobook.part.dart':
-      <String, int>{r"'audiobook_clip_$stamp'": 1},
-  'lib/src/pages/implementations/video_fushi/advanced_mining.part.dart':
-      <String, int>{
-        r"'advanced_mining_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
-        r"'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg'":
-            1,
-      },
-  'lib/src/pages/implementations/video_fushi/clip_export.part.dart':
-      <String, int>{r'name': 1, r'uniqueName': 1},
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    r"_remoteSubtitleTempFileName( info.id, track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName( '${info.id}_sec${track.streamIndex}', track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName( '${info.id}_sec$streamIndex', 'embedded_$streamIndex.srt', )":
-        1,
     r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
         1,
   },
-  'lib/src/pages/implementations/video_fushi_page.dart': <String, int>{
-    r"_remoteSubtitleTempFileName( '${info.id}_emb$streamIndex', track?.fileName ?? 'embedded_$streamIndex.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName('${info.id}_ep$index', fileName)": 1,
-    r"_remoteSubtitleTempFileName( '${info.id}_ep${index}_sc', sidecar.fileName, )":
-        1,
-  },
-  'lib/src/second_screen/second_screen_pipe.dart': <String, int>{r'$client': 1},
   'lib/src/sync/font_sync.dart': <String, int>{
     r"'font-sync-${DateTime.now().microsecondsSinceEpoch}'": 1,
   },
-  'lib/src/sync/ftp_sync_backend.dart': <String, int>{r'$name': 1},
   'lib/src/sync/fushi_remote_lookup_client.dart': <String, int>{
     r"'$digest.$extension'": 1,
   },
@@ -1339,15 +1286,9 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/sync/sync_settings_schema/backup.part.dart': <String, int>{
     r'filename': 1,
   },
-  'lib/src/utils/misc/fushi_share.dart': <String, int>{r'name': 1},
   'lib/src/utils/misc/local_audio_db.dart': <String, int>{
     r'local_audio_$key$ext': 1,
     r'local_audio_$legacyKey$ext': 1,
   },
-  'lib/src/utils/misc/log_exporter.dart': <String, int>{r'$fileName': 1},
   'lib/src/utils/misc/word_audio_cache.dart': <String, int>{r'$name': 1},
-  'lib/src/web_browser/tab_view/web_browser_downloader.dart': <String, int>{
-    r'fileName': 1,
-    r"'$base ($i)$ext'": 1,
-  },
 };

@@ -15,7 +15,6 @@
 /// 本文件只有类型，不带文案（标题、图标、确认文案在宿主层）与任何具体所有者。
 library;
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';

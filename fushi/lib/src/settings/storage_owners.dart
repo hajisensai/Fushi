@@ -141,7 +141,7 @@ class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
     final String root = scratchRoot().path;
-    final String sessionsRoot = p.join(root, kScratchSessionsDirectoryName);
+    final String sessionsRoot = scratchSessionsRootPath(root);
     final List<_ScratchSessionUsage> sessions = await context
         .computedUnder<List<_ScratchSessionUsage>>(
           sessionsRoot,

@@ -54,6 +54,8 @@ void main() {
     }, reason: '所有者接口不带文案与任何具体所有者');
     expect(importsOf('$engine/storage_tree_walk.dart'), <String>{
       'dart:io',
+      // `measureTreeBytes`：只要一个数的调用方的后台入口（`Isolate.run`）。
+      'dart:isolate',
       'package:path/path.dart',
     });
     // app 的服务只做装配：登记表、根在哪、哪些缓存根整个属于 Fushi。
@@ -152,6 +154,7 @@ void main() {
         BackupArchivesOwner,
         SubtitleJobsStorageOwner,
         EpubImageIndexStorageOwner,
+        ScratchSessionsOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);
