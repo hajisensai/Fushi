@@ -1,0 +1,12 @@
+## BUG-5640 · Linux：WebView 卡面里页面自己的 `<audio>` / `<video>` 指向卡面媒体时放不出来
+- **报告**：2026-11-29（#4662 卡面加固在 Linux Docker（WPE WebKit 2.48.3）上实测发现）
+- **真实性**：✅ 真 bug（develop 上就有，与 #4662 / 加固无关）。Linux 卡面的媒体走自定义协议 `fushi-srs://srs.local/media/…`（`fushi/lib/src/srs/srs_card_media.dart:32` `srsMediaUrlPrefix(customScheme: true)`，WebView 经 `resourceCustomSchemes` 登记、`fushi/lib/src/pages/implementations/srs/srs_card_face.dart:2306` `_interceptCustomScheme` 回字节）。图片、CSS、字体、`fetch` 都走 WebKit 网络层，正常；但 `<audio>` / `<video>` 由 GStreamer 媒体管线取源，它不认 WebKit 的自定义 URI 协议（上游 WebKit bug 146351，WPE 2.48.3 仍在）。实测：`new Audio('fushi-srs://srs.local/media/<x>.mp3')` → `MediaError.code = 4`（`MEDIA_ERR_SRC_NOT_SUPPORTED`）；同一份字节 `fetch` 后转 `blob:` 能播（时长 0.76 s / 0.82 s）；同一地址的 `fetch` 带 `Range` 拿到正确的 206。
+  - 受影响：Linux 上 WebView 卡面（导入的 Anki 模板、字段）里页面自己的 `<audio src>` / `<video src>` / `<source src>`，含模板 JS 造的 `new Audio(...)`、自动播放闸门（`fushi/lib/src/srs/srs_card_autoplay.dart`）放行的同步片段。
+  - 不受影响：`[sound:]` 与重播（宿主经 mpv 播，`kSrsPlaySoundHandler`）；原生 Fushi 卡面的视频片段（media_kit，`srs_card_video_clip.dart`）；公网 http(s) 的 `<audio>`（已经宿主取回换 `blob:`，`srs_card_remote_audio.dart`）；Android / Windows（`https://srs.local/` 拦截）；iOS / macOS（WKWebView 的 `WKURLSchemeHandler` 对媒体同样生效）。
+- **[ ] ① 未修复** — 方案待拍板（见备注）。
+- **[ ] ② 未加自动化测试** — 计划：Linux Docker 探针（`fushi/integration_test/srs_apkg_card_media_itest.dart`）对每个带页面媒体的面报 `<audio>` 能否出时长；Dart 层对所选方案的路由 / 改写写单测。
+- **备注**：候选方案（都只在 Linux 生效）——
+  - **a. Linux 卡面改由本机回环 HTTP 服务供给**：`http://127.0.0.1:<端口>/<每会话随机令牌>/media/…`，GStreamer 的 souphttpsrc 原生支持 Range，`<video>` 拖动与大文件都不用整份进内存；外壳与媒体同源，图片 / CSS / fetch 一并迁过去，自定义协议在 Linux 卡面上退役。代价：要一个只绑回环、带不可猜令牌的服务（别的进程 / app 内浏览器里的网页摸不到），改 Linux 的平台边界；BUG-5628 的 Linux 补丁（自定义协议带状态码）随之可删。最根本。
+  - **b. 页面侧换 `blob:`**：沿用公网音频那条（`__fushiSrsRemoteAudio`），把同源 `fushi-srs://` 媒体也 `fetch` 成 `blob:` 再播。改动小，但 `blob:` 整份进内存（长视频不行），且只覆盖经 `play()` 的路径；原生控件点播、`autoplay` 属性、`<source>` 子元素都要另行改写 `src`，入口多、容易漏。
+  - **c. 交宿主播**：页面媒体元素在 Linux 上一律改由宿主 mpv 播（像 `[sound:]`）。音频可行，`<video>` 画面没法回到页面里。
+  - 建议 a。
