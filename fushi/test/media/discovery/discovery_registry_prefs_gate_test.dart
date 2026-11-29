@@ -25,7 +25,7 @@ void main() {
 
   test('偏好没装载就取注册表直接抛，不先给一份缺用户源的', () {
     final AppModel appModel = AppModel(testPlatformServices());
-    expect(appModel.isPreferencesReady, isFalse);
+    expect(() => appModel.prefsRepo, throwsStateError);
     expect(() => appModel.mediaDiscoveryService, throwsStateError);
   });
 

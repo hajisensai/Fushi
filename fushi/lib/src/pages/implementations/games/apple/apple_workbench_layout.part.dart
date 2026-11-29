@@ -111,10 +111,7 @@ extension _AppleWorkbenchLayout on _TexthookerPageState {
     final bool embedded = widget.embedded;
     final bool canStart = embedded && _hookCapture && !state.isActive;
     final String? launchExe = state.launchExe;
-    final GalgameEntry? game =
-        launchExe == null ||
-            launchExe.trim().isEmpty ||
-            !_appModel.isInitialised
+    final GalgameEntry? game = launchExe == null || launchExe.trim().isEmpty
         ? null
         : findGalgameByExePath(_appModel.galgameRepo.games, launchExe);
     final bool ankiConfigured = ref.read(ankiViewModelProvider).isConfigured;

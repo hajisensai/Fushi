@@ -1252,7 +1252,7 @@ void main() {
   });
 
   group('ankiRepositoryProvider 装饰链', () {
-    // 替身 AppModel 代表「初始化完成」的进程：接一份装载好的内存偏好（门判 isPreferencesReady）。
+    // 替身 AppModel 代表「初始化完成」的进程：接一份装载好的内存偏好（没装载就读抛）。
     Future<ProviderContainer> container({
       required bool srsEnabled,
       required SrsMiningTarget target,

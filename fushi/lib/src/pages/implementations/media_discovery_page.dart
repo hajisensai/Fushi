@@ -183,22 +183,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   final TextEditingController _queryCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
-  /// 首帧后解析到的全局模型；无 ProviderScope（纯布局测试）时保持 null，
-  /// 页面停留在提示态。
-  AppModel? _appModel;
-
-  AppModel? _resolveAppModel() {
-    if (_appModel != null) return _appModel;
-    try {
-      _appModel = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(appProvider);
-    } on StateError {
-      return null;
-    }
-    return _appModel;
-  }
+  /// 全局模型。本页只在初始化完成后的界面里出现，宿主必有 ProviderScope（测试同样
+  /// 挂 ProviderScope 并注入偏好），取不到就抛，不退回默认值。
+  late final AppModel _appModel = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
 
   /// 目录下钻栈（(源内路径, 显示名)）；只在单源模式下非空。
   final List<(String, String)> _pathStack = <(String, String)>[];
@@ -252,17 +242,15 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 点开**不改偏好**：用户是想看一眼这次被藏了什么，不是想永久关掉过滤。
   bool _revealHidden = false;
 
-  /// 没有 ProviderScope（纯布局测试）时没有 AppModel，用默认值且不写盘。三个偏好的默认值
-  /// 只在 [PreferencesRepository] 一处定义。有 AppModel 时偏好已装载（本页只在初始化完成后
-  /// 的界面里出现），没装载就读抛。
-  PreferencesRepository? get _prefs => _appModel?.prefsRepo;
+  /// 三个偏好的默认值只在 [PreferencesRepository] 一处定义；没装载就读抛。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
 
-  bool get _hideZeroSeeders => _prefs?.discoveryHideZeroSeeders ?? true;
+  bool get _hideZeroSeeders => _prefs.discoveryHideZeroSeeders;
 
-  bool get _hideSuspectedManga => _prefs?.discoveryHideSuspectedManga ?? true;
+  bool get _hideSuspectedManga => _prefs.discoveryHideSuspectedManga;
 
   NyaaQualityFilter get _nyaaQualityFilter =>
-      NyaaQualityFilter.fromIndex(_prefs?.discoveryNyaaQualityFilter ?? 0);
+      NyaaQualityFilter.fromIndex(_prefs.discoveryNyaaQualityFilter);
 
   /// 当前结果里有没有种子类条目（带做种数）。做种相关的 chip / 灰显只对它们
   /// 有意义，OPDS / 直链源不该凭空多一排控件。
@@ -280,8 +268,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 当前会打到 Nyaa 的来源集合里有没有 Nyaa 源：过滤三态是 nyaa 的服务端参数
   /// （`f`），只在它真会生效时露出。
   bool get _nyaaFilterAvailable {
-    final MediaDiscoveryService? service = _appModel?.mediaDiscoveryService;
-    if (service == null) return false;
+    final MediaDiscoveryService service = _appModel.mediaDiscoveryService;
     if (_sourceId != kDiscoveryAllSourcesId) {
       return service.sourceById(_sourceId) is NyaaDiscoverySource;
     }
@@ -402,24 +389,19 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   void _setHideZeroSeeders(bool value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null) return;
-    unawaited(prefs.setDiscoveryHideZeroSeeders(value));
+    unawaited(_prefs.setDiscoveryHideZeroSeeders(value));
     setState(() => _revealHidden = false);
   }
 
   void _setHideSuspectedManga(bool value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null) return;
-    unawaited(prefs.setDiscoveryHideSuspectedManga(value));
+    unawaited(_prefs.setDiscoveryHideSuspectedManga(value));
     setState(() => _revealHidden = false);
   }
 
   /// 过滤三态是服务端参数：写穿偏好后必须重新请求（源在每次请求时读偏好）。
   void _setNyaaQualityFilter(NyaaQualityFilter value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null || value == _nyaaQualityFilter) return;
-    unawaited(prefs.setDiscoveryNyaaQualityFilter(value.index));
+    if (value == _nyaaQualityFilter) return;
+    unawaited(_prefs.setDiscoveryNyaaQualityFilter(value.index));
     setState(() {});
     unawaited(_load());
   }
@@ -495,8 +477,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Future<void> _load({bool append = false}) async {
-    final AppModel? appModel = _resolveAppModel();
-    if (appModel == null) return;
+    final AppModel appModel = _appModel;
     // 「空查询 = 目录浏览」是错的：聚合模式没有浏览语义（真发出去会被服务层
     // 挡下），只支持搜索的单源也只会换回一块 unsupported 牌坊。这两态一个请求
     // 都不发，正文改成引导态。
@@ -684,8 +665,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Future<void> _download(DiscoveryResourceItem item) async {
-    final AppModel? appModel = _resolveAppModel();
-    if (appModel == null || !item.isDownloadable) return;
+    final AppModel appModel = _appModel;
+    if (!item.isDownloadable) return;
     // 「解析中」只对 torrent 有意义（要先向来源取种子）；直链直接入队。
     final bool torrent = item.payloadKind == DiscoveryPayloadKind.torrent;
     final String resolvingKey = '${item.sourceId}\u0000${item.id}';
@@ -762,9 +743,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 「顶栏清单」）。后三项是持久化偏好，各自只在对当前结果有意义时出现；被它们
   /// 藏掉的条数在结果尾的「已隐藏 n 条」行可见。
   Widget _buildMoreMenu() {
-    final AppModel? appModel = _appModel;
-    final bool canRefresh =
-        appModel != null && _idleMode(appModel) == _DiscoveryIdle.none;
+    final bool canRefresh = _idleMode(_appModel) == _DiscoveryIdle.none;
     final bool seederItem = _hasSeederEntries;
     final bool mangaItem =
         _kind == DiscoveryMediaKind.novel && _hasContentHints;
@@ -827,9 +806,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 内容第一行：来源下拉 + 搜索框（随内容滚走，顶栏只留动作）；下面一行是
   /// 媒体域 chip（搜索前常驻）与游戏汉化筛选。
   Widget _buildControls(BuildContext context, {required bool actionsInShell}) {
-    final List<MediaDiscoverySource> sources =
-        _appModel?.mediaDiscoveryService.sourcesFor(_kind) ??
-        const <MediaDiscoverySource>[];
+    final List<MediaDiscoverySource> sources = _appModel.mediaDiscoveryService
+        .sourcesFor(_kind);
     return DiscoveryHeaderControls(
       sources: <DiscoverySourceOption>[
         for (final MediaDiscoverySource source in sources)
@@ -857,9 +835,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 或在某源的目录里）时出现；BUG-1910 现状——结果里有带分类的条目才出，
   /// 但选了非「全部」后一直保留（筛到 0 条也不把自己藏掉）。
   bool get _gameTypeFilterVisible {
-    final AppModel? appModel = _appModel;
-    if (_kind != DiscoveryMediaKind.game || appModel == null) return false;
-    if (_idleMode(appModel) != _DiscoveryIdle.none) return false;
+    if (_kind != DiscoveryMediaKind.game) return false;
+    if (_idleMode(_appModel) != _DiscoveryIdle.none) return false;
     return _gameTypeFilterAvailable || _gameTypeFilter != _GameTypeFilter.all;
   }
 
@@ -1194,13 +1171,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Widget _buildBody(BuildContext context, {required bool actionsInShell}) {
-    final AppModel? appModel = _appModel;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final _DiscoveryIdle? idle = appModel == null ? null : _idleMode(appModel);
-    final MediaDiscoveryService? service = appModel?.mediaDiscoveryService;
-    final Widget? header = service == null
-        ? null
-        : _buildSourceHeader(context, service);
+    final _DiscoveryIdle idle = _idleMode(_appModel);
+    final Widget? header = _buildSourceHeader(
+      context,
+      _appModel.mediaDiscoveryService,
+    );
     // 整页一个滚动视图：搜索行是内容第一行（随内容滚走），下面是单源页头 /
     // 面包屑，再下面是当前状态（引导 / 结果 / 占位）。三段的 sliver 槽位恒定，
     // 搜索框不会因为状态切换被重挂（输入中丢焦点）。
@@ -1252,20 +1228,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   /// 当前状态的 sliver：引导 / 只能搜索提示 / 失败 / 加载 / 空 / 结果。
-  List<Widget> _buildStateSlivers(BuildContext context, _DiscoveryIdle? idle) {
+  List<Widget> _buildStateSlivers(BuildContext context, _DiscoveryIdle idle) {
     Widget fill(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
-    final AppModel? appModel = _appModel;
-    if (appModel == null || idle == null) {
-      return <Widget>[
-        fill(
-          FushiPlaceholderMessage(
-            icon: FushiIcons.search,
-            message: t.discovery_enter_query_hint,
-          ),
-        ),
-      ];
-    }
+    final AppModel appModel = _appModel;
     final MediaDiscoveryService service = appModel.mediaDiscoveryService;
     final DiscoveryDownloadQueue queue = appModel.discoveryDownloadQueue;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

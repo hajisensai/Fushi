@@ -178,10 +178,8 @@ void main() {
     });
 
     test('偏好没装载 → 读直接抛，不再静默回退「不限」', () {
-      // 「偏好可读」只有一个判据（AppModel.isPreferencesReady）：装载前读到的默认值
-      // 会被当成用户设置，所以装载前读一律抛。
+      // 装载前读到的默认值会被当成用户设置，所以装载前读一律抛（AppModel.prefsRepo）。
       final AppModel model = AppModel(testPlatformServices());
-      expect(model.isPreferencesReady, isFalse);
       expect(() => model.jimakuDefaultLanguage, throwsStateError);
       expect(() => model.jimakuDefaultLanguageOrNull, throwsStateError);
     });

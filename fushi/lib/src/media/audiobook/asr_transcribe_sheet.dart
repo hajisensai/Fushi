@@ -116,14 +116,12 @@ Future<String?> showAsrTranscribeSheet({
       remoteClient == null ||
       cloudService == null ||
       proofreadHost == null) {
-    try {
-      appModel = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(appProvider);
-    } catch (_) {
-      // 测试/无 ProviderScope 的宿主：没有 app 模型就没有远程 host 与语言记忆。
-    }
+    // 有哪一项没注入就从宿主的 AppModel 取（宿主必有 ProviderScope，取不到就抛）；
+    // 全部注入时（测试）不碰 AppModel。
+    appModel = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(appProvider);
   }
   if (appModel != null) {
     final AppModel model = appModel;

@@ -426,7 +426,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireMusicPluginManagerForTesting(_noPlugins());
-    expect(app.isPreferencesReady, isFalse);
+    expect(() => app.prefsRepo, throwsStateError);
     await expectLater(loadMusicServerBrowsers(app), throwsStateError);
     await expectLater(loadMixedServerAlbums(app), throwsStateError);
   });
@@ -529,7 +529,7 @@ void main() {
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
         ..wireDatabaseForTesting(db)
         ..wireMusicPluginManagerForTesting(_noPlugins());
-      expect(app.isPreferencesReady, isTrue);
+      expect(identical(app.prefsRepo, prefs), isTrue);
 
       expect(
         (await loadMusicServerBrowsers(

@@ -235,10 +235,9 @@ void main() {
       );
       addTearDown(db.close);
       final AppModel app = AppModel(testPlatformServices());
-      // 没装载：门关着，读直接抛（不是默认值）。
-      expect(app.isPreferencesReady, isFalse);
-      expect(app.prefsCoreOrNull, isNull);
+      // 没装载：读直接抛（不是默认值），也没有「装载了没有」可问。
       expect(() => app.prefsRepo, throwsStateError);
+      expect(() => app.workProfileScopeSettled, throwsStateError);
       expect(() => app.statDayResetHour, throwsStateError);
       expect(() => app.mineToServerEnabled, throwsStateError);
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
@@ -253,17 +252,20 @@ void main() {
       expect(() => app.effectiveLookupImeLanguage, throwsStateError);
       expect(() => app.musicAudioEffects, throwsStateError);
       expect(() => app.musicEqPreset, throwsStateError);
-      // 装载前的显式判法只在生产上真会装载前跑到的消费方（账本 ready-check 登记）：
-      // 制卡提示一律弹。
-      expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
+      // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
+      // 装载前不会有制卡结果提示。
+      expect(
+        () => app.mineNoticeFilter(MineToastStatus.added),
+        throwsStateError,
+      );
       // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
       final PreferencesRepository cold = PreferencesRepository(db);
       expect(() => app.wirePreferencesForTesting(cold), throwsStateError);
-      expect(app.isPreferencesReady, isFalse);
+      expect(() => app.prefsRepo, throwsStateError);
       await cold.loadFromDb();
       app.wirePreferencesForTesting(cold);
-      expect(app.isPreferencesReady, isTrue);
-      expect(identical(app.prefsCoreOrNull, cold.core), isTrue);
+      expect(identical(app.prefsRepo.core, cold.core), isTrue);
+      expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
       expect(app.statDayResetHour, 0);
     });
 

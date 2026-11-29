@@ -299,6 +299,16 @@ final List<String> _pendingCardSourceUrls = <String>[];
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
 final List<String> _pendingPairLinks = <String>[];
 
+/// AnkiMobile 加完卡回跳（`fushi://ankiSuccess?expression=`）里要读制卡仓库的那一半
+/// （待发队列确认送达）。与别的入站链接同一机制：app 初始化完成前到达的只入队，
+/// 根组件进入正常界面（[_FushiReaderAppState._syncShellIntegrations]）时再排空——装载前
+/// 根本走不到制卡仓库与偏好。
+final List<String> _pendingAnkiMobileDeliveries = <String>[];
+
+/// AnkiMobile `infoForAdding` 往返的终点（`fushi://ankiFetch` 回调 / iOS 回前台兜底）
+/// 在初始化完成前到达时记下的那一次触发，就绪后再消费；同上。
+AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
+
 /// 桌面冷启动 argv 里的排行榜深链（`fushi://leaderboard/user|work/<id>`，分享页
 /// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
 LeaderboardDeepLink? _pendingArgvLeaderboardLink;
@@ -1399,12 +1409,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ) {
       if (next != null) _syncShellIntegrations();
     }, fireImmediately: true);
-    ref.listenManual<bool>(prefProvider(kDesktopCloseToTrayPref), (
-      bool? _,
-      bool _,
-    ) {
-      if (ref.read(rootShellInputsProvider) != null) _syncDesktopTray();
-    });
 
     WidgetsBinding.instance.addObserver(this);
     crashReportStartupPrompt.addListener(_onCrashReportStartupPrompt);
@@ -1691,9 +1695,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     }
     if (state == AppLifecycleState.resumed) {
       ref.read(appProvider).refreshSystemPalette();
-      _reloadPopupWrittenPrefs();
       _flushPendingMines();
+      // 还没初始化完：偏好还没装载、反馈仓库还没建，初始化本身就读最新的，这一次不补。
       if (ref.read(appProvider).isInitialised) {
+        _reloadPopupWrittenPrefs();
         unawaited(_checkFeedbackReplies());
       }
       if (Platform.isIOS) {
@@ -2033,7 +2038,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       case OAuthRedirectIncomingLink(:final String url):
         await _handleOAuthRedirect(url);
       case AnkiFetchIncomingLink():
-        await _handleAnkiMobileInfoCallback();
+        await _consumeAnkiMobileInfoReturn(
+          AnkiMobileInfoReturnTrigger.urlCallback,
+        );
       case AnkiSuccessIncomingLink(:final String url):
         await _recordAnkiMobileMinedNote(url);
     }
@@ -2314,6 +2321,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 不判后端类型：这个 scheme 只可能由我们发给 AnkiMobile 的 `x-success` 触发。
   /// 落账失败只吞掉记日志，绝不打断回跳（用户此刻正在看着 app 从 AnkiMobile 切回来）。
+  ///
+  /// 落账（[AnkiMobileMinedLedger]，SharedPreferences）不依赖偏好，收到就记；待发队列的
+  /// 确认送达要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前只入队，
+  /// [_syncShellIntegrations] 就绪后排空（iOS 冷启动由这条回跳拉起时就走这条路）。
   Future<void> _recordAnkiMobileMinedNote(String data) async {
     final Uri? uri = Uri.tryParse(data);
     final String? expression = uri?.queryParameters['expression'];
@@ -2323,27 +2334,50 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     } catch (e, stack) {
       debugPrint('AnkiMobile mined ledger record failed: $e\n$stack');
     }
-    // 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    if (repo is! PendingMiningAnkiRepository) return;
-    try {
-      await repo.confirmAnkiMobileDelivery(expression);
-    } catch (e, stack) {
-      debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+    _pendingAnkiMobileDeliveries.add(expression);
+    if (mounted && ref.read(appProvider).isInitialised) {
+      await _drainAnkiMobileDeliveries();
     }
   }
 
-  Future<void> _handleAnkiMobileInfoCallback() =>
-      _consumeAnkiMobileInfoReturn(AnkiMobileInfoReturnTrigger.urlCallback);
+  bool _ankiMobileDeliveriesRunning = false;
+
+  /// 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
+  /// 只在初始化完成后跑（[_recordAnkiMobileMinedNote] / [_syncShellIntegrations]）。
+  Future<void> _drainAnkiMobileDeliveries() async {
+    if (_ankiMobileDeliveriesRunning) return;
+    _ankiMobileDeliveriesRunning = true;
+    try {
+      while (mounted && _pendingAnkiMobileDeliveries.isNotEmpty) {
+        final String expression = _pendingAnkiMobileDeliveries.removeAt(0);
+        final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+        if (repo is! PendingMiningAnkiRepository) continue;
+        try {
+          await repo.confirmAnkiMobileDelivery(expression);
+        } catch (e, stack) {
+          debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+        }
+      }
+    } finally {
+      _ankiMobileDeliveriesRunning = false;
+    }
+  }
 
   /// AnkiMobile `infoForAdding` 往返的终点（BUG-2493）。两条路都进这里：
   /// `fushi://ankiFetch` 回调，以及 iOS 上 app 回到前台的兜底——回调没送达、
   /// 用户手动切回、或 AnkiMobile 那侧没同意时，用户此前只会看到设置页永远挂着
   /// 「已打开 AnkiMobile，请去同意」。同一次往返只读一次剪贴板，由
   /// [AnkiMobileInfoReturnCoordinator] 去重。
+  ///
+  /// 要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前到达的只记下这次
+  /// 触发（同一次往返只消费一次，记最先到的那个），[_syncShellIntegrations] 就绪后再消费。
   Future<void> _consumeAnkiMobileInfoReturn(
     AnkiMobileInfoReturnTrigger trigger,
   ) async {
+    if (!mounted || !ref.read(appProvider).isInitialised) {
+      _pendingAnkiMobileInfoReturn ??= trigger;
+      return;
+    }
     final AnkiMobileRepository? repo = resolveAnkiMobileRepository(
       ref.read(ankiRepositoryProvider),
     );
@@ -3833,6 +3867,23 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 以及此后输入每变一次），各自幂等 / 按签名去重。
   void _syncShellIntegrations() {
     final AppModel appModel = ref.read(appProvider);
+    // 「关闭到托盘」按键订阅：偏好装载后才订（根组件进入正常界面这一刻起），装载前
+    // 没有偏好可订。订阅随本 State 一起撤。
+    _closeToTraySubscription ??= ref.listenManual<bool>(
+      prefProvider(kDesktopCloseToTrayPref),
+      (bool? _, bool _) {
+        if (ref.read(rootShellInputsProvider) != null) _syncDesktopTray();
+      },
+    );
+    if (_pendingAnkiMobileDeliveries.isNotEmpty) {
+      unawaited(_drainAnkiMobileDeliveries());
+    }
+    final AnkiMobileInfoReturnTrigger? infoReturn =
+        _pendingAnkiMobileInfoReturn;
+    if (infoReturn != null) {
+      _pendingAnkiMobileInfoReturn = null;
+      unawaited(_consumeAnkiMobileInfoReturn(infoReturn));
+    }
     _scheduleCardSourceNavigation();
     _schedulePairLinks();
     _appShortcuts.schedule();
@@ -3861,6 +3912,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     _syncDesktopTray();
   }
+
+  ProviderSubscription<bool>? _closeToTraySubscription;
 
   /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
   void _syncDesktopTray() {

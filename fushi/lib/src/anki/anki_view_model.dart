@@ -757,14 +757,10 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
   final BaseAnkiRepository local = ref
       .watch(platformServicesProvider)
       .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore());
-  // 本 provider 在生产上真会在偏好装载前构建：iOS 冷启动由 AnkiMobile 的 `x-success` /
-  // 取信息回跳拉起时，`main.dart` 的 `_recordAnkiMobileMinedNote` /
-  // `_handleAnkiMobileInfoCallback` 在 `initialise()` 完成前就读它。装载前没有「制卡到
-  // 服务端」可问，显式按本地制卡建；装载完 appProvider 通知、这里重建。
+  // 偏好装载后才会有人读它：入站的 AnkiMobile 回跳在初始化完成前只入队（main.dart），
+  // 没装载就读抛。
   final bool mineToServer = ref.watch(
-    appProvider.select(
-      (AppModel m) => m.isPreferencesReady && m.mineToServerEnabled,
-    ),
+    appProvider.select((AppModel m) => m.mineToServerEnabled),
   );
   if (!mineToServer) {
     // 反馈 JAEwvc6Lmr：离线已制卡缓存包在本机后端最里层——待发队列补发、自动重排

@@ -246,13 +246,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     _sourceLineQuery = '';
     // TODO-951 症状C：开页 seed 一个常驻隐藏热槽，弹窗 WebView 冷加载一次后全程复用
     // （与 reader/video/首页查词同范式），消除「每次查词重建 WebView 露白屏一瞬」。
-    // appModel 未初始化时 seedWarmSlot 内部据 lowMemory 早退前先设真值；此处与首页
-    // 查词一致——独立查词窗在 appModel 初始化完成（popupMain 的 initialiseForDictionaryPopup）
-    // 后才有真实查词，未就绪则跳过 seed（无热槽，等价旧行为），不引入新崩溃。
+    // 本页只在 AppModel 初始化完成后才挂载（独立查词窗的根组件在那之前只画加载态）。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _seedWarmPopup();
     });
-    if (widget.autoSearchOnOpen && appModel.isInitialised) {
+    if (widget.autoSearchOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _lookupWidgetSource();
@@ -398,10 +396,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }
 
   /// TODO-951 症状C：seed 常驻隐藏热槽。低内存模式 [DictionaryPopupController.seedWarmSlot]
-  /// 内部早退；未初始化（早帧 / 测试桩）读 lowMemoryMode 会抛，跳过 seed（无热槽，
-  /// 等价旧行为）。与 home_dictionary_page._seedWarmPopup 同范式。
+  /// 内部早退。与 home_dictionary_page._seedWarmPopup 同范式。
   void _seedWarmPopup() {
-    if (!mounted || !appModel.isInitialised) return;
+    if (!mounted) return;
     _popup.lowMemory = appModel.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
@@ -440,7 +437,6 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     // 下，宿主再次推来新词 == 重新打开这张常驻热页。_close() 首次关闭把 _isClosing 置 true
     // 后此 State 不随关闭销毁 → 永不复位 → 首次查词关闭后所有关闭路径都被 _close 开头的
     // 闭锁早退卡死（弹窗打开后关不掉）。每次「重开」在此复位闭锁，让每轮查词都能正常关闭。
-    // 放在 isInitialised 门控之前：即便本次查词因未初始化被推迟，闭锁也必须先复位。
     _isClosing = false;
     _sourceSpan = _sourceSpanOf(widget);
     _sourceSentence = _sentenceOf(widget);
@@ -461,7 +457,6 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       });
       return;
     }
-    if (!appModel.isInitialised) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _lookupWidgetSource();
@@ -762,19 +757,13 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 内最大宽高 / 解锁「app 外覆盖窗独立尺寸」后读独立的宽高键）——与设置页那组滑杆
   /// 同一真值。BUG（反馈 K9YPrjtZE1）：此前宽只读 app 内 popupMaxWidth、高根本不读设置
   /// （写死 `可用高 × 0.72` 固定高度），平板上卡片近乎全屏、调设置无效。
-  /// appModel 未初始化时（如 widget 测试直接渲染卡片、prefsRepo 尚未装配）回退到出厂
-  /// 默认，不触碰 prefsRepo 避免空解引用；生产路径仅在 isInitialised 后才有内容可查。
-  LookupSize get _externalPopupMaxSize => appModel.isInitialised
-      ? appModel.overlayLookupEffectiveSize
-      : const LookupSize(kLookupPopupDefaultWidth, kLookupPopupDefaultHeight);
+  LookupSize get _externalPopupMaxSize => appModel.overlayLookupEffectiveSize;
 
   /// 弹窗盒子尺寸的缩放 = 界面大小（[AppModel.appUiScale]）。本页整树在
   /// [FushiAppUiScaleNeutralizer] 下（净缩放 = 1），基准常量 / 设置值必须由宿主自己乘，
   /// 与 base_source_page、global_lookup_controller 同一约定；弹窗缩放系数只放大内容与
-  /// 顶栏（[AppModel.popupUiScale]），不进盒子尺寸。未初始化时与 popup_main 的
-  /// [FushiAppUiScale] 同口径取 1（themeNotifier 尚未装配，不能读）。
-  double get _popupBoxScale =>
-      appModel.isInitialised ? appModel.appUiScale : 1.0;
+  /// 顶栏（[AppModel.popupUiScale]），不进盒子尺寸。
+  double get _popupBoxScale => appModel.appUiScale;
 
   /// 驱动卡片高度的层：栈里最上面一个可见层（嵌套层与基础层一样满卡渲染、盖住下层，
   /// 用户看到的就是它）。其按内容测得的外壳高度（或「未找到」空态高度）决定卡片收到

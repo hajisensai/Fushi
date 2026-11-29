@@ -696,8 +696,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   Future<void> _revalidateMinedLines() async {
     if (_revalidatingMined) return;
     final Set<int> noteIds = TexthookerService.instance.minedNoteIds;
-    if (noteIds.isEmpty) return;
-    if (!mounted || !_appModel.isInitialised) return;
+    if (noteIds.isEmpty || !mounted) return;
     _revalidatingMined = true;
     try {
       final BaseAnkiRepository repo = _appModel.platformServices
@@ -725,10 +724,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   }
 
   /// BUG-1028：开页 seed 常驻隐藏热槽（低内存模式 [DictionaryPopupController.seedWarmSlot]
-  /// 据 lowMemory 早退不保留）。仅在 AppModel 已初始化（能安全读 lowMemoryMode）时执行，
-  /// 与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
+  /// 据 lowMemory 早退不保留）。与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
   void _seedWarmPopup() {
-    if (!mounted || !_appModel.isInitialised) return;
+    if (!mounted) return;
     _popup.lowMemory = _appModel.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
@@ -2359,9 +2357,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final bool canStart = embeddedSession && _hookCapture && !state.isActive;
     final String? launchExe = state.launchExe;
     final GalgameEntry? sessionGame =
-        launchExe == null ||
-            launchExe.trim().isEmpty ||
-            !_appModel.isInitialised
+        launchExe == null || launchExe.trim().isEmpty
         ? null
         : findGalgameByExePath(_appModel.galgameRepo.games, launchExe);
     // BUG-1007：Anki 是否已配置（牌组 + 笔记类型均已选），实时信号「Anki」格用。

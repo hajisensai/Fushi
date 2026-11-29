@@ -2004,8 +2004,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   @override
   Widget build(BuildContext context) {
+    // 挂在根组件的正常界面里（初始化完成后才建），偏好已装载。
     final AppModel appModel = ref.watch(appProvider);
-    if (!appModel.isInitialised) return const SizedBox.shrink();
     final PreferencesRepository prefs = appModel.prefsRepo;
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,

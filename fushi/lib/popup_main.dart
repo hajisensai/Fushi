@@ -240,7 +240,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
-          builder: _buildWithSpacing,
+          // 加载态还没有偏好：界面大小取出厂缩放（这一屏只有加载胶囊）。
+          builder: (BuildContext context, Widget? child) =>
+              _buildWithSpacing(context, child, FushiAppUiScale.defaultScale),
           home: Scaffold(
             backgroundColor: Colors.transparent,
             // 冷启动占位：不再在别的 app 画面正中裸转圈；慢了才在词卡将出现的位置淡入
@@ -260,7 +262,8 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: _buildWithSpacing,
+        builder: (BuildContext context, Widget? child) =>
+            _buildWithSpacing(context, child, appModel.appUiScale),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(
           appModel.overrideDictionaryTheme ?? appModel.theme,
@@ -300,12 +303,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
     );
   }
 
-  Widget _buildWithSpacing(BuildContext context, Widget? child) {
-    final AppModel appModel = ref.watch(appProvider);
+  Widget _buildWithSpacing(BuildContext context, Widget? child, double scale) {
     return FushiAppUiScale(
-      scale: appModel.isInitialised
-          ? appModel.appUiScale
-          : FushiAppUiScale.defaultScale,
+      scale: scale,
       // 查词窗是独立 entry point，不经主 app 的根作用域：玻璃设计系统的组件
       // 配色 / 渲染档位（GlassTheme）要在这里自己挂一层，否则弹窗里的玻璃
       // 按钮 / 浮层吃库默认参数，与主 app 不一致。结构恒定（MD3 下也挂，见

@@ -2257,7 +2257,9 @@ class AppModel
   /// 「偏好能不能读」只有这一个判据：字段只经 [_adoptLoadedPrefs] 赋值，而它只收
   /// `core.isLoaded` 的仓库——三条初始化路径都是先建局部仓库、`await loadFromDb()` 完
   /// 再交出（与 `ServerPrefs.open` 同一形态），所以不存在「门已放行、缓存还没装载」的窗口。
-  /// [isPreferencesReady]、[prefsCoreOrNull]、[prefsRepo] 都从它派生，没有第二个判据。
+  /// 只有 [prefsRepo] 读它（没装载就抛）；「偏好装载了没有」不对外暴露成可分支的值：
+  /// 装载前会跑的代码（入站链接、根组件）一律等 [isInitialised] 的生命周期门。
+  @loadState
   PreferencesRepository? _prefsRepo;
 
   /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛）。
@@ -2270,25 +2272,17 @@ class AppModel
     _prefsRepo = repo;
   }
 
-  /// 已装载的偏好仓库。没装载就读直接抛（不再静默给默认值）：真会在装载前跑的消费方
-  /// 先显式问 [isPreferencesReady]，在自己那里决定「还没有偏好」时怎么办。
+  /// 已装载的偏好仓库。没装载就读直接抛（不给默认值，也没有「装载了没有」可问）：偏好
+  /// 只在初始化完成后的界面与服务里读，装载前会跑的入口（入站链接、根组件）等
+  /// [isInitialised] 的生命周期门。按键订阅 / 快照替换事件 / [PrefMirror] 在
+  /// `prefsRepo.core` 上，Riverpod 侧经 `prefsCoreProvider` / `prefProvider` 取。
   ///
-  /// 这三个派生口 `@nonVirtual`：子类（含测试替身）不能各自另立「偏好可读」的判据，
-  /// 测试经 [wirePreferencesForTesting] / [wireLocalAudioForTesting] 注入已装载的仓库。
+  /// `@nonVirtual`：子类（含测试替身）不能另立「偏好可读」的判据，测试经
+  /// [wirePreferencesForTesting] / [wireLocalAudioForTesting] 注入已装载的仓库。
   @override
   @nonVirtual
   PreferencesRepository get prefsRepo =>
-      _prefsRepo ??
-      (throw StateError('偏好还没装载：装载前会跑的代码先判 AppModel.isPreferencesReady'));
-
-  @nonVirtual
-  bool get isPreferencesReady => _prefsRepo != null;
-
-  /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好还没
-  /// 装载完时为 null（与 [isPreferencesReady] 同一判据）。Riverpod 侧经
-  /// `prefsCoreProvider` / `prefProvider` 取。
-  @nonVirtual
-  PrefsCore? get prefsCoreOrNull => _prefsRepo?.core;
+      _prefsRepo ?? (throw StateError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
   /// app 版本检查）与更新页共用这一份，进程内单例。
@@ -3728,7 +3722,9 @@ class AppModel
   late PackageInfo _packageInfo;
 
   /// Whether [initialise] has completed successfully.
+  @loadState
   bool get isInitialised => _isInitialised;
+  @loadState
   bool _isInitialised = false;
 
   /// 已迁移只读态（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。
@@ -3756,6 +3752,7 @@ class AppModel
   /// language engines), and whenever [isInitialised]. Secondary processes that
   /// paint before initialisation finishes wait for this instead of painting
   /// the seed-colour fallback first.
+  @loadState
   bool get isAppearanceReady => _appearanceReady || _isInitialised;
   bool _appearanceReady = false;
   String? _initError;
@@ -6352,7 +6349,7 @@ class AppModel
       /// parallel to avoid serial await chains).
       // 偏好先装载完，再建 / 装载其余仓库：下面的装配点与并行装载的仓库都会读偏好，
       // 没装载就读直接抛（[PrefsCore.rawOf]）——以前那是静默拿默认值（BUG-207 一类）。
-      // 装载完才交出（[_adoptLoadedPrefs]），装载期间 isPreferencesReady 一直是 false。
+      // 装载完才交出（[_adoptLoadedPrefs]），装载期间读 prefsRepo 一直抛。
       final PreferencesRepository loadedPrefs = PreferencesRepository(
         _database,
       );
@@ -13277,8 +13274,7 @@ class AppModel
   /// 最近一次作品级配置会话变化后的重放完成时（进入作品的入口等它再读阅读器设置）。
   /// 会话装上 / 撤下由 [PrefsCore] 的叠加层管线处理：作品级键按生效值 diff 发信号，登记的
   /// [PrefMirror]（[_registerPrefMirrors]）重放——全局偏好表从未被改动。
-  Future<void> get workProfileScopeSettled =>
-      _prefsRepo?.core.settled ?? Future<void>.value();
+  Future<void> get workProfileScopeSettled => prefsRepo.core.settled;
 
   /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
   bool _isDictionaryPopupProcess = false;
@@ -13792,6 +13788,7 @@ class AppModel
   }
 
   /// Check if the database is still open.
+  @loadState
   bool get isDatabaseOpen => _isInitialised;
 
   /// Direct access to the Drift database instance.
@@ -13970,9 +13967,7 @@ class AppModel
   int get miningAudioQuality => prefsRepo.miningAudioQuality;
   void setMiningAudioQuality(int tier) => prefsRepo.setMiningAudioQuality(tier);
 
-  // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。没装载就读抛：
-  // `ankiRepositoryProvider` 在偏好装载前也会构建，它自己先判 [isPreferencesReady]
-  // （「还没有偏好」= 开关不可能开过，本地制卡），见 anki_view_model.dart。
+  // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。没装载就读抛。
   bool get mineToServerEnabled => prefsRepo.mineToServer;
   Future<void> setMineToServer(bool value) => prefsRepo.setMineToServer(value);
 
@@ -13988,15 +13983,15 @@ class AppModel
   }) => prefsRepo.setMineToServerTarget(hostId, target, label: label);
 
   /// 主进程回到前台时重读查词弹窗（`:popup` 进程）会写的偏好行（BUG-4289，见
-  /// [PreferencesRepository.popupWrittenKeys]）。偏好还没装配时什么都不做。
+  /// [PreferencesRepository.popupWrittenKeys]）。只在初始化完成后调（main.dart 回到前台
+  /// 的那一处先过 [isInitialised] 门）；没装载就读抛。
   Future<void> reloadPopupWrittenPrefs() async {
-    final PreferencesRepository? prefs = _prefsRepo;
-    if (prefs == null || _isDictionaryPopupProcess) return;
-    if (await prefs.reloadPopupWrittenPrefs()) notifyListeners();
+    if (_isDictionaryPopupProcess) return;
+    if (await prefsRepo.reloadPopupWrittenPrefs()) notifyListeners();
   }
 
   // 复习模块的「挖词目标」（透传 prefsRepo）。没设过取本安装的出厂默认（新装 srs / 老用户
-  // anki）。没装载就读抛：装载前就会构建的 provider 自己先判 [isPreferencesReady]。
+  // anki）。没装载就读抛。
   SrsMiningTarget get srsMiningTarget =>
       SrsMiningTarget.fromWire(prefsRepo.srsMiningTarget);
   Future<void> setSrsMiningTarget(SrsMiningTarget target) =>
@@ -14319,12 +14314,9 @@ class AppModel
       prefsRepo.mineNoticeShown(status);
 
   /// [FushiToast.mineNoticeFilter] 的唯一接线（主进程与弹窗进程都装它）。entry point 在
-  /// 偏好装载前就装上，而生产上装载前真会有制卡结果提示：iOS 冷启动由 AnkiMobile 的
-  /// `x-success` 回跳拉起时，`main.dart` 的 `_recordAnkiMobileMinedNote` 在初始化完成前
-  /// 就确认送达（经 `ankiRepositoryProvider`）。装载前没有用户开关可问：显式按
-  /// [isPreferencesReady] 判，一律提示（存量行为）。
-  bool mineNoticeFilter(MineToastStatus status) =>
-      !isPreferencesReady || mineNoticeShown(status);
+  /// 偏好装载前就装上过滤，但制卡结果提示只在初始化完成后出现（AnkiMobile 回跳的确认
+  /// 送达在初始化完成前只入队，见 main.dart），所以直接读开关，没装载就读抛。
+  bool mineNoticeFilter(MineToastStatus status) => mineNoticeShown(status);
   void toggleCompactGlossaries() => prefsRepo.toggleCompactGlossaries();
   bool get dictionaryUnifiedStyle => prefsRepo.dictionaryUnifiedStyle;
   void toggleDictionaryUnifiedStyle() =>

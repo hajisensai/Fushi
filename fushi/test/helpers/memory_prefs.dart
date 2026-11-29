@@ -47,12 +47,23 @@ Future<PreferencesRepository> wireMemoryPrefs(
 /// 两者都由初始化接好，页面只在那之后才可达。
 Future<void> ensureMemoryPrefs(AppModel app, {WidgetTester? tester}) async {
   FushiDatabase? db;
-  if (!app.isPreferencesReady) {
+  if (!_prefsWired(app)) {
     db = await openLoadedMemoryDb(tester: tester);
     await wireMemoryPrefs(app, tester: tester, db: db);
   }
   if (!MediaSource.hasDatabase) {
     await useMemoryMediaSourceDb(tester: tester, db: db);
+  }
+}
+
+/// [app] 已经接了偏好没有。生产没有这个问法（偏好只在初始化完成后读、没装载就读抛），
+/// 测试夹具在这里按「读一下抛不抛」判，不在 AppModel 上留测试用的判据。
+bool _prefsWired(AppModel app) {
+  try {
+    app.prefsRepo;
+    return true;
+  } on StateError {
+    return false;
   }
 }
 

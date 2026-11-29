@@ -464,10 +464,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
   /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isInitialised) {
-      return const GalLineTtsVoiceContext();
-    }
+    // 台词只在 [start]（初始化完成后）之后的会话里来。
+    final AppModel appModel = _appModel!;
     final String exe = _session.currentCaptureExecutable?.trim() ?? '';
     final GalgameEntry? game = exe.isEmpty
         ? null
@@ -696,11 +694,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   ///
   /// 三条边界都落到「关闭」（裁决本身是纯函数 [resolveSessionUpscalingMode]）：
   /// ① 窗口附着捕获（没走启动路径）→ `launchExe` 为空 → 没有稳定游戏身份，不猜；
-  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读；
-  /// ③ App 还没初始化完 → 没有 DB。
-  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。
+  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读。
+  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。会话只在 [start]（初始化完成后）
+  /// 之后起。
   MagpieUpscalingMode _upscalingModeForCurrentSession(AppModel appModel) {
-    if (!appModel.isInitialised) return kMagpieDefaultUpscalingMode;
     final String? exe = _session.state.launchExe;
     final GalgameEntry? game = (exe == null || exe.isEmpty)
         ? null

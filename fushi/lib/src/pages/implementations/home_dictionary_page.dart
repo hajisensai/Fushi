@@ -417,11 +417,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 词条 WebView）。
   void _seedWarmPopup() {
     if (!mounted) return;
-    // 生产里 HomeDictionaryPage 只在 LoadingPage→HomePage（isInitialised=true）之后才挂载，
-    // 故 seed 时 AppModel 必已初始化；未初始化（早帧 / widget 测试桩）则 prefsRepo 为 null，
-    // 读 lowMemoryMode / popupBottomDocked 会抛，此刻也没有真实查词，直接跳过 seed（无热槽，
-    // 等价旧行为），不引入新崩溃。与 video `_seedWarmPopup` 的「成功路径必已初始化」同范式。
-    if (!appModel.isInitialised) return;
+    // 本页只在 AppModel 初始化完成后才挂载（根组件在那之前只画加载态）。
     _popup.lowMemory = appModel.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
@@ -1406,10 +1402,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   // ── recent searches (SearchView suggestions) ───────────────────────
 
-  /// 最近搜索（新的在前），给搜索区的建议面板用。AppModel 未初始化（早帧 / 只桩了
-  /// 部分接口的 widget 测试）时没有历史仓库可读，按「没有最近搜索」处理。
+  /// 最近搜索（新的在前），给搜索区的建议面板用。
   List<String> _recentSearches() {
-    if (!appModel.isInitialised) return const <String>[];
     return appModel
         .getSearchHistory(historyKey: mediaType.uniqueKey)
         .reversed
