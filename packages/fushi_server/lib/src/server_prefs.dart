@@ -1,33 +1,50 @@
 /// 服务端偏好存储：直接落 `preferences` 表（与 app 的 `PreferencesRepository`
 /// 同一张表、同一编码 `PrefCodec`），实现引擎的 [PrefStore]。
+///
+/// 不存偏好副本：它是连接上那份 [PrefsCore] 的视图（与 app 的偏好仓库是同一个类的两个
+/// 实例，各进程各一份，跨进程一致性靠 `prefs_version`）。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
 class ServerPrefs implements PrefStore {
-  ServerPrefs(this._db);
+  ServerPrefs(this._db) : _core = _db.prefsCore;
 
   final FushiDatabase _db;
-  final Map<String, Object?> _cache = <String, Object?>{};
+  final PrefsCore _core;
+
+  /// 本连接的偏好缓存（按键订阅、[PrefMirror] 登记在它上面）。
+  PrefsCore get core => _core;
 
   Future<void> warmUp() async {
-    for (final PreferenceRow row in await _db.getAllPrefRows()) {
-      _cache[row.key] = PrefCodec.decodeUntyped(row.value);
+    if (!_core.mirrorNames.contains(_statDayBoundaryMirror)) {
+      // 统计日界：dateKey 派生的唯一输入是进程级静态。登记成镜像，装载、写入、别的进程
+      // 改过之后都自动跟上，不靠某一条命令记得先推一次。
+      _core.registerMirror(
+        PrefMirror(
+          name: _statDayBoundaryMirror,
+          keys: const <String>{kStatDayResetHourPrefKey},
+          causes: PrefsSnapshotCause.all,
+          apply: (_) {
+            final Object? raw = _core.getUntyped(kStatDayResetHourPrefKey);
+            FushiDatabase.statDayResetHour = raw is int ? raw : 0;
+          },
+        ),
+      );
     }
+    await _core.load();
   }
 
-  @override
-  dynamic getPref(String key, {dynamic defaultValue}) {
-    if (!_cache.containsKey(key)) return defaultValue;
-    return _cache[key] ?? defaultValue;
-  }
+  static const String _statDayBoundaryMirror = 'stats.dayBoundary';
 
   @override
-  Future<void> setPref(String key, dynamic value) async {
-    _cache[key] = value;
-    await _db.setPref(key, PrefCodec.encode(value));
-  }
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      _core.getUntyped(key) ?? defaultValue;
+
+  @override
+  Future<void> setPref(String key, dynamic value) =>
+      _core.setRaw(key, PrefCodec.encode(value));
 
   /// 读原始字符串（不经 PrefCodec；给 token / id 这类裸字符串键）。
   Future<String?> getRaw(String key) => _db.getPref(key);

@@ -19,7 +19,6 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
@@ -80,12 +79,6 @@ String? statShowWindowFromKey(DateTime now, StatShowWindow window) {
     FushiDatabase.statDateKeyOf(now),
     -(days - 1),
   );
-}
-
-/// 从偏好表镜像统计日界（app 由 `AppModel._applyStatDayResetHour` 做同一件事）。
-void applyStatDayResetHourFromPrefs(PrefStore prefs) {
-  final Object? raw = prefs.getPref(kStatDayResetHourPrefKey, defaultValue: 0);
-  FushiDatabase.statDayResetHour = raw is int ? raw : 0;
 }
 
 class _Bucket {
@@ -425,7 +418,6 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
     }
     final bool json = sub['json'] as bool;
     return ctx.withRuntime((ServerRuntime rt) async {
-      applyStatDayResetHourFromPrefs(rt.prefs);
       final StatFacts facts = await loadStatFacts(rt.db, activityLimit: 0);
       final Map<String, Object?> report = buildStatShowReport(
         facts,
