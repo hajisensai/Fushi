@@ -43,8 +43,12 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
-  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutes.sessions':
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
       'persisted agent conversation id',
+  // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
+  // （`newAgentAskId`），不是本进程发的号。
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.askSessions':
+      'ask id chosen by the caller (random)',
   // 一场 AI 下载会话里各候选的状态 / 任务 / 提示：键是获取后端给的候选 id
   // （`<来源>:<源内 id>`）；_taskIds 的值是 ProcessLocalId。
   'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._status':

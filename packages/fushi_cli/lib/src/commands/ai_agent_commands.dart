@@ -40,10 +40,6 @@ const List<CtlCommandSpec> aiAgentCommands = <CtlCommandSpec>[
 
 const String _agentRoot = '/api/admin/ai/agent';
 
-/// `ai ask` 的退出码：这句话没进对话（EX_TEMPFAIL，可以再说一遍）。与「进了对话、
-/// 那一轮里有步骤失败」的 1 分开，脚本能区分「没问成」和「问了没办成」。
-const int kAiAskExitNotDelivered = 75;
-
 void _configureAsk(ArgParser parser) {
   parser
     ..addOption('session', help: '接着某场对话说（ask 打印的会话 id）')

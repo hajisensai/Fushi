@@ -26,7 +26,18 @@ import 'package:fushi/src/ops/op_context.dart';
 /// `answer` 带可选 `entryId`（取自 `GET sessions/:id` 的 `pending.entryId`）：只答
 /// 那一张卡片，卡片已不在待答时回 409，不落到下一张卡片上（BUG-4458）。不带时
 /// 照旧答当前那张。
-List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
+List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) =>
+    buildAiAgentCtlRoutesFor(
+      newController: () => AiAgentController.headless(context),
+      database: () => context.appModel.database,
+    );
+
+/// [buildAiAgentCtlRoutes] 的本体：[newController] 开一场不挂界面的会话，
+/// [database] 是操作记录所在的库（测试注入内存库与 stub 模型的控制器）。
+List<CtlRoute> buildAiAgentCtlRoutesFor({
+  required AiAgentController Function() newController,
+  required FushiDatabase Function() database,
+}) {
   final Map<String, AiAgentController> sessions = <String, AiAgentController>{};
 
   // 最近接过的提问 id → 它进的那场对话：重发的 `ask` 不再开一场 / 再问一遍。
@@ -58,7 +69,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
           ? null
           : sessions[resumeId];
       if (controller == null) {
-        controller = AiAgentController.headless(context);
+        controller = newController();
         if (!controller.hasProvider) {
           controller.dispose();
           throw const CtlFailure.rejected(
@@ -130,7 +141,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
       return null;
     }),
     CtlRoute.get('/api/admin/ai/agent/actions', (CtlCall call) async {
-      final FushiDatabase db = context.appModel.database;
+      final FushiDatabase db = database();
       final List<AiAgentActionRow> rows = await db.listAiAgentActions(
         sessionId: call.optString('sessionId'),
         limit: call.optInt('limit') ?? 50,
@@ -142,7 +153,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('/api/admin/ai/agent/actions/:id/undo', (CtlCall call) async {
-      final AiAgentController controller = AiAgentController.headless(context);
+      final AiAgentController controller = newController();
       try {
         final AgentUndoResult result = await controller.toolbox.undo(
           call.params['id'] ?? '',
