@@ -10,7 +10,7 @@ library;
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
@@ -22,7 +22,9 @@ import 'package:fushi_server/src/server_paths.dart';
 /// - documents / support 两个根与 app 同构；
 /// - 数据目录顶层（[StorageRootId.hostData]）不整个归存储统计——里面是配置、日志与上面
 ///   两个根——只算登记过的区域；
-/// - 缓存根：数据目录下的 `tmp` 与专属临时根，都只属于服务端。
+/// - 缓存根：数据目录下的 `tmp`，加上专属临时根里**本进程自己的会话目录**。专属临时根
+///   本身按操作系统用户唯一，同机的桌面 app 与别的服务端实例也在用它——那些不是这个
+///   服务端的占用，不报。
 StorageUsageHost serverStorageUsageHost(
   ServerPaths paths, {
   StorageIsolateRunner? run,
@@ -31,7 +33,7 @@ StorageUsageHost serverStorageUsageHost(
   documentsRoot: () async => paths.documents,
   supportRoot: () async => paths.support,
   platformSupportRoot: () async => paths.support,
-  cacheRoots: () async => <Directory>[paths.temp, scratchRootDirectory()],
+  cacheRoots: () async => <Directory>[paths.temp, scratchSessionDirectory()],
   documentsRootIsOwned: () async => true,
   sharedDocumentsRoots: () async => const <Directory>[],
   areaOnlyRoots: <StorageRootId, String>{StorageRootId.hostData: paths.dataDir},

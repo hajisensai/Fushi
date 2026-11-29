@@ -11,7 +11,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -129,7 +129,7 @@ Future<http.Response> fetchCoverImageResponse(
 /// 下载 [url] 指向的图片到临时文件，返回该文件。
 ///
 /// - [client]：默认自建（下载完关闭）；测试注入 mock client（不关闭，由调用方管理）。
-/// - [tempDir]：缺省专属临时根（`scratchRootDirectory()`）；测试注入临时目录。
+/// - [tempDir]：缺省专属临时根（`scratchSessionDirectory()`）；测试注入临时目录。
 /// - 校验：HTTP 2xx + 图片内容（Content-Type 以 `image/` 开头，或字节魔数是
 ///   JPEG/PNG/WebP/GIF）。非图片 → 抛 [ImageDownloadException]。
 /// - 文件名按 URL 派生（同 URL 复下覆盖同一临时文件，不堆垃圾）。
@@ -171,7 +171,7 @@ Future<File> downloadImageToTempFile(
         '${response.headers['content-type'] ?? 'unknown'})',
       );
     }
-    final Directory dir = tempDir ?? scratchRootDirectory();
+    final Directory dir = tempDir ?? scratchSessionDirectory();
     await dir.create(recursive: true);
     final File file = File(
       p.join(dir.path, 'fushi_scrape_${url.hashCode.toRadixString(16)}.img'),

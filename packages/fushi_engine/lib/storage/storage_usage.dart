@@ -15,6 +15,7 @@
 /// 本文件只有类型，不带文案（标题、图标、确认文案在宿主层）与任何具体所有者。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -62,7 +63,11 @@ class StorageDeletePrompt {
 ///
 /// 实现方是各域自己的删除链（书走 `ReaderFushiSource.deleteBook`、词典走
 /// `AppModel.deleteDictionary`…），页面与控制通道经 [deleteStorageEntry] 调它。
-abstract class StorageEntryOwner {
+///
+/// 是 mixin class：同时是区域所有者的（`extends StorageAreaOwner with
+/// StorageEntryOwner`）拿到这里的默认实现，接口上新增一个带默认值的成员不必逐个所有者
+/// 补一遍。
+abstract mixin class StorageEntryOwner {
   const StorageEntryOwner();
 
   /// 控制通道 `storage.cli.entries` 的 `kind` 列（线上名，冻结）。
@@ -77,6 +82,11 @@ abstract class StorageEntryOwner {
   /// 这条明细此刻不能删的原因（例如互联 host 正在运行）；null = 可以。执行端
   /// （[deleteStorageEntry]）会再判一次，不只靠页面把按钮禁掉。
   String? blockedReasonOf(StorageEntryUsage entry) => null;
+
+  /// [blockedReasonOf] 的答案可能变化时发事件（互联 host 起停、缓存被钉住 / 放开）：
+  /// 页面据此重建这个所有者的明细行。null = 没有会变的条件。所有者模型里「此刻能不能
+  /// 删」的知识连同它的变化通知都在所有者上，出口不点名任何一个所有者。
+  Stream<void>? get blockChanges => null;
 
   /// 删除原语就是「把这些路径删掉」，没有库行 / 引用要一起处理。只有这样的所有者的
   /// 明细才允许标成 [StorageEntryDeletability.cacheBulk]（[StorageEntryUsage] 构造期
@@ -312,8 +322,8 @@ class StorageUsageReport {
   /// 全部类目，按 [StorageCategoryId] 的声明顺序（每个类目恰好一项）。
   final List<StorageCategoryUsage> categories;
 
-  /// 这份报告是什么时候扫出来的。报告里没被失效的区域可能沿用更早的测量
-  /// （见 `StorageUsageSnapshot`）。
+  /// 这份报告是什么时候出的。有所有者负责失效的类目可能沿用更早的测量
+  /// （见 `StorageUsageSnapshotService.track`）。
   final DateTime scannedAt;
 
   int get totalBytes => categories.fold<int>(

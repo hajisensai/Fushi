@@ -19,7 +19,7 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart'
     show SrsCore, SrsGenState, SrsOpenMode, SrsStoreNotMigrated;
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 给本进程的 SRS 库定 SQLite 临时目录（[SrsCore.useTempDirectory]）：开任何 SRS 库（含备份恢复里的源库）之前调。
 ///
@@ -27,7 +27,7 @@ import 'package:path_provider/path_provider.dart';
 /// 用 app 的 cache 目录：跟进程走、不随某份库或某次恢复被删。其它平台用系统默认临时目录，不设。
 Future<void> useSrsTempDirectory() async {
   if (!Platform.isAndroid) return;
-  final Directory cache = await getTemporaryDirectory();
+  final Directory cache = await AppPaths.tempRootDirectory();
   SrsCore.useTempDirectory(cache.path);
 }
 

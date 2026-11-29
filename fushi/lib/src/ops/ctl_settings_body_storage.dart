@@ -32,7 +32,8 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
   final StorageUsageActions Function(SettingsContext c) actionsOf =
       actions ?? StorageUsageActions.of;
 
-  // 与设置 › 存储页同一个服务、同一份占用快照：短时间内连着 ls 几次只走一遍盘。
+  // 与设置 › 存储页同一个服务、同一份占用快照：书 / 词典沿用到库行变动为止，其余每次
+  // 重量（同时到的几次 ls 共用一轮）。
   Future<List<StorageCategoryUsage>> scan(SettingsContext c) async =>
       (await serviceOf().report(owners: actionsOf(c).owners)).categoriesBySize;
 
@@ -85,7 +86,7 @@ List<CtlBodyPage> buildCtlStorageBodyPages({
               final StorageEntryUsage entry = _requireEntry(
                 (await service.report(
                   owners: a.owners,
-                  maxAge: null,
+                  freshness: StorageUsageFreshness.reuse,
                 )).categories,
                 id,
               );

@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/scratch_root.dart'
+    show kScratchSessionsDirectoryName, kUnclaimedScratchSessionName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
@@ -64,7 +67,6 @@ void main() {
   late Directory cache;
   late _FilesOwner files;
   late StorageOwners owners;
-  late DateTime now;
   int hops = 0;
 
   void write(Directory root, String relative, int bytes) {
@@ -87,7 +89,6 @@ void main() {
         return computation();
       },
     ),
-    clock: () => now,
   );
 
   int bytesOf(StorageUsageReport report, StorageCategoryId id) =>
@@ -103,7 +104,6 @@ void main() {
       areaOwners: const <StorageAreaOwner>[],
       files: files,
     );
-    now = DateTime.utc(2026, 11, 29, 12);
     hops = 0;
     write(support, 'main.db', 10);
     write(support, 'blob/x.bin', 100);
@@ -175,33 +175,132 @@ void main() {
       );
     });
 
-    test('年龄以内的第二次报告不碰盘；超龄整份重扫', () async {
+    test('没人负责失效的区域每次报告都重新量', () async {
       final StorageUsageSnapshotService s = service();
       await s.report(owners: owners);
-      final int afterFirst = hops;
-      expect(afterFirst, greaterThan(0));
       write(cache, 't1/more', 50);
-
-      now = now.add(const Duration(seconds: 5));
-      final StorageUsageReport cached = await s.report(owners: owners);
-      expect(hops, afterFirst, reason: '快照还新：不应再起后台遍历');
-      expect(bytesOf(cached, StorageCategoryId.cache), 16);
-
-      now = now.add(kStorageUsageSnapshotMaxAge);
+      write(support, 'blob/more', 1000);
       final StorageUsageReport fresh = await s.report(owners: owners);
-      expect(hops, greaterThan(afterFirst));
       expect(bytesOf(fresh, StorageCategoryId.cache), 66);
+      expect(bytesOf(fresh, StorageCategoryId.database), 1110);
     });
 
-    test('maxAge = 0 一定重扫（哪怕时钟没走）', () async {
-      final StorageUsageSnapshotService s = service();
-      await s.report(owners: owners);
-      write(cache, 't1/more', 50);
-      final StorageUsageReport fresh = await s.report(
-        owners: owners,
-        maxAge: Duration.zero,
+    test('有所有者负责失效的区域沿用到被通知为止；别的照常重量', () async {
+      write(documents, 'fushi_books/b1/page', 40);
+      final StreamController<void> changes = StreamController<void>.broadcast(
+        sync: true,
       );
-      expect(bytesOf(fresh, StorageCategoryId.cache), 66);
+      addTearDown(changes.close);
+      final StorageUsageSnapshotService s = service()
+        ..track(const <StorageArea>{
+          EngineStorageArea.epubBooks,
+        }, changes.stream);
+      addTearDown(s.untrackAll);
+      final StorageUsageReport first = await s.report(owners: owners);
+      expect(bytesOf(first, StorageCategoryId.books), 40);
+
+      // 两处都变了；书那边没人通知。
+      write(documents, 'fushi_books/b1/more', 500);
+      write(cache, 't1/more', 50);
+      final StorageUsageReport reused = await s.report(owners: owners);
+      expect(bytesOf(reused, StorageCategoryId.books), 40);
+      expect(bytesOf(reused, StorageCategoryId.cache), 66);
+
+      changes.add(null);
+      final StorageUsageReport notified = await s.report(owners: owners);
+      expect(bytesOf(notified, StorageCategoryId.books), 540);
+
+      // 通知只管一轮：之后又沿用。
+      write(documents, 'fushi_books/b1/again', 1);
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        540,
+      );
+      // 手动刷新不管有没有人负责，整份重扫。
+      expect(
+        bytesOf(
+          await s.report(
+            owners: owners,
+            freshness: StorageUsageFreshness.rescan,
+          ),
+          StorageCategoryId.books,
+        ),
+        541,
+      );
+      // 撤掉之后回到每次重量。
+      await s.untrackAll();
+      write(documents, 'fushi_books/b1/last', 1);
+      expect(
+        bytesOf(await s.report(owners: owners), StorageCategoryId.books),
+        542,
+      );
+    });
+
+    test('reuse 的通知也不漏：被通知改动的区域照样重量', () async {
+      write(documents, 'fushi_books/b1/page', 40);
+      final StreamController<void> changes = StreamController<void>.broadcast(
+        sync: true,
+      );
+      addTearDown(changes.close);
+      final StorageUsageSnapshotService s = service()
+        ..track(const <StorageArea>{
+          EngineStorageArea.epubBooks,
+        }, changes.stream);
+      addTearDown(s.untrackAll);
+      await s.report(owners: owners);
+      write(documents, 'fushi_books/b1/more', 500);
+      write(cache, 't1/more', 50);
+      changes.add(null);
+      final StorageUsageReport report = await s.report(
+        owners: owners,
+        freshness: StorageUsageFreshness.reuse,
+      );
+      expect(bytesOf(report, StorageCategoryId.books), 540);
+      expect(bytesOf(report, StorageCategoryId.cache), 16);
+    });
+
+    test('量完一个类目交出一个，顺序与合计同最终报告', () async {
+      final List<StorageCategoryUsage> seen = <StorageCategoryUsage>[];
+      final StorageUsageReport report = await service().report(
+        owners: owners,
+        onCategory: seen.add,
+      );
+      expect(
+        seen.map((StorageCategoryUsage u) => u.id).toList(),
+        StorageCategoryId.values,
+      );
+      expect(seen, report.categories);
+    });
+
+    test('进程会话按会话拆开：在用的只读，已死的可清，根目录不重复计', () async {
+      const String sessions = kScratchSessionsDirectoryName;
+      write(cache, '$sessions/$kUnclaimedScratchSessionName/f', 5);
+      write(cache, '$sessions/p999999981/f', 11);
+      write(cache, '$sessions/p999999981.lock', 0);
+      final StorageUsageReport report = await service().report(owners: owners);
+      final Map<String, StorageEntryUsage> entries =
+          <String, StorageEntryUsage>{
+            for (final StorageEntryUsage e
+                in report.category(StorageCategoryId.cache).entries)
+              e.label: e,
+          };
+      expect(entries.keys.toSet(), <String>{
+        'cache/t1',
+        'cache/t2',
+        '$sessions/$kUnclaimedScratchSessionName',
+        '$sessions/p999999981',
+      });
+      expect(bytesOf(report, StorageCategoryId.cache), 32);
+      final StorageEntryUsage shared =
+          entries['$sessions/$kUnclaimedScratchSessionName']!;
+      expect(shared.deletable, isFalse);
+      final StorageEntryUsage dead = entries['$sessions/p999999981']!;
+      expect(dead.deletable, isTrue);
+      expect(dead.bytes, 11);
+      expect(dead.paths, <String>[
+        p.join(cache.path, sessions, 'p999999981'),
+        p.join(cache.path, sessions, 'p999999981.lock'),
+      ]);
     });
 
     test('按区域失效：只有被失效的那个子项重新量，别的沿用快照', () async {
@@ -215,7 +314,7 @@ void main() {
 
       final StorageUsageReport report = await s.report(
         owners: owners,
-        maxAge: null,
+        freshness: StorageUsageFreshness.reuse,
       );
       final Map<String, int> cacheEntries = <String, int>{
         for (final StorageEntryUsage e
@@ -230,8 +329,8 @@ void main() {
       final StorageUsageSnapshotService s = service();
       final List<StorageUsageReport> reports =
           await Future.wait(<Future<StorageUsageReport>>[
-            s.report(owners: owners, maxAge: Duration.zero),
-            s.report(owners: owners, maxAge: Duration.zero),
+            s.report(owners: owners, freshness: StorageUsageFreshness.rescan),
+            s.report(owners: owners, freshness: StorageUsageFreshness.rescan),
             s.report(owners: owners),
           ]);
       final int hopsForOne = hops;
@@ -258,7 +357,7 @@ void main() {
 
       final StorageUsageReport after = await s.report(
         owners: owners,
-        maxAge: null,
+        freshness: StorageUsageFreshness.reuse,
       );
       expect(
         <String, int>{
@@ -285,7 +384,7 @@ void main() {
       expect(files.deleted, isEmpty);
       final StorageUsageReport after = await s.report(
         owners: owners,
-        maxAge: null,
+        freshness: StorageUsageFreshness.reuse,
       );
       expect(bytesOf(after, StorageCategoryId.cache), 9);
     });

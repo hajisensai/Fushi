@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         legacyHibikiDatabaseFileName,
         scratchRootDirectory,
+        scratchSessionDirectory,
         systemTempRootDirectory;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -1754,10 +1755,21 @@ class AppPaths {
   /// [_resolveTempRoot]）。两端都只属于 Fushi。
   static Future<Directory> tempRootDirectory() => _resolveTempRoot();
 
+  /// 在途文件（进行中的导出 / 转码 / 分享暂存、交给外部程序读的中间文件）落在哪。
+  ///
+  /// 桌面端是本进程的会话目录（fushi_core `scratchSessionDirectory()`）：同一台机器上
+  /// 别的 Fushi 进程、存储页的「清除缓存」都不会动一个活着的会话，进程死后整个目录被
+  /// 回收。移动端只有一个进程、临时根由系统托管，就是 [tempRootDirectory] 本身
+  /// （Android 的分享要求文件在 FileProvider 声明过的 `cache` 根里）。
+  ///
+  /// 要跨次启动留着的缓存不是在途文件：登记成区域，用 [areaDirectory] 取。
+  static Future<Directory> sessionTempDirectory() async =>
+      isDesktopPlatform ? scratchSessionDirectory() : await _resolveTempRoot();
+
   /// 专属临时根落地（D5）之前，桌面版把固定名临时目录直接建在哪些**共享**目录里：
   /// 操作系统的临时目录，以及 `path_provider` 的临时目录（macOS 上是全用户共享的
   /// `~/Library/Caches`，与前者不是同一个）。只给启动时清旧残留用
-  /// （`legacy_shared_temp_sweep.dart`）；这两个目录不属于 Fushi，别往里写。
+  /// （`scratch_root_sweep.dart`）；这两个目录不属于 Fushi，别往里写。
   static Future<List<Directory>> legacySharedTempRoots() async => <Directory>[
     systemTempRootDirectory(),
     await _pathProviderTemporaryDirectory(),

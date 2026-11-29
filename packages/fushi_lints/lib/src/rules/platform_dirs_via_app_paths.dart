@@ -15,8 +15,9 @@ import '../ratchet.dart';
 /// 直连 `path_provider` 拿到的是平台默认目录，跟不上自定义数据根。
 ///
 /// D5：系统临时目录在桌面是全系统共享的，直接往里写的文件既统计不到也清不掉。临时
-/// 文件一律落在专属临时根：一次性工作目录用 `createScratchTemp(prefix)`，名字固定的
-/// 用 `appScratchDirectory(<登记过的区域>)`；落点由原生侧约定的那几处用
+/// 文件一律落在专属临时根：在途文件进本进程的会话目录（`createScratchTemp(prefix)` /
+/// `scratchSessionDirectory()`，app 里 `AppPaths.sessionTempDirectory()`），名字固定、
+/// 要跨进程复用的用 `appScratchDirectory(<登记过的区域>)`；落点由原生侧约定的那几处用
 /// `systemTempRootDirectory()`（调用点另由 `scratch_root_guard_test.dart` 逐个登记）。
 ///
 /// `path_provider` 按引用解析出的**函数**判定：调用、tear-off

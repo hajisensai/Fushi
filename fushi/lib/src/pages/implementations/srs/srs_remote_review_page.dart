@@ -14,8 +14,8 @@ import 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteServedProfile;
 import 'package:fushi_srs/fushi_srs.dart' show FsrsEngine;
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
@@ -133,7 +133,7 @@ class SrsRemoteHostConnector {
     );
     final SrsRemoteMediaStore media = SrsRemoteMediaStore(
       SrsRemoteMediaStore.directoryFor(
-        await getTemporaryDirectory(),
+        await AppPaths.tempRootDirectory(),
         target.hostId,
       ),
       client,

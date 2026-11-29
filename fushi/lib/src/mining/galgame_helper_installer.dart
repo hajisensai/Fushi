@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 

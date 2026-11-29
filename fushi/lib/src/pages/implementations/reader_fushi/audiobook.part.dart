@@ -1859,7 +1859,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       final double lineHeight = _settings?.lineHeight ?? 1.65;
       final OverlayState? overlay = Overlay.maybeOf(context);
 
-      final Directory tmpDir = await getTemporaryDirectory();
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String stamp = DateTime.now().millisecondsSinceEpoch.toString();
       final String base = p.join(tmpDir.path, 'audiobook_clip_$stamp');
 

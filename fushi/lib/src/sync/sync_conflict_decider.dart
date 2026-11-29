@@ -146,7 +146,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
       backend: backend,
       actionable: actionable,
       choices: choices,
-      tempDir: _tempDir ?? scratchRootDirectory(),
+      tempDir: _tempDir ?? scratchSessionDirectory(),
       decisions: decisions,
     );
     final Set<String> failed = result.errors.toSet();

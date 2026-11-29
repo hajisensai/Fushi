@@ -9,9 +9,9 @@
 ///   那几个子项，已有的不再碰盘。
 /// - **按区域失效**（[invalidate]）：删掉 / 改动了某些路径，只丢「包含它的那个直接子项」
 ///   与落在它里面的测量，同一个根里别的子项、别的根原样保留。
-/// - 新鲜度由调用方定（`StorageUsageSnapshotService.report` 的 `maxAge`）：超龄整份清空
-///   重扫。**不做** mtime 子树复用——目录的 mtime 不随深层文件变化，拿它判「这棵子树没
-///   变」会漏算（审计核验已否定）。
+/// - 留多久不看时间：有所有者负责失效的类目留到被通知为止，其余的每次报告前丢掉
+///   （[retainUnder]，`StorageUsageSnapshotService.track`）。**不做** mtime 子树复用——
+///   目录的 mtime 不随深层文件变化，拿它判「这棵子树没变」会漏算（审计核验已否定）。
 library;
 
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
@@ -32,22 +32,34 @@ class StorageUsageSnapshot {
   final Map<String, StorageRootListing> _roots = <String, StorageRootListing>{};
   final Map<String, int> _pathBytes = <String, int>{};
   final Map<String, Object> _measurements = <String, Object>{};
-  DateTime? _startedAt;
 
-  /// 快照里最旧的测量是什么时候做的；null = 快照是空的。
-  DateTime? get startedAt => _startedAt;
+  bool get isEmpty =>
+      _roots.isEmpty && _pathBytes.isEmpty && _measurements.isEmpty;
 
-  bool get isEmpty => _startedAt == null;
-
-  /// 往空快照里写第一批测量之前调：记下起点。
-  void markStarted(DateTime now) => _startedAt ??= now;
-
-  /// 整份丢掉（超龄 / 调用方要求全量重扫）。
+  /// 整份丢掉（调用方要求全量重扫）。
   void clear() {
     _roots.clear();
     _pathBytes.clear();
     _measurements.clear();
-    _startedAt = null;
+  }
+
+  /// 只留 [roots] 这些根自己与落在它们里面的测量，其余全丢（没人负责失效的区域每次
+  /// 报告前重量）。
+  void retainUnder(Iterable<String> roots) {
+    final List<String> keep = <String>[
+      for (final String root in roots) p.canonicalize(root),
+    ];
+    bool dropped(String key) {
+      final String k = p.canonicalize(key);
+      for (final String root in keep) {
+        if (k == root || p.isWithin(root, k)) return false;
+      }
+      return true;
+    }
+
+    _roots.removeWhere((String key, _) => dropped(key));
+    _pathBytes.removeWhere((String key, _) => dropped(key));
+    _measurements.removeWhere((String key, _) => dropped(key));
   }
 
   /// [root] 的完整子项表；没有或不完整返回 null。

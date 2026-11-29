@@ -101,17 +101,25 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     _rescan();
   }
 
-  /// 重新取一份占用报告。[onlyInvalidated] = 刚经本页删过东西：快照里只有受影响的
-  /// 区域被失效，只补那几块，不把 GB 级的词典类目再走一遍。否则（打开页面 / 手动刷新）
-  /// 整份重扫。新报告到之前继续显示上一份。
-  Future<void> _rescan({bool onlyInvalidated = false}) async {
+  /// 重新取一份占用报告，量完一个类目显示一个（新数字到之前继续显示上一份的）。
+  ///
+  /// [freshness]：打开页面用默认值——书 / 词典沿用到库行变动为止，其余重新量；刚经
+  /// 本页删过东西传 [StorageUsageFreshness.reuse]（快照里只有受影响的区域被失效，只补
+  /// 那几块）；手动刷新传 [StorageUsageFreshness.rescan]（整份重扫）。
+  Future<void> _rescan({
+    StorageUsageFreshness freshness = StorageUsageFreshness.remeasureUntracked,
+  }) async {
     final int epoch = ++_scanEpoch;
     setState(() => _scanning = true);
     unawaited(_loadExtras());
     try {
       final StorageUsageReport report = await widget.service.report(
         owners: widget.actions.owners,
-        maxAge: onlyInvalidated ? null : Duration.zero,
+        freshness: freshness,
+        onCategory: (StorageCategoryUsage usage) {
+          if (!mounted || epoch != _scanEpoch) return;
+          setState(() => _usage[usage.id] = usage);
+        },
         // 库读不出来不该让整页没有数字：那个所有者这一轮没有条目，它的东西
         // 照常以「没人认领的子项」出现。
         onEnumerateError: (Object e) =>
@@ -208,7 +216,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_entry_delete_failed(reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (changed) await _rescan(onlyInvalidated: true);
+    if (changed) await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   // ── 一键清除全部缓存（反馈 jg3XoDVISk）─────────────────────────────────
@@ -250,7 +258,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_clear_cache_partial(size: freed, reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (outcome.changed) await _rescan(onlyInvalidated: true);
+    if (outcome.changed) await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   Widget _buildClearCacheRow() {
@@ -314,7 +322,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     // 专用按钮删的不是某条明细：整份快照作废。
     widget.service.invalidateAll();
     await _loadExtras();
-    await _rescan();
+    await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   // ── 渲染 ────────────────────────────────────────────────────────────
@@ -448,7 +456,9 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
         FushiIconButtonControl(
           tooltip: t.storage_overview_refresh,
           icon: const FushiIcon(FushiIcons.refresh),
-          onPressed: _scanning ? null : _rescan,
+          onPressed: _scanning
+              ? null
+              : () => _rescan(freshness: StorageUsageFreshness.rescan),
         ),
       ],
     );
@@ -744,12 +754,15 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   }
 
   Widget _buildEntryRow(StorageEntryUsage entry) {
-    final Listenable? blockStatus = widget.actions.blockStatus;
-    if (entry.deletable && blockStatus != null) {
+    final Stream<void>? blockChanges = entry.deletable
+        ? entry.owner.blockChanges
+        : null;
+    if (blockChanges != null) {
       // 所有者「此刻能不能删」变化时只重建这一行（按钮可用性与说明跟着变）。
-      return ListenableBuilder(
-        listenable: blockStatus,
-        builder: (BuildContext _, Widget? _) => _buildEntryRowNow(entry),
+      return StreamBuilder<void>(
+        stream: blockChanges,
+        builder: (BuildContext _, AsyncSnapshot<void> _) =>
+            _buildEntryRowNow(entry),
       );
     }
     return _buildEntryRowNow(entry);

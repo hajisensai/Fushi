@@ -59,8 +59,9 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 //  - 否则（没有绑定：形参、没初始化的字段；或有绑定 / 分支看不透：别的函数的返回值）
 //    → 看名字像不像根。
 //
-// 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createSourceScanTempDir(…)`
-// 这类 `create…Temp…(`）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
+// 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createScratchTempSync(…)`
+// 这类 `create…Temp…(`）、本进程的会话目录（`scratchSessionDirectory()` /
+// `AppPaths.sessionTempDirectory()`：里面全是在途文件，进程一死整个回收）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
 // 一次性目录或某个区域的目录，后面拼的是区域内部子路径；或者右侧是就地拼出来的路径
 // （`join(` / `Directory(` / 字符串）——它是根下面的某个目录，拼它的那一处自己会按
 // 「根 + 段」被查。
@@ -101,7 +102,8 @@ final RegExp _rootAccessorName = RegExp(
 );
 final RegExp _nonRootEvidence = RegExp(
   r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\(|'
-  r'appScratch(?:Directory|Path)\()',
+  r'appScratch(?:Directory|Path)\(|scratchSessionDirectory\(|'
+  r'sessionTempDirectory\()',
 );
 const String _separatorExpression =
     r'(?:Platform\.pathSeparator|(?:p|path)\.separator|\w*[sS]ep(?:arator)?)';

@@ -47,7 +47,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
-import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/utils/components/baked_surface.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';

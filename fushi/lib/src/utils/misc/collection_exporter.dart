@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
@@ -968,7 +968,7 @@ Future<void> saveOrShareExport({
 
   Directory? exportDirectory;
   try {
-    final Directory tmpDir = await getTemporaryDirectory();
+    final Directory tmpDir = await AppPaths.sessionTempDirectory();
     // Concurrent exports can have the same suggested name. Each invocation
     // owns its staging directory, including when another dialog is cancelled.
     exportDirectory = await tmpDir.createTemp('fushi_export_');

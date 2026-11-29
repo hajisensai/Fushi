@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 import 'package:path/path.dart' as p;
 
-export 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
-
 const String _dartDefineTestRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
 const String _dartDefineTestRunId = String.fromEnvironment('FUSHI_TEST_RUN_ID');
 

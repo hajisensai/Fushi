@@ -12,7 +12,7 @@ import 'package:fushi/src/mining/galgame_audio_encode.dart'
     show PcmFormat, transcodeVoiceResourcesToMiningAudio;
 import 'package:fushi/src/mining/gal_voice_dump_index.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show scratchRootDirectory, systemTempRootDirectory;
+    show scratchSessionDirectory, systemTempRootDirectory;
 
 /// galgame 一键制卡（docs/specs/galgame-mining）的音频来源抽象。
 ///
@@ -2904,7 +2904,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     }
     return transcodeVoiceResourcesToMiningAudio(
       resourcePaths: <String>[for (final File file in picked) file.path],
-      tempDir: scratchRootDirectory().path,
+      tempDir: scratchSessionDirectory().path,
       outputExtension: outputExtension,
     );
   }

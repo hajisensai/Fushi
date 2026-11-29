@@ -15,7 +15,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds;
 import 'package:path/path.dart' as p;
@@ -244,7 +244,7 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     Object? backendIdentity,
     Directory? tempDir,
   }) : backendIdentity = backendIdentity ?? store,
-       _temp = tempDir ?? scratchRootDirectory();
+       _temp = tempDir ?? scratchSessionDirectory();
 
   final SyncAssetStore store;
 

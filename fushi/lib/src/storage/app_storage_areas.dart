@@ -1324,15 +1324,6 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 网络来源库扫描的会话暂存根（每个进程一个带锁的子目录，见 `source_scan_temp.dart`） `<专属临时根>/fushi_source_scan`。
-  sourceScanTemp(
-    id: 'source_scan_temp',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi_source_scan',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
   /// 远端视频字幕生成任务的工作目录 `<专属临时根>/fushi_remote_subtitle_jobs`。
   remoteSubtitleJobsTemp(
     id: 'remote_subtitle_jobs_temp',
@@ -1383,6 +1374,25 @@ enum AppStorageArea implements StorageArea {
     id: 'cli_output_temp',
     root: StorageRootId.scratch,
     relativePath: 'fushi_cli',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 第二块屏伴屏两端之间放不进一条消息的大消息 `<专属临时根>/second_screen_companion`
+  /// （主引擎与伴屏面板是两个进程，落点要两边一致，所以不在进程会话目录里）。
+  secondScreenCompanionSpill(
+    id: 'second_screen_companion_spill',
+    root: StorageRootId.scratch,
+    relativePath: 'second_screen_companion',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 游戏串流副屏两端之间的大消息（同上） `<专属临时根>/game_stream_companion`。
+  gameStreamCompanionSpill(
+    id: 'game_stream_companion_spill',
+    root: StorageRootId.scratch,
+    relativePath: 'game_stream_companion',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

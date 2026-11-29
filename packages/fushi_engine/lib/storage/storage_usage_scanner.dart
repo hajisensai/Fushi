@@ -23,6 +23,8 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show ScratchSession, kScratchSessionsDirectoryName, scratchSessionsSync;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
@@ -53,7 +55,9 @@ class StorageUsageHost {
   final Future<Directory> Function() platformSupportRoot;
 
   /// 整根都属于本宿主的缓存 / 临时根（BUG-1905）：根下每个直接子项都会被列成可删的
-  /// 缓存明细，所以**只许放确实独占的目录**。
+  /// 缓存明细，所以**只许放确实独占的目录**。例外是根下的进程会话目录
+  /// （`fushi_sessions`，fushi_core `scratch_root.dart`）：按会话拆开，还有进程在用的
+  /// 会话只读，持锁方已死的才可删。
   final Future<List<Directory>> Function() cacheRoots;
 
   /// documents 根是不是本宿主专属的容器（老扁平布局下它是用户自己的 Documents，
@@ -168,6 +172,36 @@ _listAndSizeJob(
     },
   );
 };
+
+/// 一个进程会话的占用（可跨 isolate 发送）。
+class _SessionUsage {
+  const _SessionUsage({
+    required this.name,
+    required this.paths,
+    required this.inUse,
+    required this.bytes,
+  });
+
+  final String name;
+  final List<String> paths;
+  final bool inUse;
+  final int bytes;
+}
+
+/// [scratchRoot] 下各个进程会话的占用与是否还在用。在顶层函数里造闭包（发给后台
+/// isolate 的东西只有这个路径）。
+List<_SessionUsage> Function() _sessionsJob(final String scratchRoot) =>
+    () => <_SessionUsage>[
+      for (final ScratchSession s in scratchSessionsSync(
+        Directory(scratchRoot),
+      ))
+        _SessionUsage(
+          name: s.name,
+          paths: s.paths,
+          inUse: s.inUse,
+          bytes: treeBytesSync(s.directory),
+        ),
+    ];
 
 /// 一轮扫描的上下文：读写同一份 [StorageUsageSnapshot]，缺什么补什么。
 class _ScanContext implements StorageScanContext {
@@ -290,14 +324,20 @@ class _ScanContext implements StorageScanContext {
 /// 条目由 [owners] 里的所有者枚举。[onEnumerateError] 非 null 时，某个所有者枚举失败
 /// （例如库读不出来）只上报、该所有者这一轮没有条目，它的东西照常以「没人认领的子项」
 /// 出现在类目里；null = 原样抛出。
+///
+/// 开扫之前先按调用方的口径丢测量：[retain] 非 null = 只留这些区域的根之下的
+/// （其余没人负责失效，重新量）；[drop] 里的区域的根整个丢掉（被通知改动过）。
+/// 类目按声明顺序一个一个量，量完一个就经 [onCategory] 交出去。
 Future<StorageUsageReport> scanStorageUsage({
   required final StorageUsageHost host,
   required final StorageOwners owners,
   required final StorageUsageSnapshot snapshot,
   required final DateTime now,
+  final Set<StorageArea>? retain,
+  final Set<StorageArea> drop = const <StorageArea>{},
+  final void Function(StorageCategoryUsage category)? onCategory,
   final void Function(Object error)? onEnumerateError,
 }) async {
-  snapshot.markStarted(now);
   final _ScanContext context = _ScanContext(
     documents: await host.documentsRoot(),
     support: await host.supportRoot(),
@@ -314,19 +354,17 @@ Future<StorageUsageReport> scanStorageUsage({
     owners: owners,
     onEnumerateError: onEnumerateError,
   );
-  // 先把所有要列的根放进**同一次**后台调用：support 根、缓存根、documents 根（专属
-  // 时）、各类目的区域根。之后每个类目只为所有者认领的路径再补一次，而且认领路径正好是
-  // 这里列出来的某个直接子项时（一本书一个目录）不再走盘。
+  if (retain != null) snapshot.retainUnder(scan.areaRootsOf(retain));
+  if (drop.isNotEmpty) {
+    snapshot.invalidate(scan.areaRootsOf(drop), restatFiles: true);
+  }
   final bool docsOwned = await host.documentsRootIsOwned();
-  await context.listAndSize(<String>[
-    context.support.path,
-    ...context.cacheRootPaths,
-    if (docsOwned) context.documents.path,
-    ...scan.listedAreaRoots(),
-  ], const <List<String>>[]);
+  // 每个类目自己列它的根（同一个根被两个类目要时只列一次，见 [_ScanContext._listing]），
+  // 认领路径正好是这次列出来的某个直接子项时（一本书一个目录）不再走盘。不把所有根攒成
+  // 一次后台调用：那样第一个类目的数字要等全盘走完才出得来。
   final List<StorageCategoryUsage> categories = <StorageCategoryUsage>[];
   for (final StorageCategoryId id in StorageCategoryId.values) {
-    categories.add(switch (id) {
+    final StorageCategoryUsage usage = (switch (id) {
       StorageCategoryId.database => await scan.database(),
       StorageCategoryId.cache => await scan.cache(),
       StorageCategoryId.backups => await scan.backups(),
@@ -337,11 +375,10 @@ Future<StorageUsageReport> scanStorageUsage({
       ),
       _ => await scan.areas(id, residual: _Residual.hideClaimedChildren),
     });
+    categories.add(usage);
+    onCategory?.call(usage);
   }
-  return StorageUsageReport(
-    categories: categories,
-    scannedAt: snapshot.startedAt ?? now,
-  );
+  return StorageUsageReport(categories: categories, scannedAt: now);
 }
 
 List<String> _dedupePaths(final List<String> paths) {
@@ -432,18 +469,13 @@ class _CategoryScan {
     };
   }
 
-  /// 全部类目里要列直接子项的区域根（所有者整个负责的区域除外：它自己量）。
-  List<String> listedAreaRoots() {
-    final Set<StorageArea> exhaustive = <StorageArea>{
-      for (final StorageAreaOwner owner in owners.areaOwners)
-        ...owner.exhaustiveAreas,
-    };
-    return <String>[
+  /// [areas] 这些区域在盘上的根（快照按区域保留 / 失效用）。
+  List<String> areaRootsOf(final Set<StorageArea> areas) => <String>[
+    if (areas.isNotEmpty)
       for (final StorageCategoryId id in StorageCategoryId.values)
         for (final MapEntry<String, StorageArea> root in _areaRoots(id).entries)
-          if (!exhaustive.contains(root.value)) root.key,
-    ];
-  }
+          if (areas.contains(root.value)) root.key,
+  ];
 
   /// 一批认领 → 明细，并量出每条的字节数。[managedRoots] 决定引用路径算不算进来
   /// （[resolveStorageClaimPaths]）。
@@ -701,7 +733,28 @@ class _CategoryScan {
     final List<StorageEntryUsage> entries =
         <StorageEntryUsage>[
           for (final StorageChild child in await context.cacheChildren())
-            if (!backups.contains(child.path))
+            if (!child.isFile &&
+                p.basename(child.path) == kScratchSessionsDirectoryName)
+            // 进程会话：还有进程在用的（别的 Fushi 进程的、本进程自己的）只读，
+            // 持锁方已死的才是可以清的残留。
+            ...<StorageEntryUsage>[
+              for (final _SessionUsage session
+                  in await context.computedUnder<List<_SessionUsage>>(
+                    child.path,
+                    _sessionsJob(p.dirname(child.path)),
+                  ))
+                if (session.bytes > 0 || !session.inUse)
+                  StorageEntryUsage(
+                    id: session.paths.first,
+                    label: '$kScratchSessionsDirectoryName/${session.name}',
+                    bytes: session.bytes,
+                    paths: session.paths,
+                    owner: owners.files,
+                    deletability: session.inUse
+                        ? StorageEntryDeletability.no
+                        : deletability,
+                  ),
+            ] else if (!backups.contains(child.path))
               _childEntry(child, owners.files, deletability),
           ...registered.entries,
         ]..sort(

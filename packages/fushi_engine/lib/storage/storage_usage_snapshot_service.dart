@@ -2,30 +2,41 @@
 /// （设置页、控制通道 `storage.cli.*`、管理接口 `GET /api/admin/storage/usage`）经它拿
 /// 报告、经它删明细。
 ///
-/// - [report]：把快照里缺的测量补齐后投影成报告。扫描**串行**：同时到的几个请求排队，
-///   后到的直接用前一个刚补齐的快照，不会并发起两轮遍历。
+/// - [report]：把快照里缺的测量补齐后投影成报告，量完一个类目就经 `onCategory` 交出
+///   一个。扫描**串行**：同时到的几个请求排队，后到的直接用前一个刚补齐的快照，不会
+///   并发起两轮遍历。
+/// - 快照里的测量留多久不靠时间窗口，按**谁负责失效**分两种（[track]）：
+///   有所有者盯着改动的区域（库一有写入就通知）留到被通知为止；其余的没人能保证它没变，
+///   每次 [report] 重新量。
 /// - [deleteEntry]：删之前只对这一条的路径再 stat 一次（不为了「确认它还在」重扫整类），
 ///   删完只失效受影响的区域。
-/// - [invalidate]：别的写入方（清缓存、导入、迁移）改了盘之后通知一声。
 library;
 
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot.dart';
 
-/// 列表型出口（控制通道 `ls`、管理接口）能接受的快照年龄：短时间内连续几次调用共用一轮
-/// 遍历。设置页打开 / 手动刷新不用它（`maxAge: Duration.zero`，一定重扫）。
-const Duration kStorageUsageSnapshotMaxAge = Duration(seconds: 30);
+/// [StorageUsageSnapshotService.report] 沿用快照里多少测量。
+enum StorageUsageFreshness {
+  /// 有什么用什么，只补缺的。刚经本服务删过东西（受影响的区域已被失效）之后的重读用。
+  reuse,
+
+  /// 默认：有所有者负责失效的区域（[StorageUsageSnapshotService.track]）沿用，其余
+  /// 重新量。
+  remeasureUntracked,
+
+  /// 整份清空重扫（用户手动刷新）。
+  rescan,
+}
 
 class StorageUsageSnapshotService {
-  StorageUsageSnapshotService(this.host, {DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+  StorageUsageSnapshotService(this.host);
 
   final StorageUsageHost host;
-  final DateTime Function() _clock;
 
   final StorageUsageSnapshot _snapshot = StorageUsageSnapshot();
   Future<void> _tail = Future<void>.value();
@@ -34,44 +45,74 @@ class StorageUsageSnapshotService {
   _invalidatedWhileScanning = <({List<String> paths, bool restatFiles})>[];
   bool _clearAfterScan = false;
 
-  /// 从空快照起扫过几轮。请求排队期间别的请求已经整份重扫过，它就不必再清一遍。
-  int _fullScans = 0;
+  /// 有所有者负责失效的区域，与各自的改动通知订阅。
+  final Set<StorageArea> _tracked = <StorageArea>{};
+  final List<StreamSubscription<Object?>> _trackers =
+      <StreamSubscription<Object?>>[];
+
+  /// 上次扫描之后被通知改动过的区域：下一轮连同没人盯的一起重量。
+  final Set<StorageArea> _dirty = <StorageArea>{};
+
+  /// 做完了几轮扫描。请求排队期间别的请求刚扫过，它就直接用那一份。
+  int _scans = 0;
   StorageUsageReport? _latest;
 
   /// 最近一次产出的报告（先拿它画界面，再等 [report] 的新结果）；还没扫过为 null。
   StorageUsageReport? get latest => _latest;
 
-  /// 当前的占用报告。
+  /// 声明 [areas] 的磁盘测量由 [changes] 负责失效：它每发一个事件 = 这些区域在盘上可能
+  /// 变了（书 / 词典的导入与删除都要写库，宿主把库的更新流接过来）。之后默认的
+  /// [report] 不再重量它们，直到下一个事件。
   ///
-  /// [maxAge]：快照里最旧的测量超过这个年龄就整份重扫；null = 有什么用什么（只补缺的，
-  /// 例如刚被 [invalidate] 掉的区域）。条目由 [owners] 枚举——所有者读库是每次都做的，
-  /// 被缓存的只有磁盘测量。
+  /// 没声明的区域一律「每次重量」：没人能保证它没变，宁可多走一遍盘也不报旧数字。
+  void track(Set<StorageArea> areas, Stream<Object?> changes) {
+    _tracked.addAll(areas);
+    _trackers.add(changes.listen((_) => _dirty.addAll(areas)));
+  }
+
+  /// 撤掉全部 [track]（换库 / 测试收尾）：回到「全部每次重量」。
+  Future<void> untrackAll() async {
+    _tracked.clear();
+    _dirty.clear();
+    final List<StreamSubscription<Object?>> trackers = _trackers.toList();
+    _trackers.clear();
+    for (final StreamSubscription<Object?> t in trackers) {
+      await t.cancel();
+    }
+  }
+
+  /// 当前的占用报告。条目由 [owners] 枚举——所有者读库是每次都做的，被缓存的只有磁盘
+  /// 测量。[onCategory]：量完一个类目就交出一个（页面逐类目出数字，不必等整份）。
   Future<StorageUsageReport> report({
     required StorageOwners owners,
-    Duration? maxAge = kStorageUsageSnapshotMaxAge,
+    StorageUsageFreshness freshness = StorageUsageFreshness.remeasureUntracked,
+    void Function(StorageCategoryUsage category)? onCategory,
     void Function(Object error)? onEnumerateError,
   }) {
-    final DateTime requestedAt = _clock();
-    final int fullScansSeen = _fullScans;
+    final int scansSeen = _scans;
     final Future<StorageUsageReport> next = _tail.then((_) async {
-      final DateTime? startedAt = _snapshot.startedAt;
-      if (maxAge != null &&
-          startedAt != null &&
-          _fullScans == fullScansSeen &&
-          // 排队期间前一个请求刚重扫过：那份就够新，不再清。
-          !startedAt.isAfter(requestedAt.subtract(maxAge))) {
-        _snapshot.clear();
-      }
-      if (_snapshot.isEmpty) _fullScans++;
+      // 排队期间前一个请求刚扫过：那份就是现状，只补它之后被通知改动的区域。
+      final StorageUsageFreshness effective = _scans == scansSeen
+          ? freshness
+          : StorageUsageFreshness.reuse;
+      final Set<StorageArea> dirty = _dirty.toSet();
+      _dirty.clear();
+      if (effective == StorageUsageFreshness.rescan) _snapshot.clear();
       _scanning = true;
       try {
         final StorageUsageReport report = await scanStorageUsage(
           host: host,
           owners: owners,
           snapshot: _snapshot,
-          now: _clock(),
+          now: DateTime.now(),
+          retain: effective == StorageUsageFreshness.remeasureUntracked
+              ? _tracked.difference(dirty)
+              : null,
+          drop: dirty,
+          onCategory: onCategory,
           onEnumerateError: onEnumerateError,
         );
+        _scans++;
         return _latest = report;
       } finally {
         _scanning = false;

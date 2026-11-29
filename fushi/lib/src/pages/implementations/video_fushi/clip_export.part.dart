@@ -786,7 +786,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String uniqueName = await uniqueVideoScreenshotBaseName(
         screenshotName,
         claim: (String name) =>

@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, scratchRootDirectory;
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
@@ -15,7 +16,7 @@ export 'package:fushi_engine/storage/storage_tree_walk.dart'
     show StorageChild, treeBytesSync;
 export 'package:fushi_engine/storage/storage_usage.dart';
 export 'package:fushi_engine/storage/storage_usage_snapshot_service.dart'
-    show kStorageUsageSnapshotMaxAge;
+    show StorageUsageFreshness;
 
 /// app 的存储占用服务（设置 → 存储、控制通道 `storage.cli.*`、管理接口
 /// `/api/admin/storage/usage`）。
@@ -36,7 +37,6 @@ class StorageUsageService {
     Future<bool> Function()? documentsRootIsFushiOwned,
     Future<List<Directory>> Function()? sharedDocumentsRoots,
     StorageIsolateRunner? isolateRunner,
-    DateTime Function()? clock,
   }) : _run = isolateRunner ?? Isolate.run {
     _snapshots = StorageUsageSnapshotService(
       StorageUsageHost(
@@ -56,7 +56,6 @@ class StorageUsageService {
             sharedDocumentsRoots ?? _defaultSharedDocumentsRoots,
         run: _run,
       ),
-      clock: clock,
     );
   }
 
@@ -90,19 +89,44 @@ class StorageUsageService {
   /// 最近一次产出的报告；还没扫过为 null。
   StorageUsageReport? get latest => _snapshots.latest;
 
-  /// 当前的占用报告（全部类目）。[maxAge] 见 [StorageUsageSnapshotService.report]：
-  /// 页面打开 / 手动刷新传 [Duration.zero]（一定重扫），列表型出口用默认值，删除之后
-  /// 紧接着的重读传 null（只补被失效的区域）。
+  /// 书库的磁盘测量交给主库的更新流失效（[StorageUsageSnapshotService.track]）。
   ///
-  /// 条目由 [owners] 里的所有者枚举。[onEnumerateError] 非 null 时，某个所有者枚举失败
-  /// 只上报、该所有者这一轮没有条目；null = 原样抛出。
+  /// 解压正文 / 漫画页图、有声书音频、词典资源是文件数最多的三个区域，也是每次打开
+  /// 存储页最不该重走的；往这三个区域里添 / 删东西的每条路径（导入、下载、删除、同步
+  /// 落盘）都要写主库，所以取最宽的口径：**主库任何一张表有写入**就当它们可能变了
+  /// （不点名哪几张表——点名就得跟着每个新写入方补）。别的区域（缓存、临时、下载中的
+  /// 视频、导入工作目录）没有这样一条能兜住全部写入方的通知，一律每次重量。
+  /// 订阅跟着这一代库连接走：开库时接上，关库开始时 [untrackLibraryChanges]（之后回到
+  /// 「全部每次重量」，直到下一代接上）。
+  void trackLibraryChanges(final FushiDatabase db) {
+    _snapshots.track(<StorageArea>{
+      EngineStorageArea.epubBooks,
+      EngineStorageArea.audiobooks,
+      kAppHostAreas[HostSubsystemArea.dictionaryResources],
+    }, db.tableUpdates());
+  }
+
+  /// 撤掉 [trackLibraryChanges] 的订阅（这一代库连接要关了）。
+  Future<void> untrackLibraryChanges() => _snapshots.untrackAll();
+
+  /// 当前的占用报告（全部类目）。[freshness] 见 [StorageUsageFreshness]：默认沿用有
+  /// 所有者负责失效的类目（[trackLibraryChanges]）、其余重新量；手动刷新传
+  /// [StorageUsageFreshness.rescan]；经本服务删除之后紧接着的重读传
+  /// [StorageUsageFreshness.reuse]（只补被失效的区域）。
+  ///
+  /// 条目由 [owners] 里的所有者枚举。[onCategory]：量完一个类目交出一个。
+  /// [onEnumerateError] 非 null 时，某个所有者枚举失败只上报、该所有者这一轮没有条目；
+  /// null = 原样抛出。
   Future<StorageUsageReport> report({
     required final StorageOwners owners,
-    final Duration? maxAge = kStorageUsageSnapshotMaxAge,
+    final StorageUsageFreshness freshness =
+        StorageUsageFreshness.remeasureUntracked,
+    final void Function(StorageCategoryUsage category)? onCategory,
     final void Function(Object error)? onEnumerateError,
   }) => _snapshots.report(
     owners: owners,
-    maxAge: maxAge,
+    freshness: freshness,
+    onCategory: onCategory,
     onEnumerateError: onEnumerateError,
   );
 
@@ -193,7 +217,8 @@ enum StorageCacheRootPlatform {
 /// * **iOS / Android**：`path_provider` 的临时目录（[tempRoot]）也在 app 沙盒内。Apple
 ///   平台上它是 `Library/Caches`（`PathProviderPlugin.swift` 的
 ///   `case .temp: return .cachesDirectory`），专属临时根是 `<沙盒>/tmp`（Dart 的
-///   `TMPDIR`），两个不同、都要算；Android 上两者是同一个目录，去重。
+///   `TMPDIR`），两个不同、都要算；Android 上也是两个目录（`path_provider` 给 `cache`，
+///   Dart 的系统临时目录是 `code_cache`，BUG-827），同样都算。
 /// * **macOS**：发布版已去沙盒，`path_provider` 的临时目录是**全用户共享**的
 ///   `~/Library/Caches`（反馈 UjgERnk4jd：别的 app 的缓存被算进 Fushi 且可删），不能算；
 ///   [appCacheRoot]（`~/Library/Caches/<bundle id>`）只属于本 app，算。

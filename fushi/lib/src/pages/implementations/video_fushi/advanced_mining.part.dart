@@ -209,7 +209,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
       );
       final int endMs = range.clipEndMs + _kAdvancedMiningSnapshotMarginMs;
       session.attachSnapshot(
-        getTemporaryDirectory()
+        AppPaths.sessionTempDirectory()
             .then(
               (Directory dir) => controller.snapshotCachedRange(
                 startMs: startMs,
@@ -318,7 +318,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
       zeroMs = snapshot.zeroMs;
     }
     if (session.closed) return null;
-    final Directory dir = await getTemporaryDirectory();
+    final Directory dir = await AppPaths.sessionTempDirectory();
     final String output = p.join(
       dir.path,
       'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg',

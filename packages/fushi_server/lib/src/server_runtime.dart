@@ -127,6 +127,8 @@ Future<int> withServerRuntime(
     // 日志文件不碰数据库。
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
+    // 认领本进程在专属临时根里的会话：同机的桌面 app 清缓存 / 回收残留时不会动它。
+    claimScratchSession();
     final ServerLog opened = log = ServerLog(
       file: File(p.join(paths.logs.path, 'fushi_server.log')),
       verbose: verbose,

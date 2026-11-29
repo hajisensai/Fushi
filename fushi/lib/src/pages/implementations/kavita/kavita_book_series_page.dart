@@ -13,8 +13,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
@@ -107,7 +107,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     final KavitaBookService created = KavitaBookService(
       db: appModel.database,
       appModel: appModel,
-      tempRoot: await getTemporaryDirectory(),
+      tempRoot: await AppPaths.sessionTempDirectory(),
       apiFor: (String serverConfigId) => KavitaApiRegistry.instance
           .apiForServerId(appModel.prefsRepo.kavitaServers, serverConfigId),
     );

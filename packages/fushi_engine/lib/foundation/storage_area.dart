@@ -683,16 +683,6 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 原子替换写的跨进程互斥锁文件（`atomic_text_file.dart`，单个文件；本用户的所有
-  /// Fushi 进程要锁同一个文件，所以落点固定）。没人开着它时被清掉无妨，下次用到重新建。
-  atomicWriteReplaceLock(
-    id: 'atomic_write_replace_lock',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi-atomic-write.lock',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
   /// 制卡时交给 Anki 的媒体暂存 `<专属临时根>/anki-media`（词典外字图、单词发音；
   /// Android 上它必须在 FileProvider 声明过的根里，见 `provider_paths.xml`）。目录名在
   /// fushi_anki（它在登记表之下，引用不到区域）。

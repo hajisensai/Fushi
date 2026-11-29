@@ -43,7 +43,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, scratchRootDirectory;
+    show FushiDatabase, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -615,7 +615,7 @@ Future<void> srsWriteJoinHint(
   final String name = '$kSrsJoinHintPrefix$collection.json';
   final AssetEntry? old = await store.findAsset(target, name);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? scratchRootDirectory()).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_join_hint_',
   );
   try {
@@ -660,7 +660,7 @@ Future<(Map<String, Object?>?, int?)> _readJsonAsset(
   final int? size = a.sizeBytes;
   if (size != null && size > kSrsLocationJsonMaxBytes) return (null, null);
   final int? at = a.modifiedAt;
-  final Directory dir = await (tempDir ?? scratchRootDirectory()).createTemp(
+  final Directory dir = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {
@@ -713,7 +713,7 @@ Future<void> srsPublishProfileInfo(
   // 允许同名多文件的后端（Google Drive）先删旧的再写，避免读到旧的那份。
   final AssetEntry? old = await store.findAsset(writer, kSrsProfileInfoName);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? scratchRootDirectory()).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {

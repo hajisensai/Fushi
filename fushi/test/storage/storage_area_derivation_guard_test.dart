@@ -312,7 +312,7 @@ void main() {
     test('有证据不是根的变量：绑定自 createTemp / 区域接口 / 就地拼出来的子目录', () {
       expect(
         hits(
-          "final Directory tmp = createSourceScanTempDir('scan_');\n"
+          "final Directory tmp = createScratchTempSync('scan_');\n"
           "final Directory root = Directory(p.join(tmp.path, 'volume'));",
         ),
         isEmpty,

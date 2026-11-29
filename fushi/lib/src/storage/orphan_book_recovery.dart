@@ -6,6 +6,8 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/pdf_book_layout.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 import 'package:path/path.dart' as p;
 
 /// 孤儿书目录里能识别出的书类型（BUG-4701）。
@@ -228,7 +230,7 @@ class OrphanBookRecovery {
           UnrecoverableOrphanDirectory(
             directory: dir.path,
             issue: issue,
-            sizeBytes: await _directorySize(dir),
+            sizeBytes: await measureTreeBytes(dir.path),
             detail: detail,
           ),
         );
@@ -359,21 +361,6 @@ class OrphanBookRecovery {
       throw StateError('directory belongs to a live book: $directory');
     }
     await EpubStorage.deleteBookDir(directory);
-  }
-
-  static Future<int> _directorySize(Directory dir) async {
-    int total = 0;
-    try {
-      await for (final FileSystemEntity e in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (e is File) total += await e.length();
-      }
-    } on FileSystemException {
-      // 读不全就报读到的部分：只用于展示。
-    }
-    return total;
   }
 }
 

@@ -10,7 +10,7 @@ import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show createScratchTemp, scratchRootDirectory;
+    show createScratchTemp, scratchSessionDirectory;
 import 'package:url_launcher/url_launcher.dart';
 
 typedef AnkiMobileUrlOpener = Future<bool> Function(Uri uri);
@@ -734,7 +734,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         final data = AnkiAudioRef.decodeDataUri(audio);
         if (data == null) return const _AnkiMobileAudioField('');
         final tempFile = File(
-          '${scratchRootDirectory().path}'
+          '${scratchSessionDirectory().path}'
           '${Platform.pathSeparator}fushi_word_audio_'
           '${DateTime.now().microsecondsSinceEpoch}.${data.extension}',
         );

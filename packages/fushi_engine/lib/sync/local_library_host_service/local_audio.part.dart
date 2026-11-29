@@ -85,7 +85,7 @@ mixin _LocalLibraryHostLocalAudio
     }
     await _runExclusive(() async {
       final Directory stagingDir =
-          _localAudioStagingDir ?? scratchRootDirectory();
+          _localAudioStagingDir ?? scratchSessionDirectory();
       final LocalAudioPackageContents contents = await _packages
           .importLocalAudioPackage(
             packageFile: packageFile,

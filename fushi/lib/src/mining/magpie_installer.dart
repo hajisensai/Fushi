@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
 import 'package:path/path.dart' as p;
 
 // 与 galgame helper 安装器共用的**纯工具**（sha256 侧车解析/比对、换入式安装与

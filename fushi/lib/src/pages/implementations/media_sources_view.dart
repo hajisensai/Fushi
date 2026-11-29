@@ -107,7 +107,6 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// [MediaSourcesView] 的两种呈现：同一份状态与动作，只换画法。
@@ -2241,7 +2240,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       final List<VideoBookRow> allBooks = await _db.allVideoBooks();
       final List<VideoScrapeMetaRow> allMetadata = await _db
           .getAllVideoScrapeMeta();
-      final Directory temporaryDirectory = await getTemporaryDirectory();
+      final Directory temporaryDirectory =
+          await AppPaths.sessionTempDirectory();
       final DateTime now = DateTime.now();
       final String timestamp =
           '${now.year.toString().padLeft(4, '0')}'

@@ -74,7 +74,6 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_storage_usage.dart';
-import 'package:fushi_cli/fushi_cli.dart' show ServerStorageOps;
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
 
 shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
@@ -194,7 +193,7 @@ class AdminApi {
     switch ((method, path)) {
       case ('GET', '/api/admin/status'):
         return _status();
-      case ('GET', ServerStorageOps.usagePath):
+      case ('GET', '/api/admin/storage/usage'):
         return _json(
           (await storageUsage.report(owners: kServerStorageOwners)).toWire(),
         );

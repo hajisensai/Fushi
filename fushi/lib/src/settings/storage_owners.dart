@@ -9,6 +9,7 @@
 /// 控制通道、一键清缓存都不用改。
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -54,6 +55,18 @@ Future<String?> deleteStorageDerivedFiles(List<String> paths) async {
     }
   }
   return null;
+}
+
+/// [listenable] 的通知转成事件流（所有者的 `blockChanges` 用：引擎层的所有者接口不
+/// 依赖 Flutter）。有人听才挂监听，没人听就摘掉。
+Stream<void> listenableChanges(Listenable listenable) {
+  late final StreamController<void> controller;
+  void notify() => controller.add(null);
+  controller = StreamController<void>.broadcast(
+    onListen: () => listenable.addListener(notify),
+    onCancel: () => listenable.removeListener(notify),
+  );
+  return controller.stream;
 }
 
 /// 没有专门所有者的磁盘子项（登记区域根下的文件、缓存 / 临时根里的东西）。删除就是
@@ -253,8 +266,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
 // ── 词典 ────────────────────────────────────────────────────────────────────
 
 /// 词典资源（`dictionaryResources/<词典名>`）的所有者。
-class DictionaryStorageOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+class DictionaryStorageOwner extends StorageAreaOwner with StorageEntryOwner {
   const DictionaryStorageOwner({
     required this.names,
     required this.deleteDictionary,
@@ -303,9 +315,6 @@ class DictionaryStorageOwner extends StorageAreaOwner
       StorageDeletePrompt(body: t.storage_entry_delete_dictionary_confirm_body);
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -339,7 +348,7 @@ class StorageVideoRef {
 
 /// 视频库的所有者：文件落在「视频下载」类目受管根之内的库行逐条成明细，删除走视频
 /// 库自己的删除链（放播放器句柄 → 联动下载任务 → 删行 → 删文件）。
-class VideoStorageOwner extends StorageAreaOwner implements StorageEntryOwner {
+class VideoStorageOwner extends StorageAreaOwner with StorageEntryOwner {
   const VideoStorageOwner({required this.videos, required this.deleteVideo});
 
   static const String kWireKind = 'videoBook';
@@ -377,9 +386,6 @@ class VideoStorageOwner extends StorageAreaOwner implements StorageEntryOwner {
   @override
   StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
       StorageDeletePrompt(body: t.storage_entry_delete_video_confirm_body);
-
-  @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
 
   @override
   bool get deletesPlainFiles => false;
@@ -421,8 +427,7 @@ Future<List<StorageVideoRef>> loadStorageVideoRefs(FushiDatabase db) async {
 /// `hibiki.db.bak.v16.*` 等，BUG-1870）的所有者：聚成**一条**。识别口径直接用
 /// fushi_core 的 [isDeletableDatabaseSnapshot]（形态白名单 + 恢复流程所有权门控），
 /// 与删除原语 `deleteDatabaseSnapshotFiles` 同源：展示什么就删什么。
-class DatabaseSnapshotsOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+class DatabaseSnapshotsOwner extends StorageAreaOwner with StorageEntryOwner {
   const DatabaseSnapshotsOwner({required this.deleteSnapshots});
 
   static const String kWireKind = 'databaseSnapshots';
@@ -492,9 +497,6 @@ class DatabaseSnapshotsOwner extends StorageAreaOwner
   );
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -524,8 +526,7 @@ String? storageSnapshotDeleteFailureReason(
 
 /// 缓存 / 临时根里上一次导出遗留的本地备份归档的所有者：聚成一条，逐条确认后删
 /// （用户数据，不进一键清缓存）。
-class BackupArchivesOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+class BackupArchivesOwner extends StorageAreaOwner with StorageEntryOwner {
   const BackupArchivesOwner({this.deleteFiles = deleteStorageDerivedFiles});
 
   static const String kWireKind = 'backupArchives';
@@ -576,9 +577,6 @@ class BackupArchivesOwner extends StorageAreaOwner
       StorageDeletePrompt(body: t.storage_entry_delete_backups_confirm_body);
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -598,7 +596,7 @@ class BackupArchivesOwner extends StorageAreaOwner
 ///
 /// 几条之和 = `<sync-data>` 整树，类目总量不因拆分少算。
 class InterconnectSyncDataOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+    with StorageEntryOwner {
   const InterconnectSyncDataOwner({
     required this.prune,
     this.measure = _measureInIsolate,
@@ -711,6 +709,12 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
       : null;
 
   @override
+  Stream<void>? get blockChanges {
+    final Listenable? status = hostStatus;
+    return status == null ? null : listenableChanges(status);
+  }
+
+  @override
   bool get deletesPlainFiles => false;
 
   @override
@@ -797,8 +801,7 @@ class SubtitleJobsStorageOwner extends StorageAreaOwner {
 /// 缓存里是按句子哈希命名的扁平文件，逐个列出来没有意义；能不能删也不是文件级的——
 /// 正在朗读 / 制卡引用着的句子被缓存自己钉住（`TtsAudioCache.pin`）。所以删除走缓存
 /// 自己的清空原语（跳过钉住的与正在写的），有句子钉着时整条先不让删。
-class TtsCacheStorageOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+class TtsCacheStorageOwner extends StorageAreaOwner with StorageEntryOwner {
   const TtsCacheStorageOwner({required this.clear, required this.inUse});
 
   /// 清空未被使用的缓存（真实现 `TtsAudioCache.clear`）。
@@ -872,7 +875,7 @@ class TtsCacheStorageOwner extends StorageAreaOwner
 /// 后台 isolate 正读着某本书的索引时，这里等它读完再删，不会留下「部分未删」，也不会
 /// 把互斥协议本身删掉。
 class EpubImageIndexStorageOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+    with StorageEntryOwner {
   const EpubImageIndexStorageOwner({this.clear = _clearInBackground});
 
   /// 清空缓存目录（真实现 fushi_engine `clearEpubImageIndexCache`，放后台 isolate：
@@ -930,9 +933,6 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
     body: t.storage_entry_delete_epub_image_index_confirm_body,
   );
 
-  @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
   /// 删除走缓存自己的清空原语（持目录锁），不是裸删路径。
   @override
   bool get deletesPlainFiles => false;
@@ -985,7 +985,7 @@ class LocalTtsEngineRef {
 /// 做了一半的安装；只有引擎认得、且它自己愿意删的那个专属目录才放开，运行或安装
 /// 进行中先拦住。装到别的盘的引擎不占应用数据目录，不在这里出现。
 class LocalTtsEnginesStorageOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+    with StorageEntryOwner {
   const LocalTtsEnginesStorageOwner({required this.engines});
 
   final List<LocalTtsEngineRef> Function() engines;

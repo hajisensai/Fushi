@@ -191,10 +191,6 @@ class StorageUsageActions {
   /// 互联 host 起停时通知（真实现就是 `FushiSyncServerController`）。null = 不监听。
   final Listenable? interconnectHostStatus;
 
-  /// 某条明细「此刻能不能删」（`StorageEntryOwner.blockedReasonOf`）可能变化时通知：
-  /// 页面据此重建可删明细的那一行。null = 没有会变的条件。
-  Listenable? get blockStatus => interconnectHostStatus;
-
   /// 互联 host 此刻是否在运行（真实现读 `FushiSyncServerController.isRunning`）。
   /// 运行中不清理「旧版残留」：在跑的旧版本客户端可能正往这些书文件夹里写（用户
   /// 2026-11-21 拍板）。null = 视为没在运行。

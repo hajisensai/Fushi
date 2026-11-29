@@ -82,7 +82,7 @@ extension StorageScanForTest on StorageUsageService {
     ).owners,
   );
 
-  /// 全量重扫一遍（`maxAge: Duration.zero`），按类目声明顺序逐个给出——测试改完盘
+  /// 全量重扫一遍（`StorageUsageFreshness.rescan`），按类目声明顺序逐个给出——测试改完盘
   /// 再扫要看到新结果，不吃占用快照。
   Stream<StorageCategoryUsage> scanCategories({
     required StorageOwners owners,
@@ -90,7 +90,7 @@ extension StorageScanForTest on StorageUsageService {
   }) async* {
     final StorageUsageReport report = await this.report(
       owners: owners,
-      maxAge: Duration.zero,
+      freshness: StorageUsageFreshness.rescan,
       onEnumerateError: onEnumerateError,
     );
     yield* Stream<StorageCategoryUsage>.fromIterable(report.categories);

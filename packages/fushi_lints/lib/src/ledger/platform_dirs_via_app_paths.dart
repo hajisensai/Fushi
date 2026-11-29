@@ -5,6 +5,8 @@ import 'ledger.dart';
 ///
 /// 豁免表是 2026-11-28 迁移时 `fushi/lib` 的现存 `path_provider` 直连点，按
 /// 「文件 × 具体函数」计数（棘轮：只减不增，迁完一处就把数字调小，归零删行）。
+/// `getTemporaryDirectory` 的存量已清零（在途文件经 `AppPaths.sessionTempDirectory()`
+/// 落进本进程的会话目录），只剩 `AppPaths` 自己那一处。
 /// `Directory.systemTemp`（[systemTempKind]）没有豁免：只有 [uncounted] 里的入口
 /// 文件可以用。
 abstract final class PlatformDirs {
@@ -34,96 +36,6 @@ abstract final class PlatformDirs {
       'fushi_audio 包不能 import app 层 AppPaths：平台兜底以 ??= 装进包内单一解析点，不覆盖 AppPaths 注入',
     ),
     Allowance(
-      'fushi/lib/src/media/audiobook/book_import_dialog.dart',
-      'getTemporaryDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/anki_settings_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/kavita/kavita_book_series_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/media_sources_view.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_anki_migration_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_history_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_remote_review_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/video_fushi/advanced_mining.part.dart',
-      'getTemporaryDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/video_fushi/clip_export.part.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-      'getTemporaryDirectory',
-      6,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/video_fushi_page.dart',
-      'getTemporaryDirectory',
-      3,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/platform/desktop/desktop_directory_service.dart',
       'getApplicationDocumentsDirectory',
       1,
@@ -132,24 +44,6 @@ abstract final class PlatformDirs {
     Allowance(
       'fushi/lib/src/platform/desktop/desktop_directory_service.dart',
       'getDownloadsDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/srs/donation/srs_donation_flow.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/srs/srs_import_entry.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/srs/srs_storage_host.dart',
-      'getTemporaryDirectory',
       1,
       _legacy,
     ),
@@ -196,50 +90,14 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/sync/sync_settings_schema/backup.part.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/sync/sync_settings_schema/data_root.part.dart',
       'getApplicationDocumentsDirectory',
       2,
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/utils/misc/collection_exporter.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/fushi_share.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/log_exporter.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/utils/misc/tts_channel.dart',
-      'getTemporaryDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
       'getDownloadsDirectory',
-      1,
-      _legacy,
-    ),
-    Allowance(
-      'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
-      'getTemporaryDirectory',
       1,
       _legacy,
     ),

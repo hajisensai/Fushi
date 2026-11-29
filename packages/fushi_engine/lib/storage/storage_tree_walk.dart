@@ -9,12 +9,14 @@
 /// - [listChildrenSync]：一个根的直接子项与各自的整树字节数（占用快照的一层）；
 /// - [measureTreeDetailSync]：总量 + 浅层目录分项 + 大文件（启动诊断日志）。
 ///
-/// 全是同步 IO：调用方放后台 isolate 跑（`Isolate.run`），不在 UI isolate 调。
-/// `fushi/test/storage/storage_usage_snapshot_guard_test.dart` 钉住「lib 里没有第二个
-/// 递归遍历占用的实现」。
+/// 带 `Sync` 的全是同步 IO：调用方放后台 isolate 跑（`Isolate.run`），不在 UI isolate
+/// 调；只要一个数的调用方（「这个模型占多少」「这部词典多大」）用 [measureTreeBytes]。
+/// `fushi/test/storage/storage_usage_snapshot_guard_test.dart` 扫全部产品代码，钉住
+/// 「没有第二个递归遍历求占用的实现」。
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
@@ -93,6 +95,10 @@ int treeBytesSync(final String path) {
     return 0;
   }
 }
+
+/// [path] 的整树字节数，在后台 isolate 里量（[treeBytesSync] 的异步入口）。
+Future<int> measureTreeBytes(final String path) =>
+    Isolate.run(() => treeBytesSync(path), debugName: 'tree-bytes');
 
 /// 多路径求和（每条路径独立容错）。
 int pathsBytesSync(final Iterable<String> paths) {
