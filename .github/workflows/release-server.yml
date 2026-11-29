@@ -449,7 +449,7 @@ jobs:
           grep -q '"backend":"embedded"' <<< "$status" || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
           grep -q '"error"' <<< "$models" && { echo "::error::ASR plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
-          subs="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions)"
+          subs="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions)" || { echo "::error::subscriptions endpoint unreachable"; cat "$cfg/serve.log"; exit 1; }
           grep -q '"supported":true' <<< "$subs" || { echo "::error::subscriptions capability not reported"; exit 1; }
           kill $pid; wait $pid || true
       # 用 **bundle 里那一份** .so 跑 packages/fushi_p2p 的真隧道测试（同进程两端点经直连

@@ -554,6 +554,8 @@ struct ht_session_ctx {
   // 端口：BUG-2023 的 listen-bind 回退补丁在 UDP bind 被拒（Windows UDP
   // 保留段）时只把 UDP 挪到别的端口、TCP 留原端口。session::listen_port()
   // 只给 TCP 口，要拿 UDP 口只能从这里查（ht_session_status 的 udp_port）。
+  // 条目只在 listen_failed_alert 时删；ht_apply_session_settings 改
+  // listen_interfaces 时整表清空（关旧 socket 不发 alert）。
   std::map<std::pair<std::string, int>, int> listen_ports;
 
   // 最近一次 session_stats_alert 的累计收发字节（-1 = 尚未采样过）与采样
@@ -1062,11 +1064,22 @@ HT_EXPORT int ht_apply_session_settings(
     int active_downloads, int active_seeds, int max_upload_slots) {
   if (session == nullptr) return 0;
   try {
+    ht_session_ctx* const ctx = as_ctx(session);
     lt::settings_pack sp;
     if (listen_port > 0) {
       const std::string port = std::to_string(listen_port);
-      sp.set_str(lt::settings_pack::listen_interfaces,
-                 "0.0.0.0:" + port + ",[::]:" + port);
+      const std::string listen = "0.0.0.0:" + port + ",[::]:" + port;
+      // BUG-5628：换监听端点时 libtorrent 直接关旧 socket，不发
+      // listen_failed_alert，listen_ports 里的旧端点会一直留着。值真变了才
+      // 清（没变 libtorrent 不重开 socket、不会再发 listen_succeeded_alert）；
+      // 清之前先收割一次，免得队列里旧端点的 succeeded alert 在清空后才
+      // 被收割、把旧条目写回来。
+      if (ctx->ses.get_settings().get_str(
+              lt::settings_pack::listen_interfaces) != listen) {
+        drain_alerts(ctx);
+        ctx->listen_ports.clear();
+      }
+      sp.set_str(lt::settings_pack::listen_interfaces, listen);
     }
     sp.set_bool(lt::settings_pack::enable_dht, enable_dht != 0);
     sp.set_bool(lt::settings_pack::enable_lsd, enable_lsd != 0);
