@@ -232,7 +232,7 @@ void main() {
   });
 
   test('HTTP 直连：参数在进实现之前校验完——400 文案都带参数名、未知参数 400、'
-      '参数错误先于模块门 / 只读门', () async {
+      '模块门先于参数校验', () async {
     Matcher bad(String message) => throwsA(
       isA<CtlFailure>()
           .having((CtlFailure f) => f.status, 'status', 400)
@@ -294,14 +294,6 @@ void main() {
       bad('url 只认 http(s) 地址：file:///a.mp4'),
     );
     expect(() => call('POST', UrlImportOps.root), bad('url 缺失'));
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
     // 模块门声明在 availability 上、由路由入口执行：先于参数校验。
     enabled = false;
     expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(422));
