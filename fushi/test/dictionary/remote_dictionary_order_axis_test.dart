@@ -13,8 +13,6 @@ import 'package:fushi/src/ops/ctl_dictionary_json.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteLookupDictionaryConfig;
 
 Dictionary _local(
   String name,
@@ -525,13 +523,14 @@ void main() {
       expect(a.fingerprint, isNot(b.fingerprint));
     });
 
-    test('App 查词把汉字排除集交给后台查词请求', () {
+    test('本机查词管线把汉字排除集交给后台查词请求', () {
+      // 引擎请求只在共用管线里拼（app 与服务端同一处，架构重构 J2）。
       final String src = File(
-        'lib/src/models/app_model.dart',
+        '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
       ).readAsStringSync();
       expect(
         src.contains(
-          'hiddenKanjiDictionaries: filters.hiddenKanjiDictionaryNames,',
+          'hiddenKanjiDictionaries: selection.hiddenKanjiDictionaryNames,',
         ),
         isTrue,
       );

@@ -8,7 +8,6 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -20,6 +19,12 @@ import 'package:http/testing.dart';
 /// 请求体 → 查询（[LookupQuery.rubySpans]）这一段由
 /// `packages/fushi_engine/test/sync/remote_lookup_dictionary_config_test.dart` 守；
 /// 本文件守字段解析与客户端发什么。
+const List<Map<String, Object>> _wireRuby = <Map<String, Object>>[
+  <String, Object>{'s': 0, 'e': 1, 'r': 'せわ'},
+];
+const List<FushiRubySpan> _ruby = <FushiRubySpan>[
+  FushiRubySpan(start: 0, end: 1, reading: 'せわ'),
+];
 
 void main() {
   // V-B4：明文地址拿凭据前要当场 ping 核对 hostId；这些用例的对端是 MockClient，

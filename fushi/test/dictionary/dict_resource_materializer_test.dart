@@ -312,16 +312,13 @@ void main() {
   test('生产接线守卫：异步重建经 _dictResources 探测、先探后排期再装载', () {
     final String src = File('lib/src/models/app_model.dart').readAsStringSync();
     final String body = maskCommentsAndStrings(
-      methodBody(
-        src,
-        'Future<bool> _scheduleDictPathsAsync([bool onlyIfChanged = false]) async {',
-      ),
+      methodBody(src, 'Future<bool> _scheduleDictPathsAsync() async {'),
     );
     final int resolve = body.indexOf('await _dictResources.resolve(');
     final int migrate = body.indexOf('_migrateDictionaryTypes();');
-    final int schedule = body.indexOf('FushiDicts.scheduleTyped(');
+    final int schedule = body.indexOf('FushiDicts.schedule(');
     expect(resolve, greaterThanOrEqualTo(0), reason: '装载前必须先做触读物化探测（BUG-2504）');
-    expect(schedule, greaterThan(resolve), reason: '物化探测必须在 scheduleTyped 之前');
+    expect(schedule, greaterThan(resolve), reason: '物化探测必须在排期之前');
     expect(
       migrate,
       greaterThan(resolve),
@@ -372,7 +369,7 @@ void main() {
     final String body = maskCommentsAndStrings(
       methodBody(src, 'void _rebuildDictPathsCache() {'),
     );
-    expect(body, contains('FushiDicts.scheduleTyped('));
+    expect(body, contains('FushiDicts.schedule('));
     expect(
       body,
       contains(

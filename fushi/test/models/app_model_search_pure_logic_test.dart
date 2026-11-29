@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 

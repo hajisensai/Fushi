@@ -17523,6 +17523,7 @@ class _AppModelRemoteLookupService
     return DictionarySearchResult.ofDocument(
       searchTerm: source.searchTerm,
       document: source.document,
+      scrollPosition: 0,
     );
   }
 

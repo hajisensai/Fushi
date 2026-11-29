@@ -206,6 +206,7 @@ void main() {
   group('BUG-1307 ③ 接线守卫：app_model 真的把词头预算传给引擎', () {
     late String source;
     late String worker;
+    late String pipeline;
 
     setUpAll(() {
       final File f = File('lib/src/models/app_model.dart');
@@ -217,25 +218,39 @@ void main() {
       );
       expect(w.existsSync(), isTrue, reason: '守卫目标文件必须存在：${w.path}');
       worker = w.readAsStringSync();
+      // 引擎请求只在共用的本机查词管线里拼（架构重构 J2）。
+      final File l = File(
+        '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
+      );
+      expect(l.existsSync(), isTrue, reason: '守卫目标文件必须存在：${l.path}');
+      pipeline = l.readAsStringSync();
     });
 
-    /// 引擎入口现在有两条（源码出现顺序）：
+    /// app 进管线的入口有两条（源码出现顺序）：
     ///  1. `AppModel.searchDictionary`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
     ///  2. `_searchDictionaryPopup`（BUG-1525 加的扩展/远端 popupOnly 窄快路径）
     ///     → 预算变量 `maximumTerms`。
     ///
     /// 变量名不同是因为两条路径的预算来源不同（前者还要过 `overrideMaximumTerms`
-    /// 覆盖），但**单位相同**：都是词头数（`buildResultFromLookup` /
-    /// `buildPopupJsonFromLookup` 里按 `lookupHeadwordKey` 计数的那个预算），
-    /// 也都是本次真正会被消费掉的那个数。
+    /// 覆盖），但**单位相同**：都是词头数（`buildLookupDocument` 里按
+    /// `lookupHeadwordKey` 计数的那个预算），也都是本次真正会被消费掉的那个数。
     const List<String> engineBudgets = <String>[
       'effectiveMaxTerms',
       'maximumTerms',
     ];
 
     test('每个引擎调用点的 maxResults 都是该路径本次消费的词头预算', () {
+      // 管线把调用方给的预算原样交给引擎……
+      expect(
+        RegExp(
+          r'FushiLookupRequest\(\s*text:\s*text\.term,\s*maxResults:\s*maxTerms\s*,',
+        ).allMatches(pipeline).length,
+        1,
+        reason: '管线里只有一处拼引擎请求，上限就是调用方的 maxTerms',
+      );
+      // ……调用方给的就是本次消费的词头预算。
       final RegExp call = RegExp(
-        r'FushiLookupRequest\(\s*text:\s*searchTerm,\s*maxResults:\s*([A-Za-z0-9_]+)\s*,',
+        r'runLocalLookup\(\s*text:\s*[A-Za-z0-9_.]+,\s*maxTerms:\s*([A-Za-z0-9_]+)\s*,',
         multiLine: true,
       );
       final List<String> budgets = call

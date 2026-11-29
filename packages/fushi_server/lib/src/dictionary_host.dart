@@ -198,7 +198,7 @@ class ServerDictionaryHost {
   /// 按 DB 当前的词典元数据重载引擎（导入 / 删除词典后由库服务回调）。
   ///
   /// **全部**词典都装进引擎（`hidden: false`）：每个请求可以带自己的词典选择
-  /// （见 [resolveServerDictionarySelection]），服务端的开关只是没带选择时的默认，
+  /// （见 [DictionarySelection.forRequester]），服务端的开关只是没带选择时的默认，
   /// 排除在引擎里截断前做（`excludedDictionaries`），不靠「不装载」。混合词典汉字
   /// 部分的 kanjiHidden 仍按 metadata 在装载时生效（请求方的名单只按名字，表达不了
   /// 「这本的汉字部分」）。

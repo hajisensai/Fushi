@@ -130,18 +130,6 @@ void main() {
     });
   });
 
-  /// Slices the source between the [start] signature and the next method
-  /// signature [end]. Used for `searchDictionary`, whose named-parameter `{...}`
-  /// block defeats simple brace-balance body extraction (the param list closes
-  /// the first brace pair before the function body even opens).
-  String regionBetween(String src, String start, String end) {
-    final int s = src.indexOf(start);
-    expect(s, greaterThanOrEqualTo(0), reason: '$start not found');
-    final int e = src.indexOf(end, s);
-    expect(e, greaterThan(s), reason: '$end not found after $start');
-    return src.substring(s, e);
-  }
-
   group('searchDictionary wires the kanji query', () {
     // 查词整段（含汉字桶）在后台查词 isolate 里跑：app 侧只判定「是不是单个汉字」
     // 并随请求带过去，查汉字桶、挂到词条结果、纯汉字结果都在 background_lookup.dart。
@@ -189,15 +177,18 @@ void main() {
         isTrue,
         reason: 'must call the FFI queryKanji for a real single kanji',
       );
+      // 汉字结果进同一份 LookupDocument（架构重构 J1：不再事后往词条结果上挂）。
       expect(
-        body.contains('withKanjiResults('),
+        RegExp(
+          r'buildLookupDocument\([^;]*kanji:\s*kanjiResults,',
+        ).hasMatch(body),
         isTrue,
         reason:
-            'kanji results must be attached to the term result so the '
-            'popup data layer carries them (TODO-094 S4)',
+            'kanji results must go into the same document as the term '
+            'result so the popup data layer carries them (TODO-094 S4)',
       );
       expect(
-        body.contains('kanjiResults: kanjiResults'),
+        body.contains('ffiResults.isNotEmpty || kanjiResults.isNotEmpty'),
         isTrue,
         reason:
             'a kanji-only lookup (no term match) must still return a '

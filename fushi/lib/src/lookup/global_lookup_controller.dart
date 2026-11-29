@@ -1652,7 +1652,7 @@ class GlobalLookupController {
     }
     // 与 hide 往返重叠的搜索（见 [_lookupTextRouted]）；热键入口在这里发起。
     // 原文自带振假名（texthooker 行的 ruby 等）随查词带进引擎；查询串是 [text] 原样，
-    // AppModel 清洗查询串时会把区间对齐（alignRubySpansToSearchTerm）。
+    // AppModel 清洗查询串时会把区间对齐（alignLookupRubySpans）。
     final Future<DictionarySearchResult> search =
         pendingSearch ?? _startSearch(text, rubySpans);
     try {

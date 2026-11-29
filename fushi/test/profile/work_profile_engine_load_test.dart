@@ -167,13 +167,14 @@ void main() {
       expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp]);
       expect(app.hiddenDictionaryNames, <String>{'EN'}, reason: '会话外按激活配置');
       expect(popupCollapsedDictionaryNames(app), isEmpty);
-      FushiDicts.dropPendingForTest();
+      // 「上次排的是哪份」由引擎自己记（待装 / 在装 / 已装的 EngineLoadSpec），app 不再
+      // 另存一份分桶来比：派生出的 spec 与引擎当前那份相等就不排期。
       expect(
         await app.debugRescheduleDictsForLookupViewForTest(),
         isFalse,
         reason: '装载集合没变：不排期（否则下一次查词在 UI isolate 上同步整套重装）',
       );
-      expect(FushiDicts.debugPendingTermPathsForTest(), isEmpty);
+      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp]);
 
       await vm.enterWorkSession(
         owner: reader,
@@ -196,13 +197,12 @@ void main() {
       expect(popupCollapsedDictionaryNames(app), <String>[
         'EN',
       ], reason: '弹窗折叠名单与出结果同一口径：按作品会话视图');
-      FushiDicts.dropPendingForTest();
       expect(
         await app.debugRescheduleDictsForLookupViewForTest(),
         isFalse,
         reason: '会话内再次通知（弹窗进程镜像会话写入）集合没变：不重排',
       );
-      expect(FushiDicts.debugPendingTermPathsForTest(), isEmpty);
+      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp, en]);
 
       vm.leaveWorkSession(reader);
       expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);

@@ -121,7 +121,6 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   'musicServerDownloadHostLyricsSaver': 1,
   '_musicPluginManager': 1,
   '_cacheManager': 1,
-  '_emojiRegexInstance': 1,
   '_mihonRuntimeShutdown': 1,
   '_trackerSubscriptionService': 1,
   '_embeddedTorrentExitFlush': 1,
@@ -165,7 +164,6 @@ const List<String> _mutableFieldBaseline = <String>[
   '_legacySchemaError',
   '_dataRootUnavailable',
   '_cacheManager',
-  '_emojiRegexInstance',
   '_dataRootMigrationFailure',
   '_dataRootMigrationFailureHint',
   '_backupImportPhase',
@@ -250,7 +248,6 @@ const List<String> _mutableFieldBaseline = <String>[
   // 之后才进基线；都不握连接。
   'videoScrapeControllerResolver',
   '_dataRootMigrationProgress',
-  '_lastScheduledDictBuckets',
   '_dictStyleRulesMemo',
   '_effectiveGlobalDictCssMemo',
   '_effectiveCustomDictCssMemo',

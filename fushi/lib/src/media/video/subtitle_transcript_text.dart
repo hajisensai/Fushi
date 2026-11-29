@@ -830,7 +830,7 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
   // 弹窗查的词一字不变（引擎拿到的本来就是 trim 后的串），变的只有高亮锚点。
   //
   // **起点还必须跳过前导标点 / 符号**（反馈 jjurI3uaT0）：`searchDictionary` 的
-  // `normalizeSearchTerm` 用同一条 [lookupEdgePunctuationRegex] 剥掉句首标点，引擎回报
+  // `normalizeLookupTerm` 用同一条 [lookupEdgePunctuationRegex] 剥掉句首标点，引擎回报
   // 的 matchedRunes 以剥离串为坐标。点在「（茜）記事」的「（」上时起点若停在「（」，
   // 高亮就从括号起画、长度却按「茜」算——盖住「（」、漏掉真正查到的词。剪贴板面板
   // 同病已按 BUG-773 修过。被剥前缀按 code unit 回报，只数完整落在其内的字位。
