@@ -80,7 +80,9 @@ final class HostNotYetWired<T extends Object> extends HostSlot<T> {
   String toString() => 'HostNotYetWired<$T>($tracking)';
 }
 
-/// 一个槽位在钩子表里的一行。
+/// 一个槽位在钩子表里的一行。构造器收 `HostSlot`，按 `fushi_host_assembly_shape` 一样守形状（全
+/// required、不可空、构造后不可改）。
+@hostAssembly
 final class HostSlotEntry {
   const HostSlotEntry(this.name, this.slot);
 

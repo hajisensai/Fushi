@@ -66,6 +66,7 @@ LibraryHostModules probeLibraryModules(FushiLibraryHostService library) =>
 LibraryHostModules _probed(FushiLibraryHostService library) =>
     LibraryHostModules(
       library: library,
+      generation: const _FakeLibraryGeneration(),
       hostDependencies: const <HostSlotEntry>[],
       bookProgressBatch: _probe<BookProgressBatchHost>(library),
       manga: _probe<MangaLibraryHost>(library),
@@ -99,6 +100,14 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
     );
 
 const String _kNotOnFake = '测试替身没实现';
+
+/// 测试替身背后没有库连接：身份恒定、从不换代。
+final class _FakeLibraryGeneration implements LibraryGeneration {
+  const _FakeLibraryGeneration();
+
+  @override
+  Object get connectionIdentity => this;
+}
 
 HostSlot<T> _probe<T extends Object>(FushiLibraryHostService library) =>
     switch (library) {
@@ -277,6 +286,7 @@ FushiSyncServer partialSyncServer({
   BlurayClipRelayPool? blurayClipRelays,
   Duration videoFingerprintWarmDelay = const Duration(minutes: 1),
   VideoSourceFingerprint? videoFingerprints,
+  Future<List<NetworkInterface>> Function()? interfaceLister,
 }) => FushiSyncServer(
   syncDataDir: syncDataDir,
   port: port,
@@ -332,13 +342,23 @@ FushiSyncServer partialSyncServer({
     pinApprovalIsManual: pinApprovalIsManual,
     modules: modules,
   ),
-  securityContext: securityContext,
-  hostFingerprint: hostFingerprint,
-  deviceName: deviceName,
-  now: now,
-  blurayClipRelays: blurayClipRelays,
-  videoFingerprintWarmDelay: videoFingerprintWarmDelay,
-  videoFingerprints: videoFingerprints,
+  transport: securityContext == null
+      ? const FushiHostPlainHttp()
+      : FushiHostHttps(
+          securityContext: securityContext,
+          // 真实宿主的指纹恒随证书来；只给了证书的测试拿一个固定的。
+          fingerprint: hostFingerprint ?? 'te:st',
+        ),
+  deviceName: deviceName ?? '',
+  internals: FushiHostInternals(
+    now: now ?? DateTime.now,
+    blurayClipRelays: blurayClipRelays ?? BlurayClipRelayPool(),
+    videoFingerprints: videoFingerprints ?? VideoSourceFingerprint.instance,
+    videoFingerprintWarmDelay: videoFingerprintWarmDelay,
+    listNetworkInterfaces:
+        interfaceLister ??
+        FushiHostInternals.production().listNetworkInterfaces,
+  ),
 );
 
 int _unwiredSeq = 0;
@@ -402,8 +422,14 @@ LocalLibraryHostService partialLibraryHost({
         title: title,
         updatedAt: updatedAt,
       ),
-  pdfBookImporter: testSlot<LibraryPdfBookImporter>(importPdfBookFromFile),
-  bookDiskCleanup: testSlot<LibraryBookDiskCleanup>(cleanupBookOnDisk),
+  hostDependencies: LibraryHostDependencies(
+    pdfBookImporter: testSlot<LibraryPdfBookImporter>(importPdfBookFromFile),
+    bookDiskCleanup: testSlot<LibraryBookDiskCleanup>(cleanupBookOnDisk),
+    onlineMangaReader: testSlot<OnlineMangaHostReader>(onlineMangaReader),
+    onlineLibraryParticipant: testSlot<OnlineLibraryParticipant>(
+      onlineLibraryParticipant,
+    ),
+  ),
   localAudioEntries: localAudioEntriesProvider ?? () => localAudioEntries,
   localAudioStagingDir: localAudioStagingDir ?? Directory.systemTemp,
   onLocalAudioImported:
@@ -434,10 +460,6 @@ LocalLibraryHostService partialLibraryHost({
       ({required String videoPath, required String bookUid}) async => null,
   scrapeController:
       scrapeController ?? () async => null as VideoSourceScrapeTaskController?,
-  onlineMangaReader: testSlot<OnlineMangaHostReader>(onlineMangaReader),
-  onlineLibraryParticipant: testSlot<OnlineLibraryParticipant>(
-    onlineLibraryParticipant,
-  ),
 );
 
 /// [base] 换掉个别模块后的模块表（测试给真实库服务的某个模块套一层计数 / 闸门替身用）。
@@ -448,6 +470,7 @@ LibraryHostModules replaceLibraryModules(
   HostSlot<HostManifestBodyHost>? manifestBodies,
 }) => LibraryHostModules(
   library: library ?? base.library,
+  generation: base.generation,
   hostDependencies: base.hostDependencies,
   bookProgressBatch: base.bookProgressBatch,
   manga: base.manga,

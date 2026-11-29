@@ -944,7 +944,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             InterconnectGate.ticket<DiscShareAccess>(
               '原盘会话 token',
               (InterconnectRequest r) => admitDiscShareRequest(
-                _discShares,
+                _discShares.value,
                 r.path,
                 issuerValid: _issuerStillValid,
               ),

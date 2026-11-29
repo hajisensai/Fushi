@@ -950,30 +950,27 @@ void main() {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      server =
-          partialSyncServer(
-              syncDataDir: dir.path,
-              port: 0,
-              token: 'shared-token',
-              allowLan: true,
-              securityContext: ctx,
-              hostFingerprint: tls ? fingerprint : null,
+      server = partialSyncServer(
+        syncDataDir: dir.path,
+        port: 0,
+        token: 'shared-token',
+        allowLan: true,
+        securityContext: ctx,
+        hostFingerprint: tls ? fingerprint : null,
 
-              hostId: hostId,
-              publicUrlsProvider: (() async => <String>[
-                'https://home.example',
-                'http://plain.example',
-              ]),
-            )
-            ..interfaceLister = (() async => <NetworkInterface>[
-              _FakeNic('Ethernet', <InternetAddress>[
-                InternetAddress('192.168.77.5'),
-                InternetAddress('2408:8207::5'),
-              ]),
-              _FakeNic('docker0', <InternetAddress>[
-                InternetAddress('172.17.0.1'),
-              ]),
-            ]);
+        hostId: hostId,
+        publicUrlsProvider: (() async => <String>[
+          'https://home.example',
+          'http://plain.example',
+        ]),
+        interfaceLister: () async => <NetworkInterface>[
+          _FakeNic('Ethernet', <InternetAddress>[
+            InternetAddress('192.168.77.5'),
+            InternetAddress('2408:8207::5'),
+          ]),
+          _FakeNic('docker0', <InternetAddress>[InternetAddress('172.17.0.1')]),
+        ],
+      );
       await server.start();
       db = FushiDatabase(dir.path);
       repo = SyncRepository(db);

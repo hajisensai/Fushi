@@ -80,6 +80,7 @@ Future<void> main() async {
     FushiListenScope scope, {
     SecurityContext? securityContext,
     String? hostId,
+    Future<List<NetworkInterface>> Function()? interfaceLister,
   }) async {
     final FushiSyncServer s = partialSyncServer(
       syncDataDir: tempDir.path,
@@ -88,6 +89,7 @@ Future<void> main() async {
       listenScope: scope,
       securityContext: securityContext,
       hostId: hostId,
+      interfaceLister: interfaceLister,
     );
     server = s;
     await s.start();
@@ -151,11 +153,11 @@ Future<void> main() async {
       FushiListenScope.exact(lanV4!),
       securityContext: ctx,
       hostId: 'host-listen-scope',
+      interfaceLister: () async => <NetworkInterface>[
+        _FakeNic('eth0', <InternetAddress>[lanV4]),
+        _FakeNic('eth1', <InternetAddress>[InternetAddress('10.99.99.99')]),
+      ],
     );
-    s.interfaceLister = () async => <NetworkInterface>[
-      _FakeNic('eth0', <InternetAddress>[lanV4]),
-      _FakeNic('eth1', <InternetAddress>[InternetAddress('10.99.99.99')]),
-    ];
     final FushiPairLink link = await s.buildPairLink();
     final List<String> urls = <String>[
       for (final InterconnectHostAddress a in link.addresses) a.url,

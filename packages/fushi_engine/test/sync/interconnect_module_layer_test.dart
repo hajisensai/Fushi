@@ -224,7 +224,10 @@ class _FakeAuthority implements InterconnectGateAuthority {
   @override
   final bool tlsEnabled;
 
-  final LibraryMediaStreams _streams = LibraryMediaStreams(now: DateTime.now);
+  final LibraryMediaStreams _streams = LibraryMediaStreams(
+    now: DateTime.now,
+    libraryConnection: () => null,
+  );
 
   @override
   Future<InterconnectCaller?> authenticate(shelf.Request request) async {
@@ -1586,6 +1589,7 @@ void main() {
       DateTime clock = DateTime(2026, 11, 23);
       final List<String> dropped = <String>[];
       final LibraryMediaStreams streams = LibraryMediaStreams(
+        libraryConnection: () => null,
         now: () => clock,
         capacity: 3,
         onDrop: dropped.add,
@@ -1612,6 +1616,7 @@ void main() {
 
     test('release 只认同种类同 id，并连带附属票', () {
       final LibraryMediaStreams streams = LibraryMediaStreams(
+        libraryConnection: () => null,
         now: DateTime.now,
       );
       final String main = streams.issue(
@@ -1646,6 +1651,7 @@ void main() {
 
     test('同一种流只能注册一个解析器', () {
       final LibraryMediaStreams streams = LibraryMediaStreams(
+        libraryConnection: () => null,
         now: DateTime.now,
       );
       streams.registerResolver(

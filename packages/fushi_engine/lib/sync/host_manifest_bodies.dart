@@ -330,6 +330,10 @@ final class HostManifestBodyCache {
   /// 直接作废（调用方确知数据变了时用；表写入经 [invalidations] 自动作废）。
   void invalidate() => _invalidate();
 
+  /// 收掉这份缓存：作废报文体、退订两条表写入流，在飞的重算结果不再写回（代数已变）。它订的连接不再
+  /// 是当前连接时由持有方调（库换代，`library_generation.dart`）。
+  void close() => _invalidate();
+
   void _invalidate() {
     _generation++;
     _body = null;

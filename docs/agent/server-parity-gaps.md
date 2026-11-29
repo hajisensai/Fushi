@@ -74,7 +74,10 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 ### App
 
 Interconnect host (`app.*` rows are `AppHostServices`, the per-start service factories
-`AppModel` supplies; the rest are engine slots the controller itself declares not applicable).
+`AppModel` supplies; `library.pdfBooks` / `library.deps.*` are the library service layer, read
+from the same `LibraryHostDependencies` object `AppLibraryHost` hands to the library service, so
+they show up here without opening a database; the rest are engine slots the controller itself
+declares not applicable).
 `pluginRelayHost` is decided at each start from whether this device can run plugins right
 now, so it isn't an assembly-time gap and isn't listed:
 
@@ -99,18 +102,23 @@ Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`
 
 ### Shape of the assembly classes
 
-`library.deps.*` rows are `LocalLibraryHostService`'s own assembly-time dependencies that a
-host may leave out. The library service is one module class per domain (dictionaries, books,
+`library.deps.*` rows (and `library.pdfBooks`) are `LibraryHostDependencies`, the
+assembly-time dependencies of `LocalLibraryHostService` that a host may leave out; the service's
+module table lists exactly the same gaps (`local_library_host_assembly_guard_test.dart`). The library service is one module class per domain (dictionaries, books,
 PDF import, manga, local audio, audiobooks, videos, video metadata, sync state, profile
 transfer, live positions), each holding its own dependencies; a module whose dependency is
 missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
 `UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
 
-Every class marked `@hostAssembly` (`FushiHostAssembly`, `LibraryHostModules`,
-`EngineHostBindings`, `AppHostServices`, `InterconnectHostRuntime`, the library modules) is
-checked by shape in `packages/fushi_engine/test/sync/host_assembly_shape_guard_test.dart`:
-every constructor parameter is required, non-nullable and has no default; no factory
-constructors, nullable `final` fields, setters or public writable fields. "May be left out" is
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`,
+`FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
+`AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
+by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so
+`this.x` / `super.x` parameters and wrapped function types are seen): every constructor
+parameter is required, non-nullable and has no default; no factory constructors, public
+nullable fields, public setters or public writable fields. A class whose constructor takes a
+`HostSlot` must carry the marker. `host_assembly_shape_guard_test.dart` pins which classes are
+marked. "May be left out" is
 spelled `HostSlot<T>` and nothing else. The `.partial` entry points that fill unlisted slots
 with a marker live only in tests (`packages/fushi_engine/test/support/host_test_assembly.dart`,
 `fushi/test/support/app_host_test_assembly.dart`).
@@ -118,9 +126,15 @@ with a marker live only in tests (`packages/fushi_engine/test/support/host_test_
 The ring around the HTTP server (pairing persistence, credential source, P2P attach / detach,
 TLS identity, pre-bind cleanup) is `InterconnectHostRuntime` in the engine, shared by the app
 and the server; neither host keeps its own copy (`local_library_host_assembly_guard_test.dart`).
-When the app swaps its database (profile switch, backup restore) the server keeps running;
-`AppModel._beginDatabaseSession` calls `databaseGenerationChanged()` so the paired-credential
-snapshot and the token → device name cache are dropped.
+When the app swaps its database (profile switch, backup restore) the server keeps running.
+Library generation is a first-class concept (`packages/fushi_engine/lib/sync/library_generation.dart`):
+`LibraryHostContext` exposes the connection identity, and every piece of state derived from the
+library that outlives a request (collections manifest body cache and its table subscriptions,
+paired-credential snapshot, export package cache, disc-share tokens, media stream grants, the
+token → device name cache) is built and retired by that identity, without waiting for a
+notification. `library_generation_inventory_test.dart` lists every such field on the assembly
+classes as connection-bound or library-independent. `databaseGenerationChanged()` now only
+tells the host to reload its paired-device list.
 
 Notes on hooks the server does provide:
 

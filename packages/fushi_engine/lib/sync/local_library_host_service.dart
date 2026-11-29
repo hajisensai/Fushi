@@ -198,10 +198,56 @@ typedef LibraryScrapeControllerResolver =
 /// 视频封面目录（现取：目录跟着数据根走）。
 typedef LibraryVideoCoversDirectory = Future<Directory> Function();
 
+/// 库服务里「宿主可以不给」的那几样装配期依赖（架构重构 A4 返修）。
+///
+/// 单独成一个对象，是为了让宿主**不打开数据库**也能说清楚它接了哪几样：装配期依赖本身都是闭包，只在
+/// 请求到了才读库，所以 app 能在启动前（测试里不开库）就把它交给钩子表，与真正装进
+/// [LocalLibraryHostService] 的是同一个对象。以前这四样是库服务构造器上的四个参数，app 的那份只在
+/// 「打开着的数据库上现建库服务」时才存在，钩子表里看不到，改成「不适用」没有任何东西会红。
+@hostAssembly
+final class LibraryHostDependencies {
+  const LibraryHostDependencies({
+    required this.pdfBookImporter,
+    required this.bookDiskCleanup,
+    required this.onlineMangaReader,
+    required this.onlineLibraryParticipant,
+  });
+
+  /// PDF 书导入器；没接就没有 `pdfBooks` 模块（能力位 `liveLibrary.pdfBooks=false`）。
+  final HostSlot<LibraryPdfBookImporter> pdfBookImporter;
+
+  /// 删书后的磁盘清理；没接时删书只删 DB 行。
+  final HostSlot<LibraryBookDiskCleanup> bookDiskCleanup;
+
+  /// 在线漫画现取；没接时只供 host 已下载的章。
+  final HostSlot<OnlineMangaHostReader> onlineMangaReader;
+
+  /// 在线书架的本机参与方；没接时只当信箱。
+  final HostSlot<OnlineLibraryParticipant> onlineLibraryParticipant;
+
+  /// 只随这几样依赖变化的那几行钩子表：`library.pdfBooks`（模块在不在 = 导入器接没接，没接的原因原样
+  /// 带过去）与 `library.deps.*`。[LocalLibraryHostService] 的其余模块恒为已接，所以它的
+  /// `modules.slots` 里没接的行与这里没接的行逐条相同（守卫见 `local_library_host_assembly_guard_test.dart`）。
+  List<HostSlotEntry> get slots => <HostSlotEntry>[
+    HostSlotEntry('library.pdfBooks', pdfBookImporter),
+    ...dependencySlots,
+  ];
+
+  /// `library.deps.*` 三行（[LibraryHostModules.hostDependencies]）。
+  List<HostSlotEntry> get dependencySlots => <HostSlotEntry>[
+    HostSlotEntry('library.deps.bookDiskCleanup', bookDiskCleanup),
+    HostSlotEntry('library.deps.onlineMangaReader', onlineMangaReader),
+    HostSlotEntry(
+      'library.deps.onlineLibraryParticipant',
+      onlineLibraryParticipant,
+    ),
+  ];
+}
+
 /// 各域库模块共用的上下文：数据库连接、资产包服务与两把锁。只有这三样是所有模块都要的；其余装配期
 /// 依赖归用它的那个模块自己持有（架构重构 A3）。
 @hostAssembly
-final class LibraryHostContext {
+final class LibraryHostContext implements LibraryGeneration {
   LibraryHostContext({
     required FushiDatabase Function() database,
     required this.runExclusive,
@@ -213,6 +259,21 @@ final class LibraryHostContext {
   /// 目录），绑死的那条连接此后要么已关、要么是旧库。资产包服务与在线书架信箱取的是同一个口。
   final FushiDatabase Function() _database;
   FushiDatabase get db => _database();
+
+  /// 库换代是这个上下文的一等概念：连接身份就是当前连接（[LibraryGeneration]），模块里凡是从库派生、
+  /// 跨请求存活的状态都经 [bind] 建，连接一换就收掉重建（`library_generation.dart`）。
+  @override
+  FushiDatabase get connectionIdentity => _database();
+
+  /// 建一份按连接身份失效的派生状态：[build] 拿到的是建它时的那条连接，状态里的订阅 / 读都只对着它。
+  LibraryBound<FushiDatabase, T> bind<T extends Object>({
+    required T Function(FushiDatabase db) build,
+    required void Function(T stale) retire,
+  }) => LibraryBound<FushiDatabase, T>(
+    connection: _database,
+    build: build,
+    retire: retire,
+  );
 
   /// 资产打包 / 解包（词典、有声书、本地音频）。
   final SyncAssetPackageService packages;
@@ -271,12 +332,12 @@ abstract class _LibraryHostModule {
 /// 可以没有的那几样是 required 的 [HostSlot]，装配方必须明说「接了 / 不适用 / 未接」，它们连同模块表
 /// 一起列进 `docs/agent/server-parity-gaps.md` 的钩子表：
 ///
-/// | 槽位 | 没接时 |
+/// | 槽位（[LibraryHostDependencies]） | 没接时 |
 /// |---|---|
-/// | [pdfBookImporter] | 没有 `pdfBooks` 模块：能力位 `liveLibrary.pdfBooks=false`，推来的 PDF 被服务器拒收 |
-/// | [bookDiskCleanup] | 删书只删 DB 行 |
-/// | [onlineMangaReader] | 只供 host 已下载的章 |
-/// | [onlineLibraryParticipant] | 在线书架只当信箱 |
+/// | `pdfBookImporter` | 没有 `pdfBooks` 模块：能力位 `liveLibrary.pdfBooks=false`，推来的 PDF 被服务器拒收 |
+/// | `bookDiskCleanup` | 删书只删 DB 行 |
+/// | `onlineMangaReader` | 只供 host 已下载的章 |
+/// | `onlineLibraryParticipant` | 在线书架只当信箱 |
 ///
 /// 守卫见 `host_assembly_shape_guard_test.dart`（装配类的构造器形状）与
 /// `local_library_host_assembly_guard_test.dart`（模块体里没有请求期的「没接」兜底）。
@@ -290,8 +351,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     required LibraryExclusiveRunner runSyncStateExclusive,
     required Future<String?> Function(File epubFile) importBookFromFile,
     required LibraryOverrideTitleAdopter adoptOverrideTitle,
-    required HostSlot<LibraryPdfBookImporter> pdfBookImporter,
-    required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
+    required this.hostDependencies,
     required List<LocalAudioDbEntry> Function() localAudioEntries,
     required Directory localAudioStagingDir,
     required Future<void> Function(LocalAudioPackageContents)
@@ -307,16 +367,11 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     required LibraryVideoCoversDirectory videoCoversDirectory,
     required LibraryVideoCoverExtractor videoCoverExtractor,
     required LibraryScrapeControllerResolver scrapeController,
-    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
-    required HostSlot<OnlineLibraryParticipant> onlineLibraryParticipant,
   }) : context = LibraryHostContext(
          database: database,
          runExclusive: runExclusive,
          runSyncStateExclusive: runSyncStateExclusive,
-       ),
-       _bookDiskCleanup = bookDiskCleanup,
-       _onlineMangaReader = onlineMangaReader,
-       _onlineLibraryParticipant = onlineLibraryParticipant {
+       ) {
     dictionaries = LocalDictionaryLibraryHost(
       context: context,
       dictionaryResourceRoot: dictionaryResourceRoot,
@@ -326,10 +381,10 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       context: context,
       importBookFromFile: importBookFromFile,
       adoptOverrideTitle: adoptOverrideTitle,
-      bookDiskCleanup: bookDiskCleanup,
-      onlineMangaReader: onlineMangaReader,
+      bookDiskCleanup: hostDependencies.bookDiskCleanup,
+      onlineMangaReader: hostDependencies.onlineMangaReader,
     );
-    pdfBooks = pdfBookImporter.map<PdfBookImportHost>(
+    pdfBooks = hostDependencies.pdfBookImporter.map<PdfBookImportHost>(
       (LibraryPdfBookImporter importer) => LocalPdfBookImportHost(
         context: context,
         importer: importer,
@@ -338,7 +393,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     );
     manga = LocalMangaLibraryHost(
       context: context,
-      onlineMangaReader: onlineMangaReader,
+      onlineMangaReader: hostDependencies.onlineMangaReader,
     );
     localAudio = LocalAudioSourceLibraryHost(
       context: context,
@@ -373,7 +428,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     onlineItems = OnlineLibraryHostEndpoint(
       database: database,
       runExclusive: runSyncStateExclusive,
-      participant: onlineLibraryParticipant,
+      participant: hostDependencies.onlineLibraryParticipant,
     );
     livePositions = LocalLivePositionWriteHost(
       books: books,
@@ -385,9 +440,8 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 各模块共用的连接与锁。
   final LibraryHostContext context;
 
-  final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
-  final HostSlot<OnlineMangaHostReader> _onlineMangaReader;
-  final HostSlot<OnlineLibraryParticipant> _onlineLibraryParticipant;
+  /// 宿主可以不给的那几样依赖（[LibraryHostDependencies]）：宿主不开库也能把它交给钩子表。
+  final LibraryHostDependencies hostDependencies;
 
   /// 词典。
   late final LocalDictionaryLibraryHost dictionaries;
@@ -430,14 +484,8 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 看得到。
   late final LibraryHostModules modules = LibraryHostModules(
     library: this,
-    hostDependencies: <HostSlotEntry>[
-      HostSlotEntry('library.deps.bookDiskCleanup', _bookDiskCleanup),
-      HostSlotEntry('library.deps.onlineMangaReader', _onlineMangaReader),
-      HostSlotEntry(
-        'library.deps.onlineLibraryParticipant',
-        _onlineLibraryParticipant,
-      ),
-    ],
+    generation: context,
+    hostDependencies: hostDependencies.dependencySlots,
     bookProgressBatch: HostProvided<BookProgressBatchHost>(books),
     manga: HostProvided<MangaLibraryHost>(manga),
     mangaChapterProgress: HostProvided<MangaChapterProgressHost>(manga),

@@ -3,6 +3,15 @@
 library;
 
 import 'package:fushi/src/sync/app_host_services.dart';
+import 'package:fushi_engine/sync/local_library_host_service.dart'
+    show
+        LibraryBookDiskCleanup,
+        LibraryHostDependencies,
+        LibraryPdfBookImporter;
+import 'package:fushi_engine/sync/online_library_sync.dart'
+    show OnlineLibraryParticipant;
+import 'package:fushi_engine/sync/online_manga_host_reader.dart'
+    show OnlineMangaHostReader;
 
 import '../../../packages/fushi_engine/test/support/host_test_assembly.dart';
 
@@ -45,10 +54,26 @@ AppHostServices partialAppHostServices({
   historyServiceFactory: testSlot<FushiRemoteHistoryService Function()>(
     historyServiceFactory,
   ),
-  libraryFactory: testSlot<LibraryHostModules Function()>(
+  libraryFactory: testSlot<AppLibraryHost>(
     libraryServiceFactory == null
         ? null
-        : () => probeLibraryModules(libraryServiceFactory()),
+        : AppLibraryHost(
+            dependencies: const LibraryHostDependencies(
+              pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
+                kTestNotWired,
+              ),
+              bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+                kTestNotWired,
+              ),
+              onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(
+                kTestNotWired,
+              ),
+              onlineLibraryParticipant:
+                  HostNotApplicable<OnlineLibraryParticipant>(kTestNotWired),
+            ),
+            build: (LibraryHostDependencies _) =>
+                probeLibraryModules(libraryServiceFactory()),
+          ),
   ),
   mangaOcrServiceFactory: testSlot<MangaOcrService Function()>(
     mangaOcrServiceFactory,

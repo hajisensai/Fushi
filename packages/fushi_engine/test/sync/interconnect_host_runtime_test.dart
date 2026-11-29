@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
+import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -65,6 +66,35 @@ Future<int> _mkcol(FushiSyncServer server, String password) async {
     final HttpClientResponse res = await req.close();
     await res.drain<void>();
     return res.statusCode;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+typedef _Manifest = ({int status, String body, String? etag});
+
+/// 带 [password] 拉合集清单（`GET /api/library/collections`），回状态码、正文、ETag。
+Future<_Manifest> _collections(
+  FushiSyncServer server,
+  String password, {
+  String? ifNoneMatch,
+}) async {
+  final HttpClient client = HttpClient();
+  try {
+    final HttpClientRequest req = await client.getUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/api/library/collections'),
+    );
+    req.headers.set(
+      'Authorization',
+      'Basic ${base64Encode(utf8.encode('hibiki:$password'))}',
+    );
+    if (ifNoneMatch != null) req.headers.set('If-None-Match', ifNoneMatch);
+    final HttpClientResponse res = await req.close();
+    return (
+      status: res.statusCode,
+      body: await res.transform(utf8.decoder).join(),
+      etag: res.headers.value('etag'),
+    );
   } finally {
     client.close(force: true);
   }
@@ -152,7 +182,8 @@ void main() {
       expect(peersChanged, 3);
     });
 
-    test('库换代：经真 server 鉴权，旧库的 token 401、新库的 token 通过，设备名缓存一并换代', () async {
+    test('库换代：经真 server，旧库的 token 401、新库的 token 通过，合集清单内容与 ETag 都换代；'
+        '不靠换代通知', () async {
       final FushiDatabase second = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -168,14 +199,24 @@ void main() {
         onPairedPeersChanged: () => changed++,
       );
       addTearDown(swapping.stop);
+      final LocalLibraryHostService library = partialLibraryHost(
+        database: () => current,
+        dictionaryResourceRoot: tmp,
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      );
       final FushiSyncServer server = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: 'pairing-token',
+        libraryService: library,
+        libraryModules: library.modules,
         pairedPeerCredentialsProvider: swapping.loadPairedPeerCredentials,
         onPeerPaired: swapping.persistPairedPeer,
       );
       await swapping.start(server);
+      await db.createMediaCollection('只在旧库');
+      await second.createMediaCollection('只在新库');
 
       await swapping.persistPairedPeer(
         const FushiPairedPeerRegistration(
@@ -190,8 +231,13 @@ void main() {
       expect(await _mkcol(server, 'old-token'), inInclusiveRange(200, 299));
       expect(await _mkcol(server, 'new-token'), 401);
       expect(await swapping.peerDeviceNameForToken('old-token'), 'Old');
+      final _Manifest before = await _collections(server, 'old-token');
+      expect(before.status, 200);
+      expect(before.body, contains('只在旧库'));
+      // 同一代里缓存命中：ETag 不变（证明下面的变化来自换代而不是每次现算）。
+      expect((await _collections(server, 'old-token')).etag, before.etag);
 
-      // 恢复了一份备份：配对表完全不同。
+      // 恢复了一份备份：配对表、合集完全不同。
       await second.upsertPairedPeer(
         FushiPairedPeersCompanion.insert(
           peerId: 'new-phone',
@@ -200,10 +246,9 @@ void main() {
           deviceName: const Value<String?>('New'),
         ),
       );
-      current = second;
       changed = 0;
-      swapping.databaseGenerationChanged();
-      expect(changed, 1, reason: '已配对设备列表也要重拉');
+      // 只换连接、**不发**换代通知：从库派生的状态按连接身份建，自己就跟上。
+      current = second;
 
       expect(await _mkcol(server, 'old-token'), 401, reason: '旧库里的设备不该继续过鉴权');
       expect(
@@ -213,6 +258,28 @@ void main() {
       );
       expect(await swapping.peerDeviceNameForToken('old-token'), isNull);
       expect(await swapping.peerDeviceNameForToken('new-token'), 'New');
+      final _Manifest after = await _collections(server, 'new-token');
+      expect(after.status, 200);
+      expect(after.body, contains('只在新库'));
+      expect(after.body, isNot(contains('只在旧库')), reason: '回了旧库的合集清单');
+      expect(
+        after.etag,
+        isNot(before.etag),
+        reason: 'ETag 没换代：对端会拿旧 ETag 得 304',
+      );
+      expect(
+        (await _collections(
+          server,
+          'new-token',
+          ifNoneMatch: before.etag,
+        )).status,
+        200,
+        reason: '带旧库的 ETag 来问不该命中 304',
+      );
+
+      // 换代通知只剩一件事：让宿主重拉已配对设备列表。
+      swapping.databaseGenerationChanged();
+      expect(changed, 1, reason: '已配对设备列表也要重拉');
       // 落库写的是新库。
       await swapping.persistPairedPeer(
         const FushiPairedPeerRegistration(

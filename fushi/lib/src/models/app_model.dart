@@ -1467,165 +1467,173 @@ class AppModel
               )
             : null,
       ),
-      libraryFactory: HostProvided<LibraryHostModules Function()>(
-        () => LocalLibraryHostService(
-          database: () => database,
-          dictionaryResourceRoot: dictionaryResourceDirectory,
-          // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
-          // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
-          bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
-            (EpubBookRow row, String? pairedSrtUid) =>
-                ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-                  db: database,
-                  appModel: this,
-                  row: row,
-                  pairedSrtUid: pairedSrtUid,
-                ),
-          ),
-          scrapeController: () async => videoScrapeControllerResolver?.call(),
-          // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
-          // 宿主，只能经互联读）。
-          onlineMangaReader: HostProvided<OnlineMangaHostReader>(
-            InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
-          ),
-          // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
-          // GET 时附上本机自己的清单。
-          onlineLibraryParticipant: HostProvided<OnlineLibraryParticipant>(
-            AppOnlineLibraryParticipant(() => database),
-          ),
-          refreshDictionaryCache: () async {
-            // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
-            // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
-            // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
-            // （BUG-1756）。
-            await dictRepo.loadFromDb();
-            await _rebuildDictPathsCacheAsync();
-            dictRepo.clearDictionaryResultsCache();
-          },
-          runExclusive: runExclusiveWithSync,
-          // BUG-2717：对端推来的聚合快照 / 合集清单只和「本地落库步骤」互斥，不排在
-          // 本机整轮自动同步后面（整轮可能是几分钟的云备份，对端 15s 就超时）。本机
-          // 出站同步的聚合 / 合集落库持的是同一把窄锁，见 sync_state_apply_lock.dart。
-          runSyncStateExclusive: runExclusiveWithSyncStateApply,
-          // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
-          // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
-          // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
-          // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
-          // fileName 用作 epubPath 与标题回退）。
-          //
-          // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
-          // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
-          // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
-          importBookFromFile: (File bookFile) async {
-            if (await isMangaPackage(bookFile)) {
-              // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
-              // 去扩展名即身份标题。
-              return importMangaPackageFile(
+      libraryFactory: HostProvided<AppLibraryHost>(
+        AppLibraryHost(
+          // 宿主可以不给的那几样：全是请求到了才读库的闭包，不开库也能构造。钩子表
+          // （`syncServerController.hostSlots` → docs/agent/server-parity-gaps.md）读的就是这一份，
+          // 控制器 start 时原样交给下面的 build，库服务装的与表里列的不会两样。
+          dependencies: LibraryHostDependencies(
+            // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
+            // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
+            pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+              (File pdfFile, String title) => PdfImporter.importFromPath(
                 db: database,
-                file: bookFile,
-                title: path.basenameWithoutExtension(bookFile.path),
+                filePath: pdfFile.path,
+                fileName: '$title.pdf',
+                title: title,
+              ),
+            ),
+            // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
+            // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
+            bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
+              (EpubBookRow row, String? pairedSrtUid) =>
+                  ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
+                    db: database,
+                    appModel: this,
+                    row: row,
+                    pairedSrtUid: pairedSrtUid,
+                  ),
+            ),
+            // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
+            // 宿主，只能经互联读）。
+            onlineMangaReader: HostProvided<OnlineMangaHostReader>(
+              InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
+            ),
+            // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
+            // GET 时附上本机自己的清单。
+            onlineLibraryParticipant: HostProvided<OnlineLibraryParticipant>(
+              AppOnlineLibraryParticipant(() => database),
+            ),
+          ),
+          build: (LibraryHostDependencies hostDependencies) => LocalLibraryHostService(
+            database: () => database,
+            dictionaryResourceRoot: dictionaryResourceDirectory,
+            hostDependencies: hostDependencies,
+            scrapeController: () async => videoScrapeControllerResolver?.call(),
+            refreshDictionaryCache: () async {
+              // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
+              // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
+              // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
+              // （BUG-1756）。
+              await dictRepo.loadFromDb();
+              await _rebuildDictPathsCacheAsync();
+              dictRepo.clearDictionaryResultsCache();
+            },
+            runExclusive: runExclusiveWithSync,
+            // BUG-2717：对端推来的聚合快照 / 合集清单只和「本地落库步骤」互斥，不排在
+            // 本机整轮自动同步后面（整轮可能是几分钟的云备份，对端 15s 就超时）。本机
+            // 出站同步的聚合 / 合集落库持的是同一把窄锁，见 sync_state_apply_lock.dart。
+            runSyncStateExclusive: runExclusiveWithSyncStateApply,
+            // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
+            // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
+            // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
+            // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
+            // fileName 用作 epubPath 与标题回退）。
+            //
+            // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
+            // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
+            // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
+            importBookFromFile: (File bookFile) async {
+              if (await isMangaPackage(bookFile)) {
+                // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
+                // 去扩展名即身份标题。
+                return importMangaPackageFile(
+                  db: database,
+                  file: bookFile,
+                  title: path.basenameWithoutExtension(bookFile.path),
+                );
+              }
+              return EpubImporter.importFromPath(
+                db: database,
+                filePath: bookFile.path,
+                fileName: path.basename(bookFile.path),
               );
-            }
-            return EpubImporter.importFromPath(
-              db: database,
-              filePath: bookFile.path,
-              fileName: path.basename(bookFile.path),
-            );
-          },
-          // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
-          // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
-          pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
-            (File pdfFile, String title) => PdfImporter.importFromPath(
-              db: database,
-              filePath: pdfFile.path,
-              fileName: '$title.pdf',
-              title: title,
-            ),
-          ),
-          // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
-          // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-          // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-          localAudioEntries: () => localAudioDbsOnThisDevice,
-          localAudioStagingDir: temporaryDirectory,
-          onLocalAudioImported: importSyncedLocalAudioDb,
-          audioDatabaseRoot: Directory(
-            EngineStorageArea.audiobooks.slashJoinedPathUnder(
-              appDirectory.path,
-            ),
-          ),
-          // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
-          // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
-          // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
-          isProfileTransferEnabled: () =>
-              SyncRepository(database).isInterconnectProfileTransferEnabled(),
-          exportActiveProfileJson: () async {
-            final ProfileRepository repo = interconnectProfileRepository();
-            final int activeId = await repo.getActiveProfileId();
-            if (activeId < 0) {
-              // 没有激活 Profile（理论上 ensureDefaultProfile 之后不该出现）：如实报错，
-              // 别回一份空 JSON 让对端导入出一个空配置。
-              throw StateError('no active profile to export');
-            }
-            return repo.exportProfileToJson(
-              activeId,
-              // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
-              // 免得对端拿到一堆指向不存在目录的字体路径。
-              fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+            },
+            // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
+            // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
+            // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
+            localAudioEntries: () => localAudioDbsOnThisDevice,
+            localAudioStagingDir: temporaryDirectory,
+            onLocalAudioImported: importSyncedLocalAudioDb,
+            audioDatabaseRoot: Directory(
+              EngineStorageArea.audiobooks.slashJoinedPathUnder(
                 appDirectory.path,
               ),
-            );
-          },
-          // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
-          // 只写 DB 的话 host 书架会一直显示旧名直到重启）。
-          adoptOverrideTitle:
-              ({
-                required String bookKey,
-                required String title,
-                required int updatedAt,
-              }) {
-                final ReaderFushiSource source = ReaderFushiSource.instance;
-                return source.adoptOverrideTitleIfNewer(
-                  item: source.overrideTitleMediaItemForBookKey(bookKey),
-                  title: title,
-                  updatedAt: updatedAt,
-                );
-              },
-          importProfileJson: (String json) async {
-            final ProfileRepository repo = interconnectProfileRepository();
-            try {
-              // 永远 createNew：入站配置不得覆盖本机任何既有 Profile，也不动当前激活的。
-              final int id = await repo.importProfileFromJson(json);
-              final ProfileRow? row = await repo.getProfileById(id);
-              return row?.name ?? 'profile';
-            } on ProfileImportException catch (e) {
-              // wire 层只认 FormatException → 400（见 InterconnectProfileHost 的契约），
-              // 不让 profile 层的异常类型漏进 sync 层。
-              throw FormatException(e.toString());
-            }
-          },
-          // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
-          // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
-          videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage,
-          videoDefaultContentLanguage: () => defaultContentLanguage,
-          // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
-          // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
-          videoCoversDirectory: VideoStorage.coversDir,
-          uploadedVideoRoot: Directory(
-            EngineStorageArea.remoteVideos.slashJoinedPathUnder(
-              appDirectory.path,
             ),
-          ),
-          // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
-          videoCoverExtractor:
-              ({required String videoPath, required String bookUid}) =>
-                  extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-          // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
-          removeLocalAudioEntry: (String contentId) async {
-            if (await removeLocalAudioByContentId(contentId) > 0) {
-              notifyListeners();
-            }
-          },
-        ).modules,
+            // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
+            // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
+            // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
+            isProfileTransferEnabled: () =>
+                SyncRepository(database).isInterconnectProfileTransferEnabled(),
+            exportActiveProfileJson: () async {
+              final ProfileRepository repo = interconnectProfileRepository();
+              final int activeId = await repo.getActiveProfileId();
+              if (activeId < 0) {
+                // 没有激活 Profile（理论上 ensureDefaultProfile 之后不该出现）：如实报错，
+                // 别回一份空 JSON 让对端导入出一个空配置。
+                throw StateError('no active profile to export');
+              }
+              return repo.exportProfileToJson(
+                activeId,
+                // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
+                // 免得对端拿到一堆指向不存在目录的字体路径。
+                fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+                  appDirectory.path,
+                ),
+              );
+            },
+            // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
+            // 只写 DB 的话 host 书架会一直显示旧名直到重启）。
+            adoptOverrideTitle:
+                ({
+                  required String bookKey,
+                  required String title,
+                  required int updatedAt,
+                }) {
+                  final ReaderFushiSource source = ReaderFushiSource.instance;
+                  return source.adoptOverrideTitleIfNewer(
+                    item: source.overrideTitleMediaItemForBookKey(bookKey),
+                    title: title,
+                    updatedAt: updatedAt,
+                  );
+                },
+            importProfileJson: (String json) async {
+              final ProfileRepository repo = interconnectProfileRepository();
+              try {
+                // 永远 createNew：入站配置不得覆盖本机任何既有 Profile，也不动当前激活的。
+                final int id = await repo.importProfileFromJson(json);
+                final ProfileRow? row = await repo.getProfileById(id);
+                return row?.name ?? 'profile';
+              } on ProfileImportException catch (e) {
+                // wire 层只认 FormatException → 400（见 InterconnectProfileHost 的契约），
+                // 不让 profile 层的异常类型漏进 sync 层。
+                throw FormatException(e.toString());
+              }
+            },
+            // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
+            // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
+            videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage,
+            videoDefaultContentLanguage: () => defaultContentLanguage,
+            // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
+            // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
+            videoCoversDirectory: VideoStorage.coversDir,
+            uploadedVideoRoot: Directory(
+              EngineStorageArea.remoteVideos.slashJoinedPathUnder(
+                appDirectory.path,
+              ),
+            ),
+            // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
+            videoCoverExtractor:
+                ({required String videoPath, required String bookUid}) =>
+                    extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+            // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
+            removeLocalAudioEntry: (String contentId) async {
+              if (await removeLocalAudioByContentId(contentId) > 0) {
+                notifyListeners();
+              }
+            },
+          ).modules,
+        ),
       ),
     ),
   );
@@ -2001,8 +2009,9 @@ class AppModel
       onError: ErrorLogService.instance.log,
     );
     _session = session;
-    // 互联服务不随库换代重启：它从上一代库派生的缓存（已配对凭据快照、设备名）在新一代就位的这一刻
-    // 作废，否则旧库里的 token 继续过鉴权、新库里的设备一律 401。第一代没有可作废的东西。
+    // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
+    // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
+    // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
     if (previous != null) syncServerController.databaseGenerationChanged();
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开

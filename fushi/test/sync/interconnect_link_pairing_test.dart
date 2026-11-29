@@ -102,7 +102,8 @@ void main() {
           return '123456';
         }),
         lanRequiresPinProvider: (() async => true),
-      )..interfaceLister = (() async => <NetworkInterface>[]);
+        interfaceLister: () async => <NetworkInterface>[],
+      );
       await server.start();
     });
 

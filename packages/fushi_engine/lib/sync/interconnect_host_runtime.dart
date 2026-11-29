@@ -189,7 +189,7 @@ final class InterconnectHostRuntime {
       ),
     );
     await InterconnectOwnerDeviceStore(db).recordPairing(registration);
-    _peerNames = null;
+    _peerNames.built?.forget();
     engineLog.logDiagnostic(
       'InterconnectHostRuntime',
       'paired: ${registration.deviceName ?? registration.peerId}',
@@ -213,7 +213,7 @@ final class InterconnectHostRuntime {
       peerId,
     );
     if (deleted) {
-      _peerNames = null;
+      _peerNames.built?.forget();
       _server?.invalidatePeerTokenCache();
       _onPairedPeersChanged();
     }
@@ -221,40 +221,29 @@ final class InterconnectHostRuntime {
   }
 
   /// 库换代了（切档案 / 恢复备份 / 重试开库 / 迁移数据目录）：[_database] 从此交出另一条连接，配对表
-  /// 可能完全不同。凡是从旧库派生的东西都作废——server 的已配对凭据快照（否则旧库里的 token 继续过
-  /// 鉴权、新库里的设备一律 401，直到下一次配对 / 吊销）与本对象的 token → 设备名缓存。宿主在新一代
-  /// 连接就位时调一次（app：`AppModel._beginDatabaseSession`；无头端的库不换代）。
-  void databaseGenerationChanged() {
-    _peerNames = null;
-    _server?.invalidatePeerTokenCache();
-    _onPairedPeersChanged();
-  }
+  /// 可能完全不同。从库派生的状态不靠这一声作废——server 的已配对凭据快照与本对象的 token → 设备名缓存
+  /// 都按连接身份建与失效（`library_generation.dart`），换代后第一次读就按新库重读。这一声只做一件
+  /// 「主动」的事：让宿主重拉已配对设备列表（界面上的列表不会自己再读一次库）。宿主在新一代连接就位时
+  /// 调（app：`AppModel._beginDatabaseSession`；无头端的库不换代）。
+  void databaseGenerationChanged() => _onPairedPeersChanged();
 
   /// 持 [token] 的已配对设备配对时自报的名字；认不得这枚 token、或它没报名字 → null。
-  /// 认不得的 token（刚配对的设备）重读一次配对表，其余走缓存，不每次写入都打库。缓存记着它读自
-  /// 哪条连接：连接换了就整体重读，不靠 [databaseGenerationChanged] 一定先到。
+  /// 认不得的 token（刚配对的设备）重读一次配对表，其余走缓存，不每次写入都打库。缓存按连接身份建：
+  /// 连接换了就整份重读。
   Future<String?> peerDeviceNameForToken(String token) async {
-    final FushiDatabase db = _database();
-    Future<Map<String, String>> load() async {
-      final Map<String, String> names = <String, String>{
-        // 没自报名字的记成空串（认得、但没名字），下次不必为它重读。
-        for (final FushiPairedPeerRow p in await db.getPairedPeers())
-          p.token: p.deviceName ?? '',
-      };
-      _peerNames = (database: db, byToken: names);
-      return names;
-    }
-
-    final ({FushiDatabase database, Map<String, String> byToken})? cached =
-        _peerNames;
-    String? name = identical(cached?.database, db)
-        ? cached!.byToken[token]
-        : null;
-    name ??= (await load())[token];
+    final _PeerNameCache cache = _peerNames.value;
+    String? name = cache.byToken?[token];
+    name ??= (await cache.load())[token];
     return (name == null || name.isEmpty) ? null : name;
   }
 
-  ({FushiDatabase database, Map<String, String> byToken})? _peerNames;
+  /// token → 配对时自报的设备名，属于读它的那一代库连接。
+  late final LibraryBound<FushiDatabase, _PeerNameCache> _peerNames =
+      LibraryBound<FushiDatabase, _PeerNameCache>(
+        connection: _database,
+        build: _PeerNameCache.new,
+        retire: (_PeerNameCache stale) => stale.forget(),
+      );
 
   // ── P2P 隧道 ──────────────────────────────────────────────────────────
 
@@ -363,4 +352,24 @@ final class InterconnectHostRuntime {
     await _p2p.release();
     if (wasAttached) _onP2pChanged();
   }
+}
+
+/// 一代库连接的 token → 设备名表（[InterconnectHostRuntime.peerDeviceNameForToken]）。
+final class _PeerNameCache {
+  _PeerNameCache(this._db);
+
+  final FushiDatabase _db;
+
+  /// 没加载 / 已作废 → null。没自报名字的记成空串（认得、但没名字），下次不必为它重读。
+  Map<String, String>? byToken;
+
+  Future<Map<String, String>> load() async {
+    final Map<String, String> names = <String, String>{
+      for (final FushiPairedPeerRow p in await _db.getPairedPeers())
+        p.token: p.deviceName ?? '',
+    };
+    return byToken = names;
+  }
+
+  void forget() => byToken = null;
 }

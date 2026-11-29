@@ -51,7 +51,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       }
       // BUG-4393：会话记签发凭据，吊销即连带作废。
       final String issuer = caller.credentialFingerprint;
-      final String token = _discShares.issue(
+      final String token = _discShares.value.issue(
         discRoot: root,
         manifest: manifest,
         issuer: issuer,

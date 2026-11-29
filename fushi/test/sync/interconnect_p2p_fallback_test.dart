@@ -100,7 +100,8 @@ void main() {
 
       hostId: _hostId,
       srsRemoteStoreProvider: (() => service),
-    )..interfaceLister = (() async => <NetworkInterface>[]);
+      interfaceLister: () async => <NetworkInterface>[],
+    );
     await server.start();
     tunnelPort = await server.startP2pListener(peerResolver: (int _) => null);
     deadDirect = await closedLocalUrl();

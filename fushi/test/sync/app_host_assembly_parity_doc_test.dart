@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/sync/local_library_host_service.dart'
+    show LibraryHostDependencies;
 
 import '../helpers/test_platform_services.dart';
 
@@ -91,6 +93,42 @@ void main() {
     };
     expect(fields, isNotEmpty);
     expect(listed, fields, reason: '新增的可选服务没列进 AppHostServices.slots，钩子表会漏掉它');
+  });
+
+  test('守卫：库服务这一层（LibraryHostDependencies 的每一行）进了钩子表，且读的就是交给库服务的那份', () {
+    // 行名取自类型本身（不手抄名单）：LibraryHostDependencies 新增一样依赖，这里自动多要一行。
+    const HostSlot<Never> none = HostNotApplicable<Never>('probe');
+    final Set<String> rows = <String>{
+      for (final HostSlotEntry e in const LibraryHostDependencies(
+        pdfBookImporter: none,
+        bookDiskCleanup: none,
+        onlineMangaReader: none,
+        onlineLibraryParticipant: none,
+      ).slots)
+        e.name,
+    };
+    final AppModel model = AppModel(testPlatformServices());
+    final Map<String, HostSlot<Object>> listed = <String, HostSlot<Object>>{
+      for (final HostSlotEntry e in model.syncServerController.hostSlots)
+        if (rows.contains(e.name)) e.name: e.slot,
+    };
+    expect(listed.keys.toSet(), rows, reason: '库服务的依赖没进 app 钩子表');
+    // app 四样都接了；哪一样改成「不适用」，上面生成的文档表就多一行（文档测试红），这里也红。
+    expect(<String>[
+      for (final MapEntry<String, HostSlot<Object>> e in listed.entries)
+        if (!e.value.isProvided) e.key,
+    ], isEmpty);
+    // 钩子表那几行与交给库服务的是同一个对象（不是另抄一份）：AppLibraryHost.start 只用它的
+    // dependencies，AppHostServices.slots 读的也是它。
+    final String services = _read('lib/src/sync/app_host_services.dart');
+    expect(
+      services.contains('...?libraryFactory.valueOrNull?.dependencies.slots'),
+      isTrue,
+    );
+    expect(
+      services.contains('LibraryHostModules start() => build(dependencies);'),
+      isTrue,
+    );
   });
 
   test('守卫：控制器自己明说不适用的引擎槽位都是具名常量，且都进了钩子表', () {

@@ -71,9 +71,7 @@ void main() {
         reason: 'AppModel 必须构造并注入 LocalLibraryHostService',
       );
       expect(
-        src.contains(
-          'libraryFactory: HostProvided<LibraryHostModules Function()>(',
-        ),
+        src.contains('libraryFactory: HostProvided<AppLibraryHost>('),
         isTrue,
         reason:
             'AppModel 必须把库服务的模块表交给 controller（AppHostServices.libraryFactory）',
@@ -85,7 +83,9 @@ void main() {
       final String src = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int factory = src.indexOf('() => LocalLibraryHostService(');
+      final int factory = src.indexOf(
+        '(LibraryHostDependencies hostDependencies) => LocalLibraryHostService(',
+      );
       expect(factory, greaterThanOrEqualTo(0));
       final int removeLocalAudio = src.indexOf(
         'removeLocalAudioEntry:',

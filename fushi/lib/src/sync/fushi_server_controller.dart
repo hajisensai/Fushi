@@ -187,8 +187,8 @@ class FushiSyncServerController extends ChangeNotifier {
     const HostSlotEntry('aiRelayClientFactory', _kAiRelayClientFactorySlot),
   ];
 
-  /// 库换代了（切档案 / 恢复备份 / 重试开库）：互联服务不随之重启，但它从旧库派生的东西——server 的
-  /// 已配对凭据快照、token → 设备名缓存——必须作废（[InterconnectHostRuntime.databaseGenerationChanged]）。
+  /// 库换代了（切档案 / 恢复备份 / 重试开库）：互联服务不随之重启；从库派生的状态按连接身份自己失效，
+  /// 这一声只让已配对设备列表按新库重拉（[InterconnectHostRuntime.databaseGenerationChanged]）。
   /// `AppModel._beginDatabaseSession` 在新一代连接就位时调。
   void databaseGenerationChanged() => _runtime.databaseGenerationChanged();
   LanBroadcastService? _broadcast;
@@ -753,16 +753,17 @@ class FushiSyncServerController extends ChangeNotifier {
       await repo.setServerPassword(token);
     }
     // TODO-961 M1: 仅当用户显式开启 TLS 时，加载（必要时生成）自签证书身份并起
-    // HTTPS。默认关 → securityContext/hostFingerprint 均 null → 明文 HTTP 老路径，
-    // 行为零变化（Never break userspace）。指纹随配对响应回传供 client TOFU 钉扎。
-    SecurityContext? securityContext;
-    String? hostFingerprint;
+    // HTTPS。默认关 → 明文 HTTP 老路径，行为零变化（Never break userspace）。指纹随配对
+    // 响应回传供 client TOFU 钉扎。
+    FushiHostTransport transport = const FushiHostPlainHttp();
     if (await repo.getServerTlsEnabled()) {
       final InterconnectHostTls tls = await InterconnectHostTls.load(
         dataDir: _syncDataDir(),
       );
-      securityContext = tls.securityContext;
-      hostFingerprint = tls.fingerprintSha256;
+      transport = FushiHostHttps(
+        securityContext: tls.securityContext,
+        fingerprint: tls.fingerprintSha256,
+      );
     }
     final String deviceName = await _deviceName();
     // 与 LAN 广播 TXT `id=` 同一个值：client 靠它把本机的多条地址归为一台 host。
@@ -785,7 +786,7 @@ class FushiSyncServerController extends ChangeNotifier {
         (FushiRemoteHistoryService Function() make) => make(),
       ),
       library: services.libraryFactory.map(
-        (LibraryHostModules Function() make) => make(),
+        (AppLibraryHost library) => library.start(),
       ),
       // 漫画 P3：远程 OCR 任务管理器。上传页图落 <syncDataDir>/manga_ocr_jobs
       // （TTL 自清理）。每次 start 新建管理器，stop 时 server 内部 disposeAll。
@@ -913,9 +914,9 @@ class FushiSyncServerController extends ChangeNotifier {
       token: token,
       listenScope: const FushiListenScope.lan(),
       host: assembly,
-      securityContext: securityContext,
-      hostFingerprint: hostFingerprint,
+      transport: transport,
       deviceName: deviceName,
+      internals: FushiHostInternals.production(),
     );
     publish(server);
     // Fushi 改名迁移（host 侧）：host 的 WebDAV 根映射到 server.syncDataDir，
@@ -944,7 +945,7 @@ class FushiSyncServerController extends ChangeNotifier {
     // Advertise the ACTUAL bound port so peers discover the host even when the
     // requested port was 0/auto or differs from the configured one.
     // TODO-961: TXT 带上 tls 标志，发现方按它优先走 https 探测。
-    await _startBroadcast(server.port, tlsEnabled: securityContext != null);
+    await _startBroadcast(server.port, tlsEnabled: server.usesTls);
     notifyListeners();
     return const FushiServerStarted();
   }

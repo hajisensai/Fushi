@@ -400,6 +400,7 @@ class HeadlessHost {
     // 在 withServerRuntime 里做（server_update_recovery.dart）。
 
     SecurityContext? securityContext;
+    FushiHostTransport transport = const FushiHostPlainHttp();
     if (config.tls) {
       final InterconnectHostTls tls = await InterconnectHostTls.load(
         dataDir: paths.syncData.path,
@@ -407,6 +408,10 @@ class HeadlessHost {
       securityContext = tls.securityContext;
       _hostFingerprint = tls.fingerprintSha256;
       _tlsCertificateChromeRejected = tls.chromeRejectedLegacyCertificate;
+      transport = FushiHostHttps(
+        securityContext: tls.securityContext,
+        fingerprint: tls.fingerprintSha256,
+      );
     }
     _securityContext = securityContext;
 
@@ -755,9 +760,9 @@ class HeadlessHost {
       token: identity.hostToken,
       listenScope: listen.scope,
       host: assembly,
-      securityContext: securityContext,
-      hostFingerprint: _hostFingerprint,
+      transport: transport,
       deviceName: config.deviceName,
+      internals: FushiHostInternals.production(),
     );
     // 绑端口（之前先清掉同步根下已无人读取的客户端文件箱，BUG-4985）并按配置挂上 P2P 隧道：都在
     // 运行时里，与 app 当 host 同一条路径。P2P 挂不上只留痕（记进 lastError），不算启动失败。
@@ -1099,17 +1104,19 @@ class HeadlessHost {
     videoCoverExtractor:
         ({required String videoPath, required String bookUid}) =>
             extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-    pdfBookImporter: const HostNotApplicable<LibraryPdfBookImporter>(
-      '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
-    ),
-    bookDiskCleanup: const HostNotApplicable<LibraryBookDiskCleanup>(
-      '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
-    ),
-    onlineMangaReader: const HostNotApplicable<OnlineMangaHostReader>(
-      '服务端没有在线漫画源运行时：只供已下载的章',
-    ),
-    onlineLibraryParticipant: const HostNotApplicable<OnlineLibraryParticipant>(
-      '服务端自己没有在线书架：只当信箱，替各设备转存清单',
+    hostDependencies: const LibraryHostDependencies(
+      pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
+        '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
+      ),
+      bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+        '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
+      ),
+      onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(
+        '服务端没有在线漫画源运行时：只供已下载的章',
+      ),
+      onlineLibraryParticipant: HostNotApplicable<OnlineLibraryParticipant>(
+        '服务端自己没有在线书架：只当信箱，替各设备转存清单',
+      ),
     ),
     // 互联「配置文件」搬运：服务端只寄存、不 apply（见 ServerProfileHub）。开关每次
     // 现读配置（`profile_transfer`，默认关），WebUI 改完即生效；关着时端点回 403。

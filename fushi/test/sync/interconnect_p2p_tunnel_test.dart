@@ -45,7 +45,8 @@ void main() {
       lanRequiresPinProvider: (() async => false),
       extraAddressesProvider: () =>
           extraAddresses?.call() ?? const <InterconnectHostAddress>[],
-    )..interfaceLister = (() async => <NetworkInterface>[]);
+      interfaceLister: () async => <NetworkInterface>[],
+    );
     await server.start();
   }
 

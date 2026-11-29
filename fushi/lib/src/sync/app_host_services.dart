@@ -18,6 +18,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
+import 'package:fushi_engine/sync/local_library_host_service.dart'
+    show LibraryHostDependencies;
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
@@ -89,8 +91,8 @@ final class AppHostServices {
   /// 查词历史。
   final HostSlot<FushiRemoteHistoryService Function()> historyServiceFactory;
 
-  /// 库服务与它的功能模块表。
-  final HostSlot<LibraryHostModules Function()> libraryFactory;
+  /// 库服务与它的功能模块表（[AppLibraryHost]：宿主可以不给的那几样依赖 + 按次现建库服务的工厂）。
+  final HostSlot<AppLibraryHost> libraryFactory;
 
   /// 互联 host 代跑 OCR（漫画远程 OCR 任务 + 截屏识字共用）。
   final HostSlot<MangaOcrService Function()> mangaOcrServiceFactory;
@@ -153,6 +155,8 @@ final class AppHostServices {
     HostSlotEntry('app.videoRemoteStopped', videoRemoteStopped),
     HostSlotEntry('app.historyServiceFactory', historyServiceFactory),
     HostSlotEntry('app.libraryFactory', libraryFactory),
+    // 库服务这一层（`library.pdfBooks` 与 `library.deps.*`）：读的是交给库服务的同一份依赖。
+    ...?libraryFactory.valueOrNull?.dependencies.slots,
     HostSlotEntry('app.mangaOcrServiceFactory', mangaOcrServiceFactory),
     HostSlotEntry(
       'app.mangaOcrModelServicesFactory',
@@ -174,4 +178,21 @@ final class AppHostServices {
     HostSlotEntry('app.prefsStore', prefsStore),
     HostSlotEntry('app.aiRelaySettings', aiRelaySettings),
   ];
+}
+
+/// app 当 host 时的库服务装配：宿主可以不给的那几样依赖（[dependencies]）与按次现建库服务的工厂
+/// （[build]）。
+///
+/// 库服务本身每次 start 从打开着的数据库现建，钩子表拿不到它；但「哪几样依赖接了」不需要开库就说得清。
+/// 控制器 start 时调 [start]，把**这一份** [dependencies] 原样交给 [build]——工厂没有别的地方拿依赖，
+/// 所以钩子表（[AppHostServices.slots]）列出来的就是库服务真正装上的。
+@hostAssembly
+final class AppLibraryHost {
+  const AppLibraryHost({required this.dependencies, required this.build});
+
+  final LibraryHostDependencies dependencies;
+  final LibraryHostModules Function(LibraryHostDependencies dependencies) build;
+
+  /// 现建库服务并交出它的模块表。
+  LibraryHostModules start() => build(dependencies);
 }

@@ -58,8 +58,9 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         // `?fresh=1`：client 显式「重新下载」——host 上的内容刚改过（重新转录 /
         // 换字幕），TTL 内的旧导出不能再当成新的发出去。普通下载 / 续传不带它，
         // 照旧钉在同一份字节上。
+        final ExportPackageCache exportCache = _exportCache.value;
         if (request.url.queryParameters['fresh'] == '1') {
-          await _exportCache.invalidate(cacheKind, id);
+          await exportCache.invalidate(cacheKind, id);
         }
         // [contentVersion]（可选）：这一项此刻的内容版本，缓存只在同版本时命中
         // （[ExportPackageCache] 类注释「内容版本」）。host 上内容一换，下一次普通
@@ -67,7 +68,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         File file;
         try {
           final String? version = await contentVersion?.call();
-          file = await _exportCache.obtain(
+          file = await exportCache.obtain(
             cacheKind,
             id,
             export,
@@ -86,13 +87,13 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           file,
           request,
           etag: etag,
-          reprDigest: _exportCache.reprDigestFor(file),
+          reprDigest: exportCache.reprDigestFor(file),
         );
         // 流式发送期间每出一块就给缓存续期（滑动 TTL）：长传输断在第 20 分钟时，
         // 续传仍命中同一份字节，而不是撞上过期重导出从 0 重来（Sn4fYseBt4）。
         return served.change(
           body: served.read().map((List<int> chunk) {
-            _exportCache.markUsed(cacheKind, id);
+            exportCache.markUsed(cacheKind, id);
             return chunk;
           }),
         );

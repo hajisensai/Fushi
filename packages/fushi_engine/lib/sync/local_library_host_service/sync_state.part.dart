@@ -198,26 +198,33 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 下载任务 / 订阅表的写入只在「由下载管理的合集」变了时作废
   /// （[collectionManifestProjectedTables]，下载进行中它们写得勤）。
   /// 标签 / 作品图谱清单只有几 KB，现算代价远小于维护一份表清单的风险，不缓存。
-  late final HostManifestBodyCache _collectionsBodyCache =
-      HostManifestBodyCache(
-        invalidations: () => collectionManifestInvalidations(_db),
-        projectedUpdates: () => collectionManifestProjectedUpdates(_db),
-        projection: () => collectionManifestProjection(_db),
-        compute: () =>
-            _encodeManifestInBackground(HostManifestKind.collections),
-      );
+  ///
+  /// 缓存与它的两条表写入订阅都**属于建它时的那条连接**（[LibraryHostContext.bind]）：库换代后第一次
+  /// 读就把旧的连同订阅一起收掉、对着新连接重建，不会回旧库的清单与 ETag，也不会挂在已关的旧连接上。
+  late final LibraryBound<FushiDatabase, HostManifestBodyCache>
+  _collectionsBodyCache = _context.bind(
+    build: (FushiDatabase db) => HostManifestBodyCache(
+      invalidations: () => collectionManifestInvalidations(db),
+      projectedUpdates: () => collectionManifestProjectedUpdates(db),
+      projection: () => collectionManifestProjection(db),
+      compute: () =>
+          _encodeManifestInBackground(db, HostManifestKind.collections),
+    ),
+    retire: (HostManifestBodyCache stale) => stale.close(),
+  );
 
   @override
   Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
       switch (kind) {
-        HostManifestKind.collections => _collectionsBodyCache.get(),
-        _ => _encodeManifestInBackground(kind),
+        HostManifestKind.collections => _collectionsBodyCache.value.get(),
+        _ => _encodeManifestInBackground(_db, kind),
       };
 
   Future<HostManifestBody> _encodeManifestInBackground(
+    FushiDatabase db,
     HostManifestKind kind,
   ) async {
-    final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
+    final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(db);
     try {
       final (TransferableTypedData bytes, String etag) = await owner.run(
         encodeLocalManifestCommand(kind),

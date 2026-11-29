@@ -12,15 +12,18 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
+import 'package:fushi_engine/sync/library_generation.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 
 export 'package:fushi_engine/foundation/host_slot.dart';
+export 'package:fushi_engine/sync/library_generation.dart';
 
 @hostAssembly
 final class LibraryHostModules {
   const LibraryHostModules({
     required this.library,
+    required this.generation,
     required this.hostDependencies,
     required this.bookProgressBatch,
     required this.manga,
@@ -55,6 +58,10 @@ final class LibraryHostModules {
 
   /// 主库服务（书 / 有声书 / 视频 / 词典 / 本地音频的基本读写）。
   final FushiLibraryHostService library;
+
+  /// 这张表背后那个库的连接身份（库换代，`library_generation.dart`）。server 上从库派生、跨请求存活的
+  /// 状态（导出包缓存、流票、原盘共享会话、已配对凭据快照）都按它建与失效。
+  final LibraryGeneration generation;
 
   /// 库服务自己那几样「宿主可以不给」的装配期依赖（封面抽帧、删书后的磁盘清理、在线漫画取页……）：
   /// 不是对端看得见的模块，但同样是两个宿主各接各的，一并列进钩子表。测试替身没有这一层，给空表。
