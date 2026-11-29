@@ -159,6 +159,36 @@ void main() {
       expect(out.single.leftToCi, isFalse);
     });
 
+    test('an offload without this machine in it hands the command back when '
+        'a suite has nowhere else to run', () {
+      final List<DistNoWorker> noWorker = distNoWorker(
+        <DistUnit>[linux, mac, any],
+        anyEligible: (DistUnit u) => u.platform == null,
+        configPlatforms: <DistPlatform>{DistPlatform.windows},
+      );
+      // --no-local: the mac suite would never run; the one left to CI is
+      // nobody's here either way.
+      expect(
+        distOffloadHandsBack(
+          noWorker,
+          localInRun: false,
+        ).map((DistNoWorker n) => n.unit),
+        <DistUnit>[mac],
+      );
+      // With this machine as the run's peer the verdict reports them itself.
+      expect(distOffloadHandsBack(noWorker, localInRun: true), isEmpty);
+      expect(
+        distOffloadHandsBack(const <DistNoWorker>[], localInRun: false),
+        isEmpty,
+      );
+      // dist_test.dart asks before it plans anything.
+      final String distTest = File('tool/dist_test.dart').readAsStringSync();
+      expect(
+        distTest.indexOf('distOffloadHandsBack('),
+        inInclusiveRange(0, distTest.indexOf('DistSuiteQueue queue')),
+      );
+    });
+
     test('every selector-gated suite of the repo is only placed where its '
         'selector admits', () {
       final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');

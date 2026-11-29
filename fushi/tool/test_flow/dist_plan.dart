@@ -239,6 +239,26 @@ List<DistNoWorker> distNoWorker(
       ),
 ];
 
+/// The [noWorker] placements that make an offloaded run hand the whole
+/// command back to its caller (tool/heavy.dart, which then runs it here as
+/// typed): the ones nobody runs when this machine has no worker in the run
+/// ([localInRun] false: `--no-local`, the attempts heavy.dart makes while it
+/// already queues here).
+///
+/// Without this such a run went ahead on the other machines, the caller left
+/// its queue here, and the suites only this machine's platform can load were
+/// reported as never run -- red for a command that is green when run here
+/// (2026-11-29: four suites pinned to Windows, the other Windows worker
+/// out of disk). Placements left to CI are not this machine's either way.
+List<DistNoWorker> distOffloadHandsBack(
+  List<DistNoWorker> noWorker, {
+  required bool localInRun,
+}) => <DistNoWorker>[
+  if (!localInRun)
+    for (final DistNoWorker n in noWorker)
+      if (!n.leftToCi) n,
+];
+
 /// The checked-in manual pins, relative to `fushi/`: suites whose host
 /// dependence sits in lib code (a `Platform.isMacOS` branch under test), which
 /// [scanSuiteRequirement] cannot see in the test file.

@@ -407,6 +407,22 @@ Future<void> _main(_Options options) async {
     );
     exit(kDistOffloadDeclined);
   }
+  if (options.offload) {
+    final List<DistNoWorker> handBack = distOffloadHandsBack(
+      noWorker,
+      localInRun: fallback.isNotEmpty,
+    );
+    if (handBack.isNotEmpty) {
+      for (final DistNoWorker n in handBack) {
+        stdout.writeln('  NO WORKER CAN RUN: ${n.line}');
+      }
+      stdout.writeln(
+        'DIST OFFLOAD: ${handBack.length} suite(s) no other machine can run '
+        'and this one is not in the run; the command runs here as typed',
+      );
+      exit(kDistOffloadDeclined);
+    }
+  }
   final DistSuiteQueue queue = DistSuiteQueue(
     units.where((DistUnit u) => !unplaceable.contains(u)),
   );
