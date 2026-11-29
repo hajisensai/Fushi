@@ -8,11 +8,11 @@
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
 /// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
 ///   `activeProfileId` 重建（profile 的全局身份由 `FushiDatabase.profileUidOf` 给出）。
-/// - [srsRevisionProvider]：本机写操作后的刷新信号。store 本身不发变更流，页面写完
-///   一律 [bumpSrsRevision]，订阅它的列表 / 计数随之重读。信号不分种类，由消费方按数据自己
-///   判断要不要真重算：整库扫一遍的角标（同步冲突 / 待裁决 / 旧 Lapis 迁移提醒）按
-///   [SrsDbStore.contentFingerprint] 复用上次结果（[_srsMemoByContent]），评分只落日志，
-///   不重扫它们；牌组收起 / 展开（界面状态）不发信号（见 `srs_deck_list_page.dart`）。
+/// - [srsChangeFeedProvider]：库自己发的变更流（[SrsDbStore.changes]）在 app 里的入口；
+///   [srsRevisionProvider]（列表 / 计数的重读信号）与 [srsLocalWriteProvider]（互联推送信号）都只读、由它派生。
+///   **写入方不通知任何人**：写命令落库，库发事件，订阅方重读。消费方仍按数据自己判断要不要真重算：整库扫一遍的
+///   角标（同步冲突 / 待裁决 / 旧 Lapis 迁移提醒）按 [SrsDbStore.contentFingerprint] 复用上次结果
+///   （[_srsMemoByContent]），评分只落日志，不重扫它们。
 library;
 
 import 'dart:async';
@@ -20,7 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, ValueListenable, ValueNotifier;
+    show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
@@ -468,63 +468,161 @@ final ValueNotifier<int> srsActiveReviewSessions = ValueNotifier<int>(0);
 final Provider<ValueNotifier<int>> srsActiveReviewSessionsProvider =
     Provider<ValueNotifier<int>>((Ref ref) => srsActiveReviewSessions);
 
-/// 本机写操作后的刷新信号（单调递增）。
-final StateProvider<int> srsRevisionProvider = StateProvider<int>(
-  (Ref ref) => 0,
-);
+/// [srsChangeFeedProvider] 的状态：两个只增的计数，各自的订阅方只看自己那一个。
+class SrsChangeTicks {
+  const SrsChangeTicks({this.data = 0, this.localWrite = 0});
 
-/// 写完数据后调用：订阅 [srsRevisionProvider] 的列表与计数重读。
-void bumpSrsRevision(WidgetRef ref) {
-  ref.read(srsRevisionProvider.notifier).state++;
+  /// 列表 / 计数该重读了（[srsRevisionProvider]）。
+  final int data;
+
+  /// 本机写了要推给别的设备的数据（[srsLocalWriteProvider]）。
+  final int localWrite;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SrsChangeTicks &&
+      other.data == data &&
+      other.localWrite == localWrite;
+
+  @override
+  int get hashCode => Object.hash(data, localWrite);
 }
 
-/// [srsRevisionProvider] 每一跳的来源：本机写入，还是同步从别的设备拉进来的变更。
+/// 激活副本的变更流（[SrsDbStore.changes]）在 app 里的唯一入口。
 ///
-/// 两种都要让界面重读，但只有本机写入需要再推给别的设备（反馈 I1Bg6uMZ32）：以前同步拉入的变更也
-/// 递增同一个修订号，而本机推送（`SrsLocalPush`）监听的正是它——拉进来的数据 5 秒后又触发一轮推送
-/// 同步，复习同步横幅再弹一次、库页内容跟着上下挪，且这轮推送什么也不用推（拉入那一轮已经把本机
-/// 待发的操作一并发出）。修订号单调递增，记下同步那一跳的值即可在监听处分辨，不需要另一条信号。
-class SrsRevisionOrigin {
-  int? _pulledRevision;
+/// 以前界面靠写入方各自记得递增一个无类型的修订号（`bumpSrsRevision`，约 60 处），又叠了两层补丁分来源
+/// （`SrsRevisionOrigin` 记同步拉入的那一跳、`srsLocalWriteProvider` 只给互联推送）。现在这里订阅库的事件：
+/// - 每条事件 → [SrsChangeTicks.data] +1（列表 / 计数重读）；来源是本机写入（[SrsStoreChange.needsPush]）的
+///   → [SrsChangeTicks.localWrite] +1（互联 / 云盘去抖后推一轮）。同步拉入的事件来源是 pulled，不会又触发推送
+///   （反馈 I1Bg6uMZ32）——来源由库按发过的命令定，不靠调用方选对递增函数。
+/// - [quietly]：复习页自己的写入（评分 / 撤销 / 搁置……）不叫醒被它盖住的列表（每评一张卡整库重算计数、整页重建，
+///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出、或页内改了卡片内容）时补发。
+/// - 要看种类 / 碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）；这里只给界面两个计数。
+class SrsChangeFeed extends Notifier<SrsChangeTicks> {
+  SrsDbStore? _store;
+  StreamSubscription<SrsStoreChange>? _sub;
+  int _quiet = 0;
+  int _noPush = 0;
+  bool _owed = false;
+  bool _disposed = false;
 
-  /// 同步拉入了变更：递增修订号让界面重读，并记下这一跳来自同步。
-  void bumpPulled(StateController<int> revision) {
-    final int next = revision.state + 1;
-    _pulledRevision = next;
-    revision.state = next;
+  @override
+  SrsChangeTicks build() {
+    ref.listen<AsyncValue<SrsDbStore?>>(srsStoreProvider, (
+      AsyncValue<SrsDbStore?>? previous,
+      AsyncValue<SrsDbStore?> next,
+    ) {
+      if (next.hasValue) _attach(next.value);
+    }, fireImmediately: true);
+    ref.onDispose(() {
+      _disposed = true;
+      unawaited(_sub?.cancel());
+    });
+    return const SrsChangeTicks();
   }
 
-  /// [revision] 这一跳是不是本机写入（不是 [bumpPulled] 递增出来的）。
-  bool isLocalWrite(int revision) => revision != _pulledRevision;
+  void _attach(SrsDbStore? store) {
+    if (identical(store, _store)) return;
+    final bool replaced = _store != null;
+    unawaited(_sub?.cancel());
+    _store = store;
+    _sub = store?.changes.listen(_onChange);
+    // 换了一份库（切配置 / 关模块再开）：订阅方手里的都是旧库的数据。第一次挂上不算（还没人读过）。
+    if (replaced) {
+      state = SrsChangeTicks(
+        data: state.data + 1,
+        localWrite: state.localWrite,
+      );
+    }
+  }
+
+  void _onChange(SrsStoreChange change) {
+    if (_disposed) return;
+    final bool local = change.needsPush;
+    // 「自己这个会话的写入」：本机写入，或远程复习会话里发给主机的写入（远程库的事件来源都是 remote）。
+    final bool own = local || change.origin == SrsChangeOrigin.remote;
+    final bool hold = own && _quiet > 0;
+    // 只是界面状态的写入（`quietly(push: false)`）不欠重读：那一行已经按本地覆盖画好了。
+    if (hold && _noPush == 0) _owed = true;
+    state = SrsChangeTicks(
+      data: hold ? state.data : state.data + 1,
+      localWrite: local && _noPush == 0
+          ? state.localWrite + 1
+          : state.localWrite,
+    );
+  }
+
+  /// 跑 [body]；期间落下的本机写入只记互联推送，不让列表重读（欠一次，[settle] 时补）。见类注释。
+  ///
+  /// [push] 为 false：连互联推送也不单为它触发，也不欠重读——只用于纯界面状态的写入（牌组收起 / 展开：那一行
+  /// 已按本地覆盖画好，状态随下一次别的写入 / 定时同步带走）。
+  Future<T> quietly<T>(Future<T> Function() body, {bool push = true}) async {
+    _quiet++;
+    if (!push) _noPush++;
+    try {
+      return await body();
+    } finally {
+      // 库在独占区收尾发事件、先于写入方法返回；事件经广播流晚一个微任务送到，这里让它先到。
+      await null;
+      _quiet--;
+      if (!push) _noPush--;
+    }
+  }
+
+  /// 把 [quietly] 欠下的那一次重读补发（没欠就什么也不做）。
+  ///
+  /// [resurfaced]：被盖住的列表回到屏上了（复习页退出）——没欠也发一次：到期数随时间走，一轮复习下来库没变
+  /// 它也可能变了。
+  void settle({bool resurfaced = false}) {
+    if (_disposed || !(_owed || resurfaced)) return;
+    _owed = false;
+    state = SrsChangeTicks(data: state.data + 1, localWrite: state.localWrite);
+  }
+
+  /// 库之外的东西让本机库变了、而激活副本此后没发过命令（Android 辅助进程经原生转交之外的路径、别的副本对象
+  /// 写了同一个 profile）：让库自己去认（[SrsDbStore.checkForChanges]），认出来的变化照常经事件流回来。
+  ///
+  /// [writtenLocally]：调用方知道那是本机写的（本机后台 isolate 里的导入 / 搬迁），认出来的变化要推给别的设备。
+  void checkStore({bool writtenLocally = false}) => _store?.checkForChanges(
+    unattributed: writtenLocally
+        ? SrsChangeOrigin.local
+        : SrsChangeOrigin.external,
+  );
+
+  /// 同步一轮说它带来了变化。库里的变化库自己已经报了（来源 pulled）；这里兜的是库外的那部分——下载到的媒体
+  /// 文件：卡片上的图 / 音频此刻才有，列表与卡面要重读，而库没有变。
+  void syncRoundChanged() {
+    if (_disposed) return;
+    state = SrsChangeTicks(data: state.data + 1, localWrite: state.localWrite);
+  }
+
+  /// 测试：当成库发了一条事件（假库不发事件时用）。
+  @visibleForTesting
+  void debugEmit([
+    SrsStoreChange change = const SrsStoreChange.everything(
+      SrsChangeOrigin.local,
+    ),
+  ]) => _onChange(change);
 }
 
-/// 只在本机写入时调 [onLocalWrite]（同步拉入的变更不算，见 [SrsRevisionOrigin]）。
-void listenSrsLocalWrites(
-  Ref ref,
-  SrsRevisionOrigin origin,
-  void Function() onLocalWrite,
-) {
-  ref.listen<int>(srsRevisionProvider, (int? previous, int next) {
-    if (origin.isLocalWrite(next)) onLocalWrite();
-  });
-}
+/// 见 [SrsChangeFeed]。
+final NotifierProvider<SrsChangeFeed, SrsChangeTicks> srsChangeFeedProvider =
+    NotifierProvider<SrsChangeFeed, SrsChangeTicks>(SrsChangeFeed.new);
 
-/// 本机复习数据有变动、但**不要求**列表 / 计数此刻重读的信号（单调递增）：复习页里的评分 /
-/// 撤销 / 搁置等。只有互联快速通道订阅它（`srs_app_runtime.dart`，去抖后推一轮）。
-///
-/// 复习页压在牌组列表 / 首页之上，那些页面此刻看不见；以前每评一张卡都发
-/// [srsRevisionProvider]，被盖住的牌组列表随之整库重算一遍计数（[SrsDbStore.deckSummaries]）、
-/// 整页重建两三次，正撞在下一张卡上屏与进场动画的那几帧上（BUG：评分后下一张卡掉帧）。
-/// 进复习页的三个入口（牌组列表、首页复习条、导航速览）都在复习页返回时发一次
-/// [bumpSrsRevision]，列表回到屏上时照样是新的。
-final StateProvider<int> srsLocalWriteProvider = StateProvider<int>(
-  (Ref ref) => 0,
-);
+/// 列表 / 计数的重读信号（单调递增，只读）：库变了就跳（[SrsChangeFeed]）。没有递增它的入口——写入方写库即可。
+final Provider<int> srsRevisionProvider = Provider<int>(srsDataTickOf);
 
-/// 复习页的写操作后调用：只通知互联推送（见 [srsLocalWriteProvider]）。
-void bumpSrsLocalWrite(WidgetRef ref) {
-  ref.read(srsLocalWriteProvider.notifier).state++;
-}
+/// [srsRevisionProvider] 的取值（自带 ProviderScope 的远程复习会话覆写时复用，让它读作用域里的那份流）。
+int srsDataTickOf(Ref ref) =>
+    ref.watch(srsChangeFeedProvider.select((SrsChangeTicks t) => t.data));
+
+/// [srsLocalWriteProvider] 的取值（同 [srsDataTickOf]）。
+int srsLocalWriteTickOf(Ref ref) =>
+    ref.watch(srsChangeFeedProvider.select((SrsChangeTicks t) => t.localWrite));
+
+/// 本机写了要推给别的设备的数据（单调递增，只读）：互联快速通道（`srs_app_runtime.dart`）与桌面小组件 / 伴屏
+/// 订阅它。同步拉入的变更不跳；复习页自己的写入照跳（[SrsChangeFeed.quietly] 只压列表重读）。
+final Provider<int> srsLocalWriteProvider = Provider<int>(srsLocalWriteTickOf);
 
 /// 删牌组的执行与进度（BUG-3543 的分块删除）：app 级，不随牌组列表页销毁。
 ///
@@ -627,7 +725,8 @@ class SrsDeckDeleteController extends ChangeNotifier {
 final Provider<SrsDeckDeleteController> srsDeckDeleteControllerProvider =
     Provider<SrsDeckDeleteController>((Ref ref) {
       final SrsDeckDeleteController c = SrsDeckDeleteController(
-        onDataChanged: () => ref.read(srsRevisionProvider.notifier).state++,
+        // 删除的每一块都经库落下、库自己发事件；这里兜的是「删失败 / 什么也没删」时让列表把乐观隐藏的行放回来。
+        onDataChanged: () => ref.invalidate(srsDeckListProvider),
       );
       ref.onDispose(c.dispose);
       return c;

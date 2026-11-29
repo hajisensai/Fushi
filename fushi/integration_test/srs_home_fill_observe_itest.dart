@@ -62,7 +62,7 @@ void main() {
       final String card = (await store.cardsOfNote(notes[i])).first.id;
       await store.answer(card, 3, durationMs: 6000);
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
 
     HomePage.debugSelectTab?.call(HomeTab.srs);
     for (int i = 0; i < 20; i++) {

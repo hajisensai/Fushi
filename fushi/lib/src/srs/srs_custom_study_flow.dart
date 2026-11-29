@@ -40,7 +40,6 @@ Future<void> srsRunCustomStudy(
       reviews: choice.extendReviews,
     );
     if (!context.mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_custom_study_extended(
         newCards: total.newCards,

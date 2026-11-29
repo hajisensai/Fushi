@@ -211,8 +211,10 @@ class SrsRemoteCollectionScope extends StatelessWidget {
       srsRwkvServiceProvider.overrideWith((Ref ref) => null),
       srsRwkvStatusProvider.overrideWith((Ref ref) => store.hostRwkv),
       srsAppRuntimeProvider.overrideWith((Ref ref) => null),
-      srsRevisionProvider.overrideWith((Ref ref) => 0),
-      srsLocalWriteProvider.overrideWith((Ref ref) => 0),
+      // 变更流也是作用域自己的：订阅远程库（写操作成功后它自己合成事件），不与本机库的流相混。
+      srsChangeFeedProvider.overrideWith(SrsChangeFeed.new),
+      srsRevisionProvider.overrideWith(srsDataTickOf),
+      srsLocalWriteProvider.overrideWith(srsLocalWriteTickOf),
       // 「正在复习」的计数也是作用域自己的：本机 runtime 只按本机的复习页批量推送、给参数优化让路。
       srsActiveReviewSessionsProvider.overrideWith(
         (Ref ref) => ValueNotifier<int>(0),

@@ -133,7 +133,7 @@ void main() {
       tester,
       runSrsAnkiImport(store: store, media: media, file: File(_apkg)),
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
     _log(
       'import ${clock.elapsedMilliseconds}ms report=${srsImportReportLines(report).join(" | ")} '
       '${probe.take()}',
@@ -190,7 +190,7 @@ void main() {
       tester,
       store.deleteDeck(decks.first.deck.id, deleteCards: true),
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
     _log(
       'delete deck ${decks.first.fullName} (${decks.first.totalCards} cards, '
       '${deleted.length} notes) ${clock.elapsedMilliseconds}ms ${probe.take()}',

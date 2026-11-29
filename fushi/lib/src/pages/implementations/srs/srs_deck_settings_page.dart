@@ -597,7 +597,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       if (!mounted) return;
       // 已落库：表单此刻的样子就是新的基准，下面的 maybePop 不再被当成「有改动」拦下。
       _baseline = _formSnapshot();
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_saved,
         severity: ToastSeverity.success,
@@ -628,7 +627,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     if (!ok || !mounted) return;
     final int n = await store.rescheduleDeck(widget.deckId);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(msg: t.srs_settings_rescheduled(n: n));
   }
 
@@ -658,7 +656,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         ),
     ]);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_settings_children_inherit_done(n: targets.length),
       severity: ToastSeverity.success,
@@ -690,7 +687,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       } else {
         FushiToast.show(msg: t.srs_settings_optimize_kept);
       }
-      bumpSrsRevision(ref);
       await _load();
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.optimize', e, stack);
@@ -729,7 +725,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         reviewCount: input?.reviewCount ?? 0,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_reset_params_done,
         severity: ToastSeverity.success,

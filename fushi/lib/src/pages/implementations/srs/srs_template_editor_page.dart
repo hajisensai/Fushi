@@ -544,7 +544,6 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
         fieldDescriptions: descriptions,
       );
       if (!mounted) return;
-      if (wrote) bumpSrsRevision(ref);
       setState(() {
         _savedFront = front;
         _savedBack = back;

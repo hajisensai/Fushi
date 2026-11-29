@@ -175,9 +175,7 @@ Future<void> openSrsWordAudioBackfill(
             fieldsById: <String, String>{fields.audioFieldId: value},
           ),
         ),
-        onWritten: () {
-          if (context.mounted) bumpSrsRevision(ref);
-        },
+        onWritten: () {},
       );
   final Future<void> run = controller.start();
   try {

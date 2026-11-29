@@ -257,7 +257,7 @@ void main() {
         },
       );
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
 
     final int main = _mainWindow();
     final int thread = _getWindowThreadProcessId(main, nullptr);

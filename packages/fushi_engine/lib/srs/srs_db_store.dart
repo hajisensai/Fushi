@@ -1109,9 +1109,13 @@ class SrsDbStore implements SrsSync2Host {
       );
     } finally {
       // 独占区收尾：这一段里落下的变化（成功的、以及失败前已经提交的）合成一条事件发出去。
-      _announceChanges();
-      mine.complete();
-      if (identical(_writeTail, mine.future)) _writeTail = null;
+      try {
+        _announceChanges();
+      } finally {
+        // 报事件出什么岔子都不能卡住写队列。
+        mine.complete();
+        if (identical(_writeTail, mine.future)) _writeTail = null;
+      }
     }
   }
 

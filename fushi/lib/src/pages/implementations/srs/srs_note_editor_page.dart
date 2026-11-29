@@ -362,7 +362,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         );
         widget.onSaved?.call(undo);
         if (!mounted) return;
-        bumpSrsRevision(ref);
         await Navigator.of(context).maybePop();
         return;
       }
@@ -373,7 +372,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         tags: _parseTags(),
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(msg: t.srs_note_added, severity: ToastSeverity.success);
       // 连续添加：清空字段，保留牌组 / 类型 / 标签。
       for (final SrsFieldModel m in _fields.values) {
@@ -408,7 +406,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
     if (store == null || noteId == null) return;
     final SrsNoteView? note = await store.note(noteId);
     if (!mounted || note == null) return;
-    bumpSrsRevision(ref);
     setState(() => _note = note);
     for (final MapEntry<String, SrsFieldModel> e in _fields.entries) {
       e.value.reset(note.field(e.key));
@@ -423,7 +420,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   Future<void> _confirmDelete() async {
     await _store?.deleteNote(widget.noteId!);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     await Navigator.of(context).maybePop();
   }
 

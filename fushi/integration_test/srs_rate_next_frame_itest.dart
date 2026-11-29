@@ -223,7 +223,7 @@ void main() {
         },
       );
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
 
     // 真实入口：先到牌组列表页，复习页压在它上面。
     unawaited(

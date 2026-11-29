@@ -449,6 +449,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「正在复习」计数（[srsActiveReviewSessionsProvider]：本机是 runtime 监听的那个，远程作用域里是作用域自己的）。
   late final ValueNotifier<int> _activeSessions;
 
+  /// 库的变更流入口（initState 里取：dispose 时不能再碰 ref）。
+  late final SrsChangeFeed _changeFeed;
+
   /// 正在显示的这张读自库的哪一版（[_syncWithStore] 据此判断库的变化关不关它的事）。
   SrsShownCardStamp? _stamp;
 
@@ -465,6 +468,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // 正在复习：自动优化让路（在跑的那一轮立即取消，见 srs_optimization_scheduler.dart）。
     _activeSessions = ref.read(srsActiveReviewSessionsProvider);
     _activeSessions.value++;
+    _changeFeed = ref.read(srsChangeFeedProvider.notifier);
     // 库在本页之外变了（同步拉入、操作目录 / AI 写入、压在上面的页面写入）：listen 而不是 watch——修订号
     // 一跳不重建本页，由 [_syncWithStore] 判断关不关正在显示的卡。
     ref.listenManual<int>(
@@ -488,6 +492,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _wakeTimer?.cancel();
     _companion.dispose();
     unawaited(_rwkvSubscription?.cancel());
+    // 本页的评分压着没让列表重读（[_guarded]）：退出时补一次（没评分也发：列表回到屏上，到期数随时间走）。
+    // 晚一个微任务——dispose 途中不能改 provider。
+    final SrsChangeFeed feed = _changeFeed;
+    scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
     WidgetsBinding.instance.removeObserver(this);
     _focusNode.removeListener(_onPageFocusChanged);
@@ -874,18 +882,18 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
   }
 
-  /// 本页里的写操作统一入口：串行、出错留痕、写完通知互联推送。
+  /// 本页里的写操作统一入口：串行、出错留痕。
   ///
-  /// 只发 [bumpSrsLocalWrite]，不发 [bumpSrsRevision]：本页压在牌组列表 / 首页之上，叫醒它们
-  /// 就是每评一张卡整库重算一遍计数、把看不见的列表整页重建两三次，正撞在下一张卡上屏的那几帧
-  /// （实测 Windows debug：每次评分 1.5 s 内重建约 9500 个 element，其中约 7000 个是被盖住的
-  /// 牌组列表）。三个入口在本页返回时各发一次 [bumpSrsRevision]。
+  /// 写入经 [SrsChangeFeed.quietly]：库照常发事件、互联推送照常收到，但不叫醒列表——本页压在牌组列表 / 首页
+  /// 之上，叫醒它们就是每评一张卡整库重算一遍计数、把看不见的列表整页重建两三次，正撞在下一张卡上屏的那几帧
+  /// （实测 Windows debug：每次评分 1.5 s 内重建约 9500 个 element，其中约 7000 个是被盖住的牌组列表）。
+  /// 欠下的那一次重读在本页退出时补（[dispose] 里的 [SrsChangeFeed.settle]），不靠各个入口（牌组列表、首页
+  /// 复习条、导航速览、桌面小组件）记得。
   Future<void> _guarded(String where, Future<void> Function() body) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await body();
-      if (mounted) bumpSrsLocalWrite(ref);
+      await _changeFeed.quietly(body);
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.$where', e, stack);
       FushiToast.show(
@@ -1507,7 +1515,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       ]),
     );
     if (mounted) setState(() => _editSelection = null);
-    bumpSrsRevision(ref);
+    // 页内改了卡片内容：列表上的预览 / 浏览页此刻就该是新的，把评分欠下的那一次重读一并补上。
+    _changeFeed.settle();
     // 与外部写入同一个入口：这一跳的监听与这里的调用并成一轮，只重读一次。
     await _syncWithStore();
   }
@@ -1610,12 +1619,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
     if (!mounted) return;
     _pushEdits(detail.card.id, saved);
-    bumpSrsRevision(ref);
   }
 
   /// 在本页之上压一页（编辑笔记 / 浏览 / 牌组设置 / 模板编辑器），回来后按库对齐当前这张（[_syncWithStore]）。
   ///
-  /// 压着的页面写库时通常也发 [bumpSrsRevision]，本页那时就已对齐；回来再对一次是兜住没发信号的写入（对齐
+  /// 压着的页面写库时库发变更事件，本页那时就已对齐；回来再对一次是兜住库外的变化（对齐
   /// 只在当前这张真有变化时才重读，没变化只是比一下版本）。四个入口共用这一处，不再各自记得重读。
   Future<void> _pushOver(WidgetBuilder builder) async {
     await _focusOwnership.guardOverlay(

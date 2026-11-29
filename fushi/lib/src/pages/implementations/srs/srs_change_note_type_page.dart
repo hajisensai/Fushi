@@ -234,7 +234,6 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_change_type_done,
         severity: ToastSeverity.success,

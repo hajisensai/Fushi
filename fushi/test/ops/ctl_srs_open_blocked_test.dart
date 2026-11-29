@@ -18,7 +18,6 @@ import 'package:fushi_srs/fushi_srs.dart'
 SrsCtlDeps _deps(Object error) => SrsCtlDeps(
   store: () => Future<SrsDbStore?>.error(error),
   moduleEnabled: () => true,
-  changed: () {},
 );
 
 Matcher _blocked(String code) => throwsA(
@@ -88,11 +87,7 @@ void main() {
   test('模块关 / 库没就绪仍是 422', () {
     expect(
       requireSrsCtlStore(
-        SrsCtlDeps(
-          store: () async => null,
-          moduleEnabled: () => true,
-          changed: () {},
-        ),
+        SrsCtlDeps(store: () async => null, moduleEnabled: () => true),
       ),
       throwsA(
         isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 422),
@@ -100,11 +95,7 @@ void main() {
     );
     expect(
       requireSrsCtlStore(
-        SrsCtlDeps(
-          store: () async => null,
-          moduleEnabled: () => false,
-          changed: () {},
-        ),
+        SrsCtlDeps(store: () async => null, moduleEnabled: () => false),
       ),
       throwsA(
         isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 422),

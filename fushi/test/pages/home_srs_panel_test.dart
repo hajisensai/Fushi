@@ -585,7 +585,7 @@ void main() {
       final ProviderContainer container = ProviderScope.containerOf(
         tester.element(panel),
       );
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsChangeFeedProvider.notifier).debugEmit();
       await settle(tester);
       final SrsTodayReviewSummary summary = (await tester.runAsync(
         store.todayReviewSummary,
@@ -623,12 +623,12 @@ void main() {
         expect(tester.getSize(panel).height, loadingHeight);
         expect(find.text(t.home_srs_panel_done), findsOneWidget);
 
-        // 制卡写进复习 → 刷新信号（与 SrsMiningAnkiRepository.onCardsAdded 同一个）。
+        // 制卡写进复习 → 库发变更事件 → 刷新信号。
         await tester.runAsync(() => addNote('食べる'));
         final ProviderContainer container = ProviderScope.containerOf(
           tester.element(panel),
         );
-        container.read(srsRevisionProvider.notifier).state++;
+        container.read(srsChangeFeedProvider.notifier).debugEmit();
         await settle(tester);
         expect(start, findsOneWidget);
         expect(

@@ -207,7 +207,6 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
         _description.text,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       setState(() => _saved = _description.text.trim());
       FushiToast.show(
         msg: t.srs_note_types_saved,

@@ -31,13 +31,7 @@ Future<bool> confirmAndRestoreBuiltinTemplates(
     icon: FushiIcons.refresh,
   );
   if (!ok || !context.mounted) return false;
-  // 提示条的撤销可能在页面关掉之后才按：刷新信号走容器，不依赖页面的 WidgetRef。
-  final ProviderContainer container = ProviderScope.containerOf(
-    context,
-    listen: false,
-  );
   final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(context);
-  void bump() => container.read(srsRevisionProvider.notifier).state++;
 
   final SrsBuiltinTemplateRestore? restore = await store
       .restoreBuiltinTemplates(noteTypeId);
@@ -45,7 +39,6 @@ Future<bool> confirmAndRestoreBuiltinTemplates(
     FushiToast.show(msg: t.srs_note_types_builtin_restore_unchanged);
     return false;
   }
-  bump();
   onChanged();
   messenger?.showSnackBar(
     FushiSnackBar(
@@ -62,7 +55,6 @@ Future<bool> confirmAndRestoreBuiltinTemplates(
                   severity: ToastSeverity.warning,
                 );
               }
-              bump();
               onChanged();
             }),
       ),

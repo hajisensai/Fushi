@@ -1082,7 +1082,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 已是最新，不必整块重载）。
   Future<void> _afterWrite({bool rerender = true}) async {
     if (!mounted) return;
-    bumpSrsRevision(ref);
     _revision++;
     _detailRevision.value = _revision;
     await _refresh();
@@ -1589,7 +1588,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       } else {
         FushiToast.show(msg: doneMessage ?? t.srs_browse_done(n: out.changed));
       }
-      bumpSrsRevision(ref);
       _revision++;
       // 原生会话按 id 重读这次写过的行（增量），再按同样的条件重算。
       await _refresh();

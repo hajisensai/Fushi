@@ -85,7 +85,7 @@ void main() {
       }),
       back: listening.back,
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
 
     Future<void> openVisual(String templateId, String shot) async {
       unawaited(
@@ -174,7 +174,7 @@ void main() {
     for (final SrsCardCacheRow c in await store.cardsOfNote(noteId)) {
       if (c.templateId != newId) await store.setSuspended(c.id, true);
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsChangeFeedProvider.notifier).debugEmit();
     unawaited(
       appModel.navigatorKey.currentState!.push(
         MaterialPageRoute<void>(

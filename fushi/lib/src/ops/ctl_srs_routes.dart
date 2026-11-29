@@ -1,7 +1,7 @@
 /// 复习（SRS）控制通道路由的 app 侧装配。路由本体（牌组 / 笔记查询、统计、sync v2 冲突、重复笔记
 /// 合并、批量改笔记）在 engine `packages/fushi_engine/lib/srs/srs_ctl_routes.dart`，与无头服务端共用
 /// 同一份；这里只接 app 独有的三样：页面在用的那个 store（`srsStoreProvider`，当前 profile）、模块门
-/// （[ModuleId.srs]）、写后让打开着的复习页面重读（`bumpSrsRevision`）。CLI 侧命令见
+/// （[ModuleId.srs]）、写后打开着的复习页面自己重读（库发变更事件）。CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/srs_commands.dart`（组 `srs`）。
 ///
 /// 云同步（书 / 进度）中途的冲突不在这里：见 `ctl_data_routes.dart` 的
@@ -29,12 +29,11 @@ import 'package:fushi/src/srs/srs_retained_copy.dart' show srsLibraryDirOf;
 
 export 'package:fushi_engine/srs/srs_ctl_routes.dart' show kSrsCtlRoot;
 
-/// 路由与撤销共用的依赖：store、模块门、写后通知界面刷新。测试注入假实现。
+/// 路由与撤销共用的依赖：store、模块门。测试注入假实现。写后不用通知界面——库自己发变更事件。
 class SrsCtlDeps {
   const SrsCtlDeps({
     required this.store,
     required this.moduleEnabled,
-    required this.changed,
     this.libraryDir,
   });
 
@@ -44,16 +43,12 @@ class SrsCtlDeps {
   /// 复习模块开着（[ModuleId.srs]）。
   final bool Function() moduleEnabled;
 
-  /// 写完后让打开着的复习页面重读（页面按钮写完也调同一个 `bumpSrsRevision`）。
-  final void Function() changed;
-
   /// 复习库所在目录（旧版本保留副本的路由按它）；主库没开好 = null。
   final String? Function()? libraryDir;
 
   factory SrsCtlDeps.of(OpContext context) => SrsCtlDeps(
     store: () => readSrsStore(context.ref),
     moduleEnabled: () => context.appModel.moduleEnabled(ModuleId.srs),
-    changed: () => bumpSrsRevision(context.ref),
     libraryDir: () => srsLibraryDirOf(context.appModel),
   );
 
@@ -62,7 +57,9 @@ class SrsCtlDeps {
   SrsCtlHost get host => SrsCtlHost(
     open: (String? profile) async =>
         SrsCtlTarget(await requireSrsCtlStore(this)),
-    changed: (SrsCtlTarget target) => changed(),
+    // engine 路由的写后钩子是给没有库事件订阅方的宿主（服务端的推送唤醒）留的；app 的界面与推送都订阅库的
+    // 变更流（`srsChangeFeedProvider`），这里没有要做的。
+    changed: (SrsCtlTarget target) {},
     libraryDir: libraryDir == null ? null : () => requireSrsCtlLibraryDir(this),
   );
 }

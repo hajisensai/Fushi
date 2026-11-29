@@ -332,6 +332,12 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   SrsRemoteRootIds? _roots;
 
   int _revision = 0;
+
+  /// 收到过主机的修订号（之后它再动才算变化）。
+  bool _seenRevision = false;
+
+  /// 发过几条变更事件（[_write] 据此判断这次写入报过没有）。
+  int _announced = 0;
   String _fingerprint = '';
   String _treeTag = '';
   bool _rwkvReady = false;
@@ -377,7 +383,18 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       }
     }
     _roots = e.roots ?? _roots;
+    // 主机的修订号动了（本会话的写入、或主机 / 别的设备在底下写了）：线上没有逐实体的变更清单，按「全变了」报。
+    final int? hostRevision = e.revision;
+    // 握手的那一包（[_collection] 刚认下）只立基线。
+    if (hostRevision != null &&
+        _seenRevision &&
+        hostRevision != _revision &&
+        !_changes.isClosed) {
+      _announced++;
+      _changes.add(const SrsStoreChange.everything(SrsChangeOrigin.remote));
+    }
     _revision = e.revision ?? _revision;
+    if (hostRevision != null) _seenRevision = true;
     _fingerprint = e.fingerprint ?? _fingerprint;
     _treeTag = e.treeTag ?? _treeTag;
     _rwkvReady = e.rwkvReady;
@@ -450,7 +467,14 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
         collection: _collection,
       );
     }
-    return _call(op, env, decode);
+    final int announced = _announced;
+    final T out = await _call(op, env, decode);
+    // 写成功了而信封里的修订号没动（或没带）：照样报一次，订阅方不靠主机的修订号口径。
+    if (_announced == announced && !_changes.isClosed) {
+      _announced++;
+      _changes.add(const SrsStoreChange.everything(SrsChangeOrigin.remote));
+    }
+    return out;
   }
 
   static void _ignore(Object? _) {}
@@ -531,6 +555,22 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   /// 主机上没有跨调用的事务：每个写操作在主机上各自独占执行。
   @override
   Future<T> runExclusive<T>(Future<T> Function() body) => body();
+
+  /// 远程库的变更流：回包信封里主机的修订号一动就发一条（[_absorb]），来源 [SrsChangeOrigin.remote]。
+  @override
+  Stream<SrsStoreChange> get changes => _changes.stream;
+  final StreamController<SrsStoreChange> _changes =
+      StreamController<SrsStoreChange>.broadcast();
+
+  /// 远程会话没有绑定变化：主机换了集合时按 `profile_changed` 报错重新握手（[_absorb]）。
+  @override
+  Stream<void> get bindingChanges => const Stream<void>.empty();
+
+  /// 变化随每个回包的信封来，没有要主动去认的。
+  @override
+  void checkForChanges({
+    SrsChangeOrigin unattributed = SrsChangeOrigin.external,
+  }) {}
 
   @override
   bool instantActiveFor(SrsDeckTree tree, String deckId) =>

@@ -174,7 +174,6 @@ Future<bool> showSrsMigrateToFushiCardFlow(
   }
   try {
     final int n = await store.migrateLegacyLapis(from.id, noteIds: ids);
-    container.read(srsRevisionProvider.notifier).state++;
     FushiToast.show(
       msg: t.srs_migrate_fushi_done(n: n),
       severity: ToastSeverity.success,
