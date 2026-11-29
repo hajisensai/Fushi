@@ -226,8 +226,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'episode key of the metadata work (database)',
   '../packages/fushi_engine/lib/media/video/video_book_repository.dart#VideoPathIndex._byPath':
       'file path',
-  '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.entities':
-      'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.edits':
       'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_NoteTypeCache.byId':

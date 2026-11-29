@@ -625,7 +625,7 @@ void main() {
         'POST',
         Uri.parse('http://host/api/srs/remote2/call'),
         body: jsonEncode(<String, Object?>{
-          'g': 4,
+          'g': 5,
           'op': 'hello',
           'profile': kJa,
         }),
@@ -650,7 +650,7 @@ Future<Map<String, Object?>> _call(
     shelf.Request(
       'POST',
       Uri.parse('http://host/api/srs/remote2/call'),
-      body: jsonEncode(<String, Object?>{'g': 4, ...body}),
+      body: jsonEncode(<String, Object?>{'g': 5, ...body}),
     ),
     'POST',
     '/api/srs/remote2/call',
