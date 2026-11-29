@@ -90,15 +90,33 @@ void main() {
         'function _fushiPostCallHandler(handlerName, callHandlerID, argsJson)',
       );
       expect(post, contains("body['_fushiBridgeToken'] = _fushiBridgeToken;"));
-      expect(post, contains('window.chrome.webview.postMessage('));
-      // The ONLY direct callHandler post is the token helper; the lock request
-      // itself is the one other postMessage, and it carries no handler args.
+      expect(post, contains("_fushiPostMessage('callHandler', body);"));
+      // chrome.webview.postMessage is captured once at injection (closure-safe
+      // callHandler, see inappwebview_bridge_closure_safe_test.dart) and only
+      // _fushiPostMessage calls it; it is never looked up at call time.
       expect(
-        'window.chrome.webview.postMessage('.allMatches(js).length,
-        2,
+        js,
+        contains(
+          '_fushiPost = _bind.call(_fushiWebView.postMessage, _fushiWebView);',
+        ),
+      );
+      expect(js, isNot(contains('window.chrome.webview.postMessage(')));
+      expect(
+        '_fushiPost('.allMatches(js).length,
+        1,
+        reason: 'only _fushiPostMessage may post to native',
+      );
+      // The ONLY callHandler post is the token helper; the lock request itself
+      // is the one other post, and it carries no handler args.
+      expect(
+        '_fushiPostMessage('.allMatches(js).length,
+        3,
         reason: 'every JS->native post must go through _fushiPostCallHandler',
       );
-      expect(js, contains("'name': ')JS\" + FUSHI_BRIDGE_LOCK_HANDLER_NAME"));
+      expect(
+        js,
+        contains("_fushiPostMessage(')JS\" + FUSHI_BRIDGE_LOCK_HANDLER_NAME"),
+      );
       // Only the top frame may lock, once per document.
       expect(js, contains('isTop = (window.top === window);'));
       expect(js, contains('if (!isTop || _fushiLockState !== 0) {'));
@@ -108,8 +126,8 @@ void main() {
       expect(
         js,
         contains(
-          '_fushiQueue.push([handlerName, _callHandlerID, '
-          'argsJson]);',
+          '_fushiQueue[_fushiQueueLength++] = [handlerName, _callHandlerID, '
+          'argsJson];',
         ),
       );
       final String finish = _functionBody(

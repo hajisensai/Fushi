@@ -960,8 +960,12 @@ namespace flutter_inappwebview_plugin
           if (channelDelegate && plugin && plugin->inAppWebViewManager && succeededOrLog(args->GetDeferral(&deferral))) {
             plugin->inAppWebViewManager->windowAutoincrementId++;
             int64_t windowId = plugin->inAppWebViewManager->windowAutoincrementId;
+            // The manager entry owns the deferral (NewWindowRequestedArgs completes it exactly
+            // once); this WebView remembers the id so ~InAppWebView can complete a request the
+            // app accepted (onCreateWindow -> true) but never opened a window WebView for.
             auto newWindowRequestedArgs = std::make_unique<NewWindowRequestedArgs>(args, deferral);
             plugin->inAppWebViewManager->windowWebViews.insert({ windowId, std::move(newWindowRequestedArgs) });
+            trackPendingNewWindow(windowId);
 
             wil::unique_cotaskmem_string uri = nullptr;
             std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
@@ -986,20 +990,17 @@ namespace flutter_inappwebview_plugin
               std::move(windowFeatures));
 
             auto callback = std::make_unique<WebViewChannelDelegate::CreateWindowCallback>();
-            auto defaultBehaviour = [this, windowId, urlRequest, deferral, args, alive](const std::optional<const bool> handledByClient)
+            auto defaultBehaviour = [this, windowId, urlRequest, alive](const std::optional<const bool> handledByClient)
               {
                 if (!*alive) {
-                  failedLog(deferral->Complete());
+                  // ~InAppWebView already completed (and erased) this request, or the manager
+                  // that owned it is gone and its entry completed itself.
                   return;
                 }
-                if (plugin && plugin->inAppWebViewManager && map_contains(plugin->inAppWebViewManager->windowWebViews, windowId)) {
-                  plugin->inAppWebViewManager->windowWebViews.erase(windowId);
-                }
                 loadUrl(urlRequest);
-                failedLog(args->put_Handled(TRUE));
-                failedLog(deferral->Complete());
+                completePendingNewWindow(windowId);
               };
-            callback->nonNullSuccess = [this, deferral, args](const bool handledByClient)
+            callback->nonNullSuccess = [](const bool handledByClient)
               {
                 return !handledByClient;
               };
@@ -2652,12 +2653,45 @@ namespace flutter_inappwebview_plugin
     return false;
   }
 
+  void InAppWebView::trackPendingNewWindow(const int64_t windowId)
+  {
+    // Drop ids the manager no longer holds (window created, or default behaviour ran) so the
+    // list only grows with requests that are really still pending.
+    if (plugin && plugin->inAppWebViewManager) {
+      const auto& pending = plugin->inAppWebViewManager->windowWebViews;
+      pendingNewWindowIds_.erase(std::remove_if(pendingNewWindowIds_.begin(), pendingNewWindowIds_.end(),
+        [&pending](const int64_t id) { return !map_contains(pending, id); }), pendingNewWindowIds_.end());
+    }
+    pendingNewWindowIds_.push_back(windowId);
+  }
+
+  void InAppWebView::completePendingNewWindow(const int64_t windowId)
+  {
+    if (!plugin || !plugin->inAppWebViewManager) {
+      return;
+    }
+    auto& pending = plugin->inAppWebViewManager->windowWebViews;
+    auto entry = pending.find(windowId);
+    if (entry == pending.end()) {
+      return;
+    }
+    entry->second->complete(nullptr);
+    pending.erase(entry);
+  }
+
   InAppWebView::~InAppWebView()
   {
     debugLog("dealloc InAppWebView");
     // TODO-931: 先翻存活标志，让任何仍在 Dart 桥途中的 WebResourceRequested deferral 回调走
     // dead 分支（仅 Complete 在途 deferral，不再触碰已析构的 this/channelDelegate/args）。
     *alive_ = false;
+    // NewWindowRequested 的 deferral：Dart onCreateWindow 回 true（已处理）却始终没建对应 windowId
+    // 的窗口 WebView 时，manager 里的条目与 deferral 会一直挂着。打开方销毁即把仍挂着的请求按
+    // 「已处理、无新窗口」完成并删掉（Fushi patch，PATCHES.md）。
+    for (const int64_t windowId : pendingNewWindowIds_) {
+      completePendingNewWindow(windowId);
+    }
+    pendingNewWindowIds_.clear();
     // 注销所有 WebView2 事件 handler，阻止析构开始后引擎再投递事件触发已析构对象的回调
     // （TODO-964：与 TODO-931 同一 UAF 模式，把范式推广到全部裸 [this] handler）。
     if (webView) {

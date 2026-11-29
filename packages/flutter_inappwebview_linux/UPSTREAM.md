@@ -104,6 +104,30 @@
 - 未锁定时行为不变（`_fushiLockBridge` 这个名字除外：它不再分发到 Dart）。
 - 守卫：`fushi/test/build/inappwebview_bridge_lock_apple_linux_guard_test.dart`。
 
+### callHandler 闭包安全（2026-11-29）
+
+App 用每个 WebView 各自的秘密 handler 名调敏感 handler，调用方是文档解析时就抓好的
+`callHandler` 引用；之后同一 realm 里还会跑不可信脚本（导入的 Anki 卡片模板、EPUB 脚本）。不变式：
+桥脚本跑过之后，后来的页面脚本不管 hook 什么，都看不到也改不了这类调用的 handler 名、参数、
+桥锁令牌和 `_bridgeSecret`。
+
+- `plugin_scripts_js/javascript_bridge_js.h`：桥 IIFE 改 strict；注入时抓好
+  `Function.prototype.call` / `bind`（uncurry，调用期不查 `.call`）、`Object.create`、
+  `JSON.stringify`、`Promise.prototype.then`，`callHandler` 这个 message handler 的 `postMessage`
+  直接 `bind` 到 handler 上。上游的 `_postMessage.call = Function.prototype.call` 是给捕获的函数挂
+  自有属性，页面经 `webkit.messageHandlers.callHandler.postMessage.call` 就能改掉，已删
+  （顺带也不再改写页面的 `Array.prototype.slice.call` / `Promise.prototype.then.call`）。
+- 消息体是 `Object.create(null)` 逐键赋值（不触发 `Object.prototype` setter），参数由
+  `_fushiArgsJson` 逐个序列化（输出与原 `JSON.stringify(slice(arguments, 1))` 相同，不走
+  `Array.prototype`、继承下标和内置原型上的 `toJSON`，规则见 Windows fork 的 PATCHES.md）。
+- 锁请求的 reply promise 先定义自有 `constructor = undefined` 再用抓好的 `then`：`then` 不再去读
+  页面可改的 `Promise.prototype.constructor` / `Symbol.species`。普通调用仍把原生 reply promise
+  原样交给调用方（回包本来就不在保密范围内）。令牌经原生 reply promise 直接进闭包，不经页面可达的状态。
+- 锁语义不变。`_windowId` 仍在调用时读 `window._flutter_inappwebview_windowId`（上游如此，不是
+  调用内容）。未在 WPE 上实机验证 null 原型消息体的序列化（WebKit 的消息序列化只读自有属性）。
+- 守卫：`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`（node 里跑真实脚本，假
+  `webkit.messageHandlers` + with_reply promise）。
+
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回

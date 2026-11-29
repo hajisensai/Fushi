@@ -57,3 +57,56 @@ the manga reader WebView (`MangaFushiPage._buildWebViewSurface`). The dead
 native class-name branch in `InAppWebView.swift` is left untouched (with
 `doNotBlockGesture` there is no delaying recognizer for it to find).
 Guard: `fushi/test/media/manga/manga_webview_gesture_policy_test.dart`.
+
+## Closure-safe `callHandler` (2026-11-29)
+
+Applies to `ios/Classes/PluginScriptsJS/JavaScriptBridgeJS.swift` here and to
+the identical `macos/Classes/PluginScriptsJS/JavaScriptBridgeJS.swift` in the
+`flutter_inappwebview_macos-1.1.2` overlay (keep both byte-identical).
+
+The app calls sensitive JS handlers under per-WebView secret names through a
+`callHandler` reference captured at document parse time, while untrusted page
+scripts (imported Anki card templates, EPUB scripts) run later in the same
+realm. Invariant: once the bridge script has run, no later page script can
+observe or alter the handler name, the arguments or the bridge-lock token of
+such a call.
+
+- The bridge IIFE is strict. Captured when it runs: `Function.prototype.call`
+  / `bind` (uncurried), `Object.create`, `JSON.stringify`, `setTimeout` (bound
+  to `window`), `Promise`, and the original
+  `UserMessageHandler.prototype.postMessage` bound to
+  `webkit.messageHandlers.callHandler`. `callHandler` posts through that bound
+  function, so neither an own `postMessage` on the handler, nor a replaced
+  prototype method, nor a replaced `window.webkit` is consulted.
+- Bodies are `Object.create(null)` objects filled by plain assignment (no
+  `Object.prototype` setters); arguments are serialized by `_fushiArgsJson`
+  (same JSON as before, no `Array.prototype` / inherited-index /
+  built-in-prototype `toJSON` lookups; rules in the Windows fork's
+  PATCHES.md).
+- The prototype wrapper that attaches the token to other plugin scripts'
+  posts (console, find, web message ports / listeners, ...) copies into a
+  null-prototype body and calls the original through the uncurried function:
+  upstream's `tokenBody[key] = ...` (Object.prototype setters) and
+  `_functionCall.call(...)` (a call-time `.call` lookup on
+  `Function.prototype.call`) exposed the token to page hooks. A page script
+  replacing the prototype method makes those plugin posts token-less
+  (dropped natively once locked) but never sees the token.
+- The lock reply is taken directly in the `{resolve, reject}` record native
+  resolves (`window.flutter_inappwebview[id].resolve(token|false)`) instead of
+  `promise.then(...)`, whose species lookup (`Promise.prototype.constructor`)
+  is page-reachable. Same resolved values; the token is held when the reply
+  script runs rather than one microtask later.
+
+Bridge-lock semantics are unchanged. Still page-reachable, by design: the
+reply path (`window.flutter_inappwebview[id]`), so a same-realm script can
+forge or observe replies, and one that is already running when the page asks
+for the lock can take the token from that reply. Lock before running
+untrusted same-realm scripts if the lock has to hold against them.
+`_windowId` is still read from `window._flutter_inappwebview_windowId` at
+call time (upstream).
+
+Not verified on a device here: WebKit serializing a null-prototype body like a
+plain object (its message serialization reads own properties). Guard (runs the
+real script of both overlays in node against a fake `webkit.messageHandlers`
+with prototype `postMessage`):
+`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`.

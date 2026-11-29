@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4895 条。点号进各自文件。
+> 共 4897 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5633](bugs/BUG-5633-windows-create-window-deferral-leak.md) | ✅ | ✅ | Windows：`onCreateWindow` 答「已处理」却不建窗时，NewWindowRequested 的 deferral 永不完成、窗口表项泄漏 |
+| [BUG-5632](bugs/BUG-5632-inappwebview-callhandler-leaks-to-page-hooks.md) | ✅ | ✅ | flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌 |
 | [BUG-5628](bugs/BUG-5628-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
 | [BUG-5627](bugs/BUG-5627-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
 | [BUG-5626](bugs/BUG-5626-srs-card-links-open-without-gesture.md) | ✅ | ✅ | 卡面里模板脚本合成的 `a.click()` 不经用户操作就打开外链 / 跳来源 / 查词 |

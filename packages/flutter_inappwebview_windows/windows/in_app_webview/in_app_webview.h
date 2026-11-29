@@ -269,6 +269,11 @@ namespace flutter_inappwebview_plugin
     std::string bridgeLockToken_;
     std::wstring bridgeLockSource_;
     void handleBridgeLockRequest(const std::wstring& source, int64_t callHandlerID);
+    // NewWindowRequested ids this WebView handed to Dart whose window WebView may still be
+    // pending in InAppWebViewManager::windowWebViews; ~InAppWebView completes the leftovers.
+    std::vector<int64_t> pendingNewWindowIds_;
+    void trackPendingNewWindow(const int64_t windowId);
+    void completePendingNewWindow(const int64_t windowId);
     bool isBridgeMessageAuthorized(const std::wstring& source, const std::string* token) const;
     // 对象存活标志：所有跨 Dart 桥异步回来的 WebResourceRequested deferral 回调都捕获它的
     // 拷贝，回调入口先解引用判断本对象是否仍存活。析构里翻成 false，使迟到回调不再触碰

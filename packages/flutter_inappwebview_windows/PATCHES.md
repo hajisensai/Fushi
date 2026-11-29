@@ -212,3 +212,92 @@ verified at runtime on this machine.
   defaults to `false`) are never muted.
 - Guards: `fushi/test/widgets/inappwebview_windows_native_guards_test.dart` and
   `fushi/test/media/video/web_video_shared_cookie_jar_test.dart`.
+
+## Closure-safe `callHandler` (2026-11-29)
+
+The app registers sensitive JS handlers under per-WebView secret names and
+calls them through a `callHandler` reference it captured (bound to
+`window.flutter_inappwebview`) at document parse time, while untrusted page
+scripts (imported Anki card templates, EPUB scripts) run later in the same
+realm. Invariant: once the bridge script has run, no later page script can
+observe or alter the handler name, the arguments or the bridge-lock token of
+such a call, whatever page-reachable primitive it hooks.
+
+`windows/plugin_scripts_js/javascript_bridge_js.h` (same core on every
+platform):
+
+- The bridge IIFE is strict (no `.caller` / `.arguments` on its functions).
+- Every primitive a call touches is captured when the script runs:
+  `Function.prototype.call` / `bind` (methods are uncurried,
+  `_uncurry(f)(self, a) === f.call(self, a)`, so nothing looks up `.call` /
+  `.apply` / `.bind` at call time), `Object.create`, `JSON.stringify`,
+  `setTimeout` (bound to `window`), `Promise`, and
+  `chrome.webview.postMessage` bound to `chrome.webview`.
+- Message objects (`{name, body}`, the body, the lock request) are
+  `Object.create(null)` objects filled by plain assignment: no
+  `Object.prototype` setters fire and the native JSON serializer finds no
+  inherited `toJSON`. Key order (and so the JSON) is unchanged.
+- The arguments are serialized element-wise by `_fushiArgsJson`, which
+  produces exactly what `JSON.stringify(Array.prototype.slice.call(arguments, 1))`
+  produced (checked against V8's `JSON.stringify` for primitives, nested
+  objects / arrays, holes, `undefined` / functions / symbols, wrappers, `Date`,
+  own and class `toJSON`, cycles, BigInt) without any page-reachable lookup:
+  no `Array.prototype` methods, inherited array indices are skipped (own
+  elements only), and a `toJSON` a page script adds to a built-in prototype
+  (`Object.prototype`, `Array.prototype`, `Date.prototype`, typed arrays, ...,
+  captured at injection) is ignored; `Date` keeps its standard `toJSON`,
+  re-implemented on the captured `getTime` / `toISOString`.
+- The lock queue is a null-prototype object; internal dispatch only calls
+  closure functions. `bridge._fushiLockResult` stays a public property (native
+  calls it).
+- If `chrome.webview` is missing when the script runs, `callHandler` throws a
+  `TypeError` (upstream threw one on the call-time lookup); the lock request
+  resolves `false`, as before.
+
+Bridge-lock semantics (`_fushiLockBridge`, above) are unchanged.
+
+Still page-reachable, by design: the reply path. `bridge[id] = {resolve,
+reject}` and `bridge._fushiLockResult` are properties native resolves through
+`ExecuteScript`, so a same-realm script can forge or observe replies, and a
+script that is already running when the page asks for the lock can take the
+lock token from the `_fushiLockResult` reply (by replacing it or
+`window.flutter_inappwebview`). Lock before running untrusted same-realm
+scripts if the lock has to hold against them (the dictionary popup locks
+before its sandboxed iframes exist, and they are cross-origin anyway).
+
+Not verified natively here (no WebView2 runtime in the test): that WebView2
+serializes a null-prototype object like a plain one (it uses V8's internal
+JSON serializer, which reads own properties). Guard (executes the real script
+in node against a fake `chrome.webview`, with every hook above installed):
+`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`.
+
+## `NewWindowRequested` deferral is always completed (2026-11-29)
+
+Upstream stored each `NewWindowRequested` event (args + deferral) in
+`InAppWebViewManager::windowWebViews[windowId]` and completed it either in the
+opener's default behaviour (Dart `onCreateWindow` returned `false` / failed) or
+when the app created an `InAppWebView` with that `windowId`. When Dart returned
+`true` (handled) but never created the window WebView, nothing completed the
+deferral and the entry leaked for the manager's lifetime; WebView2 kept the
+`window.open` pending.
+
+- `windows/types/new_window_requested_args.{h,cpp}`: the entry owns the
+  deferral. `complete(newWindow)` sets `NewWindow` (when given) and
+  `Handled = TRUE`, completes the deferral and drops it (later calls are
+  no-ops); the destructor calls `complete(nullptr)`, so an entry erased or
+  cleared while still pending (manager teardown, `prepareForProcessExit`)
+  cancels the window instead of leaving WebView2 waiting.
+- `windows/in_app_webview/in_app_webview.{h,cpp}`: the opener remembers the
+  ids it handed out (`pendingNewWindowIds_`, pruned of ids the manager no
+  longer holds on every new request). `~InAppWebView` completes and erases the
+  ones still pending (handled, no window). The default behaviour now loads the
+  URL and completes through the entry (`completePendingNewWindow`); its
+  lambdas no longer capture the deferral / args, and the dead-object branch
+  has nothing left to complete (the destructor or the entry already did).
+- `windows/in_app_webview/in_app_webview_manager.cpp` (`createInAppWebView`
+  with a `windowId`): unchanged flow, now `entry->complete(webView)` then
+  erase.
+
+Trade-off: a window WebView the app creates for a `windowId` after its opener
+was destroyed is no longer attached to the (already cancelled) request; it is
+created as a plain WebView. Not compiled or run here.
