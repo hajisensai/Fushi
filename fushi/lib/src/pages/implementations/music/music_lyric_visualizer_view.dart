@@ -141,6 +141,54 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   static VideoFrameTimingProbe _startFrameProbe(LyricVisualizerMode mode) =>
       VideoFrameTimingProbe(label: 'music-visualizer:${mode.name}')..start();
 
+  /// 为当前之外的样式在后台预备的东西（如绘光的字形图集）各自的释放回调，及其输入键。
+  List<VoidCallback> _prewarmed = const <VoidCallback>[];
+  Object? _prewarmKey;
+
+  /// 输入（样式 / 歌词 / 标题 / 字体）变了就在这一帧之后重新预备：先让本帧切进来的样式接手
+  /// 预建物，再按新输入预备、放掉不再需要的（输入没变的样式返回同一个回调，原样保留）。
+  /// [c] 为 null（没有同步歌词）时全部放掉。
+  void _schedulePrewarm(LyricVisualizerContext? c, TextStyle base) {
+    final LyricVisualizerTheme? theme = c?.theme;
+    final List<String>? fallback = base.fontFamilyFallback;
+    final Object? key = c == null
+        ? null
+        : Object.hash(
+            widget.mode,
+            identityHashCode(c.runtime),
+            c.title,
+            c.artist,
+            c.album,
+            theme?.fontFamily,
+            theme?.fontWeight,
+            base.fontFamily,
+            base.fontWeight,
+            fallback == null ? null : Object.hashAll(fallback),
+          );
+    if (key == _prewarmKey) return;
+    _prewarmKey = key;
+    final LyricVisualizerMode current = widget.mode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || key != _prewarmKey) return;
+      final List<VoidCallback> next = <VoidCallback>[
+        if (c != null)
+          for (final LyricVisualizerEntry e in lyricVisualizerRegistry.values)
+            if (e.mode != current && e.prewarm != null) e.prewarm!(c, base),
+      ];
+      for (final VoidCallback old in _prewarmed) {
+        if (!next.contains(old)) old();
+      }
+      _prewarmed = next;
+    });
+  }
+
+  void _releasePrewarmed() {
+    for (final VoidCallback release in _prewarmed) {
+      release();
+    }
+    _prewarmed = const <VoidCallback>[];
+  }
+
   LyricVisualizerRuntime _runtimeFor(LyricTimeline t) {
     if (!identical(_runtimeOf, t) || _runtime == null) {
       _runtimeOf = t;
@@ -204,6 +252,8 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void dispose() {
     _frameProbe.stop();
+    _prewarmKey = null;
+    _releasePrewarmed();
     widget.aiTheme?.removeListener(_onAiTheme);
     _hoverHide?.cancel();
     _focus.dispose();
@@ -237,6 +287,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
         timeline != null && timeline.isSynced && timeline.lines.isNotEmpty;
     Widget body;
     if (!hasLyrics) {
+      _schedulePrewarm(null, DefaultTextStyle.of(context).style);
       body = _NoSyncedLyrics(
         title: widget.title,
         artist: widget.artist,
@@ -272,6 +323,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
           ? _lastContext!
           : fresh;
       _lastContext = c;
+      _schedulePrewarm(c, DefaultTextStyle.of(context).style);
       // 背景层（folia 背景独立组合）：样式按参数请求，宿主画在样式下面。
       final LyricVisualizerBackgroundRequest backgroundRequest = entry
           .backgroundFor(tuning);

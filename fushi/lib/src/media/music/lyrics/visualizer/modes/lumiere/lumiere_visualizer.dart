@@ -272,6 +272,17 @@ final LyricVisualizerEntry lumiereVisualizerEntry = LyricVisualizerEntry(
   background: (LyricVisualizerTuning _) =>
       LyricVisualizerBackgroundRequest.selected,
   sharedSubtitle: true,
+  // 切进绘光的首帧重活是同步建字形图集：宿主进歌词页时先在后台建好，切过来直接接手。
+  prewarm: (LyricVisualizerContext c, TextStyle base) =>
+      LumiereGlyphPrewarm.start(
+        lumiereSceneChars(
+          c.runtime,
+          title: c.title,
+          artist: c.artist,
+          album: c.album,
+        ),
+        LumiereGlyphStyle.of(c.applyThemeFont(base)),
+      ),
   builder: (LyricVisualizerContext c) => LumiereVisualizer(context: c),
 );
 

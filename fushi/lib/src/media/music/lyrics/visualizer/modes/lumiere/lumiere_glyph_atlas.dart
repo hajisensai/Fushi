@@ -510,7 +510,11 @@ class _GlyphRun {
 class LumiereGlyphs {
   LumiereGlyphs(Iterable<String> chars, LumiereGlyphStyle style)
     : chars = LumiereGlyphAtlases.uniqueChars(chars) {
-    _current = LumiereGlyphAtlases.build(this.chars, style);
+    // 宿主进歌词页时已在后台预建好同一套字的最低一档（[LumiereGlyphPrewarm]）就直接接过来，
+    // 切进绘光不再在 UI 线程上同步排字 / 光栅化；没有（或字表 / 字体对不上）才同步建。
+    _current =
+        LumiereGlyphPrewarm.take(this.chars, style) ??
+        LumiereGlyphAtlases.build(this.chars, style);
   }
 
   final List<String> chars;
@@ -657,4 +661,132 @@ class LumiereGlyphs {
 
 class _Changed extends ChangeNotifier {
   void fire() => notifyListeners();
+}
+
+/// 进程内一份预建的最低一档图集：宿主打开歌词页时（当前不是绘光）在后台分片排字、异步光栅化，
+/// 用户切进绘光时 [LumiereGlyphs] 用 [take] 原样接过去，切入那一帧不再同步建图集（含整个进程第一次
+/// 排这些字时 DirectWrite 冷加载字体的开销）。同一时刻只留一份；字表或字体变了就作废重建。
+/// 画出来的图集与同步 [LumiereGlyphAtlases.build] 逐像素相同（同一套排字代码、同一 em）。
+class LumiereGlyphPrewarm {
+  LumiereGlyphPrewarm._(this.chars, this.style);
+
+  final List<String> chars;
+  final LumiereGlyphStyle style;
+  LumiereGlyphAtlases? _ready;
+
+  /// 每作废一次加一：在建的任务看到代数变了就放弃。
+  int _generation = 0;
+  Future<void>? _job;
+
+  static LumiereGlyphPrewarm? _slot;
+  static bool _listening = false;
+
+  /// 当前预建（测试用）。
+  @visibleForTesting
+  static LumiereGlyphPrewarm? get debugSlot => _slot;
+
+  /// 已建好可接手。
+  bool get isReady => _ready != null;
+
+  /// 后台任务落定（测试用）。
+  @visibleForTesting
+  Future<void> get settled async => _job;
+
+  /// 为 [rawChars]（整首歌的字，可含重复 / 空白）+ [style] 预建；同字表同字体已在建 / 已建好时沿用。
+  /// 返回的回调放掉这份预建（已被 [take] 接走则什么都不做）；同一份预建返回的回调彼此 `==`。
+  static VoidCallback start(
+    Iterable<String> rawChars,
+    LumiereGlyphStyle style,
+  ) {
+    final List<String> chars = LumiereGlyphAtlases.uniqueChars(rawChars);
+    final LumiereGlyphPrewarm? existing = _slot;
+    if (existing != null && existing._matches(chars, style)) {
+      return existing.release;
+    }
+    existing?._invalidate();
+    final LumiereGlyphPrewarm p = _slot = LumiereGlyphPrewarm._(chars, style);
+    _listen(true);
+    p._run();
+    return p.release;
+  }
+
+  /// [LumiereGlyphs] 建场景时调用：有同字表同字体、已建好的就交出所有权（之后由场景释放）。
+  /// 对得上但还没建好的作废掉（场景自己同步建了，留着只占显存）。
+  static LumiereGlyphAtlases? take(
+    List<String> chars,
+    LumiereGlyphStyle style,
+  ) {
+    final LumiereGlyphPrewarm? p = _slot;
+    if (p == null || !p._matches(chars, style)) return null;
+    final LumiereGlyphAtlases? ready = p._ready;
+    p._ready = null;
+    p.release();
+    return ready;
+  }
+
+  /// 放掉这份预建。
+  void release() {
+    if (!identical(_slot, this)) return;
+    _invalidate();
+    _slot = null;
+    _listen(false);
+  }
+
+  bool _matches(List<String> c, LumiereGlyphStyle s) =>
+      s == style && listEquals(c, chars);
+
+  void _run() {
+    final int gen = _generation;
+    bool stale() => gen != _generation;
+    _job =
+        Future<void>(() async {
+          final LumiereGlyphAtlases? next = await LumiereGlyphAtlases.rasterize(
+            chars,
+            style,
+            cancelled: stale,
+          );
+          if (next == null) return;
+          if (stale()) {
+            next.dispose();
+            return;
+          }
+          _ready = next;
+        }).catchError((Object error, StackTrace stack) {
+          // 预建失败不影响功能：切进绘光时照常同步建。
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'lumiere glyph atlas',
+              context: ErrorDescription('while prewarming the glyph atlas'),
+            ),
+          );
+        });
+  }
+
+  void _invalidate() {
+    _generation++;
+    _ready?.dispose();
+    _ready = null;
+  }
+
+  static void _listen(bool on) {
+    if (on == _listening) return;
+    _listening = on;
+    final Listenable fonts = PaintingBinding.instance.systemFonts;
+    if (on) {
+      fonts.addListener(_onSystemFontsChanged);
+    } else {
+      fonts.removeListener(_onSystemFontsChanged);
+    }
+  }
+
+  /// 自定义字体异步注册完：已建的可能是回落字体，同字表同字体重建一份。
+  static void _onSystemFontsChanged() {
+    final LumiereGlyphPrewarm? p = _slot;
+    if (p == null) return;
+    p
+      .._invalidate()
+      .._run();
+  }
 }

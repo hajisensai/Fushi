@@ -404,6 +404,20 @@ Float64List _seeded(String key, int count, int stride) {
 // 场景
 // ---------------------------------------------------------------------------
 
+/// 场景图集要的字：整首歌词 + 标题 / 歌手 / 专辑（宿主预建图集与建场景用同一份字表）。
+List<String> lumiereSceneChars(
+  LyricVisualizerRuntime runtime, {
+  String? title,
+  String? artist,
+  String? album,
+}) => <String>[
+  for (final LyricVisualizerLine l in runtime.lines)
+    for (final LyricVisualizerGlyph g in l.glyphs) g.text,
+  ...?title?.characters,
+  ...?artist?.characters,
+  ...?album?.characters,
+];
+
 class LumiereScene {
   LumiereScene({
     required this.runtime,
@@ -422,13 +436,10 @@ class LumiereScene {
            ),
        ] {
     program = compileLumiereProgram(lines, seed, seamless: seamless);
-    glyphs = LumiereGlyphs(<String>[
-      for (final LyricVisualizerLine l in runtime.lines)
-        for (final LyricVisualizerGlyph g in l.glyphs) g.text,
-      ...?title?.characters,
-      ...?artist?.characters,
-      ...?album?.characters,
-    ], glyphStyle);
+    glyphs = LumiereGlyphs(
+      lumiereSceneChars(runtime, title: title, artist: artist, album: album),
+      glyphStyle,
+    );
     _sprites = _buildSprites();
     _echoWords = _fragmentsOf(runtime.lines);
   }

@@ -369,6 +369,83 @@ void main() {
     });
   });
 
+  group('进歌词页预建', () {
+    const LumiereGlyphStyle a = LumiereGlyphStyle(fontFamily: 'A');
+    const List<String> song = <String>['夜', '空', ' ', '夜', '星'];
+
+    Future<List<Uint8List>> pixels(LumiereGlyphAtlases atlases) async =>
+        <Uint8List>[
+          for (final ui.Image s in atlases.levelFor(64).sheets)
+            (await s.toByteData())!.buffer.asUint8List(),
+        ];
+
+    test('预建好后建场景直接接手，与同步建逐像素相同；接走后槽清空', () async {
+      final VoidCallback release = LumiereGlyphPrewarm.start(song, a);
+      addTearDown(release);
+      final LumiereGlyphPrewarm slot = LumiereGlyphPrewarm.debugSlot!;
+      await slot.settled;
+      expect(slot.isReady, isTrue);
+
+      final LumiereGlyphs g = LumiereGlyphs(song, a);
+      addTearDown(g.dispose);
+      expect(LumiereGlyphPrewarm.debugSlot, isNull, reason: '所有权交给场景');
+      final LumiereGlyphAtlases sync = LumiereGlyphAtlases.build(g.chars, a);
+      addTearDown(sync.dispose);
+      expect(await pixels(g.current), await pixels(sync));
+      expect(g.current.advance('夜'), sync.advance('夜'));
+      release();
+      expect(g.current.levelFor(64).sheets.first.debugDisposed, isFalse);
+    });
+
+    test('同输入沿用同一份、回调相等；字表或字体对不上不接手；没建好就作废', () async {
+      final VoidCallback r1 = LumiereGlyphPrewarm.start(song, a);
+      final VoidCallback r2 = LumiereGlyphPrewarm.start(<String>[
+        '夜',
+        '空',
+        '星',
+      ], a);
+      expect(r1 == r2, isTrue);
+      await LumiereGlyphPrewarm.debugSlot!.settled;
+
+      final LumiereGlyphs other = LumiereGlyphs(<String>['月'], a);
+      addTearDown(other.dispose);
+      final LumiereGlyphs otherFont = LumiereGlyphs(
+        song,
+        const LumiereGlyphStyle(fontFamily: 'B'),
+      );
+      addTearDown(otherFont.dispose);
+      expect(LumiereGlyphPrewarm.debugSlot?.isReady, isTrue, reason: '对不上不动它');
+
+      // 换了歌：旧的作废，新的还没建好时建场景 → 作废、场景自己同步建。
+      final VoidCallback r3 = LumiereGlyphPrewarm.start(<String>['月'], a);
+      expect(r3 == r1, isFalse);
+      r1();
+      expect(LumiereGlyphPrewarm.debugSlot, isNotNull, reason: '旧回调放不掉新的');
+      final LumiereGlyphPrewarm pending = LumiereGlyphPrewarm.debugSlot!;
+      final LumiereGlyphs g = LumiereGlyphs(<String>['月'], a);
+      addTearDown(g.dispose);
+      expect(LumiereGlyphPrewarm.debugSlot, isNull);
+      await pending.settled;
+      expect(pending.isReady, isFalse, reason: '作废后建好的也不留');
+    });
+
+    test('字体注册表变了：同一份预建重画，宿主的回调仍放得掉', () async {
+      final VoidCallback release = LumiereGlyphPrewarm.start(song, a);
+      final LumiereGlyphPrewarm slot = LumiereGlyphPrewarm.debugSlot!;
+      await slot.settled;
+      await PaintingBinding.instance.handleSystemMessage(<String, Object?>{
+        'type': 'fontsChange',
+      });
+      expect(slot.isReady, isFalse, reason: '回落字体画的作废');
+      await slot.settled;
+      expect(slot.isReady, isTrue);
+      expect(identical(LumiereGlyphPrewarm.debugSlot, slot), isTrue);
+      release();
+      expect(LumiereGlyphPrewarm.debugSlot, isNull);
+      expect(slot.isReady, isFalse);
+    });
+  });
+
   group('绘光接字体', () {
     testWidgets('换字体不重建场景、只在后台换图集；字体注册表变了就重画图集', (WidgetTester tester) async {
       final FakeVisualizerClock clock = FakeVisualizerClock();
