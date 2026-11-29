@@ -215,12 +215,12 @@ void main() {
     test('单条：互联维度名本地化 + 友好原因；未知维度保留标签；原文行原样', () {
       final List<String> lines = syncFailureLines(<SyncFailure>[
         SyncFailure.of('tags live sync', SyncPeerUnreachableError()),
-        SyncFailure.of('aggregate live sync', const SocketException('x')),
+        SyncFailure.of('settings sync', const SocketException('x')),
         const SyncFailure.raw('books: raw'),
       ]);
       expect(lines, <String>[
         '${t.sync_peer_gap_dim_tags}: ${t.sync_err_peer_unreachable}',
-        'aggregate live sync: ${t.sync_err_network}',
+        'settings sync: ${t.sync_err_network}',
         'books: raw',
       ]);
     });
