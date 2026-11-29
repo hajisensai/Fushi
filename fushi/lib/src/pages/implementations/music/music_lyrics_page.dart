@@ -466,14 +466,16 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   Object? _error;
   int _offsetMs = 0;
 
-  /// 「查词时暂停」的记账（页内弹窗与副屏查词页各是一个持有者）。
-  late final PlaybackHoldSet _lookupHolds = PlaybackHoldSet(
-    CallbackPlaybackHoldTarget(
-      isPlaying: () => _engine.isPlaying,
-      pause: () => unawaited(_engine.pause()),
-      resume: () => unawaited(_engine.play()),
-    ),
-  );
+  /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
+  /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
+  PlaybackHoldSet get _lookupHolds => appModelNoUpdate.musicSession.holds;
+
+  /// 本页可能按着的来源：离页时只销账、不续播。
+  static const List<PlaybackHoldReason> _pageHoldReasons = <PlaybackHoldReason>[
+    PlaybackHoldReason.lookup,
+    PlaybackHoldReason.companionLookup,
+    PlaybackHoldReason.dialog,
+  ];
 
   /// 最近一次查词所在的行（制卡的句子 / 音频片段取它）。
   int? _lookupLine;
@@ -610,6 +612,11 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _companion.dispose();
     _lyricsExtras.dispose();
     _playbackRouteMark.dispose();
+    for (final PlaybackHoldReason reason in _pageHoldReasons) {
+      if (_lookupHolds.holds(reason)) {
+        _lookupHolds.release(reason, resume: false);
+      }
+    }
     _engine.removeListener(_onEngine);
     unawaited(_generatedSub?.cancel());
     unawaited(_autoSyncSub?.cancel());

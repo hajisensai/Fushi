@@ -30,6 +30,7 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// 一首播完算「听完」的容差。
@@ -265,7 +266,18 @@ class MusicSession extends ChangeNotifier {
   }
 
   bool _audioSessionSubscribed = false;
-  bool _resumeAfterInterruption = false;
+
+  /// 音乐全部「临时按住播放」的唯一记账：系统音频打断、歌词页查词 / 副屏查词 /
+  /// 对话框、桌面歌词查词共用这一份。按住期间用户自己播起来（观察到的「停 → 播」）
+  /// 就不再欠续播，之后用户再暂停，最后一个持有者放手也不替用户续播。
+  late final PlaybackHoldSet holds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => engine.isPlaying,
+      pause: () => engine.pause().ignore(),
+      resume: () => engine.play().ignore(),
+    ),
+    playback: engine,
+  );
 
   int? _playEventId;
   MusicPlayItem? _playEventItem;
@@ -325,27 +337,8 @@ class MusicSession extends ChangeNotifier {
     _subs.add(session.interruptionEventStream.listen(_onInterruption));
   }
 
-  void _onInterruption(AudioInterruptionEvent event) {
-    if (event.begin) {
-      switch (event.type) {
-        case AudioInterruptionType.duck:
-          return;
-        case AudioInterruptionType.pause:
-        case AudioInterruptionType.unknown:
-          if (engine.isPlaying) {
-            _resumeAfterInterruption =
-                event.type == AudioInterruptionType.pause;
-            unawaited(engine.pause());
-          }
-      }
-      return;
-    }
-    // 打断结束：只有系统表示可以恢复（暂时性打断，如来电挂断）才自动续播。
-    if (event.type == AudioInterruptionType.pause && _resumeAfterInterruption) {
-      unawaited(engine.play());
-    }
-    _resumeAfterInterruption = false;
-  }
+  void _onInterruption(AudioInterruptionEvent event) =>
+      applyAudioInterruption(holds, event);
 
   /// 音乐要开始出声：认领媒体会话，正在放的有声书暂停（不停会话，回去还能接着听）。
   void _onWillPlay() {
@@ -714,6 +707,7 @@ class MusicSession extends ChangeNotifier {
     appleMusicFavorites?.removeListener(notifyListeners);
     appleMusicFavorites?.dispose();
     engine.removeListener(_onEngineChanged);
+    holds.dispose();
     unawaited(_resumeChanges.close());
     queueFeeds.dispose();
     engine.dispose();

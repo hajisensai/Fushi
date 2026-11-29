@@ -3022,19 +3022,14 @@ class AppModel
     // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
     // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
     // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
-    final PlaybackHoldSet lookupHolds = PlaybackHoldSet(
-      CallbackPlaybackHoldTarget(
-        isPlaying: () => engine.isPlaying,
-        pause: () => engine.pause().ignore(),
-        resume: () => engine.play().ignore(),
-      ),
-      playback: engine,
-    );
+    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
+    final PlaybackHoldSet lookupHolds = session.holds;
     void lookupStarted() => lookupHolds.acquire(
-      PlaybackHoldReason.lookup,
+      PlaybackHoldReason.desktopLyricsLookup,
       pause: isDatabaseReady && prefsRepo.musicLyricsLookupPause,
     );
-    void lookupClosed() => lookupHolds.release(PlaybackHoldReason.lookup);
+    void lookupClosed() =>
+        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
     GlobalLookupController.instance.addHiddenListener(lookupClosed);
     FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
     // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。

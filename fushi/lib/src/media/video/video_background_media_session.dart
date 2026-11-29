@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
@@ -22,9 +23,11 @@ class VideoBackgroundMediaSession {
     required Future<FushiAudioHandler?> Function() handler,
     required VideoMediaSessionControls controls,
     required bool Function() fullNotification,
+    required PlaybackHoldSet holds,
     VideoAudioFocus? focus,
     DateTime Function()? now,
   }) : _seat = seat,
+       _holds = holds,
        _obtainHandler = handler,
        _controls = controls,
        _fullNotification = fullNotification,
@@ -32,6 +35,9 @@ class VideoBackgroundMediaSession {
        _now = now ?? DateTime.now;
 
   final MediaSessionSeat _seat;
+
+  /// 视频页的「临时按住播放」记账：系统音频打断与页内查词 / 进后台等同在一份里。
+  final PlaybackHoldSet _holds;
   final Future<FushiAudioHandler?> Function() _obtainHandler;
   final VideoMediaSessionControls _controls;
 
@@ -55,7 +61,6 @@ class VideoBackgroundMediaSession {
   /// [release] / 被抢 / 重新 engage 的，回来的那次不再推。
   int _generation = 0;
   VideoMediaSessionSnapshot? _lastPushed;
-  bool _resumeAfterInterruption = false;
 
   /// 视频此刻挂在系统媒体会话上（已认领、未让出、未被抢）。
   bool get engaged => _target != null;
@@ -155,7 +160,10 @@ class VideoBackgroundMediaSession {
     _target = null;
     _handler = null;
     _lastPushed = null;
-    _resumeAfterInterruption = false;
+    // 离开会话：打断事件再也收不到结束，它的按住只销账、不续播。
+    if (_holds.holds(PlaybackHoldReason.audioInterruption)) {
+      _holds.release(PlaybackHoldReason.audioInterruption, resume: false);
+    }
     // 被抢回调按「谁」登记在同一个位子上：只有正挂着的那一个才注销，已被新页面接手
     // 的旧实例离场时不能把新实例的回调一并摘掉。
     if (identical(_current, this)) _seat.onPreempted = null;
@@ -174,33 +182,13 @@ class VideoBackgroundMediaSession {
       MediaPlayIntent.toggle => !target.isPlaying,
     };
     // 用户在锁屏 / 耳机上亲手按过，打断结束时不再替他续播。
-    _resumeAfterInterruption = false;
+    _holds.surrender();
     unawaited(play ? target.play() : target.pause());
   }
 
   void _onInterruption(AudioInterruptionEvent event) {
-    final VideoMediaSessionTarget? target = _target;
-    if (target == null) return;
-    if (event.begin) {
-      switch (event.type) {
-        case AudioInterruptionType.duck:
-          // 被短暂压低（导航播报等）由系统降音量，不暂停。
-          return;
-        case AudioInterruptionType.pause:
-        case AudioInterruptionType.unknown:
-          if (target.isPlaying) {
-            _resumeAfterInterruption =
-                event.type == AudioInterruptionType.pause;
-            unawaited(target.pause());
-          }
-      }
-      return;
-    }
-    // 打断结束：只有系统表示可以恢复（暂时性打断，如来电挂断）才自动续播。
-    if (event.type == AudioInterruptionType.pause && _resumeAfterInterruption) {
-      unawaited(target.play());
-    }
-    _resumeAfterInterruption = false;
+    if (_target == null) return;
+    applyAudioInterruption(_holds, event);
   }
 
   /// 把卡片与播放态推给 audio_service。挂在视频控制器的每次 notify 上：卡片内容由

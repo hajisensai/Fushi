@@ -4656,6 +4656,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           },
           controls: VideoMediaSessionControls.of(audio),
           fullNotification: () => appModel.showMediaNotification,
+          holds: _playbackHolds,
         );
     unawaited(
       session.engage(

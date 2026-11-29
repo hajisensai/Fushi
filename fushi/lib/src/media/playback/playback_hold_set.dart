@@ -20,6 +20,7 @@
 /// 自动连播、遥控命令不是「按住」，不经本类。
 library;
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
 /// 谁在按住播放。
@@ -41,6 +42,14 @@ enum PlaybackHoldReason {
 
   /// 手机遥控在本机上开的查词（互联遥控页点字幕行）。
   remoteLookup,
+
+  /// 系统音频打断（来电、别的 app 抢走音频焦点）。系统表示可以恢复的打断结束时
+  /// `release(resume: true)`；系统没说能恢复的打断不欠续播。与查词等同在一份集合里：
+  /// 打断结束时查词还按着就不续播，最后一个放手的才续。
+  audioInterruption,
+
+  /// 桌面歌词上点词开的查词（音乐）。
+  desktopLyricsLookup,
 }
 
 /// 能被按住的播放。各媒体各写一个薄适配。
@@ -174,4 +183,34 @@ class PlaybackHoldSet {
   void dispose() {
     _playback?.removeListener(_onPlaybackChanged);
   }
+}
+
+/// 系统音频打断事件记进 [holds]（音乐会话与视频后台会话共用这一条映射）：
+///
+/// - 压低音量（导航播报等）由系统降音量，不暂停；
+/// - 暂时性打断（来电等，[AudioInterruptionType.pause]）：按住，结束时系统表示可以
+///   恢复才续播——仍有别的持有者按着就等它放手；
+/// - 系统没说能恢复的打断：暂停但不欠续播。
+void applyAudioInterruption(
+  PlaybackHoldSet holds,
+  AudioInterruptionEvent event,
+) {
+  if (event.begin) {
+    switch (event.type) {
+      case AudioInterruptionType.duck:
+        return;
+      case AudioInterruptionType.pause:
+        holds.acquire(PlaybackHoldReason.audioInterruption);
+      case AudioInterruptionType.unknown:
+        if (holds.acquire(PlaybackHoldReason.audioInterruption)) {
+          holds.surrender();
+        }
+    }
+    return;
+  }
+  if (!holds.holds(PlaybackHoldReason.audioInterruption)) return;
+  holds.release(
+    PlaybackHoldReason.audioInterruption,
+    resume: event.type == AudioInterruptionType.pause,
+  );
 }
