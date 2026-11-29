@@ -74,13 +74,15 @@ void main() {
 
     Future<void> setPref(String value) async {
       final FushiDatabase db = h.openDb();
-      await ServerPrefs(db).setRaw('backup_test_marker', value);
+      await (await ServerPrefs.open(db)).setRaw('backup_test_marker', value);
       await db.close();
     }
 
     Future<String?> getPref() async {
       final FushiDatabase db = h.openDb();
-      final String? v = await ServerPrefs(db).getRaw('backup_test_marker');
+      final String? v = await (await ServerPrefs.open(
+        db,
+      )).getRaw('backup_test_marker');
       await db.close();
       return v;
     }
@@ -379,7 +381,7 @@ void main() {
       ).copyWith(adminToken: 'tok');
       await config.save(configFile);
       dataDir = config.dataDir;
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final ServerPaths paths = ServerPaths(config.dataDir);
       await paths.ensureLayout();

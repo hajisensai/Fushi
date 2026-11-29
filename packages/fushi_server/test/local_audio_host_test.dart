@@ -42,8 +42,7 @@ void main() {
 
   /// 起一个「进程」：新的偏好缓存（从 DB 预热）+ 新的 host，模拟重启。
   Future<({HeadlessHost host, LocalLibraryHostService svc})> boot() async {
-    final ServerPrefs prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final HeadlessHost host = HeadlessHost(
       srsRwkvHttpClient: noNetworkHttpClient,

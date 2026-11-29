@@ -144,8 +144,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('server_anki_landing_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
     helper = _FakeHelper();
     session = AnkiSyncSession(
       root: () async => Directory(p.join(tmp.path, 'support', 'anki_sync')),
@@ -294,8 +293,7 @@ void main() {
 
   test('设置存在服务端偏好表里，重建实例后还在', () async {
     await anki.saveSettings(anki.settings.copyWith(tags: 'mine server'));
-    final ServerPrefs again = ServerPrefs(db);
-    await again.warmUp();
+    final ServerPrefs again = await ServerPrefs.open(db);
     final ServerAnkiLanding reloaded = ServerAnkiLanding(
       prefs: again,
       db: db,

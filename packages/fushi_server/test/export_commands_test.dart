@@ -54,7 +54,7 @@ void main() {
       0,
       ...List<int>.filled(84, 0),
     ]);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     await prefs.setPref(
       LocalAudioLibraryStore.entriesPrefKey,
       jsonEncode(<Object?>[

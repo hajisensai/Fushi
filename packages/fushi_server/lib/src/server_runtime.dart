@@ -190,8 +190,7 @@ Future<int> _withLockedRuntime(
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
   final FushiDatabase db = FushiDatabase(paths.support.path);
-  final ServerPrefs prefs = ServerPrefs(db);
-  await prefs.warmUp();
+  final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
   final ServerRuntime rt = ServerRuntime(

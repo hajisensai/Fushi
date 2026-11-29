@@ -9,7 +9,16 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
 class ServerPrefs implements PrefStore {
-  ServerPrefs(this._db) : _core = _db.prefsCore;
+  ServerPrefs._(this._db) : _core = _db.prefsCore;
+
+  /// 唯一的构造口：装载偏好并登记本进程的镜像之后才交出实例。没装载就读会抛
+  /// （[PrefsCore]），所以不留「先 new、记得再装载」的两步——拿得到实例就读得了。
+  /// 同一条连接上开几次都是同一份缓存的视图。
+  static Future<ServerPrefs> open(FushiDatabase db) async {
+    final ServerPrefs prefs = ServerPrefs._(db);
+    await prefs._warmUp();
+    return prefs;
+  }
 
   final FushiDatabase _db;
   final PrefsCore _core;
@@ -17,8 +26,7 @@ class ServerPrefs implements PrefStore {
   /// 本连接的偏好缓存（按键订阅、[PrefMirror] 登记在它上面）。
   PrefsCore get core => _core;
 
-  /// 装载偏好（读偏好之前必须先调：没装载就读直接抛）并登记本进程的镜像。
-  Future<void> warmUp() async {
+  Future<void> _warmUp() async {
     await _core.load();
     if (!_core.mirrorNames.contains(_statDayBoundaryMirror)) {
       // 统计日界：dateKey 派生的唯一输入是进程级静态。登记成镜像，装载、写入、别的进程

@@ -61,7 +61,7 @@ void main() {
       publicUrls: publicUrls,
     );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     identity = await ServerIdentity.loadOrCreate(prefs);
     paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();

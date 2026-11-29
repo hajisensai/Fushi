@@ -57,7 +57,7 @@ void main() {
           tls: false,
           srs: const ServerSrsConfig(profiles: <String>[kMain]),
         );
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     token = identity.hostToken;
     final ServerPaths paths = ServerPaths(config.dataDir);
