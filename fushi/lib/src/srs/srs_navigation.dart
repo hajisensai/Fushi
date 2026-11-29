@@ -4,7 +4,8 @@
 /// 主机的库）、浏览器扩展所选的非激活配置（[srsPushNoteEditor] 的 overrides）。路由建在导航器的 overlay 里，
 /// 不在调用方的子树下——裸 `Navigator.push(adaptivePageRoute(...))` 压出的页面会落回根作用域，读写的是
 /// App 激活配置的本机库，而不是调用方那份。所以复习模块可达的页面一律经 [srsPushPage] / [srsPageRoute] 压页，
-/// 守卫 `fushi/test/srs/srs_navigation_scope_guard_test.dart` 钉住。
+/// 守卫 `fushi/test/srs/srs_remote_store_parity_guard_test.dart`（「复习模块里压页面一律经
+/// srsPushPage」）钉住。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

@@ -92,7 +92,7 @@ abstract final class DesktopForegroundGuard {
 ///
 /// 必须与 `fushi/windows/runner/win32_window.cpp` 注册的类名逐字符一致——
 /// 那是识别「前台窗口是不是主窗」的唯一凭据（辅助窗各有自己的类名）。
-/// 守卫测试 `desktop_foreground_guard_main_window_test.dart` 锁死两边一致。
+/// 守卫测试 `resumed_focus_reclaim_guard_test.dart` 锁死两边一致。
 const String kFushiMainWindowClassName = 'FLUTTER_RUNNER_WIN32_WINDOW';
 
 final class _WindowsForegroundProbe {

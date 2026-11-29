@@ -156,7 +156,8 @@ DataRootMigrationTarget resolveDataRootMigrationTarget({
   final String canonDefaultDocs = p.canonicalize(defaultDocumentsRoot);
   // 伞目录 = 默认 documents 根的父目录。`defaultDocumentsChildSegments` 恒有 ≥2 段
   // （`Fushi/data`），故伞目录绝不会等于共享的平台 `Documents` 本身——否则「挑 Documents
-  // 根」会被误判成默认位置。该不变量由 `data_root_default_location_test.dart` 守卫。
+  // 根」会被误判成默认位置。该不变量由 `data_root_default_location_migration_test.dart`
+  // （「挑共享 Documents 根本身不是默认位置」）守卫。
   final String canonUmbrella = p.canonicalize(p.dirname(defaultDocumentsRoot));
   if (canonPicked == canonDefaultDocs || canonPicked == canonUmbrella) {
     return DataRootMigrationTarget.defaultLocation(
