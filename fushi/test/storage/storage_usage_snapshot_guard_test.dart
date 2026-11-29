@@ -164,7 +164,7 @@ void main() {
 /// `(await x.stat()).size`）出现在累加的位置：`+=` 右边、`+` 一侧，或 `map` 闭包的返回值。
 bool looksLikeSizedWalk(String code) {
   final RegExp recursiveList = RegExp(
-    r'\blist(?:Sync)?\((?:[^()]|\([^()]*\))*recursive:\s*(?!false\b)',
+    r'\blist(?:Sync)?\((?:[^()]|\([^()]*\))*recursive:(?!\s*false\b)',
   );
   const String size =
       r'\(?\s*(?:await\s+)?[\w.!?]+\.(?:length(?:Sync)?\(\)|'
