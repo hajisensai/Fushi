@@ -15,9 +15,9 @@
 // · 弹窗（网站设置 `popups`）：尚未接，与浏览器标签页不一致。本页不设 `onCreateWindow`，Windows
 //   fork 的 `NewWindowRequested`（`in_app_webview.cpp`）走缺省行为 = 在当前视图打开新窗口的地址，
 //   播放器页会被换走。浏览器标签页按 [webBrowserAllowsNewWindow] 判（「阻止」、或没记住且没有
-//   用户手势 → 不开，BUG-5637），不开时答「已处理、不建窗」（[webBrowserBlockedNewWindowAnswer]；
-//   Windows 的 deferral 由 BUG-5633 的补丁收尾），请求真正被丢弃。本页要同样拦，就在会话的
-//   `onCreateWindow` 里接这同一判据。
+//   用户手势 → 不开，BUG-5637），不开时经 `declineWebViewNewWindow` 应答（BUG-5639：Windows
+//   立即完成 deferral、`window.open` 返回 null），请求真正被丢弃。本页要同样拦，就在会话的
+//   `onCreateWindow` 里接这同一判据与应答。
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
