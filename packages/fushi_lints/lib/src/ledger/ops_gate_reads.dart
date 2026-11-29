@@ -15,6 +15,10 @@ abstract final class OpsGateReads {
   static const String store = 'store';
   static const String platform = 'platform';
 
+  /// 通用偏好读取原语（`getPref` 等），键无论怎么来：判据的底层来源收口在各自的读取面
+  /// 之后，处理器里不直读偏好。
+  static const String pref = 'pref';
+
   static const String _opGates = 'fushi/lib/src/ops/op_gates.dart';
 
   static const List<Allowance> allowances = <Allowance>[
@@ -139,13 +143,14 @@ abstract final class OpsGateReads {
   static const RuleLedger ledger = RuleLedger(
     name: ruleName,
     scope: <String>['fushi/lib/src/ops/'],
-    kinds: <String>{module, readonly, store, platform},
+    kinds: <String>{module, readonly, store, platform, pref},
     allowances: allowances,
     uncounted: <String, List<String>>{
       module: <String>[_opGates],
       readonly: <String>[_opGates],
       store: <String>[_opGates],
       platform: <String>[_opGates],
+      pref: <String>[_opGates],
     },
   );
 }

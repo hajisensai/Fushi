@@ -18,10 +18,7 @@ import 'package:fushi_engine/media/external_provider.dart'
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show resolveSubtitleDownloadLanguage;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        RemoteVideoInfo,
-        videoRemotePositionEpisodeAtPrefKey,
-        videoRemotePositionEpisodePrefKey;
+    show RemoteVideoInfo;
 
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -1325,7 +1322,7 @@ class _OnlineCtl {
           library: AnimeSourceLibrary(
             database: appModel.database,
             onlinePositionReader: (String id) =>
-                readCtlAnimeOnlinePosition(appModel, id),
+                readAnimeOnlinePosition(appModel.prefsRepo, id),
           ),
           template: client,
           episodeIds: ids,
@@ -2271,22 +2268,6 @@ String? resolveCtlSubtitleLanguage(AppModel appModel) =>
       explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
       globalDefaultContentLanguage: appModel.defaultContentLanguage,
     );
-
-/// 一集的在线断点：与作品页 `_readOnlinePosition` 同一把键（播放页合集模式落盘的
-/// `(成员 id, 0)`），下载完登记本地行时接过去。没有 / 近起点返回 null。
-AnimeOnlinePosition? readCtlAnimeOnlinePosition(AppModel appModel, String id) {
-  int readInt(String key) {
-    final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: 0);
-    return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
-  }
-
-  final int positionMs = readInt(videoRemotePositionEpisodePrefKey(id, 0));
-  if (positionMs <= 0) return null;
-  return (
-    positionMs: positionMs,
-    playedAt: readInt(videoRemotePositionEpisodeAtPrefKey(id, 0)),
-  );
-}
 
 /// CLI 发起的 LNReader 整本下载：与作品页下载对话框同一个 [LnReaderBookDownload.run]，
 /// 只是没有对话框承载进度——登记进 [CtlOnlineTaskRegistry]，`source task` 查进度、

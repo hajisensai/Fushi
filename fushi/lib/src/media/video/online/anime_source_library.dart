@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -65,6 +66,23 @@ typedef AnimeOnlinePosition = ({int positionMs, int playedAt});
 /// 读一集的在线断点；没有返回 null。由调用方注入（prefs 在 app 层，本类不碰）。
 typedef AnimeOnlinePositionReader =
     AnimeOnlinePosition? Function(String episodeId);
+
+/// 一集的在线断点：播放页合集模式落盘的同一把键 `(成员 id, 0)`（见
+/// `VideoFushiPage._remotePositionKeyForIndex`）。没有 / 近起点返回 null。作品页与控制
+/// 通道的「下载后入库」共用这一份（[AnimeOnlinePositionReader] 的唯一实现）。
+AnimeOnlinePosition? readAnimeOnlinePosition(PrefStore prefs, String id) {
+  int readInt(String key) {
+    final Object? raw = prefs.getPref(key, defaultValue: 0);
+    return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
+  }
+
+  final int positionMs = readInt(videoRemotePositionEpisodePrefKey(id, 0));
+  if (positionMs <= 0) return null;
+  return (
+    positionMs: positionMs,
+    playedAt: readInt(videoRemotePositionEpisodeAtPrefKey(id, 0)),
+  );
+}
 
 /// 本作品各集在媒体库里的状态（一次遍历读出）。三个集合互斥。
 @immutable

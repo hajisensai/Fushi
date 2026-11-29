@@ -97,8 +97,11 @@ void f(AppModel app) {
         final String path = t.writePackageFile(_handler, src);
         await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
           t.lintAt(src, "'migration_' 'readonly_v1'"),
+          t.lintAt(src, 'getPref', occurrence: 0),
           t.lintAt(src, "'migration_readonly_v1'"),
+          t.lintAt(src, 'getPref', occurrence: 1),
           t.lintAt(src, "'migration_readonly_' + 'v1'"),
+          t.lintAt(src, 'getPref', occurrence: 2),
           t.lintAt(src, 'alias', occurrence: 1),
           t.lint(src.indexOf('.read(') + 1, 'read'.length),
         ]);
@@ -118,16 +121,129 @@ void f(AppModel app) {
 ''';
         final String path = t.writePackageFile(_handler, src);
         await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'getPref', occurrence: 0),
           t.lintAt(src, "'module_video_enabled'"),
+          t.lintAt(src, 'getPref', occurrence: 1),
           t.lintAt(src, 'prefKey'),
           t.lintAt(src, 'moduleVisibility'),
         ]);
       },
-      'otherPrefKeys_notCounted': (OpsGateReadsTest t) async {
-        final String path = t.writePackageFile(_handler, '''
+      // 键无论怎么来：常量键也是原语直读（判据的底层来源收口后处理器里不直读偏好）。
+      'otherPrefKeys_stillRawPrefRead': (OpsGateReadsTest t) async {
+        const String src = '''
 import 'package:fushi/src/models/app_model.dart';
 
 Object? f(AppModel app) => app.prefsRepo.getPref('video_volume');
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'getPref'),
+        ]);
+      },
+      // 复审变异 X（wave1e）：非常量插值拼出模块开关键；以及键从 String 参数传进来。
+      'nonConstantKeys_reported': (OpsGateReadsTest t) async {
+        const String src = '''
+import 'package:fushi/src/models/app_model.dart';
+
+void f(AppModel app, String key, String module) {
+  final String mx = module;
+  if (app.prefsRepo.getPref('module_\${mx}_enabled') == false) throw 'off';
+  if (app.prefsRepo.getPref(key) == true) throw 'ro';
+}
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'getPref', occurrence: 0),
+          t.lintAt(src, 'getPref', occurrence: 1),
+        ]);
+      },
+      // 复审变异 Y（wave1e）：判据原语经 tear-off 存进局部函数变量再调。
+      'moduleEnabledTearOff_reported': (OpsGateReadsTest t) async {
+        const String src = '''
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
+
+void f(AppModel app) {
+  final bool Function(ModuleId) on = app.prefsRepo.moduleEnabled;
+  if (!on(ModuleId.video)) throw 'off';
+}
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'moduleEnabled'),
+        ]);
+      },
+      // 自拟同类变体：接收者静态类型换成接口、原语 tear-off 进集合再经闭包调、键来自集合
+      // 元素与闭包返回值、子类覆写原语——都由「引用解析到原语」同一个判据认。
+      'primitiveThroughInterfaceCollectionAndClosure_reported':
+          (OpsGateReadsTest t) async {
+            const String src = '''
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
+
+class Holder {
+  Holder(this.read);
+  final Object? Function(String) read;
+}
+
+class ScopedPrefs extends PreferencesRepository {
+  @override
+  Object? getPref(String key, {Object? defaultValue}) => null;
+}
+
+void f(AppModel app, List<String> keys, String a, String b, ScopedPrefs mine) {
+  final PrefStore store = app.prefsRepo;
+  if (store.getPref(a) == false) throw 'off';
+  final List<Object? Function(String)> readers = <Object? Function(String)>[
+    app.prefsRepo.getPref,
+  ];
+  final Holder holder = Holder(readers.first);
+  String keyOf() => a + b;
+  if (holder.read(keyOf()) == false) throw 'off';
+  for (final String k in keys) {
+    if (app.prefsRepo.containsKey(k)) throw 'set';
+  }
+  if (mine.getPref(b) == true) throw 'ro';
+}
+''';
+            final String path = t.writePackageFile(_handler, src);
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'getPref', occurrence: 1),
+              t.lintAt(src, 'getPref', occurrence: 2),
+              t.lintAt(src, 'containsKey'),
+              t.lintAt(src, 'getPref', occurrence: 3),
+            ]);
+          },
+      // 自拟同类变体：主库的按键 / 前缀读偏好、偏好表本身；键是门状态键时另记那一类。
+      'databasePrefPrimitives_reported': (OpsGateReadsTest t) async {
+        const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+// 门状态键按被分析文件 import 闭包里的声明处取值（键的声明处不在闭包里时只剩原语那一处）。
+Future<bool> f(FushiDatabase db, String key, ModuleId module) async {
+  final Map<String, String> all = await db.getAllPrefs();
+  if (all['module_video_enabled'] == 'false') return false;
+  final Future<String?> Function(String) one = db.getPref;
+  return await one(key) == null && identical(db.preferences, all);
+}
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'getAllPrefs'),
+          t.lintAt(src, "'module_video_enabled'"),
+          t.lintAt(src, 'getPref'),
+          t.lintAt(src, 'preferences'),
+        ]);
+      },
+      // 边界（规则文档写明）：`dynamic` 接收者解析不出元素，静态分析认不出；这类手写门
+      // 由门回包的行为测试（route_gate_replies_test 对 develop 基线）守住。
+      'dynamicReceiver_beyondStaticAnalysis': (OpsGateReadsTest t) async {
+        final String path = t.writePackageFile(_handler, '''
+import 'package:fushi/src/models/app_model.dart';
+
+Object? f(AppModel app, String key) => (app.prefsRepo as dynamic).getPref(key);
 ''');
         await t.assertNoDiagnosticsInFile(path);
       },
@@ -232,13 +348,24 @@ class StorageWriteGate {
       ..addFile('lib/src/database/database.dart', '''
 import 'storage_write_gate.dart';
 
-class FushiDatabase {
+abstract class _\$FushiDatabase {
+  final Object preferences = Object();
+}
+
+class FushiDatabase extends _\$FushiDatabase {
   final StorageWriteGate writeGate = StorageWriteGate();
+  Future<String?> getPref(String key) async => null;
+  Future<Map<String, String>> getAllPrefs() async => <String, String>{};
 }
 ''')
       ..addFile('lib/fushi_core.dart', '''
 export 'src/database/database.dart';
 export 'src/database/storage_write_gate.dart';
+''');
+    newPackage('fushi_engine').addFile('lib/foundation/pref_store.dart', '''
+abstract interface class PrefStore {
+  Object? getPref(String key, {Object? defaultValue});
+}
 ''');
     newPackage('flutter').addFile('lib/src/foundation/platform.dart', '''
 int get defaultTargetPlatform => 0;
@@ -259,10 +386,14 @@ class ModuleVisibility {
 }
 ''')
       ..addFile('lib/src/models/preferences_repository.dart', '''
+import 'package:fushi_engine/foundation/pref_store.dart';
+
 import 'module_id.dart';
 
-class PreferencesRepository {
-  Object? getPref(String key) => null;
+class PreferencesRepository implements PrefStore {
+  @override
+  Object? getPref(String key, {Object? defaultValue}) => null;
+  bool containsKey(String key) => false;
   bool moduleEnabled(ModuleId module) => getPref(module.prefKey) == true;
 }
 ''')

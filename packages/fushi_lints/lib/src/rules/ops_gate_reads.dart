@@ -3,12 +3,31 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../ledger/ops_gate_reads.dart';
 import '../ratchet.dart';
 
 /// 控制通道里读横切门状态的每一处都有着落（架构重构 C5）。
+///
+/// **不变式**：`lib/src/ops/`（`op_gates.dart` 除外）里，凡是**引用**（调用、tear-off、
+/// 取值）解析到门状态读取面上的元素——读取面含判据的**底层原语**：通用偏好读取口
+/// （`PrefStore.getPref` 及其全部实现 / 覆写、`PreferencesRepository.containsKey`、
+/// `FushiDatabase` 按键 / 前缀读偏好表的成员与偏好表本身），**键无论怎么来**——或常量值
+/// 等于门状态键的表达式，都算一处读取，逐文件按种类登记。
+///
+/// 判据只看**被引用的元素**，所以值经什么数据流到达都不影响结论：
+/// - 原语的接收者经局部变量 / 字段 / 集合元素转手、静态类型换成接口（`PrefStore`）、
+///   原语经 tear-off 存进变量 / 字段 / 列表 / 闭包再调，引用处解析出的都是同一个原语；
+/// - 键经插值、运行时拼接、参数、集合元素、闭包返回值传进原语，不影响「调用了原语」这
+///   一事实（键能静态算出是门状态键时，那个常量表达式另记一处 module / readonly）。
+///
+/// **边界**（超出静态分析，按行为守）：`dynamic` 接收者上的调用、`Function.apply` 与
+/// `noSuchMethod` 解析不出元素；原语对象（偏好仓库）作为参数注入到 `lib/src/ops/` 之外
+/// 的库、在那里被读，不在本规则作用域内——那是别的子系统自己的读取。拒绝调用的门由
+/// `CtlRoute.invoke` 执行，门的回包由 `fushi/test/ops/route_gate_replies_test.dart` 与
+/// develop 基线逐路由对照守住：处理器里经上述边界手写的门会让回包偏离基线。
 ///
 /// 按**解析出的元素与常量值**认读取面，不看变量名、不看文案：
 /// - 经局部变量转手（`final v = appModel.moduleVisibility`）、经 `gates` 别名
@@ -32,6 +51,7 @@ import '../ratchet.dart';
 /// | `readonly` | `AppModel.storageReadonly`、`FushiDatabase.writeGate`、`OpGates.isReadonly`、`StorageWriteGate` / `StorageReadonlyAuthority` / `ManagedFileWrites` / `MigrationReadonlyPref` 的任何成员；值等于只读偏好键的常量表达式 |
 /// | `store` | `StoreRestrictedCapability.isAvailable` / `.availableOn`、`store_compliance.dart` 与 `music_plugin_gate.dart` 的顶层判据 |
 /// | `platform` | `hostPlatform` / `debugHostPlatformOverride`、`PlatformServices.isWindows` / `.isDesktop` / `.isIOS` / `.isAndroid`、Flutter 的 `defaultTargetPlatform`、`dart:io` 的 `Platform.isXxx` |
+/// | `pref` | 通用偏好读取原语（[_prefPrimitives]，含子类 / 实现类的覆写），键无论怎么来 |
 class OpsGateReadsRule extends RatchetedRule {
   OpsGateReadsRule()
     : super(OpsGateReads.ledger, description: '控制通道里读横切门状态的每一处都登记；拒绝调用只能声明门');
@@ -99,6 +119,7 @@ const String _flutterPlatform = 'package:flutter/src/foundation/platform.dart';
 const String _musicPluginGate =
     'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 const String _database = 'package:fushi_core/src/database/database.dart';
+const String _prefStore = 'package:fushi_engine/foundation/pref_store.dart';
 const String _gate = 'package:fushi_core/src/database/storage_write_gate.dart';
 
 /// 读取面：(库, 类名（顶层为 null）, 成员名（`*` = 任何成员；顶层的 `*` 只含函数与
@@ -134,11 +155,48 @@ _surface = <(String, String?, String, String)>[
   (_flutterPlatform, null, 'defaultTargetPlatform', OpsGateReads.platform),
 ];
 
+/// 通用偏好读取原语：`库#类` → 按键 / 前缀读偏好的成员（判据的底层来源；拿任何键都
+/// 能读到门状态）。声明类的子类 / 实现类里同名的覆写同样算（[_isPrefPrimitive] 按声明类的
+/// 全部超类型查）。
+const Map<String, Set<String>> _prefPrimitives = <String, Set<String>>{
+  '$_prefStore#PrefStore': <String>{'getPref'},
+  '$_prefs#PreferencesRepository': <String>{'getPref', 'containsKey'},
+  '$_database#FushiDatabase': <String>{
+    'getPref',
+    'getPrefTyped',
+    'getPrefsByPrefix',
+    'getPrefRowsByPrefix',
+    'getPrefUpdatedAt',
+    'getAllPrefs',
+    'getAllPrefRows',
+    'watchPrefChanged',
+  },
+  // drift 生成的偏好表本身（`select(db.preferences)` 直接查表）。
+  '$_database#_\$FushiDatabase': <String>{'preferences'},
+};
+
+/// [element] 是通用偏好读取原语（或它在子类 / 实现类里的覆写）。
+bool _isPrefPrimitive(Element element) {
+  final String? name = element.name;
+  final Element? owner = element.enclosingElement;
+  if (name == null || element is! ExecutableElement) return false;
+  if (owner is! InterfaceElement) return false;
+  for (final InterfaceElement type in <InterfaceElement>[
+    owner,
+    for (final InterfaceType t in owner.allSupertypes) t.element,
+  ]) {
+    final String key = '${type.library.uri}#${type.name}';
+    if (_prefPrimitives[key]?.contains(name) ?? false) return true;
+  }
+  return false;
+}
+
 /// [element] 落在读取面上时回它的 kind。
 String? _kindOf(Element element) {
   final String? name = element.name;
   final LibraryElement? library = element.library;
   if (name == null || library == null) return null;
+  if (_isPrefPrimitive(element)) return OpsGateReads.pref;
   final String uri = library.uri.toString();
   final Element? enclosing = element.enclosingElement;
   final String? owner = enclosing is InterfaceElement ? enclosing.name : null;
@@ -218,7 +276,16 @@ class _Collector extends RecursiveAstVisitor<void> {
     if (element == null) return;
     final String? kind = _kindOf(element) ?? _constantKeyKind(element);
     if (kind == null || _continuesRead(node)) return;
-    sites.add(RuleSite(node, kind, '${node.name} reads the $kind gate state.'));
+    sites.add(
+      RuleSite(
+        node,
+        kind,
+        kind == OpsGateReads.pref
+            ? '${node.name} reads preferences directly: whatever the key, it '
+                  'can read gate state.'
+            : '${node.name} reads the $kind gate state.',
+      ),
+    );
   }
 
   @override

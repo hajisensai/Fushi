@@ -180,26 +180,8 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
       repository: widget.repositoryOverride,
       // 下载完登记本地行时把在线断点接过去。闭包只抓 appModel（不抓 ref）：下载
       // 可能在本页退出后才完成。
-      onlinePositionReader: (String id) => _readOnlinePosition(appModel, id),
-    );
-  }
-
-  /// 一集的在线断点：与播放页合集模式落盘同一把键 `(成员 id, 0)`（见
-  /// `VideoFushiPage._remotePositionKeyForIndex`）。没有 / 近起点返回 null。
-  static AnimeOnlinePosition? _readOnlinePosition(
-    AppModel appModel,
-    String id,
-  ) {
-    int readInt(String key) {
-      final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: 0);
-      return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
-    }
-
-    final int positionMs = readInt(videoRemotePositionEpisodePrefKey(id, 0));
-    if (positionMs <= 0) return null;
-    return (
-      positionMs: positionMs,
-      playedAt: readInt(videoRemotePositionEpisodeAtPrefKey(id, 0)),
+      onlinePositionReader: (String id) =>
+          readAnimeOnlinePosition(appModel.prefsRepo, id),
     );
   }
 
