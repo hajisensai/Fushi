@@ -5,11 +5,12 @@ import 'package:test/test.dart' show expect, test;
 import 'rule_test_base.dart';
 
 void main() {
-  defineRuleTests<TreeBytesWalkTest>(
-    TreeBytesWalkTest.new,
-    <String, RuleCase<TreeBytesWalkTest>>{
-      'plusEquals_lengthSync_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+  defineRuleTests<TreeBytesWalkTest>(TreeBytesWalkTest.new, <
+    String,
+    RuleCase<TreeBytesWalkTest>
+  >{
+    'plusEquals_lengthSync_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -22,10 +23,10 @@ int bytes(Directory d) {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'fold_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'fold_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -35,10 +36,10 @@ int bytes(Directory d) => d
     .whereType<File>()
     .fold<int>(0, (int s, File f) => s + f.lengthSync());
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'mapClosure_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'mapClosure_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -48,10 +49,10 @@ Iterable<int> sizes(Directory d) => d
     .whereType<File>()
     .map((File f) => f.lengthSync());
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'asyncStatSize_inMethod_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'asyncStatSize_inMethod_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -66,10 +67,10 @@ class Sizer {
   }
 }
 ''';
-        await t.assertWalkReported(src, 'list');
-      },
-      'statSyncSize_inClosure_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'list');
+    },
+    'statSyncSize_inClosure_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -82,10 +83,10 @@ final num Function(Directory) bytes = (Directory d) {
   return sum;
 };
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'recursiveCopy_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkClean('''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'recursiveCopy_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -96,10 +97,10 @@ void copy(Directory d, int max) {
   }
 }
 ''');
-      },
-      // 复审变异 M0：平铺列举（不带 recursive:）+ 累加，TtsAudioCache.sizeBytes 原来的写法。
-      'flatList_awaitLength_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+    },
+    // 复审变异 M0：平铺列举（不带 recursive:）+ 累加，TtsAudioCache.sizeBytes 原来的写法。
+    'flatList_awaitLength_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -112,10 +113,10 @@ Future<int> bytes(Directory d) async {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, 'list');
-      },
-      'recursiveFalse_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'list');
+    },
+    'recursiveFalse_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -128,11 +129,11 @@ int bytes(Directory d) {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      // 复审变异 M1：手写递归，listSync() 不带 recursive、遇到子目录递归调自己。
-      'handRolledRecursion_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 复审变异 M1：手写递归，listSync() 不带 recursive、遇到子目录递归调自己。
+    'handRolledRecursion_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -149,11 +150,11 @@ int walk(Directory d) {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      // 复审变异 M2：读文件大小放在同一个库的另一个声明里。
-      'sizeHelperInAnotherDeclaration_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 复审变异 M2：读文件大小放在同一个库的另一个声明里。
+    'sizeHelperInAnotherDeclaration_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -168,10 +169,10 @@ int bytes(Directory d) {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'asyncSizeHelperMethod_byPath_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'asyncSizeHelperMethod_byPath_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -188,10 +189,10 @@ class Sizer {
   }
 }
 ''';
-        await t.assertWalkReported(src, 'list');
-      },
-      'listingHelper_statVariable_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, 'list');
+    },
+    'listingHelper_statVariable_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -209,10 +210,10 @@ int bytes(Directory d) {
   return total;
 }
 ''';
-        await t.assertWalkReported(src, '_entries', occurrence: 1);
-      },
-      'newFileFromEntityPath_fold_reported': (TreeBytesWalkTest t) async {
-        const String src = '''
+      await t.assertWalkReported(src, '_entries', occurrence: 1);
+    },
+    'newFileFromEntityPath_fold_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -222,10 +223,10 @@ int bytes(Directory d) => d
     .map((FileSystemEntity e) => File(e.path))
     .fold<int>(0, (int s, File f) => s + f.lengthSync());
 ''';
-        await t.assertWalkReported(src, 'listSync');
-      },
-      'sizesNotFromListing_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkClean('''
+      await t.assertWalkReported(src, 'listSync');
+    },
+    'sizesNotFromListing_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -239,9 +240,9 @@ int bytes(Directory d, List<File> parts) {
   return total;
 }
 ''');
-      },
-      'listAndSumInDifferentDeclarations_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkClean('''
+    },
+    'listAndSumInDifferentDeclarations_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -255,9 +256,228 @@ int sum(List<File> files) {
   return total;
 }
 ''');
-      },
-      'otherTypes_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkClean('''
+    },
+    // 复审变异 M3：大小作为 collection-for 的元素流进列表字面量，再对列表 fold。
+    'collectionForLiteral_fold_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) => <int>[
+  for (final FileSystemEntity e in d.listSync(recursive: true))
+    if (e is File) e.lengthSync(),
+].fold(0, (int a, int b) => a + b);
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 复审变异 M4：大小经 add 写进局部列表，再 reduce。
+    'addThenReduce_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<int> sizes = <int>[];
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    if (e is File) sizes.add(e.lengthSync());
+  }
+  return sizes.reduce((int a, int b) => a + b);
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：异步大小的 Future 列表经 Future.wait 变成大小列表，再手写循环累加。
+    'futureWait_thenLoop_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+Future<int> bytes(Directory d) async {
+  final List<int> sizes = await Future.wait(<Future<int>>[
+    for (final FileSystemEntity e in d.listSync())
+      if (e is File) e.length(),
+  ]);
+  int total = 0;
+  for (final int s in sizes) {
+    total += s;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：大小经字段跨声明流转——一个方法写进字段，另一个按下标循环累加。
+    'fieldAcrossDeclarations_indexLoop_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Sizer {
+  final List<int> _sizes = <int>[];
+
+  void scan(Directory d) {
+    for (final FileSystemEntity e in d.listSync()) {
+      if (e is File) _sizes.add(e.lengthSync());
+    }
+  }
+
+  int get total {
+    int sum = 0;
+    for (int i = 0; i < _sizes.length; i++) {
+      sum += _sizes[i];
+    }
+    return sum;
+  }
+}
+''';
+      await t.assertWalkReported(src, '_sizes[i]');
+    },
+    // 自拟同类变体：大小作为 map 字面量的值，再对 values 归约。
+    'mapLiteralValues_reduce_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) => <String, int>{
+  for (final FileSystemEntity e in d.listSync())
+    if (e is File) e.path: e.lengthSync(),
+}.values.reduce((int a, int b) => a + b);
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：sync* 生成器把大小 yield 给看不见的调用方。
+    'syncStarYield_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+Iterable<int> sizes(Directory d) sync* {
+  for (final FileSystemEntity e in d.listSync()) {
+    if (e is File) yield e.lengthSync();
+  }
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：fold 的合并函数是同单元函数的引用。
+    'foldWithTearOff_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int _add(int a, int b) => a + b;
+
+int bytes(Directory d) => d
+    .listSync()
+    .whereType<File>()
+    .map((File f) => f.lengthSync())
+    .fold(0, _add);
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：大小集合交给一个累加形参的同单元 helper。
+    'handOffToSummingHelper_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int _sum(List<int> xs) {
+  int t = 0;
+  for (final int x in xs) {
+    t += x;
+  }
+  return t;
+}
+
+int bytes(Directory d) => _sum(<int>[
+  for (final FileSystemEntity e in d.listSync())
+    if (e is File) e.lengthSync(),
+]);
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：级联 addAll 写进大小，再用 sum 扩展归约。
+    'cascadeAddAll_sumExtension_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+extension on Iterable<int> {
+  int get sum => fold(0, (int a, int b) => a + b);
+}
+
+int bytes(Directory d) {
+  final List<int> sizes = <int>[]
+    ..addAll(d.listSync().whereType<File>().map((File f) => f.statSync().size));
+  return sizes.sum;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 私有 helper 的返回值只在本库里用：按调用方的数据流判。调用方求和就报在调用方。
+    'privateHelperSummedByCaller_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+List<int> _sizes(Directory d) => <int>[
+  for (final FileSystemEntity e in d.listSync())
+    if (e is File) e.lengthSync(),
+];
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final int s in _sizes(d)) {
+    total += s;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, '_sizes', occurrence: 1);
+    },
+    // 同上，调用方只按大小查重（媒体去重的写法）、不求和：不报。
+    'privateSizeIndex_notSummed_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+Map<String, int> _sizes(Directory d) => <String, int>{
+  for (final FileSystemEntity e in d.listSync())
+    if (e is File) e.path: e.lengthSync(),
+};
+
+bool hasSameSize(Directory d, int n) => _sizes(d).containsValue(n);
+''');
+    },
+    'largestFileAndCount_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
+import 'dart:io';
+import 'dart:math';
+
+import 'io_mock.dart';
+
+int largest(Directory d) {
+  final List<int> sizes = <int>[
+    for (final FileSystemEntity e in d.listSync())
+      if (e is File) e.lengthSync(),
+  ];
+  return sizes.isEmpty ? 0 : sizes.reduce(max) + sizes.length;
+}
+''');
+    },
+    'otherTypes_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
 class Box {
   List<Box> listSync({bool recursive = false}) => <Box>[];
   int lengthSync() => 0;
@@ -271,19 +491,16 @@ int f(Box b) {
   return total;
 }
 ''');
-      },
-      'walkEntry_uncounted': (TreeBytesWalkTest t) async {
-        await t.assertWalkCleanInEngineFile(
-          'lib/storage/storage_tree_walk.dart',
-        );
-      },
-      'allowance_exact_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkCleanInEngineFile(
-          'lib/media/manga/manga_archive_importer.dart',
-        );
-      },
     },
-  );
+    'walkEntry_uncounted': (TreeBytesWalkTest t) async {
+      await t.assertWalkCleanInEngineFile('lib/storage/storage_tree_walk.dart');
+    },
+    'allowance_exact_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkCleanInEngineFile(
+        'lib/media/manga/manga_archive_importer.dart',
+      );
+    },
+  });
   test('入口文件只在账里登记一处、不带豁免额度', () {
     expect(
       TreeBytesWalks.ledger.uncounted[TreeBytesWalks.sizedWalkKind],
@@ -359,6 +576,11 @@ extension EntityPath on FileSystemEntity {
 extension FileLength on File {
   int lengthSync() => 0;
   Future<int> length() async => 0;
+}
+
+// mock SDK 的 Iterable 没有 reduce。
+extension IterableReduce<T> on Iterable<T> {
+  T reduce(T Function(T a, T b) combine) => throw 0;
 }
 ''';
 
