@@ -30,6 +30,12 @@ abstract final class OpsGateReads {
       '在线来源哪些域参与 AI 下载（选后端，不拒绝调用）',
     ),
     Allowance(
+      'fushi/lib/src/ops/ctl_dictionary_routes.dart',
+      platform,
+      2,
+      '回显此刻的制卡后端名（桌面 / iOS / Android 各走哪条，不拒绝调用）',
+    ),
+    Allowance(
       'fushi/lib/src/ops/ctl_library_curate_routes.dart',
       module,
       1,
