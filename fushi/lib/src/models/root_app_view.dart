@@ -17,17 +17,8 @@ import 'package:fushi/src/models/module_id.dart';
 /// 启动 / 出错 / 数据根迁移 / 备份导入这些**非稳态**期间返回一个每次都不相等的对象：那几
 /// 屏读的是进度对象之类就地变化的状态，照旧每次通知都重建。稳态下才收窄到一条记录。
 Object rootAppViewOf(AppModel model) {
-  if (!model.isInitialised ||
-      model.initError != null ||
-      model.dataRootUnavailable != null ||
-      model.dataRootMigrationActive ||
-      model.backupImportActive ||
-      model.backupImportOwnsAppRoot ||
-      model.downgradeError != null ||
-      model.legacySchemaError != null ||
-      model.unrecoverableDbError != null) {
-    return Object();
-  }
+  // 备份导入的校验阶段根组件仍画正常界面，但遮罩读的进度是就地变化的，照旧每次重建。
+  if (!rootShowsAppShell(model) || model.backupImportActive) return Object();
   return (
     theme: model.theme,
     darkTheme: model.darkTheme,
@@ -48,10 +39,26 @@ final Provider<Object> rootAppViewProvider = Provider<Object>(
   (Ref<Object> ref) => ref.watch(appProvider.select(rootAppViewOf)),
 );
 
+/// 根组件画的是不是正常界面（首页那棵树）。与根 build 里那串提前返回逐条对应：降级 /
+/// 库太老、库打不开、数据根不可用、初始化出错、数据根迁移中、备份导入接管了数据根、还没
+/// 初始化完——任何一条成立，根组件画的都是对应的专屏。改根 build 的分支时同步改这里
+/// （`root_app_view_test.dart` 逐条钉住）。
+bool rootShowsAppShell(AppModel model) =>
+    model.downgradeError == null &&
+    model.legacySchemaError == null &&
+    model.unrecoverableDbError == null &&
+    model.dataRootUnavailable == null &&
+    model.initError == null &&
+    !model.dataRootMigrationActive &&
+    !model.backupImportOwnsAppRoot &&
+    model.isInitialised;
+
 /// 根组件的壳层副作用（长按图标菜单、托盘菜单、小组件快照、排队的链接落地）依赖的输入：
-/// 初始化完成与否、界面语言、新手引导是否走完、模块开关与顺序。null = 还没初始化完。
+/// 界面语言、新手引导是否走完、模块开关与顺序。null = 根组件此刻画的不是正常界面
+/// （[rootShowsAppShell]）：那时首页没挂载，排队的链接无处落地，副作用不跑；回到正常界面
+/// 时由 null 变回一条记录，订阅方据此补跑一次。
 Object? rootShellInputsOf(AppModel model) {
-  if (!model.isInitialised) return null;
+  if (!rootShowsAppShell(model)) return null;
   final ModuleVisibility visibility = model.moduleVisibility;
   return (
     locale: model.appLocale,

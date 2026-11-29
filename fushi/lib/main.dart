@@ -1391,6 +1391,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void initState() {
     super.initState();
 
+    // 壳层副作用不在 build 里跑：订阅一次，输入（根组件进入 / 回到正常界面、界面语言、
+    // 新手引导、模块开关）变了才触发；「关闭到托盘」按键订阅。订阅随本 State 一起撤。
+    ref.listenManual<Object?>(rootShellInputsProvider, (
+      Object? _,
+      Object? next,
+    ) {
+      if (next != null) _syncShellIntegrations();
+    }, fireImmediately: true);
+    ref.listenManual<bool>(prefProvider(kDesktopCloseToTrayPref), (
+      bool? _,
+      bool _,
+    ) {
+      if (ref.read(rootShellInputsProvider) != null) _syncDesktopTray();
+    });
+
     WidgetsBinding.instance.addObserver(this);
     crashReportStartupPrompt.addListener(_onCrashReportStartupPrompt);
     _pendingMineArrivals = PendingMineRelay.arrivals.listen(
@@ -3428,19 +3443,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       );
     }
 
-    _scheduleCardSourceNavigation();
-    // 壳层副作用不在 build 里跑：输入（语言 / 模块开关 / 新手引导 / 初始化完成）变了才触发，
-    // 「关闭到托盘」按键订阅。fireImmediately 让本次 build 也跑一次（各自按签名去重）。
-    ref.listen<Object?>(
-      rootShellInputsProvider,
-      (Object? _, Object? _) => _syncShellIntegrations(),
-      fireImmediately: true,
-    );
-    ref.listen<bool>(
-      prefProvider(kDesktopCloseToTrayPref),
-      (bool? _, bool _) => _syncDesktopTray(),
-    );
-
     if (!_startupFeedbackChecked) {
       _startupFeedbackChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3835,9 +3837,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   /// 根组件的壳层副作用：排队的链接落地、小组件快照、长按图标菜单、托盘菜单。由
-  /// [build] 里的 `ref.listen`（[rootShellInputsProvider]）触发，各自幂等 / 按签名去重。
+  /// [initState] 里对 [rootShellInputsProvider] 的订阅触发（根组件进入正常界面那一刻、
+  /// 以及此后输入每变一次），各自幂等 / 按签名去重。
   void _syncShellIntegrations() {
     final AppModel appModel = ref.read(appProvider);
+    _scheduleCardSourceNavigation();
     _schedulePairLinks();
     _appShortcuts.schedule();
     _widgetLinks.schedule();
@@ -3882,7 +3886,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   /// Responsible for managing global app-wide state. 只取句柄、不订阅：根组件订阅的是
-  /// [rootAppViewProvider]（[build] 第一行），副作用走 `ref.listen`。
+  /// [rootAppViewProvider]（[build] 第一行），副作用走 [initState] 里的 `ref.listenManual`。
   AppModel get appModel => ref.read(appProvider);
 
   /// The application will open to this page upon startup.

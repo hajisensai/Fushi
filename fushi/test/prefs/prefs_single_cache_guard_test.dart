@@ -347,7 +347,16 @@ void main() {
             '订阅整个 AppModel = 任何一次偏好写入都重建整个 MaterialApp（BUG-1430）。',
       );
       expect(main.contains('ref.watch(rootAppViewProvider)'), isTrue);
-      expect(main.contains('rootShellInputsProvider'), isTrue);
+      // 壳层副作用订阅一次（initState 里 listenManual），不在 build 里跑、也不在 build 里订阅。
+      expect(
+        main.contains('ref.listenManual<Object?>(rootShellInputsProvider'),
+        isTrue,
+      );
+      expect(
+        '_syncShellIntegrations()'.allMatches(main).length,
+        2,
+        reason: '只有定义与订阅回调两处；不要从 build 里直接调',
+      );
 
       // 逐文件核对：这张表就是 F3 逐页迁移的待迁清单。
       final Map<String, int> actual = <String, int>{};
@@ -401,7 +410,8 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/ai_web_knowledge_sites_section.dart': 1,
   'lib/src/pages/implementations/alist_site_settings_section.dart': 1,
   'lib/src/pages/implementations/anki_settings_page.dart': 1,
-  'lib/src/pages/implementations/audiobookshelf_server_settings_section.dart': 1,
+  'lib/src/pages/implementations/audiobookshelf_server_settings_section.dart':
+      1,
   'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart': 1,
   'lib/src/pages/implementations/browse_page.dart': 3,
   'lib/src/pages/implementations/browser_extension_page.dart': 1,
@@ -414,7 +424,8 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/home_video_page.dart': 1,
   'lib/src/pages/implementations/kavita/kavita_server_settings_section.dart': 1,
   'lib/src/pages/implementations/module_settings_view.dart': 1,
-  'lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart': 1,
+  'lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart':
+      1,
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
   'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
