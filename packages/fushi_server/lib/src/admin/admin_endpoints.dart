@@ -816,6 +816,17 @@ abstract final class AdminEndpoints {
     exposeToAgent: false,
   );
 
+  // ── 路径框「浏览…」（WebUI 的目录选择器，只列名字）──
+  static const OpSpec fsBrowse = OpSpec(
+    id: 'server.admin.fs.browse',
+    method: 'GET',
+    pattern: '/api/admin/fs/browse',
+    paths: CtlPathStyle.span,
+    summary:
+        'Directory picker for WebUI path fields (names only). Query: path, files=1.',
+    exposeToAgent: false,
+  );
+
   // ── 配对（安全边界：peer 不该经 AI 拿到管理员能力）──
   static const OpSpec pairing = OpSpec(
     id: 'server.admin.pairing.status',
