@@ -1524,3 +1524,133 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
 /// The job this process joined ([joinHeavyJob]): what a held slot's guard
 /// reads the tree's CPU time from.
 HeavyJob? _joinedJob;
+
+const int _kProcessTerminate = 0x0001;
+const int _kProcessSetQuota = 0x0100;
+
+final int Function(int, int, int) _openProcess = _kernel32
+    .lookupFunction<
+      IntPtr Function(Uint32, Int32, Uint32),
+      int Function(int, int, int)
+    >('OpenProcess');
+final int Function(int) _closeHandle = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+final int Function(int, int) _terminateJob = _kernel32
+    .lookupFunction<Int32 Function(IntPtr, Uint32), int Function(int, int)>(
+      'TerminateJobObject',
+    );
+
+/// One step's own Job Object, nested in the tool's ([joinHeavyJob]): a tool
+/// that runs several commands one after another (tool/pre_push_check.dart)
+/// gives each its kind's memory ceiling and ends whatever it left behind
+/// before the next one starts.
+///
+/// Without it every step shared the tool's one job, sized for a test batch:
+/// a full `flutter analyze` (ceiling 16 GB, peaks of 10-15 GB) ran under the
+/// test ceiling of 12 GB and died on it with 0xC0000409, and the analysis
+/// server it orphaned kept its memory while the next two analyzes ran --
+/// three analysis servers in one 12 GB job (2026-11-28/29, twice).
+class HeavyStepJob {
+  HeavyStepJob._(this._handle, this.capMb);
+
+  int _handle;
+
+  /// The step's memory ceiling in MB.
+  final int capMb;
+
+  /// A job with a [capMb] ceiling and kill-on-close, empty until [adopt].
+  /// Null wherever [joinHeavyJob] gives none (non-Windows, CI,
+  /// FUSHI_HEAVY=off) or the OS refuses: the step then runs in the tool's
+  /// job alone.
+  static HeavyStepJob? open(int capMb) {
+    if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+    final String? skip = heavyLeaseSkipReason(Platform.environment);
+    if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+    final int job = _createJob(nullptr, nullptr);
+    if (job == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      info.cast<Uint32>()[16 ~/ 4] = _kLimitKillOnJobClose | _kLimitJobMemory;
+      info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+      if (_setJob(
+            job,
+            _kExtendedLimitInformation,
+            info.cast(),
+            _kExtendedLimitSize,
+          ) ==
+          0) {
+        _closeHandle(job);
+        return null;
+      }
+    } finally {
+      calloc.free(info);
+    }
+    return HeavyStepJob._(job, capMb);
+  }
+
+  /// Puts the process [pid] -- and everything it starts from now on -- into
+  /// this job. False when the OS refused (the process already ended, or the
+  /// job is closed): it then stays in the tool's job.
+  bool adopt(int pid) {
+    if (_handle == 0) return false;
+    final int process = _openProcess(
+      _kProcessSetQuota | _kProcessTerminate,
+      0,
+      pid,
+    );
+    if (process == 0) return false;
+    try {
+      return _assignJob(_handle, process) != 0;
+    } finally {
+      _closeHandle(process);
+    }
+  }
+
+  /// CPU time (user + kernel) the step's tree has used so far, the
+  /// processes that already ended included; null when the OS does not say.
+  Duration? cpuTime() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kBasicAccountingSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kBasicAccountingInformation,
+        info.cast(),
+        _kBasicAccountingSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      final Pointer<Int64> t = info.cast<Int64>();
+      return Duration(microseconds: (t[0] + t[1]) ~/ 10);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Peak committed memory of the step's tree so far, in MB.
+  int? peakMb() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kExtendedLimitInformation,
+        info.cast(),
+        _kExtendedLimitSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      return info.cast<Uint64>()[136 ~/ 8] ~/ (1024 * 1024);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Ends every process still in the job and closes it; safe to call twice.
+  void close() {
+    if (_handle == 0) return;
+    _terminateJob(_handle, 1);
+    _closeHandle(_handle);
+    _handle = 0;
+  }
+}

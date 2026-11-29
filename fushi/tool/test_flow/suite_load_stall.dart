@@ -1,0 +1,377 @@
+// A test run that stops making progress while a suite is loading is cut off
+// after minutes, not after the half hour the lease's CPU-idle limit takes,
+// and the suites it had not finished are run once more.
+//
+// "No progress" is two things at once: the runner reports no event, and the
+// run's process tree uses no CPU. A load that is merely slow (a cold compile
+// on a machine out of memory went 13 minutes without an event, 2026-11-29)
+// still burns CPU and is left alone; the hang this is for used none.
+//
+// Why (2026-11-29): a packages/fushi_engine run sat in one suite's loading
+// stage for 30 minutes until tool/heavy.dart ended it as idle; the suite was
+// green alone and the whole package green on the next run. Nothing named the
+// suite, and the slot was held the whole time. The runner's JSON events say
+// exactly which suites are loading (`loading <path>` tests) and when the
+// last event came, so every local runner that reads them watches for this:
+// tool/heavy.dart (through `--file-reporter json:`), tool/pre_push_check.dart
+// and tool/flutter_test_failures.dart.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'flutter_test_failure_filter.dart';
+import 'pre_push_selection.dart' show descendantPids;
+
+/// No reporter event and no CPU work for this long while a suite is
+/// loading: the load is stuck. (The lease's own limit for a tree that uses no
+/// CPU is 30 minutes, whatever it is doing.)
+const Duration kSuiteLoadStallLimit = Duration(minutes: 6);
+
+/// CPU time the run's tree has to use within [kSuiteLoadWorkWindow] to count
+/// as working: a compiler that is paging still does; idle VMs' timers stay
+/// far below it.
+const Duration kSuiteLoadWorkCpu = Duration(seconds: 1);
+const Duration kSuiteLoadWorkWindow = Duration(minutes: 1);
+
+/// Follows a JSON reporter stream: which suites are loading, which have run
+/// to the end, when the last event came.
+class SuiteLoadWatch {
+  SuiteLoadWatch({this.limit = kSuiteLoadStallLimit, DateTime Function()? now})
+    : _now = now ?? DateTime.now {
+    _lastEvent = _now();
+  }
+
+  final Duration limit;
+  final DateTime Function() _now;
+  late DateTime _lastEvent;
+
+  final Map<int, String> _suitePaths = <int, String>{};
+  final Map<int, int> _testSuite = <int, int>{};
+  final Map<int, String> _loadingTests = <int, String>{};
+  final Map<int, int> _expected = <int, int>{};
+  final Map<int, int> _done = <int, int>{};
+
+  /// Feeds one line of the stream (non-JSON lines are ignored).
+  void addLine(String line) {
+    if (!line.startsWith('{')) return;
+    final Object? event;
+    try {
+      event = jsonDecode(line);
+    } on FormatException {
+      return;
+    }
+    if (event is! Map<String, Object?>) return;
+    _lastEvent = _now();
+    switch (event['type']) {
+      case 'suite':
+        final Object? suite = event['suite'];
+        if (suite is Map<String, Object?> && suite['id'] is int) {
+          _suitePaths[suite['id']! as int] = '${suite['path']}';
+        }
+      case 'group':
+        final Object? group = event['group'];
+        if (group is Map<String, Object?> &&
+            group['parentID'] == null &&
+            group['suiteID'] is int) {
+          _expected[group['suiteID']! as int] =
+              (group['testCount'] as num?)?.toInt() ?? 0;
+        }
+      case 'testStart':
+        final Object? test = event['test'];
+        if (test is! Map<String, Object?> || test['id'] is! int) return;
+        final int id = test['id']! as int;
+        final int? suite = test['suiteID'] as int?;
+        if (suite != null) _testSuite[id] = suite;
+        final String name = '${test['name']}';
+        if (name.startsWith('loading ')) {
+          _loadingTests[id] =
+              _suitePaths[suite] ?? name.substring('loading '.length);
+        }
+      case 'testDone':
+        final Object? id = event['testID'];
+        if (id is! int) return;
+        if (_loadingTests.remove(id) != null) return;
+        if (event['hidden'] == true) return;
+        final int? suite = _testSuite[id];
+        if (suite != null) _done[suite] = (_done[suite] ?? 0) + 1;
+    }
+  }
+
+  /// The run's tree did CPU work ([SuiteLoadGuard] reads it): a sign of
+  /// life like an event.
+  void noteWork() => _lastEvent = _now();
+
+  /// This watch's clock.
+  DateTime get now => _now();
+
+  /// Suites whose load has started and not ended.
+  List<String> get loading => _loadingTests.values.toSet().toList()..sort();
+
+  /// The [loading] suites once neither an event nor [noteWork] has come for
+  /// [limit]; empty before.
+  List<String> stalled() =>
+      _loadingTests.isNotEmpty && _now().difference(_lastEvent) >= limit
+      ? loading
+      : const <String>[];
+
+  /// Suites every test of which has completed.
+  Set<String> get finished => <String>{
+    for (final MapEntry<int, int> e in _expected.entries)
+      if ((_done[e.key] ?? 0) >= e.value) ?_suitePaths[e.key],
+  };
+
+  /// The lines of [lines] (the stream this watch was fed) that belong to a
+  /// [finished] suite: what a cut-off attempt contributes to the verdict.
+  /// The rest -- suites still loading or mid-run -- is run again.
+  List<String> finishedLines(Iterable<String> lines) {
+    final Set<int> keep = <int>{
+      for (final MapEntry<int, String> e in _suitePaths.entries)
+        if (finished.contains(e.value)) e.key,
+    };
+    final List<String> out = <String>[];
+    for (final String line in lines) {
+      if (!line.startsWith('{')) continue;
+      final Object? event;
+      try {
+        event = jsonDecode(line);
+      } on FormatException {
+        continue;
+      }
+      if (event is! Map<String, Object?>) continue;
+      final int? suite = switch (event['type']) {
+        'suite' => (event['suite'] as Map<String, Object?>?)?['id'] as int?,
+        'group' =>
+          (event['group'] as Map<String, Object?>?)?['suiteID'] as int?,
+        'testStart' =>
+          (event['test'] as Map<String, Object?>?)?['suiteID'] as int?,
+        'testDone' || 'error' || 'print' => _testSuite[event['testID']],
+        _ => null,
+      };
+      if (suite != null && keep.contains(suite)) out.add(line);
+    }
+    return out;
+  }
+}
+
+/// [path] (as a reporter prints it: relative or absolute, either slash) is
+/// the suite [file] (relative to the package).
+bool sameSuite(String path, String file) {
+  String norm(String p) => p.replaceAll(r'\', '/').toLowerCase();
+  final String a = norm(path);
+  final String b = norm(file);
+  return a == b || a.endsWith('/$b') || b.endsWith('/$a');
+}
+
+/// What to run after a load stall: [files] without the suites that finished,
+/// or null (the whole command again) when the run named no files or
+/// directories were among them.
+List<String>? rerunAfterLoadStall(List<String> files, Set<String> finished) {
+  if (files.isEmpty || files.any((String f) => !f.endsWith('.dart'))) {
+    return null;
+  }
+  return <String>[
+    for (final String f in files)
+      if (!finished.any((String done) => sameSuite(done, f))) f,
+  ];
+}
+
+/// The verdict input of a run whose first attempt was cut off on a load
+/// stall: the first attempt's finished suites ([firstFinishedLines]) plus
+/// the retry. The cut-off attempt has no `done` event; the retry's decides
+/// whether the harness finished, and an error in either makes it a failure.
+FlutterTestRunSummary mergeAfterLoadStall(
+  List<String> firstFinishedLines,
+  FlutterTestRunSummary retry,
+) {
+  final FlutterTestRunSummary first = parseFlutterTestJsonEvents(
+    firstFinishedLines,
+  );
+  return FlutterTestRunSummary(
+    errors: <FlutterTestErrorEvent>[...first.errors, ...retry.errors],
+    success: retry.success == null
+        ? null
+        : retry.success! && first.errors.isEmpty,
+    testsCompleted: first.testsCompleted + retry.testsCompleted,
+  );
+}
+
+/// The line every runner prints when it cuts a run off.
+String loadStallMessage(
+  List<String> suites,
+  Duration limit, {
+  bool again = false,
+}) =>
+    'suite load stalled${again ? ' again' : ''}: no test event and no CPU '
+    'use for ${limit.inMinutes} min while loading ${suites.join(', ')}'
+    '${again ? '; not retried a second time' : '; ending the run and retrying once'}';
+
+/// Checks a [SuiteLoadWatch] every [every] while a test process runs and
+/// calls [onStall] once, with the suites, when its load has stalled.
+///
+/// [cpuTime] reads the CPU time the run's process tree has used so far (its
+/// Job Object: heavy_lease.dart HeavyJob / HeavyStepJob). Where there is
+/// none (null: no job on this host, CI) nothing is judged -- silence alone
+/// does not tell a hung load from a slow one.
+class SuiteLoadGuard {
+  SuiteLoadGuard({
+    required void Function(List<String> suites) onStall,
+    required Duration? Function()? cpuTime,
+    SuiteLoadWatch? watch,
+    Duration every = const Duration(seconds: 10),
+    bool enabled = true,
+  }) : watch = watch ?? SuiteLoadWatch(),
+       _cpuTime = cpuTime,
+       _onStall = onStall {
+    if (!enabled || cpuTime == null) return;
+    _cpuMark = cpuTime();
+    _cpuMarkAt = this.watch.now;
+    _timer = Timer.periodic(every, (_) => check());
+  }
+
+  final SuiteLoadWatch watch;
+  final Duration? Function()? _cpuTime;
+  final void Function(List<String> suites) _onStall;
+  Timer? _timer;
+  Duration? _cpuMark;
+  late DateTime _cpuMarkAt;
+
+  /// Whether anything is judged at all.
+  bool get watching => _timer != null;
+
+  /// One look (the timer's; tests call it).
+  void check() {
+    if (_timer == null || stalledSuites != null) return;
+    final Duration? cpu = _cpuTime!();
+    // Unreadable right now: no verdict on this look.
+    if (cpu == null) return;
+    final Duration? mark = _cpuMark;
+    final DateTime now = watch.now;
+    if (mark == null || cpu < mark) {
+      _cpuMark = cpu;
+      _cpuMarkAt = now;
+    } else if (cpu - mark >= kSuiteLoadWorkCpu) {
+      watch.noteWork();
+      _cpuMark = cpu;
+      _cpuMarkAt = now;
+    } else if (now.difference(_cpuMarkAt) >= kSuiteLoadWorkWindow) {
+      // Less than the threshold in a whole window: not work. Start the
+      // next window, so that trickles do not add up over minutes.
+      _cpuMark = cpu;
+      _cpuMarkAt = now;
+    }
+    final List<String> suites = watch.stalled();
+    if (suites.isEmpty) return;
+    stalledSuites = suites;
+    _onStall(suites);
+  }
+
+  /// The suites the run was cut off on; null while it has not been.
+  List<String>? stalledSuites;
+
+  void stop() => _timer?.cancel();
+}
+
+/// Whether a test argv loads its suites one by one, so that a silent loading
+/// stage means a stuck load. `--experimental-faster-testing` (CI's shards)
+/// compiles every suite of the run into one kernel first: minutes without an
+/// event are its normal start.
+bool loadsSuitesOneByOne(List<String> argv) =>
+    !argv.contains('--experimental-faster-testing');
+
+/// Follows a growing `--file-reporter json:` file into [guard] (for a runner
+/// whose console output belongs to the caller): poll with [pump], call
+/// [close] at the end.
+class JsonReportTail {
+  JsonReportTail(this.file, this.guard);
+
+  final File file;
+  final SuiteLoadGuard guard;
+  int _offset = 0;
+  String _partial = '';
+  Timer? _timer;
+
+  void start({Duration every = const Duration(seconds: 5)}) {
+    _timer = Timer.periodic(every, (_) => pump());
+  }
+
+  /// Reads what the runner appended since the last poll. Runs on a timer
+  /// in the middle of someone else's test run: a file that cannot be opened
+  /// or read right now (mid-write, locked, the OS out of resources -- errno
+  /// 1450 took tool/heavy.dart down from here, 2026-11-29) is the next
+  /// poll's, never an error of the run.
+  void pump() {
+    RandomAccessFile? raf;
+    try {
+      if (!file.existsSync()) return;
+      raf = file.openSync();
+      final int length = raf.lengthSync();
+      if (length <= _offset) return;
+      raf.setPositionSync(_offset);
+      final List<int> bytes = raf.readSync(length - _offset);
+      _offset = length;
+      final List<String> lines =
+          '$_partial${utf8.decode(bytes, allowMalformed: true)}'.split('\n');
+      _partial = lines.removeLast();
+      lines.forEach(guard.watch.addLine);
+    } on FileSystemException {
+      // Next poll.
+    } finally {
+      try {
+        raf?.closeSync();
+      } on FileSystemException {
+        // Nothing to do about a handle the OS will not close.
+      }
+    }
+  }
+
+  void close() {
+    _timer?.cancel();
+    guard.stop();
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } on FileSystemException {
+      // A leftover temp file is harmless.
+    }
+  }
+}
+
+/// `(pid, parent pid)` of every process on this machine; empty when unreadable.
+List<(int, int)> processTable() {
+  try {
+    final ProcessResult r = Platform.isWindows
+        ? Process.runSync('powershell', <String>[
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'''Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }''',
+          ])
+        : Process.runSync('ps', <String>['-Ao', 'pid=,ppid=']);
+    if (r.exitCode != 0) return const <(int, int)>[];
+    return <(int, int)>[
+      for (final String line in const LineSplitter().convert(
+        r.stdout as String,
+      ))
+        if (RegExp(r'^\s*(\d+)\s+(\d+)\s*$').firstMatch(line)
+            case final RegExpMatch m)
+          (int.parse(m.group(1)!), int.parse(m.group(2)!)),
+    ];
+  } on ProcessException {
+    return const <(int, int)>[];
+  }
+}
+
+/// Kills [root] and every descendant (flutter_tester, frontend_server, ...);
+/// returns how many processes that was.
+int killProcessTree(int root) {
+  final List<int> descendants = descendantPids(root, processTable());
+  if (Platform.isWindows) {
+    // /T takes the whole tree; the pids above are only counted (taskkill's own
+    // output is localized).
+    Process.runSync('taskkill.exe', <String>['/PID', '$root', '/T', '/F']);
+  } else {
+    for (final int pid in <int>[...descendants, root]) {
+      Process.killPid(pid, ProcessSignal.sigkill);
+    }
+  }
+  return descendants.length + 1;
+}

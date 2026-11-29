@@ -15,9 +15,17 @@
 # 对齐守卫：fushi/test/build/standalone_packages_guard_test.dart。
 set -euo pipefail
 
+# 根 tool/ 下自带 pubspec 的小工具（barrel_imports、symindex）同理：它们直接用
+# analyzer 14 的 API，进不了 workspace。它们也登记在这里，因为格式化器按「文件属于
+# 哪个包」取语言版本——没解析的包会被算给根包 fushi_workspace、按另一个语言版本
+# 排版，于是「本机跑过这个工具（解析过）」与「CI（没解析）」排出两种风格。
+# tool/dart_format.sh 开跑前自检每个包都已解析，没解析就拒绝。
+#
 # 仓库相对路径，一行一个。
 standalone_packages=(
   packages/fushi_lints
+  tool/barrel_imports
+  tool/symindex
 )
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
