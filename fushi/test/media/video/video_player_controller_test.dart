@@ -1966,6 +1966,7 @@ void main() {
       await c.skipToCue(c.cues[1]);
 
       // tick 喂 preRoll 落点 = 2000-180 = 1820（落在 cue0 区间 [0,1900]，旧实现判 0）。
+      _landSeek(c);
       c.debugUpdateCueForPosition(1820);
       expect(c.currentCueIndex, 1, reason: 'preRoll 引导窗口内应 snap 回点击的目标句');
       expect(c.currentCue!.text, 'line1');
@@ -2200,7 +2201,8 @@ void main() {
       expect(c.debugSeekTargetCueIndex, 1, reason: '在途宽限未作废，快照仍在');
 
       // ② seek 真落到目标句内 1080（preRoll 落点经关键帧吸附进 cue1 区间）：高亮目标句 1，
-      //    并作废在途宽限（position 已首次真正落入目标句）。
+      //    在途记录收场。
+      _landSeek(c, positionMs: 1080);
       c.debugUpdateCueForPosition(1080);
       expect(c.currentCueIndex, 1);
       expect(c.currentCue!.text, 'line1');
@@ -2283,7 +2285,8 @@ void main() {
       c.debugUpdateCueForPosition(1500);
       expect(c.currentCue, isNull, reason: '播放在途：旧 position 不得把 cue0 拉回');
 
-      // 真实位置落定到目标 4800 → 作废在途保护、放行真实位置。
+      // 落地 → 在途记录收场、放行真实位置。
+      _landSeek(c);
       c.debugUpdateCueForPosition(4800);
       expect(c.currentCue, isNull);
 
@@ -2357,7 +2360,8 @@ void main() {
       c.debugUpdateCueForPosition(1500);
       expect(c.currentCueIndex, 1);
 
-      // 真实位置落定到 5500 → 放行；自然播放越过 cue1 进 gap 正常清空（不钉死）。
+      // 落地 → 放行；自然播放越过 cue1 进 gap 正常清空（不钉死）。
+      _landSeek(c);
       c.debugUpdateCueForPosition(5500);
       expect(c.currentCueIndex, 1);
       c.debugUpdateCueForPosition(6500);

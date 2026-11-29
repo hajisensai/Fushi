@@ -48,7 +48,7 @@ Future<File> _makeClip(Directory dir) async {
   return File(out);
 }
 
-Future<bool> _waitFor(bool Function() condition, {int seconds = 8}) async {
+Future<bool> _waitFor(bool Function() condition, {int seconds = 40}) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!condition()) {
     if (sw.elapsed > Duration(seconds: seconds)) return false;

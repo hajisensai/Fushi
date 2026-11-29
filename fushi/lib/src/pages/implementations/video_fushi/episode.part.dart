@@ -222,7 +222,7 @@ extension _VideoEpisode on _VideoFushiPageState {
 
     // TODO-885: 远端播放列表换集——本端无 VideoBooks 行，先把当前集精确位置落按集
     // prefs（_persistRemotePosition 用 _currentEpisode），再按 episodeIndex 向 host
-    // 重新建流（_loadRemoteEpisode 内 _episodeSlot.open() 取代慢路径旧集）。
+    // 重新建流（_loadRemoteEpisode 开新一程起播，取代慢路径旧集）。
     // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
     // （远端键见 [_remotePositionKeyForIndex]）。
     if (_isRemote && !_streamBookEpisodes) {

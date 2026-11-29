@@ -5,8 +5,19 @@
 // 路径，同一句不停两次）；循环开着时自动暂停让位，有限次数用完的最后一遍照常往下（自动
 // 暂停开着就停在句尾）；A-B 只在自然播放越过 B 时回绕 A，显式 seek 撤武装，换片作废。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
+/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
+void _landSeek(VideoPlayerController c, {int? positionMs}) {
+  final SeekRequest request = c.debugSeekTracker.inFlight!;
+  c.debugSeekTracker.onLanded(
+    targetMs: request.targetMs,
+    positionMs: positionMs ?? request.targetMs,
+  );
+}
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
@@ -107,6 +118,7 @@ void main() {
       c.debugSetPositionForTesting(2500);
       c.debugUpdateCueForPosition(2500); // cue1 句中
       await c.skipToNextCue(); // → cue2（与 cue1 首尾相接）
+      _landSeek(c);
       // seek 落地后的第一拍已在 cue2 里（越过 cue1 句尾），此刻 currentCueIndex 还是 cue1。
       c.debugUpdateCueForPosition(3050);
       await _flush();
@@ -149,10 +161,10 @@ void main() {
       final (:VideoPlayerController c, :List<String> actions) = _setUp();
       addTearDown(c.dispose);
       c.setAutoPauseAtCueEnd(true);
-      // 播放态：普通 seek 的在途保护只在播放时按真实位置放行（暂停态一直钉在目标上）。
       c.debugSetIsPlayingForTesting(true);
       c.debugUpdateCueForPosition(2800); // cue1
       await c.seekMs(2200); // 仍在 cue1，句尾之前
+      _landSeek(c);
       for (int ms = 2200; ms <= 3100; ms += 150) {
         c.debugUpdateCueForPosition(ms);
       }
@@ -243,6 +255,7 @@ void main() {
       c.debugUpdateCueForPosition(3100); // 唯一一次回绕
       await _flush();
       expect(actions, isNot(contains('pause')));
+      _landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();
@@ -287,6 +300,7 @@ void main() {
       expect(c.debugOneShotHoldCueIndex, 1);
       expect(actions, contains('play'));
       actions.clear();
+      _landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();

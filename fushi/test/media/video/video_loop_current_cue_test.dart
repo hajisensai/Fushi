@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -47,6 +48,16 @@ const int _cue1Landing = 2000 - VideoPlayerController.kCueSeekPreRollMs;
     onPlay: () async => actions.add('play'),
   );
   return (c: c, actions: actions);
+}
+
+/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
+/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
+void _landSeek(VideoPlayerController c, {int? positionMs}) {
+  final SeekRequest request = c.debugSeekTracker.inFlight!;
+  c.debugSeekTracker.onLanded(
+    targetMs: request.targetMs,
+    positionMs: positionMs ?? request.targetMs,
+  );
 }
 
 void main() {
@@ -141,6 +152,7 @@ void main() {
       c.setLoopCurrentCue(true);
       await c.replayCue(c.cues[1]);
       actions.clear();
+      _landSeek(c);
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
       await Future<void>.delayed(Duration.zero);

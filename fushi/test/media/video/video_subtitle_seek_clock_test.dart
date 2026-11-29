@@ -1,10 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show resolveMiningCueForPosition;
 import 'package:fushi_audio/fushi_audio.dart';
+
+/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
+/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
+void _landSeek(VideoPlayerController c, {int? positionMs}) {
+  final SeekRequest request = c.debugSeekTracker.inFlight!;
+  c.debugSeekTracker.onLanded(
+    targetMs: request.targetMs,
+    positionMs: positionMs ?? request.targetMs,
+  );
+}
 
 /// BUG-3313：ASS 字幕跳转后位置 / 时间错乱。
 ///
@@ -119,6 +130,7 @@ void main() {
 
       await c.seekMs(5500);
       expect(c.subtitleClockMs, 5500, reason: '真实位置还是旧值');
+      _landSeek(c, positionMs: 5520);
       c.debugSetPositionForTesting(5520);
       expect(c.subtitleClockMs, 5520, reason: '已落地：跟真实位置逐帧走');
       c.debugUpdateCueForPosition(5520);
@@ -196,9 +208,10 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.skipToCue(c.cues[1]);
+      _landSeek(c);
       c.debugSetPositionForTesting(5500);
       c.debugUpdateCueForPosition(5500);
-      // 自然播过句尾：宽限已作废，本拍之前时钟就该跟真实位置。
+      // 自然播过句尾：seek 已收场，本拍之前时钟就该跟真实位置。
       c.debugSetPositionForTesting(6200);
       expect(c.subtitleClockMs, 6200);
     });
@@ -306,6 +319,7 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.seekMs(5990);
+      _landSeek(c);
       c.debugSetPositionForTesting(5990);
       expect(c.subtitleClockMs, 5990);
 
@@ -390,6 +404,7 @@ void main() {
       expect(c.currentCue!.text, 'line0');
       expect(c.subtitleClockMs, 1500);
 
+      _landSeek(c, positionMs: 1520);
       c.debugSetPositionForTesting(1520);
       c.debugUpdateCueForPosition(1520);
       expect(c.currentCue!.text, 'line0');

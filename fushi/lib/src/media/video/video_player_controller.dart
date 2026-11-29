@@ -1293,7 +1293,9 @@ class VideoPlayerController extends ChangeNotifier
       _seekTracker.onLanded(
         targetMs: event.targetMs,
         positionMs: event.positionMs,
-        rawPositionMs: _player?.state.position.inMilliseconds,
+        // 与 tick / [_onSeekSettled] 读的是同一个位置来源：落地这一刻它可能还是跳转前
+        // 的旧值，[SeekTracker.reconcile] 据此在它更新之前用落点顶着。
+        rawPositionMs: positionMs,
       );
     } else {
       _seekTracker.onFailed(targetMs: event.targetMs);
