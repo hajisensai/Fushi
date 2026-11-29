@@ -145,12 +145,7 @@ class OpInvoker {
     final FushiOp? op = catalog[id];
     if (op == null) throw CtlFailure.notFound('没有这个操作：$id');
     final OpAvailability availability = op.currentAvailability();
-    if (!availability.isAvailable) {
-      throw CtlFailure.rejected(
-        '${availability.code}'
-        '${availability.message == null ? '' : ': ${availability.message}'}',
-      );
-    }
+    if (!availability.isAvailable) throw availability.toFailure();
     if (op.decl.requiresReady && !_ready()) {
       throw const CtlFailure.conflict('not_ready');
     }

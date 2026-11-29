@@ -25,6 +25,13 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
+
+export 'package:fushi_server/src/admin/admin_endpoints.dart'
+    show kAdminDictionariesPath;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
@@ -39,8 +46,6 @@ import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
-
-const String kAdminDictionariesPath = '/api/admin/dictionaries';
 
 /// 试查返回的最多词条数。
 const int _kLookupMaxTerms = 10;
@@ -74,34 +79,42 @@ class AdminDictionaries {
     importer: _importer,
   );
 
-  Future<shelf.Response?> route(
-    String method,
-    String path,
-    shelf.Request request,
-  ) async {
-    switch ((method, path)) {
-      case ('GET', kAdminDictionariesPath):
-        return _json(await status());
-      case ('PUT', kAdminDictionariesPath):
-        return _import(request);
-      case ('PUT', '$kAdminDictionariesPath/order'):
-        return _reorder(await _body(request));
-      case ('POST', '$kAdminDictionariesPath/reload'):
-        return _reload();
-      case ('GET', '$kAdminDictionariesPath/lookup'):
-        return _lookup(request.url.queryParameters['q'] ?? '');
-    }
-    if (!path.startsWith('$kAdminDictionariesPath/')) return null;
-    final String name = Uri.decodeComponent(
-      path.substring('$kAdminDictionariesPath/'.length),
-    );
-    switch (method) {
-      case 'PATCH':
-        return _patch(name, await _body(request));
-      case 'DELETE':
-        return _delete(name);
-    }
-    return null;
+  /// 把词典端点登记进 admin 路由表。
+  void register(AdminRouteTable t) {
+    const AdminBody none = AdminBody.none;
+    const AdminBody object = AdminBody.object;
+    t
+      ..json(
+        AdminEndpoints.dictionaries,
+        none,
+        (CtlCall c) async => _json(await status()),
+      )
+      ..raw(
+        AdminEndpoints.dictionaryImport,
+        (shelf.Request request, Map<String, String> params) async =>
+            adminResponse(await _import(request)),
+      )
+      ..json(
+        AdminEndpoints.dictionaryOrder,
+        object,
+        (CtlCall c) => _reorder(c.body),
+      )
+      ..json(AdminEndpoints.dictionaryReload, none, (CtlCall c) => _reload())
+      ..json(
+        AdminEndpoints.dictionaryLookup,
+        none,
+        (CtlCall c) => _lookup(c.query['q'] ?? ''),
+      )
+      ..json(
+        AdminEndpoints.dictionaryPatch,
+        object,
+        (CtlCall c) => _patch(c.params['name']!, c.body),
+      )
+      ..json(
+        AdminEndpoints.dictionaryDelete,
+        none,
+        (CtlCall c) => _delete(c.params['name']!),
+      );
   }
 
   /// `GET /api/admin/dictionaries` 的回包。
@@ -150,7 +163,7 @@ class AdminDictionaries {
   /// `.fushidict` 不带词条数，两个 count 为 null；`dictionary` 是 [dictionaryEntry]）。
   /// 拒收：400 空文件 / 认不出的包，409 互联主机没在运行（引擎随它起停），413 超上传配额，415 扩展名
   /// 不收，422 原生导入器报错。
-  Future<shelf.Response> _import(shelf.Request request) async {
+  Future<CtlReply> _import(shelf.Request request) async {
     final AdminDictionaryImportOutcome r;
     try {
       r = await _imports.run(request);
@@ -175,7 +188,7 @@ class AdminDictionaries {
   Future<void> _installGuard(Future<void> Function() install) =>
       _mutate(() => withDictionaryMappingsReleased<void>(install));
 
-  Future<shelf.Response> _reorder(Map<String, dynamic> body) async {
+  Future<CtlReply> _reorder(Map<String, dynamic> body) async {
     final Object? raw = body['names'];
     if (raw is! List || raw.any((Object? e) => e is! String)) {
       return _err(400, 'names must be a list of dictionary names');
@@ -221,7 +234,7 @@ class AdminDictionaries {
   ///
   /// 读-改-写与引擎重载都在库锁里。客户端下次刷新目录就看到新值：互联词典目录读的是
   /// 同一行。
-  Future<shelf.Response> _patch(String name, Map<String, dynamic> body) async {
+  Future<CtlReply> _patch(String name, Map<String, dynamic> body) async {
     bool? hidden;
     for (final (String key, bool invert) in <(String, bool)>[
       ('hidden', false),
@@ -300,7 +313,7 @@ class AdminDictionaries {
 
   /// `POST /api/admin/dictionaries/reload`：按 DB 重载引擎（手工改过资源目录后用），
   /// 在库锁里跑，不与导入 / 删除交错。互联主机没在运行（引擎随它起停）时 409。
-  Future<shelf.Response> _reload() async {
+  Future<CtlReply> _reload() async {
     if (ctx.host.dictionaries == null) {
       return _err(
         409,
@@ -311,7 +324,7 @@ class AdminDictionaries {
     return _json(await status());
   }
 
-  Future<shelf.Response> _delete(String name) async {
+  Future<CtlReply> _delete(String name) async {
     if (await _row(name) == null) {
       return _err(404, 'no dictionary named "$name"');
     }
@@ -321,7 +334,7 @@ class AdminDictionaries {
     return _json(await status());
   }
 
-  Future<shelf.Response> _lookup(String query) async {
+  Future<CtlReply> _lookup(String query) async {
     final ServerDictionaryHost? engine = ctx.host.dictionaries;
     if (engine == null) {
       return _err(409, 'dictionary engine unavailable');
@@ -413,21 +426,7 @@ Future<int> _directorySize(Directory dir) async {
   return total;
 }
 
-shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
-  status,
-  body: jsonEncode(body),
-  headers: const <String, String>{
-    'Content-Type': 'application/json; charset=utf-8',
-  },
-);
+CtlReply _json(Object body, {int status = 200}) => CtlReply(status, body);
 
-shelf.Response _err(int status, String message) =>
+CtlReply _err(int status, String message) =>
     _json(<String, Object?>{'error': message}, status: status);
-
-Future<Map<String, dynamic>> _body(shelf.Request request) async {
-  final String text = await request.readAsString();
-  if (text.isEmpty) return <String, dynamic>{};
-  final Object? decoded = jsonDecode(text);
-  if (decoded is! Map) throw const FormatException('JSON object body required');
-  return Map<String, dynamic>.from(decoded);
-}

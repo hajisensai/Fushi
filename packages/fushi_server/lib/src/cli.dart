@@ -427,7 +427,7 @@ Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
   // 远端 AI 助手（feature `agent`）的工具集 = 服务端描述的 admin 操作，进程内调这一份
   // admin API（与 WebUI 同一份，不依赖 admin 端口开没开）。
   final AdminApi adminApi = AdminApi(adminCtx);
-  host.adminDispatch = adminApi.handle;
+  host.adminInvoke = adminApi.invoke;
   AdminServer? admin;
   if (rt.config.adminPort > 0) {
     admin = AdminServer(

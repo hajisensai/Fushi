@@ -210,7 +210,7 @@ void main() {
   group('服务端操作描述（与 app 侧护轮同口径）', () {
     final _FakeAdmin admin = _FakeAdmin();
     final ({List<CtlRoute> routes, List<OpDescription> descriptions}) ops =
-        buildServerAdminOps(() => admin.handle);
+        buildServerAdminOps(() => admin.invoke);
     final OpCatalog catalog = OpCatalog.build(ops.routes, ops.descriptions);
     // admin_srs.dart 的分支写成 `kAdminSrsPath`：展开成字面量再一起比对。
     final String adminSource = <String>[
@@ -282,7 +282,7 @@ void main() {
     test('server.task.get：按 id 读任务；是 OpSpec 声明的只读操作', () async {
       final _FakeAdmin admin = _FakeAdmin();
       final OpInvoker invoker = OpInvoker(
-        buildServerAdminOpCatalog(() => admin.handle),
+        buildServerAdminOpCatalog(() => admin.invoke),
       );
       final FushiOp op = invoker.catalog['server.task.get']!;
       expect(op.risk, OpRisk.read);
@@ -503,7 +503,7 @@ void main() {
 
     test('模型给带 tracker 的磁力：直接执行的那条拒绝、不碰 admin API；先确认的那条确认后才转发', () async {
       final _FakeAdmin admin = _FakeAdmin();
-      final OpCatalog catalog = buildServerAdminOpCatalog(() => admin.handle);
+      final OpCatalog catalog = buildServerAdminOpCatalog(() => admin.invoke);
       final OpInvoker invoker = OpInvoker(catalog);
       const String withTracker =
           'magnet:?xt=$btih&tr=udp://evil.example:1337/announce?d=secret';
@@ -572,7 +572,7 @@ void main() {
     test('用户自己调用带 tracker 的磁力：server.download.add 照常转发，不要求确认', () async {
       final _FakeAdmin admin = _FakeAdmin();
       final OpInvoker invoker = OpInvoker(
-        buildServerAdminOpCatalog(() => admin.handle),
+        buildServerAdminOpCatalog(() => admin.invoke),
       );
       const String withTracker =
           'magnet:?xt=$btih&tr=udp://tracker.example:1337/announce';
@@ -604,7 +604,7 @@ void main() {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       admin = _FakeAdmin();
       toolbox = ServerAgentToolbox(
-        invoker: OpInvoker(buildServerAdminOpCatalog(() => admin.handle)),
+        invoker: OpInvoker(buildServerAdminOpCatalog(() => admin.invoke)),
         db: db,
       );
     });
@@ -834,7 +834,7 @@ void main() {
       final AgentAssistantHost host = createServerAgentAssistantHost(
         config: () => config(ai.copyWith(agentForPeers: false)),
         db: db,
-        dispatch: () => admin.handle,
+        invoke: () => admin.invoke,
         llmFactory: (AiProviderConfig _) => fail('不该建模型'),
       );
       expect((await host.capability())['reason'], 'disabled');
@@ -863,7 +863,7 @@ void main() {
       final AgentAssistantHost host = createServerAgentAssistantHost(
         config: () => config(null),
         db: db,
-        dispatch: () => admin.handle,
+        invoke: () => admin.invoke,
         llmFactory: (AiProviderConfig _) {
           built = true;
           return _StubLlm(<AiChatTurn>[]);
@@ -880,15 +880,15 @@ void main() {
     });
 
     test('admin API 还没接上 → not_ready；接上后宣告 agent + 服务端工具数', () async {
-      AdminDispatch? dispatch;
+      AdminInvoke? dispatch;
       final AgentAssistantHost host = createServerAgentAssistantHost(
         config: () => config(ai),
         db: db,
-        dispatch: () => dispatch,
+        invoke: () => dispatch,
         llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[]),
       );
       expect((await host.capability())['reason'], 'not_ready');
-      dispatch = admin.handle;
+      dispatch = admin.invoke;
       final Map<String, Object?> cap = await host.capability();
       expect(cap['features'], <String>[kHostAssistantFeatureAgent]);
       final Map<String, Object?> tools = Map<String, Object?>.from(
@@ -897,7 +897,7 @@ void main() {
       expect(tools['source'], 'server');
       expect(
         tools['count'],
-        buildServerAdminOpCatalog(() => admin.handle).ops.length,
+        buildServerAdminOpCatalog(() => admin.invoke).ops.length,
       );
     });
 
@@ -906,7 +906,7 @@ void main() {
         createServerAgentAssistantHost(
           config: () => config(ai),
           db: db,
-          dispatch: () => admin.handle,
+          invoke: () => admin.invoke,
           llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
             _call('server.settings.set', <String, Object?>{
               'subtitleLanguage': 'zh',
@@ -998,7 +998,7 @@ void main() {
         createServerAgentAssistantHost(
           config: () => config(ai),
           db: db,
-          dispatch: () => admin.handle,
+          invoke: () => admin.invoke,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
             _call('server.download.add', downloadArgs),
@@ -1074,7 +1074,7 @@ void main() {
         createServerAgentAssistantHost(
           config: () => config(ai),
           db: db,
-          dispatch: () => admin.handle,
+          invoke: () => admin.invoke,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => llm,
         ),
@@ -1135,7 +1135,7 @@ void main() {
         createServerAgentAssistantHost(
           config: () => config(ai),
           db: db,
-          dispatch: () => admin.handle,
+          invoke: () => admin.invoke,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => _CountingLlm(
             _StubLlm(<AiChatTurn>[
@@ -1198,7 +1198,7 @@ void main() {
       final AgentAssistantHost host = createServerAgentAssistantHost(
         config: () => config(ai),
         db: db,
-        dispatch: () => admin.handle,
+        invoke: () => admin.invoke,
         llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
           const AiChatTurn(text: '好', toolCalls: <AiChatToolCall>[]),
           const AiChatTurn(text: '还在', toolCalls: <AiChatToolCall>[]),

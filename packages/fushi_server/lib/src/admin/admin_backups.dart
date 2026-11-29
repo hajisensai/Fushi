@@ -13,8 +13,14 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
+
+export 'package:fushi_server/src/admin/admin_endpoints.dart'
+    show kAdminBackupsPath;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -24,8 +30,6 @@ import 'package:fushi_server/src/server_srs.dart'
     show ServerSrs, ServerSrsBackupHold;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
-
-const String kAdminBackupsPath = '/api/admin/backups';
 
 /// admin API 生成的备份文件名（[serverBackupFileName] 的形状）；别的名字一律 404，
 /// 也就不可能用 `..` 之类走出备份目录。
@@ -49,41 +53,54 @@ class AdminBackups {
   /// 进行中的那份（测试用来等它跑完）。
   Future<void>? get pending => _job;
 
-  Future<shelf.Response?> route(
-    String method,
-    String path,
-    shelf.Request request,
-  ) async {
-    if (path == kAdminBackupsPath) {
-      if (method == 'GET') return _list();
-      if (method == 'POST') return _start(request);
-      return null;
-    }
-    if (!path.startsWith('$kAdminBackupsPath/')) return null;
-    final String name = Uri.decodeComponent(
-      path.substring(kAdminBackupsPath.length + 1),
-    );
-    if (method != 'GET' && method != 'DELETE') return null;
-    final File file = File(p.join(_dir.path, name));
-    if (!_backupName.hasMatch(name) || name == _running || !file.existsSync()) {
-      return _jsonResponse(<String, Object?>{'error': 'not found'}, 404);
-    }
-    if (method == 'DELETE') {
-      await file.delete();
-      return _jsonResponse(const <String, Object?>{'ok': true});
-    }
-    return shelf.Response.ok(
-      file.openRead(),
-      headers: <String, String>{
-        'Content-Type': 'application/zip',
-        'Content-Length': '${file.lengthSync()}',
-        'Content-Disposition': 'attachment; filename="$name"',
-        'Cache-Control': 'no-store',
-      },
-    );
+  /// 把备份端点登记进 admin 路由表。
+  void register(AdminRouteTable t) {
+    t
+      ..json(AdminEndpoints.backups, AdminBody.none, (CtlCall c) => _list())
+      ..json(
+        AdminEndpoints.backupStart,
+        AdminBody.lenient,
+        (CtlCall c) => _start(c.body),
+      )
+      ..raw(AdminEndpoints.backupDownload, (
+        shelf.Request request,
+        Map<String, String> params,
+      ) async {
+        final File? file = _existing(params['name']!);
+        if (file == null) return adminResponse(_notFound);
+        final String name = params['name']!;
+        return shelf.Response.ok(
+          file.openRead(),
+          headers: <String, String>{
+            'Content-Type': 'application/zip',
+            'Content-Length': '${file.lengthSync()}',
+            'Content-Disposition': 'attachment; filename="$name"',
+            'Cache-Control': 'no-store',
+          },
+        );
+      })
+      ..json(AdminEndpoints.backupDelete, AdminBody.none, (CtlCall c) async {
+        final File? file = _existing(c.params['name']!);
+        if (file == null) return _notFound;
+        await file.delete();
+        return _jsonResponse(const <String, Object?>{'ok': true});
+      });
   }
 
-  Future<shelf.Response> _list() async {
+  static const CtlReply _notFound = CtlReply(404, <String, Object?>{
+    'error': 'not found',
+  });
+
+  /// [name] 那份备份包；不是 admin API 生成的名字、正在写的那份、或文件不在都回 null。
+  File? _existing(String name) {
+    final File file = File(p.join(_dir.path, name));
+    if (!_backupName.hasMatch(name) || name == _running || !file.existsSync()) {
+      return null;
+    }
+    return file;
+  }
+
+  Future<CtlReply> _list() async {
     final List<Map<String, Object?>> items = <Map<String, Object?>>[];
     if (_dir.existsSync()) {
       for (final FileSystemEntity e in _dir.listSync()) {
@@ -110,16 +127,14 @@ class AdminBackups {
     });
   }
 
-  Future<shelf.Response> _start(shelf.Request request) async {
+  Future<CtlReply> _start(Map<String, Object?> body) async {
     if (_running != null) {
       return _jsonResponse(<String, Object?>{
         'error': 'backup in progress',
         'running': _running,
       }, 409);
     }
-    final String raw = await request.readAsString();
-    final Object? body = raw.trim().isEmpty ? null : jsonDecode(raw);
-    final Object? docs = body is Map ? body['documents'] : null;
+    final Object? docs = body['documents'];
     if (docs != null && docs is! bool) {
       throw const FormatException('documents must be a boolean');
     }
@@ -168,11 +183,5 @@ class AdminBackups {
   }
 }
 
-shelf.Response _jsonResponse(Map<String, Object?> body, [int status = 200]) =>
-    shelf.Response(
-      status,
-      body: jsonEncode(body),
-      headers: const <String, String>{
-        'Content-Type': 'application/json; charset=utf-8',
-      },
-    );
+CtlReply _jsonResponse(Map<String, Object?> body, [int status = 200]) =>
+    CtlReply(status, body);

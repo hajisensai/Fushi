@@ -25,14 +25,12 @@
 /// 鉴权沿用 admin API（admin_server.dart：`/api/admin/*` 一律要 admin token）。
 library;
 
-import 'dart:convert';
-
+import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:shelf/shelf.dart' as shelf;
 
 /// 服务端的 [SrsCtlHost]：按 `profile` 取那份被提供的库（口径见库注释）；写完把那份发出去
 /// （[ServerSrs.notifyWrite]，与 AnkiConnect / 互联制卡写库后同一条路）。
@@ -81,38 +79,25 @@ class AdminSrsCtl {
 
   final List<CtlRoute> routes;
 
-  /// 不是这一组的路径回 null（交回 admin API 继续匹配）。
-  Future<shelf.Response?> route(
-    String method,
-    String path,
-    shelf.Request request,
-  ) async {
+  /// 把这组端点登记进 admin 路由表：engine 的处理器原样用，只把它的拒绝
+  /// （[CtlFailure]）换成 admin 复习端点的错误体（`{error, reason}`）。
+  void register(AdminRouteTable t) {
     for (final CtlRoute route in routes) {
-      if (route.method != method) continue;
-      final Map<String, String>? params = route.match(path);
-      if (params == null) continue;
-      final Map<String, Object?> body = method == 'GET'
-          ? const <String, Object?>{}
-          : await _body(request);
-      try {
-        final Object? result = await route.handler(
-          CtlCall(
-            method: method,
-            path: path,
-            params: params,
-            query: request.url.queryParameters,
-            body: body,
-          ),
-        );
-        return _json(result ?? const <String, Object?>{'ok': true});
-      } on CtlFailure catch (failure) {
-        return _json(<String, Object?>{
-          'error': failure.message ?? failure.code,
-          'reason': failure.code,
-        }, status: failure.status);
-      }
+      final CtlRouteHandler inner = route.handler;
+      t.route(
+        CtlRoute(route.method, route.pattern, (CtlCall call) async {
+          try {
+            return await inner(call);
+          } on CtlFailure catch (failure) {
+            return CtlReply(failure.status, <String, Object?>{
+              'error': failure.message ?? failure.code,
+              'reason': failure.code,
+            });
+          }
+        }),
+        route.method == 'GET' ? AdminBody.none : AdminBody.objectTrimmed,
+      );
     }
-    return null;
   }
 }
 
@@ -150,21 +135,3 @@ buildServerSrsCtlOps(ServerSrs? Function() srs) {
     ),
   );
 }
-
-Future<Map<String, Object?>> _body(shelf.Request request) async {
-  final String raw = await request.readAsString();
-  if (raw.trim().isEmpty) return const <String, Object?>{};
-  final Object? decoded = jsonDecode(raw);
-  if (decoded is! Map) {
-    throw const FormatException('body must be a JSON object');
-  }
-  return Map<String, Object?>.from(decoded);
-}
-
-shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
-  status,
-  body: jsonEncode(body),
-  headers: const <String, String>{
-    'Content-Type': 'application/json; charset=utf-8',
-  },
-);

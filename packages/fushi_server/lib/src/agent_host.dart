@@ -308,13 +308,13 @@ AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
       settings.aiProviders,
     );
 
-/// 装配服务端的 AI 助手 provider。[dispatch] 现取：admin API 在 host 启动之后才建，
+/// 装配服务端的 AI 助手 provider。[invoke] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作
 /// （admin_srs_ctl.dart）。[llmFactory] / [clock] / [taskPollInterval] 只给测试注入。
 AgentAssistantHost createServerAgentAssistantHost({
   required ServerConfig Function() config,
   required FushiDatabase db,
-  required AdminDispatch? Function() dispatch,
+  required AdminInvoke? Function() invoke,
   ServerSrs? Function()? srs,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
@@ -322,9 +322,9 @@ AgentAssistantHost createServerAgentAssistantHost({
 }) {
   final ServerAiSettings settings = ServerAiSettings(() => config().ai);
   OpInvoker? cached;
-  AdminDispatch? cachedFor;
+  AdminInvoke? cachedFor;
   OpInvoker? invoker() {
-    final AdminDispatch? current = dispatch();
+    final AdminInvoke? current = invoke();
     if (current == null) return null;
     if (cached != null && identical(cachedFor, current)) return cached;
     cachedFor = current;

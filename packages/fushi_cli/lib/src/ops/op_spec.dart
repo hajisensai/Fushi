@@ -53,7 +53,29 @@ class OpSpec {
     this.installsCode = false,
     this.requiresReady = true,
     this.inProcessOnly = false,
-  });
+    this.exposeToAgent = true,
+  }) : raw = false;
+
+  /// 原始端点（上传原始字节、流式代理、文件下载）：处理器直接拿 shelf 请求、回 shelf
+  /// 响应（[bindRaw]）。它不进操作目录——模型给不了字节流、也收不了文件——所以没有
+  /// 风险级 / 撤销 / 表态参数。[pattern] 可以用 `*name` 收尾匹配剩下的整段路径；
+  /// [method] 可以是 [CtlRoute.anyMethod]。[params] 只作文档（query 里收什么）。
+  const OpSpec.raw({
+    required this.id,
+    required this.method,
+    required this.pattern,
+    required this.summary,
+    this.params = const <OpParam>[],
+    this.requiresReady = true,
+  }) : raw = true,
+       exposeToAgent = false,
+       risk = OpRisk.read,
+       longRunning = false,
+       needsUi = false,
+       confirm = false,
+       sensitiveResult = false,
+       installsCode = false,
+       inProcessOnly = false;
 
   /// 点分域名（`url.import`），稳定，持久化进操作记录。
   final String id;
@@ -90,6 +112,14 @@ class OpSpec {
 
   /// 只在进程内有意义（导航类）：不进 HTTP / CLI。
   final bool inProcessOnly;
+
+  /// 进不进给模型 / `op ls` 的操作目录。false = 这是一条只给宿主自己的界面与 CLI 用
+  /// 的端点（配对、凭据设置、监听地址……远端 AI 不该碰的）：只能 [bindRoute] 成路由，
+  /// [bind] 直接拒绝——「不进目录」写在声明上，不靠「没写描述」表达。
+  final bool exposeToAgent;
+
+  /// 原始端点，见 [OpSpec.raw]。
+  final bool raw;
 
   /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
   bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
@@ -135,13 +165,52 @@ class OpSpec {
     consentGranted: consentGranted,
     gates: gates,
   );
+
+  /// 只挂成一条 HTTP 路由（不产生 [FushiOp]、不进操作目录）。
+  ///
+  /// 处理器拿原始 [CtlCall]：参数怎么校验、错了回什么是这条端点**自己的线上契约**
+  /// （服务端 admin API 先于声明存在：多余的键忽略、400 的文案是各自的），分发层不
+  /// 替它用 [OpArgs.parse] 校验。要给模型用的操作另用 [bind]（参数经 [OpArgs.parse]
+  /// 全部校验）指向同一个实现；[exposeToAgent] 为 false 的声明只能走这里。
+  ///
+  /// app 的控制通道不用它：那边 HTTP 直连与进程内调用同一个口径（C1），由
+  /// `packages/fushi_cli/test/bind_route_scope_guard_test.dart` 卡住调用点范围。
+  CtlRoute bindRoute(CtlRouteHandler handler) {
+    if (raw) throw ArgumentError('$id：原始端点用 bindRaw');
+    validateOpSpec(this);
+    return CtlRoute(method, pattern, handler, requiresReady: requiresReady);
+  }
+
+  /// 原始端点（[OpSpec.raw]）挂成原始路由。
+  CtlRoute bindRaw(CtlRawRouteHandler handler) {
+    if (!raw) {
+      throw ArgumentError(
+        '$id：只有 OpSpec.raw 声明的端点能 bindRaw（JSON 端点不许绕过分发层自己读写 shelf）',
+      );
+    }
+    return CtlRoute.raw(method, pattern, handler, requiresReady: requiresReady);
+  }
 }
 
 /// 一个表态参数（[OpParam.userGate]）的规则，[OpSpec.bind] 时声明，[FushiOp.run] 在
 /// 调实现之前执行（[OpArgs.enforceGates]）——实现拿不到表态参数的值，漏查这道门写不
 /// 出来。
 class OpGateRule {
-  const OpGateRule({required this.refusal, this.needed, this.onGranted});
+  const OpGateRule({
+    required this.refusal,
+    this.needed,
+    this.onGranted,
+    this.modelOnly = false,
+    this.neededFor,
+  });
+
+  /// 同 [needed]，但按这次调用的参数判（「链接里真带了地址才需要表态」）。两个都
+  /// 给了就都得说需要。
+  final bool Function(OpArgs args)? neededFor;
+
+  /// 只约束模型发起的调用（[CtlCall.fromModel]）：用户亲手调用时这道表态不查——
+  /// 表态防的是模型自作主张，用户自己给的参数就是用户的意图。
+  final bool modelOnly;
 
   /// 这次调用要不要用户表态；null = 每次都要。不需要时（比如已有长期同意）表态参数
   /// 给没给都不看。
@@ -311,6 +380,7 @@ class OpArgs extends CtlCall {
           raw != null &&
           !(typedHandler &&
               param.type == OpParamType.string &&
+              !param.blankIsValue &&
               '$raw'.trim().isEmpty);
       if (!given) {
         if (param.required) throw CtlFailure.badRequest('${param.name} 缺失');
@@ -318,8 +388,27 @@ class OpArgs extends CtlCall {
       }
       args._coerced[param.name] = coerceOpParam(param, raw);
     }
+    // 取值门排在全部参数的形状校验之后：参数写错的 400 先于「这个值模型不许给」。
+    if (call.fromModel) {
+      for (final OpParam param in spec.params) {
+        final Object? value = args._coerced[param.name];
+        final CtlFailure? refused = value is String
+            ? param.modelGuard?.call(value)
+            : null;
+        if (refused != null) throw refused;
+      }
+    }
     return args;
   }
+
+  /// 给了的非表态、非路径参数转换后的值，按名字。实现要把参数整份交给另一层
+  /// （服务端操作把调用交给 admin 端点的实现）时用它，而不是 [body]：[body] 里是调用方
+  /// 写的原始值（模型常把布尔 / 整数写成字符串），这里是按声明转换过的。
+  Map<String, Object?> get declaredValues => <String, Object?>{
+    for (final OpParam p in spec.params)
+      if (!p.userGate && !p.inPath && _coerced.containsKey(p.name))
+        p.name: _coerced[p.name],
+  };
 
   /// 进程内直接调另一个已迁到 [OpSpec] 的操作（撤销、组合操作）时拼原始调用：路径
   /// 参数代入 [OpSpec.pattern]，其余进 body，再走 [parse]（调用方是本仓代码，写错参数
@@ -403,7 +492,9 @@ class OpArgs extends CtlCall {
         throw StateError('${spec.id} 没有表态参数 ${param.name}');
       }
       final OpGateRule rule = entry.value;
+      if (rule.modelOnly && !fromModel) continue;
       if (!(rule.needed?.call() ?? true)) continue;
+      if (!(rule.neededFor?.call(this) ?? true)) continue;
       if (_coerced[param.name] != true) throw rule.refusal();
       await rule.onGranted?.call();
     }

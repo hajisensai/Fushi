@@ -8,6 +8,7 @@ import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'ctl_endpoint.dart';
 import 'ctl_protocol.dart';
 import 'ctl_routes.dart';
+import 'ctl_shelf.dart';
 import 'mcp/mcp_http.dart';
 
 /// app 侧实现的动作面。服务端只做鉴权、解析与状态码，不懂任何 app 语义。
@@ -53,6 +54,15 @@ class CtlServer {
 
   HttpServer? _server;
   CtlEndpoint? _endpoint;
+
+  /// 按域注册的路由走与服务端 admin API 共用的分发器（[CtlShelfDispatcher]）：匹配、
+  /// 「未就绪」门、可用性门、读 body、调处理器；本通道的回包形状在
+  /// [_CtlServerPresenter]。
+  late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
+    routes: () => handler.routes,
+    presenter: const _CtlServerPresenter(),
+    ready: () => handler.status().initialised,
+  );
 
   CtlEndpoint? get endpoint => _endpoint;
 
@@ -123,58 +133,12 @@ class CtlServer {
             return _json(202, const <String, Object?>{'ok': true});
         }
       }
-      return await _dispatchRoute(request, method, path);
+      return await _dispatcher.handle(request);
     } on CtlFailure catch (failure) {
       return _error(failure.status, failure.code, message: failure.message);
     } on Object catch (error) {
       return _error(500, 'internal', message: '$error');
     }
-  }
-
-  Future<shelf.Response> _dispatchRoute(
-    shelf.Request request,
-    String method,
-    String path,
-  ) async {
-    bool pathKnown = false;
-    for (final CtlRoute route in handler.routes) {
-      final Map<String, String>? params = route.match(path);
-      if (params == null) continue;
-      pathKnown = true;
-      if (route.method != method) continue;
-      if (route.requiresReady && !handler.status().initialised) {
-        return _error(409, kCtlErrorNotReady);
-      }
-      final Map<String, Object?> body = await _jsonBody(request);
-      final Object? result = await route.handler(
-        CtlCall(
-          method: method,
-          path: path,
-          params: params,
-          query: request.url.queryParameters,
-          body: body,
-        ),
-      );
-      return _jsonAny(200, result ?? const <String, Object?>{'ok': true});
-    }
-    return pathKnown
-        ? _error(405, 'method_not_allowed')
-        : _error(404, 'not_found');
-  }
-
-  static Future<Map<String, Object?>> _jsonBody(shelf.Request request) async {
-    final String text = await request.readAsString();
-    if (text.trim().isEmpty) return const <String, Object?>{};
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(text);
-    } on FormatException {
-      throw const CtlFailure.badRequest('body 不是合法 JSON');
-    }
-    if (decoded is! Map<String, Object?>) {
-      throw const CtlFailure.badRequest('body 必须是 JSON 对象');
-    }
-    return decoded;
   }
 
   Future<shelf.Response> _open(shelf.Request request) async {
@@ -237,7 +201,7 @@ class CtlServer {
 
   static shelf.Response _jsonAny(int status, Object? body) => shelf.Response(
     status,
-    body: jsonEncode(body),
+    body: body == null ? null : jsonEncode(body),
     headers: const <String, String>{
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -249,4 +213,58 @@ class CtlServer {
         'error': code,
         if (message != null) 'message': message,
       });
+}
+
+/// 本机控制通道的回包形状：成功体原样 JSON（null = `{"ok": true}`），错误
+/// `{error: 短码, message?}`；路径对得上、方法不对回 405。
+class _CtlServerPresenter extends CtlShelfPresenter {
+  const _CtlServerPresenter();
+
+  @override
+  Future<Map<String, Object?>> readBody(
+    shelf.Request request,
+    CtlRoute route,
+  ) async {
+    final String text = await request.readAsString();
+    if (text.trim().isEmpty) return const <String, Object?>{};
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      throw const CtlFailure.badRequest('body 不是合法 JSON');
+    }
+    if (decoded is! Map<String, Object?>) {
+      throw const CtlFailure.badRequest('body 必须是 JSON 对象');
+    }
+    return decoded;
+  }
+
+  @override
+  shelf.Response reply(CtlRoute route, Object? result) => result is CtlReply
+      ? CtlServer._jsonAny(result.status, result.body)
+      : CtlServer._jsonAny(200, result ?? const <String, Object?>{'ok': true});
+
+  @override
+  shelf.Response failure(
+    CtlRoute route,
+    Object error,
+    StackTrace stack,
+    String method,
+    String path,
+  ) => error is CtlFailure
+      ? CtlServer._error(error.status, error.code, message: error.message)
+      : CtlServer._error(500, 'internal', message: '$error');
+
+  @override
+  shelf.Response unknownRoute(
+    String method,
+    String path, {
+    required bool pathKnown,
+  }) => pathKnown
+      ? CtlServer._error(405, 'method_not_allowed')
+      : CtlServer._error(404, 'not_found');
+
+  @override
+  shelf.Response notReady(CtlRoute route) =>
+      CtlServer._error(409, kCtlErrorNotReady);
 }

@@ -90,6 +90,8 @@ class OpParam {
     this.role = OpParamRole.plain,
     this.httpOnly = false,
     this.min,
+    this.blankIsValue = false,
+    this.modelGuard,
   });
 
   const OpParam.string(
@@ -271,6 +273,16 @@ class OpParam {
   /// 数字参数的下限（含）：小于它在 [OpArgs.parse] 回 400。不进线上 schema。
   final int? min;
 
+  /// 字符串参数：空串是一个有意义的值（「空 = 跟随默认」这类），不当「没给」。
+  /// 用 [OpArgs.rawText] 读。不进线上 schema。
+  final bool blankIsValue;
+
+  /// 只约束**模型**发起的调用的取值门（[OpArgs.parse] 在 `fromModel` 时对给了的值
+  /// 求值，返回非 null 就以它拒绝）：模型自己拼出来会造成撤销不了的后果、而用户
+  /// 亲手给就是用户意图的那类值（如带 tracker 地址的磁力链接）。判据写在参数声明
+  /// 上，实现与转发层都不再各判一遍。不进线上 schema。
+  final CtlFailure? Function(String value)? modelGuard;
+
   Map<String, Object?> toJsonSchema() => <String, Object?>{
     'type': type.schemaType,
     'description': description,
@@ -316,6 +328,12 @@ class OpAvailability {
   final String? message;
 
   bool get isAvailable => code == null;
+
+  /// 不可用时调用层回的拒绝：422 `rejected`，消息 `code` 或 `code: 说明`。全仓只有
+  /// 这一处拼它——HTTP 分发层（[CtlShelfDispatcher]）与进程内调用器（[OpInvoker]）
+  /// 用的是同一个，处理器里不再各写各的模块门文案。
+  CtlFailure toFailure() =>
+      CtlFailure.rejected('$code${message == null ? '' : ': $message'}');
 }
 
 /// 撤销的结果。
@@ -606,6 +624,9 @@ class FushiOp {
           requiresReady: decl.requiresReady,
           op: this,
         );
+    // 可用性门只声明这一次：接到路由上，HTTP 分发层在调处理器之前执行
+    // （[CtlShelfDispatcher]），与进程内调用器（[OpInvoker]）同一个判据。
+    if (availability != null) route.bindAvailability(currentAvailability);
   }
 
   /// 声明（[OpSpec.bind] 来路的是 const 声明本身；旧路径的由路由现拼）。
@@ -707,6 +728,12 @@ class FushiOp {
       throw ArgumentError('操作 id 要点分小写：$id');
     }
     if (summary.trim().isEmpty) throw ArgumentError('$id：summary 为空');
+    if (decl.raw || !decl.exposeToAgent) {
+      throw ArgumentError(
+        '$id：${decl.raw ? '原始端点' : '声明了 exposeToAgent: false 的端点'}'
+        '不进操作目录（用 OpSpec.${decl.raw ? 'bindRaw' : 'bindRoute'}）',
+      );
+    }
     validateOpSpec(decl);
     if (longRunning && taskStatus == null) {
       throw ArgumentError(

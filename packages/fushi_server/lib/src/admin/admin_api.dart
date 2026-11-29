@@ -46,7 +46,10 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
     show HostSubscriptionRejected;
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/admin_srs.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
@@ -74,24 +77,12 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_paths.dart';
 
-shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
-  status,
-  body: jsonEncode(body),
-  headers: const <String, String>{
-    'Content-Type': 'application/json; charset=utf-8',
-  },
-);
+CtlReply _json(Object body, {int status = 200}) => CtlReply(status, body);
 
-shelf.Response _err(int status, String message) =>
+CtlReply _err(int status, String message) =>
     _json(<String, Object?>{'error': message}, status: status);
 
-Future<Map<String, dynamic>> _body(shelf.Request request) async {
-  final String text = await request.readAsString();
-  if (text.isEmpty) return <String, dynamic>{};
-  final Object? decoded = jsonDecode(text);
-  if (decoded is! Map) throw const FormatException('JSON object body required');
-  return Map<String, dynamic>.from(decoded);
-}
+const CtlReply _ok = CtlReply(200, <String, Object?>{'ok': true});
 
 class AdminApi {
   AdminApi(
@@ -119,29 +110,45 @@ class AdminApi {
   /// 词典导入的原生导入器（null = 真原生库）；测试注入假的。
   final DictArchiveImporter? _dictionaryImporter;
 
-  Future<shelf.Response> handle(shelf.Request request) async {
-    final String method = request.method.toUpperCase();
-    final String path = '/${request.url.path}';
-    try {
-      // `return await`：async 函数里 `return future` 的错误不归外层 try 管。
-      return await _route(method, path, request);
-    } on FormatException catch (e) {
-      return _err(400, e.message);
-    } on ArgumentError catch (e) {
-      return _err(400, '${e.message}');
-    } on UploadRejected catch (e) {
-      return _err(e.status, e.message);
-    } on VideoDownloadPipelineActionRequired catch (e) {
-      return _err(409, e.message);
-    } on HostSubscriptionRejected catch (e) {
-      return _json(<String, Object?>{
-        'error': e.message,
-        'reason': e.reason,
-      }, status: e.status);
-    } catch (e, stack) {
-      ctx.log.log('AdminApi $method $path', e, stack);
-      return _err(500, '$e');
+  /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。
+  Future<shelf.Response> handle(shelf.Request request) =>
+      _table.handle(request);
+
+  /// 进程内入口（远端 AI 助手的 `server.*` 操作、撤销、任务状态读数）：按端点声明
+  /// 直接调同一个处理器。见 [AdminInvoke]。
+  Future<Object?> invoke(
+    OpSpec endpoint, {
+    Map<String, String> pathArgs = const <String, String>{},
+    Map<String, Object?> body = const <String, Object?>{},
+  }) => _table.invoke(endpoint, pathArgs: pathArgs, body: body);
+
+  /// 路由表（守卫测试用）。
+  List<CtlRoute> get routes => _table.routes;
+
+  /// 登记进路由表的端点声明（守卫测试用）。
+  Iterable<OpSpec> get endpoints => _table.endpoints;
+
+  /// 处理器抛的错 → 错误回包。HTTP 与进程内两个入口共用这一份映射。
+  CtlReply _errorReply(
+    Object error,
+    StackTrace stack,
+    String method,
+    String path,
+  ) {
+    if (error is FormatException) return _err(400, error.message);
+    if (error is ArgumentError) return _err(400, '${error.message}');
+    if (error is UploadRejected) return _err(error.status, error.message);
+    if (error is VideoDownloadPipelineActionRequired) {
+      return _err(409, error.message);
     }
+    if (error is HostSubscriptionRejected) {
+      return _json(<String, Object?>{
+        'error': error.message,
+        'reason': error.reason,
+      }, status: error.status);
+    }
+    ctx.log.log('AdminApi $method $path', error, stack);
+    return _err(500, '$error');
   }
 
   /// 整机备份端点（`/api/admin/backups*`，见 admin_backups.dart）。
@@ -161,320 +168,330 @@ class AdminApi {
     uploads: uploads,
   );
 
-  Future<shelf.Response> _route(
-    String method,
-    String path,
-    shelf.Request request,
-  ) async {
-    if (path.startsWith(kAdminBackupsPath)) {
-      final shelf.Response? r = await backups.route(method, path, request);
-      if (r != null) return r;
-    }
-    if (path == kAdminSrsPath || path.startsWith('$kAdminSrsPath/')) {
-      final shelf.Response? r = await srs.route(method, path, request);
-      if (r != null) return r;
-    }
-    if (path.startsWith('$kAdminSrsPath/')) {
-      final shelf.Response? r = await srsCtl.route(method, path, request);
-      if (r != null) return r;
-    }
-    if (path == kAdminDictionariesPath ||
-        path.startsWith('$kAdminDictionariesPath/')) {
-      final shelf.Response? r = await dictionaries.route(method, path, request);
-      if (r != null) return r;
-    }
-    switch ((method, path)) {
-      case ('GET', '/api/admin/status'):
-        return _status();
-      case ('GET', '/api/admin/logs'):
-        return _json(<String, Object?>{'lines': ctx.log.recent});
-      case ('GET', '/api/admin/ai/sessions'):
-        return _aiSessions();
-      case ('GET', _) when path.startsWith('/api/admin/ai/sessions/'):
-        return _aiSession(
-          Uri.decodeComponent(path.substring('/api/admin/ai/sessions/'.length)),
-        );
-      case ('GET', '/api/admin/pairing'):
-        return _pairing();
-      case ('POST', '/api/admin/pairing/unlock'):
+  late final AdminRouteTable _table = _buildTable();
+
+  /// `/api/admin/*` 的路由表：每条端点 = 一个声明（admin_endpoints.dart）+ 处理器。
+  /// 新增端点只在声明处写一次路径、在这里（或所属域的 `register`）挂一个处理器。
+  AdminRouteTable _buildTable() {
+    final AdminRouteTable t = AdminRouteTable(onError: _errorReply);
+    backups.register(t);
+    srs.register(t);
+    srsCtl.register(t);
+    dictionaries.register(t);
+    const AdminBody none = AdminBody.none;
+    const AdminBody object = AdminBody.object;
+    String id(CtlCall c) => c.params['id']!;
+    t
+      // ── 状态 / 日志 / AI 会话 ──
+      ..json(ServerOps.status, none, (CtlCall c) => _status())
+      ..json(
+        AdminEndpoints.logs,
+        none,
+        (CtlCall c) => _json(<String, Object?>{'lines': ctx.log.recent}),
+      )
+      ..json(AdminEndpoints.aiSessions, none, (CtlCall c) => _aiSessions())
+      ..json(AdminEndpoints.aiSession, none, (CtlCall c) => _aiSession(id(c)))
+      // ── 配对 ──
+      ..json(AdminEndpoints.pairing, none, (CtlCall c) => _pairing())
+      ..json(AdminEndpoints.pairingUnlock, none, (CtlCall c) {
         // BUG-4391：解除因 PIN 失败过多的配对暂停（全部来源类别）。
         ctx.host.resetPairingLockout();
-        return shelf.Response(204);
-      case ('POST', '/api/admin/pairing/link'):
-        return _createPairLink();
-      case ('PUT', _)
-          when path.startsWith('/api/admin/pairing/peers/') &&
-              path.endsWith('/owner'):
-        return _setOwnerDevice(
-          Uri.decodeComponent(
-            path.substring(
-              '/api/admin/pairing/peers/'.length,
-              path.length - '/owner'.length,
-            ),
-          ),
-          await _body(request),
-        );
-      case ('DELETE', _) when path.startsWith('/api/admin/pairing/peers/'):
-        return _revokePeer(
-          Uri.decodeComponent(
-            path.substring('/api/admin/pairing/peers/'.length),
-          ),
-        );
-      case ('GET', '/api/admin/libraries'):
-        return _libraries();
-      case ('POST', '/api/admin/libraries'):
-        return _addLibrary(await _body(request));
-      case ('DELETE', _) when path.startsWith('/api/admin/libraries/'):
-        return _removeLibrary(
-          Uri.decodeComponent(path.substring('/api/admin/libraries/'.length)),
-          purge: request.url.queryParameters['purge'] == 'true',
-        );
-      case ('POST', '/api/admin/scan'):
-        return _scan(await _body(request));
-      case ('GET', '/api/admin/tasks'):
-        return _json(<String, Object?>{
+        return const CtlReply(204);
+      })
+      ..json(AdminEndpoints.pairingLink, none, (CtlCall c) => _createPairLink())
+      ..json(
+        AdminEndpoints.pairingPeerOwner,
+        object,
+        (CtlCall c) => _setOwnerDevice(id(c), c.body),
+      )
+      ..json(
+        AdminEndpoints.pairingPeerRevoke,
+        none,
+        (CtlCall c) => _revokePeer(id(c)),
+      )
+      // ── 库 / 扫描 / 任务 ──
+      ..json(ServerOps.libraryList, none, (CtlCall c) => _libraries())
+      ..json(ServerOps.libraryAdd, object, (CtlCall c) => _addLibrary(c.body))
+      ..json(
+        ServerOps.libraryRemove,
+        none,
+        (CtlCall c) => _removeLibrary(id(c), purge: c.query['purge'] == 'true'),
+      )
+      ..json(ServerOps.scan, object, (CtlCall c) => _scan(c.body))
+      ..json(
+        AdminEndpoints.taskList,
+        none,
+        (CtlCall c) => _json(<String, Object?>{
           'tasks': <Object?>[
             for (final AdminTask task in tasks.list()) task.toJson(),
           ],
-        });
-      case ('GET', _) when path.startsWith(_tasksPrefix):
-        final String id = Uri.decodeComponent(
-          path.substring(_tasksPrefix.length),
-        );
-        final AdminTask? task = tasks[id];
+        }),
+      )
+      ..json(ServerOps.taskGet, none, (CtlCall c) {
+        final AdminTask? task = tasks[id(c)];
         if (task == null) {
           return _err(
             404,
-            'task "$id" not found (the server restarted since it was '
+            'task "${id(c)}" not found (the server restarted since it was '
             'started, or it finished long ago)',
           );
         }
         return _json(task.toJson());
-      case ('GET', '/api/admin/jobs'):
-        return _jobs();
-      case ('DELETE', _) when path.startsWith('/api/admin/jobs/'):
-        await ctx.host.jobs?.delete(path.substring('/api/admin/jobs/'.length));
-        return _json(const <String, Object?>{'ok': true});
-      case ('GET', '/api/admin/downloads'):
-        return _downloads();
-      case ('POST', '/api/admin/downloads'):
-        return _addDownload(await _body(request));
-      case ('POST', _)
-          when path.startsWith('/api/admin/downloads/') &&
-              path.endsWith('/cancel'):
-        await _downloadsHost().cancelJob(
-          _segment(path, '/api/admin/downloads/', '/cancel'),
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', _)
-          when path.startsWith('/api/admin/downloads/') &&
-              path.endsWith('/retry'):
-        await _downloadsHost().retryJob(
-          _segment(path, '/api/admin/downloads/', '/retry'),
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('GET', _)
-          when path.startsWith('/api/admin/downloads/') &&
-              path.endsWith('/subtitles'):
+      })
+      ..json(ServerOps.jobList, none, (CtlCall c) => _jobs())
+      ..json(ServerOps.jobDelete, none, (CtlCall c) async {
+        await ctx.host.jobs?.delete(id(c));
+        return _ok;
+      })
+      // ── 下载 ──
+      ..json(ServerOps.downloadList, none, (CtlCall c) => _downloads())
+      ..json(ServerOps.downloadAdd, object, (CtlCall c) => _addDownload(c.body))
+      ..json(ServerOps.downloadCancel, none, (CtlCall c) async {
+        await _downloadsHost().cancelJob(id(c));
+        return _ok;
+      })
+      ..json(ServerOps.downloadRetry, none, (CtlCall c) async {
+        await _downloadsHost().retryJob(id(c));
+        return _ok;
+      })
+      ..json(ServerOps.downloadSubtitles, none, (CtlCall c) async {
         final List<VideoDownloadJobSubtitleRow>? subtitles =
-            await _downloadsHost().listJobSubtitles(
-              _segment(path, '/api/admin/downloads/', '/subtitles'),
-            );
+            await _downloadsHost().listJobSubtitles(id(c));
         if (subtitles == null) return _err(404, 'unknown download job');
         return _json(<String, Object?>{
           'subtitles': subtitles.map(videoDownloadJobSubtitleToWire).toList(),
         });
-      case ('DELETE', _) when path.startsWith('/api/admin/downloads/'):
-        await _downloadsHost().deleteJob(
-          path.substring('/api/admin/downloads/'.length),
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('GET', '/api/admin/subscriptions'):
-        return _subscriptions();
-      case ('POST', '/api/admin/subscriptions'):
-        return _createSubscription(await _body(request));
-      case ('POST', '/api/admin/subscriptions/check'):
+      })
+      ..json(ServerOps.downloadDelete, none, (CtlCall c) async {
+        await _downloadsHost().deleteJob(id(c));
+        return _ok;
+      })
+      // ── 订阅 ──
+      ..json(ServerOps.subscriptionList, none, (CtlCall c) => _subscriptions())
+      ..json(
+        ServerOps.subscriptionCreate,
+        object,
+        (CtlCall c) => _createSubscription(c.body),
+      )
+      ..json(ServerOps.subscriptionCheck, none, (CtlCall c) async {
         await _subscriptionsHost().checkNow(null);
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', _)
-          when path.startsWith('/api/admin/subscriptions/') &&
-              path.endsWith('/enable'):
-        final Map<String, dynamic> body = await _body(request);
-        await _subscriptionsHost().setEnabled(
-          _segment(path, '/api/admin/subscriptions/', '/enable'),
-          body['enabled'] == true,
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', _)
-          when path.startsWith('/api/admin/subscriptions/') &&
-              path.endsWith('/check'):
-        await _subscriptionsHost().checkNow(
-          _segment(path, '/api/admin/subscriptions/', '/check'),
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('DELETE', _) when path.startsWith('/api/admin/subscriptions/'):
-        await _subscriptionsHost().delete(
-          Uri.decodeComponent(
-            path.substring('/api/admin/subscriptions/'.length),
-          ),
-        );
-        return _json(const <String, Object?>{'ok': true});
-      case ('GET', '/api/admin/resource-indexers'):
-        return _resourceIndexers();
-      case ('PUT', '/api/admin/resource-indexers'):
-        return _putResourceIndexers(await _body(request));
-      case ('POST', '/api/admin/resource-indexers/bt-sites'):
-        return _addBtSite(await _body(request));
-      case ('POST', _)
-          when path.startsWith(_btSitesPrefix) && path.endsWith('/reprobe'):
-        return _reprobeBtSite(_segment(path, _btSitesPrefix, '/reprobe'));
-      case ('PUT', _) when path.startsWith(_btSitesPrefix):
-        return _updateBtSite(
-          Uri.decodeComponent(path.substring(_btSitesPrefix.length)),
-          await _body(request),
-        );
-      case ('DELETE', _) when path.startsWith(_btSitesPrefix):
-        return _removeBtSite(
-          Uri.decodeComponent(path.substring(_btSitesPrefix.length)),
-        );
-      case ('GET', '/api/admin/models'):
-        return _models();
-      case ('POST', '/api/admin/models/pull'):
-        return _pullModel(await _body(request));
-      case ('GET', '/api/admin/settings'):
-        return _settings();
-      case ('PUT', '/api/admin/settings'):
-        return _putSettings(await _body(request));
-      case ('GET', '/api/admin/anki'):
-        return _anki();
-      case ('POST', '/api/admin/anki/login'):
-        return _ankiLogin(await _body(request));
-      case ('POST', '/api/admin/anki/logout'):
-        final Map<String, dynamic> body = await _body(request);
+        return _ok;
+      })
+      ..json(ServerOps.subscriptionEnable, object, (CtlCall c) async {
+        await _subscriptionsHost().setEnabled(id(c), c.body['enabled'] == true);
+        return _ok;
+      })
+      ..json(ServerOps.subscriptionCheckOne, none, (CtlCall c) async {
+        await _subscriptionsHost().checkNow(id(c));
+        return _ok;
+      })
+      ..json(ServerOps.subscriptionDelete, none, (CtlCall c) async {
+        await _subscriptionsHost().delete(id(c));
+        return _ok;
+      })
+      // ── 资源索引器 ──
+      ..json(
+        AdminEndpoints.resourceIndexers,
+        none,
+        (CtlCall c) => _resourceIndexers(),
+      )
+      ..json(
+        AdminEndpoints.resourceIndexersPut,
+        object,
+        (CtlCall c) => _putResourceIndexers(c.body),
+      )
+      ..json(
+        AdminEndpoints.btSiteAdd,
+        object,
+        (CtlCall c) => _addBtSite(c.body),
+      )
+      ..json(
+        AdminEndpoints.btSiteReprobe,
+        none,
+        (CtlCall c) => _reprobeBtSite(id(c)),
+      )
+      ..json(
+        AdminEndpoints.btSiteUpdate,
+        object,
+        (CtlCall c) => _updateBtSite(id(c), c.body),
+      )
+      ..json(
+        AdminEndpoints.btSiteRemove,
+        none,
+        (CtlCall c) => _removeBtSite(id(c)),
+      )
+      // ── 模型 / 设置 ──
+      ..json(ServerOps.modelList, none, (CtlCall c) => _models())
+      ..json(ServerOps.modelPull, object, (CtlCall c) => _pullModel(c.body))
+      ..json(ServerOps.settingsGet, none, (CtlCall c) => _settings())
+      ..json(
+        AdminEndpoints.settingsPut,
+        object,
+        (CtlCall c) => _putSettings(c.body),
+      )
+      // ── Anki 落地 ──
+      ..json(ServerOps.ankiStatus, none, (CtlCall c) => _anki())
+      ..json(
+        AdminEndpoints.ankiLogin,
+        object,
+        (CtlCall c) => _ankiLogin(c.body),
+      )
+      ..json(AdminEndpoints.ankiLogout, object, (CtlCall c) async {
         try {
           await _ankiSession().signOut(
-            discardUnsynced: body['discardUnsynced'] == true,
+            discardUnsynced: c.body['discardUnsynced'] == true,
           );
         } on AnkiSyncHasUnsyncedNotes catch (e) {
           return _err(409, 'unsynced:${e.count}');
         }
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', '/api/admin/anki/sync'):
+        return _ok;
+      })
+      ..json(ServerOps.ankiSync, none, (CtlCall c) async {
         final AnkiSyncState synced = await _ankiSession().syncNow();
         return _json(<String, Object?>{'phase': synced.phase.name});
-      case ('POST', '/api/admin/anki/refresh'):
-        return _json(<String, Object?>{
-          'ok': await _ankiLanding().refreshMeta(),
-        });
-      case ('PUT', '/api/admin/anki/settings'):
-        return _putAnkiSettings(await _body(request));
-      case ('POST', '/api/admin/anki/landing'):
-        final Map<String, dynamic> body = await _body(request);
-        await _ankiLanding().setLandingEnabled(body['enabled'] == true);
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', '/api/admin/anki/run'):
+      })
+      ..json(
+        AdminEndpoints.ankiRefresh,
+        none,
+        (CtlCall c) async =>
+            _json(<String, Object?>{'ok': await _ankiLanding().refreshMeta()}),
+      )
+      ..json(
+        AdminEndpoints.ankiSettingsPut,
+        object,
+        (CtlCall c) => _putAnkiSettings(c.body),
+      )
+      ..json(ServerOps.ankiLanding, object, (CtlCall c) async {
+        await _ankiLanding().setLandingEnabled(c.body['enabled'] == true);
+        return _ok;
+      })
+      ..json(AdminEndpoints.ankiRun, none, (CtlCall c) async {
         await _ankiLanding().runNow();
-        return _json(const <String, Object?>{'ok': true});
-      case ('POST', '/api/admin/anki/retry'):
-        return _json(<String, Object?>{
+        return _ok;
+      })
+      ..json(
+        AdminEndpoints.ankiRetry,
+        none,
+        (CtlCall c) async => _json(<String, Object?>{
           'retried': await _ankiLanding().retryFailed(),
-        });
-      case ('GET', '/api/admin/profiles'):
-        return _profiles();
-      case ('POST', _)
-          when path.startsWith('/api/admin/profiles/') &&
-              path.endsWith('/share'):
-        return _profileAction(
-          _segment(path, '/api/admin/profiles/', '/share'),
-          ctx.host.profiles.pin,
-        );
-      case ('DELETE', _) when path.startsWith('/api/admin/profiles/'):
-        return _profileAction(
-          Uri.decodeComponent(path.substring('/api/admin/profiles/'.length)),
-          ctx.host.profiles.delete,
-        );
-      case ('GET', '/api/admin/p2p'):
-        return _json(ctx.host.p2pStatus());
-      case ('GET', '/api/admin/upload/folders'):
-        return _json(<String, Object?>{
-          'folders': await UploadStore.subfolders(_libraryFor(request)),
-        });
-      case ('GET', '/api/admin/upload'):
-        return _uploadStatus(request);
-      case ('PUT', '/api/admin/upload'):
-        return _upload(request);
-      case ('GET', '/api/admin/scrape/pending'):
+        }),
+      )
+      // ── 配置方案寄存 / p2p ──
+      ..json(AdminEndpoints.profiles, none, (CtlCall c) => _profiles())
+      ..json(
+        AdminEndpoints.profileShare,
+        none,
+        (CtlCall c) => _profileAction(id(c), ctx.host.profiles.pin),
+      )
+      ..json(
+        AdminEndpoints.profileDelete,
+        none,
+        (CtlCall c) => _profileAction(id(c), ctx.host.profiles.delete),
+      )
+      ..json(
+        AdminEndpoints.p2p,
+        none,
+        (CtlCall c) => _json(ctx.host.p2pStatus()),
+      )
+      // ── 上传 ──
+      ..json(
+        AdminEndpoints.uploadFolders,
+        none,
+        (CtlCall c) async => _json(<String, Object?>{
+          'folders': await UploadStore.subfolders(
+            _libraryFor(c.query['library']),
+          ),
+        }),
+      )
+      ..json(AdminEndpoints.uploadStatus, none, _uploadStatus)
+      ..raw(
+        AdminEndpoints.upload,
+        (shelf.Request request, Map<String, String> params) => _upload(request),
+      )
+      // ── 刮削 ──
+      ..json(ServerOps.scrapePending, none, (CtlCall c) async {
         final ServerVideoScrape? scrape = ctx.host.videoScrape;
         if (scrape == null) return _err(503, 'video scrape is not running');
         return _json(<String, Object?>{'works': await scrape.pendingWorks()});
-      case ('POST', '/api/admin/scrape/sweep'):
-        final ServerVideoScrape? scrape = ctx.host.videoScrape;
-        if (scrape == null) return _err(503, 'video scrape is not running');
-        // 不等它跑完：一轮补刮可能很久。进度看 status.scrape / scrape/pending，
-        // 终态按回包里的 taskId 读 tasks/<id>。任务跟着这次请求对应的那一轮补刮
-        // 走：已有批次在跑时任务一直是 running，等兑现的那一轮收场才进终态。
-        final ({AdminTask task, bool started}) sweep = tasks.start(
-          AdminTaskKind.scrapeSweep,
-          run: () async {
-            final VideoScrapeSweepRound round = await scrape.sweep();
-            return scrapeSweepTaskOutcome(
-              round,
-              result: await scrape.sweepRoundJson(round),
-            );
-          },
-          onError: (Object e, StackTrace st) =>
-              ctx.log.log('AdminApi.scrape.sweep', e, st),
-        );
-        return _json(<String, Object?>{
-          'started': sweep.started,
-          'taskId': sweep.task.id.value,
-        });
-      case ('POST', '/api/admin/scrape/ai-identify'):
-        final ServerVideoScrape? scrape = ctx.host.videoScrape;
-        if (scrape == null) return _err(503, 'video scrape is not running');
-        final String id = ((await _body(request))['id'] ?? '').toString();
-        if (id.isEmpty) {
-          throw const FormatException('id required (a pending work id)');
-        }
-        // 先同步校验，免得「已开始」之后才在日志里报找不到。
-        if (!(await scrape.pendingWorks()).any(
-          (Map<String, Object?> w) => w['id'] == id,
-        )) {
-          return _err(404, 'work "$id" is not in the pending list');
-        }
-        // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态按
-        // 回包里的 taskId 读 tasks/<id>，口径见 [scrapeAiIdentifyTaskOutcome]：
-        // 协调器不把单部作品的错抛出来，要把报告读完才知道是认出来了、干净地没认
-        // 出来，还是出了错 / 根本没真正跑。
-        final ({AdminTask task, bool started}) identify = tasks.start(
-          AdminTaskKind.scrapeAiIdentify,
-          subject: id,
-          run: () async {
-            final SourceScrapeReport report = await scrape
-                .identifyPendingWithAi(id);
-            ctx.log.info('scrape ai-identify $id: ${scrapeReportJson(report)}');
-            return scrapeAiIdentifyTaskOutcome(
-              report,
-              aiAvailable: scrape.aiIdentityAvailable,
-            );
-          },
-          onError: (Object e, StackTrace st) =>
-              ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
-        );
-        return _json(<String, Object?>{
-          'started': identify.started,
-          'id': id,
-          'taskId': identify.task.id.value,
-        });
-      case (_, _) when path.startsWith(_hostProxyPrefix):
-        return _hostProxy(request, path.substring(_hostProxyPrefix.length));
-    }
-    return _err(404, 'unknown admin route $method $path');
+      })
+      ..json(ServerOps.scrapeSweep, none, (CtlCall c) => _scrapeSweep())
+      ..json(
+        ServerOps.scrapeAiIdentify,
+        object,
+        (CtlCall c) => _scrapeAiIdentify(c.body),
+      )
+      // ── 互联代调 ──
+      ..raw(
+        AdminEndpoints.hostProxy,
+        (shelf.Request request, Map<String, String> params) =>
+            _hostProxy(request, params['rest']!),
+      );
+    return t;
   }
 
-  static const String _tasksPrefix = '/api/admin/tasks/';
-  static const String _hostProxyPrefix = '/api/admin/host/';
-  static const String _btSitesPrefix = '/api/admin/resource-indexers/bt-sites/';
+  Future<CtlReply> _scrapeSweep() async {
+    final ServerVideoScrape? scrape = ctx.host.videoScrape;
+    if (scrape == null) return _err(503, 'video scrape is not running');
+    // 不等它跑完：一轮补刮可能很久。进度看 status.scrape / scrape/pending，
+    // 终态按回包里的 taskId 读 tasks/<id>。任务跟着这次请求对应的那一轮补刮
+    // 走：已有批次在跑时任务一直是 running，等兑现的那一轮收场才进终态。
+    final ({AdminTask task, bool started}) sweep = tasks.start(
+      AdminTaskKind.scrapeSweep,
+      run: () async {
+        final VideoScrapeSweepRound round = await scrape.sweep();
+        return scrapeSweepTaskOutcome(
+          round,
+          result: await scrape.sweepRoundJson(round),
+        );
+      },
+      onError: (Object e, StackTrace st) =>
+          ctx.log.log('AdminApi.scrape.sweep', e, st),
+    );
+    return _json(<String, Object?>{
+      'started': sweep.started,
+      'taskId': sweep.task.id.value,
+    });
+  }
+
+  Future<CtlReply> _scrapeAiIdentify(Map<String, Object?> body) async {
+    final ServerVideoScrape? scrape = ctx.host.videoScrape;
+    if (scrape == null) return _err(503, 'video scrape is not running');
+    final String id = (body['id'] ?? '').toString();
+    if (id.isEmpty) {
+      throw const FormatException('id required (a pending work id)');
+    }
+    // 先同步校验，免得「已开始」之后才在日志里报找不到。
+    if (!(await scrape.pendingWorks()).any(
+      (Map<String, Object?> w) => w['id'] == id,
+    )) {
+      return _err(404, 'work "$id" is not in the pending list');
+    }
+    // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态按
+    // 回包里的 taskId 读 tasks/<id>，口径见 [scrapeAiIdentifyTaskOutcome]：
+    // 协调器不把单部作品的错抛出来，要把报告读完才知道是认出来了、干净地没认
+    // 出来，还是出了错 / 根本没真正跑。
+    final ({AdminTask task, bool started}) identify = tasks.start(
+      AdminTaskKind.scrapeAiIdentify,
+      subject: id,
+      run: () async {
+        final SourceScrapeReport report = await scrape.identifyPendingWithAi(
+          id,
+        );
+        ctx.log.info('scrape ai-identify $id: ${scrapeReportJson(report)}');
+        return scrapeAiIdentifyTaskOutcome(
+          report,
+          aiAvailable: scrape.aiIdentityAvailable,
+        );
+      },
+      onError: (Object e, StackTrace st) =>
+          ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
+    );
+    return _json(<String, Object?>{
+      'started': identify.started,
+      'id': id,
+      'taskId': identify.task.id.value,
+    });
+  }
 
   /// `/api/admin/host/<rest>` → 互联的 `/api/<rest>`，以 host 身份进程内调用。
   ///
@@ -485,14 +502,13 @@ class AdminApi {
   /// 配对路由依赖对端地址与人工确认，代调没有意义也不安全，一律拒绝。
   Future<shelf.Response> _hostProxy(shelf.Request request, String rest) async {
     if (rest == 'pair' || rest.startsWith('pair/')) {
-      return _err(
-        403,
-        'pairing routes are not available through the admin proxy',
+      return adminResponse(
+        _err(403, 'pairing routes are not available through the admin proxy'),
       );
     }
     final FushiSyncServer? server = ctx.host.syncServer;
     if (server == null) {
-      return _err(503, 'the interconnect host is not running');
+      return adminResponse(_err(503, 'the interconnect host is not running'));
     }
     final Uri target = Uri(
       scheme: 'http',
@@ -516,11 +532,6 @@ class AdminApi {
     );
   }
 
-  String _segment(String path, String prefix, String suffix) =>
-      Uri.decodeComponent(
-        path.substring(prefix.length, path.length - suffix.length),
-      );
-
   HostDownloadHost _downloadsHost() {
     final HostDownloadHost? d = ctx.host.downloads;
     if (d == null) throw const FormatException('downloads not available');
@@ -529,7 +540,7 @@ class AdminApi {
 
   // ── 状态 ─────────────────────────────────────────────────────────────
 
-  Future<shelf.Response> _status() async {
+  Future<CtlReply> _status() async {
     final List<FushiPairedPeerRow> peers = await ctx.db.getPairedPeers();
     final int videos = (await ctx.db.allVideoBooks()).length;
     final int books = (await ctx.db.getAllEpubBooks()).length;
@@ -592,7 +603,7 @@ class AdminApi {
     'tokens': s.totalTokens,
   };
 
-  Future<shelf.Response> _aiSessions() async {
+  Future<CtlReply> _aiSessions() async {
     final Map<String, String> names = await _peerNames();
     return _json(<String, Object?>{
       'sessions': <Object?>[
@@ -604,7 +615,7 @@ class AdminApi {
   }
 
   /// 一场会话的条目（只给展示要的字段，不回模型历史 / 工具参数原文）。
-  Future<shelf.Response> _aiSession(String id) async {
+  Future<CtlReply> _aiSession(String id) async {
     final AiAgentSessionRow? row = await ctx.db.getAiAgentSession(id);
     if (row == null) return _err(404, 'no such session');
     final Object? payload = jsonDecode(row.payloadJson);
@@ -646,7 +657,7 @@ class AdminApi {
       InterconnectOwnerDeviceStore(ctx.db);
 
   /// BUG-4391：签发一次性配对链接（票据配对不走 PIN 预算）。签不出时 409 + reason。
-  Future<shelf.Response> _createPairLink() async {
+  Future<CtlReply> _createPairLink() async {
     final PairLinkOutcome outcome = await ctx.host.createPairLink();
     return switch (outcome) {
       PairLinkIssued(:final String uri, :final DateTime expiresAt) =>
@@ -663,7 +674,7 @@ class AdminApi {
     };
   }
 
-  Future<shelf.Response> _pairing() async {
+  Future<CtlReply> _pairing() async {
     // 待输入 PIN 按会话各一条（并发配对互不覆盖）；`pending` 保留最新一条兼容旧前端。
     final List<PendingPairing> pendingList = ctx.host.pendingPairings;
     final PendingPairing? pending = pendingList.isEmpty
@@ -725,7 +736,7 @@ class AdminApi {
 
   /// 标记 / 取消「我的设备」（无头配对不授予，只能在这里手动标）。没证明过设备钥匙的
   /// peer 标不上：409 `device_key_unverified`（要让它重新配对一次）。
-  Future<shelf.Response> _setOwnerDevice(
+  Future<CtlReply> _setOwnerDevice(
     String peerId,
     Map<String, dynamic> body,
   ) async {
@@ -748,7 +759,7 @@ class AdminApi {
     return _json(<String, Object?>{'peerId': peerId, 'ownerDevice': result});
   }
 
-  Future<shelf.Response> _revokePeer(String peerId) async {
+  Future<CtlReply> _revokePeer(String peerId) async {
     final int n = await ctx.db.revokePairedPeer(peerId);
     await _ownerDevices.forgetPeer(peerId);
     ctx.host.invalidatePeerTokens();
@@ -757,7 +768,7 @@ class AdminApi {
 
   // ── 库 ─────────────────────────────────────────────────────────────
 
-  shelf.Response _libraries() => _json(_librariesJson());
+  CtlReply _libraries() => _json(_librariesJson());
 
   Map<String, Object?> _librariesJson() => <String, Object?>{
     'libraries': <Object?>[
@@ -769,7 +780,7 @@ class AdminApi {
     ],
   };
 
-  Future<shelf.Response> _addLibrary(Map<String, dynamic> body) async {
+  Future<CtlReply> _addLibrary(Map<String, dynamic> body) async {
     final String path = (body['path'] ?? '').toString().trim();
     if (path.isEmpty) throw const FormatException('path required');
     final String kind = (body['kind'] ?? 'video').toString();
@@ -811,7 +822,7 @@ class AdminApi {
   ///
   /// 书 / 漫画根只认本服务端扫描时记进来源索引的书（`BookSourceIndex`）；该根从没被
   /// 扫描过（没有来源行）就没有可清理的条目。
-  Future<shelf.Response> _removeLibrary(String id, {bool purge = false}) async {
+  Future<CtlReply> _removeLibrary(String id, {bool purge = false}) async {
     final LibraryRootConfig? library = ctx.config.libraries
         .cast<LibraryRootConfig?>()
         .firstWhere((LibraryRootConfig? l) => l!.id == id, orElse: () => null);
@@ -906,7 +917,7 @@ class AdminApi {
     }
   }
 
-  shelf.Response _scan(Map<String, dynamic> body) {
+  CtlReply _scan(Map<String, dynamic> body) {
     final Object? raw = body['prune'];
     if (raw != null && raw is! bool) {
       throw const FormatException('prune must be a boolean');
@@ -935,7 +946,7 @@ class AdminApi {
 
   // ── 任务 / 下载 ─────────────────────────────────────────────────────
 
-  shelf.Response _jobs() => _json(<String, Object?>{
+  CtlReply _jobs() => _json(<String, Object?>{
     'jobs':
         ctx.host.jobs
             ?.list()
@@ -944,7 +955,7 @@ class AdminApi {
         const <Object?>[],
   });
 
-  Future<shelf.Response> _downloads() async {
+  Future<CtlReply> _downloads() async {
     final HostDownloadHost? d = ctx.host.downloads;
     if (d == null) {
       return _json(const <String, Object?>{
@@ -961,7 +972,7 @@ class AdminApi {
 
   /// 与互联 `POST /api/downloads` 同一份请求解析（[HostDownloadAddRequest.fromJson]）：
   /// 磁链 / .torrent（base64）+ 文件选择 + 年份 + 作品身份 + 字幕策略。
-  Future<shelf.Response> _addDownload(Map<String, dynamic> body) async {
+  Future<CtlReply> _addDownload(Map<String, dynamic> body) async {
     final String jobId = await _downloadsHost().add(
       HostDownloadAddRequest.fromJson(body),
     );
@@ -978,7 +989,7 @@ class AdminApi {
     return host;
   }
 
-  Future<shelf.Response> _subscriptions() async {
+  Future<CtlReply> _subscriptions() async {
     final HostSubscriptionHost? host = ctx.host.subscriptions;
     if (host == null) {
       return _json(const <String, Object?>{
@@ -1006,7 +1017,7 @@ class AdminApi {
     });
   }
 
-  Future<shelf.Response> _createSubscription(Map<String, dynamic> body) async {
+  Future<CtlReply> _createSubscription(Map<String, dynamic> body) async {
     final Map<String, dynamic> request = Map<String, dynamic>.from(body);
     final Object? provider = request['resourceProvider'];
     if (provider is String) {
@@ -1087,7 +1098,7 @@ class AdminApi {
   /// 互联 host 没起来时为 null。`applied`：保存会不会立刻作用到正在跑的 host。
   /// BT 站逐条带 `active`（是否在运行中的搜索面里；host 没起来时为 null）。
   /// [site]：刚增改的那一条（BT 站路由回显用）。
-  shelf.Response _resourceIndexers({String? site}) {
+  CtlReply _resourceIndexers({String? site}) {
     final ServerDownloadHost? downloads = ctx.host.downloads;
     final Set<String>? active = downloads?.activeBtSiteIds.toSet();
     final Map<String, Object?> settings = resourceIndexerSettingsToJson(
@@ -1106,7 +1117,7 @@ class AdminApi {
     });
   }
 
-  Future<shelf.Response> _putResourceIndexers(Map<String, dynamic> body) async {
+  Future<CtlReply> _putResourceIndexers(Map<String, dynamic> body) async {
     // 先整份校验（非法 → FormatException → 400），通过了才落库：不落半截。
     final ResourceIndexerUpdate update = parseResourceIndexerUpdate(
       ctx.host.prefs,
@@ -1130,9 +1141,7 @@ class AdminApi {
   }
 
   /// 探测失败 → 422（站点问题，不是请求格式问题）。文案中性：不列举支持哪些站点 / 格式。
-  shelf.Response _probeFailed(
-    BtSiteProbeError error,
-  ) => _json(<String, Object?>{
+  CtlReply _probeFailed(BtSiteProbeError error) => _json(<String, Object?>{
     'error': switch (error) {
       BtSiteProbeError.invalidUrl => 'Invalid site address',
       BtSiteProbeError.insecureHttp =>
@@ -1199,7 +1208,7 @@ class AdminApi {
   /// `POST bt-sites {url, name?, domains?, enabled?, allowInsecureHttp?, parser?, cookie?}`：
   /// 先探测，认得出才保存；`domains` 省略 = 全部媒体域。带 `parser`（用户导入的
   /// 解析规则）就不自动识别，按规则验证；`cookie` 只对带规则的站点生效。
-  Future<shelf.Response> _addBtSite(Map<String, dynamic> body) async {
+  Future<CtlReply> _addBtSite(Map<String, dynamic> body) async {
     final String url = (_optionalString(body, 'url') ?? '').trim();
     if (url.isEmpty) throw const FormatException('url is required');
     final String name = (_optionalString(body, 'name') ?? '').trim();
@@ -1258,10 +1267,7 @@ class AdminApi {
   /// `PUT bt-sites/<id> {name?, domains?, enabled?, allowInsecureHttp?, url?, parser?, cookie?}`：
   /// 只改带了的字段。带非空 `url`（用户换了地址）、`parser`（空串 = 去掉规则改回
   /// 自动识别）或 `cookie` 就重新探测 / 验证，通过才保存。
-  Future<shelf.Response> _updateBtSite(
-    String id,
-    Map<String, dynamic> body,
-  ) async {
+  Future<CtlReply> _updateBtSite(String id, Map<String, dynamic> body) async {
     try {
       final BtSiteConfig current = _findBtSite(id);
       final String? name = _optionalString(body, 'name')?.trim();
@@ -1317,7 +1323,7 @@ class AdminApi {
   }
 
   /// `POST bt-sites/<id>/reprobe`：按已存地址重新检测（站点改版 / 换了分类之后用）。
-  Future<shelf.Response> _reprobeBtSite(String id) async {
+  Future<CtlReply> _reprobeBtSite(String id) async {
     try {
       final BtSiteConfig current = _findBtSite(id);
       final BtSiteProbeResult probe;
@@ -1348,7 +1354,7 @@ class AdminApi {
     }
   }
 
-  Future<shelf.Response> _removeBtSite(String id) async {
+  Future<CtlReply> _removeBtSite(String id) async {
     final bool removed = await _serialBtSites(() async {
       final List<BtSiteConfig> sites = readBtSiteConfigs(ctx.host.prefs);
       final List<BtSiteConfig> kept = <BtSiteConfig>[
@@ -1369,7 +1375,7 @@ class AdminApi {
   Map<String, Object?>? _modelsCache;
   DateTime _modelsCacheAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  Future<shelf.Response> _models() async {
+  Future<CtlReply> _models() async {
     // plan() 每种语言都要探一次 ORT provider；WebUI 2.5s 轮询下别每次都探。
     final bool fresh =
         DateTime.now().difference(_modelsCacheAt) < const Duration(seconds: 5);
@@ -1481,7 +1487,7 @@ class AdminApi {
   bool _pulling(String which) =>
       tasks.running(AdminTaskKind.modelPull, subject: which) != null;
 
-  Future<shelf.Response> _pullModel(Map<String, dynamic> body) async {
+  Future<CtlReply> _pullModel(Map<String, dynamic> body) async {
     final String which = (body['model'] ?? '').toString();
     if (which.isEmpty) {
       throw const FormatException('model required (asr language tag or "ocr")');
@@ -1558,7 +1564,7 @@ class AdminApi {
 
   /// 寄存的配置方案 + 开关状态。`reachable` = 对端此刻能不能用这条端点（开关开着
   /// 且 host 跑在 TLS 上；端点在明文下一律 403）。
-  Future<shelf.Response> _profiles() async => _json(<String, Object?>{
+  Future<CtlReply> _profiles() async => _json(<String, Object?>{
     'enabled': ctx.config.profileTransfer,
     'tls': ctx.config.tls,
     'reachable': ctx.config.profileTransfer && ctx.config.tls,
@@ -1568,7 +1574,7 @@ class AdminApi {
     ],
   });
 
-  Future<shelf.Response> _profileAction(
+  Future<CtlReply> _profileAction(
     String rawId,
     Future<bool> Function(int id) action,
   ) async {
@@ -1580,7 +1586,7 @@ class AdminApi {
 
   // ── 设置 ─────────────────────────────────────────────────────────────
 
-  shelf.Response _settings() => _json(<String, Object?>{
+  CtlReply _settings() => _json(<String, Object?>{
     'deviceName': ctx.config.deviceName,
     'port': ctx.config.port,
     'bind': ctx.config.bind,
@@ -1681,7 +1687,7 @@ class AdminApi {
     ],
   });
 
-  Future<shelf.Response> _putSettings(Map<String, dynamic> body) async {
+  Future<CtlReply> _putSettings(Map<String, dynamic> body) async {
     final Map<String, dynamic>? qb = body['qbittorrent'] is Map
         ? Map<String, dynamic>.from(body['qbittorrent'] as Map)
         : null;
@@ -1889,8 +1895,7 @@ class AdminApi {
 
   // ── 上传 ─────────────────────────────────────────────────────────────
 
-  LibraryRootConfig _libraryFor(shelf.Request request) {
-    final String? id = request.url.queryParameters['library'];
+  LibraryRootConfig _libraryFor(String? id) {
     final LibraryRootConfig? lib = ctx.config.libraries
         .cast<LibraryRootConfig?>()
         .firstWhere((LibraryRootConfig? l) => l!.id == id, orElse: () => null);
@@ -1898,17 +1903,19 @@ class AdminApi {
     return lib;
   }
 
-  Future<shelf.Response> _uploadStatus(shelf.Request request) async {
-    final LibraryRootConfig lib = _libraryFor(request);
+  Future<CtlReply> _uploadStatus(CtlCall call) async {
+    final LibraryRootConfig lib = _libraryFor(call.query['library']);
     final String target = UploadStore.resolveTarget(
       lib,
-      request.url.queryParameters['path'] ?? '',
+      call.query['path'] ?? '',
     );
     return _json(<String, Object?>{'received': await uploads.received(target)});
   }
 
   Future<shelf.Response> _upload(shelf.Request request) async {
-    final LibraryRootConfig lib = _libraryFor(request);
+    final LibraryRootConfig lib = _libraryFor(
+      request.url.queryParameters['library'],
+    );
     final String target = UploadStore.resolveTarget(
       lib,
       request.url.queryParameters['path'] ?? '',
@@ -1924,10 +1931,9 @@ class AdminApi {
       declaredLength: request.contentLength ?? 0,
     );
     if (r.complete) ctx.log.info('upload complete: $target');
-    return _json(<String, Object?>{
-      'received': r.received,
-      'complete': r.complete,
-    });
+    return adminResponse(
+      _json(<String, Object?>{'received': r.received, 'complete': r.complete}),
+    );
   }
 
   // ── Anki 落地 ─────────────────────────────────────────────────────
@@ -1950,7 +1956,7 @@ class AdminApi {
     return session;
   }
 
-  Future<shelf.Response> _anki() async {
+  Future<CtlReply> _anki() async {
     final ServerAnkiLanding anki = _ankiLanding();
     final AnkiSyncSession? session = anki.session;
     final AnkiSyncAccount? account = await session?.account();
@@ -2020,7 +2026,7 @@ class AdminApi {
     });
   }
 
-  Future<shelf.Response> _ankiLogin(Map<String, dynamic> body) async {
+  Future<CtlReply> _ankiLogin(Map<String, dynamic> body) async {
     final String server = (body['endpoint'] as String? ?? '').trim();
     final String username = (body['username'] as String? ?? '').trim();
     final String password = body['password'] as String? ?? '';
@@ -2047,7 +2053,7 @@ class AdminApi {
     return _json(const <String, Object?>{'ok': true});
   }
 
-  Future<shelf.Response> _putAnkiSettings(Map<String, dynamic> body) async {
+  Future<CtlReply> _putAnkiSettings(Map<String, dynamic> body) async {
     final ServerAnkiLanding anki = _ankiLanding();
     final AnkiSettings current = anki.settings;
     AnkiSettings next = current;

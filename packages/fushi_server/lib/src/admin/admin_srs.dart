@@ -30,7 +30,11 @@
 /// AnkiConnect 的 key 是凭据：读的时候只报「设没设」，不回显；写的时候空串 = 清掉，不给 = 不动。
 library;
 
-import 'dart:convert';
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
+
+export 'package:fushi_server/src/admin/admin_endpoints.dart' show kAdminSrsPath;
 
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
@@ -40,9 +44,6 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_ankiconnect.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:shelf/shelf.dart' as shelf;
-
-const String kAdminSrsPath = '/api/admin/srs';
 
 /// profile uid 的形状（同步目录名 `fushi-srs/<uid>/`）。
 final RegExp _uid = RegExp(
@@ -54,20 +55,21 @@ class AdminSrs {
 
   final AdminContext ctx;
 
-  Future<shelf.Response?> route(
-    String method,
-    String path,
-    shelf.Request request,
-  ) async {
-    switch ((method, path)) {
-      case ('GET', kAdminSrsPath):
-        return _json(status());
-      case ('PUT', kAdminSrsPath):
-        return _put(await _body(request));
-      case ('GET', '$kAdminSrsPath/profiles'):
-        return _json(<String, Object?>{'profiles': await profiles()});
-      case ('POST', '$kAdminSrsPath/sync'):
-        final Object? uid = (await _body(request))['profile'];
+  /// 把复习配置端点登记进 admin 路由表。
+  void register(AdminRouteTable t) {
+    const AdminBody none = AdminBody.none;
+    const AdminBody object = AdminBody.objectTrimmed;
+    t
+      ..json(ServerOps.srsStatus, none, (CtlCall c) => _json(status()))
+      ..json(AdminEndpoints.srsPut, object, (CtlCall c) => _put(c.body))
+      ..json(
+        ServerOps.srsProfiles,
+        none,
+        (CtlCall c) async =>
+            _json(<String, Object?>{'profiles': await profiles()}),
+      )
+      ..json(ServerOps.srsSync, object, (CtlCall c) async {
+        final Object? uid = c.body['profile'];
         final ServerSrs? srs = ctx.host.srs;
         if (srs == null) return _err(409, 'srs_unavailable');
         if (uid != null && (uid is! String || srs.profile(uid) == null)) {
@@ -75,32 +77,40 @@ class AdminSrs {
         }
         await srs.syncNow(uid as String?);
         return _json(status());
-      case ('GET', '$kAdminSrsPath/migration'):
+      })
+      ..json(ServerOps.srsMigration, none, (CtlCall c) {
         final ServerSrs? srs = ctx.host.srs;
         if (srs == null) return _err(409, 'srs_unavailable');
         return _json(_migrationView(srs));
-      case ('POST', '$kAdminSrsPath/migration/start'):
+      })
+      ..json(ServerOps.srsMigrationStart, none, (CtlCall c) async {
         final ServerSrs? srs = ctx.host.srs;
         if (srs == null) return _err(409, 'srs_unavailable');
         final String? refused = await srs.startMigration();
         if (refused != null) return _err(409, refused);
         return _json(_migrationView(srs), status: 202);
-      case ('POST', '$kAdminSrsPath/migration/cancel'):
+      })
+      ..json(ServerOps.srsMigrationCancel, none, (CtlCall c) {
         final ServerSrs? srs = ctx.host.srs;
         if (srs == null) return _err(409, 'srs_unavailable');
         final String? refused = srs.cancelMigration();
         if (refused != null) return _err(409, refused);
         return _json(_migrationView(srs));
-      case ('GET', '$kAdminSrsPath/devices'):
-        return _devices(request.url.queryParameters['profile']);
-      case ('POST', '$kAdminSrsPath/devices/trust'):
-        return _trust(await _body(request));
-    }
-    return null;
+      })
+      ..json(
+        ServerOps.srsDevices,
+        none,
+        (CtlCall c) => _devices(c.query['profile']),
+      )
+      ..json(
+        AdminEndpoints.srsDevicesTrust,
+        object,
+        (CtlCall c) => _trust(c.body),
+      );
   }
 
   /// `GET /api/admin/srs/devices`（`ctl srs devices` 也用它）。
-  Future<shelf.Response> _devices(String? uid) async {
+  Future<CtlReply> _devices(String? uid) async {
     final ServerSrs? srs = ctx.host.srs;
     if (srs == null) return _err(409, 'srs_unavailable');
     final List<ServerSrsProfile> targets;
@@ -134,7 +144,7 @@ class AdminSrs {
   };
 
   /// `POST /api/admin/srs/devices/trust`。
-  Future<shelf.Response> _trust(Map<String, dynamic> body) async {
+  Future<CtlReply> _trust(Map<String, dynamic> body) async {
     final Object? device = body['device'];
     if (device is! String || device.trim().isEmpty) {
       throw const FormatException('device must be a device id');
@@ -247,7 +257,7 @@ class AdminSrs {
     ];
   }
 
-  Future<shelf.Response> _put(Map<String, dynamic> body) async {
+  Future<CtlReply> _put(Map<String, dynamic> body) async {
     final ServerSrsConfig cur = ctx.config.srs;
     final List<String>? profiles = _uidList(body['profiles']);
     final List<String> add = _uidList(body['addProfiles']) ?? const <String>[];
@@ -471,30 +481,14 @@ Map<String, String>? _uidMap(Object? raw, String field) {
   return out;
 }
 
-Future<Map<String, dynamic>> _body(shelf.Request request) async {
-  final String raw = await request.readAsString();
-  if (raw.trim().isEmpty) return <String, dynamic>{};
-  final Object? decoded = jsonDecode(raw);
-  if (decoded is! Map) {
-    throw const FormatException('body must be a JSON object');
-  }
-  return Map<String, dynamic>.from(decoded);
-}
+CtlReply _json(Map<String, Object?> body, {int status = 200}) =>
+    CtlReply(status, body);
 
-shelf.Response _json(Map<String, Object?> body, {int status = 200}) =>
-    shelf.Response(
-      status,
-      body: jsonEncode(body),
-      headers: const <String, String>{
-        'Content-Type': 'application/json; charset=utf-8',
-      },
-    );
-
-shelf.Response _err(int status, String reason) =>
+CtlReply _err(int status, String reason) =>
     _json(<String, Object?>{'error': reason, 'reason': reason}, status: status);
 
 /// 那份 profile 不可用：复习库在升级 / 升级受阻时回类型化的 503（[ServerSrsUpgradeRefusal]），其余 409。
-shelf.Response _unavailable(ServerSrs srs) => switch (srs.upgradeRefusal) {
+CtlReply _unavailable(ServerSrs srs) => switch (srs.upgradeRefusal) {
   final ServerSrsUpgradeRefusal r => _err(r.status, r.reason),
   null => _err(409, 'profile_unavailable'),
 };
