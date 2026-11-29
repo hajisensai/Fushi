@@ -13,6 +13,20 @@ const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
+  PrefsCore? _prefsCore;
+
+  /// 本连接的偏好缓存：进程内读偏好的唯一入口（见 [PrefsCore]）。下面每个偏好写入口都在
+  /// 发起时取号、提交成功后把新值发布给它，所以经哪个入口写都不会留下第二份过期副本。
+  /// 没人取过它的连接（后台 isolate 的只写连接）不建缓存，写入口零开销。
+  PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
+    _DatabasePrefsBacking(this),
+    versionKey: FushiDatabase.prefsVersionKey,
+  );
+
+  /// 已经建过的 [prefsCore]；没人取过 = null。给不经 [setPref] 系入口、直接写
+  /// `preferences` 行的代码报写入用。
+  PrefsCore? get prefsCoreOrNull => _prefsCore;
+
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -123,6 +137,7 @@ mixin _FushiDbPrefsMedia
       );
 
   Future<void> setPref(String key, String value) async {
+    final int? seq = _prefsCore?.beginBaseWrite();
     // BUG-906 (A): the business write and the version bump MUST land in one
     // transaction. Previously these were two independent awaits, so two
     // concurrent setPref calls could interleave between the insert and the
@@ -152,6 +167,9 @@ mixin _FushiDbPrefsMedia
         await _bumpPrefsVersion();
       }
     });
+    if (seq != null) {
+      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+    }
   }
 
   /// Writes several preferences as ONE transaction with a SINGLE version bump.
@@ -171,6 +189,7 @@ mixin _FushiDbPrefsMedia
   /// key itself. An empty map is a no-op — no transaction, no bump.
   Future<void> setPrefs(Map<String, String> entries) async {
     if (entries.isEmpty) return;
+    final int? seq = _prefsCore?.beginBaseWrite();
     await transaction(() async {
       // BUG-1502: one stamp for the whole group — it is ONE logical setting
       // written atomically, so its rows must not disagree on when that was.
@@ -192,6 +211,7 @@ mixin _FushiDbPrefsMedia
         await _bumpPrefsVersion();
       }
     });
+    if (seq != null) _prefsCore?.publishBaseWrites(seq, entries);
   }
 
   /// Atomically replaces one preference only while its raw persisted value is
@@ -207,7 +227,8 @@ mixin _FushiDbPrefsMedia
     required String expectedValue,
     required String newValue,
   }) async {
-    return transaction(() async {
+    final int? seq = _prefsCore?.beginBaseWrite();
+    final bool applied = await transaction(() async {
       final int updated =
           await (update(preferences)..where(
                 (t) => t.key.equals(key) & t.value.equals(expectedValue),
@@ -228,6 +249,10 @@ mixin _FushiDbPrefsMedia
       }
       return true;
     });
+    if (applied && seq != null) {
+      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: newValue});
+    }
+    return applied;
   }
 
   /// Inserts [key] only when no row exists yet; returns whether it wrote.
@@ -243,8 +268,9 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
-  Future<bool> insertPrefIfAbsent(String key, String value) {
-    return transaction(() async {
+  Future<bool> insertPrefIfAbsent(String key, String value) async {
+    final int? seq = _prefsCore?.beginBaseWrite();
+    final bool created = await transaction(() async {
       final int inserted = await customUpdate(
         'INSERT OR IGNORE INTO preferences (key, value, updated_at) '
         'VALUES (?, ?, ?)',
@@ -263,6 +289,10 @@ mixin _FushiDbPrefsMedia
       }
       return true;
     });
+    if (created && seq != null) {
+      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+    }
+    return created;
   }
 
   /// Atomically increment the persisted prefs-version directly in the DB so the
@@ -315,7 +345,8 @@ mixin _FushiDbPrefsMedia
     String value, {
     required int updatedAt,
   }) async {
-    return transaction(() async {
+    final int? seq = _prefsCore?.beginBaseWrite();
+    final bool adopted = await transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,
       )..where((t) => t.key.equals(key))).getSingleOrNull();
@@ -332,6 +363,10 @@ mixin _FushiDbPrefsMedia
       }
       return true;
     });
+    if (adopted && seq != null) {
+      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+    }
+    return adopted;
   }
 
   /// The LWW stamp of one preference row (BUG-1502); null when the row is
@@ -421,7 +456,11 @@ mixin _FushiDbPrefsMedia
   });
 
   Future<void> deletePref(String key) async {
+    final int? seq = _prefsCore?.beginBaseWrite();
     await (delete(preferences)..where((t) => t.key.equals(key))).go();
+    if (seq != null) {
+      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: null});
+    }
   }
 
   Future<Map<String, String>> getAllPrefs() async {
@@ -769,4 +808,25 @@ mixin _FushiDbPrefsMedia
       (update(videoBooks)
             ..where(($VideoBooksTable t) => t.bookUid.equals(bookUid)))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+}
+
+/// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
+final class _DatabasePrefsBacking implements PrefsBacking {
+  _DatabasePrefsBacking(this._db);
+
+  final _FushiDbPrefsMedia _db;
+
+  @override
+  Future<Map<String, String>> readAllPrefs() => _db.getAllPrefs();
+
+  @override
+  Future<String?> readPref(String key) => _db.getPref(key);
+
+  @override
+  Future<void> writePrefs(Map<String, String> entries) => entries.length == 1
+      ? _db.setPref(entries.keys.single, entries.values.single)
+      : _db.setPrefs(entries);
+
+  @override
+  Future<void> deletePrefRow(String key) => _db.deletePref(key);
 }

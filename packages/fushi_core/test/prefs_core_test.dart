@@ -1,0 +1,476 @@
+import 'dart:async';
+
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:test/test.dart';
+
+/// [PrefsCore]（架构重构 F2 / F4）：进程内唯一的已解码偏好缓存。
+///
+/// 钉住四件事：按键信号只在**生效值**变了时发；叠加层是视图（读写改道、进出按键 diff）；
+/// 同一个键上晚发起的写不被早发起的写盖掉；「快照替换」只有一条管线，登记的镜像按序重放。
+final class _Backing implements PrefsBacking {
+  final Map<String, String> rows = <String, String>{};
+  int fullReads = 0;
+  int rowReads = 0;
+  Completer<void>? holdFullRead;
+
+  @override
+  Future<Map<String, String>> readAllPrefs() async {
+    fullReads++;
+    final Map<String, String> seen = Map<String, String>.of(rows);
+    await holdFullRead?.future;
+    return seen;
+  }
+
+  @override
+  Future<String?> readPref(String key) async {
+    rowReads++;
+    return rows[key];
+  }
+
+  @override
+  Future<void> writePrefs(Map<String, String> entries) async =>
+      rows.addAll(entries);
+
+  @override
+  Future<void> deletePrefRow(String key) async => rows.remove(key);
+}
+
+final class _Overlay implements PrefsOverlay {
+  _Overlay(this.covered);
+
+  final Set<String> covered;
+  Map<String, String>? session;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  void enter(Map<String, String> values) {
+    session = Map<String, String>.of(values);
+    for (final void Function() l in List<void Function()>.of(_listeners)) {
+      l();
+    }
+  }
+
+  void leave() {
+    session = null;
+    for (final void Function() l in List<void Function()>.of(_listeners)) {
+      l();
+    }
+  }
+
+  @override
+  bool get isActive => session != null;
+
+  @override
+  bool covers(String key) => covered.contains(key);
+
+  @override
+  String? overlayRaw(String key) => session?[key];
+
+  @override
+  Map<String, String> overlaySnapshot() =>
+      Map<String, String>.of(session ?? const <String, String>{});
+
+  @override
+  Future<void> write(String key, String? raw) async {
+    if (raw == null) {
+      session?.remove(key);
+    } else {
+      session?[key] = raw;
+    }
+  }
+
+  @override
+  void addListener(void Function() listener) => _listeners.add(listener);
+
+  @override
+  void removeListener(void Function() listener) => _listeners.remove(listener);
+}
+
+const PrefKey<int> _size = PrefKey<int>(
+  'font_size',
+  defaultValue: 16,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+String _enc(Object? value) => PrefCodec.encode(value);
+
+void main() {
+  late _Backing backing;
+  late PrefsCore core;
+
+  setUp(() async {
+    backing = _Backing()
+      ..rows['font_size'] = _enc(18)
+      ..rows['theme'] = _enc('light');
+    core = PrefsCore(backing, versionKey: 'prefs_version');
+    await core.load();
+  });
+
+  group('按键信号', () {
+    test('生效值没变不发；变了只发给这个键', () async {
+      int size = 0;
+      int theme = 0;
+      core
+        ..addKeyListener('font_size', () => size++)
+        ..addKeyListener('theme', () => theme++);
+
+      await core.set(_size, 18);
+      expect(size, 0, reason: '写回同一个值不是变化');
+
+      await core.set(_size, 20);
+      expect(size, 1);
+      expect(theme, 0);
+      expect(core.get(_size), 20);
+      expect(backing.rows['font_size'], _enc(20));
+
+      await core.remove('font_size');
+      expect(size, 2);
+      expect(core.get(_size), 16, reason: '没有这一行 = 默认值');
+    });
+
+    test('写在调用当拍就进缓存（乐观写），不等持久层', () {
+      unawaited(core.set(_size, 30));
+      expect(core.get(_size), 30);
+    });
+
+    test('前缀监听与批量变更监听', () async {
+      int src = 0;
+      final List<Set<String>> batches = <Set<String>>[];
+      core
+        ..addPrefixListener('src:reader:', () => src++)
+        ..addChangeListener(batches.add);
+      await core.setRawMany(<String, String>{
+        'src:reader:a': _enc(1),
+        'src:reader:b': _enc(2),
+        'theme': _enc('dark'),
+      });
+      expect(src, 1, reason: '一批写入只通知一次');
+      expect(batches.single, <String>{'src:reader:a', 'src:reader:b', 'theme'});
+    });
+
+    test('整表重读按生效值 diff：没变的键不发', () async {
+      int size = 0;
+      int theme = 0;
+      core
+        ..addKeyListener('font_size', () => size++)
+        ..addKeyListener('theme', () => theme++);
+      backing.rows['theme'] = _enc('dark');
+      await core.load();
+      expect(theme, 1);
+      expect(size, 0);
+    });
+  });
+
+  group('写序号裁决', () {
+    test('同一个键上晚发起的写已经发布后，早发起的写不得盖回去', () {
+      final int first = core.beginBaseWrite();
+      final int second = core.beginBaseWrite();
+      core.publishBaseWrites(second, <String, String?>{'theme': _enc('new')});
+      core.publishBaseWrites(first, <String, String?>{'theme': _enc('old')});
+      expect(core.rawOf('theme'), _enc('new'));
+    });
+
+    test('整表重读期间发布的写不被读回来的旧表盖掉', () async {
+      backing.holdFullRead = Completer<void>();
+      final Future<void> loading = core.load();
+      await Future<void>.delayed(Duration.zero);
+      // 读已经拍下旧表，此时一次写提交并发布。
+      unawaited(core.set(_size, 40));
+      backing.holdFullRead!.complete();
+      await loading;
+      expect(core.get(_size), 40);
+    });
+  });
+
+  group('叠加层是视图', () {
+    late _Overlay overlay;
+
+    setUp(() {
+      overlay = _Overlay(<String>{'font_size', 'line_height'});
+      core.attachOverlay(overlay);
+    });
+
+    test('进出按键 diff 发信号；接管的键读写都走会话，全局行不动', () async {
+      final List<String> signals = <String>[];
+      final List<PrefsSnapshotReplaced> events = <PrefsSnapshotReplaced>[];
+      core
+        ..addKeyListener('font_size', () => signals.add('font_size'))
+        ..addKeyListener('theme', () => signals.add('theme'))
+        ..addSnapshotListener(events.add);
+
+      overlay.enter(<String, String>{'font_size': _enc(24)});
+      await core.settled;
+      expect(signals, <String>['font_size']);
+      expect(core.get(_size), 24);
+      expect(core.baseRawOf('font_size'), _enc(18));
+      expect(core.isOverlaid('font_size'), isTrue);
+      expect(core.isOverlaid('theme'), isFalse);
+      expect(events.single.cause, PrefsSnapshotCause.workOverlay);
+      expect(events.single.changedKeys, <String>{'font_size'});
+      expect(events.single.baseReplaced, isFalse);
+
+      await core.set(_size, 26);
+      expect(overlay.session!['font_size'], _enc(26));
+      expect(backing.rows['font_size'], _enc(18), reason: '全局行不动');
+      expect(signals, <String>['font_size', 'font_size']);
+
+      // 没接管的键照常写全局。
+      await core.setRaw('theme', _enc('dark'));
+      expect(backing.rows['theme'], _enc('dark'));
+
+      expect(
+        core.withoutOverlay<String?>(() => core.rawOf('font_size')),
+        _enc(18),
+      );
+      expect(core.effectiveSnapshot()['font_size'], _enc(26));
+
+      signals.clear();
+      overlay.leave();
+      await core.settled;
+      expect(signals, <String>['font_size']);
+      expect(core.get(_size), 18, reason: '离开后读回全局');
+      expect(events.length, 2);
+    });
+
+    test('会话里没有的接管键按默认值，不漏读全局', () async {
+      overlay.enter(const <String, String>{});
+      await core.settled;
+      expect(core.get(_size), 16);
+      expect(core.keysWithPrefix('font_').toList(), isEmpty);
+    });
+
+    test('进出时值相同的键不发信号', () async {
+      int size = 0;
+      core.addKeyListener('font_size', () => size++);
+      overlay.enter(<String, String>{'font_size': _enc(18)});
+      await core.settled;
+      expect(size, 0);
+    });
+  });
+
+  group('快照替换管线', () {
+    test('重放登记的镜像（按登记顺序、按来源过滤），再发事件', () async {
+      final List<String> log = <String>[];
+      core
+        ..registerMirror(
+          PrefMirror(
+            name: 'a',
+            apply: (PrefsSnapshotCause? c) => log.add('a:$c'),
+          ),
+          applyNow: false,
+        )
+        ..registerMirror(
+          PrefMirror(
+            name: 'profile-only',
+            causes: const <PrefsSnapshotCause>{
+              PrefsSnapshotCause.profileSwitch,
+            },
+            apply: (PrefsSnapshotCause? c) async {
+              await Future<void>.delayed(Duration.zero);
+              log.add('p:$c');
+            },
+          ),
+          applyNow: false,
+        )
+        ..registerMirror(
+          PrefMirror(
+            name: 'b',
+            apply: (PrefsSnapshotCause? c) => log.add('b:$c'),
+          ),
+          applyNow: false,
+        )
+        ..addSnapshotListener(
+          (PrefsSnapshotReplaced e) => log.add('event:${e.cause.name}'),
+        );
+      expect(core.mirrorNames, <String>['a', 'profile-only', 'b']);
+
+      backing.rows['theme'] = _enc('dark');
+      await core.reload(PrefsSnapshotCause.profileSwitch);
+      expect(log, <String>[
+        'a:PrefsSnapshotCause.profileSwitch',
+        'p:PrefsSnapshotCause.profileSwitch',
+        'b:PrefsSnapshotCause.profileSwitch',
+        'event:profileSwitch',
+      ]);
+
+      log.clear();
+      await core.reload(PrefsSnapshotCause.settingsImport);
+      expect(log, <String>[
+        'a:PrefsSnapshotCause.settingsImport',
+        'b:PrefsSnapshotCause.settingsImport',
+        'event:settingsImport',
+      ]);
+      expect(core.snapshotGeneration, 2);
+    });
+
+    test('每一种替换来源都重放默认登记的镜像——没有哪条切换路径要自己记名单', () async {
+      final Set<PrefsSnapshotCause> seen = <PrefsSnapshotCause>{};
+      core.registerMirror(
+        PrefMirror(
+          name: 'derived',
+          apply: (PrefsSnapshotCause? c) {
+            if (c != null) seen.add(c);
+          },
+        ),
+      );
+      for (final PrefsSnapshotCause cause in PrefsSnapshotCause.baseReplacing) {
+        await core.reload(cause);
+      }
+      expect(seen, PrefsSnapshotCause.baseReplacing);
+      expect(
+        <PrefsSnapshotCause>{
+          ...PrefsSnapshotCause.baseReplacing,
+          PrefsSnapshotCause.workOverlay,
+        },
+        PrefsSnapshotCause.values.toSet(),
+        reason: '新增一种来源必须归进 baseReplacing 或显式说明它不换全局表',
+      );
+      expect(PrefsSnapshotCause.all, PrefsSnapshotCause.values.toSet());
+    });
+
+    test('带 keys 的镜像：登记时放一次，单键变化再放，快照替换时不重复放', () async {
+      final List<PrefsSnapshotCause?> applied = <PrefsSnapshotCause?>[];
+      await core
+          .registerMirror(
+            PrefMirror(
+              name: 'size',
+              keys: const <String>{'font_size'},
+              apply: applied.add,
+            ),
+          )
+          .ready;
+      expect(applied, <PrefsSnapshotCause?>[null]);
+
+      await core.setRaw('theme', _enc('dark'));
+      expect(applied.length, 1, reason: '别的键变化与它无关');
+      await core.set(_size, 22);
+      expect(applied.length, 2);
+
+      backing.rows['font_size'] = _enc(11);
+      await core.reload(PrefsSnapshotCause.profileSwitch);
+      expect(applied.length, 3, reason: '快照替换只按来源放一次，不再按键多放一次');
+      expect(applied.last, PrefsSnapshotCause.profileSwitch);
+    });
+
+    test('镜像里再触发重载就地跑，不排到自己后面死等', () async {
+      int nested = 0;
+      core.registerMirror(
+        PrefMirror(
+          name: 'reenter',
+          causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.profileSwitch},
+          apply: (PrefsSnapshotCause? c) async {
+            await core.load();
+            nested++;
+          },
+        ),
+        applyNow: false,
+      );
+      await core
+          .reload(PrefsSnapshotCause.profileSwitch)
+          .timeout(const Duration(seconds: 5));
+      expect(nested, 1);
+    });
+
+    test('镜像抛错不打断管线，错误进 errorSink', () async {
+      final List<String> errors = <String>[];
+      final void Function(String, Object, StackTrace) previous =
+          PrefsCore.errorSink;
+      PrefsCore.errorSink = (String where, Object e, StackTrace s) =>
+          errors.add(where);
+      addTearDown(() => PrefsCore.errorSink = previous);
+      bool later = false;
+      core
+        ..registerMirror(
+          PrefMirror(name: 'boom', apply: (_) => throw StateError('x')),
+          applyNow: false,
+        )
+        ..registerMirror(
+          PrefMirror(name: 'later', apply: (_) => later = true),
+          applyNow: false,
+        );
+      await core.reload(PrefsSnapshotCause.reload);
+      expect(errors, <String>['PrefMirror(boom)']);
+      expect(later, isTrue);
+    });
+  });
+
+  group('跨进程水位', () {
+    test('水位没变不重载；别的进程抬过才重载一次', () async {
+      final int fullBefore = backing.fullReads;
+      expect(await core.reloadIfVersionChanged(), isFalse);
+      expect(backing.fullReads, fullBefore, reason: '门控只读一行');
+
+      // 另一个进程：改了一个键并抬了水位。
+      backing.rows['theme'] = _enc('dark');
+      backing.rows['prefs_version'] = _enc(7);
+      final List<PrefsSnapshotCause> causes = <PrefsSnapshotCause>[];
+      core.addSnapshotListener(
+        (PrefsSnapshotReplaced e) => causes.add(e.cause),
+      );
+      expect(await core.reloadIfVersionChanged(), isTrue);
+      expect(core.rawOf('theme'), _enc('dark'));
+      expect(core.loadedVersion, 7);
+      expect(causes, <PrefsSnapshotCause>[PrefsSnapshotCause.crossProcess]);
+      expect(await core.reloadIfVersionChanged(), isFalse);
+    });
+
+    test('按行重读只发生效值变了的键', () async {
+      backing.rows['theme'] = _enc('dark');
+      expect(await core.reloadKeys(<String>['theme', 'font_size']), <String>{
+        'theme',
+      });
+    });
+  });
+
+  test('只读快照：读照常，写一律抛', () {
+    final PrefsCore fixed = PrefsCore.fixed(<String, String>{
+      'font_size': _enc(12),
+    });
+    expect(fixed.get(_size), 12);
+    expect(fixed.isReadOnly, isTrue);
+    expect(() => fixed.set(_size, 1), throwsUnsupportedError);
+    expect(() => fixed.load(), throwsUnsupportedError);
+  });
+
+  group('连接上的唯一实例', () {
+    late FushiDatabase db;
+
+    setUp(() {
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+    });
+
+    tearDown(() => db.close());
+
+    test('一条连接一个 PrefsCore；连接的每个写入口提交后都进缓存', () async {
+      final PrefsCore prefs = db.prefsCore;
+      expect(identical(db.prefsCore, prefs), isTrue);
+      await prefs.load();
+      final List<String> signals = <String>[];
+      prefs.addChangeListener(signals.addAll);
+
+      await db.setPref('a', _enc(1));
+      expect(prefs.rawOf('a'), _enc(1));
+      await db.setPrefs(<String, String>{'b': _enc(2), 'c': _enc(3)});
+      expect(prefs.rawOf('c'), _enc(3));
+      await db.deletePref('a');
+      expect(prefs.rawOf('a'), isNull);
+      expect(signals, containsAll(<String>['a', 'b', 'c']));
+
+      // 经缓存写同样落库。
+      await prefs.setRaw('d', _enc(4));
+      expect(await db.getPref('d'), _enc(4));
+      await prefs.remove('d');
+      expect(await db.getPref('d'), isNull);
+    });
+
+    test('关库即销毁缓存：监听与镜像一并清掉', () async {
+      final PrefsCore prefs = db.prefsCore;
+      prefs.registerMirror(PrefMirror(name: 'm', apply: (_) {}));
+      await db.close();
+      expect(prefs.isDisposed, isTrue);
+      expect(prefs.mirrorNames, isEmpty);
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+    });
+  });
+}

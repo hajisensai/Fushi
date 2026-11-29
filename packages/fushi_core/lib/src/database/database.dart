@@ -35,6 +35,7 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
@@ -1380,6 +1381,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    prefsCoreOrNull?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
     await super.close();

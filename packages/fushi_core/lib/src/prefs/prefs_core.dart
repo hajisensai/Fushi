@@ -1,0 +1,863 @@
+/// 进程内唯一的偏好缓存（架构重构 F2 / F4，见
+/// `docs/specs/2026-11-28-architecture-redesign.md`）。
+///
+/// `preferences` 表以前在内存里有五份以上互不相识的整表镜像（偏好仓库、主题、每个媒体源、
+/// 阅读器设置、服务端），各自整表读、各自缓存，变更靠切换方手写「要刷新谁」的名单挨个
+/// 通知——漏一项就是「切完 Profile 要重启才生效」。[PrefsCore] 把它们收成一份：
+///
+/// * **一份缓存**：一条连接一个实例（[FushiDatabase.prefsCore]），整表只读一次；连接自己的
+///   偏好写入口（`setPref` / `setPrefs` / `deletePref` ……）提交后都把新值发布进这份缓存，
+///   所以经哪个入口写都不会有第二份过期副本。经本类写（[setRaw] 等）是乐观的：调用那一刻
+///   缓存就是新值；直接调连接写入口的，提交成功才发布。两种写交错时按**发起顺序**裁决
+///   （[beginBaseWrite]），先发起、后提交的写不会盖掉后发起的。
+/// * **叠加层是它上面的视图**：作品级配置会话（[PrefsOverlay]）接管的键，读先看叠加层、
+///   写改道进叠加层，全局值不动。
+/// * **按生效值变化发按键信号**：单键写入、整表重载、叠加层进出三种来源都只在某个键的
+///   **生效值**真的变了时通知这个键的订阅者（[addKeyListener]）。
+/// * **偏好快照替换事件**：切 Profile、设置同步导入、别的进程改过、叠加层进出、备份恢复都
+///   走 [reload] / 叠加层通知这一条管线，按登记顺序重放 [PrefMirror]，再发
+///   [PrefsSnapshotReplaced]。新增一个派生状态只写一条登记，没有名单可漏。
+///
+/// 本文件纯 Dart：app 与无头服务端各持有自己那条连接的实例，跨进程一致性仍靠
+/// `prefs_version`（[reloadIfVersionChanged]）。
+library;
+
+import 'dart:async';
+
+import 'package:fushi_core/src/database/pref_codec.dart';
+import 'package:fushi_core/src/prefs/pref_key.dart';
+
+/// [PrefsCore] 的持久层：`preferences` 表的整表读与按键写。
+abstract interface class PrefsBacking {
+  /// 整表（键 → 原始编码值）。
+  Future<Map<String, String>> readAllPrefs();
+
+  /// 单行现读（跨进程水位用）。
+  Future<String?> readPref(String key);
+
+  /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。
+  Future<void> writePrefs(Map<String, String> entries);
+
+  /// 删一行。
+  Future<void> deletePrefRow(String key);
+}
+
+/// 叠在全局偏好上的会话覆盖层（app 侧是作品级配置会话 `WorkProfileScope`）。
+///
+/// [covers] 是与会话无关的静态判据（哪些键归叠加层管）；[isActive] 时这些键的读写都走
+/// 叠加层，全局值不参与。装上 / 撤下 / 换会话时通知监听者。
+abstract interface class PrefsOverlay {
+  /// 当前有没有生效的会话。
+  bool get isActive;
+
+  /// [key] 是否归叠加层管（与当前有没有会话无关）。
+  bool covers(String key);
+
+  /// 会话里 [key] 的原始编码值；没有会话或会话里没有这个键 = null。
+  String? overlayRaw(String key);
+
+  /// 当前会话全部键值的副本；没有会话 = 空。
+  Map<String, String> overlaySnapshot();
+
+  /// 会话内写 [key]（[raw] 为 null = 删除）：内存同步改，持久层异步写。
+  Future<void> write(String key, String? raw);
+
+  /// 会话装上 / 撤下 / 换了一份时回调。
+  void addListener(void Function() listener);
+
+  /// 撤掉 [addListener] 挂的回调。
+  void removeListener(void Function() listener);
+}
+
+/// 偏好快照被整体换掉的来源。
+enum PrefsSnapshotCause {
+  /// 切 Profile（`profile_settings` 快照写进了 `preferences`）。
+  profileSwitch,
+
+  /// 设置同步 / 服务配置导入写进了别的设备的值。
+  settingsImport,
+
+  /// 别的进程 / engine 改过（`prefs_version` 水位变了）。
+  crossProcess,
+
+  /// 作品级配置叠加层装上 / 撤下 / 换了一份。全局表没动，只是生效值换了。
+  workOverlay,
+
+  /// 备份恢复 / 合并导入改写了表。
+  backupRestore,
+
+  /// 调用方只知道「表被别处改过」的整表重读（调试、测试、一次性修复）。
+  reload;
+
+  /// 全局表本身被换掉的那几种来源（[workOverlay] 以外的全部）。
+  static const Set<PrefsSnapshotCause> baseReplacing = <PrefsSnapshotCause>{
+    profileSwitch,
+    settingsImport,
+    crossProcess,
+    backupRestore,
+    reload,
+  };
+
+  /// 全部来源。
+  static const Set<PrefsSnapshotCause> all = <PrefsSnapshotCause>{
+    profileSwitch,
+    settingsImport,
+    crossProcess,
+    workOverlay,
+    backupRestore,
+    reload,
+  };
+}
+
+/// 一次偏好快照替换（[PrefsCore.addSnapshotListener]）。
+final class PrefsSnapshotReplaced {
+  /// 见各字段。
+  const PrefsSnapshotReplaced({
+    required this.cause,
+    required this.changedKeys,
+    required this.generation,
+  });
+
+  /// 来源。
+  final PrefsSnapshotCause cause;
+
+  /// 这次替换里生效值变了的键。
+  final Set<String> changedKeys;
+
+  /// 本实例第几次快照替换（从 1 起，单调递增）。
+  final int generation;
+
+  /// 全局表本身换了（不是只有叠加层进出）。
+  bool get baseReplaced => cause != PrefsSnapshotCause.workOverlay;
+
+  @override
+  String toString() =>
+      'PrefsSnapshotReplaced($cause, #$generation, '
+      '${changedKeys.length} keys)';
+}
+
+/// 从偏好派生、必须持有副本的进程状态（静态字段、单例上的字段、原生侧句柄、注册表）。
+///
+/// 登记语句写在消费方旁边。[apply] 在这些时候被调用：
+///
+/// * 登记时（[PrefsCore.registerMirror] 的 `applyNow`）；
+/// * [keys] 里任何一个键的生效值变了（单键写入、静默重载）；
+/// * 一次快照替换的来源落在 [causes] 里——不管 [keys] 变没变都调，重放是幂等的。
+///
+/// [apply] 的参数是触发它的快照来源；null = 登记时或单键变化。
+final class PrefMirror {
+  /// 见类文档。
+  const PrefMirror({
+    required this.name,
+    required this.apply,
+    this.keys = const <String>{},
+    this.causes = PrefsSnapshotCause.baseReplacing,
+  });
+
+  /// 诊断名（守卫按它核对登记齐全）。
+  final String name;
+
+  /// 派生自哪些键；空 = 只跟快照替换走。
+  final Set<String> keys;
+
+  /// 哪些来源的快照替换要重放。
+  final Set<PrefsSnapshotCause> causes;
+
+  /// 重新从偏好推导这份状态。
+  final FutureOr<void> Function(PrefsSnapshotCause? cause) apply;
+}
+
+/// [PrefsCore.registerMirror] 的登记句柄。
+final class PrefMirrorRegistration {
+  PrefMirrorRegistration._(this._core, this._mirror, this.ready);
+
+  final PrefsCore _core;
+  final PrefMirror _mirror;
+
+  /// 登记时那次 [PrefMirror.apply] 完成时（`applyNow: false` 时已完成）。
+  final Future<void> ready;
+
+  /// 撤销登记。
+  void dispose() => _core._mirrors.remove(_mirror);
+}
+
+final class _MemoryPrefsBacking implements PrefsBacking {
+  final Map<String, String> _rows = <String, String>{};
+
+  @override
+  Future<Map<String, String>> readAllPrefs() async =>
+      Map<String, String>.of(_rows);
+
+  @override
+  Future<String?> readPref(String key) async => _rows[key];
+
+  @override
+  Future<void> writePrefs(Map<String, String> entries) async =>
+      _rows.addAll(entries);
+
+  @override
+  Future<void> deletePrefRow(String key) async => _rows.remove(key);
+}
+
+/// 见库文档。
+final class PrefsCore {
+  /// 建在 [backing] 上的实例。[versionKey] 是跨进程水位行的键（[reloadIfVersionChanged]）。
+  PrefsCore(PrefsBacking backing, {this.versionKey}) : _backing = backing;
+
+  /// 固定快照上的只读实例（某个非激活 Profile 的设置视图、测试）：不落盘、不叠加层，
+  /// 任何写入抛 [UnsupportedError]。
+  PrefsCore.fixed(Map<String, String> values)
+    : _backing = null,
+      versionKey = null {
+    _base.addAll(values);
+    _loaded = true;
+  }
+
+  /// 只活在内存里的可写实例：没接数据库的宿主（纯逻辑测试里的媒体源）用。
+  PrefsCore.memory() : this(_MemoryPrefsBacking());
+
+  /// 镜像重放 / 监听回调里抛出的错误去哪（app 接到错误日志）；缺省交给当前 zone。
+  static void Function(String where, Object error, StackTrace stack) errorSink =
+      _defaultErrorSink;
+
+  static void _defaultErrorSink(String where, Object error, StackTrace stack) {
+    Zone.current.handleUncaughtError(error, stack);
+  }
+
+  final PrefsBacking? _backing;
+
+  /// 跨进程水位行的键；null = 没有水位（固定快照、测试持久层）。
+  final String? versionKey;
+
+  /// 是否固定快照上的只读实例。
+  bool get isReadOnly => _backing == null;
+
+  final Map<String, String> _base = <String, String>{};
+  bool _loaded = false;
+
+  /// 整表至少读过一次（或本来就是固定快照）。
+  bool get isLoaded => _loaded;
+
+  int _loadsInFlight = 0;
+
+  /// 重载期间发生的写入（键 → 值，null = 删除）：重载读到的可能是写入之前的表。
+  final Map<String, String?> _journal = <String, String?>{};
+
+  int _reconciledVersion = -1;
+
+  PrefsOverlay? _overlay;
+  bool _overlayActive = false;
+  Map<String, String> _overlaySnapshot = const <String, String>{};
+  int _bypassOverlay = 0;
+
+  final Map<String, (String raw, Object? key, Object? value)> _typed =
+      <String, (String, Object?, Object?)>{};
+  final Map<String, (String raw, Object? value)> _untyped =
+      <String, (String, Object?)>{};
+
+  final Map<String, List<void Function()>> _keyListeners =
+      <String, List<void Function()>>{};
+  final List<(String prefix, void Function() listener)> _prefixListeners =
+      <(String, void Function())>[];
+  final List<void Function(Set<String> keys)> _changeListeners =
+      <void Function(Set<String>)>[];
+  final List<void Function(PrefsSnapshotReplaced event)> _snapshotListeners =
+      <void Function(PrefsSnapshotReplaced)>[];
+  final List<PrefMirror> _mirrors = <PrefMirror>[];
+
+  int _generation = 0;
+  int _suppressKeyedMirrors = 0;
+  Future<void> _pipeline = Future<void>.value();
+  static final Object _pipelineZoneKey = Object();
+
+  // ── 叠加层 ──────────────────────────────────────────────────────
+
+  /// 当前挂着的叠加层。
+  PrefsOverlay? get overlay => _overlay;
+
+  bool _disposed = false;
+
+  /// 连接已关闭（[dispose] 过）。
+  bool get isDisposed => _disposed;
+
+  /// 挂上叠加层（幂等；换一个会先撤旧的）。只读实例与已关闭连接的实例不参与叠加。
+  void attachOverlay(PrefsOverlay overlay) {
+    if (isReadOnly || _disposed || identical(_overlay, overlay)) return;
+    _overlay?.removeListener(_onOverlayChanged);
+    _overlay = overlay;
+    _overlayActive = overlay.isActive;
+    _overlaySnapshot = overlay.overlaySnapshot();
+    overlay.addListener(_onOverlayChanged);
+  }
+
+  /// 撤掉叠加层。
+  void detachOverlay() {
+    _overlay?.removeListener(_onOverlayChanged);
+    _overlay = null;
+    _overlayActive = false;
+    _overlaySnapshot = const <String, String>{};
+  }
+
+  /// 连接关闭：撤叠加层、清空全部订阅与镜像登记。进程级的叠加层与静态镜像不能一直握着
+  /// 已关闭连接的实例；之后缓存仍可读（关库收尾期间晚到的读不崩），不再发任何信号。
+  void dispose() {
+    _disposed = true;
+    detachOverlay();
+    _keyListeners.clear();
+    _prefixListeners.clear();
+    _changeListeners.clear();
+    _snapshotListeners.clear();
+    _mirrors.clear();
+  }
+
+  bool _overlaid(String key) {
+    final PrefsOverlay? overlay = _overlay;
+    return overlay != null &&
+        _bypassOverlay == 0 &&
+        overlay.isActive &&
+        overlay.covers(key);
+  }
+
+  /// [key] 此刻是否由叠加层接管（读写都不碰全局值）。
+  bool isOverlaid(String key) => _overlaid(key);
+
+  /// 同步执行 [read]，期间所有读都是**全局**值、不叠会话。给替别的设备 / 浏览器扩展干活的
+  /// 链路用：本机此刻打开着哪部作品与对端无关。
+  T withoutOverlay<T>(T Function() read) {
+    _bypassOverlay++;
+    try {
+      return read();
+    } finally {
+      _bypassOverlay--;
+    }
+  }
+
+  void _onOverlayChanged() {
+    final PrefsOverlay? overlay = _overlay;
+    if (overlay == null) return;
+    final bool wasActive = _overlayActive;
+    final Map<String, String> before = _overlaySnapshot;
+    _overlayActive = overlay.isActive;
+    _overlaySnapshot = overlay.overlaySnapshot();
+    final Set<String> changed = <String>{};
+    String? effective(String key, bool active, Map<String, String> values) =>
+        active ? values[key] : _base[key];
+    final Set<String> candidates = <String>{
+      ...before.keys,
+      ..._overlaySnapshot.keys,
+      for (final String key in _base.keys)
+        if (overlay.covers(key)) key,
+    };
+    for (final String key in candidates) {
+      if (!overlay.covers(key)) continue;
+      if (effective(key, wasActive, before) !=
+          effective(key, _overlayActive, _overlaySnapshot)) {
+        changed.add(key);
+      }
+    }
+    _suppressKeyedMirrors++;
+    try {
+      _emitKeys(changed);
+    } finally {
+      _suppressKeyedMirrors--;
+    }
+    unawaited(
+      _serial(() => _runSnapshot(PrefsSnapshotCause.workOverlay, changed)),
+    );
+  }
+
+  // ── 读 ──────────────────────────────────────────────────────────
+
+  /// [key] 的生效原始编码值（叠加层接管的键取会话值）；没有这一行 = null。
+  String? rawOf(String key) =>
+      _overlaid(key) ? _overlay!.overlayRaw(key) : _base[key];
+
+  /// [key] 的**全局**原始编码值，不看叠加层。
+  String? baseRawOf(String key) => _base[key];
+
+  /// [key] 有没有生效值。
+  bool containsKey(String key) => rawOf(key) != null;
+
+  /// 类型化读：按 [key] 自己的编解码与默认值解码，同一原始值只解一次。
+  T get<T>(PrefKey<T> key) {
+    final String? raw = rawOf(key.name);
+    if (raw == null) return key.defaultValue;
+    final (String, Object?, Object?)? hit = _typed[key.name];
+    if (hit != null && hit.$1 == raw && identical(hit.$2, key)) {
+      return hit.$3 as T;
+    }
+    final T value = key.decode(raw);
+    _typed[key.name] = (raw, key, value);
+    return value;
+  }
+
+  /// 按 [defaultValue] 的类型解码（[PrefCodec.decode]）；没有这一行返回 [defaultValue]。
+  T decode<T>(String key, T defaultValue) {
+    final String? raw = rawOf(key);
+    return raw == null ? defaultValue : PrefCodec.decode<T>(raw, defaultValue);
+  }
+
+  /// 不带类型提示的解码（[PrefCodec.decodeUntyped]），同一原始值只解一次；没有 = null。
+  Object? getUntyped(String key) {
+    final String? raw = rawOf(key);
+    if (raw == null) return null;
+    final (String, Object?)? hit = _untyped[key];
+    if (hit != null && hit.$1 == raw) return hit.$2;
+    final Object? value = PrefCodec.decodeUntyped(raw);
+    _untyped[key] = (raw, value);
+    return value;
+  }
+
+  /// 整份生效偏好的只读副本（全局值叠上当前会话）。
+  Map<String, String> effectiveSnapshot() {
+    final PrefsOverlay? overlay = _overlay;
+    if (overlay == null || _bypassOverlay != 0 || !overlay.isActive) {
+      return Map<String, String>.unmodifiable(_base);
+    }
+    return Map<String, String>.unmodifiable(<String, String>{
+      for (final MapEntry<String, String> e in _base.entries)
+        if (!overlay.covers(e.key)) e.key: e.value,
+      ...overlay.overlaySnapshot(),
+    });
+  }
+
+  /// 生效键里以 [prefix] 开头的那些。
+  Iterable<String> keysWithPrefix(String prefix) sync* {
+    final PrefsOverlay? overlay = _overlay;
+    final bool overlaid =
+        overlay != null && _bypassOverlay == 0 && overlay.isActive;
+    for (final String key in _base.keys) {
+      if (!key.startsWith(prefix)) continue;
+      if (overlaid && overlay.covers(key)) continue;
+      yield key;
+    }
+    if (overlaid) {
+      for (final String key in overlay.overlaySnapshot().keys) {
+        if (key.startsWith(prefix)) yield key;
+      }
+    }
+  }
+
+  // ── 写 ──────────────────────────────────────────────────────────
+
+  void _ensureWritable(String operation) {
+    if (isReadOnly) {
+      throw UnsupportedError('PrefsCore.$operation on a read-only snapshot');
+    }
+  }
+
+  /// 写一个键的原始编码值：叠加层接管的键改道进会话，否则写全局。返回的 Future 之前
+  /// 缓存已经是新值、信号已经发出；Future 完成 = 已落盘。
+  Future<void> setRaw(String key, String raw) =>
+      setRawMany(<String, String>{key: raw});
+
+  /// [setRaw] 的多键版：一个逻辑设置的全部全局键同事务落盘。
+  Future<void> setRawMany(Map<String, String> entries) {
+    _ensureWritable('setRawMany');
+    if (entries.isEmpty) return Future<void>.value();
+    final Map<String, String> base = <String, String>{};
+    final List<Future<void>> writes = <Future<void>>[];
+    final Set<String> changed = <String>{};
+    for (final MapEntry<String, String> e in entries.entries) {
+      if (_overlaid(e.key)) {
+        if (_overlay!.overlayRaw(e.key) != e.value) changed.add(e.key);
+        writes.add(_overlay!.write(e.key, e.value));
+        _overlaySnapshot = <String, String>{..._overlaySnapshot}
+          ..[e.key] = e.value;
+      } else {
+        base[e.key] = e.value;
+      }
+    }
+    _emitKeys(changed);
+    if (base.isNotEmpty) {
+      noteBaseWrites(base);
+      writes.add(_backing!.writePrefs(base));
+    }
+    return writes.length == 1 ? writes.single : Future.wait<void>(writes);
+  }
+
+  /// 写**全局**行，不看叠加层（描述本安装 / 本设备的键：会话期间也必须落到全局那一份）。
+  Future<void> setBaseRaw(String key, String raw) {
+    _ensureWritable('setBaseRaw');
+    noteBaseWrites(<String, String>{key: raw});
+    return _backing!.writePrefs(<String, String>{key: raw});
+  }
+
+  /// 删**全局**行，不看叠加层。
+  Future<void> removeBase(String key) {
+    _ensureWritable('removeBase');
+    noteBaseDelete(key);
+    return _backing!.deletePrefRow(key);
+  }
+
+  /// 把一份现成的整表快照当作已装载的表内容（不读持久层）。启动时别处已经读过整表、
+  /// 以及只想喂一份固定偏好的测试用；生效值变了的键照常发信号。
+  void adoptSnapshot(Map<String, String> snapshot) {
+    _ensureWritable('adoptSnapshot');
+    final Map<String, String> before = Map<String, String>.of(
+      effectiveSnapshot(),
+    );
+    _base
+      ..clear()
+      ..addAll(snapshot);
+    _loaded = true;
+    _reconciledVersion = loadedVersion;
+    final Map<String, String> after = effectiveSnapshot();
+    _emitKeys(<String>{
+      for (final MapEntry<String, String> e in after.entries)
+        if (before[e.key] != e.value) e.key,
+      for (final String key in before.keys)
+        if (!after.containsKey(key)) key,
+    });
+  }
+
+  /// 类型化写（[PrefKey.encode]；编码为 null 的值按删除处理）。
+  Future<void> set<T>(PrefKey<T> key, T value) {
+    final String? raw = key.encode(value);
+    return raw == null ? remove(key.name) : setRaw(key.name, raw);
+  }
+
+  /// 按 [PrefCodec.encode] 写。
+  Future<void> setEncoded(String key, Object? value) =>
+      setRaw(key, PrefCodec.encode(value));
+
+  /// 删一个键：叠加层接管的键删在会话里，否则删全局行。
+  Future<void> remove(String key) {
+    _ensureWritable('remove');
+    if (_overlaid(key)) {
+      final bool changed = _overlay!.overlayRaw(key) != null;
+      final Future<void> write = _overlay!.write(key, null);
+      _overlaySnapshot = <String, String>{..._overlaySnapshot}..remove(key);
+      if (changed) _emitKeys(<String>{key});
+      return write;
+    }
+    noteBaseDelete(key);
+    return _backing!.deletePrefRow(key);
+  }
+
+  int _writeSeq = 0;
+  final Map<String, int> _publishedSeq = <String, int>{};
+
+  /// 连接的偏好写入口在**发起**一次写时取号；提交成功后带着这个号 [publishBaseWrites]。
+  /// 数据库按发起顺序串行执行写，所以号小的写不得盖掉号大的写已经发布的值。
+  int beginBaseWrite() => ++_writeSeq;
+
+  /// 把一次已提交（或乐观发起）的全局行写入发布进缓存：[entries] 的值为 null = 删除这一行。
+  /// 同一个键上已经发布过更晚发起的写时跳过。生效值变了的键发信号。
+  void publishBaseWrites(int seq, Map<String, String?> entries) {
+    final Set<String> changed = <String>{};
+    for (final MapEntry<String, String?> e in entries.entries) {
+      if ((_publishedSeq[e.key] ?? 0) > seq) continue;
+      _publishedSeq[e.key] = seq;
+      final String? before = rawOf(e.key);
+      final String? raw = e.value;
+      if (raw == null) {
+        _base.remove(e.key);
+      } else {
+        _base[e.key] = raw;
+      }
+      if (_loadsInFlight > 0) _journal[e.key] = raw;
+      if (rawOf(e.key) != before) changed.add(e.key);
+    }
+    _emitKeys(changed);
+  }
+
+  /// 立刻把 [entries] 发布成全局行的当前值（取新号）：本类的乐观写，以及不经连接写入口、
+  /// 直接改 `preferences` 行的代码在动手前报告用。
+  void noteBaseWrites(Map<String, String> entries) =>
+      publishBaseWrites(beginBaseWrite(), entries);
+
+  /// [noteBaseWrites] 的删除版。
+  void noteBaseDelete(String key) =>
+      publishBaseWrites(beginBaseWrite(), <String, String?>{key: null});
+
+  // ── 装载与快照替换 ────────────────────────────────────────────────
+
+  /// 整表读进缓存（静默：按键信号照发，不算快照替换）。启动装载与「只想重读一遍」用。
+  Future<void> load() {
+    _ensureWritable('load');
+    return _serial(() => _reload(null));
+  }
+
+  /// 全局表被整体换过：整表重读，按键 diff 发信号，按登记顺序重放 [PrefMirror]，再发
+  /// [PrefsSnapshotReplaced]。同一时刻只跑一条替换管线（与叠加层进出串行）。
+  Future<void> reload(PrefsSnapshotCause cause) {
+    _ensureWritable('reload');
+    assert(
+      cause != PrefsSnapshotCause.workOverlay,
+      'workOverlay is emitted by the overlay itself',
+    );
+    return _serial(() => _reload(cause));
+  }
+
+  /// 别的进程改过才重载：现读一行水位，与上次对账的值不同就 [reload]
+  /// （[PrefsSnapshotCause.crossProcess]）。返回是否重载过。
+  Future<bool> reloadIfVersionChanged() async {
+    final String? key = versionKey;
+    if (key == null || isReadOnly) return false;
+    final int persisted = _decodeVersion(await _backing!.readPref(key));
+    if (persisted == _reconciledVersion) return false;
+    await reload(PrefsSnapshotCause.crossProcess);
+    // 对齐到刚读到的值：读与重载之间又有人写的话，下一次仍能看出来。
+    _reconciledVersion = persisted;
+    return true;
+  }
+
+  /// 把水位行重读进缓存并对齐对账值。装载之后本进程自己又写过（一次性修复）时调一次，
+  /// 否则「水位不同 = 别的进程改过」会在下一次检查时误报。
+  Future<void> syncVersionWatermark() async {
+    final String? key = versionKey;
+    if (key == null || isReadOnly) return;
+    final String? raw = await _backing!.readPref(key);
+    if (raw == null) {
+      _base.remove(key);
+    } else {
+      _base[key] = raw;
+    }
+    _reconciledVersion = _decodeVersion(raw);
+  }
+
+  /// 缓存里的水位值（最近一次装载 / [syncVersionWatermark] 读到的；0 = 没装载过）。
+  int get loadedVersion {
+    final String? key = versionKey;
+    return key == null ? 0 : _decodeVersion(_base[key]);
+  }
+
+  static int _decodeVersion(String? raw) =>
+      raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
+
+  /// 从持久层按行重读 [keys]（别的进程会写、本进程又要读的少数键），返回生效值变了的键。
+  Future<Set<String>> reloadKeys(Iterable<String> keys) async {
+    _ensureWritable('reloadKeys');
+    final Set<String> changed = <String>{};
+    for (final String key in keys) {
+      final String? raw = await _backing!.readPref(key);
+      if (raw == _base[key]) continue;
+      final String? before = rawOf(key);
+      if (raw == null) {
+        _base.remove(key);
+      } else {
+        _base[key] = raw;
+      }
+      if (rawOf(key) != before) changed.add(key);
+    }
+    _emitKeys(changed);
+    return changed;
+  }
+
+  /// 最近一条替换管线（重载 / 叠加层进出，含镜像重放）跑完时。在管线里（某个镜像的
+  /// 重放中）问，得到的是这条管线里就地跑的嵌套替换（镜像装上了作品会话之类）跑完时。
+  Future<void> get settled =>
+      Zone.current[_pipelineZoneKey] == this ? _nested : _pipeline;
+
+  Future<void> _nested = Future<void>.value();
+
+  Future<void> _serial(Future<void> Function() body) {
+    // 管线里的镜像再触发装载 / 叠加层进出时就地跑，不排到自己后面等自己。
+    if (Zone.current[_pipelineZoneKey] == this) {
+      final Future<void> run = body();
+      final Future<void> previous = _nested;
+      _nested = previous.then((_) => run).catchError((Object _) {});
+      return run;
+    }
+    final Future<void> run = _pipeline.then(
+      (_) => runZoned(
+        body,
+        zoneValues: <Object?, Object?>{_pipelineZoneKey: this},
+      ),
+    );
+    _pipeline = run.catchError((Object _) {});
+    return run;
+  }
+
+  Future<void> _reload(PrefsSnapshotCause? cause) async {
+    final Map<String, String> before = Map<String, String>.of(
+      effectiveSnapshot(),
+    );
+    _loadsInFlight++;
+    final Map<String, String> all;
+    try {
+      all = await _backing!.readAllPrefs();
+    } finally {
+      _loadsInFlight--;
+    }
+    _base
+      ..clear()
+      ..addAll(all);
+    for (final MapEntry<String, String?> e in _journal.entries) {
+      final String? raw = e.value;
+      if (raw == null) {
+        _base.remove(e.key);
+      } else {
+        _base[e.key] = raw;
+      }
+    }
+    if (_loadsInFlight == 0) _journal.clear();
+    _loaded = true;
+    _reconciledVersion = loadedVersion;
+    final Map<String, String> after = effectiveSnapshot();
+    final Set<String> changed = <String>{
+      for (final MapEntry<String, String> e in after.entries)
+        if (before[e.key] != e.value) e.key,
+      for (final String key in before.keys)
+        if (!after.containsKey(key)) key,
+    };
+    if (cause == null) {
+      _emitKeys(changed);
+      return;
+    }
+    _suppressKeyedMirrors++;
+    try {
+      _emitKeys(changed);
+    } finally {
+      _suppressKeyedMirrors--;
+    }
+    await _runSnapshot(cause, changed);
+  }
+
+  Future<void> _runSnapshot(
+    PrefsSnapshotCause cause,
+    Set<String> changedKeys,
+  ) async {
+    final PrefsSnapshotReplaced event = PrefsSnapshotReplaced(
+      cause: cause,
+      changedKeys: Set<String>.unmodifiable(changedKeys),
+      generation: ++_generation,
+    );
+    for (final PrefMirror mirror in List<PrefMirror>.of(_mirrors)) {
+      if (!mirror.causes.contains(cause)) continue;
+      await _applyMirror(mirror, cause);
+    }
+    for (final void Function(PrefsSnapshotReplaced) listener
+        in List<void Function(PrefsSnapshotReplaced)>.of(_snapshotListeners)) {
+      try {
+        listener(event);
+      } catch (e, stack) {
+        errorSink('PrefsCore.snapshotListener', e, stack);
+      }
+    }
+  }
+
+  Future<void> _applyMirror(
+    PrefMirror mirror,
+    PrefsSnapshotCause? cause,
+  ) async {
+    try {
+      await mirror.apply(cause);
+    } catch (e, stack) {
+      errorSink('PrefMirror(${mirror.name})', e, stack);
+    }
+  }
+
+  // ── 订阅 ────────────────────────────────────────────────────────
+
+  void _emitKeys(Set<String> keys) {
+    if (keys.isEmpty) return;
+    for (final String key in keys) {
+      _typed.remove(key);
+      _untyped.remove(key);
+    }
+    void call(void Function() listener, String where) {
+      try {
+        listener();
+      } catch (e, stack) {
+        errorSink(where, e, stack);
+      }
+    }
+
+    for (final String key in keys) {
+      final List<void Function()>? listeners = _keyListeners[key];
+      if (listeners == null) continue;
+      for (final void Function() listener in List<void Function()>.of(
+        listeners,
+      )) {
+        call(listener, 'PrefsCore.keyListener($key)');
+      }
+    }
+    if (_prefixListeners.isNotEmpty) {
+      for (final (String prefix, void Function() listener)
+          in List<(String, void Function())>.of(_prefixListeners)) {
+        if (keys.any((String key) => key.startsWith(prefix))) {
+          call(listener, 'PrefsCore.prefixListener($prefix)');
+        }
+      }
+    }
+    for (final void Function(Set<String>) listener
+        in List<void Function(Set<String>)>.of(_changeListeners)) {
+      try {
+        listener(keys);
+      } catch (e, stack) {
+        errorSink('PrefsCore.changeListener', e, stack);
+      }
+    }
+    if (_suppressKeyedMirrors == 0) {
+      for (final PrefMirror mirror in List<PrefMirror>.of(_mirrors)) {
+        if (mirror.keys.any(keys.contains)) {
+          unawaited(_applyMirror(mirror, null));
+        }
+      }
+    }
+  }
+
+  /// [key] 的生效值变了就回调（同步，在写入调用栈里）。
+  void addKeyListener(String key, void Function() listener) =>
+      (_keyListeners[key] ??= <void Function()>[]).add(listener);
+
+  /// 撤掉 [addKeyListener]。
+  void removeKeyListener(String key, void Function() listener) {
+    final List<void Function()>? listeners = _keyListeners[key];
+    if (listeners == null) return;
+    listeners.remove(listener);
+    if (listeners.isEmpty) _keyListeners.remove(key);
+  }
+
+  /// 任何以 [prefix] 开头的键的生效值变了就回调（一批变化只回调一次）。
+  void addPrefixListener(String prefix, void Function() listener) =>
+      _prefixListeners.add((prefix, listener));
+
+  /// 撤掉 [addPrefixListener]。
+  void removePrefixListener(String prefix, void Function() listener) =>
+      _prefixListeners.removeWhere(
+        ((String, void Function()) entry) =>
+            entry.$1 == prefix && entry.$2 == listener,
+      );
+
+  /// 任何键的生效值变了就回调，带这一批变了的键。
+  void addChangeListener(void Function(Set<String> keys) listener) =>
+      _changeListeners.add(listener);
+
+  /// 撤掉 [addChangeListener]。
+  void removeChangeListener(void Function(Set<String> keys) listener) =>
+      _changeListeners.remove(listener);
+
+  /// 偏好快照被整体换掉后回调（镜像已重放完）。
+  void addSnapshotListener(
+    void Function(PrefsSnapshotReplaced event) listener,
+  ) => _snapshotListeners.add(listener);
+
+  /// 撤掉 [addSnapshotListener]。
+  void removeSnapshotListener(
+    void Function(PrefsSnapshotReplaced event) listener,
+  ) => _snapshotListeners.remove(listener);
+
+  /// 已发生的快照替换次数。
+  int get snapshotGeneration => _generation;
+
+  /// 登记一份从偏好派生的进程状态。[applyNow] 时立刻按当前偏好推导一次。
+  PrefMirrorRegistration registerMirror(
+    PrefMirror mirror, {
+    bool applyNow = true,
+  }) {
+    _mirrors.add(mirror);
+    return PrefMirrorRegistration._(
+      this,
+      mirror,
+      applyNow ? _applyMirror(mirror, null) : Future<void>.value(),
+    );
+  }
+
+  /// 已登记的镜像名（登记顺序）。
+  List<String> get mirrorNames => <String>[
+    for (final PrefMirror mirror in _mirrors) mirror.name,
+  ];
+}
