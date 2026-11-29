@@ -49,8 +49,19 @@ class CtlNotReady extends CtlFailure {
 /// （原样往上抛）。接在路由上（[CtlRoute.bindFailureTranslator]），所有调用面同一份。
 typedef CtlFailureTranslator = CtlFailure? Function(Object error);
 
-/// 按一次具体调用判可用性（如「按库种类决定归哪个模块」）。
+/// 按一次具体调用判可用性（如「按库种类决定归哪个模块」「不是试运行就要能写库」）。
 typedef CtlCallAvailability = OpAvailability Function(CtlCall call);
+
+/// 谁在调这条路由。两个调用面对「此刻不可用」的线上形状不同，都从同一份
+/// [OpAvailability] 派生（[OpAvailability.toDirectFailure] /
+/// [OpAvailability.toInvokerFailure]），先后顺序也各按既有契约：
+///
+/// - [direct]：HTTP 直连（`fushi_cli`、互联客户端）与进程内的撤销 / 组合调用。顺序
+///   「未就绪 → 读 body → 参数校验 → 可用性 → 处理器」，拒绝按短码回既有的状态码
+///   与文案（模块关 422、平台 / 合规 501……）。
+/// - [invoker]：进程内调用器（AI 助手，[OpInvoker]）。不看参数的可用性最先判（模型
+///   连参数都不必填对），一律 422 `rejected`「短码: 说明」；之后与 [direct] 相同。
+enum CtlFace { direct, invoker }
 
 /// 一次路由调用的输入：路径参数、query、JSON body，带几个取值助手。
 class CtlCall {
@@ -321,39 +332,54 @@ class CtlRoute {
   ///
   /// 门过了之后处理器在**同一个同步段**里开始跑（与直接调处理器同一种时序）；被拒绝、
   /// 参数错误一律以 Future 的错误交出去。
-  Future<Object?> invoke(CtlCall call, {bool ready = true}) {
+  Future<Object?> invoke(
+    CtlCall call, {
+    bool ready = true,
+    CtlFace face = CtlFace.direct,
+  }) {
     try {
-      _enter(ready);
-      return _translating(_run(call));
+      _enter(ready, face);
+      return _translating(_run(call, face));
     } on Object catch (error, stack) {
       return Future<Object?>.error(_translated(error), stack);
     }
   }
 
-  /// 同 [invoke]，调用现取：「未就绪」与不看参数的可用性门先于 [call] 执行（HTTP 分发
-  /// 层在这之后才读 body；进程内调用器在这之后才校验参数、抓撤销快照）。
+  /// 同 [invoke]，调用现取：「未就绪」门（与 [CtlFace.invoker] 面上不看参数的可用性门）
+  /// 先于 [call] 执行（HTTP 分发层在这之后才读 body；进程内调用器在这之后才校验参数、
+  /// 抓撤销快照）。
   Future<Object?> invokeWith(
     FutureOr<CtlCall> Function() call, {
     required bool ready,
+    CtlFace face = CtlFace.direct,
   }) async {
     try {
-      _enter(ready);
+      _enter(ready, face);
       // `return await`：async 函数里 `return future` 的错误不归这个 try 管。
-      return await _run(await call());
+      return await _run(await call(), face);
     } on Object catch (error, stack) {
       Error.throwWithStackTrace(_translated(error), stack);
     }
   }
 
-  /// 整理调用、按调用判可用性、调处理器。同步段里可能抛（参数错误、被拒绝）。
-  Future<Object?> _run(CtlCall raw) {
+  /// 整理调用、判可用性、调处理器。同步段里可能抛（参数错误、被拒绝）。
+  ///
+  /// 按调用判的可用性两个面同一种拒绝（[OpAvailability.toDirectFailure]）：它顶替的
+  /// 是处理器体内的判断，那些判断对谁都回同一条。
+  Future<Object?> _run(CtlCall raw, CtlFace face) {
     final CtlRouteHandler? handler = _handler;
     if (handler == null) {
       throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
     }
     final CtlCall prepared = _prepare?.call(raw) ?? raw;
+    if (face == CtlFace.direct) {
+      final OpAvailability? now = _availability?.call();
+      if (now != null && !now.isAvailable) throw now.toDirectFailure();
+    }
     final OpAvailability? forCall = _availabilityFor?.call(prepared);
-    if (forCall != null && !forCall.isAvailable) throw forCall.toFailure();
+    if (forCall != null && !forCall.isAvailable) {
+      throw forCall.toDirectFailure();
+    }
     return handler(prepared);
   }
 
@@ -373,7 +399,7 @@ class CtlRoute {
   }) async {
     final CtlRawRouteHandler? handler = _rawHandler;
     if (handler == null) throw StateError('$method $pattern 不是原始路由');
-    _enter(ready);
+    _enter(ready, CtlFace.direct);
     try {
       return await handler(request, params);
     } on Object catch (error, stack) {
@@ -381,12 +407,12 @@ class CtlRoute {
     }
   }
 
-  void _enter(bool ready) {
-    if (requiresReady && !ready) throw const CtlNotReady();
-    final OpAvailability? availability = _availability?.call();
-    if (availability != null && !availability.isAvailable) {
-      throw availability.toFailure();
+  void _enter(bool ready, CtlFace face) {
+    if (face == CtlFace.invoker) {
+      final OpAvailability? now = _availability?.call();
+      if (now != null && !now.isAvailable) throw now.toInvokerFailure();
     }
+    if (requiresReady && !ready) throw const CtlNotReady();
   }
 
   Object _translated(Object error) =>

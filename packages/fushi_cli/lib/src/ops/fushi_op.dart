@@ -323,20 +323,57 @@ class OpParam {
 /// 当前能不能用。不可用时带一个短码（`module_disabled` / `store_restricted` /
 /// `platform_unsupported` / `not_configured`…）与可选说明。
 class OpAvailability {
-  const OpAvailability.available() : code = null, message = null;
-  const OpAvailability.unavailable(String this.code, [this.message]);
+  const OpAvailability.available()
+    : code = null,
+      message = null,
+      directMessage = null;
+
+  /// [code]：稳定短码（[kOpUnavailableDirectReplies] 的键）；[message]：给模型看的
+  /// 说明（模块名、能力名）；[directMessage]：HTTP 直连面上回给人看的既有文案。
+  const OpAvailability.unavailable(
+    String this.code, [
+    this.message,
+    this.directMessage,
+  ]);
 
   final String? code;
   final String? message;
+  final String? directMessage;
 
   bool get isAvailable => code == null;
 
-  /// 不可用时调用层回的拒绝：422 `rejected`，消息 `code` 或 `code: 说明`。全仓只有
-  /// 这一处拼它——HTTP 分发层（[CtlShelfDispatcher]）与进程内调用器（[OpInvoker]）
-  /// 用的是同一个，处理器里不再各写各的模块门文案。
-  CtlFailure toFailure() =>
+  /// 进程内调用器（AI 助手）面的拒绝：一律 422 `rejected`，消息 `code` 或
+  /// `code: 说明`——模型按短码判断该不该换别的操作。
+  CtlFailure toInvokerFailure() =>
       CtlFailure.rejected('$code${message == null ? '' : ': $message'}');
+
+  /// HTTP 直连面的拒绝：状态码与错误短码按 [kOpUnavailableDirectReplies] 查
+  /// （表里没有的短码回 422 `rejected`），文案是声明处给的 [directMessage]。
+  CtlFailure toDirectFailure() {
+    final ({int status, String? error})? reply =
+        kOpUnavailableDirectReplies[code];
+    return CtlFailure(
+      reply?.status ?? 422,
+      reply == null ? 'rejected' : reply.error ?? code!,
+      directMessage ?? '$code${message == null ? '' : ': $message'}',
+    );
+  }
 }
+
+/// 不可用短码 → HTTP 直连面的状态码与错误短码（`error` 字段；null = 就用不可用短码
+/// 本身）。这张表是 HTTP 面的既有线上契约：模块关闭、存储只读是 422 `rejected`，
+/// 本平台 / 本构建没有这项能力（含上架合规裁掉的）是 501 `unsupported`，联网搜索的
+/// 两种把短码放在 `error` 字段里。进程内调用器面的形状在
+/// [OpAvailability.toInvokerFailure]，两张表各自独立。新短码不登记就是 422 `rejected`。
+const Map<String, ({int status, String? error})> kOpUnavailableDirectReplies =
+    <String, ({int status, String? error})>{
+      'module_disabled': (status: 422, error: 'rejected'),
+      'readonly': (status: 422, error: 'rejected'),
+      'platform_unsupported': (status: 501, error: 'unsupported'),
+      'store_restricted': (status: 501, error: 'unsupported'),
+      'no_search_backend': (status: 422, error: null),
+      'web_search_off': (status: 422, error: null),
+    };
 
 /// 撤销的结果。
 enum OpUndoStatus {
@@ -710,17 +747,22 @@ class FushiOp {
     return route.invoke(args, ready: ready);
   }
 
-  /// 同 [run]，参数现取（门先于 [args] 执行，见 [CtlRoute.invokeWith]）。
+  /// 同 [run]，参数现取，以进程内调用器的身份（[CtlFace.invoker]：不看参数的可用性门
+  /// 先于 [args] 执行，见 [CtlRoute.invokeWith]）。
   Future<Object?> runWith(
     FutureOr<OpArgs> Function() args, {
     required bool ready,
-  }) => route.invokeWith(() async {
-    final OpArgs call = await args();
-    if (!identical(call.spec, decl)) {
-      throw StateError('$id：参数是按 ${call.spec.id} 的声明解析的');
-    }
-    return call;
-  }, ready: ready);
+  }) => route.invokeWith(
+    () async {
+      final OpArgs call = await args();
+      if (!identical(call.spec, decl)) {
+        throw StateError('$id：参数是按 ${call.spec.id} 的声明解析的');
+      }
+      return call;
+    },
+    ready: ready,
+    face: CtlFace.invoker,
+  );
 
   /// [OpSpec] 来路的路由处理器：调实现之前先按 [gates] 判表态参数
   /// （[OpArgs.enforceGates]）——需要用户表态而没给的在这里就拒绝，实现不会被执行。
