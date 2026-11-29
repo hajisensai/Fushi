@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 回传图形字幕整轨（`GET /api/library/videos/<id>/graphicsubtitle`）：
 /// host 有原文件，在本机抽好那一条字幕轨回传几百 KB；client 不为字幕把整片再读一遍。
@@ -145,18 +146,25 @@ void main() {
   Future<List<int>> bytesOf(HttpClientResponse res) =>
       res.fold<List<int>>(<int>[], (List<int> a, List<int> b) => a..addAll(b));
 
-  setUp(() async {
-    setFfmpegBackendForTesting(_TrackListingFfmpeg());
-    exporter = _RecordingExporter();
-    server = FushiSyncServer(
+  // 抽取实现在装配时定死：「没接」= 另一份装配的 host。
+  Future<void> startServer({bool withExporter = true}) async {
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('gfx_srv').path,
       port: 0,
       token: token,
       allowLan: false,
       libraryService: _FakeLibraryService(),
-    )..graphicSubtitleTrackExporter = exporter.call;
+
+      graphicSubtitleTrackExporter: withExporter ? exporter.call : null,
+    );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
+  }
+
+  setUp(() async {
+    setFfmpegBackendForTesting(_TrackListingFfmpeg());
+    exporter = _RecordingExporter();
+    await startServer();
   });
 
   tearDown(() async {
@@ -263,7 +271,8 @@ void main() {
         }
 
         expect(await capability(), isTrue);
-        server.graphicSubtitleTrackExporter = null;
+        await server.stop();
+        await startServer(withExporter: false);
         expect(await capability(), isFalse);
         final HttpClientResponse res = await get(
           '/api/library/videos/$encodedId/graphicsubtitle?embeddedStreamIndex=1',
@@ -322,7 +331,8 @@ void main() {
     });
 
     test('老 host / 没接入抽取 → 抛错（调用方退回边播边记）', () async {
-      server.graphicSubtitleTrackExporter = null;
+      await server.stop();
+      await startServer(withExporter: false);
       final InterconnectSyncBackend backend = await _buildBackend(
         base: base,
         token: token,
@@ -481,7 +491,7 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'\.\.graphicSubtitleTrackExporter\s*=\s*InterconnectGraphicSubtitleExporter\(',
+          r'graphicSubtitleTrackExporter:\s*HostProvided<GraphicSubtitleTrackExporter>\(\s*InterconnectGraphicSubtitleExporter\(',
         ).hasMatch(src),
         isTrue,
         reason: '没注入时无头服务端的 /graphicsubtitle 是「没装」（404），远端图形字幕没有逐句时间',
@@ -510,8 +520,9 @@ void main() {
         ),
       );
       expect(
-        src.contains(
-          '..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter',
+        flat.contains(
+          'graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>( '
+          '_graphicSubtitleTrackExporter, )',
         ),
         isTrue,
       );

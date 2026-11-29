@@ -149,11 +149,8 @@ final class _HostFeatures {
 
   final FushiSyncServer _s;
 
-  /// 库服务实现了可选能力 [H] 时回它。
-  H? _libraryAs<H extends Object>() => switch (_s._libraryService) {
-    final H host => host,
-    _ => null,
-  };
+  /// 库服务的模块表（[LibraryHostModules]）：可选模块装没装只读它的槽位，服务器不对库服务做类型探测。
+  LibraryHostModules? get _m => _s._libraryModules;
 
   late final InterconnectFeature<FushiLibraryHostService> library =
       InterconnectFeature<FushiLibraryHostService>(
@@ -164,53 +161,53 @@ final class _HostFeatures {
   late final InterconnectFeature<BookProgressBatchHost> bookProgressBatch =
       InterconnectFeature<BookProgressBatchHost>(
         'bookProgressBatch',
-        _libraryAs<BookProgressBatchHost>,
+        () => _m?.bookProgressBatch.valueOrNull,
       );
 
   late final InterconnectFeature<MangaLibraryHost> manga =
       InterconnectFeature<MangaLibraryHost>(
         'manga',
-        _libraryAs<MangaLibraryHost>,
+        () => _m?.manga.valueOrNull,
       );
 
   late final InterconnectFeature<VideoMetadataHost> videoMetadata =
       InterconnectFeature<VideoMetadataHost>(
         'videoMetadata',
-        _libraryAs<VideoMetadataHost>,
+        () => _m?.videoMetadata.valueOrNull,
       );
 
   late final InterconnectFeature<VideoMetadataOrderingHost>
   videoMetadataOrdering = InterconnectFeature<VideoMetadataOrderingHost>(
     'videoMetadataOrdering',
-    _libraryAs<VideoMetadataOrderingHost>,
+    () => _m?.videoMetadataOrdering.valueOrNull,
   );
 
   late final InterconnectFeature<TagSyncHost> tags =
-      InterconnectFeature<TagSyncHost>('tags', _libraryAs<TagSyncHost>);
+      InterconnectFeature<TagSyncHost>('tags', () => _m?.tags.valueOrNull);
 
   late final InterconnectFeature<MediaLinkSyncHost> mediaLinks =
       InterconnectFeature<MediaLinkSyncHost>(
         'mediaLinks',
-        _libraryAs<MediaLinkSyncHost>,
+        () => _m?.mediaLinks.valueOrNull,
       );
 
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
       InterconnectFeature<OnlineLibrarySyncHost>(
         'onlineItems',
-        _libraryAs<OnlineLibrarySyncHost>,
+        () => _m?.onlineItems.valueOrNull,
       );
 
   late final InterconnectFeature<DeletionTombstoneHost> tombstones =
       InterconnectFeature<DeletionTombstoneHost>(
         'tombstones',
-        _libraryAs<DeletionTombstoneHost>,
+        () => _m?.tombstones.valueOrNull,
       );
 
   // 远端原盘：能力位、签发会话的子路径、免 Basic 的会话 token 路由读同一份声明。
   late final InterconnectFeature<VideoDiscShareHost> discShare =
       InterconnectFeature<VideoDiscShareHost>(
         'discShare',
-        _libraryAs<VideoDiscShareHost>,
+        () => _m?.discShare.valueOrNull,
       );
 
   // 「立即补字幕」：要有库服务，也要装配方注入了补字幕实现，两样齐了才算装了。
@@ -239,80 +236,80 @@ final class _HostFeatures {
   late final InterconnectFeature<StreamVideoSyncHost> streamVideos =
       InterconnectFeature<StreamVideoSyncHost>(
         'streamVideos',
-        _libraryAs<StreamVideoSyncHost>,
+        () => _m?.streamVideos.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDeletionHost> videoDeletion =
       InterconnectFeature<VideoDeletionHost>(
         'videoDeletion',
-        _libraryAs<VideoDeletionHost>,
+        () => _m?.videoDeletion.valueOrNull,
       );
 
   late final InterconnectFeature<VideoSubtitleDefaultHost>
   videoSubtitleDefault = InterconnectFeature<VideoSubtitleDefaultHost>(
     'videoSubtitleDefault',
-    _libraryAs<VideoSubtitleDefaultHost>,
+    () => _m?.videoSubtitleDefault.valueOrNull,
   );
 
   late final InterconnectFeature<VideoSubtitleClearHost> videoSubtitleClear =
       InterconnectFeature<VideoSubtitleClearHost>(
         'videoSubtitleClear',
-        _libraryAs<VideoSubtitleClearHost>,
+        () => _m?.videoSubtitleClear.valueOrNull,
       );
 
   late final InterconnectFeature<VideoSidecarSubtitleListHost>
   videoSidecarSubtitles = InterconnectFeature<VideoSidecarSubtitleListHost>(
     'videoSidecarSubtitles',
-    _libraryAs<VideoSidecarSubtitleListHost>,
+    () => _m?.videoSidecarSubtitles.valueOrNull,
   );
 
   late final InterconnectFeature<VideoSidecarAudioListHost> videoSidecarAudio =
       InterconnectFeature<VideoSidecarAudioListHost>(
         'videoSidecarAudio',
-        _libraryAs<VideoSidecarAudioListHost>,
+        () => _m?.videoSidecarAudio.valueOrNull,
       );
 
   late final InterconnectFeature<VideoClipExportHost> videoClipExport =
       InterconnectFeature<VideoClipExportHost>(
         'videoClipExport',
-        _libraryAs<VideoClipExportHost>,
+        () => _m?.videoClipExport.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDiscTitleAudioHost> videoDiscTitleAudio =
       InterconnectFeature<VideoDiscTitleAudioHost>(
         'videoDiscTitleAudio',
-        _libraryAs<VideoDiscTitleAudioHost>,
+        () => _m?.videoDiscTitleAudio.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDanmakuKeyHost> videoDanmakuKey =
       InterconnectFeature<VideoDanmakuKeyHost>(
         'videoDanmakuKey',
-        _libraryAs<VideoDanmakuKeyHost>,
+        () => _m?.videoDanmakuKey.valueOrNull,
       );
 
   late final InterconnectFeature<VideoPlaybackSyncHost> videoPlaybackSync =
       InterconnectFeature<VideoPlaybackSyncHost>(
         'videoPlaybackSync',
-        _libraryAs<VideoPlaybackSyncHost>,
+        () => _m?.videoPlaybackSync.valueOrNull,
       );
 
   late final InterconnectFeature<AudiobookDelayHost> audiobookDelay =
       InterconnectFeature<AudiobookDelayHost>(
         'audiobookDelay',
-        _libraryAs<AudiobookDelayHost>,
+        () => _m?.audiobookDelay.valueOrNull,
       );
 
   late final InterconnectFeature<AudiobookSubtitleHost> audiobookSubtitles =
       InterconnectFeature<AudiobookSubtitleHost>(
         'audiobookSubtitles',
-        _libraryAs<AudiobookSubtitleHost>,
+        () => _m?.audiobookSubtitles.valueOrNull,
       );
 
   // 载荷带 API key 与连接凭据：必须 HTTPS + 已配对设备自己的 token，没有写方法。
   late final InterconnectFeature<InterconnectServiceConfigHost> serviceConfig =
       InterconnectFeature<InterconnectServiceConfigHost>(
         'serviceConfig',
-        _libraryAs<InterconnectServiceConfigHost>,
+        () => _m?.serviceConfig.valueOrNull,
         tlsRequired: true,
       );
 
@@ -320,7 +317,7 @@ final class _HostFeatures {
   late final InterconnectFeature<InterconnectProfileHost> profile =
       InterconnectFeature<InterconnectProfileHost>(
         'profileTransfer',
-        _libraryAs<InterconnectProfileHost>,
+        () => _m?.profile.valueOrNull,
         tlsRequired: true,
       );
 
@@ -752,12 +749,10 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['books'], f.library),
           // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。老 host 无此字段 → client 不推 PDF。
-          _live(kLiveLibraryPdfBooksCapability, () {
-            return switch (_libraryService) {
-              final PdfBookImportHost host => host.acceptsPdfBooks,
-              _ => false,
-            };
-          }),
+          _live(
+            kLiveLibraryPdfBooksCapability,
+            () => _libraryModules?.pdfBooks.isProvided ?? false,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           // host 不实现 [BookProgressBatchHost] → 没装，client 回落逐本 GET。
@@ -950,7 +945,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             InterconnectGate.ticket<DiscShareAccess>(
               '原盘会话 token',
               (InterconnectRequest r) => admitDiscShareRequest(
-                _discShares,
+                _discShares.value,
                 r.path,
                 issuerValid: _issuerStillValid,
               ),
@@ -1414,6 +1409,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             ],
             f.srsRemoteStore,
             encode: _trueOrAbsent,
+          ),
+          // 线格式的代号：客户端据此在连之前就知道该升级哪一边（没有这个键的是第 4 代主机）。
+          InterconnectCapability.feature(
+            const <String>[kSrsRemoteWireGenerationCapability],
+            f.srsRemoteStore,
+            encode: (bool on) => on ? kSrsRemoteWireGeneration : null,
           ),
         ],
         routes: <InterconnectRoute<Object?>>[

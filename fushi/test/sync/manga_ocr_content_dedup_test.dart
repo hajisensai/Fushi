@@ -34,6 +34,7 @@ import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/manga_ocr_content_cache.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import '../support/app_host_test_assembly.dart';
 
 Future<String> _sha256File(String path) async =>
     crypto.sha256.convert(await File(path).readAsBytes()).toString();
@@ -582,7 +583,7 @@ void main() {
           return _sha256File(path);
         },
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
         port: 0,
         token: 'tok',

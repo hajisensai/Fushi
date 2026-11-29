@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -35,6 +36,12 @@ import 'support/fake_rwkv.dart';
 /// 资源目录在不在）、改服务端默认开关（`hiddenLanguagesJson` 里增删 `ja`）、删除、
 /// 重载。这里不起原生引擎（host 未 start），只验 DB / 目录 / 响应形状。
 void main() {
+  // 这些用例不走 withServerRuntime（没有引擎装配）：词典引擎这一个钩子照服务端装配接上，
+  // 管理接口删 / 覆盖词典目录前才会释放文件映射（BUG-1756）。
+  setUpAll(() {
+    withDictionaryMappingsReleased = FushiDicts.withMappingsReleased;
+  });
+
   group('核心契约（#3102）', () {
     late Directory tmp;
     late FushiDatabase db;

@@ -1164,7 +1164,7 @@ jobs:
           rm -rf -- "$runtime_dir"
           ditto "$built" "$runtime_dir"
           while IFS= read -r candidate; do
-            if file "$candidate" | grep -q 'Mach-O'; then
+            if grep -q 'Mach-O' < <(file "$candidate"); then
               codesign --force --sign - --timestamp=none "$candidate"
             fi
           done < <(find "$runtime_dir" -type f)

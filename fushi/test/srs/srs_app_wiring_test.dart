@@ -505,8 +505,8 @@ void main() {
         readStore: () async => store,
         readMedia: () async => null,
         engine: () => const SrsTestEngine(),
-        bumpRevision: () => bumps++,
-        bumpPulledRevision: () {},
+        noteDetachedLocalWrite: () => bumps++,
+        noteSyncRoundChanged: () {},
       );
       expect(app.srsAnkiConnectEndpoint, isNull);
       runtime.install();
@@ -515,7 +515,7 @@ void main() {
       expect(fushiAnkiConnectCompatInstanceId, runtime.instanceId);
       expect(syncChannelPostRunHook, isNotNull);
       expect(SrsAppHost.current, isNotNull);
-      // 图外后台任务（存量出处坐标迁移）改了库：经宿主通知走本机写入那条通路（界面重读 + 推送）。
+      // 图外后台任务（存量出处坐标迁移）不经激活副本对象改了库：经宿主让副本去认（按本机写入报）。
       final int bumpsBefore = bumps;
       SrsAppHost.current!.notifyLocalWrite!();
       expect(bumps, bumpsBefore + 1);

@@ -9,12 +9,11 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
-import 'package:drift/drift.dart' show Value;
+import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart';
@@ -22,9 +21,8 @@ import 'package:fushi_asr_core/asr_core.dart' as asr show AsrAudioProfile;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
-import 'package:fushi_engine/sync/interconnect_file_box_prune.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
-import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
+import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
     show srsHostUploadedSegmentDevice;
@@ -48,7 +46,20 @@ import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show VideoSubtitleBackfillRunner;
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
+import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
+import 'package:fushi_engine/sync/interconnect_source_share.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
@@ -58,12 +69,14 @@ import 'package:fushi_engine/sync/interconnect_graphic_subtitle_export.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
+import 'package:fushi_engine/sync/online_library_sync.dart'
+    show OnlineLibraryParticipant;
+import 'package:fushi_engine/sync/online_manga_host_reader.dart'
+    show OnlineMangaHostReader;
 import 'package:fushi_engine/sync/override_title_db.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
-import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -215,7 +228,36 @@ class HeadlessHost {
   final ServerPrefs prefs;
   final ServerIdentity identity;
 
-  FushiSyncServer? _server;
+  /// 互联 host 的运行时（引擎 [InterconnectHostRuntime]，与 app 当 host 同一份）：持有在跑的 server，
+  /// 管配对落库、凭据源与 P2P 隧道挂接。这里只给它数据库连接、P2P 端点操作口与配置里开关的读法。
+  late final InterconnectHostRuntime _runtime = InterconnectHostRuntime(
+    database: () => db,
+    p2p: _p2pPort,
+    // 实时读配置：WebUI 改完经 [applyConfig] 让运行时对账一次。
+    p2pEnabled: () async => config.p2p,
+    p2pEndpointFailureText: () => tr(
+      'P2P 端点启动失败（详见日志）',
+      'Failed to start the P2P endpoint (see the log)',
+    ),
+    // 状态由 [p2pStatus] / 配对列表按需现读，没有要推的视图。
+    onP2pChanged: () {},
+    onPairedPeersChanged: () {},
+  );
+
+  /// P2P 端点：私钥存服务端偏好表（设备身份，不进用户手改的配置文件）；只为 host 而开，隧道
+  /// 卸下就关掉（关掉才不再连公共中继；NodeId 不变，私钥持久）。
+  late final _ServerP2pHostPort _p2pPort = _ServerP2pHostPort(
+    InterconnectP2pRuntime(
+      loadSecret: () async =>
+          prefs.getPref(kInterconnectP2pSecretPref) as String?,
+      saveSecret: (String secret) =>
+          prefs.setPref(kInterconnectP2pSecretPref, secret),
+      // 实时读：换中继时运行时关掉旧端点，下一次 ensure 按新值重建。
+      loadRelayUrls: () async => config.p2pRelays,
+    ),
+  );
+
+  FushiSyncServer? get _server => _runtime.server;
 
   /// 运行中的互联 server（未启动为 null）；admin API 经它进程内代调互联接口。
   FushiSyncServer? get syncServer => _server;
@@ -224,7 +266,6 @@ class HeadlessHost {
   /// 工具集就是服务端描述的 admin 操作，没接上时能力位报 `not_ready`。
   AdminDispatch? adminDispatch;
   LanAdvertiser? _advertiser;
-  InterconnectP2pRuntime? _p2p;
   MangaOcrServiceImpl? _ocrService;
   Map<String, MangaOcrServiceImpl> _ocrModelServices =
       const <String, MangaOcrServiceImpl>{};
@@ -257,11 +298,6 @@ class HeadlessHost {
   /// [start] 时的监听范围是否只在本机回环（重启前改了 `bind` 也按实际监听判；
   /// 判据只有 [FushiListenScope.isLoopbackOnly] 一份，`::1` / `127.0.0.2` 也算）。
   bool _loopbackOnly = false;
-
-  /// P2P 挂载 / 卸载一律串行（见 [_serializeP2p]）。
-  Future<void> _p2pOps = Future<void>.value();
-  bool _p2pListening = false;
-  String? _p2pLastError;
 
   /// 按会话持有的待输入 PIN（插入序 = 时间序），上限 [_maxPendingPairings]。
   final LinkedHashMap<String, PendingPairing> _pendingPairings =
@@ -322,8 +358,9 @@ class HeadlessHost {
   /// （[ServerDictionaryEngineLoadError]），没有「起来了但查不了词」的状态。
   ServerDictionaryHost? get dictionaries => _dictionaries;
 
-  /// 吊销 peer 后让服务器重读 token 集（否则旧 token 还在缓存里能用到重启）。
-  void invalidatePeerTokens() => _server?.invalidatePeerTokenCache();
+  /// 吊销一台已配对设备（连同「我的设备」标记与设备钥匙指纹），返回是否真的删了。删后服务器
+  /// 重读凭据，旧 token 立刻失效。
+  Future<bool> revokePeer(String peerId) => _runtime.revokePeer(peerId);
 
   /// 因 PIN 失败过多而暂停配对的来源类别及解锁时刻（BUG-4391）；host 没跑时为空。
   Map<FushiPairOriginClass, DateTime> get pairingLockouts =>
@@ -376,18 +413,18 @@ class HeadlessHost {
     // 在 withServerRuntime 里做（server_update_recovery.dart）。
 
     SecurityContext? securityContext;
+    FushiHostTransport transport = const FushiHostPlainHttp();
     if (config.tls) {
-      final FushiTlsIdentity tlsIdentity = await FushiTlsIdentityStore(
+      final InterconnectHostTls tls = await InterconnectHostTls.load(
         dataDir: paths.syncData.path,
-      ).loadOrCreate();
-      securityContext = SecurityContext()
-        ..useCertificateChainBytes(utf8.encode(tlsIdentity.certificatePem))
-        ..usePrivateKeyBytes(utf8.encode(tlsIdentity.privateKeyPem));
-      _hostFingerprint = tlsIdentity.fingerprintSha256;
-      _tlsCertificateChromeRejected =
-          FushiTlsIdentityStore.isChromeRejectedLegacyCertificate(
-            tlsIdentity.certificatePem,
-          );
+      );
+      securityContext = tls.securityContext;
+      _hostFingerprint = tls.fingerprintSha256;
+      _tlsCertificateChromeRejected = tls.chromeRejectedLegacyCertificate;
+      transport = FushiHostHttps(
+        securityContext: tls.securityContext,
+        fingerprint: tls.fingerprintSha256,
+      );
     }
     _securityContext = securityContext;
 
@@ -545,129 +582,205 @@ class HeadlessHost {
     if (listen.warning != null) {
       engineLog.logDiagnostic('HeadlessHost', listen.warning!);
     }
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: paths.syncData.path,
-            port: config.port,
-            token: identity.hostToken,
-            listenScope: listen.scope,
-            libraryService: libraryService,
-            mangaOcrJobs: ocrJobs,
-            // 截屏识字（Steam Deck 游戏内识字插件）：用默认本地模型，常驻会话空闲 5 分钟关。
-            screenOcr: ScreenOcrHost(
-              service: ocrService,
-              workDir: paths.hostArea(HostSubsystemArea.screenOcr),
-            ),
-            hostJobs: jobs,
-            downloads: downloads,
-            // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
-            torrentEngine: ServerPeerTorrentEngine(downloads),
-            subscriptions: downloads.subscriptions,
-            // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
-            // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出
-            // 这台 host、页面提示还没有音乐来源。
-            musicLibrary: EngineMusicLibraryHost(database: () => db),
-            securityContext: securityContext,
-            hostFingerprint: _hostFingerprint,
-            deviceName: config.deviceName,
-            // 无头服务端的 host 偏好读侧（「允许为对端转码视频」等），与 app 侧同一张
-            // `preferences` 表、同一份默认值。
+    // 互联 host 的装配：每个服务 / 钩子都在这里明说（接了 / 不适用 / 未接），新增钩子时这里编不过。
+    // 没接的那些就是 docs/agent/server-parity-gaps.md 钩子表的内容（由 `host_assembly_parity_doc_test.dart`
+    // 从这份装配生成并守卫）。
+    final FushiHostAssembly assembly = FushiHostAssembly(
+      library: HostProvided<LibraryHostModules>(libraryService.modules),
+      mangaOcrJobs: HostProvided<MangaOcrHostJobManager>(ocrJobs),
+      // 截屏识字（Steam Deck 游戏内识字插件）：用默认本地模型，常驻会话空闲 5 分钟关。
+      screenOcr: HostProvided<ScreenOcrHost>(
+        ScreenOcrHost(
+          service: ocrService,
+          workDir: paths.hostArea(HostSubsystemArea.screenOcr),
+        ),
+      ),
+      hostJobs: HostProvided<HostJobManager>(jobs),
+      downloads: HostProvided<HostDownloadHost>(downloads),
+      // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
+      torrentEngine: HostProvided<HostTorrentEngine>(
+        ServerPeerTorrentEngine(downloads),
+      ),
+      subscriptions: HostProvided<HostSubscriptionHost>(
+        downloads.subscriptions,
+      ),
+      // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
+      // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出
+      // 这台 host、页面提示还没有音乐来源。
+      musicLibrary: HostProvided<EngineMusicLibraryHost>(
+        EngineMusicLibraryHost(database: () => db),
+      ),
+      // 无头服务端的 host 偏好读侧（「允许为对端转码视频」等），与 app 侧同一张
+      // `preferences` 表、同一份默认值。
+      prefs: HostProvided<PrefStore>(prefs),
+      // 「AI 下视频」助手会话：手机把下载执行设备设成服务端时整场在这里跑。没配
+      // `ai:` 段时能力位如实报 no_provider（路由照挂，客户端好区分「不懂」与「没配」）。
+      // 另有整场「AI 助手」会话（feature `agent`）：工具集是服务端自己描述的 admin
+      // 操作，模型同样来自 `ai:` 段，记账与撤销落服务端库。
+      assistant: HostProvided<HostAssistantProvider>(
+        CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+          // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
+          kHostAssistantFeatureVideoAcquire: createServerAssistantHost(
+            config: () => config,
             prefs: prefs,
-            // 「AI 下视频」助手会话：手机把下载执行设备设成服务端时整场在这里跑。没配
-            // `ai:` 段时能力位如实报 no_provider（路由照挂，客户端好区分「不懂」与「没配」）。
-            // 另有整场「AI 助手」会话（feature `agent`）：工具集是服务端自己描述的 admin
-            // 操作，模型同样来自 `ai:` 段，记账与撤销落服务端库。
-            assistant: CompositeHostAssistantProvider(
-              <String, HostAssistantProvider>{
-                // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
-                kHostAssistantFeatureVideoAcquire: createServerAssistantHost(
-                  config: () => config,
-                  prefs: prefs,
-                  db: db,
-                  downloads: downloads,
-                ),
-                kHostAssistantFeatureAgent: createServerAgentAssistantHost(
-                  config: () => config,
-                  db: db,
-                  dispatch: () => adminDispatch,
-                  srs: () => _srs,
-                ),
-              },
-            ),
-            // 互联查词 / 查词历史 / 词典媒体。
-            remoteLookupService: ServerRemoteLookupService(
-              dictionaries,
-              // 运行期现读：WebUI / `ctl settings set` 改完即生效。
-              scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
-            ),
-            historyService: ServerRemoteHistoryService(db),
-            dictionaryMediaProvider: dictionaries.mediaFile,
-            dictionaryStylesProvider: dictionaries.styles,
-            // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
-            // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
-            // profile），手机可挑落点；两样都没配时回 notConfigured。
-            miningService: ServerRemoteMiningService.forHost(
-              landing: anki,
-              srs: srs,
-              srsConfig: () => config.srs,
-              dictionaries: dictionaries,
-            ),
-            // 游戏串流需要 Windows 桌面 app 与正在跑的游戏，服务端恒不提供：不注入，
-            // 这个功能没装：端点表回 404 `not_available`，capabilities 报 `gameStream: false`。
-            gameStreamService: null,
-          )
-          // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。
-          ..onPairRequest = _approvePairing
-          ..onPairSessionResolved = _clearPendingPairing
-          // 这里与下面公网地址的 provider 都读 [config] getter：WebUI 改完即生效。
-          ..lanRequiresPinProvider = (() async => config.lanRequiresPin)
-          // BUG-4390：无头端经回环进来的几乎都是本机反代 / 穿透，不算局域网；
-          // 可信代理只影响限速键与展示 IP。
-          ..loopbackPeerIsLan = false
-          ..trustedProxiesProvider = (() => config.trustedProxies)
-          // BUG-4391：要 PIN 的会话由 [_approvePairing] 自动放行、没人点过，不受会话
-          // 上限淘汰保护（否则谁都能刷出一堆占住位置）。
-          ..pinApprovalIsManual = false
-          ..onPeerPaired = _persistPairedPeer
-          ..pairedPeerCredentialsProvider = _loadPairedPeerCredentials
-          // 地址集：与 LAN 广播同一个设备 id；公网 / 反代地址与 app 同一个偏好键。
-          ..hostId = identity.deviceId
-          ..publicUrlsProvider = (() async => config.publicUrls)
-          // 「我的设备」跟随本机 Fushi 账户自动登录（见 leaderboard_link_host.dart）。
-          ..leaderboardLinkHost = buildLeaderboardLinkHost()
-          // 图形字幕（PGS / VobSub / DVB）整轨回传：与 app 当 host 同一份引擎实现（抽轨走
-          // 引擎 ffmpeg 后端解析——配置里的 ffmpeg 路径 / `FUSHI_FFMPEG` / PATH），缓存落
-          // 服务端自己的临时目录。
-          ..graphicSubtitleTrackExporter = InterconnectGraphicSubtitleExporter(
-            locateExportDirectory: () async =>
-                paths.hostArea(HostSubsystemArea.graphicSubTracks),
-          ).export
-          // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
-          // 现读）；不是发布包时端点照挂、回 unsupported。
-          ..hostSelfUpdater = _selfUpdaterFactory(
-            isAllowed: () async => config.remoteUpdate,
-            onInstalled: () {
-              if (!_selfUpdateInstalled.isCompleted) {
-                _selfUpdateInstalled.complete();
-              }
-            },
-          )
-          // 「立即给这个视频补字幕」：与 app 当 host 同一个引擎服务（身份取已落库的刮削
-          // 结论，只补缺的，不覆盖已有字幕）。
-          ..videoSubtitleBackfill = backfillVideoSubtitle
-          // 「互联主机」AI 提供商：已配对设备用本服务端 `ai:` 段配的提供商（key 不出本机）；
-          // 开关是 preferences 表里的 interconnect_ai_relay_enabled（缺省开）。
-          ..aiRelaySettings = (() => ServerAiSettings(() => config.ai))
-          // 复习库：远程复习按客户端点名的 profile 走；已配对设备写进来的复习数据叫醒对应那份同步。
-          ..srsRemoteStoreProvider = (() => srs.remoteStore)
-          ..onClientWrite = ((String path) =>
-              unawaited(srs.onClientWrite(path)))
-          ..onClientUpload = _onClientUpload;
-    // BUG-4985：绑端口前清掉同步根下已无人读取的客户端文件箱书文件夹（与 app 当 host
-    // 同一个引擎函数；自身吞错留痕，不挡启动）。
-    await pruneDeadInterconnectFileBox(server.syncDataDir);
+            db: db,
+            downloads: downloads,
+          ),
+          kHostAssistantFeatureAgent: createServerAgentAssistantHost(
+            config: () => config,
+            db: db,
+            dispatch: () => adminDispatch,
+            srs: () => _srs,
+          ),
+        }),
+      ),
+      // 互联查词 / 查词历史 / 词典媒体。
+      remoteLookupService: HostProvided<FushiRemoteLookupService>(
+        ServerRemoteLookupService(
+          dictionaries,
+          // 运行期现读：WebUI / `ctl settings set` 改完即生效。
+          scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
+        ),
+      ),
+      historyService: HostProvided<FushiRemoteHistoryService>(
+        ServerRemoteHistoryService(db),
+      ),
+      dictionaryMediaProvider: HostProvided<HostDictionaryMediaProvider>(
+        dictionaries.mediaFile,
+      ),
+      dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
+        dictionaries.styles,
+      ),
+      // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
+      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
+      // profile），手机可挑落点；两样都没配时回 notConfigured。
+      miningService: HostProvided<FushiRemoteMiningService>(
+        ServerRemoteMiningService.forHost(
+          landing: anki,
+          srs: srs,
+          srsConfig: () => config.srs,
+          dictionaries: dictionaries,
+        ),
+      ),
+      // 游戏串流需要 Windows 桌面 app 与正在跑的游戏：这个功能没装，端点表回 404
+      // `not_available`，capabilities 报 `gameStream: false`。
+      gameStreamService: const HostNotApplicable<FushiRemoteGameStreamService>(
+        '游戏串流要 Windows 桌面 app 与正在跑的游戏',
+      ),
+      videoRemoteService: const HostNotApplicable<VideoRemoteService>(
+        '遥控播放要有一块正在放视频的屏幕',
+      ),
+      // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。
+      onPairRequest: HostProvided<HostPairApproval>(_approvePairing),
+      onPairPinGenerated: const HostNotApplicable<HostPairPinSupplier>(
+        'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
+      ),
+      onPairSessionResolved: HostProvided<HostPairSessionResolved>(
+        _clearPendingPairing,
+      ),
+      // 这里与下面公网地址的 provider 都读 [config] getter：WebUI 改完即生效。
+      lanRequiresPinProvider: HostProvided<HostLanRequiresPin>(
+        () async => config.lanRequiresPin,
+      ),
+      // BUG-4390：无头端经回环进来的几乎都是本机反代 / 穿透，不算局域网；
+      // 可信代理只影响限速键与展示 IP。
+      loopbackPeerIsLan: false,
+      trustedProxiesProvider: HostProvided<HostTrustedProxies>(
+        () => config.trustedProxies,
+      ),
+      // BUG-4391：要 PIN 的会话由 [_approvePairing] 自动放行、没人点过，不受会话
+      // 上限淘汰保护（否则谁都能刷出一堆占住位置）。
+      pinApprovalIsManual: false,
+      // 配对落库与凭据源都是运行时的（与 app 当 host 同一份实现）。无头审批不授予「我的设备」，
+      // 所以落库只会清掉旧标记、记下指纹，供管理员之后手动标记。
+      onPeerPaired: HostProvided<HostPeerPaired>(_runtime.persistPairedPeer),
+      pairedPeerTokensProvider: const HostNotApplicable<HostPairedPeerTokens>(
+        '走带 peerId 的 pairedPeerCredentialsProvider',
+      ),
+      pairedPeerCredentialsProvider: HostProvided<HostPairedPeerCredentials>(
+        _runtime.loadPairedPeerCredentials,
+      ),
+      // 地址集：与 LAN 广播同一个设备 id；公网 / 反代地址与 app 同一个偏好键。
+      hostId: HostProvided<String>(identity.deviceId),
+      publicUrlsProvider: HostProvided<HostPublicUrls>(
+        () async => config.publicUrls,
+      ),
+      // P2P 隧道挂着时带上 `p2p://` 地址（运行时每次现读）。
+      extraAddressesProvider: HostProvided<HostExtraAddresses>(
+        _runtime.extraAddresses,
+      ),
+      // 「我的设备」跟随本机 Fushi 账户自动登录（见 leaderboard_link_host.dart）。
+      leaderboardLinkHost: HostProvided<InterconnectLeaderboardLinkHost>(
+        buildLeaderboardLinkHost(),
+      ),
+      sourceShareHost: const HostNotYetWired<InterconnectSourceShareHost>(
+        '服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：'
+        'docs/specs/2026-11-16-interconnect-source-share.md',
+      ),
+      pluginRelayHost: const HostNotYetWired<InterconnectPluginRelayHost>(
+        '服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5',
+      ),
+      // 图形字幕（PGS / VobSub / DVB）整轨回传：与 app 当 host 同一份引擎实现（抽轨走
+      // 引擎 ffmpeg 后端解析——配置里的 ffmpeg 路径 / `FUSHI_FFMPEG` / PATH），缓存落
+      // 服务端自己的临时目录。
+      graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
+        InterconnectGraphicSubtitleExporter(
+          locateExportDirectory: () async =>
+              paths.hostArea(HostSubsystemArea.graphicSubTracks),
+        ).export,
+      ),
+      // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
+      // 现读）；不是发布包时端点照挂、回 unsupported。
+      hostSelfUpdater: HostProvided<HostSelfUpdater>(
+        _selfUpdaterFactory(
+          isAllowed: () async => config.remoteUpdate,
+          onInstalled: () {
+            if (!_selfUpdateInstalled.isCompleted) {
+              _selfUpdateInstalled.complete();
+            }
+          },
+        ),
+      ),
+      // 「立即给这个视频补字幕」：与 app 当 host 同一个引擎服务（身份取已落库的刮削
+      // 结论，只补缺的，不覆盖已有字幕）。
+      videoSubtitleBackfill: HostProvided<VideoSubtitleBackfillRunner>(
+        backfillVideoSubtitle,
+      ),
+      // 「互联主机」AI 提供商：已配对设备用本服务端 `ai:` 段配的提供商（key 不出本机）；
+      // 开关是 preferences 表里的 interconnect_ai_relay_enabled（缺省开）。
+      aiRelaySettings: HostProvided<HostAiRelaySettings>(
+        () => ServerAiSettings(() => config.ai),
+      ),
+      aiRelayClientFactory: const HostNotApplicable<HostAiRelayClientFactory>(
+        '用引擎默认的 AiChatClient',
+      ),
+      // 复习库：远程复习按客户端点名的 profile 走；已配对设备写进来的复习数据叫醒对应那份同步。
+      srsRemoteStoreProvider: HostProvided<HostSrsRemoteStore>(
+        () => srs.remoteStore,
+      ),
+      srsSync2Joined: const HostNotApplicable<HostSrsSync2Joined>(
+        '服务端没有「首次 v2 同步确认」这一步：端点 404，客户端按「不报告」处理',
+      ),
+      onClientWrite: HostProvided<HostClientWrite>(
+        (String path) => unawaited(srs.onClientWrite(path)),
+      ),
+      onClientUpload: HostProvided<HostClientUpload>(_onClientUpload),
+      modules: const <InterconnectHostModule>[],
+    );
+    final FushiSyncServer server = FushiSyncServer(
+      syncDataDir: paths.syncData.path,
+      port: config.port,
+      token: identity.hostToken,
+      listenScope: listen.scope,
+      host: assembly,
+      transport: transport,
+      deviceName: config.deviceName,
+      internals: FushiHostInternals.production(),
+    );
+    // 绑端口（之前先清掉同步根下已无人读取的客户端文件箱，BUG-4985）并按配置挂上 P2P 隧道：都在
+    // 运行时里，与 app 当 host 同一条路径。P2P 挂不上只留痕（记进 lastError），不算启动失败。
     try {
-      await server.start();
+      await _runtime.start(server);
     } catch (_) {
       // 绑端口失败（端口被占等）：先起的下载管线 / 订阅检查已经在跑，不收回就会
       // 在调用方关库之后撞上已关的连接崩掉进程，把真正的错误（端口被占）吞掉
@@ -675,11 +788,11 @@ class HeadlessHost {
       await _stopPipelines();
       rethrow;
     }
-    _server = server;
     _loopbackOnly = !server.listensBeyondLoopback;
-    // P2P 挂不上只留痕（[_serializeP2p] 吞错并记 lastError）：server 已经起来了，
-    // 这里抛出去会让它没有拥有者（泄漏一个在跑的 server，审查问题 12）。
-    await _attachP2p(server);
+    final InterconnectP2pNode? node = _p2pPort.runtime.current;
+    if (_runtime.p2pAttached && node != null) {
+      engineLog.logDiagnostic('HeadlessHost', 'p2p node ${node.nodeId}');
+    }
 
     anki.start();
     await srs.start();
@@ -701,75 +814,10 @@ class HeadlessHost {
 
   // ── P2P 隧道 ──────────────────────────────────────────────────────────
   //
-  // 配置 `p2p: true` 时：起 iroh 端点、开信任区监听口、
-  // 把 `p2p://<nodeId>` 加进地址集。私钥存服务端偏好表（设备身份，不进用户手改
-  // 的配置文件）。失败只留痕，不影响互联本身。
-  //
-  // 挂载 / 卸载 / 换中继一律经 [_serializeP2p] 排队（与 app 侧
-  // `FushiServerController._serializeP2p` 同一形态）：并发的「开了又立刻关」若不
-  // 串行，后到的卸载会先落空、先到的挂载随后才挂上——配置显示已关、隧道却对
-  // 公网开着。每次配置变更都在队尾追加动作，所以任何一次挂载之后若配置已变，
-  // 紧跟着的那次卸载必然排在它后面执行。
-
-  Future<void> _serializeP2p(Future<void> Function() op) {
-    final Future<void> next = _p2pOps.then((_) => op());
-    _p2pOps = next.then<void>(
-      (_) {},
-      onError: (Object e, StackTrace st) {
-        _p2pLastError = '$e';
-        engineLog.log('HeadlessHost.p2p', e, st);
-      },
-    );
-    return _p2pOps;
-  }
-
-  /// 这台 server 此刻是否应该开着隧道。只监听本机时地址集为空、对外不可达：
-  /// 开隧道等于给公网单开一扇门。
-  bool _p2pWanted(FushiSyncServer server) =>
-      identical(_server, server) && config.p2p && !_loopbackOnly;
-
-  /// 开：起端点 → 信任区监听口 → iroh 入站转发 → 地址集带上 `p2p://`。
-  Future<void> _attachP2p(FushiSyncServer server) => _serializeP2p(() async {
-    if (!_p2pWanted(server) || _p2pListening) return;
-    _p2pLastError = null;
-    final InterconnectP2pRuntime runtime = _p2p ??= InterconnectP2pRuntime(
-      loadSecret: () async =>
-          prefs.getPref(kInterconnectP2pSecretPref) as String?,
-      saveSecret: (String secret) =>
-          prefs.setPref(kInterconnectP2pSecretPref, secret),
-      // 实时读：换中继时 [_detachP2p] 关掉旧端点，下一次 ensure 按新值重建。
-      loadRelayUrls: () async => config.p2pRelays,
-    );
-    final InterconnectP2pNode? node = await runtime.ensure();
-    if (node == null) {
-      _p2pLastError = tr(
-        'P2P 端点启动失败（详见日志）',
-        'Failed to start the P2P endpoint (see the log)',
-      );
-      return;
-    }
-    final int port = await server.startP2pListener();
-    // 先挂身份解析器再放流量进来：限流按隧道对端 NodeId 分桶。查当前 node
-    // 而不是捕获这一个——换中继会重建端点。
-    server.p2pPeerResolver = (int p) => runtime.current?.hostPeer(p);
-    node.hostListen(port);
-    server.extraAddressesProvider = () =>
-        runtime.hostAddresses(tls: server.usesTls);
-    _p2pListening = true;
-    engineLog.logDiagnostic('HeadlessHost', 'p2p node ${node.nodeId}');
-  });
-
-  /// 关：停 iroh 入站 → 摘地址集 → 关信任区监听口 → 关端点（关掉才不再连公共
-  /// 中继；NodeId 不变，私钥持久）。对未挂载的状态幂等。
-  Future<void> _detachP2p(FushiSyncServer server) => _serializeP2p(() async {
-    _p2pListening = false;
-    final InterconnectP2pRuntime? runtime = _p2p;
-    runtime?.current?.hostStop();
-    server.extraAddressesProvider = null;
-    server.p2pPeerResolver = null;
-    await server.stopP2pListener();
-    await runtime?.dispose();
-  });
+  // 配置 `p2p: true` 时：起 iroh 端点、开信任区监听口、把 `p2p://<nodeId>` 加进地址集。挂载 /
+  // 卸载 / 换中继都在运行时的串行队列里对账（[InterconnectHostRuntime.reconcileP2p]）；只监听
+  // 本机时运行时不开隧道（地址集为空、对外不可达，开隧道等于给公网单开一扇门）。失败只留痕，
+  // 不影响互联本身。
 
   /// 运行中改配置（WebUI）：内存配置换新，「远程可达」三项即时生效——公网地址
   /// 由 provider 实时读；P2P 开关与中继变更在正在跑的 host 上挂载 / 卸载 / 重建
@@ -793,9 +841,12 @@ class HeadlessHost {
     }
     final bool relaysChanged = !_sameStrings(prev.p2pRelays, next.p2pRelays);
     if (prev.p2p == next.p2p && !relaysChanged) return;
-    // 换中继 = 先整个卸下（关旧端点）再按新中继挂上，与 app 的 setP2pRelayUrls 同序。
-    if (!next.p2p || relaysChanged) await _detachP2p(server);
-    if (next.p2p) await _attachP2p(server);
+    // 换中继 = 先整个卸下（关旧端点）再按新中继挂上，与 app 的 setP2pRelayUrls 同一个入口。
+    if (relaysChanged) {
+      await _runtime.restartP2pEndpoint();
+    } else {
+      await _runtime.reconcileP2p();
+    }
   }
 
   static bool _sameStrings(List<String> a, List<String> b) =>
@@ -807,13 +858,12 @@ class HeadlessHost {
   /// `start_failed`（见 `lastError` 与日志；libfushi_p2p 加载不了也在这里，`lastError`
   /// 带库名与试过的路径）。
   Map<String, Object?> p2pStatus() {
-    final InterconnectP2pRuntime? runtime = _p2p;
-    final InterconnectP2pNode? node = runtime?.current;
-    final bool active = _p2pListening && node != null;
+    final InterconnectP2pNode? node = _p2pPort.runtime.current;
+    final bool active = _runtime.p2pAttached && node != null;
     // 拨号提示（home relay / 直连地址）从地址集里的 `p2p://` 反解，与对端看到的一致。
     final String? p2pUrl = active
-        ? runtime!
-              .hostAddresses(tls: _server?.usesTls ?? false)
+        ? _runtime
+              .extraAddresses()
               .map((InterconnectHostAddress a) => a.url)
               .firstOrNull
         : null;
@@ -832,7 +882,7 @@ class HeadlessHost {
       'relayUrl': hints?.relayUrl,
       'directAddrs': hints?.directAddrs ?? const <String>[],
       'reason': active ? null : _p2pInactiveReason(),
-      'lastError': _p2pLastError,
+      'lastError': _runtime.p2pLastError,
     };
   }
 
@@ -850,11 +900,8 @@ class HeadlessHost {
     final LanAdvertiser? adv = _advertiser;
     _advertiser = null;
     await adv?.stop();
-    final FushiSyncServer? server = _server;
-    _server = null;
-    // 排在所有在飞的 P2P 动作之后卸下（之前的挂载先落地、再被这次拆掉）。
-    if (server != null) await _detachP2p(server);
-    await server?.stop();
+    // 隧道排在所有在飞的 P2P 动作之后卸下（之前的挂载先落地、再被这次拆掉），然后关 server。
+    await _runtime.stop();
     final ServerAnkiConnect? ankiConnect = _ankiConnect;
     _ankiConnect = null;
     await ankiConnect?.stop();
@@ -931,28 +978,6 @@ class HeadlessHost {
     pairingEvents.add(pendingPairing);
   }
 
-  Future<void> _persistPairedPeer(
-    FushiPairedPeerRegistration registration,
-  ) async {
-    await db.upsertPairedPeer(
-      FushiPairedPeersCompanion.insert(
-        peerId: registration.peerId,
-        token: registration.token,
-        pairedAtMs: DateTime.now().millisecondsSinceEpoch,
-        deviceName: Value<String?>(registration.deviceName),
-        lastSeenIp: Value<String?>(registration.remoteAddress),
-      ),
-    );
-    // 设备钥匙指纹与「我的设备」按本次会话显式重写（与 app 同一份实现）。无头审批不授予
-    // 「我的设备」，所以这里只会清掉旧标记、记下指纹，供管理员之后手动标记。
-    await InterconnectOwnerDeviceStore(db).recordPairing(registration);
-    _server?.invalidatePeerTokenCache();
-    engineLog.logDiagnostic(
-      'HeadlessHost',
-      'paired: ${registration.deviceName ?? registration.peerId}',
-    );
-  }
-
   /// 已配对设备写成功一个文件：复习段按对端名给那台设备补名字。
   void _onClientUpload(String relativePath, String? peerToken) {
     final ServerSrs? srs = _srs;
@@ -961,26 +986,15 @@ class HeadlessHost {
     if (srsHostUploadedSegmentDevice(relativePath) == null) return;
     unawaited(() async {
       try {
-        final List<FushiPairedPeerRow> peers = await db.getPairedPeers();
-        final String? name = peers
-            .where((FushiPairedPeerRow r) => r.token == peerToken)
-            .firstOrNull
-            ?.deviceName;
-        await srs.onClientUpload(relativePath, name);
+        await srs.onClientUpload(
+          relativePath,
+          await _runtime.peerDeviceNameForToken(peerToken),
+        );
       } catch (e, stack) {
         // 只是补个显示名：失败记日志，不影响那次写入。
         engineLog.log('HeadlessHost.srsDeviceHint', e, stack);
       }
     }());
-  }
-
-  /// 全部未吊销的已配对设备凭据（peerId → token）；server 按 `legacy-` 前缀区分
-  /// 旧 client 的行（BUG-4393）。
-  Future<Map<String, String>> _loadPairedPeerCredentials() async {
-    final List<FushiPairedPeerRow> peers = await db.getPairedPeers();
-    return <String, String>{
-      for (final FushiPairedPeerRow r in peers) r.peerId: r.token,
-    };
   }
 
   /// 补字幕（单视频 / 刮削后 / 下载后缺字幕重试）的装配，见 server_subtitle_backfill.dart。
@@ -1064,9 +1078,8 @@ class HeadlessHost {
   /// 互联 host 的库服务装配（[start] 用；测试也直接拿它挂到自建的 TLS
   /// [FushiSyncServer] 上驱动端点，免得起整套下载 / ASR / 局域网广播）。
   LocalLibraryHostService buildLibraryService() => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: paths.dictionaryResources,
-    packages: SyncAssetPackageService(db: db),
     // 导入 / 删除词典后按 DB 重载引擎（没装引擎时是空操作，只改 DB 与目录）。
     refreshDictionaryCache: () async => _dictionaries?.refresh(),
     runExclusive: _mutex.run,
@@ -1086,8 +1099,8 @@ class HeadlessHost {
       );
     },
     localAudioStagingDir: paths.temp,
-    // 以前三件都没接：清单恒空、推送传完才抛 UnsupportedError（BUG-2815）。
-    localAudioEntriesProvider: () => localAudio.entries,
+    // 以前三件都没接：清单恒空、推送传完才抛 UnsupportedError（BUG-2815）。现在是 required。
+    localAudioEntries: () => localAudio.entries,
     onLocalAudioImported: localAudio.importPackage,
     removeLocalAudioEntry: localAudio.remove,
     audioDatabaseRoot: paths.area(EngineStorageArea.audiobooks),
@@ -1099,9 +1112,25 @@ class HeadlessHost {
     // 客户端经互联发起的重刮 / 手动指定身份 / 分集排序：以前这里没接，
     // 这些请求在服务端恒返回空结果或 notPlanned。
     scrapeController: () async => _videoScrape?.controller,
+    videoCoversDirectory: VideoStorage.coversDir,
     uploadedVideoRoot: paths.area(EngineStorageArea.remoteVideos),
-    extractVideoCover: ({required String videoPath, required String bookUid}) =>
-        extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+    videoCoverExtractor:
+        ({required String videoPath, required String bookUid}) =>
+            extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+    hostDependencies: const LibraryHostDependencies(
+      pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
+        '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
+      ),
+      bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+        '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
+      ),
+      onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(
+        '服务端没有在线漫画源运行时：只供已下载的章',
+      ),
+      onlineLibraryParticipant: HostNotApplicable<OnlineLibraryParticipant>(
+        '服务端自己没有在线书架：只当信箱，替各设备转存清单',
+      ),
+    ),
     // 互联「配置文件」搬运：服务端只寄存、不 apply（见 ServerProfileHub）。开关每次
     // 现读配置（`profile_transfer`，默认关），WebUI 改完即生效；关着时端点回 403。
     isProfileTransferEnabled: () async => config.profileTransfer,
@@ -1120,4 +1149,34 @@ class HeadlessHost {
           updatedAt: updatedAt,
         ),
   );
+}
+
+/// 无头端的 P2P 端点操作口：端点由本进程独占（没有 client 侧选路要用它），隧道卸下就关掉。
+final class _ServerP2pHostPort implements InterconnectP2pHostPort {
+  _ServerP2pHostPort(this.runtime);
+
+  final InterconnectP2pRuntime runtime;
+
+  @override
+  Future<bool> ensure() async => (await runtime.ensure()) != null;
+
+  @override
+  void hostListen(int port) => runtime.current?.hostListen(port);
+
+  @override
+  void hostStop() => runtime.current?.hostStop();
+
+  // 查当前端点而不是捕获某一个：换中继会重建端点。
+  @override
+  String? hostPeer(int remotePort) => runtime.current?.hostPeer(remotePort);
+
+  @override
+  List<InterconnectHostAddress> hostAddresses({required bool tls}) =>
+      runtime.hostAddresses(tls: tls);
+
+  @override
+  Future<void> restart() => runtime.restart();
+
+  @override
+  Future<void> release() => runtime.dispose();
 }

@@ -9,12 +9,11 @@
 //    报错文案 Dart 与内核同文。
 // 2. `ffsrs_store_exec` 只剩这条测试通道（mode 4 / 5）：srs.db 上的 Drift 执行器（mode 0–3、只读报错
 //    `READ_ONLY`）已删，读只有内核读命令 `read` / `read_lib`（store/reads.rs）。
-// 3. Dart 的改投影命令集合与内核新代分发器（`store/gen4/dispatch.rs`）的 `PROJECTING_OPS` 同一组（Dart 据此断言这些命令
-//    在独占区里发、吸收回包里的投影变化）。内核那边另有测试核对它们都接了线、且覆盖每条走 `local_write` 的命令。
+// 3. （已由生成取代）改投影命令集合不再有 Dart 抄本：`SrsKernelOp.projecting` 由内核目录 `op_catalog.rs` 生成，
+//    一致性由 Rust 测试 `dart_enum_is_current` 守。
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show kSrsRawSqlAbsent;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -264,20 +263,5 @@ void main() {
     expect(RegExp(r'\b[0-3]\s*=>').hasMatch(body), isFalse, reason: body);
     expect(body, contains('4 => c.exec_raw('));
     expect(body, contains('5 => c.exec_raw('));
-  });
-
-  test('Dart 的改投影命令集合与内核 PROJECTING_OPS 同一组', () {
-    final String src = File(
-      p.join(_kRepoRoot, 'native/fushi_fsrs/src/store/gen4/dispatch.rs'),
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int from = src.indexOf('pub const PROJECTING_OPS: &[&str] = &[');
-    expect(from, greaterThanOrEqualTo(0));
-    final String body = src.substring(from, src.indexOf('];', from));
-    final Set<String> rust = <String>{
-      for (final RegExpMatch m in RegExp(r'"([a-z_0-9]+)"').allMatches(body))
-        m.group(1)!,
-    };
-    expect(rust, isNotEmpty);
-    expect(SrsDbStore.kSrsSync2ProjectingOps, rust);
   });
 }

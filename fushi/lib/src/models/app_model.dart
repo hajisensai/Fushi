@@ -289,6 +289,10 @@ import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
+import 'package:fushi_engine/sync/online_library_sync.dart'
+    show OnlineLibraryParticipant;
+import 'package:fushi_engine/sync/online_manga_host_reader.dart'
+    show OnlineMangaHostReader;
 import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
@@ -425,7 +429,6 @@ import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi/src/asr_host/asr_host.dart'
     show
         MossBackendPreference,
@@ -456,7 +459,6 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectHostRef;
 import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
 import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
     show createAppAssistantHost;
 import 'package:fushi/src/sync/backup_service.dart';
@@ -466,10 +468,10 @@ import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
-import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
@@ -619,7 +621,6 @@ import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
     show applyInterconnectHostLookupIntent;
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/sync/remote_audio_lookup_bytes.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
@@ -1145,107 +1146,134 @@ class AppModel
     navigatorKey: navigatorKey,
     database: () => database,
     syncDataDir: () => databaseDirectory.path,
-    remoteLookupServiceFactory: createRemoteLookupService,
-    miningServiceFactory: createRemoteMiningService,
-    videoRemoteServiceFactory: () => videoRemoteHost,
-    videoRemoteStopped: () => videoRemoteHost.releaseController(),
-    historyServiceFactory: createRemoteHistoryService,
     // TODO-1356: advertise this device's real per-platform name (hardware model
     // on mobile, hostname on desktop) so peers never see "localhost".
     deviceInfo: platformServices.deviceInfo,
-    // 漫画 P3：互联 host 代跑 OCR（/api/ocr/* + capabilities.mangaOcr）。工厂来自
-    // manga_ocr_provider（唯一引用 MangaOcrServiceImpl 的文件）；不支持内置 OCR 的
-    // 平台（移动端）也接线——capability 会如实报 supported=false，client 据此隐藏。
-    mangaOcrServiceFactory: () =>
-        createSelectedMangaOcrService(() => mangaOcrLocalModel),
-    // 对端（手机）可在引擎下拉里点名本机的某个模型跑，不必跟着本机当前选择走。
-    mangaOcrModelServicesFactory: createMangaOcrHostModelServices,
-    // 通用任务（ASR 转录）/ 代下载 / 内容订阅：此前只有无头 fushi_server 接线，
-    // app 当 host 时这三条端点 404，对端「下载到 <电脑>」的选项因此不出现。
-    // 全部挂在本机既有的服务上（ASR 服务工厂与转录弹层同一份；下载管线 / 订阅
-    // 服务 / registry 经 [appDownloadHost] 每次现取）。
-    hostJobsFactory: () async {
-      final HostJobManager jobs = HostJobManager(
-        jobRoot: Directory(
-          EngineStorageArea.hostJobs.pathUnder(databaseDirectory.path),
-        ),
-        // 对端交来的有声书转录：本机有声书库里已有内容相同的音频就不必上传。
-        inputMatcher: HostInputMatcher(
-          candidates: () => hostAudiobookInputCandidates(database),
-          cache: contentHashCache,
-        ),
-        runners: <HostJobRunner>[
-          AsrHostJobRunner(
-            serviceFactory: (AsrAudioProfile profile) =>
-                createAsrTranscriptionService(audioProfile: profile),
-            resolveVideoPath: _resolveHostVideoPath,
-          ),
-          // 视频日语字幕管线（识别 + AI 校对 + 导出）：识别器挑选、AI 指派、作品
-          // 上下文与专名表都与视频页面板同一份装配；管线缓存与面板共用同一个根，
-          // 同一集从哪条入口跑都续同一份进度。
-          VideoSubtitleHostJobRunner(
-            resolveRecognizer:
-                (
-                  VideoSubtitleSegmenterMode mode,
-                  MossBackendPreference mossBackend,
-                  VideoSubtitleLanguage language,
-                ) => resolveAppVideoSubtitleRecognizer(
-                  mode: mode,
-                  mossBackend: mossBackend,
-                  language: language,
-                ),
-            pipelineJobsRoot: videoSubtitleJobsRootUnder(
-              await AppPaths.supportRootDirectory(),
-            ),
-            database: () => database,
-            resolveVideoPath: _resolveHostVideoPath,
-            resolveDiscTitlePath: _resolveHostDiscTitlePath,
-            aiSettings: () => prefsRepo,
-            mossStatus: appMossProvisionStatus,
-          ),
-        ],
-      );
-      await jobs.load();
-      return jobs;
-    },
-    downloadsFactory: () => appDownloadHost,
-    subscriptionsFactory: () => appDownloadHost.subscriptions,
-    // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
-    torrentEngineFactory: () => appPeerTorrentEngine,
-    // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
-    // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话
-    // （feature `agent`，工具集是本机的操作目录，记账与撤销落本机）。
-    assistantFactory: () => createAppAssistantHost(this),
-    // 互联共享音乐库（设计 2026-11-23，拍板 design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走，
-    // 不另设开关）：与无头服务端同一个引擎实现。
-    musicLibraryFactory: () => EngineMusicLibraryHost(
-      database: () => isDatabaseReady ? database : null,
-      // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
-      // 与本机播放同一个解析器（按来源缓存连接）。
-      networkSource: (MusicTrackRow row) async {
-        final MusicRemoteMediaResolver? resolver = musicRemoteMediaResolver;
-        if (resolver == null) return null;
-        final MusicRemoteStream? s = await resolver.resolve(
-          MusicPlayItem(
-            trackUid: row.trackUid,
-            path: row.path,
-            title: row.title,
-            sourceId: row.sourceId,
-          ),
-        );
-        return s == null ? null : (url: Uri.parse(s.url), headers: s.headers);
-      },
-      // 客户端请这台 host 重新匹配 / 绑定 MV（design-imusic-q9）：host 用自己的 MV 服务对自己的
-      // 文件跑；在线搜索受这台 host 自己的 YouTube 合规门约束。
-      videoMatcher: AppMusicHostVideoMatcher(
-        () => MusicVideoService(database: database),
-        online: () => isYoutubeMusicSourceAvailable,
+    services: AppHostServices(
+      remoteLookupServiceFactory: createRemoteLookupService,
+      miningServiceFactory: HostProvided<FushiRemoteMiningService Function()>(
+        createRemoteMiningService,
       ),
-    ),
-    // 对端点名「给这个视频补字幕」：与刮削后自动补同一个服务（运行时随下载管线
-    // 起停，每次现取）。
-    videoSubtitleBackfill: (String videoId, {String? language}) =>
-        backfillLibraryVideoSubtitle(
+      videoRemoteServiceFactory: HostProvided<VideoRemoteService Function()>(
+        () => videoRemoteHost,
+      ),
+      videoRemoteStopped: HostProvided<Future<void> Function()>(
+        () => videoRemoteHost.releaseController(),
+      ),
+      historyServiceFactory: HostProvided<FushiRemoteHistoryService Function()>(
+        createRemoteHistoryService,
+      ),
+      // 漫画 P3：互联 host 代跑 OCR（/api/ocr/* + capabilities.mangaOcr）。工厂来自
+      // manga_ocr_provider（唯一引用 MangaOcrServiceImpl 的文件）；不支持内置 OCR 的
+      // 平台（移动端）也接线——capability 会如实报 supported=false，client 据此隐藏。
+      mangaOcrServiceFactory: HostProvided<MangaOcrService Function()>(
+        () => createSelectedMangaOcrService(() => mangaOcrLocalModel),
+      ),
+      // 对端（手机）可在引擎下拉里点名本机的某个模型跑，不必跟着本机当前选择走。
+      mangaOcrModelServicesFactory:
+          HostProvided<Map<String, MangaOcrService> Function()>(
+            createMangaOcrHostModelServices,
+          ),
+      // 通用任务（ASR 转录）/ 代下载 / 内容订阅：此前只有无头 fushi_server 接线，
+      // app 当 host 时这三条端点 404，对端「下载到 <电脑>」的选项因此不出现。
+      // 全部挂在本机既有的服务上（ASR 服务工厂与转录弹层同一份；下载管线 / 订阅
+      // 服务 / registry 经 [appDownloadHost] 每次现取）。
+      hostJobsFactory: HostProvided<Future<HostJobManager> Function()>(
+        () async {
+          final HostJobManager jobs = HostJobManager(
+            jobRoot: Directory(
+              EngineStorageArea.hostJobs.pathUnder(databaseDirectory.path),
+            ),
+            // 对端交来的有声书转录：本机有声书库里已有内容相同的音频就不必上传。
+            inputMatcher: HostInputMatcher(
+              candidates: () => hostAudiobookInputCandidates(database),
+              cache: contentHashCache,
+            ),
+            runners: <HostJobRunner>[
+              AsrHostJobRunner(
+                serviceFactory: (AsrAudioProfile profile) =>
+                    createAsrTranscriptionService(audioProfile: profile),
+                resolveVideoPath: _resolveHostVideoPath,
+              ),
+              // 视频日语字幕管线（识别 + AI 校对 + 导出）：识别器挑选、AI 指派、作品
+              // 上下文与专名表都与视频页面板同一份装配；管线缓存与面板共用同一个根，
+              // 同一集从哪条入口跑都续同一份进度。
+              VideoSubtitleHostJobRunner(
+                resolveRecognizer:
+                    (
+                      VideoSubtitleSegmenterMode mode,
+                      MossBackendPreference mossBackend,
+                      VideoSubtitleLanguage language,
+                    ) => resolveAppVideoSubtitleRecognizer(
+                      mode: mode,
+                      mossBackend: mossBackend,
+                      language: language,
+                    ),
+                pipelineJobsRoot: videoSubtitleJobsRootUnder(
+                  await AppPaths.supportRootDirectory(),
+                ),
+                database: () => database,
+                resolveVideoPath: _resolveHostVideoPath,
+                resolveDiscTitlePath: _resolveHostDiscTitlePath,
+                aiSettings: () => prefsRepo,
+                mossStatus: appMossProvisionStatus,
+              ),
+            ],
+          );
+          await jobs.load();
+          return jobs;
+        },
+      ),
+      downloadsFactory: HostProvided<HostDownloadHost Function()>(
+        () => appDownloadHost,
+      ),
+      subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>(
+        () => appDownloadHost.subscriptions,
+      ),
+      // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
+      torrentEngineFactory: HostProvided<HostTorrentEngine Function()>(
+        () => appPeerTorrentEngine,
+      ),
+      // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
+      // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话
+      // （feature `agent`，工具集是本机的操作目录，记账与撤销落本机）。
+      assistantFactory: HostProvided<HostAssistantProvider Function()>(
+        () => createAppAssistantHost(this),
+      ),
+      // 互联共享音乐库（设计 2026-11-23，拍板 design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走，
+      // 不另设开关）：与无头服务端同一个引擎实现。
+      musicLibraryFactory: HostProvided<EngineMusicLibraryHost Function()>(
+        () => EngineMusicLibraryHost(
+          database: () => isDatabaseReady ? database : null,
+          // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
+          // 与本机播放同一个解析器（按来源缓存连接）。
+          networkSource: (MusicTrackRow row) async {
+            final MusicRemoteMediaResolver? resolver = musicRemoteMediaResolver;
+            if (resolver == null) return null;
+            final MusicRemoteStream? s = await resolver.resolve(
+              MusicPlayItem(
+                trackUid: row.trackUid,
+                path: row.path,
+                title: row.title,
+                sourceId: row.sourceId,
+              ),
+            );
+            return s == null
+                ? null
+                : (url: Uri.parse(s.url), headers: s.headers);
+          },
+          // 客户端请这台 host 重新匹配 / 绑定 MV（design-imusic-q9）：host 用自己的 MV 服务对自己的
+          // 文件跑；在线搜索受这台 host 自己的 YouTube 合规门约束。
+          videoMatcher: AppMusicHostVideoMatcher(
+            () => MusicVideoService(database: database),
+            online: () => isYoutubeMusicSourceAvailable,
+          ),
+        ),
+      ),
+      // 对端点名「给这个视频补字幕」：与刮削后自动补同一个服务（运行时随下载管线
+      // 起停，每次现取）。
+      videoSubtitleBackfill: HostProvided<VideoSubtitleBackfillRunner>(
+        (String videoId, {String? language}) => backfillLibraryVideoSubtitle(
           database: database,
           service: _videoSubtitleBackfillService,
           videoId: videoId,
@@ -1253,208 +1281,247 @@ class AppModel
           language: language,
           seriesLanguage: _seriesSubtitleLanguage,
         ),
-    // 引擎按请求实时读的 host 偏好（「允许为对端转码视频」）：给仓库本体而不是
-    // 启动时的快照，用户改完设置不必重启互联服务。
-    prefsStore: () => prefsRepo,
-    // 「互联主机」AI 提供商：已配对设备把补全交给本机，用本机配的提供商执行。
-    aiRelaySettings: () => prefsRepo,
-    // 已配对设备远程更新本机（反馈 Pp8XPyve0N）。同一个实例跨互联服务重启存活：
-    // 在途下载的进度不因用户开关一次互联而丢。
-    hostSelfUpdater: () => hostSelfUpdater,
-    // 标记为「我的设备」的已配对设备跟随本机 Fushi 账户自动登录：对端只交来它自己的
-    // 公钥，由本机账户代绑。
-    // 排行榜服务是 Riverpod 单例（随 Profile 重建），经全局 navigatorKey 的容器现取。
-    // 复习远程刷卡：已配对设备在本机复习上出卡 / 作答（复习模块关着时 SrsAppHost.current 为 null）。
-    srsRemoteStore: () => SrsAppHost.current?.remoteStore,
-    // 已配对设备一轮复习同步跑完问本机加入了没有（BUG-4320）：与本机目录那一轮的闸门同一个判据
-    // （srs_app_runtime.dart `firstSyncConfirmed`）。
-    srsSync2Joined: () => srsSync2MergeConfirmed,
-    leaderboardLinkHost: () => AppLeaderboardLinkHost(
-      enabled: () =>
-          SyncRepository(database).isInterconnectLeaderboardLinkHostEnabled(),
-      // 只认配对审批时选了「这是我的设备」/ 之后手动标记的 peer。
-      isOwnerDevicePeer: (String token) =>
-          SyncRepository(database).isOwnerDevicePeerToken(token),
-      service: () {
-        final BuildContext? context = navigatorKey.currentContext;
-        if (context == null) return null;
-        return ProviderScope.containerOf(
-          context,
-          listen: false,
-        ).read(leaderboardServiceProvider);
-      },
-    ),
-    // 互联「来源共享」：服务器来源与插件包只发给本机主人标过「我的设备」的 peer。
-    sourceShareHost: () => AppInterconnectSourceShareHost(
-      db: database,
-      enabled: () =>
-          SyncRepository(database).isInterconnectSourceShareHostEnabled(),
-      isOwnerDevicePeer: (String token) =>
-          SyncRepository(database).isOwnerDevicePeerToken(token),
-      pluginStores: sourceSharePluginStoresOf,
-    ),
-    // 互联「插件中继」：替没有插件运行时的「我的设备」代跑本机插件。本机自己跑不了插件
-    // （合规门 / 原生库）时不接线；开关与「我的设备」判据同来源共享，按请求现读。
-    pluginRelayHost: () => isMusicPluginSourcesAvailable
-        ? AppMusicPluginRelayHost(
-            manager: () => musicPluginManager,
-            enabled: () =>
-                SyncRepository(database).isInterconnectSourceShareHostEnabled(),
-            isOwnerDevicePeer: (String token) =>
-                SyncRepository(database).isOwnerDevicePeerToken(token),
-            httpClientFactory: createAppHttpClient,
-            sharedItems: () =>
-                SyncRepository(database).getInterconnectSourceShareHostItems(),
-          )
-        : null,
-    libraryServiceFactory: () => LocalLibraryHostService(
-      db: database,
-      dictionaryResourceRoot: dictionaryResourceDirectory,
-      // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
-      // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
-      cleanupBookOnDisk: (EpubBookRow row, String? pairedSrtUid) =>
-          ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-            db: database,
-            appModel: this,
-            row: row,
-            pairedSrtUid: pairedSrtUid,
-          ),
-      packages: SyncAssetPackageService(db: database),
-      scrapeController: () async => videoScrapeControllerResolver?.call(),
-      // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
-      // 宿主，只能经互联读）。
-      onlineMangaReader: InterconnectOnlineMangaHostReader(
-        onlineMangaLibraryService,
       ),
-      // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
-      // GET 时附上本机自己的清单。
-      onlineLibraryParticipant: AppOnlineLibraryParticipant(database),
-      refreshDictionaryCache: () async {
-        // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
-        // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
-        // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
-        // （BUG-1756）。
-        await dictRepo.loadFromDb();
-        await _rebuildDictPathsCacheAsync();
-        dictRepo.clearDictionaryResultsCache();
-      },
-      runExclusive: runExclusiveWithSync,
-      // BUG-2717：对端推来的聚合快照 / 合集清单只和「本地落库步骤」互斥，不排在
-      // 本机整轮自动同步后面（整轮可能是几分钟的云备份，对端 15s 就超时）。本机
-      // 出站同步的聚合 / 合集落库持的是同一把窄锁，见 sync_state_apply_lock.dart。
-      runSyncStateExclusive: runExclusiveWithSyncStateApply,
-      // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
-      // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
-      // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
-      // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
-      // fileName 用作 epubPath 与标题回退）。
-      //
-      // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
-      // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
-      // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
-      importBookFromFile: (File bookFile) async {
-        if (await isMangaPackage(bookFile)) {
-          // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
-          // 去扩展名即身份标题。
-          return importMangaPackageFile(
-            db: database,
-            file: bookFile,
-            title: path.basenameWithoutExtension(bookFile.path),
-          );
-        }
-        return EpubImporter.importFromPath(
-          db: database,
-          filePath: bookFile.path,
-          fileName: path.basename(bookFile.path),
-        );
-      },
-      // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（引擎 importBook 已按内容嗅探分好流）。
-      // 接了它本 host 才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
-      importPdfBookFromFile: (File pdfFile, String title) =>
-          PdfImporter.importFromPath(
-            db: database,
-            filePath: pdfFile.path,
-            fileName: '$title.pdf',
-            title: title,
-          ),
-      // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
-      // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-      // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-      localAudioEntriesProvider: () => localAudioDbsOnThisDevice,
-      localAudioStagingDir: temporaryDirectory,
-      onLocalAudioImported: importSyncedLocalAudioDb,
-      audioDatabaseRoot: Directory(
-        EngineStorageArea.audiobooks.slashJoinedPathUnder(appDirectory.path),
+      // 引擎按请求实时读的 host 偏好（「允许为对端转码视频」）：给仓库本体而不是
+      // 启动时的快照，用户改完设置不必重启互联服务。
+      prefsStore: HostProvided<PrefStore Function()>(() => prefsRepo),
+      // 「互联主机」AI 提供商：已配对设备把补全交给本机，用本机配的提供商执行。
+      aiRelaySettings: HostProvided<AiSettingsSource Function()>(
+        () => prefsRepo,
       ),
-      // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
-      // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
-      // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
-      isProfileTransferEnabled: () =>
-          SyncRepository(database).isInterconnectProfileTransferEnabled(),
-      exportActiveProfileJson: () async {
-        final ProfileRepository repo = interconnectProfileRepository();
-        final int activeId = await repo.getActiveProfileId();
-        if (activeId < 0) {
-          // 没有激活 Profile（理论上 ensureDefaultProfile 之后不该出现）：如实报错，
-          // 别回一份空 JSON 让对端导入出一个空配置。
-          throw StateError('no active profile to export');
-        }
-        return repo.exportProfileToJson(
-          activeId,
-          // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
-          // 免得对端拿到一堆指向不存在目录的字体路径。
-          fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-            appDirectory.path,
-          ),
-        );
-      },
-      // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
-      // 只写 DB 的话 host 书架会一直显示旧名直到重启）。
-      adoptOverrideTitle:
-          ({
-            required String bookKey,
-            required String title,
-            required int updatedAt,
-          }) {
-            final ReaderFushiSource source = ReaderFushiSource.instance;
-            return source.adoptOverrideTitleIfNewer(
-              item: source.overrideTitleMediaItemForBookKey(bookKey),
-              title: title,
-              updatedAt: updatedAt,
-            );
-          },
-      importProfileJson: (String json) async {
-        final ProfileRepository repo = interconnectProfileRepository();
-        try {
-          // 永远 createNew：入站配置不得覆盖本机任何既有 Profile，也不动当前激活的。
-          final int id = await repo.importProfileFromJson(json);
-          final ProfileRow? row = await repo.getProfileById(id);
-          return row?.name ?? 'profile';
-        } on ProfileImportException catch (e) {
-          // wire 层只认 FormatException → 400（见 InterconnectProfileHost 的契约），
-          // 不让 profile 层的异常类型漏进 sync 层。
-          throw FormatException(e.toString());
-        }
-      },
-      // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
-      // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
-      videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage,
-      videoDefaultContentLanguage: () => defaultContentLanguage,
-      // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
-      // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
-      uploadedVideoRoot: Directory(
-        EngineStorageArea.remoteVideos.slashJoinedPathUnder(appDirectory.path),
+      // 已配对设备远程更新本机（反馈 Pp8XPyve0N）。同一个实例跨互联服务重启存活：
+      // 在途下载的进度不因用户开关一次互联而丢。
+      hostSelfUpdater: HostProvided<HostSelfUpdater Function()>(
+        () => hostSelfUpdater,
       ),
-      // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
-      extractVideoCover:
-          ({required String videoPath, required String bookUid}) =>
-              extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-      // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
-      removeLocalAudioEntry: (String contentId) async {
-        if (await removeLocalAudioByContentId(contentId) > 0) {
-          notifyListeners();
-        }
-      },
+      // 标记为「我的设备」的已配对设备跟随本机 Fushi 账户自动登录：对端只交来它自己的
+      // 公钥，由本机账户代绑。
+      // 排行榜服务是 Riverpod 单例（随 Profile 重建），经全局 navigatorKey 的容器现取。
+      // 复习远程刷卡：已配对设备在本机复习上出卡 / 作答（复习模块关着时 SrsAppHost.current 为 null）。
+      srsRemoteStore: HostProvided<SrsRemoteStoreService? Function()>(
+        () => SrsAppHost.current?.remoteStore,
+      ),
+      // 已配对设备一轮复习同步跑完问本机加入了没有（BUG-4320）：与本机目录那一轮的闸门同一个判据
+      // （srs_app_runtime.dart `firstSyncConfirmed`）。
+      srsSync2Joined: HostProvided<bool Function()>(
+        () => srsSync2MergeConfirmed,
+      ),
+      leaderboardLinkHost:
+          HostProvided<InterconnectLeaderboardLinkHost Function()>(
+            () => AppLeaderboardLinkHost(
+              enabled: () => SyncRepository(
+                database,
+              ).isInterconnectLeaderboardLinkHostEnabled(),
+              // 只认配对审批时选了「这是我的设备」/ 之后手动标记的 peer。
+              isOwnerDevicePeer: (String token) =>
+                  SyncRepository(database).isOwnerDevicePeerToken(token),
+              service: () {
+                final BuildContext? context = navigatorKey.currentContext;
+                if (context == null) return null;
+                return ProviderScope.containerOf(
+                  context,
+                  listen: false,
+                ).read(leaderboardServiceProvider);
+              },
+            ),
+          ),
+      // 互联「来源共享」：服务器来源与插件包只发给本机主人标过「我的设备」的 peer。
+      sourceShareHost: HostProvided<InterconnectSourceShareHost Function()>(
+        () => AppInterconnectSourceShareHost(
+          database: () => database,
+          enabled: () =>
+              SyncRepository(database).isInterconnectSourceShareHostEnabled(),
+          isOwnerDevicePeer: (String token) =>
+              SyncRepository(database).isOwnerDevicePeerToken(token),
+          pluginStores: sourceSharePluginStoresOf,
+        ),
+      ),
+      // 互联「插件中继」：替没有插件运行时的「我的设备」代跑本机插件。本机自己跑不了插件
+      // （合规门 / 原生库）时不接线；开关与「我的设备」判据同来源共享，按请求现读。
+      pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
+        () => isMusicPluginSourcesAvailable
+            ? AppMusicPluginRelayHost(
+                manager: () => musicPluginManager,
+                enabled: () => SyncRepository(
+                  database,
+                ).isInterconnectSourceShareHostEnabled(),
+                isOwnerDevicePeer: (String token) =>
+                    SyncRepository(database).isOwnerDevicePeerToken(token),
+                httpClientFactory: createAppHttpClient,
+                sharedItems: () => SyncRepository(
+                  database,
+                ).getInterconnectSourceShareHostItems(),
+              )
+            : null,
+      ),
+      libraryFactory: HostProvided<AppLibraryHost>(
+        AppLibraryHost(
+          // 宿主可以不给的那几样：全是请求到了才读库的闭包，不开库也能构造。钩子表
+          // （`syncServerController.hostSlots` → docs/agent/server-parity-gaps.md）读的就是这一份，
+          // 控制器 start 时原样交给下面的 build，库服务装的与表里列的不会两样。
+          dependencies: LibraryHostDependencies(
+            // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
+            // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
+            pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+              (File pdfFile, String title) => PdfImporter.importFromPath(
+                db: database,
+                filePath: pdfFile.path,
+                fileName: '$title.pdf',
+                title: title,
+              ),
+            ),
+            // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
+            // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
+            bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
+              (EpubBookRow row, String? pairedSrtUid) =>
+                  ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
+                    db: database,
+                    appModel: this,
+                    row: row,
+                    pairedSrtUid: pairedSrtUid,
+                  ),
+            ),
+            // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
+            // 宿主，只能经互联读）。
+            onlineMangaReader: HostProvided<OnlineMangaHostReader>(
+              InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
+            ),
+            // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
+            // GET 时附上本机自己的清单。
+            onlineLibraryParticipant: HostProvided<OnlineLibraryParticipant>(
+              AppOnlineLibraryParticipant(() => database),
+            ),
+          ),
+          build: (LibraryHostDependencies hostDependencies) => LocalLibraryHostService(
+            database: () => database,
+            dictionaryResourceRoot: dictionaryResourceDirectory,
+            hostDependencies: hostDependencies,
+            scrapeController: () async => videoScrapeControllerResolver?.call(),
+            refreshDictionaryCache: () async {
+              // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
+              // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
+              // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
+              // （BUG-1756）。
+              await dictRepo.loadFromDb();
+              await _rebuildDictPathsCacheAsync();
+              dictRepo.clearDictionaryResultsCache();
+            },
+            runExclusive: runExclusiveWithSync,
+            // BUG-2717：对端推来的聚合快照 / 合集清单只和「本地落库步骤」互斥，不排在
+            // 本机整轮自动同步后面（整轮可能是几分钟的云备份，对端 15s 就超时）。本机
+            // 出站同步的聚合 / 合集落库持的是同一把窄锁，见 sync_state_apply_lock.dart。
+            runSyncStateExclusive: runExclusiveWithSyncStateApply,
+            // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
+            // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
+            // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
+            // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
+            // fileName 用作 epubPath 与标题回退）。
+            //
+            // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
+            // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
+            // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
+            importBookFromFile: (File bookFile) async {
+              if (await isMangaPackage(bookFile)) {
+                // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
+                // 去扩展名即身份标题。
+                return importMangaPackageFile(
+                  db: database,
+                  file: bookFile,
+                  title: path.basenameWithoutExtension(bookFile.path),
+                );
+              }
+              return EpubImporter.importFromPath(
+                db: database,
+                filePath: bookFile.path,
+                fileName: path.basename(bookFile.path),
+              );
+            },
+            // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
+            // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
+            // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
+            localAudioEntries: () => localAudioDbsOnThisDevice,
+            localAudioStagingDir: temporaryDirectory,
+            onLocalAudioImported: importSyncedLocalAudioDb,
+            audioDatabaseRoot: Directory(
+              EngineStorageArea.audiobooks.slashJoinedPathUnder(
+                appDirectory.path,
+              ),
+            ),
+            // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
+            // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
+            // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
+            isProfileTransferEnabled: () =>
+                SyncRepository(database).isInterconnectProfileTransferEnabled(),
+            exportActiveProfileJson: () async {
+              final ProfileRepository repo = interconnectProfileRepository();
+              final int activeId = await repo.getActiveProfileId();
+              if (activeId < 0) {
+                // 没有激活 Profile（理论上 ensureDefaultProfile 之后不该出现）：如实报错，
+                // 别回一份空 JSON 让对端导入出一个空配置。
+                throw StateError('no active profile to export');
+              }
+              return repo.exportProfileToJson(
+                activeId,
+                // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
+                // 免得对端拿到一堆指向不存在目录的字体路径。
+                fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+                  appDirectory.path,
+                ),
+              );
+            },
+            // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
+            // 只写 DB 的话 host 书架会一直显示旧名直到重启）。
+            adoptOverrideTitle:
+                ({
+                  required String bookKey,
+                  required String title,
+                  required int updatedAt,
+                }) {
+                  final ReaderFushiSource source = ReaderFushiSource.instance;
+                  return source.adoptOverrideTitleIfNewer(
+                    item: source.overrideTitleMediaItemForBookKey(bookKey),
+                    title: title,
+                    updatedAt: updatedAt,
+                  );
+                },
+            importProfileJson: (String json) async {
+              final ProfileRepository repo = interconnectProfileRepository();
+              try {
+                // 永远 createNew：入站配置不得覆盖本机任何既有 Profile，也不动当前激活的。
+                final int id = await repo.importProfileFromJson(json);
+                final ProfileRow? row = await repo.getProfileById(id);
+                return row?.name ?? 'profile';
+              } on ProfileImportException catch (e) {
+                // wire 层只认 FormatException → 400（见 InterconnectProfileHost 的契约），
+                // 不让 profile 层的异常类型漏进 sync 层。
+                throw FormatException(e.toString());
+              }
+            },
+            // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
+            // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
+            videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage,
+            videoDefaultContentLanguage: () => defaultContentLanguage,
+            // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
+            // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
+            videoCoversDirectory: VideoStorage.coversDir,
+            uploadedVideoRoot: Directory(
+              EngineStorageArea.remoteVideos.slashJoinedPathUnder(
+                appDirectory.path,
+              ),
+            ),
+            // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
+            videoCoverExtractor:
+                ({required String videoPath, required String bookUid}) =>
+                    extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+            // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
+            removeLocalAudioEntry: (String contentId) async {
+              if (await removeLocalAudioByContentId(contentId) > 0) {
+                notifyListeners();
+              }
+            },
+          ).modules,
+        ),
+      ),
     ),
   );
 
@@ -1829,6 +1896,10 @@ class AppModel
       onError: ErrorLogService.instance.log,
     );
     _session = session;
+    // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
+    // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
+    // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
+    if (previous != null) syncServerController.databaseGenerationChanged();
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开
     //   新一轮，只等在跑的一轮收尾；
@@ -14405,7 +14476,6 @@ class AppModel
           : await reader().storeFor(uid, fallbackRolloverHour: () => hour);
       if (store != null) {
         await _writeSrsDayRollover(store, hour);
-        srsCardsAddedNotifier?.call();
         return;
       }
     } catch (e, stack) {
@@ -14425,7 +14495,6 @@ class AppModel
     if (pending is! int || pending < 0) return;
     try {
       await _writeSrsDayRollover(store, pending);
-      srsCardsAddedNotifier?.call();
     } catch (e, stack) {
       ErrorLogService.instance.log('flushPendingDayRollover', e, stack);
     }
@@ -15461,10 +15530,6 @@ class AppModel
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
       );
 
-  /// 制卡 / 改日界写进激活配置的复习后递增 `srsRevisionProvider`（牌组列表与首页复习条的计数随之重读）。
-  /// AppModel 不在 Riverpod 图里，由 main.dart 注入；未注入时不通知。
-  void Function()? srsCardsAddedNotifier;
-
   /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
   /// [HostRemoteMiningTargets]。
   late final HostRemoteMiningTargets hostRemoteMiningTargets =
@@ -15522,7 +15587,6 @@ class AppModel
       return SrsMiningAnkiRepository(
         inner: platformServices.createAnkiRepository(),
         miner: () => _hostReviewMiningMiner(profileUid),
-        onCardsAdded: srsCardsAddedNotifier,
         openNote: (String noteId) async =>
             await SrsAppHost.current?.openNote(noteId) ?? false,
       );

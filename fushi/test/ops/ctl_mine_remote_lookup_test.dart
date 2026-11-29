@@ -21,6 +21,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String kToken = 'ctl-mine-remote-lookup-token';
 const String kHostDict = 'Fushi Smoke Dict';
@@ -118,7 +119,7 @@ void main() {
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_ctl_mine_remote_');
     hostLookup = _HostLookup();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,

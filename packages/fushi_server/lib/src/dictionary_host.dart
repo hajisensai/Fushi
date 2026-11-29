@@ -114,8 +114,6 @@ class ServerDictionaryHost {
         st,
       );
     }
-    // 删 / 覆盖词典目录前释放映射（BUG-1756），与 app 的装配一致。
-    withDictionaryMappingsReleased = FushiDicts.withMappingsReleased;
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();

@@ -242,3 +242,21 @@ Future<void> srsResetParams(
     },
   });
 }
+
+/// [SrsDbStore.resetDeckParams] 的实现：[deckId] 的参数所有者按它当前的算法恢复默认参数，触发基线取所有者此刻的
+/// 有效复习条数（与训练数据同一口径，[srsPrepareOptimization]）。
+Future<void> srsResetDeckParams(SrsDbStore store, String deckId) async {
+  final SrsDeckTree tree = await store.deckTree();
+  if (tree[deckId] == null) throw ArgumentError.value(deckId, 'deckId');
+  final SrsDeckView owner = tree.paramsOwner(deckId);
+  final SrsOptimizationInput? input = await srsPrepareOptimization(
+    store,
+    owner.id,
+  );
+  await srsResetParams(
+    store,
+    owner.id,
+    owner.localAlgorithm,
+    reviewCount: input?.reviewCount ?? 0,
+  );
+}
