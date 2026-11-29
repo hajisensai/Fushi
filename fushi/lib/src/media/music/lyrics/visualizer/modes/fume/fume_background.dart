@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_math.dart';
 
 enum FumeShapeKind { ring, square, cross, spark }
@@ -375,6 +376,8 @@ class FumeBackgroundPainter {
 
   void paint(
     Canvas canvas, {
+    FumeBlurMaskCache? glows,
+    double devicePixelRatio = 1,
     required FumeBackgroundScene scene,
     required Color secondary,
     required Color accent,
@@ -420,7 +423,29 @@ class FumeBackgroundPainter {
           0,
           1,
         );
-        if (glowAlpha > 0.003) {
+        if (glowAlpha > 0.003 && glows != null) {
+          // 光晕：模糊的描边每帧一趟离屏高斯。画成白色遮罩缓存（形状只随随声缩放变，按 1/256 档
+          // 量化——路径本就按 0.1 世界单位缓存），按颜色着色贴回；转角照原变换。
+          final double q = (audioScale * 256).roundToDouble() / 256;
+          final double sigma = 5 * q;
+          final Path glowPath = _pathOf(s, s.size * q);
+          glows.draw(
+            canvas,
+            key:
+                'spark|${s.kind.index}|${(s.size * q).toStringAsFixed(1)}|${s.strokeWidth}|$sigma',
+            bounds: glowPath.getBounds().inflate(s.strokeWidth + sigma * 3.5),
+            screenScale: fumeScreenScaleOf(canvas, devicePixelRatio),
+            color: color.withValues(alpha: glowAlpha),
+            paintMask: (Canvas m) => m.drawPath(
+              glowPath,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = s.strokeWidth
+                ..color = const Color(0xFFFFFFFF)
+                ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma),
+            ),
+          );
+        } else if (glowAlpha > 0.003) {
           canvas.drawPath(
             path,
             Paint()

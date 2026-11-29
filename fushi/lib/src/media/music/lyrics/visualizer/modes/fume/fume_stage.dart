@@ -12,6 +12,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.d
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_article_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_background.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_camera.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_math.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_timeline.dart';
@@ -256,6 +257,13 @@ class _CachedPainter {
 class FumeStage {
   final FumeCameraState cameraState = FumeCameraState();
   final FumeBackgroundPainter _background = FumeBackgroundPainter();
+
+  /// 背景星芒的光晕遮罩（字的辉光 / 投影不走遮罩：字形按设备子像素相位栅格化，缓存的遮罩在
+  /// Impeller 上与原画法对不齐，照原样由 TextPainter 画）。
+  final FumeBlurMaskCache _backgroundGlows = FumeBlurMaskCache(limit: 96);
+
+  /// 画布变换之外还要乘的像素比（设备像素比）。
+  double devicePixelRatio = 1;
   FumeFont _font = FumeFont.standard;
   final Map<String, _CachedPainter> _painters = <String, _CachedPainter>{};
   FumeArticle? _article;
@@ -288,6 +296,7 @@ class FumeStage {
   void dispose() {
     _clearPainters();
     _background.clear();
+    _backgroundGlows.clear();
   }
 
   TextPainter _uniformPainter(FumeBlock b, int lineIndex, FumeUniformStyle s) {
@@ -355,6 +364,8 @@ class FumeStage {
           );
         _background.paint(
           canvas,
+          glows: _backgroundGlows,
+          devicePixelRatio: devicePixelRatio,
           scene: scene.background,
           secondary: scene.secondary,
           accent: scene.accent,
@@ -413,6 +424,8 @@ class FumeStage {
         ..translate(-view.cameraX, -view.cameraY);
       _background.paint(
         canvas,
+        glows: _backgroundGlows,
+        devicePixelRatio: devicePixelRatio,
         scene: scene.background,
         secondary: scene.secondary,
         accent: scene.accent,
@@ -796,20 +809,30 @@ class FumeStage {
 
 /// 舞台画家：只读 [FumeStage]，随 [ticks] 重画。
 class FumePainter extends CustomPainter {
-  FumePainter({required this.stage, required this.scene, required this.ticks})
-    : super(repaint: ticks);
+  FumePainter({
+    required this.stage,
+    required this.scene,
+    required this.ticks,
+    this.devicePixelRatio = 1,
+  }) : super(repaint: ticks);
 
   final FumeStage stage;
   final FumeScene scene;
   final LyricVisualizerTicks ticks;
 
+  /// 设备像素比（背景光晕遮罩按它选分辨率）。
+  final double devicePixelRatio;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    stage.devicePixelRatio = devicePixelRatio;
     stage.paint(canvas, size, scene, ticks.value);
   }
 
   @override
   bool shouldRepaint(covariant FumePainter old) =>
-      !identical(old.scene, scene) || !identical(old.stage, stage);
+      !identical(old.scene, scene) ||
+      !identical(old.stage, stage) ||
+      old.devicePixelRatio != devicePixelRatio;
 }

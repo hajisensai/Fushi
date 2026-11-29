@@ -260,6 +260,7 @@ class _FumeVisualizerState extends State<FumeVisualizer> {
         final Size size = box.biggest;
         if (!size.isFinite || size.isEmpty) return const SizedBox.expand();
         final FumeScene scene = _sceneFor(size);
+        final double dpr = MediaQuery.devicePixelRatioOf(context);
         return LyricVisualizerFrame(
           context: widget.context,
           builder: (BuildContext fc, LyricVisualizerTicks ticks) =>
@@ -270,6 +271,7 @@ class _FumeVisualizerState extends State<FumeVisualizer> {
                     stage: _stage,
                     scene: scene,
                     ticks: ticks,
+                    devicePixelRatio: dpr,
                   ),
                 ),
               ),

@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_director.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_math.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_palette.dart';
@@ -972,30 +973,22 @@ class MachiRenderer {
         MachiV3(-6, 0, 6),
       ]),
     );
+    final double screenDpr = frame.text.devicePixelRatio;
     void streak(MachiV3 src, double widthM, double heightM, Color c, double a) {
+      final double alpha = machiClamp(a, 0, 1);
+      if (alpha <= 0) return;
       final MachiV3 mirror = MachiV3(src.x, -src.y * 0.92, src.z);
       final Offset o = camera.project(mirror);
       final double w = math.max(2, widthM * camera.scale * 0.8);
       final double h = math.max(4, (heightM + src.y * 0.6) * camera.scale);
       final Rect r = Rect.fromCenter(center: o, width: w, height: h);
-      canvas.drawRect(
+      machiPaintStreak(
+        canvas,
         r,
-        Paint()
-          ..blendMode = BlendMode.plus
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            math.max(1, w * 0.08),
-          )
-          ..shader = ui.Gradient.linear(
-            r.topCenter,
-            r.bottomCenter,
-            <Color>[
-              c.withValues(alpha: 0),
-              c.withValues(alpha: machiClamp(a, 0, 1)),
-              c.withValues(alpha: 0),
-            ],
-            const <double>[0, 0.35, 1],
-          ),
+        c,
+        alpha,
+        masks: frame.text.glows,
+        devicePixelRatio: screenDpr,
       );
     }
 
@@ -1015,4 +1008,78 @@ class MachiRenderer {
     }
     canvas.restore();
   }
+}
+
+/// 湿地上的一道倒影光带：竖向渐变（透明 → [alpha] → 透明）的矩形 [r] 按 sigma = max(1, 0.08 宽)
+/// 模糊、加色叠上。带着色器的蒙版模糊在 Impeller 上走整套离屏高斯；给了 [masks] 就按光带宽归一
+/// 成宽 100 的白色遮罩缓存（宽高比与 sigma / 宽在运镜缩放下不变，只在夹到下限时变，按 0.5% / 1%
+/// 档量化），按颜色着色加色贴回；不给时照原样直接画（测试拿它当对照）。归一宽取 100 而不是 1：
+/// 局部 sigma 太小（~0.08）时 Impeller 离屏里的模糊对不上原画法（实测差 60 级）。设备 sigma 不到
+/// 3 像素的细光带也照原样画：遮罩贴回时的双线性重采样在这么窄的模糊上看得出（7 像素宽实测差
+/// 7 级），而这种光带离屏小、原画法本就便宜。
+void machiPaintStreak(
+  Canvas canvas,
+  Rect r,
+  Color color,
+  double alpha, {
+  MachiBlurMaskCache? masks,
+  double devicePixelRatio = 1,
+}) {
+  final double w = r.width;
+  final double h = r.height;
+  final double sigma = math.max(1, w * 0.08);
+  final double screen = machiScreenScaleOf(canvas, devicePixelRatio);
+  if (masks == null || sigma * screen < 3) {
+    canvas.drawRect(
+      r,
+      Paint()
+        ..blendMode = BlendMode.plus
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma)
+        ..shader = ui.Gradient.linear(
+          r.topCenter,
+          r.bottomCenter,
+          <Color>[
+            color.withValues(alpha: 0),
+            color.withValues(alpha: alpha),
+            color.withValues(alpha: 0),
+          ],
+          const <double>[0, 0.35, 1],
+        ),
+    );
+    return;
+  }
+  const double unitW = 100;
+  final double aspect = machiLogStep(h / w, 0.005) * unitW;
+  final double sig = machiLogStep(sigma / w, 0.01) * unitW;
+  canvas.save();
+  canvas.translate(r.left, r.top);
+  canvas.scale(w / unitW);
+  final double pad = sig * 3.5;
+  masks.draw(
+    canvas,
+    key: 'streak|$aspect|$sig',
+    bounds: Rect.fromLTRB(-pad, -pad, unitW + pad, aspect + pad),
+    screenScale: machiScreenScaleOf(canvas, devicePixelRatio),
+    color: color.withValues(alpha: alpha),
+    blendMode: BlendMode.plus,
+    paintMask: (Canvas m) {
+      final Rect unit = Rect.fromLTWH(0, 0, unitW, aspect);
+      m.drawRect(
+        unit,
+        Paint()
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, sig)
+          ..shader = ui.Gradient.linear(
+            unit.topCenter,
+            unit.bottomCenter,
+            const <Color>[
+              Color(0x00FFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0x00FFFFFF),
+            ],
+            const <double>[0, 0.35, 1],
+          ),
+      );
+    },
+  );
+  canvas.restore();
 }

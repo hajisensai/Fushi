@@ -12,6 +12,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
@@ -133,6 +134,13 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   Timer? _hoverHide;
   final FocusNode _focus = FocusNode(debugLabel: 'music_visualizer');
 
+  /// 帧耗时探针（与视频页同一条诊断帧日志）：标签带样式名，日志里能直接看出是哪个样式在
+  /// 切入 / 稳态时卡、卡在 build 还是 raster。诊断关着时 [VideoFrameTimingProbe.start] 直接返回。
+  late VideoFrameTimingProbe _frameProbe;
+
+  static VideoFrameTimingProbe _startFrameProbe(LyricVisualizerMode mode) =>
+      VideoFrameTimingProbe(label: 'music-visualizer:${mode.name}')..start();
+
   LyricVisualizerRuntime _runtimeFor(LyricTimeline t) {
     if (!identical(_runtimeOf, t) || _runtime == null) {
       _runtimeOf = t;
@@ -167,6 +175,10 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void didUpdateWidget(covariant MusicLyricVisualizerView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.mode != widget.mode) {
+      _frameProbe.stop();
+      _frameProbe = _startFrameProbe(widget.mode);
+    }
     if (!identical(oldWidget.aiTheme, widget.aiTheme)) {
       oldWidget.aiTheme?.removeListener(_onAiTheme);
       widget.aiTheme?.addListener(_onAiTheme);
@@ -181,6 +193,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void initState() {
     super.initState();
+    _frameProbe = _startFrameProbe(widget.mode);
     widget.aiTheme?.addListener(_onAiTheme);
     _attachAiTheme();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -190,6 +203,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
 
   @override
   void dispose() {
+    _frameProbe.stop();
     widget.aiTheme?.removeListener(_onAiTheme);
     _hoverHide?.cancel();
     _focus.dispose();

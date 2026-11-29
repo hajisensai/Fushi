@@ -346,6 +346,9 @@ class HanabiScene {
 
   int get builtParagraphs => _rigs.length;
 
+  /// 这一帧画面本身已经做了几件贵事（建段落装配、画字形小图、建片尾卡）；做过就不再预建，见 [_prepareOne]。
+  int _heavyWork = 0;
+
   // ── 调色 ──
 
   HanabiTheme _paperTheme(HanabiFrame f) =>
@@ -401,6 +404,7 @@ class HanabiScene {
   }
 
   _ParagraphRig _buildParagraph(int index, Size size, HanabiFrame f) {
+    _heavyWork++;
     final HanabiParagraph paragraph = program.paragraphs[index];
     final HanabiSettings s = f.settings;
     final double w = size.width;
@@ -941,6 +945,7 @@ class HanabiScene {
   /// 一帧。层级照 folia 运行时：夜空底 → 场景层（各段落场景，含环境层；套随拍推镜与全屏辉光）→ 片尾卡 → 画框。
   void paint(ui.Canvas canvas, Size size, HanabiFrame f) {
     if (_disposed || size.isEmpty) return;
+    _heavyWork = 0;
     final HanabiSettings s = f.settings;
     final double w = size.width;
     final double h = size.height;
@@ -977,7 +982,6 @@ class HanabiScene {
     for (final HanabiLayerFrame l in frames.layers) {
       _rigFor(l.index, size, f);
     }
-    _prepareOne(size, f, active, lyricEnd);
 
     // 场景层录成一张 picture：先原样画，全屏辉光再拿它做亮部提取与模糊叠回去（片尾卡、画框、夜空不进）。
     final ui.PictureRecorder recorder = ui.PictureRecorder();
@@ -1071,9 +1075,11 @@ class HanabiScene {
         1,
       );
     }
+    // 画完再预建：这一帧画面要的东西（新段落、刚出场的字形）已经当场建过时，预建挪到下一帧。
+    if (_heavyWork == 0) _prepareOne(size, f, active, lyricEnd);
   }
 
-  /// 一帧最多做一件贵的事（folia 运行时 renderFrame 的优先级）：画一个马上要出场的镜头的字形 →
+  /// 一帧最多做一件贵的事（folia 运行时 renderFrame 的优先级；画面本身已经做过贵事的帧不调）：画一个马上要出场的镜头的字形 →
   /// 预建下一段 → 预建片尾卡 → 预建上一段。没备好的到出场那一帧照样会补上，只是那一帧更重。
   void _prepareOne(Size size, HanabiFrame f, int active, double? lyricEnd) {
     final double time = f.time;
@@ -1213,7 +1219,7 @@ class HanabiScene {
       }
       final ShotTiming timing = shot.timing;
       final HanabiText? text = shot.text;
-      if (text != null && !text.prepared) text.prepare();
+      if (text != null && text.prepare()) _heavyWork++;
       canvas.save();
       canvas.translate(w / 2, h / 2 + timing.worldY);
       canvas.rotate(-timing.spin);
@@ -1335,6 +1341,7 @@ class HanabiScene {
     if (existing != null && key == _creditsKey) return existing;
     existing?.dispose();
     _creditsKey = key;
+    _heavyWork++;
     return _credits = _CreditsRig(
       size: size,
       start: lyricEnd,

@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_tuning.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -76,6 +77,7 @@ class _CladdaghVisualizerState extends State<CladdaghVisualizer> {
       translationWeight: translationWeight,
     );
     _cache.setStyle(base, lyricWeight, translationWeight);
+    final double dpr = MediaQuery.devicePixelRatioOf(context);
     return LyricVisualizerFrame(
       context: widget.context,
       builder: (BuildContext c, LyricVisualizerTicks ticks) => RepaintBoundary(
@@ -86,6 +88,7 @@ class _CladdaghVisualizerState extends State<CladdaghVisualizer> {
             scene: scene,
             cache: _cache,
             input: widget.context,
+            devicePixelRatio: dpr,
           ),
         ),
       ),
@@ -97,6 +100,10 @@ class _CladdaghVisualizerState extends State<CladdaghVisualizer> {
 /// 每帧只画不排。最近最少使用淘汰，淘汰时释放。
 class CladdaghGlyphCache {
   static const int _limit = 900;
+
+  /// 副歌轴光晕的遮罩（字的辉光 / 离焦模糊不走遮罩：字形按设备子像素相位栅格化，缓存的遮罩
+  /// 在 Impeller 上与原画法对不齐，照原样由 TextPainter 画）。
+  final CladdaghBlurMaskCache _masks = CladdaghBlurMaskCache(limit: 16);
 
   final LinkedHashMap<String, TextPainter> _map =
       LinkedHashMap<String, TextPainter>();
@@ -118,6 +125,9 @@ class CladdaghGlyphCache {
   }
 
   int get length => _map.length;
+
+  /// 遮罩缓存里的遮罩数。
+  int get maskCount => _masks.length;
 
   static double _q(double v, double step) => (v / step).roundToDouble() * step;
 
@@ -184,6 +194,7 @@ class CladdaghGlyphCache {
       p.dispose();
     }
     _map.clear();
+    _masks.clear();
   }
 
   void dispose() => clear();
@@ -195,11 +206,13 @@ class _CladdaghPainter extends CustomPainter {
     required this.scene,
     required this.cache,
     required this.input,
+    required this.devicePixelRatio,
   }) : super(repaint: ticks);
 
   final LyricVisualizerTicks ticks;
   final CladdaghScene scene;
   final CladdaghGlyphCache cache;
+  final double devicePixelRatio;
 
   /// 参数 / 配色变了但时间没走时也要重画。
   final LyricVisualizerContext input;
@@ -211,9 +224,16 @@ class _CladdaghPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final CladdaghAxis? axis = frame.axis;
-    if (axis != null) _paintAxis(canvas, frame.center, axis);
+    if (axis != null) {
+      claddaghPaintAxis(
+        canvas,
+        frame.center,
+        axis,
+        masks: cache._masks,
+        devicePixelRatio: devicePixelRatio,
+      );
+    }
     for (final CladdaghDraw d in frame.glyphs) {
-      final TextPainter p = cache.painterFor(d);
       canvas.save();
       canvas.translate(
         frame.center.dx + d.offset.dx,
@@ -221,6 +241,7 @@ class _CladdaghPainter extends CustomPainter {
       );
       canvas.rotate(d.rotationDeg * math.pi / 180);
       canvas.scale(d.scale);
+      final TextPainter p = cache.painterFor(d);
       p.paint(canvas, Offset(-p.width / 2, -p.height / 2));
       canvas.restore();
     }
@@ -228,22 +249,42 @@ class _CladdaghPainter extends CustomPainter {
   }
 
   /// 两端淡出的短线段（folia：300×4，渐变 transparent → 20% → 80% → transparent）。
-  void _paintAxis(Canvas canvas, Offset center, CladdaghAxis axis) {
-    const double thickness = 4;
-    final double half = axis.length / 2;
-    final Rect rect = Rect.fromLTRB(-half, -thickness / 2, half, thickness / 2);
-    final Color clear = axis.color.withValues(alpha: 0);
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(axis.angleDeg * math.pi / 180);
-    canvas.scale(axis.scaleX, axis.scaleY);
-    if (axis.glowSize > 0 && axis.glowColor.a > 0) {
-      // 副歌光晕：CSS drop-shadow 的模糊半径是两个标准差。
+
+  @override
+  bool shouldRepaint(covariant _CladdaghPainter old) =>
+      old.ticks != ticks ||
+      old.scene != scene ||
+      old.cache != cache ||
+      old.devicePixelRatio != devicePixelRatio ||
+      !identical(old.input, input);
+}
+
+/// 回环的轴（一道两头渐隐的细条）与副歌时的光晕。光晕是带着色器的蒙版模糊，在 Impeller 上每帧
+/// 一趟离屏高斯：给了 [masks] 就画成遮罩缓存着色贴回，不给时照原样直接画（测试拿它当对照）。
+void claddaghPaintAxis(
+  Canvas canvas,
+  Offset center,
+  CladdaghAxis axis, {
+  CladdaghBlurMaskCache? masks,
+  double devicePixelRatio = 1,
+}) {
+  const double thickness = 4;
+  final double half = axis.length / 2;
+  final Rect rect = Rect.fromLTRB(-half, -thickness / 2, half, thickness / 2);
+  final Color clear = axis.color.withValues(alpha: 0);
+  canvas.save();
+  canvas.translate(center.dx, center.dy);
+  canvas.rotate(axis.angleDeg * math.pi / 180);
+  canvas.scale(axis.scaleX, axis.scaleY);
+  if (axis.glowSize > 0 && axis.glowColor.a > 0) {
+    // 副歌光晕：CSS drop-shadow 的模糊半径是两个标准差。
+    final double sigma = axis.glowSize / 2;
+    if (masks == null) {
       final Color glowClear = axis.glowColor.withValues(alpha: 0);
       canvas.drawRect(
         rect,
         Paint()
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, axis.glowSize / 2)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma)
           ..shader = ui.Gradient.linear(
             rect.centerLeft,
             rect.centerRight,
@@ -251,24 +292,43 @@ class _CladdaghPainter extends CustomPainter {
             const <double>[0, 0.2, 0.8, 1],
           ),
       );
-    }
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = ui.Gradient.linear(
-          rect.centerLeft,
-          rect.centerRight,
-          <Color>[clear, axis.color, axis.color, clear],
-          const <double>[0, 0.2, 0.8, 1],
+    } else {
+      // 渐变 × 模糊后的矩形覆盖度：颜色各处相同、只有透明度按 0 → 1 → 1 → 0 走，画成白色遮罩
+      // 缓存按光晕色着色（与变换无关）。
+      masks.draw(
+        canvas,
+        key: 'axis|${axis.length}|$sigma',
+        bounds: rect.inflate(sigma * 3.5),
+        screenScale: claddaghScreenScaleOf(canvas, devicePixelRatio),
+        color: axis.glowColor,
+        paintMask: (Canvas m) => m.drawRect(
+          rect,
+          Paint()
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma)
+            ..shader = ui.Gradient.linear(
+              rect.centerLeft,
+              rect.centerRight,
+              const <Color>[
+                Color(0x00FFFFFF),
+                Color(0xFFFFFFFF),
+                Color(0xFFFFFFFF),
+                Color(0x00FFFFFF),
+              ],
+              const <double>[0, 0.2, 0.8, 1],
+            ),
         ),
-    );
-    canvas.restore();
+      );
+    }
   }
-
-  @override
-  bool shouldRepaint(covariant _CladdaghPainter old) =>
-      old.ticks != ticks ||
-      old.scene != scene ||
-      old.cache != cache ||
-      !identical(old.input, input);
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = ui.Gradient.linear(
+        rect.centerLeft,
+        rect.centerRight,
+        <Color>[clear, axis.color, axis.color, clear],
+        const <double>[0, 0.2, 0.8, 1],
+      ),
+  );
+  canvas.restore();
 }

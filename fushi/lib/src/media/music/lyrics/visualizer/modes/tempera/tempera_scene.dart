@@ -395,13 +395,28 @@ class _ShotView {
   }
 }
 
+/// 一段的场景：各分镜的视图（构图 + 排字）用到时才建，见 [TemperaEngine._shotView]。
 class _SceneView {
-  _SceneView(this.paragraph, this.shots, this.seed, this.screentone);
+  _SceneView(
+    this.paragraph,
+    this.seed,
+    this.screentone,
+    this.keywordsByLine,
+    this.covers,
+  ) : shots = List<_ShotView?>.filled(paragraph.shots.length, null);
 
   final TemperaParagraph paragraph;
-  final List<_ShotView> shots;
   final int seed;
   final TemperaNode? screentone;
+
+  /// 各行逐段的关键字颜色（按源行下标）。
+  final Map<int, List<Color?>> keywordsByLine;
+
+  /// 各分镜的配图落点（与上一张不重样，所以整段按顺序一次定好）。
+  final List<_CoverPlacement?> covers;
+
+  /// 已建好的分镜视图（null = 还没建）。
+  final List<_ShotView?> shots;
 }
 
 class _CreditsItem {
@@ -504,6 +519,9 @@ class TemperaEngine {
   Size _size = Size.zero;
   _Credits? _credits;
   bool _creditsBuilt = false;
+
+  /// 这一帧已经建了几件贵东西（分镜视图 / 片尾卡），见 [_prebuildOne]。
+  int _builds = 0;
   final TemperaInkLayer _ink = TemperaInkLayer();
 
   /// 景深与运镜的混合量：开关切换时 0.6 秒内缓入缓出（folia `depthMix`）。
@@ -557,6 +575,16 @@ class TemperaEngine {
   /// 测试 / 诊断：当前缓存的段落下标。
   Iterable<int> get cachedParagraphs => _scenes.keys;
 
+  /// 测试 / 诊断：已经建好的分镜视图数（各缓存段落合计）。
+  int get builtShots => _scenes.values.fold(
+    0,
+    (int n, _SceneView v) =>
+        n + v.shots.where((_ShotView? s) => s != null).length,
+  );
+
+  /// 测试 / 诊断：片尾卡是否已经建过。
+  bool get creditsBuilt => _creditsBuilt;
+
   // -------------------------------------------------------------------------
   // 构建
   // -------------------------------------------------------------------------
@@ -564,6 +592,7 @@ class TemperaEngine {
   _SceneView _scene(int index) =>
       _scenes.putIfAbsent(index, () => _buildScene(index));
 
+  /// 一段的骨架：网点底纹、关键字颜色和各分镜配图落点（都便宜）；分镜视图留给 [_shotView]。
   _SceneView _buildScene(int index) {
     final TemperaSceneConfig c = _config;
     final TemperaSettings s = c.settings;
@@ -577,7 +606,6 @@ class TemperaEngine {
             0.05,
           )
         : null;
-    final List<_ShotView> shots = <_ShotView>[];
     final LyricVisualizerTheme? theme = c.theme;
     final Map<int, List<Color?>> keywordsByLine = <int, List<Color?>>{
       if (theme != null && theme.hasWordColors)
@@ -588,121 +616,134 @@ class TemperaEngine {
           ),
     };
     final List<LyricVisualizerAssetPlacement> pool = c.layerPoolPlacements;
+    final List<_CoverPlacement?> covers = <_CoverPlacement?>[];
     int previousImage = -1;
     for (int i = 0; i < paragraph.shots.length; i++) {
-      final TemperaShot shot = paragraph.shots[i];
-      final List<List<TemperaSegment>> lines = <List<TemperaSegment>>[];
-      final List<List<Color?>> lineKeywords = <List<Color?>>[];
-      for (final TemperaShotSlice slice in shot.slices) {
-        TemperaCompiledLine? line;
-        for (final TemperaCompiledLine l in paragraph.lines) {
-          if (l.sourceIndex == slice.lineIndex) {
-            line = l;
-            break;
-          }
-        }
-        if (line == null) continue;
-        final int start = slice.segmentStart.clamp(0, line.segments.length);
-        final int end = slice.segmentEnd.clamp(start, line.segments.length);
-        final List<Color?>? kw = keywordsByLine[line.sourceIndex];
-        final List<TemperaSegment> segs = <TemperaSegment>[];
-        final List<Color?> segColors = <Color?>[];
-        for (int k = start; k < end; k++) {
-          if (!temperaIsLayoutSegment(line.segments[k])) continue;
-          segs.add(line.segments[k]);
-          segColors.add(kw?[k]);
-        }
-        if (segs.isNotEmpty) {
-          lines.add(segs);
-          lineKeywords.add(segColors);
-        }
-      }
-      int maxGraphemes = 3;
-      for (final List<TemperaSegment> segs in lines) {
-        maxGraphemes = math.max(
-          maxGraphemes,
-          segs.fold(0, (int n, TemperaSegment seg) => n + seg.graphemes.length),
-        );
-      }
-      final double baseFontSize =
-          math.max(
-            34,
-            math.min(150, (w / math.max(5, maxGraphemes * 1.05)) * 1.5),
-          ) *
-          c.fontScale;
-      final int shotSeed = sceneSeed + i * 97;
-      final List<TemperaBlockItem> items;
-      if (s.showBlocks) {
-        final TemperaComposer composer = TemperaComposer(
-          kind: shot.kind,
-          palette: c.palette,
-          decor: shot.decor,
-          width: w,
-          height: h,
-          seed: shotSeed,
-          showDecor: s.showDecor,
-          flowAngle: shot.flowAngle,
-        );
-        drawTemperaComposition(composer);
-        items = composer.items;
-      } else {
-        items = <TemperaBlockItem>[];
-      }
-      final List<TemperaGlyphPlacement> placements = resolveTemperaLayout(
-        lines: lines,
-        shotKind: shot.kind,
-        width: w,
-        height: h,
-        baseFontSize: baseFontSize,
-        seed: shotSeed,
-        measure: _text.measure,
-        settleStretch: s.settleStretch,
-      );
-      final List<double> depths = temperaGlyphDepths(<double>[
-        for (final TemperaGlyphPlacement p in placements) p.fontSize,
-      ]);
-      double left = double.infinity,
-          right = double.negativeInfinity,
-          reveal = shot.startTime;
-      for (final TemperaGlyphPlacement p in placements) {
-        left = math.min(left, p.x - p.fontSize / 2);
-        right = math.max(right, p.x + p.fontSize / 2);
-      }
-      if (placements.isNotEmpty) {
-        reveal = placements.fold(
-          double.negativeInfinity,
-          (double m, TemperaGlyphPlacement p) => math.max(m, p.settleTime),
-        );
-      }
       final _CoverPlacement? image = _resolveCover(
         s,
-        shotSeed,
+        sceneSeed + i * 97,
         pool,
         previousImage,
       );
       if (image != null) previousImage = image.image;
-      shots.add(
-        _ShotView(
-          shot: shot,
-          blocks: TemperaBlocks(items, w, h, shot.flowAngle),
-          glyphs: <_GlyphView>[
-            for (int g = 0; g < placements.length; g++)
-              _GlyphView(
-                placements[g],
-                depths[g],
-                _keywordOf(lineKeywords, placements[g]),
-              ),
-          ],
-          baseFontSize: baseFontSize,
-          revealDoneTime: reveal,
-          idHash: temperaHashSeed(shot.id),
-          cover: image,
-          textLeft: left.isFinite ? left : 0,
-          textRight: right.isFinite ? right : w,
-        ),
+      covers.add(image);
+    }
+    return _SceneView(paragraph, sceneSeed, screentone, keywordsByLine, covers);
+  }
+
+  /// 第 [i] 个分镜的视图（构图 + 排字，切入时最贵的一块）：画到它、或空闲帧预建时才建。
+  _ShotView _shotView(_SceneView scene, int i) =>
+      scene.shots[i] ?? _buildShot(scene, i);
+
+  _ShotView _buildShot(_SceneView scene, int i) {
+    final TemperaSceneConfig c = _config;
+    final TemperaSettings s = c.settings;
+    final double w = _size.width, h = _size.height;
+    final TemperaParagraph paragraph = scene.paragraph;
+    final TemperaShot shot = paragraph.shots[i];
+    final List<List<TemperaSegment>> lines = <List<TemperaSegment>>[];
+    final List<List<Color?>> lineKeywords = <List<Color?>>[];
+    for (final TemperaShotSlice slice in shot.slices) {
+      TemperaCompiledLine? line;
+      for (final TemperaCompiledLine l in paragraph.lines) {
+        if (l.sourceIndex == slice.lineIndex) {
+          line = l;
+          break;
+        }
+      }
+      if (line == null) continue;
+      final int start = slice.segmentStart.clamp(0, line.segments.length);
+      final int end = slice.segmentEnd.clamp(start, line.segments.length);
+      final List<Color?>? kw = scene.keywordsByLine[line.sourceIndex];
+      final List<TemperaSegment> segs = <TemperaSegment>[];
+      final List<Color?> segColors = <Color?>[];
+      for (int k = start; k < end; k++) {
+        if (!temperaIsLayoutSegment(line.segments[k])) continue;
+        segs.add(line.segments[k]);
+        segColors.add(kw?[k]);
+      }
+      if (segs.isNotEmpty) {
+        lines.add(segs);
+        lineKeywords.add(segColors);
+      }
+    }
+    int maxGraphemes = 3;
+    for (final List<TemperaSegment> segs in lines) {
+      maxGraphemes = math.max(
+        maxGraphemes,
+        segs.fold(0, (int n, TemperaSegment seg) => n + seg.graphemes.length),
       );
     }
-    return _SceneView(paragraph, shots, sceneSeed, screentone);
+    final double baseFontSize =
+        math.max(
+          34,
+          math.min(150, (w / math.max(5, maxGraphemes * 1.05)) * 1.5),
+        ) *
+        c.fontScale;
+    final int shotSeed = scene.seed + i * 97;
+    final List<TemperaBlockItem> items;
+    if (s.showBlocks) {
+      final TemperaComposer composer = TemperaComposer(
+        kind: shot.kind,
+        palette: c.palette,
+        decor: shot.decor,
+        width: w,
+        height: h,
+        seed: shotSeed,
+        showDecor: s.showDecor,
+        flowAngle: shot.flowAngle,
+      );
+      drawTemperaComposition(composer);
+      items = composer.items;
+    } else {
+      items = <TemperaBlockItem>[];
+    }
+    final List<TemperaGlyphPlacement> placements = resolveTemperaLayout(
+      lines: lines,
+      shotKind: shot.kind,
+      width: w,
+      height: h,
+      baseFontSize: baseFontSize,
+      seed: shotSeed,
+      measure: _text.measure,
+      settleStretch: s.settleStretch,
+    );
+    final List<double> depths = temperaGlyphDepths(<double>[
+      for (final TemperaGlyphPlacement p in placements) p.fontSize,
+    ]);
+    double left = double.infinity,
+        right = double.negativeInfinity,
+        reveal = shot.startTime;
+    for (final TemperaGlyphPlacement p in placements) {
+      left = math.min(left, p.x - p.fontSize / 2);
+      right = math.max(right, p.x + p.fontSize / 2);
+    }
+    if (placements.isNotEmpty) {
+      reveal = placements.fold(
+        double.negativeInfinity,
+        (double m, TemperaGlyphPlacement p) => math.max(m, p.settleTime),
+      );
+    }
+    final _CoverPlacement? image = scene.covers[i];
+    _builds++;
+    return scene.shots[i] = _ShotView(
+      shot: shot,
+      blocks: TemperaBlocks(items, w, h, shot.flowAngle),
+      glyphs: <_GlyphView>[
+        for (int g = 0; g < placements.length; g++)
+          _GlyphView(
+            placements[g],
+            depths[g],
+            _keywordOf(lineKeywords, placements[g]),
+          ),
+      ],
+      baseFontSize: baseFontSize,
+      revealDoneTime: reveal,
+      idHash: temperaHashSeed(shot.id),
+      cover: image,
+      textLeft: left.isFinite ? left : 0,
+      textRight: right.isFinite ? right : w,
+    );
   }
 
   static Color? _keywordOf(List<List<Color?>> kw, TemperaGlyphPlacement p) {
@@ -713,17 +754,43 @@ class TemperaEngine {
         : null;
   }
 
+  /// 有没有片尾卡（曲名 / 歌手 / 专辑有一项不空）；便宜，不用先把卡建出来。
+  bool get _hasCredits => <String?>[
+    _config.title,
+    _config.artist,
+    _config.album,
+  ].any((String? v) => (v ?? '').trim().isNotEmpty);
+
+  /// 片尾卡（要画时才建；平时由 [_prebuildOne] 在空闲帧里先建好）。
   _Credits? _creditsPoster() {
     if (_creditsBuilt) return _credits;
     _creditsBuilt = true;
-    final TemperaSceneConfig c = _config;
-    final bool has = <String?>[
-      c.title,
-      c.artist,
-      c.album,
-    ].any((String? v) => (v ?? '').trim().isNotEmpty);
-    if (!has) return null;
-    return _credits = _Credits.build(c, _size, _text);
+    if (!_hasCredits) return null;
+    _builds++;
+    return _credits = _Credits.build(_config, _size, _text);
+  }
+
+  /// 一帧最多建一件贵东西：这一帧画面要的分镜已经建过就不再预建，否则按先后预建一件——
+  /// 当前段的下一个分镜 → 下一段的第一个分镜 → 片尾卡。画到时还没建好的照样当场补上。
+  void _prebuildOne(int index, double time) {
+    if (_builds > 0) return;
+    final List<TemperaParagraph> paragraphs = _config.program.paragraphs;
+    final _SceneView? scene = _scenes[index];
+    if (scene != null) {
+      final int next = temperaActiveShotIndex(scene.paragraph.shots, time) + 1;
+      if (next > 0 && next < scene.shots.length && scene.shots[next] == null) {
+        _buildShot(scene, next);
+        return;
+      }
+    }
+    if (index + 1 < paragraphs.length) {
+      final _SceneView following = _scene(index + 1);
+      if (following.shots.isNotEmpty && following.shots[0] == null) {
+        _buildShot(following, 0);
+        return;
+      }
+    }
+    if (!_creditsBuilt) _creditsPoster();
   }
 
   // -------------------------------------------------------------------------
@@ -740,6 +807,7 @@ class TemperaEngine {
     final TemperaSceneConfig c = _config;
     _text.setFont(c.theme?.fontFamily, c.theme?.fontWeight);
     _stepDepthMix(elapsed);
+    _builds = 0;
     final List<TemperaParagraph> paragraphs = c.program.paragraphs;
     final double w = size.width, h = size.height;
     canvas.save();
@@ -758,7 +826,7 @@ class TemperaEngine {
         time,
         paragraphs.last.endTime,
       );
-      final _Credits? poster = _creditsPoster();
+      final bool hasCredits = _hasCredits;
       (double, double, Color)? wipe;
       for (final int i in <int>[
         index,
@@ -773,7 +841,7 @@ class TemperaEngine {
           outgoing,
           transitionsOn,
         );
-        final double lyricAlpha = i == paragraphs.length - 1 && poster != null
+        final double lyricAlpha = i == paragraphs.length - 1 && hasCredits
             ? credits.lyricAlpha
             : 1;
         final double alpha = tf.alpha * lyricAlpha;
@@ -783,7 +851,8 @@ class TemperaEngine {
         }
       }
       if (wipe != null) _paintWipe(canvas, wipe.$1, wipe.$2, wipe.$3);
-      if (poster != null && credits.active) {
+      final _Credits? poster = credits.active ? _creditsPoster() : null;
+      if (poster != null) {
         poster.paint(
           canvas,
           credits,
@@ -804,6 +873,7 @@ class TemperaEngine {
           ink: c.palette.accent,
         );
       }
+      _prebuildOne(index, time);
     }
     if (c.settings.cornerMarks) _paintCornerMarks(canvas, w, h, c.cornerColor);
     canvas.restore();
@@ -878,12 +948,12 @@ class TemperaEngine {
       }
     }
     final int active = temperaActiveShotIndex(scene.paragraph.shots, time);
-    for (int i = 0; i < scene.shots.length; i++) {
-      final _ShotView view = scene.shots[i];
+    final List<TemperaShot> shots = scene.paragraph.shots;
+    for (int i = 0; i < shots.length; i++) {
       final bool show =
           i == active ||
-          (!_static && i < active && _shotExit(view.shot, time) < 1);
-      if (show) _paintShot(canvas, view, time);
+          (!_static && i < active && _shotExit(shots[i], time) < 1);
+      if (show) _paintShot(canvas, _shotView(scene, i), time);
     }
     if (post) _paintPost(canvas, scene.seed, elapsed);
     if (layer) canvas.restore();

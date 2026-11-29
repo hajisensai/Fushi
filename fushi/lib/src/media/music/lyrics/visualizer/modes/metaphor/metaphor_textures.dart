@@ -29,20 +29,32 @@ double metaphorValueNoise(double x, double y, [int period = 0]) {
   double fy = y - iy;
   fx = fx * fx * (3 - 2 * fx);
   fy = fy * fy * (3 - 2 * fy);
-  double h(double a, double b) {
-    if (period > 0) {
-      a = a % period;
-      b = b % period;
-    }
-    return metaphorHash(a, b);
+  double ax = ix;
+  double ay = iy;
+  double bx = ix + 1;
+  double by = iy + 1;
+  if (period > 0) {
+    ax = ax % period;
+    ay = ay % period;
+    bx = bx % period;
+    by = by % period;
   }
-
-  final double a = h(ix, iy);
-  final double b = h(ix + 1, iy);
-  final double c = h(ix, iy + 1);
-  final double d = h(ix + 1, iy + 1);
-  return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+  final double a = metaphorHash(ax, ay);
+  final double b = metaphorHash(bx, ay);
+  final double c = metaphorHash(ax, by);
+  final double d = metaphorHash(bx, by);
+  return _lerpNoise(a, b, c, d, fx, fy);
 }
+
+/// 值噪声四角的双线性插值（与 folia `vnoise` 同一式子、同一运算次序）。
+double _lerpNoise(
+  double a,
+  double b,
+  double c,
+  double d,
+  double fx,
+  double fy,
+) => (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
 
 /// 世界共用的手抖位移场（folia 图形着色器里的 shake，未乘幅度）。
 (double, double) metaphorShake(double x, double y, double t) {
@@ -102,26 +114,8 @@ class MetaphorTextures {
       _ringStops(),
     ),
     _dotCellImage(),
-    _noiseTile(240, (int x, int y) {
-      // folia 的阈值噪点：(vnoise(frag * 0.45) - 0.5) * 0.16 + (hash(floor(frag * 0.9)) - 0.5) * 0.08，
-      // 归一到 0..1（调用方按 0.24 × 颗粒加上去，再把阈值抬高一半）
-      final double v = metaphorValueNoise(x * 0.45, y * 0.45, 108);
-      final double h = metaphorHash(
-        ((x * 0.9).floor() % 216).toDouble(),
-        ((y * 0.9).floor() % 216).toDouble(),
-      );
-      return (v * 0.16 + h * 0.08) / 0.24;
-    }),
-    _noiseTile(250, (int x, int y) {
-      // 砂纸：细颗粒 + 纸的斑驳，围绕 0.5 的灰（叠加混合时 0.5 不改颜色），按颗粒 2 倍的幅度烤进去
-      final double fine = metaphorHash(
-        (x / 1.4).floorToDouble(),
-        (y / 1.4).floorToDouble(),
-      );
-      final double mottle = metaphorValueNoise(x * 0.12, y * 0.12, 30);
-      final double d = ((fine - 0.5) * 0.22 + (mottle - 0.5) * 0.1) * 2;
-      return (0.5 + d / 2).clamp(0.0, 1.0);
-    }),
+    _grayTile(240, _roughValues(240)),
+    _grayTile(250, _grainValues(250)),
     _speckTile(),
   );
 
@@ -227,29 +221,132 @@ ui.Image _dotCellImage() {
   return image;
 }
 
-/// 灰度小图：按 32 级量化，每级一次 drawRawPoints。
-ui.Image _noiseTile(int side, double Function(int x, int y) value) {
-  const int levels = 32;
-  final List<List<double>> buckets = List<List<double>>.generate(
-    levels,
-    (_) => <double>[],
-  );
+/// 周期 [period] 的值噪声格点散列表：`[j * period + i] = hash(i, j)`。贴图每个像素要四角散列，
+/// 格点却只有 period² 个，先算好查表，结果与逐像素调 [metaphorValueNoise] 逐位相同。
+Float64List _latticeHashes(int period) {
+  final Float64List out = Float64List(period * period);
+  for (int j = 0; j < period; j++) {
+    for (int i = 0; i < period; i++) {
+      out[j * period + i] = metaphorHash(i.toDouble(), j.toDouble());
+    }
+  }
+  return out;
+}
+
+/// 按轴预算的值噪声坐标：格点下标（已按周期折回）与平滑后的小数部分。
+class _NoiseAxis {
+  _NoiseAxis(int side, double scale, int period)
+    : lo = Int32List(side),
+      hi = Int32List(side),
+      f = Float64List(side) {
+    for (int p = 0; p < side; p++) {
+      final double v = p * scale;
+      final double iv = v.floorToDouble();
+      final double t = v - iv;
+      f[p] = t * t * (3 - 2 * t);
+      lo[p] = (iv % period).toInt();
+      hi[p] = ((iv + 1) % period).toInt();
+    }
+  }
+
+  final Int32List lo;
+  final Int32List hi;
+  final Float64List f;
+}
+
+/// 平铺的值噪声：`vnoise(x * scale, y * scale, period)`，逐像素与 [metaphorValueNoise] 相同。
+Float64List _valueNoiseTile(int side, double scale, int period) {
+  final Float64List lattice = _latticeHashes(period);
+  final _NoiseAxis axis = _NoiseAxis(side, scale, period);
+  final Float64List out = Float64List(side * side);
+  for (int y = 0; y < side; y++) {
+    final int row0 = axis.lo[y] * period;
+    final int row1 = axis.hi[y] * period;
+    final double fy = axis.f[y];
+    for (int x = 0; x < side; x++) {
+      final int x0 = axis.lo[x];
+      final int x1 = axis.hi[x];
+      out[y * side + x] = _lerpNoise(
+        lattice[row0 + x0],
+        lattice[row0 + x1],
+        lattice[row1 + x0],
+        lattice[row1 + x1],
+        axis.f[x],
+        fy,
+      );
+    }
+  }
+  return out;
+}
+
+/// 阈值噪点：folia 的 (vnoise(frag * 0.45) - 0.5) * 0.16 + (hash(floor(frag * 0.9)) - 0.5) * 0.08，
+/// 归一到 0..1（调用方按 0.24 × 颗粒加上去，再把阈值抬高一半）。
+Float64List _roughValues(int side) {
+  final Float64List v = _valueNoiseTile(side, 0.45, 108);
+  final Float64List cell = Float64List(side);
+  for (int p = 0; p < side; p++) {
+    cell[p] = ((p * 0.9).floor() % 216).toDouble();
+  }
   for (int y = 0; y < side; y++) {
     for (int x = 0; x < side; x++) {
-      final int level = (value(x, y).clamp(0.0, 1.0) * (levels - 1)).round();
-      buckets[level]
-        ..add(x + 0.5)
-        ..add(y + 0.5);
+      final int i = y * side + x;
+      final double h = metaphorHash(cell[x], cell[y]);
+      v[i] = (v[i] * 0.16 + h * 0.08) / 0.24;
+    }
+  }
+  return v;
+}
+
+/// 砂纸：细颗粒 + 纸的斑驳，围绕 0.5 的灰（叠加混合时 0.5 不改颜色），按颗粒 2 倍的幅度烤进去。
+Float64List _grainValues(int side) {
+  final Float64List mottle = _valueNoiseTile(side, 0.12, 30);
+  final Float64List cell = Float64List(side);
+  for (int p = 0; p < side; p++) {
+    cell[p] = (p / 1.4).floorToDouble();
+  }
+  for (int y = 0; y < side; y++) {
+    for (int x = 0; x < side; x++) {
+      final int i = y * side + x;
+      final double fine = metaphorHash(cell[x], cell[y]);
+      final double d = ((fine - 0.5) * 0.22 + (mottle[i] - 0.5) * 0.1) * 2;
+      mottle[i] = (0.5 + d / 2).clamp(0.0, 1.0);
+    }
+  }
+  return mottle;
+}
+
+/// 灰度小图：按 32 级量化，每级一次 drawRawPoints（[values] 行优先，side × side）。
+ui.Image _grayTile(int side, Float64List values) {
+  const int levels = 32;
+  final Uint8List level = Uint8List(side * side);
+  final Int32List counts = Int32List(levels);
+  for (int i = 0; i < level.length; i++) {
+    final int l = (values[i].clamp(0.0, 1.0) * (levels - 1)).round();
+    level[i] = l;
+    counts[l]++;
+  }
+  final List<Float32List> buckets = <Float32List>[
+    for (int l = 0; l < levels; l++) Float32List(counts[l] * 2),
+  ];
+  final Int32List fill = Int32List(levels);
+  for (int y = 0; y < side; y++) {
+    for (int x = 0; x < side; x++) {
+      final int l = level[y * side + x];
+      final Float32List b = buckets[l];
+      final int k = fill[l];
+      b[k] = x + 0.5;
+      b[k + 1] = y + 0.5;
+      fill[l] = k + 2;
     }
   }
   final ui.PictureRecorder recorder = ui.PictureRecorder();
   final Canvas canvas = Canvas(recorder);
-  for (int level = 0; level < levels; level++) {
-    if (buckets[level].isEmpty) continue;
-    final double g = level / (levels - 1);
+  for (int l = 0; l < levels; l++) {
+    if (counts[l] == 0) continue;
+    final double g = l / (levels - 1);
     canvas.drawRawPoints(
       ui.PointMode.points,
-      Float32List.fromList(buckets[level]),
+      buckets[l],
       Paint()
         ..color = Color.from(alpha: 1, red: g, green: g, blue: g)
         ..strokeWidth = 1
@@ -281,3 +378,11 @@ ui.Image _speckTile() {
   picture.dispose();
   return image;
 }
+
+/// 阈值噪点贴图的逐像素灰度（行优先），测试拿它对照逐像素公式。
+@visibleForTesting
+Float64List debugMetaphorRoughValues(int side) => _roughValues(side);
+
+/// 砂纸贴图的逐像素灰度（行优先），测试拿它对照逐像素公式。
+@visibleForTesting
+Float64List debugMetaphorGrainValues(int side) => _grainValues(side);
