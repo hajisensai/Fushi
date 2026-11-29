@@ -220,10 +220,11 @@ void main() {
       await FushiDicts.withMappingsReleased(() async {
         // 进作用域时已经等过在飞的装载：它的句柄被当场销毁，映射不在了。
         mapped.writeAsBytesSync(bytes);
-        expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
+        expect(FushiDicts.isInitialized, isFalse, reason: '过时的成果没有装回引擎');
       });
       await loading;
-      expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
+      expect(FushiDicts.isInitialized, isFalse);
+      expect(FushiDicts.hasPendingDicts, isFalse);
     });
 
     test('宿主派生 spec 期间发起的装载先等派生落定', () async {
