@@ -1824,10 +1824,6 @@ const Map<String, String> _registered = <String, String>{
       '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
       '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
       '可运行状态；它的调用方是启动流程本身，再抛没有人接',
-  '4|fushi/lib/src/sync/sync_settings_schema/data_root.part.dart|catch 罩住 FushiDicts.withMappingsReleased':
-      '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
-      '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
-      '继续抛会跳过遮罩，留下一个关了库却还在跑的界面',
   '4|packages/fushi_server/lib/src/commands/dict_commands.dart|on ArgumentError 罩住 FushiDicts.probeDictContent':
       '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（开库 / 绑符号抛的 '
       'ArgumentError）= 命令失败：stderr 写与服务端启动同一条 ServerDictionaryEngineLoadError（点名库与'
@@ -1842,7 +1838,7 @@ const Map<String, String> _registered = <String, String>{
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 5;
+const int _registeredCeiling = 4;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
@@ -2272,8 +2268,19 @@ final RegExp _dynamicLibrary = RegExp(
   r'\bDynamicLibrary\s*\.\s*(open|process)\s*\(',
 );
 final RegExp _dynamicLibraryToken = RegExp(r'\bDynamicLibrary\b');
-final RegExp _sendPortToken = RegExp(r'\bSendPort\b');
-final RegExp _sendsMessage = RegExp(r'\.\s*send\s*\(');
+
+/// 句柄归后台 isolate 独占的库（文件 → `类.成员`）：门面上发「要用句柄内容」的命令的
+/// 出口。词典引擎的内容命令（`_ContentCmd`）到了引擎那边先把待装的集合装完
+/// （`local_lookup_single_entry_guard_test.dart` 守着「闸在类型上、只此一处」），门面
+/// 上发它们的就这两个：`_content`（分词 / 匹配长度 / 词频 / 媒体 / 借用作业 / 等装完）
+/// 与 `lookup`（查词走调度器，不经 `_content`）。只读元数据 / 管借用账本的控制命令
+/// （排期、释放映射、目录维护）不让引擎装载，不在这里。
+const Map<String, List<String>> _isolateGates = <String, List<String>>{
+  'packages/fushi_dictionary/lib/src/engine/fushidicts.dart': <String>[
+    'FushiDicts._content',
+    'FushiDicts.lookup',
+  ],
+};
 final RegExp _partOf = RegExp(
   r"^\s*part\s+of\s+'([^']+)'\s*;",
   multiLine: true,
@@ -3378,24 +3385,24 @@ final class _Scan {
           }
         }
       }
-      // 0 级入口之二：句柄归另一个 isolate 持有时，**给它发命令**就是会触发加载的那一步
-      // （调用图在 `SendPort.send` 处断开，装载在对面发生，失败随回信回来）。绑定层里
-      // 握着 SendPort 的类，凡是往端口发消息的成员都算——只算「会触发加载」，不算拿句柄。
-      for (final String f in bindingLayer) {
-        final _Parsed file = parsed[f]!;
-        final Set<String> portHolders = <String>{
-          for (final _Container c in file.containers)
-            if (_sendPortToken.hasMatch(file.code.substring(c.start, c.end)))
-              c.name,
-        };
-        for (final _Unit u in file.units) {
-          if (u.container == null || !portHolders.contains(u.container)) {
-            continue;
+      // 0 级入口之二：句柄归另一个 isolate 持有时，调用图在 `SendPort.send` 处断开——
+      // 装载在对面发生，失败随回信回来。宿主这边「会让对面装载 / 用句柄」的那个发命令
+      // 出口按 [_isolateGates] 点名，只算「会触发加载」，不算拿句柄。
+      for (final MapEntry<String, List<String>> gate in _isolateGates.entries) {
+        if (!bindingLayer.contains(gate.key)) continue;
+        for (final String key in gate.value) {
+          final List<_Unit> hit = <_Unit>[
+            for (final _Unit u in parsed[gate.key]!.units)
+              if (u.key == key) u,
+          ];
+          if (hit.length != 1) {
+            throw StateError(
+              '${gate.key} 里找不到 isolate 命令出口 $key'
+              '（改名 / 挪走了就同步改 _isolateGates）',
+            );
           }
-          if (_sendsMessage.hasMatch(u.text)) {
-            scan.reach.add(u);
-            reachBy[perCrate.length - 1].add(u);
-          }
+          scan.reach.add(hit.single);
+          reachBy[perCrate.length - 1].add(hit.single);
         }
       }
     }

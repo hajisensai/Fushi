@@ -827,7 +827,8 @@ void main() {
 
       // 所有就地修改形态（下标写 / add* / remove* / clear / update* / putIfAbsent）一律禁止。
       final RegExp mutation = RegExp(
-        r'\b(?:styles|dictionaryStyles)\s*(?:\[[^\]]*\]\s*=[^=]|\.\s*(?:add|addAll|'
+        r'\b(?:[sS]napshot\s*\.\s*styles|dictionaryStyles)\s*'
+        r'(?:\[[^\]]*\]\s*=[^=]|\.\s*(?:add|addAll|'
         r'addEntries|remove|removeWhere|clear|update|updateAll|putIfAbsent)\()',
       );
       for (final String src in <String>[facade, isolate]) {

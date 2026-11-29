@@ -277,10 +277,7 @@ void main() {
       find.byKey(const ValueKey<String>('dict-detail-enabled-三省堂国語辞典 第七版')),
     );
     await _settle(tester);
-    expect(
-      model.dictionaries.first.isTermHidden,
-      isTrue,
-    );
+    expect(model.dictionaries.first.isTermHidden, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -527,8 +524,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('dict-batch-disable')));
     await _settle(tester);
     final Map<String, bool> hidden = <String, bool>{
-      for (final Dictionary d in model.termDictionaries)
-        d.name: d.isTermHidden,
+      for (final Dictionary d in model.termDictionaries) d.name: d.isTermHidden,
     };
     expect(hidden, <String, bool>{
       'JMdict': true,
@@ -543,9 +539,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('dict-batch-enable')));
     await _settle(tester);
     expect(
-      model.termDictionaries.where(
-        (Dictionary d) => d.isTermHidden,
-      ),
+      model.termDictionaries.where((Dictionary d) => d.isTermHidden),
       isEmpty,
     );
 

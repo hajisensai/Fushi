@@ -1026,9 +1026,7 @@ class DictionaryRepository {
   /// hidden 切换、类型自愈迁移），少补一个就是一条静默的陈旧结果通路。
   Future<void> persistDictionary(Dictionary dictionary) {
     final Dictionary snapshot = _copyDictionary(dictionary);
-    return _writeMetadata(
-      () => _commitDictionaries(<Dictionary>[snapshot]),
-    );
+    return _writeMetadata(() => _commitDictionaries(<Dictionary>[snapshot]));
   }
 
   /// 批量版 [persistDictionary]：一次缓存替换 + **一次**引擎重载 + 一次缓存失效。
@@ -1037,9 +1035,7 @@ class DictionaryRepository {
     final List<Dictionary> snapshots = dictionaries
         .map(_copyDictionary)
         .toList();
-    return _writeMetadata(
-      () => _commitDictionaries(snapshots),
-    );
+    return _writeMetadata(() => _commitDictionaries(snapshots));
   }
 
   /// Apply startup metadata migrations to the latest committed dictionaries,

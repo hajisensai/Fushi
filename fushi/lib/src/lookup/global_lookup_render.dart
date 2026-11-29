@@ -141,7 +141,10 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs: buildPopupEntriesJs(result, hiddenDictionaries: hiddenDictionaries),
+      entriesJs: buildPopupEntriesJs(
+        result,
+        hiddenDictionaries: hiddenDictionaries,
+      ),
       renderJs: renderJs,
     );
   }
@@ -158,7 +161,8 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs: '$tokenJs${buildPopupEntriesJs(result, hiddenDictionaries: hiddenDictionaries)}',
+      entriesJs:
+          '$tokenJs${buildPopupEntriesJs(result, hiddenDictionaries: hiddenDictionaries)}',
       renderJs: renderJs,
     );
   }

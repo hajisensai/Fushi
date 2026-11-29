@@ -350,7 +350,9 @@ void main() {
       final String source = codeOf(
         File('lib/src/models/app_model.dart').readAsStringSync(),
       );
-      final int classAt = source.indexOf('class AppModel ');
+      final int classAt = source.indexOf(
+        RegExp(r'^class AppModel\b', multiLine: true),
+      );
       final int serviceAt = source.indexOf(
         'class _AppModelRemoteLookupService',
       );

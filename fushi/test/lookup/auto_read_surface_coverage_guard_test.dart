@@ -49,6 +49,13 @@ void main() {
   /// 理由必须说清「为什么这里不该自动出声」，不能只写个文件名或「不需要」——
   /// 只有文件名的白名单过两个月就会退化成「往里塞一行」的橡皮图章。
   const Map<String, String> exemptCallSites = <String, String>{
+    'lib/src/lookup/lookup_match_measure.dart':
+        '只量命中长度（ruby 吸附判定、手柄查词模式算选区右端）：不建弹窗、不记查词历史，'
+        '没有任何呈现给用户的结果，自然也不朗读；真正呈现结果的那次查词由发起它的表面'
+        '自己声明。',
+    '../packages/fushi_engine/lib/sync/lookup_query.dart':
+        '不是查词表面：FushiRemoteLookupService 上「只要完整结果」的简写扩展'
+        '（searchDictionary → lookup），调用它的表面各自声明接不接朗读。',
     'lib/src/models/app_model.dart':
         '三类都不是查词表面：① 启动与切 profile 时的预热（Future.wait 里的 '
         'searchDictionary，没有任何 UI 呈现）；② _searchRemoteDictionary 是 '

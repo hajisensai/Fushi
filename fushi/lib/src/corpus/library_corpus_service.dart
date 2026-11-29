@@ -501,10 +501,13 @@ class LibraryCorpusService {
   }
 
   static Future<LyricTimeline?> _timelineOf(MusicLyricRow row) async {
+    // 读解析器版本是原生调用：原生库加载失败是硬依赖缺失，不是「这一首解析失败」，
+    // 放在下面的兜底之外照常抛。
+    final int parserVersion = FushiLyrics.parserVersion;
     try {
       final LyricTimeline t;
       final Uint8List? cache = row.timelineCache;
-      if (cache != null && row.timelineVersion == FushiLyrics.parserVersion) {
+      if (cache != null && row.timelineVersion == parserVersion) {
         t = decodeLyricTimeline(cache);
       } else {
         // 与歌词服务同一条「落库行 → 时间轴」：插件原始各轨要重新合并，手动指定的 ASS 行按
