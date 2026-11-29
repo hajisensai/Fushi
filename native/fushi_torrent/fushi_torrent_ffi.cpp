@@ -549,6 +549,13 @@ struct ht_session_ctx {
   // 逐条赋值会让后到的空实例（如 Teredo IPv6）把 IPv4 的节点数盖成 0。
   int dht_nodes = -1;
 
+  // BUG-5628：listen_succeeded_alert / listen_failed_alert 收割的监听端点，
+  // (地址文本, socket_type) → 端口。TCP 与 UDP（uTP + DHT 共用）不一定同
+  // 端口：BUG-2023 的 listen-bind 回退补丁在 UDP bind 被拒（Windows UDP
+  // 保留段）时只把 UDP 挪到别的端口、TCP 留原端口。session::listen_port()
+  // 只给 TCP 口，要拿 UDP 口只能从这里查（ht_session_status 的 udp_port）。
+  std::map<std::pair<std::string, int>, int> listen_ports;
+
   // 最近一次 session_stats_alert 的累计收发字节（-1 = 尚未采样过）与采样
   // 时刻；相邻两次采样差分出会话级速率（含协议开销，正是「session 级」
   // 想要的口径）。
@@ -652,6 +659,16 @@ void drain_alerts(ht_session_ctx* ctx) {
   std::vector<lt::alert*> alerts;
   ctx->ses.pop_alerts(&alerts);
   for (const lt::alert* a : alerts) {
+    // BUG-5628：记下每个监听端点的实际端口（TCP / uTP 分开）。
+    if (const auto* ls = lt::alert_cast<lt::listen_succeeded_alert>(a)) {
+      ctx->listen_ports[{ls->address.to_string(), int(ls->socket_type)}] =
+          ls->port;
+      continue;
+    }
+    if (const auto* lf = lt::alert_cast<lt::listen_failed_alert>(a)) {
+      ctx->listen_ports.erase({lf->address.to_string(), int(lf->socket_type)});
+      continue;
+    }
     if (const auto* pf = lt::alert_cast<lt::piece_finished_alert>(a)) {
       if (pf->handle.is_valid()) {
         // 队列满了先丢最旧的，保证「没有消费者」时占用有上限。
@@ -1331,7 +1348,16 @@ HT_EXPORT int ht_connect_peer(void* session, const char* info_hash,
     lt::error_code ec;
     const auto addr = lt::make_address(ip, ec);
     if (ec) return 0;
-    h.connect_peer(lt::tcp::endpoint(addr, std::uint16_t(port)));
+    // BUG-5628：只给 pex_encryption，**不带 pex_utp**。libtorrent 的默认
+    // flags 含 pex_utp，而 update_peer 每次见到 pex_utp 都把该 peer 的
+    // supports_utp 重新置 true —— 这会抵消 connect_failed 里「uTP 连不上
+    // 就退回 TCP」的回退。[port] 是对方的 TCP 监听口；对方 UDP 被挪到别的
+    // 端口时（BUG-2023 回退补丁），调用方每次重复 connect_peer 都把它拉回
+    // 去拨一个不存在的 uTP 端点，超时后进 60 s 起步的重连退避，元数据 /
+    // 下载就卡死。不带 pex_utp 时新 peer 仍默认先试 uTP，但失败后会正常
+    // 落回 TCP，且重复调用不再撤销这次回退。
+    h.connect_peer(lt::tcp::endpoint(addr, std::uint16_t(port)),
+                   lt::peer_source_flags_t{}, lt::pex_encryption);
     return 1;
   } catch (...) {
     return 0;
@@ -2342,7 +2368,23 @@ HT_EXPORT char* ht_session_status(void* session) {
     const lt::settings_pack sp = ctx->ses.get_settings();
     const bool dht_running = ctx->ses.is_dht_running();
     std::string out = "{\"ok\":true";
-    out += ",\"listen_port\":" + std::to_string(int(ctx->ses.listen_port()));
+    const int tcp_port = int(ctx->ses.listen_port());
+    out += ",\"listen_port\":" + std::to_string(tcp_port);
+    // BUG-5628：与 listen_port 同一监听地址上的 UDP（uTP / DHT）端口；
+    // 尚未收到 listen alert 或该地址没有 UDP 监听时为 0。
+    int udp_port = 0;
+    for (const auto& [key, port] : ctx->listen_ports) {
+      if (key.second != int(lt::socket_type_t::tcp) || port != tcp_port) {
+        continue;
+      }
+      const auto it = ctx->listen_ports.find(
+          {key.first, int(lt::socket_type_t::utp)});
+      if (it != ctx->listen_ports.end()) {
+        udp_port = it->second;
+        break;
+      }
+    }
+    out += ",\"udp_port\":" + std::to_string(udp_port);
     out += std::string(",\"dht_running\":") +
            (dht_running ? "true" : "false");
     // DHT 关着时指标不再更新，报 0 而不是残留的旧节点数（-1 仍表示未采样）。
