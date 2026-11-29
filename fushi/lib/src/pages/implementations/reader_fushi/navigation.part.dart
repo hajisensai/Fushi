@@ -1032,6 +1032,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-097: an unresolved internal link (host == kHost) must stay in the
     // reader — never pop a blank OS browser for our virtual fushi.local host.
     if (!ReaderFushiSource.isExternalUrl(url)) return;
+    final Future<void> Function(Uri uri)? testLauncher =
+        ReaderFushiPage.debugLaunchExternalUrl;
+    if (testLauncher != null) {
+      await testLauncher(uri);
+      return;
+    }
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (e, stack) {

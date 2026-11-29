@@ -2052,6 +2052,11 @@ class ReaderFushiPage extends BaseSourcePage {
   /// 60 s tick 就能在 `study_segments` 里读到字数。
   static Future<void> Function()? debugFlushReadingStats;
 
+  /// 集成测试替身（BUG-5635）：非 null 时书内外链交给它、不真拉起外部应用，itest 用它
+  /// 断言「只有带用户激活的点击才交系统打开」。只由集成测试设置，用完置回 null。
+  @visibleForTesting
+  static Future<void> Function(Uri uri)? debugLaunchExternalUrl;
+
   @override
   BaseSourcePageState<ReaderFushiPage> createState() => _ReaderFushiPageState();
 }
