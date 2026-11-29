@@ -313,17 +313,29 @@ void main() {
     );
   });
 
-  test('路径段里的 id 一律 URI 解码（以前 jobs / downloads 的删除漏了解码）', () async {
-    // `DELETE /api/admin/libraries/<id>` 与 `DELETE /api/admin/jobs/<id>` 同一种写法、
-    // 同一个匹配器：带空格的 id 编码后传进来，处理器拿到的是解码后的值。
+  test('路径段的解码按声明：libraries 解码；jobs / downloads 的删除保持存量的不解码', () async {
+    // 路径写法声明在 OpSpec.paths 上、同一个匹配器执行。`DELETE /api/admin/jobs/<id>`
+    // 与 `/downloads/<id>` 的存量行为是原样取路径段（wire 只增不改，声明成
+    // `CtlPathStyle.spanRaw`）；其余带 id 的路由拿到的是解码后的值。
     expect(
       ServerOps.libraryRemove.fillPath(<String, String>{'id': 'my lib'}),
       '/api/admin/libraries/my%20lib',
     );
-    final CtlRoute route = api.routes.firstWhere(
-      (CtlRoute r) =>
-          r.method == 'DELETE' && r.pattern == ServerOps.jobDelete.pattern,
+    CtlRoute routeOf(OpSpec spec) => api.routes.firstWhere(
+      (CtlRoute r) => r.method == spec.method && r.pattern == spec.pattern,
     );
-    expect(route.match('/api/admin/jobs/a%20b'), <String, String>{'id': 'a b'});
+    expect(
+      routeOf(ServerOps.libraryRemove).match('/api/admin/libraries/a%20b'),
+      <String, String>{'id': 'a b'},
+    );
+    for (final (OpSpec spec, String path) in <(OpSpec, String)>[
+      (ServerOps.jobDelete, '/api/admin/jobs/a%20b'),
+      (ServerOps.downloadDelete, '/api/admin/downloads/a%20b'),
+    ]) {
+      expect(spec.paths, CtlPathStyle.spanRaw, reason: spec.id);
+      expect(routeOf(spec).match(path), <String, String>{
+        'id': 'a%20b',
+      }, reason: spec.id);
+    }
   });
 }
