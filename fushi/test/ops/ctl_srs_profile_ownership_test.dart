@@ -60,7 +60,6 @@ List<CtlRoute> _routesFor(SrsDbStore store) => buildSrsCtlRoutesFor(
   SrsCtlDeps(
     store: () async => store,
     gates: OpGates.fake(moduleOn: (ModuleId _) => true),
-    changed: () {},
   ),
 );
 

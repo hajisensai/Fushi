@@ -32,8 +32,8 @@ import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_server/src/server_srs.dart';
 
-/// 服务端的 [SrsCtlHost]：按 `profile` 取那份被提供的库（口径见库注释）；写完把那份发出去
-/// （[ServerSrs.notifyWrite]，与 AnkiConnect / 互联制卡写库后同一条路）。
+/// 服务端的 [SrsCtlHost]：按 `profile` 取那份被提供的库（口径见库注释）。写完不用通知：那份 profile 订着库的
+/// 变更流，自己把它发出去（[ServerSrsProfile]，与 AnkiConnect / 互联制卡 / 远程复习写库后同一条路）。
 SrsCtlHost serverSrsCtlHost(ServerSrs? Function() srs) => SrsCtlHost(
   open: (String? profile) async {
     final ServerSrs? s = srs();
@@ -52,10 +52,6 @@ SrsCtlHost serverSrsCtlHost(ServerSrs? Function() srs) => SrsCtlHost(
     final SrsDbStore? store = prof.store;
     if (store == null) throw _unavailable(s);
     return SrsCtlTarget(store, profile: prof.uid);
-  },
-  changed: (SrsCtlTarget target) {
-    final String? uid = target.profile;
-    if (uid != null) srs()?.notifyWrite(uid);
   },
   // 旧版本保留副本（D32）：服务端的复习库目录 = 数据目录的 support（`srs4.db` / 封存的 `srs.db` 所在）。
   libraryDir: () => srs()?.support.path,

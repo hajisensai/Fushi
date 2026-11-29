@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// Regression guard for BUG-035: a freshly started [FushiSyncServer] serves
 /// `<syncDataDir>/sync-data` as its WebDAV root, and the client's reachability
@@ -37,7 +38,7 @@ void main() {
       );
 
       final String token = FushiSyncServer.generateToken();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0, // ephemeral
         token: token,

@@ -201,6 +201,77 @@ void main() {
     timeout: const Timeout(Duration(minutes: 2)),
   );
 
+  // BUG-5628：上一条用例的镜像——被挪走 UDP 的是**做种端**。做种端 TCP 留在
+  // 请求的端口、uTP 在别的端口；下载端照 LocalSeedRig 的用法每轮
+  // connectPeer(TCP 口)。旧桥 ht_connect_peer 用 libtorrent 默认 flags（含
+  // pex_utp），每次调用都把 peer 的 supports_utp 重新置 true，抵消
+  // 「uTP 连不上退回 TCP」：下载端反复拨不存在的 uTP 端点、超时后进 60 s
+  // 起步的重连退避，元数据永远等不到（本机实测旧桥 150 s 内 0 进展，修复后
+  // 约 5 s 拿到元数据并下完）。Windows CI 上临时端口顺序分配走进 UDP 排除段
+  // 时，upload_off / resume_rejected_progress 等用例的 rig 就落在这种端口上。
+  test(
+    'seeder whose UDP was moved off its TCP port: repeated connectPeer still '
+    'downloads over TCP',
+    () async {
+      if (!Platform.isWindows) {
+        markTestSkipped('WSAEACCES on a TCP-bindable port is a Windows shape');
+        return;
+      }
+      final int? port = await _findUdpRefusedTcpBindablePort();
+      if (port == null) {
+        markTestSkipped(
+          'no loopback port here is TCP-bindable but UDP-refused (WSAEACCES)',
+        );
+        return;
+      }
+
+      final LocalSeedRig rig = await LocalSeedRig.start(
+        engine: engine!,
+        workDir: tempDir,
+        contentBytes: 2 * 1024 * 1024,
+        seederListenInterfaces: '127.0.0.1:$port',
+      );
+      addTearDown(rig.dispose);
+      expect(rig.seederPort, port);
+
+      // 前提：做种端的 UDP 口确实不是 TCP 口（否则本用例测不到要测的形状）。
+      int udpPort = 0;
+      await _pollUntil(
+        () => udpPort > 0,
+        timeout: const Duration(seconds: 10),
+        what: 'the seeder UDP (uTP) port in sessionStatus().udpPort',
+        onTick: () => udpPort = rig.seeder.sessionStatus()?.udpPort ?? 0,
+      );
+      expect(udpPort, isNot(port));
+
+      final EmbeddedTorrentSession? leecher = EmbeddedTorrentSession.open(
+        engine,
+        listenInterfaces: '127.0.0.1:0',
+      );
+      expect(leecher, isNotNull);
+      addTearDown(leecher!.close);
+      final FtAddResult added = leecher.addMagnet(
+        rig.magnetUri,
+        savePath: '${tempDir.path}/dl',
+      );
+      expect(added.ok, isTrue, reason: 'addMagnet: ${added.error}');
+      await _pollUntil(
+        () => leecher.listTorrents().any(
+          (FtTorrentStatus t) => t.id == rig.infoHash && t.isFinished,
+        ),
+        timeout: const Duration(seconds: 30),
+        what:
+            'download from a seeder whose uTP is not on its TCP port while '
+            'connectPeer is repeated (each call re-asserted uTP and undid the '
+            'uTP->TCP fallback, BUG-5628)',
+        onTick: () =>
+            leecher.connectPeer(rig.infoHash, '127.0.0.1', rig.seederPort),
+      );
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test(
     'TCP bind refused with EACCES: session falls back to an OS-assigned port',
     () async {

@@ -1,12 +1,17 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show aacsDecryptionAvailable;
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_stream_relay.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:path/path.dart' as p;
+
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show aacsDecryptionAvailable;
 
 /// Native workers may report late errors after their owning session was closed.
 /// Scrub this capability shape even when its original path is no longer known.
@@ -22,7 +27,7 @@ String redactAacsRelayUrls(String value) => value.replaceAll(
 /// 默认值按同一判据 **fail-closed**：Dart 全局变量带不过 isolate 边界，后台 isolate
 /// 里同样会经 `resolveFfmpegBackend()` 建会话，没人赋值时 iOS 也绝不读取 / 下载
 /// 播放配置。关闭时加密码流报 [BlurayEncryptedStreamException]（接入解密前的行为）。
-bool aacsDecryptionAvailable = !Platform.isIOS;
+// `aacsDecryptionAvailable` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 /// Owns decrypted inputs for one playback or FFmpeg command. Persistent media
 /// identities stay on disk; loopback capabilities are never written to the DB.

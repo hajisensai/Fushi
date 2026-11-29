@@ -4,9 +4,9 @@
 //
 // 1. 活代码里没有旧表名：协议 3 的 `sync2_*` 表名（从内核协议 3 存储层的 `CREATE TABLE` 里取，不手抄）不出现在 Dart
 //    生产代码里。`srs_*` 那九张归 srs_store_ownership_guard_test.dart（只放行主库老形态兼容代码）。
-// 2. 每条命令都登记：Dart 发给内核的每个 `'op': <值>`（字面量，条件表达式两侧都算）都在内核的命令登记表里——`store/gen4/dispatch.rs`
-//    `wiring` 里标成 `Wired` 的，或全局入口 `lib.rs` `dispatch` 的臂；登记成 `Removed` 的新代不再接，Dart 发了就是
-//    回退。规划写的是 `store/ops.rs`，它只在没合入的 `pr/srs-ffi-op-meta` 分支上，集成分支上的登记表就是 `wiring`。
+// 2. 每条命令都登记：Dart 发给内核的每个 `'op': <值>`（字面量，条件表达式两侧都算）都在内核的命令目录里——`store/gen4/op_catalog.rs`
+//    `OP_CATALOG` 里用 `op(..)` 登记（接到新代）的，或全局入口 `lib.rs` `dispatch` 的臂；用 `gone(..)` 登记成 `Removed`
+//    的新代不再接，Dart 发了就是回退。库级命令经生成的 `enum SrsKernelOp` 发（`.wire`），枚举的每个值都要在目录里接到新代。
 //    只看复习内核的调用面（[_srsSurface]），别的子进程 / 插件协议也用 `'op'` 键。
 // 3. 生产代码里没有把目录名当 uid 的读法（设计 §5.1 2026-11-17 修订：位置目录名一律等于**某个** profile uid，但不一定
 //    是本机 profile 的）：凡是从同步位置拿到目录名的文件（列 `fushi-srs` 命名空间、解析互联 host 路径、读
@@ -93,6 +93,38 @@ Map<String, String> _rustArms(String body, int indent) {
   return out;
 }
 
+/// 内核命令目录 `store/gen4/op_catalog.rs` 的 `OP_CATALOG`：命令名 → 去向（`op("x")` 接到新代 = `Wired`，
+/// `gone("x", 原因)` = `Removed`）。目录是命令事实的唯一登记处，`dispatch.rs` 的 `wiring` 只是查它。
+Map<String, String> _opCatalogWiring() {
+  final String src = maskComments(
+    _read('native/fushi_fsrs/src/store/gen4/op_catalog.rs'),
+  );
+  final int from = src.indexOf('pub const OP_CATALOG');
+  expect(from, isNonNegative, reason: 'missing OP_CATALOG');
+  final int end = src.indexOf('\n];', from);
+  expect(end, isNonNegative);
+  return <String, String>{
+    for (final RegExpMatch m in RegExp(
+      r'\b(op|gone)\(\s*"([a-z0-9_]+)"',
+    ).allMatches(src.substring(from, end)))
+      m.group(2)!: m.group(1) == 'op' ? 'Wired' : 'Removed',
+  };
+}
+
+/// 生成的 `enum SrsKernelOp`：Dart 值名 → 线上命令名（`readLib('read_lib'),` / `statsRows('stats_rows', session: …),`）。
+Map<String, String> _kernelOpEnum() {
+  final String src = maskComments(
+    _read('packages/fushi_srs/lib/src/store/srs_kernel_ops.g.dart'),
+  );
+  return <String, String>{
+    for (final RegExpMatch m in RegExp(
+      r"^  ([a-z][A-Za-z0-9]*)\('([a-z0-9_]+)'[,)]",
+      multiLine: true,
+    ).allMatches(src))
+      m.group(1)!: m.group(2)!,
+  };
+}
+
 /// 协议 3 的 `sync2_*` 表名：内核 `store/` 下除新代以外的存储层源码里建的，减去新代自己也建的同名表。
 Set<String> _protocol3Sync2Tables() {
   final RegExp create = RegExp(r'CREATE TABLE (?:IF NOT EXISTS )?([a-z0-9_]+)');
@@ -126,10 +158,17 @@ bool _srsSurface(String rel, String src) =>
 
 /// 值不是字符串字面量的 `'op'`（`<文件>: <值表达式>` → 为什么不归内核登记表管）。修掉 / 不在了就删条目（死条目同样报错）。
 const Map<String, String> _kOpForwarders = <String, String>{
-  // 互联远端复习的 V2 协议（POST /api/srs/remote2/call）：动词由主机 srs_remote_store_routes.dart → service.call
-  // 按自己的路由处理，不直接进内核 dispatch；动词本身是同文件 _read / _write 调用处的字面量。
-  'fushi/lib/src/srs/srs_remote_store_client.dart: op':
-      'remote store V2 verb, routed by the host service, not a kernel command',
+  // 互联远端复习：`op` 是 SrsCollectionOp（集合操作目录），主机按 srs_collection_ops.dart 的处理表路由，
+  // 不直接进内核 dispatch。
+  'fushi/lib/src/srs/srs_remote_store_client.dart: op.wire':
+      'SrsCollectionOp verb, routed by the host collection-op table, not a kernel command',
+  // 下面三处 `op` 的静态类型是 SrsKernelOp：取值只能是枚举里的，枚举整体已核过都在目录里接到新代。
+  'packages/fushi_srs/lib/src/store/srs_core.dart: op.wire':
+      'SrsKernelOp parameter of SrsCore.sync2',
+  'packages/fushi_engine/lib/srs/srs_collection_ops.dart: r.op.wire':
+      'SrsKernelOp field of SrsBrowseRequest',
+  'packages/fushi_engine/lib/srs/srs_remote_store.dart: r.op.wire':
+      'SrsKernelOp field of SrsBrowseRequest',
   // 搜索树 JSON 里属性比较节点（`{'t': 'prop', 'p': …, 'op': <SrsSearchCompare>}`）的比较符，不是命令键。
   'packages/fushi_srs/lib/src/search/search_kernel.dart: compare.name':
       'comparison operator of a search tree node, not a command',
@@ -260,14 +299,8 @@ void main() {
   });
 
   test('Dart 发给内核的每条命令都在登记表里', () {
-    final Map<String, String> wiring = _rustArms(
-      _fnBody(
-        _read('native/fushi_fsrs/src/store/gen4/dispatch.rs'),
-        'pub fn wiring(',
-      ),
-      8,
-    );
-    expect(wiring.length, greaterThan(120), reason: 'wiring 解析不对');
+    final Map<String, String> wiring = _opCatalogWiring();
+    expect(wiring.length, greaterThan(120), reason: 'OP_CATALOG 解析不对');
     // 全局入口（不针对已打开的库）：`ffsrs_call` 的 `dispatch` 与训练入口 `ffsrs_fit`。
     final String lib = _read('native/fushi_fsrs/src/lib.rs');
     final Set<String> global = <String>{
@@ -279,14 +312,35 @@ void main() {
       containsAll(<String>['version', 'gen4_migrate_run', 'evaluate_tss']),
       reason: 'lib.rs 全局入口解析不对',
     );
-    final List<String> offenders = <String>[];
+    // 库级命令走生成的 `enum SrsKernelOp`（目录 → `tool/gen_srs_kernel_ops.sh`）：枚举里的每个值都必须是目录里
+    // 接到新代的命令（生成物与目录逐字节一致由内核测试 `dart_enum_is_current` 核，这里再从 Dart 侧核一次去向）。
+    final Map<String, String> kernelOps = _kernelOpEnum();
+    expect(kernelOps.length, greaterThan(100), reason: 'SrsKernelOp 解析不对');
+    final List<String> offenders = <String>[
+      for (final MapEntry<String, String> e in kernelOps.entries)
+        if (wiring[e.value] != 'Wired')
+          'SrsKernelOp.${e.key} (${e.value}: ${wiring[e.value] ?? 'not registered'})',
+    ];
     final Set<String> forwardersSeen = <String>{};
     int sent = 0;
+    int typed = 0;
     for (final File f in files) {
       final String rel = _rel(f);
       final String src = maskComments(f.readAsStringSync());
       if (!_srsSurface(rel, src)) continue;
       for (final String branch in _opValueBranches(src)) {
+        // `SrsKernelOp.<值>.wire`：值必须在枚举里。经变量转发的（`op.wire`）在 [_kOpForwarders] 逐处写明静态类型。
+        final RegExpMatch? enumConst = RegExp(
+          r'^SrsKernelOp\.([A-Za-z0-9]+)\.wire$',
+        ).firstMatch(branch);
+        if (enumConst != null) {
+          if (kernelOps.containsKey(enumConst.group(1))) {
+            typed++;
+          } else {
+            offenders.add('$rel: $branch (not in SrsKernelOp)');
+          }
+          continue;
+        }
         final String? name = RegExp(
           r'''^['"]([a-z0-9_]+)['"]$''',
         ).firstMatch(branch)?.group(1);
@@ -302,7 +356,7 @@ void main() {
           continue;
         }
         final String? w = wiring[name];
-        if (w == 'Wired,' || global.contains(name)) {
+        if (w == 'Wired' || global.contains(name)) {
           sent++;
           continue;
         }
@@ -311,7 +365,9 @@ void main() {
         );
       }
     }
-    expect(sent, greaterThan(100), reason: '命令字面量解析不对');
+    // 剩下的字面量是全局入口（`ffsrs_call` / 训练 / 迁移 / 保留副本）与少数库级直发。
+    expect(sent, greaterThan(10), reason: '命令字面量解析不对');
+    expect(typed, greaterThan(0), reason: 'SrsKernelOp 发送点解析不对');
     expect(offenders, isEmpty);
     expect(
       _kOpForwarders.keys.where((String k) => !forwardersSeen.contains(k)),

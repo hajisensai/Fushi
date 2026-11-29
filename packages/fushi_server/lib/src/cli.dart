@@ -26,6 +26,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisionin
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
+    show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
@@ -631,14 +633,14 @@ Future<int> _pair(ServerRuntime rt, List<String> rest) async {
         );
         return 64;
       }
-      final int n = await rt.db.revokePairedPeer(rest[1]);
-      await InterconnectOwnerDeviceStore(rt.db).forgetPeer(rest[1]);
+      // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
+      final bool revoked = await revokeInterconnectPairedPeer(rt.db, rest[1]);
       stdout.writeln(
-        n == 0
+        !revoked
             ? tr('没有这个对端', 'No such peer')
             : tr('已吊销 ${rest[1]}', 'Revoked ${rest[1]}'),
       );
-      return n == 0 ? 1 : 0;
+      return revoked ? 0 : 1;
     default:
       stderr.writeln(
         tr(

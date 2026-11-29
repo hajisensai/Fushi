@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(find out/bin -maxdepth 1 -type f -name '*.dll' | wc -l)" -eq 1
-          ! ldd out/bin/libplacebo-*.dll | grep -qi '/mingw64/'
+          ! grep -qi '/mingw64/' < <(ldd out/bin/libplacebo-*.dll)
           objdump -p out/bin/libplacebo-*.dll | grep -E 'pl_d3d11_create|pl_mpv_user_shader_parse|pl_render_image|pl_log_create_'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -53,7 +53,6 @@ class _Ops {
       SrsCtlDeps(
         store: () async => store,
         gates: OpGates.fake(moduleOn: (ModuleId _) => true),
-        changed: () => changed++,
       ),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
@@ -62,7 +61,6 @@ class _Ops {
 
   late final OpCatalog catalog;
   late final OpInvoker invoker;
-  int changed = 0;
 
   Future<(Object?, OpUndoRecord)> run(
     String id,

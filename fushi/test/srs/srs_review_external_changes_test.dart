@@ -12,6 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
@@ -138,14 +139,14 @@ Future<void> _unmount(WidgetTester tester) async {
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(SrsReviewPage)));
 
-/// 同步拉入了变更（与 runtime 的 `bumpPulledRevision` 同一条路径）。
-void _bumpPulled(WidgetTester tester) => SrsRevisionOrigin().bumpPulled(
-  _container(tester).read(srsRevisionProvider.notifier),
-);
+/// 同步拉入了变更（库发的事件，来源 pulled）。
+void _bumpPulled(WidgetTester tester) => _container(tester)
+    .read(srsStoreChangeFeedProvider.notifier)
+    .debugEmit(const SrsStoreChange.everything(SrsChangeOrigin.pulled));
 
 /// 本机别处写入（操作目录 / AI、压在上面的页面）后发的信号。
 void _bumpLocal(WidgetTester tester) =>
-    _container(tester).read(srsRevisionProvider.notifier).state++;
+    _container(tester).read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -531,11 +532,7 @@ void main() {
       );
       unawaited(
         requireSrsCtlStore(
-          SrsCtlDeps(
-            store: () => readSrsStore(failing),
-            moduleEnabled: () => true,
-            changed: () {},
-          ),
+          SrsCtlDeps(store: () => readSrsStore(failing), gates: OpGates.fake()),
         ).then((_) {}, onError: (Object e) => ctlError = e),
       );
       unawaited(

@@ -2,6 +2,7 @@
 // 牌组 / 笔记搜索 / 一条笔记 / 统计只读；冲突中心（被扣住的删除、被覆盖的标志、重复笔记）
 // 调冲突中心页同一组 store 方法。真 SrsDbStore（内存主库 + 临时 srs.db），同步 v2 的两台设备
 // 经内存位置同步。
+import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_gates.dart';
@@ -88,17 +89,13 @@ class _TwoDevices {
   }
 }
 
-List<CtlRoute> _routesFor(
-  SrsDbStore? store, {
-  bool Function()? enabled,
-  void Function()? changed,
-}) => buildSrsCtlRoutesFor(
-  SrsCtlDeps(
-    store: () async => store,
-    gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
-    changed: changed ?? () {},
-  ),
-);
+List<CtlRoute> _routesFor(SrsDbStore? store, {bool Function()? enabled}) =>
+    buildSrsCtlRoutesFor(
+      SrsCtlDeps(
+        store: () async => store,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
+      ),
+    );
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -128,7 +125,6 @@ void main() {
         SrsCtlDeps(
           store: () async => null,
           gates: OpGates.fake(moduleOn: (ModuleId _) => false),
-          changed: () {},
           libraryDir: () {
             dirAsked = true;
             return 'D:/lib';
@@ -264,8 +260,15 @@ void main() {
 
     setUp(() async {
       (db, store) = await openSrsTestStore();
+      // 写后不通知界面：库自己发变更事件（本机写入）。
       changed = 0;
-      routes = _routesFor(store, changed: () => changed++);
+      final StreamSubscription<SrsStoreChange> changes = store.changes.listen((
+        SrsStoreChange c,
+      ) {
+        if (c.needsPush) changed++;
+      });
+      addTearDown(changes.cancel);
+      routes = _routesFor(store);
     });
     tearDown(() => db.close());
 
@@ -318,7 +321,8 @@ void main() {
               ))!
               as Map<String, Object?>;
       expect(r['linkedCards'], 1);
-      expect(changed, 1);
+      await pumpEventQueue();
+      expect(changed, greaterThan(0));
       final SrsNoteView? absorbed = await store.note(other);
       expect(absorbed == null || absorbed.deletedAt != null, isTrue);
       expect((await store.history(keepCard)).effective, hasLength(2));

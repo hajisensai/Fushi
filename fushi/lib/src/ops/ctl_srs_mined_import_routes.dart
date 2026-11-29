@@ -36,7 +36,6 @@ List<CtlRoute> buildSrsMinedImportCtlRoutesFor({
     }
     final SrsMinedHistoryImportResult result =
         await importMinedSentencesIntoSrs(db: database(), store: store);
-    srs.changed();
     return <String, Object?>{
       'imported': result.imported,
       'skipped': result.skipped,

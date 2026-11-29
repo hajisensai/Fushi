@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -33,13 +34,19 @@ void main() {
             createdAt: 1000,
           ),
         );
+    // 写后不通知界面：库自己发变更事件（本机写入）。
     int changed = 0;
+    final StreamSubscription<SrsStoreChange> changes = store.changes.listen((
+      SrsStoreChange c,
+    ) {
+      if (c.needsPush) changed++;
+    });
+    addTearDown(changes.cancel);
     bool enabled = true;
     final CtlRoute route = buildSrsMinedImportCtlRoutesFor(
       srs: SrsCtlDeps(
         store: () async => store,
         gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
-        changed: () => changed++,
       ),
       database: () => db,
     ).single;
@@ -53,12 +60,14 @@ void main() {
     );
 
     expect(() => call(const <String, Object?>{}), _status(400));
+    await pumpEventQueue();
     expect(changed, 0);
     expect(
       await call(const <String, Object?>{'confirm': true}),
       <String, Object?>{'imported': 1, 'skipped': 0},
     );
-    expect(changed, 1);
+    await pumpEventQueue();
+    expect(changed, greaterThan(0));
     expect(
       await call(const <String, Object?>{'confirm': true}),
       <String, Object?>{'imported': 0, 'skipped': 1},

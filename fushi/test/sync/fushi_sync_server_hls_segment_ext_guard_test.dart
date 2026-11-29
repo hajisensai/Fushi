@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// FFmpeg 6.1.6 `hls.c` 的 `allowed_segment_extensions` 默认值（逐字；8.0 相同）。
 const String kFfmpeg61AllowedSegmentExtensions =
@@ -190,7 +191,7 @@ void main() {
       setFfmpegBackendForTesting(_FixedDurationBackend());
       // 测试里没有可 exec 的 ffmpeg，能力位要显式打开才会签发转码 token。
       setTranscodeAvailableForTesting(true);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_hls_ext_srv')
             .path,

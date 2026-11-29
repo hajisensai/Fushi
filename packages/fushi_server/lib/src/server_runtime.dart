@@ -7,6 +7,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -186,7 +187,35 @@ Future<int> _withLockedRuntime(
     config = config.copyWith(adminToken: FushiSyncServer.generateToken());
     await config.save(configFile);
   }
-  installServerHostBindings(config: config, paths: paths, log: log);
+  final EngineHostBindings engineBindings = installServerHostBindings(
+    config: config,
+    paths: paths,
+    log: log,
+  );
+  try {
+    return await _withInstalledRuntime(
+      configFile,
+      config,
+      dataLock,
+      paths,
+      log,
+      body,
+    );
+  } finally {
+    // 这一次运行的引擎装配随运行结束卸下（日志此时已由 runtime.dispose 关掉，
+    // 之后的引擎日志回到 stderr）；同一进程里的下一次运行装它自己的。
+    uninstallEngine(engineBindings);
+  }
+}
+
+Future<int> _withInstalledRuntime(
+  File configFile,
+  ServerConfig config,
+  ServerDataLock dataLock,
+  ServerPaths paths,
+  ServerLog log,
+  Future<int> Function(ServerRuntime rt) body,
+) async {
   // 与 app 侧 `AppModel.initialise()` 对偶：`createAppHttpClient()` 的 auto 模式
   // 要读这份缓存，不 prime 的话服务端只认 HTTP(S)_PROXY 环境变量，系统代理设置
   // 一律看不见（装在有桌面环境的 Linux / macOS 上就会莫名其妙地直连）。

@@ -20,7 +20,6 @@ import 'package:fushi_srs/fushi_srs.dart'
 SrsCtlDeps _deps(Object error) => SrsCtlDeps(
   store: () => Future<SrsDbStore?>.error(error),
   gates: OpGates.fake(moduleOn: (ModuleId _) => true),
-  changed: () {},
 );
 
 Matcher _blocked(String code) => throwsA(
@@ -93,7 +92,6 @@ void main() {
         SrsCtlDeps(
           store: () async => null,
           gates: OpGates.fake(moduleOn: (ModuleId _) => true),
-          changed: () {},
         ),
       ),
       throwsA(
@@ -105,7 +103,6 @@ void main() {
         SrsCtlDeps(
           store: () async => null,
           gates: OpGates.fake(moduleOn: (ModuleId _) => false),
-          changed: () {},
         ),
       ),
       throwsA(

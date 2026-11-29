@@ -27,7 +27,7 @@ class SrsStoreMark {
   });
 
   /// 此刻的库版本（同步读两个计数，不碰盘）。
-  factory SrsStoreMark.of(SrsDbStore store) => SrsStoreMark(
+  factory SrsStoreMark.of(SrsCollection store) => SrsStoreMark(
     cacheGeneration: store.cacheGeneration,
     contentFingerprint: store.contentFingerprint,
   );
@@ -151,7 +151,7 @@ class SrsShownCardStamp {
 /// [stamp] 记下的那一版之后，库里有没有关这张卡显示的变化：卡片行、笔记、笔记类型（模板 / CSS）、
 /// 牌组链的设置与名字。正在复习的牌组 [reviewDeckId] 决定标题与计数上限，一并比。
 Future<bool> srsShownCardStale(
-  SrsDbStore store,
+  SrsCollection store,
   SrsShownCardStamp stamp, {
   required String reviewDeckId,
 }) async {

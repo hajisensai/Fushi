@@ -14,9 +14,9 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-2717：本机当互联 host 时，对端的聚合 PUT / 合集 POST 不得排在本机整轮
 /// 自动同步（`runExclusiveWithSync`）后面；但仍须与本机出站同步的本地落库步骤
@@ -27,15 +27,13 @@ import 'aggregate_host_wire_test_ext.dart';
 
 const Duration _prompt = Duration(seconds: 30);
 
-LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
-    LocalLibraryHostService(
-      db: db,
-      dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
-      refreshDictionaryCache: () async {},
-      runExclusive: runExclusiveWithSync,
-      runSyncStateExclusive: runExclusiveWithSyncStateApply,
-    );
+LocalLibraryHostService _appWiredHost(FushiDatabase db) => partialLibraryHost(
+  database: () => db,
+  dictionaryResourceRoot: Directory.systemTemp,
+  refreshDictionaryCache: () async {},
+  runExclusive: runExclusiveWithSync,
+  runSyncStateExclusive: runExclusiveWithSyncStateApply,
+);
 
 AggregateSnapshot _readingSnapshot(int chars) => AggregateSnapshot(
   readingStats: <ReadingStatRecord>[

@@ -15,8 +15,9 @@
 /// body 结束，否则正被删 / 覆盖的文件又被映射上（HBK-AUDIT-009）。
 library;
 
-/// 在词典文件映射保持释放的作用域里跑 [body]；body 里删 / 覆盖词典文件。
-Future<T> Function<T>(Future<T> Function() body)
-withDictionaryMappingsReleased = _runWithoutDictionaryEngine;
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show withDictionaryMappingsReleased;
 
-Future<T> _runWithoutDictionaryEngine<T>(Future<T> Function() body) => body();
+// `withDictionaryMappingsReleased`：在词典文件映射保持释放的作用域里跑 body；body 里删 / 覆盖词典
+// 文件。读 `EngineHostBindings.withDictionaryMappingsReleased`（宿主经 `installEngine` 装）。
+// `withDictionaryMappingsReleased` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

@@ -275,7 +275,10 @@ void main() {
       File('lib/src/engine_bindings.dart').readAsStringSync(),
     );
     expect(
-      bindings.contains('pdfTextSectionsLoader = loadPdfTextSections;'),
+      RegExp(
+        r'pdfTextSections:\s*const HostProvided<PdfTextSectionsLoader>\(\s*'
+        r'loadPdfTextSections\b',
+      ).hasMatch(bindings),
       isTrue,
       reason: 'app 宿主必须注入 PDF 文本层读取器，否则 PDF 有声书全部未匹配',
     );

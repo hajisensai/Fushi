@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 /// 有声书包端点的导出缓存按内容版本换代（[ExportPackageCache.obtain] 的 `version`，
 /// host 用 [AudiobookContentRevisionHost] 给版本）：
@@ -145,7 +146,7 @@ void main() {
 
     setUp(() async {
       lib = _AudiobookHost(4 * 1024 * 1024);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('ab_srv').path,
         port: 0,
         token: token,
