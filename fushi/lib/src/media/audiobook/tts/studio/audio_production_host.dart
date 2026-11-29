@@ -20,11 +20,8 @@ abstract interface class AudioProductionHost {
   /// 数据根目录（制作台的演出稿 / 声线 / 渲染工作区都在它下面）。
   Directory get databaseDirectory;
 
-  /// 偏好仓库；读之前先看 [isPreferencesReady]（启动早期还没装好）。
+  /// 已装载的偏好仓库（制作台只在初始化完成后的界面里打开；没装载就读抛）。
   PreferencesRepository get prefsRepo;
-
-  /// [prefsRepo] 是否已就绪。
-  bool get isPreferencesReady;
 
   /// 全局有声书会话：重新生成 / 换掉一本书的音轨前要先停掉它。
   AudiobookSession get audiobookSession;

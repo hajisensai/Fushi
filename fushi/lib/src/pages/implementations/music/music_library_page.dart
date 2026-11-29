@@ -533,9 +533,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     unawaited(_reloadServerAlbums());
     unawaited(_reloadOnlineSources());
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
-    if (widget.snapshotLoader == null &&
-        _app.isPreferencesReady &&
-        isMusicPluginSourcesUsable) {
+    if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
       _pluginSub = _app.musicPluginManager.changes.listen(
         (_) => unawaited(_reloadOnlineSources()),
       );
@@ -1585,7 +1583,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   );
 
   Future<void> _reloadOnlineSources() async {
-    if (widget.snapshotLoader != null || !_app.isPreferencesReady) return;
+    if (widget.snapshotLoader != null) return;
     final List<MusicOrderedSource> ordered =
         await loadOrderedMusicOnlineSources(_app);
     if (!mounted) return;
@@ -1694,14 +1692,12 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     return _localSection(context, _section, snap);
   }
 
-  /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。偏好还没装好时
-  /// （与 [_reloadOnlineSources] 同一前提：本页允许先于偏好出现）按自动排。
-  int? _gridFixedColumns(BuildContext context) => _app.isPreferencesReady
-      ? _app.prefsRepo.libraryGridColumns(
-          LibraryGridDomain.music,
-          libraryGridSizeClassOf(context),
-        )
-      : null;
+  /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。
+  int? _gridFixedColumns(BuildContext context) =>
+      _app.prefsRepo.libraryGridColumns(
+        LibraryGridDomain.music,
+        libraryGridSizeClassOf(context),
+      );
 
   /// 写回「每行数量」（null = 自动）。偏好没装好时不给（[_gridColumnsWriter]）。
   void _setGridColumns(int? columns) {
@@ -1715,9 +1711,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     setState(() {});
   }
 
-  /// 网格缩放口的写回：偏好没装好时无处可写，不登记缩放口。
-  ValueChanged<int?>? get _gridColumnsWriter =>
-      _app.isPreferencesReady ? _setGridColumns : null;
+  /// 网格缩放口的写回。
+  ValueChanged<int?> get _gridColumnsWriter => _setGridColumns;
 
   /// 本地（含混排服务器专辑）分区内容。
   Widget _localSection(

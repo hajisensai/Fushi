@@ -10,6 +10,7 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -240,7 +241,20 @@ void main() {
       expect(() => app.prefsRepo, throwsStateError);
       expect(() => app.statDayResetHour, throwsStateError);
       expect(() => app.mineToServerEnabled, throwsStateError);
-      // 装载前的显式判法只在消费方：制卡提示一律弹。
+      // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
+      // 查词样式、音乐音效……拿默认值冒充用户设置是 BUG-207 一类）。
+      expect(() => app.moduleEnabled(ModuleId.video), throwsStateError);
+      expect(() => app.moduleOrder, throwsStateError);
+      expect(() => app.moduleSettingsSlot, throwsStateError);
+      expect(() => app.popupBottomDockedIn(ModuleId.video), throwsStateError);
+      expect(() => app.qbConnectionConfig, throwsStateError);
+      expect(() => app.btSites, throwsStateError);
+      expect(() => app.dictStyleRules, throwsStateError);
+      expect(() => app.effectiveLookupImeLanguage, throwsStateError);
+      expect(() => app.musicAudioEffects, throwsStateError);
+      expect(() => app.musicEqPreset, throwsStateError);
+      // 装载前的显式判法只在生产上真会装载前跑到的消费方（账本 ready-check 登记）：
+      // 制卡提示一律弹。
       expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
       // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
       final PreferencesRepository cold = PreferencesRepository(db);

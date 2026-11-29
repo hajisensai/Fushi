@@ -759,7 +759,6 @@ class SrsAppRuntime {
   }
 
   List<String> _ignoredConflicts() {
-    if (!app.isPreferencesReady) return const <String>[];
     final Object? raw = app.prefsRepo.getPref(kIgnoredProfileConflictsPrefKey);
     return raw is List
         ? <String>[for (final Object? x in raw) '$x']
@@ -808,7 +807,6 @@ class SrsAppRuntime {
             _deferredConflictKey = conflict.ignoreKey;
             return;
           case SrsProfileConflictKeepSeparate():
-            if (!app.isPreferencesReady) return;
             await app.prefsRepo.setPref(
               kIgnoredProfileConflictsPrefKey,
               <String>[..._ignoredConflicts(), conflict.ignoreKey],

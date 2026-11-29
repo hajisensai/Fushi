@@ -109,7 +109,7 @@ void playMusicServerTracks(
   if (tracks.isEmpty) return;
   final AppModel app = _app(context);
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   unawaited(
     app.musicSession.engine.playQueue(
@@ -1635,7 +1635,7 @@ Future<void> _showTrackMenu(
             browser,
             track,
             maxBitrateKbps: musicServerBitrateLimit(
-              app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+              app.prefsRepo.musicServerMaxBitrate,
             ),
           ),
         ),

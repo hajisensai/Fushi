@@ -411,7 +411,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  test('混排开关与码率偏好：读写往返；偏好没装好时不抛', () async {
+  test('混排开关与码率偏好：读写往返；偏好没装载就读抛（不按「没配服务器」算）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
@@ -427,8 +427,8 @@ void main() {
       ..wireDatabaseForTesting(db)
       ..wireMusicPluginManagerForTesting(_noPlugins());
     expect(app.isPreferencesReady, isFalse);
-    expect(await loadMusicServerBrowsers(app), isEmpty);
-    expect(await loadMixedServerAlbums(app), isEmpty);
+    await expectLater(loadMusicServerBrowsers(app), throwsStateError);
+    await expectLater(loadMixedServerAlbums(app), throwsStateError);
   });
 
   test('Apple Music：默认关、storefront 归一化往返；不参与混排', () async {

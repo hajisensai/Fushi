@@ -905,7 +905,7 @@ class WidgetSnapshotSource {
     final ModuleVisibility modules = appModel.moduleVisibility;
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         serverContinueGates(
-          prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+          prefs: appModel.prefsRepo,
           visibility: appModel.moduleVisibility,
         );
     bool hasMedia = false;

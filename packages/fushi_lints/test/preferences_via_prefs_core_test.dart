@@ -176,6 +176,39 @@ void f(PrefsCore core) {
               t.lintAt(src, 'seedRows', occurrence: 1),
             ]);
           },
+      'readyCheck_appModelGetters_reported':
+          (PreferencesViaPrefsCoreTest t) async {
+            // 「偏好还没装载就走另一条路」的分支点按解析出的 AppModel getter 认：
+            // 三元默认值、短路门、Riverpod select 里的判断、prefsCoreOrNull 都算。
+            t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+            const String src = '''
+import 'package:test/src/models/app_model.dart';
+
+int f(AppModel app) {
+  final int a = app.isPreferencesReady ? app.value : 0;
+  if (!app.isPreferencesReady) return 0;
+  final Object? core = app.prefsCoreOrNull;
+  return a + (core == null ? 0 : 1);
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'isPreferencesReady', occurrence: 0),
+              t.lintAt(src, 'isPreferencesReady', occurrence: 1),
+              t.lintAt(src, 'prefsCoreOrNull'),
+            ]);
+          },
+      'readyCheck_sameNamedElsewhere_clean':
+          (PreferencesViaPrefsCoreTest t) async {
+            // 别的类上同名的 getter（数据库的 prefsCoreOrNull 等）不是 AppModel 的分支点。
+            await t.assertNoDiagnostics('''
+class Other {
+  bool get isPreferencesReady => true;
+  Object? get prefsCoreOrNull => null;
+}
+
+bool f(Other o) => o.isPreferencesReady && o.prefsCoreOrNull != null;
+''');
+          },
       'mergeIntoFixed_clean': (PreferencesViaPrefsCoreTest t) async {
         await t.assertNoDiagnostics('''
 import 'package:fushi_core/src/prefs/prefs_core.dart';
@@ -299,6 +332,15 @@ class FushiDatabase {
   List<TableInfo> get allTables => <TableInfo>[preferences, profiles];
   Future<void> batch(void Function(Batch b) f) async {}
   TableInfo delete(TableInfo t) => t;
+}
+''';
+
+/// `AppModel` 的最小替身：类名与声明路径（`src/models/app_model.dart`）和真的一致。
+const String _appModel = '''
+class AppModel {
+  bool get isPreferencesReady => true;
+  Object? get prefsCoreOrNull => null;
+  int get value => 1;
 }
 ''';
 

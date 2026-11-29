@@ -252,13 +252,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 点开**不改偏好**：用户是想看一眼这次被藏了什么，不是想永久关掉过滤。
   bool _revealHidden = false;
 
-  /// 偏好未就绪（无 ProviderScope 的纯布局测试 / 早一帧打开）时用默认值，
-  /// 且不写盘。三个偏好的默认值只在 [PreferencesRepository] 一处定义。
-  PreferencesRepository? get _prefs {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isPreferencesReady) return null;
-    return appModel.prefsRepo;
-  }
+  /// 没有 ProviderScope（纯布局测试）时没有 AppModel，用默认值且不写盘。三个偏好的默认值
+  /// 只在 [PreferencesRepository] 一处定义。有 AppModel 时偏好已装载（本页只在初始化完成后
+  /// 的界面里出现），没装载就读抛。
+  PreferencesRepository? get _prefs => _appModel?.prefsRepo;
 
   bool get _hideZeroSeeders => _prefs?.discoveryHideZeroSeeders ?? true;
 

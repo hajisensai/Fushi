@@ -338,7 +338,7 @@ class _VideoExternalProviderSettingsSectionState
     final AppModel? appModel = injected == null ? ref.read(appProvider) : null;
     final VideoExternalSettingsStore? store =
         injected ??
-        (appModel!.isPreferencesReady && appModel.isDatabaseReady
+        (appModel!.isDatabaseReady
             ? AppVideoExternalSettingsStore(appModel)
             : null);
     if (store == null) {

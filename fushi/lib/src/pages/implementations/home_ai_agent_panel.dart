@@ -47,7 +47,6 @@ final Provider<bool> homeAiAgentWidgetAvailableProvider = Provider<bool>((
   Ref ref,
 ) {
   final AppModel app = ref.watch(appProvider);
-  if (!app.isPreferencesReady) return false;
   return resolveHomeAiAgentWidgetAvailable(
     moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
   );
@@ -64,7 +63,6 @@ bool resolveHomeAiAgentAutoDefault({
 /// [resolveHomeAiAgentAutoDefault] 的 Riverpod 装配。
 final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
   final AppModel app = ref.watch(appProvider);
-  if (!app.isPreferencesReady) return false;
   return resolveHomeAiAgentAutoDefault(
     moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
     hasProvider: resolveAiAgentProvider(app.prefsRepo) != null,

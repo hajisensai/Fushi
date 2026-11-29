@@ -534,7 +534,6 @@ class _MangaAudioPackageImportPageState
   }
 
   Set<String> _availableVoices() {
-    if (!widget.appModel.isPreferencesReady) return const <String>{};
     return <String>{
       for (final TtsVoicePreset v in ttsProductionPresets(
         TtsServices.of(widget.appModel.prefsRepo),

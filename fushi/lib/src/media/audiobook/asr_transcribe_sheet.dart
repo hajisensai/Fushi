@@ -141,10 +141,8 @@ Future<String?> showAsrTranscribeSheet({
               hashCache: appModel.contentHashCache,
             ));
   // 云端转录 / AI 校对：提供商按 AI 设置里的功能指派现取（见 asr_ai_hosts.dart）。
-  // 没有 app 模型或偏好仓库还没就绪（测试宿主 / 启动早期）就两样都不提供。
-  final AppModel? model = appModel != null && appModel.isPreferencesReady
-      ? appModel
-      : null;
+  // 没有 app 模型（调用方注入了两样服务的宿主）就两样都不提供；有就读它已装载的偏好。
+  final AppModel? model = appModel;
   final AsrTranscriptionService Function()? cloud =
       cloudService ??
       (model == null

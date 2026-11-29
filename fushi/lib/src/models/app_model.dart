@@ -746,8 +746,9 @@ final appProvider = ChangeNotifierProvider<AppModel>((ref) {
   return AppModel(ref.read(platformServicesProvider));
 });
 
-/// [sectionTabOrderAppFallback] 的应用实现：有 ProviderScope 且偏好已装载时读写
-/// 偏好；没有 ProviderScope（启动早期 / 裸组件）或偏好未装载时返回 null。
+/// [sectionTabOrderAppFallback] 的应用实现：有 ProviderScope 时读写偏好（二级页签只在
+/// 初始化完成后的界面里出现，偏好此时已装载，没装载就读抛）；没有 ProviderScope（裸组件）
+/// 时返回 null。
 SectionTabOrderStore? _appSectionTabOrderStore(BuildContext context) {
   final bool hasScope =
       context
@@ -760,7 +761,6 @@ SectionTabOrderStore? _appSectionTabOrderStore(BuildContext context) {
     context,
     listen: false,
   ).read(appProvider);
-  if (!app.isPreferencesReady) return null;
   return PrefsSectionTabOrderStore(app.prefsRepo);
 }
 
@@ -2281,7 +2281,6 @@ class AppModel
       _prefsRepo ??
       (throw StateError('偏好还没装载：装载前会跑的代码先判 AppModel.isPreferencesReady'));
 
-  @override
   @nonVirtual
   bool get isPreferencesReady => _prefsRepo != null;
 
@@ -2843,7 +2842,7 @@ class AppModel
     _processLifetime,
     () => AppleMusicAccount(
       bridge: createAppleMusicBridge,
-      connected: () => isPreferencesReady && prefsRepo.musicAppleMusicConnected,
+      connected: () => prefsRepo.musicAppleMusicConnected,
       setConnected: (bool v) => prefsRepo.setMusicAppleMusicConnected(v),
     ),
   );
@@ -2949,9 +2948,7 @@ class AppModel
     if (isMusicPluginSourcesUsable) {
       musicPluginPlaybackHost = MusicPluginPlaybackHost(
         manager: () => musicPluginManager,
-        quality: (String path) => isPreferencesReady
-            ? musicPluginQualityFor(path)
-            : MusicPluginQuality.high,
+        quality: musicPluginQualityFor,
       );
     }
     // 网络音乐来源（SFTP / WebDAV / AList）的曲目同样在打开时取流；解析器按来源缓存在
@@ -2965,9 +2962,8 @@ class AppModel
         InterconnectMusicHosts.instance ??= InterconnectMusicHosts(
           () => SyncRepository(database),
           // 与服务器曲库同一个「码率上限」设置：设了就请 host 转码（design-imusic-q6）。
-          maxBitrateKbps: () => musicServerBitrateLimit(
-            isPreferencesReady ? prefsRepo.musicServerMaxBitrate : 0,
-          ),
+          maxBitrateKbps: () =>
+              musicServerBitrateLimit(prefsRepo.musicServerMaxBitrate),
         );
     musicFushiHostTrackOpener ??= musicHosts.openTrackPath;
     // 服务器曲目没随播放项带来的响度（音乐库 / 歌单还原的、Jellyfin 的专辑增益）起播时补查。
@@ -3004,17 +3000,15 @@ class AppModel
       audiobook: audiobookSession,
       database: () => isDatabaseReady ? database : null,
       showMediaNotification: () => showMediaNotification,
-      // NSFW 专辑的封面不进系统媒体控件 / 锁屏；偏好未就绪时按开关默认（开）处理。
+      // NSFW 专辑的封面不进系统媒体控件 / 锁屏。
       // 从 AppModel 自身派生：它转发当前偏好仓库的每次变化（换档案换仓库也跟得上），
       // 开关值真的变了才通知会话重发媒体卡（HBK-AUDIT-217）。
       watchNsfw: watchMediaNsfwSnapshot,
       blurNsfwCovers: DerivedValueListenable<bool>(
         this,
-        () => !isPreferencesReady || prefsRepo.blurNsfwCovers,
+        () => prefsRepo.blurNsfwCovers,
       ),
-      resumeMode: () => isPreferencesReady
-          ? prefsRepo.musicResumeMode
-          : MusicResumeMode.longTracks,
+      resumeMode: () => prefsRepo.musicResumeMode,
       // 歌曲收藏 = 平台账号的「喜欢」（插件 `like`）：首次被问到才拉喜欢集合。
       favorites: _musicFavorites = isMusicPluginSourcesUsable
           ? MusicPluginFavorites(
@@ -3026,7 +3020,6 @@ class AppModel
       // Apple Music 整曲的「喜欢」= Apple Music 评分（要已连接账号）；iOS 上同样可用。
       appleMusicFavorites: AppleMusicFavorites(
         available: () =>
-            isPreferencesReady &&
             prefsRepo.musicAppleMusicEnabled &&
             appleMusicAccount.canPlayFullTracks,
         client: () => _appleMusicRatingsClient ??= AppleMusicPersonalClient(
@@ -3498,15 +3491,12 @@ class AppModel
 
   /// 音效设置（偏好 → 值对象；库没开时为默认 = 关）。
   @override
-  MusicAudioEffects get musicAudioEffects => isPreferencesReady
-      ? readMusicAudioEffectsPrefs(prefsRepo)
-      : const MusicAudioEffects();
+  MusicAudioEffects get musicAudioEffects =>
+      readMusicAudioEffectsPrefs(prefsRepo);
 
   /// 当前显示的均衡预设（存的预设 + 当前增益，见 [MusicEqPreset.resolve]）。
   @override
-  MusicEqPreset get musicEqPreset => isPreferencesReady
-      ? readMusicEqPresetPref(prefsRepo)
-      : MusicEqPreset.flat;
+  MusicEqPreset get musicEqPreset => readMusicEqPresetPref(prefsRepo);
 
   /// 写音效设置（只写变了的偏好），然后重新下发到引擎。[preset] 给了就一并记下（选预设 /
   /// 手动拖推子落到自定义 / 复位回平直）。
@@ -8229,7 +8219,7 @@ class AppModel
   /// [gatedAutomaticSubtitleAligner]）。
   late final AutomaticSubtitleAligner alignDownloadedSubtitle =
       gatedAutomaticSubtitleAligner(
-        () => isPreferencesReady && prefsRepo.subtitleReferenceSyncEnabled,
+        () => prefsRepo.subtitleReferenceSyncEnabled,
       );
 
   /// 视频条目自动刮削开关（落 Drift preferences，默认开）。
@@ -8571,17 +8561,9 @@ class AppModel
     return code.isEmpty ? null : code;
   }
 
-  /// qBittorrent WebUI 连接配置（番剧下载）；null = 未配置未启用。
-  ///
-  /// prefs 还没接上时返回 null 而不是让 [prefsRepo] 的 `!` 抛：本 getter 的契约本来
-  /// 就是「null = 未配置」，而「还没读到偏好」正是未配置的一种。判据必须放在这一层
-  /// 而不是调用方（如 `torrentBackendReady`）——**覆盖了本 getter 的子类根本不经
-  /// prefs**，在调用方判会把它们一起误判成未就绪（实测打翻 6 条下载弹窗用例）。
-  ///
-  /// 起因：下载弹窗的批量多选把 `torrentBackendReady` 拉上了 **build 路径**（每个
-  /// 任务条目算一次 pauseCapable），build 里抛异常等于整块界面炸掉。
-  QbConnectionConfig? get qbConnectionConfig =>
-      isPreferencesReady ? prefsRepo.qbConnectionConfig : null;
+  /// qBittorrent WebUI 连接配置（番剧下载）；null = 未配置未启用。没装载就读抛：下载弹窗
+  /// 只在初始化完成后的界面里出现，那时偏好已装载（「还没读到偏好」不是「未配置」）。
+  QbConnectionConfig? get qbConnectionConfig => prefsRepo.qbConnectionConfig;
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await prefsRepo.setQbConnectionConfig(config);
@@ -10986,24 +10968,12 @@ class AppModel
   /// adapter 实例。Sukebei（18+）默认不进「全部源」聚合，见
   /// [discoveryDisabledSourceIds]。
   ///
-  /// **偏好未就绪时也必须能建**：发现页与「发现来源」设置区在初始化早期就可能
-  /// 被构建（[isPreferencesReady] 此时还是 false），无条件解引用 [prefsRepo] 会把「早一帧打开发现页」变成
-  /// 崩溃路径。此刻先给一份**不含用户自配 OPDS 源**的注册表，并记下这份是偏好
-  /// 缺席时建的；等偏好就绪后第一次取用时自动重建，免得把「我配的服务器全都
-  /// 不见了」latch 到整个进程生命周期。
-  MediaDiscoveryService get mediaDiscoveryService {
-    // 偏好就绪前建的那份不含用户自配源：偏好就绪后的第一次读取重建。
-    if (_discoveryRegistryLacksPrefs && isPreferencesReady) {
-      unawaited(_mediaDiscoveryServiceSlot.release());
-    }
-    return _mediaDiscoveryServiceSlot.obtain(
-      _ownerScope,
-      _buildMediaDiscoveryService,
-    );
-  }
+  /// 用户自配源来自偏好：发现页与「发现来源」设置区只在初始化完成后的界面里构建，偏好
+  /// 此时已装载；没装载就建 = 读偏好直接抛（不再先建一份缺用户源的注册表、装载后再换）。
+  MediaDiscoveryService get mediaDiscoveryService => _mediaDiscoveryServiceSlot
+      .obtain(_ownerScope, _buildMediaDiscoveryService);
 
   MediaDiscoveryService _buildMediaDiscoveryService() {
-    _discoveryRegistryLacksPrefs = !isPreferencesReady;
     // 两道判据分开登记（判据本身只写在 store_compliance.dart）：
     //  * 内置 / 预置源与用户添加的 BT 站（种子索引，落地只有 torrent）过
     //    [StoreRestrictedCapability.externalDiscovery]——iOS 上一个都不登记；
@@ -11016,8 +10986,7 @@ class AppModel
     // 空指针路径只会换来一批 iOS 专属崩溃。空注册表让这些消费端自然渲染成「没有源」。
     final bool builtInSources =
         StoreRestrictedCapability.externalDiscovery.isAvailable;
-    final bool userServerSources =
-        userConfiguredServersAvailable && isPreferencesReady;
+    final bool userServerSources = userConfiguredServersAvailable;
     return MediaDiscoveryService(
       sources: <MediaDiscoverySource>[
         if (builtInSources) ..._builtInDiscoverySources(),
@@ -11032,14 +11001,12 @@ class AppModel
         CoreAudioDiscoverySource(httpClientFactory: createDownloadHttpClient),
         // 用户添加的 BT 站：Nyaa 式站点按各自生效的发现域展开成发现源（一条
         // 配置 = 一个源实例，停用的不登记，同 OPDS / AList 自配源）。没有内置站。
-        if (isPreferencesReady)
-          ...nyaaDiscoverySourcesForBtSites(
-            prefsRepo.btSites,
-            // 每次请求按当前偏好取：源实例常驻，偏好可随时改。
-            qualityFilter: () => NyaaQualityFilter.fromIndex(
-              isPreferencesReady ? prefsRepo.discoveryNyaaQualityFilter : 0,
-            ),
-          ),
+        ...nyaaDiscoverySourcesForBtSites(
+          prefsRepo.btSites,
+          // 每次请求按当前偏好取：源实例常驻，偏好可随时改。
+          qualityFilter: () =>
+              NyaaQualityFilter.fromIndex(prefsRepo.discoveryNyaaQualityFilter),
+        ),
         AListDiscoverySource(
           id: 'alist-erogame',
           displayName: 'erogame.space',
@@ -11091,10 +11058,6 @@ class AppModel
         'mediaDiscoveryService',
         (MediaDiscoveryService service) => service.close(),
       );
-
-  /// 上一份注册表是否在偏好就绪前建的（因而必然缺用户自配的 OPDS 源）。
-  /// 偏好就绪后第一次取用就据此重建一次，见 [mediaDiscoveryService]。
-  bool _discoveryRegistryLacksPrefs = false;
 
   /// 重建发现源注册表：用户增删改 OPDS 服务器后必须调。
   ///
@@ -11258,9 +11221,8 @@ class AppModel
     }
   }
 
-  /// 用户添加的 BT 站（偏好未就绪时为空）。
-  List<BtSiteConfig> get btSites =>
-      isPreferencesReady ? prefsRepo.btSites : const <BtSiteConfig>[];
+  /// 用户添加的 BT 站。
+  List<BtSiteConfig> get btSites => prefsRepo.btSites;
 
   /// 增删改 / 启停 / 重新检测 BT 站后的统一写回口：落偏好 → 重建下载流水线
   /// 运行时（资源 provider 是构造期快照）→ 重建发现源注册表 → 唤醒因「没有
@@ -13655,9 +13617,9 @@ class AppModel
       prefsRepo.setPopupBottomDocked(value);
 
   /// 底部停靠在 [module] 的媒体页里是否启用：每个模块一个独立开关，不受
-  /// [popupBottomDocked] 门控（BUG-4713）。偏好仓库未装配时按默认值 OFF（跟随选区）。
+  /// [popupBottomDocked] 门控（BUG-4713）。
   bool popupBottomDockedIn(ModuleId module) =>
-      isPreferencesReady && prefsRepo.popupBottomDockedIn(module);
+      prefsRepo.popupBottomDockedIn(module);
   Future<void> setPopupBottomDockedIn(ModuleId module, bool value) =>
       prefsRepo.setPopupBottomDockedIn(module, value);
 
@@ -13684,16 +13646,10 @@ class AppModel
 
   /// 「功能模块」用户意愿的读写。**平台判据不在这里**——见 [moduleVisibility]。
   ///
-  /// 偏好仓库还没装配好时取出厂默认（[ModuleId.defaultEnabled]，fail-open）；复习
-  /// 例外按关：此刻还不知道本安装是不是老用户（老用户升级后复习保持关、不提醒，见
-  /// `PreferencesRepository.settleSrsMiningTargetInstallDefault`）。模块门控读得比 `initialise()`
-  /// 早：设置 schema 的 `visible` 谓词同时喂渲染与搜索索引，展平索引这条路径在弹窗
-  /// 词典入口与纯 widget 测试里都会撞上一个未初始化的 AppModel。裸 `prefsRepo!` 会
-  /// 在那里抛 null check——而「读不到用户意愿」的安全方向是全都显示，不是把整个设置
-  /// 页藏掉（与 module_registry 里「漏写映射默认恒在」同一个方向）。
-  bool moduleEnabled(ModuleId module) => isPreferencesReady
-      ? prefsRepo.moduleEnabled(module)
-      : module != ModuleId.srs && module.defaultEnabled;
+  /// 没装载就读抛：模块门控的消费方（导航、设置 schema 的 `visible` 谓词与搜索索引、
+  /// 各页入口）都在初始化完成后的界面里（主进程与弹窗进程的根组件在 `isInitialised`
+  /// 之前只画加载态）。以前装载前按出厂默认 fail-open，那是拿默认值冒充用户意愿。
+  bool moduleEnabled(ModuleId module) => prefsRepo.moduleEnabled(module);
 
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
     await prefsRepo.setModuleEnabled(module, value);
@@ -13746,13 +13702,11 @@ class AppModel
   }
 
   /// 「功能模块」的用户排序（底栏 / 侧栏 tab 顺序，见 [ModuleVisibility.order]）。
-  /// 偏好仓库没装配好时按枚举顺序，理由同 [moduleEnabled]。
-  List<ModuleId> get moduleOrder =>
-      isPreferencesReady ? prefsRepo.moduleOrder : const <ModuleId>[];
+  /// 没装载就读抛，理由同 [moduleEnabled]。
+  List<ModuleId> get moduleOrder => prefsRepo.moduleOrder;
 
   /// 「设置」tab 在用户排序里的位置；null = 最后（见 [ModuleVisibility.settingsSlot]）。
-  int? get moduleSettingsSlot =>
-      isPreferencesReady ? prefsRepo.moduleSettingsSlot : null;
+  int? get moduleSettingsSlot => prefsRepo.moduleSettingsSlot;
 
   Future<void> setModuleOrder(
     List<ModuleId> order, {
@@ -14365,8 +14319,10 @@ class AppModel
       prefsRepo.mineNoticeShown(status);
 
   /// [FushiToast.mineNoticeFilter] 的唯一接线（主进程与弹窗进程都装它）。entry point 在
-  /// 偏好装载前就装上，装载前没有用户开关可问：显式按 [isPreferencesReady] 判，一律提示
-  /// （存量行为）。
+  /// 偏好装载前就装上，而生产上装载前真会有制卡结果提示：iOS 冷启动由 AnkiMobile 的
+  /// `x-success` 回跳拉起时，`main.dart` 的 `_recordAnkiMobileMinedNote` 在初始化完成前
+  /// 就确认送达（经 `ankiRepositoryProvider`）。装载前没有用户开关可问：显式按
+  /// [isPreferencesReady] 判，一律提示（存量行为）。
   bool mineNoticeFilter(MineToastStatus status) =>
       !isPreferencesReady || mineNoticeShown(status);
   void toggleCompactGlossaries() => prefsRepo.toggleCompactGlossaries();
@@ -14916,13 +14872,9 @@ class AppModel
   // 上面两个 getter 是**用户手写的原文**，编辑器要拿它回填文本框，绝不能混进
   // 编译产物。下面的 effective* 才是注入弹窗的最终值（产物在前、手写在后）。
 
-  /// 可视化样式规则表（真相源：偏好 [dictStyleRulesPrefKey]）。
-  ///
-  /// 偏好没就绪时返回空表而不是崩：弹窗注入链（`buildPopupStaticSettingsJs`）会
-  /// 在偏好未初始化的裸 AppModel 上被 widget 测试调到，而「还没有偏好」的正确
-  /// 语义就是「一条规则都没设」。
+  /// 可视化样式规则表（真相源：偏好 [dictStyleRulesPrefKey]）。没装载就读抛：弹窗注入链
+  /// （`buildPopupStaticSettingsJs`）只在初始化完成后的查词界面里跑。
   List<DictStyleRule> get dictStyleRules {
-    if (!isPreferencesReady) return const <DictStyleRule>[];
     // P2-E（2026-10-20）：按原文 memo。弹窗每次推结果都会读这里（effective* 两个
     // getter 各一次），此前每次都整串 JSON 解码一遍。键是偏好原文本身——写入点
     // [saveDictStyleRules]、备份恢复、Profile 切换改的都是同一个偏好值，原文一变
@@ -16529,13 +16481,9 @@ class AppModel
   Future<void> setLookupImeLanguage(String value) =>
       prefsRepo.setLookupImeLanguage(value);
 
-  /// 当前真正生效的查词输入法语言；未设置或偏好还没就绪时为 null。
-  ///
-  /// 偏好未就绪时返回 null 而不是抛：弹窗词典与悬浮词典是另外两个 entry point，
-  /// 它们的页面会在偏好加载完成前先 build 一帧（裸读 prefsRepo 会 null check 抛，
-  /// 把整页 build 带崩）。没提示只是少一次输入法切换，不该让页面渲染不出来。
+  /// 当前真正生效的查词输入法语言；未设置时为 null。没装载就读抛：弹窗词典与悬浮词典
+  /// 的根组件在 `isInitialised` 之前只画加载态，查词页在偏好装载后才建。
   String? get effectiveLookupImeLanguage {
-    if (!isPreferencesReady) return null;
     final String tag = prefsRepo.lookupImeLanguage;
     return tag.isEmpty ? null : tag;
   }

@@ -33,7 +33,6 @@ class _DiscoverySourceSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     // 只列**内置**源：自配源（OPDS / AList / BT 站）的开关是它自己那条记录上的
     // `enabled`，
     // 由各自的配置区管。两套开关同时作用在一个源上会两头对不上，见

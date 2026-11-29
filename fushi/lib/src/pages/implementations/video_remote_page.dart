@@ -2062,13 +2062,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
           onCloseVideo: canCloseVideo ? () => unawaited(closeVideo()) : null,
           onOpenTouchpad: available ? () => setTouchpad(true) : null,
           onSeek: available ? (Duration to) => unawaited(seekTo(to)) : null,
-          onCustomizeControls: _prefs == null
-              ? null
-              : () => unawaited(
-                  runWithLookupPopupHidden<void>(
-                    () => showVideoRemoteControlEditor(context, prefs: _prefs),
-                  ),
-                ),
+          onCustomizeControls: () => unawaited(
+            runWithLookupPopupHidden<void>(
+              () => showVideoRemoteControlEditor(context, prefs: _prefs),
+            ),
+          ),
         ),
       ),
     );
@@ -2266,12 +2264,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     return null;
   }
 
-  /// 按钮布局读偏好（偏好仓库未就绪时用出厂布局）。
-  PreferencesRepository? get _prefs =>
-      mixinAppModel.isPreferencesReady ? mixinAppModel.prefsRepo : null;
+  /// 按钮布局读偏好。
+  PreferencesRepository get _prefs => mixinAppModel.prefsRepo;
 
-  VideoRemoteControlLayout _controlLayout() =>
-      _prefs?.videoRemoteControlLayout ?? VideoRemoteControlLayout.defaults;
+  VideoRemoteControlLayout _controlLayout() => _prefs.videoRemoteControlLayout;
 
   /// 遥控协议没有倍速与电脑端字幕显隐命令：这两个按钮置灰而不是点了没反应。
   /// 选集 / 字幕轨 / 音量要电脑在快照里声明支持（旧版电脑置灰）；选集还要有

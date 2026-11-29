@@ -132,10 +132,7 @@ Future<String?> _synthesizeLookupTtsFallback(
   ProfileSettingsView? profileView,
   String matched = '',
 }) async {
-  // 兜底只认用户显式选过的声音，而那个选择存在偏好里：偏好还没装载（AppModel
-  // 尚未 initialise，或只装了数据库的轻量进程）时不知道用户选了什么，按「没选」
-  // 处理——与 [lookupTtsFallbackVoiceOf] 对空串的口径一致，不去读空的 prefsRepo。
-  if (!appModel.isPreferencesReady) return null;
+  // 兜底只认用户显式选过的声音，那个选择存在偏好里（查词界面只在偏好装载后出现）。
   final PreferencesRepository prefs = profileView?.prefs ?? appModel.prefsRepo;
   final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(prefs);
   if (choice == null) return null;

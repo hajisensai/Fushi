@@ -63,19 +63,16 @@ class MangaAudioAnnotateError implements Exception {
 /// 用户能选的提供商（配全且启用），按设置里的顺序——「切配置重试」从这里挑。
 List<AiProviderConfig> mangaAudioUsableProviders(
   AudioProductionHost appModel,
-) => appModel.isPreferencesReady
-    ? <AiProviderConfig>[
-        for (final AiProviderConfig c in appModel.prefsRepo.aiProviders)
-          if (c.isUsable) c,
-      ]
-    : const <AiProviderConfig>[];
+) => <AiProviderConfig>[
+  for (final AiProviderConfig c in appModel.prefsRepo.aiProviders)
+    if (c.isUsable) c,
+];
 
 /// 本次用哪家：[providerId] 指定（切配置重试）就用它（必须可用）；否则按功能指派。
 AiProviderConfig? resolveMangaAudioProvider(
   AudioProductionHost appModel, {
   String? providerId,
 }) {
-  if (!appModel.isPreferencesReady) return null;
   if (providerId != null) {
     for (final AiProviderConfig c in mangaAudioUsableProviders(appModel)) {
       if (c.id == providerId) return c;
@@ -628,9 +625,7 @@ Future<MangaNameReadingResult> findMangaNameReadings(
     (MangaAnnotateVolume v) => v.bookKey == bookKey,
   );
   final AiProviderConfig? provider = resolveMangaAudioProvider(appModel);
-  final WebSearchConfig? searchConfig = appModel.isPreferencesReady
-      ? appModel.prefsRepo.aiWebSearch
-      : null;
+  final WebSearchConfig? searchConfig = appModel.prefsRepo.aiWebSearch;
   final AiChatClient? client = provider == null ? null : AiChatClient();
   final WebSearchClient? searcher = provider == null || searchConfig == null
       ? null

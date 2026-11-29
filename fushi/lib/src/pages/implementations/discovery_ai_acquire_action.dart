@@ -28,7 +28,6 @@ ValueChanged<String>? discoveryAiAcquireAction({
 }) {
   final AppModel appModel = readAppModel();
   final bool gates =
-      appModel.isPreferencesReady &&
       StoreRestrictedCapability.downloads.isAvailable &&
       StoreRestrictedCapability.externalDiscovery.isAvailable &&
       isAiModuleEnabled(appModel.moduleVisibility);

@@ -495,13 +495,11 @@ class _TorrentSettingsSectionState
   }
 
   /// 互联模块在当前平台 / 模块开关下可见时才给「去配对」入口（关掉时只留说明，不推
-  /// 一个空页面）。prefs 没就绪（测试 seam / 极早期）按不可见处理。
-  bool _interconnectVisible(AppModel appModel) =>
-      appModel.isPreferencesReady &&
-      isSettingsDestinationVisible(
-        SettingsDestinationId.interconnect,
-        appModel.moduleVisibility,
-      );
+  /// 一个空页面）。
+  bool _interconnectVisible(AppModel appModel) => isSettingsDestinationVisible(
+    SettingsDestinationId.interconnect,
+    appModel.moduleVisibility,
+  );
 
   Future<void> _openInterconnectSettings() async {
     await Navigator.of(context).push<void>(

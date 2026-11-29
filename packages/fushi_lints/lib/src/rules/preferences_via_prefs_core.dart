@@ -31,6 +31,10 @@ import '../ratchet.dart';
 ///   `.preferences` 也算）。每个最外层表达式只看一次，里面的片段不重复计数。
 /// * `all-tables`：`allTables` / `allSchemaEntities`——不点名也能碰到这张表。
 /// * `seed-rows`：`PrefsCore.seedRows`（不装载、直接把几行塞进连接缓存，测试夹具专用）。
+/// * `ready-check`：引用解析到 `AppModel.isPreferencesReady` / `AppModel.prefsCoreOrNull`
+///   ——「偏好还没装载时走另一条路」的分支点。偏好只在初始化完成后的界面与服务里读，
+///   那里一律直接读 `prefsRepo`（没装载就抛）；只有生产上真会在装载前跑到的地方才判，
+///   每处在账本里写明生产路径（拿默认值冒充用户设置是 BUG-207 一类）。
 ///
 /// 管不到的：表名本身运行期才知道（`'FROM $table'`，`table` 不是常量、也不是本文件里
 /// 有初始化式的 final 变量）、`TableUpdateQuery.onTableName` 这类按字符串点名的
@@ -160,6 +164,15 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final Element? element = node.element;
     if (element is GetterElement) {
+      if (_isAppModelReadyCheck(element)) {
+        _add(
+          node,
+          PreferencesViaPrefsCore.readyCheck,
+          'branching on "preferences not loaded yet" outside a production '
+          'pre-load path serves defaults as if they were user settings',
+        );
+        return;
+      }
       if (PreferencesViaPrefsCoreRule.isTableType(element.returnType)) {
         _add(
           node,
@@ -297,6 +310,22 @@ class _Collector extends RecursiveAstVisitor<void> {
         'raw SQL on the preferences table bypasses the preference cache',
       );
     }
+  }
+
+  /// [getter] 是 `AppModel`（声明在 `.../src/models/app_model.dart`）的
+  /// `isPreferencesReady` / `prefsCoreOrNull`。
+  static bool _isAppModelReadyCheck(GetterElement getter) {
+    if (getter.name != 'isPreferencesReady' &&
+        getter.name != 'prefsCoreOrNull') {
+      return false;
+    }
+    final Element? owner = getter.enclosingElement;
+    if (owner is! ClassElement || owner.name != 'AppModel') return false;
+    final List<String> path = owner.library.uri.pathSegments;
+    return path.length >= 3 &&
+        path[path.length - 3] == 'src' &&
+        path[path.length - 2] == 'models' &&
+        path.last == 'app_model.dart';
   }
 
   /// [getter] 声明在 drift 的数据库基类或 fushi_core 的数据库库里。

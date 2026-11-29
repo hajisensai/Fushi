@@ -1364,10 +1364,7 @@ Future<AdaptiveNavPeekData> _loadHome({
       };
   final RemoteContinueFeed remoteFeed = RemoteContinueFeed.of(db);
   final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
-      serverContinueGates(
-        prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
-        visibility: modules,
-      );
+      serverContinueGates(prefs: appModel.prefsRepo, visibility: modules);
   int? durationMsOf(String bookUid) => videoDurationMsFromPref(
     appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
   );

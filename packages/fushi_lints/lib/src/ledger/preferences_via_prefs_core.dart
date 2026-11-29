@@ -24,6 +24,10 @@ abstract final class PreferencesViaPrefsCore {
   /// `PrefsCore.seedRows`：不装载、直接把几行塞进连接缓存（测试夹具专用）。
   static const String seedRows = 'seed-rows';
 
+  /// 引用 `AppModel.isPreferencesReady` / `AppModel.prefsCoreOrNull`：「偏好还没装载」的
+  /// 分支点。只有生产上真会在装载前跑到的地方才有额度，理由里写明那条生产路径。
+  static const String readyCheck = 'ready-check';
+
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
   /// `setPref` 系 / `putPrefStateRow` / `deletePrefStateRows` / `writePrefRowsDirect` /
   /// 变化信号 `watchPref*`）与 `PrefsCore` 的持久层适配都在这一个文件里。
@@ -36,10 +40,31 @@ abstract final class PreferencesViaPrefsCore {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
+      'fushi/lib/src/anki/anki_view_model.dart',
+      readyCheck,
+      1,
+      'ankiRepositoryProvider：iOS 冷启动由 AnkiMobile 回跳拉起时，main.dart 的 '
+          '_recordAnkiMobileMinedNote / _handleAnkiMobileInfoCallback 在 initialise() '
+          '完成前就读它',
+    ),
+    Allowance(
       'fushi/lib/src/migration/migration_importer.dart',
       sql,
       3,
       '迁移导入：drift 连接关闭后用 sqlite3 直写库文件，导入完成后重启',
+    ),
+    Allowance(
+      'fushi/lib/src/models/app_model.dart',
+      readyCheck,
+      1,
+      'mineNoticeFilter：entry point 在装载前就装上 FushiToast 过滤，iOS 冷启动 AnkiMobile '
+          '回跳确认送达的制卡提示可能先于装载',
+    ),
+    Allowance(
+      'fushi/lib/src/prefs/pref_providers.dart',
+      readyCheck,
+      1,
+      'prefsCoreProvider：根组件 initState 就订阅「关闭到托盘」（main.dart），装载前为 null',
     ),
     Allowance(
       'fushi/lib/src/sync/backup_merge_engine.dart',
@@ -116,7 +141,7 @@ abstract final class PreferencesViaPrefsCore {
       'packages/fushi_server/bin/',
       'packages/fushi_audio/lib/',
     ],
-    kinds: <String>{table, sql, allTables, seedRows},
+    kinds: <String>{table, sql, allTables, seedRows, readyCheck},
     allowances: exemptions,
     uncounted: <String, List<String>>{
       table: <String>[entry],

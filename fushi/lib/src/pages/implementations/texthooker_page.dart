@@ -650,9 +650,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
-    _autoLookupNewLines =
-        _appModel.isPreferencesReady &&
-        _appModel.prefsRepo.texthookerAutoLookupNewLines;
+    _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
     TexthookerService.instance.addListener(_onLines);
     _session.addListener(_onSessionChanged);
     GalHookTextOverlayController.instance.attachedText.addListener(
@@ -1831,9 +1829,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       _autoLookupNewLines = value;
       if (!value) _autoLookupTarget = null;
     });
-    if (_appModel.isPreferencesReady) {
-      unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
-    }
+    unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
   }
 
   void _maybeScheduleCaptureSetupDialog() {
@@ -3192,10 +3188,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   /// 解析「galgame 文本处理」当前可用的 AI 提供商。
   ///
-  /// 偏好未就绪（早一帧打开 / 无 ProviderScope 的纯布局测试）返回 null，编辑页据此提示
-  /// 去设置里配一家，而不是发一个注定失败的请求。
   AiProviderConfig? _resolveTextProcessAiProvider() {
-    if (!_appModel.isPreferencesReady) return null;
     final PreferencesRepository prefs = _appModel.prefsRepo;
     return prefs.aiFeatureAssignments.resolve(
       AiFeature.galgameTextProcess,

@@ -152,7 +152,6 @@ class _AiWebKnowledgeCustomSitesSectionState
   @override
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('ai-web-knowledge-custom-sites'),
       children: buildAiWebKnowledgeCustomSiteRows(

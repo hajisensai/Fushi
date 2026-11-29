@@ -1703,7 +1703,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 各自还要所属模块开着（视频模块关着不问媒体服务器，书模块关着不问 ABS）。
   ({bool mediaServers, bool audiobookshelf, String signature})
   _serverContinueGates(AppModel appModel) => serverContinueGates(
-    prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+    prefs: appModel.prefsRepo,
     visibility: appModel.moduleVisibility,
   );
 

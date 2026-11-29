@@ -763,8 +763,6 @@ srsDeckListProvider = FutureProvider<SrsDeckListData?>((Ref ref) async {
 final StateProvider<bool> srsLapisMigrationReminderProvider =
     StateProvider<bool>((Ref ref) {
       final AppModel app = ref.read(appProvider);
-      // 偏好还没装好（启动早期 / 未初始化的测试 AppModel）：按缺省提醒。
-      if (!app.isPreferencesReady) return true;
       return app.prefsRepo.getPref(
             kSrsLapisMigrationReminderPrefKey,
             defaultValue: true,
@@ -776,7 +774,6 @@ final StateProvider<bool> srsLapisMigrationReminderProvider =
 Future<void> dismissSrsLapisMigrationReminder(WidgetRef ref) async {
   ref.read(srsLapisMigrationReminderProvider.notifier).state = false;
   final AppModel app = ref.read(appProvider);
-  if (!app.isPreferencesReady) return;
   await app.prefsRepo.setPref(kSrsLapisMigrationReminderPrefKey, false);
 }
 

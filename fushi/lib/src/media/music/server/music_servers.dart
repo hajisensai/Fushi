@@ -50,39 +50,36 @@ Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
       if (c is JellyfinServerConfig) out.add(JellyfinMusicClient(c));
     }
   }
-  // 偏好还没装好（测试替身 / 独立 entry point）时没有自配服务器，不抛。
-  if (app.isPreferencesReady) {
-    for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
-      if (c.enabled) out.add(SubsonicMusicClient(c));
-    }
-    if (app.prefsRepo.musicAppleMusicEnabled) {
-      final AppleMusicAccount account = app.appleMusicAccount;
-      // 没连接时不碰桥（网页桥读状态要起隐藏 WebView）；连接了读一次（有缓存）。
-      if (account.connected) await account.refresh();
-      final bool full = account.canPlayFullTracks;
+  for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
+    if (c.enabled) out.add(SubsonicMusicClient(c));
+  }
+  if (app.prefsRepo.musicAppleMusicEnabled) {
+    final AppleMusicAccount account = app.appleMusicAccount;
+    // 没连接时不碰桥（网页桥读状态要起隐藏 WebView）；连接了读一次（有缓存）。
+    if (account.connected) await account.refresh();
+    final bool full = account.canPlayFullTracks;
+    out.add(
+      AppleMusicCatalogClient(
+        tokens: appleMusicTokenSource,
+        // 整曲时按账号所在地区浏览：别区的曲目账号放不了。
+        storefront: full
+            ? (account.state.storefront ??
+                  app.prefsRepo.musicAppleMusicStorefront)
+            : app.prefsRepo.musicAppleMusicStorefront,
+        fullTracks: full,
+      ),
+    );
+    if (full) {
       out.add(
-        AppleMusicCatalogClient(
-          tokens: appleMusicTokenSource,
-          // 整曲时按账号所在地区浏览：别区的曲目账号放不了。
-          storefront: full
-              ? (account.state.storefront ??
-                    app.prefsRepo.musicAppleMusicStorefront)
-              : app.prefsRepo.musicAppleMusicStorefront,
-          fullTracks: full,
+        AppleMusicLibraryClient(
+          credentials: account.userCredentials,
+          displayName: t.music_apple_music_library_name,
         ),
       );
-      if (full) {
-        out.add(
-          AppleMusicLibraryClient(
-            credentials: account.userCredentials,
-            displayName: t.music_apple_music_library_name,
-          ),
-        );
-      }
     }
-    if (isYoutubeMusicSourceAvailable && app.prefsRepo.musicYoutubeEnabled) {
-      out.add(YoutubeMusicClient(displayName: 'YouTube'));
-    }
+  }
+  if (isYoutubeMusicSourceAvailable && app.prefsRepo.musicYoutubeEnabled) {
+    out.add(YoutubeMusicClient(displayName: 'YouTube'));
   }
   // 已配对、提供音乐库的互联 host（design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走）。
   final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;
@@ -106,7 +103,7 @@ Future<Map<String, MusicServerBinding>> loadMusicServerBindings(
   AppModel app,
 ) async {
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final Map<String, MusicServerBinding> out = <String, MusicServerBinding>{};
   void add(MusicServerBrowser b) =>
@@ -118,10 +115,8 @@ Future<Map<String, MusicServerBinding>> loadMusicServerBindings(
       if (c is JellyfinServerConfig) add(JellyfinMusicClient(c));
     }
   }
-  if (app.isPreferencesReady) {
-    for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
-      if (c.enabled) add(SubsonicMusicClient(c));
-    }
+  for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
+    if (c.enabled) add(SubsonicMusicClient(c));
   }
   return out;
 }
@@ -170,9 +165,7 @@ AppleMusicLinkedSources? appleMusicLinkedSourcesFor(
   AppModel app,
   MusicServerBrowser browser,
 ) {
-  if (browser.kind != MusicServerKind.appleMusic || !app.isPreferencesReady) {
-    return null;
-  }
+  if (browser.kind != MusicServerKind.appleMusic) return null;
   final AppleMusicAccount account = app.appleMusicAccount;
   final bool full = account.canPlayFullTracks;
   final AppleMusicCatalogClient catalog = switch (browser) {
@@ -262,7 +255,6 @@ Future<List<MusicServerAlbumRef>> loadMixedServerAlbums(
   AppModel app, {
   Map<String, Object>? failures,
 }) async {
-  if (!app.isPreferencesReady) return const <MusicServerAlbumRef>[];
   final Set<String> mix = app.prefsRepo.musicServerLibraryMix;
   if (mix.isEmpty) return const <MusicServerAlbumRef>[];
   final List<MusicServerAlbumRef> out = <MusicServerAlbumRef>[];
