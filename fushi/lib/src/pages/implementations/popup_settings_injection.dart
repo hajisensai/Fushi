@@ -743,7 +743,9 @@ String buildPopupSettingsJs({
     theme: theme,
     options: options,
   );
-  return '${staticJs.head}${buildPopupEntriesJs(result)}${staticJs.tail}';
+  return '${staticJs.head}'
+      '${buildPopupEntriesJs(result, hiddenDictionaries: appModel.hiddenDictionaryNames)}'
+      '${staticJs.tail}';
 }
 
 /// 每次查词都会变化的动态负载：词条与汉字卡结果。与静态段分开注入后，热路径
@@ -758,12 +760,18 @@ String buildPopupSettingsJs({
 /// 也不一定在查）：popup.js 只画空占位盒，**绝不**画「No results」。换词时隐藏层先收到
 /// 这个占位（pending=false，因为层还没翻可见），旧实现把它画成「未找到」留在 DOM 里，
 /// 结果渲染一慢、兜底强制翻可见时用户就看到假空态（BUG-3274）。
+///
+/// [hiddenDictionaries] = 当前词典选择里关掉的词典（`AppModel.hiddenDictionaryNames`）。
+/// **词典可见性在这里执行，popup.js 不过滤**：本机新查询在引擎里就排除了，这一步对
+/// 它们是原样透传；查词历史回放、对端 / 串流结果（不是按本机现在的选择查出来的）在
+/// 这里摘掉。必填——没有「不说按哪份选择」就把词条交给 JS 的入口。
 String buildPopupEntriesJs(
   DictionarySearchResult result, {
+  required Set<String> hiddenDictionaries,
   bool pending = false,
   bool idle = false,
 }) {
-  final String entriesJson = result.popupJson;
+  final String entriesJson = result.popupJsonFor(hiddenDictionaries);
   // BUG-3274：词条 JSON 以字符串字面量交给 JSON.parse，而不是当 JS 对象字面量 eval。
   // 结果多时这一段有 MB 级（38 本词典查 トランクルーム 是 2 MB）；V8 解析 JSON 文本比
   // 解析同等体量的对象字面量快（4 倍降速实测 347 → 236 ms），且每次查词的源码都不同，
@@ -1029,7 +1037,6 @@ class _PopupStaticSettingsMemo {
     required this.expandedNames,
     required this.kanjiCollapsedNames,
     required this.kanjiExpandedNames,
-    required this.hiddenNames,
     required this.dictionaryDisplayNames,
     required this.stylesJson,
     required this.globalDictCSS,
@@ -1066,7 +1073,6 @@ class _PopupStaticSettingsMemo {
   final String expandedNames;
   final String kanjiCollapsedNames;
   final String kanjiExpandedNames;
-  final String hiddenNames;
   final String dictionaryDisplayNames;
   final String stylesJson;
   final String globalDictCSS;
@@ -1179,10 +1185,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       DictionaryCollapseState.expanded,
     ),
   );
-  // 与 popupJson 生成期共用同一个真相源，别再抄第二份表达式。
-  final String hiddenNames = jsonEncode(
-    appModel.hiddenDictionaryNames.toList(),
-  );
   // 词典改名：真名 -> 显示名的**旁路映射表**。popupJson 里的 `dictionary` 字段
   // 恒为真名（它同时是 CSS 作用域 key、媒体 URL 参数、隐藏/折叠/排序 key 和
   // Anki `{single-glossary-<名>}` token 的 key，替换它会静默打断上述全部），
@@ -1260,7 +1262,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.expandedNames == expandedNames &&
       cached.kanjiCollapsedNames == kanjiCollapsedNames &&
       cached.kanjiExpandedNames == kanjiExpandedNames &&
-      cached.hiddenNames == hiddenNames &&
       cached.dictionaryDisplayNames == dictionaryDisplayNames &&
       identical(cached.stylesJson, stylesJson) &&
       cached.globalDictCSS == globalDictCSS &&
@@ -1437,7 +1438,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
     window.kanjiExpandedDictionaryNames = $kanjiExpandedNames;
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
-    window.hiddenDictionaryNames = $hiddenNames;
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';
   final String tail =
@@ -1481,7 +1481,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     expandedNames: expandedNames,
     kanjiCollapsedNames: kanjiCollapsedNames,
     kanjiExpandedNames: kanjiExpandedNames,
-    hiddenNames: hiddenNames,
     dictionaryDisplayNames: dictionaryDisplayNames,
     stylesJson: stylesJson,
     globalDictCSS: globalDictCSS,

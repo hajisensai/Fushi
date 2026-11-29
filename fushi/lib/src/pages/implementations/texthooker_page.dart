@@ -621,11 +621,15 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
   }
 
-  /// 分词结果缓存：行文本按 id 不可变，缓存 textToWords 避免每次 rebuild 重复分词
-  /// （每来一行整页 setState）。行对象随音频/制卡/收藏态 copyWith 换新但 id/text 不变，
-  /// 按 id 缓存恒安全。上限略高于行 buffer 上限，越界淘汰最旧插入项。
-  final TexthookerWordCache _wordCache = TexthookerWordCache(
+  /// 分词结果缓存（按行 id + 文本）：分词在词典引擎 isolate 里，新来的一行先显示
+  /// 未分词文本，分词到了重建一次补上；之后每次 rebuild 都是同一份（每来一行整页
+  /// setState，不重复分词、不再闪）。上限略高于行 buffer 上限，越界淘汰最旧插入项。
+  late final TexthookerWordCache _wordCache = TexthookerWordCache(
     tokenize: JapaneseLanguage.instance.textToWords,
+    peek: TokenizationService.peek,
+    onTokenized: () {
+      if (mounted) setState(() {});
+    },
   );
 
   /// 缓存的 [AppModel] 引用（`appProvider` 为单例，实例不变）。在 [initState] 一次性
@@ -3296,7 +3300,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       displayText: visible.text,
       sourceOffset: visible.sourceOffset,
       presentation: presentation,
-      // 分词结果按行 id 缓存，避免每次 rebuild 重复 textToWords。异常长/批量文本
+      // 分词结果按行 id + 文本缓存（没分好时是未分词的一整段）。异常长/批量文本
       // 不进入分词与逐字 widget 路径（BUG-1597）。
       words: presentation == TexthookerLinePresentation.interactive
           ? _wordCache.wordsFor(line.id, visible.text)

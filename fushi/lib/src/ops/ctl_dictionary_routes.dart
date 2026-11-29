@@ -102,7 +102,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         );
       }
       if (enabled != null &&
-          enabled == target.isHidden(JapaneseLanguage.instance)) {
+          enabled == target.isTermHidden) {
         // 词典管理页的开关同一入口：toggle 内部持久化 + 引擎重载 + 清查词缓存。
         // 必须 await：写入失败要回给 HTTP 调用方，而不是漏成没人接的异步错误。
         await model.toggleDictionaryHidden(target);

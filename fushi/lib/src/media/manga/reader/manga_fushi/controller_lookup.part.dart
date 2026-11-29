@@ -120,6 +120,9 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
     if (!_sync()) return;
     final String text = mangaControllerBlockText(_blocks[_block]);
     if (word) {
+      // 先等这一块的分词（词典引擎的一条命令，按句缓存）：步进用的是分好的词。
+      await TokenizationService.words(text);
+      if (!_sync() || mangaControllerBlockText(_blocks[_block]) != text) return;
       final int? next = controllerLookupWordStep(text, _char, dir);
       if (next == null) return; // first / last word of the block
       _char = next;

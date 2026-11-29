@@ -42,8 +42,10 @@ class SubtitleSweepToken {
 
 /// 分词器签名：把一句话切成按序排列、拼接回即原文的词。
 ///
-/// 默认实现是引擎最长匹配 [JapaneseLanguage.textToWords]；只有单测需要注入确定性
-/// 输入时才传别的（真机 / 生产一律走默认）。
+/// 同步：分词本身是词典引擎 isolate 里的一条命令，调用方（手柄按词步进）在步进前
+/// `await TokenizationService.words(句子)`，这里的默认实现
+/// [TokenizationService.peekOrUnsegmented] 只读它的按句缓存——没等过就是逐码元
+/// （退化成逐字步进）。只有单测需要注入确定性输入时才传别的。
 typedef SubtitleSweepTokenizer = List<String> Function(String text);
 
 /// 把暂停句切成扫词单元。
@@ -58,7 +60,7 @@ typedef SubtitleSweepTokenizer = List<String> Function(String text);
 /// 并入前一个词：它和前一个词共享同一个 grapheme，单独成词既查不到东西、又会让
 /// 游标在同一个字上停两次。空片段直接丢弃。
 ///
-/// 空句返回空表；引擎未就绪时 [JapaneseLanguage.textToWords] 退化为逐码元，本函数
+/// 空句返回空表；引擎里没有词典 / 这一句还没分过词时分词器退化为逐码元，本函数
 /// 照常产出（只是粒度变细），不抛异常。分词结果违反不变式（拼起来比原文长）时，超出
 /// 原文的部分被忽略。
 List<SubtitleSweepToken> buildSubtitleSweepTokens(
@@ -67,7 +69,7 @@ List<SubtitleSweepToken> buildSubtitleSweepTokens(
 }) {
   if (sentence.isEmpty) return const <SubtitleSweepToken>[];
   final List<String> words =
-      (tokenize ?? JapaneseLanguage.instance.textToWords)(sentence);
+      (tokenize ?? TokenizationService.peekOrUnsegmented)(sentence);
 
   // 每个 UTF-16 码元属于第几个 grapheme。
   final List<int> unitGrapheme = List<int>.filled(sentence.length, 0);

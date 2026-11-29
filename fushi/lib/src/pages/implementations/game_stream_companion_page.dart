@@ -58,9 +58,7 @@ class GameStreamCompanionController extends ChangeNotifier {
         _revision = message.revision;
         resources.updateStyles(message.dictionaryStyles);
         final String? json = message.resultJson;
-        _result = json == null
-            ? null
-            : DictionarySearchResult.fromJson(json);
+        _result = json == null ? null : DictionarySearchResult.fromJson(json);
         notifyListeners();
       case GameStreamCompanionCommand():
         _commands.add(message.command);

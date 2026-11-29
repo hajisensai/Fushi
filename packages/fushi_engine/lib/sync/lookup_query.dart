@@ -81,8 +81,9 @@ class LookupOutcome {
   /// 没有任何命中。
   bool get isEmpty => result == null && popup == null;
 
-  /// 弹窗 JSON（两种形态同一口径）；无命中为 null。
-  String? get popupJson => popup?.popupJson ?? result?.popupJson;
+  /// 弹窗 JSON（两种形态同一口径）；无命中为 null。引擎刚按这次请求的词典选择查
+  /// 出来的结果，可见性已在引擎里执行，这里是文档的原样投影。
+  String? get popupJson => popup?.popupJson ?? result?.document.toPopupJson();
 
   /// 命中长度；无命中为 null。
   int? get bestLength => popup?.bestLength ?? result?.bestLength;

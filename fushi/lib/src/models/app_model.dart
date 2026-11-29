@@ -4286,12 +4286,12 @@ class AppModel
   List<Dictionary> get kanjiSectionDictionaries =>
       dictRepo.kanjiSectionDictionaries;
 
-  /// 被用户在词典管理里关掉的词典名集合，查词结果生成与弹窗注入共用这一个真相源。
+  /// 被用户在词典管理里关掉的词典名集合。
   ///
-  /// 隐藏词典已不进 FFI 引擎（[bucketDictPaths]，BUG-3454），这份名单只是查询后
-  /// 过滤的第二道保险：引擎重载是排期的，切换开关到下次装载之间引擎里仍是旧集合。
-  /// 收口到这里是为了防漂移：之前这个表达式只在 `popup_settings_injection` 里有一份，
-  /// 别的消费者（浏览器扩展的 HTTP 路径）拿不到它。
+  /// 本机新查询不靠它：关掉的词典不进引擎的查询（排除集，截断前生效）。它是**不经
+  /// 引擎的结果**（查词历史回放、对端 / 串流结果）交给渲染方之前的那一道过滤的入参
+  /// （`DictionarySearchResult.popupJsonFor` / `visibleWithout`）——渲染方（popup.js、
+  /// 原生卡片）自己不过滤。
   ///
   /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）：
   /// 按激活配置给，作品配置开着、激活配置关着的词典查出来也会被弹窗滤掉。
@@ -4299,7 +4299,7 @@ class AppModel
     final ProfileSettingsView? workView = WorkProfileScope.instance.lookupView;
     if (workView != null) return workView.lookupFilters.hiddenDictionaryNames;
     return dictionaries
-        .where((Dictionary d) => d.isHidden(JapaneseLanguage.instance))
+        .where((Dictionary d) => d.isTermHidden)
         .map((Dictionary d) => d.name)
         .toSet();
   }
@@ -12252,7 +12252,7 @@ class AppModel
         final Set<String> localDictionaryNames = <String>{
           for (final Dictionary d
               in profileView?.dictionaries ?? dictRepo.dictionaries)
-            if (!d.isHidden(JapaneseLanguage.instance) &&
+            if (!d.isTermHidden &&
                 engineNames.contains(d.name))
               d.name,
         };
@@ -12851,9 +12851,7 @@ class AppModel
       return;
     }
 
-    segmentedText ??= await JapaneseLanguage.instance.textToWordsInBackground(
-      sourceText,
-    );
+    segmentedText ??= await JapaneseLanguage.instance.textToWords(sourceText);
     final ctx = _ctx;
     if (ctx == null || !ctx.mounted) return;
     await showAppDialog(
@@ -15490,7 +15488,7 @@ class AppModel
       profileApi: browserExtensionProfileApi,
       // 上面四个扩展端点依赖的同一份核心：server 与 app 内浏览器共用一个实例。
       extensionApiCore: extensionApiCore,
-      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadingsInBackground,
+      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadings,
     )..ankiConnectEndpoint = _srsAnkiConnectEndpoint;
   }
 
@@ -17566,7 +17564,7 @@ class _AppModelRemoteLookupService
       if (cachedFull != null && cachedFull.entries.isNotEmpty) {
         if (timing != null) timing.cache = 'full';
         final DictionaryPopupCacheEntry entry = (
-          popupJson: cachedFull.popupJson,
+          popupJson: cachedFull.document.toPopupJson(),
           bestLength: cachedFull.bestLength,
         );
         _appModel.dictRepo.cachePopupSearch(searchCacheKey, entry);

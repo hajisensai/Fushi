@@ -640,7 +640,7 @@ class _GameStreamPageState extends State<GameStreamPage>
           GameStreamCompanionResult(
             revision: revision,
             resultJson: result?.toJson(),
-            popupJson: result?.popupJson,
+            popupJson: result?.document.toPopupJson(),
             dictionaryStyles: styles,
           ),
         ),

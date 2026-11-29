@@ -55,6 +55,12 @@ abstract final class TokenizationService {
     return hit;
   }
 
+  /// 同步的切分：分过就是分好的词，没分过就是逐码元的占位切分（**不**发起分词）。
+  /// 给「步进前已经 `await` 过 [words]」的同步消费者（手柄按词步进的纯函数）当默认
+  /// 分词器：没等过就退化成逐字步进，不会拿到半套结果。
+  static List<String> peekOrUnsegmented(String text) =>
+      peek(text) ?? unsegmented(text);
+
   /// [text] 的最长匹配分词。命中切首条结果的 matched 长度，未命中切一个 **UTF-16
   /// 码元**（未命中的增补平面字因此被劈成两个半码元碎片，BUG-3086 的调用方依赖这
   /// 一点）。各段按序拼回即原文。

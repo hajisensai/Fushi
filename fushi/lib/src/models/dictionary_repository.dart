@@ -182,10 +182,10 @@ class DictionaryRepository {
     Dictionary live,
     Dictionary? overlay,
   ) {
-    final bool liveHidden = live.isHidden(JapaneseLanguage.instance);
+    final bool liveHidden = live.isTermHidden;
     if (overlay == null) return (hidden: liveHidden, metadata: live.metadata);
     return (
-      hidden: liveHidden && overlay.isHidden(JapaneseLanguage.instance),
+      hidden: liveHidden && overlay.isTermHidden,
       metadata:
           isKanjiPartHiddenIn(live.metadata) &&
               !isKanjiPartHiddenIn(overlay.metadata)
@@ -216,7 +216,7 @@ class DictionaryRepository {
   /// 查词用的过滤与排序快照（不拷贝 [Dictionary] 对象，按需重算一次后复用）。
   ///
   /// 被关掉的词典与管理页「显示 / 隐藏」开关同一个判据：
-  /// `isHidden(JapaneseLanguage.instance)`（与 `AppModel.hiddenDictionaryNames` 一致）。
+  /// `isTermHidden`（与 `AppModel.hiddenDictionaryNames` 一致）。
   DictionarySelection get lookupFilters => _lookupFilters ??= lookupFiltersOf(
     _dictionariesCache,
     _remoteDictionariesCache,
@@ -243,7 +243,7 @@ class DictionaryRepository {
     return DictionarySelection(
       hiddenDictionaryNames: Set<String>.unmodifiable(<String>{
         for (final Dictionary d in dictionaries)
-          if (d.isHidden(JapaneseLanguage.instance)) d.name,
+          if (d.isTermHidden) d.name,
         for (final RemoteDictionary r in remote)
           if (r.hidden) r.name,
       }),
@@ -257,7 +257,7 @@ class DictionaryRepository {
       hasChineseTermDictionary: dictionaries.any(
         (Dictionary d) =>
             d.type == DictionaryType.term &&
-            !d.isHidden(JapaneseLanguage.instance) &&
+            !d.isTermHidden &&
             isChineseLanguageTag(d.effectiveSourceLanguage),
       ),
     );
@@ -286,7 +286,7 @@ class DictionaryRepository {
     );
     final Set<String> excluded = <String>{
       for (final Dictionary d in dictionaries)
-        if (d.isHidden(JapaneseLanguage.instance)) d.name,
+        if (d.isTermHidden) d.name,
       for (final RemoteDictionary r in hostRows)
         if (r.hidden) r.name,
     };
@@ -916,28 +916,12 @@ class DictionaryRepository {
 
   /// 把写好的 [dictionaries] 换进缓存并通知。
   ///
-  /// 引擎重排回调（`onCacheRebuild`）只在这次写入**可能影响装载**时才调：
-  /// * [contentMayHaveChanged]（导入 / 覆盖导入 / 启动期回填走的
-  ///   [persistDictionary] / [persistDictionaries]）——磁盘字节可能换了；
-  /// * 或者某本词典的装载输入变了（[engineLoadInputsEqual] 为 false：新词典、类型、
-  ///   顺序、开关、语言、metadata）。
-  ///
-  /// 折叠、显示名这类纯显示写入两条都不满足，根本不碰引擎——此前它们也会触发 UI
-  /// isolate 上逐本 `existsSync` 的盘点并让下一次查词整套重装。查词结果缓存照清：
-  /// 弹窗 HTML 是缓存产物，显示名 / 折叠已经渲染在里面。
-  void _publishDictionaries(
-    List<Dictionary> dictionaries, {
-    required bool contentMayHaveChanged,
-  }) {
-    final Map<String, Dictionary> previous = <String, Dictionary>{
-      for (final Dictionary d in _dictionariesCache) d.name: d,
-    };
-    final bool engineAffected =
-        contentMayHaveChanged ||
-        dictionaries.any((Dictionary d) {
-          final Dictionary? old = previous[d.name];
-          return old == null || !engineLoadInputsEqual(old, d);
-        });
+  /// **每一次**本机词典写入都请求一次装载输入的派生（`onCacheRebuild`），这里不预判
+  /// 「这次写入影不影响引擎」：是否真的重装只有一个判据——派生出的 `EngineLoadSpec`
+  /// 与引擎里那份是否相等（`FushiDicts.schedule`）。折叠、改显示名这类纯显示写入派生
+  /// 出的 spec 相等，引擎不动；派生本身在后台做（不在 UI isolate 上盘点磁盘）。
+  /// 查词结果缓存照清：弹窗 HTML 是缓存产物，显示名 / 折叠已经渲染在里面。
+  void _publishDictionaries(List<Dictionary> dictionaries) {
     final Set<String> names = dictionaries.map((d) => d.name).toSet();
     _dictionariesCache = <Dictionary>[
       ..._dictionariesCache.where((d) => !names.contains(d.name)),
@@ -945,38 +929,18 @@ class DictionaryRepository {
     ]..sort((a, b) => a.order.compareTo(b.order));
     _dictionariesChanged();
     try {
-      if (engineAffected) _onCacheRebuild?.call();
+      _onCacheRebuild?.call();
     } finally {
       clearDictionaryResultsCache();
     }
   }
 
-  /// [a] 与 [b]（同一本词典写入前后）交给引擎装载的输入是否相同——即
-  /// `dictPathEntryOf` / [engineLoadStatesOf] 读的那些字段：类型、顺序（桶内顺序是
-  /// 引擎的词典优先级）、各语言的开关、手动语言、metadata（汉字部分开关、包内语言等）。
-  /// 不看的字段就是纯显示字段：折叠 / 展开名单、显示名。
-  ///
-  /// 新增 [Dictionary] 字段时在这里表态：影响装载就加进比较，否则它自动算纯显示。
-  @visibleForTesting
-  static bool engineLoadInputsEqual(Dictionary a, Dictionary b) =>
-      a.name == b.name &&
-      a.type == b.type &&
-      a.order == b.order &&
-      a.formatKey == b.formatKey &&
-      a.languageOverride == b.languageOverride &&
-      listEquals(a.hiddenLanguages, b.hiddenLanguages) &&
-      mapEquals(a.metadata, b.metadata);
-
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。
   /// 服务器词典不在本机引擎里：只有本机词典变了才重载引擎、清查词缓存。
-  ///
-  /// [contentMayHaveChanged]：这次写入伴随着磁盘字节的变化（导入 / 覆盖导入），见
-  /// [_publishDictionaries]。
   Future<void> _commitDictionaries(
     List<Dictionary> dictionaries, {
     List<RemoteDictionary> remote = const <RemoteDictionary>[],
-    bool contentMayHaveChanged = false,
   }) async {
     if (dictionaries.isEmpty && remote.isEmpty) return;
     await _db.transaction(() async {
@@ -1000,10 +964,7 @@ class DictionaryRepository {
     });
     if (remote.isNotEmpty) _publishRemoteDictionaries(remote);
     if (dictionaries.isNotEmpty) {
-      _publishDictionaries(
-        dictionaries,
-        contentMayHaveChanged: contentMayHaveChanged,
-      );
+      _publishDictionaries(dictionaries);
     }
   }
 
@@ -1066,9 +1027,7 @@ class DictionaryRepository {
   Future<void> persistDictionary(Dictionary dictionary) {
     final Dictionary snapshot = _copyDictionary(dictionary);
     return _writeMetadata(
-      () => _commitDictionaries(<Dictionary>[
-        snapshot,
-      ], contentMayHaveChanged: true),
+      () => _commitDictionaries(<Dictionary>[snapshot]),
     );
   }
 
@@ -1079,7 +1038,7 @@ class DictionaryRepository {
         .map(_copyDictionary)
         .toList();
     return _writeMetadata(
-      () => _commitDictionaries(snapshots, contentMayHaveChanged: true),
+      () => _commitDictionaries(snapshots),
     );
   }
 
@@ -1385,7 +1344,7 @@ class DictionaryRepository {
   ) => (
     name: dictionary.name,
     order: dictionary.order,
-    hidden: dictionary.isHidden(JapaneseLanguage.instance),
+    hidden: dictionary.isTermHidden,
   );
 
   /// 「两者」行的开关写入后，把同一开关写到**各 host**（含没开「用于查词」的）上同名

@@ -52,7 +52,7 @@ Future<bool> tryFloatingLyricGlobalLookup({
   final String searchTerm = floatingLyricSearchTerm(
     text: text,
     index: index,
-    word: lookupWordAtIndex(text, index),
+    word: await lookupWordAtIndex(text, index),
   );
   if (searchTerm.isEmpty) {
     return false;

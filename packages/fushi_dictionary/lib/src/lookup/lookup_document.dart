@@ -205,10 +205,6 @@ final class LookupDocument {
   /// [LookupSource]。老 extra（没有 `deinflectionTrace`）靠 matched / deinflected 现算
   /// 标签；解析不了的 extra 按「没有元数据」处理。
   ///
-  /// [excludedDictionaries] 是这份结果**不经引擎**时的可见性执行点（历史是隐藏词典
-  /// 之前录下的、对端没按请求方的选择查）：点到名的词典的释义不进文档，因此只剩
-  /// 这些词典的词头整个不出现。为空时 [entries] 原样成为词条投影（字节不变）。
-  ///
   /// [bestLength] / [truncated] / [headwordCount] 是写出方记下的事实，原样带回；
   /// [headwordCount] 缺省时取实际词头数。
   factory LookupDocument.fromEntries(
@@ -217,17 +213,10 @@ final class LookupDocument {
     int bestLength = 0,
     bool truncated = false,
     int? headwordCount,
-    Set<String> excludedDictionaries = const <String>{},
-    Set<String> excludedKanjiDictionaries = const <String>{},
   }) {
     final List<_HeadwordDraft> drafts = <_HeadwordDraft>[];
     final Map<String, _HeadwordDraft> byKey = <String, _HeadwordDraft>{};
-    bool filtered = false;
     for (final DictionaryEntry entry in entries) {
-      if (excludedDictionaries.contains(entry.dictionaryName)) {
-        filtered = true;
-        continue;
-      }
       final String key = _headwordKey(entry.word, entry.reading);
       final _HeadwordDraft draft = byKey.putIfAbsent(key, () {
         final _HeadwordDraft created = _HeadwordDraft(
@@ -252,22 +241,16 @@ final class LookupDocument {
         ),
       );
     }
-    final List<FushiKanjiResult> keptKanji = _withoutKanjiDictionaries(
-      kanji,
-      excludedKanjiDictionaries,
-    );
     final List<LookupHeadword> headwords = <LookupHeadword>[
       for (final _HeadwordDraft draft in drafts) draft.build(),
     ];
     return LookupDocument._(
       headwords: headwords,
-      kanji: keptKanji,
+      kanji: kanji,
       bestLength: bestLength,
       truncated: truncated,
-      headwordCount: filtered || headwordCount == null
-          ? headwords.length
-          : headwordCount,
-      entries: filtered ? null : entries,
+      headwordCount: headwordCount ?? headwords.length,
+      entries: entries,
     );
   }
 
@@ -287,6 +270,74 @@ final class LookupDocument {
 
   List<DictionaryEntry>? _entries;
   String? _popupJson;
+
+  /// 最近一次 [withoutDictionaries] 的入参与产物（同一份结果反复渲染时不重建）。
+  Set<String>? _visibleHidden;
+  LookupDocument? _visibleDocument;
+
+  /// 这份文档在「[hidden] 点名的词典被关掉」时该显示的那一份：这些词典的释义不在
+  /// 里面，因此只剩它们的词头整个不出现。
+  ///
+  /// **不经引擎的结果**（查词历史是关掉词典之前录下的、对端 / game stream 的结果没按
+  /// 本机的选择查）的可见性执行点——本机新查询在引擎里就排除了，这里对它们是原样
+  /// 返回 `this`（没有任何一条释义点名在 [hidden] 里时不分配、不重建）。宿主把词条
+  /// 交给渲染方（弹窗 JS、原生卡片）之前一律过这一步，渲染方自己不再过滤。
+  ///
+  /// [bestLength] / [truncated] 是写出方记下的事实，原样保留；词头数按剩下的重算。
+  LookupDocument withoutDictionaries(Set<String> hidden) {
+    if (hidden.isEmpty) return this;
+    bool touched = false;
+    for (final LookupHeadword h in headwords) {
+      for (final LookupGlossary g in h.glossaries) {
+        if (hidden.contains(g.dictionary)) {
+          touched = true;
+          break;
+        }
+      }
+      if (touched) break;
+    }
+    if (!touched) return this;
+    final Set<String>? last = _visibleHidden;
+    if (last != null &&
+        last.length == hidden.length &&
+        last.containsAll(hidden)) {
+      return _visibleDocument!;
+    }
+    final List<LookupHeadword> kept = <LookupHeadword>[];
+    for (final LookupHeadword h in headwords) {
+      final List<LookupGlossary> glossaries = <LookupGlossary>[
+        for (final LookupGlossary g in h.glossaries)
+          if (!hidden.contains(g.dictionary)) g,
+      ];
+      if (glossaries.isEmpty) continue;
+      if (glossaries.length == h.glossaries.length) {
+        kept.add(h);
+        continue;
+      }
+      kept.add(
+        LookupHeadword(
+          expression: h.expression,
+          reading: h.reading,
+          // 表头那一行的释义全被摘掉时，改用剩下第一条释义的来源行。
+          head:
+              glossaries.any((LookupGlossary g) => identical(g.source, h.head))
+              ? h.head
+              : glossaries.first.source,
+          frequencies: h.frequencies,
+          pitches: h.pitches,
+          glossaries: glossaries,
+        ),
+      );
+    }
+    _visibleHidden = Set<String>.of(hidden);
+    return _visibleDocument = LookupDocument._(
+      headwords: kept,
+      kanji: kanji,
+      bestLength: bestLength,
+      truncated: truncated,
+      headwordCount: kept.length,
+    );
+  }
 
   bool get isEmpty => headwords.isEmpty && kanji.isEmpty;
 
@@ -818,17 +869,6 @@ List<LookupGlossary> _sortedByRank(
     return byRank != 0 ? byRank : a.index.compareTo(b.index);
   });
   return <LookupGlossary>[for (final e in indexed) e.item];
-}
-
-List<FushiKanjiResult> _withoutKanjiDictionaries(
-  List<FushiKanjiResult> results,
-  Set<String> excluded,
-) {
-  if (excluded.isEmpty) return results;
-  return <FushiKanjiResult>[
-    for (final FushiKanjiResult k in results)
-      if (!excluded.contains(k.dictName)) k,
-  ];
 }
 
 Map<String, dynamic>? _decodeExtra(String extra) {

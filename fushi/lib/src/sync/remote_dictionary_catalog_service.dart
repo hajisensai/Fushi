@@ -294,7 +294,7 @@ class RemoteDictionaryCatalogService {
   }
 
   /// 本机 `dictionary_metadata.hiddenLanguagesJson` 是否含 `ja`（= 本机这本词典已关掉，
-  /// 与 `Dictionary.isHidden(JapaneseLanguage.instance)` 同一判据）。坏 JSON 当没关。
+  /// 与 `Dictionary.isTermHidden` 同一判据）。坏 JSON 当没关。
   static bool _hiddenLanguagesContainJa(String raw) {
     try {
       final Object? decoded = jsonDecode(raw);

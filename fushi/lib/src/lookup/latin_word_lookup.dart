@@ -61,17 +61,20 @@ bool _isLatinWordUnit(String text, int i) {
 ///   时用整个单词，而不是退化成单个字母。
 ///
 /// 越界返回空串，调用方据此回退整句。
-String lookupWordAtIndex(
+///
+/// 异步：词典最长匹配是词典引擎 isolate 里的一条命令。
+Future<String> lookupWordAtIndex(
   String text,
   int index, {
-  String Function({required String text, required int index})? wordFromIndex,
-}) {
+  Future<String> Function({required String text, required int index})?
+  wordFromIndex,
+}) async {
   if (index < 0 || index >= text.length) return '';
-  final String Function({required String text, required int index}) scan =
-      wordFromIndex ?? JapaneseLanguage.instance.wordFromIndex;
+  final Future<String> Function({required String text, required int index})
+  scan = wordFromIndex ?? JapaneseLanguage.instance.wordFromIndex;
   final ({int start, int end})? range = latinWordRangeAt(text, index);
   if (range == null) return scan(text: text, index: index);
   final String word = text.substring(range.start, range.end);
-  final String matched = scan(text: text, index: range.start);
+  final String matched = await scan(text: text, index: range.start);
   return matched.trim().length > word.length ? matched : word;
 }

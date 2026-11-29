@@ -28,7 +28,7 @@ Map<String, Object?> ctlDictionaryJson(Dictionary dictionary) =>
       'displayName': dictionary.effectiveDisplayName,
       'type': dictionary.type.name,
       'order': dictionary.order,
-      'enabled': !dictionary.isHidden(JapaneseLanguage.instance),
+      'enabled': !dictionary.isTermHidden,
       'format': dictionary.formatKey,
       'revision': dictionary.revision,
       'updatable': dictionary.isUpdatable,

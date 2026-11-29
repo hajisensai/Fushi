@@ -89,6 +89,12 @@ class _MusicControllerLookupTarget extends ControllerLookupTarget {
     if (line == null) return;
     final String text = t.lines[line].text;
     if (text.isEmpty) return;
+    if (word) {
+      // 先等这一行的分词（词典引擎的一条命令，按句缓存）；期间换了曲 / 光标被移走
+      // 就不再步进。
+      await TokenizationService.words(text);
+      if (!identical(_s._timeline, t) || _cursor.line != line) return;
+    }
     final int at = _cursor.charIndex;
     final int? next = word
         ? controllerLookupWordStep(text, at, dir)

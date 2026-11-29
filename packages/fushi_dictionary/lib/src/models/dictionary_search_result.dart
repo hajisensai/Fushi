@@ -92,7 +92,7 @@ class DictionarySearchResult {
 
   final String searchTerm;
 
-  /// 本次结果的**唯一**表示。[entries] / [popupJson] / [bestLength] / [truncated] /
+  /// 本次结果的**唯一**表示。[entries] / [popupJsonFor] / [bestLength] / [truncated] /
   /// [headwordCount] / [kanjiResults] 都是它的投影——结果上没有第二份可以各自构建、
   /// 各自改写的表示。
   final LookupDocument document;
@@ -126,8 +126,21 @@ class DictionarySearchResult {
   /// (a single kanji can be both a term headword and a kanji entry).
   List<FushiKanjiResult> get kanjiResults => document.kanji;
 
-  /// 弹窗投影（`LookupDocument.toPopupJson`）：`window.lookupEntries` 的 JSON 文本。
-  String get popupJson => document.toPopupJson();
+  /// 这份结果在「[hiddenDictionaries] 被关掉」时该交给渲染方的那一份
+  /// （[LookupDocument.withoutDictionaries]；没有可摘的就是 `this`）。
+  DictionarySearchResult visibleWithout(Set<String> hiddenDictionaries) {
+    final LookupDocument visible = document.withoutDictionaries(
+      hiddenDictionaries,
+    );
+    return identical(visible, document) ? this : withDocument(visible);
+  }
+
+  /// 弹窗投影：`window.lookupEntries` 的 JSON 文本，已按 [hiddenDictionaries] 过滤。
+  ///
+  /// 没有不带可见性的版本：进 JS 的词条一律在这里过滤（popup.js 自己不再过滤），
+  /// 调用方必须说清楚「按哪份词典选择」。
+  String popupJsonFor(Set<String> hiddenDictionaries) =>
+      document.withoutDictionaries(hiddenDictionaries).toPopupJson();
 
   /// 结果由已配对电脑查出时，那台电脑的词典自带样式（词典名 → CSS）；null = 本机
   /// 结果，弹窗用本机 `FushiDicts.dictionaryStyles`。

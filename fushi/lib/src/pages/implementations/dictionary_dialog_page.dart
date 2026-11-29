@@ -3832,7 +3832,7 @@ class _DictionaryDialogPageState extends BasePageState {
         totalDictionaries: appModel.dictionaries.length + serverOnly.length,
         enabledDictionaries:
             appModel.dictionaries
-                .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+                .where((Dictionary d) => !d.isTermHidden)
                 .length +
             serverOnly.where((RemoteDictionary r) => !r.hidden).length,
         selectedType: _selectedType,
@@ -3882,7 +3882,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 .where(
                   (Dictionary d) => type == DictionaryType.kanji
                       ? d.isKanjiSectionEnabled(JapaneseLanguage.instance)
-                      : !d.isHidden(JapaneseLanguage.instance),
+                      : !d.isTermHidden,
                 )
                 .length +
             serverOnly.where((RemoteDictionary r) => !r.hidden).length,
@@ -4092,7 +4092,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   bool _enabledInSection(Dictionary dictionary) => _isKanjiPart(dictionary)
       ? !dictionary.isKanjiPartHidden
-      : !dictionary.isHidden(JapaneseLanguage.instance);
+      : !dictionary.isTermHidden;
 
   Future<void> _writeEnabledInSection(
     Dictionary dictionary,

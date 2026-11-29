@@ -299,6 +299,12 @@ abstract final class FushiDicts {
   /// 已缓存的变形表份数（null = 从未成功预载）。给宿主自检用。
   static int? get loadedTransformCount => _cachedTransformJsons?.length;
 
+  /// 已预载的变形表 JSON（引擎 isolate 启动时带过去的那一份）。测试直接建
+  /// `FushiDictsEngine` 时用它装同一套变形表。
+  @visibleForTesting
+  static List<String> get debugTransformJsons =>
+      _cachedTransformJsons ?? const <String>[];
+
   // ── 装载 ────────────────────────────────────────────────────────
 
   /// 把引擎的目标装载集合设为 [spec]——宿主从词典元数据 + 磁盘派生出它，每次可能

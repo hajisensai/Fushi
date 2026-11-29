@@ -171,6 +171,8 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
         web,
         lyrics: lyrics,
       );
+      // 先等这一块的分词（词典引擎的一条命令，按句缓存）。
+      if (context != null) await TokenizationService.words(context.text);
       if (!s.mounted) return;
       final ReaderWordStepMove? move = context == null
           ? null
@@ -189,6 +191,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
         web,
         lyrics: lyrics,
       );
+      if (entered != null) await TokenizationService.words(entered.text);
       if (!s.mounted || entered == null) return;
       final int? snap = ReaderControllerWordStepScripts.entryDelta(
         entered,

@@ -48,17 +48,15 @@ List<String> lookupRefineRuns(String query) => <String>[
   for (final RegExpMatch m in _refineRunRegExp.allMatches(query)) m[0]!,
 ];
 
-/// 默认切分器：词典最长匹配（[JapaneseLanguage.textsToWordsWithReadingsInBackground]，
-/// 与字幕逐词步进 / texthooker 同一套切分，原生一次调用、在后台 isolate 跑）。
+/// 默认切分器：词典最长匹配（[JapaneseLanguage.textsToWordsWithReadings]，
+/// 与字幕逐词步进 / texthooker 同一套切分，原生一次调用、在词典引擎 isolate 里跑）。
 /// 这不是形态素分词器——切出来的每一段就是查词引擎从该位置能匹配到的最长词条，
 /// 引擎未就绪时退化成逐码元。
 Future<List<List<String>>> defaultLookupRefineTokenizer(
   List<String> texts,
 ) async {
   final List<List<({String text, String reading})>> segmented =
-      await JapaneseLanguage.instance.textsToWordsWithReadingsInBackground(
-        texts,
-      );
+      await JapaneseLanguage.instance.textsToWordsWithReadings(texts);
   return <List<String>>[
     for (final List<({String text, String reading})> words in segmented)
       <String>[for (final ({String text, String reading}) w in words) w.text],

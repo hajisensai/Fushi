@@ -77,6 +77,13 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
     final int? current = _s._subtitleCaretEntry;
     if (word && current != null) {
       final VideoSubtitleHitTester tester = _s._subtitleHitTester;
+      // 先等暂停句的分词（词典引擎的一条命令，按句缓存）；期间光标被别的动作移走
+      // 就不再步进。
+      final String? sentence = tester.caretHitAt(current)?.sentence;
+      if (sentence != null && sentence.isNotEmpty) {
+        await TokenizationService.words(sentence);
+        if (!_s.mounted || _s._subtitleCaretEntry != current) return;
+      }
       final int? next = controllerLookupSubtitleWordEntry(
         current: current,
         dir: dir,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
@@ -235,7 +237,7 @@ class _FloatingLyricLookupHostState
     if (!mounted) return;
     final FloatingLyricLookupRequest? req = _notifier.consume();
     if (req == null) return;
-    _lookup(req);
+    unawaited(_lookup(req));
   }
 
   /// 确保常驻热槽已 seed（对齐视频页 `_seedWarmPopup` 成例，BUG-094）：此前本表面
@@ -252,19 +254,27 @@ class _FloatingLyricLookupHostState
     _popup.seedWarmSlot();
   }
 
-  void _lookup(FloatingLyricLookupRequest req) {
+  /// 最近一次查词请求的序号：取词（词典引擎的一条命令）回来时已有更新的请求，
+  /// 这一次就作废，不拿旧词盖掉新弹窗。
+  int _lookupSeq = 0;
+
+  Future<void> _lookup(FloatingLyricLookupRequest req) async {
     final String trimmed = req.text.trim();
     if (trimmed.isEmpty) return;
+    final int seq = ++_lookupSeq;
+    _ensureWarmPopup();
+    // 屏幕尺寸在取词（异步）之前读：之后不再碰 context。
+    final Size screen = MediaQuery.sizeOf(context);
+    final String word = (await lookupWordAtIndex(req.text, req.index)).trim();
+    if (!mounted) return;
+    if (seq != _lookupSeq) return;
     _cardImage = req.cardImage;
     _hostModule = req.hostModule;
-    _ensureWarmPopup();
-    final String word = lookupWordAtIndex(req.text, req.index).trim();
     final String searchTerm = word.isNotEmpty ? word : trimmed;
     _sourceSentence = req.sentence;
     _sourceQuery = searchTerm;
     // 无 WebView 选区可定位，用屏幕中心 1×1 选区兜底（与 reader 的
     // _lookupFromFloatingLyric / 歌词模式同款）；底部固定模式时 mixin 自走 dock。
-    final Size screen = MediaQuery.sizeOf(context);
     final Rect selectionRect =
         req.selectionRect ??
         Rect.fromCenter(
