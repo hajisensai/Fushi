@@ -171,13 +171,11 @@ void main() {
   });
 
   test('全部连不上：可重试的 SyncPeerUnreachableError', () async {
-    final InterconnectSyncBackend backend = await session(
-      const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://lan:8765'),
-        FushiClientUrl(url: 'http://wan:8765'),
-      ],
-      (String url, String token) async => false,
-    );
+    final InterconnectSyncBackend backend =
+        await session(const <FushiClientUrl>[
+          FushiClientUrl(url: 'http://lan:8765'),
+          FushiClientUrl(url: 'http://wan:8765'),
+        ], (String url, String token) async => false);
     await expectLater(
       backend.ensureResolved(),
       throwsA(
