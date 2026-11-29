@@ -160,6 +160,7 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/reader/audio_highlight_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
+import 'package:fushi/src/reader/reader_saved_position_baseline.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
@@ -2332,6 +2333,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     required String source,
     int charOffset = -1,
     int charOffsetEnd = -1,
+    bool isSavedPosition = false,
   }) {
     _currentChapter = chapter;
     _initialProgress = progress;
@@ -2340,6 +2342,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _lastProgressSection = chapter;
     _lastProgressValue = progress;
     _lastProgressCharOffset = charOffset;
+    // BUG-5630：落在已存位置不算一次阅读，它就是「已落盘」基线；书签 / 有声书句位 /
+    // 没有存档的落点是导航或新位置，照常落盘。
+    if (isSavedPosition) {
+      _savedBaseline.adoptLanding(section: chapter, progress: progress);
+    } else {
+      _savedBaseline.reset();
+    }
     debugPrint(
       '[ReaderFushi] restore from $source: '
       'chapter=$chapter progress=$progress charOffset=$charOffset',
@@ -2702,8 +2711,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // BUG-2424：_replayPendingPageTurn 的重入闸。它在 await _paginate 期间可能被另一个
   // content-ready 完成点再次调用，两个循环同时消费同一个队列会让意图乱序落到不同章上。
   bool _replayingPageTurns = false;
-  int _lastSavedSection = -1;
-  double _lastSavedProgress = -1;
+  // 上次落盘的位置（或开书恢复的已存落点）：防抖保存与关书 flush 共用的「动没动」
+  // 判据（BUG-5630），见 [ReaderSavedPositionBaseline]。
+  final ReaderSavedPositionBaseline _savedBaseline =
+      ReaderSavedPositionBaseline();
 
   /// BUG-4807：追踪进度上报口。只发起、不让位置落库（返回键等的那条链）等它，
   /// 同一份「完成章数 + 是否读完」只报一次；判据与失败处理见类文档。
@@ -3853,6 +3864,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           progress: saved.normCharOffset / 10000.0,
           charOffset: saved.charOffset ?? -1,
           source: 'saved position',
+          isSavedPosition: true,
         );
         restored = true;
       }

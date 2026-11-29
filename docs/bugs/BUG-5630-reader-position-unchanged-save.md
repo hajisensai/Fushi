@@ -1,0 +1,14 @@
+## BUG-5630 · 原样再存同一阅读位置照样换新 updatedAt：小说阅读器开书不读就关也会盖掉别的设备的进度
+- **报告**：2026-11-28（修 BUG-5623 时顺查到同类问题，用户确认单独立项；拍板「在落库口统一做『没变不写』，覆盖所有阅读器」）
+- **真实性**：✅ 真 bug。阅读位置（`reader_positions`）跨设备按 `updatedAt` 新者胜（互联实时进度 `resolveLiveBookProgressWrite`、云同步 `sync_manager.dart` 的三方判定），书架 / 首页「最近阅读」也按它排；所以「内容没变、戳换新」的写入会让只开过书的设备盖掉别的设备更远的（离线）进度，并把书顶到最近阅读前面（用户口径：「打开不翻页不算读」）。新加的真 DB 测试在修复前复现：同一位置原样再存，`updatedAt` 从 1000 变成当前时刻。根因两层（upstream/develop `01b256937e` 行号）：
+  - 落库口不区分「变了」与「原样再存」：`ReaderPositionRepository.save` 每次都整行 upsert、`updatedAt: now`（`packages/fushi_audio/lib/src/audiobook/reader_position_repository.dart:64`）。所有本机阅读器（EPUB、PDF、漫画书级位置）和 Kavita 采用都走它。
+  - 小说阅读器把「开书时的落点」当成未落盘：落库基线 `_lastSavedSection` 开书时恒为 -1（`fushi/lib/src/pages/implementations/reader_fushi_page.dart:2705`），从存档恢复（`:3855`）也不改它，于是恢复落定后首个进度刷新的防抖保存（`fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart:1651`）必写一次；关书 / 退后台 / 进程退出的 `_flushPosition`（`:1906`）更是不比任何基线，直接 `_persistPosition` → `repo.save`（`:1695`）。恢复后实时量出的位置还会因重排 / 缩放 settle 与存档差一点，单靠库层「三列全同」挡不住这层漂移。
+- **[x] ① 已修复** — 修复提交见下方备注。
+  - 库层（护住所有走 `save` 的写入方）：`ReaderPositionRepository.save` 在一个事务里读-比较-写，「位置」= 落库后的 section、量化分数 `normCharOffset`、精确锚 `charOffset`（漫画条漫里装页内千分比偏移）三列。三列全同不写；section 与分数同、只补上原本没有的精确锚（或锚失效成 -1）时写锚但 `updatedAt` 原样（同一位置多 / 少一项坐标，不是一次阅读：同步 / Kavita 采用来的位置只有分数，开书量出锚就是这种）；其余照常写并换新戳。返回值改为「这次是不是移动」。带自己时间戳的路径（同步采用、互联 host 落地、重置进度、外部导入）本来就直接用 `upsertReaderPosition`，不受影响。
+  - 小说阅读器：新增 `ReaderSavedPositionBaseline`（`fushi/lib/src/reader/reader_saved_position_baseline.dart`），防抖保存与 flush 共用一个「动没动」判据。从存档恢复的落点就是已落盘基线（`_setOpenResumePoint(isSavedPosition: true)`）；书签跳转 / 有声书句位 / 没有存档的落点照旧当新位置落盘。基线还是开书落点时，flush 与防抖用同一容差（千分之一章，旧防抖判据原值）吸收重排漂移；本会话落过盘之后 flush 照常交给仓储写最终精确锚（仓储原样不写）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/audiobook/reader_position_unchanged_save_test.dart`（真 DB：EPUB 同位置同锚 / 锚测不到、PDF 与翻页漫画同页、条漫同页同偏移都不换戳；分数变、换章、条漫偏移变、同分数下精确锚变、首次存都换戳；补上原本没有的锚只写锚不换戳）；`fushi/test/reader/reader_saved_position_baseline_test.dart`（判据单测 + 按阅读器接线顺序走真 DB：开书不读就关行与戳原样、开书原样再存仓储拒绝换戳、翻页后写并换戳、关书 flush 同一处不再换戳）。
+- **备注**：
+  - 用户可见的连带变化：小说 / PDF / 漫画开书不翻页就关，书架与首页「最近阅读」不再把这本书往前挪；这台设备的阅读位置不再因单纯打开就压过别的设备。第一次打开（还没有存档）照旧建位置行。
+  - 残余：恢复落点与存档的漂移超过千分之一章（换了设备 / 字号后分页首字不同，跨设备采用来的位置常见）时仍算一次移动、照常落盘。这是「同一处」的近似，不会把进度往回拉，但会换戳。
+  - 与 BUG-5623（漫画阅读器，分支 `fix/manga-chapter-close-restamp`）的关系：那边 `_persistPosition` 用 `_positionUnsaved` 门住 `reader_positions` 写入的那部分，在本修复之后对书级位置是冗余的（仓储自己比对）；它对 `manga_chapter_states` 的门、条漫千分比判据和开章基线仍然需要。
+  - 阅读器类修复按规矩应在真机复测原始失败路径（三种 view mode 开书即关、`reader_positions.updatedAt` 不变；两台设备互联），本轮未做，交给单独的实机测试。
