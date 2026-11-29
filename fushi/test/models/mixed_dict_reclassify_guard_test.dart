@@ -86,7 +86,10 @@ void main() {
 
   group('TODO-622 mixed dictionary reclassification', () {
     test('_migrateDictionaryTypes self-heals stored kanji dicts via probe', () {
-      final String body = bodyOf(appModel, 'void _migrateDictionaryTypes(');
+      final String body = bodyOf(
+        appModel,
+        'Future<void> _migrateDictionaryTypes(',
+      );
       expect(
         body.contains('d.type == DictionaryType.kanji'),
         isTrue,

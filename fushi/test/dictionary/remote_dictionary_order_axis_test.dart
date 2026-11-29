@@ -478,7 +478,11 @@ void main() {
   });
 
   group('纯汉字词典的排除集（App 当 host，BUG-3573）', () {
-    test('lookupFiltersOf 收集纯汉字型词典；App 自己查词时汉字排除集为空', () {
+    // 汉字排除集是可见性过滤（`LookupDocument.withoutDictionaries`）的入参：查词历史
+    // 回放这类不经引擎的结果要按它摘掉关掉的汉字词典。纯汉字词典按术语开关进名单；
+    // 混合词典只看「汉字部分」开关——术语关掉不等于汉字关掉（BUG-3573），所以
+    // 「Mixed」不进。
+    test('lookupFiltersOf 收集纯汉字型词典；汉字排除集 = 关掉的纯汉字词典（混合词典看汉字部分开关）', () {
       final DictionarySelection filters =
           DictionaryRepository.lookupFiltersOf(<Dictionary>[
             _local('JMdict', 0),
@@ -486,7 +490,7 @@ void main() {
             _local('Mixed', 2, hidden: true),
           ]);
       expect(filters.kanjiDictionaryNames, <String>{'KANJIDIC'});
-      expect(filters.hiddenKanjiDictionaryNames, isEmpty);
+      expect(filters.hiddenKanjiDictionaryNames, <String>{'KANJIDIC'});
     });
 
     test('forRequester：汉字排除集 = 请求方排除名单 ∩ 本机纯汉字词典', () {

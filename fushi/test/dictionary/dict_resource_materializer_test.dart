@@ -317,14 +317,14 @@ void main() {
       ),
     );
     final int resolve = body.indexOf('await _dictResources.resolve(');
-    final int migrate = body.indexOf('_migrateDictionaryTypes();');
+    final int migrate = body.indexOf('unawaited(_migrateDictionaryTypes());');
     final int schedule = body.indexOf('FushiDicts.schedule(');
     expect(resolve, greaterThanOrEqualTo(0), reason: '装载前必须先做触读物化探测（BUG-2504）');
     expect(schedule, greaterThan(resolve), reason: '物化探测必须在排期之前');
     expect(
       migrate,
       greaterThan(resolve),
-      reason: '类型自愈是主 isolate 同步读，必须在物化探测之后（BUG-4510）',
+      reason: '类型自愈只探已证明物化的目录，必须在物化探测之后（BUG-4510）',
     );
     expect(
       body,

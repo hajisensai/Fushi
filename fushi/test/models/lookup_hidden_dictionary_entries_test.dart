@@ -39,7 +39,7 @@ void main() {
     final LookupDocument document = LookupDocument.fromEntries(
       <DictionaryEntry>[entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典')],
       bestLength: 2,
-    ).withoutDictionaries(const <String>{'隐藏词典'});
+    ).withoutDictionaries(hidden: const <String>{'隐藏词典'});
 
     expect(jsonDecode(document.toPopupJson()), isEmpty);
     expect(
@@ -57,7 +57,7 @@ void main() {
           entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
           entry(word: '永遠', reading: 'とわ', dictionary: '大辞林'),
           entry(word: '永遠', reading: 'とわ', dictionary: '隐藏词典'),
-        ]).withoutDictionaries(const <String>{'隐藏词典'});
+        ]).withoutDictionaries(hidden: const <String>{'隐藏词典'});
 
     expect(
       document.entries
@@ -79,11 +79,17 @@ void main() {
     final LookupDocument document = LookupDocument.fromEntries(entries);
     expect(identical(document.entries, entries), isTrue);
     expect(
-      identical(document.withoutDictionaries(const <String>{}), document),
+      identical(
+        document.withoutDictionaries(hidden: const <String>{}),
+        document,
+      ),
       isTrue,
     );
     expect(
-      identical(document.withoutDictionaries(const <String>{'别的词典'}), document),
+      identical(
+        document.withoutDictionaries(hidden: const <String>{'别的词典'}),
+        document,
+      ),
       isTrue,
       reason: '没有任何释义点名在排除集里：不分配、不重建',
     );

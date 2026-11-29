@@ -22,6 +22,13 @@ class DictionarySelection {
     this.hiddenKanjiDictionaryNames = const <String>{},
   });
 
+  /// 什么都不摘的选择：宿主还不知道有哪些词典（词典仓库未就绪）时交给可见性过滤用，
+  /// `LookupDocument.withoutDictionaries` 对它原样返回。
+  static const DictionarySelection nothingHidden = DictionarySelection(
+    hiddenDictionaryNames: <String>{},
+    termDictionaryOrder: <String>[],
+  );
+
   /// 不参与本次查词的词典名（术语 / 频率 / 音调，真名）。
   final Set<String> hiddenDictionaryNames;
 

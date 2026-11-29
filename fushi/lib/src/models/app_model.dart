@@ -4241,9 +4241,15 @@ class AppModel
   /// 汉字条目一起摘）——渲染方（popup.js、原生卡片）自己不过滤。
   ///
   /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）。
+  ///
+  /// 词典仓库未就绪（启动早期、或重建期间 [_dictionaryRepoReady] 置回 false）时还不知道
+  /// 有哪些词典、哪本关着：给 [DictionarySelection.nothingHidden]，渲染方照原样显示——
+  /// 「未就绪」只在这里判一次，调用方不各自分支。
   DictionarySelection get lookupSelection =>
       WorkProfileScope.instance.lookupView?.lookupFilters ??
-      dictRepo.lookupFilters;
+      (_dictionaryRepoReady
+          ? dictRepo.lookupFilters
+          : DictionarySelection.nothingHidden);
 
   /// 弹窗呈现（折叠 / 展开）该看的词典列表：打开的作品带着作品级配置时是那份配置的视图，
   /// 否则是激活配置（与 [lookupSelection] 同一口径，反馈 r9SgiayKxa）。
