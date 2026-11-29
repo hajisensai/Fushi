@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T02:18:44Z",
+ "generatedAt": "2026-11-29T02:32:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
-  "seq": 33328
+  "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
+  "seq": 33329
  },
  "builds": [
   {
@@ -305,10 +305,14 @@
   }
  ],
  "pending": {
-  "headSha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
-  "headSeq": 33328,
+  "headSha": "3869996bd39c171cc7cccb739aabe70298b997c7",
+  "headSeq": 33329,
   "prs": [],
   "direct": [
+   {
+    "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
+    "subject": "style(fsrs): rustfmt browse.rs（#4648 合入后 develop 的 Rust format 红）"
+   },
    {
     "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
     "subject": "chore(bugs): settle BUG number collisions on d02b183df"
@@ -317,16 +321,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46215500023"
    },
    "windows": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
    }
   }
  },
