@@ -290,6 +290,8 @@ class StorageUsageActions {
         SubtitleJobsStorageOwner(files: files),
         // 不依赖任何 app 对象，恒接：缓存有自己的锁协议，没有「没接所有者」这种形态。
         const EpubImageIndexStorageOwner(),
+        // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
+        const ScratchSessionsOwner(),
         ...subsystemOwners,
       ],
     );

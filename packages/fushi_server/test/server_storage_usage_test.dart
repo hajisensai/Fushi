@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show debugScratchRootOverride;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        debugScratchRootOverride,
+        kScratchSessionsDirectoryName,
+        scratchSessionDirectory;
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
@@ -49,9 +53,24 @@ void main() {
     write('documents/stray.bin', 5);
     // 数据目录顶层没登记成区域的东西（配置文件）不归存储统计。
     write('fushi_server.yaml', 1000);
-    File(p.join(debugScratchRootOverride!.path, 'job', 'x'))
+    // 专属临时根里：本进程会话目录下的在途文件算；同机别的 Fushi 进程（桌面 app、
+    // 另一个服务端实例）的固定名缓存与会话不是这个服务端的占用，不报。
+    File(p.join(scratchSessionDirectory().path, 'job', 'x'))
       ..createSync(recursive: true)
       ..writeAsBytesSync(List<int>.filled(11, 0));
+    File(p.join(debugScratchRootOverride!.path, 'fushi_word_audio', 'a.mp3'))
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(List<int>.filled(500, 0));
+    File(
+        p.join(
+          debugScratchRootOverride!.path,
+          kScratchSessionsDirectoryName,
+          'p999999961',
+          'y',
+        ),
+      )
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(List<int>.filled(900, 0));
 
     final StorageUsageReport report = await service().report(
       owners: kServerStorageOwners,

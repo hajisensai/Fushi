@@ -277,10 +277,11 @@ bool _holderIsDead(File lockFile, {void Function()? whileHeld}) {
 ///   没人在用，按在用算。
 ///
 /// [onDead] 在**持着那把锁**的时候对每个已死的会话调一次（回收用：期间同一个 pid 的新
-/// 进程认领不进来）。
+/// 进程认领不进来）。[only] 非 null 时只看这几个名字的会话（别的连锁都不去试）。
 List<ScratchSession> scratchSessionsSync(
   Directory scratchRoot, {
   void Function(ScratchSession session)? onDead,
+  Set<String>? only,
 }) {
   final String sessionsRoot = _sessionsRootPath(scratchRoot.path);
   final List<FileSystemEntity> entries;
@@ -302,6 +303,7 @@ List<ScratchSession> scratchSessionsSync(
   };
   final List<ScratchSession> out = <ScratchSession>[];
   for (final String name in names) {
+    if (only != null && !only.contains(name)) continue;
     final String? lockFile = locked.contains(name)
         ? p.join(sessionsRoot, '$name$_sessionLockSuffix')
         : null;
@@ -327,13 +329,17 @@ List<ScratchSession> scratchSessionsSync(
 
 /// 回收 [scratchRoot] 下**已死进程**留下的会话，返回回收掉的会话目录；删不掉的（文件被
 /// 杀毒软件占着等）进 [failures]，留给下一次。活着的会话与没认领的共用目录不碰。
+/// [only] 非 null 时只回收这几个名字的（存储页删某一条：删之前在锁里重新判一次死活，
+/// 报告出来之后同一个 pid 的新进程认领走了就不删）。
 List<String> reclaimDeadScratchSessionsSync(
   Directory scratchRoot, {
   List<String>? failures,
+  Set<String>? only,
 }) {
   final List<ScratchSession> reclaimed = <ScratchSession>[];
   scratchSessionsSync(
     scratchRoot,
+    only: only,
     onDead: (ScratchSession session) {
       try {
         final Directory dir = Directory(session.directory);

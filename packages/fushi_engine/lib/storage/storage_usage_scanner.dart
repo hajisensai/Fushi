@@ -23,8 +23,6 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart'
-    show ScratchSession, kScratchSessionsDirectoryName, scratchSessionsSync;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
@@ -172,36 +170,6 @@ _listAndSizeJob(
     },
   );
 };
-
-/// 一个进程会话的占用（可跨 isolate 发送）。
-class _SessionUsage {
-  const _SessionUsage({
-    required this.name,
-    required this.paths,
-    required this.inUse,
-    required this.bytes,
-  });
-
-  final String name;
-  final List<String> paths;
-  final bool inUse;
-  final int bytes;
-}
-
-/// [scratchRoot] 下各个进程会话的占用与是否还在用。在顶层函数里造闭包（发给后台
-/// isolate 的东西只有这个路径）。
-List<_SessionUsage> Function() _sessionsJob(final String scratchRoot) =>
-    () => <_SessionUsage>[
-      for (final ScratchSession s in scratchSessionsSync(
-        Directory(scratchRoot),
-      ))
-        _SessionUsage(
-          name: s.name,
-          paths: s.paths,
-          inUse: s.inUse,
-          bytes: treeBytesSync(s.directory),
-        ),
-    ];
 
 /// 一轮扫描的上下文：读写同一份 [StorageUsageSnapshot]，缺什么补什么。
 class _ScanContext implements StorageScanContext {
@@ -717,7 +685,8 @@ class _CategoryScan {
   /// 缓存与临时文件，两部分：
   ///
   /// 1. BUG-1905：缓存 / 临时根（[StorageUsageHost.cacheRoots]）的直接子项；备份包
-  ///    所有者认领的归「备份」类目，这里排除掉不重复计数。
+  ///    所有者认领的归「备份」类目，本类目的所有者认领的由所有者展开，这里都排除掉
+  ///    不重复计数。
   /// 2. support / 平台 support 根下登记成本类目的区域（子系统自己的缓存：朗读合成
   ///    缓存、插图索引…）——与别的类目同一套「所有者认领 + 区域根下没人认领的子项」，
   ///    可删性取区域 / 所有者的登记值（进不进一键清缓存也由它定）。
@@ -730,31 +699,18 @@ class _CategoryScan {
       id,
       residual: _Residual.hideClaimedChildren,
     );
+    // 缓存根的直接子项里，有所有者认领了它（或它里面的东西）的不再铺成「没人认领」的
+    // 行：那一项怎么展开、每条能不能删由所有者定（进程会话：在用的只读）。
+    final Set<String> claimed = _topLevelOwners(
+      paths: <String>[
+        for (final StorageEntryUsage e in registered.entries) ...e.paths,
+      ],
+      roots: context.cacheRootPaths,
+    );
     final List<StorageEntryUsage> entries =
         <StorageEntryUsage>[
           for (final StorageChild child in await context.cacheChildren())
-            if (!child.isFile &&
-                p.basename(child.path) == kScratchSessionsDirectoryName)
-            // 进程会话：还有进程在用的（别的 Fushi 进程的、本进程自己的）只读，
-            // 持锁方已死的才是可以清的残留。
-            ...<StorageEntryUsage>[
-              for (final _SessionUsage session
-                  in await context.computedUnder<List<_SessionUsage>>(
-                    child.path,
-                    _sessionsJob(p.dirname(child.path)),
-                  ))
-                if (session.bytes > 0 || !session.inUse)
-                  StorageEntryUsage(
-                    id: session.paths.first,
-                    label: '$kScratchSessionsDirectoryName/${session.name}',
-                    bytes: session.bytes,
-                    paths: session.paths,
-                    owner: owners.files,
-                    deletability: session.inUse
-                        ? StorageEntryDeletability.no
-                        : deletability,
-                  ),
-            ] else if (!backups.contains(child.path))
+            if (!backups.contains(child.path) && !claimed.contains(child.path))
               _childEntry(child, owners.files, deletability),
           ...registered.entries,
         ]..sort(

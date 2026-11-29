@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:fushi_core/scratch_root.dart'
-    show kScratchSessionsDirectoryName, kUnclaimedScratchSessionName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
@@ -58,6 +56,31 @@ class _MeasuringOwner extends StorageAreaOwner {
     measured = await context.computedUnder(path, () => treeBytesSync(path));
     return const <StorageClaim>[];
   }
+}
+
+/// 认领缓存根里若干路径的所有者（只读，字节数自己给）。
+class _ClaimingOwner extends StorageAreaOwner {
+  _ClaimingOwner(this.claims, this.owner);
+
+  final Map<String, int> claims;
+  final StorageEntryOwner owner;
+
+  @override
+  StorageCategoryId get category => StorageCategoryId.cache;
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async =>
+      <StorageClaim>[
+        for (final MapEntry<String, int> c in claims.entries)
+          StorageClaim(
+            id: c.key,
+            label: 'claimed ${p.basename(c.key)}',
+            owner: owner,
+            paths: <String>[c.key],
+            bytes: c.value,
+            deletability: StorageEntryDeletability.no,
+          ),
+      ];
 }
 
 void main() {
@@ -272,12 +295,20 @@ void main() {
       expect(seen, report.categories);
     });
 
-    test('进程会话按会话拆开：在用的只读，已死的可清，根目录不重复计', () async {
-      const String sessions = kScratchSessionsDirectoryName;
-      write(cache, '$sessions/$kUnclaimedScratchSessionName/f', 5);
-      write(cache, '$sessions/p999999981/f', 11);
-      write(cache, '$sessions/p999999981.lock', 0);
-      final StorageUsageReport report = await service().report(owners: owners);
+    test('缓存根的子项被所有者认领了（它或它里面的东西）就不再铺成没人认领的行', () async {
+      write(cache, 'owned/a/f', 5);
+      write(cache, 'owned/b/f', 11);
+      final StorageUsageReport report = await service().report(
+        owners: StorageOwners(
+          areaOwners: <StorageAreaOwner>[
+            _ClaimingOwner(<String, int>{
+              p.join(cache.path, 'owned', 'a'): 5,
+              p.join(cache.path, 'owned', 'b'): 11,
+            }, files),
+          ],
+          files: files,
+        ),
+      );
       final Map<String, StorageEntryUsage> entries =
           <String, StorageEntryUsage>{
             for (final StorageEntryUsage e
@@ -287,20 +318,11 @@ void main() {
       expect(entries.keys.toSet(), <String>{
         'cache/t1',
         'cache/t2',
-        '$sessions/$kUnclaimedScratchSessionName',
-        '$sessions/p999999981',
+        'claimed a',
+        'claimed b',
       });
       expect(bytesOf(report, StorageCategoryId.cache), 32);
-      final StorageEntryUsage shared =
-          entries['$sessions/$kUnclaimedScratchSessionName']!;
-      expect(shared.deletable, isFalse);
-      final StorageEntryUsage dead = entries['$sessions/p999999981']!;
-      expect(dead.deletable, isTrue);
-      expect(dead.bytes, 11);
-      expect(dead.paths, <String>[
-        p.join(cache.path, sessions, 'p999999981'),
-        p.join(cache.path, sessions, 'p999999981.lock'),
-      ]);
+      expect(entries['claimed a']!.deletable, isFalse);
     });
 
     test('按区域失效：只有被失效的那个子项重新量，别的沿用快照', () async {

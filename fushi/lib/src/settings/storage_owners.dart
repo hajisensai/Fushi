@@ -69,6 +69,119 @@ Stream<void> listenableChanges(Listenable listenable) {
   return controller.stream;
 }
 
+// ── 专属临时根下的进程会话 ──────────────────────────────────────────────────
+
+/// 一个进程会话的占用（可跨 isolate 发送）。
+typedef _ScratchSessionUsage = ({
+  String name,
+  String directory,
+  List<String> paths,
+  bool inUse,
+  int bytes,
+});
+
+/// 在顶层函数里造闭包：发给后台 isolate 的东西只有这个路径。
+List<_ScratchSessionUsage> Function() _scratchSessionsJob(
+  final String scratchRoot,
+) =>
+    () => <_ScratchSessionUsage>[
+      for (final ScratchSession s in scratchSessionsSync(
+        Directory(scratchRoot),
+      ))
+        (
+          name: s.name,
+          directory: s.directory,
+          paths: s.paths,
+          inUse: s.inUse,
+          bytes: treeBytesSync(s.directory),
+        ),
+    ];
+
+/// 回收 [name] 这一个会话（持着它的锁删）；返回失败原因，null = 已经不在盘上了。
+String? Function() _reclaimScratchSessionJob(
+  final String scratchRoot,
+  final String name,
+  final String directory,
+) => () {
+  final List<String> failures = <String>[];
+  reclaimDeadScratchSessionsSync(
+    Directory(scratchRoot),
+    failures: failures,
+    only: <String>{name},
+  );
+  if (failures.isNotEmpty) return failures.join('\n');
+  return Directory(directory).existsSync() ? 'session $name is in use' : null;
+};
+
+/// 专属临时根下的进程会话（D5，fushi_core `scratch_root.dart`）的所有者：每个进程的
+/// 在途文件各在自己的会话目录里。
+///
+/// - 还有进程在用的会话（本进程的、别的 Fushi 进程的、没认领的共用目录）只读：里面是
+///   进行中的导出 / 同步 / 解包暂存，删了就是把别人做到一半的活弄坏；
+/// - 持锁方已死的会话是残留，可以删——删的时候在锁里重新判一次死活（报告出来之后同一
+///   个 pid 的新进程可能已经认领走了）。启动清扫本来就会回收它们，这里是让用户在清扫
+///   之前也看得到、清得掉。
+///
+/// 不进一键清缓存（[deletesPlainFiles] 为 false）：那条路径是裸删路径，不看锁。
+class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
+  const ScratchSessionsOwner({
+    this.scratchRoot = scratchRootDirectory,
+    this.run = Isolate.run,
+  });
+
+  final Directory Function() scratchRoot;
+  final StorageIsolateRunner run;
+
+  /// 线上 `kind` 名（控制通道 ls，冻结）。
+  static const String kWireKind = 'scratchSession';
+
+  @override
+  StorageCategoryId get category => StorageCategoryId.cache;
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = scratchRoot().path;
+    final String sessionsRoot = p.join(root, kScratchSessionsDirectoryName);
+    final List<_ScratchSessionUsage> sessions = await context
+        .computedUnder<List<_ScratchSessionUsage>>(
+          sessionsRoot,
+          _scratchSessionsJob(root),
+        );
+    return <StorageClaim>[
+      for (final _ScratchSessionUsage s in sessions)
+        StorageClaim(
+          id: s.directory,
+          label: '$kScratchSessionsDirectoryName/${s.name}',
+          owner: this,
+          paths: s.paths,
+          bytes: s.bytes,
+          deletability: s.inUse
+              ? StorageEntryDeletability.no
+              : StorageEntryDeletability.confirm,
+        ),
+    ];
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => kWireKind;
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
+      StorageDeletePrompt(body: t.storage_entry_delete_files_confirm_body);
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async =>
+      StorageEntryDeleteOutcome.of(
+        await run(
+          _reclaimScratchSessionJob(
+            scratchRoot().path,
+            p.basename(entry.id),
+            entry.id,
+          ),
+        ),
+      );
+}
+
 /// 没有专门所有者的磁盘子项（登记区域根下的文件、缓存 / 临时根里的东西）。删除就是
 /// 删路径；能不能删由区域 / 根的登记决定（扫描器从登记表取），这里只执行。
 class StorageFilesOwner extends StorageEntryOwner {

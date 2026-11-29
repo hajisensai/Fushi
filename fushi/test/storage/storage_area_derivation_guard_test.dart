@@ -1162,11 +1162,14 @@ const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
   },
 };
 
-/// 落点由**原生侧**约定的文件：hook DLL / 全局查词宿主按 `GetTempPath` 自己拼路径，Dart
-/// 这边只能照着同一个名字去操作系统的临时目录里读（`systemTempRootDirectory()`）。专属
-/// 临时根（D5）落地后 Fushi 自己决定落点的固定名目录全部登记成了 `StorageRootId.scratch`
-/// 下的区域，这张清单只剩这两条。
+/// 落点由**别人**约定的文件，Dart 这边只能照着同一个名字去操作系统的临时目录里找
+/// （`systemTempRootDirectory()`）：hook DLL / 全局查词宿主（原生侧）按 `GetTempPath`
+/// 自己拼路径；原子替换的跨进程锁要和已发布的旧版本、另一个宿主锁同一个文件才互斥
+/// （跨版本契约）。专属临时根（D5）落地后 Fushi 自己决定落点的固定名目录全部登记成了
+/// `StorageRootId.scratch` 下的区域，这张清单只剩这三条。
 const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
+  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart':
+      <String, int>{r'kAtomicWriteReplaceLockFileName': 1},
   'lib/src/lookup/global_lookup_log.dart': <String, int>{
     r'hibiki_glookup.log': 1,
   },
