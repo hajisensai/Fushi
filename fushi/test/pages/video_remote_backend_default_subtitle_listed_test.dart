@@ -114,7 +114,8 @@ void main() {
       );
       final int seqAt = list.indexOf('!seq.isCurrent');
       final int assignAt = list.indexOf(
-        '_episode.remoteSubtitlePath = subtitle.path',
+        // 写进发起那一程（seq），不经 await 后的当前一程 getter。
+        'seq.state.remoteSubtitlePath = subtitle.path',
       );
       expect(seqAt, greaterThan(-1), reason: '换集后迟到的结果不得写进新集');
       expect(assignAt, greaterThan(seqAt));

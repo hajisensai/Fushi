@@ -66,9 +66,7 @@ void main() {
       reason: '_loadRemoteEpisode 换集时应亮 OSD',
     );
     expect(
-      compactCode(
-        methodBody(page, 'Future<void> _openRemoteEpisode('),
-      ).contains(
+      compactCode(methodBody(page, 'Future<void> _loadRemoteStream(')).contains(
         compactCode(
           'finally { '
           'if (mounted && switching && seq.isCurrent) { '

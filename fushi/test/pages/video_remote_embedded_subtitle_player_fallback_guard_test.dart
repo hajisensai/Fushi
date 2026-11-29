@@ -112,9 +112,12 @@ void main() {
         reason: '恢复路径：内嵌轨只在原始容器上回落，不能按流号去选容器里不相干的轨',
       );
       expect(body.contains('_showRemoteEmbeddedTrackViaPlayer('), isTrue);
+      // 按去空白比：写进那一程的 `seq.state.` 后 dart format 会把赋值折成两行。
       expect(
-        body.contains(
-          '.remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+        compactCode(body).contains(
+          compactCode(
+            '.remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+          ),
         ),
         isTrue,
       );

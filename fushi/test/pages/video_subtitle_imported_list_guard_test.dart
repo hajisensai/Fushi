@@ -265,7 +265,7 @@ void main() {
       );
       expect(
         getter,
-        contains('localFiles: .importedSubtitleSources,'),
+        contains('localFiles: _episode.importedSubtitleSources,'),
         reason: '行模型的本机档必须来自导入档列表，否则新下载的档仍然没有行（BUG-1861）',
       );
       final String primary = region(
@@ -342,8 +342,10 @@ void main() {
       // `>= 2` 在「本地那处清空被整段删掉」时照样成立——这条断言就成了空转
       // （审查变异实测：删掉本地清空，全组依旧全绿）。
       const String decl = 'List<SubtitleSource> $clear';
+      // 换行不算数（格式化器会把长赋值折到下一行）。
+      final String flat = code.replaceAll(RegExp(r'\s*\n\s*'), ' ');
       final int clears =
-          clear.allMatches(code).length - decl.allMatches(code).length;
+          clear.allMatches(flat).length - decl.allMatches(flat).length;
       expect(
         clears,
         3,

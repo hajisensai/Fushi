@@ -42,10 +42,7 @@ void main() {
     () {
       final int start = pageSrc.indexOf('Future<void> _initRemote() async {');
       expect(start, isNonNegative);
-      final int end = pageSrc.indexOf(
-        'Future<void> _loadRemoteStream(',
-        start,
-      );
+      final int end = pageSrc.indexOf('Future<void> _loadRemoteStream(', start);
       expect(end, isNonNegative);
       final String initRemote = pageSrc.substring(start, end);
       expect(
@@ -110,8 +107,8 @@ void main() {
     // 实参尾逗号随 dart format 折行与否出现 / 消失，不作为守卫前提。
     expect(
       RegExp(
-        r'if\(video\.isPlaylist\)video\.currentEpisode>0\|\|video\.positionMs>0'
-        r'\?t\.video_home_continue_episode_number\(n:video\.currentEpisode\+1,?\)'
+        r'if\(video\.isPlaylist\)video\.currentEpisode\.isPlaylistEpisode\|\|video\.positionMs>0'
+        r'\?t\.video_home_continue_episode_number\(n:video\.currentEpisode\.value\+1,?\)'
         r':t\.video_playlist_episodes\(count:video\.episodes\.length,?\)',
       ).hasMatch(code),
       isTrue,

@@ -265,12 +265,20 @@ void main() {
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       final String body = loadRemoteEpisodeBody();
-      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空。
-      expect(body, contains('_episodeSlot.open();'));
+      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空：换集
+      // 由 [_openRemoteEpisode] 开新一程再交给 [_loadRemoteStream]。
+      final int openAt = page.indexOf('Future<void> _openRemoteEpisode(');
+      expect(openAt, greaterThanOrEqualTo(0));
+      final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
+      expect(openEnd, greaterThan(openAt));
+      expect(
+        page.substring(openAt, openEnd),
+        contains('_episodeSlot.open(identity, exit: exit);'),
+      );
       expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
       const String restore =
-          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(index);';
+          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(identity.progressKey);';
       const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
       const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);

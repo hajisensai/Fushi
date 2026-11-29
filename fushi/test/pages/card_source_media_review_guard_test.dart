@@ -82,10 +82,15 @@ void main() {
       for (final String gated in <String>[
         '_remoteReportGate.position(',
         '_remoteReportGate.start(',
-        '.paused(session, info.id, positionMs, paused: !playing)',
+        '.paused(session, playback.info.id, positionMs, paused: !playing)',
         '_remoteReportGate.stop(',
       ]) {
-        expect(video, contains(gated), reason: gated);
+        // 按去空白比：dart format 会把 `_remoteReportGate\n.start(` 折成链式两行。
+        expect(
+          guard.compactCode(video),
+          contains(guard.compactCode(gated)),
+          reason: gated,
+        );
       }
       expect(
         video,
@@ -101,7 +106,7 @@ void main() {
         contains('_startRemotePlaybackSession('),
       );
       final int start = video.indexOf('void _startRemotePlaybackSession(');
-      final int startSend = video.indexOf('_remoteReportGate.start(', start);
+      final int startSend = video.indexOf('_remoteReportGate', start);
       expect(
         video.substring(start, startSend),
         contains('if (playback.lastReportedPlaying != null) return;'),

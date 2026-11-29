@@ -208,8 +208,12 @@ void main() {
           },
         ),
       );
-      // 释放是同步的：新一集取流之前旧流已放掉（BUG-4461）。
-      expect(teardown.events, <String>['release:A']);
+      // 释放是同步的：新一集取流之前旧流已放掉（BUG-4461）。落断点同步发起（身份与
+      // 位置在这一刻定下），停止上报要等落断点跑完。
+      expect(teardown.events, <String>[
+        'release:A',
+        'flush:EpisodeProgressKey(vid#3)@61000',
+      ]);
       expect(b.identity.listIndex, 4);
       await Future.wait(_closings);
       expect(teardown.events, <String>[

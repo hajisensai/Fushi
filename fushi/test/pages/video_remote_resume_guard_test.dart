@@ -180,7 +180,7 @@ void main() {
           _flat(loadEpisode),
           contains(
             _flat(
-              ': initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs(info, index);',
+              ': initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs(info, identity);',
             ),
           ),
           reason: 'episode switch must resolve via the shared resume helper',
@@ -190,7 +190,7 @@ void main() {
           _flat(loadEpisode),
           contains(
             _flat(
-              'fallback: () async => initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs( info, index, askHost: false, ), )',
+              'fallback: () async => initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs( info, identity, askHost: false, ), )',
             ),
           ),
           reason: 'three-way start must not read the host again for fallback',
@@ -207,8 +207,9 @@ void main() {
         _flat(region2).contains(
           // BUG-5012：远端写入经 _remoteTeardown 登记（客户端等它用完再关）。
           _flat(
-            '_isRemote ? (String uid, int posMs) => '
-            '_remoteTeardown.track(() => _persistRemotePosition(uid, posMs)) '
+            // 写进 controller 装载时那一程的身份（[loadSeq]），不读 await 后的当前一程。
+            '_isRemote ? (String _, int posMs) => _remoteTeardown.track( '
+            '() => _persistRemotePosition(loadSeq.identity, posMs), ) '
             ': _persistPosition',
           ),
         ),
