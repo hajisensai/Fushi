@@ -262,9 +262,10 @@ int f(AppModel app, int Function(bool Function(AppModel)) select) {
     'readyCheck_insideOwner_fieldReads': (PreferencesViaPrefsCoreTest t) async {
       // 来源字段在声明类里：写不算、`?? throw` / `!` 不算、带标记成员的体里不算；
       // `_prefsRepo?.x ?? 默认`（复审列的 AppModel 内部写法）与没带标记的成员体里
-      // 的读取都算。
+      // 的读取都算。放在账本没登记的路径上（真实 app_model.dart 有生命周期门的额度，
+      // 同路径的夹具会被判成「额度用不完」）。
       final String path = t.writePackageFile(
-        'lib/src/models/app_model.dart',
+        'lib/src/owner/load_owner.dart',
         _appModelOwner,
       );
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
@@ -378,6 +379,51 @@ Object c(Object context) => ProviderScope.containerOf(context);
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
             t.lintAt(src, 'containerOf', occurrence: 0),
             t.lintAt(src, 'containerOf', occurrence: 1),
+          ]);
+        },
+    'readyCheck_providerScopeProbe_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 按祖先探宿主在不在、不在就走默认值（media_collection_detail_page /
+          // disc_session_launcher / 二级页签存储的旧写法）：四种按类型找祖先的方法、
+          // 两个 riverpod 宿主类都算；探别的组件、探同名的非 riverpod 类不算。
+          const String src = '''
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'other.dart' as other;
+
+class Theme {}
+
+Object? a(BuildContext c) =>
+    c.getElementForInheritedWidgetOfExactType<UncontrolledProviderScope>();
+Object? b(BuildContext c) =>
+    c.dependOnInheritedWidgetOfExactType<UncontrolledProviderScope>();
+Object? d(BuildContext c) =>
+    c.getInheritedWidgetOfExactType<UncontrolledProviderScope>();
+Object? e(BuildContext c) => c.findAncestorWidgetOfExactType<ProviderScope>();
+bool f(BuildContext c) =>
+    c.getElementForInheritedWidgetOfExactType<UncontrolledProviderScope>() != null;
+Object? g(BuildContext c) => c.getElementForInheritedWidgetOfExactType<Theme>();
+Object? h(BuildContext c) =>
+    c.getElementForInheritedWidgetOfExactType<other.UncontrolledProviderScope>();
+''';
+          t.writePackageFile(
+            'lib/other.dart',
+            'class UncontrolledProviderScope {}',
+          );
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'getElementForInheritedWidgetOfExactType',
+              occurrence: 0,
+            ),
+            t.lintAt(src, 'dependOnInheritedWidgetOfExactType'),
+            t.lintAt(src, 'getInheritedWidgetOfExactType'),
+            t.lintAt(src, 'findAncestorWidgetOfExactType'),
+            t.lintAt(
+              src,
+              'getElementForInheritedWidgetOfExactType',
+              occurrence: 1,
+            ),
           ]);
         },
     'mergeIntoFixed_clean': (PreferencesViaPrefsCoreTest t) async {
@@ -566,6 +612,17 @@ const String _riverpod = '''
 class ProviderScope {
   static Object containerOf(Object context, {bool listen = true}) => 1;
 }
+
+class UncontrolledProviderScope {}
+''';
+
+const String _flutterWidgets = '''
+abstract class BuildContext {
+  Object? getElementForInheritedWidgetOfExactType<T>();
+  T? dependOnInheritedWidgetOfExactType<T>();
+  T? getInheritedWidgetOfExactType<T>();
+  T? findAncestorWidgetOfExactType<T>();
+}
 ''';
 
 const String _prefsCore = '''
@@ -585,6 +642,7 @@ class PreferencesViaPrefsCoreTest extends FushiRuleTest {
       ..addFile('lib/src/prefs/load_state.dart', _loadState);
     newPackage('flutter_riverpod')
         .addFile('lib/flutter_riverpod.dart', _riverpod);
+    newPackage('flutter').addFile('lib/widgets.dart', _flutterWidgets);
     super.setUp();
   }
 }

@@ -216,7 +216,8 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
-          builder: _buildWithSpacing,
+          builder: (BuildContext context, Widget? child) =>
+              _buildWithSpacing(context, child, FushiAppUiScale.defaultScale),
           home: Scaffold(
             backgroundColor: Colors.transparent,
             body: PopupDictionaryErrorView(

@@ -24,8 +24,9 @@ abstract final class PreferencesViaPrefsCore {
   /// `PrefsCore.seedRows`：不装载、直接把几行塞进连接缓存（测试夹具专用）。
   static const String seedRows = 'seed-rows';
 
-  /// 装载状态（带 `@loadState` 的来源及其局部派生值）每被读成一个值、以及「取不到
-  /// `ProviderScope` 就走默认路径」各算一处：「还没就绪走另一条路」的分支点。只有生命
+  /// 装载状态（带 `@loadState` 的来源及其局部派生值）每被读成一个值、以及「宿主缺席就
+  /// 走默认路径」（`try` 里取 `ProviderScope.containerOf` 带 `catch`、按祖先探 riverpod
+  /// 宿主在不在）各算一处：「还没就绪走另一条路」的分支点。只有生命
   /// 周期门（根组件的加载态、入站链接队列、关库期间不开新工作……）有额度，理由里写明
   /// 那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   static const String readyCheck = 'ready-check';

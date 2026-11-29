@@ -747,17 +747,9 @@ final appProvider = ChangeNotifierProvider<AppModel>((ref) {
   return AppModel(ref.read(platformServicesProvider));
 });
 
-/// [sectionTabOrderAppFallback] 的应用实现：有 ProviderScope 时读写偏好（二级页签只在
-/// 初始化完成后的界面里出现，偏好此时已装载，没装载就读抛）；没有 ProviderScope（裸组件）
-/// 时返回 null。
-SectionTabOrderStore? _appSectionTabOrderStore(BuildContext context) {
-  final bool hasScope =
-      context
-          .getElementForInheritedWidgetOfExactType<
-            UncontrolledProviderScope
-          >() !=
-      null;
-  if (!hasScope) return null;
+/// [sectionTabOrderAppFallback] 的应用实现：读写偏好。它在初始化里装上，二级页签只在
+/// 初始化完成后的界面里出现，那时根 `ProviderScope` 在、偏好已装载；取不到容器就抛。
+SectionTabOrderStore _appSectionTabOrderStore(BuildContext context) {
   final AppModel app = ProviderScope.containerOf(
     context,
     listen: false,

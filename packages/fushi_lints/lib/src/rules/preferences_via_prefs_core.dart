@@ -44,9 +44,13 @@ import '../ratchet.dart';
 ///     闭包体除外），本身也是来源：流进它们的那次读取不算，读它们的每一处算。闭包体里
 ///     的读取就地计数（`select((m) => m.isInitialised)`、`ready: () => …`）。集合
 ///     字面量、条件式、调用实参里的读取都算「值来自装载状态」。
-///   - 宿主缺席也是装载状态：`try` 体里取 `ProviderScope.containerOf`、带 `catch`
-///     （取不到容器就走默认路径）的，按解析到 riverpod 的 `ProviderScope.containerOf`
-///     计一处。
+///   - 宿主缺席也是装载状态，两种问法都算：`try` 体里取 `ProviderScope.containerOf`、
+///     带 `catch`（取不到容器就走默认路径）的，按解析到 riverpod 的
+///     `ProviderScope.containerOf` 计一处；按祖先探一下有没有 riverpod 的
+///     `ProviderScope` / `UncontrolledProviderScope`（`BuildContext` 的
+///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
+///     `getInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType`，类型实参解析到
+///     riverpod 的那两个类）的，每次探计一处。
 ///
 /// 管不到的（写在这里，靠行为测试守）：表名本身运行期才知道（`'FROM $table'`）、
 /// `TableUpdateQuery.onTableName` 这类按字符串点名的 drift API；跨库的转发——公开成员
@@ -705,6 +709,19 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_ProviderScopeProbe.isProbe(node)) {
+      _add(
+        node.methodName,
+        PreferencesViaPrefsCore.readyCheck,
+        'probing for a ProviderScope to fall back when there is none serves '
+        'defaults as if they were user settings; hosts always have one',
+      );
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
   void visitTryStatement(TryStatement node) {
     if (node.catchClauses.isNotEmpty) {
       final _ContainerOfFinder finder = _ContainerOfFinder();
@@ -832,15 +849,61 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 }
 
+bool _isPackage(Uri uri, String package) =>
+    uri.isScheme('package') &&
+    uri.pathSegments.isNotEmpty &&
+    uri.pathSegments.first == package;
+
+/// riverpod 的库（`ProviderScope` 系列只认从这里解析到的）。
+bool _isRiverpodLibrary(Uri uri) =>
+    uri.isScheme('package') &&
+    uri.pathSegments.isNotEmpty &&
+    const <String>{
+      'riverpod',
+      'flutter_riverpod',
+      'hooks_riverpod',
+    }.contains(uri.pathSegments.first);
+
+/// 按祖先探 riverpod 宿主在不在：`BuildContext` 上按类型找继承组件 / 祖先组件的那几个
+/// 方法，类型实参解析到 riverpod 的 `ProviderScope` / `UncontrolledProviderScope`。
+final class _ProviderScopeProbe {
+  static const Set<String> _lookups = <String>{
+    'getElementForInheritedWidgetOfExactType',
+    'dependOnInheritedWidgetOfExactType',
+    'getInheritedWidgetOfExactType',
+    'findAncestorWidgetOfExactType',
+  };
+
+  static const Set<String> _scopes = <String>{
+    'ProviderScope',
+    'UncontrolledProviderScope',
+  };
+
+  static bool isProbe(MethodInvocation node) {
+    if (!_lookups.contains(node.methodName.name)) return false;
+    final Element? method = node.methodName.element;
+    final Element? owner = method?.enclosingElement;
+    if (owner is! InterfaceElement ||
+        owner.name != 'BuildContext' ||
+        !_isPackage(owner.library.uri, 'flutter')) {
+      return false;
+    }
+    final List<DartType> args = node.typeArgumentTypes ?? const <DartType>[];
+    for (final DartType type in args) {
+      final Element? element = type.element;
+      if (element is InterfaceElement &&
+          _scopes.contains(element.name) &&
+          _isRiverpodLibrary(element.library.uri)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
 /// `try` 体里（闭包体除外）对 riverpod `ProviderScope.containerOf` 的调用。
 class _ContainerOfFinder extends RecursiveAstVisitor<void> {
   final List<SimpleIdentifier> sites = <SimpleIdentifier>[];
-
-  static const Set<String> _riverpodPackages = <String>{
-    'riverpod',
-    'flutter_riverpod',
-    'hooks_riverpod',
-  };
 
   @override
   void visitFunctionExpression(FunctionExpression node) {}
@@ -854,9 +917,7 @@ class _ContainerOfFinder extends RecursiveAstVisitor<void> {
       if (element.name == 'containerOf' &&
           owner is InterfaceElement &&
           owner.name == 'ProviderScope' &&
-          uri.isScheme('package') &&
-          uri.pathSegments.isNotEmpty &&
-          _riverpodPackages.contains(uri.pathSegments.first)) {
+          _isRiverpodLibrary(uri)) {
         sites.add(node.methodName);
       }
     }

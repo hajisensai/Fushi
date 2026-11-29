@@ -12,8 +12,6 @@ import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart'
     show
         LookupSize,
-        kLookupPopupDefaultHeight,
-        kLookupPopupDefaultWidth,
         kLookupPopupEmptyHeight,
         kLookupPopupMinHeight,
         resolveExternalPopupCardBounds,

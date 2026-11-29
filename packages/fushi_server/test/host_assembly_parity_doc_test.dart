@@ -61,7 +61,7 @@ void main() {
     final ServerConfig config = ServerConfig.defaults(
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(port: 0, bind: '127.0.0.1', tls: false, p2p: false);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
     final EngineHostBindings engine = installServerHostBindings(
