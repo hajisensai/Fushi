@@ -62,6 +62,12 @@ abstract final class SyncStageErrorBoundary {
     ),
     Allowance(
       '${_parts}book_change.part.dart',
+      'swallowed:_prepareBookChangeGate',
+      1,
+      '逐份清单里「本机自己那份读不出」的路径不记错：它是自愈信号（置 ownStale → 本轮全扫 + 收尾强制重发），不是失败；中止整轮的异常先经 _rethrowIfAbortsRound 放行，别的设备那份照常经 _noteDimensionError 记（2026-11-30 重抛改按控制流逐路径判后盘出）',
+    ),
+    Allowance(
+      '${_parts}book_change.part.dart',
       'method_catch:_finishBookChangeGate',
       1,
       '书级清单发布失败下一轮自动重发，经 _noteDimensionError 记一条',
