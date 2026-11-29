@@ -28,19 +28,24 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/http_etag.dart' show weakContentEtag;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 
-/// 走后台现算的三种清单端点。
+/// 走后台现算的三种清单端点。每一种都是同步种类登记表（`kinds/sync_kind.dart`）里的一个清单类
+/// 种类：端点路径取自那张表，这里不另写一份。
 enum HostManifestKind {
-  /// `/api/library/collections`
-  collections,
+  collections(SyncKindId.collections),
+  tags(SyncKindId.tags),
+  mediaLinks(SyncKindId.mediaLinks);
 
-  /// `/api/library/tags`
-  tags,
+  const HostManifestKind(this.syncKind);
 
-  /// `/api/library/media-links`
-  mediaLinks,
+  /// 登记表里对应的种类。
+  final SyncKindId syncKind;
+
+  /// host 上的端点路径。
+  String get endpointPath => syncKindOf(syncKind).liveEndpoint!.path;
 }
 
 /// 编码好的清单报文体（UTF-8 JSON）+ 它的弱 ETag（`weakContentEtag`，可直接放进

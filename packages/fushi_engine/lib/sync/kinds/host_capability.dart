@@ -1,0 +1,137 @@
+/// 互联 host 在 `/api/capabilities` 的 `liveLibrary` 分组里声明的能力位——**唯一登记处**。
+///
+/// host 的能力分组成员（`fushi_sync_server/host_routes.part.dart` 的 `liveLibrary` 分组）由
+/// [HostCapability.values] 派生，client 只经 [HostCapabilities.stateOf] / [HostCapabilities.has]
+/// 读，不再各写一遍键名字面量。新增一位：在这里加一项（位置即线上键序），host 的模块给出它的
+/// 值，client 按枚举读。
+///
+/// 顶层能力（AI 转发、远程复习、音乐、代下载…）不在这里：它们各是一个 host 模块的顶层键，
+/// 由模块自己的 wire 文件声明并由对应功能 client 解析。
+library;
+
+import 'package:fushi_engine/media/video/stream_video_sync.dart'
+    show kLiveLibraryStreamVideosCapability;
+import 'package:fushi_engine/sync/disc_share_routes.dart'
+    show kDiscShareCapability;
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show
+        kLiveLibraryDeletionTombstonesCapability,
+        kLiveLibraryLocalAudioContentIdCapability,
+        kLiveLibraryVideoDeletionCapability,
+        kVideoClipAudioDiscTitleAngleCapability,
+        kVideoClipAudioDiscTitleCapability,
+        kVideoClipAudioDiscTitleDvdAngleCapability,
+        kVideoClipAudioDiscTitleDvdCapability,
+        kVideoClipExportCapability,
+        kVideoSidecarAudioCapability,
+        kVideoSidecarSubtitlesCapability;
+import 'package:fushi_engine/sync/interconnect_plugin_relay.dart'
+    show kInterconnectPluginRelayFeature;
+import 'package:fushi_engine/sync/interconnect_source_share.dart'
+    show kInterconnectSourceShareFeature;
+import 'package:fushi_engine/sync/online_library_sync.dart'
+    show kLiveLibraryOnlineItemsCapability;
+import 'package:fushi_engine/sync/pdf_sync_package.dart'
+    show kLiveLibraryPdfBooksCapability;
+
+/// `/api/capabilities` 里装 [HostCapability] 的那个顶层分组键。
+const String kHostCapabilityGroup = 'liveLibrary';
+
+/// `liveLibrary` 分组的一位。**声明顺序就是线上键序**（`interconnect_host_surface_test.dart`
+/// 逐字节钉住能力表），只在末尾追加。
+enum HostCapability {
+  dictionaries('dictionaries'),
+  books('books'),
+  audio('audio'),
+  localAudioContentId(kLiveLibraryLocalAudioContentIdCapability),
+  videos('videos'),
+  manga('manga'),
+  videoMetadata('videoMetadata'),
+  tags('tags'),
+  pdfBooks(kLiveLibraryPdfBooksCapability),
+  mediaLinks('mediaLinks'),
+  onlineItems(kLiveLibraryOnlineItemsCapability),
+  streamVideos(kLiveLibraryStreamVideosCapability),
+  deletionTombstones(kLiveLibraryDeletionTombstonesCapability),
+  videoDeletion(kLiveLibraryVideoDeletionCapability),
+  videoTranscode('videoTranscode'),
+  videoSubtitleDefault('videoSubtitleDefault'),
+  videoSubtitleDefaultEpisode('videoSubtitleDefaultEpisode'),
+  videoSubtitleClear('videoSubtitleClear'),
+  videoSidecarSubtitles(kVideoSidecarSubtitlesCapability),
+  videoSidecarAudio(kVideoSidecarAudioCapability),
+  discShare(kDiscShareCapability),
+  videoClipExport(kVideoClipExportCapability),
+  videoClipAudioDiscTitle(kVideoClipAudioDiscTitleCapability),
+  videoClipAudioDiscTitleAngle(kVideoClipAudioDiscTitleAngleCapability),
+  videoClipAudioDiscTitleDvd(kVideoClipAudioDiscTitleDvdCapability),
+  videoClipAudioDiscTitleDvdAngle(kVideoClipAudioDiscTitleDvdAngleCapability),
+  videoSubtitleBackfill('videoSubtitleBackfill'),
+  videoGraphicSubtitleTrack('videoGraphicSubtitleTrack'),
+  videoMetadataOrdering('videoMetadataOrdering'),
+  serviceConfig('serviceConfig'),
+  sourceShare(kInterconnectSourceShareFeature),
+  pluginRelay(kInterconnectPluginRelayFeature),
+  profileTransfer('profileTransfer');
+
+  const HostCapability(this.wireKey);
+
+  /// `liveLibrary` 里的键名。
+  final String wireKey;
+
+  /// 线上键序（[values] 的 [wireKey]）。
+  static List<String> get wireKeys => <String>[
+    for (final HostCapability c in values) c.wireKey,
+  ];
+}
+
+/// host 对某一能力位的声明状态。
+///
+/// 同步维度在 host 上走不通（端点 404 / 能力位不是 true）时，靠它区分两种情形：
+/// - [undeclared]：host 根本不认识这一位（或连 `/api/capabilities` 都没有）——它的
+///   Fushi 比这个能力旧，升级对端就能用；
+/// - [declaredOff]：host 认识这一位但说不支持（例如无头服务端没有 PDF 引擎）——升级
+///   解决不了，是那台设备的能力边界。
+enum HostCapabilityState { supported, declaredOff, undeclared }
+
+/// 一台 host 某一时刻的 `liveLibrary` 能力快照（值对象）。
+///
+/// 从 `GET /api/capabilities` 的解码结果构造；老 host 没有这个端点（404 / 405）时用
+/// [HostCapabilities.legacyHost]：每一位都是 [HostCapabilityState.undeclared]，调用方
+/// 只能靠端点自身的 404 降级。
+final class HostCapabilities {
+  const HostCapabilities._(this._live, {required this.endpointPresent});
+
+  /// 没有 `/api/capabilities` 端点的老 host。
+  static const HostCapabilities legacyHost = HostCapabilities._(
+    null,
+    endpointPresent: false,
+  );
+
+  /// [decoded] 是能力表的 JSON 解码结果（非对象 / 没有 `liveLibrary` 段 = 每位都未声明）。
+  factory HostCapabilities.fromDecoded(Object? decoded) {
+    final Object? live = decoded is Map ? decoded[kHostCapabilityGroup] : null;
+    return HostCapabilities._(live is Map ? live : null, endpointPresent: true);
+  }
+
+  final Map<Object?, Object?>? _live;
+
+  /// host 有没有 `/api/capabilities` 端点（false = 老 host，见 [legacyHost]）。
+  final bool endpointPresent;
+
+  /// `true` → supported；键在但不是 `true` → declaredOff；键 / 分组 / 整个能力表缺失 →
+  /// undeclared。
+  HostCapabilityState stateOf(HostCapability capability) {
+    final Map<Object?, Object?>? live = _live;
+    if (live == null || !live.containsKey(capability.wireKey)) {
+      return HostCapabilityState.undeclared;
+    }
+    return live[capability.wireKey] == true
+        ? HostCapabilityState.supported
+        : HostCapabilityState.declaredOff;
+  }
+
+  /// host 是否声明支持 [capability]（`== true`）。
+  bool has(HostCapability capability) =>
+      stateOf(capability) == HostCapabilityState.supported;
+}
