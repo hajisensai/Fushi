@@ -180,8 +180,11 @@ class HomeDictionaryPage extends BaseTabPage {
 }
 
 class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
-    implements HomeDictionarySearchDebug, SharedLookupPopupOwner {
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        SharedLookupPopupOwnerState<HomeDictionaryPage>
+    implements HomeDictionarySearchDebug {
   @override
   AppModel get mixinAppModel => appModel;
 
@@ -225,10 +228,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 后的弹窗坐标系（真实屏幕空间）统一（TODO-617）。
   final GlobalKey<DictionaryPopupWebViewState> _resultWebViewKey =
       GlobalKey<DictionaryPopupWebViewState>();
-
-  /// State 正被摘下（切模块销毁 / GlobalKey 换父节点途中）：根 Overlay 的浮层
-  /// 这时不能再读本 State，空渲染兜底（BUG-121）。
-  bool _deactivated = false;
 
   /// 本页所在的保活 tab 此刻是否是当前 tab（[SectionVisibility]；不在首页外壳里
   /// ——独立查词路由、新手引导——恒为 true）。藏着时不消费待查词与聚焦请求，
@@ -728,11 +727,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     // 根 Overlay 的浮层不跟宿主路由一起隐藏：普通不透明路由完成转场后，以及
     // 保活 tab 隐藏时，宿主的 TickerMode 会关闭。把这一可见性信号上报宿主，本页是
     // 渲染方而不可见时浮层让位（inert），保留查词会话供返回时恢复；非不透明菜单不
     // 关闭宿主的 TickerMode。宿主帧后刷新浮层（根 Overlay 是祖先，不能当帧反向标脏）。
-    _popupHost.setOwnerVisible(this, TickerMode.of(context) && !_deactivated);
+    _popupHost.setOwnerVisible(
+      this,
+      TickerMode.of(context) && sharedLookupPopupOwnerActive,
+    );
     // 保活 tab 由藏转显：补做「切入查词页」时要做的事——消费切过来之前排入的
     // 待查词（TODO-376）与聚焦请求。本页不保活时这两件事靠每次切入重新挂载、在
     // initState 的后帧回调里做；现在是同一条路换了个触发点。排后帧：外层分区此刻
@@ -750,22 +753,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
   }
 
-  /// TODO-617：切 tab 销毁本页的根 Overlay 兜底（BUG-121 同范式）。本 State deactivate
-  /// 当帧根 Overlay 仍可能重建 entry → 读失效 State 红屏；置位让浮层空渲染。
+  /// TODO-617 / BUG-121：失活当帧根 Overlay 仍可能重建 entry，失活态由
+  /// [SharedLookupPopupOwnerState] 统一置位（浮层空渲染、inert）。
   @override
-  void deactivate() {
-    _deactivated = true;
-    _popupHost.setOwnerVisible(this, false);
-    super.deactivate();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    // GlobalKey 重挂等重新激活：恢复正常渲染，下次 build 的 _syncPopupOverlay 重建浮层。
-    _deactivated = false;
-    _popupHost.setOwnerVisible(this, true);
-  }
+  SharedLookupPopupHost get sharedLookupPopupHost => _popupHost;
 
   bool get _hasActiveQuery => _controller.text.isNotEmpty;
 
@@ -880,9 +871,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// BUG-3685（反馈 5yWS2o6U6q）：查词浮层挂在根 Overlay、跟随本页路由。别的整页
   /// 推上来（设置 / 反馈……）时本页不再是栈顶，[DictionaryPageMixin] 把浮层停靠屏外、
   /// 撤掉整屏 barrier——否则 `Overlay.rearrange` 把浮层排回最顶，压住新页面、吃掉点击。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
-  ModalRoute<Object?>? get lookupOwnerRoute =>
-      mounted ? ModalRoute.of(context) : null;
+  ModalRoute<Object?>? get lookupOwnerRoute => mounted ? _ownerRoute : null;
 
   /// [LookupOwnerRouteProbe] 回报本页路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry
   /// （它只在自己 build 时读 [lookupOwnerRoute]；探针回调在 build 阶段，不能同步刷新）。
@@ -2361,9 +2356,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   ThemeData? get sharedLookupPopupTheme => appModel.overrideDictionaryTheme;
-
-  @override
-  bool get sharedLookupPopupOwnerAlive => mounted && !_deactivated;
 
   /// TODO-1204：成为弹窗栈渲染方时接线查词计数（每次查词 +1 → lookup_mining_counters）。
   @override

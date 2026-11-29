@@ -27,6 +27,44 @@ abstract interface class SharedLookupPopupOwner {
   void onSharedLookupPopupClaimed(DictionaryPopupController controller);
 }
 
+/// [SharedLookupPopupOwner] 的 State 侧生命周期，唯一实现：宿主页一律经它接入，不各写
+/// 一份「能不能被读」。
+///
+/// 根 Overlay 浮层在自己的 build 里回调渲染方；渲染方 State 失活（deactivate：换宿主 /
+/// 卸载的同一帧，dispose 前）时它的 context 已不能往上找祖先，读了就断言。所以
+/// [sharedLookupPopupOwnerAlive] = 已挂载 **且** 未失活，失活 / 重新激活同时把可见性报给
+/// 宿主（浮层 inert）。
+mixin SharedLookupPopupOwnerState<T extends StatefulWidget> on State<T>
+    implements SharedLookupPopupOwner {
+  bool _ownerActive = true;
+
+  /// 本页登记的弹窗宿主（共用的或私有的）。
+  SharedLookupPopupHost get sharedLookupPopupHost;
+
+  /// 本 State 此刻是否处于激活态（未在 deactivate 与 activate / dispose 之间）。
+  @protected
+  bool get sharedLookupPopupOwnerActive => _ownerActive;
+
+  @override
+  bool get sharedLookupPopupOwnerAlive => mounted && _ownerActive;
+
+  @override
+  @mustCallSuper
+  void deactivate() {
+    _ownerActive = false;
+    sharedLookupPopupHost.setOwnerVisible(this, false);
+    super.deactivate();
+  }
+
+  @override
+  @mustCallSuper
+  void activate() {
+    super.activate();
+    _ownerActive = true;
+    sharedLookupPopupHost.setOwnerVisible(this, true);
+  }
+}
+
 /// 一组**不会同时可见**的查词表面共用的弹窗栈 + 根 Overlay 浮层宿主。
 ///
 /// 首页外壳里游戏 tab（texthooker 工作台）与查词 tab 都保活、都把查词浮层挂在根

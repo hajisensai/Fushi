@@ -3439,6 +3439,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     _providerContainer = ProviderScope.containerOf(context, listen: false);
     _playbackRouteMark.attach(ModalRoute.of(context));
     _companionHook.attach(ModalRoute.of(context));
@@ -9661,12 +9662,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 所有者同一口径）。别的路由（反馈 / 设置等整页、
   /// 根导航上的对话框）压上来时它不再是栈顶，[DictionaryPageMixin] 据此把浮层停靠屏外、
   /// 撤掉整屏 barrier；查词会话与「因查词暂停」原样保留，回到本页即复原。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
   ModalRoute<Object?>? get lookupOwnerRoute {
     if (!mounted) return null;
-    return _videoFullscreenActive
-        ? _videoFullscreenRoute
-        : ModalRoute.of(context);
+    return _videoFullscreenActive ? _videoFullscreenRoute : _ownerRoute;
   }
 
   /// [LookupOwnerRouteProbe] 回报宿主路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry

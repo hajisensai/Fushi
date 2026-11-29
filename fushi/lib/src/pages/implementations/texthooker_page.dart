@@ -209,8 +209,10 @@ class TexthookerPage extends ConsumerStatefulWidget {
 }
 
 class _TexthookerPageState extends ConsumerState<TexthookerPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
-    implements SharedLookupPopupOwner {
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        SharedLookupPopupOwnerState<TexthookerPage> {
   /// 查词弹窗栈与根 Overlay 浮层宿主。首页外壳里与查词 tab 共用同一个（只有一个常驻
   /// 热槽 WebView，拍板台 design-shared-lookup-webview）；外壳外（串流副屏等）私有一个。
   late final SharedLookupPopupHost _popupHost;
@@ -750,27 +752,22 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   }
 
   @override
-  void deactivate() {
-    _popupHost.setOwnerVisible(this, false);
-    super.deactivate();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    _popupHost.setOwnerVisible(this, true);
-  }
+  SharedLookupPopupHost get sharedLookupPopupHost => _popupHost;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     // BUG-953：games 是保活 tab，切走时用 Offstage 隐藏（**不触发 deactivate**），但 home_page
     // 同步把 TickerMode 关掉。用 TickerMode 作可见性信号上报宿主：本页是渲染方而不可见时，
     // 插在 root Overlay 的查词浮层置 inert（整棵 Offstage，见 [SharedLookupPopupHost]），防止
     // 弹窗/barrier 跨 tab 残留遮挡新 tab；重新可见时恢复，保留用户查词浮层状态。仅 Offstage
     // 隐藏这一路 deactivate 覆盖不到。宿主在帧后刷新浮层（根 Overlay 是祖先，build 期间
     // 不能反向标脏）。
-    _popupHost.setOwnerVisible(this, TickerMode.of(context));
+    _popupHost.setOwnerVisible(
+      this,
+      TickerMode.of(context) && sharedLookupPopupOwnerActive,
+    );
   }
 
   /// 测试可见：查词浮层当前是否被置为 inert（隐藏 tab / 失活时收起）。BUG-953 守卫用。
@@ -804,9 +801,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   ThemeData? get sharedLookupPopupTheme => _appModel.overrideDictionaryTheme;
-
-  @override
-  bool get sharedLookupPopupOwnerAlive => mounted;
 
   /// TODO-1204：成为弹窗栈渲染方时接线查词计数（每次查词 +1 → lookup_mining_counters，
   /// 归游戏域）。
@@ -2013,9 +2007,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// BUG-3685（反馈 5yWS2o6U6q）：查词浮层挂在根 Overlay、跟随本页路由。别的整页
   /// 推上来（设置 / 反馈……）时本页不再是栈顶，[DictionaryPageMixin] 把浮层停靠屏外、
   /// 撤掉整屏 barrier——否则 `Overlay.rearrange` 把浮层排回最顶，压住新页面、吃掉点击。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
-  ModalRoute<Object?>? get lookupOwnerRoute =>
-      mounted ? ModalRoute.of(context) : null;
+  ModalRoute<Object?>? get lookupOwnerRoute => mounted ? _ownerRoute : null;
 
   /// [LookupOwnerRouteProbe] 回报本页路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry
   /// （它只在自己 build 时读 [lookupOwnerRoute]；探针回调在 build 阶段，不能同步刷新）。
