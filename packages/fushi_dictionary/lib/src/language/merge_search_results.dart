@@ -6,12 +6,9 @@
 /// 样式表、以及大结果搬去后台 isolate。
 library;
 
-import 'dart:convert';
 import 'dart:isolate';
 
-import '../engine/fushidicts_models.dart' show FushiKanjiResult;
 import '../lookup/lookup_document.dart';
-import '../models/dictionary_entry.dart';
 import '../models/dictionary_search_result.dart';
 import 'transform_description_i18n.dart';
 
@@ -56,13 +53,6 @@ DictionarySearchResult? mergeDictionarySearchResults({
   );
 }
 
-/// 两份文档的释义文本合计超过这个长度（UTF-16 码元）时，
-/// [mergeDictionarySearchResultsAsync] 把合并连同弹窗 JSON 的编码搬到后台 isolate：
-/// 大结果在 UI isolate 上就是十几到几十毫秒——本机查词本身正是为这个量级才搬出
-/// UI isolate 的。低于阈值时 isolate 往返（拷贝两份文档 + 起 isolate）比合并本身还贵，
-/// 就地合并。
-const int kMergeSearchResultsIsolateThreshold = 64 * 1024;
-
 /// [mergeDictionarySearchResults] 的异步版：结果与同步版**逐字段相同**，只是两边都有
 /// 结果、且合计体积 ≥ [isolateThreshold] 时在 `Isolate.run` 里合并并编好弹窗 JSON。
 ///
@@ -77,7 +67,7 @@ Future<DictionarySearchResult?> mergeDictionarySearchResultsAsync({
   required Set<String> localDictionaryNames,
   required int maximumTerms,
   Map<String, String>? localDictionaryStyles,
-  int isolateThreshold = kMergeSearchResultsIsolateThreshold,
+  int isolateThreshold = kDictionarySearchResultIsolateThreshold,
 }) async {
   final bool localEmpty = _isEmptyResult(local);
   final bool remoteEmpty = _isEmptyResult(remote);
@@ -122,7 +112,7 @@ Future<DictionarySearchResult?> mergeDictionarySearchResultsAsync({
 /// isolate 里打标记并编好弹窗 JSON；样式表原实例挂回结果。
 Future<DictionarySearchResult> markRemoteDictionarySearchResultAsync(
   DictionarySearchResult remote, {
-  int isolateThreshold = kMergeSearchResultsIsolateThreshold,
+  int isolateThreshold = kDictionarySearchResultIsolateThreshold,
 }) async {
   if (_contentChars(remote.document) < isolateThreshold) {
     return markRemoteDictionarySearchResult(remote);
@@ -227,75 +217,3 @@ Map<String, String>? _mergedStyles(
   _stylesUnionCache[remote] = (local: local, merged: merged);
   return merged;
 }
-
-/// 对端发回的完整结果（`DictionarySearchResult.toJson()` 解码后的 map）→ 结果对象：
-/// 逐条词条反序列化，再由词条反建结果文档（`LookupDocument.fromEntries`）。
-///
-/// 纯数据、不碰任何 isolate 级状态，所以可以整个放进后台 isolate
-/// （[dictionarySearchResultFromWireAsync]）。
-DictionarySearchResult dictionarySearchResultFromWire(
-  Map<String, dynamic> json,
-) {
-  final List<DictionaryEntry> entries = <DictionaryEntry>[];
-  final dynamic entriesJson = json['entries'];
-  if (entriesJson is List) {
-    for (final dynamic entry in entriesJson) {
-      if (entry is String) {
-        entries.add(DictionaryEntry.fromJson(entry));
-      } else if (entry is Map) {
-        entries.add(DictionaryEntry.fromJson(jsonEncode(entry)));
-      }
-    }
-  }
-  // BUG-1570：host 发的 `result` 是 DictionarySearchResult.toJson() 全量字段，
-  // 这里此前只取 searchTerm/bestLength/scrollPosition/entries 四个，把
-  // truncated / headwordCount / kanjiResults 静默丢掉。后果（remote-first 语义下
-  // 远端结果直接返回、不再走本地富化）：截断标志恒 false → 「加载更多」永不出现
-  // （BUG-1472 在远端路径整个失效）；headwordCount 恒 0 → 即便分页也拿错基数
-  // （BUG-1478 同理失效）；单字查询的汉字卡（kanjiResults）在远端结果里恒空。
-  // 老 host 不发这些字段时保持原默认值，行为不变。
-  final List<FushiKanjiResult> kanjiResults = <FushiKanjiResult>[];
-  final dynamic kanjiJson = json['kanjiResults'];
-  if (kanjiJson is List) {
-    for (final dynamic kanji in kanjiJson) {
-      if (kanji is Map) {
-        kanjiResults.add(
-          FushiKanjiResult.fromMap(Map<String, dynamic>.from(kanji)),
-        );
-      }
-    }
-  }
-  return DictionarySearchResult(
-    searchTerm: json['searchTerm']?.toString() ?? '',
-    bestLength: (json['bestLength'] as num?)?.toInt() ?? 0,
-    scrollPosition: (json['scrollPosition'] as num?)?.toInt() ?? 0,
-    truncated: json['truncated'] as bool? ?? false,
-    headwordCount: (json['headwordCount'] as num?)?.toInt() ?? 0,
-    kanjiResults: kanjiResults,
-    entries: entries,
-  );
-}
-
-/// [dictionarySearchResultFromWire] 的异步版：词条文本合计 ≥ [isolateThreshold] 时在
-/// `Isolate.run` 里反序列化并反建文档——大结果在 UI isolate 上是十几到几十毫秒，和
-/// 合并（[mergeDictionarySearchResultsAsync]）同一个量级、同一个阈值。低于阈值就地做
-/// （isolate 往返比解析本身贵）。
-Future<DictionarySearchResult> dictionarySearchResultFromWireAsync(
-  Map<String, dynamic> json, {
-  int isolateThreshold = kMergeSearchResultsIsolateThreshold,
-}) async {
-  int chars = 0;
-  final dynamic entries = json['entries'];
-  if (entries is List) {
-    for (final dynamic entry in entries) {
-      // 词条在线上是各自一段 JSON 文本；老格式的 map 形态按条数粗估。
-      chars += entry is String ? entry.length : 512;
-    }
-  }
-  if (chars < isolateThreshold) return dictionarySearchResultFromWire(json);
-  return Isolate.run<DictionarySearchResult>(_fromWireEntry(json));
-}
-
-/// 入口闭包单独造：只捕获这一个可发送的 map。
-DictionarySearchResult Function() _fromWireEntry(Map<String, dynamic> json) =>
-    () => dictionarySearchResultFromWire(json);

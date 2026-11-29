@@ -8,6 +8,46 @@ library;
 
 enum DictionaryType { term, frequency, pitch, kanji }
 
+/// 从记录文件（`kDictRecordFileNames`）头部字节解码词典实际类型（freq/pitch），供 term
+/// 词典的类型回填迁移（`FushiDicts.probeDictMetaType` 在维护 isolate 里读盘后调它）。
+/// 纯逻辑吃**已读入的字节**，返回检测到的类型；非 freq/pitch 或头部不合法返回 `null`
+/// （保持 term 类型不动）。
+///
+/// 布局（与原 raf 逐次读逐字对齐）：
+/// - `bytes[0]` 是记录类型，必须是 meta 记录：`0x01`（原样 JSON）或 `0x03`（预解析，
+///   新导入 / 存量升级后的纯 freq / pitch / ipa 词典）。两者前缀相同（
+///   `native/fushidicts/fushidicts_src/json/meta_record.hpp`），否则 `null`；
+/// - `bytes[1] | (bytes[2] << 8)` 是 exprLen（小端 16 位）；
+/// - modeLen 在偏移 `3 + exprLen` 处单字节，越界或 `0` 返回 `null`；
+/// - mode 串是其后**至多** `modeLen` 字节（`String.fromCharCodes`）。原逻辑用
+///   `raf.readSync(modeLen)`：文件到末尾时只返回剩余字节、不报错，故这里同样截断到
+///   `bytes` 末尾（不因 modeLen 越界而提前返 `null`），逐字复刻原行为。
+///   `'freq'`→frequency、`'pitch'`/`'ipa'`→pitch，其余 `null`。
+DictionaryType? decodeDictTypeFromBlobHeader(List<int> bytes) {
+  if (bytes.length < 4) return null;
+  if (bytes[0] != 0x01 && bytes[0] != 0x03) return null;
+
+  final exprLen = bytes[1] | (bytes[2] << 8);
+  final modeLenIndex = 3 + exprLen;
+  if (modeLenIndex >= bytes.length) return null;
+  final modeLen = bytes[modeLenIndex];
+  if (modeLen == 0) return null;
+
+  // 与原 raf.readSync(modeLen) 的截断语义一致：文件不足 modeLen 时取剩余字节。
+  final modeStart = modeLenIndex + 1;
+  final int modeEnd = (modeStart + modeLen) <= bytes.length
+      ? (modeStart + modeLen)
+      : bytes.length;
+  final mode = String.fromCharCodes(bytes.sublist(modeStart, modeEnd));
+
+  if (mode == 'freq') return DictionaryType.frequency;
+  // 'ipa' 音标词典与 'pitch' 共用 pitch 存储/查询通道（native query_pitch 同时读
+  // pitch + ipa meta 记录），故归入 pitch 桶，否则迁移期判不出类型、不会被注册成
+  // pitch 词典，IPA 数据查不出来（TODO-687 块3）。
+  if (mode == 'pitch' || mode == 'ipa') return DictionaryType.pitch;
+  return null;
+}
+
 /// 按持久化的类型名（`dictionary_metadata.type`）取 [DictionaryType]。
 /// 未知 / 空串按 term（与历来的装载语义一致：未知类型当术语词典装）。
 DictionaryType dictionaryTypeFromName(String name) {

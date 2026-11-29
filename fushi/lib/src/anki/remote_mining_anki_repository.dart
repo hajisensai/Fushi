@@ -29,7 +29,7 @@ typedef RemoteMiningAuthReporter = void Function(String message);
 /// 媒体的四个来源在客户端就地读成字节再随请求发出（服务端未必装同款词典/无法访问本机文件）：
 /// 封面 ← `context.coverPath`；句子音频 ← `context.sasayakiAudioPath`；单词音频 ←
 /// `fields['audio']`（仅本地文件搬字节，`http` URL 留给服务端下载）；词典外字 ←
-/// `FushiDicts.getMediaFile`。
+/// `FushiDicts.mediaFiles`（词典引擎 isolate 的媒体命令）。
 class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   RemoteMiningAnkiRepository({
     required BaseAnkiRepository local,

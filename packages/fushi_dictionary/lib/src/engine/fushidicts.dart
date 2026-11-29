@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert' show jsonDecode, utf8;
 import 'dart:ffi';
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File, Platform, RandomAccessFile;
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -16,6 +16,8 @@ import '../language/transform_description_i18n.dart';
 import '../lookup/lookup_document.dart';
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
+import 'dictionary_buckets.dart'
+    show DictionaryType, decodeDictTypeFromBlobHeader;
 import 'engine_load_spec.dart';
 import 'lookup_scheduler.dart';
 import 'ruby_spans.dart';
@@ -323,6 +325,7 @@ abstract final class FushiDicts {
   /// 命令按发送顺序到达引擎，所以不 `await` 也保证排在之后发出的命令前面。
   static Future<bool> schedule(EngineLoadSpec spec) {
     _replaySpec = spec;
+    _contentGeneration++;
     return _EngineClient.instance.request<bool>(_CmdSchedule(spec));
   }
 
@@ -333,6 +336,15 @@ abstract final class FushiDicts {
   /// 测试观察点：最后一次 [schedule] 交过来的那份 spec（映射释放 / 销毁后为 null）。
   @visibleForTesting
   static EngineLoadSpec? get debugLastScheduledSpec => _replaySpec;
+
+  /// 宿主一侧的「引擎内容代次」：每次 [schedule] / [noteSpecDerivation] 加一。
+  ///
+  /// [EngineSnapshot.serial] 只在引擎**装好**新集合之后才换代；排期 / 派生登记到装好
+  /// 之间，引擎快照还是旧的，但之后发出的内容命令一定按新集合算（内容命令先等派生、
+  /// 引擎先装待装的）。宿主侧按句缓存的派生结果（分词）用「这个代次 + 快照代次」当
+  /// 有效期：换代之前发出、换代之后才回来的结果不进缓存，也不给换代之后的调用复用。
+  static int get contentGeneration => _contentGeneration;
+  static int _contentGeneration = 0;
 
   /// 宿主此刻正在派生的那份 spec（没有时为 null），见 [noteSpecDerivation]。
   static Future<void>? _specDerivation;
@@ -346,6 +358,7 @@ abstract final class FushiDicts {
   /// 串行，后一份落定时前一份必然已经落定。**[derivation] 必须有界**（宿主给磁盘
   /// 盘点套预算），否则之后的每一次查词都跟着挂起。
   static void noteSpecDerivation(Future<void> derivation) {
+    _contentGeneration++;
     late final Future<void> tracked;
     tracked = derivation
         .then<void>((void _) {}, onError: (Object _) {})
@@ -379,6 +392,11 @@ abstract final class FushiDicts {
   /// 要「跟上最新排期」的那一份，用 [loadPendingAsync] 的返回值。
   static EngineSnapshot get snapshot => _EngineClient.lastSnapshot;
 
+  /// 单测用：不起引擎 isolate，直接换掉「最近一次推过来的快照」。
+  @visibleForTesting
+  static set debugSnapshot(EngineSnapshot value) =>
+      _EngineClient.lastSnapshot = value;
+
   /// 引擎快照流（广播）。
   static Stream<EngineSnapshot> get snapshots => _EngineClient.snapshots;
 
@@ -396,13 +414,15 @@ abstract final class FushiDicts {
       _EngineClient.instance.submitLookup(request);
 
   /// 批量最长匹配分词（一条命令切完整批；每段可带读音）。返回与 [texts] 等长的
-  /// 列表，某段原生失败为 null；引擎里没有装任何集合时返回 null。
+  /// 列表；引擎里没有装任何集合时返回 null。某段原生分词失败（切出来的总长对不上
+  /// 原文）整条命令以 [FushiBackgroundLookupException] 结束——不给「这一段没切」的
+  /// null 让调用方悄悄退化成逐码元。
   ///
   /// [withReadings] 为 false 时只切分、不逐段查读音（`readings` 为空表）。
-  static Future<List<FushiTokenizedText?>?> tokenize(
+  static Future<List<FushiTokenizedText>?> tokenize(
     List<String> texts, {
     bool withReadings = true,
-  }) => _content<List<FushiTokenizedText?>?>(
+  }) => _content<List<FushiTokenizedText>?>(
     _CmdTokenize(texts, withReadings, scanLength),
   );
 
@@ -536,15 +556,11 @@ abstract final class FushiDicts {
   ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
   /// * 开始前目录已不存在（刚被删）的跳过。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时以 [FushiBackgroundLookupException] 结束（维护 isolate
+  /// 里抛的 [UnsupportedError]；宿主 isolate 不为查导出加载原生库）。
   static Future<FushiRedirectFlagReport> ensureRedirectFlags(
     List<String> termDictDirs,
   ) async {
-    if (lookupEnsureRedirectFlag() == null) {
-      throw UnsupportedError(
-        'fushidicts_ensure_redirect_flag is not available in this build',
-      );
-    }
     final Map<String, int> results = <String, int>{};
     final List<String> deferred = <String>[];
     for (int i = 0; i < termDictDirs.length; i++) {
@@ -578,16 +594,12 @@ abstract final class FushiDicts {
   /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
   /// `dictDirs.length`。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时以 [FushiBackgroundLookupException] 结束（同
+  /// [ensureRedirectFlags]）。
   static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
   }) {
-    if (lookupUpgradeDictionary() == null) {
-      throw UnsupportedError(
-        'fushidicts_upgrade_dictionary is not available in this build',
-      );
-    }
     return _runPerDictionary(dictDirs, _Maintenance.upgrade, onProgress);
   }
 
@@ -596,17 +608,12 @@ abstract final class FushiDicts {
   /// 字节都不写**，报 [FushiDictUpgradeOutcome.pending]，由宿主征得用户同意后再交给
   /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
   ///
-  /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同。
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同，
+  /// 缺导出时同样以 [FushiBackgroundLookupException] 结束。
   static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
   }) {
-    if (lookupTidyDictionary() == null) {
-      throw UnsupportedError(
-        'fushidicts_tidy_dictionary is not available in this build',
-      );
-    }
     return _runPerDictionary(dictDirs, _Maintenance.tidy, onProgress);
   }
 
@@ -637,23 +644,40 @@ abstract final class FushiDicts {
     return FushiDictUpgradeReport(results: results, deferred: deferred);
   }
 
-  /// Probe a written dictionary directory's on-disk content (single source of
-  /// truth, independent of its declared classification). Returns a bitmask:
-  /// bit0 (0x1) = has term records, bit1 (0x2) = has kanji records, 0 on
-  /// failure. Used to route mixed dictionaries into both buckets and to
-  /// self-heal already-imported dictionaries that detect_type mislabeled.
+  /// 显式确认原生库可用：引擎 isolate 加载原生库并绑定全部符号，失败（dlopen /
+  /// 符号缺失）以 [FushiBackgroundLookupException] 结束。不建句柄、不碰词典目录。
+  /// 纯 Dart 宿主（无头服务端、`dict add`）在用引擎之前调一次，让缺库在启动时暴露。
+  static Future<void> ensureNativeLibrary() =>
+      _EngineClient.instance.request<void>(const _CmdNativeReady());
+
+  /// 探一本已写好的词典目录的盘上内容（原生单一真相，与它声明的类型无关），返回位
+  /// 掩码：bit0（0x1）= 有释义记录，bit1（0x2）= 有汉字记录，读不了为 0。用于把混合
+  /// 词典同时分进两个桶，以及给旧 detect_type 误判的存量词典做类型自愈。
   ///
-  /// Static (handle-free): only reads the dictionary's index and record files on
-  /// disk (whichever layout the native side finds), so it can
-  /// run during type migration before any query handle exists.
-  static int probeDictContent(String dir) {
-    FushiDictsEngine._bindings ??= FushidictsFfiBindings();
-    final p = dir.toNativeUtf8(allocator: calloc);
-    try {
-      return FushiDictsEngine._bindings!.probeDictContent(p);
-    } finally {
-      calloc.free(p);
-    }
+  /// 引擎 isolate 的维护命令（与 [ensureRedirectFlags] 同一套：在维护 isolate 里跑、
+  /// 登记在借用账本里，[withMappingsReleased] 会等它）。纯 kanji 词典要把整张 hash 表
+  /// 扫完，所以不在宿主 isolate 上同步做。返回 null = 这次没探：目录已不存在，或处于
+  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以
+  /// [FushiBackgroundLookupException] 结束。
+  static Future<int?> probeDictContent(String dir) async {
+    final Object? out = await _EngineClient.instance.request<Object?>(
+      _CmdMaintain(_Maintenance.probeContent, dir),
+    );
+    return out is int ? out : null;
+  }
+
+  /// 读一本词典记录文件头的 meta mode 串，解出它实际是不是 freq / pitch 词典
+  /// （[decodeDictTypeFromBlobHeader]）——term 词典的类型回填迁移用。
+  ///
+  /// 与 [probeDictContent] 同一条维护命令通道（维护 isolate 里读盘、登记在借用账本里）。
+  /// 返回 null = 这次没探（目录 / 记录文件不在、文件不足一个头、映射释放作用域内）；
+  /// 否则 `type` 是解出的类型（不是 freq / pitch 时为 null）。读盘失败以
+  /// [FushiBackgroundLookupException] 结束。
+  static Future<({DictionaryType? type})?> probeDictMetaType(String dir) async {
+    final Object? out = await _EngineClient.instance.request<Object?>(
+      _CmdMaintain(_Maintenance.metaType, dir),
+    );
+    return out is ({DictionaryType? type}) ? out : null;
   }
 
   // ── import (static, no handle needed) ───────────────────────────
@@ -1262,12 +1286,12 @@ class FushiDictsEngine {
   // 而失效。
 
   /// [text] 的分词长度（UTF-16 码元）。原生调用失败时返回 null。
-  List<int>? tokenizeLengths(String text) =>
-      tokenize(text, withReadings: false)?.lengths;
+  List<int> tokenizeLengths(String text) =>
+      tokenize(text, withReadings: false).lengths;
 
   /// 分词 + 可选的每段读音（每段再查一次 `lookup(段, 1)` 的首条读音，未命中为空串）。
-  /// 原生调用失败时返回 null。[scanLength]：null = 当前 isolate 的设置。
-  FushiTokenizedText? tokenize(
+  /// 原生调用失败时抛 [StateError]。[scanLength]：null = 当前 isolate 的设置。
+  FushiTokenizedText tokenize(
     String text, {
     required bool withReadings,
     int? scanLength,
@@ -1280,7 +1304,7 @@ class FushiDictsEngine {
   );
 
   /// 同步路径（[tokenizeLengths]）与后台路径共用的一次原生分词（同一份封送与闸门）。
-  static ({List<int> lengths, List<String> readings})? _tokenizeWith(
+  static ({List<int> lengths, List<String> readings}) _tokenizeWith(
     FushidictsFfiBindings bindings,
     Pointer<Void> handle,
     String text, {
@@ -1312,13 +1336,23 @@ class FushiDictsEngine {
         for (final int l in lengths) {
           total += l;
         }
-        // 原生闸门吞掉异常后返回 0 段：长度对不上原文就视为失败，交给调用方回落。
-        if (total != text.length) return null;
+        // 原生闸门吞掉异常后返回 0 段：长度对不上原文就是这次原生分词失败。
+        if (total != text.length) {
+          throw StateError(
+            'fushidicts tokenize returned $total code units for a '
+            '${text.length}-unit text',
+          );
+        }
         final List<String> readings = <String>[
           if (withReadings && r.readings != nullptr)
             for (int i = 0; i < r.count; i++) _utf8OrEmpty(r.readings[i]),
         ];
-        if (withReadings && readings.length != lengths.length) return null;
+        if (withReadings && readings.length != lengths.length) {
+          throw StateError(
+            'fushidicts tokenize returned ${readings.length} readings for '
+            '${lengths.length} segments',
+          );
+        }
         return (lengths: lengths, readings: readings);
       } finally {
         bindings.freeTokenizeResult(rPtr);
@@ -1432,6 +1466,9 @@ class FushiRedirectFlagReport {
 
 /// [FushiDicts.upgradeDictionaryFormats] 的后台 isolate debugName。
 const String kDictUpgradeIsolateName = 'fushi-dict-format-upgrade';
+
+/// [FushiDicts.probeDictContent] / [FushiDicts.probeDictMetaType] 的后台 isolate debugName。
+const String kDictProbeIsolateName = 'fushi-dict-type-probe';
 
 /// 单本词典原地升级 / 检查的结果（原生 `fushidicts::UpgradeResult` 的五个值）。
 enum FushiDictUpgradeOutcome {

@@ -105,77 +105,6 @@ int estimateFushiLookupResultsBytes(List<FushiLookupResult> results) {
   return chars * 2 + overhead;
 }
 
-/// 去掉 [excluded] 点名的词典给出的汉字条目（[FushiKanjiResult.dictName] 按真名比）。
-///
-/// [excluded] 只能放**纯汉字型**词典：混合词典的汉字部分有自己的开关，按术语名单
-/// 剔除会误删。App 当 host（[FushiLookupRequest.hiddenKanjiDictionaries]）与无头
-/// 服务端（`ServerDictionaryHost`）共用这一份。[excluded] 为空时原样返回。
-List<FushiKanjiResult> withoutExcludedKanjiDictionaries(
-  List<FushiKanjiResult> results,
-  Set<String> excluded,
-) {
-  if (excluded.isEmpty) return results;
-  return <FushiKanjiResult>[
-    for (final FushiKanjiResult k in results)
-      if (!excluded.contains(k.dictName)) k,
-  ];
-}
-
-/// 把 [excluded] 词典的频率 / 音调条目从引擎结果里剔掉（释义由引擎的排除集剔除）。
-///
-/// 引擎的排除集只管术语索引：装进引擎的频率 / 音调词典被排除后不剔，就会照样挂在
-/// 词条上。只装载启用词典的宿主（app 自己查词）结果里本来就没有它们，原样返回同一个
-/// 列表；装载全部词典的宿主（服务端）与替对端按请求方选择查词时才真的剔。
-List<FushiLookupResult> withoutExcludedDictionaryMeta(
-  List<FushiLookupResult> results,
-  Set<String> excluded,
-) {
-  if (excluded.isEmpty) return results;
-  bool touched = false;
-  final List<FushiLookupResult> out = <FushiLookupResult>[];
-  for (final FushiLookupResult r in results) {
-    final FushiTermResult t = r.term;
-    final bool dropFreq = t.frequencies.any(
-      (FushiFrequencyEntry f) => excluded.contains(f.dictName),
-    );
-    final bool dropPitch = t.pitches.any(
-      (FushiPitchEntry e) => excluded.contains(e.dictName),
-    );
-    if (!dropFreq && !dropPitch) {
-      out.add(r);
-      continue;
-    }
-    touched = true;
-    out.add(
-      FushiLookupResult(
-        matched: r.matched,
-        deinflected: r.deinflected,
-        trace: r.trace,
-        preprocessorSteps: r.preprocessorSteps,
-        term: FushiTermResult(
-          expression: t.expression,
-          reading: t.reading,
-          rules: t.rules,
-          glossaries: t.glossaries,
-          frequencies: dropFreq
-              ? <FushiFrequencyEntry>[
-                  for (final FushiFrequencyEntry f in t.frequencies)
-                    if (!excluded.contains(f.dictName)) f,
-                ]
-              : t.frequencies,
-          pitches: dropPitch
-              ? <FushiPitchEntry>[
-                  for (final FushiPitchEntry e in t.pitches)
-                    if (!excluded.contains(e.dictName)) e,
-                ]
-              : t.pitches,
-        ),
-      ),
-    );
-  }
-  return touched ? out : results;
-}
-
 /// 一次后台查词的输入。全部字段都能跨 isolate 发送。
 class FushiLookupRequest {
   const FushiLookupRequest({
@@ -210,18 +139,18 @@ class FushiLookupRequest {
   /// DictionaryEntry（BUG-1525）。
   final bool popupOnly;
 
-  /// 被用户关掉的词典名，交给引擎当排除集（截断前生效：不占 [maxResults] 名额、
-  /// 不影响排序）——本机新查询的可见性只在引擎这一处执行，结果构建期不再过滤；
-  /// 原始结果缓存键带它的后缀。
+  /// 被用户关掉的词典名（[DictionarySelection.hiddenDictionaryNames]）。交给引擎当
+  /// 排除集（截断前生效：不占 [maxResults] 名额、不影响排序），原始结果缓存键带它的
+  /// 后缀；文档成形后再按它摘频率 / 音高（[LookupDocument.withoutDictionaries]，与
+  /// 不经引擎的结果同一个实现）。
   final Set<String> hiddenDictionaries;
 
-  /// 汉字结果按名剔除的**纯汉字型**词典（[withoutExcludedKanjiDictionaries]）。
+  /// 汉字部分被关掉的词典（[DictionarySelection.hiddenKanjiDictionaryNames]）：文档
+  /// 成形后按名摘汉字条目（[LookupDocument.withoutDictionaries]）。
   ///
-  /// 与 [hiddenDictionaries] 分开：本机关掉的纯汉字词典根本没装进汉字桶，混合词典的
-  /// 汉字部分按自己的 `kanjiHidden` 装载、与术语开关无关（BUG-3573）——按
-  /// [hiddenDictionaries] 过滤汉字结果会把「术语关、汉字开」的混合词典的汉字条目误删。
-  /// 替对端查词时请求方的排除名单只按名字，其中的纯汉字词典由调用方挑出来放这里
-  /// （与服务端 host 的 `ServerDictionaryHost` 同一判据）。
+  /// 与 [hiddenDictionaries] 分开：混合词典的汉字部分有自己的 `kanjiHidden` 开关、
+  /// 与术语开关无关（BUG-3573）——按 [hiddenDictionaries] 过滤汉字结果会把「术语关、
+  /// 汉字开」的混合词典的汉字条目误删。
   final Set<String> hiddenKanjiDictionaries;
 
   /// 词典管理页的 term 词典顺序。
@@ -340,13 +269,6 @@ FushiLookupOutcome _computeLookupOutcome({
     }
   }
 
-  // 排除词典的频率 / 音调条目在文档成形前剔掉（缓存里留的是引擎原样结果：键带排除
-  // 集后缀，剔除本身是纯函数）。
-  ffiResults = withoutExcludedDictionaryMeta(
-    ffiResults,
-    request.hiddenDictionaries,
-  );
-
   // 结果文档只建这一次；弹窗 JSON 与词条都是它的投影，在后台算好后随文档一起过
   // isolate 边界（发送方拷贝），UI isolate 收到就是成品。
   final int buildStart = watch.elapsedMicroseconds;
@@ -358,10 +280,13 @@ FushiLookupOutcome _computeLookupOutcome({
         ffiLookupMicros: ffiLookupMicros,
       );
     }
-    final LookupDocument document = buildLookupDocument(
-      results: ffiResults,
-      maximumTerms: request.maxResults,
-      dictionaryOrder: request.dictionaryOrder,
+    final LookupDocument document = _visibleTo(
+      request,
+      buildLookupDocument(
+        results: ffiResults,
+        maximumTerms: request.maxResults,
+        dictionaryOrder: request.dictionaryOrder,
+      ),
     )..toPopupJson();
     return FushiLookupOutcome(
       popupDocument: document,
@@ -375,19 +300,19 @@ FushiLookupOutcome _computeLookupOutcome({
   // 汉字桶与 term 索引正交：单个汉字既可能是词头也可能是汉字条目，两边各查各的，
   // 汉字结果进同一份文档；没有词条命中时是一份纯汉字文档（TODO-094 S4）。
   final List<FushiKanjiResult> kanjiResults = request.includeKanji
-      ? withoutExcludedKanjiDictionaries(
-          FushiDictsEngine._queryKanjiWith(bindings, handle, request.text),
-          request.hiddenKanjiDictionaries,
-        )
+      ? FushiDictsEngine._queryKanjiWith(bindings, handle, request.text)
       : const <FushiKanjiResult>[];
 
   DictionarySearchResult? result;
   if (ffiResults.isNotEmpty || kanjiResults.isNotEmpty) {
-    final LookupDocument document = buildLookupDocument(
-      results: ffiResults,
-      maximumTerms: request.maxResults,
-      dictionaryOrder: request.dictionaryOrder,
-      kanji: kanjiResults,
+    final LookupDocument document = _visibleTo(
+      request,
+      buildLookupDocument(
+        results: ffiResults,
+        maximumTerms: request.maxResults,
+        dictionaryOrder: request.dictionaryOrder,
+        kanji: kanjiResults,
+      ),
     );
     if (!document.isEmpty) {
       document
@@ -407,6 +332,18 @@ FushiLookupOutcome _computeLookupOutcome({
     buildMicros: watch.elapsedMicroseconds - buildStart,
   );
 }
+
+/// [document] 在这次请求的词典选择下该交出去的那一份：与不经引擎的结果（历史回放、
+/// 对端 / 串流结果）同一个实现（[LookupDocument.withoutDictionaries]）。引擎的排除集
+/// 只管术语索引（释义在截断前就排除了），装进引擎的频率 / 音调词典与汉字桶里被关掉
+/// 的那些在这里摘；只装载启用词典的宿主（app 自己查词）没有可摘的，原样返回。
+LookupDocument _visibleTo(
+  FushiLookupRequest request,
+  LookupDocument document,
+) => document.withoutDictionaries(
+  hidden: request.hiddenDictionaries,
+  hiddenKanji: request.hiddenKanjiDictionaries,
+);
 
 /// 后台 isolate 里的原始引擎结果 LRU（按字节封顶）。
 ///

@@ -18,15 +18,9 @@ import 'package:fushi/src/shortcuts/reader_caret_router.dart' show CaretAction;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_music/fushi_music.dart';
 
-/// Deterministic tokenizer: words are separated by `|` in the test input,
-/// which is stripped before tokenizing.
-List<String> Function(String) _words(String marked) {
-  final List<String> words = marked.split('|');
-  return (String text) {
-    expect(text, words.join());
-    return words;
-  };
-}
+/// Deterministic split: words are separated by `|` in the test input (the
+/// markers are not in the text).
+List<String> _words(String marked) => marked.split('|');
 
 MokuroBlock _block(List<String> lines) => MokuroBlock(
   rectangle: MokuroRect.zero,
@@ -60,49 +54,55 @@ void main() {
 
     test('word steps go to word starts, back from inside a word to its '
         'start, null at the ends', () {
-      final List<String> Function(String) tok = _words('私は|先生と|呼んだ');
+      final List<String> tok = _words('私は|先生と|呼んだ');
       const String text = '私は先生と呼んだ';
-      expect(controllerLookupWordStep(text, 0, 1, tokenize: tok), 2);
-      expect(controllerLookupWordStep(text, 2, 1, tokenize: tok), 5);
-      expect(controllerLookupWordStep(text, 5, 1, tokenize: tok), isNull);
-      expect(controllerLookupWordStep(text, 3, -1, tokenize: tok), 2);
-      expect(controllerLookupWordStep(text, 2, -1, tokenize: tok), 0);
-      expect(controllerLookupWordStep(text, 0, -1, tokenize: tok), isNull);
-      expect(controllerLookupWordStep('', 0, 1), isNull);
+      expect(controllerLookupWordStep(text, 0, 1, words: tok), 2);
+      expect(controllerLookupWordStep(text, 2, 1, words: tok), 5);
+      expect(controllerLookupWordStep(text, 5, 1, words: tok), isNull);
+      expect(controllerLookupWordStep(text, 3, -1, words: tok), 2);
+      expect(controllerLookupWordStep(text, 2, -1, words: tok), 0);
+      expect(controllerLookupWordStep(text, 0, -1, words: tok), isNull);
+      expect(
+        controllerLookupWordStep('', 0, 1, words: const <String>[]),
+        isNull,
+      );
     });
 
     test('entering a block lands on its first / last word start, leading '
         'whitespace and punctuation skipped', () {
-      final List<String> Function(String) tok = _words('「|私は|先生|」');
+      final List<String> tok = _words('「|私は|先生|」');
       const String text = '「私は先生」';
       // Forward: entered on the first character 「 -> the first word 私.
-      expect(controllerLookupBlockEntryWord(text, 0, 1, tokenize: tok), 1);
+      expect(controllerLookupBlockEntryWord(text, 0, 1, words: tok), 1);
       // Already on a word start: stays.
-      expect(controllerLookupBlockEntryWord(text, 1, 1, tokenize: tok), 1);
+      expect(controllerLookupBlockEntryWord(text, 1, 1, words: tok), 1);
       // Back: entered on the last character 」 -> the last word 先生.
-      expect(controllerLookupBlockEntryWord(text, 5, -1, tokenize: tok), 3);
+      expect(controllerLookupBlockEntryWord(text, 5, -1, words: tok), 3);
       // Back onto the inside of the last word -> that word's start.
-      expect(controllerLookupBlockEntryWord(text, 4, -1, tokenize: tok), 3);
+      expect(controllerLookupBlockEntryWord(text, 4, -1, words: tok), 3);
       // Ideographic space opening a block is skipped too.
       expect(
         controllerLookupBlockEntryWord(
           '\u3000あの',
           0,
           1,
-          tokenize: _words('\u3000|あの'),
+          words: _words('\u3000|あの'),
         ),
         1,
       );
       // A block without words: nowhere to land.
       expect(
-        controllerLookupBlockEntryWord('……', 0, 1, tokenize: _words('…|…')),
+        controllerLookupBlockEntryWord('……', 0, 1, words: _words('…|…')),
         isNull,
       );
       expect(
-        controllerLookupBlockEntryWord('……', 1, -1, tokenize: _words('…|…')),
+        controllerLookupBlockEntryWord('……', 1, -1, words: _words('…|…')),
         isNull,
       );
-      expect(controllerLookupBlockEntryWord('', 0, 1), isNull);
+      expect(
+        controllerLookupBlockEntryWord('', 0, 1, words: const <String>[]),
+        isNull,
+      );
     });
 
     test('subtitle word entry: same cue only, -1 at the ends, null to fall '
@@ -122,7 +122,8 @@ void main() {
         dir: dir,
         entryCount: entries.length,
         charAt: (int i) => entries[i],
-        tokenize: _words('あ|いう'),
+        sentence: 'あいう',
+        words: _words('あ|いう'),
       );
       expect(step(0, 1), 1);
       expect(step(1, 1), -1, reason: 'last word of the cue');
@@ -135,6 +136,21 @@ void main() {
           dir: 1,
           entryCount: 0,
           charAt: (int _) => null,
+          sentence: '',
+          words: const <String>[],
+        ),
+        isNull,
+      );
+      // The cursor moved to another sentence after the caller tokenized: no
+      // word step from a split of a different sentence.
+      expect(
+        controllerLookupSubtitleWordEntry(
+          current: 0,
+          dir: 1,
+          entryCount: entries.length,
+          charAt: (int i) => entries[i],
+          sentence: 'えお',
+          words: _words('え|お'),
         ),
         isNull,
       );
@@ -174,7 +190,7 @@ void main() {
           text,
           0,
           1,
-          tokenize: (String _) => <String>['Understands ', 'the ', 'tree'],
+          words: const <String>['Understands ', 'the ', 'tree'],
         ),
         12,
       );

@@ -8,9 +8,11 @@ library;
 
 /// 一次查词实际生效的词典选择。全部字段都能跨 isolate 发送。
 ///
-/// 执行点只有两处，都在结果文档成形之前（见 `local_lookup.dart`）：
-/// * [hiddenDictionaryNames]：引擎排除集（截断前生效）+ 排除词典的频率 / 音调条目；
-/// * [hiddenKanjiDictionaryNames]：汉字桶结果按名剔除。
+/// 可见性的实现只有一个：`LookupDocument.visibleUnder`（[hiddenDictionaryNames] 摘释义
+/// 与频率 / 音高，[hiddenKanjiDictionaryNames] 摘汉字条目）。本机新查询另把
+/// [hiddenDictionaryNames] 交给引擎当排除集（截断前生效，见 `local_lookup.dart`），
+/// 文档成形后同样过那一步；不经引擎的结果（历史回放、对端 / 串流结果）交给渲染方之前
+/// 只过那一步。
 class DictionarySelection {
   const DictionarySelection({
     required this.hiddenDictionaryNames,
@@ -27,12 +29,13 @@ class DictionarySelection {
   /// 排除名单里挑出要剔汉字结果的那些。
   final Set<String> kanjiDictionaryNames;
 
-  /// 汉字结果要按名剔除的纯汉字型词典。
+  /// 汉字条目要按名剔除的词典：「汉字」分区里被关掉的那些。
   ///
   /// 不能拿 [hiddenDictionaryNames] 过滤汉字结果：它是**术语**开关，混合词典可以
-  /// 「术语关、汉字开」（BUG-3573），按它剔会误删那本的汉字条目。所以纯汉字词典的
-  /// 排除单独成一个集合。只装载启用词典的宿主（app）自己查词时为空：关掉的纯汉字词典
-  /// 根本没装进汉字桶；装载全部词典的宿主（服务端）与替对端查词时 = 排除名单 ∩
+  /// 「术语关、汉字开」（BUG-3573），按它剔会误删那本的汉字条目。所以汉字部分的排除
+  /// 单独成一个集合。app 自己的选择 = 关掉的纯汉字词典 + 汉字部分关掉的混合词典
+  /// （`DictionaryRepository.lookupFiltersOf`；这些本来就没装进汉字桶，名单是给查词
+  /// 历史回放这类不经引擎的结果用的）；服务端与替对端查词时 = 排除名单 ∩
   /// [kanjiDictionaryNames]。
   final Set<String> hiddenKanjiDictionaryNames;
 

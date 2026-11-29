@@ -447,8 +447,8 @@ Dictionaries (offline; changes reach the engine after serve restarts):
     final String? lib = resolveFushiDictsLibraryPath();
     FushiDicts.nativeLibraryPath = lib;
     try {
-      FushiDicts.probeDictContent(rt.paths.dictionaryResources.path);
-    } on ArgumentError catch (e) {
+      await FushiDicts.ensureNativeLibrary();
+    } on FushiBackgroundLookupException catch (e) {
       // 与服务端启动同一条错误（点名库与修法）；这里是一次性命令，报错退出即可。
       stderr.writeln(ServerDictionaryEngineLoadError(lib, e));
       return 69;

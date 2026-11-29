@@ -191,7 +191,7 @@ void main() {
     expect(
       buildPopupEntriesJs(
         kPopupSearchingPlaceholderResult,
-        hiddenDictionaries: const <String>{},
+        selection: _allVisible,
       ),
       contains('window.lookupPending = false;'),
       reason: '停驻 / seed / 复位的占位是空闲',
@@ -199,13 +199,13 @@ void main() {
     expect(
       buildPopupEntriesJs(
         kPopupSearchingPlaceholderResult,
-        hiddenDictionaries: const <String>{},
+        selection: _allVisible,
         pending: true,
       ),
       contains('window.lookupPending = true;'),
     );
     expect(
-      buildPopupEntriesJs(hit, hiddenDictionaries: const <String>{}),
+      buildPopupEntriesJs(hit, selection: _allVisible),
       contains('window.lookupPending = false;'),
     );
   });
@@ -217,13 +217,13 @@ void main() {
     expect(
       buildPopupEntriesJs(
         kPopupSearchingPlaceholderResult,
-        hiddenDictionaries: const <String>{},
+        selection: _allVisible,
         idle: true,
       ),
       contains('window.lookupIdle = true;'),
     );
     expect(
-      buildPopupEntriesJs(hit, hiddenDictionaries: const <String>{}),
+      buildPopupEntriesJs(hit, selection: _allVisible),
       contains('window.lookupIdle = false;'),
       reason: '真实结果（含查完为空）不是空闲占位',
     );
@@ -253,3 +253,9 @@ void main() {
     );
   });
 }
+
+/// 不关任何词典的选择。
+const DictionarySelection _allVisible = DictionarySelection(
+  hiddenDictionaryNames: <String>{},
+  termDictionaryOrder: <String>[],
+);

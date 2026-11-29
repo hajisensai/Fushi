@@ -131,6 +131,48 @@ class InterconnectPostTransport {
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
+    final InterconnectDecodedOutcome<Map<String, dynamic>> outcome =
+        await postDecoded<Map<String, dynamic>>(
+          path: path,
+          body: body,
+          timeout: timeout,
+          authErrorMessage: authErrorMessage,
+          onlyCandidate: onlyCandidate,
+          bodyFor: bodyFor,
+          candidateFilter: candidateFilter,
+          onRejectedResponse: onRejectedResponse,
+          decode: (Uint8List bytes) async {
+            final Object? decoded = _jsonOf(bytes);
+            return decoded is Map<String, dynamic> ? decoded : null;
+          },
+        );
+    return (
+      json: outcome.value,
+      allUnreachable: outcome.allUnreachable,
+      mayHaveDelivered: outcome.mayHaveDelivered,
+      candidate: outcome.candidate,
+    );
+  }
+
+  /// [post] 的通用版：2xx 响应的**整段字节**交给 [decode] 解码成形，返回 null =
+  /// 这个候选的回包不可用（换下一个候选，与 [post] 里「响应体不是 JSON 对象」同一
+  /// 语义）。大回包的调用方在 [decode] 里把字节交给后台 isolate（远端查词，
+  /// `decodeRemoteDictionaryLookupReply`），UI isolate 不再对它 `jsonDecode`。
+  ///
+  /// [decode] 在候选循环的传输层兜底之外调用：它抛出的异常（坏数据以外的编程错误）
+  /// 原样交给调用方，不会被当成「这个候选不可达」。
+  Future<InterconnectDecodedOutcome<T>> postDecoded<T extends Object>({
+    required String path,
+    required Map<String, dynamic> body,
+    required Duration timeout,
+    required String authErrorMessage,
+    required Future<T?> Function(Uint8List body) decode,
+    FushiClientUrl? onlyCandidate,
+    Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
+    bool Function(FushiClientUrl candidate)? candidateFilter,
+    void Function(int statusCode, Map<String, dynamic>? json)?
+    onRejectedResponse,
+  }) async {
     final _InterconnectExchange exchange = await _exchange(
       path: path,
       timeout: timeout,
@@ -138,7 +180,7 @@ class InterconnectPostTransport {
       onlyCandidate: onlyCandidate,
       candidateFilter: candidateFilter,
       onRejectedResponse: onRejectedResponse,
-      acceptsJson: (Object? decoded) => decoded is Map<String, dynamic>,
+      decode: decode,
       send:
           (
             http.Client client,
@@ -155,7 +197,7 @@ class InterconnectPostTransport {
           ),
     );
     return (
-      json: exchange.json as Map<String, dynamic>?,
+      value: exchange.json as T?,
       allUnreachable: exchange.allUnreachable,
       mayHaveDelivered: exchange.mayHaveDelivered,
       candidate: exchange.candidate,
@@ -177,7 +219,7 @@ class InterconnectPostTransport {
       timeout: timeout,
       authErrorMessage: authErrorMessage,
       candidateFilter: candidateFilter,
-      acceptsJson: (Object? decoded) => decoded != null,
+      decode: (Uint8List bytes) async => _jsonOf(bytes),
       send:
           (
             http.Client client,
@@ -193,13 +235,14 @@ class InterconnectPostTransport {
     );
   }
 
-  /// [post] / [getJson] 共用的候选循环（语义见 [post] 的文档）。[send] 只管发出这一次
-  /// 请求；[acceptsJson] 判解码后的响应体算不算可用结果（不可用 = 换下一个候选）。
+  /// [post] / [postDecoded] / [getJson] 共用的候选循环（语义见 [post] 的文档）。[send]
+  /// 只管发出这一次请求；[decode] 把 2xx 响应的字节解码成可用结果，null = 不可用（换
+  /// 下一个候选）。
   Future<_InterconnectExchange> _exchange({
     required String path,
     required Duration timeout,
     required String authErrorMessage,
-    required bool Function(Object? decoded) acceptsJson,
+    required Future<Object?> Function(Uint8List body) decode,
     required Future<http.Response> Function(
       http.Client client,
       Uri uri,
@@ -261,6 +304,7 @@ class InterconnectPostTransport {
           ? _pinnedClientFactory(fp)
           : _httpClient;
       attempted = true;
+      final http.Response accepted;
       try {
         final http.Response response = await send(client, uri, <String, String>{
           'Authorization':
@@ -293,17 +337,7 @@ class InterconnectPostTransport {
           );
           continue;
         }
-        final Object? decoded = _responseJson(response);
-        if (acceptsJson(decoded)) {
-          return (
-            json: decoded,
-            allUnreachable: false,
-            mayHaveDelivered: true,
-            candidate: candidate.copyWith(token: token),
-          );
-        }
-        anyMayHaveExecuted = true;
-        onRejectedResponse?.call(response.statusCode, null);
+        accepted = response;
       } on TimeoutException {
         anyTimedOut = true;
         reportInterconnectCandidateUnreachable(candidate);
@@ -316,6 +350,18 @@ class InterconnectPostTransport {
         // 经 finally 回收，不泄漏 socket；共享 _httpClient 绝不在此关闭。
         if (usePinned) client.close();
       }
+      // 2xx：解码放在传输层兜底之外（见 [postDecoded]）。
+      final Object? decoded = await decode(accepted.bodyBytes);
+      if (decoded != null) {
+        return (
+          json: decoded,
+          allUnreachable: false,
+          mayHaveDelivered: true,
+          candidate: candidate.copyWith(token: token),
+        );
+      }
+      anyMayHaveExecuted = true;
+      onRejectedResponse?.call(accepted.statusCode, null);
     }
     // 走到这里没有任何候选给出可用结果。凭据被拒过（且没有别的候选救回来）就把
     // 401 语义还给调用方——它们据此区分「没查成」与「查过了没有」（BUG-1185）。
@@ -449,14 +495,14 @@ class InterconnectPostTransport {
 }
 
 Map<String, dynamic>? _responseObject(http.Response response) {
-  final Object? decoded = _responseJson(response);
+  final Object? decoded = _jsonOf(response.bodyBytes);
   return decoded is Map<String, dynamic> ? decoded : null;
 }
 
-/// 响应体按 JSON 解码；不是合法 JSON 返回 null。
-Object? _responseJson(http.Response response) {
+/// 响应体（UTF-8 字节）按 JSON 解码；不是合法 JSON 返回 null。
+Object? _jsonOf(Uint8List body) {
   try {
-    return jsonDecode(response.body);
+    return jsonDecode(utf8.decode(body));
   } on FormatException {
     return null;
   }
@@ -479,6 +525,15 @@ typedef InterconnectPostOutcome = ({
 typedef InterconnectGetOutcome = ({
   Object? json,
   bool allUnreachable,
+  FushiClientUrl? candidate,
+});
+
+/// [InterconnectPostTransport.postDecoded] 的结局：`value` 是 [decode] 成形的回包，
+/// 其余字段同 [InterconnectPostOutcome]。
+typedef InterconnectDecodedOutcome<T> = ({
+  T? value,
+  bool allUnreachable,
+  bool mayHaveDelivered,
   FushiClientUrl? candidate,
 });
 

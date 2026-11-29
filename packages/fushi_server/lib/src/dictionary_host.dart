@@ -40,7 +40,8 @@ final class ServerDictionaryEngineLoadError extends Error {
   /// 点名加载的路径；null = 按加载器的默认顺序找（[kFushiDictsLibEnv]、随包位置、裸名）。
   final String? libraryPath;
 
-  /// 加载器抛出的原始错误（`DynamicLibrary.open` / 符号查找的 [ArgumentError]）。
+  /// 加载器的原始错误（引擎 isolate 里 `DynamicLibrary.open` / 符号查找失败，随
+  /// [FushiBackgroundLookupException] 带回来的错误文本）。
   final Object cause;
 
   @override
@@ -107,10 +108,10 @@ class ServerDictionaryHost {
     FushiDicts.nativeLibraryPath = _libraryPath;
     FushiDicts.unionFilterCacheDirectory = indexCacheDirectory?.path;
     try {
-      // 探一次原生库（不需要句柄的导出）：dlopen / 符号缺失在这里暴露，而不是在
-      // 第一次查词时。词典引擎本身在它自己的 isolate 里，由下面的 refresh 装载。
-      FushiDicts.probeDictContent(dictionaryResourceRoot.path);
-    } on ArgumentError catch (e, st) {
+      // 显式的原生库就绪命令：引擎 isolate 加载原生库、绑定全部符号，dlopen / 符号
+      // 缺失在这里暴露，而不是在第一次查词时。词典由下面的 refresh 排期装载。
+      await FushiDicts.ensureNativeLibrary();
+    } on FushiBackgroundLookupException catch (e, st) {
       Error.throwWithStackTrace(
         ServerDictionaryEngineLoadError(_libraryPath, e),
         st,

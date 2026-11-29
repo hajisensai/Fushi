@@ -679,7 +679,6 @@ void main() {
           GameStreamCompanionResult(
             revision: 1,
             resultJson: DictionarySearchResult(searchTerm: '猫').toJson(),
-            popupJson: '[]',
             dictionaryStyles: const <String, String>{'D': 'a{}'},
           ).encode(),
         );

@@ -89,15 +89,15 @@ class _MusicControllerLookupTarget extends ControllerLookupTarget {
     if (line == null) return;
     final String text = t.lines[line].text;
     if (text.isEmpty) return;
-    if (word) {
-      // 先等这一行的分词（词典引擎的一条命令，按句缓存）；期间换了曲 / 光标被移走
-      // 就不再步进。
-      await TokenizationService.words(text);
-      if (!identical(_s._timeline, t) || _cursor.line != line) return;
-    }
+    // 词级步进先等这一行的分词（词典引擎的一条命令），步进用的就是这份切分；期间
+    // 换了曲 / 光标被移走就不再步进。
+    final List<String>? words = word
+        ? await TokenizationService.words(text)
+        : null;
+    if (word && (!identical(_s._timeline, t) || _cursor.line != line)) return;
     final int at = _cursor.charIndex;
-    final int? next = word
-        ? controllerLookupWordStep(text, at, dir)
+    final int? next = words != null
+        ? controllerLookupWordStep(text, at, dir, words: words)
         : controllerLookupCharStep(text, at, dir);
     if (next != null) _cursor.moveTo(line, next);
   }

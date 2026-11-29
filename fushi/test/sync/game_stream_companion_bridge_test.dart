@@ -57,14 +57,12 @@ void main() {
                 const GameStreamCompanionResult(
                   revision: 3,
                   resultJson: '{"searchTerm":"猫"}',
-                  popupJson: '[]',
                   dictionaryStyles: <String, String>{'JMdict': 'b{}'},
                 ),
               )
               as GameStreamCompanionResult;
       expect(result.revision, 3);
       expect(result.resultJson, '{"searchTerm":"猫"}');
-      expect(result.popupJson, '[]');
       expect(result.dictionaryStyles, <String, String>{'JMdict': 'b{}'});
 
       final GameStreamCompanionResult cleared =

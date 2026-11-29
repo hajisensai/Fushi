@@ -147,7 +147,7 @@ void main() {
     });
   });
 
-  group('withoutExcludedDictionaryMeta', () {
+  group('频率 / 音调按排除名单摘（LookupDocument.withoutDictionaries）', () {
     FushiLookupResult row() => FushiLookupResult(
       matched: '猫',
       deinflected: '猫',
@@ -157,7 +157,14 @@ void main() {
         expression: '猫',
         reading: 'ねこ',
         rules: '',
-        glossaries: const <FushiGlossaryEntry>[],
+        glossaries: const <FushiGlossaryEntry>[
+          FushiGlossaryEntry(
+            dictName: 'D',
+            glossary: 'cat',
+            definitionTags: '',
+            termTags: '',
+          ),
+        ],
         frequencies: const <FushiFrequencyEntry>[
           FushiFrequencyEntry(
             dictName: 'FreqA',
@@ -178,26 +185,40 @@ void main() {
       ),
     );
 
-    test('排除词典的频率 / 音调条目剔掉，其余保留', () {
-      final List<FushiLookupResult> out = withoutExcludedDictionaryMeta(
-        <FushiLookupResult>[row()],
-        const <String>{'FreqA', 'PitchA'},
+    LookupDocument doc() => buildLookupDocument(
+      results: <FushiLookupResult>[row()],
+      maximumTerms: 10,
+      dictionaryOrder: const <String>[],
+    );
+
+    test('排除词典的频率 / 音调条目剔掉（词头并集与结果行上都剔），其余保留', () {
+      final LookupDocument out = doc().withoutDictionaries(
+        hidden: const <String>{'FreqA', 'PitchA'},
       );
-      expect(
-        out.single.term.frequencies.map((FushiFrequencyEntry f) => f.dictName),
-        <String>['FreqB'],
-      );
-      expect(out.single.term.pitches, isEmpty);
+      expect(out.headwords, hasLength(1));
+      expect(out.headwords.single.glossaries.single.dictionary, 'D');
+      for (final LookupHeadword h in out.headwords) {
+        expect(
+          h.frequencies.map((FushiFrequencyEntry f) => f.dictName),
+          <String>['FreqB'],
+        );
+        expect(h.pitches, isEmpty);
+        expect(
+          h.head.frequencies.map((FushiFrequencyEntry f) => f.dictName),
+          <String>['FreqB'],
+        );
+        expect(h.head.pitches, isEmpty);
+      }
     });
 
-    test('没有要剔的就原样返回同一个列表', () {
-      final List<FushiLookupResult> input = <FushiLookupResult>[row()];
+    test('没有要剔的就原样返回同一份文档', () {
+      final LookupDocument input = doc();
       expect(
-        identical(withoutExcludedDictionaryMeta(input, <String>{}), input),
+        identical(input.withoutDictionaries(hidden: <String>{}), input),
         isTrue,
       );
       expect(
-        identical(withoutExcludedDictionaryMeta(input, <String>{'X'}), input),
+        identical(input.withoutDictionaries(hidden: <String>{'X'}), input),
         isTrue,
       );
     });

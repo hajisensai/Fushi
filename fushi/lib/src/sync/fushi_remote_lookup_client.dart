@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi/src/sync/interconnect_post_transport.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
+import 'package:fushi/src/sync/remote_lookup_reply.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
@@ -14,7 +15,6 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
         RemoteLookupDictionaryConfig,
         kRemoteLookupChineseScriptVariantsField,
         kRemoteLookupDictionariesField,
-        kRemoteLookupDictionaryConfigAppliedField,
         kRemoteLookupLanguageField,
         kRemoteLookupRubyField;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -190,27 +190,33 @@ class FushiRemoteLookupClient {
           remoteDictionaryHostIdOf(candidate),
           () => dictionaryConfigFor!(candidate),
         );
-    final InterconnectPostOutcome outcome = await _postLookup(
-      path: '/api/lookup/dictionary',
-      body: body,
-      bodyFor: dictionaryConfigFor == null
-          ? null
-          : (FushiClientUrl candidate) {
-              final RemoteLookupDictionaryConfig? config = configFor(candidate);
-              return config == null
-                  ? null
-                  : <String, dynamic>{
-                      ...body,
-                      kRemoteLookupDictionariesField: config.toJson(),
-                    };
-            },
-    );
+    // 回包整段字节交给 [decodeRemoteDictionaryLookupReply] 解码成形（大回包在后台
+    // isolate 里），UI isolate 上不 `jsonDecode`。
+    final InterconnectDecodedOutcome<RemoteDictionaryLookupReply> outcome =
+        await _postLookupDecoded<RemoteDictionaryLookupReply>(
+          path: '/api/lookup/dictionary',
+          body: body,
+          decode: decodeRemoteDictionaryLookupReply,
+          bodyFor: dictionaryConfigFor == null
+              ? null
+              : (FushiClientUrl candidate) {
+                  final RemoteLookupDictionaryConfig? config = configFor(
+                    candidate,
+                  );
+                  return config == null
+                      ? null
+                      : <String, dynamic>{
+                          ...body,
+                          kRemoteLookupDictionariesField: config.toJson(),
+                        };
+                },
+        );
     final FushiClientUrl? winner = outcome.candidate;
-    if (winner != null && outcome.json != null) {
+    final RemoteDictionaryLookupReply? reply = outcome.value;
+    if (winner != null && reply != null) {
       final String hostId = remoteDictionaryHostIdOf(winner);
       if (configByHost[hostId] != null) {
-        _dictionaryConfigAppliedByHost[hostId] =
-            outcome.json![kRemoteLookupDictionaryConfigAppliedField] == true;
+        _dictionaryConfigAppliedByHost[hostId] = reply.dictionaryConfigApplied;
       }
     }
     if (outcome.allUnreachable) {
@@ -219,19 +225,10 @@ class FushiRemoteLookupClient {
         '(connection refused / timeout / DNS) for /api/lookup/dictionary',
       );
     }
-    final Map<String, dynamic>? json = outcome.json;
-    if (_trackDictionaryStyles && json != null) {
-      _adoptHostDictionaryStyles(json);
-    }
-    if (json == null || json['type'] != 'dictionaryResult') return null;
-    final dynamic resultJson = json['result'];
-    if (resultJson is! Map) return null;
-    // 词条的反序列化 + 文档反建在后台 isolate 里做（大结果；见
-    // [dictionarySearchResultFromWireAsync]），不占 UI isolate。
-    final DictionarySearchResult result =
-        await dictionarySearchResultFromWireAsync(
-          Map<String, dynamic>.from(resultJson),
-        );
+    if (reply == null) return null;
+    if (_trackDictionaryStyles) _adoptHostDictionaryStyles(reply);
+    final DictionarySearchResult? result = reply.result;
+    if (result == null) return null;
     // 弹窗 JSON 不取 host 随附的那份：文档由 result 的词条反建（唯一的反序列化入口），
     // 弹窗投影在本端按本端界面语言生成。
     // BUG-3612：结果在本端渲染 / 导出，随附 host 的词典样式，弹窗按结果判断用哪份
@@ -252,17 +249,13 @@ class FushiRemoteLookupClient {
   /// - 指纹与缓存相同 ⇒ 沿用缓存实例（host 本就不会重发正文）；
   /// - 指纹变了且带正文 ⇒ 换成新的不可变实例并记下指纹；只有指纹没有正文（不该
   ///   发生）⇒ 不记指纹，下次照旧要整表。
-  void _adoptHostDictionaryStyles(Map<String, dynamic> json) {
-    final Object? revision = json['dictionaryStylesRevision'];
-    if (revision is! String) return;
+  void _adoptHostDictionaryStyles(RemoteDictionaryLookupReply reply) {
+    final String? revision = reply.stylesRevision;
+    if (revision == null) return;
     if (revision == _dictionaryStylesRevision) return;
-    final Object? styles = json['dictionaryStyles'];
-    if (styles is! Map) return;
-    _hostDictionaryStyles = Map<String, String>.unmodifiable(<String, String>{
-      for (final MapEntry<Object?, Object?> e in styles.entries)
-        if (e.key is String && e.value is String)
-          e.key! as String: e.value! as String,
-    });
+    final Map<String, String>? styles = reply.styles;
+    if (styles == null) return;
+    _hostDictionaryStyles = Map<String, String>.unmodifiable(styles);
     _dictionaryStylesRevision = revision;
   }
 
@@ -435,22 +428,44 @@ class FushiRemoteLookupClient {
     required Map<String, dynamic> body,
     Duration? timeout,
     bool dictionaryLookup = true,
+  }) => _transport.post(
+    path: path,
+    body: body,
+    timeout: timeout ?? _timeout,
+    authErrorMessage: _authErrorMessage,
+    onlyCandidate: _onlyCandidate,
+    candidateFilter: _candidateFilter(dictionaryLookup: dictionaryLookup),
+  );
+
+  /// [_postLookup] 的解码版：2xx 回包字节交给 [decode] 成形（查词回包在后台 isolate）。
+  /// 只服务词典端点。
+  Future<InterconnectDecodedOutcome<T>> _postLookupDecoded<T extends Object>({
+    required String path,
+    required Map<String, dynamic> body,
+    required Future<T?> Function(Uint8List body) decode,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
-  }) async {
+  }) => _transport.postDecoded<T>(
+    path: path,
+    body: body,
+    timeout: _timeout,
+    authErrorMessage: _authErrorMessage,
+    decode: decode,
+    onlyCandidate: _onlyCandidate,
+    bodyFor: bodyFor,
+    candidateFilter: _candidateFilter(dictionaryLookup: true),
+  );
+
+  static const String _authErrorMessage =
+      'Fushi server rejected remote lookup token';
+
+  bool Function(FushiClientUrl candidate)? _candidateFilter({
+    required bool dictionaryLookup,
+  }) {
+    if (!dictionaryLookup || _onlyCandidate != null) return null;
     final bool Function(String hostId)? skip = _skipDictionaryHost;
-    return _transport.post(
-      path: path,
-      body: body,
-      timeout: timeout ?? _timeout,
-      authErrorMessage: 'Fushi server rejected remote lookup token',
-      onlyCandidate: _onlyCandidate,
-      bodyFor: bodyFor,
-      candidateFilter: dictionaryLookup && _onlyCandidate == null
-          ? (FushiClientUrl candidate) =>
-                candidate.lookupEnabled &&
-                !(skip?.call(remoteDictionaryHostIdOf(candidate)) ?? false)
-          : null,
-    );
+    return (FushiClientUrl candidate) =>
+        candidate.lookupEnabled &&
+        !(skip?.call(remoteDictionaryHostIdOf(candidate)) ?? false);
   }
 }
 

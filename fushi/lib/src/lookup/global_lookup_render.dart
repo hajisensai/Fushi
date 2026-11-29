@@ -135,16 +135,13 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     window.renderPopup && window.renderPopup();
 ''';
   // 词典可见性的执行点（popup.js 不过滤）：见 [buildPopupEntriesJs]。
-  final Set<String> hiddenDictionaries = appModel.hiddenDictionaryNames;
+  final DictionarySelection selection = appModel.lookupSelection;
   if (entriesStore == null) {
     return GlobalLookupFrameSettingsJs(
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs: buildPopupEntriesJs(
-        result,
-        hiddenDictionaries: hiddenDictionaries,
-      ),
+      entriesJs: buildPopupEntriesJs(result, selection: selection),
       renderJs: renderJs,
     );
   }
@@ -153,7 +150,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   // 只有令牌变了它才会自行作废，不会把旧词条盖到新卡上。令牌按结果对象稳定，
   // 同一帧同一结果重渲时这段字节不变，宿主照旧跳过父卡重渲。
   final int token = entriesStore.tokenFor(result);
-  final String entriesJson = result.popupJsonFor(hiddenDictionaries);
+  final String entriesJson = result.popupJsonFor(selection);
   final String? url = entriesStore.register(token, entriesJson);
   final String tokenJs = '    window.__fushiRenderToken = $token;\n';
   if (url == null) {
@@ -161,8 +158,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs:
-          '$tokenJs${buildPopupEntriesJs(result, hiddenDictionaries: hiddenDictionaries)}',
+      entriesJs: '$tokenJs${buildPopupEntriesJs(result, selection: selection)}',
       renderJs: renderJs,
     );
   }

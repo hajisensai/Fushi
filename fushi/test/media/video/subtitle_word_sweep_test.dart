@@ -4,19 +4,19 @@ import 'package:fushi/src/media/video/subtitle_word_sweep.dart';
 
 /// 字幕句分词纯逻辑层的行为测试（无 WebView / 无页面态 / 不依赖词典引擎）。
 ///
-/// 生产侧默认分词器是 [JapaneseLanguage.textToWords]（需要引擎就绪），这里注入确定性
-/// 的假分词器，把「分词结果 → grapheme 下标」的折算契约钉死。
+/// 生产侧的切分是调用方 `await TokenizationService.words(句子)` 拿到的那份（词典引擎的
+/// 命令），作为值交给 [buildSubtitleSweepTokens]；这里直接给确定性的切分，把「分词结果
+/// → grapheme 下标」的折算契约钉死。
 void main() {
-  // 假分词器：无视输入、直接返回给定切分。形状与生产一致（按序拼接回原文）。
-  SubtitleSweepTokenizer fake(List<String> parts) =>
-      (String _) => parts;
+  // 给定的切分。形状与生产一致（按序拼接回原文）。
+  List<String> fake(List<String> parts) => parts;
 
   group('buildSubtitleSweepTokens', () {
     test('每个词的首字下标是 grapheme（纯汉字下与码元相等）', () {
       const String sentence = '家ではないだろ';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['家', 'では', 'ない', 'だろ']),
+        words: fake(const <String>['家', 'では', 'ない', 'だろ']),
       );
       expect(tokens.map((SubtitleSweepToken t) => t.word).toList(), <String>[
         '家',
@@ -34,7 +34,7 @@ void main() {
       const String sentence = '今日はいい天気ですね';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['今日', 'は', 'いい', '天気', 'です', 'ね']),
+        words: fake(const <String>['今日', 'は', 'いい', '天気', 'です', 'ね']),
       );
       expect(tokens.map((SubtitleSweepToken t) => t.word).join(), sentence);
     });
@@ -44,7 +44,7 @@ void main() {
       final List<String> graphemes = sentence.characters.toList();
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['家', 'では', 'ない', 'だろ']),
+        words: fake(const <String>['家', 'では', 'ない', 'だろ']),
       );
       for (final SubtitleSweepToken t in tokens) {
         final String slice = graphemes
@@ -64,7 +64,7 @@ void main() {
       const String sentence = '私は学生です';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['私', 'は', '学生', 'です']),
+        words: fake(const <String>['私', 'は', '学生', 'です']),
       );
       for (final SubtitleSweepToken t in tokens) {
         final String suffix = sentence.characters.skip(t.graphemeStart).join();
@@ -86,7 +86,7 @@ void main() {
       expect(ga.characters.length, 1); // grapheme
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(<String>[ga, 'く', 'せい']),
+        words: fake(<String>[ga, 'く', 'せい']),
       );
       // 若误用 UTF-16 偏移会得到 [0, 2, 3]；grapheme 空间是 [0, 1, 2]。
       expect(
@@ -101,7 +101,7 @@ void main() {
       expect(sentence.characters.length, 3); // grapheme
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['😀', 'あ', 'い']),
+        words: fake(const <String>['😀', 'あ', 'い']),
       );
       expect(
         tokens.map((SubtitleSweepToken t) => t.graphemeStart).toList(),
@@ -116,7 +116,7 @@ void main() {
     test('空词被跳过，且不推进下标', () {
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         'あい',
-        tokenize: fake(const <String>['', 'あ', '', 'い']),
+        words: fake(const <String>['', 'あ', '', 'い']),
       );
       expect(tokens.map((SubtitleSweepToken t) => t.word).toList(), <String>[
         'あ',
@@ -142,7 +142,7 @@ void main() {
       const String sentence = '😀あい';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['\uD83D', '\uDE00', 'あ', 'い']),
+        words: fake(const <String>['\uD83D', '\uDE00', 'あ', 'い']),
       );
       expect(words(tokens), <String>['😀', 'あ', 'い']);
       // 旧实现按碎片个数累加 grapheme：得 [0, 1, 2, 3]，「あ」指向「い」、「い」越界。
@@ -158,7 +158,7 @@ void main() {
       expect(sentence.characters.length, 4);
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['か', '\u3099', 'く', 'せい']),
+        words: fake(const <String>['か', '\u3099', 'く', 'せい']),
       );
       expect(words(tokens), <String>['か\u3099', 'く', 'せい']);
       expect(starts(tokens), <int>[0, 1, 2]);
@@ -170,7 +170,7 @@ void main() {
       const String sentence = 'あか\u3099い';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: fake(const <String>['あか', '\u3099い']),
+        words: fake(const <String>['あか', '\u3099い']),
       );
       expect(words(tokens), <String>['あか\u3099い']);
       expect(starts(tokens), <int>[0]);
@@ -181,34 +181,21 @@ void main() {
       const String sentence = '😀😁';
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         sentence,
-        tokenize: (String text) => <String>[
-          for (int i = 0; i < text.length; i++) text[i],
-        ],
+        words: <String>[for (int i = 0; i < sentence.length; i++) sentence[i]],
       );
       expect(words(tokens), <String>['😀', '😁']);
       expect(starts(tokens), <int>[0, 1]);
       expect(ends(tokens), <int>[1, 2]);
     });
 
-    test('空句：不调用分词器，直接空表', () {
-      bool called = false;
-      expect(
-        buildSubtitleSweepTokens(
-          '',
-          tokenize: (String _) {
-            called = true;
-            return const <String>[];
-          },
-        ),
-        isEmpty,
-      );
-      expect(called, isFalse);
+    test('空句：直接空表', () {
+      expect(buildSubtitleSweepTokens('', words: const <String>['あ']), isEmpty);
     });
 
     test('分词结果比原文长（违反不变式）：超出部分被忽略，不越界', () {
       final List<SubtitleSweepToken> tokens = buildSubtitleSweepTokens(
         'あい',
-        tokenize: fake(const <String>['あい', 'う', 'え']),
+        words: fake(const <String>['あい', 'う', 'え']),
       );
       expect(words(tokens), <String>['あい']);
       expect(ends(tokens), <int>[2]);

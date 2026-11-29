@@ -119,11 +119,17 @@ void main() {
         databaseDirectory: tmpDir,
       )
       ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo);
-    // 引擎装载（分桶后登记术语桶成员）在单测里不跑：直接登记两本都已装进引擎。
-    dictRepo.noteEngineTermDictionaries(<String>['Jitendex', 'JMdict-local']);
+    // 引擎装载在单测里不跑：直接给一份两本都已装进引擎的快照。
+    FushiDicts.debugSnapshot = const EngineSnapshot(
+      serial: 1,
+      termDictionaryPaths: <String>['/dicts/Jitendex', '/dicts/JMdict-local'],
+      styles: <String, String>{},
+      dictionaryCount: 2,
+    );
   });
 
   tearDown(() async {
+    FushiDicts.debugSnapshot = EngineSnapshot.empty;
     await host.close(force: true);
     dictRepo.dispose();
     await db.close();
@@ -212,8 +218,13 @@ void main() {
   // 已物化的词典。工作配置开着而激活配置关着（或目录缺失 / 未物化）的词典本机查不
   // 出来，服务器那份却被当成「本机已有」丢掉——整本从弹窗里消失。
   test('视图开着但本机引擎没装的词典 ⇒ 留服务器那份', () async {
-    // Jitendex 元数据上开着，但不在引擎术语桶里（目录未物化 / 激活配置关着）。
-    dictRepo.noteEngineTermDictionaries(<String>['JMdict-local']);
+    // Jitendex 元数据上开着，但引擎快照里没有它（目录未物化 / 激活配置关着）。
+    FushiDicts.debugSnapshot = const EngineSnapshot(
+      serial: 2,
+      termDictionaryPaths: <String>['/dicts/JMdict-local'],
+      styles: <String, String>{},
+      dictionaryCount: 1,
+    );
     cacheLocal(
       resultOf(<FushiLookupResult>[
         row('たべる', <String>['JMdict-local'], side: 'local'),

@@ -187,21 +187,27 @@ void main() {
 
         // 关掉一本词典（可见性投影）：其余词条经「解析 extra → 规范编码」重新投影，字节不变。
         final String dropped = wire.first.dictionaryName;
-        final LookupDocument filtered = same.withoutDictionaries(<String>{
-          dropped,
-        });
+        final LookupDocument filtered = same.withoutDictionaries(
+          hidden: <String>{dropped},
+        );
         // 同一份排除集再问一次：复用上次的产物（同一份结果反复渲染不重建）。
         expect(
-          identical(same.withoutDictionaries(<String>{dropped}), filtered),
+          identical(
+            same.withoutDictionaries(hidden: <String>{dropped}),
+            filtered,
+          ),
           isTrue,
         );
         // 没有可摘的：原样返回，不分配。
         expect(
-          identical(same.withoutDictionaries(const <String>{'不存在'}), same),
+          identical(
+            same.withoutDictionaries(hidden: const <String>{'不存在'}),
+            same,
+          ),
           isTrue,
         );
         expect(
-          identical(same.withoutDictionaries(const <String>{}), same),
+          identical(same.withoutDictionaries(hidden: const <String>{}), same),
           isTrue,
         );
         expect(entryBytes(filtered.entries), <String>[

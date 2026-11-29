@@ -143,16 +143,6 @@ class DictionaryRepository {
   List<DictionarySearchResult> get dictionaryHistory =>
       List.unmodifiable(_dictionaryHistoryResults);
 
-  /// 本进程词典引擎此刻（最近一次排期装载）术语桶里的词典真名，由 `AppModel` 在
-  /// 分桶（`bucketDictPaths`）之后登记（[noteEngineTermDictionaries]）。
-  ///
-  /// 「本机装着且开着」不等于「本机引擎里有」：引擎只装激活配置或当前作品会话视图开着
-  /// （[engineLoadStatesOf]）、且目录存在并已物化的词典。按别的非激活配置查词（浏览器
-  /// 扩展所选配置）、目录缺失 / 未物化时，元数据上开着的词典本机根本查不出来——本机与服务器结果合并去重必须以这份为准，
-  /// 否则服务器那份被当成「本机已有」丢掉，词典整本从弹窗里消失。
-  Set<String> get engineTermDictionaryNames => _engineTermDictionaryNames;
-  Set<String> _engineTermDictionaryNames = const <String>{};
-
   /// 引擎装载集合里每本 live 词典的开关状态，与 [live] 逐一对应（`AppModel` 分桶前用）。
   ///
   /// 本进程里同时生效的查词视图不止激活配置一份：打开的作品带着作品级配置时，本机查词按
@@ -194,11 +184,6 @@ class DictionaryRepository {
     );
   }
 
-  /// 登记引擎术语桶的成员（见 [engineTermDictionaryNames]）。
-  void noteEngineTermDictionaries(Iterable<String> names) {
-    _engineTermDictionaryNames = Set<String>.unmodifiable(names);
-  }
-
   /// 参与查词的服务器托管词典（见 [_remoteDictionariesCache]），按管理页顺序。
   /// [RemoteDictionary] 不可变，直接外借。
   List<RemoteDictionary> get remoteDictionaries =>
@@ -215,8 +200,9 @@ class DictionaryRepository {
 
   /// 查词用的过滤与排序快照（不拷贝 [Dictionary] 对象，按需重算一次后复用）。
   ///
-  /// 被关掉的词典与管理页「显示 / 隐藏」开关同一个判据：
-  /// `isTermHidden`（与 `AppModel.hiddenDictionaryNames` 一致）。
+  /// 被关掉的词典与管理页「显示 / 隐藏」开关同一个判据：`isTermHidden`；汉字部分
+  /// 关掉的另成 [DictionarySelection.hiddenKanjiDictionaryNames]。宿主交给渲染方的
+  /// 可见性按 `AppModel.lookupSelection`（作品配置开着时是那份视图，否则就是这一份）。
   DictionarySelection get lookupFilters => _lookupFilters ??= lookupFiltersOf(
     _dictionariesCache,
     _remoteDictionariesCache,
@@ -250,6 +236,14 @@ class DictionaryRepository {
       kanjiDictionaryNames: Set<String>.unmodifiable(<String>{
         for (final Dictionary d in dictionaries)
           if (d.type == DictionaryType.kanji) d.name,
+      }),
+      // 「汉字」分区里关掉的：纯汉字词典看它唯一的开关，混合词典看汉字部分的开关。
+      hiddenKanjiDictionaryNames: Set<String>.unmodifiable(<String>{
+        for (final Dictionary d in dictionaries)
+          if (d.type == DictionaryType.kanji
+              ? d.isTermHidden
+              : d.hasEmbeddedKanji && d.isKanjiPartHidden)
+            d.name,
       }),
       termDictionaryOrder: List<String>.unmodifiable(
         _mixedTermOrder(dictionaries, remote),

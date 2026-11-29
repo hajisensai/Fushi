@@ -156,6 +156,11 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   /// first word on into the next / previous block, landing on its first / last
   /// word start ([ReaderControllerWordStepScripts.entryDelta]). Falls back to a
   /// character step when the caret has no text around it.
+  ///
+  /// The word split comes from the dictionary engine
+  /// ([TokenizationService.words]) and is handed to the pure planners as a
+  /// value; its failure is not caught here (it ends this Future with the
+  /// engine's error). Only the WebView calls are guarded ([_webStep]).
   Future<void> _wordStep(int dir) async {
     final _ReaderFushiPageState s = _s;
     if (s._caretBusy || s._caretSurface == CaretSurface.popup) return;
@@ -167,45 +172,60 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
     final String physicalDir = dir > 0 ? 'forward' : 'backward';
     s._caretBusy = true;
     try {
-      final ReaderWordStepContext? context = await _wordStepContext(
-        web,
-        lyrics: lyrics,
+      final ({ReaderWordStepContext? value})? read = await _webStep(
+        () => _wordStepContext(web, lyrics: lyrics),
       );
-      // 先等这一块的分词（词典引擎的一条命令，按句缓存）。
-      if (context != null) await TokenizationService.words(context.text);
-      if (!s.mounted) return;
+      if (read == null) return;
+      final ReaderWordStepContext? context = read.value;
       final ReaderWordStepMove? move = context == null
           ? null
-          : ReaderControllerWordStepScripts.planStep(context, dir);
+          : ReaderControllerWordStepScripts.planStep(
+              context,
+              dir,
+              words: await TokenizationService.words(context.text),
+            );
+      if (!s.mounted) return;
       if (move == null) {
         // No text at the caret (element stop), or the block runs past the
         // context window: one character step.
-        await s._caretMove(physicalDir);
+        await _webStep(() => s._caretMove(physicalDir));
         return;
       }
-      if (!await _wordStepMove(web, lyrics: lyrics, delta: move.delta)) return;
-      if (!move.crossesBlock) return;
+      final ({bool value})? moved = await _webStep(
+        () => _wordStepMove(web, lyrics: lyrics, delta: move.delta),
+      );
+      if (moved == null || !moved.value || !move.crossesBlock) return;
       // Entered the next / previous block (or turned the page): go on to its
       // first / last word start, skipping leading whitespace / punctuation.
-      final ReaderWordStepContext? entered = await _wordStepContext(
-        web,
-        lyrics: lyrics,
+      final ({ReaderWordStepContext? value})? reread = await _webStep(
+        () => _wordStepContext(web, lyrics: lyrics),
       );
-      if (entered != null) await TokenizationService.words(entered.text);
-      if (!s.mounted || entered == null) return;
+      final ReaderWordStepContext? entered = reread?.value;
+      if (entered == null) return;
+      final List<String> words = await TokenizationService.words(entered.text);
+      if (!s.mounted) return;
       final int? snap = ReaderControllerWordStepScripts.entryDelta(
         entered,
         dir,
+        words: words,
       );
       if (snap != null) {
-        await _wordStepMove(web, lyrics: lyrics, delta: snap);
+        await _webStep(() => _wordStepMove(web, lyrics: lyrics, delta: snap));
       }
-    } catch (e, stack) {
-      // A half-torn-down WebView throws on evaluateJavascript (BUG-005 root
-      // cause); the step is simply not made.
-      ErrorLogService.instance.log('ReaderFushi.controllerWordStep', e, stack);
     } finally {
       s._caretBusy = false;
+    }
+  }
+
+  /// One WebView call of a word step. A half-torn-down WebView throws on
+  /// evaluateJavascript (BUG-005 root cause): logged, and null tells the step
+  /// to stop there (the step is simply not made).
+  Future<({T value})?> _webStep<T>(Future<T> Function() call) async {
+    try {
+      return (value: await call());
+    } catch (e, stack) {
+      ErrorLogService.instance.log('ReaderFushi.controllerWordStep', e, stack);
+      return null;
     }
   }
 

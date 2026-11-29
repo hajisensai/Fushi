@@ -60,7 +60,7 @@ void main() {
     final DictionarySearchResult r = resultWithMarker('INLINE_MARKER');
     final String literal = buildPopupEntriesJs(
       r,
-      hiddenDictionaries: const <String>{},
+      selection: _allVisible,
       pending: true,
     );
     expect(literal, contains('INLINE_MARKER'));
@@ -184,3 +184,9 @@ String? _resolveNode() {
   }
   return null;
 }
+
+/// 不关任何词典的选择。
+const DictionarySelection _allVisible = DictionarySelection(
+  hiddenDictionaryNames: <String>{},
+  termDictionaryOrder: <String>[],
+);

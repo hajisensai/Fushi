@@ -2442,8 +2442,8 @@ JSON.stringify((function(){
     );
     // P1-B：大结果的词条 JSON 不再塞进脚本——见 [_entriesFetchUrlFor]。
     // 词典可见性的执行点（popup.js 不过滤）：见 [buildPopupEntriesJs]。
-    final Set<String> hiddenDictionaries = appModel.hiddenDictionaryNames;
-    final String entriesJson = widget.result.popupJsonFor(hiddenDictionaries);
+    final DictionarySelection selection = appModel.lookupSelection;
+    final String entriesJson = widget.result.popupJsonFor(selection);
     final bool fetchEntries =
         kPopupEntriesFetchSupported &&
         !_entriesFetchUnavailable &&
@@ -2459,7 +2459,7 @@ JSON.stringify((function(){
       _entriesPayload = null;
       entriesJs = buildPopupEntriesJs(
         widget.result,
-        hiddenDictionaries: hiddenDictionaries,
+        selection: selection,
         pending: widget.lookupPending,
         idle: idle,
       );

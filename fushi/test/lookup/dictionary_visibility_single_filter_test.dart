@@ -1,10 +1,10 @@
-// 词典可见性（词典管理里的显示开关）只有两个执行点，渲染方不过滤：
+// 词典可见性（词典管理里的显示开关）只有一个实现，渲染方不过滤：
 //
-//   ① 本机新查询——引擎排除集（`DictionarySelection.hiddenDictionaryNames` →
-//      `FushiLookupRequest.hiddenDictionaries`，截断前生效）；
-//   ② 不经引擎的结果（查词历史回放、对端 / 串流结果）——交给渲染方之前的 Dart 投影
-//      `LookupDocument.withoutDictionaries`（`DictionarySearchResult.popupJsonFor` /
-//      `visibleWithout`）。
+//   `LookupDocument.withoutDictionaries`（`visibleUnder(DictionarySelection)`；
+//   `DictionarySearchResult.popupJsonFor` / `visibleUnder`）——关掉的词典的释义 /
+//   频率 / 音高、汉字部分关掉的词典的汉字条目都摘。本机新查询另把关掉的词典交给
+//   引擎当排除集（`FushiLookupRequest.hiddenDictionaries`，截断前生效），文档成形后
+//   同样过这一步；不经引擎的结果（查词历史回放、对端 / 串流结果）只过这一步。
 //
 // popup.js（app 一份 + 浏览器扩展两份镜像）此前自己按 `window.hiddenDictionaryNames`
 // 再滤一遍——第三个执行点，三处各有各的漏法（BUG-419 弹窗漏、BUG-432 制卡漏、
@@ -16,16 +16,61 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
-import '../helpers/source_mask.dart';
+DictionaryEntry _entry(
+  String dictionary,
+  String word,
+  String reading, {
+  List<String> frequencyDictionaries = const <String>[],
+  List<String> pitchDictionaries = const <String>[],
+}) => DictionaryEntry(
+  dictionaryName: dictionary,
+  word: word,
+  reading: reading,
+  meaning: '$word@$dictionary',
+  extra: jsonEncode(<String, Object?>{
+    'matched': word,
+    'deinflected': '',
+    'deinflectionTrace': <Object?>[],
+    'frequencies': <Map<String, Object?>>[
+      for (final String d in frequencyDictionaries)
+        <String, Object?>{
+          'dictName': d,
+          'values': <Map<String, Object?>>[
+            <String, Object?>{'value': 100, 'display': '100'},
+          ],
+        },
+    ],
+    'pitches': <Map<String, Object?>>[
+      for (final String d in pitchDictionaries)
+        <String, Object?>{
+          'dictName': d,
+          'positions': <int>[0],
+          'patterns': <String>[],
+          'transcriptions': <String>[],
+        },
+    ],
+  }),
+);
 
-DictionaryEntry _entry(String dictionary, String word, String reading) =>
-    DictionaryEntry(
-      dictionaryName: dictionary,
-      word: word,
-      reading: reading,
-      meaning: '$word@$dictionary',
-      extra: '[]',
-    );
+/// 关掉 [hidden] 词典、关掉 [hiddenKanji] 词典汉字部分的选择。
+DictionarySelection _hiding([
+  Set<String> hidden = const <String>{},
+  Set<String> hiddenKanji = const <String>{},
+]) => DictionarySelection(
+  hiddenDictionaryNames: hidden,
+  termDictionaryOrder: const <String>[],
+  hiddenKanjiDictionaryNames: hiddenKanji,
+);
+
+FushiKanjiResult _kanji(String dictionary) => FushiKanjiResult(
+  character: '猫',
+  onyomi: 'ビョウ',
+  kunyomi: 'ねこ',
+  radical: '犬',
+  strokes: 11,
+  meanings: <String>['cat@$dictionary'],
+  dictName: dictionary,
+);
 
 List<Map<String, dynamic>> _popup(String json) =>
     (jsonDecode(json) as List<dynamic>).cast<Map<String, dynamic>>();
@@ -50,7 +95,7 @@ void main() {
     test('关掉的词典的释义不进弹窗 JSON；只剩它的词头整个不出现', () {
       final DictionarySearchResult result = replayed();
       final List<Map<String, dynamic>> all = _popup(
-        result.popupJsonFor(const <String>{}),
+        result.popupJsonFor(_hiding()),
       );
       expect(all.map((Map<String, dynamic> h) => h['expression']), <String>[
         '猫',
@@ -58,7 +103,7 @@ void main() {
       ]);
 
       final List<Map<String, dynamic>> visible = _popup(
-        result.popupJsonFor(const <String>{'Gone'}),
+        result.popupJsonFor(_hiding(<String>{'Gone'})),
       );
       expect(visible.map((Map<String, dynamic> h) => h['expression']), <String>[
         '猫',
@@ -70,27 +115,30 @@ void main() {
 
     test('没有可摘的：原样透传（本机新查询已在引擎里排除，不重建、不重编码）', () {
       final DictionarySearchResult result = replayed();
-      final String raw = result.popupJsonFor(const <String>{});
+      final String raw = result.popupJsonFor(_hiding());
       expect(
-        identical(result.popupJsonFor(const <String>{'别的词典'}), raw),
+        identical(result.popupJsonFor(_hiding(<String>{'别的词典'})), raw),
         isTrue,
       );
       expect(
-        identical(result.visibleWithout(const <String>{'别的词典'}), result),
+        identical(result.visibleUnder(_hiding(<String>{'别的词典'})), result),
         isTrue,
       );
     });
 
     test('同一份结果反复渲染：投影只建一次（字节身份稳定，宿主靠它跳过重渲）', () {
       final DictionarySearchResult result = replayed();
-      final String first = result.popupJsonFor(<String>{'Gone'});
-      expect(identical(result.popupJsonFor(<String>{'Gone'}), first), isTrue);
+      final String first = result.popupJsonFor(_hiding(<String>{'Gone'}));
+      expect(
+        identical(result.popupJsonFor(_hiding(<String>{'Gone'})), first),
+        isTrue,
+      );
     });
 
-    test('原生卡片用的 visibleWithout 与弹窗 JSON 同一份文档', () {
+    test('原生卡片用的 visibleUnder 与弹窗 JSON 同一份文档', () {
       final DictionarySearchResult result = replayed();
-      final DictionarySearchResult visible = result.visibleWithout(
-        const <String>{'Gone'},
+      final DictionarySearchResult visible = result.visibleUnder(
+        _hiding(<String>{'Gone'}),
       );
       expect(
         visible.document.headwords.map((LookupHeadword h) => h.expression),
@@ -111,25 +159,83 @@ void main() {
       final LookupHeadword before = result.document.headwords.first;
       expect(before.glossaries.first.dictionary, 'Gone');
       final LookupHeadword after = result
-          .visibleWithout(const <String>{'Gone'})
+          .visibleUnder(_hiding(<String>{'Gone'}))
           .document
           .headwords
           .single;
       expect(identical(after.head, after.glossaries.first.source), isTrue);
     });
 
-    test('弹窗词条脚本（进 JS 的唯一出口）按传入的隐藏集过滤', () {
+    test('弹窗词条脚本（进 JS 的唯一出口）按传入的词典选择过滤', () {
       final String js = buildPopupEntriesJs(
         replayed(),
-        hiddenDictionaries: const <String>{'Gone'},
+        selection: _hiding(<String>{'Gone'}),
       );
       expect(js, contains('Kept'));
       expect(js, isNot(contains('Gone')));
       expect(js, isNot(contains('犬')));
     });
+
+    test('关掉的频率 / 音高词典：词头上与每条释义的来源行上都摘掉（回放 JSON 与词条投影）', () {
+      final DictionarySearchResult result = DictionarySearchResult(
+        searchTerm: '猫',
+        entries: <DictionaryEntry>[
+          _entry(
+            'Kept',
+            '猫',
+            'ねこ',
+            frequencyDictionaries: <String>['FreqOff', 'FreqOn'],
+            pitchDictionaries: <String>['PitchOff', 'PitchOn'],
+          ),
+        ],
+      );
+      final DictionarySearchResult visible = result.visibleUnder(
+        _hiding(<String>{'FreqOff', 'PitchOff'}),
+      );
+      final LookupHeadword h = visible.document.headwords.single;
+      expect(h.frequencies.map((FushiFrequencyEntry f) => f.dictName), <String>[
+        'FreqOn',
+      ]);
+      expect(h.pitches.map((FushiPitchEntry p) => p.dictName), <String>[
+        'PitchOn',
+      ]);
+      expect(
+        h.head.frequencies.map((FushiFrequencyEntry f) => f.dictName),
+        <String>['FreqOn'],
+      );
+      // 回放给弹窗的 JSON 与持久化的词条投影里都没有关掉的那两本。
+      final String json = result.popupJsonFor(
+        _hiding(<String>{'FreqOff', 'PitchOff'}),
+      );
+      expect(json, contains('FreqOn'));
+      expect(json, isNot(contains('FreqOff')));
+      expect(json, isNot(contains('PitchOff')));
+      expect(visible.entries.single.extra, isNot(contains('FreqOff')));
+      expect(visible.entries.single.extra, isNot(contains('PitchOff')));
+      expect(visible.entries.single.extra, contains('PitchOn'));
+    });
+
+    test('汉字部分关掉的词典：它的汉字条目摘掉；术语开关不影响汉字条目（BUG-3573）', () {
+      final DictionarySearchResult result = DictionarySearchResult(
+        searchTerm: '猫',
+        kanjiResults: <FushiKanjiResult>[_kanji('KanjiOff'), _kanji('Mixed')],
+      );
+      expect(
+        result
+            .visibleUnder(_hiding(const <String>{}, <String>{'KanjiOff'}))
+            .kanjiResults
+            .map((FushiKanjiResult k) => k.dictName),
+        <String>['Mixed'],
+      );
+      // 混合词典「术语关、汉字开」：在术语名单里不剔汉字条目。
+      expect(
+        identical(result.visibleUnder(_hiding(<String>{'Mixed'})), result),
+        isTrue,
+      );
+    });
   });
 
-  group('结构：过滤只在引擎排除集与 Dart 投影两处', () {
+  group('结构：渲染方与宿主注入都不认识隐藏名单', () {
     final String root = _repoRoot();
     String read(String relative) =>
         File('$root/$relative').readAsStringSync().replaceAll('\r\n', '\n');
@@ -177,44 +283,10 @@ void main() {
       expect(offenders, isEmpty);
     });
 
-    test('进 JS 的词条只经 popupJsonFor（必须说明按哪份词典选择）', () {
-      final String result = read(
-        'packages/fushi_dictionary/lib/src/models/dictionary_search_result.dart',
-      );
-      expect(
-        result,
-        isNot(contains('String get popupJson')),
-        reason: '不带可见性的投影 getter 不得复活',
-      );
-      final String inject = read(
-        'fushi/lib/src/pages/implementations/popup_settings_injection.dart',
-      );
-      expect(inject, contains('required Set<String> hiddenDictionaries,'));
-      expect(inject, contains('result.popupJsonFor(hiddenDictionaries)'));
-
-      // app 里直接拿文档原样投影（`.toPopupJson()`）的只有「引擎刚按请求方选择查
-      // 出来、发给对端」的出口；渲染路径一处都不许有。
-      const Set<String> wireOnly = <String>{
-        // 替浏览器扩展 / 对端查词的 service：结果按请求方的选择在引擎里排除过。
-        'fushi/lib/src/models/app_model.dart',
-        // 串流主机把自己的查词结果发给伴屏；伴屏渲染前按它自己的选择再过投影。
-        'fushi/lib/src/pages/implementations/game_stream_page.dart',
-      };
-      final List<String> offenders = <String>[];
-      for (final FileSystemEntity f in Directory(
-        '$root/fushi/lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String path = f.path
-            .replaceAll('\\', '/')
-            .substring(root.length + 1);
-        final String code = maskComments(f.readAsStringSync());
-        if (code.contains('.toPopupJson()') && !wireOnly.contains(path)) {
-          offenders.add(path);
-        }
-      }
-      expect(offenders, isEmpty, reason: '渲染路径用 popupJsonFor / visibleWithout');
-    });
+    // 「app 里不许直接拿文档原样投影（`LookupDocument.toPopupJson`）」由 fushi_lints 的
+    // `fushi_popup_projection_via_selection` 按解析出的方法元素守（豁免只有服务出口一处，
+    // 账在 `packages/fushi_lints/lib/src/ledger/popup_projection_via_selection.dart`）；
+    // `buildPopupEntriesJs` 必填 `DictionarySelection` 由类型守。
 
     test('词典开关的判据只有 Dictionary.isTermHidden 一处', () {
       final List<String> offenders = <String>[];

@@ -294,11 +294,9 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
     }
     return DictionaryPopupNative(
       // 词典可见性的执行点（渲染方不过滤）：回放的结果按现在的词典选择摘掉关掉的。
-      result: _result!.visibleWithout(
-        appModel.isDictionaryRepoReady
-            ? appModel.hiddenDictionaryNames
-            : const <String>{},
-      ),
+      result: appModel.isDictionaryRepoReady
+          ? _result!.visibleUnder(appModel.lookupSelection)
+          : _result!,
       onMineEntry: _exportToAnki,
       // 词典改名（v95）：真名 -> 显示名，只含改过名的。悬浮窗走的是精简初始化
       // 路径，词典仓库可能还没建好（dictRepo 是 late 字段，直接读会抛），未就绪

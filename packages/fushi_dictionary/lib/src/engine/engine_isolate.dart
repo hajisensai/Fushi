@@ -49,7 +49,13 @@ class EngineSnapshot {
   bool get isLoaded => serial != 0;
 }
 
-enum _Maintenance { redirectFlag, upgrade, tidy }
+/// 一本词典的目录维护 / 探测（[_CmdMaintain]）。都在引擎 isolate 起的维护 isolate 里
+/// 跑、登记在借用账本里（期间映射 / 打开着词典文件，释放映射要等它）：
+///
+/// * [redirectFlag] / [upgrade] / [tidy]：改写 / 补写词典目录（返回原生返回码）；
+/// * [probeContent]：原生内容探测（`fushidicts_probe_dict_content`，返回位掩码）；
+/// * [metaType]：读记录文件头的 meta mode 串（返回 `(type: DictionaryType?)`）。
+enum _Maintenance { redirectFlag, upgrade, tidy, probeContent, metaType }
 
 /// 宿主发往引擎 isolate 的命令。
 sealed class _Cmd {
@@ -82,6 +88,12 @@ class _CmdConfigure extends _ControlCmd {
   final String? libraryPath;
   final String? unionFilterCacheDirectory;
   final List<String> transforms;
+}
+
+/// 显式的「原生库就绪」命令：在引擎 isolate 里加载原生库并绑定全部符号，失败随回信
+/// 回到宿主。不建句柄、不碰任何词典目录。
+class _CmdNativeReady extends _ControlCmd {
+  const _CmdNativeReady();
 }
 
 class _CmdCatalog extends _ControlCmd {
@@ -359,6 +371,9 @@ class _EngineOwner {
         _unionFilterCacheDirectory = command.unionFilterCacheDirectory;
         _transforms = command.transforms;
         return null;
+      case _CmdNativeReady():
+        FushiDictsEngine._bindings ??= FushidictsFfiBindings();
+        return null;
       case _CmdCatalog(:final String? localeTag, :final translations):
         // 弹窗 JSON 的变形标签在这里按界面语言翻译（BUG-2038 只在显示路径翻）。
         if (localeTag == null) {
@@ -391,7 +406,7 @@ class _EngineOwner {
       case _CmdTokenize():
         final FushiDictsEngine? engine = _engine;
         if (engine == null) return null;
-        return <FushiTokenizedText?>[
+        return <FushiTokenizedText>[
           for (final String text in command.texts)
             engine.tokenize(
               text,
@@ -434,9 +449,13 @@ class _EngineOwner {
           _borrows.track<Object?>(
             Isolate.run<Object?>(
               _maintainEntry(libraryPath, kind, dir),
-              debugName: kind == _Maintenance.redirectFlag
-                  ? kRedirectFlagIsolateName
-                  : kDictUpgradeIsolateName,
+              debugName: switch (kind) {
+                _Maintenance.redirectFlag => kRedirectFlagIsolateName,
+                _Maintenance.upgrade ||
+                _Maintenance.tidy => kDictUpgradeIsolateName,
+                _Maintenance.probeContent ||
+                _Maintenance.metaType => kDictProbeIsolateName,
+              },
             ),
           ),
         );
@@ -516,7 +535,8 @@ Object? Function() _borrowedJobEntry(
   );
 };
 
-/// 维护扫描的目标目录已经不存在（[_maintainIn] 的返回值；不是原生返回码）。
+/// 维护 / 探测的目标不在（目录已不存在、没有记录文件、记录文件不足一个头；
+/// [_maintainIn] 的返回值，不是原生返回码）：这一本这次没被处理。
 const String _kMaintainDirMissing = 'missing';
 
 Object Function() _maintainEntry(
@@ -526,22 +546,73 @@ Object Function() _maintainEntry(
 ) =>
     () => _maintainIn(libraryPath, kind, dir);
 
-/// 跑一本词典的维护扫描，返回原生返回码；目录已不存在时返回
+/// 跑一本词典的维护 / 探测（见 [_Maintenance]）；目录已不存在时返回
 /// [_kMaintainDirMissing]（存在性在这里查，宿主 isolate 不为它读盘，命令也因此在
 /// 调用的那一刻就发出——紧随其后的「释放映射」一定排在它后面、等得到它）。
+///
+/// 随包原生库缺某个按需解析的导出时抛 [UnsupportedError]（随回信回到宿主）。
 Object _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
   if (!Directory(dir).existsSync()) return _kMaintainDirMissing;
+  if (kind == _Maintenance.metaType) return _metaTypeIn(dir);
   FushidictsFfiBindings.libraryPathOverride = libraryPath;
   final Pointer<Utf8> p = dir.toNativeUtf8(allocator: calloc);
   try {
     return switch (kind) {
-      _Maintenance.redirectFlag => lookupEnsureRedirectFlag()!(p),
+      _Maintenance.redirectFlag => _required(
+        lookupEnsureRedirectFlag(),
+        'fushidicts_ensure_redirect_flag',
+      )(p),
       // allow_meta_rewrite = 1：纯 freq / pitch / ipa 词典顺带预解析记录。
-      _Maintenance.upgrade => lookupUpgradeDictionary()!(p, 1),
-      _Maintenance.tidy => lookupTidyDictionary()!(p),
+      _Maintenance.upgrade => _required(
+        lookupUpgradeDictionary(),
+        'fushidicts_upgrade_dictionary',
+      )(p, 1),
+      _Maintenance.tidy => _required(
+        lookupTidyDictionary(),
+        'fushidicts_tidy_dictionary',
+      )(p),
+      _Maintenance.probeContent =>
+        (FushiDictsEngine._bindings ??= FushidictsFfiBindings())
+            .probeDictContent(p),
+      _Maintenance.metaType => throw StateError('handled above'),
     };
   } finally {
     calloc.free(p);
+  }
+}
+
+T _required<T extends Object>(T? symbol, String name) =>
+    symbol ?? (throw UnsupportedError('$name is not available in this build'));
+
+/// [_Maintenance.metaType]：记录文件头的 meta mode 串解出的类型
+/// （[decodeDictTypeFromBlobHeader]）。没有记录文件、文件不足一个头时返回
+/// [_kMaintainDirMissing]（这次没探成，不落「探过」标记）。读不了照常抛。
+Object _metaTypeIn(String dir) {
+  File? file;
+  for (final String name in kDictRecordFileNames) {
+    final File candidate = File('$dir${Platform.pathSeparator}$name');
+    if (candidate.existsSync()) {
+      file = candidate;
+      break;
+    }
+  }
+  if (file == null) return _kMaintainDirMissing;
+  final RandomAccessFile raf = file.openSync();
+  try {
+    final int length = raf.lengthSync();
+    if (length < 4) return _kMaintainDirMissing;
+    // 读一个覆盖到 mode 串末尾的连续前缀：先读 4 字节头拿 exprLen，再从头读到 mode
+    // 末尾的上界（modeLen 单字节、上界 255），截断到文件长度。
+    final Uint8List header = raf.readSync(4);
+    final int exprLen = header[1] | (header[2] << 8);
+    final int prefixLen = 3 + exprLen + 1 + 255;
+    raf.setPositionSync(0);
+    final Uint8List head = raf.readSync(
+      prefixLen < length ? prefixLen : length,
+    );
+    return (type: decodeDictTypeFromBlobHeader(head));
+  } finally {
+    raf.closeSync();
   }
 }
 

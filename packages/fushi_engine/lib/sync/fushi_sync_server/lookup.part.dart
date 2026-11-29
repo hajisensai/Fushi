@@ -159,7 +159,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   /// extension popup rewrites a term's <img src> from the in-app image:// URL
   /// to this endpoint (a real browser has no image:// handler). Bytes are
   /// resolved by the injected [_dictionaryMediaProvider] (bridged to
-  /// FushiDicts.getMediaFile in-app); the MIME reuses the same
+  /// the FushiDicts.mediaFiles engine command in-app); the MIME reuses the same
   /// [dictionaryMediaMimeType] as the app scheme handler.
   Future<shelf.Response> _handleDictionaryMedia(
     shelf.Request request,

@@ -86,7 +86,7 @@ void main() {
       // 同步参照只在这里算一次，随后放掉句柄：本组要覆盖写词典文件。
       syncLengths = EngineUnderTest.load(
         termPaths: <String>[dictDir],
-      ).tokenizeLengths(text)!;
+      ).tokenizeLengths(text);
       EngineUnderTest.dispose();
     });
 
@@ -105,20 +105,20 @@ void main() {
     Future<List<int>?> lengthsOf(String t) async => (await FushiDicts.tokenize(
       <String>[t],
       withReadings: false,
-    ))?[0]?.lengths;
+    ))?[0].lengths;
 
     test('引擎命令的切分与同步切分逐位相同，且在引擎 isolate 上算', () async {
       await loadEngine(spec());
-      final List<FushiTokenizedText?>? bg = await FushiDicts.tokenize(<String>[
+      final List<FushiTokenizedText>? bg = await FushiDicts.tokenize(<String>[
         text,
         '',
         '漢',
       ], withReadings: true);
-      expect(bg![0]!.lengths, syncLengths);
-      expect(bg[0]!.readings, hasLength(syncLengths.length));
-      expect(bg[0]!.readings.where((String r) => r == 'よみ'), isNotEmpty);
-      expect(bg[1]!.lengths, isEmpty);
-      expect(bg[2]!.lengths, <int>[1]);
+      expect(bg![0].lengths, syncLengths);
+      expect(bg[0].readings, hasLength(syncLengths.length));
+      expect(bg[0].readings.where((String r) => r == 'よみ'), isNotEmpty);
+      expect(bg[1].lengths, isEmpty);
+      expect(bg[2].lengths, <int>[1]);
       expect(debugLastEngineIsolate, kDictEngineIsolateName);
 
       final List<List<({String text, String reading})>> words =
@@ -139,6 +139,35 @@ void main() {
       expect(await lengthsOf(text), isNot(syncLengths));
       expect(await FushiDicts.matchedLength(text), lessThan(syncLengths.first));
       expect(FushiDicts.snapshot.termDictionaryPaths, isEmpty);
+    });
+
+    test('分词按句缓存跟着引擎代次：排期新集合后旧切分作废，在飞的不进新一代缓存', () async {
+      await loadEngine(spec());
+      TokenizationService.resetForTest();
+      addTearDown(TokenizationService.resetForTest);
+      final String sentence = text.substring(0, 40);
+      final List<String> first = await TokenizationService.words(sentence);
+      expect(first.join(), sentence);
+      expect(TokenizationService.peek(sentence), same(first));
+
+      // 换集合（排期即换代，不等装完）：旧切分一条都不能再用。
+      unawaited(FushiDicts.schedule(const EngineLoadSpec()));
+      expect(TokenizationService.peek(sentence), isNull);
+
+      // 换代之前发出的在飞分词不给换代之后的同句调用复用。
+      await loadEngine(spec());
+      final Future<List<String>> inFlight = TokenizationService.words(sentence);
+      unawaited(FushiDicts.schedule(const EngineLoadSpec()));
+      final Future<List<String>> after = TokenizationService.words(sentence);
+      expect(identical(inFlight, after), isFalse);
+      await inFlight;
+      final List<String> unsegmented = await after;
+      expect(unsegmented.join(), sentence);
+      expect(
+        unsegmented,
+        hasLength(sentence.length),
+        reason: '空集合下逐码元：拿到的是新一代的结果',
+      );
     });
 
     test('命令在飞时销毁重装：在飞的那条照样拿到正确结果', () async {
@@ -816,7 +845,7 @@ void _backgroundLookupGroup() {
         isNot(kLongHeadword.length),
       );
       expect(
-        EngineUnderTest.instance.tokenizeLengths(text)!.first,
+        EngineUnderTest.instance.tokenizeLengths(text).first,
         isNot(kLongHeadword.length),
       );
       expect(
@@ -840,13 +869,13 @@ void _backgroundLookupGroup() {
         kLongHeadword.length,
       );
       expect(
-        EngineUnderTest.instance.tokenizeLengths(text)!.first,
+        EngineUnderTest.instance.tokenizeLengths(text).first,
         kLongHeadword.length,
       );
-      final List<({List<int> lengths, List<String> readings})?>? bg =
+      final List<({List<int> lengths, List<String> readings})>? bg =
           await FushiDicts.tokenize(<String>[text], withReadings: true);
-      expect(bg![0]!.lengths.first, kLongHeadword.length);
-      expect(bg[0]!.readings.first, 'ながい');
+      expect(bg![0].lengths.first, kLongHeadword.length);
+      expect(bg[0].readings.first, 'ながい');
       final FushiLookupOutcome wide = (await FushiDicts.lookup(
         const FushiLookupRequest(text: text, maxResults: 10, scanLength: 24),
       ))!;

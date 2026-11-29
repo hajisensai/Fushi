@@ -930,60 +930,6 @@ class _LocalDictionaryLookup {
   final bool isTerminal;
 }
 
-/// [dictDir] 里现存的记录文件（见 [kDictRecordFileNames]），都没有时为 null。
-/// 「记录文件是哪一个」只在这里判一次。
-@visibleForTesting
-File? dictRecordFileIn(String dictDir) {
-  for (final String name in kDictRecordFileNames) {
-    final File file = File(path.join(dictDir, name));
-    if (file.existsSync()) return file;
-  }
-  return null;
-}
-
-/// 从记录文件（[dictRecordFileIn]）头部字节解码词典实际类型（freq/pitch），供 term
-/// 词典的类型回填迁移。
-/// 此前解析与 `RandomAccessFile` 的分次读/定位深交织（[AppModel._migrateDictionaryTypes]），
-/// 无法单测（依赖真文件）。纯逻辑吃**已读入的字节**（调用方负责打开/读盘/关闭），按
-/// 相同偏移解析，返回检测到的类型；非 freq/pitch 或头部不合法返回 `null`（调用方
-/// `continue` 跳过该词典，保持 term 类型不动）。
-///
-/// 布局（与原 raf 逐次读逐字对齐）：
-/// - `bytes[0]` 是记录类型，必须是 meta 记录：`0x01`（原样 JSON）或 `0x03`（预解析，
-///   新导入 / 存量升级后的纯 freq / pitch / ipa 词典）。两者前缀相同（
-///   `native/fushidicts/fushidicts_src/json/meta_record.hpp`），否则 `null`；
-/// - `bytes[1] | (bytes[2] << 8)` 是 exprLen（小端 16 位）；
-/// - modeLen 在偏移 `3 + exprLen` 处单字节，越界或 `0` 返回 `null`；
-/// - mode 串是其后**至多** `modeLen` 字节（`String.fromCharCodes`）。原逻辑用
-///   `raf.readSync(modeLen)`：文件到末尾时只返回剩余字节、不报错，故这里同样截断到
-///   `bytes` 末尾（不因 modeLen 越界而提前返 `null`），逐字复刻原行为。
-///   `'freq'`→frequency、`'pitch'`/`'ipa'`→pitch，其余 `null`。
-@visibleForTesting
-DictionaryType? decodeDictTypeFromBlobHeader(List<int> bytes) {
-  if (bytes.length < 4) return null;
-  if (bytes[0] != 0x01 && bytes[0] != 0x03) return null;
-
-  final exprLen = bytes[1] | (bytes[2] << 8);
-  final modeLenIndex = 3 + exprLen;
-  if (modeLenIndex >= bytes.length) return null;
-  final modeLen = bytes[modeLenIndex];
-  if (modeLen == 0) return null;
-
-  // 与原 raf.readSync(modeLen) 的截断语义一致：文件不足 modeLen 时取剩余字节。
-  final modeStart = modeLenIndex + 1;
-  final int modeEnd = (modeStart + modeLen) <= bytes.length
-      ? (modeStart + modeLen)
-      : bytes.length;
-  final mode = String.fromCharCodes(bytes.sublist(modeStart, modeEnd));
-
-  if (mode == 'freq') return DictionaryType.frequency;
-  // 'ipa' 音标词典与 'pitch' 共用 pitch 存储/查询通道（native query_pitch 同时读
-  // pitch + ipa meta 记录），故归入 pitch 桶，否则迁移期判不出类型、不会被注册成
-  // pitch 词典，IPA 数据查不出来（TODO-687 块3）。
-  if (mode == 'pitch' || mode == 'ipa') return DictionaryType.pitch;
-  return null;
-}
-
 /// TODO-1151：本地备份导入/恢复的全屏遮罩阶段。[validating] 选完文件后正在读取/校验
 /// 备份并生成合并预览（DB 仍打开、可取消）——旧实现这段只有设置行 24px 小圈，大 zip
 /// 校验/预览要数十秒无明显反馈；[running] 正在解压落盘（DB 已关、阻塞、请勿关闭）；
@@ -4286,26 +4232,21 @@ class AppModel
   List<Dictionary> get kanjiSectionDictionaries =>
       dictRepo.kanjiSectionDictionaries;
 
-  /// 被用户在词典管理里关掉的词典名集合。
+  /// 宿主交给渲染方的词典可见性：此刻生效的词典选择（关掉的词典、汉字部分关掉的
+  /// 词典），与本机查词同一份（[DictionaryRepository.lookupFilters]）。
   ///
-  /// 本机新查询不靠它：关掉的词典不进引擎的查询（排除集，截断前生效）。它是**不经
-  /// 引擎的结果**（查词历史回放、对端 / 串流结果）交给渲染方之前的那一道过滤的入参
-  /// （`DictionarySearchResult.popupJsonFor` / `visibleWithout`）——渲染方（popup.js、
-  /// 原生卡片）自己不过滤。
+  /// 本机新查询在引擎里就按它排除了；它是**一切**结果（含查词历史回放、对端 / 串流
+  /// 结果这类不经引擎的）交给渲染方之前那一道过滤的入参
+  /// （`DictionarySearchResult.popupJsonFor` / `visibleUnder`，释义 / 频率 / 音高 /
+  /// 汉字条目一起摘）——渲染方（popup.js、原生卡片）自己不过滤。
   ///
-  /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）：
-  /// 按激活配置给，作品配置开着、激活配置关着的词典查出来也会被弹窗滤掉。
-  Set<String> get hiddenDictionaryNames {
-    final ProfileSettingsView? workView = WorkProfileScope.instance.lookupView;
-    if (workView != null) return workView.lookupFilters.hiddenDictionaryNames;
-    return dictionaries
-        .where((Dictionary d) => d.isTermHidden)
-        .map((Dictionary d) => d.name)
-        .toSet();
-  }
+  /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）。
+  DictionarySelection get lookupSelection =>
+      WorkProfileScope.instance.lookupView?.lookupFilters ??
+      dictRepo.lookupFilters;
 
   /// 弹窗呈现（折叠 / 展开）该看的词典列表：打开的作品带着作品级配置时是那份配置的视图，
-  /// 否则是激活配置（与 [hiddenDictionaryNames] 同一口径，反馈 r9SgiayKxa）。
+  /// 否则是激活配置（与 [lookupSelection] 同一口径，反馈 r9SgiayKxa）。
   ///
   /// 词典仓库未就绪（启动早期、或 [_dictionaryRepoReady] 在重建期间置回 false）时返回空表：
   /// 浏览器扩展取主题（[browserExtensionThemeColors] → [_activePopupDisplayPrefs]）可能
@@ -4324,27 +4265,30 @@ class AppModel
   ///
   /// **每本词典一生只探一次**（[kDictTypeProbeKey] 标记，探测器版本变了才重探）。
   /// 这不是省几毫秒的优化，是本函数能不能在词典多的设备上跑完的问题：kanji 分支的
-  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读 blobs.bin，
+  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读记录文件，
   /// 而纯 kanji 词典永远触发不了「term+kanji 都找到」的提前退出，扫的就是全表。
   /// 旧实现只在「需要改判」时才写标记，于是「探过、无需改判」和「没探过」在数据上
-  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。这些扫描是同步 FFI，跑在 UI
-  /// isolate 上，词典一多就把启动整个吞掉（用户报告：导入很多词典后 app 打不开）。
+  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。
   ///
-  /// 探测结果无论是否导致改判都会落库，所以第二次启动开始，这个循环对存量词典是
-  /// 纯内存遍历、零 IO。
+  /// 探测本身是词典引擎 isolate 的维护命令（[FushiDicts.probeDictContent] /
+  /// [FushiDicts.probeDictMetaType]，在维护 isolate 里读盘、登记在借用账本里），UI
+  /// isolate 上没有任何同步读盘 / FFI。探测结果无论是否导致改判都会落库，所以第二次
+  /// 启动开始，这个循环对存量词典是纯内存遍历。
   ///
-  /// BUG-4510：探测是主 isolate 上的同步读（`probeDictContent` / `blobs.bin`
-  /// openSync+readSync），只对 [_dictResources] **已证明物化**的目录做——OneDrive
-  /// 「按需文件」/ iCloud 驱逐成 dataless 的文件同步读会在内核里等云端回填，Timer
-  /// 看门狗全失效。没证明物化的本次不探、不落标记，等物化探测证明之后的下一次重建
-  /// 再探（两条重建路径都会调到这里）。
-  void _migrateDictionaryTypes() {
+  /// BUG-4510：只对 [_dictResources] **已证明物化**的目录探——OneDrive「按需文件」/
+  /// iCloud 驱逐成 dataless 的文件一读就在内核里等云端回填，维护 isolate 会被拖住，
+  /// 而释放映射（删 / 覆盖词典）要等它。没证明物化的本次不探、不落标记，等物化探测
+  /// 证明之后的下一次重建再探（两条重建路径都会调到这里）。
+  ///
+  /// 逐本串行发命令（每本一个维护 isolate）。原生库加载失败（kanji 分支的探测可能是
+  /// 本进程第一个碰原生库的调用）不在这里兜底：Future 以错误结束，交给调用方的
+  /// 未处理错误通道——那是硬依赖缺失，不是「这一本改判失败」。
+  Future<void> _migrateDictionaryTypes() async {
     if (!_dictSourceBackfillStarted) {
       _dictSourceBackfillStarted = true;
       unawaited(_backfillDictionarySourceMetadata());
     }
-    final dicts = dictRepo.dictionaries;
-    for (final d in dicts) {
+    for (final Dictionary d in dictRepo.dictionaries) {
       // 探过就跳过——包括「探过、结论是什么都不用改」。
       if (d.isTypeProbed) continue;
       final String probeDir = path.join(
@@ -4357,68 +4301,42 @@ class AppModel
       // TODO-622 self-heal: a mixed JA-JA dictionary (term + embedded kanji
       // appendix) was misclassified as 'kanji' by the old detect_type, so its
       // 80k+ term entries only ever reached the kanji bucket and word lookup
-      // returned nothing. Re-probe such dictionaries' on-disk blobs.bin via the
+      // returned nothing. Re-probe such dictionaries' on-disk records via the
       // native single source of truth: if it actually contains term records,
       // demote it back to 'term' and tag metadata['hasKanji'] so the bucket
       // router also registers it as a kanji dict. A genuine KANJIDIC (kanji
       // records only, no term) keeps type 'kanji' and is left untouched.
       if (d.type == DictionaryType.kanji) {
         _dictTypeProbeAttempted.add(probeDir);
-        // 目录不在（词典文件已被删/未落盘）时不落标记：这本压根没被探过，
-        // 等文件回来再探。
-        if (!Directory(probeDir).existsSync()) continue;
-        // 探测放在下面的兜底之外：内容读不了它返回 0、不抛；能从这里抛出来的只有
-        // 原生库加载失败（它不需要引擎句柄，可能是本进程第一个碰原生库的调用）。
-        // 那是硬依赖缺失，不是「这一本改判失败」，照常抛给启动 / 重建路径。
-        final int mask = FushiDicts.probeDictContent(probeDir);
-        try {
-          const int hasTerm = 0x1;
-          const int hasKanji = 0x2;
-
-          final bool mixed = mask & hasTerm != 0;
-          // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
-          // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
-          //
-          // copyWith 而不是 new：构造器漏填的用户设置列会被
-          // _dictionaryToCompanion 显式写成 NULL（不是 absent），这里只想换
-          // type/metadata，逐字段重建会把用户手动指定的内容语言和改名一起抹掉。
-          unawaited(
-            dictRepo
-                .updateDictionaryMetadata({
-                  d.name: (current) {
-                    final meta = Map<String, String>.of(current.metadata)
-                      ..[kDictTypeProbeKey] = kDictTypeProbeVersion;
-                    if (mixed && mask & hasKanji != 0) {
-                      meta['hasKanji'] = 'true';
-                    } else if (mixed) {
-                      meta.remove('hasKanji');
-                    }
-                    return current.copyWith(
-                      type: mixed ? DictionaryType.term : current.type,
-                      metadata: meta,
-                    );
-                  },
-                })
-                .catchError((Object error, StackTrace stack) {
-                  ErrorLogService.instance.log(
-                    'AppModel.dictKanjiReclassify',
-                    error,
-                    stack,
-                  );
-                }),
-          );
-          if (mixed) {
-            debugPrint(
-              '[Fushi] reclassified kanji→term (mixed dict): ${d.name}',
-            );
+        // null = 这次没探（目录不在 / 映射释放作用域内）：不落标记，下次再探。
+        final int? mask = await FushiDicts.probeDictContent(probeDir);
+        if (mask == null) {
+          _dictTypeProbeAttempted.remove(probeDir);
+          continue;
+        }
+        const int hasTerm = 0x1;
+        const int hasKanji = 0x2;
+        final bool mixed = mask & hasTerm != 0;
+        // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
+        // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
+        _recordDictTypeProbe(d.name, 'AppModel.dictKanjiReclassify', (
+          Dictionary current,
+        ) {
+          final Map<String, String> meta = Map<String, String>.of(
+            current.metadata,
+          )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
+          if (mixed && mask & hasKanji != 0) {
+            meta['hasKanji'] = 'true';
+          } else if (mixed) {
+            meta.remove('hasKanji');
           }
-        } catch (e, stack) {
-          ErrorLogService.instance.log(
-            'AppModel.dictKanjiReclassify',
-            e,
-            stack,
+          return current.copyWith(
+            type: mixed ? DictionaryType.term : current.type,
+            metadata: meta,
           );
-          debugPrint('[Fushi] kanji reclassify error for ${d.name}: $e');
+        });
+        if (mixed) {
+          debugPrint('[Fushi] reclassified kanji→term (mixed dict): ${d.name}');
         }
         continue;
       }
@@ -4427,57 +4345,57 @@ class AppModel
       // 也就不落标记：这条分支不做任何 IO，重跑的代价是零。
       if (d.type != DictionaryType.term) continue;
       _dictTypeProbeAttempted.add(probeDir);
-
-      final File? blobsFile = dictRecordFileIn(probeDir);
-      if (blobsFile == null) continue;
-
-      final raf = blobsFile.openSync();
-      DictionaryType? detected;
+      final ({DictionaryType? type})? probe;
       try {
-        final int len = raf.lengthSync();
-        if (len < 4) continue;
-        // 读一个覆盖到 mode 串末尾的连续前缀（modeLen 单字节、上界 255，故 mode
-        // 最长 255），把逐次 raf 读换成「读足够前缀 + 纯函数按相同偏移解析」。先读
-        // 4 字节 header 拿 exprLen，再从头读到 modeEnd 上界，截断到文件长度。
-        final header = raf.readSync(4);
-        final exprLen = header[1] | (header[2] << 8);
-        final int prefixLen = 3 + exprLen + 1 + 255;
-        raf.setPositionSync(0);
-        final List<int> head = raf.readSync(prefixLen < len ? prefixLen : len);
-        detected = decodeDictTypeFromBlobHeader(head);
-      } catch (e, stack) {
+        probe = await FushiDicts.probeDictMetaType(probeDir);
+      } on FushiBackgroundLookupException catch (e, stack) {
+        // 读盘失败（这一本读不了）：留痕，本次不落标记。
         ErrorLogService.instance.log('AppModel.dictTypeMigration', e, stack);
-        debugPrint('[Fushi] dict type migration error for ${d.name}: $e');
         continue;
-      } finally {
-        raf.closeSync();
       }
-
+      // null = 这次没探（记录文件不在 / 不足一个头 / 映射释放作用域内）。
+      if (probe == null) {
+        _dictTypeProbeAttempted.remove(probeDir);
+        continue;
+      }
+      final DictionaryType? detected = probe.type;
       // 与 kanji 分支同理：探过就落标记，哪怕结论是「类型没错，不用改」。
-      // 同上：copyWith 而不是逐字段 new（见 Dictionary.copyWith 的说明）。
-      unawaited(
-        dictRepo
-            .updateDictionaryMetadata({
-              d.name: (current) => current.copyWith(
-                type: detected ?? current.type,
-                metadata: <String, String>{
-                  ...current.metadata,
-                  kDictTypeProbeKey: kDictTypeProbeVersion,
-                },
-              ),
-            })
-            .catchError((Object error, StackTrace stack) {
-              ErrorLogService.instance.log(
-                'AppModel.dictTypeMigration',
-                error,
-                stack,
-              );
-            }),
+      _recordDictTypeProbe(
+        d.name,
+        'AppModel.dictTypeMigration',
+        (Dictionary current) => current.copyWith(
+          type: detected ?? current.type,
+          metadata: <String, String>{
+            ...current.metadata,
+            kDictTypeProbeKey: kDictTypeProbeVersion,
+          },
+        ),
       );
       if (detected != null) {
         debugPrint('[Fushi] migrated dict type: ${d.name} → ${detected.name}');
       }
     }
+  }
+
+  /// 把一次类型探测的结论落库（[DictionaryRepository.updateDictionaryMetadata] 的写入
+  /// 失败留痕，不抛）。
+  ///
+  /// copyWith 而不是 new：构造器漏填的用户设置列会被 `_dictionaryToCompanion` 显式写成
+  /// NULL（不是 absent），这里只想换 type / metadata，逐字段重建会把用户手动指定的内容
+  /// 语言和改名一起抹掉。
+  void _recordDictTypeProbe(
+    String name,
+    String logSource,
+    Dictionary Function(Dictionary current) update,
+  ) {
+    unawaited(
+      dictRepo.updateDictionaryMetadata({name: update}).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        ErrorLogService.instance.log(logSource, error, stack);
+      }),
+    );
   }
 
   /// 启动期一次性：给在线更新功能之前导入的词典从磁盘 index.json 补来源字段
@@ -4573,10 +4491,9 @@ class AppModel
 
   /// 查词视图换了一份（作品会话装上 / 撤下 / 弹窗进程镜像了新会话）后的引擎重排：
   /// 派生出的装载 spec 与引擎当前那份相等就什么都不做（返回 false，
-  /// [FushiDicts.schedule]）；变了就排期（物化探测同启动路径），返回 true，由调用方
-  /// 分批让出地装载
-  /// （[FushiDicts.loadPendingAsync]）——不能用同步排期把整套重装推给下一次查词，
-  /// 那会在 UI isolate 上一口气装完全部词典（反馈 r9SgiayKxa 修复的审查意见）。
+  /// [FushiDicts.schedule]）；变了就排期（物化探测同启动路径），返回 true。装载由
+  /// 下一条内容命令（或调用方显式的 [FushiDicts.loadPendingAsync]）在词典引擎 isolate
+  /// 里做，UI isolate 不参与（反馈 r9SgiayKxa）。
   Future<bool> _rescheduleDictsForLookupView() => _scheduleDictPathsAsync();
 
   /// 测试观察点：[_rescheduleDictsForLookupView]（只排期，不装载）。
@@ -4951,7 +4868,7 @@ class AppModel
     final existsResults = await Future.wait([
       for (final p in paths) Directory(p).exists(),
     ]);
-    // BUG-2504：不变式「同步 FFI 装载只碰已物化的字节」。对存在的目录逐文件在后台
+    // BUG-2504：不变式「引擎装载只碰已物化的字节」。对存在的目录逐文件在后台
     // isolate 触读 1 字节（File Provider / OneDrive 读任意字节就把整个文件拉回本地），
     // 预算内确认全部可读的才进本次装载；超时 / 读失败的本次跳过（它们的探测 isolate
     // 继续跑完把文件拉回来，下次启动就能装）。所有平台统一走这条，毫秒级代价。
@@ -4963,8 +4880,9 @@ class AppModel
       existingDirs,
     );
     final Set<String> readyDirs = materialized.ready.toSet();
-    // 类型自愈只探已证明物化的目录（同步读，见 [_migrateDictionaryTypes]）。
-    _migrateDictionaryTypes();
+    // 类型自愈只探已证明物化的目录（见 [_migrateDictionaryTypes]）。逐本在引擎的维护
+    // isolate 里探，不挡这次派生；结论落库后照常触发下一次派生。
+    unawaited(_migrateDictionaryTypes());
     if (materialized.pending.isNotEmpty || materialized.failed.isNotEmpty) {
       final String summary = <String>[
         if (materialized.pending.isNotEmpty)
@@ -5007,9 +4925,6 @@ class AppModel
     ];
     final b = bucketDictPaths(entries);
     final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    dictRepo.noteEngineTermDictionaries(<String>[
-      for (final String p in b.term) path.basename(p),
-    ]);
     final List<String> loaded = <String>{
       ...b.term,
       ...b.freq,
@@ -12214,11 +12129,15 @@ class AppModel
             filtersOverride ??
             profileView?.lookupFilters ??
             dictRepo.lookupFilters;
-        // 去重名单 = 本机这次**真能查出来**的词典：引擎术语桶里的（激活配置或当前作品
-        // 会话视图开着、目录在且已物化，[DictionaryRepository.engineTermDictionaryNames]）∩ 这次
-        // 查词视图开着的。只按视图开关算会把「工作配置开着、激活配置关着」或目录
-        // 缺失 / 未物化的词典也当成本机已有，服务器那份被去重丢掉，整本消失。
-        final Set<String> engineNames = dictRepo.engineTermDictionaryNames;
+        // 去重名单 = 本机这次**真能查出来**的词典：引擎此刻装着的术语词典（引擎快照，
+        // 跟引擎代次走：本机这次查词的回信之前快照就已换到它用的那一代；引擎只装激活
+        // 配置或当前作品会话视图开着、目录在且已物化的）∩ 这次查词视图开着的。只按视图
+        // 开关算会把「工作配置开着、激活配置关着」或目录缺失 / 未物化的词典也当成本机
+        // 已有，服务器那份被去重丢掉，整本消失。
+        final Set<String> engineNames = <String>{
+          for (final String dir in FushiDicts.snapshot.termDictionaryPaths)
+            path.basename(dir),
+        };
         final Set<String> localDictionaryNames = <String>{
           for (final Dictionary d
               in profileView?.dictionaries ?? dictRepo.dictionaries)

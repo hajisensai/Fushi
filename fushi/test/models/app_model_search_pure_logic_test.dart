@@ -343,32 +343,53 @@ void main() {
     });
   });
 
-  group('dictRecordFileIn: which file holds the records', () {
+  // 记录文件的挑选（`blobs.bin` 优先，升级后只剩 `blobs3.bin`）在引擎的维护命令里
+  // （[FushiDicts.probeDictMetaType]，维护 isolate 里读盘）。
+  group('FushiDicts.probeDictMetaType: which file holds the records', () {
     late Directory dir;
 
     setUp(() => dir = Directory.systemTemp.createTempSync('dict_records'));
     tearDown(() => dir.deleteSync(recursive: true));
+    tearDownAll(FushiDicts.shutdown);
 
-    String nameOf(File? f) => f!.uri.pathSegments.last;
+    List<int> header(String mode) => <int>[
+      0x01,
+      3,
+      0,
+      0,
+      0,
+      0,
+      mode.length,
+      ...mode.codeUnits,
+    ];
 
-    test('freshly imported / never upgraded: blobs.bin', () {
-      File('${dir.path}/blobs.bin').writeAsBytesSync(<int>[1]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs.bin');
+    test('freshly imported / never upgraded: blobs.bin', () async {
+      File('${dir.path}/blobs.bin').writeAsBytesSync(header('freq'));
+      expect(
+        (await FushiDicts.probeDictMetaType(dir.path))?.type,
+        DictionaryType.frequency,
+      );
     });
 
-    test('upgraded meta dictionary: only blobs3.bin left', () {
-      File('${dir.path}/blobs3.bin').writeAsBytesSync(<int>[3]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs3.bin');
+    test('upgraded meta dictionary: only blobs3.bin left', () async {
+      File('${dir.path}/blobs3.bin').writeAsBytesSync(header('pitch'));
+      expect(
+        (await FushiDicts.probeDictMetaType(dir.path))?.type,
+        DictionaryType.pitch,
+      );
     });
 
-    test('both present (old file not deletable yet): blobs.bin wins', () {
-      File('${dir.path}/blobs.bin').writeAsBytesSync(<int>[1]);
-      File('${dir.path}/blobs3.bin').writeAsBytesSync(<int>[3]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs.bin');
+    test('both present (old file not deletable yet): blobs.bin wins', () async {
+      File('${dir.path}/blobs.bin').writeAsBytesSync(header('term'));
+      File('${dir.path}/blobs3.bin').writeAsBytesSync(header('freq'));
+      final ({DictionaryType? type})? probe =
+          await FushiDicts.probeDictMetaType(dir.path);
+      expect(probe, isNotNull);
+      expect(probe!.type, isNull, reason: 'blobs.bin says term');
     });
 
-    test('neither: null', () {
-      expect(dictRecordFileIn(dir.path), isNull);
+    test('neither: not probed (null)', () async {
+      expect(await FushiDicts.probeDictMetaType(dir.path), isNull);
     });
   });
 

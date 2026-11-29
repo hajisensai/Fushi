@@ -58,8 +58,24 @@ class GameStreamCompanionController extends ChangeNotifier {
         _revision = message.revision;
         resources.updateStyles(message.dictionaryStyles);
         final String? json = message.resultJson;
-        _result = json == null ? null : DictionarySearchResult.fromJson(json);
-        notifyListeners();
+        if (json == null) {
+          _result = null;
+          notifyListeners();
+          return;
+        }
+        // 大结果在后台 isolate 里解码成形；回来时已有更新的结果就丢掉这份。
+        final FutureOr<DictionarySearchResult> decoded =
+            DictionarySearchResult.decode(json);
+        if (decoded is DictionarySearchResult) {
+          _adoptResult(message.revision, decoded);
+        } else {
+          final int revision = message.revision;
+          unawaited(
+            decoded.then(
+              (DictionarySearchResult r) => _adoptResult(revision, r),
+            ),
+          );
+        }
       case GameStreamCompanionCommand():
         _commands.add(message.command);
       case GameStreamCompanionReply():
@@ -68,8 +84,17 @@ class GameStreamCompanionController extends ChangeNotifier {
     }
   }
 
+  void _adoptResult(int revision, DictionarySearchResult result) {
+    if (revision != _revision || _disposed) return;
+    _result = result;
+    notifyListeners();
+  }
+
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     link.close();
     unawaited(_commands.close());
     super.dispose();

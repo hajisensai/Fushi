@@ -165,7 +165,9 @@ void main() {
       // 会话外：只装激活配置开着的 JP。
       expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
       expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp]);
-      expect(app.hiddenDictionaryNames, <String>{'EN'}, reason: '会话外按激活配置');
+      expect(app.lookupSelection.hiddenDictionaryNames, <String>{
+        'EN',
+      }, reason: '会话外按激活配置');
       expect(popupCollapsedDictionaryNames(app), isEmpty);
       // 「上次排的是哪份」由引擎自己记（待装 / 在装 / 已装的 EngineLoadSpec），app 不再
       // 另存一份分桶来比：派生出的 spec 与引擎当前那份相等就不排期。
@@ -190,8 +192,7 @@ void main() {
             '作品配置开着的 EN 必须排进引擎，否则作品会话一个词都查不到；'
             '激活配置开着的 JP 仍装（替对端 / 扩展查词按激活配置）',
       );
-      expect(dictRepo.engineTermDictionaryNames, <String>{'JP', 'EN'});
-      expect(app.hiddenDictionaryNames, <String>{
+      expect(app.lookupSelection.hiddenDictionaryNames, <String>{
         'JP',
       }, reason: '弹窗隐藏名单按作品会话视图：EN 查出来不能被滤掉');
       expect(popupCollapsedDictionaryNames(app), <String>[
@@ -209,7 +210,9 @@ void main() {
       expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[
         jp,
       ], reason: '离开作品：装载集合缩回激活配置');
-      expect(app.hiddenDictionaryNames, <String>{'EN'}, reason: '离开作品回到激活配置');
+      expect(app.lookupSelection.hiddenDictionaryNames, <String>{
+        'EN',
+      }, reason: '离开作品回到激活配置');
       expect(popupCollapsedDictionaryNames(app), isEmpty);
     });
   });

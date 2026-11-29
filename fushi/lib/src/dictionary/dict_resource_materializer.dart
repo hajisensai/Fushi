@@ -1,23 +1,24 @@
 // 词典资源目录的「触读物化」探测（BUG-2504）。
 //
-// 不变式：**主 isolate 上的同步 FFI 装载只能碰已物化（materialized）的字节。**
+// 不变式：**词典引擎装载只能碰已物化（materialized）的字节。**
 //
 // 背景：macOS 的 `getApplicationDocumentsDirectory()` 就是 `~/Documents`，开了
 // iCloud「桌面与文稿」+「优化储存空间」后，`~/Documents/Fushi/data/dictionaryResources/
 // <name>/*` 会被驱逐成 dataless（Finder 里的「仅云端」）文件；Windows 的 OneDrive
 // 「按需文件」对 `%USERPROFILE%\Documents` 同理。冷启动装词典的链路是
-// `AppModel._rebuildDictPathsCacheAsync` → `FushiDicts.schedule` →
-// `FushiDicts.loadPendingAsync`（逐本 `addTermDict` 是**主 isolate 上的同步 FFI**）→
+// `AppModel._scheduleDictPathsAsync` → `FushiDicts.schedule` → 下一条内容命令在
+// 词典引擎 isolate（`fushi-dict-engine`）里装载（逐本 `addTermDict` 是同步 FFI）→
 // C++ `add_dict` 用 `std::ifstream` 整读 `index.json` / `styles.css` / `dict.zstd`，
 // `mmap` 索引（`key.index`，旧式 `hash.table` / `bloom.filter`）、`blobs.bin` /
 // `blobs3.bin` / `media.bin` / `media.idx` 并立即
-// 触页。读到 dataless 文件会在内核里同步等云端把整个文件拉回来，没有任何超时；而
-// AppModel 的 12s 看门狗与 main.dart 的 20s 逃生 UI 都是 Timer，在同步 FFI 阻塞期间
-// 根本不会触发——用户看到的就是冷启动永远转圈。
+// 触页。读到 dataless 文件会在内核里同步等云端把整个文件拉回来，没有任何超时。装载
+// 搬进引擎 isolate 之后 UI 不再被它冻住，但引擎 isolate 严格串行：卡在这一本上时
+// 之后的每条查词 / 分词命令都排在它后面等，「释放映射」也等不到——用户看到的是查词
+// 永远转圈、删词典卡死。
 //
 // 做法：装载前在**后台 isolate**对每本词典目录逐文件 `open` + 读 1 字节。对 File
 // Provider / OneDrive 而言读任意一个字节就会把整个文件拉回本地（物化），而后台
-// isolate 阻塞不影响主 isolate 与看门狗。整批带一个总预算：预算内确认「全部文件
+// isolate 阻塞不影响主 isolate 与引擎 isolate。整批带一个总预算：预算内确认「全部文件
 // 可读」的词典才进本次装载；超时 / 读失败的词典本次跳过，探测 isolate 继续跑完把
 // 文件拉回来，下次启动就能装。
 //
@@ -284,8 +285,8 @@ class DictResourceResolution {
 /// 一个探测 worker，并用本轮结果**覆盖**可读集。于是：预算后 worker 每回报一本 →
 /// 2s 后重装 → 重装又对全部目录（包括上一轮 worker 还没读到的）起新 worker、预算内
 /// 没读完的再次 pending → 新 worker 的回报再触发重装……worker 无界叠加、彼此抢 IO，
-/// 每轮还整套重装引擎（主 isolate 同步 FFI），Windows 上窗口消息泵被持续饿死
-/// （Application Hang 1002）；可读集被覆盖又让已证明可读的词典反复掉出引擎。
+/// 每轮还整套重装引擎（当时装载还是主 isolate 上的同步 FFI），Windows 上窗口消息泵被
+/// 持续饿死（Application Hang 1002）；可读集被覆盖又让已证明可读的词典反复掉出引擎。
 ///
 /// 这里的不变式：
 /// - 已证明物化的目录**单调**累积，不被后续轮次覆盖；

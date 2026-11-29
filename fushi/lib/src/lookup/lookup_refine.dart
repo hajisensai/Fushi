@@ -50,8 +50,8 @@ List<String> lookupRefineRuns(String query) => <String>[
 
 /// 默认切分器：词典最长匹配（[JapaneseLanguage.textsToWordsWithReadings]，
 /// 与字幕逐词步进 / texthooker 同一套切分，原生一次调用、在词典引擎 isolate 里跑）。
-/// 这不是形态素分词器——切出来的每一段就是查词引擎从该位置能匹配到的最长词条，
-/// 引擎未就绪时退化成逐码元。
+/// 这不是形态素分词器——切出来的每一段就是查词引擎从该位置能匹配到的最长词条；
+/// 引擎里没有词典时逐码元（没有词典就没有词）。命令失败以那个错误结束。
 Future<List<List<String>>> defaultLookupRefineTokenizer(
   List<String> texts,
 ) async {
@@ -66,7 +66,10 @@ Future<List<List<String>>> defaultLookupRefineTokenizer(
 /// 把 [query] 拆成可点的词块：先按空白 / 标点拆片段，含 CJK 的片段再用 [tokenizer]
 /// 切成词（切出来的标点碎片丢弃）。去重、保序，最多 [kLookupRefineMaxChips] 块。
 ///
-/// 切分器失败（引擎退役 / 原生报错）时该片段整段当一块，不让空态因此丢掉词块。
+/// 切分器失败（引擎 isolate 起不来 / 原生报错）时 Future 以那个错误结束——不悄悄
+/// 把 CJK 片段整段当一块（那等于把查不到的那串原样再给一遍），由
+/// [LookupRefinePanel] 显示错误态与重试。切分器交回的段数与片段数对不上是它违约，
+/// 抛 [StateError]。
 Future<List<String>> lookupRefineChips(
   String query, {
   LookupRefineTokenizer tokenizer = defaultLookupRefineTokenizer,
@@ -76,14 +79,14 @@ Future<List<String>> lookupRefineChips(
     for (final String run in runs)
       if (_cjkRegExp.hasMatch(run)) run,
   ];
-  List<List<String>>? segmented;
-  if (cjkRuns.isNotEmpty) {
-    try {
-      segmented = await tokenizer(cjkRuns);
-      if (segmented.length != cjkRuns.length) segmented = null;
-    } on Object {
-      segmented = null;
-    }
+  final List<List<String>> segmented = cjkRuns.isEmpty
+      ? const <List<String>>[]
+      : await tokenizer(cjkRuns);
+  if (segmented.length != cjkRuns.length) {
+    throw StateError(
+      'lookup refine tokenizer returned ${segmented.length} splits for '
+      '${cjkRuns.length} runs',
+    );
   }
   final List<String> chips = <String>[];
   final Set<String> seen = <String>{};
@@ -99,12 +102,8 @@ Future<List<String>> lookupRefineChips(
       add(run);
       continue;
     }
-    final List<String>? words = segmented?[cjkIndex];
+    final List<String> words = segmented[cjkIndex];
     cjkIndex++;
-    if (words == null) {
-      add(run);
-      continue;
-    }
     for (final String word in words) {
       // 切分器保留了原文里的一切字符；词块只留有「词字符」的片段。
       for (final String piece in lookupRefineRuns(word)) {
@@ -152,6 +151,10 @@ class LookupRefinePanel extends StatefulWidget {
 
 class _LookupRefinePanelState extends State<LookupRefinePanel> {
   List<String>? _chips;
+
+  /// 这一轮切词失败了：显示「切词失败，重试」词块（错误本身已交给
+  /// [FlutterError.reportError]）。
+  bool _chipsFailed = false;
   int _chipsGeneration = 0;
   bool _editing = false;
   late final TextEditingController _controller = TextEditingController(
@@ -186,16 +189,36 @@ class _LookupRefinePanelState extends State<LookupRefinePanel> {
     final int generation = ++_chipsGeneration;
     final String source = widget.source;
     _chips = null;
-    unawaited(
-      lookupRefineChips(source, tokenizer: widget.tokenizer).then((
-        List<String> chips,
-      ) {
-        // 切分往返期间来源换了（原地跳到了别的词）：旧结果作废。
-        if (!mounted || generation != _chipsGeneration) return;
-        setState(() => _chips = chips);
-      }),
-    );
+    _chipsFailed = false;
+    unawaited(_fetchChips(generation, source));
   }
+
+  Future<void> _fetchChips(int generation, String source) async {
+    final List<String> chips;
+    try {
+      chips = await lookupRefineChips(source, tokenizer: widget.tokenizer);
+    } catch (error, stack) {
+      if (mounted && generation == _chipsGeneration) {
+        setState(() => _chipsFailed = true);
+      }
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'lookup refine',
+          context: ErrorDescription(
+            'while splitting a lookup query into words',
+          ),
+        ),
+      );
+      return;
+    }
+    // 切分往返期间来源换了（原地跳到了别的词）：旧结果作废。
+    if (!mounted || generation != _chipsGeneration) return;
+    setState(() => _chips = chips);
+  }
+
+  void _retryChips() => setState(_loadChips);
 
   void _pick(String chip) {
     if (chip == widget.currentTerm.trim()) return;
@@ -280,8 +303,20 @@ class _LookupRefinePanelState extends State<LookupRefinePanel> {
             ),
           ),
         ),
+      if (_chipsFailed)
+        FushiStaggeredEntrance(
+          index: chips.length,
+          child: FushiPressScale(
+            child: FushiActionChip(
+              key: const ValueKey<String>('lookup-refine-retry'),
+              label: t.dictionary_popup_refine_split_failed,
+              icon: FushiIcons.refresh,
+              onPressed: _retryChips,
+            ),
+          ),
+        ),
       FushiStaggeredEntrance(
-        index: chips.length,
+        index: chips.length + (_chipsFailed ? 1 : 0),
         child: FushiPressScale(
           child: FushiActionChip(
             key: const ValueKey<String>('lookup-refine-edit'),

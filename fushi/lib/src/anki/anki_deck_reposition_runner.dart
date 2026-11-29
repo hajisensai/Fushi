@@ -164,8 +164,9 @@ class AnkiDeckRepositionRunner {
   /// 每处理这么多张卡报一次进度。
   static const int kYieldEvery = 32;
 
-  /// 连续算 rank 最多占用 UI isolate 这么久就让出一次事件循环：词典查询是同步 FFI，一次可达毫秒级，
-  /// 按张数让出（以前每 32 张）一帧里可能连查几十次，大牌组自动重排时界面白屏无响应。
+  /// 连续算 rank 最多占用 UI isolate 这么久就让出一次事件循环：词频已在前面一条引擎命令里批量
+  /// 取好（[_lookup]），这里是逐张卡解析字段、套选项算 rank 的纯 Dart 循环，几千张卡的大牌组一口气
+  /// 跑完会占满一帧以上，自动重排时界面无响应。
   static const Duration kYieldBudget = Duration(milliseconds: 8);
 
   /// 词典来源的 rank 缓存：(词形, 读音) → rank。词典集合（[_frequencySignature]）与选项不变时 rank 是确定的，

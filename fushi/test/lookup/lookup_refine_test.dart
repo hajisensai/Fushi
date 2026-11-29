@@ -176,10 +176,20 @@ void main() {
       ], reason: '所有 CJK 片段一次批量切（后台 isolate 一次往返）');
     });
 
-    test('切分器失败：CJK 片段整段当一块，不丢词块', () async {
-      expect(
-        await lookupRefineChips('食べ物 case', tokenizer: _throwingTokenizer),
-        ['食べ物', 'case'],
+    test('切分器失败不吞：以那个错误结束，不把 CJK 片段整段当一块', () async {
+      await expectLater(
+        lookupRefineChips('食べ物 case', tokenizer: _throwingTokenizer),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('切分器交回的段数对不上是违约：StateError', () async {
+      await expectLater(
+        lookupRefineChips(
+          '食べ物 case',
+          tokenizer: (List<String> _) async => const <List<String>>[],
+        ),
+        throwsA(isA<StateError>()),
       );
     });
 
@@ -270,6 +280,48 @@ void main() {
       expect(_chip('case'), findsOneWidget);
       expect(tester.widget<FushiChoiceChip>(_chip('vnusual')).selected, isTrue);
       expect(tester.widget<FushiChoiceChip>(_chip('case')).selected, isFalse);
+    });
+
+    testWidgets('切词失败：交给 FlutterError、显示重试词块；重试成功后出词块', (
+      WidgetTester tester,
+    ) async {
+      final List<FlutterErrorDetails> reports = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? previous = FlutterError.onError;
+      FlutterError.onError = reports.add;
+      bool fail = true;
+      Future<List<List<String>>> flaky(List<String> texts) async {
+        if (fail) throw StateError('engine retired');
+        return <List<String>>[for (final String text in texts) text.split('')];
+      }
+
+      try {
+        await tester.pumpWidget(
+          _host(
+            _layer(
+              result: DictionarySearchResult(searchTerm: '猫だ'),
+              onRefineQuery: (String _, String __) {},
+              tokenizer: flaky,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder retry = find.byKey(
+          const ValueKey<String>('lookup-refine-retry'),
+        );
+        expect(retry, findsOneWidget);
+        expect(_chip('猫だ'), findsNothing, reason: '不把整段当一块冒充切好的词');
+        expect(reports.single.exception, isA<StateError>());
+
+        fail = false;
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(retry, findsNothing);
+        expect(_chip('猫'), findsOneWidget);
+        expect(_chip('だ'), findsOneWidget);
+        expect(reports, hasLength(1));
+      } finally {
+        FlutterError.onError = previous;
+      }
     });
 
     testWidgets('宿主不支持换词（onRefineQuery 为 null）：空态与旧行为一致', (

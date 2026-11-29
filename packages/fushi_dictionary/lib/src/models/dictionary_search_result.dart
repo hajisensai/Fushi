@@ -1,8 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import '../engine/fushidicts_models.dart' show FushiKanjiResult;
+import '../lookup/dictionary_selection.dart';
 import '../lookup/lookup_document.dart';
 import 'dictionary_entry.dart';
+
+/// 结果 JSON / 合并的工作量达到这个规模（UTF-16 码元 / 字节）时搬去后台 isolate：大结果
+/// 在 UI isolate 上是十几到几十毫秒——本机查词本身正是为这个量级才搬出 UI isolate 的。
+/// 低于它 isolate 往返（起 isolate + 拷贝）比工作本身还贵。合并
+/// （`mergeDictionarySearchResultsAsync`）、远端回包解码、伴屏结果解码共用这一个值。
+const int kDictionarySearchResultIsolateThreshold = 64 * 1024;
 
 class DictionarySearchResult {
   /// 持久化 / 线上格式：`entries` 是**逐条 [DictionaryEntry.toJson] 后的字符串**列表
@@ -23,25 +32,79 @@ class DictionarySearchResult {
     return DictionarySearchResult.fromMap(Map<String, dynamic>.from(decoded));
   }
 
-  /// [fromJson] 解出顶层 JSON 对象之后的那一步（`entries` 两种形式见 [fromJson]）。
-  factory DictionarySearchResult.fromMap(Map<String, dynamic> map) {
-    final List<dynamic> entriesJson = List<dynamic>.from(
-      map['entries'] as List? ?? const <dynamic>[],
+  /// 按体积分流的 [fromJson]：JSON 文本短于 [isolateThreshold]（UTF-16 码元）时就地
+  /// 解、**同步**返回成品（isolate 往返比解析本身贵，也不多等一帧）；达到时在后台
+  /// isolate 里解码并反建文档，返回 Future。收到整份结果 JSON 的 UI isolate（伴屏）
+  /// 用它，不在帧里解大结果。
+  static FutureOr<DictionarySearchResult> decode(
+    String json, {
+    int isolateThreshold = kDictionarySearchResultIsolateThreshold,
+  }) {
+    if (json.length < isolateThreshold) {
+      return DictionarySearchResult.fromJson(json);
+    }
+    return Isolate.run<DictionarySearchResult>(
+      _decodeEntry(json),
+      debugName: 'decodeDictionarySearchResult',
     );
-    final kanjiJson = List<dynamic>.from(map['kanjiResults'] ?? const []);
+  }
+
+  /// 入口闭包单独造：只捕获这一段可发送的文本。
+  static DictionarySearchResult Function() _decodeEntry(String json) =>
+      () => DictionarySearchResult.fromJson(json);
+
+  /// [fromJson] 解出顶层 JSON 对象之后的那一步（`entries` 两种形式见 [fromJson]）。
+  ///
+  /// 查词历史、对端回包（`/api/lookup/dictionary` 的 `result`）、伴屏结果共用这**唯一**
+  /// 的反序列化入口。顶层字段的形状不对抛 [FormatException]（对端可能是坏数据）；
+  /// 老 host 不发的字段（`truncated` / `headwordCount` / `kanjiResults`，BUG-1570）取
+  /// 默认值。
+  factory DictionarySearchResult.fromMap(Map<String, dynamic> map) {
+    final Object? searchTerm = map['searchTerm'];
+    if (searchTerm is! String) {
+      throw FormatException(
+        'DictionarySearchResult.searchTerm is not a string: '
+        '${searchTerm.runtimeType}',
+      );
+    }
     return DictionarySearchResult(
-      searchTerm: map['searchTerm'] as String,
-      bestLength: map['bestLength'] as int? ?? 0,
-      truncated: map['truncated'] as bool? ?? false,
-      headwordCount: map['headwordCount'] as int? ?? 0,
-      scrollPosition: map['scrollPosition'] as int? ?? 0,
-      entries: entriesJson.map(_entryFromJsonValue).toList(),
-      kanjiResults: kanjiJson
-          .map(
-            (dynamic e) =>
-                FushiKanjiResult.fromMap(Map<String, dynamic>.from(e as Map)),
-          )
-          .toList(),
+      searchTerm: searchTerm,
+      bestLength: _intField(map, 'bestLength'),
+      truncated: map['truncated'] == true,
+      headwordCount: _intField(map, 'headwordCount'),
+      scrollPosition: _intField(map, 'scrollPosition'),
+      entries: <DictionaryEntry>[
+        for (final Object? e in _listField(map, 'entries'))
+          _entryFromJsonValue(e),
+      ],
+      kanjiResults: <FushiKanjiResult>[
+        for (final Object? e in _listField(map, 'kanjiResults'))
+          if (e is Map)
+            FushiKanjiResult.fromMap(Map<String, dynamic>.from(e))
+          else
+            throw FormatException(
+              'DictionarySearchResult kanji result is not an object: '
+              '${e.runtimeType}',
+            ),
+      ],
+    );
+  }
+
+  static int _intField(Map<String, dynamic> map, String key) {
+    final Object? value = map[key];
+    if (value == null) return 0;
+    if (value is num) return value.toInt();
+    throw FormatException(
+      'DictionarySearchResult.$key is not a number: ${value.runtimeType}',
+    );
+  }
+
+  static List<Object?> _listField(Map<String, dynamic> map, String key) {
+    final Object? value = map[key];
+    if (value == null) return const <Object?>[];
+    if (value is List) return value;
+    throw FormatException(
+      'DictionarySearchResult.$key is not a list: ${value.runtimeType}',
     );
   }
 
@@ -53,7 +116,7 @@ class DictionarySearchResult {
         (entries is List && entries.every((Object? e) => e is String));
   }
 
-  static DictionaryEntry _entryFromJsonValue(dynamic value) {
+  static DictionaryEntry _entryFromJsonValue(Object? value) {
     if (value is String) return DictionaryEntry.fromJson(value);
     if (value is Map) {
       return DictionaryEntry.fromMap(Map<String, dynamic>.from(value));
@@ -126,21 +189,21 @@ class DictionarySearchResult {
   /// (a single kanji can be both a term headword and a kanji entry).
   List<FushiKanjiResult> get kanjiResults => document.kanji;
 
-  /// 这份结果在「[hiddenDictionaries] 被关掉」时该交给渲染方的那一份
-  /// （[LookupDocument.withoutDictionaries]；没有可摘的就是 `this`）。
-  DictionarySearchResult visibleWithout(Set<String> hiddenDictionaries) {
-    final LookupDocument visible = document.withoutDictionaries(
-      hiddenDictionaries,
-    );
+  /// 这份结果在 [selection] 下该交给渲染方的那一份（[LookupDocument.visibleUnder]：
+  /// 关掉的词典的释义 / 频率 / 音高、关掉汉字部分的词典的汉字条目都摘掉；没有可摘
+  /// 的就是 `this`）。
+  DictionarySearchResult visibleUnder(DictionarySelection selection) {
+    final LookupDocument visible = document.visibleUnder(selection);
     return identical(visible, document) ? this : withDocument(visible);
   }
 
-  /// 弹窗投影：`window.lookupEntries` 的 JSON 文本，已按 [hiddenDictionaries] 过滤。
+  /// 弹窗投影：`window.lookupEntries` 的 JSON 文本，已按 [selection] 过滤
+  /// （[LookupDocument.visibleUnder]）。
   ///
   /// 没有不带可见性的版本：进 JS 的词条一律在这里过滤（popup.js 自己不再过滤），
   /// 调用方必须说清楚「按哪份词典选择」。
-  String popupJsonFor(Set<String> hiddenDictionaries) =>
-      document.withoutDictionaries(hiddenDictionaries).toPopupJson();
+  String popupJsonFor(DictionarySelection selection) =>
+      document.visibleUnder(selection).toPopupJson();
 
   /// 结果由已配对电脑查出时，那台电脑的词典自带样式（词典名 → CSS）；null = 本机
   /// 结果，弹窗用本机 `FushiDicts.dictionaryStyles`。

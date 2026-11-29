@@ -16,6 +16,7 @@ import 'dart:math';
 
 import '../engine/fushidicts_models.dart';
 import '../language/language.dart';
+import 'dictionary_selection.dart';
 import '../models/dictionary_entry.dart';
 
 /// 一条引擎结果行里与释义无关、整行共用的那部分：命中的原文片段、还原出的词典形、
@@ -273,71 +274,163 @@ final class LookupDocument {
 
   /// 最近一次 [withoutDictionaries] 的入参与产物（同一份结果反复渲染时不重建）。
   Set<String>? _visibleHidden;
+  Set<String>? _visibleHiddenKanji;
   LookupDocument? _visibleDocument;
 
-  /// 这份文档在「[hidden] 点名的词典被关掉」时该显示的那一份：这些词典的释义不在
-  /// 里面，因此只剩它们的词头整个不出现。
+  /// 这份文档在 [selection] 下该显示的那一份（[withoutDictionaries] 的
+  /// [DictionarySelection] 入口）。
+  LookupDocument visibleUnder(DictionarySelection selection) =>
+      withoutDictionaries(
+        hidden: selection.hiddenDictionaryNames,
+        hiddenKanji: selection.hiddenKanjiDictionaryNames,
+      );
+
+  /// 这份文档在「[hidden] 点名的词典被关掉、[hiddenKanji] 点名的词典的汉字部分被
+  /// 关掉」时该显示的那一份——**词典可见性的唯一实现**：
   ///
-  /// **不经引擎的结果**（查词历史是关掉词典之前录下的、对端 / game stream 的结果没按
-  /// 本机的选择查）的可见性执行点——本机新查询在引擎里就排除了，这里对它们是原样
-  /// 返回 `this`（没有任何一条释义点名在 [hidden] 里时不分配、不重建）。宿主把词条
-  /// 交给渲染方（弹窗 JS、原生卡片）之前一律过这一步，渲染方自己不再过滤。
+  /// * [hidden] 词典的释义不在里面（只剩它们的词头整个不出现），它们的频率 / 音高
+  ///   也不在里面（词头上的并集与每条释义所在结果行上的都摘）；
+  /// * [hiddenKanji] 词典的汉字条目不在里面（汉字部分有自己的开关，不能拿 [hidden]
+  ///   剔：混合词典可以「术语关、汉字开」，BUG-3573）。
+  ///
+  /// 本机新查询在引擎里先按 [hidden] 排除了释义（截断前生效），文档成形之后同样过这
+  /// 一步（摘频率 / 音高 / 汉字）；**不经引擎的结果**（查词历史是关掉词典之前录下的、
+  /// 对端 / game stream 的结果没按本机的选择查）只靠这一步。宿主把词条交给渲染方
+  /// （弹窗 JS、原生卡片）之前一律过这一步，渲染方自己不再过滤。没有任何一条点名在
+  /// 两个集合里时原样返回 `this`（不分配、不重建）。
   ///
   /// [bestLength] / [truncated] 是写出方记下的事实，原样保留；词头数按剩下的重算。
-  LookupDocument withoutDictionaries(Set<String> hidden) {
-    if (hidden.isEmpty) return this;
-    bool touched = false;
-    for (final LookupHeadword h in headwords) {
-      for (final LookupGlossary g in h.glossaries) {
-        if (hidden.contains(g.dictionary)) {
-          touched = true;
-          break;
-        }
-      }
-      if (touched) break;
-    }
-    if (!touched) return this;
+  LookupDocument withoutDictionaries({
+    required Set<String> hidden,
+    Set<String> hiddenKanji = const <String>{},
+  }) {
+    if (hidden.isEmpty && hiddenKanji.isEmpty) return this;
+    if (!_mentionsAny(hidden, hiddenKanji)) return this;
     final Set<String>? last = _visibleHidden;
+    final Set<String>? lastKanji = _visibleHiddenKanji;
     if (last != null &&
-        last.length == hidden.length &&
-        last.containsAll(hidden)) {
+        lastKanji != null &&
+        _sameSet(last, hidden) &&
+        _sameSet(lastKanji, hiddenKanji)) {
       return _visibleDocument!;
     }
+    bool keepFrequency(FushiFrequencyEntry f) => !hidden.contains(f.dictName);
+    bool keepPitch(FushiPitchEntry p) => !hidden.contains(p.dictName);
+    // 结果行按身份换成摘过频率 / 音高的那一份：同一行的 N 条释义仍共用同一个实例。
+    final Map<LookupSource, LookupSource> sources =
+        Map<LookupSource, LookupSource>.identity();
+    LookupSource visibleSource(LookupSource s) => sources.putIfAbsent(s, () {
+      if (s.frequencies.every(keepFrequency) && s.pitches.every(keepPitch)) {
+        return s;
+      }
+      return LookupSource(
+        reading: s.reading,
+        matched: s.matched,
+        deinflected: s.deinflected,
+        tags: s.tags,
+        frequencies: <FushiFrequencyEntry>[
+          for (final FushiFrequencyEntry f in s.frequencies)
+            if (keepFrequency(f)) f,
+        ],
+        pitches: <FushiPitchEntry>[
+          for (final FushiPitchEntry p in s.pitches)
+            if (keepPitch(p)) p,
+        ],
+      );
+    });
     final List<LookupHeadword> kept = <LookupHeadword>[];
     for (final LookupHeadword h in headwords) {
       final List<LookupGlossary> glossaries = <LookupGlossary>[
         for (final LookupGlossary g in h.glossaries)
-          if (!hidden.contains(g.dictionary)) g,
+          if (!hidden.contains(g.dictionary))
+            identical(visibleSource(g.source), g.source)
+                ? g
+                : g._copy(source: visibleSource(g.source)),
       ];
       if (glossaries.isEmpty) continue;
-      if (glossaries.length == h.glossaries.length) {
+      final bool sameGlossaries =
+          glossaries.length == h.glossaries.length &&
+          Iterable<int>.generate(
+            glossaries.length,
+          ).every((int i) => identical(glossaries[i], h.glossaries[i]));
+      final bool sameMeta =
+          h.frequencies.every(keepFrequency) && h.pitches.every(keepPitch);
+      if (sameGlossaries &&
+          sameMeta &&
+          identical(visibleSource(h.head), h.head)) {
         kept.add(h);
         continue;
       }
+      // 表头那一行的释义全被摘掉时，改用剩下第一条释义的来源行。
+      final LookupSource head =
+          h.glossaries.any(
+            (LookupGlossary g) =>
+                identical(g.source, h.head) && !hidden.contains(g.dictionary),
+          )
+          ? visibleSource(h.head)
+          : glossaries.first.source;
       kept.add(
         LookupHeadword(
           expression: h.expression,
           reading: h.reading,
-          // 表头那一行的释义全被摘掉时，改用剩下第一条释义的来源行。
-          head:
-              glossaries.any((LookupGlossary g) => identical(g.source, h.head))
-              ? h.head
-              : glossaries.first.source,
-          frequencies: h.frequencies,
-          pitches: h.pitches,
+          head: head,
+          frequencies: <FushiFrequencyEntry>[
+            for (final FushiFrequencyEntry f in h.frequencies)
+              if (keepFrequency(f)) f,
+          ],
+          pitches: <FushiPitchEntry>[
+            for (final FushiPitchEntry p in h.pitches)
+              if (keepPitch(p)) p,
+          ],
           glossaries: glossaries,
         ),
       );
     }
+    final List<FushiKanjiResult> visibleKanji = hiddenKanji.isEmpty
+        ? kanji
+        : <FushiKanjiResult>[
+            for (final FushiKanjiResult k in kanji)
+              if (!hiddenKanji.contains(k.dictName)) k,
+          ];
     _visibleHidden = Set<String>.of(hidden);
+    _visibleHiddenKanji = Set<String>.of(hiddenKanji);
     return _visibleDocument = LookupDocument._(
       headwords: kept,
-      kanji: kanji,
+      kanji: visibleKanji.length == kanji.length ? kanji : visibleKanji,
       bestLength: bestLength,
       truncated: truncated,
       headwordCount: kept.length,
     );
   }
+
+  /// 有没有任何释义 / 频率 / 音高点名在 [hidden] 里、任何汉字条目点名在 [hiddenKanji] 里。
+  bool _mentionsAny(Set<String> hidden, Set<String> hiddenKanji) {
+    for (final FushiKanjiResult k in kanji) {
+      if (hiddenKanji.contains(k.dictName)) return true;
+    }
+    if (hidden.isEmpty) return false;
+    for (final LookupHeadword h in headwords) {
+      for (final FushiFrequencyEntry f in h.frequencies) {
+        if (hidden.contains(f.dictName)) return true;
+      }
+      for (final FushiPitchEntry p in h.pitches) {
+        if (hidden.contains(p.dictName)) return true;
+      }
+      for (final LookupGlossary g in h.glossaries) {
+        if (hidden.contains(g.dictionary)) return true;
+        for (final FushiFrequencyEntry f in g.source.frequencies) {
+          if (hidden.contains(f.dictName)) return true;
+        }
+        for (final FushiPitchEntry p in g.source.pitches) {
+          if (hidden.contains(p.dictName)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool _sameSet(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
 
   bool get isEmpty => headwords.isEmpty && kanji.isEmpty;
 

@@ -744,7 +744,7 @@ String buildPopupSettingsJs({
     options: options,
   );
   return '${staticJs.head}'
-      '${buildPopupEntriesJs(result, hiddenDictionaries: appModel.hiddenDictionaryNames)}'
+      '${buildPopupEntriesJs(result, selection: appModel.lookupSelection)}'
       '${staticJs.tail}';
 }
 
@@ -761,17 +761,18 @@ String buildPopupSettingsJs({
 /// 这个占位（pending=false，因为层还没翻可见），旧实现把它画成「未找到」留在 DOM 里，
 /// 结果渲染一慢、兜底强制翻可见时用户就看到假空态（BUG-3274）。
 ///
-/// [hiddenDictionaries] = 当前词典选择里关掉的词典（`AppModel.hiddenDictionaryNames`）。
-/// **词典可见性在这里执行，popup.js 不过滤**：本机新查询在引擎里就排除了，这一步对
-/// 它们是原样透传；查词历史回放、对端 / 串流结果（不是按本机现在的选择查出来的）在
-/// 这里摘掉。必填——没有「不说按哪份选择」就把词条交给 JS 的入口。
+/// [selection] = 当前生效的词典选择（`AppModel.lookupSelection`）。
+/// **词典可见性在这里执行，popup.js 不过滤**（`DictionarySearchResult.popupJsonFor`：
+/// 关掉的词典的释义 / 频率 / 音高、汉字部分关掉的词典的汉字条目）：本机新查询在引擎
+/// 里就排除了，这一步对它们是原样透传；查词历史回放、对端 / 串流结果（不是按本机现在
+/// 的选择查出来的）在这里摘掉。必填——没有「不说按哪份选择」就把词条交给 JS 的入口。
 String buildPopupEntriesJs(
   DictionarySearchResult result, {
-  required Set<String> hiddenDictionaries,
+  required DictionarySelection selection,
   bool pending = false,
   bool idle = false,
 }) {
-  final String entriesJson = result.popupJsonFor(hiddenDictionaries);
+  final String entriesJson = result.popupJsonFor(selection);
   // BUG-3274：词条 JSON 以字符串字面量交给 JSON.parse，而不是当 JS 对象字面量 eval。
   // 结果多时这一段有 MB 级（38 本词典查 トランクルーム 是 2 MB）；V8 解析 JSON 文本比
   // 解析同等体量的对象字面量快（4 倍降速实测 347 → 236 ms），且每次查词的源码都不同，

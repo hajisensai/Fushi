@@ -553,11 +553,15 @@ void main() {
       final List<_Finding> added = mutate(
         'fushi/lib/src/models/app_model.dart',
         RegExp(
-          r'final int mask = FushiDicts\.probeDictContent\(probeDir\);\s*try \{',
+          r'final int\? mask = await FushiDicts\.probeDictContent\(probeDir\);',
         ),
         (Match m) =>
-            'try {\n'
-            '          final int mask = FushiDicts.probeDictContent(probeDir);',
+            'final int? mask;\n'
+            '        try {\n'
+            '          mask = await FushiDicts.probeDictContent(probeDir);\n'
+            '        } catch (_) {\n'
+            '          continue;\n'
+            '        }',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 catch 罩住 FushiDicts.probeDictContent',
@@ -641,6 +645,32 @@ void main() {
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 catch 罩住 FfiFsrsEngine.create',
         '4 catch 罩住 FfiFsrsEngine.create',
+      ]);
+    });
+
+    test('(s) 经包里的服务转发引擎命令（分词）再兜底：服务静态成员 / 单例实例成员都认', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/sync/texthooker_word_cache.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nFuture<List<String>> wordsQuietly(String text) async {\n'
+            '  try {\n'
+            '    return await TokenizationService.words(text);\n'
+            '  } on Object {\n'
+            '    return <String>[text];\n'
+            '  }\n'
+            '}\n'
+            'Future<List<String>> wordsViaLanguage(String text) async {\n'
+            '  try {\n'
+            '    return await JapaneseLanguage.instance.textToWords(text);\n'
+            '  } catch (_) {\n'
+            '    return <String>[text];\n'
+            '  }\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 on Object 罩住 TokenizationService.words',
+        '4 catch 罩住 JapaneseLanguage.textToWords',
       ]);
     });
   });
@@ -1809,7 +1839,9 @@ void ownTypeBuilt(SendPort port) {
 /// `ServerDictionaryHost.start` 加载失败直接抛（`ServerDictionaryEngineLoadError`），`available` /
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
-/// 前三条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// 第一条是**加载失败的终点**（`dict add` 的那条已收掉：它改成先发「确认原生库可用」的
+/// 引擎命令、只点名接 `FushiBackgroundLookupException` 转成退出码 69，不再用兜底子句罩住
+/// 入口）：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
 /// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
 /// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
 /// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
@@ -1824,10 +1856,6 @@ const Map<String, String> _registered = <String, String>{
       '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
       '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
       '可运行状态；它的调用方是启动流程本身，再抛没有人接',
-  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|on ArgumentError 罩住 FushiDicts.probeDictContent':
-      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（开库 / 绑符号抛的 '
-      'ArgumentError）= 命令失败：stderr 写与服务端启动同一条 ServerDictionaryEngineLoadError（点名库与'
-      '修法）、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
   '5|packages/fushi_rwkv/lib/src/rwkv_sched.dart|is FushiRwkvUnavailableError':
       '错误信封：排程 worker isolate 的 _Failure.of 把异常拆成（是否加载失败, 文案）发回主 isolate，'
       '_Failure.rebuild 按那一位重建 FushiRwkvUnavailableError 再抛给调用方；加载失败照样到达调用方，'
@@ -1838,7 +1866,7 @@ const Map<String, String> _registered = <String, String>{
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 4;
+const int _registeredCeiling = 3;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
@@ -2272,13 +2300,18 @@ final RegExp _dynamicLibraryToken = RegExp(r'\bDynamicLibrary\b');
 /// 句柄归后台 isolate 独占的库（文件 → `类.成员`）：门面上发「要用句柄内容」的命令的
 /// 出口。词典引擎的内容命令（`_ContentCmd`）到了引擎那边先把待装的集合装完
 /// （`local_lookup_single_entry_guard_test.dart` 守着「闸在类型上、只此一处」），门面
-/// 上发它们的就这两个：`_content`（分词 / 匹配长度 / 词频 / 媒体 / 借用作业 / 等装完）
-/// 与 `lookup`（查词走调度器，不经 `_content`）。只读元数据 / 管借用账本的控制命令
-/// （排期、释放映射、目录维护）不让引擎装载，不在这里。
+/// 上发它们的是 `_content`（分词 / 匹配长度 / 词频 / 媒体 / 借用作业 / 等装完）
+/// 与 `lookup`（查词走调度器，不经 `_content`）。另有两个出口不用句柄、但会让那边
+/// **加载原生库**：`ensureNativeLibrary`（显式确认库可用，纯 Dart 宿主启动时调）与
+/// `probeDictContent`（维护 isolate 里调原生探针）。只读元数据 / 管借用账本的控制命令
+/// （排期、释放映射）不让引擎装载，不在这里；目录维护（重定向标记、格式升级 / 清理）
+/// 失败按拍板只记日志，也不在这里。
 const Map<String, List<String>> _isolateGates = <String, List<String>>{
   'packages/fushi_dictionary/lib/src/engine/fushidicts.dart': <String>[
     'FushiDicts._content',
     'FushiDicts.lookup',
+    'FushiDicts.ensureNativeLibrary',
+    'FushiDicts.probeDictContent',
   ],
 };
 final RegExp _partOf = RegExp(
@@ -3273,6 +3306,9 @@ final class _Scan {
     final Set<String> loaderClasses = <String>{};
     final Set<String> errorSupers = <String>{};
     final Set<String> holders = <String>{};
+
+    /// 顶层函数也算传递层的文件（库的 Dart 包 `lib/`）。
+    final Set<String> holderFiles = <String>{};
     final List<(Set<String> files, Set<String> classes, Set<String> declared)>
     perCrate = <(Set<String>, Set<String>, Set<String>)>[];
     // 与 [crates] 同下标：每个库自己的入口闭包与加载异常类型。一条路径上处理的是哪个库的加载失败，
@@ -3373,6 +3409,26 @@ final class _Scan {
           holders.add(c.name);
         }
       }
+      // 库的 Dart 包（`lib/`）里其余的类与顶层函数也是「会触发加载」的传递层：包里的服务
+      // 静态转发引擎命令（`TokenizationService.words` → `FushiDicts.tokenize` →
+      // `_content`），调用方经 `服务.成员` / `服务.单例.成员` 触发的是同一次装载、同一个
+      // 失败。只看声明在包里的成员；包外的调用方经它们进来，按 `类.成员` 引用照样被
+      // 闭包认出。
+      //
+      // 目前只对句柄归后台 isolate 独占的库（有 [_isolateGates] 出口的）这样算：那里
+      // 宿主侧没有任何句柄可拿，包里的服务是调用方够到引擎的唯一路径。宿主 isolate
+      // 直接持句柄的库（fushi_music / fushi_fsrs / fushi_rwkv……）放开后有 7 处既有兜底
+      // 被认出，属于各自子系统，作为待拍板项写在 PR #4679 里（放开到全部库要同批改那 7 处）。
+      if (crate.dartPackage != null &&
+          _isolateGates.keys.any(bindingLayer.contains)) {
+        for (final String f in scope) {
+          if (!inPackage(f)) continue;
+          holderFiles.add(f);
+          for (final _Container c in parsed[f]!.containers) {
+            holders.add(c.name);
+          }
+        }
+      }
       perCrate.add((files, classes, declared));
       // 0 级入口：绑定文件里直接开库的成员。
       for (final String f in files) {
@@ -3419,7 +3475,10 @@ final class _Scan {
           if (!reach.mayTouch(file)) continue;
           for (final _Unit u in file.units) {
             final bool yields = yieldsHandle.hasMatch(u.type);
-            if (!yields && !holders.contains(u.container)) continue;
+            final bool relays = u.container == null
+                ? holderFiles.contains(u.file)
+                : holders.contains(u.container);
+            if (!yields && !relays) continue;
             if (!reach.refs(u.text, u.file, u.container)) continue;
             if (reach.add(u)) grew = true;
             scan.reach.add(u);

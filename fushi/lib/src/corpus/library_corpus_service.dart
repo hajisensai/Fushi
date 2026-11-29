@@ -8,7 +8,8 @@ import 'package:drift/drift.dart' show TableUpdateQuery, TableInfo;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart';
-import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show EngineSnapshot, FushiDicts;
 import 'package:fushi_music/fushi_music.dart'
     show FushiLyrics, LyricTimeline, decodeLyricTimeline;
 
@@ -56,7 +57,10 @@ List<String> corpusTermKeys(Uint8List terms) {
 /// 确定性的假词元器），生产只有 [FushiDictsCorpusNormalizer] 一个实现。
 abstract interface class CorpusNormalizer {
   /// 当前归一口径的签名；没有任何释义词典时为 null（没有词典就没有词典形，不建索引）。
-  String? get signature;
+  ///
+  /// 跟着引擎的代次走：算之前先让引擎跟上最新排期，签名对应的就是之后的
+  /// [runInBackground] 作业会用到的那套词典，不是「最近一次推过来的快照」。
+  Future<String?> signature();
 
   /// 在后台 isolate 里跑 [job]，给它一个可用的词元函数。[job] 只能捕获可发送的值。
   /// 归一器暂不可用（词典正在重载 / 已释放）时返回 null。
@@ -89,27 +93,29 @@ class FushiDictsCorpusNormalizer implements CorpusNormalizer {
   const FushiDictsCorpusNormalizer();
 
   @override
-  String? get signature {
-    // 引擎最近一次装好的集合（快照）。刚改过词典集合、引擎还没装新集合时这里仍是旧
-    // 签名——索引与引擎实际装着的那套一致；下一条引擎命令把新集合装上后快照换代，
-    // 签名轮询（[_signatureWatch]）随即按新口径重建。这里不为对账主动触发装载。
-    final List<String> paths = FushiDicts.snapshot.termDictionaryPaths;
+  Future<String?> signature() async {
+    // 先让引擎跟上最新排期（[FushiDicts.loadPendingAsync]，与之后的语料作业一样：
+    // 内容命令到了引擎那边先把待装的集合装完），按装完后的快照算——刚改过词典集合
+    // 时不会拿上一代的集合签名、再用新一代的集合分词，两者属于同一代。处于映射释放
+    // 作用域内时引擎不装，快照就是作用域外那一代。
+    final EngineSnapshot snapshot = await FushiDicts.loadPendingAsync();
+    final List<String> paths = snapshot.termDictionaryPaths;
     if (paths.isEmpty) return null;
     return corpusNormalizerSignature(
       dictionaries: <({String path, int modifiedMs})>[
         for (final String path in paths)
-          (path: path, modifiedMs: _modifiedMs(path)),
+          (path: path, modifiedMs: await _modifiedMs(path)),
       ],
       scanLength: FushiDicts.scanLength,
     );
   }
 
-  static int _modifiedMs(String path) {
-    try {
-      return Directory(path).statSync().modified.millisecondsSinceEpoch;
-    } on FileSystemException {
-      return 0;
-    }
+  /// 目录修改时刻；目录不在为 0（`FileStat` 对不存在的路径给纪元时刻）。
+  static Future<int> _modifiedMs(String path) async {
+    final FileStat stat = await Directory(path).stat();
+    return stat.type == FileSystemEntityType.notFound
+        ? 0
+        : stat.modified.millisecondsSinceEpoch;
   }
 
   @override
@@ -197,14 +203,18 @@ class LibraryCorpusService {
     on(db.musicLyrics);
     on(db.musicTracks);
     _signatureWatch ??= Timer.periodic(_signaturePollInterval, (_) {
-      final String? signature = _normalizer.signature;
-      if (signature != null && signature != _reconciledSignature) {
-        scheduleReconcile();
-      }
+      unawaited(_pollSignature());
     });
   }
 
   static const Duration _signaturePollInterval = Duration(minutes: 2);
+
+  Future<void> _pollSignature() async {
+    final String? signature = await _normalizer.signature();
+    if (signature != null && signature != _reconciledSignature) {
+      scheduleReconcile();
+    }
+  }
 
   void _unsubscribe() {
     for (final StreamSubscription<Object?> s in _subscriptions) {
@@ -412,8 +422,9 @@ class LibraryCorpusService {
 
   Future<void> _reconcileMusicNow() async {
     final FushiDatabase? db = _db;
-    final String? normalizer = _normalizer.signature;
-    if (db == null || normalizer == null) return;
+    if (db == null) return;
+    final String? normalizer = await _normalizer.signature();
+    if (normalizer == null) return;
     _reconciledSignature = normalizer;
     final List<CorpusDocInfo>? docs = await _withIndex(
       _docsOp(CorpusSourceKind.music),

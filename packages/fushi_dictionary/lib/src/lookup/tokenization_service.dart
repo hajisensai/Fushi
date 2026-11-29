@@ -1,16 +1,21 @@
 // 分词服务：宿主一侧唯一的「文本 → 词」入口。
 //
 // 分词是引擎 isolate 里的一条命令（`FushiDicts.tokenize`，最长匹配、一次 FFI 切完
-// 整段），宿主 isolate 上没有同步的分词。要在 build / 同步步进里用分词结果的调用方
-// （texthooker 行、暂停句扫词）走「先显示未分词文本、分词到了再补上」：
+// 整段），宿主 isolate 上没有同步的分词：
 //
-//   [TokenizationService.peek]  同步看缓存——有就直接用；
-//   [TokenizationService.words] 异步取——结果进缓存，同一句只分一次、只补一次。
+//   [TokenizationService.words] 异步取——结果进缓存，同一句只分一次；
+//   [TokenizationService.peek]  同步看缓存——build 里「这句刚分过」时省掉未分词那一帧。
 //
-// 缓存按句（原文）为键，跟着引擎实例代次与扫描窗口整体失效：词典集合一变引擎就换
-// 新实例（`EngineSnapshot.serial`），旧切分一条都不能再用。
+// 要在同步步进里用分词结果的调用方（手柄按词步进）先 `await words(句子)`，再把**拿到
+// 的那份**切分作为值交给纯函数——没有「从缓存里再读一次、读不到就退化」的隐式协议。
+//
+// 缓存与在飞登记按句（原文）为键，跟着引擎代次（[FushiDicts.contentGeneration]：
+// 排期 / 派生登记 / 释放映射各换一代，加上引擎实例代次 `EngineSnapshot.serial`）与
+// 扫描窗口整体失效：词典集合一变，旧切分一条都不能再用，换代之前发出的在飞分词也
+// 不给换代之后的同句调用复用。
 library;
 
+import 'dart:async';
 import 'dart:collection';
 
 import '../engine/fushidicts.dart';
@@ -31,17 +36,21 @@ abstract final class TokenizationService {
   static final Map<String, Future<List<String>>> _inFlight =
       <String, Future<List<String>>>{};
   static int _chars = 0;
-  static int _boundSerial = -1;
-  static int _boundScanLength = -1;
+  static String _boundKey = '';
 
-  /// 缓存跟上引擎当前代次与扫描窗口；任一变了就整体作废。
+  /// 这一刻的引擎代次 + 扫描窗口（缓存与在飞登记的有效期）。
+  static String _currentKey() =>
+      '${FushiDicts.contentGeneration}:${FushiDicts.snapshot.serial}:'
+      '${FushiDicts.scanLength}';
+
+  /// 缓存跟上引擎当前代次与扫描窗口；变了就把缓存与在飞登记整体作废（在飞的命令
+  /// 照常把结果交给发起它的调用方，只是不再被新调用复用、也不进缓存）。
   static void _bind() {
-    final int serial = FushiDicts.snapshot.serial;
-    final int scanLength = FushiDicts.scanLength;
-    if (serial == _boundSerial && scanLength == _boundScanLength) return;
-    _boundSerial = serial;
-    _boundScanLength = scanLength;
+    final String key = _currentKey();
+    if (key == _boundKey) return;
+    _boundKey = key;
     _cache.clear();
+    _inFlight.clear();
     _chars = 0;
   }
 
@@ -55,30 +64,36 @@ abstract final class TokenizationService {
     return hit;
   }
 
-  /// 同步的切分：分过就是分好的词，没分过就是逐码元的占位切分（**不**发起分词）。
-  /// 给「步进前已经 `await` 过 [words]」的同步消费者（手柄按词步进的纯函数）当默认
-  /// 分词器：没等过就退化成逐字步进，不会拿到半套结果。
-  static List<String> peekOrUnsegmented(String text) =>
-      peek(text) ?? unsegmented(text);
-
   /// [text] 的最长匹配分词。命中切首条结果的 matched 长度，未命中切一个 **UTF-16
   /// 码元**（未命中的增补平面字因此被劈成两个半码元碎片，BUG-3086 的调用方依赖这
   /// 一点）。各段按序拼回即原文。
   ///
-  /// 引擎里没有装任何集合 / 原生失败时退化成逐码元。同一句并发调用共用一次命令。
+  /// 引擎里没有装任何集合时是逐码元（没有词典就没有词）。同一代里同一句的并发调用
+  /// 共用一次命令。命令失败（引擎 isolate 起不来、原生库加载失败……）Future 以那个
+  /// 错误结束——不退化成逐码元，调用方自己决定怎么显示 / 重试。
   static Future<List<String>> words(String text) {
     if (text.isEmpty) return Future<List<String>>.value(const <String>[]);
     final List<String>? hit = peek(text);
     if (hit != null) return Future<List<String>>.value(hit);
+    final Future<List<String>>? pending = _inFlight[text];
+    if (pending != null) return pending;
+    final Future<List<String>> request = _tokenize(text, _boundKey);
+    _inFlight[text] = request;
     // 回调必须是语句体：`=> _inFlight.remove(text)` 会把被移除的 future（它自己）
-    // 当返回值交给 whenComplete 去等，永远等不完。
-    return _inFlight[text] ??= _tokenize(text).whenComplete(() {
-      _inFlight.remove(text);
-    });
+    // 当返回值交给 whenComplete 去等，永远等不完。换代后同一句可能已登记了新一代的
+    // 请求，只摘自己那一项。失败照样摘掉（下一次调用重新发命令 = 重试）。
+    unawaited(
+      request
+          .then<void>((List<String> _) {}, onError: (Object _) {})
+          .whenComplete(() {
+            if (identical(_inFlight[text], request)) _inFlight.remove(text);
+          }),
+    );
+    return request;
   }
 
-  static Future<List<String>> _tokenize(String text) async {
-    final List<FushiTokenizedText?>? results = await FushiDicts.tokenize(
+  static Future<List<String>> _tokenize(String text, String issuedAt) async {
+    final List<FushiTokenizedText>? results = await FushiDicts.tokenize(
       <String>[text],
       withReadings: false,
     );
@@ -86,9 +101,10 @@ abstract final class TokenizationService {
     final List<String> words = r == null
         ? unsegmented(text)
         : slice(text, r.lengths);
-    // 回信时快照已经是这次命令用的那一代（快照事件先于回信到达）。
+    // 回信时快照已经是这次命令用的那一代（快照事件先于回信到达）；发出之后换过代
+    // （排期 / 释放映射）的结果只交给发起方，不进缓存。
     _bind();
-    _put(text, words);
+    if (_boundKey == issuedAt) _put(text, words);
     return words;
   }
 
@@ -105,13 +121,14 @@ abstract final class TokenizationService {
   }
 
   /// 批量分词 + 每段读音（每段 `lookup(段, 1)` 的首条读音，未命中为空串），一条命令
-  /// 切完整批——浏览器扩展整页分词用。返回与 [texts] 等长、按序对应的结果；引擎里
-  /// 没有集合、某段原生失败时该段退化成逐码元、读音为空。不进按句缓存（带读音的
+  /// 切完整批——浏览器扩展整页分词 / 查词浮层词块用。返回与 [texts] 等长、按序对应的
+  /// 结果；引擎里没有集合时逐码元、读音为空（没有词典就没有词）。命令失败（含某段
+  /// 原生分词失败）Future 以那个错误结束，与 [words] 同口径。不进按句缓存（带读音的
   /// 结果是另一份数据，调用方是一次性的整页请求）。
   static Future<List<List<WordWithReading>>> wordsWithReadings(
     List<String> texts,
   ) async {
-    final List<FushiTokenizedText?>? results =
+    final List<FushiTokenizedText>? results =
         texts.every((String t) => t.isEmpty)
         ? null
         : await FushiDicts.tokenize(texts);
@@ -170,7 +187,6 @@ abstract final class TokenizationService {
     _cache.clear();
     _inFlight.clear();
     _chars = 0;
-    _boundSerial = -1;
-    _boundScanLength = -1;
+    _boundKey = '';
   }
 }
