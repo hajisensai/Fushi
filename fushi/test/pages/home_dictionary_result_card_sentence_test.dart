@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-4209：查词页结果区点 ✓（这个词以前制过卡）→ 操作单「覆写」，以及 ☆ 收藏，
 /// 都要带上源文本条那一句作例句。真 [HomeDictionaryPage] + 注入的假 Anki 后端 /
@@ -70,14 +71,12 @@ class _AppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(
-    searchTerm: searchTerm,
+    searchTerm: query.rawTerm,
     entries: <DictionaryEntry>[DictionaryEntry(word: 'と言いつつ')],
     headwordCount: 1,
   );

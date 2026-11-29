@@ -101,8 +101,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
           ctlParseLanguageOverride(language),
         );
       }
-      if (enabled != null &&
-          enabled == target.isTermHidden) {
+      if (enabled != null && enabled == target.isTermHidden) {
         // 词典管理页的开关同一入口：toggle 内部持久化 + 引擎重载 + 清查词缓存。
         // 必须 await：写入失败要回给 HTTP 调用方，而不是漏成没人接的异步错误。
         await model.toggleDictionaryHidden(target);
@@ -258,15 +257,17 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       final String term = call.requireString('term');
       final int limit = call.optInt('limit') ?? 10;
       if (limit < 1) throw const CtlFailure.badRequest('limit 必须 ≥ 1');
-      // 与查词页同一条查词链（AppModel.searchDictionaryForUser：同一套清洗 / 缓存 /
+      // 与查词页同一条查词链（AppModel.lookup：同一套清洗 / 缓存 /
       // 隐藏词典过滤，开着「远端查词」时远端优先），只是不要 popupJson。不走替对端
       // 查词的 createRemoteLookupService：它只查本机词典，瘦客户端上永远是空的
       // （BUG-4321）。`language`（可选）：调用方的查词语言；缺省按本机当前查词语言。
-      final DictionarySearchResult result = await app().searchDictionaryForUser(
-        searchTerm: term,
-        searchWithWildcards: call.optBool('wildcards') ?? false,
-        maximumTerms: limit,
-        lookupLanguage: _ctlLookupLanguage(call),
+      final DictionarySearchResult result = await app().lookup(
+        LookupQuery(
+          rawTerm: term,
+          maxTerms: limit,
+          wildcards: call.optBool('wildcards') ?? false,
+          language: _ctlLookupLanguage(call),
+        ),
       );
       return ctlSearchResultJson(
         term,
@@ -383,10 +384,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       DictionarySearchResult? found;
       if (lookup && (reading == null || glossary == null)) {
         // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-        found = await app().searchDictionaryForUser(
-          searchTerm: word,
-          maximumTerms: 10,
-          lookupLanguage: _ctlLookupLanguage(call),
+        found = await app().lookup(
+          LookupQuery(
+            rawTerm: word,
+            maxTerms: 10,
+            language: _ctlLookupLanguage(call),
+          ),
         );
       }
       final Map<String, String> fields = buildCtlMineFields(

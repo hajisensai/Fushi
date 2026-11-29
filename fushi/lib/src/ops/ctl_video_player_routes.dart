@@ -19,6 +19,7 @@ import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 视频播放页控制路由（CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/video_player_commands.dart`）。
@@ -275,10 +276,7 @@ class _VideoPlayerCtl {
     if ((call.optBool('lookup') ?? true) &&
         (reading == null || glossary == null)) {
       // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-      found = await appModel.searchDictionaryForUser(
-        searchTerm: word,
-        maximumTerms: 10,
-      );
+      found = await appModel.lookup(LookupQuery(rawTerm: word, maxTerms: 10));
     }
     final Map<String, String> fields = buildCtlMineFields(
       word: word,

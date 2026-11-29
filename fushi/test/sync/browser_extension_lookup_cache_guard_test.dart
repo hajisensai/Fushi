@@ -31,7 +31,7 @@ void main() {
       final String remoteSearch = source.substring(remoteStart, remoteEnd);
       for (final String needle in const <String>[
         'searchWithWildcards: query.wildcards,',
-        'overrideMaximumTerms: query.maxTerms,',
+        'maximumTerms: query.maxTerms,',
         'useCache: true,',
         'allowRemoteLookup: false,',
       ]) {

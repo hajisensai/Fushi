@@ -10,6 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 反馈 K9YPrjtZE1：Android 平板（668×1070 逻辑像素）上 app 外查词浮卡近乎全屏。
 /// 根因：`PopupDictionaryPage` 卡片高度写死 `(可用高) × 0.72` 且固定，不读「最大高度」
@@ -55,14 +56,12 @@ class _SizedPopupAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

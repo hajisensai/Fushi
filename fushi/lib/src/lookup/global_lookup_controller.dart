@@ -7,7 +7,7 @@
 // is Esc / click-outside, handled natively).
 //
 // The main Dart engine owns the dictionary, so this controller does the lookup
-// (AppModel.searchDictionary -> popupJson), pushes it to the native overlay
+// (AppModel.lookup -> popupJson), pushes it to the native overlay
 // (GlobalLookupChannel), resolves gaiji bytes (image:// via FushiDicts) and the
 // deferred audio bridge calls (resolveWordAudio / queryLocalAudio).
 
@@ -74,6 +74,7 @@ import 'package:fushi_core/fushi_core.dart'
     show kStatSourceBook, kStatSourceGame, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Per-lookup placement facts supplied by a native hit surface.
 ///
@@ -1536,8 +1537,13 @@ class GlobalLookupController {
     String text,
     List<FushiRubySpan> rubySpans,
   ) {
-    final Future<DictionarySearchResult> search = _appModel!
-        .searchDictionaryWithRuby(searchTerm: text, rubySpans: rubySpans);
+    final Future<DictionarySearchResult> search = _appModel!.lookup(
+      LookupQuery(
+        rawTerm: text,
+        maxTerms: _appModel!.maximumTerms,
+        rubySpans: rubySpans,
+      ),
+    );
     search.ignore();
     return search;
   }
@@ -2733,9 +2739,8 @@ class GlobalLookupController {
     }
     try {
       _recordLookupCount();
-      final Future<DictionarySearchResult> search = model.searchDictionary(
-        searchTerm: query,
-        searchWithWildcards: false,
+      final Future<DictionarySearchResult> search = model.lookup(
+        LookupQuery(rawTerm: query, maxTerms: model.maximumTerms),
       );
       // Keep the old physical descendants mounted while the dictionary Future
       // is in flight, although the authoritative Dart stack is already pruned.

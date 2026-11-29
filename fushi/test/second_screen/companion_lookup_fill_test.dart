@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import 'companion_panel_harness.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {
@@ -41,13 +42,11 @@ class _LookupAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(searchTerm: searchTerm);
+  }) async => DictionarySearchResult(searchTerm: query.rawTerm);
 }
 
 /// The real popup page in its embedded (companion) form, as

@@ -21,6 +21,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -95,29 +96,27 @@ class _SourceLineAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searched.add(searchTerm);
-    final String? word = wordHits[searchTerm];
+    searched.add(query.rawTerm);
+    final String? word = wordHits[query.rawTerm];
     if (word != null) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         entries: <DictionaryEntry>[
           DictionaryEntry(word: word, reading: '', meaning: 'm'),
         ],
       );
     }
-    if (kanjiHits.contains(searchTerm)) {
+    if (kanjiHits.contains(query.rawTerm)) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         kanjiResults: <FushiKanjiResult>[
           FushiKanjiResult(
-            character: searchTerm,
+            character: query.rawTerm,
             onyomi: '',
             kunyomi: '',
             radical: '',
@@ -128,7 +127,7 @@ class _SourceLineAppModel extends AppModel {
         ],
       );
     }
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

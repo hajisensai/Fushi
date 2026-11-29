@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
 ///
@@ -65,15 +66,13 @@ class _CoverTestAppModel extends AppModel {
   }) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     return DictionarySearchResult(
-      searchTerm: searchTerm,
+      searchTerm: query.rawTerm,
       entries: <DictionaryEntry>[
         DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
       ],

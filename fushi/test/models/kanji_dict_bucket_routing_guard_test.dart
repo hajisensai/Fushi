@@ -156,7 +156,7 @@ void main() {
       final String body = worker.substring(start);
       expect(
         body.contains('request.includeKanji') &&
-            body.contains('FushiDicts._queryKanjiWith('),
+            body.contains('FushiDictsEngine._queryKanjiWith('),
         isTrue,
         reason: 'must call the FFI queryKanji for a real single kanji',
       );

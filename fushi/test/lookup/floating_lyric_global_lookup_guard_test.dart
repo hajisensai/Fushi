@@ -81,10 +81,9 @@ void main() {
         isTrue,
         reason: '查词链必须抽成共享方法',
       );
-      // searchDictionary（含带原文振假名的 searchDictionaryWithRuby）在控制器里只允许
-      // 出现在共享链 + 嵌套查词两处调用。
+      // 本机用户查词（AppModel.lookup）在控制器里只允许出现在共享链 + 嵌套查词两处。
       final int calls = RegExp(
-        r'searchDictionary(WithRuby)?\(',
+        r'\blookup\(\s*LookupQuery\(',
       ).allMatches(controller).length;
       expect(
         calls,

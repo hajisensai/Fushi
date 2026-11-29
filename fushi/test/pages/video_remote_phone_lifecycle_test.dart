@@ -26,6 +26,7 @@ import 'package:http/testing.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
@@ -57,15 +58,13 @@ class _RemotePageAppModel extends AppModel {
     required String searchTerm,
   }) {}
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     localSearches++;
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

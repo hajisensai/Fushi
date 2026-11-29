@@ -25,6 +25,7 @@ import 'package:fushi/src/startup/test_environment.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 const String _testword = 'testword';
 const String _cat = '\u732b';
@@ -175,9 +176,8 @@ Future<bool> _hasLookupEntry(
   String term,
   String expectedGloss,
 ) async {
-  final result = await appModel.searchDictionary(
-    searchTerm: term,
-    searchWithWildcards: false,
+  final result = await appModel.lookup(
+    LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
   );
   if (result.entries.any(
     (entry) =>

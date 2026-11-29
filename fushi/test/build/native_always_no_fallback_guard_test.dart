@@ -36,7 +36,7 @@ import '../helpers/source_guard.dart';
 ///    `try` 后面的代码，循环走完那句 `throw` 就是它的去向。
 /// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块。
 /// 4. **兜底子句不得罩住加载入口**：`try` 体引用了会触发加载的入口（拿句柄的工厂、句柄类里其余会
-///    触发加载的成员如 `FushiDicts.initializeTyped()` 这类探针，一视同仁），它的裸 `catch` /
+///    触发加载的成员如 `FushiDicts.probeDictContent()` 这类探针、发给引擎 isolate 的命令，一视同仁），它的裸 `catch` /
 ///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
 ///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
 ///    失败，把会触发加载的那一句放到 `try` 外面。
@@ -411,7 +411,7 @@ void main() {
             'String? gDictsWhy;\n'
             'void probeDicts() {\n'
             '  try {\n'
-            '    FushiDicts.initializeTyped();\n'
+            '    FushiDicts.probeDictContent("x");\n'
             '  } catch (e) {\n'
             '    gDictsReady = false;\n'
             '    gDictsWhy = e.toString();\n'
@@ -495,7 +495,7 @@ void main() {
           for (final (int i, String degrade) in degrades.indexed)
             '\nvoid probeDictsQuietly$i(void Function(bool) setDictsReady) {\n'
                 '  try {\n'
-                '    FushiDicts.initializeTyped();\n'
+                '    FushiDicts.probeDictContent("x");\n'
                 '  } catch (e) {\n'
                 '    $degrade\n'
                 '  }\n'
@@ -504,7 +504,7 @@ void main() {
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         for (final String _ in degrades)
-          '4 catch 罩住 FushiDicts.initializeTyped',
+          '4 catch 罩住 FushiDicts.probeDictContent',
       ]);
     });
 
@@ -603,7 +603,7 @@ void main() {
           for (final (int i, String fake) in fakes.indexed)
             '\nvoid probeDictsFake$i(dynamic reporter, SendPort? port, List<int> xs) {\n'
                 '  try {\n'
-                '    FushiDicts.initializeTyped();\n'
+                '    FushiDicts.probeDictContent("x");\n'
                 '  } catch (error) {\n'
                 '    $fake\n'
                 '  }\n'
@@ -611,7 +611,7 @@ void main() {
         ].join(),
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        for (final String _ in fakes) '4 catch 罩住 FushiDicts.initializeTyped',
+        for (final String _ in fakes) '4 catch 罩住 FushiDicts.probeDictContent',
       ]);
     });
 
@@ -2272,6 +2272,28 @@ final RegExp _dynamicLibrary = RegExp(
   r'\bDynamicLibrary\s*\.\s*(open|process)\s*\(',
 );
 final RegExp _dynamicLibraryToken = RegExp(r'\bDynamicLibrary\b');
+final RegExp _sendPortToken = RegExp(r'\bSendPort\b');
+final RegExp _sendsMessage = RegExp(r'\.\s*send\s*\(');
+final RegExp _partOf = RegExp(
+  r"^\s*part\s+of\s+'([^']+)'\s*;",
+  multiLine: true,
+);
+
+/// [file] 所属库的主文件：`part of 'x.dart';` 的指向它，否则就是它自己。
+String _libraryOf(_Parsed file) {
+  final RegExpMatch? m = _partOf.firstMatch(file.withStrings);
+  if (m == null) return file.file;
+  final int slash = file.file.lastIndexOf('/');
+  final List<String> out = file.file.substring(0, slash).split('/');
+  for (final String seg in m[1]!.split('/')) {
+    if (seg == '..') {
+      out.removeLast();
+    } else if (seg != '.') {
+      out.add(seg);
+    }
+  }
+  return out.join('/');
+}
 
 /// 「开库 / 绑符号」的成员：调 `DynamicLibrary.open/process`，或向库要符号。
 final RegExp _loadsOrBinds = RegExp(
@@ -3171,9 +3193,20 @@ final class _Entries {
       final String id = m[0]!;
       final Set<String>? members = _members[id];
       if (members != null) {
-        final String? member = _thenMember.matchAsPrefix(text, m.end)?.group(1);
+        final Match? first = _thenMember.matchAsPrefix(text, m.end);
+        final String? member = first?.group(1);
         if (member != null && member != 'new' && members.contains(member)) {
           return '$id.$member';
+        }
+        // `类.单例.成员`：经类自己的静态 getter 取到实例再调
+        // （`_EngineClient.instance.content(`）。
+        if (first != null) {
+          final String? via = _thenMember
+              .matchAsPrefix(text, first.end)
+              ?.group(1);
+          if (via != null && via != 'new' && members.contains(via)) {
+            return '$id.$via';
+          }
         }
         if (members.contains('new') &&
             _thenCall.matchAsPrefix(text, m.end) != null) {
@@ -3314,6 +3347,25 @@ final class _Scan {
       }
       scan.handleTypes.addAll(withSupers);
       holders.addAll(handles);
+      // 句柄类所在的**库**（文件 + 它的 part）里声明的类都是绑定层：库私有成员够得着
+      // 句柄，它们引用了入口的成员同样「会触发加载」。句柄归后台 isolate 独占之后，
+      // 门面类（`FushiDicts` 的静态命令）自己不再存句柄，靠这一条留在扫描面里。
+      final Set<String> handleLibraries = <String>{
+        for (final String f in scope)
+          if (parsed[f]!.containers.any(
+            (_Container c) => handles.contains(c.name),
+          ))
+            _libraryOf(parsed[f]!),
+      };
+      final Set<String> bindingLayer = <String>{
+        for (final String f in scope)
+          if (handleLibraries.contains(_libraryOf(parsed[f]!))) f,
+      };
+      for (final String f in bindingLayer) {
+        for (final _Container c in parsed[f]!.containers) {
+          holders.add(c.name);
+        }
+      }
       perCrate.add((files, classes, declared));
       // 0 级入口：绑定文件里直接开库的成员。
       for (final String f in files) {
@@ -3323,6 +3375,26 @@ final class _Scan {
             scan.acquire.add(u);
             reachBy[perCrate.length - 1].add(u);
             acquireBy[perCrate.length - 1].add(u);
+          }
+        }
+      }
+      // 0 级入口之二：句柄归另一个 isolate 持有时，**给它发命令**就是会触发加载的那一步
+      // （调用图在 `SendPort.send` 处断开，装载在对面发生，失败随回信回来）。绑定层里
+      // 握着 SendPort 的类，凡是往端口发消息的成员都算——只算「会触发加载」，不算拿句柄。
+      for (final String f in bindingLayer) {
+        final _Parsed file = parsed[f]!;
+        final Set<String> portHolders = <String>{
+          for (final _Container c in file.containers)
+            if (_sendPortToken.hasMatch(file.code.substring(c.start, c.end)))
+              c.name,
+        };
+        for (final _Unit u in file.units) {
+          if (u.container == null || !portHolders.contains(u.container)) {
+            continue;
+          }
+          if (_sendsMessage.hasMatch(u.text)) {
+            scan.reach.add(u);
+            reachBy[perCrate.length - 1].add(u);
           }
         }
       }

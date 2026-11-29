@@ -14,10 +14,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-4692：查词与服务器词典目录服务共用一份可达性。
 ///
-/// 走真实的 `AppModel.searchDictionary` 与真实的目录服务：服务器是回环地址上的假
+/// 走真实的 `AppModel.lookup` 与真实的目录服务：服务器是回环地址上的假
 /// host，「掉线」时收到请求就直接掐断连接（客户端拿不到任何 HTTP 响应 = 传输层失败）。
 /// 本机结果经查词结果缓存命中。
 void main() {
@@ -149,10 +150,8 @@ void main() {
   });
 
   Future<List<String>> searchDictionaries() async {
-    final DictionarySearchResult r = await app.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
-      overrideMaximumTerms: maxTerms,
+    final DictionarySearchResult r = await app.lookup(
+      LookupQuery(rawTerm: term, maxTerms: maxTerms),
     );
     return r.entries.map((DictionaryEntry e) => e.dictionaryName).toList();
   }

@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 「功能模块 → 查词」关掉后 [HomeTab.dictionaries] 从底栏消失，`_selectTab` 会拒绝
 /// 切到它。查词是全局能力（桌面查词热键 / 悬浮字幕点词 / 剪贴板 mainTab 分区 / 浏览器
@@ -47,15 +48,13 @@ class _StandaloneRouteAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searchedTerms.add(searchTerm);
-    return DictionarySearchResult(searchTerm: searchTerm);
+    searchedTerms.add(query.rawTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

@@ -271,6 +271,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent SRS entity id',
   '../packages/fushi_srs/lib/src/event_store.dart#SrsEventStore.unknown':
       'persistent event id',
+  // 查词文档成形时的临时草稿：键是词条 extra 的内容签名，文档建完就丢，不出函数。
+  '../packages/fushi_dictionary/lib/src/lookup/lookup_document.dart#_HeadwordDraft.sourceBySignature':
+      'content signature of an entry extra, scratch state while building a document',
 };
 
 /// 计数器（键：`<文件>#<标识符>`）：操作层的私有计数器，和扫描面里值流进字符串 /

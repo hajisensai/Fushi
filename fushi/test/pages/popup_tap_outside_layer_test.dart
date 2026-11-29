@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-834（反转 TODO-720 / BUG-403）：区分两种「点弹窗外」——
 ///  (A) 点**所有弹窗矩形外**的真空白（全屏 barrier `onTap`）= 一次性清整栈，触发会话
@@ -48,16 +49,14 @@ class TapOutsideTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     // 空 entries → searchDictionaryResult 走 revealImmediately（不依赖 WebView
     // 渲染回调即可翻可见），让嵌套层在单测里也能成为「可见层」。
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

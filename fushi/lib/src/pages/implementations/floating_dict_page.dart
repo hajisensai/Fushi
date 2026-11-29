@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 class FloatingDictPage extends ConsumerStatefulWidget {
   const FloatingDictPage({
@@ -109,10 +110,12 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
     await _syncPrefsChangedElsewhere();
 
     try {
-      final result = await appModel.searchDictionary(
-        searchTerm: query,
-        searchWithWildcards: true,
-        overrideMaximumTerms: appModel.maximumTerms,
+      final result = await appModel.lookup(
+        LookupQuery(
+          rawTerm: query,
+          maxTerms: appModel.maximumTerms,
+          wildcards: true,
+        ),
       );
       if (mounted) {
         setState(() {

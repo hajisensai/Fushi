@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'helpers/library_fixture.dart';
 import 'helpers/pagination_test_harness.dart';
 import 'test_helpers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 void main() {
   final IntegrationTestWidgetsFlutterBinding binding =
@@ -83,11 +84,11 @@ void main() {
       nav.pop();
       await tester.pump(const Duration(seconds: 2));
 
-      final lookup = await (await readyAppModel(tester)).searchDictionary(
-        searchTerm: 'testword',
-        searchWithWildcards: false,
-        allowRemoteLookup: false,
+      final lookupModel = await readyAppModel(tester);
+      final lookup = await lookupModel.lookup(
+        LookupQuery(rawTerm: 'testword', maxTerms: lookupModel.maximumTerms),
         useCache: false,
+        allowRemoteLookup: false,
       );
       expect(
         lookup.entries,

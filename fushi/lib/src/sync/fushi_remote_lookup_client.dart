@@ -138,7 +138,7 @@ class FushiRemoteLookupClient {
   ///   （连接拒绝/超时/DNS）——「配对设备死了」，供上层计入失败冷却。
   ///
   /// 为什么词典路径也必须抛（BUG-1302）：远端查词排在本地缓存**之前**
-  /// （`AppModel.searchDictionary` 的 remote-first 语义），配对设备离线/换网/
+  /// （`AppModel.lookup` 的 remote-first 语义），配对设备离线/换网/
   /// 休眠时每次查词都要把「3s × 候选数」全额付一遍，且因为短路在缓存之前，
   /// 重复查同一个词也不例外——这正是用户报的「某些机器上查词要 4-5 秒」。
   ///

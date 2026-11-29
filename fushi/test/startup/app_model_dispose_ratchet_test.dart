@@ -93,7 +93,9 @@ const Map<String, List<String>> _closePaths = <String, List<String>>{
   'Future<void> closeDatabase(': <String>[],
   'Future<void> closeForSrsWriteHost(': <String>[],
   // 词典引擎实例是进程级的（不绑这一代连接）：弹窗进程随后结束，在这里一并释放。
-  'Future<void> closeForPopup(': <String>['FushiDicts.disposeInstance();'],
+  'Future<void> closeForPopup(': <String>[
+    'await FushiDicts.disposeInstance();',
+  ],
   'Future<void> retryInitialise(': <String>[],
 };
 

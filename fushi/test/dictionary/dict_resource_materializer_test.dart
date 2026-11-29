@@ -313,7 +313,7 @@ void main() {
     final String body = maskCommentsAndStrings(
       methodBody(
         src,
-        'Future<bool> _deriveEngineLoadSpecAndSchedule() async {',
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {',
       ),
     );
     final int resolve = body.indexOf('await _dictResources.resolve(');
@@ -388,7 +388,7 @@ void main() {
       maskCommentsAndStrings(
         methodBody(
           src,
-          'Future<bool> _deriveEngineLoadSpecAndSchedule() async {',
+          'Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {',
         ),
       ),
       contains('FushiDicts.schedule('),

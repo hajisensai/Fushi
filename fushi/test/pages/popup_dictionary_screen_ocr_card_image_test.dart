@@ -23,6 +23,7 @@ import 'package:image/image.dart' as img;
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
 /// （[DictionaryPageMixin] 的截屏识字宿主）+ 假 Anki 仓库，锁住
@@ -86,13 +87,11 @@ class _CardImageAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(searchTerm: searchTerm);
+  }) async => DictionarySearchResult(searchTerm: query.rawTerm);
 }
 
 /// 制卡时卡图（[AnkiMiningContext.coverPath]）的像素尺寸；没带图为 null。制卡一结束

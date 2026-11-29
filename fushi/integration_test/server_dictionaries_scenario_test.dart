@@ -65,6 +65,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry, DictionarySearchResult, DictionaryType;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
+import 'package:fushi_engine/sync/lookup_query.dart' show LookupQuery;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -527,9 +528,8 @@ Future<_Lookup> _lookup(
   final Stopwatch sw = Stopwatch()..start();
   final DictionarySearchResult r = await _awaitPumping(
     tester,
-    appModel.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
+    appModel.lookup(
+      LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
       useCache: false,
     ),
     timeout: const Duration(seconds: 60),

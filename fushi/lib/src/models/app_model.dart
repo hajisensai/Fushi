@@ -869,7 +869,7 @@ enum BackgroundListenResult {
 /// 实现与正则住在 `lookup/lookup_edge_punctuation.dart`（取词层也要用），此处 re-export。
 
 /// 词典搜索结果缓存键的单一真相，逐字不变（变=缓存击穿/旧条目命中不了）。格式：
-/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.searchDictionary]
+/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.lookup]
 /// 内联插值，无法独立断言「键格式不漂移」。
 ///
 /// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
@@ -915,7 +915,7 @@ bool lookupUsesChineseScriptVariants({
   return filters.hasChineseTermDictionary;
 }
 
-/// [AppModel.searchDictionary] 本机部分的结局。
+/// [AppModel.lookup] 本机部分的结局。
 class _LocalDictionaryLookup {
   const _LocalDictionaryLookup(DictionarySearchResult this.result)
     : isTerminal = false;
@@ -4638,9 +4638,12 @@ class AppModel
         ('$warmupChar*', true),
       ];
       for (final (String term, bool wildcards) in warmups) {
-        await searchDictionary(
-          searchTerm: term,
-          searchWithWildcards: wildcards,
+        await lookup(
+          LookupQuery(
+            rawTerm: term,
+            maxTerms: maximumTerms,
+            wildcards: wildcards,
+          ),
           useCache: false,
         );
         await Future<void>.delayed(Duration.zero);
@@ -12093,83 +12096,50 @@ class AppModel
 
   void clearDictionaryResultsCache() => dictRepo.clearDictionaryResultsCache();
 
-  /// Gets the raw unprocessed entries straight from a dictionary database
-  /// given a search term. This will be processed later for user viewing.
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  /// **本机用户查词的唯一入口**：查词页、弹窗、悬浮词典、批量制卡、控制通道
+  /// （fushi_cli / AI 助手的 `dict search`、`anki mine`、`video mine`、`game mine`，
+  /// BUG-4321）都是这一次调用。远端（已配对电脑 / 服务器）与本机并发、两边都有结果
+  /// 就合并；本机这一路按打开的作品的作品级配置过滤词典（反馈 kEFPY4cuKZ）。
+  ///
+  /// 维度全在 [query] 上（与替对端查词的 [FushiRemoteLookupService.lookup] 同一个请求
+  /// 类型，加维度只加字段、不再长出新的入口）：
+  /// * [LookupQuery.rubySpans]：原文自带的振假名（以 [LookupQuery.rawTerm] 为坐标系）。
+  ///   同匹配长度的候选里读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
+  ///   先出「せわしい」而不是高频的「いそがしい」）；只用来源自带的读音，不推断读音。
+  ///   远端那一路把对齐后的区间随请求带给对端（`ruby` 字段）。
+  /// * [LookupQuery.language]：调用方声明的查词语言；null = 本机当前查词语言。
+  /// * [LookupQuery.chineseScriptVariants]：null = 本机用户自己的简繁互查开关。
+  /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
+  ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
+  ///
+  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
+  /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
+  /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
+  /// 没有词典、开着「远端查词」）经它查词永远是空的。
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) => _searchDictionaryInLanguage(
-    searchTerm: searchTerm,
-    searchWithWildcards: searchWithWildcards,
-    overrideMaximumTerms: overrideMaximumTerms,
+    searchTerm: query.rawTerm,
+    searchWithWildcards: query.wildcards,
+    maximumTerms: query.maxTerms,
     useCache: useCache,
     allowRemoteLookup: allowRemoteLookup,
-    // 反馈 kEFPY4cuKZ：本机查词在打开的作品带着作品级配置时按那份配置的词典过滤。
-    // 这是**本机**查词入口。替对端 / 浏览器扩展 / Yomitan API 查词的
-    // [_AppModelRemoteLookupService] 一律直接调 [_searchDictionaryInLanguage]（按请求方
-    // 所选配置的视图或 live 设置），不经这里，所以本机作品会话不会漏给它们。
+    lookupLanguage: query.language,
+    requestedScriptVariants: query.chineseScriptVariants,
+    rubySpans: query.rubySpans,
     profileView: WorkProfileScope.instance.lookupView,
   );
 
-  /// [searchDictionary] 加上原文自带的振假名（[rubySpans]，以 [searchTerm] 为坐标系）：
-  /// 同匹配长度的候选里，读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
-  /// 先出「せわしい」而不是高频的「いそがしい」）。只用来源自带的读音，不推断读音。
-  ///
-  /// 单独一个入口而不是给 [searchDictionary] 加参数：后者是测试替身普遍覆写的面。
-  /// [rubySpans] 为空时与 [searchDictionary] 完全等价。远端查词（remote-first）把对齐后的
-  /// 区间随请求带给对端（`ruby` 字段），认识它的对端同样按读音排序。
-  @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
-  }) => rubySpans.isEmpty
-      ? searchDictionary(
-          searchTerm: searchTerm,
-          searchWithWildcards: searchWithWildcards,
-          overrideMaximumTerms: overrideMaximumTerms,
-        )
-      : _searchDictionaryInLanguage(
-          searchTerm: searchTerm,
-          searchWithWildcards: searchWithWildcards,
-          overrideMaximumTerms: overrideMaximumTerms,
-          rubySpans: rubySpans,
-          profileView: WorkProfileScope.instance.lookupView,
-        );
-
-  /// 控制通道（fushi_cli / AI 助手）替**本机用户**查词：`dict search`、`anki mine`、`video mine`、`game mine`
-  /// （BUG-4321）。与查词页同一条链（[searchDictionary]：远端优先、本机作品级配置），多一个调用方声明的
-  /// [lookupLanguage]（null = 本机当前查词语言，与 [searchDictionary] 完全等价）。
-  ///
-  /// 不能用 [createRemoteLookupService]：那是**替对端 / 浏览器扩展**查词的服务，只查本机词典、不再转问
-  /// 已配对的电脑（否则两台互为 host 的设备会互相转发）。瘦客户端（本机没有词典、开着「远端查词」）经它
-  /// 查词永远是空的，CLI 制卡的释义因此全空。
-  Future<DictionarySearchResult> searchDictionaryForUser({
-    required String searchTerm,
-    required int maximumTerms,
-    bool searchWithWildcards = false,
-    String? lookupLanguage,
-  }) => _searchDictionaryInLanguage(
-    searchTerm: searchTerm,
-    searchWithWildcards: searchWithWildcards,
-    overrideMaximumTerms: maximumTerms,
-    lookupLanguage: lookupLanguage,
-    profileView: WorkProfileScope.instance.lookupView,
-  );
-
-  /// [searchDictionary] 的本体，多一个 [lookupLanguage]：替对端查词时传对端声明的查词
-  /// 语言（见 [effectiveLookupLanguage]）；本机查词为 null，按本机当前查词语言。
-  ///
-  /// 不把 [lookupLanguage] 加到公开的 [searchDictionary] 上：那是测试替身普遍覆写的
-  /// 面，加参数会让全部替身失配。只有同库的 [_AppModelRemoteLookupService] 用它。
+  /// [lookup] 的本体，多出「替谁查」的两个维度：[profileView]（本机用户 = 打开的作品的
+  /// 配置视图；替对端 = 请求方所选配置的视图）与 [filtersOverride]（请求方带来的词典
+  /// 选择）。只有 [lookup] 与同库的 [_AppModelRemoteLookupService] 调它。
   Future<DictionarySearchResult> _searchDictionaryInLanguage({
     required String searchTerm,
     required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+    required int maximumTerms,
     bool useCache = true,
     bool allowRemoteLookup = true,
     String? lookupLanguage,
@@ -12190,7 +12160,7 @@ class AppModel
       return DictionarySearchResult(searchTerm: searchTerm);
     }
 
-    final int effectiveMaxTerms = overrideMaximumTerms ?? maximumTerms;
+    final int effectiveMaxTerms = maximumTerms;
     // 全部查词 host 都已判为不可达（BUG-4692）：远端这一路根本不发起，本机结果不等它。
     // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
     final bool tryRemoteFirst =
@@ -12252,9 +12222,7 @@ class AppModel
         final Set<String> localDictionaryNames = <String>{
           for (final Dictionary d
               in profileView?.dictionaries ?? dictRepo.dictionaries)
-            if (!d.isTermHidden &&
-                engineNames.contains(d.name))
-              d.name,
+            if (!d.isTermHidden && engineNames.contains(d.name)) d.name,
         };
         // 大结果的合并（两份弹窗文档整份编解码）在后台 isolate 里做，见
         // [mergeDictionarySearchResultsAsync]。
@@ -12293,7 +12261,7 @@ class AppModel
     return DictionarySearchResult(searchTerm: searchTerm);
   }
 
-  /// [searchDictionary] 的本机部分：结果缓存 → 词典引擎 isolate。
+  /// [lookup] 的本机部分：结果缓存 → 词典引擎 isolate。
   ///
   /// 原生 lookup、FFI 结构转 Dart、结果文档与两个投影、汉字桶查询整段在常驻后台
   /// isolate 里跑（本机查词管线 [runLocalLookup]，与服务端 host 同一条），UI isolate
@@ -16274,9 +16242,8 @@ class AppModel
   void _setupFloatingDictHandlers() {
     FloatingDictChannel.setEventHandlers(
       onSearch: (String term) async {
-        final DictionarySearchResult result = await searchDictionary(
-          searchTerm: term,
-          searchWithWildcards: false,
+        final DictionarySearchResult result = await lookup(
+          LookupQuery(rawTerm: term, maxTerms: maximumTerms),
         );
         return result;
       },
@@ -17456,7 +17423,7 @@ class _AppModelRemoteLookupService
     // 浏览器 Shift 与 Side Panel 都会在同一词上反复落点。禁用结果缓存会在 FFI
     // 原始结果已命中时仍重复构造 DictionaryEntry 和 popupJson（冷后每次仍需数十
     // 毫秒）；词典/排序/隐藏项设置的所有写路径都会统一清该缓存，因此这里安全复用。
-    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.searchDictionary]：后者
+    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.lookup]：后者
     // 是本机查词入口，会叠上本机打开作品的作品级配置（[WorkProfileScope.lookupView]，
     // 反馈 kEFPY4cuKZ）。替对端查词只按请求方所选配置的视图（反馈 biLEesNqWb）查，
     // 没选配置（[_view] 为 null）就按 App 的 live 设置——带不带 language 都是同一套词典。
@@ -17464,7 +17431,7 @@ class _AppModelRemoteLookupService
         ._searchDictionaryInLanguage(
           searchTerm: query.rawTerm,
           searchWithWildcards: query.wildcards,
-          overrideMaximumTerms: query.maxTerms,
+          maximumTerms: query.maxTerms,
           useCache: true,
           allowRemoteLookup: false,
           lookupLanguage: query.language,
@@ -17501,7 +17468,7 @@ class _AppModelRemoteLookupService
     }
 
     try {
-      // 与 AppModel.searchDictionary 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
+      // 与 AppModel.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
       // 路径没有不同语义，未来若实现本地通配符，须将它纳入两种缓存键。
       final Stopwatch? normalizeWatch = startPhase();
       final PreparedLookupText text = prepareLookupText(

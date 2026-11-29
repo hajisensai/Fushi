@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// P1-A / P1-D（2026-10-20，用户：查词卡手）：mixin 家族（视频页 / 首页词典 /
 /// texthooker …）的查词弹窗层直接订阅 controller（[DictionaryPopupEntryBinding]）。
@@ -59,15 +60,13 @@ class _SpeedAppModel extends AppModel {
   }) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) {
     return pending
-        .putIfAbsent(searchTerm, Completer<DictionarySearchResult>.new)
+        .putIfAbsent(query.rawTerm, Completer<DictionarySearchResult>.new)
         .future;
   }
 

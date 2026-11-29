@@ -225,6 +225,7 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow,
         VideoSourceScrapeSettingRow;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 export 'package:fushi/src/models/home_tab.dart';
 
@@ -1136,9 +1137,11 @@ class _HomePageState extends BasePageState<HomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (AppLifecycleState.resumed == state) {
-      appModel.searchDictionary(
-        searchTerm: JapaneseLanguage.instance.helloWorld,
-        searchWithWildcards: false,
+      appModel.lookup(
+        LookupQuery(
+          rawTerm: JapaneseLanguage.instance.helloWorld,
+          maxTerms: appModel.maximumTerms,
+        ),
         useCache: false,
       );
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到

@@ -6,6 +6,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 手柄查词模式在查词交给副屏查词页时（页内不弹窗、副屏不回报命中长度）由本机量命中
 /// 长度：四页（阅读器、视频、漫画、歌词）共用 [measureLookupMatchGraphemes]，右摇杆
@@ -22,27 +23,26 @@ class _MeasureAppModel extends AppModel {
   int get maximumTerms => 7;
 
   @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
   }) async {
     queries.add((
-      term: searchTerm,
-      rubyCount: rubySpans.length,
-      max: overrideMaximumTerms,
+      term: query.rawTerm,
+      rubyCount: query.rubySpans.length,
+      max: query.maxTerms,
     ));
-    final int? len = matched[searchTerm];
+    final int? len = matched[query.rawTerm];
     return DictionarySearchResult(
-      searchTerm: searchTerm,
+      searchTerm: query.rawTerm,
       bestLength: len ?? 0,
       entries: len == null
           ? const <DictionaryEntry>[]
           : <DictionaryEntry>[
               DictionaryEntry(
                 dictionaryName: 'd',
-                word: searchTerm.substring(0, len),
+                word: query.rawTerm.substring(0, len),
                 reading: '',
                 meaning: 'm',
               ),

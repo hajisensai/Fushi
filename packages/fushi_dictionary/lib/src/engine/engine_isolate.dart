@@ -268,7 +268,16 @@ class _EngineOwner {
             _reply(envelope.id, out);
           }
         } catch (error, stack) {
-          _replyError(envelope.id, error, stack);
+          // 命令的失败（含原生库加载失败）原样发回宿主：在等这条命令的 Future 以
+          // 错误结束。不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
+          _host.send(
+            _Reply(
+              id: envelope.id,
+              error: error.toString(),
+              stack: stack.toString(),
+              isolateName: _isolateName,
+            ),
+          );
         }
       }
     } finally {
@@ -280,25 +289,20 @@ class _EngineOwner {
     try {
       _reply(id, await result);
     } catch (error, stack) {
-      _replyError(id, error, stack);
+      _host.send(
+        _Reply(
+          id: id,
+          error: error.toString(),
+          stack: stack.toString(),
+          isolateName: _isolateName,
+        ),
+      );
     }
   }
 
   void _reply(int id, Object? value) {
     if (id < 0) return;
     _host.send(_Reply(id: id, value: value, isolateName: _isolateName));
-  }
-
-  void _replyError(int id, Object error, StackTrace stack) {
-    if (id < 0) return;
-    _host.send(
-      _Reply(
-        id: id,
-        error: '$error',
-        stack: '$stack',
-        isolateName: _isolateName,
-      ),
-    );
   }
 
   void _publishSnapshot() => _host.send(_SnapshotEvent(_snapshot()));

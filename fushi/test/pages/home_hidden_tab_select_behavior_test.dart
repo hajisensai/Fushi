@@ -21,6 +21,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// PR #997 给「下载」「查词」加模块开关后，`_HomePageState._selectTab` 新增
 /// `if (!_activeTabs().contains(tab)) return;`。这是本次改动**唯一有行为风险**的
@@ -103,15 +104,13 @@ class _HomeShellAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searchedTerms.add(searchTerm);
-    return DictionarySearchResult(searchTerm: searchTerm);
+    searchedTerms.add(query.rawTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

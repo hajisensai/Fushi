@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-376 返工回归守卫：桌面悬浮字幕点词 / 深链在词典页挂载前排入的 pending
 /// 必须在挂载时被消费。
@@ -45,15 +46,13 @@ class _PendingOnMountAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searchedTerms.add(searchTerm);
-    return DictionarySearchResult(searchTerm: searchTerm);
+    searchedTerms.add(query.rawTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 }
 

@@ -179,7 +179,9 @@ void main() {
       );
     }
     // ② 任何包的 lib/ / bin/ 都不碰句柄封装类、测试入口，也不绕过 barrel 直接 import
-    //    引擎源文件。
+    //    引擎源文件。（barrel 里那句 `hide FushiDictsEngine` 正是不导出它，不算。）
+    const String hideClause =
+        "export 'src/engine/fushidicts.dart' hide FushiDictsEngine;";
     final RegExp reach = RegExp(
       r'\bFushiDictsEngine\b|\bEngineUnderTest\b|engine_testing\.dart|'
       r'fushi_dictionary/src/engine/fushidicts\.dart',
@@ -189,7 +191,7 @@ void main() {
         for (final MapEntry<String, String> e in all.entries)
           if (!e.key.startsWith(engineDir) &&
               e.key != testing &&
-              reach.hasMatch(codeOf(e.value)))
+              reach.hasMatch(codeOf(e.value).replaceAll(hideClause, '')))
             e.key,
       ],
       isEmpty,
@@ -341,6 +343,57 @@ void main() {
       contains('FushiDicts.noteSpecDerivation('),
       reason: '盘点在飞期间的查词要等它落定',
     );
+  });
+
+  group('本机用户查词只有 AppModel.lookup(LookupQuery) 一个入口', () {
+    test('AppModel 不再有 searchDictionary 一族；公开的查词入口恰好一个', () {
+      final String source = codeOf(
+        File('lib/src/models/app_model.dart').readAsStringSync(),
+      );
+      final int classAt = source.indexOf('class AppModel ');
+      final int serviceAt = source.indexOf(
+        'class _AppModelRemoteLookupService',
+      );
+      expect(classAt, greaterThan(-1));
+      expect(serviceAt, greaterThan(classAt));
+      final String appModel = source.substring(classAt, serviceAt);
+      final List<String> entries = RegExp(
+        r'Future<DictionarySearchResult\??>\s+(\w+)\(',
+      ).allMatches(appModel).map((RegExpMatch m) => m.group(1)!).toList();
+      expect(
+        entries.where((String name) => !name.startsWith('_')),
+        <String>['lookup'],
+        reason:
+            '多一个维度就给 LookupQuery 加字段，不给 AppModel 加第二个查词入口'
+            '（此前是 searchDictionary / searchDictionaryWithRuby / '
+            'searchDictionaryForUser 三个，各带一截参数）',
+      );
+      expect(
+        RegExp(
+          r'Future<DictionarySearchResult>\s+lookup\(\s*LookupQuery\s+query,',
+        ).hasMatch(appModel),
+        isTrue,
+      );
+    });
+
+    test('lib 里没有按旧入口名发起的本机查词', () {
+      final List<String> offenders = <String>[];
+      for (final FileSystemEntity e in Directory(
+        'lib',
+      ).listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        final String raw = e.readAsStringSync();
+        if (!raw.contains('searchDictionary')) continue;
+        final String source = codeOf(raw);
+        if (RegExp(
+          r'\bsearchDictionary(WithRuby|ForUser)\b|'
+          r'\bsearchDictionary\(\s*searchTerm:',
+        ).hasMatch(source)) {
+          offenders.add(e.path.replaceAll('\\', '/'));
+        }
+      }
+      expect(offenders, isEmpty);
+    });
   });
 }
 

@@ -227,7 +227,7 @@ void main() {
     });
 
     /// app 进管线的入口有两条（源码出现顺序）：
-    ///  1. `AppModel.searchDictionary`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
+    ///  1. `AppModel.lookup`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
     ///  2. `_searchDictionaryPopup`（BUG-1525 加的扩展/远端 popupOnly 窄快路径）
     ///     → 预算变量 `maximumTerms`。
     ///

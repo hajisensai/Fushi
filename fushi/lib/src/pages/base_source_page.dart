@@ -51,6 +51,7 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -451,17 +452,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       }
 
       // 原文自带振假名（取词处的 ruby）时让读音吻合的同长度候选排前；没有就走原入口。
-      final dictionaryResult = rubySpans.isEmpty
-          ? await appModel.searchDictionary(
-              searchTerm: searchTerm,
-              searchWithWildcards: false,
-              overrideMaximumTerms: overrideMaximumTerms,
-            )
-          : await appModel.searchDictionaryWithRuby(
-              searchTerm: searchTerm,
-              rubySpans: rubySpans,
-              overrideMaximumTerms: overrideMaximumTerms,
-            );
+      final dictionaryResult = await appModel.lookup(
+        LookupQuery(
+          rawTerm: searchTerm,
+          maxTerms: overrideMaximumTerms,
+          rubySpans: rubySpans,
+        ),
+      );
       trace?.mark(
         'search',
         detail:
@@ -577,17 +574,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final List<FushiRubySpan> rubySpans = entry.rubySpans;
     entry.isSearching = true;
     try {
-      final DictionarySearchResult result = rubySpans.isEmpty
-          ? await appModel.searchDictionary(
-              searchTerm: term,
-              searchWithWildcards: false,
-              overrideMaximumTerms: newMax,
-            )
-          : await appModel.searchDictionaryWithRuby(
-              searchTerm: term,
-              rubySpans: rubySpans,
-              overrideMaximumTerms: newMax,
-            );
+      final DictionarySearchResult result = await appModel.lookup(
+        LookupQuery(rawTerm: term, maxTerms: newMax, rubySpans: rubySpans),
+      );
       // 续查期间该层可能被裁掉/换词（嵌套查词、关栈）；用身份核对确保只更新原层。
       // 原地跳转 / 后退 / 前进会在**同一个 entry** 上换词，所以还要核对词没变，
       // 否则旧词的续查结果会灌进新页。
@@ -634,10 +623,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final String termAtStart = item.searchTerm;
     item.isSearching = true;
     try {
-      final DictionarySearchResult result = await appModel.searchDictionary(
-        searchTerm: trimmed,
-        searchWithWildcards: false,
-        overrideMaximumTerms: appModel.maximumTerms,
+      final DictionarySearchResult result = await appModel.lookup(
+        LookupQuery(rawTerm: trimmed, maxTerms: appModel.maximumTerms),
       );
       if (!mounted ||
           !_popup.entries.contains(item) ||
