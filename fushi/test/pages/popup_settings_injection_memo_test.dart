@@ -371,7 +371,7 @@ void main() {
     });
   });
 
-  // 「调整上下文」按钮的 Apple 口径挂在 html.fushi-glass-host.fushi-apple 上：设计系统
+  // 「调整上下文」按钮的 Apple 口径挂在 html.fushi-apple:not(.eink) 上：设计系统
   // 只能从主题的 FushiAppleColors 扩展读出来，注入串必须真 toggle 这个 class。
   group('fushi-apple class 注入', () {
     test('Apple 主题（带 FushiAppleColors）→ toggle 成 true', () {
@@ -394,7 +394,37 @@ void main() {
       expect(js.head, contains("classList.toggle('fushi-apple', false)"));
     });
 
-    test('墨水屏不是玻璃宿主 → 即使是 Apple 主题也 false', () {
+    // 用户 2026-11-29「浏览器、全局、app 内查词样式统一，区分 Material / Cupertino」：
+    // 桌面全局查词窗不是玻璃宿主，但设计系统层只看设计系统——Apple 下它也挂 fushi-apple，
+    // Material 下挂 fushi-m3e（此前 Apple 下两层都不挂、落回基础样式）。
+    test('桌面全局查词窗：Apple 主题也挂 fushi-apple（不随玻璃宿主）', () {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs js = build(
+        appModel,
+        options: const PopupSettingsOptions(globalLookup: true),
+        theme: ThemeData(
+          brightness: Brightness.light,
+          extensions: <ThemeExtension<dynamic>>[
+            FushiAppleColors.of(Brightness.light, const Color(0xFF0A84FF)),
+          ],
+        ),
+      );
+      expect(js.head, contains("classList.toggle('fushi-glass-host', false)"));
+      expect(js.head, contains("classList.toggle('fushi-apple', true)"));
+      expect(js.head, contains("classList.toggle('fushi-m3e', false)"));
+    });
+
+    test('桌面全局查词窗：MD3 主题挂 fushi-m3e、不挂 fushi-apple', () {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs js = build(
+        appModel,
+        options: const PopupSettingsOptions(globalLookup: true),
+      );
+      expect(js.head, contains("classList.toggle('fushi-apple', false)"));
+      expect(js.head, contains("classList.toggle('fushi-m3e', true)"));
+    });
+
+    test('墨水屏 → 即使是 Apple 主题也 false', () {
       final MemoAppModel appModel = MemoAppModel();
       final PopupStaticSettingsJs js = build(
         appModel,

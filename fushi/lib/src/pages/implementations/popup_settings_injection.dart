@@ -173,11 +173,12 @@ String _themeVariablesJs({
                 .highContrast,
           ));
   // Apple 设计系统（色板扩展 [FushiAppleColors] 只挂在 Apple 主题上）：popup.css 的
-  // `html.fushi-glass-host.fushi-apple` 把顶栏 tonal 按钮（「调整上下文」）换成 Apple
-  // 胶囊口径（系统灰填充 + 按下变暗、不做形状变形）；MD3 下走 M3 Expressive 的按压
-  // 形状变形。只随玻璃宿主挂（墨水屏 / 桌面全局查词窗不挂）；toggle 同上要能摘除。
-  final bool appleDesign =
-      glassHost && theme.extension<FushiAppleColors>() != null;
+  // `html.fushi-apple:not(.eink)` 整层（词条卡、SF 字形按钮、行尾 chevron、强调色淡染）。
+  // 与下面的 M3E 层对称，只看设计系统本身、不随玻璃宿主：桌面全局查词窗与 app 外窗
+  // 同样是 Apple 外观，与浏览器扩展的 Cupertino 风格同一层（用户 2026-11-29「浏览器、
+  // 全局、app 内查词样式统一，以浏览器为主，区分 Material / Cupertino」；此前只随玻璃
+  // 宿主挂，全局查词窗在 Apple 下两层都不挂、落回基础样式）。墨水屏不挂；toggle 同上要能摘除。
+  final bool appleDesign = !eink && theme.extension<FushiAppleColors>() != null;
   // M3 Expressive 视觉层（用户 2026-10-05：Material 设计系统一律 M3E）：popup.css 的
   // `html.fushi-m3e` 段把卡片 / 标签 / 动作按钮 / 提示 / 菜单换成 M3E 色块与形状。
   // 只看设计系统本身（不随玻璃宿主）：桌面全局查词窗与 app 外窗同样是 Material。

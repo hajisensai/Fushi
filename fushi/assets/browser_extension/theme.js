@@ -105,11 +105,10 @@
     try {
       container.classList.toggle('fushi-m3e', style === 'm3e' && !eink);
       // Cupertino（存储值仍是 'glass'，冻结不改）= popup.css 的 Apple 设计系统视觉层：generate-content-css.mjs
-      // 把 html.fushi-glass-host.fushi-apple 重根成 :where(#entries-container).fushi-glass-host.fushi-apple，
-      // 两个 class 都挂在容器上。popup.js 据 fushi-apple 出 SF 风格字形；翻转时重盖已渲染按钮。
+      // 把 html.fushi-apple:not(.eink) 重根成 :where(#entries-container).fushi-apple:not(.eink)，与 app 内
+      // 弹窗 / 桌面全局查词窗同一层。popup.js 据 fushi-apple 出 SF 风格字形；翻转时重盖已渲染按钮。
       var apple = style === 'glass' && !eink;
       var wasApple = container.classList.contains('fushi-apple');
-      container.classList.toggle('fushi-glass-host', apple);
       container.classList.toggle('fushi-apple', apple);
       container.classList.toggle('fushi-reduced-motion', reducedMotion());
       if (wasApple !== apple && typeof window.__fushiRefreshIcons === 'function') window.__fushiRefreshIcons();
