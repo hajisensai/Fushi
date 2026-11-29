@@ -4073,7 +4073,10 @@ mod tests {
 
         // 模型表是必带的：带上下文的三条命令缺了它都直接报错，没有「不算保持率」这条路。
         for (op, extra) in [
-            ("browse_query", json!({"sort": {"col": "created", "asc": true}})),
+            (
+                "browse_query",
+                json!({"sort": {"col": "created", "asc": true}}),
+            ),
             ("browse_counts", json!({"nodes": [null]})),
             ("anki_find", json!({"owner": "ankiconnect"})),
         ] {
