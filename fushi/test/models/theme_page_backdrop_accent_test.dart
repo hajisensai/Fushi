@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 页面背景：自定义图片导入、候选取色与「从图片取色」覆盖主题配色。
 void main() {

@@ -284,8 +284,6 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_engine.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_gate.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/manga/manga_view_prefs.dart';
-import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
@@ -1117,7 +1115,7 @@ class AppModel
     required PreferencesRepository prefsRepo,
     required Directory databaseDirectory,
   }) {
-    _prefsRepo = prefsRepo;
+    _adoptLoadedPrefs(prefsRepo);
     _databaseDirectory = databaseDirectory;
     // 初始化 late [_thumbnailsDirectory]：书架 / 视频卡渲染经 MediaSource
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
@@ -1162,9 +1160,8 @@ class AppModel
 
   /// Test seam：注入已 `loadFromDb` 的偏好仓库（只接了数据库的页面测试要读 / 改偏好时用）。
   @visibleForTesting
-  void wirePreferencesForTesting(PreferencesRepository prefsRepo) {
-    _prefsRepo = prefsRepo;
-  }
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      _adoptLoadedPrefs(prefsRepo);
 
   /// Test seam：书库根目录（[appDirectory]；生产由 [initialise] 定）。
   @visibleForTesting
@@ -2223,8 +2220,9 @@ class AppModel
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
-      _prefsRepo = PreferencesRepository(_database);
-      await prefsRepo.loadFromDb();
+      final PreferencesRepository prefs = PreferencesRepository(_database);
+      await prefs.loadFromDb();
+      _adoptLoadedPrefs(prefs);
       _isInitialised = true;
       notifyListeners();
     } catch (e, stack) {
@@ -2252,21 +2250,38 @@ class AppModel
   late ThemeNotifier themeNotifier;
   bool _themeListenerAdded = false;
 
-  /// Preference management, extracted from AppModel for testability.
+  /// 本进程**已装载**的偏好仓库；没装载完时为 null。
+  ///
+  /// 「偏好能不能读」只有这一个判据：字段只经 [_adoptLoadedPrefs] 赋值，而它只收
+  /// `core.isLoaded` 的仓库——三条初始化路径都是先建局部仓库、`await loadFromDb()` 完
+  /// 再交出（与 `ServerPrefs.open` 同一形态），所以不存在「门已放行、缓存还没装载」的窗口。
+  /// [isPreferencesReady]、[prefsCoreOrNull]、[prefsRepo] 都从它派生，没有第二个判据。
   PreferencesRepository? _prefsRepo;
+
+  /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛）。
+  void _adoptLoadedPrefs(PreferencesRepository repo) {
+    if (!repo.core.isLoaded) {
+      throw StateError(
+        'AppModel 只接受已装载的偏好仓库：先 await loadFromDb()（或 core.load()）再交出',
+      );
+    }
+    _prefsRepo = repo;
+  }
+
+  /// 已装载的偏好仓库。没装载就读直接抛（不再静默给默认值）：真会在装载前跑的消费方
+  /// 先显式问 [isPreferencesReady]，在自己那里决定「还没有偏好」时怎么办。
   @override
-  PreferencesRepository get prefsRepo => _prefsRepo!;
+  PreferencesRepository get prefsRepo =>
+      _prefsRepo ??
+      (throw StateError('偏好还没装载：装载前会跑的代码先判 AppModel.isPreferencesReady'));
 
   @override
   bool get isPreferencesReady => _prefsRepo != null;
 
-  /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好仓库
-  /// 还没建、或偏好还没装载完（此时读会抛）时为 null。Riverpod 侧经 `prefsCoreProvider` /
-  /// `prefProvider` 取。
-  PrefsCore? get prefsCoreOrNull {
-    final PrefsCore? core = _prefsRepo?.core;
-    return core != null && core.isLoaded ? core : null;
-  }
+  /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好还没
+  /// 装载完时为 null（与 [isPreferencesReady] 同一判据）。Riverpod 侧经
+  /// `prefsCoreProvider` / `prefProvider` 取。
+  PrefsCore? get prefsCoreOrNull => _prefsRepo?.core;
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
   /// app 版本检查）与更新页共用这一份，进程内单例。
@@ -2775,8 +2790,7 @@ class AppModel
     return lookupUsesChineseScriptVariants(
       enabled:
           requestedScriptVariants ??
-          (prefs ?? _prefsRepo)?.lookupChineseScriptVariants ??
-          false,
+          (prefs ?? prefsRepo).lookupChineseScriptVariants,
       lookupLanguage: effectiveLookupLanguage(
         requested: requested,
         prefs: prefs,
@@ -4148,23 +4162,18 @@ class AppModel
   }
 
   /// 中文查词是否简体 ↔ 繁體双向互查（见 [PreferencesRepository.lookupChineseScriptVariants]）。
-  /// 偏好未装好时按默认值（关）。
-  bool get lookupChineseScriptVariants =>
-      _prefsRepo?.lookupChineseScriptVariants ?? false;
+  bool get lookupChineseScriptVariants => prefsRepo.lookupChineseScriptVariants;
   Future<void> setLookupChineseScriptVariants(bool value) =>
       prefsRepo.setLookupChineseScriptVariants(value);
 
   /// 查词结果顶部下拉是否清空查询（见 [PreferencesRepository.lookupPagePullToClear]）。
-  /// 偏好还没装好（测试替身没跑 initialise）时按默认值，不抛——判据放在 getter
-  /// 自己身上，读它的地方不各自判空。
-  bool get lookupPagePullToClear => _prefsRepo?.lookupPagePullToClear ?? true;
+  bool get lookupPagePullToClear => prefsRepo.lookupPagePullToClear;
   Future<void> setLookupPagePullToClear(bool value) =>
       prefsRepo.setLookupPagePullToClear(value);
 
   /// 进入查词页 / 清空查询时是否自动弹软键盘（见
-  /// [PreferencesRepository.lookupPageAutoShowKeyboard]）。未初始化按默认值，同上。
-  bool get lookupPageAutoShowKeyboard =>
-      _prefsRepo?.lookupPageAutoShowKeyboard ?? true;
+  /// [PreferencesRepository.lookupPageAutoShowKeyboard]）。
+  bool get lookupPageAutoShowKeyboard => prefsRepo.lookupPageAutoShowKeyboard;
   Future<void> setLookupPageAutoShowKeyboard(bool value) =>
       prefsRepo.setLookupPageAutoShowKeyboard(value);
 
@@ -6343,16 +6352,20 @@ class AppModel
 
       /// Prepare all repositories (objects created first, then loaded in
       /// parallel to avoid serial await chains).
-      _prefsRepo = PreferencesRepository(_database);
       // 偏好先装载完，再建 / 装载其余仓库：下面的装配点与并行装载的仓库都会读偏好，
       // 没装载就读直接抛（[PrefsCore.rawOf]）——以前那是静默拿默认值（BUG-207 一类）。
-      await prefsRepo.loadFromDb();
+      // 装载完才交出（[_adoptLoadedPrefs]），装载期间 isPreferencesReady 一直是 false。
+      final PreferencesRepository loadedPrefs = PreferencesRepository(
+        _database,
+      );
+      await loadedPrefs.loadFromDb();
+      _adoptLoadedPrefs(loadedPrefs);
       // 下载根的唯一取值口：在线漫画书架、音乐插件下载等不经 AppModel 的消费方
       // 都从 [DownloadRoot.current] 拿当前下载布局（「下载」设置里那一个目录）。
       DownloadRoot.install(currentDownloadLayout);
       // 导入 / 归组后的合集 AI 排序（自动路径）按偏好里的 AI 指派决定发不发请求；
       // 每次现取，设置页改了立即生效。弹窗进程不装，自动路径在那边是 no-op。
-      installCollectionAiOrderSettings(_prefsRepo);
+      installCollectionAiOrderSettings(prefsRepo);
       // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
       MusicViewStyleStore.instance.bind(prefsRepo);
       // 库页 / 更新中心等共用的二级页签：没有显式顺序存储时读写这份偏好。
@@ -6365,7 +6378,7 @@ class AppModel
       installLibraryOrganizeAutomatic(
         LibraryOrganizeAutoHost(
           db: _database,
-          prefs: _prefsRepo!,
+          prefs: prefsRepo,
           nameLanguage: () => appLocale.toLanguageTag(),
         ),
       );
@@ -6374,8 +6387,8 @@ class AppModel
       // 编排器经进程级操作上下文拿操作目录，根组件登记前那几次触发什么都不做。
       installLibraryCurateAutomatic(
         LibraryCurateAutoHost(
-          settings: _prefsRepo!,
-          autoOn: () => _prefsRepo!.libraryCurateAuto,
+          settings: prefsRepo,
+          autoOn: () => prefsRepo.libraryCurateAuto,
           aiModuleEnabled: () => isAiModuleEnabled(moduleVisibility),
         ),
       );
@@ -7043,8 +7056,11 @@ class AppModel
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );
 
-      _prefsRepo = PreferencesRepository(_database);
-      await prefsRepo.loadFromDb();
+      final PreferencesRepository loadedPrefs = PreferencesRepository(
+        _database,
+      );
+      await loadedPrefs.loadFromDb();
+      _adoptLoadedPrefs(loadedPrefs);
       // 外观（主题 + 壁纸色板 + 界面语言）只依赖偏好，紧跟偏好加载就位并通知
       // [isAppearanceReady]：第二块屏面板等它再画第一帧带主题的界面，不先用默认
       // 种子色画几秒（其余初始化——词典、语言引擎、快捷键——还要一两秒）。
@@ -7399,16 +7415,14 @@ class AppModel
   bool get einkMode => themeNotifier.einkMode;
   Future<void> setEinkMode(bool value) => themeNotifier.setEinkMode(value);
 
-  /// 墨水屏「每 N 页全刷」间隔（0 = 关）。偏好层未就绪（精简初始化 / 测试
-  /// harness）时回落「关」——阅读器翻页计数绝不能因为偏好没加载而崩。
-  int get einkFullRefreshInterval =>
-      _prefsRepo?.einkFullRefreshInterval ?? kEinkFullRefreshIntervalDefault;
+  /// 墨水屏「每 N 页全刷」间隔（0 = 关）。
+  int get einkFullRefreshInterval => prefsRepo.einkFullRefreshInterval;
   Future<void> setEinkFullRefreshInterval(int value) =>
       prefsRepo.setEinkFullRefreshInterval(value);
 
   /// 墨水屏全刷方式（自动 = 设备厂商全刷优先，否则黑屏闪刷）。
   EinkFullRefreshMethod get einkFullRefreshMethod =>
-      _prefsRepo?.einkFullRefreshMethod ?? EinkFullRefreshMethod.auto;
+      prefsRepo.einkFullRefreshMethod;
   Future<void> setEinkFullRefreshMethod(EinkFullRefreshMethod method) =>
       prefsRepo.setEinkFullRefreshMethod(method);
 
@@ -7775,11 +7789,9 @@ class AppModel
   double get autoAppUiScale => themeNotifier.autoAppUiScale;
   double get appUiScale => themeNotifier.appUiScale;
 
-  /// 查词弹窗独立缩放系数（偏好 `popup_ui_scale`，反馈 2jGkpD-iD6）。偏好还没装好
-  /// （独立弹窗 entry point 首帧 / 测试替身没跑 initialise）时按默认 1.0——判据放在
-  /// getter 自身，弹窗宿主不各自判空。
-  double get popupUiScaleFactor =>
-      _prefsRepo?.popupUiScale ?? kPopupUiScaleDefault;
+  /// 查词弹窗独立缩放系数（偏好 `popup_ui_scale`，反馈 2jGkpD-iD6）。弹窗宿主在
+  /// `isInitialised` 之后才读它（见 popup_main.dart）。
+  double get popupUiScaleFactor => prefsRepo.popupUiScale;
   Future<void> setPopupUiScaleFactor(double factor) =>
       prefsRepo.setPopupUiScale(factor);
 
@@ -8471,7 +8483,7 @@ class AppModel
 
   /// Jimaku 是否参与字幕搜索。默认启用（见
   /// [PreferencesRepository.jimakuEnabled]），与 key 组成双门控。
-  bool get jimakuEnabled => _prefsRepo?.jimakuEnabled ?? true;
+  bool get jimakuEnabled => prefsRepo.jimakuEnabled;
 
   Future<void> setJimakuEnabled(bool value) async {
     await prefsRepo.setJimakuEnabled(value);
@@ -8480,15 +8492,11 @@ class AppModel
 
   /// Jimaku 默认字幕语言（`''` = 不限）。见
   /// [PreferencesRepository.jimakuDefaultLanguage]。
-  ///
-  /// 走 `_prefsRepo?`：几处消费者在 `initState` 里读，偏好仓库尚未就绪（启动早期）
-  /// 时应回退「不限」，而不是崩在一个纯锦上添花的默认值上。
-  String get jimakuDefaultLanguage => _prefsRepo?.jimakuDefaultLanguage ?? '';
+  String get jimakuDefaultLanguage => prefsRepo.jimakuDefaultLanguage;
 
-  /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]；
-  /// 与 [jimakuDefaultLanguage] 同理走 `_prefsRepo?`，偏好未就绪时不表态。
+  /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]。
   @override
-  String get defaultContentLanguage => _prefsRepo?.defaultContentLanguage ?? '';
+  String get defaultContentLanguage => prefsRepo.defaultContentLanguage;
 
   Future<void> setJimakuDefaultLanguage(String langCode) async {
     await prefsRepo.setJimakuDefaultLanguage(langCode);
@@ -8498,7 +8506,7 @@ class AppModel
   /// 刮削后自动为缺字幕的视频补字幕（默认开）。见
   /// [PreferencesRepository.videoSubtitleBackfillAfterScrape]。
   bool get videoSubtitleBackfillAfterScrape =>
-      _prefsRepo?.videoSubtitleBackfillAfterScrape ?? true;
+      prefsRepo.videoSubtitleBackfillAfterScrape;
 
   Future<void> setVideoSubtitleBackfillAfterScrape(bool enabled) async {
     await prefsRepo.setVideoSubtitleBackfillAfterScrape(enabled);
@@ -8508,7 +8516,7 @@ class AppModel
   /// 远端视频导入 / 重定时的字幕自动上传 host 并设为默认（默认开）。见
   /// [PreferencesRepository.videoSubtitleAutoUploadToHost]。
   bool get videoSubtitleAutoUploadToHost =>
-      _prefsRepo?.videoSubtitleAutoUploadToHost ?? true;
+      prefsRepo.videoSubtitleAutoUploadToHost;
 
   Future<void> setVideoSubtitleAutoUploadToHost(bool enabled) async {
     await prefsRepo.setVideoSubtitleAutoUploadToHost(enabled);
@@ -8516,8 +8524,7 @@ class AppModel
   }
 
   /// AJATT 字幕库开关，见 [PreferencesRepository.videoSubtitleAjattEnabled]。
-  bool get videoSubtitleAjattEnabled =>
-      _prefsRepo?.videoSubtitleAjattEnabled ?? true;
+  bool get videoSubtitleAjattEnabled => prefsRepo.videoSubtitleAjattEnabled;
 
   /// 与 [setJimakuEnabled] 同范式：落 pref 后重建下载流水线运行时（字幕 registry
   /// 按开关注册 provider），不重启即生效。
@@ -8534,8 +8541,7 @@ class AppModel
       );
 
   /// SubDL API key，见 [PreferencesRepository.videoSubtitleSubdlApiKey]。
-  String get videoSubtitleSubdlApiKey =>
-      _prefsRepo?.videoSubtitleSubdlApiKey ?? '';
+  String get videoSubtitleSubdlApiKey => prefsRepo.videoSubtitleSubdlApiKey;
 
   /// 与 [setJimakuApiKey] 同范式：落 pref 后重建下载流水线运行时。
   Future<void> setVideoSubtitleSubdlApiKey(String key) async {
@@ -8544,8 +8550,7 @@ class AppModel
   }
 
   /// SubDL 开关，见 [PreferencesRepository.videoSubtitleSubdlEnabled]。
-  bool get videoSubtitleSubdlEnabled =>
-      _prefsRepo?.videoSubtitleSubdlEnabled ?? true;
+  bool get videoSubtitleSubdlEnabled => prefsRepo.videoSubtitleSubdlEnabled;
 
   Future<void> setVideoSubtitleSubdlEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleSubdlEnabled(enabled);
@@ -9605,9 +9610,9 @@ class AppModel
   Future<DownloadLayout> currentDownloadLayout() async {
     final String root = await _effectiveDownloadSaveRoot();
     final String defaultRoot = await _resolveDownloadDefaultSaveRoot();
-    final List<String> history = _prefsRepo == null
-        ? const <String>[]
-        : decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory);
+    final List<String> history = decodeSaveRootHistory(
+      prefsRepo.downloadSaveRootHistory,
+    );
     return DownloadLayout(
       root: root,
       legacyRoots: <String>[defaultRoot, ...history],
@@ -9615,13 +9620,7 @@ class AppModel
   }
 
   /// 已保存的下载根配置（空串 = 用默认根）。
-  ///
-  /// 走 `_prefsRepo?`（而非 `prefsRepo` 的 `!`）：设置区块能在 AppModel 尚未
-  /// `initialise()` 的场景下被构建（widget 测试直接 new AppModel 建区块，
-  /// 见 test/pages/torrent_settings_field_width_test.dart），此时 `_prefsRepo`
-  /// 还是 null，用 `!` 会在 build 里抛 TypeError 把整块设置炸掉。
-  String get _configuredDownloadSaveRoot =>
-      _prefsRepo?.downloadSaveRoot.trim() ?? '';
+  String get _configuredDownloadSaveRoot => prefsRepo.downloadSaveRoot.trim();
 
   /// 当前生效的下载根（新任务落点）。未解析完成时回退到已保存的配置值/空串。
   String get downloadSaveRoot =>
@@ -10982,8 +10981,7 @@ class AppModel
   /// [discoveryDisabledSourceIds]。
   ///
   /// **偏好未就绪时也必须能建**：发现页与「发现来源」设置区在初始化早期就可能
-  /// 被构建（`_prefsRepo` 此时还是 null，[isPreferencesReady] 的存在本身就是
-  /// 这条时序的证据），无条件解引用 [prefsRepo] 会把「早一帧打开发现页」变成
+  /// 被构建（[isPreferencesReady] 此时还是 false），无条件解引用 [prefsRepo] 会把「早一帧打开发现页」变成
   /// 崩溃路径。此刻先给一份**不含用户自配 OPDS 源**的注册表，并记下这份是偏好
   /// 缺席时建的；等偏好就绪后第一次取用时自动重建，免得把「我配的服务器全都
   /// 不见了」latch 到整个进程生命周期。
@@ -14012,21 +14010,17 @@ class AppModel
   int get miningAudioQuality => prefsRepo.miningAudioQuality;
   void setMiningAudioQuality(int tier) => prefsRepo.setMiningAudioQuality(tier);
 
-  // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。
-  // 用可空读 `_prefsRepo?`：`ankiRepositoryProvider` 在构建期即 watch 本 getter 决定是否
-  // 包 RemoteMiningAnkiRepository，而 ankiViewModel/Repository 会被极早期或最小 harness
-  // （texthooker/game 健康卡 BUG-1007、bare AppModel widget 测）读取——此时 prefsRepo 尚未
-  // 装配（`prefsRepo`=`_prefsRepo!` 会抛 Null check）。prefs 未加载即「开关不可能开过」，
-  // 语义正确落 false=本地制卡（现状），既复原「读 anki repo 无需完整初始化」的不变量，
-  // 又避免早读崩溃。
-  bool get mineToServerEnabled => _prefsRepo?.mineToServer ?? false;
+  // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。没装载就读抛：
+  // `ankiRepositoryProvider` 在偏好装载前也会构建，它自己先判 [isPreferencesReady]
+  // （「还没有偏好」= 开关不可能开过，本地制卡），见 anki_view_model.dart。
+  bool get mineToServerEnabled => prefsRepo.mineToServer;
   Future<void> setMineToServer(bool value) => prefsRepo.setMineToServer(value);
 
   /// 「制卡到已配对设备」每台主机的「保存到」（hostId → 目标；没有条目 = 主机默认，§4.8）。
   Map<String, RemoteMiningTarget> get mineToServerTargets =>
-      _prefsRepo?.mineToServerTargets ?? const <String, RemoteMiningTarget>{};
+      prefsRepo.mineToServerTargets;
   Map<String, String> get mineToServerTargetLabels =>
-      _prefsRepo?.mineToServerTargetLabels ?? const <String, String>{};
+      prefsRepo.mineToServerTargetLabels;
   Future<void> setMineToServerTarget(
     String hostId,
     RemoteMiningTarget? target, {
@@ -14041,103 +14035,98 @@ class AppModel
     if (await prefs.reloadPopupWrittenPrefs()) notifyListeners();
   }
 
-  // 复习模块的「挖词目标」（透传 prefsRepo）。与 [mineToServerEnabled] 同理用可空读：
-  // `ankiRepositoryProvider` 构建期就会读它。prefs 未装配时按 Anki（此刻不会有制卡，
-  // 万一有，宁可照旧发 Anki）；装配后没设过取本安装的出厂默认（新装 srs / 老用户 anki）。
-  SrsMiningTarget get srsMiningTarget => _prefsRepo == null
-      ? SrsMiningTarget.anki
-      : SrsMiningTarget.fromWire(_prefsRepo!.srsMiningTarget);
+  // 复习模块的「挖词目标」（透传 prefsRepo）。没设过取本安装的出厂默认（新装 srs / 老用户
+  // anki）。没装载就读抛：装载前就会构建的 provider 自己先判 [isPreferencesReady]。
+  SrsMiningTarget get srsMiningTarget =>
+      SrsMiningTarget.fromWire(prefsRepo.srsMiningTarget);
   Future<void> setSrsMiningTarget(SrsMiningTarget target) =>
       prefsRepo.setSrsMiningTarget(target.wire);
 
   /// 不叠本机作品会话的挖词目标（激活配置的值）：替别的设备 / 浏览器扩展 / 游戏串流接收端
   /// 制卡（`hostMiningAnkiRepositoryProvider`）用——主机此刻打开着哪本书与对端无关。
   SrsMiningTarget get hostSrsMiningTarget {
-    final PreferencesRepository? prefs = _prefsRepo;
-    if (prefs == null) return SrsMiningTarget.anki;
+    final PreferencesRepository prefs = prefsRepo;
     return SrsMiningTarget.fromWire(
       prefs.withoutWorkScope(() => prefs.srsMiningTarget),
     );
   }
 
-  // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）。可空读同上：装饰链每次制卡
-  // 现读它，prefs 未装配时按关（同步写入，现状）。
-  bool get srsMiningBackground => _prefsRepo?.srsMiningBackground ?? false;
+  // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）：装饰链每次制卡现读它。
+  bool get srsMiningBackground => prefsRepo.srsMiningBackground;
   Future<void> setSrsMiningBackground(bool value) =>
       prefsRepo.setSrsMiningBackground(value: value);
 
   // 旧首页可选面板显示档（只读，透传 prefsRepo）：首页小组件网格迁移首个布局时读
-  // （[migrateHomeWidgetLayout]），不再写。可空读：prefs 未装配 = 全部 auto。
+  // （[migrateHomeWidgetLayout]），不再写。
   Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
-      decodeHomeDashboardPanelModes(_prefsRepo?.homeDashboardPanels ?? '');
+      decodeHomeDashboardPanelModes(prefsRepo.homeDashboardPanels);
 
-  // 首页小组件网格的两份布局（透传 prefsRepo）。可空读：prefs 未装配 = 都没编辑过。
+  // 首页小组件网格的两份布局（透传 prefsRepo）。
   HomeWidgetLayout get homeWidgetLayout =>
-      decodeHomeWidgetLayout(_prefsRepo?.homeWidgetLayout ?? '');
+      decodeHomeWidgetLayout(prefsRepo.homeWidgetLayout);
   Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) =>
       prefsRepo.setHomeWidgetLayout(encodeHomeWidgetLayout(layout));
 
-  // 复习卡片浏览器的保存视图（JSON，透传 prefsRepo）。可空读：prefs 未装配 = 没有。
-  String get srsBrowseSavedViews => _prefsRepo?.srsBrowseSavedViews ?? '';
+  // 复习卡片浏览器的保存视图（JSON，透传 prefsRepo）。
+  String get srsBrowseSavedViews => prefsRepo.srsBrowseSavedViews;
   Future<void> setSrsBrowseSavedViews(String json) =>
       prefsRepo.setSrsBrowseSavedViews(json);
 
-  // 复习卡片浏览器表格选的列（透传 prefsRepo）。可空读：prefs 未装配 = 默认列。
-  String get srsBrowseTableColumns => _prefsRepo?.srsBrowseTableColumns ?? '';
+  // 复习卡片浏览器表格选的列（透传 prefsRepo）。
+  String get srsBrowseTableColumns => prefsRepo.srsBrowseTableColumns;
   Future<void> setSrsBrowseTableColumns(String columns) =>
       prefsRepo.setSrsBrowseTableColumns(columns);
 
-  // 复习卡面外观（透传 prefsRepo）。可空读：prefs 未装配 = 模板默认外观。
+  // 复习卡面外观（透传 prefsRepo）。
   // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
   // SrsCardAppearance.aggregateFrequency）。
   SrsCardAppearance get srsCardAppearance => SrsCardAppearance.decode(
-    _prefsRepo?.srsCardAppearance ?? '',
-  ).copyWith(aggregateFrequency: _prefsRepo?.harmonicFrequency ?? true);
+    prefsRepo.srsCardAppearance,
+  ).copyWith(aggregateFrequency: prefsRepo.harmonicFrequency);
   Future<void> setSrsCardAppearance(SrsCardAppearance appearance) =>
       prefsRepo.setSrsCardAppearance(appearance.encode());
 
-  // 复习页顶栏悬浮（透传 prefsRepo）。可空读：prefs 未装配 = 悬浮（默认）。
-  bool get srsReviewChromeFloating =>
-      _prefsRepo?.srsReviewChromeFloating ?? true;
+  // 复习页顶栏悬浮（透传 prefsRepo）。
+  bool get srsReviewChromeFloating => prefsRepo.srsReviewChromeFloating;
   Future<void> setSrsReviewChromeFloating(bool value) =>
       prefsRepo.setSrsReviewChromeFloating(value);
 
-  // 复习页评分栏只留「重来 / 良好」（透传 prefsRepo）。可空读：prefs 未装配 = 四按钮。
-  bool get srsReviewHideHardEasy => _prefsRepo?.srsReviewHideHardEasy ?? false;
+  // 复习页评分栏只留「重来 / 良好」（透传 prefsRepo）。
+  bool get srsReviewHideHardEasy => prefsRepo.srsReviewHideHardEasy;
   Future<void> setSrsReviewHideHardEasy(bool value) =>
       prefsRepo.setSrsReviewHideHardEasy(value);
-  // 复习页布局（透传 prefsRepo）。可空读：prefs 未装配 = 无底部重播键、显示间隔。
+  // 复习页布局（透传 prefsRepo）。
   SrsReviewReplayButton get srsReviewReplayButton =>
-      SrsReviewReplayButton.fromWire(_prefsRepo?.srsReviewReplayButton);
+      SrsReviewReplayButton.fromWire(prefsRepo.srsReviewReplayButton);
   Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) =>
       prefsRepo.setSrsReviewReplayButton(value.wire);
-  // 复习页卡面手势映射（透传 prefsRepo）。可空读：prefs 未装配 / 值读不出 = 默认映射。
+  // 复习页卡面手势映射（透传 prefsRepo）。
   SrsReviewGestureMap get srsReviewGestures =>
-      SrsReviewGestureMap.decode(_prefsRepo?.srsReviewGestures ?? '');
+      SrsReviewGestureMap.decode(prefsRepo.srsReviewGestures);
   Future<void> setSrsReviewGestures(SrsReviewGestureMap value) =>
       prefsRepo.setSrsReviewGestures(value.encode());
-  // 复习卡面图片大小（透传 prefsRepo）。可空读：prefs 未装配 = 原样。
+  // 复习卡面图片大小（透传 prefsRepo）。
   SrsReviewImageSize get srsReviewImageSize =>
-      SrsReviewImageSize.fromWire(_prefsRepo?.srsReviewImageSize);
+      SrsReviewImageSize.fromWire(prefsRepo.srsReviewImageSize);
   Future<void> setSrsReviewImageSize(SrsReviewImageSize value) =>
       prefsRepo.setSrsReviewImageSize(value.wire);
-  bool get srsReviewShowIntervals => _prefsRepo?.srsReviewShowIntervals ?? true;
+  bool get srsReviewShowIntervals => prefsRepo.srsReviewShowIntervals;
   Future<void> setSrsReviewShowIntervals(bool value) =>
       prefsRepo.setSrsReviewShowIntervals(value);
-  bool get srsReviewShowCounts => _prefsRepo?.srsReviewShowCounts ?? true;
+  bool get srsReviewShowCounts => prefsRepo.srsReviewShowCounts;
   Future<void> setSrsReviewShowCounts(bool value) =>
       prefsRepo.setSrsReviewShowCounts(value);
-  bool get srsReviewInlineEdit => _prefsRepo?.srsReviewInlineEdit ?? false;
+  bool get srsReviewInlineEdit => prefsRepo.srsReviewInlineEdit;
   Future<void> setSrsReviewInlineEdit(bool value) =>
       prefsRepo.setSrsReviewInlineEdit(value);
-  double get srsReviewVolume => _prefsRepo?.srsReviewVolume ?? 1.0;
+  double get srsReviewVolume => prefsRepo.srsReviewVolume;
   Future<void> setSrsReviewVolume(double value) =>
       prefsRepo.setSrsReviewVolume(value);
-  double get srsReviewZoom => _prefsRepo?.srsReviewZoom ?? 1.0;
+  double get srsReviewZoom => prefsRepo.srsReviewZoom;
 
   /// 复习同步 v2 的文件夹存储位置（设备本地；透传 prefsRepo）。
   List<SrsFolderLocation> get srsFolderLocations =>
-      _prefsRepo?.srsFolderLocations ?? const <SrsFolderLocation>[];
+      prefsRepo.srsFolderLocations;
   Future<void> setSrsFolderLocations(List<SrsFolderLocation> value) =>
       prefsRepo.setSrsFolderLocations(value);
 
@@ -14148,42 +14137,34 @@ class AppModel
 
   /// 移除了、复习内核还没忘掉的位置身份（同步调度器逐个 `location_forget`）。
   Set<String> get srsPendingLocationForgets =>
-      _prefsRepo?.srsPendingLocationForgets ?? const <String>{};
+      prefsRepo.srsPendingLocationForgets;
   Future<void> markSrsLocationForgotten(String locationId) =>
       prefsRepo.markSrsLocationForgotten(locationId);
 
   /// 复习同步 v2 里这台设备关掉的通道位置（设备本地；透传 prefsRepo）。
-  Set<String> get srsDisabledLocations =>
-      _prefsRepo?.srsDisabledLocations ?? const <String>{};
+  Set<String> get srsDisabledLocations => prefsRepo.srsDisabledLocations;
   Future<void> setSrsLocationEnabled(String locationId, bool enabled) =>
       prefsRepo.setSrsLocationEnabled(locationId, enabled);
 
   /// 复习同步 v2 各存储位置的加密密钥（设备本地凭据；透传 prefsRepo）。
-  Map<String, SrsLocationKey> get srsLocationKeys =>
-      _prefsRepo?.srsLocationKeys ?? const <String, SrsLocationKey>{};
+  Map<String, SrsLocationKey> get srsLocationKeys => prefsRepo.srsLocationKeys;
   Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) =>
       prefsRepo.setSrsLocationKey(locationId, key);
 
-  /// 首次同步 v2 是否已确认（设备本地；prefs 未装配时按未确认，不同步）。
-  bool get srsSync2MergeConfirmed =>
-      _prefsRepo?.srsSync2MergeConfirmed ?? false;
+  /// 首次同步 v2 是否已确认（设备本地）。
+  bool get srsSync2MergeConfirmed => prefsRepo.srsSync2MergeConfirmed;
   Future<void> setSrsSync2MergeConfirmed(bool value) =>
       prefsRepo.setSrsSync2MergeConfirmed(value);
   Future<void> setSrsReviewZoom(double value) =>
       prefsRepo.setSrsReviewZoom(value);
 
   // 挖词目标 = Fushi 复习时的落地位置（牌组 / 笔记类型 / 非内置类型的字段映射）。
-  // 同样可空读：prefs 未装配 = 默认牌组 + Fushi 卡片。
-  SrsMiningDestination get srsMiningDestination {
-    final PreferencesRepository? prefs = _prefsRepo;
-    if (prefs == null) return const SrsMiningDestination();
-    return srsMiningDestinationIn(prefs);
-  }
+  SrsMiningDestination get srsMiningDestination =>
+      srsMiningDestinationIn(prefsRepo);
 
   /// 不叠本机作品会话的复习制卡落点（激活配置的值），与 [hostSrsMiningTarget] 同一用途。
   SrsMiningDestination get hostSrsMiningDestination {
-    final PreferencesRepository? prefs = _prefsRepo;
-    if (prefs == null) return const SrsMiningDestination();
+    final PreferencesRepository prefs = prefsRepo;
     return prefs.withoutWorkScope(() => srsMiningDestinationIn(prefs));
   }
 
@@ -14373,9 +14354,15 @@ class AppModel
   Future<void> setMineNoticeDuplicate(bool value) =>
       prefsRepo.setMineNoticeDuplicate(value);
 
-  /// [FushiToast.mineNoticeFilter] 的接线：偏好还没载入（启动最早期）时一律弹。
+  /// 「制卡提示」开关：[status] 这一类结果要不要提示。没装载就读抛。
   bool mineNoticeShown(MineToastStatus status) =>
-      _prefsRepo?.mineNoticeShown(status) ?? true;
+      prefsRepo.mineNoticeShown(status);
+
+  /// [FushiToast.mineNoticeFilter] 的唯一接线（主进程与弹窗进程都装它）。entry point 在
+  /// 偏好装载前就装上，装载前没有用户开关可问：显式按 [isPreferencesReady] 判，一律提示
+  /// （存量行为）。
+  bool mineNoticeFilter(MineToastStatus status) =>
+      !isPreferencesReady || mineNoticeShown(status);
   void toggleCompactGlossaries() => prefsRepo.toggleCompactGlossaries();
   bool get dictionaryUnifiedStyle => prefsRepo.dictionaryUnifiedStyle;
   void toggleDictionaryUnifiedStyle() =>
@@ -14577,26 +14564,20 @@ class AppModel
       prefsRepo.setWidgetPrivacyHideProfile(value);
 
   /// v92 阅读空闲门（分钟 / Duration 两种形态；阅读器建 StudyClock 时取后者）。
-  /// 偏好层未就绪（精简初始化路径 / 测试 harness）时回落默认 10 分钟——阅读器
-  /// 建时钟绝不能因为一个可选偏好没加载而整页崩掉。
-  int get readingIdleTimeoutMinutes =>
-      _prefsRepo?.readingIdleTimeoutMinutes ??
-      kDefaultReadingIdleTimeout.inMinutes;
+  int get readingIdleTimeoutMinutes => prefsRepo.readingIdleTimeoutMinutes;
   Duration get readingIdleTimeout =>
       Duration(minutes: readingIdleTimeoutMinutes);
   Future<void> setReadingIdleTimeoutMinutes(int value) =>
       prefsRepo.setReadingIdleTimeoutMinutes(value);
 
-  /// 小说阅读器阅读计时的开始方式。偏好层未就绪（精简初始化 / 测试 harness）时
-  /// 回落默认「打开即开始」，与改造前行为一致。
+  /// 小说阅读器阅读计时的开始方式。
   ReaderStudyClockStartMode get readerStudyClockStartMode =>
-      _prefsRepo?.readerStudyClockStartMode ??
-      kDefaultReaderStudyClockStartMode;
+      prefsRepo.readerStudyClockStartMode;
   Future<void> setReaderStudyClockStartMode(ReaderStudyClockStartMode mode) =>
       prefsRepo.setReaderStudyClockStartMode(mode);
 
-  /// 统计「今日」重置时刻（整点）。偏好层未就绪时回落 0（本地午夜）。
-  int get statDayResetHour => _prefsRepo?.statDayResetHour ?? 0;
+  /// 统计「今日」重置时刻（整点）。
+  int get statDayResetHour => prefsRepo.statDayResetHour;
   Future<void> setStatDayResetHour(int value) =>
       prefsRepo.setStatDayResetHour(value);
 
@@ -14714,8 +14695,8 @@ class AppModel
   static String _srsDayRolloverSeenKey(String profileUid) =>
       '$kSrsDayRolloverSeenPrefKeyPrefix$profileUid';
 
-  /// 一周从星期几开始（[DateTime.weekday]，缺省周一）。偏好层未就绪时回落周一。
-  int get statWeekStart => _prefsRepo?.statWeekStart ?? DateTime.monday;
+  /// 一周从星期几开始（[DateTime.weekday]，缺省周一）。
+  int get statWeekStart => prefsRepo.statWeekStart;
   Future<void> setStatWeekStart(int day) => prefsRepo.setStatWeekStart(day);
 
   /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
@@ -16632,58 +16613,45 @@ class AppModel
   Future<void> setMangaTapZonePaging(bool value) =>
       prefsRepo.setMangaTapZonePaging(value);
 
-  bool get mangaPanelNavigation =>
-      _prefsRepo?.mangaPanelNavigation ?? kMangaPanelNavigationDefault;
+  bool get mangaPanelNavigation => prefsRepo.mangaPanelNavigation;
   Future<void> setMangaPanelNavigation(bool value) =>
       prefsRepo.setMangaPanelNavigation(value);
 
   bool get mangaPanelNavigationEnabled => mangaPanelNavigation;
 
-  /// 一键制卡默认裁到所在分镜。弹窗 / 悬浮词典 entry point 不经 `initialise()`，
-  /// `_prefsRepo` 可能为空，回落到同一个默认值常量。
-  bool get mangaMiningCropToPanel =>
-      _prefsRepo?.mangaMiningCropToPanel ?? kMangaMiningCropToPanelDefault;
+  /// 一键制卡默认裁到所在分镜。
+  bool get mangaMiningCropToPanel => prefsRepo.mangaMiningCropToPanel;
   Future<void> setMangaMiningCropToPanel(bool value) =>
       prefsRepo.setMangaMiningCropToPanel(value);
   Future<void> setMangaPanelNavigationEnabled(bool value) =>
       setMangaPanelNavigation(value);
 
-  // 下面四个在漫画页 build 路径上被读（`_loadLocalPayload`），而弹窗词典与悬浮查词
-  // 是不经 `initialise()` 的 entry point，那里 `_prefsRepo` 恒 null——裸 `prefsRepo`
-  // （即 `_prefsRepo!`）会让整页 build 抛。与 `moduleEnabled` / `mineToServerEnabled`
-  // 同律：偏好未就绪时回落到与 repo 侧逐字一致的默认值。
-  String get mangaTapZoneLayout =>
-      _prefsRepo?.mangaTapZoneLayout ?? kMangaTapZoneLayoutDefault;
+  String get mangaTapZoneLayout => prefsRepo.mangaTapZoneLayout;
   Future<void> setMangaTapZoneLayout(String value) =>
       prefsRepo.setMangaTapZoneLayout(value);
 
-  String get mangaBackground =>
-      _prefsRepo?.mangaBackground ?? kMangaBackgroundDefault;
+  String get mangaBackground => prefsRepo.mangaBackground;
   Future<void> setMangaBackground(String value) =>
       prefsRepo.setMangaBackground(value);
 
-  int get mangaSpreadOffset =>
-      _prefsRepo?.mangaSpreadOffset ?? kMangaSpreadOffsetDefault;
+  int get mangaSpreadOffset => prefsRepo.mangaSpreadOffset;
   Future<void> setMangaSpreadOffset(int value) =>
       prefsRepo.setMangaSpreadOffset(value);
 
-  bool get mangaWidePageSolo =>
-      _prefsRepo?.mangaWidePageSolo ?? kMangaWidePageSoloDefault;
+  bool get mangaWidePageSolo => prefsRepo.mangaWidePageSolo;
   Future<void> setMangaWidePageSolo(bool value) =>
       prefsRepo.setMangaWidePageSolo(value);
 
-  String get mangaResumeTarget =>
-      _prefsRepo?.mangaResumeTarget ?? kMangaResumeTargetDefault;
+  String get mangaResumeTarget => prefsRepo.mangaResumeTarget;
   Future<void> setMangaResumeTarget(String value) =>
       prefsRepo.setMangaResumeTarget(value);
 
-  bool get mangaChapterListNewestFirst =>
-      _prefsRepo?.mangaChapterListNewestFirst ?? true;
+  bool get mangaChapterListNewestFirst => prefsRepo.mangaChapterListNewestFirst;
   Future<void> setMangaChapterListNewestFirst(bool value) =>
       prefsRepo.setMangaChapterListNewestFirst(value);
 
   MangaReaderPreferences get mangaReaderPreferences =>
-      _prefsRepo?.mangaReaderPreferences ?? const MangaReaderPreferences();
+      prefsRepo.mangaReaderPreferences;
 
   Future<void> setMangaReaderPreferences(MangaReaderPreferences value) =>
       prefsRepo.setMangaReaderPreferences(value);

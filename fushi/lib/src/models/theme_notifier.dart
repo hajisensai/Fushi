@@ -8,7 +8,8 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoRouteTransitionMixin;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -1208,7 +1209,7 @@ class ThemeNotifier extends ChangeNotifier {
     return dir;
   }
 
-  /// 在 [loadFromPrefsSnapshot] 之前交给本实例已解析好的背景图目录
+  /// 在 [onPreferencesLoaded] 之前交给本实例已解析好的背景图目录
   /// （[pageBackdropImageDirectory] 的结果），冷启动第一帧就能把偏好里的文件名拼成
   /// 路径，不先闪一下默认背景。不给也行：载入后异步解析、重发布。
   void usePageBackdropImageDirectory(Directory dir) {
@@ -2071,14 +2072,10 @@ class ThemeNotifier extends ChangeNotifier {
     }
   }
 
-  /// 把几行现成的偏好并进连接的缓存（[PrefsCore.seedRows]：没提到的键不动），再跑载入期
-  /// 的归一。只喂几行固定偏好的宿主（测试）用；app 启动时偏好已经装载，走
-  /// [onPreferencesLoaded]。
-  void loadFromPrefsSnapshot(Map<String, String> snapshot) {
-    _ensureWritable('loadFromPrefsSnapshot');
-    _core.seedRows(snapshot);
-    onPreferencesLoaded();
-  }
+  /// 测试夹具取本实例的偏好缓存用（`test/helpers/theme_fixture.dart` 的
+  /// `loadFromPrefsSnapshot` 经它喂几行固定偏好）。生产代码一律经装载过的连接缓存读写。
+  @visibleForTesting
+  PrefsCore get prefsCoreForTesting => _core;
 
   /// 偏好装载完成后的载入期归一（同步）：重推取色输入、隐藏设计系统值归一、库页布局出厂值
   /// 判定。落盘是 fire-and-forget，各自带错误处理。
@@ -3324,7 +3321,7 @@ class ThemeNotifier extends ChangeNotifier {
     };
     // 只读配置视图：迁移结果只留在本视图内存里，绝不写进 live 偏好（那是别的配置的值）。
     if (_readOnlyView) {
-      _core.seedRows(migrated);
+      _core.mergeIntoFixed(migrated);
       return;
     }
     // 迁移的输入是作品会话里那份配置的旧扁平键时，结果也写回那份配置（同步进会话内存，

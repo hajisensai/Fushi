@@ -15,6 +15,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2382：移动端打开导航抽屉不再 autofocus 书内搜索框——软键盘一顶起来就把
 /// 抽屉里本来是主角的章节目录压掉半屏，用户得先收键盘才能点章节。桌面端（有物理

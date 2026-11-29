@@ -118,15 +118,21 @@ abstract class MediaSource {
   @protected
   FushiDatabase? get sharedDatabase => _sharedDb;
 
-  /// 没接数据库时（纯逻辑测试）各来源共用的进程内偏好。
-  static final PrefsCore _detachedPrefs = PrefsCore.memory();
-
   /// 来源偏好的唯一缓存：共享连接的 [PrefsCore]（已叠作品级配置会话）。来源自己不存任何
   /// 副本——本类只是它上面 `src:<uniqueKey>:` 命名空间的视图，所以切 Profile、别的进程
   /// 改过、作品会话进出之后不存在「来源缓存还没刷新」这一态。
+  ///
+  /// 没接数据库（[setDatabase] 之前、[clearDatabase] 之后）就读写直接抛，与
+  /// `PrefsCore` 没装载就读同口径：没有「落到进程内存、读默认值、写不落库」的回退分支。
+  /// 测试显式 [setDatabase] 一个内存库。
   static PrefsCore get _prefs {
     final FushiDatabase? db = _sharedDb;
-    return db == null ? _detachedPrefs : appPrefsCore(db);
+    if (db == null) {
+      throw StateError(
+        'MediaSource 偏好在接数据库之前被读写：先 MediaSource.setDatabase(db)',
+      );
+    }
+    return appPrefsCore(db);
   }
 
   /// 整表重读共享偏好缓存（绕过连接的偏好写入口、直接改了 `preferences` 行之后用）。

@@ -19,6 +19,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 设置页深滚动被拉回的回归测试（用户报「设置页往下滑会自动跳到上面，得再滑一下」）。
 ///

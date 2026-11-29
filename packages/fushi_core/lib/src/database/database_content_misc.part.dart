@@ -1166,19 +1166,19 @@ mixin _FushiDbContentMisc
     final Set<String> wholeKeys = <String>{
       for (final String uid in bookUids) videoWatchCoveragePrefKey(uid),
     };
+    final FushiDatabase self = this as FushiDatabase;
+    // 读写都经偏好入口（按前缀读、状态行删除进提交报告）。
     final List<String> episodeKeys = <String>[
-      for (final PreferenceRow row in await (select(
-        preferences,
-      )..where((t) => t.key.like('$kVideoWatchCoveragePrefPrefix%#ep%'))).get())
+      for (final PreferenceRow row in await self.getPrefRowsByPrefix(
+        kVideoWatchCoveragePrefPrefix,
+      ))
         if (_isEpisodeKeyOf(row.key, wholeKeys)) row.key,
     ];
     for (final List<String> chunk in _chunkForSqlVariables<String>(<String>[
       ...wholeKeys,
       ...episodeKeys,
     ], _kVideoDeleteChunkSize)) {
-      await (this as FushiDatabase).writePrefRowsDirect(<String, String?>{
-        for (final String key in chunk) key: null,
-      }, () => (delete(preferences)..where((t) => t.key.isIn(chunk))).go());
+      await self.deletePrefStateRows(chunk);
     }
   }
 
@@ -1340,10 +1340,15 @@ mixin _FushiDbContentMisc
   Future<void> clearAllVideoStatistics() => transaction(() async {
     final int profileId = await resolveActiveProfileId();
     await clearStudySegments(kActivityMediaVideo, profileId: profileId);
-    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清。
-    await (delete(
-      preferences,
-    )..where((t) => t.key.like('$kVideoWatchCoveragePrefPrefix%'))).go();
+    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清。经偏好入口删（进提交报告），
+    // 不在活连接上不报告地删行——那会让连接的偏好缓存留着已删的覆盖并集。
+    final FushiDatabase self = this as FushiDatabase;
+    final List<PreferenceRow> coverage = await self.getPrefRowsByPrefix(
+      kVideoWatchCoveragePrefPrefix,
+    );
+    await self.deletePrefStateRows(<String>[
+      for (final PreferenceRow row in coverage) row.key,
+    ]);
     if (!await legacyStatsVisibleTo(profileId)) return;
     await delete(videoWatchStatistics).go();
     await delete(videoHourlyLogs).go();

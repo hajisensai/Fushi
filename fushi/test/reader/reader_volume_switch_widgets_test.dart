@@ -24,6 +24,7 @@ import 'package:fushi_engine/epub/epub_book.dart'
     show EpubBook, EpubChapter, EpubImageRef;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2521：章节列表与插图画廊的「同合集卷」切换。
 ///

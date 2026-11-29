@@ -22,6 +22,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(this._config) : super(testPlatformServices());

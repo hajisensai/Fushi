@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // BUG-1858 守卫：设置页里**只有一条**输入框宽度规则——与普通设置行共用同一条
 // 16px 左右基线，正文吃满剩下的宽度。

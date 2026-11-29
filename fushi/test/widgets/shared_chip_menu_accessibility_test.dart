@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, PrefCodec;
+import '../helpers/theme_fixture.dart';
 
 Future<void> _pumpChip(
   WidgetTester tester,

@@ -19,6 +19,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2485：在线服务 → 「Jellyfin · Emby」行点开后渲染的是整页「在线服务」而不是
 /// Jellyfin 配置页。根因：`_JellyfinSettingsLink._open` 用 `SettingsDetailPage(

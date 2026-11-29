@@ -236,12 +236,10 @@ class AppExtensionProfileApi implements ExtensionProfileApi {
         .listen((_) => _invalidate());
     // 激活配置 id 存在 preferences（`active_profile_id`）里：任何偏好写入都让解析依据重读
     // （只是三条小查询）；视图缓存则只标脏、核对后才作废。
-    _prefsInvalidation = db
-        .tableUpdates(TableUpdateQuery.onTable(db.preferences))
-        .listen((_) {
-          _prefsDirty = true;
-          _scopeBasis = null;
-        });
+    _prefsInvalidation = db.watchPrefRowsChanged().listen((_) {
+      _prefsDirty = true;
+      _scopeBasis = null;
+    });
     _scopeInvalidation = db
         .tableUpdates(
           TableUpdateQuery.onAllTables(

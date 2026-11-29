@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 页级「恢复本页默认」：普通 schema 设置行不再有「改过默认值」圆点与行尾撤销钮，
 /// 改由详情页页头溢出菜单统一恢复；判据只有 settingsResetSpecFor 一份。

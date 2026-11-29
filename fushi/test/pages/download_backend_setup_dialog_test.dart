@@ -16,6 +16,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 下载后端的**呈现顺序**与**配置引导**。
 ///

@@ -77,7 +77,7 @@ class HomeProfileChip extends StatefulWidget {
 class _HomeProfileChipState extends State<HomeProfileChip> {
   List<ProfileRow> _profiles = const <ProfileRow>[];
   int _activeId = -1;
-  StreamSubscription<Set<TableUpdate>>? _changes;
+  List<StreamSubscription<void>> _changes = <StreamSubscription<void>>[];
 
   /// 读取代次：写入通知可能连发，只认最后一次发起的读取。
   int _generation = 0;
@@ -92,29 +92,32 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
   void didUpdateWidget(HomeProfileChip oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.database, widget.database)) {
-      unawaited(_changes?.cancel());
+      _cancelChanges();
       _listen();
     }
   }
 
   void _listen() {
     final FushiDatabase db = widget.database;
-    _changes = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_load()));
+    void reload(Object? _) => unawaited(_load());
+    // 激活配置 id 在偏好里：偏好表的变化信号只经偏好入口取。
+    _changes = <StreamSubscription<void>>[
+      db.tableUpdates(TableUpdateQuery.onTable(db.profiles)).listen(reload),
+      db.watchPrefRowsChanged().listen(reload),
+    ];
     unawaited(_load());
+  }
+
+  void _cancelChanges() {
+    for (final StreamSubscription<void> sub in _changes) {
+      unawaited(sub.cancel());
+    }
+    _changes = <StreamSubscription<void>>[];
   }
 
   @override
   void dispose() {
-    unawaited(_changes?.cancel());
+    _cancelChanges();
     super.dispose();
   }
 

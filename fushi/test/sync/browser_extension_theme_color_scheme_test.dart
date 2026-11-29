@@ -14,6 +14,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =

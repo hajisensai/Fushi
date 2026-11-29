@@ -1453,12 +1453,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   // 住这一层而不是 _FushiDbStatistics：删除原语在 _FushiDbContentMisc、写入 /
   // 读取在 _FushiDbStatistics，mixin 只能向下看，公共解析点必须在两者之下。
 
-  Future<String?> _prefValueOf(String key) async {
-    final PreferenceRow? row = await (select(
-      preferences,
-    )..where((t) => t.key.equals(key))).getSingleOrNull();
-    return row?.value;
-  }
+  /// 按行现读经偏好入口（[FushiDatabase.getPref]）。
+  Future<String?> _prefValueOf(String key) =>
+      (this as FushiDatabase).getPref(key);
 
   /// 当前激活的 Profile id（统计分区键的**唯一**解析点）。
   ///

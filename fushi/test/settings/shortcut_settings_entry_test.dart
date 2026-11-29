@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// TODO-180：快捷键是全局输入配置，不属于阅读设置；入口必须位于「通用 › 键盘与
 /// 手柄」，并且不能再出现在书内 reading controls / ReaderGroup.behavior。

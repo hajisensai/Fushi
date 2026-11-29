@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
@@ -17,10 +18,12 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/test_platform_services.dart';
 
 /// 偏好只有一份进程内缓存、「整体换了一份」只有一个事件（架构重构 F2 / F4）。
 ///
@@ -31,8 +34,10 @@ import '../helpers/source_guard.dart';
 ///
 /// * 行为：切一次配置只发一个事件，四个视图与登记的镜像全部跟上（含阅读器的字体目录、
 ///   `AppModel` 承载的每一份镜像）；没装载就读直接抛；
-/// * 源码：`lib/` 与各包里长不出第二份整表副本（按**装载路径**钉：整表读入口、视图类里的
-///   Map 字段）、不报告的 `preferences` 直写、绕开叠加层的读写、手写刷新名单。
+/// * 源码：视图类里长不出可以当副本用的 Map 字段、绕开叠加层的读写、手写刷新名单。
+///   `preferences` 表本身（整表读入、不报告的直写、表变化订阅、`seedRows`）只经偏好入口，
+///   由 lint `fushi_preferences_via_prefs_core` 按解析出的表访问器 / SQL 表名钉住
+///   （`packages/fushi_lints/lib/src/ledger/preferences_via_prefs_core.dart`）。
 ///
 /// Tests run with CWD = `fushi/`.
 Iterable<File> _dartFiles(String root) => Directory(root)
@@ -223,6 +228,31 @@ void main() {
       expect(reader.fontSize, 28);
     });
 
+    test('AppModel 的「偏好可读」只有一个判据：只收已装载的仓库，没装载就读抛', () async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final AppModel app = AppModel(testPlatformServices());
+      // 没装载：门关着，读直接抛（不是默认值）。
+      expect(app.isPreferencesReady, isFalse);
+      expect(app.prefsCoreOrNull, isNull);
+      expect(() => app.prefsRepo, throwsStateError);
+      expect(() => app.statDayResetHour, throwsStateError);
+      expect(() => app.mineToServerEnabled, throwsStateError);
+      // 装载前的显式判法只在消费方：制卡提示一律弹。
+      expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
+      // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
+      final PreferencesRepository cold = PreferencesRepository(db);
+      expect(() => app.wirePreferencesForTesting(cold), throwsStateError);
+      expect(app.isPreferencesReady, isFalse);
+      await cold.loadFromDb();
+      app.wirePreferencesForTesting(cold);
+      expect(app.isPreferencesReady, isTrue);
+      expect(identical(app.prefsCoreOrNull, cold.core), isTrue);
+      expect(app.statDayResetHour, 0);
+    });
+
     test('AppModel 承载的镜像：登记表里每一份都按自己的来源重放，派生状态跟着换', () async {
       final PreferencesRepository repo = PreferencesRepository(db);
       addTearDown(repo.dispose);
@@ -410,51 +440,6 @@ void main() {
       }
     });
 
-    test('整表读入口只剩名单内的一次性消费方（app + 全部包，只减不增）', () {
-      // 装载一份副本必须先把整表读进来：钉住所有整表读入口（getAllPrefs / getAllPrefRows /
-      // select(preferences) / 裸 SQL 的 FROM preferences）。名单上的都不是缓存：快照 / 备份 /
-      // 迁移 / 同步 / 事务内比较 / 按行现读，读完即用。新增一处先想清楚是不是该读 PrefsCore。
-      final Map<String, int> actual = _scan(
-        RegExp(
-          r'getAllPrefs\(|getAllPrefRows\(|select\(\s*(?:\w+\.)*preferences\s*\)|'
-          r'\bFROM\s+preferences\b',
-          caseSensitive: false,
-        ),
-      );
-      _expectOnlyShrinks(
-        actual,
-        _kPreferenceTableReads,
-        what: '读 preferences 表',
-        hint:
-            '偏好读 PrefsCore（appPrefsCore(db) / prefsRepo / prefProvider），不要自己扫表',
-      );
-    });
-
-    test('preferences 行的直写只剩名单内的迁移 / 备份代码（只减不增）', () {
-      // 活连接上不经写入口改 preferences 行 = 缓存里留一份过期的行。活连接上的写只有三条
-      // 路：setPref 系入口、状态行入口（putPrefStateRow / deletePrefStateRows）、库内的
-      // writePrefRowsDirect——都会进提交报告。名单上剩下的是：连接自己的写入口实现、迁移期
-      // （缓存还没装载）、另开的库文件（备份 / 恢复 / 合并导入 / 迁移导入，完事重启或发
-      // 快照替换事件）。
-      final Map<String, int> actual = _scan(
-        RegExp(
-          r'INSERT\s+(?:OR\s+\w+\s+)?INTO\s+preferences\b|'
-          r'\bUPDATE\s+(?:OR\s+\w+\s+)?preferences\b|'
-          r'DELETE\s+FROM\s+preferences\b|'
-          r'\b(?:into|update|delete)\(\s*(?:\w+\.)*preferences\s*\)',
-          caseSensitive: false,
-        ),
-      );
-      _expectOnlyShrinks(
-        actual,
-        _kPreferenceRowDirectWrites,
-        what: '直写 preferences 行',
-        hint:
-            '用 db.setPref / setPrefs / deletePref；不是用户设置的状态行用 '
-            'db.putPrefStateRow / deletePrefStateRows；库内批量语句包进 writePrefRowsDirect',
-      );
-    });
-
     test('AppModel 承载的镜像登记齐全：登记表与期望名单逐项相同', () {
       // 删掉一份镜像（= 切 Profile / 弹窗热复用后那份状态不再跟上）必须同时改这里，
       // 不会悄悄发生。新增一份：加枚举值 + AppModel._prefMirrorApply 的分支 + 这里一行。
@@ -628,79 +613,6 @@ Map<String, int> _scan(RegExp pattern) {
   }
   return hits;
 }
-
-/// [actual] 逐文件不得超过 [pinned]（新增 = 红），[pinned] 也不得高于现状（迁走了就调低）。
-void _expectOnlyShrinks(
-  Map<String, int> actual,
-  Map<String, int> pinned, {
-  required String what,
-  required String hint,
-}) {
-  expect(
-    <String>[
-      for (final MapEntry<String, int> e in actual.entries)
-        if (e.value > (pinned[e.key] ?? 0))
-          '${e.key}: ${e.value} > ${pinned[e.key] ?? 0}',
-    ],
-    isEmpty,
-    reason: '新增了$what的代码：$hint',
-  );
-  expect(
-    <String>[
-      for (final MapEntry<String, int> e in pinned.entries)
-        if ((actual[e.key] ?? 0) < e.value)
-          '${e.key}: ${actual[e.key] ?? 0} < ${e.value}',
-    ],
-    isEmpty,
-    reason: '$what的代码少了：把名单里的数字同步调低 / 删行（只减不增）',
-  );
-}
-
-/// 读 `preferences` 表的全部入口（文件 → 处数，只减不增）。
-const Map<String, int> _kPreferenceTableReads = <String, int>{
-  '../packages/fushi_core/lib/src/database/database.dart': 2,
-  '../packages/fushi_core/lib/src/database/database_favorite_sentences.part.dart':
-      2,
-  '../packages/fushi_core/lib/src/database/database_music_identity.part.dart':
-      1,
-  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart': 9,
-  '../packages/fushi_core/lib/src/database/database_statistics.part.dart': 1,
-  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
-      1,
-  '../packages/fushi_engine/lib/sync/local_library_host_service/sync_state.part.dart':
-      1,
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart':
-      1,
-  'lib/src/migration/migration_importer.dart': 1,
-  'lib/src/models/theme_notifier.dart': 2,
-  'lib/src/profile/extension_profile_adapter.dart': 1,
-  'lib/src/profile/profile_repository.dart': 3,
-  'lib/src/storage/data_root_migrator.dart': 1,
-  'lib/src/sync/backup_merge_engine.dart': 3,
-  'lib/src/sync/backup_service.dart': 7,
-  'lib/src/sync/backup_service/path_rebase.part.dart': 2,
-  'lib/src/sync/backup_service/restore.part.dart': 5,
-  'lib/src/sync/settings_sync.dart': 1,
-  'lib/src/sync/sync_orchestrator/audiobooks.part.dart': 1,
-  'lib/src/sync/sync_orchestrator/videos.part.dart': 1,
-  'lib/src/sync/sync_repository.dart': 3,
-};
-
-/// 不经写入口直写 `preferences` 行的代码（文件 → 处数，只减不增）。
-const Map<String, int> _kPreferenceRowDirectWrites = <String, int>{
-  '../packages/fushi_core/lib/src/database/database.dart': 3,
-  '../packages/fushi_core/lib/src/database/database_content_misc.part.dart': 1,
-  '../packages/fushi_core/lib/src/database/database_favorite_sentences.part.dart':
-      1,
-  '../packages/fushi_core/lib/src/database/database_music_identity.part.dart':
-      1,
-  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart': 10,
-  '../packages/fushi_core/lib/src/database/database_statistics.part.dart': 1,
-  'lib/src/migration/migration_importer.dart': 2,
-  'lib/src/sync/backup_merge_engine.dart': 6,
-  'lib/src/sync/backup_service.dart': 6,
-  'lib/src/sync/backup_service/restore.part.dart': 4,
-};
 
 /// `lib/` 里不带 select 的 `ref.watch(appProvider)`：F3 逐页迁移的**待迁清单**（文件 → 处数，
 /// 只减不增）。迁一处：读偏好改 `ref.watch(prefProvider(<PrefKey>))`，读别的状态改

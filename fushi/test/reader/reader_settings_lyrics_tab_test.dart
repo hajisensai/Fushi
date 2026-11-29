@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/glass_unwrap.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 2026-10 阅读设置侧板：「歌词模式」专属分页——歌词模式下置首、按任务分三组、
 /// 版式与边距默认折叠，「当前行高亮色」开关真写穿偏好并触发实时样式更新。

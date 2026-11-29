@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // Guards TODO-1321 / BUG-610: in the reader in-book quick-settings pane the
 // schema-projected sub-pages (layout / reading-controls / lookup) are rendered

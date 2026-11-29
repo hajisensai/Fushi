@@ -10,12 +10,7 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
 const String kCollectionsSyncBaselineMsKey = 'sync_collections_baseline_ms';
 
-Future<String?> _readPref(FushiDatabase db, String key) async {
-  final PreferenceRow? row = await (db.select(
-    db.preferences,
-  )..where(($PreferencesTable t) => t.key.equals(key))).getSingleOrNull();
-  return row?.value;
-}
+Future<String?> _readPref(FushiDatabase db, String key) => db.getPref(key);
 
 /// 未分账的旧键作为回退（分账之前写下的基线）。0 = 从未同步过。
 Future<int> readCollectionsSyncBaselineMs(

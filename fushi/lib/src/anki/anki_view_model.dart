@@ -757,8 +757,12 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
   final BaseAnkiRepository local = ref
       .watch(platformServicesProvider)
       .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore());
+  // 本 provider 在偏好装载前也会构建（texthooker / 游戏健康卡等，BUG-1007）：装载前没有
+  // 「制卡到服务端」可问，显式按本地制卡建；装载完 appProvider 通知、这里重建。
   final bool mineToServer = ref.watch(
-    appProvider.select((AppModel m) => m.mineToServerEnabled),
+    appProvider.select(
+      (AppModel m) => m.isPreferencesReady && m.mineToServerEnabled,
+    ),
   );
   if (!mineToServer) {
     // 反馈 JAEwvc6Lmr：离线已制卡缓存包在本机后端最里层——待发队列补发、自动重排

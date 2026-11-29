@@ -15,6 +15,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/theme_fixture.dart';
 
 /// BUG-5081：书内导航「收藏」行的「改颜色」入口——展开五个色点，点一个就把
 /// (收藏, 颜色) 交给页面落库，本行色条立即换成新颜色。

@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // TODO-1116/1119 / BUG-545 real render verification.
 //

@@ -185,6 +185,73 @@ mixin _FushiDbPrefsMedia
     return controller.stream;
   }
 
+  /// `preferences` 表任何一行被写的信号（不带数据，不比较值）。
+  ///
+  /// 表级订阅只在本入口里：消费方不直接对 `preferences` 订 [tableUpdates]（lint
+  /// `fushi_preferences_via_prefs_core` 按解析出的表访问器钉住）。要的是「这一个键 / 这一族
+  /// 键的值变了」就用 [watchPrefChanged] / [watchPrefsByPrefixChanged]，它们不会被别的偏好
+  /// 写入惊动；只有「任何偏好变了都要重算」的消费方（依据是整份生效偏好的缓存）用这里。
+  Stream<void> watchPrefRowsChanged() => tableUpdates(
+    TableUpdateQuery.onTable(preferences),
+  ).map((Set<TableUpdate> _) {});
+
+  /// 以 [prefix] 开头的这一族偏好（键集或值）变了就发一次（不带数据）。
+  ///
+  /// 订阅表级更新，比较这族键的快照，变了才发；别的偏好写入不发。首次查询只登记基线。
+  /// 查询在途时到达的通知合并成一次重查（高频写入不排长队）。同 [watchPrefChanged] 用
+  /// 手动 [StreamController] + [tableUpdates]，不用 drift keyed `.watch()`（BUG-834）。
+  /// 读失败（库已关闭等）作为错误事件交给订阅方。
+  Stream<void> watchPrefsByPrefixChanged(String prefix) {
+    late final StreamController<void> controller;
+    StreamSubscription<void>? updatesSub;
+    Map<String, String>? last;
+    bool running = false;
+    bool rerun = false;
+
+    bool sameRows(Map<String, String> a, Map<String, String> b) {
+      if (a.length != b.length) return false;
+      for (final MapEntry<String, String> e in a.entries) {
+        if (b[e.key] != e.value) return false;
+      }
+      return true;
+    }
+
+    Future<void> check() async {
+      if (running) {
+        rerun = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          rerun = false;
+          final Map<String, String> snapshot = await getPrefsByPrefix(prefix);
+          if (controller.isClosed) return;
+          final Map<String, String>? previous = last;
+          last = snapshot;
+          if (previous != null && !sameRows(previous, snapshot)) {
+            controller.add(null);
+          }
+        } while (rerun && !controller.isClosed);
+      } catch (error, stack) {
+        if (!controller.isClosed) controller.addError(error, stack);
+      } finally {
+        running = false;
+      }
+    }
+
+    controller = StreamController<void>(
+      onListen: () {
+        unawaited(check());
+        updatesSub = watchPrefRowsChanged().listen((_) => unawaited(check()));
+      },
+      onCancel: () async {
+        await updatesSub?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
   /// 一次取回全部以 [prefix] 开头的偏好（key → value）。
   ///
   /// 「每本一个键」的偏好族（有声书健康度覆盖等）在列表页要为每本各查一次

@@ -14,6 +14,7 @@ import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2545：导航「章节列表」一行都不标当前章。
 ///

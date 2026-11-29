@@ -301,7 +301,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ReaderPosition? _localPosition;
 
   /// 本地卷的库写入通知（[_watchLocalVolume]）；读取按代次只认最后一次。
-  StreamSubscription<Set<TableUpdate>>? _localVolumeChanges;
+  List<StreamSubscription<void>>? _localVolumeChanges;
   int _localVolumeGeneration = 0;
 
   /// 单本刮削资料（`item_scrape_meta` + `item_images`，没有就退到所属合集的作品
@@ -404,7 +404,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     _jobsWatchBookKey = null;
     unawaited(_ocrChangesWatch?.cancel());
     unawaited(_ocrEventsWatch?.cancel());
-    unawaited(_localVolumeChanges?.cancel());
+    for (final StreamSubscription<void> sub
+        in _localVolumeChanges ?? const <StreamSubscription<void>>[]) {
+      unawaited(sub.cancel());
+    }
     unawaited(_scrapeChanges?.cancel());
     _scroll.dispose();
     super.dispose();
@@ -3248,17 +3251,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchLocalVolume(String bookKey) {
     if (_localVolumeChanges != null) return;
     final FushiDatabase db = _appModel.database;
-    _localVolumeChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.epubBooks,
-              db.readerPositions,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_syncLocalVolume(bookKey)));
+    void sync(Object? _) => unawaited(_syncLocalVolume(bookKey));
+    _localVolumeChanges = <StreamSubscription<void>>[
+      db
+          .tableUpdates(
+            TableUpdateQuery.onAllTables(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.epubBooks,
+                db.readerPositions,
+              ],
+            ),
+          )
+          .listen(sync),
+      // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
+      db.watchPrefRowsChanged().listen(sync),
+    ];
   }
 
   Future<void> _syncLocalVolume(String bookKey) async {

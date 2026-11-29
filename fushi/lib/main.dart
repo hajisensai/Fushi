@@ -1490,7 +1490,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeShown;
+    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeFilter;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(appProvider).prefsRepo,
@@ -2214,11 +2214,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queuePairLink(String url) {
     if (!_pendingPairLinks.contains(url)) _pendingPairLinks.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _schedulePairLinks();
   }
 
@@ -2263,11 +2260,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _queueCardSourceUrl(String url) {
     if (_openingCardSourceUrl == url) return;
     if (!_pendingCardSourceUrls.contains(url)) _pendingCardSourceUrls.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _scheduleCardSourceNavigation();
   }
 

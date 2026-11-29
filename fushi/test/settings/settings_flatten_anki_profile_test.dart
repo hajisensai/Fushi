@@ -33,6 +33,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import '../srs/srs_test_support.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 「制卡」与「配置方案」两个设置 destination 已经扁平化（消掉子级菜单）：
 /// 原本各藏在一层独立路由子页里的 Anki 正文 / Profile 管理正文，现在直接通过

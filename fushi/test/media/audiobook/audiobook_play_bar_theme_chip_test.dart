@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/theme_fixture.dart';
 
 AppModel _testAppModel({FushiDatabase? database}) {
   final FushiDatabase db =

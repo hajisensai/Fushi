@@ -442,11 +442,7 @@ class SyncRepository {
   // 故读写一律带 [SyncChannelScope]。
 
   Future<String?> getRootFolderId(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyRootFolderId))))
-            .getSingleOrNull();
-    return row?.value;
+    return _db.getPref(scope.key(_keyRootFolderId));
   }
 
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
@@ -459,14 +455,9 @@ class SyncRepository {
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyFolderCache))))
-            .getSingleOrNull();
-    if (row == null) return {};
-    return Map<String, String>.from(
-      jsonDecode(row.value) as Map<String, dynamic>,
-    );
+    final String? raw = await _db.getPref(scope.key(_keyFolderCache));
+    if (raw == null) return {};
+    return Map<String, String>.from(jsonDecode(raw) as Map<String, dynamic>);
   }
 
   Future<void> setFolderCache(
@@ -480,14 +471,11 @@ class SyncRepository {
   Future<Map<String, Object?>> getContentSniffCache(
     SyncChannelScope scope,
   ) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyContentSniffCache))))
-            .getSingleOrNull();
-    if (row == null) return <String, Object?>{};
+    final String? raw = await _db.getPref(scope.key(_keyContentSniffCache));
+    if (raw == null) return <String, Object?>{};
     final Object? decoded;
     try {
-      decoded = jsonDecode(row.value);
+      decoded = jsonDecode(raw);
     } on FormatException {
       // 缓存行坏了就当没有缓存：最坏是重新嗅探一遍，不影响任何用户数据。
       return <String, Object?>{};
@@ -760,18 +748,14 @@ class SyncRepository {
 
   Future<void> setDesktopCredentials(String? json) async {
     if (json == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+      await _deleteKey(_keyDesktopCredentials);
       return;
     }
     await _setString(_keyDesktopCredentials, _encodeSecret(json));
   }
 
   Future<void> clearDesktopSession() async {
-    await (_db.delete(
-      _db.preferences,
-    )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+    await _deleteKey(_keyDesktopCredentials);
   }
 
   // ── Backend type ───────────────────────────────────────────────────
@@ -1166,9 +1150,7 @@ class SyncRepository {
   Future<String?> getWebDavUrl() => _getStringOrNull(_keyWebDavUrl);
   Future<void> setWebDavUrl(String? url) async {
     if (url == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUrl))).go();
+      await _deleteKey(_keyWebDavUrl);
       return;
     }
     await _setString(_keyWebDavUrl, url);
@@ -1177,9 +1159,7 @@ class SyncRepository {
   Future<String?> getWebDavUsername() => _getStringOrNull(_keyWebDavUsername);
   Future<void> setWebDavUsername(String? username) async {
     if (username == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUsername))).go();
+      await _deleteKey(_keyWebDavUsername);
       return;
     }
     await _setString(_keyWebDavUsername, username);
@@ -1192,9 +1172,7 @@ class SyncRepository {
 
   Future<void> setWebDavPassword(String? password) async {
     if (password == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavPassword))).go();
+      await _deleteKey(_keyWebDavPassword);
       return;
     }
     await _setString(_keyWebDavPassword, _encodeSecret(password));
@@ -3083,12 +3061,7 @@ class SyncRepository {
     await _db.deletePrefStateRows(<String>[key]);
   }
 
-  Future<String?> _getStringOrNull(String key) async {
-    final row = await (_db.select(
-      _db.preferences,
-    )..where((t) => t.key.equals(key))).getSingleOrNull();
-    return row?.value;
-  }
+  Future<String?> _getStringOrNull(String key) => _db.getPref(key);
 
   Future<void> _setString(String key, String value) async {
     await _db.putPrefStateRow(key, value);

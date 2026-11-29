@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // Regression (sync/backup page jumps down on open with the Fushi interconnect
 // backend): the page first renders the googleDrive default while

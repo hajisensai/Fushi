@@ -617,11 +617,26 @@ final class PrefsCore {
     }
   }
 
-  /// 把一批现成的行并进已提交层、当作已装载（不读、不写持久层；没提到的键不动）。只想喂
-  /// 几行固定偏好的宿主（测试）与只读快照视图上的内存内迁移用。缓存是整条连接共用的，
-  /// 所以这里只并入、不整表替换——替换会把同一连接上别的视图刚写的值一起抹掉。生效值变了
-  /// 的键照常发信号。
-  void seedRows(Map<String, String> rows) {
+  /// **测试夹具专用**：把一批现成的行并进已提交层、当作已装载（不读、不写持久层；没提到
+  /// 的键不动）。它绕开了「先装载再读」，生产代码一处都不许引用——lint
+  /// `fushi_preferences_via_prefs_core` 的 `seed-rows` 按解析出的方法钉死为 0；只读快照视图
+  /// 上的内存内迁移用 [mergeIntoFixed]。缓存是整条连接共用的，所以这里只并入、不整表替换。
+  /// 生效值变了的键照常发信号。
+  void seedRows(Map<String, String> rows) => _mergeRows(rows);
+
+  /// 只读快照实例（[PrefsCore.fixed]）上的内存内并入（迁移结果只留在这份视图里）。活连接
+  /// 的缓存只由装载与提交报告推进，在它上面调直接抛。
+  void mergeIntoFixed(Map<String, String> rows) {
+    if (!isReadOnly) {
+      throw StateError(
+        'PrefsCore.mergeIntoFixed on a live cache: a live cache only advances '
+        'through load() and commit reports',
+      );
+    }
+    _mergeRows(rows);
+  }
+
+  void _mergeRows(Map<String, String> rows) {
     _loaded = true;
     if (_reconciledVersion < 0) _reconciledVersion = loadedVersion;
     final Map<String, String?> before = <String, String?>{

@@ -27,6 +27,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 最小 eink 主题：白底黑字的纯黑白 scheme + 扩展标志，与产品 `_buildThemeData`
 /// 的 eink 分支同源（这里只需要颜色角色塌缩这一层）。
