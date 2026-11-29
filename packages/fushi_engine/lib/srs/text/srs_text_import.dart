@@ -382,23 +382,25 @@ Future<SrsImportReport> runSrsTextImport({
         if (norms[i].isNotEmpty && rows[i].guid.isEmpty) i,
     ];
     if (at.isNotEmpty) {
-      final Object? ids = (await store.browseCommand(<String, Object?>{
-        'op': 'anki_dupes',
-        'owner': 'text_import',
-        'first': <String, Object?>{type.id: fieldIds.first},
-        'cands': <Map<String, Object?>>[
-          for (final int i in at)
-            <String, Object?>{
-              'norm': norms[i],
-              'type': type.id,
-              'all': false,
-              // 还没建的牌组里不会有已有笔记：范围是空集。
-              'decks': byDeck
-                  ? <String>[if (rows[i].deckId case final String d) d]
-                  : null,
-            },
-        ],
-      })).map['ids'];
+      final Object? ids = (await store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': 'text_import',
+          'first': <String, Object?>{type.id: fieldIds.first},
+          'cands': <Map<String, Object?>>[
+            for (final int i in at)
+              <String, Object?>{
+                'norm': norms[i],
+                'type': type.id,
+                'all': false,
+                // 还没建的牌组里不会有已有笔记：范围是空集。
+                'decks': byDeck
+                    ? <String>[if (rows[i].deckId case final String d) d]
+                    : null,
+              },
+          ],
+        },
+      )).map['ids'];
       if (ids is List) {
         for (int k = 0; k < at.length && k < ids.length; k++) {
           final Object? hit = ids[k];

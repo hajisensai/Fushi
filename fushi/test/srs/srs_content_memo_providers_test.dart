@@ -43,7 +43,7 @@ void main() {
         srsLapisFieldId(_kProfile, 'Expression'): '猫',
       },
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 绕过事件直接在缓存里造一条「待裁决」：不推进内容指纹。信号递增后仍是上次的结果，
@@ -54,19 +54,19 @@ void main() {
       'UPDATE notes SET pending_decision = 1 WHERE lower(hex(id)) = ?',
       <Object>[note.replaceAll('-', '').toLowerCase()],
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, fp);
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 一条牌组收起（界面状态）同样不推进指纹。
     await store.setDeckCollapsed(store.defaultDeckId, true);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, fp);
     expect(await container.read(srsConflictCountProvider.future), 0);
 
     // 内容修改记录落库：指纹变，重算（读到缓存里那条待裁决）。
     await store.setFlag((await store.cardsOfNote(note)).single.id, 2);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(store.contentFingerprint, isNot(fp));
     expect(await container.read(srsConflictCountProvider.future), 1);
   });
@@ -101,7 +101,7 @@ void main() {
     final String a = await add('雪', 'ゆき');
     final String b = await add('雪', 'ゆき');
     await add('雪', 'せつ');
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(await store.duplicateNoteGroups(), hasLength(1));
     expect(
       await container.read(srsConflictCountProvider.future),
@@ -110,7 +110,7 @@ void main() {
     );
 
     await store.dismissDuplicates(<String>[a, b]);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(await container.read(srsConflictCountProvider.future), 0);
   });
 }

@@ -201,7 +201,7 @@ void main() {
       peer: peerWith(_token),
     );
     addTearDown(client.cancelPending);
-    final Map<String, dynamic> hello = await client.call('hello');
+    final Map<String, dynamic> hello = await client.call(SrsCollectionOp.hello);
     expect(hello, isNotEmpty, reason: '不等 30 秒 TTL：组内 p2p:// 就是可拨的转发口');
     expect(await client.media('card.png'), <int>[1, 2, 3, 4]);
     expect(hostOps, containsAll(<String>['store', 'media/card.png']));
@@ -232,7 +232,7 @@ void main() {
     );
     addTearDown(client.cancelPending);
     await expectLater(
-      client.call('hello'),
+      client.call(SrsCollectionOp.hello),
       throwsA(
         isA<SyncAuthError>().having(
           (SyncAuthError e) => e.kind,

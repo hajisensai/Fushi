@@ -14,6 +14,7 @@
 /// 目录布局与云盘的集合根相同（`<文件夹>/fushi-srs/<profileUid>/v2/`），所以归档位置随时能改成同步位置直接用。
 library;
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -133,10 +134,10 @@ Future<SrsFolderSyncReport> srsSyncFolderLocation({
     final SrsLocationHandshake h = await srsLocationHandshake(
       root,
       key: key,
-      collection: (await store.sync2Command(<String, Object?>{
-        'op': 'identity',
-        'now': store.now().$1,
-      })).map['collection'],
+      collection: (await store.sync2Command(
+        SrsKernelOp.identity,
+        <String, Object?>{'now': store.now().$1},
+      )).map['collection'],
       nowMs: store.now().$1,
       protocol: kSrsSync2Protocol,
       minReader: kSrsSync2MinReader,

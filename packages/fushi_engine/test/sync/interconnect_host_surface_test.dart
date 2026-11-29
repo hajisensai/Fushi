@@ -83,7 +83,8 @@ const String _kMaximalCapabilitiesJson =
     'ue,"pluginRelay":true,"profileTransfer":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
-    'rsRemoteStoreV1":true,"screenOcrV1":true,"aiRelayV1":true}';
+    'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
+    'iRelayV1":true}';
 
 /// 功能全关的 host：`方法 路径` → `无凭据结果 / host 凭据结果`（`状态码 体`，体截 60 字符）。
 const Map<String, String> _kMinimalSurface = <String, String>{

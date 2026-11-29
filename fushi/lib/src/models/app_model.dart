@@ -14662,7 +14662,6 @@ class AppModel
           : await reader().storeFor(uid, fallbackRolloverHour: () => hour);
       if (store != null) {
         await _writeSrsDayRollover(store, hour);
-        srsCardsAddedNotifier?.call();
         return;
       }
     } catch (e, stack) {
@@ -14682,7 +14681,6 @@ class AppModel
     if (pending is! int || pending < 0) return;
     try {
       await _writeSrsDayRollover(store, pending);
-      srsCardsAddedNotifier?.call();
     } catch (e, stack) {
       ErrorLogService.instance.log('flushPendingDayRollover', e, stack);
     }
@@ -15718,10 +15716,6 @@ class AppModel
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
       );
 
-  /// 制卡 / 改日界写进激活配置的复习后递增 `srsRevisionProvider`（牌组列表与首页复习条的计数随之重读）。
-  /// AppModel 不在 Riverpod 图里，由 main.dart 注入；未注入时不通知。
-  void Function()? srsCardsAddedNotifier;
-
   /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
   /// [HostRemoteMiningTargets]。
   late final HostRemoteMiningTargets hostRemoteMiningTargets =
@@ -15779,7 +15773,6 @@ class AppModel
       return SrsMiningAnkiRepository(
         inner: platformServices.createAnkiRepository(),
         miner: () => _hostReviewMiningMiner(profileUid),
-        onCardsAdded: srsCardsAddedNotifier,
         openNote: (String noteId) async =>
             await SrsAppHost.current?.openNote(noteId) ?? false,
       );

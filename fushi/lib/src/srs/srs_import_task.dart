@@ -366,7 +366,10 @@ void showSrsImportFinishedToast(SrsImportTask task) {
 final Provider<SrsImportController> srsImportControllerProvider =
     Provider<SrsImportController>((Ref ref) {
       final SrsImportController c = SrsImportController(
-        onDataChanged: () => ref.read(srsRevisionProvider.notifier).state++,
+        // 导入在后台跑、可能不经激活副本这个对象落库：让库自己去认（认出来的是本机写入，照常推给别的设备）。
+        onDataChanged: () => ref
+            .read(srsStoreChangeFeedProvider.notifier)
+            .checkStore(writtenLocally: true),
         onFinished: showSrsImportFinishedToast,
       );
       ref.onDispose(c.dispose);

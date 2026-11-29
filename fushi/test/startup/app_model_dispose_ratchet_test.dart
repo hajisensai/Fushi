@@ -241,7 +241,6 @@ const List<String> _mutableFieldBaseline = <String>[
   'quickActions',
   'mediaSources',
   'browserExtensionProfileApi',
-  'srsCardsAddedNotifier',
   'srsProfileStoresReader',
   'srsProfileNoteOpener',
   'ankiRepositoryReader',

@@ -1414,6 +1414,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.srsRemoteStore,
             encode: _trueOrAbsent,
           ),
+          // 线格式的代号：客户端据此在连之前就知道该升级哪一边（没有这个键的是第 4 代主机）。
+          InterconnectCapability.feature(
+            const <String>[kSrsRemoteWireGenerationCapability],
+            f.srsRemoteStore,
+            encode: (bool on) => on ? kSrsRemoteWireGeneration : null,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           // V2 的「复习关着」是协议里的业务状态，不是「没装」：回 503 + 机读码，新客户端据「404 而没有
