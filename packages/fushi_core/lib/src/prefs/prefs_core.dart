@@ -250,8 +250,8 @@ final class PrefsCore {
     _loaded = true;
   }
 
-  /// 只活在内存里的可写实例：没接数据库的宿主（纯逻辑测试里的媒体源）用。没有可装载的
-  /// 东西，建出来就算已装载。
+  /// 只活在内存里的可写实例：测试显式注入的内存实现（生产代码没有「没接库就落到内存」的
+  /// 回退）。没有可装载的东西，建出来就算已装载。
   PrefsCore.memory() : this._preloaded(_MemoryPrefsBacking());
 
   PrefsCore._preloaded(PrefsBacking backing)

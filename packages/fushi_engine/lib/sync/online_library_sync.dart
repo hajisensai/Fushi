@@ -23,7 +23,6 @@ library;
 
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
