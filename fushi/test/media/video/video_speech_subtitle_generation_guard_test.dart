@@ -360,7 +360,11 @@ void main() {
     expect(timing, contains('widget.remoteDisc?.fetchTitleAudio'));
     expect(timing, contains("'disc|\${discTitle.key}|"));
     expect(
-      source.split('bool get _hasLocalOrHostTimingAudio =>')[1].split(';')[0],
+      source
+          .split(
+            'bool _hasLocalOrHostTimingAudioOf(VideoEpisodeSession session) =>',
+          )[1]
+          .split(';')[0],
       contains('_remoteDiscHostTitle() != null'),
     );
 
