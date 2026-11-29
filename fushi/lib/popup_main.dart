@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -37,6 +38,10 @@ void popupMain() {
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS
       // 兜底取缓存目录即抛，app 外查词没有兜底发音（BUG-4940）。
       installEntryPointHostBindings();
@@ -66,9 +71,9 @@ void popupMain() {
       FushiToast.mineNoticeFilter = appModel.mineNoticeShown;
       unawaited(appModel.initialiseForDictionaryPopup());
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-popup] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 

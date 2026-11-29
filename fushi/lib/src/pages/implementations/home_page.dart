@@ -4115,11 +4115,12 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 自动扫描的候选：开着开关、所属模块开着；库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadAutoScanSources() async {
-    if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
+    if (appModelNoUpdate.storageReadonly.isReadonly)
+      return const <SourceLibraryRow>[];
     final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
     return autoScanEligibleSources(
       await appModelNoUpdate.database.getAutoScanMediaSources(),
-      readonly: appModelNoUpdate.isMigrationReadonly,
+      readonly: appModelNoUpdate.storageReadonly.isReadonly,
       isModuleEnabled: visibility.isEnabled,
     );
   }
@@ -4127,7 +4128,8 @@ class _HomePageState extends BasePageState<HomePage>
   /// BUG-5570：书库内容成片缺失时可重扫的来源：书 / 漫画来源（扫描会对照原件重建）。
   /// 视频 / 音乐是原地播放，不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadLibraryRescanSources() async {
-    if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
+    if (appModelNoUpdate.storageReadonly.isReadonly)
+      return const <SourceLibraryRow>[];
     final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
     return <SourceLibraryRow>[
       for (final SourceLibraryRow source

@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
@@ -26,6 +27,10 @@ void floatingDictMain() {
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // 不跑 main() 的 entry point 自己装宿主装配（BUG-4940）。
       installEntryPointHostBindings();
 
@@ -46,9 +51,9 @@ void floatingDictMain() {
 
       unawaited(appModel.initialiseForDictionaryPopup());
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-floatingDict] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 

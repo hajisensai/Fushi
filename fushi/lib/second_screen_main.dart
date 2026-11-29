@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
 import 'package:fushi/src/second_screen/panel/companion_panel_app.dart';
@@ -22,6 +23,10 @@ void secondScreenMain() {
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // This engine never runs main(): install the engine host bindings
       // (data roots, log sink...) here, like popupMain (BUG-4940).
       installEntryPointHostBindings();
@@ -40,9 +45,9 @@ void secondScreenMain() {
           await runCompanionPanel(channel);
       }
     },
-    (Object exception, StackTrace stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-second-screen] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 

@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/metadata/book_art/book_art_matcher.dart';
 
@@ -105,10 +106,7 @@ class CollectionArtScrape {
   /// （[StorageWriteGate]，与库的写语句同一个），这里只负责在联网之前就告诉用户。
   bool _readonly() {
     if (!database.writeGate.isReadonly) return false;
-    FushiToast.show(
-      msg: t.migration_readonly_note,
-      severity: ToastSeverity.warning,
-    );
+    showStorageReadonlyNotice();
     return true;
   }
 

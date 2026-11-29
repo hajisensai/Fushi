@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/native.dart' show NativeDatabase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
-import 'package:fushi_core/fushi_core.dart' show StorageReadonlyException;
+import 'package:fushi_core/fushi_core.dart';
 
 void main() {
   test('只读拒绝认得出；别的错误不认', () {
@@ -12,30 +14,95 @@ void main() {
     expect(isStorageReadonlyError(StateError('x')), isFalse);
   });
 
-  test('界面没人接的只读拒绝翻成一次提示；短时间内连着被拒只提示一次', () {
+  test('提示短时间内连着出只出一次', () {
     final List<String> shown = <String>[];
     DateTime at = DateTime.utc(2026, 11, 29, 12);
-    bool notice(Object e) =>
-        noticeStorageReadonly(e, now: () => at, show: shown.add);
+    void notice() => showStorageReadonlyNotice(now: () => at, show: shown.add);
 
-    expect(notice(StateError('x')), isFalse);
-    expect(shown, isEmpty);
-    expect(notice(const StorageReadonlyException('INSERT a')), isTrue);
-    expect(notice(const StorageReadonlyException('INSERT b')), isTrue);
+    notice();
+    notice();
     expect(shown, hasLength(1));
     at = at.add(const Duration(seconds: 3));
-    expect(notice(const StorageReadonlyException('INSERT c')), isTrue);
+    notice();
     expect(shown, hasLength(2));
   });
 
-  test('应用的三个顶层错误钩子都先问只读映射', () {
-    final String src = File('lib/main.dart').readAsStringSync();
-    expect(
-      'noticeStorageReadonly('.allMatches(src).length,
-      3,
-      reason:
-          'FlutterError.onError / PlatformDispatcher.onError / zone 三处都要先过 '
-          'noticeStorageReadonly：界面入口不预判只读，写入层的拒绝在这里翻成提示。',
+  test('判据上的写入拒绝在拒绝那一刻就出提示——调用方吞掉异常也一样', () async {
+    bool readonly = false;
+    final StorageReadonlyAuthority authority = StorageReadonlyAuthority(
+      () => readonly,
     );
+    addTearDown(authority.close);
+    final List<String> shown = <String>[];
+    DateTime at = DateTime.utc(2026, 11, 29, 13);
+    final StreamSubscription<StorageReadonlyException> sub =
+        showStorageReadonlyRejections(
+          authority,
+          now: () => at,
+          show: shown.add,
+        );
+    addTearDown(sub.cancel);
+    ManagedFileWrites.install(authority);
+    addTearDown(ManagedFileWrites.uninstallForTesting);
+
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(authority),
+    );
+    addTearDown(db.close);
+    readonly = true;
+    authority.refresh();
+
+    // 吞异常的调用方：catch 住什么都不做。
+    try {
+      await db.customStatement('INSERT INTO t VALUES (1)');
+    } on Object {
+      // 故意吞掉
+    }
+    await pumpEventQueue();
+    expect(shown, hasLength(1));
+
+    // 受管文件写入口走同一道门、同一个提示。
+    at = at.add(const Duration(seconds: 3));
+    try {
+      ManagedFileWrites.ensureWritable('cover');
+    } on StorageReadonlyException {
+      // 故意吞掉
+    }
+    await pumpEventQueue();
+    expect(shown, hasLength(2));
+  });
+
+  test('顶层钩子吸收只读拒绝，别的错误不吸收', () {
+    expect(
+      absorbStorageReadonlyError(const StorageReadonlyException('INSERT a')),
+      isTrue,
+    );
+    expect(absorbStorageReadonlyError(StateError('x')), isFalse);
+  });
+
+  test('四个有界面的入口都装同一份顶层错误钩子', () {
+    for (final String entry in <String>[
+      'lib/main.dart',
+      'lib/popup_main.dart',
+      'lib/floating_dict_main.dart',
+      'lib/second_screen_main.dart',
+    ]) {
+      final String src = File(entry).readAsStringSync();
+      expect(
+        src.contains('installTopLevelErrorHooks(') &&
+            src.contains('topLevelZoneErrorHandler('),
+        isTrue,
+        reason:
+            '$entry 要过 installTopLevelErrorHooks / topLevelZoneErrorHandler',
+      );
+      expect(
+        RegExp(
+          r'FlutterError\.onError\s*=|PlatformDispatcher\.instance\.onError\s*=',
+        ).hasMatch(src),
+        isFalse,
+        reason: '$entry 不另装顶层钩子（只读拒绝会绕过吸收）',
+      );
+    }
   });
 }

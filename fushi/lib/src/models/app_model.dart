@@ -82,6 +82,7 @@ import 'package:http/io_client.dart';
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show systemTtsDictionaryLanguages;
 import 'package:fushi/src/creator/actions/add_to_stash_action.dart';
@@ -3753,6 +3754,16 @@ class AppModel
     return storageReadonly;
   }
 
+  /// 有界面的入口（主界面 [initialise]；查词弹窗 / 悬浮词典 / 第二块屏共用的
+  /// [initialiseForDictionaryPopup]）开主库时用的判据：再把判据上的每一次写入拒绝接到
+  /// 「已迁移只读」提示（[showStorageReadonlyRejections]）。无界面的复习写入引擎不接。
+  StorageReadonlyAuthority get _storageReadonlyWithNotices {
+    _storageReadonlyNotices ??= showStorageReadonlyRejections(storageReadonly);
+    return _installedStorageReadonly;
+  }
+
+  StreamSubscription<StorageReadonlyException>? _storageReadonlyNotices;
+
   /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。只给
   /// [storageReadonly] 与初始化收尾（那时判据的「初始化完成」一项还没置位）读；
   /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
@@ -6165,7 +6176,7 @@ class AppModel
         // 后台任务、控制通道写的是同一个库，不各自在入口判。
         FushiDatabase.open(
           _databaseDirectory.path,
-          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
         ),
         label: 'main',
         srs: (
@@ -7084,7 +7095,7 @@ class AppModel
       final DatabaseSession session = await _openDatabaseSession(
         FushiDatabase.open(
           _databaseDirectory.path,
-          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
           isMainProcess: false,
         ),
         label: 'popup',
@@ -12869,7 +12880,7 @@ class AppModel
     // 统计/制卡的所有写点都在媒体页内，媒体不开则写路径整体不可达（好过在
     // 每个写点各加一个特例分支）。老版此时只保留「重新导出」通道。
     if (database.writeGate.isReadonly) {
-      FushiToast.show(msg: t.migration_readonly_note);
+      showStorageReadonlyNotice();
       return;
     }
     if (killOnPop) {
@@ -13981,6 +13992,7 @@ class AppModel
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
+    unawaited(_storageReadonlyNotices?.cancel());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
     // 这些 stop 多为 Future → fire-and-forget（unawaited）；先停常驻服务，再走现有
     // notifier/repo dispose，最后 super.dispose()。

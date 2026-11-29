@@ -113,7 +113,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -1111,50 +1111,48 @@ void main([List<String> args = const <String>[]]) {
       // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
-      /// Capture Flutter framework errors with full details.
-      FlutterError.onError = (details) {
-        // 只读状态下点了会写库的操作：写入层拒绝，这里翻成提示（唯一映射处）。
-        if (noticeStorageReadonly(details.exception)) return;
-        final msg = details.exceptionAsString();
-        FlutterError.presentError(details);
-        // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
-        // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
-        // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
-        if (details.silent) {
-          ErrorLogService.instance.logDiagnostic(
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收
+      /// （[installTopLevelErrorHooks]，四个入口同一份）。
+      installTopLevelErrorHooks(
+        onFlutterError: (FlutterErrorDetails details) {
+          final msg = details.exceptionAsString();
+          FlutterError.presentError(details);
+          // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
+          // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
+          // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
+          if (details.silent) {
+            ErrorLogService.instance.logDiagnostic(
+              flutterErrorLogSource(details),
+              '$msg\n${details.stack}',
+            );
+            return;
+          }
+          // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
+          // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
+          ErrorLogService.instance.logFatal(
             flutterErrorLogSource(details),
-            '$msg\n${details.stack}',
+            msg,
+            details.stack,
           );
-          return;
-        }
-        // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
-        // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
-        ErrorLogService.instance.logFatal(
-          flutterErrorLogSource(details),
-          msg,
-          details.stack,
-        );
-      };
+        },
 
-      /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
-      /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
-      /// [runZonedGuarded] 的 onError——它们走 [PlatformDispatcher.onError]。此前没装
-      /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
-      /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
-      /// 引擎把它再当未处理崩溃上报。
-      PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
-        if (noticeStorageReadonly(error)) return true;
-        ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
-        return true;
-      };
+        /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
+        /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
+        /// [runZonedGuarded] 的 onError——它们走 [PlatformDispatcher.onError]。此前没装
+        /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
+        /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
+        /// 引擎把它再当未处理崩溃上报。
+        onPlatformError: (Object error, StackTrace stack) {
+          ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
+          return true;
+        },
+      );
     },
-    (exception, stack) {
-      if (noticeStorageReadonly(exception)) return;
-
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
-    },
+    }),
   );
 }
 
