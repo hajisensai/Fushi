@@ -308,7 +308,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'persisted book uid is book_<microseconds>_<seq>: time-based',
   '../packages/fushi_core/lib/src/database/db_disk_space.dart#_probeSerial':
       'temporary probe file name',
-  '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart#_nextId':
+  '../packages/fushi_dictionary/lib/src/engine/engine_isolate.dart#_nextId':
       'request id pairing isolate requests with replies, in process',
   '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#_idSeq':
       'persisted queue id is <milliseconds>-<seq>: time-based',

@@ -187,7 +187,7 @@ Future<bool> _hasLookupEntry(
   )) {
     return true;
   }
-  return result.popupJson?.contains(expectedGloss) ?? false;
+  return result.document.toPopupJson().contains(expectedGloss);
 }
 
 Future<void> _openSeededBook(

@@ -267,7 +267,7 @@ void main() {
         ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tmp)
         ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo)
         ..wireDictionaryResourceDirectoryForTesting(resourceRoot);
-      FushiDicts.dropPendingForTest();
+      await FushiDicts.shutdown();
     }
 
     setUp(() async {
@@ -282,8 +282,8 @@ void main() {
       await dictRepo.loadFromDb();
       final String? prevCacheDir = FushiDicts.unionFilterCacheDirectory;
       FushiDicts.unionFilterCacheDirectory = p.join(tmp.path, 'cache');
-      addTearDown(() {
-        FushiDicts.dropPendingForTest();
+      addTearDown(() async {
+        await FushiDicts.shutdown();
         FushiDicts.unionFilterCacheDirectory = prevCacheDir;
       });
     });

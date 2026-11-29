@@ -9,11 +9,11 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 词，宿主按 `entries.isNotEmpty` 判「有结果」去等 WebView 渲染，页面拿到的弹窗 JSON
 /// 却是 `[]`，于是画出页面自己的「No results」并按最大宽高铺成一大块空面板。
 ///
-/// 现在两条出口是同一份 [LookupDocument] 的投影，口径不可能分叉。可见性的执行点
-/// 只有两处，都在文档成形之前：
+/// 现在两条出口是同一份 [LookupDocument] 的投影，口径不可能分叉。可见性的执行点：
 /// * 本机新查询：引擎排除集（截断前生效，见 `excluded_dictionaries_native_test.dart`）；
 /// * 不经引擎的结果（查词历史、对端没按请求方选择查的结果）：
-///   [LookupDocument.fromEntries] 的 `excludedDictionaries`——本文件守这一处。
+///   [LookupDocument.withoutDictionaries]——本文件守这一处；宿主各出口都过它，见
+///   `test/lookup/dictionary_visibility_single_filter_test.dart`。
 void main() {
   DictionaryEntry entry({
     required String word,
@@ -39,8 +39,7 @@ void main() {
     final LookupDocument document = LookupDocument.fromEntries(
       <DictionaryEntry>[entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典')],
       bestLength: 2,
-      excludedDictionaries: const <String>{'隐藏词典'},
-    );
+    ).withoutDictionaries(const <String>{'隐藏词典'});
 
     expect(jsonDecode(document.toPopupJson()), isEmpty);
     expect(
@@ -53,14 +52,12 @@ void main() {
   });
 
   test('只剩隐藏词典释义的词头整个不出现，可见词典的释义照常保留', () {
-    final LookupDocument document = LookupDocument.fromEntries(
-      <DictionaryEntry>[
-        entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
-        entry(word: '永遠', reading: 'とわ', dictionary: '大辞林'),
-        entry(word: '永遠', reading: 'とわ', dictionary: '隐藏词典'),
-      ],
-      excludedDictionaries: const <String>{'隐藏词典'},
-    );
+    final LookupDocument document =
+        LookupDocument.fromEntries(<DictionaryEntry>[
+          entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
+          entry(word: '永遠', reading: 'とわ', dictionary: '大辞林'),
+          entry(word: '永遠', reading: 'とわ', dictionary: '隐藏词典'),
+        ]).withoutDictionaries(const <String>{'隐藏词典'});
 
     expect(
       document.entries
@@ -75,11 +72,20 @@ void main() {
     expect(document.headwordCount, 1);
   });
 
-  test('不传排除集时词条原样（同一个列表实例）', () {
+  test('没有要摘的词典时词条原样（同一个列表实例）', () {
     final List<DictionaryEntry> entries = <DictionaryEntry>[
       entry(word: '永遠', reading: 'えいえん', dictionary: '隐藏词典'),
     ];
     final LookupDocument document = LookupDocument.fromEntries(entries);
     expect(identical(document.entries, entries), isTrue);
+    expect(
+      identical(document.withoutDictionaries(const <String>{}), document),
+      isTrue,
+    );
+    expect(
+      identical(document.withoutDictionaries(const <String>{'别的词典'}), document),
+      isTrue,
+      reason: '没有任何释义点名在排除集里：不分配、不重建',
+    );
   });
 }

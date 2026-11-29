@@ -330,6 +330,10 @@ abstract final class FushiDicts {
   /// 入参）；映射被释放 / 引擎被销毁后清空。只服务崩溃恢复，不参与任何判断。
   static EngineLoadSpec? _replaySpec;
 
+  /// 测试观察点：最后一次 [schedule] 交过来的那份 spec（映射释放 / 销毁后为 null）。
+  @visibleForTesting
+  static EngineLoadSpec? get debugLastScheduledSpec => _replaySpec;
+
   /// 宿主此刻正在派生的那份 spec（没有时为 null），见 [noteSpecDerivation]。
   static Future<void>? _specDerivation;
 

@@ -144,8 +144,8 @@ void main() {
       }
       final String? prevCacheDir = FushiDicts.unionFilterCacheDirectory;
       FushiDicts.unionFilterCacheDirectory = p.join(tmpDir.path, 'cache');
-      addTearDown(() {
-        FushiDicts.dropPendingForTest();
+      addTearDown(() async {
+        await FushiDicts.shutdown();
         FushiDicts.unionFilterCacheDirectory = prevCacheDir;
         try {
           tmpDir.deleteSync(recursive: true);
@@ -158,13 +158,13 @@ void main() {
         )
         ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo)
         ..wireDictionaryResourceDirectoryForTesting(dictDir);
-      FushiDicts.dropPendingForTest();
+      await FushiDicts.shutdown();
       final String jp = p.join(dictDir.path, 'JP');
       final String en = p.join(dictDir.path, 'EN');
 
       // 会话外：只装激活配置开着的 JP。
       expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp]);
+      expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp]);
       expect(app.hiddenDictionaryNames, <String>{'EN'}, reason: '会话外按激活配置');
       expect(popupCollapsedDictionaryNames(app), isEmpty);
       // 「上次排的是哪份」由引擎自己记（待装 / 在装 / 已装的 EngineLoadSpec），app 不再
@@ -172,9 +172,9 @@ void main() {
       expect(
         await app.debugRescheduleDictsForLookupViewForTest(),
         isFalse,
-        reason: '装载集合没变：不排期（否则下一次查词在 UI isolate 上同步整套重装）',
+        reason: '装载集合没变：不排期（否则下一次查词前引擎白白整套重装）',
       );
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp]);
+      expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp]);
 
       await vm.enterWorkSession(
         owner: reader,
@@ -184,7 +184,7 @@ void main() {
       expect(scope.lookupView, isNotNull, reason: '绑定作品装上了会话');
       expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
       expect(
-        FushiDicts.debugPendingTermPathsForTest(),
+        FushiDicts.debugLastScheduledSpec?.termPaths,
         <String>[jp, en],
         reason:
             '作品配置开着的 EN 必须排进引擎，否则作品会话一个词都查不到；'
@@ -202,11 +202,11 @@ void main() {
         isFalse,
         reason: '会话内再次通知（弹窗进程镜像会话写入）集合没变：不重排',
       );
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[jp, en]);
+      expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp, en]);
 
       vm.leaveWorkSession(reader);
       expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[
+      expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[
         jp,
       ], reason: '离开作品：装载集合缩回激活配置');
       expect(app.hiddenDictionaryNames, <String>{'EN'}, reason: '离开作品回到激活配置');

@@ -102,7 +102,7 @@ void main() {
     expect(result, isNotNull);
     expect(result!.entries.single.meaning, 'cat');
     // 弹窗 JSON 是本端从词条反建的文档的投影，不取 host 随附的那份。
-    expect(result.popupJson, contains('"content":"cat"'));
+    expect(result.document.toPopupJson(), contains('"content":"cat"'));
   });
 
   // BUG-1550：401 只否掉**这一台**（每台对端有自己的 per-peer 凭据）。全部候选都拒了

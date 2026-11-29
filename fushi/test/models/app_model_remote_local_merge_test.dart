@@ -145,7 +145,7 @@ void main() {
     hostReply = <String, dynamic>{
       'type': 'dictionaryResult',
       'result': jsonDecode(remote.toJson()),
-      'popupJson': remote.popupJson,
+      'popupJson': remote.document.toPopupJson(),
     };
   }
 
@@ -156,7 +156,8 @@ void main() {
   );
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
-    for (final dynamic group in jsonDecode(r.popupJson) as List<dynamic>)
+    for (final dynamic group
+        in jsonDecode(r.document.toPopupJson()) as List<dynamic>)
       for (final dynamic g in (group as Map<String, dynamic>)['glossaries'])
         (g as Map<String, dynamic>)['dictionary'] as String,
   ];

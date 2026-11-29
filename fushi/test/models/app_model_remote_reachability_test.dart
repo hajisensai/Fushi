@@ -100,7 +100,7 @@ void main() {
             : jsonEncode(<String, dynamic>{
                 'type': 'dictionaryResult',
                 'result': jsonDecode(remote.toJson()),
-                'popupJson': remote.popupJson,
+                'popupJson': remote.document.toPopupJson(),
               }),
       );
       await request.response.close();

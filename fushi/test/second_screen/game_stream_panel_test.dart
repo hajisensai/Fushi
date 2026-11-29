@@ -684,7 +684,7 @@ void main() {
           ).encode(),
         );
         expect(controller.result?.searchTerm, '猫');
-        expect(controller.result?.popupJson, '[]');
+        expect(controller.result?.document.toPopupJson(), '[]');
         expect(controller.resources.dictionaryStyles, <String, String>{
           'D': 'a{}',
         });

@@ -235,8 +235,6 @@ void main() {
         // BUG-2091 字幕查词高亮：把引擎回报的匹配长度（**码点**数）折算成 grapheme
         // 数，供高亮区间用。是长度换算不是记账——查词字数走的是制卡那条路。
         'lib/src/pages/implementations/video_fushi_page.dart': 1,
-        // 词典查词高亮索引带（indexTape）构建时的码点遍历。
-        'packages/fushi_dictionary/lib/src/language/language.dart': 1,
         // 复习卡面点词查词：点击位置的码元偏移折成字素下标（查词高亮定位），以及
         // 查词串的长度上限（100 字素）保护；是定位 / 校验不是记账。
         'lib/src/pages/implementations/srs/srs_card_lookup.dart': 2,

@@ -512,7 +512,7 @@ class _Lookup {
 
   bool get hasFreqJa =>
       result.entries.any((DictionaryEntry e) => e.extra.contains(_kFreq)) ||
-      (result.popupJson ?? '').contains(_kFreq);
+      result.document.toPopupJson().contains(_kFreq);
 
   int count(String meaningPart) =>
       meanings.where((String m) => m.contains(meaningPart)).length;
