@@ -702,8 +702,15 @@ class _CategoryScan {
     );
   }
 
-  /// 临时根里上一次导出遗留的备份包（所有者认领）。
+  /// 备份：登记成本类目的区域（无头服务端的 `<data_dir>/backups`），或者——没有这样的
+  /// 区域时（app）——临时根里上一次导出遗留的备份包（所有者认领）。
   Future<StorageCategoryUsage> backups() async {
+    if (_areaRoots(StorageCategoryId.backups).isNotEmpty) {
+      return areas(
+        StorageCategoryId.backups,
+        residual: _Residual.hideClaimedChildren,
+      );
+    }
     final ({List<StorageEntryUsage> entries, List<StorageChild> children}) m =
         await _measure(
           await _claimsOf(StorageCategoryId.backups),
