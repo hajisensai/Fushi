@@ -105,12 +105,16 @@ const Duration kSrsRwkvRequeryAfter = Duration(minutes: 30);
 
 /// 一条在途命令：等它的结果，连同取数时要用的请求上下文。
 class _Call {
-  _Call(this.cards);
+  _Call(this.cards, {required this.scoring});
 
   final Completer<RwkvSchedReader?> done = Completer<RwkvSchedReader?>();
 
   /// 打分命令的候选卡（内核只知道张数，按下标要它们的输入与查询行）。
   final List<SrsRwkvCandidate> cards;
+
+  /// 打分命令（[SrsRwkvService.instantRetrievability] / [SrsRwkvService.currentRetrievability]）：
+  /// 内核不可用时回 null、不抛（原因在状态事件里）。
+  final bool scoring;
 
   /// 排队打分时取「打分输入」那一刻的牌组树与日界：之后建查询行用同一份。
   SrsDeckTree? tree;
@@ -126,6 +130,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     this.requeryAfter = kSrsRwkvRequeryAfter,
     this.journalSeed = kSrsRwkvJournalSeed,
     Future<SrsRwkvBackend> Function(File weights)? openBackend,
+    this.libraryPath,
     void Function(String message)? log,
   }) : _open = openBackend,
        _log = log ?? ((String _) {}) {
@@ -176,6 +181,9 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
 
   /// 整块回放（全量重建 / 检查点 / 退回重放）时最后这么多条 append 进撤销日志，其余整块 replay。
   final int journalSeed;
+
+  /// fushi_rwkv 原生库的位置；null = 默认定位规则（[RwkvSchedWorker.spawn]）。
+  final String? libraryPath;
 
   /// 测试接缝（[SrsRwkvBackend]）；null = 内核自己持有 runtime。
   final Future<SrsRwkvBackend> Function(File weights)? _open;
@@ -298,6 +306,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
           snapshotIdle: _snapshotIdle,
           retryAfter: _retryAfter,
         ),
+        libraryPath: libraryPath,
       );
       _outputs = worker.outputs.listen(
         _onOutput,
@@ -305,18 +314,18 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         onDone: _onKernelDone,
       );
       return _kernel = worker;
-    } on FushiRwkvUnavailableError catch (error, stack) {
-      // 原生库是硬依赖：加载不了是部署缺陷。转「出错」，并把它原样交给等这条命令的调用方
-      // （与内核中途出错时在途命令带着原因结束同一口径），不换成「这次没有内核」的 null。
-      _spawnFailed(error, stack);
-      rethrow;
     } on Object catch (error, stack) {
-      // 起内核的其余失败（后台 isolate 起不来、快照目录不可用）：转「出错」，等「重试」。
+      // 起不来内核（原生库加载失败 [FushiRwkvUnavailableError]、后台 isolate 起不来、快照目录
+      // 不可用）只有一种失败形态：原异常经状态事件通道报出（[_spawnFailed] → [_set] →
+      // [statusChanges]，`failed` + 原异常对象），这一次及之后的命令都回 null（「这次没有内核」），
+      // 直到「重试」（[start] 的 force / [rebuild]）。状态流就是这个子系统的事件通道：界面
+      // 听它显示原因与「重试」；命令的返回值不是失败通道，不让第一批命令另拿一份异常。
       _spawnFailed(error, stack);
       return null;
     }
   }
 
+  /// 起内核失败：转「出错」并把原异常交给状态事件通道。
   void _spawnFailed(Object error, StackTrace stack) {
     _log('RWKV kernel unavailable: $error\n$stack');
     _unavailable = true;
@@ -328,13 +337,15 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     }
   }
 
-  /// 递一条命令并等结果（成功时是结果正文）。null = 这一次没有内核可问：已关闭、内核起不来，或
-  /// [spawn] 为 false 而内核还没起过（没启动过的服务不为一次对齐 / 清除去起后台 isolate）。
-  /// 命令失败时抛出原因（宿主取数抛的原异常，或 [SrsRwkvKernelError]）。
+  /// 递一条命令并等结果（成功时是结果正文）。null = 这一次没有内核可问：已关闭、内核起不来（原因已
+  /// 经状态事件报出，见 [_spawn]），或 [spawn] 为 false 而内核还没起过（没启动过的服务不为一次对齐 /
+  /// 清除去起后台 isolate）。命令失败时抛出原因（宿主取数抛的原异常，或 [SrsRwkvKernelError]）；
+  /// [scoring] 命令在内核中途出错时也回 null（见 [_finishCalls]）。
   Future<RwkvSchedReader?> _run(
     int command, {
     void Function(RwkvSchedWriter w)? args,
     List<SrsRwkvCandidate> cards = const <SrsRwkvCandidate>[],
+    bool scoring = false,
     bool spawn = false,
     bool retry = false,
     bool closing = false,
@@ -359,7 +370,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       return null;
     }
     final int op = _nextOp++;
-    final _Call call = _calls[op] = _Call(cards);
+    final _Call call = _calls[op] = _Call(cards, scoring: scoring);
     final RwkvSchedWriter w = RwkvSchedWriter()
       ..u8(RwkvSchedWire.inCommand)
       ..u32(op)
@@ -497,7 +508,9 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     final List<_Call> calls = List<_Call>.of(_calls.values);
     _calls.clear();
     for (final _Call call in calls) {
-      if (error == null) {
+      // 打分命令的失败通道是状态事件（[_score]：内核转「出错」时回 null、不出卡），内核中途出错
+      // 时同样回 null，与起不来内核同一形态；其余命令带着原因结束。
+      if (error == null || call.scoring) {
         call.done.complete(null);
       } else {
         call.done.completeError(error);
@@ -996,6 +1009,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         ..u32(cards.length)
         ..i64(atMs),
       cards: cards,
+      scoring: true,
       spawn: true,
     );
     if (r == null || !r.boolean()) return null;

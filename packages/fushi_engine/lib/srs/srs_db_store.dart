@@ -5499,6 +5499,7 @@ class SrsDbStore implements SrsSync2Host {
     if (source == null) return pending;
     if (!source.ready) {
       // 不读候选卡：没准备好时 [SrsRwkvScheduling.instantRetrievability] 只触发准备并返回 null。
+      // 它按契约不以错误结束（内核起不来 / 出错只走状态事件），不等它不会把错误漏进 zone。
       unawaited(
         source.instantRetrievability(const <SrsRwkvCandidate>[], atMs: nowMs),
       );

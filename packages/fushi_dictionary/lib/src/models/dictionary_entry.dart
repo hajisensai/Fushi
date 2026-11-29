@@ -15,17 +15,13 @@ class DictionaryEntry {
       DictionaryEntry._fromFields(WireFields(map, 'DictionaryEntry'));
 
   factory DictionaryEntry._fromFields(WireFields f) {
-    // `extra` 存量历史里出现过非字符串的标量（老版本写入时没转串），按原样转成串读回；
-    // 数组 / 对象不是这个字段能承载的值。
-    final Object? extra = f.map['extra'];
-    if (extra is List || extra is Map)
-      throw f.mismatch('extra', 'a scalar', extra);
     return DictionaryEntry(
       dictionaryName: f.string('dictionaryName'),
       word: f.string('word'),
       reading: f.string('reading'),
       meaning: f.string('meaning'),
-      extra: (extra ?? '').toString(),
+      // 存量历史里出现过非字符串的标量（老版本写入时没转串），按原样转成串读回。
+      extra: f.scalarText('extra'),
       popularity: f.real('popularity'),
     );
   }

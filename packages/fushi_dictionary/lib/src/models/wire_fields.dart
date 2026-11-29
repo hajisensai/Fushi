@@ -41,11 +41,34 @@ final class WireFields {
   FormatException mismatch(String key, String expected, Object? value) =>
       FormatException('$owner.$key is not $expected: ${value.runtimeType}');
 
+  /// 必填的字符串字段：缺省同样是形状不对。
+  String requiredString(String key) {
+    final Object? value = map[key];
+    if (value is String) return value;
+    throw mismatch(key, 'a string', value);
+  }
+
   String string(String key) {
     final Object? value = map[key];
     if (value == null) return '';
     if (value is String) return value;
     throw mismatch(key, 'a string', value);
+  }
+
+  /// 标量按文本读（缺省为空串）：非字符串的标量（数字 / 布尔）转成串，数组 / 对象抛
+  /// [FormatException]。只给存量里出现过「写入时没转串」的字段用（`DictionaryEntry.extra`）。
+  String scalarText(String key) {
+    final Object? value = map[key];
+    if (value == null) return '';
+    if (value is List || value is Map) throw mismatch(key, 'a scalar', value);
+    return value.toString();
+  }
+
+  bool boolean(String key) {
+    final Object? value = map[key];
+    if (value == null) return false;
+    if (value is bool) return value;
+    throw mismatch(key, 'a bool', value);
   }
 
   int integer(String key) {

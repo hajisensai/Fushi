@@ -118,6 +118,10 @@ void main() {
             }),
           ],
         },
+        // 结果自己的标量字段类型不对（`truncated` 不能被当成 false）。
+        <String, Object?>{'searchTerm': '猫', 'truncated': 'yes'},
+        <String, Object?>{'searchTerm': '猫', 'truncated': 1},
+        <String, Object?>{'searchTerm': 5},
         // 汉字条目字段类型不对。
         <String, Object?>{
           'searchTerm': '猫',

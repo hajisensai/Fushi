@@ -847,6 +847,52 @@ void main() {
   });
 
   group('服务', () {
+    test('原生库加载失败：原异常经状态事件报出，这一次与之后的命令都回 null，不漏进 zone', () async {
+      final _Fixture f = await _Fixture.create();
+      final List<Object> leaked = <Object>[];
+      await runZonedGuarded(() async {
+        final SrsRwkvService service = SrsRwkvService(
+          store: f.store,
+          models: f.models(),
+          snapshotDir: Directory('${f.dir.path}/state-no-library'),
+          // 注入加载失败：只试这一个不存在的文件。
+          libraryPath: p.join(f.dir.path, 'missing', 'fushi_rwkv_lib'),
+        );
+        try {
+          final Future<SrsRwkvStatus> failed = service.statusChanges.firstWhere(
+            (SrsRwkvStatus s) => s.phase == SrsRwkvPhase.failed,
+          );
+          // 第一批：在起内核上等着的命令。
+          final List<List<double>?>
+          first = await Future.wait(<Future<List<double>?>>[
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+            service.currentRetrievability(const <SrsRwkvCandidate>[], nowMs: 0),
+          ]);
+          expect(first, <List<double>?>[null, null]);
+          final SrsRwkvStatus status = await failed;
+          expect(status.error, isA<FushiRwkvUnavailableError>());
+          expect(service.status.error, same(status.error));
+          // 之后的命令：同一种形态，不另起内核、不换成别的错误。
+          expect(
+            await service.instantRetrievability(
+              const <SrsRwkvCandidate>[],
+              atMs: 0,
+            ),
+            isNull,
+          );
+          expect(await service.refresh(), isFalse);
+          // 只为触发准备、不等结果（srs_db_store 排队里的那一处）。
+          unawaited(
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+          );
+          await pumpEventQueue();
+        } finally {
+          await service.close();
+        }
+      }, (Object error, StackTrace stack) => leaked.add(error));
+      expect(leaked, isEmpty);
+    });
+
     test('流式保存失败保留旧快照和元数据，关闭后仍能恢复并追加新日志', () async {
       final _Fixture f = await _Fixture.create();
       final List<String> cards = await f.cards(2);

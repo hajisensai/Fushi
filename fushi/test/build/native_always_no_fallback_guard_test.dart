@@ -35,12 +35,19 @@ import '../helpers/source_guard.dart';
 ///    失败传出去。逐个候选路径「记下原因、试下一个、最后抛」照样成立——处理块走到底之后接着看
 ///    `try` 后面的代码，循环走完那句 `throw` 就是它的去向。
 /// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块。
-/// 4. **兜底子句不得罩住加载入口**：`try` 体引用了会触发加载的入口（拿句柄的工厂、句柄类里其余会
+/// 4. **兜底子句不得罩住加载入口**：`try` 体碰到了会触发加载的入口（拿句柄的工厂、句柄类里其余会
 ///    触发加载的成员如 `FushiDicts.probeDictContent()` 这类探针、发给引擎 isolate 的命令，一视同仁），它的裸 `catch` /
 ///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
 ///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
-///    失败，把会触发加载的那一句放到 `try` 外面，或只接业务异常（`on Exception`：加载异常全是
-///    `Error`）。
+///    失败，只接业务异常（`on Exception`：加载异常全是 `Error`）。
+///
+///    不变式按值写：**异步入口的 Future（入口产出的值）不得在任何兜底处理块之下被 `await` / 处理。**
+///    同步入口在调用点抛，异步入口的加载失败随 Future 的值传到 `await` / `catchError` 那里，跟调用点
+///    在不在 `try` 里无关——所以「碰到入口」按数据流算（[_Carriers]）：`try` 体 / 接收者链直接引用了
+///    入口，或读了本文件里装着入口产出值的名字——局部变量、字段（`this.x`）、顶层变量、集合元素
+///    （`xs.add(f)` 后的 `xs`、`for (f in xs)` 的 `f`）、`Completer.complete(f)` 的 completer、闭包
+///    （调用它得到的 Future）、本文件里返回 Future / Stream 并产出入口值的函数。存进去的是 `await`
+///    之后的完成值不算（失败已在那个 `await` 处抛出）。
 ///
 ///    表达式形态的错误处理一视同仁：`<接收者>.catchError(h)`、`.then(…, onError: h)`、
 ///    `.onError<E>(h)`、`.handleError(h)`（含 `?.` / 级联）里，接收者链就是 `try` 体，处理函数 `h`
@@ -59,10 +66,13 @@ import '../helpers/source_guard.dart';
 /// 是不是在每条可能的路径上都以下面两种方式之一收尾：
 ///
 /// - `throw` / `rethrow` / `Error.throwWithStackTrace(`；
-/// - 把**这次的异常**交给了别的 isolate / Future / 框架错误通道（一条语句本身就是
-///   `<通道>.send(…)` / `<通道>.completeError(…)` / `FlutterError.reportError(…)`，实参提到了异常
-///   变量、装着它的变量，或就地构造了加载异常类型），之后不带值地结束（走到函数末尾、`return;`），
-///   或返回的正是那条通道（`return completer.future;`）。「提到」只看值：命名实参的标签
+/// - 把**这次的异常**交给了别的 isolate / Future / 框架错误通道或子系统的状态事件通道（一条语句本身
+///   就是一次通道调用，见 [_Channels]：`<通道>.send(…)` / `<通道>.completeError(…)` /
+///   `FlutterError.reportError(…)` / 本文件 `StreamController` 的 `.add(…)`，或把形参值流进这些
+///   通道的本文件转发函数，如 `_die(e, st)` → `completer.completeError`、`_failed(e)` →
+///   `_set(Status(failed, error: e))` → `_status.add`；交出去的实参提到了异常变量、装着它的变量，
+///   或就地构造了加载异常类型），之后不带值地结束（走到函数末尾、`return;`），或返回的正是那条
+///   通道（`return completer.future;`）；交给状态事件通道之后也可以 `return null;`。「提到」只看值：命名实参的标签
 ///   （`send(error: 'x')` 的 `error:`）不算；实参里又声明了同名变量（闭包形参、集合 `for` 的循环
 ///   变量）时那个名字指的不是这次的异常，不算；`port?.send(e)` 这类可空调用不保证执行，不算。
 ///
@@ -86,16 +96,25 @@ import '../helpers/source_guard.dart';
 /// 看不见的：
 ///
 /// - 经闭包参数、接口实例方法这类运行期才连上的调用链（例如把「起 P2P 端点」当回调传进串行队列再
-///   统一兜底，或把引擎命令注入成 `Future<…> Function(…)` 字段再在 `try` 里调）。那一类靠行为测试
-///   钉住，见 `test/sync/server_p2p_lifecycle_test.dart` 的「原生库加载失败」组、
-///   `test/sync/texthooker_word_cache_test.dart` 的「分词失败不吞」。
+///   统一兜底，或把引擎命令注入成 `Future<…> Function(…)` 字段再在 `try` 里调），以及入口的 Future
+///   经**形参 / 返回值跨文件**流动（别的文件里 `void f(Future<X> pending)` 被调用；别的文件的普通
+///   函数返回入口的 Future——包里的服务转发由「转交层」闭包认）。Future 数据流只在一个文件里按
+///   名字追（[_Carriers]），名字的作用域按声明算，不做别名分析（`final b = a;` 之后的 `b` 认，
+///   `Map` 的值、记录字段里装着的 Future 不认）。那一类靠行为测试钉住，见
+///   `test/sync/server_p2p_lifecycle_test.dart` 的「原生库加载失败」组、
+///   `test/sync/texthooker_word_cache_test.dart` 的「分词失败不吞」、
+///   `packages/fushi_music/test/plugin_native_unavailable_test.dart`、
+///   `packages/fushi_engine/test/srs/srs_rwkv_service_test.dart` 的「原生库加载失败」。
+/// - 转发函数只认本文件、按名字调用的（[_Channels]），函数体里的条件 / 循环不追（通道对「此刻没人在
+///   等 / 流已关」本来就是空操作）。
 /// - 句柄以可空的**形参 / 字段 / 局部变量**出现（`{FushiFsrs? library}`、`static FushiP2p? _default`）。
 ///   这个写法在全仓有一百多处，几乎全是「没给就用共享实例」（`library ?? FushiFsrs.instance`）和私有
 ///   缓存槽，与「null = 没加载上」同形，按句法分不开；后者要成立，必须先有一个把加载失败变成 null 的
 ///   地方，那正是规则 1 / 2 / 4 挡的。
 /// - 处理块里表达式内部的控制流（`x ?? (throw e)`、`cond ? throw e : null`）：只看语句，没看见的
 ///   `throw` 当作没传出去（偏严）。Future / Stream 链上的错误处理函数不在此列，见规则 4。
-/// - 「通道」按成员名认（`.send` / `.completeError` / `FlutterError.reportError`），不做类型推断：一个
+/// - 「通道」的基础形态按成员名认（`.send` / `.completeError` / `FlutterError.reportError`；`.add`
+///   只认本文件声明为 `StreamController` 的字段），不做类型推断：一个
 ///   恰好有 `send` 方法的对象收到带着异常的实参，也会被当成转交。转交之后再带值返回仍然红，所以这
 ///   只影响不返回值的函数（`telemetry.send(e); gReady = false;` 看不出来）；先取 tear-off 再在 `try`
 ///   里调（`final make = X.load; try { make(); }`）同样看不见。
@@ -718,6 +737,81 @@ void main() {
       );
       expect(viaOnError.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 .onError 罩住 TokenizationService.words',
+      ]);
+    });
+
+    test('(u) 分词的 Future 先存进局部变量，再在兜底下 await / catchError（复审 A / B / C 写法）', () {
+      // A：video 手柄步进，先存局部变量再接 catchError。
+      final List<_Finding> a = mutate(
+        'fushi/lib/src/pages/implementations/video_fushi/controller_lookup.part.dart',
+        'final List<String> words = sentence == null || sentence.isEmpty\n'
+            '          ? const <String>[]\n'
+            '          : await TokenizationService.words(sentence);',
+        (Match m) =>
+            'final Future<List<String>>? pending =\n'
+            '          sentence == null || sentence.isEmpty\n'
+            '          ? null\n'
+            '          : TokenizationService.words(sentence);\n'
+            '      final List<String> words = pending == null\n'
+            '          ? const <String>[]\n'
+            '          : await pending.catchError((Object _) => <String>[sentence!]);',
+      );
+      expect(a.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .catchError 罩住 TokenizationService.words',
+      ]);
+      // B：歌词，括号接收者 + async 处理函数。
+      final List<_Finding> b = mutate(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_controller_lookup.part.dart',
+        '? await TokenizationService.words(text)',
+        (Match m) =>
+            '? await (TokenizationService.words(text)).catchError('
+            '(Object e) async {\n'
+            '          return <String>[text];\n'
+            '        })',
+      );
+      expect(b.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .catchError 罩住 TokenizationService.words',
+      ]);
+      // C：漫画，在 try 外创建 Future、在 try 里 await。
+      final List<_Finding> c = mutate(
+        'fushi/lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart',
+        'final List<String> words = await TokenizationService.words(text);',
+        (Match m) =>
+            'final pending = TokenizationService.words(text);\n'
+            '      List<String> words;\n'
+            '      try {\n'
+            '        words = await pending;\n'
+            '      } on Object {\n'
+            '        words = <String>[text];\n'
+            '      }',
+      );
+      expect(c.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 on Object 罩住 TokenizationService.words',
+      ]);
+    });
+
+    test('(v) RWKV 起内核失败改回「转交后带值返回」/ 音乐插件改回「rethrow 进 unawaited 之外的吞法」', () {
+      // 状态事件通道之后只许 `return null;`（「这次没有内核」），带别的值就是降级。
+      final List<_Finding> rwkv = mutate(
+        'packages/fushi_engine/lib/srs/srs_rwkv_service.dart',
+        RegExp(r'_spawnFailed\(error, stack\);\s*return null;'),
+        (Match m) => '_spawnFailed(error, stack);\n      return _kernel;',
+      );
+      expect(rwkv.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 on Object 罩住 RwkvSchedWorker.spawn',
+      ]);
+      // 插件：加载失败只记一句、不交给等结果的调用。
+      final List<_Finding> music = mutate(
+        'packages/fushi_music/lib/src/plugin/plugin_instance.dart',
+        RegExp(
+          r'on FushiMusicUnavailableError catch \(error, stack\) \{\s*//[^\n]*\n\s*//[^\n]*\n\s*_die\(error, stack\);',
+        ),
+        (Match m) =>
+            'on FushiMusicUnavailableError catch (error, stack) {\n'
+            "      _log(id, 'error', '\$error \$stack');",
+      );
+      expect(music.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '3 on FushiMusicUnavailableError',
       ]);
     });
   });
@@ -1951,6 +2045,281 @@ void ownTypeBuilt(SendPort port) {
         },
       );
     });
+
+    // 包里的服务：异步转发引擎命令（与 `TokenizationService.words` 同形）。
+    const String demoService = '''
+class DemoService {
+  static Future<List<String>> words(String text) async {
+    FushiDemo.instance.call();
+    return <String>[text];
+  }
+}
+''';
+
+    test(
+      'Future 数据流：入口的 Future 先流进局部变量 / 字段 / 集合 / 闭包 / 本文件的异步函数，再在兜底下 await 或处理，都红',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoService',
+          'fushi/lib/src/demo_user.dart': '''
+Future<List<String>> localThenCatchError(String text) async {
+  final Future<List<String>> pending = DemoService.words(text);
+  return await pending.catchError((Object _) => <String>[text]);
+}
+Future<List<String>> localThenTry(String text) async {
+  final pending = DemoService.words(text);
+  List<String> words;
+  try {
+    words = await pending;
+  } on Object {
+    words = <String>[text];
+  }
+  return words;
+}
+class FieldHolder {
+  Future<List<String>>? _pending;
+  void start(String text) {
+    _pending = DemoService.words(text);
+  }
+  Future<List<String>> finish() async {
+    try {
+      return await _pending!;
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+}
+Future<void> collected(List<String> texts) async {
+  final List<Future<List<String>>> futures = <Future<List<String>>>[];
+  for (final String t in texts) {
+    futures.add(DemoService.words(t));
+  }
+  try {
+    await Future.wait(futures);
+  } catch (e) {
+    return;
+  }
+}
+Future<List<String>> viaClosure(String text) async {
+  final Future<List<String>> Function() run = () => DemoService.words(text);
+  try {
+    return await run();
+  } on Error {
+    return <String>[text];
+  }
+}
+Future<void> elementOfCollection(List<String> texts) async {
+  final List<Future<List<String>>> all = <Future<List<String>>>[
+    for (final String t in texts) DemoService.words(t),
+  ];
+  for (final Future<List<String>> f in all) {
+    await f.catchError((Object _) => <String>[]);
+  }
+}
+Future<List<String>> _split(String text) => DemoService.words(text);
+Future<List<String>> viaLocalHelper(String text) async {
+  try {
+    return await _split(text);
+  } catch (_) {
+    return <String>[text];
+  }
+}
+Future<int> viaThenChain(String text) async {
+  final Future<List<String>> a = DemoService.words(text);
+  final Future<int> b = a.then((List<String> w) => w.length);
+  try {
+    return await b;
+  } on Object {
+    return 0;
+  }
+}
+class CacheHolder {
+  Future<List<String>>? _cache;
+  Future<List<String>> words(String text) {
+    _cache ??= DemoService.words(text);
+    return _cache!.onError<Object>((Object e, StackTrace st) => <String>[]);
+  }
+}
+Future<List<String>> viaCompleter(String text) async {
+  final Completer<List<String>> done = Completer<List<String>>();
+  done.complete(DemoService.words(text));
+  try {
+    return await done.future;
+  } catch (_) {
+    return <String>[];
+  }
+}
+class ThisWriter {
+  Future<List<String>>? pending;
+  void start(String text) {
+    this.pending = DemoService.words(text);
+  }
+  Future<List<String>> finish() =>
+      pending!.then((List<String> w) => w, onError: (Object _) => <String>[]);
+}
+''',
+        });
+        expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 on Object 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 on Error 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 on Object 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 .catchError 罩住 DemoService.words',
+          '4 .catchError 罩住 DemoService.words',
+          '4 .onError 罩住 DemoService.words',
+          '4 .then(onError:) 罩住 DemoService.words',
+        ]);
+      },
+    );
+
+    test('Future 数据流：存的是完成值、处理块把加载异常传出去、只接业务异常、别的函数里的同名变量、只是写它，都不红', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoService',
+        'fushi/lib/src/demo_user.dart': '''
+Future<int> awaitedValue(String text) async {
+  final List<String> words = await DemoService.words(text);
+  try {
+    return words.length;
+  } catch (_) {
+    return 0;
+  }
+}
+Future<List<String>> businessOnly(String text) async {
+  final Future<List<String>> pending = DemoService.words(text);
+  try {
+    return await pending;
+  } on FormatException {
+    return <String>[text];
+  }
+}
+Future<List<String>> passesOn(String text) async {
+  final Future<List<String>> pending = DemoService.words(text);
+  try {
+    return await pending;
+  } catch (e) {
+    log(e);
+    rethrow;
+  }
+}
+Future<List<String>> other(Future<List<String>> pending) async {
+  try {
+    return await pending;
+  } catch (_) {
+    return <String>[];
+  }
+}
+class Resetter {
+  Future<List<String>>? _pending;
+  void start(String text) {
+    _pending = DemoService.words(text);
+  }
+  void reset() {
+    try {
+      _pending = null;
+    } catch (_) {}
+  }
+}
+''',
+      });
+      // `other` 的形参是跨函数的数据流，按文件头「看不见的」交给行为测试（偏松，写明了边界）。
+      expect(s.findings, isEmpty, reason: s.findings.join('\n'));
+    });
+
+    test('转发函数与状态事件通道：形参值流进错误通道 / StreamController 才算转交', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoService',
+        'fushi/lib/src/demo_user.dart': '''
+class Status {
+  const Status(this.failed, {this.error});
+  final bool failed;
+  final Object? error;
+}
+class Service {
+  final StreamController<Status> _status = StreamController<Status>.broadcast();
+  final Map<int, Completer<int>> _waiting = <int, Completer<int>>{};
+  final List<Object> _seen = <Object>[];
+  bool _closed = false;
+  void _set(Status status) {
+    if (!_status.isClosed) _status.add(status);
+  }
+  void _failed(Object error, StackTrace stack) {
+    if (!_closed) _set(Status(true, error: error));
+  }
+  void _die(Object error, [StackTrace? stack]) {
+    for (final Completer<int> c in _waiting.values) {
+      c.completeError(error, stack);
+    }
+    _waiting.clear();
+  }
+  void _report(String what, Object error) {
+    _seen.add(what);
+  }
+  void _keep(Object error) {
+    _seen.add(error);
+  }
+  Future<int?> toStateThenNull() async {
+    try {
+      return (await DemoService.words('a')).length;
+    } on Object catch (error, stack) {
+      _failed(error, stack);
+      return null;
+    }
+  }
+  Future<void> toWaiters() async {
+    try {
+      await DemoService.words('a');
+    } catch (error, stack) {
+      _die(error, stack);
+    }
+  }
+  Future<List<String>> tearOff() =>
+      DemoService.words('a').catchError(_die);
+  Future<int?> toStateThenValue() async {
+    try {
+      return (await DemoService.words('a')).length;
+    } on Object catch (error, stack) {
+      _failed(error, stack);
+      return 0;
+    }
+  }
+  Future<void> forwardsOtherParameter() async {
+    try {
+      await DemoService.words('a');
+    } catch (error) {
+      _report('words failed', error);
+    }
+  }
+  Future<void> addsToPlainList() async {
+    try {
+      await DemoService.words('a');
+    } catch (error) {
+      _keep(error);
+    }
+  }
+  Future<int?> errorChannelThenNull() async {
+    try {
+      return (await DemoService.words('a')).length;
+    } catch (error, stack) {
+      _die(error, stack);
+      return null;
+    }
+  }
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 on Object 罩住 DemoService.words',
+        '4 catch 罩住 DemoService.words',
+        '4 catch 罩住 DemoService.words',
+        '4 catch 罩住 DemoService.words',
+      ]);
+    });
   });
 }
 
@@ -2346,9 +2715,14 @@ final class _Unit {
     required this.text,
     required this.passThrough,
     required this.isField,
+    required this.start,
   });
 
   final String file;
+
+  /// 声明在文件里的起点（[text] 从这里开始）。
+  final int start;
+  int get end => start + text.length;
 
   /// 所在的类 / mixin / enum；顶层为 null。
   final String? container;
@@ -2415,6 +2789,22 @@ final class _Parsed {
   /// 表达式形态的错误处理（`.catchError` / `.then(onError:)` / `.onError` / `.handleError`）。
   final List<_ExpressionHandler> errorHandlers = <_ExpressionHandler>[];
 
+  /// 本文件里能把异常交出去的通道（[_Channels]）。
+  late final _Channels channels = _Channels.of(this);
+
+  /// 本文件里可能把值存起来的写入点（[_CarrierSite]，Future 数据流用）。
+  late final List<_CarrierSite> carrierSites = _carrierSites(this);
+
+  /// 声明（成员 / 顶层函数）里包住 [offset] 的最内层那个。
+  _Unit? unitAt(int offset) {
+    _Unit? best;
+    for (final _Unit u in units) {
+      if (offset < u.start || offset >= u.end) continue;
+      if (best == null || u.start >= best.start) best = u;
+    }
+    return best;
+  }
+
   /// 出现过的全部标识符（粗筛用：没出现某个名字的文件不必拿它的正则去扫）。
   late final Set<String> identifiers = <String>{
     for (final RegExpMatch m in _identifier.allMatches(code)) m[0]!,
@@ -2455,7 +2845,7 @@ final class _Parsed {
         );
         continue;
       }
-      final _Unit? unit = _parseUnit(file, container, decl);
+      final _Unit? unit = _parseUnit(file, container, decl, base + start);
       if (unit != null) units.add(unit);
     }
   }
@@ -2564,7 +2954,7 @@ final RegExp _modifiers = RegExp(
   r'|\b(?:static|final|const|late|external|factory|covariant|abstract|var|get|set)\b',
 );
 
-_Unit? _parseUnit(String file, String? container, String decl) {
+_Unit? _parseUnit(String file, String? container, String decl, int start) {
   if (_directive.hasMatch(decl)) return null;
   int depth = 0;
   int? nameStart;
@@ -2643,6 +3033,7 @@ _Unit? _parseUnit(String file, String? container, String decl) {
     text: decl,
     passThrough: arrow || init,
     isField: isField,
+    start: start,
   );
 }
 
@@ -3033,16 +3424,21 @@ enum _BlockKind {
 /// - 套一层 `try`：体和每个子句都是可能的去向，`finally` 自己离开了就以它为准；
 /// - 闭包里的 `throw` / 转交不是这条路径上的语句，不算。
 ///
-/// 「转交」只在一条语句本身就是 `<通道>.send(…)` / `<通道>.completeError(…)` /
-/// `FlutterError.reportError(…)`、并且实参带着这次的加载异常时成立；转交之后这条路径还得不带值地
-/// 结束（走到函数末尾、`return;`、再 `throw`），或返回的正是那条通道（`return completer.future;`）。
-/// 转交完再 `return null` / `return false` 是降级。
+/// 「转交」只在一条语句本身就是一次通道调用（[_Channels]：`<通道>.send(…)` / `<通道>.completeError(…)` /
+/// `FlutterError.reportError(…)`、本文件 `StreamController` 的 `.add(…)`，或形参值流进这些通道的
+/// 本文件转发函数），并且交出去的实参带着这次的加载异常时成立；转交之后这条路径还得不带值地结束
+/// （走到函数末尾、`return;`、再 `throw`），或返回的正是那条通道（`return completer.future;`）。
+/// 转交完再 `return null` / `return false` 是降级；唯一的例外是状态事件通道：交给它之后可以
+/// `return null;`（子系统的失败经状态流报出，命令回 null =「这次没有结果」），别的值照样是降级。
 final class _FlowScope {
-  _FlowScope(this.code, this.raw, this.path);
+  _FlowScope(this.code, this.raw, this.path, this.channels);
 
   final String code;
   final String raw;
   final _LoadPath path;
+
+  /// 这个文件里的通道（含转发函数）。
+  final _Channels channels;
 
   /// 处理块 [h]（连同 `try` 之后的代码）是否一定把加载异常传出去。
   bool handlerPasses(_Handler h) => _settle(
@@ -3059,11 +3455,11 @@ final class _FlowScope {
     final String? tearOff = h.tearOff;
     if (tearOff != null) {
       final String chain = tearOff.replaceAll('!', '');
-      final int dot = chain.lastIndexOf('.');
-      return !chain.contains('?') &&
-          (chain == _frameworkErrorChannel ||
-              (dot > 0 &&
-                  _forwardingMembers.contains(chain.substring(dot + 1))));
+      if (chain.contains('?')) return false;
+      // 处理函数的第一个实参就是这次的异常：通道本身，或转发第一个形参的转发函数。
+      final _ChannelHit? hit = channels.hit(chain);
+      return hit != null &&
+          (hit.via == null || hit.via!.positional.contains(0));
     }
     for (final (_Flow flow, _State sent) in _range(
       h.bodyStart,
@@ -3300,6 +3696,8 @@ final class _FlowScope {
           .replaceAll(RegExp(r'\s+|;|[?!](?=\.)'), '');
       // 转交之后不带值结束，或返回的就是那条通道本身（`return completer.future;` /
       // `return completer;`），才算传出去了；从通道算出来的别的值（`done.isCompleted ? null : 1`）不算。
+      // 交给状态事件通道（`~` 开头）之后可以 `return null;`：命令的返回值不是这个子系统的失败
+      // 通道，null 只说「这次没有结果」，原因在状态事件里（别的值照样是降级）。
       final String? channels = sent.channels;
       final bool passes =
           channels != null &&
@@ -3308,7 +3706,9 @@ final class _FlowScope {
                   .split('\n')
                   .any(
                     (String channel) =>
-                        value == channel || value == '$channel.future',
+                        value == channel ||
+                        value == '$channel.future' ||
+                        (channel.startsWith('~') && value == 'null'),
                   ));
       return (<_Out>{(passes ? _Flow.passes : _Flow.swallows, sent)}, stop);
     }
@@ -3324,21 +3724,17 @@ final class _FlowScope {
       // 不是「一定转交」。
       final bool mayNotRun = call.group(1)!.contains('?');
       final String chain = call.group(1)!.replaceAll(RegExp(r'[\s!]'), '');
-      final int dot = chain.lastIndexOf('.');
-      final String? channel = mayNotRun
-          ? null
-          : chain == _frameworkErrorChannel
-          ? chain
-          : dot > 0 && _forwardingMembers.contains(chain.substring(dot + 1))
-          ? chain.substring(0, dot)
-          : null;
+      final _ChannelHit? hit = mayNotRun ? null : channels.hit(chain);
+      final String? channel = hit?.channel;
       if (channel != null) {
         final int close = _matchParen(code, call.end - 1);
         if (close < stop &&
-            path.carries(
-              code.substring(call.end, close),
-              raw.substring(call.end, close),
-              sent.carriers,
+            hit!.carriedBy(
+              code,
+              raw,
+              call.end,
+              close,
+              (String c, String r) => path.carries(c, r, sent.carriers),
             )) {
           final List<String> channels = <String>{
             ...?sent.channels?.split('\n'),
@@ -3941,6 +4337,7 @@ final class _Scan {
             loadTypes: loadTypes,
             wideTypes: maybeLoadError,
           ),
+          file.channels,
         );
     // 加载异常类型 [type] 属于哪些库（一个文件可以同时是两个库的绑定文件）。
     Set<int> cratesOf(String? type) => <int>{
@@ -4010,6 +4407,25 @@ final class _Scan {
       return before >= 0 && code[before] == '.' ? null : word;
     }
 
+    // 库 [c] 的入口产出的值在 [file] 里流进了哪些名字（规则 4 的 Future 数据流，[_Carriers]）。
+    final Map<(String, int), _Carriers> carriers = <(String, int), _Carriers>{};
+    _Carriers carriersOf(_Parsed file, int c) =>
+        carriers[(file.file, c)] ??= _Carriers.of(file, reachBy[c]);
+    // [text]（文件下标 [offset] 起，在 [container] 里）碰到了库 [c] 的入口：直接引用，或读了装着它
+    // 产出值的名字。返回那个入口。
+    String? refBy(
+      int c,
+      _Parsed file,
+      String text,
+      int offset,
+      String? container,
+    ) => !reachBy[c].mayTouch(file)
+        ? null
+        : carriersOf(
+            file,
+            c,
+          ).firstRef(file, reachBy[c], text, offset, container);
+
     for (final _Parsed file in parsed.values) {
       final String code = file.code;
       final bool namesHandle = scan.handleTypes.any(file.identifiers.contains);
@@ -4035,15 +4451,16 @@ final class _Scan {
         scan.handlersSeen += t.handlers.length;
         final String body = code.substring(t.bodyStart, t.bodyEnd);
         final String? container = file.containerAt(t.offset);
-        final String? reached = touchesReach
-            ? scan.reach.firstRef(body, file.file, container)
-            : null;
-        // 体里引用了哪些库的入口：处理块得把其中每个库的加载失败都传出去。
+        // 体里碰到了哪些库的入口（直接引用，或 await / 读了装着入口产出值的名字）：处理块得把其中
+        // 每个库的加载失败都传出去。
         final Set<int> touched = <int>{
-          if (reached != null)
+          if (touchesReach)
             for (int c = 0; c < crates.length; c++)
-              if (reachBy[c].refs(body, file.file, container)) c,
+              if (refBy(c, file, body, t.bodyStart, container) != null) c,
         };
+        final String? reached = touched.isEmpty
+            ? null
+            : refBy(touched.first, file, body, t.bodyStart, container);
         final bool opensHere =
             isLoader &&
             (_dynamicLibrary.hasMatch(body) || constructsLoader.hasMatch(body));
@@ -4084,7 +4501,7 @@ final class _Scan {
           final int line = _lineOf(code, h.offset);
           final String? covered =
               acquireBy[swallowed].firstRef(body, file.file, container) ??
-              reachBy[swallowed].firstRef(body, file.file, container);
+              refBy(swallowed, file, body, t.bodyStart, container);
           scan.findings.add(
             loadsHere
                 ? _Finding(2, file.file, line, h.clause)
@@ -4106,7 +4523,9 @@ final class _Scan {
           final Set<int> touched = <int>{
             if (touchesReach)
               for (int c = 0; c < crates.length; c++)
-                if (reachBy[c].refs(receiver, file.file, container)) c,
+                if (refBy(c, file, receiver, h.receiverStart, container) !=
+                    null)
+                  c,
           };
           final Set<int> named = cratesOf(h.type);
           final bool wide = h.type == null || catchAll.contains(h.type);
@@ -4130,7 +4549,7 @@ final class _Scan {
           final int line = _lineOf(code, h.offset);
           final String? covered =
               acquireBy[swallowed].firstRef(receiver, file.file, container) ??
-              reachBy[swallowed].firstRef(receiver, file.file, container);
+              refBy(swallowed, file, receiver, h.receiverStart, container);
           scan.findings.add(
             named.isNotEmpty
                 ? _Finding(3, file.file, line, h.form)
@@ -4278,3 +4697,473 @@ Iterable<_Try> _tryBlocks(String code) sync* {
     yield _Try(t.start, open + 1, close, handlers);
   }
 }
+
+// ── 通道与转发函数 ────────────────────────────────────────────────────────
+
+/// 一个通道命中：交出去的去向记作 [channel]（错误通道的接收者 / `FlutterError.reportError` /
+/// 转发函数名；状态事件通道前面带 `~`），[via] 是转发函数时它转发的形参。
+final class _ChannelHit {
+  _ChannelHit(this.channel, {required this.state, this.via});
+
+  final String channel;
+
+  /// 只到状态事件通道（之后可以 `return null;`，见 [_FlowScope]）。
+  final bool state;
+  final _Forwarder? via;
+
+  /// `code[open + 1 … close)`（调用的实参表）里，会被交出去的那些实参是否带着这次的异常
+  /// （[carries] 判一段实参）。通道本身看全部实参；转发函数只看它转发的那几个位置 / 命名实参。
+  bool carriedBy(
+    String code,
+    String raw,
+    int open,
+    int close,
+    bool Function(String code, String raw) carries,
+  ) {
+    final _Forwarder? f = via;
+    if (f == null) {
+      return carries(code.substring(open, close), raw.substring(open, close));
+    }
+    int position = 0;
+    for (final (int s, int e) in _topLevelArguments(code, open, close)) {
+      final Match? named = _namedArgument.matchAsPrefix(code, s);
+      final bool forwarded = named == null
+          ? f.positional.contains(position++)
+          : f.named.contains(named.group(1));
+      if (!forwarded) continue;
+      final int from = named?.end ?? s;
+      if (carries(code.substring(from, e), raw.substring(from, e))) return true;
+    }
+    return false;
+  }
+}
+
+/// 转发函数转发的形参：位置下标与命名形参名；[state] = 只流进了状态事件通道。
+typedef _Forwarder = ({Set<int> positional, Set<String> named, bool state});
+
+/// `code(open … close)` 里深度 0 的逗号切开的每个实参 `[start, end)`。
+List<(int, int)> _topLevelArguments(String code, int open, int close) {
+  final List<(int, int)> args = <(int, int)>[];
+  int depth = 0;
+  int from = open;
+  for (int i = open; i < close; i++) {
+    final String c = code[i];
+    if (c == '(' || c == '[' || c == '{') depth++;
+    if (c == ')' || c == ']' || c == '}') depth--;
+    if (depth == 0 && c == ',') {
+      args.add((from, i));
+      from = i + 1;
+    }
+  }
+  if (code.substring(from, close).trim().isNotEmpty) args.add((from, close));
+  return args;
+}
+
+/// 一个文件里能把异常交出去的通道。判据是**值流向**，不是函数名：
+///
+/// - 错误通道：`<接收者>.send(…)` / `<接收者>.completeError(…)` / `FlutterError.reportError(…)`；
+/// - 状态事件通道：本文件里声明的 `StreamController`（声明类型或初始化式是它）的 `.add(…)` /
+///   `.sink.add(…)`（`.addError(…)` 归错误通道）——子系统的「一条事件 / 快照 stream」；
+/// - **转发函数**：本文件里某个函数的形参值（原样，或先存进函数里的局部变量）流进了上面这些通道
+///   或别的转发函数的实参——`_die(Object e) { for (c in waiting) c.completeError(e); }`、
+///   `_set(Status s) { _status.add(s); }`、`_failed(Object e) { _set(Status(failed, error: e)); }`。
+///   函数体里的条件 / 循环不追：通道对「此刻没人在等 / 流已关」本来就是空操作。只认本文件、按名字
+///   调用的函数（`_die(e)` / `this._die(e)`），跨文件的转发函数看不见（当作没转交，偏严）。
+final class _Channels {
+  _Channels._(this._controllers, this._functions);
+
+  final Set<String> _controllers;
+  final Map<String, _Forwarder> _functions;
+
+  /// 调用链 [chain]（已去掉空白与 `!`）是不是一个通道。
+  _ChannelHit? hit(String chain) {
+    final String c = chain.startsWith('this.') ? chain.substring(5) : chain;
+    if (c == _frameworkErrorChannel) return _ChannelHit(c, state: false);
+    final int dot = c.lastIndexOf('.');
+    if (dot > 0) {
+      final String member = c.substring(dot + 1);
+      final String receiver = c.substring(0, dot);
+      if (_forwardingMembers.contains(member)) {
+        return _ChannelHit(receiver, state: false);
+      }
+      final String stream = receiver.endsWith('.sink')
+          ? receiver.substring(0, receiver.length - '.sink'.length)
+          : receiver;
+      final String base = stream.startsWith('this.')
+          ? stream.substring(5)
+          : stream;
+      if (_controllers.contains(base)) {
+        if (member == 'add') return _ChannelHit('~$base', state: true);
+        if (member == 'addError') return _ChannelHit(base, state: false);
+      }
+      return null;
+    }
+    final _Forwarder? f = _functions[c];
+    if (f == null) return null;
+    return _ChannelHit(f.state ? '~$c' : c, state: f.state, via: f);
+  }
+
+  static _Channels of(_Parsed file) {
+    final _Channels out = _Channels._(<String>{
+      for (final RegExpMatch m in _controllerDeclaration.allMatches(file.code))
+        (m[1] ?? m[2])!,
+    }, <String, _Forwarder>{});
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final _Unit u in file.units) {
+        if (u.isField || out._functions.containsKey(u.name)) continue;
+        final _Forwarder? f = out._forwarderOf(file, u);
+        if (f == null) continue;
+        out._functions[u.name] = f;
+        grew = true;
+      }
+    }
+    return out;
+  }
+
+  /// [u] 若是转发函数，它转发哪些形参。
+  _Forwarder? _forwarderOf(_Parsed file, _Unit u) {
+    final int open = u.text.indexOf('(');
+    if (open < 0) return null;
+    final int close = _matchParen(u.text, open);
+    if (close < 0 || close + 1 >= u.text.length) return null;
+    final List<({String name, String? label})> params =
+        <({String name, String? label})>[];
+    bool namedSection = false;
+    for (final String raw in _splitTopLevel(
+      u.text.substring(open + 1, close),
+      ',',
+    )) {
+      String p = raw.trim();
+      if (p.startsWith('{')) namedSection = true;
+      p = p.replaceAll(RegExp(r'[\[\]{}]'), '').split('=').first.trim();
+      final List<RegExpMatch> words = _identifier.allMatches(p).toList();
+      if (words.isEmpty) continue;
+      final String name = words.last[0]!;
+      params.add((name: name, label: namedSection ? name : null));
+    }
+    if (params.isEmpty) return null;
+    final int bodyStart = u.start + close + 1;
+    final int bodyEnd = u.end;
+    final String body = file.code.substring(bodyStart, bodyEnd);
+    final String rawBody = file.withStrings.substring(bodyStart, bodyEnd);
+    final Set<int> positional = <int>{};
+    final Set<String> named = <String>{};
+    bool state = true;
+    int position = 0;
+    for (final ({String name, String? label}) param in params) {
+      final int index = param.label == null ? position++ : -1;
+      final Set<String> names = _derived(body, rawBody, param.name);
+      bool forwards = false;
+      for (final RegExpMatch call in _anyCall.allMatches(body)) {
+        if (call.start > 0 &&
+            _memberOrWordBefore.hasMatch(body[call.start - 1])) {
+          continue;
+        }
+        final String chain = call[1]!.replaceAll(RegExp(r'[\s!]'), '');
+        if (chain.contains('?')) continue;
+        final _ChannelHit? hit = this.hit(chain);
+        if (hit == null) continue;
+        final int argsClose = _matchParen(body, call.end - 1);
+        if (argsClose < 0) continue;
+        final bool carried = hit.carriedBy(
+          body,
+          rawBody,
+          call.end,
+          argsClose,
+          (String c, String r) =>
+              names.any((String n) => _LoadPath._usesAsValue(c, r, n)),
+        );
+        if (!carried) continue;
+        forwards = true;
+        if (!hit.state) state = false;
+      }
+      if (!forwards) continue;
+      if (param.label == null) {
+        positional.add(index);
+      } else {
+        named.add(param.label!);
+      }
+    }
+    if (positional.isEmpty && named.isEmpty) return null;
+    return (positional: positional, named: named, state: state);
+  }
+
+  /// [body] 里装着形参 [name] 的值的名字：它自己，加上初始化式 / 赋值右边用到了它们的局部变量。
+  static Set<String> _derived(String body, String rawBody, String name) {
+    final Set<String> names = <String>{name};
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final RegExpMatch m in _localAssignment.allMatches(body)) {
+        final String target = m[1]!;
+        if (names.contains(target)) continue;
+        final int end = _expressionEnd(body, m.end);
+        final String c = body.substring(m.end, end);
+        final String r = rawBody.substring(m.end, end);
+        if (names.any((String n) => _LoadPath._usesAsValue(c, r, n))) {
+          grew |= names.add(target);
+        }
+      }
+    }
+    return names;
+  }
+}
+
+/// `StreamController<T> name` / `name = StreamController…`。
+final RegExp _controllerDeclaration = RegExp(
+  r'\bStreamController\s*(?:<[^;{}()]*>)?\s*\??\s+([A-Za-z_$][\w$]*)\s*[=;,)]'
+  r'|([A-Za-z_$][\w$]*)\s*=\s*StreamController\b',
+);
+
+/// 任意一次调用：`<链>(`。
+final RegExp _anyCall = RegExp(
+  r'([A-Za-z_$][\w$]*(?:\s*[?!]?\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(',
+);
+
+/// 局部变量声明 / 赋值：`final T x = `、`x = `（不是 `==` / `=>`）。
+final RegExp _localAssignment = RegExp(
+  r'(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])',
+);
+
+/// [code] 里从 [from] 起那个表达式的结束下标：深度 0 的 `;` / `,`，或越出起点所在括号的闭括号。
+int _expressionEnd(String code, int from) {
+  int depth = 0;
+  for (int i = from; i < code.length; i++) {
+    final String c = code[i];
+    if (c == '(' || c == '[' || c == '{') {
+      depth++;
+    } else if (c == ')' || c == ']' || c == '}') {
+      if (depth == 0) return i;
+      depth--;
+    } else if (depth == 0 && (c == ';' || c == ',')) {
+      return i;
+    }
+  }
+  return code.length;
+}
+
+// ── Future 数据流（规则 4） ──────────────────────────────────────────────
+
+/// 一处可能把值存进某个名字的写入：变量声明 / 赋值（`x = e`、`x ??= e`、`x[i] = e`）、往集合里放
+/// （`xs.add(e)` / `addAll` / `insert` / `putIfAbsent` / `update`…）、`for (x in e)` 的循环变量。
+/// [valueStart, valueEnd) 是被存进去的那个表达式。
+final class _CarrierSite {
+  _CarrierSite(
+    this.name,
+    this.at,
+    this.valueStart,
+    this.valueEnd, {
+    required this.viaThis,
+  });
+
+  final String name;
+  final int at;
+  final int valueStart;
+  final int valueEnd;
+
+  /// 写成 `this.name`：一定是字段。
+  final bool viaThis;
+}
+
+final RegExp _assignmentSite = RegExp(
+  r'(?<![\w$.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\[[^\[\]]*\]\s*)?(?:\?\?=|=(?![=>]))',
+);
+final RegExp _collectionSite = RegExp(
+  r'(?<![\w$.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\?\.|\.\.|\.)\s*'
+  r'(?:add|addAll|insert|insertAll|putIfAbsent|update|addEntries|complete)\s*\(',
+);
+final RegExp _forInSite = RegExp(
+  r'(?<![\w$])(await\s+)?for\s*\(\s*(?:final|var)?\s*'
+  r'(?:[A-Za-z_$][\w$<>?,. ]*\s+)?([A-Za-z_$][\w$]*)\s+in\b',
+);
+
+List<_CarrierSite> _carrierSites(_Parsed file) {
+  final String code = file.code;
+  final List<_CarrierSite> out = <_CarrierSite>[];
+  for (final RegExpMatch m in _assignmentSite.allMatches(code)) {
+    // `==`、`<=`、`>=`、`!=` 进不来（名字与 `=` 之间只有空白 / 下标）；`=>` 已排除。
+    out.add(
+      _CarrierSite(
+        m[2]!,
+        m.start,
+        m.end,
+        _expressionEnd(code, m.end),
+        viaThis: m[1] != null,
+      ),
+    );
+  }
+  for (final RegExpMatch m in _collectionSite.allMatches(code)) {
+    final int close = _matchParen(code, m.end - 1);
+    if (close < 0) continue;
+    out.add(_CarrierSite(m[2]!, m.start, m.end, close, viaThis: m[1] != null));
+  }
+  for (final RegExpMatch m in _forInSite.allMatches(code)) {
+    // `await for (x in stream)`：x 是流里的值，不是 Future。
+    if (m[1] != null) continue;
+    final int open = code.indexOf('(', m.start);
+    final int close = _matchParen(code, open);
+    if (close < 0) continue;
+    out.add(_CarrierSite(m[2]!, m.start, m.end, close, viaThis: false));
+  }
+  return out;
+}
+
+/// 异步入口产出的值存在哪些名字里（每个库、每个文件各算一份）。
+///
+/// 不变式（规则 4）：**一个库的加载入口产出的值，不论直接写在 `try` 体 / 接收者链里，还是先流进
+/// 本文件的局部变量、字段、集合元素、闭包返回值、返回 Future / Stream 的函数，都不得在一个吞掉
+/// 加载异常的兜底处理块之下被 `await` / 处理。** 这里把「流进去」算成一组名字：
+///
+/// - **本文件的异步函数**：声明类型是 `Future` / `FutureOr` / `Stream`（或体前写着 `async`），体里
+///   引用了入口或别的这类函数——调用它得到的 Future 带着同一次加载失败；
+/// - **变量 / 字段 / 集合**：写入的值（[_CarrierSite]）引用了入口或已经装着它的名字。写入的值以
+///   `await` 开头时存的是完成值（加载失败已在那个 `await` 处抛出），不算；写入的是闭包时，闭包体
+///   引用了就算（调用它得到的 Future 带着它）。局部变量的作用域是所在的声明，字段（`this.x`、
+///   类里声明的同名字段）是整个类，顶层变量是整个文件；`for (x in xs)` 的循环变量随 `xs`。
+///
+/// 看不见的：值经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
+/// 普通函数返回入口的 Future——包里的服务转发由「转交层」闭包认）、注入的闭包字段（构造时传进来的
+/// `Future<…> Function(…)`）、经 `Completer.complete(入口的 Future)` 之外的间接容器（`Map` 的
+/// `entries`、记录字段）。这几类由行为测试守住（见文件头「看不见的」）。
+final class _Carriers {
+  _Carriers._(this._functions, this._origins);
+
+  /// 本文件里带着入口的异步函数（按 [_Entries] 的引用方式认）。
+  final _Entries _functions;
+
+  /// 键（[_Entries.firstRef] 的返回值 / 名字）→ 它带着的那个入口。
+  final Map<String, String> _origins;
+  final List<({String name, int start, int end})> _names =
+      <({String name, int start, int end})>[];
+
+  static final RegExp _asyncType = RegExp(r'\b(?:Future|FutureOr|Stream)\b');
+  static final RegExp _asyncBody = RegExp(r'\)\s*async\b');
+
+  static _Carriers of(_Parsed file, _Entries reach) {
+    final _Carriers out = _Carriers._(_Entries(), <String, String>{});
+    // 1. 本文件的异步函数（到不动点）。
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final _Unit u in file.units) {
+        if (u.isField || out._origins.containsKey(u.key)) continue;
+        if (!_asyncType.hasMatch(u.type) && !_asyncBody.hasMatch(u.text)) {
+          continue;
+        }
+        final String? origin = out._entryRef(file, reach, u.text, u.container);
+        if (origin == null) continue;
+        out._functions.add(u);
+        out._origins[u.key] = origin;
+        grew = true;
+      }
+    }
+    // 2. 变量 / 字段 / 集合（到不动点）。
+    final List<_CarrierSite> sites = file.carrierSites;
+    final Set<int> taken = <int>{};
+    grew = true;
+    while (grew) {
+      grew = false;
+      for (int i = 0; i < sites.length; i++) {
+        if (taken.contains(i)) continue;
+        final _CarrierSite site = sites[i];
+        final String value = file.code
+            .substring(site.valueStart, site.valueEnd)
+            .trim();
+        final bool closure = _closureStart.hasMatch(value);
+        if (!closure && value.startsWith('await')) continue;
+        final String? container = file.containerAt(site.at);
+        final String? origin =
+            out._entryRef(file, reach, value, container) ??
+            out._nameRef(value, site.valueStart);
+        if (origin == null) continue;
+        taken.add(i);
+        final (int start, int end) = _scopeOf(file, site);
+        out._names.add((name: site.name, start: start, end: end));
+        out._origins['${site.name}@$start'] = origin;
+        grew = true;
+      }
+    }
+    return out;
+  }
+
+  /// [text] 引用了入口或本文件带着入口的异步函数：返回那个入口。
+  String? _entryRef(
+    _Parsed file,
+    _Entries reach,
+    String text,
+    String? container,
+  ) {
+    final String? direct = reach.firstRef(text, file.file, container);
+    if (direct != null) return direct;
+    final String? local = _functions.firstRef(text, file.file, container);
+    return local == null ? null : _origins[local];
+  }
+
+  /// [text]（从文件下标 [offset] 起）读了一个装着入口产出值的名字：返回那个入口。写它（`x = …`）、
+  /// 别人的成员（`a.x`，`this.x` 除外）、命名实参的标签不算。
+  String? _nameRef(String text, int offset) {
+    if (_names.isEmpty) return null;
+    for (final RegExpMatch m in _identifier.allMatches(text)) {
+      final String id = m[0]!;
+      final int before = _skipSpaceBack(text, m.start - 1);
+      if (before >= 0 && text[before] == '.') {
+        final int owner = _skipSpaceBack(text, before - 1);
+        if (_wordEndingAt(text, owner) != 'this') continue;
+      } else if (m.start > 0 && _wordChar.hasMatch(text[m.start - 1])) {
+        continue;
+      }
+      final int after = _skipSpace(text, m.end);
+      if (after < text.length) {
+        if (text.startsWith('??=', after)) continue;
+        if (text[after] == '=' &&
+            !text.startsWith('==', after) &&
+            !text.startsWith('=>', after)) {
+          continue;
+        }
+        if (text[after] == ':' &&
+            (before < 0 || text[before] == '(' || text[before] == ',')) {
+          continue;
+        }
+      }
+      final int at = offset + m.start;
+      for (final ({String name, int start, int end}) n in _names) {
+        if (n.name == id && at >= n.start && at < n.end) {
+          return _origins['${n.name}@${n.start}'];
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 同 [_entryRef]，再加装着入口产出值的名字。
+  String? firstRef(
+    _Parsed file,
+    _Entries reach,
+    String text,
+    int offset,
+    String? container,
+  ) => _entryRef(file, reach, text, container) ?? _nameRef(text, offset);
+
+  static (int, int) _scopeOf(_Parsed file, _CarrierSite site) {
+    final _Container? owner = file.containerOf(site.at);
+    bool fieldOf(String? container) => file.units.any(
+      (_Unit u) => u.isField && u.container == container && u.name == site.name,
+    );
+    if (owner != null && (site.viaThis || fieldOf(owner.name))) {
+      return (owner.start, owner.end);
+    }
+    final _Unit? unit = file.unitAt(site.at);
+    // 顶层变量（不在任何函数里写的，或同名的顶层变量）：整个文件。
+    if (unit == null || (unit.container == null && fieldOf(null))) {
+      return (0, file.code.length);
+    }
+    return (unit.start, unit.end);
+  }
+}
+
+/// 以闭包开头的表达式：`(…) =>` / `(…) async {` / `() {`。
+final RegExp _closureStart = RegExp(
+  r'^\((?:[^()]|\([^()]*\))*\)\s*(?:async\*?|sync\*)?\s*(?:=>|\{)',
+);

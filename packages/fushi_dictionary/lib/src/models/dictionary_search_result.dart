@@ -61,14 +61,10 @@ class DictionarySearchResult {
       );
 
   factory DictionarySearchResult._fromFields(WireFields f) {
-    final Object? searchTerm = f.map['searchTerm'];
-    if (searchTerm is! String) {
-      throw f.mismatch('searchTerm', 'a string', searchTerm);
-    }
     return DictionarySearchResult(
-      searchTerm: searchTerm,
+      searchTerm: f.requiredString('searchTerm'),
       bestLength: f.integer('bestLength'),
-      truncated: f.map['truncated'] == true,
+      truncated: f.boolean('truncated'),
       headwordCount: f.integer('headwordCount'),
       scrollPosition: f.integer('scrollPosition'),
       entries: <DictionaryEntry>[

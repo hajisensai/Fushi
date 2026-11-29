@@ -389,11 +389,27 @@ abstract final class MusicPluginNativeAsync {
   ) => Isolate.run(() => MusicPluginNative.vault(root, op));
 }
 
+/// 插件实例推进 JS 的执行面：[MusicPluginStepWorker] 是唯一的生产实现；测试经
+/// [MusicPluginInstance.open] 的 `spawnStepper` 换成替身（注入 step 的失败）。
+abstract interface class MusicPluginStepper {
+  /// 跑一次 [MusicPluginNative.step]。失败以原异常结束（原生库加载失败就是
+  /// [FushiMusicUnavailableError] 本身，不换成别的类型）。
+  Future<({Map<String, Object?> out, Uint8List blob})> step(
+    int handle,
+    List<Map<String, Object?>> ops,
+    TransferableTypedData blob,
+  );
+
+  /// 关闭（之后的 [step] 直接失败；在途的以异常结束）。
+  void close();
+}
+
 /// 一个插件实例专属的长驻后台 isolate：step（执行 JS）全在这里跑，不每步新起 isolate。
 ///
 /// 字节走 [TransferableTypedData]（转移所有权、不复制），ops / 结果的 JSON 编解码也在后台
-/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。
-final class MusicPluginStepWorker {
+/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。step 的失败把异常对象原样送回
+/// （同一 isolate 组里可直接传），原生库加载失败到了宿主这边仍是 [FushiMusicUnavailableError]。
+final class MusicPluginStepWorker implements MusicPluginStepper {
   MusicPluginStepWorker._(this._isolate, this._send, this._replies);
 
   final Isolate _isolate;
@@ -425,6 +441,7 @@ final class MusicPluginStepWorker {
   }
 
   /// 在后台 isolate 里跑一次 [MusicPluginNative.step]。
+  @override
   Future<({Map<String, Object?> out, Uint8List blob})> step(
     int handle,
     List<Map<String, Object?>> ops,
@@ -447,17 +464,19 @@ final class MusicPluginStepWorker {
     final Completer<({Map<String, Object?> out, Uint8List blob})>? c = _pending
         .remove(m[0]! as int);
     if (c == null) return;
-    if (m[1] is String) {
-      c.completeError(StateError(m[1]! as String));
+    final Object result = m[1]!;
+    if (result is! Map<Object?, Object?>) {
+      // 失败：后台 isolate 送回的异常对象与它的堆栈（文本）。
+      c.completeError(result, StackTrace.fromString(m[2]! as String));
       return;
     }
     c.complete((
-      out: (m[1]! as Map<Object?, Object?>).cast<String, Object?>(),
+      out: result.cast<String, Object?>(),
       blob: (m[2]! as TransferableTypedData).materialize().asUint8List(),
     ));
   }
 
-  /// 关闭（之后的 [step] 直接失败；在途的以异常结束）。
+  @override
   void close() {
     if (_closed) return;
     _closed = true;
@@ -487,8 +506,9 @@ final class MusicPluginStepWorker {
           r.out,
           TransferableTypedData.fromList(<TypedData>[r.blob]),
         ]);
-      } catch (e) {
-        replies.send(<Object?>[id, '$e', null]);
+      } catch (error, stack) {
+        // 异常对象原样送回（同一 isolate 组），宿主那边按原类型结束这次 step。
+        replies.send(<Object?>[id, error, '$stack']);
       }
     });
   }

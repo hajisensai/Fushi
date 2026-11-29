@@ -37,7 +37,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
   MusicPluginInstance._({
     required this.info,
     required int handle,
-    required MusicPluginStepWorker worker,
+    required MusicPluginStepper worker,
     required MusicPluginHttpClientFactory httpClientFactory,
     required File storageFile,
     required MusicPluginLogSink log,
@@ -66,6 +66,8 @@ class MusicPluginInstance implements MusicPluginRuntime {
   /// [vaultDomain]：凭据保险库的插件体系，随每次保险库操作作为 `domain` 传给原生库。null =
   /// 音乐插件（不带 `domain`，与旧格式相同）；追踪插件宿主传 `'tracking'`，同一插件 id / 键名
   /// 的凭据与音乐体系互不可解（`native/fushi_music/src/plugin/vault.rs`）。
+  ///
+  /// [spawnStepper]：测试接缝，换掉推进 JS 的执行面（缺省起 [MusicPluginStepWorker]）。
   static Future<MusicPluginInstance> open({
     required String dir,
     required File storageFile,
@@ -79,6 +81,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
     MusicPluginResolver? resolver,
     MusicPluginAddressBlocker? addressBlocker,
     MusicPluginMediaProbe? mediaProbe,
+    Future<MusicPluginStepper> Function()? spawnStepper,
   }) async {
     final ({int handle, Map<String, Object?> summary}) r =
         await MusicPluginNativeAsync.open(dir, budgetMs);
@@ -86,9 +89,9 @@ class MusicPluginInstance implements MusicPluginRuntime {
     if (error is String || r.handle == 0) {
       throw MusicPluginException('$error');
     }
-    final MusicPluginStepWorker worker;
+    final MusicPluginStepper worker;
     try {
-      worker = await MusicPluginStepWorker.spawn();
+      worker = await (spawnStepper ?? MusicPluginStepWorker.spawn)();
     } catch (_) {
       MusicPluginNative.close(r.handle);
       rethrow;
@@ -115,7 +118,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
   int _handle;
 
   /// 本实例专属的长驻后台 isolate（step 都在这里跑）。
-  final MusicPluginStepWorker _worker;
+  final MusicPluginStepper _worker;
   final MusicPluginHttpClientFactory _httpClientFactory;
   final File _storageFile;
   final MusicPluginLogSink _log;
@@ -139,12 +142,16 @@ class MusicPluginInstance implements MusicPluginRuntime {
   final Map<int, Completer<Object?>> _invocations = <int, Completer<Object?>>{};
   final List<Map<String, Object?>> _queue = <Map<String, Object?>>[];
   bool _pumping = false;
-  String? _fatal;
+
+  /// 实例作废的原因（[_die]）：之后的调用都以它结束。插件自己的失败 / 关闭是
+  /// [MusicPluginException]；原生库加载失败是 [FushiMusicUnavailableError] 本身。
+  Object? _death;
+  StackTrace? _deathStack;
   Map<String, String>? _storage;
 
   String get id => info.manifest.id;
   @override
-  bool get isAlive => _fatal == null && _handle != 0;
+  bool get isAlive => _death == null && _handle != 0;
 
   /// 本实例复用的出站客户端（同一插件连续请求同一主机时复用连接）：每次请求先解析并核对
   /// 目标主机，连接只连核对过的 IP（[MusicPluginGuardedHttp]）。
@@ -172,7 +179,8 @@ class MusicPluginInstance implements MusicPluginRuntime {
   }) {
     if (!isAlive) {
       return Future<Object?>.error(
-        MusicPluginException(_fatal ?? '插件已关闭', pluginId: id),
+        _death ?? MusicPluginException('插件已关闭', pluginId: id),
+        _deathStack,
       );
     }
     final int inv = ++_nextInv;
@@ -319,11 +327,12 @@ class MusicPluginInstance implements MusicPluginRuntime {
             .step(_handle, ops, TransferableTypedData.fromList(chunks));
         _consume(r.out, r.blob);
       }
-    } on FushiMusicUnavailableError {
-      // fushi_music 是硬依赖：加载不了是部署缺陷，不换成「这个插件出错停下」。
-      rethrow;
+    } on FushiMusicUnavailableError catch (error, stack) {
+      // fushi_music 是硬依赖：加载不了是部署缺陷，不换成「这个插件出错停下」的
+      // [MusicPluginException]——原异常交给每个在等结果的调用（与之后的调用），实例停掉。
+      _die(error, stack);
     } catch (e) {
-      _die('插件运行时出错：$e');
+      _die(MusicPluginException('插件运行时出错：$e', pluginId: id));
     } finally {
       _pumping = false;
       _releaseIfIdle();
@@ -373,7 +382,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
       unawaited(_runHostCall(m));
     }
     final Object? fatal = out['fatal'] ?? out['error'];
-    if (fatal is String) _die(fatal);
+    if (fatal is String) _die(MusicPluginException(fatal, pluginId: id));
   }
 
   Future<void> _runHostCall(Map<String, Object?> call) async {
@@ -408,9 +417,10 @@ class MusicPluginInstance implements MusicPluginRuntime {
       if (value case final Map<String, Object?> v) {
         if (v.remove('body') case final Uint8List body) op[_kBodyBytes] = body;
       }
-    } on FushiMusicUnavailableError {
-      // 同上：加载失败不当成「这次宿主调用失败」交回插件。
-      rethrow;
+    } on FushiMusicUnavailableError catch (error, stack) {
+      // 同上：加载失败不当成「这次宿主调用失败」交回插件，原异常交给等结果的调用、实例停掉。
+      _die(error, stack);
+      return;
     } catch (e) {
       op = <String, Object?>{
         'op': 'complete',
@@ -512,11 +522,13 @@ class MusicPluginInstance implements MusicPluginRuntime {
     return null;
   }
 
-  void _die(String reason) {
-    if (_fatal != null) return;
-    _fatal = reason;
+  /// 实例作废：[error] 原样交给每个在等结果的调用（之后的调用见 [invoke]），停掉实例。
+  void _die(Object error, [StackTrace? stack]) {
+    if (_death != null) return;
+    _death = error;
+    _deathStack = stack;
     for (final Completer<Object?> c in _invocations.values) {
-      c.completeError(MusicPluginException(reason, pluginId: id));
+      c.completeError(error, stack);
     }
     _invocations.clear();
     _queue.clear();
@@ -525,7 +537,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
 
   /// 原生句柄只在没有 step 在后台执行时释放（[_pump] 结束时会再调一次）。
   void _releaseIfIdle() {
-    if (_fatal == null || _pumping || _handle == 0) return;
+    if (_death == null || _pumping || _handle == 0) return;
     MusicPluginNative.close(_handle);
     _handle = 0;
     _worker.close();
@@ -542,7 +554,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
   Future<void> close() {
     if (_handle == 0) return Future<void>.value();
     final Completer<void> idle = _idle ??= Completer<void>();
-    _die('插件已关闭');
+    _die(MusicPluginException('插件已关闭', pluginId: id));
     return idle.future;
   }
 }
