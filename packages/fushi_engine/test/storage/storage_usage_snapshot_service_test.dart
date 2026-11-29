@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
@@ -35,6 +36,24 @@ class _FilesOwner extends StorageEntryOwner {
       }
     }
     return const StorageEntryDeleteOutcome.of(null);
+  }
+}
+
+/// 只做一件事的区域所有者：在后台量一次自己的区域（不认领任何条目）。
+class _MeasuringOwner extends StorageAreaOwner {
+  _MeasuringOwner(this.root);
+
+  final String root;
+  int? measured;
+
+  @override
+  StorageCategoryId get category => StorageCategoryId.database;
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String path = root;
+    measured = await context.computedUnder(path, () => treeBytesSync(path));
+    return const <StorageClaim>[];
   }
 }
 
@@ -280,6 +299,41 @@ void main() {
           .firstWhere((StorageEntryUsage e) => e.label.endsWith('main.db'));
       expect(db.deletable, isFalse);
       expect(() => s.deleteEntry(db), throwsStateError);
+    });
+
+    test('真 isolate：扫描、所有者的后台测量、删除前的 stat 发过去的东西都能跨 isolate', () async {
+      // 别的用例注的是内联执行环境，闭包捕获了什么都能跑；生产用的是 `Isolate.run`，
+      // 闭包连带捕获了扫描上下文 / 服务自己（里面有进行中的 Future）就直接抛 unsendable。
+      final _MeasuringOwner measuring = _MeasuringOwner(
+        p.join(support.path, 'blob'),
+      );
+      final StorageUsageSnapshotService s = StorageUsageSnapshotService(
+        StorageUsageHost(
+          areas: StorageAreaRegistry(EngineStorageArea.values),
+          documentsRoot: () async => documents,
+          supportRoot: () async => support,
+          platformSupportRoot: () async => support,
+          cacheRoots: () async => <Directory>[cache],
+          documentsRootIsOwned: () async => true,
+          sharedDocumentsRoots: () async => const <Directory>[],
+          run: Isolate.run,
+        ),
+      );
+      final StorageUsageReport report = await s.report(
+        owners: StorageOwners(
+          areaOwners: <StorageAreaOwner>[measuring],
+          files: files,
+        ),
+      );
+      expect(bytesOf(report, StorageCategoryId.cache), 16);
+      expect(measuring.measured, 100);
+
+      final StorageEntryUsage t1 = report
+          .category(StorageCategoryId.cache)
+          .entries
+          .firstWhere((StorageEntryUsage e) => e.label == 'cache/t1');
+      expect((await s.deleteEntry(t1)).failure, isNull);
+      expect(files.deleted, <String>[t1.paths.single]);
     });
 
     test('所有者的区域测量记进快照，区域被失效才重量', () async {

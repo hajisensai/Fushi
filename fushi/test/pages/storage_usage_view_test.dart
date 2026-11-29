@@ -510,7 +510,7 @@ void main() {
     expect(
       source,
       contains(
-        'StorageUsageView( service: StorageUsageService(), '
+        'StorageUsageView( service: StorageUsageService.shared, '
         'actions: StorageUsageActions.of(c), )',
       ),
     );

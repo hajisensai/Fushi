@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show debugScratchRootOverride;
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';

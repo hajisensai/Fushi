@@ -1466,7 +1466,12 @@ class AppPaths {
   // 移动端：`getTemporaryDirectory()` 已经在 app 沙盒里、由系统托管，原样用。
   static Future<Directory> _resolveTempRoot() async => isDesktopPlatform
       ? scratchRootDirectory()
-      : fushiTestDirectory('temp') ?? await getTemporaryDirectory();
+      : fushiTestDirectory('temp') ?? await _pathProviderTemporaryDirectory();
+
+  /// `path_provider` 的临时目录本身（全文件唯一一处直连）。移动端它就是临时根；桌面端
+  /// 它是共享目录，只用来认旧版本留下的残留（[legacySharedTempRoots]）。
+  static Future<Directory> _pathProviderTemporaryDirectory() =>
+      getTemporaryDirectory();
 
   static Future<Directory> _resolveAppCacheRoot() async =>
       fushiTestDirectory('app-cache') ?? await getApplicationCacheDirectory();
@@ -1755,7 +1760,7 @@ class AppPaths {
   /// （`legacy_shared_temp_sweep.dart`）；这两个目录不属于 Fushi，别往里写。
   static Future<List<Directory>> legacySharedTempRoots() async => <Directory>[
     systemTempRootDirectory(),
-    await getTemporaryDirectory(),
+    await _pathProviderTemporaryDirectory(),
   ];
 
   /// 本 app 专属的缓存目录（`getApplicationCacheDirectory()`）。

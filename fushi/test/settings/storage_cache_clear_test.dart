@@ -187,13 +187,31 @@ void main() {
   });
 
   group('clearStorageCache', () {
+    // 删除前快照服务会对明细的路径 stat 一次（已经不在盘上的不再调删除原语），所以这里
+    // 的明细指着盘上真有的文件。
+    late Directory tmp;
+    String real(String name) {
+      final File f = File('${tmp.path}/$name')..writeAsBytesSync(<int>[1]);
+      return f.path;
+    }
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('storage_cache_clear_plan');
+    });
+    tearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+
     test('逐条走 deleteFiles；一条失败不中断其余，失败逐条报出，只算成功的字节', () async {
+      final String big = real('big');
+      final String locked = real('locked');
+      final String small = real('small');
       final StorageCacheClearPlan plan = buildStorageCacheClearPlan(
         <StorageCategoryUsage>[
           category(StorageCategoryId.cache, <StorageEntryUsage>[
-            entry('/tmp/big', 5000),
-            entry('/tmp/locked', 3000),
-            entry('/tmp/small', 1000),
+            entry(big, 5000),
+            entry(locked, 3000),
+            entry(small, 1000),
           ]),
         ],
       );
@@ -201,8 +219,8 @@ void main() {
 
       deleteFiles = (List<String> paths) async {
         calls.add(paths);
-        if (paths.single == '/tmp/locked') {
-          throw const FileSystemException('in use', '/tmp/locked');
+        if (paths.single == locked) {
+          throw FileSystemException('in use', locked);
         }
         return null;
       };
@@ -212,25 +230,24 @@ void main() {
       );
 
       expect(calls, <List<String>>[
-        <String>['/tmp/big'],
-        <String>['/tmp/locked'],
-        <String>['/tmp/small'],
+        <String>[big],
+        <String>[locked],
+        <String>[small],
       ]);
       expect(outcome.freedBytes, 6000);
       expect(outcome.changed, isTrue);
-      expect(outcome.failures.keys, <String>['/tmp/locked']);
-      expect(
-        storageCacheClearFailureReason(outcome),
-        startsWith('/tmp/locked: '),
-      );
+      expect(outcome.failures.keys, <String>[locked]);
+      expect(storageCacheClearFailureReason(outcome), startsWith('$locked: '));
     });
 
     test('deleteFiles 返回失败原因同样记为失败；全失败时 changed=false', () async {
+      final String x = real('x');
+      final String y = real('y');
       final StorageCacheClearPlan plan = buildStorageCacheClearPlan(
         <StorageCategoryUsage>[
           category(StorageCategoryId.cache, <StorageEntryUsage>[
-            entry('/tmp/x', 1),
-            entry('/tmp/y', 2),
+            entry(x, 1),
+            entry(y, 2),
           ]),
         ],
       );
@@ -241,15 +258,31 @@ void main() {
       );
       expect(outcome.freedBytes, 0);
       expect(outcome.changed, isFalse);
-      expect(storageCacheClearFailureReason(outcome), '/tmp/x: denied (+1)');
+      expect(storageCacheClearFailureReason(outcome), '$x: denied (+1)');
     });
 
-    test('全部成功 → 无失败摘要', () async {
+    test('已经不在盘上的明细不再调删除原语，按已删除算', () async {
       final StorageCacheClearPlan plan = buildStorageCacheClearPlan(
         <StorageCategoryUsage>[
           category(StorageCategoryId.cache, <StorageEntryUsage>[
-            entry('/tmp/x', 7),
+            entry('${tmp.path}/gone', 9),
           ]),
+        ],
+      );
+      deleteFiles = (List<String> _) async => fail('不该再删');
+      final StorageCacheClearOutcome outcome = await clearStorageCache(
+        inlineStorageService(),
+        plan,
+      );
+      expect(outcome.freedBytes, 9);
+      expect(outcome.failures, isEmpty);
+    });
+
+    test('全部成功 → 无失败摘要', () async {
+      final String x = real('x');
+      final StorageCacheClearPlan plan = buildStorageCacheClearPlan(
+        <StorageCategoryUsage>[
+          category(StorageCategoryId.cache, <StorageEntryUsage>[entry(x, 7)]),
         ],
       );
       deleteFiles = (List<String> _) async => null;

@@ -144,6 +144,31 @@ Set<String> _topLevelOwners({
   return owners;
 }
 
+/// [_ScanContext.listAndSize] 发给后台 isolate 的那段计算。在顶层函数里造闭包：它的
+/// 捕获上下文里只有这两个参数（都能跨 isolate），不会把扫描上下文带过去。
+({Map<String, List<StorageChild>> listed, Map<String, int> sized}) Function()
+_listAndSizeJob(
+  final Map<String, Map<String, StorageChild>> missingRoots,
+  final List<String> missingPaths,
+) => () {
+  final Map<String, List<StorageChild>> listed = <String, List<StorageChild>>{
+    for (final MapEntry<String, Map<String, StorageChild>> e
+        in missingRoots.entries)
+      e.key: listChildrenSync(e.key, known: e.value),
+  };
+  final Map<String, int> fresh = <String, int>{
+    for (final List<StorageChild> children in listed.values)
+      for (final StorageChild child in children) child.path: child.bytes,
+  };
+  return (
+    listed: listed,
+    sized: <String, int>{
+      for (final String path in missingPaths)
+        path: fresh[path] ?? treeBytesSync(path),
+    },
+  );
+};
+
 /// 一轮扫描的上下文：读写同一份 [StorageUsageSnapshot]，缺什么补什么。
 class _ScanContext implements StorageScanContext {
   _ScanContext({
@@ -196,6 +221,12 @@ class _ScanContext implements StorageScanContext {
     return (await pending) as T;
   }
 
+  @override
+  Future<T> computedUnder<T extends Object>(
+    final String areaPath,
+    final T Function() compute,
+  ) => measuredUnder<T>(areaPath, () => run(compute));
+
   /// [roots] 的直接子项与 [pathGroups] 每组路径的字节和。快照里已有的不碰盘；缺的根与
   /// 缺的路径放进**同一次**后台调用（几百本书不起几百个 isolate），而且路径正好是这次
   /// 新列出来的某个直接子项时直接取它的字节数，不把同一棵树走两遍。
@@ -218,25 +249,7 @@ class _ScanContext implements StorageScanContext {
       final Future<
         ({Map<String, List<StorageChild>> listed, Map<String, int> sized})
       >
-      work = run(() {
-        final Map<String, List<StorageChild>> listed =
-            <String, List<StorageChild>>{
-              for (final MapEntry<String, Map<String, StorageChild>> e
-                  in missingRoots.entries)
-                e.key: listChildrenSync(e.key, known: e.value),
-            };
-        final Map<String, int> fresh = <String, int>{
-          for (final List<StorageChild> children in listed.values)
-            for (final StorageChild child in children) child.path: child.bytes,
-        };
-        return (
-          listed: listed,
-          sized: <String, int>{
-            for (final String path in missingPaths)
-              path: fresh[path] ?? treeBytesSync(path),
-          },
-        );
-      });
+      work = run(_listAndSizeJob(missingRoots, missingPaths));
       for (final String root in missingRoots.keys) {
         _listing[root] = work.then((
           ({Map<String, List<StorageChild>> listed, Map<String, int> sized}) r,

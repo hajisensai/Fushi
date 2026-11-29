@@ -764,17 +764,15 @@ class SubtitleJobsStorageOwner extends StorageAreaOwner {
     );
     final List<AsrJobTree> jobTrees = trees;
     final List<({AsrJobEntry entry, int bytes})> listed = await context
-        .measuredUnder(
+        .computedUnder(
           root,
-          () => context.run(
-            () => <({AsrJobEntry entry, int bytes})>[
-              for (final AsrJobEntry entry in listAsrJobEntriesSync(
-                root,
-                jobTrees,
-              ))
-                (entry: entry, bytes: treeBytesSync(entry.path)),
-            ],
-          ),
+          () => <({AsrJobEntry entry, int bytes})>[
+            for (final AsrJobEntry entry in listAsrJobEntriesSync(
+              root,
+              jobTrees,
+            ))
+              (entry: entry, bytes: treeBytesSync(entry.path)),
+          ],
         );
     return <StorageClaim>[
       for (final (:AsrJobEntry entry, :int bytes) in listed)
@@ -901,9 +899,9 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
     final String root = EngineStorageArea.epubImageIndex.pathUnder(
       context.support.path,
     );
-    final ({int count, int bytes}) usage = await context.measuredUnder(
+    final ({int count, int bytes}) usage = await context.computedUnder(
       root,
-      () => context.run(() => measureEpubImageIndexCache(Directory(root))),
+      () => measureEpubImageIndexCache(Directory(root)),
     );
     if (usage.count == 0) return const <StorageClaim>[];
     return <StorageClaim>[

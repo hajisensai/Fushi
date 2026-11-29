@@ -31,10 +31,11 @@ void main() {
   ];
 
   test('走树只在 storage_tree_walk.dart：这条链上别的文件不递归列目录、不逐文件取长度', () {
-    // 递归列举（`recursive: true`）与逐文件 `length` / `lengthSync` 是自己写遍历的
-    // 两个必经动作；列一层目录（区域所有者枚举自己的条目）不算。
+    // 递归列举（`list(recursive: true)`）与逐文件 `length` / `lengthSync` 是自己写遍历
+    // 的两个必经动作；列一层目录（区域所有者枚举自己的条目）、递归删除不算。
     final RegExp walk = RegExp(
-      r'recursive:\s*true|\.lengthSync\(\)|\.length\(\)|\bstatSync\(\)\.size',
+      r'\blist(?:Sync)?\([^()]*recursive:\s*true'
+      r'|\.lengthSync\(\)|\.length\(\)|\bstatSync\(\)\.size',
     );
     final Map<String, List<String>> hits = <String, List<String>>{
       for (final String path in chain)

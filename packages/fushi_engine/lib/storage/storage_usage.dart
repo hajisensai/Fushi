@@ -213,10 +213,22 @@ abstract class StorageScanContext {
 
   /// 所有者自己对 [areaPath] 这棵树做的测量（按用途拆分、按任务列举…）：结果是磁盘
   /// 状态的纯函数，按区域记进快照——[areaPath] 没被失效（[StorageUsageSnapshot.invalidate]）
-  /// 就不重新量。[measure] 里的同步 IO 仍由所有者经 [run] 放后台。
+  /// 就不重新量。[measure] 自己负责不占主 isolate（异步 IO / 自己起 isolate）；同步
+  /// 计算用 [computedUnder]。
   Future<T> measuredUnder<T extends Object>(
     String areaPath,
     Future<T> Function() measure,
+  );
+
+  /// 同 [measuredUnder]，[compute] 是同步 IO，由上下文经 [run] 放后台。
+  ///
+  /// [compute] 会被发给另一个 isolate，**只能捕获能跨 isolate 的值**（路径字符串、
+  /// const 配置）。所有者不要自己写 `measuredUnder(root, () => context.run(...))`：
+  /// 那样外层闭包捕获了 `context`，同一个函数里的内层闭包与它共用捕获上下文，整个扫描
+  /// 上下文（里面有进行中的 Future）会被一起发过去，`Isolate.run` 直接抛「unsendable」。
+  Future<T> computedUnder<T extends Object>(
+    String areaPath,
+    T Function() compute,
   );
 }
 

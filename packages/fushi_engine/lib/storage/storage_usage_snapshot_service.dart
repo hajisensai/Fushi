@@ -116,13 +116,7 @@ class StorageUsageSnapshotService {
     final List<String> paths = entry.paths;
     final bool plainFiles = entry.owner.deletesPlainFiles;
     if (plainFiles && paths.isNotEmpty) {
-      final bool anyLeft = await host.run(
-        () => paths.any(
-          (String path) =>
-              FileSystemEntity.typeSync(path, followLinks: false) !=
-              FileSystemEntityType.notFound,
-        ),
-      );
+      final bool anyLeft = await host.run(_anyPathExistsJob(paths));
       if (!anyLeft) {
         invalidate(paths);
         return const StorageEntryDeleteOutcome(failure: null, changed: true);
@@ -133,3 +127,12 @@ class StorageUsageSnapshotService {
     return outcome;
   }
 }
+
+/// [StorageUsageSnapshotService.deleteEntry] 删除前的那一次 stat。在顶层函数里造闭包，
+/// 捕获上下文里只有路径表（发给后台 isolate 的东西不带服务自己）。
+bool Function() _anyPathExistsJob(final List<String> paths) =>
+    () => paths.any(
+      (String path) =>
+          FileSystemEntity.typeSync(path, followLinks: false) !=
+          FileSystemEntityType.notFound,
+    );
