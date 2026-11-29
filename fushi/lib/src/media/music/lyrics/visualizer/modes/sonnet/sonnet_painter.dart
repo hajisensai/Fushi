@@ -107,23 +107,51 @@ class SonnetDirector {
 
   int get cachedSceneCount => _scenes.length;
 
-  /// 第 [index] 段的场景；只留 ±1 段，每帧最多顺带预建一个邻段。
+  /// 进程内累计：建过多少个场景外壳 + 镜头（画家据此判断这一帧有没有建过东西）。
+  int get buildWork => _sceneBuilds + SonnetSceneView.shotBuildCount;
+  int _sceneBuilds = 0;
+
+  SonnetSceneView _sceneShell(int index) => _scenes[index] ??= (() {
+    _sceneBuilds++;
+    return buildSonnetScene(inputs, index);
+  })();
+
+  /// 第 [index] 段的场景（镜头按需建，见 [SonnetSceneView.shotAt]）；只留 ±1 段。
   SonnetSceneView sceneAt(int index) {
-    final SonnetSceneView scene = _scenes[index] ??= buildSonnetScene(
-      inputs,
-      index,
-    );
+    final SonnetSceneView scene = _sceneShell(index);
     final List<int> stale = _scenes.keys
         .where((int k) => (k - index).abs() > 1)
         .toList();
     for (final int k in stale) {
       _scenes.remove(k)?.dispose();
     }
-    final int next = index + 1;
-    if (next < program.paragraphs.length && !_scenes.containsKey(next)) {
-      _scenes[next] = buildSonnetScene(inputs, next);
-    }
     return scene;
+  }
+
+  /// 提前建一份接下来要用的东西：当前段的下一个镜头，没有就是下一段的外壳 / 首个镜头。
+  /// 画家只在这一帧没建过任何东西时调用，所以切进一段的那一帧只建当前镜头，邻近镜头摊到
+  /// 后面的帧里各建一个（每段几秒、每个镜头一两秒，远早于用到）。返回这次有没有建东西。
+  bool prebuildStep(int index, int shotIndex) {
+    final SonnetSceneView? scene = _scenes[index];
+    if (scene != null) {
+      final int nextShot = shotIndex + 1;
+      if (nextShot < scene.shotCount && !scene.isShotBuilt(nextShot)) {
+        scene.shotAt(nextShot);
+        return true;
+      }
+    }
+    final int next = index + 1;
+    if (next >= program.paragraphs.length) return false;
+    final SonnetSceneView? nextScene = _scenes[next];
+    if (nextScene == null) {
+      _sceneShell(next);
+      return true;
+    }
+    if (nextScene.shotCount > 0 && !nextScene.isShotBuilt(0)) {
+      nextScene.shotAt(0);
+      return true;
+    }
+    return false;
   }
 
   /// 片尾海报的三行字（曲名 / 艺人 / 专辑）。
@@ -240,6 +268,10 @@ class SonnetPainter extends CustomPainter {
 
   static final Paint _paint = Paint();
 
+  /// 光晕烤图分辨率（folia `Text` 的 resolution 语义）：镜头画布（录制坐标）到最终设备像素的倍数，
+  /// 通常是设备像素比；走后期着色器时场景先按着色器的离屏倍率光栅，光晕跟着那张离屏图的分辨率。
+  double _glowResolution = 1;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || director.program.paragraphs.isEmpty) return;
@@ -250,6 +282,7 @@ class SonnetPainter extends CustomPainter {
       fontScale: fontScale,
       motion: motion,
     );
+    final int work0 = director.buildWork;
     final int timeMs = ticks.value.timeMs;
     final double time = timeMs / 1000;
     final SonnetProgram program = director.program;
@@ -292,13 +325,19 @@ class SonnetPainter extends CustomPainter {
           )
         : baseTransition;
 
+    final bool post =
+        settings.postProcessEnabled && !settings.showOnlyText && motion;
+    _glowResolution = post && _usesPostShader
+        ? _postShaderPixelRatio
+        : devicePixelRatio;
+
     final ui.PictureRecorder recorder = ui.PictureRecorder();
     final Canvas sc = Canvas(recorder);
     _paintBackground(sc, scene, size);
-    if (scene.shots.isNotEmpty) {
+    if (scene.shotCount > 0) {
       _paintShot(
         sc,
-        scene.shots[shotIndex.clamp(0, scene.shots.length - 1)],
+        scene.shotAt(shotIndex.clamp(0, scene.shotCount - 1)),
         time,
         size,
         audio,
@@ -307,8 +346,6 @@ class SonnetPainter extends CustomPainter {
     }
     final ui.Picture picture = recorder.endRecording();
 
-    final bool post =
-        settings.postProcessEnabled && !settings.showOnlyText && motion;
     final Rect bounds = Offset.zero & size;
     if (post && settings.postProcessContrast > 0) {
       final double v = settings.postProcessContrast * 0.5 + 1;
@@ -374,6 +411,8 @@ class SonnetPainter extends CustomPainter {
     if (settings.outerFrameMode != 'none' && !settings.showOnlyText) {
       _paintFrame(canvas, size);
     }
+    // 这一帧没建过东西才提前建邻近镜头：切进一段的那一帧只建当前镜头。
+    if (director.buildWork == work0) director.prebuildStep(index, shotIndex);
   }
 
   // ---------------------------------------------------------------------------
@@ -743,6 +782,8 @@ class SonnetPainter extends CustomPainter {
           g.cyan?.paint(canvas, at.translate(-ca, 0));
           g.red?.paint(canvas, at.translate(ca, 0));
         }
+        // 光晕在字身之下（folia 的投影在字形之下，同样先投影后字身）。
+        g.glow?.paint(canvas, at, _glowResolution);
         core.paint(canvas, at);
         if (layer) canvas.restore();
         final TextPainter? ghost = g.ghost;
@@ -781,68 +822,34 @@ class SonnetPainter extends CustomPainter {
       canvas.drawPicture(picture);
       return;
     }
-    final int seed = (t.glitchSeed * 1000003).floor();
-    const int bands = 14;
-    final double bh = size.height / bands;
-    final double brightness = 1 + t.glitch * 0.35;
-    canvas.saveLayer(
-      Offset.zero & size,
-      Paint()
-        ..colorFilter = ColorFilter.matrix(<double>[
-          brightness,
-          0,
-          0,
-          0,
-          0,
-          0,
-          brightness,
-          0,
-          0,
-          0,
-          0,
-          0,
-          brightness,
-          0,
-          0,
-          0,
-          0,
-          0,
-          1,
-          0,
-        ]),
+    paintSonnetGlitchBands(
+      canvas,
+      picture,
+      size,
+      glitch: t.glitch,
+      glitchSeed: t.glitchSeed,
+      devicePixelRatio: devicePixelRatio,
     );
-    for (int i = 0; i < bands; i++) {
-      double shift = 0;
-      if (sonnetHash01(seed, i, 3) > 0.58) {
-        shift =
-            (sonnetHash01(seed, i, 5) - 0.5) * 2 * t.glitch * 0.1 * size.width;
-      } else if (sonnetHash01(seed, i, 7) > 0.88) {
-        shift =
-            (sonnetHash01(seed, i, 9) - 0.5) *
-            2 *
-            t.glitch *
-            0.037 *
-            size.width;
-      }
-      canvas.save();
-      canvas.clipRect(Rect.fromLTWH(0, i * bh, size.width, bh + 0.5));
-      canvas.translate(shift, 0);
-      canvas.drawPicture(picture);
-      canvas.restore();
-    }
-    canvas.restore();
   }
+
+  /// 后期着色器是否会接手（着色器已加载且开了任一着色器效果）。
+  bool get _usesPostShader {
+    final SonnetSettings s = settings;
+    return _postProgram != null &&
+        (s.postProcessLensDistortion > 0 ||
+            s.postProcessLensDispersion > 0 ||
+            s.postProcessRgbShift > 0 ||
+            s.postProcessHalftone > 0);
+  }
+
+  /// 后期着色器离屏图的像素倍率。
+  double get _postShaderPixelRatio => devicePixelRatio.clamp(1.0, 2.0);
 
   bool _paintShaderPost(Canvas canvas, ui.Picture picture, Size size) {
     final ui.FragmentProgram? program = _postProgram;
     final SonnetSettings s = settings;
-    final bool needsShader =
-        s.postProcessLensDistortion > 0 ||
-        s.postProcessLensDispersion > 0 ||
-        s.postProcessRgbShift > 0 ||
-        s.postProcessHalftone > 0;
-    if (program == null || !needsShader) return false;
-    final double dpr = devicePixelRatio.clamp(1.0, 2.0);
+    if (program == null || !_usesPostShader) return false;
+    final double dpr = _postShaderPixelRatio;
     final int pw = math.max(1, (size.width * dpr).round());
     final int ph = math.max(1, (size.height * dpr).round());
     final ui.PictureRecorder rec = ui.PictureRecorder();
@@ -1021,4 +1028,100 @@ class SonnetPainter extends CustomPainter {
       old.fontScale != fontScale ||
       old.motion != motion ||
       old.devicePixelRatio != devicePixelRatio;
+}
+
+/// 转场 / 强拍撕裂的故障条：画面切成 14 条横带，部分横带左右错开，整体提亮。
+///
+/// 整个镜头先按设备像素光栅成一张图（左右各多留最大横移，移进画面的屏外内容照旧露出来），
+/// 14 条只是同一张图换裁切和偏移贴 14 次。原来每条都把整幅矢量场景（含所有字、MG 路径）
+/// 重放一遍，故障条亮起的那几帧光栅成本是平时的 14 倍；现在是一次离屏加 14 个贴图四边形。
+/// 图与屏幕同一像素网格、偏移是整像素，贴出来与直接画逐像素相同（测试在真引擎上逐像素对照）。
+void paintSonnetGlitchBands(
+  Canvas canvas,
+  ui.Picture picture,
+  Size size, {
+  required double glitch,
+  required double glitchSeed,
+  required double devicePixelRatio,
+}) {
+  final int seed = (glitchSeed * 1000003).floor();
+  const int bands = 14;
+  final double bh = size.height / bands;
+  final double brightness = 1 + glitch * 0.35;
+  // 每条的横移对齐到设备像素（不足半个物理像素的取整，看不出来）。
+  final double dpr = devicePixelRatio > 0 ? devicePixelRatio : 1;
+  final List<double> shifts = <double>[
+    for (int i = 0; i < bands; i++)
+      (sonnetGlitchShift(seed, i, glitch, size.width) * dpr).roundToDouble() /
+          dpr,
+  ];
+  double maxShift = 0;
+  for (final double v in shifts) {
+    maxShift = math.max(maxShift, v.abs());
+  }
+  final double pad = maxShift;
+  final int padPx = (pad * dpr).round();
+  final int pw = math.max(1, (size.width * dpr).ceil() + padPx * 2);
+  final int ph = math.max(1, (size.height * dpr).ceil() + 1);
+  final ui.PictureRecorder rec = ui.PictureRecorder();
+  final Canvas c = Canvas(rec);
+  c.scale(dpr);
+  c.translate(pad, 0);
+  c.drawPicture(picture);
+  final ui.Picture padded = rec.endRecording();
+  final ui.Image image = padded.toImageSync(pw, ph);
+  padded.dispose();
+  final Rect src = Rect.fromLTWH(0, 0, pw.toDouble(), ph.toDouble());
+  canvas.saveLayer(
+    Offset.zero & size,
+    Paint()
+      ..colorFilter = ColorFilter.matrix(<double>[
+        brightness,
+        0,
+        0,
+        0,
+        0,
+        0,
+        brightness,
+        0,
+        0,
+        0,
+        0,
+        0,
+        brightness,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
+  );
+  for (int i = 0; i < bands; i++) {
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, i * bh, size.width, bh + 0.5));
+    canvas.drawImageRect(
+      image,
+      src,
+      Rect.fromLTWH(shifts[i] - pad, 0, pw / dpr, ph / dpr),
+      _glitchImagePaint,
+    );
+    canvas.restore();
+  }
+  canvas.restore();
+  image.dispose();
+}
+
+final Paint _glitchImagePaint = Paint()..filterQuality = FilterQuality.low;
+
+/// 第 [i] 条故障条的横移（folia `sonnetTransitionFilter` 的取法）。
+double sonnetGlitchShift(int seed, int i, double glitch, double width) {
+  if (sonnetHash01(seed, i, 3) > 0.58) {
+    return (sonnetHash01(seed, i, 5) - 0.5) * 2 * glitch * 0.1 * width;
+  }
+  if (sonnetHash01(seed, i, 7) > 0.88) {
+    return (sonnetHash01(seed, i, 9) - 0.5) * 2 * glitch * 0.037 * width;
+  }
+  return 0;
 }

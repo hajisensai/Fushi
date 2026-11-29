@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_beat
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_graphics.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_mg.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_motion.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_painter.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_program.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_typography.dart';
@@ -302,6 +304,566 @@ void main() {
         rec.endRecording().dispose();
       }
       g.dispose();
+    });
+  });
+
+  group('光晕按 folia 烤一次成图（性能优化）', () {
+    Future<Uint8List> render(
+      WidgetTester tester,
+      int w,
+      int h,
+      void Function(Canvas c) draw,
+    ) async {
+      final ui.PictureRecorder rec = ui.PictureRecorder();
+      final Canvas c = Canvas(rec);
+      c.drawRect(
+        Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        Paint()..color = const Color(0xFF101014),
+      );
+      draw(c);
+      final ui.Picture pic = rec.endRecording();
+      final Uint8List bytes = (await tester.runAsync(() async {
+        final ui.Image img = await pic.toImage(w, h);
+        final ByteData? data = await img.toByteData();
+        img.dispose();
+        return data!.buffer.asUint8List();
+      }))!;
+      pic.dispose();
+      return bytes;
+    }
+
+    // 要在真引擎（Impeller）上判等价：`integration_test/` 里包一层调这个文件的 main()。
+    // 镜头缩放为 1、无旋转、落在整设备像素上时，「贴光晕图 + 无投影字身」必须与「字身段落自带
+    // 同一段投影」逐像素相同（烤图走的是同一条文字投影路径）。flutter_tester（Skia）的段落投影
+    // 实现与 Impeller 不同，那里只跑通、只断言平均差；逐像素相同只在 Impeller 上断言。
+    testWidgets('缩放 1、无旋转：贴图 + 字身 与 TextPainter 自带投影逐像素相同', (
+      WidgetTester tester,
+    ) async {
+      final bool impeller = ui.ImageFilter.isShaderFilterSupported;
+      const Color glowColor = Color(0xFFFFB74D);
+      // (字号, 分辨率, 画布宽, 画布高)：小字、Retina、1.5 倍屏、超过 250 物理像素走路径的大字。
+      const List<(double, double, int, int)> poses =
+          <(double, double, int, int)>[
+            (56, 1, 320, 240),
+            (56, 2, 640, 480),
+            (72, 1.5, 480, 360),
+            (160, 2, 900, 800),
+            (300, 1.6, 1100, 1000),
+          ];
+      for (final (double fontSize, double res, int w, int h) in poses) {
+        final TextStyle style = TextStyle(
+          fontSize: fontSize,
+          color: const Color(0xFFF5F5F5),
+        );
+        final Shadow shadow = Shadow(
+          color: glowColor.withValues(alpha: 0.8),
+          blurRadius: math.max(12, fontSize * 0.18),
+        );
+        final TextPainter core = TextPainter(
+          text: TextSpan(text: '夜', style: style),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final TextPainter shadowed = TextPainter(
+          text: TextSpan(
+            text: '夜',
+            style: style.copyWith(shadows: <Shadow>[shadow]),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final SonnetGlowSprite glow = SonnetGlowSprite(
+          text: '夜',
+          style: style,
+          shadow: shadow,
+        );
+        // 左上角落在整设备像素上。
+        final Offset at = Offset(
+          ((w / res - core.width) / 2 * res).roundToDouble() / res,
+          ((h / res - core.height) / 2 * res).roundToDouble() / res,
+        );
+        final Uint8List ref = await render(tester, w, h, (Canvas c) {
+          c.scale(res);
+          shadowed.paint(c, at);
+        });
+        final Uint8List got = await render(tester, w, h, (Canvas c) {
+          c.scale(res);
+          glow.paint(c, at, res);
+          core.paint(c, at);
+        });
+        int maxDiff = 0;
+        int sum = 0;
+        int differing = 0;
+        for (int i = 0; i < ref.length; i++) {
+          final int d = (ref[i] - got[i]).abs();
+          sum += d;
+          if (d > 0) differing++;
+          if (d > maxDiff) maxDiff = d;
+        }
+        final double mean = sum / ref.length;
+        // ignore: avoid_print
+        print(
+          'SONNET_GLOW_EQ impeller=$impeller font=$fontSize res=$res '
+          'max=$maxDiff mean=${mean.toStringAsFixed(4)} differing=$differing',
+        );
+        expect(mean, lessThan(0.15), reason: 'font=$fontSize res=$res');
+        if (impeller) {
+          // 整数分辨率逐位相同；1.5 / 1.6 这类分数倍时，贴图那一步的纹理坐标在浮点里差一点，
+          // 个别像素按 1/255 舍入到另一边（实测 res=1.5 时 312 个通道差 1，其余全同）。
+          expect(
+            maxDiff,
+            lessThanOrEqualTo(res == res.roundToDouble() ? 0 : 1),
+            reason: 'font=$fontSize res=$res',
+          );
+          expect(differing * 1000, lessThan(ref.length), reason: 'res=$res');
+        }
+        glow.dispose();
+        core.dispose();
+        shadowed.dispose();
+      }
+    });
+
+    testWidgets('镜头连续缩放 / 旋转：同一张图一直复用，不重烤', (WidgetTester tester) async {
+      final SonnetGlowSprite glow = SonnetGlowSprite(
+        text: '夜',
+        style: const TextStyle(fontSize: 56),
+        shadow: const Shadow(color: Color(0xCCFFB74D), blurRadius: 14),
+      );
+      final int raster0 = SonnetGlowSprite.debugRasterizeCount;
+      final int paint0 = SonnetGlowSprite.debugPaintCount;
+      ui.Image? first;
+      for (int i = 0; i < 600; i++) {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        final Canvas c = Canvas(rec)
+          ..translate(i * 0.37, i * 0.21)
+          ..rotate(math.sin(i * 0.05) * 0.6)
+          ..scale(0.4 + i * 0.006);
+        glow.paint(c, const Offset(-20, -28), 2);
+        rec.endRecording().dispose();
+        first ??= glow.debugImage;
+        expect(identical(glow.debugImage, first), isTrue);
+      }
+      expect(SonnetGlowSprite.debugRasterizeCount - raster0, 1);
+      expect(SonnetGlowSprite.debugPaintCount - paint0, 600);
+      expect(glow.resolution, 2);
+      glow.dispose();
+    });
+
+    testWidgets('分辨率或文字 / 样式变了才重烤', (WidgetTester tester) async {
+      void paintOnce(SonnetGlowSprite g, double res) {
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        g.paint(Canvas(rec), Offset.zero, res);
+        rec.endRecording().dispose();
+      }
+
+      final SonnetGlowSprite glow = SonnetGlowSprite(
+        text: '夜',
+        style: const TextStyle(fontSize: 56),
+        shadow: const Shadow(color: Color(0xCCFFB74D), blurRadius: 14),
+      );
+      final int raster0 = SonnetGlowSprite.debugRasterizeCount;
+      paintOnce(glow, 2);
+      paintOnce(glow, 2);
+      expect(SonnetGlowSprite.debugRasterizeCount - raster0, 1);
+      // 换屏 / 开关后期着色器：分辨率变了，重烤一次。
+      paintOnce(glow, 1.5);
+      paintOnce(glow, 1.5);
+      expect(SonnetGlowSprite.debugRasterizeCount - raster0, 2);
+      expect(glow.resolution, 1.5);
+      glow.dispose();
+
+      // 场景里按「字 + 样式」共用；换配色（样式变）后场景重建、光晕重烤。
+      final SonnetDirector director = SonnetDirector(
+        runtime: LyricVisualizerRuntime(
+          LyricTimeline(
+            format: 'ttml',
+            timingQuality: LyricTimingQuality.word,
+            lines: const <LyricLine>[],
+          ),
+        ),
+        program: compileSonnetProgram(_song(), 'glow'),
+      );
+      List<SonnetGlowSprite> glowsOf(SonnetSceneView scene) =>
+          <SonnetGlowSprite>[
+            for (final SonnetShotView shot in scene.shots)
+              for (final SonnetSegmentView seg in shot.segments)
+                for (final SonnetGlyphView g in seg.glyphs) ?g.glow,
+          ];
+      void configure(SonnetColors colors) => director.configure(
+        size: const Size(1280, 720),
+        settings: const SonnetSettings(),
+        colors: colors,
+        fontScale: 1,
+        motion: true,
+      );
+      configure(_colors);
+      final SonnetSceneView a = director.sceneAt(0);
+      final List<SonnetGlowSprite> before = glowsOf(a);
+      expect(before, isNotEmpty);
+      // 同一场景里光晕按「字 + 样式」去重（歌词里同字重复出现）。
+      expect(a.glows.length, lessThan(before.length));
+      final SonnetGlowSprite lit = before.first;
+      final int r1 = SonnetGlowSprite.debugRasterizeCount;
+      paintOnce(lit, 2);
+      expect(SonnetGlowSprite.debugRasterizeCount - r1, 1);
+      // 同一组输入再取：同一个场景、同一张图，不重烤。
+      configure(_colors);
+      expect(identical(director.sceneAt(0), a), isTrue);
+      paintOnce(lit, 2);
+      expect(SonnetGlowSprite.debugRasterizeCount - r1, 1);
+      // 换配色：旧场景释放，新场景是新光晕（还没烤），画到时重烤。
+      configure(
+        const SonnetColors(
+          primary: Color(0xFFF5F5F5),
+          secondary: Color(0xFF90CAF9),
+          accent: Color(0xFF80DEEA),
+          background: Color(0xFF101014),
+        ),
+      );
+      expect(lit.debugImage, isNull);
+      final SonnetSceneView b = director.sceneAt(0);
+      expect(identical(b, a), isFalse);
+      final SonnetGlowSprite relit = glowsOf(b).first;
+      expect(identical(relit, lit), isFalse);
+      expect(relit.debugImage, isNull);
+      paintOnce(relit, 2);
+      expect(SonnetGlowSprite.debugRasterizeCount - r1, 2);
+      director.dispose();
+    });
+
+    testWidgets('连续播放：光晕每个字只烤一次，之后每帧贴图', (WidgetTester tester) async {
+      const Size size = Size(1600, 900);
+      await tester.binding.setSurfaceSize(size);
+      const String pool = '夜空光風雨雪花月星海山川森街道心夢愛恋涙声歌時間永遠世界明日昨日今僕君私彼女';
+      final List<String> chars = pool.split('');
+      final List<LyricLine> lines = <LyricLine>[];
+      int t = 1000;
+      for (int i = 0; i < 16; i++) {
+        final List<LyricSyllable> syl = <LyricSyllable>[];
+        for (int k = 0; k < 10; k++) {
+          syl.add(
+            LyricSyllable(
+              text: chars[(i * 7 + k * 3) % chars.length],
+              startMs: t,
+              endMs: t + 250,
+            ),
+          );
+          t += 250;
+        }
+        lines.add(
+          LyricLine(startMs: syl.first.startMs, endMs: t, syllables: syl),
+        );
+        t += 400;
+      }
+      final FakeVisualizerClock clock = FakeVisualizerClock(1000);
+      final LyricVisualizerContext c = visualizerContextFor(
+        sonnetVisualizerEntry,
+        clock: clock,
+        timeline: LyricTimeline(
+          format: 'ttml',
+          timingQuality: LyricTimingQuality.word,
+          lines: lines,
+        ),
+        audio: SyntheticVisualizerAudio(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: size, devicePixelRatio: 2),
+            child: SizedBox.expand(child: sonnetVisualizerEntry.builder(c)),
+          ),
+        ),
+      );
+      final int raster0 = SonnetGlowSprite.debugRasterizeCount;
+      final int paint0 = SonnetGlowSprite.debugPaintCount;
+      for (int i = 0; i < 1200; i++) {
+        clock.positionMs += 16;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final int rasters = SonnetGlowSprite.debugRasterizeCount - raster0;
+      final int paints = SonnetGlowSprite.debugPaintCount - paint0;
+      // ignore: avoid_print
+      print('SONNET_GLOW_PLAY rasters=$rasters paints=$paints');
+      // 原先每次画光晕都是一次逐帧离屏模糊；现在只有字第一次画到时烤一次。
+      expect(paints, greaterThan(1000));
+      expect(rasters, lessThan(paints * 0.05));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    test('有光晕的字：字身不再带投影，光晕另存；装饰字与减弱动态不发光', () {
+      SonnetSceneView build({required bool motion}) => buildSonnetScene(
+        SonnetSceneInputs(
+          program: compileSonnetProgram(_song(), 'glow'),
+          size: const Size(1280, 720),
+          settings: const SonnetSettings(),
+          colors: _colors,
+          measurer: SonnetTextMeasurer(),
+          fontScale: 1,
+          motion: motion,
+        ),
+        0,
+      );
+      final SonnetSceneView scene = build(motion: true);
+      int glowing = 0;
+      for (final SonnetShotView shot in scene.shots) {
+        for (final SonnetSegmentView seg in shot.segments) {
+          for (final SonnetGlyphView g in seg.glyphs) {
+            final TextPainter? core = g.core;
+            if (core == null) continue;
+            expect((core.text! as TextSpan).style!.shadows, isNull);
+            if (seg.role == SonnetSegmentRole.decoration) {
+              expect(g.glow, isNull);
+            } else if (g.glow != null) {
+              glowing++;
+            }
+          }
+        }
+      }
+      expect(glowing, greaterThan(0));
+      expect(scene.glows, isNotEmpty);
+      scene.dispose();
+
+      final SonnetSceneView still = build(motion: false);
+      for (final SonnetShotView shot in still.shots) {
+        for (final SonnetSegmentView seg in shot.segments) {
+          for (final SonnetGlyphView g in seg.glyphs) {
+            expect(g.glow, isNull);
+          }
+        }
+      }
+      expect(still.glows, isEmpty);
+      still.dispose();
+    });
+  });
+
+  group('镜头按需建（性能优化，观感不变）', () {
+    SonnetSceneInputs inputs() => SonnetSceneInputs(
+      program: compileSonnetProgram(_song(), 'lazy'),
+      size: const Size(1280, 720),
+      settings: const SonnetSettings(),
+      colors: _colors,
+      measurer: SonnetTextMeasurer(),
+      fontScale: 1,
+      motion: true,
+    );
+
+    String describe(SonnetShotView v) => <String>[
+      '${v.baseX.toStringAsFixed(3)},${v.baseY.toStringAsFixed(3)},'
+          '${v.basePivotX.toStringAsFixed(3)},${v.basePivotY.toStringAsFixed(3)},'
+          '${v.particles.length},${v.geo != null},${v.fixedGeo != null}',
+      for (final SonnetSegmentView seg in v.segments)
+        for (final SonnetGlyphView g in seg.glyphs)
+          '${seg.role.name}|${(g.core?.text as TextSpan?)?.text}|'
+              '${g.baseX.toStringAsFixed(3)}|${g.baseY.toStringAsFixed(3)}|'
+              '${g.start.toStringAsFixed(4)}|${g.finalRotation.toStringAsFixed(4)}|'
+              '${g.zDepth}|${g.glow?.sigma}',
+    ].join('\n');
+
+    test('镜头先建哪个都一样：倒序按需建 与 顺序全建 逐字相同', () {
+      final SonnetSceneInputs inp = inputs();
+      for (int p = 0; p < math.min(3, inp.program.paragraphs.length); p++) {
+        final SonnetSceneView eager = buildSonnetScene(inp, p);
+        final SonnetSceneView lazy = buildSonnetScene(inp, p);
+        expect(lazy.shotCount, eager.shotCount);
+        final List<String> a = <String>[
+          for (final SonnetShotView v in eager.shots) describe(v),
+        ];
+        final List<String?> b = List<String?>.filled(lazy.shotCount, null);
+        for (int i = lazy.shotCount - 1; i >= 0; i--) {
+          b[i] = describe(lazy.shotAt(i));
+        }
+        expect(b, a);
+        eager.dispose();
+        lazy.dispose();
+      }
+    });
+
+    testWidgets('切进一段那一帧只建当前镜头，邻近镜头每帧至多建一个', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock(1000);
+      final LyricVisualizerContext c = visualizerContextFor(
+        sonnetVisualizerEntry,
+        clock: clock,
+        audio: SyntheticVisualizerAudio(),
+      );
+      final int b0 = SonnetSceneView.shotBuildCount;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox.expand(child: sonnetVisualizerEntry.builder(c)),
+        ),
+      );
+      expect(SonnetSceneView.shotBuildCount - b0, 1);
+      int prebuilt = 0;
+      for (int i = 0; i < 12; i++) {
+        final int before = SonnetSceneView.shotBuildCount;
+        clock.positionMs += 16;
+        await tester.pump(const Duration(milliseconds: 16));
+        final int built = SonnetSceneView.shotBuildCount - before;
+        expect(built, lessThanOrEqualTo(1));
+        prebuilt += built;
+      }
+      // 当前段的后续镜头与下一段的首个镜头都在后面的帧里提前建好了。
+      expect(prebuilt, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('故障条一次离屏（性能优化，观感不变）', () {
+    testWidgets('贴 14 次同一张图 与 逐条重放矢量场景逐像素一致', (WidgetTester tester) async {
+      const Size size = Size(320, 240);
+      final TextPainter text = TextPainter(
+        text: const TextSpan(
+          text: '夜明け',
+          style: TextStyle(fontSize: 48, color: Color(0xFFF5F5F5)),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      // 场景：伸出画面左右两边的线与块（横移会把屏外内容带进来）、圆，可选加一行斜排的字。
+      ui.Picture buildScene({required bool withText}) {
+        final ui.PictureRecorder sceneRec = ui.PictureRecorder();
+        final Canvas sceneCanvas = Canvas(sceneRec);
+        final Paint p = Paint()
+          ..strokeWidth = 3
+          ..style = PaintingStyle.stroke
+          ..color = const Color(0xFFFFB74D);
+        for (int i = 0; i < 9; i++) {
+          sceneCanvas.drawLine(
+            Offset(-80, 10.0 + i * 27),
+            Offset(400, 30.0 + i * 23),
+            p,
+          );
+        }
+        sceneCanvas.drawRect(
+          const Rect.fromLTWH(-60, 60, 90, 70),
+          Paint()..color = const Color(0xCC90CAF9),
+        );
+        sceneCanvas.drawRect(
+          const Rect.fromLTWH(290, 140, 90, 60),
+          Paint()..color = const Color(0xCCF5F5F5),
+        );
+        sceneCanvas.drawCircle(
+          const Offset(160, 120),
+          57.3,
+          Paint()..color = const Color(0x9967B7DC),
+        );
+        if (withText) {
+          sceneCanvas.save();
+          sceneCanvas.translate(90.3, 92.7);
+          sceneCanvas.rotate(0.13);
+          text.paint(sceneCanvas, Offset.zero);
+          sceneCanvas.restore();
+        }
+        return sceneRec.endRecording();
+      }
+
+      late ui.Picture scene;
+
+      Future<Uint8List> render(double dpr, void Function(Canvas c) draw) async {
+        final int w = (size.width * dpr).round();
+        final int h = (size.height * dpr).round();
+        final ui.PictureRecorder rec = ui.PictureRecorder();
+        final Canvas c = Canvas(rec)..scale(dpr);
+        c.drawRect(
+          Offset.zero & size,
+          Paint()..color = const Color(0xFF101014),
+        );
+        draw(c);
+        final ui.Picture pic = rec.endRecording();
+        final Uint8List bytes = (await tester.runAsync(() async {
+          final ui.Image img = await pic.toImage(w, h);
+          final ByteData? data = await img.toByteData();
+          img.dispose();
+          return data!.buffer.asUint8List();
+        }))!;
+        pic.dispose();
+        return bytes;
+      }
+
+      // 原画法（逐条把整幅场景重放一遍），横移取同样的设备像素取整。
+      void reference(
+        Canvas canvas,
+        double glitch,
+        double glitchSeed,
+        double dpr,
+      ) {
+        final int seed = (glitchSeed * 1000003).floor();
+        const int bands = 14;
+        final double bh = size.height / bands;
+        final double brightness = 1 + glitch * 0.35;
+        canvas.saveLayer(
+          Offset.zero & size,
+          Paint()
+            ..colorFilter = ColorFilter.matrix(<double>[
+              brightness, 0, 0, 0, 0, //
+              0, brightness, 0, 0, 0, //
+              0, 0, brightness, 0, 0, //
+              0, 0, 0, 1, 0,
+            ]),
+        );
+        for (int i = 0; i < bands; i++) {
+          final double shift =
+              (sonnetGlitchShift(seed, i, glitch, size.width) * dpr)
+                  .roundToDouble() /
+              dpr;
+          canvas.save();
+          canvas.clipRect(Rect.fromLTWH(0, i * bh, size.width, bh + 0.5));
+          canvas.translate(shift, 0);
+          canvas.drawPicture(scene);
+          canvas.restore();
+        }
+        canvas.restore();
+      }
+
+      for (final bool withText in <bool>[false, true]) {
+        scene = buildScene(withText: withText);
+        for (final double dpr in <double>[1, 2]) {
+          for (final (double glitch, double seed) in <(double, double)>[
+            (1, 0.371),
+            (0.6, 0.802),
+          ]) {
+            final Uint8List a = await render(
+              dpr,
+              (Canvas c) => reference(c, glitch, seed, dpr),
+            );
+            final Uint8List b = await render(
+              dpr,
+              (Canvas c) => paintSonnetGlitchBands(
+                c,
+                scene,
+                size,
+                glitch: glitch,
+                glitchSeed: seed,
+                devicePixelRatio: dpr,
+              ),
+            );
+            int maxDiff = 0;
+            int over1 = 0;
+            for (int i = 0; i < a.length; i++) {
+              final int d = (a[i] - b[i]).abs();
+              if (d > 1) over1++;
+              if (d > maxDiff) maxDiff = d;
+            }
+            final String why =
+                'text=$withText dpr=$dpr glitch=$glitch max=$maxDiff '
+                'over1=$over1/${a.length}';
+            // ignore: avoid_print
+            print('SONNET_GLITCH_EQ $why');
+            // 只在 Impeller 上判等价：flutter_tester 的 Skia 软件光栅画「整像素平移的贴图」和「重放矢量」
+            // 走的是两套光栅器（矢量直接覆盖率抗锯齿、贴图走图像采样），差到几十个色阶，与真引擎无关。
+            if (!ui.ImageFilter.isShaderFilterSupported) continue;
+            if (!withText) {
+              // 几何（线 / 块 / 圆）：整像素平移的同一张光栅，逐像素相同（零星 ±2 舍入）。
+              expect(maxDiff, lessThanOrEqualTo(2), reason: why);
+              expect(over1 * 20000, lessThanOrEqualTo(a.length), reason: why);
+            } else {
+              // 加了斜排的字：只有零星几个字形抗锯齿像素不同（Impeller 文字按 1/4 像素分档定位，
+              // 两条路径上同一字形的浮点位置落在档边界两侧时会差一档），不足十万分之五。
+              expect(over1 * 20000, lessThanOrEqualTo(a.length), reason: why);
+            }
+          }
+        }
+        scene.dispose();
+      }
+      text.dispose();
     });
   });
 
