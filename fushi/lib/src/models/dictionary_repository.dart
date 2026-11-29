@@ -79,7 +79,7 @@ class DictionaryRepository {
   ///
   /// 以前每次查词都经 [dictionaries] / [termDictionaries] 把全部词典深拷贝两三遍
   /// （那两个 getter 为了不外借已提交对象必须拷贝），只为了取名字。
-  DictionaryLookupFilters? _lookupFilters;
+  DictionarySelection? _lookupFilters;
 
   /// 查词结果缓存的代次：[clearDictionaryResultsCache] 每清一次 +1。
   ///
@@ -217,20 +217,22 @@ class DictionaryRepository {
   ///
   /// 被关掉的词典与管理页「显示 / 隐藏」开关同一个判据：
   /// `isHidden(JapaneseLanguage.instance)`（与 `AppModel.hiddenDictionaryNames` 一致）。
-  DictionaryLookupFilters get lookupFilters => _lookupFilters ??=
-      lookupFiltersOf(_dictionariesCache, _remoteDictionariesCache);
+  DictionarySelection get lookupFilters => _lookupFilters ??= lookupFiltersOf(
+    _dictionariesCache,
+    _remoteDictionariesCache,
+  );
 
   /// [lookupFilters] 的推导本身：[dictionaries] 须已按管理页顺序（`order`）排好。
   /// 反馈 biLEesNqWb：按某个非激活配置的词典元数据查词（浏览器扩展所选配置）与
   /// App 自己查词共用这一份判据，不各写一套。
   ///
   /// [remoteDictionaries]：参与查词的服务器托管词典。与本机词典按 `order` 混排进
-  /// [DictionaryLookupFilters.termDictionaryOrder]，关掉的进隐藏名单——管理页的一条
+  /// [DictionarySelection.termDictionaryOrder]，关掉的进隐藏名单——管理页的一条
   /// 混排列表就是这一份顺序。与本机词典同名的服务器词典被本机那本**遮住**（本机行的
   /// 顺序 / 开关说了算，见 [_unshadowedRemote]）。
-  /// [DictionaryLookupFilters.hasChineseTermDictionary] 只看本机词典：它决定本机引擎
+  /// [DictionarySelection.hasChineseTermDictionary] 只看本机词典：它决定本机引擎
   /// 这次查词要不要多产简繁变体，服务器词典不在本机引擎里。
-  static DictionaryLookupFilters lookupFiltersOf(
+  static DictionarySelection lookupFiltersOf(
     List<Dictionary> dictionaries, [
     List<RemoteDictionary> remoteDictionaries = const <RemoteDictionary>[],
   ]) {
@@ -238,7 +240,7 @@ class DictionaryRepository {
       dictionaries,
       remoteDictionaries,
     );
-    return DictionaryLookupFilters(
+    return DictionarySelection(
       hiddenDictionaryNames: Set<String>.unmodifiable(<String>{
         for (final Dictionary d in dictionaries)
           if (d.isHidden(JapaneseLanguage.instance)) d.name,
@@ -912,7 +914,30 @@ class DictionaryRepository {
     return result;
   }
 
-  void _publishDictionaries(List<Dictionary> dictionaries) {
+  /// 把写好的 [dictionaries] 换进缓存并通知。
+  ///
+  /// 引擎重排回调（`onCacheRebuild`）只在这次写入**可能影响装载**时才调：
+  /// * [contentMayHaveChanged]（导入 / 覆盖导入 / 启动期回填走的
+  ///   [persistDictionary] / [persistDictionaries]）——磁盘字节可能换了；
+  /// * 或者某本词典的装载输入变了（[engineLoadInputsEqual] 为 false：新词典、类型、
+  ///   顺序、开关、语言、metadata）。
+  ///
+  /// 折叠、显示名这类纯显示写入两条都不满足，根本不碰引擎——此前它们也会触发 UI
+  /// isolate 上逐本 `existsSync` 的盘点并让下一次查词整套重装。查词结果缓存照清：
+  /// 弹窗 HTML 是缓存产物，显示名 / 折叠已经渲染在里面。
+  void _publishDictionaries(
+    List<Dictionary> dictionaries, {
+    required bool contentMayHaveChanged,
+  }) {
+    final Map<String, Dictionary> previous = <String, Dictionary>{
+      for (final Dictionary d in _dictionariesCache) d.name: d,
+    };
+    final bool engineAffected =
+        contentMayHaveChanged ||
+        dictionaries.any((Dictionary d) {
+          final Dictionary? old = previous[d.name];
+          return old == null || !engineLoadInputsEqual(old, d);
+        });
     final Set<String> names = dictionaries.map((d) => d.name).toSet();
     _dictionariesCache = <Dictionary>[
       ..._dictionariesCache.where((d) => !names.contains(d.name)),
@@ -920,18 +945,38 @@ class DictionaryRepository {
     ]..sort((a, b) => a.order.compareTo(b.order));
     _dictionariesChanged();
     try {
-      _onCacheRebuild?.call();
+      if (engineAffected) _onCacheRebuild?.call();
     } finally {
       clearDictionaryResultsCache();
     }
   }
 
+  /// [a] 与 [b]（同一本词典写入前后）交给引擎装载的输入是否相同——即
+  /// `dictPathEntryOf` / [engineLoadStatesOf] 读的那些字段：类型、顺序（桶内顺序是
+  /// 引擎的词典优先级）、各语言的开关、手动语言、metadata（汉字部分开关、包内语言等）。
+  /// 不看的字段就是纯显示字段：折叠 / 展开名单、显示名。
+  ///
+  /// 新增 [Dictionary] 字段时在这里表态：影响装载就加进比较，否则它自动算纯显示。
+  @visibleForTesting
+  static bool engineLoadInputsEqual(Dictionary a, Dictionary b) =>
+      a.name == b.name &&
+      a.type == b.type &&
+      a.order == b.order &&
+      a.formatKey == b.formatKey &&
+      a.languageOverride == b.languageOverride &&
+      listEquals(a.hiddenLanguages, b.hiddenLanguages) &&
+      mapEquals(a.metadata, b.metadata);
+
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。
   /// 服务器词典不在本机引擎里：只有本机词典变了才重载引擎、清查词缓存。
+  ///
+  /// [contentMayHaveChanged]：这次写入伴随着磁盘字节的变化（导入 / 覆盖导入），见
+  /// [_publishDictionaries]。
   Future<void> _commitDictionaries(
     List<Dictionary> dictionaries, {
     List<RemoteDictionary> remote = const <RemoteDictionary>[],
+    bool contentMayHaveChanged = false,
   }) async {
     if (dictionaries.isEmpty && remote.isEmpty) return;
     await _db.transaction(() async {
@@ -954,7 +999,12 @@ class DictionaryRepository {
       }
     });
     if (remote.isNotEmpty) _publishRemoteDictionaries(remote);
-    if (dictionaries.isNotEmpty) _publishDictionaries(dictionaries);
+    if (dictionaries.isNotEmpty) {
+      _publishDictionaries(
+        dictionaries,
+        contentMayHaveChanged: contentMayHaveChanged,
+      );
+    }
   }
 
   void _publishRemoteDictionaries(List<RemoteDictionary> updated) {
@@ -1015,7 +1065,11 @@ class DictionaryRepository {
   /// hidden 切换、类型自愈迁移），少补一个就是一条静默的陈旧结果通路。
   Future<void> persistDictionary(Dictionary dictionary) {
     final Dictionary snapshot = _copyDictionary(dictionary);
-    return _writeMetadata(() => _commitDictionaries(<Dictionary>[snapshot]));
+    return _writeMetadata(
+      () => _commitDictionaries(<Dictionary>[
+        snapshot,
+      ], contentMayHaveChanged: true),
+    );
   }
 
   /// 批量版 [persistDictionary]：一次缓存替换 + **一次**引擎重载 + 一次缓存失效。
@@ -1024,7 +1078,9 @@ class DictionaryRepository {
     final List<Dictionary> snapshots = dictionaries
         .map(_copyDictionary)
         .toList();
-    return _writeMetadata(() => _commitDictionaries(snapshots));
+    return _writeMetadata(
+      () => _commitDictionaries(snapshots, contentMayHaveChanged: true),
+    );
   }
 
   /// Apply startup metadata migrations to the latest committed dictionaries,
@@ -1982,94 +2038,6 @@ Future<List<String>> encodeDictionaryHistoryResults(
   () => <String>[for (final DictionarySearchResult r in results) r.toJson()],
   debugName: 'fushi-dict-history-json',
 );
-
-/// 查词热路径要的词典过滤与排序快照（[DictionaryRepository.lookupFilters]）。
-class DictionaryLookupFilters {
-  const DictionaryLookupFilters({
-    required this.hiddenDictionaryNames,
-    required this.termDictionaryOrder,
-    this.hasChineseTermDictionary = false,
-    this.kanjiDictionaryNames = const <String>{},
-    this.hiddenKanjiDictionaryNames = const <String>{},
-  });
-
-  /// 被用户关掉的词典名（术语开关：引擎排除集 + 结果源头过滤）。
-  final Set<String> hiddenDictionaryNames;
-
-  /// 本机的**纯汉字型**词典（`type == kanji`）真名。[forRequesterConfig] 据此从请求方
-  /// 的排除名单里挑出要剔汉字结果的那些。
-  final Set<String> kanjiDictionaryNames;
-
-  /// 汉字结果要按名剔除的纯汉字型词典（交给 `FushiLookupRequest.hiddenKanjiDictionaries`）。
-  ///
-  /// 不能拿 [hiddenDictionaryNames] 过滤汉字结果：它是**术语**开关，混合词典可以
-  /// 「术语关、汉字开」（BUG-3573），按它剔会误删那本的汉字条目。所以纯汉字词典的
-  /// 排除单独成一个集合。App 自己查词时为空：本机关掉的纯汉字词典根本没装进汉字桶；
-  /// 替对端查词时 = 请求方排除名单 ∩ [kanjiDictionaryNames]（[forRequesterConfig]）。
-  final Set<String> hiddenKanjiDictionaryNames;
-
-  /// term 词典的管理页顺序（真名）。
-  final List<String> termDictionaryOrder;
-
-  /// 启用中的 term 词典里是否有声明为中文的（[Dictionary.effectiveSourceLanguage]
-  /// 经 [isChineseLanguageTag] 判定：手动指定语言优先，其次包内 `sourceLanguage`）。
-  ///
-  /// 查词来源语言未知时（首页 / 查词页独立查词：没有媒体页登记语言、全局默认内容语言
-  /// 也没设）用它决定是否展开简繁变体（反馈 3FY6vTqwV-）——查词集合里有中文词典，
-  /// 简繁拼写才有意义；没有就一个变体都不多产。不用来过滤词典（所有者否决过按语言
-  /// 过滤查词，见 dictionary_language_groups.dart 文件头）。
-  final bool hasChineseTermDictionary;
-
-  /// 这份过滤的指纹（查词结果缓存键的命名空间用）：隐藏名单（排序后）+ term 顺序。
-  /// 同一个词按两套过滤查出的结果不能共用缓存键（配置视图、请求方词典选择都靠它）。
-  String get fingerprint {
-    final List<String> hidden = hiddenDictionaryNames.toList()..sort();
-    final List<String> hiddenKanji = hiddenKanjiDictionaryNames.toList()
-      ..sort();
-    final String raw =
-        '${hidden.join('\u0000')}\u0001${termDictionaryOrder.join('\u0000')}'
-        '\u0001${hiddenKanji.join('\u0000')}';
-    // FNV-1a 32 位 + 原串长度 + 两个条目数：哈希冲突会让两套过滤共用一个缓存键，
-    // 拼上长度与条目数后要同时撞上四者才会串结果。
-    int hash = 0x811c9dc5;
-    for (final int unit in raw.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 0x01000193) & 0xffffffff;
-    }
-    return '${hash.toRadixString(16)}.${raw.length}.'
-        '${hidden.length}.${termDictionaryOrder.length}.${hiddenKanji.length}';
-  }
-
-  /// 替对端查词时按**请求方**的词典选择（[config]，远端查词请求的 `dictionaries` 字段）
-  /// 改写本机这份过滤：
-  /// * 隐藏 = [RemoteLookupDictionaryConfig.excluded]（请求方说了算，不叠本机开关）；
-  /// * term 顺序 = `config.order` 里本机有的名字在前，其余本机 term 词典按本机顺序接在
-  ///   后面（本机有而请求方没提到的词典照常参与，Fushi 新词典默认启用）；
-  /// * 汉字结果剔除 = 排除名单里本机的纯汉字型词典（[hiddenKanjiDictionaryNames]）。
-  ///
-  /// 本机配置里关掉的词典根本没装进引擎（`dictionary_buckets.dart`），请求方要它也查
-  /// 不到——这是 App 当 host 的固有限制，服务端 host 装载全部词典没有这个问题。
-  DictionaryLookupFilters forRequesterConfig(
-    RemoteLookupDictionaryConfig config,
-  ) {
-    final Set<String> local = termDictionaryOrder.toSet();
-    final Set<String> seen = <String>{};
-    return DictionaryLookupFilters(
-      hiddenDictionaryNames: Set<String>.unmodifiable(config.excluded),
-      termDictionaryOrder: List<String>.unmodifiable(<String>[
-        for (final String name in config.order)
-          if (local.contains(name) && seen.add(name)) name,
-        for (final String name in termDictionaryOrder)
-          if (seen.add(name)) name,
-      ]),
-      hasChineseTermDictionary: hasChineseTermDictionary,
-      kanjiDictionaryNames: kanjiDictionaryNames,
-      hiddenKanjiDictionaryNames: Set<String>.unmodifiable(
-        config.excluded.intersection(kanjiDictionaryNames),
-      ),
-    );
-  }
-}
 
 /// 服务器托管词典的一条目录行（`remote_dictionary_metadata`，见 `tables.dart` 的
 /// `RemoteDictionaryMetadata`）在 App 里的不可变视图。

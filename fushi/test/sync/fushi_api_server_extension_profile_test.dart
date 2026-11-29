@@ -24,15 +24,28 @@ final List<String> _served = <String>[];
 
 /// 一组按某份配置读设置的查词 + 制卡服务（[tag] 标明是哪一组）。
 class _TaggedServices
-    implements
-        FushiRemoteLookupService,
-        FushiRemotePopupLookupService,
-        FushiRemoteMiningService {
+    implements FushiRemoteLookupService, FushiRemoteMiningService {
   _TaggedServices(this.tag);
 
   final String tag;
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async => query.popupOnly
+      ? LookupOutcome(
+          popup: await searchDictionaryPopup(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        )
+      : LookupOutcome.ofResult(
+          await searchDictionary(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -42,7 +55,6 @@ class _TaggedServices
     return DictionarySearchResult(searchTerm: term);
   }
 
-  @override
   Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
     required String term,
     required bool wildcards,

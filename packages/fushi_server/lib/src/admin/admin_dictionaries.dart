@@ -327,10 +327,10 @@ class AdminDictionaries {
       return _err(409, 'dictionary engine unavailable');
     }
     if (query.trim().isEmpty) return _err(400, 'q is required');
-    final DictionarySearchResult? result = engine.search(
+    final DictionarySearchResult? result = (await engine.lookup(
       query,
       maximumTerms: _kLookupMaxTerms,
-    );
+    ))?.result;
     return _json(<String, Object?>{
       'query': query,
       'searchTerm': result?.searchTerm,

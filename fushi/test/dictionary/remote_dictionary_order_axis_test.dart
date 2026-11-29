@@ -481,7 +481,7 @@ void main() {
 
   group('纯汉字词典的排除集（App 当 host，BUG-3573）', () {
     test('lookupFiltersOf 收集纯汉字型词典；App 自己查词时汉字排除集为空', () {
-      final DictionaryLookupFilters filters =
+      final DictionarySelection filters =
           DictionaryRepository.lookupFiltersOf(<Dictionary>[
             _local('JMdict', 0),
             _local('KANJIDIC', 1, type: DictionaryType.kanji, hidden: true),
@@ -491,18 +491,16 @@ void main() {
       expect(filters.hiddenKanjiDictionaryNames, isEmpty);
     });
 
-    test('forRequesterConfig：汉字排除集 = 请求方排除名单 ∩ 本机纯汉字词典', () {
-      final DictionaryLookupFilters local =
+    test('forRequester：汉字排除集 = 请求方排除名单 ∩ 本机纯汉字词典', () {
+      final DictionarySelection local =
           DictionaryRepository.lookupFiltersOf(<Dictionary>[
             _local('JMdict', 0),
             _local('Mixed', 1),
             _local('KANJIDIC', 2, type: DictionaryType.kanji),
           ]);
-      final DictionaryLookupFilters out = local.forRequesterConfig(
-        const RemoteLookupDictionaryConfig(
-          excluded: <String>{'Mixed', 'KANJIDIC', 'Elsewhere'},
-          order: <String>[],
-        ),
+      final DictionarySelection out = local.forRequester(
+        excluded: const <String>{'Mixed', 'KANJIDIC', 'Elsewhere'},
+        order: const <String>[],
       );
       // 混合词典只进术语排除（它的汉字部分有自己的开关），不进汉字排除集。
       expect(out.hiddenDictionaryNames, <String>{
@@ -515,11 +513,11 @@ void main() {
     });
 
     test('fingerprint 带上汉字排除集', () {
-      const DictionaryLookupFilters a = DictionaryLookupFilters(
+      const DictionarySelection a = DictionarySelection(
         hiddenDictionaryNames: <String>{'X'},
         termDictionaryOrder: <String>['A'],
       );
-      const DictionaryLookupFilters b = DictionaryLookupFilters(
+      const DictionarySelection b = DictionarySelection(
         hiddenDictionaryNames: <String>{'X'},
         termDictionaryOrder: <String>['A'],
         hiddenKanjiDictionaryNames: <String>{'X'},

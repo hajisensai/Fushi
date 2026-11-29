@@ -18,8 +18,8 @@ void main() {
       // 中文注释，`\s` 匹配不到 `//` —— 断言恒为假，既永久红又零防护。改成与下方
       // 第二条同形的「先取方法切片再逐项 contains」，注释怎么改都不影响判据。
       final int remoteStart = source.indexOf(
-        // 公开的 searchDictionary / searchDictionaryInLanguage 都委托给这一份私有实现。
-        'Future<DictionarySearchResult?> _searchDictionary({',
+        // 查词 service 的唯一入口 lookup(LookupQuery) 的完整结果分支。
+        'Future<DictionarySearchResult?> _searchDictionary(LookupQuery query)',
       );
       expect(
         remoteStart,
@@ -30,8 +30,8 @@ void main() {
       expect(remoteEnd, greaterThan(remoteStart));
       final String remoteSearch = source.substring(remoteStart, remoteEnd);
       for (final String needle in const <String>[
-        'searchWithWildcards: wildcards,',
-        'overrideMaximumTerms: maximumTerms,',
+        'searchWithWildcards: query.wildcards,',
+        'overrideMaximumTerms: query.maxTerms,',
         'useCache: true,',
         'allowRemoteLookup: false,',
       ]) {
@@ -59,7 +59,7 @@ void main() {
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
     final int start = source.indexOf(
-      'Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup(',
+      'Future<RemoteDictionaryPopupLookup?> _searchDictionaryPopup(',
     );
     final int end = source.indexOf(
       'Future<RemoteAudioLookup?> lookupAudio(',
@@ -71,7 +71,7 @@ void main() {
     expect(fastPath, contains('getCachedPopupSearch'));
     // 原始结果缓存与构建都在后台查词 isolate：请求必须声明 popupOnly，后台据此
     // 只投影弹窗 JSON（background_lookup.dart 的 popupOnly 分支），不物化词条。
-    expect(fastPath, contains('lookupInBackground('));
+    expect(fastPath, contains('runLocalLookup('));
     expect(fastPath, contains('popupOnly: true,'));
     final String worker = File(
       '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart',

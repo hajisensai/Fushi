@@ -18,6 +18,39 @@ import 'package:test/test.dart';
 /// libfushidicts_ffi 是硬依赖（登记表 host_test_lib），加载器按 `FUSHI_DICTS_LIB`（CI 的
 /// linux-server job 指向随包那份）→ 本仓 `native/fushidicts/prebuilt/<平台>/` 的顺序找，
 /// 缺库直接失败、不 skip。
+/// 完整结果：服务端查词唯一的一条路（[ServerDictionaryHost.lookup] → 本机查词管线）。
+Future<DictionarySearchResult?> search(
+  ServerDictionaryHost host,
+  String term, {
+  required int maximumTerms,
+  RemoteLookupDictionaryConfig? config,
+}) async => (await host.lookup(
+  term,
+  maximumTerms: maximumTerms,
+  config: config,
+))?.result;
+
+/// 只要弹窗投影的窄结果（浏览器扩展 `popupOnly`）。
+Future<RemoteDictionaryPopupLookup?> searchPopup(
+  ServerDictionaryHost host,
+  String term, {
+  required int maximumTerms,
+  RemoteLookupDictionaryConfig? config,
+}) async {
+  final LookupDocument? doc = (await host.lookup(
+    term,
+    maximumTerms: maximumTerms,
+    config: config,
+    popupOnly: true,
+  ))?.popupDocument;
+  return doc == null
+      ? null
+      : RemoteDictionaryPopupLookup(
+          popupJson: doc.toPopupJson(),
+          bestLength: doc.bestLength,
+        );
+}
+
 void main() {
   group('bucketDictPaths（服务端与 app 共用 fushi_dictionary 同一份）', () {
     DictPathEntry e(
@@ -107,45 +140,30 @@ void main() {
     });
   });
 
-  group('resolveServerDictionarySelection（请求方词典选择 → 本次生效的排序 / 排除）', () {
-    const List<String> serverOrder = <String>['A', 'B', 'C'];
-    const Set<String> serverHidden = <String>{'C', 'Freq'};
-
-    test('没带选择 ⇒ 服务端自己的顺序与关掉名单（旧输出）', () {
-      final ServerDictionarySelection s = resolveServerDictionarySelection(
-        serverTermOrder: serverOrder,
-        serverHidden: serverHidden,
-      );
-      expect(s.order, serverOrder);
-      expect(s.excluded, serverHidden);
-    });
+  group('DictionarySelection.forRequester（请求方词典选择 → 本次生效的排序 / 排除）', () {
+    const DictionarySelection server = DictionarySelection(
+      hiddenDictionaryNames: <String>{'C', 'Freq'},
+      termDictionaryOrder: <String>['A', 'B', 'C'],
+    );
 
     test('带选择 ⇒ order ∩ 服务端 term 词典在前，其余按服务端顺序追加；排除只认请求方', () {
-      final ServerDictionarySelection s = resolveServerDictionarySelection(
-        serverTermOrder: serverOrder,
-        serverHidden: serverHidden,
-        config: const RemoteLookupDictionaryConfig(
-          excluded: <String>{'B', 'LocalOnly'},
-          order: <String>['C', 'LocalOnly', 'A', 'C'],
-        ),
+      final DictionarySelection s = server.forRequester(
+        excluded: const <String>{'B', 'LocalOnly'},
+        order: const <String>['C', 'LocalOnly', 'A', 'C'],
       );
       // 服务端没有的名字丢掉、重复去重；B 没提到 ⇒ 追加在后（默认启用）。
-      expect(s.order, <String>['C', 'A', 'B']);
+      expect(s.termDictionaryOrder, <String>['C', 'A', 'B']);
       // 服务端的隐藏（C / Freq）不叠加：请求方的选择是唯一真相。
-      expect(s.excluded, <String>{'B', 'LocalOnly'});
+      expect(s.hiddenDictionaryNames, <String>{'B', 'LocalOnly'});
     });
 
     test('空选择 ⇒ 服务端顺序、什么都不排除（不是「没带」）', () {
-      final ServerDictionarySelection s = resolveServerDictionarySelection(
-        serverTermOrder: serverOrder,
-        serverHidden: serverHidden,
-        config: const RemoteLookupDictionaryConfig(
-          excluded: <String>{},
-          order: <String>[],
-        ),
+      final DictionarySelection s = server.forRequester(
+        excluded: const <String>{},
+        order: const <String>[],
       );
-      expect(s.order, serverOrder);
-      expect(s.excluded, isEmpty);
+      expect(s.termDictionaryOrder, server.termDictionaryOrder);
+      expect(s.hiddenDictionaryNames, isEmpty);
     });
   });
 
@@ -214,30 +232,27 @@ void main() {
     });
   });
 
-  group('normalizeServerSearchTerm', () {
+  group('normalizeLookupTerm（与 app 同一份清洗）', () {
     test('换行折空格、首尾标点剥离、emoji 换空格', () {
-      expect(normalizeServerSearchTerm('「食べた」'), '食べた');
-      expect(normalizeServerSearchTerm('食べ\nた'), '食べ た');
-      expect(normalizeServerSearchTerm('食😀べた'), '食 べた');
+      expect(normalizeLookupTerm('「食べた」'), '食べた');
+      expect(normalizeLookupTerm('食べ\nた'), '食べ た');
+      expect(normalizeLookupTerm('食😀べた'), '食 べた');
     });
 
-    test('超长输入按码点截断', () {
-      final String long = '字' * (kServerMaxLookupInputChars + 50);
-      expect(
-        normalizeServerSearchTerm(long).runes.length,
-        kServerMaxLookupInputChars,
-      );
+    test('超长输入截断到上限', () {
+      final String long = '字' * (kMaxLookupInputChars + 50);
+      expect(normalizeLookupTerm(long).runes.length, kMaxLookupInputChars);
     });
   });
 
-  group('alignServerRubySpans（请求方原文振假名对齐到清洗后的查询串）', () {
+  group('alignLookupRubySpans（请求方原文振假名对齐到清洗后的查询串）', () {
     const FushiRubySpan busy = FushiRubySpan(start: 1, end: 2, reading: 'せわ');
 
     test('句首标点剥掉 ⇒ 区间平移', () {
       expect(
-        alignServerRubySpans(
+        alignLookupRubySpans(
           raw: '「忙しい」',
-          normalized: normalizeServerSearchTerm('「忙しい」'),
+          normalized: normalizeLookupTerm('「忙しい」'),
           spans: <FushiRubySpan>[busy],
         ),
         <FushiRubySpan>[const FushiRubySpan(start: 0, end: 1, reading: 'せわ')],
@@ -247,7 +262,7 @@ void main() {
     test('无清洗 ⇒ 原样；越界 / 基字对不上 ⇒ 丢弃', () {
       const FushiRubySpan same = FushiRubySpan(start: 0, end: 1, reading: 'せわ');
       expect(
-        alignServerRubySpans(
+        alignLookupRubySpans(
           raw: '忙しい',
           normalized: '忙しい',
           spans: <FushiRubySpan>[same],
@@ -255,7 +270,7 @@ void main() {
         <FushiRubySpan>[same],
       );
       expect(
-        alignServerRubySpans(
+        alignLookupRubySpans(
           raw: '忙しい',
           normalized: '忙しい',
           spans: <FushiRubySpan>[
@@ -266,9 +281,9 @@ void main() {
       );
       // emoji（代理对）换成一个空格后长度变了，后面的基字对不上 ⇒ 宁可不用。
       expect(
-        alignServerRubySpans(
+        alignLookupRubySpans(
           raw: '😀忙',
-          normalized: normalizeServerSearchTerm('😀忙'),
+          normalized: normalizeLookupTerm('😀忙'),
           spans: <FushiRubySpan>[
             const FushiRubySpan(start: 2, end: 3, reading: 'せわ'),
           ],
@@ -519,12 +534,9 @@ void main() {
       );
       expect(r.bestLength, 3);
       expect(r.popupJson, contains('to eat'));
-      final RemoteDictionaryPopupLookup? popup = await lookup
-          .searchDictionaryPopup(
-            term: '食べた',
-            wildcards: false,
-            maximumTerms: 10,
-          );
+      final RemoteDictionaryPopupLookup? popup = (await lookup.lookup(
+        const LookupQuery(rawTerm: '食べた', maxTerms: 10, popupOnly: true),
+      )).popup;
       expect(popup?.popupJson, contains('食べる'));
       expect(popup?.bestLength, 3);
       expect(
@@ -556,14 +568,14 @@ void main() {
       await setHidden(b, true);
       // BUG-3454 的语义不变：全部关掉就是「无结果」，而不是引擎命中后再在 popupJson
       // 里滤空（排除在引擎截断前生效，见 excludedDictionaries）。
-      expect(host.search('食べる', maximumTerms: 10), isNull);
-      expect(host.searchPopup('食べる', maximumTerms: 10), isNull);
+      expect(await search(host, '食べる', maximumTerms: 10), isNull);
+      expect(await searchPopup(host, '食べる', maximumTerms: 10), isNull);
       await setHidden(a, false);
       await setHidden(b, false);
       await db.deleteDictionaryMeta('ServerTestDict');
       await db.deleteDictionaryMeta('SecondDict');
       await host.refresh();
-      expect(host.search('食べる', maximumTerms: 10), isNull);
+      expect(await search(host, '食べる', maximumTerms: 10), isNull);
       // 恢复给后续用例。
       await db.upsertDictionaryMeta(a.toCompanion(true));
       await db.upsertDictionaryMeta(b.toCompanion(true));
@@ -576,7 +588,11 @@ void main() {
       addTearDown(() => setHidden(b, false));
       // 关掉的那本也在引擎里（装全部），只是默认排除。
       expect(host.loadedCount, 2);
-      final DictionarySearchResult? r = host.search('食べたい', maximumTerms: 10);
+      final DictionarySearchResult? r = await search(
+        host,
+        '食べたい',
+        maximumTerms: 10,
+      );
       expect(r, isNotNull);
       expect(
         r!.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
@@ -584,7 +600,8 @@ void main() {
       );
       expect(r.popupJson, isNot(contains('SecondDict')));
       // 请求方的选择是唯一真相：带了选择就不叠加服务端的隐藏。
-      final DictionarySearchResult? withConfig = host.search(
+      final DictionarySearchResult? withConfig = await search(
+        host,
         '食べたい',
         maximumTerms: 10,
         config: const RemoteLookupDictionaryConfig(
@@ -605,7 +622,8 @@ void main() {
             order: <String>[],
           );
       // 不排除时 top-1 是 SecondDict 的 食べたい（最长匹配）。
-      final DictionarySearchResult? plain = host.search(
+      final DictionarySearchResult? plain = await search(
+        host,
         '食べたい',
         maximumTerms: 1,
         config: const RemoteLookupDictionaryConfig(
@@ -616,7 +634,8 @@ void main() {
       expect(plain!.entries.first.word, '食べたい');
       expect(plain.entries.first.dictionaryName, 'SecondDict');
       // 排除后名额给了 ServerTestDict 的 食べる（去屈折），而不是被滤空。
-      final DictionarySearchResult? r = host.search(
+      final DictionarySearchResult? r = await search(
+        host,
         '食べたい',
         maximumTerms: 1,
         config: excludeSecond,
@@ -631,7 +650,8 @@ void main() {
       );
       expect(r.popupJson, isNot(contains('want to eat')));
       expect(r.popupJson, isNot(contains('second eat')));
-      final RemoteDictionaryPopupLookup? popup = host.searchPopup(
+      final RemoteDictionaryPopupLookup? popup = await searchPopup(
+        host,
         '食べたい',
         maximumTerms: 1,
         config: excludeSecond,
@@ -649,7 +669,8 @@ void main() {
       ];
       expect(
         dictsOf(
-          host.search(
+          await search(
+            host,
             '食べる',
             maximumTerms: 10,
             config: const RemoteLookupDictionaryConfig(
@@ -660,7 +681,7 @@ void main() {
         ),
         <String>['SecondDict', 'ServerTestDict'],
       );
-      expect(dictsOf(host.search('食べる', maximumTerms: 10)), <String>[
+      expect(dictsOf(await search(host, '食べる', maximumTerms: 10)), <String>[
         'ServerTestDict',
         'SecondDict',
       ]);

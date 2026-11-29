@@ -156,19 +156,23 @@ void main() {
     test(
       'searchDictionary asks for the kanji bucket only for a single kanji',
       () {
-        // `_searchRemoteDictionary` is the method immediately after
-        // `searchDictionary` (+ its local helper), bounding its source region.
-        final String body = regionBetween(
-          appModel,
-          'Future<DictionarySearchResult> searchDictionary(',
-          'Future<DictionarySearchResult?> _searchRemoteDictionary(',
-        );
+        // 引擎请求只在本机查词管线里拼（app 与服务端共用）：单汉字判定也在那里。
+        final String pipeline = File(
+          '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
+        ).readAsStringSync();
         expect(
-          body.contains('includeKanji: isSingleKanji(searchTerm),'),
+          pipeline.contains(
+            'includeKanji: !popupOnly && isSingleKanji(text.term),',
+          ),
           isTrue,
           reason:
               'must gate the kanji query on isSingleKanji so multi-char '
               'terms and kana/latin singletons skip it',
+        );
+        expect(
+          appModel.contains('await runLocalLookup('),
+          isTrue,
+          reason: 'app 的本机查词必须走共用管线',
         );
       },
     );

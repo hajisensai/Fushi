@@ -253,7 +253,7 @@ void main() {
         }
 
         Set<String> resultDictionaries() {
-          final DictionaryLookupFilters filters = repo.lookupFilters;
+          final DictionarySelection filters = repo.lookupFilters;
           // 引擎按排除集在截断前剔除隐藏词典：结果行里只有可见词典的释义。
           final Set<String> hidden = filters.hiddenDictionaryNames;
           final DictionarySearchResult result =

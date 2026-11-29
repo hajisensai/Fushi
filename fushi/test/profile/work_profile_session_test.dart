@@ -290,14 +290,13 @@ void main() {
       'global',
       reason: '不带 language 的对端 / 扩展 / Yomitan API 请求不得拿到本机作品会话的词典',
     );
-    final DictionarySearchResult? withLanguage =
-        await (remote as FushiRemoteLanguageLookupService)
-            .searchDictionaryInLanguage(
-              term: term,
-              wildcards: false,
-              maximumTerms: maxTerms,
-              language: JapaneseLanguage.instance.languageCode,
-            );
+    final DictionarySearchResult? withLanguage = (await remote.lookup(
+      LookupQuery(
+        rawTerm: term,
+        maxTerms: maxTerms,
+        language: JapaneseLanguage.instance.languageCode,
+      ),
+    )).result;
     expect(withLanguage?.entries.single.meaning, 'global');
 
     vm.leaveWorkSession(reader);

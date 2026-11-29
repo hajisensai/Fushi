@@ -18,6 +18,8 @@ dependencies:
   # fushidicts.dart 的 @visibleForTesting（零 Flutter，见 fushi_dictionary_core.dart）。
   meta: ^1.9.0
   collection: any
+  # 查询串按字素簇截断（lookup_text.dart）。
+  characters: ^1.3.0
   kana_kit: ^2.0.0
   html: ^0.15.2
   archive: ^3.6.1

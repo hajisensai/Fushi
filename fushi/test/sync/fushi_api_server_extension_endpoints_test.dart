@@ -20,8 +20,7 @@ import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-class _FakeLookup
-    implements FushiRemoteLookupService, FushiRemotePopupLookupService {
+class _FakeLookup implements FushiRemoteLookupService {
   String? lastTerm;
   int fullLookupCount = 0;
   int popupLookupCount = 0;
@@ -32,6 +31,22 @@ class _FakeLookup
   /// true = 查不到任何词条（两条查词路径都回 null）。
   bool noMatch = false;
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async => query.popupOnly
+      ? LookupOutcome(
+          popup: await searchDictionaryPopup(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        )
+      : LookupOutcome.ofResult(
+          await searchDictionary(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -46,7 +61,6 @@ class _FakeLookup
     );
   }
 
-  @override
   Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
     required String term,
     required bool wildcards,

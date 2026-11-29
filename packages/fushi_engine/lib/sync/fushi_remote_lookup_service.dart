@@ -5,13 +5,15 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
+export 'package:fushi_engine/sync/lookup_query.dart';
+
+/// 查词 service：一次查词只有 [lookup] 这一个入口，请求的全部维度（popup 窄结果、
+/// 语言、简繁、振假名、请求方词典选择、阶段计时）都是 [LookupQuery] 的字段。
 abstract class FushiRemoteLookupService {
-  Future<DictionarySearchResult?> searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  });
+  /// 查一个词。无命中返回 [LookupOutcome.isEmpty] 的结果（不返回 null）。
+  Future<LookupOutcome> lookup(LookupQuery query);
 
   Future<RemoteAudioLookup?> lookupAudio({
     required String expression,
@@ -20,7 +22,7 @@ abstract class FushiRemoteLookupService {
 }
 
 /// 「选择音频源」菜单（弹窗 ♪ 长按 / 右键）的可选能力：列出每个启用源各自解析
-/// 出的全部候选。探测式接口（与 [FushiRemotePopupLookupService] 同法）——没实现它
+/// 出的全部候选。探测式接口——没实现它
 /// 的 service 由 `/api/lookup/audio/list` 回落成「只有默认源」的单项列表，旧实现
 /// 与测试替身不必改动。
 abstract class FushiRemoteAudioListService {
@@ -42,135 +44,6 @@ class RemoteAudioChoice {
   final String name;
   final String variant;
   final RemoteAudioLookup audio;
-}
-
-/// 浏览器扩展只渲染弹框时的可选快路径。
-///
-/// [FushiRemoteLookupService.searchDictionary] 必须构造可写历史、可同步的完整
-/// [DictionarySearchResult]；扩展的 `popupOnly` 请求只需要已经面向 popup.js 的 JSON
-/// 与命中长度。实现此能力的 service 可以跳过完整 DictionaryEntry/extra 的物化。
-/// handler 只在 `popupOnly && !record` 时探测本接口，旧实现与完整响应契约不受影响。
-abstract class FushiRemotePopupLookupService {
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  });
-}
-
-/// 查词请求带了**请求方的查词语言**（wire 字段 [kRemoteLookupLanguageField]）时的可选
-/// 能力：实现方按请求方语言决定查词行为（中文 → 引擎额外试简体 → 繁體变体），而不是按
-/// 本机当前查词语言——两台设备可能正在读不同语言的内容。
-///
-/// 探测式接口（与 [FushiRemotePopupLookupService] 同法）：请求不带语言、或 service 没实现
-/// 它（旧实现 / 测试替身）时一律走 [FushiRemoteLookupService.searchDictionary] 等旧方法，
-/// 行为与从前逐字相同。分派只在 [searchRemoteDictionaryForRequest] /
-/// [searchRemoteDictionaryPopupForRequest] 一处。
-abstract class FushiRemoteLanguageLookupService {
-  /// [language] 为请求方声明的 BCP-47 语言标签（已裁掉空白；null = 没声明）。
-  /// [chineseScriptVariants] 为请求方用户的简繁互查开关（null = 没声明，host 用自己的开关）。
-  /// 两者至少一个非 null 才会分派到这里。
-  Future<DictionarySearchResult?> searchDictionaryInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-  });
-
-  /// [FushiRemotePopupLookupService.searchDictionaryPopup] 的带语言版本；[timing] 非 null
-  /// 时与 [FushiRemoteTimedPopupLookupService] 同语义地记录阶段耗时。
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  });
-}
-
-/// 查词请求带了**原文自带振假名**（wire 字段 [kRemoteLookupRubyField]，`[{s, e, r}]`，
-/// 以请求的 `term` 为 UTF-16 坐标系）时的可选能力：实现方把区间交给引擎
-/// （`LookupOptions::ruby_readings`），同匹配长度的候选里读音与原文 ruby 吻合的排前面。
-/// 只用来源自带的读音，不推断读音。
-///
-/// 探测式接口（与 [FushiRemoteLanguageLookupService] 同法）：请求不带 ruby、或 service
-/// 没实现它（旧实现 / 测试替身）时一律走旧方法，结果照原序。[language] 为 null = 请求
-/// 没声明查词语言（旧行为）。分派只在 [searchRemoteDictionaryForRequest] /
-/// [searchRemoteDictionaryPopupForRequest] 一处。
-abstract class FushiRemoteRubyLookupService {
-  /// [rubySpans] 非空，以 [term]（清洗前）为坐标系；实现方负责与清洗后的查询串对齐。
-  Future<DictionarySearchResult?> searchDictionaryWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-  });
-
-  /// [searchDictionaryWithRuby] 的 popup 快路径版本；[timing] 同
-  /// [FushiRemoteTimedPopupLookupService]。
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  });
-}
-
-/// 查词请求带了**请求方配置的词典选择**（wire 字段 [kRemoteLookupDictionariesField]，
-/// 见 [RemoteLookupDictionaryConfig]）时的可选能力：实现方按这份选择排除 / 排序本机词典，
-/// 不再叠加自己的全局隐藏与顺序。
-///
-/// 探测式接口（与 [FushiRemoteLanguageLookupService] 同法），且**包含**语言 / 简繁 / ruby
-/// 三项：请求带了词典选择且 service 实现了本接口时，分派只走这里，其余参数一并交给它；
-/// 请求不带选择、或 service 没实现（旧实现 / 测试替身 / 旧 host）时走原有分派，结果照旧，
-/// 响应也不带 [kRemoteLookupDictionaryConfigAppliedField] 回执。分派只在
-/// [searchRemoteDictionaryForRequest] / [searchRemoteDictionaryPopupForRequest] 一处，
-/// 是否会走本接口由 [usesRemoteFilteredLookup] 判。
-abstract class FushiRemoteFilteredLookupService {
-  /// [dictionaryConfig] 为本次请求的唯一词典真相（host 没有的名字忽略）。[language] /
-  /// [chineseScriptVariants] / [rubySpans] 与 [FushiRemoteRubyLookupService] 同语义
-  /// （null / 空 = 请求没声明）。
-  Future<DictionarySearchResult?> searchDictionaryFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans,
-  });
-
-  /// [searchDictionaryFiltered] 的 popup 快路径版本；[timing] 同
-  /// [FushiRemoteTimedPopupLookupService]。
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans,
-    RemoteDictionaryPopupTiming? timing,
-  });
-}
-
-/// 本次请求是否会走 [FushiRemoteFilteredLookupService]（请求带了词典选择且 [lookup]
-/// 认识它）。handler 据此决定回不回 [kRemoteLookupDictionaryConfigAppliedField]：
-/// 只有真按请求方选择查了才回 true，免得请求方误以为对端已套用自己的配置。
-bool usesRemoteFilteredLookup(
-  FushiRemoteLookupService lookup,
-  RemoteLookupDictionaryConfig? dictionaryConfig,
-) {
-  final Object service = lookup;
-  return dictionaryConfig != null &&
-      service is FushiRemoteFilteredLookupService;
 }
 
 /// 查词请求体里「原文振假名区间」的字段名（可选；缺省 / 空数组 = 旧行为）。
@@ -211,15 +84,16 @@ bool? remoteLookupChineseScriptVariantsOf(Map<String, dynamic> body) {
 /// 查词请求体里「请求方配置（Profile）的词典选择」的字段名（可选对象
 /// `{excluded: [name…], order: [name…]}`；缺省 = 旧行为，host 按自己的词典开关与顺序）。
 ///
-/// 请求方按自己生效的配置算出这份选择（`DictionaryLookupFilters` 的 wire 形），
+/// 请求方按自己生效的配置算出这份选择（`DictionarySelection` 的 wire 形），
 /// host **不需要知道**配置名 / 配置 id / 语言：只按名字排除与排序。带了这个字段时
 /// host 把它当作本次请求的唯一真相，不再叠加自己的全局隐藏 / 顺序；host 有而两个
 /// 名单都没提到的词典照常参与（Fushi 新词典默认启用），排在 `order` 之后、按 host
 /// 自己的顺序。
 const String kRemoteLookupDictionariesField = 'dictionaries';
 
-/// 响应体里「host 已按请求方的词典选择查词」的回执字段（bool）。老 host 不回，
-/// 请求方据此知道对端忽略了自己的配置。
+/// 响应体里「host 已按请求方的词典选择查词」的回执字段（bool），由
+/// [LookupOutcome.dictionaryConfigApplied] 决定回不回。老 host 不回，请求方据此知道
+/// 对端忽略了自己的配置。
 const String kRemoteLookupDictionaryConfigAppliedField =
     'dictionaryConfigApplied';
 
@@ -274,156 +148,6 @@ RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigOf(
   Map<String, dynamic> body,
 ) =>
     RemoteLookupDictionaryConfig.fromWire(body[kRemoteLookupDictionariesField]);
-
-/// 完整查词结果的唯一分派点：请求带了词典选择且 [lookup] 认识它时走
-/// [FushiRemoteFilteredLookupService.searchDictionaryFiltered]（见
-/// [usesRemoteFilteredLookup]）；否则带 ruby 走 ruby 版、带语言走语言版，再否则走旧方法。
-Future<DictionarySearchResult?> searchRemoteDictionaryForRequest(
-  FushiRemoteLookupService lookup, {
-  required String term,
-  required bool wildcards,
-  required int maximumTerms,
-  required String? language,
-  bool? chineseScriptVariants,
-  List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  RemoteLookupDictionaryConfig? dictionaryConfig,
-}) {
-  final Object service = lookup;
-  if (dictionaryConfig != null && service is FushiRemoteFilteredLookupService) {
-    return service.searchDictionaryFiltered(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      dictionaryConfig: dictionaryConfig,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-      rubySpans: rubySpans,
-    );
-  }
-  if (rubySpans.isNotEmpty && service is FushiRemoteRubyLookupService) {
-    return service.searchDictionaryWithRuby(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      rubySpans: rubySpans,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-    );
-  }
-  if ((language != null || chineseScriptVariants != null) &&
-      service is FushiRemoteLanguageLookupService) {
-    return service.searchDictionaryInLanguage(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-    );
-  }
-  return lookup.searchDictionary(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-  );
-}
-
-/// 本次请求能否走 popup 快路径（[searchRemoteDictionaryPopupForRequest]）；false 时调用方
-/// 回落完整查词。单列成判断而不是让快路径返回 null，免得「没有快路径」与「快路径查无
-/// 结果」混成同一个 null。
-bool hasPopupFastPath(
-  FushiRemoteLookupService lookup, {
-  String? language,
-  bool? chineseScriptVariants,
-  List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  RemoteLookupDictionaryConfig? dictionaryConfig,
-}) {
-  final Object service = lookup;
-  return usesRemoteFilteredLookup(lookup, dictionaryConfig) ||
-      (rubySpans.isNotEmpty && service is FushiRemoteRubyLookupService) ||
-      ((language != null || chineseScriptVariants != null) &&
-          service is FushiRemoteLanguageLookupService) ||
-      service is FushiRemotePopupLookupService;
-}
-
-/// 见 [hasPopupFastPath]：调用前必须先确认它为 true。
-Future<RemoteDictionaryPopupLookup?> searchRemoteDictionaryPopupForRequest(
-  FushiRemoteLookupService lookup, {
-  required String term,
-  required bool wildcards,
-  required int maximumTerms,
-  required String? language,
-  bool? chineseScriptVariants,
-  RemoteDictionaryPopupTiming? timing,
-  List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  RemoteLookupDictionaryConfig? dictionaryConfig,
-}) {
-  final Object service = lookup;
-  if (dictionaryConfig != null && service is FushiRemoteFilteredLookupService) {
-    return service.searchDictionaryPopupFiltered(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      dictionaryConfig: dictionaryConfig,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-      rubySpans: rubySpans,
-      timing: timing,
-    );
-  }
-  if (rubySpans.isNotEmpty && service is FushiRemoteRubyLookupService) {
-    return service.searchDictionaryPopupWithRuby(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      rubySpans: rubySpans,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-      timing: timing,
-    );
-  }
-  if ((language != null || chineseScriptVariants != null) &&
-      service is FushiRemoteLanguageLookupService) {
-    return service.searchDictionaryPopupInLanguage(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      language: language,
-      chineseScriptVariants: chineseScriptVariants,
-      timing: timing,
-    );
-  }
-  if (service is! FushiRemotePopupLookupService) {
-    throw StateError('lookup service has no popup fast path');
-  }
-  if (timing != null && service is FushiRemoteTimedPopupLookupService) {
-    return service.searchDictionaryPopupWithTiming(
-      term: term,
-      wildcards: wildcards,
-      maximumTerms: maximumTerms,
-      timing: timing,
-    );
-  }
-  return service.searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-  );
-}
-
-/// [FushiRemotePopupLookupService] 的可选诊断能力。
-///
-/// 保持原 popup 快路径接口不变，只有需要服务端阶段计时的调用方才探测本接口并传入
-/// 一次请求独享的 [RemoteDictionaryPopupTiming]。这样旧实现、完整查词和同步 host 都
-/// 不需要知道性能诊断，也不会被迫承担 Stopwatch 开销。
-abstract class FushiRemoteTimedPopupLookupService
-    implements FushiRemotePopupLookupService {
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithTiming({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteDictionaryPopupTiming timing,
-  });
-}
 
 /// popup 快路径内部阶段计时（微秒）。
 ///

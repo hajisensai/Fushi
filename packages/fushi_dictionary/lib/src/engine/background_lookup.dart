@@ -136,6 +136,61 @@ List<FushiKanjiResult> withoutExcludedKanjiDictionaries(
   ];
 }
 
+/// 把 [excluded] 词典的频率 / 音调条目从引擎结果里剔掉（释义由引擎的排除集剔除）。
+///
+/// 引擎的排除集只管术语索引：装进引擎的频率 / 音调词典被排除后不剔，就会照样挂在
+/// 词条上。只装载启用词典的宿主（app 自己查词）结果里本来就没有它们，原样返回同一个
+/// 列表；装载全部词典的宿主（服务端）与替对端按请求方选择查词时才真的剔。
+List<FushiLookupResult> withoutExcludedDictionaryMeta(
+  List<FushiLookupResult> results,
+  Set<String> excluded,
+) {
+  if (excluded.isEmpty) return results;
+  bool touched = false;
+  final List<FushiLookupResult> out = <FushiLookupResult>[];
+  for (final FushiLookupResult r in results) {
+    final FushiTermResult t = r.term;
+    final bool dropFreq = t.frequencies.any(
+      (FushiFrequencyEntry f) => excluded.contains(f.dictName),
+    );
+    final bool dropPitch = t.pitches.any(
+      (FushiPitchEntry e) => excluded.contains(e.dictName),
+    );
+    if (!dropFreq && !dropPitch) {
+      out.add(r);
+      continue;
+    }
+    touched = true;
+    out.add(
+      FushiLookupResult(
+        matched: r.matched,
+        deinflected: r.deinflected,
+        trace: r.trace,
+        preprocessorSteps: r.preprocessorSteps,
+        term: FushiTermResult(
+          expression: t.expression,
+          reading: t.reading,
+          rules: t.rules,
+          glossaries: t.glossaries,
+          frequencies: dropFreq
+              ? <FushiFrequencyEntry>[
+                  for (final FushiFrequencyEntry f in t.frequencies)
+                    if (!excluded.contains(f.dictName)) f,
+                ]
+              : t.frequencies,
+          pitches: dropPitch
+              ? <FushiPitchEntry>[
+                  for (final FushiPitchEntry e in t.pitches)
+                    if (!excluded.contains(e.dictName)) e,
+                ]
+              : t.pitches,
+        ),
+      ),
+    );
+  }
+  return touched ? out : results;
+}
+
 /// 一次后台查词的输入。全部字段都能跨 isolate 发送。
 class FushiLookupRequest {
   const FushiLookupRequest({
@@ -300,6 +355,13 @@ FushiLookupOutcome _computeLookupOutcome({
       cache?.put(cacheKey, ffiResults, maxBytes: request.ffiCacheMaxBytes);
     }
   }
+
+  // 排除词典的频率 / 音调条目在文档成形前剔掉（缓存里留的是引擎原样结果：键带排除
+  // 集后缀，剔除本身是纯函数）。
+  ffiResults = withoutExcludedDictionaryMeta(
+    ffiResults,
+    request.hiddenDictionaries,
+  );
 
   // 结果文档只建这一次；弹窗 JSON 与词条都是它的投影，在后台算好后随文档一起过
   // isolate 边界（发送方拷贝），UI isolate 收到就是成品。

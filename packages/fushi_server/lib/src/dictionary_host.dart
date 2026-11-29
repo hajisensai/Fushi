@@ -59,190 +59,8 @@ const String kFushiTransformsDirEnv = 'FUSHI_TRANSFORMS_DIR';
 /// app 的 `DictionaryMediaType.uniqueKey`（查词搜索历史的 historyKey，冻结）。
 const String kDictionarySearchHistoryKey = 'dictionary_media_type';
 
-/// 查词输入上限（与 app 的 `kMaxLookupInputChars` 同值）：超长串先截断再清洗。
-const int kServerMaxLookupInputChars = 2000;
-
-/// 查词前的查询串清洗（app `normalizeSearchTerm` 的服务端版）：截断 → 换行折空格 →
-/// emoji 换空格 → 首尾标点 / 符号剥离 → 孤立代理项换空格，顺序固定。
-///
-/// app 的 emoji 正则来自 `remove_emoji` 包（Flutter app 依赖），这里用 Unicode
-/// `Extended_Pictographic` 属性代替；首尾的 emoji 本就落在 `\p{S}` 里被剥掉。
-String normalizeServerSearchTerm(String term) {
-  String s = term;
-  final List<int> runes = s.runes.toList();
-  if (runes.length > kServerMaxLookupInputChars) {
-    s = String.fromCharCodes(runes.take(kServerMaxLookupInputChars));
-  }
-  s = s.replaceAll('\n', ' ');
-  s = s.replaceAll(_emojiRegex, ' ');
-  s = s.replaceAll(_punctuationRegex, '');
-  s = s.replaceAll(_loneSurrogateRegex, ' ');
-  return s;
-}
-
-/// 把请求方原文振假名区间（以清洗前的 [raw] 为坐标系）对齐到 [normalizeServerSearchTerm]
-/// 之后的 [normalized]（app `alignRubySpansToSearchTerm` 的服务端版）：减去句首被剥掉的
-/// 标点 / 符号长度，丢掉越界 / 被截断 / 清洗后基字对不上的段（宁可不用也不错配）。
-List<FushiRubySpan> alignServerRubySpans({
-  required String raw,
-  required String normalized,
-  required List<FushiRubySpan> spans,
-}) {
-  if (spans.isEmpty) return spans;
-  final Match? m = _leadingPunctuationRegex.firstMatch(raw);
-  final int lead = m == null ? 0 : m.end;
-  return <FushiRubySpan>[
-    for (final FushiRubySpan span in shiftRubySpans(
-      spans,
-      leadingStrip: lead,
-      length: normalized.length,
-    ))
-      if (span.end + lead <= raw.length &&
-          raw.substring(span.start + lead, span.end + lead) ==
-              normalized.substring(span.start, span.end))
-        span,
-  ];
-}
-
-final RegExp _leadingPunctuationRegex = RegExp(
-  r'^[\p{P}\p{S}]+',
-  unicode: true,
-);
-final RegExp _emojiRegex = RegExp(r'\p{Extended_Pictographic}', unicode: true);
-final RegExp _punctuationRegex = RegExp(
-  r'^[\p{P}\p{S}]+|[\p{P}\p{S}]+$',
-  unicode: true,
-);
-final RegExp _loneSurrogateRegex = RegExp(
-  '[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]',
-);
-
-/// 单个汉字（按码点数）——只有这种查询才额外查汉字词典桶（与 app `isSingleKanji` 同）。
-bool isSingleKanjiTerm(String text) {
-  final List<int> runes = text.runes.toList();
-  if (runes.length != 1) return false;
-  final int cp = runes.single;
-  return (cp >= 0x4E00 && cp <= 0x9FFF) ||
-      (cp >= 0x3400 && cp <= 0x4DBF) ||
-      (cp >= 0x20000 && cp <= 0x2A6DF) ||
-      (cp >= 0x2A700 && cp <= 0x2EBEF) ||
-      (cp >= 0x30000 && cp <= 0x3134F) ||
-      (cp >= 0xF900 && cp <= 0xFAFF) ||
-      (cp >= 0x2F800 && cp <= 0x2FA1F);
-}
-
-/// 引擎装载用的词典视图（一次 DB 读的快照）。
-///
-/// 引擎装的是**全部**词典；这里的 [termOrder] + [hidden] 是服务端自己的词典开关与
-/// 顺序，只充当「请求没带词典选择」（浏览器扩展 / 旧客户端）时的默认选择，见
-/// [resolveServerDictionarySelection]。
-class _DictionarySnapshot {
-  const _DictionarySnapshot({
-    required this.termOrder,
-    required this.hidden,
-    required this.kanjiDictionaries,
-  });
-
-  /// term 词典按服务端排序的名单（结果生成按它排）。
-  final List<String> termOrder;
-
-  /// 服务端在日语下关掉的词典名（默认选择的排除名单）。
-  final Set<String> hidden;
-
-  /// 纯汉字词典（type == kanji）的名字。汉字卡只对它们按名排除：混合词典
-  /// （term + hasKanji）的名字排除的是它的术语部分，汉字部分由自己的 kanjiHidden
-  /// 管（BUG-3573），不能被同名连带掉。
-  final Set<String> kanjiDictionaries;
-}
-
-/// 一次查词实际生效的词典选择（[resolveServerDictionarySelection] 的结果）。
-/// `order`：term 词典的结果排序（传给结果生成的 dictionaryOrder）；`excluded`：不参与
-/// 本次查词的词典名（引擎内截断前剔除 + 结果生成再滤一道）。
-typedef ServerDictionarySelection = ({
-  List<String> order,
-  Set<String> excluded,
-});
-
-/// 「这次查词按什么词典选择」的唯一判据（纯函数，便于单测）：
-///
-/// - [config] 为 null（请求没带 `dictionaries`）：用服务端自己的顺序 [serverTermOrder]
-///   与关掉的名单 [serverHidden]——与按 DB 开关装载引擎时的旧输出一致。
-/// - [config] 非 null：它是本次请求的唯一真相，不叠加服务端的隐藏。排序 =
-///   `config.order` 里服务端确有的 term 词典（按请求方顺序、去重）+ 服务端其余 term
-///   词典（按服务端顺序，即新词典默认启用、排在请求方已知的之后）；排除 =
-///   `config.excluded`（服务端没有的名字无害）。
-ServerDictionarySelection resolveServerDictionarySelection({
-  required List<String> serverTermOrder,
-  required Set<String> serverHidden,
-  RemoteLookupDictionaryConfig? config,
-}) {
-  if (config == null) {
-    return (order: serverTermOrder, excluded: serverHidden);
-  }
-  final Set<String> serverTerms = serverTermOrder.toSet();
-  final Set<String> seen = <String>{};
-  final List<String> order = <String>[
-    for (final String name in config.order)
-      if (serverTerms.contains(name) && seen.add(name)) name,
-    for (final String name in serverTermOrder)
-      if (seen.add(name)) name,
-  ];
-  return (order: order, excluded: config.excluded);
-}
-
-/// 把 [excluded] 词典的频率 / 音调条目从引擎结果里剔掉（释义由引擎与结果生成剔除）。
-/// 引擎装了全部词典，被排除的频率 / 音调词典不剔就会照样挂在词条上。
-/// [excluded] 为空或结果里没有它们时原样返回同一个列表。
-List<FushiLookupResult> withoutExcludedDictionaryMeta(
-  List<FushiLookupResult> results,
-  Set<String> excluded,
-) {
-  if (excluded.isEmpty) return results;
-  bool touched = false;
-  final List<FushiLookupResult> out = <FushiLookupResult>[];
-  for (final FushiLookupResult r in results) {
-    final FushiTermResult t = r.term;
-    final bool dropFreq = t.frequencies.any(
-      (FushiFrequencyEntry f) => excluded.contains(f.dictName),
-    );
-    final bool dropPitch = t.pitches.any(
-      (FushiPitchEntry e) => excluded.contains(e.dictName),
-    );
-    if (!dropFreq && !dropPitch) {
-      out.add(r);
-      continue;
-    }
-    touched = true;
-    out.add(
-      FushiLookupResult(
-        matched: r.matched,
-        deinflected: r.deinflected,
-        trace: r.trace,
-        preprocessorSteps: r.preprocessorSteps,
-        term: FushiTermResult(
-          expression: t.expression,
-          reading: t.reading,
-          rules: t.rules,
-          glossaries: t.glossaries,
-          frequencies: dropFreq
-              ? <FushiFrequencyEntry>[
-                  for (final FushiFrequencyEntry f in t.frequencies)
-                    if (!excluded.contains(f.dictName)) f,
-                ]
-              : t.frequencies,
-          pitches: dropPitch
-              ? <FushiPitchEntry>[
-                  for (final FushiPitchEntry e in t.pitches)
-                    if (!excluded.contains(e.dictName)) e,
-                ]
-              : t.pitches,
-        ),
-      ),
-    );
-  }
-  return touched ? out : results;
-}
-
+/// 服务端的词典宿主：把 DB 里的词典装进引擎，查词走与 app 相同的本机查词管线
+/// （`prepareLookupText` → `runLocalLookup`，后台 isolate），HTTP isolate 不跑引擎。
 class ServerDictionaryHost {
   ServerDictionaryHost({
     required this.db,
@@ -261,10 +79,12 @@ class ServerDictionaryHost {
   final String? _libraryPath;
   final Directory? _transformsDir;
 
-  _DictionarySnapshot _snapshot = const _DictionarySnapshot(
-    termOrder: <String>[],
-    hidden: <String>{},
-    kanjiDictionaries: <String>{},
+  /// 服务端自己的词典选择（一次 DB 读的快照）。引擎装的是**全部**词典，这里的顺序与
+  /// 关掉的名单只充当「请求没带词典选择」（浏览器扩展 / 旧客户端）时的默认选择；请求
+  /// 带了选择时经 [DictionarySelection.forRequester] 套上去（[selectionFor]）。
+  DictionarySelection _selection = const DictionarySelection(
+    hiddenDictionaryNames: <String>{},
+    termDictionaryOrder: <String>[],
   );
   int _loadedCount = 0;
   bool _transformsLoaded = false;
@@ -421,10 +241,15 @@ class ServerDictionaryHost {
       kanjiPaths: b.kanji,
       termLanguages: termDictLanguagesOf(entries),
     );
-    _snapshot = _DictionarySnapshot(
-      termOrder: termOrder,
-      hidden: hidden,
-      kanjiDictionaries: kanjiDictionaries,
+    _selection = DictionarySelection(
+      hiddenDictionaryNames: Set<String>.unmodifiable(hidden),
+      termDictionaryOrder: List<String>.unmodifiable(termOrder),
+      kanjiDictionaryNames: Set<String>.unmodifiable(kanjiDictionaries),
+      // 引擎装了全部词典（含关掉的纯汉字词典），默认选择也要按名剔它们的汉字结果；
+      // 混合词典的汉字部分由自己的 kanjiHidden 在装载时生效（BUG-3573）。
+      hiddenKanjiDictionaryNames: Set<String>.unmodifiable(
+        hidden.intersection(kanjiDictionaries),
+      ),
     );
     _loadedCount =
         b.term.length + b.freq.length + b.pitch.length + b.kanji.length;
@@ -440,33 +265,12 @@ class ServerDictionaryHost {
   static bool isServerDictionaryHiddenByDefault(DictionaryMetaRow row) =>
       RemoteDictionaryInfo.isDictionaryHiddenByDefault(row);
 
-  /// 服务端默认的 term 词典顺序（没带词典选择的请求按它排）。
-  List<String> get defaultTermOrder => _snapshot.termOrder;
-
-  /// 服务端默认关掉的词典名（没带词典选择的请求按它排除）。
-  Set<String> get defaultHiddenDictionaries => _snapshot.hidden;
-
-  ServerDictionarySelection _selectionFor(
-    RemoteLookupDictionaryConfig? config,
-  ) {
-    final _DictionarySnapshot snap = _snapshot;
-    return resolveServerDictionarySelection(
-      serverTermOrder: snap.termOrder,
-      serverHidden: snap.hidden,
-      config: config,
-    );
-  }
-
-  /// 单汉字查询的汉字卡：只按名排除纯汉字词典（见
-  /// [_DictionarySnapshot.kanjiDictionaries]）。
-  List<FushiKanjiResult> _kanjiFor(String term, Set<String> excluded) {
-    if (!isSingleKanjiTerm(term)) return const <FushiKanjiResult>[];
-    // 只按名剔除纯汉字型词典；混合词典的汉字部分按 kanjiHidden 在装载时生效。
-    return withoutExcludedKanjiDictionaries(
-      FushiDicts.instance.queryKanji(term),
-      excluded.intersection(_snapshot.kanjiDictionaries),
-    );
-  }
+  /// 这次查词生效的词典选择：[config] 为 null（请求没带 `dictionaries`）用服务端自己
+  /// 的顺序与关掉的名单；否则它是本次请求的唯一真相（[DictionarySelection.forRequester]）。
+  DictionarySelection selectionFor(RemoteLookupDictionaryConfig? config) =>
+      config == null
+      ? _selection
+      : _selection.forRequester(excluded: config.excluded, order: config.order);
 
   static Map<String, String> _decodeStringMap(String raw) {
     try {
@@ -482,115 +286,37 @@ class ServerDictionaryHost {
     }
   }
 
-  /// 查一个词：与 app `searchDictionary(useCache: false, allowRemoteLookup: false)`
-  /// 同一条链路——清洗 → FFI lookup（上限 = 词头预算）→ [buildResultFromLookup] +
-  /// [buildPopupJsonFromLookup]（隐藏词典在源头剔除）→ 单汉字附汉字词典结果。
-  /// 无结果返回 null。
+  /// 查一个词：与 app 同一条本机查词管线——清洗 + 振假名对齐（`prepareLookupText`）→
+  /// 后台查词 isolate（`runLocalLookup`：引擎 lookup、排除词典的频率 / 音调剔除、单汉字
+  /// 附汉字桶、结果文档与投影）。HTTP isolate 只发请求、收成品，引擎不在它上面跑。
   ///
-  /// [chineseSimpToTrad]：这次要简繁互查时置 true（引擎额外试另一种字形），判据见
-  /// [serverLookupUsesChineseScriptVariants]。
+  /// [chineseSimpToTrad]：这次要简繁互查时置 true，判据见
+  /// [serverLookupUsesChineseScriptVariants]。[rubySpans] 以 [rawTerm] 为坐标系。
+  /// [config]：请求方配置的词典选择（[selectionFor]）。[popupOnly]：只要弹窗投影
+  /// （浏览器扩展），不物化词条。
   ///
-  /// [rubySpans]：请求方原文自带的振假名（以 [rawTerm] 为坐标系），对齐后交给引擎按读音
-  /// 排同长度候选。
-  ///
-  /// [config]：请求方配置的词典选择（null = 用服务端自己的开关与顺序），判据见
-  /// [resolveServerDictionarySelection]。排除名单进引擎（截断前剔除，被排除词典的长匹配
-  /// 不会挤掉可见词典），结果生成再按同一名单滤一道。
-  DictionarySearchResult? search(
+  /// 引擎未就绪、查询串清洗后为空、后台关停时返回 null（都按「无结果」回给请求方）。
+  Future<FushiLookupOutcome?> lookup(
     String rawTerm, {
     required int maximumTerms,
     bool chineseSimpToTrad = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     RemoteLookupDictionaryConfig? config,
-  }) {
-    final String term = normalizeServerSearchTerm(rawTerm);
-    if (term.trim().isEmpty) return null;
-    final ServerDictionarySelection selection = _selectionFor(config);
-    final List<FushiKanjiResult> kanji = _kanjiFor(term, selection.excluded);
-    final List<FushiLookupResult> results = withoutExcludedDictionaryMeta(
-      FushiDicts.instance.lookup(
-        term,
-        maxResults: maximumTerms,
-        chineseSimpToTrad: chineseSimpToTrad,
-        rubySpans: alignServerRubySpans(
-          raw: rawTerm,
-          normalized: term,
-          spans: rubySpans,
-        ),
-        excludedDictionaries: selection.excluded,
-      ),
-      selection.excluded,
+    bool popupOnly = false,
+  }) async {
+    final PreparedLookupText text = prepareLookupText(
+      rawTerm,
+      rubySpans: rubySpans,
     );
-    if (results.isEmpty) {
-      if (kanji.isEmpty) return null;
-      return DictionarySearchResult(searchTerm: term, kanjiResults: kanji);
-    }
-    final DictionarySearchResult built = buildResultFromLookup(
-      searchTerm: term,
-      results: results,
-      maximumTerms: maximumTerms,
-      dictionaryOrder: selection.order,
-      hiddenDictionaries: selection.excluded,
+    if (text.isBlank) return null;
+    final FushiLookupOutcome? outcome = await runLocalLookup(
+      text: text,
+      maxTerms: maximumTerms,
+      selection: selectionFor(config),
+      chineseSimpToTrad: chineseSimpToTrad,
+      popupOnly: popupOnly,
     );
-    final DictionarySearchResult result = built.withKanjiResults(kanji);
-    result.popupJson = buildPopupJsonFromLookup(
-      results: results,
-      maximumTerms: maximumTerms,
-      hiddenDictionaries: selection.excluded,
-      dictionaryOrder: selection.order,
-    );
-    if (result.entries.isEmpty && result.kanjiResults.isEmpty) return null;
-    return result;
-  }
-
-  /// 只要弹窗 JSON 的快路径（浏览器扩展 `popupOnly`），不物化 DictionaryEntry。
-  /// [config] 同 [search]。
-  RemoteDictionaryPopupLookup? searchPopup(
-    String rawTerm, {
-    required int maximumTerms,
-    bool chineseSimpToTrad = false,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteLookupDictionaryConfig? config,
-  }) {
-    final String term = normalizeServerSearchTerm(rawTerm);
-    if (term.trim().isEmpty) return null;
-    final ServerDictionarySelection selection = _selectionFor(config);
-    final List<FushiLookupResult> results = withoutExcludedDictionaryMeta(
-      FushiDicts.instance.lookup(
-        term,
-        maxResults: maximumTerms,
-        chineseSimpToTrad: chineseSimpToTrad,
-        rubySpans: alignServerRubySpans(
-          raw: rawTerm,
-          normalized: term,
-          spans: rubySpans,
-        ),
-        excludedDictionaries: selection.excluded,
-      ),
-      selection.excluded,
-    );
-    if (results.isEmpty) return null;
-    int bestLength = 0;
-    for (final FushiLookupResult r in results) {
-      // 与 buildResultFromLookup 同口径：只有被排除词典释义的行不贡献高亮长度
-      // （引擎已在截断前剔除，这里是第二道网）。
-      if (r.term.glossaries.every(
-        (FushiGlossaryEntry g) => selection.excluded.contains(g.dictName),
-      )) {
-        continue;
-      }
-      if (r.matched.length > bestLength) bestLength = r.matched.length;
-    }
-    if (bestLength == 0) return null;
-    return RemoteDictionaryPopupLookup(
-      popupJson: buildPopupJsonFromLookup(
-        results: results,
-        maximumTerms: maximumTerms,
-        hiddenDictionaries: selection.excluded,
-        dictionaryOrder: selection.order,
-      ),
-      bestLength: bestLength,
-    );
+    return outcome == null || outcome.superseded ? null : outcome;
   }
 
   /// 词典名 → 词典自带 CSS，给 `/api/lookup/dictionary/styles`（对端弹窗渲染本机结果）。
@@ -666,13 +392,7 @@ bool serverLookupUsesChineseScriptVariants({
 /// 简繁互查按 [serverLookupUsesChineseScriptVariants] 判；[scriptVariantsEnabled] 读服务端
 /// 配置 `lookup_chinese_script_variants`（`ServerConfig.lookupChineseScriptVariants`，默认关，
 /// WebUI「设置」页可改），不给 = 恒关。
-class ServerRemoteLookupService
-    implements
-        FushiRemoteLookupService,
-        FushiRemotePopupLookupService,
-        FushiRemoteLanguageLookupService,
-        FushiRemoteRubyLookupService,
-        FushiRemoteFilteredLookupService {
+class ServerRemoteLookupService implements FushiRemoteLookupService {
   ServerRemoteLookupService(
     this.dictionaries, {
     bool Function()? scriptVariantsEnabled,
@@ -683,119 +403,32 @@ class ServerRemoteLookupService
   final ServerDictionaryHost dictionaries;
   final bool Function() _scriptVariantsEnabled;
 
-  bool _scriptVariants(String? language, bool? requested) =>
-      serverLookupUsesChineseScriptVariants(
-        requested: requested,
-        language: language,
+  @override
+  Future<LookupOutcome> lookup(LookupQuery query) async {
+    final FushiLookupOutcome? outcome = await dictionaries.lookup(
+      query.rawTerm,
+      maximumTerms: query.maxTerms,
+      chineseSimpToTrad: serverLookupUsesChineseScriptVariants(
+        requested: query.chineseScriptVariants,
+        language: query.language,
         serverToggle: _scriptVariantsEnabled(),
-      );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) async => dictionaries.search(term, maximumTerms: maximumTerms);
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) async => dictionaries.searchPopup(term, maximumTerms: maximumTerms);
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-  }) async => dictionaries.search(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) async => dictionaries.searchPopup(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-  );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-  }) async => dictionaries.search(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-    rubySpans: rubySpans,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) async => dictionaries.searchPopup(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-    rubySpans: rubySpans,
-  );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) async => dictionaries.search(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-    rubySpans: rubySpans,
-    config: dictionaryConfig,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteDictionaryPopupTiming? timing,
-  }) async => dictionaries.searchPopup(
-    term,
-    maximumTerms: maximumTerms,
-    chineseSimpToTrad: _scriptVariants(language, chineseScriptVariants),
-    rubySpans: rubySpans,
-    config: dictionaryConfig,
-  );
+      ),
+      rubySpans: query.rubySpans,
+      config: query.dictionaryConfig,
+      popupOnly: query.popupOnly,
+    );
+    final LookupDocument? popup = outcome?.popupDocument;
+    return LookupOutcome(
+      result: outcome?.result,
+      popup: popup == null || popup.headwords.isEmpty
+          ? null
+          : RemoteDictionaryPopupLookup(
+              popupJson: popup.toPopupJson(),
+              bestLength: popup.bestLength,
+            ),
+      dictionaryConfigApplied: query.dictionaryConfig != null,
+    );
+  }
 
   @override
   Future<RemoteAudioLookup?> lookupAudio({

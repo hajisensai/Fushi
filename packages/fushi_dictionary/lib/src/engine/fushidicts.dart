@@ -16,6 +16,7 @@ import '../language/transform_description_i18n.dart';
 import '../lookup/lookup_document.dart';
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
+import 'engine_load_spec.dart';
 import 'lookup_scheduler.dart';
 import 'ruby_spans.dart';
 // 变形表资源的读法按宿主分：Flutter app 走 rootBundle（`dart.library.ui` 分支），
@@ -29,6 +30,7 @@ export '../ffi/fushidicts_ffi_bindings.dart'
     show fushiDictsLibraryFileName, kFushiDictsLibEnv;
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger, borrowNativeHandle;
+export 'engine_load_spec.dart';
 export 'lookup_scheduler.dart' show LookupJobScheduler;
 export 'ruby_spans.dart';
 
@@ -224,7 +226,7 @@ class FushiDicts {
   /// 排期后重建**只发生在真正要用引擎之前**（见 [instance] / [dictionaryStyles]）。
   /// 批量写入期间没人查词，于是 N 次排期塌成 1 次重建，而且不需要任何调用方声明
   /// 「我是批量的」——少写一个声明就退化回 O(N²) 的设计不算修好。
-  static _PendingDicts? _pending;
+  static EngineLoadSpec? _pending;
 
   /// 原生库绝对路径覆盖（null = 平台默认的裸名 / exe 旁 `lib/` 搜索）。纯 Dart 宿主
   /// （无头服务端）按自己的 bundle 布局定位后在**首次用引擎之前**设好；绑定一旦创建
@@ -358,6 +360,8 @@ class FushiDicts {
   static void initialize(List<String> paths) {
     _pending = null;
     _generation++;
+    _appliedSpec = null;
+    _loadingSpec = null;
     _instance?.dispose();
     final h = FushiDicts();
     h._loadCachedTransforms();
@@ -407,7 +411,7 @@ class FushiDicts {
     List<String> kanjiPaths = const [],
     Map<String, String> termLanguages = const <String, String>{},
   }) {
-    _pending = _PendingDicts(
+    _pending = EngineLoadSpec(
       termPaths: termPaths,
       freqPaths: freqPaths,
       pitchPaths: pitchPaths,
@@ -416,6 +420,39 @@ class FushiDicts {
     );
     _generation++;
   }
+
+  /// 把引擎的目标装载集合设为 [spec]——宿主从词典元数据 + 磁盘派生出它，每次可能
+  /// 影响装载的元数据写入后交过来。
+  ///
+  /// 与引擎当前的那份（待装的；没有待装就是在装的；再没有就是已装实例据以建成的
+  /// 那份）**相等就什么都不做**并返回 false：不推代次、不动待办，在飞的装载照常完成。
+  /// 不等才排期（与 [scheduleTyped] 同样懒结算），返回 true。
+  ///
+  /// 「相等」含内容版本（[EngineLoadSpec.contentStamps]）：同名词典重导入后路径不变、
+  /// 字节变了，版本不同，照样重装（BUG-171）。映射被显式释放 / 实例被销毁后已装的
+  /// 那份随之作废，下一次 [schedule] 一定排期。
+  ///
+  /// 与 [scheduleTyped] 的区别：后者不比较、无条件排期，留给「就是要重装」的调用方
+  /// 与测试。
+  static bool schedule(EngineLoadSpec spec) {
+    final EngineLoadSpec? current =
+        _pending ?? _loadingSpec ?? (_instance == null ? null : _appliedSpec);
+    if (current == spec) return false;
+    _pending = spec;
+    _generation++;
+    return true;
+  }
+
+  /// 已装实例据以建成的那份 spec；实例不是经 spec 建的（[initialize] /
+  /// [initializeTyped] / 释放映射后的空实例）或已销毁时为 null。
+  static EngineLoadSpec? _appliedSpec;
+
+  /// [loadPendingAsync] 正在影子实例上装的那份；没有在飞的装载时为 null。
+  static EngineLoadSpec? _loadingSpec;
+
+  /// 测试观察点：已装实例据以建成的 spec。
+  @visibleForTesting
+  static EngineLoadSpec? get debugAppliedSpecForTest => _appliedSpec;
 
   /// 主动结算待办（如果有）。给「知道自己接下来会用引擎、且希望装载成本落在此处
   /// 而不是落在某次用户查词里」的调用方用，比如启动流程。
@@ -464,7 +501,7 @@ class FushiDicts {
   /// 查词看到的是完整的旧集合，而不是装到一半的半成品。若让出期间有人排了新的
   /// 集合（或直接同步装载过），本次结果按代次作废并丢弃——最后一次意图说了算。
   static Future<void> loadPendingAsync() async {
-    final _PendingDicts? pending = _pending;
+    final EngineLoadSpec? pending = _pending;
     if (pending == null) return;
     // 映射保持释放的作用域里不装（见 [withMappingsReleased]），待办留到作用域结束。
     if (_mappingHolds > 0) return;
@@ -473,6 +510,7 @@ class FushiDicts {
 
     final FushiDicts shadow = FushiDicts();
     _inFlightShadow = shadow;
+    _loadingSpec = pending;
     // 只有真的把 shadow 交给 _instance 之后才算「所有权转移」；在那之前的任何
     // 出口（作废、抛异常、被外部提前销毁）都必须由 finally 把它销毁掉，否则
     // shadow 成孤儿：native handle 永不 destroy，文件映射在进程存活期内永久泄漏
@@ -510,21 +548,19 @@ class FushiDicts {
       shadow._prepareUnionFilter();
       _instance?.dispose();
       _instance = shadow;
+      _appliedSpec = pending;
       handedOver = true;
-      _loadedDictCount =
-          pending.termPaths.length +
-          pending.freqPaths.length +
-          pending.pitchPaths.length +
-          pending.kanjiPaths.length;
+      _loadedDictCount = pending.dictionaryCount;
       _rebuildStylesCache();
     } finally {
       if (!handedOver) shadow.dispose();
       if (identical(_inFlightShadow, shadow)) _inFlightShadow = null;
+      if (identical(_loadingSpec, pending)) _loadingSpec = null;
     }
   }
 
   static void _applyPendingIfAny() {
-    final _PendingDicts? pending = _pending;
+    final EngineLoadSpec? pending = _pending;
     if (pending == null) return;
     if (_mappingHolds > 0) {
       // 映射保持释放的作用域里（[withMappingsReleased]）：待办留到作用域结束。没有
@@ -549,6 +585,7 @@ class FushiDicts {
       pending.kanjiPaths,
       pending.termLanguages,
     );
+    _appliedSpec = pending;
   }
 
   static void _applyTyped(
@@ -561,6 +598,10 @@ class FushiDicts {
     // 同步装载同样算一次新意图：进行中的 [loadPendingAsync] 会据此作废自己的成果，
     // 不把过时集合盖回来。
     _generation++;
+    // 这次装载不一定出自某份 spec（[initializeTyped] / 释放映射后的空实例）：先作废
+    // 已装的那份，出自 spec 的调用方（[_applyPendingIfAny]）装完再记上。
+    _appliedSpec = null;
+    _loadingSpec = null;
     _instance?.dispose();
     final h = FushiDicts();
     h._loadCachedTransforms();
@@ -599,6 +640,8 @@ class FushiDicts {
     _inFlightShadow = null;
     _instance?.dispose();
     _instance = null;
+    _appliedSpec = null;
+    _loadingSpec = null;
     _loadedDictCount = 0;
     // 引擎没了，后台查词 isolate 与它的缓存一起收掉：未开始的请求作废，在飞那一个
     // 等它回信（借着的句柄回信后才归还）再停。下一次查词按需重新拉起。
@@ -636,6 +679,10 @@ class FushiDicts {
     _generation++;
     _inFlightShadow?.dispose();
     _inFlightShadow = null;
+    // 释放之后引擎不再对应任何一份 spec：下一次 [schedule] 必须排期，不能被「与已装
+    // 的相等」挡掉（删完 / 覆盖完要把剩余词典装回来）。
+    _appliedSpec = null;
+    _loadingSpec = null;
     if (_instance == null || _loadedDictCount == 0) return;
     initializeTyped();
   }
@@ -1787,25 +1834,4 @@ class FushiDictUpgradeReport {
   /// 是否有任何一本升级过。
   bool get anyUpgraded =>
       results.values.contains(FushiDictUpgradeOutcome.upgraded);
-}
-
-/// [FushiDicts.scheduleTyped] 排下的待装载词典集合（不可变快照）。
-///
-/// 分四桶而不是一张扁平表：装载时每桶走不同的 native 入口（term/freq/pitch/kanji
-/// 各有自己的索引），合成一张表就得在结算时再分一次，白丢已经算好的信息。
-class _PendingDicts {
-  const _PendingDicts({
-    required this.termPaths,
-    required this.freqPaths,
-    required this.pitchPaths,
-    required this.kanjiPaths,
-    this.termLanguages = const <String, String>{},
-  });
-
-  /// term 词典路径 → 词头语言，见 [FushiDicts.initializeTyped]。
-  final Map<String, String> termLanguages;
-  final List<String> termPaths;
-  final List<String> freqPaths;
-  final List<String> pitchPaths;
-  final List<String> kanjiPaths;
 }

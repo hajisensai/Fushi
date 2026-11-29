@@ -6,10 +6,10 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:remove_emoji/remove_emoji.dart';
 
 void main() {
-  final RegExp emojiRegex = RegExp(RemoveEmoji().getRegexString());
+  // 与 `lookup_text.dart` 同一判据（app 与服务端共用的那一份）。
+  final RegExp emojiRegex = RegExp(r'\p{Extended_Pictographic}', unicode: true);
   final RegExp punctuationRegex = RegExp(
     r'^[\p{P}\p{S}]+|[\p{P}\p{S}]+$',
     unicode: true,
@@ -26,22 +26,17 @@ void main() {
     return searchTerm;
   }
 
-  String normalize(String input) => normalizeSearchTerm(
-    input,
-    emojiRegex: emojiRegex,
-    punctuationRegex: punctuationRegex,
-    loneSurrogateRegex: loneSurrogateRegex,
-  );
+  String normalize(String input) => normalizeLookupTerm(input);
 
   void expectEquivalent(String input) {
     expect(
       normalize(input),
       legacyNormalize(input),
-      reason: 'normalizeSearchTerm must equal legacy 4-step inline',
+      reason: 'normalizeLookupTerm must equal legacy 4-step inline',
     );
   }
 
-  group('normalizeSearchTerm query cleanup (byte-exact vs legacy inline)', () {
+  group('normalizeLookupTerm query cleanup (byte-exact vs legacy inline)', () {
     // BUG-442：词典查询前先按 kMaxLookupInputChars 截断（用 characters 不切碎
     // 代理对 / 字素簇），避免超长串让逐次 replaceAll 线性清洗卡顿。注意：这一步
     // 不在 legacyNormalize 内，故超长输入不能用 expectEquivalent。
@@ -400,10 +395,10 @@ void main() {
       expect(lead(''), 0);
     });
 
-    // 单一真相校验：剥掉的句首长度必须恰好等于 normalizeSearchTerm 从句首移除的量。
+    // 单一真相校验：剥掉的句首长度必须恰好等于 normalizeLookupTerm 从句首移除的量。
     // 对「仅句首标点、无 emoji/换行/代理项、无句尾标点」的输入，
     // 原始长度 - 归一化后长度 == 句首剥离长度。
-    test('与 normalizeSearchTerm 句首移除量一致（无其他清洗时）', () {
+    test('与 normalizeLookupTerm 句首移除量一致（无其他清洗时）', () {
       for (final String s in <String>[
         '『呪術廻戦',
         '（図書館',
@@ -448,12 +443,12 @@ void main() {
     });
 
     test('判据：语言已知只看语言；未知时看启用词典里有没有中文词典（反馈 3FY6vTqwV-）', () {
-      const DictionaryLookupFilters withZh = DictionaryLookupFilters(
+      const DictionarySelection withZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['ABC', 'DrEye'],
         hasChineseTermDictionary: true,
       );
-      const DictionaryLookupFilters withoutZh = DictionaryLookupFilters(
+      const DictionarySelection withoutZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['JMdict'],
       );
@@ -499,7 +494,7 @@ void main() {
     });
 
     test('开关关着（默认）时一律不展开简繁，语言与词典都不改变结论', () {
-      const DictionaryLookupFilters withZh = DictionaryLookupFilters(
+      const DictionarySelection withZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['ABC', 'DrEye'],
         hasChineseTermDictionary: true,

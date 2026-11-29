@@ -210,20 +210,15 @@ abstract class Language {
       }
     }
 
-    List<String> words = textToWords(text);
-
-    List<String> wordTape = [];
-    for (int i = 0; i < words.length; i++) {
-      String word = words[i];
-      for (int j = 0; j < word.length; j++) {
-        wordTape.add(word);
-      }
+    if (index < 0) return '';
+    // 各段按序拼回即原文：沿段长累加，第一个盖住 index 的段就是答案。不为取一个
+    // 下标去建与原文等长的「逐码元 → 所属词」表。
+    int end = 0;
+    for (final String word in textToWords(text)) {
+      end += word.length;
+      if (index < end) return word;
     }
-
-    if (index < 0 || index >= wordTape.length) return '';
-    String word = wordTape[index];
-
-    return word;
+    return '';
   }
 
   /// Gets a search term and for a space-delimited language, assumes the index

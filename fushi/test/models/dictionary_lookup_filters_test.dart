@@ -63,7 +63,7 @@ void main() {
         _dict('B', order: 2, hiddenLanguages: <String>[ja]),
         _dict('C', order: 3),
       ]);
-      final DictionaryLookupFilters filters = repo.lookupFilters;
+      final DictionarySelection filters = repo.lookupFilters;
       expect(
         filters.hiddenDictionaryNames,
         repo.dictionaries
