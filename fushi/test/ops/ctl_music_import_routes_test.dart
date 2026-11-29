@@ -200,7 +200,8 @@ void main() {
         ),
         discCandidates: (String path) async =>
             discs.containsKey(path) ? <String>[path] : const <String>[],
-        plugins: () => pluginsAvailable ? plugins : null,
+        pluginRuntime: () => pluginsAvailable,
+        plugins: () => plugins,
         prefs: () => prefs,
         exportLyrics:
             (MusicLyricsTrackRef track, String format, bool overwrite) async {

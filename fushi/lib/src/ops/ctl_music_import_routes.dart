@@ -55,9 +55,8 @@ List<CtlRoute> buildMusicImportCtlRoutes(
         MusicAudioIntake(db).importMusicFiles(paths),
     discService: (FushiDatabase db) => MusicDiscImportService(db),
     discCandidates: musicDiscCandidatesAt,
-    plugins: () => isMusicPluginSourcesAvailable
-        ? context.appModel.musicPluginManager
-        : null,
+    pluginRuntime: () => isMusicPluginSourcesAvailable,
+    plugins: () => context.appModel.musicPluginManager,
     prefs: () =>
         context.appModel.isPreferencesReady ? context.appModel.prefsRepo : null,
     exportLyrics: (MusicLyricsTrackRef track, String format, bool overwrite) =>
@@ -146,6 +145,7 @@ class MusicImportCtlDeps {
     required this.intakeAudioFiles,
     required this.discService,
     required this.discCandidates,
+    required this.pluginRuntime,
     required this.plugins,
     required this.exportLyrics,
     required this.audioCd,
@@ -163,8 +163,11 @@ class MusicImportCtlDeps {
   final MusicDiscImportService Function(FushiDatabase db) discService;
   final Future<List<String>> Function(String path) discCandidates;
 
-  /// 本机能自己跑插件时的管理器；null = 不可用（iOS 合规门 / 没有插件运行时）。
-  final MusicPluginManager? Function() plugins;
+  /// 本机能不能自己跑插件（iOS 合规门 + 插件运行时）：插件路由的门只问它。
+  final bool Function() pluginRuntime;
+
+  /// 插件管理器（只在 [pluginRuntime] 为真时、过了门之后取）。
+  final MusicPluginManager Function() plugins;
 
   /// 偏好仓库（卸载插件时清它在「来源」页的条目）；null / 返回 null = 偏好没就绪，只卸载。
   final PreferencesRepository? Function()? prefs;
@@ -254,9 +257,18 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
 
   final OpGates gates = deps.gates;
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
-  final OpGate plugins = allGates(<OpGate>[
-    music,
-    gates.supported(() => isMusicPluginSourcesAvailable, '本机不能运行音乐插件（插件管理不可用）'),
+  // 本机能不能自己跑插件：判据只有 [MusicImportCtlDeps.pluginRuntime] 一处，声明成按调用
+  // 的门、排在只读门之后（与迁移前处理器里「先只读、再看插件运行时」的顺序一致）；
+  // 不看参数的那一份只有音乐模块门。
+  final OpGate pluginRuntime = gates.supported(
+    deps.pluginRuntime,
+    '本机不能运行音乐插件（插件管理不可用）',
+  );
+  final OpGate plugins = music;
+  final CtlCallAvailability pluginCall = gateForCall(pluginRuntime);
+  final CtlCallAvailability pluginWrite = allCallGates(<CtlCallAvailability>[
+    gates.writes,
+    pluginCall,
   ]);
 
   String absolutePath(CtlCall call, String name) {
@@ -267,13 +279,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     return p.normalize(raw);
   }
 
-  MusicPluginManager requirePlugins() {
-    final MusicPluginManager? manager = deps.plugins();
-    if (manager == null) {
-      throw const CtlFailure.unsupported('本机不能运行音乐插件（插件管理不可用）');
-    }
-    return manager;
-  }
+  /// 插件路由的门（[pluginCall] / [pluginWrite]）已判过本机能跑插件。
+  MusicPluginManager pluginManager() => deps.plugins();
 
   Future<MusicDiscSourceRow> requireDisc(CtlCall call) async {
     final String uid = call.params['uid'] ?? '';
@@ -524,35 +531,45 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     ),
 
     // ── 插件 ───────────────────────────────────────────────────────────
-    CtlRoute.get('$kMusicCtlRoot/plugins', (CtlCall call) async {
-      final MusicPluginManager manager = requirePlugins();
-      return <String, Object?>{
-        'plugins': <Object?>[
-          for (final InstalledMusicPlugin plugin
-              in await manager.listInstalled())
-            <String, Object?>{
-              'id': plugin.id,
-              'enabled': plugin.enabled,
-              if (plugin.info case final MusicPluginPackageInfo info)
-                ..._packageJson(info),
-              'error': ?plugin.error,
-            },
-        ],
-      };
-    }, availability: plugins),
-    CtlRoute.post('$kMusicCtlRoot/plugins/inspect', (CtlCall call) async {
-      final MusicPluginManager manager = requirePlugins();
-      final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
-      final MusicPluginPackageInfo info = await inspect(manager, bytes);
-      return <String, Object?>{
-        ..._packageJson(info),
-        'signerChanged': await manager.signerChanged(info),
-      };
-    }, availability: plugins),
+    CtlRoute.get(
+      '$kMusicCtlRoot/plugins',
+      (CtlCall call) async {
+        final MusicPluginManager manager = pluginManager();
+        return <String, Object?>{
+          'plugins': <Object?>[
+            for (final InstalledMusicPlugin plugin
+                in await manager.listInstalled())
+              <String, Object?>{
+                'id': plugin.id,
+                'enabled': plugin.enabled,
+                if (plugin.info case final MusicPluginPackageInfo info)
+                  ..._packageJson(info),
+                'error': ?plugin.error,
+              },
+          ],
+        };
+      },
+      availability: plugins,
+      availabilityFor: pluginCall,
+    ),
+    CtlRoute.post(
+      '$kMusicCtlRoot/plugins/inspect',
+      (CtlCall call) async {
+        final MusicPluginManager manager = pluginManager();
+        final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
+        final MusicPluginPackageInfo info = await inspect(manager, bytes);
+        return <String, Object?>{
+          ..._packageJson(info),
+          'signerChanged': await manager.signerChanged(info),
+        };
+      },
+      availability: plugins,
+      availabilityFor: pluginCall,
+    ),
     CtlRoute.post(
       '$kMusicCtlRoot/plugins/install',
       (CtlCall call) async {
-        final MusicPluginManager manager = requirePlugins();
+        final MusicPluginManager manager = pluginManager();
         final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
         final MusicPluginPackageInfo info = await inspect(manager, bytes);
         if (call.optBool('confirm') != true) {
@@ -578,12 +595,12 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         return <String, Object?>{'installed': true, ..._packageJson(installed)};
       },
       availability: plugins,
-      availabilityFor: gates.writes,
+      availabilityFor: pluginWrite,
     ),
     CtlRoute.put(
       '$kMusicCtlRoot/plugins/:id/enabled',
       (CtlCall call) async {
-        final MusicPluginManager manager = requirePlugins();
+        final MusicPluginManager manager = pluginManager();
         final String id = call.params['id'] ?? '';
         final bool? enabled = call.optBool('enabled');
         if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
@@ -599,13 +616,13 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         };
       },
       availability: plugins,
-      availabilityFor: gates.writes,
+      availabilityFor: pluginWrite,
     ),
     CtlRoute.delete(
       '$kMusicCtlRoot/plugins/:id',
       prepare: requireConfirm('卸载插件需要 confirm: true（CLI 用 --yes）'),
       (CtlCall call) async {
-        final MusicPluginManager manager = requirePlugins();
+        final MusicPluginManager manager = pluginManager();
         final String id = call.params['id'] ?? '';
         if (await _installed(manager, id) == null) {
           throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
@@ -615,7 +632,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         return <String, Object?>{'deleted': true, 'id': id};
       },
       availability: plugins,
-      availabilityFor: gates.writes,
+      availabilityFor: pluginWrite,
     ),
 
     // ── 歌词导出 ───────────────────────────────────────────────────────

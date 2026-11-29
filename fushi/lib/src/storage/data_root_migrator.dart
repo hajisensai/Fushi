@@ -5,12 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-/// 搬数据目录时改写路径的那一次开库不归存储只读门（`fushi_storage_write_access` 账本
-/// 登记）：搬家流程独占已关的库，在新位置上改写路径，是迁移的临时库。
-const StorageWriteAccess _migrationAccess = StorageWriteAccess.exempt(
-  '数据目录搬家：独占已关的库改写路径',
-);
-
 import 'package:drift/drift.dart' show QueryRow, Variable;
 
 import 'package:fushi_engine/media/media_pref_keys.dart' show dbSourcePrefKey;
@@ -32,6 +26,12 @@ import 'package:fushi/src/sync/backup_path_rebase.dart'
         rebaseFontListJson,
         rebasePath,
         splitPrefTag;
+
+/// 搬数据目录时改写路径的那一次开库不归存储只读门（`fushi_storage_write_access` 账本
+/// 登记）：搬家流程独占已关的库，在新位置上改写路径，是迁移的临时库。
+const StorageWriteAccess _migrationAccess = StorageWriteAccess.exempt(
+  '数据目录搬家：独占已关的库改写路径',
+);
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
@@ -1219,7 +1219,10 @@ class DataRootMigrator {
     required String newSupportRoot,
     required Set<String>? documentsScopeEntries,
   }) async {
-    final FushiDatabase db = FushiDatabase.open(dbDirectory, access: _migrationAccess);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _migrationAccess,
+    );
     try {
       await rebaseOpenDatabasePaths(
         db: db,
