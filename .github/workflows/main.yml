@@ -188,7 +188,13 @@ jobs:
   build:
     needs: [plan, host-test-libs]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 2026-11-29 实测（最近 40 次 run）：带包测试的全量形态不含 Android 验证构建就要
+    # 44～53 分钟（analyze 5 + fushi_lints 门 6 + 包测试 17～24 + 挂载点 analyze
+    # 12～14）；再碰上要跑 Android 验证构建的改动（pubspec / android / 原生，JVM 单测 4
+    # + 备 .so 10 + release 构建 10+）正常就要 75 分钟上下，原来的 60 分钟上限会把一次
+    # 没有卡死的 run 取消掉（run 46255331056）。上限只兜卡死（规则见
+    # fushi/test/build/workflow_job_timeout_guard_test.dart：实测最大耗时的 1.5～2 倍）。
+    timeout-minutes: 120
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
