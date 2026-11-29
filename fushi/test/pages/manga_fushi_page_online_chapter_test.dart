@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -274,30 +276,28 @@ OnlineMangaLibraryEntry _entry() => const OnlineMangaLibraryEntry(
   chapters: _chapters,
 );
 
-Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
+Future<void> _writeDownloadedChapter(
+  String bookDir,
+  String chapterKey, {
+  int pages = 2,
+}) async {
   final Directory chapterDir = mangaChapterDirectory(bookDir, chapterKey);
   final Directory images = mangaChapterImagesDirectory(chapterDir);
   await images.create(recursive: true);
-  await File(p.join(images.path, 'page-000001.jpg')).writeAsBytes(<int>[1]);
-  await File(p.join(images.path, 'page-000002.jpg')).writeAsBytes(<int>[2]);
-  await mangaChapterJsonFile(chapterDir).writeAsString(
-    jsonEncode(<String, Object?>{
-      'pages': <Map<String, Object?>>[
-        <String, Object?>{
-          'url': 'images/page-000001.jpg',
-          'width': 100,
-          'height': 150,
-          'blocks': <Object?>[],
-        },
-        <String, Object?>{
-          'url': 'images/page-000002.jpg',
-          'width': 100,
-          'height': 150,
-          'blocks': <Object?>[],
-        },
-      ],
-    }),
-  );
+  final List<Map<String, Object?>> pageJson = <Map<String, Object?>>[];
+  for (int index = 1; index <= pages; index++) {
+    final String name = 'page-${index.toString().padLeft(6, '0')}.jpg';
+    await File(p.join(images.path, name)).writeAsBytes(<int>[index]);
+    pageJson.add(<String, Object?>{
+      'url': 'images/$name',
+      'width': 100,
+      'height': 150,
+      'blocks': <Object?>[],
+    });
+  }
+  await mangaChapterJsonFile(
+    chapterDir,
+  ).writeAsString(jsonEncode(<String, Object?>{'pages': pageJson}));
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
@@ -603,6 +603,118 @@ void main() {
   // 直读章在阅读器内不触发、不接回任何**整卷** OCR（设计稿 2026-09-12 §1.3）；
   // 2026-10-01 补记（BUG-2822）起改走页级的边看边识别。顶栏按钮在窄窗会折进溢出
   // 菜单、widget 层断言不稳，所以在源码层钉住每个入口的门。
+  // BUG-5623：只开章、不翻页就关（退出 flush 走 `_persistPosition`），章状态与书级
+  // 位置都不许换上新的 updatedAt。章状态按章 LWW 同步，换了戳就会盖掉别的设备在
+  // 这一章上更远的（离线）进度。
+  group('开章不翻页就关不改写进度时钟（BUG-5623）', () {
+    const int stamp = 1000;
+
+    Future<void> openThenClose(WidgetTester tester, String bookKey) async {
+      final _MangaTestAppModel appModel = _MangaTestAppModel(db, library, root);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(_harness(appModel, bookKey));
+        await _pumpUntil(
+          tester,
+          find.byKey(const ValueKey<String>('manga_content_ready')),
+        );
+        expect(
+          find.byKey(const ValueKey<String>('manga_content_ready')),
+          findsOneWidget,
+        );
+        // 等过翻页落盘的 600ms 防抖，再走关书路径（返回键 → onWillPop 的第一步）。
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        await tester.pump();
+        await tester
+            .state<BaseSourcePageState<MangaFushiPage>>(
+              find.byType(MangaFushiPage),
+            )
+            .onSourcePagePop();
+      });
+    }
+
+    testWidgets('读到一半的章：章状态与书级位置原样保留', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(600, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      late String bookKey;
+      late String uid;
+      await tester.runAsync(() async {
+        final EpubBookRow row = await library.add(_entry());
+        bookKey = row.bookKey;
+        uid = row.uid;
+        await _writeDownloadedChapter(row.extractDir, '/chapter/1', pages: 3);
+        // 别的设备同步来的进度：第 2 页（0 起 = 1），戳是旧的。
+        await db.upsertMangaChapterStatesWhere(
+          bookUid: uid,
+          rows: <MangaChapterStateRow>[
+            MangaChapterStateRow(
+              bookUid: uid,
+              chapterKey: '/chapter/1',
+              lastPage: 1,
+              lastFraction: -1,
+              pageCount: 3,
+              updatedAt: stamp,
+            ),
+          ],
+          replaces: (_, _) => true,
+        );
+        await db.upsertReaderPosition(
+          ReaderPositionsCompanion(
+            bookUid: Value<String>(uid),
+            sectionIndex: const Value<int>(1),
+            normCharOffset: const Value<int>(0),
+            charOffset: const Value<int>(0),
+            updatedAt: const Value<int>(stamp),
+          ),
+        );
+      });
+
+      await openThenClose(tester, bookKey);
+
+      await tester.runAsync(() async {
+        final MangaChapterStateRow? state = await db.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: '/chapter/1',
+        );
+        expect(state, isNotNull);
+        expect(state!.lastPage, 1, reason: '落回上次那一页');
+        expect(state.readAt, isNull);
+        expect(state.updatedAt, stamp, reason: '没翻页 = 章状态没变，时钟不动');
+        final ReaderPositionRow? position = await db.getReaderPosition(uid);
+        expect(position, isNotNull);
+        expect(position!.sectionIndex, 1);
+        expect(position.updatedAt, stamp, reason: '书级位置同理');
+      });
+    });
+
+    testWidgets('没读过的章：开了就关不建章状态行', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(600, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      late String bookKey;
+      late String uid;
+      await tester.runAsync(() async {
+        final EpubBookRow row = await library.add(_entry());
+        bookKey = row.bookKey;
+        uid = row.uid;
+        await _writeDownloadedChapter(row.extractDir, '/chapter/1', pages: 3);
+      });
+
+      await openThenClose(tester, bookKey);
+
+      await tester.runAsync(() async {
+        // 一行 lastPage 0 的新戳会让作品页「继续阅读」落到这章上，同步时还会盖掉别的
+        // 设备在这章上的进度。
+        expect(
+          await db.getMangaChapterState(bookUid: uid, chapterKey: '/chapter/1'),
+          isNull,
+        );
+      });
+    });
+  });
+
   test('在线直读章：阅读器内每个整卷 OCR 入口都过 _noChapterOcr 门', () {
     final String source = File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',

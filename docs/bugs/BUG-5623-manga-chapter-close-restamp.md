@@ -1,0 +1,13 @@
+## BUG-5623 · 漫画阅读器开章不翻页就关，章状态与书级位置照样换上新的 updatedAt
+- **报告**：2026-11-28（用户：实测同步时发现，一台设备只打开又关掉第 5 话、没翻页，这一章的「最后更新」被刷新）
+- **真实性**：✅ 真 bug。章状态（`manga_chapter_states`）与书级位置（`reader_positions`）跨设备都按 `updatedAt` 做 LWW（`fushi/lib/src/sync/interconnect_manga_chapter_sync.dart` / `packages/fushi_engine/lib/sync/manga_chapter_progress_sync.dart` 的 `mangaChapterStateReplaces`），所以「内容没变、戳换新」的写入会让只打开过这一章的设备盖掉别的设备在这章上更远的（离线）进度。新加的阅读器测试在修复前复现：章状态 `updatedAt` 从 1000 变成当前时刻、没读过的章打开即关多出一行 `lastPage 0`。根因有两层（upstream/develop `859f876223` 行号）：
+  - 阅读器把「开章时的落点」当成未落盘：书架在线章一律显式给续读页（`initialPage`），`_presentPayload` 因此把基线 `_lastSavedPage` 置 -1（`fushi/lib/src/media/manga/reader/manga_fushi_page.dart:2835`），关书的 `_flushPosition` 判「有未落盘的移动」→ `_persistPosition`；窗口就绪 / 换模式 / 重建都会经 `_recordProgress` 的防抖无条件调 `_persistPosition`（`:6807` → `:6877`），本地卷从书级位置恢复时也一样重写；换章前的 `_saveCurrentChapterState`（`:4401`）同样不看有没有动过。
+  - 库层写入口不区分「变了」与「原样再存」：`saveMangaChapterState` 每次都整行 upsert、`updatedAt: now`（`packages/fushi_core/lib/src/database/database_content_misc.part.dart:1657`），已读章再报一次读完还会把 `readAt` 换成此刻（`:1656`）；批量 `saveMangaChapterStates`（`:1694`）、`markMangaChaptersRead`（`:1790`）、`clearMangaChaptersRead` 对没变的行同样换戳。
+- **[x] ① 已修复** —
+  - 库层（护住所有写入方：阅读器、换章、Kavita 对账 / 采用、作品页标已读 / 未读）：章状态写入口共用 `_mangaChapterStateWrite`，阅读状态（页、条漫偏移、已读）没变就不写；只补上页数时写页数但 `updatedAt` 原样（页数是章的事实，不是一次阅读，同戳不同内容由同步的确定性次序收敛）；`readAt` 记第一次读完，再报一次读完不改它。`markMangaChaptersRead` 只动未读的行，`clearMangaChaptersRead` 只动已读的行。`saveMangaChapterState` 的读-比较-写放进一个事务。
+  - 阅读器：开书 / 开章从已存进度恢复的落点就是「已落盘」基线（`_presentPayload` 的 `landingIsSavedProgress`，章级续读点与刚采用的 Kavita 进度都算；调用方点名的页与往回翻进上一章末页仍是导航，照常记进度）。`_persistPosition` / `_flushPosition` / `_saveCurrentChapterState`（不带读完时）共用 `_positionUnsaved` 判据，位置没动就不落书级位置与章状态；条漫偏移按落库精度（千分比）比。读完标记与跟踪上报照旧（都幂等）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/manga/manga_chapter_state_unchanged_write_test.dart`（真 DB：同页再存不换戳、不传页数也算没变、翻页 / 偏移变 / 首次读完照常换戳、已读章再报读完不动、重读翻页留第一次读完时刻、只补页数不动时钟、批量写只动变了的章且同戳、标已读 / 未读跳过没变的行）；`fushi/test/pages/manga_fushi_page_online_chapter_test.dart`「开章不翻页就关不改写进度时钟（BUG-5623）」组（真阅读器开已下载的在线章、走关书路径 `onSourcePagePop`：读到一半的章的章状态与书级位置 `updatedAt` 原样；没读过的章不建行）。
+- **备注**：
+  - 用户可见的连带变化：只打开不翻页不再算「最近读过」——书架 / 首页按 `reader_positions.updatedAt` 排的最近阅读不再因单纯打开而前移；在线漫画「继续阅读」（按章 `updatedAt` 最大选章）不再落到只打开过、没翻页的那一章；没读过的章打开即关不再留一行进度。本地卷第一次打开（还没有书级位置）仍照旧建位置行。
+  - 同类未改（只记录）：EPUB 阅读器关书 `_flushPosition`（`fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart:1906`）不比上次落盘位置，直接 `_persistPosition` → `ReaderPositionRepository.save` 换新戳，疑似同一问题，未写测试验证；`ReaderPositionRepository.save` 本身也不做「没变不写」。PDF 阅读器翻页与关书都先比 `_lastSavedPageIndex`（从保存位置恢复），不重写。视频未查。
+  - 阅读器类修复按规矩应在真机复测原始失败路径（两台设备互联同步），本轮未做。

@@ -2572,10 +2572,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// [preparsed]：调用方已读并解析过这份 `manga.json`（已下载判据的产物），直接用，
   /// 不再读盘解析第二遍。
+  ///
+  /// [landingIsSavedProgress]：见 [_presentPayload]。
   Future<void> _loadLocalPayload({
     required EpubBookRow row,
     required String mangaJsonPath,
     int? initialPage,
+    bool landingIsSavedProgress = false,
     MokuroPayload? preparsed,
   }) async {
     // 锚点是页索引，只对当前这一卷有效。
@@ -2620,6 +2623,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         relativePaths: relativePagePaths,
       ).open(),
       initialPage: initialPage,
+      landingIsSavedProgress: landingIsSavedProgress,
     );
   }
 
@@ -2629,6 +2633,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// [streaming] = 在线直读：阅读器内不触发、不接回任何 OCR（设计稿 2026-09-12
   /// §1.2 / §1.3 仍有效；OCR 只对下载完成的章在阅读器外起）。
+  ///
+  /// [landingIsSavedProgress]：[initialPage] 是按已存的章级进度算出的续读点（不是
+  /// 调用方点名的页、也不是往回翻进上一章的末页）。落在那里不算一次阅读：它当作
+  /// 「已落盘」的基线，不翻页就关书 / 换章不写进度（BUG-5623）。本地卷从书级位置
+  /// 恢复时同理（`saved != null`）。
   Future<void> _presentPayload({
     required EpubBookRow row,
     required MokuroPayload payload,
@@ -2636,6 +2645,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     required Future<MangaReaderSession> Function(List<String> relativePagePaths)
     openSession,
     int? initialPage,
+    bool landingIsSavedProgress = false,
     bool streaming = false,
   }) async {
     final FushiDatabase db = appModel.database;
@@ -2832,8 +2842,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _currentSpread = restoredSpread;
       _currentPage = MangaFushiPage.firstPageOfSpread(spreads, restoredSpread);
       _currentFraction = restoredFraction;
-      _lastSavedPage = saved != null ? restoredPage : -1;
-      _lastSavedFraction = saved != null ? restoredFraction : -1;
+      final bool landedOnSavedProgress =
+          saved != null || landingIsSavedProgress;
+      _lastSavedPage = landedOnSavedProgress ? restoredPage : -1;
+      _lastSavedFraction = landedOnSavedProgress ? restoredFraction : -1;
       _chapterNotDownloaded = false;
       _streamingChapter = streaming;
       _loadFailed = false;
@@ -3026,6 +3038,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _kavitaLandingPage = initialPage == kMangaLandOnLastPage
         ? null
         : initialPage;
+    // 续读点（章级进度 / 刚采用的 Kavita 进度）落页不是阅读；点名的页（书签、控制
+    // 通道）与往回翻进上一章末页是用户的导航，照常记成本章进度。
+    final bool landingIsSavedProgress =
+        explicitInitialPage == null && !landOnLastPage;
     if (!mounted) return;
     if (!downloaded) {
       if (await _openStreamingChapter(
@@ -3035,6 +3051,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         chapter: chapter,
         chapterDir: chapterDir,
         initialPage: initialPage,
+        landingIsSavedProgress: landingIsSavedProgress,
       )) {
         return;
       }
@@ -3065,6 +3082,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       ),
       mangaJsonPath: mangaJson.path,
       initialPage: initialPage,
+      landingIsSavedProgress: landingIsSavedProgress,
       preparsed: downloadedPayload,
     );
   }
@@ -3081,6 +3099,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     required OnlineMangaChapter chapter,
     required Directory chapterDir,
     required int initialPage,
+    required bool landingIsSavedProgress,
   }) async {
     OnlineMangaReaderSession? pendingSession;
     try {
@@ -3165,6 +3184,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         imagesDir: session.directory.path,
         openSession: (List<String> _) async => session,
         initialPage: initialPage,
+        landingIsSavedProgress: landingIsSavedProgress,
         streaming: true,
       );
       return true;
@@ -4438,8 +4458,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   /// 把当前页码写进 `manga_chapter_states`。
+  ///
+  /// 不带 [readAt]（换章前的落盘）且位置自上次落盘 / 开章落点起没动过就不写：开了
+  /// 章不翻页就换走不是一次阅读（BUG-5623），没读过的章也不该因此多出一行新戳。
   Future<void> _saveCurrentChapterState({int? readAt}) async {
     if (_sourceReviewActive) return;
+    if (readAt == null && !_positionUnsaved(_currentPage, _currentFraction)) {
+      return;
+    }
     final EpubBookRow? row = _bookRow;
     final String? chapterKey = _shelfChapterKey;
     // 没装载正文（「本章未下载」态）就没有进度可写：写一行 lastPage 0 会把这章
@@ -6874,8 +6900,23 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
   }
 
+  /// [page] / [fraction] 是不是一次还没落盘的阅读移动：与上次落盘的位置（或开书 /
+  /// 开章时从已存进度恢复的落点，见 [_presentPayload]）不同才算（BUG-5623）。条漫
+  /// 还比页内偏移——按落库精度（千分比）比，换算往返的浮点尾数不算移动；翻页模式
+  /// 只比页。
+  bool _positionUnsaved(int page, double fraction) =>
+      page != _lastSavedPage ||
+      (_mode.isContinuous &&
+          MangaFushiPage.webtoonFractionToCharOffset(fraction) !=
+              MangaFushiPage.webtoonFractionToCharOffset(_lastSavedFraction));
+
   Future<void> _persistPosition(int page, double fraction) async {
     if (_sourceReviewActive) return;
+    // 窗口就绪 / 换模式 / 恢复重建都会经 [_recordProgress] 把原地不动的位置再报一遍：
+    // 原样再存会给书级位置和章状态换上新的 updatedAt，而两者跨设备都按它做 LWW——
+    // 只打开过的设备会盖掉别的设备更远的进度（BUG-5623）。没动就不落进度，只跑
+    // 下面幂等的读完标记与跟踪上报。
+    final bool moved = _positionUnsaved(page, fraction);
     _lastSavedPage = page;
     _lastSavedFraction = fraction;
     final FushiDatabase db = appModel.database;
@@ -6901,33 +6942,39 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       fraction,
     );
     bool chapterSaved = false;
-    try {
-      // 书级位置与章级进度一个事务落盘（BUG-5358）：与互联同步的落地
-      // （`InterconnectBookProgressSync` 同样一个事务、先书级后章级）互斥，
-      // 两张表不会一张是新页、一张被同步退回 host 旧页；任一写失败两张一起回滚。
-      await db.transaction(() async {
-        await ReaderPositionRepository(db).save(
-          bookUid: bookUid,
-          sectionIndex: page,
-          normCharOffset: 0,
-          // **必须显式传值**（传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」
-          // 启发式）。
-          charOffset: isWebtoon ? webtoonOffset : 0,
+    if (moved) {
+      try {
+        // 书级位置与章级进度一个事务落盘（BUG-5358）：与互联同步的落地
+        // （`InterconnectBookProgressSync` 同样一个事务、先书级后章级）互斥，
+        // 两张表不会一张是新页、一张被同步退回 host 旧页；任一写失败两张一起回滚。
+        await db.transaction(() async {
+          await ReaderPositionRepository(db).save(
+            bookUid: bookUid,
+            sectionIndex: page,
+            normCharOffset: 0,
+            // **必须显式传值**（传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」
+            // 启发式）。
+            charOffset: isWebtoon ? webtoonOffset : 0,
+          );
+          if (chapterKey == null) return;
+          await db.saveMangaChapterState(
+            bookUid: bookUid,
+            chapterKey: chapterKey,
+            lastPage: page,
+            lastFraction: isWebtoon ? webtoonOffset : -1,
+            pageCount: pageCount > 0 ? pageCount : null,
+            readAt: atLastPage ? DateTime.now().millisecondsSinceEpoch : null,
+          );
+          chapterSaved = true;
+        });
+      } catch (e, stack) {
+        chapterSaved = false;
+        ErrorLogService.instance.log(
+          'MangaFushiPage._persistPosition',
+          e,
+          stack,
         );
-        if (chapterKey == null) return;
-        await db.saveMangaChapterState(
-          bookUid: bookUid,
-          chapterKey: chapterKey,
-          lastPage: page,
-          lastFraction: isWebtoon ? webtoonOffset : -1,
-          pageCount: pageCount > 0 ? pageCount : null,
-          readAt: atLastPage ? DateTime.now().millisecondsSinceEpoch : null,
-        );
-        chapterSaved = true;
-      });
-    } catch (e, stack) {
-      chapterSaved = false;
-      ErrorLogService.instance.log('MangaFushiPage._persistPosition', e, stack);
+      }
     }
     // 「末页」是**当前载荷**的末页：本地卷一个载荷就是整本，书架在线条目一个载荷
     // 只是一章。整本「读完」只在读到阅读顺序上的最后一话时才成立
@@ -6977,8 +7024,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Future<void> _flushPosition() async {
     _progressDebounce?.cancel();
     if (_bookRow == null || _payload == null) return;
-    if (_currentPage != _lastSavedPage ||
-        (_mode.isContinuous && _currentFraction != _lastSavedFraction)) {
+    if (_positionUnsaved(_currentPage, _currentFraction)) {
       await _persistPosition(_currentPage, _currentFraction);
     }
     await _flushReadingStats();
