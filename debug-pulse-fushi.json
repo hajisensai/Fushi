@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T03:14:01Z",
+ "generatedAt": "2026-11-29T04:10:38Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
-  "seq": 33329
+  "sha": "01b256937e129c3692fd5bea89cdd2c57d895c15",
+  "seq": 33331
  },
  "builds": [
   {
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
    "unknown": false,
-   "publishedAt": "2026-11-29T03:13:51Z",
+   "publishedAt": "2026-11-29T04:10:29Z",
    "testflight": false,
    "baseSeq": 33327,
    "prs": [],
@@ -32,16 +32,14 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
+     "state": "ok"
     }
    }
   },
@@ -103,7 +101,7 @@
    "unknown": false,
    "publishedAt": "2026-11-29T00:41:03Z",
    "testflight": false,
-   "baseSeq": 33142,
+   "baseSeq": 33203,
    "prs": [],
    "direct": [
     {
@@ -129,87 +127,12 @@
     {
      "sha": "712f02b75da4d387fbf31af3acb95acc7ec5acea",
      "subject": "Merge remote-tracking branch 'origin/arch/scrape-notfound-vs-unconfigured' into integration/arch-merge-3"
-    },
-    {
-     "sha": "36b81e7e98550e4f7d1782e013ba4f37dd8a9b08",
-     "subject": "docs(agent): repo-map 的服务端任务终态一句跟上 admin_task_outcomes 的按结果判"
-    },
-    {
-     "sha": "3991cf78672da063d6cc44071f43da28aab63c51",
-     "subject": "Merge remote-tracking branch 'origin/arch/ctl-eager-validation' into integration/arch-merge-2"
-    },
-    {
-     "sha": "04c4d8f28bde01b355fb2a5b4aa11596eb26b70b",
-     "subject": "Merge remote-tracking branch 'origin/arch/task-rewatch-on-resume' into integration/arch-merge-2"
-    },
-    {
-     "sha": "766805610bec324d7826b5b430c9bf1d17d8a120",
-     "subject": "Merge remote-tracking branch 'origin/arch/native-hard-deps' into integration/arch-merge-2"
-    },
-    {
-     "sha": "6988ba4c4237b06c664c909759c96da28089804f",
-     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
-    },
-    {
-     "sha": "aa17d072432f692840bb0c92293f874a20fbb369",
-     "subject": "Merge remote-tracking branch 'origin/fix/interconnect-netmount-sync-io-linux' into integration/arch-merge-2"
-    },
-    {
-     "sha": "7db91db969318b923a0704d2db0d7652f5cd3b2b",
-     "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-lock-contention' into integration/arch-merge-2"
-    },
-    {
-     "sha": "1b915df63c6c54daa848f727e608476f52166e8c",
-     "subject": "Merge remote-tracking branch 'origin/arch/interconnect-gates' into integration/arch-merge-2"
     }
    ],
    "truncated": false,
    "platforms": {
     "android": {
      "state": "ok"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 33142,
-   "version": "3.4.2",
-   "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
-   "unknown": false,
-   "publishedAt": "2026-11-28T19:03:53Z",
-   "testflight": false,
-   "baseSeq": 33116,
-   "prs": [],
-   "direct": [
-    {
-     "sha": "5b3da3df4f9e9c75dec9916b8d7690cdfd32ca30",
-     "subject": "Merge remote-tracking branch 'origin/arch/database-session' into integration/arch-merge-2"
-    },
-    {
-     "sha": "ca591b3d32603175973b1596f65bc40ce6d277cc",
-     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-2"
-    },
-    {
-     "sha": "9d348dddb0880ff8aabc06c143bc8644b6e5591e",
-     "subject": "Merge remote-tracking branch 'origin/arch/pref-credential-shape' into integration/arch-merge-2"
-    },
-    {
-     "sha": "63b95f35857f8f3c9ca1f14a9f6b3f8743b828a9",
-     "subject": "Merge remote-tracking branch 'origin/arch/remove-hidden-design-systems' into integration/arch-merge-2"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -223,6 +146,35 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "01b256937e129c3692fd5bea89cdd2c57d895c15",
+  "headSeq": 33331,
+  "prs": [],
+  "direct": [
+   {
+    "sha": "01b256937e129c3692fd5bea89cdd2c57d895c15",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "859f87622322fb09afd8065e1683cfc12f6fdb08",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "none"
+   },
+   "windows": {
+    "state": "none"
+   },
+   "macos": {
+    "state": "none"
+   },
+   "ios": {
+    "state": "none"
+   }
+  }
+ },
  "prs": {}
 }
