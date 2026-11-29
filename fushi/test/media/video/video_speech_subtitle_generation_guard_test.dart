@@ -56,7 +56,9 @@ void main() {
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[0];
     expect(
       studio,
-      contains('_canTranscribeVideoSpeech || _canRunSubtitlePipeline'),
+      contains(
+        '_canTranscribeVideoSpeechOf(session) || _canRunSubtitlePipeline',
+      ),
     );
     expect(studio, contains('_openSubtitleGeneration(controller)'));
     expect(studio, contains('_retimeSubtitleWithSpeechModel(controller)'));
@@ -298,7 +300,11 @@ void main() {
     expect(router, contains('_openRemoteDiscSubtitlePipeline('));
     expect(
       router.indexOf('discTitle != null'),
-      lessThan(router.indexOf('_isRemote && _remoteHostVideoTarget() == null')),
+      lessThan(
+        router.indexOf(
+          '_isRemote && _remoteHostVideoTargetOf(session) == null',
+        ),
+      ),
     );
 
     final String studioPanel = source
@@ -387,7 +393,10 @@ void main() {
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
-    expect(router, contains('_isRemote && _remoteHostVideoTarget() == null'));
+    expect(
+      router,
+      contains('_isRemote && _remoteHostVideoTargetOf(session) == null'),
+    );
     expect(
       router,
       contains(
@@ -502,7 +511,7 @@ void main() {
     expect(router, contains('await _openWebSubtitlePipeline(controller)'));
     expect(
       router.indexOf('if (_webMode)'),
-      lessThan(router.indexOf('_remoteHostVideoTarget() == null')),
+      lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
     final String studioPanel = source

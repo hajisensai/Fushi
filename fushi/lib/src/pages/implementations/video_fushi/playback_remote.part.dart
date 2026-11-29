@@ -232,7 +232,8 @@ class _VideoPagePlaybackRemote
       primarySource: primary,
       secondarySource: secondary,
       remote: remote,
-      asrAvailable: _state._canResolveSubtitleTimingAudio && isAsrSupported,
+      asrAvailable:
+          _state._canResolveSubtitleTimingAudioOf(session) && isAsrSupported,
       alignAvailable: _state._currentVideoPath != null,
       clipAvailable: !remote && _state._currentVideoPath != null,
     );

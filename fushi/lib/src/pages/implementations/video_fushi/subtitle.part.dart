@@ -2038,13 +2038,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 互联 host 上当前远端视频的定位：`(后端, 视频 id, host 集下标)`。合集连播的成员各是
   /// 独立单视频（集下标恒 0，与 [_loadRemoteEpisode] 同口径）；非互联远端（媒体服务器 /
   /// 在线源 / 直链）返回 null——那些后端没有「host 本地裁音频」「收字幕」的端点。
+  /// 同步路径用（读当前一程）；异步路径 await 之后用 [_remoteHostVideoTargetOf]。
   (InterconnectSyncBackend, String, HostEpisodeIndex)?
-  _remoteHostVideoTarget() {
+  _remoteHostVideoTarget() => _remoteHostVideoTargetOf(_episodeSlot.current);
+
+  /// [session] 这一程在 host 上的定位（同 [_remoteHostVideoTarget]，钉在这一程上）。
+  (InterconnectSyncBackend, String, HostEpisodeIndex)? _remoteHostVideoTargetOf(
+    VideoEpisodeSession session,
+  ) {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client is! InterconnectSyncBackend || info == null) return null;
     // host 集序号只有一处来源：这一程的身份（与取流同一份）。
-    return (client, info.id, _currentHostEpisodeIndex);
+    return (client, info.id, _hostEpisodeIndexOf(session));
   }
 
   /// 远端原盘会话（盘在互联 host 上，本机没有文件）里当前 title 在 host 上的定位
@@ -3483,7 +3489,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 裁出整集音轨回传，其它远端流（在线源 / 媒体服务器 / 云盘流）把整集音频拉到本机
   /// （[_resolveSubtitleTimingAudio]）。蓝光盘也能走（抽当前音轨）。
   bool get _canTranscribeVideoSpeech =>
-      _canResolveSubtitleTimingAudio && isAsrSupported;
+      _canTranscribeVideoSpeechOf(_episodeSlot.current);
+
+  /// [session] 这一程的 [_canTranscribeVideoSpeech]（异步路径 await 之后用）。
+  bool _canTranscribeVideoSpeechOf(VideoEpisodeSession session) =>
+      _canResolveSubtitleTimingAudioOf(session) && isAsrSupported;
 
   /// 生成字幕管线（ASR + 可选专名表 AI 校对，字幕写在视频旁 `<视频名>.<语言>.srt`；
   /// 原盘写进 app 自有目录，见 `videoSubtitleDiscExportDir`）：本机读得到媒体的视频在
@@ -3712,6 +3722,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// （主 / 副字幕 cue、各自扣过调轴的等效位置、裸画面截图），页面开着时随播放实时
   /// 刷新；工具全部复用本页既有路径，就地跑、进度与结果经 OSD 转给工作台显示。
   Future<void> _openSubtitleStudio(VideoPlayerController controller) async {
+    // 工作台在这一程上打开：await 之后的入口判据都按它（换集后不按新一集判）。
+    final VideoEpisodeSession session = _episodeSlot.current;
     // 主字幕语言随工具换轨变化（拆分 / 对轴另存的新档会被选中）：按 cue 列表身份缓存。
     List<AudioCue> languageCues = controller.cues;
     SubtitleContentLanguage detect(List<AudioCue> cues) =>
@@ -3723,7 +3735,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         );
     SubtitleContentLanguage language = detect(languageCues);
     final bool canGenerate =
-        _canTranscribeVideoSpeech || _canRunSubtitlePipeline;
+        _canTranscribeVideoSpeechOf(session) || _canRunSubtitlePipeline;
     final VideoSubtitleStudioAiReference? aiReference =
         await _subtitleStudioAiReference();
     if (!context.mounted || !identical(_controller, controller)) return;
@@ -3773,7 +3785,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         splitBilingual: controller.cues.isEmpty
             ? null
             : () => _extractJapaneseFromBilingualSubtitle(controller),
-        retime: _canTranscribeVideoSpeech
+        retime: _canTranscribeVideoSpeechOf(session)
             ? () => _retimeSubtitleWithSpeechModel(controller)
             : null,
         alignEmbedded: _currentVideoPath != null
@@ -3888,7 +3900,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 原盘会话里当前 title 抽不了（AACS 没密钥 / 多角度 / 片段缺失 / 菜单在前台）时
     // 两条路都读不到音轨：直接说明原因，不静默无反应。远端原盘的 title 由 host 读盘。
     if (!_discSubtitleAudioAllowed(controller)) return;
-    final bool canTranscribe = _canTranscribeVideoSpeech;
+    // 生成在这一程上发起：await 之后选哪条管线按它（换集后不按新一集判）。
+    final VideoEpisodeSession session = _episodeSlot.current;
+    final bool canTranscribe = _canTranscribeVideoSpeechOf(session);
     if (!_canRunSubtitlePipeline) {
       if (canTranscribe) await _generateSubtitleWithSpeechModel(controller);
       return;
@@ -3910,7 +3924,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         discTitle,
         onTranscribeInApp: inApp,
       );
-    } else if (_isRemote && _remoteHostVideoTarget() == null) {
+    } else if (_isRemote && _remoteHostVideoTargetOf(session) == null) {
       await _openStreamSubtitlePipeline(controller, onTranscribeInApp: inApp);
     } else if (_isRemote) {
       await _openRemoteJapaneseSubtitlePipeline(
@@ -4219,9 +4233,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         job.status != RemoteVideoSubtitleJobStatus.succeeded) {
       return;
     }
-    // 换集（同一播放列表的另一集同 videoId）后不能把这一集的字幕挂到别的集上。
+    // 换集（同一播放列表的另一集同 videoId）后不能把这一集的字幕挂到别的集上：
+    // loadSeq 仍是当前一程（上面已查），再核这一程在 host 上的定位就是发起时那一集。
     final (InterconnectSyncBackend, String, HostEpisodeIndex)? current =
-        _remoteHostVideoTarget();
+        _remoteHostVideoTargetOf(loadSeq);
     if (current == null ||
         current.$2 != videoId ||
         current.$3 != episodeIndex) {
@@ -5746,23 +5761,37 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 裁整集音轨。自动对轴与波形只认它——在线流那两样只从流里裁要看的那一段
   /// （[_streamAlignAudioSource]），不为它们拉整集。
   bool get _hasLocalOrHostTimingAudio =>
+      _hasLocalOrHostTimingAudioOf(_episodeSlot.current);
+
+  /// [session] 这一程的 [_hasLocalOrHostTimingAudio]（异步路径 await 之后用）。
+  bool _hasLocalOrHostTimingAudioOf(VideoEpisodeSession session) =>
       (_controller?.videoPath?.isNotEmpty ?? false) ||
-      _remoteHostVideoTarget() != null ||
+      _remoteHostVideoTargetOf(session) != null ||
       (widget.remoteDisc?.fetchTitleAudio != null &&
           _remoteDiscHostTitle() != null);
 
   /// 非互联的远端流能不能把整集音频拉到本机（[videoStreamSubtitleAudioAvailable]）。
-  bool get _streamWholeAudioAvailable => videoStreamSubtitleAudioAvailable(
-    isRemote: _isRemote,
-    hasHostTarget: _remoteHostVideoTarget() != null,
-    miningSource: _controller?.miningSource,
-    miningAudioSource: _controller?.miningAudioSource,
-  );
+  bool get _streamWholeAudioAvailable =>
+      _streamWholeAudioAvailableOf(_episodeSlot.current);
+
+  /// [session] 这一程的 [_streamWholeAudioAvailable]（异步路径 await 之后用）。
+  bool _streamWholeAudioAvailableOf(VideoEpisodeSession session) =>
+      videoStreamSubtitleAudioAvailable(
+        isRemote: _isRemote,
+        hasHostTarget: _remoteHostVideoTargetOf(session) != null,
+        miningSource: _controller?.miningSource,
+        miningAudioSource: _controller?.miningAudioSource,
+      );
 
   /// 转录 / 重定时有没有整集音源可用（同步判据，决定入口显不显示）：本机 / host 现成的
   /// （[_hasLocalOrHostTimingAudio]），或在线流能把整集音频拉到本机。
   bool get _canResolveSubtitleTimingAudio =>
-      _hasLocalOrHostTimingAudio || _streamWholeAudioAvailable;
+      _canResolveSubtitleTimingAudioOf(_episodeSlot.current);
+
+  /// [session] 这一程的 [_canResolveSubtitleTimingAudio]（异步路径 await 之后用）。
+  bool _canResolveSubtitleTimingAudioOf(VideoEpisodeSession session) =>
+      _hasLocalOrHostTimingAudioOf(session) ||
+      _streamWholeAudioAvailableOf(session);
 
   /// 字幕对轴 / 重定时的音频输入。本地视频就是视频文件本身（带当前音轨下标）；互联
   /// 远端视频请 host 在本地裁出**整集**当前音轨（复用制卡的 clipaudio 端点，老 host
@@ -5772,6 +5801,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 本机稳定副本（[_stageStreamWholeAudioWithDialog]：有进度、可取消，拉前现取地址），
   /// 同样是单音轨。拿不到时返回 null（调用方各自降级）。
   Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio() async {
+    // 取的是这一程的整集音频：await 之后的 host 定位按它（换集后不取新一集的）。
+    final VideoEpisodeSession session = _episodeSlot.current;
     final VideoPlayerController? controller = _controller;
     if (controller == null) return null;
     final String? videoPath = controller.videoPath;
@@ -5804,7 +5835,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
       );
     }
-    if (_remoteHostVideoTarget() == null && _streamWholeAudioAvailable) {
+    if (_remoteHostVideoTargetOf(session) == null &&
+        _streamWholeAudioAvailableOf(session)) {
       final File? staged = await _stageStreamWholeAudioWithDialog();
       if (staged == null) return null;
       return (
@@ -5814,7 +5846,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
     }
     final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
-        _remoteHostVideoTarget();
+        _remoteHostVideoTargetOf(session);
     final int durationMs = controller.durationMs ?? 0;
     if (target == null || durationMs <= 0) return null;
     final (
