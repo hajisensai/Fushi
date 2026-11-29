@@ -57,7 +57,6 @@ import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
 import 'package:fushi/src/srs/srs_html_scan.dart';
-import 'package:fushi/src/srs/srs_sound_tag.dart' show srsEscapeHtml;
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsMediaAliases;
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -106,7 +105,7 @@ class SrsCardFace {
   });
 
   /// 这张卡的笔记类型的运行时媒体别名（BUG-5618）：卡片脚本运行时拼出的原名（`_mascot.webp`）
-  /// 经外壳 `<base>` 请求到卡面媒体域时，拦截器按它换成媒体库里的内容名。
+  /// 相对外壳所在的媒体目录请求过来时，拦截器按它换成媒体库里的内容名。
   final SrsMediaAliases mediaAliases;
 
   final String cardId;
@@ -688,20 +687,6 @@ const String kSrsCardLinkScript =
     call('onSrsCardLink', {kind: 'lookup', query: query, x: r.left, y: r.top,
       width: r.width, height: r.height});
   }, true);
-  // 页内 `#锚点`：外壳有 `<base href>`（媒体域，BUG-5618），浏览器会把 `#x` 解析成媒体域上的
-  // 跨文档地址、把外壳导航走。冒泡阶段最后接管：卡片模板自己的点击脚本先跑（取消了就不管），
-  // 没取消才换成同文档的 `location.hash` 跳转——与没有 `<base>` 时的行为一致（滚动、:target、
-  // hashchange 都照旧）。
-  window.addEventListener('click', function(e){
-    if (e.defaultPrevented) return;
-    var t = e.target;
-    var a = t && t.closest ? t.closest('a[href]') : null;
-    if (!a) return;
-    var href = (a.getAttribute('href') || '').trim();
-    if (href.charAt(0) !== '#') return;
-    e.preventDefault();
-    try { location.hash = href.substring(1); } catch (err) {}
-  });
 })();
 ''';
 
@@ -888,11 +873,13 @@ NavigationActionPolicy srsCardNavigationPolicy(
     if (link != null) onSourceLink?.call(link);
     return NavigationActionPolicy.CANCEL;
   }
+  // 主框架只许停在外壳自己身上（[srsCardShellUrl]，带不带 fragment 都是同一文档）：
+  // 卡片里指向媒体文件的链接 / 脚本导航不把外壳换掉。
   if (!isForMainFrame ||
       scheme.isEmpty ||
       scheme == 'about' ||
       scheme == 'data' ||
-      scheme == kSrsMediaScheme) {
+      (url != null && srsIsCardShellUrl(url))) {
     return NavigationActionPolicy.ALLOW;
   }
   return NavigationActionPolicy.CANCEL;
@@ -1346,22 +1333,15 @@ const String kSrsTypeAnswerCss =
 /// [bridgeScript]：卡面的键盘桥（[srsCardFaceBridgeScript]），排在一切卡片内容之前装好，
 /// 连同按键取证脚本（[kSrsCardKeyDiagScript]）。
 ///
-/// [mediaBaseHref]（缺省 = 本平台的 [srsCardMediaUrlPrefix]）写成 `<base href>`：卡片脚本
-/// 运行时才拼出来的相对文件名（`img.src = '_mascot.webp'`、`new Audio('x.mp3')`、`fetch('_x.json')`）
-/// 也解析到卡面媒体域，与 Anki 从媒体文件夹出卡一致（BUG-5618）。静态写在 HTML 里的引用照旧由
-/// [srsLocalizeCardHtml] 改成绝对 URL。用 `<base>` 而不是 loadData 的 baseUrl：Windows 的
-/// WebView2 实现（NavigateToString）丢掉 baseUrl，只有 `<base>` 五端都认；页内 `#锚点` 因此
-/// 会解析到媒体域，由 [kSrsCardLinkScript] 接管成同文档跳转。
+/// 外壳不自带 `<base>`：它由卡面拦截器挂在媒体前缀本身上供给（[srsCardShellUrl]，
+/// [srsCardShellResponse]），文档地址就是媒体目录（BUG-5618）。
 String srsCardShellHtml({
   required String themeCss,
   required String classes,
   String bridgeScript = '',
-  String? mediaBaseHref,
 }) {
   final String cls = classes.isEmpty ? 'card' : 'card $classes';
-  final String base = srsEscapeHtml(mediaBaseHref ?? srsCardMediaUrlPrefix);
   return '<!doctype html><html><head><meta charset="utf-8">'
-      '<base href="$base">'
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
       '${bridgeScript.isEmpty ? '' : '<script>$bridgeScript</script><script>$kSrsCardKeyDiagScript</script>'}'
       '<style>html,body{margin:0;padding:0;}'
@@ -1623,7 +1603,7 @@ class SrsCardFaceDocument {
   final String cardId;
   final bool showingAnswer;
 
-  /// 卡面媒体 URL 前缀：正文静态引用改写用它，外壳的 `<base href>` 也用它（两边必须一致）。
+  /// 卡面媒体 URL 前缀：正文静态引用改写用它（与外壳所在的 [srsCardShellUrl] 同一前缀）。
   /// null = 本平台缺省（[srsCardMediaUrlPrefix]）。
   final String? mediaUrlPrefix;
 
@@ -1693,7 +1673,6 @@ class SrsCardFaceDocument {
     themeCss: themeCss,
     classes: classes,
     bridgeScript: bridgeScript,
-    mediaBaseHref: mediaUrlPrefix,
   );
 }
 
@@ -1973,6 +1952,26 @@ Future<WebResourceResponse?> srsCardFontResponse(
 /// 本平台卡面媒体的 URL 前缀（自定义 scheme 平台与拦截 https 的平台不同）。
 final String srsCardMediaUrlPrefix = srsMediaUrlPrefix(
   customScheme: webViewUsesCustomSchemeTransport,
+);
+
+/// 卡面外壳页的地址：就是本平台的媒体前缀（[srsIsCardShellUrl]）。
+///
+/// 外壳由卡面自己的拦截器在这个地址上供给（[srsCardShellResponse]），不走 `loadData`：
+/// 文档地址即媒体目录，卡片脚本运行时拼的相对名、`#锚点`、`location.href = '#x'`、
+/// SVG `url(#id)` 都与 Anki 从媒体文件夹出卡时一样解析（BUG-5618）。`loadData` 的 baseUrl
+/// 做不到五端一致：Windows WebView2 的实现（NavigateToString）把它丢掉，文档停在
+/// about:blank；拿 `<base>` 补又会让 fragment 引用解析到媒体域、把外壳导航走。
+final WebUri srsCardShellUrl = WebUri(srsCardMediaUrlPrefix);
+
+/// 外壳页的响应（[srsCardShellUrl] 上供给）。不缓存：外壳随主题 / 平台视图重建而变。
+@visibleForTesting
+WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
+  contentType: 'text/html',
+  contentEncoding: 'utf-8',
+  statusCode: 200,
+  reasonPhrase: 'OK',
+  headers: const <String, String>{'Cache-Control': 'no-store'},
+  data: Uint8List.fromList(utf8.encode(html)),
 );
 
 /// [srsCardFaceDocumentFor] 的输入（卡面 State 据此判断文档要不要重算）。字符串字段按值比
@@ -2322,7 +2321,16 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     return r;
   }
 
+  /// 在 [srsCardShellUrl] 上供给的外壳页：当前文档的外壳（平台视图创建 / 重载外壳时请求）。
+  String _shellHtml() {
+    final SrsCardFaceDocumentCache? cache = _docCache;
+    if (cache != null) return cache.shellHtml;
+    if (mounted) return _document(context).shellHtml;
+    return srsCardShellHtml(themeCss: '', classes: '');
+  }
+
   Future<WebResourceResponse?> _serve(Uri url) async {
+    if (srsIsCardShellUrl(url)) return srsCardShellResponse(_shellHtml());
     if (srsFontPathFromUrl(url) != null) {
       return srsCardFontResponse(
         url,
@@ -2353,7 +2361,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     return CustomSchemeResponse(
       data: r.data ?? Uint8List(0),
       contentType: r.contentType ?? 'application/octet-stream',
-      contentEncoding: 'binary',
+      contentEncoding: r.contentEncoding ?? 'binary',
     );
   }
 
@@ -2676,11 +2684,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     if (controller == null || !mounted) return;
     unawaited(
       controller
-          .loadData(
-            data: _document(context).shellHtml,
-            mimeType: 'text/html',
-            encoding: 'utf-8',
-          )
+          .loadUrl(urlRequest: URLRequest(url: srsCardShellUrl))
           .catchError((Object e, StackTrace stack) {
             ErrorLogService.instance.log('SrsWebCardFace.loadShell', e, stack);
           }),
@@ -2757,12 +2761,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         gestureRecognizers: srsCardFaceGestureRecognizers(
           scrollsInPage: widget.face.onContentHeight == null,
         ),
-        // 只在平台视图创建时读一次：外壳页，内容由 _sync 在 onLoadStop 后下发。
-        initialData: InAppWebViewInitialData(
-          data: _docCache?.shellHtml ?? _document(context).shellHtml,
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-        ),
+        // 只在平台视图创建时读一次：外壳页（拦截器在这个地址上供给 [_shellHtml]），
+        // 内容由 _sync 在 onLoadStop 后下发。
+        initialUrlRequest: URLRequest(url: srsCardShellUrl),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           supportZoom: false,

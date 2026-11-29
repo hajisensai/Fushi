@@ -159,8 +159,6 @@ const assert = require('assert');
 const calls = [];
 globalThis.window = {
   flutter_inappwebview: { callHandler(name, v){ calls.push([name, v]); } },
-  // 页内锚点的 window 冒泡阶段接管（BUG-5618）在 srs_card_face_shell_test 里测，这里只要能装上。
-  addEventListener(){},
 };
 globalThis.URLSearchParams = URLSearchParams;
 const listeners = [];

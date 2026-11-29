@@ -1,5 +1,9 @@
 // 卡面 HTML 的按语境改写（BUG-5617）：注释 / 原始文本元素 / 带引号属性各按 HTML 词法认，
-// 脚本内容一字不动；以及卡面媒体改写、样式抽取、外壳 <base> 在这套词法上的行为。
+// 脚本内容一字不动；以及卡面媒体改写、样式抽取在这套词法上的行为，外壳页挂在媒体前缀上。
+import 'dart:convert';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show WebResourceResponse;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
@@ -216,28 +220,49 @@ void main() {
     });
   });
 
-  group('外壳 <base> 与页内锚点（BUG-5618）', () {
-    test('外壳带 <base href=媒体前缀>，排在一切资源之前', () {
-      final String shell = srsCardShellHtml(
-        themeCss: '',
-        classes: '',
-        mediaBaseHref: _prefix,
-      );
-      final int base = shell.indexOf('<base href="$_prefix">');
-      expect(base, greaterThan(0));
-      expect(base, lessThan(shell.indexOf('<style')));
-      expect(base, lessThan(shell.indexOf('<script')));
-      // 缺省 = 本平台卡面媒体前缀。
+  group('外壳挂在媒体前缀上（BUG-5618）', () {
+    test('外壳地址就是媒体前缀：相对名、#锚点与 url(#id) 都按媒体目录解析', () {
+      expect(srsCardShellUrl.toString(), srsCardMediaUrlPrefix);
+      expect(srsIsCardShellUrl(srsCardShellUrl), isTrue);
+      final Uri shell = Uri.parse(_prefix);
+      // 卡片脚本运行时拼的相对名落在媒体域上。
       expect(
-        srsCardShellHtml(themeCss: '', classes: ''),
-        contains('<base href="$srsCardMediaUrlPrefix">'),
+        shell.resolve('_m_kanji.webp').toString(),
+        '${_prefix}_m_kanji.webp',
       );
+      // fragment 引用只改 fragment，仍是外壳这一份文档。
+      final Uri jump = shell.resolve('#target');
+      expect(jump.removeFragment(), shell);
+      expect(srsIsCardShellUrl(jump), isTrue);
     });
 
-    test('链接脚本把 #锚点 换成同文档 location.hash 跳转（模板没取消时）', () {
-      expect(kSrsCardLinkScript, contains("window.addEventListener('click'"));
-      expect(kSrsCardLinkScript, contains('if (e.defaultPrevented) return;'));
-      expect(kSrsCardLinkScript, contains('location.hash = href.substring(1)'));
+    test('只有前缀本身算外壳：媒体文件、带查询、别的域 / scheme 都不算', () {
+      bool shell(String url) => srsIsCardShellUrl(Uri.parse(url));
+      expect(shell('https://srs.local/media/'), isTrue);
+      expect(shell('fushi-srs://srs.local/media/#x'), isTrue);
+      expect(shell('https://srs.local/media/a.png'), isFalse);
+      expect(shell('https://srs.local/media/?q=1'), isFalse);
+      expect(shell('https://srs.local/media'), isFalse);
+      expect(shell('https://srs.local/'), isFalse);
+      expect(shell('https://fushi.local/media/'), isFalse);
+      expect(shell('http://srs.local/media/'), isFalse);
+      // 外壳地址本身不是媒体名。
+      expect(srsMediaNameFromUrl(Uri.parse(_prefix)), isNull);
+    });
+
+    test('外壳不带 <base>，按 HTML 原样供给、不缓存', () {
+      final String html = srsCardShellHtml(themeCss: '', classes: '');
+      expect(html, isNot(contains('<base')));
+      final WebResourceResponse r = srsCardShellResponse(html);
+      expect(r.statusCode, 200);
+      expect(r.contentType, 'text/html');
+      expect(r.contentEncoding, 'utf-8');
+      expect(r.headers?['Cache-Control'], 'no-store');
+      expect(utf8.decode(r.data!), html);
+    });
+
+    test('链接脚本不再接管 #锚点（同文档跳转由浏览器自己做）', () {
+      expect(kSrsCardLinkScript, isNot(contains('location.hash')));
     });
   });
 }

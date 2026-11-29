@@ -37,6 +37,17 @@ String srsMediaUrlPrefix({required bool customScheme}) => customScheme
     ? '$kSrsMediaScheme://$kSrsMediaHost$kSrsMediaPath'
     : 'https://$kSrsMediaHost$kSrsMediaPath';
 
+/// [url] 是不是卡面外壳页自己（媒体前缀本身，不带文件名、不带查询；fragment 不论）。
+///
+/// 外壳就挂在媒体前缀上（BUG-5618）：卡片脚本运行时拼出的相对名（`img.src = '_x.webp'`）
+/// 天然解析到媒体域，`#锚点` / `location.href = '#x'` / SVG `url(#id)` 也天然是同文档引用，
+/// 与 Anki 从媒体文件夹出卡一致。
+bool srsIsCardShellUrl(Uri url) =>
+    url.host == kSrsMediaHost &&
+    (url.scheme == 'https' || url.scheme == kSrsMediaScheme) &&
+    url.path == kSrsMediaPath &&
+    !url.hasQuery;
+
 /// `src` / `poster` 属性：带引号（组 2 引号、组 3 值）或不带引号（组 4，`<img src=x.jpg>`）。
 /// 只给 [srsCardReferencedMedia] 粗扫用（宁多勿少，连脚本字符串里写死的名字也算上，远程刷卡
 /// 好预取）；卡面改写走 [srsRewriteHtml] 的属性回调，不用它。
@@ -88,8 +99,8 @@ String srsSoundButtonHtml(String name) {
 ///   模板早按这个行为写好了；
 /// - 标签的 `src` / `poster` 属性：裸文件名换成媒体 URL；
 /// - `style` 属性与 `<style>` 元素里的 CSS `url(…)`：同上；
-/// - `<script>` 内容、注释、文字一律不碰。脚本运行时才拼出来的相对文件名由外壳的
-///   `<base href>`（[srsCardShellHtml]）解析到同一个媒体域。
+/// - `<script>` 内容、注释、文字一律不碰。脚本运行时才拼出来的相对文件名相对外壳页自己的
+///   地址解析——外壳就挂在媒体前缀上（[srsIsCardShellUrl]），落到同一个媒体域。
 String srsLocalizeCardHtml(String html, {required String urlPrefix}) {
   final String out = html.replaceAllMapped(
     srsSoundTagPattern,
@@ -165,7 +176,7 @@ String? srsMediaNameFromUrl(Uri url) {
   try {
     return Uri.decodeComponent(rest);
   } on ArgumentError {
-    // 不是合法的百分号编码：脚本经 `<base>` 请求的原名（`_100%.png`）浏览器原样发来，
+    // 不是合法的百分号编码：脚本相对外壳页请求的原名（`_100%.png`）浏览器原样发来，
     // 按原文当文件名（名字安全由媒体库的 isSafeName 把关）。
     return rest;
   }

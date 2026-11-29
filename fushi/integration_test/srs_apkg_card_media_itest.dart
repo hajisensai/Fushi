@@ -10,6 +10,7 @@
 // - FUSHI_PROBE_SRS_SEED：可选，含 fushi.db（连 -wal / -shm）、srs.db 与 srs_media/ 的目录；只读拷进隔离根。
 // 证据：每面一行 `[srs-media] …` + `srs-media-<n>-<deck>-<side>.png`，同时写进隔离根的 srs_media_probe.txt。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -51,7 +52,6 @@ const String _stateScript = '''
     var cs = getComputedStyle(e);
     return cs.display + '/' + cs.visibility;
   }
-  var base = document.querySelector('base');
   return JSON.stringify({
     trap: window.__trap || null,
     fallback: vis('fallback'),
@@ -59,26 +59,33 @@ const String _stateScript = '''
     nimg: imgs.length,
     loaded: imgs.filter(function(i){ return i.c && i.w > 0; }).length,
     broken: imgs.filter(function(i){ return i.c && i.w === 0; }).map(function(i){ return i.s; }),
-    base: base ? base.href : null,
+    base: document.baseURI.slice(0, 40),
     url: location.href.slice(0, 40),
   });
 })()
 ''';
 
-/// 点合成牌组的 `#jump`（`href="#target"`），看是否同文档跳转（hash 变、页面没换、滚到了目标）。
+/// 点合成牌组的 `#jump`（`href="#target"`），看是否同文档跳转（hash 变、页面没换、滚到了目标）；
+/// 再用脚本 `location.href = '#…'`（不经点击）跳一次：同文档跳转会同步改掉 hash，跨文档导航
+/// 不会（任何牌组都测这一项）。
 const String _anchorScript = '''
 (function(){
-  var a = document.getElementById('jump');
-  if (!a) return JSON.stringify({ anchor: null });
   var before = location.href;
-  a.click();
+  var a = document.getElementById('jump');
+  if (a) a.click();
   var t = document.getElementById('target');
+  var clicked = location.hash;
+  location.href = '#fushi-probe-js';
+  var scripted = location.hash === '#fushi-probe-js' &&
+      location.href.split('#')[0] === before.split('#')[0];
   var out = JSON.stringify({
-    anchor: location.hash,
+    anchor: a ? clicked : null,
     sameDoc: location.href.split('#')[0] === before.split('#')[0],
+    scriptedHash: scripted,
     cardStillThere: !!document.getElementById('qa'),
     targetTop: t ? Math.round(t.getBoundingClientRect().top) : null,
   });
+  try { history.replaceState(null, '', before); } catch (e) {}
   window.scrollTo(0, 0);
   return out;
 })()
@@ -165,6 +172,9 @@ void main() {
     int shotNo = 0;
 
     /// 打开一个牌组的复习页，问题面 / 答案面各记一次状态并截图；返回问题面状态（没出卡面 = ''）。
+    // 脚本 `location.href = '#…'` 没成同文档跳转（把外壳导航走了）的卡面。
+    final List<String> scriptedHashLost = <String>[];
+
     Future<String> openDeck(String deckId, String label) async {
       final String tag = '${++shotNo}-${_slug(label)}';
       SrsWebCardFace.debugController = null;
@@ -233,6 +243,15 @@ void main() {
               '${await controller?.evaluateJavascript(source: _anchorScript)}';
         } catch (e) {
           anchor = 'eval error: $e';
+        }
+        Object? parsed;
+        try {
+          parsed = jsonDecode(anchor);
+        } on FormatException {
+          parsed = null;
+        }
+        if (parsed is! Map || parsed['scriptedHash'] != true) {
+          scriptedHashLost.add('$tag $side');
         }
         _log(
           '[srs-media] $tag $side state=$s anchor=$anchor '
@@ -310,5 +329,10 @@ void main() {
     expect(existingRendered, existing.length, reason: '已有牌组都应出卡面');
     expect(imported, isNotEmpty, reason: '导入应建出至少一个牌组');
     expect(importedRendered, imported.length, reason: '导入的牌组都应出卡面');
+    expect(
+      scriptedHashLost,
+      isEmpty,
+      reason: "脚本 location.href = '#x' 应是同文档跳转（外壳挂在媒体前缀上）",
+    );
   }, skip: _apkgs.isEmpty);
 }

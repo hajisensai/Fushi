@@ -130,7 +130,7 @@ void main() {
       );
     });
 
-    // BUG-5618：卡片脚本运行时拼出的原名经 <base> 请求过来，按笔记类型的媒体别名取内容名。
+    // BUG-5618：卡片脚本运行时拼出的原名相对外壳页（媒体目录）请求过来，按笔记类型的媒体别名取内容名。
     test('拦截响应：请求名命中媒体别名 → 取别名指向的内容；别名优先于媒体库里同名文件', () async {
       final SrsMediaStore store = SrsMediaStore(tmp);
       final String mascot = await store.store(
