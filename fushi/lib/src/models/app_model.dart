@@ -4866,8 +4866,8 @@ class AppModel
   /// 预算内证明了「字节在本地」的词典。
   Future<void> _rebuildDictPathsCacheAsync() async {
     await _scheduleDictPathsAsync();
-    // 在这里就把它装完（而不是留给第一次查词）：启动期是有预算做这件事的地方，
-    // 而且分批让出后它不再阻塞首帧。
+    // 在这里就把它装完（而不是留给第一次查词）：装载在词典引擎 isolate 里，不占
+    // UI isolate。
     await FushiDicts.loadPendingAsync();
   }
 
@@ -4892,8 +4892,8 @@ class AppModel
 
   /// [_rebuildDictPathsCacheAsync] 的前半段：目录 exists + 物化探测 + 类型自愈 +
   /// 排期，**不装载**。启动期只有这一段是「数据根 IO、可能因盘掉线永不返回」，
-  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]）每本之间让出、耗时随
-  /// 词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
+  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]，在词典引擎 isolate 里）
+  /// 耗时随词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
   /// （BUG-4510：121 本词典、8s 物化预算之后只剩 4s 给装载，启动直接进错误屏）。
   ///
   /// 返回是否真的排了期：派生出的 spec（含磁盘内容版本）与引擎当前那份相等时不排期，
@@ -4901,6 +4901,12 @@ class AppModel
   ///
   /// 串行（[_engineScheduleChain]）并登记给引擎（[FushiDicts.noteSpecDerivation]）：
   /// 盘点在飞期间发起的查词先等它落定，不会拿旧集合的结果当新集合的。
+  ///
+  /// **有界**（[kEngineSpecDerivationBudget]）：盘点里的目录 exists / stat 在掉线盘
+  /// 上可能永不返回，而这条链后面排着之后的每一次盘点、引擎那边排着之后的每一次
+  /// 查词。超出预算就以「维持原 spec」落定并留痕；迟到的那一份自己跑完后，若期间没有
+  /// 更新的盘点就照常交给引擎，否则作废、另排一次（[_deriveEngineLoadSpecAndSchedule]
+  /// 的代次检查）。
   Future<bool> _scheduleDictPathsAsync() async {
     final Future<void> previous = _engineScheduleChain;
     final Completer<void> settled = Completer<void>();
@@ -4910,14 +4916,29 @@ class AppModel
       await previous;
       // 从这里往后读到的元数据都算数：之后的写入要另排一次盘点。
       _engineRescheduleQueued = false;
-      return await _deriveEngineLoadSpecAndSchedule();
+      final int epoch = ++_engineDerivationEpoch;
+      return await _deriveEngineLoadSpecAndSchedule(epoch).timeout(
+        kEngineSpecDerivationBudget,
+        onTimeout: () {
+          ErrorLogService.instance.log(
+            'AppModel.engineReschedule',
+            '词典盘点超出 ${kEngineSpecDerivationBudget.inSeconds}s 预算（数据根 IO '
+                '未返回），引擎维持原集合；盘点跑完后会补排一次',
+          );
+          return false;
+        },
+      );
     } finally {
       settled.complete();
     }
   }
 
+  /// 盘点的代次：每开始一次 +1。一份盘点跑完时代次已经变了，说明它超过了预算、期间
+  /// 又开始过更新的一份——它读到的元数据可能更旧，不交给引擎，另排一次。
+  int _engineDerivationEpoch = 0;
+
   /// [_scheduleDictPathsAsync] 的本体（不串行、不登记）：只由它调用。
-  Future<bool> _deriveEngineLoadSpecAndSchedule() async {
+  Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {
     await _ensureDictIndexCacheDirectory();
     final dictList = dictRepo.dictionaries;
     final List<String> paths = <String>[
@@ -4995,6 +5016,11 @@ class AppModel
     final List<String> stamps = await Future.wait(<Future<String>>[
       for (final String p in loaded) engineContentStampOf(p),
     ]);
+    if (epoch != _engineDerivationEpoch) {
+      // 超过预算后才跑完，期间已有更新的盘点：这份作废，按最新元数据再排一次。
+      _rebuildDictPathsCache();
+      return false;
+    }
     return FushiDicts.schedule(
       EngineLoadSpec(
         termPaths: b.term,
@@ -6444,7 +6470,7 @@ class AppModel
         'rebuild-dict-paths（词典资源目录 exists + 物化探测）',
       );
       await _guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync());
-      // 装载不套看门狗：逐本让出、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
+      // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
       ErrorLogService.instance.markInitStep('load-dicts（词典引擎装载）');
       await FushiDicts.loadPendingAsync();
 
@@ -7311,7 +7337,7 @@ class AppModel
   /// 三镜像消费方是同一份 `popup.js`，不得只喂其中一处。
   ///
   /// 实例按三个数据源缓存，避免在查词热路径上重复哈希数百 KB 的词典 CSS：
-  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——`FushiDicts._rebuildStylesCache` 只在
+  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——引擎快照（`FushiDicts.snapshot`）只在
   /// 词典集合变化时整体换新实例；用户自定义 CSS（每次读偏好都重新 jsonDecode，身份必变但
   /// 体量极小）按 **内容** 判。任一变化即重建实例 ⇒ 新 revision ⇒ 扩展下次查词全量取一次。
   RemotePopupDictionaryCss? _browserExtensionPopupCss;
@@ -12325,10 +12351,6 @@ class AppModel
       return _LocalDictionaryLookup(cached);
     }
 
-    if (!FushiDicts.isInitialized) {
-      return const _LocalDictionaryLookup.finalEmpty();
-    }
-
     final DictionarySelection filters =
         filtersOverride ?? profileView?.lookupFilters ?? dictRepo.lookupFilters;
     // 查询在飞期间词典集合可能变了、缓存已清：回来时代次不同就不写缓存。
@@ -12341,8 +12363,8 @@ class AppModel
       scanLength: scanLength,
       ffiCacheMaxBytes: dictRepo.ffiLookupCacheBudgetBytes,
     );
-    // 后台关停（disposeInstance）时还没开始的请求以 superseded 结束：没有结果，也
-    // 不得当成「查不到」写缓存。
+    // 引擎里没有装任何集合（outcome 为 null），或引擎关停时还没开始的请求以
+    // superseded 结束：都没有结果，也不得当成「查不到」写缓存。
     if (outcome == null || outcome.superseded) {
       return const _LocalDictionaryLookup.finalEmpty();
     }
@@ -13178,7 +13200,7 @@ class AppModel
     // 开着、激活配置关着的词典不在引擎里，作品里一个词都查不到（反馈 r9SgiayKxa）。
     // 弹窗进程也有自己的引擎，同样要重排。装载集合没变（多数情况：作品配置开着的是激活
     // 配置的子集；弹窗进程每次镜像会话写入）就不动引擎、不清缓存（查词缓存键带视图命名空间）。
-    // 变了就在这里分批让出地装完，不把同步全量装载推给下一次查词；按旧集合算出的结果
+    // 变了就在这里等引擎装完（装载在引擎 isolate 里）；按旧集合算出的结果
     // 装完后一并作废（与词典开关切换走 `_onCacheRebuild` 清缓存同口径）。
     if (_dictionaryRepoReady && await _rescheduleDictsForLookupView()) {
       await FushiDicts.loadPendingAsync();
@@ -13760,8 +13782,8 @@ class AppModel
 
   Future<void> closeForPopup() async {
     await _closeDatabaseSession();
-    // 词典引擎实例是进程级的（不绑这一代连接）：弹窗进程随后结束，这里一并释放。
-    FushiDicts.disposeInstance();
+    // 词典引擎是进程级的（不绑这一代连接）：弹窗进程随后结束，这里一并释放。
+    await FushiDicts.disposeInstance();
   }
 
   @override

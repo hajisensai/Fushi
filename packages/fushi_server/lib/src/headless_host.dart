@@ -866,7 +866,7 @@ class HeadlessHost {
     _videoScrape = null;
     // 引擎持有词典文件映射：停机释放（与 app 切数据根同一个出口）。启动半途失败
     // 也走这里——词典引擎在绑端口之前就装好了。
-    if (_dictionaries != null) FushiDicts.disposeInstance();
+    if (_dictionaries != null) await FushiDicts.disposeInstance();
     _dictionaries = null;
   }
 

@@ -20,9 +20,12 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 // 还原方向在 fushi_engine（无头服务端当落地设备也用）；转导出，既有 import 不变。
 export 'package:fushi_engine/sync/forwarded_mine_materialize.dart';
 
-/// 加载一条词典媒体（外字/内嵌图）的字节。默认走 `FushiDicts.getMediaFile`。
+/// 加载一批词典媒体（外字/内嵌图）的字节，返回与入参等长的列表（取不到为 null）。
+/// 默认走 `FushiDicts.mediaFiles`（一条引擎命令取整批）。
 typedef DictMediaByteLoader =
-    Uint8List? Function(String dictionary, String path);
+    Future<List<Uint8List?>> Function(
+      List<({String dictionary, String path})> requests,
+    );
 
 /// 读取本地文件字节（封面/音频临时文件）。默认走 `dart:io File`；文件缺失返回 null。
 typedef LocalFileByteLoader = Future<Uint8List?> Function(String path);
@@ -32,7 +35,7 @@ typedef LocalFileByteLoader = Future<Uint8List?> Function(String path);
 /// 媒体的四个来源：封面 ← `context.coverPath`；句子音频 ←
 /// `context.sentenceAudioPath`；单词音频 ← `fields['audio']`（仅本地文件与
 /// `data:` URI 搬字节，`http` URL 原样留在 rawPayloadJson）；词典外字 ←
-/// `FushiDicts.getMediaFile`。任何一样读不到只当缺失，不影响其余。
+/// `FushiDicts.mediaFiles`。任何一样读不到只当缺失，不影响其余。
 class ForwardedMinePayloadBuilder {
   ForwardedMinePayloadBuilder({
     DictMediaByteLoader? dictMediaLoader,
@@ -43,8 +46,9 @@ class ForwardedMinePayloadBuilder {
   final DictMediaByteLoader _dictMediaLoader;
   final LocalFileByteLoader _fileByteLoader;
 
-  static Uint8List? _defaultDictMediaLoader(String dictionary, String path) =>
-      FushiDicts.instance.getMediaFile(dictionary, path);
+  static Future<List<Uint8List?>> _defaultDictMediaLoader(
+    List<({String dictionary, String path})> requests,
+  ) => FushiDicts.mediaFiles(requests);
 
   static Future<Uint8List?> _defaultFileByteLoader(String path) async {
     final File file = File(path);
@@ -88,7 +92,7 @@ class ForwardedMinePayloadBuilder {
           wordAudioExt = data.extension;
         }
       }
-      dictMedia = _collectDictionaryMedia(parsed.dictionaryMedia);
+      dictMedia = await _collectDictionaryMedia(parsed.dictionaryMedia);
     } catch (_) {
       // 非结构化 payload（视频等直接传 fields）——无词典外字/本地音频要搬。
     }
@@ -119,18 +123,25 @@ class ForwardedMinePayloadBuilder {
     );
   }
 
-  List<ForwardedDictMedia> _collectDictionaryMedia(
+  Future<List<ForwardedDictMedia>> _collectDictionaryMedia(
     List<DictionaryMedia> media,
-  ) {
+  ) async {
+    final List<({String dictionary, String path})> wanted =
+        <({String dictionary, String path})>[
+          for (final DictionaryMedia m in media)
+            if (m.dictionary.isNotEmpty && m.path.isNotEmpty)
+              (dictionary: m.dictionary, path: m.path),
+        ];
+    if (wanted.isEmpty) return const <ForwardedDictMedia>[];
+    final List<Uint8List?> loaded = await _dictMediaLoader(wanted);
     final List<ForwardedDictMedia> out = <ForwardedDictMedia>[];
-    for (final DictionaryMedia m in media) {
-      if (m.dictionary.isEmpty || m.path.isEmpty) continue;
-      final Uint8List? bytes = _dictMediaLoader(m.dictionary, m.path);
+    for (int i = 0; i < wanted.length; i++) {
+      final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) continue;
       out.add(
         ForwardedDictMedia(
-          dictionary: m.dictionary,
-          path: m.path,
+          dictionary: wanted[i].dictionary,
+          path: wanted[i].path,
           bytes: bytes,
         ),
       );

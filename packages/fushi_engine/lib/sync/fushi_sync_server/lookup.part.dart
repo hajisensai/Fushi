@@ -90,7 +90,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   ///  * Content-Type 由服务端按扩展名判定（[dictionaryMediaMimeType]），不信客户端。
   Future<shelf.Response> _handleRemoteDictionaryMedia(
     shelf.Request request,
-    Uint8List? Function(String, String) provider,
+    FutureOr<Uint8List?> Function(String, String) provider,
   ) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
@@ -104,7 +104,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     }
     final String? path = safeDictionaryMediaPath(rawPath);
     if (path == null) return shelf.Response(400, body: 'Invalid media path');
-    final Uint8List? bytes = provider(dictionary, path);
+    final Uint8List? bytes = await provider(dictionary, path);
     if (bytes == null || bytes.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
@@ -161,11 +161,11 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   /// resolved by the injected [_dictionaryMediaProvider] (bridged to
   /// FushiDicts.getMediaFile in-app); the MIME reuses the same
   /// [dictionaryMediaMimeType] as the app scheme handler.
-  shelf.Response _handleDictionaryMedia(
+  Future<shelf.Response> _handleDictionaryMedia(
     shelf.Request request,
-    Uint8List? Function(String, String) provider, {
+    FutureOr<Uint8List?> Function(String, String) provider, {
     required bool headOnly,
-  }) {
+  }) async {
     final String dictionary = request.url.queryParameters['dictionary'] ?? '';
     final String path = normalizeDictionaryMediaPath(
       request.url.queryParameters['path'] ?? '',
@@ -173,7 +173,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     if (dictionary.isEmpty || path.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
-    final Uint8List? bytes = provider(dictionary, path);
+    final Uint8List? bytes = await provider(dictionary, path);
     if (bytes == null || bytes.isEmpty) {
       return shelf.Response.notFound('Not found');
     }

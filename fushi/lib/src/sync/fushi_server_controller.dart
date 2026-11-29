@@ -889,20 +889,15 @@ class FushiSyncServerController extends ChangeNotifier {
             // 而不是启动时的快照，用户在设置里改完不必重启互联服务。
             prefs: _prefsStore?.call(),
             // TODO-1215: bridge dictionary media bytes (gaiji/accent SVG) to the
-            // FFI engine so the browser extension's rewritten <img> GET can fetch
-            // them. Null-safe: before the engine is initialised it yields null and
-            // the endpoint answers 404.
+            // dictionary engine isolate so the browser extension's rewritten <img>
+            // GET can fetch them. With no dictionaries loaded it yields null and the
+            // endpoint answers 404.
             // 游戏串流（本 PR）：仅当主机本地点了「开始串流」才非空；null = 串流端点
             // 全部 404，行为与从前一致。
             gameStreamService: gameStreamService,
-            dictionaryMediaProvider: (String dict, String mediaPath) =>
-                FushiDicts.isInitialized
-                ? FushiDicts.instance.getMediaFile(dict, mediaPath)
-                : null,
+            dictionaryMediaProvider: FushiDicts.mediaFile,
             // 对端弹窗渲染本机查词结果时用本机的词典样式（`/api/lookup/dictionary/styles`）。
-            dictionaryStylesProvider: () => FushiDicts.isInitialized
-                ? FushiDicts.dictionaryStyles
-                : const <String, String>{},
+            dictionaryStylesProvider: () => FushiDicts.dictionaryStyles,
           )
           // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示
           // （不设 onPairPinGenerated，不在宿主存共享单槽）。

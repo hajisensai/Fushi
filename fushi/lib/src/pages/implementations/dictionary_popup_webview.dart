@@ -3109,7 +3109,7 @@ JSON.stringify((function(){
                     : null;
                 final Uint8List? bytes = resources != null
                     ? (await resources.mediaFile(dictionary, path))?.bytes
-                    : FushiDicts.instance.getMediaFile(dictionary, path);
+                    : await FushiDicts.mediaFile(dictionary, path);
                 if (bytes == null || bytes.isEmpty) return null;
                 return utf8.decode(bytes, allowMalformed: true);
               },
@@ -4503,7 +4503,7 @@ JSON.stringify((function(){
   static String? _cachedStylesJson;
   static Map<String, String>? _cachedStylesRef;
 
-  // _rebuildStylesCache() always assigns a new Map, so identity change == content change.
+  // 引擎每次装载推一份新快照（新 Map），所以身份变 == 内容变。
   // TODO-895: public so the shared buildPopupSettingsJs uses the SAME cached encoding.
   static String dictionaryStylesJson() {
     final Map<String, String> styles = FushiDicts.dictionaryStyles;

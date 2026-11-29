@@ -2051,22 +2051,19 @@ class GlobalLookupController {
       final Uint8List? entries = store.bytesFor(url);
       if (entries != null) return entries;
     }
-    if (!FushiDicts.isInitialized) return Uint8List(0);
-    // 取引擎放在 try 之外：结算待办时会加载 fushidicts，加载不了不是「这张图取不到」。
-    final FushiDicts dicts = FushiDicts.instance;
+    final GlobalLookupMediaRequest? request;
     try {
-      final GlobalLookupMediaRequest? request = resolveGlobalLookupMedia(url);
-      if (request == null) {
-        return Uint8List(0);
-      }
-      final Uint8List? bytes = dicts.getMediaFile(
-        request.dictionary,
-        request.path,
-      );
-      return bytes ?? Uint8List(0);
+      request = resolveGlobalLookupMedia(url);
     } catch (_) {
       return Uint8List(0);
     }
+    if (request == null) return Uint8List(0);
+    // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
+    final Uint8List? bytes = await FushiDicts.mediaFile(
+      request.dictionary,
+      request.path,
+    );
+    return bytes ?? Uint8List(0);
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {

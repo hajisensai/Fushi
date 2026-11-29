@@ -1,0 +1,725 @@
+part of 'fushidicts.dart';
+
+// ── 词典引擎 isolate ─────────────────────────────────────────────────
+//
+// 原生句柄的唯一所有者。宿主（UI isolate / 服务端的 HTTP isolate）经 [FushiDicts]
+// 发命令过来，这里**严格按到达顺序**执行：
+//
+//   schedule(spec) ─▶ 只登记待装集合（不装）
+//   任何要用引擎内容的命令 ─▶ 先把待装的装完（[_EngineOwner._settle]），再执行
+//   hold / release / dispose ─▶ 销毁句柄；hold 期间不装载
+//
+// 状态（已装 / 待装的 spec、hold 计数、借用账本、原始结果缓存）只在这个 isolate 里；
+// 宿主拿到的是每次引擎变化后推过去的 [EngineSnapshot]。
+//
+// 跨 isolate 的消息由**发送方**拷贝，所以成品拷贝成本落在这里，宿主收到就是现成
+// 对象；媒体 / 语料字节走 [TransferableTypedData]。
+
+/// 引擎推给宿主的快照：这一刻引擎里装着什么。
+class EngineSnapshot {
+  const EngineSnapshot({
+    required this.serial,
+    required this.termDictionaryPaths,
+    required this.styles,
+    required this.dictionaryCount,
+  });
+
+  /// 没有装任何集合（从未装载 / 已销毁 / 映射已释放）。
+  static const EngineSnapshot empty = EngineSnapshot(
+    serial: 0,
+    termDictionaryPaths: <String>[],
+    styles: <String, String>{},
+    dictionaryCount: 0,
+  );
+
+  /// 引擎实例代次（[FushiDictsEngine.serial]）；0 = 没有引擎。集合的任何变化都换
+  /// 新代次——宿主按它让自己的派生缓存（分词结果）失效。
+  final int serial;
+
+  /// 按装载顺序装进来的释义词典目录。
+  final List<String> termDictionaryPaths;
+
+  /// 词典名 → 词典自带样式。
+  final Map<String, String> styles;
+
+  /// 四桶合计装了几本。
+  final int dictionaryCount;
+
+  /// 引擎里有没有装好的集合。
+  bool get isLoaded => serial != 0;
+}
+
+enum _Maintenance { redirectFlag, upgrade, tidy }
+
+/// 宿主发往引擎 isolate 的命令。
+sealed class _Cmd {
+  const _Cmd();
+}
+
+class _CmdConfigure extends _Cmd {
+  const _CmdConfigure({
+    required this.libraryPath,
+    required this.unionFilterCacheDirectory,
+    required this.transforms,
+  });
+  final String? libraryPath;
+  final String? unionFilterCacheDirectory;
+  final List<String> transforms;
+}
+
+class _CmdCatalog extends _Cmd {
+  const _CmdCatalog(this.localeTag, this.translations);
+  final String? localeTag;
+  final Map<String, String> translations;
+}
+
+class _CmdSchedule extends _Cmd {
+  const _CmdSchedule(this.spec);
+  final EngineLoadSpec spec;
+}
+
+class _CmdSettle extends _Cmd {
+  const _CmdSettle();
+}
+
+class _CmdLookup extends _Cmd {
+  const _CmdLookup(this.request);
+  final FushiLookupRequest request;
+}
+
+class _CmdTokenize extends _Cmd {
+  const _CmdTokenize(this.texts, this.withReadings, this.scanLength);
+  final List<String> texts;
+  final bool withReadings;
+  final int scanLength;
+}
+
+class _CmdMatchLengths extends _Cmd {
+  const _CmdMatchLengths(this.texts, this.scanLength);
+  final List<String> texts;
+  final int scanLength;
+}
+
+class _CmdFrequencies extends _Cmd {
+  const _CmdFrequencies(this.expressions);
+  final List<String> expressions;
+}
+
+class _CmdMedia extends _Cmd {
+  const _CmdMedia(this.requests);
+  final List<({String dictionary, String path})> requests;
+}
+
+class _CmdBorrowedJob extends _Cmd {
+  const _CmdBorrowedJob(this.job, this.scanLength);
+  final Object? Function(FushiCorpusTermsFn terms) job;
+  final int scanLength;
+}
+
+class _CmdMaintain extends _Cmd {
+  const _CmdMaintain(this.kind, this.dir);
+  final _Maintenance kind;
+  final String dir;
+}
+
+class _CmdHold extends _Cmd {
+  const _CmdHold();
+}
+
+class _CmdUnhold extends _Cmd {
+  const _CmdUnhold();
+}
+
+class _CmdRelease extends _Cmd {
+  const _CmdRelease();
+}
+
+class _CmdDispose extends _Cmd {
+  const _CmdDispose();
+}
+
+class _CmdAwaitBorrows extends _Cmd {
+  const _CmdAwaitBorrows();
+}
+
+class _CmdClearCache extends _Cmd {
+  const _CmdClearCache();
+}
+
+class _CmdStop extends _Cmd {
+  const _CmdStop();
+}
+
+/// 一条带编号的命令（[id] < 0 = 不要回信）。
+class _Envelope {
+  const _Envelope(this.id, this.command);
+  final int id;
+  final _Cmd command;
+}
+
+/// 引擎 isolate 的回信。
+class _Reply {
+  const _Reply({
+    required this.id,
+    this.value,
+    this.error,
+    this.stack,
+    required this.isolateName,
+  });
+  final int id;
+  final Object? value;
+  final String? error;
+  final String? stack;
+  final String isolateName;
+}
+
+/// 引擎变化后推给宿主的快照事件。
+class _SnapshotEvent {
+  const _SnapshotEvent(this.snapshot);
+  final EngineSnapshot snapshot;
+}
+
+/// 引擎 isolate 抛回来的错误（原样带着那边的错误文本与栈）。
+class FushiBackgroundLookupException implements Exception {
+  const FushiBackgroundLookupException(this.message, [this.remoteStack]);
+  final String message;
+  final String? remoteStack;
+
+  @override
+  String toString() => 'FushiBackgroundLookupException: $message';
+}
+
+// ── 引擎 isolate 内部 ────────────────────────────────────────────────
+
+/// 引擎 isolate 入口。
+void _dictEngineMain(SendPort host) {
+  final RawReceivePort inbox = RawReceivePort();
+  final _EngineOwner owner = _EngineOwner(host, inbox.close);
+  inbox.handler = (Object? message) {
+    if (message is _Envelope) owner.enqueue(message);
+  };
+  host.send(inbox.sendPort);
+}
+
+/// 引擎的全部状态与命令执行。只活在引擎 isolate 里。
+class _EngineOwner {
+  _EngineOwner(this._host, this._closeInbox);
+
+  final SendPort _host;
+  final void Function() _closeInbox;
+  final String _isolateName = Isolate.current.debugName ?? '';
+
+  FushiDictsEngine? _engine;
+
+  /// 已装实例据以建成的那份 spec（没有引擎时为 null）。
+  EngineLoadSpec? _applied;
+
+  /// 已登记但还没装的集合（null = 引擎与最后一次登记一致）。
+  EngineLoadSpec? _pending;
+
+  /// 进行中的「映射保持释放」作用域数（可嵌套）。大于 0 时不装载。
+  int _holds = 0;
+
+  String? _libraryPath;
+  String? _unionFilterCacheDirectory;
+  List<String> _transforms = const <String>[];
+
+  /// 借给后台作业的句柄引用与维护扫描（都映射着词典文件）。
+  final BackgroundBorrowLedger _borrows = BackgroundBorrowLedger();
+  final FushiLookupFfiCache _cache = FushiLookupFfiCache();
+
+  final Queue<_Envelope> _queue = Queue<_Envelope>();
+  bool _pumping = false;
+
+  void enqueue(_Envelope envelope) {
+    _queue.add(envelope);
+    if (!_pumping) unawaited(_pump());
+  }
+
+  /// 串行执行：上一条跑完（含它等待的借用归还）才取下一条。不占队列的只有借出去
+  /// 的后台作业与维护扫描本身——它们在各自的 isolate 里跑，回信另发。
+  Future<void> _pump() async {
+    _pumping = true;
+    try {
+      while (_queue.isNotEmpty) {
+        final _Envelope envelope = _queue.removeFirst();
+        try {
+          final Object? out = await _run(envelope.command);
+          if (out is _Deferred) {
+            unawaited(_replyLater(envelope.id, out.result));
+          } else {
+            _reply(envelope.id, out);
+          }
+        } catch (error, stack) {
+          _replyError(envelope.id, error, stack);
+        }
+      }
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  Future<void> _replyLater(int id, Future<Object?> result) async {
+    try {
+      _reply(id, await result);
+    } catch (error, stack) {
+      _replyError(id, error, stack);
+    }
+  }
+
+  void _reply(int id, Object? value) {
+    if (id < 0) return;
+    _host.send(_Reply(id: id, value: value, isolateName: _isolateName));
+  }
+
+  void _replyError(int id, Object error, StackTrace stack) {
+    if (id < 0) return;
+    _host.send(
+      _Reply(
+        id: id,
+        error: '$error',
+        stack: '$stack',
+        isolateName: _isolateName,
+      ),
+    );
+  }
+
+  void _publishSnapshot() => _host.send(_SnapshotEvent(_snapshot()));
+
+  EngineSnapshot _snapshot() {
+    final FushiDictsEngine? engine = _engine;
+    if (engine == null) return EngineSnapshot.empty;
+    return EngineSnapshot(
+      serial: engine.serial,
+      termDictionaryPaths: engine.termDictionaryPaths,
+      styles: <String, String>{
+        for (final FushiDictStyle s in engine.getStyles()) s.dictName: s.styles,
+      },
+      dictionaryCount: _applied?.dictionaryCount ?? 0,
+    );
+  }
+
+  /// 把待装的集合装进引擎（hold 期间不装）。新句柄装完才替换旧的；装载抛异常时
+  /// 待装的已经清掉（同一份坏数据不该把之后每条命令都变成一次全量装载尝试），旧
+  /// 引擎原样保留，异常交给触发这次装载的那条命令。
+  void _settle() {
+    final EngineLoadSpec? spec = _pending;
+    if (spec == null || _holds > 0) return;
+    _pending = null;
+    final FushiDictsEngine next = FushiDictsEngine.load(
+      spec,
+      transforms: _transforms,
+      unionFilterCacheDirectory: _unionFilterCacheDirectory,
+    );
+    _engine?.dispose();
+    _engine = next;
+    _applied = spec;
+    _publishSnapshot();
+  }
+
+  /// 销毁句柄并丢掉待装的：之后引擎不对应任何一份 spec，下一次 schedule 必登记。
+  void _drop() {
+    _pending = null;
+    _applied = null;
+    final FushiDictsEngine? engine = _engine;
+    if (engine == null) return;
+    engine.dispose();
+    _engine = null;
+    _publishSnapshot();
+  }
+
+  FutureOr<Object?> _run(_Cmd command) {
+    switch (command) {
+      case _CmdConfigure():
+        _libraryPath = command.libraryPath;
+        FushidictsFfiBindings.libraryPathOverride = command.libraryPath;
+        _unionFilterCacheDirectory = command.unionFilterCacheDirectory;
+        _transforms = command.transforms;
+        return null;
+      case _CmdCatalog(:final String? localeTag, :final translations):
+        // 弹窗 JSON 的变形标签在这里按界面语言翻译（BUG-2038 只在显示路径翻）。
+        if (localeTag == null) {
+          TransformDescriptionCatalog.clear();
+        } else {
+          TransformDescriptionCatalog.apply(
+            localeTag: localeTag,
+            translations: translations,
+          );
+        }
+        return null;
+      case _CmdSchedule(:final EngineLoadSpec spec):
+        final EngineLoadSpec? current =
+            _pending ?? (_engine == null ? null : _applied);
+        if (current == spec) return false;
+        _pending = spec;
+        return true;
+      case _CmdSettle():
+        _settle();
+        return _snapshot();
+      case _CmdLookup(:final FushiLookupRequest request):
+        _settle();
+        final FushiDictsEngine? engine = _engine;
+        if (engine == null) return null;
+        _cache.bindEngine(engine.serial);
+        return _computeLookupOutcome(
+          bindings: FushiDictsEngine._bindings!,
+          handle: engine._handle!,
+          request: request,
+          cache: _cache,
+        );
+      case _CmdTokenize():
+        _settle();
+        final FushiDictsEngine? engine = _engine;
+        if (engine == null) return null;
+        return <FushiTokenizedText?>[
+          for (final String text in command.texts)
+            engine.tokenize(
+              text,
+              scanLength: command.scanLength,
+              withReadings: command.withReadings,
+            ),
+        ];
+      case _CmdMatchLengths():
+        _settle();
+        final FushiDictsEngine? engine = _engine;
+        final Int32List out = Int32List(command.texts.length);
+        if (engine == null) return out;
+        for (int i = 0; i < out.length; i++) {
+          out[i] = engine.matchedLength(
+            command.texts[i],
+            scanLength: command.scanLength,
+          );
+        }
+        return out;
+      case _CmdFrequencies(:final List<String> expressions):
+        _settle();
+        final FushiDictsEngine? engine = _engine;
+        return <List<FushiTermResult>>[
+          for (final String expression in expressions)
+            engine?.queryFrequencies(expression) ?? const <FushiTermResult>[],
+        ];
+      case _CmdMedia(:final requests):
+        _settle();
+        final FushiDictsEngine? engine = _engine;
+        return <TransferableTypedData?>[
+          for (final ({String dictionary, String path}) r in requests)
+            _transferable(engine?.getMediaFile(r.dictionary, r.path)),
+        ];
+      case _CmdBorrowedJob():
+        _settle();
+        return _lend(command);
+      case _CmdMaintain():
+        // 作用域检查与登记账本之间没有 await：hold 到达时一定等得到这次扫描。
+        if (_holds > 0) return null;
+        final String? libraryPath = _libraryPath;
+        final String dir = command.dir;
+        final _Maintenance kind = command.kind;
+        return _Deferred(
+          _borrows.track<Object?>(
+            Isolate.run<Object?>(
+              () => _maintainIn(libraryPath, kind, dir),
+              debugName: kind == _Maintenance.redirectFlag
+                  ? kRedirectFlagIsolateName
+                  : kDictUpgradeIsolateName,
+            ),
+          ),
+        );
+      case _CmdHold():
+        _holds++;
+        _drop();
+        return _borrows.settled();
+      case _CmdUnhold():
+        if (_holds > 0) _holds--;
+        return null;
+      case _CmdRelease():
+        _drop();
+        return _borrows.settled();
+      case _CmdDispose():
+        _drop();
+        _cache.clear();
+        return _borrows.settled();
+      case _CmdAwaitBorrows():
+        return _borrows.settled();
+      case _CmdClearCache():
+        _cache.clear();
+        return null;
+      case _CmdStop():
+        _drop();
+        _closeInbox();
+        return _borrows.settled();
+    }
+  }
+
+  static TransferableTypedData? _transferable(Uint8List? bytes) =>
+      bytes == null ? null : TransferableTypedData.fromList(<Uint8List>[bytes]);
+
+  /// 借一个句柄引用给后台作业 isolate。retain / release 都在本 isolate 上做，作业
+  /// 是否真的跑完这里看得见；期间重载照常 dispose 旧实例，句柄等引用归还才销毁。
+  Object? _lend(_CmdBorrowedJob command) {
+    final int? address = _engine?.retainForJob();
+    if (address == null) return null;
+    final String? libraryPath = _libraryPath;
+    final int scanLength = command.scanLength;
+    final Object? Function(FushiCorpusTermsFn terms) job = command.job;
+    final Completer<void> returned = Completer<void>();
+    _borrows.track<void>(returned.future);
+    final Future<Object?> running =
+        Isolate.run<Object?>(
+          () => _runBorrowedJob(address, libraryPath, scanLength, job),
+          debugName: kCorpusIngestIsolateName,
+        ).whenComplete(() {
+          try {
+            FushiDictsEngine.releaseJob(address);
+          } finally {
+            returned.complete();
+          }
+        });
+    return _Deferred(running);
+  }
+}
+
+/// 一条命令的结果要等别的 isolate：回信另发，队列不等它。
+class _Deferred {
+  const _Deferred(this.result);
+  final Future<Object?> result;
+}
+
+Object? _runBorrowedJob(
+  int address,
+  String? libraryPath,
+  int scanLength,
+  Object? Function(FushiCorpusTermsFn terms) job,
+) {
+  FushidictsFfiBindings.libraryPathOverride = libraryPath;
+  return job(
+    (List<String> sentences) =>
+        FushiDictsEngine.corpusTermsAt(address, scanLength, sentences),
+  );
+}
+
+int _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
+  FushidictsFfiBindings.libraryPathOverride = libraryPath;
+  final Pointer<Utf8> p = dir.toNativeUtf8(allocator: calloc);
+  try {
+    return switch (kind) {
+      _Maintenance.redirectFlag => lookupEnsureRedirectFlag()!(p),
+      // allow_meta_rewrite = 1：纯 freq / pitch / ipa 词典顺带预解析记录。
+      _Maintenance.upgrade => lookupUpgradeDictionary()!(p, 1),
+      _Maintenance.tidy => lookupTidyDictionary()!(p),
+    };
+  } finally {
+    calloc.free(p);
+  }
+}
+
+// ── 宿主一侧：引擎 isolate 的客户端 ───────────────────────────────────
+
+/// 引擎 isolate 的宿主侧客户端（每个宿主 isolate 一个，惰性启动）。
+///
+/// 生命周期：
+/// * 第一条命令时 `Isolate.spawn`，之后常驻；启动后先送配置（库路径、过滤器缓存
+///   目录、变形表、变形标签译文）与要补发的 spec。
+/// * 回信端口只在有命令在等时 `keepIsolateAlive`，空闲时不拖住宿主 isolate 退出。
+/// * [shutdown]：未开始的查词作废，停掉 isolate（引擎随之销毁）。
+/// * 引擎 isolate 意外退出：在等的命令以错误结束，下一条命令重新拉起并补发 spec。
+/// * 热重启 / 进程退出：VM 连同引擎 isolate 一起收掉。
+class _EngineClient {
+  _EngineClient() {
+    _scheduler = LookupJobScheduler<FushiLookupRequest, FushiLookupOutcome?>(
+      run: (FushiLookupRequest job) async {
+        if (_closed) return const FushiLookupOutcome.dropped();
+        await FushiDicts._derivationSettled();
+        return request<FushiLookupOutcome?>(_CmdLookup(job));
+      },
+      onDropped: (FushiLookupRequest _) => const FushiLookupOutcome.dropped(),
+      laneOf: (FushiLookupRequest request) => request.supersedeLane,
+    );
+  }
+
+  static _EngineClient? _current;
+
+  static _EngineClient get instance => _current ??= _EngineClient();
+
+  static EngineSnapshot lastSnapshot = EngineSnapshot.empty;
+  static final StreamController<EngineSnapshot> _snapshots =
+      StreamController<EngineSnapshot>.broadcast();
+  static Stream<EngineSnapshot> get snapshots => _snapshots.stream;
+
+  /// 查词的排队规则留在宿主一侧（最新的先跑、同 lane 只留最新）：命令一旦进了引擎
+  /// 的队列就改不了主意。
+  late final LookupJobScheduler<FushiLookupRequest, FushiLookupOutcome?>
+  _scheduler;
+
+  RawReceivePort? _port;
+  SendPort? _worker;
+  Isolate? _isolate;
+  Completer<SendPort>? _starting;
+  int _nextId = 0;
+  int _sentCatalogRevision = -1;
+  bool _closed = false;
+  final Map<int, Completer<Object?>> _waiting = <int, Completer<Object?>>{};
+
+  Future<FushiLookupOutcome?> submitLookup(FushiLookupRequest request) =>
+      _scheduler.submit(request);
+
+  /// 配置变了：引擎 isolate 在跑就补送一份（没在跑的启动时自然会送）。
+  static void configChanged() {
+    final _EngineClient? client = _current;
+    final SendPort? worker = client?._worker;
+    if (client == null || worker == null) return;
+    worker.send(_Envelope(-1, client._config()));
+  }
+
+  static void postIfRunning(_Cmd command) =>
+      _current?._worker?.send(_Envelope(-1, command));
+
+  _CmdConfigure _config() => _CmdConfigure(
+    libraryPath: FushidictsFfiBindings.libraryPathOverride,
+    unionFilterCacheDirectory: FushiDicts._unionFilterCacheDirectory,
+    transforms: FushiDicts._cachedTransformJsons ?? const <String>[],
+  );
+
+  Future<T> request<T>(_Cmd command) async {
+    final SendPort worker = _worker ?? await _start();
+    final int revision = TransformDescriptionCatalog.revision;
+    if (revision != _sentCatalogRevision) {
+      // 同一端口的消息按序到达：译文表先于下面的命令。
+      worker.send(
+        _Envelope(
+          -1,
+          _CmdCatalog(
+            TransformDescriptionCatalog.localeTag,
+            TransformDescriptionCatalog.translations,
+          ),
+        ),
+      );
+      _sentCatalogRevision = revision;
+    }
+    final int id = _nextId++;
+    final Completer<Object?> reply = Completer<Object?>();
+    _waiting[id] = reply;
+    _port?.keepIsolateAlive = true;
+    worker.send(_Envelope(id, command));
+    return (await reply.future) as T;
+  }
+
+  Future<void> dispose() async {
+    await _scheduler.drain();
+    // 引擎 isolate 从没起过：没有句柄可销毁，不为销毁专门拉起它。
+    if (_worker == null && _starting == null) return;
+    await request<void>(const _CmdDispose());
+  }
+
+  static Future<void> shutdown() {
+    final _EngineClient? client = _current;
+    _current = null;
+    lastSnapshot = EngineSnapshot.empty;
+    return client?._shutdown() ?? Future<void>.value();
+  }
+
+  Future<void> _shutdown() async {
+    await _scheduler.drain();
+    _closed = true;
+    if (_worker != null) {
+      // 停止命令排在已发出的命令之后：等它回信，句柄已销毁、借用已归还。
+      try {
+        await request<void>(const _CmdStop());
+      } on FushiBackgroundLookupException {
+        // ignored: the engine isolate is already gone.
+      }
+    }
+    _isolate?.kill(priority: Isolate.beforeNextEvent);
+    _teardown();
+  }
+
+  void _teardown() {
+    _port?.close();
+    _port = null;
+    _worker = null;
+    _isolate = null;
+    _starting = null;
+  }
+
+  Future<SendPort> _start() {
+    final Completer<SendPort>? starting = _starting;
+    if (starting != null) return starting.future;
+    final Completer<SendPort> started = _starting = Completer<SendPort>();
+    final RawReceivePort port = _port = RawReceivePort(_onMessage);
+    port.keepIsolateAlive = true;
+    Isolate.spawn<SendPort>(
+      _dictEngineMain,
+      port.sendPort,
+      debugName: kDictEngineIsolateName,
+      onExit: port.sendPort,
+      onError: port.sendPort,
+      errorsAreFatal: true,
+    ).then(
+      (Isolate isolate) {
+        if (identical(_port, port)) _isolate = isolate;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!identical(_port, port)) return;
+        _teardown();
+        if (!started.isCompleted) started.completeError(error, stack);
+      },
+    );
+    return started.future;
+  }
+
+  void _onMessage(Object? message) {
+    if (message is SendPort) {
+      _worker = message;
+      message.send(_Envelope(-1, _config()));
+      final EngineLoadSpec? replay = FushiDicts._replaySpec;
+      if (replay != null) message.send(_Envelope(-1, _CmdSchedule(replay)));
+      final Completer<SendPort>? starting = _starting;
+      if (starting != null && !starting.isCompleted) starting.complete(message);
+      _updateKeepAlive();
+      return;
+    }
+    if (message is _SnapshotEvent) {
+      lastSnapshot = message.snapshot;
+      _snapshots.add(message.snapshot);
+      return;
+    }
+    if (message is _Reply) {
+      final Completer<Object?>? reply = _waiting.remove(message.id);
+      _updateKeepAlive();
+      if (reply == null) return;
+      debugLastEngineIsolate = message.isolateName;
+      final String? error = message.error;
+      if (error == null) {
+        reply.complete(message.value);
+      } else {
+        reply.completeError(
+          FushiBackgroundLookupException(error, message.stack),
+        );
+      }
+      return;
+    }
+    // onError（[错误文本, 栈]）或 onExit（null）：引擎 isolate 没了（句柄随进程内
+    // 的原生析构 / isolate 结束而不再被调用）。在等的命令以错误结束。
+    final String reason = message is List && message.isNotEmpty
+        ? '${message.first}'
+        : 'dictionary engine isolate exited';
+    final List<Completer<Object?>> orphans = _waiting.values.toList(
+      growable: false,
+    );
+    _waiting.clear();
+    final Completer<SendPort>? starting = _starting;
+    _teardown();
+    _sentCatalogRevision = -1;
+    lastSnapshot = EngineSnapshot.empty;
+    _snapshots.add(EngineSnapshot.empty);
+    if (starting != null && !starting.isCompleted) {
+      starting.completeError(FushiBackgroundLookupException(reason));
+    }
+    for (final Completer<Object?> orphan in orphans) {
+      orphan.completeError(FushiBackgroundLookupException(reason));
+    }
+  }
+
+  void _updateKeepAlive() {
+    _port?.keepIsolateAlive = _waiting.isNotEmpty;
+  }
+}

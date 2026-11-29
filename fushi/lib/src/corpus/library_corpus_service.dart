@@ -83,17 +83,17 @@ String corpusNormalizerSignature({
   ]);
 }
 
-/// 生产实现：借当前 [FushiDicts] 句柄给后台 isolate（借用协议见
-/// [FushiDicts.borrowForBackground]），后台里一次 FFI 处理一整批句子。
+/// 生产实现：词典引擎借句柄给后台作业 isolate（[FushiDicts.runWithCorpusTerms]），
+/// 作业里一次 FFI 处理一整批句子。
 class FushiDictsCorpusNormalizer implements CorpusNormalizer {
   const FushiDictsCorpusNormalizer();
 
   @override
   String? get signature {
-    // 有待办（词典集合刚变、还没装载）时不在这里触发同步装载——那会在 UI isolate 上一口气
-    // 装完全部词典；等 app 自己的异步装载结算后，签名轮询（[_signatureWatch]）再来。
-    if (!FushiDicts.isInitialized || FushiDicts.hasPendingDicts) return null;
-    final List<String> paths = FushiDicts.instance.termDictionaryPaths;
+    // 引擎最近一次装好的集合（快照）。刚改过词典集合、引擎还没装新集合时这里仍是旧
+    // 签名——索引与引擎实际装着的那套一致；下一条引擎命令把新集合装上后快照换代，
+    // 签名轮询（[_signatureWatch]）随即按新口径重建。这里不为对账主动触发装载。
+    final List<String> paths = FushiDicts.snapshot.termDictionaryPaths;
     if (paths.isEmpty) return null;
     return corpusNormalizerSignature(
       dictionaries: <({String path, int modifiedMs})>[
@@ -113,26 +113,8 @@ class FushiDictsCorpusNormalizer implements CorpusNormalizer {
   }
 
   @override
-  Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) {
-    if (!FushiDicts.isInitialized || FushiDicts.hasPendingDicts) {
-      return Future<T?>.value();
-    }
-    // 扫描窗口在本 isolate 上取：读偏好的装配点是 isolate 局部的，后台读不到。
-    final int scanLength = FushiDicts.scanLength;
-    return FushiDicts.instance.borrowForBackground<T>(
-      (int address, String? libraryPath) => Isolate.run<T>(
-        () => job(
-          (List<String> sentences) => FushiDicts.corpusTermsBorrowed(
-            address,
-            libraryPath,
-            scanLength,
-            sentences,
-          ),
-        ),
-        debugName: 'fushi-corpus-ingest',
-      ),
-    );
-  }
+  Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) =>
+      FushiDicts.runWithCorpusTerms<T>(job);
 }
 
 /// 曲库「歌词命中」的本机语料库编排（native/fushi_corpus）：打开语料库、按歌词表增量喂入、

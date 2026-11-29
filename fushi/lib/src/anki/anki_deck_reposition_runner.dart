@@ -118,25 +118,29 @@ class AnkiRepositionCancelled implements Exception {
   const AnkiRepositionCancelled();
 }
 
-/// 生产用的词典集合签名：装载的释义词典目录（按装载顺序）。换了词典，缓存的词频序就作废。
-String defaultAnkiFrequencySignature() {
-  if (!FushiDicts.isInitialized || FushiDicts.hasPendingDicts) return '';
-  return FushiDicts.instance.termDictionaryPaths.join('\n');
-}
+/// 一批词形的词频查询：返回与入参等长的列表。生产实现是一条引擎命令
+/// （[FushiDicts.queryFrequencies]），几千张卡一次过，不逐张过 isolate 边界。
+typedef AnkiFrequencyBatchLookup =
+    Future<List<List<FushiTermResult>>> Function(List<String> expressions);
 
-/// 生产用的引擎查询：引擎没装载时返回空（当作没有词频，而不是崩）。只取词频
+/// 生产用的词典集合签名：引擎**跟上最新排期后**装着的释义词典目录（按装载顺序）。
+/// 换了词典，缓存的词频序就作废；一本都没装时为空串（此时查不到不缓存）。
+Future<String> defaultAnkiFrequencySignature() async =>
+    (await FushiDicts.loadPendingAsync()).termDictionaryPaths.join('\n');
+
+/// 生产用的引擎查询：引擎里没有词典时每项为空（当作没有词频，而不是崩）。只取词频
 /// （[FushiDicts.queryFrequencies]）：重排只读 reading 与 frequencies，不让引擎为每张卡
 /// 解压一遍全部词典的释义。
-List<FushiTermResult> defaultAnkiFrequencyLookup(String expression) {
-  if (!FushiDicts.isInitialized) return const <FushiTermResult>[];
-  return FushiDicts.instance.queryFrequencies(expression);
-}
+Future<List<List<FushiTermResult>>> defaultAnkiFrequencyLookup(
+  List<String> expressions,
+) => FushiDicts.queryFrequencies(expressions);
 
 class AnkiDeckRepositionRunner {
   AnkiDeckRepositionRunner(
     this._repository, {
-    AnkiFrequencyLookup lookup = defaultAnkiFrequencyLookup,
-    String Function() frequencySignature = defaultAnkiFrequencySignature,
+    AnkiFrequencyBatchLookup lookup = defaultAnkiFrequencyLookup,
+    Future<String> Function() frequencySignature =
+        defaultAnkiFrequencySignature,
     Future<Directory> Function()? snapshotDirectory,
     String snapshotFolder = kAnkiSnapshotFolder,
   }) : _lookup = lookup,
@@ -153,8 +157,8 @@ class AnkiDeckRepositionRunner {
   static const String kSrsSnapshotFolder = 'srs_reposition';
 
   final BaseAnkiRepository _repository;
-  final AnkiFrequencyLookup _lookup;
-  final String Function() _frequencySignature;
+  final AnkiFrequencyBatchLookup _lookup;
+  final Future<String> Function() _frequencySignature;
   final Future<Directory> Function() _snapshotDirectory;
 
   /// 每处理这么多张卡报一次进度。
@@ -208,9 +212,13 @@ class AnkiDeckRepositionRunner {
       return byDue != 0 ? byDue : a.cardId.compareTo(b.cardId);
     });
 
+    // 词典来源：这一轮要查的词形先用一条引擎命令查完（[_prefetchFrequencies]），
+    // 下面逐卡算 rank 时只读这张表。
+    Map<String, List<FushiTermResult>> frequencies =
+        const <String, List<FushiTermResult>>{};
     if (options.source == AnkiRepositionSource.dictionaries) {
       final String key = <Object?>[
-        _frequencySignature(),
+        await _frequencySignature(),
         (options.dictionaries.toList()..sort()).join('\u0001'),
         options.aggregate.name,
       ].join('\u0000');
@@ -218,6 +226,8 @@ class AnkiDeckRepositionRunner {
         _dictionaryRanks.clear();
         _dictionaryRanksKey = key;
       }
+      frequencies = await _prefetchFrequencies(cards, settings);
+      if (shouldCancel?.call() ?? false) throw const AnkiRepositionCancelled();
     }
     final Stopwatch slice = Stopwatch()..start();
     final Map<int, AnkiRepositionCard> byNote = <int, AnkiRepositionCard>{};
@@ -247,7 +257,7 @@ class AnkiDeckRepositionRunner {
         final AnkiRepositionCard entry = AnkiRepositionCard(
           card: card,
           expression: _plain(card.fields, roles.expression),
-          rank: _rankFor(card, roles, options),
+          rank: _rankFor(card, roles, options, frequencies),
         );
         byNote[card.noteId] = entry;
         ranked.add(entry);
@@ -263,7 +273,7 @@ class AnkiDeckRepositionRunner {
           ),
         );
       }
-      // 进度点也让出一次：进度条要能画出来、取消按钮要能点到（同步查词再快也一样）。
+      // 进度点也让出一次：进度条要能画出来、取消按钮要能点到。
       if (checkpoint || slice.elapsed >= kYieldBudget) {
         await Future<void>.delayed(Duration.zero);
         slice.reset();
@@ -287,10 +297,42 @@ class AnkiDeckRepositionRunner {
     );
   }
 
+  /// 这一轮还没有缓存 rank 的词形，一次查完：词形 → 引擎词条。
+  Future<Map<String, List<FushiTermResult>>> _prefetchFrequencies(
+    List<AnkiCardInfo> cards,
+    AnkiSettings settings,
+  ) async {
+    final Map<String, AnkiNoteFieldRoles> rolesByModel =
+        <String, AnkiNoteFieldRoles>{};
+    final Set<String> wanted = <String>{};
+    for (final AnkiCardInfo card in cards) {
+      final AnkiNoteFieldRoles roles = rolesByModel.putIfAbsent(
+        card.modelName,
+        () => resolveNoteFieldRoles(
+          modelName: card.modelName,
+          fieldNames: card.fields.keys,
+          settings: settings,
+        ),
+      );
+      final String expression = _plain(card.fields, roles.expression);
+      if (expression.isEmpty) continue;
+      final String reading = _plain(card.fields, roles.reading);
+      if (_dictionaryRanks.containsKey('$expression\u0000$reading')) continue;
+      wanted.add(expression);
+    }
+    if (wanted.isEmpty) return const <String, List<FushiTermResult>>{};
+    final List<String> expressions = wanted.toList(growable: false);
+    final List<List<FushiTermResult>> results = await _lookup(expressions);
+    return <String, List<FushiTermResult>>{
+      for (int i = 0; i < expressions.length; i++) expressions[i]: results[i],
+    };
+  }
+
   int? _rankFor(
     AnkiCardInfo card,
     AnkiNoteFieldRoles roles,
     AnkiRepositionRankOptions options,
+    Map<String, List<FushiTermResult>> frequencies,
   ) {
     switch (options.source) {
       case AnkiRepositionSource.field:
@@ -306,7 +348,7 @@ class AnkiDeckRepositionRunner {
           expression: expression,
           reading: reading,
           options: options,
-          lookup: _lookup,
+          lookup: (String e) => frequencies[e] ?? const <FushiTermResult>[],
         );
         // 词典还没装载好时查不到不代表没有词频：不缓存，下次再查。
         if (_dictionaryRanksKey?.startsWith('\u0000') != true) {

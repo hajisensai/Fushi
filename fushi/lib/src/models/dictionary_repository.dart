@@ -1676,7 +1676,7 @@ class DictionaryRepository {
     _resultsCacheEpoch++;
     _dictionarySearchCache.clear();
     _popupSearchCache.clear();
-    // 原始引擎结果缓存住在后台查词 isolate 里，已按引擎实例代次失效；这里对称地
+    // 原始引擎结果缓存住在词典引擎 isolate 里，已按引擎实例代次失效；这里对称地
     // 一并清掉，不让「清查词缓存」只清了一半。
     FushiDicts.clearBackgroundLookupCache();
   }

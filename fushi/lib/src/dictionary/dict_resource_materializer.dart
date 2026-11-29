@@ -39,6 +39,12 @@ import 'dart:isolate';
 /// 本次启动少装几本词典，不是错误。
 const Duration kDictResourceMaterializeBudget = Duration(seconds: 8);
 
+/// 一次引擎装载 spec 派生（目录 exists + 物化探测 + 内容版本 stat）的总预算：物化
+/// 预算之外再给目录 exists / stat 留 4 秒，与启动 IO 看门狗同长。派生链与「查词先等
+/// 派生」都排在它后面，所以它必须有界——超出就以「维持原 spec」落定
+/// （`AppModel._scheduleDictPathsAsync`）。
+const Duration kEngineSpecDerivationBudget = Duration(seconds: 12);
+
 /// [materializeDictResources] 的结果。三个集合互不重叠，并集恰好等于输入目录集。
 class DictResourceMaterializeResult {
   const DictResourceMaterializeResult({

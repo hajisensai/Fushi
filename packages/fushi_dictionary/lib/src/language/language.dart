@@ -3,8 +3,6 @@
 /// 依赖 material 的 `Language` 抽象类在 `language_base.dart`。
 library;
 
-import 'dart:math';
-
 import '../engine/fushidicts_models.dart';
 import 'transform_description_i18n.dart';
 
@@ -152,42 +150,4 @@ String resolvedLookupReading(
 ) {
   if (r.term.reading.isNotEmpty) return r.term.reading;
   return soleReadings[r.term.expression] ?? '';
-}
-
-/// `Language.wordFromIndex` 的长文本截窗：以 [index] 为中心、左右各取至多
-/// [maxDistance] 个字符拼出新文本，并给出原 [index] 在新文本里的位置（取不到为 -1）。
-/// 原样抽自 `wordFromIndex`，让这段码点遍历留在本（零 Flutter）文件里。
-({String text, int index}) windowTextAroundIndex({
-  required String text,
-  required int index,
-  required int maxDistance,
-}) {
-  List<int> originalIndexTape = [];
-  List<int> indexTape = [];
-
-  int rangeStart = max(0, index - maxDistance);
-  int rangeEnd = min(text.length - 1, index + maxDistance + 1);
-
-  for (int i = 0; i < text.length; i++) {
-    originalIndexTape.add(i);
-  }
-
-  StringBuffer buffer = StringBuffer();
-  int newIndex = -1;
-
-  for (int i = 0; i < text.runes.length; i++) {
-    if (i >= rangeStart && i < rangeEnd) {
-      final String character = String.fromCharCode(text.runes.elementAt(i));
-      buffer.write(character);
-
-      indexTape.add(i);
-      if (index == i) {
-        newIndex = indexTape.indexOf(i);
-      }
-    }
-  }
-
-  final String newText = buffer.toString();
-
-  return (text: newText, index: newIndex);
 }

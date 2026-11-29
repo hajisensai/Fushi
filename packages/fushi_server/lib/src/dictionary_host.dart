@@ -107,8 +107,9 @@ class ServerDictionaryHost {
     FushiDicts.nativeLibraryPath = _libraryPath;
     FushiDicts.unionFilterCacheDirectory = indexCacheDirectory?.path;
     try {
-      // 空引擎探一次原生库：dlopen / 符号缺失在这里暴露，而不是在第一次查词时。
-      FushiDicts.initializeTyped();
+      // 探一次原生库（不需要句柄的导出）：dlopen / 符号缺失在这里暴露，而不是在
+      // 第一次查词时。词典引擎本身在它自己的 isolate 里，由下面的 refresh 装载。
+      FushiDicts.probeDictContent(dictionaryResourceRoot.path);
     } on ArgumentError catch (e, st) {
       Error.throwWithStackTrace(
         ServerDictionaryEngineLoadError(_libraryPath, e),
@@ -252,16 +253,18 @@ class ServerDictionaryHost {
     final List<String> stamps = await Future.wait(<Future<String>>[
       for (final String dir in loaded) engineContentStampOf(dir),
     ]);
-    FushiDicts.schedule(
-      EngineLoadSpec(
-        termPaths: b.term,
-        freqPaths: b.freq,
-        pitchPaths: b.pitch,
-        kanjiPaths: b.kanji,
-        termLanguages: termDictLanguagesOf(entries),
-        contentStamps: <String, String>{
-          for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
-        },
+    unawaited(
+      FushiDicts.schedule(
+        EngineLoadSpec(
+          termPaths: b.term,
+          freqPaths: b.freq,
+          pitchPaths: b.pitch,
+          kanjiPaths: b.kanji,
+          termLanguages: termDictLanguagesOf(entries),
+          contentStamps: <String, String>{
+            for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
+          },
+        ),
       ),
     );
     await FushiDicts.loadPendingAsync();
@@ -344,16 +347,14 @@ class ServerDictionaryHost {
   }
 
   /// 词典名 → 词典自带 CSS，给 `/api/lookup/dictionary/styles`（对端弹窗渲染本机结果）。
-  Map<String, String> styles() {
-    if (!FushiDicts.isInitialized) return const <String, String>{};
-    return FushiDicts.dictionaryStyles;
-  }
+  Map<String, String> styles() => FushiDicts.dictionaryStyles;
 
   /// 词典媒体字节（外字 / 音调图），给 `/api/media/dictionary` 与制卡落缓存。
-  Uint8List? mediaFile(String dictionary, String path) {
-    if (!FushiDicts.isInitialized) return null;
-    return FushiDicts.instance.getMediaFile(dictionary, path);
-  }
+  ///
+  /// 一条词典引擎命令：字节在引擎 isolate 里读出来再传回，HTTP isolate 上不做词典
+  /// FFI（大媒体文件的读取不再卡住其它请求）。
+  Future<Uint8List?> mediaFile(String dictionary, String path) =>
+      FushiDicts.mediaFile(dictionary, path);
 
   /// 制卡前把载荷里登记的词典媒体（`[{dictionary, path}]` JSON 串）落进 Anki 媒体
   /// 缓存，制卡渲染从那里读字节（与 app 的 `writeDictionaryMediaCache` 同一约定）。
@@ -373,6 +374,9 @@ class ServerDictionaryHost {
     if (decoded is! List || decoded.isEmpty) return;
     final Directory dir = Directory(ankiDictionaryMediaCacheDirPath());
     if (!dir.existsSync()) dir.createSync(recursive: true);
+    final List<({String dictionary, String path})> wanted =
+        <({String dictionary, String path})>[];
+    final List<File> targets = <File>[];
     for (final Object? raw in decoded) {
       if (raw is! Map) continue;
       final String dict = raw['dictionary']?.toString() ?? '';
@@ -382,7 +386,16 @@ class ServerDictionaryHost {
         p.join(dir.path, ankiDictionaryMediaCacheFilename(dict, path)),
       );
       if (file.existsSync()) continue;
-      final Uint8List? bytes = mediaFile(dict, path);
+      wanted.add((dictionary: dict, path: path));
+      targets.add(file);
+    }
+    // 一条引擎命令取整批字节。
+    final List<Uint8List?> loaded = await FushiDicts.mediaFiles(wanted);
+    for (int i = 0; i < wanted.length; i++) {
+      final String dict = wanted[i].dictionary;
+      final String path = wanted[i].path;
+      final File file = targets[i];
+      final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) {
         engineLog.logDiagnostic(
           'ServerDictionaryHost.media',

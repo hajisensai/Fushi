@@ -579,7 +579,7 @@ class FushiSyncServer {
     String? deviceName,
     DateTime Function()? now,
     PrefStore? prefs,
-    Uint8List? Function(String dictionary, String path)?
+    FutureOr<Uint8List?> Function(String dictionary, String path)?
     dictionaryMediaProvider,
     Map<String, String> Function()? dictionaryStylesProvider,
     FushiRemoteGameStreamService? gameStreamService,
@@ -686,7 +686,10 @@ class FushiSyncServer {
   /// Injected rather than depending on the FushiDicts singleton directly, so
   /// the server has no compile-time coupling to the dictionary engine and
   /// stays unit-testable. Returns null -> the media endpoint answers 404.
-  final Uint8List? Function(String dictionary, String path)?
+  ///
+  /// 可以异步：宿主的词典引擎在它自己的 isolate 里，媒体字节是一条命令的回信，
+  /// HTTP isolate 上不做词典 FFI。
+  final FutureOr<Uint8List?> Function(String dictionary, String path)?
   _dictionaryMediaProvider;
 
   /// 词典名 → 该词典自带的 CSS（与 app 内弹窗 `window.dictionaryStyles` 同源）。查词
