@@ -266,9 +266,13 @@ void main() {
       final String src = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int start = src.indexOf('() => LocalLibraryHostService(');
+      // 宿主依赖在 AppLibraryHost 的 `LibraryHostDependencies(...)` 里给（库服务由 build 拿这一份装），
+      // 钩子表与库服务读的是同一份。
+      final int start = src.indexOf('dependencies: LibraryHostDependencies(');
       expect(start, isNonNegative);
-      final String ctor = src.substring(start, start + 1600);
+      final int end = src.indexOf('build: (LibraryHostDependencies', start);
+      expect(end, greaterThan(start));
+      final String ctor = src.substring(start, end);
       expect(
         ctor,
         contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),
