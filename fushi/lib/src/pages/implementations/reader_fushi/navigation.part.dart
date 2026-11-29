@@ -788,7 +788,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // navigation target). Internal book links jump within the reader; genuine
   // external schemes go to the OS handler; an unresolved fushi.local link stays
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
-  Future<void> _handleInternalLinkUrl(String url) async {
+  // BUG-5635: [mayOpenExternal] is true only for a verified user activation (a
+  // trusted link click through the capability gate, or a main-frame navigation
+  // the platform reported with hasGesture == true); otherwise only the in-book
+  // jump happens.
+  Future<void> _handleInternalLinkUrl(
+    String url, {
+    required bool mayOpenExternal,
+  }) async {
     if (url.isEmpty) return;
     final ({int chapterIndex, String? fragment})? link = _book
         ?.resolveInternalLink(url);
@@ -805,6 +812,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
     // HBK-AUDIT-038: route genuine external schemes (http/https/mailto/tel on a
     // foreign host) to the OS; _openExternalUrl no-ops for our own virtual host.
+    if (!mayOpenExternal) return;
     await _openExternalUrl(url);
   }
 
@@ -1143,9 +1151,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         );
     // 键桥：按注册表当前绑定导出（改键即时跟随），外加与正文逐字同款的裸 Space 桥
     // （`onSpaceKey`，经 resolveReaderSpaceOverride 分流有声书播放/暂停 vs 翻页）。
-    // 两座桥各自裹 IIFE + 幂等安装守卫，同一 document 共存互不覆盖。
+    // BUG-5635：快捷键桥在文档起始装的网关闭包里（秘密 handler 名、只认 trusted keydown），
+    // 这里只把 token 表交给它；Space 桥仍是独立 IIFE，同一 document 共存互不覆盖。
     final String keyBridgeScript =
-        '${webViewKeyBridgeScript(handlerName: 'onSpreadKey', keys: spreadKeyBridgeTokens(appModel.shortcutRegistry))}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '])}';
+        '${readerSpreadBridgeKeysScript(spreadKeyBridgeTokens(appModel.shortcutRegistry))}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '])}';
 
     final String html = buildSpreadPageHtml(
       // 调用方 [_navigateToSpread] 已在 [_beginNavigation] 里递增代际。

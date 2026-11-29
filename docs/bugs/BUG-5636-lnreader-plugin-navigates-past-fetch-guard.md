@@ -1,0 +1,8 @@
+## BUG-5636 · LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截
+- **报告**：2026-11-29（不可信内容 WebView 审查）
+- **真实性**：✅ 真 bug。LNReader 插件是任意第三方 JS，跑在无头 WebView 的宿主页里；网络本应只经取数桥（代理装配 + 本机地址拦截）。根因（修复前行号）：
+  - `fushi/lib/src/media/novel/online/lnreader_runtime.dart:23-24` CSP 只有 `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'`：`default-src` 只管抓取类请求，表单提交（`form-action`）与 `<base>`（`base-uri`）不回落到它——插件 `form.submit()` 能把 POST 直接打到 `http://127.0.0.1:…`（真实 Chrome 跑手复现：旧 CSP 下本机服务收到 POST）；
+  - `:210-230` 无头 WebView 没开 `useShouldOverrideUrlLoading`、没有 `onCreateWindow`：顶层导航 CSP 根本管不了（`navigate-to` 没有浏览器实现），插件 `location = 'http://127.0.0.1:…'` 直接对本机服务发 GET，也能把宿主页换成一份没有 CSP、却仍挂着 `fushiLnFetch` / `fushiLnStorage` 桥的文档。
+- **[x] ① 已修复** — `lnReaderHostCsp` 加 `form-action 'none'; base-uri 'none'`；宿主页抽成 `lnReaderHostHtml` 常量（运行时与测试用同一份）；`useShouldOverrideUrlLoading: true` + 纯函数 `lnReaderHostNavigationPolicy`：宿主页第一次 `onLoadStop`（之后插件代码才进来）之前放行它自己的加载，之后一切导航（主框架 / 子框架 / `window.open` 退化成的同窗导航）都 `CANCEL`；`onCreateWindow` 经 `declineWebViewNewWindow` 应答（BUG-5639）（不开窗）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/novel/lnreader_host_isolation_test.dart`：真实 Chrome 跑手 `lnreader_host_csp_harness.mjs` 载入生产宿主页，跑插件能做的 11 种出网（`form.submit()` POST、`requestSubmit()`、`<base>` + 相对表单、fetch、XHR、sendBeacon、WebSocket、EventSource、图片、iframe、blob worker），本机「服务」一个请求都收不到；旧 CSP 下表单 POST 打到（非空测）；顶层 `location =` 在 CSP 下仍会打到（钉住为什么必须由宿主取消导航）。另有导航判据单测与运行时接线守卫（开了拦截、接了判据、`onLoadStop` 先置位、`onCreateWindow` 经 `declineWebViewNewWindow`（BUG-5639））。
+- **备注**：本机没有 Google Chrome（本地 skip，CI 上照跑），本机用 Edge（`CHROME_PATH`）跑过跑手（13 项全过）。各端无头 WebView 上 `shouldOverrideUrlLoading` 的实际上报未实机验证：Android `loadDataWithBaseURL` 与 Windows `NavigateToString` 的首个加载本来就不上报，iOS 会上报（判据在 `onLoadStop` 之前放行）。

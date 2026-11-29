@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// 插件执行失败（插件自己抛的异常 / 宿主找不到插件 / 网络失败），消息原样来自 JS。
 class LnReaderPluginException implements Exception {
@@ -20,8 +21,29 @@ class LnReaderPluginException implements Exception {
 }
 
 /// 宿主页的内容安全策略：除脚本（inline + eval）外一律 `none`。
+///
+/// `default-src` 只管抓取类请求；表单提交与 `<base>` 不归它管，所以 `form-action` /
+/// `base-uri` 单独封死（BUG-5636：插件 `form.submit()` 能把 POST 直接打到本机地址，绕过取数桥的
+/// 本机地址拦截）。顶层导航 CSP 管不了（`navigate-to` 没有浏览器实现），由
+/// [lnReaderHostNavigationPolicy] 在宿主页加载完后一律取消。
 const String lnReaderHostCsp =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'";
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; "
+    "form-action 'none'; base-uri 'none'";
+
+/// 宿主页（`initialData`）：只有一条 CSP meta，宿主与插件脚本都由 Dart 注入。
+const String lnReaderHostHtml =
+    '<!doctype html><html><head><meta charset="utf-8">'
+    '<meta http-equiv="Content-Security-Policy" content="$lnReaderHostCsp">'
+    '</head><body></body></html>';
+
+/// 宿主 WebView 的导航判据（BUG-5636）：宿主页（`initialData`）加载完之前放行（那就是它自己），
+/// 之后的一切导航——插件 `location = …` / `form.submit()` / `window.open` / iframe——都取消：插件
+/// 网络只许经取数桥，也不许把宿主页换成一份没有 CSP、却仍挂着桥的文档。
+NavigationActionPolicy lnReaderHostNavigationPolicy({
+  required bool hostDocumentLoaded,
+}) => hostDocumentLoaded
+    ? NavigationActionPolicy.CANCEL
+    : NavigationActionPolicy.ALLOW;
 
 /// 装载插件所需的源码与持久化存储快照。
 typedef LnReaderPluginSource = ({String code, Map<String, Object?> storage});
@@ -206,6 +228,8 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
     }
     final Completer<InAppWebViewController> loaded =
         Completer<InAppWebViewController>();
+    // 宿主页第一次 onLoadStop 之后插件代码才会进来；从这一刻起不再放行任何导航。
+    bool hostDocumentLoaded = false;
     _death = Completer<void>();
     final HeadlessInAppWebView webView = HeadlessInAppWebView(
       initialData: InAppWebViewInitialData(
@@ -214,10 +238,7 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
         // WebView 原生网络打本机服务（审查 B1）。宿主与插件脚本由 Dart 注入、插件
         // 经 `new Function` 执行，所以只放行 inline + eval；DOMParser 产出的文档
         // 是惰性的，不受影响。
-        data:
-            '<!doctype html><html><head><meta charset="utf-8">'
-            '<meta http-equiv="Content-Security-Policy" content="$lnReaderHostCsp">'
-            '</head><body></body></html>',
+        data: lnReaderHostHtml,
         mimeType: 'text/html',
         encoding: 'utf-8',
         baseUrl: WebUri('https://fushi.local/lnreader/'),
@@ -227,7 +248,17 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
         // 宿主页不加载任何外部资源；插件网络全部经桥。
         blockNetworkImage: true,
         disableContextMenu: true,
+        // BUG-5636：导航不归 CSP 管，交 shouldOverrideUrlLoading 取消。
+        useShouldOverrideUrlLoading: true,
       ),
+      shouldOverrideUrlLoading:
+          (InAppWebViewController _, NavigationAction _) async =>
+              lnReaderHostNavigationPolicy(
+                hostDocumentLoaded: hostDocumentLoaded,
+              ),
+      // 插件 window.open 不开任何窗口（[declineWebViewNewWindow]，BUG-5639）。
+      onCreateWindow: (InAppWebViewController c, CreateWindowAction a) =>
+          declineWebViewNewWindow(c, a),
       onWebViewCreated: (InAppWebViewController controller) {
         controller.addJavaScriptHandler(
           handlerName: 'fushiLnFetch',
@@ -255,6 +286,7 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
         );
       },
       onLoadStop: (InAppWebViewController controller, WebUri? url) async {
+        hostDocumentLoaded = true;
         if (loaded.isCompleted) return;
         try {
           await controller.evaluateJavascript(source: libs);

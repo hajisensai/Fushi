@@ -179,6 +179,7 @@ import 'package:fushi/src/reader/reader_lyrics_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/image_reveal_key.dart';
+import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi/src/reader/reader_exit_flush.dart';
 import 'package:fushi/src/reader/lyrics_position_jump.dart';
@@ -228,7 +229,9 @@ import 'package:fushi/src/reader/reader_top_progress.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/webview/parked_webview_slot.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
@@ -2290,6 +2293,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   int? _selectionActionSectionIndex;
   bool _restoreInFlight = false;
   bool _isNavigatingToChapter = false;
+
+  /// 正文 WebView 的秘密 handler 能力（BUG-5635）：书内链接与 spread 键盘桥只按
+  /// [WebViewBridgeCapability.handlerName] 注册，网关脚本由 `initialUserScripts` 在文档起始装。
+  /// 本页 State 一份：渲染进程死后换 key 重建 WebView 时沿用同一秘密，handler 随新控制器重注册。
+  final WebViewBridgeCapability _readerBridge = WebViewBridgeCapability();
   // TODO-1037：跨章推进经过的「纯图片章逐个停留」序列在途时为真，防重入跨章导航。
   bool _imageChapterPauseInFlight = false;
   // 音频跨章驱动的到达章（-1 = 无）：落地后第一次真实 cue 高亮把文档开头当作上一句

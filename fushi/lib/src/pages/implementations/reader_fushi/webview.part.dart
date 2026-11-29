@@ -1600,24 +1600,10 @@ install: function(C) {
     }
   }
   // BUG-117: intercept internal <a> link clicks in JS and route them through
-  // Dart's paginated navigation. shouldOverrideUrlLoading does NOT fire for
-  // clicks on the flutter_inappwebview_windows fork, so relying on it let link
-  // clicks navigate the WebView natively (bypassing pagination → stale chapter
-  // → broken page). Capturing the click here + preventDefault works on every
-  // platform; a.href is the browser-resolved absolute URL. Selection/tap
-  // gestures already skip <a> (selectText bails), so there is no conflict.
-  document.addEventListener('click', function(e) {
-    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a) return;
-    var href = a.getAttribute('href');
-    if (!href || href.charAt(0) === ' ') return;
-    var lower = href.toLowerCase();
-    if (lower.indexOf('javascript:') === 0) return;
-    e.preventDefault();
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('onInternalLink', a.href);
-    }
-  }, true);
+  // Dart's paginated navigation (shouldOverrideUrlLoading did not fire for clicks
+  // on the Windows fork). BUG-5635: only trusted clicks reach the host, through the
+  // capability gate (secret handler name; external links need a user activation).
+${readerLinkInterceptorJs(readerHost: ReaderFushiSource.kHost)}
   document.addEventListener('touchstart', function(e) {
     var t = e.touches[0];
     imageLongPressConsumed = false;
@@ -2367,6 +2353,15 @@ updateLive: function(patch) {
               ],
             ),
       initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
+        // BUG-5635：网关闭包必须最先跑（抓好原语、在 window 捕获阶段最先听到输入），只经
+        // 用户脚本下发——写进章节 HTML 的话书内脚本 fetch(location.href) 就能读回秘密。
+        UserScript(
+          source: readerCapabilityScript(
+            _readerBridge,
+            chapterUrlPrefix: ReaderFushiSource.epubUrl(''),
+          ),
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
         UserScript(
           source:
               'window.onerror=function(m,s,l,c,e){console.error("__FUSHI_JS_ERROR__ "+m+" at "+s+":"+l+":"+c);return false;};',
@@ -2663,10 +2658,17 @@ updateLive: function(patch) {
         // platform — including the Windows fork, whose shouldOverrideUrlLoading
         // never fires for clicks.
         controller.addJavaScriptHandler(
-          handlerName: 'onInternalLink',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            await _handleInternalLinkUrl(args[0] as String);
+          // BUG-5635：只按秘密名字注册，书内脚本按公开名直接调这个 handler
+          // 什么也不发生；网关转来的 kind 决定能不能拉起外部应用。
+          handlerName: _readerBridge.handlerName(kReaderLinkHandler),
+          callback: (List<dynamic> args) async {
+            final ({String href, bool mayOpenExternal})? link =
+                readerLinkFromBridge(args);
+            if (link == null) return;
+            await _handleInternalLinkUrl(
+              link.href,
+              mayOpenExternal: link.mayOpenExternal,
+            );
           },
         );
 
@@ -2782,10 +2784,13 @@ updateLive: function(patch) {
         // 试（页面专属 scope 在前、兜底 scope 在后）。硬编码单 scope 时，往动作集
         // 里加任何非 reader scope 的动作都会静默失效：token 进了 JS 表、按下也回传
         // 到这里，但解析不到动作就早退，桥形同虚设。
+        //
+        // BUG-5635：键盘桥在网关闭包里（只认 trusted keydown、键值用原生 getter 读），只按秘密
+        // 名字注册；且只在 spread 文档在台时才认——书内脚本只跑在章节文档里。
         controller.addJavaScriptHandler(
-          handlerName: 'onSpreadKey',
+          handlerName: _readerBridge.handlerName(kReaderSpreadKeyHandler),
           callback: (List<dynamic> args) {
-            if (args.isEmpty || _lyricsMode) return;
+            if (args.isEmpty || _lyricsMode || !_spreadDocumentLoaded) return;
             final InputBinding? binding = InputBinding.deserialize(
               args[0] as String,
             );
@@ -3248,20 +3253,40 @@ updateLive: function(patch) {
       },
       shouldOverrideUrlLoading: (controller, action) async {
         final String url = action.request.url?.toString() ?? '';
-        if (_isNavigatingToChapter) {
-          return NavigationActionPolicy.ALLOW;
+        // BUG-117: shouldOverrideUrlLoading did not fire for <a> clicks on the
+        // Windows fork, so link clicks are intercepted in JS on every platform
+        // (onInternalLink via the capability gate); this callback handles the
+        // navigations that are not link clicks.
+        // BUG-5635：书内脚本 / <meta refresh> / location= / window.open 发起的导航都会
+        // 到这里。只有平台确认的用户手势（hasGesture == true，iOS / macOS 从不上报）+
+        // 主框架才交系统打开；子框架导航既不拉起外部应用也不带阅读器换章。
+        final WebUri? requestUrl = action.request.url;
+        final ReaderNavigationVerdict verdict = readerNavigationVerdict(
+          url: url,
+          isForMainFrame: action.isForMainFrame,
+          hasGesture: action.hasGesture,
+          navigatingToChapter: _isNavigatingToChapter,
+          isExternal: ReaderFushiSource.isExternalUrl(url),
+          isReaderResource:
+              requestUrl != null && _isReaderResourceUrl(requestUrl),
+        );
+        switch (verdict) {
+          case ReaderNavigationVerdict.allow:
+            return NavigationActionPolicy.ALLOW;
+          case ReaderNavigationVerdict.followInternalLink:
+            await _handleInternalLinkUrl(url, mayOpenExternal: false);
+          case ReaderNavigationVerdict.openExternal:
+            await _handleInternalLinkUrl(url, mayOpenExternal: true);
+          case ReaderNavigationVerdict.cancel:
+            break;
         }
-        // BUG-117: shouldOverrideUrlLoading is NOT invoked for <a> clicks on the
-        // flutter_inappwebview_windows fork (the WebView2 NavigationStarting hook
-        // is unwired), so internal links navigated the WebView natively, bypassing
-        // our paginated navigation — _currentChapter went stale and onLoadStop
-        // then dropped the page as "stale", leaving the reader broken. Link clicks
-        // are now intercepted in JS (onInternalLink handler) on every platform, so
-        // this callback is only a fallback for non-click navigations (still fires
-        // on mobile). Both paths funnel through _handleInternalLinkUrl.
-        await _handleInternalLinkUrl(url);
         return NavigationActionPolicy.CANCEL;
       },
+      // BUG-5635：书内脚本 window.open / target=_blank 不开新窗口（[declineWebViewNewWindow]，
+      // BUG-5639）。真实点击的外链由链接拦截经网关处理。
+      onCreateWindow:
+          (InAppWebViewController controller, CreateWindowAction action) =>
+              declineWebViewNewWindow(controller, action),
       onLoadStop: (controller, url) async {
         _isNavigatingToChapter = false;
         ReaderChapterPerfTrace.mark('docLoad');

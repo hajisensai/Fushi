@@ -117,6 +117,10 @@ class ReaderCaretScripts {
   /// word. Returns `'link'` | `'activated'` | `'lookup'` | `'none'`.
   static String activateInvocation() => 'window.fushiCaret.activate()';
 
+  /// The hyperlink [activateInvocation] would follow at the caret, as an
+  /// absolute URL, or null (BUG-5635: the reader follows caret links in Dart).
+  static String linkHrefInvocation() => 'window.fushiCaret.linkHref()';
+
   /// Long-press at the caret. Used by gamepad hold-A for actions that are not
   /// the same as short activation, such as marking a popup dictionary summary
   /// without toggling its disclosure row.
@@ -1211,6 +1215,26 @@ window.fushiCaret = {
     var control = el && el.closest('[data-fushi-clk]');
     if (control) { control.click(); return 'activated'; }
     return this.lookup() ? 'lookup' : 'none';
+  },
+
+  // BUG-5635: the link activate() would follow, as an absolute URL (null when
+  // activate() would do something else). The reader resolves it in Dart: its
+  // link interceptor only forwards trusted clicks, and activate()'s link.click()
+  // is synthetic, so the reader must not route caret links through it.
+  linkHref: function() {
+    if (!this.active) return null;
+    var a = null;
+    if (this.el && document.contains(this.el)) {
+      if (window.fushiReader && this.el.tagName === 'IMG' && this.el.src) return null;
+      a = this.el.matches('a[href]') ? this.el : this.el.closest('a[href]');
+    } else if (this.node) {
+      var parent = this.node.parentElement;
+      a = parent && parent.closest('a[href]');
+    }
+    if (!a) return null;
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === ' ' || raw.toLowerCase().indexOf('javascript:') === 0) return null;
+    return String(a.href);
   },
 
   longPress: function() {
