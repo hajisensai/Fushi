@@ -7,6 +7,7 @@ import 'dart:ui' show Rect, Size;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/video/video_black_flicker_detector.dart';
@@ -5763,6 +5764,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 这是**用户显式播放**（播放键 / 空格 / 遥控「播放」/「从这里继续观看」）：媒体已
   /// 自然播完时照常执行——media_kit 的 `play()` 在 `completed` 态会先 seek 回 0 再播，
   /// 那正是「播完再按播放 = 重看」的预期。本页替临时暂停续播走 [resumePlayback]。
+  @startsPlayback
   Future<void> play() async {
     _notePlaybackIntent(true);
     await _player?.play();
@@ -5785,6 +5787,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 查词会出现「暂停还没落地 EOF 先到」，回头的续播就撞上这个状态。
   ///
   /// 返回是否真的下发了播放。未 load 时 no-op 安全（返回 false）。
+  @startsPlayback
   Future<bool> resumePlayback() async {
     if (_player == null || isAtNaturalEnd) return false;
     await play();
@@ -5797,6 +5800,7 @@ class VideoPlayerController extends ChangeNotifier
     await _player?.pause();
   }
 
+  @startsPlayback
   Future<void> playOrPause() async {
     final Player? player = _player;
     _notePlaybackIntent(player == null ? null : !player.state.playing);
@@ -6405,6 +6409,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 重播当前句并在句尾暂停（[replayCue] 的一次性 hold）。句间空隙里没有当前句时取
   /// 位置之前最近的一句；早于首句取首句。无字幕时 no-op。
+  @startsPlayback
   Future<void> replayCurrentCueThenPause() async {
     if (_cues.isEmpty) return;
     int index = _currentCueIndex;
@@ -6605,6 +6610,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 切换播放/暂停（未 load 时 no-op 安全）。与 [playOrPause] 同一条路径，
   /// 让播放控制修订号只在一处递增。
+  @startsPlayback
   Future<void> togglePlayPause() => playOrPause();
 
   /// seek 到指定毫秒位置（未 load 时 no-op 安全）。
@@ -6803,6 +6809,7 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// [until] 非空时从 [cue] 句首一直播到 [until] 句尾才停（制卡「调整上下文」试听
   /// 多句合并区间用）：一次性 hold 挂在 [until] 上，中间各句照常走过。
+  @startsPlayback
   Future<void> replayCue(AudioCue cue, {AudioCue? until}) async {
     // 先 seek（内部 [_rawSeekMs] 会清掉上一次的一次性 hold），再置本次目标——顺序与
     // [skipToCue] 置 [_seekTargetCueIndex] 同构，故绝不会被自清。
@@ -6836,6 +6843,7 @@ class VideoPlayerController extends ChangeNotifier
   /// [RangePlaybackEnd.reachedEnd] 完成，被 seek / 换片 / [stopPlayRange] / 下一次
   /// [playRangeMs] / [dispose] 作废时以 [RangePlaybackEnd.interrupted] 完成。调用方
   /// 的「正在试听」状态必须跟它走（FDN66-xurt）。空区间返回已结束的句柄、不起播。
+  @startsPlayback
   Future<RangePlayback> playRangeMs(int startMs, int endMs) async {
     if (endMs <= startMs) {
       return RangePlayback.ended(RangePlaybackEnd.reachedEnd);
@@ -6987,6 +6995,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 重播类动作一律起播；单纯「跳到上 / 下一句」[skipToCue] / [skipToPrevCue] /
   /// [skipToNextCue] 保持当前播放 / 暂停态不变）。与查词浮层的 [replayCue] 不同：
   /// 不挂「播到句尾就停」的一次性 hold，播完照常往下走。
+  @startsPlayback
   Future<void> playFromCue(AudioCue cue) async {
     await skipToCue(cue);
     await (_replayPlayOverride ?? play).call();
@@ -6994,6 +7003,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 「重播上一句」：按 [skipToPrevCue] 的判据定位上一句，跳到其起点并起播
   /// （Dbd86l4kA-，见 [playFromCue]）。已是第一句时 no-op，不起播。
+  @startsPlayback
   Future<void> playFromPreviousCue() async {
     if (_cues.isEmpty) return;
     final int? prev = prevCueIndexFor(

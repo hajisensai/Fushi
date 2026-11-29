@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
@@ -1720,6 +1721,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 停止路径现在是同步采样位置 → stop → 落库，不再 await 任何激活 Future；
   /// BUG-1240 要求的「落库值取自 stop 归零之前」由同步采样满足。
   /// 这段文档此前写的正好相反，是当初把死锁写进来的直接来源，别再改回去。
+  @startsPlayback
   Future<void> play() async {
     // 对齐 Sasayaki：首次 play 之后才允许跨章自动翻页。打开书 / 恢复
     // 位置阶段 cue 与 reader 当前章不一致是常态，不应在用户没按播放时
@@ -1838,6 +1840,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     _maybeSavePosition(force: true);
   }
 
+  @startsPlayback
   Future<void> togglePlayPause() async {
     _stopAtPositionMs = null;
     _returnToPosition = null;
@@ -2198,6 +2201,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 对齐 Hoshi `playCue(cue, stop: true)`：从 cue.startMs 播放到
   /// cue.endMs 自动暂停，恢复主播放器位置到调用前。
+  @startsPlayback
   Future<void> playCueOnce(AudioCue cue) async {
     await _loadReady.future;
     final ({int audioFileIndex, int positionMs})? startPosition =
@@ -2232,6 +2236,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 对齐 Hoshi `playCue(cue, stop: false)`：seek 到 cue.startMs
   /// 然后持续播放，不设 endMs 限制。
+  @startsPlayback
   Future<void> playCueAndContinue(AudioCue cue) async {
     _stopAtPositionMs = null;
     _returnToPosition = null;
@@ -2288,6 +2293,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 「当前句」就是高亮的那句——句间静音里 [_updateCurrentCue] 保留上一句，所以在
   /// 两句之间按下重播的是刚听完的那句，而不是下一句。还没定位到任何句时按播放器
   /// 位置解析，与 [skipByCues] 同一起点（[_cueIndexAtFilePosition]）。
+  @startsPlayback
   Future<void> replayCurrentCue() async {
     final int target = _replayCueIndex(
       cues: _chapterCues,
@@ -3771,6 +3777,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 注意本方法 `await clip.play()`，而 just_audio 的 `play()` 要到播完 / 暂停 / 停止才
   /// 返回——所以调用方拿到句柄时它多半已经结束；调用方的状态一律跟句柄走，不要拿「本
   /// 方法返回了」当「开始播了」。
+  @startsPlayback
   Future<RangePlayback?> playRange(AudioPlaybackRange range) async {
     if (range.audioFileIndex < 0 ||
         range.audioFileIndex >= _audioFiles.length) {

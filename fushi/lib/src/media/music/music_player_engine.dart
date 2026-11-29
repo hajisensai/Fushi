@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart' show musicPlaySourceHostRef;
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 
 /// 队列从哪来：决定 ReplayGain 模式（专辑语境用 album gain 保留曲间响度差）。
@@ -676,6 +677,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// [startIndex] 为 null = 调用方没指定起点：顺序播放从第一首开始；[shuffle] 时整队
   /// 打乱、第一首也随机（「随机播放全部」）。给了起点再开随机 = 用户点了某一首：那首
   /// 排第一，其余打乱。
+  @startsPlayback
   Future<void> playQueue(
     List<MusicPlayItem> items, {
     int? startIndex,
@@ -872,8 +874,10 @@ class MusicPlayerEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  @startsPlayback
   Future<void> togglePlayPause() => _playing ? pause() : play();
 
+  @startsPlayback
   Future<void> play() async {
     final MusicOutputBackend? backend = _backend;
     if (backend == null || current == null) return;

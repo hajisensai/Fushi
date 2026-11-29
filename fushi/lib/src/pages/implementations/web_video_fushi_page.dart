@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show fushiTopBarActionsBudget;
 import 'package:fushi/src/focus/panel_focus_scope.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -1086,6 +1087,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     _seekLedger.done(id: done.id, ok: done.ok);
   }
 
+  @startsPlayback
   Future<void> _play() {
     _remoteControlRevision++;
     return _js('window.__fushiWebVideo.play()');

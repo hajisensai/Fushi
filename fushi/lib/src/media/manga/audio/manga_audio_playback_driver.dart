@@ -20,6 +20,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show AudiobookSessionCompanion;
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_plan.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart'
     show MangaReadAloudHost;
@@ -34,6 +35,7 @@ abstract interface class MangaAudioPlayerPort implements Listenable {
 
   /// 音量（0.0–2.0，1.0 = 100%）。
   double get volume;
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
   Future<void> seekMs(int ms);
@@ -177,9 +179,11 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   // ── 播放控制（播放条 / 快捷键） ─────────────────────────────────────
 
+  @startsPlayback
   Future<void> togglePlayPause() =>
       _player.isPlaying ? _player.pause() : _player.play();
 
+  @startsPlayback
   Future<void> play() => _player.play();
   Future<void> pause() => _player.pause();
 
@@ -197,6 +201,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 从第 [lineIndex] 句句首接着播（查词后从句首重播，BUG-4909）；为 null 时从当前句
   /// 句首——停在句间停顿 / 页停留里就是本页刚读过的那句，本页还没读到句子则原地播，
   /// 不为「重播」把读者拉回上一页。
+  @startsPlayback
   Future<void> playFromLine(int? lineIndex) async {
     final int? target = lineIndex ?? _currentLineOnPage();
     if (target != null && target >= 0 && target < manifest.lines.length) {
