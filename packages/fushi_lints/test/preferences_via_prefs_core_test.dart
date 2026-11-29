@@ -148,7 +148,7 @@ void f(FushiDatabase db) {
         final String path = t.writePackageFile(_migrationImporter, src);
         // 只登记了 sql：表访问器没有额度。
         await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-          t.lintAt(src, 'preferences;'.replaceAll(';', '')),
+          t.lintAt(src, 'preferences', occurrence: 3),
         ]);
       },
       'allowance_overBudget_reportsAll': (PreferencesViaPrefsCoreTest t) async {
@@ -182,11 +182,9 @@ void f() {}
     PreferencesEntryTest.new,
     <String, RuleCase<PreferencesEntryTest>>{
       'entryFile_uncounted': (PreferencesEntryTest t) async {
+        // 入口文件按路径整片不计数（真入口是数据库库的 part，这里只验证路径判据）。
         final String path = t.writePackageFile(_entryInPackage, '''
-part of 'database.dart';
-
-void entry(FushiDatabase db) {
-  db.preferences;
+void entry() {
   'DELETE FROM preferences WHERE key = ?';
 }
 ''');
