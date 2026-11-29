@@ -17,11 +17,14 @@ import 'package:fushi_cli/fushi_cli.dart';
 /// HTTP 分发直调处理器、只读态读 `AppModel.isMigrationReadonly`。用它重录
 /// `route_gate_replies.develop.json`：
 ///
+/// 在仓库根照抄执行（bash；每条命令一行，`<输出路径>` 换成绝对路径；7f784b6536 换成
+/// 6e1e4c3c50 录出来一样）：
+///
 /// ```
-/// git worktree add ../fushi-wt/rgr-develop 7f784b6536   # 或 6e1e4c3c50，录出来一样
-/// cp fushi/test/ops/goldens/route_gate_replies_develop.dart.txt ///    ../fushi-wt/rgr-develop/fushi/test/ops/route_gate_replies_develop_test.dart
-/// cd ../fushi-wt/rgr-develop/fushi
-/// FUSHI_ROUTE_GATE_REPLIES_OUT=<输出路径> dart tool/heavy.dart --wait-max-min=10 --here -- ///   flutter test test/ops/route_gate_replies_develop_test.dart --no-pub
+/// git worktree add ../fushi-wt/rgr-develop 7f784b6536
+/// cp fushi/test/ops/goldens/route_gate_replies_develop.dart.txt ../fushi-wt/rgr-develop/fushi/test/ops/route_gate_replies_develop_test.dart
+/// cd ../fushi-wt/rgr-develop && powershell -ExecutionPolicy Bypass -File tool/setup_worktree.ps1 && cd fushi
+/// FUSHI_ROUTE_GATE_REPLIES_OUT=<输出路径> dart tool/heavy.dart --wait-max-min=10 --here -- flutter test test/ops/route_gate_replies_develop_test.dart --no-pub
 /// ```
 ///
 /// 与分支端 harness（`route_gate_replies_test.dart`）逐行对过，请求、状态、参数取值、

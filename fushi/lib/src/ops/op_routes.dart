@@ -145,7 +145,8 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
 /// 一刻同样被拒——两处回同一条：422 `rejected` + 既有文案。
 ///
 /// 包装层会把中途的错误包起来再抛（变更集执行器的 `LibraryChangesetFailure` 为了不
-/// 丢撤销载荷；drift 把远端 isolate 的异常包起来）：沿原因链认，见 [isStorageReadonlyError]。
+/// 丢撤销载荷）：沿原因链认。认法只有 [isStorageReadonlyError] 一处（含为什么链上不会
+/// 出现 drift 的远端包装），这里不另拆包。
 CtlFailure? translateStorageFailure(Object error) =>
     isStorageReadonlyError(error)
     ? const CtlFailure.rejected(kReadonlyDirectMessage)
