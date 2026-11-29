@@ -53,12 +53,14 @@ void main() {
       ),
       reason: 'shouldOverrideUrlLoading 必须走判据',
     );
+    // 不开窗只经 declineWebViewNewWindow 应答（BUG-5639，见
+    // webview_new_window_decline_guard_test.dart）。
     expect(
       src,
       matches(
         RegExp(
-          r'onCreateWindow:\s*\(InAppWebViewController _, CreateWindowAction _\) '
-          r'async =>\s*true,',
+          r'onCreateWindow:\s*\(InAppWebViewController c, CreateWindowAction a\) =>'
+          r'\s*declineWebViewNewWindow\(c, a\),',
         ),
       ),
     );
