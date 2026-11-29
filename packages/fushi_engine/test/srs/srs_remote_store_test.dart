@@ -245,6 +245,135 @@ void main() {
     }
   });
 
+  test('握手回报主机支持的全部操作；别的回包不带', () async {
+    final (_, SrsRemoteStoreService service, _) = await _setUp();
+    final (int status, Map<String, Object?> hello) = await _route(
+      service,
+      <String, Object?>{'op': 'hello'},
+    );
+    expect(status, 200);
+    expect(hello[kSrsRemoteOpsKey], SrsCollectionOp.wireNames);
+    final (_, Map<String, Object?> other) = await _route(
+      service,
+      <String, Object?>{'op': 'dayContext', 'profile': _uid},
+    );
+    expect(other.containsKey(kSrsRemoteOpsKey), isFalse);
+  });
+
+  test('目录里的每个读操作主机都答得上来（分派、解请求、编回包一条龙）', () async {
+    final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
+        await _setUp();
+    final String card = (await store.studyState(deck))!.next!;
+    final String note = (await store.cardRow(card))!.noteId;
+    final String type = (await store.note(note))!.noteTypeId;
+    final Map<SrsCollectionOp<Object?, Object?>, Map<String, Object?>> args =
+        <SrsCollectionOp<Object?, Object?>, Map<String, Object?>>{
+          SrsCollectionOp.deckSummary: <String, Object?>{'deck': deck},
+          SrsCollectionOp.studyState: <String, Object?>{'deck': deck},
+          SrsCollectionOp.cardRow: <String, Object?>{'card': card},
+          SrsCollectionOp.cardRows: <String, Object?>{
+            'cards': <String>[card],
+          },
+          SrsCollectionOp.cardsOfNote: <String, Object?>{'note': note},
+          SrsCollectionOp.cardDetail: <String, Object?>{'card': card},
+          SrsCollectionOp.renderCard: <String, Object?>{'card': card},
+          SrsCollectionOp.preview: <String, Object?>{'card': card},
+          SrsCollectionOp.notes: <String, Object?>{
+            'ids': <String>[note],
+          },
+          SrsCollectionOp.noteTypeRefs: <String, Object?>{
+            'ids': <String>[type],
+          },
+          SrsCollectionOp.noteTypeViews: <String, Object?>{
+            'ids': <String>[type],
+          },
+          SrsCollectionOp.history: <String, Object?>{'card': card},
+          SrsCollectionOp.entityEdits: <String, Object?>{
+            'kind': SrsEntityKind.note.wire,
+            'id': note,
+          },
+          SrsCollectionOp.editHistory: <String, Object?>{
+            'kind': SrsEntityKind.note.wire,
+            'id': note,
+          },
+          SrsCollectionOp.previewNoteTypeChange: <String, Object?>{
+            'notes': <String>[note],
+            'target': type,
+            'fieldMap': <String, Object?>{},
+            'templateMap': <String, Object?>{},
+          },
+          SrsCollectionOp.canonicalIds: <String, Object?>{
+            'ids': <String>[note],
+          },
+          SrsCollectionOp.noteIdsOfType: <String, Object?>{'type': type},
+          SrsCollectionOp.browseCommand: <String, Object?>{
+            'request': <String, Object?>{'op': SrsKernelOp.browseClose.wire},
+          },
+        };
+    final SrsDeckTree tree = await store.deckTree();
+    for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values) {
+      if (op.write) continue;
+      final (int status, Map<String, Object?> body) = await _route(
+        service,
+        <String, Object?>{
+          'profile': _uid,
+          'op': op.wire,
+          'args': args[op] ?? const <String, Object?>{},
+        },
+      );
+      expect(status, 200, reason: '${op.name} → $body');
+      // 回包经目录解得回来（两端同一份编解码）。
+      op.decodeResult(body['result'], tree: op.needsTree ? tree : null);
+    }
+  });
+
+  test('握手键之后加的操作：批量撤销日志、恢复默认参数', () async {
+    final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
+        await _setUp();
+    expect(SrsCollectionOp.undoLogs.baseline, isFalse);
+    expect(SrsCollectionOp.resetDeckParams.baseline, isFalse);
+    final String card = (await store.studyState(deck))!.next!;
+    final SrsAnswerOutcome answered = await store.answerAndStudy(card, 3);
+    expect(
+      await _call(service, 'undoLogs', <String, Object?>{
+        'logs': <Object?>[
+          <Object?>[card, answered.log.id],
+        ],
+      }, 'undo-logs-1'),
+      0,
+    );
+    expect((await store.cardRow(card))!.lastLogId, isNot(answered.log.id));
+    // 形状不对的日志项 400，不进 store。
+    final (int bad, _) = await _route(service, <String, Object?>{
+      'profile': _uid,
+      'op': 'undoLogs',
+      'request': 'undo-logs-2',
+      'args': <String, Object?>{
+        'logs': <Object?>[
+          <Object?>[card],
+        ],
+      },
+    });
+    expect(bad, 400);
+
+    // 恢复默认参数会写下触发基线（一条牌组修改记录）。
+    final int before = store.revision;
+    await _call(service, 'resetDeckParams', <String, Object?>{
+      'deck': deck,
+    }, 'reset-params-1');
+    final SrsDeckTree tree = await store.deckTree();
+    final SrsDeckView owner = tree.paramsOwner(deck);
+    expect(owner.paramSetFor(owner.localAlgorithm.memoryAlgorithm), isNull);
+    expect(store.revision, greaterThan(before));
+    final (int missing, _) = await _route(service, <String, Object?>{
+      'profile': _uid,
+      'op': 'resetDeckParams',
+      'request': 'reset-params-2',
+      'args': <String, Object?>{'deck': 'no-such-deck'},
+    });
+    expect(missing, 400);
+  });
+
   test('握手回包带主机的修订号、牌组树标签、时钟与排程能力', () async {
     final (SrsDbStore store, SrsRemoteStoreService service, _) = await _setUp();
     final (int status, Map<String, Object?> body) = await _route(
@@ -782,7 +911,7 @@ void main() {
           ),
           (
             'result.items[0]',
-            () => SrsRemoteWire.syncConflictsFrom(<String, Object?>{
+            () => SrsRemoteWire.conflictsFrom(<String, Object?>{
               'edits': <String, Object?>{},
               'items': <Object?>[3],
             }),
@@ -1406,7 +1535,8 @@ void main() {
         'sync2Command',
       ];
       for (final String op in forbidden) {
-        expect(SrsRemoteStoreService.operations, isNot(contains(op)));
+        expect(SrsCollectionOp.wireNames, isNot(contains(op)));
+        expect(SrsCollectionOp.tryParse(op), isNull);
         expect(
           SrsKernelOp.tryParse(op)?.policy.remote ?? false,
           isFalse,

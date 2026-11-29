@@ -61,10 +61,7 @@ enum SrsWordAudioBackfillPhase { scanning, running, done, failed }
 
 /// 一次补全的状态机：扫描 → 逐张处理 → 汇总。[cancel] 后处理完当前这张就停。
 class SrsWordAudioBackfillController extends ChangeNotifier {
-  SrsWordAudioBackfillController({
-    required this.scan,
-    required this.deps,
-  });
+  SrsWordAudioBackfillController({required this.scan, required this.deps});
 
   /// 扫出待补的卡。
   final Future<List<SrsWordAudioBackfillItem>> Function() scan;

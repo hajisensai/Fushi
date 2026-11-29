@@ -8,7 +8,6 @@ library;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store.dart';
 
 /// 历史里的一条。
 class SrsHistoryEntry {
@@ -36,6 +35,19 @@ class SrsHistoryEntry {
     purged: j['purged'] == true,
   );
 
+  /// 线格式（远程复习库的 `editHistory` 回包）：与 [SrsHistoryEntry.fromJson] 互逆，键名同内核 `history` 命令。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'key': key,
+    'value': value,
+    'writer': writer,
+    'device': device,
+    'at': at,
+    if (machine) 'machine': true,
+    'tagAdded': ?tagAdded,
+    'tagRemoved': ?tagRemoved,
+    if (purged) 'purged': true,
+  };
+
   /// 字段键（笔记字段是 `f/<字段 ID>`；标签操作是 `tags`）。
   final String key;
   final Object? value;
@@ -58,14 +70,10 @@ class SrsHistoryEntry {
 
 extension SrsEditHistory on SrsDbStore {
   /// [kind] / [entityId] 的全部修改，新的在前。
-  Future<List<SrsHistoryEntry>> editHistory(
+  Future<List<SrsHistoryEntry>> storeEditHistory(
     SrsEntityKind kind,
     String entityId,
   ) async {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remoteEditHistory(kind, entityId);
-    }
     final SrsSync2Result r = await sync2Command(
       SrsKernelOp.history,
       <String, Object?>{'kind': kind.wire, 'entity': entityId},
@@ -77,11 +85,7 @@ extension SrsEditHistory on SrsDbStore {
   }
 
   /// 设备 ID → 设备名（各设备 head 里报的名字；没报过、互联 host 认出了是哪个已配对对端的用对端名；都没有的不在表里）。
-  Future<Map<String, String>> sync2DeviceNames() async {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remoteDeviceNames();
-    }
+  Future<Map<String, String>> storeDeviceNames() async {
     final Map<String, Object?> status = await sync2Status();
     String nameOf(Map<Object?, Object?> d) {
       final String name = ((d['name'] as String?) ?? '').trim();

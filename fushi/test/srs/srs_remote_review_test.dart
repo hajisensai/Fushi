@@ -659,7 +659,7 @@ void main() {
         'result': <String, Object?>{'a': 1},
       };
       await expectLater(
-        remote.remoteDeviceNames(),
+        remote.sync2DeviceNames(),
         bad('deviceNames', 'result.a'),
       );
 
@@ -1076,7 +1076,18 @@ void main() {
         'sync2Command',
       ]) {
         await expectLater(
-          client.call(op, profile: profile, request: 'x-$op'),
+          // 客户端的入口只收目录里的操作（发不出这些名字），这里直接按线格式发，核对主机一侧的白名单。
+          client.postJson(
+            '${kSrsRemoteStoreV2PathPrefix}call',
+            body: <String, dynamic>{
+              kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
+              'op': op,
+              'args': const <String, Object?>{},
+              'profile': profile,
+              'request': 'x-$op',
+            },
+            authErrorMessage: 'rejected',
+          ),
           throwsA(
             isA<InterconnectHostError>().having(
               (InterconnectHostError e) => e.message,
@@ -1088,7 +1099,7 @@ void main() {
         );
         await expectLater(
           client.call(
-            'browseCommand',
+            SrsCollectionOp.browseCommand,
             profile: profile,
             args: <String, Object?>{
               'request': <String, Object?>{'op': op},

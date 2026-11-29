@@ -21,12 +21,17 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_collection.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_core_workers.dart';
+import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_edit_undo.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
 import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
+import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
+import 'package:fushi_engine/srs/srs_note_type_store.dart';
+import 'package:fushi_engine/srs/srs_optimizer.dart' show srsResetDeckParams;
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
 import 'package:fushi_engine/srs/srs_reads.dart';
@@ -35,6 +40,7 @@ import 'package:fushi_engine/srs/srs_store_change.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 
+export 'package:fushi_engine/srs/srs_collection.dart';
 export 'package:fushi_engine/srs/srs_edit_undo.dart';
 export 'package:fushi_engine/srs/srs_entity_views.dart' show SrsEntityView;
 export 'package:fushi_engine/srs/srs_store_change.dart';
@@ -496,7 +502,69 @@ String srsBindingKey({
 /// profile 里显式写过的翻日时刻与生效的那条修改记录 ID（[SrsDbStore.syncedDayRollover]）。
 typedef SrsDayRollover = ({int hour, String editId});
 
-class SrsDbStore implements SrsSync2Host {
+class SrsDbStore implements SrsSync2Host, SrsCollection {
+  // ---------------------------------------------------------------- [SrsCollection] 里实现放在扩展文件的成员
+  //
+  // 这几个流程的实现与它们的私有帮手在各自的扩展文件里（笔记类型 / 旧 Lapis 迁移 / 修改历史）；它们是复习会话
+  // 可达的能力，所以名字定在 [SrsCollection]，这里接过去。
+
+  @override
+  Future<List<String>> noteIdsOfType(String noteTypeId, {int? limit}) =>
+      storeNoteIdsOfType(noteTypeId, limit: limit);
+
+  /// [views]：调用方刚读过这批笔记时给它，这里不再读一遍（见 `storePreviewNoteTypeChange`）。
+  @override
+  Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
+    required List<String> noteIds,
+    required String targetTypeId,
+    required Map<String, String?> fieldMap,
+    required Map<String, String?> templateMap,
+    Map<String, SrsNoteView?>? views,
+  }) => storePreviewNoteTypeChange(
+    noteIds: noteIds,
+    targetTypeId: targetTypeId,
+    fieldMap: fieldMap,
+    templateMap: templateMap,
+    views: views,
+  );
+
+  @override
+  Future<void> changeNoteType({
+    required List<String> noteIds,
+    required String targetTypeId,
+    required Map<String, String?> fieldMap,
+    required Map<String, String?> templateMap,
+  }) => storeChangeNoteType(
+    noteIds: noteIds,
+    targetTypeId: targetTypeId,
+    fieldMap: fieldMap,
+    templateMap: templateMap,
+  );
+
+  @override
+  Future<int> migrateLegacyLapis(
+    String sourceTypeId, {
+    List<String>? noteIds,
+    String? targetDeckId,
+  }) => storeMigrateLegacyLapis(
+    sourceTypeId,
+    noteIds: noteIds,
+    targetDeckId: targetDeckId,
+  );
+
+  @override
+  Future<List<SrsHistoryEntry>> editHistory(
+    SrsEntityKind kind,
+    String entityId,
+  ) => storeEditHistory(kind, entityId);
+
+  @override
+  Future<Map<String, String>> sync2DeviceNames() => storeDeviceNames();
+
+  @override
+  Future<void> resetDeckParams(String deckId) =>
+      srsResetDeckParams(this, deckId);
+
   SrsDbStore._({
     required this.core,
     required this.profileUid,
@@ -613,6 +681,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 本机在这个 profile 集合里的同步 v2 设备 ID（换身份后会变）。打开之后恒非空（[_sync2Open]）。
+  @override
   String? get sync2Device => _sync2Device;
   String? _sync2Device;
 
@@ -641,6 +710,7 @@ class SrsDbStore implements SrsSync2Host {
   /// - 来源：这段时间里本副本发过本机的改投影命令 = [SrsChangeOrigin.local]；只发过收段类命令
   ///   （[SrsKernelOp.pulls]）或正开着收段会话 = pulled；都没有而键变了 = external。
   /// - 副本作废（[retire]）时关闭。
+  @override
   Stream<SrsStoreChange> get changes => _changes.stream;
   final StreamController<SrsStoreChange> _changes =
       StreamController<SrsStoreChange>.broadcast();
@@ -669,6 +739,7 @@ class SrsDbStore implements SrsSync2Host {
   ///
   /// [unattributed]：本副本自己认不出来源的变化按它报。知情方知道是谁写的就说：本机后台 isolate 的另一个副本对象
   /// 写的是本机写入（要推给别的设备，传 [SrsChangeOrigin.local]）；不知道就是缺省的 external。键没变照样不发事件。
+  @override
   void checkForChanges({
     SrsChangeOrigin unattributed = SrsChangeOrigin.external,
   }) {
@@ -947,12 +1018,14 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 排程内核。每份副本都有：fushi_fsrs 是硬依赖，加载不了在取内核时就抛了，没有「这份副本不能排程」
   /// 这种状态。
+  @override
   FsrsEngine get engine => _engine;
   FsrsEngine _engine;
 
   /// RWKV-Instant 排队时「此刻回忆率」的来源（app 装配 `SrsRwkvService`，见 [_instantInput]）。它没准备好时
   /// RWKV 牌组的复习卡一张都不出（[SrsStudyState.rwkvPending]），**不**退回按 FSRS-7 存下的到期日排队。
   /// null 且没有声明 [hostsRwkv] = 这个宿主根本没有 RWKV 运行时（离线工具 / 裸 store 的单测），RWKV 牌组按到期日排。
+  @override
   SrsRwkvScheduling? rwkv;
 
   /// 这个宿主有 RWKV 运行时、会给本库装配 [rwkv]（app 在交出库之前声明，[srsAttachRwkv] 也会置上）。声明之后
@@ -990,6 +1063,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 当前修订号（同步可读；与 [changeFingerprint] 同一个数，不含纪元）。牌组列表据此判断一份重读
   /// 结果是不是在某次写入之后取的。收段通道自己做完的片推进的修订号要等下一条改投影命令的回包才到这里；要「任何
   /// 落库都变」的判据读 [landedFingerprint]。
+  @override
   int get revision => _revision;
 
   /// 刷新键（[SrsCore.refreshKeys]）。每次现读：主进程是一次只读内存的同步 FFI（内核 `refresh_keys`，
@@ -1018,6 +1092,7 @@ class SrsDbStore implements SrsSync2Host {
   String get statsFingerprint => _refreshKeys?.stats ?? _closedKey;
 
   /// 内容指纹：同步冲突 / 待裁决 / 迁移提醒这类「整库扫一遍」的角标据此判断要不要重扫。评分只落日志时不变。
+  @override
   String get contentFingerprint => _refreshKeys?.content ?? _closedKey;
 
   /// RWKV-Instant 分数表的全量刷新信号：只在牌组 / 配置类事件落库（预设归属、排队设置可能变了）、应用一批对端事件、
@@ -1087,6 +1162,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 持写锁、一个 SAVEPOINT，别的副本对象（别的 profile、同一 profile 的另一个对象）的命令在内核的写锁上排队。以前
   /// 还有一把套在外面、跨副本的锁（App 当前 profile 的副本的独占区）：那是因为写入经 Drift 事务跨多个 await 占着
   /// 共用的写连接，别的副本的语句会落进那笔事务；Drift 只读、没有跨调用的事务之后那把锁没有要保护的东西，删了。
+  @override
   Future<T> runExclusive<T>(Future<T> Function() body) async {
     final StateError? unusable = _unusable;
     if (unusable != null) throw unusable;
@@ -1278,6 +1354,7 @@ class SrsDbStore implements SrsSync2Host {
     null => null,
   };
 
+  @override
   (int, SrsTimeSource) now() => _trusted.now();
 
   /// [deckTree] 与 profile 修改记录的缓存（作答一次以前要物化牌组树 / 日界 8–10 次）。键是
@@ -1307,6 +1384,7 @@ class SrsDbStore implements SrsSync2Host {
   ///   `utcOffsetMin` 从没有写入方，现在也不再读。
   ///   「本机」是用户手上那台设备：远程复习时主机替另一台设备跑这次调用，时区取那台设备报来的偏移
   ///   （[withDeviceOffset]）。
+  @override
   Future<SrsDayContext> dayContext() async {
     final int rollover =
         (await syncedDayRollover())?.hour ?? _fallbackRollover().clamp(0, 23);
@@ -1354,6 +1432,7 @@ class SrsDbStore implements SrsSync2Host {
   // ------------------------------------------------------------------ 事件落库
 
   /// 一个实体的全部修改记录（只读；导入按记录时刻判断本机改动是否比来源新）。
+  @override
   Future<SrsEntityEdits> entityEdits(SrsEntityKind kind, String id) =>
       _entityEdits(kind, id);
 
@@ -1556,6 +1635,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// [expandStyles] 逐值作用于一组字段（键不变）。
+  @override
   Future<Map<String, String>> expandFields(
     Map<String, String> fields, {
     bool dropMissing = false,
@@ -2014,6 +2094,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 只接受内核分派到浏览会话的命令（[SrsKernelOp.session]，内核 `op_catalog.rs` 登记）：这个入口不进写锁、不走
   /// [sync2Command] 的分流，且会被远程复习原样转给已配对设备调用；放任意命令进来等于把 `seal_file` / `open_file`
   /// （按请求给的路径读写文件）与改库命令都开放了。
+  @override
   Future<SrsSync2Result> browseCommand(
     SrsKernelOp op, [
     Map<String, Object?> args = const <String, Object?>{},
@@ -2691,6 +2772,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 一批 ID 的规范 ID（内核 `canonical_ids`，只读、一个读快照，逐项对应）。一次最多 `kSrsCanonicalIdsBatchMax`
   /// 条，多了由调用方分批（srs_canonical_ids.dart 的 `srsCanonicalIdMap`）；归一不到的 ID 原样返回。
+  @override
   Future<List<String>> canonicalIds(List<String> ids) async {
     if (ids.isEmpty) return const <String>[];
     debugCanonicalIdsCalls++;
@@ -2731,12 +2813,15 @@ class SrsDbStore implements SrsSync2Host {
   SrsKernelIds? _kernelIds;
 
   /// 内置默认牌组的规范 ID（[_loadRootIds]），与读命令回的 ID 同一种写法。绑定变了重读。
+  @override
   String get defaultDeckId => _roots.defaultDeck;
 
   /// 内置 Lapis 笔记类型的规范 ID。同 [defaultDeckId]。
+  @override
   String get lapisNoteTypeId => _roots.lapis;
 
   /// 内置 Fushi 卡片笔记类型的规范 ID。同 [defaultDeckId]。
+  @override
   String get fushiCardNoteTypeId => _roots.fushiCard;
 
   // ------------------------------------------------------------------ 物化
@@ -2759,6 +2844,7 @@ class SrsDbStore implements SrsSync2Host {
     return c != null && c.key == key ? c : _NoteTypeCache(key);
   }
 
+  @override
   Future<SrsNoteTypeView?> noteType(String id) async {
     final String key = contentFingerprint;
     final _NoteTypeCache cache = _noteTypeCacheAt(key);
@@ -2829,6 +2915,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 未删除的笔记类型，按名字排（按 [contentFingerprint] 缓存，见 [_noteTypeCache]）。
+  @override
   Future<List<SrsNoteTypeView>> noteTypes() async {
     final String key = contentFingerprint;
     final _NoteTypeCache cache = _noteTypeCacheAt(key);
@@ -2854,6 +2941,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 一组笔记类型（含已删除的；不存在的 ID 映射到 null），按 ID 分块，每块一条内核读命令。
+  @override
   Future<Map<String, SrsNoteTypeView?>> noteTypesById(
     Iterable<String> ids,
   ) async {
@@ -2864,6 +2952,7 @@ class SrsDbStore implements SrsSync2Host {
     return out;
   }
 
+  @override
   Future<SrsNoteView?> note(String id) async =>
       (await _noteViews(<String>[id]))[id];
 
@@ -2926,6 +3015,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 一组笔记的物化视图（含已删除的；不存在的 ID 映射到 null；按输入顺序去重）。按 ID 分块，每块一条内核读命令
   /// （[_noteViews]）——批量读笔记的地方（导出、改标签、更改笔记类型、旧 Lapis 迁移）不再每条笔记各查几次（BUG-3543）。
+  @override
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
     final Map<String, SrsNoteView?> out = <String, SrsNoteView?>{};
     final Set<String> wanted = ids.toSet();
@@ -2971,14 +3061,17 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// [deckTree] 缓存所认的键：键不变，牌组树不变。
+  @override
   String get deckTreeKey => _structureKey;
 
   /// 库已关（底下的 Rust 句柄已释放）。
+  @override
   bool get isClosed => core.isClosed;
 
   /// 牌组树：内核 `read deck_tree` 一条命令、一个读快照里把全部牌组物化好（[_configViews]）。以前是身份记录一次读、
   /// 全部牌组的修改记录分块预读、再整块送回内核物化（BUG-3543 之后的两跳）。按 [_structureKey] 记一份不可变快照：
   /// 键由内核持有并推进（[SrsRefreshKeys.structure]），这里不自己判失效。
+  @override
   Future<SrsDeckTree> deckTree() async {
     final String key = _structureKey;
     final ({String key, SrsDeckTree tree})? cached = _deckTreeCache;
@@ -3301,6 +3394,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 一张卡的复习历史：自己的日志 + 全部前身卡（更改笔记类型继承来的）的日志。
+  @override
   Future<SrsCardHistory> history(String cardId) async {
     return _historyOf((await _lineages(<String>[cardId])).single);
   }
@@ -3603,6 +3697,7 @@ class SrsDbStore implements SrsSync2Host {
   // ------------------------------------------------------------------ 修改记录
 
   /// 改一个字段（no-op 不产生记录）。
+  @override
   Future<SrsFieldEdit?> editField(
     SrsEntityKind kind,
     String entityId,
@@ -3620,6 +3715,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 同一实体的多个字段一次写（同一个事务；例如 algorithm 与参数组「同一次修改」）。
+  @override
   Future<List<SrsFieldEdit>?> editFields(
     SrsEntityKind kind,
     String entityId,
@@ -3659,6 +3755,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 值没变且无冲突的键不产生记录（与 [editFields] 同一规则）：内核在落库的那一笔里读现值判
   /// （[SrsEditDraft.ifChanged]），序号紧接着分配——这里不预读（以前按实体分块预读一遍全部修改记录原文，
   /// 再早是每个实体各查两次库，BUG-3543）。
+  @override
   Future<List<SrsFieldEdit>> writeEdits(
     List<SrsEditSpec> specs, {
     List<SrsEntityRecord> records = const <SrsEntityRecord>[],
@@ -3836,6 +3933,7 @@ class SrsDbStore implements SrsSync2Host {
   /// - 否则（撤销）：笔记不存在 / 已删除 → 它的项都不写；其余逐项，对不上的那一项不写、别的照写。
   ///
   /// `expect` 按笔记视图的字段值比（[SrsNoteView.field]：落库表示，没有这个字段 = 空串）。
+  @override
   Future<Set<String>> editNoteFieldsIf(
     List<SrsNoteFieldWrite> writes, {
     required bool wholeNote,
@@ -3878,6 +3976,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// [editNoteFieldsIf] 的落计划模式（整条笔记），并交回这次写入的撤销凭据（[revertEdits]）。返回被拒的笔记与凭据。
+  @override
   Future<(Set<String>, SrsEditUndo)> editNoteFieldsIfUndoable(
     List<SrsNoteFieldWrite> writes,
   ) => undoable(() => editNoteFieldsIf(writes, wholeNote: true));
@@ -4231,6 +4330,7 @@ class SrsDbStore implements SrsSync2Host {
   // ------------------------------------------------------------------ 笔记
 
   /// 新建笔记（Fushi 新建时随机生成 guid；noteId 由 guid 派生）。
+  @override
   Future<String> createNote({
     required String noteTypeId,
     required Map<String, String> fieldsById,
@@ -4351,6 +4451,7 @@ class SrsDbStore implements SrsSync2Host {
   Future<Set<String>> entityIds(SrsEntityKind kind) async =>
       (await _entityIdsWhere(kind: kind)).toSet();
 
+  @override
   Future<void> updateNote(
     String noteId, {
     Map<String, String>? fieldsById,
@@ -4364,12 +4465,14 @@ class SrsDbStore implements SrsSync2Host {
     });
   }
 
+  @override
   Future<void> deleteNote(String noteId) => runExclusive(() async {
     final (int nowMs, _) = now();
     await editField(SrsEntityKind.note, noteId, SrsFieldKeys.deleted, nowMs);
   });
 
   /// 恢复（「删除与并发修改」待裁决项里的「恢复」也走这里）。
+  @override
   Future<void> restoreNote(String noteId) =>
       editField(SrsEntityKind.note, noteId, SrsFieldKeys.deleted, null);
 
@@ -4381,9 +4484,11 @@ class SrsDbStore implements SrsSync2Host {
 
   // ------------------------------------------------------------------ 卡片标志
 
+  @override
   Future<void> setSuspended(String cardId, bool value) =>
       editField(SrsEntityKind.card, cardId, SrsFieldKeys.suspended, value);
 
+  @override
   Future<void> buryUntil(String cardId, int? dayIndex) => editField(
     SrsEntityKind.card,
     cardId,
@@ -4391,9 +4496,11 @@ class SrsDbStore implements SrsSync2Host {
     dayIndex,
   );
 
+  @override
   Future<void> setFlag(String cardId, int flag) =>
       editField(SrsEntityKind.card, cardId, SrsFieldKeys.flag, flag);
 
+  @override
   Future<void> moveCard(String cardId, String deckId) =>
       editField(SrsEntityKind.card, cardId, SrsFieldKeys.cardDeck, deckId);
 
@@ -4402,6 +4509,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 多个实体的多个字段一次写：一个事务、一次发件箱批次（浏览页的批量操作）。
   /// no-op 不产生记录（内核在落库的那一笔里判，[SrsEditDraft.ifChanged]；不预读现值）；返回实际写出的修改记录。
   /// 同一个（实体, 键）给了多次的以最后一次为准、排在它第一次出现的位置。
+  @override
   Future<List<SrsFieldEdit>> editFieldsBatch(List<SrsFieldChange> changes) =>
       runExclusive(() async {
         final Map<(SrsEntityKind, String), Map<String, Object?>> byEntity =
@@ -4446,12 +4554,14 @@ class SrsDbStore implements SrsSync2Host {
       });
 
   /// [editFieldsBatch]，并交回撤销凭据（复习页 / 浏览页的暂停、搁置、旗标、移牌组、改字段、标签、删除）。
+  @override
   Future<SrsEditUndo> editFieldsUndoable(List<SrsFieldChange> changes) async =>
       (await undoable(() => editFieldsBatch(changes))).$2;
 
   /// 按凭据撤销（语义见 srs_edit_undo.dart）：内核按修改记录裁决每个键（`undo_check`，只读），裁决可撤的写回改前
   /// 值（普通本机写入），被别人动过的保留现值、列进 [SrsEditUndoResult.kept]。裁决与写回在同一个写锁独占区里，
   /// 中间插不进别的写入（本机写、收段投递）。
+  @override
   Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo) => runExclusive(
     () async {
       if (undo.isEmpty) return SrsEditUndoResult.none;
@@ -4625,6 +4735,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 一组卡片的缓存行（不存在的 ID 跳过）。
+  @override
   Future<List<SrsCardCacheRow>> cardRows(Iterable<String> cardIds) async {
     final List<String> ids = cardIds.toSet().toList();
     if (ids.isEmpty) return <SrsCardCacheRow>[];
@@ -4633,6 +4744,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 批量重置为新卡：每张一条 manual 日志，一次内核命令落库。已经是新卡的跳过。返回写出的日志（撤销用），
   /// 按传入顺序（去重后）排列。
+  @override
   Future<List<SrsReviewLog>> resetCards(Iterable<String> cardIds) =>
       runExclusive(() async {
         final _SchedOutcome r = await _schedLocal(<Map<String, Object?>>[
@@ -4643,6 +4755,7 @@ class SrsDbStore implements SrsSync2Host {
       });
 
   /// 批量设置到期日（cardId → 排程日序号），一次内核命令落库。返回写出的日志（撤销用）。
+  @override
   Future<List<SrsReviewLog>> setDueDays(Map<String, int> dueDays) =>
       runExclusive(() async {
         final _SchedOutcome r = await _schedLocal(<Map<String, Object?>>[
@@ -4654,6 +4767,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 批量撤销日志（cardId, logId）：一次内核命令落库。返回撤不了的条数（那条已不是该卡最后一条
   /// 有效日志——别的设备同步来了更新的复习，铁律 B 的协议限制）。
+  @override
   Future<int> undoLogs(List<(String, String)> targets) =>
       runExclusive(() async {
         final _SchedOutcome r = await _schedLocal(<Map<String, Object?>>[
@@ -4700,6 +4814,7 @@ class SrsDbStore implements SrsSync2Host {
 
   // ------------------------------------------------------------------ 复习
 
+  @override
   Future<SrsCardCacheRow?> cardRow(String cardId) async =>
       (await cardRowsWhere(<String, Object?>{
         'ids': <String>[cardId],
@@ -4707,6 +4822,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 四个评分的预览。走 Rust 的重放路径（`preview`）：按钮上显示的间隔与之后合并重放出的到期是同一段
   /// 代码、同一套确定性浮点运算（设计 §4.5）；记忆状态 / 参数也由它给出，RWKV 是否可用只决定日志的 `alg`。
+  @override
   Future<SrsAnswerPreview> preview(String cardId) async =>
       _previewOf(await _previewRaw(cardId), await deckTree());
 
@@ -4779,6 +4895,7 @@ class SrsDbStore implements SrsSync2Host {
   /// [expectBase]（远程作答）：调用方出题时看到的这张卡最后一条生效日志（null = 还没有日志）。核对与落库是内核的
   /// 同一条 `apply`（`expectLast`）：卡已经不在、或它的最后一条日志不是这一条（出题之后又被作答 / 撤销过）就什么都
   /// 不落，抛 [SrsStaleCardError]。
+  @override
   Future<SrsAnswerOutcome> answerAndStudy(
     String cardId,
     int rating, {
@@ -4879,6 +4996,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 撤销一条评分；它已不是该卡最后一条有效日志（别的设备同步来了更新的复习）时返回 false。
+  @override
   Future<bool> undo(String cardId, String logId) => runExclusive(
     () async =>
         (await _schedLocal(<Map<String, Object?>>[
@@ -4888,6 +5006,7 @@ class SrsDbStore implements SrsSync2Host {
   );
 
   /// 设为新卡（单卡入口：已经是新卡也照写一条）。
+  @override
   Future<void> resetCard(String cardId) => runExclusive(() async {
     await _schedLocal(<Map<String, Object?>>[
       <String, Object?>{'a': 'reset', 'card': cardId},
@@ -4902,6 +5021,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 「立即重排整组」：子树里每张复习卡写一条 reschedule 日志（候选、记忆状态、到期都由内核在一次命令里算）。
   /// 返回写出的条数。
+  @override
   Future<int> rescheduleDeck(String deckId) => runExclusive(
     () async => (await _schedLocal(<Map<String, Object?>>[
       <String, Object?>{'a': 'rescheduleDeck', 'deck': deckId},
@@ -5053,6 +5173,7 @@ class SrsDbStore implements SrsSync2Host {
   ///
   /// [custom] 不为 null = 自定义学习的临时会话（[SrsCustomStudy]）：出卡换成会话的选卡条件，结果带
   /// [SrsStudyState.custom] 进度。
+  @override
   Future<SrsStudyState?> studyState(
     String deckId, {
     Set<String> exclude = const <String>{},
@@ -5076,6 +5197,7 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 牌组列表：每个牌组（含子树）的新卡 / 学习 / 到期数（一次排队命令）。
+  @override
   Future<List<SrsDeckSummary>> deckSummaries() async {
     final SrsDeckTree tree = await deckTree();
     final Map<String, Object?> request = await _studyRequest(tree, null);
@@ -5116,6 +5238,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 今天已做的复习（[SrsTodayReviewSummary]）：有效复习投影（`srs_stat_reviews`，被撤销的不在）里落在
   /// 今天（[dayContext] 的日界，与牌组计数同一个「今天」）的评分复习，按 (profile, 时刻) 索引聚合一次。
+  @override
   Future<SrsTodayReviewSummary> todayReviewSummary() async {
     final SrsDayContext day = await dayContext();
     final int today = day.dayIndexOf(now().$1);
@@ -5142,6 +5265,7 @@ class SrsDbStore implements SrsSync2Host {
   ///   `native_log_sql`）：它们从没受过 Fushi 的上限，新导入 Anki 历史不该收到「以前按卡片数」的提醒；
   /// - 新装时内置默认牌组没写过单位，但本机之前没有复习，不算；别的设备同步来的、早于本机升级的复习算（那台设备上
   ///   这个牌组可能一直按卡片数计），回应一次写下的单位随同步到所有设备。
+  @override
   Future<Set<String>> limitUnitLegacyDecks() async {
     final int? since = _limitUnitSince;
     if (since == null) return const <String>{};
@@ -5167,6 +5291,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 单个牌组（含子树）的计数，与 [deckSummaries] 里同一牌组的那一行相同：
   /// 一个牌组的计数只取决于它自己的子树，祖先的上限不参与。
+  @override
   Future<SrsDeckSummary?> deckSummary(String deckId) async {
     final SrsDeckTree tree = await deckTree();
     if (tree[deckId] == null) return null;
@@ -5181,6 +5306,7 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 自定义学习「提升今日上限」：给 [deckId] 今天的新卡 / 复习上限各追加 [newCards] / [reviews] 张（与今天
   /// 已追加的累加；昨天以前的追加作废）。走修改记录，随同步到其它设备；第二天自动失效。返回今天的追加总量。
+  @override
   Future<({int newCards, int reviews})> extendTodayLimits(
     String deckId, {
     int newCards = 0,
@@ -5690,12 +5816,14 @@ class SrsDbStore implements SrsSync2Host {
 
   /// 牌组 [deckId] 现在按 RWKV-Instant 排队：算法是 RWKV 且 RWKV 可用。这时它的复习卡没有有意义的
   /// 到期日（存下的那个只在 RWKV 不可用时排队），统计 / 浏览 / 词状态据此不按到期日解读。
+  @override
   bool instantActiveFor(SrsDeckTree tree, String deckId) =>
       (rwkv?.ready ?? false) &&
       _schedulingConfigIn(tree, deckId).algorithm.usesRwkv;
 
   /// RWKV-Instant 此刻会出的复习卡（与 [nextCard] / 牌组计数同口径）：浏览器的 `is:due` 用。
   /// RWKV 用不了时 null——RWKV 牌组这时照旧按存下的到期日排队，调用方也按到期日算。
+  @override
   Future<Set<String>?> instantDueCardIds() async {
     final SrsDeckTree tree = await deckTree();
     final Map<String, Object?> req = await _studyRequest(tree, null);
@@ -5757,6 +5885,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 下一张要复习的卡：到期的学习卡 → 到期复习卡（可提取度从低到高；RWKV 牌组按 R）→ 新卡（所点牌组的
   /// 「新卡顺序」：按词频 = 有名次的在前按名次升序，其余按 [compareNewCardOrder]；按位置 = [compareNewCardOrder]
   /// 的同序）→ 20 分钟内到期的学习卡。与计数同一次排队命令（[studyState]）。
+  @override
   Future<String?> nextCard(
     String deckId, {
     Set<String> exclude = const <String>{},
@@ -5764,6 +5893,7 @@ class SrsDbStore implements SrsSync2Host {
   }) async =>
       (await studyState(deckId, exclude: exclude, custom: custom))?.next;
 
+  @override
   Future<SrsCardDetail?> cardDetail(String cardId) async {
     final SrsCardCacheRow? c = await cardRow(cardId);
     if (c == null) return null;
@@ -5796,6 +5926,7 @@ class SrsDbStore implements SrsSync2Host {
   /// 渲染卡面（模板正文里的 fieldId 引用换回名字后交给 Anki 渲染器）。
   ///
   /// 调用方刚取过这张卡的 [cardDetail] 时传进来（[detail]），不再读第二遍（复习页出题 / 预取）。
+  @override
   Future<SrsRenderedCard?> renderCard(
     String cardId, {
     SrsCardDetail? detail,
@@ -5968,6 +6099,7 @@ class SrsDbStore implements SrsSync2Host {
     });
   }
 
+  @override
   Future<List<SrsCardCacheRow>> cardsOfNote(String noteId) =>
       cardRowsWhere(<String, Object?>{
         'notes': <String>[noteId],
@@ -6048,6 +6180,7 @@ class SrsDbStore implements SrsSync2Host {
   /// `idx_srs_field_edits_profile_register` 直接定位这一个实体的记录。不传则 GROUP BY 要扫本 profile
   /// 的全部修改记录索引——两台设备各导入过同一个包的库上每条笔记的「所属牌组」都有两条记录，
   /// 1.5 万条笔记的真实库上热缓存 2.3 s、冷缓存近 10 s，牌组设置页每次打开都付一遍。
+  @override
   Future<List<(SrsEntityKind, String, SrsRegister)>> syncConflicts({
     ({SrsEntityKind kind, String id})? entity,
   }) async {
@@ -6444,6 +6577,7 @@ class SrsDbStore implements SrsSync2Host {
   static const int _kCacheJournalMaxIds = 100000;
 
   /// 缓存行的当前变化代号（见 [cacheChangesSince]）。
+  @override
   int get cacheGeneration => _cacheGeneration;
 
   /// 代号 [generation] 之后写过缓存行的笔记与卡（同一实体可能出现在两边）。null = 日志已经答不了
@@ -6451,6 +6585,7 @@ class SrsDbStore implements SrsSync2Host {
   ///
   /// 常驻视图（AnkiConnect 兼容层）据此只重读变了的那些笔记 / 卡，不再每次请求整库重物化。
   /// 缓存行只经 [_absorbProjection] 写，所以导入、同步、编辑、复习、更改笔记类型都在这里留痕。
+  @override
   ({Set<String> notes, Set<String> cards})? cacheChangesSince(int generation) {
     if (generation > _cacheGeneration || generation < _cacheJournalFloor) {
       return null;

@@ -2,7 +2,7 @@
 ///
 /// 入口在复习首页的「已配对设备」分区（`srs_deck_home_paired.dart`，用户 2026-11-07 拍板方案 A）：每台主机一组，
 /// 展开就是它的牌组树，与本机牌组同一个行组件。卡组不下载。复习页、笔记编辑、牌组设置、浏览、自定义学习都是
-/// 本机复习用的同一套页面，只是跑在 [SrsRemoteCollectionScope] 这个子作用域里：`srsStoreProvider` 换成转发到
+/// 本机复习用的同一套页面，只是跑在 [SrsRemoteCollectionScope] 这个子作用域里：`srsCollectionProvider` 换成转发到
 /// 主机的 [SrsRemoteStore]，媒体换成按名字从主机补拉的缓存（[SrsRemoteMediaStore]）。所以功能与在本机复习一致。
 library;
 
@@ -184,7 +184,7 @@ final Provider<SrsRemoteHostConnector> srsRemoteHostConnectorProvider =
 
 /// 把主机上的复习库装进子作用域：作用域里的复习页 / 笔记编辑 / 牌组设置 / 浏览读写的都是主机的库。
 ///
-/// Riverpod 的子作用域只替换被覆盖的 provider：读了 `srsStoreProvider` 的派生 provider 若不在这里重建，
+/// Riverpod 的子作用域只替换被覆盖的 provider：读了 `srsCollectionProvider` 的派生 provider 若不在这里重建，
 /// 读到的仍是根容器（本机）的库，所以凡是可达页面用到的派生 provider 都在这里一并覆盖：
 /// - 媒体库与音频出口（卡面 / 原生 Fushi 卡片 / `[sound:]` 播放都经它们读媒体）；
 /// - RWKV 服务与 app 运行时置空：RWKV 与参数优化在主机上跑，本机的那份不碰主机的库；「等 RWKV」的状态换成
@@ -205,7 +205,8 @@ class SrsRemoteCollectionScope extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ProviderScope(
     overrides: <Override>[
-      srsStoreProvider.overrideWith((Ref ref) => store),
+      // 会话的库换成主机的；作用域里没有本机库（读 srsStoreProvider 得 null）。
+      ...srsCollectionScopeOverrides(store),
       srsMediaStoreProvider.overrideWith((Ref ref) => media),
       srsCardAudioOutputProvider.overrideWith(srsDefaultCardAudioOutput),
       srsRwkvServiceProvider.overrideWith((Ref ref) => null),

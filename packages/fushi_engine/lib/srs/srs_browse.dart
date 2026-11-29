@@ -435,7 +435,7 @@ class SrsBrowseResultGone implements Exception {
 /// 牌组数有关（RWKV 那份与它的到期卡数有关）。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
 /// 相同，浏览页与 AnkiConnect 交替查询不会让语料重建。
 Future<Map<String, Object?>> srsBrowseContext(
-  SrsDbStore store, {
+  SrsCollection store, {
   bool rwkvInstant = true,
 }) async {
   final List<SrsNoteTypeView> types = await store.noteTypes();
@@ -550,7 +550,7 @@ Map<String, Object?> srsBrowseCheckResult(
 class SrsBrowseSession {
   SrsBrowseSession(this.store) : _owner = 'page:${_owners++}';
 
-  final SrsDbStore store;
+  final SrsCollection store;
 
   static int _owners = 0;
 

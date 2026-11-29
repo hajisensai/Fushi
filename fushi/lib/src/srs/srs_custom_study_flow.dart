@@ -1,6 +1,6 @@
 /// 牌组的「自定义学习」流程（Anki Custom Study）：弹 [showSrsCustomStudyDialog]，提升今日上限后照常复习，
 /// 或开一个临时会话（[SrsCustomStudy]）。本机牌组列表与远程复习的牌组列表共用，复习库取当前作用域的
-/// `srsStoreProvider`（远程复习时是主机上的库）。
+/// `srsCollectionProvider`（远程复习时是主机上的库）。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +20,7 @@ Future<void> srsRunCustomStudy(
   SrsDeckSummary deck, {
   required Future<void> Function(SrsCustomStudy? custom) openReview,
 }) async {
-  final SrsDbStore? store = await readSrsStore(ref);
+  final SrsCollection? store = await readSrsCollection(ref);
   if (store == null || !context.mounted) return;
   final SrsDayContext day = await store.dayContext();
   final int today = day.dayIndexOf(store.now().$1);

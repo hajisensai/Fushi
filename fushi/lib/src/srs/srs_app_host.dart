@@ -135,7 +135,7 @@ Future<bool> srsPushNoteEditor(
 /// 让编辑页按 [miner] 那份配置的复习副本与媒体目录工作的覆盖（[srsPushNoteEditor] 的
 /// overrides）：编辑页读复习副本 / 媒体目录只经这两个 provider。
 List<Override> srsProfileScopeOverrides(SrsMiner miner) => <Override>[
-  srsStoreProvider.overrideWith((Ref ref) async => miner.store),
+  ...srsCollectionScopeOverrides(miner.store, local: miner.store),
   srsMediaStoreProvider.overrideWith((Ref ref) async => miner.media),
 ];
 

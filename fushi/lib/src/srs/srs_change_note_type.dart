@@ -39,9 +39,9 @@ Future<bool> showSrsChangeNoteTypeFlow(
     context,
     listen: false,
   );
-  final SrsDbStore? store;
+  final SrsCollection? store;
   try {
-    store = await container.read(srsStoreProvider.future);
+    store = await container.read(srsCollectionProvider.future);
   } catch (e, stack) {
     ErrorLogService.instance.log('showSrsChangeNoteTypeFlow.store', e, stack);
     return false;
@@ -102,9 +102,9 @@ Future<bool> showSrsMigrateToFushiCardFlow(
     context,
     listen: false,
   );
-  final SrsDbStore? store;
+  final SrsCollection? store;
   try {
-    store = await container.read(srsStoreProvider.future);
+    store = await container.read(srsCollectionProvider.future);
   } catch (e, stack) {
     ErrorLogService.instance.log('showSrsMigrateToFushiCard.store', e, stack);
     return false;

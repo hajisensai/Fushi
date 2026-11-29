@@ -115,7 +115,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
   Object? _error;
   String _saved = '';
 
-  SrsDbStore? _store;
+  SrsCollection? _store;
 
   /// 制卡落点换成规范 ID 之后的样子（G9-6，载入时问一次）：字段映射按规范的 type.id 查。
   SrsMiningDestination _mining = const SrsMiningDestination();
@@ -155,7 +155,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
       if (type == null || type.fieldById(widget.fieldId) == null) {
@@ -196,7 +196,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
   }
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _type;
     if (store == null || type == null || _saving || !_dirty) return;
     setState(() => _saving = true);

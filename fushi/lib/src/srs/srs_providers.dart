@@ -434,6 +434,32 @@ final FutureProvider<SrsRwkvService?> srsRwkvServiceProvider =
       return service;
     });
 
+/// 复习会话（复习页 / 笔记编辑 / 牌组设置 / 浏览……）读写的复习库：窄接口 [SrsCollection]。
+///
+/// 根容器里就是本机激活副本（[srsStoreProvider]）；远程复习的作用域把它换成转发到主机的 `SrsRemoteStore`
+/// （见 [srsCollectionScopeOverrides]）。复习会话可达的页面只读这个 provider——它们用到的成员都在接口里，
+/// 所以「远程复习时功能在不在」由编译器保证。库管理页面（导入、同步、备份、笔记类型结构编辑、统计）读
+/// [srsStoreProvider]，拿到的是完整的本机库。
+final FutureProvider<SrsCollection?> srsCollectionProvider =
+    FutureProvider<SrsCollection?>(
+      (Ref ref) => ref.watch(srsStoreProvider.future),
+    );
+
+/// 把一份复习库装进子作用域的覆盖：复习会话读的 [srsCollectionProvider] 与本机库 [srsStoreProvider] **必须
+/// 一起换**——只换一个，作用域里的页面会一半读作用域的库、一半落回根容器（本机激活配置）的库。所以两个 provider
+/// 的覆盖只经这一个函数建（守卫 `srs_collection_scope_guard_test.dart`）。
+///
+/// - 本机别的配置的副本（浏览器扩展所选的非激活配置）：`srsCollectionScopeOverrides(store, local: store)`；
+/// - 远程库：`local` 不给——作用域里没有本机库，读 [srsStoreProvider] 的页面得到 null（与模块关着同一条路），
+///   不会悄悄读写本机激活配置的库。
+List<Override> srsCollectionScopeOverrides(
+  SrsCollection collection, {
+  SrsDbStore? local,
+}) => <Override>[
+  srsCollectionProvider.overrideWith((Ref ref) async => collection),
+  srsStoreProvider.overrideWith((Ref ref) async => local),
+];
+
 /// 「等 RWKV」的页面看的状态来源（进度 / 错误 / 就绪事件 / 重试）：本机复习是 [srsRwkvServiceProvider]；远程复习的
 /// 作用域把它换成主机状态的影子（`SrsRemoteStore.hostRwkv`）——RWKV 在主机上跑，本机的服务不碰主机的库。
 final FutureProvider<SrsRwkvStatusSource?> srsRwkvStatusProvider =
@@ -499,7 +525,7 @@ class SrsChangeTicks {
 ///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出、或页内改了卡片内容）时补发。
 /// - 要看种类 / 碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）；这里只给界面两个计数。
 class SrsChangeFeed extends Notifier<SrsChangeTicks> {
-  SrsDbStore? _store;
+  SrsCollection? _store;
   StreamSubscription<SrsStoreChange>? _sub;
   int _quiet = 0;
   int _noPush = 0;
@@ -508,9 +534,9 @@ class SrsChangeFeed extends Notifier<SrsChangeTicks> {
 
   @override
   SrsChangeTicks build() {
-    ref.listen<AsyncValue<SrsDbStore?>>(srsStoreProvider, (
-      AsyncValue<SrsDbStore?>? previous,
-      AsyncValue<SrsDbStore?> next,
+    ref.listen<AsyncValue<SrsCollection?>>(srsCollectionProvider, (
+      AsyncValue<SrsCollection?>? previous,
+      AsyncValue<SrsCollection?> next,
     ) {
       if (next.hasValue) _attach(next.value);
     }, fireImmediately: true);
@@ -521,7 +547,7 @@ class SrsChangeFeed extends Notifier<SrsChangeTicks> {
     return const SrsChangeTicks();
   }
 
-  void _attach(SrsDbStore? store) {
+  void _attach(SrsCollection? store) {
     if (identical(store, _store)) return;
     final bool replaced = _store != null;
     unawaited(_sub?.cancel());
@@ -883,7 +909,7 @@ Future<void> dismissSrsLapisMigrationReminder(WidgetRef ref) async {
 /// （[SrsDbStore.limitUnitLegacyDecks]）明写 [unit]（「保持按卡片数」= cards，「按作答次数」= reviews）。一次批量写入
 /// （一个事务），写过的牌组不再提醒；修改记录照常同步，别的设备上同一批牌组也不再提醒。
 Future<void> settleSrsLegacyLimitUnit(
-  SrsDbStore store,
+  SrsCollection store,
   SrsLimitUnit unit,
 ) async {
   final List<String> decks = (await store.limitUnitLegacyDecks()).toList()
@@ -1038,6 +1064,10 @@ final FutureProvider<int> srsConflictCountProvider = FutureProvider<int>((
 Future<SrsDbStore?> readSrsStore(WidgetRef ref) =>
     ref.read(srsStoreProvider.future);
 
+/// 等复习会话的库就绪（复习会话可达的页面用；远程复习的作用域里是主机的库）。null / 抛错的含义同 [readSrsStore]。
+Future<SrsCollection?> readSrsCollection(WidgetRef ref) =>
+    ref.read(srsCollectionProvider.future);
+
 /// 错误态「重试」前调：上次打开失败时 [srsStoreProvider]（及它等的 [srsStorageProvider]）缓存着那个错误，
 /// 不作废的话之后的 [readSrsStore] 只会原样拿回同一个失败。只作废失败了的那一层；已经打开好的库不动
 /// （作废会让全 app 重开一遍库）。
@@ -1046,6 +1076,9 @@ void retrySrsStoreOpen(WidgetRef ref) {
     ref.invalidate(srsStorageProvider);
   }
   if (ref.read(srsStoreProvider).hasError) ref.invalidate(srsStoreProvider);
+  if (ref.read(srsCollectionProvider).hasError) {
+    ref.invalidate(srsCollectionProvider);
+  }
 }
 
 /// 把一个 Future 交给后台跑并记录失败（按钮回调里用）。

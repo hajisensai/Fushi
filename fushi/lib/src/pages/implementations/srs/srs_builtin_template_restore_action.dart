@@ -6,6 +6,7 @@ import 'package:fushi_engine/srs/srs_builtin_template_restore.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/srs/srs_providers.dart' show srsRunLogged;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -16,7 +17,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// （页面重读），并给出可撤销的提示条（撤销后同样推进刷新信号、调 [onChanged]）。返回是否写了记录。
 Future<bool> confirmAndRestoreBuiltinTemplates(
   BuildContext context, {
-  required SrsDbStore store,
+  required SrsCollection store,
   required String noteTypeId,
   required VoidCallback onChanged,
 }) async {

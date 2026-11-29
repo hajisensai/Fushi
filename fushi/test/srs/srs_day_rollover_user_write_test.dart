@@ -230,21 +230,23 @@ void main() {
     expect(app.statDayResetHour, 6);
   });
 
-  test('远程复习库显式不支持日界读写（不落到 noSuchMethod）', () {
-    final String src = File(
+  // 翻日时刻是本机设置的同步那一份，只由本机激活副本读写；远程库（主机的数据）不读也不改它。以前远程库冒充
+  // 整个 SrsDbStore、靠这两个成员显式抛错兜着；现在远程库只实现窄接口 SrsCollection，接口里没有它们，页面写不出来。
+  test('日界读写不在复习会话的接口里（远程库上写不出来）', () {
+    final String iface = File(
+      '../packages/fushi_engine/lib/srs/srs_collection.dart',
+    ).readAsStringSync();
+    expect(iface, contains('abstract interface class SrsCollection {'));
+    final String client = File(
       'lib/src/srs/srs_remote_store_client.dart',
     ).readAsStringSync();
+    expect(client, contains('class SrsRemoteStore implements SrsCollection {'));
     for (final String member in <String>[
-      'Future<SrsDayRollover?> syncedDayRollover()',
-      'Future<SrsDayRollover?> setDayRolloverHour(int hour)',
+      'syncedDayRollover',
+      'setDayRolloverHour',
     ]) {
-      final int at = src.indexOf(member);
-      expect(at, greaterThan(0), reason: '$member 要在 SrsRemoteStore 里显式声明');
-      expect(
-        src.substring(at, at + 200),
-        contains('UnsupportedError'),
-        reason: '$member 给出明确的不支持错误',
-      );
+      expect(iface, isNot(contains(member)), reason: member);
+      expect(client, isNot(contains(member)), reason: member);
     }
   });
 }

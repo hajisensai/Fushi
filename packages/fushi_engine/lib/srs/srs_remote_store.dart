@@ -33,11 +33,12 @@ import 'package:fushi_engine/srs/srs_entity_views.dart';
 import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
     show SrsCardNativeFallback, SrsCardNativeFallbackCode;
-import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
+
+part 'srs_collection_ops.dart';
 
 /// host 在 `GET /api/capabilities` 声明的能力位。
 const String kSrsRemoteStoreCapability = 'srsRemoteStoreV1';
@@ -107,38 +108,6 @@ class SrsRemoteStoreError implements Exception {
   @override
   String toString() =>
       'SrsRemoteStoreError($status, $code${detail == null ? '' : ', $detail'})';
-}
-
-/// 客户端的远程复习库实现它：几个扩展方法直接读库（`db`），在客户端跑不了，开头按它转发到主机。
-abstract interface class SrsRemoteForwarding {
-  Future<List<String>> remoteNoteIdsOfType(String noteTypeId, {int? limit});
-
-  Future<SrsNoteTypeChangePreview> remotePreviewNoteTypeChange({
-    required List<String> noteIds,
-    required String targetTypeId,
-    required Map<String, String?> fieldMap,
-    required Map<String, String?> templateMap,
-  });
-
-  Future<void> remoteChangeNoteType({
-    required List<String> noteIds,
-    required String targetTypeId,
-    required Map<String, String?> fieldMap,
-    required Map<String, String?> templateMap,
-  });
-
-  Future<int> remoteMigrateLegacyLapis(
-    String sourceTypeId, {
-    List<String>? noteIds,
-    String? targetDeckId,
-  });
-
-  Future<List<SrsHistoryEntry>> remoteEditHistory(
-    SrsEntityKind kind,
-    String entityId,
-  );
-
-  Future<Map<String, String>> remoteDeviceNames();
 }
 
 /// 线格式解码失败：对端发来的 JSON 不合契约（缺字段、类型不对、认不得的枚举值）。[path] 指出是哪一处
@@ -391,6 +360,11 @@ abstract final class SrsRemoteWire {
     String at = 'views',
   ]) => _J.guard(at, () => srsEntitySourcesOfViews(views));
 
+  static Map<String, Object?> typeRef(SrsRemoteTypeRef r) => <String, Object?>{
+    'id': r.id,
+    'tag': r.tag,
+  };
+
   static SrsRemoteTypeRef typeRefFrom(Object? json, [String at = 'type']) {
     final Map<String, Object?> m = _J.map(json, at);
     return (id: _J.str(m['id'], '$at.id'), tag: _J.str(m['tag'], '$at.tag'));
@@ -465,12 +439,11 @@ abstract final class SrsRemoteWire {
     );
   }
 
-  static SrsEntityEdits entityEditsFrom(Object? json, [String at = 'edits']) {
-    final List<SrsEditItem> items = editItemsFrom(json, at);
-    return _J
-        .guard(at, () => srsEntityEditsOf(<List<SrsEditItem>>[items]))
-        .single;
-  }
+  /// 一个实体的修改记录 → 寄存器（与本机读 `edits` 同一个内核）。
+  static SrsEntityEdits entityEditsOf(
+    List<SrsEditItem> items, [
+    String at = 'edits',
+  ]) => _J.guard(at, () => srsEntityEditsOf(<List<SrsEditItem>>[items])).single;
 
   static SrsEntityRecord entityRecordFrom(Object? json, String at) {
     final Map<String, Object?> m = _J.map(json, at);
@@ -917,34 +890,75 @@ abstract final class SrsRemoteWire {
   static SrsEntityKind kindFrom(Object? wire, [String at = 'kind']) =>
       SrsEntityKind.tryParse(_J.optStr(wire, at)) ?? _J.bad(at);
 
-  /// `syncConflicts` 的回包：每个冲突 `[kind, id, key]` + 涉及实体的修改记录，寄存器在本机按同一个
-  /// 内核算出。修改记录里找不到该键寄存器的冲突跳过（期间已被解决）。
-  static List<(SrsEntityKind, String, SrsRegister)> syncConflictsFrom(
+  /// `syncConflicts` 的回包：每个冲突 `[kind, id, key]` + 涉及实体的修改记录。
+  static Map<String, Object?> conflicts(SrsRemoteConflicts c) =>
+      <String, Object?>{
+        'items': <Object?>[
+          for (final (SrsEntityKind kind, String id, String key) in c.items)
+            <Object?>[kind.wire, id, key],
+        ],
+        'edits': <String, Object?>{
+          for (final MapEntry<String, List<SrsEditItem>> e in c.edits.entries)
+            e.key: editItems(e.value),
+        },
+      };
+
+  static SrsRemoteConflicts conflictsFrom(
     Object? json, [
     String at = 'result',
   ]) {
     final Map<String, Object?> m = _J.map(json, at);
-    final Map<String, SrsEntityEdits> edits = <String, SrsEntityEdits>{
-      for (final MapEntry<String, Object?> e
-          in _J.map(m['edits'], '$at.edits').entries)
-        e.key: entityEditsFrom(e.value, '$at.edits.${e.key}'),
-    };
     final List<Object?> items = _J.list(m['items'], '$at.items');
-    return <(SrsEntityKind, String, SrsRegister)>[
-      for (int i = 0; i < items.length; i++)
-        if (items[i] case [
-          final String kind,
-          final String id,
-          final String key,
-        ])
-          if (edits['$kind/$id']?[key] case final SrsRegister reg)
-            (kindFrom(kind, '$at.items[$i][0]'), id, reg)
+    return (
+      items: <(SrsEntityKind, String, String)>[
+        for (int i = 0; i < items.length; i++)
+          if (items[i] case [
+            final String kind,
+            final String id,
+            final String key,
+          ])
+            (kindFrom(kind, '$at.items[$i][0]'), id, key)
           else
-            ...const <(SrsEntityKind, String, SrsRegister)>[]
-        else
-          _J.bad('$at.items[$i]'),
+            _J.bad('$at.items[$i]'),
+      ],
+      edits: <String, List<SrsEditItem>>{
+        for (final MapEntry<String, Object?> e
+            in _J.map(m['edits'], '$at.edits').entries)
+          e.key: editItemsFrom(e.value, '$at.edits.${e.key}'),
+      },
+    );
+  }
+
+  /// 冲突的寄存器在本机按同一个内核算出。修改记录里找不到该键寄存器的冲突跳过（期间已被解决）。
+  static List<(SrsEntityKind, String, SrsRegister)> conflictRegisters(
+    SrsRemoteConflicts c, [
+    String at = 'result',
+  ]) {
+    final Map<String, SrsEntityEdits> edits = <String, SrsEntityEdits>{
+      for (final MapEntry<String, List<SrsEditItem>> e in c.edits.entries)
+        e.key: entityEditsOf(e.value, '$at.edits.${e.key}'),
+    };
+    return <(SrsEntityKind, String, SrsRegister)>[
+      for (final (SrsEntityKind kind, String id, String key) in c.items)
+        if (edits['${kind.wire}/$id']?[key] case final SrsRegister reg)
+          (kind, id, reg),
     ];
   }
+
+  static Map<String, Object?> noteTypeChange(SrsRemoteNoteTypeChange c) =>
+      <String, Object?>{
+        'from': typeRef(c.from),
+        'to': typeRef(c.to),
+        'plans': <Object?>[
+          for (final SrsNoteTypeChangePlan x in c.plans)
+            <String, Object?>{
+              'note': x.noteId,
+              'fields': x.fieldValues,
+              'links': x.cardLinks,
+              'dropped': x.droppedCards,
+            },
+        ],
+      };
 
   static SrsRemoteNoteTypeChange noteTypeChangeFrom(
     Object? json, [
@@ -1109,14 +1123,15 @@ Future<SrsSync2Result> srsRemoteKernelCommand(
       : store.sync2Command(op, args);
 }
 
-typedef _Run = Future<Object?> Function(SrsDbStore store, _Args a);
+/// 一个操作在主机上的处理函数：请求经目录解成 [Req]，结果经目录编回线上。
+final class _Handler<Req, Res> {
+  const _Handler(this.op, this.run);
 
-/// 一个可远程调用的操作；[write] = 改库（按请求 id 幂等，成功后通知 [SrsRemoteStoreService.onWrite]）。
-class _Op {
-  const _Op(this.run, {this.write = false});
+  final SrsCollectionOp<Req, Res> op;
+  final Future<Res> Function(SrsDbStore store, Req request) run;
 
-  final _Run run;
-  final bool write;
+  Future<Object?> call(SrsDbStore store, Map<String, Object?> args) async =>
+      op.encodeResult(await run(store, op.decodeRequest(args)));
 }
 
 /// 主机提供的一份 profile（握手回包 `profiles` 里的一项）：[name] 是给人看的名字（取不到为空），[notes] 是用户笔记数。
@@ -1241,7 +1256,9 @@ class SrsRemoteStoreService {
     int? deviceOffsetMin,
   }) {
     final int? offset = srsRemoteDeviceOffset(deviceOffsetMin);
-    final _Op? spec = _ops[op];
+    final SrsCollectionOp<Object?, Object?>? spec = SrsCollectionOp.tryParse(
+      op,
+    );
     if (spec == null) {
       return Future<Map<String, Object?>>.error(
         const SrsRemoteStoreError(404, SrsRemoteStoreError.unknownOp),
@@ -1249,7 +1266,7 @@ class SrsRemoteStoreService {
     }
     // 读操作也核对集合：中间一次读看到换了集合就 409，客户端不会在读里悄悄换成新集合、再拿旧集合的 ID
     // 落写（写带的 `col` 是握手时那一份，读不更新它）。
-    if (!spec.write) return _run(op, spec, profile, args, offset, collection);
+    if (!spec.write) return _run(spec, profile, args, offset, collection);
     if (request == null ||
         request.isEmpty ||
         profile == null ||
@@ -1263,7 +1280,6 @@ class SrsRemoteStoreService {
     final Future<Map<String, Object?>>? running = _inFlight[request];
     if (running != null) return running;
     final Future<Map<String, Object?>> future = _run(
-      op,
       spec,
       profile,
       args,
@@ -1284,8 +1300,7 @@ class SrsRemoteStoreService {
   }
 
   Future<Map<String, Object?>> _run(
-    String op,
-    _Op spec,
+    SrsCollectionOp<Object?, Object?> spec,
     String? profile,
     Map<String, Object?> args,
     int? deviceOffsetMin,
@@ -1311,11 +1326,12 @@ class SrsRemoteStoreService {
     }
     final Object? result;
     try {
+      final _Handler<Object?, Object?> handler = _handlers[spec]!;
       result = deviceOffsetMin == null
-          ? await spec.run(store, _Args(args))
+          ? await handler(store, args)
           : await store.withDeviceOffset(
               deviceOffsetMin,
-              () => spec.run(store, _Args(args)),
+              () => handler(store, args),
             );
     } on SrsRemoteStoreError {
       rethrow;
@@ -1346,7 +1362,10 @@ class SrsRemoteStoreService {
         'rk': SrsRemoteWire.rwkvStatus(source.status),
       'dev': store.sync2Device,
       'result': result,
-      if (op == 'hello' && _profiles != null)
+      // 握手回报这台主机支持的全部操作（客户端据此判断某个能力在不在，不靠试错）。
+      if (spec == SrsCollectionOp.hello)
+        kSrsRemoteOpsKey: SrsCollectionOp.wireNames,
+      if (spec == SrsCollectionOp.hello && _profiles != null)
         'profiles': <Map<String, Object?>>[
           for (final SrsRemoteServedProfile p in await _profiles()) p.toJson(),
         ],
@@ -1390,480 +1409,441 @@ class SrsRemoteStoreService {
     return out;
   }
 
-  static Future<List<Map<String, Object?>>> _views(
-    SrsDbStore store,
-    SrsEntityKind kind,
-    Iterable<String> ids,
-  ) async => <Map<String, Object?>>[
-    for (final SrsEntityView v in await store.entityViews(kind, ids: ids))
-      SrsRemoteWire.view(v),
-  ];
-
-  /// 一个实体按类判定活着的修改记录（取自它的视图，与本机读 `edits` 同一份原文）；不存在 = 空。
-  static Future<List<Object?>> _editItemsOf(
-    SrsDbStore store,
-    SrsEntityKind kind,
-    String id,
-  ) async {
-    final List<SrsEntityView> v = await store.entityViews(
-      kind,
-      ids: <String>[id],
-    );
-    return v.isEmpty
-        ? <Object?>[]
-        : SrsRemoteWire.editItems(srsEntityViewEdits(v.single));
-  }
-
-  /// 笔记类型只带 `{id, tag}`：客户端缓存里标签一致就不再搬（tag 是主机内核按视图字节算的）。
-  static Future<List<Map<String, Object?>>> _typeRefs(
+  static Future<List<SrsRemoteTypeRef>> _typeRefs(
     SrsDbStore store,
     Iterable<String> ids,
-  ) async => <Map<String, Object?>>[
+  ) async => <SrsRemoteTypeRef>[
     for (final SrsEntityView v in await store.entityViews(
       SrsEntityKind.noteType,
       ids: ids,
     ))
-      <String, Object?>{'id': v.id, 'tag': v.tag},
+      (id: v.id, tag: v.tag),
   ];
 
-  static Future<Map<String, Object?>?> _detail(
+  static Future<SrsRemoteCardDetail?> _detail(
     SrsDbStore store,
     String cardId,
   ) async {
     final SrsCardDetail? d = await store.cardDetail(cardId);
     if (d == null) return null;
-    return <String, Object?>{
-      'card': d.card.toJson(),
-      'note': (await _views(store, SrsEntityKind.note, <String>[
-        d.note.id,
-      ])).single,
-      'type': (await _typeRefs(store, <String>[d.noteType.id])).single,
-      'tpl': d.template?.id,
-      'deckName': d.deckName,
-    };
+    return (
+      card: d.card,
+      note: (await store.entityViews(
+        SrsEntityKind.note,
+        ids: <String>[d.note.id],
+      )).single,
+      type: (await _typeRefs(store, <String>[d.noteType.id])).single,
+      templateId: d.template?.id,
+      deckName: d.deckName,
+    );
   }
 
-  static final Map<String, _Op> _ops = <String, _Op>{
-    // ------------------------------------------------------------ 读
-    'hello': _Op((SrsDbStore s, _Args a) async => null),
-    // 让主机（重新）准备 RWKV：远程复习页「等 RWKV」出错时的「重试」。不等它跑完，状态随之后每次回包的 `rk` 回来。
-    // 不是库的写入：不走幂等 id、不触发同步。
-    'rwkvStart': _Op((SrsDbStore s, _Args a) async {
-      if (s.rwkv case final SrsRwkvStatusSource source) {
-        source.start(force: a.raw('force') == true).ignore();
+  static Future<SrsRemoteConflicts> _conflicts(
+    SrsDbStore s,
+    SrsEntityRef? entity,
+  ) async {
+    final List<(SrsEntityKind, String, SrsRegister)> all = await s
+        .syncConflicts(entity: entity);
+    // 涉及的实体按类收齐，每类一次 entity_views 批量取（不按冲突逐个取整份视图）。
+    final Map<SrsEntityKind, Set<String>> byKind =
+        <SrsEntityKind, Set<String>>{};
+    for (final (SrsEntityKind kind, String id, _) in all) {
+      (byKind[kind] ??= <String>{}).add(id);
+    }
+    final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};
+    for (final MapEntry<SrsEntityKind, Set<String>> e in byKind.entries) {
+      // 视图按规范 ID 回来（别名类只回一份）：冲突里的 ID 先归一，再按规范 ID 对回。
+      final Map<String, String> canonical = await srsCanonicalIdMap(
+        e.value,
+        s.canonicalIds,
+      );
+      final Map<String, SrsEntityView> got = <String, SrsEntityView>{
+        for (final SrsEntityView v in await s.entityViews(
+          e.key,
+          ids: canonical.values,
+        ))
+          v.id: v,
+      };
+      for (final String id in e.value) {
+        final SrsEntityView? v = got[srsCanonicalIdIn(canonical, id)];
+        edits['${e.key.wire}/$id'] = v == null
+            ? const <SrsEditItem>[]
+            : srsEntityViewEdits(v);
       }
-      return null;
-    }),
-    'dayContext': _Op(
-      (SrsDbStore s, _Args a) async =>
-          SrsRemoteWire.dayContext(await s.dayContext()),
-    ),
-    'deckTree': _Op(
-      (SrsDbStore s, _Args a) async => <Map<String, Object?>>[
-        for (final SrsEntityView v in await s.entityViews(SrsEntityKind.deck))
-          SrsRemoteWire.view(v),
+    }
+    return (
+      items: <(SrsEntityKind, String, String)>[
+        for (final (SrsEntityKind kind, String id, SrsRegister r) in all)
+          (kind, id, r.key),
       ],
+      edits: edits,
+    );
+  }
+
+  /// 主机的分派表：目录里的每个操作绑一个处理函数。`switch` 对 [SrsCollectionOp] 穷举——目录加了操作而这里
+  /// 没绑，编译不过；每一臂绑的必须是它自己那个操作（[_handlers] 建表时核对，绑错了第一次调用就抛）。
+  /// 远程对端是不可信输入：这张表就是白名单，[SrsDbStore] 的其余成员没有入口。
+  static _Handler<Object?, Object?> _handlerOf(
+    SrsCollectionOp<Object?, Object?> op,
+  ) => switch (op) {
+    // ------------------------------------------------------------ 读
+    SrsCollectionOp.hello => _Handler<void, void>(
+      SrsCollectionOp.hello,
+      (SrsDbStore s, void _) async {},
     ),
-    'deckSummaries': _Op(
-      (SrsDbStore s, _Args a) async => <Object?>[
-        for (final SrsDeckSummary d in await s.deckSummaries())
-          SrsRemoteWire.summary(d),
-      ],
+    SrsCollectionOp.rwkvStart => _Handler<bool, void>(
+      SrsCollectionOp.rwkvStart,
+      (SrsDbStore s, bool force) async {
+        // 不等它跑完，状态随之后每次回包的 `rk` 回来。
+        if (s.rwkv case final SrsRwkvStatusSource source) {
+          source.start(force: force).ignore();
+        }
+      },
     ),
-    'limitUnitLegacyDecks': _Op(
-      (SrsDbStore s, _Args a) async =>
+    SrsCollectionOp.dayContext => _Handler<void, SrsDayContext>(
+      SrsCollectionOp.dayContext,
+      (SrsDbStore s, void _) => s.dayContext(),
+    ),
+    SrsCollectionOp.deckTree => _Handler<void, List<SrsEntityView>>(
+      SrsCollectionOp.deckTree,
+      (SrsDbStore s, void _) => s.entityViews(SrsEntityKind.deck),
+    ),
+    SrsCollectionOp.deckSummaries => _Handler<void, List<SrsDeckSummary>>(
+      SrsCollectionOp.deckSummaries,
+      (SrsDbStore s, void _) => s.deckSummaries(),
+    ),
+    SrsCollectionOp.limitUnitLegacyDecks => _Handler<void, List<String>>(
+      SrsCollectionOp.limitUnitLegacyDecks,
+      (SrsDbStore s, void _) async =>
           (await s.limitUnitLegacyDecks()).toList()..sort(),
     ),
-    'todayReviewSummary': _Op(
-      (SrsDbStore s, _Args a) async =>
-          SrsRemoteWire.todayReviews(await s.todayReviewSummary()),
+    SrsCollectionOp.todayReviewSummary => _Handler<void, SrsTodayReviewSummary>(
+      SrsCollectionOp.todayReviewSummary,
+      (SrsDbStore s, void _) => s.todayReviewSummary(),
     ),
-    'deckSummary': _Op((SrsDbStore s, _Args a) async {
-      final SrsDeckSummary? d = await s.deckSummary(a.str('deck'));
-      return d == null ? null : SrsRemoteWire.summary(d);
-    }),
-    'studyState': _Op((SrsDbStore s, _Args a) async {
-      final SrsStudyState? st = await s.studyState(
-        a.str('deck'),
-        exclude: a.strings('exclude').toSet(),
-        custom: SrsRemoteWire.customStudyFrom(a.raw('custom')),
-      );
-      return st == null ? null : SrsRemoteWire.study(st);
-    }),
-    'cardRow': _Op(
-      (SrsDbStore s, _Args a) async =>
-          (await s.cardRow(a.str('card')))?.toJson(),
+    SrsCollectionOp.deckSummary => _Handler<String, SrsDeckSummary?>(
+      SrsCollectionOp.deckSummary,
+      (SrsDbStore s, String deck) => s.deckSummary(deck),
     ),
-    'cardRows': _Op(
-      (SrsDbStore s, _Args a) async => <Object?>[
-        for (final SrsCardCacheRow r in await s.cardRows(a.strings('cards')))
-          r.toJson(),
-      ],
+    SrsCollectionOp.studyState => _Handler<SrsStudyQuery, SrsStudyState?>(
+      SrsCollectionOp.studyState,
+      (SrsDbStore s, SrsStudyQuery q) =>
+          s.studyState(q.deck, exclude: q.exclude, custom: q.custom),
     ),
-    'cardsOfNote': _Op(
-      (SrsDbStore s, _Args a) async => <Object?>[
-        for (final SrsCardCacheRow r in await s.cardsOfNote(a.str('note')))
-          r.toJson(),
-      ],
+    SrsCollectionOp.cardRow => _Handler<String, SrsCardCacheRow?>(
+      SrsCollectionOp.cardRow,
+      (SrsDbStore s, String card) => s.cardRow(card),
     ),
-    'cardDetail': _Op(
-      (SrsDbStore s, _Args a) async => _detail(s, a.str('card')),
+    SrsCollectionOp.cardRows => _Handler<List<String>, List<SrsCardCacheRow>>(
+      SrsCollectionOp.cardRows,
+      (SrsDbStore s, List<String> cards) => s.cardRows(cards),
     ),
-    'renderCard': _Op((SrsDbStore s, _Args a) async {
-      final SrsRenderedCard? r = await s.renderCard(a.str('card'));
-      return r == null ? null : SrsRemoteWire.rendered(r);
-    }),
-    'preview': _Op(
-      (SrsDbStore s, _Args a) async =>
-          SrsRemoteWire.preview(await s.preview(a.str('card'))),
+    SrsCollectionOp.cardsOfNote => _Handler<String, List<SrsCardCacheRow>>(
+      SrsCollectionOp.cardsOfNote,
+      (SrsDbStore s, String note) => s.cardsOfNote(note),
     ),
-    'notes': _Op(
-      (SrsDbStore s, _Args a) async =>
-          _views(s, SrsEntityKind.note, a.strings('ids')),
+    SrsCollectionOp.cardDetail => _Handler<String, SrsRemoteCardDetail?>(
+      SrsCollectionOp.cardDetail,
+      _detail,
     ),
-    'noteTypeRefs': _Op((SrsDbStore s, _Args a) async {
-      final List<String> ids = a.strings('ids');
-      return _typeRefs(s, ids);
-    }),
-    'allNoteTypeRefs': _Op(
-      (SrsDbStore s, _Args a) async => _typeRefs(s, <String>[
+    SrsCollectionOp.renderCard => _Handler<String, SrsRenderedCard?>(
+      SrsCollectionOp.renderCard,
+      (SrsDbStore s, String card) => s.renderCard(card),
+    ),
+    SrsCollectionOp.preview => _Handler<String, SrsAnswerPreview>(
+      SrsCollectionOp.preview,
+      (SrsDbStore s, String card) => s.preview(card),
+    ),
+    SrsCollectionOp.notes => _Handler<List<String>, List<SrsEntityView>>(
+      SrsCollectionOp.notes,
+      (SrsDbStore s, List<String> ids) =>
+          s.entityViews(SrsEntityKind.note, ids: ids),
+    ),
+    SrsCollectionOp.noteTypeRefs =>
+      _Handler<List<String>, List<SrsRemoteTypeRef>>(
+        SrsCollectionOp.noteTypeRefs,
+        _typeRefs,
+      ),
+    SrsCollectionOp.allNoteTypeRefs => _Handler<void, List<SrsRemoteTypeRef>>(
+      SrsCollectionOp.allNoteTypeRefs,
+      (SrsDbStore s, void _) async => _typeRefs(s, <String>[
         for (final SrsNoteTypeView t in await s.noteTypes()) t.id,
       ]),
     ),
-    'noteTypeViews': _Op(
-      (SrsDbStore s, _Args a) async =>
-          _views(s, SrsEntityKind.noteType, a.strings('ids')),
-    ),
-    'history': _Op(
-      (SrsDbStore s, _Args a) async =>
-          (await s.history(a.str('card'))).toWire(),
-    ),
-    'entityEdits': _Op(
-      (SrsDbStore s, _Args a) async =>
-          _editItemsOf(s, a.kind('kind'), a.str('id')),
-    ),
-    'expandFields': _Op(
-      (SrsDbStore s, _Args a) async => s.expandFields(
-        a.optStrMap('fields') ?? const <String, String>{},
-        dropMissing: a.flag('dropMissing'),
+    SrsCollectionOp.noteTypeViews =>
+      _Handler<List<String>, List<SrsEntityView>>(
+        SrsCollectionOp.noteTypeViews,
+        (SrsDbStore s, List<String> ids) =>
+            s.entityViews(SrsEntityKind.noteType, ids: ids),
       ),
+    SrsCollectionOp.history => _Handler<String, SrsCardHistory>(
+      SrsCollectionOp.history,
+      (SrsDbStore s, String card) => s.history(card),
     ),
-    'syncConflicts': _Op((SrsDbStore s, _Args a) async {
-      // 只查一个实体（牌组设置页）：`entityKind` / `entityId` 同时给。
-      final String? entityId = a.optStr('entityId');
-      final List<(SrsEntityKind, String, SrsRegister)> all = await s
-          .syncConflicts(
-            entity: entityId == null
-                ? null
-                : (kind: a.kind('entityKind'), id: entityId),
-          );
-      // 涉及的实体按类收齐，每类一次 entity_views 批量取（不按冲突逐个取整份视图）。
-      final Map<SrsEntityKind, Set<String>> byKind =
-          <SrsEntityKind, Set<String>>{};
-      for (final (SrsEntityKind kind, String id, _) in all) {
-        (byKind[kind] ??= <String>{}).add(id);
-      }
-      final Map<String, Object?> edits = <String, Object?>{};
-      for (final MapEntry<SrsEntityKind, Set<String>> e in byKind.entries) {
-        // 视图按规范 ID 回来（别名类只回一份）：冲突里的 ID 先归一，再按规范 ID 对回。
-        final Map<String, String> canonical = await srsCanonicalIdMap(
-          e.value,
-          s.canonicalIds,
+    SrsCollectionOp.entityEdits => _Handler<SrsEntityRef, List<SrsEditItem>>(
+      SrsCollectionOp.entityEdits,
+      (SrsDbStore s, SrsEntityRef e) async {
+        final List<SrsEntityView> v = await s.entityViews(
+          e.kind,
+          ids: <String>[e.id],
         );
-        final Map<String, SrsEntityView> got = <String, SrsEntityView>{
-          for (final SrsEntityView v in await s.entityViews(
-            e.key,
-            ids: canonical.values,
-          ))
-            v.id: v,
-        };
-        for (final String id in e.value) {
-          final SrsEntityView? v = got[srsCanonicalIdIn(canonical, id)];
-          edits['${e.key.wire}/$id'] = v == null
-              ? <Object?>[]
-              : SrsRemoteWire.editItems(srsEntityViewEdits(v));
-        }
-      }
-      return <String, Object?>{
-        'items': <Object?>[
-          for (final (SrsEntityKind kind, String id, SrsRegister r) in all)
-            <Object?>[kind.wire, id, r.key],
-        ],
-        'edits': edits,
-      };
-    }),
-    'instantDueCardIds': _Op(
-      (SrsDbStore s, _Args a) async => (await s.instantDueCardIds())?.toList(),
+        return v.isEmpty ? const <SrsEditItem>[] : srsEntityViewEdits(v.single);
+      },
     ),
-    'previewNoteTypeChange': _Op((SrsDbStore s, _Args a) async {
-      final SrsNoteTypeChangePreview p = await s.previewNoteTypeChange(
-        noteIds: a.strings('notes'),
-        targetTypeId: a.str('target'),
-        fieldMap: _nullableMap(a.raw('fieldMap')),
-        templateMap: _nullableMap(a.raw('templateMap')),
-      );
-      return <String, Object?>{
-        'from': (await _typeRefs(s, <String>[p.from.id])).single,
-        'to': (await _typeRefs(s, <String>[p.to.id])).single,
-        'plans': <Object?>[
-          for (final SrsNoteTypeChangePlan x in p.plans)
+    SrsCollectionOp.expandFields =>
+      _Handler<SrsExpandFieldsRequest, Map<String, String>>(
+        SrsCollectionOp.expandFields,
+        (SrsDbStore s, SrsExpandFieldsRequest r) =>
+            s.expandFields(r.fields, dropMissing: r.dropMissing),
+      ),
+    SrsCollectionOp.syncConflicts =>
+      _Handler<SrsEntityRef?, SrsRemoteConflicts>(
+        SrsCollectionOp.syncConflicts,
+        _conflicts,
+      ),
+    SrsCollectionOp.instantDueCardIds => _Handler<void, List<String>?>(
+      SrsCollectionOp.instantDueCardIds,
+      (SrsDbStore s, void _) async => (await s.instantDueCardIds())?.toList(),
+    ),
+    SrsCollectionOp.previewNoteTypeChange =>
+      _Handler<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
+        SrsCollectionOp.previewNoteTypeChange,
+        (SrsDbStore s, SrsNoteTypeChangeRequest r) async {
+          final SrsNoteTypeChangePreview p = await s.previewNoteTypeChange(
+            noteIds: r.noteIds,
+            targetTypeId: r.targetTypeId,
+            fieldMap: r.fieldMap,
+            templateMap: r.templateMap,
+          );
+          return (
+            from: (await _typeRefs(s, <String>[p.from.id])).single,
+            to: (await _typeRefs(s, <String>[p.to.id])).single,
+            plans: p.plans,
+          );
+        },
+      ),
+    // 主机替远程发的内核命令只经 [srsRemoteKernelCommand]（宿主策略的 `remote` 闸）。
+    SrsCollectionOp.editHistory =>
+      _Handler<SrsEntityRef, List<SrsHistoryEntry>>(
+        SrsCollectionOp.editHistory,
+        (SrsDbStore s, SrsEntityRef e) async {
+          final SrsSync2Result r = await srsRemoteKernelCommand(
+            s,
             <String, Object?>{
-              'note': x.noteId,
-              'fields': x.fieldValues,
-              'links': x.cardLinks,
-              'dropped': x.droppedCards,
+              'op': SrsKernelOp.history.wire,
+              'kind': e.kind.wire,
+              'entity': e.id,
             },
-        ],
-      };
-    }),
-    'editHistory': _Op(
-      (SrsDbStore s, _Args a) async =>
-          (await srsRemoteKernelCommand(s, <String, Object?>{
-            'op': 'history',
-            'kind': a.kind('kind').wire,
-            'entity': a.str('id'),
-          })).json,
+          );
+          return SrsRemoteWire.historyEntriesFrom(r.json);
+        },
+      ),
+    SrsCollectionOp.canonicalIds => _Handler<List<String>, List<String>>(
+      SrsCollectionOp.canonicalIds,
+      (SrsDbStore s, List<String> ids) => s.canonicalIds(ids),
     ),
-    // 规范 ID（主机内核 `canonical_ids`，只读）：客户端的归一在这里做（规划 §1.8；交接 §14 第 5 条）。
-    'canonicalIds': _Op((SrsDbStore s, _Args a) async {
-      final List<String> ids = a.strings('ids');
-      if (ids.length > kSrsEntityViewsBatchMax) {
-        throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
-      }
-      return s.canonicalIds(ids);
-    }),
-    'deviceNames': _Op((SrsDbStore s, _Args a) async => s.sync2DeviceNames()),
-    'noteIdsOfType': _Op(
-      (SrsDbStore s, _Args a) async =>
-          s.noteIdsOfType(a.str('type'), limit: a.optInt('limit')),
+    SrsCollectionOp.deviceNames => _Handler<void, Map<String, String>>(
+      SrsCollectionOp.deviceNames,
+      (SrsDbStore s, void _) => s.sync2DeviceNames(),
+    ),
+    SrsCollectionOp.noteIdsOfType =>
+      _Handler<SrsNoteIdsOfTypeRequest, List<String>>(
+        SrsCollectionOp.noteIdsOfType,
+        (SrsDbStore s, SrsNoteIdsOfTypeRequest r) =>
+            s.noteIdsOfType(r.type, limit: r.limit),
+      ),
+    SrsCollectionOp.browseCommand => _Handler<SrsBrowseRequest, SrsSync2Result>(
+      SrsCollectionOp.browseCommand,
+      (SrsDbStore s, SrsBrowseRequest r) => srsRemoteKernelCommand(
+        s,
+        <String, Object?>{...r.args, 'op': r.op.wire},
+      ),
     ),
     // ------------------------------------------------------------ 写
-    'answerAndStudy': _Op(write: true, (SrsDbStore s, _Args a) async {
-      final String card = a.str('card');
-      final int rating = a.integer('rating');
-      // 日志存真实用时（不封 60 秒，封顶在统计聚合处做：kSrsMaxAnswerDurationMs），只去掉负数。
-      final int rawDurationMs = a.integer('durationMs');
-      final int durationMs = rawDurationMs < 0 ? 0 : rawDurationMs;
-      final String? deck = a.optStr('deck');
-      final SrsCustomStudy? custom = SrsRemoteWire.customStudyFrom(
-        a.raw('custom'),
-      );
-      // 核对基准与记日志是内核的一条命令（`apply` 的 `expectLast`）：否则两步之间主机本机（或另一台客户端）作答
-      // 落库，同一张卡会记两条日志——基准要防的正是这个。
-      final SrsAnswerOutcome out;
-      try {
-        out = await s.answerAndStudy(
-          card,
-          rating,
-          durationMs: durationMs,
-          studyDeckId: deck,
-          custom: custom,
-          expectBase: a.raw('checkBase') == true
-              ? (lastLogId: a.optStr('base'))
-              : null,
-        );
-      } on SrsStaleCardError {
-        throw const SrsRemoteStoreError(409, SrsRemoteStoreError.stale);
-      }
-      final SrsStudyState? study = out.study;
-      return <String, Object?>{
-        'log': out.log.toJson(),
-        'study': study == null ? null : SrsRemoteWire.study(study),
-      };
-    }),
-    'undo': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => s.undo(a.str('card'), a.str('log')),
+    SrsCollectionOp.answerAndStudy =>
+      _Handler<SrsAnswerRequest, SrsAnswerOutcome>(
+        SrsCollectionOp.answerAndStudy,
+        (SrsDbStore s, SrsAnswerRequest r) async {
+          // 核对基准与记日志是内核的一条命令（`apply` 的 `expectLast`）：否则两步之间主机本机（或另一台客户端）
+          // 作答落库，同一张卡会记两条日志——基准要防的正是这个。
+          try {
+            return await s.answerAndStudy(
+              r.card,
+              r.rating,
+              // 日志存真实用时（不封 60 秒，封顶在统计聚合处做：kSrsMaxAnswerDurationMs），只去掉负数。
+              durationMs: r.durationMs < 0 ? 0 : r.durationMs,
+              studyDeckId: r.deck,
+              custom: r.custom,
+              expectBase: r.checkBase ? (lastLogId: r.base) : null,
+            );
+          } on SrsStaleCardError {
+            throw const SrsRemoteStoreError(409, SrsRemoteStoreError.stale);
+          }
+        },
+      ),
+    SrsCollectionOp.undo => _Handler<({String card, String log}), bool>(
+      SrsCollectionOp.undo,
+      (SrsDbStore s, ({String card, String log}) r) => s.undo(r.card, r.log),
     ),
-    'resetCard': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.resetCard(a.str('card'));
-      return null;
-    }),
-    'resetCards': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => <Object?>[
-        for (final SrsReviewLog l in await s.resetCards(a.strings('cards')))
-          l.toJson(),
-      ],
+    SrsCollectionOp.resetCard => _Handler<String, void>(
+      SrsCollectionOp.resetCard,
+      (SrsDbStore s, String card) async {
+        await s.resetCard(card);
+      },
     ),
-    'setDueDays': _Op(write: true, (SrsDbStore s, _Args a) async {
-      final Map<String, int> days = <String, int>{
-        for (final MapEntry<String, Object?> e in a.map('days').entries)
-          e.key: switch (e.value) {
-            final int v => v,
-            _ => throw const SrsRemoteStoreError(
-              400,
-              SrsRemoteStoreError.badRequest,
+    SrsCollectionOp.resetCards => _Handler<List<String>, List<SrsReviewLog>>(
+      SrsCollectionOp.resetCards,
+      (SrsDbStore s, List<String> cards) => s.resetCards(cards),
+    ),
+    SrsCollectionOp.setDueDays =>
+      _Handler<Map<String, int>, List<SrsReviewLog>>(
+        SrsCollectionOp.setDueDays,
+        (SrsDbStore s, Map<String, int> days) => s.setDueDays(days),
+      ),
+    SrsCollectionOp.extendTodayLimits =>
+      _Handler<
+        ({String deck, int newCards, int reviews}),
+        ({int newCards, int reviews})
+      >(
+        SrsCollectionOp.extendTodayLimits,
+        (SrsDbStore s, ({String deck, int newCards, int reviews}) r) =>
+            s.extendTodayLimits(
+              r.deck,
+              newCards: r.newCards,
+              reviews: r.reviews,
             ),
-          },
-      };
-      return <Object?>[
-        for (final SrsReviewLog l in await s.setDueDays(days)) l.toJson(),
-      ];
-    }),
-    'extendTodayLimits': _Op(write: true, (SrsDbStore s, _Args a) async {
-      final ({int newCards, int reviews}) total = await s.extendTodayLimits(
-        a.str('deck'),
-        newCards: a.optInt('newCards') ?? 0,
-        reviews: a.optInt('reviews') ?? 0,
-      );
-      return <String, Object?>{'n': total.newCards, 'r': total.reviews};
-    }),
-    'changeNoteType': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.changeNoteType(
-        noteIds: a.strings('notes'),
-        targetTypeId: a.str('target'),
-        fieldMap: _nullableMap(a.raw('fieldMap')),
-        templateMap: _nullableMap(a.raw('templateMap')),
-      );
-      return null;
-    }),
-    'migrateLegacyLapis': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => s.migrateLegacyLapis(
-        a.str('source'),
-        noteIds: a.raw('notes') == null ? null : a.strings('notes'),
-        targetDeckId: a.optStr('deck'),
+      ),
+    SrsCollectionOp.changeNoteType => _Handler<SrsNoteTypeChangeRequest, void>(
+      SrsCollectionOp.changeNoteType,
+      (SrsDbStore s, SrsNoteTypeChangeRequest r) async {
+        await s.changeNoteType(
+          noteIds: r.noteIds,
+          targetTypeId: r.targetTypeId,
+          fieldMap: r.fieldMap,
+          templateMap: r.templateMap,
+        );
+      },
+    ),
+    SrsCollectionOp.migrateLegacyLapis => _Handler<SrsLegacyLapisRequest, int>(
+      SrsCollectionOp.migrateLegacyLapis,
+      (SrsDbStore s, SrsLegacyLapisRequest r) => s.migrateLegacyLapis(
+        r.source,
+        noteIds: r.notes,
+        targetDeckId: r.deck,
       ),
     ),
-    'rescheduleDeck': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => s.rescheduleDeck(a.str('deck')),
+    SrsCollectionOp.rescheduleDeck => _Handler<String, int>(
+      SrsCollectionOp.rescheduleDeck,
+      (SrsDbStore s, String deck) => s.rescheduleDeck(deck),
     ),
-    'createNote': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => s.createNote(
-        noteTypeId: a.str('type'),
-        fieldsById: a.optStrMap('fields') ?? const <String, String>{},
-        deckId: a.optStr('deck'),
-        tags: a.strings('tags'),
-        source: SrsSourceRef.fromJson(a.raw('source')),
-        guid: a.optStr('guid'),
-        createdAt: a.optInt('createdAt'),
+    SrsCollectionOp.createNote => _Handler<SrsCreateNoteRequest, String>(
+      SrsCollectionOp.createNote,
+      (SrsDbStore s, SrsCreateNoteRequest r) => s.createNote(
+        noteTypeId: r.type,
+        fieldsById: r.fields,
+        deckId: r.deck,
+        tags: r.tags,
+        source: r.source,
+        guid: r.guid,
+        createdAt: r.createdAt,
       ),
     ),
-    'updateNote': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.updateNote(
-        a.str('note'),
-        fieldsById: a.optStrMap('fields'),
-        tags: a.raw('tags') == null ? null : a.strings('tags'),
-      );
-      return null;
-    }),
-    'deleteNote': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.deleteNote(a.str('note'));
-      return null;
-    }),
-    'restoreNote': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.restoreNote(a.str('note'));
-      return null;
-    }),
-    'setSuspended': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.setSuspended(a.str('card'), a.flag('value'));
-      return null;
-    }),
-    'buryUntil': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.buryUntil(a.str('card'), a.optInt('day'));
-      return null;
-    }),
-    'setFlag': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.setFlag(a.str('card'), a.integer('flag'));
-      return null;
-    }),
-    'moveCard': _Op(write: true, (SrsDbStore s, _Args a) async {
-      await s.moveCard(a.str('card'), a.str('deck'));
-      return null;
-    }),
-    'editFields': _Op(write: true, (SrsDbStore s, _Args a) async {
-      final List<SrsFieldEdit>? out = await s.editFields(
-        a.kind('kind'),
-        a.str('id'),
-        a.map('values'),
-        machine: a.flag('machine'),
-      );
-      return out == null
-          ? null
-          : <Object?>[for (final SrsFieldEdit e in out) e.toJson()];
-    }),
-    'editFieldsBatch': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async => <Object?>[
-        for (final SrsFieldEdit e in await s.editFieldsBatch(<SrsFieldChange>[
-          for (final SrsEditSpec x in _specs(a.raw('changes'), 'changes'))
-            SrsFieldChange(x.kind, x.entityId, x.key, x.value),
-        ]))
-          e.toJson(),
-      ],
+    SrsCollectionOp.updateNote => _Handler<SrsUpdateNoteRequest, void>(
+      SrsCollectionOp.updateNote,
+      (SrsDbStore s, SrsUpdateNoteRequest r) async {
+        await s.updateNote(r.note, fieldsById: r.fields, tags: r.tags);
+      },
     ),
-    // 编辑类撤销（srs_edit_undo.dart）：写入交回撤销凭据、撤销在主机的写锁里按修改记录裁决。
-    'editFieldsUndoable': _Op(
-      write: true,
-      (SrsDbStore s, _Args a) async =>
-          (await s.editFieldsUndoable(<SrsFieldChange>[
-            for (final SrsEditSpec x in _specs(a.raw('changes'), 'changes'))
-              SrsFieldChange(x.kind, x.entityId, x.key, x.value),
-          ])).toJson(),
+    SrsCollectionOp.deleteNote => _Handler<String, void>(
+      SrsCollectionOp.deleteNote,
+      (SrsDbStore s, String note) async {
+        await s.deleteNote(note);
+      },
     ),
-    'revertEdits': _Op(write: true, (SrsDbStore s, _Args a) async {
-      final SrsEditUndo undo = SrsEditUndo.fromJson(a.raw('undo'));
-      for (final SrsEditUndoItem x in undo.items) {
-        srsRemoteEntityKind(x.kind.wire);
-      }
-      return (await s.revertEdits(undo)).toJson();
-    }),
-    // 只收编辑规格：身份记录（`records`，任意种类的实体定义）远程不开——建实体走上面有意图的写（`createNote` 等）。
-    'writeEdits': _Op(write: true, (SrsDbStore s, _Args a) async {
-      if (a.raw('records') case final Object records
-          when records is! List || records.isNotEmpty) {
-        throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
-      }
-      return <Object?>[
-        for (final SrsFieldEdit e in await s.writeEdits(
-          _specs(a.raw('specs'), 'specs'),
-        ))
-          e.toJson(),
-      ];
-    }),
-    // 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走上面的写操作。
-    // 只放行浏览会话命令（内核目录 [SrsKernelOp.session]）：其余 sync2 内核命令（`seal_file` / `open_file`
-    // 按请求给的路径读写主机文件、`apply` 等改库命令）一律 400，不进 store。
-    'browseCommand': _Op((SrsDbStore s, _Args a) async {
-      final Map<String, Object?> request = a.map('request');
-      if (SrsKernelOp.tryParse(request['op'])?.session !=
-          SrsKernelOpSession.browse) {
-        throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
-      }
-      return SrsRemoteWire.sync2Result(
-        await srsRemoteKernelCommand(s, request),
-      );
-    }),
+    SrsCollectionOp.restoreNote => _Handler<String, void>(
+      SrsCollectionOp.restoreNote,
+      (SrsDbStore s, String note) async {
+        await s.restoreNote(note);
+      },
+    ),
+    SrsCollectionOp.setSuspended => _Handler<({String card, bool value}), void>(
+      SrsCollectionOp.setSuspended,
+      (SrsDbStore s, ({String card, bool value}) r) async {
+        await s.setSuspended(r.card, r.value);
+      },
+    ),
+    SrsCollectionOp.buryUntil => _Handler<({String card, int? day}), void>(
+      SrsCollectionOp.buryUntil,
+      (SrsDbStore s, ({String card, int? day}) r) async {
+        await s.buryUntil(r.card, r.day);
+      },
+    ),
+    SrsCollectionOp.setFlag => _Handler<({String card, int flag}), void>(
+      SrsCollectionOp.setFlag,
+      (SrsDbStore s, ({String card, int flag}) r) async {
+        await s.setFlag(r.card, r.flag);
+      },
+    ),
+    SrsCollectionOp.moveCard => _Handler<({String card, String deck}), void>(
+      SrsCollectionOp.moveCard,
+      (SrsDbStore s, ({String card, String deck}) r) async {
+        await s.moveCard(r.card, r.deck);
+      },
+    ),
+    SrsCollectionOp.editFields =>
+      _Handler<SrsEditFieldsRequest, List<SrsFieldEdit>?>(
+        SrsCollectionOp.editFields,
+        (SrsDbStore s, SrsEditFieldsRequest r) =>
+            s.editFields(r.kind, r.id, r.values, machine: r.machine),
+      ),
+    SrsCollectionOp.editFieldsBatch =>
+      _Handler<List<SrsFieldChange>, List<SrsFieldEdit>>(
+        SrsCollectionOp.editFieldsBatch,
+        (SrsDbStore s, List<SrsFieldChange> changes) =>
+            s.editFieldsBatch(changes),
+      ),
+    SrsCollectionOp.editFieldsUndoable =>
+      _Handler<List<SrsFieldChange>, SrsEditUndo>(
+        SrsCollectionOp.editFieldsUndoable,
+        (SrsDbStore s, List<SrsFieldChange> changes) =>
+            s.editFieldsUndoable(changes),
+      ),
+    SrsCollectionOp.revertEdits => _Handler<SrsEditUndo, SrsEditUndoResult>(
+      SrsCollectionOp.revertEdits,
+      (SrsDbStore s, SrsEditUndo undo) => s.revertEdits(undo),
+    ),
+    SrsCollectionOp.writeEdits =>
+      _Handler<List<SrsEditSpec>, List<SrsFieldEdit>>(
+        SrsCollectionOp.writeEdits,
+        (SrsDbStore s, List<SrsEditSpec> specs) => s.writeEdits(specs),
+      ),
+    SrsCollectionOp.undoLogs => _Handler<List<(String, String)>, int>(
+      SrsCollectionOp.undoLogs,
+      (SrsDbStore s, List<(String, String)> targets) => s.undoLogs(targets),
+    ),
+    SrsCollectionOp.resetDeckParams => _Handler<String, void>(
+      SrsCollectionOp.resetDeckParams,
+      (SrsDbStore s, String deck) => s.resetDeckParams(deck),
+    ),
   };
 
-  /// 编辑规格（不合形 400）：种类只能是 [kSrsRemoteEntityKinds]。
-  static List<SrsEditSpec> _specs(Object? json, String at) {
-    final List<SrsEditSpec> specs = SrsRemoteWire.editSpecsFrom(json, at);
-    for (final SrsEditSpec x in specs) {
-      srsRemoteEntityKind(x.kind.wire);
-    }
-    return specs;
-  }
+  static final Map<
+    SrsCollectionOp<Object?, Object?>,
+    _Handler<Object?, Object?>
+  >
+  _handlers = <SrsCollectionOp<Object?, Object?>, _Handler<Object?, Object?>>{
+    for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values)
+      op: debugHandlerOpOf(op) == op
+          ? _handlerOf(op)
+          : throw StateError(
+              'SrsRemoteStoreService: ${op.name} is bound to '
+              '${debugHandlerOpOf(op).name}',
+            ),
+  };
 
-  static Map<String, String?> _nullableMap(Object? json) {
-    if (json is! Map) {
-      throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
-    }
-    final Map<String, String?> out = <String, String?>{};
-    for (final MapEntry<Object?, Object?> e in json.entries) {
-      final Object? k = e.key;
-      final Object? v = e.value;
-      if (k is! String || (v != null && v is! String)) {
-        throw const SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest);
-      }
-      out[k] = v is String ? v : null;
-    }
-    return out;
-  }
-
-  /// 全部操作名（守卫测试据此核对客户端覆盖了哪些）。
-  static Iterable<String> get operations => _ops.keys;
+  /// [op] 那一臂实际绑的操作（守卫测试核对每一臂绑的都是自己）。
+  @visibleForTesting
+  static SrsCollectionOp<Object?, Object?> debugHandlerOpOf(
+    SrsCollectionOp<Object?, Object?> op,
+  ) => _handlerOf(op).op;
 }

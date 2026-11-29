@@ -294,11 +294,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   Future<void> _refresh({bool reuse = false}) async {
     final int generation = ++_queryGeneration;
     final bool first = _result == null && _loading;
-    final SrsDbStore store;
+    final SrsCollection store;
     final _QueryResult result;
     final SrsBrowseSession session;
     try {
-      final SrsDbStore? opened = await ref.read(srsStoreProvider.future);
+      final SrsCollection? opened = await ref.read(
+        srsCollectionProvider.future,
+      );
       if (!mounted || generation != _queryGeneration) return;
       if (opened == null) {
         // 复习模块没开 / 库不可用：明说，不停在加载态。
@@ -437,7 +439,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       _loading = true;
       _loadError = null;
     });
-    if (storeFailed) ref.invalidate(srsStoreProvider);
+    if (storeFailed) ref.invalidate(srsCollectionProvider);
     unawaited(_refresh());
   }
 
@@ -910,7 +912,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
 
   /// 检查器 / 表格里改一个字段：条件写（计划之后又被改过的不覆盖）+ 进撤销栈。
   Future<void> _saveField(String noteId, String fieldName, String value) async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null || !mounted) return;
     final SrsNoteFieldPlan plan = await srsPlanSetField(
       store,
@@ -963,7 +965,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     // 表格从 unawaited 的进入编辑 / 存完跳格读它：读失败提示并返回 null（这一格不进编辑态），不变成未处理异常、
     // 不让格子停在编辑态。
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return null;
       final SrsNoteView? note = await store.note(row.noteId);
       return note?.field(field.id);
@@ -1005,7 +1007,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 卡分在几个顶层牌组里时让用户挑一个。
   Future<void> _reviewSource(SrsBrowseSourceGroup group) async {
     final String? key = group.key;
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (key == null || store == null || !mounted) return;
     final SrsDeckTree tree = await store.deckTree();
     if (!mounted) return;
@@ -1054,7 +1056,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     List<String> before,
     List<String> after,
   ) async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null || !mounted) return;
     final Set<String> b = before.toSet();
     final Set<String> a = after.toSet();
@@ -1363,9 +1365,9 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   }) async {
     if ((ids == null && !_hasTargets) || _busy) return;
     // 批量动作多从快捷键 / 菜单 unawaited 起：库打开失败要落到失败提示，不变成未处理异常。
-    final SrsDbStore? opened;
+    final SrsCollection? opened;
     try {
-      opened = await readSrsStore(ref);
+      opened = await readSrsCollection(ref);
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.batch.openStore', e, stack);
       FushiToast.show(
@@ -1375,7 +1377,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       return;
     }
     if (opened == null || !mounted) return;
-    final SrsDbStore store = opened;
+    final SrsCollection store = opened;
     final SrsBrowseTargets? targets = await _loadTargets(ids: ids);
     if (targets == null || targets.isEmpty || !mounted) return;
     final List<String> cardIds = targets.cardIds;
@@ -1627,7 +1629,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 批量改笔记字段的计划 → 确认。空计划：有笔记因类型没有所需字段被跳过就报跳过条数，否则
   /// 「没有改动」；取消返回 null；确认后返回落库动作（结果交给 [_runBatch] 的撤销栈与 toast）。
   Future<Future<SrsNoteFieldApplied> Function()?> _confirmFieldPlan(
-    SrsDbStore store,
+    SrsCollection store,
     String title,
     SrsNoteFieldPlan plan,
   ) async {
@@ -1653,7 +1655,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   void _undoLast() {
     if (_undo.isEmpty || _busy) return;
     srsRunLogged('SrsBrowse.undo', () async {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null || !mounted) return;
       final _UndoEntry entry = _undo.removeLast();
       setState(() => _busy = true);
