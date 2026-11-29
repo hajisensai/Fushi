@@ -87,6 +87,12 @@ void main() {
     for (final MapEntry<String, bool> e in _frozen.entries) {
       expect(now[e.key], e.value, reason: e.key);
     }
+    // 「老主机也有」的操作恰好是冻结表里这些：握手键之后加的操作必须标 baseline: false（否则对着不回报
+    // 操作集合的老主机会被当成支持），存量操作也不能被改成非 baseline。
+    expect(<String>{
+      for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values)
+        if (op.baseline) op.wire,
+    }, _frozen.keys.toSet());
     expect(SrsCollectionOp.wireNames, now.keys.toList());
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values) {
       expect(SrsCollectionOp.tryParse(op.wire), same(op));
