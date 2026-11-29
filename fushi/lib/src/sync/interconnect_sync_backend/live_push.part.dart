@@ -73,7 +73,7 @@ mixin _LivePushEndpoints
         serverReason: res.errorBody,
       );
     }
-    return decodeMangaChapterStates(jsonDecode(res.text));
+    return res.decode((dynamic json) => decodeMangaChapterStates(json));
   }
 
   /// 钉住 [pin] 读 host 视频播放位置（内容同 [remoteVideoPosition]）。
@@ -297,12 +297,7 @@ mixin _LivePushEndpoints
       if (host != null) _liveWriteSupport[host] = false;
       return confirmByRead();
     }
-    Object? json;
-    try {
-      json = jsonDecode(text);
-    } on FormatException {
-      json = null;
-    }
+    final Object? json = _tryDecodeRemoteJson(text);
     final ({LiveWriteResult result, T now})? receipt = parseReceipt(json);
     if (receipt == null) {
       debugPrint('[sync] $label: unrecognised live write receipt: $text');
@@ -336,9 +331,9 @@ mixin _LivePushEndpoints
       return const VideoPlaybackSyncState();
     }
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/playback');
-    final String body = res.text;
-    return VideoPlaybackSyncState.fromJson(
-      (jsonDecode(body) as Map<String, dynamic>).cast<String, Object?>(),
+    return res.decodeObject(
+      (Map<String, dynamic> json) =>
+          VideoPlaybackSyncState.fromJson(json.cast<String, Object?>()),
     );
   }
 
@@ -360,7 +355,7 @@ mixin _LivePushEndpoints
       return null;
     }
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/danmakukey');
-    return DandanplayFileKey.fromJson(jsonDecode(res.text));
+    return res.decode((dynamic json) => DandanplayFileKey.fromJson(json));
   }
 
   /// 远端视频 [id] 自己拥有的作品资料（[RemoteVideoWorkMetadataFetch]，

@@ -4,12 +4,9 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
-import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// TODO-2657 ①：封面字节必须惰性读。
@@ -21,9 +18,8 @@ import 'package:fushi_core/fushi_core.dart';
 /// 这里从两端钉死：
 ///  - `SyncManager` 侧：调用 `ensureBookFolder` **之前**不许碰磁盘（用「回调被调用
 ///    时封面文件才刚被创建」做判别器 —— eager 版只能读到 null）；
-///  - 真后端侧（`InterconnectSyncBackend` 打真 `FushiSyncServer`）：cache-miss 那
-///    轮的行为一字不变（封面照旧上传、字节逐字节一致），cache-hit 那轮回调一次都
-///    不许被调用。
+///  - 后端侧：cache-hit 那轮回调一次都不许被调用（路径式后端的实现见
+///    `webdav_path_backend_mixin_test.dart`）。
 
 /// PNG magic header + 一点载荷，`detectCoverFormat` 会判成 `image/png` / `.png`。
 final Uint8List _kCoverBytes = Uint8List.fromList(<int>[
@@ -197,74 +193,5 @@ void main() {
 
     // 第 1 轮 cache-miss 读一次，第 2/3 轮缓存命中一次都不读。
     expect(backend.coverProviderCalls, 1, reason: '缓存命中的书不许再读封面图');
-  });
-
-  test('InterconnectSyncBackend: cache miss still uploads the cover, '
-      'cache hit never reads it', () async {
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_cover_p2p_',
-    );
-    addTearDown(() => tempDir.delete(recursive: true));
-    await Directory('${tempDir.path}/sync-data').create(recursive: true);
-
-    final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
-      syncDataDir: tempDir.path,
-      port: 0,
-      token: token,
-      allowLan: false,
-    );
-    await server.start();
-    addTearDown(server.stop);
-
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
-    addTearDown(db.close);
-    final SyncRepository repo = SyncRepository(db);
-    await repo.setFushiClientUrls(<FushiClientUrl>[
-      FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
-    ]);
-    await repo.setFushiClientToken(token);
-
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-    backend.clearCache();
-    addTearDown(backend.clearCache);
-    expect(await backend.restoreAuth(repo), isTrue);
-
-    final String root = await backend.findOrCreateRootFolder();
-    int reads = 0;
-    Future<Uint8List?> readCover() async {
-      reads++;
-      return _kCoverBytes;
-    }
-
-    // ── cache miss：行为一字不变，封面照旧真上传 ──
-    final String folder = await backend.ensureBookFolder(
-      bookTitle: 'CoverBook',
-      rootFolderId: root,
-      readCoverData: readCover,
-    );
-    expect(reads, 1);
-
-    final SyncFileRef? uploaded = await backend.findContentFile(
-      folder,
-      'cover_1_6.png',
-    );
-    expect(uploaded, isNotNull, reason: 'cache-miss 分支必须仍然上传封面');
-    final File dest = File('${tempDir.path}/downloaded.png');
-    await backend.downloadContentFile(fileId: uploaded!.id, destination: dest);
-    expect(
-      await dest.readAsBytes(),
-      _kCoverBytes,
-      reason: '上传的封面字节必须与回调返回的逐字节一致',
-    );
-
-    // ── cache hit：回调一次都不许被调用 ──
-    final String folder2 = await backend.ensureBookFolder(
-      bookTitle: 'CoverBook',
-      rootFolderId: root,
-      readCoverData: readCover,
-    );
-    expect(folder2, folder);
-    expect(reads, 1, reason: '缓存命中的快路径不许触碰封面回调');
   });
 }

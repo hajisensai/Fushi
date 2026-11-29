@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Perangkat berpasangan",
   "sync_password": "Kata sandi",
   "sync_peer_book_delete_confirm": "Hapus \"$name\" dari perangkat pasangan? Berkas dan progres bacanya di sana akan dihapus permanen, dan perangkat ini tidak punya salinan. Tindakan ini tidak dapat dibatalkan.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Koleksi",
   "sync_peer_gap_dim_deletion_tombstones": "Penghapusan yang dilakukan di host",
   "sync_peer_gap_dim_local_audio": "Audio lokal (dicocokkan hanya berdasarkan nama tampilan)",

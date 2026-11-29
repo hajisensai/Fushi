@@ -199,7 +199,7 @@ class _Device {
   Future<void> pinDeviceId() => db.setPref('sync_device_id', id);
 
   Future<BookChangeState> state() =>
-      BookChangeState.load(db, progressBaselineDimensionOf(backend));
+      BookChangeState.load(db, kFileBoxProgressDimension);
 }
 
 void main() {
@@ -397,7 +397,7 @@ void main() {
           DateTime.now().millisecondsSinceEpoch -
           kBookChangeFullSweepInterval.inMilliseconds -
           1;
-      await s.save(a.db, progressBaselineDimensionOf(a.backend));
+      await s.save(a.db, kFileBoxProgressDimension);
 
       final r = await a.run();
       expect(r.listings, 3);

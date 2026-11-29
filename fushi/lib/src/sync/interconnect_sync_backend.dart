@@ -30,7 +30,6 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDvdTitlePath;
 import 'package:fushi_engine/sync/interconnect_denial.dart';
-import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
@@ -54,17 +53,11 @@ import 'package:fushi_engine/sync/srs_change_feed.dart'
     show SrsChangePoll, kSrsSyncStatusPath;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
-import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
-import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
-import 'package:fushi_engine/sync/ttu_filename.dart';
-import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
-import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
-import 'package:fushi/src/sync/webdav_path_backend_mixin.dart';
 import 'package:http/http.dart' as http;
 
 part 'interconnect_sync_backend/host_services.part.dart';
@@ -76,7 +69,7 @@ part 'interconnect_sync_backend/videos.part.dart';
 part 'interconnect_sync_backend/live_push.part.dart';
 
 // 各种类 live 端点的路径：唯一来源是同步种类登记表（`kinds/sync_kind.dart`），host 的路由
-// 分派读的是同一张表。这里不写路径字面量（`sync_live_endpoint_path_guard_test.dart`）。
+// 分派读的是同一张表。这里不写路径字面量（`sync_remote_channel_guard_test.dart`）。
 final String _serviceConfigPath = syncLiveEndpointPath(
   SyncKindId.serviceConfig,
 );
@@ -96,18 +89,17 @@ final String _tombstonesPath = syncLiveEndpointPath(
 /// throws [SyncAuthError] if the server rejects the token.
 typedef FushiProbe = Future<bool> Function(String url, String token);
 
-/// TODO-961 M1: 按顺序探测 [candidates]（跳过 disabled），返回第一个可达的
-/// [FushiClientUrl]（而非裸 URL），让调用方能取到该地址的钉扎指纹（https 走 pinned
-/// client）。指纹是地址身份的一部分，故必须随选中地址一起流出。
+/// **测试缝**（[InterconnectSyncBackend.withProbe]）的选路：按顺序问注入的 [probe]
+/// （跳过 disabled），返回第一个可达的 [FushiClientUrl]。生产路径不走这里——会话层
+/// 逐台 host 问 [InterconnectHostChannel]（`_resolveViaChannels`），哪条地址能发、凭据
+/// 认不认都由通道一处判定。
 ///
 /// BUG-1550：每个候选用**自己那份**凭据（[FushiClientUrl.token]，为空回落
 /// [fallbackToken]）。因此一个候选的 [SyncAuthError] 不再株连其余候选——它只说明
 /// 「这台的 token 过期/被吊销了」，换下一台继续探。全部候选都试完仍无可达者时：
 /// 只要出现过鉴权拒绝就抛 [SyncAuthError]（让 UI 说「凭据被拒，请重新配对」），
-/// 否则抛可重试的 [SyncBackendError]。
-///
-/// 升级前的行为（单一全局 token、第一台 401 即整体失败）在**只有一台对端**时逐字
-/// 不变：唯一候选 401 → 循环结束 → 抛 SyncAuthError，与旧的立即 rethrow 等效。
+/// 否则抛可重试的 [SyncPeerUnreachableError]。
+@visibleForTesting
 Future<FushiClientUrl> resolveReachableFushiCandidate(
   List<FushiClientUrl> candidates,
   String fallbackToken,
@@ -116,8 +108,10 @@ Future<FushiClientUrl> resolveReachableFushiCandidate(
   SyncAuthError? authError;
   for (final FushiClientUrl candidate in candidates) {
     if (!candidate.enabled) continue;
+    final String? token = interconnectTokenFor(candidate, fallbackToken);
+    if (token == null) continue;
     try {
-      if (await probeFushiCandidate(candidate, fallbackToken, probe)) {
+      if (await probe(candidate.url, token)) {
         reportInterconnectCandidateReached(candidate);
         return candidate;
       }
@@ -132,54 +126,6 @@ Future<FushiClientUrl> resolveReachableFushiCandidate(
   // BUG-1693：类型化，让错误文案层给出「配对设备无法连接（对端可能未运行
   // Fushi）」的可操作提示，而不是裸英文原文上屏。
   throw SyncPeerUnreachableError();
-}
-
-/// 探测**一个**候选地址：用它自己那份凭据（[interconnectTokenFor]），https（带指纹）
-/// 走 pinned client，明文 http 走可注入的 [probe]。可达 → true；拿不出凭据或连不上 →
-/// false；凭据被拒 → 抛 [SyncAuthError]。[resolveReachableFushiCandidate] 的逐候选
-/// 步骤与 [InterconnectSyncBackend.probeHostReachability] 复核已选地址共用这一处。
-Future<bool> probeFushiCandidate(
-  FushiClientUrl candidate,
-  String fallbackToken,
-  FushiProbe probe,
-) async {
-  final String? token = interconnectTokenFor(candidate, fallbackToken);
-  if (token == null) return false;
-  final String? fp = candidate.fingerprintSha256;
-  // https 端点（带指纹）的可达性必须在钉扎连接上探测——裸 [probe] 会因自签 TLS 握手
-  // 失败把它误判不可达。明文 http（无指纹）仍走可注入的 [probe] 测试缝。
-  if (fp == null || fp.isEmpty) return probe(candidate.url, token);
-  final InterconnectRoute? route = _routeOf(candidate.url, token, fp);
-  if (route == null) return false;
-  return probeInterconnectRoute(
-    route,
-    timeout: InterconnectSyncBackend.probeTimeout,
-  );
-}
-
-/// [url] 这条地址的直连路由；地址畸形 / 不是 http(s) → null（按不可达处理）。
-InterconnectRoute? _routeOf(String url, String token, String? fingerprint) {
-  try {
-    return InterconnectRoute(
-      baseUrl: WebDavOps.normalizeUrl(url),
-      token: token,
-      fingerprint: fingerprint,
-    );
-  } on SyncBackendError {
-    return null;
-  }
-}
-
-/// 默认探测：在这条地址上做一次短超时的带凭据连接测试
-/// （[probeInterconnectRoute]）。连不上 / 超时 → false；凭据被拒 → [SyncAuthError]
-/// （BUG-1550：选路记下后继续问下一条地址，全部失败才报鉴权失败）。
-Future<bool> _defaultFushiProbe(String url, String token) async {
-  final InterconnectRoute? route = _routeOf(url, token, null);
-  if (route == null) return false;
-  return probeInterconnectRoute(
-    route,
-    timeout: InterconnectSyncBackend.probeTimeout,
-  );
 }
 
 /// BUG-2717：互联小请求超时的诊断消息——带方法与路径，便于从日志判断是哪个端点在
@@ -247,17 +193,16 @@ final class RemoteServiceConfigEndpointMissing extends RemoteServiceConfigPull {
 }
 
 /// 互联同步后端的会话层：选哪台 host、退避、host scope pin、请求漏斗（唯一出口是
-/// `InterconnectHostChannel`）、文件箱 / 资产层。各域端点是 `interconnect_sync_backend/`
+/// `InterconnectHostChannel`）、资产层。各域端点是 `interconnect_sync_backend/`
 /// 下的 mixin，只调这里的 [_request] / [_send]。
-abstract class _InterconnectSession extends SyncBackend
-    with
-        SyncFolderCache,
-        SyncBackendFileTrioMixin,
-        SyncAssetStoreDefaults,
-        WebDavPathBackendMixin
-    implements RemoteListingCapable, RemoteLibrarySource {
+///
+/// 它是 [SyncRemote]（鉴权 + 资产层），**不是**文件箱 [SyncBackend]：互联 host 的数据库
+/// 是单份权威，书 / 进度 / 统计都走各自的 live 端点，这里没有「每本书一个文件夹 + 三件套
+/// 文件」那套操作可调（类型上就不存在，`SyncManager` 之类的文件箱代码收不到它）。
+abstract class _InterconnectSession extends SyncRemote
+    implements RemoteLibrarySource {
   _InterconnectSession({
-    required FushiProbe probe,
+    FushiProbe? probe,
     bool Function(FushiClientUrl candidate)? candidateFilter,
   }) : _probe = probe,
        _candidateFilter = candidateFilter;
@@ -321,13 +266,16 @@ abstract class _InterconnectSession extends SyncBackend
           timeout: limit,
           idempotent: req.idempotent,
         ),
+        context: '${req.method} ${req.uri.path}',
       );
     } on InterconnectChannelException catch (e, stack) {
       // 能到达的地址全部 401：把那条 401 原样交回端点代码，由它按各自的契约判
       // （多数走 [_checkStatus] 落成「配对凭据被拒」，配置搬运 / 主机更新先读
       // host 给的拒绝码）。
       final InterconnectChannelResponse? rejection = e.rejection;
-      if (rejection != null) return _HostReply(rejection);
+      if (rejection != null) {
+        return _HostReply(rejection, context: '${req.method} ${req.uri.path}');
+      }
       _throwChannelFailure(e, stack, req.method, req.uri, limit);
     }
   }
@@ -450,7 +398,9 @@ abstract class _InterconnectSession extends SyncBackend
   /// 文件箱 / 资产层的 WebDAV 动词，同样经 [_send]。
   late final _InterconnectDav _dav = _InterconnectDav(this);
 
-  final FushiProbe _probe;
+  /// 测试缝：代替「问通道」的逐地址探测。null（生产）→ 会话选路逐台 host 问
+  /// [InterconnectHostChannel]。
+  final FushiProbe? _probe;
 
   /// 已启用之外再筛一道候选（[InterconnectSyncBackend.scopedToHost]）；null = 全部
   /// 已启用地址都是候选（单例）。
@@ -591,10 +541,8 @@ abstract class _InterconnectSession extends SyncBackend
   /// BUG-1550：会话绑定的那份配对凭据，用于判断「换了一台对端 = 要重新绑定」。
   String? _activeToken;
 
-  // 文件夹缓存收敛进 [SyncFolderCache] mixin；路径式定位符覆写归一化钩子保持
-  // 「缓存的 folderId 必以 `/` 结尾」不变量（BUG-845）。
-  @override
-  String normalizeFolderId(String id) => ensureFolderIdTrailingSlash(id);
+  /// 本会话上已确认存在的同步根（资产命名空间的父目录）；换会话 / [clearCache] 时清掉。
+  String? _rootFolderId;
 
   /// Test seam: force address resolution without performing a folder op.
   @visibleForTesting
@@ -815,43 +763,144 @@ abstract class _InterconnectSession extends SyncBackend
     return buffer.toString();
   }
 
+  /// [host] 这台 host 可用的会话绑定，按尝试顺序：每份凭据一条；同一份凭据下配对
+  /// 记过不止一张证书（重新配对换了证书、旧地址行还在）时每张一条。绑定的指纹是会话
+  /// 的钉扎：通道只发往与它相符的 https 地址，明文只放行 P2P 转发口。
+  List<InterconnectHostBinding> _bindingsOf(InterconnectHostRef host) {
+    final Map<String, List<String>> pinsByToken = <String, List<String>>{};
+    for (final FushiClientUrl u in _candidates) {
+      if (!host.matches(u)) continue;
+      final String? token = interconnectTokenFor(u, _token);
+      if (token == null) continue;
+      final List<String> pins = pinsByToken.putIfAbsent(
+        token,
+        () => <String>[],
+      );
+      final String? fp = u.fingerprintSha256;
+      if (fp != null &&
+          fp.isNotEmpty &&
+          !pins.any((String known) => fingerprintEquals(known, fp))) {
+        pins.add(fp);
+      }
+    }
+    return <InterconnectHostBinding>[
+      for (final MapEntry<String, List<String>> e in pinsByToken.entries)
+        if (e.value.isEmpty)
+          (token: e.key, fingerprint: null)
+        else
+          for (final String fp in e.value) (token: e.key, fingerprint: fp),
+    ];
+  }
+
+  /// [row] 这条地址所属的那份会话绑定（[_bindingsOf] 里的同一个值，暂定绑定与解析后
+  /// 的绑定因此可比：落在同一台 host、同一份凭据与证书上就是同一条通道）。
+  InterconnectHostBinding _bindingFor(FushiClientUrl row, String token) {
+    final String? fp = row.fingerprintSha256;
+    final bool pinned = fp != null && fp.isNotEmpty;
+    for (final InterconnectHostBinding b in _bindingsOf(
+      InterconnectHostRef.ofRow(row),
+    )) {
+      if (b.token != token) continue;
+      if (!pinned || fingerprintEquals(b.fingerprint ?? '', fp)) return b;
+    }
+    return (token: token, fingerprint: pinned ? fp : null);
+  }
+
+  bool _channelIs(
+    InterconnectHostChannel? channel,
+    InterconnectHostRef host,
+    InterconnectHostBinding binding,
+  ) =>
+      channel != null &&
+      !channel.isClosed &&
+      channel.host == host &&
+      channel.binding?.token == binding.token &&
+      channel.binding?.fingerprint == binding.fingerprint;
+
+  /// 测试缝：换掉会话通道的构造（注入假传输）。null → 真通道。
+  @visibleForTesting
+  InterconnectHostChannel Function(
+    InterconnectPairingSource pairing,
+    InterconnectHostRef host,
+    InterconnectHostBinding binding,
+  )?
+  debugChannelFactory;
+
+  InterconnectHostChannel _newChannel(
+    InterconnectHostRef host,
+    InterconnectHostBinding binding,
+  ) =>
+      debugChannelFactory?.call(_pairing, host, binding) ??
+      InterconnectHostChannel(repo: _pairing, host: host, binding: binding);
+
   /// 把会话暂定在第一条格式合法、带得出凭据的候选上，让 [isAuthenticated] 反映
   /// 「已配置」。真正可达的地址由 [_ensureResolved] 在第一次网络操作时选定。
+  ///
+  /// 暂定绑定落在会话现有的那台 host、那份绑定上时通道原样保留（[_bindSession]）：
+  /// [restoreAuth] 是每个消费方取 client 的必经路，会话被掉线置脏后它每次都会走到
+  /// 这里，不能因此砍掉同一条通道上在途的上传 / 下载。
   void _bindProvisionalSession() {
-    _unbindSession();
-    _activeToken = null;
     for (final FushiClientUrl candidate in _candidates) {
       // BUG-1550：凭据按候选取（自带优先、回落全局），两者都空就跳过这一条。
       final String? token = interconnectTokenFor(candidate, _token);
       if (token == null) continue;
+      final String baseUrl;
       try {
-        // 与 [_resolveSession] 的判据保持同一真相：暂定绑定用的是哪份凭据必须记下，
-        // 否则解析阶段会把「凭据没变」误判成「换了一台」而白白 clearCache()。
-        _bindSession(candidate, token, WebDavOps.normalizeUrl(candidate.url));
-        return;
+        baseUrl = WebDavOps.normalizeUrl(candidate.url);
       } on SyncBackendError {
         continue; // malformed URL — keep looking for a usable handle
       }
+      _bindSession(
+        InterconnectHostRef.ofRow(candidate),
+        _bindingFor(candidate, token),
+        baseUrl: baseUrl,
+        addressFingerprint: candidate.fingerprintSha256,
+      );
+      return;
     }
+    _unbindSession();
+    _activeToken = null;
   }
 
-  /// 会话绑定的**唯一**构造点（暂定与解析后共用）：通道绑在 [candidate] 所属的那台
-  /// host 上，且凭据 / 指纹必须与此刻一致（吊销 / 重新配对让会话失效，绝不换到另一个
-  /// 媒体库）。连接类失败由 [_throwChannelFailure] 把会话置脏，两种绑定同一份行为
-  /// （XVEF3huDTF：暂定绑定以前掉线后没有东西把会话置脏）。
-  void _bindSession(FushiClientUrl candidate, String token, String baseUrl) {
-    _channel?.close();
-    _channel = InterconnectHostChannel(
-      repo: _pairing,
-      host: InterconnectHostRef.ofRow(candidate),
-      binding: (token: token, fingerprint: candidate.fingerprintSha256),
-    );
+  /// 会话绑定的**唯一**落点（暂定与解析后共用）：通道绑在 [host] 上，凭据 / 指纹必须
+  /// 与 [binding] 一致（吊销 / 重新配对让会话失效，绝不换到另一个媒体库）。
+  ///
+  /// 「换绑定」与「关会话」是两件事：host 与绑定都没变时现有通道原样复用（只更新
+  /// 落在哪条地址）；确实换了通道时旧通道**退役**（[InterconnectHostChannel.retire]：
+  /// 在途请求与已交出的流跑完再关）。硬关只留给登出与一次性会话的销毁
+  /// （[_closeSession]）。连接类失败由 [_throwChannelFailure] 把会话置脏，暂定与解析
+  /// 后的绑定同一份行为（XVEF3huDTF）。
+  void _bindSession(
+    InterconnectHostRef host,
+    InterconnectHostBinding binding, {
+    required String baseUrl,
+    required String? addressFingerprint,
+    InterconnectHostChannel? channel,
+  }) {
+    final InterconnectHostChannel? current = _channel;
+    if (channel != null) {
+      if (!identical(channel, current)) {
+        current?.retire();
+        _channel = channel;
+      }
+    } else if (!_channelIs(current, host, binding)) {
+      current?.retire();
+      _channel = _newChannel(host, binding);
+    }
     _baseUrl = baseUrl;
-    _activeFingerprint = candidate.fingerprintSha256;
-    _activeToken = token;
+    _activeFingerprint = addressFingerprint;
+    _activeToken = binding.token;
   }
 
+  /// 会话不再绑在任何 host 上（配置里已没有可用的配对）：旧通道退役，在途的跑完。
   void _unbindSession() {
+    _channel?.retire();
+    _channel = null;
+    _baseUrl = null;
+  }
+
+  /// 硬关会话：在途请求以 cancelled 收尾。只给登出与一次性会话的销毁。
+  void _closeSession() {
     _channel?.close();
     _channel = null;
     _baseUrl = null;
@@ -886,10 +935,13 @@ abstract class _InterconnectSession extends SyncBackend
     return flight;
   }
 
-  /// Probes the candidate addresses (in order) and settles the session on the
-  /// first reachable one. Switching addresses rebinds [_channel] and clears the
-  /// folder cache, whose paths embed the previous base URL. 只经 [_ensureResolved]
-  /// 调用（单飞）。
+  /// 选定会话落在哪台 host、哪条地址上。只经 [_ensureResolved] 调用（单飞）。
+  ///
+  /// 会话层只回答「哪台 host」：逐台（按配对清单的组序）问那台 host 的通道一次带凭据
+  /// 的轻量请求（[_probeChannel]），「哪条地址能发 / 证书对不对 / 凭据认不认」全由
+  /// 通道那一份选路与钉扎闸判定——会话判可达的地址一定是通道肯发的地址，退避也按
+  /// 通道的结局累计。全部 host 都不答：出现过凭据被拒就抛 [SyncAuthError]，否则
+  /// [SyncPeerUnreachableError]（记一次选路失败）。
   Future<void> _resolveSession() async {
     if (_sessionResolved) return;
     if (!_hasAnyCredential) {
@@ -898,34 +950,53 @@ abstract class _InterconnectSession extends SyncBackend
         kind: SyncAuthFailureKind.pairingNotConfigured,
       );
     }
-    // 同一台 host 的多条地址先组内并发选路，把可达者排到组首；老条目（无 hostId）
-    // 原样不探测（docs/specs/2026-09-28-interconnect-remote-reach.md §2）。
     final int epoch = _resolveBackoffEpoch;
-    final List<FushiClientUrl> ranked = await rankInterconnectCandidates(
-      _candidates,
-    );
     final FushiClientUrl chosen;
+    final InterconnectHostRef host;
+    final InterconnectHostBinding binding;
+    InterconnectHostChannel? answered;
     try {
-      chosen = await resolveReachableFushiCandidate(
-        ranked,
-        _token ?? '',
-        _probe,
-      );
+      final FushiProbe? seam = _probe;
+      if (seam != null) {
+        // 测试缝：按地址问注入的探测。同一台 host 的多条地址先组内选路（老条目不探）。
+        chosen = await resolveReachableFushiCandidate(
+          await rankInterconnectCandidates(_candidates),
+          _token ?? '',
+          seam,
+        );
+        host = InterconnectHostRef.ofRow(chosen);
+        binding = _bindingFor(chosen, interconnectTokenFor(chosen, _token)!);
+      } else {
+        final ({
+          FushiClientUrl via,
+          InterconnectHostRef host,
+          InterconnectHostBinding binding,
+          InterconnectHostChannel channel,
+        })
+        hit = await _resolveViaChannels();
+        chosen = hit.via;
+        host = hit.host;
+        binding = hit.binding;
+        answered = hit.channel;
+      }
     } on SyncPeerUnreachableError {
       if (epoch == _resolveBackoffEpoch) _noteResolveFailure();
       rethrow;
     }
     resetResolveBackoff();
-    // BUG-1550：连接用的是**选中那台**的凭据（自带优先），不再是唯一全局 token。
-    // resolveReachableFushiCandidate 已保证选中的候选必有可用凭据。
-    final String token = interconnectTokenFor(chosen, _token)!;
     final String normalized = WebDavOps.normalizeUrl(chosen.url);
-    if (_channel == null ||
-        _baseUrl != normalized ||
-        _activeToken != token ||
-        _activeFingerprint != chosen.fingerprintSha256) {
-      _bindSession(chosen, token, normalized);
-      clearCache();
+    final InterconnectHostChannel? before = _channel;
+    final String? baseBefore = _baseUrl;
+    _bindSession(
+      host,
+      binding,
+      baseUrl: normalized,
+      addressFingerprint: chosen.fingerprintSha256,
+      channel: answered,
+    );
+    // 资产层的 id 嵌着落盘那一刻的基址：换了通道或换了地址，同步根缓存作废。
+    if (!identical(before, _channel) || baseBefore != normalized) {
+      _rootFolderId = null;
     }
     _registerPinnedNativeOrigin(normalized, chosen.fingerprintSha256);
     // 与词典目录 / 查词过滤同一口径（[remoteDictionaryHostIdOf]：空串 hostId 当没有，
@@ -943,6 +1014,119 @@ abstract class _InterconnectSession extends SyncBackend
     final SyncRepository? repo = _learnRepo;
     if (repo != null) {
       InterconnectAddressLearner(repo).refreshInBackground(chosen);
+    }
+  }
+
+  /// 生产路径的选路：逐台 host、逐份绑定问通道。答话的那条通道直接成为会话通道
+  /// （不另建）；会话现有的通道落在同一台 host、同一份绑定上时就问它本身，在途请求
+  /// 不受影响。
+  Future<
+    ({
+      FushiClientUrl via,
+      InterconnectHostRef host,
+      InterconnectHostBinding binding,
+      InterconnectHostChannel channel,
+    })
+  >
+  _resolveViaChannels() async {
+    SyncAuthError? authError;
+    final Set<InterconnectHostRef> asked = <InterconnectHostRef>{};
+    for (final FushiClientUrl candidate in _candidates) {
+      final InterconnectHostRef host = InterconnectHostRef.ofRow(candidate);
+      if (!asked.add(host)) continue;
+      for (final InterconnectHostBinding binding in _bindingsOf(host)) {
+        final InterconnectHostChannel? current = _channel;
+        final bool reuse = _channelIs(current, host, binding);
+        final InterconnectHostChannel channel = reuse
+            ? current!
+            : _newChannel(host, binding);
+        bool adopted = false;
+        try {
+          final FushiClientUrl? via = await _probeChannel(channel);
+          if (via != null) {
+            adopted = true;
+            return (via: via, host: host, binding: binding, channel: channel);
+          }
+        } on SyncAuthError catch (e) {
+          // BUG-1550：这台拒了我的凭据，不株连其余 host；全部试完才报。
+          authError = e;
+        } finally {
+          if (!reuse && !adopted) channel.close();
+        }
+      }
+    }
+    if (authError != null) throw authError;
+    // BUG-1693：类型化，错误文案层给出「配对设备无法连接」的可操作提示。
+    throw SyncPeerUnreachableError();
+  }
+
+  /// 问一次 [channel] 的 host：带凭据的 `PROPFIND /`（`Depth: 0`，最老的 host 也有）。
+  /// 答了 → 实际走的那条地址；连不上 / 证书不符 / 配对已不在 / host 报错 → null
+  /// （记一行日志，区分「host 在跑但报错」与「连不上」，HBK-AUDIT-166）；凭据被拒
+  /// （401）与 host 按策略拒绝（403，带 host 原文，BUG-1323）→ [SyncAuthError]。
+  Future<FushiClientUrl?> _probeChannel(InterconnectHostChannel channel) async {
+    final InterconnectChannelResponse res;
+    try {
+      res = await channel.send(
+        'PROPFIND',
+        '/',
+        headers: const <String, String>{'Depth': '0'},
+        body: InterconnectRequestBody.bytes(
+          utf8.encode(WebDavOps.propfindBody),
+          contentType: 'application/xml; charset=utf-8',
+        ),
+        timeout: InterconnectSyncBackend.sessionProbeTimeout,
+        idempotent: true,
+      );
+    } on InterconnectChannelException catch (e) {
+      switch (e.kind) {
+        case InterconnectChannelFailure.authRejected:
+          // BUG-2377：互联的凭据是配对 token，不是登录会话。
+          throw SyncAuthError(
+            'Authentication failed',
+            kind: SyncAuthFailureKind.pairingRejected,
+          );
+        case InterconnectChannelFailure.cancelled:
+          throw SyncBackendError(
+            'interconnect session closed: PROPFIND /',
+            isRetryable: true,
+          );
+        case InterconnectChannelFailure.notPaired:
+        case InterconnectChannelFailure.unreachable:
+        case InterconnectChannelFailure.certificateMismatch:
+          debugPrint('[fushi-client] probe failed for ${channel.host}: $e');
+          return null;
+      }
+    }
+    if (res.statusCode == 403) {
+      _checkStatus(403, 'PROPFIND /', serverReason: _HostReply(res).errorBody);
+    }
+    if (res.statusCode >= 400) {
+      debugPrint(
+        '[fushi-client] probe failed for ${channel.host}: '
+        'Server returned ${res.statusCode}',
+      );
+      return null;
+    }
+    return res.via;
+  }
+
+  /// 原地复核会话已选的那条地址（[probeHostReachability]）：生产路径问会话通道，
+  /// 测试缝问注入的探测。答得上 → true；凭据被拒 → [SyncAuthError]。
+  Future<bool> _probeActive(FushiClientUrl active) async {
+    final FushiProbe? seam = _probe;
+    if (seam != null) {
+      final String? token = interconnectTokenFor(active, _token);
+      return token != null && await seam(active.url, token);
+    }
+    final InterconnectHostChannel? channel = _channel;
+    if (channel == null) return false;
+    try {
+      return await _probeChannel(channel) != null;
+    } on SyncAuthError {
+      rethrow;
+    } on SyncBackendError {
+      return false;
     }
   }
 
@@ -995,7 +1179,7 @@ abstract class _InterconnectSession extends SyncBackend
 
   @override
   Future<void> signOut({required SyncRepository repo}) async {
-    _unbindSession();
+    _closeSession();
     _candidates = const <FushiClientUrl>[];
     _token = null;
     _sessionResolved = false;
@@ -1047,7 +1231,7 @@ abstract class _InterconnectSession extends SyncBackend
       _candidateFilter != null,
       'closeScopedSession is only for scopedToHost instances',
     );
-    _unbindSession();
+    _closeSession();
     _sessionResolved = false;
     _resolveFlight = null;
     _activeCandidate = null;
@@ -1060,47 +1244,13 @@ abstract class _InterconnectSession extends SyncBackend
   @override
   Future<String> findOrCreateRootFolder() async {
     await _ensureResolved();
-    if (rootFolderIdCache != null) return rootFolderIdCache!;
+    final String? known = _rootFolderId;
+    if (known != null) return known;
 
     final path = '${_baseUrl!}/$kSyncRootFolderName/';
     await _dav.ensureCollection(path);
-    rootFolderIdCache = path;
+    _rootFolderId = path;
     return path;
-  }
-
-  // listBooks / ensureBookFolder / listSyncFiles 三件套由 WebDavPathBackendMixin
-  // 提供（与 WebDAV 后端逐字共享）。这三处原本就不经 _ensureResolved（沿用原实现，
-  // 直接用当前会话），mixin 里也不加——时序逐点保留。
-  @override
-  DavPathOps get davOps => _dav;
-
-  @override
-  String get davLogTag => '[fushi-client]';
-
-  /// BUG-3743：书阶段一次拿到整个同步根，不再逐本 PROPFIND（44 本书 = 44 次往返）。
-  ///
-  /// 只在 host 于 `/api/capabilities` **显式**声明树列举（`webdav.treeListingLevels`
-  /// ≥ 2）时才发 `Depth: infinity`：老 host 把 infinity 当 Depth 0、只回根自身，那份
-  /// 回包与「空文件箱」长得一模一样，凭回包形状没法区分；误读会让每本书都按「远端
-  /// 无进度」判方向。能力每轮现问、不跨轮缓存——同一地址上的 host 可能被换成老版本。
-  ///
-  /// 拿不到 / 不支持 / 回包形状不对一律返回 null，调用方逐本列举，语义与改动前一致。
-  @override
-  Future<RemoteListingSnapshot?> snapshotListing(String rootFolderId) async {
-    try {
-      final int levels = interconnectDavTreeListingLevels(
-        await readHostCapabilities(),
-      );
-      if (levels < 2) return null;
-      final List<DavEntry> entries = await _dav.propfindDepth(
-        rootFolderId,
-        'infinity',
-      );
-      return remoteListingFromDavTree(entries, rootFolderId);
-    } catch (e) {
-      debugPrint('$davLogTag snapshotListing failed, falling back: $e');
-      return null;
-    }
   }
 
   /// 对端 host 的 `GET /api/capabilities` 原样解码结果；老 host（无该端点，404 / 405）
@@ -1129,7 +1279,7 @@ abstract class _InterconnectSession extends SyncBackend
     }
     if (res.statusCode == 404 || res.statusCode == 405) return null;
     _checkStatus(res.statusCode, 'GET /api/capabilities');
-    return jsonDecode(res.text);
+    return _decodeRemoteJson(res.text, 'GET /api/capabilities');
   }
 
   /// 对端 host 的 `liveLibrary` 能力快照（功能入口的显隐、发请求前的把关都读它）。
@@ -1137,67 +1287,18 @@ abstract class _InterconnectSession extends SyncBackend
   Future<HostCapabilities> hostCapabilities() async =>
       HostCapabilities.fromDocument(await readHostCapabilities());
 
-  // ── Metadata sync ─────────────────────────────────────────────────
-
-  // get{Progress,Stats,AudioBook}File 三件套由 SyncBackendFileTrioMixin 提供；
-  // 这里只给出互联 client 的下载原语（size-capped GET + jsonDecode，见
-  // [_InterconnectDav.downloadJson]）。读取不经 _ensureResolved（沿用原实现）。
-  @override
-  Future<Object?> readJsonById(String fileId) => _dav.downloadJson(fileId);
+  // ── 字节传输 ──────────────────────────────────────────────────────
 
   @override
-  Future<void> updateProgressFile({
-    required String folderId,
-    required String? fileId,
-    required TtuProgress progress,
-  }) async {
-    if (fileId != null) await _dav.deleteFile(fileId);
-    final fileName = progressFileName(
-      progress.lastBookmarkModified,
-      progress.progress,
-    );
-    await _dav.uploadJson(folderId, fileName, progress.toJson());
-  }
-
-  @override
-  Future<void> updateStatsFile({
-    required String folderId,
-    required String? fileId,
-    required List<TtuStatistics> stats,
-  }) async {
-    if (fileId != null) await _dav.deleteFile(fileId);
-    final fileName = statisticsFileName(stats);
-    await _dav.uploadJson(
-      folderId,
-      fileName,
-      stats.map((s) => s.toJson()).toList(),
-    );
-  }
-
-  @override
-  Future<void> updateAudioBookFile({
-    required String folderId,
-    required String? fileId,
-    required TtuAudioBook audioBook,
-  }) async {
-    if (fileId != null) await _dav.deleteFile(fileId);
-    final fileName = audioBookFileName(
-      audioBook.lastAudioBookModified,
-      audioBook.playbackPositionSec,
-    );
-    await _dav.uploadJson(folderId, fileName, audioBook.toJson());
-  }
-
-  // ── Content file sync ─────────────────────────────────────────────
-
-  @override
-  Future<void> uploadContentFile({
-    required String folderId,
-    required String fileName,
-    required File file,
+  Future<void> putAsset(
+    String namespaceId,
+    String name,
+    File file, {
     SyncTransferProgress? onProgress,
   }) async {
-    final path = '$folderId${Uri.encodeComponent(fileName)}';
+    await _ensureResolved();
+    final String fileName = name;
+    final path = '$namespaceId${Uri.encodeComponent(fileName)}';
     final length = await file.length();
     final _HostRequest req = _request('PUT', path);
     req.setHeader('Content-Type', WebDavOps.guessContentType(fileName));
@@ -1218,6 +1319,21 @@ abstract class _InterconnectSession extends SyncBackend
   }
 
   @override
+  Future<void> getAsset(
+    String assetId,
+    File destination, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    await _ensureResolved();
+    await downloadContentFile(
+      fileId: assetId,
+      destination: destination,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 把 host 上 [fileId]（绝对 URL：资产、书 / 词典 / 有声书包、视频片段）落到
+  /// [destination]，带断点续传与整体校验。各域端点与 [getAsset] 共用这一条下载路径。
   Future<void> downloadContentFile({
     required String fileId,
     required File destination,
@@ -1304,63 +1420,11 @@ abstract class _InterconnectSession extends SyncBackend
     return res;
   }
 
-  @override
-  Future<SyncFileRef?> findContentFile(String folderId, String fileName) async {
-    final path = '$folderId${Uri.encodeComponent(fileName)}';
-    final exists = await _dav.headFile(path);
-    if (!exists) return null;
-    return SyncFileRef(id: path, name: fileName);
-  }
-
-  // ── Cache ─────────────────────────────────────────────────────────
-
-  // restoreCache / cachedRootFolderId / cachedFolderIds / cacheBookFolderIds
-  // / evictFolderId 收敛进 [SyncFolderCache] mixin；本后端覆写 [normalizeFolderId]
-  // 保持尾斜杠规范化（BUG-845，见类顶部）。
-
-  /// 本后端的 folderId 是**绝对 URL**，嵌着落盘那一刻的基址；持久化缓存却只按
-  /// 后端类型分区。同一台 host 可经多条地址到达（LAN / IPv6 / 组网 / P2P 本地
-  /// 转发口——后者每次运行端口都不同），所以恢复时只收与当前基址同源的条目，其余
-  /// 按缓存未命中处理、下一轮按名重新查。否则上次的转发口若已被别的进程占用，
-  /// WebDAV 会把 Basic token 发给它（docs/specs/2026-09-28-interconnect-remote-reach.md）。
-  @override
-  void restoreCache({
-    String? rootFolderId,
-    Map<String, String>? titleToFolderId,
-  }) {
-    final String? base = _baseUrl;
-    if (base == null) {
-      // 还没有连接句柄：此刻无从判同源。原样恢复是安全的——[_ensureResolved]
-      // 首次建句柄时会 clearCache()，这批条目在被用来发请求之前就被清掉。
-      super.restoreCache(
-        rootFolderId: rootFolderId,
-        titleToFolderId: titleToFolderId,
-      );
-      return;
-    }
-    final String prefix = base.endsWith('/') ? base : '$base/';
-    bool sameOrigin(String id) => id.startsWith(prefix);
-    super.restoreCache(
-      rootFolderId: (rootFolderId != null && sameOrigin(rootFolderId))
-          ? rootFolderId
-          : null,
-      titleToFolderId: titleToFolderId == null
-          ? null
-          : <String, String>{
-              for (final MapEntry<String, String> e in titleToFolderId.entries)
-                if (sameOrigin(e.value)) e.key: e.value,
-            },
-    );
-  }
-
+  /// 丢掉已解析的会话：下一次操作重新选址。调用方在可重试的失败后调它，已选地址刚掉线
+  /// 时重试才能换到下一条（HBK-AUDIT-157）。同步根是嵌着基址的绝对 URL，一并作废。
   @override
   void clearCache() {
-    super.clearCache();
-    // Re-probe the candidate addresses on the next op. SyncManager calls
-    // clearCache() before retrying a retryable failure; if the resolved
-    // address just went down, the retry must be free to fail over to the next
-    // one (HBK-AUDIT-157). The folder cache is cleared by super.clearCache(), so
-    // switching addresses is safe — no stale base-URL-coupled paths survive.
+    _rootFolderId = null;
     _sessionResolved = false;
   }
 
@@ -1399,13 +1463,6 @@ abstract class _InterconnectSession extends SyncBackend
         )
         .toList();
   }
-
-  // interconnect must settle on a reachable host before any per-asset op, so the
-  // base [putAsset]/[getAsset] defaults await this readiness hook. The path-style
-  // findAsset override and the folder-op methods below still call
-  // [_ensureResolved] directly (same idempotent gate, unchanged from before).
-  @override
-  Future<void> ensureAssetReady() => _ensureResolved();
 
   @override
   Future<AssetEntry?> findAsset(String namespaceId, String name) async {
@@ -1489,11 +1546,12 @@ abstract class _InterconnectSession extends SyncBackend
       // BUG-1323：错误路径把服务端给的原因带上（成功路径下面才读完整 body）。
       _checkStatus(res.statusCode, 'GET $path', serverReason: res.errorBody);
     }
-    final String body = res.text;
-    final List<dynamic> arr = jsonDecode(body) as List<dynamic>;
-    return <T>[
-      for (final dynamic e in arr) parse((e as Map).cast<String, Object?>()),
-    ];
+    final List<dynamic> arr = res.jsonList();
+    return res.guard(
+      () => <T>[
+        for (final dynamic e in arr) parse((e as Map).cast<String, Object?>()),
+      ],
+    );
   }
 
   /// host 是否在 live 位置端点上宣告了带回执的写入契约（[kLiveWriteHeader]），按
@@ -1555,10 +1613,8 @@ class InterconnectSyncBackend extends _InterconnectSession
         RemoteVideoWorkMetadataFetch,
         RemoteDiscShareSource,
         RemoteCoverFetcher,
-        RemoteListingCapable,
         SourceShareRemote {
-  InterconnectSyncBackend._({FushiProbe? probe})
-    : super(probe: probe ?? _defaultFushiProbe);
+  InterconnectSyncBackend._() : super();
   static final InterconnectSyncBackend instance = InterconnectSyncBackend._();
 
   /// Test seam: inject a fake reachability probe.
@@ -1579,7 +1635,7 @@ class InterconnectSyncBackend extends _InterconnectSession
   /// 跑（[syncChannelScopeOf] 按类型给槽位）。
   InterconnectSyncBackend.scopedToHost(String hostId, {FushiProbe? probe})
     : super(
-        probe: probe ?? _defaultFushiProbe,
+        probe: probe,
         candidateFilter: (FushiClientUrl candidate) =>
             remoteDictionaryHostIdOf(candidate) == hostId,
       );
@@ -1588,6 +1644,10 @@ class InterconnectSyncBackend extends _InterconnectSession
   /// unreachable and trying the next candidate. Short so LAN-first failover
   /// to WAN is quick when you are away from home.
   static const Duration probeTimeout = Duration(seconds: 2);
+
+  /// 会话选路时问一台 host 的整段期限（选路 → 建连 → 应答，这台 host 的全部地址
+  /// 共用）。比单地址的 [probeTimeout] 宽：里面含组内选路与换地址。
+  static const Duration sessionProbeTimeout = Duration(seconds: 6);
 
   /// 下载健壮性（弱网，TODO-819 续）超时：
   /// - [downloadStallTimeout]：数据流两个 chunk 之间的最大空闲。超过即判定连接卡死并
@@ -1968,10 +2028,81 @@ final class _HostRequest {
 }
 
 /// host 的一份完整应答（任何状态码）。
+/// 互联 host 回的 JSON 的**唯一**解码点（`sync_remote_channel_guard_test.dart` 钉住：
+/// 本文件与 `interconnect_sync_backend/` 下只有这一处 `jsonDecode`）。
+///
+/// 对端数据是不可信输入：版本偏差、反代回的 200 错误页、别的设备写坏的文件都可能
+/// 让它不是 JSON 或形状不对。那不是本机的程序错误——解码与取值一律在这里和
+/// [_remoteShape] 里定型成 [FormatException]（带端点），由同步错误边界按「这个维度
+/// 失败」处理，其余维度照常；绝不能以 `TypeError`（`Error`）的形式冲出整轮同步。
+Object? _decodeRemoteJson(String text, String context) {
+  try {
+    return jsonDecode(text);
+  } on FormatException catch (e) {
+    throw FormatException('$context: response is not JSON (${e.message})');
+  }
+}
+
+/// [_decodeRemoteJson] 的「不是 JSON 就当没有」版（回执 / 可选应答体）。
+Object? _tryDecodeRemoteJson(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 在 [parse] 里按预期形状取对端 JSON 的字段；形状不符（裸转型失败）定型成
+/// [FormatException]。
+T _remoteShape<T>(String context, T Function() parse) {
+  try {
+    return parse();
+    // 这里接的正是「不可信远端数据形状不符」这一类，不是程序错误。
+    // ignore: avoid_catching_errors
+  } on TypeError catch (e) {
+    throw FormatException('$context: unexpected response shape ($e)');
+  }
+}
+
 final class _HostReply {
-  _HostReply(this._response);
+  _HostReply(this._response, {this.context = 'interconnect response'});
 
   final InterconnectChannelResponse _response;
+
+  /// 这次请求的 `METHOD path`（不带查询串），进解析失败的错误消息。
+  final String context;
+
+  /// 应答体解成 JSON；不是 JSON → [FormatException]。
+  Object? json() => _decodeRemoteJson(text, context);
+
+  /// 应答体必须是 JSON 对象。
+  Map<String, dynamic> jsonObject() {
+    final Object? decoded = json();
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw FormatException('$context: expected a JSON object');
+  }
+
+  /// 应答体必须是 JSON 数组。
+  List<dynamic> jsonList() {
+    final Object? decoded = json();
+    if (decoded is List) return decoded;
+    throw FormatException('$context: expected a JSON array');
+  }
+
+  /// 在 [parse] 里取字段；形状不符 → [FormatException]（见 [_remoteShape]）。
+  T guard<T>(T Function() parse) => _remoteShape(context, parse);
+
+  /// 解码并交给 [parse]（`fromJson` 一类）；不是 JSON / 形状不符 → [FormatException]。
+  T decode<T>(T Function(dynamic json) parse) {
+    final Object? decoded = json();
+    return guard(() => parse(decoded));
+  }
+
+  /// [decode] 的「应答体必须是 JSON 对象」版。
+  T decodeObject<T>(T Function(Map<String, dynamic> json) parse) {
+    final Map<String, dynamic> decoded = jsonObject();
+    return guard(() => parse(decoded));
+  }
 
   int get statusCode => _response.statusCode;
   String get text => _response.text;
@@ -2069,10 +2200,11 @@ final class _InterconnectDav implements DavPathOps {
     return res.bodyBytes;
   }
 
-  Future<dynamic> downloadJson(String fileId) async => jsonDecode(
+  Future<dynamic> downloadJson(String fileId) async => _decodeRemoteJson(
     utf8.decode(
       await downloadBytes(fileId, maxBytes: WebDavOps.maxJsonDownloadSize),
     ),
+    'GET ${Uri.tryParse(fileId)?.path ?? fileId}',
   );
 
   @override

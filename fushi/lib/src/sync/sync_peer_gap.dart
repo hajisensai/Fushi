@@ -34,6 +34,10 @@ enum SyncPeerGapDimension {
     consequence: 'scraped video metadata was not synced',
     capability: HostCapability.videoMetadata,
   ),
+  aggregate(
+    label: 'aggregate live sync',
+    consequence: 'statistics and favorites were not synced',
+  ),
   serviceConfig(
     label: 'service config live sync',
     consequence: "the host's shared service settings were not synced",

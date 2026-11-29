@@ -136,7 +136,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 SyncOrchestrator _audioOrchestrator({
   required FushiDatabase db,
   required Directory tmp,
-  required SyncBackend backend,
+  required SyncRemote backend,
   bool syncAudioBookFiles = false,
   List<LocalAudioDbEntry> localAudioEntries = const <LocalAudioDbEntry>[],
   Future<void> Function(LocalAudioPackageContents)? onLocalAudioImported,

@@ -47,7 +47,7 @@ class PlaybackPositionConflictView {
 /// 只跳过这一条。
 Future<List<PlaybackPositionConflictView>> loadPlaybackPositionConflicts({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required List<SyncConflict> conflicts,
 }) async {
   final InterconnectSyncBackend? host = liveHostOf(backend);

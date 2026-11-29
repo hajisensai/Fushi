@@ -13,10 +13,7 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     if (deviceId.isEmpty) return null;
     final String storageDimension;
     try {
-      storageDimension = (await progressBaselineStorageFor(
-        _db,
-        _backend,
-      )).storageDimension;
+      storageDimension = await progressBaselineStorageFor(_db, _fileStore);
     } on SyncRemoteIdentityUnavailableError {
       // 书阶段自己会把这条错误整段报一次（SyncBooksIncompleteError），这里只是不筛。
       return null;
@@ -187,7 +184,7 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     try {
       await publishOwnBookManifest(
         db: _db,
-        backend: _backend,
+        backend: _fileStore,
         deviceId: deviceId,
         storageDimension: gate.storageDimension,
         force: gate.ownManifestStale,

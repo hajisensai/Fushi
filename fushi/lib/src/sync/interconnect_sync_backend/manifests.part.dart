@@ -126,7 +126,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
       throw SyncBackendError('GET $route: unexpected HTTP ${res.statusCode}');
     }
     final String? etag = res.header(HttpHeaders.etagHeader);
-    final T value = decode(jsonDecode(res.text));
+    final T value = res.decode((dynamic json) => decode(json));
     if (etag != null && etag.isNotEmpty) {
       slot
         ..etag = etag
@@ -157,8 +157,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
     req.add(utf8.encode(manifest.canonicalJson()));
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'POST $_collectionsPath');
-    final String body = res.text;
-    return CollectionManifest.fromJson(jsonDecode(body));
+    return res.decode((dynamic json) => CollectionManifest.fromJson(json));
   }
 
   // ── Live tags (interconnect-only) ─────────────────────────────────────
@@ -177,8 +176,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
     req.add(utf8.encode(manifest.canonicalJson()));
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'POST $_tagsPath');
-    final String body = res.text;
-    return TagManifest.fromJson(jsonDecode(body));
+    return res.decode((dynamic json) => TagManifest.fromJson(json));
   }
 
   // ── Live media links (interconnect-only) ──────────────────────────────
@@ -202,8 +200,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
     req.add(utf8.encode(manifest.canonicalJson()));
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'POST $_mediaLinksPath');
-    final String body = res.text;
-    return MediaLinkManifest.fromJson(jsonDecode(body));
+    return res.decode((dynamic json) => MediaLinkManifest.fromJson(json));
   }
 
   // ── Live online library items (interconnect-only) ──────────────────────
@@ -222,7 +219,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $kOnlineLibraryItemsPath');
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     final Object? list = decoded is Map ? decoded['manifests'] : null;
     if (list is! List) {
       throw const FormatException('online library manifests: bad body');

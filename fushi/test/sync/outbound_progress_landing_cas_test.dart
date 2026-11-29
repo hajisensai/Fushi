@@ -336,7 +336,7 @@ void main() {
     tearDown(() => db.close());
 
     Future<void> seedBaseline(_CloudBackend backend) async {
-      dim = progressBaselineDimensionOf(backend);
+      dim = kFileBoxProgressDimension;
       await db.setSyncBaseline(_key, dim, 1000);
     }
 

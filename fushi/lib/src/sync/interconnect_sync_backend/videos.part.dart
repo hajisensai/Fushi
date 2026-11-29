@@ -36,8 +36,7 @@ mixin _VideoEndpoints on _InterconnectSession
       return const <RemoteActivityEvent>[]; // 老 host 无活动端点：降级空表。
     }
     _checkStatus(res.statusCode, 'GET /api/library/activity');
-    final String body = res.text;
-    final List<dynamic> arr = jsonDecode(body) as List<dynamic>;
+    final List<dynamic> arr = res.jsonList();
     final List<RemoteActivityEvent> events = <RemoteActivityEvent>[];
     for (final dynamic e in arr) {
       if (e is! Map) continue;
@@ -141,7 +140,7 @@ mixin _VideoEndpoints on _InterconnectSession
       res.statusCode,
       'PUT /api/library/videos/$id/$kStreamVideoEntryPathSuffix',
     );
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     return decoded is Map && decoded['created'] == true
         ? StreamVideoPushResult.created
         : StreamVideoPushResult.existed;
@@ -697,14 +696,13 @@ mixin _VideoEndpoints on _InterconnectSession
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/streamurl');
-    final String body = res.text;
-    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
+    final Map<String, dynamic> json = res.jsonObject();
     _hostTranscodeAvailable = json['transcodeAvailable'] == true;
     final Object? bitrate = json['sourceBitrate'];
     _sourceBitrate = bitrate is int && bitrate > 0 ? bitrate : null;
     final Object? ticket = json['ticket'];
     return (
-      urls: RemoteVideoStreamUrls.fromJson(json),
+      urls: res.guard(() => RemoteVideoStreamUrls.fromJson(json)),
       ticket: ticket is String && ticket.isNotEmpty ? ticket : null,
     );
   }
@@ -759,13 +757,7 @@ mixin _VideoEndpoints on _InterconnectSession
   }
 
   /// 指纹端点的响应体解析：不是 JSON 时返回 null（由调用方按「担保不了」处理）。
-  static Object? _tryDecodeJson(String body) {
-    try {
-      return jsonDecode(body);
-    } on FormatException {
-      return null;
-    }
-  }
+  static Object? _tryDecodeJson(String body) => _tryDecodeRemoteJson(body);
 
   /// media_kit 兼容接口：当前协议走 token URL，因此无需额外 HTTP headers。
   Map<String, String> remoteVideoAuthHeaders() => const <String, String>{};
@@ -1156,8 +1148,8 @@ mixin _VideoEndpoints on _InterconnectSession
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'GET /api/library/videos/$videoId/disc');
-    final RemoteDiscShare? share = RemoteDiscShare.fromJson(
-      jsonDecode(res.text),
+    final RemoteDiscShare? share = res.decode(
+      (dynamic json) => RemoteDiscShare.fromJson(json),
     );
     if (share == null) {
       throw SyncBackendError(
@@ -1275,11 +1267,11 @@ mixin _VideoEndpoints on _InterconnectSession
     }
     _checkStatus(res.statusCode, 'GET /api/library/videos/$id/position');
     _noteLiveWriteSupport(res);
-    final String body = res.text;
-    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
-    return (
-      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
-      updatedAtMs: (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+    return res.decodeObject(
+      (Map<String, dynamic> json) => (
+        positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+        updatedAtMs: (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+      ),
     );
   }
 

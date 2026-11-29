@@ -201,13 +201,20 @@ final class SyncStageRunner {
   ///
   /// 每个阶段开工前过一次检查点（上一阶段已完整落地、下一阶段还没开始，是安全的取消点）。
   ///
-  /// **错误边界只有这一层**。阶段体里的 `catch` 只做一件事：把一个条目的失败经
-  /// [_noteDimensionError] 记进报告、接着处理下一个条目；它不决定整轮怎么办。整轮怎么办
-  /// 在这里裁决：
+  /// **错误边界只有这一层**。阶段体里的 `catch` 只做一件事：把一个条目（或一个明说
+  /// 尽力而为的子步骤）的失败经 [_noteDimensionError] 记进报告、接着处理下一个；整个
+  /// 阶段做不下去（绑定不上 host、整批读不到、清单读不出来…）时阶段体**直接抛**，不自己
+  /// 接住再 `return`——「这个维度这一轮没同步」是 [SyncStageOutcome.aborted] 还是
+  /// [SyncStageOutcome.partial]，不能由某个 `try` 恰好包到哪一行决定
+  /// （`sync_stage_error_boundary_guard_test.dart` 钉住阶段体里没有整段 `catch`）。
+  /// 整轮怎么办在这里裁决：
   /// - [Error]（断言 / 状态 / 类型错误 = 程序写错了）一律原样抛出，不进报告；
   /// - 会中止整轮的异常（取消、通道级鉴权失败、对端离线，判据 [syncErrorAbortsRound]）
   ///   由 [_noteDimensionError] 抛出；
-  /// - 基础设施阶段失败 = 后面的阶段没有可用的产物，直接抛出；
+  /// - 产物被计划里别的阶段**必须拿到**（[SyncStageFlow.requires]）的阶段失败 = 后面的
+  ///   阶段没法跑，直接抛出（同步根）；产物只是「拿得到就用」（[SyncStageFlow.uses]：整树
+  ///   列举、书阶段之前的墓碑预读）的阶段失败只是这一轮没有那份产物，消费方照各自的退路
+  ///   跑——这条区别从阶段声明的数据流里读，不由阶段体自己接异常来表达；
   /// - 其余按 [failurePolicy]，并把阶段结局记成 [SyncStageOutcome.aborted]。
   Future<void> execute(SyncPlan plan) async {
     for (final SyncPlannedStage planned in plan.stages) {
@@ -226,7 +233,11 @@ final class SyncStageRunner {
             ? SyncStageOutcome.partial
             : SyncStageOutcome.completed;
       } on Exception catch (e) {
-        if (id.infrastructure ||
+        final bool downstreamRequiresIt = plan.stages.any(
+          (SyncPlannedStage other) =>
+              other.stage.requires.any(id.produces.contains),
+        );
+        if (downstreamRequiresIt ||
             failurePolicy == SyncStageFailurePolicy.propagate) {
           rethrow;
         }
@@ -250,6 +261,15 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     ),
   };
 
+  /// 这条通道的文件箱后端。只有 [SyncChannelSemantics.fileStore] 的计划里才有文件箱阶段
+  /// （书文件夹 / 三件套 / 书内容补传），互联通道走到这里是登记表写错了。
+  SyncBackend get _fileStore => switch (_channel) {
+    FileStoreChannel(:final SyncBackend store) => store,
+    LiveHostChannel() => throw StateError(
+      'a file-store stage was planned on a live-host channel',
+    ),
+  };
+
   /// 每个 [SyncStageId] 的实现（穷尽 `switch`：登记表加一个阶段，这里不给实现就编不过）。
   _SyncStageSpec _stageSpec(SyncStageId id) => switch (id) {
     SyncStageId.remoteRoot => _SyncStageSpec(
@@ -269,7 +289,7 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       label: 'list sync root',
       timing: 'resolve+listing',
       body: (_StageRun s) async {
-        final SyncBackend backend = _backend;
+        final SyncRemote backend = _backend;
         if (backend is! RemoteListingCapable) return;
         final RemoteListingSnapshot? listing =
             await (backend as RemoteListingCapable).snapshotListing(
@@ -292,15 +312,15 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     // 云通道：书阶段之前先读一遍远端删除墓碑（反馈 R8duEiqRuy）。书阶段对每本本地书
     // 都 `ensureBookFolder` + 补传内容，云盘上被「从远端删除」/「从所有设备删除」删掉
     // 的书文件夹会被持有旧副本的设备原样建回去——删除意图在下一轮同步就蒸发。读到的
-    // 结果在墓碑阶段直接复用做消费，不重复读。读失败（已记进 report）则本轮不做否决，
-    // 墓碑阶段再完整跑一遍。互联通道的等价把关在 [_syncBooksContentLive]。
+    // 结果在墓碑阶段直接复用做消费，不重复读。读失败时本阶段没跑完（执行器记进报告、
+    // 压住冷却戳），产物是「拿得到就用」的：本轮不做否决，墓碑阶段再完整跑一遍。互联
+    // 通道的等价把关在 [_syncBooksContentLive]。
     SyncStageId.cloudTombstoneScan => _SyncStageSpec(
-      label: 'scan deletion tombstones',
+      label: 'deletion tombstones sync',
       timing: 'cloudTombstoneScan',
       body: (_StageRun s) async {
-        final CloudDeletionTombstoneScan? scan =
+        final CloudDeletionTombstoneScan scan =
             await _scanCloudDeletionTombstones(s.report);
-        if (scan == null) return;
         s.put(
           _kCloudTombstoneProduct,
           _CloudTombstoneFindings(
@@ -311,12 +331,12 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       },
     ),
     SyncStageId.serviceConfigLive => _SyncStageSpec(
-      label: 'service config',
+      label: 'service config live sync',
       timing: 'serviceConfig+booksContentLive',
       body: (_StageRun s) => _syncServiceConfigLive(s.report, _liveHost),
     ),
     SyncStageId.sourceShareLive => _SyncStageSpec(
-      label: 'source share',
+      label: 'source share live sync',
       timing: 'serviceConfig+booksContentLive',
       body: (_StageRun s) => _syncSourceShareLive(s.report, _liveHost),
     ),
@@ -350,14 +370,14 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       body: (_StageRun s) => _syncBooksContentLive(s.report, _liveHost),
     ),
     SyncStageId.bookProgressLive => _SyncStageSpec(
-      label: 'book progress',
+      label: 'live book progress',
       timing: 'bookProgressLive',
       phase: SyncPhase.readingData,
       body: (_StageRun s) => _syncBookProgressLive(s.report, _liveHost),
     ),
     // 章节式互联漫画的章级进度（书级位置对它们不带章身份，书进度阶段已排除）。
     SyncStageId.mangaChapterProgressLive => _SyncStageSpec(
-      label: 'manga chapter progress',
+      label: 'live manga chapter progress',
       timing: 'bookProgressLive',
       body: (_StageRun s) => _syncMangaChapterProgressLive(s.report, _liveHost),
     ),
@@ -428,14 +448,14 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     ),
     // 云视频资产上传（多端库联合视图 §2.6）：云后端走 `__videos__` 伪装资产。
     SyncStageId.videoAssetsCloud => _SyncStageSpec(
-      label: 'videos',
+      label: 'video assets sync',
       timing: 'audiobook+videoFiles',
       body: (_StageRun s) => syncVideoAssets(s.report),
     ),
     // 互联视频 + 有声书进度走 live 端点双向同步（TODO-767）。只对 host 也有的条目同步，
     // 留在各自文件上传之后：本轮刚推上去的那一项这一轮就能对上。
     SyncStageId.videoProgressLive => _SyncStageSpec(
-      label: 'video progress',
+      label: 'live video progress',
       timing: 'videoProgressLive',
       phase: SyncPhase.readingData,
       body: (_StageRun s) => _syncVideoProgressLive(
@@ -445,7 +465,7 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       ),
     ),
     SyncStageId.audiobookProgressLive => _SyncStageSpec(
-      label: 'audiobook progress',
+      label: 'live audiobook progress',
       timing: 'audiobookProgressLive',
       body: (_StageRun s) => _syncAudiobookProgressLive(s.report, _liveHost),
     ),
@@ -454,7 +474,7 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     // 快照文件、不依赖 deviceId：host 单份权威快照，client GET → 并集折叠 → 写回本地 →
     // PUT 回 host。
     SyncStageId.aggregateLive => _SyncStageSpec(
-      label: 'aggregate sync',
+      label: 'aggregate live sync',
       timing: 'aggregate',
       phase: SyncPhase.statistics,
       body: (_StageRun s) => _syncAggregateLive(s.report, _liveHost),
@@ -481,13 +501,13 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       },
     ),
     SyncStageId.onlineLibraryLive => _SyncStageSpec(
-      label: 'online library sync',
+      label: 'online library live sync',
       timing: 'collections+tags+metadata',
       phase: SyncPhase.collections,
       body: (_StageRun s) => _syncOnlineLibraryLive(s.report, _liveHost),
     ),
     SyncStageId.onlineLibraryCloud => _SyncStageSpec(
-      label: 'online library sync',
+      label: 'online library cloud sync',
       timing: 'collections+tags+metadata',
       phase: SyncPhase.collections,
       body: (_StageRun s) => _syncOnlineLibraryCloud(s.report),
@@ -496,7 +516,7 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     // 云后端走 sync 根下 `__collections__/` 的 per-device 清单。两条通道调用同一
     // CollectionSyncEngine.merge / applyCollectionLocalChanges，仅通道不同。
     SyncStageId.collectionsLive => _SyncStageSpec(
-      label: 'collections sync',
+      label: 'collections live sync',
       timing: 'collections+tags+metadata',
       body: (_StageRun s) => _syncCollectionsLive(s.report, _liveHost),
     ),
@@ -506,35 +526,35 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       body: (_StageRun s) => syncCollections(s.report),
     ),
     SyncStageId.tagsLive => _SyncStageSpec(
-      label: 'tags sync',
+      label: 'tags live sync',
       timing: 'collections+tags+metadata',
       body: (_StageRun s) => _syncTagsLive(s.report, _liveHost),
     ),
     SyncStageId.mediaLinksLive => _SyncStageSpec(
-      label: 'media links sync',
+      label: 'media links live sync',
       timing: 'collections+tags+metadata',
       body: (_StageRun s) => _syncMediaLinksLive(s.report, _liveHost),
     ),
     SyncStageId.mediaLinksCloud => _SyncStageSpec(
-      label: 'media links sync',
+      label: 'media links cloud sync',
       timing: 'collections+tags+metadata',
       body: (_StageRun s) => _syncMediaLinksCloud(s.report),
     ),
     SyncStageId.videoMetadataLive => _SyncStageSpec(
-      label: 'video metadata sync',
+      label: 'video metadata live sync',
       timing: 'collections+tags+metadata',
       body: (_StageRun s) => _syncVideoMetadataLive(s.report, _liveHost),
     ),
     // 删除传播墓碑（显式确认式）：发布本机未发布删除标记 + 消费远端标记算 deleteLocal
     // 候选（塞 report，UI 弹逐条确认）。基线不在此推进（见 syncDeletionTombstones 文档）。
     SyncStageId.deletionTombstonesLive => _SyncStageSpec(
-      label: 'deletion tombstones',
+      label: 'deletion tombstones live sync',
       timing: 'deletionTombstones',
       phase: SyncPhase.deletions,
       body: (_StageRun s) => _syncDeletionTombstonesLive(s.report, _liveHost),
     ),
     SyncStageId.deletionTombstonesCloud => _SyncStageSpec(
-      label: 'deletion tombstones',
+      label: 'deletion tombstones sync',
       timing: 'deletionTombstones',
       phase: SyncPhase.deletions,
       body: (_StageRun s) async {
@@ -590,11 +610,8 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       readingBookStartMs = null;
     }
 
-    // 书阶段与后续各阶段（词典/音频/进度/合集/墓碑）互相独立，但它是整条流水线里
-    // 唯一没有自带 try/catch 的阶段——它一抛，合集/墓碑等后续阶段整轮到不了
-    // （客户端设备从不本机建合集、watcher 轻量路径也永远不触发，于是 host 合集
-    // 永远落不了库、库页永远散卡）。对齐其余 _sync*Live 阶段的形状：失败记
-    // report.errors，流水线继续。
+    // 书阶段整体失败（列不出同步根、后端报错…）由阶段执行器接住：记进 report.errors、
+    // 阶段记成 aborted，后续阶段（词典 / 音频 / 合集 / 墓碑）照跑。
     //
     // 凭据类 SyncAuthError / 取消例外放行（统一由 [_noteDimensionError] →
     // [syncErrorAbortsRound] 判）：它冲出 run() 是承重契约——manual_sync_ui 靠捕获它
@@ -628,7 +645,7 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       bookResults =
           await SyncManager(
             db: _db,
-            backend: _backend,
+            backend: _fileStore,
             onContentProgress: (double f, [int? b]) => _emit(
               SyncPhase.readingData,
               itemIndex: readingDone,
@@ -671,11 +688,10 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       // 云后端这一轮认不出账号：书阶段已照常跑完能判的书，结果照收，只记一条错。
       bookResults = e.results;
       report.errors.add('books: ${e.cause}');
-    } catch (e) {
-      _noteDimensionError(report, 'books', e);
+    } finally {
+      settleReadingBook();
+      s.mark('readingData');
     }
-    settleReadingBook();
-    s.mark('readingData');
     if (changeGate != null) {
       await _finishBookChangeGate(
         report,

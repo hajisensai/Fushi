@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Appareils appariés",
   "sync_password": "Mot de passe",
   "sync_peer_book_delete_confirm": "Supprimer « $name » de l'appareil pair ? Ses fichiers et la progression de lecture qui s'y trouvent seront définitivement supprimés, et cet appareil n'en a aucune copie. Cette action est irréversible.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Collections",
   "sync_peer_gap_dim_deletion_tombstones": "Suppressions effectuées sur l'hôte",
   "sync_peer_gap_dim_local_audio": "Audio local (associé uniquement par nom d'affichage)",

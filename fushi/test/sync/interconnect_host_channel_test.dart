@@ -88,7 +88,7 @@ void main() {
     repo: repo,
     host: host,
     binding: binding,
-    plainClient: plain,
+    plainClientFactory: interconnectTestPlainClientFactory(plain),
     pinnedClientFactory: pinned,
     probe: _alwaysReachable,
   );
@@ -210,7 +210,7 @@ void main() {
         final InterconnectHostChannel ch = InterconnectHostChannel(
           repo: repo,
           host: host,
-          plainClient: plain,
+          plainClientFactory: interconnectTestPlainClientFactory(plain),
           probe: (FushiClientUrl c, String? hostId) async {
             probes++;
             return true;
@@ -545,6 +545,123 @@ void main() {
       expect(borrowed.closed, isFalse, reason: '借用的 client 归调用方');
     });
 
+    // 审查发现 1：同步后端换会话时旧通道不能硬关——在途的上传 / 下载 / 已交出去的流
+    // 属于仍在跑的调用方。retire 只拒新请求，在途的跑完再关。
+    test('retire：不接新请求，在途请求照常完成，完成后才真正关闭', () async {
+      await repo.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'https://10.0.0.1:8443',
+          fingerprintSha256: _fp,
+          token: 'tok',
+        ),
+      ]);
+      final Completer<void> sent = Completer<void>();
+      final Completer<http.Response> gate = Completer<http.Response>();
+      late final _TrackedClient built;
+      final InterconnectHostChannel ch = channel(
+        const InterconnectHostRef.legacyUrl('https://10.0.0.1:8443'),
+        pinned: (String fp) => built = _TrackedClient(
+          MockClient((http.Request req) {
+            sent.complete();
+            return gate.future;
+          }),
+        ),
+      );
+      final Future<InterconnectChannelResponse> inflight = ch.send(
+        'PUT',
+        '/dav/big.bin',
+        body: const InterconnectRequestBody.json(<String, Object?>{'a': 1}),
+        timeout: const Duration(seconds: 30),
+      );
+      await sent.future;
+      ch.retire();
+      expect(ch.isClosed, isFalse, reason: '在途请求还没完');
+      expect(built.closed, isFalse);
+      await expectLater(
+        ch.send('GET', '/api/x', timeout: const Duration(seconds: 5)),
+        throwsA(channelFailure(InterconnectChannelFailure.cancelled)),
+      );
+      gate.complete(http.Response('{"ok":true}', 201));
+      expect((await inflight).statusCode, 201);
+      expect(ch.isClosed, isTrue, reason: '最后一个在途请求完成后关闭');
+      expect(built.closed, isTrue);
+    });
+
+    test('retire：已交出去的响应流读完才关闭', () async {
+      await repo.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(url: 'http://10.0.0.1:8080'),
+      ]);
+      final StreamController<List<int>> body = StreamController<List<int>>();
+      final InterconnectHostChannel ch = channel(
+        const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+        plain: MockClient.streaming(
+          (http.BaseRequest req, http.ByteStream _) async =>
+              http.StreamedResponse(body.stream, 200),
+        ),
+      );
+      final InterconnectChannelStream opened = await ch.open(
+        'GET',
+        '/dav/video.mkv',
+        firstByteTimeout: const Duration(seconds: 30),
+      );
+      ch.retire();
+      expect(ch.isClosed, isFalse);
+      final Future<List<List<int>>> read = opened.stream.toList();
+      body.add(<int>[1, 2, 3]);
+      await body.close();
+      expect(await read, <List<int>>[
+        <int>[1, 2, 3],
+      ]);
+      expect(ch.isClosed, isTrue);
+    });
+
+    // 审查发现 5 / 返修口径 ②：明文连接只有进程级那一个共享 client，通道按租约借还。
+    test('没注入明文 client 的通道共用进程级那一个：建了才借，关了就还', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => server.close(force: true));
+      server.listen((HttpRequest req) async {
+        await req.drain<void>();
+        req.response.statusCode = 200;
+        req.response.write('{"ok":true}');
+        await req.response.close();
+      });
+      final String url = 'http://127.0.0.1:${server.port}';
+      await repo.setFushiClientUrls(<FushiClientUrl>[FushiClientUrl(url: url)]);
+      final int before = debugInterconnectSharedPlainLeases;
+      InterconnectHostChannel make() => InterconnectHostChannel(
+        repo: repo,
+        host: InterconnectHostRef.legacyUrl(url),
+        probe: _alwaysReachable,
+      );
+      final InterconnectHostChannel a = make();
+      final InterconnectHostChannel b = make();
+      expect(debugInterconnectSharedPlainLeases, before, reason: '没发请求不占租约');
+      expect(
+        (await a.send(
+          'GET',
+          '/api/x',
+          timeout: const Duration(seconds: 5),
+        )).statusCode,
+        200,
+      );
+      await a.send('GET', '/api/y', timeout: const Duration(seconds: 5));
+      await b.send('GET', '/api/x', timeout: const Duration(seconds: 5));
+      expect(
+        debugInterconnectSharedPlainLeases,
+        before + 2,
+        reason: '一条通道一份租约',
+      );
+      a.close();
+      expect(debugInterconnectSharedPlainLeases, before + 1);
+      // 还有通道借着：共享 client 没被关，另一条通道照常发请求。
+      await b.send('GET', '/api/z', timeout: const Duration(seconds: 5));
+      b.close();
+      expect(debugInterconnectSharedPlainLeases, before);
+    });
+
     test('close 时在途的请求（响应体挂起）与之后的请求都抛 cancelled', () async {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
         FushiClientUrl(url: 'http://10.0.0.1:8080'),
@@ -686,14 +803,14 @@ void main() {
     );
   });
 
-  test('非 401 的错误状态码原样返回（host 的回答，不换地址）', () async {
+  test('4xx 是 host 的回答：原样返回，不换地址', () async {
     final InterconnectHostRef host = await twoAddressHost();
     final Map<String, int> hits = <String, int>{};
     final InterconnectHostChannel ch = channel(
       host,
       plain: MockClient((http.Request req) async {
         hits.update(req.url.host, (int n) => n + 1, ifAbsent: () => 1);
-        return http.Response('{"message":"boom"}', 500);
+        return http.Response('{"message":"gone"}', 409);
       }),
     );
     final InterconnectChannelResponse r = await ch.send(
@@ -702,9 +819,99 @@ void main() {
       query: const <String, String>{'deleteFiles': 'true'},
       timeout: const Duration(seconds: 5),
     );
-    expect(r.statusCode, 500);
-    expect(r.jsonString('message'), 'boom');
+    expect(r.statusCode, 409);
+    expect(r.jsonString('message'), 'gone');
     expect(hits['10.0.0.2'], isNull);
+  });
+
+  // 同一台 host 的某条地址回 5xx（反代后面的进程挂了、隧道那头坏了）不等于这台 host
+  // 不行：换同一台 host 的下一条地址再试。通道合一时这条行为丢过一次（返修口径 ④）。
+  group('同一台 host 的一条地址回 5xx：换地址再试', () {
+    test('GET：第一条 503、第二条 200 → 拿到 200；下一个请求照样拿到 200', () async {
+      final InterconnectHostRef host = await twoAddressHost();
+      final List<String> order = <String>[];
+      final InterconnectHostChannel ch = channel(
+        host,
+        plain: MockClient((http.Request req) async {
+          order.add(req.url.host);
+          return req.url.host == '10.0.0.1'
+              ? http.Response('bad gateway', 503)
+              : http.Response('{"ok":true}', 200);
+        }),
+      );
+      final InterconnectChannelResponse r = await ch.send(
+        'GET',
+        '/api/x',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(r.statusCode, 200);
+      expect(r.via.url, 'http://10.0.0.2:8080');
+      expect(order, <String>['10.0.0.1', '10.0.0.2']);
+      // 回过 5xx 的地址作废选路缓存里的胜出资格；明文地址的胜者本来就不进缓存（要当场
+      // ping 核对身份，V-B4），下一个请求重新选路，结果一样落到能用的那条上。
+      final InterconnectChannelResponse again = await ch.send(
+        'GET',
+        '/api/y',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(again.statusCode, 200);
+      expect(again.via.url, 'http://10.0.0.2:8080');
+    });
+
+    test('每条地址都回 5xx：把最后一条 5xx 原样交回（带应答体），每条只试一次', () async {
+      final InterconnectHostRef host = await twoAddressHost();
+      final Map<String, int> hits = <String, int>{};
+      final InterconnectHostChannel ch = channel(
+        host,
+        plain: MockClient((http.Request req) async {
+          hits.update(req.url.host, (int n) => n + 1, ifAbsent: () => 1);
+          return http.Response('{"message":"boom"}', 500);
+        }),
+      );
+      final InterconnectChannelResponse r = await ch.send(
+        'GET',
+        '/api/x',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(r.statusCode, 500);
+      expect(r.jsonString('message'), 'boom');
+      expect(hits, <String, int>{'10.0.0.1': 1, '10.0.0.2': 1});
+    });
+
+    test('非幂等 POST：500 可能已经执行过，不换地址；502 / 503 / 504 是网关没送到，换', () async {
+      for (final (int status, bool retried) in <(int, bool)>[
+        (500, false),
+        (502, true),
+        (503, true),
+        (504, true),
+      ]) {
+        resetInterconnectRaceCache();
+        final InterconnectHostRef host = await twoAddressHost();
+        final List<String> order = <String>[];
+        final InterconnectHostChannel ch = channel(
+          host,
+          plain: MockClient((http.Request req) async {
+            order.add(req.url.host);
+            return req.url.host == '10.0.0.1'
+                ? http.Response('x', status)
+                : http.Response('{"ok":true}', 200);
+          }),
+        );
+        final InterconnectChannelResponse r = await ch.send(
+          'POST',
+          '/api/x',
+          body: const InterconnectRequestBody.json(<String, Object?>{'a': 1}),
+          timeout: const Duration(seconds: 5),
+        );
+        expect(r.statusCode, retried ? 200 : status, reason: '$status');
+        expect(
+          order,
+          retried ? <String>['10.0.0.1', '10.0.0.2'] : <String>['10.0.0.1'],
+          reason: '$status',
+        );
+        ch.close();
+      }
+    });
   });
 
   test('会话绑定：凭据与成员不一致 → notPaired，不发任何请求', () async {

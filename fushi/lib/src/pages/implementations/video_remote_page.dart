@@ -119,7 +119,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     peer: widget.peer,
     httpClient: widget.httpClient,
   );
-  late http.Client _dictionaryHttp = widget.httpClient ?? http.Client();
   late FushiRemoteLookupClient _lookup = _createLookup();
   Map<String, dynamic> _state = <String, dynamic>{};
   List<Map<String, dynamic>> _cues = <Map<String, dynamic>>[];
@@ -228,7 +227,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   FushiRemoteLookupClient _createLookup() => FushiRemoteLookupClient(
     repo: widget.repository,
     onlyCandidate: widget.peer,
-    httpClient: _client.guardPlaintext(_dictionaryHttp),
+    httpClient: widget.httpClient,
     pinnedClientFactory: _client.pinnedClientFactory,
   );
 
@@ -243,7 +242,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         if (_foreground) return;
         _foreground = true;
         _generation++;
-        _dictionaryHttp = widget.httpClient ?? http.Client();
         _lookup = _createLookup();
         _clock?.cancel();
         _clock = Timer.periodic(
@@ -260,7 +258,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         _retry?.cancel();
         _cancelFavoriteWait();
         final String? lookupContext = _dropLookupSession();
-        _dictionaryHttp.close();
+        _lookup.cancelPending();
         _client.cancelPending();
         _disconnecting = _disconnecting.then(
           (_) => _disconnect(lookupContextId: lookupContext),
@@ -286,7 +284,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupContextId = null;
     _lookupSerial++;
     _popup.dispose();
-    _dictionaryHttp.close();
+    _lookup.cancelPending();
     _client.cancelPending();
     _generation++;
     _clock?.cancel();

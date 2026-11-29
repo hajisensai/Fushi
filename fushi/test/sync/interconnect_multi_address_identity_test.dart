@@ -7,7 +7,6 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
@@ -20,47 +19,6 @@ FushiDatabase _testDb() =>
 
 void main() {
   setUp(resetInterconnectRaceCache);
-
-  group('同步目录缓存（folderId 是绝对 URL）', () {
-    Future<InterconnectSyncBackend> backendAt(String base) async {
-      final FushiDatabase db = _testDb();
-      addTearDown(db.close);
-      final SyncRepository repo = SyncRepository(db);
-      await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: base),
-      ]);
-      await repo.setFushiClientToken('tok');
-      final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-        (String u, String t) async => true,
-      );
-      await backend.restoreAuth(repo);
-      return backend;
-    }
-
-    test('只恢复与当前基址同源的条目（别的地址 / 上次的 P2P 转发口一律丢弃）', () async {
-      final InterconnectSyncBackend backend = await backendAt(
-        'http://127.0.0.1:9',
-      );
-      backend.restoreCache(
-        rootFolderId: 'http://127.0.0.1:9/fushi-data/',
-        titleToFolderId: <String, String>{
-          'same': 'http://127.0.0.1:9/fushi-data/same/',
-          'stale-port': 'http://127.0.0.1:5555/fushi-data/x/',
-          'other-host': 'http://192.168.1.5:9/fushi-data/y/',
-        },
-      );
-      expect(backend.cachedRootFolderId, 'http://127.0.0.1:9/fushi-data/');
-      expect(backend.cachedFolderIds.keys, <String>['same']);
-    });
-
-    test('根目录不同源 → 不恢复根（下一轮按名重建）', () async {
-      final InterconnectSyncBackend backend = await backendAt(
-        'http://127.0.0.1:9',
-      );
-      backend.restoreCache(rootFolderId: 'http://127.0.0.1:5555/fushi-data/');
-      expect(backend.cachedRootFolderId, isNull);
-    });
-  });
 
   group('制卡源编辑草稿的 host 身份', () {
     test('带 hostId：身份与经哪条地址到达无关', () {
@@ -115,16 +73,12 @@ void main() {
     final List<String> hosts = <String>[];
     final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
-      // 第一条地址建连就被拒（一个请求字节都没发出）：同一台 host 的另一条地址顶上。
-      // host 给出的 HTTP 应答（哪怕 5xx）是这台 host 的回答，不换地址重发。
-      httpClient: _FirstAddressRefused(
-        onSend: (Uri url) => hosts.add(url.host),
-        refusedHost: '127.0.0.1',
-        inner: MockClient(
-          (http.Request request) async =>
-              http.Response(jsonEncode(<String, dynamic>{'ok': true}), 200),
-        ),
-      ),
+      // 第一条地址回 503（反代后面的进程挂了）：同一台 host 的另一条地址顶上。
+      httpClient: MockClient((http.Request request) async {
+        hosts.add(request.url.host);
+        if (request.url.host == '127.0.0.1') return http.Response('down', 503);
+        return http.Response(jsonEncode(<String, dynamic>{'ok': true}), 200);
+      }),
       // 两条明文地址的 ping 身份核对都通过（V-B4）。
       probe: (FushiClientUrl candidate, String? hostId) async => hostId == 'A',
     );
@@ -157,26 +111,4 @@ void main() {
     expect(target.isPeer('http://10.0.0.9:38765'), isFalse);
     expect(target.isPeer(null), isFalse);
   });
-}
-
-/// 对 [refusedHost] 建连即被拒（不读请求体），其余地址交给 [inner]。
-class _FirstAddressRefused extends http.BaseClient {
-  _FirstAddressRefused({
-    required this.onSend,
-    required this.refusedHost,
-    required this.inner,
-  });
-
-  final void Function(Uri url) onSend;
-  final String refusedHost;
-  final http.Client inner;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    onSend(request.url);
-    if (request.url.host == refusedHost) {
-      throw http.ClientException('Connection refused', request.url);
-    }
-    return inner.send(request);
-  }
 }

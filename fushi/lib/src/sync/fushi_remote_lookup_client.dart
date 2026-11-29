@@ -72,6 +72,10 @@ class FushiRemoteLookupClient {
   /// 承担——本类只管端点、超时与响应体的语义解析。
   final InterconnectHostFanout _transport;
 
+  /// 立即收尾在途的查词 / 取音频请求（调用方不再要这些结果：页面退到后台、销毁）。
+  /// 之后的请求照常发。
+  void cancelPending() => _transport.cancelPending();
+
   /// 绑定会话（游戏串流 / 视频遥控）的那台 host：被查的内容在它上面播放，查词必须由它
   /// 回答。这类客户端不做「词典来源」选择，所以 [FushiClientUrl.lookupEnabled] 与
   /// [_skipDictionaryHost] 对它不适用（BUG-4962）。

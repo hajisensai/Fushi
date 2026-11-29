@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Dispositivos emparejados",
   "sync_password": "Contraseña",
   "sync_peer_book_delete_confirm": "¿Eliminar «$name» del dispositivo emparejado? Sus archivos y el progreso de lectura allí se borrarán definitivamente, y este dispositivo no tiene ninguna copia. Esta acción no se puede deshacer.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Colecciones",
   "sync_peer_gap_dim_deletion_tombstones": "Eliminaciones hechas en el anfitrión",
   "sync_peer_gap_dim_local_audio": "Audio local (emparejado solo por nombre visible)",

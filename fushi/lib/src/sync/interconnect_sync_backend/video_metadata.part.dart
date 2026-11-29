@@ -30,7 +30,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $_videoMetadataPath');
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
     if (decoded is Map && decoded['works'] is List) {
       for (final Object? raw in decoded['works'] as List<Object?>) {
@@ -153,7 +153,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     if (res.statusCode != 409) {
       _checkStatus(res.statusCode, '$method $path');
     }
-    return jsonDecode(res.text);
+    return res.json();
   }
 
   /// GET 对端 host 当前删除墓碑清单（显式确认式删除传播，host→client 消费方向）。
@@ -169,8 +169,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null; // 老 host 无删除墓碑端点：降级跳过，不崩。
     }
     _checkStatus(res.statusCode, 'GET $_tombstonesPath');
-    final String body = res.text;
-    final Object? decoded = jsonDecode(body);
+    final Object? decoded = res.json();
     final List<({String mediaType, String itemKey, int deletedAt})> out =
         <({String mediaType, String itemKey, int deletedAt})>[];
     if (decoded is List) {

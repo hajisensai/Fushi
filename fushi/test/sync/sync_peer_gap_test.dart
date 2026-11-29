@@ -58,7 +58,7 @@ Future<InterconnectSyncBackend> _client(String base) async {
   return backend;
 }
 
-SyncOrchestrator _orchestrator(FushiDatabase db, SyncBackend backend) =>
+SyncOrchestrator _orchestrator(FushiDatabase db, SyncRemote backend) =>
     SyncOrchestrator(
       db: db,
       backend: backend,

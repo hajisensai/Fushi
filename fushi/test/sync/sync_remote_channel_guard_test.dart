@@ -9,14 +9,18 @@ import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 /// 1. 编排器（`sync_orchestrator.dart` 及其 part）不再自己判「这是不是互联后端」：按通道
 ///    分叉只来自 [SyncPlan]（登记表按通道排出的阶段序列）与对 `SyncRemoteChannel` 的穷尽
 ///    `switch`。
-/// 2. 整个 `fushi/lib` 里对 `InterconnectSyncBackend` 的类型判定按文件记账（只许减不许增）。
-///    `lib/src/sync` 里手上是 `SyncBackend` 的代码一律走 `SyncRemoteChannel.of` /
-///    `liveHostOf`；账本里剩下的是「手上是 `RemoteBookClient` / `RemoteVideoClient` 这类
-///    远端库接口、要用互联专属端点」的向下转型，等 client 类层次拆分（拍板台
-///    `sync-interconnect-client-hierarchy`）后清零。
+/// 2. 整个 `fushi/lib` 里对 `InterconnectSyncBackend` 的类型判定只有
+///    `sync_remote_channel.dart` 的 `interconnectHostOf` 一处：手上是 `SyncRemote` 的同步
+///    代码走 `SyncRemoteChannel.of` / `liveHostOf` / `fileStoreOf`，手上是
+///    `RemoteBookClient` / `RemoteVideoClient` 这类远端库接口的页面代码走
+///    `interconnectHostOf`。互联后端是 `SyncRemote`（鉴权 + 资产层），在类型上就不是
+///    文件箱 `SyncBackend`，没有书文件夹 / 三件套那一半。
 /// 3. 编排器没有绕过执行器的「测试入口」：单个种类经 `runKinds` 走同一份计划。
-/// 4. 互联 client 的传输只有 `InterconnectHostChannel` 一份；能力表只有它那一份缓存；
-///    `liveLibrary` 能力位只在 `HostCapability` 一处解析。
+/// 4. 互联 client 的传输只有 `InterconnectHostChannel` 一份（按**文件内容**在整个
+///    `fushi/lib` 里查，不按文件名）；能力表只有它那一份缓存；`liveLibrary` 能力位只在
+///    `HostCapability` 一处解析。
+/// 5. 互联 host 回的 JSON 只在后端的 `_decodeRemoteJson` 一处解码（形状不符定型成
+///    `FormatException`，不以 `TypeError` 冲出同步）。
 void main() {
   // 类型判定的全部写法：`is` / `is!` / `as`、对象模式 `InterconnectSyncBackend()` /
   // `InterconnectSyncBackend(:…)`、`case [final] InterconnectSyncBackend x`、
@@ -96,33 +100,57 @@ void main() {
     );
   });
 
-  test('fushi/lib 里对 InterconnectSyncBackend 的类型判定只减不增', () {
-    // 文件 → 允许的命中数。改少了就把这里一起改小；清零了就删掉那一行。
-    const Map<String, int> ledger = <String, int>{
-      // ── lib/src/sync：只剩登记点与一处远端库接口的向下转型 ──
-      // 唯一允许的「SyncBackend → 通道分型」判定点：SyncRemoteChannel.of。
-      'lib/src/sync/sync_remote_channel.dart': 1,
-      // 后端类型 → 通道记账槽位的反查表（与 resolveSyncBackend 互为两个方向）。
-      'lib/src/sync/sync_backend.dart': 1,
-      // RemoteBookClient → 互联专属端点。
-      'lib/src/sync/remote_book_source_host.dart': 1,
-      // ── lib/src/sync 之外：远端库接口（RemoteBookClient / RemoteVideoClient /
-      //    SyncAssetStore）→ 互联专属端点的向下转型 ──
-      'lib/src/media/video/remote_video_resume.dart': 2,
-      'lib/src/pages/implementations/home_video_page.dart': 3,
-      'lib/src/pages/implementations/reader_history/remote.part.dart': 13,
-      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': 2,
-      'lib/src/pages/implementations/video_fushi/quality.part.dart': 5,
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart': 2,
-      'lib/src/pages/implementations/video_fushi_page.dart': 2,
-      'lib/src/srs/srs_app_runtime.dart': 2,
-      'lib/src/srs/srs_directory_key.dart': 2,
+  test(
+    'fushi/lib 里对 InterconnectSyncBackend 的类型判定只有 interconnectHostOf 一处',
+    () {
+      const Map<String, int> ledger = <String, int>{
+        'lib/src/sync/sync_remote_channel.dart': 1,
+      };
+      final Map<String, int> actual = <String, int>{
+        for (final File f in dartFilesUnder('lib'))
+          if (countIn(f) > 0) rel(f): countIn(f),
+      };
+      expect(actual, ledger);
+    },
+  );
+
+  // 架构重构 B1：互联后端只到「鉴权 + 资产层」这一层（SyncRemote）。此前它实现整份
+  // 文件箱接口（书文件夹 / 三件套 / 内容文件 / 文件夹缓存），那一半生产里永远走不到，
+  // 却让 SyncManager 之类的文件箱代码要靠运行时判断「这是不是互联」来绕开。
+  test('互联后端不是文件箱：类型上没有书文件夹 / 三件套那一半', () {
+    final String main = codeOf(
+      File('lib/src/sync/interconnect_sync_backend.dart'),
+    );
+    expect(
+      main.contains('abstract class _InterconnectSession extends SyncRemote'),
+      isTrue,
+    );
+    final RegExp fileBox = RegExp(
+      r'\b(?:listBooks|ensureBookFolder|listSyncFiles|getProgressFile|getStatsFile'
+      r'|getAudioBookFile|updateProgressFile|updateStatsFile|updateAudioBookFile'
+      r'|uploadContentFile|findContentFile|restoreCache|cachedRootFolderId'
+      r'|cachedFolderIds|cacheBookFolderIds|evictFolderId|snapshotListing'
+      r'|SyncFolderCache|SyncBackendFileTrioMixin|WebDavPathBackendMixin'
+      r'|SyncAssetStoreDefaults|RemoteListingCapable)\b',
+    );
+    final Map<String, int> hits = <String, int>{
+      for (final File f in <File>[
+        File('lib/src/sync/interconnect_sync_backend.dart'),
+        ...dartFilesUnder('lib/src/sync/interconnect_sync_backend'),
+      ])
+        if (fileBox.hasMatch(codeOf(f)))
+          rel(f): fileBox.allMatches(codeOf(f)).length,
     };
-    final Map<String, int> actual = <String, int>{
-      for (final File f in dartFilesUnder('lib'))
-        if (countIn(f) > 0) rel(f): countIn(f),
-    };
-    expect(actual, ledger);
+    expect(
+      hits,
+      isEmpty,
+      reason: '文件箱操作只在 FileStoreChannel.store（SyncBackend）上',
+    );
+    // 文件箱代码收不到互联后端：SyncManager 只收 SyncBackend，不再自己判通道。
+    final String manager = codeOf(File('lib/src/sync/sync_manager.dart'));
+    expect(manager.contains('required SyncBackend backend'), isTrue);
+    expect(manager.contains('fushiServer'), isFalse);
+    expect(manager.contains('Interconnect'), isFalse);
   });
 
   test('编排器没有绕过阶段执行器的测试入口', () {
@@ -138,35 +166,38 @@ void main() {
   // 架构重构 B4：互联 client 的传输只有一份。此前同步后端自带一套（自己的 WebDavOps、
   // 自己的超时与换地址）、跨 host 的查词 / 制卡另一套（InterconnectPostTransport），与
   // InterconnectHostChannel 三份并存，钉扎 / 401 / 换地址各抄各的。
-  test('互联 client 文件不自建传输：一律经 InterconnectHostChannel', () {
+  //
+  // 按**内容**查整个 `fushi/lib`，不按文件名：凡是碰互联凭据 / 地址 / 通道的文件
+  // （`interconnect`），都不许自己造 HTTP client。按文件名圈范围时，起个别的名字、
+  // 放到别的目录的互联 client 就绕过去了。
+  test('碰互联的文件不自建传输：一律经 InterconnectHostChannel', () {
     final RegExp ownTransport = RegExp(
       r'\bHttpClient\(|\bhttp\.Client\(|\bIOClient\(|\bcreatePinnedHttpClient\('
-      r'|\bcreatePinnedHttpPackageClient\(|\bWebDavOps\(|\.openUrl\(',
+      r'|\bcreatePinnedHttpPackageClient\(|\bWebDavOps\(|\.openUrl\('
+      r'|\bcreateAppHttpClient\(|\bcreateAppHttpIoClient\(',
+    );
+    final RegExp touchesInterconnect = RegExp(
+      r'\b(?:FushiClientUrl|InterconnectHostChannel|InterconnectRoute'
+      r'|InterconnectSyncBackend|InterconnectHostFanout|interconnectAuthHeaders'
+      r'|getFushiClientUrls|interconnectPlaintextAllowed)\b',
     );
     // 允许自建 client 的文件 → 理由。
     const Map<String, String> allowed = <String, String>{
       'lib/src/sync/interconnect_host_channel.dart':
-          '通道本体，以及给后台 isolate / 配对前探测用的单地址数据面 InterconnectRoute',
+          '通道本体：进程级共享明文 client、钉扎 client，以及给后台 isolate / '
+          '配对前探测用的单地址数据面 InterconnectRoute',
       'lib/src/sync/interconnect_host_client.dart':
           '给通道注入的钉扎 client 工厂（测试缝的生产默认值），请求仍经通道发出',
       'lib/src/sync/interconnect_peer_addresses.dart':
           '选路阶段的 /api/ping 身份探测：通道选路的前置，不带同步凭据',
-      'lib/src/sync/interconnect_assistant_client.dart':
-          '交给通道的明文 client（多条通道复用连接）；请求仍经通道发出',
-      'lib/src/sync/interconnect_download_client.dart':
-          '交给通道的明文 client（多条通道复用连接）；请求仍经通道发出',
-      'lib/src/sync/interconnect_subscription_client.dart':
-          '交给通道的明文 client（多条通道复用连接）；请求仍经通道发出',
+      'lib/src/models/app_model.dart':
+          'app 的普通出站 client（下载 / 更新检查 / 远程发音源字节），不发互联请求',
     };
     final List<File> files = <File>[
-      for (final File f in dartFilesUnder('lib/src/sync'))
-        if (RegExp(
-          r'/(interconnect_[^/]*|fushi_remote_[^/]*|game_stream_client'
-          r'|remote_dictionary_catalog_service)\.dart$|/interconnect_sync_backend/',
-        ).hasMatch(rel(f)))
-          f,
+      for (final File f in dartFilesUnder('lib'))
+        if (touchesInterconnect.hasMatch(codeOf(f))) f,
     ];
-    expect(files.length, greaterThan(30));
+    expect(files.length, greaterThan(60));
     final Map<String, int> hits = <String, int>{
       for (final File f in files)
         if (!allowed.containsKey(rel(f)) &&
@@ -180,8 +211,21 @@ void main() {
           '互联请求经 InterconnectHostChannel（跨 host 用 InterconnectHostFanout）发出',
     );
     for (final String path in allowed.keys) {
-      expect(File(path).existsSync(), isTrue, reason: '$path 已不存在，删掉这一行');
+      final File f = File(path);
+      expect(f.existsSync(), isTrue, reason: '$path 已不存在，删掉这一行');
+      expect(
+        ownTransport.hasMatch(codeOf(f)),
+        isTrue,
+        reason: '$path 已不自建 client，删掉这一行',
+      );
     }
+    // 明文连接只有通道层那一个进程级共享 client：别处不再各持一个。
+    final Map<String, int> plainOwners = <String, int>{
+      for (final File f in files)
+        if (RegExp(r'\b_ownedPlain\b|\bplainClient:').hasMatch(codeOf(f)))
+          rel(f): 1,
+    };
+    expect(plainOwners, isEmpty, reason: '明文 client 由通道层共享池持有');
     expect(
       File('lib/src/sync/interconnect_post_transport.dart').existsSync(),
       isFalse,
@@ -260,27 +304,73 @@ void main() {
     }
   });
 
-  // 架构重构 B1：有专属端点的种类，路径只在登记表里写一次。host 的路由分派、app 的互联
-  // client、`fushi_server sync` 都从 syncLiveEndpointPath 取。
-  test('live 端点路径只写在登记表里', () {
+  // 架构重构 B1：有专属端点的种类，路径字面量全仓只写一次——写在登记表里，或写在登记表
+  // 引用的那个域常量上（`kOnlineLibraryItemsPath` 这类，定义在它的协议文件里）。host 的
+  // 路由分派、app 的互联 client、`fushi_server sync` 都从 syncLiveEndpointPath / 那个常量
+  // 取，不再各写一份。子路径（`<端点>/candidates`）是另一条路由，不算。
+  test('live 端点路径全仓只写一次', () {
     final List<String> paths = <String>[
       for (final SyncLiveEndpoint e in kSyncLiveEndpoints.values) e.path,
     ];
     expect(paths.length, greaterThan(8));
-    final RegExp literal = RegExp(
-      '(?:${paths.map(RegExp.escape).join('|')})(?![A-Za-z0-9_-])',
-    );
-    final Map<String, int> hits = <String, int>{
-      for (final String dir in <String>['lib', '../packages/fushi_server/lib'])
-        for (final File f in dartFilesUnder(dir))
-          if (literal.hasMatch(codeOf(f)))
-            rel(f): literal.allMatches(codeOf(f)).length,
+    expect(paths.toSet().length, paths.length, reason: '两个种类登记了同一条路径');
+    final List<File> files = <File>[
+      for (final String dir in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+        '../packages/fushi_server/lib',
+      ])
+        ...dartFilesUnder(dir),
+    ];
+    expect(files.length, greaterThan(500));
+    final Map<String, List<String>> writtenIn = <String, List<String>>{
+      for (final String path in paths) path: <String>[],
     };
-    expect(
-      hits,
-      isEmpty,
-      reason: '端点路径取 syncLiveEndpointPath(SyncKindId.x)，不写字面量',
-    );
+    for (final File f in files) {
+      final String code = codeOf(f);
+      if (!code.contains('/api/')) continue;
+      for (final String path in paths) {
+        final RegExp literal = RegExp(
+          '${RegExp.escape(path)}(?![A-Za-z0-9_/-])',
+        );
+        for (int n = literal.allMatches(code).length; n > 0; n--) {
+          writtenIn[path]!.add(rel(f));
+        }
+      }
+    }
+    for (final MapEntry<String, List<String>> e in writtenIn.entries) {
+      expect(
+        e.value,
+        hasLength(1),
+        reason:
+            '${e.key}：端点路径取 syncLiveEndpointPath(SyncKindId.x)'
+            '（或登记表引用的那个域常量），不另写字面量',
+      );
+      expect(
+        e.value.single,
+        startsWith('../packages/fushi_engine/lib/sync/'),
+        reason: '${e.key}：路径定义在引擎的同步协议层',
+      );
+    }
+  });
+
+  // 对端数据是不可信输入：解码与取值只在 `_decodeRemoteJson` / `_remoteShape` 定型成
+  // FormatException。别处再写 `jsonDecode(...) as Map` 就会在老 host / 反代错误页上以
+  // TypeError（Error）冲出整轮同步——错误边界只收 Exception。
+  test('互联 host 回的 JSON 只在一处解码', () {
+    final RegExp decode = RegExp(r'\bjsonDecode\(|\bjson\.decode\(');
+    final Map<String, int> hits = <String, int>{
+      for (final File f in <File>[
+        File('lib/src/sync/interconnect_sync_backend.dart'),
+        ...dartFilesUnder('lib/src/sync/interconnect_sync_backend'),
+      ])
+        if (decode.hasMatch(codeOf(f)))
+          rel(f): decode.allMatches(codeOf(f)).length,
+    };
+    expect(hits, <String, int>{
+      // `_decodeRemoteJson` 与它的「不是 JSON 就当没有」版 `_tryDecodeRemoteJson`。
+      'lib/src/sync/interconnect_sync_backend.dart': 2,
+    });
   });
 
   test('轻量路径是同一张登记表上的另一份选集', () {

@@ -119,7 +119,7 @@ Future<InterconnectSyncBackend> _clientBackend(
 
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory tmp,
 ) => SyncOrchestrator(
   db: db,

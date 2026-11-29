@@ -78,7 +78,6 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:path/path.dart' as path;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
@@ -1575,7 +1574,7 @@ class AppModel
   /// fire-and-forget：present 是 barrier 对话框，不阻塞调用方；异常兜住并记日志，
   /// 不让它逃成未捕获 async error。签名与 [SyncReportCallback] typedef 完全一致，
   /// 故两处自动同步入口可直接传方法引用，无需再包 lambda。
-  void presentAutoConflicts(SyncRunReport report, SyncBackend backend) {
+  void presentAutoConflicts(SyncRunReport report, SyncRemote backend) {
     if (report.conflicts.isEmpty) return;
     syncConflictPrompter
         .present(
@@ -1594,7 +1593,7 @@ class AppModel
   /// 同步报告产出后的统一 UI 回调（onReport）：并列触发**冲突弹窗**与**删除传播确认
   /// 弹窗**。两者独立（无冲突时仍可能有删除候选，反之亦然），故不能嵌套在
   /// [presentAutoConflicts] 的 early-return 之内。签名与 [SyncReportCallback] 一致。
-  void presentSyncPrompts(SyncRunReport report, SyncBackend backend) {
+  void presentSyncPrompts(SyncRunReport report, SyncRemote backend) {
     presentAutoConflicts(report, backend);
     presentDeletionCandidates(report, backend);
   }
@@ -1602,7 +1601,7 @@ class AppModel
   /// 同步消费到「远端已删 ∧ 本地在库」候选后，弹逐条确认框让用户选是否本地也删。
   /// fire-and-forget（present 是 barrier 对话框，不阻塞）；解析 itemKey→展示标题后交
   /// [DeletionPromptPrompter]。删除应用与基线推进在 prompter 内完成。
-  void presentDeletionCandidates(SyncRunReport report, SyncBackend backend) {
+  void presentDeletionCandidates(SyncRunReport report, SyncRemote backend) {
     if (report.deletionCandidates.isEmpty) return;
     _presentDeletionCandidatesAsync(report).catchError((
       Object e,
@@ -12549,25 +12548,20 @@ class AppModel
 
   /// 远端查词客户端：跨查词复用同一个实例，host 词典样式按 `stylesRevision` 指纹
   /// 只整表下发一次（BUG-3612，复用 BUG-3425 的门控）。每次查词新建实例的话指纹
-  /// 缓存随实例丢掉，等于每次都整表重下。数据库或 http client 换了（恢复备份 /
-  /// dispose 后重建）就跟着重建，不把旧连接留在里面。
+  /// 缓存随实例丢掉，等于每次都整表重下。数据库换了（恢复备份）就跟着重建。连接由
+  /// 互联通道层的共享明文 client 复用（TODO-744），这里不持有任何 http client。
   FushiRemoteLookupClient? _remoteDictionaryLookupClient;
   FushiDatabase? _remoteDictionaryLookupDatabase;
-  http.Client? _remoteDictionaryLookupHttpClient;
 
   FushiRemoteLookupClient get _remoteDictionaryLookup {
-    final http.Client httpClient = _remoteLookupClient;
     final FushiRemoteLookupClient? cached = _remoteDictionaryLookupClient;
     if (cached != null &&
-        identical(_remoteDictionaryLookupDatabase, _database) &&
-        identical(_remoteDictionaryLookupHttpClient, httpClient)) {
+        identical(_remoteDictionaryLookupDatabase, _database)) {
       return cached;
     }
     _remoteDictionaryLookupDatabase = _database;
-    _remoteDictionaryLookupHttpClient = httpClient;
     return _remoteDictionaryLookupClient = FushiRemoteLookupClient(
       repo: SyncRepository(_database),
-      httpClient: _remoteLookupClient,
       trackDictionaryStyles: true,
       skipDictionaryHost: _remoteDictionaryReachability.shouldSkip,
     );
@@ -12622,10 +12616,7 @@ class AppModel
           return RemoteDictionaryCatalogService(
             db: session.database,
             syncRepository: syncRepository,
-            transport: InterconnectHostFanout(
-              repo: syncRepository,
-              httpClient: _remoteLookupClient,
-            ),
+            transport: InterconnectHostFanout(repo: syncRepository),
             dictionaries: dictRepo,
             reachability: _remoteDictionaryReachability,
           )..start();
@@ -14000,8 +13991,8 @@ class AppModel
     _remoteDictionaryReachability.dispose();
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
-    _remoteLookupHttpClient?.close();
-    _remoteLookupHttpClient = null;
+    _remoteAudioHttpClient?.close();
+    _remoteAudioHttpClient = null;
     // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
     // 用最近一次 tick 缓存的计划 id 集合剪枝 —— dispose 是同步的，不能在这里
     // await 一次 `store.loadAll()`；缓存最多落后一个 tick（20s），代价只是某个
@@ -15297,13 +15288,12 @@ class AppModel
     return _localAudioManager.removeByStoredPaths(paths);
   }
 
-  // 远端查词/查音频共用一个 http.Client，复用 keep-alive TLS 连接（TODO-744：
-  // 避免每次查词都新建 client + 重做 DNS/TCP/TLS 握手）。SyncRepository 每次
-  // 现读 URL/token，所以服务器配置变更无需失效此 client；进程退出在 dispose 关。
-  http.Client? _remoteLookupHttpClient;
-  http.Client get _remoteLookupClient => _remoteLookupHttpClient ??= IOClient(
-    HttpClient()..connectionTimeout = kInterconnectConnectTimeout,
-  );
+  // 下载远程发音源字节（Forvo / jpod / 远端查词解析出的 http(s) URL）用的 keep-alive
+  // client：app 的普通出站 client（代理裁决与其余流量同一份）。互联请求不经它——
+  // 查词 / 制卡 / 词典目录走互联通道，明文连接由通道层的共享 client 复用（TODO-744）。
+  http.Client? _remoteAudioHttpClient;
+  http.Client get _remoteAudioClient => _remoteAudioHttpClient ??=
+      createAppHttpIoClient(connectionTimeout: kInterconnectConnectTimeout);
 
   Future<String?> lookupRemoteAudio(String expression, String reading) async {
     // 远端音频是否查询由「管理音频来源」对话框里的 fushiRemote 源 enabled 决定
@@ -15313,7 +15303,6 @@ class AppModel
     try {
       return await FushiRemoteLookupClient(
         repo: SyncRepository(_database),
-        httpClient: _remoteLookupClient,
       ).lookupAudioUrl(expression: expression, reading: reading);
     } on RemoteLookupUnreachableError catch (e, stack) {
       // 全部配对候选传输层不可达：记一次日志后 rethrow，让 WordAudioResolver 把
@@ -15396,7 +15385,6 @@ class AppModel
   }) {
     return FushiRemoteMiningClient(
       repo: SyncRepository(_database),
-      httpClient: _remoteLookupClient,
       activeProfileUid: () async =>
           _database.profileUidOf(await _database.resolveActiveProfileId()),
       chosenTarget: (String hostId) => mineToServerTargets[hostId],
@@ -18001,7 +17989,7 @@ class _AppModelRemoteLookupService
   /// 无音频，绝不抛断查词）。
   Future<RemoteAudioLookup?> _downloadRemoteAudioBytes(Uri uri) async {
     try {
-      final http.Response resp = await _appModel._remoteLookupClient
+      final http.Response resp = await _appModel._remoteAudioClient
           .get(uri)
           .timeout(kRemoteAudioReceiveTimeout);
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;

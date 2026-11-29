@@ -83,7 +83,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 /// 用 [backend] 构造只开 syncDictionary 的 orchestrator。
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory dictRoot,
   Directory tmp,
 ) => SyncOrchestrator(

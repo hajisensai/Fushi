@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Dispositivos pareados",
   "sync_password": "Senha",
   "sync_peer_book_delete_confirm": "Excluir \"$name\" do dispositivo pareado? Os arquivos e o progresso de leitura de lá serão removidos definitivamente, e este dispositivo não tem cópia. Não é possível desfazer.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Coleções",
   "sync_peer_gap_dim_deletion_tombstones": "Exclusões feitas no host",
   "sync_peer_gap_dim_local_audio": "Áudio local (correspondido só pelo nome de exibição)",

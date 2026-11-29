@@ -37,7 +37,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     if (decoded is! Map) return null;
     final int? token = (decoded['token'] as num?)?.toInt();
     if (token == null) return null;
@@ -61,7 +61,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     return decoded is Map ? decoded['joined'] as bool? : null;
   }
 
@@ -102,8 +102,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final String body = res.text;
-    final Object? decoded = jsonDecode(body);
+    final Object? decoded = res.json();
     if (decoded is! Map) {
       throw const FormatException('Invalid service config response');
     }
@@ -149,7 +148,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
         serverReason: res.errorBody,
       );
     }
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     if (decoded is! Map) {
       throw const FormatException('Invalid source share response');
     }
@@ -255,7 +254,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
       return null;
     }
     await _checkProfileResponse(res, 'PUT $kInterconnectProfilePath');
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     if (decoded is! Map) {
       throw const FormatException('Invalid profile upload response');
     }
@@ -364,7 +363,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
   }
 
   HostUpdateStatus _parseHostUpdateStatus(String body) {
-    final Object? decoded = jsonDecode(body);
+    final Object? decoded = _decodeRemoteJson(body, 'host update status');
     if (decoded is! Map) {
       throw const FormatException('Invalid host update response');
     }

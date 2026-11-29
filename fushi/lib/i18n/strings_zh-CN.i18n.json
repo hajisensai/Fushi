@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "已配对设备",
   "sync_password": "密码",
   "sync_peer_book_delete_confirm": "确定从对端设备删除「$name」吗？对端上的文件与阅读进度会被永久删除，本机没有副本，此操作不可撤销。",
+  "sync_peer_gap_dim_aggregate": "统计与收藏",
   "sync_peer_gap_dim_collections": "合集",
   "sync_peer_gap_dim_deletion_tombstones": "主机上的删除记录",
   "sync_peer_gap_dim_local_audio": "本地音频（只按显示名匹配）",

@@ -65,10 +65,23 @@ class InterconnectHostFanout {
 
   final SyncRepository _repo;
 
-  /// 明文地址共用的 client（生产由 AppModel 注入 keep-alive client 复用连接，
-  /// TODO-744）。通道**绝不**把它用于带指纹的 https 地址（TODO-961 gap①）。
-  /// null → 每条通道自建并在用完时关闭。
+  /// 测试缝：换掉通道的明文 client。null（生产）→ 通道租用进程级共享的明文 client
+  /// （keep-alive 连接跨调用复用，TODO-744）。通道**绝不**把它用于带指纹的 https
+  /// 地址（TODO-961 gap①）。
   final http.Client? _httpClient;
+
+  /// 在途调用的通道：[cancelPending] 把它们一并硬关。
+  final Set<InterconnectHostChannel> _live = <InterconnectHostChannel>{};
+
+  /// 立即收尾在途的调用（各自按「没有结果」返回 / 抛出）。之后的调用照常另建通道。
+  /// 页面退到后台、不再要这些结果时用。
+  void cancelPending() {
+    for (final InterconnectHostChannel channel
+        in List<InterconnectHostChannel>.of(_live)) {
+      channel.close();
+    }
+    _live.clear();
+  }
 
   /// https 地址的钉扎 client 工厂（测试注入）。null → 通道的默认真钉扎 client。
   final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
@@ -80,15 +93,24 @@ class InterconnectHostFanout {
     FushiClientUrl representative, {
     InterconnectHostBinding? binding,
     bool Function(FushiClientUrl row)? rowFilter,
-  }) => InterconnectHostChannel(
-    repo: _repo,
-    host: InterconnectHostRef.ofRow(representative),
-    binding: binding,
-    plainClient: _httpClient,
-    pinnedClientFactory: _pinnedClientFactory,
-    probe: _probe,
-    rowFilter: rowFilter,
-  );
+  }) {
+    final InterconnectHostChannel channel = InterconnectHostChannel(
+      repo: _repo,
+      host: InterconnectHostRef.ofRow(representative),
+      binding: binding,
+      plainClientFactory: interconnectTestPlainClientFactory(_httpClient),
+      pinnedClientFactory: _pinnedClientFactory,
+      probe: _probe,
+      rowFilter: rowFilter,
+    );
+    _live.add(channel);
+    return channel;
+  }
+
+  void _done(InterconnectHostChannel channel) {
+    _live.remove(channel);
+    channel.close();
+  }
 
   /// 向所有已启用 host 按序 POST [body] 到 [path]，返回第一个拿到的可用 JSON 响应。
   ///
@@ -241,7 +263,7 @@ class InterconnectHostFanout {
         }
         continue;
       } finally {
-        channel.close();
+        _done(channel);
       }
       attempted = true;
       anyResponse = true;
@@ -378,7 +400,7 @@ class InterconnectHostFanout {
     } on http.ClientException catch (error, stack) {
       _throwAssetUnreachable(uri, error, stack);
     } finally {
-      channel.close();
+      _done(channel);
     }
   }
 

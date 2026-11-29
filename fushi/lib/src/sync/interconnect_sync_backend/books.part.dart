@@ -135,8 +135,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     if (res.statusCode >= 400) {
       _checkStatus(res.statusCode, 'GET $path', serverReason: res.errorBody);
     }
-    final String body = res.text;
-    final Object? decoded = jsonDecode(body);
+    final Object? decoded = res.json();
     if (decoded is! Map) {
       throw const FormatException('Invalid manga manifest response');
     }
@@ -211,9 +210,9 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
   ///
   /// 不信上一次「已解析」的会话：对端可能在会话解析之后才掉线 / 睡眠 / 换网，旧会话
   /// 要等下一次真实请求失败才会被 [WebDavOps.onConnectivityError] 置脏。所以会话已
-  /// 解析时先**原地复核**已选地址（与选路同一个逐候选探测 [probeFushiCandidate]，
-  /// 真发一次带凭据的请求）：答得上就是可达，会话原封不动——随后那次删除请求打到的
-  /// 正是这台 host。
+  /// 解析时先**原地复核**已选的那台 host（与选路同一个探测 [_probeChannel]，经会话
+  /// 通道真发一次带凭据的请求）：答得上就是可达，会话原封不动——随后那次删除请求打到
+  /// 的正是这台 host。
   ///
   /// 复核期间**不**把会话置脏：菜单每打开一次都探一次，置脏会让探测窗口里并发的
   /// 每个请求（正在跑的同步 / 下载的下一个分片）各自重跑一遍全候选选路，选路结果
@@ -226,7 +225,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     if (active != null) {
       bool alive;
       try {
-        alive = await probeFushiCandidate(active, _token ?? '', _probe);
+        alive = await _probeActive(active);
       } on SyncAuthError {
         // 这台拒了已选地址的凭据：交给下面的全候选选路判定（别的地址可能带着
         // 另一份有效凭据；全被拒时它抛 SyncAuthError → credentialRejected）。
@@ -265,9 +264,10 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     }
     _checkStatus(res.statusCode, 'GET /api/library/books/$bookKey/progress');
     _noteLiveWriteSupport(res);
-    final String body = res.text;
-    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
-    return RemoteBookProgress.fromJson(json.cast<String, Object?>());
+    return res.decodeObject(
+      (Map<String, dynamic> json) =>
+          RemoteBookProgress.fromJson(json.cast<String, Object?>()),
+    );
   }
 
   /// 向 host 上报书 [bookKey] 的本端阅读进度（TODO-767）。host 端取较新时间戳决定
@@ -313,7 +313,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
       );
     }
     _noteLiveWriteSupport(res);
-    final Object? decoded = jsonDecode(res.text);
+    final Object? decoded = res.json();
     if (decoded is! Map) {
       throw FormatException(
         'GET $kBookProgressBatchPath: expected a JSON object',

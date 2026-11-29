@@ -101,7 +101,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 /// 构造只开 syncContent 的 orchestrator（用于书籍内容 live 测试）。
 SyncOrchestrator _bookOrchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
   required bool syncContent,
   bool? syncMangaContent,

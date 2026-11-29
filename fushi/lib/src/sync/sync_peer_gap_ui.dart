@@ -24,6 +24,7 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.mediaLinks => t.sync_peer_gap_dim_media_links,
   SyncPeerGapDimension.onlineLibrary => t.sync_peer_gap_dim_online_library,
   SyncPeerGapDimension.videoMetadata => t.sync_peer_gap_dim_video_metadata,
+  SyncPeerGapDimension.aggregate => t.sync_peer_gap_dim_aggregate,
   SyncPeerGapDimension.serviceConfig => t.sync_peer_gap_dim_service_config,
   SyncPeerGapDimension.deletionTombstones =>
     t.sync_peer_gap_dim_deletion_tombstones,

@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -90,37 +89,6 @@ void main() {
         isFalse,
         reason: 'the title must not fuse onto the file name (root spill)',
       );
-    });
-  });
-
-  group('InterconnectSyncBackend folderId trailing-slash invariant', () {
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-    setUp(backend.clearCache);
-    tearDown(backend.clearCache);
-
-    test(
-      'cacheBookFolderIds + ensureBookFolder cache-hit stay slashed',
-      () async {
-        backend.cacheBookFolderIds(const [
-          SyncFileRef(id: _slashlessBookHref, name: '屍人荘の殺人'),
-        ]);
-        expect(backend.cachedFolderIds['屍人荘の殺人'], '$_slashlessBookHref/');
-
-        final String folderId = await backend.ensureBookFolder(
-          bookTitle: '屍人荘の殺人',
-          rootFolderId: _rootId,
-        );
-        expect(folderId, endsWith('/'));
-      },
-    );
-
-    test('restoreCache heals slash-less persisted ids', () {
-      backend.restoreCache(
-        rootFolderId: 'https://dav.example.com/fushi-data',
-        titleToFolderId: const {'屍人荘の殺人': _slashlessBookHref},
-      );
-      expect(backend.cachedRootFolderId, 'https://dav.example.com/fushi-data/');
-      expect(backend.cachedFolderIds['屍人荘の殺人'], '$_slashlessBookHref/');
     });
   });
 }

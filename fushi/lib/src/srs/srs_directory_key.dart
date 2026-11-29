@@ -22,6 +22,7 @@ import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/google_drive_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/onedrive_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
@@ -49,7 +50,7 @@ Future<bool?> srsChannelPeerJoined(SyncAssetStore store) async {
   while (inner is ObfuscatingSyncBackend) {
     inner = inner.inner;
   }
-  return inner is InterconnectSyncBackend ? inner.hostSrsSyncJoined() : null;
+  return interconnectHostOf(inner)?.hostSrsSyncJoined();
 }
 
 /// [store] 所指同步目录的身份；拿不到稳定身份时 null（见库注释）。
@@ -63,39 +64,39 @@ Future<String?> srsDirectoryKeyOf(
     obfuscated = true;
     inner = inner.inner;
   }
-  final String? base = switch (inner) {
-    InterconnectSyncBackend() => srsInterconnectDirectoryKey(
-      await inner.connectedHostIdentity(),
-    ),
-    GoogleDriveSyncBackend() => srsAccountDirectoryKey(
-      'googleDrive',
-      await inner.currentEmail,
-    ),
-    OneDriveSyncBackend() => srsAccountDirectoryKey(
-      'oneDrive',
-      await inner.currentEmail,
-    ),
-    DropboxSyncBackend() => srsAccountDirectoryKey(
-      'dropbox',
-      await inner.currentEmail,
-    ),
-    WebDavSyncBackend() => srsServerDirectoryKey(
-      'webDav',
-      await repo.getWebDavUrl(),
-      await repo.getWebDavUsername(),
-    ),
-    FtpSyncBackend() => srsServerDirectoryKey(
-      'ftp',
-      await _hostPort(repo.getFtpHost(), repo.getFtpPort()),
-      await repo.getFtpUsername(),
-    ),
-    SftpSyncBackend() => srsServerDirectoryKey(
-      'sftp',
-      await _hostPort(repo.getSftpHost(), repo.getSftpPort()),
-      await repo.getSftpUsername(),
-    ),
-    _ => 'store:${inner.runtimeType}',
-  };
+  final InterconnectSyncBackend? host = interconnectHostOf(inner);
+  final String? base = host != null
+      ? srsInterconnectDirectoryKey(await host.connectedHostIdentity())
+      : switch (inner) {
+          GoogleDriveSyncBackend() => srsAccountDirectoryKey(
+            'googleDrive',
+            await inner.currentEmail,
+          ),
+          OneDriveSyncBackend() => srsAccountDirectoryKey(
+            'oneDrive',
+            await inner.currentEmail,
+          ),
+          DropboxSyncBackend() => srsAccountDirectoryKey(
+            'dropbox',
+            await inner.currentEmail,
+          ),
+          WebDavSyncBackend() => srsServerDirectoryKey(
+            'webDav',
+            await repo.getWebDavUrl(),
+            await repo.getWebDavUsername(),
+          ),
+          FtpSyncBackend() => srsServerDirectoryKey(
+            'ftp',
+            await _hostPort(repo.getFtpHost(), repo.getFtpPort()),
+            await repo.getFtpUsername(),
+          ),
+          SftpSyncBackend() => srsServerDirectoryKey(
+            'sftp',
+            await _hostPort(repo.getSftpHost(), repo.getSftpPort()),
+            await repo.getSftpUsername(),
+          ),
+          _ => 'store:${inner.runtimeType}',
+        };
   if (base == null) return null;
   return obfuscated ? 'obfuscated:$base' : base;
 }

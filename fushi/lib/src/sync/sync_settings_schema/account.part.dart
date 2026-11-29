@@ -19,7 +19,7 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
   bool _isLoading = false;
   bool _initialCheckDone = false;
   String? _email;
-  SyncBackend? _backend;
+  SyncRemote? _backend;
 
   @override
   void initState() {
@@ -27,7 +27,7 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
     _checkAuth();
   }
 
-  Future<SyncBackend> _resolveBackend() async {
+  Future<SyncRemote> _resolveBackend() async {
     final repo = SyncRepository(widget.settingsContext.appModel.database);
     final currentType = await repo.getBackendType();
     final expected = resolveSyncBackend(currentType);

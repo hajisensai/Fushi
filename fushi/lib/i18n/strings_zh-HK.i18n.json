@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "已配對設備",
   "sync_password": "密碼",
   "sync_peer_book_delete_confirm": "確定從對端裝置刪除「$name」嗎？對端上的檔案與閱讀進度會被永久刪除，本機沒有副本，此操作不可撤銷。",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "合集",
   "sync_peer_gap_dim_deletion_tombstones": "主機上的刪除記錄",
   "sync_peer_gap_dim_local_audio": "本地音訊（只按顯示名稱比對）",

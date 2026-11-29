@@ -62,8 +62,8 @@ class InterconnectHostClient {
   final FushiClientUrl peer;
   final SyncRepository _repository;
 
-  /// 注入的明文 client：通道借用、不关它。null → 通道自建并在
-  /// [cancelPending] 时关掉。
+  /// 测试缝：换掉通道的明文 client（通道不关它）。null（生产）→ 通道租用进程级共享的
+  /// 明文 client。
   final http.Client? _injected;
 
   /// 注入的钉扎工厂。null → 通道用默认钉扎 client（能识别真正的证书不符）。
@@ -75,7 +75,7 @@ class InterconnectHostClient {
     repo: _repository,
     host: InterconnectHostRef.ofRow(peer),
     binding: (token: peer.token, fingerprint: peer.fingerprintSha256),
-    plainClient: _injected,
+    plainClientFactory: interconnectTestPlainClientFactory(_injected),
     pinnedClientFactory: _injectedPinned,
   );
 
@@ -89,13 +89,6 @@ class InterconnectHostClient {
     final String? pin = peer.fingerprintSha256;
     return pin == null || pin.isEmpty ? null : pin;
   }
-
-  /// Wraps a plaintext client so it refuses non-tunnel requests to a pinned
-  /// host (companion clients bound to the same host, e.g. dictionary lookup).
-  http.Client guardPlaintext(http.Client inner) => _PinGuardClient(
-    inner,
-    (Uri uri) => interconnectPlaintextAllowed(uri, pin: _expectedPin),
-  );
 
   /// Pinned-client factory that only builds clients for the peer's own pin.
   http.Client Function(String expectedFingerprint) guardPinnedFactory(

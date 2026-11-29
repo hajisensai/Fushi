@@ -9,7 +9,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_manager.dart'
-    show progressBaselineDimensionOf;
+    show kFileBoxProgressDimension;
 import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
@@ -178,7 +178,7 @@ SyncBackendType? cloudBackendTypeOfChannel(SyncChannelScope channel) {
 ///    即使中途抛了，也只是下一轮重新记一次账号。
 /// 2. 后端登出、清它的内存缓存。
 /// 3. 只清**这条通道**那格的目录缓存（BUG-1576 / BUG-1578）。
-Future<void> signOutSyncBackend(FushiDatabase db, SyncBackend backend) async {
+Future<void> signOutSyncBackend(FushiDatabase db, SyncRemote backend) async {
   final SyncChannelScope channel = syncChannelScopeOf(backend);
   final SyncBackendType? cloud = cloudBackendTypeOfChannel(channel);
   if (cloud != null) await clearSyncRemoteAccount(db, cloud);
@@ -196,10 +196,10 @@ Future<void> signOutSyncBackend(FushiDatabase db, SyncBackend backend) async {
 /// 4. 认得出的云后端 → `类型 + 账号 + 服务器`（见 [cloudRemoteScopeOf]）。
 /// 5. 其余（测试 fake）→ 不分槽、不领养。
 Future<SyncRemoteScope> syncRemoteScopeOf(
-  SyncBackend backend,
+  SyncRemote backend,
   FushiDatabase db,
 ) async {
-  final SyncBackend inner = backend is ObfuscatingSyncBackend
+  final SyncRemote inner = backend is ObfuscatingSyncBackend
       ? backend.inner
       : backend;
   if (inner is SyncRemoteIdentified) {
@@ -294,22 +294,18 @@ Future<SyncRemoteScope> cloudRemoteScopeOf(
 }
 
 /// 文件箱（`progress_*.json`）进度基线的存储维度：逻辑维度
-/// [progressBaselineDimensionOf] 挂到 [backend] 当前远端名下，并完成旧无后缀行的
-/// 领养。[hostPin] 非空（互联）时，调用方在判定前 / 落地前 / 写基线前用
-/// [InterconnectSyncBackend.checkHostPin] 核对。
-Future<({String storageDimension, InterconnectHostPin? hostPin})>
-progressBaselineStorageFor(FushiDatabase db, SyncBackend backend) async {
-  final String logical = progressBaselineDimensionOf(backend);
+/// [kFileBoxProgressDimension] 挂到 [backend] 当前远端名下，并完成旧无后缀行的领养。
+Future<String> progressBaselineStorageFor(
+  FushiDatabase db,
+  SyncBackend backend,
+) async {
   final SyncRemoteScope scope = await syncRemoteScopeOf(backend, db);
   await ensureBaselinesAdopted(
     db,
-    logicalDimensions: <String>[logical],
+    logicalDimensions: <String>[kFileBoxProgressDimension],
     tag: scope.tag,
     adoption: scope.adoption,
     predecessorTags: scope.predecessorTags,
   );
-  return (
-    storageDimension: baselineStorageDimension(logical, scope.tag),
-    hostPin: scope.hostPin,
-  );
+  return baselineStorageDimension(kFileBoxProgressDimension, scope.tag);
 }

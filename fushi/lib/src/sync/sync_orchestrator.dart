@@ -800,7 +800,7 @@ enum SyncAssetKind {
   fonts,
 }
 
-/// Orchestrates sync across any [SyncBackend].
+/// Orchestrates sync across any [SyncRemote].
 ///
 /// Layers the three previously-missing capabilities on top of the existing
 /// per-book [SyncManager] (progress / stats / content / audiobook position),
@@ -895,7 +895,7 @@ void _rethrowIfAbortsRound(Object error) {
 class SyncOrchestrator {
   SyncOrchestrator({
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     Directory? dictionaryResourceRoot,
     Directory? audioDatabaseRoot,
     Directory? tempDir,
@@ -934,7 +934,7 @@ class SyncOrchestrator {
        _packages = SyncAssetPackageService(db: db);
 
   final FushiDatabase _db;
-  final SyncBackend _backend;
+  final SyncRemote _backend;
 
   /// 本轮编排跑的是哪条通道（BUG-1579 / BUG-1580）。合集因果基线、删除墓碑消费
   /// 基线、整轮冷却戳、聚合快照哈希都是「本端相对**某一个远端**」的账，双通道并存
@@ -1289,7 +1289,7 @@ class SyncOrchestrator {
   /// 语义），不碰任何其它维度，内部逐项错误自己进 [SyncRunReport.errors] 不中断。
   ///
   /// 云路径的 `ensureNamespace` 依赖同步根已解析（与 [run] 开头一致），故先
-  /// [SyncBackend.findOrCreateRootFolder]；互联 live 路径直打对端端点不需要根，
+  /// [SyncRemote.findOrCreateRootFolder]；互联 live 路径直打对端端点不需要根，
   /// 也就不为它多跑一次网络往返。
   Future<SyncRunReport> runAssetTransferOnly({
     required SyncAssetKind kind,
@@ -1309,36 +1309,29 @@ class SyncOrchestrator {
   /// 字体文件 + 字体配置的显式上传 / 下载（见 [FontSyncService]）。
   ///
   /// 单项失败（某个字体传不动、某个字体超限没传）进 [SyncRunReport.errors]，不拦其余；
-  /// 清单读不出来这种整体失败也记一条，不抛——与其它资产维度同纪律。
+  /// 清单读不出来这种整体失败直接抛，由阶段执行器记进报告、把阶段记成没跑完。
   Future<void> syncFonts(
     SyncRunReport report, {
     required SyncAssetDirection direction,
   }) async {
     final FontSyncLocal? local = fontSync;
-    if (local == null) {
-      _noteDimensionError(report, 'fonts', StateError('font sync not wired'));
-      return;
-    }
+    if (local == null) throw StateError('font sync not wired');
     final FontSyncService service = FontSyncService(
       store: _backend,
       local: local,
       tempDir: _tempDir,
     );
-    try {
-      if (direction.pushes) {
-        _emit(SyncPhase.fonts, itemIndex: 0, itemTotal: 1);
-        final FontSyncReport r = await service.upload();
-        report.fontsExported += r.filesUploaded;
-        _noteFontIssues(report, r);
-      }
-      if (direction.pulls) {
-        _emit(SyncPhase.fonts, itemIndex: 0, itemTotal: 1);
-        final FontSyncReport r = await service.download();
-        report.fontsImported += r.filesDownloaded;
-        _noteFontIssues(report, r);
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'fonts', e);
+    if (direction.pushes) {
+      _emit(SyncPhase.fonts, itemIndex: 0, itemTotal: 1);
+      final FontSyncReport r = await service.upload();
+      report.fontsExported += r.filesUploaded;
+      _noteFontIssues(report, r);
+    }
+    if (direction.pulls) {
+      _emit(SyncPhase.fonts, itemIndex: 0, itemTotal: 1);
+      final FontSyncReport r = await service.download();
+      report.fontsImported += r.filesDownloaded;
+      _noteFontIssues(report, r);
     }
   }
 
@@ -1356,144 +1349,136 @@ class SyncOrchestrator {
   }
 
   Future<void> syncCollections(SyncRunReport report) async {
-    try {
-      final String ns = await _backend.ensureNamespace(
-        kSyncCollectionsNamespace,
-      );
-      final SyncRepository repo = SyncRepository(_db);
+    final String ns = await _backend.ensureNamespace(kSyncCollectionsNamespace);
+    final SyncRepository repo = SyncRepository(_db);
 
-      // 竞态修复：**读远端清单之前**先预取本轮基线时刻，整轮成功后写这个预取值
-      // （而非结束时的新 now）。否则「IO 期间用户移出的墓碑 removedAt <= 结束才取的
-      // now」会在下轮被判旧闻撤销。同时作 publishedAt 发布时戳 + 本端文件 lastWrittenAt。
-      final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
+    // 竞态修复：**读远端清单之前**先预取本轮基线时刻，整轮成功后写这个预取值
+    // （而非结束时的新 now）。否则「IO 期间用户移出的墓碑 removedAt <= 结束才取的
+    // now」会在下轮被判旧闻撤销。同时作 publishedAt 发布时戳 + 本端文件 lastWrittenAt。
+    final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
 
-      // per-device 布局：本端只写 `collections-<deviceId>.json`，读时合并**命名空间下
-      // 全部清单文件（含本端上轮自己那份 + 旧单文件）**成远端并集。单文件读-合-写两
-      // 设备并发后写者整文件覆盖先写者会永久丢墓碑；per-device 各写各的绝不互相覆盖。
-      // 折叠里**包含本端自己上轮那份**——保真已发布墓碑戳、字节稳定（幂等）。
-      final String ownName = collectionsManifestNameFor(deviceId);
-      final List<AssetEntry> children = await _backend.listChildren(ns);
-      await _retainManifestMirror(_kCollectionsMirror, <AssetEntry>[
-        for (final AssetEntry e in children)
-          if (!e.isFolder && isCollectionsManifestName(e.name)) e,
-      ]);
+    // per-device 布局：本端只写 `collections-<deviceId>.json`，读时合并**命名空间下
+    // 全部清单文件（含本端上轮自己那份 + 旧单文件）**成远端并集。单文件读-合-写两
+    // 设备并发后写者整文件覆盖先写者会永久丢墓碑；per-device 各写各的绝不互相覆盖。
+    // 折叠里**包含本端自己上轮那份**——保真已发布墓碑戳、字节稳定（幂等）。
+    final String ownName = collectionsManifestNameFor(deviceId);
+    final List<AssetEntry> children = await _backend.listChildren(ns);
+    await _retainManifestMirror(_kCollectionsMirror, <AssetEntry>[
+      for (final AssetEntry e in children)
+        if (!e.isFolder && isCollectionsManifestName(e.name)) e,
+    ]);
 
-      final List<CollectionManifest> peers = <CollectionManifest>[];
-      bool ownExists = false;
-      bool ownCorrupt = false; // 本端自己那份读不出：自愈重写（finding 2）。
-      bool skippedPeer = false; // 跳过了他端损坏文件：本轮不推进基线（finding 2）。
-      String? ownCanonical; // 本端上轮那份的内容字节（回写去重用，内容不变不回写）。
-      AssetEntry? legacySingle; // 旧单文件 collections.json（per-device 布局前遗留）。
-      for (final AssetEntry e in children) {
-        if (e.isFolder || !isCollectionsManifestName(e.name)) continue;
-        final bool isOwn = e.name == ownName;
-        if (e.name == kSyncCollectionsManifestName &&
-            ownName != kSyncCollectionsManifestName) {
-          legacySingle = e; // 记下旧单文件，吸收其知识后删除（finding 1）。
+    final List<CollectionManifest> peers = <CollectionManifest>[];
+    bool ownExists = false;
+    bool ownCorrupt = false; // 本端自己那份读不出：自愈重写（finding 2）。
+    bool skippedPeer = false; // 跳过了他端损坏文件：本轮不推进基线（finding 2）。
+    String? ownCanonical; // 本端上轮那份的内容字节（回写去重用，内容不变不回写）。
+    AssetEntry? legacySingle; // 旧单文件 collections.json（per-device 布局前遗留）。
+    for (final AssetEntry e in children) {
+      if (e.isFolder || !isCollectionsManifestName(e.name)) continue;
+      final bool isOwn = e.name == ownName;
+      if (e.name == kSyncCollectionsManifestName &&
+          ownName != kSyncCollectionsManifestName) {
+        legacySingle = e; // 记下旧单文件，吸收其知识后删除（finding 1）。
+      }
+      try {
+        final Object? json = await _readManifestJson(_kCollectionsMirror, e);
+        if (json == null) {
+          throw const FormatException('unreadable (null decode)');
         }
-        try {
-          final Object? json = await _readManifestJson(_kCollectionsMirror, e);
-          if (json == null) {
-            throw const FormatException('unreadable (null decode)');
-          }
-          final CollectionManifest m = CollectionManifest.fromJson(json);
-          peers.add(m);
-          if (isOwn) {
-            ownExists = true;
-            ownCanonical = m.canonicalJson();
-          }
-        } catch (err) {
-          // finding 2 自愈：坏文件是本端自己那份 → 不 abort，按其余可读对端 + 本地照常
-          // 合并并回写自己那份（覆盖损坏）；坏文件是他端 → 跳过该文件继续本轮（记
-          // report.errors），且**不推进基线**（没读到那份的墓碑下轮仍当新闻裁决，避免
-          // 基线越过未读知识造成误判）。任一情况都绝不整轮 return。
-          if (isOwn) {
-            ownCorrupt = true;
-            _noteDimensionError(
-              report,
-              'own collections manifest "${e.name}" unreadable;'
-              ' republishing from local+peers this run (self-heal)',
-              err,
-            );
-          } else {
-            skippedPeer = true;
-            _noteDimensionError(
-              report,
-              'peer collections manifest "${e.name}" '
-              'unreadable; skipped this run (baseline held)',
-              err,
-            );
-          }
+        final CollectionManifest m = CollectionManifest.fromJson(json);
+        peers.add(m);
+        if (isOwn) {
+          ownExists = true;
+          ownCanonical = m.canonicalJson();
+        }
+      } catch (err) {
+        // finding 2 自愈：坏文件是本端自己那份 → 不 abort，按其余可读对端 + 本地照常
+        // 合并并回写自己那份（覆盖损坏）；坏文件是他端 → 跳过该文件继续本轮（记
+        // report.errors），且**不推进基线**（没读到那份的墓碑下轮仍当新闻裁决，避免
+        // 基线越过未读知识造成误判）。任一情况都绝不整轮 return。
+        if (isOwn) {
+          ownCorrupt = true;
+          _noteDimensionError(
+            report,
+            'own collections manifest "${e.name}" unreadable;'
+            ' republishing from local+peers this run (self-heal)',
+            err,
+          );
+        } else {
+          skippedPeer = true;
+          _noteDimensionError(
+            report,
+            'peer collections manifest "${e.name}" '
+            'unreadable; skipped this run (baseline held)',
+            err,
+          );
         }
       }
-
-      // 时钟回拨钳制：持久化基线晚于 now（时钟被拨回）时钳到 now，避免基线永远大于
-      // 一切 publishedAt/removedAt 而把所有墓碑当旧闻。
-      int baseline = await repo.getCollectionsSyncBaselineMs(_scope);
-      if (baseline > nextBaseline) baseline = nextBaseline;
-
-      // 折叠对端 per-device 文件 + 旧单文件成远端并集（按文件级 lastWrittenAt 裁决墓碑，
-      // 见 combinePeers）。空并集 = 首轮/无对端，优雅退化为「只上传本机」。
-      final CollectionManifest remote = CollectionSyncEngine.combinePeers(
-        peers,
-      );
-
-      // BUG-2717：读本地清单 → 合并 → 落库是一次读-改-写，与本机作为互联 host 处理
-      // 对端 POST 的 mergeCollectionManifest 持同一把窄锁（网络读写都在锁外）。
-      late final CollectionSyncOutcome outcome;
-      await runExclusiveWithSyncStateApply(() async {
-        await _db.reconcileEpubCollectionMemberKeys();
-        final CollectionManifest local = await loadLocalCollectionManifest(_db);
-        outcome = CollectionSyncEngine.merge(
-          local: local,
-          remote: remote,
-          lastSyncedAtMs: baseline,
-          nowMs: nextBaseline,
-          // BUG-3657：书系列合集按卷号定序，与书架归组自愈同一判据。
-          ruleOrder: await loadBookSeriesRuleOrder(_db),
-        );
-
-        report.collectionsUpdated += await applyCollectionLocalChanges(
-          _db,
-          outcome.changes,
-        );
-      });
-
-      // 回写门槛：本端 per-device 文件内容有变才写自己那份；本端尚无文件且合并结果为空
-      // （零合集库）不无中生有地创建空文件；但本端文件损坏时强制回写以自愈。只写 ownName
-      // ——绝不覆盖别人的文件。写时盖 lastWrittenAt=nextBaseline（发布时刻），供对端折叠裁决。
-      final bool nothingToPublish =
-          !ownExists && !ownCorrupt && outcome.merged.collections.isEmpty;
-      bool ownWritten = false;
-      if (!nothingToPublish && outcome.merged.canonicalJson() != ownCanonical) {
-        await _backend.putJsonAsset(
-          ns,
-          ownName,
-          outcome.merged.withLastWrittenAt(nextBaseline).toJson(),
-        );
-        ownWritten = true;
-      }
-
-      // finding 1：本端 per-device 文件此刻已承载吸收后的并集知识（读到的旧单文件已折进
-      // outcome.merged），删除旧单文件 collections.json，消除永不重写/删除的永久陈旧活
-      // 成员源。仅本端文件此刻存在时删除；legacySingle 只在 deviceId 非空（ownName != 旧
-      // 单文件名）时被赋值，故绝不误删本端自己那份。
-      if (legacySingle != null && (ownExists || ownWritten)) {
-        await _backend.deleteAsset(legacySingle.id);
-      }
-
-      // finding 2：跳过了任一他端损坏文件 ⇒ 本轮没读全知识，不推进基线。本端自愈不算
-      // （本端知识来自本地 DB，未依赖那份损坏文件）。
-      if (!skippedPeer) {
-        await repo.setCollectionsSyncBaselineMs(_scope, nextBaseline);
-      }
-      // v124：基线推进之后再收敛整理器合集（见 convergeCollectionsAfterSync）。
-      await runExclusiveWithSyncStateApply(
-        () => convergeCollectionsAfterSync(_db, baselineMs: nextBaseline),
-      );
-    } catch (e) {
-      _noteDimensionError(report, 'collections sync', e);
     }
+
+    // 时钟回拨钳制：持久化基线晚于 now（时钟被拨回）时钳到 now，避免基线永远大于
+    // 一切 publishedAt/removedAt 而把所有墓碑当旧闻。
+    int baseline = await repo.getCollectionsSyncBaselineMs(_scope);
+    if (baseline > nextBaseline) baseline = nextBaseline;
+
+    // 折叠对端 per-device 文件 + 旧单文件成远端并集（按文件级 lastWrittenAt 裁决墓碑，
+    // 见 combinePeers）。空并集 = 首轮/无对端，优雅退化为「只上传本机」。
+    final CollectionManifest remote = CollectionSyncEngine.combinePeers(peers);
+
+    // BUG-2717：读本地清单 → 合并 → 落库是一次读-改-写，与本机作为互联 host 处理
+    // 对端 POST 的 mergeCollectionManifest 持同一把窄锁（网络读写都在锁外）。
+    late final CollectionSyncOutcome outcome;
+    await runExclusiveWithSyncStateApply(() async {
+      await _db.reconcileEpubCollectionMemberKeys();
+      final CollectionManifest local = await loadLocalCollectionManifest(_db);
+      outcome = CollectionSyncEngine.merge(
+        local: local,
+        remote: remote,
+        lastSyncedAtMs: baseline,
+        nowMs: nextBaseline,
+        // BUG-3657：书系列合集按卷号定序，与书架归组自愈同一判据。
+        ruleOrder: await loadBookSeriesRuleOrder(_db),
+      );
+
+      report.collectionsUpdated += await applyCollectionLocalChanges(
+        _db,
+        outcome.changes,
+      );
+    });
+
+    // 回写门槛：本端 per-device 文件内容有变才写自己那份；本端尚无文件且合并结果为空
+    // （零合集库）不无中生有地创建空文件；但本端文件损坏时强制回写以自愈。只写 ownName
+    // ——绝不覆盖别人的文件。写时盖 lastWrittenAt=nextBaseline（发布时刻），供对端折叠裁决。
+    final bool nothingToPublish =
+        !ownExists && !ownCorrupt && outcome.merged.collections.isEmpty;
+    bool ownWritten = false;
+    if (!nothingToPublish && outcome.merged.canonicalJson() != ownCanonical) {
+      await _backend.putJsonAsset(
+        ns,
+        ownName,
+        outcome.merged.withLastWrittenAt(nextBaseline).toJson(),
+      );
+      ownWritten = true;
+    }
+
+    // finding 1：本端 per-device 文件此刻已承载吸收后的并集知识（读到的旧单文件已折进
+    // outcome.merged），删除旧单文件 collections.json，消除永不重写/删除的永久陈旧活
+    // 成员源。仅本端文件此刻存在时删除；legacySingle 只在 deviceId 非空（ownName != 旧
+    // 单文件名）时被赋值，故绝不误删本端自己那份。
+    if (legacySingle != null && (ownExists || ownWritten)) {
+      await _backend.deleteAsset(legacySingle.id);
+    }
+
+    // finding 2：跳过了任一他端损坏文件 ⇒ 本轮没读全知识，不推进基线。本端自愈不算
+    // （本端知识来自本地 DB，未依赖那份损坏文件）。
+    if (!skippedPeer) {
+      await repo.setCollectionsSyncBaselineMs(_scope, nextBaseline);
+    }
+    // v124：基线推进之后再收敛整理器合集（见 convergeCollectionsAfterSync）。
+    await runExclusiveWithSyncStateApply(
+      () => convergeCollectionsAfterSync(_db, baselineMs: nextBaseline),
+    );
   }
 
   /// 删除墓碑同步（云后端通道，显式确认式删除传播 Phase C/D）。
@@ -1517,10 +1502,9 @@ class SyncOrchestrator {
   /// [SyncRunReport.noteDeletionHighWater]（=允许 UI 推进基线）。少读一条就闭嘴——基线
   /// 是标量，推过头会把那条没读到的、deletedAt 更小的删除永久压成「旧闻」。
   Future<void> syncDeletionTombstones(SyncRunReport report) async {
-    final CloudDeletionTombstoneScan? scan = await _scanCloudDeletionTombstones(
+    final CloudDeletionTombstoneScan scan = await _scanCloudDeletionTombstones(
       report,
     );
-    if (scan == null) return;
     await _consumeCloudDeletionTombstones(report, scan);
   }
 
@@ -1529,313 +1513,305 @@ class SyncOrchestrator {
   ///
   /// 单独拆出来是为了让云通道在**书阶段之前**就拿到远端墓碑（[run] 里的推送否决，
   /// 反馈 R8duEiqRuy）：书阶段对每本本地书都 `ensureBookFolder`，不先看墓碑就会把
-  /// 被「从远端删除」/「从所有设备删除」的书文件夹重新建回云盘。读失败记进 [report]
-  /// 并返回 null。
-  Future<CloudDeletionTombstoneScan?> _scanCloudDeletionTombstones(
+  /// 被「从远端删除」/「从所有设备删除」的书文件夹重新建回云盘。读失败直接抛，由
+  /// [SyncStageRunner.execute] 裁决。
+  Future<CloudDeletionTombstoneScan> _scanCloudDeletionTombstones(
     SyncRunReport report,
   ) async {
-    try {
-      final String ns = await _backend.ensureNamespace(
-        kSyncTombstonesNamespace,
-      );
-      final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
+    final String ns = await _backend.ensureNamespace(kSyncTombstonesNamespace);
+    final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
 
-      // ── 发布：本机未发布墓碑 → 远端逐条标记（旧客户端只认它）+ 并入本机合并清单 ──
-      // 本机全部（逐条发布语义的）墓碑都进自己的清单：清单是读侧的粗粒度对象，对端
-      // 一次 GET 就拿到本机的全部删除，不用逐条读本机发布过的标记（SDbJAx1Db6）。
-      final List<SyncDeletionTombstoneRow> localRows = await _db
-          .getSyncDeletionTombstones();
-      final List<SyncDeletionTombstoneRow> ownRows =
-          <SyncDeletionTombstoneRow>[];
-      // 云盘书文件夹清单，有书文件夹要处置时才列一次（本轮删掉的随手移出）。
-      List<SyncFileRef>? cloudBookFolders;
-      for (final SyncDeletionTombstoneRow row in localRows) {
-        // v128：浏览器历史 / 书签的墓碑只随聚合快照走，不发布逐条标记（一次「清除浏览
-        // 数据」可能上千条，且没有逐条确认语义），也不进清单。
-        if (SyncTombstoneKind.tryParse(
-              row.mediaType,
-            )?.propagatesViaAggregateSnapshotOnly ??
-            false) {
-          continue;
-        }
-        ownRows.add(row);
-        final bool needsPublish = row.remotePublishedAt == 0;
-        // 「从所有设备删除」一本书：墓碑写上之后，把云盘上它的书文件夹也删掉（所有者
-        // 2026-10-31 拍板，不再只写墓碑留残留；顺序与失败语义同「同时从远端删除」）。
-        // 文件夹只按删除时记下的文件夹名找（v142 `cloudFolderName` =
-        // sanitizeTtuFilename(当时的书名)）：墓碑键是 bookKey / 对端键 / 别名，不一定
-        // 等于文件夹名，拿它去比会静默找不到。没记下文件夹名的（v142 之前的墓碑）不碰
-        // 任何文件夹，状态保持未处置、书架继续藏。已发布但文件夹还没处置的（书架直删时
-        // 删文件夹失败）也在这里重试。
-        final String? folderName = row.cloudFolderName;
-        final bool needsFolder =
-            row.mediaType == SyncTombstoneKind.book.dbValue &&
-            folderName != null &&
-            !TombstoneCloudFolderState.fromDb(row.cloudFolderState).resolved;
-        if (!needsPublish && !needsFolder) continue;
-        if (needsPublish) {
-          await _backend.putJsonAsset(
-            ns,
-            deletionTombstoneAssetName(row.mediaType, row.itemKey),
-            deletionTombstoneJson(row.mediaType, row.itemKey, row.deletedAt),
-          );
-        }
-        if (needsFolder) {
-          // 删失败就什么都不标：下一轮重写同一条墓碑（幂等）并重试删文件夹；在那之前
-          // 书架照旧藏着这份残留（`loadPendingRemoteDeletionKeys`）。
-          try {
-            final List<SyncFileRef> folders = cloudBookFolders ??=
-                List<SyncFileRef>.of(
-                  await _backend.listBooks(
-                    await _backend.findOrCreateRootFolder(),
-                  ),
-                );
-            final List<SyncFileRef> matches = <SyncFileRef>[
-              for (final SyncFileRef f in folders)
-                if (f.name == folderName) f,
-            ];
-            for (final SyncFileRef f in matches) {
-              await deleteCloudBookFolder(
-                backend: _backend,
-                db: _db,
-                folderId: f.id,
+    // ── 发布：本机未发布墓碑 → 远端逐条标记（旧客户端只认它）+ 并入本机合并清单 ──
+    // 本机全部（逐条发布语义的）墓碑都进自己的清单：清单是读侧的粗粒度对象，对端
+    // 一次 GET 就拿到本机的全部删除，不用逐条读本机发布过的标记（SDbJAx1Db6）。
+    final List<SyncDeletionTombstoneRow> localRows = await _db
+        .getSyncDeletionTombstones();
+    final List<SyncDeletionTombstoneRow> ownRows = <SyncDeletionTombstoneRow>[];
+    // 云盘书文件夹清单，有书文件夹要处置时才列一次（本轮删掉的随手移出）。
+    List<SyncFileRef>? cloudBookFolders;
+    for (final SyncDeletionTombstoneRow row in localRows) {
+      // v128：浏览器历史 / 书签的墓碑只随聚合快照走，不发布逐条标记（一次「清除浏览
+      // 数据」可能上千条，且没有逐条确认语义），也不进清单。
+      if (SyncTombstoneKind.tryParse(
+            row.mediaType,
+          )?.propagatesViaAggregateSnapshotOnly ??
+          false) {
+        continue;
+      }
+      ownRows.add(row);
+      final bool needsPublish = row.remotePublishedAt == 0;
+      // 「从所有设备删除」一本书：墓碑写上之后，把云盘上它的书文件夹也删掉（所有者
+      // 2026-10-31 拍板，不再只写墓碑留残留；顺序与失败语义同「同时从远端删除」）。
+      // 文件夹只按删除时记下的文件夹名找（v142 `cloudFolderName` =
+      // sanitizeTtuFilename(当时的书名)）：墓碑键是 bookKey / 对端键 / 别名，不一定
+      // 等于文件夹名，拿它去比会静默找不到。没记下文件夹名的（v142 之前的墓碑）不碰
+      // 任何文件夹，状态保持未处置、书架继续藏。已发布但文件夹还没处置的（书架直删时
+      // 删文件夹失败）也在这里重试。
+      final String? folderName = row.cloudFolderName;
+      final bool needsFolder =
+          row.mediaType == SyncTombstoneKind.book.dbValue &&
+          folderName != null &&
+          !TombstoneCloudFolderState.fromDb(row.cloudFolderState).resolved;
+      if (!needsPublish && !needsFolder) continue;
+      if (needsPublish) {
+        await _backend.putJsonAsset(
+          ns,
+          deletionTombstoneAssetName(row.mediaType, row.itemKey),
+          deletionTombstoneJson(row.mediaType, row.itemKey, row.deletedAt),
+        );
+      }
+      if (needsFolder) {
+        // 删失败就什么都不标：下一轮重写同一条墓碑（幂等）并重试删文件夹；在那之前
+        // 书架照旧藏着这份残留（`loadPendingRemoteDeletionKeys`）。
+        try {
+          final List<SyncFileRef> folders = cloudBookFolders ??=
+              List<SyncFileRef>.of(
+                await _fileStore.listBooks(
+                  await _backend.findOrCreateRootFolder(),
+                ),
               );
-              folders.remove(f);
-            }
-            // 明确区分「删掉了」与「云盘上本就没有」：后者没删任何东西，但同样说明
-            // 此后出现的同名文件夹是新上传的。
-            await _db.markSyncDeletionCloudFolderState(
-              row.mediaType,
-              row.itemKey,
-              matches.isEmpty
-                  ? TombstoneCloudFolderState.absent
-                  : TombstoneCloudFolderState.deleted,
+          final List<SyncFileRef> matches = <SyncFileRef>[
+            for (final SyncFileRef f in folders)
+              if (f.name == folderName) f,
+          ];
+          for (final SyncFileRef f in matches) {
+            await deleteCloudBookFolder(
+              backend: _fileStore,
+              db: _db,
+              folderId: f.id,
             );
-          } catch (err) {
-            _noteDimensionError(
-              report,
-              'deletion tombstone: cloud book folder "$folderName" '
-              'not deleted, retried next sync',
-              err,
-            );
-            continue;
+            folders.remove(f);
           }
-        }
-        if (needsPublish) {
-          await _db.markSyncDeletionPublished(
+          // 明确区分「删掉了」与「云盘上本就没有」：后者没删任何东西，但同样说明
+          // 此后出现的同名文件夹是新上传的。
+          await _db.markSyncDeletionCloudFolderState(
             row.mediaType,
             row.itemKey,
-            nextBaseline,
+            matches.isEmpty
+                ? TombstoneCloudFolderState.absent
+                : TombstoneCloudFolderState.deleted,
           );
-        }
-      }
-
-      // ── 消费：读合并清单 + 未被清单覆盖的逐条标记 → deleteLocal 候选（过基线守卫）──
-      // itemKey → deletedAt（同资产多标记取较新；理论上主键唯一，防御性取 max）。
-      final DeletionTombstoneEntries remoteTombstones =
-          <String, Map<String, int>>{};
-      void addRemote(String mediaType, String itemKey, int deletedAt) {
-        final Map<String, int> byKey = remoteTombstones.putIfAbsent(
-          mediaType,
-          () => <String, int>{},
-        );
-        final int? prev = byKey[itemKey];
-        if (prev == null || deletedAt > prev) byKey[itemKey] = deletedAt;
-      }
-
-      // 本轮是否**完整**观测了远端标记集合：列出来了却没读成的每一条（含清单、含因上限
-      // 推迟到下轮的逐条标记）都置假。基线的语义是「已复核到此时刻的删除」，只有完整
-      // 观测撑得起这句话（BUG-1934，见下方推进点的长注释）。
-      bool scanComplete = true;
-      // 本轮传输层读失败次数（抛 / 读回 null）。到 [kDeletionTombstoneReadFailureBudget]
-      // 就停读剩下的逐条标记：连接已坏时继续逐条撞握手只会把整轮拖到几分钟（SDbJAx1Db6
-      // 日志里一轮几十条 HandshakeException），剩下的下轮再读。
-      int readFailures = 0;
-      final List<AssetEntry> children = await _backend.listChildren(ns);
-
-      // 1) 合并清单：`_bundles/` 下每台设备一个对象。
-      AssetEntry? bundlesDir;
-      for (final AssetEntry e in children) {
-        if (e.isFolder && e.name == kDeletionTombstoneBundlesFolder) {
-          bundlesDir = e;
-          break;
-        }
-      }
-      final String ownBundleName = deviceId.isEmpty
-          ? ''
-          : deletionTombstoneBundleNameFor(deviceId);
-      DeletionTombstoneBundle? ownPrev;
-      // 自己那份清单列出来了却没读成：本轮不重写它（否则会用残缺内容覆盖掉里面记着的
-      // 逐条标记指纹，下轮又要全量重读）。
-      bool ownBundleWritable = true;
-      final List<DeletionTombstoneBundle> bundles = <DeletionTombstoneBundle>[];
-      if (bundlesDir != null) {
-        final List<AssetEntry> bundleEntries = <AssetEntry>[
-          for (final AssetEntry b in await _backend.listChildren(bundlesDir.id))
-            if (!b.isFolder) b,
-        ];
-        await _retainManifestMirror(_kTombstoneBundleMirror, bundleEntries);
-        for (final AssetEntry b in bundleEntries) {
-          final bool isOwn = b.name == ownBundleName;
-          Object? json;
-          try {
-            json = await _readManifestJson(_kTombstoneBundleMirror, b);
-            if (json == null) {
-              _noteDimensionError(
-                report,
-                'deletion tombstone bundle "${b.name}" unreadable',
-                'empty response',
-              );
-            }
-          } catch (err) {
-            json = null;
-            _noteDimensionError(
-              report,
-              'deletion tombstone bundle "${b.name}" unreadable',
-              err,
-            );
-          }
-          if (json == null) {
-            scanComplete = false;
-            readFailures++;
-            if (isOwn) ownBundleWritable = false;
-            continue;
-          }
-          final DeletionTombstoneBundle? parsed =
-              DeletionTombstoneBundle.tryParse(json);
-          if (parsed == null) {
-            // 永久坏文件（同逐条标记的 malformed 口径：不扣基线）。自己的那份坏了就由
-            // 本轮重写覆盖。
-            _noteDimensionError(
-              report,
-              'deletion tombstone bundle "${b.name}" malformed',
-              'skipped',
-            );
-            continue;
-          }
-          bundles.add(parsed);
-          if (isOwn) ownPrev = parsed;
-          for (final DeletionTombstoneBundleEntry t in parsed.entries.values) {
-            addRemote(t.mediaType, t.itemKey, t.deletedAt);
-          }
-        }
-      }
-      final DeletionTombstoneBundle ownNext =
-          ownPrev?.copy() ?? DeletionTombstoneBundle();
-      for (final SyncDeletionTombstoneRow row in ownRows) {
-        ownNext.add(
-          row.mediaType,
-          row.itemKey,
-          row.deletedAt,
-          assetName: deletionTombstoneAssetName(row.mediaType, row.itemKey),
-        );
-      }
-
-      // 2) 逐条标记（旧格式 / 旧客户端写的）：同名 + 同内容指纹已在某份清单里的免读；
-      // 其余逐个 GET，每轮至多 [kDeletionTombstoneMarkerReadsPerRound] 条。
-      final Map<String, Set<String>> covered = deletionTombstoneBundleCoverage(
-        bundles,
-      );
-      int markerReads = 0;
-      int deferred = 0;
-      for (final AssetEntry e in children) {
-        if (e.isFolder) continue;
-        final String? rev = e.revision;
-        if (rev != null && (covered[e.name]?.contains(rev) ?? false)) continue;
-        if (markerReads >= kDeletionTombstoneMarkerReadsPerRound ||
-            readFailures >= kDeletionTombstoneReadFailureBudget) {
-          deferred++;
-          continue;
-        }
-        markerReads++;
-        Object? json;
-        try {
-          json = await _backend.getJsonAsset(e.id);
         } catch (err) {
-          scanComplete = false;
-          readFailures++;
           _noteDimensionError(
             report,
-            'deletion tombstone "${e.name}" unreadable',
+            'deletion tombstone: cloud book folder "$folderName" '
+            'not deleted, retried next sync',
             err,
           );
           continue;
         }
-        if (json == null) {
-          // listChildren 刚列到它、读回来却是空：要么本轮被对端删了（下轮不再列出，
-          // 自愈），要么后端把读失败映射成了 null 而不是抛（[SftpSyncBackend
-          // .getJsonAsset] 就是这样吞 SyncBackendError 的）。两种都不是「已观测」，
-          // 按不完整处理——静默 continue 会让后者变成一次无声的永久压制。
-          scanComplete = false;
-          readFailures++;
-          _noteDimensionError(
-            report,
-            'deletion tombstone "${e.name}" unreadable',
-            'empty response',
-          );
-          continue;
-        }
-        final parsed = parseDeletionTombstoneJson(json);
-        if (parsed == null) {
-          // 读到了但内容不合法（截断上传 / 非本协议文件）。这是**永久**状态，重试不会
-          // 变好，故不置 scanComplete=false（否则基线被一个坏文件永久钉死，用户每轮
-          // 重看同一批确认框）。如实记一条；有指纹就记进清单，同一份坏内容不再每轮重下。
-          _noteDimensionError(
-            report,
-            'deletion tombstone "${e.name}" malformed',
-            'skipped',
-          );
-          if (rev != null) ownNext.malformed[e.name] = rev;
-          continue;
-        }
-        addRemote(parsed.mediaType, parsed.itemKey, parsed.deletedAt);
-        if (rev != null) {
-          ownNext.add(
-            parsed.mediaType,
-            parsed.itemKey,
-            parsed.deletedAt,
-            assetName: e.name,
-            revision: rev,
-          );
-        }
       }
-      if (deferred > 0) {
-        scanComplete = false;
-        report.errors.add(
-          'deletion tombstones: $deferred marker(s) deferred to next sync '
-          '(per-round read cap $kDeletionTombstoneMarkerReadsPerRound, '
-          'read failures $readFailures)',
+      if (needsPublish) {
+        await _db.markSyncDeletionPublished(
+          row.mediaType,
+          row.itemKey,
+          nextBaseline,
         );
       }
+    }
 
-      // 3) 写回本机清单（内容没变不写）。失败只记错误，不影响本轮消费。
-      if (ownBundleName.isNotEmpty &&
-          ownBundleWritable &&
-          !(ownPrev != null && ownNext.sameContentAs(ownPrev)) &&
-          (ownNext.entries.isNotEmpty || ownNext.malformed.isNotEmpty)) {
+    // ── 消费：读合并清单 + 未被清单覆盖的逐条标记 → deleteLocal 候选（过基线守卫）──
+    // itemKey → deletedAt（同资产多标记取较新；理论上主键唯一，防御性取 max）。
+    final DeletionTombstoneEntries remoteTombstones =
+        <String, Map<String, int>>{};
+    void addRemote(String mediaType, String itemKey, int deletedAt) {
+      final Map<String, int> byKey = remoteTombstones.putIfAbsent(
+        mediaType,
+        () => <String, int>{},
+      );
+      final int? prev = byKey[itemKey];
+      if (prev == null || deletedAt > prev) byKey[itemKey] = deletedAt;
+    }
+
+    // 本轮是否**完整**观测了远端标记集合：列出来了却没读成的每一条（含清单、含因上限
+    // 推迟到下轮的逐条标记）都置假。基线的语义是「已复核到此时刻的删除」，只有完整
+    // 观测撑得起这句话（BUG-1934，见下方推进点的长注释）。
+    bool scanComplete = true;
+    // 本轮传输层读失败次数（抛 / 读回 null）。到 [kDeletionTombstoneReadFailureBudget]
+    // 就停读剩下的逐条标记：连接已坏时继续逐条撞握手只会把整轮拖到几分钟（SDbJAx1Db6
+    // 日志里一轮几十条 HandshakeException），剩下的下轮再读。
+    int readFailures = 0;
+    final List<AssetEntry> children = await _backend.listChildren(ns);
+
+    // 1) 合并清单：`_bundles/` 下每台设备一个对象。
+    AssetEntry? bundlesDir;
+    for (final AssetEntry e in children) {
+      if (e.isFolder && e.name == kDeletionTombstoneBundlesFolder) {
+        bundlesDir = e;
+        break;
+      }
+    }
+    final String ownBundleName = deviceId.isEmpty
+        ? ''
+        : deletionTombstoneBundleNameFor(deviceId);
+    DeletionTombstoneBundle? ownPrev;
+    // 自己那份清单列出来了却没读成：本轮不重写它（否则会用残缺内容覆盖掉里面记着的
+    // 逐条标记指纹，下轮又要全量重读）。
+    bool ownBundleWritable = true;
+    final List<DeletionTombstoneBundle> bundles = <DeletionTombstoneBundle>[];
+    if (bundlesDir != null) {
+      final List<AssetEntry> bundleEntries = <AssetEntry>[
+        for (final AssetEntry b in await _backend.listChildren(bundlesDir.id))
+          if (!b.isFolder) b,
+      ];
+      await _retainManifestMirror(_kTombstoneBundleMirror, bundleEntries);
+      for (final AssetEntry b in bundleEntries) {
+        final bool isOwn = b.name == ownBundleName;
+        Object? json;
         try {
-          final String dirId =
-              bundlesDir?.id ??
-              await _backend.ensureFolder(ns, kDeletionTombstoneBundlesFolder);
-          await _backend.putJsonAsset(
-            dirId,
-            ownBundleName,
-            ownNext.toJson(deviceId),
-          );
+          json = await _readManifestJson(_kTombstoneBundleMirror, b);
+          if (json == null) {
+            _noteDimensionError(
+              report,
+              'deletion tombstone bundle "${b.name}" unreadable',
+              'empty response',
+            );
+          }
         } catch (err) {
-          _noteDimensionError(report, 'deletion tombstone bundle write', err);
+          json = null;
+          _noteDimensionError(
+            report,
+            'deletion tombstone bundle "${b.name}" unreadable',
+            err,
+          );
+        }
+        if (json == null) {
+          scanComplete = false;
+          readFailures++;
+          if (isOwn) ownBundleWritable = false;
+          continue;
+        }
+        final DeletionTombstoneBundle? parsed =
+            DeletionTombstoneBundle.tryParse(json);
+        if (parsed == null) {
+          // 永久坏文件（同逐条标记的 malformed 口径：不扣基线）。自己的那份坏了就由
+          // 本轮重写覆盖。
+          _noteDimensionError(
+            report,
+            'deletion tombstone bundle "${b.name}" malformed',
+            'skipped',
+          );
+          continue;
+        }
+        bundles.add(parsed);
+        if (isOwn) ownPrev = parsed;
+        for (final DeletionTombstoneBundleEntry t in parsed.entries.values) {
+          addRemote(t.mediaType, t.itemKey, t.deletedAt);
         }
       }
-
-      return (
-        remote: remoteTombstones,
-        complete: scanComplete,
-        nextBaseline: nextBaseline,
-      );
-    } catch (e) {
-      _noteDimensionError(report, 'deletion tombstones sync', e);
-      return null;
     }
+    final DeletionTombstoneBundle ownNext =
+        ownPrev?.copy() ?? DeletionTombstoneBundle();
+    for (final SyncDeletionTombstoneRow row in ownRows) {
+      ownNext.add(
+        row.mediaType,
+        row.itemKey,
+        row.deletedAt,
+        assetName: deletionTombstoneAssetName(row.mediaType, row.itemKey),
+      );
+    }
+
+    // 2) 逐条标记（旧格式 / 旧客户端写的）：同名 + 同内容指纹已在某份清单里的免读；
+    // 其余逐个 GET，每轮至多 [kDeletionTombstoneMarkerReadsPerRound] 条。
+    final Map<String, Set<String>> covered = deletionTombstoneBundleCoverage(
+      bundles,
+    );
+    int markerReads = 0;
+    int deferred = 0;
+    for (final AssetEntry e in children) {
+      if (e.isFolder) continue;
+      final String? rev = e.revision;
+      if (rev != null && (covered[e.name]?.contains(rev) ?? false)) continue;
+      if (markerReads >= kDeletionTombstoneMarkerReadsPerRound ||
+          readFailures >= kDeletionTombstoneReadFailureBudget) {
+        deferred++;
+        continue;
+      }
+      markerReads++;
+      Object? json;
+      try {
+        json = await _backend.getJsonAsset(e.id);
+      } catch (err) {
+        scanComplete = false;
+        readFailures++;
+        _noteDimensionError(
+          report,
+          'deletion tombstone "${e.name}" unreadable',
+          err,
+        );
+        continue;
+      }
+      if (json == null) {
+        // listChildren 刚列到它、读回来却是空：要么本轮被对端删了（下轮不再列出，
+        // 自愈），要么后端把读失败映射成了 null 而不是抛（[SftpSyncBackend
+        // .getJsonAsset] 就是这样吞 SyncBackendError 的）。两种都不是「已观测」，
+        // 按不完整处理——静默 continue 会让后者变成一次无声的永久压制。
+        scanComplete = false;
+        readFailures++;
+        _noteDimensionError(
+          report,
+          'deletion tombstone "${e.name}" unreadable',
+          'empty response',
+        );
+        continue;
+      }
+      final parsed = parseDeletionTombstoneJson(json);
+      if (parsed == null) {
+        // 读到了但内容不合法（截断上传 / 非本协议文件）。这是**永久**状态，重试不会
+        // 变好，故不置 scanComplete=false（否则基线被一个坏文件永久钉死，用户每轮
+        // 重看同一批确认框）。如实记一条；有指纹就记进清单，同一份坏内容不再每轮重下。
+        _noteDimensionError(
+          report,
+          'deletion tombstone "${e.name}" malformed',
+          'skipped',
+        );
+        if (rev != null) ownNext.malformed[e.name] = rev;
+        continue;
+      }
+      addRemote(parsed.mediaType, parsed.itemKey, parsed.deletedAt);
+      if (rev != null) {
+        ownNext.add(
+          parsed.mediaType,
+          parsed.itemKey,
+          parsed.deletedAt,
+          assetName: e.name,
+          revision: rev,
+        );
+      }
+    }
+    if (deferred > 0) {
+      scanComplete = false;
+      report.errors.add(
+        'deletion tombstones: $deferred marker(s) deferred to next sync '
+        '(per-round read cap $kDeletionTombstoneMarkerReadsPerRound, '
+        'read failures $readFailures)',
+      );
+    }
+
+    // 3) 写回本机清单（内容没变不写）。失败只记错误，不影响本轮消费。
+    if (ownBundleName.isNotEmpty &&
+        ownBundleWritable &&
+        !(ownPrev != null && ownNext.sameContentAs(ownPrev)) &&
+        (ownNext.entries.isNotEmpty || ownNext.malformed.isNotEmpty)) {
+      try {
+        final String dirId =
+            bundlesDir?.id ??
+            await _backend.ensureFolder(ns, kDeletionTombstoneBundlesFolder);
+        await _backend.putJsonAsset(
+          dirId,
+          ownBundleName,
+          ownNext.toJson(deviceId),
+        );
+      } catch (err) {
+        _noteDimensionError(report, 'deletion tombstone bundle write', err);
+      }
+    }
+
+    return (
+      remote: remoteTombstones,
+      complete: scanComplete,
+      nextBaseline: nextBaseline,
+    );
   }
 
   /// 云通道书阶段要跳过的本地书（bookKey）：云盘墓碑管得着它（删除发生在本机拥有它
@@ -1876,57 +1852,52 @@ class SyncOrchestrator {
     SyncRunReport report,
     CloudDeletionTombstoneScan scan,
   ) async {
-    try {
-      final SyncRepository repo = SyncRepository(_db);
-      final DeletionTombstoneEntries remoteTombstones = scan.remote;
-      final bool scanComplete = scan.complete;
-      final int nextBaseline = scan.nextBaseline;
-      final DeletionPresentEntries present =
-          await _collectPresentDeletionKeys();
-      aliasPeerBookTombstones(
-        remoteTombstones,
-        present,
-        peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
-      );
-      int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
-      if (baseline > nextBaseline) baseline = nextBaseline; // 时钟回拨钳制。
-      bool heldBaseline = false;
+    final SyncRepository repo = SyncRepository(_db);
+    final DeletionTombstoneEntries remoteTombstones = scan.remote;
+    final bool scanComplete = scan.complete;
+    final int nextBaseline = scan.nextBaseline;
+    final DeletionPresentEntries present = await _collectPresentDeletionKeys();
+    aliasPeerBookTombstones(
+      remoteTombstones,
+      present,
+      peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
+    );
+    int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
+    if (baseline > nextBaseline) baseline = nextBaseline; // 时钟回拨钳制。
+    bool heldBaseline = false;
 
-      // deleteLocal 方向：远端有标记 ∧ 本地在库 ∧ 该标记管得着本地这条
-      // （BUG-2044 的存在起始时刻仲裁在 [computeDeletionPropagation] 内统一做）。
-      // localTombstones/remotePresent 传空 ⇒ 只产 deleteLocal，不产 deleteRemote
-      // （本设备的删除靠发布标记让对端各自消费）。
-      final List<DeletionPropagationCandidate> raw = computeDeletionPropagation(
-        localTombstones: const <String, Map<String, int>>{},
-        remoteTombstones: remoteTombstones,
-        localPresent: present,
-        remotePresent: const <String, Map<String, int?>>{},
+    // deleteLocal 方向：远端有标记 ∧ 本地在库 ∧ 该标记管得着本地这条
+    // （BUG-2044 的存在起始时刻仲裁在 [computeDeletionPropagation] 内统一做）。
+    // localTombstones/remotePresent 传空 ⇒ 只产 deleteLocal，不产 deleteRemote
+    // （本设备的删除靠发布标记让对端各自消费）。
+    final List<DeletionPropagationCandidate> raw = computeDeletionPropagation(
+      localTombstones: const <String, Map<String, int>>{},
+      remoteTombstones: remoteTombstones,
+      localPresent: present,
+      remotePresent: const <String, Map<String, int?>>{},
+    );
+    for (final DeletionPropagationCandidate c in raw) {
+      if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
+      final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
+      if (at == null || at <= baseline) continue; // 旧闻 / 已处理，不再弹。
+      report.deletionCandidates.add(c);
+      // BUG-1934：读失败的标记必须挡住基线推进。基线是**标量**，UI 复核完这批就把它
+      // 推到本轮最大 deletedAt，于是任何 deletedAt 更小、本轮恰好没读出来的标记，下轮
+      // 就落进上面那句 `at <= baseline` 的旧闻分支——永久不再弹，用户在对端删掉的东西
+      // 在本机静默留存。触发它只要一次 TLS 握手失败（HandshakeException）。候选照常
+      // 上报（该弹的还得弹），只是不认领「已复核到此刻」这个断言，下轮读全了再推进。
+      // 互联通道无需同样处理：它一次 GET 取回全部墓碑，失败即整体抛出，无部分观测。
+      if (scanComplete) {
+        report.noteDeletionHighWater(_scope, at);
+      } else {
+        heldBaseline = true;
+      }
+    }
+    if (heldBaseline) {
+      report.errors.add(
+        'deletion tombstones scan incomplete; '
+        'consumption baseline held until a complete read',
       );
-      for (final DeletionPropagationCandidate c in raw) {
-        if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
-        final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
-        if (at == null || at <= baseline) continue; // 旧闻 / 已处理，不再弹。
-        report.deletionCandidates.add(c);
-        // BUG-1934：读失败的标记必须挡住基线推进。基线是**标量**，UI 复核完这批就把它
-        // 推到本轮最大 deletedAt，于是任何 deletedAt 更小、本轮恰好没读出来的标记，下轮
-        // 就落进上面那句 `at <= baseline` 的旧闻分支——永久不再弹，用户在对端删掉的东西
-        // 在本机静默留存。触发它只要一次 TLS 握手失败（HandshakeException）。候选照常
-        // 上报（该弹的还得弹），只是不认领「已复核到此刻」这个断言，下轮读全了再推进。
-        // 互联通道无需同样处理：它一次 GET 取回全部墓碑，失败即整体抛出，无部分观测。
-        if (scanComplete) {
-          report.noteDeletionHighWater(_scope, at);
-        } else {
-          heldBaseline = true;
-        }
-      }
-      if (heldBaseline) {
-        report.errors.add(
-          'deletion tombstones scan incomplete; '
-          'consumption baseline held until a complete read',
-        );
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'deletion tombstones sync', e);
     }
   }
 
@@ -1948,184 +1919,173 @@ class SyncOrchestrator {
   /// 整段 try/catch，逐项 + 整体错误进 [report.errors] 不中断整体 sweep（与其它维度
   /// 同纪律）。删除不跨端传播；[report.videosExported] 计上传数（跳过不计）。
   Future<void> syncVideoAssets(SyncRunReport report) async {
-    try {
-      final String ns = await _backend.ensureNamespace(kSyncVideosNamespace);
+    final String ns = await _backend.ensureNamespace(kSyncVideosNamespace);
 
-      // 远端既有资产（名 -> 大小），用于「同尺寸跳过」与「封面是否已上传」判定。
-      final List<AssetEntry> children = await _backend.listChildren(ns);
-      final Map<String, int?> remoteSizeByName = <String, int?>{
-        for (final AssetEntry e in children)
-          if (!e.isFolder) e.name: e.sizeBytes,
-      };
+    // 远端既有资产（名 -> 大小），用于「同尺寸跳过」与「封面是否已上传」判定。
+    final List<AssetEntry> children = await _backend.listChildren(ns);
+    final Map<String, int?> remoteSizeByName = <String, int?>{
+      for (final AssetEntry e in children)
+        if (!e.isFolder) e.name: e.sizeBytes,
+    };
 
-      // 远端既有清单（无则空，首轮优雅退化为「只上传本机视频」）。清单就在刚列出的
-      // 命名空间条目里，不再单独 HEAD 一次（jHQpTfjrNB）。
-      AssetEntry? manifestAsset;
-      for (final AssetEntry e in children) {
-        if (!e.isFolder && e.name == kSyncVideosManifestName) {
-          manifestAsset = e;
-          break;
-        }
+    // 远端既有清单（无则空，首轮优雅退化为「只上传本机视频」）。清单就在刚列出的
+    // 命名空间条目里，不再单独 HEAD 一次（jHQpTfjrNB）。
+    AssetEntry? manifestAsset;
+    for (final AssetEntry e in children) {
+      if (!e.isFolder && e.name == kSyncVideosManifestName) {
+        manifestAsset = e;
+        break;
       }
-      await _retainManifestMirror(_kVideoManifestMirror, <AssetEntry>[
-        if (manifestAsset != null) manifestAsset,
-      ]);
-      RemoteVideoManifest remote = RemoteVideoManifest.empty;
-      String? remoteCanonical;
-      if (manifestAsset != null) {
-        final Object? json = await _readManifestJson(
-          _kVideoManifestMirror,
-          manifestAsset,
-        );
-        if (json == null) {
-          // 清单资产存在但读不出（getJsonAsset 返 null = 下载失败/损坏）：本轮**跳过
-          // 视频上传 + 清单回写**并 return（finding 3）。若照传：远端 = 空清单 →
-          // priorEntry 恒 null → 每个视频每轮都判「远端无同尺寸」全量重传（无幂等判据的
-          // 死循环，视频体积大代价惨重）；若回写：空清单覆盖抹掉他端全部条目。无法判幂等
-          // 就不传，下轮下载成功即自愈。
-          report.errors.add(
-            'video manifest present but unreadable; skipping '
-            'video upload + manifest writeback this run (retried next run)',
-          );
-          return;
-        }
-        remote = RemoteVideoManifest.fromJson(json);
-        remoteCanonical = remote.canonicalJson();
-      }
-
-      // 合并清单起点 = 远端既有条目（按 uid 索引；本地在库的 uid 下面覆盖，远端独有
-      // 的 uid 原样保留——upload-only 并集，绝不因本地缺这条而从清单里抹掉它）。
-      final Map<String, RemoteVideoManifestEntry> byUid =
-          <String, RemoteVideoManifestEntry>{
-            for (final RemoteVideoManifestEntry e in remote.videos) e.uid: e,
-          };
-
-      // 稳定顺序（uid 升序）遍历本地可上传视频，进度分母 = 可上传视频数。
-      final List<VideoBookRow> localVideos =
-          <VideoBookRow>[
-            for (final VideoBookRow v in await _db.allVideoBooks())
-              if (_isUploadableLocalVideo(v)) v,
-          ]..sort(
-            (VideoBookRow a, VideoBookRow b) => a.bookUid.compareTo(b.bookUid),
-          );
-      final int total = localVideos.length;
-      int index = 0;
-
-      for (final VideoBookRow v in localVideos) {
-        // 安全检查点：上一项已完整落地，这一项还没开始。
-        _checkpoint();
-        _emit(
-          SyncPhase.videos,
-          itemIndex: index,
-          itemTotal: total,
-          title: v.title,
-        );
-        try {
-          // async 判存在：视频常在网络盘上，同步 stat 冷目录时会冻结主 isolate
-          // （BUG-3756）。下面按字节上传，只认路径本身装着全部媒体字节的单文件
-          // （video_member_file.dart 第 3 种问法）：网络流 / `.strm` / 原盘成员一律
-          // 按缺失处理。
-          if (!await hasLocalSingleMediaFile(v.videoPath)) {
-            report.errors.add(
-              'video "${v.title}": local file missing: ${v.videoPath}',
-            );
-            index++;
-            continue;
-          }
-          final File file = File(v.videoPath);
-          final int size = await file.length();
-          final String assetName = videoAssetName(v.bookUid, v.videoPath);
-
-          // 封面（可选、独立资产）：本地有文件且远端尚无同名资产才上传。
-          String? coverAsset;
-          final String? coverPath = v.coverPath;
-          if (coverPath != null &&
-              coverPath.isNotEmpty &&
-              await File(coverPath).exists()) {
-            coverAsset = videoCoverAssetName(v.bookUid, coverPath);
-            if (!remoteSizeByName.containsKey(coverAsset)) {
-              await _backend.putAsset(ns, coverAsset, File(coverPath));
-              remoteSizeByName[coverAsset] = await File(coverPath).length();
-            }
-          }
-
-          // 视频文件：远端已存在同尺寸跳过（upload-only 幂等）。跳过判据**不能**用
-          // 远端资产的物理尺寸——`resolveSyncBackend` 无条件包 ObfuscatingSyncBackend，
-          // 上传体 = 8 字节 magic + XOR 正文（远端尺寸 = 明文 + 8，永不等于本地明文
-          // size），且 Dropbox/FTP 的 listChildren 根本不报 sizeBytes（null）。
-          // 改用清单记录的**明文尺寸**（跨后端可靠）：远端按名存在 && 合并清单里该 uid
-          // 条目 videoAsset 同名 && 记录的明文尺寸 == 本地明文尺寸 ⇒ 跳过。
-          final RemoteVideoManifestEntry? priorEntry = byUid[v.bookUid];
-          final bool remoteHasByName = remoteSizeByName.containsKey(assetName);
-          final bool manifestSameSize =
-              priorEntry != null &&
-              priorEntry.videoAsset == assetName &&
-              priorEntry.sizeBytes == size;
-          if (!(remoteHasByName && manifestSameSize)) {
-            await _backend.putAsset(
-              ns,
-              assetName,
-              file,
-              onProgress: (double f, [int? b]) => _emit(
-                SyncPhase.videos,
-                itemIndex: index,
-                itemTotal: total,
-                title: v.title,
-                fileFraction: f,
-                fileBytes: b,
-              ),
-            );
-            remoteSizeByName[assetName] = size;
-            report.videosExported++;
-          }
-
-          // tags 稳健档：清单条目累积「知识的并集」——本地标签 LWW 时钟与 priorEntry
-          // （他端已发布）取 max 并集，使单一共享清单文件不因后写覆盖丢掉他端标签知识；
-          // 下载端按 max(add) vs max(removed) 逐名解析。删除靠墓碑跨端传播、防复活。
-          final Map<String, int> mergedTagAddedAt = _unionMaxIntMap(
-            await _db.videoTagAddedAtByName(v.bookUid),
-            priorEntry?.tagsAddedAt ?? const <String, int>{},
-          );
-          final Map<String, int> mergedTagTombstones = _unionMaxIntMap(
-            await _db.tagTombstonesByName(v.bookUid, MediaKind.video),
-            priorEntry?.tagTombstones ?? const <String, int>{},
-          );
-
-          // 无论是否跳过上传，都刷新清单条目（保证同尺寸跳过时清单仍有此 uid）。
-          // coverAsset 回退保留 byUid 既有值：本地封面文件丢失 ≠ 远端没有封面，绝不
-          // 把已发布的 coverAsset 抹成 null。
-          byUid[v.bookUid] = RemoteVideoManifestEntry(
-            uid: v.bookUid,
-            title: v.title,
-            videoAsset: assetName,
-            sizeBytes: size,
-            importedAtMs: v.importedAt ?? 0,
-            coverAsset: coverAsset ?? priorEntry?.coverAsset,
-            tagsAddedAt: mergedTagAddedAt,
-            tagTombstones: mergedTagTombstones,
-          );
-        } catch (e) {
-          _noteDimensionError(report, 'video "${v.title}"', e);
-        }
-        index++;
-      }
-
-      // 回写门槛：字节有变才写；远端本无清单且合并结果为空（零视频库）不无中生有
-      // 地创建空文件。（清单损坏已在上方 return，走不到这里。）
-      final RemoteVideoManifest merged = RemoteVideoManifest(
-        videos: byUid.values.toList(),
+    }
+    await _retainManifestMirror(_kVideoManifestMirror, <AssetEntry>[
+      if (manifestAsset != null) manifestAsset,
+    ]);
+    RemoteVideoManifest remote = RemoteVideoManifest.empty;
+    String? remoteCanonical;
+    if (manifestAsset != null) {
+      final Object? json = await _readManifestJson(
+        _kVideoManifestMirror,
+        manifestAsset,
       );
-      final bool nothingToPublish =
-          manifestAsset == null && merged.videos.isEmpty;
-      if (!nothingToPublish && merged.canonicalJson() != remoteCanonical) {
-        await _backend.putJsonAsset(
-          ns,
-          kSyncVideosManifestName,
-          merged.toJson(),
+      if (json == null) {
+        // 清单资产存在但读不出（getJsonAsset 返 null = 下载失败/损坏）：本轮**跳过
+        // 视频上传 + 清单回写**并 return（finding 3）。若照传：远端 = 空清单 →
+        // priorEntry 恒 null → 每个视频每轮都判「远端无同尺寸」全量重传（无幂等判据的
+        // 死循环，视频体积大代价惨重）；若回写：空清单覆盖抹掉他端全部条目。无法判幂等
+        // 就不传，下轮下载成功即自愈。
+        report.errors.add(
+          'video manifest present but unreadable; skipping '
+          'video upload + manifest writeback this run (retried next run)',
         );
+        return;
       }
-    } catch (e) {
-      _noteDimensionError(report, 'video assets sync', e);
+      remote = RemoteVideoManifest.fromJson(json);
+      remoteCanonical = remote.canonicalJson();
+    }
+
+    // 合并清单起点 = 远端既有条目（按 uid 索引；本地在库的 uid 下面覆盖，远端独有
+    // 的 uid 原样保留——upload-only 并集，绝不因本地缺这条而从清单里抹掉它）。
+    final Map<String, RemoteVideoManifestEntry> byUid =
+        <String, RemoteVideoManifestEntry>{
+          for (final RemoteVideoManifestEntry e in remote.videos) e.uid: e,
+        };
+
+    // 稳定顺序（uid 升序）遍历本地可上传视频，进度分母 = 可上传视频数。
+    final List<VideoBookRow> localVideos = <VideoBookRow>[
+      for (final VideoBookRow v in await _db.allVideoBooks())
+        if (_isUploadableLocalVideo(v)) v,
+    ]..sort((VideoBookRow a, VideoBookRow b) => a.bookUid.compareTo(b.bookUid));
+    final int total = localVideos.length;
+    int index = 0;
+
+    for (final VideoBookRow v in localVideos) {
+      // 安全检查点：上一项已完整落地，这一项还没开始。
+      _checkpoint();
+      _emit(
+        SyncPhase.videos,
+        itemIndex: index,
+        itemTotal: total,
+        title: v.title,
+      );
+      try {
+        // async 判存在：视频常在网络盘上，同步 stat 冷目录时会冻结主 isolate
+        // （BUG-3756）。下面按字节上传，只认路径本身装着全部媒体字节的单文件
+        // （video_member_file.dart 第 3 种问法）：网络流 / `.strm` / 原盘成员一律
+        // 按缺失处理。
+        if (!await hasLocalSingleMediaFile(v.videoPath)) {
+          report.errors.add(
+            'video "${v.title}": local file missing: ${v.videoPath}',
+          );
+          index++;
+          continue;
+        }
+        final File file = File(v.videoPath);
+        final int size = await file.length();
+        final String assetName = videoAssetName(v.bookUid, v.videoPath);
+
+        // 封面（可选、独立资产）：本地有文件且远端尚无同名资产才上传。
+        String? coverAsset;
+        final String? coverPath = v.coverPath;
+        if (coverPath != null &&
+            coverPath.isNotEmpty &&
+            await File(coverPath).exists()) {
+          coverAsset = videoCoverAssetName(v.bookUid, coverPath);
+          if (!remoteSizeByName.containsKey(coverAsset)) {
+            await _backend.putAsset(ns, coverAsset, File(coverPath));
+            remoteSizeByName[coverAsset] = await File(coverPath).length();
+          }
+        }
+
+        // 视频文件：远端已存在同尺寸跳过（upload-only 幂等）。跳过判据**不能**用
+        // 远端资产的物理尺寸——`resolveSyncBackend` 无条件包 ObfuscatingSyncBackend，
+        // 上传体 = 8 字节 magic + XOR 正文（远端尺寸 = 明文 + 8，永不等于本地明文
+        // size），且 Dropbox/FTP 的 listChildren 根本不报 sizeBytes（null）。
+        // 改用清单记录的**明文尺寸**（跨后端可靠）：远端按名存在 && 合并清单里该 uid
+        // 条目 videoAsset 同名 && 记录的明文尺寸 == 本地明文尺寸 ⇒ 跳过。
+        final RemoteVideoManifestEntry? priorEntry = byUid[v.bookUid];
+        final bool remoteHasByName = remoteSizeByName.containsKey(assetName);
+        final bool manifestSameSize =
+            priorEntry != null &&
+            priorEntry.videoAsset == assetName &&
+            priorEntry.sizeBytes == size;
+        if (!(remoteHasByName && manifestSameSize)) {
+          await _backend.putAsset(
+            ns,
+            assetName,
+            file,
+            onProgress: (double f, [int? b]) => _emit(
+              SyncPhase.videos,
+              itemIndex: index,
+              itemTotal: total,
+              title: v.title,
+              fileFraction: f,
+              fileBytes: b,
+            ),
+          );
+          remoteSizeByName[assetName] = size;
+          report.videosExported++;
+        }
+
+        // tags 稳健档：清单条目累积「知识的并集」——本地标签 LWW 时钟与 priorEntry
+        // （他端已发布）取 max 并集，使单一共享清单文件不因后写覆盖丢掉他端标签知识；
+        // 下载端按 max(add) vs max(removed) 逐名解析。删除靠墓碑跨端传播、防复活。
+        final Map<String, int> mergedTagAddedAt = _unionMaxIntMap(
+          await _db.videoTagAddedAtByName(v.bookUid),
+          priorEntry?.tagsAddedAt ?? const <String, int>{},
+        );
+        final Map<String, int> mergedTagTombstones = _unionMaxIntMap(
+          await _db.tagTombstonesByName(v.bookUid, MediaKind.video),
+          priorEntry?.tagTombstones ?? const <String, int>{},
+        );
+
+        // 无论是否跳过上传，都刷新清单条目（保证同尺寸跳过时清单仍有此 uid）。
+        // coverAsset 回退保留 byUid 既有值：本地封面文件丢失 ≠ 远端没有封面，绝不
+        // 把已发布的 coverAsset 抹成 null。
+        byUid[v.bookUid] = RemoteVideoManifestEntry(
+          uid: v.bookUid,
+          title: v.title,
+          videoAsset: assetName,
+          sizeBytes: size,
+          importedAtMs: v.importedAt ?? 0,
+          coverAsset: coverAsset ?? priorEntry?.coverAsset,
+          tagsAddedAt: mergedTagAddedAt,
+          tagTombstones: mergedTagTombstones,
+        );
+      } catch (e) {
+        _noteDimensionError(report, 'video "${v.title}"', e);
+      }
+      index++;
+    }
+
+    // 回写门槛：字节有变才写；远端本无清单且合并结果为空（零视频库）不无中生有
+    // 地创建空文件。（清单损坏已在上方 return，走不到这里。）
+    final RemoteVideoManifest merged = RemoteVideoManifest(
+      videos: byUid.values.toList(),
+    );
+    final bool nothingToPublish =
+        manifestAsset == null && merged.videos.isEmpty;
+    if (!nothingToPublish && merged.canonicalJson() != remoteCanonical) {
+      await _backend.putJsonAsset(ns, kSyncVideosManifestName, merged.toJson());
     }
   }
 
@@ -2156,7 +2116,7 @@ class SyncOrchestrator {
   /// books". Remote folders still need a `.epub` content asset; folders
   /// without one are skipped.
   Future<void> importRemoteBooks(String root, SyncRunReport report) async {
-    final List<SyncFileRef> remoteFolders = await _backend.listBooks(root);
+    final List<SyncFileRef> remoteFolders = await _fileStore.listBooks(root);
     final Set<String> localKeys = <String>{
       for (final EpubBookRow b in await _db.getAllEpubBooks())
         sanitizeTtuFilename(b.title),
@@ -2556,7 +2516,7 @@ class SyncOrchestrator {
       );
       File? tmp;
       try {
-        final String folderId = await _backend.ensureBookFolder(
+        final String folderId = await _fileStore.ensureBookFolder(
           bookTitle: book.title,
           rootFolderId: root,
         );
@@ -2658,12 +2618,7 @@ class SyncOrchestrator {
   @visibleForTesting
   Future<void> pruneRootSpill(String root, SyncRunReport report) async {
     final List<AssetEntry> children;
-    try {
-      children = await _backend.listChildren(root);
-    } catch (e) {
-      _noteDimensionError(report, 'prune root spill (list root)', e);
-      return;
-    }
+    children = await _backend.listChildren(root);
     for (final AssetEntry e in children) {
       if (e.isFolder || !isTtuPerBookFileName(e.name)) continue;
       try {
@@ -2692,7 +2647,7 @@ class SyncOrchestrator {
 /// 传输/导入失败时抛出，交调用方决定如何提示。临时文件用后即删。
 Future<bool> importRemoteBookFolder({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required String folderId,
   required Directory tempDir,
   Directory? audioDatabaseRoot,
@@ -2781,7 +2736,7 @@ Future<bool> importRemoteBookFolder({
 /// 解包失败仅吞掉（EPUB 已成功导入，不因音频回退整本失败）。
 Future<void> _pullRemoteFolderAudiobook({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required List<AssetEntry> children,
   required String bookKey,
   required Directory audioDatabaseRoot,
@@ -2830,7 +2785,7 @@ Future<void> _pullRemoteFolderAudiobook({
 /// sidecar 只有 tags 名单 → 合成 addedAt=1，退化为「只增且尊重本地移除墓碑」（向后兼容）。
 Future<void> _applyRemoteBookFolderTags(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   List<AssetEntry> children,
   String bookKey,
 ) async {
@@ -2858,7 +2813,7 @@ Future<void> _applyRemoteBookFolderTags(
 /// DB 只是时间戳载体）。缺 sidecar / 本书无对应 CSS 文件 / 反查不到 extractDir 一律安全跳过。
 Future<void> _applyRemoteBookFolderCss(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   List<AssetEntry> children,
   String bookKey,
 ) async {
@@ -2905,7 +2860,7 @@ Future<void> _applyRemoteBookFolderCss(
 
 Future<void> _applyRemoteMangaReaderOverride(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   List<AssetEntry> children,
   String bookKey,
 ) async {

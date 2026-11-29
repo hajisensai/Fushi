@@ -9,10 +9,11 @@ import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi/src/sync/webdav_path_backend_mixin.dart';
 
-/// WebDAV / 互联 client 共用的路径式三件套 [WebDavPathBackendMixin]。
+/// 路径式 WebDAV 文件箱的三件套 [WebDavPathBackendMixin]。
 ///
-/// 抽出前两后端各有一份逐字相同的 listBooks / ensureBookFolder / listSyncFiles；
-/// 这里用 fake [WebDavOps] 锁住它们对原语的调用形状与 BUG-845 的尾斜杠规整。
+/// 这里用 fake [WebDavOps] 锁住 listBooks / ensureBookFolder / listSyncFiles 对原语的
+/// 调用形状与 BUG-845 的尾斜杠规整。互联 client 曾混入同一份；它现在不是文件箱
+/// （`SyncRemote`），源码守卫钉住它不再长出这三件套。
 void main() {
   // PNG 魔数：detectCoverFormat 据此判 image/png + .png。
   final Uint8List png = Uint8List.fromList(<int>[
@@ -198,18 +199,15 @@ void main() {
     });
   });
 
-  group('源码守卫：两个路径式后端不再各写一份三件套', () {
+  group('源码守卫：三件套只在 mixin 里有一份', () {
     const List<String> backends = <String>[
       'lib/src/sync/webdav_sync_backend.dart',
-      'lib/src/sync/interconnect_sync_backend.dart',
     ];
     // 类头锚点：mixin 只有出现在 with 列表里才算数。扫全文件是恒真的——注释、
     // dartdoc、import 提到这个名字都会命中，而把它从 with 列表删掉照样绿。
     const Map<String, String> declarations = <String, String>{
       'lib/src/sync/webdav_sync_backend.dart':
           'class WebDavSyncBackend extends SyncBackend',
-      'lib/src/sync/interconnect_sync_backend.dart':
-          'abstract class _InterconnectSession extends SyncBackend',
     };
     const List<String> banned = <String>[
       'Future<List<SyncFileRef>> listBooks(',
@@ -241,11 +239,22 @@ void main() {
       });
     }
 
-    test('mixin 不擅自给三件套加 _ensureResolved 门（互联侧时序逐点保留）', () {
-      final String src = File(
-        'lib/src/sync/webdav_path_backend_mixin.dart',
-      ).readAsStringSync();
-      expect(src, isNot(contains('ensureResolved')));
+    test('互联后端不是文件箱：没有三件套，也不混入 mixin', () {
+      final Directory parts = Directory(
+        'lib/src/sync/interconnect_sync_backend',
+      );
+      final List<File> files = <File>[
+        File('lib/src/sync/interconnect_sync_backend.dart'),
+        ...parts.listSync().whereType<File>(),
+      ];
+      expect(files.length, greaterThan(1));
+      for (final File f in files) {
+        final String src = f.readAsStringSync();
+        expect(src, isNot(contains('WebDavPathBackendMixin')), reason: f.path);
+        for (final String needle in banned) {
+          expect(src, isNot(contains(needle)), reason: '${f.path}: $needle');
+        }
+      }
     });
   });
 }

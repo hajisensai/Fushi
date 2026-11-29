@@ -239,7 +239,7 @@ Future<void> _seedSettledBook(
   );
   await db.setSyncBaseline(
     sanitizeTtuFilename(title),
-    progressBaselineDimensionOf(backend),
+    kFileBoxProgressDimension,
     1000,
   );
   backend.folders[backend.folderOf(title)] = <String, Object?>{

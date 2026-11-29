@@ -70,8 +70,8 @@ Map<String, Object?> _entryJson(SyncCompareEntry e, SyncChoice choice) =>
       if (e.remoteStatsCount != null) 'remoteStats': e.remoteStatsCount,
     };
 
-Future<SyncBackend> _requireBackend(AppModel appModel) async {
-  final SyncBackend? backend = await resolveSyncCompareBackend(
+Future<SyncRemote> _requireBackend(AppModel appModel) async {
+  final SyncRemote? backend = await resolveSyncCompareBackend(
     SyncRepository(appModel.database),
   );
   if (backend == null) {
@@ -82,7 +82,7 @@ Future<SyncBackend> _requireBackend(AppModel appModel) async {
 
 /// `sync compare`：列出差异（书 + 词典）与各自的默认选择。
 Future<Map<String, Object?>> listSyncCompareForCli(AppModel appModel) async {
-  final SyncBackend backend = await _requireBackend(appModel);
+  final SyncRemote backend = await _requireBackend(appModel);
   final ({List<SyncCompareEntry> books, List<SyncDictEntry> dicts}) data =
       await loadSyncCompareData(appModel.database, backend);
   final Map<String, SyncChoice> defaults = defaultSyncCompareChoices(
@@ -206,7 +206,7 @@ Future<Map<String, Object?>> applySyncCompareForCli(
   String? itemsJson,
 }) async {
   final Map<String, SyncChoice> items = parseSyncCompareItems(itemsJson);
-  final SyncBackend backend = await _requireBackend(appModel);
+  final SyncRemote backend = await _requireBackend(appModel);
   final ({List<SyncCompareEntry> books, List<SyncDictEntry> dicts}) data =
       await loadSyncCompareData(appModel.database, backend);
   final SyncCompareCliPlan plan = resolveSyncCompareCliPlan(

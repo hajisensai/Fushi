@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
-import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -215,22 +213,17 @@ Future<bool> publishOwnBookManifest({
 /// 单本同步（退出书 / 对比弹窗）在云通道落地之后发布本机书级清单。
 ///
 /// 「这台读完马上去那台打开」是最常见的路径：只等本机下一轮整轮同步才发布，对端那一轮
-/// 会按旧清单把这本书判成未变。内容没变时只读本地库、不发请求。互联通道不走书文件夹，
-/// 不发布。发布失败不影响这次单本同步的结果，只记日志：本地哈希没更新，下一次发布
+/// 会按旧清单把这本书判成未变。内容没变时只读本地库、不发请求。发布失败不影响这次单本同步的结果，只记日志：本地哈希没更新，下一次发布
 /// （下一轮收尾或下一次单本同步）自动重发。
 Future<void> publishOwnBookManifestAfterBookSync({
   required FushiDatabase db,
   required SyncBackend backend,
 }) async {
-  final SyncBackend inner = backend is ObfuscatingSyncBackend
-      ? backend.inner
-      : backend;
-  if (liveHostOf(inner) != null) return;
   try {
-    final String storageDimension = (await progressBaselineStorageFor(
+    final String storageDimension = await progressBaselineStorageFor(
       db,
       backend,
-    )).storageDimension;
+    );
     await publishOwnBookManifest(
       db: db,
       backend: backend,

@@ -3,6 +3,7 @@ import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_utils.dart'
     show syncFolderIdEmbedsLegacyRoot;
@@ -38,7 +39,9 @@ Future<RemoteBookClient?> resolveShelfRemoteBookClient(
   // 云备份通道被用户关掉时不回落到云盘（与同步通道枚举同一判据）。
   if (!await syncRepo.isCloudSyncEnabled()) return null;
   final SyncBackendType type = await syncRepo.getBackendType();
-  final SyncBackend backend = resolveSyncBackend(type);
+  // 云备份通道的后端一定是文件箱；配置里若留着互联类型，这里没有云盘书可列。
+  final SyncBackend? backend = fileStoreOf(resolveSyncBackend(type));
+  if (backend == null) return null;
   if (!await backend.restoreAuth(syncRepo)) return null;
   final String? rootFolderId = createRootFolder
       ? await backend.findOrCreateRootFolder()

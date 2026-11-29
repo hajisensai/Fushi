@@ -173,11 +173,11 @@ mixin _AudioEndpoints on _InterconnectSession {
       'GET /api/library/audiobooks/$bookKey/position',
     );
     _noteLiveWriteSupport(res);
-    final String body = res.text;
-    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
-    return (
-      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
-      updatedAtMs: (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+    return res.decodeObject(
+      (Map<String, dynamic> json) => (
+        positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+        updatedAtMs: (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+      ),
     );
   }
 
@@ -224,11 +224,11 @@ mixin _AudioEndpoints on _InterconnectSession {
       return (delayMs: 0, updatedAtMs: 0);
     }
     _checkStatus(res.statusCode, 'GET /api/library/audiobooks/$identity/delay');
-    final String body = res.text;
-    final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
-    return (
-      delayMs: (json['delayMs'] as num?)?.toInt() ?? 0,
-      updatedAtMs: (json['delayUpdatedAtMs'] as num?)?.toInt() ?? 0,
+    return res.decodeObject(
+      (Map<String, dynamic> json) => (
+        delayMs: (json['delayMs'] as num?)?.toInt() ?? 0,
+        updatedAtMs: (json['delayUpdatedAtMs'] as num?)?.toInt() ?? 0,
+      ),
     );
   }
 

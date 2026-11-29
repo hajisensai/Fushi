@@ -66,7 +66,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -305,7 +305,7 @@ void main() {
     );
   });
 
-  test('老 server（无 libraryService）→ aggregate 404 → client 只推不崩', () async {
+  test('老 server（无 libraryService）→ aggregate 404 → 记对端版本过旧，不推不崩', () async {
     await startServer(withLibraryService: false);
 
     final FushiDatabase localDb = _memDb();
@@ -328,8 +328,14 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    // 老 host GET 返 404 → getRemoteAggregateBody 返 null → push-only；不崩、不产生 error。
+    // 老 host GET 返 404 → getRemoteAggregateBody 返 null：不往不存在的路由上 PUT，记一条
+    // 「对端版本过旧」，不崩、不产生 error。
     await orch.runKinds(report, const <SyncKindId>{SyncKindId.aggregate});
+    expect(
+      report.errors.where((String e) => !e.contains('aggregate')),
+      isEmpty,
+    );
+    expect(report.hasPeerGap(SyncPeerGapDimension.aggregate), isTrue);
 
     // client 本地统计不受影响（无回灌，无崩溃）。
     expect((await localDb.getMiningStatisticsBySource('book')).single.count, 7);

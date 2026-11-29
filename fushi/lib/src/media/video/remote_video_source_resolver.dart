@@ -105,7 +105,7 @@ Future<CloudRemoteVideoClient?> resolveCloudRemoteVideoClient({
   if (!await syncRepo.isCloudSyncEnabled()) return null;
   final SyncBackendType type = await syncRepo.getBackendType();
   if (type == SyncBackendType.fushiServer) return null;
-  final SyncBackend backend = resolveSyncBackend(type);
+  final SyncRemote backend = resolveSyncBackend(type);
   if (!await backend.restoreAuth(syncRepo)) return null;
   return CloudRemoteVideoClient(backend: backend, backendType: type);
 }

@@ -27,6 +27,7 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:path/path.dart' as p;
 
 FushiDatabase _memDb() =>
@@ -54,6 +55,9 @@ class _Rig {
 
   /// 代理看到的每个请求的类别（按到达顺序）。
   final List<String> requests = <String>[];
+
+  /// 非空时，路径等于它的请求一律回 500（模拟 host 这个端点整段坏掉）。
+  String? failPath;
 
   void reset() => requests.clear();
 
@@ -108,6 +112,12 @@ class _Rig {
     proxy.listen((HttpRequest inbound) async {
       final String path = inbound.uri.path;
       requests.add(_category(inbound.method, path));
+      if (failPath != null && path == failPath) {
+        await inbound.drain<void>();
+        inbound.response.statusCode = 500;
+        await inbound.response.close();
+        return;
+      }
       // 老 host 模拟：没有批量进度端点（老 host 把它落进 WebDAV 文件分支回 404）。
       if (legacyHost && path == kBookProgressBatchPath) {
         await inbound.drain<void>();
@@ -363,6 +373,51 @@ void main() {
         stages.indexOf(SyncStageId.bookProgressLive),
         lessThan(stages.indexOf(SyncStageId.videoFilesLive)),
       );
+    } finally {
+      await local.close();
+      await rig.stop();
+    }
+  });
+
+  // 审查发现 2：阶段体不再自己接住「整段失败」再 return。此前合集 / 标签 / 关联这些
+  // live 阶段把 host 报错吞成一条 report.errors 后正常返回，执行器看到的是「跑完了、
+  // 有条目失败」（partial），冷却戳照写——整个维度没同步，却要等过冷却窗才重试。
+  test('live 阶段整段失败（host 5xx）→ 记成没跑完、不写冷却戳；恢复后补跑并写戳', () async {
+    final _Rig rig = await _Rig.start();
+    final FushiDatabase local = _memDb();
+    try {
+      await _seedLibrary(rig, local, 2);
+      final InterconnectSyncBackend backend = await rig.client(local);
+      final SyncRepository repo = SyncRepository(local);
+      final SyncChannelScope scope = SyncChannelScope.forBackendType(
+        SyncBackendType.fushiServer,
+      );
+      final String tagsPath = syncLiveEndpointPath(SyncKindId.tags);
+
+      rig.failPath = tagsPath;
+      final SyncRunReport failed = await _orchestrator(
+        local,
+        backend,
+        tmp,
+      ).run();
+      expect(
+        failed.errors.where((String e) => e.startsWith('tags live sync')),
+        hasLength(1),
+        reason: '${failed.errors}',
+      );
+      // 只有这一个维度失败，其余阶段照跑（标签之后还有请求）。
+      expect(failed.errors, hasLength(1), reason: '${failed.errors}');
+      final int failedAt = rig.requests.indexWhere(
+        (String r) => r.endsWith(' $tagsPath'),
+      );
+      expect(failedAt, greaterThanOrEqualTo(0));
+      expect(rig.requests.length, greaterThan(failedAt + 1));
+      expect(await repo.getLastSyncMs(scope), isNull, reason: '没跑完的一轮不写冷却戳');
+
+      rig.failPath = null;
+      final SyncRunReport ok = await _orchestrator(local, backend, tmp).run();
+      expect(ok.errors, isEmpty, reason: '${ok.errors}');
+      expect(await repo.getLastSyncMs(scope), isNotNull);
     } finally {
       await local.close();
       await rig.stop();

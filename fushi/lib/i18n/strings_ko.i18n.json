@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "페어링된 기기",
   "sync_password": "비밀번호",
   "sync_peer_book_delete_confirm": "상대 기기에서 \"$name\"을(를) 삭제할까요? 해당 기기의 파일과 읽기 진행률이 영구히 삭제되며, 이 기기에는 사본이 없습니다. 이 작업은 되돌릴 수 없습니다.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "컬렉션",
   "sync_peer_gap_dim_deletion_tombstones": "호스트에서 한 삭제",
   "sync_peer_gap_dim_local_audio": "로컬 오디오 (표시 이름으로만 매칭)",

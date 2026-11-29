@@ -14,28 +14,20 @@ extension _SyncOrchestratorMediaLinks on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    try {
-      final MediaLinkManifest? remote = await backend
-          .getRemoteMediaLinkManifest();
-      if (remote == null) {
-        await _notePeerGapLive(
-          report,
-          backend,
-          SyncPeerGapDimension.mediaLinks,
-        );
-        return;
-      }
-      late final MediaLinkManifest local;
-      // 与本机作为 host 处理对端 POST 的 mergeMediaLinkManifest 持同一把窄锁。
-      await runExclusiveWithSyncStateApply(() async {
-        report.mediaLinksUpdated += await applyMediaLinkManifest(_db, remote);
-        local = await loadLocalMediaLinkManifest(_db);
-      });
-      if (!mediaLinkManifestCovers(remote, local)) {
-        await backend.putRemoteMediaLinkManifest(local);
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'media links live sync', e);
+    final MediaLinkManifest? remote = await backend
+        .getRemoteMediaLinkManifest();
+    if (remote == null) {
+      await _notePeerGapLive(report, backend, SyncPeerGapDimension.mediaLinks);
+      return;
+    }
+    late final MediaLinkManifest local;
+    // 与本机作为 host 处理对端 POST 的 mergeMediaLinkManifest 持同一把窄锁。
+    await runExclusiveWithSyncStateApply(() async {
+      report.mediaLinksUpdated += await applyMediaLinkManifest(_db, remote);
+      local = await loadLocalMediaLinkManifest(_db);
+    });
+    if (!mediaLinkManifestCovers(remote, local)) {
+      await backend.putRemoteMediaLinkManifest(local);
     }
   }
 
@@ -48,63 +40,54 @@ extension _SyncOrchestratorMediaLinks on SyncOrchestrator {
   /// 而不是单文件，是为了两台设备并发写时后写者不覆盖先写者（合集清单踩过的坑）。
   /// 他端文件读不出：跳过并记一条错误，下一轮再读；本端文件读不出：用本机重写。
   Future<void> _syncMediaLinksCloud(SyncRunReport report) async {
-    try {
-      final String ns = await _backend.ensureNamespace(
-        kSyncCollectionsNamespace,
-      );
-      final String ownName = mediaLinksManifestNameFor(deviceId);
-      final List<MediaLinkManifest> peers = <MediaLinkManifest>[];
-      String? ownCanonical;
-      bool ownExists = false;
-      final List<AssetEntry> manifests = <AssetEntry>[
-        for (final AssetEntry e in await _backend.listChildren(ns))
-          if (!e.isFolder && isMediaLinksManifestName(e.name)) e,
-      ];
-      await _retainManifestMirror(
-        SyncOrchestrator._kMediaLinksMirror,
-        manifests,
-      );
-      for (final AssetEntry e in manifests) {
-        final bool isOwn = e.name == ownName;
-        try {
-          final Object? json = await _readManifestJson(
-            SyncOrchestrator._kMediaLinksMirror,
-            e,
-          );
-          if (json == null) {
-            throw const FormatException('unreadable (null decode)');
-          }
-          final MediaLinkManifest m = MediaLinkManifest.fromJson(json);
-          peers.add(m);
-          if (isOwn) {
-            ownExists = true;
-            ownCanonical = m.canonicalJson();
-          }
-        } catch (err) {
-          _noteDimensionError(
-            report,
-            isOwn
-                ? 'own media links manifest "${e.name}" unreadable; '
-                      'republishing from local'
-                : 'peer media links manifest "${e.name}" unreadable; skipped',
-            err,
-          );
+    final String ns = await _backend.ensureNamespace(kSyncCollectionsNamespace);
+    final String ownName = mediaLinksManifestNameFor(deviceId);
+    final List<MediaLinkManifest> peers = <MediaLinkManifest>[];
+    String? ownCanonical;
+    bool ownExists = false;
+    final List<AssetEntry> manifests = <AssetEntry>[
+      for (final AssetEntry e in await _backend.listChildren(ns))
+        if (!e.isFolder && isMediaLinksManifestName(e.name)) e,
+    ];
+    await _retainManifestMirror(SyncOrchestrator._kMediaLinksMirror, manifests);
+    for (final AssetEntry e in manifests) {
+      final bool isOwn = e.name == ownName;
+      try {
+        final Object? json = await _readManifestJson(
+          SyncOrchestrator._kMediaLinksMirror,
+          e,
+        );
+        if (json == null) {
+          throw const FormatException('unreadable (null decode)');
         }
-      }
-      late final MediaLinkManifest local;
-      await runExclusiveWithSyncStateApply(() async {
-        for (final MediaLinkManifest m in peers) {
-          report.mediaLinksUpdated += await applyMediaLinkManifest(_db, m);
+        final MediaLinkManifest m = MediaLinkManifest.fromJson(json);
+        peers.add(m);
+        if (isOwn) {
+          ownExists = true;
+          ownCanonical = m.canonicalJson();
         }
-        local = await loadLocalMediaLinkManifest(_db);
-      });
-      // 没有任何连接且本端从没发布过：不无中生有地建空文件。
-      if (!ownExists && local.links.isEmpty) return;
-      if (local.canonicalJson() != ownCanonical) {
-        await _backend.putJsonAsset(ns, ownName, local.toJson());
+      } catch (err) {
+        _noteDimensionError(
+          report,
+          isOwn
+              ? 'own media links manifest "${e.name}" unreadable; '
+                    'republishing from local'
+              : 'peer media links manifest "${e.name}" unreadable; skipped',
+          err,
+        );
       }
-    } catch (e) {
-      _noteDimensionError(report, 'media links cloud sync', e);
+    }
+    late final MediaLinkManifest local;
+    await runExclusiveWithSyncStateApply(() async {
+      for (final MediaLinkManifest m in peers) {
+        report.mediaLinksUpdated += await applyMediaLinkManifest(_db, m);
+      }
+      local = await loadLocalMediaLinkManifest(_db);
+    });
+    // 没有任何连接且本端从没发布过：不无中生有地建空文件。
+    if (!ownExists && local.links.isEmpty) return;
+    if (local.canonicalJson() != ownCanonical) {
+      await _backend.putJsonAsset(ns, ownName, local.toJson());
     }
   }
 }

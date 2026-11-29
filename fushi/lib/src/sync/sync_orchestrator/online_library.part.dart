@@ -10,31 +10,27 @@ extension _SyncOrchestratorOnlineLibrary on SyncOrchestrator {
     InterconnectSyncBackend backend,
   ) async {
     if (deviceId.isEmpty) return;
-    try {
-      final List<OnlineLibraryManifest>? remote = await backend
-          .getRemoteOnlineLibraryManifests();
-      if (remote == null) {
-        await _notePeerGapLive(
-          report,
-          backend,
-          SyncPeerGapDimension.onlineLibrary,
-        );
-        return;
-      }
-      String? ownCanonical;
-      for (final OnlineLibraryManifest m in remote) {
-        if (m.deviceId == deviceId) ownCanonical = m.canonicalJson();
-      }
-      final OnlineLibraryManifest local = await _applyOnlineLibrary(
+    final List<OnlineLibraryManifest>? remote = await backend
+        .getRemoteOnlineLibraryManifests();
+    if (remote == null) {
+      await _notePeerGapLive(
         report,
-        remote,
+        backend,
+        SyncPeerGapDimension.onlineLibrary,
       );
-      if (ownCanonical == null && local.items.isEmpty) return;
-      if (local.canonicalJson() != ownCanonical) {
-        await backend.putRemoteOnlineLibraryManifest(local);
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'online library live sync', e);
+      return;
+    }
+    String? ownCanonical;
+    for (final OnlineLibraryManifest m in remote) {
+      if (m.deviceId == deviceId) ownCanonical = m.canonicalJson();
+    }
+    final OnlineLibraryManifest local = await _applyOnlineLibrary(
+      report,
+      remote,
+    );
+    if (ownCanonical == null && local.items.isEmpty) return;
+    if (local.canonicalJson() != ownCanonical) {
+      await backend.putRemoteOnlineLibraryManifest(local);
     }
   }
 
@@ -43,61 +39,55 @@ extension _SyncOrchestratorOnlineLibrary on SyncOrchestrator {
   /// 不出：跳过并记一条错误，下一轮再读；本端文件读不出：用本机重写。
   Future<void> _syncOnlineLibraryCloud(SyncRunReport report) async {
     if (deviceId.isEmpty) return;
-    try {
-      final String ns = await _backend.ensureNamespace(
-        kSyncCollectionsNamespace,
-      );
-      final String ownName = onlineLibraryManifestNameFor(deviceId);
-      final List<AssetEntry> manifests = <AssetEntry>[
-        for (final AssetEntry e in await _backend.listChildren(ns))
-          if (!e.isFolder && isOnlineLibraryManifestName(e.name)) e,
-      ];
-      await _retainManifestMirror(
-        SyncOrchestrator._kOnlineLibraryMirror,
-        manifests,
-      );
-      final List<OnlineLibraryManifest> peers = <OnlineLibraryManifest>[];
-      String? ownCanonical;
-      for (final AssetEntry e in manifests) {
-        _checkpoint();
-        final bool isOwn = e.name == ownName;
-        try {
-          final Object? json = await _readManifestJson(
-            SyncOrchestrator._kOnlineLibraryMirror,
-            e,
-          );
-          if (json == null) {
-            throw const FormatException('unreadable (null decode)');
-          }
-          final OnlineLibraryManifest m = OnlineLibraryManifest.fromJson(json);
-          if (isOwn) {
-            ownCanonical = m.canonicalJson();
-          } else {
-            peers.add(m);
-          }
-        } catch (err) {
-          _noteDimensionError(
-            report,
-            isOwn
-                ? 'own online library manifest "${e.name}" unreadable; '
-                      'republishing from local'
-                : 'peer online library manifest "${e.name}" unreadable; '
-                      'skipped',
-            err,
-          );
+    final String ns = await _backend.ensureNamespace(kSyncCollectionsNamespace);
+    final String ownName = onlineLibraryManifestNameFor(deviceId);
+    final List<AssetEntry> manifests = <AssetEntry>[
+      for (final AssetEntry e in await _backend.listChildren(ns))
+        if (!e.isFolder && isOnlineLibraryManifestName(e.name)) e,
+    ];
+    await _retainManifestMirror(
+      SyncOrchestrator._kOnlineLibraryMirror,
+      manifests,
+    );
+    final List<OnlineLibraryManifest> peers = <OnlineLibraryManifest>[];
+    String? ownCanonical;
+    for (final AssetEntry e in manifests) {
+      _checkpoint();
+      final bool isOwn = e.name == ownName;
+      try {
+        final Object? json = await _readManifestJson(
+          SyncOrchestrator._kOnlineLibraryMirror,
+          e,
+        );
+        if (json == null) {
+          throw const FormatException('unreadable (null decode)');
         }
+        final OnlineLibraryManifest m = OnlineLibraryManifest.fromJson(json);
+        if (isOwn) {
+          ownCanonical = m.canonicalJson();
+        } else {
+          peers.add(m);
+        }
+      } catch (err) {
+        _noteDimensionError(
+          report,
+          isOwn
+              ? 'own online library manifest "${e.name}" unreadable; '
+                    'republishing from local'
+              : 'peer online library manifest "${e.name}" unreadable; '
+                    'skipped',
+          err,
+        );
       }
-      final OnlineLibraryManifest local = await _applyOnlineLibrary(
-        report,
-        peers,
-      );
-      // 没有任何在线条目且本端从没发布过：不无中生有地建空文件。
-      if (ownCanonical == null && local.items.isEmpty) return;
-      if (local.canonicalJson() != ownCanonical) {
-        await _backend.putJsonAsset(ns, ownName, local.toJson());
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'online library cloud sync', e);
+    }
+    final OnlineLibraryManifest local = await _applyOnlineLibrary(
+      report,
+      peers,
+    );
+    // 没有任何在线条目且本端从没发布过：不无中生有地建空文件。
+    if (ownCanonical == null && local.items.isEmpty) return;
+    if (local.canonicalJson() != ownCanonical) {
+      await _backend.putJsonAsset(ns, ownName, local.toJson());
     }
   }
 

@@ -597,7 +597,7 @@ Set<SyncKindId> get kSweepSyncKinds => <SyncKindId>{
 };
 
 /// [id] 在 host 上的专属端点路径。host 的路由分派、app 的互联 client、`fushi_server sync`
-/// 都从这里取，不各写一份字面量（`sync_live_endpoint_path_guard_test.dart`）。没有专属
+/// 都从这里取，不各写一份字面量（`sync_remote_channel_guard_test.dart`）。没有专属
 /// 端点的种类调它是程序错误。
 String syncLiveEndpointPath(SyncKindId id) => syncKindOf(id).liveEndpoint!.path;
 

@@ -288,12 +288,12 @@ Future<T> runExclusiveWithSync<T>(Future<T> Function() body) =>
     syncResourceLocks.withResources(_exclusiveSyncResources(), body);
 
 /// Fired after an auto-sync run produced a [SyncRunReport], carrying the
-/// already-resolved+authenticated [SyncBackend] so the caller can drive a
+/// already-resolved+authenticated [SyncRemote] so the caller can drive a
 /// conflict-resolution dialog without re-resolving/re-authing. Only invoked when
 /// the run actually reached a report (auth ok, sync ran); skipped/aborted runs
 /// never call it.
 typedef SyncReportCallback =
-    void Function(SyncRunReport report, SyncBackend backend);
+    void Function(SyncRunReport report, SyncRemote backend);
 
 /// Fired after a full sync run mutates the local library. The sync layer stays
 /// UI-agnostic; AppModel uses this hook to refresh caches and visible shelves.
@@ -301,7 +301,7 @@ typedef SyncPostRunCallback = Future<void> Function(SyncRunReport report);
 
 /// 一条同步通道**完整同步成功**之后，在同一把同步互斥锁里、用同一个已认证后端
 /// 追加跑的步骤（复习模块的 SRS 同步，见 `srs_sync_scheduler.dart`）。
-typedef SyncChannelPostRunHook = Future<void> Function(SyncBackend backend);
+typedef SyncChannelPostRunHook = Future<void> Function(SyncRemote backend);
 
 /// 当前装着的通道后置步骤。**null = 不跑任何东西**：复习模块关着时 SRS 不装它，
 /// 常规同步与没有复习模块时逐字节一致。步骤自己抛的异常只记日志，不影响这条
@@ -324,7 +324,7 @@ SyncChannelPostRunHook? syncChannelPostRunHook;
 /// 复习同步要据此区分「经互联 host 的那一路没同步成」（BUG-5603）。
 Future<({int ran, List<Object> errors})> runOnAuthenticatedSyncChannels({
   required FushiDatabase db,
-  required Future<void> Function(SyncBackend backend) body,
+  required Future<void> Function(SyncRemote backend) body,
   bool Function(SyncChannel channel)? where,
   void Function(SyncChannel channel, Object error)? onChannelError,
 }) => runExclusiveWithSync(() async {
@@ -334,7 +334,7 @@ Future<({int ran, List<Object> errors})> runOnAuthenticatedSyncChannels({
   for (final SyncChannel channel in await enabledSyncChannelBackends(repo)) {
     if (where != null && !where(channel)) continue;
     try {
-      final SyncBackend backend = channel.backend;
+      final SyncRemote backend = channel.backend;
       await backend.restoreAuth(repo);
       if (!await backend.isAuthenticated) continue;
       await body(backend);
@@ -382,7 +382,7 @@ void logSyncReportErrors(SyncRunReport report) {
 /// 推导，没有第二份「是不是互联」的存值。
 class SyncChannel {
   const SyncChannel(this.backend, {required this.type});
-  final SyncBackend backend;
+  final SyncRemote backend;
 
   /// 远端按同步语义的分型（互联 host / 文件箱）。
   SyncRemoteChannel get remote => SyncRemoteChannel.of(backend);
@@ -448,14 +448,14 @@ Future<List<SyncChannel>> enabledSyncChannelBackends(
   // 对称）。关掉只是不列出，后端选择与凭据都不动，重新打开即接着用。
   if (await repo.isCloudSyncEnabled()) {
     final SyncBackendType cloudType = await repo.getBackendType();
-    final SyncBackend cloud = resolveSyncBackend(cloudType);
+    final SyncRemote cloud = resolveSyncBackend(cloudType);
     // 备份后端被选成互联时只剩这一条通道，[SyncChannel.isInterconnect] 随 type 为真：
     // 分资产开关跟着读互联专属的上传开关——否则用户在互联页看到的四个上传开关会被静默
     // 忽略、改由云备份开关决定。
     channels.add(SyncChannel(cloud, type: cloudType));
   }
   if (await repo.isInterconnectEnabled()) {
-    final SyncBackend interconnect = resolveSyncBackend(
+    final SyncRemote interconnect = resolveSyncBackend(
       SyncBackendType.fushiServer,
     );
     if (!channels.any((SyncChannel c) => identical(c.backend, interconnect))) {
@@ -618,7 +618,7 @@ Future<SyncRunReport?> _runSyncChannelInner({
   required void Function(SyncFailure failure) onError,
   required SyncCancellation cancellation,
 }) async {
-  final SyncBackend backend = channel.backend;
+  final SyncRemote backend = channel.backend;
   await backend.restoreAuth(repo);
   if (!await backend.isAuthenticated) return null;
   // BUG-988：互联通道读互联专属上传开关，云备份通道读原共享开关（两通道互不牵连）。
@@ -1033,7 +1033,7 @@ enum ManualSyncOutcome {
 /// 通道却被云后端错误地 apply（option B 双通道）。
 class ManualSyncChannelReport {
   const ManualSyncChannelReport(this.backend, this.report);
-  final SyncBackend backend;
+  final SyncRemote backend;
   final SyncRunReport report;
 }
 
@@ -1423,7 +1423,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
   required SyncCancellation cancellation,
 }) async {
   try {
-    final SyncBackend backend = channel.backend;
+    final SyncRemote backend = channel.backend;
     await backend.restoreAuth(repo);
     if (!await backend.isAuthenticated) return null;
     final SyncOrchestrator orchestrator = SyncOrchestrator(
@@ -1693,7 +1693,7 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
             task,
             channel,
             () async {
-              final SyncBackend backend = channel.backend;
+              final SyncRemote backend = channel.backend;
               await backend.restoreAuth(repo);
               if (!await backend.isAuthenticated) return null;
               final SyncOrchestrator orchestrator = SyncOrchestrator(
@@ -1777,40 +1777,43 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
 Future<SyncConflict?> syncExitedBookOnChannel({
   required FushiDatabase db,
   required SyncRepository repo,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required EpubBookRow book,
 }) async {
-  final InterconnectSyncBackend? host = liveHostOf(backend);
-  if (host != null) {
-    // 章节式互联漫画没有可与 host 对齐的书级进度（BUG-5352），进度按章同步（拍板
-    // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
-    if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
-      await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
-      return null;
-    }
-    if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
-    final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
-      db: db,
-      backend: host,
-    );
-    final BookProgressSyncStep step = await sync.syncOne(
-      book,
-      remote: await sync.remoteProgress(book),
-    );
-    if (step.action != BookProgressSyncAction.conflict) return null;
-    return SyncConflict(
-      assetKey: book.bookKey,
-      dimension: kInterconnectBookProgressDimension,
-      title: book.title,
-      localVersion: step.localUpdatedAtMs,
-      remoteVersion: step.remoteUpdatedAtMs,
-    );
+  final SyncBackend store;
+  switch (SyncRemoteChannel.of(backend)) {
+    case FileStoreChannel(store: final SyncBackend s):
+      store = s;
+    case LiveHostChannel(:final InterconnectSyncBackend host):
+      // 章节式互联漫画没有可与 host 对齐的书级进度（BUG-5352），进度按章同步（拍板
+      // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
+      if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
+        await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
+        return null;
+      }
+      if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
+      final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
+        db: db,
+        backend: host,
+      );
+      final BookProgressSyncStep step = await sync.syncOne(
+        book,
+        remote: await sync.remoteProgress(book),
+      );
+      if (step.action != BookProgressSyncAction.conflict) return null;
+      return SyncConflict(
+        assetKey: book.bookKey,
+        dimension: kInterconnectBookProgressDimension,
+        title: book.title,
+        localVersion: step.localUpdatedAtMs,
+        remoteVersion: step.remoteUpdatedAtMs,
+      );
   }
   final ChannelSyncFlags flags = await resolveChannelSyncFlags(
     repo,
     isInterconnect: false,
   );
-  final SyncBookResult result = await SyncManager(db: db, backend: backend)
+  final SyncBookResult result = await SyncManager(db: db, backend: store)
       .syncBook(
         book: book,
         syncStats: flags.syncStats,
@@ -1820,7 +1823,7 @@ Future<SyncConflict?> syncExitedBookOnChannel({
         syncMangaContent: flags.syncMangaContent,
       );
   // wiO0nN8aiG：对端按书级清单判「哪些书变了」，退出书写的进度要马上让它看见。
-  await publishOwnBookManifestAfterBookSync(db: db, backend: backend);
+  await publishOwnBookManifestAfterBookSync(db: db, backend: store);
   if (result.direction != SyncResult.conflict) return null;
   return SyncConflict(
     assetKey: result.conflictAssetKey!,
@@ -1951,7 +1954,7 @@ Future<_ExitChannelResult> _syncExitedBookChannelOnce({
   required SyncTaskHandle task,
   required SyncReportCallback? onReport,
 }) async {
-  final SyncBackend backend = channel.backend;
+  final SyncRemote backend = channel.backend;
   String title = bookKey;
   // 单本的判定 + 落地很短且必须原子：只在开跑前看一眼取消信号，开跑后不打断。
   if (task.cancellation.isCancelled) return _ExitChannelResult.cancelled;

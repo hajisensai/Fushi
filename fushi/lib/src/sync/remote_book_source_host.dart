@@ -7,6 +7,7 @@ library;
 
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/remote_library_source.dart'
     show kInterconnectRemoteLibrarySourceId;
@@ -44,12 +45,13 @@ Future<String?> remoteBookSourceHost(
   FushiDatabase database,
   RemoteBookClient client,
 ) async {
+  final InterconnectSyncBackend? host = interconnectHostOf(client);
   if (client.remoteLibrarySourceId != kInterconnectRemoteLibrarySourceId ||
-      client is! InterconnectSyncBackend) {
+      host == null) {
     return null;
   }
   final List<FushiClientUrl> urls = await SyncRepository(
     database,
   ).getFushiClientUrls();
-  return describeInterconnectHost(urls, client.resolvedHostBaseUrl).identity;
+  return describeInterconnectHost(urls, host.resolvedHostBaseUrl).identity;
 }
