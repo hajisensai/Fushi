@@ -418,7 +418,26 @@ if (-not [string]::IsNullOrWhiteSpace($ApplicationBinary)) {
     "--use-application-binary=$ApplicationBinary"
   )
 }
-$commandLine = "$FlutterExe $((@($flutterArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' ')"
+# The run loads (and bundles) the prebuilt native libraries: Flutter starts
+# through fushi/tool/ensure_native_libs.dart, which makes them match this
+# source (preparing them when not; exit 69 when it cannot) and runs Flutter
+# under the same hold of this checkout's worktree lock
+# (test_flow/host_native_libs.dart runWithHostNativeLibs). The app's isolated
+# user directories go to Flutter alone (--env): the check and a build keep
+# this user's, where cargo / rustup find their toolchain.
+$isolatedUserDirs = [ordered]@{ APPDATA = $Paths.appData }
+if (-not $KeepUserDirs) {
+  $isolatedUserDirs["LOCALAPPDATA"] = $Paths.localAppData
+  $isolatedUserDirs["TEMP"] = $Paths.temp
+  $isolatedUserDirs["TMP"] = $Paths.temp
+  $isolatedUserDirs["USERPROFILE"] = $Paths.userProfile
+}
+$DartExe = Join-Path (Split-Path -Parent $FlutterExe) "dart.bat"
+if (-not (Test-Path -LiteralPath $DartExe -PathType Leaf)) { $DartExe = "dart" }
+$launch = @($DartExe, (Join-Path $AppRoot "tool\ensure_native_libs.dart")) +
+  @($isolatedUserDirs.GetEnumerator() | ForEach-Object { "--env=$($_.Key)=$($_.Value)" }) +
+  @("--", $FlutterExe)
+$commandLine = (@($launch) + @($flutterArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' '
 $commandLog = Join-Path $EvidenceDir "command.log"
 $runnerInfoPath = Join-Path $EvidenceDir "runner-info.json"
 
@@ -443,31 +462,9 @@ Write-JsonFile ([pscustomobject]@{
   records = @()
 }) $runnerInfoPath
 
-# The run loads (and bundles) the prebuilt native libraries: they must be
-# what this source builds first, prepared under the worktree lock when not
-# (fushi/tool/ensure_native_libs.dart -> test_flow/host_native_libs.dart).
-# Under tool/heavy.dart this is a second, cheap check.
-function Invoke-NativeLibsEnsure {
-  $dart = Join-Path (Split-Path -Parent $FlutterExe) "dart.bat"
-  if (-not (Test-Path -LiteralPath $dart -PathType Leaf)) { $dart = "dart" }
-  Push-Location -LiteralPath $AppRoot
-  try {
-    & $dart (Join-Path $AppRoot "tool\ensure_native_libs.dart") | Out-Host
-    return [int]$LASTEXITCODE
-  } finally {
-    Pop-Location
-  }
-}
-
 $exitCode = 0
 if ($DryRun) {
   Add-Content -LiteralPath $commandLog -Value "[itest] dry run: runner not started"
-} elseif (($nativeExit = Invoke-NativeLibsEnsure) -ne 0) {
-  $exitCode = $nativeExit
-  $nativeMessage = "[itest] blocked: the prebuilt native libraries do not match the source " +
-    "and could not be prepared (ensure_native_libs exit $nativeExit); runner not started."
-  Add-Content -LiteralPath $commandLog -Value $nativeMessage
-  Write-Host $nativeMessage -ForegroundColor Red
 } elseif ($BlockingRunnerProcesses.Count -gt 0) {
   # BUG-2486: even an exact Debug binary may be a user-owned manual session.
   # Refuse the conflicting build instead of guessing ownership and killing it.
@@ -547,12 +544,19 @@ if ($DryRun) {
     }
     $psi.EnvironmentVariables["FUSHI_WEBVIEW2_USER_DATA_FOLDER"] =
       $Paths.webView2Profile
-    $psi.EnvironmentVariables["APPDATA"] = $Paths.appData
-    if (-not $KeepUserDirs) {
-      $psi.EnvironmentVariables["LOCALAPPDATA"] = $Paths.localAppData
-      $psi.EnvironmentVariables["TEMP"] = $Paths.temp
-      $psi.EnvironmentVariables["TMP"] = $Paths.temp
-      $psi.EnvironmentVariables["USERPROFILE"] = $Paths.userProfile
+    # The isolated user directories reach Flutter through ensure_native_libs'
+    # --env (see $launch); the launcher itself keeps this user's (this
+    # process has them redirected above, and ProcessStartInfo copies it).
+    $realUserDirs = @{
+      APPDATA = $oldAppData; LOCALAPPDATA = $oldLocalAppData; TEMP = $oldTemp
+      TMP = $oldTmp; USERPROFILE = $oldUserProfile
+    }
+    foreach ($name in $isolatedUserDirs.Keys) {
+      if ($null -ne $realUserDirs[$name]) {
+        $psi.EnvironmentVariables[$name] = $realUserDirs[$name]
+      } elseif ($psi.EnvironmentVariables.ContainsKey($name)) {
+        [void]$psi.EnvironmentVariables.Remove($name)
+      }
     }
     # Pin pub cache so native-assets build hooks resolve packages from the real
     # (populated) cache instead of the empty isolated LOCALAPPDATA.

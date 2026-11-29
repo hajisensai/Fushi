@@ -145,6 +145,11 @@ class HeavyLease {
   final File? _slotInfo;
   HeavyLeaseGuard? _guard;
 
+  /// Whether this lease holds its checkout's worktree lock (a
+  /// worktree-exclusive need, admitted with a slot): nothing else of the
+  /// checkout runs or swaps its native libraries until [release].
+  bool get holdsWorktreeLock => _worktreeLock != null;
+
   /// What happens when the guard finds the holder lost ([HeavyLeaseLoss])
   /// instead of leaving the process at once: a holder that has more to
   /// clean up than the lease and its own children (a command to kill and
@@ -442,10 +447,14 @@ Future<HeavyLease> acquireHeavyLease({
 /// Under a parent that holds a lease ([kHeavyLeaseEnv]: its worktree lock
 /// already excludes every other run here, and waiting for it from below
 /// would deadlock), on CI and with FUSHI_HEAVY=off, [body] runs without it.
+/// [waitMax] bounds the wait for the lock as it bounds a lease's (null: no
+/// bound): past it, [HeavyLeaseTimeout] (`... gives up: ...`; heavy.dart
+/// exits 75 on it).
 Future<T> withHeavyWorktreeLock<T>(
   String worktreeRoot,
   String label,
   Future<T> Function() body, {
+  Duration? waitMax,
   Map<String, String>? environment,
   void Function(String)? log,
 }) async {
@@ -455,7 +464,7 @@ Future<T> withHeavyWorktreeLock<T>(
     worktreeRoot,
     label,
     Stopwatch()..start(),
-    null,
+    waitMax,
     log ?? (String l) => stderr.writeln(l),
     null,
     state: heavyStateDir(env)..createSync(recursive: true),
@@ -631,7 +640,7 @@ Future<_WorktreeLock> _waitWorktreeLock(
     }
     if (waitMax != null && sw.elapsed > waitMax) {
       throw HeavyLeaseTimeout(
-        'heavy: worktree still busy after '
+        'heavy: $label gives up: worktree still busy after '
         '${sw.elapsed.inMinutes} min (${_worktreeHolderText(info)})',
       );
     }

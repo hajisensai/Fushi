@@ -50,7 +50,9 @@ Commands (cwd anywhere inside the repo):
       the artifact itself, before any test loads it. Nothing is printed for a crate without them.
   host-test-env <platform> --root <dir> [--server]
       `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
-      and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`. Exits 1 when a library is not on disk.
+      and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`; last `FUSHI_HOST_LIBS_BUILT=server|all` (see
+      HOST_LIBS_BUILT_ENV: the caller built every library of that scope from this source, so `host-stale`
+      answers `external`). Exits 1 when a library is not on disk.
   get <crate> <field[.field...]>
       one registry value (strings raw, lists one item per line, everything else JSON).
   paths <crate>
@@ -66,12 +68,13 @@ Commands (cwd anywhere inside the repo):
       / native_libs.sh put under prebuilt/ and stamp.
   host-stale <platform>
       whether the libraries of `host-local-libs <platform>` are what the current source builds. First
-      line `status\t<word>` -- the only part callers read: fresh | prepare | dirty | external | blocked
-      (STATUS_* below; `<CRATE>_LIB` overrides decide `external` / `blocked`, see host_stale). Then one
+      line `status\t<word>` -- the only part callers read: fresh | prepare | dirty | external (STATUS_*
+      below; see host_stale for `FUSHI_HOST_LIBS_BUILT` and `<CRATE>_LIB`). Then one
       `<state>\t<name>\t<library>` line per library that is not vouched for: `missing` (no file), `stale`
       (its stamp does not name `key <crate> --features`, or the file changed after stamping), `dirty`
       (the crate has uncommitted changes; native_libs builds it from the work tree every time),
-      `blocked` / `unvouched` (an override), `external`. Exit 0 whenever a status was printed. The check
+      `override` (a `<CRATE>_LIB` the caller set: not checked, always listed), `external`. Exit 0
+      whenever a status was printed. The check
       every local entry point that loads them runs first (`native_libs.ps1 -Check` / `native_libs.sh
       --check`, fushi/tool/test_flow/host_native_libs.dart).
   stamp-check <tree> <library>...
@@ -467,6 +470,7 @@ def host_test_env(crates: Sequence[Crate], platform: str, server: bool, root: Pa
         env.append((f"{c.env_prefix}_LIB", str(lib)))
         if c.id_audit:
             env.append((f"{c.env_prefix}_ID_AUDIT", "1"))
+    env.append((HOST_LIBS_BUILT_ENV, HOST_LIBS_SCOPE_SERVER if server else HOST_LIBS_SCOPE_ALL))
     return env
 
 
@@ -557,12 +561,16 @@ def stamp_write(lib: str, tree: Optional[str]) -> None:
 STATUS_FRESH = "fresh"  # every library is what the current source builds
 STATUS_PREPARE = "prepare"  # something is missing or stale: run native_libs
 STATUS_DIRTY = "dirty"  # only crates with uncommitted changes remain: native_libs builds them from the work tree
-STATUS_EXTERNAL = "external"  # every host test library comes from <CRATE>_LIB: nothing to check or prepare
-STATUS_BLOCKED = "blocked"  # a <CRATE>_LIB override is stamped for another source; preparing cannot fix it
+STATUS_EXTERNAL = "external"  # the caller built what this run loads (FUSHI_HOST_LIBS_BUILT): nothing to check
 
-
-def _same_file(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+# Written by `host-test-env` (CI's host-test-libs action exports it with the `<CRATE>_LIB`s): the caller
+# built every host test library of the scope from this very source -- `server` (`--server`: what the
+# headless server's tests load) or `all` -- and the run it sets up loads nothing else. A declaration of
+# the caller, not a guess from which variables happen to be set: the server gate exports five of the
+# eight libraries and must not be taken for a stale checkout.
+HOST_LIBS_BUILT_ENV = "FUSHI_HOST_LIBS_BUILT"
+HOST_LIBS_SCOPE_SERVER = "server"
+HOST_LIBS_SCOPE_ALL = "all"
 
 
 def host_stale(
@@ -570,33 +578,43 @@ def host_stale(
 ) -> Tuple[str, List[Tuple[str, str, str]]]:
     """(status, [(state, crate, library)]) for the libraries of `host_local_libs` (see `host-stale`).
 
-    `<CRATE>_LIB` (`host-test-env`, the variable the Dart loaders read first) decides which library a test
-    host loads. When every host test library has one -- CI's host-test-libs builds them from the job's
-    source and exports them all -- the prebuilt directory is not what runs: `external`. A single override
-    elsewhere is checked by its own stamp: stamped for this source, fine; stamped for another, `blocked`
-    (native_libs prepares prebuilt/, never the override); without any stamp it was not prepared by
-    native_libs at all (a hand build, another checkout's library) and there is nothing to compare it
-    with, so it is listed as `unvouched` and does not stop the run -- whoever set the variable chose it.
+    With HOST_LIBS_BUILT_ENV set (by `host-test-env`), every `<CRATE>_LIB` of its scope must be set too,
+    and the answer is `external`: nothing under prebuilt/ is loaded by that run.
+
+    Otherwise a `<CRATE>_LIB` the caller set is the caller's: the test host loads that file instead of
+    the one under prebuilt/, it is not checked, and it is always listed (`override`). It stands in only
+    for the library the test host loads: the crate's prebuilt that `flutter build` packages is checked
+    as always (for a crate whose test host loads the packaged library itself, that is the same file).
     """
-    loaded = {
-        c.name: (f"{c.env_prefix}_LIB", str(root / lib)) for c, _plain, lib in host_test_libs(crates, platform, False)
-    }
-    if loaded and all(env.get(var) for var, _ in loaded.values()):
-        return STATUS_EXTERNAL, [("external", name, env[var]) for name, (var, _) in loaded.items()]
+    built = env.get(HOST_LIBS_BUILT_ENV, "")
+    if built:
+        if built not in (HOST_LIBS_SCOPE_SERVER, HOST_LIBS_SCOPE_ALL):
+            raise RegistryError(
+                f"{HOST_LIBS_BUILT_ENV}={built!r}: expected {HOST_LIBS_SCOPE_SERVER!r} or {HOST_LIBS_SCOPE_ALL!r}"
+            )
+        scope = host_test_libs(crates, platform, built == HOST_LIBS_SCOPE_SERVER)
+        unset = [f"{c.env_prefix}_LIB" for c, _plain, _lib in scope if not env.get(f"{c.env_prefix}_LIB")]
+        if unset:
+            raise RegistryError(
+                f"{HOST_LIBS_BUILT_ENV}={built} says the caller built these libraries, but {', '.join(unset)} "
+                "is not set (export all of `host-test-env`, or none of it)"
+            )
+        return STATUS_EXTERNAL, [("external", c.name, env[f"{c.env_prefix}_LIB"]) for c, _plain, _lib in scope]
+    test_libs = {c.name: (f"{c.env_prefix}_LIB", plain, lib) for c, plain, lib in host_test_libs(crates, platform, False)}
     rows: List[Tuple[str, str, str]] = []
     for c, libs in host_local_libs(crates, platform):
+        var, plain, loaded = test_libs.get(c.name, ("", "", ""))
+        override = env.get(var) if var else None
+        todo = list(libs)
+        if override:
+            rows.append(("override", c.name, override))
+            if not (loaded == plain and packaged_prebuilt(c, platform)):
+                todo = [rel for rel in libs if rel != loaded]
+        if not todo:
+            continue
         dirty = is_dirty(root, source_paths(crates, c))
         tree = "" if dirty else crate_key(root, crates, c, with_features=True)
-        var, default = loaded.get(c.name, ("", ""))
-        override = env.get(var) if var else None
-        if override and not _same_file(override, default):
-            if stamp_holds(override, tree):
-                continue
-            # With uncommitted changes no stamp can vouch for it either way.
-            stamped = not dirty and os.path.isfile(stamp_path(override))
-            rows.append(("blocked" if stamped else "unvouched", c.name, override))
-            continue
-        for rel in libs:
+        for rel in todo:
             lib = str(root / rel)
             if not os.path.isfile(lib):
                 rows.append(("missing", c.name, rel))
@@ -605,9 +623,7 @@ def host_stale(
             elif not stamp_holds(lib, tree):
                 rows.append(("stale", c.name, rel))
     states = {state for state, _, _ in rows}
-    if "blocked" in states:
-        status = STATUS_BLOCKED
-    elif states & {"missing", "stale"}:
+    if states & {"missing", "stale"}:
         status = STATUS_PREPARE
     elif "dirty" in states:
         status = STATUS_DIRTY

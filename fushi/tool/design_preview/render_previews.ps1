@@ -12,11 +12,10 @@ Write-Host "==> 渲染效果图到 $Out"
 $env:FUSHI_DESIGN_PREVIEW_OUT = $Out
 Push-Location $appDir
 try {
-  # flutter test loads the prebuilt native libraries: make them match the source first.
-  dart tool/ensure_native_libs.dart
-  if ($LASTEXITCODE -ne 0) { throw "原生库与源码对不上且备不了（ensure_native_libs 退出码 $LASTEXITCODE）" }
-  flutter test --no-pub test/design_preview/redesign_preview_test.dart
-  if ($LASTEXITCODE -ne 0) { throw "flutter test 失败（退出码 $LASTEXITCODE）" }
+  # flutter test loads the prebuilt native libraries: ensure_native_libs makes them match the source and
+  # runs the test under the same worktree lock (69: they could not be prepared).
+  dart tool/ensure_native_libs.dart -- flutter test --no-pub test/design_preview/redesign_preview_test.dart
+  if ($LASTEXITCODE -ne 0) { throw "flutter test 失败（退出码 $LASTEXITCODE；69 = 原生库与源码对不上且备不了）" }
 } finally {
   Pop-Location
   Remove-Item Env:FUSHI_DESIGN_PREVIEW_OUT

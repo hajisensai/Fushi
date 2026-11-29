@@ -11,10 +11,12 @@
 #                                         3) otherwise build with the registry's build.<platform> script
 #                                            (with `build-env`: test features, id_audit variant) and stamp.
 #                                         A crate with uncommitted changes is built from the work tree and
-#                                         left unstamped (no stamp can name that source).
+#                                         left unstamped (no stamp can name that source). Outside a git work
+#                                         tree (a source copy: the Docker volume of tool/linux/*_in_docker.sh)
+#                                         there is no source key at all: every crate is built, unstamped.
 #   bash tool/native_libs.sh --check    only check (tool/native_crates.py `host-stale`): a `status\t<word>`
-#                                         line (fresh / prepare / dirty / external / blocked) and one line per
-#                                         library that does not match. What every local entry point that loads
+#                                         line (fresh / prepare / dirty / external) and one line per library
+#                                         that does not match (a `<CRATE>_LIB` the caller set: `override`). What every local entry point that loads
 #                                         the libraries runs first (fushi/tool/test_flow/host_native_libs.dart).
 #   bash tool/native_libs.sh --release  release build (tool/linux/build_bundle.sh through tool/bootstrap.sh
 #                                         with FUSHI_RELEASE_NATIVE=1): builds `list --host-build <platform>`
@@ -113,6 +115,20 @@ copy_from_sibling() {
   done < <(nc stamp-check "$tree" "${candidates[@]}" || true)
   return 1
 }
+
+# No git work tree, no source key (`key` reads `git ls-tree HEAD`): nothing can be skipped, copied or
+# stamped. Any stamp left from before no longer names this source either.
+if ! git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "not a git work tree: building every native library from this source (unstamped)"
+  for crate in $(nc list --host-local "$platform"); do
+    build_crate "$crate"
+    for rel in $(crate_libs "$crate"); do
+      [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
+      nc stamp-write "$rel"
+    done
+  done
+  exit 0
+fi
 
 for crate in $(nc list --host-local "$platform"); do
   libs="$(crate_libs "$crate")"

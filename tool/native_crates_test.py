@@ -53,9 +53,13 @@ _spec.loader.exec_module(native_crates)
 
 
 def clean_env(**extra: str) -> Dict[str, str]:
-    """This process's environment without any `<CRATE>_LIB` override (CI exports them: `host-stale` would
-    answer `external` for every fixture), plus `extra`."""
-    env = {k: v for k, v in os.environ.items() if not (k.startswith("FUSHI_") and k.endswith("_LIB"))}
+    """This process's environment without what `host-test-env` exports (CI does: `host-stale` would answer
+    `external` for every fixture), plus `extra`."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not (k.startswith("FUSHI_") and k.endswith("_LIB")) and k != "FUSHI_HOST_LIBS_BUILT"
+    }
     env.update(extra)
     return env
 
@@ -429,11 +433,12 @@ class RegistryRulesTest(FixtureTest):
                 f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}",
                 f"FUSHI_B_LIB={self.tmp / 'native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so'}",
                 "FUSHI_B_ID_AUDIT=1",
+                "FUSHI_HOST_LIBS_BUILT=all",
             ],
         )
         self.assertEqual(
             self.tool("host-test-env", "linux", "--server", "--root", str(self.tmp)).stdout.decode().splitlines(),
-            [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}"],
+            [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}", "FUSHI_HOST_LIBS_BUILT=server"],
         )
 
     def test_host_test_checks_cover_every_feature_of_every_library(self) -> None:
@@ -552,7 +557,7 @@ class RegistryRulesTest(FixtureTest):
             line.split("=", 1)[0]
             for line in self.tool("host-test-env", "linux", "--root", str(self.tmp)).stdout.decode().splitlines()
         ]
-        self.assertEqual(names, ["FUSHI_A_LIB", "FUSHI_BEE_LIB", "FUSHI_BEE_ID_AUDIT"])
+        self.assertEqual(names, ["FUSHI_A_LIB", "FUSHI_BEE_LIB", "FUSHI_BEE_ID_AUDIT", "FUSHI_HOST_LIBS_BUILT"])
         for bad, message in (("fushi_bee", "must be an upper-case variable prefix"), ("FUSHI_B", "repeats the default")):
             self.registry["crates"][1]["env_prefix"] = bad
             self.write_registry()
@@ -1008,34 +1013,66 @@ class HostStaleTest(FixtureTest):
         self.write("native/fushi_b/src/new.rs", "// untracked source\n")
         self.assertTrue(native_crates.is_dirty(self.tmp, ["native/fushi_b"]))
 
-    def test_every_lib_overridden_is_external(self) -> None:
-        # CI's host-test-libs builds every host test library from the job's source and exports
-        # `<CRATE>_LIB` for each (host-test-env): the prebuilt directory is not what runs.
-        proc = self.stale(FUSHI_A_LIB="/ci/libfushi_a.so", FUSHI_B_LIB="/ci/libfushi_b.so")
+    def test_libraries_the_caller_built_are_external(self) -> None:
+        # CI's host-test-libs builds the host test libraries of its scope from the job's source and exports
+        # host-test-env: every `<CRATE>_LIB` of the scope and FUSHI_HOST_LIBS_BUILT=<scope>.
+        built = {"FUSHI_A_LIB": "/ci/libfushi_a.so", "FUSHI_B_LIB": "/ci/libfushi_b.so"}
+        proc = self.stale(FUSHI_HOST_LIBS_BUILT="all", **built)
         self.assertEqual(self.status(proc), "external")
-        # One override alone is not CI: the rest is still checked.
-        self.assertEqual(self.status(self.stale(FUSHI_A_LIB="/ci/libfushi_a.so")), "prepare")
+        self.assertEqual(self.states(proc), {"/ci/libfushi_a.so": "external", "/ci/libfushi_b.so": "external"})
+        # The variables alone are no declaration: nothing is guessed from which happen to be set.
+        self.assertEqual(self.status(self.stale(**built)), "prepare")
+        # A declaration without every library of its scope is a broken caller, not a check result.
+        broken = self.tool(
+            "host-stale", self.PLATFORM, check=False, env=clean_env(FUSHI_HOST_LIBS_BUILT="all", FUSHI_A_LIB="/ci/a.so")
+        )
+        self.assertEqual(broken.returncode, 1)
+        self.assertNotIn(b"status\t", broken.stdout)
+        self.assertIn(b"FUSHI_B_LIB", broken.stderr)
+        bogus = self.tool("host-stale", self.PLATFORM, check=False, env=clean_env(FUSHI_HOST_LIBS_BUILT="yes", **built))
+        self.assertEqual(bogus.returncode, 1)
 
-    def test_override_is_checked_by_its_own_stamp(self) -> None:
+    def test_server_gate_scope(self) -> None:
+        # The server gate (server-gate.yml: host-test-libs with server: 'true') builds and exports only the
+        # libraries the headless server loads -- not all of them. It is still `external`: it said so.
+        self.registry["crates"][0]["server"] = True
+        self.write_registry()
+        self.commit("fushi_a goes into the server")
+        env_lines = self.tool("host-test-env", self.PLATFORM, "--server", "--root", "/ci", check=False)
+        # (host-test-env refuses missing files; the variables it would export are these.)
+        self.assertEqual(env_lines.returncode, 1)
+        server_env = {"FUSHI_A_LIB": "/ci/native/fushi_a/prebuilt/linux-x64/libfushi_a.so", "FUSHI_HOST_LIBS_BUILT": "server"}
+        proc = self.stale(**server_env)
+        self.assertEqual(self.status(proc), "external", proc.stdout.decode())
+        self.assertEqual(self.states(proc), {server_env["FUSHI_A_LIB"]: "external"})
+        # Without the declaration the same single variable is an override of one library: the rest is checked.
+        proc = self.stale(FUSHI_A_LIB=server_env["FUSHI_A_LIB"])
+        self.assertEqual(self.status(proc), "prepare")
+
+    def test_override_is_the_callers_and_always_listed(self) -> None:
         self.build_all()
-        other = self.tmp / "elsewhere" / "libfushi_a.so"
+        other = self.tmp / "elsewhere" / "libfushi_b.so"
         other.parent.mkdir()
-        other.write_bytes(b"a hand build")
-        # No stamp: nothing to compare with; listed, not blocking.
-        proc = self.stale(FUSHI_A_LIB=str(other))
+        other.write_bytes(b"a hand build, no stamp")
+        # Not checked, whatever its stamp -- and listed even though everything else is fresh.
+        proc = self.stale(FUSHI_B_LIB=str(other))
         self.assertEqual(self.status(proc), "fresh")
-        self.assertEqual(self.states(proc), {str(other): "unvouched"})
-        # Stamped for this source: fine.
-        self.tool("stamp-write", str(other), self.key("fushi_a", "--features"))
-        self.assertEqual(self.stale(FUSHI_A_LIB=str(other)).stdout.decode().splitlines(), ["status\tfresh"])
-        # Stamped for another source: preparing writes prebuilt/, never the override -- blocked.
-        self.tool("stamp-write", str(other), "another-source")
+        self.assertEqual(self.states(proc), {str(other): "override"})
+        # It stands in for what the test host loads (fushi_b's id_audit variant) and nothing more: the plain
+        # library under prebuilt/ -- what `flutter build` packages -- is checked as always.
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").unlink()
+        self.assertEqual(self.status(self.stale(FUSHI_B_LIB=str(other))), "fresh")
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/libfushi_b.so").unlink()
+        proc = self.stale(FUSHI_B_LIB=str(other))
+        self.assertEqual(self.status(proc), "prepare")
+        self.assertEqual(
+            self.states(proc), {str(other): "override", "native/fushi_b/prebuilt/linux-x64/libfushi_b.so": "missing"}
+        )
+        # fushi_a's test host loads the packaged library itself: overriding it still checks prebuilt/.
+        (self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so").write_bytes(b"changed after stamping")
         proc = self.stale(FUSHI_A_LIB=str(other))
-        self.assertEqual(self.status(proc), "blocked")
-        self.assertEqual(self.states(proc), {str(other): "blocked"})
-        # Pointing at the default library is no override: its stamp is checked as always.
-        default = str(self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so")
-        self.assertEqual(self.status(self.stale(FUSHI_A_LIB=default)), "fresh")
+        self.assertEqual(self.states(proc)["native/fushi_a/prebuilt/linux-x64/libfushi_a.so"], "stale")
+        self.assertEqual(self.states(proc)[str(other)], "override")
 
     def test_stamp_written_by_powershell_is_read_back(self) -> None:
         # The stamps native_libs.ps1 wrote before the rule moved here (and every one already on disk) carry
@@ -1173,6 +1210,18 @@ fi
         self.commit("broken build")
         self.assertNotEqual(self.sh(self.tmp).returncode, 0)
         self.assertEqual(self.check(self.tmp), "prepare")
+
+    def test_outside_a_git_work_tree_everything_is_built_unstamped(self) -> None:
+        # A source copy (the Docker volume of tool/linux/*_in_docker.sh) has no .git and so no source key:
+        # nothing can be skipped or stamped, everything is built.
+        if not (self.tmp / ".git").is_dir():
+            self.skipTest("fixture is not a plain git repo")
+        shutil.rmtree(self.tmp / ".git", onerror=lambda f, path, _: (os.chmod(path, 0o700), f(path)))
+        done = self.sh(self.tmp)
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        self.assertIn(b"not a git work tree", done.stdout)
+        self.assertEqual(self.builds(self.tmp), 2)
+        self.assertFalse((self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so.source").exists())
 
     def test_key_failure_other_than_dirty_fails(self) -> None:
         # `key --require-clean` exits 3 only for uncommitted changes (build from the work tree, unstamped);

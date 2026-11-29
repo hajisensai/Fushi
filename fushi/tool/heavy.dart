@@ -354,12 +354,22 @@ Future<void> main(List<String> args) async {
   // the queue: a build must not hold a memory slot, and the swap itself waits
   // for this checkout's worktree lock. Offloaded runs never get here: the
   // workers build from the snapshot's source.
-  if (checkout != null &&
-      !heavyCommandSkipsHostNativeLibs(command, classified.kind)) {
-    final HostNativeLibsResult native = await ensureHostNativeLibs(
-      repoRoot: checkout,
-      prepare: runHostNativeStreamed,
-    );
+  // The wait for the worktree lock is bounded as the queue is (--wait-max-min).
+  final bool checksNative =
+      checkout != null &&
+      !heavyCommandSkipsHostNativeLibs(command, classified.kind);
+  if (checksNative) {
+    final HostNativeLibsResult native;
+    try {
+      native = await ensureHostNativeLibs(
+        repoRoot: checkout,
+        prepare: runHostNativeStreamed,
+        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+      );
+    } on HeavyLeaseTimeout catch (e) {
+      stderr.writeln(e.message);
+      exit(75);
+    }
     if (!native.ok) {
       stderr.writeln('heavy: ${native.message}');
       exit(69);
@@ -545,6 +555,25 @@ Future<void> main(List<String> args) async {
     record(HeavyRanWhere.here, queuedHere, kHeavyCallerGoneExit);
     stderr.writeln('${const HeavyLeaseCallerGone()}. Not running it.');
     exit(kHeavyCallerGoneExit);
+  }
+
+  // The libraries were made to match before the queue, but another entry
+  // point of this checkout may have swapped them while this run waited. Now
+  // that the lease holds the worktree lock nothing can any more: check once
+  // more (read-only when they match), prepare again or refuse when not.
+  if (checksNative && lease.holdsWorktreeLock) {
+    final HostNativeLibsResult native = await ensureHostNativeLibs(
+      repoRoot: checkout,
+      prepare: runHostNativeStreamed,
+      lock: hostNativeLockHeld,
+    );
+    if (!native.ok) {
+      lease.release();
+      await rival?.close();
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
   }
 
   // An analyze here runs from its slot's fixed junction to this checkout,

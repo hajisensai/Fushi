@@ -1,25 +1,28 @@
 // Before anything on this machine loads the prebuilt native libraries
 // (native/<crate>/prebuilt/<host>/, the `host_test_lib`s and the app's
 // bundled prebuilts of native/crates.json), they must be what the current
-// source builds. Every local entry point that loads them calls
-// [ensureHostNativeLibs] first:
+// source builds. Every local entry point that loads them goes through this
+// file:
 //   * tool/heavy.dart, for every command it runs here except the ones that
 //     cannot load them ([heavyCommandSkipsHostNativeLibs]: analyze, mobile /
-//     web builds);
+//     web builds) -- before the queue, and once more read-only after it holds
+//     the worktree lock;
 //   * tool/pre_push_check.dart, before the gates that run Flutter / Dart
 //     tests (pre_push_gate_plan.dart loadsHostNativeLibs);
 //   * tool/flutter_test_failures.dart and tool/comprehensive_test_runner.dart;
 //   * dist_test's local worker (dist_workers.dart), before it takes tests;
 //   * scripts that start `flutter test|drive|run` themselves, through
-//     tool/ensure_native_libs.dart (run_windows_itest.ps1, the design preview
-//     renderers, the melos test / dev scripts).
+//     `dart fushi/tool/ensure_native_libs.dart -- <command>`
+//     ([runWithHostNativeLibs]: the check and the command under one worktree
+//     lock): run_windows_itest.ps1, the design preview renderers, the melos
+//     test / dev scripts.
 // fushi/test/tools/host_native_libs_entry_guard_test.dart fails when a script
-// starts Flutter without heavy.dart or the check.
+// starts Flutter without heavy.dart or that form.
 // The dist workers elsewhere build their libraries from the snapshot's
 // source (worker_prepare.sh, keyed by the same `key <crate> --features`),
-// and CI builds them from source (.github/actions/host-test-libs) and points
-// the tests at them through every `<CRATE>_LIB` -- the check then answers
-// `external` and nothing is prepared.
+// and CI builds them from source (.github/actions/host-test-libs) and exports
+// `host-test-env`: the `<CRATE>_LIB`s and FUSHI_HOST_LIBS_BUILT=server|all --
+// the check then answers `external` and nothing is prepared.
 //
 // Why (2026-11-30): a change to the SRS kernel (native/fushi_fsrs) reached a
 // branch while this machine's prebuilt fushi_fsrs.dll was days old. The
@@ -44,7 +47,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'heavy_budget.dart' show HeavyKind;
+import 'heavy_budget.dart' show HeavyKind, heavyLeaseSkipReason, kHeavyLeaseEnv;
 import 'heavy_lease.dart' show withHeavyWorktreeLock;
 
 /// What `host-stale` (tool/native_crates.py) says, from its `status\t<word>`
@@ -60,13 +63,10 @@ enum HostNativeStatus {
   /// them; preparing builds them from the work tree.
   dirty,
 
-  /// Every host test library comes from `<CRATE>_LIB` (CI's host-test-libs
-  /// built them from this source): nothing to check or prepare.
+  /// The caller built what this run loads from this source and said so
+  /// (`host-test-env`'s FUSHI_HOST_LIBS_BUILT, with every `<CRATE>_LIB` of
+  /// its scope): nothing to check or prepare.
   external,
-
-  /// A `<CRATE>_LIB` override points at a library stamped for another
-  /// source; preparing does not write there, so nothing can fix it here.
-  blocked,
 }
 
 /// The status of a `host-stale` run's [output], or null when it has none
@@ -82,6 +82,14 @@ HostNativeStatus? parseHostNativeStatus(String output) {
   return null;
 }
 
+/// The `override` rows of a `host-stale` [output]: `<crate>\t<library>` for
+/// every `<CRATE>_LIB` the caller set. Not checked -- the caller's choice --
+/// but always shown, whatever the status.
+List<String> hostNativeOverrides(String output) => <String>[
+  for (final String line in const LineSplitter().convert(output))
+    if (line.startsWith('override\t')) line.substring('override\t'.length),
+];
+
 /// The outcome of one script run.
 typedef HostNativeStep = ({int exitCode, String output});
 
@@ -93,6 +101,12 @@ typedef HostNativeLock =
     Future<HostNativeLibsResult> Function(
       Future<HostNativeLibsResult> Function() body,
     );
+
+/// The [HostNativeLock] of a caller that already holds the worktree lock
+/// (heavy.dart once admitted, [runWithHostNativeLibs]): runs the body as is.
+Future<HostNativeLibsResult> hostNativeLockHeld(
+  Future<HostNativeLibsResult> Function() body,
+) => body();
 
 /// The script command line: the check (`-Check` / `--check`) or the
 /// preparation. Windows runs tool/native_libs.ps1, Linux / macOS
@@ -122,8 +136,8 @@ class HostNativeLibsResult {
   });
 
   /// The libraries are what the source builds (or are being built from the
-  /// work tree of a crate with uncommitted changes, or are the caller's
-  /// `<CRATE>_LIB` overrides): loading them is sound.
+  /// work tree of a crate with uncommitted changes, or come from the
+  /// caller): loading them is sound.
   final bool ok;
 
   /// The preparation ran.
@@ -137,15 +151,21 @@ class HostNativeLibsResult {
 /// they do not match the source. [check] runs the check command line,
 /// [prepare] the preparation (separate so a caller can stream / watch the
 /// long one), [lock] holds the worktree lock around re-check + prepare +
-/// re-check (by default [withHeavyWorktreeLock]).
+/// re-check (by default [withHeavyWorktreeLock], waiting at most [waitMax]:
+/// past it [HeavyLeaseTimeout] propagates; [hostNativeLockHeld] for a
+/// caller that holds it already). Every `<CRATE>_LIB` override is written to
+/// [log] (default stderr), fresh or not.
 Future<HostNativeLibsResult> ensureHostNativeLibs({
   required String repoRoot,
   bool? isWindows,
   HostNativeRunner check = runHostNativeCaptured,
   HostNativeRunner prepare = runHostNativeCaptured,
   HostNativeLock? lock,
+  Duration? waitMax,
+  void Function(String line)? log,
 }) async {
   final bool windows = isWindows ?? Platform.isWindows;
+  final void Function(String) say = log ?? (String l) => stderr.writeln(l);
   final List<String> checkArgv = hostNativeLibsCommand(
     repoRoot,
     check: true,
@@ -174,13 +194,6 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
           'not loading native libraries nothing vouches for:\n'
           '${step.output.trim()}',
     ),
-    HostNativeStatus.blocked => HostNativeLibsResult(
-      ok: false,
-      prepared: prepared,
-      message:
-          'a <CRATE>_LIB override points at a library built from another '
-          'source; unset it or rebuild that library:\n${step.output.trim()}',
-    ),
     HostNativeStatus.fresh => HostNativeLibsResult(
       ok: true,
       prepared: prepared,
@@ -191,12 +204,22 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
     HostNativeStatus.external => HostNativeLibsResult(
       ok: true,
       prepared: prepared,
-      message: 'native libraries come from <CRATE>_LIB (built by the caller)',
+      message:
+          'native libraries come from <CRATE>_LIB (built by the caller from '
+          'this source, FUSHI_HOST_LIBS_BUILT)',
     ),
     HostNativeStatus.prepare || HostNativeStatus.dirty => null,
   };
 
   final HostNativeStep first = await check(checkArgv);
+  final List<String> overrides = hostNativeOverrides(first.output);
+  if (overrides.isNotEmpty) {
+    say(
+      'native libraries: <CRATE>_LIB overrides, loaded instead of prebuilt/ '
+      'and not checked (the caller\'s choice):\n'
+      '${overrides.map((String o) => '  $o').join('\n')}',
+    );
+  }
   final HostNativeLibsResult? early = settled(
     parseHostNativeStatus(first.output),
     first,
@@ -249,8 +272,102 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
   }
 
   return (lock ??
-      (Future<HostNativeLibsResult> Function() body) =>
-          withHeavyWorktreeLock(repoRoot, 'native libraries', body))(locked);
+      (Future<HostNativeLibsResult> Function() body) => withHeavyWorktreeLock(
+        repoRoot,
+        'native libraries',
+        body,
+        waitMax: waitMax,
+      ))(locked);
+}
+
+/// Starts [command] (argv[0] the executable) and returns its exit code; the
+/// child inherits this process's stdio and gets [environment] on top.
+typedef HostNativeCommandRunner =
+    Future<int> Function(List<String> command, Map<String, String> environment);
+
+/// Runs [command] with the host native libraries made to match the source
+/// first, the check and the command under one hold of this checkout's
+/// worktree lock: no preparation of another entry point swaps a library
+/// while the command has it loaded, and nothing changes them between the
+/// check and the start. What `dart fushi/tool/ensure_native_libs.dart --
+/// <command>` does for scripts that start Flutter themselves. Returns the
+/// command's exit code, or 69 when the libraries cannot be made to match
+/// (the reason on [log]); [HeavyLeaseTimeout] propagates past [waitMax].
+///
+/// The command runs with the lease variable set ([kHeavyLeaseEnv]): a
+/// heavy.dart it starts must not wait for the lock its parent holds. Its
+/// [commandEnvironment] applies to it alone: the check and the preparation
+/// run in this process's environment (an isolated USERPROFILE / TEMP meant
+/// for the app under test would hide cargo's toolchain from a build).
+Future<int> runWithHostNativeLibs({
+  required String repoRoot,
+  required List<String> command,
+  Map<String, String> commandEnvironment = const <String, String>{},
+  Duration? waitMax,
+  Map<String, String>? environment,
+  HostNativeRunner check = runHostNativeCaptured,
+  HostNativeRunner prepare = runHostNativeStreamed,
+  HostNativeCommandRunner run = runHostNativeCommand,
+  HostNativeLock? lock,
+  void Function(String line)? log,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final void Function(String) say = log ?? (String l) => stderr.writeln(l);
+  // Whether this process takes the lock itself (not on CI / FUSHI_HEAVY=off /
+  // under a holder, where withHeavyWorktreeLock runs the body as is).
+  final bool holds = lock != null || heavyLeaseSkipReason(env) == null;
+  int code = 0;
+  final HostNativeLibsResult r =
+      await (lock ??
+          (Future<HostNativeLibsResult> Function() body) =>
+              withHeavyWorktreeLock(
+                repoRoot,
+                'native libraries + ${command.first}',
+                body,
+                waitMax: waitMax,
+                environment: env,
+              ))(() async {
+        final HostNativeLibsResult native = await ensureHostNativeLibs(
+          repoRoot: repoRoot,
+          check: check,
+          prepare: prepare,
+          lock: hostNativeLockHeld,
+          log: say,
+        );
+        if (!native.ok) return native;
+        if (native.prepared) say(native.message);
+        code = await run(command, <String, String>{
+          ...commandEnvironment,
+          if (holds) kHeavyLeaseEnv: '$pid',
+        });
+        return native;
+      });
+  if (!r.ok) {
+    say(r.message);
+    return 69;
+  }
+  return code;
+}
+
+/// Starts [command] with inherited stdio (through the shell on Windows, so a
+/// bare `flutter` / `melos` resolves to its .bat) and waits for it.
+Future<int> runHostNativeCommand(
+  List<String> command,
+  Map<String, String> environment,
+) async {
+  try {
+    final Process p = await Process.start(
+      command.first,
+      command.sublist(1),
+      environment: environment,
+      runInShell: Platform.isWindows,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return await p.exitCode;
+  } on ProcessException catch (e) {
+    stderr.writeln('cannot start ${command.first}: ${e.message}');
+    return 127;
+  }
 }
 
 String _tail(String output, {int lines = 30}) {

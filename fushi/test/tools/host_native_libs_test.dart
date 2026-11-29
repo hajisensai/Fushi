@@ -61,6 +61,7 @@ void main() {
             events.add('lock-');
           }
         },
+        log: (String line) => events.add('log: $line'),
       ),
       events: events,
       checkCalls: checkCalls,
@@ -79,11 +80,13 @@ void main() {
         parseHostNativeStatus('status\texternal'),
         HostNativeStatus.external,
       );
-      expect(
-        parseHostNativeStatus('status\tblocked'),
-        HostNativeStatus.blocked,
-      );
       expect(parseHostNativeStatus('status\tdirty'), HostNativeStatus.dirty);
+      expect(
+        hostNativeOverrides(
+          'status\tfresh\noverride\tfushi_fsrs\tD:/x/fushi_fsrs.dll\n$fsrsRow',
+        ),
+        <String>['fushi_fsrs\tD:/x/fushi_fsrs.dll'],
+      );
     });
 
     test('没有 status 行或词不认识：null（核对本身失败）', () {
@@ -169,14 +172,104 @@ void main() {
       expect(r.message, contains('uncommitted'));
     });
 
-    test('<CRATE>_LIB 覆盖指向别的源码编的库（blocked）：不备库、不放行', () async {
+    test('<CRATE>_LIB 覆盖：调用方负责、不核对，但一律打出来（fresh 也打）', () async {
       final h = harness(<HostNativeStep>[
-        step('blocked', 'override\tfushi_fsrs\tD:/elsewhere/fushi_fsrs.dll'),
+        step('fresh', 'override\tfushi_fsrs\tD:/elsewhere/fushi_fsrs.dll'),
       ]);
       final HostNativeLibsResult r = await h.run();
-      expect(r.ok, isFalse);
-      expect(h.events, <String>['check']);
-      expect(r.message, contains('D:/elsewhere/fushi_fsrs.dll'));
+      expect(r.ok, isTrue);
+      expect(h.events, hasLength(2));
+      expect(h.events.first, 'check');
+      expect(h.events.last, startsWith('log: '));
+      expect(
+        h.events.last,
+        contains('fushi_fsrs\tD:/elsewhere/fushi_fsrs.dll'),
+      );
+    });
+  });
+
+  group('runWithHostNativeLibs（ensure_native_libs.dart -- <命令>）', () {
+    /// Runs [command] with fake check / prepare / lock / process; returns the
+    /// exit code and the ordered events.
+    Future<({int code, List<String> events, Map<String, String>? env})> runIt(
+      List<HostNativeStep> checks, {
+      int prepareExit = 0,
+      Map<String, String> commandEnvironment = const <String, String>{},
+    }) async {
+      final List<String> events = <String>[];
+      Map<String, String>? seenEnv;
+      int next = 0;
+      final int code = await runWithHostNativeLibs(
+        repoRoot: repo,
+        command: <String>['flutter', 'test', 'a_test.dart'],
+        commandEnvironment: commandEnvironment,
+        environment: const <String, String>{},
+        check: (List<String> argv) async {
+          events.add('check');
+          return checks[next++];
+        },
+        prepare: (List<String> argv) async {
+          events.add('prepare');
+          return (exitCode: prepareExit, output: 'prepare output');
+        },
+        run: (List<String> command, Map<String, String> env) async {
+          events.add('run ${command.join(' ')}');
+          seenEnv = env;
+          return 3;
+        },
+        lock: (Future<HostNativeLibsResult> Function() body) async {
+          events.add('lock+');
+          try {
+            return await body();
+          } finally {
+            events.add('lock-');
+          }
+        },
+        log: (String line) => events.add('log'),
+      );
+      return (code: code, events: events, env: seenEnv);
+    }
+
+    test('核对与命令在同一把锁里：一致就直接跑，退出码是命令的', () async {
+      final r = await runIt(<HostNativeStep>[fresh]);
+      expect(r.code, 3);
+      expect(r.events, <String>[
+        'lock+',
+        'check',
+        'run flutter test a_test.dart',
+        'lock-',
+      ]);
+      expect(r.env, containsPair('FUSHI_HEAVY_LEASE', isNotEmpty));
+    });
+
+    test('对不上：同一把锁里备库、再核对、再跑（不另拿锁）', () async {
+      final r = await runIt(<HostNativeStep>[stale, stale, fresh]);
+      expect(r.code, 3);
+      expect(r.events, <String>[
+        'lock+',
+        'check',
+        'check',
+        'prepare',
+        'check',
+        'log',
+        'run flutter test a_test.dart',
+        'lock-',
+      ]);
+    });
+
+    test('备不了：不跑命令，退 69', () async {
+      final r = await runIt(<HostNativeStep>[stale, stale], prepareExit: 1);
+      expect(r.code, 69);
+      expect(r.events.where((String e) => e.startsWith('run')), isEmpty);
+      expect(r.events.last, 'log');
+    });
+
+    test('--env 只给命令：核对 / 备库用调用方自己的环境', () async {
+      final r = await runIt(
+        <HostNativeStep>[fresh],
+        commandEnvironment: const <String, String>{'USERPROFILE': r'D:\iso'},
+      );
+      expect(r.env, containsPair('USERPROFILE', r'D:\iso'));
     });
 
     test('核对本身失败（没有 status 行）：不备库、不放行', () async {

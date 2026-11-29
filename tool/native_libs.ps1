@@ -48,8 +48,8 @@
 
 .PARAMETER Check
   只核对、不备库：主机平台要备的每个库是否就是当前源码编出的（tool/native_crates.py `host-stale`，戳记判定的唯一实现）。
-  第一行 `status\t<词>`（fresh / prepare / dirty / external / blocked，调用方只认这个词），之后每个对不上的库一行
-  `<状态>\t<crate>\t<库>`；打出了状态就退出 0。本机加载这些库跑测试的入口先跑它
+  第一行 `status\t<词>`（fresh / prepare / dirty / external，调用方只认这个词），之后每个对不上的库一行
+  `<状态>\t<crate>\t<库>`（调用方设的 `<CRATE>_LIB` 不核对，一律列成 `override`）；打出了状态就退出 0。本机加载这些库跑测试的入口先跑它
   （fushi/tool/test_flow/host_native_libs.dart），对不上再不带参数跑本脚本，备不了就不跑测试。
 
 .PARAMETER PrintKeys

@@ -603,11 +603,19 @@ Future<void> main(List<String> args) async {
   if (scheduled.any(loadsHostNativeLibs)) {
     steps.add(
       await _timed('native libraries', () async {
-        final HostNativeLibsResult native = await ensureHostNativeLibs(
-          repoRoot: root,
-          prepare: runHostNativeStreamed,
-        );
-        return (native.ok, native.message);
+        // The wait for the worktree lock is bounded as a gate's lease is
+        // (--gate-timeout-min); past it the step fails like a lease that was
+        // not admitted.
+        try {
+          final HostNativeLibsResult native = await ensureHostNativeLibs(
+            repoRoot: root,
+            prepare: runHostNativeStreamed,
+            waitMax: gate.waitMax,
+          );
+          return (native.ok, native.message);
+        } on HeavyLeaseTimeout catch (e) {
+          return (false, e.message);
+        }
       }),
     );
     if (!steps.last.ok) return _report(steps);

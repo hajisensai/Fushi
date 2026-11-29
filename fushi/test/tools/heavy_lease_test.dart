@@ -261,6 +261,63 @@ void main() {
     },
   );
 
+  // Swapping the prebuilt native libraries waits for the worktree lock a test
+  // of the checkout holds (host_native_libs.dart), bounded like a lease.
+  test(
+    'withHeavyWorktreeLock waits for a test of the checkout; gives up past waitMax',
+    () async {
+      final String wt = '${tmp.path}/wt';
+      final HeavyLease t = await take(4, kind: HeavyKind.test, worktree: wt);
+      bool ran = false;
+      await expectLater(
+        withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => ran = true,
+          waitMax: const Duration(seconds: 1),
+          environment: env(4),
+          log: (_) {},
+        ),
+        throwsA(
+          isA<HeavyLeaseTimeout>().having(
+            (HeavyLeaseTimeout e) => e.message,
+            'message',
+            allOf(
+              contains('native libraries gives up'),
+              contains('worktree still busy'),
+            ),
+          ),
+        ),
+      );
+      expect(ran, isFalse);
+      t.release();
+      expect(
+        await withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => 'swapped',
+          waitMax: const Duration(seconds: 1),
+          environment: env(4),
+          log: (_) {},
+        ),
+        'swapped',
+      );
+      // While it holds the lock, a test of the checkout waits.
+      await withHeavyWorktreeLock(
+        wt,
+        'native libraries',
+        () async {
+          await expectLater(
+            take(4, kind: HeavyKind.test, worktree: wt),
+            throwsA(isA<HeavyLeaseTimeout>()),
+          );
+        },
+        environment: env(4),
+        log: (_) {},
+      );
+    },
+  );
+
   // Queue, never give up (2026-10-03, owner's call): without a wait limit a
   // waiter stays queued however long the machine is busy.
   test('without a wait limit a waiter queues until a slot frees', () async {
