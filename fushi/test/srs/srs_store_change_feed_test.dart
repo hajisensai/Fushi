@@ -19,6 +19,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 
+import '../helpers/source_guard.dart';
 import 'srs_test_support.dart';
 
 /// 只会发事件的库。
@@ -217,13 +218,13 @@ void main() {
       'lib',
     ).listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
-      final List<String> lines = e.readAsLinesSync();
+      final List<String> lines = maskComments(
+        e.readAsStringSync().replaceAll('\r\n', '\n'),
+      ).split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i];
-        final String code = line.trimLeft();
-        if (code.startsWith('//')) continue;
-        if (code.startsWith('void debugEmit(')) continue;
-        if (manual.hasMatch(line.split('//').first)) {
+        if (line.trimLeft().startsWith('void debugEmit(')) continue;
+        if (manual.hasMatch(line)) {
           hits.add('${e.path}:${i + 1}: ${line.trim()}');
         }
       }

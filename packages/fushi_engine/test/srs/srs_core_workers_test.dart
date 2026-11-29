@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:io' show sleep;
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
-import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:test/test.dart';
