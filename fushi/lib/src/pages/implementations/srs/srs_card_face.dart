@@ -52,6 +52,7 @@ import 'package:fushi/src/srs/srs_card_autoplay.dart'
 import 'package:fushi/src/srs/srs_card_design_skin.dart';
 import 'package:fushi/src/srs/srs_card_dict_style.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
+import 'package:fushi/src/srs/srs_card_custom_scheme_range.dart';
 import 'package:fushi/src/srs/srs_card_media_range.dart';
 import 'package:fushi/src/srs/srs_card_remote_audio.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
@@ -1922,8 +1923,8 @@ ValueChanged<SelectedContent?>? srsCardSelectionReporter(SrsCardFace face) {
 /// MIME 按请求名判断（内容名与原名扩展名相同）。
 ///
 /// [range]：请求的 `Range` 头（BUG-5628，[srsReadMediaRange]）。有就按范围答 `206` / `416`，
-/// 没有答 `200` 整份；两种都带 `Accept-Ranges: bytes`，音视频才能拖进度条。拿不到请求头 / 回不了
-/// 状态码的平台（自定义 scheme）传 null。
+/// 没有答 `200` 整份；两种都带 `Accept-Ranges: bytes`，音视频才能拖进度条。回不了状态码的平台
+/// （iOS / macOS 的自定义 scheme）传 null。
 @visibleForTesting
 Future<WebResourceResponse?> srsCardMediaResponse(
   Uri url,
@@ -2438,20 +2439,24 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     );
   }
 
-  /// iOS / macOS / Linux 的自定义 scheme：插件的 [CustomSchemeResponse] 只有字节与类型，
-  /// 没有状态码与响应头（iOS / macOS 回的是不带状态的 `URLResponse`，Linux 走
-  /// `webkit_uri_scheme_request_finish`），答不了 `206`，所以不看 `Range`、整份答——WebKit 的
-  /// 媒体栈拿到整份资源后在内存里跳播（BUG-5628）。
+  /// iOS / macOS / Linux 的自定义 scheme（BUG-5628）：Linux 的 vendored 插件认状态码与响应头
+  /// （[srsCardCustomSchemeResponse]），按 `Range` 答 `206` / `416`；iOS / macOS 插件的
+  /// [CustomSchemeResponse] 只有字节与类型（回的是不带状态的 `URLResponse`），不看 `Range`、
+  /// 整份答，WebKit 的媒体栈拿到整份资源后在内存里跳播。
   Future<CustomSchemeResponse?> _interceptCustomScheme(
     WebResourceRequest request,
   ) async {
     if (request.url.scheme != kSrsMediaScheme) return null;
-    final WebResourceResponse? r = await _intercept(request.url);
-    if (r == null || r.statusCode != 200) return null;
-    return CustomSchemeResponse(
-      data: r.data ?? Uint8List(0),
-      contentType: r.contentType ?? 'application/octet-stream',
-      contentEncoding: r.contentEncoding ?? 'binary',
+    // Linux 的插件认状态码与响应头（BUG-5628），按请求的 `Range` 答 206 / 416；iOS / macOS 的
+    // 插件只能答 200 整份，不看 Range。
+    final bool carriesHttpStatus = srsCustomSchemeCarriesHttpStatus;
+    final WebResourceResponse? r = await _intercept(
+      request.url,
+      range: carriesHttpStatus ? srsRangeHeaderOf(request.headers) : null,
+    );
+    return srsCardCustomSchemeResponse(
+      r,
+      carriesHttpStatus: carriesHttpStatus,
     );
   }
 

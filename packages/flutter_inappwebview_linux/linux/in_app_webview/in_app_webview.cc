@@ -8140,6 +8140,66 @@ void InAppWebView::RegisterCustomSchemes() {
   }
 }
 
+// Finishes a custom-scheme request with a full WebKitURISchemeResponse.
+//
+// Fushi patch (BUG-5628): webkit_uri_scheme_request_finish can only answer
+// "200 + bytes + content type". The app may send an explicit HTTP status,
+// reason phrase and response headers (Dart `LinuxCustomSchemeResponse`, extra
+// keys of the response map, see types/custom_scheme_response.h): card media
+// answers `Range` with 206 + Content-Range, an unsatisfiable range with 416,
+// and replies carry Accept-Ranges so <audio>/<video> can seek. An empty body is
+// valid then (416 / 404). Without those fields the reply is 200, as before.
+// The app's headers are passed through as given; only Content-Type is added
+// when the app did not set one. No CORS header is synthesised: the card shell
+// is itself served from the scheme (fushi-srs://srs.local/), so its media and
+// fetch() loads are same-origin, and <audio>/<video> Range loads are no-cors.
+static void FinishCustomSchemeRequest(WebKitURISchemeRequest* request,
+                                      const CustomSchemeResponse& response) {
+  // Fushi patch (BUG-4108): contentEncoding is the charset; WebKit only sees
+  // it as the media type's `charset=` parameter (utils/content_type.h).
+  const std::string mediaType =
+      contentTypeWithCharset(response.contentType, response.contentEncoding);
+  const gsize length = response.data.size();
+  GInputStream* stream =
+      length > 0 ? g_memory_input_stream_new_from_data(g_memdup2(response.data.data(), length),
+                                                       static_cast<gssize>(length), g_free)
+                 : g_memory_input_stream_new();
+  WebKitURISchemeResponse* schemeResponse =
+      webkit_uri_scheme_response_new(stream, static_cast<gint64>(length));
+  guint status = 200;
+  const char* reason = nullptr;
+  if (response.statusCode.has_value() && response.statusCode.value() >= 100 &&
+      response.statusCode.value() <= 599) {
+    status = static_cast<guint>(response.statusCode.value());
+    // A null reason phrase lets WebKit fill in the standard one for the code.
+    if (response.reasonPhrase.has_value() && !response.reasonPhrase->empty()) {
+      reason = response.reasonPhrase->c_str();
+    }
+  }
+  webkit_uri_scheme_response_set_status(schemeResponse, status, reason);
+  if (!mediaType.empty()) {
+    webkit_uri_scheme_response_set_content_type(schemeResponse, mediaType.c_str());
+  }
+  SoupMessageHeaders* responseHeaders = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+  bool hasContentType = false;
+  if (response.headers.has_value()) {
+    for (const auto& header : response.headers.value()) {
+      if (g_ascii_strcasecmp(header.first.c_str(), "Content-Type") == 0) {
+        hasContentType = true;
+      }
+      soup_message_headers_append(responseHeaders, header.first.c_str(), header.second.c_str());
+    }
+  }
+  if (!hasContentType && !mediaType.empty()) {
+    soup_message_headers_replace(responseHeaders, "Content-Type", mediaType.c_str());
+  }
+  // Takes ownership of responseHeaders (transfer full).
+  webkit_uri_scheme_response_set_http_headers(schemeResponse, responseHeaders);
+  webkit_uri_scheme_request_finish_with_response(request, schemeResponse);
+  g_object_unref(schemeResponse);
+  g_object_unref(stream);
+}
+
 void InAppWebView::OnCustomSchemeRequest(WebKitURISchemeRequest* request, gpointer /*user_data*/) {
   InAppWebView* self = nullptr;
   WebKitWebView* requesting_view = webkit_uri_scheme_request_get_web_view(request);
@@ -8196,26 +8256,13 @@ void InAppWebView::OnCustomSchemeRequest(WebKitURISchemeRequest* request, gpoint
 
   // Set up the nonNullSuccess handler to process the response
   callback->nonNullSuccess = [request](const std::shared_ptr<CustomSchemeResponse>& response) -> bool {
-    if (response == nullptr || response->data.empty()) {
+    if (response == nullptr || (response->data.empty() && !response->hasHttpResponseFields())) {
       // No response provided - finish with error
       g_autoptr(GError) error =
           g_error_new(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Resource not found");
       webkit_uri_scheme_request_finish_error(request, error);
     } else {
-      // Create input stream from response data
-      GInputStream* stream =
-          g_memory_input_stream_new_from_data(g_memdup2(response->data.data(), response->data.size()),
-                                              response->data.size(), g_free);
-
-      // Finish the request with the response data
-      // Fushi patch (BUG-4108): contentEncoding is the charset; WebKit only sees
-      // it as the media type's `charset=` parameter (utils/content_type.h).
-      const std::string mediaType =
-          contentTypeWithCharset(response->contentType, response->contentEncoding);
-      webkit_uri_scheme_request_finish(request, stream, response->data.size(),
-                                       mediaType.c_str());
-
-      g_object_unref(stream);
+      FinishCustomSchemeRequest(request, *response);
     }
     g_object_unref(request);
     return false;  // Don't run defaultBehaviour
