@@ -17,7 +17,9 @@ class ServerPrefs implements PrefStore {
   /// 本连接的偏好缓存（按键订阅、[PrefMirror] 登记在它上面）。
   PrefsCore get core => _core;
 
+  /// 装载偏好（读偏好之前必须先调：没装载就读直接抛）并登记本进程的镜像。
   Future<void> warmUp() async {
+    await _core.load();
     if (!_core.mirrorNames.contains(_statDayBoundaryMirror)) {
       // 统计日界：dateKey 派生的唯一输入是进程级静态。登记成镜像，装载、写入、别的进程
       // 改过之后都自动跟上，不靠某一条命令记得先推一次。
@@ -33,7 +35,6 @@ class ServerPrefs implements PrefStore {
         ),
       );
     }
-    await _core.load();
   }
 
   static const String _statDayBoundaryMirror = 'stats.dayBoundary';

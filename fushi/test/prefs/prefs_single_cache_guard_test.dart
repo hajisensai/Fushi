@@ -1,15 +1,22 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,8 +27,10 @@ import 'package:material_ui/material_ui.dart';
 /// BUG-5073、fiwDIpFep7、TODO-1077 都是这一类）。现在它们是 `PrefsCore` 上的视图，由偏好
 /// 派生的进程状态登记成 `PrefMirror`。本文件钉住这个结构不被写回去：
 ///
-/// * 行为：切一次配置只发一个事件，四个视图与登记的镜像全部跟上；
-/// * 源码：`lib/` 里长不出第二份整表副本、绕开叠加层的读写、手写刷新名单。
+/// * 行为：切一次配置只发一个事件，四个视图与登记的镜像全部跟上（含阅读器的字体目录、
+///   `AppModel` 承载的每一份镜像）；没装载就读直接抛；
+/// * 源码：`lib/` 与各包里长不出第二份整表副本（按**装载路径**钉：整表读入口、视图类里的
+///   Map 字段）、不报告的 `preferences` 直写、绕开叠加层的读写、手写刷新名单。
 ///
 /// Tests run with CWD = `fushi/`.
 Iterable<File> _dartFiles(String root) => Directory(root)
@@ -143,6 +152,166 @@ void main() {
       });
     }
 
+    test('阅读器字体目录不留副本：读过补种的字体表之后换配置，读到与写下的都是新配置的', () async {
+      List<Map<String, dynamic>> font(String name) => <Map<String, dynamic>>[
+        <String, dynamic>{'name': name, 'path': '/fonts/$name.ttf'},
+      ];
+      List<String> names(List<Map<String, dynamic>> fonts) => <String>[
+        for (final Map<String, dynamic> f in fonts) f['name'] as String,
+      ];
+      // 配置 B 的字体行：在另一条连接上照常保存出来。
+      final FushiDatabase other = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(other.close);
+      final ReaderSettings otherReader = ReaderSettings(other);
+      await otherReader.initialise();
+      await otherReader.setCustomFonts(font('B'));
+      final Map<String, String> rowsB = <String, String>{
+        for (final MapEntry<String, String> e
+            in (await other.getAllPrefs()).entries)
+          if (e.key.startsWith('src:reader_fushi:') &&
+              (e.key.contains('font_') || e.key.contains('_fonts')))
+            e.key: e.value,
+      };
+      expect(rowsB, isNotEmpty);
+
+      final PreferencesRepository repo = PreferencesRepository(db);
+      addTearDown(repo.dispose);
+      await repo.loadFromDb();
+      final ReaderSettings live = ReaderSettings(db);
+      await live.initialise();
+      await live.setCustomFonts(font('A'));
+      // 读一次界面 / 词典用途：没有自己的行，按正文字体表补。
+      expect(names(live.dictionaryFonts), <String>['A']);
+      expect(names(live.appUiFonts), <String>['A']);
+
+      await replaceRows(rowsB);
+      await repo.refreshFromDb(PrefsSnapshotCause.profileSwitch);
+
+      expect(names(ReaderSettings(db).customFonts), <String>['B']);
+      expect(names(live.customFonts), <String>['B'], reason: '活着的实例同样是新配置');
+      expect(names(live.dictionaryFonts), <String>['B']);
+
+      // 换完之后保存别的用途：不得把配置 A 的字体目录写进配置 B。
+      await live.setFontsForTarget(FontTarget.videoSubtitle, font('V'));
+      final String catalog = (await db.getPref(
+        'src:reader_fushi:${ReaderSettings.fontCatalogKey}',
+      ))!;
+      expect(catalog.contains('/fonts/A.ttf'), isFalse);
+      expect(catalog.contains('/fonts/B.ttf'), isTrue);
+      expect(names(live.customFonts), <String>['B']);
+      expect(names(live.videoSubtitleFonts), <String>['V']);
+    });
+
+    test('没装载偏好就读：直接抛，不拿默认值冒充用户设置', () async {
+      final FushiDatabase cold = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(cold.close);
+      await cold.customStatement(
+        'INSERT INTO preferences (key, value) VALUES (?, ?)',
+        <Object>['src:reader_fushi:font_size', PrefCodec.encode(28.0)],
+      );
+      final ReaderSettings reader = ReaderSettings(cold);
+      expect(() => reader.fontSize, throwsStateError);
+      expect(
+        () => PreferencesRepository(cold).statDayResetHour,
+        throwsStateError,
+      );
+      // 入口统一等装载。
+      await reader.initialise();
+      expect(reader.fontSize, 28);
+    });
+
+    test('AppModel 承载的镜像：登记表里每一份都按自己的来源重放，派生状态跟着换', () async {
+      final PreferencesRepository repo = PreferencesRepository(db);
+      addTearDown(repo.dispose);
+      await repo.loadFromDb();
+      final ReaderFushiSource source = ReaderFushiSource.instance;
+      final FushiShortcutRegistry registry = FushiShortcutRegistry();
+      final ValueNotifier<bool?> navRail = ValueNotifier<bool?>(null);
+      addTearDown(navRail.dispose);
+      final Map<AppPrefMirror, List<PrefsSnapshotCause?>> replays =
+          <AppPrefMirror, List<PrefsSnapshotCause?>>{};
+
+      // 与 AppModel._prefMirrorApply 同一批推导函数里能离开 AppModel 跑的两份用真的，
+      // 其余只记重放。
+      registerAppPrefMirrors(
+        repo.core,
+        dictionaryPopupProcess: false,
+        applyOf: (AppPrefMirror mirror) => (PrefsSnapshotCause? cause) async {
+          (replays[mirror] ??= <PrefsSnapshotCause?>[]).add(cause);
+          switch (mirror) {
+            case AppPrefMirror.shortcutsRegistry:
+              await loadShortcutRegistry(
+                registry,
+                source,
+                TargetPlatform.windows,
+              );
+            case AppPrefMirror.navRailExpanded:
+              navRail.value = repo.navRailExpanded;
+            default:
+          }
+        },
+      );
+      final List<AppPrefMirror> mine = AppPrefMirror.forProcess(
+        dictionaryPopupProcess: false,
+      );
+      expect(
+        repo.core.mirrorNames,
+        containsAllInOrder(<String>[
+          for (final AppPrefMirror mirror in mine) mirror.mirrorName,
+        ]),
+      );
+
+      // 另一份配置：自定义了快捷键、收起了导航栏。
+      await replaceRows(<String, String>{
+        'src:${source.uniqueKey}:shortcut_bindings_json': jsonEncode(
+          <String, dynamic>{
+            ShortcutAction.videoTogglePlayPause.key: <String, dynamic>{
+              'keyboard': <String>['KeyG'],
+              'gamepad': <String>[],
+              'mouse': <String>[],
+            },
+          },
+        ),
+        'nav_rail_expanded': PrefCodec.encode('collapsed'),
+      });
+      await repo.refreshFromDb(PrefsSnapshotCause.profileSwitch);
+
+      expect(
+        registry.resolveKeyboard(
+          LogicalKeyboardKey.keyG,
+          modifiers: const <ModifierKey>{},
+          scope: ShortcutScope.video,
+        ),
+        ShortcutAction.videoTogglePlayPause,
+        reason: '切配置后快捷键注册表按新配置重载',
+      );
+      expect(navRail.value, isFalse);
+      for (final AppPrefMirror mirror in mine) {
+        expect(
+          replays[mirror] ?? const <PrefsSnapshotCause?>[],
+          mirror.causes.contains(PrefsSnapshotCause.profileSwitch)
+              ? <PrefsSnapshotCause?>[PrefsSnapshotCause.profileSwitch]
+              : isEmpty,
+          reason: mirror.mirrorName,
+        );
+      }
+
+      // 别的进程改过（:popup 热复用）同一条管线。
+      replays.clear();
+      await repo.refreshFromDb(PrefsSnapshotCause.crossProcess);
+      for (final AppPrefMirror mirror in mine) {
+        expect(
+          (replays[mirror] ?? const <PrefsSnapshotCause?>[]).length,
+          mirror.causes.contains(PrefsSnapshotCause.crossProcess) ? 1 : 0,
+          reason: mirror.mirrorName,
+        );
+      }
+    });
+
     test('按键订阅：只在这个键的生效值变了时通知', () async {
       final PreferencesRepository repo = PreferencesRepository(db);
       addTearDown(repo.dispose);
@@ -206,82 +375,137 @@ void main() {
       );
     });
 
-    test('没有第二份偏好整表副本', () {
-      // 把整表读进成员字段当缓存的写法：`Map<String, …> _prefs / _prefCache / _preferences`。
-      final RegExp mirrorField = RegExp(
-        r'Map<String,\s*(dynamic|String|Object\?)>\s+_(prefs|prefCache|preferences)\b',
+    test('视图类里没有可以当偏好副本用的 Map 字段', () {
+      // 五个视图（偏好仓库、主题、媒体源、阅读器设置、服务端）以前各存一份整表副本，字段
+      // 名各不相同（_prefCache / _prefs / _preferences / _cache）。按字段名禁写不住，所以钉
+      // 「这些文件里以 String 为键的私有 Map 字段只有名单上这几个」，名单上的都不是偏好值。
+      final RegExp mapField = RegExp(
+        r'^\s+(?:static\s+|late\s+|final\s+)*Map<String,[^;=()]*?\s(_\w+)\s*(?:=|;)',
+        multiLine: true,
       );
-      final List<String> offenders = <String>[
-        for (final String root in <String>[
-          'lib',
-          '../packages/fushi_server/lib',
-        ])
-          for (final File f in _dartFiles(root))
-            if (mirrorField.hasMatch(_code(f))) _rel(f),
-      ];
-      expect(
-        offenders,
-        isEmpty,
-        reason:
-            '偏好的进程内缓存只有 PrefsCore 一份。要读就读它（按键订阅用 '
-            'addKeyListener / prefProvider），不要再存整表副本。',
+      const Map<String, Set<String>> allowed = <String, Set<String>>{
+        // 调用方显式换上的别的配置的快照（applyPrefsSnapshot），不跟 live 偏好走。
+        'lib/src/reader/reader_settings.dart': <String>{'_detached'},
+        'lib/src/media/media_source.dart': <String>{},
+        'lib/src/models/preferences_repository.dart': <String>{},
+        // 背景图文件是否存在的探测结果、旧主题键的替换表：都不是偏好行。
+        'lib/src/models/theme_notifier.dart': <String>{
+          '_pageBackdropImagePresence',
+          '_legacyReplacementCache',
+        },
+        '../packages/fushi_server/lib/src/server_prefs.dart': <String>{},
+      };
+      for (final MapEntry<String, Set<String>> e in allowed.entries) {
+        final Set<String> actual = <String>{
+          for (final RegExpMatch m in mapField.allMatches(_code(File(e.key))))
+            m.group(1)!,
+        };
+        expect(
+          actual,
+          e.value,
+          reason:
+              '${e.key}：偏好的进程内缓存只有 PrefsCore 一份。视图类里新增 Map 字段 = '
+              '又一份会过期的副本；要读就读 PrefsCore（按键订阅用 addKeyListener / '
+              'prefProvider）。删掉了名单上的字段就同步删名单。',
+        );
+      }
+    });
+
+    test('整表读入口只剩名单内的一次性消费方（app + 全部包，只减不增）', () {
+      // 装载一份副本必须先把整表读进来：钉住所有整表读入口（getAllPrefs / getAllPrefRows /
+      // select(preferences) / 裸 SQL 的 FROM preferences）。名单上的都不是缓存：快照 / 备份 /
+      // 迁移 / 同步 / 事务内比较 / 按行现读，读完即用。新增一处先想清楚是不是该读 PrefsCore。
+      final Map<String, int> actual = _scan(
+        RegExp(
+          r'getAllPrefs\(|getAllPrefRows\(|select\(\s*(?:\w+\.)*preferences\s*\)|'
+          r'\bFROM\s+preferences\b',
+          caseSensitive: false,
+        ),
+      );
+      _expectOnlyShrinks(
+        actual,
+        _kPreferenceTableReads,
+        what: '读 preferences 表',
+        hint:
+            '偏好读 PrefsCore（appPrefsCore(db) / prefsRepo / prefProvider），不要自己扫表',
       );
     });
 
-    test('整表直读（getAllPrefs）只剩名单内的一次性消费方', () {
-      // 这些都不是缓存：快照 / 备份 / 迁移 / 同步 / 事务内比较，读完即用。新增一处先想清楚
-      // 是不是该读 PrefsCore；确实是一次性整表消费再加进名单。
-      const Set<String> allowed = <String>{
-        'lib/src/models/preferences_repository.dart',
-        'lib/src/models/theme_notifier.dart',
-        'lib/src/profile/extension_profile_adapter.dart',
-        'lib/src/profile/profile_repository.dart',
-        'lib/src/storage/data_root_migrator.dart',
-        'lib/src/sync/backup_service.dart',
-        'lib/src/sync/backup_service/path_rebase.part.dart',
-        'lib/src/sync/backup_service/restore.part.dart',
-        'lib/src/sync/sync_orchestrator/audiobooks.part.dart',
-        'lib/src/sync/sync_orchestrator/videos.part.dart',
-      };
-      final Set<String> actual = <String>{
-        for (final File f in _dartFiles('lib'))
-          if (_code(f).contains('getAllPrefs()')) _rel(f),
-      };
-      expect(
-        actual.difference(allowed),
-        isEmpty,
-        reason: '新的整表直读：偏好读 PrefsCore，不要自己扫表',
+    test('preferences 行的直写只剩名单内的迁移 / 备份代码（只减不增）', () {
+      // 活连接上不经写入口改 preferences 行 = 缓存里留一份过期的行。活连接上的写只有三条
+      // 路：setPref 系入口、状态行入口（putPrefStateRow / deletePrefStateRows）、库内的
+      // writePrefRowsDirect——都会进提交报告。名单上剩下的是：连接自己的写入口实现、迁移期
+      // （缓存还没装载）、另开的库文件（备份 / 恢复 / 合并导入 / 迁移导入，完事重启或发
+      // 快照替换事件）。
+      final Map<String, int> actual = _scan(
+        RegExp(
+          r'INSERT\s+(?:OR\s+\w+\s+)?INTO\s+preferences\b|'
+          r'\bUPDATE\s+(?:OR\s+\w+\s+)?preferences\b|'
+          r'DELETE\s+FROM\s+preferences\b|'
+          r'\b(?:into|update|delete)\(\s*(?:\w+\.)*preferences\s*\)',
+          caseSensitive: false,
+        ),
       );
-      expect(
-        allowed.difference(actual),
-        isEmpty,
-        reason: '名单里的文件已经不读整表了：从名单删掉（只减不增）',
+      _expectOnlyShrinks(
+        actual,
+        _kPreferenceRowDirectWrites,
+        what: '直写 preferences 行',
+        hint:
+            '用 db.setPref / setPrefs / deletePref；不是用户设置的状态行用 '
+            'db.putPrefStateRow / deletePrefStateRows；库内批量语句包进 writePrefRowsDirect',
       );
-      // 偏好仓库与主题各自只剩维护性的整表扫描（事务内比较 / 按前缀清理），不是装载。
+    });
+
+    test('AppModel 承载的镜像登记齐全：登记表与期望名单逐项相同', () {
+      // 删掉一份镜像（= 切 Profile / 弹窗热复用后那份状态不再跟上）必须同时改这里，
+      // 不会悄悄发生。新增一份：加枚举值 + AppModel._prefMirrorApply 的分支 + 这里一行。
+      String row(AppPrefMirror m) =>
+          '${m.mirrorName} | ${m.host.name} | '
+          '${(m.causes.map((PrefsSnapshotCause c) => c.name).toList()..sort()).join(',')}';
+      const String base =
+          'backupRestore,crossProcess,profileSwitch,reload,settingsImport';
+      expect(AppPrefMirror.values.map(row).toList(), <String>[
+        'shell.navRailExpanded | everyProcess | $base',
+        'anki.backendSelection | everyProcess | $base',
+        'shortcuts.registry | everyProcess | $base',
+        'dictionary.metadataFollowsProfile | everyProcess | profileSwitch',
+        'workSession.mirrorMainProcess | popupProcessOnly | crossProcess',
+        'localAudio.nativeLibraryHandle | popupProcessOnly | crossProcess',
+        'fonts.appFontChains | mainProcessOnly | $base,workOverlay',
+        'dictionary.lookupViewLoadSet | everyProcess | workOverlay',
+      ]);
+      // AppModel 两个进程入口都经登记表登记，推导函数是穷尽 switch（少一个编不过）。
+      final String app = _code(File('lib/src/models/app_model.dart'));
       expect(
-        'getAllPrefs()'
-            .allMatches(
-              _code(File('lib/src/models/preferences_repository.dart')),
-            )
-            .length,
-        1,
-      );
-      expect(
-        'getAllPrefs()'
-            .allMatches(_code(File('lib/src/models/theme_notifier.dart')))
-            .length,
+        '_registerPrefMirrors(dictionaryPopupProcess: '.allMatches(app).length,
         2,
       );
       expect(
-        _code(File('lib/src/media/media_source.dart')).contains('getAllPrefs'),
-        isFalse,
+        app.contains(
+          'AppPrefMirrorApply _prefMirrorApply(AppPrefMirror mirror) => '
+          'switch (mirror) {',
+        ),
+        isTrue,
       );
-      expect(
-        _code(
-          File('lib/src/reader/reader_settings.dart'),
-        ).contains('getAllPrefs'),
-        isFalse,
+      // 登记点只有这几处：登记表、偏好仓库（统计日界 / 弹幕配置）、主题、服务端。
+      final Map<String, int> registrations = _scan(
+        RegExp(r'\.registerMirror\('),
       );
+      expect(registrations, <String, int>{
+        'lib/src/models/app_pref_mirrors.dart': 1,
+        'lib/src/models/preferences_repository.dart': 1,
+        'lib/src/models/theme_notifier.dart': 1,
+        '../packages/fushi_server/lib/src/server_prefs.dart': 1,
+      });
+      final String repo = _code(
+        File('lib/src/models/preferences_repository.dart'),
+      );
+      for (final String name in <String>[
+        "name: 'stats.dayBoundary'",
+        "name: 'video.danmakuConfig'",
+      ]) {
+        expect(repo.contains(name), isTrue, reason: name);
+      }
     });
 
     test('「偏好整体换了一份」没有手写刷新名单', () {
@@ -385,6 +609,99 @@ void main() {
     });
   });
 }
+
+/// 守卫扫描面：app 的 `lib/` 与每个包的 `lib/`（键是相对 `fushi/` 的路径）。
+List<String> _scanRoots() => <String>[
+  'lib',
+  for (final FileSystemEntity e in Directory('../packages').listSync())
+    if (e is Directory && Directory('${e.path}/lib').existsSync())
+      '${_rel(File(e.path))}/lib',
+]..sort();
+
+/// 扫描面里每个文件命中 [pattern] 的次数（只看代码，不看整行注释）。
+Map<String, int> _scan(RegExp pattern) {
+  final Map<String, int> hits = <String, int>{};
+  for (final String root in _scanRoots()) {
+    for (final File f in _dartFiles(root)) {
+      final int n = pattern.allMatches(_code(f)).length;
+      if (n > 0) hits[_rel(f)] = n;
+    }
+  }
+  return hits;
+}
+
+/// [actual] 逐文件不得超过 [pinned]（新增 = 红），[pinned] 也不得高于现状（迁走了就调低）。
+void _expectOnlyShrinks(
+  Map<String, int> actual,
+  Map<String, int> pinned, {
+  required String what,
+  required String hint,
+}) {
+  expect(
+    <String>[
+      for (final MapEntry<String, int> e in actual.entries)
+        if (e.value > (pinned[e.key] ?? 0))
+          '${e.key}: ${e.value} > ${pinned[e.key] ?? 0}',
+    ],
+    isEmpty,
+    reason: '新增了$what的代码：$hint',
+  );
+  expect(
+    <String>[
+      for (final MapEntry<String, int> e in pinned.entries)
+        if ((actual[e.key] ?? 0) < e.value)
+          '${e.key}: ${actual[e.key] ?? 0} < ${e.value}',
+    ],
+    isEmpty,
+    reason: '$what的代码少了：把名单里的数字同步调低 / 删行（只减不增）',
+  );
+}
+
+/// 读 `preferences` 表的全部入口（文件 → 处数，只减不增）。
+const Map<String, int> _kPreferenceTableReads = <String, int>{
+  '../packages/fushi_core/lib/src/database/database.dart': 2,
+  '../packages/fushi_core/lib/src/database/database_favorite_sentences.part.dart':
+      2,
+  '../packages/fushi_core/lib/src/database/database_music_identity.part.dart':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart': 9,
+  '../packages/fushi_core/lib/src/database/database_statistics.part.dart': 1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/sync_state.part.dart':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart':
+      1,
+  'lib/src/migration/migration_importer.dart': 1,
+  'lib/src/models/theme_notifier.dart': 2,
+  'lib/src/profile/extension_profile_adapter.dart': 1,
+  'lib/src/profile/profile_repository.dart': 3,
+  'lib/src/storage/data_root_migrator.dart': 1,
+  'lib/src/sync/backup_merge_engine.dart': 3,
+  'lib/src/sync/backup_service.dart': 7,
+  'lib/src/sync/backup_service/path_rebase.part.dart': 2,
+  'lib/src/sync/backup_service/restore.part.dart': 5,
+  'lib/src/sync/settings_sync.dart': 1,
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart': 1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart': 1,
+  'lib/src/sync/sync_repository.dart': 3,
+};
+
+/// 不经写入口直写 `preferences` 行的代码（文件 → 处数，只减不增）。
+const Map<String, int> _kPreferenceRowDirectWrites = <String, int>{
+  '../packages/fushi_core/lib/src/database/database.dart': 3,
+  '../packages/fushi_core/lib/src/database/database_content_misc.part.dart': 1,
+  '../packages/fushi_core/lib/src/database/database_favorite_sentences.part.dart':
+      1,
+  '../packages/fushi_core/lib/src/database/database_music_identity.part.dart':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart': 10,
+  '../packages/fushi_core/lib/src/database/database_statistics.part.dart': 1,
+  'lib/src/migration/migration_importer.dart': 2,
+  'lib/src/sync/backup_merge_engine.dart': 6,
+  'lib/src/sync/backup_service.dart': 6,
+  'lib/src/sync/backup_service/restore.part.dart': 4,
+};
 
 /// `lib/` 里不带 select 的 `ref.watch(appProvider)`：F3 逐页迁移的**待迁清单**（文件 → 处数，
 /// 只减不增）。迁一处：读偏好改 `ref.watch(prefProvider(<PrefKey>))`，读别的状态改

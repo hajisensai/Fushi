@@ -7,9 +7,13 @@
 ///
 /// * **一份缓存**：一条连接一个实例（[FushiDatabase.prefsCore]），整表只读一次；连接自己的
 ///   偏好写入口（`setPref` / `setPrefs` / `deletePref` ……）提交后都把新值发布进这份缓存，
-///   所以经哪个入口写都不会有第二份过期副本。经本类写（[setRaw] 等）是乐观的：调用那一刻
-///   缓存就是新值；直接调连接写入口的，提交成功才发布。两种写交错时按**发起顺序**裁决
-///   （[beginBaseWrite]），先发起、后提交的写不会盖掉后发起的。
+///   所以经哪个入口写都不会有第二份过期副本。缓存分两层：**已提交层**只由持久层的提交
+///   报告（[commitBaseWrites]）按库里的**执行顺序**推进，事务回滚的写永远进不来；经本类写
+///   （[setRaw] 等）是乐观的，调用那一刻新值挂在**在途层**（[PrefWriteTicket]）上盖住已提交
+///   值，这次写所在的最外层事务提交 / 回滚时摘掉——提交了已提交层就是它，回滚了自动露出
+///   库里的真值。
+/// * **先装载再读**：没装载过（[isLoaded] 为 false）的实例一读就抛 [StateError]，拿默认值
+///   冒充用户设置（BUG-207）写不出来。
 /// * **叠加层是它上面的视图**：作品级配置会话（[PrefsOverlay]）接管的键，读先看叠加层、
 ///   写改道进叠加层，全局值不动。
 /// * **按生效值变化发按键信号**：单键写入、整表重载、叠加层进出三种来源都只在某个键的
@@ -35,11 +39,38 @@ abstract interface class PrefsBacking {
   /// 单行现读（跨进程水位用）。
   Future<String?> readPref(String key);
 
-  /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。
-  Future<void> writePrefs(Map<String, String> entries);
+  /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。[ticket] 是这次乐观写的在途凭据：
+  /// 会发提交报告（[PrefsCore.commitBaseWrites]）的持久层把它原样带进报告并先
+  /// [PrefWriteTicket.holdForCommit]；不发报告的持久层不用管它，Future 完成即视为已提交。
+  Future<void> writePrefs(Map<String, String> entries, PrefWriteTicket ticket);
 
-  /// 删一行。
-  Future<void> deletePrefRow(String key);
+  /// 删一行。[ticket] 同 [writePrefs]。
+  Future<void> deletePrefRow(String key, PrefWriteTicket ticket);
+}
+
+/// 一次乐观写的在途凭据：从发起到它所在的最外层事务提交 / 回滚之间，[PrefsCore] 用它的
+/// 值盖住已提交层。
+final class PrefWriteTicket {
+  PrefWriteTicket._(this._entries);
+
+  final Map<String, String?> _entries;
+  bool _open = true;
+  bool _heldForCommit = false;
+
+  /// 持久层接手：这张凭据的结论跟着它所在事务的提交报告 / 回滚通知走，不随写入的 Future。
+  void holdForCommit() => _heldForCommit = true;
+}
+
+/// 提交报告里的一次全局行写入（[PrefsCore.commitBaseWrites]）。
+final class PrefRowsWrite {
+  /// [entries] 值为 null = 删除这一行；[ticket] 是这次写对应的乐观凭据（直写没有）。
+  const PrefRowsWrite(this.entries, [this.ticket]);
+
+  /// 键 → 新原始值（null = 删除）。
+  final Map<String, String?> entries;
+
+  /// 对应的乐观凭据。
+  final PrefWriteTicket? ticket;
 }
 
 /// 叠在全局偏好上的会话覆盖层（app 侧是作品级配置会话 `WorkProfileScope`）。
@@ -156,7 +187,8 @@ final class PrefMirror {
     this.causes = PrefsSnapshotCause.baseReplacing,
   });
 
-  /// 诊断名（守卫按它核对登记齐全）。
+  /// 诊断名。app 两个进程各自该登记哪些镜像由期望名单钉住（`kMainProcessPrefMirrorNames`
+  /// / `kPopupProcessPrefMirrorNames`，守卫 `prefs_single_cache_guard_test`）。
   final String name;
 
   /// 派生自哪些键；空 = 只跟快照替换走。
@@ -194,11 +226,14 @@ final class _MemoryPrefsBacking implements PrefsBacking {
   Future<String?> readPref(String key) async => _rows[key];
 
   @override
-  Future<void> writePrefs(Map<String, String> entries) async =>
-      _rows.addAll(entries);
+  Future<void> writePrefs(
+    Map<String, String> entries,
+    PrefWriteTicket ticket,
+  ) async => _rows.addAll(entries);
 
   @override
-  Future<void> deletePrefRow(String key) async => _rows.remove(key);
+  Future<void> deletePrefRow(String key, PrefWriteTicket ticket) async =>
+      _rows.remove(key);
 }
 
 /// 见库文档。
@@ -215,8 +250,15 @@ final class PrefsCore {
     _loaded = true;
   }
 
-  /// 只活在内存里的可写实例：没接数据库的宿主（纯逻辑测试里的媒体源）用。
-  PrefsCore.memory() : this(_MemoryPrefsBacking());
+  /// 只活在内存里的可写实例：没接数据库的宿主（纯逻辑测试里的媒体源）用。没有可装载的
+  /// 东西，建出来就算已装载。
+  PrefsCore.memory() : this._preloaded(_MemoryPrefsBacking());
+
+  PrefsCore._preloaded(PrefsBacking backing)
+    : _backing = backing,
+      versionKey = null {
+    _loaded = true;
+  }
 
   /// 镜像重放 / 监听回调里抛出的错误去哪（app 接到错误日志）；缺省交给当前 zone。
   static void Function(String where, Object error, StackTrace stack) errorSink =
@@ -234,11 +276,47 @@ final class PrefsCore {
   /// 是否固定快照上的只读实例。
   bool get isReadOnly => _backing == null;
 
+  /// 已提交层：库里全局行的镜像，只由装载与提交报告推进。
   final Map<String, String> _base = <String, String>{};
+
+  /// 在途层：键 → 还没有结论的乐观写（发起顺序），最后一张的值盖住已提交值。
+  final Map<String, List<PrefWriteTicket>> _pending =
+      <String, List<PrefWriteTicket>>{};
   bool _loaded = false;
 
-  /// 整表至少读过一次（或本来就是固定快照）。
+  /// 整表至少读过一次（或本来就是固定快照 / 内存实例）。
   bool get isLoaded => _loaded;
+
+  void _requireLoaded() {
+    if (_loaded) return;
+    throw StateError(
+      'PrefsCore read before load(): preferences are not loaded yet, a read '
+      'here would pass defaults off as user settings. Await load() first '
+      '(PreferencesRepository.loadFromDb / ServerPrefs.warmUp / '
+      'ReaderSettings.initialise).',
+    );
+  }
+
+  /// 全局生效值（在途层盖已提交层），不看叠加层。
+  String? _globalRaw(String key) {
+    final List<PrefWriteTicket>? pending = _pending[key];
+    return pending == null ? _base[key] : pending.last._entries[key];
+  }
+
+  /// 全局生效值整表；没有在途写时就是已提交层本身（不拷贝）。
+  Map<String, String> _globalMap() {
+    if (_pending.isEmpty) return _base;
+    final Map<String, String> merged = Map<String, String>.of(_base);
+    for (final MapEntry<String, List<PrefWriteTicket>> e in _pending.entries) {
+      final String? raw = e.value.last._entries[e.key];
+      if (raw == null) {
+        merged.remove(e.key);
+      } else {
+        merged[e.key] = raw;
+      }
+    }
+    return merged;
+  }
 
   int _loadsInFlight = 0;
 
@@ -347,11 +425,11 @@ final class PrefsCore {
     _overlaySnapshot = overlay.overlaySnapshot();
     final Set<String> changed = <String>{};
     String? effective(String key, bool active, Map<String, String> values) =>
-        active ? values[key] : _base[key];
+        active ? values[key] : _globalRaw(key);
     final Set<String> candidates = <String>{
       ...before.keys,
       ..._overlaySnapshot.keys,
-      for (final String key in _base.keys)
+      for (final String key in _globalMap().keys)
         if (overlay.covers(key)) key,
     };
     for (final String key in candidates) {
@@ -374,12 +452,22 @@ final class PrefsCore {
 
   // ── 读 ──────────────────────────────────────────────────────────
 
-  /// [key] 的生效原始编码值（叠加层接管的键取会话值）；没有这一行 = null。
-  String? rawOf(String key) =>
-      _overlaid(key) ? _overlay!.overlayRaw(key) : _base[key];
+  /// [key] 的生效原始编码值（叠加层接管的键取会话值）；没有这一行 = null。没装载过就读抛
+  /// [StateError]（所有读入口都经这里或 [baseRawOf] / [effectiveSnapshot] /
+  /// [keysWithPrefix]）。
+  String? rawOf(String key) {
+    _requireLoaded();
+    return _effectiveRaw(key);
+  }
+
+  String? _effectiveRaw(String key) =>
+      _overlaid(key) ? _overlay!.overlayRaw(key) : _globalRaw(key);
 
   /// [key] 的**全局**原始编码值，不看叠加层。
-  String? baseRawOf(String key) => _base[key];
+  String? baseRawOf(String key) {
+    _requireLoaded();
+    return _globalRaw(key);
+  }
 
   /// [key] 有没有生效值。
   bool containsKey(String key) => rawOf(key) != null;
@@ -416,12 +504,18 @@ final class PrefsCore {
 
   /// 整份生效偏好的只读副本（全局值叠上当前会话）。
   Map<String, String> effectiveSnapshot() {
+    _requireLoaded();
+    return _effectiveMap();
+  }
+
+  Map<String, String> _effectiveMap() {
     final PrefsOverlay? overlay = _overlay;
+    final Map<String, String> global = _globalMap();
     if (overlay == null || _bypassOverlay != 0 || !overlay.isActive) {
-      return Map<String, String>.unmodifiable(_base);
+      return Map<String, String>.unmodifiable(global);
     }
     return Map<String, String>.unmodifiable(<String, String>{
-      for (final MapEntry<String, String> e in _base.entries)
+      for (final MapEntry<String, String> e in global.entries)
         if (!overlay.covers(e.key)) e.key: e.value,
       ...overlay.overlaySnapshot(),
     });
@@ -429,10 +523,11 @@ final class PrefsCore {
 
   /// 生效键里以 [prefix] 开头的那些。
   Iterable<String> keysWithPrefix(String prefix) sync* {
+    _requireLoaded();
     final PrefsOverlay? overlay = _overlay;
     final bool overlaid =
         overlay != null && _bypassOverlay == 0 && overlay.isActive;
-    for (final String key in _base.keys) {
+    for (final String key in _globalMap().keys) {
       if (!key.startsWith(prefix)) continue;
       if (overlaid && overlay.covers(key)) continue;
       yield key;
@@ -453,7 +548,8 @@ final class PrefsCore {
   }
 
   /// 写一个键的原始编码值：叠加层接管的键改道进会话，否则写全局。返回的 Future 之前
-  /// 缓存已经是新值、信号已经发出；Future 完成 = 已落盘。
+  /// 生效值已经是新值、信号已经发出；Future 完成 = 语句已执行（在事务里调时，落盘与否跟着
+  /// 最外层事务：回滚了生效值自动退回库里的真值并再发一次信号）。
   Future<void> setRaw(String key, String raw) =>
       setRawMany(<String, String>{key: raw});
 
@@ -476,8 +572,12 @@ final class PrefsCore {
     }
     _emitKeys(changed);
     if (base.isNotEmpty) {
-      noteBaseWrites(base);
-      writes.add(_backing!.writePrefs(base));
+      writes.add(
+        _optimisticWrite(
+          base,
+          (PrefWriteTicket ticket) => _backing!.writePrefs(base, ticket),
+        ),
+      );
     }
     return writes.length == 1 ? writes.single : Future.wait<void>(writes);
   }
@@ -485,25 +585,51 @@ final class PrefsCore {
   /// 写**全局**行，不看叠加层（描述本安装 / 本设备的键：会话期间也必须落到全局那一份）。
   Future<void> setBaseRaw(String key, String raw) {
     _ensureWritable('setBaseRaw');
-    noteBaseWrites(<String, String>{key: raw});
-    return _backing!.writePrefs(<String, String>{key: raw});
+    final Map<String, String> entries = <String, String>{key: raw};
+    return _optimisticWrite(
+      entries,
+      (PrefWriteTicket ticket) => _backing!.writePrefs(entries, ticket),
+    );
   }
 
   /// 删**全局**行，不看叠加层。
   Future<void> removeBase(String key) {
     _ensureWritable('removeBase');
-    noteBaseDelete(key);
-    return _backing!.deletePrefRow(key);
+    return _optimisticWrite(<String, String?>{
+      key: null,
+    }, (PrefWriteTicket ticket) => _backing!.deletePrefRow(key, ticket));
   }
 
-  /// 把一批现成的行并进缓存、当作已装载（不读、不写持久层；没提到的键不动）。只想喂几行
-  /// 固定偏好的宿主（测试）用。缓存是整条连接共用的，所以这里只并入、不整表替换——替换会
-  /// 把同一连接上别的视图刚写的值一起抹掉。生效值变了的键照常发信号。
+  /// 全局行的乐观写，落库由调用方自己做（[write] 里经连接的写入口 / 事务：比较后写、
+  /// 重读合并后写这类不是「把这个值写下去」的写）。[entries]（null = 删除）从此刻起盖住
+  /// 已提交值；[write] 结束（成功或抛出）时摘掉，生效值回到已提交层——[write] 里真正落库
+  /// 的值由连接的提交报告推进，没写成的自动露出库里的真值。
+  Future<T> optimistic<T>(
+    Map<String, String?> entries,
+    Future<T> Function() write,
+  ) async {
+    _ensureWritable('optimistic');
+    final PrefWriteTicket ticket = _openTicket(entries);
+    try {
+      return await write();
+    } finally {
+      _closeTickets(<PrefWriteTicket>[ticket]);
+    }
+  }
+
+  /// 把一批现成的行并进已提交层、当作已装载（不读、不写持久层；没提到的键不动）。只想喂
+  /// 几行固定偏好的宿主（测试）与只读快照视图上的内存内迁移用。缓存是整条连接共用的，
+  /// 所以这里只并入、不整表替换——替换会把同一连接上别的视图刚写的值一起抹掉。生效值变了
+  /// 的键照常发信号。
   void seedRows(Map<String, String> rows) {
-    _ensureWritable('seedRows');
     _loaded = true;
     if (_reconciledVersion < 0) _reconciledVersion = loadedVersion;
-    noteBaseWrites(rows);
+    final Map<String, String?> before = <String, String?>{
+      for (final String key in rows.keys) key: _effectiveRaw(key),
+    };
+    _base.addAll(rows);
+    if (_loadsInFlight > 0) _journal.addAll(rows);
+    _emitChangedSince(before);
   }
 
   /// 类型化写（[PrefKey.encode]；编码为 null 的值按删除处理）。
@@ -526,45 +652,113 @@ final class PrefsCore {
       if (changed) _emitKeys(<String>{key});
       return write;
     }
-    noteBaseDelete(key);
-    return _backing!.deletePrefRow(key);
+    return removeBase(key);
   }
 
-  int _writeSeq = 0;
-  final Map<String, int> _publishedSeq = <String, int>{};
+  // ── 在途层与提交报告 ──────────────────────────────────────────────
 
-  /// 连接的偏好写入口在**发起**一次写时取号；提交成功后带着这个号 [publishBaseWrites]。
-  /// 数据库按发起顺序串行执行写，所以号小的写不得盖掉号大的写已经发布的值。
-  int beginBaseWrite() => ++_writeSeq;
+  /// 已提交层里每个键最后一次被哪个提交序号写过（删除也记）。
+  final Map<String, int> _committedOrder = <String, int>{};
+  int _lastOrder = 0;
 
-  /// 把一次已提交（或乐观发起）的全局行写入发布进缓存：[entries] 的值为 null = 删除这一行。
-  /// 同一个键上已经发布过更晚发起的写时跳过。生效值变了的键发信号。
-  void publishBaseWrites(int seq, Map<String, String?> entries) {
-    final Set<String> changed = <String>{};
-    for (final MapEntry<String, String?> e in entries.entries) {
-      if ((_publishedSeq[e.key] ?? 0) > seq) continue;
-      _publishedSeq[e.key] = seq;
-      final String? before = rawOf(e.key);
-      final String? raw = e.value;
-      if (raw == null) {
-        _base.remove(e.key);
-      } else {
-        _base[e.key] = raw;
-      }
-      if (_loadsInFlight > 0) _journal[e.key] = raw;
-      if (rawOf(e.key) != before) changed.add(e.key);
-    }
+  void _emitChangedSince(Map<String, String?> before) {
+    final Set<String> changed = <String>{
+      for (final MapEntry<String, String?> e in before.entries)
+        if (_effectiveRaw(e.key) != e.value) e.key,
+    };
     _emitKeys(changed);
   }
 
-  /// 立刻把 [entries] 发布成全局行的当前值（取新号）：本类的乐观写，以及不经连接写入口、
-  /// 直接改 `preferences` 行的代码在动手前报告用。
-  void noteBaseWrites(Map<String, String> entries) =>
-      publishBaseWrites(beginBaseWrite(), entries);
+  PrefWriteTicket _openTicket(Map<String, String?> entries) {
+    final PrefWriteTicket ticket = PrefWriteTicket._(
+      Map<String, String?>.of(entries),
+    );
+    final Map<String, String?> before = <String, String?>{
+      for (final String key in entries.keys) key: _effectiveRaw(key),
+    };
+    for (final String key in entries.keys) {
+      (_pending[key] ??= <PrefWriteTicket>[]).add(ticket);
+    }
+    _emitChangedSince(before);
+    return ticket;
+  }
 
-  /// [noteBaseWrites] 的删除版。
-  void noteBaseDelete(String key) =>
-      publishBaseWrites(beginBaseWrite(), <String, String?>{key: null});
+  void _dropTicket(PrefWriteTicket ticket) {
+    if (!ticket._open) return;
+    ticket._open = false;
+    for (final String key in ticket._entries.keys) {
+      final List<PrefWriteTicket>? pending = _pending[key];
+      if (pending == null) continue;
+      pending.remove(ticket);
+      if (pending.isEmpty) _pending.remove(key);
+    }
+  }
+
+  void _closeTickets(Iterable<PrefWriteTicket> tickets) {
+    final Map<String, String?> before = <String, String?>{
+      for (final PrefWriteTicket ticket in tickets)
+        if (ticket._open)
+          for (final String key in ticket._entries.keys)
+            key: _effectiveRaw(key),
+    };
+    tickets.forEach(_dropTicket);
+    _emitChangedSince(before);
+  }
+
+  Future<void> _optimisticWrite(
+    Map<String, String?> entries,
+    Future<void> Function(PrefWriteTicket ticket) write,
+  ) async {
+    final PrefWriteTicket ticket = _openTicket(entries);
+    try {
+      await write(ticket);
+    } catch (_) {
+      // 语句没执行成，或它所在的事务层回滚了（那一层已经通知过，重复摘是空操作）。
+      _closeTickets(<PrefWriteTicket>[ticket]);
+      rethrow;
+    }
+    if (!ticket._heldForCommit) {
+      // 不发提交报告的持久层：Future 完成 = 已提交。
+      commitBaseWrites(_lastOrder + 1, <PrefRowsWrite>[
+        PrefRowsWrite(ticket._entries, ticket),
+      ]);
+    }
+  }
+
+  /// 持久层的提交报告：一个最外层事务已经提交，[writes] 是它按执行顺序改过的全局行。
+  /// [order] 是这次提交在库里的串行序号（持久层在持有写锁时取，单调递增）：报告晚到（号小
+  /// 的排在号大的后面到）时，不盖掉同一个键上号更大的提交。
+  ///
+  /// 整批先全部写进已提交层、摘掉对应的在途凭据，再对生效值变了的键的并集发**一次**信号：
+  /// 监听者看不到应用了一半的事务。
+  void commitBaseWrites(int order, List<PrefRowsWrite> writes) {
+    if (order > _lastOrder) _lastOrder = order;
+    final Map<String, String?> before = <String, String?>{
+      for (final PrefRowsWrite write in writes)
+        for (final String key in write.entries.keys) key: _effectiveRaw(key),
+    };
+    for (final PrefRowsWrite write in writes) {
+      for (final MapEntry<String, String?> e in write.entries.entries) {
+        if ((_committedOrder[e.key] ?? 0) > order) continue;
+        _committedOrder[e.key] = order;
+        final String? raw = e.value;
+        if (raw == null) {
+          _base.remove(e.key);
+        } else {
+          _base[e.key] = raw;
+        }
+        if (_loadsInFlight > 0) _journal[e.key] = raw;
+      }
+      final PrefWriteTicket? ticket = write.ticket;
+      if (ticket != null) _dropTicket(ticket);
+    }
+    _emitChangedSince(before);
+  }
+
+  /// 持久层的回滚通知：[tickets] 所在的事务层回滚了，这些乐观写没有落库。摘掉它们，生效值
+  /// 退回已提交层（变了的键发信号）。
+  void abandonWrites(Iterable<PrefWriteTicket> tickets) =>
+      _closeTickets(tickets);
 
   // ── 装载与快照替换 ────────────────────────────────────────────────
 
@@ -628,13 +822,13 @@ final class PrefsCore {
     for (final String key in keys) {
       final String? raw = await _backing!.readPref(key);
       if (raw == _base[key]) continue;
-      final String? before = rawOf(key);
+      final String? before = _effectiveRaw(key);
       if (raw == null) {
         _base.remove(key);
       } else {
         _base[key] = raw;
       }
-      if (rawOf(key) != before) changed.add(key);
+      if (_effectiveRaw(key) != before) changed.add(key);
     }
     _emitKeys(changed);
     return changed;
@@ -684,9 +878,7 @@ final class PrefsCore {
   }
 
   Future<void> _reload(PrefsSnapshotCause? cause) async {
-    final Map<String, String> before = Map<String, String>.of(
-      effectiveSnapshot(),
-    );
+    final Map<String, String> before = Map<String, String>.of(_effectiveMap());
     _loadsInFlight++;
     final Map<String, String> all;
     try {
@@ -708,7 +900,7 @@ final class PrefsCore {
     if (_loadsInFlight == 0) _journal.clear();
     _loaded = true;
     _reconciledVersion = loadedVersion;
-    final Map<String, String> after = effectiveSnapshot();
+    final Map<String, String> after = _effectiveMap();
     final Set<String> changed = <String>{
       for (final MapEntry<String, String> e in after.entries)
         if (before[e.key] != e.value) e.key,

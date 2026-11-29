@@ -2003,7 +2003,6 @@ class ThemeNotifier extends ChangeNotifier {
   PrefMirrorRegistration? _snapshotMirror;
   // Invalidates an async migration reload whenever a newer local write or
   // full preference snapshot has taken ownership of the in-memory value.
-  int _designSystemPreferenceRevision = 0;
   double _autoAppUiScale = FushiAppUiScale.defaultScale;
 
   CorePalette? _systemPalette;
@@ -2087,9 +2086,8 @@ class ThemeNotifier extends ChangeNotifier {
     _ensureWritable('onPreferencesLoaded');
     _onAppIconPreferencesLoaded();
     _onPageBackdropPreferencesLoaded();
-    _designSystemPreferenceRevision++;
     final _DesignSystemPreferenceMigration? migration =
-        _normalizeHiddenDesignSystemInMemory();
+        _hiddenDesignSystemMigration();
     if (migration != null) {
       // Initial snapshot loading is deliberately synchronous. The best-effort
       // migration owns all of its async errors so this fire-and-forget boundary
@@ -2115,9 +2113,8 @@ class ThemeNotifier extends ChangeNotifier {
   Future<void> _afterPreferencesReloaded() async {
     _onAppIconPreferencesLoaded();
     _onPageBackdropPreferencesLoaded();
-    _designSystemPreferenceRevision++;
     final _DesignSystemPreferenceMigration? migration =
-        _normalizeHiddenDesignSystemInMemory();
+        _hiddenDesignSystemMigration();
     if (migration != null) {
       await _persistHiddenDesignSystemMigration(
         migration,
@@ -2153,19 +2150,16 @@ class ThemeNotifier extends ChangeNotifier {
       existingInstall: existingInstall,
       layoutChosen: layoutRaw.isNotEmpty,
     );
-    final String encoded = PrefCodec.encode(settled.prefValue);
-    _core.noteBaseWrites(<String, String>{
-      ShellLayoutInstallDefault.prefKey: encoded,
-    });
-    return encoded;
+    return PrefCodec.encode(settled.prefValue);
   }
 
+  /// 把判定写进全局偏好：乐观写，调用返回前（同步段）生效值就是它。
   Future<void> _persistShellLayoutInstallDefault(String encoded) async {
     try {
-      await _db.setPref(ShellLayoutInstallDefault.prefKey, encoded);
+      await _core.setBaseRaw(ShellLayoutInstallDefault.prefKey, encoded);
     } catch (error, stackTrace) {
-      // 内存里的判定已生效，本次运行行为正确；没落盘的话下次启动按当时的偏好
-      // 重判（老用户信号到那时已在，新安装会被判成升级——所以记进错误日志）。
+      // 没落盘：生效值退回「未判定」，下次读 / 下次启动按当时的偏好重判（老用户信号到那时
+      // 已在，新安装会被判成升级——所以记进错误日志）。
       ErrorLogService.instance.log(
         'ThemeNotifier.persistShellLayoutInstallDefault',
         error,
@@ -2174,63 +2168,32 @@ class ThemeNotifier extends ChangeNotifier {
     }
   }
 
+  /// 把隐藏的 `design_system` 取值改写成归一值：比较后写（[migration] 的期望值来自缓存，
+  /// 别的进程可能在那之后改过这一行）。写期间缓存乐观地当它已经是归一值；没写成（行被别人
+  /// 改了）就按行重读，库里的值才是真值。迁移只是兼容性清理，失败不影响渲染，错误自己吞在
+  /// 这一层（调用方是启动期的 fire-and-forget 边界）。
   Future<void> _persistHiddenDesignSystemMigration(
     _DesignSystemPreferenceMigration migration, {
     required bool notifyOnReload,
   }) async {
     try {
-      final bool migrated = await _db.compareAndSetPref(
-        'design_system',
-        expectedValue: migration.expectedRaw,
-        newValue: migration.normalizedRaw,
+      final String before = designSystem;
+      final bool migrated = await _core.optimistic<bool>(
+        <String, String?>{'design_system': migration.normalizedRaw},
+        () => _db.compareAndSetPref(
+          'design_system',
+          expectedValue: migration.expectedRaw,
+          newValue: migration.normalizedRaw,
+        ),
       );
-      if (!migrated) {
-        await _reloadDesignSystemPreferenceAfterMigrationRace(
-          migration,
-          notifyOnChange: notifyOnReload,
-        );
+      if (migrated) return;
+      await _core.reloadKeys(const <String>['design_system']);
+      if (notifyOnReload && before != designSystem && hasListeners) {
+        notifyListeners();
       }
     } catch (error, stackTrace) {
       debugPrint(
         '[ThemeNotifier] design_system migration write failed: $error\n'
-        '$stackTrace',
-      );
-      await _reloadDesignSystemPreferenceAfterMigrationRace(
-        migration,
-        notifyOnChange: notifyOnReload,
-      );
-    }
-  }
-
-  Future<void> _reloadDesignSystemPreferenceAfterMigrationRace(
-    _DesignSystemPreferenceMigration migration, {
-    required bool notifyOnChange,
-  }) async {
-    try {
-      final int revisionBeforeReload = _designSystemPreferenceRevision;
-      final String designSystemBeforeReload = designSystem;
-      final String? currentRaw = await _db.getPref('design_system');
-      if (_designSystemPreferenceRevision != revisionBeforeReload ||
-          _core.baseRawOf('design_system') != migration.normalizedRaw) {
-        return;
-      }
-      if (currentRaw == null) {
-        _core.noteBaseDelete('design_system');
-      } else {
-        _core.noteBaseWrites(<String, String>{'design_system': currentRaw});
-      }
-      _designSystemPreferenceRevision++;
-      if (notifyOnChange &&
-          designSystemBeforeReload != designSystem &&
-          hasListeners) {
-        notifyListeners();
-      }
-    } catch (error, stackTrace) {
-      // Migration is compatibility cleanup, not a prerequisite for rendering.
-      // Keep the already-normalized in-memory auto value and report the failed
-      // reload without letting snapshot startup leak an unhandled Future.
-      debugPrint(
-        '[ThemeNotifier] design_system migration reload failed: $error\n'
         '$stackTrace',
       );
     }
@@ -2251,9 +2214,6 @@ class ThemeNotifier extends ChangeNotifier {
   /// 不动；其余写全局。缓存在调用那一刻就是新值。
   Future<void> _set(String key, dynamic value) {
     _ensureWritable('_set');
-    if (key == 'design_system' && !_workScoped(key)) {
-      _designSystemPreferenceRevision++;
-    }
     return _core.setRaw(key, PrefCodec.encode(value));
   }
 
@@ -2733,15 +2693,18 @@ class ThemeNotifier extends ChangeNotifier {
     return 'auto';
   }
 
-  _DesignSystemPreferenceMigration? _normalizeHiddenDesignSystemInMemory() {
+  /// 全局 `design_system` 行是早年的隐藏取值时，要把它改写成归一值的那次「比较后写」的
+  /// 两端；已经是合法值 = null。纯计算：读侧 [designSystem] 本来就归一，不需要先改缓存。
+  _DesignSystemPreferenceMigration? _hiddenDesignSystemMigration() {
     final String? expectedRaw = _core.baseRawOf('design_system');
     if (expectedRaw == null) return null;
     final Object? decoded = PrefCodec.decodeUntyped(expectedRaw);
     final String normalized = normalizeDesignSystemPreference(decoded);
     if (decoded == normalized) return null;
-    final String normalizedRaw = PrefCodec.encode(normalized);
-    _core.noteBaseWrites(<String, String>{'design_system': normalizedRaw});
-    return (expectedRaw: expectedRaw, normalizedRaw: normalizedRaw);
+    return (
+      expectedRaw: expectedRaw,
+      normalizedRaw: PrefCodec.encode(normalized),
+    );
   }
 
   String get designSystem => normalizeDesignSystemPreference(
@@ -3361,7 +3324,7 @@ class ThemeNotifier extends ChangeNotifier {
     };
     // 只读配置视图：迁移结果只留在本视图内存里，绝不写进 live 偏好（那是别的配置的值）。
     if (_readOnlyView) {
-      _core.noteBaseWrites(migrated);
+      _core.seedRows(migrated);
       return;
     }
     // 迁移的输入是作品会话里那份配置的旧扁平键时，结果也写回那份配置（同步进会话内存，
@@ -3410,8 +3373,9 @@ class ThemeNotifier extends ChangeNotifier {
     if (scoped.isNotEmpty) await _core.setRawMany(scoped);
     if (writes.isEmpty) return;
     // live 这一批**提交成功后**才进偏好缓存（直接走连接的写入口，不是乐观写）：换主题键
-    // 与它带出来的明暗 / 纯黑必须同时可见，事务失败就什么都不发布。发布按发起顺序裁决
-    // （[PrefsCore.beginBaseWrite]），所以事务挂起期间用户又改的明暗 / 纯黑不会被这批盖回去。
+    // 与它带出来的明暗 / 纯黑必须同时可见，事务失败就什么都不发布。缓存按库里的执行顺序
+    // 推进（[PrefsCore.commitBaseWrites]），事务挂起期间用户又改的明暗 / 纯黑是在途的乐观写，
+    // 盖在这批之上，落库也排在这批之后。
     await _db.setPrefs(writes);
   }
 

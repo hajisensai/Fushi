@@ -243,14 +243,10 @@ class OnlineLibraryMailbox {
     if (manifest.deviceId.isEmpty) {
       throw ArgumentError.value(manifest.deviceId, 'deviceId', 'empty');
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: '$keyPrefix${manifest.deviceId}',
-            value: manifest.canonicalJson(),
-          ),
-        );
+    await _db.putPrefStateRow(
+      '$keyPrefix${manifest.deviceId}',
+      manifest.canonicalJson(),
+    );
   }
 }
 

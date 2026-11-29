@@ -1176,10 +1176,9 @@ mixin _FushiDbContentMisc
       ...wholeKeys,
       ...episodeKeys,
     ], _kVideoDeleteChunkSize)) {
-      (this as FushiDatabase).notePrefRowsWritten(<String, String?>{
+      await (this as FushiDatabase).writePrefRowsDirect(<String, String?>{
         for (final String key in chunk) key: null,
-      });
-      await (delete(preferences)..where((t) => t.key.isIn(chunk))).go();
+      }, () => (delete(preferences)..where((t) => t.key.isIn(chunk))).go());
     }
   }
 

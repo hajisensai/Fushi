@@ -96,8 +96,13 @@ bool isFontTargetAvailableOnPlatform(FontTarget target) => switch (target) {
 /// 空间 + `ttu_` shortKey 前缀）已由 v70 Drift 迁移一次性改写。
 ///
 /// 本类不存偏好副本：它是连接上那份 [PrefsCore]（已叠作品级配置会话）在本源命名空间里的
-/// 视图，构造出来就读得到当前生效值，切 Profile / 作品会话进出之后也不需要谁来通知它重读。
+/// 视图，偏好装载过（[initialise] 会等）就读得到当前生效值，切 Profile / 作品会话进出之后
+/// 也不需要谁来通知它重读；没装载就读直接抛（[PrefsCore.rawOf]）。
 /// 按**别的配置**的设置读时用 [applyPrefsSnapshot] 换成那份快照。
+///
+/// 写编码：本源的键写裸 `toString()`（[_set]）与裸 JSON（字体目录），不是 [PrefCodec] 的
+/// 带标签格式——双编码是存量持久化格式。统一成标签格式属于持久化格式变化，归架构重构第 3
+/// 批的单次迁移（方案 §8），这里不动；读侧 [PrefCodec.decodeUntyped] 两种都认。
 class ReaderSettings {
   ReaderSettings(FushiDatabase db) : _cache = _ReaderPrefsView(db);
 
@@ -132,8 +137,12 @@ class ReaderSettings {
     await _runMigrations();
   }
 
-  /// 在 live 偏好上跑本源的一次性迁移（边距 / 字体目录，幂等）。启动时偏好装载之后调一次。
-  Future<void> initialise() => _runMigrations();
+  /// 等连接的偏好装载好（没装载过就装载一次），再在 live 偏好上跑本源的一次性迁移
+  /// （边距 / 字体目录，幂等）。
+  Future<void> initialise() async {
+    await _cache.ensureLoaded();
+    await _runMigrations();
+  }
 
   Future<void> _runMigrations() async {
     await _migrateMargins();
@@ -195,7 +204,7 @@ class ReaderSettings {
     }
   }
 
-  /// 写一个本源键的原始串（字体目录 / 字体表这类已编码的 JSON），判据同 [_set]。
+  /// 写一个本源键的原始串（字体表这类已编码的 JSON），判据同 [_set]。
   Future<void> _writeRaw(String key, String raw) => _cache.write(key, raw);
 
   /// 删掉一个本源键：作品级配置会话期间作品级键删在会话覆盖层（绑定配置的快照），
@@ -1110,37 +1119,52 @@ class ReaderSettings {
     return state;
   }
 
-  FontCatalogState _fontCatalogState() {
-    return _readFontCatalogState() ??
-        FontCatalogState.fromLegacy(_legacyFontListsByTarget());
-  }
+  /// 当前生效的字体目录：每次从偏好现读现算，本实例不留副本——切 Profile / 作品会话进出
+  /// 之后读到的自然是新配置的（BUG 类：留一份「已算出来还没落盘」的目录，会在切换后把旧
+  /// 配置的字体写进新配置）。
+  FontCatalogState _fontCatalogState() => _withBodySeed(
+    _readFontCatalogState() ??
+        FontCatalogState.fromLegacy(_legacyFontListsByTarget()),
+  );
 
-  Future<FontCatalogState> _ensureFontCatalogState() async {
-    final FontCatalogState? existing = _readFontCatalogState();
-    if (existing != null) return existing;
-    final FontCatalogState migrated = _hasAnyFontPrefs
-        ? FontCatalogState.fromLegacy(_legacyFontListsByTarget())
-        : FontCatalogState.empty();
-    if (_hasAnyFontPrefs) {
-      await _persistFontCatalogState(migrated, syncLegacyKeys: true);
+  /// Historical body-seed compat (TODO-049): ONLY appUi/dictionary with no
+  /// stored row inherit the body list so the split didn't change visuals for
+  /// users who'd only set the legacy `custom_fonts` list. New targets (video
+  /// subtitle and game lookup) must stay empty when unset, preserving their
+  /// pre-target platform defaults. 纯计算：读时只算不存；下一次真正保存字体
+  /// （[setFontsForTarget]）时补出来的两张表随目录一起落盘。
+  static FontCatalogState _withBodySeed(FontCatalogState state) {
+    if (!state.hasTarget(fontKeyBody)) return state;
+    FontCatalogState seeded = state;
+    for (final String key in const <String>[fontKeyAppUi, fontKeyDictionary]) {
+      if (seeded.hasTarget(key)) continue;
+      seeded = seeded.withTargetFonts(
+        key,
+        seeded.fontListForTarget(fontKeyBody),
+      );
     }
-    return migrated;
+    return seeded;
   }
 
-  Future<void> _persistFontCatalogState(
-    FontCatalogState state, {
-    required bool syncLegacyKeys,
-  }) async {
-    _cacheFontCatalogState(state, syncLegacyKeys: syncLegacyKeys);
+  /// 一次性迁移：有旧的按用途字体键、还没有字体目录时，把目录算出来落盘。
+  Future<void> _ensureFontCatalogState() async {
+    if (_readFontCatalogState() != null || !_hasAnyFontPrefs) return;
+    await _persistFontCatalogState(
+      FontCatalogState.fromLegacy(_legacyFontListsByTarget()),
+    );
+  }
+
+  /// 把字体目录写进偏好：目录、用途指派与各用途的旧表是**一个**逻辑设置，一次写下（同事务
+  /// 落盘）。反馈 kEFPY4cuKZ：字体随作品级配置走，会话期间改字体写进作品配置的快照。
+  Future<void> _persistFontCatalogState(FontCatalogState state) async {
     try {
-      // 反馈 kEFPY4cuKZ：字体随作品级配置走，会话期间改字体写进作品配置的快照。
-      await _writeRaw(fontCatalogKey, _cache[fontCatalogKey] as String);
-      await _writeRaw(fontTargetsKey, _cache[fontTargetsKey] as String);
-      if (!syncLegacyKeys) return;
-      for (final String key in _fontTargetKeys) {
-        if (!state.hasTarget(key)) continue;
-        await _writeRaw(key, _cache[key] as String);
-      }
+      await _cache.writeMany(<String, String>{
+        fontCatalogKey: jsonEncode(state.toCatalogJson()),
+        fontTargetsKey: jsonEncode(state.toTargetsJson()),
+        for (final String key in _fontTargetKeys)
+          if (state.hasTarget(key))
+            key: jsonEncode(state.fontListForTarget(key)),
+      });
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderSettings.fontCatalog.write',
@@ -1148,19 +1172,6 @@ class ReaderSettings {
         stack,
       );
       debugPrint('[ReaderSettings] write error: $e');
-    }
-  }
-
-  void _cacheFontCatalogState(
-    FontCatalogState state, {
-    required bool syncLegacyKeys,
-  }) {
-    _cache.stage(fontCatalogKey, jsonEncode(state.toCatalogJson()));
-    _cache.stage(fontTargetsKey, jsonEncode(state.toTargetsJson()));
-    if (!syncLegacyKeys) return;
-    for (final String key in _fontTargetKeys) {
-      if (!state.hasTarget(key)) continue;
-      _cache.stage(key, jsonEncode(state.fontListForTarget(key)));
     }
   }
 
@@ -1215,25 +1226,8 @@ class ReaderSettings {
     return healed;
   }
 
-  List<Map<String, dynamic>> _fontListForTargetKey(String key) {
-    final FontCatalogState state = _fontCatalogState();
-    // Historical body-seed compat (TODO-049): ONLY appUi/dictionary with no
-    // stored row inherited the body list so the split didn't change visuals for
-    // users who'd only set the legacy `custom_fonts` list. New targets (video
-    // subtitle and game lookup) must stay empty when unset, preserving their
-    // pre-target platform defaults.
-    if ((key == fontKeyAppUi || key == fontKeyDictionary) &&
-        !state.hasTarget(key) &&
-        state.hasTarget(fontKeyBody)) {
-      final FontCatalogState seeded = state.withTargetFonts(
-        key,
-        state.fontListForTarget(fontKeyBody),
-      );
-      _cacheFontCatalogState(seeded, syncLegacyKeys: true);
-      return seeded.fontListForTarget(key);
-    }
-    return state.fontListForTarget(key);
-  }
+  List<Map<String, dynamic>> _fontListForTargetKey(String key) =>
+      _fontCatalogState().fontListForTarget(key);
 
   /// Body (novel text) font list -- legacy `custom_fonts` key, unchanged.
   List<Map<String, dynamic>> get customFonts =>
@@ -1331,12 +1325,9 @@ class ReaderSettings {
     FontTarget target,
     List<Map<String, dynamic>> fonts,
   ) async {
-    final FontCatalogState state = await _ensureFontCatalogState();
-    final FontCatalogState updated = state.withTargetFonts(
-      fontKeyForTarget(target),
-      fonts,
+    await _persistFontCatalogState(
+      _fontCatalogState().withTargetFonts(fontKeyForTarget(target), fonts),
     );
-    await _persistFontCatalogState(updated, syncLegacyKeys: true);
   }
 
   Future<void> setCustomFonts(List<Map<String, dynamic>> fonts) =>
@@ -1570,10 +1561,9 @@ class ReaderCustomFontCss {
 /// [ReaderSettings] 读写偏好的视图：本源命名空间（`src:reader_fushi:`）在连接的
 /// [PrefsCore] 上的窗口。读到的是解码后的生效值，键是命名空间内的短键。
 ///
-/// 两处与 live 偏好不同步的状态都只属于这一个实例、都不是表的副本：
-/// * [_detached]：调用方显式换上的一份别的配置的快照（[ReaderSettings.applyPrefsSnapshot]）；
-/// * [_staged]：已经算出来、还没落盘的字体目录（读时把正文字体表补给界面 / 词典用途的
-///   那一步只进内存，下一次真正保存字体时一并写下去）。
+/// 唯一不跟 live 偏好走的状态是 [_detached]：调用方显式换上的一份别的配置的快照
+/// （[ReaderSettings.applyPrefsSnapshot]）。除此之外本视图不持有任何偏好值——「算出来还没
+/// 落盘」的值也不留（守卫 `prefs_single_cache_guard_test` 钉住）。
 final class _ReaderPrefsView {
   _ReaderPrefsView(this._db);
 
@@ -1584,7 +1574,11 @@ final class _ReaderPrefsView {
   PrefsCore get _core => appPrefsCore(_db);
 
   Map<String, String>? _detached;
-  final Map<String, String> _staged = <String, String>{};
+
+  /// 连接的偏好还没装载过就装载一次。
+  Future<void> ensureLoaded() async {
+    if (!_core.isLoaded) await _core.load();
+  }
 
   void detach(Map<String, String> snapshot) {
     _detached = <String, String>{
@@ -1596,13 +1590,10 @@ final class _ReaderPrefsView {
 
   Future<void> reattachAndReload() {
     _detached = null;
-    _staged.clear();
     return _core.load();
   }
 
   dynamic operator [](String shortKey) {
-    final String? staged = _staged[shortKey];
-    if (staged != null) return PrefCodec.decodeUntyped(staged);
     final String dbKey = '$_prefix$shortKey';
     final Map<String, String>? detached = _detached;
     if (detached == null) return _core.getUntyped(dbKey);
@@ -1611,7 +1602,6 @@ final class _ReaderPrefsView {
   }
 
   bool containsKey(String shortKey) {
-    if (_staged.containsKey(shortKey)) return true;
     final String dbKey = '$_prefix$shortKey';
     final Map<String, String>? detached = _detached;
     return detached == null
@@ -1619,17 +1609,20 @@ final class _ReaderPrefsView {
         : detached.containsKey(dbKey);
   }
 
-  void stage(String shortKey, String raw) => _staged[shortKey] = raw;
+  Future<void> write(String shortKey, String raw) =>
+      writeMany(<String, String>{shortKey: raw});
 
-  Future<void> write(String shortKey, String raw) {
-    _staged.remove(shortKey);
-    final String dbKey = '$_prefix$shortKey';
-    _detached?[dbKey] = raw;
-    return _core.setRaw(dbKey, raw);
+  /// 一个逻辑设置的多个本源键一次写下（同事务落盘、一批信号）。
+  Future<void> writeMany(Map<String, String> rawByShortKey) {
+    final Map<String, String> rows = <String, String>{
+      for (final MapEntry<String, String> e in rawByShortKey.entries)
+        '$_prefix${e.key}': e.value,
+    };
+    _detached?.addAll(rows);
+    return _core.setRawMany(rows);
   }
 
   Future<void> delete(String shortKey) {
-    _staged.remove(shortKey);
     final String dbKey = '$_prefix$shortKey';
     _detached?.remove(dbKey);
     return _core.remove(dbKey);

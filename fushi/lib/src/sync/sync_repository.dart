@@ -452,14 +452,10 @@ class SyncRepository {
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
     final String key = scope.key(_keyRootFolderId);
     if (id == null) {
-      await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+      await _db.deletePrefStateRows(<String>[key]);
       return;
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: id),
-        );
+    await _db.putPrefStateRow(key, id);
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
@@ -477,14 +473,7 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, String> cache,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyFolderCache),
-            value: jsonEncode(cache),
-          ),
-        );
+    await _db.putPrefStateRow(scope.key(_keyFolderCache), jsonEncode(cache));
   }
 
   /// [scope] 通道的云盘内容判型缓存（`CloudLegacyMangaSniffer`）；没有或损坏返回空表。
@@ -512,24 +501,17 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, Object?> entries,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyContentSniffCache),
-            value: jsonEncode(entries),
-          ),
-        );
+    await _db.putPrefStateRow(
+      scope.key(_keyContentSniffCache),
+      jsonEncode(entries),
+    );
   }
 
   Future<void> clearFolderCache(SyncChannelScope scope) async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[
-            scope.key(_keyRootFolderId),
-            scope.key(_keyFolderCache),
-          ]),
-        ))
-        .go();
+    await _db.deletePrefStateRows(<String>[
+      scope.key(_keyRootFolderId),
+      scope.key(_keyFolderCache),
+    ]);
   }
 
   /// 清掉**所有**通道的 folder 缓存（含解耦前的旧全局键）。
@@ -546,7 +528,7 @@ class SyncRepository {
         scope.key(_keyFolderCache),
       ],
     ];
-    await (_db.delete(_db.preferences)..where((t) => t.key.isIn(keys))).go();
+    await _db.deletePrefStateRows(keys);
   }
 
   /// 一次性清理解耦前的**全局** folder 缓存键（BUG-1576 迁移）。
@@ -560,10 +542,7 @@ class SyncRepository {
   ///
   /// 幂等：键已不存在时是 no-op。
   Future<void> migrateFolderCacheToPerChannel() async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[_keyRootFolderId, _keyFolderCache]),
-        ))
-        .go();
+    await _db.deletePrefStateRows(<String>[_keyRootFolderId, _keyFolderCache]);
   }
 
   // ── Sync settings ─────────────────────────────────────────────────
@@ -3101,7 +3080,7 @@ class SyncRepository {
   }
 
   Future<void> _deleteKey(String key) async {
-    await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+    await _db.deletePrefStateRows(<String>[key]);
   }
 
   Future<String?> _getStringOrNull(String key) async {
@@ -3112,10 +3091,6 @@ class SyncRepository {
   }
 
   Future<void> _setString(String key, String value) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
+    await _db.putPrefStateRow(key, value);
   }
 }

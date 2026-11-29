@@ -400,11 +400,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> _load(PrefsSnapshotCause? cause) async {
     _ensureWritable('loadFromDb');
+    // 镜像登记时要按当前偏好推导一次，所以第一次必须先装载（没装载就读直接抛）。
+    final bool firstLoad = !_core.isLoaded;
+    if (firstLoad) await _core.load();
     _ensureProcessMirrors();
-    if (cause == null) {
-      await _core.load();
-    } else {
+    if (cause != null) {
       await _core.reload(cause);
+    } else if (!firstLoad) {
+      await _core.load();
     }
     await _repairOpenSubtitlesEnabledOnce();
     await _migrateAiWebSearchKeyStorage();
@@ -533,7 +536,11 @@ class PreferencesRepository extends ChangeNotifier
   /// 别的进程改过偏好才重载（`prefs_version` 一行读门控）；返回是否重载过。
   Future<bool> refreshFromDbIfChanged() async {
     _ensureWritable('refreshFromDbIfChanged');
-    _ensureProcessMirrors();
+    // 还没装载过：没有「上次对账的水位」可比，直接装载（顺带登记镜像）。
+    if (!_core.isLoaded) {
+      await loadFromDb();
+      return true;
+    }
     return _core.reloadIfVersionChanged();
   }
 
@@ -598,15 +605,19 @@ class PreferencesRepository extends ChangeNotifier
         entry.key: PrefCodec.encode(entry.value),
     };
     final bool applied = await _db.transaction(() async {
-      final Map<String, String> persisted = await _db.getAllPrefs();
       for (final MapEntry<String, String?> entry in expectedRaw.entries) {
-        if (persisted[entry.key] != entry.value) return false;
+        if (await _db.getPref(entry.key) != entry.value) return false;
       }
       await _db.setPrefs(encoded);
       return true;
     });
-    // 冲突时也刷新本进程，后续绑定必须使用赢家配置；提交前不改缓存。
-    await loadFromDb();
+    // 写成了：提交报告已经把新值推进缓存（提交前不改缓存）。冲突：后续绑定必须使用赢家
+    // 配置——参与比较 / 要写的键按行重读；赢家是别的进程时它抬过版本号，走跨进程那条快照
+    // 替换管线把它一并写下的其余键也收进来。
+    if (!applied) {
+      await _core.reloadKeys(<String>{...expectedRaw.keys, ...encoded.keys});
+      await refreshFromDbIfChanged();
+    }
     return applied;
   }
 
@@ -1130,56 +1141,53 @@ class PreferencesRepository extends ChangeNotifier
     getPref(aiKeyHealthPrefKey, defaultValue: '') as String,
   );
 
-  /// 正在落库的 [updateAiKeyHealth] 笔数；归零时才把缓存对齐到持久值。
-  int _aiKeyHealthWritesInFlight = 0;
-
   /// 改一条冷却记录（[AiKeyHealthStore.update] 的偏好表实现）。不 notifyListeners：
   /// 设置页在自己的探测结束时重建，没有别的界面监听它。
   ///
   /// 对同一条记录分两处各算一次 [update]（所以它必须是纯函数）：
-  /// 1. 进程内缓存**同步**生效——请求热路径上的下一次 read 立刻看得到；
+  /// 1. 进程内缓存**同步**生效（[PrefsCore.optimistic]）——请求热路径上的下一次 read 立刻
+  ///    看得到；
   /// 2. 落库在一个事务里**重读最新持久值**、只改 [fingerprint] 这一条再写回。
   ///    弹窗词典 `:popup` 进程与主进程各有一份偏好缓存，拿自己缓存里的整份 map
   ///    覆盖写回会抹掉对方刚记的冷却；按条合并则互不影响，[update] 看到的也是
   ///    别的进程写过之后的当前值。
-  /// 最后一笔在途写完成时把缓存换成持久值（顺带收进别的进程记的条目）。
+  /// 落库有结论后缓存就是持久值（顺带收进别的进程记的条目）。
   Future<void> updateAiKeyHealth(
     String fingerprint,
     AiKeyHealthUpdate update,
   ) async {
     _ensureWritable('updateAiKeyHealth');
     final Map<String, AiKeyHealth> cached = aiKeyHealth;
-    if (_applyAiKeyHealthUpdate(cached, fingerprint, update)) {
-      _core.noteBaseWrites(<String, String>{
-        aiKeyHealthPrefKey: PrefCodec.encode(_encodeAiKeyHealth(cached)),
-      });
-    }
+    final bool cacheChanged = _applyAiKeyHealthUpdate(
+      cached,
+      fingerprint,
+      update,
+    );
     // 缓存里没变也照样去持久值上算一遍：别的进程可能刚写过这一条（例如缓存里
     // 没有、持久值里有），只看缓存就跳过会漏掉该做的清除 / 合并。没变时事务里
     // 只有一次读、不写不抬版本号。
-    _aiKeyHealthWritesInFlight++;
-    final String? persistedRaw;
-    try {
-      persistedRaw = await _db.transaction(() async {
-        final String? raw = await _db.getPref(aiKeyHealthPrefKey);
-        final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
-          raw == null ? '' : PrefCodec.decode<String>(raw, ''),
-        );
-        if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
-          return raw;
-        }
-        final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
-        await _db.setPref(aiKeyHealthPrefKey, encoded);
-        return encoded;
-      });
-    } finally {
-      _aiKeyHealthWritesInFlight--;
-    }
-    if (_aiKeyHealthWritesInFlight > 0) return;
-    if (persistedRaw == null) {
-      _core.noteBaseDelete(aiKeyHealthPrefKey);
-    } else {
-      _core.noteBaseWrites(<String, String>{aiKeyHealthPrefKey: persistedRaw});
+    Future<String?> mergeIntoPersisted() => _db.transaction(() async {
+      final String? raw = await _db.getPref(aiKeyHealthPrefKey);
+      final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
+        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
+      );
+      if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
+        return raw;
+      }
+      final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
+      await _db.setPref(aiKeyHealthPrefKey, encoded);
+      return encoded;
+    });
+    // 乐观值盖到这次落库有结论为止；落库写下的合并结果由连接的提交报告进缓存。
+    final String? persistedRaw = cacheChanged
+        ? await _core.optimistic<String?>(<String, String?>{
+            aiKeyHealthPrefKey: PrefCodec.encode(_encodeAiKeyHealth(cached)),
+          }, mergeIntoPersisted)
+        : await mergeIntoPersisted();
+    // 事务里没写（持久值上算出来没变）而缓存与持久值不同 = 别的进程记过别的条目：按行
+    // 重读收进来。
+    if (_core.baseRawOf(aiKeyHealthPrefKey) != persistedRaw) {
+      await _core.reloadKeys(const <String>[aiKeyHealthPrefKey]);
     }
   }
 

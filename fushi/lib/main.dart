@@ -2139,9 +2139,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueAppShortcut(AppShortcut shortcut) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
+    // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [AppShortcutQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runAppShortcut(AppShortcut shortcut) {
@@ -2159,9 +2159,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [LeaderboardDeepLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2178,9 +2177,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueWidgetLink(WidgetLink link) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [WidgetLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runWidgetLink(WidgetLink link) {

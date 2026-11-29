@@ -85,49 +85,41 @@ void main() {
     // the unhydrated cache.
   }
 
-  test(
-    'a connection that has NOT loaded its preferences yet -> saved custom key '
-    'is invisible (falls back to defaults) [the BUG-207 failure mode]',
-    () async {
-      // 架构重构 F2：来源不再有自己的偏好缓存，读的是连接上唯一的 PrefsCore。BUG-207 的失败
-      // 形态现在只剩一种：整条连接的偏好还没装载过就去读。上一轮会话把自定义键存进了库：
-      final FushiDatabase cold = FushiDatabase.forTesting(
-        NativeDatabase.memory(),
-      );
-      addTearDown(cold.close);
-      await cold.customStatement(
-        'INSERT INTO preferences (key, value) VALUES (?, ?)',
-        <Object>['src:${source.uniqueKey}:$_prefKey', customJson],
-      );
-      // 冷启动：换上这条还没装载过偏好的连接，不 initialise / 不 reload 就直接读。
-      MediaSource.setDatabase(cold);
+  test('a connection that has NOT loaded its preferences yet -> loading the '
+      'registry throws instead of silently falling back to defaults '
+      '[the BUG-207 failure mode can no longer be written]', () async {
+    // 架构重构 F2：来源不再有自己的偏好缓存，读的是连接上唯一的 PrefsCore。BUG-207 的失败
+    // 形态只剩一种：整条连接的偏好还没装载过就去读——以前静默拿到 null、注册表回落默认键、
+    // 用户的自定义键「丢了」。现在这一读直接抛。上一轮会话把自定义键存进了库：
+    final FushiDatabase cold = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(cold.close);
+    await cold.customStatement(
+      'INSERT INTO preferences (key, value) VALUES (?, ?)',
+      <Object>['src:${source.uniqueKey}:$_prefKey', customJson],
+    );
+    // 冷启动：换上这条还没装载过偏好的连接，不 initialise / 不 reload 就直接读。
+    MediaSource.setDatabase(cold);
 
-      final FushiShortcutRegistry registry = FushiShortcutRegistry();
-      await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    final FushiShortcutRegistry registry = FushiShortcutRegistry();
+    await expectLater(
+      loadShortcutRegistry(registry, source, TargetPlatform.windows),
+      throwsStateError,
+    );
 
-      // Custom key KeyG is NOT recognised — the registry only has defaults.
-      expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
-        ),
-        isNull,
-        reason:
-            'preferences not loaded -> getPreference returned null -> '
-            'resetToDefaults dropped the saved custom key',
-      );
-      // The default Space binding for the action is present instead.
-      expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.space,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
-        ),
-        ShortcutAction.videoTogglePlayPause,
-      );
-    },
-  );
+    // 装载之后照常读到存下的自定义键。
+    await MediaSource.reloadSharedPreferences();
+    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    expect(
+      registry.resolveKeyboard(
+        LogicalKeyboardKey.keyG,
+        modifiers: const <ModifierKey>{},
+        scope: ShortcutScope.video,
+      ),
+      ShortcutAction.videoTogglePlayPause,
+    );
+  });
 
   test('a write through the connection is visible to the registry at once — '
       'there is no per-source cache left to hydrate', () async {
@@ -174,14 +166,9 @@ void main() {
   );
 
   test(
-    'getPreference<String?> on a connection that has not loaded yet does NOT '
-    'write a default back through, so the saved JSON on disk survives '
-    '[BUG-207 root]',
+    'getPreference<String?> on a connection that has not loaded yet throws '
+    'and writes nothing, so the saved JSON on disk survives [BUG-207 root]',
     () async {
-      // Root-cause guard: the pre-fix order not only fell back to defaults in
-      // memory, the concern was whether the miss path corrupts the stored
-      // JSON. getPreference<String?> with defaultValue null must be a pure read
-      // for a nullable type and must NOT clobber the DB row.
       final FushiDatabase cold = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -191,21 +178,15 @@ void main() {
         <Object>['src:${source.uniqueKey}:$_prefKey', customJson],
       );
       MediaSource.setDatabase(cold);
-      // Read before the connection's preferences are loaded: returns null,
-      // must not write anything.
-      final String? read = source.getPreference<String?>(
-        key: _prefKey,
-        defaultValue: null,
+      expect(
+        () => source.getPreference<String?>(key: _prefKey, defaultValue: null),
+        throwsStateError,
+        reason: 'preferences not loaded -> no default passed off as a setting',
       );
-      expect(read, isNull, reason: 'preferences not loaded -> null');
 
       // The DB row must be untouched by that read.
       final Map<String, String> all = await cold.getAllPrefs();
-      expect(
-        all['src:${source.uniqueKey}:$_prefKey'],
-        customJson,
-        reason: 'a nullable cache-miss read must not overwrite the saved JSON',
-      );
+      expect(all['src:${source.uniqueKey}:$_prefKey'], customJson);
     },
   );
 }

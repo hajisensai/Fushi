@@ -6,8 +6,9 @@ import 'package:test/test.dart';
 
 /// [PrefsCore]（架构重构 F2 / F4）：进程内唯一的已解码偏好缓存。
 ///
-/// 钉住四件事：按键信号只在**生效值**变了时发；叠加层是视图（读写改道、进出按键 diff）；
-/// 同一个键上晚发起的写不被早发起的写盖掉；「快照替换」只有一条管线，登记的镜像按序重放。
+/// 钉住五件事：按键信号只在**生效值**变了时发；叠加层是视图（读写改道、进出按键 diff）；
+/// 缓存跟库里的**执行顺序**与**提交结论**走（事务交错 / 嵌套 / 跨连接 / 回滚都与库一致）；
+/// 没装载就读直接抛；「快照替换」只有一条管线，登记的镜像按序重放。
 final class _Backing implements PrefsBacking {
   final Map<String, String> rows = <String, String>{};
   int fullReads = 0;
@@ -28,12 +29,35 @@ final class _Backing implements PrefsBacking {
     return rows[key];
   }
 
-  @override
-  Future<void> writePrefs(Map<String, String> entries) async =>
-      rows.addAll(entries);
+  /// 非 null 时写入停在这里等放行（模拟落库还在路上）。
+  Completer<void>? holdWrites;
+
+  /// 下一次写入抛这个错（模拟落库失败）。
+  Object? failNextWrite;
+
+  Future<void> _gate() async {
+    await holdWrites?.future;
+    final Object? error = failNextWrite;
+    if (error != null) {
+      failNextWrite = null;
+      throw error;
+    }
+  }
 
   @override
-  Future<void> deletePrefRow(String key) async => rows.remove(key);
+  Future<void> writePrefs(
+    Map<String, String> entries,
+    PrefWriteTicket ticket,
+  ) async {
+    await _gate();
+    rows.addAll(entries);
+  }
+
+  @override
+  Future<void> deletePrefRow(String key, PrefWriteTicket ticket) async {
+    await _gate();
+    rows.remove(key);
+  }
 }
 
 final class _Overlay implements PrefsOverlay {
@@ -162,13 +186,86 @@ void main() {
     });
   });
 
-  group('写序号裁决', () {
-    test('同一个键上晚发起的写已经发布后，早发起的写不得盖回去', () {
-      final int first = core.beginBaseWrite();
-      final int second = core.beginBaseWrite();
-      core.publishBaseWrites(second, <String, String?>{'theme': _enc('new')});
-      core.publishBaseWrites(first, <String, String?>{'theme': _enc('old')});
+  group('已提交层与在途层', () {
+    test('提交报告晚到：号小的不盖掉同一个键上号更大的提交', () {
+      core.commitBaseWrites(2, <PrefRowsWrite>[
+        PrefRowsWrite(<String, String?>{'theme': _enc('new')}),
+      ]);
+      core.commitBaseWrites(1, <PrefRowsWrite>[
+        PrefRowsWrite(<String, String?>{'theme': _enc('old'), 'x': _enc(1)}),
+      ]);
       expect(core.rawOf('theme'), _enc('new'));
+      expect(core.rawOf('x'), _enc(1), reason: '别的键照常进');
+    });
+
+    test('一份提交报告整批写完才发一次信号，监听者读不到半套', () {
+      core.commitBaseWrites(1, <PrefRowsWrite>[
+        PrefRowsWrite(<String, String?>{'a': _enc(1), 'b': _enc(1)}),
+      ]);
+      final List<Set<String>> batches = <Set<String>>[];
+      String? bSeenFromA;
+      core
+        ..addChangeListener(batches.add)
+        ..addKeyListener('a', () => bSeenFromA = core.rawOf('b'));
+      core.commitBaseWrites(2, <PrefRowsWrite>[
+        PrefRowsWrite(<String, String?>{'a': _enc(2)}),
+        PrefRowsWrite(<String, String?>{'b': _enc(2)}),
+      ]);
+      expect(bSeenFromA, _enc(2));
+      expect(batches, <Set<String>>[
+        <String>{'a', 'b'},
+      ]);
+    });
+
+    test('连续两次乐观写：先发起的那次落库时生效值不闪回旧值', () async {
+      backing.holdWrites = Completer<void>();
+      final List<String?> seen = <String?>[];
+      core.addKeyListener('theme', () => seen.add(core.rawOf('theme')));
+      final Future<void> first = core.setRaw('theme', _enc('a'));
+      final Future<void> second = core.setRaw('theme', _enc('b'));
+      backing.holdWrites!.complete();
+      backing.holdWrites = null;
+      await Future.wait<void>(<Future<void>>[first, second]);
+      expect(core.rawOf('theme'), _enc('b'));
+      expect(seen, <String?>[_enc('a'), _enc('b')]);
+    });
+
+    test('乐观写落库失败：生效值退回已提交值并再发一次信号', () async {
+      backing.failNextWrite = StateError('disk full');
+      final List<String?> seen = <String?>[];
+      core.addKeyListener('theme', () => seen.add(core.rawOf('theme')));
+      await expectLater(core.setRaw('theme', _enc('dark')), throwsStateError);
+      expect(core.rawOf('theme'), _enc('light'));
+      expect(seen, <String?>[_enc('dark'), _enc('light')]);
+    });
+
+    test('在途的乐观写盖住期间到达的提交报告，结论出来后露出已提交值', () async {
+      backing.holdWrites = Completer<void>();
+      final Future<void> write = core.setRaw('theme', _enc('mine'));
+      core.commitBaseWrites(5, <PrefRowsWrite>[
+        PrefRowsWrite(<String, String?>{'theme': _enc('theirs')}),
+      ]);
+      expect(core.rawOf('theme'), _enc('mine'), reason: '在途层盖已提交层');
+      backing.failNextWrite = StateError('lost');
+      backing.holdWrites!.complete();
+      backing.holdWrites = null;
+      await expectLater(write, throwsStateError);
+      expect(core.rawOf('theme'), _enc('theirs'));
+    });
+
+    test('optimistic：落库由调用方做，结束即摘掉，没写成自动露出真值', () async {
+      final Completer<void> gate = Completer<void>();
+      final Future<bool> done = core.optimistic<bool>(
+        <String, String?>{'theme': _enc('guess')},
+        () async {
+          await gate.future;
+          return false; // 比较后写没写成
+        },
+      );
+      expect(core.rawOf('theme'), _enc('guess'));
+      gate.complete();
+      expect(await done, isFalse);
+      expect(core.rawOf('theme'), _enc('light'));
     });
 
     test('整表重读期间发布的写不被读回来的旧表盖掉', () async {
@@ -180,6 +277,33 @@ void main() {
       backing.holdFullRead!.complete();
       await loading;
       expect(core.get(_size), 40);
+    });
+  });
+
+  group('先装载再读', () {
+    test('没装载过的实例：每个读入口都抛，不拿默认值冒充用户设置', () {
+      final PrefsCore cold = PrefsCore(
+        _Backing()..rows['font_size'] = _enc(18),
+      );
+      expect(cold.isLoaded, isFalse);
+      expect(() => cold.get(_size), throwsStateError);
+      expect(() => cold.rawOf('font_size'), throwsStateError);
+      expect(() => cold.baseRawOf('font_size'), throwsStateError);
+      expect(() => cold.containsKey('font_size'), throwsStateError);
+      expect(() => cold.getUntyped('font_size'), throwsStateError);
+      expect(() => cold.decode<int>('font_size', 0), throwsStateError);
+      expect(() => cold.effectiveSnapshot(), throwsStateError);
+      expect(() => cold.keysWithPrefix('font').toList(), throwsStateError);
+    });
+
+    test('装载后照常读；内存实例与固定快照天生已装载', () async {
+      final PrefsCore cold = PrefsCore(
+        _Backing()..rows['font_size'] = _enc(18),
+      );
+      await cold.load();
+      expect(cold.get(_size), 18);
+      expect(PrefsCore.memory().get(_size), 16);
+      expect(PrefsCore.fixed(const <String, String>{}).get(_size), 16);
     });
   });
 
@@ -505,12 +629,15 @@ void main() {
       expect(await db.getPref('d'), isNull);
     });
 
-    test('包在外层事务里的写：提交后才进缓存、才发信号', () async {
+    test('包在外层事务里的写：提交后才进缓存，整批只发一次信号', () async {
       final PrefsCore prefs = db.prefsCore;
       await prefs.load();
       await db.setPref('a', _enc(1));
-      final List<String> signals = <String>[];
-      prefs.addChangeListener(signals.addAll);
+      final List<Set<String>> batches = <Set<String>>[];
+      String? bSeenFromA;
+      prefs
+        ..addChangeListener(batches.add)
+        ..addKeyListener('a', () => bSeenFromA = prefs.rawOf('b'));
 
       await db.transaction(() async {
         await db.setPref('a', _enc(2));
@@ -520,12 +647,15 @@ void main() {
         // 内层事务结束只是保存点释放：还没提交，缓存与监听者都不该看到应用了一半的状态。
         expect(prefs.rawOf('a'), _enc(1));
         expect(prefs.rawOf('b'), isNull);
-        expect(signals, isEmpty);
+        expect(batches, isEmpty);
       });
       expect(prefs.rawOf('a'), isNull);
       expect(prefs.rawOf('b'), _enc(3));
       expect(prefs.rawOf('c'), _enc(4));
-      expect(signals.toSet(), <String>{'a', 'b', 'c'});
+      expect(batches, <Set<String>>[
+        <String>{'a', 'b', 'c'},
+      ]);
+      expect(bSeenFromA, _enc(3), reason: 'a 的监听者读到的 b 已经是这个事务提交后的值');
     });
 
     test('外层事务回滚：一条都不发布，缓存仍与库一致', () async {
@@ -555,8 +685,137 @@ void main() {
       expect(prefs.rawOf('b'), _enc(5));
     });
 
+    test('事务开着：事务外先发起、事务内后发起——缓存跟库里的执行顺序走', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      final Completer<void> inside = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final Future<void> tx = db.transaction(() async {
+        await db.setPref('warm', _enc(0)); // 事务已拿到写锁
+        inside.complete();
+        await release.future;
+        await db.setPref('k', _enc('in')); // 后发起，先执行
+      });
+      await inside.future;
+      final Future<void> outside = db.setPref('k', _enc('out')); // 先发起，等锁
+      release.complete();
+      await Future.wait<void>(<Future<void>>[tx, outside]);
+      expect(await db.getPref('k'), _enc('out'));
+      expect(prefs.rawOf('k'), await db.getPref('k'));
+    });
+
+    test('同上，事务外那次是乐观写：全程读到自己的值，最终与库一致', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      final Completer<void> inside = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final Future<void> tx = db.transaction(() async {
+        await db.setPref('warm', _enc(0));
+        inside.complete();
+        await release.future;
+        await db.setPref('k', _enc('in'));
+      });
+      await inside.future;
+      final Future<void> outside = prefs.setRaw('k', _enc('out'));
+      expect(prefs.rawOf('k'), _enc('out'));
+      release.complete();
+      await tx;
+      expect(prefs.rawOf('k'), _enc('out'), reason: '在途的乐观写盖住事务提交的值');
+      await outside;
+      expect(await db.getPref('k'), _enc('out'));
+      expect(prefs.rawOf('k'), _enc('out'));
+    });
+
+    test('别的连接的事务里写本连接：进本连接的缓存，不进那条连接的', () async {
+      final FushiDatabase other = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(other.close);
+      final PrefsCore mine = db.prefsCore;
+      final PrefsCore theirs = other.prefsCore;
+      await mine.load();
+      await theirs.load();
+
+      await db.transaction(() async {
+        await other.setPref('x', _enc(9));
+        expect(theirs.rawOf('x'), _enc(9), reason: '那条连接自己的事务已经提交');
+      });
+      expect(mine.rawOf('x'), isNull);
+      expect(await db.getPref('x'), isNull);
+
+      await expectLater(
+        db.transaction(() async {
+          await other.setPref('y', _enc(1));
+          throw StateError('rollback mine');
+        }),
+        throwsStateError,
+      );
+      expect(theirs.rawOf('y'), _enc(1), reason: '本连接回滚不影响那条连接已提交的写');
+      expect(mine.rawOf('y'), isNull);
+    });
+
+    test('内层事务回滚、外层提交：内层里的写不进缓存', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      await db.setPref('a', _enc(1));
+
+      await db.transaction(() async {
+        try {
+          await db.transaction(() async {
+            await db.setPref('a', _enc(2));
+            await prefs.setRaw('b', _enc(2));
+            throw StateError('inner rollback');
+          });
+        } on StateError {
+          // 外层继续。
+        }
+        await db.setPref('c', _enc(3));
+      });
+      expect(await db.getPref('a'), _enc(1));
+      expect(prefs.rawOf('a'), _enc(1));
+      expect(await db.getPref('b'), isNull);
+      expect(prefs.rawOf('b'), isNull);
+      expect(prefs.rawOf('c'), _enc(3));
+    });
+
+    test('事务里的乐观写：事务内读得到；回滚后缓存退回库里的真值并发信号', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      await db.setPref('a', _enc(1));
+      final List<String?> seen = <String?>[];
+      prefs.addKeyListener('a', () => seen.add(prefs.rawOf('a')));
+
+      await expectLater(
+        db.transaction(() async {
+          await prefs.setRaw('a', _enc(2));
+          expect(prefs.rawOf('a'), _enc(2));
+          throw StateError('rollback');
+        }),
+        throwsStateError,
+      );
+      expect(await db.getPref('a'), _enc(1));
+      expect(prefs.rawOf('a'), _enc(1));
+      expect(seen, <String?>[_enc(2), _enc(1)]);
+
+      // 提交的那一种：事务结束后缓存就是它。
+      await db.transaction(() => prefs.setRaw('a', _enc(3)));
+      expect(await db.getPref('a'), _enc(3));
+      expect(prefs.rawOf('a'), _enc(3));
+    });
+
+    test('库内直写经 writePrefRowsDirect 报告；事务外登记直接抛', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      await db.setPref('a', _enc(1));
+      await db.writePrefRowsDirect(<String, String?>{
+        'a': null,
+      }, () => db.customStatement("DELETE FROM preferences WHERE key = 'a'"));
+      expect(prefs.rawOf('a'), isNull);
+    });
+
     test('关库即销毁缓存：监听与镜像一并清掉', () async {
       final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
       prefs.registerMirror(PrefMirror(name: 'm', apply: (_) {}));
       await db.close();
       expect(prefs.isDisposed, isTrue);

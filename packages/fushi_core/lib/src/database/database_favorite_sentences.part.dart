@@ -266,9 +266,8 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
         ],
       );
     }
-    (this as FushiDatabase).notePrefRowsWritten(<String, String?>{
-      kFavoriteSentencesPrefKey: null,
-    });
+    // 迁移期（v166 onUpgrade）：连接还没开完，偏好缓存的整表装载排在迁移之后，读到的就是
+    // 删过之后的表，不需要也不能经 writePrefRowsDirect 报告。
     await customStatement('DELETE FROM preferences WHERE key = ?', <Object?>[
       kFavoriteSentencesPrefKey,
     ]);

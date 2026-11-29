@@ -18,6 +18,7 @@ import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
+import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -5772,7 +5773,8 @@ class AppModel
         ReaderFushiSource.instance,
         // PDF 阅读器 Phase 1：注册第二个 reader 源。书架/页头恒用第一个（默认源），PDF 行
         // 仅在打开时经 mediaSourceIdentifier='reader_pdf' 路由到本源、进 ReaderPdfPage。
-        // 通用 init 循环与 refreshPrefCache 按 mediaSources 遍历，自动接管本源初始化。
+        // 通用 init 循环按 mediaSources 遍历，自动接管本源初始化（偏好不用谁来刷：每个
+        // 源都是连接上那份 PrefsCore 的视图）。
         ReaderPdfSource.instance,
         // 漫画 OCR P1：第三个 reader 源。format=='manga' 的行在打开时经
         // mediaSourceIdentifier='reader_manga' 路由到本源、进 MangaFushiPage。
@@ -6705,14 +6707,13 @@ class AppModel
         ]),
       ]);
 
-      // BUG-207: load the shortcut registry only AFTER ReaderFushiSource has
-      // run initialise() (which populates its in-memory preference cache from
-      // the DB). Reading shortcut_bindings_json before the cache is loaded saw
-      // an empty cache -> null -> resetToDefaults, and getPreference's
-      // cache-miss write-through clobbered the saved JSON with 's:null',
-      // permanently dropping the user's custom keys on every launch. Mirrors the
-      // profile-switch path (refreshPrefCache: refresh source caches first, then
-      // loadShortcutRegistry).
+      // BUG-207: load the shortcut registry only AFTER preferences are loaded.
+      // Reading shortcut_bindings_json from an unloaded cache saw null ->
+      // resetToDefaults, and the write-through clobbered the saved JSON with
+      // 's:null', permanently dropping the user's custom keys on every launch.
+      // That state can no longer be read silently: PrefsCore throws on a read
+      // before load(). Profile switches replay the `shortcuts.registry`
+      // PrefMirror instead of calling this again.
       StartupTimeline.mark('enhancements+actions+sources');
       await loadShortcutRegistry(
         shortcutRegistry,
@@ -7186,88 +7187,52 @@ class AppModel
   ///
   /// 「偏好整体换了一份」只有一个事件（[PrefsSnapshotReplaced]）：切 Profile、设置同步导入、
   /// 别的进程改过（`:popup` 热复用）、作品叠加层进出、备份恢复都经 [PrefsCore] 的同一条管线，
-  /// 按登记顺序重放下面这些。这里**不是**「切 Profile 要刷新谁」的名单：新增一份派生状态就在
-  /// 它的消费方旁边登记一条，哪个来源触发都会被重放，没有哪条切换路径需要记得它。
+  /// 按登记顺序重放 [AppPrefMirror] 里的每一份。这里**不是**「切 Profile 要刷新谁」的名单：
+  /// 新增一份派生状态就在登记表里加一个值，哪个来源触发都会被重放，没有哪条切换路径需要
+  /// 记得它。
   /// （偏好仓库 / 主题 / 媒体源 / 阅读器设置本身不存副本，不在这里；统计日界、弹幕配置由
   /// 偏好仓库登记，主题由 [ThemeNotifier] 自己登记。）
-  void _registerPrefMirrors({required bool dictionaryPopupProcess}) {
-    final PrefsCore core = prefsRepo.core;
-    void mirror(
-      String name,
-      FutureOr<void> Function(PrefsSnapshotCause? cause) apply, {
-      Set<PrefsSnapshotCause> causes = PrefsSnapshotCause.baseReplacing,
-    }) => core.registerMirror(
-      PrefMirror(name: name, causes: causes, apply: apply),
-      applyNow: false,
-    );
+  void _registerPrefMirrors({required bool dictionaryPopupProcess}) =>
+      registerAppPrefMirrors(
+        prefsRepo.core,
+        dictionaryPopupProcess: dictionaryPopupProcess,
+        applyOf: _prefMirrorApply,
+      );
 
-    mirror(
-      'shell.navRailExpanded',
+  /// [AppPrefMirror] 每个值的推导函数。穷尽 `switch`：登记表里加一份镜像，这里不补就编不过。
+  AppPrefMirrorApply _prefMirrorApply(AppPrefMirror mirror) => switch (mirror) {
+    AppPrefMirror.navRailExpanded =>
       (_) => navRailExpandedNotifier.value = prefsRepo.navRailExpanded,
-    );
-    // The Anki backend choice (AnkiConnect on mobile / sync client) is process
-    // state derived from the Anki settings row; re-derive it so a backend switch
-    // made in another process (main app ↔ :popup / floating dict) or by a profile
-    // switch takes effect here too (fiwDIpFep7).
-    mirror(
-      'anki.backendSelection',
+    AppPrefMirror.ankiBackendSelection =>
       (_) => platformServices.restoreAnkiBackendSelection(),
-    );
-    // Shortcut bindings are profile-scoped: reload the live registry so a
-    // profile switch takes effect immediately instead of only after a restart.
-    mirror(
-      'shortcuts.registry',
-      (_) => loadShortcutRegistry(
-        shortcutRegistry,
-        ReaderFushiSource.instance,
-        defaultTargetPlatform,
-      ),
-    );
-    // TODO-1077: a profile switch replaces the dictionary_metadata table, so
-    // reload the dictionary cache + native engine to pick up the new enable
-    // list / order / language visibility. (Other processes' edits arrive via
-    // [DictionaryRepository.reloadMetadataIfChangedInDb].)
-    mirror(
-      'dictionary.metadataFollowsProfile',
+    AppPrefMirror.shortcutsRegistry => (_) => loadShortcutRegistry(
+      shortcutRegistry,
+      ReaderFushiSource.instance,
+      defaultTargetPlatform,
+    ),
+    AppPrefMirror.dictionaryMetadataFollowsProfile =>
       (_) => reloadDictionariesFromDb(),
-      causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.profileSwitch},
-    );
-    if (dictionaryPopupProcess) {
-      // 主进程发布的作品会话随 `prefs_version` 一起变：别的进程改过才可能要换镜像。
-      mirror(
-        'workSession.mirrorMainProcess',
-        (_) => mirrorMainProcessWorkSession(),
-        causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
-      );
-      // 本地音频库：配置在偏好里，原生侧的库句柄要重新推。
-      mirror(
-        'localAudio.nativeLibraryHandle',
-        (_) => _prepareLocalAudioForPlayback(),
-        causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
-      );
-    } else {
-      // 字体随配置走：界面 / 视频字幕 / 游戏文本 / 复习卡面的字体链按新的生效值重新解析
-      // （解析结果没变时是 no-op）；有声书悬浮字幕样式同理。弹窗进程不承载这两样。
-      mirror('fonts.appFontChains', (_) async {
-        await refreshAppFont();
-        if (audiobookSession.isActive && showFloatingLyric) {
-          await audiobookSession.applyFloatingLyricStyle();
-        }
-      }, causes: PrefsSnapshotCause.all);
-    }
-    // 查词视图换了一份：引擎装载集合（激活配置 ∪ 作品会话视图）跟着重排，否则作品配置
-    // 开着、激活配置关着的词典不在引擎里，作品里一个词都查不到（反馈 r9SgiayKxa）。
-    // 弹窗进程也有自己的引擎，同样要重排。装载集合没变（多数情况：作品配置开着的是激活
-    // 配置的子集；弹窗进程每次镜像会话写入）就不动引擎、不清缓存（查词缓存键带视图命名空间）。
-    // 变了就在这里分批让出地装完，不把同步全量装载推给下一次查词；按旧集合算出的结果
-    // 装完后一并作废（与词典开关切换走 `_onCacheRebuild` 清缓存同口径）。
-    mirror('dictionary.lookupViewLoadSet', (_) async {
+    AppPrefMirror.workSessionMirrorMainProcess =>
+      (_) => mirrorMainProcessWorkSession(),
+    AppPrefMirror.localAudioNativeLibraryHandle =>
+      (_) => _prepareLocalAudioForPlayback(),
+    AppPrefMirror.appFontChains => (_) async {
+      await refreshAppFont();
+      if (audiobookSession.isActive && showFloatingLyric) {
+        await audiobookSession.applyFloatingLyricStyle();
+      }
+    },
+    // 装载集合没变（多数情况：作品配置开着的是激活配置的子集；弹窗进程每次镜像会话写入）
+    // 就不动引擎、不清缓存（查词缓存键带视图命名空间）。变了就在这里分批让出地装完，不把
+    // 同步全量装载推给下一次查词；按旧集合算出的结果装完后一并作废（与词典开关切换走
+    // `_onCacheRebuild` 清缓存同口径）。
+    AppPrefMirror.dictionaryLookupViewLoadSet => (_) async {
       if (_dictionaryRepoReady && await _rescheduleDictsForLookupView()) {
         await FushiDicts.loadPendingAsync();
         dictRepo.clearDictionaryResultsCache();
       }
-    }, causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.workOverlay});
-  }
+    },
+  };
 
   /// `preferences` 表被整体换过（[cause]：切 Profile、设置同步导入……）：偏好缓存整表重读
   /// 一次，生效值变了的键各自发信号，登记的 [PrefMirror] 重放。就这一步，没有后续名单。
