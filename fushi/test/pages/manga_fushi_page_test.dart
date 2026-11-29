@@ -344,6 +344,7 @@ void main() {
 
   testWidgets('无 DB 行时页面安全降级（挂载 + 词典宿主在树里）', (WidgetTester tester) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -394,6 +395,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -485,6 +487,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       final _MangaTestAppModel appModel = _MangaTestAppModel(db);
       final Directory directory = Directory.systemTemp.createTempSync(
@@ -589,6 +592,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final _FakeMangaOcrService ocrService = _FakeMangaOcrService(ready: true);
@@ -737,6 +741,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _FakeMangaOcrService ocrService = _FakeMangaOcrService(ready: true);
 
@@ -829,6 +834,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _AutoOcrAppModel appModel = _AutoOcrAppModel(
       db,
@@ -928,6 +934,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _AutoOcrAppModel appModel = _AutoOcrAppModel(
       db,
@@ -1017,6 +1024,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _FakeVolumeRunner runner = _FakeVolumeRunner();
     addTearDown(runner.events.close);
@@ -1118,6 +1126,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
 
     final Directory bookDir = Directory.systemTemp.createTempSync(
@@ -1196,6 +1205,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1240,6 +1250,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1349,6 +1360,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1458,6 +1470,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1678,6 +1691,7 @@ void main() {
 
   test('webtoon 进度经 ReaderPositions 写穿：charOffset 千分比往返', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
     final ReaderPositionRepository repo = ReaderPositionRepository(db);

@@ -63,15 +63,21 @@ void main() {
   });
 
   group('G1 库页布局出厂判定（ThemeNotifier 载入时）', () {
+    // 出厂值判定是「这份安装」的事，一条连接只有一份偏好：每个用例用自己的库，不与 setUp
+    // 里那个已经判定成「新安装」的库共用。
+    late FushiDatabase installDb;
+
     Future<ThemeNotifier> load(Map<String, String> extra) async {
-      final ThemeNotifier n = ThemeNotifier(database, () => const TextTheme())
+      installDb = FushiDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(installDb.close);
+      final ThemeNotifier n = ThemeNotifier(installDb, () => const TextTheme())
         ..loadFromPrefsSnapshot(<String, String>{
           'design_system': PrefCodec.encode('material'),
           ...extra,
         });
       // 载入期的落盘是 fire-and-forget：等它落进库再断言。
       await Future<void>.delayed(Duration.zero);
-      await database.getPref(ShellLayoutInstallDefault.prefKey);
+      await installDb.getPref(ShellLayoutInstallDefault.prefKey);
       return n;
     }
 
@@ -81,7 +87,7 @@ void main() {
       expect(n.shellContentLayout, ShellContentLayout.collage);
       expect(n.shellLayoutChoicePending, isFalse);
       expect(
-        await database.getPref(ShellLayoutInstallDefault.prefKey),
+        await installDb.getPref(ShellLayoutInstallDefault.prefKey),
         PrefCodec.encode(ShellLayoutInstallDefault.fresh.prefValue),
       );
     });
@@ -99,7 +105,7 @@ void main() {
       expect(n.shellLayoutChoicePending, isFalse);
       expect(n.shellContentLayout, ShellContentLayout.grid);
       expect(
-        await database.getPref(ShellLayoutInstallDefault.prefKey),
+        await installDb.getPref(ShellLayoutInstallDefault.prefKey),
         PrefCodec.encode(ShellLayoutInstallDefault.upgrade.prefValue),
       );
 
@@ -118,7 +124,7 @@ void main() {
       expect(n.shellContentLayout, ShellContentLayout.collage);
       expect(n.shellLayoutChoicePending, isFalse);
       expect(
-        await database.getPref('shell_content_layout'),
+        await installDb.getPref('shell_content_layout'),
         PrefCodec.encode('collage'),
       );
     });
@@ -133,7 +139,7 @@ void main() {
       expect(n.shellLayoutChoicePending, isFalse);
       expect(n.shellContentLayout, ShellContentLayout.collage);
       expect(
-        await database.getPref(ShellLayoutInstallDefault.prefKey),
+        await installDb.getPref(ShellLayoutInstallDefault.prefKey),
         PrefCodec.encode(ShellLayoutInstallDefault.upgrade.prefValue),
       );
     });
@@ -154,7 +160,7 @@ void main() {
         'shell_content_layout': PrefCodec.encode('collage'),
       });
       addTearDown(n.dispose);
-      await database.deletePref('shell_content_layout');
+      await installDb.deletePref('shell_content_layout');
       await n.refreshFromDb();
       expect(n.shellContentLayout, ShellContentLayout.grid);
     });

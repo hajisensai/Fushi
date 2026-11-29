@@ -133,7 +133,9 @@ class _FakeAppModel extends AppModel {
 
   @override
   FushiDatabase get database =>
-      testDatabase ??= FushiDatabase.forTesting(NativeDatabase.memory());
+      testDatabase ??= FushiDatabase.forTesting(NativeDatabase.memory())
+        // 刚建的空内存库：偏好表是空的，直接当作已装载（这里是同步 getter，没法 await load）。
+        ..prefsCore.seedRows(const <String, String>{});
 
   /// M3E 任务中心（468ceed6a93）起浏览页 initState 读「下载执行设备」偏好给
   /// 汇总卡的设备 chip；给一个落在同一内存库上的真偏好仓库（空库 = 本机）。

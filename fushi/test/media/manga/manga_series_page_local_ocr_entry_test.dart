@@ -115,6 +115,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  await db.prefsCore.load();
   addTearDown(db.close);
   final Directory root = Directory.systemTemp.createTempSync(
     'manga_series_local_root_',

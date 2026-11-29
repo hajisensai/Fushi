@@ -309,7 +309,7 @@ void main() {
       expect(popupInit, greaterThan(0));
       final String popupInitBody = appModel.substring(
         popupInit,
-        appModel.indexOf('Future<void> refreshPrefCache()', popupInit),
+        appModel.indexOf('Future<void> refreshPrefCache(', popupInit),
       );
       expect(
         popupInitBody.contains('loadShortcutRegistry'),

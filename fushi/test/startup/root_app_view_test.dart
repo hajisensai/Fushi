@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/root_app_view.dart';
+import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/storage/app_paths.dart'
     show DataRootUnavailableException;
 import 'package:fushi_core/fushi_core.dart';

@@ -28,11 +28,8 @@ class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
 
   final Completer<void> migrationReloadReadCaptured = Completer<void>();
   final Completer<void> releaseMigrationReloadRead = Completer<void>();
-  final Completer<void> setterWriteStarted = Completer<void>();
-  final Completer<void> releaseSetterWrite = Completer<void>();
 
   bool holdNextDesignSystemRead = false;
-  bool holdNextDesignSystemWrite = false;
 
   @override
   Future<String?> getPref(String key) async {
@@ -44,16 +41,6 @@ class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
     }
     return value;
   }
-
-  @override
-  Future<void> setPref(String key, String value) async {
-    if (key == 'design_system' && holdNextDesignSystemWrite) {
-      holdNextDesignSystemWrite = false;
-      setterWriteStarted.complete();
-      await releaseSetterWrite.future;
-    }
-    await super.setPref(key, value);
-  }
 }
 
 void main() {
@@ -64,6 +51,7 @@ void main() {
 
   setUp(() async {
     db = _testDb();
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, textThemeBuilder);
     await Future<void>.delayed(Duration.zero);
   });
@@ -759,65 +747,53 @@ void main() {
       expect(notifyCount, 1, reason: '异步重读 material 后必须驱动已挂载界面重建');
     });
 
-    test('migration reload cannot overwrite a design system setter that starts '
-        'while its database read is suspended', () async {
-      final _DesignSystemMigrationRaceDatabase raceDb =
-          _DesignSystemMigrationRaceDatabase();
-      final ThemeNotifier raceNotifier = ThemeNotifier(
-        raceDb,
-        textThemeBuilder,
-      );
-      Future<void>? setterFuture;
-
-      try {
-        final String hiddenRaw = PrefCodec.encode('macos');
-        await raceDb.setPref('design_system', hiddenRaw);
-        final Map<String, String> staleSnapshot = await raceDb.getAllPrefs();
-        await raceDb.setPref('design_system', PrefCodec.encode('auto'));
-
-        raceDb.holdNextDesignSystemRead = true;
-        raceNotifier.loadFromPrefsSnapshot(staleSnapshot);
-        await raceDb.migrationReloadReadCaptured.future;
-
-        raceDb.holdNextDesignSystemWrite = true;
-        setterFuture = raceNotifier.setDesignSystem('material');
-        await raceDb.setterWriteStarted.future;
-        expect(
-          raceNotifier.designSystem,
-          'material',
-          reason: 'setter 在等待 DB 前已更新内存',
+    test(
+      'migration reload cannot overwrite a design system setter that commits '
+      'while its database read is suspended',
+      () async {
+        final _DesignSystemMigrationRaceDatabase raceDb =
+            _DesignSystemMigrationRaceDatabase();
+        final ThemeNotifier raceNotifier = ThemeNotifier(
+          raceDb,
+          textThemeBuilder,
         );
 
-        raceDb.releaseMigrationReloadRead.complete();
-        await pumpEventQueue(times: 10);
-        raceDb.releaseSetterWrite.complete();
-        await setterFuture;
-        await pumpEventQueue(times: 10);
+        try {
+          // 缓存里是隐藏值、库里已经被别人改成 auto：迁移的比较后写落空，转去按行重读。
+          // 那次重读读到 auto 之后停住（结果晚到）。
+          await raceDb.setPref('design_system', PrefCodec.encode('auto'));
+          raceDb.holdNextDesignSystemRead = true;
+          raceNotifier.loadFromPrefsSnapshot(<String, String>{
+            'design_system': PrefCodec.encode('macos'),
+          });
+          await raceDb.migrationReloadReadCaptured.future;
 
-        expect(
-          await raceDb.getPref('design_system'),
-          PrefCodec.encode('material'),
-        );
-        expect(
-          raceNotifier.designSystem,
-          'material',
-          reason: '旧 migration reload 不能覆盖已开始的用户设置',
-        );
-      } finally {
-        if (!raceDb.releaseMigrationReloadRead.isCompleted) {
+          // 读在路上时用户改了设计系统，并且已经提交。
+          await raceNotifier.setDesignSystem('material');
+          expect(raceNotifier.designSystem, 'material');
+
           raceDb.releaseMigrationReloadRead.complete();
+          await pumpEventQueue(times: 10);
+
+          expect(
+            await raceDb.getPref('design_system'),
+            PrefCodec.encode('material'),
+          );
+          expect(
+            raceNotifier.designSystem,
+            'material',
+            reason: '旧 migration reload 不能覆盖已开始的用户设置',
+          );
+        } finally {
+          if (!raceDb.releaseMigrationReloadRead.isCompleted) {
+            raceDb.releaseMigrationReloadRead.complete();
+          }
+          await pumpEventQueue(times: 10);
+          raceNotifier.dispose();
+          await raceDb.close();
         }
-        if (!raceDb.releaseSetterWrite.isCompleted) {
-          raceDb.releaseSetterWrite.complete();
-        }
-        if (setterFuture != null) {
-          await setterFuture;
-        }
-        await pumpEventQueue(times: 10);
-        raceNotifier.dispose();
-        await raceDb.close();
-      }
-    });
+      },
+    );
 
     test('two database connections keep a newer material write after the stale '
         'snapshot barrier is released', () async {
@@ -833,9 +809,11 @@ void main() {
       final FushiDatabase processADb = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase(databaseFile)),
       );
+      await processADb.prefsCore.load();
       final FushiDatabase processBDb = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase(databaseFile)),
       );
+      await processBDb.prefsCore.load();
       final ThemeNotifier processANotifier = ThemeNotifier(
         processADb,
         textThemeBuilder,
@@ -950,12 +928,10 @@ void main() {
 
         expect(notifier.designSystem, 'auto');
         expect(uncaughtErrors, isEmpty);
+        // 写没成：乐观值随写入失败自己退掉，没有「失败后再重读一遍」这一步，日志只有一条。
         expect(
           migrationLogs.join('\n'),
-          allOf(
-            contains('design_system migration write failed'),
-            contains('design_system migration reload failed'),
-          ),
+          contains('design_system migration write failed'),
         );
       },
     );

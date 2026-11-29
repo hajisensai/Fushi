@@ -93,6 +93,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       MediaSource.setDatabase(db);
       final SrtBookRepository repo = SrtBookRepository(db);
@@ -119,6 +120,7 @@ void main() {
         final FushiDatabase db = FushiDatabase.forTesting(
           NativeDatabase.memory(),
         );
+        await db.prefsCore.load();
         addTearDown(db.close);
         MediaSource.setDatabase(db);
 
@@ -139,6 +141,7 @@ void main() {
 
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      await db.prefsCore.load();
       final PreferencesRepository prefs = PreferencesRepository(db);
       await prefs.loadFromDb();
       storeDir = Directory.systemTemp.createTempSync('fushi_override_thumb');
@@ -281,6 +284,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       MediaSource.setDatabase(db);
     });
@@ -467,6 +471,7 @@ void main() {
 
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      await db.prefsCore.load();
       final PreferencesRepository prefs = PreferencesRepository(db);
       await prefs.loadFromDb();
       storeDir = Directory.systemTemp.createTempSync('fushi_override_1317');

@@ -93,6 +93,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   BookArtStore.resetForTesting();
   addTearDown(BookArtStore.resetForTesting);
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  await db.prefsCore.load();
   addTearDown(db.close);
   final Directory root = Directory.systemTemp.createTempSync(
     'manga_series_scraped_cover_',

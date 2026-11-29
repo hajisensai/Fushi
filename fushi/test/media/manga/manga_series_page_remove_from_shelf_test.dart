@@ -187,6 +187,7 @@ void main() {
           (MethodCall call) async => p.join(root.path, call.method),
         );
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     library = OnlineMangaLibraryService(
       database: db,

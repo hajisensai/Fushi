@@ -34,8 +34,8 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/pref_providers.dart';
-import 'package:fushi/src/models/root_app_view.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'

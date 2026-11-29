@@ -23,10 +23,19 @@ final class _Backing implements PrefsBacking {
     return seen;
   }
 
+  /// 非 null 时按行读先取值、再停在这里等放行（模拟读到的是旧值、结果晚到）。
+  Completer<void>? holdRowRead;
+
   @override
   Future<String?> readPref(String key) async {
     rowReads++;
-    return rows[key];
+    final String? seen = rows[key];
+    final Completer<void>? hold = holdRowRead;
+    if (hold != null) {
+      holdRowRead = null;
+      await hold.future;
+    }
+    return seen;
   }
 
   /// 非 null 时写入停在这里等放行（模拟落库还在路上）。
@@ -544,6 +553,35 @@ void main() {
       expect(await core.reloadKeys(<String>['theme', 'font_size']), <String>{
         'theme',
       });
+    });
+
+    test('按行重读的结果晚到：读在路上时提交的值不被旧读数盖掉', () async {
+      backing.rows['theme'] = _enc('stale');
+      final Completer<void> release = Completer<void>();
+      backing.holdRowRead = release;
+      final Future<Set<String>> reread = core.reloadKeys(<String>['theme']);
+      await pumpEventQueue();
+      // 读已经取到 stale、结果还没回来；这时本连接提交了新值。
+      await core.setRaw('theme', _enc('new'));
+      expect(core.baseRawOf('theme'), _enc('new'));
+      release.complete();
+      await reread;
+      expect(core.baseRawOf('theme'), _enc('new'));
+      expect(backing.rowReads, 2, reason: '旧读数作废后重读一遍');
+    });
+
+    test('水位行重读同一条规则：读在路上时整表重新装载过就重读', () async {
+      backing.rows['prefs_version'] = _enc(1);
+      await core.load();
+      final Completer<void> release = Completer<void>();
+      backing.holdRowRead = release;
+      final Future<void> sync = core.syncVersionWatermark();
+      await pumpEventQueue();
+      backing.rows['prefs_version'] = _enc(2);
+      await core.load();
+      release.complete();
+      await sync;
+      expect(core.loadedVersion, 2);
     });
   });
 

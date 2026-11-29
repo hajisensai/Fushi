@@ -206,6 +206,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static op ids from the catalog',
   '../packages/fushi_core/lib/src/prefs/pref_key.dart#PrefKeyRegistry._keys':
       'preference key names',
+  // 偏好缓存：在途的乐观写、已解码值、按键监听，键都是偏好键名。
+  '../packages/fushi_core/lib/src/prefs/prefs_core.dart#PrefsCore._pending':
+      'preference key names',
+  '../packages/fushi_core/lib/src/prefs/prefs_core.dart#PrefsCore._typed':
+      'preference key names',
+  '../packages/fushi_core/lib/src/prefs/prefs_core.dart#PrefsCore._untyped':
+      'preference key names',
+  '../packages/fushi_core/lib/src/prefs/prefs_core.dart#PrefsCore._keyListeners':
+      'preference key names',
   '../packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart#_UnitIndex._units':
       'audiobook unit key (title / file path / disc)',
   '../packages/fushi_engine/lib/media/library_agent/library_changeset.dart#_Executor._colls':

@@ -618,7 +618,9 @@ void main() {
       reason: '弹窗冷启动要镜像主进程的作品会话',
     );
     expect(
-      app.contains("'workSession.mirrorMainProcess',"),
+      File(
+        'lib/src/models/app_pref_mirrors.dart',
+      ).readAsStringSync().contains("'workSession.mirrorMainProcess',"),
       isTrue,
       reason: '弹窗热复用：别的进程改过偏好时由登记的镜像重新镜像作品会话',
     );

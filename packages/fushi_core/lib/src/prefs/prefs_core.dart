@@ -187,8 +187,8 @@ final class PrefMirror {
     this.causes = PrefsSnapshotCause.baseReplacing,
   });
 
-  /// 诊断名。app 两个进程各自该登记哪些镜像由期望名单钉住（`kMainProcessPrefMirrorNames`
-  /// / `kPopupProcessPrefMirrorNames`，守卫 `prefs_single_cache_guard_test`）。
+  /// 诊断名。app 两个进程各自该登记哪些镜像写在 app 侧的 `AppPrefMirror` 枚举里（每项
+  /// 带宿主进程与来源），守卫 `prefs_single_cache_guard_test` 钉住整份名单与登记口。
   final String name;
 
   /// 派生自哪些键；空 = 只跟快照替换走。
@@ -628,6 +628,7 @@ final class PrefsCore {
       for (final String key in rows.keys) key: _effectiveRaw(key),
     };
     _base.addAll(rows);
+    _baseEpoch++;
     if (_loadsInFlight > 0) _journal.addAll(rows);
     _emitChangedSince(before);
   }
@@ -797,13 +798,7 @@ final class PrefsCore {
   Future<void> syncVersionWatermark() async {
     final String? key = versionKey;
     if (key == null || isReadOnly) return;
-    final String? raw = await _backing!.readPref(key);
-    if (raw == null) {
-      _base.remove(key);
-    } else {
-      _base[key] = raw;
-    }
-    _reconciledVersion = _decodeVersion(raw);
+    _reconciledVersion = _decodeVersion(await _rereadBaseRow(key));
   }
 
   /// 缓存里的水位值（最近一次装载 / [syncVersionWatermark] 读到的；0 = 没装载过）。
@@ -820,18 +815,35 @@ final class PrefsCore {
     _ensureWritable('reloadKeys');
     final Set<String> changed = <String>{};
     for (final String key in keys) {
-      final String? raw = await _backing!.readPref(key);
-      if (raw == _base[key]) continue;
       final String? before = _effectiveRaw(key);
+      await _rereadBaseRow(key);
+      if (_effectiveRaw(key) != before) changed.add(key);
+    }
+    _emitKeys(changed);
+    return changed;
+  }
+
+  /// 整表装载 / [seedRows] 每落一次加一：按行重读据此知道「读在路上时已提交层被整份换过」。
+  int _baseEpoch = 0;
+
+  /// 把 [key] 这一行从持久层重读进已提交层，返回落进去的值。
+  ///
+  /// 读是异步的：读在路上时这条连接又提交过这个键（提交报告先到）、或整表被重新装载过，
+  /// 手里这个值可能是那之前的——不落，重读一遍（提交报告只在提交之后发，所以之后发起的读
+  /// 至少看得到那次提交）。与 [commitBaseWrites] 的序号守卫是同一条规则：已提交层只往新走。
+  Future<String?> _rereadBaseRow(String key) async {
+    while (true) {
+      final int order = _committedOrder[key] ?? 0;
+      final int epoch = _baseEpoch;
+      final String? raw = await _backing!.readPref(key);
+      if ((_committedOrder[key] ?? 0) != order || _baseEpoch != epoch) continue;
       if (raw == null) {
         _base.remove(key);
       } else {
         _base[key] = raw;
       }
-      if (_effectiveRaw(key) != before) changed.add(key);
+      return raw;
     }
-    _emitKeys(changed);
-    return changed;
   }
 
   /// 最近一条替换管线（重载 / 叠加层进出，含镜像重放）跑完时。在管线里（某个镜像的
@@ -898,6 +910,7 @@ final class PrefsCore {
       }
     }
     if (_loadsInFlight == 0) _journal.clear();
+    _baseEpoch++;
     _loaded = true;
     _reconciledVersion = loadedVersion;
     final Map<String, String> after = _effectiveMap();

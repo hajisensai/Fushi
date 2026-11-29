@@ -319,6 +319,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_reader_online_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     adapter = _FakeAdapter();
     library = OnlineMangaLibraryService(
       database: db,

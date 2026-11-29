@@ -333,6 +333,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_series_phase_c_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     library = OnlineMangaLibraryService(
       database: db,

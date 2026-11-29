@@ -84,7 +84,7 @@ lib/src/mining/gal_audio_tracks_panel.dart: 1
 lib/src/models/app_model.dart: 2
 lib/src/models/fushi_m3e_misc_themes.dart: 2
 lib/src/models/preference_keys.dart: 1
-lib/src/models/theme_notifier.dart: 38
+lib/src/models/theme_notifier.dart: 34
 lib/src/ocr/system_ocr_setup_dialog.dart: 1
 lib/src/onboarding/recommended_pack_download_mini_bar.dart: 1
 lib/src/ops/settings_index.dart: 1

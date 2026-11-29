@@ -20,6 +20,8 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 偏好只有一份进程内缓存、「整体换了一份」只有一个事件（架构重构 F2 / F4）。
 ///
 /// 以前偏好仓库 / 主题 / 每个媒体源 / 阅读器设置各存一份整表副本，切 Profile、设置导入、
@@ -40,11 +42,8 @@ Iterable<File> _dartFiles(String root) => Directory(root)
 
 String _rel(File f) => f.path.replaceAll('\\', '/');
 
-/// 去掉整行注释后的源码（守卫只看代码，文档里可以提旧名字）。
-String _code(File f) => f
-    .readAsLinesSync()
-    .where((String line) => !line.trimLeft().startsWith('//'))
-    .join('\n');
+/// 掩掉注释后的源码（守卫只看代码，文档里可以提旧名字）。
+String _code(File f) => maskComments(f.readAsStringSync());
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

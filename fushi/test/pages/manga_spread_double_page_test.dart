@@ -264,6 +264,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final Directory bookDir = _bookDir();
@@ -297,6 +298,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final Directory bookDir = _bookDir();

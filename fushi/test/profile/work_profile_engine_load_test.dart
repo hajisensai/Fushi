@@ -219,15 +219,27 @@ void main() {
   // Tests run with CWD = `fushi/`.
   test('作品会话变化时按需异步重排引擎，不走同步排期', () {
     final String src = File('lib/src/models/app_model.dart').readAsStringSync();
-    // 作品叠加层进出时重放的镜像（AppModel._registerPrefMirrors）。
-    final int start = src.indexOf("'dictionary.lookupViewLoadSet',");
+    // 作品叠加层进出时重放的镜像：登记项在 AppPrefMirror，做什么在
+    // AppModel._prefMirrorApply 的同名分支里。
+    final int start = src.indexOf(
+      'AppPrefMirror.dictionaryLookupViewLoadSet =>',
+    );
     expect(start, greaterThan(0));
-    final int end = src.indexOf('causes:', start);
+    final int end = src.indexOf('},', start);
     expect(end, greaterThan(start));
     final String body = src.substring(start, end);
     expect(body.contains('await _rescheduleDictsForLookupView()'), isTrue);
+    final String mirrors = File(
+      'lib/src/models/app_pref_mirrors.dart',
+    ).readAsStringSync();
+    final int entry = mirrors.indexOf("'dictionary.lookupViewLoadSet',");
+    expect(entry, greaterThan(0));
     expect(
-      src.substring(end, end + 120).contains('PrefsSnapshotCause.workOverlay'),
+      mirrors
+          .substring(entry, entry + 120)
+          .contains(
+            'causes: <PrefsSnapshotCause>{PrefsSnapshotCause.workOverlay}',
+          ),
       isTrue,
       reason: '这条镜像只在作品叠加层进出时重放',
     );

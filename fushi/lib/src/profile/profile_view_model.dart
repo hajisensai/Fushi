@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/pref_providers.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/profile/profile_deletion_cascade.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';

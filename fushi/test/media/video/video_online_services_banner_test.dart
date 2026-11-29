@@ -17,8 +17,9 @@ void main() {
 
   late String embeddedKeyBackup;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     preferences = PreferencesRepository(db);
     // 内置密钥是**构建期注入**的：本机 worktree 是空桩、CI 注入真值。
     // 而 `effectiveApiKey` 在用户没填 key 时会回落到它 —— 不钉死的话，

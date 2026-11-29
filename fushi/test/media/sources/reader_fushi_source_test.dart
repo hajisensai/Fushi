@@ -272,6 +272,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
+      await MediaSource.reloadSharedPreferences();
 
       final source = ReaderFushiSource.instance;
 

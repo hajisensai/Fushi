@@ -20,7 +20,7 @@ import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/pref_providers.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/profile/work_profile_anki_settings_store.dart';

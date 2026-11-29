@@ -2261,8 +2261,12 @@ class AppModel
   bool get isPreferencesReady => _prefsRepo != null;
 
   /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好仓库
-  /// 还没建时为 null。Riverpod 侧经 `prefsCoreProvider` / `prefProvider` 取。
-  PrefsCore? get prefsCoreOrNull => _prefsRepo?.core;
+  /// 还没建、或偏好还没装载完（此时读会抛）时为 null。Riverpod 侧经 `prefsCoreProvider` /
+  /// `prefProvider` 取。
+  PrefsCore? get prefsCoreOrNull {
+    final PrefsCore? core = _prefsRepo?.core;
+    return core != null && core.isLoaded ? core : null;
+  }
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
   /// app 版本检查）与更新页共用这一份，进程内单例。
@@ -6340,6 +6344,9 @@ class AppModel
       /// Prepare all repositories (objects created first, then loaded in
       /// parallel to avoid serial await chains).
       _prefsRepo = PreferencesRepository(_database);
+      // 偏好先装载完，再建 / 装载其余仓库：下面的装配点与并行装载的仓库都会读偏好，
+      // 没装载就读直接抛（[PrefsCore.rawOf]）——以前那是静默拿默认值（BUG-207 一类）。
+      await prefsRepo.loadFromDb();
       // 下载根的唯一取值口：在线漫画书架、音乐插件下载等不经 AppModel 的消费方
       // 都从 [DownloadRoot.current] 拿当前下载布局（「下载」设置里那一个目录）。
       DownloadRoot.install(currentDownloadLayout);
@@ -6408,7 +6415,6 @@ class AppModel
       StartupTimeline.mark('platform-services');
       debugPrint('[Fushi] init: repositories (parallel)');
       await Future.wait(<Future<void>>[
-        prefsRepo.loadFromDb(),
         profileRepo.ensureDefaultProfile(),
         // 查词历史不挡首帧：十条历史是几 MB 的 JSON，同步解析要几百毫秒
         // （实测 Windows 370-566 ms，手机更久），在后台 isolate 里解完再通知重画。
