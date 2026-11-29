@@ -8,6 +8,8 @@
 // 2. 客户端发调用只经操作目录，不手写操作名；
 // 3. 子作用域换库只经 srsCollectionScopeOverrides（会话的库与本机库一起换，不会一半落回根作用域）；
 // 4. 复习模块里压页面一律经 srsPushPage（沿用调用方的 provider 作用域）。
+// 5. 视图只有一条来路（内核读命令算好的 SrsKernelView），产品代码不把原料读出来再物化一遍；
+// 6. 没有「写完记得通知」的回调：宿主订阅库自己的变更流。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -146,5 +148,58 @@ void main() {
       }
     }
     expect(offenders, isEmpty, reason: '改用 srsPushPage(context, builder)');
+  });
+
+  test('实体视图只有一条来路：产品代码不调物化函数、不搬物化输入', () {
+    // srsMaterialize*（把修改记录送回内核物化）只留给寄存器向量测试；本机库与远程复习两端的视图都来自内核读
+    // 命令（SrsKernelView），线格式第 5 代起客户端不再物化。
+    final RegExp materialize = RegExp(
+      r'\bsrsMaterialize(?:Notes|NoteTypes|Decks)\s*\(|\bsrsEntitySources?OfViews?\b',
+    );
+    final List<String> offenders = <String>[
+      for (final String path in <String>[
+        ..._dartFiles('lib'),
+        ..._dartFiles(_engine),
+        ..._dartFiles('../packages/fushi_server/lib'),
+        ..._dartFiles('../packages/fushi_srs/lib'),
+      ])
+        if (!path.endsWith('fushi_srs/lib/src/register_kernel.dart') &&
+            materialize.hasMatch(maskComments(_read(path))))
+          path,
+    ];
+    expect(offenders, isEmpty);
+    // 定义处标着只给测试。
+    final String kernel = _read(
+      '../packages/fushi_srs/lib/src/register_kernel.dart',
+    );
+    expect(
+      RegExp(
+        r'@visibleForTesting\s+List<\w+> srsMaterialize',
+      ).allMatches(kernel).length,
+      3,
+    );
+  });
+
+  test('没有写后回调：宿主订阅库自己的变更流', () {
+    // 原来的三个手动钩子（ServerSrs.notifyWrite / SrsRemoteStoreService 的 onWrite / SrsCtlHost.changed）靠
+    // 写入方「记得调」，漏一处那条写入路径就不推送。现在写库的命令做成后库自己发事件（SrsDbStore.changes）。
+    final RegExp hook = RegExp(
+      r'\bnotifyWrite\b|\bonWrite\s*:|\b_onWrite\b|\bhost\.changed\s*\(|\bchanged\s*:\s*\(SrsCtlTarget',
+    );
+    final List<String> offenders = <String>[
+      for (final String path in <String>[
+        ..._dartFiles('lib/src/srs'),
+        ..._dartFiles('lib/src/ops'),
+        ..._dartFiles('$_engine/srs'),
+        ..._dartFiles('../packages/fushi_server/lib'),
+      ])
+        if (hook.hasMatch(maskComments(_read(path)))) path,
+    ];
+    expect(offenders, isEmpty);
+    expect(
+      maskComments(_read('../packages/fushi_server/lib/src/server_srs.dart')),
+      contains('.changes'),
+      reason: '服务端的 profile 订阅库的变更流',
+    );
   });
 }

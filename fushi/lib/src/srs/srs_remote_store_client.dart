@@ -1,10 +1,11 @@
 /// 远程复习库的客户端（docs/specs/2026-11-01-srs-remote-review-design.md）：已配对设备不下载卡组，直接在
 /// 互联主机的复习库上复习。
 ///
-/// [SrsRemoteStore] 实现复习会话的窄接口 [SrsCollection]，每次调用按操作目录（[SrsCollectionOp]）转发到主机（线格式 V2：`/api/srs/remote2/call`，请求体带
-/// `g: 4`），复习页 / 笔记编辑 / 牌组设置 / 浏览等页面原样跑在它上面（`srs_remote_review_page.dart` 在子作用域里把
-/// `srsCollectionProvider` 换成它），所以功能与在本机复习一致。实体搬主机内核算好的视图 `{id, tag, v}`，经与本机同一份
-/// 解码器（srs_entity_views.dart）在本机物化（[SrsRemoteWire]）；笔记类型与牌组树按视图标签缓存，没变就不再搬。
+/// [SrsRemoteStore] 实现复习会话的窄接口 [SrsCollection]，每次调用按操作目录（[SrsCollectionOp]）转发到主机（线格式 V2 第 5 代：
+/// `/api/srs/remote2/call`，请求体带 `g: 5`），复习页 / 笔记编辑 / 牌组设置 / 浏览等页面原样跑在它上面
+/// （`srs_remote_review_page.dart` 在子作用域里把 `srsCollectionProvider` 换成它），所以功能与在本机复习一致。实体搬
+/// 主机内核读命令算好的视图（`SrsKernelView`），经与本机库同一份解码得到视图（[SrsRemoteWire]）——本机不物化；
+/// 笔记类型与牌组树按主机给的版本标签缓存，没变就不再搬。
 /// ID 一律是主机集合里的规范 ID：内置实体 ID 取主机信封里的那一份、归一问主机的 `canonical_ids`，不在本机派生。
 /// 卡面媒体按名字拉进本机缓存（[SrsRemoteMediaStore]）。
 library;
@@ -61,7 +62,8 @@ class SrsRemoteHostClient extends InterconnectHostClient {
   /// [collection]：握手时看到的集合，握手之后的读写都带上（主机期间换了集合就 409 `profile_changed`）。
   ///
   /// 对端回 404 而没有机读码：它不认 V2 前缀，是只说 V1 的旧主机（新主机复习关着时回 503 `unavailable`），报成
-  /// 426 [SrsRemoteStoreError.upgradeRequired]——界面提示「主机需要升级」，不当成连不上。
+  /// 426 [SrsRemoteStoreError.upgradeRequired]——界面提示「主机需要升级」，不当成连不上。线格式第 4 代的主机按
+  /// 请求体的代号自己回这个码。
   Future<Map<String, dynamic>> call(
     SrsCollectionOp<Object?, Object?> op, {
     Map<String, Object?> args = const <String, Object?>{},
@@ -73,7 +75,7 @@ class SrsRemoteHostClient extends InterconnectHostClient {
       return await postJson(
         '${kSrsRemoteStoreV2PathPrefix}call',
         body: <String, dynamic>{
-          kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
+          kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
           'op': op.wire,
           'args': args,
           'profile': ?profile,
@@ -95,7 +97,7 @@ class SrsRemoteHostClient extends InterconnectHostClient {
     }
   }
 
-  /// 主机是否声明了 V2 远程复习库（本构建能连的那一代）。null = 没有应答。
+  /// 主机是否声明了 V2 远程复习库端点（哪一代线格式另看 [remoteGeneration]）。null = 没有应答。
   Future<bool?> supportsRemoteStore() =>
       declaresCapability(kSrsRemoteStoreCapabilityV2);
 
@@ -223,10 +225,19 @@ List<SrsRemoteServedProfile> srsServedProfilesOf(Map<String, dynamic> hello) {
   ];
 }
 
-/// 握手回包里主机回报的它支持的操作名（[kSrsRemoteOpsKey]）；主机没报时 null。
-Set<String>? srsRemoteHostOpsOf(Map<String, dynamic> hello) {
+/// 握手回包里主机回报的它支持的操作名（[kSrsRemoteOpsKey]）。
+///
+/// 没带这个键的是线格式第 4 代以前的主机（本代主机必带）：抛 426 [SrsRemoteStoreError.upgradeRequired]，界面提示
+/// 「主机需要升级」。正常情况下探测（[probeSrsRemoteHosts]）与请求体的代号已经把它们拦在握手之前，这里是最后一道：
+/// 握手键缺了就不连，不把它当成「只有某些操作的主机」接着用。
+Set<String> srsRemoteHostOpsOf(Map<String, dynamic> hello) {
   final Object? raw = hello[kSrsRemoteOpsKey];
-  if (raw is! List) return null;
+  if (raw is! List) {
+    throw const InterconnectHostError(
+      SrsRemoteStoreError.upgradeRequired,
+      statusCode: 426,
+    );
+  }
   return <String>{
     for (final Object? e in raw)
       if (e is String) e,
@@ -265,7 +276,8 @@ Future<String> srsPickRemoteProfile({
 class SrsRemoteStore implements SrsCollection {
   SrsRemoteStore._(
     this._client,
-    this.profileUid, {
+    this.profileUid,
+    this._hostOps, {
     required this.engine,
     this.prefetchMedia,
   });
@@ -306,6 +318,7 @@ class SrsRemoteStore implements SrsCollection {
     final SrsRemoteStore store = SrsRemoteStore._(
       client,
       envelope.profile!,
+      srsRemoteHostOpsOf(hello),
       engine: engine,
       prefetchMedia: prefetchMedia,
     );
@@ -314,7 +327,6 @@ class SrsRemoteStore implements SrsCollection {
       if (envelope.collection == null) throw const SrsRemoteWireError('col');
       if (envelope.roots == null) throw const SrsRemoteWireError('ids');
     });
-    store._hostOps = srsRemoteHostOpsOf(hello);
     store._absorb(envelope);
     return store;
   }
@@ -330,12 +342,12 @@ class SrsRemoteStore implements SrsCollection {
 
   final SrsRemoteHostClient _client;
 
-  /// 主机握手时回报的它支持的操作（[kSrsRemoteOpsKey]）。null = 主机没报（握手键出现之前的主机）。
-  Set<String>? _hostOps;
+  /// 主机握手时回报的它支持的操作（[kSrsRemoteOpsKey]，[srsRemoteHostOpsOf]）。
+  final Set<String> _hostOps;
 
-  /// 这台主机支持 [op] 吗。主机没回报支持集时，它有且只有握手键出现之前的那些（[SrsCollectionOp.baseline]）。
+  /// 这台主机支持 [op] 吗（握手时它列了没有）。
   bool supports(SrsCollectionOp<Object?, Object?> op) =>
-      _hostOps?.contains(op.wire) ?? op.baseline;
+      _hostOps.contains(op.wire);
 
   @override
   final String profileUid;
@@ -588,7 +600,7 @@ class SrsRemoteStore implements SrsCollection {
   Future<_RemoteTree> _currentEntry() async {
     final _RemoteTree? cached = _tree;
     if (cached != null && cached.tag == _treeTag) return cached;
-    final List<SrsEntityView> views = await _invoke(
+    final List<SrsKernelView> views = await _invoke(
       SrsCollectionOp.deckTree,
       null,
     );
@@ -613,19 +625,22 @@ class SrsRemoteStore implements SrsCollection {
         if (_types[r.id]?.tag != r.tag) r.id,
     ];
     if (missing.isNotEmpty) {
-      final List<SrsEntityView> wire = await _invoke(
+      final List<SrsKernelView> wire = await _invoke(
         SrsCollectionOp.noteTypeViews,
         missing,
       );
       final List<SrsNoteTypeView> views = _parse(
         SrsCollectionOp.noteTypeViews.wire,
-        () => SrsRemoteWire.noteTypesFrom(_rootIds, wire),
+        () => SrsRemoteWire.noteTypesFrom(wire),
       );
+      // 视图记在引用给的标签下：视图比标签新（引用之后主机又写了）时，下一次引用的标签不同，照样重搬。
       final Map<String, String> tags = <String, String>{
-        for (final SrsEntityView v in wire) v.id: v.tag,
+        for (final SrsRemoteTypeRef r in refs) r.id: r.tag,
       };
       for (final SrsNoteTypeView v in views) {
-        _types[v.id] = (tag: tags[v.id]!, view: v);
+        if (tags[v.id] case final String tag) {
+          _types[v.id] = (tag: tag, view: v);
+        }
       }
     }
     return <SrsNoteTypeView>[
@@ -739,12 +754,9 @@ class SrsRemoteStore implements SrsCollection {
     final SrsRemoteCardDetail? d = await _invoke(op, cardId);
     if (d == null) return null;
     _remember(d.card);
-    // 卡在、笔记视图却没有身份记录：主机回包自相矛盾，按不合契约报，不当成「卡不存在」。
     final SrsNoteView note = _parse(
       op.wire,
-      () =>
-          SrsRemoteWire.notesFrom(<SrsEntityView>[d.note]).firstOrNull ??
-          (throw const SrsRemoteWireError('cardDetail.note')),
+      () => SrsRemoteWire.notesFrom(<SrsKernelView>[d.note]).single,
     );
     final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
       d.type,
@@ -794,10 +806,10 @@ class SrsRemoteStore implements SrsCollection {
 
   @override
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
-    const SrsCollectionOp<List<String>, List<SrsEntityView>> op =
+    const SrsCollectionOp<List<String>, List<SrsKernelView>> op =
         SrsCollectionOp.notes;
     final List<String> list = ids.toSet().toList();
-    final List<SrsEntityView> wire = await _invoke(op, list);
+    final List<SrsKernelView> wire = await _invoke(op, list);
     final Map<String, SrsNoteView> byId = <String, SrsNoteView>{
       for (final SrsNoteView v in _parse(
         op.wire,
@@ -992,21 +1004,12 @@ class SrsRemoteStore implements SrsCollection {
     return _invoke(SrsCollectionOp.undo, (card: cardId, log: logId));
   }
 
-  /// 主机没有批量撤销（握手键出现之前的主机）时逐条撤：结果相同，只是多几次往返。
-  /// 清理条件：线格式换代、旧主机被 426 拒在门外时删掉这条退路。
   @override
-  Future<int> undoLogs(List<(String, String)> targets) async {
+  Future<int> undoLogs(List<(String, String)> targets) {
     for (final (String cardId, _) in targets) {
       _bases.remove(cardId);
     }
-    if (supports(SrsCollectionOp.undoLogs)) {
-      return _invoke(SrsCollectionOp.undoLogs, targets);
-    }
-    int failed = 0;
-    for (final (String cardId, String logId) in targets) {
-      if (!await undo(cardId, logId)) failed++;
-    }
-    return failed;
+    return _invoke(SrsCollectionOp.undoLogs, targets);
   }
 
   @override
@@ -1242,7 +1245,7 @@ class _RemoteTree {
   const _RemoteTree(this.tag, this.views, this.tree);
 
   final String tag;
-  final List<SrsEntityView> views;
+  final List<SrsKernelView> views;
   final SrsDeckTree tree;
 }
 

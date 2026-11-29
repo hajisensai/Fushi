@@ -50,7 +50,7 @@ class SrsAppHost implements SrsExtensionApi {
   final SrsRemoteStoreService? remoteStore;
 
   /// 后台 isolate 里的任务（出处搬迁）不经 [readStore] 那个副本对象、直接改了同一份库之后调用：让那个副本自己
-  /// 去认这些变化（`SrsChangeFeed.checkStore`，按本机写入报：界面重读、经互联 / 云盘推给别的设备）。经副本对象
+  /// 去认这些变化（`SrsStoreChangeFeed.checkStore`，按本机写入报：界面重读、经互联 / 云盘推给别的设备）。经副本对象
   /// 的写入不用调——库自己发事件。只有 [current] 那份带它；null = 这个宿主没有运行时可通知。
   final void Function()? notifyLocalWrite;
 

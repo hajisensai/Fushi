@@ -1511,7 +1511,7 @@ void main() {
       await tester.runAsync(() => store.deleteDeck(kanji));
       ProviderScope.containerOf(
         tester.element(find.byType(SrsDeckListPage)),
-      ).read(srsChangeFeedProvider.notifier).debugEmit();
+      ).read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: 40);
       expect(row(kanji), findsNothing);
       expect(detail(spark), findsOneWidget, reason: '悬空选中 id 已丢弃');
@@ -1579,11 +1579,11 @@ void main() {
       // 之后别处（同步来的对端改动）把它改成展开、列表重读：以重读的数据为准，本地覆盖
       // 不能把它一直钉在「收起」。
       await tester.runAsync(() => store.setDeckCollapsed(parent, false));
-      container.read(srsChangeFeedProvider.notifier).debugEmit();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester);
       expect(childHeight(), greaterThan(0), reason: '重读的数据晚于本地写入：撤掉覆盖');
       await tester.runAsync(() => store.setDeckCollapsed(parent, true));
-      container.read(srsChangeFeedProvider.notifier).debugEmit();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: _kTreeSettleRounds);
       expect(childHeight(), 0);
 

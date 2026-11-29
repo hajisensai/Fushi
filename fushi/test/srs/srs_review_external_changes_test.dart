@@ -140,12 +140,12 @@ ProviderContainer _container(WidgetTester tester) =>
 
 /// 同步拉入了变更（库发的事件，来源 pulled）。
 void _bumpPulled(WidgetTester tester) => _container(tester)
-    .read(srsChangeFeedProvider.notifier)
+    .read(srsStoreChangeFeedProvider.notifier)
     .debugEmit(const SrsStoreChange.everything(SrsChangeOrigin.pulled));
 
 /// 本机别处写入（操作目录 / AI、压在上面的页面）后发的信号。
 void _bumpLocal(WidgetTester tester) =>
-    _container(tester).read(srsChangeFeedProvider.notifier).debugEmit();
+    _container(tester).read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));

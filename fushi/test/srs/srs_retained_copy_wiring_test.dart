@@ -502,7 +502,7 @@ void main() {
       tester.element(find.byType(Scaffold)),
     );
     for (int i = 0; i < 3; i++) {
-      container.read(srsChangeFeedProvider.notifier).debugEmit();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await srsSettle(tester);
     }
     expect(backend.states, 1, reason: '评分 / 编辑 / 同步拉入不改变保留副本');

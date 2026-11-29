@@ -250,7 +250,7 @@ SrsHomeStats srsHomeStatsOf(SrsStatsReport r, {SrsStatsLoad? load}) =>
       load: load,
     );
 
-/// 首页统计：随 [srsRevisionProvider] 重读（库变了就跳，见 `SrsChangeFeed`）。
+/// 首页统计：随 [srsRevisionProvider] 重读（库变了就跳，见 `SrsStoreChangeFeed`）。
 ///
 /// 顺带备好日期本地化数据：首页图表的星期 / 日期标签按当前语言格式化。
 final FutureProvider<SrsHomeStats?> srsHomeStatsProvider =

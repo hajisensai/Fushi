@@ -585,7 +585,7 @@ void main() {
       final ProviderContainer container = ProviderScope.containerOf(
         tester.element(panel),
       );
-      container.read(srsChangeFeedProvider.notifier).debugEmit();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await settle(tester);
       final SrsTodayReviewSummary summary = (await tester.runAsync(
         store.todayReviewSummary,
@@ -628,7 +628,7 @@ void main() {
         final ProviderContainer container = ProviderScope.containerOf(
           tester.element(panel),
         );
-        container.read(srsChangeFeedProvider.notifier).debugEmit();
+        container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
         await settle(tester);
         expect(start, findsOneWidget);
         expect(

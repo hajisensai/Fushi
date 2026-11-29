@@ -78,7 +78,7 @@ void main() {
         AsyncValue<SrsDeckListData?> next,
       ) {},
     );
-    if (bumpRevision) c.read(srsChangeFeedProvider.notifier).debugEmit();
+    if (bumpRevision) c.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     final Object? outcome = await c
         .read(srsDeckListProvider.future)
         .then<Object?>((SrsDeckListData? v) => v)

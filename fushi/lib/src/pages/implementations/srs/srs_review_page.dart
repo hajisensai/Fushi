@@ -450,7 +450,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   late final ValueNotifier<int> _activeSessions;
 
   /// 库的变更流入口（initState 里取：dispose 时不能再碰 ref）。
-  late final SrsChangeFeed _changeFeed;
+  late final SrsStoreChangeFeed _changeFeed;
 
   /// 正在显示的这张读自库的哪一版（[_syncWithStore] 据此判断库的变化关不关它的事）。
   SrsShownCardStamp? _stamp;
@@ -468,7 +468,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // 正在复习：自动优化让路（在跑的那一轮立即取消，见 srs_optimization_scheduler.dart）。
     _activeSessions = ref.read(srsActiveReviewSessionsProvider);
     _activeSessions.value++;
-    _changeFeed = ref.read(srsChangeFeedProvider.notifier);
+    _changeFeed = ref.read(srsStoreChangeFeedProvider.notifier);
     // 库在本页之外变了（同步拉入、操作目录 / AI 写入、压在上面的页面写入）：listen 而不是 watch——修订号
     // 一跳不重建本页，由 [_syncWithStore] 判断关不关正在显示的卡。
     ref.listenManual<int>(
@@ -494,7 +494,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     unawaited(_rwkvSubscription?.cancel());
     // 本页的评分压着没让列表重读（[_guarded]）：退出时补一次（没评分也发：列表回到屏上，到期数随时间走）。
     // 晚一个微任务——dispose 途中不能改 provider。
-    final SrsChangeFeed feed = _changeFeed;
+    final SrsStoreChangeFeed feed = _changeFeed;
     scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
     WidgetsBinding.instance.removeObserver(this);
@@ -884,10 +884,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   /// 本页里的写操作统一入口：串行、出错留痕。
   ///
-  /// 写入经 [SrsChangeFeed.quietly]：库照常发事件、互联推送照常收到，但不叫醒列表——本页压在牌组列表 / 首页
+  /// 写入经 [SrsStoreChangeFeed.quietly]：库照常发事件、互联推送照常收到，但不叫醒列表——本页压在牌组列表 / 首页
   /// 之上，叫醒它们就是每评一张卡整库重算一遍计数、把看不见的列表整页重建两三次，正撞在下一张卡上屏的那几帧
   /// （实测 Windows debug：每次评分 1.5 s 内重建约 9500 个 element，其中约 7000 个是被盖住的牌组列表）。
-  /// 欠下的那一次重读在本页退出时补（[dispose] 里的 [SrsChangeFeed.settle]），不靠各个入口（牌组列表、首页
+  /// 欠下的那一次重读在本页退出时补（[dispose] 里的 [SrsStoreChangeFeed.settle]），不靠各个入口（牌组列表、首页
   /// 复习条、导航速览、桌面小组件）记得。
   Future<void> _guarded(String where, Future<void> Function() body) async {
     if (_busy) return;

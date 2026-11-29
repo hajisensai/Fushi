@@ -109,7 +109,7 @@ enum SrsKernelOp {
   digest('digest'),
   locationForget('location_forget'),
   ingestBegin('ingest_begin'),
-  ingestEnd('ingest_end'),
+  ingestEnd('ingest_end', pulls: true),
   obsoleteFormer('obsolete_former'),
   mediaKnown('media_known'),
   mediaRecord('media_record'),

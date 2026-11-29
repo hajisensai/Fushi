@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'algorithm.dart';
 import 'deck.dart';
@@ -188,7 +189,41 @@ List<SrsEntityEdits> srsEntityEditsOf(
   ];
 }
 
+/// 内核读命令算好的一个实体视图（`read deck_tree` / `read note_type_views` / `read note_views`，
+/// native/fushi_fsrs/src/store/gen4/cmd/reads.rs）：规范 ID、它的修改记录（按内核物化时的顺序，[view] 里寄存器的
+/// 下标指向它）、内核算好的那一项（寄存器 + 视图）。笔记的字段正文在单独的列里（[fields]），别的类没有。
+///
+/// 本机库（`SrsDbStore`）读出来就是它，远程复习的主机原样搬它，两端经同一份解码（[deck] / [noteType] / [note]）
+/// 得到视图——没有第二条「搬原料、客户端再物化一遍」的路。
+class SrsKernelView {
+  const SrsKernelView({
+    required this.id,
+    required this.edits,
+    required this.view,
+    this.fields,
+  });
+
+  final String id;
+  final List<SrsEditItem> edits;
+  final Map<String, Object?> view;
+
+  /// 笔记的字段（字段 ID → 正文）；牌组 / 笔记类型为 null。
+  final Map<String, String>? fields;
+
+  SrsDeckView get deck => srsDeckViewOfKernel(id, edits, view);
+
+  SrsNoteTypeView get noteType => srsNoteTypeViewOfKernel(id, edits, view);
+
+  /// [as]：视图用的 ID（本机按请求里的 ID 交回，别名成员保持调用方给的那一个）；不给就是规范 ID。
+  SrsNoteView note({String? as}) =>
+      srsNoteViewOfKernel(as ?? id, edits, view, fields: fields);
+}
+
 /// 一批笔记的物化视图，与输入同序；整批一次 FFI 调用。
+///
+/// 只给测试（寄存器向量、内核物化的对照）：产品代码的视图一律来自内核读命令（[SrsKernelView]），不把原料读出来
+/// 再送回内核物化。[srsMaterializeNoteTypes] / [srsMaterializeDecks] 同。
+@visibleForTesting
 List<SrsNoteView> srsMaterializeNotes(
   List<SrsEntitySource> notes, {
   FushiFsrs? library,
@@ -267,6 +302,8 @@ Map<String, Object?> srsBuiltinNoteTypeKernelValue(SrsBuiltinNoteType b) =>
     };
 
 /// 一批笔记类型的物化视图（[builtin] 是内置类型的代码默认值，没有 = null），与输入同序；整批一次 FFI 调用。
+/// 只给测试，见 [srsMaterializeNotes]。
+@visibleForTesting
 List<SrsNoteTypeView> srsMaterializeNoteTypes(
   List<(SrsEntitySource, SrsBuiltinNoteType?)> types, {
   FushiFsrs? library,
@@ -363,7 +400,8 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
 }
 
 /// 一批牌组的物化视图，与输入同序；整批一次 FFI 调用。参数组 / 步长 / RWKV 排队设置是值对象，
-/// 内核给原值，这里用各自的值对象解析（别处也在用同一份）。
+/// 内核给原值，这里用各自的值对象解析（别处也在用同一份）。只给测试，见 [srsMaterializeNotes]。
+@visibleForTesting
 List<SrsDeckView> srsMaterializeDecks(
   List<SrsEntitySource> decks, {
   FushiFsrs? library,

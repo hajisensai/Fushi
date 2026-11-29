@@ -368,7 +368,7 @@ final Provider<SrsImportController> srsImportControllerProvider =
       final SrsImportController c = SrsImportController(
         // 导入在后台跑、可能不经激活副本这个对象落库：让库自己去认（认出来的是本机写入，照常推给别的设备）。
         onDataChanged: () => ref
-            .read(srsChangeFeedProvider.notifier)
+            .read(srsStoreChangeFeedProvider.notifier)
             .checkStore(writtenLocally: true),
         onFinished: showSrsImportFinishedToast,
       );

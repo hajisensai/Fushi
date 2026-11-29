@@ -115,7 +115,7 @@ void main() {
         },
       );
     }
-    container.read(srsChangeFeedProvider.notifier).debugEmit();
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
     final List<String> painted = <String>[];
     final List<int> paintedAtUs = <int>[];

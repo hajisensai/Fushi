@@ -10,9 +10,12 @@ part of 'srs_remote_store.dart';
 /// - 握手回包带上主机支持的全部操作名（[kSrsRemoteOpsKey]），客户端据此在本机就能判断「这台主机不认这个操作」。
 ///
 /// 加一个远程能力 = 在这里加一项 + 在 [SrsCollection] 里加方法：主机没绑处理函数、`SrsDbStore` / 远程 stub 没实现
-/// 都是编译错误。线上的名字与键名是存量协议，只增不改。
+/// 都是编译错误。线上的名字、请求键名与回包形状是存量协议，只增不改：线格式金样
+/// （packages/fushi_engine/test/srs/srs_collection_ops_test.dart）逐操作钉住，改名 / 改形状要换代
+/// （srs_remote_generation.dart 的 `kSrsRemoteWireGeneration`）。
 ///
-/// [Res] 是线上搬的那一层：实体搬内核算好的视图（[SrsEntityView]）与引用（[SrsRemoteTypeRef]），客户端自己物化；
+/// [Res] 是线上搬的那一层：实体搬内核读命令算好的视图（[SrsKernelView]）与引用（[SrsRemoteTypeRef]），客户端经与本机
+/// 同一份解码得到视图，不物化；
 /// 解码要用牌组树的（牌组摘要、学习状态）标了 [needsTree]，客户端解码前先取到当前的树。
 enum SrsCollectionOp<Req, Res> {
   // ------------------------------------------------------------ 读
@@ -27,12 +30,12 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.dayContext,
     SrsRemoteWire.dayContextFrom,
   ),
-  deckTree<void, List<SrsEntityView>>(
+  deckTree<void, List<SrsKernelView>>(
     'deckTree',
     _noArgs,
     _noReq,
     _viewsRes,
-    SrsRemoteWire.viewsFrom,
+    SrsRemoteWire.kernelViewsFrom,
   ),
   deckSummaries<void, List<SrsDeckSummary>>(
     'deckSummaries',
@@ -114,12 +117,12 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.preview,
     SrsRemoteWire.previewFrom,
   ),
-  notes<List<String>, List<SrsEntityView>>(
+  notes<List<String>, List<SrsKernelView>>(
     'notes',
     _idsArgs,
     _idsReq,
     _viewsRes,
-    SrsRemoteWire.viewsFrom,
+    SrsRemoteWire.kernelViewsFrom,
   ),
   noteTypeRefs<List<String>, List<SrsRemoteTypeRef>>(
     'noteTypeRefs',
@@ -135,12 +138,12 @@ enum SrsCollectionOp<Req, Res> {
     _typeRefsRes,
     SrsRemoteWire.typeRefsFrom,
   ),
-  noteTypeViews<List<String>, List<SrsEntityView>>(
+  noteTypeViews<List<String>, List<SrsKernelView>>(
     'noteTypeViews',
     _idsArgs,
     _idsReq,
     _viewsRes,
-    SrsRemoteWire.viewsFrom,
+    SrsRemoteWire.kernelViewsFrom,
   ),
   history<String, SrsCardHistory>(
     'history',
@@ -415,8 +418,6 @@ enum SrsCollectionOp<Req, Res> {
     write: true,
   ),
 
-  // ---- 握手键（[kSrsRemoteOpsKey]）出现之后加的：那之前的主机没有（`baseline: false`）。
-
   /// 批量撤销日志；回包是撤不了的条数。
   undoLogs<List<(String, String)>, int>(
     'undoLogs',
@@ -425,7 +426,6 @@ enum SrsCollectionOp<Req, Res> {
     _asIs,
     SrsRemoteWire.intFrom,
     write: true,
-    baseline: false,
   ),
   resetDeckParams<String, void>(
     'resetDeckParams',
@@ -434,7 +434,6 @@ enum SrsCollectionOp<Req, Res> {
     _noRes,
     _nullFrom,
     write: true,
-    baseline: false,
   );
 
   const SrsCollectionOp(
@@ -444,7 +443,6 @@ enum SrsCollectionOp<Req, Res> {
     this._encodeRes,
     this._decodeRes, {
     this.write = false,
-    this.baseline = true,
     Res Function(Object? json, SrsDeckTree tree)? inTree,
   }) : _decodeResInTree = inTree;
 
@@ -453,10 +451,6 @@ enum SrsCollectionOp<Req, Res> {
 
   /// 改库：按请求 id 幂等，成功后主机照常发出自己的写入信号。
   final bool write;
-
-  /// 握手回包带支持集（[kSrsRemoteOpsKey]）之前就在线上的操作：没回报支持集的主机有且只有这些。之后加的
-  /// 操作是 false——客户端对没回报支持集的主机不发它们。
-  final bool baseline;
 
   // 这几个函数的类型里 [Req] / [Res] 出现在参数位置：只经下面的方法调用，不从外面读（按擦除后的类型读会在
   // 运行时类型检查上失败）。
@@ -504,8 +498,9 @@ enum SrsCollectionOp<Req, Res> {
   ];
 }
 
-/// 握手（`hello`）回包里主机支持的操作名列表的键。旧主机不带：它有且只有 [SrsCollectionOp.baseline] 的那些；
-/// 带了的以列表为准。主机不支持的操作客户端不发（有等价的旧操作就退回去，没有就报 `unknown_op`）。
+/// 握手（`hello`）回包里主机支持的操作名列表的键。本代主机必带（没带的是第 4 代以前的主机，客户端在握手时就按
+/// 「主机需要升级」拒绝，srs_remote_generation.dart）。客户端以它为准：列表里没有的操作不发，直接报 `unknown_op`
+/// ——以后目录加了操作，连着还没有它的本代主机时由此得知，不靠试错，也不为它另留一条退路。
 const String kSrsRemoteOpsKey = 'ops';
 
 typedef SrsEntityRef = ({SrsEntityKind kind, String id});
@@ -891,8 +886,8 @@ bool _boolFrom(Object? json) => json == true;
 List<String>? _optStringsFrom(Object? json) =>
     json == null ? null : SrsRemoteWire.stringsFrom(json);
 
-Object? _viewsRes(List<SrsEntityView> views) => <Object?>[
-  for (final SrsEntityView v in views) SrsRemoteWire.view(v),
+Object? _viewsRes(List<SrsKernelView> views) => <Object?>[
+  for (final SrsKernelView v in views) SrsRemoteWire.kernelView(v),
 ];
 
 Object? _typeRefsRes(List<SrsRemoteTypeRef> refs) => <Object?>[
@@ -919,7 +914,7 @@ Object? _cardDetailRes(SrsRemoteCardDetail? d) => d == null
     ? null
     : <String, Object?>{
         'card': d.card.toJson(),
-        'note': SrsRemoteWire.view(d.note),
+        'note': SrsRemoteWire.kernelView(d.note),
         'type': SrsRemoteWire.typeRef(d.type),
         'tpl': d.templateId,
         'deckName': d.deckName,

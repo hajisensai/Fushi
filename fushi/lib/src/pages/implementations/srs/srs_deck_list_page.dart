@@ -477,7 +477,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
 
   /// 收起 / 展开子牌组：写进牌组本身（Anki deck collapsed），随同步到其它设备。
   ///
-  /// 经 [SrsChangeFeed.quietly]（`push: false`）写：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
+  /// 经 [SrsStoreChangeFeed.quietly]（`push: false`）写：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
   /// [_DeckListState._pending]），为它把全部牌组的计数重数一遍、或单为它推一轮同步都不值（下一次别的写入 / 定时
   /// 同步会带上它）。返回写完时 store 的修订号，列表据此判断之后重读回来的数据是否已包含这次写入；store 不可用时
   /// 返回 null。
@@ -485,7 +485,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return null;
     await ref
-        .read(srsChangeFeedProvider.notifier)
+        .read(srsStoreChangeFeedProvider.notifier)
         .quietly(
           () => store.setDeckCollapsed(deck.deck.id, collapsed),
           push: false,

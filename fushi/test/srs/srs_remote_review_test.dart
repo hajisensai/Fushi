@@ -73,14 +73,18 @@ const FushiClientUrl _peer2 = FushiClientUrl(
 
 /// 一台互联主机：内存库上的复习 + 远程复习库服务；[client] 经 MockClient 打到真实路由。
 class _Host {
-  _Host(this.db, this.store);
+  _Host(this.db, this.store) {
+    // 宿主得知远程写入的唯一途径：主机的库自己的变更流（服务没有写后回调）。
+    store.changes
+        .where((SrsStoreChange c) => c.needsPush)
+        .listen((_) => writes++);
+  }
 
   final FushiDatabase db;
   final SrsDbStore store;
   late final SrsRemoteStoreService service = SrsRemoteStoreService(
     readStore: () async => store,
     readMedia: (String name) async => media[name],
-    onWrite: (String _) => writes++,
   );
 
   int writes = 0;
@@ -106,11 +110,11 @@ class _Host {
 
   late final SyncRepository repository = SyncRepository(db);
 
-  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[legacyHost]：模拟不认识
-  /// [kSrsRemoteDeviceOffsetKey] 的旧主机——请求体里的那个键不交给路由（旧路由只读已知键）。
+  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[helloWithoutOps]：模拟握手回包不带操作集合
+  /// （[kSrsRemoteOpsKey]）的主机——线格式第 4 代以前的主机就是这样。
   SrsRemoteHostClient client({
     int Function()? localOffsetMin,
-    bool legacyHost = false,
+    bool helloWithoutOps = false,
   }) => SrsRemoteHostClient(
     repository: repository,
     peer: _peer,
@@ -121,18 +125,13 @@ class _Host {
         return http.Response('', 404);
       }
       String? op;
-      String? body = r.method == 'GET' ? null : r.body;
+      final String? body = r.method == 'GET' ? null : r.body;
       if (r.method == 'POST') {
         final Map<String, Object?> decoded = (jsonDecode(r.body) as Map)
             .cast<String, Object?>();
         bodies.add(decoded);
         op = decoded['op'] as String?;
         ops.add(op!);
-        if (legacyHost) {
-          body = jsonEncode(
-            Map<String, Object?>.of(decoded)..remove(kSrsRemoteDeviceOffsetKey),
-          );
-        }
       } else {
         ops.add(path.substring(kSrsRemoteStoreV2PathPrefix.length));
       }
@@ -155,6 +154,15 @@ class _Host {
       if (op == 'answerAndStudy' && dropAnswerResponses > 0) {
         dropAnswerResponses--;
         throw const SocketException('response lost');
+      }
+      if (op == 'hello' && helloWithoutOps && res.statusCode == 200) {
+        return http.Response(
+          jsonEncode(
+            (jsonDecode(utf8.decode(bytes)) as Map)..remove(kSrsRemoteOpsKey),
+          ),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
       }
       return http.Response.bytes(bytes, res.statusCode, headers: res.headers);
     }),
@@ -593,22 +601,37 @@ void main() {
       expect((await host.store.dayContext()).utcOffsetMin, hostOff);
     });
 
-    test('新客户端连旧主机：旧主机不认偏移键，按主机时区算，照常复习', () async {
-      final int hostOff = SrsDayContext.localOffsetMin();
-      final int off = hostOff == -300 ? 330 : -300;
-      final SrsRemoteStore remote = await SrsRemoteStore.connect(
-        host.client(localOffsetMin: () => off, legacyHost: true),
-        engine: FfiFsrsEngine.create(),
+    // 线格式换代（第 5 代）：握手必带操作集合。没带的是更旧的主机——探测与请求体代号本该已经把它拦住，这里是
+    // 最后一道：不连，报「主机需要升级」的机读码，不把它当成「只有某些操作的主机」接着用。
+    test('握手回包没带操作集合的主机：426 upgrade_required，不连、不发别的调用', () async {
+      await expectLater(
+        SrsRemoteStore.connect(
+          host.client(helloWithoutOps: true),
+          engine: FfiFsrsEngine.create(),
+        ),
+        throwsA(
+          isA<InterconnectHostError>()
+              .having(
+                (InterconnectHostError e) => e.message,
+                'message',
+                SrsRemoteStoreError.upgradeRequired,
+              )
+              .having(
+                (InterconnectHostError e) => e.statusCode,
+                'statusCode',
+                426,
+              ),
+        ),
       );
-      expect((await remote.dayContext()).utcOffsetMin, hostOff);
-      expect(
-        host.bodies.first[kSrsRemoteDeviceOffsetKey],
-        off,
-        reason: '客户端照带',
-      );
-      final String deck = host.store.defaultDeckId;
-      final SrsStudyState study = (await remote.studyState(deck))!;
-      expect(study.next, (await host.store.studyState(deck))!.next);
+      expect(host.ops, <String>['hello']);
+    });
+
+    test('主机握手时列了什么操作，客户端就认它支持什么', () async {
+      final SrsRemoteStore remote = await host.remote();
+      for (final SrsCollectionOp<Object?, Object?> op
+          in SrsCollectionOp.values) {
+        expect(remote.supports(op), isTrue, reason: op.name);
+      }
     });
 
     test('本机偏移越出现实时区范围：不带偏移，按主机时区算', () async {
@@ -868,7 +891,7 @@ void main() {
       expect(
         host.bodies.every(
           (Map<String, Object?> b) =>
-              b[kSrsRemoteGenerationKey] == kSrsRemoteStoreV2Generation,
+              b[kSrsRemoteGenerationKey] == kSrsRemoteWireGeneration,
         ),
         isTrue,
       );
@@ -1080,7 +1103,7 @@ void main() {
           client.postJson(
             '${kSrsRemoteStoreV2PathPrefix}call',
             body: <String, dynamic>{
-              kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
+              kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
               'op': op,
               'args': const <String, Object?>{},
               'profile': profile,

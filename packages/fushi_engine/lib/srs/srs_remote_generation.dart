@@ -1,17 +1,22 @@
-/// 远程复习的代际协商（docs/specs/2026-11-11-srs-generation-break.md；G7–G11 总规划 §1.8、拍板 D31）。
+/// 远程复习的代际协商（docs/specs/2026-11-11-srs-generation-break.md；G7–G11 总规划 §1.8、拍板 D31；
+/// docs/specs/2026-11-01-srs-remote-review-design.md §3「线格式的代」）。
 ///
-/// 复习库换到新代（协议 4）后，远程复习的线格式也换代：V1 搬物化输入、客户端用同一个内核重算视图；V2 搬主机
-/// 内核算好的视图加每实体版本标签。两代互不兼容，所以两端先按 `GET /api/capabilities` 的能力位判定对方的代，
-/// 对不上就明确提示该升级哪一边，不再把对不上的主机悄悄滤掉。
+/// 远程复习的线格式换过两次代，两端先按 `GET /api/capabilities` 判定对方的代，对不上就明确提示该升级哪一边，
+/// 不把对不上的主机悄悄滤掉，也不连上去再静默失败：
+/// - V1（协议 3 及以前）：搬物化输入，客户端用同一个内核重算视图。端点前缀 `/api/srs/remote/`。
+/// - V2 第 4 代（复习库换到协议 4 时）：搬内核 `entity_views` 的原料加每实体版本标签，客户端仍自己物化。端点前缀
+///   `/api/srs/remote2/`，请求体带 `g: 4`。
+/// - V2 第 5 代（2026-11-29 架构重构 K1 / K3，本构建）：实体搬内核读命令算好的视图（`SrsKernelView`），握手回报主机
+///   支持的操作集合（`ops`），客户端不再物化、不再有「老主机只有哪些操作」的退路。前缀不变，请求体带 `g: 5`，
+///   主机另在能力位里声明自己的线格式代号（[kSrsRemoteWireGenerationCapability]）。
 ///
-/// 这里只放协商：能力位、V2 端点前缀、请求体里的代号、主机的代与本机能说的线格式的配对规则。V2 的数据路径
-/// （主机出视图、客户端解视图）在 srs_remote_store.dart / srs_remote_store_routes.dart（G10-2）。本构建只说 V2
-/// （[kSrsRemoteClientWire]）；主机声明 V2，同时保留 V1 能力位当拒绝桩（D31）。新旧互拒的四个方向：
-/// - 新客户端 → 旧主机：主机只声明 V1 → [SrsRemoteHostCompat.hostNeedsUpgrade]，不发调用；绕过探测直接调也只会碰到
-///   旧主机不认的 V2 前缀（404），客户端把它报成 [SrsRemoteStoreError.upgradeRequired]（srs_remote_store_client.dart）。
-/// - 旧客户端 → 新主机：旧客户端探到 V1 能力位、发 V1 请求，新主机一律 426 [SrsRemoteStoreError.upgradeRequired]；
-///   探测到 V2 的旧客户端（G10-1 之后的构建）判 [SrsRemoteHostCompat.clientNeedsUpgrade]，不发调用。
-/// - V2 请求的代号不对（缺键、类型不对、别的代）：426（[srsRemoteV2GenerationError]），给以后的代留口。
+/// 新旧互拒的方向：
+/// - 新客户端 → V1 主机 / 第 4 代主机：探测判 [SrsRemoteHostCompat.hostNeedsUpgrade]，界面标「主机需要升级」，不发
+///   调用；绕过探测直接调，V1 主机不认前缀（404，客户端报成 [SrsRemoteStoreError.upgradeRequired]），第 4 代主机
+///   按代号回 426。
+/// - 旧客户端 → 本代主机：V1 请求一律 426（[kSrsRemoteV1RefusedOnGen4]）；第 4 代请求（`g: 4`）按代号 426
+///   （[srsRemoteGenerationError]）。旧客户端都认得这个机读码。
+/// - 主机比本机新（声明的代号更大）：[SrsRemoteHostCompat.clientNeedsUpgrade]。
 ///
 /// 不依赖 Flutter：app 与无头服务端共用。
 library;
@@ -19,33 +24,36 @@ library;
 import 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteStoreError, kSrsRemoteStoreCapability;
 
-/// 新代主机在 `GET /api/capabilities` 声明的能力位：它的远程复习说 V2 线格式。
+/// 协议 4 起的主机在 `GET /api/capabilities` 声明的能力位：它的远程复习走 V2 端点。
 ///
-/// 按拍板 D31，新代主机同时保留 [kSrsRemoteStoreCapability]（V1）当拒绝桩：旧客户端照旧探到 V1、发请求，
+/// 按拍板 D31，这样的主机同时保留 [kSrsRemoteStoreCapability]（V1）当拒绝桩：V1 客户端照旧探到 V1、发请求，
 /// 主机一律回 426 [SrsRemoteStoreError.upgradeRequired]，旧客户端因此能显示出机读码，而不是看不到主机。
 const String kSrsRemoteStoreCapabilityV2 = 'srsRemoteStoreV2';
 
-/// V2 端点前缀（`POST <前缀>call`、`GET <前缀>media/<名字>`）。换前缀而不是沿用 V1 的：旧主机不认这个前缀，
+/// 主机在 `GET /api/capabilities` 声明的线格式代号（整数，[kSrsRemoteWireGeneration]）。第 4 代主机没有这个键：
+/// 声明了 V2 而没有它 = 第 4 代。
+const String kSrsRemoteWireGenerationCapability = 'srsRemoteStoreWire';
+
+/// V2 端点前缀（`POST <前缀>call`、`GET <前缀>media/<名字>`）。换前缀而不是沿用 V1 的：V1 主机不认这个前缀，
 /// 收到 V2 请求走 404，不会把它当成 V1 请求来答。
 const String kSrsRemoteStoreV2PathPrefix = '/api/srs/remote2/';
 
-/// V2 请求体里复习库代号的键。
+/// 请求体里线格式代号的键。
 const String kSrsRemoteGenerationKey = 'g';
 
-/// V2 线格式对应的复习库代号（协议 4）。
-const int kSrsRemoteStoreV2Generation = 4;
+/// 本构建说的线格式代号（请求体的 `g`、能力位 [kSrsRemoteWireGenerationCapability] 的值）。
+const int kSrsRemoteWireGeneration = 5;
 
 /// 远程复习的线格式版本。
 enum SrsRemoteWireVersion {
   /// 搬物化输入（身份记录 + 修改记录），客户端用同一个内核重算视图（协议 3 及以前）。
   v1,
 
-  /// 搬主机内核算好的视图 + 每实体版本标签（协议 4）。
+  /// 搬主机内核算好的视图，握手回报操作集合（协议 4，第 [kSrsRemoteWireGeneration] 代）。
   v2,
 }
 
-/// 本机这个构建的远程复习客户端说的线格式：V2（G10-2 接上数据路径）。[srsRemoteHostCompat] 据此把只说 V1 的主机判成
-/// 「主机需要升级」。
+/// 本机这个构建的远程复习客户端说的线格式。[srsRemoteHostCompat] 据此把更旧的主机判成「主机需要升级」。
 const SrsRemoteWireVersion kSrsRemoteClientWire = SrsRemoteWireVersion.v2;
 
 /// 一台主机按能力位判定出的远程复习代。
@@ -56,18 +64,30 @@ enum SrsRemoteHostGeneration {
   /// 只声明 V1：协议 3 的主机。
   v1Only,
 
-  /// 声明了 V2：新代主机（它可能同时声明 V1，那只是拒绝桩，见 [kSrsRemoteStoreCapabilityV2]）。
+  /// 声明了 V2，线格式代号比本构建旧（第 4 代：没有代号键）。
+  v2Older,
+
+  /// 声明了 V2，线格式代号与本构建相同（它可能同时声明 V1，那只是拒绝桩）。
   v2,
+
+  /// 声明了 V2，线格式代号比本构建新。
+  v2Newer,
 }
 
-/// 按 `GET /api/capabilities` 的回包判定主机的代：声明了 V2 就是 [SrsRemoteHostGeneration.v2]（V1 是否同时
-/// 声明不影响），只声明 V1 是 [SrsRemoteHostGeneration.v1Only]，都没有是 [SrsRemoteHostGeneration.none]。
-/// 能力位只认字面 `true`（与 `declaresCapability` 同一口径）。
+/// 按 `GET /api/capabilities` 的回包判定主机的代：声明了 V2 就按线格式代号（[kSrsRemoteWireGenerationCapability]，
+/// 只认整数；没有 / 不是整数 = 第 4 代）与本构建的比，只声明 V1 是 [SrsRemoteHostGeneration.v1Only]，都没有是
+/// [SrsRemoteHostGeneration.none]。能力位只认字面 `true`（与 `declaresCapability` 同一口径）。
 SrsRemoteHostGeneration srsRemoteHostGenerationOf(
   Map<Object?, Object?> capabilities,
 ) {
   if (capabilities[kSrsRemoteStoreCapabilityV2] == true) {
-    return SrsRemoteHostGeneration.v2;
+    final Object? wire = capabilities[kSrsRemoteWireGenerationCapability];
+    if (wire is! int || wire < kSrsRemoteWireGeneration) {
+      return SrsRemoteHostGeneration.v2Older;
+    }
+    return wire == kSrsRemoteWireGeneration
+        ? SrsRemoteHostGeneration.v2
+        : SrsRemoteHostGeneration.v2Newer;
   }
   if (capabilities[kSrsRemoteStoreCapability] == true) {
     return SrsRemoteHostGeneration.v1Only;
@@ -83,11 +103,11 @@ enum SrsRemoteHostCompat {
   /// 两边说同一代线格式：正常连。
   ready,
 
-  /// 主机比本机旧（只说 V1，本机说 V2）：列出来，标「主机需要升级」，不发调用。
+  /// 主机比本机旧：列出来，标「主机需要升级」，不发调用。
   hostNeedsUpgrade,
 
-  /// 本机比主机旧（主机说 V2，本机只说 V1）：列出来，标「本机需要升级」，不发调用。主机上的 V1 只是拒绝桩，
-  /// 连过去也只会拿到 426 [SrsRemoteStoreError.upgradeRequired]。
+  /// 本机比主机旧：列出来，标「本机需要升级」，不发调用（连过去也只会拿到 426
+  /// [SrsRemoteStoreError.upgradeRequired]）。
   clientNeedsUpgrade,
 }
 
@@ -102,21 +122,32 @@ SrsRemoteHostCompat srsRemoteHostCompat(
     SrsRemoteHostGeneration.v2,
     SrsRemoteWireVersion.v2,
   ) => SrsRemoteHostCompat.ready,
-  (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v2) =>
-    SrsRemoteHostCompat.hostNeedsUpgrade,
-  (SrsRemoteHostGeneration.v2, SrsRemoteWireVersion.v1) =>
-    SrsRemoteHostCompat.clientNeedsUpgrade,
+  (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v2) ||
+  (
+    SrsRemoteHostGeneration.v2Older,
+    SrsRemoteWireVersion.v2,
+  ) => SrsRemoteHostCompat.hostNeedsUpgrade,
+  (
+    SrsRemoteHostGeneration.v2Older ||
+        SrsRemoteHostGeneration.v2 ||
+        SrsRemoteHostGeneration.v2Newer,
+    SrsRemoteWireVersion.v1,
+  ) ||
+  (
+    SrsRemoteHostGeneration.v2Newer,
+    SrsRemoteWireVersion.v2,
+  ) => SrsRemoteHostCompat.clientNeedsUpgrade,
 };
 
-/// 新代主机收到一份 V2 请求体时对代号的判定：[g] 不是 [kSrsRemoteStoreV2Generation] 就回 426
-/// [SrsRemoteStoreError.upgradeRequired]（缺键、类型不对（含 `4.0`）、别的代一律如此，给以后的代留口）；
+/// 主机收到一份 V2 请求体时对代号的判定：[g] 不是 [kSrsRemoteWireGeneration] 就回 426
+/// [SrsRemoteStoreError.upgradeRequired]（缺键、类型不对（含 `5.0`）、别的代——第 4 代的旧客户端——一律如此）；
 /// 对得上返回 null。
-SrsRemoteStoreError? srsRemoteV2GenerationError(Object? g) =>
-    g is int && g == kSrsRemoteStoreV2Generation
+SrsRemoteStoreError? srsRemoteGenerationError(Object? g) =>
+    g is int && g == kSrsRemoteWireGeneration
     ? null
     : const SrsRemoteStoreError(426, SrsRemoteStoreError.upgradeRequired);
 
-/// 新代主机对 V1 端点（[kSrsRemoteStorePathPrefix] 下的一切请求）的统一回答：426
+/// 协议 4 起的主机对 V1 端点（[kSrsRemoteStorePathPrefix] 下的一切请求）的统一回答：426
 /// [SrsRemoteStoreError.upgradeRequired]，不碰库。
 const SrsRemoteStoreError kSrsRemoteV1RefusedOnGen4 = SrsRemoteStoreError(
   426,

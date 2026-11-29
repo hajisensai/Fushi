@@ -108,11 +108,11 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     },
     engine: () => ref.read(srsEngineProvider),
     noteDetachedLocalWrite: () => ref
-        .read(srsChangeFeedProvider.notifier)
+        .read(srsStoreChangeFeedProvider.notifier)
         .checkStore(writtenLocally: true),
     noteSyncRoundChanged: () {
       // 库里拉进来的变化库自己已经发了事件（来源 pulled，不触发推送）；这里只补库外的那部分（下载到的媒体）。
-      ref.read(srsChangeFeedProvider.notifier).syncRoundChanged();
+      ref.read(srsStoreChangeFeedProvider.notifier).syncRoundChanged();
       // BUG-4075 取证：「同步拉入」的一跳（本机写入的一跳在下面 srsLocalWriteProvider 的监听里记）。
       SrsOpLedger.mark('rev:pulled');
       // 别的设备可能改了复习翻日时刻：本机统计日界跟上（单向，不写回复习）。
@@ -138,10 +138,10 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
   );
   // 本机写了复习数据：去抖后经互联与云盘通道各推一轮（设计 §6.3，反馈 O4MSorhpie）。同步拉进来的变更不触发
   // （反馈 I1Bg6uMZ32：拉入 → 又推一轮同步）：来源由库的事件带着（[SrsStoreChange.needsPush]），只有本机写入
-  // 才推进 [srsLocalWriteProvider]。复习页的评分 / 撤销也在其中（它只压住列表重读，见 [SrsChangeFeed.quietly]）。
+  // 才推进 [srsLocalWriteProvider]。复习页的评分 / 撤销也在其中（它只压住列表重读，见 [SrsStoreChangeFeed.quietly]）。
   // BUG-4075 取证：按来源各记一笔（`rev:local` 本机写入 / `rev:pulled` 同步拉入，后者在 noteSyncRoundChanged
   // 里记）：停在复习页不动时它跳不跳、跳多少次、是谁在跳，直接看内存采样里的 marks。
-  // 不挂直接 listen [srsRevisionProvider] 的监听来推送：那一个不分来源（srs_change_feed_test 接线守卫）。
+  // 不挂直接 listen [srsRevisionProvider] 的监听来推送：那一个不分来源（srs_store_change_feed_test 接线守卫）。
   ref.listen<int>(srsLocalWriteProvider, (int? previous, int next) {
     SrsOpLedger.mark('rev:local');
     runtime.notifyLocalWrite();

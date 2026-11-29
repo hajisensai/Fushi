@@ -179,7 +179,7 @@ void main() {
         'POST',
         Uri.parse('http://host${kSrsRemoteStoreV2PathPrefix}call'),
         body: jsonEncode(<String, Object?>{
-          kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
+          kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
           'op': 'hello',
           'profile': ?profile,
         }),

@@ -8,7 +8,7 @@
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
 /// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
 ///   `activeProfileId` 重建（profile 的全局身份由 `FushiDatabase.profileUidOf` 给出）。
-/// - [srsChangeFeedProvider]：库自己发的变更流（[SrsDbStore.changes]）在 app 里的入口；
+/// - [srsStoreChangeFeedProvider]：库自己发的变更流（[SrsDbStore.changes]）在 app 里的入口；
 ///   [srsRevisionProvider]（列表 / 计数的重读信号）与 [srsLocalWriteProvider]（互联推送信号）都只读、由它派生。
 ///   **写入方不通知任何人**：写命令落库，库发事件，订阅方重读。消费方仍按数据自己判断要不要真重算：整库扫一遍的
 ///   角标（同步冲突 / 待裁决 / 旧 Lapis 迁移提醒）按 [SrsDbStore.contentFingerprint] 复用上次结果
@@ -494,7 +494,7 @@ final ValueNotifier<int> srsActiveReviewSessions = ValueNotifier<int>(0);
 final Provider<ValueNotifier<int>> srsActiveReviewSessionsProvider =
     Provider<ValueNotifier<int>>((Ref ref) => srsActiveReviewSessions);
 
-/// [srsChangeFeedProvider] 的状态：两个只增的计数，各自的订阅方只看自己那一个。
+/// [srsStoreChangeFeedProvider] 的状态：两个只增的计数，各自的订阅方只看自己那一个。
 class SrsChangeTicks {
   const SrsChangeTicks({this.data = 0, this.localWrite = 0});
 
@@ -525,7 +525,7 @@ class SrsChangeTicks {
 ///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出）时补发。其中改了卡片内容的那几笔
 ///   （复习时编辑字段）包在 [loudly] 里：列表上的预览 / 浏览页此刻就该是新的，不压。
 /// - 要看种类 / 碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）；这里只给界面两个计数。
-class SrsChangeFeed extends Notifier<SrsChangeTicks> {
+class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
   SrsCollection? _store;
   StreamSubscription<SrsStoreChange>? _sub;
   int _quiet = 0;
@@ -650,23 +650,27 @@ class SrsChangeFeed extends Notifier<SrsChangeTicks> {
   ]) => _onChange(change);
 }
 
-/// 见 [SrsChangeFeed]。
-final NotifierProvider<SrsChangeFeed, SrsChangeTicks> srsChangeFeedProvider =
-    NotifierProvider<SrsChangeFeed, SrsChangeTicks>(SrsChangeFeed.new);
+/// 见 [SrsStoreChangeFeed]。
+final NotifierProvider<SrsStoreChangeFeed, SrsChangeTicks>
+srsStoreChangeFeedProvider =
+    NotifierProvider<SrsStoreChangeFeed, SrsChangeTicks>(
+      SrsStoreChangeFeed.new,
+    );
 
-/// 列表 / 计数的重读信号（单调递增，只读）：库变了就跳（[SrsChangeFeed]）。没有递增它的入口——写入方写库即可。
+/// 列表 / 计数的重读信号（单调递增，只读）：库变了就跳（[SrsStoreChangeFeed]）。没有递增它的入口——写入方写库即可。
 final Provider<int> srsRevisionProvider = Provider<int>(srsDataTickOf);
 
 /// [srsRevisionProvider] 的取值（自带 ProviderScope 的远程复习会话覆写时复用，让它读作用域里的那份流）。
 int srsDataTickOf(Ref ref) =>
-    ref.watch(srsChangeFeedProvider.select((SrsChangeTicks t) => t.data));
+    ref.watch(srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.data));
 
 /// [srsLocalWriteProvider] 的取值（同 [srsDataTickOf]）。
-int srsLocalWriteTickOf(Ref ref) =>
-    ref.watch(srsChangeFeedProvider.select((SrsChangeTicks t) => t.localWrite));
+int srsLocalWriteTickOf(Ref ref) => ref.watch(
+  srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.localWrite),
+);
 
 /// 本机写了要推给别的设备的数据（单调递增，只读）：互联快速通道（`srs_app_runtime.dart`）与桌面小组件 / 伴屏
-/// 订阅它。同步拉入的变更不跳；复习页自己的写入照跳（[SrsChangeFeed.quietly] 只压列表重读）。
+/// 订阅它。同步拉入的变更不跳；复习页自己的写入照跳（[SrsStoreChangeFeed.quietly] 只压列表重读）。
 final Provider<int> srsLocalWriteProvider = Provider<int>(srsLocalWriteTickOf);
 
 /// 删牌组的执行与进度（BUG-3543 的分块删除）：app 级，不随牌组列表页销毁。

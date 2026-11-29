@@ -82,7 +82,7 @@ Admin surfaces:
 - **Small engine helpers to move.** `srsIsHostSrsPath`, `srsHostUploadedSegmentDevice` and `srsInterconnectDirectoryKey` go from `fushi/lib/src/srs/srs_directory_key.dart` to the engine. The cloud-backend parts of that file stay in the app.
 - **Triggers.** A round runs once at start and then:
   - on `onClientWrite` for an SRS path, debounced with the app's `kSrsHostWriteDebounce`;
-  - after a server-side write (remote store `onWrite`, AnkiConnect writes), debounced;
+  - after a server-side write, debounced: each profile subscribes to its own store's change stream (`SrsDbStore.changes`, events that need a push) — remote review, AnkiConnect, remote mining and admin / ctl writes need no "notify" call; media-only writes go through `ServerSrsProfile.storeMedia`;
   - on AnkiConnect `sync`;
   - on `ctl srs sync` / admin "sync now";
   - every 30 min as a safety net.
@@ -99,7 +99,7 @@ Admin surfaces:
 host.srsRemoteStoreProvider = () => serverSrs.remoteStore; // null while SRS off / not ready
 ```
 
-`remoteStore` routes each call to the profile's own `SrsRemoteStoreService(readStore:, readMedia:, onWrite: scheduleUpload)`. Auth, idempotency, stale-card detection and `profile_changed` all live in the engine and the existing routes.
+`remoteStore` routes each call to the profile's own `SrsRemoteStoreService(readStore:, readMedia:)`. Auth, idempotency, stale-card detection and `profile_changed` all live in the engine and the existing routes.
 
 **Several profiles.** Today the wire already carries `profile?` on every call, but the host treats it as "the profile the client thinks is current" and answers `profile_changed` on a mismatch. With several profiles:
 

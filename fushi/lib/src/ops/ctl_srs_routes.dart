@@ -57,9 +57,6 @@ class SrsCtlDeps {
   SrsCtlHost get host => SrsCtlHost(
     open: (String? profile) async =>
         SrsCtlTarget(await requireSrsCtlStore(this)),
-    // engine 路由的写后钩子是给没有库事件订阅方的宿主（服务端的推送唤醒）留的；app 的界面与推送都订阅库的
-    // 变更流（`srsChangeFeedProvider`），这里没有要做的。
-    changed: (SrsCtlTarget target) {},
     libraryDir: libraryDir == null ? null : () => requireSrsCtlLibraryDir(this),
   );
 }

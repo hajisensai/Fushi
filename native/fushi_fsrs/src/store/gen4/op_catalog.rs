@@ -235,7 +235,8 @@ pub const OP_CATALOG: &[OpMeta] = &[
     gone("replay_pending", NO_CHANNEL),
     // 收段会话（G8-7b）：只在会话期间把 RWKV 刷新键攒住（`refresh.rs` `rwkv_held`），没有收段通道。
     op("ingest_begin"),
-    op("ingest_end"),
+    // 不改投影（独占区外发），但会话里攒着的 RWKV 推进在这一条放出来：那也是这一轮拉入的变化。
+    op("ingest_end").pulls(),
     gone("digest_buckets", NO_DIGEST_BUCKETS),
     gone("obsolete_ack", NO_OBSOLETE_ACK),
     // 旧身份目录清理（G8-7b，`cmd/sync.rs` `obsolete_former`）
@@ -415,18 +416,41 @@ mod tests {
     #[test]
     fn only_wired_ops_carry_facts() {
         for m in OP_CATALOG {
-            assert!(
-                !m.pulls || m.projecting,
-                "{} pulls without projecting",
-                m.name
-            );
             if m.wiring != Wiring::Wired {
                 assert!(
-                    !m.projecting && m.session == OpSession::None && !m.binding_read,
+                    !m.projecting && m.session == OpSession::None && !m.binding_read && !m.pulls,
                     "{}",
                     m.name
                 );
             }
+        }
+    }
+
+    /// 「同步一轮自己落的变化」恰好是这几条：收别的设备的段（`ingest`）与收尾（`ingest_finish`）、收段会话结束时放出
+    /// 攒着的 RWKV 推进（`ingest_end`，唯一一条不改投影的）、退役（`retire`）、对账时的去重 / 自愈（`dedup` /
+    /// `digest_heal`）。宿主按这一位把变化报成「拉入」、不为它再推一轮（Dart
+    /// `SrsDbStore` 的变更流）：少标一条 = 每轮同步拉入都再唤醒一轮推送（BUG-3823），多标一条 = 本机写入不推。
+    /// 加减这个集合必须同时改这里，并在 Dart 侧 `srs_store_changes_test.dart` 的真实两副本用例里走到那条命令。
+    #[test]
+    fn pulls_are_exactly_the_sync_round_landings() {
+        let pulls: BTreeSet<&str> = OP_CATALOG
+            .iter()
+            .filter(|m| m.pulls)
+            .map(|m| m.name)
+            .collect();
+        let want: BTreeSet<&str> = [
+            "dedup",
+            "digest_heal",
+            "ingest",
+            "ingest_end",
+            "ingest_finish",
+            "retire",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(pulls, want);
+        for m in OP_CATALOG.iter().filter(|m| m.pulls && !m.projecting) {
+            assert_eq!(m.name, "ingest_end", "{} pulls without projecting", m.name);
         }
     }
 

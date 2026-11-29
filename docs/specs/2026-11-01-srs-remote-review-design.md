@@ -42,16 +42,18 @@ SrsRemoteMediaStore (extends SrsMediaStore) ─GET /api/srs/remote/media/<名字
   派生 provider（`srsCardAudioOutputProvider`；Riverpod 2.6 子作用域里派生 provider 不重覆盖就仍读根作用域的值）。
   本机专属的 `srsRwkvServiceProvider` / `srsAppRuntimeProvider` 置 null（`srsRwkvStatusProvider` 换成主机 RWKV
   状态的影子 `SrsRemoteStore.hostRwkv`：「等 RWKV」的进度 / 错误 / 就绪后重排 / 重试都经主机），`srsRevisionProvider` /
-  `srsLocalWriteProvider` 置 0（远程库自己按回包刷新）。
+  `srsLocalWriteProvider` 由作用域自己的变更流（`srsStoreChangeFeedProvider`，订阅远程库的 `changes`：回包信封里主机的
+  修订号一动就发一条，来源 `remote`）派生——别的设备改了正在显示的卡，远程复习页同样重读；`remote` 不要推送，本机的互联推送不会被主机上的写入唤醒。
 - **`SrsCollection`**（`packages/fushi_engine/lib/srs/srs_collection.dart`，2026-11-29 架构重构 K1 起）：复习会话
   可达能力的窄接口，本机 `SrsDbStore` 与远程 `SrsRemoteStore` 两个实现。可达页面的参数类型是它，用了接口之外的
   成员编译不过（最初的设计是 `implements SrsDbStore` + `noSuchMethod`，没覆盖的成员到运行时才抛，已删）。
 - **操作目录 `SrsCollectionOp`**（`srs_collection_ops.dart`）：每个过线的操作登记一次——线上名、请求 / 回包类型、
-  两个方向的编解码、是不是写。客户端 stub 与主机分派表都从它取；握手回包的 `ops` 列出主机支持的操作名，没回报的
-  旧主机有且只有 `baseline` 的那些。以前静态派发的扩展方法靠 `SrsRemoteForwarding` 转发，现在那几个能力是接口方法。
+  两个方向的编解码、是不是写。客户端 stub 与主机分派表都从它取；握手回包的 `ops` 列出主机支持的操作名（线格式第 5 代起必带；
+  没带的是更旧的主机，握手就按「主机需要升级」拒绝，不为它留退路）。以前静态派发的扩展方法靠 `SrsRemoteForwarding` 转发，现在那几个能力是接口方法。
 - **`SrsRemoteStoreService`**（`packages/fushi_engine/lib/srs/srs_remote_store.dart`，纯 Dart，无头服务端也能挂）：
-  分派表对 `SrsCollectionOp` 穷举（缺一臂编译不过），每个处理函数是「读主机 `SrsDbStore` → 交目录编成线格式」，写操作结束后调 `onWrite`（app 里是复习运行时的
-  `_bumpRevision`，主机自己的界面随之刷新）。
+  分派表对 `SrsCollectionOp` 穷举（缺一臂编译不过），每个处理函数是「读主机 `SrsDbStore` → 交目录编成线格式」。没有写后回调：远程写入落在主机的库上，库自己的变更流
+  （`SrsDbStore.changes`，来源 `local`）让主机的界面重读、把这笔写入推给别的设备（app 的 `SrsStoreChangeFeed`、
+  无头服务端的 `ServerSrsProfile`）。
 
 ## 3. 协议
 
@@ -76,10 +78,16 @@ SrsRemoteMediaStore (extends SrsMediaStore) ─GET /api/srs/remote/media/<名字
 
 ### 3.1 线格式
 
-- 笔记 / 笔记类型 / 牌组以 `SrsEntitySource`（`payloadJson` + 编辑项）传，客户端用与本机同一套
-  `srsMaterializeNotes` / `srsMaterializeNoteTypes` / `srsMaterializeDecks` 重建视图——不另写一份序列化，字段、
-  模板、牌组设置的语义与本机逐位一致。
-- 标签 `payloadLen:editCount:lastEditId` 做客户端缓存键：笔记类型按标签缓存，牌组树按信封 `tt` 缓存，没变不重拉。
+线格式的代见 `srs_remote_generation.dart`：V1（`/api/srs/remote/`，协议 3）→ V2 第 4 代（`/api/srs/remote2/`，
+请求体 `g: 4`，搬 `entity_views` 原料、客户端物化）→ **V2 第 5 代**（2026-11-29，本节；前缀不变，`g: 5`，能力位
+`srsRemoteStoreWire: 5`）。两端先按能力位判定，对不上明确提示该升级哪一边（V1 / 第 4 代主机 →「主机需要升级」）。
+
+- 笔记 / 笔记类型 / 牌组搬主机内核读命令算好的视图（`SrsKernelView`，线上 `{id, e, v, f?}`：修改记录、内核算好的
+  寄存器 + 视图、笔记的字段正文），客户端经与本机库同一份解码（`SrsKernelView.deck` / `noteType` / `note`）得到
+  视图——客户端不物化，内置类型的代码默认值也由主机内核填好。
+- 版本标签取主机内核 `entity_views` 的 `tag`：笔记类型按引用里的标签缓存，牌组树按信封 `tt` 缓存，没变不重拉。
+- 每个操作的请求键名与回包形状由线格式金样钉住（`srs_collection_ops_test.dart` 的请求 / 回包金样，
+  `srs_remote_store_test.dart` 的回包骨架）；改它们 = 换代。
 - 卡片行、复习日志、卡片历史（`SrsCardHistory.toWire/fromWire`）、排程预览、渲染结果、排队状态、自定义学习、
   同步 v2 结果各有编解码（`SrsRemoteWire`）。
 
@@ -108,11 +116,12 @@ SrsRemoteMediaStore (extends SrsMediaStore) ─GET /api/srs/remote/media/<名字
 一致性先由类型保证：页面拿 `SrsCollection`，两个实现与主机分派表缺一个成员 / 一臂都编译不过。守卫只管类型管不到的：
 
 1. `packages/fushi_engine/test/srs/srs_collection_ops_test.dart`：分派表每一臂绑的是它自己那个操作；线上的名字与
-   读写分类只增不改（存量名冻结在测试里）；请求编码再解码得到原请求；不可信请求在解码时被拒。
+   读写分类只增不改（存量名冻结在测试里）；线格式金样（每个操作的请求字面量、目录定形状的回包字面量）；请求编码
+   再解码得到原请求；不可信请求在解码时被拒。真主机回包的骨架金样在 `srs_remote_store_test.dart`。
 2. `fushi/test/srs/srs_collection_scope_guard_test.dart`：没有 `implements SrsDbStore` / `noSuchMethod` 的冒充实现；
    客户端不手写操作名；子作用域换库只经 `srsCollectionScopeOverrides`；压页面一律经 `srsPushPage`。
 
-加一个远程能力：`SrsCollection` 加方法、`SrsCollectionOp` 加一项（`baseline: false`）、主机分派表加一臂。
+加一个远程能力：`SrsCollection` 加方法、`SrsCollectionOp` 加一项、主机分派表加一臂、金样表加一臂（都对目录穷举，缺了编译不过）。连着还没有它的同代主机时客户端按握手的 `ops` 得知，直接报 `unknown_op`。
 
 ## 5. 入口与边界
 

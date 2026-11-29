@@ -1,4 +1,4 @@
-// 复习库的变更流在 app 里的入口（SrsChangeFeed，srs_providers.dart）。
+// 复习库的变更流在 app 里的入口（SrsStoreChangeFeed，srs_providers.dart）。
 //
 // - 界面的重读信号（srsRevisionProvider）与互联推送信号（srsLocalWriteProvider）都由库的事件派生、只读：
 //   同步拉入的事件让界面重读、不触发推送（反馈 I1Bg6uMZ32：以前拉入 → 修订号 +1 → 5 秒后又推一轮同步）；
@@ -46,7 +46,7 @@ const SrsStoreChange _pulled = SrsStoreChange(
 );
 
 void main() {
-  group('SrsChangeFeed', () {
+  group('SrsStoreChangeFeed', () {
     late _EventStore store;
     late ProviderContainer c;
     late int pushes;
@@ -103,7 +103,9 @@ void main() {
     });
 
     test('复习页的写入（quietly）：推送照常，列表不重读；欠下的一次 settle 时补', () async {
-      final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
+      final SrsStoreChangeFeed feed = c.read(
+        srsStoreChangeFeedProvider.notifier,
+      );
       final int before = c.read(srsRevisionProvider);
       await feed.quietly(() async {
         store.controller
@@ -130,7 +132,9 @@ void main() {
     });
 
     test('quietly 里改了卡片内容的那一笔（loudly）：列表此刻就重读，之前欠的一并还了', () async {
-      final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
+      final SrsStoreChangeFeed feed = c.read(
+        srsStoreChangeFeedProvider.notifier,
+      );
       final int before = c.read(srsRevisionProvider);
       await feed.quietly(() async {
         store.controller.add(_local);
@@ -159,7 +163,9 @@ void main() {
     });
 
     test('纯界面状态的写入（quietly push: false）：不重读、不推送、也不欠重读', () async {
-      final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
+      final SrsStoreChangeFeed feed = c.read(
+        srsStoreChangeFeedProvider.notifier,
+      );
       final int before = c.read(srsRevisionProvider);
       await feed.quietly(() async {
         store.controller.add(_local);
@@ -171,7 +177,9 @@ void main() {
     });
 
     test('库外的变化：同步下载到媒体只让界面重读；后台 isolate 写了库交给库自己认', () {
-      final SrsChangeFeed feed = c.read(srsChangeFeedProvider.notifier);
+      final SrsStoreChangeFeed feed = c.read(
+        srsStoreChangeFeedProvider.notifier,
+      );
       final int before = c.read(srsRevisionProvider);
       feed.syncRoundChanged();
       expect(c.read(srsRevisionProvider), before + 1);
@@ -216,8 +224,8 @@ void main() {
       hits,
       isEmpty,
       reason:
-          '写入方不通知界面：写库即可，库自己发变更事件（SrsDbStore.changes → srsChangeFeedProvider）。'
-          '库外的变化走 SrsChangeFeed.checkStore / syncRoundChanged。',
+          '写入方不通知界面：写库即可，库自己发变更事件（SrsDbStore.changes → srsStoreChangeFeedProvider）。'
+          '库外的变化走 SrsStoreChangeFeed.checkStore / syncRoundChanged。',
     );
 
     final String runtime = File(

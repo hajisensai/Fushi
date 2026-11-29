@@ -31,6 +31,8 @@ import 'apkg/srs_apkg_import_test.dart' show kFullOptions;
 
 const String _uid = '01928c3e-0000-7000-8000-0000000a5e02';
 
+/// [onWrite]：主机的库每发一条「要推送」的变更事件调一次（宿主就是这样得知远程写入的：订阅库自己的变更流，
+/// 服务没有写后回调）。
 Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   void Function(String profileUid)? onWrite,
 }) async {
@@ -51,8 +53,13 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
     readStore: () async => store,
     readMedia: (String name) async =>
         name == 'a.png' ? Uint8List.fromList(<int>[1, 2, 3]) : null,
-    onWrite: onWrite,
   );
+  if (onWrite != null) {
+    final StreamSubscription<SrsStoreChange> sub = store.changes
+        .where((SrsStoreChange c) => c.needsPush)
+        .listen((_) => onWrite(store.profileUid));
+    addTearDown(sub.cancel);
+  }
   final String deck = (await store.deckSummaries())
       .where((SrsDeckSummary d) => d.totalCards > 0)
       .first
@@ -61,7 +68,7 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   return (store, service, deck);
 }
 
-/// 经路由走一遍 JSON（与真实网络同一份编码），返回整个回包。V2 端点，请求体补上代号 `g: 4`（[body] 里已有 `g` 的
+/// 经路由走一遍 JSON（与真实网络同一份编码），返回整个回包。V2 端点，请求体补上本代的代号 `g`（[body] 里已有 `g` 的
 /// 照它发，测代号不对的场景）。
 Future<(int, Map<String, Object?>)> _route(
   SrsRemoteStoreService service,
@@ -74,7 +81,7 @@ Future<(int, Map<String, Object?>)> _route(
       'POST',
       Uri.parse('http://host$path'),
       body: jsonEncode(<String, Object?>{
-        kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
+        kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
         ...body,
       }),
     ),
@@ -105,6 +112,94 @@ Future<Object?> _call(
   expect(status, 200, reason: '$op → $body');
   return body['result'];
 }
+
+/// 一个 JSON 值的骨架：对象 = 排序后的键名与各自值的骨架，列表 = 元素骨架的并，标量 = 类型名。按 ID / 序号作键的
+/// 表（键不是线格式的键名）写成 `map<值骨架的并>`；[depth] 层以下只写类型（内核视图的 `v` 是内核自己的东西）。
+String _skeleton(Object? v, [int depth = 3]) {
+  String union(Iterable<Object?> values) => (<String>{
+    for (final Object? e in values) _skeleton(e, depth - 1),
+  }.toList()..sort()).join('|');
+  return switch (v) {
+    null => 'null',
+    bool _ => 'bool',
+    int _ => 'int',
+    num _ => 'num',
+    String _ => 'str',
+    List<Object?> l when depth == 0 || l.isEmpty => 'list',
+    List<Object?> l => '[${union(l)}]',
+    Map<Object?, Object?> m when depth == 0 || m.isEmpty => 'map',
+    Map<Object?, Object?> m
+        when m.keys.any((Object? k) => _idKey.hasMatch('$k')) =>
+      'map<${union(m.values)}>',
+    Map<Object?, Object?> m =>
+      '{${(<String>[for (final Object? k in m.keys) '$k:${_skeleton(m[k], depth - 1)}']..sort()).join(',')}}',
+    _ => throw StateError('not JSON: ${v.runtimeType}'),
+  };
+}
+
+final RegExp _idKey = RegExp(r'^\d+$|^[0-9a-f]{8}-[0-9a-f]{4}-');
+
+const Map<String, String> _kReadSkeletons = <String, String>{
+  'hello': 'null',
+  'rwkvStart': 'null',
+  'dayContext': '{off:int,roll:int}',
+  'deckTree':
+      '[{e:[list],id:str,v:{d:null,r:list,v:map,x:list}}|{e:list,id:str,v:{d:null,r:list,v:map,x:list}}]',
+  'deckSummaries':
+      '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,rp:bool,rs:bool,total:int}]',
+  'limitUnitLegacyDecks': 'list',
+  'todayReviewSummary': '{again:int,ms:int,n:int}',
+  'deckSummary':
+      '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}',
+  'studyState':
+      '{after:str,next:str,sum:{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}}',
+  'cardRow':
+      '{buriedUntilDay:null,clozeOrd:int,deckId:str,difficulty:null,dueAt:null,dueDay:int,flag:int,freqRank:null,hidden:bool,id:str,lapses:int,lastLogId:str,lastReviewedAt:int,newPosition:null,noteCreatedAt:int,noteId:str,profileUid:str,queue:str,reps:int,scheduledDays:int,scheduler:str,stability:null,suspended:bool,templateId:str}',
+  'cardRows':
+      '[{buriedUntilDay:null,clozeOrd:int,deckId:str,difficulty:null,dueAt:null,dueDay:int,flag:int,freqRank:null,hidden:bool,id:str,lapses:int,lastLogId:str,lastReviewedAt:int,newPosition:null,noteCreatedAt:int,noteId:str,profileUid:str,queue:str,reps:int,scheduledDays:int,scheduler:str,stability:null,suspended:bool,templateId:str}]',
+  'cardsOfNote':
+      '[{buriedUntilDay:null,clozeOrd:int,deckId:str,difficulty:null,dueAt:null,dueDay:int,flag:int,freqRank:null,hidden:bool,id:str,lapses:int,lastLogId:str,lastReviewedAt:int,newPosition:null,noteCreatedAt:int,noteId:str,profileUid:str,queue:str,reps:int,scheduledDays:int,scheduler:str,stability:null,suspended:bool,templateId:str}]',
+  'cardDetail':
+      '{card:{buriedUntilDay:null,clozeOrd:int,deckId:str,difficulty:null,dueAt:null,dueDay:int,flag:int,freqRank:null,hidden:bool,id:str,lapses:int,lastLogId:str,lastReviewedAt:int,newPosition:null,noteCreatedAt:int,noteId:str,profileUid:str,queue:str,reps:int,scheduledDays:int,scheduler:str,stability:null,suspended:bool,templateId:str},deckName:str,note:{e:[list],f:map<str>,id:str,v:{d:null,r:list,v:map,x:list}},tpl:str,type:{id:str,tag:str}}',
+  'renderCard':
+      '{a:str,back:list,css:str,defs:null,empty:bool,fields:{Back:str,Front:str},front:list,nfb:{code:str,detail:str},q:str}',
+  'preview':
+      '{alg:str,mem:{d:num,s:num,sf:num},now:int,params:[num],plan:map<{dueDay:int,ivl:int,lapses:int,lastReviewedAt:int,mem:map,queue:str,reps:int,scheduler:str,step:int}>,ts:str}',
+  'notes': '[{e:[list],f:map<str>,id:str,v:{d:null,r:list,v:map,x:list}}]',
+  'noteTypeRefs': '[{id:str,tag:str}]',
+  'allNoteTypeRefs': '[{id:str,tag:str}]',
+  'noteTypeViews': '[{e:[list],id:str,v:{d:null,r:list,v:map,x:list}}]',
+  'history':
+      '{all:[{alg:str,ankiId:int,at:int,card:str,dur:int,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,rating:int,res:map,rollover:int,rtype:str,ts:str,utcOff:int}|{at:int,card:str,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,res:map,rollover:int,rtype:str,ts:str,utcOff:int}],clamped:list,eff:[str],eq:list,last:str,rev:list,sched:null}',
+  'entityEdits': '[[null|str]]',
+  'expandFields': 'map',
+  'syncConflicts': '{edits:map,items:list}',
+  'instantDueCardIds': 'null',
+  'previewNoteTypeChange':
+      '{from:{id:str,tag:str},plans:[{dropped:list,fields:map,links:map,note:str}],to:{id:str,tag:str}}',
+  'editHistory':
+      '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
+  'canonicalIds': '[str]',
+  'deviceNames': 'map',
+  'noteIdsOfType': '[str]',
+  'browseCommand': '{files:list,json:{released:bool}}',
+};
+
+const Map<String, String> _kWriteSkeletons = <String, String>{
+  'answerAndStudy':
+      '{log:{alg:str,at:int,card:str,dur:int,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,params:str,rating:int,res:{dueDay:int,ivl:int,lapses:int,lastReviewedAt:int,mem:map,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,ts:str,utcOff:int},study:{after:str,next:str,sum:{b:map,deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}}}',
+  'resetCards':
+      '[{at:int,card:str,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,res:{ivl:int,lapses:int,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,sc:{alg:str,fuzz:bool,ls:list,mi:int,params:list,ret:num,rs:list},ts:str,utcOff:int}]',
+  'setDueDays':
+      '[{at:int,card:str,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,res:{dueDay:int,ivl:int,lapses:int,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,sc:{alg:str,fuzz:bool,ls:list,mi:int,params:list,ret:num,rs:list},ts:str,utcOff:int}]',
+  'editFields':
+      '[{ctx:{vv:map},e:str,f:str,hlc:str,id:str,k:str,p:str,s:int,ts:str,v:[str],w:str}]',
+  'editFieldsBatch':
+      '[{ctx:{vv:map},e:str,f:str,hlc:str,id:str,k:str,p:str,s:int,ts:str,v:[str],w:str}]',
+  'writeEdits':
+      '[{ctx:{vv:map},e:str,f:str,hlc:str,id:str,k:str,p:str,s:int,ts:str,v:[str],w:str}]',
+  'revertEdits': '{kept:list,reverted:int}',
+};
 
 void main() {
   // 反馈 O5YDP27Xko：远程复习卡退回整面 WebView 时，客户端要拿到主机侧的原因（`nfb`）记诊断，
@@ -311,6 +406,7 @@ void main() {
           },
         };
     final SrsDeckTree tree = await store.deckTree();
+    final Map<String, String> skeletons = <String, String>{};
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values) {
       if (op.write) continue;
       final (int status, Map<String, Object?> body) = await _route(
@@ -324,14 +420,97 @@ void main() {
       expect(status, 200, reason: '${op.name} → $body');
       // 回包经目录解得回来（两端同一份编解码）。
       op.decodeResult(body['result'], tree: op.needsTree ? tree : null);
+      skeletons[op.wire] = _skeleton(body['result']);
     }
+    // 回包骨架（线格式金样的另一半，srs_collection_ops_test.dart）：真主机每个读操作回包的键名与值类型。
+    // 改了领域类型的 toJson 键名这里就红——那是换代（kSrsRemoteWireGeneration），不是随手改。
+    expect(
+      skeletons,
+      _kReadSkeletons,
+      reason: const JsonEncoder.withIndent('  ').convert(skeletons),
+    );
   });
 
-  test('握手键之后加的操作：批量撤销日志、恢复默认参数', () async {
+  test('回包骨架·写操作：回包形状由领域类型定的那几个', () async {
     final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
         await _setUp();
-    expect(SrsCollectionOp.undoLogs.baseline, isFalse);
-    expect(SrsCollectionOp.resetDeckParams.baseline, isFalse);
+    final String card = (await store.studyState(deck))!.next!;
+    final String note = (await store.cardRow(card))!.noteId;
+    int n = 0;
+    Future<String> skeletonOf(String op, Map<String, Object?> args) async =>
+        _skeleton(await _call(service, op, args, 'sk-${n++}'));
+    final List<Object?> tagEdit = <Object?>[
+      SrsEntityKind.note.wire,
+      note,
+      SrsFieldKeys.noteTags,
+      <String>['sk'],
+    ];
+    final Object? undo = await _call(
+      service,
+      'editFieldsUndoable',
+      <String, Object?>{
+        'changes': <Object?>[tagEdit],
+      },
+      'sk-undoable',
+    );
+    expect(
+      <String, String>{
+        'answerAndStudy': await skeletonOf('answerAndStudy', <String, Object?>{
+          'card': card,
+          'rating': 3,
+          'durationMs': 1000,
+          'deck': deck,
+        }),
+        'resetCards': await skeletonOf('resetCards', <String, Object?>{
+          'cards': <String>[card],
+        }),
+        'setDueDays': await skeletonOf('setDueDays', <String, Object?>{
+          'days': <String, int>{card: 3},
+        }),
+        'editFields': await skeletonOf('editFields', <String, Object?>{
+          'kind': SrsEntityKind.note.wire,
+          'id': note,
+          'values': <String, Object?>{
+            SrsFieldKeys.noteTags: <String>['sk', 'a'],
+          },
+          'machine': false,
+        }),
+        'editFieldsBatch': await skeletonOf(
+          'editFieldsBatch',
+          <String, Object?>{
+            'changes': <Object?>[
+              <Object?>[
+                SrsEntityKind.note.wire,
+                note,
+                SrsFieldKeys.noteTags,
+                <String>['sk', 'b'],
+              ],
+            ],
+          },
+        ),
+        'writeEdits': await skeletonOf('writeEdits', <String, Object?>{
+          'specs': <Object?>[
+            <Object?>[
+              SrsEntityKind.note.wire,
+              note,
+              SrsFieldKeys.noteTags,
+              <String>['sk', 'c'],
+            ],
+          ],
+        }),
+        // 期间别人动过那个键：撤不成，回包带「保留了现值」的那一项。
+        'revertEdits': await skeletonOf('revertEdits', <String, Object?>{
+          'undo': undo,
+        }),
+      },
+      _kWriteSkeletons,
+      reason: 'see _kWriteSkeletons',
+    );
+  });
+
+  test('批量撤销日志、恢复默认参数', () async {
+    final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
+        await _setUp();
     final String card = (await store.studyState(deck))!.next!;
     final SrsAnswerOutcome answered = await store.answerAndStudy(card, 3);
     expect(
@@ -384,7 +563,8 @@ void main() {
     expect(body['profile'], _uid);
     expect(body['rev'], store.revision);
     expect(body['fp'], store.contentFingerprint);
-    expect(body['sched'], isTrue);
+    // 第 4 代给旧客户端留的 `sched` 键随换代删了（那一代的客户端已被代号 426 拒在门外）。
+    expect(body.containsKey('sched'), isFalse);
     expect(body['tt'], isA<String>());
     expect(body['now'], isA<int>());
     // V2：集合与根上内置实体的规范 ID 随信封给，客户端不派生。
@@ -406,12 +586,18 @@ void main() {
     final SrsCardDetail host = (await store.cardDetail(cardId))!;
 
     // 牌组树。
-    final List<SrsEntityView> treeViews = SrsRemoteWire.viewsFrom(
-      await _call(service, 'deckTree'),
+    final Object? treeWire = await _call(service, 'deckTree');
+    // 搬的就是主机内核读命令给的那一批视图（线格式往返后逐字节相同）。
+    expect(
+      jsonEncode(treeWire),
+      jsonEncode(<Object?>[
+        for (final SrsKernelView v in await store.kernelDeckViews())
+          SrsRemoteWire.kernelView(v),
+      ]),
     );
-    // 搬的就是主机内核的视图原文。
-    expect(treeViews, await store.entityViews(SrsEntityKind.deck));
-    final SrsDeckTree tree = SrsRemoteWire.deckTreeFrom(treeViews);
+    final SrsDeckTree tree = SrsRemoteWire.deckTreeFrom(
+      SrsRemoteWire.kernelViewsFrom(treeWire),
+    );
     final SrsDeckTree hostTree = await store.deckTree();
     expect(
       <String>[for (final SrsDeckView d in tree.decks) '${d.id}:${d.name}']
@@ -429,8 +615,8 @@ void main() {
             .cast<String, Object?>();
     final SrsCardCacheRow row = SrsRemoteWire.cardRowFrom(detail['card'])!;
     expect(row, host.card);
-    final SrsNoteView note = SrsRemoteWire.notesFrom(<SrsEntityView>[
-      SrsRemoteWire.viewFrom(detail['note']),
+    final SrsNoteView note = SrsRemoteWire.notesFrom(<SrsKernelView>[
+      SrsRemoteWire.kernelViewFrom(detail['note']),
     ]).single;
     expect(note.fields, host.note.fields);
     expect(note.tags, host.note.tags);
@@ -440,50 +626,38 @@ void main() {
 
     final Map<String, Object?> ref = (detail['type']! as Map)
         .cast<String, Object?>();
-    final SrsEntityView typeView = SrsRemoteWire.viewsFrom(
-      await _call(service, 'noteTypeViews', <String, Object?>{
-        'ids': <String>[ref['id']! as String],
-      }),
-    ).single;
-    expect(typeView.tag, ref['tag']);
-    // 内置类型的代码默认值按主机信封里的规范 ID 派生（G10-4），不按 uid。
-    final SrsRemoteRootIds roots = (
-      defaultDeck: store.defaultDeckId,
-      lapis: store.lapisNoteTypeId,
-      fushiCard: store.fushiCardNoteTypeId,
+    // 笔记类型视图：引用里的版本标签取自主机内核的 entity_views，视图取自内核读命令；内置类型的代码默认值
+    // 由主机内核填好（客户端不再按信封的根 ID 自己物化）。
+    expect(
+      ref['tag'],
+      (await store.entityViews(
+        SrsEntityKind.noteType,
+        ids: <String>[ref['id']! as String],
+      )).single.tag,
     );
     final SrsNoteTypeView type = SrsRemoteWire.noteTypesFrom(
-      roots,
-      <SrsEntityView>[typeView],
+      SrsRemoteWire.kernelViewsFrom(
+        await _call(service, 'noteTypeViews', <String, Object?>{
+          'ids': <String>[ref['id']! as String],
+        }),
+      ),
     ).single;
-    // 内置 Lapis：按信封根 ID 物化出的与主机本机的同一份；两种内置类型的根 ID 对调后对不上——默认值取的是给的那一份。
     String shape(SrsNoteTypeView t) => <String>[
       for (final SrsFieldDef f in t.fields) '${f.id}:${f.name}',
       for (final SrsTemplateDef d in t.templates) '${d.id}${d.front}${d.back}',
     ].join('|');
-    final SrsEntityView lapisView = SrsRemoteWire.viewsFrom(
-      await _call(service, 'noteTypeViews', <String, Object?>{
-        'ids': <String>[store.lapisNoteTypeId],
-      }),
+    final SrsNoteTypeView lapis = SrsRemoteWire.noteTypesFrom(
+      SrsRemoteWire.kernelViewsFrom(
+        await _call(service, 'noteTypeViews', <String, Object?>{
+          'ids': <String>[store.lapisNoteTypeId],
+        }),
+      ),
     ).single;
     final SrsNoteTypeView hostLapis = (await store.noteTypes()).firstWhere(
       (SrsNoteTypeView t) => t.id == store.lapisNoteTypeId,
     );
-    expect(
-      shape(
-        SrsRemoteWire.noteTypesFrom(roots, <SrsEntityView>[lapisView]).single,
-      ),
-      shape(hostLapis),
-    );
-    final SrsNoteTypeView swapped = SrsRemoteWire.noteTypesFrom(
-      (
-        defaultDeck: roots.defaultDeck,
-        lapis: roots.fushiCard,
-        fushiCard: roots.lapis,
-      ),
-      <SrsEntityView>[lapisView],
-    ).single;
-    expect(shape(swapped), isNot(shape(hostLapis)));
+    expect(lapis.fields, isNotEmpty);
+    expect(shape(lapis), shape(hostLapis));
     expect(type.name, host.noteType.name);
     expect(type.css, host.noteType.css);
     expect(type.builtinKey, host.noteType.builtinKey);
@@ -588,7 +762,8 @@ void main() {
       (await store.todayReviewSummary()).durationMs,
       kSrsMaxAnswerDurationMs,
     );
-    expect(writes, 1);
+    await Future<void>.delayed(Duration.zero);
+    expect(writes, 1, reason: '主机的库发了一条本机写入事件（宿主据此重读 / 推送）');
 
     // 写操作不带请求 id 不执行。
     final (int status, Map<String, Object?> body) = await _route(
@@ -960,7 +1135,7 @@ void main() {
     final (SrsDbStore store, _, _) = await _setUp();
     final List<SrsDeckSummary> decks = await store.deckSummaries();
     final Map<String, Object?> cache = SrsRemoteWire.deckCache(
-      await store.entityViews(SrsEntityKind.deck),
+      await store.kernelDeckViews(),
       decks,
     );
     final List<SrsDeckSummary> back = SrsRemoteWire.deckCacheFrom(
@@ -1024,6 +1199,7 @@ void main() {
       expect(status, 400, reason: '$op → $body');
       expect(body['error'], SrsRemoteStoreError.badRequest, reason: op);
     }
+    await Future<void>.delayed(Duration.zero);
     expect(writes, 0);
   });
 
@@ -1274,7 +1450,7 @@ void main() {
       final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
           await _setUp();
       final String cardId = (await store.studyState(deck))!.next!;
-      for (final Object? g in <Object?>[null, 3, 5, '4', 4.0]) {
+      for (final Object? g in <Object?>[null, 3, 4, 6, '5', 5.0]) {
         final (int status, Map<String, Object?> body) = await _route(
           service,
           <String, Object?>{

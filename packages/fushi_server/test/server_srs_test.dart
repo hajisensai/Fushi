@@ -2,6 +2,7 @@
 // 两台「手机」各用一份 profile（一门语言一份）往服务端目录里同步。
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -258,6 +259,73 @@ void main() {
     // 日语那份不受影响。
     expect((await phoneSync(ja)).error, isNull);
     expect(await expressions(ja), <String>['食べる']);
+  });
+
+  // 架构重构 K3：没有「写完记得通知」的入口（原 notifyWrite / SrsRemoteStoreService.onWrite / SrsCtlHost.changed）。
+  // 那份 profile 订着库自己的变更流：谁往库里写（远程复习、AnkiConnect、互联制卡、admin / ctl）都去抖后发出去；
+  // 同步一轮自己拉进来的变化不再唤醒下一轮；只存媒体不写库走 storeMedia，它自己排一轮。
+  test('服务端写库不用通知就发出去；拉入不自己唤醒自己；媒体落盘走 storeMedia', () async {
+    srs = ServerSrs(
+      rwkvHttpClient: noNetworkHttpClient,
+      support: support,
+      syncData: syncData,
+      deviceId: 'server-device',
+      hostId: kHostId,
+      config: () => config,
+      writeDebounce: const Duration(milliseconds: 40),
+    );
+    final SrsDbStore ja = await phone(kJa, 'phone-ja');
+    await addNote(ja, '食べる');
+    expect((await phoneSync(ja)).error, isNull);
+    config = const ServerSrsConfig(profiles: <String>[kJa]);
+    await srs.start();
+    await srs.syncNow();
+    final ServerSrsProfile prof = srs.profile(kJa)!;
+
+    /// 等到没有排着 / 跑着的轮次，再多等几个去抖周期确认没有新的一轮被唤醒。
+    Future<DateTime?> quiet() async {
+      DateTime? last;
+      for (int same = 0; same < 6;) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await prof.syncNow();
+        final DateTime? at = prof.lastSyncAt;
+        same = at == last ? same + 1 : 0;
+        last = at;
+      }
+      return last;
+    }
+
+    // 直接往库里写，不调任何通知：去抖后自己跑一轮，手机收得到。
+    await quiet();
+    final DateTime? before = prof.lastSyncAt;
+    await addNote(srs.storeFor(kJa)!, '飲む');
+    for (int i = 0; i < 100 && prof.lastSyncAt == before; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(prof.lastSyncAt, isNot(before), reason: '库的本机写入事件唤醒了一轮');
+    await prof.syncNow();
+    expect((await phoneSync(ja)).error, isNull);
+    expect(await expressions(ja), <String>['食べる', '飲む']);
+
+    // 手机写、服务端拉：拉入的变化不是本机写入，这一轮跑完之后不再有下一轮。
+    await addNote(ja, '走る');
+    expect((await phoneSync(ja)).error, isNull);
+    await srs.syncNow(kJa);
+    expect(await expressions(srs.storeFor(kJa)!), contains('走る'));
+    final DateTime? settled = prof.lastSyncAt;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(prof.lastSyncAt, settled, reason: '同步自己唤醒了自己');
+
+    // 只存媒体不写库：storeMedia 自己排一轮。
+    final String stored = await prof.storeMedia(
+      'a.mp3',
+      Uint8List.fromList(<int>[1, 2, 3]),
+    );
+    expect(File(p.join(prof.media!.root.path, stored)).existsSync(), isTrue);
+    for (int i = 0; i < 100 && prof.lastSyncAt == settled; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(prof.lastSyncAt, isNot(settled), reason: '媒体落盘排了一轮');
   });
 
   // BUG-4286：状态里的笔记数是打开时从同步位置读的设备报数，之后服务端加卡 / 设备再同步都不变。

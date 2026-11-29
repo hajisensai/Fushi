@@ -707,7 +707,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// - 每个最外层独占区收尾发一条（独占区里的若干条命令合成一条）；独占区外经 [sync2Command] 发的命令（同步的免锁步骤、重取身份）之后也
   ///   看一眼，收段通道自己做完的片、别的副本对象 / 进程的写入由此被发现。
   /// - 种类取自内核的刷新键（[_refreshKeys]）哪一类变了，不是 Dart 按命令名猜的。
-  /// - 来源：这段时间里本副本发过本机的改投影命令 = [SrsChangeOrigin.local]；只发过收段类命令
+  /// - 来源：这段时间里本副本做成过本机的改投影命令 = [SrsChangeOrigin.local]；只做成过收段类命令
   ///   （[SrsKernelOp.pulls]）或正开着收段会话 = pulled；都没有而键变了 = external。
   /// - 副本作废（[retire]）时关闭。
   @override
@@ -720,13 +720,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   SrsRefreshKeys? _announcedKeys;
   int _announcedGeneration = 0;
 
-  /// 自上次发事件以来本副本发过的命令种类（定事件来源）。
+  /// 自上次发事件以来本副本**做成**的命令种类（定事件来源）。
   bool _sentLocalWrite = false;
   bool _sentPull = false;
 
-  /// 记下将要发的这条命令（[_sync2Raw]）。第一次时顺带记下发之前的刷新键作基线。
+  /// 记下刚做成的这条命令（[_sync2Raw]，回包回来之后）。失败的命令不记：内核一条命令一个事务，失败 = 整笔回滚，
+  /// 什么都没写；它之后的重读把刷新键整份作废（native refresh.rs「`local_state {reload: true}`」），那条事件按
+  /// 「没人写而键变了」报（界面照样重读），不报成本机写入——否则一次被拒的写也会唤醒推送。
   void _noteCommandForChanges(SrsKernelOp op) {
-    _announcedKeys ??= _refreshKeys;
     if (op.pulls) {
       _sentPull = true;
     } else if (op.projecting) {
@@ -772,7 +773,10 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsRefreshKeys? was = _announcedKeys;
     if (now == null) return;
     _announcedKeys = now;
-    final SrsChangeOrigin origin = local
+    // 本机写入压过拉入，知情方说的「是本机写入」（另一个副本对象落的导入 / 出处搬迁）同样压过：收段会话开着时
+    // 把它报成 pulled 会少推一轮（丢唤醒），多推一轮才是安全的那一边。
+    final SrsChangeOrigin origin =
+        local || unattributed == SrsChangeOrigin.local
         ? SrsChangeOrigin.local
         : pull
         ? SrsChangeOrigin.pulled
@@ -2599,7 +2603,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     await _freshBinding(op);
     debugCoreCommands++;
-    _noteCommandForChanges(op);
+    // 第一条命令发之前的刷新键是变更流的基线。
+    _announcedKeys ??= _refreshKeys;
     final SrsKernelOpPolicy policy = op.policy;
     final SrsSync2Result r = await SrsOpLedger.track(
       'core:${op.wire}',
@@ -2620,6 +2625,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         0,
       ),
     );
+    _noteCommandForChanges(op);
     // 可能改绑定的命令（`identity` 第一次建、并入 / 补盐 / 认领）在提交成功之后把 `bindingChanged` 放进回包
     // （native/fushi_fsrs/src/store/gen4/dispatch.rs `write_binding`）：每条回包都看，内核没有另一条事件流。
     final Object? json = r.json;
@@ -2862,9 +2868,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 首尾相接跟着带回来（视图的 `edits` 要）。一条命令、一个读快照；以前是 `read entities` + `read edits` 读出来、
   /// 再整块送回内核 `ffsrs_materialize`（两跳），Dart 还要按修订号自己预读、缓存原料。
   ///
-  /// 交回 (规范 ID, 修改记录, 视图 JSON) 按内核的顺序，外加回包 JSON（`canon`：请求里的别名成员 → 规范 ID）。
-  Future<({List<_KernelConfigView> views, Map<String, Object?> json})>
-  _configViews(
+  /// 交回内核视图（[SrsKernelView]）按内核的顺序，外加回包 JSON（`canon`：请求里的别名成员 → 规范 ID）。
+  Future<({List<SrsKernelView> views, Map<String, Object?> json})> _configViews(
     String q, [
     Map<String, Object?> args = const <String, Object?>{},
   ]) async {
@@ -2877,18 +2882,20 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsIntColumn n = t.ints('n');
     final SrsStringColumn j = e.strings('j');
     final SrsIntColumn st = e.ints('st');
-    final List<_KernelConfigView> views = <_KernelConfigView>[];
+    final List<SrsKernelView> views = <SrsKernelView>[];
     int at = 0;
     for (int i = 0; i < t.rows; i++) {
       final int end = at + n[i];
-      views.add((
-        id: id[i],
-        edits: <SrsEditItem>[
-          for (int k = at; k < end; k++)
-            SrsEditItem.stored(j.bytes(k), st.at(k)),
-        ],
-        v: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
-      ));
+      views.add(
+        SrsKernelView(
+          id: id[i],
+          edits: <SrsEditItem>[
+            for (int k = at; k < end; k++)
+              SrsEditItem.stored(j.bytes(k), st.at(k)),
+          ],
+          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+        ),
+      );
       at = end;
     }
     return (views: views, json: res.json);
@@ -2904,8 +2911,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       'ids': ?ids,
     });
     final Map<String, SrsNoteTypeView> byId = <String, SrsNoteTypeView>{
-      for (final _KernelConfigView c in r.views)
-        c.id: srsNoteTypeViewOfKernel(c.id, c.edits, c.v),
+      for (final SrsKernelView c in r.views) c.id: c.noteType,
     };
     if (ids == null) return byId;
     return <String, SrsNoteTypeView?>{
@@ -2964,6 +2970,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<String, SrsNoteView?> out = <String, SrsNoteView?>{
       for (final String id in ids) id: null,
     };
+    final r = await _kernelNoteViews(ids);
+    final Map<String, SrsKernelView> byId = <String, SrsKernelView>{
+      for (final SrsKernelView v in r.views) v.id: v,
+    };
+    for (final MapEntry<String, SrsKernelView> e in srsRowsByRequest(
+      byId,
+      ids,
+      r.json,
+    ).entries) {
+      out[e.key] = e.value.note(as: e.key);
+    }
+    return out;
+  }
+
+  /// `read note_views` 的原样结果：内核视图按内核的顺序（规范 ID），外加回包 JSON（`canon`）。
+  Future<({List<SrsKernelView> views, Map<String, Object?> json})>
+  _kernelNoteViews(List<String> ids) async {
     final SrsReadResult res = await _read('note_views', <String, Object?>{
       'ids': ids,
     });
@@ -2981,34 +3004,66 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsIntColumn st = e.ints('st');
     final SrsStringColumn fk = f.strings('k');
     final SrsStringColumn fs = f.strings('s');
-    final Map<String, _KernelNote> byId = <String, _KernelNote>{};
+    final List<SrsKernelView> views = <SrsKernelView>[];
     int at = 0;
     int fAt = 0;
     for (int i = 0; i < t.rows; i++) {
       final int end = at + n[i];
       final int fEnd = fAt + nf[i];
-      byId[id[i]] = (
-        edits: <SrsEditItem>[
-          for (int k = at; k < end; k++)
-            SrsEditItem.stored(j.bytes(k), st.at(k)),
-        ],
-        fields: <String, String>{for (int k = fAt; k < fEnd; k++) fk[k]: fs[k]},
-        v: v.bytes(i),
+      views.add(
+        SrsKernelView(
+          id: id[i],
+          edits: <SrsEditItem>[
+            for (int k = at; k < end; k++)
+              SrsEditItem.stored(j.bytes(k), st.at(k)),
+          ],
+          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          fields: <String, String>{
+            for (int k = fAt; k < fEnd; k++) fk[k]: fs[k],
+          },
+        ),
       );
       at = end;
       fAt = fEnd;
     }
-    for (final MapEntry<String, _KernelNote> r in srsRowsByRequest(
-      byId,
-      ids,
-      res.json,
-    ).entries) {
-      out[r.key] = srsNoteViewOfKernel(
-        r.key,
-        r.value.edits,
-        (_utf8Json.convert(r.value.v)! as Map).cast<String, Object?>(),
-        fields: r.value.fields,
+    return (views: views, json: res.json);
+  }
+
+  // ---- 内核视图原样交出（远程复习的主机搬它，srs_remote_store.dart；客户端经与本机同一份解码得到视图）。
+  // 都按规范 ID 交回，同一个别名类只出一份，不存在的跳过。
+
+  /// 全部牌组的内核视图（`read deck_tree`）。
+  Future<List<SrsKernelView>> kernelDeckViews() async =>
+      (await _configViews('deck_tree')).views;
+
+  /// 一组笔记类型的内核视图（`read note_type_views`；按 ID 分块，每块一条读命令）。
+  Future<List<SrsKernelView>> kernelNoteTypeViews(Iterable<String> ids) =>
+      _kernelViewsChunked(
+        ids,
+        (List<String> chunk) async => (await _configViews(
+          'note_type_views',
+          <String, Object?>{'ids': chunk},
+        )).views,
       );
+
+  /// 一组笔记的内核视图（`read note_views`；按 ID 分块，每块一条读命令）。
+  Future<List<SrsKernelView>> kernelNoteViews(Iterable<String> ids) =>
+      _kernelViewsChunked(
+        ids,
+        (List<String> chunk) async => (await _kernelNoteViews(chunk)).views,
+      );
+
+  Future<List<SrsKernelView>> _kernelViewsChunked(
+    Iterable<String> ids,
+    Future<List<SrsKernelView>> Function(List<String> chunk) read,
+  ) async {
+    final List<SrsKernelView> out = <SrsKernelView>[];
+    final Set<String> seen = <String>{};
+    for (final List<String> chunk in _chunks(ids.toSet())) {
+      for (final SrsKernelView v in await read(chunk)) {
+        // 分块之间同一个类的另一份成员：只留第一次。
+        if (seen.add(v.id)) out.add(v);
+      }
     }
     return out;
   }
@@ -3028,8 +3083,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 一组实体的视图（内核 `entity_views`，native/fushi_fsrs/src/store/gen4/cmd/views.rs 文件头「线上形状」）：每块
   /// （至多 [kSrsEntityViewsBatchMax] 个 ID）一条命令、一个读快照。按请求顺序；同一个别名类只出一份（规范 ID）；不存在的
-  /// 跳过。[ids] 为 null = 本 profile 该类的全部实体。远程复习 V2 的主机原样搬它（srs_remote_store.dart），解码只有
-  /// srs_entity_views.dart 一份。
+  /// 跳过。[ids] 为 null = 本 profile 该类的全部实体。远程复习的主机拿它的 `tag` 当视图版本标签、拿它的 `edits`
+  /// 答修改记录（srs_remote_store.dart）；实体的视图本身不搬它，搬内核读命令算好的 [SrsKernelView]。
   Future<List<SrsEntityView>> entityViews(
     SrsEntityKind kind, {
     Iterable<String>? ids,
@@ -3077,8 +3132,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final ({String key, SrsDeckTree tree})? cached = _deckTreeCache;
     if (cached != null && cached.key == key) return cached.tree;
     final SrsDeckTree tree = SrsDeckTree(<SrsDeckView>[
-      for (final _KernelConfigView c in (await _configViews('deck_tree')).views)
-        srsDeckViewOfKernel(c.id, c.edits, c.v),
+      for (final SrsKernelView c in await kernelDeckViews()) c.deck,
     ]);
     // 读的途中又落了事件：这份可能是旧的，不缓存（落库在事务里，修订号在事务内推进，之后发出的
     // 读要等事务提交，所以「键没变」= 读到的就是这个键对应的数据）。
@@ -6728,21 +6782,6 @@ typedef _PreviewRaw = ({
 
 /// 一条身份记录（`read` 的 `entities`）。
 typedef _EntityRow = ({String id, String kind, String payloadJson});
-
-/// `read note_views` 的一条笔记（[SrsDbStore._noteViews]）：修改行、字段正文、视图 JSON（不含字段）的原文。
-typedef _KernelNote = ({
-  List<SrsEditItem> edits,
-  Map<String, String> fields,
-  Uint8List v,
-});
-
-/// `read deck_tree` / `read note_type_views` 的一个实体（[SrsDbStore._configViews]）：规范 ID、修改记录、内核算好的
-/// 那一项（寄存器 + 视图）。
-typedef _KernelConfigView = ({
-  String id,
-  List<SrsEditItem> edits,
-  Map<String, Object?> v,
-});
 
 /// UTF-8 字节直接解成 JSON（不先建 Dart 字符串；[SrsDbStore._noteViews] 解内核算好的笔记视图）。
 final Converter<List<int>, Object?> _utf8Json = utf8.decoder.fuse(json.decoder);

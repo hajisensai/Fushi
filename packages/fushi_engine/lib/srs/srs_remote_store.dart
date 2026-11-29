@@ -2,11 +2,11 @@
 /// 复习库上复习。客户端的 [SrsDbStore] 换成一个把每次调用转发到主机的实现，复习页 / 笔记编辑 / 牌组设置 /
 /// 浏览等页面原样运行，功能与在本机复习一致；排队、排程（含 RWKV）、模板渲染、写入都在主机的 [SrsDbStore] 上做。
 ///
-/// 这里是两端共用的部分（线格式 V2，复习库协议 4；协商见 srs_remote_generation.dart）：
-/// - 线格式（[SrsRemoteWire]）：实体（笔记 / 笔记类型 / 牌组）搬主机内核 `entity_views` 算好的视图 `{id, tag, v}`
-///   （[SrsEntityView]，规划 §1.8）：`v` 是视图 JSON 原文，`tag` 视图一变必变；客户端经与本机同一份解码器
-///   （srs_entity_views.dart）解成物化输入、交给同一个物化内核。胜者、按类判定的活着的写入、信任状态都在主机算好，
-///   客户端不重算（D31）。
+/// 这里是两端共用的部分（线格式 V2 第 5 代，复习库协议 4；协商见 srs_remote_generation.dart）：
+/// - 线格式（[SrsRemoteWire]）：实体（笔记 / 笔记类型 / 牌组）搬主机内核读命令算好的视图 `{id, e, v, f?}`
+///   （[SrsKernelView]：修改记录、寄存器 + 视图、笔记的字段正文），就是本机库自己读出来的那一份；客户端经与本机
+///   同一份解码得到视图，不物化、不重算（D31）。版本标签另走：笔记类型引用 `{id, tag}`、信封里的牌组树标签 `tt`
+///   （都取内核 `entity_views` 的 `tag`，视图一变必变），客户端据此判断缓存的视图还新不新。
 /// - ID 一律是主机集合里的规范 ID：主机内核对请求里的 ID 先归一；客户端的内置实体 ID（默认牌组、两个内置笔记类型）
 ///   不自己派生，取回包信封里主机给的那一份（`ids`），归一经主机的 `canonical_ids`（[SrsRemoteStoreService] 的
 ///   `canonicalIds`）。
@@ -24,7 +24,6 @@ import 'dart:typed_data';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardItem, kFushiCardDefaultBackItems, kFushiCardDefaultFrontItems;
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
-import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart'
     show srsCanonicalIdIn, srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -189,15 +188,6 @@ typedef SrsRemoteRootIds = ({
   String fushiCard,
 });
 
-/// 旧客户端读的信封字段 `sched`（「主机能不能排程」）。排程内核现在是硬依赖，每份副本都能排程，这个状态
-/// 不存在了：新客户端不读它（[SrsRemoteWire.envelopeFrom] 里没有它），主机只是恒发 `true`。
-///
-/// 为什么还发：已发布的客户端按 `m['sched'] == true` 读，主机不发它们就得到 false，远程复习页显示
-/// 「排程内核不可用」并停用评分——旧客户端改不了。影响范围只有这一个常量键（没有分支、没有状态）；
-/// 反过来，新客户端连旧主机不看这个字段，旧主机真没有内核时评分请求由主机报错。
-/// 清理条件：线格式换代（[kSrsRemoteStoreV2Generation] 升到 5，旧客户端被 426 拒在门外）时连同这个键一起删。
-const String kSrsRemoteLegacySchedKey = 'sched';
-
 /// 一次回包的信封（[SrsRemoteStoreService.call] 的回包里 `result` 之外的部分）。缺的字段为 null，
 /// 客户端沿用上次的值。[collection] 是主机这份 profile 绑定的集合（`col`），[roots] 是根上内置实体的规范 ID（`ids`）。
 typedef SrsRemoteEnvelope = ({
@@ -217,10 +207,10 @@ typedef SrsRemoteEnvelope = ({
 /// 笔记类型引用 `{id, tag}`（客户端按 tag 判断缓存的视图还新不新）。
 typedef SrsRemoteTypeRef = ({String id, String tag});
 
-/// `cardDetail` 的回包（笔记按视图、笔记类型按引用搬，客户端物化）。
+/// `cardDetail` 的回包（笔记按内核视图、笔记类型按引用搬）。
 typedef SrsRemoteCardDetail = ({
   SrsCardCacheRow card,
-  SrsEntityView note,
+  SrsKernelView note,
   SrsRemoteTypeRef type,
   String? templateId,
   String deckName,
@@ -331,34 +321,34 @@ abstract final class SrsRemoteWire {
     ];
   }
 
-  /// 一个实体视图 `{id, tag, v}`（规划 §1.8）：`v` 是主机内核 `entity_views` 的视图 JSON 原文，原样搬。
-  static Map<String, Object?> view(SrsEntityView v) => <String, Object?>{
+  /// 一个内核视图 `{id, e, v, f?}`：`e` 是修改记录（[editItems]），`v` 是内核算好的那一项（寄存器 + 视图）原样，
+  /// `f` 是笔记的字段正文（别的类不带）。
+  static Map<String, Object?> kernelView(SrsKernelView v) => <String, Object?>{
     'id': v.id,
-    'tag': v.tag,
-    'v': v.json,
+    'e': editItems(v.edits),
+    'v': v.view,
+    'f': ?v.fields,
   };
 
-  static SrsEntityView viewFrom(Object? json, [String at = 'view']) {
+  static SrsKernelView kernelViewFrom(Object? json, [String at = 'view']) {
     final Map<String, Object?> m = _J.map(json, at);
-    return SrsEntityView(
-      _J.str(m['id'], '$at.id'),
-      _J.str(m['tag'], '$at.tag'),
-      _J.str(m['v'], '$at.v'),
+    return SrsKernelView(
+      id: _J.str(m['id'], '$at.id'),
+      edits: editItemsFrom(m['e'], '$at.e'),
+      view: _J.map(m['v'], '$at.v'),
+      fields: m['f'] == null ? null : _J.strMap(m['f'], '$at.f'),
     );
   }
 
-  static List<SrsEntityView> viewsFrom(Object? json, [String at = 'result']) {
+  static List<SrsKernelView> kernelViewsFrom(
+    Object? json, [
+    String at = 'result',
+  ]) {
     final List<Object?> l = _J.list(json, at);
-    return <SrsEntityView>[
-      for (int i = 0; i < l.length; i++) viewFrom(l[i], '$at[$i]'),
+    return <SrsKernelView>[
+      for (int i = 0; i < l.length; i++) kernelViewFrom(l[i], '$at[$i]'),
     ];
   }
-
-  /// 视图 → 物化输入（srs_entity_views.dart 的唯一解码器；不合形归成 [SrsRemoteWireError]）。没有身份记录的跳过。
-  static List<SrsEntitySource> sourcesOf(
-    List<SrsEntityView> views, [
-    String at = 'views',
-  ]) => _J.guard(at, () => srsEntitySourcesOfViews(views));
 
   static Map<String, Object?> typeRef(SrsRemoteTypeRef r) => <String, Object?>{
     'id': r.id,
@@ -382,62 +372,27 @@ abstract final class SrsRemoteWire {
     ];
   }
 
-  static List<SrsNoteView> notesFrom(List<SrsEntityView> views) {
-    final List<SrsEntitySource> sources = sourcesOf(views, 'notes');
-    return sources.isEmpty
-        ? const <SrsNoteView>[]
-        : _J.guard('notes', () => srsMaterializeNotes(sources));
-  }
+  // 内核视图 → 视图：与本机库同一份解码（[SrsKernelView.deck] / `noteType` / `note`）。视图不合形（主机回了
+  // 本构建解不了的东西）归成 [SrsRemoteWireError]。
 
-  /// 笔记类型视图按输入顺序物化（没有身份记录的跳过；结果与跳过后的输入逐项对应，按 ID 对回）。内置类型的代码默认值
-  /// （字段 / 模板 ID）由主机信封里的规范 ID [roots] 派生（G10-4）：客户端不按 uid 派生，并入 / 认领后主机 profile 的
-  /// uid 与集合无关，规范 ID 才是两端共同的那一份。
-  static List<SrsNoteTypeView> noteTypesFrom(
-    SrsRemoteRootIds roots,
-    List<SrsEntityView> views,
-  ) => _noteTypesOf(roots, sourcesOf(views, 'noteTypes'));
+  static List<SrsNoteView> notesFrom(List<SrsKernelView> views) => _J.guard(
+    'notes',
+    () => <SrsNoteView>[for (final SrsKernelView v in views) v.note()],
+  );
 
-  static List<SrsNoteTypeView> _noteTypesOf(
-    SrsRemoteRootIds roots,
-    List<SrsEntitySource> sources,
-  ) => sources.isEmpty
-      ? const <SrsNoteTypeView>[]
-      : _J.guard(
-          'noteTypes',
-          () =>
-              srsMaterializeNoteTypes(<(SrsEntitySource, SrsBuiltinNoteType?)>[
-                for (final SrsEntitySource s in sources)
-                  (s, _builtinOf(roots, _builtinKeyOf(s))),
-              ]),
-        );
+  static List<SrsNoteTypeView> noteTypesFrom(List<SrsKernelView> views) =>
+      _J.guard(
+        'noteTypes',
+        () => <SrsNoteTypeView>[
+          for (final SrsKernelView v in views) v.noteType,
+        ],
+      );
 
-  /// 内置标识 [key] 在主机集合里的定义（不是内置 = null）。只认信封 `ids` 里有规范 ID 的两种内置类型；内核以后多出
-  /// 一种内置类型而信封没带它的 ID 时报线格式错，不退回按 uid 派生。
-  static SrsBuiltinNoteType? _builtinOf(SrsRemoteRootIds roots, String? key) {
-    final SrsBuiltinNoteTypeSpec? spec = srsBuiltinNoteTypeSpec(key);
-    if (spec == null) return null;
-    final String nt = switch (spec.key) {
-      kSrsBuiltinLapisKey => roots.lapis,
-      kSrsBuiltinFushiCardKey => roots.fushiCard,
-      _ => throw SrsRemoteWireError('ids.${spec.key}'),
-    };
-    return srsBuiltinNoteTypeIn(nt, spec);
-  }
-
-  /// 笔记类型身份记录里的内置标识（`builtin`）；没有为 null。
-  static String? _builtinKeyOf(SrsEntitySource s) {
-    final String at = 'noteType(${s.id}).p';
-    final Object? payload = _J.guard(at, () => jsonDecode(s.payloadJson));
-    return _J.optStr(_J.map(payload, at)['builtin'], '$at.builtin');
-  }
-
-  static SrsDeckTree deckTreeFrom(List<SrsEntityView> views) {
-    final List<SrsEntitySource> sources = sourcesOf(views, 'deckTree');
-    return _J.guard(
-      'deckTree',
-      () => SrsDeckTree(srsMaterializeDecks(sources)),
-    );
-  }
+  static SrsDeckTree deckTreeFrom(List<SrsKernelView> views) => _J.guard(
+    'deckTree',
+    () =>
+        SrsDeckTree(<SrsDeckView>[for (final SrsKernelView v in views) v.deck]),
+  );
 
   /// 一个实体的修改记录 → 寄存器（与本机读 `edits` 同一个内核）。
   static SrsEntityEdits entityEditsOf(
@@ -565,10 +520,10 @@ abstract final class SrsRemoteWire {
   /// 一台主机牌组摘要的本机缓存（复习首页「已配对设备」落盘的格式）：牌组树的视图 + 牌组行，
   /// 与线格式同一套编码，读回时经同一套校验（[deckCacheFrom]）。
   static Map<String, Object?> deckCache(
-    List<SrsEntityView> tree,
+    List<SrsKernelView> tree,
     List<SrsDeckSummary> decks,
   ) => <String, Object?>{
-    'tree': <Object?>[for (final SrsEntityView v in tree) view(v)],
+    'tree': <Object?>[for (final SrsKernelView v in tree) kernelView(v)],
     'decks': <Object?>[for (final SrsDeckSummary d in decks) summary(d)],
   };
 
@@ -577,7 +532,9 @@ abstract final class SrsRemoteWire {
     String at = 'cache',
   ]) {
     final Map<String, Object?> m = _J.map(json, at);
-    final SrsDeckTree tree = deckTreeFrom(viewsFrom(m['tree'], '$at.tree'));
+    final SrsDeckTree tree = deckTreeFrom(
+      kernelViewsFrom(m['tree'], '$at.tree'),
+    );
     return summariesFrom(m['decks'], tree, '$at.decks');
   }
 
@@ -801,7 +758,7 @@ abstract final class SrsRemoteWire {
     final Map<String, Object?> m = _J.map(json, at);
     return (
       card: cardRowFrom(m['card'], '$at.card') ?? _J.bad('$at.card'),
-      note: viewFrom(m['note'], '$at.note'),
+      note: kernelViewFrom(m['note'], '$at.note'),
       type: typeRefFrom(m['type'], '$at.type'),
       templateId: _J.optStr(m['tpl'], '$at.tpl'),
       deckName: _J.str(m['deckName'], '$at.deckName'),
@@ -1187,28 +1144,23 @@ class SrsRemoteStoreService {
   /// 一台主机可以同时提供几份 profile（无头服务端：一门语言一份）：[readProfile] 按客户端点名的 uid 取那份库
   /// （没提供 = 只有 [readStore] 那一份，桌面 host 就是这样）；[profiles] 列出提供的全部 profile，随握手（`hello`）
   /// 一起回给客户端（`profiles: [{uid, name, notes}]`），客户端据此直接打开自己那份或让用户选。[readStore] 是
-  /// 客户端不点名时的默认 profile。[onWrite] 收到写入落库的那份 profile uid。
+  /// 客户端不点名时的默认 profile。没有「写后回调」：宿主订阅库自己的变更流（[SrsDbStore.changes]）。
   SrsRemoteStoreService({
     required Future<SrsDbStore?> Function() readStore,
     required Future<Uint8List?> Function(String name) readMedia,
     Future<SrsDbStore?> Function(String profileUid)? readProfile,
     Future<List<SrsRemoteServedProfile>> Function()? profiles,
-    void Function(String profileUid)? onWrite,
     int idempotencyCapacity = 256,
   }) : _readStore = readStore,
        _readMedia = readMedia,
        _readProfile = readProfile,
        _profiles = profiles,
-       _onWrite = onWrite,
        _capacity = idempotencyCapacity;
 
   final Future<SrsDbStore?> Function() _readStore;
   final Future<Uint8List?> Function(String name) _readMedia;
   final Future<SrsDbStore?> Function(String profileUid)? _readProfile;
   final Future<List<SrsRemoteServedProfile>> Function()? _profiles;
-
-  /// 远程写入落库后调用：主机自己的界面重读、互联推送照常发出（与本机写入同一条信号）。
-  final void Function(String profileUid)? _onWrite;
   final int _capacity;
 
   /// 写操作幂等缓存：客户端请求 id → 回包（最近 [_capacity] 次，按插入顺序淘汰）。
@@ -1219,13 +1171,9 @@ class SrsRemoteStoreService {
   final Map<String, Future<Map<String, Object?>>> _inFlight =
       <String, Future<Map<String, Object?>>>{};
 
-  /// 牌组树的线格式缓存（每份 profile 一条，按 [SrsDbStore.deckTreeKey]）。
-  final Map<
-    String,
-    ({String key, String tag, List<Map<String, Object?>> decks})
-  >
-  _trees =
-      <String, ({String key, String tag, List<Map<String, Object?>> decks})>{};
+  /// 牌组树标签的缓存（每份 profile 一条，按 [SrsDbStore.deckTreeKey]）。
+  final Map<String, ({String key, String tag})> _treeTags =
+      <String, ({String key, String tag})>{};
 
   /// 卡面引用的媒体字节；名字不合法 / 不存在时 null。
   Future<Uint8List?> media(String name) => _readMedia(name);
@@ -1241,8 +1189,7 @@ class SrsRemoteStoreService {
   /// 并入 / 认领换了集合，客户端手里的 ID 与缓存都按旧集合）→ 409 [SrsRemoteStoreError.profileChanged]，客户端重新
   /// 握手，不把写入落到它没见过的集合上。
   ///
-  /// 回包：`{profile, col, ids, rev, fp, tt, now, ts, rwkv, rk, dev, result}`（另有一个只给旧客户端看的
-  /// 常量 `sched`，见 [kSrsRemoteLegacySchedKey]）——`col` 是这份 profile 绑定的集合，
+  /// 回包：`{profile, col, ids, rev, fp, tt, now, ts, rwkv, rk, dev, result}`——`col` 是这份 profile 绑定的集合，
   /// `ids` 是根上内置实体的规范 ID（[SrsRemoteWire.rootIds]），`rev` / `fp` 是主机的修订号与统计指纹，
   /// `tt` 是牌组树标签（客户端据此判断缓存的树还新不新），`now` / `ts` 是主机此刻的复习时钟，`rwkv` / `rk` 是
   /// 主机 RWKV 是否就绪与它的准备状态（[SrsRemoteWire.rwkvStatus]；主机没有 RWKV 运行时不带 `rk`），`dev` 是主机
@@ -1293,7 +1240,6 @@ class SrsRemoteStoreService {
           while (_done.length > _capacity) {
             _done.remove(_done.keys.first);
           }
-          _onWrite?.call(out['profile']! as String);
           return out;
         })
         .whenComplete(() => _inFlight.remove(request));
@@ -1353,10 +1299,9 @@ class SrsRemoteStoreService {
       )),
       'rev': store.revision,
       'fp': store.contentFingerprint,
-      'tt': (await _treeWire(store)).tag,
+      'tt': await _treeTag(store),
       'now': nowMs,
       'ts': source.wire,
-      kSrsRemoteLegacySchedKey: true,
       'rwkv': store.rwkv?.ready ?? false,
       if (store.rwkv case final SrsRwkvStatusSource source)
         'rk': SrsRemoteWire.rwkvStatus(source.status),
@@ -1386,27 +1331,20 @@ class SrsRemoteStoreService {
     }
   }
 
-  Future<({String key, String tag, List<Map<String, Object?>> decks})>
-  _treeWire(SrsDbStore store) async {
+  /// 牌组树的版本标签（信封的 `tt`）：各牌组实体视图标签拼起来，任何一个牌组的视图变了它就变。
+  Future<String> _treeTag(SrsDbStore store) async {
     final String key = store.deckTreeKey;
-    final ({String key, String tag, List<Map<String, Object?>> decks})? c =
-        _trees[store.profileUid];
-    if (c != null && c.key == key) return c;
-    final List<SrsEntityView> views = await store.entityViews(
-      SrsEntityKind.deck,
-    );
+    final ({String key, String tag})? c = _treeTags[store.profileUid];
+    if (c != null && c.key == key) return c.tag;
     final List<String> tags = <String>[
-      for (final SrsEntityView v in views) '${v.id}=${v.tag}',
+      for (final SrsEntityView v in await store.entityViews(SrsEntityKind.deck))
+        '${v.id}=${v.tag}',
     ]..sort();
-    final ({String key, String tag, List<Map<String, Object?>> decks}) out = (
-      key: key,
-      tag: tags.join(';'),
-      decks: <Map<String, Object?>>[
-        for (final SrsEntityView v in views) SrsRemoteWire.view(v),
-      ],
-    );
-    if (store.deckTreeKey == key) _trees[store.profileUid] = out;
-    return out;
+    final String tag = tags.join(';');
+    if (store.deckTreeKey == key) {
+      _treeTags[store.profileUid] = (key: key, tag: tag);
+    }
+    return tag;
   }
 
   static Future<List<SrsRemoteTypeRef>> _typeRefs(
@@ -1428,10 +1366,7 @@ class SrsRemoteStoreService {
     if (d == null) return null;
     return (
       card: d.card,
-      note: (await store.entityViews(
-        SrsEntityKind.note,
-        ids: <String>[d.note.id],
-      )).single,
+      note: (await store.kernelNoteViews(<String>[d.note.id])).single,
       type: (await _typeRefs(store, <String>[d.noteType.id])).single,
       templateId: d.template?.id,
       deckName: d.deckName,
@@ -1504,9 +1439,9 @@ class SrsRemoteStoreService {
       SrsCollectionOp.dayContext,
       (SrsDbStore s, void _) => s.dayContext(),
     ),
-    SrsCollectionOp.deckTree => _Handler<void, List<SrsEntityView>>(
+    SrsCollectionOp.deckTree => _Handler<void, List<SrsKernelView>>(
       SrsCollectionOp.deckTree,
-      (SrsDbStore s, void _) => s.entityViews(SrsEntityKind.deck),
+      (SrsDbStore s, void _) => s.kernelDeckViews(),
     ),
     SrsCollectionOp.deckSummaries => _Handler<void, List<SrsDeckSummary>>(
       SrsCollectionOp.deckSummaries,
@@ -1554,10 +1489,9 @@ class SrsRemoteStoreService {
       SrsCollectionOp.preview,
       (SrsDbStore s, String card) => s.preview(card),
     ),
-    SrsCollectionOp.notes => _Handler<List<String>, List<SrsEntityView>>(
+    SrsCollectionOp.notes => _Handler<List<String>, List<SrsKernelView>>(
       SrsCollectionOp.notes,
-      (SrsDbStore s, List<String> ids) =>
-          s.entityViews(SrsEntityKind.note, ids: ids),
+      (SrsDbStore s, List<String> ids) => s.kernelNoteViews(ids),
     ),
     SrsCollectionOp.noteTypeRefs =>
       _Handler<List<String>, List<SrsRemoteTypeRef>>(
@@ -1571,10 +1505,9 @@ class SrsRemoteStoreService {
       ]),
     ),
     SrsCollectionOp.noteTypeViews =>
-      _Handler<List<String>, List<SrsEntityView>>(
+      _Handler<List<String>, List<SrsKernelView>>(
         SrsCollectionOp.noteTypeViews,
-        (SrsDbStore s, List<String> ids) =>
-            s.entityViews(SrsEntityKind.noteType, ids: ids),
+        (SrsDbStore s, List<String> ids) => s.kernelNoteTypeViews(ids),
       ),
     SrsCollectionOp.history => _Handler<String, SrsCardHistory>(
       SrsCollectionOp.history,
