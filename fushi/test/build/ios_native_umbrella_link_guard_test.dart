@@ -242,7 +242,9 @@ void main() {
         bash(),
         <String>[
           '-c',
-          r'PATH="$1:$PATH" exec bash "$2/check_native_libs.sh"',
+          // Git Bash 的 PATH 用 ':' 分隔，`C:/...` 要先换成 `/c/...`。
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$2/check_native_libs.sh"',
           '-',
           posix(bin.path),
           posix('${root.path}/fushi/ios'),
