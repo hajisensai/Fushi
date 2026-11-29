@@ -18,8 +18,10 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AgentAskState, agentAskToWire;
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
@@ -334,14 +336,67 @@ enum AgentSendOutcome {
 
   /// 会话已经关掉（[AgentSession.dispose]）：没进对话，不发模型请求。
   disposed,
+
+  /// 上一句还没有下场（在跑 / 在排队）：这一句没接，没进对话。
+  busy;
+
+  /// 这个下场记进提问下场表（[AgentAskLedger]）的状态；空白的一句不记，为 null。
+  /// 「话进没进对话」只看 [AgentAskState.entered]，本机界面与过线的两个入口同一个
+  /// 判定。
+  AgentAskState? get askState => switch (this) {
+    AgentSendOutcome.delivered => AgentAskState.delivered,
+    AgentSendOutcome.empty => null,
+    AgentSendOutcome.cancelled => AgentAskState.cancelled,
+    AgentSendOutcome.disposed => AgentAskState.disposed,
+    AgentSendOutcome.busy => AgentAskState.busy,
+  };
+}
+
+/// 带 id 的提问的下场表：命令行 `ai ask` 与互联远端界面按 id 问「那句话后来怎么样
+/// 了」的唯一来源（过线形状见 `package:fushi_cli` 的 `agent_ask.dart`）。
+///
+/// 只有 [AgentSession] 写得进来（写入口库私有），它在 [AgentSession.send] 走到每个
+/// 下场的那一刻记一笔——与交给本机界面的 [AgentSendOutcome] 是同一次判定，不另算。
+/// 只活在内存里：不进存档，会话关掉 / 进程重启后就没有了（提问方那边看到的是会话
+/// 没了）。最多留最近 [capacity] 条，淘汰最早已有定论的。
+final class AgentAskLedger {
+  /// 最多留几条。
+  static const int capacity = 32;
+
+  final LinkedHashMap<String, AgentAskState> _states =
+      LinkedHashMap<String, AgentAskState>();
+
+  /// [askId] 这次提问此刻的下场；没记过（没带 id / 已淘汰）为 null。
+  AgentAskState? stateOf(String askId) => _states[askId];
+
+  /// 过线的下场表（先问的在前）。
+  List<Map<String, Object?>> toWire() => <Map<String, Object?>>[
+    for (final MapEntry<String, AgentAskState> ask in _states.entries)
+      agentAskToWire(ask.key, ask.value),
+  ];
+
+  void _set(String askId, AgentAskState state) {
+    _states[askId] = state;
+    while (_states.length > capacity) {
+      String? oldest;
+      for (final MapEntry<String, AgentAskState> ask in _states.entries) {
+        if (!ask.value.pending) {
+          oldest = ask.key;
+          break;
+        }
+      }
+      if (oldest == null) return;
+      _states.remove(oldest);
+    }
+  }
 }
 
 /// [AgentSession.send] 抛出的错：这句话**已经进了对话**（用户条目与模型历史里都
 /// 有了），之后它那一轮或紧跟的续轮出了错（模型客户端以外的异常；模型请求失败
 /// 不抛，记成停止条目）。[error] 是原来的错。
 ///
-/// 没进对话时的错原样抛出、不包这一层：上一句还没结束的 `StateError`、`prepare`
-/// 抛的错。调用方据此区分「可以把话还给用户」与「话已经在对话里」，不靠猜。
+/// 没进对话时的错原样抛出、不包这一层：`prepare` 抛的错。调用方据此区分「可以把话
+/// 还给用户」与「话已经在对话里」，不靠猜。
 final class AgentSendFailedAfterEntry implements Exception {
   const AgentSendFailedAfterEntry(this.error, this.stackTrace);
 
@@ -747,6 +802,11 @@ Map<String, Object?> agentDescribeResult(
 
 /// [AgentSession.send] 接下、还没开始它那一轮的一句话。
 class _QueuedSend {
+  _QueuedSend(this.askId);
+
+  /// 提问方给的 id（[AgentSession.send] 的 `askId`）；没带为 null。
+  final String? askId;
+
   final Completer<AgentSendOutcome> _voided = Completer<AgentSendOutcome>();
 
   /// 非空 = 已作废，值是它的下场。
@@ -836,6 +896,23 @@ class AgentSession {
   /// 排队的那句话在等的信号：一轮结束时响（被作废走 [_QueuedSend.whenVoided]）。
   Completer<void>? _queueWake;
 
+  /// 带 id 的提问的下场表（只有 [send] 这条路径写）。
+  final AgentAskLedger asks = AgentAskLedger();
+
+  /// 给带 id 的提问记一笔下场并通知（过线的快照 / 状态回包跟着变）；没带 id 不记。
+  void _markAsk(String? askId, AgentAskState state) {
+    if (askId == null) return;
+    asks._set(askId, state);
+    _notify();
+  }
+
+  /// 记下 [outcome] 再把它交回去：[send] 里不经一轮就有定论的下场都从这里出。
+  AgentSendOutcome _settleAsk(String? askId, AgentSendOutcome outcome) {
+    final AgentAskState? state = outcome.askState;
+    if (state != null) _markAsk(askId, state);
+    return outcome;
+  }
+
   /// 本轮的工具调用上限：每轮开头重置为 [AgentLimits.maxToolCallsPerTurn]，
   /// 技能调 [AgentSkillContext.beginLongTask] 后提高。
   int _turnToolCap = 0;
@@ -894,6 +971,7 @@ class AgentSession {
     _queuedSend = null;
     if (identical(_inFlightSend, queued)) _inFlightSend = null;
     queued.voidWith(why);
+    _settleAsk(queued.askId, why);
   }
 
   void _wakeQueuedSend() {
@@ -927,24 +1005,43 @@ class AgentSession {
   /// 上一次还没收尾时又被下一句话调用——调用方要按在途去重（如
   /// `McpClientToolbox.prepare`），而不是再做一遍。
   ///
+  /// 上一句还没有下场时再说一句不接：回 [AgentSendOutcome.busy]，不抛错。
+  ///
   /// 抛错时话进没进对话看错的类型：[AgentSendFailedAfterEntry] = 已经进了，其余
-  /// （上一句没结束、[prepare] 抛的）= 没进。
+  /// （[prepare] 抛的）= 没进。
+  ///
+  /// [askId]：提问方（命令行 / 互联远端界面）给这次提问取的 id。给了就把它的下场
+  /// 记进 [asks]，从接下它到有定论每一步都记，提问方按 id 读得到——包括不等这次
+  /// 调用返回的入口。同一个 id 只能问一次（重发由入口先查 [AgentAskLedger.stateOf]
+  /// 挡掉），再用抛 [ArgumentError]。
   Future<AgentSendOutcome> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
     Future<void> Function()? prepare,
+    String? askId,
   }) async {
-    if (sending) throw StateError('上一轮还没结束');
     final String trimmed = text.trim();
     if (trimmed.isEmpty) return AgentSendOutcome.empty;
-    if (_disposed) return AgentSendOutcome.disposed;
-    final _QueuedSend queued = _QueuedSend();
+    if (askId != null && asks.stateOf(askId) != null) {
+      throw ArgumentError.value(askId, 'askId', 'already asked');
+    }
+    if (sending) return _settleAsk(askId, AgentSendOutcome.busy);
+    if (_disposed) return _settleAsk(askId, AgentSendOutcome.disposed);
+    final _QueuedSend queued = _QueuedSend(askId);
     _inFlightSend = queued;
     _queuedSend = queued;
+    _markAsk(askId, AgentAskState.queued);
     try {
       if (prepare != null) {
-        await _unlessVoided(queued, Future<void>.sync(prepare));
+        try {
+          await _unlessVoided(queued, Future<void>.sync(prepare));
+        } on Object {
+          // 准备出错：话没进对话。已被作废的那句不会走到这里（作废在先时准备的
+          // 错只记日志，见 [_unlessVoided]）。
+          _markAsk(askId, AgentAskState.failed);
+          rethrow;
+        }
       }
       // 用户自己的上一句已在上面挡掉，此刻还在跑的只可能是长任务结束后的自动续轮
       // （续接带未完成任务的存档对话时几乎必然）：排在它后面，不拒绝、不丢。续轮
@@ -955,8 +1052,13 @@ class AgentSession {
       final AgentSendOutcome? voided = queued.voided;
       if (voided != null) return voided;
       _queuedSend = null;
-      if (!await _sendNow(trimmed, context: context, images: images)) {
-        return AgentSendOutcome.disposed;
+      if (!await _sendNow(
+        trimmed,
+        context: context,
+        images: images,
+        askId: askId,
+      )) {
+        return _settleAsk(askId, AgentSendOutcome.disposed);
       }
     } finally {
       // prepare 抛错时它还挂在队上。
@@ -1003,9 +1105,12 @@ class AgentSession {
     String trimmed, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) async {
     if (!_beginTurn()) return false;
     try {
+      // 与用户条目同一刻：从这里起这句话就在对话里了。
+      if (askId != null) asks._set(askId, AgentAskState.running);
       _add(
         AgentEntry(
           id: _nextId(),
@@ -1033,6 +1138,9 @@ class AgentSession {
       // 起了这一轮就算进了对话：用户条目是上面第一步加的。
       Error.throwWithStackTrace(AgentSendFailedAfterEntry(error, stack), stack);
     } finally {
+      // 它那一轮结束（出没出错都一样：话已经在对话里）。先记再收轮，随收轮的那次
+      // 通知一起出去——回包里不会有「没在跑、那句话却还标着在跑」的一版。
+      if (askId != null) asks._set(askId, AgentAskState.delivered);
       _endTurn();
     }
     return true;

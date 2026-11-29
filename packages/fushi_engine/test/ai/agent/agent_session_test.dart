@@ -883,8 +883,8 @@ void main() {
 
     final Future<void> queued = session.send('顺便补字幕');
     expect(session.sending, isTrue);
-    // 已有一句在排队：再来一句是「上一句还没结束」。
-    await expectLater(session.send('第二句'), throwsStateError);
+    // 已有一句在排队：再来一句是「上一句还没结束」，不接。
+    expect(await session.send('第二句'), AgentSendOutcome.busy);
     // 续轮期间又有任务结束：它先续，排队的话仍在最后。
     final Future<void> second = session.continueAfterTask(
       'j2',
@@ -906,7 +906,7 @@ void main() {
     llm.gates[2]!.complete();
     await _settle(() => llm.seen.length == 3);
     expect(llm.seen[2].last.content, contains('顺便补字幕'));
-    await expectLater(session.send('第三句'), throwsStateError);
+    expect(await session.send('第三句'), AgentSendOutcome.busy);
     llm.gates[3]!.complete();
     await Future.wait(<Future<void>>[taskTurn, second, queued]);
     expect((session.running, session.sending), (false, false));
@@ -1091,7 +1091,7 @@ void main() {
       prepare: () => ready.future,
     );
     expect(session.sending, isTrue);
-    await expectLater(session.send('第二句'), throwsStateError);
+    expect(await session.send('第二句'), AgentSendOutcome.busy);
     session.cancel();
     ready.complete();
     expect(await stopped, AgentSendOutcome.cancelled);
