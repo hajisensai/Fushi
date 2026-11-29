@@ -1240,7 +1240,6 @@ class AppModel
       database: () => database,
       navigatorKey: navigatorKey,
       stopAudiobook: () => audiobookSession.stop(),
-      isMigrationReadonly: () => database.writeGate.isReadonly,
     ),
   );
 
@@ -2016,8 +2015,13 @@ class AppModel
   /// 偏好仓库变更转发成本模型通知：订阅的是这一代的仓库，本代关闭时撤。
   void _forwardPreferenceChanges(DatabaseSession session) {
     session.own<PreferencesRepository>(
-      () => prefsRepo..addListener(notifyListeners),
-      (PreferencesRepository r) => r.removeListener(notifyListeners),
+      () => prefsRepo
+        ..addListener(notifyListeners)
+        // 只读偏好变了：把新的判据广播给别的 isolate 上的库连接。
+        ..addListener(storageReadonly.refresh),
+      (PreferencesRepository r) => r
+        ..removeListener(notifyListeners)
+        ..removeListener(storageReadonly.refresh),
       label: 'prefsRepo.listener',
     );
   }
@@ -2219,7 +2223,11 @@ class AppModel
     try {
       await _prepareRuntimeDirectories();
       await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          isMainProcess: false,
+        ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
@@ -3349,6 +3357,8 @@ class AppModel
     );
     final MusicPluginManager manager = MusicPluginManager(
       rootDir: pluginRoot,
+      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
+      ensureWritable: ManagedFileWrites.ensureWritable,
       // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
       vaultKey: MusicPluginVaultKey(
         vaultRoot: pluginRoot.path,
@@ -3717,17 +3727,43 @@ class AppModel
 
   /// Whether [initialise] has completed successfully.
   bool get isInitialised => _isInitialised;
-  bool _isInitialised = false;
+  bool get _isInitialised => _initialisedFlag;
+  set _isInitialised(bool value) {
+    _initialisedFlag = value;
+    // 只读判据含「初始化完成」这一项：变了就广播给别的 isolate 上的库连接。
+    storageReadonly.refresh();
+  }
 
-  /// 已迁移只读态（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。
-  /// 置位后本启动周期内：不自启互联/Yomitan 服务、不跑自动同步与后台写手。
+  bool _initialisedFlag = false;
+
+  /// 存储只读判据：进程级唯一来源（[StorageReadonlyAuthority]，全仓只在这里构造）。
+  /// 主库连接在开库时向它登记（[StorageWriteAccess.gated]），别的 isolate 接上主库的
+  /// 连接经端口继承；数据目录里的受管文件写入口、界面的预判（按钮置灰等）读的也是它
+  /// （经 `database.writeGate`）。
+  ///
+  /// 判据 = 初始化已完成 ∧ 已迁移只读态：初始化期间的开库 / 迁移 / 整理照常写——
+  /// 只读态从初始化完成起生效。
+  late final StorageReadonlyAuthority storageReadonly =
+      StorageReadonlyAuthority(() => _isInitialised && _migrationReadonlyPref);
+
+  /// 开主库时用的只读判据（三条开主库的路径共用）：顺带把同一个判据装给数据目录里
+  /// 受管文件的写入口（[ManagedFileWrites]）——库与受管文件同属一份数据、同一道门。
+  StorageReadonlyAuthority get _installedStorageReadonly {
+    ManagedFileWrites.install(storageReadonly);
+    return storageReadonly;
+  }
+
+  /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。只给
+  /// [storageReadonly] 与初始化收尾（那时判据的「初始化完成」一项还没置位）读；
+  /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
+  /// 不跑自动同步与后台写手。
   ///
   /// **包名门**：该偏好会随迁移 core 批原样合并进 Fushi 的库，只有真正运行为
   /// 老包（`app.hibiki.reader`）时才生效——否则 Fushi 导入完成后会误锁自己。
   /// 顺序有意：先查偏好（测试夹具里 [packageInfo] 是未初始化的 late 字段，
   /// 偏好为 false 时短路，不触发 LateInitializationError）。
-  bool get isMigrationReadonly =>
-      prefsRepo.getPref(kMigrationReadonlyPrefKey) == true &&
+  bool get _migrationReadonlyPref =>
+      _prefsRepo?.getPref(kMigrationReadonlyPrefKey) == true &&
       packageInfo.packageName == kHibikiPackageName;
 
   /// BUG-815: the currently-running [_initialiseOnce] future, or null when no
@@ -6125,11 +6161,12 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        // 只读门的判据绑在主库上（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
-        // 后台任务、控制通道写的是同一个库，不各自在入口判。初始化期间的开库 / 迁移 /
-        // 整理照常写——只读态从初始化完成起生效。
-        FushiDatabase(_databaseDirectory.path)
-          ..writeGate.bind(() => _isInitialised && isMigrationReadonly),
+        // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
+        // 后台任务、控制通道写的是同一个库，不各自在入口判。
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_installedStorageReadonly),
+        ),
         label: 'main',
         srs: (
           isMainProcess: true,
@@ -6791,7 +6828,7 @@ class AppModel
       // 已迁移只读态（Fushi 迁移 P1-4）：不再自启互联服务——两版并存时端口
       // 固定必冲突（SyncServerPortInUseException 会打到用户脸上）；老版只保
       // 留「重新导出」通道。
-      if (isMigrationReadonly) {
+      if (storageReadonly.isReadonly) {
         notifyListeners();
         return;
       }
@@ -7045,7 +7082,11 @@ class AppModel
       // TODO-905 D3: the :popup process must NOT delete a poisoned -wal/-shm
       // sidecar (the main process owns recovery); it backs off on IOERR.
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          isMainProcess: false,
+        ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );

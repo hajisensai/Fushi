@@ -25,6 +25,12 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
 
+/// 无头服务端的库不归存储只读门（`fushi_storage_write_access` 账本登记）：「数据已迁移到
+/// 新版、旧版只读」只存在于老包的 app 里，服务端没有这种状态。
+const StorageWriteAccess _serverAccess = StorageWriteAccess.exempt(
+  '无头服务端没有迁移只读态',
+);
+
 class ServerRuntime {
   ServerRuntime({
     required this.config,
@@ -189,7 +195,10 @@ Future<int> _withLockedRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
-  final FushiDatabase db = FushiDatabase(paths.support.path);
+  final FushiDatabase db = FushiDatabase.open(
+    paths.support.path,
+    access: _serverAccess,
+  );
   final ServerPrefs prefs = ServerPrefs(db);
   await prefs.warmUp();
   await settleServerLegacyBuiltinBtSites(db, prefs);

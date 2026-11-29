@@ -15,6 +15,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show ManagedFileWrites;
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_disc.dart';
 import 'package:fushi_engine/media/audio_cd/windows_audio_cd_drive.dart';
@@ -77,6 +78,8 @@ Future<AudioCdRipResult?> ripAudioCd({
   void Function(AudioCdRipProgress progress)? onProgress,
   AudioCdRipCancellation? cancellation,
 }) async {
+  // 抓轨输出落在数据目录里、随后入库：与库同一道存储只读门，动光驱之前就拒。
+  ManagedFileWrites.ensureWritable('audio cd rip $discPath');
   final _Disc disc = switch (layout) {
     AudioCdLayout.windowsCda => await Isolate.run(
       () => _readWindowsDisc(discPath),

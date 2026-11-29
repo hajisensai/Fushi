@@ -22,7 +22,12 @@ void main() {
   final Object owner = Object();
 
   setUp(() async {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     tmp = Directory.systemTemp.createTempSync('fushi_remote_open_');
     closeCalls = 0;
     readonly = false;
@@ -34,7 +39,6 @@ void main() {
       database: () => db,
       navigatorKey: GlobalKey<NavigatorState>(),
       stopAudiobook: () async {},
-      isMigrationReadonly: () => readonly,
     );
   });
 

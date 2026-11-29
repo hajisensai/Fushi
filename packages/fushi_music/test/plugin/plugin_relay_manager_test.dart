@@ -152,6 +152,7 @@ void main() {
           MusicPluginRelayedPlugin(info: _info('Bad Id'), via: 'Desk'),
         ];
       manager = MusicPluginManager(
+        ensureWritable: (String _) {},
         rootDir: Directory('${root.path}/music_plugins'),
         httpClientFactory: HttpClient.new,
         log: (String _, String _, String _) {},

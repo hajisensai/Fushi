@@ -111,6 +111,7 @@ void main() {
   });
 
   MusicPluginManager makeManager() => MusicPluginManager(
+    ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
     httpClientFactory: HttpClient.new,
@@ -273,6 +274,7 @@ void main() {
 
   test('runaway plugin is killed and rebuilt on next use', () async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

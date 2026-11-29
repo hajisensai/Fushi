@@ -77,6 +77,7 @@ void main() {
     List<String> perms = const <String>['network', 'credentials', 'webAuth'],
   }) async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

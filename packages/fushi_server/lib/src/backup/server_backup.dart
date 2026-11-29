@@ -165,7 +165,11 @@ class ServerBackupManifest {
 
 /// 本构建的数据库 schema 版本。
 int currentServerSchemaVersion() {
-  final FushiDatabase probe = FushiDatabase.forTesting(NativeDatabase.memory());
+  // 只读 schemaVersion 的内存探针库，不归存储只读门（`fushi_storage_write_access` 账本登记）。
+  final FushiDatabase probe = FushiDatabase.openExecutor(
+    NativeDatabase.memory(),
+    access: const StorageWriteAccess.exempt('只读 schema 版本的内存探针库'),
+  );
   final int v = probe.schemaVersion;
   // 没跑过查询的库不会真打开连接；close 只是放掉执行器。
   probe.close();

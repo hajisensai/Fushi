@@ -161,6 +161,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-server-test-no-plugins',
   ),

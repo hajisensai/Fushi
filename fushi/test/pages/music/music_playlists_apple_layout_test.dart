@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../helpers/test_platform_services.dart';
 
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-playlists-apple-no-plugins',
   ),

@@ -184,7 +184,10 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     } else if (legacySrsTablesInFile(mainPath)) {
       // 2026-10-23 之前：SRS 表在备份主库里，只有 v1 事件 → JSONL，内核在临时协议 3 库里备好再读入。
-      final FushiDatabase src = FushiDatabase.atFile(mainPath);
+      final FushiDatabase src = FushiDatabase.openFile(
+        mainPath,
+        access: _backupAccess,
+      );
       try {
         final SrsBackupSource source = SrsBackupSource.database(src);
         int i = 0;
@@ -322,7 +325,10 @@ Future<void> _finishSrsRestoreInMainDb(
   String dbDirectory,
   List<Map<String, String>> pending,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     for (final Map<String, String> pr in pending) {
       await insertSrsRestoredProfile(db, name: pr['name']!, uid: pr['uid']!);

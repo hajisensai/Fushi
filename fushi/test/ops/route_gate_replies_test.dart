@@ -11,7 +11,11 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, StorageWriteGate;
+    show
+        FushiDatabase,
+        StorageReadonlyAuthority,
+        StorageWriteAccess,
+        StorageWriteGate;
 
 /// 控制通道每条路由的**门的回包**逐字节对照（架构重构 C5）。
 ///
@@ -51,12 +55,13 @@ class _GateRef implements WidgetRef {
 }
 
 class _GateDb implements FushiDatabase {
-  _GateDb(bool readonly) {
-    writeGate.bind(() => readonly);
-  }
+  _GateDb(bool readonly)
+    : writeGate = StorageWriteGate(
+        StorageWriteAccess.gated(StorageReadonlyAuthority(() => readonly)),
+      );
 
   @override
-  final StorageWriteGate writeGate = StorageWriteGate();
+  final StorageWriteGate writeGate;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw const _Unreached();
@@ -74,9 +79,6 @@ class _GateApp implements AppModel {
 
   @override
   bool get isInitialised => true;
-
-  @override
-  bool get isMigrationReadonly => readonly;
 
   @override
   bool moduleEnabled(ModuleId module) => modulesOn;

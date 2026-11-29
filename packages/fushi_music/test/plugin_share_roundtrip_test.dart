@@ -29,6 +29,7 @@ module.exports = {
 ''';
 
 MusicPluginManager _manager(Directory root) => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: root,
   vaultKey: testVaultKey,
   httpClientFactory: HttpClient.new,

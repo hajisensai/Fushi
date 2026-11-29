@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:isolate';
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -6,17 +9,24 @@ import 'package:test/test.dart';
 /// 存储写入层的只读门（架构重构 C5）：只读判据绑在库上，所有写语句同一道门。
 void main() {
   late FushiDatabase db;
+  late StorageReadonlyAuthority authority;
   bool readonly = false;
 
   setUp(() async {
     readonly = false;
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
-    db.writeGate.bind(() => readonly);
+    authority = StorageReadonlyAuthority(() => readonly);
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(authority),
+    );
     // 开库 + 跑迁移（DDL）发生在只读之前。
     await db.setPref('seed', '1');
   });
 
-  tearDown(() => db.close());
+  tearDown(() async {
+    await db.close();
+    await authority.close();
+  });
 
   Matcher refused = throwsA(isA<StorageReadonlyException>());
 
@@ -102,27 +112,34 @@ void main() {
     expect(await db.getPref('b'), '2');
   });
 
-  test('解除只读后恢复可写；没绑判据的库恒可写；判据只能绑一次', () async {
+  test('解除只读后恢复可写；豁免的库恒可写', () async {
     readonly = true;
     await expectLater(db.delete(db.aiAgentActions).go(), refused);
     readonly = false;
     expect(await db.delete(db.aiAgentActions).go(), 0);
-    expect(() => db.writeGate.bind(() => true), throwsStateError);
+    expect(db.writeGate.isGated, isTrue);
 
-    final FushiDatabase other = FushiDatabase.forTesting(
+    final FushiDatabase other = FushiDatabase.openExecutor(
       NativeDatabase.memory(),
+      access: const StorageWriteAccess.exempt('用例：豁免的库'),
     );
     addTearDown(other.close);
+    readonly = true;
+    expect(other.writeGate.isGated, isFalse);
     expect(other.writeGate.isReadonly, isFalse);
     expect(await other.delete(other.aiAgentActions).go(), 0);
   });
 
-  test('ensureWritable：不经主库的写入口用同一道门', () {
-    final StorageWriteGate gate = StorageWriteGate()..bind(() => readonly);
-    gate.ensureWritable('book art');
+  test('ensureWritable：受管文件写入口用同一道门；每次拒绝都报回判据', () async {
+    final List<String> rejected = <String>[];
+    final StreamSubscription<StorageReadonlyException> sub = authority
+        .rejections
+        .listen((StorageReadonlyException e) => rejected.add(e.what));
+    addTearDown(sub.cancel);
+    db.writeGate.ensureWritable('book art');
     readonly = true;
     expect(
-      () => gate.ensureWritable('book art'),
+      () => db.writeGate.ensureWritable('book art'),
       throwsA(
         isA<StorageReadonlyException>().having(
           (StorageReadonlyException e) => e.what,
@@ -131,6 +148,117 @@ void main() {
         ),
       ),
     );
+    await expectLater(db.delete(db.aiAgentActions).go(), refused);
+    await pumpEventQueue();
+    expect(rejected, <Object>['book art', startsWith('DELETE FROM')]);
     expect(StorageReadonlyException.code, 'readonly');
   });
+
+  test('别的 isolate 上接同一个库：继承归属，先拿判据当前值，此后变化广播过去', () async {
+    final List<String> rejected = <String>[];
+    final StreamSubscription<StorageReadonlyException> sub = authority
+        .rejections
+        .listen((StorageReadonlyException e) => rejected.add(e.what));
+    addTearDown(sub.cancel);
+    readonly = true;
+    authority.refresh();
+    final FushiSharedConnection connection = await db.backgroundConnection();
+    final ReceivePort events = ReceivePort();
+    addTearDown(events.close);
+    final StreamIterator<Object?> replies = StreamIterator<Object?>(events);
+    final Isolate isolate =
+        await Isolate.spawn<(SendPort, FushiSharedConnection)>(_remoteWriter, (
+          events.sendPort,
+          connection,
+        ));
+    addTearDown(isolate.kill);
+
+    expect(await replies.moveNext(), isTrue);
+    final SendPort control = replies.current! as SendPort;
+    // 开连接时判据已是只读：第一条写语句在对端本地被拒（不是发到库那边才失败）。
+    expect(await replies.moveNext(), isTrue);
+    expect(replies.current, 'refused');
+
+    // 判据变了：广播先于「再写一次」的指令到达对端。
+    readonly = false;
+    authority.refresh();
+    control.send('write');
+    expect(await replies.moveNext(), isTrue);
+    expect(replies.current, 'ok');
+
+    readonly = true;
+    authority.refresh();
+    control.send('write');
+    expect(await replies.moveNext(), isTrue);
+    expect(replies.current, 'refused');
+
+    control.send('close');
+    expect(await replies.moveNext(), isTrue);
+    expect(replies.current, 'closed');
+    // 对端的拒绝经端口报回判据。
+    expect(rejected, hasLength(2));
+    expect(rejected, everyElement(startsWith('DELETE FROM')));
+  });
+
+  test('豁免的库交出的连接在别的 isolate 上同样不归只读门', () async {
+    final FushiDatabase exempt = FushiDatabase.openExecutor(
+      NativeDatabase.memory(),
+      access: const StorageWriteAccess.exempt('用例：豁免的库'),
+    );
+    addTearDown(exempt.close);
+    readonly = true;
+    final FushiSharedConnection connection = await exempt
+        .backgroundConnection();
+    final ReceivePort out = ReceivePort();
+    addTearDown(out.close);
+    await Isolate.spawn<(SendPort, FushiSharedConnection)>(_exemptRemote, (
+      out.sendPort,
+      connection,
+    ));
+    final Object? outcome = await out.first;
+    expect(outcome, 'ok');
+  });
+}
+
+/// 对端：开连接后先写一次，此后按指令写 / 关。
+Future<void> _remoteWriter((SendPort, FushiSharedConnection) args) async {
+  final (SendPort out, FushiSharedConnection connection) = args;
+  final ReceivePort control = ReceivePort();
+  out.send(control.sendPort);
+  final FushiDatabase db = await connection.open();
+  Future<void> write() async {
+    try {
+      await db.delete(db.aiAgentActions).go();
+      out.send('ok');
+    } on StorageReadonlyException {
+      out.send('refused');
+    } on Object catch (e) {
+      out.send('other: $e');
+    }
+  }
+
+  await write();
+  await for (final Object? message in control) {
+    if (message == 'write') {
+      await write();
+    } else if (message == 'close') {
+      await db.close();
+      control.close();
+      out.send('closed');
+    }
+  }
+}
+
+/// 对端：豁免的连接只读时照写，门也不归只读门。
+Future<void> _exemptRemote((SendPort, FushiSharedConnection) args) async {
+  final (SendPort out, FushiSharedConnection connection) = args;
+  final FushiDatabase remote = await connection.open();
+  try {
+    await remote.delete(remote.aiAgentActions).go();
+    out.send(remote.writeGate.isGated ? 'gated' : 'ok');
+  } on Object catch (e) {
+    out.send('failed: $e');
+  } finally {
+    await remote.close();
+  }
 }

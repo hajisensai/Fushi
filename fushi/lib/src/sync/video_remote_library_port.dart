@@ -27,7 +27,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
   required FushiDatabase Function() database,
   required GlobalKey<NavigatorState> navigatorKey,
   required Future<void> Function() stopAudiobook,
-  required bool Function() isMigrationReadonly,
 }) {
   return VideoRemoteLibrary(
     list: () => listVideoRemoteLibrary(database()),
@@ -36,7 +35,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
         database: database(),
         navigatorKey: navigatorKey,
         stopAudiobook: stopAudiobook,
-        isMigrationReadonly: isMigrationReadonly,
         bookUid: bookUid,
       ),
     ),
@@ -46,7 +44,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
         database: database(),
         navigatorKey: navigatorKey,
         stopAudiobook: stopAudiobook,
-        isMigrationReadonly: isMigrationReadonly,
         bookUid: bookUid,
         discMenu: true,
       ),
@@ -96,12 +93,11 @@ Future<void> _open({
   required FushiDatabase database,
   required GlobalKey<NavigatorState> navigatorKey,
   required Future<void> Function() stopAudiobook,
-  required bool Function() isMigrationReadonly,
   required String bookUid,
   bool discMenu = false,
 }) async {
-  // 迁移只读期间不开新页（新页会写进度），与卡片回看同一口径。
-  if (isMigrationReadonly()) {
+  // 存储只读期间不开新页（新页会写进度），与卡片回看同一口径：判据是库的只读门。
+  if (database.writeGate.isReadonly) {
     throw const VideoRemoteException(409, 'host_busy');
   }
   final VideoBookRepository repo = VideoBookRepository(database);

@@ -286,6 +286,7 @@ void main() {
       enabled: () async => clientEnabled,
     );
     manager = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: Directory('${root.path}/music_plugins'),
       httpClientFactory: HttpClient.new,
       log: (String _, String _, String _) {},
@@ -422,6 +423,7 @@ void main() {
     addTearDown(broken.dispose);
     expect(await broken.list(), isEmpty);
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: Directory('${root.path}/broken_plugins'),
       httpClientFactory: HttpClient.new,
       log: (_, _, _) {},

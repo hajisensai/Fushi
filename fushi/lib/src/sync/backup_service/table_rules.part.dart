@@ -458,7 +458,10 @@ Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     await db.transaction(() async {
       for (final MapEntry<String, BackupTableRule> e

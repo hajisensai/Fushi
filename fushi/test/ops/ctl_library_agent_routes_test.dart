@@ -50,9 +50,13 @@ void main() {
   bool readonly = false;
 
   setUp(() {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
-    // 只读门在存储写入层：判据绑在库上（生产由 AppModel 绑）。
-    db.writeGate.bind(() => readonly);
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     readonly = false;
     routes = buildLibraryAgentCtlRoutesFor(
       database: () => db,
