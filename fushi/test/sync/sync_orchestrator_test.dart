@@ -1230,12 +1230,21 @@ void main() {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
 
-      await expectLater(
-        _orchestrator(db, backend, tmp, tmp, tmp).run(),
-        throwsA(isA<StateError>()),
+      // 词典阶段没跑完：错误记进报告（其余阶段照跑，不因它整轮到不了）……
+      final SyncRunReport report = await _orchestrator(
+        db,
+        backend,
+        tmp,
+        tmp,
+        tmp,
+      ).run();
+      expect(
+        report.errors.where((String e) => e.startsWith('dictionaries: ')),
+        hasLength(1),
+        reason: '${report.errors}',
       );
 
-      // 中断态被丢弃：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
+      // ……但这一轮不算跑完：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
       expect(
         await SyncRepository(db).getLastSyncMs(SyncChannelScope.unscoped),
         isNull,

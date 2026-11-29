@@ -150,19 +150,22 @@ void main() {
     if (work.existsSync()) await work.delete(recursive: true);
   });
 
-  SyncOrchestrator orchestrator(FushiDatabase db, Directory tmp) =>
-      SyncOrchestrator(
-        db: db,
-        backend: InterconnectSyncBackend.withProbe((_, __) async => true),
-        dictionaryResourceRoot: tmp,
-        audioDatabaseRoot: tmp,
-        tempDir: tmp,
-        enabled: const <SyncToggle>{
-          SyncToggle.favorites,
-          SyncToggle.bookFiles,
-          SyncToggle.mangaFiles,
-        },
-      );
+  SyncOrchestrator orchestrator(
+    FushiDatabase db,
+    Directory tmp,
+    InterconnectSyncBackend backend,
+  ) => SyncOrchestrator(
+    db: db,
+    backend: backend,
+    dictionaryResourceRoot: tmp,
+    audioDatabaseRoot: tmp,
+    tempDir: tmp,
+    enabled: const <SyncToggle>{
+      SyncToggle.favorites,
+      SyncToggle.bookFiles,
+      SyncToggle.mangaFiles,
+    },
+  );
 
   test('client 删除前就有的那本：整轮同步不推回 host，host 墓碑保留，本机出删除确认候选', () async {
     final FushiDatabase localDb = _memDb();
@@ -242,6 +245,7 @@ void main() {
     await orchestrator(
       localDb,
       tmp,
+      backend,
     ).runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
     expect(report.errors, isEmpty, reason: '${report.errors}');
@@ -266,6 +270,7 @@ void main() {
     await orchestrator(
       readded,
       tmp,
+      backend,
     ).runKinds(fresh, const <SyncKindId>{SyncKindId.deletionTombstones});
     expect(fresh.errors, isEmpty, reason: '${fresh.errors}');
     expect(fresh.deletionCandidates, isEmpty, reason: '重新导入的是新书，不许被旧墓碑删');
@@ -282,6 +287,7 @@ void main() {
     await orchestrator(
       oldCopy,
       tmp,
+      backend,
     ).runKinds(old, const <SyncKindId>{SyncKindId.deletionTombstones});
     expect(
       old.deletionCandidates.map(

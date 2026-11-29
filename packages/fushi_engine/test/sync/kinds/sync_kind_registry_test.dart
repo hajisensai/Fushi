@@ -147,6 +147,18 @@ void main() {
       }
       expect(HostCapabilities.legacyHost.endpointPresent, isFalse);
     });
+
+    test('fromDocument：读不到能力端点（null）= 老 host，读到了就按内容判', () {
+      expect(HostCapabilities.fromDocument(null).endpointPresent, isFalse);
+      final HostCapabilities caps = HostCapabilities.fromDocument(
+        const <String, Object?>{
+          kHostCapabilityGroup: <String, Object?>{'tags': true},
+        },
+      );
+      expect(caps.endpointPresent, isTrue);
+      expect(caps.has(HostCapability.tags), isTrue);
+      expect(caps.has(HostCapability.mediaLinks), isFalse);
+    });
   });
 
   group('host 派生', () {

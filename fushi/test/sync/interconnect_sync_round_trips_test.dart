@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
@@ -346,10 +347,21 @@ void main() {
       expect(report.errors, isEmpty, reason: '${report.errors}');
       final List<String> phases = report.phaseMs.keys.toList();
       expect(phases, isNot(contains('readingData')));
+      expect(phases, contains('bookProgressLive'));
+      // 顺序由同步计划给出（本轮没开文件开关，文件阶段不在计划里，也就没有它的计时）：
+      // 全部开关都开时，书进度排在有声书 / 视频文件之前，且互联计划里没有文件箱书阶段。
+      final List<SyncStageId> stages = SyncPlan.sweep(
+        channel: SyncChannelSemantics.liveHost,
+        enabled: SyncToggle.values.toSet(),
+      ).stageIds;
+      expect(stages, isNot(contains(SyncStageId.fileBoxBooks)));
       expect(
-        phases.indexOf('bookProgressLive'),
-        lessThan(phases.indexOf('audiobook+videoFiles')),
-        reason: '$phases',
+        stages.indexOf(SyncStageId.bookProgressLive),
+        lessThan(stages.indexOf(SyncStageId.audiobookFilesLive)),
+      );
+      expect(
+        stages.indexOf(SyncStageId.bookProgressLive),
+        lessThan(stages.indexOf(SyncStageId.videoFilesLive)),
       );
     } finally {
       await local.close();

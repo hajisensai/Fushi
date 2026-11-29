@@ -1172,18 +1172,21 @@ class SyncOrchestrator {
       SyncPlan.sweep(channel: _channel.semantics, enabled: enabled),
     );
 
-    // TODO-1332: 只有整轮 sweep 完整跑到这里（书 / 词典 / 本地音频 / 有声书 / live 进度
-    // / 聚合等所有阶段都已尝试、未被异常 / app 退出 / 进程终止打断）才记录同步冷却
-    // 时间戳。中断发生在本行之前 → lastSyncMs 保持不变，使下次 app-open 自动同步不被
-    // 冷却窗（[_syncCooldownMs]）压制、整轮重试——即「同步没完成就丢弃中间态、下次
-    // 启动再同步」。此前该时间戳写在 SyncManager.syncAllBooks 书阶段末尾（sweep 中途），
-    // 书阶段后被打断的残缺同步会误记冷却、错误地压制下次重试。
-    // 模块途中被关掉的一轮不算跑完：最后一道检查点必须在写冷却戳之前（上面的
-    // 待发制卡中转会吞掉自己阶段里的错误，取消信号到这里才兑现）。
+    // TODO-1332: 只有整轮 sweep 完整跑完（每个阶段都跑到了自己的结尾、未被异常 / app
+    // 退出 / 进程终止打断）才记录同步冷却时间戳。否则 lastSyncMs 保持不变，使下次
+    // app-open 自动同步不被冷却窗（[_syncCooldownMs]）压制、整轮重试——即「同步没完成
+    // 就丢弃中间态、下次启动再同步」。
+    // - 中止整轮的错误（取消、通道级鉴权失败、基础设施阶段失败）直接冲出 [run]，到不了
+    //   这里；
+    // - 某个阶段把错误抛到了执行器（它没跑完，错误已记进报告、其余阶段照跑）：这一轮
+    //   同样不算跑完，不写冷却戳。
+    // 模块途中被关掉的一轮不算跑完：最后一道检查点必须在写冷却戳之前。
     _checkpoint();
-    await SyncRepository(
-      _db,
-    ).setLastSyncMs(_scope, DateTime.now().millisecondsSinceEpoch);
+    if (!runner.anyStageAborted) {
+      await SyncRepository(
+        _db,
+      ).setLastSyncMs(_scope, DateTime.now().millisecondsSinceEpoch);
+    }
 
     final int totalMs = runner.elapsedMs;
     if (totalMs >= slowRunDiagnosticThreshold.inMilliseconds) {

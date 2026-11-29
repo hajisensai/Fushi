@@ -159,6 +159,11 @@ final class SyncStageRunner {
 
   int get elapsedMs => _clock.elapsedMilliseconds;
 
+  /// 有没有阶段把错误抛到了执行器这一层（阶段自己接住、逐项记进报告的不算）。一个阶段
+  /// 抛出来 = 它没跑完；全量 sweep 据此不写冷却戳，下次打开 app 整轮重试。
+  bool get anyStageAborted => _anyStageAborted;
+  bool _anyStageAborted = false;
+
   // XVEF3huDTF：分阶段计时。每次把「上一个计时点到此刻」记到 [key] 名下。
   void _mark(String key) {
     final int now = _clock.elapsedMilliseconds;
@@ -189,6 +194,7 @@ final class SyncStageRunner {
         }
         // 会中止整轮的错误（取消、通道级鉴权失败）由 [_noteDimensionError] 重新抛出。
         _noteDimensionError(report, spec.label, e);
+        _anyStageAborted = true;
       }
       _mark(spec.timing);
     }

@@ -100,10 +100,15 @@ enum HostCapabilityState { supported, declaredOff, undeclared }
 /// [HostCapabilities.legacyHost]：每一位都是 [HostCapabilityState.undeclared]，调用方
 /// 只能靠端点自身的 404 降级。
 final class HostCapabilities {
-  const HostCapabilities._(this._live, {required this.endpointPresent});
+  const HostCapabilities._(
+    this._document,
+    this._live, {
+    required this.endpointPresent,
+  });
 
   /// 没有 `/api/capabilities` 端点的老 host。
   static const HostCapabilities legacyHost = HostCapabilities._(
+    null,
     null,
     endpointPresent: false,
   );
@@ -111,7 +116,11 @@ final class HostCapabilities {
   /// [decoded] 是能力表的 JSON 解码结果（非对象 / 没有 `liveLibrary` 段 = 每位都未声明）。
   factory HostCapabilities.fromDecoded(Object? decoded) {
     final Object? live = decoded is Map ? decoded[kHostCapabilityGroup] : null;
-    return HostCapabilities._(live is Map ? live : null, endpointPresent: true);
+    return HostCapabilities._(
+      decoded is Map ? decoded : null,
+      live is Map ? live : null,
+      endpointPresent: true,
+    );
   }
 
   /// [document] 是 `GET /api/capabilities` 的读取结果：解码后的 JSON，老 host（端点
@@ -120,7 +129,12 @@ final class HostCapabilities {
       ? HostCapabilities.legacyHost
       : HostCapabilities.fromDecoded(document);
 
+  final Map<Object?, Object?>? _document;
   final Map<Object?, Object?>? _live;
+
+  /// host 的某个模块在能力表**顶层**的声明（模块自己的键，如章级进度、AI 转发），原样
+  /// 返回；没声明（或老 host）为 null。顶层键的内容由各模块的 wire 文件定义，这里不解释。
+  Object? moduleDeclaration(String topLevelKey) => _document?[topLevelKey];
 
   /// host 有没有 `/api/capabilities` 端点（false = 老 host，见 [legacyHost]）。
   final bool endpointPresent;

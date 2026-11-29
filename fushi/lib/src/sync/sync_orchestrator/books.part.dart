@@ -464,7 +464,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         if (InterconnectMangaChapterSync.syncsChapterProgress(book)) book,
     ];
     if (books.isEmpty) return;
-    final Object? capabilities;
+    final HostCapabilities capabilities;
     try {
       capabilities = await _roundHostCapabilities(report, backend);
     } catch (e) {
@@ -475,8 +475,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       );
       return;
     }
-    if (capabilities is! Map ||
-        capabilities[kMangaChapterProgressCapability] == null) {
+    if (capabilities.moduleDeclaration(kMangaChapterProgressCapability) ==
+        null) {
       return;
     }
     final InterconnectMangaChapterSync sync = InterconnectMangaChapterSync(
