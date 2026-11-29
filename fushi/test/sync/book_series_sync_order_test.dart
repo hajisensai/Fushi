@@ -10,7 +10,6 @@ import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -356,9 +355,8 @@ void main() {
     test('互联 host 收 POST：mergeCollectionManifest', () async {
       final (:device, :stale) = await healedDevice();
       final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: device.db,
+        database: () => device.db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: device.db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );

@@ -10,7 +10,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show kSyncFutureStampToleranceMs;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:test/test.dart';
 
 const int _now = 1800000000000;
@@ -167,9 +166,8 @@ void main() {
       root = Directory.systemTemp.createTempSync('host_manga_chapters');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       svc = LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: root,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );

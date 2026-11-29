@@ -25,7 +25,6 @@ import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 const String _token = 'sidecar-list-token';
@@ -37,9 +36,8 @@ LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
 }) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
   videoSubtitleExplicitLanguage: () => 'ja',
@@ -263,7 +261,7 @@ void main() {
       work = await Directory.systemTemp.createTemp('sidecar_list_e2e_');
       hostDb = _memDb();
       await _seedMovieWithSidecars(hostDb, work);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,
@@ -383,7 +381,7 @@ void main() {
       final File subtitle = File(p.join(work.path, 'movie.ja.srt'))
         ..writeAsStringSync(_srt('legacy'));
       File(p.join(work.path, 'movie.zh.srt')).writeAsStringSync(_srt('zh'));
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,

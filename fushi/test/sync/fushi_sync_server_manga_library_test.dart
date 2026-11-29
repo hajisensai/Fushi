@@ -78,7 +78,7 @@ void main() {
       for (int i = 0; i < 3; i++)
         File('${tmp.path}/p$i.png')..writeAsBytesSync(<int>[...pngBytes, i]),
     ];
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
@@ -216,7 +216,7 @@ void main() {
     late String bareBase;
 
     setUp(() async {
-      bare = FushiSyncServer(
+      bare = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_manga_bare').path,
         port: 0,
         token: token,

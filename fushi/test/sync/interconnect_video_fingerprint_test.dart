@@ -113,7 +113,7 @@ void main() {
       ('video/夏目友人帳 第1話', 0): single,
       ('video/series', 2): episode2,
     });
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vfp_srv').path,
       port: 0,
       token: token,
@@ -256,7 +256,7 @@ void main() {
       ..writeAsBytesSync(List<int>.generate(120000, (int i) => i % 233));
     final Directory root = Directory.systemTemp.createTempSync('hbk_vfp_warm');
     addTearDown(() => root.deleteSync(recursive: true));
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: root.path,
       port: 0,
       token: token,
@@ -399,7 +399,7 @@ void main() {
                 throw VideoFingerprintCancelledException(absolutePath);
               },
         );
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = FushiSyncServer.partial(
           syncDataDir: root.path,
           port: 0,
           token: token,
@@ -522,7 +522,7 @@ void main() {
         final Completer<void> resolving = Completer<void>();
         final Completer<void> resolveGate = Completer<void>();
         final Completer<void> computed = Completer<void>();
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = FushiSyncServer.partial(
           syncDataDir: root.path,
           port: 0,
           token: token,

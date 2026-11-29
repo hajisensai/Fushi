@@ -182,7 +182,7 @@ void main() {
       runnerCalls.add(args);
       return Uint8List.fromList(<int>[0x47]);
     });
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_bd_sync').path,
       port: 0,
       token: token,

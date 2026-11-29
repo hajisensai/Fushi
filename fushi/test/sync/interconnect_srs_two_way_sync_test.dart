@@ -46,13 +46,14 @@ void main() {
 
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_srs_two_way_srv');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,
       allowLan: false,
+
+      hostId: kHostId,
     );
-    server.hostId = kHostId;
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
     clientAppDb = FushiDatabase.forTesting(

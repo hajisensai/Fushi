@@ -34,26 +34,26 @@ void main() {
     registrations = <FushiPairedPeerRegistration>[];
     chooseOwner = true;
     final Set<String> tokens = <String>{};
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvals.add(r);
-            final FushiPairOwnerDeviceGrant? grant = r.ownerDeviceGrant;
-            if (grant != null) grant.granted = chooseOwner;
-            return true;
-          })
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => lanRequiresPin)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            registrations.add(reg);
-            tokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => tokens);
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+
+      onPairRequest: ((FushiPairRequest r) async {
+        approvals.add(r);
+        final FushiPairOwnerDeviceGrant? grant = r.ownerDeviceGrant;
+        if (grant != null) grant.granted = chooseOwner;
+        return true;
+      }),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => lanRequiresPin),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        registrations.add(reg);
+        tokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => tokens),
+    );
     await server.start();
   }
 

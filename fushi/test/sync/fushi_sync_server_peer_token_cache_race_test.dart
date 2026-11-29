@@ -19,11 +19,13 @@ void main() {
     Future<Set<String>> Function() provider,
   ) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_peer_token_race');
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
-    )..pairedPeerTokensProvider = provider;
+
+      pairedPeerTokensProvider: provider,
+    );
     await s.start();
     server = s;
     return s;

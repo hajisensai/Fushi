@@ -19,7 +19,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
 
@@ -34,9 +33,8 @@ const String _memberUid = 'vid-remote-session-member-2';
 /// 计数到达 host 的 live 位置 PUT。
 class _CountingHost extends LocalLibraryHostService {
   _CountingHost({
-    required super.db,
+    required super.database,
     required super.dictionaryResourceRoot,
-    required super.packages,
     required super.refreshDictionaryCache,
     required super.runExclusive,
   });
@@ -80,9 +78,8 @@ void main() {
     work = await Directory.systemTemp.createTemp('remote_session_');
     hostDb = _memDb();
     host = _CountingHost(
-      db: hostDb,
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
@@ -93,7 +90,7 @@ void main() {
         VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: f.path),
       );
     }
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

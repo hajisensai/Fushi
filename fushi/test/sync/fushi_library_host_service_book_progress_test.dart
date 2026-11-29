@@ -6,16 +6,14 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// host-apply 测试（TODO-767 / BUG-417）：互联书籍进度 live 端点必须真读写 host
 /// 自己的 `reader_positions` DB（修复根因：旧路径只把进度写进 host 永不回灌 DB 的
 /// WebDAV 文件箱 progress_*.json）。
 LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );

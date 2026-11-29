@@ -18,7 +18,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -268,14 +267,13 @@ void main() {
       await _seedDictionary(hostDb, hostDictRoot, '明镜');
 
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: hostDictRoot,
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
 
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

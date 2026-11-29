@@ -603,7 +603,7 @@ void main() {
   test(
     '经真实互联服务（FushiSyncServer，与桌面 host 同一个类）：/api/mine/targets 回清单，/api/mine 照 target 落卡',
     () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory('${tmp.path}/sync').path,
         port: 0,
         token: 'tok',

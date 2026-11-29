@@ -24,6 +24,19 @@ sealed class HostSlot<T extends Object> {
 
   /// 接没接。
   bool get isProvided => this is HostProvided<T>;
+
+  /// 接了就换成 [convert] 给的槽位，没接的原因原样带过去（宿主用工厂槽位拼出实例槽位时用）。
+  HostSlot<R> flatMap<R extends Object>(
+    HostSlot<R> Function(T value) convert,
+  ) => switch (this) {
+    HostProvided<T>(:final T value) => convert(value),
+    HostNotApplicable<T>(:final String reason) => HostNotApplicable<R>(reason),
+    HostNotYetWired<T>(:final String tracking) => HostNotYetWired<R>(tracking),
+  };
+
+  /// 接了就换成 [convert] 的结果，没接的原因原样带过去。
+  HostSlot<R> map<R extends Object>(R Function(T value) convert) =>
+      flatMap<R>((T value) => HostProvided<R>(convert(value)));
 }
 
 /// 已接。

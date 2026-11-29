@@ -12,7 +12,6 @@ import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/game_identity_index.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 
 /// 互联标签同步：小说 / 漫画（epub）、字幕书、视频、合集、游戏的标签在两端保持一致
@@ -682,15 +681,14 @@ void main() {
         await seedVideo(db, 'v');
       }
       const String token = 'tags-token';
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_tags_srv').path,
         port: 0,
         token: token,
         allowLan: false,
         libraryService: LocalLibraryHostService(
-          db: hostDb,
+          database: () => hostDb,
           dictionaryResourceRoot: Directory.systemTemp,
-          packages: SyncAssetPackageService(db: hostDb),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         ),

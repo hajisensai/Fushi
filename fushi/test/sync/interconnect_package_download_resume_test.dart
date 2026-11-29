@@ -123,7 +123,7 @@ void main() {
       final List<int> payload = _payload(5000);
       final _PkgService lib = _PkgService(payload);
       const String token = 'tok';
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: dir.path,
         port: 0,
         token: token,

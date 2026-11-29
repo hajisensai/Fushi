@@ -225,7 +225,7 @@ void main() {
       probe = File('${dir.path}/probe');
       await probe.writeAsBytes(<int>[1]);
       token = FushiSyncServer.generateToken();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

@@ -76,7 +76,7 @@ void main() {
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('srs_change_feed_host_');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token = FushiSyncServer.generateToken(),

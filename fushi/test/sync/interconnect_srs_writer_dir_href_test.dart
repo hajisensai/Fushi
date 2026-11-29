@@ -50,13 +50,14 @@ void main() {
 
     setUp(() async {
       dataDir = Directory.systemTemp.createTempSync('fushi_srs_href_srv');
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: dataDir.path,
         port: 0,
         token: token,
         allowLan: false,
+
+        hostId: 'srs-href-host',
       );
-      server.hostId = 'srs-href-host';
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
       db = FushiDatabase.forTesting(

@@ -39,17 +39,17 @@ void main() {
 
   Future<void> startServer({bool approve = true}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_rl_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => approve)
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => true);
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => approve),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => true),
+    );
   }
 
   tearDown(() async {
@@ -223,17 +223,17 @@ void main() {
 
   test('PIN-free sessions are never rate limited', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_rl_free_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => false);
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => true),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => false),
+    );
     for (int i = 0; i < 10; i++) {
       final Map<String, dynamic> start = await startSession('cn-free-$i');
       final ({int statusCode, String body}) r = await post(

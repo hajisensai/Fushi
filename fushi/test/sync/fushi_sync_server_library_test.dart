@@ -227,7 +227,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_srv').path,
       port: 0,
       token: token,
@@ -417,7 +417,7 @@ void main() {
   });
 
   test('library endpoints 404 when no service injected', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync().path,
       port: 0,
       token: token,

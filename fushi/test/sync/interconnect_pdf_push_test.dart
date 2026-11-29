@@ -20,7 +20,6 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
 
@@ -120,9 +119,8 @@ void main() {
   Future<void> startHost({required bool acceptsPdf}) async {
     pdfImports = <(String, List<int>)>[];
     final LocalLibraryHostService libSvc = LocalLibraryHostService(
-      db: hostDb,
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       importBookFromFile: (File f) async {
@@ -148,7 +146,7 @@ void main() {
             }
           : null,
     );
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

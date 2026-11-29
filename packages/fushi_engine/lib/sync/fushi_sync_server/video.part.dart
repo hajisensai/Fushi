@@ -487,7 +487,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           return jsonResponse(<String, dynamic>{
             'positionMs': p.positionMs,
             'positionUpdatedAtMs': p.updatedAtMs,
-          }).change(headers: _liveWriteHeaders(svc));
+          }).change(headers: _liveWriteHeaders());
         case 'PUT':
           final String body = await readBoundedBodyString(request);
           Map<String, dynamic> json;
@@ -500,8 +500,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
           final int updatedAtMs =
               (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0;
           // BUG-4431：回执 + 可选前置条件（见书进度 PUT 同段注释）。
-          final Object liveHost = svc;
-          if (liveHost is! LivePositionWriteHost) {
+          final LivePositionWriteHost? liveHost = _livePositionWrite;
+          if (liveHost == null) {
             await svc.putVideoPosition(
               positionId,
               posMs,

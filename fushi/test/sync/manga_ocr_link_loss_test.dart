@@ -129,7 +129,7 @@ void main() {
       service: service,
       jobRoot: Directory(p.join(tmpRoot.path, 'jobs')),
     );
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',

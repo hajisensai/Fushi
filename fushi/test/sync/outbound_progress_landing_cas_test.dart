@@ -14,7 +14,6 @@ import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
@@ -37,9 +36,8 @@ const int _pageCount = 200;
 
 LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
     LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: runExclusiveWithSync,
       runSyncStateExclusive: runExclusiveWithSyncStateApply,

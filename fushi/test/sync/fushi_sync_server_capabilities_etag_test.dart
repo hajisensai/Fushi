@@ -21,12 +21,14 @@ void main() {
 
   setUp(() async {
     tempDir = Directory.systemTemp.createTempSync('fushi_caps_etag_test');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
       allowLan: true,
-    )..pairedPeerTokensProvider = (() async => <String>{peerToken});
+
+      pairedPeerTokensProvider: (() async => <String>{peerToken}),
+    );
     await server.start();
   });
 

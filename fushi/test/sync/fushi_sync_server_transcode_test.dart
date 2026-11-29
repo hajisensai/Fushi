@@ -142,7 +142,7 @@ void main() {
       setTranscodeAvailableForTesting(false);
     }
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_tc_srv').path,
       port: 0,
       token: token,

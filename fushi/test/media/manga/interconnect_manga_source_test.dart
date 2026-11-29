@@ -240,7 +240,7 @@ void main() {
 
   setUp(() async {
     host = _MangaHost(pageBytes);
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_mangasrc').path,
       port: 0,
       token: token,
@@ -534,7 +534,7 @@ void main() {
     late InterconnectSyncBackend legacyBackend;
 
     setUp(() async {
-      legacy = FushiSyncServer(
+      legacy = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_legacy').path,
         port: 0,
         token: token,

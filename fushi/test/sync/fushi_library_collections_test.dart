@@ -11,7 +11,6 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show syncChannelScopeOf;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -34,9 +33,8 @@ void main() {
   }
 
   LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );
@@ -116,9 +114,8 @@ void main() {
       int wideLockCalls = 0;
       int narrowLockCalls = 0;
       final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) {
           wideLockCalls++;
@@ -433,7 +430,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_coll_srv').path,
         port: 0,
         token: token,
@@ -791,13 +788,12 @@ void main() {
     setUp(() async {
       hostDb = memDb();
       hostSvc = _CountingCollectionsHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_steady')
             .path,
@@ -931,7 +927,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_published')
             .path,
@@ -1119,9 +1115,8 @@ void main() {
 /// 记录 host 收到几次合集清单 POST（[mergeCollectionManifest]）。
 class _CountingCollectionsHostService extends LocalLibraryHostService {
   _CountingCollectionsHostService({
-    required super.db,
+    required super.database,
     required super.dictionaryResourceRoot,
-    required super.packages,
     required super.refreshDictionaryCache,
     required super.runExclusive,
   });

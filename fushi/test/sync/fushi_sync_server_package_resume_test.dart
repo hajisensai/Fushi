@@ -56,7 +56,7 @@ void main() {
 
     setUp(() async {
       lib = _PkgService();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('pkg_srv').path,
         port: 0,
         token: token,
@@ -184,7 +184,7 @@ void main() {
   group('老 host 缺合集端点可见性（BUG-938 次因）', () {
     test('_syncCollectionsLive 不再静默跳过，错误可见', () async {
       // 老 host 模拟：不挂 libraryService → /api/library/collections 404。
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('old_host').path,
         port: 0,
         token: token,

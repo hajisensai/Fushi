@@ -45,25 +45,25 @@ void main() {
         );
     fingerprint = FushiTlsIdentityStore.fingerprintOf(cert.certificatePem);
     peerTokens = <String>{};
-    server =
-        FushiSyncServer(
-            syncDataDir: dataDir.path,
-            port: 0,
-            token: kSharedToken,
-            allowLan: true,
-            deviceName: kHostName,
-            securityContext: SecurityContext()
-              ..useCertificateChainBytes(cert.certificatePem.codeUnits)
-              ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits),
-            hostFingerprint: fingerprint,
-          )
-          ..hostId = kHostId
-          ..onPairRequest = ((FushiPairRequest r) async => true)
-          ..lanRequiresPinProvider = (() async => false)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            peerTokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => peerTokens);
+    server = FushiSyncServer.partial(
+      syncDataDir: dataDir.path,
+      port: 0,
+      token: kSharedToken,
+      allowLan: true,
+      deviceName: kHostName,
+      securityContext: SecurityContext()
+        ..useCertificateChainBytes(cert.certificatePem.codeUnits)
+        ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits),
+      hostFingerprint: fingerprint,
+
+      hostId: kHostId,
+      onPairRequest: ((FushiPairRequest r) async => true),
+      lanRequiresPinProvider: (() async => false),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        peerTokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => peerTokens),
+    );
     await server.start();
     baseUrl = 'https://127.0.0.1:${server.port}';
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));

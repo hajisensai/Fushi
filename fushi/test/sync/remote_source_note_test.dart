@@ -267,7 +267,7 @@ void main() {
         'fushi_source_test_',
       );
       final _Service service = _Service();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: dir.path,
         port: 0,
         token: 'token',

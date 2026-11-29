@@ -190,7 +190,7 @@ void main() {
       setFfmpegBackendForTesting(_FixedDurationBackend());
       // 测试里没有可 exec 的 ffmpeg，能力位要显式打开才会签发转码 token。
       setTranscodeAvailableForTesting(true);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_hls_ext_srv')
             .path,

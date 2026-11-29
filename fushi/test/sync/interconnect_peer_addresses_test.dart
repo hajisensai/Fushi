@@ -947,19 +947,20 @@ void main() {
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
       server =
-          FushiSyncServer(
+          FushiSyncServer.partial(
               syncDataDir: dir.path,
               port: 0,
               token: 'shared-token',
               allowLan: true,
               securityContext: ctx,
               hostFingerprint: tls ? fingerprint : null,
+
+              hostId: 'HOST-1',
+              publicUrlsProvider: (() async => <String>[
+                'https://home.example',
+                'http://plain.example',
+              ]),
             )
-            ..hostId = 'HOST-1'
-            ..publicUrlsProvider = (() async => <String>[
-              'https://home.example',
-              'http://plain.example',
-            ])
             ..interfaceLister = (() async => <NetworkInterface>[
               _FakeNic('Ethernet', <InternetAddress>[
                 InternetAddress('192.168.77.5'),

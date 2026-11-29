@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -21,8 +22,10 @@ void main() {
       navigatorKey: navKey,
       database: () => throw UnimplementedError('db not used in this test'),
       syncDataDir: () => '.',
-      remoteLookupServiceFactory: () =>
-          throw UnimplementedError('lookup not used in this test'),
+      services: AppHostServices.partial(
+        remoteLookupServiceFactory: () =>
+            throw UnimplementedError('lookup not used in this test'),
+      ),
     );
   }
 

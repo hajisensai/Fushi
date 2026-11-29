@@ -70,7 +70,7 @@ void main() {
           sanIpAddresses: <String>['127.0.0.1'],
         );
     fingerprint = FushiTlsIdentityStore.fingerprintOf(generated.certificatePem);
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: _sharedToken,
@@ -80,7 +80,9 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(generated.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(generated.privateKeyPem)),
       hostFingerprint: fingerprint,
-    )..pairedPeerTokensProvider = (() async => <String>{_peerToken});
+
+      pairedPeerTokensProvider: (() async => <String>{_peerToken}),
+    );
     await server.start();
   });
 

@@ -29,18 +29,18 @@ void main() {
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('fushi_request_origin_');
     approvals = <FushiPairRequest>[];
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvals.add(r);
-            return true;
-          })
-          ..lanRequiresPinProvider = (() async => false);
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+
+      onPairRequest: ((FushiPairRequest r) async {
+        approvals.add(r);
+        return true;
+      }),
+      lanRequiresPinProvider: (() async => false),
+    );
   });
 
   tearDown(() async {

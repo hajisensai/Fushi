@@ -361,7 +361,7 @@ void main() {
   test('现版本 host 只是没接这些实现（能力位为 false）：不叫用户升级', () async {
     final Directory work = Directory.systemTemp.createTempSync('peer_gap_');
     addTearDown(() => work.deleteSync(recursive: true));
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: 'tok',

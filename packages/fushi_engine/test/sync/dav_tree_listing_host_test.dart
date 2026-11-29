@@ -47,7 +47,7 @@ void main() {
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('dav_tree_host_');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token = FushiSyncServer.generateToken(),

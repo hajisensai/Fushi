@@ -409,7 +409,7 @@ void main() {
     ffmpeg = _EmbeddedSubtitleFfmpegBackend();
     setFfmpegBackendForTesting(ffmpeg);
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_srv').path,
       port: 0,
       token: token,
@@ -583,7 +583,7 @@ void main() {
     test('实现的 host：能力位 true，discTitle 透传；与 episode 同给 → 400', () async {
       final _DiscTitleAudioLibraryService disc =
           _DiscTitleAudioLibraryService();
-      final FushiSyncServer discServer = FushiSyncServer(
+      final FushiSyncServer discServer = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_disc').path,
         port: 0,
         token: token,
@@ -1007,7 +1007,7 @@ void main() {
   // ── no service injected ───────────────────────────────────────────────────────
 
   test('无 service 注入时视频端点返回 404', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_bare').path,
       port: 0,
       token: token,
@@ -1280,7 +1280,7 @@ void main() {
     test(
       '老 host（无 VideoPlaybackSyncHost 能力）→ 404（client best-effort 降级）',
       () async {
-        final FushiSyncServer legacy = FushiSyncServer(
+        final FushiSyncServer legacy = FushiSyncServer.partial(
           syncDataDir: Directory.systemTemp
               .createTempSync('hbk_vid_nodelay')
               .path,

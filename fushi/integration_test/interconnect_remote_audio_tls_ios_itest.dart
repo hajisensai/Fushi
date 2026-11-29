@@ -60,7 +60,7 @@ void main() {
             final SecurityContext context = SecurityContext()
               ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
               ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-            server = FushiSyncServer(
+            server = FushiSyncServer.partial(
               syncDataDir: hostRoot.path,
               port: 0,
               token: _token,

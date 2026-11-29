@@ -52,7 +52,7 @@ void main() {
   Future<(FushiSyncServer, String)> startHost(
     VideoAcquisitionAssistantHost? host,
   ) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',
@@ -77,16 +77,16 @@ void main() {
     VideoAcquisitionAssistantHost host,
   ) async {
     final Set<String> peerTokens = <String>{_peerToken};
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: p.join(tmp.path, 'sync-grouped'),
-            port: 0,
-            token: 'shared-other',
-            assistant: host,
-            deviceName: 'PC',
-          )
-          ..hostId = _groupedHostId
-          ..pairedPeerTokensProvider = () async => Set<String>.of(peerTokens);
+    final FushiSyncServer server = FushiSyncServer.partial(
+      syncDataDir: p.join(tmp.path, 'sync-grouped'),
+      port: 0,
+      token: 'shared-other',
+      assistant: host,
+      deviceName: 'PC',
+
+      hostId: _groupedHostId,
+      pairedPeerTokensProvider: () async => Set<String>.of(peerTokens),
+    );
     await server.start();
     addTearDown(server.stop);
     return (server, peerTokens);

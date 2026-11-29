@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -27,8 +28,10 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => Directory.systemTemp.path,
-        remoteLookupServiceFactory: () =>
-            throw StateError('must not build the server while disabled'),
+        services: AppHostServices.partial(
+          remoteLookupServiceFactory: () =>
+              throw StateError('must not build the server while disabled'),
+        ),
       );
 
       expect(controller.isRunning, isFalse);
@@ -67,9 +70,12 @@ void main() {
         reason: 'AppModel 必须构造并注入 LocalLibraryHostService',
       );
       expect(
-        src.contains('libraryServiceFactory'),
+        src.contains(
+          'libraryFactory: HostProvided<LibraryHostModules Function()>(',
+        ),
         isTrue,
-        reason: 'AppModel 必须把 libraryServiceFactory 传给 controller',
+        reason:
+            'AppModel 必须把库服务的模块表交给 controller（AppHostServices.libraryFactory）',
       );
     });
 
@@ -78,10 +84,7 @@ void main() {
       final String src = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int factory = src.indexOf(
-        'libraryServiceFactory: () => '
-        'LocalLibraryHostService(',
-      );
+      final int factory = src.indexOf('() => LocalLibraryHostService(');
       expect(factory, greaterThanOrEqualTo(0));
       final int removeLocalAudio = src.indexOf(
         'removeLocalAudioEntry:',

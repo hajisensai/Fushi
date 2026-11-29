@@ -79,7 +79,7 @@ Future<void> main() async {
     FushiListenScope scope, {
     SecurityContext? securityContext,
   }) async {
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'listen-scope-token',
@@ -175,7 +175,7 @@ Future<void> main() async {
   });
 
   test('不给 listenScope 时由 allowLan 推出', () async {
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'listen-scope-token',

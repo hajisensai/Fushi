@@ -16,7 +16,6 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 /// 假网络盘路径标记（跨平台：只看路径里有没有这一段）。
@@ -133,10 +132,9 @@ void main() {
   });
 
   LocalLibraryHostService makeService() => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',

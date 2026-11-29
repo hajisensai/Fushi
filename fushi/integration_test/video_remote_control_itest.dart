@@ -253,15 +253,16 @@ void main() {
           );
         }
 
-        server = FushiSyncServer(
+        server = FushiSyncServer.partial(
           syncDataDir: temp.path,
           port: 0,
           token: 'legacy-not-used',
           allowLan: _phoneHoldSeconds > 0,
           remoteLookupService: appModel.createRemoteLookupService(),
           videoRemoteService: recording,
+
+          pairedPeerTokensProvider: () async => <String>{_peerToken},
         );
-        server.pairedPeerTokensProvider = () async => <String>{_peerToken};
         await server.start();
         int requestSerial = 0;
         Map<String, dynamic> state = <String, dynamic>{};

@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// TODO-1165：远端书/视频清单条目按 tag name 跨设备传递标签。
@@ -19,9 +18,8 @@ void main() {
   }
 
   LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );

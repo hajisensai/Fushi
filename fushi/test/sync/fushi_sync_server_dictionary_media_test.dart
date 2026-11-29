@@ -26,7 +26,7 @@ void main() {
 
   setUp(() async {
     providerCalls.clear();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_media_srv').path,
       port: 0,
       token: token,
@@ -257,7 +257,7 @@ void main() {
   });
 
   test('media endpoint returns 404 when no provider injected', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_media_bare').path,
       port: 0,
       token: token,

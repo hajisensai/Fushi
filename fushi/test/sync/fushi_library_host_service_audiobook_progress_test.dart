@@ -4,16 +4,14 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// host-apply 测试（BUG-471）：互联有声书进度 live 端点必须真读写 host 自己的
 /// `audiobook_pos_<bookKey>` + `audiobook_pos_at_<bookKey>` prefs（修复根因：互联
 /// 角色非对称，host 从不回灌自己的有声书位置 pref）。与视频 position host-apply 对称。
 LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );

@@ -65,7 +65,7 @@ class _Rig {
       'ic_tree_listing_',
     );
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

@@ -145,7 +145,7 @@ void main() {
 
     setUp(() async {
       lib = _AudiobookHost(4 * 1024 * 1024);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('ab_srv').path,
         port: 0,
         token: token,

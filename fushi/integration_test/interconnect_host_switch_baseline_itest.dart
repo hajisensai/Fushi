@@ -319,7 +319,7 @@ class _Host {
       videoId,
     );
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: dataDir.path,
       port: 0,
       token: token,

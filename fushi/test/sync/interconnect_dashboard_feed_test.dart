@@ -9,7 +9,6 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/dashboard_remote_merge.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -34,9 +33,8 @@ LocalLibraryHostService _makeService({
   final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
     ..createSync(recursive: true);
   return LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: dictRoot,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',
@@ -158,7 +156,7 @@ void main() {
         mediaKey: 'video/s01e01',
         durationMs: 1200000,
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: token,
@@ -192,7 +190,7 @@ void main() {
     });
 
     test('老 host 无端点 → client listRemoteActivity 降级空表', () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_act_old').path,
         port: 0,
         token: token,

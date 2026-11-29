@@ -57,6 +57,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart'
     show SourceLibraryRow;
+import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -174,6 +175,7 @@ Future<String?> _existingFilePathAsync(String? path) async {
 abstract class _LocalLibraryHostBase
     implements
         FushiLibraryHostService,
+        LibraryHostModuleSource,
         BookProgressBatchHost,
         MangaLibraryHost,
         MangaChapterProgressHost,
@@ -276,9 +278,8 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
         _LocalLibraryHostVideoMetadata,
         _LocalLibraryHostSyncState {
   LocalLibraryHostService({
-    required FushiDatabase db,
+    required FushiDatabase Function() database,
     required Directory dictionaryResourceRoot,
-    required SyncAssetPackageService packages,
     required Future<void> Function() refreshDictionaryCache,
     required Future<void> Function(Future<void> Function() body) runExclusive,
     Future<void> Function(Future<void> Function() body)? runSyncStateExclusive,
@@ -313,9 +314,9 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
     Future<VideoSourceScrapeTaskController?> Function()? scrapeController,
     OnlineMangaHostReader? onlineMangaReader,
     OnlineLibraryParticipant? onlineLibraryParticipant,
-  }) : _db = db,
+  }) : _database = database,
        _dictionaryResourceRoot = dictionaryResourceRoot,
-       _packages = packages,
+       _packages = SyncAssetPackageService.live(database),
        _refreshDictionaryCache = refreshDictionaryCache,
        _runExclusive = runExclusive,
        _runSyncStateExclusive = runSyncStateExclusive ?? runExclusive,
@@ -342,13 +343,16 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
        _scrapeController = scrapeController,
        _onlineMangaReader = onlineMangaReader,
        _onlineLibrary = OnlineLibraryHostEndpoint(
-         db: db,
+         database: database,
          runExclusive: runSyncStateExclusive ?? runExclusive,
          participant: onlineLibraryParticipant,
        );
 
+  /// 每个请求现取连接，不在构造时绑死：互联 host 起来之后库会换代（切档案 / 恢复备份 / 迁移数据
+  /// 目录），绑死的那条连接此后要么已关、要么是旧库。资产包服务与在线书架信箱取的是同一个口。
+  final FushiDatabase Function() _database;
   @override
-  final FushiDatabase _db;
+  FushiDatabase get _db => _database();
   @override
   final Directory _dictionaryResourceRoot;
   @override
@@ -403,14 +407,51 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
 
   /// PDF 书导入回调（反馈 Jq1_ujHa4t；可选）。[importBook] 嗅探到 PDF 原件时调用，
   /// `title` = 推送方 URL 里的书名（host 端 bookKey 由它派生，与 EPUB / 漫画同口径）。
-  /// null = 本 host 没有 PDF 引擎（无头服务端）：[acceptsPdfBooks] 为 false，能力位
+  /// null = 本 host 没有 PDF 引擎（无头服务端）：[modules] 不给 `pdfBooks` 模块，能力位
   /// 据此不对外宣称，推来的 PDF 如实抛 [UnsupportedError]。
   @override
   final Future<String?> Function(File pdfFile, String title)?
   _importPdfBookFromFile;
 
+  /// 本服务的功能模块表：服务器只读它，不对本对象做类型探测（[LibraryHostModules]）。装配期依赖不齐的
+  /// 模块不给——目前是 PDF 书导入（要 PDF 引擎）。
   @override
-  bool get acceptsPdfBooks => _importPdfBookFromFile != null;
+  late final LibraryHostModules modules = LibraryHostModules(
+    library: this,
+    bookProgressBatch: HostProvided<BookProgressBatchHost>(this),
+    manga: HostProvided<MangaLibraryHost>(this),
+    mangaChapterProgress: HostProvided<MangaChapterProgressHost>(this),
+    livePositionWrite: HostProvided<LivePositionWriteHost>(this),
+    pdfBooks: _importPdfBookFromFile == null
+        ? const HostNotApplicable<PdfBookImportHost>(
+            '这台 host 没有 PDF 引擎（量页数 / 渲染封面），收不下推来的 PDF 书',
+          )
+        : HostProvided<PdfBookImportHost>(this),
+    tombstones: HostProvided<DeletionTombstoneHost>(this),
+    peerPushDeletionGate: HostProvided<PeerPushDeletionGate>(this),
+    videoDeletion: HostProvided<VideoDeletionHost>(this),
+    videoPlaybackSync: HostProvided<VideoPlaybackSyncHost>(this),
+    videoDanmakuKey: HostProvided<VideoDanmakuKeyHost>(this),
+    discShare: HostProvided<VideoDiscShareHost>(this),
+    videoClipExport: HostProvided<VideoClipExportHost>(this),
+    videoDiscTitleAudio: HostProvided<VideoDiscTitleAudioHost>(this),
+    audiobookDelay: HostProvided<AudiobookDelayHost>(this),
+    audiobookSubtitles: HostProvided<AudiobookSubtitleHost>(this),
+    audiobookContentRevision: HostProvided<AudiobookContentRevisionHost>(this),
+    videoSubtitleDefault: HostProvided<VideoSubtitleDefaultHost>(this),
+    videoSubtitleClear: HostProvided<VideoSubtitleClearHost>(this),
+    videoSidecarSubtitles: HostProvided<VideoSidecarSubtitleListHost>(this),
+    videoSidecarAudio: HostProvided<VideoSidecarAudioListHost>(this),
+    serviceConfig: HostProvided<InterconnectServiceConfigHost>(this),
+    profile: HostProvided<InterconnectProfileHost>(this),
+    videoMetadata: HostProvided<VideoMetadataHost>(this),
+    videoMetadataOrdering: HostProvided<VideoMetadataOrderingHost>(this),
+    tags: HostProvided<TagSyncHost>(this),
+    mediaLinks: HostProvided<MediaLinkSyncHost>(this),
+    manifestBodies: HostProvided<HostManifestBodyHost>(this),
+    streamVideos: HostProvided<StreamVideoSyncHost>(this),
+    onlineItems: HostProvided<OnlineLibrarySyncHost>(this),
+  );
 
   /// 书籍磁盘清理回调（可选；null 时只执行 DB 删除，跳过 AudiobookStorage/SrtBook 清理）。
   /// 删行成功后才调；`pairedSrtUid` 是删行前取到的配对字幕书 uid（没有为 null）。

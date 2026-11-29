@@ -115,19 +115,19 @@ void main() {
         'fushi_peer_name_guard_test',
       );
       registrations = <FushiPairedPeerRegistration>[];
-      server =
-          FushiSyncServer(
-              syncDataDir: tempDir.path,
-              port: 0,
-              token: 'shared-token',
-              allowLan: true,
-            )
-            ..onPairRequest = ((FushiPairRequest _) async => true)
-            ..lanRequiresPinProvider = (() async => false)
-            ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-              registrations.add(reg);
-            })
-            ..pairedPeerTokensProvider = (() async => const <String>{});
+      server = FushiSyncServer.partial(
+        syncDataDir: tempDir.path,
+        port: 0,
+        token: 'shared-token',
+        allowLan: true,
+
+        onPairRequest: ((FushiPairRequest _) async => true),
+        lanRequiresPinProvider: (() async => false),
+        onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+          registrations.add(reg);
+        }),
+        pairedPeerTokensProvider: (() async => const <String>{}),
+      );
       await server.start();
     }
 

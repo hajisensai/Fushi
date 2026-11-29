@@ -275,7 +275,7 @@ void main() {
     bool wireManager = true,
     MangaOcrHostJobManager? manager,
   }) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',
@@ -387,7 +387,7 @@ void main() {
     'probe prefers a models-ready host over an earlier not-ready one',
     () async {
       Future<FushiSyncServer> spawn(bool ready) async {
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = FushiSyncServer.partial(
           syncDataDir: Directory(p.join(tmpRoot.path, 'sync_$ready')).path,
           port: 0,
           token: 'tok',

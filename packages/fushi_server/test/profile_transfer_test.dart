@@ -48,14 +48,16 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(id.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
     }
-    final FushiSyncServer started = FushiSyncServer(
+    final FushiSyncServer started = FushiSyncServer.partial(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'host-token',
       allowLan: false,
       libraryService: host.buildLibraryService(),
       securityContext: ctx,
-    )..pairedPeerTokensProvider = (() async => <String>{peerToken});
+
+      pairedPeerTokensProvider: (() async => <String>{peerToken}),
+    );
     await started.start();
     server = started;
   }

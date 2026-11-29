@@ -30,7 +30,6 @@ import 'package:fushi/src/sync/remote_disc_share.dart'
     show RemoteDiscTitleAudioUnsupported;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -56,9 +55,8 @@ LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
 }) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
   videoSubtitleExplicitLanguage: () => 'ja',
@@ -368,7 +366,7 @@ void main() {
       vidDir = Directory(p.join(work.path, 'vids'))
         ..createSync(recursive: true);
       await _seedVideo(hostDb, vidDir);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

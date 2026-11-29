@@ -86,16 +86,16 @@ void main() {
         ..writeAsBytesSync(e.value);
     }
     peerTable = <String, String>{'device-p': peerToken};
-    server =
-        FushiSyncServer(
-            syncDataDir: p.join(temp.path, 'sync'),
-            port: 0,
-            token: sharedToken,
-            libraryService: _Library(video: video, discRoot: disc.path),
-            remoteLookupService: _AudioLookup(),
-          )
-          ..pairedPeerCredentialsProvider = (() async =>
-              Map<String, String>.of(peerTable));
+    server = FushiSyncServer.partial(
+      syncDataDir: p.join(temp.path, 'sync'),
+      port: 0,
+      token: sharedToken,
+      libraryService: _Library(video: video, discRoot: disc.path),
+      remoteLookupService: _AudioLookup(),
+
+      pairedPeerCredentialsProvider: (() async =>
+          Map<String, String>.of(peerTable)),
+    );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
   });

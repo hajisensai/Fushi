@@ -27,7 +27,7 @@ void main() {
       await Directory('${tempDir.path}/sync-data').create(recursive: true);
 
       final String token = FushiSyncServer.generateToken();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0, // ephemeral
         token: token,

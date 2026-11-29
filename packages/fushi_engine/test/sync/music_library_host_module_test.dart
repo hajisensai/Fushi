@@ -191,7 +191,7 @@ void main() {
     mvId = (await db.listMusicVideos(
       't1',
     )).firstWhere((MusicVideoRow r) => r.kind == MusicVideoKind.local).id;
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -550,7 +550,7 @@ void main() {
   });
 
   test('没接音乐库：能力位无 music，路由 404', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = FushiSyncServer.partial(
       syncDataDir: '${tmp.path}/bare',
       port: 0,
       token: _token,
@@ -572,7 +572,7 @@ void main() {
 
   test('MV 远程匹配 / 候选 / 绑定 / 解绑（design-imusic-q9）', () async {
     final _FakeMatcher matcher = _FakeMatcher(db);
-    final FushiSyncServer withMatcher = FushiSyncServer(
+    final FushiSyncServer withMatcher = FushiSyncServer.partial(
       syncDataDir: '${tmp.path}/q9',
       port: 0,
       token: _token,
@@ -765,7 +765,7 @@ void main() {
               File(wavPath).writeAsBytesSync(<int>[1, 2, 3]);
             },
       );
-      full = FushiSyncServer(
+      full = FushiSyncServer.partial(
         syncDataDir: tmp.path,
         port: 0,
         token: _token,

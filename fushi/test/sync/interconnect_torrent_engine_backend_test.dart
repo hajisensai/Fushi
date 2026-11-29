@@ -284,18 +284,19 @@ String _infoHashOf(Uint8List torrent) {
 }
 
 FushiSyncServer buildServer(HostTorrentEngine engine, String syncDir) =>
-    FushiSyncServer(
-        syncDataDir: syncDir,
-        port: 0,
-        token: _sharedToken,
-        torrentEngine: engine,
-        deviceName: 'VM',
-      )
-      ..hostId = _hostId
-      ..pairedPeerCredentialsProvider = (() async => <String, String>{
+    FushiSyncServer.partial(
+      syncDataDir: syncDir,
+      port: 0,
+      token: _sharedToken,
+      torrentEngine: engine,
+      deviceName: 'VM',
+
+      hostId: _hostId,
+      pairedPeerCredentialsProvider: (() async => <String, String>{
         'pc-device': _peerToken,
         'phone-device': _otherPeerToken,
-      });
+      }),
+    );
 
 void main() {
   late Directory tmp;

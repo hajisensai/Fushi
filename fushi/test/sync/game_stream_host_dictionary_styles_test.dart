@@ -382,7 +382,7 @@ void main() {
     late FushiSyncServer server;
 
     setUp(() async {
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_gs_styles').path,
         port: 0,
         token: token,

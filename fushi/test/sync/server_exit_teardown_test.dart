@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -18,9 +19,11 @@ FushiSyncServerController _controller(FushiDatabase db) =>
       navigatorKey: GlobalKey<NavigatorState>(),
       database: () => db,
       syncDataDir: () => Directory.systemTemp.path,
-      // Never built in these tests: shutdown runs with no server started.
-      remoteLookupServiceFactory: () =>
-          throw StateError('must not build the server in teardown tests'),
+      services: AppHostServices.partial(
+        // Never built in these tests: shutdown runs with no server started.
+        remoteLookupServiceFactory: () =>
+            throw StateError('must not build the server in teardown tests'),
+      ),
     );
 
 /// TODO-036: at process exit on Windows, Bonsoir's mDNS events are posted onto

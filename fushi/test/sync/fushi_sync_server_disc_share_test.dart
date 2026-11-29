@@ -63,7 +63,7 @@ void main() {
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(e.value);
     }
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory(p.join(temp.path, 'sync')).path,
       port: 0,
       token: token,

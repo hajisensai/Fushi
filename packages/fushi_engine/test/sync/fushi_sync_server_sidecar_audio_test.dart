@@ -20,7 +20,6 @@ import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -32,9 +31,8 @@ LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
 }) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );
@@ -199,7 +197,7 @@ void main() {
       work = await Directory.systemTemp.createTemp('sidecar_audio_e2e_');
       hostDb = _memDb();
       await _seedMovie(hostDb, work);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,
@@ -324,7 +322,7 @@ void main() {
       final File video = File(p.join(work.path, 'Movie.mkv'))
         ..writeAsBytesSync(<int>[1, 2, 3]);
       File(p.join(work.path, 'Movie.jpn.mka')).writeAsStringSync('JPN');
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,

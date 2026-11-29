@@ -138,14 +138,15 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// 了那次删除。这里在导入前把关：推送方经 [kPeerPushPresentSinceHeader] 报来的本端
   /// 存在起始时刻晚于删除才放行（删后重新加入），早于或缺失（旧版 client）一律拒收。
   ///
-  /// host 未实现 [PeerPushDeletionGate]（测试 fake）→ 不把关，行为与旧版一致。
+  /// host 没装 [PeerPushDeletionGate] 模块（测试 fake）→ 不把关，行为与旧版一致。
   Future<bool> _peerPushVetoed(
     shelf.Request request, {
     required List<SyncTombstoneKind> kinds,
     required String itemKey,
   }) async {
-    final Object? svc = _libraryService;
-    if (svc is! PeerPushDeletionGate) return false;
+    final PeerPushDeletionGate? svc =
+        _libraryModules?.peerPushDeletionGate.valueOrNull;
+    if (svc == null) return false;
     final int? presentSinceAt = int.tryParse(
       _interconnectHeaderValue(request, kPeerPushPresentSinceHeader) ?? '',
     );
@@ -227,15 +228,18 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // bookKey 含 CJK：charset 必带（同 _handleLibraryAggregate）。
       headers: <String, String>{
         'Content-Type': 'application/json; charset=utf-8',
-        ..._liveWriteHeaders(svc),
+        ..._liveWriteHeaders(),
       },
     );
   }
 
-  /// 实现 [LivePositionWriteHost] 的 host 在 live 位置端点响应上加的能力宣告头
-  /// （BUG-4431）；没实现的 host 不加，client 据此走兼容层。
-  Map<String, String> _liveWriteHeaders(Object? svc) =>
-      svc is LivePositionWriteHost
+  /// live 位置写入的回执 / 前置条件模块（BUG-4431）；没装回 null。
+  LivePositionWriteHost? get _livePositionWrite =>
+      _libraryModules?.livePositionWrite.valueOrNull;
+
+  /// 装了 [LivePositionWriteHost] 模块的 host 在 live 位置端点响应上加的能力宣告头
+  /// （BUG-4431）；没装的 host 不加，client 据此走兼容层。
+  Map<String, String> _liveWriteHeaders() => _livePositionWrite != null
       ? const <String, String>{kLiveWriteHeader: '1'}
       : const <String, String>{};
 
@@ -313,7 +317,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             jsonEncode(progress.toJson()),
             headers: <String, String>{
               'Content-Type': 'application/json',
-              ..._liveWriteHeaders(svc),
+              ..._liveWriteHeaders(),
             },
           );
         case 'PUT':
@@ -329,8 +333,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           );
           // BUG-4431：实现 [LivePositionWriteHost] 的 host 回结果回执、接受可选前置
           // 条件（不符 → 409 不写）并宣告 [kLiveWriteHeader]；否则照旧 200 空体。
-          final Object liveHost = svc;
-          if (liveHost is! LivePositionWriteHost) {
+          final LivePositionWriteHost? liveHost = _livePositionWrite;
+          if (liveHost == null) {
             await svc.putBookProgress(progressBookKey, incoming);
             return shelf.Response(200);
           }
@@ -669,7 +673,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             }),
             headers: <String, String>{
               'Content-Type': 'application/json',
-              ..._liveWriteHeaders(svc),
+              ..._liveWriteHeaders(),
             },
           );
         case 'PUT':
@@ -684,8 +688,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           final int updatedAtMs =
               (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0;
           // BUG-4431：回执 + 可选前置条件（见书进度 PUT 同段注释）。
-          final Object liveHost = svc;
-          if (liveHost is! LivePositionWriteHost) {
+          final LivePositionWriteHost? liveHost = _livePositionWrite;
+          if (liveHost == null) {
             await svc.putAudiobookPosition(positionBookKey, posMs, updatedAtMs);
             return shelf.Response(200);
           }
@@ -831,10 +835,12 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       delete: () => svc.deleteAudiobook(bookKey),
       // 内容版本与清单的 `contentRevision` 同源：host 上换过音频 / 字幕（库根重扫、
       // 换字幕、对端推送）后，下一次普通下载就重新打包，不回 TTL 内的旧包。
-      contentVersion: svc is AudiobookContentRevisionHost
-          ? () => (svc as AudiobookContentRevisionHost)
-                .audiobookContentRevision(bookKey)
-          : null,
+      contentVersion:
+          switch (_libraryModules?.audiobookContentRevision.valueOrNull) {
+            final AudiobookContentRevisionHost revisions =>
+              () => revisions.audiobookContentRevision(bookKey),
+            null => null,
+          },
       // 有声书与 EPUB 共享 bookKey：删书（只立 `book` 墓碑）会连带删掉 host 上的有声书，
       // 推回来的有声书包会在 host 落成一条无书可绑的孤儿。纯字幕书身份是 uid，同一端点。
       vetoPush: () => _peerPushVetoed(

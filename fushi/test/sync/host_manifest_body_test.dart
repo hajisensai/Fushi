@@ -14,7 +14,6 @@ import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 
 /// BUG-5606：互联 host 的清单端点（合集 / 标签 / 作品图谱）在后台
@@ -34,9 +33,8 @@ void main() {
   }
 
   LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );
@@ -56,7 +54,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_mbody_srv').path,
         port: 0,
         token: token,

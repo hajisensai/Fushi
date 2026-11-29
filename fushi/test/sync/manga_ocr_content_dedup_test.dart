@@ -542,7 +542,7 @@ void main() {
           return _sha256File(path);
         },
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
         port: 0,
         token: 'tok',

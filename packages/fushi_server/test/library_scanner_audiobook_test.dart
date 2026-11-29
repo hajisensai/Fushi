@@ -568,10 +568,9 @@ void main() {
 
   test('清单的 contentRevision：没变的重扫不变；补分段、换字幕各变一次', () async {
     final LocalLibraryHostService host = LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
         ..createSync(),
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

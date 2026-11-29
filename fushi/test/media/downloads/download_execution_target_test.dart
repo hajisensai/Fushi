@@ -117,13 +117,15 @@ void main() {
       });
       tmp = Directory.systemTemp.createTempSync('fushi-dl-exec-');
       repo = SyncRepository(db);
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: 'host-token',
         downloads: _DownloadHost(),
         deviceName: 'PC',
-      )..hostId = 'H-exec';
+
+        hostId: 'H-exec',
+      );
       await server.start();
       addTearDown(server.stop);
       addTearDown(() {

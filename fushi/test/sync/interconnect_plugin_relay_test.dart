@@ -266,18 +266,18 @@ void main() {
           commonName: 'fushi-test',
           sanIpAddresses: <String>['127.0.0.1'],
         );
-    server =
-        FushiSyncServer(
-            syncDataDir: '${root.path}/sync',
-            port: 0,
-            token: 'shared-token',
-            allowLan: false,
-            securityContext: SecurityContext()
-              ..useCertificateChainBytes(utf8.encode(id.certificatePem))
-              ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem)),
-          )
-          ..pairedPeerTokensProvider = (() async => <String>{_peer, 'other'})
-          ..pluginRelayHost = host;
+    server = FushiSyncServer.partial(
+      syncDataDir: '${root.path}/sync',
+      port: 0,
+      token: 'shared-token',
+      allowLan: false,
+      securityContext: SecurityContext()
+        ..useCertificateChainBytes(utf8.encode(id.certificatePem))
+        ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem)),
+
+      pairedPeerTokensProvider: (() async => <String>{_peer, 'other'}),
+      pluginRelayHost: host,
+    );
     await server.start();
     transport = _ServerTransport(server.port);
     clientEnabled = true;

@@ -8,7 +8,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
@@ -38,7 +37,7 @@ void main() {
 
     setUp(() async {
       tempDir = Directory.systemTemp.createTempSync('hbk_profile_xfer');
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
@@ -88,7 +87,7 @@ void main() {
     });
 
     test('没装配配置搬运的 host：404 not_available，先于 HTTPS 那道门', () async {
-      final FushiSyncServer bare = FushiSyncServer(
+      final FushiSyncServer bare = FushiSyncServer.partial(
         syncDataDir: '${tempDir.path}/bare',
         port: 0,
         token: token,
@@ -144,9 +143,8 @@ void main() {
 
     LocalLibraryHostService buildHost({required bool wireProfileCallbacks}) {
       return LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: tempDir,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         isProfileTransferEnabled: wireProfileCallbacks
@@ -233,7 +231,7 @@ void main() {
         contains(
           compactCode(
             "InterconnectFeature<InterconnectProfileHost>('profileTransfer',"
-            '_libraryAs<InterconnectProfileHost>,'
+            '() => _m?.profile.valueOrNull,'
             'tlsRequired: true,)',
           ),
         ),

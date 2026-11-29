@@ -26,20 +26,19 @@ void main() {
 
   Future<void> startHost() async {
     dir = await Directory.systemTemp.createTemp('fushi_p2p_tunnel_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: dir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-          )
-          ..hostId = 'HOST-P2P'
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvalRemotes.add(r.remoteAddress);
-            return true;
-          })
-          ..lanRequiresPinProvider = (() async => false)
-          ..interfaceLister = (() async => <NetworkInterface>[]);
+    server = FushiSyncServer.partial(
+      syncDataDir: dir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+
+      hostId: 'HOST-P2P',
+      onPairRequest: ((FushiPairRequest r) async {
+        approvalRemotes.add(r.remoteAddress);
+        return true;
+      }),
+      lanRequiresPinProvider: (() async => false),
+    )..interfaceLister = (() async => <NetworkInterface>[]);
     await server.start();
   }
 

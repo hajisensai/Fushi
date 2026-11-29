@@ -307,7 +307,7 @@ void main() {
     bool full = false,
     List<InterconnectHostModule> modules = const <InterconnectHostModule>[],
   }) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -441,7 +441,7 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => FushiSyncServer(
+        () => FushiSyncServer.partial(
           syncDataDir: tmp.path,
           port: 0,
           token: _token,
@@ -1957,7 +1957,7 @@ void main() {
     // 从真实服务器的端点表派生。免 Basic 的面（票据门 / 匿名门）、更严的门（已配对设备 / 我的设备）、
     // 路由属于哪个功能（`@功能名`，`+tls` = 只在 HTTPS 上提供）都在这里：放宽、收紧、多开一个面、把一条
     // 路由从功能上摘下来（它就没有了「没装 → 404」）都会让它变红，改之前先确认是有意的。
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -2052,7 +2052,7 @@ void main() {
   });
 
   test('守卫：游戏串流的路径只登记在 GameStreamEndpoint，端点表与服务分发都从它派生', () {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,

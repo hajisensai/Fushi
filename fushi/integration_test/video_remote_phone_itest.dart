@@ -51,16 +51,15 @@ void main() {
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: temp.path,
       port: 0,
       token: 'legacy-unused',
       videoRemoteService: recording,
       remoteLookupService: dictionary,
+
+      pairedPeerTokensProvider: () async => <String>{'phone-fixture-token'},
     );
-    server.pairedPeerTokensProvider = () async => <String>{
-      'phone-fixture-token',
-    };
     await tester.runAsync(() async {
       await server.start();
       await repository.setFushiClientUrls(<FushiClientUrl>[

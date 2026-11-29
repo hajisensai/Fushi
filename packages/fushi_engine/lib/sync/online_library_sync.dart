@@ -259,13 +259,15 @@ class OnlineLibraryMailbox {
 /// [runExclusive] 是同步状态锁（与 client 侧并入本机时同一把）。
 class OnlineLibraryHostEndpoint implements OnlineLibrarySyncHost {
   OnlineLibraryHostEndpoint({
-    required FushiDatabase db,
+    required FushiDatabase Function() database,
     required Future<void> Function(Future<void> Function() body) runExclusive,
     this.participant,
-  }) : _mailbox = OnlineLibraryMailbox(db),
+  }) : _database = database,
        _runExclusive = runExclusive;
 
-  final OnlineLibraryMailbox _mailbox;
+  /// 每个请求现取连接：host 起来之后库换代（切档案 / 恢复备份），信箱读写的仍是当前那条。
+  final FushiDatabase Function() _database;
+  OnlineLibraryMailbox get _mailbox => OnlineLibraryMailbox(_database());
   final Future<void> Function(Future<void> Function() body) _runExclusive;
 
   /// app 当 host 时的本机参与方；null = 只当信箱（无头服务端）。

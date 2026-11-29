@@ -53,17 +53,17 @@ void main() {
   Future<void> startServer({bool wireUpdater = true}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_host_update_test');
     updater = _FakeUpdater();
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-          )
-          ..pairedPeerTokensProvider = (() async => <String>{
-            peerToken,
-            otherPeerToken,
-          });
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+
+      pairedPeerTokensProvider: (() async => <String>{
+        peerToken,
+        otherPeerToken,
+      }),
+    );
     if (wireUpdater) server.hostSelfUpdater = updater;
     await server.start();
   }

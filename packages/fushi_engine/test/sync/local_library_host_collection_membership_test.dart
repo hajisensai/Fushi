@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:test/test.dart';
 
 /// 互联 host 清单（listBooks / listVideos）的主合集归属：host 改用收窄到本机条目的
@@ -57,9 +56,8 @@ void main() {
       ),
     );
     svc = LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: root,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

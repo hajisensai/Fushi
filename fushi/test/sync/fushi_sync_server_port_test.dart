@@ -75,7 +75,7 @@ void main() {
       );
       addTearDown(() => dir.delete(recursive: true));
 
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: dir.path,
         port: takenPort,
         token: 'tok',

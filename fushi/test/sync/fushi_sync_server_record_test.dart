@@ -58,7 +58,7 @@ Future<HttpClientResponse> _post(int port, Object body, String token) async {
 void main() {
   test('record:true writes history, default does not', () async {
     final history = _RecordingHistory();
-    final server = FushiSyncServer(
+    final server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('h').path,
       port: 0,
       token: 't',

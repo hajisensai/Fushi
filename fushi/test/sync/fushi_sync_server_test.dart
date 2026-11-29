@@ -32,7 +32,7 @@ void main() {
       );
 
       token = FushiSyncServer.generateToken();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
@@ -350,7 +350,7 @@ void main() {
     test(
       'remote dictionary lookup requires auth and returns popup payload',
       () async {
-        final FushiSyncServer lookupServer = FushiSyncServer(
+        final FushiSyncServer lookupServer = FushiSyncServer.partial(
           syncDataDir: tempDir.path,
           port: 0,
           token: token,
@@ -412,7 +412,7 @@ void main() {
     test(
       'remote audio lookup returns a naked-player URL guarded by opaque id',
       () async {
-        final FushiSyncServer lookupServer = FushiSyncServer(
+        final FushiSyncServer lookupServer = FushiSyncServer.partial(
           syncDataDir: tempDir.path,
           port: 0,
           token: token,
@@ -491,7 +491,7 @@ void main() {
 
     test('remote audio file id expires before naked playback', () async {
       DateTime now = DateTime(2026, 1, 1, 12);
-      final FushiSyncServer lookupServer = FushiSyncServer(
+      final FushiSyncServer lookupServer = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

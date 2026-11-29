@@ -33,7 +33,7 @@ void main() {
 
   setUp(() async {
     mediaCalls.clear();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_dict_res').path,
       port: 0,
       token: token,
@@ -202,7 +202,7 @@ void main() {
   });
 
   test('both endpoints are 404 when the host wires no providers', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_dict_bare').path,
       port: 0,
       token: token,

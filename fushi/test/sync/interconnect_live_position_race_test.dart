@@ -20,7 +20,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 FushiDatabase _memDb() =>
@@ -32,9 +31,8 @@ const String _videoUid = 'vid-live-race';
 /// 到达 host 的 PUT 与 GET。
 class _GatedHost extends LocalLibraryHostService {
   _GatedHost({
-    required super.db,
+    required super.database,
     required super.dictionaryResourceRoot,
-    required super.packages,
     required super.refreshDictionaryCache,
     required super.runExclusive,
   });
@@ -100,9 +98,8 @@ void main() {
     work = await Directory.systemTemp.createTemp('live_race_');
     hostDb = _memDb();
     host = _GatedHost(
-      db: hostDb,
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
@@ -115,7 +112,7 @@ void main() {
         videoPath: videoFile.path,
       ),
     );
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

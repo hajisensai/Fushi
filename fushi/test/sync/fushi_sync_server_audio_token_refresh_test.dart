@@ -54,7 +54,7 @@ void main() {
     lookup = _FakeAudioLookupService(
       Uint8List.fromList(utf8.encode('MP3-AUDIO-BYTES')),
     );
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_tok_refresh').path,
       port: 0,
       token: token,

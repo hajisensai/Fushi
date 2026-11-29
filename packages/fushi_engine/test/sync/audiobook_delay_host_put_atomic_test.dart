@@ -10,7 +10,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show audiobookDelayAtPrefKey, audiobookDelayPrefKey;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -24,9 +23,8 @@ void main() {
     root = Directory.systemTemp.createTempSync('host_audiobook_delay');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     svc = LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: root,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

@@ -15,7 +15,6 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:path/path.dart' as p;
 
@@ -118,15 +117,14 @@ void main() {
     );
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
       allowLan: false,
       libraryService: LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: dictRoot,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // 无刮削控制器：7a 端点必须降级而不是 500。

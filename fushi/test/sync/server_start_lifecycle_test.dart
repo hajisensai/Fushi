@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -27,8 +28,10 @@ FushiSyncServerController _controller(FushiDatabase db) =>
       navigatorKey: GlobalKey<NavigatorState>(),
       database: () => db,
       syncDataDir: () => Directory.systemTemp.path,
-      remoteLookupServiceFactory: () =>
-          throw StateError('lookup factory exploded'),
+      services: AppHostServices.partial(
+        remoteLookupServiceFactory: () =>
+            throw StateError('lookup factory exploded'),
+      ),
     );
 
 void main() {

@@ -12,7 +12,7 @@ void main() {
 
   Future<void> startServer({String? deviceName}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_ping_test');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'tok',

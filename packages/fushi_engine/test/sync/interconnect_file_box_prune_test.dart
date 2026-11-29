@@ -49,7 +49,7 @@ void main() {
 
   test('旧客户端经 WebDAV 写进来的书文件夹在 host 下次启动前被收走，保留命名空间原样', () async {
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

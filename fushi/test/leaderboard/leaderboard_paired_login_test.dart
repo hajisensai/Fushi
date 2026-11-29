@@ -117,23 +117,23 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(id.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
     }
-    final FushiSyncServer started =
-        FushiSyncServer(
-            syncDataDir: '${root.path}/sync',
-            port: 0,
-            token: 'shared-token',
-            allowLan: false,
-            securityContext: ctx,
-          )
-          ..pairedPeerTokensProvider = (() async => <String>{_peerToken})
-          ..leaderboardLinkHost = withHost
-              ? AppLeaderboardLinkHost(
-                  enabled: () async => hostLinkEnabled,
-                  isOwnerDevicePeer: (String token) async =>
-                      ownerTokens.contains(token),
-                  service: () => hostService,
-                )
-              : null;
+    final FushiSyncServer started = FushiSyncServer.partial(
+      syncDataDir: '${root.path}/sync',
+      port: 0,
+      token: 'shared-token',
+      allowLan: false,
+      securityContext: ctx,
+
+      pairedPeerTokensProvider: (() async => <String>{_peerToken}),
+      leaderboardLinkHost: withHost
+          ? AppLeaderboardLinkHost(
+              enabled: () async => hostLinkEnabled,
+              isOwnerDevicePeer: (String token) async =>
+                  ownerTokens.contains(token),
+              service: () => hostService,
+            )
+          : null,
+    );
     await started.start();
     server = started;
   }

@@ -248,7 +248,7 @@ void main() {
       () async {
         const String token = 'test-token-propagate';
         final _FakeLibraryService lib = _FakeLibraryService();
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = FushiSyncServer.partial(
           syncDataDir: Directory.systemTemp.createTempSync('hbk_del_prop').path,
           port: 0,
           token: token,

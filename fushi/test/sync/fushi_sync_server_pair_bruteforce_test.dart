@@ -36,19 +36,19 @@ void main() {
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_bruteforce_');
     fakeNow = DateTime.utc(2026, 11, 10, 12);
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..onPairPinGenerated = ((FushiPairSession _) => _pin)
-          ..lanRequiresPinProvider = (() async => false)
-          ..loopbackPeerIsLan = false
-          ..pinApprovalIsManual = false;
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => true),
+      onPairPinGenerated: ((FushiPairSession _) => _pin),
+      lanRequiresPinProvider: (() async => false),
+      loopbackPeerIsLan: false,
+      pinApprovalIsManual: false,
+    );
   });
 
   tearDown(() async {

@@ -19,7 +19,6 @@ import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 FushiDatabase _memDb() =>
@@ -145,15 +144,14 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('stream_video_sync_');
     hostDb = _memDb();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
       allowLan: false,
       libraryService: LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         videoCoversDirectory: Directory(p.join(work.path, 'host_covers')),

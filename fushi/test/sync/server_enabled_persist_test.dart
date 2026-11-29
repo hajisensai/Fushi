@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -49,7 +50,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: AppHostServices.partial(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       final FushiServerStartOutcome outcome = await controller.start();
@@ -137,7 +140,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: AppHostServices.partial(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
       addTearDown(() => controller.stop());
 
@@ -169,7 +174,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: AppHostServices.partial(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       await controller.start();
@@ -202,7 +209,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: AppHostServices.partial(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       await controller.start();

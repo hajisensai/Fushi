@@ -13,7 +13,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -32,9 +31,8 @@ void main() {
     db = _CountingDatabase();
     tmp = Directory.systemTemp.createTempSync('hbk_host_manga');
     svc = LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
@@ -572,9 +570,8 @@ void main() {
       if (pageCache.existsSync()) pageCache.deleteSync(recursive: true);
       reader = _FakeOnlineReader();
       online = LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         onlineMangaReader: reader,

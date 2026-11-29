@@ -20,12 +20,14 @@ void main() {
 
   Future<void> startServer({required bool lanRequiresPin}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v1_pin_test');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
       allowLan: true,
-    )..lanRequiresPinProvider = (() async => lanRequiresPin);
+
+      lanRequiresPinProvider: (() async => lanRequiresPin),
+    );
     await server.start();
   }
 
@@ -88,12 +90,14 @@ void main() {
 
   test('lanRequiresPinProvider 未接线时按免 PIN 处理（headless / 老配置）', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v1_pin_test2');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
       allowLan: true,
-    )..onPairRequest = ((FushiPairRequest _) async => true);
+
+      onPairRequest: ((FushiPairRequest _) async => true),
+    );
     await server.start();
 
     final http.Response resp = await http.post(pairUri());

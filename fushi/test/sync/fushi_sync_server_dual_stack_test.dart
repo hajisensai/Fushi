@@ -88,19 +88,19 @@ Future<void> main() async {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      server =
-          FushiSyncServer(
-              syncDataDir: tempDir.path,
-              port: 0,
-              token: 'dual-stack-token',
-              allowLan: true,
-              securityContext: ctx,
-            )
-            ..onPairRequest = ((FushiPairRequest r) async {
-              approvalRemotes.add(r.remoteAddress);
-              return true;
-            })
-            ..lanRequiresPinProvider = (() async => false);
+      server = FushiSyncServer.partial(
+        syncDataDir: tempDir.path,
+        port: 0,
+        token: 'dual-stack-token',
+        allowLan: true,
+        securityContext: ctx,
+
+        onPairRequest: ((FushiPairRequest r) async {
+          approvalRemotes.add(r.remoteAddress);
+          return true;
+        }),
+        lanRequiresPinProvider: (() async => false),
+      );
       await server.start();
     }
 

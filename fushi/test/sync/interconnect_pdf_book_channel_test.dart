@@ -9,7 +9,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 /// 反馈 Jq1_ujHa4t：安卓经互联看不到 Windows 上导入的 PDF。
@@ -145,9 +144,8 @@ void main() {
       Future<String?> Function(File epubFile)? importBook,
       Future<String?> Function(File pdfFile, String title)? importPdf,
     }) => LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       importBookFromFile: importBook,
@@ -225,7 +223,7 @@ void main() {
           return title;
         },
       );
-      expect(svc.acceptsPdfBooks, isTrue);
+      expect(svc.modules.pdfBooks.isProvided, isTrue);
       final Directory inbox = Directory(p.join(tmp.path, 'inbox'))
         ..createSync();
       // 端点落点恒是 `<URL 书名>.epub`。
@@ -261,7 +259,7 @@ void main() {
       final LocalLibraryHostService svc = service(
         importBook: (File f) async => 'x',
       );
-      expect(svc.acceptsPdfBooks, isFalse);
+      expect(svc.modules.pdfBooks.isProvided, isFalse);
       final File pushed = File(p.join(tmp.path, 'scan.epub'))
         ..writeAsBytesSync(pdfBytes);
       expect(() => svc.importBook(pushed), throwsUnsupportedError);
@@ -275,7 +273,7 @@ void main() {
       FushiLibraryHostService library,
     ) async {
       final Directory tmp = Directory.systemTemp.createTempSync('hbk_pdf_srv');
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: tmp.path,
         port: 0,
         token: token,
@@ -309,18 +307,11 @@ void main() {
       }
     }
 
-    test('host 能收 PDF → true；不能收 / 没实现该能力 → false', () async {
+    // 能力位就是模块在不在：没有「实现了接口却收不下」的中间态（依赖不齐的 host 不给这个模块）。
+    test('host 装了 PDF 导入模块 → true；没装 → false', () async {
       expect(
-        (await liveLibraryOf(
-          _PdfHost(accepts: true),
-        ))[kLiveLibraryPdfBooksCapability],
+        (await liveLibraryOf(_PdfHost()))[kLiveLibraryPdfBooksCapability],
         isTrue,
-      );
-      expect(
-        (await liveLibraryOf(
-          _PdfHost(accepts: false),
-        ))[kLiveLibraryPdfBooksCapability],
-        isFalse,
       );
       expect(
         (await liveLibraryOf(_PlainHost()))[kLiveLibraryPdfBooksCapability],
@@ -332,12 +323,7 @@ void main() {
 
 class _PdfHost extends Fake
     implements FushiLibraryHostService, PdfBookImportHost {
-  _PdfHost({required this.accepts});
-
-  final bool accepts;
-
-  @override
-  bool get acceptsPdfBooks => accepts;
+  _PdfHost();
 }
 
 /// 只实现主接口的 host：老版本 / 精简 host 的形状。

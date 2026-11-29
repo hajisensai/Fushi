@@ -23,7 +23,6 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -98,14 +97,13 @@ void main() {
     hostOwnVideo = File(p.join(work.path, 'my_own_movie.mp4'))
       ..writeAsBytesSync(<int>[9, 9, 9, 9]);
     final LocalLibraryHostService libSvc = LocalLibraryHostService(
-      db: hostDb,
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       uploadedVideoRoot: hostUploads,
     );
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
@@ -302,7 +300,7 @@ void main() {
 
   test('旧 host 不支持视频删除：DELETE 返 404，client 判 false，基线仍推进', () async {
     // 换一台「旧版本」host（不实现 VideoDeletionHost）。
-    final FushiSyncServer legacy = FushiSyncServer(
+    final FushiSyncServer legacy = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'legacy_data'),
       port: 0,
       token: token,
@@ -446,7 +444,7 @@ void main() {
     expect(backend.remoteLibraryMutationRevision.value, 1);
     expect(await hostDb.getAllEpubBooks(), isEmpty);
 
-    final FushiSyncServer legacy = FushiSyncServer(
+    final FushiSyncServer legacy = FushiSyncServer.partial(
       syncDataDir: p.join(work.path, 'legacy_rev'),
       port: 0,
       token: token,

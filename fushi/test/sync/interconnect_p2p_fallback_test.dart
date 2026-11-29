@@ -91,16 +91,15 @@ void main() {
             : null;
       },
     );
-    server =
-        FushiSyncServer(
-            syncDataDir: dir.path,
-            port: 0,
-            token: _token,
-            allowLan: true,
-          )
-          ..hostId = _hostId
-          ..interfaceLister = (() async => <NetworkInterface>[])
-          ..srsRemoteStoreProvider = (() => service);
+    server = FushiSyncServer.partial(
+      syncDataDir: dir.path,
+      port: 0,
+      token: _token,
+      allowLan: true,
+
+      hostId: _hostId,
+      srsRemoteStoreProvider: (() => service),
+    )..interfaceLister = (() async => <NetworkInterface>[]);
     await server.start();
     tunnelPort = await server.startP2pListener();
     deadDirect = await closedLocalUrl();

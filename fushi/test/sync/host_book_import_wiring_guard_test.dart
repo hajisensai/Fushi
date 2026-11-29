@@ -24,7 +24,7 @@ void main() {
   group(
     'BUG-714 host library service wires book import in production factory',
     () {
-      test('AppModel.libraryServiceFactory passes importBookFromFile bound to '
+      test('AppModel.libraryFactory passes importBookFromFile bound to '
           'EpubImporter.importFromPath', () {
         final String src = read('lib/src/models/app_model.dart');
 

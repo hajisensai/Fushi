@@ -334,7 +334,7 @@ void main() {
     ffmpeg = _EmbeddedSubtitleFfmpegBackend();
     setFfmpegBackendForTesting(ffmpeg);
     library = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp
           .createTempSync('hbk_live_video_srv')
           .path,
@@ -630,7 +630,7 @@ void main() {
       final SecurityContext ctx = SecurityContext()
         ..useCertificateChainBytes(cert.certificatePem.codeUnits)
         ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits);
-      tlsServer = FushiSyncServer(
+      tlsServer = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_tls_cover').path,
         port: 0,
         token: token,

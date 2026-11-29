@@ -72,7 +72,7 @@ void main() {
     SecurityContext? securityContext,
     String? fingerprint,
   }) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: p.join(tmp.path, 'sync-${DateTime.now().microsecond}'),
       port: 0,
       token: _token,
@@ -81,7 +81,9 @@ void main() {
       securityContext: securityContext,
       hostFingerprint: fingerprint,
       deviceName: 'PC',
-    )..hostId = _hostId;
+
+      hostId: _hostId,
+    );
     await server.start();
     addTearDown(server.stop);
     return server;

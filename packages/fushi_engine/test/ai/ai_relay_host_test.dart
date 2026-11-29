@@ -147,21 +147,21 @@ void main() {
       200,
       headers: <String, String>{'content-type': 'application/json'},
     );
-    server =
-        FushiSyncServer(
-            syncDataDir: tmp.path,
-            port: 0,
-            token: token = FushiSyncServer.generateToken(),
-            prefs: prefs,
-          )
-          ..aiRelaySettings = (() => settings)
-          ..aiRelayClientFactory = (() => AiChatClient(
-            rateLimiter: AiRateLimiter(),
-            client: MockClient((http.Request request) async {
-              upstream.add(request);
-              return upstreamReply(request);
-            }),
-          ));
+    server = FushiSyncServer.partial(
+      syncDataDir: tmp.path,
+      port: 0,
+      token: token = FushiSyncServer.generateToken(),
+      prefs: prefs,
+
+      aiRelaySettings: (() => settings),
+      aiRelayClientFactory: (() => AiChatClient(
+        rateLimiter: AiRateLimiter(),
+        client: MockClient((http.Request request) async {
+          upstream.add(request);
+          return upstreamReply(request);
+        }),
+      )),
+    );
     await server.start();
     transport = _HttpTransport(server, token);
   });
@@ -455,7 +455,7 @@ void main() {
   });
 
   test('没接 AI 转发的主机（老版本）→ 404', () async {
-    final FushiSyncServer old = FushiSyncServer(
+    final FushiSyncServer old = FushiSyncServer.partial(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

@@ -38,9 +38,11 @@ import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
@@ -117,62 +119,19 @@ class FushiSyncServerController extends ChangeNotifier {
     required GlobalKey<NavigatorState> navigatorKey,
     required FushiDatabase Function() database,
     required String Function() syncDataDir,
-    required FushiRemoteLookupService Function() remoteLookupServiceFactory,
-    FushiRemoteMiningService Function()? miningServiceFactory,
-    VideoRemoteService Function()? videoRemoteServiceFactory,
-    Future<void> Function()? videoRemoteStopped,
-    FushiRemoteHistoryService Function()? historyServiceFactory,
-    FushiLibraryHostService Function()? libraryServiceFactory,
-    MangaOcrService Function()? mangaOcrServiceFactory,
-    Map<String, MangaOcrService> Function()? mangaOcrModelServicesFactory,
-    Future<HostJobManager> Function()? hostJobsFactory,
-    HostDownloadHost Function()? downloadsFactory,
-    HostSubscriptionHost Function()? subscriptionsFactory,
-    HostTorrentEngine Function()? torrentEngineFactory,
-    HostAssistantProvider Function()? assistantFactory,
-    EngineMusicLibraryHost Function()? musicLibraryFactory,
-    VideoSubtitleBackfillRunner? videoSubtitleBackfill,
-    GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
-    HostSelfUpdater Function()? hostSelfUpdater,
-    InterconnectLeaderboardLinkHost Function()? leaderboardLinkHost,
-    InterconnectSourceShareHost Function()? sourceShareHost,
-    InterconnectPluginRelayHost? Function()? pluginRelayHost,
-    SrsRemoteStoreService? Function()? srsRemoteStore,
-    bool Function()? srsSync2Joined,
-    PrefStore Function()? prefsStore,
-    AiSettingsSource Function()? aiRelaySettings,
+    required AppHostServices services,
     PlatformDeviceInfoService? deviceInfo,
+    @visibleForTesting
+    GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
     @visibleForTesting InterconnectP2pHostPort Function()? p2pHostPort,
     @visibleForTesting
     BonsoirBroadcast Function(BonsoirService service)? broadcastFactory,
   }) : _navigatorKey = navigatorKey,
        _database = database,
        _syncDataDir = syncDataDir,
-       _remoteLookupServiceFactory = remoteLookupServiceFactory,
-       _miningServiceFactory = miningServiceFactory,
-       _videoRemoteServiceFactory = videoRemoteServiceFactory,
-       _videoRemoteStopped = videoRemoteStopped,
-       _historyServiceFactory = historyServiceFactory,
-       _libraryServiceFactory = libraryServiceFactory,
-       _mangaOcrServiceFactory = mangaOcrServiceFactory,
-       _mangaOcrModelServicesFactory = mangaOcrModelServicesFactory,
-       _hostJobsFactory = hostJobsFactory,
-       _downloadsFactory = downloadsFactory,
-       _subscriptionsFactory = subscriptionsFactory,
-       _torrentEngineFactory = torrentEngineFactory,
-       _assistantFactory = assistantFactory,
-       _musicLibraryFactory = musicLibraryFactory,
-       _videoSubtitleBackfill = videoSubtitleBackfill,
+       _services = services,
        _graphicSubtitleTrackExporter =
            graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export,
-       _hostSelfUpdater = hostSelfUpdater,
-       _leaderboardLinkHost = leaderboardLinkHost,
-       _sourceShareHost = sourceShareHost,
-       _pluginRelayHost = pluginRelayHost,
-       _srsRemoteStore = srsRemoteStore,
-       _srsSync2Joined = srsSync2Joined,
-       _prefsStore = prefsStore,
-       _aiRelaySettings = aiRelaySettings,
        // Headless/test construction without an injected service falls back to
        // the desktop (machine-hostname) source; production wires the real
        // per-platform service so mobile hosts advertise their model, not
@@ -184,80 +143,14 @@ class FushiSyncServerController extends ChangeNotifier {
   final GlobalKey<NavigatorState> _navigatorKey;
   final FushiDatabase Function() _database;
   final String Function() _syncDataDir;
-  final FushiRemoteLookupService Function() _remoteLookupServiceFactory;
-  final FushiRemoteMiningService Function()? _miningServiceFactory;
-  final VideoRemoteService Function()? _videoRemoteServiceFactory;
-  final Future<void> Function()? _videoRemoteStopped;
-  final FushiRemoteHistoryService Function()? _historyServiceFactory;
-  final FushiLibraryHostService Function()? _libraryServiceFactory;
 
-  /// 漫画 P3：互联 host 代跑 OCR 的服务工厂。null（headless/单测）= 不接线，
-  /// server 的 `/api/ocr/*` 端点 404、capabilities 不带 `mangaOcr` 字段。
-  final MangaOcrService Function()? _mangaOcrServiceFactory;
+  /// 本机各服务的工厂（[AppHostServices]）：每个都明说了「接了 / 不适用 / 未接」，每次 start 用它拼出
+  /// 引擎的 [FushiHostAssembly]。
+  final AppHostServices _services;
 
-  /// 对端可点名的模型（key → 服务）。null = 只跑 host 当前选择的模型。
-  final Map<String, MangaOcrService> Function()? _mangaOcrModelServicesFactory;
-
-  /// 通用任务（`/api/jobs`，目前 ASR）/ 代下载（`/api/downloads`）/ 内容订阅
-  /// （`/api/subscriptions`）三面的装配工厂。三者此前只在无头 `fushi_server` 接线，
-  /// app 当 host 时对端探到的能力位里没有它们，手机端「下载到 电脑」的选项根本
-  /// 不出现。null（headless/单测）= 不接线，对应端点 404、能力位不带该字段。
-  ///
-  /// 任务管理器要 `load()` 磁盘记录才能用，所以是异步工厂；每次 start 新建，stop
-  /// 时 server 内部 `disposeAll`。
-  final Future<HostJobManager> Function()? _hostJobsFactory;
-  final HostDownloadHost Function()? _downloadsFactory;
-  final HostSubscriptionHost Function()? _subscriptionsFactory;
-
-  /// 把本机 BT 引擎借给已配对设备（`/api/torrent-engine`，对端「下载后端 =
-  /// 互联设备」）。
-  final HostTorrentEngine Function()? _torrentEngineFactory;
-
-  /// AI 助手会话（`/api/assistant`：手机把一句话交给本机的 AI 去办）。
-  final HostAssistantProvider Function()? _assistantFactory;
-
-  /// 互联共享音乐库的 host（`/api/library/music`）：每次 start 新建。音乐模块由 server 自己登记，这里
-  /// 只给实现——与词典 / 书库 / 下载等其它功能同一种接法。
-  final EngineMusicLibraryHost Function()? _musicLibraryFactory;
-
-  /// 「立即给这个视频补字幕」（`POST /api/library/videos/<id>/subtitle/backfill`）。
-  /// null（headless/单测）= 功能没装（端点表回 404 `not_available`）。
-  final VideoSubtitleBackfillRunner? _videoSubtitleBackfill;
-
-  /// 图形字幕整轨回传（`GET .../graphicsubtitle`）的抽取实现：缺省为引擎的位图字幕抽轨
-  /// （[InterconnectGraphicSubtitleExporter.export]，带缓存与在途合并）。
+  /// 图形字幕整轨回传（`GET .../graphicsubtitle`）的抽取实现：引擎的位图字幕抽轨
+  /// （[InterconnectGraphicSubtitleExporter.export]，带缓存与在途合并）；测试可换。
   final GraphicSubtitleTrackExporter _graphicSubtitleTrackExporter;
-
-  /// 远程更新本机 app 的实现（反馈 Pp8XPyve0N）。null（headless/单测）= 不接线，
-  /// `/api/host/update` 404、能力位 `hostUpdate=false`。
-  final HostSelfUpdater Function()? _hostSelfUpdater;
-
-  /// 「跟随已配对设备自动登录 Fushi 账户」的 host 侧实现。null（headless/单测）=
-  /// 不接线，`/api/interconnect/leaderboard-link` 404、能力位不声明。
-  final InterconnectLeaderboardLinkHost Function()? _leaderboardLinkHost;
-
-  /// 互联「来源共享」的 host 侧（服务器来源 + 插件包发给「我的设备」）。null（headless/
-  /// 单测）= 不接线，端点 404、能力位不声明。
-  final InterconnectSourceShareHost Function()? _sourceShareHost;
-
-  /// 互联「插件中继」的 host 侧（替没有插件运行时的「我的设备」代跑本机插件）。null / 返回
-  /// null（headless / 单测 / 本机没有插件运行时）= 不接线，端点 404、能力位不声明。
-  final InterconnectPluginRelayHost? Function()? _pluginRelayHost;
-
-  /// 远程复习库：按请求现取（复习模块关着时 null → 端点 404、不声明能力）。
-  final SrsRemoteStoreService? Function()? _srsRemoteStore;
-
-  /// 本机此刻是否已加入复习同步 v2（首次 v2 同步已确认，BUG-4320）：已配对设备一轮跑完经
-  /// `/api/srs/sync-status` 问，没加入时它们提示「对端还没开复习同步」。null（headless/单测）= 不报告。
-  final bool Function()? _srsSync2Joined;
-
-  /// host 偏好读侧（`PreferencesRepository`）。null（单测 / 老调用方）= 引擎按默认值
-  /// 走，行为与接线前一致。
-  final PrefStore Function()? _prefsStore;
-
-  /// 「互联主机」AI 提供商的主机侧：已配对设备用本机的 AI 提供商（key 不出本机）。
-  /// 开关由引擎按请求现读 [_prefsStore]。null（单测 / 老调用方）= 端点 404。
-  final AiSettingsSource Function()? _aiRelaySettings;
   final PlatformDeviceInfoService _deviceInfo;
 
   /// P2P 隧道的 host 侧操作口（测试缝）。null = 本进程的真实运行时
@@ -857,86 +750,163 @@ class FushiSyncServerController extends ChangeNotifier {
     final String deviceName = await _deviceName();
     // 与 LAN 广播 TXT `id=` 同一个值：client 靠它把本机的多条地址归为一台 host。
     final String hostId = await repo.getOrCreateDeviceId();
-    final HostJobManager? hostJobs = await _hostJobsFactory?.call();
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: _syncDataDir(),
-            port: port,
-            token: token,
-            allowLan: true,
-            remoteLookupService: _remoteLookupServiceFactory(),
-            miningService: _miningServiceFactory?.call(),
-            videoRemoteService: _videoRemoteServiceFactory?.call(),
-            historyService: _historyServiceFactory?.call(),
-            libraryService: _libraryServiceFactory?.call(),
-            // 漫画 P3：远程 OCR 任务管理器。上传页图落 <syncDataDir>/manga_ocr_jobs
-            // （TTL 自清理）。每次 start 新建管理器，stop 时 server 内部 disposeAll。
-            mangaOcrJobs: _buildMangaOcrJobManager(),
-            // 截屏识字（Steam Deck 游戏内识字插件把截图交给这台 host）：同一个 OCR 服务。
-            screenOcr: _buildScreenOcrHost(),
-            // 通用任务 / 代下载 / 订阅：与无头 fushi_server 同一份引擎路由，只是实现
-            // 挂在 app 自己的管线上（见 app_download_host.dart）。
-            hostJobs: hostJobs,
-            downloads: _downloadsFactory?.call(),
-            subscriptions: _subscriptionsFactory?.call(),
-            torrentEngine: _torrentEngineFactory?.call(),
-            assistant: _assistantFactory?.call(),
-            musicLibrary: _musicLibraryFactory?.call(),
-            securityContext: securityContext,
-            hostFingerprint: hostFingerprint,
-            deviceName: deviceName,
-            // 引擎按请求实时读的 host 偏好（目前只有「允许为对端转码视频」）：传仓库本体
-            // 而不是启动时的快照，用户在设置里改完不必重启互联服务。
-            prefs: _prefsStore?.call(),
-            // TODO-1215: bridge dictionary media bytes (gaiji/accent SVG) to the
-            // FFI engine so the browser extension's rewritten <img> GET can fetch
-            // them. Null-safe: before the engine is initialised it yields null and
-            // the endpoint answers 404.
-            // 游戏串流（本 PR）：仅当主机本地点了「开始串流」才非空；null = 串流端点
-            // 全部 404，行为与从前一致。
-            gameStreamService: gameStreamService,
-            dictionaryMediaProvider: (String dict, String mediaPath) =>
-                FushiDicts.isInitialized
-                ? FushiDicts.instance.getMediaFile(dict, mediaPath)
-                : null,
-            // 对端弹窗渲染本机查词结果时用本机的词典样式（`/api/lookup/dictionary/styles`）。
-            dictionaryStylesProvider: () => FushiDicts.isInitialized
-                ? FushiDicts.dictionaryStyles
-                : const <String, String>{},
-          )
-          // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示
-          // （不设 onPairPinGenerated，不在宿主存共享单槽）。
-          ..onPairRequest = _promptPairApproval
-          // TODO-1330 / BUG：client 提交 confirm（已读到 PIN）后收起该会话的常驻 PIN 弹窗。
-          ..onPairSessionResolved = _dismissPendingPairPinDialog
-          ..lanRequiresPinProvider = _repo.getLanRequiresPin
-          // TODO-961 M1b: confirm 成功后把 per-peer 凭据落库 + 供给 auth 校验的有效 token
-          // 集合。server 不直连 DB，经这两个回调打通存储层（清缓存在 server 内部完成）。
-          ..onPeerPaired = _persistPairedPeer
-          // 复习同步：已配对设备写进同步目录后，host 自己的 SRS 同步去抖跟一轮（srs_app_runtime.dart）。
-          ..onClientWrite = _onClientWrite
-          ..onClientUpload = _onClientUpload
-          ..pairedPeerCredentialsProvider = _loadPairedPeerCredentials
-          // 地址集（docs/specs/2026-09-28-interconnect-remote-reach.md §1）：公网 /
-          // 反代地址每次 capabilities 实时读，改完不必重启互联服务。
-          ..hostId = hostId
-          ..publicUrlsProvider = repo.getInterconnectPublicUrls
-          ..videoSubtitleBackfill = _videoSubtitleBackfill
-          ..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter
-          // 远程更新本机（反馈 Pp8XPyve0N）：开关 / 平台门在实现里按请求实时判。
-          ..hostSelfUpdater = _hostSelfUpdater?.call()
-          // 已配对设备跟随本机账户自动登录（开关在实现里按请求实时读）。
-          ..leaderboardLinkHost = _leaderboardLinkHost?.call()
-          // 来源共享（开关与「我的设备」判据在实现里按请求实时读）。
-          ..sourceShareHost = _sourceShareHost?.call()
-          // 插件中继（开关与「我的设备」判据同来源共享，在实现里按请求实时读）。
-          ..pluginRelayHost = _pluginRelayHost?.call()
-          // 远程复习库（docs/specs/2026-11-01-srs-remote-review-design.md）。
-          ..srsRemoteStoreProvider = _srsRemoteStore
-          // 复习同步 v2 的参与状态（BUG-4320）：没确认首次同步前本机不跑本机目录那一轮。
-          ..srsSync2Joined = _srsSync2Joined
-          // 「互联主机」AI 提供商（反馈 M8KvhMTHVS）：每个请求现取本机 AI 设置。
-          ..aiRelaySettings = _aiRelaySettings;
+    final AppHostServices services = _services;
+    final HostJobManager? hostJobs = await services.hostJobsFactory.valueOrNull
+        ?.call();
+    // 互联 host 的装配：每个服务 / 钩子都在这里明说（接了 / 不适用 / 未接），新增钩子时这里编不过。
+    final FushiHostAssembly assembly = FushiHostAssembly(
+      remoteLookupService: HostProvided<FushiRemoteLookupService>(
+        services.remoteLookupServiceFactory(),
+      ),
+      miningService: services.miningServiceFactory.map(
+        (FushiRemoteMiningService Function() make) => make(),
+      ),
+      videoRemoteService: services.videoRemoteServiceFactory.map(
+        (VideoRemoteService Function() make) => make(),
+      ),
+      historyService: services.historyServiceFactory.map(
+        (FushiRemoteHistoryService Function() make) => make(),
+      ),
+      library: services.libraryFactory.map(
+        (LibraryHostModules Function() make) => make(),
+      ),
+      // 漫画 P3：远程 OCR 任务管理器。上传页图落 <syncDataDir>/manga_ocr_jobs
+      // （TTL 自清理）。每次 start 新建管理器，stop 时 server 内部 disposeAll。
+      mangaOcrJobs: services.mangaOcrServiceFactory.map(
+        _buildMangaOcrJobManager,
+      ),
+      // 截屏识字（Steam Deck 游戏内识字插件把截图交给这台 host）：同一个 OCR 服务。
+      screenOcr: services.mangaOcrServiceFactory.map(_buildScreenOcrHost),
+      // 通用任务 / 代下载 / 订阅：与无头 fushi_server 同一份引擎路由，只是实现
+      // 挂在 app 自己的管线上（见 app_download_host.dart）。
+      hostJobs: services.hostJobsFactory.map(
+        (Future<HostJobManager> Function() _) => hostJobs!,
+      ),
+      downloads: services.downloadsFactory.map(
+        (HostDownloadHost Function() make) => make(),
+      ),
+      subscriptions: services.subscriptionsFactory.map(
+        (HostSubscriptionHost Function() make) => make(),
+      ),
+      torrentEngine: services.torrentEngineFactory.map(
+        (HostTorrentEngine Function() make) => make(),
+      ),
+      assistant: services.assistantFactory.map(
+        (HostAssistantProvider Function() make) => make(),
+      ),
+      musicLibrary: services.musicLibraryFactory.map(
+        (EngineMusicLibraryHost Function() make) => make(),
+      ),
+      // 引擎按请求实时读的 host 偏好（目前只有「允许为对端转码视频」）：传仓库本体
+      // 而不是启动时的快照，用户在设置里改完不必重启互联服务。
+      prefs: services.prefsStore.map((PrefStore Function() make) => make()),
+      // 游戏串流：会话登记处每次 start 一份；主机本地点了「开始串流」之前里面没有会话，
+      // 串流端点如实回「没有会话」。
+      gameStreamService: HostProvided<FushiRemoteGameStreamService>(
+        gameStreamService,
+      ),
+      // TODO-1215: bridge dictionary media bytes (gaiji/accent SVG) to the
+      // FFI engine so the browser extension's rewritten <img> GET can fetch
+      // them. Null-safe: before the engine is initialised it yields null and
+      // the endpoint answers 404.
+      dictionaryMediaProvider: HostProvided<HostDictionaryMediaProvider>(
+        (String dict, String mediaPath) => FushiDicts.isInitialized
+            ? FushiDicts.instance.getMediaFile(dict, mediaPath)
+            : null,
+      ),
+      // 对端弹窗渲染本机查词结果时用本机的词典样式（`/api/lookup/dictionary/styles`）。
+      dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
+        () => FushiDicts.isInitialized
+            ? FushiDicts.dictionaryStyles
+            : const <String, String>{},
+      ),
+      // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示。
+      onPairRequest: HostProvided<HostPairApproval>(_promptPairApproval),
+      onPairPinGenerated: const HostNotApplicable<HostPairPinSupplier>(
+        'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
+      ),
+      // TODO-1330 / BUG：client 提交 confirm（已读到 PIN）后收起该会话的常驻 PIN 弹窗。
+      onPairSessionResolved: HostProvided<HostPairSessionResolved>(
+        _dismissPendingPairPinDialog,
+      ),
+      lanRequiresPinProvider: HostProvided<HostLanRequiresPin>(
+        _repo.getLanRequiresPin,
+      ),
+      // app 当 host：回环对端算局域网（同机多实例 / 本机联调），PIN 审批是人点的。
+      loopbackPeerIsLan: true,
+      pinApprovalIsManual: true,
+      trustedProxiesProvider: const HostNotApplicable<HostTrustedProxies>(
+        'app 当 host 没有「可信反代」配置项',
+      ),
+      // TODO-961 M1b: confirm 成功后把 per-peer 凭据落库 + 供给 auth 校验的有效 token
+      // 集合。server 不直连 DB，经这两个回调打通存储层（清缓存在 server 内部完成）。
+      onPeerPaired: HostProvided<HostPeerPaired>(_persistPairedPeer),
+      pairedPeerTokensProvider: const HostNotApplicable<HostPairedPeerTokens>(
+        '走带 peerId 的 pairedPeerCredentialsProvider',
+      ),
+      pairedPeerCredentialsProvider: HostProvided<HostPairedPeerCredentials>(
+        _loadPairedPeerCredentials,
+      ),
+      // 复习同步：已配对设备写进同步目录后，host 自己的 SRS 同步去抖跟一轮（srs_app_runtime.dart）。
+      onClientWrite: HostProvided<HostClientWrite>(_onClientWrite),
+      onClientUpload: HostProvided<HostClientUpload>(_onClientUpload),
+      // 地址集（docs/specs/2026-09-28-interconnect-remote-reach.md §1）：公网 /
+      // 反代地址每次 capabilities 实时读，改完不必重启互联服务。
+      hostId: HostProvided<String>(hostId),
+      publicUrlsProvider: HostProvided<HostPublicUrls>(
+        repo.getInterconnectPublicUrls,
+      ),
+      // P2P 隧道挂着时带上 `p2p://` 地址（[_attachP2p] / [_detachP2p] 改的是 [_p2pAddresses]）。
+      extraAddressesProvider: HostProvided<HostExtraAddresses>(
+        () => _p2pAddresses?.call() ?? const <InterconnectHostAddress>[],
+      ),
+      videoSubtitleBackfill: services.videoSubtitleBackfill,
+      graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
+        _graphicSubtitleTrackExporter,
+      ),
+      // 远程更新本机（反馈 Pp8XPyve0N）：开关 / 平台门在实现里按请求实时判。
+      hostSelfUpdater: services.hostSelfUpdater.map(
+        (HostSelfUpdater Function() make) => make(),
+      ),
+      // 已配对设备跟随本机账户自动登录（开关在实现里按请求实时读）。
+      leaderboardLinkHost: services.leaderboardLinkHost.map(
+        (InterconnectLeaderboardLinkHost Function() make) => make(),
+      ),
+      // 来源共享（开关与「我的设备」判据在实现里按请求实时读）。
+      sourceShareHost: services.sourceShareHost.map(
+        (InterconnectSourceShareHost Function() make) => make(),
+      ),
+      // 插件中继（开关与「我的设备」判据同来源共享，在实现里按请求实时读）。
+      pluginRelayHost: services.pluginRelayHost.flatMap(
+        (InterconnectPluginRelayHost? Function() make) => switch (make()) {
+          final InterconnectPluginRelayHost relay =>
+            HostProvided<InterconnectPluginRelayHost>(relay),
+          null => const HostNotApplicable<InterconnectPluginRelayHost>(
+            '本机此刻跑不了插件（商店合规门 / 没有原生库）',
+          ),
+        },
+      ),
+      // 远程复习库（docs/specs/2026-11-01-srs-remote-review-design.md）。
+      srsRemoteStoreProvider: services.srsRemoteStore,
+      // 复习同步 v2 的参与状态（BUG-4320）：没确认首次同步前本机不跑本机目录那一轮。
+      srsSync2Joined: services.srsSync2Joined,
+      // 「互联主机」AI 提供商（反馈 M8KvhMTHVS）：每个请求现取本机 AI 设置。
+      aiRelaySettings: services.aiRelaySettings,
+      aiRelayClientFactory: const HostNotApplicable<HostAiRelayClientFactory>(
+        '用引擎默认的 AiChatClient',
+      ),
+      modules: const <InterconnectHostModule>[],
+    );
+    final FushiSyncServer server = FushiSyncServer(
+      syncDataDir: _syncDataDir(),
+      port: port,
+      token: token,
+      listenScope: const FushiListenScope.lan(),
+      host: assembly,
+      securityContext: securityContext,
+      hostFingerprint: hostFingerprint,
+      deviceName: deviceName,
+    );
     publish(server);
     // Fushi 改名迁移（host 侧）：host 的 WebDAV 根映射到 server.syncDataDir，
     // client 的同步根是其下的 `fushi-data/` 子目录。旧安装磁盘上还留着
@@ -980,13 +950,13 @@ class FushiSyncServerController extends ChangeNotifier {
   /// 新管理器的串行队列接在上一个管理器的执行体停下之后（`runAfter`）：stop 不等
   /// 执行体停下就返回（BUG-4800），关了立刻再开时旧的整卷 isolate 可能还占着整套
   /// 模型，新任务先起就是两套模型同时在内存。
-  MangaOcrHostJobManager? _buildMangaOcrJobManager() {
-    final MangaOcrService Function()? factory = _mangaOcrServiceFactory;
-    if (factory == null) return null;
+  MangaOcrHostJobManager _buildMangaOcrJobManager(
+    MangaOcrService Function() factory,
+  ) {
     final MangaOcrHostJobManager manager = MangaOcrHostJobManager(
       service: factory(),
       modelServices:
-          _mangaOcrModelServicesFactory?.call() ??
+          _services.mangaOcrModelServicesFactory.valueOrNull?.call() ??
           const <String, MangaOcrService>{},
       jobRoot: Directory(
         kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
@@ -1002,9 +972,7 @@ class FushiSyncServerController extends ChangeNotifier {
   MangaOcrHostJobManager? _lastMangaOcrJobs;
 
   /// 截屏识字 host：与远程漫画 OCR 同一个 OCR 服务工厂；未注入返回 null（端点 404）。
-  ScreenOcrHost? _buildScreenOcrHost() {
-    final MangaOcrService Function()? factory = _mangaOcrServiceFactory;
-    if (factory == null) return null;
+  ScreenOcrHost _buildScreenOcrHost(MangaOcrService Function() factory) {
     return ScreenOcrHost(
       service: factory(),
       workDir: Directory(
@@ -1016,7 +984,7 @@ class FushiSyncServerController extends ChangeNotifier {
 
   /// 截屏识字跟随本机 OCR 引擎偏好（每次请求现读）：选了 Google Lens 就交给 Lens。
   ScreenOcrExternalEngine? _selectScreenOcrEngine() {
-    final PrefStore? prefs = _prefsStore?.call();
+    final PrefStore? prefs = _services.prefsStore.valueOrNull?.call();
     if (prefs is! PreferencesRepository) return null;
     return selectScreenOcrEngine(
       enginePreferenceKey: prefs.mangaOcrEnginePreference,
@@ -1078,7 +1046,7 @@ class FushiSyncServerController extends ChangeNotifier {
     if (server != null) await _detachP2p(server);
     await broadcast?.stop();
     await server?.stop();
-    if (server != null) await _videoRemoteStopped?.call();
+    if (server != null) await _services.videoRemoteStopped.valueOrNull?.call();
     await _gameStreamHost?.stop(reason: 'host_shutdown');
     _detachGameStreamTexthooker();
     _gameStreamService?.dispose();
@@ -1123,6 +1091,9 @@ class FushiSyncServerController extends ChangeNotifier {
   String? get p2pLastError => _p2pLastError;
   String? _p2pLastError;
 
+  /// 隧道挂着时的 `p2p://` 地址集（装配里的 `extraAddressesProvider` 每次现读它）；没挂 = null。
+  List<InterconnectHostAddress> Function()? _p2pAddresses;
+
   Future<void> _attachP2p(FushiSyncServer server, {required bool tls}) =>
       _serializeP2p(() async {
         final InterconnectP2pHostPort p2p = _p2p;
@@ -1147,12 +1118,12 @@ class FushiSyncServerController extends ChangeNotifier {
         // 而不是捕获这一个——换中继会重建端点。
         server.p2pPeerResolver = p2p.hostPeer;
         p2p.hostListen(port);
-        server.extraAddressesProvider = () => p2p.hostAddresses(tls: tls);
+        _p2pAddresses = () => p2p.hostAddresses(tls: tls);
       });
 
   Future<void> _detachP2p(FushiSyncServer server) => _serializeP2p(() async {
     _p2p.hostStop();
-    server.extraAddressesProvider = null;
+    _p2pAddresses = null;
     server.p2pPeerResolver = null;
     await server.stopP2pListener();
   });

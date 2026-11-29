@@ -4,7 +4,6 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
@@ -14,9 +13,8 @@ import 'aggregate_host_wire_test_ext.dart';
 /// 的 AggregateSyncService（materialize/apply），保证 MAX / 并集 / 幂等语义在互联
 /// 通道与云通道完全一致（不是第二套实现）。
 LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  db: db,
+  database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );

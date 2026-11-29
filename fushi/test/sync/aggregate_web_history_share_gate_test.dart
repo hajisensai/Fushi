@@ -9,7 +9,6 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
@@ -176,9 +175,8 @@ void main() {
 
   group('互联 host（getAggregateBody / applyAggregateBody）', () {
     LocalLibraryHostService host() => LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

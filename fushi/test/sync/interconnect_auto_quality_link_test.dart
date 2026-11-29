@@ -114,7 +114,7 @@ void main() {
     } else {
       setTranscodeAvailableForTesting(false);
     }
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_aql_srv').path,
       port: 0,
       token: token,

@@ -111,7 +111,7 @@ Future<FushiSyncServer> _startServer(
   FushiLibraryHostService library,
   String token,
 ) async {
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = FushiSyncServer.partial(
     syncDataDir: Directory.systemTemp.createTempSync('hbk_clip_srv').path,
     port: 0,
     token: token,

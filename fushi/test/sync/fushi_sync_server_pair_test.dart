@@ -11,7 +11,7 @@ void main() {
 
   setUp(() async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_test');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0, // ephemeral
       token: 'super-secret-token',

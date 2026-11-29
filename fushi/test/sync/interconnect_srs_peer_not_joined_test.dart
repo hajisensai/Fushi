@@ -46,7 +46,7 @@ void main() {
 
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_srs_not_joined_srv');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,

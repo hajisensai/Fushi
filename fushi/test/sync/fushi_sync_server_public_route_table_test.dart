@@ -50,7 +50,7 @@ void main() {
       tempDir = Directory.systemTemp.createTempSync('hbk_public_routes');
       final File video = File('${tempDir.path}/sample.mp4')
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

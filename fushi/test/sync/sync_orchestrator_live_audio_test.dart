@@ -362,9 +362,8 @@ void main() {
       ];
 
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         localAudioEntries: hostEntries,
@@ -372,7 +371,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
 
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -632,16 +631,15 @@ void main() {
       );
 
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         audioDatabaseRoot: hostAudioRoot,
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
 
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data_b'),
         port: 0,
         token: token,
@@ -1241,16 +1239,15 @@ void main() {
       );
 
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         audioDatabaseRoot: hostAudioRoot,
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
 
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data_b2'),
         port: 0,
         token: token,
@@ -1362,16 +1359,15 @@ void main() {
       hostDb = _memDb();
       // host 无需真实数据，只要 server 能响应
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         onLocalAudioImported: (LocalAudioPackageContents c) async {
           fail('onLocalAudioImported 不应在开关关时被调用');
         },
       );
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data_c'),
         port: 0,
         token: token,
@@ -1512,15 +1508,14 @@ void main() {
         p.join(work.path, 'host_e_audio_root'),
       )..createSync(recursive: true);
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         audioDatabaseRoot: hostAudioRoot,
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data_e'),
         port: 0,
         token: token,
@@ -1726,9 +1721,8 @@ void main() {
       hostLibPath = p.join(work.path, 'host_lib', 'local_audio_1.db');
       _writeAudioDb(hostLibPath, <String>['猫', '犬']);
       final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         localAudioEntries: <LocalAudioDbEntry>[
@@ -1742,7 +1736,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async =>
             hostImported.add(c),
       );
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'server_data_identity'),
         port: 0,
         token: token,

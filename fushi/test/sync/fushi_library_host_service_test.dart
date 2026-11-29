@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -75,9 +74,8 @@ void main() {
         ).writeAsBytesSync(<int>[1, 2, 3]);
 
         final LocalLibraryHostService svc = LocalLibraryHostService(
-          db: db,
+          database: () => db,
           dictionaryResourceRoot: dictRoot,
-          packages: SyncAssetPackageService(db: db),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         );
@@ -105,9 +103,8 @@ void main() {
 
     test('exportDictionary throws StateError for unknown name', () async {
       final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+        database: () => db,
         dictionaryResourceRoot: dictRoot,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
@@ -121,9 +118,8 @@ void main() {
       'exportDictionary rejects path-traversal names with ArgumentError',
       () async {
         final LocalLibraryHostService svc = LocalLibraryHostService(
-          db: db,
+          database: () => db,
           dictionaryResourceRoot: dictRoot,
-          packages: SyncAssetPackageService(db: db),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         );
@@ -154,9 +150,8 @@ void main() {
       'deleteDictionary rejects path-traversal names with ArgumentError',
       () async {
         final LocalLibraryHostService svc = LocalLibraryHostService(
-          db: db,
+          database: () => db,
           dictionaryResourceRoot: dictRoot,
-          packages: SyncAssetPackageService(db: db),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         );

@@ -32,28 +32,28 @@ void main() {
     pinGeneratedCount = 0;
     approvalRequests = <FushiPairRequest>[];
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v2_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvalPinRequired.add(r.pinRequired);
-            approvalRequests.add(r);
-            return approve;
-          })
-          ..onPairPinGenerated = ((FushiPairSession s) {
-            pinGeneratedCount++;
-            shownPin = '482913';
-            return shownPin!;
-          })
-          ..onPairSessionResolved = ((String id) {
-            sessionResolvedCount++;
-            resolvedSessionIds.add(id);
-          })
-          ..lanRequiresPinProvider = (() async => lanRequiresPin);
+    server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+
+      onPairRequest: ((FushiPairRequest r) async {
+        approvalPinRequired.add(r.pinRequired);
+        approvalRequests.add(r);
+        return approve;
+      }),
+      onPairPinGenerated: ((FushiPairSession s) {
+        pinGeneratedCount++;
+        shownPin = '482913';
+        return shownPin!;
+      }),
+      onPairSessionResolved: ((String id) {
+        sessionResolvedCount++;
+        resolvedSessionIds.add(id);
+      }),
+      lanRequiresPinProvider: (() async => lanRequiresPin),
+    );
     await server.start();
   }
 
@@ -406,7 +406,7 @@ void main() {
 
   test('no approval UI yields pair v2 403 unavailable', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v2_test');
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: tempDir.path,
       port: 0,
       token: 't',

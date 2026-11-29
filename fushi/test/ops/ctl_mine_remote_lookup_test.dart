@@ -109,7 +109,7 @@ void main() {
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_ctl_mine_remote_');
     hostLookup = _HostLookup();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,

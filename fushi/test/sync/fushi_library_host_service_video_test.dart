@@ -7,7 +7,6 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -28,9 +27,8 @@ LocalLibraryHostService _makeService({
   final Directory coversRoot = Directory(p.join(tmp.path, 'covers'))
     ..createSync(recursive: true);
   return LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: dictRoot,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => langCode,

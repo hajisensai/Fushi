@@ -11,7 +11,6 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
 import 'temp_dir_cleanup.dart';
@@ -276,9 +275,8 @@ void main() {
       FushiDatabase db, {
       Future<void> Function(Future<void> Function() body)? syncStateLock,
     }) => LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       runSyncStateExclusive: syncStateLock,

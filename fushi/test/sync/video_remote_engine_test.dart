@@ -181,7 +181,7 @@ void main() {
         'video-remote-engine',
       );
       final _RecordingService service = _RecordingService();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: temp.path,
         port: 0,
         token: 'legacy',

@@ -83,28 +83,25 @@ void main() {
       pinGenerated = 0;
       now = DateTime(2026, 9, 28, 12);
       dir = await Directory.systemTemp.createTemp('fushi_link_pair_test');
-      server =
-          FushiSyncServer(
-              syncDataDir: dir.path,
-              port: 0,
-              token: 'shared-token',
-              allowLan: true,
-              deviceName: 'Host PC',
-              now: () => now,
-            )
-            ..hostId = 'HOST-1'
-            ..onPairRequest = ((FushiPairRequest r) async {
-              approvals++;
-              return true;
-            })
-            ..onPairPinGenerated = ((FushiPairSession s) {
-              pinGenerated++;
-              return '123456';
-            })
-            // LAN 也要 PIN：这样「零审批、零 PIN 配上」只可能来自票据路径——
-            // 否则 127.0.0.1 会走 LAN 免 PIN，测试对票据是否生效毫无区分度。
-            ..lanRequiresPinProvider = (() async => true)
-            ..interfaceLister = (() async => <NetworkInterface>[]);
+      server = FushiSyncServer.partial(
+        syncDataDir: dir.path,
+        port: 0,
+        token: 'shared-token',
+        allowLan: true,
+        deviceName: 'Host PC',
+        now: () => now,
+
+        hostId: 'HOST-1',
+        onPairRequest: ((FushiPairRequest r) async {
+          approvals++;
+          return true;
+        }),
+        onPairPinGenerated: ((FushiPairSession s) {
+          pinGenerated++;
+          return '123456';
+        }),
+        lanRequiresPinProvider: (() async => true),
+      )..interfaceLister = (() async => <NetworkInterface>[]);
       await server.start();
     });
 

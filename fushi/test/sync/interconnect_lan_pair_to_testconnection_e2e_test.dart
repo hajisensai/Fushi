@@ -34,21 +34,21 @@ void main() {
 
     const String sharedToken = 'host-shared-token';
     final Set<String> peerTokens = <String>{};
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: sharedToken,
-            allowLan: true,
-            securityContext: serverCtx,
-            hostFingerprint: fingerprint,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async => true)
-          ..lanRequiresPinProvider = (() async => false)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            peerTokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => peerTokens);
+    final FushiSyncServer server = FushiSyncServer.partial(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: sharedToken,
+      allowLan: true,
+      securityContext: serverCtx,
+      hostFingerprint: fingerprint,
+
+      onPairRequest: ((FushiPairRequest r) async => true),
+      lanRequiresPinProvider: (() async => false),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        peerTokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => peerTokens),
+    );
     await server.start();
     final String baseUrl = 'https://127.0.0.1:${server.port}';
 

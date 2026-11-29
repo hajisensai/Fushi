@@ -4025,15 +4025,12 @@ abstract interface class TagSyncHost {
 
 /// host 端「能否收下对端推来的 PDF 书」的**可选**能力（反馈 Jq1_ujHa4t）。
 ///
-/// 与 [TagSyncHost] 同范式（server 用 `is` 探测、不扩大主接口），但多一层运行时
-/// 判断：同一个 `LocalLibraryHostService` 在 app 里接了 PDF 导入器（pdfrx 量页数 /
-/// 渲染封面），在无头服务端则没有——能力位 `liveLibrary.pdfBooks` 取
-/// [acceptsPdfBooks]。client 只在它为 true 时才推 PDF，否则 PDF 留在本机，不往收不
-/// 下的 host 白传一遍再收 500。
-abstract interface class PdfBookImportHost {
-  /// 这台 host 能否把推来的 PDF 原件导入书库。
-  bool get acceptsPdfBooks;
-}
+/// 标记接口：装了这个模块的 host，[FushiLibraryHostService.importBook] 收得下 PDF 原件。同一个
+/// `LocalLibraryHostService` 在 app 里接了 PDF 导入器（pdfrx 量页数 / 渲染封面），在无头服务端则
+/// 没有——装配期依赖不齐就**不给这个模块**（`LibraryHostModules.pdfBooks`），能力位
+/// `liveLibrary.pdfBooks` 就是模块在不在，没有「实现了接口却收不下」的中间态。client 只在它为 true
+/// 时才推 PDF，否则 PDF 留在本机，不往收不下的 host 白传一遍再收 500。
+abstract interface class PdfBookImportHost {}
 
 /// host 端「作品图谱清单」的**可选**能力（互联作品图谱同步，`media_link_sync.dart`）。
 ///

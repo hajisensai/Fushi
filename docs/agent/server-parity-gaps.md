@@ -11,25 +11,67 @@ yaml loading, the admin API and the WebUI all use that list).
 ## Host hooks: app vs server
 
 Both sides run the same engine host, `FushiSyncServer`
-(`packages/fushi_engine/lib/sync/fushi_sync_server.dart`). The app builds it in
-`fushi/lib/src/sync/fushi_server_controller.dart`, the server in
-`packages/fushi_server/lib/src/headless_host.dart`. A hook left null turns its endpoints
-into 404/501 and clears its `/api/capabilities` bit, so diff the two call sites first when
-checking parity. Hooks the server leaves null today:
+(`packages/fushi_engine/lib/sync/fushi_sync_server.dart`). The app builds its
+`FushiHostAssembly` in `fushi/lib/src/sync/fushi_server_controller.dart` (from the
+`AppHostServices` that `AppModel` supplies), the server in
+`packages/fushi_server/lib/src/headless_host.dart`. Every hook is a required `HostSlot`: the
+assembler has to say "provided", "not applicable" (with the reason) or "not yet wired" (with
+what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
+provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-| Hook | Effect on the server | Status |
+The two tables below are **generated** from the server's real assembly. Don't edit them by
+hand: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host and
+compares them byte for byte. After changing the assembly, regenerate from
+`packages/fushi_server` with
+`FUSHI_UPDATE_PARITY_DOC=1 dart test test/host_assembly_parity_doc_test.dart`. Slots that are
+not listed are provided.
+
+Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules`):
+
+<!-- BEGIN GENERATED: server-interconnect-host-slots -->
+| 槽位 | 状态 | 说明 |
 |---|---|---|
-| `srsRemoteStoreProvider`, `onClientWrite`, `onClientUpload` | Remote review, host-side SRS sync, AnkiConnect and mining into review | Wired (`server_srs.dart`, spec `docs/specs/2026-11-05-server-srs-design.md`). Off until the admin picks which synced profiles to serve. See "SRS follow-ups" below. |
-| `videoRemoteService`, `gameStreamService` | Remote playback and game streaming are off | Not applicable: both need a display or a running game. |
-| `LocalLibraryHostService.onlineMangaReader` | Online-manga chapters that weren't downloaded aren't served | Not applicable: the server has no online-source runtime. |
-| `sourceShareHost` | `/api/interconnect/source-share*` answers 404: paired devices don't receive the server's user-configured servers or plugins | Not wired: the server has no OPDS / AList / Kavita / Subsonic / media-server lists or plugin hosts to share (spec `docs/specs/2026-11-16-interconnect-source-share.md`). |
-| `pluginRelayHost` | `/api/interconnect/plugin-relay*` answers 404 and `pluginRelay` is not declared: devices without a plugin runtime (iOS) can't use plugins through the server | Not wired: the server has no music plugin manager (spec `docs/specs/2026-11-16-interconnect-source-share.md` §5). |
+| `library.pdfBooks` | 不适用 | 这台 host 没有 PDF 引擎（量页数 / 渲染封面），收不下推来的 PDF 书 |
+| `gameStreamService` | 不适用 | 游戏串流要 Windows 桌面 app 与正在跑的游戏 |
+| `videoRemoteService` | 不适用 | 遥控播放要有一块正在放视频的屏幕 |
+| `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
+| `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
+| `srsSync2Joined` | 不适用 | 服务端没有「首次 v2 同步确认」这一步：端点 404，客户端按「不报告」处理 |
+| `sourceShareHost` | 未接 | 服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：docs/specs/2026-11-16-interconnect-source-share.md |
+| `pluginRelayHost` | 未接 | 服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5 |
+| `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+<!-- END GENERATED: server-interconnect-host-slots -->
 
-The other hooks are wired on both sides: pairing, peer tokens, `hostId`, public URLs, P2P,
-graphic-subtitle export, `videoSubtitleBackfill`, `leaderboardLinkHost` (owner devices
-marked by an admin), `hostSelfUpdater` (`ServerSelfUpdater`:
-release bundles with `release.json` on Linux / Windows x64; dev builds answer `platform_unsupported`), OCR, jobs, downloads, subscriptions,
-assistant, lookup, history, mining, dictionary media/styles and prefs.
+Engine bindings (`EngineHostBindings`, installed once per isolate with `installEngine`; the
+ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn't set a path):
+
+<!-- BEGIN GENERATED: server-engine-host-bindings -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `videoMetadataProviderDisplayName` | 不适用 | 无头服务端不渲染来源 chip：用不翻译的品牌名 |
+| `evictImageCacheForFile` | 不适用 | 无头进程没有图片缓存 |
+| `releaseImageCacheBeforeDelete` | 不适用 | 无头进程没有图片缓存 |
+| `ffmpegPlatformBackend` | 不适用 | 服务端没有进程内 ffmpeg：走系统 CLI |
+| `ffmpegPathOverride` | 不适用 | 配置里没写 ffmpeg 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
+| `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
+| `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
+| `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
+<!-- END GENERATED: server-engine-host-bindings -->
+
+Not in the tables yet: `LocalLibraryHostService`'s own optional constructor dependencies.
+The server leaves `onlineMangaReader` out (not applicable: it has no online-source runtime, so
+online-manga chapters that weren't downloaded aren't served) and `importPdfBookFromFile`
+(that one does show up above, as `library.pdfBooks`).
+
+Notes on hooks the server does provide:
+
+- `srsRemoteStoreProvider`, `onClientWrite`, `onClientUpload` (remote review, host-side SRS
+  sync, AnkiConnect and mining into review): wired in `server_srs.dart` (spec
+  `docs/specs/2026-11-05-server-srs-design.md`), off until the admin picks which synced
+  profiles to serve. See "SRS follow-ups" below.
+- `leaderboardLinkHost`: owner devices are marked by an admin.
+- `hostSelfUpdater` (`ServerSelfUpdater`): release bundles with `release.json` on Linux /
+  Windows x64; dev builds answer `platform_unsupported`.
 
 Host-side settings that the app keeps in `preferences` live in `fushi_server.yaml` on the
 server when nothing on the server can write that preference. Example: the Chinese

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,8 +30,10 @@ void main() {
     navigatorKey: GlobalKey<NavigatorState>(),
     database: () => db,
     syncDataDir: () => Directory.systemTemp.path,
-    remoteLookupServiceFactory: () =>
-        throw UnimplementedError('lookup not used in this test'),
+    services: AppHostServices.partial(
+      remoteLookupServiceFactory: () =>
+          throw UnimplementedError('lookup not used in this test'),
+    ),
   );
 
   test('新设备配对落库后通知监听者（列表能当场刷新）', () async {

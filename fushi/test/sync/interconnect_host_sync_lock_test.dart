@@ -14,7 +14,6 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
 
@@ -29,9 +28,8 @@ const Duration _prompt = Duration(seconds: 30);
 
 LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
     LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: runExclusiveWithSync,
       runSyncStateExclusive: runExclusiveWithSyncStateApply,

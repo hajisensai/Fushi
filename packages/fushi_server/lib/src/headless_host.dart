@@ -48,7 +48,20 @@ import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show VideoSubtitleBackfillRunner;
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
+import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
+import 'package:fushi_engine/sync/interconnect_source_share.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
@@ -62,7 +75,6 @@ import 'package:fushi_engine/sync/override_title_db.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
@@ -532,124 +544,199 @@ class HeadlessHost {
     if (listen.warning != null) {
       engineLog.logDiagnostic('HeadlessHost', listen.warning!);
     }
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: paths.syncData.path,
-            port: config.port,
-            token: identity.hostToken,
-            listenScope: listen.scope,
-            libraryService: libraryService,
-            mangaOcrJobs: ocrJobs,
-            // 截屏识字（Steam Deck 游戏内识字插件）：用默认本地模型，常驻会话空闲 5 分钟关。
-            screenOcr: ScreenOcrHost(
-              service: ocrService,
-              workDir: paths.hostArea(HostSubsystemArea.screenOcr),
-            ),
-            hostJobs: jobs,
-            downloads: downloads,
-            // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
-            torrentEngine: ServerPeerTorrentEngine(downloads),
-            subscriptions: downloads.subscriptions,
-            // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
-            // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出
-            // 这台 host、页面提示还没有音乐来源。
-            musicLibrary: EngineMusicLibraryHost(database: () => db),
-            securityContext: securityContext,
-            hostFingerprint: _hostFingerprint,
-            deviceName: config.deviceName,
-            // 无头服务端的 host 偏好读侧（「允许为对端转码视频」等），与 app 侧同一张
-            // `preferences` 表、同一份默认值。
+    // 互联 host 的装配：每个服务 / 钩子都在这里明说（接了 / 不适用 / 未接），新增钩子时这里编不过。
+    // 没接的那些就是 docs/agent/server-parity-gaps.md 钩子表的内容（由 `host_assembly_parity_doc_test.dart`
+    // 从这份装配生成并守卫）。
+    final FushiHostAssembly assembly = FushiHostAssembly(
+      library: HostProvided<LibraryHostModules>(libraryService.modules),
+      mangaOcrJobs: HostProvided<MangaOcrHostJobManager>(ocrJobs),
+      // 截屏识字（Steam Deck 游戏内识字插件）：用默认本地模型，常驻会话空闲 5 分钟关。
+      screenOcr: HostProvided<ScreenOcrHost>(
+        ScreenOcrHost(
+          service: ocrService,
+          workDir: paths.hostArea(HostSubsystemArea.screenOcr),
+        ),
+      ),
+      hostJobs: HostProvided<HostJobManager>(jobs),
+      downloads: HostProvided<HostDownloadHost>(downloads),
+      // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
+      torrentEngine: HostProvided<HostTorrentEngine>(
+        ServerPeerTorrentEngine(downloads),
+      ),
+      subscriptions: HostProvided<HostSubscriptionHost>(
+        downloads.subscriptions,
+      ),
+      // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
+      // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出
+      // 这台 host、页面提示还没有音乐来源。
+      musicLibrary: HostProvided<EngineMusicLibraryHost>(
+        EngineMusicLibraryHost(database: () => db),
+      ),
+      // 无头服务端的 host 偏好读侧（「允许为对端转码视频」等），与 app 侧同一张
+      // `preferences` 表、同一份默认值。
+      prefs: HostProvided<PrefStore>(prefs),
+      // 「AI 下视频」助手会话：手机把下载执行设备设成服务端时整场在这里跑。没配
+      // `ai:` 段时能力位如实报 no_provider（路由照挂，客户端好区分「不懂」与「没配」）。
+      // 另有整场「AI 助手」会话（feature `agent`）：工具集是服务端自己描述的 admin
+      // 操作，模型同样来自 `ai:` 段，记账与撤销落服务端库。
+      assistant: HostProvided<HostAssistantProvider>(
+        CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+          // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
+          kHostAssistantFeatureVideoAcquire: createServerAssistantHost(
+            config: () => config,
             prefs: prefs,
-            // 「AI 下视频」助手会话：手机把下载执行设备设成服务端时整场在这里跑。没配
-            // `ai:` 段时能力位如实报 no_provider（路由照挂，客户端好区分「不懂」与「没配」）。
-            // 另有整场「AI 助手」会话（feature `agent`）：工具集是服务端自己描述的 admin
-            // 操作，模型同样来自 `ai:` 段，记账与撤销落服务端库。
-            assistant: CompositeHostAssistantProvider(
-              <String, HostAssistantProvider>{
-                // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
-                kHostAssistantFeatureVideoAcquire: createServerAssistantHost(
-                  config: () => config,
-                  prefs: prefs,
-                  db: db,
-                  downloads: downloads,
-                ),
-                kHostAssistantFeatureAgent: createServerAgentAssistantHost(
-                  config: () => config,
-                  db: db,
-                  dispatch: () => adminDispatch,
-                  srs: () => _srs,
-                ),
-              },
-            ),
-            // 互联查词 / 查词历史 / 词典媒体。
-            remoteLookupService: ServerRemoteLookupService(
-              dictionaries,
-              // 运行期现读：WebUI / `ctl settings set` 改完即生效。
-              scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
-            ),
-            historyService: ServerRemoteHistoryService(db),
-            dictionaryMediaProvider: dictionaries.mediaFile,
-            dictionaryStylesProvider: dictionaries.styles,
-            // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
-            // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
-            // profile），手机可挑落点；两样都没配时回 notConfigured。
-            miningService: ServerRemoteMiningService.forHost(
-              landing: anki,
-              srs: srs,
-              srsConfig: () => config.srs,
-              dictionaries: dictionaries,
-            ),
-            // 游戏串流需要 Windows 桌面 app 与正在跑的游戏，服务端恒不提供：不注入，
-            // 这个功能没装：端点表回 404 `not_available`，capabilities 报 `gameStream: false`。
-            gameStreamService: null,
-          )
-          // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。
-          ..onPairRequest = _approvePairing
-          ..onPairSessionResolved = _clearPendingPairing
-          // 这里与下面公网地址的 provider 都读 [config] getter：WebUI 改完即生效。
-          ..lanRequiresPinProvider = (() async => config.lanRequiresPin)
-          // BUG-4390：无头端经回环进来的几乎都是本机反代 / 穿透，不算局域网；
-          // 可信代理只影响限速键与展示 IP。
-          ..loopbackPeerIsLan = false
-          ..trustedProxiesProvider = (() => config.trustedProxies)
-          // BUG-4391：要 PIN 的会话由 [_approvePairing] 自动放行、没人点过，不受会话
-          // 上限淘汰保护（否则谁都能刷出一堆占住位置）。
-          ..pinApprovalIsManual = false
-          ..onPeerPaired = _persistPairedPeer
-          ..pairedPeerCredentialsProvider = _loadPairedPeerCredentials
-          // 地址集：与 LAN 广播同一个设备 id；公网 / 反代地址与 app 同一个偏好键。
-          ..hostId = identity.deviceId
-          ..publicUrlsProvider = (() async => config.publicUrls)
-          // 「我的设备」跟随本机 Fushi 账户自动登录（见 leaderboard_link_host.dart）。
-          ..leaderboardLinkHost = buildLeaderboardLinkHost()
-          // 图形字幕（PGS / VobSub / DVB）整轨回传：与 app 当 host 同一份引擎实现（抽轨走
-          // 引擎 ffmpeg 后端解析——配置里的 ffmpeg 路径 / `FUSHI_FFMPEG` / PATH），缓存落
-          // 服务端自己的临时目录。
-          ..graphicSubtitleTrackExporter = InterconnectGraphicSubtitleExporter(
-            locateExportDirectory: () async =>
-                paths.hostArea(HostSubsystemArea.graphicSubTracks),
-          ).export
-          // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
-          // 现读）；不是发布包时端点照挂、回 unsupported。
-          ..hostSelfUpdater = _selfUpdaterFactory(
-            isAllowed: () async => config.remoteUpdate,
-            onInstalled: () {
-              if (!_selfUpdateInstalled.isCompleted) {
-                _selfUpdateInstalled.complete();
-              }
-            },
-          )
-          // 「立即给这个视频补字幕」：与 app 当 host 同一个引擎服务（身份取已落库的刮削
-          // 结论，只补缺的，不覆盖已有字幕）。
-          ..videoSubtitleBackfill = backfillVideoSubtitle
-          // 「互联主机」AI 提供商：已配对设备用本服务端 `ai:` 段配的提供商（key 不出本机）；
-          // 开关是 preferences 表里的 interconnect_ai_relay_enabled（缺省开）。
-          ..aiRelaySettings = (() => ServerAiSettings(() => config.ai))
-          // 复习库：远程复习按客户端点名的 profile 走；已配对设备写进来的复习数据叫醒对应那份同步。
-          ..srsRemoteStoreProvider = (() => srs.remoteStore)
-          ..onClientWrite = ((String path) =>
-              unawaited(srs.onClientWrite(path)))
-          ..onClientUpload = _onClientUpload;
+            db: db,
+            downloads: downloads,
+          ),
+          kHostAssistantFeatureAgent: createServerAgentAssistantHost(
+            config: () => config,
+            db: db,
+            dispatch: () => adminDispatch,
+            srs: () => _srs,
+          ),
+        }),
+      ),
+      // 互联查词 / 查词历史 / 词典媒体。
+      remoteLookupService: HostProvided<FushiRemoteLookupService>(
+        ServerRemoteLookupService(
+          dictionaries,
+          // 运行期现读：WebUI / `ctl settings set` 改完即生效。
+          scriptVariantsEnabled: () => config.lookupChineseScriptVariants,
+        ),
+      ),
+      historyService: HostProvided<FushiRemoteHistoryService>(
+        ServerRemoteHistoryService(db),
+      ),
+      dictionaryMediaProvider: HostProvided<HostDictionaryMediaProvider>(
+        dictionaries.mediaFile,
+      ),
+      dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
+        dictionaries.styles,
+      ),
+      // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
+      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
+      // profile），手机可挑落点；两样都没配时回 notConfigured。
+      miningService: HostProvided<FushiRemoteMiningService>(
+        ServerRemoteMiningService.forHost(
+          landing: anki,
+          srs: srs,
+          srsConfig: () => config.srs,
+          dictionaries: dictionaries,
+        ),
+      ),
+      // 游戏串流需要 Windows 桌面 app 与正在跑的游戏：这个功能没装，端点表回 404
+      // `not_available`，capabilities 报 `gameStream: false`。
+      gameStreamService: const HostNotApplicable<FushiRemoteGameStreamService>(
+        '游戏串流要 Windows 桌面 app 与正在跑的游戏',
+      ),
+      videoRemoteService: const HostNotApplicable<VideoRemoteService>(
+        '遥控播放要有一块正在放视频的屏幕',
+      ),
+      // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 交给 [_approvePairing] 登记。
+      onPairRequest: HostProvided<HostPairApproval>(_approvePairing),
+      onPairPinGenerated: const HostNotApplicable<HostPairPinSupplier>(
+        'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
+      ),
+      onPairSessionResolved: HostProvided<HostPairSessionResolved>(
+        _clearPendingPairing,
+      ),
+      // 这里与下面公网地址的 provider 都读 [config] getter：WebUI 改完即生效。
+      lanRequiresPinProvider: HostProvided<HostLanRequiresPin>(
+        () async => config.lanRequiresPin,
+      ),
+      // BUG-4390：无头端经回环进来的几乎都是本机反代 / 穿透，不算局域网；
+      // 可信代理只影响限速键与展示 IP。
+      loopbackPeerIsLan: false,
+      trustedProxiesProvider: HostProvided<HostTrustedProxies>(
+        () => config.trustedProxies,
+      ),
+      // BUG-4391：要 PIN 的会话由 [_approvePairing] 自动放行、没人点过，不受会话
+      // 上限淘汰保护（否则谁都能刷出一堆占住位置）。
+      pinApprovalIsManual: false,
+      onPeerPaired: HostProvided<HostPeerPaired>(_persistPairedPeer),
+      pairedPeerTokensProvider: const HostNotApplicable<HostPairedPeerTokens>(
+        '走带 peerId 的 pairedPeerCredentialsProvider',
+      ),
+      pairedPeerCredentialsProvider: HostProvided<HostPairedPeerCredentials>(
+        _loadPairedPeerCredentials,
+      ),
+      // 地址集：与 LAN 广播同一个设备 id；公网 / 反代地址与 app 同一个偏好键。
+      hostId: HostProvided<String>(identity.deviceId),
+      publicUrlsProvider: HostProvided<HostPublicUrls>(
+        () async => config.publicUrls,
+      ),
+      // P2P 隧道挂着时带上 `p2p://` 地址（[_attachP2p] / [_detachP2p] 改的是 [_p2pAddresses]）。
+      extraAddressesProvider: HostProvided<HostExtraAddresses>(
+        () => _p2pAddresses?.call() ?? const <InterconnectHostAddress>[],
+      ),
+      // 「我的设备」跟随本机 Fushi 账户自动登录（见 leaderboard_link_host.dart）。
+      leaderboardLinkHost: HostProvided<InterconnectLeaderboardLinkHost>(
+        buildLeaderboardLinkHost(),
+      ),
+      sourceShareHost: const HostNotYetWired<InterconnectSourceShareHost>(
+        '服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：'
+        'docs/specs/2026-11-16-interconnect-source-share.md',
+      ),
+      pluginRelayHost: const HostNotYetWired<InterconnectPluginRelayHost>(
+        '服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5',
+      ),
+      // 图形字幕（PGS / VobSub / DVB）整轨回传：与 app 当 host 同一份引擎实现（抽轨走
+      // 引擎 ffmpeg 后端解析——配置里的 ffmpeg 路径 / `FUSHI_FFMPEG` / PATH），缓存落
+      // 服务端自己的临时目录。
+      graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
+        InterconnectGraphicSubtitleExporter(
+          locateExportDirectory: () async =>
+              paths.hostArea(HostSubsystemArea.graphicSubTracks),
+        ).export,
+      ),
+      // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
+      // 现读）；不是发布包时端点照挂、回 unsupported。
+      hostSelfUpdater: HostProvided<HostSelfUpdater>(
+        _selfUpdaterFactory(
+          isAllowed: () async => config.remoteUpdate,
+          onInstalled: () {
+            if (!_selfUpdateInstalled.isCompleted) {
+              _selfUpdateInstalled.complete();
+            }
+          },
+        ),
+      ),
+      // 「立即给这个视频补字幕」：与 app 当 host 同一个引擎服务（身份取已落库的刮削
+      // 结论，只补缺的，不覆盖已有字幕）。
+      videoSubtitleBackfill: HostProvided<VideoSubtitleBackfillRunner>(
+        backfillVideoSubtitle,
+      ),
+      // 「互联主机」AI 提供商：已配对设备用本服务端 `ai:` 段配的提供商（key 不出本机）；
+      // 开关是 preferences 表里的 interconnect_ai_relay_enabled（缺省开）。
+      aiRelaySettings: HostProvided<HostAiRelaySettings>(
+        () => ServerAiSettings(() => config.ai),
+      ),
+      aiRelayClientFactory: const HostNotApplicable<HostAiRelayClientFactory>(
+        '用引擎默认的 AiChatClient',
+      ),
+      // 复习库：远程复习按客户端点名的 profile 走；已配对设备写进来的复习数据叫醒对应那份同步。
+      srsRemoteStoreProvider: HostProvided<HostSrsRemoteStore>(
+        () => srs.remoteStore,
+      ),
+      srsSync2Joined: const HostNotApplicable<HostSrsSync2Joined>(
+        '服务端没有「首次 v2 同步确认」这一步：端点 404，客户端按「不报告」处理',
+      ),
+      onClientWrite: HostProvided<HostClientWrite>(
+        (String path) => unawaited(srs.onClientWrite(path)),
+      ),
+      onClientUpload: HostProvided<HostClientUpload>(_onClientUpload),
+      modules: const <InterconnectHostModule>[],
+    );
+    final FushiSyncServer server = FushiSyncServer(
+      syncDataDir: paths.syncData.path,
+      port: config.port,
+      token: identity.hostToken,
+      listenScope: listen.scope,
+      host: assembly,
+      securityContext: securityContext,
+      hostFingerprint: _hostFingerprint,
+      deviceName: config.deviceName,
+    );
     // BUG-4985：绑端口前清掉同步根下已无人读取的客户端文件箱书文件夹（与 app 当 host
     // 同一个引擎函数；自身吞错留痕，不挡启动）。
     await pruneDeadInterconnectFileBox(server.syncDataDir);
@@ -698,6 +785,9 @@ class HeadlessHost {
   // 公网开着。每次配置变更都在队尾追加动作，所以任何一次挂载之后若配置已变，
   // 紧跟着的那次卸载必然排在它后面执行。
 
+  /// 隧道挂着时的 `p2p://` 地址集（装配里的 `extraAddressesProvider` 每次现读它）；没挂 = null。
+  List<InterconnectHostAddress> Function()? _p2pAddresses;
+
   Future<void> _serializeP2p(Future<void> Function() op) {
     final Future<void> next = _p2pOps.then((_) => op());
     _p2pOps = next.then<void>(
@@ -740,8 +830,7 @@ class HeadlessHost {
     // 而不是捕获这一个——换中继会重建端点。
     server.p2pPeerResolver = (int p) => runtime.current?.hostPeer(p);
     node.hostListen(port);
-    server.extraAddressesProvider = () =>
-        runtime.hostAddresses(tls: server.usesTls);
+    _p2pAddresses = () => runtime.hostAddresses(tls: server.usesTls);
     _p2pListening = true;
     engineLog.logDiagnostic('HeadlessHost', 'p2p node ${node.nodeId}');
   });
@@ -752,7 +841,7 @@ class HeadlessHost {
     _p2pListening = false;
     final InterconnectP2pRuntime? runtime = _p2p;
     runtime?.current?.hostStop();
-    server.extraAddressesProvider = null;
+    _p2pAddresses = null;
     server.p2pPeerResolver = null;
     await server.stopP2pListener();
     await runtime?.dispose();
@@ -1051,9 +1140,8 @@ class HeadlessHost {
   /// 互联 host 的库服务装配（[start] 用；测试也直接拿它挂到自建的 TLS
   /// [FushiSyncServer] 上驱动端点，免得起整套下载 / ASR / 局域网广播）。
   LocalLibraryHostService buildLibraryService() => LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: paths.dictionaryResources,
-    packages: SyncAssetPackageService(db: db),
     // 导入 / 删除词典后按 DB 重载引擎（没装引擎时是空操作，只改 DB 与目录）。
     refreshDictionaryCache: () async => _dictionaries?.refresh(),
     runExclusive: _mutex.run,

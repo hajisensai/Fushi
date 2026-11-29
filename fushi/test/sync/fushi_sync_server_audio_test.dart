@@ -303,7 +303,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_audio_srv').path,
       port: 0,
       token: token,
@@ -513,7 +513,7 @@ void main() {
     // ── no service injected → 404 ─────────────────────────────────────────────
 
     test('localaudio endpoints return 404 when no service injected', () async {
-      final FushiSyncServer bare = FushiSyncServer(
+      final FushiSyncServer bare = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_la_bare').path,
         port: 0,
         token: token,
@@ -800,7 +800,7 @@ void main() {
     // ── no service injected → 404 ─────────────────────────────────────────────
 
     test('audiobooks endpoints return 404 when no service injected', () async {
-      final FushiSyncServer bare = FushiSyncServer(
+      final FushiSyncServer bare = FushiSyncServer.partial(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_ab_bare').path,
         port: 0,
         token: token,

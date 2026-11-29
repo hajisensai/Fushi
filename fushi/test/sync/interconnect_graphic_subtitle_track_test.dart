@@ -148,13 +148,15 @@ void main() {
   setUp(() async {
     setFfmpegBackendForTesting(_TrackListingFfmpeg());
     exporter = _RecordingExporter();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp.createTempSync('gfx_srv').path,
       port: 0,
       token: token,
       allowLan: false,
       libraryService: _FakeLibraryService(),
-    )..graphicSubtitleTrackExporter = exporter.call;
+
+      graphicSubtitleTrackExporter: exporter.call,
+    );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
   });
@@ -481,7 +483,7 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'\.\.graphicSubtitleTrackExporter\s*=\s*InterconnectGraphicSubtitleExporter\(',
+          r'graphicSubtitleTrackExporter:\s*HostProvided<GraphicSubtitleTrackExporter>\(\s*InterconnectGraphicSubtitleExporter\(',
         ).hasMatch(src),
         isTrue,
         reason: '没注入时无头服务端的 /graphicsubtitle 是「没装」（404），远端图形字幕没有逐句时间',
@@ -510,8 +512,9 @@ void main() {
         ),
       );
       expect(
-        src.contains(
-          '..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter',
+        flat.contains(
+          'graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>( '
+          '_graphicSubtitleTrackExporter, )',
         ),
         isTrue,
       );

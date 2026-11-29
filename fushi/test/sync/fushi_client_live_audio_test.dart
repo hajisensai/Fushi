@@ -290,7 +290,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp
           .createTempSync('hbk_live_audio_srv')
           .path,

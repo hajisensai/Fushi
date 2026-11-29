@@ -101,7 +101,7 @@ void main() {
       final File bookCover = File(p.join(tmp.path, 'b.jpg'))
         ..writeAsBytesSync(<int>[5, 6, 7]);
       lib = _CoverGuardService(videoCover, bookCover);
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(tmp.path, 'sync1'),
         port: 0,
         token: token,
@@ -168,7 +168,7 @@ void main() {
     setUp(() async {
       cover = File(p.join(tmp.path, 'gz.jpg'))
         ..writeAsBytesSync(List<int>.filled(64, 9));
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(tmp.path, 'sync2'),
         port: 0,
         token: token,

@@ -23,7 +23,6 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
@@ -36,9 +35,8 @@ FushiDatabase _memDb() =>
 
 LocalLibraryHostService _hostService(FushiDatabase db, Directory work) =>
     LocalLibraryHostService(
-      db: db,
+      database: () => db,
       dictionaryResourceRoot: work,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       videoSubtitleExplicitLanguage: () => 'ja',
@@ -265,7 +263,7 @@ void main() {
 
     setUp(() async {
       backfillCalls.clear();
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: p.join(work.path, 'sync'),
         port: 0,
         token: 'tok',

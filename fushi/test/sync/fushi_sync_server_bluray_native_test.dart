@@ -123,7 +123,7 @@ void main() {
           '-c:v', 'libx264', '-g', '25', '-c:a', 'aac', lateAudio.path,
         ]);
         expect(late.exitCode, 0, reason: '${late.stderr}');
-        server = FushiSyncServer(
+        server = FushiSyncServer.partial(
           syncDataDir: (await root.createTemp('sync')).path,
           port: 0,
           token: token,

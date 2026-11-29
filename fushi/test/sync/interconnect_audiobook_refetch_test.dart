@@ -217,14 +217,13 @@ void main() {
     );
 
     final LocalLibraryHostService svc = LocalLibraryHostService(
-      db: hostDb,
+      database: () => hostDb,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       audioDatabaseRoot: Directory(p.join(temp.path, 'host-audiobooks')),
     );
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: (Directory(
         p.join(temp.path, 'srv'),
       )..createSync(recursive: true)).path,

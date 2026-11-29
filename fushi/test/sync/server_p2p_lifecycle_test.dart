@@ -6,6 +6,7 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -145,9 +146,11 @@ _setUp({
     navigatorKey: GlobalKey<NavigatorState>(),
     database: () => db,
     syncDataDir: () => dir.path,
-    remoteLookupServiceFactory: () => _NoopLookupService(),
     p2pHostPort: () => port,
     broadcastFactory: broadcastFactory,
+    services: AppHostServices.partial(
+      remoteLookupServiceFactory: () => _NoopLookupService(),
+    ),
   );
   return (controller: controller, port: port, repo: repo, hook: hook);
 }

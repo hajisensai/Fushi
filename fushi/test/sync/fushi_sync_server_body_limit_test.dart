@@ -130,20 +130,20 @@ void main() {
   });
 
   Future<void> startServer({FushiLibraryHostService? library}) async {
-    server =
-        FushiSyncServer(
-            syncDataDir: tmp.path,
-            port: 0,
-            token: 'tok',
-            allowLan: true,
-            libraryService: library,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async {
-            pairRequests++;
-            return true;
-          })
-          ..onPairPinGenerated = ((FushiPairSession s) => '000000')
-          ..lanRequiresPinProvider = (() async => false);
+    server = FushiSyncServer.partial(
+      syncDataDir: tmp.path,
+      port: 0,
+      token: 'tok',
+      allowLan: true,
+      libraryService: library,
+
+      onPairRequest: ((FushiPairRequest _) async {
+        pairRequests++;
+        return true;
+      }),
+      onPairPinGenerated: ((FushiPairSession s) => '000000'),
+      lanRequiresPinProvider: (() async => false),
+    );
     await server.start();
   }
 

@@ -296,7 +296,7 @@ void main() {
       hostStores = <SharedPluginStore>[hostPlugins];
       // 这一组测合并规则：host 主人把本机所有来源都勾上（勾选本身另有测试）。
       host = AppInterconnectSourceShareHost(
-        db: hostDb,
+        database: () => hostDb,
         enabled: () async => true,
         isOwnerDevicePeer: (String _) async => true,
         pluginStores: () => hostStores,
@@ -627,7 +627,7 @@ void main() {
       );
       final AppInterconnectSourceShareHost real =
           AppInterconnectSourceShareHost(
-            db: hostDb,
+            database: () => hostDb,
             enabled: () async => true,
             isOwnerDevicePeer: (String _) async => true,
             pluginStores: () => hostStores,
@@ -730,27 +730,26 @@ void main() {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      final FushiSyncServer started =
-          FushiSyncServer(
-              syncDataDir: '${root.path}/sync',
-              port: 0,
-              token: 'shared-token',
-              allowLan: false,
-              securityContext: ctx,
-            )
-            ..pairedPeerTokensProvider = (() async => <String>{
-              'peer-token',
-              'other-peer',
-            })
-            ..sourceShareHost = wired
-                ? AppInterconnectSourceShareHost(
-                    db: hostDb,
-                    enabled: () async => enabled,
-                    isOwnerDevicePeer: (String t) async =>
-                        ownerTokens.contains(t),
-                    pluginStores: () => <SharedPluginStore>[plugins],
-                  )
-                : null;
+      final FushiSyncServer started = FushiSyncServer.partial(
+        syncDataDir: '${root.path}/sync',
+        port: 0,
+        token: 'shared-token',
+        allowLan: false,
+        securityContext: ctx,
+
+        pairedPeerTokensProvider: (() async => <String>{
+          'peer-token',
+          'other-peer',
+        }),
+        sourceShareHost: wired
+            ? AppInterconnectSourceShareHost(
+                database: () => hostDb,
+                enabled: () async => enabled,
+                isOwnerDevicePeer: (String t) async => ownerTokens.contains(t),
+                pluginStores: () => <SharedPluginStore>[plugins],
+              )
+            : null,
+      );
       await started.start();
       server = started;
     }

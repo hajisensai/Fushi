@@ -85,9 +85,8 @@ LocalLibraryHostService _buildSvc({
   Directory? audioDatabaseRoot,
 }) {
   return LocalLibraryHostService(
-    db: db,
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     localAudioEntries: localAudioEntries,
@@ -945,9 +944,8 @@ void main() {
         ..createSync();
 
       final LocalLibraryHostService importSvc = LocalLibraryHostService(
-        db: targetDb,
+        database: () => targetDb,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: targetDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         audioDatabaseRoot: targetAudioRoot,

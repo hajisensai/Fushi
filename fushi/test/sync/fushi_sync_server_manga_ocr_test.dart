@@ -255,7 +255,7 @@ void main() {
     _FakeOcrService service, {
     MangaOcrHostJobManager? manager,
   }) {
-    return FushiSyncServer(
+    return FushiSyncServer.partial(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',
@@ -374,7 +374,7 @@ void main() {
   test(
     'endpoints are 404 and capabilities has no mangaOcr when not wired',
     () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
         port: 0,
         token: 'tok',

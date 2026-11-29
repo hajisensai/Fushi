@@ -89,7 +89,7 @@ void main() {
   );
 
   Future<FushiSyncServer> startHost(AppDownloadHost downloads) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',

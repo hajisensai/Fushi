@@ -259,7 +259,7 @@ void main() {
         } catch (_) {}
       });
 
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = FushiSyncServer.partial(
         syncDataDir: '${tempDir.path}/server',
         port: 0,
         token: 'compare-live-token',
@@ -310,7 +310,7 @@ void main() {
       } catch (_) {}
     });
 
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = FushiSyncServer.partial(
       syncDataDir: '${tempDir.path}/server',
       port: 0,
       token: 'compare-live-manga',

@@ -253,7 +253,7 @@ void main() {
 
   setUp(() async {
     lib = _CapturingLibraryService();
-    server = FushiSyncServer(
+    server = FushiSyncServer.partial(
       syncDataDir: Directory.systemTemp
           .createTempSync('hbk_utf8_body_srv')
           .path,

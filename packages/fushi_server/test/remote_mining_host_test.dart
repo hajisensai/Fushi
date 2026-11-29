@@ -148,7 +148,7 @@ void main() {
 
     setUp(() async {
       tmp = await Directory.systemTemp.createTemp('fushi_server_mining_');
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tmp.path,
         port: 0,
         token: 'host-token',

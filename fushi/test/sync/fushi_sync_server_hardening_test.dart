@@ -63,7 +63,7 @@ void main() {
 
     setUp(() async {
       tempDir = Directory.systemTemp.createTempSync('hbk_audio_cap');
-      server = FushiSyncServer(
+      server = FushiSyncServer.partial(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
