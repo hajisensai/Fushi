@@ -134,6 +134,124 @@ class _RecordingAssistantClient extends InterconnectAssistantClient {
   }
 }
 
+/// 让下一个 `text` 动作出错。[reachHost] = 动作先送到 host、应答回来之后才出错
+/// （应答丢了）；否则根本不发（请求没到）。
+class _FlakyActClient extends InterconnectAssistantClient {
+  _FlakyActClient(SyncRepository repo, {required this.reachHost})
+    : super(repo: repo);
+
+  final bool reachHost;
+  bool failNextText = false;
+
+  @override
+  Future<HostAssistantEnvelope> act(
+    HostAssistantTarget target,
+    String id,
+    Map<String, Object?> action,
+  ) async {
+    if (action['type'] != 'text' || !failNextText) {
+      return super.act(target, id, action);
+    }
+    failNextText = false;
+    if (reachHost) await super.act(target, id, action);
+    throw const HostAssistantException('unreachable');
+  }
+}
+
+/// [offline] 置真后读与动作一律按连不上出错（电脑还在，只是这台手机够不着）。
+class _OfflineSwitchClient extends InterconnectAssistantClient {
+  _OfflineSwitchClient(SyncRepository repo) : super(repo: repo);
+
+  bool offline = false;
+  Future<void> lastAct = Future<void>.value();
+
+  @override
+  Future<HostAssistantEnvelope> read(
+    HostAssistantTarget target,
+    String id, {
+    int? after,
+    Duration wait = Duration.zero,
+  }) async {
+    if (offline) throw const HostAssistantException('unreachable');
+    final HostAssistantEnvelope envelope = await super.read(
+      target,
+      id,
+      after: after,
+      wait: wait,
+    );
+    // 断线时还在途的长轮询：应答到不了手机。
+    if (offline) throw const HostAssistantException('unreachable');
+    return envelope;
+  }
+
+  @override
+  Future<HostAssistantEnvelope> act(
+    HostAssistantTarget target,
+    String id,
+    Map<String, Object?> action,
+  ) {
+    if (offline) {
+      return Future<HostAssistantEnvelope>.error(
+        const HostAssistantException('unreachable'),
+      );
+    }
+    final Future<HostAssistantEnvelope> result = super.act(target, id, action);
+    lastAct = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+}
+
+/// 把 host 回的每一版快照里的 `asks` 去掉：手机看到的就是不回报下场的老版本。
+class _LegacyHostClient extends InterconnectAssistantClient {
+  _LegacyHostClient(SyncRepository repo) : super(repo: repo);
+
+  bool failNextText = false;
+
+  /// 不带 `after` 的读（出错之后「问一次现状」发的那种）次数。
+  int directReads = 0;
+
+  static HostAssistantEnvelope _strip(HostAssistantEnvelope e) =>
+      HostAssistantEnvelope(
+        id: e.id,
+        revision: e.revision,
+        view: Map<String, Object?>.of(e.view)..remove(kAgentAsksKey),
+      );
+
+  @override
+  Future<HostAssistantEnvelope> open(
+    HostAssistantTarget target, {
+    required String feature,
+    required String locale,
+    String? resume,
+  }) async => _strip(
+    await super.open(target, feature: feature, locale: locale, resume: resume),
+  );
+
+  @override
+  Future<HostAssistantEnvelope> read(
+    HostAssistantTarget target,
+    String id, {
+    int? after,
+    Duration wait = Duration.zero,
+  }) async {
+    if (after == null) directReads++;
+    return _strip(await super.read(target, id, after: after, wait: wait));
+  }
+
+  @override
+  Future<HostAssistantEnvelope> act(
+    HostAssistantTarget target,
+    String id,
+    Map<String, Object?> action,
+  ) async {
+    if (action['type'] == 'text' && failNextText) {
+      failNextText = false;
+      throw const HostAssistantException('unreachable');
+    }
+    return _strip(await super.act(target, id, action));
+  }
+}
+
 /// 统计发往会话路由的长轮询 GET（及其中的 401）与关会话 DELETE。借给
 /// [InterconnectAssistantClient] 用（借用的 client 它不关），由测试自己关 [inner]。
 class _CountingHttpClient extends http.BaseClient {
@@ -562,12 +680,22 @@ void main() {
     }
     expect(llm.requests, 3);
 
-    expect((await session.send('排队的话')).fate, AiAgentSendFate.entered);
+    // 排在续轮后面：电脑接下了，但还没进对话——手机这句话还没有下场。
+    final Future<AiAgentSendResult> queued = session.send('排队的话');
+    await c.lastAct;
+    expect(session.sending, isTrue);
     session.cancel();
     await c.lastAct;
-    // 续轮还没收尾；排队的那句已经作废，所以这一句不会被当成「上一句还在途」忽略。
-    expect((await session.send('再说一句')).fate, AiAgentSendFate.entered);
+    // 电脑把它作废了：手机得到 stopped（界面把话还回输入框），不是「已送达」。
+    final AiAgentSendResult voided = await queued;
+    expect(voided.fate, AiAgentSendFate.stopped);
+    expect(voided.fate.returnsDraft, isTrue);
+    // 续轮还没收尾；排队的那句已经作废，所以这一句不会被当成「上一句还在途」拒掉：
+    // 它排在续轮后面，续轮跑完才进对话。
+    final Future<AiAgentSendResult> next = session.send('再说一句');
+    await c.lastAct;
     llm.gates[3]!.complete();
+    expect((await next).fate, AiAgentSendFate.entered);
     await until(
       session,
       () =>
@@ -576,6 +704,150 @@ void main() {
     );
     expect(userTexts(), <String>['开始任务', '再说一句']);
     expect(llm.requests, 4);
+  });
+
+  group('这句话的下场（askId → 快照 asks）', () {
+    Future<(RemoteAiAgentSession, T)>
+    openWith<T extends InterconnectAssistantClient>(T c, String url) async {
+      final RemoteAiAgentSession session = await RemoteAiAgentSession.open(
+        client: c,
+        target: (await c.probeUrl(url))!,
+        locale: 'zh-CN',
+        retryDelay: const Duration(milliseconds: 50),
+        longPollWait: const Duration(seconds: 2),
+      );
+      addTearDown(session.dispose);
+      return (session, c);
+    }
+
+    List<String> userTexts(RemoteAiAgentSession session) => <String>[
+      for (final AgentEntry e in session.entries)
+        if (e.kind == AgentEntryKind.user) e.text,
+    ];
+
+    test('上一句没跑完时再说一句：电脑没接，手机得到 busy（话还回输入框），不是成功', () async {
+      final _GatedLlm llm = _GatedLlm(_StubLlm(const <AiChatTurn>[]));
+      llm.gates[1] = Completer<void>();
+      final (_, String url) = await startHost(agentHost(llm: llm));
+      final (RemoteAiAgentSession session, _RecordingAssistantClient c) =
+          await openWith(_RecordingAssistantClient(repo), url);
+
+      expect((await session.send('一')).fate, AiAgentSendFate.entered);
+      // 每句话带一个自己取的提问 id 过线。
+      expect(parseAgentAskId(c.actions.last[kAgentAskIdKey]), isNotNull);
+      // 手机这一侧已经放开（那一轮由快照的 running 表示在忙），电脑那边还在跑。
+      expect((session.sending, session.running), (false, true));
+      final AiAgentSendResult second = await session.send('二');
+      expect(second.fate, AiAgentSendFate.busy);
+      expect(second.fate.returnsDraft, isTrue);
+      llm.gates[1]!.complete();
+      await until(session, () => !session.running);
+      expect(userTexts(session), <String>['一']);
+      expect(llm.requests, 1);
+    });
+
+    test('应答丢了、电脑其实已经接下：按 id 问到，不还回输入框（不会说两遍）', () async {
+      final (_, String url) = await startHost(agentHost());
+      final (RemoteAiAgentSession session, _FlakyActClient c) = await openWith(
+        _FlakyActClient(repo, reachHost: true),
+        url,
+      );
+      c.failNextText = true;
+      final AiAgentSendResult sent = await session.send('只说一遍');
+      expect(sent.fate, AiAgentSendFate.entered);
+      await until(
+        session,
+        () => !session.running && userTexts(session).isNotEmpty,
+      );
+      expect(userTexts(session), <String>['只说一遍']);
+    });
+
+    test('请求没到电脑：按 id 问到电脑没见过它，还回输入框', () async {
+      final (_, String url) = await startHost(agentHost());
+      final (RemoteAiAgentSession session, _FlakyActClient c) = await openWith(
+        _FlakyActClient(repo, reachHost: false),
+        url,
+      );
+      c.failNextText = true;
+      final AiAgentSendResult sent = await session.send('没送到的话');
+      expect(sent.fate, AiAgentSendFate.undelivered);
+      expect(sent.fate.returnsDraft, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(userTexts(session), isEmpty);
+      // 连接本身没事：下一句照常。
+      expect((await session.send('再说')).fate, AiAgentSendFate.entered);
+    });
+
+    test('在电脑上排队时断线、用户按停止（停止发不过去）：不再等，话还回输入框', () async {
+      bool finished = false;
+      final _GatedLlm llm = _GatedLlm(
+        _StubLlm(<AiChatTurn>[
+          _call('jobs.start', const <String, Object?>{}),
+          const AiChatTurn(text: 'started', toolCalls: <AiChatToolCall>[]),
+        ]),
+      );
+      final (_, String url) = await startHost(
+        agentHost(
+          llm: llm,
+          taskStatus: (String taskId) async =>
+              OpTaskStatus(terminal: finished, succeeded: true, summary: 'ok'),
+        ),
+      );
+      final (RemoteAiAgentSession session, _OfflineSwitchClient c) =
+          await openWith(_OfflineSwitchClient(repo), url);
+      expect((await session.send('开始任务')).fate, AiAgentSendFate.entered);
+      await until(
+        session,
+        () =>
+            !session.running &&
+            session.entries.any((AgentEntry e) => e.text == 'started'),
+      );
+      // 长任务结束后的续轮（第 3 次模型请求）卡着：这时说的话在电脑上排队。
+      llm.gates[3] = Completer<void>();
+      finished = true;
+      for (int i = 0; i < 400 && llm.requests < 3; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(llm.requests, 3);
+      final Future<AiAgentSendResult> queued = session.send('排队的话');
+      await c.lastAct;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(session.sending, isTrue, reason: '电脑接下了，还没进对话');
+
+      c.offline = true;
+      await until(
+        session,
+        () => session.entries.any(
+          (AgentEntry e) => e.errorCode == kAiAgentRemoteUnavailableCode,
+        ),
+      );
+      expect(session.sending, isTrue, reason: '断线不等于有了下场');
+      session.cancel();
+      final AiAgentSendResult result = await queued;
+      expect(result.fate, AiAgentSendFate.undelivered);
+      expect(result.fate.returnsDraft, isTrue);
+      expect(session.sending, isFalse);
+      llm.gates[3]!.complete();
+    });
+
+    test('老版本执行设备（快照没有 asks）：退回升级前的口径', () async {
+      final _GatedLlm llm = _GatedLlm(_StubLlm(const <AiChatTurn>[]));
+      llm.gates[1] = Completer<void>();
+      final (_, String url) = await startHost(agentHost(llm: llm));
+      final (RemoteAiAgentSession session, _LegacyHostClient c) =
+          await openWith(_LegacyHostClient(repo), url);
+      // 接下即 entered。
+      expect((await session.send('一')).fate, AiAgentSendFate.entered);
+      // 上一句没跑完时再说：老版本无从得知，仍回 entered（升级前的行为）。
+      expect((await session.send('二')).fate, AiAgentSendFate.entered);
+      // 请求出错：没处问，直接还给用户，不多发一次读。
+      c.failNextText = true;
+      final int reads = c.directReads;
+      expect((await session.send('三')).fate, AiAgentSendFate.undelivered);
+      expect(c.directReads, reads);
+      llm.gates[1]!.complete();
+      await until(session, () => !session.running);
+    });
   });
 
   test('不可逆操作：确认卡片由手机作答，同意后才在电脑上执行', () async {

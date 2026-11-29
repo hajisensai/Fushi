@@ -197,7 +197,6 @@ Get-CimInstance Win32_Process |
 | `test/lookup/popup_static_revision_dedup_guard_test.dart` | `lib` 全树 | 每个 `buildStackRenderScript` 调用方必须 commit 版本并接 `staticSettingsRequired` 回补 |
 | `test/models/preference_keys_guard_test.dart` | `lib` + `../packages/*/lib` | `getPref*`/`setPref*` 的字面量键必须在 `kKnownPreferenceKeys` 里 |
 | `test/pages/legacy_video_scrape_surface_guard_test.dart` | `lib` 全树 | legacy 在线刮削（TMDB 直连 / 候选链 / 弹窗）不得复活 |
-| `test/build/pure_dart_test_import_guard_test.dart` | `test/` 全树（沿 import 闭包） | 闭包碰不到 `dart:ui` 的测试必须用 `package:test`、不 import flutter_test（本机 `heavy.dart` 据此改走 `dart test`；自带 `>1000` 规模下界） |
 | `test/pages/library_view_labels_unique_test.dart` | `lib` 全树 | 库页壳的视图标签全仓唯一（新壳自动入网） |
 | `test/pages/open_in_anki_wiring_static_test.dart` | `lib` 全树 + `packages/fushi_anki/lib` | 「按词打开 Anki」只有登记的三条车道，禁第二处自制反查拼装（BUG-2051） |
 | `test/shortcuts/video_pointer_channel_reachability_test.dart` | `lib` 全树 | 视频指针通道的每条腿都得有真宿主接住（两处 `expectScanScale`） |
@@ -263,7 +262,6 @@ cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
   test/tools/outbound_http_discipline_guard_test.dart \
   test/utils/share_entry_point_guard_test.dart \
   test/dictionary/parked_realm_host_registration_guard_test.dart \
-  test/build/pure_dart_test_import_guard_test.dart \
   test/lookup/popup_static_revision_dedup_guard_test.dart \
   test/models/preference_keys_guard_test.dart \
   test/pages/legacy_video_scrape_surface_guard_test.dart \
@@ -377,7 +375,7 @@ dart run tool/flutter_test_failures.dart --no-pub \
   $(dart run tool/tests_for_changes.dart --base=origin/develop)
 ```
 
-> **推送前不需要跑这两条**：2026-11-24 起开 PR 前不跑全量，全量 `flutter analyze` 只在合并时跑一次（CLAUDE.md「验证」节），守卫与测试交给 PR CI。想在本地先筛一遍时，`dart run tool/pre_push_check.dart`（可选，不是门）已经把它们、本节的目录枚举守卫整批、直接 import 受影响的测试、全量 analyze 与改动包测试合成一条命令，改动为空时直接退出、不会退化成跑全量。这里的手工串法留给只想看某棵树触发面的场合。
+> **推送前不需要跑这两条**：2026-11-24 起开 PR 前不跑全量，全量 `flutter analyze` 只在合并时跑一次（CLAUDE.md「验证」节），守卫与测试交给 PR CI。想在本地先筛一遍时，`dart run tool/pre_push_check.dart`（可选，不是门）已经把它们、本节的目录枚举守卫整批、直接 import 受影响的测试、全量 analyze 与改动包测试合成一条命令，改动为空时直接退出、不会退化成跑全量。2026-11-29 起它还按各 workflow 自己的路径过滤跑 CI 每推必跑的其余门（Rust / Dart format、history / 浅 fetch 守卫、Claude hook 与 `tool/` 的 Python 测试、release policy、fushi_lints 门、leaderboard worker 测试、goldens、被改动的原生库的 quick 测试），跑的就是 workflow 步骤自己的命令行，在步骤自己的目录与环境下跑（步骤带 `if:`、CI 现算的 env 或管道时拒绝硬跑，报「这一步要写专门的门」）；判据不在工具里另抄一份——no-old-history 的规则只在 `tool/history_guard.sh`，workflow 步骤与本机跑的是同一条 `bash tool/history_guard.sh`。哪个 CI 步骤对本机哪一步、哪些只留在 CI 及原因，登记在 `fushi/tool/test_flow/pre_push_ci_gates.dart`：每库一份的 `native-*-gate.yml` 不逐库手列，按 job 形状归类（用 `tool/rust_test.sh <库>` 的步骤 = 本机门，下一个库的 PR 门改成 quick profile 时本机自动接上；库清单只在 `native/crates.json`）。哪些门会跑、按什么顺序跑只在 `fushi/tool/test_flow/pre_push_gate_plan.dart` 一处定（`scheduledGates` / `runGates`，每个门的道、跑法、调度规则都是穷尽 switch，新增一个门不补齐就编不过），`pre_push_check.dart` 没有第二条起步骤的路。workflow 新增 job / 步骤而没登记、命令门的步骤变得本机重现不了、或被调度的门与实际执行的门不相等时，`pre_push_ci_gate_parity_guard_test.dart` 红。这里的手工串法留给只想看某棵树触发面的场合。
 
 ⚠️ 最后那条里 `$( )` **展开为空时不是空跑**：`flutter_test_failures.dart` 不带目标就跑全量。`--base` 选错（比如指到自己这条分支的 tip、diff 为空）会白等十几分钟，而输出看起来完全正常。跑之前先单独执行一遍上面第一条，确认它真的吐出了路径。
 

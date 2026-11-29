@@ -20,6 +20,7 @@ import 'flutter_sdk_executables.dart';
 import 'heavy_budget.dart';
 import 'heavy_history.dart';
 import 'heavy_lease.dart';
+import 'suite_load_stall.dart' show killProcessTree;
 
 /// Options on every ssh connection (also used as `GIT_SSH_COMMAND` for the
 /// snapshot push).
@@ -834,13 +835,7 @@ const String kDistAliveMarker = '::fushi-dist alive::';
 
 /// Kills a prepare step [p] with its children (git push's ssh; a shell's
 /// child on Windows), the local end only.
-Future<void> distKillStepTree(Process p) async {
-  if (Platform.isWindows) {
-    await Process.run('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-  } else {
-    p.kill();
-  }
-}
+Future<void> distKillStepTree(Process p) async => killProcessTree(p.pid);
 
 /// How long [collectDistProcess] waits for a process's stdout / stderr to
 /// close once it exited: a grandchild that outlived it (or the kill) may
@@ -1211,7 +1206,7 @@ class LocalDistWorker extends DistWorker {
           process,
           stderrLog: stderrLog,
           timeout: left.isNegative ? Duration.zero : left,
-          kill: () async => _killTree(process),
+          kill: () async => killProcessTree(process.pid),
           connectionFailure: null,
         );
       } finally {
@@ -1448,7 +1443,7 @@ class LocalDistWorker extends DistWorker {
         process,
         stderrLog: stderrLog,
         timeout: timeout,
-        kill: () async => _killTree(process),
+        kill: () async => killProcessTree(process.pid),
         connectionFailure: null,
       );
       stderrLog
@@ -1457,16 +1452,6 @@ class LocalDistWorker extends DistWorker {
       return run;
     } finally {
       _process = null;
-    }
-  }
-
-  void _killTree(Process p) {
-    // By exact PID, never by process name: dart.exe is also the IDE's
-    // analysis server.
-    if (Platform.isWindows) {
-      Process.runSync('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-    } else {
-      p.kill(ProcessSignal.sigkill);
     }
   }
 
@@ -1495,7 +1480,7 @@ class LocalDistWorker extends DistWorker {
   @override
   Future<void> cancel() async {
     final Process? p = _process;
-    if (p != null) _killTree(p);
+    if (p != null) killProcessTree(p.pid);
   }
 
   @override

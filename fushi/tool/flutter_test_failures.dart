@@ -7,7 +7,9 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_lease.dart';
+import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
+import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
 
 Future<void> main(List<String> args) async {
@@ -20,6 +22,7 @@ Future<void> main(List<String> args) async {
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
   final HeavyJob? job = joinHeavyJob(need.capMb, log: stderr.writeln);
+  _job = job;
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
   final HeavyLease lease;
@@ -71,19 +74,14 @@ Future<void> main(List<String> args) async {
         '${batches[i].length} test files',
       );
     }
-    final ({int exitCode, List<String> lines}) run = await _runFlutterTest(
-      <String>[
-        'test',
-        '--reporter',
-        'json',
-        ...options.flutterTestArgs,
-        ...batches[i],
-      ],
+    final ({int exitCode, FlutterTestRunSummary summary}) run = await _runBatch(
+      <String>['test', '--reporter', 'json', ...options.flutterTestArgs],
+      batches[i],
       logSink: logSink,
       stderrSink: stderrSink,
       verbose: options.verboseOutput,
     );
-    summaries.add(parseFlutterTestJsonEvents(run.lines));
+    summaries.add(run.summary);
     if (exitCode == 0) exitCode = run.exitCode;
   }
   await logSink.close();
@@ -151,18 +149,50 @@ Future<void> main(List<String> args) async {
   await stdout.flush();
 }
 
-/// One `flutter test` process: its stdout lines go to [logSink] (and are
-/// returned for parsing), its stderr to [stderrSink] and our own stderr.
-Future<({int exitCode, List<String> lines})> _runFlutterTest(
+/// This tool's Job Object (null where there is none: other hosts, CI): what
+/// the load-stall watch reads the test tree's CPU time from.
+HeavyJob? _job;
+
+typedef _TestRun = ({
+  int exitCode,
+  List<String> lines,
+  SuiteLoadWatch watch,
+
+  /// The suites the run was cut off on while they loaded; null when not.
+  List<String>? stalled,
+});
+
+/// One test process: its stdout lines go to [logSink] (and are returned for
+/// parsing), its stderr to [stderrSink] and our own stderr.
+Future<_TestRun> _runFlutterTest(
   List<String> flutterArgs, {
   required IOSink logSink,
   required IOSink stderrSink,
   required bool verbose,
 }) async {
+  // Under the runner of the package this was started in (the app and Flutter
+  // packages: flutter test; pure Dart packages: dart test) -- the one rule of
+  // test_flow/test_entry.dart, so CI's package loop, the dist workers and a
+  // local run all enter a package's tests the same way.
+  final List<String> command;
+  try {
+    command = testCommandFor(Directory.current.path, <String>[
+      FlutterSdkExecutables.current().flutter(),
+      ...flutterArgs,
+    ]);
+  } on TestEntryMismatch catch (e) {
+    stderr.writeln(e.message);
+    exit(64);
+  }
   final Process process = await Process.start(
-    FlutterSdkExecutables.current().flutter(),
-    flutterArgs,
+    command.first,
+    command.skip(1).toList(),
     runInShell: Platform.isWindows,
+  );
+  final SuiteLoadGuard guard = SuiteLoadGuard(
+    onStall: (List<String> suites) => killProcessTree(process.pid),
+    cpuTime: _job?.cpuTime,
+    enabled: loadsSuitesOneByOne(flutterArgs),
   );
   final List<String> jsonLines = <String>[];
   final Completer<void> stdoutDone = Completer<void>();
@@ -175,6 +205,7 @@ Future<({int exitCode, List<String> lines})> _runFlutterTest(
       .listen(
         (String line) {
           jsonLines.add(line);
+          guard.watch.addLine(line);
           logSink.writeln(line);
           if (verbose) {
             stdout.writeln(line);
@@ -200,7 +231,64 @@ Future<({int exitCode, List<String> lines})> _runFlutterTest(
 
   final int exitCode = await process.exitCode;
   await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
-  return (exitCode: exitCode, lines: jsonLines);
+  guard.stop();
+  return (
+    exitCode: exitCode,
+    lines: jsonLines,
+    watch: guard.watch,
+    stalled: guard.stalledSuites,
+  );
+}
+
+/// One batch ([files]; none: the package's whole test/) to a summary: a run
+/// cut off on a stalled suite load (test_flow/suite_load_stall.dart) is
+/// retried once -- the suites that had not finished, or the whole command
+/// when the batch names none -- and a second stall is the batch's failure.
+Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
+  List<String> baseArgs,
+  List<String> files, {
+  required IOSink logSink,
+  required IOSink stderrSink,
+  required bool verbose,
+}) async {
+  final _TestRun first = await _runFlutterTest(
+    <String>[...baseArgs, ...files],
+    logSink: logSink,
+    stderrSink: stderrSink,
+    verbose: verbose,
+  );
+  final List<String>? stalled = first.stalled;
+  if (stalled == null) {
+    return (
+      exitCode: first.exitCode,
+      summary: parseFlutterTestJsonEvents(first.lines),
+    );
+  }
+  stderr.writeln(loadStallMessage(stalled, kSuiteLoadStallLimit));
+  final List<String>? rerun = rerunAfterLoadStall(files, first.watch.finished);
+  final _TestRun retry = await _runFlutterTest(
+    <String>[...baseArgs, ...(rerun ?? files)],
+    logSink: logSink,
+    stderrSink: stderrSink,
+    verbose: verbose,
+  );
+  if (retry.stalled != null) {
+    stderr.writeln(
+      loadStallMessage(retry.stalled!, kSuiteLoadStallLimit, again: true),
+    );
+    // No `done` event: the verdict reports a run that never finished.
+    return (
+      exitCode: retry.exitCode == 0 ? 1 : retry.exitCode,
+      summary: parseFlutterTestJsonEvents(retry.lines),
+    );
+  }
+  final FlutterTestRunSummary second = parseFlutterTestJsonEvents(retry.lines);
+  return (
+    exitCode: retry.exitCode,
+    summary: rerun == null
+        ? second
+        : mergeAfterLoadStall(first.watch.finishedLines(first.lines), second),
+  );
 }
 
 class _FlutterTestFailureOptions {
