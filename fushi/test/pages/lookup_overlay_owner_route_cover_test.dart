@@ -351,7 +351,9 @@ void main() {
         'if (lookupOwnerRouteCovered) return 0;',
         at,
       );
-      final int pause = src.indexOf('controller.pause()', at);
+      // 查词暂停 = 在本页的 PlaybackHoldSet 里按住（H6）。
+      final int pause = src.indexOf('_pauseForLookup(', at);
+      expect(pause, greaterThan(at));
       final int push = src.indexOf('pushNestedPopup(', at);
       expect(gate, greaterThan(at));
       expect(gate, lessThan(pause), reason: '门控必须在暂停之前');

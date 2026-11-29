@@ -1,4 +1,4 @@
-import 'package:flutter_test/flutter_test.dart';
+import 'package:test/test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:media_kit/native_seek.dart';
 

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:test/test.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 
 /// 架构重构 H2：一程起播是一个对象，换集即换会话。
