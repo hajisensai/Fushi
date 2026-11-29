@@ -95,7 +95,8 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
   final Map<String, ({int positionMs, int updatedAtMs})> putAudioPositions =
       <String, ({int positionMs, int updatedAtMs})>{};
 
-  /// host 聚合快照（null = 老 host 无端点）；PUT 上来的合并结果。
+  /// host 聚合快照（null = 老 host 无端点）；PUT 上来的合并结果写回这里。会走「应用」
+  /// 的用例要明说 host 有没有这个端点：没有时统计记「对端版本过旧」。
   AggregateSnapshot? hostAggregate;
   int aggregatePuts = 0;
   int aggregateGets = 0;
@@ -670,6 +671,8 @@ void main() {
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(9000, 5000)},
     );
+    // 现版本 host：有聚合端点（「应用」会与它合并统计）。
+    fake.hostAggregate = const AggregateSnapshot();
     fake.hostAudiobooks.add(
       const RemoteAudiobookInfo(
         bookKey: 'BookA',
@@ -737,6 +740,8 @@ void main() {
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(9000, 5000)},
     );
+    // 现版本 host：有聚合端点（「应用」会与它合并统计）。
+    fake.hostAggregate = const AggregateSnapshot();
     fake.hostAudiobooks.add(
       const RemoteAudiobookInfo(
         bookKey: 'BookA',
@@ -815,6 +820,8 @@ void main() {
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(9000, 5000)},
     );
+    // 现版本 host：有聚合端点（「应用」会与它合并统计）。
+    fake.hostAggregate = const AggregateSnapshot();
     fake.hostAudiobooks.add(
       const RemoteAudiobookInfo(
         bookKey: 'BookA',

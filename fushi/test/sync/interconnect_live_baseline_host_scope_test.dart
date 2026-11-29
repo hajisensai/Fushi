@@ -336,50 +336,63 @@ void main() {
     );
   });
 
-  test('sweep 第二条起会话换 host：报一条 host changed，之后不写，B 的作用域无行', () async {
-    final FushiDatabase localDb = _memDb();
-    addTearDown(localDb.close);
-    for (final String uid in <String>['video/1', 'video/2']) {
-      await _seedHostVideo(hostA.db, work, uid);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 2000);
-      // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
-      await localDb.setSyncBaseline(
-        uid,
-        _scoped(kInterconnectVideoPositionDimension, 'a'),
-        0,
+  // 换 host 是整段失败（视频进度阶段对新 host 一条都判不了）：显式选集把它原样抛给
+  // 调用方（[SyncStageFailurePolicy.propagate]），全量 sweep 里由执行器记一条、该阶段
+  // aborted。两种都不许在换 host 之后再写。
+  test(
+    '第二条起会话换 host：整段抛 InterconnectHostChangedException，之后不写，B 的作用域无行',
+    () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      for (final String uid in <String>['video/1', 'video/2']) {
+        await _seedHostVideo(hostA.db, work, uid);
+        await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
+        await hostA.db.setPrefTyped<int>(
+          videoRemotePositionAtPrefKey(uid),
+          1000,
+        );
+        await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
+        await localDb.setPrefTyped<int>(
+          videoRemotePositionAtPrefKey(uid),
+          2000,
+        );
+        // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
+        await localDb.setSyncBaseline(
+          uid,
+          _scoped(kInterconnectVideoPositionDimension, 'a'),
+          0,
+        );
+      }
+      final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
+        twoHosts(),
+        create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
       );
-    }
-    final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
-      twoHosts(),
-      create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
-    );
-    final SyncRunReport report = SyncRunReport();
-    await _orchestrator(
-      localDb,
-      backend,
-      Directory(p.join(work.path, 't'))..createSync(),
-    ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
-
-    expect(report.errors, hasLength(1), reason: '${report.errors}');
-    expect(report.errors.single, contains('host changed'));
-    final List<int> hostPositions = <int>[
-      for (final String uid in <String>['video/1', 'video/2'])
-        await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
-    ];
-    expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
-    for (final String dim in <String>[
-      kInterconnectVideoPositionDimension,
-      '${kInterconnectVideoPositionDimension}_pending',
-    ]) {
-      expect(
-        await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
-        isEmpty,
+      final SyncRunReport report = SyncRunReport();
+      await expectLater(
+        _orchestrator(
+          localDb,
+          backend,
+          Directory(p.join(work.path, 't'))..createSync(),
+        ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress}),
+        throwsA(isA<InterconnectHostChangedException>()),
       );
-    }
-  });
+      expect(report.errors, isEmpty, reason: '整段失败不拆成条目错误');
+      final List<int> hostPositions = <int>[
+        for (final String uid in <String>['video/1', 'video/2'])
+          await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+      ];
+      expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
+      for (final String dim in <String>[
+        kInterconnectVideoPositionDimension,
+        '${kInterconnectVideoPositionDimension}_pending',
+      ]) {
+        expect(
+          await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
+          isEmpty,
+        );
+      }
+    },
+  );
 
   test('老条目多地址（都无 hostId、同一份凭据）：换地址不算换 host，接着推进不冲突、用凭据作用域', () async {
     await _seedBook(hostA.db, 'BookL');
