@@ -4,7 +4,6 @@
 // 迁移执行端换成假的（[_FakeMigration]）：结论、进度与时序由测试控制。提交之后的开库走真 SrsStorage（空目录建新代库）。
 // 真协议 3 库的端到端迁移见 server_srs_migration_e2e_test.dart。
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
@@ -14,9 +13,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteMineErrorKind, RemoteMineResult;
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart' show SrsCtlHost;
-import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/web_ui.dart' show adminWebUiHtml;
@@ -25,7 +22,6 @@ import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';

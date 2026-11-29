@@ -6,7 +6,6 @@
 //   哪一种旧端。守卫 fushi/test/srs/srs_collection_scope_guard_test.dart 拦本文件以外手写的请求体 / 旧格式。
 import 'dart:convert';
 
-import 'package:fushi_engine/srs/srs_collection_ops.dart' show kSrsRemoteOpsKey;
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store_routes.dart';

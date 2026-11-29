@@ -8,7 +8,6 @@ import 'package:fushi/src/srs/srs_remote_store_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/srs/srs_remote_generation.dart';
 
 InterconnectHostTarget _target(String id) => InterconnectHostTarget(
   hostId: id,
