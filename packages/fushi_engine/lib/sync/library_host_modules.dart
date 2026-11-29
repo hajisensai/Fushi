@@ -154,7 +154,8 @@ final class LibraryHostModules {
   /// 在线书架清单。
   final HostSlot<OnlineLibrarySyncHost> onlineItems;
 
-  /// 全部可选模块（钩子表与守卫用；字段与这里一一对应，守卫见 `library_host_modules_test.dart`）。
+  /// 全部可选模块（钩子表与守卫用；字段与这里一一对应，守卫见
+  /// `packages/fushi_engine/test/sync/fushi_host_assembly_test.dart`）。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
     HostSlotEntry('library.bookProgressBatch', bookProgressBatch),
     HostSlotEntry('library.manga', manga),
