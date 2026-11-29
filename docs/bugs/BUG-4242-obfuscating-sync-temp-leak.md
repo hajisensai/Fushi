@@ -11,5 +11,6 @@
 - **[x] 审查回归修复** — `30995f78de` / `12687e0756`：初版把独占目录放在 `<systemTemp>/fushi_sync_obf` 固定名下、启动时整目录删，审查指出两处回归，均成立：
   - 多用户共享 `/tmp`：目录归先建它的用户（0777&umask），另一用户 `root.create` 直接过、`createTemp` 报 EACCES，同步全挂；还可被他人抢建 0777 读 / 换中间文件。改为 `defaultTempRoot()`（`fushi/lib/src/sync/obfuscating_sync_backend.dart:93`）= `<getApplicationCacheDirectory()>/fushi_sync_obf`，各平台本用户、本 app 私有。
   - 整目录删会删到活进程（并行测试进程 / 另一实例）的在用临时文件。改为每进程认领 `p_<pid>_<rand>/` 槽位并一直持有 `.owner.lock` 独占锁（`_doClaimSlot` :173，在根下 `.registry.lock` 内完成）；清理只删锁拿得到或无锁文件的兄弟槽位（`_sweepDeadSlots` :207 / `_isSlotOwnerDead` :236），同 pid 槽位一律当活的（POSIX fcntl 锁同进程不互斥）。旧版本根下 `obf_*` 遗留由 `sweepLegacyTempsIn`（:129）只扫根、不碰子目录。
+  - 2026-11-30 返修（arch/storage-usage-snapshot）：槽位改成锁目录本身（fushi_core `ProcessDirectoryLock`），删掉 `.owner.lock`、根下 `.registry.lock`（清扫时顺手删掉旧版留下的那一个）、同 pid 特例与 `_isSlotOwnerDead`。原因：锁文件可以被第三方单独删掉，删了之后旧判据会把活槽位当成死槽位删掉。
   - 测试：新组 `ObfuscatingSyncBackend temp ownership (BUG-4242 review)`——默认根在 app 缓存目录下（mock path_provider）；真实子进程持锁的活槽位不被删也不被尝试删、死槽位 / 无锁槽位被删、同 pid 槽位保留。所有走 IO 的现有测试（含 `sync_orchestrator_video_test.dart`）改注入独立 `tempRoot`。变异：根改回 systemTemp + 判活恒真 → 2 例红（exit 1，+12 -2）；去掉死槽位清理 → 1 例红（exit 1，+13 -1）；还原后两文件 exit 0，+29。
 - **备注**：同一份诊断里还有 `tmp/また、同じ夢を見ていた.m4b 603MB`，是别的功能留在 `tmp/` 根下的有声书副本，不属于本功能、本条不处理（清理不会碰它，测试里也断言保留）。未在 iOS 真机复测清理效果。

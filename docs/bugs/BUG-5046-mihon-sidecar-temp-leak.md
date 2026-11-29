@@ -6,6 +6,7 @@
   - 扩展 jar 解在 `MExtensionServerLoader` 的 `Files.createTempDirectory("mextensionserver")`，靠 JVM shutdown hook 删，Windows Job Object 结束进程时 hook 不跑。
   - 复现：同版本 NanoHTTPD + Jackson 的探针服务端，用真实扩展 APK（60 KB）连发请求，2000 次请求 1942 次删除失败。
 - **[x] ① 已修复** — 新增 `fushi/lib/src/media/manga/mihon/mihon_sidecar_temp_dir.dart`：每个 JVM 一个 `<数据目录>/sidecar-tmp/jvm-*` 独占目录，作为 `-Djava.io.tmpdir` 传给 JVM，进程退出就删；旁边的 `.lock` 由宿主独占锁住，宿主被强杀后锁随进程释放，下一次起 JVM 时清扫能锁上的旧目录和没有锁文件的孤儿目录。探针复测：100 次请求，JVM 活着时 per-JVM 目录里 99～100 个文件、`%TEMP%` 新增 0 个，JVM 退出后 `sidecar-tmp` 下剩 0 项（3 次）。
+  - 2026-11-30 返修（arch/storage-usage-snapshot）：判活不再看旁边的 `.lock` 文件（第三方删掉锁文件，清扫就会误删活目录，两个进程也会认领同一个名字），改成锁 `jvm-*` 目录本身（fushi_core `ProcessDirectoryLock`：POSIX 对目录 fd `flock`，Windows 持不共享删除的目录句柄）。清扫只删锁得上的目录，目录外的散件一律删；「本进程活着的目录不扫」这个特例随之删掉。
 - **[x] ② 已加自动化测试** — `fushi/test/media/manga/mihon_sidecar_temp_dir_test.dart`（释放删干净、旧目录 / 孤儿目录被清扫、本进程活着的目录不扫、Windows 上别的进程锁着的目录不扫、源码守卫钉住 runtime 传 `java.io.tmpdir` 并在进程退出时释放）。
 - **备注**：
   - ~~没修到的部分：同一个 JVM 活着期间每次桥调用仍多一个请求体文件~~ —— 2026-11-21 已根治（拍板台 `design-nmv-sidecar-protocol`，与 manga-28 / manga-18b 同批）：sidecar 各路由改按 Content-Length 直接读请求体，不再调 `parseBody`（`third_party/m_extension_server/overlay/server/src/main/kotlin/mextensionserver/controller/BridgeRequests.kt`），APK 也不再随每个调用发送。测试：`BridgeRequestsTest`（20 个 16 KB 请求后 `java.io.tmpdir` 新增 0 个 `NanoHTTPD-*`）、`desktop_mihon_runtime_integration_test.dart` 真 sidecar 用例（跑完 `sidecar-tmp` 下 0 个 `NanoHTTPD-*`）、守卫 `mihon_vendored_server_guard_test.dart`「overlay 的路由不经 parseBody 读请求体」。
