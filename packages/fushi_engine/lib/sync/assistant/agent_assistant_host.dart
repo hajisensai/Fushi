@@ -7,8 +7,9 @@
 /// ```
 /// 快照  {entries: [AgentEntry.toJson…], running, tokens, undoable,
 ///        pending?: {kind: confirm|choice, entryId}, tools?: {source, count},
-///        lastUndo?: {seq, results: [{entryId?, status, message?}]}}
-/// 动作  {type: text, text, context?}
+///        lastUndo?: {seq, results: [{entryId?, status, message?}]},
+///        asks: [{id, state}]}
+/// 动作  {type: text, text, context?, askId?}
 ///       {type: answerConfirm, approve, entryId?}
 ///       {type: answerChoice, choice?, entryId?}
 ///       {type: undo, entryId}
@@ -18,6 +19,12 @@
 ///
 /// 作答带 `entryId` 时只答那一张卡片，与此刻待答的不符（晚到 / 点的是旧卡）即原样
 /// 忽略；不带时答当前那张（旧客户端）。
+///
+/// `text` 动作带 `askId`（手机给这句话取的随机串）时，host 把这句话的下场记进快照的
+/// `asks`（[AgentSession.asks]，短码见 `AgentAskState`）：接下了 / 进了对话 / 被停止
+/// 作废 / 会话已关 / 上一句没跑完没接。手机据此把没进对话的话还回输入框。同一个
+/// `askId` 再发一次（重发）什么都不做，下场照旧在 `asks` 里。不带 `askId` 的旧客户端
+/// 照旧：不记账，上一句没跑完时再说的一句原样忽略。
 ///
 /// 条目里没有 UI 文案（停止原因是短码、工具名是目录 id），手机按自己的语言渲染。
 /// 确认卡片与候选卡片由一个 Completer 型 [AgentHost] 等手机作答；会话关闭 / 取消时
@@ -35,7 +42,13 @@ library;
 import 'dart:async';
 import 'dart:math';
 
-import 'package:fushi_cli/fushi_cli.dart' show OpTaskStatus, OpTaskWatcher;
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        OpTaskStatus,
+        OpTaskWatcher,
+        kAgentAskIdKey,
+        kAgentAsksKey,
+        parseAgentAskId;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
@@ -582,6 +595,7 @@ class AgentAssistantHostSession
       'tools': ?_tools,
       if (_lastUndo != null)
         'lastUndo': <String, Object?>{'seq': _undoSeq, 'results': _lastUndo},
+      kAgentAsksKey: _session.asks.toWire(),
     };
   }
 
@@ -596,10 +610,12 @@ class AgentAssistantHostSession
     return null;
   }
 
-  /// 只校验形状（400）；「此刻能不能点」按会话状态判断，不合时宜的动作原样忽略
+  /// 只校验形状（400）；「此刻能不能点」按会话状态判断，不合时宜的动作不执行
   /// （与本机页面同一口径：自己的上一句没跑完时再说一句、没有待答卡片时点确认）。
-  /// 长任务结束后的自动续轮期间说的话不算不合时宜：排在续轮后面。对话一轮与
-  /// 撤销在后台跑，不等它结束——撤销结果随后经 `lastUndo` 推给客户端。
+  /// 不执行不等于不回报：带 `askId` 的那句话记成 `busy`，客户端读得到；只有不带
+  /// `askId` 的旧客户端没处回报，原样忽略。长任务结束后的自动续轮期间说的话不算
+  /// 不合时宜：排在续轮后面。对话一轮与撤销在后台跑，不等它结束——那句话的下场
+  /// 随后经 `asks`、撤销结果经 `lastUndo` 推给客户端。
   @override
   Future<void> act(Map<String, Object?> action) async {
     if (_closed) throw StateError('session closed');
@@ -616,12 +632,23 @@ class AgentAssistantHostSession
         final AgentUiContext? context = rawContext is Map
             ? AgentUiContext.fromJson(Map<String, Object?>.from(rawContext))
             : null;
-        // 用户自己的上一句还在执行（或已在排队）：原样忽略。长任务结束后的自动续轮
-        // 正在跑时不忽略——这句话排在它后面（AgentSession.send），与本机同一口径。
-        if (_session.sending) return;
+        final String? askId = _actionAskId(action);
+        // 重发（这个 id 已经接过）：什么都不做，它的下场照旧在快照的 asks 里。
+        if (askId != null && _session.asks.stateOf(askId) != null) return;
+        // 旧客户端（不带 id）在自己的上一句还没下场时再说一句：没处回报，原样
+        // 忽略。带 id 的照常交给会话——它不接，把这句记成 busy。长任务结束后的
+        // 自动续轮正在跑时都不算没下场：这句话排在它后面（AgentSession.send），
+        // 与本机同一口径。
+        if (askId == null && _session.sending) return;
         unawaited(
-          _runGuarded('send', () => _session.send(text, context: context)),
+          _runGuarded(
+            'send',
+            () => _session.send(text, context: context, askId: askId),
+          ),
         );
+        // 这句话的下场已经记下（send 在第一个 await 之前记）：版本号当场进一，
+        // 这次动作的回包就比动作之前发出去的任何一版快照新。
+        if (askId != null) _bump();
       case 'answerConfirm':
         final Object? approve = action['approve'];
         if (approve is! bool) {
@@ -662,6 +689,15 @@ class AgentAssistantHostSession
         _host.cancelPending();
       default:
         throw ArgumentError('unknown action type: ${action['type']}');
+    }
+  }
+
+  /// `text` 动作的可选提问 id：形状不对抛 [ArgumentError]（路由 400）。
+  static String? _actionAskId(Map<String, Object?> action) {
+    try {
+      return parseAgentAskId(action[kAgentAskIdKey]);
+    } on FormatException catch (error) {
+      throw ArgumentError(error.message);
     }
   }
 

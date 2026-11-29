@@ -87,6 +87,7 @@ class _GatedController extends ChangeNotifier
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) {
     sent.add((text: text, context: context, images: images.length));
     final Completer<AiAgentSendResult> pending = Completer<AiAgentSendResult>();
