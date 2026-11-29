@@ -166,6 +166,7 @@ abstract final class ServerOps {
     id: 'server.status',
     method: 'GET',
     pattern: '/api/admin/status',
+    paths: CtlPathStyle.span,
     summary:
         'Server overview: device name, uptime, library / video / book counts, scan state, download and subscription capability, OCR model status.',
   );
@@ -174,6 +175,7 @@ abstract final class ServerOps {
     id: 'server.library.list',
     method: 'GET',
     pattern: '/api/admin/libraries',
+    paths: CtlPathStyle.span,
     summary:
         'List the library roots the server scans (id, path, kind, whether the folder exists).',
   );
@@ -182,6 +184,7 @@ abstract final class ServerOps {
     id: 'server.job.list',
     method: 'GET',
     pattern: '/api/admin/jobs',
+    paths: CtlPathStyle.span,
     summary: 'List background jobs (ASR / OCR / subtitle) on the server.',
   );
 
@@ -189,6 +192,7 @@ abstract final class ServerOps {
     id: 'server.download.list',
     method: 'GET',
     pattern: _downloadsPath,
+    paths: CtlPathStyle.span,
     summary:
         'List download jobs on the server with lifecycle, stage and progress.',
   );
@@ -197,6 +201,7 @@ abstract final class ServerOps {
     id: 'server.download.subtitles',
     method: 'GET',
     pattern: '/api/admin/downloads/:id/subtitles',
+    paths: CtlPathStyle.span,
     summary: 'List the subtitle files fetched for one download job.',
     params: <OpParam>[serverOpIdParam],
   );
@@ -205,6 +210,7 @@ abstract final class ServerOps {
     id: 'server.subscription.list',
     method: 'GET',
     pattern: '/api/admin/subscriptions',
+    paths: CtlPathStyle.span,
     summary:
         'List content subscriptions (auto-download of new episodes) with item counts.',
   );
@@ -213,6 +219,7 @@ abstract final class ServerOps {
     id: 'server.scrape.pending',
     method: 'GET',
     pattern: '/api/admin/scrape/pending',
+    paths: CtlPathStyle.span,
     summary:
         'List video works whose metadata scrape is still pending (not identified).',
   );
@@ -221,6 +228,7 @@ abstract final class ServerOps {
     id: 'server.settings.get',
     method: 'GET',
     pattern: _settingsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Read server settings. Secrets are reported only as "set or not". Only subtitleLanguage, metadataLocale, scanPrune, scanScrape and lookupChineseScriptVariants can be changed via server.settings.set.',
   );
@@ -229,6 +237,7 @@ abstract final class ServerOps {
     id: 'server.model.list',
     method: 'GET',
     pattern: '/api/admin/models',
+    paths: CtlPathStyle.span,
     summary:
         'List ASR / OCR models on the server and whether each is downloaded.',
   );
@@ -237,6 +246,7 @@ abstract final class ServerOps {
     id: 'server.anki.status',
     method: 'GET',
     pattern: '/api/admin/anki',
+    paths: CtlPathStyle.span,
     summary:
         'Anki landing status: account, sync state, pending / failed mined cards, deck and note type settings.',
   );
@@ -245,6 +255,7 @@ abstract final class ServerOps {
     id: 'server.srs.status',
     method: 'GET',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Fushi review (SRS) on the server: served profiles (name, note count, state, last sync, last error, which is the default), whether the scheduler runs, the review config (served profile uids, default profile, rollover hour, mining target, mining deck per profile) and whether the AnkiConnect listener is on and listening.',
   );
@@ -253,6 +264,7 @@ abstract final class ServerOps {
     id: 'server.srs.profiles',
     method: 'GET',
     pattern: '$kAdminSrsPath/profiles',
+    paths: CtlPathStyle.span,
     summary:
         'List the Fushi review (SRS) profiles found in the sync folder (uid, name, devices, note count, last update) and whether the server serves each one. Served profiles that vanished from the sync folder are listed with missing: true.',
   );
@@ -261,6 +273,7 @@ abstract final class ServerOps {
     id: 'server.srs.migration',
     method: 'GET',
     pattern: '$kAdminSrsPath/migration',
+    paths: CtlPathStyle.span,
     summary:
         'Upgrade state of the server review (SRS) library from the protocol 3 srs.db to the current generation: state (ready / migrating / migrating_elsewhere / needs_migration / migration_failed / sealed_old_only / legacy_beside_new / blocked / no_space / error), current step and progress, last verdict, kernel block code and reason, report path, and advice for the owner. While it is not ready, review requests answer 503 srs_upgrading or srs_upgrade_blocked.',
   );
@@ -269,6 +282,7 @@ abstract final class ServerOps {
     id: 'server.srs.devices',
     method: 'GET',
     pattern: '$kAdminSrsPath/devices',
+    paths: CtlPathStyle.span,
     summary:
         'List the review (SRS) sync devices the server has not trusted yet, per served profile: device id, name, when it first appeared, whether it is pending or rejected, and how many of its deletes / purges are held on the server until the owner trusts it in the server admin page.',
   );
@@ -277,6 +291,7 @@ abstract final class ServerOps {
     id: 'server.library.add',
     method: 'POST',
     pattern: '/api/admin/libraries',
+    paths: CtlPathStyle.span,
     summary:
         'Add a library root folder on the server (created if missing). Undo removes it again (the folder and its files stay).',
     risk: OpRisk.write,
@@ -302,6 +317,7 @@ abstract final class ServerOps {
     id: 'server.library.remove',
     method: 'DELETE',
     pattern: '/api/admin/libraries/:id',
+    paths: CtlPathStyle.span,
     summary:
         'Stop scanning a library root (config only; no files are deleted, indexed items stay). Undo adds it back.',
     risk: OpRisk.write,
@@ -312,6 +328,7 @@ abstract final class ServerOps {
     id: 'server.download.cancel',
     method: 'POST',
     pattern: '/api/admin/downloads/:id/cancel',
+    paths: CtlPathStyle.span,
     summary:
         'Cancel a running download job (downloaded data is kept). Undo retries it.',
     risk: OpRisk.write,
@@ -322,6 +339,7 @@ abstract final class ServerOps {
     id: 'server.download.retry',
     method: 'POST',
     pattern: '/api/admin/downloads/:id/retry',
+    paths: CtlPathStyle.span,
     summary: 'Retry a failed or stuck download job. Undo cancels it again.',
     risk: OpRisk.write,
     params: <OpParam>[serverOpIdParam],
@@ -331,6 +349,7 @@ abstract final class ServerOps {
     id: 'server.subscription.create',
     method: 'POST',
     pattern: '/api/admin/subscriptions',
+    paths: CtlPathStyle.span,
     summary:
         'Create a content subscription that auto-downloads matching releases on the server. Undo deletes it.',
     risk: OpRisk.write,
@@ -382,6 +401,7 @@ abstract final class ServerOps {
     id: 'server.subscription.enable',
     method: 'POST',
     pattern: '/api/admin/subscriptions/:id/enable',
+    paths: CtlPathStyle.span,
     summary:
         'Enable or pause a subscription. Undo restores the previous state.',
     risk: OpRisk.write,
@@ -399,6 +419,7 @@ abstract final class ServerOps {
     id: 'server.settings.set',
     method: 'PUT',
     pattern: _settingsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Change server settings: subtitleLanguage, metadataLocale (restart required), scanPrune, scanScrape, lookupChineseScriptVariants. Undo writes the old values back.',
     risk: OpRisk.write,
@@ -436,6 +457,7 @@ abstract final class ServerOps {
     id: 'server.anki.landing',
     method: 'POST',
     pattern: '/api/admin/anki/landing',
+    paths: CtlPathStyle.span,
     summary:
         'Turn automatic landing of cards mined by paired devices into the server Anki collection on or off. Undo restores the previous state.',
     risk: OpRisk.write,
@@ -452,6 +474,7 @@ abstract final class ServerOps {
     id: 'server.srs.mining-target.set',
     method: 'PUT',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Choose where cards mined on paired devices land on the server: auto (Fushi review when profiles are served and Anki landing is off, otherwise Anki), review (the Fushi review collection) or anki (the server Anki collection). Undo restores the previous choice.',
     risk: OpRisk.write,
@@ -469,6 +492,7 @@ abstract final class ServerOps {
     id: 'server.srs.mining-deck.set',
     method: 'PUT',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary:
         "Set the deck that cards mined into one served Fushi review profile go to (other profiles' decks are kept). An empty deck name means the built-in default deck. Undo restores the previous deck.",
     risk: OpRisk.write,
@@ -493,6 +517,7 @@ abstract final class ServerOps {
     id: 'server.srs.rollover-hour.set',
     method: 'PUT',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Set the fallback hour (0-23) at which the Fushi review day rolls over on the server, used only for profiles whose own review settings carry no rollover hour. Undo restores the previous hour.',
     risk: OpRisk.write,
@@ -509,6 +534,7 @@ abstract final class ServerOps {
     id: 'server.srs.rwkv-model.set',
     method: 'PUT',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Choose the RWKV scheduling model size for this whole device: small (default, best accuracy) or tiny (about 30% less memory per card, slightly less accurate). Takes effect at once: the new weights download if needed and RWKV decks wait until the model has caught up. Undo restores the previous size.',
     risk: OpRisk.write,
@@ -526,6 +552,7 @@ abstract final class ServerOps {
     id: 'server.scan',
     method: 'POST',
     pattern: '/api/admin/scan',
+    paths: CtlPathStyle.span,
     summary:
         'Scan all library roots now. With pruning (the configured default) index entries whose files are gone are deleted.',
     risk: OpRisk.irreversible,
@@ -543,6 +570,7 @@ abstract final class ServerOps {
     id: 'server.scrape.sweep',
     method: 'POST',
     pattern: '/api/admin/scrape/sweep',
+    paths: CtlPathStyle.span,
     summary:
         'Scrape metadata for all pending video works now (writes identified metadata into the index).',
     risk: OpRisk.irreversible,
@@ -554,6 +582,7 @@ abstract final class ServerOps {
     id: 'server.scrape.ai-identify',
     method: 'POST',
     pattern: '/api/admin/scrape/ai-identify',
+    paths: CtlPathStyle.span,
     summary:
         "Identify one pending video work with the server's AI provider and write the result into the index.",
     risk: OpRisk.irreversible,
@@ -572,6 +601,7 @@ abstract final class ServerOps {
     id: 'server.subscription.check',
     method: 'POST',
     pattern: '/api/admin/subscriptions/check',
+    paths: CtlPathStyle.span,
     summary:
         'Check all subscriptions for new releases now; matches are queued as downloads.',
     risk: OpRisk.irreversible,
@@ -582,6 +612,7 @@ abstract final class ServerOps {
     id: 'server.subscription.check-one',
     method: 'POST',
     pattern: '/api/admin/subscriptions/:id/check',
+    paths: CtlPathStyle.span,
     summary:
         'Check one subscription for new releases now; matches are queued as downloads.',
     risk: OpRisk.irreversible,
@@ -592,6 +623,7 @@ abstract final class ServerOps {
     id: 'server.subscription.delete',
     method: 'DELETE',
     pattern: '/api/admin/subscriptions/:id',
+    paths: CtlPathStyle.span,
     summary: 'Delete a subscription and its matched-item history.',
     risk: OpRisk.irreversible,
     params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
@@ -601,6 +633,7 @@ abstract final class ServerOps {
     id: 'server.download.delete',
     method: 'DELETE',
     pattern: '/api/admin/downloads/:id',
+    paths: CtlPathStyle.spanRaw,
     summary:
         'Delete a download job; the server also deletes its downloaded data.',
     risk: OpRisk.irreversible,
@@ -611,6 +644,7 @@ abstract final class ServerOps {
     id: 'server.job.delete',
     method: 'DELETE',
     pattern: '/api/admin/jobs/:id',
+    paths: CtlPathStyle.spanRaw,
     summary: 'Delete a background job record and its output.',
     risk: OpRisk.irreversible,
     params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
@@ -620,6 +654,7 @@ abstract final class ServerOps {
     id: 'server.anki.sync',
     method: 'POST',
     pattern: '/api/admin/anki/sync',
+    paths: CtlPathStyle.span,
     summary: 'Sync the server Anki collection with AnkiWeb now.',
     risk: OpRisk.irreversible,
     params: <OpParam>[serverOpConfirmParam],
@@ -629,6 +664,7 @@ abstract final class ServerOps {
     id: 'server.srs.sync',
     method: 'POST',
     pattern: '$kAdminSrsPath/sync',
+    paths: CtlPathStyle.span,
     summary:
         'Sync the Fushi review (SRS) profiles the server serves with the sync folder now (merges review history both ways). Returns the review status afterwards.',
     risk: OpRisk.irreversible,
@@ -646,6 +682,7 @@ abstract final class ServerOps {
     id: 'server.srs.migration.start',
     method: 'POST',
     pattern: '$kAdminSrsPath/migration/start',
+    paths: CtlPathStyle.span,
     summary:
         'Start (or run again after a failure / cancel) the upgrade of the server review library to the current generation. Runs in the background; returns the upgrade state at once (poll server.srs.migration). The old srs.db is kept (sealed), nothing is deleted; review is unavailable until it finishes.',
     risk: OpRisk.irreversible,
@@ -656,6 +693,7 @@ abstract final class ServerOps {
     id: 'server.srs.migration.cancel',
     method: 'POST',
     pattern: '$kAdminSrsPath/migration/cancel',
+    paths: CtlPathStyle.span,
     summary:
         'Stop the running review library upgrade before its commit step (the data directory goes back to how it was). Refused once the commit step has started. A request that races the commit step is ignored and the upgrade commits, so the final verdict in server.srs.migration (cancelled / committed) is what counts.',
     risk: OpRisk.irreversible,
@@ -666,6 +704,7 @@ abstract final class ServerOps {
     id: 'server.model.pull',
     method: 'POST',
     pattern: '/api/admin/models/pull',
+    paths: CtlPathStyle.span,
     summary: 'Download an ASR or OCR model onto the server (large download).',
     risk: OpRisk.irreversible,
     longRunning: true,
@@ -685,6 +724,7 @@ abstract final class ServerOps {
     id: 'server.download.add',
     method: 'POST',
     pattern: _downloadsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Queue a torrent download (magnet link) on the server into its '
         'managed library. Magnets with tracker / web seed addresses '
@@ -701,6 +741,7 @@ abstract final class ServerOps {
     id: 'server.download.add-with-trackers',
     method: 'POST',
     pattern: _downloadsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Queue a torrent download whose magnet link carries tracker / web '
         'seed addresses (tr=, ws=, xs=, as=, x.pe=). The client contacts '
@@ -737,6 +778,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.logs',
     method: 'GET',
     pattern: '/api/admin/logs',
+    paths: CtlPathStyle.span,
     summary: 'Recent server log lines (may contain paths and token fragments).',
     exposeToAgent: false,
   );
@@ -744,6 +786,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.ai-session.list',
     method: 'GET',
     pattern: '/api/admin/ai/sessions',
+    paths: CtlPathStyle.span,
     summary: 'List AI assistant sessions paired devices ran on the server.',
     exposeToAgent: false,
   );
@@ -751,6 +794,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.ai-session.get',
     method: 'GET',
     pattern: '/api/admin/ai/sessions/:id',
+    paths: CtlPathStyle.span,
     summary: 'Entries of one AI assistant session.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -759,6 +803,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.task.list',
     method: 'GET',
     pattern: '/api/admin/tasks',
+    paths: CtlPathStyle.span,
     summary: 'List server background tasks.',
     exposeToAgent: false,
   );
@@ -766,6 +811,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.p2p',
     method: 'GET',
     pattern: '/api/admin/p2p',
+    paths: CtlPathStyle.span,
     summary: 'P2P (remote reach) status.',
     exposeToAgent: false,
   );
@@ -775,6 +821,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.pairing.status',
     method: 'GET',
     pattern: '/api/admin/pairing',
+    paths: CtlPathStyle.span,
     summary: 'Pairing state: pending PINs, lockouts, paired peers.',
     exposeToAgent: false,
   );
@@ -782,6 +829,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.pairing.unlock',
     method: 'POST',
     pattern: '/api/admin/pairing/unlock',
+    paths: CtlPathStyle.span,
     summary: 'Lift the pairing pause caused by too many wrong PINs.',
     exposeToAgent: false,
   );
@@ -789,6 +837,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.pairing.link',
     method: 'POST',
     pattern: '/api/admin/pairing/link',
+    paths: CtlPathStyle.span,
     summary: 'Issue a one-time pairing link.',
     exposeToAgent: false,
   );
@@ -796,6 +845,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.pairing.peer.owner',
     method: 'PUT',
     pattern: '/api/admin/pairing/peers/:id/owner',
+    paths: CtlPathStyle.span,
     summary: 'Mark a paired peer as an owner device or not.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -804,6 +854,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.pairing.peer.revoke',
     method: 'DELETE',
     pattern: '/api/admin/pairing/peers/:id',
+    paths: CtlPathStyle.span,
     summary: 'Revoke a paired peer.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -815,6 +866,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.resource-indexers.get',
     method: 'GET',
     pattern: _indexers,
+    paths: CtlPathStyle.span,
     summary: 'Resource indexer settings (user BT sites and Torznab).',
     exposeToAgent: false,
   );
@@ -822,6 +874,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.resource-indexers.set',
     method: 'PUT',
     pattern: _indexers,
+    paths: CtlPathStyle.span,
     summary: 'Replace the Torznab indexer settings.',
     exposeToAgent: false,
   );
@@ -829,6 +882,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.bt-site.add',
     method: 'POST',
     pattern: '$_indexers/bt-sites',
+    paths: CtlPathStyle.span,
     summary: 'Probe and add a user BT site.',
     exposeToAgent: false,
   );
@@ -836,6 +890,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.bt-site.reprobe',
     method: 'POST',
     pattern: '$_indexers/bt-sites/:id/reprobe',
+    paths: CtlPathStyle.span,
     summary: 'Probe a user BT site again.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -844,6 +899,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.bt-site.set',
     method: 'PUT',
     pattern: '$_indexers/bt-sites/:id',
+    paths: CtlPathStyle.span,
     summary: 'Edit a user BT site.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -852,6 +908,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.bt-site.remove',
     method: 'DELETE',
     pattern: '$_indexers/bt-sites/:id',
+    paths: CtlPathStyle.span,
     summary: 'Remove a user BT site.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -862,6 +919,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.settings.set',
     method: 'PUT',
     pattern: _settingsPath,
+    paths: CtlPathStyle.span,
     summary:
         'Change server settings, including credentials and listen settings.',
     // 给助手的收窄视图（[ServerOps.settingsSet]）能传的键必须在这里声明过（组目录时
@@ -889,6 +947,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.login',
     method: 'POST',
     pattern: '/api/admin/anki/login',
+    paths: CtlPathStyle.span,
     summary: 'Sign the server Anki collection in to AnkiWeb.',
     exposeToAgent: false,
   );
@@ -896,6 +955,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.logout',
     method: 'POST',
     pattern: '/api/admin/anki/logout',
+    paths: CtlPathStyle.span,
     summary: 'Sign the server Anki collection out of AnkiWeb.',
     exposeToAgent: false,
   );
@@ -903,6 +963,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.refresh',
     method: 'POST',
     pattern: '/api/admin/anki/refresh',
+    paths: CtlPathStyle.span,
     summary: 'Reload decks and note types of the server Anki collection.',
     exposeToAgent: false,
   );
@@ -910,6 +971,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.settings.set',
     method: 'PUT',
     pattern: '/api/admin/anki/settings',
+    paths: CtlPathStyle.span,
     summary: 'Set the landing deck and note type.',
     exposeToAgent: false,
   );
@@ -917,6 +979,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.run',
     method: 'POST',
     pattern: '/api/admin/anki/run',
+    paths: CtlPathStyle.span,
     summary: 'Land pending mined cards now.',
     exposeToAgent: false,
   );
@@ -924,6 +987,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.anki.retry',
     method: 'POST',
     pattern: '/api/admin/anki/retry',
+    paths: CtlPathStyle.span,
     summary: 'Retry failed mined cards.',
     exposeToAgent: false,
   );
@@ -933,6 +997,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.profile.list',
     method: 'GET',
     pattern: '/api/admin/profiles',
+    paths: CtlPathStyle.span,
     summary: 'List the profiles paired devices parked on the server.',
     exposeToAgent: false,
   );
@@ -940,6 +1005,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.profile.share',
     method: 'POST',
     pattern: '/api/admin/profiles/:id/share',
+    paths: CtlPathStyle.span,
     summary: 'Pin a parked profile so it is offered to every device.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -948,6 +1014,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.profile.delete',
     method: 'DELETE',
     pattern: '/api/admin/profiles/:id',
+    paths: CtlPathStyle.span,
     summary: 'Delete a parked profile.',
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -959,6 +1026,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.upload.folders',
     method: 'GET',
     pattern: '$_upload/folders',
+    paths: CtlPathStyle.span,
     summary: 'Subfolders of a library root (upload targets). Query: library.',
     exposeToAgent: false,
   );
@@ -966,6 +1034,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.upload.status',
     method: 'GET',
     pattern: _upload,
+    paths: CtlPathStyle.span,
     summary: 'Bytes already received for an upload. Query: library, path.',
     exposeToAgent: false,
   );
@@ -975,6 +1044,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.upload.put',
     method: 'PUT',
     pattern: _upload,
+    paths: CtlPathStyle.span,
     summary: 'Upload a chunk of raw bytes into a library root.',
   );
 
@@ -991,6 +1061,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.backup.list',
     method: 'GET',
     pattern: kAdminBackupsPath,
+    paths: CtlPathStyle.span,
     summary: 'List server backups.',
     exposeToAgent: false,
   );
@@ -998,6 +1069,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.backup.start',
     method: 'POST',
     pattern: kAdminBackupsPath,
+    paths: CtlPathStyle.span,
     summary: 'Start a server backup.',
     exposeToAgent: false,
   );
@@ -1007,6 +1079,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.backup.download',
     method: 'GET',
     pattern: '$kAdminBackupsPath/:name',
+    paths: CtlPathStyle.span,
     summary: 'Download a backup archive.',
     params: <OpParam>[_name],
   );
@@ -1014,6 +1087,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.backup.delete',
     method: 'DELETE',
     pattern: '$kAdminBackupsPath/:name',
+    paths: CtlPathStyle.span,
     summary: 'Delete a backup archive.',
     params: <OpParam>[_name],
     exposeToAgent: false,
@@ -1024,6 +1098,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.srs.set',
     method: 'PUT',
     pattern: kAdminSrsPath,
+    paths: CtlPathStyle.span,
     summary: 'Change the review (SRS) config, including AnkiConnect settings.',
     // 同 [settingsPut]：收窄视图（`server.srs.*.set`）能传的键。
     params: <OpParam>[
@@ -1037,6 +1112,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.srs.device.trust',
     method: 'POST',
     pattern: '$kAdminSrsPath/devices/trust',
+    paths: CtlPathStyle.span,
     summary: 'Trust or reject a review sync device.',
     exposeToAgent: false,
   );
@@ -1046,6 +1122,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.list',
     method: 'GET',
     pattern: kAdminDictionariesPath,
+    paths: CtlPathStyle.span,
     summary: 'List installed dictionaries and the lookup engine state.',
     exposeToAgent: false,
   );
@@ -1055,12 +1132,14 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.import',
     method: 'PUT',
     pattern: kAdminDictionariesPath,
+    paths: CtlPathStyle.span,
     summary: 'Import a dictionary archive (raw bytes).',
   );
   static const OpSpec dictionaryOrder = OpSpec(
     id: 'server.admin.dictionary.order',
     method: 'PUT',
     pattern: '$kAdminDictionariesPath/order',
+    paths: CtlPathStyle.span,
     summary: 'Reorder dictionaries.',
     exposeToAgent: false,
   );
@@ -1068,6 +1147,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.reload',
     method: 'POST',
     pattern: '$kAdminDictionariesPath/reload',
+    paths: CtlPathStyle.span,
     summary: 'Reload the lookup engine from the database.',
     exposeToAgent: false,
   );
@@ -1075,6 +1155,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.lookup',
     method: 'GET',
     pattern: '$kAdminDictionariesPath/lookup',
+    paths: CtlPathStyle.span,
     summary: 'Look a term up with the server dictionaries. Query: q.',
     exposeToAgent: false,
   );
@@ -1082,6 +1163,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.set',
     method: 'PATCH',
     pattern: '$kAdminDictionariesPath/:name',
+    paths: CtlPathStyle.span,
     summary: 'Edit one dictionary (display name, hidden, language).',
     params: <OpParam>[_name],
     exposeToAgent: false,
@@ -1090,6 +1172,7 @@ abstract final class AdminEndpoints {
     id: 'server.admin.dictionary.delete',
     method: 'DELETE',
     pattern: '$kAdminDictionariesPath/:name',
+    paths: CtlPathStyle.span,
     summary: 'Delete one dictionary.',
     params: <OpParam>[_name],
     exposeToAgent: false,

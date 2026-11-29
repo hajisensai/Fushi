@@ -1,3 +1,4 @@
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -31,8 +32,7 @@ List<FushiOp> buildUrlImportOps(OpDescribeKit kit) => buildUrlImportOpsFor(
   importer: () => StreamVideoUrlImporter(
     VideoBookRepository(kit.context.appModel.database),
   ),
-  videoEnabled: () =>
-      kit.context.appModel.moduleVisibility.isEnabled(ModuleId.video),
+  gates: kit.context.gates,
 );
 
 /// YouTube 探测用到的三段解析（测试注入假件，生产走引擎的同名函数）。
@@ -57,21 +57,18 @@ class UrlImportYoutubeProbe {
   ) => resolveYoutubeCaptionTracks(url, preferLang: lang);
 }
 
-/// 操作本体：导入门面、模块开关按回调注入，测试不必起 AppModel。
+/// 操作本体：导入门面、模块门、只读闸门按回调注入，测试不必起 AppModel。
 ///
-/// 模块门只声明一次（下面的 `availability`），由路由的唯一入口执行，实现里不再判；
-/// 只读门在存储写入层。参数（必填、http(s)、类型、未知参数）在进实现之前由
-/// [OpArgs.parse] 按 [UrlImportOps] 的声明校验完，这里不再手写。[kit] 只给撤销用
-/// （删条目还在旧路径的 library 域上）。
+/// 参数（必填、http(s)、类型、未知参数）在进实现之前由 [OpArgs.parse] 按
+/// [UrlImportOps] 的声明校验完，这里不再手写——参数错误的 400 先于下面的模块门 /
+/// 只读门。[kit] 只给撤销用（删条目还在旧路径的 library 域上）。
 List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,
-  required bool Function() videoEnabled,
+  required OpGates gates,
   UrlImportYoutubeProbe youtube = const UrlImportYoutubeProbe(),
 }) {
-  OpAvailability video() => videoEnabled()
-      ? const OpAvailability.available()
-      : OpAvailability.unavailable('module_disabled', ModuleId.video.name);
+  final OpGate video = gates.module(ModuleId.video, '视频模块已在设置里关闭（video）');
   return <FushiOp>[
     UrlImportOps.probe.bind(
       availability: video,
@@ -87,6 +84,7 @@ List<FushiOp> buildUrlImportOpsFor({
     ),
     UrlImportOps.importVideo.bind(
       availability: video,
+      availabilityFor: gates.writes,
       handler: (OpArgs args) async {
         final String url = args.requiredText(UrlImportOps.importUrl);
         final StreamVideoUrlImport imported = await importer().importUrl(

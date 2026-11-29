@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -51,7 +53,7 @@ class _Ops {
       context,
       SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: () => true,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => true),
         changed: () => changed++,
       ),
     );

@@ -1,7 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 音乐库导入 / 导出（音频文件、光盘、插件、歌词、音频 CD）的操作描述；路由见
@@ -21,16 +19,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 导出歌词：写用户磁盘（`overwrite` 覆盖已有文件）；
 /// - 抓音频 CD：写数据目录并导入曲库，取消也不删已抓的轨。
 List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
-  final OpAvailability Function() music = kit.whenModule(ModuleId.music);
-  final OpAvailability Function() plugins = kit.all(<OpAvailability Function()>[
-    music,
-    () => isMusicPluginSourcesAvailable
-        ? const OpAvailability.available()
-        : const OpAvailability.unavailable(
-            'plugins_unavailable',
-            'this device cannot run music plugins',
-          ),
-  ]);
   return <OpDescription>[
     OpDescription(
       id: 'music.import',
@@ -42,7 +30,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'under a music folder rescan that folder; the rest are imported '
           'once. Non-music files are skipped and listed.',
       risk: OpRisk.irreversible,
-      availability: music,
       params: const <OpParam>[
         OpParam.stringList(
           'paths',
@@ -58,7 +45,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
       summary:
           'DVD / Blu-ray discs registered in the music library (album, path, '
           'titles already imported as tracks).',
-      availability: music,
     ),
     OpDescription(
       id: 'music.disc.add',
@@ -70,7 +56,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'tree contains discs. Chapters are imported separately '
           '(music.disc.chapters). Undo removes the newly registered discs.',
       risk: OpRisk.write,
-      availability: music,
       params: const <OpParam>[
         OpParam.string(
           'path',
@@ -108,7 +93,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'Remove a disc from the music library: its album goes away and its '
           'tracks leave the library (files on the disc are kept).',
       risk: OpRisk.irreversible,
-      availability: music,
       params: const <OpParam>[
         _discUidParam,
         OpParam.userGate(
@@ -124,7 +108,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
       summary:
           'Read a registered disc: its titles (number, label, duration, '
           'chapter count, main feature, already imported).',
-      availability: music,
       params: const <OpParam>[_discUidParam],
     ),
     OpDescription(
@@ -137,7 +120,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'or the main feature the first time. Re-importing keeps renamed '
           'tracks; tracks of titles not chosen leave the library.',
       risk: OpRisk.irreversible,
-      availability: music,
       params: const <OpParam>[
         _discUidParam,
         OpParam.stringList(
@@ -153,7 +135,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
       summary:
           'Music plugins installed on this device (id, name, version, '
           'capabilities, permissions, signer, enabled).',
-      availability: plugins,
     ),
     OpDescription(
       id: 'music.plugin.inspect',
@@ -163,7 +144,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'Check a music plugin package (.fushiplug / .zip) without installing: '
           'manifest, permissions, network domains, signer, digest, and whether '
           'the signer differs from the installed copy.',
-      availability: plugins,
       params: const <OpParam>[_packagePathParam],
     ),
     OpDescription(
@@ -176,7 +156,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'storage. Runs third-party code.',
       risk: OpRisk.irreversible,
       installsCode: true,
-      availability: plugins,
       params: const <OpParam>[
         _packagePathParam,
         OpParam.string(
@@ -196,7 +175,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
       pattern: '$_root/plugins/:id/enabled',
       summary: 'Enable or disable an installed music plugin.',
       risk: OpRisk.write,
-      availability: plugins,
       params: const <OpParam>[
         _pluginIdParam,
         OpParam.boolean(
@@ -236,7 +214,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'Uninstall a music plugin: deletes its package, storage and saved '
           'login.',
       risk: OpRisk.irreversible,
-      availability: plugins,
       params: const <OpParam>[
         _pluginIdParam,
         OpParam.userGate(
@@ -254,7 +231,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'audio file (<name>.ttml lossless, or .lrc). An existing file is '
           'only replaced with overwrite.',
       risk: OpRisk.irreversible,
-      availability: music,
       params: const <OpParam>[
         OpParam.string(
           'uid',
@@ -278,7 +254,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: '$_root/audio-cd',
       summary: 'Progress / result of the last audio CD rip.',
-      availability: music,
     ),
     OpDescription(
       id: 'music.audio-cd.rip',
@@ -290,7 +265,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'library as one album. Runs in the background.',
       risk: OpRisk.irreversible,
       longRunning: true,
-      availability: music,
       params: const <OpParam>[
         OpParam.string(
           'dir',
@@ -308,7 +282,6 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
           'Stop the running audio CD rip (tracks already ripped stay and are '
           'reused next time).',
       risk: OpRisk.irreversible,
-      availability: music,
     ),
   ];
 }

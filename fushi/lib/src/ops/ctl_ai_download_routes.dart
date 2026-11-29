@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
@@ -13,7 +14,6 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart'
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
     show createVideoAcquisitionAssistantHost;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/ai_media_acquisition_page.dart'
     show mediaAcquisitionBackendsFor;
@@ -43,19 +43,60 @@ List<CtlRoute> buildAiDownloadCtlRoutes(
   @visibleForTesting CtlAiDownloadOpener? open,
 }) {
   final _AiDownloadCtl ctl = _AiDownloadCtl(context, open);
+  // 下载中心被上架合规裁掉时不进清单；HTTP 直连面由会话协议自己回 `disabled`。
+  final OpGate downloads = context.gates.listingOnly(
+    context.gates.storeAllows(StoreRestrictedCapability.downloads),
+  );
   return <CtlRoute>[
-    CtlRoute.get('/api/admin/ai-download/sessions', ctl.list),
-    CtlRoute.post('/api/admin/ai-download/sessions', ctl.start),
-    CtlRoute.get('/api/admin/ai-download/sessions/:id', ctl.status),
-    CtlRoute.delete('/api/admin/ai-download/sessions/:id', ctl.close),
-    CtlRoute.post('/api/admin/ai-download/sessions/:id/say', ctl.say),
-    CtlRoute.post('/api/admin/ai-download/sessions/:id/choose', ctl.choose),
-    CtlRoute.post('/api/admin/ai-download/sessions/:id/confirm', ctl.confirm),
-    CtlRoute.post('/api/admin/ai-download/sessions/:id/cancel', ctl.cancel),
-    CtlRoute.post('/api/admin/ai-download/sessions/:id/restart', ctl.restart),
+    CtlRoute.get(
+      '/api/admin/ai-download/sessions',
+      ctl.list,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions',
+      ctl.start,
+      availability: downloads,
+    ),
+    CtlRoute.get(
+      '/api/admin/ai-download/sessions/:id',
+      ctl.status,
+      availability: downloads,
+    ),
+    CtlRoute.delete(
+      '/api/admin/ai-download/sessions/:id',
+      ctl.close,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions/:id/say',
+      ctl.say,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions/:id/choose',
+      ctl.choose,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions/:id/confirm',
+      ctl.confirm,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions/:id/cancel',
+      ctl.cancel,
+      availability: downloads,
+    ),
+    CtlRoute.post(
+      '/api/admin/ai-download/sessions/:id/restart',
+      ctl.restart,
+      availability: downloads,
+    ),
     CtlRoute.post(
       '/api/admin/ai-download/sessions/:id/franchise',
       ctl.toggleFranchise,
+      availability: downloads,
     ),
   ];
 }
@@ -88,7 +129,7 @@ class _AiDownloadCtl {
     if (!appModel.isPreferencesReady ||
         !StoreRestrictedCapability.downloads.isAvailable ||
         !StoreRestrictedCapability.externalDiscovery.isAvailable ||
-        !isAiModuleEnabled(appModel.moduleVisibility)) {
+        !context.gates.isModuleOn(ModuleId.ai)) {
       throw const HostAssistantUnavailable('disabled');
     }
     if (resolveMediaAcquireAiProvider(appModel.prefsRepo) == null) {

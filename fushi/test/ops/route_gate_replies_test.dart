@@ -4,14 +4,14 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/op_descriptions_games.dart'
-    show gameOpsPlatformSupported;
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StorageWriteGate;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, StorageWriteGate;
 
 /// 控制通道每条路由的**门的回包**逐字节对照（架构重构 C5）。
 ///

@@ -6,7 +6,6 @@ import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scrape_facade.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
@@ -74,7 +73,6 @@ List<OpDescription> describeBookMetadataOps(
             'true only when the book itself is marked NSFW.',
       ),
     ],
-    availability: kit.whenModule(ModuleId.services),
   ),
   OpDescription(
     id: 'book.scrape.get',
@@ -99,7 +97,6 @@ List<OpDescription> describeBookMetadataOps(
         inPath: true,
       ),
     ],
-    availability: kit.whenModule(ModuleId.services),
   ),
   OpDescription(
     id: 'book.scrape.volumes',
@@ -134,7 +131,6 @@ List<OpDescription> describeBookMetadataOps(
         inPath: true,
       ),
     ],
-    availability: kit.whenModule(ModuleId.services),
   ),
   OpDescription(
     id: 'book.scrape.apply',
@@ -186,7 +182,6 @@ List<OpDescription> describeBookMetadataOps(
             'write.',
       ),
     ],
-    availability: kit.whenModule(ModuleId.services),
     undo: _applyUndo(kit),
   ),
   OpDescription(
@@ -230,7 +225,6 @@ List<OpDescription> describeBookMetadataOps(
       ),
       OpParam.string('seriesId', description: 'Pinned series id.'),
     ],
-    availability: kit.whenModule(ModuleId.services),
     undo: _artUndo(kit),
   ),
   OpDescription(

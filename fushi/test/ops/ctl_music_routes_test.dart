@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 
@@ -36,7 +38,7 @@ void main() {
     removedSources = <int>[];
     routes = buildMusicCtlRoutesFor(
       database: () => db,
-      musicEnabled: () => enabled,
+      gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
       player: () => player,
       scraper: () => scraper.port,
       removeSource: (FushiDatabase d, int id) async {

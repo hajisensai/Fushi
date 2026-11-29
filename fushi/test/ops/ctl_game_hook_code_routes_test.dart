@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -70,8 +71,7 @@ void main() {
       context,
       GameHookCodeCtlDeps(
         store: () async => store,
-        available: () => windows,
-        gamesEnabled: () => true,
+        gates: OpGates.fake(windows: () => windows),
       ),
     );
     routes = buildGameHookCodeCtlRoutes(context);

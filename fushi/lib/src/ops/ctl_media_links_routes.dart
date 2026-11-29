@@ -12,7 +12,6 @@ import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/people/person_directory.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 作品图谱（跨媒体关联建议的接受 / 拒绝）与人物的控制通道路由（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
@@ -35,24 +34,53 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
   AppModel app() => context.appModel;
   FushiDatabase db() => app().database;
 
-  /// 端点所在模块关掉时拒绝（详情页本就进不去）。
-  void requireKindModule(MediaLinkKind kind) {
-    final List<ModuleId> modules = switch (kind) {
-      MediaLinkKind.book => <ModuleId>[ModuleId.books, ModuleId.manga],
-      MediaLinkKind.audiobook => <ModuleId>[ModuleId.listening, ModuleId.books],
-      MediaLinkKind.videoCollection ||
-      MediaLinkKind.videoEpisode => <ModuleId>[ModuleId.video],
-      MediaLinkKind.game => <ModuleId>[ModuleId.games],
-      MediaLinkKind.musicAlbum ||
-      MediaLinkKind.musicTrack => <ModuleId>[ModuleId.music],
-    };
-    if (!modules.any(app().moduleVisibility.isEnabled)) {
-      throw CtlFailure.rejected('${kind.dbValue} 所在模块已在设置里关闭');
+  final OpGates gates = context.gates;
+
+  /// 端点所在模块关掉时拒绝（详情页本就进不去）：哪几个模块算它的。
+  List<ModuleId> modulesOf(MediaLinkKind kind) => switch (kind) {
+    MediaLinkKind.book => <ModuleId>[ModuleId.books, ModuleId.manga],
+    MediaLinkKind.audiobook => <ModuleId>[ModuleId.listening, ModuleId.books],
+    MediaLinkKind.videoCollection ||
+    MediaLinkKind.videoEpisode => <ModuleId>[ModuleId.video],
+    MediaLinkKind.game => <ModuleId>[ModuleId.games],
+    MediaLinkKind.musicAlbum ||
+    MediaLinkKind.musicTrack => <ModuleId>[ModuleId.music],
+  };
+
+  MediaLinkKind candidateKindOf(CtlCall call) {
+    final String kindRaw = call.requireString('kind');
+    final MediaLinkKind? kind = MediaLinkKind.tryParse(kindRaw);
+    if (kind == null) {
+      throw CtlFailure.badRequest(
+        'kind 只能是 '
+        '${MediaLinkKind.values.map((MediaLinkKind k) => k.dbValue).join(' / ')}'
+        '：$kindRaw',
+      );
     }
+    return kind;
   }
 
+  MediaLinkEndpoint selfOf(CtlCall call) =>
+      parseMediaLinkEndpoint(call.params['endpoint'] ?? '');
+  MediaLinkEndpoint otherOf(CtlCall call) =>
+      parseMediaLinkEndpoint(call.requireString('other'));
+
+  CtlCallAvailability kindGate(MediaLinkKind Function(CtlCall call) kindOf) =>
+      gates.anyModuleOf(
+        (CtlCall call) => modulesOf(kindOf(call)),
+        (CtlCall call) => '${kindOf(call).dbValue} 所在模块已在设置里关闭',
+      );
+  // 键 / 种类写错由判据自己先回 400，再看模块。
+  final CtlCallAvailability candidateGate = kindGate(candidateKindOf);
+  final CtlCallAvailability selfGate = kindGate(
+    (CtlCall call) => selfOf(call).kind,
+  );
+  final CtlCallAvailability writesSelf = allCallGates(<CtlCallAvailability>[
+    gates.writes,
+    selfGate,
+  ]);
+
   Future<MediaLinkEndpoint> requireInLibrary(MediaLinkEndpoint e) async {
-    requireKindModule(e.kind);
     final MediaLinkEntry entry = await resolveMediaLinkEntry(db(), e);
     if (!entry.inLibrary) {
       throw CtlFailure.notFound('本机库里没有 ${mediaLinkEndpointWire(e)}');
@@ -61,7 +89,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
   }
 
   Future<MediaLinkEndpoint> localEndpoint(CtlCall call) =>
-      requireInLibrary(parseMediaLinkEndpoint(call.params['endpoint'] ?? ''));
+      requireInLibrary(selfOf(call));
 
   /// 在 [self] 的连接里找另一端是 body `other`（可再按 `relation` 收窄）的那一条。
   Future<MediaLinkView> pickLink(
@@ -96,16 +124,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
 
   return <CtlRoute>[
     CtlRoute.get(kMediaLinkCandidatesCtlRoot, (CtlCall call) async {
-      final String kindRaw = call.requireString('kind');
-      final MediaLinkKind? kind = MediaLinkKind.tryParse(kindRaw);
-      if (kind == null) {
-        throw CtlFailure.badRequest(
-          'kind 只能是 '
-          '${MediaLinkKind.values.map((MediaLinkKind k) => k.dbValue).join(' / ')}'
-          '：$kindRaw',
-        );
-      }
-      requireKindModule(kind);
+      final MediaLinkKind kind = candidateKindOf(call);
       final String? search = call.optString('search');
       final int limit = call.optInt('limit') ?? 50;
       if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
@@ -128,7 +147,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
             },
         ],
       };
-    }),
+    }, availabilityFor: candidateGate),
     CtlRoute.get('$kMediaLinksCtlRoot/:endpoint', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final String state = call.optString('state') ?? 'all';
@@ -146,7 +165,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
             if (state == 'all' || v.state.name == state) mediaLinkViewJson(v),
         ],
       };
-    }),
+    }, availabilityFor: selfGate),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/accept', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
@@ -159,7 +178,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       return <String, Object?>{
         'link': mediaLinkViewJson((await pickLink(self, call))),
       };
-    }),
+    }, availabilityFor: writesSelf),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/reject', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
@@ -173,70 +192,76 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
           'state': MediaLinkState.removed.name,
         },
       };
-    }),
-    CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/add', (CtlCall call) async {
-      final MediaLinkEndpoint self = await localEndpoint(call);
-      final MediaLinkEndpoint other = await requireInLibrary(
-        parseMediaLinkEndpoint(call.requireString('other')),
-      );
-      if (other.kind == self.kind && other.key == self.key) {
-        throw const CtlFailure.badRequest('不能把条目关联到它自己');
-      }
-      final String relationRaw = call.requireString('relation');
-      final MediaLinkRelation? relation = MediaLinkRelation.tryParse(
-        relationRaw,
-      );
-      if (relation == null || !kMediaLinkPickableRelations.contains(relation)) {
-        throw CtlFailure.badRequest(
-          'relation 只能是 '
-          '${kMediaLinkPickableRelations.map((MediaLinkRelation r) => r.dbValue).join(' / ')}'
-          '：$relationRaw',
+    }, availabilityFor: writesSelf),
+    CtlRoute.post(
+      '$kMediaLinksCtlRoot/:endpoint/add',
+      (CtlCall call) async {
+        final MediaLinkEndpoint self = await localEndpoint(call);
+        final MediaLinkEndpoint other = await requireInLibrary(otherOf(call));
+        if (other.kind == self.kind && other.key == self.key) {
+          throw const CtlFailure.badRequest('不能把条目关联到它自己');
+        }
+        final String relationRaw = call.requireString('relation');
+        final MediaLinkRelation? relation = MediaLinkRelation.tryParse(
+          relationRaw,
         );
-      }
-      if (relation == MediaLinkRelation.themeSong &&
-          !mediaLinkThemeSongCompatible(self.kind, other.kind)) {
-        throw const CtlFailure.badRequest(
-          'theme_song 要一端是音乐（music_track / music_album）、一端是视频'
-          '（video_collection / video_episode）；其余组合用 same_work',
+        if (relation == null ||
+            !kMediaLinkPickableRelations.contains(relation)) {
+          throw CtlFailure.badRequest(
+            'relation 只能是 '
+            '${kMediaLinkPickableRelations.map((MediaLinkRelation r) => r.dbValue).join(' / ')}'
+            '：$relationRaw',
+          );
+        }
+        if (relation == MediaLinkRelation.themeSong &&
+            !mediaLinkThemeSongCompatible(self.kind, other.kind)) {
+          throw const CtlFailure.badRequest(
+            'theme_song 要一端是音乐（music_track / music_album）、一端是视频'
+            '（video_collection / video_episode）；其余组合用 same_work',
+          );
+        }
+        final String? selfIs = call.optString('selfIs');
+        final bool? selfIsFrom = mediaLinkSelfIsFrom(relation, selfIs);
+        if (selfIsFrom == null) {
+          throw CtlFailure.badRequest(switch (relation) {
+            MediaLinkRelation.sequel =>
+              'sequel 要用 selfIs 说明方向：prequel（本条是前作）/ sequel（本条是续作）',
+            MediaLinkRelation.sideStory =>
+              'side_story 要用 selfIs 说明方向：main（本条是本篇）/ side_story（本条是外传）',
+            _ => 'adaptation 要用 selfIs 说明方向：original（本条是原作）/ adaptation（本条是改编）',
+          });
+        }
+        final String? roleRaw = call.optString('role');
+        final ThemeSongRole? role = roleRaw == null
+            ? ThemeSongRole.op
+            : ThemeSongRole.tryParse(roleRaw);
+        if (role == null || !kMediaLinkPickableThemeSongRoles.contains(role)) {
+          throw CtlFailure.badRequest('role 只能是 op / ed / insert：$roleRaw');
+        }
+        final int at = DateTime.now().millisecondsSinceEpoch;
+        final ManualMediaLinkWrite written = await writeManualMediaLink(
+          db(),
+          self: self,
+          target: other,
+          relation: relation,
+          selfIsOriginal: selfIsFrom,
+          themeSongRole: role,
+          episodeRange: call.optString('episodes') ?? '',
+          at: at,
         );
-      }
-      final String? selfIs = call.optString('selfIs');
-      final bool? selfIsFrom = mediaLinkSelfIsFrom(relation, selfIs);
-      if (selfIsFrom == null) {
-        throw CtlFailure.badRequest(switch (relation) {
-          MediaLinkRelation.sequel =>
-            'sequel 要用 selfIs 说明方向：prequel（本条是前作）/ sequel（本条是续作）',
-          MediaLinkRelation.sideStory =>
-            'side_story 要用 selfIs 说明方向：main（本条是本篇）/ side_story（本条是外传）',
-          _ => 'adaptation 要用 selfIs 说明方向：original（本条是原作）/ adaptation（本条是改编）',
-        });
-      }
-      final String? roleRaw = call.optString('role');
-      final ThemeSongRole? role = roleRaw == null
-          ? ThemeSongRole.op
-          : ThemeSongRole.tryParse(roleRaw);
-      if (role == null || !kMediaLinkPickableThemeSongRoles.contains(role)) {
-        throw CtlFailure.badRequest('role 只能是 op / ed / insert：$roleRaw');
-      }
-      final int at = DateTime.now().millisecondsSinceEpoch;
-      final ManualMediaLinkWrite written = await writeManualMediaLink(
-        db(),
-        self: self,
-        target: other,
-        relation: relation,
-        selfIsOriginal: selfIsFrom,
-        themeSongRole: role,
-        episodeRange: call.optString('episodes') ?? '',
-        at: at,
-      );
-      return <String, Object?>{
-        'link': mediaLinkViewJson(
-          await pickLink(self, call, relation: relation.dbValue),
-        ),
-        'writtenAt': at,
-        'previous': written.previous?.toJson(),
-      };
-    }),
+        return <String, Object?>{
+          'link': mediaLinkViewJson(
+            await pickLink(self, call, relation: relation.dbValue),
+          ),
+          'writtenAt': at,
+          'previous': written.previous?.toJson(),
+        };
+      },
+      availabilityFor: allCallGates(<CtlCallAvailability>[
+        writesSelf,
+        kindGate((CtlCall call) => otherOf(call).kind),
+      ]),
+    ),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/remove', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkView view = await pickLink(self, call);
@@ -253,7 +278,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
         'writtenAt': at,
         'previous': view.row.toJson(),
       };
-    }),
+    }, availabilityFor: writesSelf),
     CtlRoute.post('$kMediaLinksCtlRoot/:endpoint/infer', (CtlCall call) async {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final Future<int> Function()? infer =
@@ -263,7 +288,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
         throw const CtlFailure.rejected('这个条目没有推断来源，不能查找相关作品');
       }
       final bool ai =
-          isAiModuleEnabled(app().moduleVisibility) &&
+          gates.isModuleOn(ModuleId.ai) &&
           resolveMediaLinkAiProvider(app().prefsRepo) != null;
       final Map<String, MediaLinkRow> before = <String, MediaLinkRow>{
         for (final MediaLinkRow r in await db().mediaLinksForEndpoint(
@@ -298,7 +323,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
         'suggestions': fresh,
         if (upgraded.isNotEmpty) 'upgraded': upgraded,
       };
-    }),
+    }, availabilityFor: writesSelf),
     CtlRoute.get(kPeopleCtlRoot, (CtlCall call) async {
       final String? search = call.optString('search');
       final int limit = call.optInt('limit') ?? 50;
@@ -392,7 +417,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
                 'deletedAt': previous.deletedAt,
               },
       };
-    }),
+    }, availabilityFor: gates.writes),
   ];
 }
 

@@ -23,6 +23,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutes(OpContext context) =>
       database: () => context.appModel.database,
       prefs: () => context.appModel.prefsRepo,
       nameLanguage: () => context.appModel.appLocale.toLanguageTag(),
+      gates: context.gates,
     );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
@@ -30,63 +31,73 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
   required FushiDatabase Function() database,
   required PreferencesRepository Function() prefs,
   required String Function() nameLanguage,
+  required OpGates gates,
   LibraryOrganizeService Function()? serviceOverride,
 }) {
   return <CtlRoute>[
-    CtlRoute.post(kLibraryOrganizeCtlRoot, (CtlCall call) async {
-      final CollectionShelfDomain domain = _domain(
-        call.requireString('domain'),
-      );
-      final PreferencesRepository p = prefs();
-      // AI 库管家（spec 2026-11-18 §3）经这条路由跑 ①②：`rulesOnly` = 只跑不花钱
-      // 的规则那一步（没指派提供商 / 碰到单趟请求上限），不发 AI 请求，也就不需要
-      // 「会发送什么」的同意；`trigger=auto` = 自动路径门槛（只落高置信）；
-      // `entryKeys` = 只看这些条目（增量水位之后的新条目）。
-      final bool rulesOnly = call.optBool('rulesOnly') == true;
-      final OrganizeTrigger trigger = call.optString('trigger') == 'auto'
-          ? OrganizeTrigger.auto
-          : OrganizeTrigger.manual;
-      final List<String> entryKeys = call.stringList('entryKeys');
-      if (!rulesOnly && resolveLibraryOrganizeAiProvider(p) == null) {
-        throw const CtlFailure.rejected(
-          '没有给「AI 整理库」指派提供商（或 AI 模块已关闭）：先在 设置 › 模型 › LLM 里指派',
+    CtlRoute.post(
+      kLibraryOrganizeCtlRoot,
+      prepare: (CtlCall call) {
+        // 域写错先回 400，再看只读。
+        _domain(call.requireString('domain'));
+        return call;
+      },
+      availabilityFor: gates.writes,
+      (CtlCall call) async {
+        final CollectionShelfDomain domain = _domain(
+          call.requireString('domain'),
         );
-      }
-      if (!rulesOnly && !p.libraryOrganizeConsented) {
-        if (call.optBool('yes') != true) {
+        final PreferencesRepository p = prefs();
+        // AI 库管家（spec 2026-11-18 §3）经这条路由跑 ①②：`rulesOnly` = 只跑不花钱
+        // 的规则那一步（没指派提供商 / 碰到单趟请求上限），不发 AI 请求，也就不需要
+        // 「会发送什么」的同意；`trigger=auto` = 自动路径门槛（只落高置信）；
+        // `entryKeys` = 只看这些条目（增量水位之后的新条目）。
+        final bool rulesOnly = call.optBool('rulesOnly') == true;
+        final OrganizeTrigger trigger = call.optString('trigger') == 'auto'
+            ? OrganizeTrigger.auto
+            : OrganizeTrigger.manual;
+        final List<String> entryKeys = call.stringList('entryKeys');
+        if (!rulesOnly && resolveLibraryOrganizeAiProvider(p) == null) {
           throw const CtlFailure.rejected(
-            '会把标题、作者或品牌、年份和视频文件夹名发给 AI 提供商（可能计费）；'
-            '确认后加 --yes 再运行',
+            '没有给「AI 整理库」指派提供商（或 AI 模块已关闭）：先在 设置 › 模型 › LLM 里指派',
           );
         }
-        await p.setLibraryOrganizeConsented(true);
-      }
-      final LibraryOrganizeService service =
-          serviceOverride?.call() ??
-          LibraryOrganizeService(
-            db: database(),
-            settings: p,
-            nameLanguage: nameLanguage(),
-            videoTagPrefix: t.library_organize_series_tag_prefix,
-            allowedRejectedKeys: () => p.libraryOrganizeAllowedKeys,
-          );
-      final LibraryOrganizeResult r = await service.run(
-        domain,
-        trigger: trigger,
-        onlyEntryKeys: call.body.containsKey('entryKeys')
-            ? entryKeys.toSet()
-            : null,
-        rulesOnly: rulesOnly,
-      );
-      return <String, Object?>{
-        'status': r.status.name,
-        'runId': r.runId,
-        'changes': r.changes,
-        'proposals': r.proposals,
-        'requests': r.requests,
-        if (r.error != null) 'error': r.error,
-      };
-    }),
+        if (!rulesOnly && !p.libraryOrganizeConsented) {
+          if (call.optBool('yes') != true) {
+            throw const CtlFailure.rejected(
+              '会把标题、作者或品牌、年份和视频文件夹名发给 AI 提供商（可能计费）；'
+              '确认后加 --yes 再运行',
+            );
+          }
+          await p.setLibraryOrganizeConsented(true);
+        }
+        final LibraryOrganizeService service =
+            serviceOverride?.call() ??
+            LibraryOrganizeService(
+              db: database(),
+              settings: p,
+              nameLanguage: nameLanguage(),
+              videoTagPrefix: t.library_organize_series_tag_prefix,
+              allowedRejectedKeys: () => p.libraryOrganizeAllowedKeys,
+            );
+        final LibraryOrganizeResult r = await service.run(
+          domain,
+          trigger: trigger,
+          onlyEntryKeys: call.body.containsKey('entryKeys')
+              ? entryKeys.toSet()
+              : null,
+          rulesOnly: rulesOnly,
+        );
+        return <String, Object?>{
+          'status': r.status.name,
+          'runId': r.runId,
+          'changes': r.changes,
+          'proposals': r.proposals,
+          'requests': r.requests,
+          if (r.error != null) 'error': r.error,
+        };
+      },
+    ),
     CtlRoute.get('$kLibraryOrganizeCtlRoot/runs', (CtlCall call) async {
       final int limit = (call.optInt('limit') ?? 20).clamp(1, 200);
       return <String, Object?>{
@@ -120,17 +131,20 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
         ],
       };
     }),
-    CtlRoute.post('$kLibraryOrganizeCtlRoot/runs/:id/undo', (
-      CtlCall call,
-    ) async {
-      final int? id = int.tryParse(call.params['id'] ?? '');
-      if (id == null || id <= 0) {
-        throw const CtlFailure.badRequest('整理记录 id 必须是正整数');
-      }
-      return <String, Object?>{
-        'undone': await undoLibraryOrganizeRun(database(), id),
-      };
-    }),
+    CtlRoute.post(
+      '$kLibraryOrganizeCtlRoot/runs/:id/undo',
+      prepare: (CtlCall call) {
+        _runId(call);
+        return call;
+      },
+      availabilityFor: gates.writes,
+      (CtlCall call) async {
+        final int id = _runId(call);
+        return <String, Object?>{
+          'undone': await undoLibraryOrganizeRun(database(), id),
+        };
+      },
+    ),
     // 待确认的合集级建议（AI 库管家设计稿 §8：用户合集的合并 / 改名 / 移出成员；
     // 用户 2026-11-24 拍板：动用户合集一律等用户同意 / 这次不 / 永远不）。
     CtlRoute.get('$kLibraryOrganizeCtlRoot/proposals', (CtlCall call) async {
@@ -147,18 +161,24 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
     }),
     CtlRoute.post(
       '$kLibraryOrganizeCtlRoot/proposals/:id/accept',
+      prepare: _checkProposalId,
+      availabilityFor: gates.writes,
       (CtlCall call) =>
           _resolveProposal(call, database, OrganizeProposalDecision.accept),
     ),
     // 「这次不」：设备本地暂缓 [kOrganizeProposalDeferDuration]。
     CtlRoute.post(
       '$kLibraryOrganizeCtlRoot/proposals/:id/defer',
+      prepare: _checkProposalId,
+      availabilityFor: gates.writes,
       (CtlCall call) =>
           _resolveProposal(call, database, OrganizeProposalDecision.defer),
     ),
     // 「永远不」（路径沿用 reject）：记为拒绝并钉住相关成员。
     CtlRoute.post(
       '$kLibraryOrganizeCtlRoot/proposals/:id/reject',
+      prepare: _checkProposalId,
+      availabilityFor: gates.writes,
       (CtlCall call) => _resolveProposal(
         call,
         database,
@@ -166,19 +186,30 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
       ),
     ),
     // 撤销一条已接受的建议，建议回到等确认。
-    CtlRoute.post('$kLibraryOrganizeCtlRoot/proposals/:id/undo', (
-      CtlCall call,
-    ) async {
-      final int id = _proposalId(call);
-      if (!await undoLibraryOrganizeProposal(database(), id)) {
-        throw const CtlFailure.notFound('没有这条已接受、还能撤销的建议');
-      }
-      return <String, Object?>{
-        'id': id,
-        'state': OrganizeProposalState.pending.name,
-      };
-    }),
+    CtlRoute.post(
+      '$kLibraryOrganizeCtlRoot/proposals/:id/undo',
+      prepare: _checkProposalId,
+      availabilityFor: gates.writes,
+      (CtlCall call) async {
+        final int id = _proposalId(call);
+        if (!await undoLibraryOrganizeProposal(database(), id)) {
+          throw const CtlFailure.notFound('没有这条已接受、还能撤销的建议');
+        }
+        return <String, Object?>{
+          'id': id,
+          'state': OrganizeProposalState.pending.name,
+        };
+      },
+    ),
   ];
+}
+
+int _runId(CtlCall call) {
+  final int? id = int.tryParse(call.params['id'] ?? '');
+  if (id == null || id <= 0) {
+    throw const CtlFailure.badRequest('整理记录 id 必须是正整数');
+  }
+  return id;
 }
 
 int _proposalId(CtlCall call) {
@@ -187,6 +218,12 @@ int _proposalId(CtlCall call) {
     throw const CtlFailure.badRequest('建议 id 必须是正整数');
   }
   return id;
+}
+
+/// 路由的 `prepare`：建议 id 写错先回 400，再看只读。
+CtlCall _checkProposalId(CtlCall call) {
+  _proposalId(call);
+  return call;
 }
 
 Future<Map<String, Object?>> _resolveProposal(

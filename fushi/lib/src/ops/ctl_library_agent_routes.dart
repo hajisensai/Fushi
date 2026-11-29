@@ -12,11 +12,15 @@ import 'package:fushi/src/ops/op_context.dart';
 const String kLibraryAgentCtlRoot = '/api/admin/library/agent';
 
 List<CtlRoute> buildLibraryAgentCtlRoutes(OpContext context) =>
-    buildLibraryAgentCtlRoutesFor(database: () => context.appModel.database);
+    buildLibraryAgentCtlRoutesFor(
+      database: () => context.appModel.database,
+      gates: context.gates,
+    );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
 List<CtlRoute> buildLibraryAgentCtlRoutesFor({
   required FushiDatabase Function() database,
+  required OpGates gates,
 }) {
   return <CtlRoute>[
     CtlRoute.get('$kLibraryAgentCtlRoot/map', (CtlCall call) async {
@@ -45,6 +49,6 @@ List<CtlRoute> buildLibraryAgentCtlRoutesFor({
         dryRun: dryRun,
       );
       return outcome.toJson();
-    }),
+    }, availabilityFor: gates.writesUnless(isDryRunCall)),
   ];
 }

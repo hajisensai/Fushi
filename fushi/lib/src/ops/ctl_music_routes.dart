@@ -42,8 +42,7 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 /// CLI 侧是 `fushi_cli music …`（`packages/fushi_cli/lib/src/commands/music_commands.dart`）。
 List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
   database: () => context.appModel.database,
-  musicEnabled: () =>
-      context.appModel.moduleVisibility.isEnabled(ModuleId.music),
+  gates: context.gates,
   player: () => EngineMusicCtlPlayer(context.appModel.musicSession.engine),
   scraper: () {
     final MusicScrapeService service = context.appModel.musicScrape;
@@ -214,7 +213,7 @@ class MusicScrapeJobs {
 /// [OpContext]。
 List<CtlRoute> buildMusicCtlRoutesFor({
   required FushiDatabase Function() database,
-  required bool Function() musicEnabled,
+  required OpGates gates,
   required MusicCtlPlayer Function() player,
   required MusicCtlScraper Function() scraper,
   required Future<void> Function(FushiDatabase db, int sourceId) removeSource,
@@ -224,15 +223,10 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   final MusicScrapeJobs registry = jobs ?? MusicScrapeJobs.instance;
   int now() => (clock ?? () => DateTime.now().millisecondsSinceEpoch)();
 
-  void requireMusic() {
-    if (!musicEnabled()) {
-      throw const CtlFailure.rejected('音乐模块已在设置里关闭（music）');
-    }
-  }
+  final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
 
   /// 曲库快照；上锁（未解锁）的专辑与其曲目不给控制通道 / AI 助手看。
   Future<MusicLibrarySnapshot> snapshot() async {
-    requireMusic();
     final FushiDatabase db = database();
     return (await MusicLibrarySnapshot.load(
       db,
@@ -292,7 +286,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         ],
         'total': hits.length,
       };
-    }),
+    }, availability: music),
     CtlRoute.get('$kMusicCtlRoot/albums/:uid', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       final String uid = call.params['uid'] ?? '';
@@ -305,30 +299,34 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           for (final MusicTrackRow t in tracks) _trackJson(t),
         ],
       };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/albums/:uid/dlsite', (CtlCall call) async {
-      requireMusic();
-      final MusicLibrarySnapshot snap = await snapshot();
-      final String uid = call.params['uid'] ?? '';
-      if (snap.albumByUid[uid] == null) {
-        throw CtlFailure.notFound('曲库里没有专辑 $uid');
-      }
-      final Future<MusicDlsiteAlbumInfo?> Function(String)? fetch =
-          scraper().scrapeAlbumDlsite;
-      if (fetch == null) throw const CtlFailure.unsupported('DLsite 资料不可用');
-      final MusicDlsiteAlbumInfo? info;
-      try {
-        info = await fetch(uid);
-      } on DlsiteException catch (e) {
-        throw CtlFailure.conflict('DLsite 请求失败，稍后再试：${e.message}');
-      }
-      if (info == null) {
-        throw CtlFailure.badRequest(
-          '专辑 $uid 的专辑名 / 目录编号 / 文件夹里认不出 DLsite 作品编号（RJ…）',
-        );
-      }
-      return <String, Object?>{'uid': uid, ...musicDlsiteInfoJson(info)};
-    }),
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/albums/:uid/dlsite',
+      (CtlCall call) async {
+        final MusicLibrarySnapshot snap = await snapshot();
+        final String uid = call.params['uid'] ?? '';
+        if (snap.albumByUid[uid] == null) {
+          throw CtlFailure.notFound('曲库里没有专辑 $uid');
+        }
+        final Future<MusicDlsiteAlbumInfo?> Function(String)? fetch =
+            scraper().scrapeAlbumDlsite;
+        if (fetch == null) throw const CtlFailure.unsupported('DLsite 资料不可用');
+        final MusicDlsiteAlbumInfo? info;
+        try {
+          info = await fetch(uid);
+        } on DlsiteException catch (e) {
+          throw CtlFailure.conflict('DLsite 请求失败，稍后再试：${e.message}');
+        }
+        if (info == null) {
+          throw CtlFailure.badRequest(
+            '专辑 $uid 的专辑名 / 目录编号 / 文件夹里认不出 DLsite 作品编号（RJ…）',
+          );
+        }
+        return <String, Object?>{'uid': uid, ...musicDlsiteInfoJson(info)};
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$kMusicCtlRoot/artists', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       final String query = call.optString('search') ?? '';
@@ -351,7 +349,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         ],
         'total': hits.length,
       };
-    }),
+    }, availability: music),
     CtlRoute.get('$kMusicCtlRoot/tracks', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       final String query = call.optString('search') ?? '';
@@ -380,9 +378,8 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         ],
         'total': hits.length,
       };
-    }),
+    }, availability: music),
     CtlRoute.get('$kMusicCtlRoot/tracks/:uid', (CtlCall call) async {
-      requireMusic();
       final MusicTrackRow track = await requireTrack(call);
       final FushiDatabase db = database();
       final MusicAlbumRow? album = track.albumUid == null
@@ -398,7 +395,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
             ? <String, Object?>{'status': 'none'}
             : _identificationJson(meta),
       };
-    }),
+    }, availability: music),
     CtlRoute.get('$kMusicCtlRoot/playlists', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       return <String, Object?>{
@@ -411,34 +408,39 @@ List<CtlRoute> buildMusicCtlRoutesFor({
             },
         ],
       };
-    }),
+    }, availability: music),
 
     // ── 识别（刮削）────────────────────────────────────────────────────
-    CtlRoute.post('$kMusicCtlRoot/tracks/:uid/scrape', (CtlCall call) async {
-      requireMusic();
-      final MusicTrackRow track = await requireTrack(call);
-      final String? manual = call.optString('recordingId')?.trim();
-      if (manual != null && !_mbid.hasMatch(manual)) {
-        throw CtlFailure.badRequest('recordingId 不是 MusicBrainz 录音 id：$manual');
-      }
-      final MusicScrapeOutcome outcome = await scraper().scrapeTrack(
-        track.trackUid,
-        manualRecordingId: (manual?.isEmpty ?? true) ? null : manual,
-      );
-      final MusicScrapeMetaRow? meta = await database().getMusicScrapeMeta(
-        track.trackUid,
-      );
-      return <String, Object?>{
-        'uid': track.trackUid,
-        'status': outcome.status,
-        if (outcome.error != null) 'error': '${outcome.error}',
-        'identification': meta == null
-            ? <String, Object?>{'status': 'none'}
-            : _identificationJson(meta),
-      };
-    }),
+    CtlRoute.post(
+      '$kMusicCtlRoot/tracks/:uid/scrape',
+      (CtlCall call) async {
+        final MusicTrackRow track = await requireTrack(call);
+        final String? manual = call.optString('recordingId')?.trim();
+        if (manual != null && !_mbid.hasMatch(manual)) {
+          throw CtlFailure.badRequest(
+            'recordingId 不是 MusicBrainz 录音 id：$manual',
+          );
+        }
+        final MusicScrapeOutcome outcome = await scraper().scrapeTrack(
+          track.trackUid,
+          manualRecordingId: (manual?.isEmpty ?? true) ? null : manual,
+        );
+        final MusicScrapeMetaRow? meta = await database().getMusicScrapeMeta(
+          track.trackUid,
+        );
+        return <String, Object?>{
+          'uid': track.trackUid,
+          'status': outcome.status,
+          if (outcome.error != null) 'error': '${outcome.error}',
+          'identification': meta == null
+              ? <String, Object?>{'status': 'none'}
+              : _identificationJson(meta),
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$kMusicCtlRoot/scrape', (CtlCall call) async {
-      requireMusic();
       final MusicScrapeJob? job = registry.last;
       return job == null
           ? const <String, Object?>{'active': false}
@@ -446,150 +448,160 @@ List<CtlRoute> buildMusicCtlRoutesFor({
               'active': job.status == MusicScrapeJobStatus.running,
               ...job.toJson(),
             };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/scrape', (CtlCall call) async {
-      requireMusic();
-      final MusicScrapeJob? running = registry.running;
-      if (running != null) {
-        throw CtlFailure.conflict('已有整库识别在跑（任务 ${running.id}）');
-      }
-      final MusicCtlScraper s = scraper();
-      final MusicScrapeJob job = registry.start(now());
-      // 后台跑：MusicScrapeService 自己串行、遵守 1 req/s；这里只记进度与结局。
-      () async {
-        try {
-          job.report = await s.scrapeLibrary(
-            onProgress: (int done, int total) {
-              job
-                ..done = done
-                ..total = total;
-            },
-            cancelled: () => job.cancelRequested,
-          );
-          job
-            ..total = job.report!.total
-            ..status = job.cancelRequested
-                ? MusicScrapeJobStatus.cancelled
-                : MusicScrapeJobStatus.done;
-        } on Object catch (e) {
-          job
-            ..error = '$e'
-            ..status = MusicScrapeJobStatus.failed;
-        } finally {
-          job.finishedAt = now();
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/scrape',
+      (CtlCall call) async {
+        final MusicScrapeJob? running = registry.running;
+        if (running != null) {
+          throw CtlFailure.conflict('已有整库识别在跑（任务 ${running.id}）');
         }
-      }();
-      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
-    }),
+        final MusicCtlScraper s = scraper();
+        final MusicScrapeJob job = registry.start(now());
+        // 后台跑：MusicScrapeService 自己串行、遵守 1 req/s；这里只记进度与结局。
+        () async {
+          try {
+            job.report = await s.scrapeLibrary(
+              onProgress: (int done, int total) {
+                job
+                  ..done = done
+                  ..total = total;
+              },
+              cancelled: () => job.cancelRequested,
+            );
+            job
+              ..total = job.report!.total
+              ..status = job.cancelRequested
+                  ? MusicScrapeJobStatus.cancelled
+                  : MusicScrapeJobStatus.done;
+          } on Object catch (e) {
+            job
+              ..error = '$e'
+              ..status = MusicScrapeJobStatus.failed;
+          } finally {
+            job.finishedAt = now();
+          }
+        }();
+        return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.post('$kMusicCtlRoot/scrape/cancel', (CtlCall call) async {
-      requireMusic();
       final MusicScrapeJob? job = registry.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的整库识别');
       job.cancelRequested = true;
       return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
-    }),
+    }, availability: music),
 
     // ── 扫描根 ─────────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/sources', (CtlCall call) async {
-      requireMusic();
       return <String, Object?>{'sources': await musicSources()};
-    }),
-    CtlRoute.post('$kMusicCtlRoot/sources', (CtlCall call) async {
-      requireMusic();
-      final String path = call.requireString('path');
-      if (!File(path).isAbsolute) {
-        throw CtlFailure.badRequest('路径必须是绝对路径：$path');
-      }
-      if (!Directory(path).existsSync()) {
-        throw CtlFailure.notFound('目录不存在：$path');
-      }
-      final FushiDatabase db = database();
-      // 曲库页「添加文件夹」同一函数（登记后立即扫描）。
-      final AddLocalFolderResult result = await addLocalFolderAsSource(
-        db: db,
-        // 音乐来源不扫书，没有有声书要转录。
-        transcribeAudiobook: null,
-        mediaKind: SourceLibraryKind.music.dbValue,
-        path: path,
-      );
-      return <String, Object?>{
-        'added': result.outcome == AddLocalFolderOutcome.added,
-        if (result.sourceId != null) 'id': result.sourceId,
-        'path': result.rootPath,
-        'tracks': (await db.listMusicTracks()).length,
-      };
-    }),
-    CtlRoute.delete('$kMusicCtlRoot/sources/:id', (CtlCall call) async {
-      if (call.optBool('confirm') != true) {
-        throw const CtlFailure.badRequest('移除扫描根需要 confirm: true（CLI 用 --yes）');
-      }
-      requireMusic();
-      final int? id = int.tryParse(call.params['id'] ?? '');
-      final FushiDatabase db = database();
-      final MediaSourceRow? row = id == null
-          ? null
-          : await db.getMediaSourceById(id);
-      if (row == null || row.mediaKind != SourceLibraryKind.music.dbValue) {
-        throw CtlFailure.notFound('没有 id=${call.params['id']} 的音乐扫描根');
-      }
-      // 曲目行不挂来源外键，只删来源会留下曲库里的孤儿曲目：先按扫描器「文件已不在」
-      // 同一方法把这个根下的曲目软删，再走来源页「移除来源」同一函数。磁盘文件不动。
-      final int removed = await db.softDeleteMissingMusicTracks(
-        sourceId: row.id,
-        seenTrackUids: const <String>{},
-        deletedAt: now(),
-      );
-      await removeSource(db, row.id);
-      return <String, Object?>{
-        'deleted': true,
-        'id': row.id,
-        'path': row.rootPath,
-        'tracksRemoved': removed,
-      };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/scan', (CtlCall call) async {
-      requireMusic();
-      final FushiDatabase db = database();
-      final int? only = call.optInt('source');
-      final List<MediaSourceRow> targets = <MediaSourceRow>[
-        for (final MediaSourceRow row in await db.getMediaSourcesByKind(
-          SourceLibraryKind.music.dbValue,
-        ))
-          if (only == null || row.id == only) row,
-      ];
-      if (only != null && targets.isEmpty) {
-        throw CtlFailure.notFound('没有 id=$only 的音乐扫描根');
-      }
-      // 曲库页「重新扫描」：逐个音乐来源扫（扫描器自己吞异常并写回 lastScanError）。
-      final SourceLibraryScanner scanner = SourceLibraryScanner(
-        db,
-        transcribeAudiobook: null,
-      );
-      final List<Map<String, Object?>> results = <Map<String, Object?>>[];
-      for (final MediaSourceRow row in targets) {
-        final SourceScanSummary summary = await scanner.scan(row);
-        results.add(<String, Object?>{
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/sources',
+      (CtlCall call) async {
+        final String path = call.requireString('path');
+        if (!File(path).isAbsolute) {
+          throw CtlFailure.badRequest('路径必须是绝对路径：$path');
+        }
+        if (!Directory(path).existsSync()) {
+          throw CtlFailure.notFound('目录不存在：$path');
+        }
+        final FushiDatabase db = database();
+        // 曲库页「添加文件夹」同一函数（登记后立即扫描）。
+        final AddLocalFolderResult result = await addLocalFolderAsSource(
+          db: db,
+          // 音乐来源不扫书，没有有声书要转录。
+          transcribeAudiobook: null,
+          mediaKind: SourceLibraryKind.music.dbValue,
+          path: path,
+        );
+        return <String, Object?>{
+          'added': result.outcome == AddLocalFolderOutcome.added,
+          if (result.sourceId != null) 'id': result.sourceId,
+          'path': result.rootPath,
+          'tracks': (await db.listMusicTracks()).length,
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$kMusicCtlRoot/sources/:id',
+      prepare: requireConfirm('移除扫描根需要 confirm: true（CLI 用 --yes）'),
+      (CtlCall call) async {
+        final int? id = int.tryParse(call.params['id'] ?? '');
+        final FushiDatabase db = database();
+        final MediaSourceRow? row = id == null
+            ? null
+            : await db.getMediaSourceById(id);
+        if (row == null || row.mediaKind != SourceLibraryKind.music.dbValue) {
+          throw CtlFailure.notFound('没有 id=${call.params['id']} 的音乐扫描根');
+        }
+        // 曲目行不挂来源外键，只删来源会留下曲库里的孤儿曲目：先按扫描器「文件已不在」
+        // 同一方法把这个根下的曲目软删，再走来源页「移除来源」同一函数。磁盘文件不动。
+        final int removed = await db.softDeleteMissingMusicTracks(
+          sourceId: row.id,
+          seenTrackUids: const <String>{},
+          deletedAt: now(),
+        );
+        await removeSource(db, row.id);
+        return <String, Object?>{
+          'deleted': true,
           'id': row.id,
           'path': row.rootPath,
-          'ok': summary.succeeded,
-          if (summary.error != null) 'error': summary.error,
-        });
-      }
-      return <String, Object?>{
-        if (results.any((Map<String, Object?> r) => r['ok'] == false))
-          'ok': false,
-        'results': results,
-        'tracks': (await db.listMusicTracks()).length,
-      };
-    }),
+          'tracksRemoved': removed,
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$kMusicCtlRoot/scan',
+      (CtlCall call) async {
+        final FushiDatabase db = database();
+        final int? only = call.optInt('source');
+        final List<MediaSourceRow> targets = <MediaSourceRow>[
+          for (final MediaSourceRow row in await db.getMediaSourcesByKind(
+            SourceLibraryKind.music.dbValue,
+          ))
+            if (only == null || row.id == only) row,
+        ];
+        if (only != null && targets.isEmpty) {
+          throw CtlFailure.notFound('没有 id=$only 的音乐扫描根');
+        }
+        // 曲库页「重新扫描」：逐个音乐来源扫（扫描器自己吞异常并写回 lastScanError）。
+        final SourceLibraryScanner scanner = SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        );
+        final List<Map<String, Object?>> results = <Map<String, Object?>>[];
+        for (final MediaSourceRow row in targets) {
+          final SourceScanSummary summary = await scanner.scan(row);
+          results.add(<String, Object?>{
+            'id': row.id,
+            'path': row.rootPath,
+            'ok': summary.succeeded,
+            if (summary.error != null) 'error': summary.error,
+          });
+        }
+        return <String, Object?>{
+          if (results.any((Map<String, Object?> r) => r['ok'] == false))
+            'ok': false,
+          'results': results,
+          'tracks': (await db.listMusicTracks()).length,
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
 
     // ── 播放遥控 ───────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/player', (CtlCall call) async {
-      requireMusic();
       return playerJson();
-    }),
+    }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/play', (CtlCall call) async {
-      requireMusic();
       final MusicCtlPlayer p = player();
       final String? albumUid = call.optString('album');
       final List<String> trackUids = call.stringList('tracks');
@@ -647,30 +659,26 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         shuffle: call.optBool('shuffle') ?? false,
       );
       return playerJson();
-    }),
+    }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/pause', (CtlCall call) async {
-      requireMusic();
       final MusicCtlPlayer p = player();
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.pause();
       return playerJson();
-    }),
+    }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/next', (CtlCall call) async {
-      requireMusic();
       final MusicCtlPlayer p = player();
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.skipNext();
       return playerJson();
-    }),
+    }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/previous', (CtlCall call) async {
-      requireMusic();
       final MusicCtlPlayer p = player();
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.skipPrevious();
       return playerJson();
-    }),
+    }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/jump', (CtlCall call) async {
-      requireMusic();
       final MusicCtlPlayer p = player();
       final int? index = call.optInt('index');
       if (index == null) throw const CtlFailure.badRequest('index 缺失');
@@ -680,7 +688,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       // 队列面板点一首。
       await p.jumpTo(index);
       return playerJson();
-    }),
+    }, availability: music),
   ];
 }
 

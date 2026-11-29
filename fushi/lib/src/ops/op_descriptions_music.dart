@@ -18,12 +18,11 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 移除扫描根：曲目软删、来源行删除（与 library 域移除来源同一形态）；
 /// - 重新扫描：按磁盘现状增删曲目，没有前态可写回。
 List<OpDescription> describeMusicOps(OpDescribeKit kit) {
-  final OpAvailability Function() music = kit.whenModule(ModuleId.music);
   return <OpDescription>[
-    ..._describeLibraryOps(music),
-    ..._describeScrapeOps(kit, music),
-    ..._describeSourceOps(kit, music),
-    ..._describePlayerOps(kit, music),
+    ..._describeLibraryOps(),
+    ..._describeScrapeOps(kit),
+    ..._describeSourceOps(kit),
+    ..._describePlayerOps(kit),
   ];
 }
 
@@ -45,15 +44,12 @@ const OpParam _trackUidParam = OpParam.string(
   inPath: true,
 );
 
-List<OpDescription> _describeLibraryOps(
-  OpAvailability Function() music,
-) => <OpDescription>[
+List<OpDescription> _describeLibraryOps() => <OpDescription>[
   OpDescription(
     id: 'music.album.list',
     method: 'GET',
     pattern: '$_root/albums',
     summary: 'List / search albums in the music library.',
-    availability: music,
     params: const <OpParam>[_searchParam, _limitParam],
   ),
   OpDescription(
@@ -61,7 +57,6 @@ List<OpDescription> _describeLibraryOps(
     method: 'GET',
     pattern: '$_root/albums/:uid',
     summary: 'One album with its tracks in disc / track order.',
-    availability: music,
     params: const <OpParam>[
       OpParam.string(
         'uid',
@@ -76,7 +71,6 @@ List<OpDescription> _describeLibraryOps(
     method: 'GET',
     pattern: '$_root/artists',
     summary: 'List / search artists credited on library tracks.',
-    availability: music,
     params: const <OpParam>[_searchParam, _limitParam],
   ),
   OpDescription(
@@ -84,7 +78,6 @@ List<OpDescription> _describeLibraryOps(
     method: 'GET',
     pattern: '$_root/tracks',
     summary: 'List / search tracks, optionally only one album or one artist.',
-    availability: music,
     params: const <OpParam>[
       _searchParam,
       OpParam.string('album', description: 'Album uid filter.'),
@@ -99,7 +92,6 @@ List<OpDescription> _describeLibraryOps(
     summary:
         'One track with its identification (MusicBrainz match, method, '
         'confidence) and the candidate recordings to pick from.',
-    availability: music,
     params: const <OpParam>[_trackUidParam],
   ),
   OpDescription(
@@ -107,14 +99,10 @@ List<OpDescription> _describeLibraryOps(
     method: 'GET',
     pattern: '$_root/playlists',
     summary: 'List playlists (read-only; the app has no playlist editing).',
-    availability: music,
   ),
 ];
 
-List<OpDescription> _describeScrapeOps(
-  OpDescribeKit kit,
-  OpAvailability Function() music,
-) => <OpDescription>[
+List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'music.track.scrape',
     method: 'POST',
@@ -124,7 +112,6 @@ List<OpDescription> _describeScrapeOps(
         'AcoustID) and overwrite its identification. Give recordingId to pin '
         'a specific recording (e.g. a candidate from music.track.get).',
     risk: OpRisk.irreversible,
-    availability: music,
     params: const <OpParam>[
       _trackUidParam,
       OpParam.string(
@@ -146,7 +133,6 @@ List<OpDescription> _describeScrapeOps(
         '"blur NSFW covers" setting) unless its NSFW flag was ever set or '
         'cleared before. Fails with 400 when no work number is found.',
     risk: OpRisk.irreversible,
-    availability: music,
     params: const <OpParam>[
       OpParam.string(
         'uid',
@@ -161,7 +147,6 @@ List<OpDescription> _describeScrapeOps(
     method: 'GET',
     pattern: '$_root/scrape',
     summary: 'Progress / result of the latest whole-library identification.',
-    availability: music,
   ),
   OpDescription(
     id: 'music.scrape.start',
@@ -175,7 +160,6 @@ List<OpDescription> _describeScrapeOps(
         'yet. Returns taskId; progress via music.scrape.status.',
     risk: OpRisk.irreversible,
     longRunning: true,
-    availability: music,
     taskStatus: (String taskId) => _scrapeTaskStatus(kit, taskId),
   ),
   OpDescription(
@@ -186,7 +170,6 @@ List<OpDescription> _describeScrapeOps(
         'Stop the running whole-library identification after the current '
         'track (already identified tracks stay identified).',
     risk: OpRisk.irreversible,
-    availability: music,
   ),
 ];
 
@@ -214,16 +197,12 @@ Future<OpTaskStatus> _scrapeTaskStatus(OpDescribeKit kit, String taskId) async {
   );
 }
 
-List<OpDescription> _describeSourceOps(
-  OpDescribeKit kit,
-  OpAvailability Function() music,
-) => <OpDescription>[
+List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'music.source.list',
     method: 'GET',
     pattern: '$_root/sources',
     summary: 'List music library folders (scan roots).',
-    availability: music,
   ),
   OpDescription(
     id: 'music.source.add',
@@ -234,7 +213,6 @@ List<OpDescription> _describeSourceOps(
         'folder" on the music page). Undo removes the folder and its tracks '
         '(files on disk are kept).',
     risk: OpRisk.write,
-    availability: music,
     params: const <OpParam>[
       OpParam.string(
         'path',
@@ -272,7 +250,6 @@ List<OpDescription> _describeSourceOps(
         'Remove a music library folder: its tracks leave the library (files '
         'on disk are kept).',
     risk: OpRisk.irreversible,
-    availability: music,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -294,7 +271,6 @@ List<OpDescription> _describeSourceOps(
         'Rescan music folders for new / changed / missing files (like '
         '"Rescan" on the music page).',
     risk: OpRisk.irreversible,
-    availability: music,
     params: const <OpParam>[
       OpParam.integer(
         'source',
@@ -389,10 +365,7 @@ OpUndo _playerUndo(OpDescribeKit kit) => opCustomUndo(
   },
 );
 
-List<OpDescription> _describePlayerOps(
-  OpDescribeKit kit,
-  OpAvailability Function() music,
-) {
+List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
   const String needsQueue = 'Needs something queued (music.player.status).';
   return <OpDescription>[
     OpDescription(
@@ -402,7 +375,6 @@ List<OpDescription> _describePlayerOps(
       summary:
           'Now playing: current track, playing / paused, position, queue '
           '(track uids). active=false when nothing is queued.',
-      availability: music,
     ),
     OpDescription(
       id: 'music.player.play',
@@ -415,7 +387,6 @@ List<OpDescription> _describePlayerOps(
           'its saved position (per the Resume playback setting). Undo restores '
           'the previous queue and play state.',
       risk: OpRisk.write,
-      availability: music,
       params: const <OpParam>[
         OpParam.string('album', description: 'Album uid to play.'),
         OpParam.stringList(
@@ -438,7 +409,6 @@ List<OpDescription> _describePlayerOps(
       pattern: '$_player/pause',
       summary: 'Pause music playback. $needsQueue',
       risk: OpRisk.write,
-      availability: music,
       undo: _playerUndo(kit),
     ),
     OpDescription(
@@ -447,7 +417,6 @@ List<OpDescription> _describePlayerOps(
       pattern: '$_player/next',
       summary: 'Skip to the next track in the queue. $needsQueue',
       risk: OpRisk.write,
-      availability: music,
       undo: _playerUndo(kit),
     ),
     OpDescription(
@@ -458,7 +427,6 @@ List<OpDescription> _describePlayerOps(
           'Previous track (or restart the current one if past the first '
           'seconds). $needsQueue',
       risk: OpRisk.write,
-      availability: music,
       undo: _playerUndo(kit),
     ),
     OpDescription(
@@ -467,7 +435,6 @@ List<OpDescription> _describePlayerOps(
       pattern: '$_player/jump',
       summary: 'Jump to queue position index (0-based) and play it.',
       risk: OpRisk.write,
-      availability: music,
       params: const <OpParam>[
         OpParam.integer(
           'index',

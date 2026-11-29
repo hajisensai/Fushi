@@ -18,7 +18,12 @@ abstract class CtlShelfPresenter {
 
   /// 读 JSON 路由的 body，得到 [CtlCall.body]。坏 JSON / 非对象抛出去，由 [failure]
   /// 编码。按 [route] 决定读不读（不收 body 的路由不该因为一个垃圾 body 报错）。
-  Future<Map<String, Object?>> readBody(shelf.Request request, CtlRoute route);
+  /// [params]：这次匹配到的路径参数（宿主有「读 body 之前先判」的端点时用）。
+  Future<Map<String, Object?>> readBody(
+    shelf.Request request,
+    CtlRoute route,
+    Map<String, String> params,
+  );
 
   /// 处理器正常返回。[result] 是处理器的返回值：null（= 默认的成功体）、可 JSON
   /// 编码的值，或一个 [CtlReply]（自带状态码）。
@@ -50,7 +55,6 @@ class CtlShelfDispatcher {
     required List<CtlRoute> Function() routes,
     required this.presenter,
     bool Function()? ready,
-    this.exactPaths = false,
   }) : _routes = routes,
        _ready = ready ?? _alwaysReady;
 
@@ -59,9 +63,6 @@ class CtlShelfDispatcher {
   final CtlShelfPresenter presenter;
   final bool Function() _ready;
 
-  /// 路径按字面匹配、空段不丢（见 [CtlRoute.match]）。
-  final bool exactPaths;
-
   static bool _alwaysReady() => true;
 
   Future<shelf.Response> handle(shelf.Request request) async {
@@ -69,7 +70,13 @@ class CtlShelfDispatcher {
     final String method = request.method.toUpperCase();
     bool pathKnown = false;
     for (final CtlRoute route in _routes()) {
-      final Map<String, String>? params = route.match(path, exact: exactPaths);
+      final Map<String, String>? params;
+      try {
+        params = route.match(path);
+      } on Object catch (error, stack) {
+        // 对上了字面前缀、参数段解不出来（坏的百分号转义）：不是「没有这条路由」。
+        return presenter.failure(route, error, stack, method, path);
+      }
       if (params == null) continue;
       pathKnown = true;
       if (!route.acceptsMethod(method)) continue;
@@ -104,7 +111,7 @@ class CtlShelfDispatcher {
           path: path,
           params: params,
           query: request.url.queryParameters,
-          body: await presenter.readBody(request, route),
+          body: await presenter.readBody(request, route, params),
         ),
         ready: ready,
       ),

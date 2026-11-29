@@ -4,6 +4,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 
@@ -36,7 +38,7 @@ void main() {
     final CtlRoute route = buildSrsMinedImportCtlRoutesFor(
       srs: SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: () => enabled,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
         changed: () => changed++,
       ),
       database: () => db,

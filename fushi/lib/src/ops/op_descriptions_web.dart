@@ -19,10 +19,9 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// read：打开网址只导航（不读网页内容）；「立即更新」过滤列表只刷新列表缓存、重编引擎，
 /// 不改开关 / 订阅 / 白名单这些用户设置。
 List<OpDescription> describeWebOps(OpDescribeKit kit) {
-  final OpAvailability Function() web = kit.whenModule(ModuleId.web);
   return <OpDescription>[
-    ..._describeBrowserOps(kit, web),
-    ..._describeBookmarkOps(kit, web),
+    ..._describeBrowserOps(kit),
+    ..._describeBookmarkOps(kit),
     ..._describeAdblockOps(kit),
   ];
 }
@@ -31,10 +30,7 @@ const String _root = '/api/admin/web';
 const String _bookmarks = '$_root/bookmarks';
 const String _adblock = '$_root/adblock';
 
-List<OpDescription> _describeBrowserOps(
-  OpDescribeKit kit,
-  OpAvailability Function() web,
-) => <OpDescription>[
+List<OpDescription> _describeBrowserOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'web.open',
     method: 'POST',
@@ -49,7 +45,6 @@ List<OpDescription> _describeBrowserOps(
     // 这一下出站撤销不了：按 spec §5.2「把数据发给已指派 LLM 以外的第三方」定成
     // irreversible，确认卡片写明地址、用户点了才打开。
     risk: OpRisk.irreversible,
-    availability: web,
     params: const <OpParam>[
       OpParam.remoteUrl(
         'url',
@@ -63,7 +58,6 @@ List<OpDescription> _describeBrowserOps(
     method: 'GET',
     pattern: '$_root/history',
     summary: 'Browsing history, most recent first.',
-    availability: web,
     params: const <OpParam>[
       OpParam.string('search', description: 'Filter by title / address.'),
       OpParam.integer('limit', description: 'Max rows (default 50).'),
@@ -78,7 +72,6 @@ List<OpDescription> _describeBrowserOps(
         'Delete browsing history: everything in a time range, or the given '
         'entries. Cannot be undone.',
     risk: OpRisk.irreversible,
-    availability: web,
     params: <OpParam>[
       OpParam.string(
         'range',
@@ -178,10 +171,7 @@ Future<int?> _recreate(
   return (newId as num).toInt();
 }
 
-List<OpDescription> _describeBookmarkOps(
-  OpDescribeKit kit,
-  OpAvailability Function() web,
-) => <OpDescription>[
+List<OpDescription> _describeBookmarkOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'web.bookmark.list',
     method: 'GET',
@@ -189,7 +179,6 @@ List<OpDescription> _describeBookmarkOps(
     summary:
         'Bookmarks and folders of one folder (default: root), in their order; '
         'recursive=true lists the whole tree flat with parentId.',
-    availability: web,
     params: const <OpParam>[
       OpParam.integer('folder', description: 'Folder id (omit for root).'),
       OpParam.boolean('recursive', description: 'Whole tree, flat.'),
@@ -203,7 +192,6 @@ List<OpDescription> _describeBookmarkOps(
         'Add a bookmark (or a folder with type=folder) at the end of a folder. '
         'Undo deletes it.',
     risk: OpRisk.write,
-    availability: web,
     params: const <OpParam>[
       OpParam.string(
         'type',
@@ -264,7 +252,6 @@ List<OpDescription> _describeBookmarkOps(
         'folder (parent) or to root (root=true), or reorder (index in its '
         'folder, 0-based). Undo restores the previous values.',
     risk: OpRisk.write,
-    availability: web,
     params: const <OpParam>[
       _bookmarkIdParam,
       OpParam.string('title', description: 'New title.'),
@@ -316,7 +303,6 @@ List<OpDescription> _describeBookmarkOps(
         'Delete a bookmark, or a folder with everything in it. Undo recreates '
         'it (and its contents) in the same place.',
     risk: OpRisk.write,
-    availability: web,
     params: const <OpParam>[
       _bookmarkIdParam,
       OpParam.userGate(

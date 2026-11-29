@@ -9,6 +9,7 @@
 ///   成品时要 `confirm=true`（否则 409），本机卷在标注 / 生成时 409；再起后台任务。
 library;
 
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
@@ -66,11 +67,35 @@ CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {
 
 List<CtlRoute> buildTtsPackageCtlRoutes(TtsCtlDeps deps) {
   final _PackageHandlers h = _PackageHandlers(deps);
+  final OpGate manga = ttsMangaGate(deps);
   return <CtlRoute>[
-    CtlRoute.post('$kTtsMangaPackageCtlRoot/export', h.export),
-    CtlRoute.post('$kTtsMangaPackageCtlRoot/import', h.importPackage),
-    CtlRoute.get('$kTtsMangaPackageCtlRoot/tasks/:id', h.task),
-    CtlRoute.post('$kTtsMangaPackageCtlRoot/tasks/:id/cancel', h.cancel),
+    CtlRoute.post(
+      '$kTtsMangaPackageCtlRoot/export',
+      h.export,
+      availability: manga,
+    ),
+    CtlRoute.post(
+      '$kTtsMangaPackageCtlRoot/import',
+      h.importPackage,
+      availability: manga,
+      // 模块门之后：包路径写错先回 400，再看只读。
+      availabilityFor: (CtlCall call) {
+        h._absolutePath(call, 'file');
+        return isDryRunCall(call)
+            ? const OpAvailability.available()
+            : deps.gates.writableNow();
+      },
+    ),
+    CtlRoute.get(
+      '$kTtsMangaPackageCtlRoot/tasks/:id',
+      h.task,
+      availability: manga,
+    ),
+    CtlRoute.post(
+      '$kTtsMangaPackageCtlRoot/tasks/:id/cancel',
+      h.cancel,
+      availability: manga,
+    ),
   ];
 }
 
@@ -96,7 +121,6 @@ class _PackageHandlers {
   /// `collection:<id>` / 合集名）+ 可选 `volumes`（只导这几卷）；`out` 目标文件（没带
   /// 扩展名自动补 `.fushi-manga-audio`）；`scriptOnly` 只带演出稿；`wait` 等写完。
   Future<Object?> export(CtlCall call) async {
-    requireTtsMangaModule(_deps);
     String out = _absolutePath(call, 'out');
     if (!out.toLowerCase().endsWith(kMangaAudioPackageExtension)) {
       out = '$out$kMangaAudioPackageExtension';
@@ -242,10 +266,8 @@ class _PackageHandlers {
   /// 导入：`file` 包的绝对路径；`dryRun` 只出计划；`asNew` 冲突卷作为新卷导入；
   /// `confirm` 同意替换本机已有的演出稿 / 成品；`wait` 等导入结束。
   Future<Object?> importPackage(CtlCall call) async {
-    requireTtsMangaModule(_deps);
     final String file = _absolutePath(call, 'file');
     final bool dryRun = call.optBool('dryRun') ?? false;
-    if (!dryRun) requireTtsWritable(_deps);
     final MangaPackageImportPlan plan;
     try {
       plan = await planMangaAudioPackageImport(

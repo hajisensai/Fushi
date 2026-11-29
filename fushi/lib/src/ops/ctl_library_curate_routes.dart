@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
@@ -9,7 +10,6 @@ import 'package:fushi_engine/media/library_curate/library_curator.dart';
 
 import 'package:fushi/src/media/library_curate/library_curate_host.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
-import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_media_links_routes.dart'
     show parseMediaLinkEndpoint;
@@ -30,8 +30,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutes(OpContext context) =>
       curator: () => libraryCuratorFor(context),
       database: () => context.appModel.database,
       prefs: () => context.appModel.prefsRepo,
-      aiModuleEnabled: () =>
-          isAiModuleEnabled(context.appModel.moduleVisibility),
+      gates: context.gates,
     );
 
 /// 关系推断的外部依赖（测试注入离线桩；生产按「作品关联」指派现建）。
@@ -46,9 +45,11 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
   required LibraryCurator Function() curator,
   required FushiDatabase Function() database,
   required PreferencesRepository Function() prefs,
-  required bool Function() aiModuleEnabled,
+  required OpGates gates,
   LibraryCurateLinkDepsFactory linkDeps = libraryCurateLinkDeps,
 }) {
+  bool aiModuleEnabled() => gates.isModuleOn(ModuleId.ai);
+
   AiProviderConfig? linkProvider(bool wanted) =>
       wanted && aiModuleEnabled() ? resolveMediaLinkAiProvider(prefs()) : null;
 
@@ -105,7 +106,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
         throw CtlFailure.conflict('已有一趟库管家在跑（#${e.runId}）');
       }
       return libraryCurateRunJson(run);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.get('$kLibraryCurateCtlRoot/estimate', (CtlCall call) async {
       final LibraryCurateEstimate e = await curator().estimate(
         full: call.optBool('full') == true,
@@ -144,7 +145,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       } on LibraryCurateBusy {
         throw const CtlFailure.conflict('这一趟还在跑，跑完再撤销');
       }
-    }),
+    }, availabilityFor: gates.writes),
     // 单条重试（待确认身份队列的「让 AI 重试」，BUG-5283）：对一个书 / 游戏刮削单元
     // 重跑刮削阶段。照常记一趟（手动、只含这一阶段），写入可整趟撤销；不推进水位。
     CtlRoute.post('$kLibraryCurateCtlRoot/scrape/retry', (CtlCall call) async {
@@ -177,7 +178,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       } on LibraryCurateBusy catch (e) {
         throw CtlFailure.conflict('已有一趟库管家在跑（#${e.runId}）');
       }
-    }),
+    }, availabilityFor: gates.writes),
     // 待确认：合集级建议（以用户身份接受 / 拒绝，见 library.organize.proposals）+
     // 最近几趟留下的待确认项（没认出来的视频作品、要用户确认才执行的操作）。
     CtlRoute.get('$kLibraryCurateCtlRoot/pending', (CtlCall call) async {
@@ -222,7 +223,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       } finally {
         d.close();
       }
-    }),
+    }, availabilityFor: gates.writes),
     // ④ 全库音乐关系批量推断（声纹命中直接生效；标题 + 关键词经 AI 或写建议）。
     CtlRoute.post('$kLibraryCurateCtlRoot/links/music', (CtlCall call) async {
       final ({LibraryCurateLinkDeps deps, void Function() close}) d = linkDeps(
@@ -239,7 +240,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       } finally {
         d.close();
       }
-    }),
+    }, availabilityFor: gates.writes),
   ];
 }
 

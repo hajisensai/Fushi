@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
@@ -56,7 +57,7 @@ void main() {
     adblock = FakeWebAdblock();
     routes = buildWebCtlRoutesFor(
       store: () => store,
-      webEnabled: () => true,
+      gates: OpGates.fake(),
       adblock: () => adblock,
       resolveInput: parseWebBrowserAddress,
       openUrl: (Uri url) async {},

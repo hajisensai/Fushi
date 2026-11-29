@@ -326,7 +326,9 @@ class OpAvailability {
   const OpAvailability.available()
     : code = null,
       message = null,
-      directMessage = null;
+      directMessage = null,
+      directReply = null,
+      directDefers = false;
 
   /// [code]：稳定短码（[kOpUnavailableDirectReplies] 的键）；[message]：给模型看的
   /// 说明（模块名、能力名）；[directMessage]：HTTP 直连面上回给人看的既有文案。
@@ -334,11 +336,29 @@ class OpAvailability {
     String this.code, [
     this.message,
     this.directMessage,
-  ]);
+    this.directReply,
+  ]) : directDefers = false;
+
+  /// 不可用，但 HTTP 直连面不在这道不看参数的门上拒绝：这条路由另有按调用判的门
+  /// （或宿主自己的会话协议）给出按参数区分的既有回包。「当前可用的操作」清单与
+  /// 进程内调用器照常按它判。
+  const OpAvailability.unavailableDeferringDirect(
+    String this.code, [
+    this.message,
+  ]) : directMessage = null,
+       directReply = null,
+       directDefers = true;
 
   final String? code;
   final String? message;
   final String? directMessage;
+
+  /// 这一处声明在 HTTP 直连面上的状态码 / 错误短码，顶替 [kOpUnavailableDirectReplies]
+  /// 里按短码查到的那一行（既有路由里同一个短码回过不同状态码的，照原样留着）。
+  final ({int status, String? error})? directReply;
+
+  /// 见 [OpAvailability.unavailableDeferringDirect]。
+  final bool directDefers;
 
   bool get isAvailable => code == null;
 
@@ -351,7 +371,7 @@ class OpAvailability {
   /// （表里没有的短码回 422 `rejected`），文案是声明处给的 [directMessage]。
   CtlFailure toDirectFailure() {
     final ({int status, String? error})? reply =
-        kOpUnavailableDirectReplies[code];
+        directReply ?? kOpUnavailableDirectReplies[code];
     return CtlFailure(
       reply?.status ?? 422,
       reply == null ? 'rejected' : reply.error ?? code!,
@@ -664,6 +684,7 @@ class FushiOp {
           decl.pattern,
           (CtlCall call) => _execute(call as OpArgs),
           requiresReady: decl.requiresReady,
+          paths: decl.paths,
           op: this,
           // HTTP 直连给的是原始调用：按声明解析（参数错误在这里 400）；进程内调用方
           // 给的已经是按本声明解析好的。

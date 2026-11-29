@@ -7,6 +7,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show StreamVideoUrlImporter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +46,7 @@ void main() {
       for (final FushiOp op in buildUrlImportOpsFor(
         kit: OpDescribeKit(OpContext(ref: _UnusedRef())),
         importer: () => StreamVideoUrlImporter(VideoBookRepository(db)),
-        videoEnabled: () => enabled,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
         youtube: UrlImportYoutubeProbe(
           metadata: (String url) async => const YoutubeMetadata(
             title: 'Never Gonna Give You Up',

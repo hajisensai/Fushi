@@ -33,7 +33,7 @@ export 'package:fushi_engine/srs/srs_ctl_routes.dart' show kSrsCtlRoot;
 class SrsCtlDeps {
   const SrsCtlDeps({
     required this.store,
-    required this.moduleEnabled,
+    required this.gates,
     required this.changed,
     this.libraryDir,
   });
@@ -41,8 +41,11 @@ class SrsCtlDeps {
   /// 与页面同一个 store（`srsStoreProvider`）。null = 复习库没就绪。
   final Future<SrsDbStore?> Function() store;
 
-  /// 复习模块开着（[ModuleId.srs]）。
-  final bool Function() moduleEnabled;
+  /// 路由声明门用的判据来源。
+  final OpGates gates;
+
+  /// 复习模块开着（[ModuleId.srs]）：复习域每条路由都声明这一道。
+  OpGate get moduleGate => gates.module(ModuleId.srs, '复习模块已关闭（设置 › 模块里打开）');
 
   /// 写完后让打开着的复习页面重读（页面按钮写完也调同一个 `bumpSrsRevision`）。
   final void Function() changed;
@@ -52,7 +55,7 @@ class SrsCtlDeps {
 
   factory SrsCtlDeps.of(OpContext context) => SrsCtlDeps(
     store: () => readSrsStore(context.ref),
-    moduleEnabled: () => context.appModel.moduleEnabled(ModuleId.srs),
+    gates: context.gates,
     changed: () => bumpSrsRevision(context.ref),
     libraryDir: () => srsLibraryDirOf(context.appModel),
   );
@@ -63,7 +66,7 @@ class SrsCtlDeps {
     open: (String? profile) async =>
         SrsCtlTarget(await requireSrsCtlStore(this)),
     changed: (SrsCtlTarget target) => changed(),
-    libraryDir: libraryDir == null ? null : () => requireSrsCtlLibraryDir(this),
+    libraryDir: libraryDir,
   );
 }
 
@@ -81,17 +84,9 @@ void debugOverrideSrsCtlDeps(OpContext context, SrsCtlDeps deps) =>
 List<CtlRoute> buildSrsCtlRoutes(OpContext context) =>
     buildSrsCtlRoutesFor(srsCtlDeps(context));
 
-/// 复习模块门：模块关 → 422。
-void _requireSrsModule(SrsCtlDeps deps) {
-  if (!deps.moduleEnabled()) {
-    throw const CtlFailure.rejected('复习模块已关闭（设置 › 模块里打开）');
-  }
-}
-
 /// 门控后的 store：模块关 → 422；复习库没就绪 → 422；库卡在代际 / 身份状态（要升级、正在升级、上次升级失败……）
 /// → 409 + 稳定错误码（[srsCtlOpenBlockedFailure]）。其余打开失败是真错误，原样抛（ctl 回 500）。
 Future<SrsDbStore> requireSrsCtlStore(SrsCtlDeps deps) async {
-  _requireSrsModule(deps);
   final SrsDbStore? store;
   try {
     store = await deps.store();
@@ -104,12 +99,6 @@ Future<SrsDbStore> requireSrsCtlStore(SrsCtlDeps deps) async {
     throw const CtlFailure.rejected('复习库还没就绪（稍后再试，或先打开一次复习页）');
   }
   return store;
-}
-
-/// 门控后的复习库目录（保留副本路由）：模块关 → 422；目录没就绪 = null（engine 路由回 422）。
-String? requireSrsCtlLibraryDir(SrsCtlDeps deps) {
-  _requireSrsModule(deps);
-  return deps.libraryDir?.call();
 }
 
 /// 复习库打开时报的「库处在某个代际 / 身份状态」→ 控制通道的 409 + 稳定错误码（调用方按 `code` 分支，不认文本）；
@@ -152,4 +141,10 @@ String _blockedCode(SrsStoreOpenBlocked e) => switch (e) {
 };
 
 /// 路由表：依赖按 [deps] 注入，测试不必起 [OpContext]。
-List<CtlRoute> buildSrsCtlRoutesFor(SrsCtlDeps deps) => srsCtlRoutes(deps.host);
+List<CtlRoute> buildSrsCtlRoutesFor(SrsCtlDeps deps) {
+  final OpGate module = deps.moduleGate;
+  return <CtlRoute>[
+    for (final CtlRoute route in srsCtlRoutes(deps.host))
+      route..bindAvailability(module),
+  ];
+}

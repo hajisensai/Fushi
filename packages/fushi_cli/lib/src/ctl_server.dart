@@ -224,6 +224,7 @@ class _CtlServerPresenter extends CtlShelfPresenter {
   Future<Map<String, Object?>> readBody(
     shelf.Request request,
     CtlRoute route,
+    Map<String, String> params,
   ) async {
     final String text = await request.readAsString();
     if (text.trim().isEmpty) return const <String, Object?>{};

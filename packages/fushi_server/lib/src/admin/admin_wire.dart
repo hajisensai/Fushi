@@ -44,6 +44,19 @@ typedef AdminInvoke =
 /// admin JSON 端点的处理器：回 [CtlReply]（自带状态码）或可 JSON 编码的值。
 typedef AdminHandler = FutureOr<Object?> Function(CtlCall call);
 
+/// 端点要在**读 body 之前**先判的事（[AdminRouteTable.json] 的 `beforeBody`）：拿到
+/// 路径参数，回一个 [CtlReply] 就直接回它、不读 body，抛错照常映射，回 null 继续。
+/// 「几种错误同时成立时先报哪个」是线上契约——备份进行中再发起先回 409 而不是先嫌
+/// body 不对，路径里的 id 解不出来先于 body 报错。
+typedef AdminBeforeBody = CtlReply? Function(Map<String, String> params);
+
+/// [AdminBeforeBody] 回了一个回包：不读 body，直接回它。
+class _AdminEarlyReply implements Exception {
+  const _AdminEarlyReply(this.reply);
+
+  final CtlReply reply;
+}
+
 /// 把处理器抛的错映射成 admin 的错误回包（admin_api.dart 提供：它认得各域的异常）。
 typedef AdminErrorMapper =
     CtlReply Function(
@@ -78,14 +91,13 @@ class AdminRouteTable {
   final List<CtlRoute> _routes = <CtlRoute>[];
   final Map<OpSpec, CtlRoute> _byEndpoint = Map<OpSpec, CtlRoute>.identity();
   final Expando<AdminBody> _bodyOf = Expando<AdminBody>();
+  final Expando<AdminBeforeBody> _beforeBodyOf = Expando<AdminBeforeBody>();
 
   final Set<CtlRoute> _engineRoutes = Set<CtlRoute>.identity();
 
   late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
     routes: () => _routes,
     presenter: _AdminPresenter(this),
-    // admin 的路径按字面匹配：尾斜杠、连续斜杠一律 404（改路由表之前就是这样）。
-    exactPaths: true,
   );
 
   List<CtlRoute> get routes => List<CtlRoute>.unmodifiable(_routes);
@@ -115,12 +127,24 @@ class AdminRouteTable {
     _routes.add(route);
   }
 
-  /// 登记一条 JSON 端点。
-  void json(OpSpec endpoint, AdminBody body, AdminHandler handler) => _add(
-    endpoint,
-    endpoint.bindRoute((CtlCall call) async => handler(call)),
-    body,
-  );
+  /// 登记一条 JSON 端点。路径怎么对、id 解不解码声明在端点上（[OpSpec.paths]）。
+  void json(
+    OpSpec endpoint,
+    AdminBody body,
+    AdminHandler handler, {
+    AdminBeforeBody? beforeBody,
+  }) {
+    final CtlRoute route = endpoint.bindRoute(
+      (CtlCall call) async => handler(call),
+    );
+    if (beforeBody != null) {
+      if (body == AdminBody.none) {
+        throw ArgumentError('${endpoint.id}：不读 body 的端点用不着 beforeBody');
+      }
+      _beforeBodyOf[route] = beforeBody;
+    }
+    _add(endpoint, route, body);
+  }
 
   /// 登记一条原始端点（上传、流式代理、文件下载）。
   void raw(OpSpec endpoint, CtlRawRouteHandler handler) =>
@@ -135,15 +159,19 @@ class AdminRouteTable {
     AdminBody body, {
     required CtlReply Function(CtlFailure failure) onFailure,
   }) {
-    final CtlRoute wrapped = CtlRoute(route.method, route.pattern, (
-      CtlCall call,
-    ) async {
-      try {
-        return await route.invoke(call);
-      } on CtlFailure catch (failure) {
-        return onFailure(failure);
-      }
-    });
+    final CtlRoute wrapped = CtlRoute(
+      route.method,
+      route.pattern,
+      (CtlCall call) async {
+        try {
+          return await route.invoke(call);
+        } on CtlFailure catch (failure) {
+          return onFailure(failure);
+        }
+      },
+      // engine 的路由按它自己的声明对路径（按段、忽略空段）。
+      paths: route.paths,
+    );
     _add(null, wrapped, body);
     _engineRoutes.add(wrapped);
   }
@@ -219,9 +247,12 @@ class _AdminPresenter extends CtlShelfPresenter {
   Future<Map<String, Object?>> readBody(
     shelf.Request request,
     CtlRoute route,
+    Map<String, String> params,
   ) async {
     final AdminBody mode = _table._bodyOf[route] ?? AdminBody.none;
     if (mode == AdminBody.none) return <String, Object?>{};
+    final CtlReply? early = _table._beforeBodyOf[route]?.call(params);
+    if (early != null) throw _AdminEarlyReply(early);
     final String text = await request.readAsString();
     final bool empty = mode == AdminBody.object
         ? text.isEmpty
@@ -250,7 +281,11 @@ class _AdminPresenter extends CtlShelfPresenter {
     StackTrace stack,
     String method,
     String path,
-  ) => adminResponse(_table._onError(error, stack, method, path));
+  ) => adminResponse(
+    error is _AdminEarlyReply
+        ? error.reply
+        : _table._onError(error, stack, method, path),
+  );
 
   @override
   shelf.Response unknownRoute(

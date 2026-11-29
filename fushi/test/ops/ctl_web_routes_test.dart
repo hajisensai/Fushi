@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/web_browser/data/memory_web_browser_store.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
@@ -26,7 +28,7 @@ void main() {
     opened = <Uri>[];
     routes = buildWebCtlRoutesFor(
       store: () => store,
-      webEnabled: () => enabled,
+      gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
       adblock: () => adblock,
       resolveInput: (String input) =>
           parseWebBrowserAddress(input) ??

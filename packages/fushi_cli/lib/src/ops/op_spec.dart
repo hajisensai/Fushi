@@ -54,6 +54,7 @@ class OpSpec {
     this.requiresReady = true,
     this.inProcessOnly = false,
     this.exposeToAgent = true,
+    this.paths = CtlPathStyle.segments,
   }) : raw = false;
 
   /// 原始端点（上传原始字节、流式代理、文件下载）：处理器直接拿 shelf 请求、回 shelf
@@ -67,6 +68,7 @@ class OpSpec {
     required this.summary,
     this.params = const <OpParam>[],
     this.requiresReady = true,
+    this.paths = CtlPathStyle.segments,
   }) : raw = true,
        exposeToAgent = false,
        risk = OpRisk.read,
@@ -120,6 +122,9 @@ class OpSpec {
 
   /// 原始端点，见 [OpSpec.raw]。
   final bool raw;
+
+  /// [pattern] 怎么对路径、路径参数解不解码（[CtlPathStyle]）——端点自己的线上契约。
+  final CtlPathStyle paths;
 
   /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
   bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
@@ -180,7 +185,13 @@ class OpSpec {
   CtlRoute bindRoute(CtlRouteHandler handler) {
     if (raw) throw ArgumentError('$id：原始端点用 bindRaw');
     validateOpSpec(this);
-    return CtlRoute(method, pattern, handler, requiresReady: requiresReady);
+    return CtlRoute(
+      method,
+      pattern,
+      handler,
+      requiresReady: requiresReady,
+      paths: paths,
+    );
   }
 
   /// 原始端点（[OpSpec.raw]）挂成原始路由。
@@ -190,7 +201,13 @@ class OpSpec {
         '$id：只有 OpSpec.raw 声明的端点能 bindRaw（JSON 端点不许绕过分发层自己读写 shelf）',
       );
     }
-    return CtlRoute.raw(method, pattern, handler, requiresReady: requiresReady);
+    return CtlRoute.raw(
+      method,
+      pattern,
+      handler,
+      requiresReady: requiresReady,
+      paths: paths,
+    );
   }
 }
 

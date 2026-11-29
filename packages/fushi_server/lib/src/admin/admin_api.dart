@@ -184,6 +184,12 @@ class AdminApi {
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
     String id(CtlCall c) => c.params['id']!;
+    // 路径里的 id 解不出来（坏的百分号转义）先于 body 报错。
+    CtlReply? idBeforeBody(Map<String, String> params) {
+      params['id'];
+      return null;
+    }
+
     t
       // ── 状态 / 日志 / AI 会话 ──
       ..json(ServerOps.status, none, (CtlCall c) => _status())
@@ -206,6 +212,7 @@ class AdminApi {
         AdminEndpoints.pairingPeerOwner,
         object,
         (CtlCall c) => _setOwnerDevice(id(c), c.body),
+        beforeBody: idBeforeBody,
       )
       ..json(
         AdminEndpoints.pairingPeerRevoke,
@@ -317,6 +324,7 @@ class AdminApi {
         AdminEndpoints.btSiteUpdate,
         object,
         (CtlCall c) => _updateBtSite(id(c), c.body),
+        beforeBody: idBeforeBody,
       )
       ..json(
         AdminEndpoints.btSiteRemove,
@@ -422,6 +430,10 @@ class AdminApi {
         ServerOps.scrapeAiIdentify,
         object,
         (CtlCall c) => _scrapeAiIdentify(c.body),
+        // 刮削没在跑先回 503，不先嫌 body 不对。
+        beforeBody: (Map<String, String> _) => ctx.host.videoScrape == null
+            ? _err(503, 'video scrape is not running')
+            : null,
       )
       // ── 互联代调 ──
       ..raw(

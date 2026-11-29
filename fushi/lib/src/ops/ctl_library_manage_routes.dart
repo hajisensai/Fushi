@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -46,42 +47,144 @@ import 'package:fushi/src/utils/misc/collection_exporter.dart'
 ///   [FushiDatabase.updateMediaSourceLabel]。
 List<CtlRoute> buildLibraryManageCtlRoutes(OpContext context) {
   final _LibraryManageHandlers h = _LibraryManageHandlers(context);
+  final OpGates gates = context.gates;
   const String root = kLibraryCtlManageRoot;
   return <CtlRoute>[
     CtlRoute.get('$root/collections', h.listCollections),
-    CtlRoute.post('$root/collections', h.createCollection),
+    CtlRoute.post(
+      '$root/collections',
+      h.createCollection,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$root/collections/:id', h.collectionDetail),
-    CtlRoute.put('$root/collections/:id', h.renameCollection),
-    CtlRoute.delete('$root/collections/:id', h.deleteCollection),
-    CtlRoute.post('$root/collections/:id/members', h.addMembers),
-    CtlRoute.delete('$root/collections/:id/members', h.removeMembers),
-    CtlRoute.put('$root/collections/:id/cover', h.collectionCover),
-    CtlRoute.post('$root/collections/:id/tags', h.tagCollection),
-    CtlRoute.delete('$root/collections/:id/tags', h.untagCollection),
+    CtlRoute.put(
+      '$root/collections/:id',
+      h.renameCollection,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/collections/:id',
+      h.deleteCollection,
+      prepare: h.checkConfirm,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$root/collections/:id/members',
+      h.addMembers,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/collections/:id/members',
+      h.removeMembers,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '$root/collections/:id/cover',
+      h.collectionCover,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$root/collections/:id/tags',
+      h.tagCollection,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/collections/:id/tags',
+      h.untagCollection,
+      availabilityFor: gates.writes,
+    ),
     // 合集定序（手动 order / 一键 sort 含 AI）：同一前缀、同一 `collection` CLI 组；
     // 实现在 ctl_collection_routes.dart（AI 指派来源要能注入，单独成文件便于测试）。
     ...buildCollectionCtlRoutes(context),
     CtlRoute.get('$root/tags', h.listTags),
-    CtlRoute.post('$root/tags', h.createTag),
-    CtlRoute.put('$root/tags/:id', h.updateTag),
-    CtlRoute.delete('$root/tags/:id', h.deleteTag),
+    CtlRoute.post('$root/tags', h.createTag, availabilityFor: gates.writes),
+    CtlRoute.put('$root/tags/:id', h.updateTag, availabilityFor: gates.writes),
+    CtlRoute.delete(
+      '$root/tags/:id',
+      h.deleteTag,
+      prepare: h.checkConfirm,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$root/items/:key/tags', h.itemTags),
-    CtlRoute.post('$root/items/:key/tags', h.tagItem),
-    CtlRoute.delete('$root/items/:key/tags', h.untagItem),
+    CtlRoute.post(
+      '$root/items/:key/tags',
+      h.tagItem,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/items/:key/tags',
+      h.untagItem,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$root/items/:key/bookmarks', h.listBookmarks),
-    CtlRoute.post('$root/items/:key/bookmarks', h.addBookmark),
-    CtlRoute.delete('$root/bookmarks/:id', h.removeBookmark),
+    CtlRoute.post(
+      '$root/items/:key/bookmarks',
+      h.addBookmark,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/bookmarks/:id',
+      h.removeBookmark,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$root/favorites', h.listFavorites),
-    CtlRoute.delete('$root/favorites/:id', h.removeFavorite),
-    CtlRoute.post('$root/favorites/clear', h.clearFavorites),
+    CtlRoute.delete(
+      '$root/favorites/:id',
+      h.removeFavorite,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$root/favorites/clear',
+      h.clearFavorites,
+      prepare: h.checkConfirm,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.post('$root/favorites/export', h.exportFavorites),
-    CtlRoute.put('$root/items/:key/title', h.renameItem),
-    CtlRoute.put('$root/items/:key/cover', h.itemCover),
-    CtlRoute.put('$root/items/:key/completed', h.setCompleted),
-    CtlRoute.post('$root/items/:key/reset', h.resetProgress),
-    CtlRoute.post('$root/sources', h.addSource),
-    CtlRoute.put('$root/sources/:id', h.renameSource),
-    CtlRoute.delete('$root/sources/:id', h.removeSource),
+    CtlRoute.put(
+      '$root/items/:key/title',
+      h.renameItem,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '$root/items/:key/cover',
+      h.itemCover,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '$root/items/:key/completed',
+      h.setCompleted,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$root/items/:key/reset',
+      h.resetProgress,
+      prepare: h.checkConfirm,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$root/sources',
+      h.addSource,
+      availabilityFor: allCallGates(<CtlCallAvailability>[
+        gates.writes,
+        // 路径 / 种类写错先回 400 / 404，再看这种库的模块。
+        gates.moduleOf(
+          (CtlCall call) => h.sourceKindOf(call).ctl.module,
+          (CtlCall call, ModuleId _) =>
+              '「${h.sourceKindOf(call).ctl.wireName}」所属模块已在设置里关闭',
+        ),
+      ]),
+    ),
+    CtlRoute.put(
+      '$root/sources/:id',
+      h.renameSource,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$root/sources/:id',
+      h.removeSource,
+      prepare: h.checkConfirm,
+      availabilityFor: gates.writes,
+    ),
   ];
 }
 
@@ -122,12 +225,14 @@ class _LibraryManageHandlers {
     finishTracking: _app.libraryFinishTracking,
   );
 
-  void _requireConfirm(CtlCall call) {
+  /// 路由的 `prepare`：没带 confirm 先回 400，再看门。
+  CtlCall checkConfirm(CtlCall call) {
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest(
         '这一步不可撤销，需要 confirm: true（CLI 用 --yes）',
       );
     }
+    return call;
   }
 
   LibraryCtlKey _parseKeyText(String raw) {
@@ -199,7 +304,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> deleteCollection(CtlCall call) async {
-    _requireConfirm(call);
     final Map<String, Object?> deleted = await _shelf.deleteCollection(
       _intParam(call, 'id'),
     );
@@ -312,7 +416,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> deleteTag(CtlCall call) async {
-    _requireConfirm(call);
     final Map<String, Object?> deleted = await _shelf.deleteTag(
       _intParam(call, 'id'),
     );
@@ -384,7 +487,6 @@ class _LibraryManageHandlers {
   }
 
   Future<Object?> clearFavorites(CtlCall call) async {
-    _requireConfirm(call);
     return _shelf.clearFavorites();
   }
 
@@ -612,7 +714,6 @@ class _LibraryManageHandlers {
   /// 库页「重置阅读状态 / 清除观看进度」：位置归零 + 取消读完，`stats` 决定学习
   /// 记录（keep 不动 / last 撤最近一次会话 / all 全部清除）。
   Future<Object?> resetProgress(CtlCall call) async {
-    _requireConfirm(call);
     final LibraryCtlKey key = _key(call);
     final StudyRecordResetScope? records = parseLibraryCtlResetScope(
       call.optString('stats'),
@@ -672,6 +773,20 @@ class _LibraryManageHandlers {
   /// 来源页「添加本地文件夹」同一函数（登记后立即扫描）。
   Future<Object?> addSource(CtlCall call) async {
     final String path = call.requireString('path');
+    final SourceLibraryKind kind = sourceKindOf(call).kind;
+    final AddLocalFolderResult result = await addLocalFolderAsSource(
+      db: _db,
+      transcribeAudiobook: _app.folderImportTranscribePort,
+      mediaKind: kind.dbValue,
+      path: path,
+    );
+    return _addedSourceJson(result, kind);
+  }
+
+  /// 「加来源」这次调用要加的库种类；路径 / 种类不对在这里报（路由上的模块门与处理器
+  /// 共用，所以参数错误先于模块门）。
+  ({SourceLibraryKind kind, LibraryCtlKind ctl}) sourceKindOf(CtlCall call) {
+    final String path = call.requireString('path');
     if (!File(path).isAbsolute) {
       throw CtlFailure.badRequest('路径必须是绝对路径：$path');
     }
@@ -697,15 +812,13 @@ class _LibraryManageHandlers {
         '命令行暂不支持游戏来源，请在 app 的游戏库「导入」页添加',
       ),
     };
-    if (!_app.moduleVisibility.isEnabled(ctlKind.module)) {
-      throw CtlFailure.rejected('「${ctlKind.wireName}」所属模块已在设置里关闭');
-    }
-    final AddLocalFolderResult result = await addLocalFolderAsSource(
-      db: _db,
-      transcribeAudiobook: _app.folderImportTranscribePort,
-      mediaKind: kind.dbValue,
-      path: path,
-    );
+    return (kind: kind, ctl: ctlKind);
+  }
+
+  Map<String, Object?> _addedSourceJson(
+    AddLocalFolderResult result,
+    SourceLibraryKind kind,
+  ) {
     _refreshShelf();
     return <String, Object?>{
       'added': result.outcome == AddLocalFolderOutcome.added,
@@ -732,7 +845,6 @@ class _LibraryManageHandlers {
   /// 来源页「移除来源」同一函数：条目保留（source_id 归空）；视频下载订阅 / 未整理
   /// 任务迁到 `migrateTo` 指定的视频来源，没给就停用（与移除对话框不选迁移一致）。
   Future<Object?> removeSource(CtlCall call) async {
-    _requireConfirm(call);
     final int id = _intParam(call, 'id');
     final MediaSourceRow row = await _requireSource(id);
     final int? migrateTo = call.optInt('migrateTo');

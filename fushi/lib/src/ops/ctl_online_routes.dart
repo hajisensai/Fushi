@@ -80,91 +80,259 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 /// 按钮背后的那个现成方法，门控与 UI 同一判据（合规门 + 平台宿主门）。
 List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   final _OnlineCtl ctl = _OnlineCtl(context);
+  final OpGates gates = context.gates;
+  // 扩展 / 源的路由按 `kind` 服务三个生态：清单上任一生态可用就列出来；这次调用点名
+  // 的那个生态有没有（合规门 + 本平台的扩展宿主）由 kindGate 判。
+  final OpGate anyOnline = gates.anyStoreAllows(<StoreRestrictedCapability>[
+    StoreRestrictedCapability.onlineMangaSource,
+    StoreRestrictedCapability.onlineVideoSource,
+    StoreRestrictedCapability.onlineNovelSource,
+  ]);
+  OpAvailability kindGate(CtlCall call) => _onlineKindAvailability(
+    gates,
+    OnlineCtlKind.parse(call.optString('kind')),
+  );
+  final OpGate mangaStore = gates.storeAllows(
+    StoreRestrictedCapability.onlineMangaSource,
+    '本平台构建不提供在线漫画源（商店合规）',
+    true,
+  );
+  final OpGate novelStore = gates.storeAllows(
+    StoreRestrictedCapability.onlineNovelSource,
+  );
+  final OpGate downloadsStore = gates.storeAllows(
+    StoreRestrictedCapability.downloads,
+    '本平台构建不提供下载中心（商店合规）',
+    true,
+  );
+  final OpGate discovery = gates.storeAllows(
+    StoreRestrictedCapability.externalDiscovery,
+    '本平台构建不提供发现源（商店合规）',
+    true,
+  );
   return <CtlRoute>[
     // ── 扩展仓库 / 扩展 ───────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/extensions/repos', ctl.listRepos),
-    CtlRoute.post('/api/admin/extensions/repos', ctl.addRepo),
-    CtlRoute.delete('/api/admin/extensions/repos', ctl.removeRepo),
-    CtlRoute.post('/api/admin/extensions/repos/sync', ctl.syncRepos),
-    CtlRoute.get('/api/admin/extensions', ctl.listExtensions),
-    CtlRoute.post('/api/admin/extensions/install', ctl.installExtension),
-    CtlRoute.post('/api/admin/extensions/update', ctl.updateExtensions),
-    CtlRoute.delete('/api/admin/extensions/:id', ctl.removeExtension),
-    CtlRoute.post('/api/admin/extensions/:id/enabled', ctl.setExtensionEnabled),
+    CtlRoute.get(
+      '/api/admin/extensions/repos',
+      ctl.listRepos,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/extensions/repos',
+      ctl.addRepo,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.delete(
+      '/api/admin/extensions/repos',
+      ctl.removeRepo,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/extensions/repos/sync',
+      ctl.syncRepos,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.get(
+      '/api/admin/extensions',
+      ctl.listExtensions,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/extensions/install',
+      ctl.installExtension,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/extensions/update',
+      ctl.updateExtensions,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.delete(
+      '/api/admin/extensions/:id',
+      ctl.removeExtension,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/extensions/:id/enabled',
+      ctl.setExtensionEnabled,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
     // ── 在线源 ────────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/sources', ctl.listSources),
-    CtlRoute.get('/api/admin/sources/:sourceId/search', ctl.searchSource),
-    CtlRoute.get('/api/admin/sources/:sourceId/work', ctl.getWork),
-    CtlRoute.post('/api/admin/sources/:sourceId/library', ctl.addWork),
-    CtlRoute.post('/api/admin/sources/:sourceId/downloads', ctl.downloadWork),
-    CtlRoute.get('/api/admin/online/tasks', ctl.listTasks),
-    CtlRoute.get('/api/admin/online/tasks/:id', ctl.getTask),
-    CtlRoute.post('/api/admin/online/tasks/:id/cancel', ctl.cancelTask),
+    CtlRoute.get(
+      '/api/admin/sources',
+      ctl.listSources,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.get(
+      '/api/admin/sources/:sourceId/search',
+      ctl.searchSource,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.get(
+      '/api/admin/sources/:sourceId/work',
+      ctl.getWork,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/sources/:sourceId/library',
+      ctl.addWork,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/sources/:sourceId/downloads',
+      ctl.downloadWork,
+      availability: anyOnline,
+      // 视频源的剧集下载走下载中心，多一道合规门。
+      availabilityFor: (CtlCall call) {
+        final OpAvailability kind = kindGate(call);
+        return kind.isAvailable &&
+                OnlineCtlKind.parse(call.optString('kind')) ==
+                    OnlineCtlKind.anime
+            ? downloadsStore()
+            : kind;
+      },
+    ),
+    CtlRoute.get(
+      '/api/admin/online/tasks',
+      ctl.listTasks,
+      availability: novelStore,
+    ),
+    CtlRoute.get(
+      '/api/admin/online/tasks/:id',
+      ctl.getTask,
+      availability: novelStore,
+    ),
+    CtlRoute.post(
+      '/api/admin/online/tasks/:id/cancel',
+      ctl.cancelTask,
+      availability: novelStore,
+    ),
     // ── 在线源下载任务：漫画章节队列 / 视频源剧集 ──────────────────────────
-    CtlRoute.get('/api/admin/online/manga-downloads', ctl.listMangaDownloads),
+    CtlRoute.get(
+      '/api/admin/online/manga-downloads',
+      ctl.listMangaDownloads,
+      availability: mangaStore,
+    ),
     CtlRoute.delete(
       '/api/admin/online/manga-downloads',
       ctl.clearMangaDownloads,
+      availability: mangaStore,
     ),
     CtlRoute.post(
       '/api/admin/online/manga-downloads/:id/cancel',
       ctl.cancelMangaDownload,
+      availability: mangaStore,
     ),
     CtlRoute.post(
       '/api/admin/online/manga-downloads/:id/retry',
       ctl.retryMangaDownload,
+      availability: mangaStore,
     ),
     CtlRoute.post(
       '/api/admin/online/manga-downloads/:id/pause',
       ctl.pauseMangaDownload,
+      availability: mangaStore,
     ),
     CtlRoute.post(
       '/api/admin/online/manga-downloads/:id/resume',
       ctl.resumeMangaDownload,
+      availability: mangaStore,
     ),
     CtlRoute.delete(
       '/api/admin/online/manga-downloads/:id',
       ctl.removeMangaDownload,
+      availability: mangaStore,
     ),
     CtlRoute.get(
       '/api/admin/online/episode-downloads',
       ctl.listEpisodeDownloads,
+      availability: downloadsStore,
     ),
     CtlRoute.get(
       '/api/admin/online/episode-downloads/:id',
       ctl.getEpisodeDownload,
+      availability: downloadsStore,
     ),
     CtlRoute.post(
       '/api/admin/online/episode-downloads/:id/pause',
       ctl.pauseEpisodeDownload,
+      availability: downloadsStore,
     ),
     CtlRoute.post(
       '/api/admin/online/episode-downloads/:id/resume',
       ctl.resumeEpisodeDownload,
+      availability: downloadsStore,
     ),
     CtlRoute.delete(
       '/api/admin/online/episode-downloads/:id',
       ctl.removeEpisodeDownload,
+      availability: downloadsStore,
     ),
     CtlRoute.post(
       '/api/admin/sources/:sourceId/settings',
       ctl.setSourceSettings,
+      availability: anyOnline,
+      availabilityFor: kindGate,
     ),
     CtlRoute.get(
       '/api/admin/sources/:sourceId/preferences',
       ctl.listPreferences,
+      availability: anyOnline,
+      availabilityFor: kindGate,
     ),
     CtlRoute.post(
       '/api/admin/sources/:sourceId/preferences',
       ctl.setPreference,
+      availability: anyOnline,
+      availabilityFor: kindGate,
     ),
-    CtlRoute.delete('/api/admin/sources/:sourceId/data', ctl.clearSourceData),
-    CtlRoute.get('/api/admin/sources/:sourceId/filters', ctl.listFilters),
-    CtlRoute.post('/api/admin/sources/:sourceId/browse', ctl.browseSource),
+    CtlRoute.delete(
+      '/api/admin/sources/:sourceId/data',
+      ctl.clearSourceData,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.get(
+      '/api/admin/sources/:sourceId/filters',
+      ctl.listFilters,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.post(
+      '/api/admin/sources/:sourceId/browse',
+      ctl.browseSource,
+      availability: anyOnline,
+      availabilityFor: kindGate,
+    ),
     // ── 发现 ──────────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/discovery/sources', ctl.listDiscoverySources),
-    CtlRoute.get('/api/admin/discovery/search', ctl.searchDiscovery),
-    CtlRoute.post('/api/admin/discovery/acquire', ctl.acquireDiscovery),
+    CtlRoute.get(
+      '/api/admin/discovery/sources',
+      ctl.listDiscoverySources,
+      availability: discovery,
+    ),
+    CtlRoute.get(
+      '/api/admin/discovery/search',
+      ctl.searchDiscovery,
+      availability: discovery,
+    ),
+    CtlRoute.post(
+      '/api/admin/discovery/acquire',
+      ctl.acquireDiscovery,
+      availability: allGates(<OpGate>[discovery, downloadsStore]),
+    ),
     // ── 播放遥控 ──────────────────────────────────────────────────────────
     CtlRoute.get('/api/admin/playback', ctl.playbackStatus),
     CtlRoute.post('/api/admin/playback/control', ctl.playbackControl),
@@ -192,38 +360,8 @@ class _OnlineCtl {
 
   // ── 门控与 manager ──────────────────────────────────────────────────────
 
-  /// 与 UI 同一判据：合规门（[StoreRestrictedCapability]）+ 宿主平台门。
-  void _requireKind(OnlineCtlKind kind) {
-    switch (kind) {
-      case OnlineCtlKind.manga:
-        if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线漫画源（商店合规）');
-        }
-        if (!MihonRuntimeFactory.isSupported) {
-          throw const CtlFailure.unsupported('本平台没有 Mihon 扩展宿主');
-        }
-      case OnlineCtlKind.anime:
-        if (!StoreRestrictedCapability.onlineVideoSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线视频源（商店合规）');
-        }
-        if (!isVideoOnlineSourcesAvailable) {
-          throw const CtlFailure.unsupported('本平台没有 Aniyomi 扩展宿主');
-        }
-      case OnlineCtlKind.novel:
-        if (!StoreRestrictedCapability.onlineNovelSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线小说源（商店合规）');
-        }
-        if (!isNovelOnlineSourcesAvailable) {
-          throw const CtlFailure.unsupported('本平台没有 LNReader 插件运行时');
-        }
-    }
-  }
-
-  OnlineCtlKind _kind(CtlCall call) {
-    final OnlineCtlKind kind = OnlineCtlKind.parse(call.optString('kind'));
-    _requireKind(kind);
-    return kind;
-  }
+  OnlineCtlKind _kind(CtlCall call) =>
+      OnlineCtlKind.parse(call.optString('kind'));
 
   /// 取 Mihon manager 并等初始化（与扩展页 `unawaited(manager.initialise())` 同一入口）。
   ///
@@ -1148,9 +1286,6 @@ class _OnlineCtl {
           'lockedSkipped': picked.length - pending.length,
         };
       case OnlineCtlKind.anime:
-        if (!StoreRestrictedCapability.downloads.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供下载中心（商店合规）');
-        }
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
         final AnimeSourceVideoClient client = await _fetchAnime(
@@ -1243,12 +1378,6 @@ class _OnlineCtl {
 
   // ── 漫画章节下载队列（下载页「漫画」分区，MangaDownloadService）──────────
 
-  void _requireMangaDownloads() {
-    if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供在线漫画源（商店合规）');
-    }
-  }
-
   Future<MangaDownloadJobRow> _requireMangaJob(String id) async {
     final MangaDownloadJobRow? row = await appModel.database
         .getMangaDownloadJob(id);
@@ -1257,7 +1386,6 @@ class _OnlineCtl {
   }
 
   Future<Object?> listMangaDownloads(CtlCall call) async {
-    _requireMangaDownloads();
     final Set<String> statuses = call.stringList('status').toSet();
     final String? book = call.optString('book');
     final List<MangaDownloadJobRow> rows = await appModel.mangaDownloadService
@@ -1273,7 +1401,6 @@ class _OnlineCtl {
   /// 下载页漫画任务行「取消」：排队 / 暂停的直接改状态，正在下的中止；半成品
   /// 目录都删。
   Future<Object?> cancelMangaDownload(CtlCall call) async {
-    _requireMangaDownloads();
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
     if (!isMangaDownloadJobUnfinished(row.status)) {
@@ -1285,7 +1412,6 @@ class _OnlineCtl {
 
   /// 下载页漫画任务行「暂停」：只对排队 / 下载中成立；已落地的页留着续跑。
   Future<Object?> pauseMangaDownload(CtlCall call) async {
-    _requireMangaDownloads();
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
     if (!isMangaDownloadJobInFlight(row.status)) {
@@ -1297,7 +1423,6 @@ class _OnlineCtl {
 
   /// 下载页漫画任务行「恢复」：只对暂停的任务成立，排回原位置续跑。
   Future<Object?> resumeMangaDownload(CtlCall call) async {
-    _requireMangaDownloads();
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
     if (row.status != MangaDownloadJobStatus.paused) {
@@ -1309,7 +1434,6 @@ class _OnlineCtl {
 
   /// 下载页漫画任务行「重试」：只对 failed / cancelled 成立。
   Future<Object?> retryMangaDownload(CtlCall call) async {
-    _requireMangaDownloads();
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
     if (row.status != MangaDownloadJobStatus.failed &&
@@ -1322,7 +1446,6 @@ class _OnlineCtl {
 
   /// 删任务行（正在下的先取消）；不删已下载的章节内容。
   Future<Object?> removeMangaDownload(CtlCall call) async {
-    _requireMangaDownloads();
     final String id = call.params['id']!;
     _requireConfirm(call, '删除漫画下载任务');
     await _requireMangaJob(id);
@@ -1332,7 +1455,6 @@ class _OnlineCtl {
 
   /// 下载页「清除已完成」：删掉 done / failed / cancelled 的任务行。
   Future<Object?> clearMangaDownloads(CtlCall call) async {
-    _requireMangaDownloads();
     if (call.optBool('finished') != true) {
       throw const CtlFailure.badRequest('只支持清除已结束的任务（finished=true）');
     }
@@ -1343,12 +1465,8 @@ class _OnlineCtl {
 
   // ── 视频源剧集下载（下载页「扩展源」分区，InterconnectDownloadManager）────
 
-  InterconnectDownloadManager _episodeManager() {
-    if (!StoreRestrictedCapability.downloads.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供下载中心（商店合规）');
-    }
-    return context.ref.read(interconnectDownloadManagerProvider);
-  }
+  InterconnectDownloadManager _episodeManager() =>
+      context.ref.read(interconnectDownloadManagerProvider);
 
   Map<String, Object?> _episodeJson(
     InterconnectDownloadManager manager,
@@ -1806,12 +1924,6 @@ class _OnlineCtl {
 
   // ── 发现 ────────────────────────────────────────────────────────────────
 
-  void _requireDiscovery() {
-    if (!StoreRestrictedCapability.externalDiscovery.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供发现源（商店合规）');
-    }
-  }
-
   static DiscoveryMediaKind _discoveryKind(String? raw) {
     switch ((raw ?? 'novel').trim().toLowerCase()) {
       case 'book' || 'books' || 'novel':
@@ -1833,7 +1945,6 @@ class _OnlineCtl {
   }
 
   Future<Object?> listDiscoverySources(CtlCall call) async {
-    _requireDiscovery();
     final String? domain = call.optString('domain');
     final MediaDiscoveryService service = appModel.mediaDiscoveryService;
     final Set<String> disabled = appModel.discoveryDisabledSourceIds;
@@ -1858,7 +1969,6 @@ class _OnlineCtl {
   }
 
   Future<Object?> searchDiscovery(CtlCall call) async {
-    _requireDiscovery();
     final DiscoveryMediaKind kind = _discoveryKind(call.optString('domain'));
     final String query = call.requireString('q');
     final String? sourceId = call.optString('source');
@@ -1908,10 +2018,6 @@ class _OnlineCtl {
   /// 直链 → 下载中心 → 自动入库）。它可能弹出 app 内确认（如 torrent 选目标），所以
   /// 先把主窗口带到前台。
   Future<Object?> acquireDiscovery(CtlCall call) async {
-    _requireDiscovery();
-    if (!StoreRestrictedCapability.downloads.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供下载中心（商店合规）');
-    }
     final String id = call.requireString('id');
     final DiscoveryResourceItem? item = _discoveryResults[id];
     if (item == null) {
@@ -2220,4 +2326,40 @@ CtlOnlineTask startCtlNovelDownloadTask({
     }
   }());
   return task;
+}
+
+/// 这次调用点名的在线生态此刻有没有：与界面同一判据——合规门
+/// （[StoreRestrictedCapability]，HTTP 直连面 422）+ 本平台的扩展宿主（501）。
+OpAvailability _onlineKindAvailability(OpGates gates, OnlineCtlKind kind) {
+  final (
+    StoreRestrictedCapability capability,
+    String restricted,
+    bool hosted,
+    String unhosted,
+  ) = switch (kind) {
+    OnlineCtlKind.manga => (
+      StoreRestrictedCapability.onlineMangaSource,
+      '本平台构建不提供在线漫画源（商店合规）',
+      MihonRuntimeFactory.isSupported,
+      '本平台没有 Mihon 扩展宿主',
+    ),
+    OnlineCtlKind.anime => (
+      StoreRestrictedCapability.onlineVideoSource,
+      '本平台构建不提供在线视频源（商店合规）',
+      isVideoOnlineSourcesAvailable,
+      '本平台没有 Aniyomi 扩展宿主',
+    ),
+    OnlineCtlKind.novel => (
+      StoreRestrictedCapability.onlineNovelSource,
+      '本平台构建不提供在线小说源（商店合规）',
+      isNovelOnlineSourcesAvailable,
+      '本平台没有 LNReader 插件运行时',
+    ),
+  };
+  final OpAvailability store = gates.storeAllows(
+    capability,
+    restricted,
+    true,
+  )();
+  return store.isAvailable ? gates.supportedNow(hosted, unhosted) : store;
 }

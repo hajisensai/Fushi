@@ -13,7 +13,6 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/mining/video_mine_queue.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -30,33 +29,85 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// 暂存制卡队列（看完再制卡）是库里的数据，不要求视频页开着。
 List<CtlRoute> buildVideoPlayerCtlRoutes(OpContext context) {
   final _VideoPlayerCtl ctl = _VideoPlayerCtl(context);
+  final OpGate video = context.gates.video;
   return <CtlRoute>[
-    CtlRoute.get('/api/admin/video/player', ctl.status),
-    CtlRoute.post('/api/admin/video/player/volume', ctl.volume),
-    CtlRoute.get('/api/admin/video/player/audio-tracks', ctl.audioTracks),
-    CtlRoute.post('/api/admin/video/player/audio-track', ctl.selectAudioTrack),
-    CtlRoute.get('/api/admin/video/player/subtitles', ctl.subtitles),
-    CtlRoute.post('/api/admin/video/player/subtitle', ctl.selectSubtitle),
+    CtlRoute.get('/api/admin/video/player', ctl.status, availability: video),
+    CtlRoute.post(
+      '/api/admin/video/player/volume',
+      ctl.volume,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '/api/admin/video/player/audio-tracks',
+      ctl.audioTracks,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/player/audio-track',
+      ctl.selectAudioTrack,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '/api/admin/video/player/subtitles',
+      ctl.subtitles,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/player/subtitle',
+      ctl.selectSubtitle,
+      availability: video,
+    ),
     CtlRoute.post(
       '/api/admin/video/player/subtitle/import',
       ctl.importSubtitle,
+      availability: video,
     ),
-    CtlRoute.post('/api/admin/video/player/subtitle/ocr', ctl.subtitleOcr),
+    CtlRoute.post(
+      '/api/admin/video/player/subtitle/ocr',
+      ctl.subtitleOcr,
+      availability: video,
+    ),
     CtlRoute.post(
       '/api/admin/video/player/subtitle/transcribe',
       ctl.transcribe,
+      availability: video,
     ),
-    CtlRoute.post('/api/admin/video/player/subtitle/align', ctl.align),
-    CtlRoute.post('/api/admin/video/player/clip', ctl.clip),
-    CtlRoute.post('/api/admin/video/player/mine', ctl.mine),
-    CtlRoute.get('/api/admin/video/jobs', ctl.listJobs),
-    CtlRoute.get('/api/admin/video/jobs/:id', ctl.getJob),
-    CtlRoute.post('/api/admin/video/jobs/:id/cancel', ctl.cancelJob),
-    CtlRoute.get('/api/admin/video/mine-queue', ctl.mineQueue),
-    CtlRoute.post('/api/admin/video/mine-queue/commit', ctl.commitMineQueue),
+    CtlRoute.post(
+      '/api/admin/video/player/subtitle/align',
+      ctl.align,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/player/clip',
+      ctl.clip,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/player/mine',
+      ctl.mine,
+      availability: video,
+    ),
+    CtlRoute.get('/api/admin/video/jobs', ctl.listJobs, availability: video),
+    CtlRoute.get('/api/admin/video/jobs/:id', ctl.getJob, availability: video),
+    CtlRoute.post(
+      '/api/admin/video/jobs/:id/cancel',
+      ctl.cancelJob,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '/api/admin/video/mine-queue',
+      ctl.mineQueue,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/mine-queue/commit',
+      ctl.commitMineQueue,
+      availability: video,
+    ),
     CtlRoute.post(
       '/api/admin/video/mine-queue/:id/discard',
       ctl.discardMineQueue,
+      availability: video,
     ),
   ];
 }
@@ -68,15 +119,8 @@ class _VideoPlayerCtl {
 
   AppModel get appModel => context.appModel;
 
-  void _requireVideoModule() {
-    if (!appModel.moduleVisibility.isEnabled(ModuleId.video)) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
-
   /// 栈顶视频页的扩展遥控面；没有视频页 / 还在加载都是 409。
   VideoPlayerRemoteControl _control() {
-    _requireVideoModule();
     final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
     if (remote == null) throw const CtlFailure.conflict('没有打开的视频播放页');
     if (remote is! VideoPlayerRemoteControl) {
@@ -125,7 +169,6 @@ class _VideoPlayerCtl {
 
   /// `video player`：当前视频页的播放状态（含音量、音轨、主副字幕源）。
   Future<Object?> status(CtlCall call) async {
-    _requireVideoModule();
     final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
     if (remote == null) return <String, Object?>{'active': false};
     return ctlVideoPlayerStatusJson(remote.snapshot());

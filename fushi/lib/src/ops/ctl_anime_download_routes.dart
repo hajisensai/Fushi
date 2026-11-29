@@ -16,7 +16,9 @@ List<FushiOp> buildAnimeDownloadOps(OpDescribeKit kit) =>
       () => StoreRestrictedCapability.downloads.isAvailable
           ? kit.context.appModel.animeDownloadService
           : null,
-      availability: kit.whenStoreAllows(StoreRestrictedCapability.downloads),
+      availability: kit.context.gates.storeAllows(
+        StoreRestrictedCapability.downloads,
+      ),
     );
 
 /// 操作本体：服务按回调注入；null = 不可用（合规门 / 还没初始化）。

@@ -50,8 +50,7 @@ List<CtlRoute> buildMusicImportCtlRoutes(
 ) => buildMusicImportCtlRoutesFor(
   MusicImportCtlDeps(
     database: () => context.appModel.database,
-    musicEnabled: () =>
-        context.appModel.moduleVisibility.isEnabled(ModuleId.music),
+    gates: context.gates,
     intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
         MusicAudioIntake(db).importMusicFiles(paths),
     discService: (FushiDatabase db) => MusicDiscImportService(db),
@@ -143,7 +142,7 @@ class MusicCtlAudioCd {
 class MusicImportCtlDeps {
   const MusicImportCtlDeps({
     required this.database,
-    required this.musicEnabled,
+    required this.gates,
     required this.intakeAudioFiles,
     required this.discService,
     required this.discCandidates,
@@ -155,7 +154,7 @@ class MusicImportCtlDeps {
   });
 
   final FushiDatabase Function() database;
-  final bool Function() musicEnabled;
+  final OpGates gates;
   final Future<MusicAudioIntakeResult> Function(
     FushiDatabase db,
     List<String> paths,
@@ -253,11 +252,18 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   final MusicAudioCdJobs cdJobs = audioCdJobs ?? MusicAudioCdJobs.instance;
   int now() => (deps.clock ?? () => DateTime.now().millisecondsSinceEpoch)();
 
-  void requireMusic() {
-    if (!deps.musicEnabled()) {
-      throw const CtlFailure.rejected('音乐模块已在设置里关闭（music）');
-    }
-  }
+  final OpGates gates = deps.gates;
+  final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
+  final OpGate plugins = allGates(<OpGate>[
+    music,
+    gates.listingOnly(
+      gates.when(
+        () => isMusicPluginSourcesAvailable,
+        'plugins_unavailable',
+        'this device cannot run music plugins',
+      ),
+    ),
+  ]);
 
   String absolutePath(CtlCall call, String name) {
     final String raw = call.requireString(name).trim();
@@ -268,7 +274,6 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   }
 
   MusicPluginManager requirePlugins() {
-    requireMusic();
     final MusicPluginManager? manager = deps.plugins();
     if (manager == null) {
       throw const CtlFailure.unsupported('本机不能运行音乐插件（插件管理不可用）');
@@ -320,35 +325,38 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
 
   return <CtlRoute>[
     // ── 导入音频文件 ───────────────────────────────────────────────────
-    CtlRoute.post('$kMusicCtlRoot/import', (CtlCall call) async {
-      requireMusic();
-      final List<String> paths = call.stringList('paths');
-      if (paths.isEmpty) {
-        throw const CtlFailure.badRequest('paths 至少给一个音频 / MV 文件的绝对路径');
-      }
-      for (final String path in paths) {
-        if (!p.isAbsolute(path)) {
-          throw CtlFailure.badRequest('paths 里必须是绝对路径：$path');
+    CtlRoute.post(
+      '$kMusicCtlRoot/import',
+      (CtlCall call) async {
+        final List<String> paths = call.stringList('paths');
+        if (paths.isEmpty) {
+          throw const CtlFailure.badRequest('paths 至少给一个音频 / MV 文件的绝对路径');
         }
-      }
-      final FushiDatabase db = deps.database();
-      final MusicAudioIntakeResult result = await deps.intakeAudioFiles(
-        db,
-        <String>[for (final String path in paths) p.normalize(path)],
-      );
-      return <String, Object?>{
-        if (result.errors.isNotEmpty) 'ok': false,
-        'imported': result.importedFiles,
-        'rescannedSources': result.rescannedSourceIds,
-        'skipped': result.skippedPaths,
-        'errors': result.errors,
-        'tracks': (await db.listMusicTracks()).length,
-      };
-    }),
+        for (final String path in paths) {
+          if (!p.isAbsolute(path)) {
+            throw CtlFailure.badRequest('paths 里必须是绝对路径：$path');
+          }
+        }
+        final FushiDatabase db = deps.database();
+        final MusicAudioIntakeResult result = await deps.intakeAudioFiles(
+          db,
+          <String>[for (final String path in paths) p.normalize(path)],
+        );
+        return <String, Object?>{
+          if (result.errors.isNotEmpty) 'ok': false,
+          'imported': result.importedFiles,
+          'rescannedSources': result.rescannedSourceIds,
+          'skipped': result.skippedPaths,
+          'errors': result.errors,
+          'tracks': (await db.listMusicTracks()).length,
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
 
     // ── 光盘 ───────────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/discs', (CtlCall call) async {
-      requireMusic();
       final FushiDatabase db = deps.database();
       final Map<String, MusicAlbumRow> albumByDisc = <String, MusicAlbumRow>{
         for (final MusicAlbumRow a in await db.listMusicAlbums())
@@ -360,68 +368,71 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
             _discJson(d, albumByDisc[d.discUid]),
         ],
       };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/discs', (CtlCall call) async {
-      requireMusic();
-      final String path = absolutePath(call, 'path');
-      if (!FileSystemEntity.isDirectorySync(path) &&
-          !FileSystemEntity.isFileSync(path)) {
-        throw CtlFailure.notFound('路径不存在：$path');
-      }
-      final List<String> discs = await deps.discCandidates(path);
-      if (discs.isEmpty) {
-        throw CtlFailure.rejected('$path 里认不出 DVD / 蓝光盘或 .iso 镜像');
-      }
-      final FushiDatabase db = deps.database();
-      final Set<String> before = <String>{
-        for (final MusicDiscSourceRow d in await db.listMusicDiscSources())
-          d.discUid,
-      };
-      final MusicDiscRegisterReport report = await registerMusicDiscs(
-        deps.discService(db),
-        discs,
-      );
-      final List<MusicDiscSourceRow> after = await db.listMusicDiscSources();
-      return <String, Object?>{
-        if (report.albumUids.isEmpty) 'ok': false,
-        'albums': report.albumUids,
-        // 这次新登记的盘（之前已在曲库里的只刷新路径，不算新增；撤销只移除这些）。
-        'added': <String>[
-          for (final MusicDiscSourceRow d in after)
-            if (!before.contains(d.discUid)) d.discUid,
-        ],
-        'failed': <Object?>[
-          for (final MapEntry<String, Exception> f in report.failures.entries)
-            <String, Object?>{
-              'path': f.key,
-              'error': f.value is MusicDiscUnreadableException
-                  ? 'unreadable'
-                  : '${f.value}',
-            },
-        ],
-      };
-    }),
-    CtlRoute.delete('$kMusicCtlRoot/discs/:uid', (CtlCall call) async {
-      if (call.optBool('confirm') != true) {
-        throw const CtlFailure.badRequest(
-          '从曲库移除光盘需要 confirm: true（CLI 用 --yes）',
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/discs',
+      (CtlCall call) async {
+        final String path = absolutePath(call, 'path');
+        if (!FileSystemEntity.isDirectorySync(path) &&
+            !FileSystemEntity.isFileSync(path)) {
+          throw CtlFailure.notFound('路径不存在：$path');
+        }
+        final List<String> discs = await deps.discCandidates(path);
+        if (discs.isEmpty) {
+          throw CtlFailure.rejected('$path 里认不出 DVD / 蓝光盘或 .iso 镜像');
+        }
+        final FushiDatabase db = deps.database();
+        final Set<String> before = <String>{
+          for (final MusicDiscSourceRow d in await db.listMusicDiscSources())
+            d.discUid,
+        };
+        final MusicDiscRegisterReport report = await registerMusicDiscs(
+          deps.discService(db),
+          discs,
         );
-      }
-      requireMusic();
-      final MusicDiscSourceRow disc = await requireDisc(call);
-      // 专辑详情「从曲库移除」同一方法：盘上的文件不动，曲目软删。
-      await deps.database().removeMusicDisc(
-        discUid: disc.discUid,
-        deletedAt: now(),
-      );
-      return <String, Object?>{
-        'deleted': true,
-        'uid': disc.discUid,
-        'path': disc.path,
-      };
-    }),
+        final List<MusicDiscSourceRow> after = await db.listMusicDiscSources();
+        return <String, Object?>{
+          if (report.albumUids.isEmpty) 'ok': false,
+          'albums': report.albumUids,
+          // 这次新登记的盘（之前已在曲库里的只刷新路径，不算新增；撤销只移除这些）。
+          'added': <String>[
+            for (final MusicDiscSourceRow d in after)
+              if (!before.contains(d.discUid)) d.discUid,
+          ],
+          'failed': <Object?>[
+            for (final MapEntry<String, Exception> f in report.failures.entries)
+              <String, Object?>{
+                'path': f.key,
+                'error': f.value is MusicDiscUnreadableException
+                    ? 'unreadable'
+                    : '${f.value}',
+              },
+          ],
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$kMusicCtlRoot/discs/:uid',
+      prepare: requireConfirm('从曲库移除光盘需要 confirm: true（CLI 用 --yes）'),
+      (CtlCall call) async {
+        final MusicDiscSourceRow disc = await requireDisc(call);
+        // 专辑详情「从曲库移除」同一方法：盘上的文件不动，曲目软删。
+        await deps.database().removeMusicDisc(
+          discUid: disc.discUid,
+          deletedAt: now(),
+        );
+        return <String, Object?>{
+          'deleted': true,
+          'uid': disc.discUid,
+          'path': disc.path,
+        };
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get('$kMusicCtlRoot/discs/:uid/titles', (CtlCall call) async {
-      requireMusic();
       final MusicDiscSourceRow disc = await requireDisc(call);
       final MusicDiscInfo info = await readDisc(disc);
       final Set<int> imported = <int>{
@@ -446,73 +457,77 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
             },
         ],
       };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/discs/:uid/chapters', (CtlCall call) async {
-      requireMusic();
-      final MusicDiscSourceRow disc = await requireDisc(call);
-      final MusicDiscInfo info = await readDisc(disc);
-      final List<String> raw = call.stringList('titles');
-      final Set<int> chosen;
-      if (raw.isEmpty) {
-        // 界面默认勾选：上一轮导入过的 title，第一次导入勾正片。
-        final Set<int> previous = <int>{
-          for (final MusicDiscTrackRef r in decodeMusicDiscTitleMap(
-            disc.titleMapJson,
-          ))
-            r.titleNumber,
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/discs/:uid/chapters',
+      (CtlCall call) async {
+        final MusicDiscSourceRow disc = await requireDisc(call);
+        final MusicDiscInfo info = await readDisc(disc);
+        final List<String> raw = call.stringList('titles');
+        final Set<int> chosen;
+        if (raw.isEmpty) {
+          // 界面默认勾选：上一轮导入过的 title，第一次导入勾正片。
+          final Set<int> previous = <int>{
+            for (final MusicDiscTrackRef r in decodeMusicDiscTitleMap(
+              disc.titleMapJson,
+            ))
+              r.titleNumber,
+          };
+          chosen = previous.isNotEmpty
+              ? previous
+              : <int>{
+                  for (final MusicDiscTitle t in info.titles)
+                    if (t.isMainFeature) t.number,
+                };
+        } else {
+          chosen = <int>{
+            for (final String s in raw)
+              int.tryParse(s.trim()) ??
+                  (throw CtlFailure.badRequest('titles 里应是 title 号：$s')),
+          };
+        }
+        final Set<int> known = <int>{
+          for (final MusicDiscTitle t in info.titles) t.number,
         };
-        chosen = previous.isNotEmpty
-            ? previous
-            : <int>{
-                for (final MusicDiscTitle t in info.titles)
-                  if (t.isMainFeature) t.number,
-              };
-      } else {
-        chosen = <int>{
-          for (final String s in raw)
-            int.tryParse(s.trim()) ??
-                (throw CtlFailure.badRequest('titles 里应是 title 号：$s')),
+        final List<int> unknown = <int>[
+          for (final int n in chosen)
+            if (!known.contains(n)) n,
+        ];
+        if (unknown.isNotEmpty) {
+          throw CtlFailure.badRequest(
+            '盘上没有 title ${unknown.join('、')}（见 music disc-titles）',
+          );
+        }
+        if (chosen.isEmpty) {
+          throw const CtlFailure.badRequest('没有可导入的 title：用 titles 指定');
+        }
+        final bool multiple = chosen.length > 1;
+        final int count;
+        try {
+          count = await deps
+              .discService(deps.database())
+              .importChapters(
+                info,
+                titleNumbers: chosen,
+                chapterTitle: (MusicDiscTitle title, MusicDiscChapter c) =>
+                    musicDiscChapterDefaultTitle(
+                      title,
+                      c,
+                      multipleTitles: multiple,
+                    ),
+              );
+        } on MusicDiscNoChaptersException {
+          throw const CtlFailure.rejected('选中的 title 都认不出章节');
+        }
+        return <String, Object?>{
+          'uid': disc.discUid,
+          'titles': chosen.toList()..sort(),
+          'tracks': count,
         };
-      }
-      final Set<int> known = <int>{
-        for (final MusicDiscTitle t in info.titles) t.number,
-      };
-      final List<int> unknown = <int>[
-        for (final int n in chosen)
-          if (!known.contains(n)) n,
-      ];
-      if (unknown.isNotEmpty) {
-        throw CtlFailure.badRequest(
-          '盘上没有 title ${unknown.join('、')}（见 music disc-titles）',
-        );
-      }
-      if (chosen.isEmpty) {
-        throw const CtlFailure.badRequest('没有可导入的 title：用 titles 指定');
-      }
-      final bool multiple = chosen.length > 1;
-      final int count;
-      try {
-        count = await deps
-            .discService(deps.database())
-            .importChapters(
-              info,
-              titleNumbers: chosen,
-              chapterTitle: (MusicDiscTitle title, MusicDiscChapter c) =>
-                  musicDiscChapterDefaultTitle(
-                    title,
-                    c,
-                    multipleTitles: multiple,
-                  ),
-            );
-      } on MusicDiscNoChaptersException {
-        throw const CtlFailure.rejected('选中的 title 都认不出章节');
-      }
-      return <String, Object?>{
-        'uid': disc.discUid,
-        'titles': chosen.toList()..sort(),
-        'tracks': count,
-      };
-    }),
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
 
     // ── 插件 ───────────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/plugins', (CtlCall call) async {
@@ -530,7 +545,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
             },
         ],
       };
-    }),
+    }, availability: plugins),
     CtlRoute.post('$kMusicCtlRoot/plugins/inspect', (CtlCall call) async {
       final MusicPluginManager manager = requirePlugins();
       final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
@@ -539,71 +554,80 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         ..._packageJson(info),
         'signerChanged': await manager.signerChanged(info),
       };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/plugins/install', (CtlCall call) async {
-      requireMusic();
-      final MusicPluginManager manager = requirePlugins();
-      final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
-      final MusicPluginPackageInfo info = await inspect(manager, bytes);
-      if (call.optBool('confirm') != true) {
-        // 界面先弹清单 / 权限 / 签名再装；这里同样要用户看过（plugin-inspect）再确认。
-        throw CtlFailure(
-          409,
-          'confirm_required',
-          '安装「${info.manifest.name}」${info.manifest.version}'
-              '（权限：${info.manifest.permissions.join('、')}）会执行插件代码：'
-              '先用 plugin-inspect 看清单，确认后带 confirm=true 再装',
-        );
-      }
-      final String? digest = call.optString('digest');
-      if (digest != null && digest != info.digest) {
-        throw const CtlFailure.conflict('插件包在确认之后变了（摘要不符），重新 inspect 再装');
-      }
-      final MusicPluginPackageInfo installed;
-      try {
-        installed = await manager.install(bytes, info.digest);
-      } on MusicPluginException catch (e) {
-        throw CtlFailure.rejected('安装失败：${e.message}');
-      }
-      return <String, Object?>{'installed': true, ..._packageJson(installed)};
-    }),
-    CtlRoute.put('$kMusicCtlRoot/plugins/:id/enabled', (CtlCall call) async {
-      requireMusic();
-      final MusicPluginManager manager = requirePlugins();
-      final String id = call.params['id'] ?? '';
-      final bool? enabled = call.optBool('enabled');
-      if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
-      final InstalledMusicPlugin? plugin = await _installed(manager, id);
-      if (plugin == null) {
-        throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
-      }
-      await manager.setEnabled(id, enabled);
-      return <String, Object?>{
-        'id': id,
-        'enabled': enabled,
-        'previous': plugin.enabled,
-      };
-    }),
-    CtlRoute.delete('$kMusicCtlRoot/plugins/:id', (CtlCall call) async {
-      if (call.optBool('confirm') != true) {
-        throw const CtlFailure.badRequest('卸载插件需要 confirm: true（CLI 用 --yes）');
-      }
-      requireMusic();
-      final MusicPluginManager manager = requirePlugins();
-      final String id = call.params['id'] ?? '';
-      if (await _installed(manager, id) == null) {
-        throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
-      }
-      // 设置页「卸载」同一方法：删包、插件存储与加密凭据，并清「来源」页里的条目。
-      await uninstallMusicPlugin(manager, deps.prefs?.call(), id);
-      return <String, Object?>{'deleted': true, 'id': id};
-    }),
+    }, availability: plugins),
+    CtlRoute.post(
+      '$kMusicCtlRoot/plugins/install',
+      (CtlCall call) async {
+        final MusicPluginManager manager = requirePlugins();
+        final Uint8List bytes = await readPackage(absolutePath(call, 'path'));
+        final MusicPluginPackageInfo info = await inspect(manager, bytes);
+        if (call.optBool('confirm') != true) {
+          // 界面先弹清单 / 权限 / 签名再装；这里同样要用户看过（plugin-inspect）再确认。
+          throw CtlFailure(
+            409,
+            'confirm_required',
+            '安装「${info.manifest.name}」${info.manifest.version}'
+                '（权限：${info.manifest.permissions.join('、')}）会执行插件代码：'
+                '先用 plugin-inspect 看清单，确认后带 confirm=true 再装',
+          );
+        }
+        final String? digest = call.optString('digest');
+        if (digest != null && digest != info.digest) {
+          throw const CtlFailure.conflict('插件包在确认之后变了（摘要不符），重新 inspect 再装');
+        }
+        final MusicPluginPackageInfo installed;
+        try {
+          installed = await manager.install(bytes, info.digest);
+        } on MusicPluginException catch (e) {
+          throw CtlFailure.rejected('安装失败：${e.message}');
+        }
+        return <String, Object?>{'installed': true, ..._packageJson(installed)};
+      },
+      availability: plugins,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '$kMusicCtlRoot/plugins/:id/enabled',
+      (CtlCall call) async {
+        final MusicPluginManager manager = requirePlugins();
+        final String id = call.params['id'] ?? '';
+        final bool? enabled = call.optBool('enabled');
+        if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
+        final InstalledMusicPlugin? plugin = await _installed(manager, id);
+        if (plugin == null) {
+          throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
+        }
+        await manager.setEnabled(id, enabled);
+        return <String, Object?>{
+          'id': id,
+          'enabled': enabled,
+          'previous': plugin.enabled,
+        };
+      },
+      availability: plugins,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '$kMusicCtlRoot/plugins/:id',
+      prepare: requireConfirm('卸载插件需要 confirm: true（CLI 用 --yes）'),
+      (CtlCall call) async {
+        final MusicPluginManager manager = requirePlugins();
+        final String id = call.params['id'] ?? '';
+        if (await _installed(manager, id) == null) {
+          throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
+        }
+        // 设置页「卸载」同一方法：删包、插件存储与加密凭据，并清「来源」页里的条目。
+        await uninstallMusicPlugin(manager, deps.prefs?.call(), id);
+        return <String, Object?>{'deleted': true, 'id': id};
+      },
+      availability: plugins,
+      availabilityFor: gates.writes,
+    ),
 
     // ── 歌词导出 ───────────────────────────────────────────────────────
     CtlRoute.post('$kMusicCtlRoot/tracks/:uid/lyrics/export', (
       CtlCall call,
     ) async {
-      requireMusic();
       final String uid = call.params['uid'] ?? '';
       final FushiDatabase db = deps.database();
       final MusicTrackRow? track = await db.getMusicTrack(uid);
@@ -648,11 +672,10 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         throw const CtlFailure.notFound('这首没有可导出的歌词（先选 / 生成歌词）');
       }
       return <String, Object?>{'uid': uid, 'format': format, 'path': written};
-    }),
+    }, availability: music),
 
     // ── 音频 CD ────────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/audio-cd', (CtlCall call) async {
-      requireMusic();
       final MusicAudioCdJob? job = cdJobs.last;
       return job == null
           ? const <String, Object?>{'active': false}
@@ -660,61 +683,66 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
               'active': job.status == MusicAudioCdJobStatus.running,
               ...job.toJson(),
             };
-    }),
-    CtlRoute.post('$kMusicCtlRoot/audio-cd', (CtlCall call) async {
-      requireMusic();
-      final String dir = absolutePath(call, 'dir');
-      final MusicAudioCdJob? running = cdJobs.running;
-      if (running != null) {
-        throw CtlFailure.conflict('已有抓轨在跑（任务 ${running.id}）');
-      }
-      final AudioCdLayout? layout = deps.audioCd.layoutOf(dir);
-      if (layout == null) throw CtlFailure.rejected('$dir 不是音频 CD');
-      if (!deps.audioCd.canRip(layout, dir)) {
-        throw const CtlFailure.unsupported('本机抓不了这张盘（.cda 只能在 Windows 本机光驱上抓）');
-      }
-      final FushiDatabase db = deps.database();
-      final MusicAudioCdJob job = cdJobs.start(dir, now());
-      // 后台跑：抓轨几分钟，进度经 GET 查；取消只停抓轨，已抓的轨留在数据目录里复用。
-      () async {
-        try {
-          final String? ripped = await deps.audioCd.rip(
-            dir,
-            layout,
-            job.cancellation,
-            (AudioCdRipProgress progress) {
-              job
-                ..track = progress.trackIndex + 1
-                ..trackCount = progress.trackCount
-                ..fraction = progress.fraction;
-            },
-          );
-          if (ripped == null || job.cancellation.isCancelled) {
-            job.status = MusicAudioCdJobStatus.cancelled;
-            return;
-          }
-          job
-            ..directory = ripped
-            ..imported = await deps.audioCd.importRipped(db, ripped)
-            ..fraction = 1
-            ..status = MusicAudioCdJobStatus.done;
-        } on Object catch (e) {
-          job
-            ..error = e is AudioCdException ? e.message : '$e'
-            ..status = MusicAudioCdJobStatus.failed;
-        } finally {
-          job.finishedAt = now();
+    }, availability: music),
+    CtlRoute.post(
+      '$kMusicCtlRoot/audio-cd',
+      (CtlCall call) async {
+        final String dir = absolutePath(call, 'dir');
+        final MusicAudioCdJob? running = cdJobs.running;
+        if (running != null) {
+          throw CtlFailure.conflict('已有抓轨在跑（任务 ${running.id}）');
         }
-      }();
-      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
-    }),
+        final AudioCdLayout? layout = deps.audioCd.layoutOf(dir);
+        if (layout == null) throw CtlFailure.rejected('$dir 不是音频 CD');
+        if (!deps.audioCd.canRip(layout, dir)) {
+          throw const CtlFailure.unsupported(
+            '本机抓不了这张盘（.cda 只能在 Windows 本机光驱上抓）',
+          );
+        }
+        final FushiDatabase db = deps.database();
+        final MusicAudioCdJob job = cdJobs.start(dir, now());
+        // 后台跑：抓轨几分钟，进度经 GET 查；取消只停抓轨，已抓的轨留在数据目录里复用。
+        () async {
+          try {
+            final String? ripped = await deps.audioCd.rip(
+              dir,
+              layout,
+              job.cancellation,
+              (AudioCdRipProgress progress) {
+                job
+                  ..track = progress.trackIndex + 1
+                  ..trackCount = progress.trackCount
+                  ..fraction = progress.fraction;
+              },
+            );
+            if (ripped == null || job.cancellation.isCancelled) {
+              job.status = MusicAudioCdJobStatus.cancelled;
+              return;
+            }
+            job
+              ..directory = ripped
+              ..imported = await deps.audioCd.importRipped(db, ripped)
+              ..fraction = 1
+              ..status = MusicAudioCdJobStatus.done;
+          } on Object catch (e) {
+            job
+              ..error = e is AudioCdException ? e.message : '$e'
+              ..status = MusicAudioCdJobStatus.failed;
+          } finally {
+            job.finishedAt = now();
+          }
+        }();
+        return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
+      },
+      availability: music,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.post('$kMusicCtlRoot/audio-cd/cancel', (CtlCall call) async {
-      requireMusic();
       final MusicAudioCdJob? job = cdJobs.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的抓轨');
       job.cancellation.cancel();
       return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
-    }),
+    }, availability: music),
   ];
 }
 

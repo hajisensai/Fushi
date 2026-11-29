@@ -9,7 +9,6 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -35,13 +34,24 @@ List<CtlRoute> buildVideoSubtitleCtlRoutes(OpContext context) {
     framesConsented: () => appModel().prefsRepo.videoSubtitleAiFramesConsented,
     defaultSegmenter: () => appModel().prefsRepo.videoSubtitleSegmenter,
     defaultMossBackend: () => appModel().prefsRepo.videoSubtitleMossBackend,
-    videoModuleEnabled: () =>
-        appModel().moduleVisibility.isEnabled(ModuleId.video),
   );
+  final OpGate video = context.gates.video;
   return <CtlRoute>[
-    CtlRoute.post(kCtlVideoSubtitleGenPath, handlers.generate),
-    CtlRoute.get(kCtlVideoSubtitleGlossaryPath, handlers.glossary),
-    CtlRoute.put(kCtlVideoSubtitleGlossaryPath, handlers.setGlossary),
+    CtlRoute.post(
+      kCtlVideoSubtitleGenPath,
+      handlers.generate,
+      availability: video,
+    ),
+    CtlRoute.get(
+      kCtlVideoSubtitleGlossaryPath,
+      handlers.glossary,
+      availability: video,
+    ),
+    CtlRoute.put(
+      kCtlVideoSubtitleGlossaryPath,
+      handlers.setGlossary,
+      availability: video,
+    ),
   ];
 }
 
@@ -59,7 +69,6 @@ class CtlVideoSubtitleHandlers {
     this.framesConsented,
     required this.defaultSegmenter,
     required this.defaultMossBackend,
-    required this.videoModuleEnabled,
     this.asrSupported,
   });
 
@@ -72,16 +81,9 @@ class CtlVideoSubtitleHandlers {
   final bool Function()? framesConsented;
   final VideoSubtitleSegmenterMode Function() defaultSegmenter;
   final MossBackendPreference Function() defaultMossBackend;
-  final bool Function() videoModuleEnabled;
 
   /// 测试注入；null = 读本平台的 [isAsrSupported]。
   final bool Function()? asrSupported;
-
-  void _requireVideoModule() {
-    if (!videoModuleEnabled()) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
 
   /// `bookUid` 与 `collectionId` 恰好给一个。
   Future<AppVideoSubtitleTarget> _target(CtlCall call) async {
@@ -117,7 +119,6 @@ class CtlVideoSubtitleHandlers {
   /// `video subtitle-gen`：提交生成任务（缺省 AI 校对开；`proofread=false` 只做
   /// 识别 + 拆分 + 导出）。
   Future<Object?> generate(CtlCall call) async {
-    _requireVideoModule();
     if (!(asrSupported?.call() ?? isAsrSupported)) {
       throw const CtlFailure.unsupported('本平台构建没有设备端语音转录');
     }
@@ -256,7 +257,6 @@ class CtlVideoSubtitleHandlers {
 
   /// `video subtitle-glossary <bookUid|--collection id>`：读作品专名表。
   Future<Object?> glossary(CtlCall call) async {
-    _requireVideoModule();
     final AppVideoSubtitleTarget target = await _target(call);
     final VideoSubtitleLanguage language = _language(call);
     return _glossaryJson(
@@ -269,7 +269,6 @@ class CtlVideoSubtitleHandlers {
   /// `video subtitle-glossary … --set <json>`：整表替换（改过 / 新增的条目标
   /// `userEdited`，重新生成时保留）。
   Future<Object?> setGlossary(CtlCall call) async {
-    _requireVideoModule();
     final AppVideoSubtitleTarget target = await _target(call);
     final VideoSubtitleLanguage language = _language(call);
     final Object? raw = call.body['entries'];

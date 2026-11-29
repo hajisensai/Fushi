@@ -35,8 +35,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 不在本域。CLI 侧是 `fushi_cli disc …`（`packages/fushi_cli/lib/src/commands/disc_commands.dart`）。
 List<CtlRoute> buildDiscCtlRoutes(OpContext context) => buildDiscCtlRoutesFor(
   database: () => context.appModel.database,
-  videoEnabled: () =>
-      context.appModel.moduleVisibility.isEnabled(ModuleId.video),
+  gates: context.gates,
   probe: probeLocalDiscMenu,
   open: (DiscRef disc, int? collectionId) async {
     if (context.navigator == null) {
@@ -75,7 +74,7 @@ final List<String> kDiscCtlMenuKeys = <String>[
 /// 可注入依赖的路由表（测试换掉开页面、探测与播放页）。
 List<CtlRoute> buildDiscCtlRoutesFor({
   required FushiDatabase Function() database,
-  required bool Function() videoEnabled,
+  required OpGates gates,
   required Future<DiscMenuUnavailableReason?> Function(DiscRef disc) probe,
   required Future<void> Function(DiscRef disc, int? collectionId) open,
   required VideoDiscRemoteControl? Function() session,
@@ -84,25 +83,42 @@ List<CtlRoute> buildDiscCtlRoutesFor({
 }) {
   final _DiscCtl ctl = _DiscCtl(
     database: database,
-    videoEnabled: videoEnabled,
     probe: probe,
     open: open,
     session: session,
     reasonText: reasonText,
   );
+  final OpGate video = gates.module(ModuleId.video, kVideoModuleOffMessage);
   return <CtlRoute>[
-    CtlRoute.get('$kDiscCtlRoot/discs', ctl.list),
-    CtlRoute.post('$kDiscCtlRoot/open', ctl.openDisc),
-    CtlRoute.get('$kDiscCtlRoot/session', ctl.sessionStatus),
-    CtlRoute.post('$kDiscCtlRoot/session/key', ctl.menuKey),
-    CtlRoute.post('$kDiscCtlRoot/session/exit', ctl.exit),
+    CtlRoute.get('$kDiscCtlRoot/discs', ctl.list, availability: video),
+    CtlRoute.post(
+      '$kDiscCtlRoot/open',
+      ctl.openDisc,
+      availability: video,
+      availabilityFor: gates.writesSaying('数据已迁移到新版，旧版处于只读状态，不能打开媒体'),
+    ),
+    CtlRoute.get(
+      '$kDiscCtlRoot/session',
+      ctl.sessionStatus,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kDiscCtlRoot/session/key',
+      ctl.menuKey,
+      // 键名不对先回 400，再看模块门。
+      prepare: (CtlCall call) {
+        _DiscCtl.menuKeyOf(call);
+        return call;
+      },
+      availability: video,
+    ),
+    CtlRoute.post('$kDiscCtlRoot/session/exit', ctl.exit, availability: video),
   ];
 }
 
 class _DiscCtl {
   _DiscCtl({
     required this.database,
-    required this.videoEnabled,
     required this.probe,
     required this.open,
     required this.session,
@@ -110,17 +126,10 @@ class _DiscCtl {
   });
 
   final FushiDatabase Function() database;
-  final bool Function() videoEnabled;
   final Future<DiscMenuUnavailableReason?> Function(DiscRef disc) probe;
   final Future<void> Function(DiscRef disc, int? collectionId) open;
   final VideoDiscRemoteControl? Function() session;
   final String Function(DiscMenuUnavailableReason reason) reasonText;
-
-  void _requireVideo() {
-    if (!videoEnabled()) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
 
   /// 全库的盘（与库页同一归组：一张盘 = 一个盘根，多条标题共用）。
   Future<List<DiscRef>> _discs() async =>
@@ -136,7 +145,6 @@ class _DiscCtl {
 
   /// `disc ls [关键词]`：库里的原盘（按盘号 / 目录名自然序）。
   Future<Object?> list(CtlCall call) async {
-    _requireVideo();
     final String? search = call.optString('search');
     final Map<String, int> primary = await _primaryCollections();
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
@@ -197,9 +205,6 @@ class _DiscCtl {
 
   /// `disc open <uid>`：进原盘菜单（沉浸式会话）。开不了菜单时如实报原因。
   Future<Object?> openDisc(CtlCall call) async {
-    _requireVideo();
-    // 打开媒体会写进度 / 历史：与存储写入层同一道只读门（界面的打开入口也读它）。
-    database().writeGate.ensureWritable('open disc');
     final DiscRef disc = await _discFor(call.requireString('uid'));
     final DiscMenuUnavailableReason? reason = await probe(disc);
     if (reason != null) {
@@ -219,7 +224,6 @@ class _DiscCtl {
   // ── 会话内 ───────────────────────────────────────────────────────────
 
   VideoDiscRemoteControl _requireSession() {
-    _requireVideo();
     final VideoDiscRemoteControl? control = session();
     if (control == null || control.discSession() == null) {
       throw const CtlFailure.conflict('没有打开的原盘会话（disc open 进入）');
@@ -237,14 +241,13 @@ class _DiscCtl {
 
   /// `disc now`：当前原盘会话（没有时 `active: false`）。
   Future<Object?> sessionStatus(CtlCall call) async {
-    _requireVideo();
     final VideoDiscSessionSnapshot? snapshot = session()?.discSession();
     if (snapshot == null) return <String, Object?>{'active': false};
     return <String, Object?>{'active': true, ...snapshot.toJson()};
   }
 
-  /// `disc key <up|down|left|right|select|back|topMenu|titleMenu|popupMenu>`。
-  Future<Object?> menuKey(CtlCall call) async {
+  /// 这次调用点名的盘菜单键；缺失或不认得回 400。
+  static VideoDiscMenuKey menuKeyOf(CtlCall call) {
     final String raw = call.requireString('key');
     final VideoDiscMenuKey? key = VideoDiscMenuKey.values
         .where(
@@ -256,6 +259,12 @@ class _DiscCtl {
         'key 只能是 ${kDiscCtlMenuKeys.join(' / ')}，收到「$raw」',
       );
     }
+    return key;
+  }
+
+  /// `disc key <up|down|left|right|select|back|topMenu|titleMenu|popupMenu>`。
+  Future<Object?> menuKey(CtlCall call) async {
+    final VideoDiscMenuKey key = menuKeyOf(call);
     final VideoDiscRemoteControl control = _requireSession();
     await _run(() => control.discMenuKey(key));
     return <String, Object?>{

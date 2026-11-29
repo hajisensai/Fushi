@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:shelf/shelf.dart' as shelf;
 
@@ -50,7 +51,7 @@ class CtlNotReady extends CtlFailure {
 typedef CtlFailureTranslator = CtlFailure? Function(Object error);
 
 /// 按一次具体调用判可用性（如「按库种类决定归哪个模块」「不是试运行就要能写库」）。
-typedef CtlCallAvailability = OpAvailability Function(CtlCall call);
+typedef CtlCallAvailability = FutureOr<OpAvailability> Function(CtlCall call);
 
 /// 谁在调这条路由。两个调用面对「此刻不可用」的线上形状不同，都从同一份
 /// [OpAvailability] 派生（[OpAvailability.toDirectFailure] /
@@ -62,6 +63,22 @@ typedef CtlCallAvailability = OpAvailability Function(CtlCall call);
 /// - [invoker]：进程内调用器（AI 助手，[OpInvoker]）。不看参数的可用性最先判（模型
 ///   连参数都不必填对），一律 422 `rejected`「短码: 说明」；之后与 [direct] 相同。
 enum CtlFace { direct, invoker }
+
+/// 路由模式怎么对路径（每条路由自己的线上契约，声明在端点上：[OpSpec.paths]）。
+enum CtlPathStyle {
+  /// 按段：`:name` 恰好匹配一段，匹配时就 URI 解码（坏的百分号转义当场抛，由宿主
+  /// 映射）；空段不算数——`/a/` 与 `//a` 都等于 `/a`。app 控制通道与 engine 共用路由。
+  segments,
+
+  /// 按字面：没有参数的模式要与路径一字不差；带参数的模式（至多一个 `:name`）取它
+  /// 前后两段字面之间的**整段原文**——可以为空、可以带 `/`——读取时才 URI 解码
+  /// （[CtlCall.params] 取这个键的那一刻；坏转义在那一刻抛）。服务端 admin API 的既有
+  /// 契约：尾斜杠、连续斜杠不等于原路径，id 里的 `/` 不必转义。
+  span,
+
+  /// 同 [span]，但参数原样给处理器、不解码（admin 的 jobs / downloads 删除）。
+  spanRaw,
+}
 
 /// 一次路由调用的输入：路径参数、query、JSON body，带几个取值助手。
 class CtlCall {
@@ -186,6 +203,7 @@ class CtlRoute {
     OpAvailability Function()? availability,
     CtlCallAvailability? availabilityFor,
     CtlCall Function(CtlCall call)? prepare,
+    this.paths = CtlPathStyle.segments,
   }) : _handler = handler,
        _rawHandler = null,
        _prepare = prepare,
@@ -193,6 +211,7 @@ class CtlRoute {
        _availabilityFor = availabilityFor,
        _tailPrefix = null,
        _tailName = null,
+       _span = _spanOf(pattern, paths),
        _segments = _split(pattern);
 
   CtlRoute.get(
@@ -201,6 +220,7 @@ class CtlRoute {
     bool requiresReady = true,
     OpAvailability Function()? availability,
     CtlCallAvailability? availabilityFor,
+    CtlCall Function(CtlCall call)? prepare,
   }) : this(
          'GET',
          pattern,
@@ -208,6 +228,7 @@ class CtlRoute {
          requiresReady: requiresReady,
          availability: availability,
          availabilityFor: availabilityFor,
+         prepare: prepare,
        );
 
   CtlRoute.post(
@@ -216,6 +237,7 @@ class CtlRoute {
     bool requiresReady = true,
     OpAvailability Function()? availability,
     CtlCallAvailability? availabilityFor,
+    CtlCall Function(CtlCall call)? prepare,
   }) : this(
          'POST',
          pattern,
@@ -223,6 +245,7 @@ class CtlRoute {
          requiresReady: requiresReady,
          availability: availability,
          availabilityFor: availabilityFor,
+         prepare: prepare,
        );
 
   CtlRoute.put(
@@ -231,6 +254,7 @@ class CtlRoute {
     bool requiresReady = true,
     OpAvailability Function()? availability,
     CtlCallAvailability? availabilityFor,
+    CtlCall Function(CtlCall call)? prepare,
   }) : this(
          'PUT',
          pattern,
@@ -238,6 +262,7 @@ class CtlRoute {
          requiresReady: requiresReady,
          availability: availability,
          availabilityFor: availabilityFor,
+         prepare: prepare,
        );
 
   CtlRoute.delete(
@@ -246,6 +271,7 @@ class CtlRoute {
     bool requiresReady = true,
     OpAvailability Function()? availability,
     CtlCallAvailability? availabilityFor,
+    CtlCall Function(CtlCall call)? prepare,
   }) : this(
          'DELETE',
          pattern,
@@ -253,6 +279,7 @@ class CtlRoute {
          requiresReady: requiresReady,
          availability: availability,
          availabilityFor: availabilityFor,
+         prepare: prepare,
        );
 
   /// 原始路由，见类文档。
@@ -261,12 +288,14 @@ class CtlRoute {
     this.pattern,
     CtlRawRouteHandler handler, {
     this.requiresReady = true,
+    this.paths = CtlPathStyle.segments,
   }) : _handler = null,
        _rawHandler = handler,
        _prepare = null,
        op = null,
        _tailPrefix = _tailPrefixOf(pattern),
        _tailName = _tailNameOf(pattern),
+       _span = _tailStart(pattern) >= 0 ? null : _spanOf(pattern, paths),
        _segments = _split(pattern);
 
   /// 任何方法都收（只给原始路由用）。
@@ -275,11 +304,16 @@ class CtlRoute {
   final String method;
   final String pattern;
 
+  /// 模式怎么对路径，见 [CtlPathStyle]。
+  final CtlPathStyle paths;
+
   final CtlRouteHandler? _handler;
   final CtlRawRouteHandler? _rawHandler;
 
   /// 调处理器之前把调用整理成处理器要的形态（[OpSpec] 来路：按声明解析成 `OpArgs`，
-  /// 参数错误在这里就 400）。在按调用判的可用性之前跑，后者拿到的是解析好的参数。
+  /// 参数错误在这里就 400；手写路由：要先于门报的参数检查，如「没带 confirm」）。在
+  /// 可用性门之前跑（[CtlFace.invoker] 面上不看参数的那道除外），按调用判的门拿到的是
+  /// 整理好的调用。
   final CtlCall Function(CtlCall call)? _prepare;
 
   /// app 未初始化完成时是否直接回 409（绝大多数路由都要 AppModel）。
@@ -374,9 +408,19 @@ class CtlRoute {
     final CtlCall prepared = _prepare?.call(raw) ?? raw;
     if (face == CtlFace.direct) {
       final OpAvailability? now = _availability?.call();
-      if (now != null && !now.isAvailable) throw now.toDirectFailure();
+      if (now != null && !now.isAvailable && !now.directDefers) {
+        throw now.toDirectFailure();
+      }
     }
-    final OpAvailability? forCall = _availabilityFor?.call(prepared);
+    final FutureOr<OpAvailability>? forCall = _availabilityFor?.call(prepared);
+    // 要查库才能判的门（按条目所在的库种类定模块）是异步的；其余的同步判完，处理器
+    // 仍在同一个同步段里开始跑。
+    if (forCall is Future<OpAvailability>) {
+      return forCall.then<Object?>((OpAvailability result) {
+        if (!result.isAvailable) throw result.toDirectFailure();
+        return handler(prepared);
+      });
+    }
     if (forCall != null && !forCall.isAvailable) {
       throw forCall.toDirectFailure();
     }
@@ -427,32 +471,43 @@ class CtlRoute {
   final String? _tailPrefix;
   final String? _tailName;
 
-  /// 路径匹配则返回路径参数，否则 null。
+  /// [CtlPathStyle.span] / [CtlPathStyle.spanRaw] 的模式拆成的三段。
+  final ({String prefix, String? name, String suffix})? _span;
+
+  /// 路径匹配则返回路径参数，否则 null。怎么对由 [paths] 定（[CtlPathStyle]）。
   ///
-  /// [exact]：空段不丢——`/a/` 与 `//a` 都不等于 `/a`（服务端 admin API 的既有契约：
-  /// 尾斜杠、连续斜杠一律 404）。默认按段比较、忽略空段（app 控制通道的既有行为）。
-  Map<String, String>? match(String path, {bool exact = false}) {
+  /// [CtlPathStyle.segments] 下 `:name` 段的坏百分号转义会抛（[ArgumentError] /
+  /// [FormatException]）：那是一条对上了字面前缀的请求，不是「没有这条路由」。
+  Map<String, String>? match(String path) {
     final String? tailPrefix = _tailPrefix;
     if (tailPrefix != null) {
       if (!path.startsWith(tailPrefix)) return null;
       return <String, String>{_tailName!: path.substring(tailPrefix.length)};
     }
+    final ({String prefix, String? name, String suffix})? span = _span;
+    if (span != null) {
+      final String? name = span.name;
+      if (name == null) {
+        return path == pattern ? const <String, String>{} : null;
+      }
+      if (!path.startsWith(span.prefix) || !path.endsWith(span.suffix)) {
+        return null;
+      }
+      return _SpanParams(
+        name,
+        path,
+        span.prefix.length,
+        span.suffix.length,
+        decode: paths == CtlPathStyle.span,
+      );
+    }
     final List<String> parts = _split(path);
     if (parts.length != _segments.length) return null;
-    if (exact && path != '/${parts.join('/')}') return null;
     final Map<String, String> params = <String, String>{};
     for (int i = 0; i < parts.length; i++) {
       final String seg = _segments[i];
       if (seg.startsWith(':')) {
-        try {
-          params[seg.substring(1)] = Uri.decodeComponent(parts[i]);
-        } on ArgumentError {
-          // 坏的百分号转义（`%zz`）：这一段不是任何 id，当没匹配上。
-          return null;
-        } on FormatException {
-          // 转义出来的字节不是 UTF-8（`%E0`）：同上。
-          return null;
-        }
+        params[seg.substring(1)] = Uri.decodeComponent(parts[i]);
       } else if (seg != parts[i]) {
         return null;
       }
@@ -462,6 +517,25 @@ class CtlRoute {
 
   static List<String> _split(String path) =>
       path.split('/').where((String s) => s.isNotEmpty).toList(growable: false);
+
+  static ({String prefix, String? name, String suffix})? _spanOf(
+    String pattern,
+    CtlPathStyle paths,
+  ) {
+    if (paths == CtlPathStyle.segments) return null;
+    final int at = pattern.indexOf('/:');
+    if (at < 0) return (prefix: pattern, name: null, suffix: '');
+    final int end = pattern.indexOf('/', at + 1);
+    final String suffix = end < 0 ? '' : pattern.substring(end);
+    if (suffix.contains('/:')) {
+      throw ArgumentError('$pattern：按字面匹配的模式至多一个 `:段`');
+    }
+    return (
+      prefix: pattern.substring(0, at + 1),
+      name: pattern.substring(at + 2, end < 0 ? pattern.length : end),
+      suffix: suffix,
+    );
+  }
 
   static int _tailStart(String pattern) => pattern.indexOf('/*');
 
@@ -479,4 +553,51 @@ class CtlRoute {
     final int at = _tailStart(pattern);
     return at < 0 ? null : pattern.substring(at + 2);
   }
+}
+
+/// [CtlPathStyle.span] 的路径参数：只有一个键，值在**读取时**才从路径里切出来、解码。
+///
+/// 切与解码放到读的那一刻，是因为它们会抛（前后字面重叠时切不出来、坏的百分号
+/// 转义），而「先报哪个错」是线上契约：处理器先查服务在不在、再取 id，就得是服务
+/// 不在的那条先回。
+final class _SpanParams extends MapBase<String, String> {
+  _SpanParams(
+    this._name,
+    this._path,
+    this._prefixLength,
+    this._suffixLength, {
+    required bool decode,
+  }) : _decode = decode;
+
+  final String _name;
+  final String _path;
+  final int _prefixLength;
+  final int _suffixLength;
+  final bool _decode;
+  String? _value;
+
+  @override
+  String? operator [](Object? key) {
+    if (key != _name) return null;
+    final String? cached = _value;
+    if (cached != null) return cached;
+    final String raw = _path.substring(
+      _prefixLength,
+      _path.length - _suffixLength,
+    );
+    return _value = _decode ? Uri.decodeComponent(raw) : raw;
+  }
+
+  @override
+  Iterable<String> get keys => <String>[_name];
+
+  @override
+  void operator []=(String key, String value) =>
+      throw UnsupportedError('路径参数只读');
+
+  @override
+  void clear() => throw UnsupportedError('路径参数只读');
+
+  @override
+  String? remove(Object? key) => throw UnsupportedError('路径参数只读');
 }

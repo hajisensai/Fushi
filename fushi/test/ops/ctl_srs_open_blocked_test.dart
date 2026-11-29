@@ -2,6 +2,8 @@
 // 回可机读的 409 + 稳定错误码，不再是 500 internal（R0 实测：v3.3.0 根上 `srs/decks|cards|stats` 都是 500
 // `SrsStoreNotMigrated(needsMigration)`，调用方只能认文本）。真错误照旧原样抛（ctl 回 500）。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
@@ -17,7 +19,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 
 SrsCtlDeps _deps(Object error) => SrsCtlDeps(
   store: () => Future<SrsDbStore?>.error(error),
-  moduleEnabled: () => true,
+  gates: OpGates.fake(moduleOn: (ModuleId _) => true),
   changed: () {},
 );
 
@@ -90,7 +92,7 @@ void main() {
       requireSrsCtlStore(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => true,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => true),
           changed: () {},
         ),
       ),
@@ -102,7 +104,7 @@ void main() {
       requireSrsCtlStore(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => false,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
           changed: () {},
         ),
       ),

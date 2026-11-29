@@ -4,6 +4,8 @@
 // 经内存位置同步。
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -93,7 +95,7 @@ List<CtlRoute> _routesFor(
 }) => buildSrsCtlRoutesFor(
   SrsCtlDeps(
     store: () async => store,
-    moduleEnabled: enabled ?? () => true,
+    gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
     changed: changed ?? () {},
   ),
 );
@@ -125,7 +127,7 @@ void main() {
       final List<CtlRoute> routes = buildSrsCtlRoutesFor(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => false,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
           changed: () {},
           libraryDir: () {
             dirAsked = true;

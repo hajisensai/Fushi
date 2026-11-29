@@ -61,6 +61,8 @@ class AdminBackups {
         AdminEndpoints.backupStart,
         AdminBody.lenient,
         (CtlCall c) => _start(c.body),
+        // 进行中再发起：先回 409，不先嫌 body 不对。
+        beforeBody: (Map<String, String> _) => _inProgress(),
       )
       ..raw(AdminEndpoints.backupDownload, (
         shelf.Request request,
@@ -127,13 +129,18 @@ class AdminBackups {
     });
   }
 
+  /// 有一份正在跑就回 409，否则 null。
+  CtlReply? _inProgress() => _running == null
+      ? null
+      : _jsonResponse(<String, Object?>{
+          'error': 'backup in progress',
+          'running': _running,
+        }, 409);
+
   Future<CtlReply> _start(Map<String, Object?> body) async {
-    if (_running != null) {
-      return _jsonResponse(<String, Object?>{
-        'error': 'backup in progress',
-        'running': _running,
-      }, 409);
-    }
+    // 进程内调用不经 beforeBody，这里同样先判。
+    final CtlReply? busy = _inProgress();
+    if (busy != null) return busy;
     final Object? docs = body['documents'];
     if (docs != null && docs is! bool) {
       throw const FormatException('documents must be a boolean');

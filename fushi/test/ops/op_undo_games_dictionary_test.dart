@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
@@ -263,11 +264,6 @@ class _GameHost implements GameCtlHost {
   GalLookupSurfaceMode? attachedMode = GalLookupSurfaceMode.auto;
 
   @override
-  bool get isWindows => true;
-  @override
-  bool get gamesModuleEnabled => true;
-
-  @override
   Future<List<GalgameEntry>> loadGames() async => repo.entries;
 
   @override
@@ -465,7 +461,10 @@ void main() {
     final OpContext context = OpContext(ref: _Ref(app));
     // 只把 buildGameCtlRoutes 那一组换成绑假宿主的版本；同在 /api/admin/game/ 下、
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
-    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(host);
+    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(
+      host,
+      gates: OpGates.fake(),
+    );
     final Set<String> replaced = <String>{
       for (final CtlRoute r in gameRoutes) '${r.method} ${r.pattern}',
     };

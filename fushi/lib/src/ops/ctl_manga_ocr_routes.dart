@@ -26,10 +26,17 @@ import 'package:fushi/src/ops/op_context.dart';
 /// - 取消：[MangaOcrJobRegistry.cancel]（横幅「取消」按钮同一方法）。
 List<CtlRoute> buildMangaOcrCtlRoutes(OpContext context) {
   final _MangaOcrHandlers h = _MangaOcrHandlers(context);
+  final OpGates gates = context.gates;
+  final OpGate manga = gates.module(LibraryCtlKind.manga.module, '漫画模块已在设置里关闭');
   return <CtlRoute>[
-    CtlRoute.get(kMangaOcrCtlPath, h.status),
-    CtlRoute.post(kMangaOcrCtlPath, h.start),
-    CtlRoute.post('$kMangaOcrCtlPath/cancel', h.cancel),
+    CtlRoute.get(kMangaOcrCtlPath, h.status, availability: manga),
+    CtlRoute.post(
+      kMangaOcrCtlPath,
+      h.start,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post('$kMangaOcrCtlPath/cancel', h.cancel, availability: manga),
   ];
 }
 
@@ -98,12 +105,6 @@ class _MangaOcrHandlers {
   MangaOcrJobRegistry get _registry =>
       _context.ref.read(mangaOcrJobRegistryProvider);
 
-  void _requireManga() {
-    if (!_app.moduleVisibility.isEnabled(LibraryCtlKind.manga.module)) {
-      throw const CtlFailure.rejected('漫画模块已在设置里关闭');
-    }
-  }
-
   Future<EpubBookRow> _mangaRow(String raw) async {
     final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
     if (key == null || key.store != LibraryCtlStore.book) {
@@ -161,7 +162,6 @@ class _MangaOcrHandlers {
   /// 命令行显式同意（写入与同意框相同的同意记录）；没给就回 422 说明需要同意，
   /// 绝不在 app 里弹框把命令挂住。
   Future<Object?> start(CtlCall call) async {
-    _requireManga();
     final EpubBookRow row = await _mangaRow(call.requireString('key'));
     final bool force = call.optBool('force') == true;
     final bool consent = call.optBool('consentUpload') == true;

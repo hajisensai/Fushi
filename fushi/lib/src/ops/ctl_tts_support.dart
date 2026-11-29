@@ -105,8 +105,13 @@ class TtsCtlDeps {
     required this.localAudioBackend,
     MangaAudioPackageTasks Function()? packageTasks,
     String Function()? appLabel,
-  }) : packageTasks = packageTasks ?? (() => MangaAudioPackageTasks.instance),
+    OpGates? gates,
+  }) : gates = gates ?? OpGates(app),
+       packageTasks = packageTasks ?? (() => MangaAudioPackageTasks.instance),
        appLabel = appLabel ?? (() => 'fushi');
+
+  /// 路由声明门用的判据来源（缺省取自 [app]）。
+  final OpGates gates;
 
   factory TtsCtlDeps.of(OpContext context) => TtsCtlDeps(
     app: () => context.appModel,
@@ -212,13 +217,8 @@ void debugOverrideTtsCtlDeps(OpContext context, TtsCtlDeps deps) =>
 // ─────────────────────────────────────────────────────────────────────────
 
 /// 漫画模块开着（漫画有声挂在漫画模块下；本地漫画不受 iOS 上架合规门约束）。
-void requireTtsMangaModule(TtsCtlDeps deps) {
-  if (!deps.appModel.moduleEnabled(ModuleId.manga)) {
-    throw const CtlFailure.rejected('漫画模块已在设置里关闭');
-  }
-}
-
-void requireTtsWritable(TtsCtlDeps deps) {}
+OpGate ttsMangaGate(TtsCtlDeps deps) =>
+    deps.gates.module(ModuleId.manga, '漫画模块已在设置里关闭');
 
 /// 路径里的条目键 → 本地漫画卷的 bookKey。格式不对 400、没有 404、不是本地漫画卷 422。
 Future<String> ttsMangaBookKey(TtsCtlDeps deps, String raw) async {

@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/music/disc/music_disc.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
@@ -178,7 +179,7 @@ void main() {
     routes = buildMusicImportCtlRoutesFor(
       MusicImportCtlDeps(
         database: () => db,
-        musicEnabled: () => true,
+        gates: OpGates.fake(),
         intakeAudioFiles: (FushiDatabase d, List<String> paths) async {
           importedBatches.add(paths);
           return MusicAudioIntakeResult(

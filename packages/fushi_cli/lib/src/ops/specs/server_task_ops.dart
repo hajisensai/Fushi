@@ -7,6 +7,7 @@
 /// 404（任务视为已结束）。
 library;
 
+import '../../ctl_routes.dart' show CtlPathStyle;
 import '../fushi_op.dart';
 import '../op_spec.dart';
 
@@ -28,6 +29,7 @@ abstract final class ServerTaskOps {
     id: 'server.task.get',
     method: 'GET',
     pattern: '$root/:id',
+    paths: CtlPathStyle.span,
     summary:
         'State of one server background task (library scan, metadata sweep, '
         'AI identify, model download): running / succeeded / failed, with '

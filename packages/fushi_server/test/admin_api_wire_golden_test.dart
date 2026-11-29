@@ -33,6 +33,11 @@ import 'support/fake_rwkv.dart';
 ///
 /// - HTTP 面：一串请求打到 [AdminApi.handle]，覆盖每条端点的成功 / 拒绝路径，外加
 ///   坏 JSON、非对象 body、未知路由、路径段转义。
+/// - HTTP 面的边角（`admin_api_wire_edges.txt`）：带路径参数的每条端点 × 多段 id、
+///   转义过的 `/`、坏的百分号转义、含 `%` 的 id、空 id，各配三种 body
+///   （没有、坏 JSON、不是对象）；每条收 body 的端点 × 坏 body；尾斜杠 / 连续斜杠；
+///   备份进行中再发起。这些输入定的是「路径段怎么取、解不解码、几种错误同时成立时先
+///   报哪个」，同样在改路由表之前录。
 /// - 操作目录面：`server.*` 每条操作经 [OpInvoker] 调一遍（用户身份带全表态参数、
 ///   模型身份不带），记结果或 [CtlFailure]；可撤销的再撤销一次。
 ///
@@ -41,6 +46,7 @@ import 'support/fake_rwkv.dart';
 /// 并在提交里说明改了哪条、为什么（wire 只增不改）。
 const String _httpGolden = 'test/goldens/admin_api_wire.txt';
 const String _opsGolden = 'test/goldens/admin_ops_wire.txt';
+const String _edgesGolden = 'test/goldens/admin_api_wire_edges.txt';
 
 /// 值每次运行都不同的键：值换成 `<键名>`。
 const Set<String> _volatileKeys = <String>{
@@ -187,44 +193,53 @@ void main() {
     );
   }
 
+  Future<void> hitInto(
+  AdminApi api,
+  StringBuffer out,
+  String method,
+  String path, {
+  Object? body,
+  }) async {
+    final String? text = body == null
+        ? null
+        : body is String
+        ? body
+        : jsonEncode(body);
+    final shelf.Response r = await api.handle(
+      shelf.Request(
+        method,
+        Uri.parse('http://localhost$path'),
+        body: text,
+        headers: text == null
+            ? null
+            : const <String, String>{'Content-Type': 'application/json'},
+      ),
+    );
+    final List<String> headers = <String>[
+      for (final String name in <String>[
+        'content-type',
+        'cache-control',
+        'content-disposition',
+      ])
+        if (r.headers[name] != null) '$name: ${r.headers[name]}',
+    ];
+    out
+      ..writeln(
+        // 请求回显与回包走同一条规整（先解 JSON 再规整）：对 JSON 文本直接做替换时，
+        // Windows 路径分隔符转义成的 `\\` 会剩下一半，基线就只在录制的平台成立。
+        '> $method ${scrubText(path)}${text == null ? '' : ' ${renderBody(text)}'}',
+      )
+      ..writeln('< ${r.statusCode} ${headers.join('; ')}')
+      ..writeln(renderBody(await r.readAsString()))
+      ..writeln();
+  }
+
   test('HTTP 面：每条端点的状态码 / 头 / 回包与改路由表之前一致', () async {
     final AdminApi api = await build();
     final StringBuffer out = StringBuffer();
 
-    Future<void> hit(String method, String path, {Object? body}) async {
-      final String? text = body == null
-          ? null
-          : body is String
-          ? body
-          : jsonEncode(body);
-      final shelf.Response r = await api.handle(
-        shelf.Request(
-          method,
-          Uri.parse('http://localhost$path'),
-          body: text,
-          headers: text == null
-              ? null
-              : const <String, String>{'Content-Type': 'application/json'},
-        ),
-      );
-      final List<String> headers = <String>[
-        for (final String name in <String>[
-          'content-type',
-          'cache-control',
-          'content-disposition',
-        ])
-          if (r.headers[name] != null) '$name: ${r.headers[name]}',
-      ];
-      out
-        ..writeln(
-          // 请求回显与回包走同一条规整（先解 JSON 再规整）：对 JSON 文本直接做替换时，
-          // Windows 路径分隔符转义成的 `\\` 会剩下一半，基线就只在录制的平台成立。
-          '> $method ${scrubText(path)}${text == null ? '' : ' ${renderBody(text)}'}',
-        )
-        ..writeln('< ${r.statusCode} ${headers.join('; ')}')
-        ..writeln(renderBody(await r.readAsString()))
-        ..writeln();
-    }
+    Future<void> hit(String method, String path, {Object? body}) =>
+        hitInto(api, out, method, path, body: body);
 
     final String lib = p.join(tmp.path, 'lib_video');
 
@@ -497,6 +512,119 @@ void main() {
     await hit('GET', '/api/admin/logs');
 
     compare(_httpGolden, out.toString());
+  });
+
+  test('HTTP 面边角：路径段取法、解码、错误先后与改路由表之前一致', () async {
+    final AdminApi api = await build();
+    final StringBuffer out = StringBuffer();
+    Future<void> hit(String method, String path, {Object? body}) =>
+        hitInto(api, out, method, path, body: body);
+
+    // 带路径参数的端点：方法、参数之前的字面、之后的字面。
+    const List<(String, String, String)> withId = <(String, String, String)>[
+      ('GET', '/api/admin/ai/sessions/', ''),
+      ('PUT', '/api/admin/pairing/peers/', '/owner'),
+      ('DELETE', '/api/admin/pairing/peers/', ''),
+      ('DELETE', '/api/admin/libraries/', ''),
+      ('GET', '/api/admin/tasks/', ''),
+      ('DELETE', '/api/admin/jobs/', ''),
+      ('POST', '/api/admin/downloads/', '/cancel'),
+      ('POST', '/api/admin/downloads/', '/retry'),
+      ('GET', '/api/admin/downloads/', '/subtitles'),
+      ('DELETE', '/api/admin/downloads/', ''),
+      ('POST', '/api/admin/subscriptions/', '/enable'),
+      ('POST', '/api/admin/subscriptions/', '/check'),
+      ('DELETE', '/api/admin/subscriptions/', ''),
+      ('POST', '/api/admin/resource-indexers/bt-sites/', '/reprobe'),
+      ('PUT', '/api/admin/resource-indexers/bt-sites/', ''),
+      ('DELETE', '/api/admin/resource-indexers/bt-sites/', ''),
+      ('POST', '/api/admin/profiles/', '/share'),
+      ('DELETE', '/api/admin/profiles/', ''),
+      ('GET', '/api/admin/backups/', ''),
+      ('DELETE', '/api/admin/backups/', ''),
+      ('PATCH', '/api/admin/dictionaries/', ''),
+      ('DELETE', '/api/admin/dictionaries/', ''),
+      ('GET', '/api/admin/srs/decks/', ''),
+      ('GET', '/api/admin/srs/notes/', ''),
+      ('DELETE', '/api/admin/srs/notes/', ''),
+    ];
+    const List<String> ids = <String>[
+      'a/b',
+      'a%2Fb',
+      '%zz',
+      'x%25y',
+      '',
+      'a/',
+    ];
+    const List<String?> bodies = <String?>[null, '{bad', '[1]'];
+    for (final (String method, String before, String after) in withId) {
+      for (final String id in ids) {
+        for (final String? body in bodies) {
+          await hit(method, '$before$id$after', body: body);
+        }
+      }
+    }
+
+    // 收 body 的端点 × 坏 body。
+    const List<(String, String)> withBody = <(String, String)>[
+      ('POST', '/api/admin/libraries'),
+      ('POST', '/api/admin/scan'),
+      ('POST', '/api/admin/downloads'),
+      ('POST', '/api/admin/subscriptions'),
+      ('PUT', '/api/admin/resource-indexers'),
+      ('POST', '/api/admin/resource-indexers/bt-sites'),
+      ('POST', '/api/admin/models/pull'),
+      ('PUT', '/api/admin/settings'),
+      ('POST', '/api/admin/anki/login'),
+      ('POST', '/api/admin/anki/logout'),
+      ('PUT', '/api/admin/anki/settings'),
+      ('POST', '/api/admin/anki/landing'),
+      ('POST', '/api/admin/scrape/ai-identify'),
+      ('PUT', '/api/admin/srs'),
+      ('POST', '/api/admin/srs/sync'),
+      ('POST', '/api/admin/srs/devices/trust'),
+      ('POST', '/api/admin/srs/migration/start'),
+      ('POST', '/api/admin/srs/notes/search'),
+      ('PUT', '/api/admin/dictionaries/order'),
+      ('POST', '/api/admin/subscriptions/check'),
+      ('POST', '/api/admin/pairing/link'),
+    ];
+    for (final (String method, String path) in withBody) {
+      for (final String body in <String>['{bad', '[1]', '"x"', '   ']) {
+        await hit(method, path, body: body);
+      }
+    }
+
+    // 字面路径：尾斜杠、连续斜杠、方法不对。
+    for (final String path in <String>[
+      '/api/admin/status/',
+      '/api/admin//status',
+      '/api/admin/libraries/',
+      '/api/admin/srs/',
+      '/api/admin/srs//decks',
+      '/api/admin/backups/',
+      '/api/admin/dictionaries/',
+      '/api/admin/dictionaries/lookup/',
+    ]) {
+      for (final String method in <String>['GET', 'POST', 'DELETE']) {
+        await hit(method, path);
+      }
+    }
+
+    // 备份进行中再发起：先判「进行中」还是先读 body。
+    await hit('POST', '/api/admin/backups', body: '{bad');
+    await hit('POST', '/api/admin/backups', body: <String, Object?>{});
+    await hit('POST', '/api/admin/backups', body: '{bad');
+    await hit('POST', '/api/admin/backups', body: '[1]');
+    await api.backups.pending;
+
+    compare(
+      _edgesGolden,
+      out.toString().replaceAll(
+        RegExp(r'fushi_server-backup-\d{8}-\d{6}(-\d+)?\.zip'),
+        '<BACKUP>',
+      ),
+    );
   });
 
   test('操作目录面：server.* 每条操作的结果 / 拒绝 / 撤销与改路由表之前一致', () async {

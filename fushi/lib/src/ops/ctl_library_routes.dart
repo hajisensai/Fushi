@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/module_id.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -55,15 +56,52 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// - 扫描：[SourceLibraryScanner.scan]（来源页「重新扫描」）。
 List<CtlRoute> buildLibraryCtlRoutes(OpContext context) {
   final _LibraryCtlHandlers handlers = _LibraryCtlHandlers(context);
+  final OpGates gates = context.gates;
+  // 条目所在的库种类归哪个模块：键只说了哪张表，书 / PDF / 漫画同在一张表里，要看行。
+  final CtlCallAvailability kindGate = gates.moduleOfRow(
+    (CtlCall call) async => (await handlers.kindOfKey(call))?.module,
+    (CtlCall call, ModuleId module) =>
+        '「${handlers.kindOfKeyNow(call)}」所属模块已在设置里关闭（${module.name}）',
+  );
   return <CtlRoute>[
     CtlRoute.get(kLibraryCtlItemsPath, handlers.listItems),
-    CtlRoute.get('$kLibraryCtlItemsPath/:key', handlers.getItem),
-    CtlRoute.delete('$kLibraryCtlItemsPath/:key', handlers.removeItem),
-    CtlRoute.post('$kLibraryCtlItemsPath/:key/open', handlers.openItem),
-    CtlRoute.post(kLibraryCtlImportPath, handlers.importPaths),
+    CtlRoute.get(
+      '$kLibraryCtlItemsPath/:key',
+      handlers.getItem,
+      availabilityFor: kindGate,
+    ),
+    CtlRoute.delete(
+      '$kLibraryCtlItemsPath/:key',
+      handlers.removeItem,
+      // 键格式不对、没带 confirm 先回 400，再看门。
+      prepare: handlers.checkRemoveArgs,
+      availabilityFor: allCallGates(<CtlCallAvailability>[
+        gates.writes,
+        kindGate,
+      ]),
+    ),
+    CtlRoute.post(
+      '$kLibraryCtlItemsPath/:key/open',
+      handlers.openItem,
+      // 键格式不对回 400、主界面没就绪回 409，都先于门。
+      prepare: handlers.checkOpenArgs,
+      availabilityFor: allCallGates(<CtlCallAvailability>[
+        gates.writesSaying('数据已迁移到新版，旧版处于只读状态，不能打开媒体'),
+        kindGate,
+      ]),
+    ),
+    CtlRoute.post(
+      kLibraryCtlImportPath,
+      handlers.importPaths,
+      availabilityFor: gates.writes,
+    ),
     CtlRoute.get(kLibraryCtlHistoryPath, handlers.history),
     CtlRoute.get(kLibraryCtlSourcesPath, handlers.listSources),
-    CtlRoute.post(kLibraryCtlScanPath, handlers.scan),
+    CtlRoute.post(
+      kLibraryCtlScanPath,
+      handlers.scan,
+      availabilityFor: gates.writes,
+    ),
     // 书架管理（合集 / 标签 / 书签 / 收藏句 / 改名 / 封面 / 读完 / 重置 / 来源增删改）、
     // 阅读会话遥控、有声书、漫画 OCR：各自一个文件，路径同在 library 前缀下。
     ...buildLibraryManageCtlRoutes(context),
@@ -101,15 +139,52 @@ class _LibraryCtlHandlers {
 
   // ── 门控 ─────────────────────────────────────────────────────────────
 
-  bool _kindVisible(LibraryCtlKind kind) =>
-      _app.moduleVisibility.isEnabled(kind.module);
+  OpGates get _gates => _context.gates;
 
-  void _requireKindVisible(LibraryCtlKind kind) {
-    if (!_kindVisible(kind)) {
-      throw CtlFailure.rejected(
-        '「${kind.wireName}」所属模块已在设置里关闭（${kind.module.name}）',
-      );
+  /// 这种库此刻看不看得见（列条目时过滤用，不是门）。
+  bool _kindOn(LibraryCtlKind kind) => _gates.isModuleOn(kind.module);
+
+  final Expando<LibraryCtlKind> _kindByCall = Expando<LibraryCtlKind>();
+
+  /// 这次调用点名的条目属于哪种库（路由上的模块门用）。键格式不对、书架里没有这
+  /// 一行时回 null——那是 400 / 404，由处理器报。
+  Future<LibraryCtlKind?> kindOfKey(CtlCall call) async {
+    final LibraryCtlKey? key = LibraryCtlKey.tryParse(call.params['key'] ?? '');
+    if (key == null) return null;
+    final LibraryCtlKind? kind = switch (key.store) {
+      LibraryCtlStore.srt => LibraryCtlKind.audiobook,
+      LibraryCtlStore.video => LibraryCtlKind.video,
+      LibraryCtlStore.game => LibraryCtlKind.game,
+      LibraryCtlStore.book => await _bookKind(key.id),
+    };
+    if (kind != null) _kindByCall[call] = kind;
+    return kind;
+  }
+
+  /// [kindOfKey] 刚为这次调用定出的种类的线上名（拒绝文案用）。
+  String kindOfKeyNow(CtlCall call) => _kindByCall[call]?.wireName ?? '';
+
+  Future<LibraryCtlKind?> _bookKind(String bookKey) async {
+    final EpubBookRow? row = await _db.getEpubBook(bookKey);
+    return row == null
+        ? null
+        : LibraryCtlKind.forBookFormat(BookFormat.parseOrEpub(row.format));
+  }
+
+  CtlCall checkRemoveArgs(CtlCall call) {
+    _parseKey(call);
+    if (call.optBool('confirm') != true) {
+      throw const CtlFailure.badRequest('删除需要 confirm: true（CLI 用 --yes）');
     }
+    return call;
+  }
+
+  CtlCall checkOpenArgs(CtlCall call) {
+    _parseKey(call);
+    if (_context.navigator == null) {
+      throw const CtlFailure.conflict('主界面还没就绪');
+    }
+    return call;
   }
 
   LibraryCtlKey _parseKey(CtlCall call) {
@@ -147,7 +222,7 @@ class _LibraryCtlHandlers {
     final Set<LibraryCtlKind>? requested = _parseKinds(call);
     final Set<LibraryCtlKind> visible = <LibraryCtlKind>{
       for (final LibraryCtlKind kind in requested ?? LibraryCtlKind.values)
-        if (_kindVisible(kind)) kind,
+        if (_kindOn(kind)) kind,
     };
     final List<LibraryCtlKind> hidden = <LibraryCtlKind>[
       for (final LibraryCtlKind kind in requested ?? LibraryCtlKind.values)
@@ -353,7 +428,6 @@ class _LibraryCtlHandlers {
         if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
         final BookFormat format = BookFormat.parseOrEpub(row.format);
         final LibraryCtlKind kind = LibraryCtlKind.forBookFormat(format);
-        _requireKindVisible(kind);
         final MediaItem? item = await ReaderFushiSource.instance
             .mediaItemForBookKey(key.id);
         final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
@@ -381,7 +455,6 @@ class _LibraryCtlHandlers {
             'audiobookKey': '${LibraryCtlStore.srt.prefix}:${srt.uid}',
         };
       case LibraryCtlStore.srt:
-        _requireKindVisible(LibraryCtlKind.audiobook);
         final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
         if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
         return <String, Object?>{
@@ -404,7 +477,6 @@ class _LibraryCtlHandlers {
           'openable': srt.bookKey.isNotEmpty,
         };
       case LibraryCtlStore.video:
-        _requireKindVisible(LibraryCtlKind.video);
         final VideoBookRow? row = await VideoBookRepository(
           _db,
         ).getByBookUid(key.id);
@@ -421,7 +493,6 @@ class _LibraryCtlHandlers {
           if (row.language != null) 'language': row.language,
         };
       case LibraryCtlStore.game:
-        _requireKindVisible(LibraryCtlKind.game);
         final GalgameEntry? game = await _findGame(key.id);
         if (game == null) throw CtlFailure.notFound('游戏库里没有 ${key.wire}');
         return <String, Object?>{
@@ -441,9 +512,6 @@ class _LibraryCtlHandlers {
   /// `everywhere` / `deleteFiles` / `deleteStatistics`（默认全不勾，与确认框一致）。
   Future<Object?> removeItem(CtlCall call) async {
     final LibraryCtlKey key = _parseKey(call);
-    if (call.optBool('confirm') != true) {
-      throw const CtlFailure.badRequest('删除需要 confirm: true（CLI 用 --yes）');
-    }
     final DeleteDecision decision = DeleteDecision(
       scope: call.optBool('everywhere') == true
           ? DeleteScope.syncEverywhere
@@ -475,9 +543,6 @@ class _LibraryCtlHandlers {
   ) async {
     final EpubBookRow? row = await _db.getEpubBook(key.id);
     if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-    _requireKindVisible(
-      LibraryCtlKind.forBookFormat(BookFormat.parseOrEpub(row.format)),
-    );
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
       await _app.audiobookSession.stopIfPlayingAny(<String>[key.id]);
@@ -502,7 +567,6 @@ class _LibraryCtlHandlers {
     LibraryCtlKey key,
     DeleteDecision decision,
   ) async {
-    _requireKindVisible(LibraryCtlKind.audiobook);
     final SrtBookRepository repo = SrtBookRepository(_db);
     final SrtBook? book = await repo.findByUid(key.id);
     if (book == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
@@ -544,7 +608,6 @@ class _LibraryCtlHandlers {
     LibraryCtlKey key,
     DeleteDecision decision,
   ) async {
-    _requireKindVisible(LibraryCtlKind.video);
     final VideoBookRepository repo = VideoBookRepository(_db);
     final VideoBookRow? row = await repo.getByBookUid(key.id);
     if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
@@ -575,7 +638,6 @@ class _LibraryCtlHandlers {
     LibraryCtlKey key,
     DeleteDecision decision,
   ) async {
-    _requireKindVisible(LibraryCtlKind.game);
     if (decision.deleteLocalFiles) {
       throw const CtlFailure.rejected('游戏只从库里移除，不提供删除游戏文件');
     }
@@ -630,13 +692,10 @@ class _LibraryCtlHandlers {
     if (navigator == null) {
       throw const CtlFailure.conflict('主界面还没就绪');
     }
-    // 打开媒体会写进度 / 历史：与存储写入层同一道只读门（界面的打开入口也读它）。
-    _db.writeGate.ensureWritable('open media');
     switch (key.store) {
       case LibraryCtlStore.book:
         return _openBook(key, key.id, call);
       case LibraryCtlStore.srt:
-        _requireKindVisible(LibraryCtlKind.audiobook);
         final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
         if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
         if (srt.bookKey.isEmpty) {
@@ -647,7 +706,6 @@ class _LibraryCtlHandlers {
       case LibraryCtlStore.video:
         return _openVideo(key, navigator, at);
       case LibraryCtlStore.game:
-        _requireKindVisible(LibraryCtlKind.game);
         if (at != null) throw const CtlFailure.badRequest('游戏不支持 --at');
         final GalgameEntry? game = await _findGame(key.id);
         if (game == null) throw CtlFailure.notFound('游戏库里没有 ${key.wire}');
@@ -679,15 +737,6 @@ class _LibraryCtlHandlers {
         item.mediaSourceIdentifier == MangaFushiSource.kUniqueKey;
     final bool isEpub =
         item.mediaSourceIdentifier == ReaderFushiSource.instance.uniqueKey;
-    _requireKindVisible(
-      key.store == LibraryCtlStore.srt
-          ? LibraryCtlKind.audiobook
-          : isManga
-          ? LibraryCtlKind.manga
-          : isEpub
-          ? LibraryCtlKind.book
-          : LibraryCtlKind.pdf,
-    );
     final LibraryCtlOpenPosition position;
     try {
       position = parseLibraryCtlOpenPosition(
@@ -799,7 +848,6 @@ class _LibraryCtlHandlers {
     NavigatorState navigator,
     String? at,
   ) async {
-    _requireKindVisible(LibraryCtlKind.video);
     final VideoBookRepository repo = VideoBookRepository(_db);
     final VideoBookRow? row = await repo.getByBookUid(key.id);
     if (row == null) throw CtlFailure.notFound('视频库里没有 ${key.wire}');
@@ -870,7 +918,7 @@ class _LibraryCtlHandlers {
     final LibraryCtlImporter importer = LibraryCtlImporter(
       db: _db,
       galgameRepo: _app.galgameRepo,
-      isKindEnabled: _kindVisible,
+      isKindEnabled: _kindOn,
       keepDuplicates: duplicate == 'suffix',
       ingestVideoFile: _context.ingestExternalVideo,
       folderTranscribeAudiobook: _app.folderImportTranscribePort,
@@ -911,7 +959,7 @@ class _LibraryCtlHandlers {
     final int limit = call.optInt('limit') ?? kLibraryCtlHistoryDefaultLimit;
     final List<LibraryCtlEntry> candidates = <LibraryCtlEntry>[];
     final bool booksVisible =
-        _kindVisible(LibraryCtlKind.book) || _kindVisible(LibraryCtlKind.manga);
+        _kindOn(LibraryCtlKind.book) || _kindOn(LibraryCtlKind.manga);
     if (booksVisible) {
       final List<LibraryCtlEntry> books = await _bookEntries();
       final Map<String, LibraryCtlEntry> byIdentity = <String, LibraryCtlEntry>{
@@ -933,14 +981,14 @@ class _LibraryCtlHandlers {
       for (final MediaOpenHistoryRow row
           in await _db.getAllMediaOpenHistory()) {
         final LibraryCtlEntry? entry = byIdentity[row.mediaId];
-        if (entry == null || !_kindVisible(entry.kind)) continue;
+        if (entry == null || !_kindOn(entry.kind)) continue;
         candidates.add(entry.withRecentAt(row.openedAt));
       }
     }
-    if (_kindVisible(LibraryCtlKind.video)) {
+    if (_kindOn(LibraryCtlKind.video)) {
       candidates.addAll(await _videoEntries());
     }
-    if (_kindVisible(LibraryCtlKind.game)) {
+    if (_kindOn(LibraryCtlKind.game)) {
       candidates.addAll(await _gameEntries());
     }
     final List<LibraryCtlEntry> merged = mergeLibraryCtlHistory(
@@ -959,9 +1007,9 @@ class _LibraryCtlHandlers {
   /// 来源库种类（`MediaSources.mediaKind`）→ 可见性模块。
   bool _sourceKindVisible(String mediaKind) =>
       switch (SourceLibraryKind.tryParse(mediaKind)) {
-        SourceLibraryKind.book => _kindVisible(LibraryCtlKind.book),
-        SourceLibraryKind.video => _kindVisible(LibraryCtlKind.video),
-        SourceLibraryKind.manga => _kindVisible(LibraryCtlKind.manga),
+        SourceLibraryKind.book => _kindOn(LibraryCtlKind.book),
+        SourceLibraryKind.video => _kindOn(LibraryCtlKind.video),
+        SourceLibraryKind.manga => _kindOn(LibraryCtlKind.manga),
         // ctl 没有音乐 / 游戏库命令（见 ctl_library_manage_routes 的加来源分支），不列出。
         SourceLibraryKind.music || SourceLibraryKind.game || null => false,
       };

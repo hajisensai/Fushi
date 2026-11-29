@@ -2,8 +2,6 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 各域操作共用的工具：在撤销 / 组合闭包里调别的操作（安装的撤销 = 卸载），以及几种
@@ -253,46 +251,6 @@ class OpDescribeKit {
       }
     },
   );
-
-  /// 模块开着（[ModuleId.availableOn] 与合规门由模块自己算）。模块门的声明写法：
-  /// 新操作一律写在 `availability` 上，由路由的唯一入口执行，处理器里不再读模块开关
-  /// （存量见 `test/ops/handler_gate_guard_test.dart`）。
-  OpAvailability Function() whenModule(ModuleId module) =>
-      () => moduleAvailability(module);
-
-  /// [whenModule] 的求值。
-  OpAvailability moduleAvailability(ModuleId module) =>
-      context.appModel.moduleEnabled(module)
-      ? const OpAvailability.available()
-      : OpAvailability.unavailable('module_disabled', module.name);
-
-  /// 归哪个模块要看这次调用的参数（按库种类）：[moduleOf] 回 null = 这次调用不涉及
-  /// 任何模块（参数没给种类等，由处理器自己报参数错误）。
-  CtlCallAvailability whenModuleOf(ModuleId? Function(CtlCall call) moduleOf) =>
-      (CtlCall call) {
-        final ModuleId? module = moduleOf(call);
-        return module == null
-            ? const OpAvailability.available()
-            : moduleAvailability(module);
-      };
-
-  /// 过 iOS 上架合规门（判据只认 [StoreRestrictedCapability]，spec D6）。
-  OpAvailability Function() whenStoreAllows(
-    StoreRestrictedCapability capability,
-  ) =>
-      () => capability.isAvailable
-      ? const OpAvailability.available()
-      : OpAvailability.unavailable('store_restricted', capability.name);
-
-  /// 几个谓词都要过。
-  OpAvailability Function() all(List<OpAvailability Function()> predicates) =>
-      () {
-        for (final OpAvailability Function() p in predicates) {
-          final OpAvailability result = p();
-          if (!result.isAvailable) return result;
-        }
-        return const OpAvailability.available();
-      };
 
   static bool sameJson(Object? a, Object? b) =>
       jsonEncode(a) == jsonEncode(b) || '$a' == '$b';

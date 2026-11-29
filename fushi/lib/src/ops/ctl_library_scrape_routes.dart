@@ -28,6 +28,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// `game:`；视频有自己的刮削宿主，回 422）。
 List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
   AppModel app() => context.appModel;
+  final OpGates gates = context.gates;
 
   return <CtlRoute>[
     CtlRoute.get('$kLibraryScrapeCtlItems/:key/scrape-meta', (
@@ -70,7 +71,7 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
       );
       _refresh(context);
       return itemScrapeStateJson(app().database, raw, key);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.delete('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
     ) async {
@@ -85,7 +86,7 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
       final int removed = await store.reclaimUnreferencedFiles();
       _refresh(context);
       return <String, Object?>{'key': raw, 'cleared': true, 'files': removed};
-    }),
+    }, availabilityFor: gates.writes),
   ];
 }
 

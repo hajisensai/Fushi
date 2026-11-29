@@ -36,6 +36,7 @@ List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
       finishTracking: context.appModel.libraryFinishTracking,
     ),
     aiSettings: () => context.appModel.prefsRepo,
+    gates: context.gates,
   );
 }
 
@@ -46,6 +47,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
   required LibraryCtlShelf Function() shelf,
   required AiSettingsSource Function() aiSettings,
   CollectionAiClientFactory? aiClientFactory,
+  required OpGates gates,
 }) {
   return <CtlRoute>[
     CtlRoute.put('$kCollectionCtlRoot/:id/order', (CtlCall call) async {
@@ -65,7 +67,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
       await db.reorderCollectionItems(collection.id, ordered);
       await _markManual(db, collection.id);
       return s.collectionDetail(collection.id);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.post('$kCollectionCtlRoot/:id/sort', (CtlCall call) async {
       final FushiDatabase db = database();
       final LibraryCtlShelf s = shelf();
@@ -110,7 +112,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
           );
       }
       throw CtlFailure.badRequest('by 只能是 title / imported / ai：$by');
-    }),
+    }, availabilityFor: gates.writesUnless(isDryRunCall)),
   ];
 }
 
