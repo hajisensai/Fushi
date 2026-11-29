@@ -699,8 +699,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
       ),
-      // 互联文件箱的同步根树列举（BUG-3743）：PROPFIND `Depth: infinity` 完整列出的层数。WebDAV 树本身是
-      // 表外的兜底（`_handleRequest` 末尾），这里只声明它的能力位。
+      // 同步根树列举（BUG-3743）：PROPFIND `Depth: infinity` 完整列出的层数。WebDAV 树本身是表外的
+      // 兜底（`_handleRequest` 末尾），这里只声明它的能力位。当前 client 已不走互联文件箱、不读
+      // 这一位；老版本 client 仍会读，能力位照常广播（wire 只增不改）。
       _HostModule(
         'webdav',
         capabilities: <InterconnectCapability>[

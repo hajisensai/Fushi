@@ -37,6 +37,7 @@ import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -641,10 +642,11 @@ Future<_LiveCompareExtras> _fetchLiveCompareExtras(
 ) async {
   final Map<String, int> statCountByTitle = <String, int>{};
   try {
-    final Uint8List? body = await backend.getRemoteAggregateBody();
     // HBK-AUDIT-028：整份快照在后台解码，只回「每本书几条统计」的小表；顶层非
-    // object 当空快照（无统计）。
-    if (body != null) {
+    // object 当空快照（无统计）。host 没有聚合端点 = 这一列无数据。
+    if (await backend.getRemoteAggregateBody() case AggregateRemoteSnapshot(
+      :final Uint8List body,
+    )) {
       statCountByTitle.addAll(
         await AggregateSyncService.readingStatCountsByTitle(body),
       );
@@ -1221,17 +1223,28 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
     }
     if (host != null && syncStats && liveBooksTouched) {
       try {
-        await AggregateSyncService(
-          db,
-          scope: syncChannelScopeOf(backend),
-          localApplyLock: runExclusiveWithSyncStateApply,
-        ).syncOverClient(
-          fetchRemote: host.getRemoteAggregateBody,
-          pushMerged: host.putRemoteAggregateBody,
-          shareStats: true,
-          shareFavorites: false,
-          shareWebHistory: false,
-        );
+        final AggregateLiveSyncOutcome outcome =
+            await AggregateSyncService(
+              db,
+              scope: syncChannelScopeOf(backend),
+              localApplyLock: runExclusiveWithSyncStateApply,
+            ).syncOverClient(
+              fetchRemote: host.getRemoteAggregateBody,
+              pushMerged: host.putRemoteAggregateBody,
+              shareStats: true,
+              shareFavorites: false,
+              shareWebHistory: false,
+            );
+        if (outcome == AggregateLiveSyncOutcome.endpointMissing) {
+          // 与同步编排记的同一条「对端版本过旧」：统计没同步，原因是 host 太旧。
+          errors.add(t.sync_statistics);
+          failureReasons[t.sync_statistics] = syncPeerGapLine(
+            const SyncPeerGap(
+              dimension: SyncPeerGapDimension.aggregate,
+              outdated: true,
+            ),
+          );
+        }
       } catch (e, stack) {
         errors.add(t.sync_statistics);
         failureReasons[t.sync_statistics] = friendlySyncErrorDetail(e);

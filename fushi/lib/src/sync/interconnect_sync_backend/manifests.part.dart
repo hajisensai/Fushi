@@ -8,21 +8,20 @@ mixin _ManifestEndpoints on _InterconnectSession {
   // ── 聚合（统计 + 收藏，TODO-1056 phase C）────────────────────────────────────
 
   /// 拉取 host 端聚合快照的**原始响应体**（UTF-8 JSON 字节，TODO-1056 phase C）。
-  /// 老 host 无该端点返回 404 时优雅降级返回 null（调用方跳过聚合步骤，与
-  /// [remoteBookProgress] 的 404 降级同纪律）——绝不因老 server 缺端点崩溃。
+  /// host 没有该端点（404：老版本，或没接书库服务）= [AggregateRemoteEndpointMissing]
+  /// ——host 上 GET 与 PUT 是同一个处理器，调用方据此不再 PUT、按「对端版本过旧」提示
+  /// （[AggregateSyncService.syncOverClient] 收手的判据就是它）。
   ///
   /// HBK-AUDIT-028：本 backend 只搬字节、不解码。整份快照的 UTF-8 / JSON 解码在
   /// [AggregateSyncService.syncOverClient] 里与折叠同一次后台计算完成（对比弹窗走
   /// [AggregateSyncService.readingStatCountsByTitle]），不落在调用方（UI）isolate。
-  Future<Uint8List?> getRemoteAggregateBody() async {
+  Future<AggregateRemoteRead> getRemoteAggregateBody() async {
     await _ensureResolved();
     final _HostRequest req = _request('GET', '$_apiBase$_aggregatePath');
     final _HostReply res = await _send(req);
-    if (res.statusCode == 404) {
-      return null; // 老 host 无聚合端点：降级跳过，不崩。
-    }
+    if (res.statusCode == 404) return const AggregateRemoteEndpointMissing();
     _checkStatus(res.statusCode, 'GET $_aggregatePath');
-    return res.bodyBytes;
+    return AggregateRemoteSnapshot(res.bodyBytes);
   }
 
   /// 向 host 上报（已在 client 端与 host 并集合并的）聚合快照（TODO-1056 phase C）。
@@ -39,8 +38,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
 
   // ── Live collections (interconnect-only) ──────────────────────────
   // 合集双向同步（多端库联合视图 §2.3 任务5.3）：直打 /api/library/collections，
-  // 不经 WebDAV 文件箱伪装的 __collections__ 资产（互联资产层是 live 端点适配，语义
-  // 不同）。读-合并-写：GET host 清单 → 引擎合并 → 应用本地 → POST 合并后清单。
+  // 不经资产层的 __collections__ 资产（互联资产层是 live 端点适配，语义不同）。读-合并-写：GET host 清单 → 引擎合并 → 应用本地 → POST 合并后清单。
 
   /// 三条清单 GET（合集 / 标签 / 作品图谱）的条件请求缓存，键是路由（BUG-5606 审查
   /// 第 8 条）。只在内存里，与本实例同寿。

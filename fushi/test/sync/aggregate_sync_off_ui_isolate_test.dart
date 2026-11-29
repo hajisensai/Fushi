@@ -79,7 +79,7 @@ void main() {
     final List<Uint8List> pushed = <Uint8List>[];
     final List<String> callerWork = await _callerSnapshotWork(
       () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => hostBody,
+        fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
         pushMerged: (Uint8List body) async => pushed.add(body),
       ),
     );
@@ -119,7 +119,7 @@ void main() {
               return body();
             },
           ).syncOverClient(
-            fetchRemote: () async => same,
+            fetchRemote: () async => AggregateRemoteSnapshot(same),
             pushMerged: (Uint8List _) async => pushes++,
           ),
     );
@@ -128,7 +128,8 @@ void main() {
     expect(lockEntries, 0, reason: '没有写回增量就不进写锁');
   });
 
-  test('互联 client：老 host（无端点）只推本地快照，组装 / 裁剪 / 编码也在后台', () async {
+  // host 上 GET 与 PUT 是同一个处理器：GET 说端点不存在，PUT 必然也 404。
+  test('互联 client：老 host（无端点）什么都不推、不组装，交回 endpointMissing', () async {
     final FushiDatabase db = await _freshDb('agg_owner_old_');
     await db.setMiningCount(
       sourceType: 'book',
@@ -136,17 +137,16 @@ void main() {
       count: 2,
     );
     final List<Uint8List> pushed = <Uint8List>[];
-    final List<String> callerWork = await _callerSnapshotWork(
-      () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => null,
+    AggregateLiveSyncOutcome? outcome;
+    final List<String> callerWork = await _callerSnapshotWork(() async {
+      outcome = await AggregateSyncService(db).syncOverClient(
+        fetchRemote: () async => const AggregateRemoteEndpointMissing(),
         pushMerged: (Uint8List body) async => pushed.add(body),
-      ),
-    );
+      );
+    });
+    expect(outcome, AggregateLiveSyncOutcome.endpointMissing);
     expect(callerWork, isEmpty);
-    expect(
-      decodeAggregateWireSnapshot(pushed.single)!.miningStats.single.count,
-      2,
-    );
+    expect(pushed, isEmpty, reason: '端点不存在时一次 PUT 都不发');
   });
 
   // 写锁语义不随执行位置变：锁内「重读 → 合并 → 写回」整段在锁持有期间完成。
@@ -177,7 +177,7 @@ void main() {
               );
             },
           ).syncOverClient(
-            fetchRemote: () async => hostBody,
+            fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
             pushMerged: (Uint8List _) async {},
           ),
     );
@@ -364,7 +364,7 @@ void main() {
         .tableUpdates(TableUpdateQuery.onTable(db.miningStatistics))
         .first;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => hostBody,
+      fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
       pushMerged: (Uint8List body) async {},
     );
     expect(await _miningCount(db, '2026-10-21'), 2, reason: '确实在后台写了库');

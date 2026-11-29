@@ -10,10 +10,16 @@ import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/playback_position_conflict_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
+import 'package:fushi_engine/sync/aggregate_sync_service.dart'
+    show
+        AggregateRemoteEndpointMissing,
+        AggregateRemoteRead,
+        AggregateRemoteSnapshot;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -117,10 +123,12 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
   }
 
   @override
-  Future<Uint8List?> getRemoteAggregateBody() async {
+  Future<AggregateRemoteRead> getRemoteAggregateBody() async {
     aggregateGets++;
     final AggregateSnapshot? snapshot = hostAggregate;
-    return snapshot == null ? null : encodeAggregateWireJson(snapshot.toJson());
+    return snapshot == null
+        ? const AggregateRemoteEndpointMissing()
+        : AggregateRemoteSnapshot(encodeAggregateWireJson(snapshot.toJson()));
   }
 
   @override
@@ -457,6 +465,56 @@ void main() {
     );
     expect(result.errors, isEmpty);
     expect(fake.putAudioPositions['BookA']?.positionMs, 15000);
+  });
+
+  // host 上聚合 GET 与 PUT 是同一个处理器：GET 说端点不存在时不 PUT，统计这一项记成
+  // 「对端版本过旧」（与同步编排同一条提示），而不是一句通用的「统计失败」。
+  test('互联「应用」：host 没有聚合端点 → 不 PUT，统计记对端版本过旧', () async {
+    final FushiDatabase db = _memDb();
+    addTearDown(db.close);
+    final EpubBookRow book = await _seedBook(db, 'BookA');
+    await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
+    await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
+    await db.setMiningCount(
+      sourceType: 'book',
+      dateKey: '2026-06-01',
+      count: 3,
+    );
+    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
+    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
+      hostProgress: <String, RemoteBookProgress>{'BookA': _host(3000, 1000)},
+    );
+    fake.hostAggregate = null;
+    fake.hostAudiobooks.add(
+      const RemoteAudiobookInfo(bookKey: 'BookA', title: 'BookA'),
+    );
+    fake.hostAudioPositions['BookA'] = (positionMs: 9000, updatedAtMs: 5000);
+
+    final List<SyncCompareEntry> entries = await fetchCompareDataForTest(
+      db,
+      fake,
+    );
+    final Directory tmp = Directory.systemTemp.createTempSync('cmp_live_old_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final SyncCompareApplyResult result = await applySyncCompareChoices(
+      db: db,
+      backend: fake,
+      actionable: entries,
+      choices: <String, SyncChoice>{'BookA': SyncChoice.useRemote},
+      tempDir: tmp,
+    );
+    expect(fake.aggregatePuts, 0, reason: '端点不存在时一次 PUT 都不发');
+    expect(result.errors, <String>[t.sync_statistics]);
+    expect(
+      result.failureReasons[t.sync_statistics],
+      syncPeerGapLine(
+        const SyncPeerGap(
+          dimension: SyncPeerGapDimension.aggregate,
+          outdated: true,
+        ),
+      ),
+    );
   });
 
   // BUG-5359：章节式互联漫画没有书级进度（加载期已不做 live 探测），但条目仍带

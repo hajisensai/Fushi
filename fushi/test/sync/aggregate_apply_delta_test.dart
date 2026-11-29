@@ -135,11 +135,13 @@ void main() {
     int pushes = 0;
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(remote),
+      fetchRemote: () async =>
+          AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
       pushMerged: (Uint8List _) async => pushes++,
     );
     await svc.syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(remote),
+      fetchRemote: () async =>
+          AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
       pushMerged: (Uint8List _) async => pushes++,
     );
     log.on = false;
@@ -188,7 +190,8 @@ void main() {
     final List<Object> pushed = <Object>[];
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(remote),
+      fetchRemote: () async =>
+          AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
       pushMerged: (Uint8List b) async =>
           pushed.add(decodeAggregateWireJson(b)!),
     );
@@ -235,7 +238,8 @@ void main() {
       ..reset()
       ..on = true;
     await svc.syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(remote),
+      fetchRemote: () async =>
+          AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
       pushMerged: (Uint8List b) async =>
           pushed.add(decodeAggregateWireJson(b)!),
     );

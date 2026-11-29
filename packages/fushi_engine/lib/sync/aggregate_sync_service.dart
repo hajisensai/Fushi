@@ -86,6 +86,41 @@ class AggregateFoldPlan {
   final String? peerFingerprint;
 }
 
+/// host 聚合端点（`/api/library/aggregate`）一次 GET 的结局。
+///
+/// 「端点不存在」与「端点在、快照为空」是两回事：host 上 GET 与 PUT 是**同一个**
+/// 处理器（`fushi_sync_server/sync_state.part.dart`），老 host / 没接书库服务的 host
+/// 两个方法一起 404——GET 回 [AggregateRemoteEndpointMissing] 之后再 PUT 只会再得到
+/// 一个 404。所以这里用类型把两者分开，[AggregateSyncService.syncOverClient] 在前者
+/// 上直接收手（不推），交回 [AggregateLiveSyncOutcome.endpointMissing]。
+sealed class AggregateRemoteRead {
+  const AggregateRemoteRead();
+}
+
+/// host 有聚合端点：[body] 是它的快照报文体（UTF-8 JSON 原始字节，可能是空快照）。
+final class AggregateRemoteSnapshot extends AggregateRemoteRead {
+  const AggregateRemoteSnapshot(this.body);
+
+  final Uint8List body;
+}
+
+/// host 没有聚合端点（GET 404）：版本过旧，或那台 host 没接书库服务。
+final class AggregateRemoteEndpointMissing extends AggregateRemoteRead {
+  const AggregateRemoteEndpointMissing();
+}
+
+/// [AggregateSyncService.syncOverClient] 一轮的结局（失败一律抛）。
+enum AggregateLiveSyncOutcome {
+  /// 拉、折叠、写回、（需要时）推回都做完了。
+  synced,
+
+  /// host 没有聚合端点：什么都没推、没折（调用方按「对端版本过旧」提示）。
+  endpointMissing,
+
+  /// 三项共享许可都关着：整轮 no-op，连请求都没发。
+  notShared,
+}
+
 /// Drives the `aggregate` sync dimension over any cloud [SyncAssetStore]
 /// (Google Drive / OneDrive / Dropbox / WebDAV / FTP / SFTP), the TODO-1056
 /// phase-B channel. Statistics and favorites are collection / monotonic
@@ -344,10 +379,12 @@ class AggregateSyncService {
   /// server instead of per-device snapshot files in a `__aggregate__` namespace.
   ///
   /// [fetchRemote] GETs the host's aggregate snapshot as the **raw** UTF-8 JSON
-  /// response body (the client backend returns null when the host is old / lacks
-  /// the endpoint — an old-server degradation: the client then only PUSHES its
-  /// own materialised snapshot so a newer host would still receive it, and skips
-  /// the local fold with no crash).
+  /// response body ([AggregateRemoteSnapshot]), or reports that the host has no
+  /// aggregate endpoint at all ([AggregateRemoteEndpointMissing]: old host / no
+  /// library service). GET and PUT are the same host handler, so a missing
+  /// endpoint ends the round right there — nothing is materialised, folded or
+  /// pushed — and the outcome is [AggregateLiveSyncOutcome.endpointMissing] for
+  /// the caller to surface as "peer too old" (never a PUT into a 404).
   /// [pushMerged] PUTs the merged snapshot as a ready-encoded UTF-8 JSON body
   /// back to the host, where the host folds it into its own DB (MAX / union,
   /// idempotent).
@@ -357,7 +394,7 @@ class AggregateSyncService {
   /// （[AggregateSyncOwner]）里做，整份快照只活在那边。调用方只发命令、收轻量结果
   /// （要不要写回、要推的报文体字节）。
   ///
-  /// Flow: materialise local -> GET host snapshot -> fold via [mergeSnapshots]
+  /// Flow: GET host snapshot -> materialise local -> fold via [mergeSnapshots]
   /// (single source of truth) -> apply locally (MAX / union writes only) -> PUT
   /// merged back. First sync (host empty) still converges: an empty peer folds to
   /// the local snapshot, applied as a no-op, then pushed so the host converges.
@@ -368,25 +405,37 @@ class AggregateSyncService {
   ///
   /// [shareStats] / [shareFavorites] 是用户在互联设置里的「共享统计 / 共享收藏夹」
   /// 许可（两者默认 true = 既有行为）。裁剪在**本方法内**做，而不是交给调用方：
-  /// 上行有两条路径（老 host 退化推送 + 正常合并后推送）、下行有一条，任何一条漏
-  /// 裁都等于开关没关。与 [filterTombstoned] 同一条理由——让不变式在每条路径上都
-  /// 成立，而不是靠推理。下行同样裁剪：只停上传会让对端数据继续折进本地，用户看到
-  /// 的仍是「关了还在同步」。两者皆 false 时整轮 no-op（连请求都不发）。
+  /// 上行、下行各一条路径，任何一条漏裁都等于开关没关。与 [filterTombstoned] 同一条
+  /// 理由——让不变式在每条路径上都成立，而不是靠推理。下行同样裁剪：只停上传会让
+  /// 对端数据继续折进本地，用户看到的仍是「关了还在同步」。三者皆 false 时整轮 no-op
+  /// （连请求都不发，[AggregateLiveSyncOutcome.notShared]）。
   ///
   /// [shareWebHistory] 是设备级「同步浏览历史」（默认关，见
   /// [kSyncWebHistoryPrefKey]），与上面两个许可同律上下行一起裁。
-  Future<void> syncOverClient({
-    required Future<Uint8List?> Function() fetchRemote,
+  Future<AggregateLiveSyncOutcome> syncOverClient({
+    required Future<AggregateRemoteRead> Function() fetchRemote,
     required Future<void> Function(Uint8List body) pushMerged,
     bool shareStats = true,
     bool shareFavorites = true,
     bool shareWebHistory = false,
   }) async {
-    if (!shareStats && !shareFavorites && !shareWebHistory) return;
+    if (!shareStats && !shareFavorites && !shareWebHistory) {
+      return AggregateLiveSyncOutcome.notShared;
+    }
+
+    // 1) Fetch the host's snapshot first: a host without the endpoint answers the
+    //    PUT with the same 404, so there is nothing to materialise or push.
+    final Uint8List remoteBody;
+    switch (await fetchRemote()) {
+      case AggregateRemoteEndpointMissing():
+        return AggregateLiveSyncOutcome.endpointMissing;
+      case AggregateRemoteSnapshot(:final Uint8List body):
+        remoteBody = body;
+    }
 
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
-      // 1) Materialise local state（在所有者里，结果留在那边）。
+      // 2) Materialise local state（在所有者里，结果留在那边）。
       await owner.run(
         _materializeCommand(
           stats: shareStats,
@@ -394,22 +443,6 @@ class AggregateSyncService {
           webHistory: shareWebHistory,
         ),
       );
-
-      // 2) Fetch the host's snapshot. null => old host without the endpoint:
-      //    degrade to push-only (still share our state; skip the local fold).
-      final Uint8List? remoteBody = await fetchRemote();
-      if (remoteBody == null) {
-        // BUG-1572：即便这条退化路径推的是纯本地快照，也走同一道裁剪——本地
-        // materialise 与墓碑之间没有强制不变量（例如收藏句 pref 与墓碑表分居两处），
-        // 让「推出去的东西必过墓碑」在**每条**上行路径上都成立，而不是靠推理。
-        // 全空回 null：Nothing to share, nothing to fold.
-        final TransferableTypedData? localOutgoing = await owner.run(
-          _localOutgoingBodyCommand(),
-        );
-        if (localOutgoing == null) return;
-        await pushMerged(localOutgoing.materialize().asUint8List());
-        return;
-      }
 
       // 3) Fold the host snapshot into the local one through the same pure merge
       //    the cloud channel uses (single source of truth; commutative/idempotent).
@@ -436,8 +469,10 @@ class AggregateSyncService {
       final TransferableTypedData? outgoing = await owner.run(
         _liveOutgoingBodyCommand(),
       );
-      if (outgoing == null) return;
-      await pushMerged(outgoing.materialize().asUint8List());
+      if (outgoing != null) {
+        await pushMerged(outgoing.materialize().asUint8List());
+      }
+      return AggregateLiveSyncOutcome.synced;
     } finally {
       await owner.close();
     }
@@ -543,16 +578,6 @@ class AggregateSyncService {
       (AggregateOwnerContext context) => _transferable(
         encodeAggregateWireJson(_round(context).local.toJson()),
       );
-
-  static AggregateOwnerCommand<TransferableTypedData?>
-  _localOutgoingBodyCommand() => (AggregateOwnerContext context) async {
-    final _OwnerRound round = _round(context);
-    final AggregateSnapshot outgoing = await round.service.filterTombstoned(
-      round.local,
-    );
-    if (outgoing.isEmpty) return null;
-    return _transferable(encodeAggregateWireJson(outgoing.toJson()));
-  };
 
   static AggregateOwnerCommand<bool> _planLiveCommand(
     Uint8List remoteBody, {

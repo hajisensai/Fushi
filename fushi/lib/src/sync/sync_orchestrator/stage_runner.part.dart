@@ -618,14 +618,11 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     // 登出并引导重新登录（TODO-836 / BUG-1323），吞成 report.errors 会把「凭据已
     // 失效」降级成一条无操作性的杂项错误；且鉴权死了后续阶段本来也无法工作。
     //
-    // 反馈 kM-Gb_Xnu-：互联通道**不跑**这一段。它在互联下读写的是 host 上的 WebDAV
-    // 文件箱（每本书 `progress_*` / `statistics_*` / `audioBook_*`），host 从不读回
-    // （[SyncManager] 的 `_fileBoxIsClientOwned`）；互联的三样真相各有 live 通道：
-    // 书进度 → [_syncBookProgressLive]（host `reader_positions`），统计 →
-    // [_syncAggregateLive]（全部统计表的并集折叠），有声书断点 →
-    // [_syncAudiobookProgressLive]。这一段对互联只是每本书多几次往返，外加多 client
-    // 共用一个 host 时把别的 client 的文件箱导出当「远端」读进来，报出冲突弹窗根本
-    // 不显示的幻象冲突。
+    // 反馈 kM-Gb_Xnu-：这一段只在文件箱通道的计划里。互联后端在类型上不是文件箱
+    // （它只是 [SyncRemote]，没有每本书 `progress_*` / `statistics_*` / `audioBook_*`
+    // 那套书文件夹操作）；互联的三样真相各有 live 通道：书进度 →
+    // [_syncBookProgressLive]（host `reader_positions`），统计 → [_syncAggregateLive]
+    // （全部统计表的并集折叠），有声书断点 → [_syncAudiobookProgressLive]。
     List<SyncBookResult> bookResults = const <SyncBookResult>[];
     // 书阶段对每个书文件夹的列举所见，同轮有声书包阶段复用（jHQpTfjrNB）。
     final BookFolderListingObservations bookFolderNames =

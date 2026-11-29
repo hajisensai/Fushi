@@ -328,8 +328,8 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    // 老 host GET 返 404 → getRemoteAggregateBody 返 null：不往不存在的路由上 PUT，记一条
-    // 「对端版本过旧」，不崩、不产生 error。
+    // 老 host GET 返 404 → getRemoteAggregateBody 回「端点不存在」：syncOverClient 不往
+    // 同一处理器上 PUT，记一条「对端版本过旧」，不崩、不产生 error。
     await orch.runKinds(report, const <SyncKindId>{SyncKindId.aggregate});
     expect(
       report.errors.where((String e) => !e.contains('aggregate')),

@@ -15,6 +15,11 @@ import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
+import 'package:fushi_engine/sync/aggregate_sync_service.dart'
+    show
+        AggregateRemoteEndpointMissing,
+        AggregateRemoteRead,
+        AggregateRemoteSnapshot;
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
@@ -239,7 +244,7 @@ abstract class _InterconnectSession extends SyncRemote
   // 都按这些类型判）。
 
   /// 描述一次请求。[target] 是路径（可带查询串）或以会话基址开头的完整 URL
-  /// （文件箱 / 资产层的 id、host 回填的封面与流地址都是后者）：只取它的路径与
+  /// （资产层的 id、host 回填的封面与流地址都是后者）：只取它的路径与
   /// 查询，发往哪条地址由通道选。
   _HostRequest _request(String method, String target) =>
       _HostRequest(method, target);
@@ -395,7 +400,7 @@ abstract class _InterconnectSession extends SyncRemote
     unauthorizedKind: SyncAuthFailureKind.pairingRejected,
   );
 
-  /// 文件箱 / 资产层的 WebDAV 动词，同样经 [_send]。
+  /// 资产层的 WebDAV 动词，同样经 [_send]。
   late final _InterconnectDav _dav = _InterconnectDav(this);
 
   /// 测试缝：代替「问通道」的逐地址探测。null（生产）→ 会话选路逐台 host 问
@@ -531,7 +536,7 @@ abstract class _InterconnectSession extends SyncRemote
   /// 会话绑定的那台 host 的请求通道（暂定 / 已解析共用同一个构造点 [_bindSession]）。
   InterconnectHostChannel? _channel;
 
-  /// 会话落在的那条地址（规范化后的基址）。文件箱 / 资产层的 id、交给 native 播放器
+  /// 会话落在的那条地址（规范化后的基址）。资产层的 id、交给 native 播放器
   /// 的流地址都以它为前缀；API 请求实际走哪条地址由 [_channel] 逐次选。
   String? _baseUrl;
 
@@ -633,11 +638,6 @@ abstract class _InterconnectSession extends SyncRemote
   /// 同步核对 [pin] 仍是当前会话的作用域（hostId 相同且期间没换过 host），否则抛
   /// [InterconnectHostChangedException]。live 读写在 `_ensureResolved` 之后、发请求
   /// 之前调它，两步之间没有 `await`，核对与发出用的是同一个连接句柄。测试替身可覆写。
-  ///
-  /// 文件箱（WebDAV 面）调用约定：文件箱请求本身不带 pin，由调用方（`SyncManager`
-  /// 经 `progressBaselineStorageFor` 取到的 `hostPin`）在每本书「读完远端进度、判定
-  /// 之前」「导入落地之前」「上传之后、写基线之前」各调一次；抛出时这本书不落地、
-  /// 不写基线，本轮文件箱进度阶段结束。
   void checkHostPin(InterconnectHostPin pin) {
     if (pin.serial != _hostScopeSerial || pin.identity != _scopeIdentity) {
       throw InterconnectHostChangedException(
@@ -2125,7 +2125,7 @@ final class _HostReply {
   }
 }
 
-/// 互联文件箱 / 资产层用到的 WebDAV 动词，经会话的请求漏斗发出（与 [WebDavOps] 的
+/// 互联资产层用到的 WebDAV 动词，经会话的请求漏斗发出（与 [WebDavOps] 的
 /// 同名方法同一份状态码契约；回包解析复用 [WebDavOps.parsePropfindResponse]）。
 final class _InterconnectDav implements DavPathOps {
   _InterconnectDav(this._session);

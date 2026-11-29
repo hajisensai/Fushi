@@ -1766,10 +1766,9 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
 ///
 /// 互联（反馈 kM-Gb_Xnu-）：直接走 live 三方同步（`GET` host 进度 → 判定 →
 /// `PUT` / 落地），与全量 sweep 的书进度阶段同一份 [InterconnectBookProgressSync
-/// .syncOne]。此前这里对互联也跑 [SyncManager.syncBook]，写的是 host 上从不读回的
-/// WebDAV 文件箱（[SyncManager] 的 `_fileBoxIsClientOwned`），于是退出书后进度
-/// 根本没到对端，要等下一次全量 sweep 跑到书进度阶段。统计 / 有声书断点在互联下
-/// 本来就各走 live 聚合与断点 sweep，文件箱那份同样没人读，这里一并不再写。
+/// .syncOne]。互联后端在类型上就不是文件箱（它只是 [SyncRemote]，没有 [SyncBackend]
+/// 的书文件夹操作），[SyncManager.syncBook] 收不到它；统计 / 有声书断点在互联下各走
+/// live 聚合与断点 sweep。
 ///
 /// 云通道照旧走 [SyncManager.syncBook]。BUG-988 续：per-book 的分资产门控与 sweep
 /// 走**同一份** [resolveChannelSyncFlags]。

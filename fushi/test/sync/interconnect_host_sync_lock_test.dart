@@ -197,7 +197,8 @@ void main() {
     });
 
     test('本机出站聚合同步卡在网络上时（持整轮锁），对端 PUT 不被窄锁挡住', () async {
-      final Completer<Uint8List?> network = Completer<Uint8List?>();
+      final Completer<AggregateRemoteRead> network =
+          Completer<AggregateRemoteRead>();
       final Completer<void> fetchStarted = Completer<void>();
       // 按生产形状：出站同步整轮持 runExclusiveWithSync，本地落库步骤持窄锁。
       final Future<void> outbound = runExclusiveWithSync(() async {
@@ -218,7 +219,7 @@ void main() {
           db,
         ).applyAggregateSnapshot(_readingSnapshot(300)).timeout(_prompt);
       } finally {
-        network.complete(null);
+        network.complete(const AggregateRemoteEndpointMissing());
         await outbound;
       }
       expect(await _localChars(db), 300);
@@ -305,7 +306,8 @@ void main() {
         count: 4,
       );
 
-      final Completer<Uint8List?> network = Completer<Uint8List?>();
+      final Completer<AggregateRemoteRead> network =
+          Completer<AggregateRemoteRead>();
       final Completer<void> fetchStarted = Completer<void>();
       Object? pushed;
       final Future<void> outbound =
@@ -327,7 +329,11 @@ void main() {
       expect(await _localChars(db), 500);
       // 远端回来的是 200：merged 基于陈旧的本地 100 → 200。旧实现直接写回 merged
       // 会把 500 覆盖成 200。
-      network.complete(encodeAggregateWireJson(_readingSnapshot(200).toJson()));
+      network.complete(
+        AggregateRemoteSnapshot(
+          encodeAggregateWireJson(_readingSnapshot(200).toJson()),
+        ),
+      );
       await outbound.timeout(_prompt);
 
       expect(await _localChars(db), 500, reason: '统计只增不减：对端折进的值不得丢失');

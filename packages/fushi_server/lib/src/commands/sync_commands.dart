@@ -207,8 +207,8 @@ final String _aggregatePath = syncLiveEndpointPath(SyncKindId.aggregate);
 /// host 聚合端点的读写。只搬报文体字节（UTF-8 JSON），编解码见
 /// `aggregate_wire_codec.dart`——与 app 互联通道同一契约（HBK-AUDIT-028）。
 abstract class AggregateRemote {
-  /// host 的聚合快照报文体；老 host 无端点（404）返回 null。
-  Future<Uint8List?> fetch();
+  /// host 的聚合快照报文体；老 host 无端点（404）= [AggregateRemoteEndpointMissing]。
+  Future<AggregateRemoteRead> fetch();
 
   Future<void> push(Uint8List body);
 
@@ -296,18 +296,18 @@ class HttpAggregateRemote implements AggregateRemote {
   }
 
   @override
-  Future<Uint8List?> fetch() async {
+  Future<AggregateRemoteRead> fetch() async {
     final HttpClientResponse res = await _send('GET');
     if (res.statusCode == HttpStatus.notFound) {
       await res.drain<void>();
-      return null;
+      return const AggregateRemoteEndpointMissing();
     }
     _checkStatus(res, 'GET $_aggregatePath');
     final BytesBuilder body = await res.fold<BytesBuilder>(
       BytesBuilder(copy: false),
       (BytesBuilder b, List<int> chunk) => b..add(chunk),
     );
-    return body.takeBytes();
+    return AggregateRemoteSnapshot(body.takeBytes());
   }
 
   @override
@@ -337,7 +337,8 @@ Map<String, int> aggregateSnapshotCounts(AggregateSnapshot s) => <String, int>{
 /// [push] 时走与 app 互联通道同一个 [AggregateSyncService.syncOverClient]
 /// （拉 → 并集 → 写回本机 → 合并结果推回 host）。
 ///
-/// 老 host 无聚合端点时抛 [SyncRemoteException]（69）——只拉的命令没有可退化的路径。
+/// 老 host 无聚合端点时两种模式都抛 [SyncRemoteException]（69）：host 上 GET 与 PUT
+/// 是同一个处理器，GET 404 时 PUT 也必然 404，没有可退化的路径。
 Future<Map<String, Object?>> runAggregatePull(
   FushiDatabase db,
   AggregateRemote remote, {
@@ -350,8 +351,12 @@ Future<Map<String, Object?>> runAggregatePull(
   if (push) {
     Uint8List? fetched;
     bool pushed = false;
-    await service.syncOverClient(
-      fetchRemote: () async => fetched = await remote.fetch(),
+    final AggregateLiveSyncOutcome outcome = await service.syncOverClient(
+      fetchRemote: () async {
+        final AggregateRemoteRead read = await remote.fetch();
+        if (read is AggregateRemoteSnapshot) fetched = read.body;
+        return read;
+      },
       pushMerged: (Uint8List body) async {
         await remote.push(body);
         pushed = true;
@@ -360,14 +365,17 @@ Future<Map<String, Object?>> runAggregatePull(
       shareFavorites: favorites,
       shareWebHistory: webHistory,
     );
+    if (outcome == AggregateLiveSyncOutcome.endpointMissing) {
+      throw _aggregateEndpointMissing();
+    }
+    final Uint8List? pulled = fetched;
     return <String, Object?>{
       'mode': 'push',
-      'hostHasEndpoint': fetched != null,
-      'pulled': fetched == null
+      'hostHasEndpoint': true,
+      'pulled': pulled == null
           ? null
           : aggregateSnapshotCounts(
-              (decodeAggregateWireSnapshot(fetched!) ??
-                      const AggregateSnapshot())
+              (decodeAggregateWireSnapshot(pulled) ?? const AggregateSnapshot())
                   .select(
                     stats: stats,
                     favorites: favorites,
@@ -377,16 +385,10 @@ Future<Map<String, Object?>> runAggregatePull(
       'pushed': pushed,
     };
   }
-  final Uint8List? body = await remote.fetch();
-  if (body == null) {
-    throw SyncRemoteException(
-      _exitUnavailable,
-      tr(
-        'host 没有 $_aggregatePath 端点（版本过旧），无法拉取',
-        'The host has no $_aggregatePath endpoint (version too old), cannot pull',
-      ),
-    );
-  }
+  final Uint8List body = switch (await remote.fetch()) {
+    AggregateRemoteSnapshot(:final Uint8List body) => body,
+    AggregateRemoteEndpointMissing() => throw _aggregateEndpointMissing(),
+  };
   // 顶层非 object 的报文体按 fromJson 同律当空快照；非法 JSON 抛 FormatException。
   final AggregateSnapshot incoming =
       (decodeAggregateWireSnapshot(body) ?? const AggregateSnapshot()).select(
@@ -402,6 +404,14 @@ Future<Map<String, Object?>> runAggregatePull(
     'pushed': false,
   };
 }
+
+SyncRemoteException _aggregateEndpointMissing() => SyncRemoteException(
+  _exitUnavailable,
+  tr(
+    'host 没有 $_aggregatePath 端点（版本过旧），无法同步',
+    'The host has no $_aggregatePath endpoint (version too old), cannot sync',
+  ),
+);
 
 /// 解析出的同步目标。
 typedef SyncTarget = ({Uri url, String token, String? fingerprint});

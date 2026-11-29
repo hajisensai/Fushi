@@ -91,15 +91,15 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
 
   /// 互联聚合（统计 + 收藏）live 双向合并（TODO-1056 phase C）。
   ///
-  /// 复用 [AggregateSyncService.syncOverClient] 的通道无关核心（materialize 本地 →
-  /// GET host 快照 → [AggregateMergeService] 并集折叠 → 写回本地 DB（只 MAX / 并集
+  /// 复用 [AggregateSyncService.syncOverClient] 的通道无关核心（GET host 快照 →
+  /// materialize 本地 → [AggregateMergeService] 并集折叠 → 写回本地 DB（只 MAX / 并集
   /// upsert，幂等）→ PUT 合并后快照回 host）。IO 由本方法注入：GET 走
   /// [InterconnectSyncBackend.getRemoteAggregateBody]，PUT 走
   /// [InterconnectSyncBackend.putRemoteAggregateBody]。
   ///
-  /// host 没有聚合端点（GET 404 → null：老版本，或没接书库服务的 host）时这一维度没法
-  /// 同步：与合集 / 标签同纪律记一条「对端版本过旧」（[_notePeerGapLive]），不往同一条
-  /// 不存在的路由上 PUT——那只会每轮换来一个 404、把整段记成失败。
+  /// host 没有聚合端点（[AggregateLiveSyncOutcome.endpointMissing]：老版本，或没接书库
+  /// 服务的 host）时这一维度没法同步：与合集 / 标签同纪律记一条「对端版本过旧」
+  /// （[_notePeerGapLive]）。不 PUT 由 [AggregateSyncService.syncOverClient] 自己保证。
   ///
   /// 无 baseline / 无冲突弹窗（集合 + 单调语义无损）；删除不跨端传播；无 schema 变更。
   /// 整段做不下去时直接抛，由 [SyncStageRunner.execute] 裁决。
@@ -107,26 +107,19 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    bool endpointMissing = false;
-    await AggregateSyncService(
-      _db,
-      scope: _scope,
-      localApplyLock: runExclusiveWithSyncStateApply,
-    ).syncOverClient(
-      fetchRemote: () async {
-        final Uint8List? body = await backend.getRemoteAggregateBody();
-        endpointMissing = body == null;
-        return body;
-      },
-      pushMerged: (Uint8List body) async {
-        if (endpointMissing) return;
-        await backend.putRemoteAggregateBody(body);
-      },
-      shareStats: syncStats,
-      shareFavorites: syncFavorites,
-      shareWebHistory: syncWebHistory,
-    );
-    if (endpointMissing) {
+    final AggregateLiveSyncOutcome outcome =
+        await AggregateSyncService(
+          _db,
+          scope: _scope,
+          localApplyLock: runExclusiveWithSyncStateApply,
+        ).syncOverClient(
+          fetchRemote: backend.getRemoteAggregateBody,
+          pushMerged: backend.putRemoteAggregateBody,
+          shareStats: syncStats,
+          shareFavorites: syncFavorites,
+          shareWebHistory: syncWebHistory,
+        );
+    if (outcome == AggregateLiveSyncOutcome.endpointMissing) {
       await _notePeerGapLive(report, backend, SyncPeerGapDimension.aggregate);
     }
   }
