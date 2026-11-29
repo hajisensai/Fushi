@@ -13,7 +13,6 @@ import 'package:fushi_engine/media/music/disc/music_disc.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
@@ -125,6 +124,7 @@ void main() {
   late List<List<String>> importedBatches;
   late _FakePlugins plugins;
   late bool pluginsAvailable;
+  late bool readonly;
   late List<(String, String, bool)> lyricExports;
   late Map<String, MusicDiscInfo> discs;
   late MusicAudioCdJobs cdJobs;
@@ -169,6 +169,7 @@ void main() {
     importedBatches = <List<String>>[];
     plugins = _FakePlugins();
     pluginsAvailable = true;
+    readonly = false;
     lyricExports = <(String, String, bool)>[];
     discDir = p.join(tmp.path, 'live');
     discs = <String, MusicDiscInfo>{discDir: discInfo(discDir)};
@@ -179,7 +180,7 @@ void main() {
     routes = buildMusicImportCtlRoutesFor(
       MusicImportCtlDeps(
         database: () => db,
-        gates: OpGates.fake(),
+        gates: OpGates.fake(readonly: () => readonly),
         intakeAudioFiles: (FushiDatabase d, List<String> paths) async {
           importedBatches.add(paths);
           return MusicAudioIntakeResult(
@@ -519,6 +520,82 @@ void main() {
       );
       pluginsAvailable = false;
       expect(() => call('GET', '$kMusicCtlRoot/plugins'), _status(501));
+    });
+
+    test('没有插件运行时：清单与进程内调用器不可用，HTTP 先只读、后 501', () async {
+      final OpCatalog catalog = OpCatalog.build(
+        routes,
+        describeMusicImportOps(
+          OpDescribeKit(OpContext(ref: _Ref(_TestAppModel())), routes),
+        ),
+      );
+      final List<FushiOp> pluginOps = <FushiOp>[
+        for (final FushiOp op in catalog.ops)
+          if (op.route.pattern.startsWith('$kMusicCtlRoot/plugins')) op,
+      ];
+      expect(pluginOps, hasLength(5));
+      for (final FushiOp op in pluginOps) {
+        expect(op.currentAvailability().isAvailable, isTrue, reason: op.id);
+      }
+
+      pluginsAvailable = false;
+      for (final FushiOp op in pluginOps) {
+        expect(
+          op.currentAvailability().code,
+          'plugins_unavailable',
+          reason: op.id,
+        );
+      }
+      await expectLater(
+        OpInvoker(catalog).invoke(
+          pluginOps
+              .singleWhere(
+                (FushiOp op) =>
+                    op.route.method == 'GET' &&
+                    op.route.pattern == '$kMusicCtlRoot/plugins',
+              )
+              .id,
+          const <String, Object?>{},
+          caller: OpCaller.model,
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having(
+                (CtlFailure f) => f.message,
+                'message',
+                'plugins_unavailable: this device cannot run music plugins',
+              ),
+        ),
+      );
+      // HTTP 直连面：listingOnly 不在这里拒绝，交给按调用的门——没有运行时 501。
+      expect(() => call('GET', '$kMusicCtlRoot/plugins'), _status(501));
+      expect(
+        () => call(
+          'POST',
+          '$kMusicCtlRoot/plugins/install',
+          body: <String, Object?>{'path': package, 'confirm': true},
+        ),
+        _status(501),
+      );
+      // 只读与没有运行时同时成立：先报只读（迁移前处理器的顺序）。
+      readonly = true;
+      expect(
+        () => call(
+          'POST',
+          '$kMusicCtlRoot/plugins/install',
+          body: <String, Object?>{'path': package, 'confirm': true},
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having(
+                (CtlFailure f) => f.message,
+                'message',
+                '数据已迁移到新版，旧版处于只读状态',
+              ),
+        ),
+      );
     });
 
     test('列出 / 停用 / 卸载（卸载要 confirm）', () async {
