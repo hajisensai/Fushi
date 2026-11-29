@@ -97,8 +97,25 @@ void copy(Directory d, int max) {
 }
 ''');
       },
-      'nonRecursive_clean': (TreeBytesWalkTest t) async {
-        await t.assertWalkClean('''
+      // 复审变异 M0：平铺列举（不带 recursive:）+ 累加，TtsAudioCache.sizeBytes 原来的写法。
+      'flatList_awaitLength_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+Future<int> bytes(Directory d) async {
+  int total = 0;
+  await for (final FileSystemEntity e in d.list()) {
+    if (e is File) total += await e.length();
+  }
+  return total;
+}
+''';
+        await t.assertWalkReported(src, 'list');
+      },
+      'recursiveFalse_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
 import 'dart:io';
 
 import 'io_mock.dart';
@@ -107,6 +124,117 @@ int bytes(Directory d) {
   int total = 0;
   for (final FileSystemEntity e in d.listSync(recursive: false)) {
     if (e is File) total += e.lengthSync();
+  }
+  return total;
+}
+''';
+        await t.assertWalkReported(src, 'listSync');
+      },
+      // 复审变异 M1：手写递归，listSync() 不带 recursive、遇到子目录递归调自己。
+      'handRolledRecursion_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int walk(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync()) {
+    if (e is Directory) {
+      total += walk(e);
+    } else if (e is File) {
+      total += e.lengthSync();
+    }
+  }
+  return total;
+}
+''';
+        await t.assertWalkReported(src, 'listSync');
+      },
+      // 复审变异 M2：读文件大小放在同一个库的另一个声明里。
+      'sizeHelperInAnotherDeclaration_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int _sizeOf(FileSystemEntity e) => e is File ? e.lengthSync() : 0;
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    total += _sizeOf(e);
+  }
+  return total;
+}
+''';
+        await t.assertWalkReported(src, 'listSync');
+      },
+      'asyncSizeHelperMethod_byPath_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Sizer {
+  Future<int> _length(String path) async => File(path).length();
+
+  Future<int> bytes(Directory d) async {
+    int total = 0;
+    await for (final FileSystemEntity e in d.list()) {
+      total += await _length(e.path);
+    }
+    return total;
+  }
+}
+''';
+        await t.assertWalkReported(src, 'list');
+      },
+      'listingHelper_statVariable_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+List<FileSystemEntity> _entries(Directory d) => d.listSync();
+
+int bytes(Directory d) {
+  int total = 0;
+  final List<FileSystemEntity> all = _entries(d);
+  for (final FileSystemEntity e in all) {
+    final stat = e.statSync();
+    final int size = stat.size;
+    total += size;
+  }
+  return total;
+}
+''';
+        await t.assertWalkReported(src, '_entries', occurrence: 1);
+      },
+      'newFileFromEntityPath_fold_reported': (TreeBytesWalkTest t) async {
+        const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) => d
+    .listSync()
+    .map((FileSystemEntity e) => File(e.path))
+    .fold<int>(0, (int s, File f) => s + f.lengthSync());
+''';
+        await t.assertWalkReported(src, 'listSync');
+      },
+      'sizesNotFromListing_clean': (TreeBytesWalkTest t) async {
+        await t.assertWalkClean('''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d, List<File> parts) {
+  d.listSync();
+  int total = 0;
+  for (final File f in parts) {
+    total += f.lengthSync();
   }
   return total;
 }
@@ -224,6 +352,10 @@ extension DirectoryListing on Directory {
       const Stream<FileSystemEntity>.empty();
 }
 
+extension EntityPath on FileSystemEntity {
+  String get path => '';
+}
+
 extension FileLength on File {
   int lengthSync() => 0;
   Future<int> length() async => 0;
@@ -252,10 +384,14 @@ class TreeBytesWalkTest extends FushiRuleTest {
     writePackageFile('lib/src/io_mock.dart', _ioMock);
   }
 
-  Future<void> assertWalkReported(String src, String needle) async {
+  Future<void> assertWalkReported(
+    String src,
+    String needle, {
+    int occurrence = 0,
+  }) async {
     final String path = writePackageFile('lib/src/a.dart', src);
     await assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-      lintAt(src, needle),
+      lintAt(src, needle, occurrence: occurrence),
     ]);
   }
 
