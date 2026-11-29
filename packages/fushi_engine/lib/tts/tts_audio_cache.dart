@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
@@ -36,7 +37,9 @@ class TtsCachedAudio {
   final List<TtsBoundary> boundaries;
 }
 
-class TtsAudioCache {
+/// 朗读合成音频缓存。[hasPins] 变化（第一句被钉住 / 最后一句被放开）时通知监听者：
+/// 存储页据此刷新「此刻能不能清缓存」。
+class TtsAudioCache extends EngineChangeNotifier {
   TtsAudioCache({required this.root, this.maxBytes = 512 * 1024 * 1024});
 
   final Directory root;
@@ -57,15 +60,21 @@ class TtsAudioCache {
     return sha256.convert(utf8.encode(canonical)).toString();
   }
 
-  void pin(String key) => _pins[key] = (_pins[key] ?? 0) + 1;
+  void pin(String key) {
+    final bool before = hasPins;
+    _pins[key] = (_pins[key] ?? 0) + 1;
+    if (!before) notifyListeners();
+  }
 
   void unpin(String key) {
+    final bool before = hasPins;
     final int count = (_pins[key] ?? 0) - 1;
     if (count <= 0) {
       _pins.remove(key);
     } else {
       _pins[key] = count;
     }
+    if (before && !hasPins) notifyListeners();
   }
 
   bool isPinned(String key) => _pins.containsKey(key);

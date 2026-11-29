@@ -59,12 +59,42 @@ Future<String?> deleteStorageDerivedFiles(List<String> paths) async {
 
 /// [listenable] 的通知转成事件流（所有者的 `blockChanges` 用：引擎层的所有者接口不
 /// 依赖 Flutter）。有人听才挂监听，没人听就摘掉。
-Stream<void> listenableChanges(Listenable listenable) {
+Stream<void> listenableChanges(Listenable listenable) =>
+    notifierChanges(listenable.addListener, listenable.removeListener);
+
+/// 任何「加 / 摘监听器」形状的通知源（Flutter `Listenable`、引擎的
+/// `EngineChangeNotifier`）转成事件流：有人听才挂监听，没人听就摘掉。
+Stream<void> notifierChanges(
+  void Function(void Function() listener) addListener,
+  void Function(void Function() listener) removeListener,
+) {
   late final StreamController<void> controller;
   void notify() => controller.add(null);
   controller = StreamController<void>.broadcast(
-    onListen: () => listenable.addListener(notify),
-    onCancel: () => listenable.removeListener(notify),
+    onListen: () => addListener(notify),
+    onCancel: () => removeListener(notify),
+  );
+  return controller.stream;
+}
+
+/// 几个事件流合成一个：有人听才订阅它们，没人听就全部取消。
+Stream<void> mergedChanges(List<Stream<void>> sources) {
+  final List<StreamSubscription<void>> subscriptions =
+      <StreamSubscription<void>>[];
+  late final StreamController<void> controller;
+  controller = StreamController<void>.broadcast(
+    onListen: () {
+      for (final Stream<void> source in sources) {
+        subscriptions.add(source.listen(controller.add));
+      }
+    },
+    onCancel: () async {
+      final List<StreamSubscription<void>> all = List.of(subscriptions);
+      subscriptions.clear();
+      for (final StreamSubscription<void> s in all) {
+        await s.cancel();
+      }
+    },
   );
   return controller.stream;
 }
@@ -916,13 +946,21 @@ class SubtitleJobsStorageOwner extends StorageAreaOwner {
 /// 正在朗读 / 制卡引用着的句子被缓存自己钉住（`TtsAudioCache.pin`）。所以删除走缓存
 /// 自己的清空原语（跳过钉住的与正在写的），有句子钉着时整条先不让删。
 class TtsCacheStorageOwner extends StorageAreaOwner with StorageEntryOwner {
-  const TtsCacheStorageOwner({required this.clear, required this.inUse});
+  const TtsCacheStorageOwner({
+    required this.clear,
+    required this.inUse,
+    required this.inUseChanges,
+  });
 
   /// 清空未被使用的缓存（真实现 `TtsAudioCache.clear`）。
   final Future<void> Function() clear;
 
   /// 此刻有没有句子被钉着（真实现 `TtsAudioCache.hasPins`）。
   final bool Function() inUse;
+
+  /// [inUse] 可能变了（真实现 `TtsServices.cacheUsageChanges`：缓存的钉住集合由空变
+  /// 非空、由非空变空）。
+  final Stream<void> Function() inUseChanges;
 
   /// 线上 `kind` 名。
   static const String kWireKind = 'ttsCache';
@@ -967,6 +1005,9 @@ class TtsCacheStorageOwner extends StorageAreaOwner with StorageEntryOwner {
   @override
   String? blockedReasonOf(StorageEntryUsage entry) =>
       inUse() ? t.storage_entry_tts_cache_in_use : null;
+
+  @override
+  Stream<void> get blockChanges => inUseChanges();
 
   /// 删除走缓存自己的清空原语，不是裸删路径。
   @override
@@ -1071,6 +1112,7 @@ class LocalTtsEngineRef {
     required this.installDir,
     required this.canDeleteFiles,
     required this.isBusy,
+    required this.busyChanges,
     required this.remove,
   });
 
@@ -1086,6 +1128,9 @@ class LocalTtsEngineRef {
 
   /// 服务正在运行 / 正在安装。
   final bool Function() isBusy;
+
+  /// [isBusy] 可能变了（引擎自己的变化通知：服务起停、安装开始 / 结束都经它转发）。
+  final Stream<void> Function() busyChanges;
 
   /// 引擎自己的卸载原语（停服务、删专属目录、忘掉记录）。
   final Future<void> Function() remove;
@@ -1162,6 +1207,11 @@ class LocalTtsEnginesStorageOwner extends StorageAreaOwner
       (_engineOf(entry)?.isBusy() ?? false)
       ? t.storage_entry_tts_engine_busy
       : null;
+
+  @override
+  Stream<void> get blockChanges => mergedChanges(<Stream<void>>[
+    for (final LocalTtsEngineRef engine in engines()) engine.busyChanges(),
+  ]);
 
   @override
   bool get deletesPlainFiles => false;

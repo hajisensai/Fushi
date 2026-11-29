@@ -212,6 +212,7 @@ class StorageUsageActions {
         clear: () async => (await tts().cache()).clear(),
         // 这次运行里没人开过缓存，就不可能有句子被钉着。
         inUse: () => TtsServices.existing?.openedCache?.hasPins ?? false,
+        inUseChanges: () => tts().cacheUsageChanges,
       ),
       LocalTtsEnginesStorageOwner(
         engines: () {
@@ -224,6 +225,8 @@ class StorageUsageActions {
               installDir: () => gpt.settings.dir,
               canDeleteFiles: () => gpt.canDeleteFiles,
               isBusy: () => gpt.server.isRunning || gpt.installer.isBusy,
+              busyChanges: () =>
+                  notifierChanges(gpt.addListener, gpt.removeListener),
               remove: () => gpt.remove(deleteFiles: true),
             ),
             LocalTtsEngineRef(
@@ -232,6 +235,8 @@ class StorageUsageActions {
               canDeleteFiles: () => irodori.canDeleteFiles,
               isBusy: () =>
                   irodori.server.isRunning || irodori.installer.isBusy,
+              busyChanges: () =>
+                  notifierChanges(irodori.addListener, irodori.removeListener),
               remove: () => irodori.remove(deleteFiles: true),
             ),
             for (final (String label, VoicevoxLocalEngine engine)
@@ -244,6 +249,8 @@ class StorageUsageActions {
                 installDir: () => engine.settings.dir,
                 canDeleteFiles: () => engine.canDeleteFiles,
                 isBusy: () => engine.server.isRunning || engine.isInstalling,
+                busyChanges: () =>
+                    notifierChanges(engine.addListener, engine.removeListener),
                 remove: () => engine.remove(deleteFiles: true),
               ),
           ];

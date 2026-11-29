@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -105,7 +106,11 @@ void main() {
     final Map<StorageCategoryId, StorageCategoryUsage> usage = await scan(
       service(),
       subsystemOwners: <StorageAreaOwner>[
-        TtsCacheStorageOwner(clear: () async => cleared++, inUse: () => false),
+        TtsCacheStorageOwner(
+          clear: () async => cleared++,
+          inUse: () => false,
+          inUseChanges: () => const Stream<void>.empty(),
+        ),
       ],
     );
     final StorageCategoryUsage cacheUsage = usage[StorageCategoryId.cache]!;
@@ -188,10 +193,16 @@ void main() {
     writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
     bool pinned = true;
     int cleared = 0;
+    final StreamController<void> pins = StreamController<void>.broadcast();
+    addTearDown(pins.close);
     final StorageCategoryUsage cacheUsage = (await scan(
       service(),
       subsystemOwners: <StorageAreaOwner>[
-        TtsCacheStorageOwner(clear: () async => cleared++, inUse: () => pinned),
+        TtsCacheStorageOwner(
+          clear: () async => cleared++,
+          inUse: () => pinned,
+          inUseChanges: () => pins.stream,
+        ),
       ],
     ))[StorageCategoryId.cache]!;
     final StorageEntryUsage tts = cacheUsage.entries.single;
@@ -201,7 +212,12 @@ void main() {
     expect(blocked.changed, false);
     expect(cleared, 0);
 
+    // 放开最后一句时所有者发变化事件，页面据此重建这一行（不必等重新扫描）。
+    final Future<void> changed = tts.owner.blockChanges!.first;
     pinned = false;
+    pins.add(null);
+    await changed;
+    expect(tts.owner.blockedReasonOf(tts), isNull);
     expect((await deleteStorageEntry(tts)).failure, isNull);
     expect(cleared, 1);
   });
@@ -211,8 +227,11 @@ void main() {
     late bool busy;
     late bool owned;
     late int removed;
+    late StreamController<void> engineChanges;
 
     setUp(() {
+      engineChanges = StreamController<void>.broadcast();
+      addTearDown(engineChanges.close);
       installed = p.join(support.path, 'gpt_sovits', 'fushi-gpt-sovits');
       busy = false;
       owned = true;
@@ -230,6 +249,7 @@ void main() {
               installDir: () => dir ?? installed,
               canDeleteFiles: () => owned,
               isBusy: () => busy,
+              busyChanges: () => engineChanges.stream,
               remove: () async {
                 removed++;
                 Directory(installed).deleteSync(recursive: true);
@@ -271,7 +291,12 @@ void main() {
         subsystemOwners: <StorageAreaOwner>[owner()],
       ))[StorageCategoryId.models]!;
       final StorageEntryUsage engine = entryOf(models, 'GPT-SoVITS');
+      // 服务起来时引擎发变化通知，所有者把它转成 blockChanges，页面据此重建这一行。
+      final Future<void> changed = engine.owner.blockChanges!.first;
       busy = true;
+      engineChanges.add(null);
+      await changed;
+      expect(engine.owner.blockedReasonOf(engine), isNotNull);
       final StorageEntryDeleteOutcome outcome = await deleteStorageEntry(
         engine,
       );

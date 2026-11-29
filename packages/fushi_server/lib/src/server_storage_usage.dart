@@ -70,6 +70,10 @@ class _ServerFilesOwner extends StorageEntryOwner {
   String? blockedReasonOf(StorageEntryUsage entry) =>
       'fushi_server reports storage usage read-only';
 
+  // 原因是常量，永远不变。
+  @override
+  Stream<void>? get blockChanges => null;
+
   @override
   Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) =>
       throw UnsupportedError('fushi_server reports storage usage read-only');
