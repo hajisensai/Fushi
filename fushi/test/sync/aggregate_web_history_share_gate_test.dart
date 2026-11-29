@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 浏览历史不跟「共享收藏夹」走（批量合并审查 B）：v128 把浏览历史挂在收藏族下，
 /// 已开共享收藏的存量用户升级后第一轮同步就把整份浏览轨迹推到云端 / 互联 host。
@@ -174,7 +175,7 @@ void main() {
   });
 
   group('互联 host（getAggregateBody / applyAggregateBody）', () {
-    LocalLibraryHostService host() => LocalLibraryHostService.partial(
+    LocalLibraryHostService host() => partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

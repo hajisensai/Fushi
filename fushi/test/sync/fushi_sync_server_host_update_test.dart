@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 Pp8XPyve0N：`/api/host/update` 的鉴权 / 开关 / 平台门 / 信任区 / nonce 行为。
 class _FakeUpdater implements HostSelfUpdater {
@@ -53,7 +54,7 @@ void main() {
   Future<void> startServer({bool wireUpdater = true}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_host_update_test');
     updater = _FakeUpdater();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
@@ -63,8 +64,8 @@ void main() {
         peerToken,
         otherPeerToken,
       }),
+      hostSelfUpdater: wireUpdater ? updater : null,
     );
-    if (wireUpdater) server.hostSelfUpdater = updater;
     await server.start();
   }
 
@@ -217,7 +218,9 @@ void main() {
   // 信任区拒；鉴权仍是专属 token + 主机开关 + 一次性 nonce。
   test('P2P tunnel peer with its own token can trigger the update', () async {
     await startServer();
-    final int p2pPort = await server.startP2pListener();
+    final int p2pPort = await server.startP2pListener(
+      peerResolver: (int _) => null,
+    );
     final String nonce = await issueNonce(peerToken, port: p2pPort);
     final http.Response resp = await trigger(peerToken, nonce, port: p2pPort);
     expect(resp.statusCode, 200);
@@ -226,7 +229,9 @@ void main() {
 
   test('P2P tunnel peer is still bound by the host switch', () async {
     await startServer();
-    final int p2pPort = await server.startP2pListener();
+    final int p2pPort = await server.startP2pListener(
+      peerResolver: (int _) => null,
+    );
     updater.allowed = false;
     final String nonce = await issueNonce(peerToken, port: p2pPort);
     final http.Response off = await trigger(peerToken, nonce, port: p2pPort);

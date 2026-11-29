@@ -26,6 +26,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -108,7 +109,7 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('et3pmrzo0k_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+    final LocalLibraryHostService libSvc = partialLibraryHost(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},
@@ -124,7 +125,7 @@ void main() {
         return sanitizeTtuFilename(title);
       },
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

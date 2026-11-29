@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 自签一张 127.0.0.1 的证书，让被测 server 真的跑在 HTTPS 上。
 SecurityContext _selfSignedContext() {
@@ -35,7 +36,7 @@ void main() {
       );
       final FushiRemoteGameStreamService service =
           FushiRemoteGameStreamService();
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: root.path,
         port: 0,
         token: 'shared',
@@ -120,7 +121,7 @@ void main() {
       'stream_plain_',
     );
     final FushiRemoteGameStreamService service = FushiRemoteGameStreamService();
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',
@@ -183,7 +184,7 @@ void main() {
 
   test('a server without the game-stream service says it is off', () async {
     final Directory root = await Directory.systemTemp.createTemp('stream_off_');
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',

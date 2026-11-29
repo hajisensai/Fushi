@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联漫画源的 host 实现层：真 DB + 真磁盘。
 ///
@@ -30,7 +31,7 @@ void main() {
   setUp(() {
     db = _CountingDatabase();
     tmp = Directory.systemTemp.createTempSync('hbk_host_manga');
-    svc = LocalLibraryHostService.partial(
+    svc = partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},
@@ -89,7 +90,7 @@ void main() {
 
   test('页表按 manga.json 顺序给出页序、尺寸与阅读模式', () async {
     await insertManga(bookKey: 'vol1', readingMode: 'webtoon');
-    final RemoteMangaManifest manifest = await svc.mangaManifest('vol1');
+    final RemoteMangaManifest manifest = await svc.manga.mangaManifest('vol1');
     expect(manifest.bookKey, 'vol1');
     expect(manifest.readingMode, 'webtoon');
     expect(manifest.pages.map((RemoteMangaPageInfo e) => e.index), <int>[0, 1]);
@@ -110,13 +111,13 @@ void main() {
 
   test('页图按 index 解析到真实文件，字节与页序对应', () async {
     await insertManga(bookKey: 'vol1');
-    expect((await svc.mangaPageFile('vol1', 0)).readAsBytesSync(), <int>[
+    expect((await svc.manga.mangaPageFile('vol1', 0)).readAsBytesSync(), <int>[
       0xFF,
       0xD8,
       0xFF,
       0,
     ]);
-    expect((await svc.mangaPageFile('vol1', 1)).readAsBytesSync(), <int>[
+    expect((await svc.manga.mangaPageFile('vol1', 1)).readAsBytesSync(), <int>[
       0xFF,
       0xD8,
       0xFF,
@@ -129,13 +130,13 @@ void main() {
       bookKey: 'vol1',
       pageUrls: const <String>['images/a/p1.jpg', 'images/b/p1.jpg'],
     );
-    final RemoteMangaManifest manifest = await svc.mangaManifest('vol1');
+    final RemoteMangaManifest manifest = await svc.manga.mangaManifest('vol1');
     expect(manifest.pages.map((RemoteMangaPageInfo e) => e.name), <String>[
       'a/p1.jpg',
       'b/p1.jpg',
     ]);
-    final File first = await svc.mangaPageFile('vol1', 0);
-    final File second = await svc.mangaPageFile('vol1', 1);
+    final File first = await svc.manga.mangaPageFile('vol1', 0);
+    final File second = await svc.manga.mangaPageFile('vol1', 1);
     expect(first.path, isNot(second.path));
   });
 
@@ -146,14 +147,20 @@ void main() {
       writeImages: false,
     );
     File(p.join(tmp.path, 'secret.txt')).writeAsStringSync('nope');
-    await expectLater(svc.mangaPageFile('vol1', 0), throwsA(isA<StateError>()));
+    await expectLater(
+      svc.manga.mangaPageFile('vol1', 0),
+      throwsA(isA<StateError>()),
+    );
   });
 
   test('越界页 StateError', () async {
     await insertManga(bookKey: 'vol1');
-    await expectLater(svc.mangaPageFile('vol1', 5), throwsA(isA<StateError>()));
     await expectLater(
-      svc.mangaPageFile('vol1', -1),
+      svc.manga.mangaPageFile('vol1', 5),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(
+      svc.manga.mangaPageFile('vol1', -1),
       throwsA(isA<StateError>()),
     );
   });
@@ -172,7 +179,10 @@ void main() {
         importedAt: DateTime.now().millisecondsSinceEpoch,
       ),
     );
-    await expectLater(svc.mangaManifest('novel'), throwsA(isA<StateError>()));
+    await expectLater(
+      svc.manga.mangaManifest('novel'),
+      throwsA(isA<StateError>()),
+    );
   });
 
   test('占位空合集不给页表——与清单的 hasMangaContent 判据同源（BUG-2400）', () async {
@@ -181,7 +191,10 @@ void main() {
       pageUrls: const <String>[],
       writeImages: false,
     );
-    await expectLater(svc.mangaManifest('empty'), throwsA(isA<StateError>()));
+    await expectLater(
+      svc.manga.mangaManifest('empty'),
+      throwsA(isA<StateError>()),
+    );
     // 清单侧对同一本的结论必须一致，否则就是「列表说有、点开说没有」。
     final RemoteBookInfo row = (await svc.listBooks()).firstWhere(
       (RemoteBookInfo b) => b.bookKey == 'empty',
@@ -191,7 +204,10 @@ void main() {
 
   test('缺页图的书不给页表（清单也不会声称有内容）', () async {
     await insertManga(bookKey: 'missing', writeImages: false);
-    await expectLater(svc.mangaManifest('missing'), throwsA(isA<StateError>()));
+    await expectLater(
+      svc.manga.mangaManifest('missing'),
+      throwsA(isA<StateError>()),
+    );
     final RemoteBookInfo row = (await svc.listBooks()).firstWhere(
       (RemoteBookInfo b) => b.bookKey == 'missing',
     );
@@ -200,11 +216,11 @@ void main() {
 
   test('穿越形状的 bookKey 一律 ArgumentError', () async {
     await expectLater(
-      svc.mangaManifest('../etc/passwd'),
+      svc.manga.mangaManifest('../etc/passwd'),
       throwsA(isA<ArgumentError>()),
     );
     await expectLater(
-      svc.mangaPageFile('../etc/passwd', 0),
+      svc.manga.mangaPageFile('../etc/passwd', 0),
       throwsA(isA<ArgumentError>()),
     );
   });
@@ -301,12 +317,12 @@ void main() {
           .write(const EpubBooksCompanion(title: Value<String>('第二巻')));
       db.allBookReads = 0;
 
-      await svc.mangaPageFile('vol1', 0);
-      await svc.mangaPageFile('vol1', 1);
-      await svc.mangaManifest('vol1');
+      await svc.manga.mangaPageFile('vol1', 0);
+      await svc.manga.mangaPageFile('vol1', 1);
+      await svc.manga.mangaManifest('vol1');
       expect(db.allBookReads, 0, reason: 'bookKey 命中主键，不该读全表');
 
-      final File byTitle = await svc.mangaPageFile('第二巻', 0);
+      final File byTitle = await svc.manga.mangaPageFile('第二巻', 0);
       expect(byTitle.path, contains('vol2'));
       expect(db.allBookReads, 1, reason: '书名只能回落全表找');
     });
@@ -315,7 +331,10 @@ void main() {
       final String dir = await insertManga(bookKey: 'vol1');
       final File json = File(p.join(dir, kMangaPackageMarker));
       final DateTime modified = json.lastModifiedSync();
-      expect((await svc.mangaPageFile('vol1', 0)).readAsBytesSync().last, 0);
+      expect(
+        (await svc.manga.mangaPageFile('vol1', 0)).readAsBytesSync().last,
+        0,
+      );
 
       // 同大小、同修改时间，内容里两页对调：缓存键没变 → 仍按上次解析的页序给。
       rewriteKeepingMtime(
@@ -323,11 +342,17 @@ void main() {
         pagesJson(const <String>['images/p2.jpg', 'images/p1.jpg']),
         modified,
       );
-      expect((await svc.mangaPageFile('vol1', 0)).readAsBytesSync().last, 0);
+      expect(
+        (await svc.manga.mangaPageFile('vol1', 0)).readAsBytesSync().last,
+        0,
+      );
 
       // 修改时间变了 → 重读，页序换成盘上的。
       json.setLastModifiedSync(modified.add(const Duration(seconds: 2)));
-      expect((await svc.mangaPageFile('vol1', 0)).readAsBytesSync().last, 1);
+      expect(
+        (await svc.manga.mangaPageFile('vol1', 0)).readAsBytesSync().last,
+        1,
+      );
 
       // 大小变了（修改时间保持）→ 重读：只剩一页，第 1 页越界。
       rewriteKeepingMtime(
@@ -335,21 +360,24 @@ void main() {
         pagesJson(const <String>['images/p1.jpg']),
         modified.add(const Duration(seconds: 2)),
       );
-      expect((await svc.mangaPageFile('vol1', 0)).readAsBytesSync().last, 0);
+      expect(
+        (await svc.manga.mangaPageFile('vol1', 0)).readAsBytesSync().last,
+        0,
+      );
       await expectLater(
-        svc.mangaPageFile('vol1', 1),
+        svc.manga.mangaPageFile('vol1', 1),
         throwsA(isA<StateError>()),
       );
     });
 
     test('单卷：缓存命中后只核对被请求的那一页', () async {
       final String dir = await insertManga(bookKey: 'vol1');
-      await svc.mangaPageFile('vol1', 0);
+      await svc.manga.mangaPageFile('vol1', 0);
       File(p.join(dir, 'images', 'p2.jpg')).deleteSync();
       // 被删的那页 404 形状；没被删的照给（没缓存时整卷判「缺页图」，见上面的用例）。
-      expect((await svc.mangaPageFile('vol1', 0)).existsSync(), isTrue);
+      expect((await svc.manga.mangaPageFile('vol1', 0)).existsSync(), isTrue);
       await expectLater(
-        svc.mangaPageFile('vol1', 1),
+        svc.manga.mangaPageFile('vol1', 1),
         throwsA(isA<StateError>()),
       );
     });
@@ -365,7 +393,7 @@ void main() {
       final File json = mangaChapterJsonFile(chapterDir);
       final DateTime modified = json.lastModifiedSync();
       expect(
-        (await svc.mangaChapterPageFile(
+        (await svc.manga.mangaChapterPageFile(
           'mihon-abc',
           digest,
           0,
@@ -390,7 +418,7 @@ void main() {
         modified,
       );
       expect(
-        (await svc.mangaChapterPageFile(
+        (await svc.manga.mangaChapterPageFile(
           'mihon-abc',
           digest,
           0,
@@ -402,12 +430,12 @@ void main() {
       // 运行时可现取 → 与没有缓存时同一个 404 形状。
       File(p.join(chapterDir.path, 'images', 'page-000001.jpg')).deleteSync();
       await expectLater(
-        svc.mangaChapterPageFile('mihon-abc', digest, 0),
+        svc.manga.mangaChapterPageFile('mihon-abc', digest, 0),
         throwsA(isA<StateError>()),
       );
       // 另一页也不再给：完整判定没过关，缓存已清。
       await expectLater(
-        svc.mangaChapterPageFile('mihon-abc', digest, 1),
+        svc.manga.mangaChapterPageFile('mihon-abc', digest, 1),
         throwsA(isA<StateError>()),
       );
     });
@@ -447,7 +475,9 @@ void main() {
         downloaded: const <String>{'/c/1', '/c/3'},
         halfDownloaded: const <String>{'/c/2'},
       );
-      final RemoteMangaManifest manifest = await svc.mangaManifest('mihon-abc');
+      final RemoteMangaManifest manifest = await svc.manga.mangaManifest(
+        'mihon-abc',
+      );
       expect(manifest.pages, isEmpty);
       expect(manifest.hasChapters, isTrue);
       expect(
@@ -476,7 +506,7 @@ void main() {
         halfDownloaded: const <String>{'/c/1'},
       );
       await expectLater(
-        svc.mangaManifest('mihon-half'),
+        svc.manga.mangaManifest('mihon-half'),
         throwsA(isA<StateError>()),
       );
     });
@@ -488,7 +518,7 @@ void main() {
         downloaded: const <String>{'/c/1'},
       );
       final String digest = mangaChapterDigest('/c/1');
-      final RemoteMangaManifest chapter = await svc.mangaChapterManifest(
+      final RemoteMangaManifest chapter = await svc.manga.mangaChapterManifest(
         'mihon-abc',
         digest,
       );
@@ -498,10 +528,14 @@ void main() {
         1,
       ]);
       expect(chapter.pages.first.name, 'page-000001.jpg');
-      final File page = await svc.mangaChapterPageFile('mihon-abc', digest, 1);
+      final File page = await svc.manga.mangaChapterPageFile(
+        'mihon-abc',
+        digest,
+        1,
+      );
       expect(page.readAsBytesSync(), <int>[0xFF, 0xD8, 4, 1]);
       // 带页身份取（HBK-AUDIT-205）：对得上照给，对不上拒。
-      final File checked = await svc.mangaChapterPageFile(
+      final File checked = await svc.manga.mangaChapterPageFile(
         'mihon-abc',
         digest,
         1,
@@ -509,7 +543,7 @@ void main() {
       );
       expect(checked.path, page.path);
       await expectLater(
-        svc.mangaChapterPageFile(
+        svc.manga.mangaChapterPageFile(
           'mihon-abc',
           digest,
           1,
@@ -518,12 +552,12 @@ void main() {
         throwsA(isA<MangaPageChanged>()),
       );
       await expectLater(
-        svc.mangaChapterPageFile('mihon-abc', digest, 2),
+        svc.manga.mangaChapterPageFile('mihon-abc', digest, 2),
         throwsA(isA<StateError>()),
       );
       // 单卷通道对章节式条目不给页：根 manga.json 是占位。
       await expectLater(
-        svc.mangaPageFile('mihon-abc', 0),
+        svc.manga.mangaPageFile('mihon-abc', 0),
         throwsA(isA<StateError>()),
       );
     });
@@ -535,18 +569,18 @@ void main() {
         downloaded: const <String>{'/c/1'},
       );
       await expectLater(
-        svc.mangaChapterManifest('mihon-abc', mangaChapterDigest('/c/2')),
+        svc.manga.mangaChapterManifest('mihon-abc', mangaChapterDigest('/c/2')),
         throwsA(isA<StateError>()),
       );
       final List<String> bad = <String>['..', 'ABCDEF', '../../x', '0' * 23];
       for (final String digest in bad) {
         await expectLater(
-          svc.mangaChapterManifest('mihon-abc', digest),
+          svc.manga.mangaChapterManifest('mihon-abc', digest),
           throwsA(isA<ArgumentError>()),
           reason: digest,
         );
         await expectLater(
-          svc.mangaChapterPageFile('mihon-abc', digest, 0),
+          svc.manga.mangaChapterPageFile('mihon-abc', digest, 0),
           throwsA(isA<ArgumentError>()),
           reason: digest,
         );
@@ -569,7 +603,7 @@ void main() {
       );
       if (pageCache.existsSync()) pageCache.deleteSync(recursive: true);
       reader = _FakeOnlineReader();
-      online = LocalLibraryHostService.partial(
+      online = partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},
@@ -588,7 +622,7 @@ void main() {
         (RemoteBookInfo b) => b.bookKey == 'mihon-none',
       );
       expect(book.hasMangaChapters, isTrue);
-      final RemoteMangaManifest manifest = await online.mangaManifest(
+      final RemoteMangaManifest manifest = await online.manga.mangaManifest(
         'mihon-none',
       );
       expect(
@@ -609,10 +643,8 @@ void main() {
         downloaded: const <String>{},
       );
       final String digest = mangaChapterDigest('/c/1');
-      final RemoteMangaManifest chapter = await online.mangaChapterManifest(
-        'mihon-none',
-        digest,
-      );
+      final RemoteMangaManifest chapter = await online.manga
+          .mangaChapterManifest('mihon-none', digest);
       expect(chapter.pages.map((RemoteMangaPageInfo e) => e.index), <int>[
         0,
         1,
@@ -624,14 +656,14 @@ void main() {
         null,
         'source\u0000https://cdn.example/2.png',
       ]);
-      final File page = await online.mangaChapterPageFile(
+      final File page = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         1,
       );
       expect(p.extension(page.path), '.png');
       expect(page.readAsBytesSync(), _FakeOnlineReader.pageBytes(1));
-      final File again = await online.mangaChapterPageFile(
+      final File again = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         1,
@@ -640,7 +672,7 @@ void main() {
       expect(reader.pageFetches, 1);
       expect(reader.lastChapter?['key'], '/c/1');
       await expectLater(
-        online.mangaChapterPageFile('mihon-none', digest, 3),
+        online.manga.mangaChapterPageFile('mihon-none', digest, 3),
         throwsA(isA<StateError>()),
       );
     });
@@ -656,12 +688,12 @@ void main() {
       // 才会真正并发地落盘 / 改名。
       final Completer<void> gate = Completer<void>();
       reader.gate = gate;
-      final Future<File> first = online.mangaChapterPageFile(
+      final Future<File> first = online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         2,
       );
-      final Future<File> second = online.mangaChapterPageFile(
+      final Future<File> second = online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         2,
@@ -688,7 +720,7 @@ void main() {
         downloaded: const <String>{},
       );
       final String digest = mangaChapterDigest('/c/1');
-      final File before = await online.mangaChapterPageFile(
+      final File before = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         0,
@@ -699,15 +731,15 @@ void main() {
         null,
         'https://cdn.example/2.png',
       ];
-      final File after = await online.mangaChapterPageFile(
+      final File after = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         0,
       );
       expect(after.path, isNot(before.path));
       expect(reader.pageFetches, 2, reason: '换了身份的页重新现取');
-      await online.mangaChapterPageFile('mihon-none', digest, 2);
-      await online.mangaChapterPageFile('mihon-none', digest, 2);
+      await online.manga.mangaChapterPageFile('mihon-none', digest, 2);
+      await online.manga.mangaChapterPageFile('mihon-none', digest, 2);
       expect(reader.pageFetches, 3, reason: '身份没变的页照旧复用缓存');
     });
 
@@ -718,13 +750,11 @@ void main() {
         downloaded: const <String>{},
       );
       final String digest = mangaChapterDigest('/c/1');
-      final RemoteMangaManifest chapter = await online.mangaChapterManifest(
-        'mihon-none',
-        digest,
-      );
+      final RemoteMangaManifest chapter = await online.manga
+          .mangaChapterManifest('mihon-none', digest);
       final String expected0 = remoteMangaPageKeyDigest(chapter.pages[0].key!);
       // 身份对得上：照常给页，并把身份交给运行时在同一份页表上再核一次。
-      final File page = await online.mangaChapterPageFile(
+      final File page = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         0,
@@ -740,7 +770,7 @@ void main() {
         'https://cdn.example/0.png',
       ];
       await expectLater(
-        online.mangaChapterPageFile(
+        online.manga.mangaChapterPageFile(
           'mihon-none',
           digest,
           0,
@@ -750,7 +780,7 @@ void main() {
       );
       // 认不出身份的页（第 1 页）带着身份来取也拒：核不了就不能当成同一页。
       await expectLater(
-        online.mangaChapterPageFile(
+        online.manga.mangaChapterPageFile(
           'mihon-none',
           digest,
           1,
@@ -769,10 +799,8 @@ void main() {
         downloaded: const <String>{},
       );
       final String digest = mangaChapterDigest('/c/1');
-      final RemoteMangaManifest before = await online.mangaChapterManifest(
-        'mihon-none',
-        digest,
-      );
+      final RemoteMangaManifest before = await online.manga
+          .mangaChapterManifest('mihon-none', digest);
 
       // host 的下载服务把这章下完：页图 + 源端页身份旁注 + manga.json（与
       // MangaDownloadService 同一组引擎 helper）。
@@ -798,7 +826,7 @@ void main() {
       mangaChapterJsonFile(chapterDir).writeAsStringSync(json);
 
       // 下载后的页表：源端认得的页报与下载前同一个身份，认不得的页按文件认。
-      final RemoteMangaManifest after = await online.mangaChapterManifest(
+      final RemoteMangaManifest after = await online.manga.mangaChapterManifest(
         'mihon-none',
         digest,
       );
@@ -807,7 +835,7 @@ void main() {
       expect(after.pages[2].key, before.pages[2].key);
 
       // 拿着下载前的页表来取：给的是已下载的文件，不再打运行时。
-      final File page = await online.mangaChapterPageFile(
+      final File page = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         2,
@@ -816,7 +844,7 @@ void main() {
       expect(p.isWithin(chapterDir.path, page.path), isTrue);
       expect(page.readAsBytesSync().last, 0x42);
       // 按文件认页的身份（旧 host 报的页表）照样认。
-      final File byFile = await online.mangaChapterPageFile(
+      final File byFile = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         1,
@@ -827,7 +855,7 @@ void main() {
 
       // 另一页的源端身份不冒充这一页。
       await expectLater(
-        online.mangaChapterPageFile(
+        online.manga.mangaChapterPageFile(
           'mihon-none',
           digest,
           0,
@@ -843,7 +871,7 @@ void main() {
         chapterDir,
       ).writeAsStringSync(jsonEncode(<String, Object?>{'pages': pages}));
       await expectLater(
-        online.mangaChapterPageFile(
+        online.manga.mangaChapterPageFile(
           'mihon-none',
           digest,
           2,
@@ -862,11 +890,11 @@ void main() {
       final String digest = mangaChapterDigest('/c/1');
       reader.racingKeys = () => 'https://cdn.example/other.png';
       await expectLater(
-        online.mangaChapterPageFile('mihon-none', digest, 0),
+        online.manga.mangaChapterPageFile('mihon-none', digest, 0),
         throwsA(isA<MangaPageChanged>()),
       );
       reader.racingKeys = null;
-      final File page = await online.mangaChapterPageFile(
+      final File page = await online.manga.mangaChapterPageFile(
         'mihon-none',
         digest,
         0,
@@ -926,7 +954,10 @@ void main() {
       );
       expect(book.hasMangaChapters, isFalse);
       await expectLater(
-        online.mangaChapterManifest('mihon-none', mangaChapterDigest('/c/1')),
+        online.manga.mangaChapterManifest(
+          'mihon-none',
+          mangaChapterDigest('/c/1'),
+        ),
         throwsA(isA<StateError>()),
       );
       expect(reader.pageFetches, 0);

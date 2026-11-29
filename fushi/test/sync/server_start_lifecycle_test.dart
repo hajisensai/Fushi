@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1573：互联 host 的启动/销毁生命周期 + 手动同步的逐通道隔离。
 ///
@@ -28,7 +28,7 @@ FushiSyncServerController _controller(FushiDatabase db) =>
       navigatorKey: GlobalKey<NavigatorState>(),
       database: () => db,
       syncDataDir: () => Directory.systemTemp.path,
-      services: AppHostServices.partial(
+      services: partialAppHostServices(
         remoteLookupServiceFactory: () =>
             throw StateError('lookup factory exploded'),
       ),

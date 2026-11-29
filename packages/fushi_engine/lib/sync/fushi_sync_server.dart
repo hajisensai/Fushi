@@ -55,7 +55,7 @@ import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/host_request_observer.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show kLiveLibraryPdfBooksCapability;
+    show isPdfFile, kLiveLibraryPdfBooksCapability;
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
@@ -171,7 +171,7 @@ const String kFushiRequestZone = 'fushi.zone';
 const String kFushiP2pRemoteAddress = 'P2P tunnel';
 
 /// 请求上下文里隧道对端 NodeId 的键（只在 [kFushiRequestZone] 为 `'p2p'` 且
-/// [FushiSyncServer.p2pPeerResolver] 查得到时存在）。
+/// [FushiSyncServer.startP2pListener] 的 `peerResolver` 查得到时存在）。
 const String kFushiP2pPeer = 'fushi.p2p.peer';
 
 /// 没有稳定 deviceId 的配对（v1 `/api/pair`、不带 `clientDeviceId` 的 v2 confirm）
@@ -564,7 +564,7 @@ class FushiSyncServer {
     required int port,
     required String token,
     required FushiListenScope listenScope,
-    required FushiHostAssembly host,
+    required this.host,
     SecurityContext? securityContext,
     String? hostFingerprint,
     String? deviceName,
@@ -584,7 +584,6 @@ class FushiSyncServer {
        _requestedPort = port,
        _token = token,
        _listenScope = listenScope,
-       _host = host,
        _securityContext = securityContext,
        _hostFingerprint = hostFingerprint,
        _deviceName = deviceName,
@@ -612,132 +611,9 @@ class FushiSyncServer {
     }
   }
 
-  /// 测试用：只给用得到的服务 / 钩子（[FushiHostAssembly.partial]），监听范围默认只回环。生产装配只用
-  /// 主构造器 + 逐个明说的 [FushiHostAssembly]。
-  @visibleForTesting
-  FushiSyncServer.partial({
-    required String syncDataDir,
-    required int port,
-    required String token,
-    bool allowLan = false,
-    FushiListenScope? listenScope,
-    FushiRemoteLookupService? remoteLookupService,
-    FushiRemoteMiningService? miningService,
-    FushiRemoteHistoryService? historyService,
-    FushiLibraryHostService? libraryService,
-    MangaOcrHostJobManager? mangaOcrJobs,
-    ScreenOcrHost? screenOcr,
-    HostJobManager? hostJobs,
-    HostSubscriptionHost? subscriptions,
-    HostDownloadHost? downloads,
-    HostTorrentEngine? torrentEngine,
-    HostAssistantProvider? assistant,
-    EngineMusicLibraryHost? musicLibrary,
-    PrefStore? prefs,
-    HostDictionaryMediaProvider? dictionaryMediaProvider,
-    HostDictionaryStylesProvider? dictionaryStylesProvider,
-    FushiRemoteGameStreamService? gameStreamService,
-    VideoRemoteService? videoRemoteService,
-    HostPairApproval? onPairRequest,
-    HostPairPinSupplier? onPairPinGenerated,
-    HostLanRequiresPin? lanRequiresPinProvider,
-    HostTrustedProxies? trustedProxiesProvider,
-    HostPairSessionResolved? onPairSessionResolved,
-    HostPeerPaired? onPeerPaired,
-    HostClientWrite? onClientWrite,
-    HostClientUpload? onClientUpload,
-    HostSrsSync2Joined? srsSync2Joined,
-    HostPairedPeerTokens? pairedPeerTokensProvider,
-    HostPairedPeerCredentials? pairedPeerCredentialsProvider,
-    InterconnectLeaderboardLinkHost? leaderboardLinkHost,
-    InterconnectSourceShareHost? sourceShareHost,
-    InterconnectPluginRelayHost? pluginRelayHost,
-    HostSrsRemoteStore? srsRemoteStoreProvider,
-    HostAiRelaySettings? aiRelaySettings,
-    HostAiRelayClientFactory? aiRelayClientFactory,
-    String? hostId,
-    VideoSubtitleBackfillRunner? videoSubtitleBackfill,
-    GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
-    HostSelfUpdater? hostSelfUpdater,
-    HostPublicUrls? publicUrlsProvider,
-    HostExtraAddresses? extraAddressesProvider,
-    bool loopbackPeerIsLan = true,
-    bool pinApprovalIsManual = true,
-    List<InterconnectHostModule> modules = const <InterconnectHostModule>[],
-    SecurityContext? securityContext,
-    String? hostFingerprint,
-    String? deviceName,
-    DateTime Function()? now,
-    BlurayClipRelayPool? blurayClipRelays,
-    Duration videoFingerprintWarmDelay = const Duration(minutes: 1),
-    VideoSourceFingerprint? videoFingerprints,
-  }) : this(
-         syncDataDir: syncDataDir,
-         port: port,
-         token: token,
-         listenScope:
-             listenScope ??
-             (allowLan
-                 ? const FushiListenScope.lan()
-                 : const FushiListenScope.loopbackV4()),
-         host: FushiHostAssembly.partial(
-           remoteLookupService: remoteLookupService,
-           miningService: miningService,
-           historyService: historyService,
-           libraryService: libraryService,
-           mangaOcrJobs: mangaOcrJobs,
-           screenOcr: screenOcr,
-           hostJobs: hostJobs,
-           subscriptions: subscriptions,
-           downloads: downloads,
-           torrentEngine: torrentEngine,
-           assistant: assistant,
-           musicLibrary: musicLibrary,
-           prefs: prefs,
-           dictionaryMediaProvider: dictionaryMediaProvider,
-           dictionaryStylesProvider: dictionaryStylesProvider,
-           gameStreamService: gameStreamService,
-           videoRemoteService: videoRemoteService,
-           onPairRequest: onPairRequest,
-           onPairPinGenerated: onPairPinGenerated,
-           lanRequiresPinProvider: lanRequiresPinProvider,
-           trustedProxiesProvider: trustedProxiesProvider,
-           onPairSessionResolved: onPairSessionResolved,
-           onPeerPaired: onPeerPaired,
-           onClientWrite: onClientWrite,
-           onClientUpload: onClientUpload,
-           srsSync2Joined: srsSync2Joined,
-           pairedPeerTokensProvider: pairedPeerTokensProvider,
-           pairedPeerCredentialsProvider: pairedPeerCredentialsProvider,
-           leaderboardLinkHost: leaderboardLinkHost,
-           sourceShareHost: sourceShareHost,
-           pluginRelayHost: pluginRelayHost,
-           srsRemoteStoreProvider: srsRemoteStoreProvider,
-           aiRelaySettings: aiRelaySettings,
-           aiRelayClientFactory: aiRelayClientFactory,
-           hostId: hostId,
-           videoSubtitleBackfill: videoSubtitleBackfill,
-           graphicSubtitleTrackExporter: graphicSubtitleTrackExporter,
-           hostSelfUpdater: hostSelfUpdater,
-           publicUrlsProvider: publicUrlsProvider,
-           extraAddressesProvider: extraAddressesProvider,
-           loopbackPeerIsLan: loopbackPeerIsLan,
-           pinApprovalIsManual: pinApprovalIsManual,
-           modules: modules,
-         ),
-         securityContext: securityContext,
-         hostFingerprint: hostFingerprint,
-         deviceName: deviceName,
-         now: now,
-         blurayClipRelays: blurayClipRelays,
-         videoFingerprintWarmDelay: videoFingerprintWarmDelay,
-         videoFingerprints: videoFingerprints,
-       );
-
-  /// 本 host 的装配：每个服务 / 钩子接没接都在这里。生产代码构造之后不可改——下面那组写口全是
-  /// `@visibleForTesting`（lib 里调用过不了 analyze），只给测试在一台已经起来的 server 上换个别钩子用。
-  FushiHostAssembly get host => _host;
-  FushiHostAssembly _host;
+  /// 本 host 的装配：每个服务 / 钩子接没接都在这里。构造之后不可改，测试也一样——要换钩子就在装配里
+  /// 给一个读可变状态的闭包，或者重建 server。
+  final FushiHostAssembly host;
 
   final String syncDataDir;
   final int _requestedPort;
@@ -935,11 +811,6 @@ class FushiSyncServer {
   /// never handed out without a deliberate human approval on the host device.
   HostPairApproval? get onPairRequest => host.onPairRequest.valueOrNull;
 
-  @visibleForTesting
-  set onPairRequest(HostPairApproval? value) => _host = _host._replacing(
-    onPairRequest: _testSlot<HostPairApproval>(value),
-  );
-
   /// TODO-961 M1: host 生成 6 位 PIN 并喂给审批弹窗显示的供给器。pair/v2 创建会话时
   /// 调用一次拿到本会话 PIN（同一 PIN 显示给用户、又用于 confirm 时重算比对）。
   /// null（无 UI 接线）时 server 自行用 [FushiPairingProtocol.generatePin] 兜底。
@@ -950,46 +821,26 @@ class FushiSyncServer {
   HostPairPinSupplier? get onPairPinGenerated =>
       host.onPairPinGenerated.valueOrNull;
 
-  @visibleForTesting
-  set onPairPinGenerated(HostPairPinSupplier? value) => _host = _host
-      ._replacing(onPairPinGenerated: _testSlot<HostPairPinSupplier>(value));
-
   /// TODO-961 M1: host 偏好「LAN 自动发现也要 PIN」的供给器（默认 false=自家免）。
   /// 注入而非直读 DB，保持 server 对存储层无依赖、可单测。
   HostLanRequiresPin? get lanRequiresPinProvider =>
       host.lanRequiresPinProvider.valueOrNull;
-
-  @visibleForTesting
-  set lanRequiresPinProvider(HostLanRequiresPin? value) => _host = _host
-      ._replacing(lanRequiresPinProvider: _testSlot<HostLanRequiresPin>(value));
 
   /// BUG-4390：回环 TCP 对端（127/8、::1）是否算局域网来源。app 保持 true（同机
   /// 多实例 / 本机联调）；无头端设 false——经回环进来的几乎都是本机反代 / 穿透
   /// （frp TCP 模式不加转发头），把它当 LAN 会让公网请求免 PIN。
   bool get loopbackPeerIsLan => host.loopbackPeerIsLan;
 
-  @visibleForTesting
-  set loopbackPeerIsLan(bool value) =>
-      _host = _host._replacing(loopbackPeerIsLan: value);
-
   /// BUG-4391：pinRequired 会话的 [onPairRequest] 批准是不是人点的。app 是（弹审批框），
   /// 无头端不是（自动放行、PIN 本身就是人因）。人工批准过的会话不会被会话上限淘汰——
   /// 攻击者没法不经主人点头就占住它们；自动批准的会话则谁都能刷出来，必须可淘汰。
   bool get pinApprovalIsManual => host.pinApprovalIsManual;
-
-  @visibleForTesting
-  set pinApprovalIsManual(bool value) =>
-      _host = _host._replacing(pinApprovalIsManual: value);
 
   /// BUG-4390：可信反代地址（IP / CIDR）供给器，每请求现读；null = 没有。TCP 对端
   /// 命中时才读转发头里的真实来源，**只**用于限速键与展示 IP，不让任何请求变回局域网
   /// （带转发头的请求恒按公网）。条目非法时按空集处理——校验在配置加载处做。
   HostTrustedProxies? get trustedProxiesProvider =>
       host.trustedProxiesProvider.valueOrNull;
-
-  @visibleForTesting
-  set trustedProxiesProvider(HostTrustedProxies? value) => _host = _host
-      ._replacing(trustedProxiesProvider: _testSlot<HostTrustedProxies>(value));
 
   /// TODO-1330 / BUG：pinRequired 会话的 client 提交了 confirm（PIN 已被对方读到并
   /// 用于算 proof）时回调一次，让 host UI 关掉那个「一直显示 PIN、等对方输入」的审批
@@ -1001,21 +852,11 @@ class FushiSyncServer {
   HostPairSessionResolved? get onPairSessionResolved =>
       host.onPairSessionResolved.valueOrNull;
 
-  @visibleForTesting
-  set onPairSessionResolved(HostPairSessionResolved? value) =>
-      _host = _host._replacing(
-        onPairSessionResolved: _testSlot<HostPairSessionResolved>(value),
-      );
-
   /// TODO-961 M1b: confirm 成功后把新派发的 per-peer 凭据交给 host 落库（写
   /// `fushi_paired_peers` 表）。注入而非直连 DB，保持 server 存储层无依赖、可单测。
   /// null（未接线，如纯协议单测）时 confirm 回退派发共享 [_token]，不落 per-peer 行
   /// ——既有 pair_v2 行为零变化（Never break userspace）。
   HostPeerPaired? get onPeerPaired => host.onPeerPaired.valueOrNull;
-
-  @visibleForTesting
-  set onPeerPaired(HostPeerPaired? value) =>
-      _host = _host._replacing(onPeerPaired: _testSlot<HostPeerPaired>(value));
 
   /// 已鉴权的对端经 WebDAV 成功写入（PUT）或删除（DELETE）了同步目录里的一个文件后回调，
   /// 参数是相对 [syncDataDir] 的路径（`/` 分隔，如 `fushi-data/fushi-srs/<profile>/v2/devices/<id>/head-…json`）。
@@ -1023,21 +864,11 @@ class FushiSyncServer {
   /// 一轮本机同步。host 经本机文件系统写，不走这里，所以不会自己触发自己。
   HostClientWrite? get onClientWrite => host.onClientWrite.valueOrNull;
 
-  @visibleForTesting
-  set onClientWrite(HostClientWrite? value) => _host = _host._replacing(
-    onClientWrite: _testSlot<HostClientWrite>(value),
-  );
-
   /// 同 [onClientWrite]，只在写入（PUT）成功时回调，并带上写入方那台设备的 token
   /// （[InterconnectCaller.deviceToken]：已配对设备的专属口令或 `legacy-` 行 token，都是每台设备一枚；共享
   /// token 分不出是谁，为 null）。host 据此认出是配对表里的哪一行写的（复习同步：没自报名字的设备用对端名
   /// 补全，devices.rs）。
   HostClientUpload? get onClientUpload => host.onClientUpload.valueOrNull;
-
-  @visibleForTesting
-  set onClientUpload(HostClientUpload? value) => _host = _host._replacing(
-    onClientUpload: _testSlot<HostClientUpload>(value),
-  );
 
   /// 复习同步的「有新段」通知（`GET /api/srs/changes` 长轮询，srs_change_feed.dart）。对端写进 `fushi-srs/`
   /// 时这里自己 bump；host 自己的复习数据发布到本机目录后由 app 调 [notifySrsChanged]。
@@ -1050,22 +881,11 @@ class FushiSyncServer {
   /// 确认」；null（无头服务端 / 旧调用方 / 单测：没有首次确认这一步）→ 端点 404，客户端按「不报告」处理。
   HostSrsSync2Joined? get srsSync2Joined => host.srsSync2Joined.valueOrNull;
 
-  @visibleForTesting
-  set srsSync2Joined(HostSrsSync2Joined? value) => _host = _host._replacing(
-    srsSync2Joined: _testSlot<HostSrsSync2Joined>(value),
-  );
-
   /// TODO-961 M1b: 供给当前全部未吊销的 per-peer token（auth 校验入站请求时，除共享
   /// [_token] 外接受任一 peer token）。注入而非直连 DB。首次 auth 时惰性加载并缓存；
   /// [invalidatePeerTokenCache] 在配对/吊销后清缓存促其下次重载。null 时只认共享 token。
   HostPairedPeerTokens? get pairedPeerTokensProvider =>
       host.pairedPeerTokensProvider.valueOrNull;
-
-  @visibleForTesting
-  set pairedPeerTokensProvider(HostPairedPeerTokens? value) =>
-      _host = _host._replacing(
-        pairedPeerTokensProvider: _testSlot<HostPairedPeerTokens>(value),
-      );
 
   /// BUG-4393：供给全部未吊销的已配对设备凭据（peerId → token）。优先于
   /// [pairedPeerTokensProvider]：peerId 以 [kFushiLegacyPeerIdPrefix] 开头的 token
@@ -1074,48 +894,22 @@ class FushiSyncServer {
   HostPairedPeerCredentials? get pairedPeerCredentialsProvider =>
       host.pairedPeerCredentialsProvider.valueOrNull;
 
-  @visibleForTesting
-  set pairedPeerCredentialsProvider(HostPairedPeerCredentials? value) =>
-      _host = _host._replacing(
-        pairedPeerCredentialsProvider: _testSlot<HostPairedPeerCredentials>(
-          value,
-        ),
-      );
-
   /// 「跟随已配对设备自动登录 Fushi 账户」的 host 能力（app 装配，见
   /// `interconnect_leaderboard_link.dart`）。null（旧调用方 / 无头服务端 / 单测）→
   /// 端点 404、`/api/capabilities` 不声明，行为同升级前。
   InterconnectLeaderboardLinkHost? get leaderboardLinkHost =>
       host.leaderboardLinkHost.valueOrNull;
 
-  @visibleForTesting
-  set leaderboardLinkHost(InterconnectLeaderboardLinkHost? value) =>
-      _host = _host._replacing(
-        leaderboardLinkHost: _testSlot<InterconnectLeaderboardLinkHost>(value),
-      );
-
   /// 互联「来源共享」的 host 侧（`interconnect_source_share.dart`）：把用户自配的服务器
   /// 来源与已装插件共享给「我的设备」。null（无头服务端 / 单测）→ 端点 404、能力位不声明。
   InterconnectSourceShareHost? get sourceShareHost =>
       host.sourceShareHost.valueOrNull;
-
-  @visibleForTesting
-  set sourceShareHost(InterconnectSourceShareHost? value) =>
-      _host = _host._replacing(
-        sourceShareHost: _testSlot<InterconnectSourceShareHost>(value),
-      );
 
   /// 互联「插件中继」的 host 侧（`interconnect_plugin_relay.dart`）：替没有插件运行时的
   /// 「我的设备」代跑本机的音乐 / 歌词插件并转发媒体。null（无头服务端 / 单测 / 本机没有插件
   /// 运行时）→ 端点 404、能力位不声明。
   InterconnectPluginRelayHost? get pluginRelayHost =>
       host.pluginRelayHost.valueOrNull;
-
-  @visibleForTesting
-  set pluginRelayHost(InterconnectPluginRelayHost? value) =>
-      _host = _host._replacing(
-        pluginRelayHost: _testSlot<InterconnectPluginRelayHost>(value),
-      );
 
   /// 插件中继的流票（进程内，不持久化：重启后 client 起播时重新解析一张）。
   final InterconnectPluginRelayTickets _pluginRelayTickets =
@@ -1127,10 +921,6 @@ class FushiSyncServer {
   HostSrsRemoteStore? get srsRemoteStoreProvider =>
       host.srsRemoteStoreProvider.valueOrNull;
 
-  @visibleForTesting
-  set srsRemoteStoreProvider(HostSrsRemoteStore? value) => _host = _host
-      ._replacing(srsRemoteStoreProvider: _testSlot<HostSrsRemoteStore>(value));
-
   /// 「互联主机」AI 提供商的主机侧（反馈 M8KvhMTHVS，`ai/ai_relay.dart`）：已配对设备把
   /// 补全交给本机，用本机的提供商执行，key 不出本机。每个请求现取本机的 AI 设置；开关
   /// 每个请求现读 [_prefs]（[readInterconnectAiRelayEnabled]）。null（旧调用方 / 单测）
@@ -1138,20 +928,9 @@ class FushiSyncServer {
   /// 版本太旧」。
   HostAiRelaySettings? get aiRelaySettings => host.aiRelaySettings.valueOrNull;
 
-  @visibleForTesting
-  set aiRelaySettings(HostAiRelaySettings? value) => _host = _host._replacing(
-    aiRelaySettings: _testSlot<HostAiRelaySettings>(value),
-  );
-
   /// 主机执行补全用的客户端（测试注入假上游）；null = 默认 [AiChatClient]。
   HostAiRelayClientFactory? get aiRelayClientFactory =>
       host.aiRelayClientFactory.valueOrNull;
-
-  @visibleForTesting
-  set aiRelayClientFactory(HostAiRelayClientFactory? value) =>
-      _host = _host._replacing(
-        aiRelayClientFactory: _testSlot<HostAiRelayClientFactory>(value),
-      );
 
   AiRelayHostService? _aiRelayService;
 
@@ -1175,22 +954,12 @@ class FushiSyncServer {
   /// 单测）→ 不回传、`/api/host/addresses` 404，client 行为同升级前。
   String? get hostId => host.hostId.valueOrNull;
 
-  @visibleForTesting
-  set hostId(String? value) =>
-      _host = _host._replacing(hostId: _testSlot<String>(value));
-
   /// 「立即给这个视频补字幕」（`POST /api/library/videos/<id>/subtitle/backfill`）。
   /// 服务本体是引擎的 `VideoSubtitleBackfillService`（media/video/subtitle/），app 与
   /// 无头服务端各自装配字幕来源后注入。null（单测 / 旧调用方）= 这个功能没装：端点表回
   /// 404 `not_available`，能力位 `videoSubtitleBackfill=false`（两处读同一份功能声明）。
   VideoSubtitleBackfillRunner? get videoSubtitleBackfill =>
       host.videoSubtitleBackfill.valueOrNull;
-
-  @visibleForTesting
-  set videoSubtitleBackfill(VideoSubtitleBackfillRunner? value) =>
-      _host = _host._replacing(
-        videoSubtitleBackfill: _testSlot<VideoSubtitleBackfillRunner>(value),
-      );
 
   /// 图形字幕整轨回传（`GET /api/library/videos/<id>/graphicsubtitle`）用的抽取实现。
   /// 由装配方注入（app 与无头服务端都注入引擎的
@@ -1199,23 +968,10 @@ class FushiSyncServer {
   GraphicSubtitleTrackExporter? get graphicSubtitleTrackExporter =>
       host.graphicSubtitleTrackExporter.valueOrNull;
 
-  @visibleForTesting
-  set graphicSubtitleTrackExporter(GraphicSubtitleTrackExporter? value) =>
-      _host = _host._replacing(
-        graphicSubtitleTrackExporter: _testSlot<GraphicSubtitleTrackExporter>(
-          value,
-        ),
-      );
-
   /// 远程更新本机 app（`GET/POST /api/host/update`，反馈 Pp8XPyve0N）。实现是各平台
   /// app 的现有自更新流程，无头服务端是 `ServerSelfUpdater`；null 时端点 404、能力位
   /// `hostUpdate=false`。
   HostSelfUpdater? get hostSelfUpdater => host.hostSelfUpdater.valueOrNull;
-
-  @visibleForTesting
-  set hostSelfUpdater(HostSelfUpdater? value) => _host = _host._replacing(
-    hostSelfUpdater: _testSlot<HostSelfUpdater>(value),
-  );
 
   /// 触发远程更新的一次性 nonce（GET 签发、POST 核销）。
   late final HostUpdateNonceStore _hostUpdateNonces = HostUpdateNonceStore(
@@ -1225,18 +981,9 @@ class FushiSyncServer {
   /// 用户在 host 上填的公网 / 反代 / DDNS 地址（每次 `/api/host/addresses` 实时读）。
   HostPublicUrls? get publicUrlsProvider => host.publicUrlsProvider.valueOrNull;
 
-  @visibleForTesting
-  set publicUrlsProvider(HostPublicUrls? value) => _host = _host._replacing(
-    publicUrlsProvider: _testSlot<HostPublicUrls>(value),
-  );
-
   /// 网卡之外的附加地址（P2P 节点等），每次 `/api/host/addresses` 实时读。
   HostExtraAddresses? get extraAddressesProvider =>
       host.extraAddressesProvider.valueOrNull;
-
-  @visibleForTesting
-  set extraAddressesProvider(HostExtraAddresses? value) => _host = _host
-      ._replacing(extraAddressesProvider: _testSlot<HostExtraAddresses>(value));
 
   /// 测试缝：替换网卡枚举。
   @visibleForTesting
@@ -1414,7 +1161,14 @@ class FushiSyncServer {
   /// 配对判据会把它当「本机 / 局域网」免 PIN，任何拿到 NodeId 的人都能配上。
   /// 返回监听端口（重复调用返回同一个）。同样起 TLS：隧道里仍是端到端钉扎的
   /// 自签证书，与直连同一套信任。
-  Future<int> startP2pListener() {
+  ///
+  /// [peerResolver]：监听口上一条连接的对端端口 → 隧道对端 NodeId。原生隧道把每条流转发成一条到本
+  /// 监听口的 TCP 连接并登记其源端口（`fp2p_host_peer`）。它跟着监听口的生命周期走：开口时给，
+  /// [stopP2pListener] 时清，没有「口开着、解析器另行赋值」的写口。
+  Future<int> startP2pListener({
+    required String? Function(int remotePort) peerResolver,
+  }) {
+    _p2pPeerResolver = peerResolver;
     final HttpServer? existing = _p2pServer;
     if (existing != null) return Future<int>.value(existing.port);
     return _p2pStarting ??= _bindP2pListener().whenComplete(
@@ -1424,14 +1178,12 @@ class FushiSyncServer {
 
   Future<int>? _p2pStarting;
 
-  /// 隧道监听口上一条连接的对端端口 → 隧道对端 NodeId。原生隧道把每条流转发成
-  /// 一条到本监听口的 TCP 连接并登记其源端口（`fp2p_host_peer`）；装配方（app 的
-  /// controller / 无头 host）起 P2P 时接上，停时置 null。
-  String? Function(int remotePort)? p2pPeerResolver;
+  /// 当前隧道监听口的对端解析器（[startP2pListener] 给，[stopP2pListener] 清）。
+  String? Function(int remotePort)? _p2pPeerResolver;
 
   /// 本请求的隧道对端 NodeId（查不到 → null）。
   String? _resolveTunnelPeer(shelf.Request request) {
-    final String? Function(int remotePort)? resolve = p2pPeerResolver;
+    final String? Function(int remotePort)? resolve = _p2pPeerResolver;
     final Object? info = request.context['shelf.io.connection_info'];
     if (resolve == null || info is! HttpConnectionInfo) return null;
     return resolve(info.remotePort);
@@ -1468,6 +1220,7 @@ class FushiSyncServer {
   }
 
   Future<void> stopP2pListener() async {
+    _p2pPeerResolver = null;
     final Future<int>? starting = _p2pStarting;
     if (starting != null) {
       // 在飞的 bind 落地后再关，免得它在我们关完之后才把口挂上。

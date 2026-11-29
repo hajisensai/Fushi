@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1555：旧 `/api/pair`（v1）整个绕开 v2 的 PIN + HMAC 双确认——它只要 host 点一下
 /// 「允许」就把**权限最大、不可逐台吊销**的共享 token 发出去。同一条入站链路上，攻击者
@@ -17,16 +18,23 @@ import 'package:http/http.dart' as http;
 void main() {
   late Directory tempDir;
   late FushiSyncServer server;
+  // 审批框弹了几次。就算 host 会点「允许」，被拦下的请求也不该走到这一步。
+  int prompts = 0;
 
   Future<void> startServer({required bool lanRequiresPin}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v1_pin_test');
-    server = FushiSyncServer.partial(
+    prompts = 0;
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
       allowLan: true,
 
       lanRequiresPinProvider: (() async => lanRequiresPin),
+      onPairRequest: (FushiPairRequest _) async {
+        prompts++;
+        return true;
+      },
     );
     await server.start();
   }
@@ -40,11 +48,6 @@ void main() {
 
   test('host 要求 PIN 时 v1 配对被拒（upgrade_required），且不弹审批框', () async {
     await startServer(lanRequiresPin: true);
-    int prompts = 0;
-    server.onPairRequest = (FushiPairRequest _) async {
-      prompts++;
-      return true; // 就算 host 会点「允许」，也不该走到这一步。
-    };
 
     final http.Response resp = await http.post(
       pairUri(),
@@ -68,11 +71,6 @@ void main() {
 
   test('LAN 免 PIN（默认）时 v1 配对仍照常发 token（向后兼容不破）', () async {
     await startServer(lanRequiresPin: false);
-    int prompts = 0;
-    server.onPairRequest = (FushiPairRequest _) async {
-      prompts++;
-      return true;
-    };
 
     final http.Response resp = await http.post(
       pairUri(),
@@ -90,7 +88,7 @@ void main() {
 
   test('lanRequiresPinProvider 未接线时按免 PIN 处理（headless / 老配置）', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v1_pin_test2');
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',

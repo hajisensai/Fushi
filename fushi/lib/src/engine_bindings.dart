@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart' show RootIsolateToken;
+import 'package:fushi/src/utils/net/android_system_proxy.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show installAsrHostBindings;
 import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi/src/media/audiobook/platform_charset_detector.dart';
@@ -166,6 +167,16 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
       RootIsolateToken.instance,
     ),
   ),
+  // Android 的 Wi-Fi 代理只有平台通道读得到。随引擎装配在每个进程 / engine 入口装上，早于
+  // `primeAppProxy`，首个请求就看得见它（以前只在 `installAppNetworkBindings` 里装，没走那条路的
+  // 入口整段生命周期读不到系统代理）。
+  platformSystemProxyReader: Platform.isAndroid
+      ? const HostProvided<PlatformSystemProxyReader>(
+          readAndroidSystemProxyEnvironment,
+        )
+      : const HostNotApplicable<PlatformSystemProxyReader>(
+          '桌面三平台引擎自己有原生读取；iOS 没有读取通道',
+        ),
 );
 
 /// 装本 isolate 的引擎装配（[installEngine]，一个 isolate 只能装一次）与别的包的装配点。

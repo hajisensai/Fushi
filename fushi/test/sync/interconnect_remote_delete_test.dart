@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -66,13 +67,13 @@ void main() {
     serverStopped = false;
     work = await Directory.systemTemp.createTemp('remote_delete_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+    final LocalLibraryHostService libSvc = partialLibraryHost(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

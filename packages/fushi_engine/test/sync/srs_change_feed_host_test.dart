@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 // 复习同步的互联长轮询令牌（`/api/srs/changes`）：只有客户端写进新 head（PUT）才推进。删旧 head 不带任何新数据，
 // 以前也推进，等于每轮多唤醒一次全部设备（反馈：iPhone 连着 Windows host 时复习同步一轮接一轮不停）。
@@ -76,13 +77,31 @@ void main() {
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('srs_change_feed_host_');
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token = FushiSyncServer.generateToken(),
     );
     await server.start();
   });
+
+  // 钩子在 server 构造时定死：要带凭据源 / 上传回执的用例换一台同目录、同口令的 server。
+  Future<void> restartWith({
+    HostPairedPeerTokens? pairedPeerTokensProvider,
+    HostPairedPeerCredentials? pairedPeerCredentialsProvider,
+    HostClientUpload? onClientUpload,
+  }) async {
+    await server.stop();
+    server = partialSyncServer(
+      syncDataDir: tmp.path,
+      port: 0,
+      token: _token,
+      pairedPeerTokensProvider: pairedPeerTokensProvider,
+      pairedPeerCredentialsProvider: pairedPeerCredentialsProvider,
+      onClientUpload: onClientUpload,
+    );
+    await server.start();
+  }
 
   tearDown(() async {
     await server.stop();
@@ -116,11 +135,9 @@ void main() {
 
   // BUG-4382：写 head 的设备自己的长轮询也被叫醒，空跑一轮（「立即同步」报完「已同步」后同步状态行又走一遍）。
   test('已配对设备自己写的 head：它的长轮询回 own=true，别的设备 / 共享口令回 false', () async {
-    server.pairedPeerTokensProvider = () async => <String>{
-      'phone-tok',
-      'tab-tok',
-    };
-    server.invalidatePeerTokenCache();
+    await restartWith(
+      pairedPeerTokensProvider: () async => <String>{'phone-tok', 'tab-tok'},
+    );
     const String dir = '/fushi-data/fushi-srs/p/v2/devices/d';
     await _mkdirs(server, dir);
     final int t0 = server.srsChanges.token;
@@ -154,14 +171,20 @@ void main() {
   // 设备」信任级（过不了敏感服务门），但认得出是哪一台——归属照样算（BUG-4382 对这类设备同样成立）。
   group('legacy 行凭据仍是一台认得出的设备', () {
     const String dir = '/fushi-data/fushi-srs/p/v2/devices/d';
+    final List<(String, String?)> uploads = <(String, String?)>[];
+    Future<Map<String, String>> legacyCredentials() async => <String, String>{
+      'phone-device-id': 'phone-tok',
+      '${kFushiLegacyPeerIdPrefix}aaaa': 'old-phone-tok',
+      '${kFushiLegacyPeerIdPrefix}bbbb': 'old-tab-tok',
+    };
 
     setUp(() async {
-      server.pairedPeerCredentialsProvider = () async => <String, String>{
-        'phone-device-id': 'phone-tok',
-        '${kFushiLegacyPeerIdPrefix}aaaa': 'old-phone-tok',
-        '${kFushiLegacyPeerIdPrefix}bbbb': 'old-tab-tok',
-      };
-      server.invalidatePeerTokenCache();
+      uploads.clear();
+      await restartWith(
+        pairedPeerCredentialsProvider: legacyCredentials,
+        onClientUpload: (String path, String? peerToken) =>
+            uploads.add((path, peerToken)),
+      );
       await _mkdirs(server, dir);
     });
 
@@ -196,9 +219,6 @@ void main() {
     );
 
     test('上传回执 onClientUpload 带这台设备的 token；共享口令的上传不带', () async {
-      final List<(String, String?)> uploads = <(String, String?)>[];
-      server.onClientUpload = (String path, String? peerToken) =>
-          uploads.add((path, peerToken));
       await _send(
         server,
         'PUT',

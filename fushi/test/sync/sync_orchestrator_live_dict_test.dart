@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -266,14 +267,14 @@ void main() {
       // 在 host 上植入词典「明镜」（CJK 真实词典名，覆盖 server URI 解码路径）
       await _seedDictionary(hostDb, hostDictRoot, '明镜');
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService libSvc = partialLibraryHost(
         database: () => hostDb,
         dictionaryResourceRoot: hostDictRoot,
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
 
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

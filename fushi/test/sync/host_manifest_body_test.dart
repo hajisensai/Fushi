@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-5606：互联 host 的清单端点（合集 / 标签 / 作品图谱）在后台
 /// isolate 里现算，合集清单按数据源表的写入作废缓存（下载任务 / 订阅表只在投影变了
@@ -32,13 +33,12 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) =>
-      LocalLibraryHostService.partial(
-        database: () => db,
-        dictionaryResourceRoot: Directory.systemTemp,
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
-      );
+  LocalLibraryHostService buildSvc(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
+    dictionaryResourceRoot: Directory.systemTemp,
+    refreshDictionaryCache: () async {},
+    runExclusive: (Future<void> Function() body) => body(),
+  );
 
   /// 让 drift 的表更新通知（异步广播）落地。
   Future<void> settle() async {
@@ -55,7 +55,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_mbody_srv').path,
         port: 0,
         token: token,
@@ -512,7 +512,7 @@ void main() {
       Future<String> fresh() async =>
           (await loadLocalCollectionManifest(db)).canonicalJson();
 
-      final HostManifestBody b1 = await svc.getManifestBody(
+      final HostManifestBody b1 = await svc.syncState.getManifestBody(
         HostManifestKind.collections,
       );
       expect(utf8.decode(b1.bytes), await fresh());
@@ -527,7 +527,7 @@ void main() {
         ),
       );
       await settle();
-      final HostManifestBody b2 = await svc.getManifestBody(
+      final HostManifestBody b2 = await svc.syncState.getManifestBody(
         HostManifestKind.collections,
       );
       expect(identical(b2, b1), isTrue, reason: '投影没变，不重算');
@@ -535,7 +535,7 @@ void main() {
 
       await db.into(db.videoDownloadJobs).insert(job('j2', c2));
       await settle();
-      final HostManifestBody b3 = await svc.getManifestBody(
+      final HostManifestBody b3 = await svc.syncState.getManifestBody(
         HostManifestKind.collections,
       );
       expect(identical(b3, b1), isFalse);

@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 跟随已配对设备自动登录：真互联 host（[FushiSyncServer]，真 TLS）+ 真 host 侧
 /// [AppLeaderboardLinkHost] + 真 client 侧 [LeaderboardPairedLogin]，排行榜服务端用假的。
@@ -117,7 +118,7 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(id.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
     }
-    final FushiSyncServer started = FushiSyncServer.partial(
+    final FushiSyncServer started = partialSyncServer(
       syncDataDir: '${root.path}/sync',
       port: 0,
       token: 'shared-token',

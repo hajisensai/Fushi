@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-3657：书系列合集的卷序在同步里收敛。
 ///
@@ -354,7 +355,7 @@ void main() {
 
     test('互联 host 收 POST：mergeCollectionManifest', () async {
       final (:device, :stale) = await healedDevice();
-      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService svc = partialLibraryHost(
         database: () => device.db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

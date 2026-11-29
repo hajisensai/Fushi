@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 手写一条 HTTP/1.1 请求：发完头和 [body]（不足声明长度时**不关**写端），
 /// 读到响应状态行即返回状态码。服务端在挂起等体时，这里会超时。
@@ -130,7 +131,7 @@ void main() {
   });
 
   Future<void> startServer({FushiLibraryHostService? library}) async {
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: 'tok',

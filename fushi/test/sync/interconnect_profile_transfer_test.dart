@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 
 import '../helpers/source_guard.dart';
 import 'fushi_sync_server_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「配置文件」（Profile）搬运的端点与门控测试。
 ///
@@ -37,7 +38,7 @@ void main() {
 
     setUp(() async {
       tempDir = Directory.systemTemp.createTempSync('hbk_profile_xfer');
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
@@ -87,7 +88,7 @@ void main() {
     });
 
     test('没装配配置搬运的 host：404 not_available，先于 HTTPS 那道门', () async {
-      final FushiSyncServer bare = FushiSyncServer.partial(
+      final FushiSyncServer bare = partialSyncServer(
         syncDataDir: '${tempDir.path}/bare',
         port: 0,
         token: token,
@@ -142,7 +143,7 @@ void main() {
     late Directory tempDir;
 
     LocalLibraryHostService buildHost({required bool wireProfileCallbacks}) {
-      return LocalLibraryHostService.partial(
+      return partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: tempDir,
         refreshDictionaryCache: () async {},
@@ -174,7 +175,7 @@ void main() {
         wireProfileCallbacks: true,
       );
       expect(
-        await host.isInterconnectProfileTransferEnabled(),
+        await host.profile.isInterconnectProfileTransferEnabled(),
         isFalse,
         reason: '整份配置的读写必须是用户显式 opt-in（BUG-988 的规矩）',
       );
@@ -185,7 +186,7 @@ void main() {
       final LocalLibraryHostService host = buildHost(
         wireProfileCallbacks: true,
       );
-      expect(await host.isInterconnectProfileTransferEnabled(), isTrue);
+      expect(await host.profile.isInterconnectProfileTransferEnabled(), isTrue);
     });
 
     test('依赖未接线时即使开关为真也不可用（不会抛给对端 500）', () async {
@@ -193,11 +194,17 @@ void main() {
       final LocalLibraryHostService host = buildHost(
         wireProfileCallbacks: false,
       );
-      expect(await host.isInterconnectProfileTransferEnabled(), isFalse);
+      expect(
+        await host.profile.isInterconnectProfileTransferEnabled(),
+        isFalse,
+      );
       // 端点在开关判据为假时就 403 了，永远走不到这两个方法；真被调到也要如实抛，
       // 不能静默返回空串让对端导入一份空配置。
-      expect(host.exportInterconnectProfile(), throwsUnsupportedError);
-      expect(host.importInterconnectProfile('{}'), throwsUnsupportedError);
+      expect(host.profile.exportInterconnectProfile(), throwsUnsupportedError);
+      expect(
+        host.profile.importInterconnectProfile('{}'),
+        throwsUnsupportedError,
+      );
     });
 
     test('开关是设备本地的持久化偏好，读回与写入一致', () async {

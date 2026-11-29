@@ -21,6 +21,7 @@ import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/media_fixtures.dart' show generateSilentAudio;
 import 'support/itest_startup_guard.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _token = 'ios-device-audio-test-token';
 
@@ -60,7 +61,7 @@ void main() {
             final SecurityContext context = SecurityContext()
               ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
               ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-            server = FushiSyncServer.partial(
+            server = partialSyncServer(
               syncDataDir: hostRoot.path,
               port: 0,
               token: _token,

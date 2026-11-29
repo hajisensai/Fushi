@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-3425：iPad 串流 PC 游戏制卡——查词和写卡都在 PC，但弹窗在 iPad 本机渲染、
 /// Glossary 也在本机导出。远端查词客户端必须按 `stylesRevision` 协议取回并缓存
@@ -382,7 +383,7 @@ void main() {
     late FushiSyncServer server;
 
     setUp(() async {
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_gs_styles').path,
         port: 0,
         token: token,

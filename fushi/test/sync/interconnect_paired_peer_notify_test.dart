@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1558：host 审批通过一台新设备后，`fushi_paired_peers` 落了库，但
 /// [FushiSyncServerController] 一声不吭 —— 设置页的「已配对设备」列表是进页那一刻的
@@ -30,7 +30,7 @@ void main() {
     navigatorKey: GlobalKey<NavigatorState>(),
     database: () => db,
     syncDataDir: () => Directory.systemTemp.path,
-    services: AppHostServices.partial(
+    services: partialAppHostServices(
       remoteLookupServiceFactory: () =>
           throw UnimplementedError('lookup not used in this test'),
     ),

@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1488：母设备（host）改过名的书，同步到子设备（peer）后仍显示原书名。
 ///
@@ -55,13 +56,12 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildHost(FushiDatabase db) =>
-      LocalLibraryHostService.partial(
-        database: () => db,
-        dictionaryResourceRoot: Directory.systemTemp,
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
-      );
+  LocalLibraryHostService buildHost(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
+    dictionaryResourceRoot: Directory.systemTemp,
+    refreshDictionaryCache: () async {},
+    runExclusive: (Future<void> Function() body) => body(),
+  );
 
   // ── wire DTO：additive 且只在真改过名时占字节 ──────────────────────────────
 

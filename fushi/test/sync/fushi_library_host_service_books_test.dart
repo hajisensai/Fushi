@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 // ── 辅助 ──────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ LocalLibraryHostService _buildSvc({
   List<File>? importedFiles,
   List<EpubBookRow>? deletedRows,
 }) {
-  return LocalLibraryHostService.partial(
+  return partialLibraryHost(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},
@@ -755,7 +756,7 @@ void main() {
     });
 
     test('importBook 无回调时抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService svc = partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

@@ -35,6 +35,7 @@ import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const String _token = 'module-layer-token';
 const String _peerToken = 'peer-token-1';
@@ -303,11 +304,14 @@ void main() {
     if (tmp.existsSync()) await tmp.delete(recursive: true);
   });
 
+  Map<String, String> peerCredentials = <String, String>{};
+
   Future<FushiSyncServer> start({
     bool full = false,
     List<InterconnectHostModule> modules = const <InterconnectHostModule>[],
   }) async {
-    final FushiSyncServer server = FushiSyncServer.partial(
+    peerCredentials = <String, String>{'peer-1': _peerToken};
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -328,10 +332,9 @@ void main() {
       subscriptions: full ? _SubscriptionHost() : null,
       assistant: full ? _Assistant() : null,
       modules: modules,
+      // 钩子在构造时定死：吊销用例改 [peerCredentials]，这里每次现读。
+      pairedPeerCredentialsProvider: () async => peerCredentials,
     );
-    server.pairedPeerCredentialsProvider = () async => <String, String>{
-      'peer-1': _peerToken,
-    };
     await server.start();
     addTearDown(server.stop);
     return server;
@@ -441,7 +444,7 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => FushiSyncServer.partial(
+        () => partialSyncServer(
           syncDataDir: tmp.path,
           port: 0,
           token: _token,
@@ -1514,7 +1517,7 @@ void main() {
       );
       final String path = pathOf(grant['url'] as String);
       expect((await _send(server, 'GET', path, password: null)).status, 200);
-      server.pairedPeerCredentialsProvider = () async => <String, String>{};
+      peerCredentials = <String, String>{};
       server.invalidatePeerTokenCache();
       final revoked = await _send(server, 'GET', path, password: null);
       expect(revoked.status, 403);
@@ -1957,7 +1960,7 @@ void main() {
     // 从真实服务器的端点表派生。免 Basic 的面（票据门 / 匿名门）、更严的门（已配对设备 / 我的设备）、
     // 路由属于哪个功能（`@功能名`，`+tls` = 只在 HTTPS 上提供）都在这里：放宽、收紧、多开一个面、把一条
     // 路由从功能上摘下来（它就没有了「没装 → 404」）都会让它变红，改之前先确认是有意的。
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -2052,7 +2055,7 @@ void main() {
   });
 
   test('守卫：游戏串流的路径只登记在 GameStreamEndpoint，端点表与服务分发都从它派生', () {
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,

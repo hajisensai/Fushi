@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _peer = 'peer-token';
 
@@ -256,17 +257,14 @@ void main() {
   late InterconnectMusicPluginRelay relay;
   late MusicPluginManager manager;
 
-  setUp(() async {
-    root = Directory.systemTemp.createTempSync('plugin_relay_');
-    referers = <String>[];
-    cdn = await _cdn(referers);
-    host = _FakeHost(cdn.port);
+  // 插件中继在装配时定死：「未装配」= 另一份装配的 host。
+  Future<void> startServer({bool withRelay = true}) async {
     final ({String certificatePem, String privateKeyPem}) id =
         FushiSelfSignedCertGenerator.generate(
           commonName: 'fushi-test',
           sanIpAddresses: <String>['127.0.0.1'],
         );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: '${root.path}/sync',
       port: 0,
       token: 'shared-token',
@@ -276,9 +274,17 @@ void main() {
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem)),
 
       pairedPeerTokensProvider: (() async => <String>{_peer, 'other'}),
-      pluginRelayHost: host,
+      pluginRelayHost: withRelay ? host : null,
     );
     await server.start();
+  }
+
+  setUp(() async {
+    root = Directory.systemTemp.createTempSync('plugin_relay_');
+    referers = <String>[];
+    cdn = await _cdn(referers);
+    host = _FakeHost(cdn.port);
+    await startServer();
     transport = _ServerTransport(server.port);
     clientEnabled = true;
     relay = InterconnectMusicPluginRelay(
@@ -450,13 +456,15 @@ void main() {
     } finally {
       c.close(force: true);
     }
-    server.pluginRelayHost = null;
-    final MusicPluginRelayResponse off = await transport.send(
-      'desk',
-      'GET',
-      kInterconnectPluginRelayPath,
-      timeout: const Duration(seconds: 5),
-    );
+    await server.stop();
+    await startServer(withRelay: false);
+    final MusicPluginRelayResponse off = await _ServerTransport(server.port)
+        .send(
+          'desk',
+          'GET',
+          kInterconnectPluginRelayPath,
+          timeout: const Duration(seconds: 5),
+        );
     expect(off.status, 404);
   });
 

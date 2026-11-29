@@ -16,6 +16,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 扫码 / 深链 / NFC 配对（docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
 void main() {
@@ -83,7 +84,7 @@ void main() {
       pinGenerated = 0;
       now = DateTime(2026, 9, 28, 12);
       dir = await Directory.systemTemp.createTemp('fushi_link_pair_test');
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: dir.path,
         port: 0,
         token: 'shared-token',

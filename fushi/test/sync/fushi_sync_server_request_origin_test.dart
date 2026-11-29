@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-4390：配对来源分类。经反代 / 穿透进来的请求（带转发头）、无头端的回环对端
 /// 一律不算局域网；可信代理只影响展示 / 限速键；P2P 区域不读转发头。
@@ -25,22 +26,32 @@ void main() {
   late Directory tempDir;
   late FushiSyncServer server;
   late List<FushiPairRequest> approvals;
+  // 宿主的两项配置：钩子在构造时接成闭包，每次现读这两个量。
+  late List<String> trustedProxies;
+  late bool lanRequiresPin;
+
+  FushiSyncServer buildServer({bool loopbackPeerIsLan = true}) =>
+      partialSyncServer(
+        syncDataDir: tempDir.path,
+        port: 0,
+        token: 'super-secret-token',
+        allowLan: true,
+
+        onPairRequest: ((FushiPairRequest r) async {
+          approvals.add(r);
+          return true;
+        }),
+        lanRequiresPinProvider: (() async => lanRequiresPin),
+        trustedProxiesProvider: () => trustedProxies,
+        loopbackPeerIsLan: loopbackPeerIsLan,
+      );
 
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('fushi_request_origin_');
     approvals = <FushiPairRequest>[];
-    server = FushiSyncServer.partial(
-      syncDataDir: tempDir.path,
-      port: 0,
-      token: 'super-secret-token',
-      allowLan: true,
-
-      onPairRequest: ((FushiPairRequest r) async {
-        approvals.add(r);
-        return true;
-      }),
-      lanRequiresPinProvider: (() async => false),
-    );
+    trustedProxies = <String>[];
+    lanRequiresPin = false;
+    server = buildServer();
   });
 
   tearDown(() async {
@@ -147,7 +158,7 @@ void main() {
   });
 
   test('loopbackPeerIsLan=false（无头端）：回环对端要 PIN', () async {
-    server.loopbackPeerIsLan = false;
+    server = buildServer(loopbackPeerIsLan: false);
     expect((await pairV2(peer: '127.0.0.1'))['pinRequired'], isTrue);
     expect((await pairV2(peer: '::1'))['pinRequired'], isTrue);
     expect((await pairV2(peer: '::ffff:127.0.0.1'))['pinRequired'], isTrue);
@@ -156,7 +167,7 @@ void main() {
   });
 
   test('可信代理：展示真实来源 + via 代理，但仍要 PIN', () async {
-    server.trustedProxiesProvider = () => <String>['127.0.0.1'];
+    trustedProxies = <String>['127.0.0.1'];
     final Map<String, dynamic> body = await pairV2(
       peer: '127.0.0.1',
       headers: <String, String>{'x-forwarded-for': '10.0.0.5, 203.0.113.9'},
@@ -168,7 +179,7 @@ void main() {
   });
 
   test('可信代理 + RFC 7239 Forwarded：取最后一个 for=', () async {
-    server.trustedProxiesProvider = () => <String>['192.168.1.0/24'];
+    trustedProxies = <String>['192.168.1.0/24'];
     await pairV2(
       peer: '192.168.1.2',
       headers: <String, String>{
@@ -179,7 +190,7 @@ void main() {
   });
 
   test('对端不在可信代理集合：不读转发头内容', () async {
-    server.trustedProxiesProvider = () => <String>['10.9.9.9'];
+    trustedProxies = <String>['10.9.9.9'];
     await pairV2(
       peer: '127.0.0.1',
       headers: <String, String>{'x-forwarded-for': '203.0.113.9'},
@@ -188,7 +199,7 @@ void main() {
   });
 
   test('P2P 区域：不读转发头，即使 127.0.0.1 是可信代理', () async {
-    server.trustedProxiesProvider = () => <String>['127.0.0.1'];
+    trustedProxies = <String>['127.0.0.1'];
     final Map<String, dynamic> body = await pairV2(
       peer: '127.0.0.1',
       headers: <String, String>{'x-forwarded-for': '192.168.1.9'},
@@ -206,7 +217,7 @@ void main() {
   test('审批请求只带能区分真实来源的 sourceKey（评审 compat-3）', () async {
     // 宿主拿 sourceKey 判「同源取代常驻 PIN 框」：共用键（回环、`p2p:?`）
     // 判成同源会让陌生人顶掉别人的框，必须给 null。
-    server.lanRequiresPinProvider = () async => true;
+    lanRequiresPin = true;
     Future<String?> keyFor({
       required String peer,
       Map<String, String> headers = const <String, String>{},
@@ -245,7 +256,7 @@ void main() {
       ),
       'p2p:node1',
     );
-    server.trustedProxiesProvider = () => <String>['127.0.0.1'];
+    trustedProxies = <String>['127.0.0.1'];
     expect(
       await keyFor(
         peer: '127.0.0.1',

@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4];
 
@@ -251,7 +252,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_books_srv').path,
       port: 0,
       token: token,
@@ -592,7 +593,7 @@ void main() {
   // ── no service injected ──────────────────────────────────────────────────────
 
   test('books endpoints return 404 when no service injected', () async {
-    final FushiSyncServer bare = FushiSyncServer.partial(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_bare').path,
       port: 0,
       token: token,

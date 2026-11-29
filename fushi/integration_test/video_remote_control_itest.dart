@@ -36,6 +36,7 @@ import 'support/fake_ankiconnect.dart';
 import 'support/fake_ankiconnect_setup.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _sentence = '猫がいる';
 const String _peerToken = 'video-remote-integration-paired-token';
@@ -253,7 +254,7 @@ void main() {
           );
         }
 
-        server = FushiSyncServer.partial(
+        server = partialSyncServer(
           syncDataDir: temp.path,
           port: 0,
           token: 'legacy-not-used',

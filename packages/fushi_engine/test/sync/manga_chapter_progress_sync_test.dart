@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const int _now = 1800000000000;
 
@@ -165,7 +166,7 @@ void main() {
     setUp(() async {
       root = Directory.systemTemp.createTempSync('host_manga_chapters');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
-      svc = LocalLibraryHostService.partial(
+      svc = partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: root,
         refreshDictionaryCache: () async {},
@@ -202,10 +203,10 @@ void main() {
     });
 
     test('不在库 / 不是漫画 → null（端点 404，不写孤儿行）', () async {
-      expect(await svc.readMangaChapterProgress('missing'), isNull);
-      expect(await svc.readMangaChapterProgress('novel'), isNull);
+      expect(await svc.manga.readMangaChapterProgress('missing'), isNull);
+      expect(await svc.manga.readMangaChapterProgress('novel'), isNull);
       expect(
-        await svc.mergeMangaChapterProgress(
+        await svc.manga.mergeMangaChapterProgress(
           'missing',
           <String, RemoteMangaChapterState>{'c': _s(at: 1)},
         ),
@@ -215,15 +216,15 @@ void main() {
 
     test('按章 LWW 合并，updatedAt 逐字保留，回合并后的全部章', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      expect(await svc.readMangaChapterProgress('mihon-series'), isEmpty);
-      await svc.mergeMangaChapterProgress(
+      expect(await svc.manga.readMangaChapterProgress('mihon-series'), isEmpty);
+      await svc.manga.mergeMangaChapterProgress(
         'mihon-series',
         <String, RemoteMangaChapterState>{
           'c1': _s(page: 4, at: now - 3000),
           'c2': _s(page: 10, pages: 11, readAt: now - 2000, at: now - 2000),
         },
       );
-      final Map<String, RemoteMangaChapterState>? merged = await svc
+      final Map<String, RemoteMangaChapterState>? merged = await svc.manga
           .mergeMangaChapterProgress(
             'mihon-series',
             <String, RemoteMangaChapterState>{

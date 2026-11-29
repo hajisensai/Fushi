@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1502（改名跨端 LWW）+ BUG-1503（push 方向带显示名）。
 ///
@@ -73,7 +74,7 @@ void main() {
     FushiDatabase db, {
     Future<String?> Function(File)? importBookFromFile,
     ReaderFushiSource? source,
-  }) => LocalLibraryHostService.partial(
+  }) => partialLibraryHost(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},

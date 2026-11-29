@@ -39,6 +39,7 @@ EngineHostBindings _bindings({EngineLogSink? log, String? ffmpeg}) =>
       pdfTextSections: const HostNotApplicable('test'),
       ocrSessionFactory: const HostNotApplicable('test'),
       ocrIsolateBootstrap: const HostNotApplicable('test'),
+      platformSystemProxyReader: const HostNotApplicable('test'),
     );
 
 void main() {
@@ -121,5 +122,57 @@ void main() {
     };
     expect(fields, isNotEmpty);
     expect(listed, fields);
+  });
+
+  test('守卫：引擎 lib 里宿主能写的顶层口只有清单上这些，其余都走 EngineHostBindings', () {
+    // 以前安卓系统代理读取器是一个单独的 `installPlatformSystemProxyReader` + 可写全局：装配对象
+    // 之外又一个「入口记得调一下」的口，忘了调没有任何东西会红。新的宿主依赖加进 EngineHostBindings。
+    const Set<String> allowedInstallers = <String>{
+      'installEngine',
+      // 不收宿主的东西：把引擎自己的 FLAC 编码器接到下层包 fushi_audio 的静态口上。
+      'installAudiobookFlacTranscoder',
+    };
+    const Set<String> allowedWritableFunctions = <String>{
+      // 偏好读取器：偏好一读出来就由 PreferencesRepository 接上（不是进程入口的事）。
+      'appUserProxyReader',
+      'appUserProxyModeReader',
+      'appUserProxyUsernameReader',
+      'appUserProxyPasswordReader',
+      'miningAnimatedPlayOnceReader',
+      // 测试缝（生产代码从不设置）。
+      'aacsHttpClientFactory',
+      'debugTsDemuxSessionFactory',
+      'debugAggregateSnapshotWorkHook',
+      'srsDebugReadObserver',
+      'libraryMediaRelayClientForTesting',
+    };
+    final RegExp installer = RegExp(
+      r'^void (install[A-Z]\w*)\(',
+      multiLine: true,
+    );
+    // 顶层、非 final / const 的函数类型变量（公开名）。
+    final RegExp writableFunction = RegExp(
+      r'^(?!final |const |late final |typedef |import |export |part |@|/)'
+      r'[A-Za-z][^\n;={]*\bFunction\([^\n{;]*\)\??\s+([a-zA-Z]\w*)\s*(?:=(?!>)|;)',
+      multiLine: true,
+    );
+    final Set<String> installers = <String>{};
+    final Set<String> writable = <String>{};
+    for (final File f
+        in Directory('lib')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((File f) => f.path.endsWith('.dart'))) {
+      final String source = f.readAsStringSync().replaceAll('\r\n', '\n');
+      installers.addAll(<String>[
+        for (final RegExpMatch m in installer.allMatches(source)) m.group(1)!,
+      ]);
+      writable.addAll(<String>[
+        for (final RegExpMatch m in writableFunction.allMatches(source))
+          m.group(1)!,
+      ]);
+    }
+    expect(installers, allowedInstallers);
+    expect(writable, allowedWritableFunctions);
   });
 }

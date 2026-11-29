@@ -16,6 +16,7 @@ import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「对端 = 同一 hostId 的一组地址」（docs/specs/2026-09-28-interconnect-remote-reach.md
 /// §1/§2）：分组、组内并发裁决、学习合并、身份核对。
@@ -934,7 +935,10 @@ void main() {
     late SyncRepository repo;
     late String fingerprint;
 
-    Future<void> startHost({required bool tls}) async {
+    Future<void> startHost({
+      required bool tls,
+      String? hostId = 'HOST-1',
+    }) async {
       dir = await Directory.systemTemp.createTemp('fushi_peer_addr_test');
       SecurityContext? ctx;
       if (tls) {
@@ -947,7 +951,7 @@ void main() {
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
       server =
-          FushiSyncServer.partial(
+          partialSyncServer(
               syncDataDir: dir.path,
               port: 0,
               token: 'shared-token',
@@ -955,7 +959,7 @@ void main() {
               securityContext: ctx,
               hostFingerprint: tls ? fingerprint : null,
 
-              hostId: 'HOST-1',
+              hostId: hostId,
               publicUrlsProvider: (() async => <String>[
                 'https://home.example',
                 'http://plain.example',
@@ -1169,8 +1173,7 @@ void main() {
     });
 
     test('没有 hostId 的 host 不公布地址集（404，client 不学）', () async {
-      await startHost(tls: true);
-      server.hostId = null;
+      await startHost(tls: true, hostId: null);
       final String anchor = 'https://127.0.0.1:${server.port}';
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(

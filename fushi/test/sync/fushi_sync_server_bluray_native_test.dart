@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 
 import '../media/video/bluray_fixture.dart';
+import '../support/app_host_test_assembly.dart';
 
 // Opt-in end-to-end regression for interconnect Blu-ray playback: a real host
 // serves a synthetic disc, and a real libmpv client (FUSHI_TEST_MPV = mpv
@@ -123,7 +124,7 @@ void main() {
           '-c:v', 'libx264', '-g', '25', '-c:a', 'aac', lateAudio.path,
         ]);
         expect(late.exitCode, 0, reason: '${late.stderr}');
-        server = FushiSyncServer.partial(
+        server = partialSyncServer(
           syncDataDir: (await root.createTemp('sync')).path,
           port: 0,
           token: token,

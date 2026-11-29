@@ -3,57 +3,19 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 /// 架构重构 A3 / A4（审计 capability-from-type-test、host-lifecycle-runtime-fork）：装配期依赖只有
-/// 「给了」与「明说没给」两种，宿主周围那一圈只有引擎一份。这里守「同类问题再写就红」：
+/// 「给了」与「明说没给」两种，宿主周围那一圈只有引擎一份。装配类的形状（参数全 required、不可空、
+/// 无缺省值）由 `host_assembly_shape_guard_test.dart` 按 `@hostAssembly` 标记守；这里守另外几条
+/// 「同类问题再写就红」：
 ///
-/// 1. [LocalLibraryHostService] 的主构造器里没有可空参数、没有缺省值——以前 21 个可空回调里漏接一个，
-///    能力位照报、请求到了才抛 `UnsupportedError`（BUG-714、BUG-2815）；
-/// 2. 库服务的各域实现里不再有「回调是 null 就抛 `UnsupportedError`」这种运行时兜底；
-/// 3. 生产代码不走 `.partial` 测试入口；
-/// 4. 配对落库、凭据加载、P2P 挂接只在引擎的 `InterconnectHostRuntime` 里：宿主不直接碰配对表的
-///    写口，也不自己调 server 的 P2P 监听口。
+/// 1. 库服务及其各域模块里没有请求期的 `UnsupportedError`——依赖不齐的模块根本构造不出来，没有
+///    「到调用时才发现没接」的兜底，也没有按报错文案放行的白名单；
+/// 2. 库服务不再是一个 implements 全部可选接口的大类：各域是各自持有依赖的模块类；
+/// 3. 配对落库、凭据加载、P2P 挂接只在引擎的 `InterconnectHostRuntime` 里：宿主不直接碰配对表的
+///    写口，也不自己调 server 的 P2P 监听口；
+/// 4. app 的互联装配不把「装配那一刻的数据库连接」绑进钩子（`repo.xxx` 方法 tear-off）：库换代后
+///    服务不重启，绑死的那条连接此后是旧库。
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
-
-/// 从 [source] 的 [open] 处（一个左括号之前的文本）起，取到与之配对的右括号为止的参数表。
-String _parameterList(String source, String open) {
-  final int at = source.indexOf(open);
-  expect(at, isNonNegative, reason: '找不到 $open');
-  int depth = 0;
-  for (int i = at + open.length - 1; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '(') depth++;
-    if (c == ')') {
-      depth--;
-      if (depth == 0) return source.substring(at + open.length, i);
-    }
-  }
-  fail('$open 的括号没配上');
-}
-
-/// 把参数表按顶层逗号切开（泛型 / 函数类型 / 花括号里的逗号不算）。
-List<String> _topLevelParameters(String list) {
-  final List<String> out = <String>[];
-  final StringBuffer current = StringBuffer();
-  int depth = 0;
-  // 去掉最外层的命名参数花括号。
-  final String body = list.trim();
-  final String inner = body.startsWith('{')
-      ? body.substring(1, body.lastIndexOf('}'))
-      : body;
-  for (int i = 0; i < inner.length; i++) {
-    final String c = inner[i];
-    if (c == '(' || c == '<' || c == '{') depth++;
-    if (c == ')' || c == '>' || c == '}') depth--;
-    if (c == ',' && depth == 0) {
-      out.add(current.toString().trim());
-      current.clear();
-      continue;
-    }
-    current.write(c);
-  }
-  if (current.toString().trim().isNotEmpty) out.add(current.toString().trim());
-  return out;
-}
 
 Iterable<File> _dartFiles(String dir) => Directory(dir)
     .listSync(recursive: true)
@@ -61,78 +23,53 @@ Iterable<File> _dartFiles(String dir) => Directory(dir)
     .where((File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'));
 
 void main() {
-  const String service = 'lib/sync/local_library_host_service.dart';
-
-  test('LocalLibraryHostService 主构造器：每个参数 required、不可空、没有缺省值', () {
-    final List<String> parameters = _topLevelParameters(
-      _parameterList(_read(service), '  LocalLibraryHostService('),
-    );
-    expect(parameters.length, greaterThan(15));
-    for (final String parameter in parameters) {
-      expect(
-        parameter,
-        startsWith('required '),
-        reason: '主构造器的参数必须 required：$parameter',
-      );
-      expect(
-        // 参数自己的类型可空 = 类型以 `?` 收尾、后面跟参数名（返回值 / 泛型实参里的 `?` 不算）。
-        RegExp(r'\?\s+\w+$').hasMatch(parameter),
-        isFalse,
-        reason:
-            '主构造器里不许有可空类型：宿主可以没有的依赖用 required HostSlot<T> 明说'
-            '「接了 / 不适用 / 未接」：$parameter',
-      );
-      expect(
-        parameter.contains('='),
-        isFalse,
-        reason: '主构造器里不许有缺省值：$parameter',
-      );
-    }
-  });
-
-  test('库服务各域实现里没有「依赖是 null 就抛 UnsupportedError」的运行时兜底', () {
+  test('库服务及各域模块里没有请求期的 UnsupportedError', () {
     final List<String> offenders = <String>[];
-    for (final File f in _dartFiles('lib/sync/local_library_host_service')) {
+    for (final File f in <File>[
+      File('lib/sync/local_library_host_service.dart'),
+      ..._dartFiles('lib/sync/local_library_host_service'),
+    ]) {
       final List<String> lines = _read(f.path).split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i];
         if (line.trimLeft().startsWith('//')) continue;
-        if (!line.contains('UnsupportedError(')) continue;
-        // 协议外的调用如实拒绝（没装 PDF 模块的 host 收到 PDF 原件）是唯一留下的一处：那个模块没给时
-        // 能力位也没报，新旧 client 都不会推。
-        if (line.contains('this host cannot import PDF books')) continue;
+        if (!line.contains('UnsupportedError')) continue;
         offenders.add('${f.path}:${i + 1}: ${line.trim()}');
       }
     }
     expect(offenders, isEmpty, reason: '装配期依赖不齐就不该构造得出来；不要到请求时才抛');
   });
 
-  test('生产代码不走 LocalLibraryHostService.partial / FushiHostAssembly.partial', () {
-    final List<String> offenders = <String>[];
-    for (final String dir in <String>[
-      'lib',
-      '../fushi_server/lib',
-      '../../fushi/lib',
-    ]) {
-      for (final File f in _dartFiles(dir)) {
-        final String normalized = f.path.replaceAll('\\', '/');
-        // 定义处与测试入口之间的互相调用不算。
-        if (normalized.endsWith('lib/sync/local_library_host_service.dart') ||
-            normalized.endsWith('lib/sync/fushi_sync_server.dart') ||
-            normalized.endsWith(
-              'lib/sync/fushi_sync_server/host_assembly.part.dart',
-            )) {
-          continue;
-        }
-        final String source = _read(f.path);
-        if (RegExp(
-          r'\b(LocalLibraryHostService|FushiHostAssembly|FushiSyncServer)\.partial\(',
-        ).hasMatch(source)) {
-          offenders.add(normalized);
-        }
-      }
-    }
-    expect(offenders, isEmpty, reason: '生产装配只用主构造器，逐个明说');
+  test('库服务按域拆成模块类：没有 implements 全部可选接口的大类，PDF 模块不是空的标记接口', () {
+    final String service = _read('lib/sync/local_library_host_service.dart');
+    expect(service.contains('_LocalLibraryHostBase'), isFalse);
+    expect(
+      RegExp(r'^mixin _LocalLibraryHost(?!Shared)', multiLine: true).hasMatch(
+        <String>[
+          service,
+          for (final File f in _dartFiles(
+            'lib/sync/local_library_host_service',
+          ))
+            _read(f.path),
+        ].join('\n'),
+      ),
+      isFalse,
+      reason: '各域实现是持有自己依赖的类，不是拼进同一个对象的 mixin',
+    );
+    // 装配类本身只实现主契约（转给各域模块），可选能力都在模块表的槽位里。
+    expect(
+      service.contains(
+        'final class LocalLibraryHostService implements FushiLibraryHostService {',
+      ),
+      isTrue,
+    );
+    final String contracts = _read('lib/sync/fushi_library_host_service.dart');
+    expect(
+      RegExp(r'abstract interface class \w+ \{\}').allMatches(contracts),
+      isEmpty,
+      reason: '空的标记接口表达不了「依赖齐不齐」：模块契约要有方法，实现类持有依赖',
+    );
+    expect(contracts.contains('Future<void> importPdfBook('), isTrue);
   });
 
   test('配对落库 / 凭据 / P2P 挂接只在 InterconnectHostRuntime 里', () {
@@ -140,7 +77,7 @@ void main() {
     expect(File(runtime).existsSync(), isTrue);
     final RegExp hostOnly = RegExp(
       r'\.upsertPairedPeer\(|\.revokePairedPeer\(|\.startP2pListener\(|'
-      r'\.stopP2pListener\(|\bp2pPeerResolver\s*=|\.recordPairing\(|'
+      r'\.stopP2pListener\(|\.invalidatePeerTokenCache\(|\.recordPairing\(|'
       r'FushiTlsIdentityStore\([^)]*\)\s*\.loadOrCreate\(|'
       r'\bpruneDeadInterconnectFileBox\(',
     );
@@ -169,6 +106,37 @@ void main() {
           '这些是互联 host 运行时的事（app 与无头服务端共用一份）：宿主经 '
           'InterconnectHostRuntime 的 persistPairedPeer / revokePeer / reconcileP2p / '
           'start / InterconnectHostTls.load 办，不各写一份',
+    );
+  });
+
+  test('app 的互联装配不把装配那一刻的连接绑进钩子（repo.xxx 方法 tear-off）', () {
+    final String controller = _read(
+      '../../fushi/lib/src/sync/fushi_server_controller.dart',
+    );
+    final Iterable<RegExpMatch> tearOffs = RegExp(
+      r'Host(?:Provided|Slot)<[^(]*>\(\s*_?repo\.\w+\s*,?\s*\)',
+    ).allMatches(controller);
+    expect(
+      <String>[for (final RegExpMatch m in tearOffs) m.group(0)!],
+      isEmpty,
+      reason: '`repo.getXxx` 是装配那一刻那条连接上的方法引用；写成 `() => _repo.getXxx()` 每次现取',
+    );
+    expect(controller.contains('() => _repo.getLanRequiresPin()'), isTrue);
+    expect(
+      controller.contains('() => _repo.getInterconnectPublicUrls()'),
+      isTrue,
+    );
+  });
+
+  test('库换代是 runtime 看得见的事件：app 在新一代连接就位时通知', () {
+    final String model = _read('../../fushi/lib/src/models/app_model.dart');
+    final int begin = model.indexOf('DatabaseSession _beginDatabaseSession(');
+    expect(begin, isNonNegative);
+    final String body = model.substring(begin, model.indexOf('\n  }\n', begin));
+    expect(
+      body.contains('syncServerController.databaseGenerationChanged()'),
+      isTrue,
+      reason: '互联服务不随库换代重启；不通知，server 的已配对凭据快照与设备名缓存就留在旧一代',
     );
   });
 }

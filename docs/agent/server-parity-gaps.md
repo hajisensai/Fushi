@@ -19,12 +19,21 @@ assembler has to say "provided", "not applicable" (with the reason) or "not yet 
 what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
 provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-The two tables below are **generated** from the server's real assembly. Don't edit them by
-hand: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host and
-compares them byte for byte. After changing the assembly, regenerate from
-`packages/fushi_server` with
-`FUSHI_UPDATE_PARITY_DOC=1 dart test test/host_assembly_parity_doc_test.dart`. Slots that are
-not listed are provided.
+The four tables below are **generated** from the real assemblies. Don't edit them by hand.
+Slots that are not listed are provided.
+
+- Server: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host
+  and compares its two tables byte for byte. Regenerate from `packages/fushi_server` with
+  `FUSHI_UPDATE_PARITY_DOC=1 dart test test/host_assembly_parity_doc_test.dart`.
+- App: `fushi/test/sync/app_host_assembly_parity_doc_test.dart` builds an `AppModel` and reads
+  `syncServerController.hostSlots` and `appEngineHostBindings().slots`. Regenerate from `fushi`
+  with
+  `FUSHI_UPDATE_PARITY_DOC=1 flutter test test/sync/app_host_assembly_parity_doc_test.dart --no-pub`.
+  The tables are the desktop ones (on Android `platformSystemProxyReader` is provided). The
+  app's library service is built per start from the open database and isn't in the table; the
+  app provides every one of its optional dependencies (`AppModel`'s `libraryFactory`).
+
+### Server
 
 Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules`):
 
@@ -59,15 +68,59 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
 | `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
+| `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
+### App
+
+Interconnect host (`app.*` rows are `AppHostServices`, the per-start service factories
+`AppModel` supplies; the rest are engine slots the controller itself declares not applicable).
+`pluginRelayHost` is decided at each start from whether this device can run plugins right
+now, so it isn't an assembly-time gap and isn't listed:
+
+<!-- BEGIN GENERATED: app-interconnect-host-slots -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
+| `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
+| `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
+| `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+<!-- END GENERATED: app-interconnect-host-slots -->
+
+Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`):
+
+<!-- BEGIN GENERATED: app-engine-host-bindings -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `ffmpegPathOverride` | 不适用 | app 没有 ffmpeg 路径配置项：按 FUSHI_FFMPEG、随包与 PATH 解析 |
+| `ffprobePathOverride` | 不适用 | app 没有 ffprobe 路径配置项：按 FUSHI_FFMPEG、随包与 PATH 解析 |
+| `platformSystemProxyReader` | 不适用 | 桌面三平台引擎自己有原生读取；iOS 没有读取通道 |
+<!-- END GENERATED: app-engine-host-bindings -->
+
+### Shape of the assembly classes
+
 `library.deps.*` rows are `LocalLibraryHostService`'s own assembly-time dependencies that a
-host may leave out. Its main constructor has no nullable parameter and no default value
-(`local_library_host_assembly_guard_test.dart`): everything else is required outright.
+host may leave out. The library service is one module class per domain (dictionaries, books,
+PDF import, manga, local audio, audiobooks, videos, video metadata, sync state, profile
+transfer, live positions), each holding its own dependencies; a module whose dependency is
+missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
+`UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
+
+Every class marked `@hostAssembly` (`FushiHostAssembly`, `LibraryHostModules`,
+`EngineHostBindings`, `AppHostServices`, `InterconnectHostRuntime`, the library modules) is
+checked by shape in `packages/fushi_engine/test/sync/host_assembly_shape_guard_test.dart`:
+every constructor parameter is required, non-nullable and has no default; no factory
+constructors, nullable `final` fields, setters or public writable fields. "May be left out" is
+spelled `HostSlot<T>` and nothing else. The `.partial` entry points that fill unlisted slots
+with a marker live only in tests (`packages/fushi_engine/test/support/host_test_assembly.dart`,
+`fushi/test/support/app_host_test_assembly.dart`).
 
 The ring around the HTTP server (pairing persistence, credential source, P2P attach / detach,
 TLS identity, pre-bind cleanup) is `InterconnectHostRuntime` in the engine, shared by the app
-and the server; neither host keeps its own copy (same guard test).
+and the server; neither host keeps its own copy (`local_library_host_assembly_guard_test.dart`).
+When the app swaps its database (profile switch, backup restore) the server keeps running;
+`AppModel._beginDatabaseSession` calls `databaseGenerationChanged()` so the paired-credential
+snapshot and the token → device name cache are dropped.
 
 Notes on hooks the server does provide:
 

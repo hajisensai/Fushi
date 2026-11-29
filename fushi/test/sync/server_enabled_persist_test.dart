@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -49,7 +50,7 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () => _NoopLookupService(),
         ),
       );
@@ -139,7 +140,7 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () => _NoopLookupService(),
         ),
       );
@@ -173,7 +174,7 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () => _NoopLookupService(),
         ),
       );
@@ -208,7 +209,7 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () => _NoopLookupService(),
         ),
       );

@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
     show FushiP2pUnavailableError, kInterconnectP2pEnabledPref;
+import '../support/app_host_test_assembly.dart';
 
 /// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走互联 host 运行时
 /// （引擎 `InterconnectHostRuntime`，与无头服务端同一份）的串行队列。修复前 `stop()` 直连
@@ -150,7 +151,7 @@ _setUp({
     syncDataDir: () => dir.path,
     p2pHostPort: () => port,
     broadcastFactory: broadcastFactory,
-    services: AppHostServices.partial(
+    services: partialAppHostServices(
       remoteLookupServiceFactory: () => _NoopLookupService(),
     ),
   );

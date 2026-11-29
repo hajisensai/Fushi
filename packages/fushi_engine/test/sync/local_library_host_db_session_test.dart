@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 /// 架构重构 A 的遗留项：互联 host 的库服务不在构造时绑死数据库连接。
 ///
@@ -29,7 +30,7 @@ void main() {
 
   test('库换代之后，host 读写的是当前这条连接，不是构造时的那条', () async {
     FushiDatabase current = first;
-    final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+    final LocalLibraryHostService svc = partialLibraryHost(
       database: () => current,
       dictionaryResourceRoot: root,
       refreshDictionaryCache: () async {},
@@ -40,7 +41,7 @@ void main() {
     expect(
       <String>[
         for (final ({String mediaType, String itemKey, int deletedAt}) t
-            in await svc.listDeletionTombstones())
+            in await svc.syncState.listDeletionTombstones())
           t.itemKey,
       ],
       <String>['only-in-first'],
@@ -53,13 +54,13 @@ void main() {
     expect(
       <String>[
         for (final ({String mediaType, String itemKey, int deletedAt}) t
-            in await svc.listDeletionTombstones())
+            in await svc.syncState.listDeletionTombstones())
           t.itemKey,
       ],
       <String>['only-in-second'],
       reason: '还在读构造时那条连接（已关 / 旧库）',
     );
     // 在线书架信箱（OnlineLibraryHostEndpoint）与资产包服务取的是同一个口。
-    expect(await svc.getOnlineLibraryManifests(), isEmpty);
+    expect(await svc.onlineItems.getOnlineLibraryManifests(), isEmpty);
   });
 }

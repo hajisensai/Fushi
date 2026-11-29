@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_platform/fushi_platform.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// A [PlatformDeviceInfoService] whose [deviceModel] is fully controllable, so
 /// the advertise-name resolver can be exercised for every platform outcome
@@ -115,7 +116,7 @@ void main() {
         'fushi_peer_name_guard_test',
       );
       registrations = <FushiPairedPeerRegistration>[];
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: 'shared-token',

@@ -20,6 +20,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import '../../fushi_engine/test/support/host_test_assembly.dart';
 
 /// 无头服务端的互联「配置文件」（Profile）搬运：对端 PUT 寄存、GET 拉走。
 ///
@@ -48,7 +49,7 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(id.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
     }
-    final FushiSyncServer started = FushiSyncServer.partial(
+    final FushiSyncServer started = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'host-token',

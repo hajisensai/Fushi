@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// iPad 经互联看电脑上的视频，与「下载到本机再看」的三处差异（反馈 _sZllpFQWm）：
 ///
@@ -71,14 +72,14 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    svc = LocalLibraryHostService.partial(
+    svc = partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: dictRoot,
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       scrapeController: () async => null,
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

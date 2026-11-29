@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
+import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart';
@@ -1092,14 +1093,12 @@ class HeadlessHost {
         serverDefaultContentLanguage(prefs) ?? '',
     // 客户端经互联发起的重刮 / 手动指定身份 / 分集排序：以前这里没接，
     // 这些请求在服务端恒返回空结果或 notPlanned。
-    scrapeController: HostProvided<LibraryScrapeControllerResolver>(
-      () async => _videoScrape?.controller,
-    ),
+    scrapeController: () async => _videoScrape?.controller,
+    videoCoversDirectory: VideoStorage.coversDir,
     uploadedVideoRoot: paths.area(EngineStorageArea.remoteVideos),
-    videoCoverExtractor: HostProvided<LibraryVideoCoverExtractor>(
-      ({required String videoPath, required String bookUid}) =>
-          extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-    ),
+    videoCoverExtractor:
+        ({required String videoPath, required String bookUid}) =>
+            extractVideoCover(videoPath: videoPath, bookUid: bookUid),
     pdfBookImporter: const HostNotApplicable<LibraryPdfBookImporter>(
       '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
     ),

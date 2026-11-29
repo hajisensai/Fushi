@@ -69,6 +69,10 @@ EngineHostBindings serverEngineHostBindings({
     ocrIsolateBootstrap: HostProvided<OcrIsolateBootstrapBinding>(
       OcrIsolateBootstrapBinding(serverOcrIsolateBootstrap, ortPath),
     ),
+    platformSystemProxyReader:
+        const HostNotApplicable<PlatformSystemProxyReader>(
+          '服务端只跑在桌面三平台，引擎自己有原生的系统代理读取',
+        ),
   );
 }
 

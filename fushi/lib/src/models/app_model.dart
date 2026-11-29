@@ -1482,9 +1482,7 @@ class AppModel
                   pairedSrtUid: pairedSrtUid,
                 ),
           ),
-          scrapeController: HostProvided<LibraryScrapeControllerResolver>(
-            () async => videoScrapeControllerResolver?.call(),
-          ),
+          scrapeController: () async => videoScrapeControllerResolver?.call(),
           // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
           // 宿主，只能经互联读）。
           onlineMangaReader: HostProvided<OnlineMangaHostReader>(
@@ -1534,8 +1532,8 @@ class AppModel
               fileName: path.basename(bookFile.path),
             );
           },
-          // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（引擎 importBook 已按内容嗅探分好流）。
-          // 接了它本 host 才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
+          // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
+          // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
           pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
             (File pdfFile, String title) => PdfImporter.importFromPath(
               db: database,
@@ -1611,16 +1609,16 @@ class AppModel
           videoDefaultContentLanguage: () => defaultContentLanguage,
           // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
           // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
+          videoCoversDirectory: VideoStorage.coversDir,
           uploadedVideoRoot: Directory(
             EngineStorageArea.remoteVideos.slashJoinedPathUnder(
               appDirectory.path,
             ),
           ),
           // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
-          videoCoverExtractor: HostProvided<LibraryVideoCoverExtractor>(
-            ({required String videoPath, required String bookUid}) =>
-                extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-          ),
+          videoCoverExtractor:
+              ({required String videoPath, required String bookUid}) =>
+                  extractVideoCover(videoPath: videoPath, bookUid: bookUid),
           // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
           removeLocalAudioEntry: (String contentId) async {
             if (await removeLocalAudioByContentId(contentId) > 0) {
@@ -2003,6 +2001,9 @@ class AppModel
       onError: ErrorLogService.instance.log,
     );
     _session = session;
+    // 互联服务不随库换代重启：它从上一代库派生的缓存（已配对凭据快照、设备名）在新一代就位的这一刻
+    // 作废，否则旧库里的 token 继续过鉴权、新库里的设备一律 401。第一代没有可作废的东西。
+    if (previous != null) syncServerController.databaseGenerationChanged();
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开
     //   新一轮，只等在跑的一轮收尾；

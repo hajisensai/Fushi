@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _srt = '1\n00:00:01,000 --> 00:00:02,000\nまちがい\n';
 
@@ -34,7 +35,7 @@ FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
 LocalLibraryHostService _hostService(FushiDatabase db, Directory work) =>
-    LocalLibraryHostService.partial(
+    partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: work,
       refreshDictionaryCache: () async {},
@@ -104,7 +105,7 @@ void main() {
       final VideoSubtitleClearResult result = await _hostService(
         db,
         work,
-      ).clearVideoSubtitle('video/movie');
+      ).videos.clearVideoSubtitle('video/movie');
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
       expect(row.subtitleSource, isNull);
@@ -144,10 +145,12 @@ void main() {
         secondarySubtitleSource: neighbour.path,
       );
 
-      final VideoSubtitleClearResult result = await _hostService(
-        db,
-        work,
-      ).clearVideoSubtitle('video/movie', which: VideoSubtitleClearScope.all);
+      final VideoSubtitleClearResult result = await _hostService(db, work)
+          .videos
+          .clearVideoSubtitle(
+            'video/movie',
+            which: VideoSubtitleClearScope.all,
+          );
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
       expect(row.subtitleSource, isNull);
@@ -167,16 +170,15 @@ void main() {
       await _seedVideo(db, work, subtitleSource: ja.path);
 
       final LocalLibraryHostService host = _hostService(db, work);
-      final VideoSubtitleClearResult partial = await host.clearVideoSubtitle(
-        'video/movie',
-      );
+      final VideoSubtitleClearResult partial = await host.videos
+          .clearVideoSubtitle('video/movie');
       expect(partial.remainingSidecars, <String>[
         'movie.en.ass',
       ], reason: '剩下的 sidecar 要报出来：它们会挡住自动补字幕');
       expect(oldBackup.readAsStringSync(), 'older', reason: '旧备份不能被覆盖');
       expect(File('${ja.path}.2.fushi-bak').readAsStringSync(), _srt);
 
-      final VideoSubtitleClearResult all = await host.clearVideoSubtitle(
+      final VideoSubtitleClearResult all = await host.videos.clearVideoSubtitle(
         'video/movie',
         allSidecars: true,
       );
@@ -199,7 +201,7 @@ void main() {
         _hostService(
           db,
           work,
-        ).clearVideoSubtitle('video/movie', allSidecars: true),
+        ).videos.clearVideoSubtitle('video/movie', allSidecars: true),
         throwsA(
           isA<VideoSubtitleSidecarBusy>()
               .having((VideoSubtitleSidecarBusy e) => e.path, 'path', en.path)
@@ -228,11 +230,11 @@ void main() {
     test('未知视频 StateError；路径穿越 id ArgumentError', () async {
       final LocalLibraryHostService host = _hostService(db, work);
       await expectLater(
-        host.clearVideoSubtitle('video/ghost'),
+        host.videos.clearVideoSubtitle('video/ghost'),
         throwsA(isA<StateError>()),
       );
       await expectLater(
-        host.clearVideoSubtitle('../x'),
+        host.videos.clearVideoSubtitle('../x'),
         throwsA(isA<ArgumentError>()),
       );
     });
@@ -261,15 +263,21 @@ void main() {
       return (res.statusCode, await res.transform(utf8.decoder).join());
     }
 
-    setUp(() async {
-      backfillCalls.clear();
-      server = FushiSyncServer.partial(
+    // 补字幕服务在装配时定死：「接上了」= 换一份装配重起 host。
+    Future<void> startServer({VideoSubtitleBackfillRunner? backfill}) async {
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'sync'),
         port: 0,
         token: 'tok',
         libraryService: _hostService(db, work),
+        videoSubtitleBackfill: backfill,
       );
       await server.start();
+    }
+
+    setUp(() async {
+      backfillCalls.clear();
+      await startServer();
       http = HttpClient();
     });
 
@@ -351,15 +359,18 @@ void main() {
           reason: '能力位与路由读同一份功能声明，没装由端点表回',
         );
 
-        server.videoSubtitleBackfill = (String id, {String? language}) async {
-          backfillCalls.add((id, language));
-          if (id != 'video/movie') return null;
-          return const VideoSubtitleBackfillReport(
-            outcome: 'installed',
-            installedPath: '/x/movie.ja.srt',
-            language: 'ja',
-          );
-        };
+        await server.stop();
+        await startServer(
+          backfill: (String id, {String? language}) async {
+            backfillCalls.add((id, language));
+            if (id != 'video/movie') return null;
+            return const VideoSubtitleBackfillReport(
+              outcome: 'installed',
+              installedPath: '/x/movie.ja.srt',
+              language: 'ja',
+            );
+          },
+        );
         final (int status, String body) = await send(
           'POST',
           '/api/library/videos/video%2Fmovie/subtitle/backfill',
@@ -406,8 +417,10 @@ void main() {
               as Map<String, Object?>);
       expect(live['videoSubtitleClear'], isTrue);
       expect(live['videoSubtitleBackfill'], isFalse);
-      server.videoSubtitleBackfill = (String id, {String? language}) async =>
-          null;
+      await server.stop();
+      await startServer(
+        backfill: (String id, {String? language}) async => null,
+      );
       final Map<String, Object?> after =
           (jsonDecode(
                 (await send('GET', '/api/capabilities')).$2,

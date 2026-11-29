@@ -24,6 +24,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _peerToken = 'peer-token';
 const String _sharedToken = 'shared-token';
@@ -70,7 +71,7 @@ void main() {
           sanIpAddresses: <String>['127.0.0.1'],
         );
     fingerprint = FushiTlsIdentityStore.fingerprintOf(generated.certificatePem);
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: _sharedToken,

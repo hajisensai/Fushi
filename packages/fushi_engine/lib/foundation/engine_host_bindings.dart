@@ -50,6 +50,9 @@ typedef FfmpegRemoteInputRouteResolver =
     FfmpegRemoteInputRoute? Function(String inputPath);
 
 /// OCR 后台 isolate 的引导：顶层函数 + 可跨 isolate 发送的参数。
+/// 读平台的系统代理，回 environment 片段（`https_proxy` / `http_proxy` / `no_proxy`）。
+typedef PlatformSystemProxyReader = Future<Map<String, String>> Function();
+
 final class OcrIsolateBootstrapBinding {
   const OcrIsolateBootstrapBinding(this.bootstrap, this.argument);
 
@@ -60,6 +63,12 @@ final class OcrIsolateBootstrapBinding {
 }
 
 /// 引擎对宿主的全部装配点。字段说明见各库里同名的 getter。
+///
+/// 不在这里的顶层写口由 `engine_host_bindings_test.dart` 的清单守着（多一个即红），只有三类：
+/// **偏好**读取器（出站代理的四个 `appUserProxy*Reader` 与 `miningAnimatedPlayOnceReader`，偏好
+/// 一读出来就由 `PreferencesRepository` 接上，不是进程入口的事）；`installAudiobookFlacTranscoder`（不收宿主的任何东西，只是把引擎自己的
+/// 编码器接到下层包 `fushi_audio` 的静态口上）；以及只给测试换实现用的测试缝。
+@hostAssembly
 final class EngineHostBindings {
   const EngineHostBindings({
     required this.log,
@@ -76,6 +85,7 @@ final class EngineHostBindings {
     required this.pdfTextSections,
     required this.ocrSessionFactory,
     required this.ocrIsolateBootstrap,
+    required this.platformSystemProxyReader,
   });
 
   /// 引擎自己起的常驻 worker isolate（内置 BT 引擎）：只把日志转回主 isolate，别的钩子它用不到，
@@ -103,7 +113,10 @@ final class EngineHostBindings {
       aacsDecryptionAvailable = false,
       pdfTextSections = const HostNotApplicable('worker isolate 不读 PDF'),
       ocrSessionFactory = const HostNotApplicable('worker isolate 不跑 OCR'),
-      ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR');
+      ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR'),
+      platformSystemProxyReader = const HostNotApplicable(
+        'worker isolate 不发要解析系统代理的出站请求',
+      );
 
   /// 结构化日志（`engineLog`）。
   final EngineLogSink log;
@@ -149,6 +162,11 @@ final class EngineHostBindings {
   /// OCR 后台 isolate 的引导（`ocrIsolateBootstrap` / `ocrIsolateBootstrapArg`）；不适用 = 不需要引导。
   final HostSlot<OcrIsolateBootstrapBinding> ocrIsolateBootstrap;
 
+  /// 移动端的系统代理读取（`resolveSystemProxyEnvironment`）：返回 `findProxyFromEnvironment` 用的
+  /// environment 片段。纯 Dart 读不到 Android 的 Wi-Fi 代理（只进 `ConnectivityManager`），要宿主经
+  /// 平台通道读；桌面三平台引擎自己有原生读取，不用它。
+  final HostSlot<PlatformSystemProxyReader> platformSystemProxyReader;
+
   /// 钩子表（`docs/agent/server-parity-gaps.md` 的生成段读它）。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
     HostSlotEntry(
@@ -171,6 +189,7 @@ final class EngineHostBindings {
     HostSlotEntry('pdfTextSections', pdfTextSections),
     HostSlotEntry('ocrSessionFactory', ocrSessionFactory),
     HostSlotEntry('ocrIsolateBootstrap', ocrIsolateBootstrap),
+    HostSlotEntry('platformSystemProxyReader', platformSystemProxyReader),
   ];
 }
 
@@ -194,6 +213,7 @@ final EngineHostBindings _uninstalled = EngineHostBindings(
   pdfTextSections: const HostNotApplicable(_kUninstalled),
   ocrSessionFactory: const HostNotApplicable(_kUninstalled),
   ocrIsolateBootstrap: const HostNotApplicable(_kUninstalled),
+  platformSystemProxyReader: const HostNotApplicable(_kUninstalled),
 );
 
 EngineHostBindings _current = _uninstalled;
@@ -258,6 +278,7 @@ void _patch({
   HostSlot<PdfTextSectionsLoader>? pdfTextSections,
   HostSlot<OcrSessionFactory Function()>? ocrSessionFactory,
   HostSlot<OcrIsolateBootstrapBinding>? ocrIsolateBootstrap,
+  HostSlot<PlatformSystemProxyReader>? platformSystemProxyReader,
 }) {
   final EngineHostBindings b = _current;
   _current = EngineHostBindings(
@@ -279,6 +300,8 @@ void _patch({
     pdfTextSections: pdfTextSections ?? b.pdfTextSections,
     ocrSessionFactory: ocrSessionFactory ?? b.ocrSessionFactory,
     ocrIsolateBootstrap: ocrIsolateBootstrap ?? b.ocrIsolateBootstrap,
+    platformSystemProxyReader:
+        platformSystemProxyReader ?? b.platformSystemProxyReader,
   );
 }
 

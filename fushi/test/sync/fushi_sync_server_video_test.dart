@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8];
 
@@ -409,7 +410,7 @@ void main() {
     ffmpeg = _EmbeddedSubtitleFfmpegBackend();
     setFfmpegBackendForTesting(ffmpeg);
     lib = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_srv').path,
       port: 0,
       token: token,
@@ -583,7 +584,7 @@ void main() {
     test('实现的 host：能力位 true，discTitle 透传；与 episode 同给 → 400', () async {
       final _DiscTitleAudioLibraryService disc =
           _DiscTitleAudioLibraryService();
-      final FushiSyncServer discServer = FushiSyncServer.partial(
+      final FushiSyncServer discServer = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_disc').path,
         port: 0,
         token: token,
@@ -1007,7 +1008,7 @@ void main() {
   // ── no service injected ───────────────────────────────────────────────────────
 
   test('无 service 注入时视频端点返回 404', () async {
-    final FushiSyncServer bare = FushiSyncServer.partial(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_bare').path,
       port: 0,
       token: token,
@@ -1280,7 +1281,7 @@ void main() {
     test(
       '老 host（无 VideoPlaybackSyncHost 能力）→ 404（client best-effort 降级）',
       () async {
-        final FushiSyncServer legacy = FushiSyncServer.partial(
+        final FushiSyncServer legacy = partialSyncServer(
           syncDataDir: Directory.systemTemp
               .createTempSync('hbk_vid_nodelay')
               .path,

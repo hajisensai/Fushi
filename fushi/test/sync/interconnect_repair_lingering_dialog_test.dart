@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-1330 / BUG-708：公网 PIN 配对被取消 / 从未 confirm 后，host 那个「已允许、常驻
 /// 显示 PIN 等对方输入」的弹窗不该继续占住审批槽，把随后的「重新配对」静默挡成拒绝。
@@ -21,7 +21,7 @@ void main() {
       navigatorKey: navKey,
       database: () => throw UnimplementedError('db not used in this test'),
       syncDataDir: () => '.',
-      services: AppHostServices.partial(
+      services: partialAppHostServices(
         remoteLookupServiceFactory: () =>
             throw UnimplementedError('lookup not used in this test'),
       ),

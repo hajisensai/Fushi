@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 void main() {
   group('computeKeyUnionDiff（词典名）', () {
@@ -73,7 +74,7 @@ void main() {
           p.join(dictRoot.path, 'JMdict', 'blobs.bin'),
         ).writeAsBytesSync(<int>[1, 2, 3]);
 
-        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+        final LocalLibraryHostService svc = partialLibraryHost(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},
@@ -102,7 +103,7 @@ void main() {
     );
 
     test('exportDictionary throws StateError for unknown name', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService svc = partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: dictRoot,
         refreshDictionaryCache: () async {},
@@ -117,7 +118,7 @@ void main() {
     test(
       'exportDictionary rejects path-traversal names with ArgumentError',
       () async {
-        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+        final LocalLibraryHostService svc = partialLibraryHost(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},
@@ -149,7 +150,7 @@ void main() {
     test(
       'deleteDictionary rejects path-traversal names with ArgumentError',
       () async {
-        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
+        final LocalLibraryHostService svc = partialLibraryHost(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},

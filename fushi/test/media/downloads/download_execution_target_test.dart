@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
+import '../../support/app_host_test_assembly.dart';
 
 class _DownloadHost implements HostDownloadHost {
   @override
@@ -117,7 +118,7 @@ void main() {
       });
       tmp = Directory.systemTemp.createTempSync('fushi-dl-exec-');
       repo = SyncRepository(db);
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: 'host-token',

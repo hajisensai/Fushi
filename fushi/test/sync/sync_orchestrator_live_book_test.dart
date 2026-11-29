@@ -33,6 +33,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -292,7 +293,7 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService libSvc = partialLibraryHost(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -309,7 +310,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -697,7 +698,7 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y_b');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService libSvc = partialLibraryHost(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -708,7 +709,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data_b'),
         port: 0,
         token: token,

@@ -23,6 +23,7 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -31,15 +32,27 @@ const String _videoUid = 'vid-remote-session';
 const String _memberUid = 'vid-remote-session-member-2';
 
 /// 计数到达 host 的 live 位置 PUT。
-class _CountingHost extends LocalLibraryHostService {
-  _CountingHost({
-    required super.database,
-    required super.dictionaryResourceRoot,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  }) : super.partial();
+class _CountingHost extends DelegatingLibraryHostService {
+  _CountingHost(LocalLibraryHostService super.inner) : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   int puts = 0;
+
+  /// 交给 server 的模块表：live 位置写入模块换成带计数的那层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    livePositionWrite: HostProvided<LivePositionWriteHost>(
+      _CountingLiveWrites(this, _local.livePositions),
+    ),
+  );
+}
+
+class _CountingLiveWrites extends DelegatingLivePositionWriteHost {
+  _CountingLiveWrites(this._owner, super.inner);
+
+  final _CountingHost _owner;
 
   @override
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
@@ -49,7 +62,7 @@ class _CountingHost extends LocalLibraryHostService {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
   }) {
-    puts++;
+    _owner.puts++;
     return super.putVideoPositionChecked(
       id,
       positionMs,
@@ -78,10 +91,12 @@ void main() {
     work = await Directory.systemTemp.createTemp('remote_session_');
     hostDb = _memDb();
     host = _CountingHost(
-      database: () => hostDb,
-      dictionaryResourceRoot: Directory(work.path),
-      refreshDictionaryCache: () async {},
-      runExclusive: (Future<void> Function() body) => body(),
+      partialLibraryHost(
+        database: () => hostDb,
+        dictionaryResourceRoot: Directory(work.path),
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      ),
     );
     for (final String uid in <String>[_videoUid, _memberUid]) {
       final File f = File(p.join(work.path, '$uid.mp4'))
@@ -90,12 +105,12 @@ void main() {
         VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: f.path),
       );
     }
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: host,
+      libraryModules: host.modules,
     );
     await server.start();
     serverRunning = true;

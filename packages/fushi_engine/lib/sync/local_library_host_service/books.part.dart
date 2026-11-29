@@ -1,8 +1,43 @@
 part of '../local_library_host_service.dart';
 
 /// 书籍域（B4 按域拆出）：清单（标签 / 主合集 / 改名 / 进度）、导出 / 导入 / 删除、阅读进度、封面路径。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalBookLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements BookLibraryHost, BookProgressBatchHost {
+  LocalBookLibraryHost({
+    required LibraryHostContext context,
+    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryOverrideTitleAdopter adoptOverrideTitle,
+    required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+  }) : _importBookFromFile = importBookFromFile,
+       _adoptOverrideTitle = adoptOverrideTitle,
+       _bookDiskCleanup = bookDiskCleanup,
+       _onlineMangaReaderSlot = onlineMangaReader,
+       super(context);
+
+  /// 书籍导入回调。BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
+  /// 供 [importBook] 把推送方随行的显示名挂到正确的书上。
+  final Future<String?> Function(File epubFile) _importBookFromFile;
+
+  /// 推送方随书带来的显示名 → host 本机 override（LWW）。app 注入
+  /// `ReaderFushiSource.adoptOverrideTitleIfNewer`（要写穿 MediaSource 内存缓存）；
+  /// 无头服务端注入只写 DB 的实现（`adoptOverrideTitleInDb`）。
+  final LibraryOverrideTitleAdopter _adoptOverrideTitle;
+
+  /// 书籍磁盘清理（槽位没接时只执行 DB 删除，跳过 AudiobookStorage / SrtBook 清理）。
+  /// 删行成功后才调；`pairedSrtUid` 是删行前取到的配对字幕书 uid（没有为 null）。
+  /// app 传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
+  final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
+  LibraryBookDiskCleanup? get _cleanupBookOnDisk =>
+      _bookDiskCleanup.valueOrNull;
+
+  /// 在线漫画按需取页（槽位没接 = 只供 host 已下载的章，清单里据此不标在线章）。
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
   // ── 书籍 ─────────────────────────────────────────────────────────────────
 
   /// bookKey → 标签名列表 的一趟映射（TODO-1165，避免逐条 N+1 查询）。
@@ -329,9 +364,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
 
   /// 把 [epubFile] 导入 host 书库。
   ///
-  /// 生产使用时需在构造器传入 [importBookFromFile] 回调
-  /// （例如 `(f) => EpubImporter.importFromPath(db: db, filePath: f.path, fileName: p.basename(f.path))`）。
-  /// 回调为 null 时抛 [UnsupportedError]。
+  /// PDF 原件不走这里：服务器按内容嗅探后交给 `pdfBooks` 模块（[LocalPdfBookImportHost]）。
   ///
   /// BUG-1503：回调返回**落地后的真实 bookKey**（`EpubImporter.importFromPath` 的
   /// 返回值），显示名才有地方挂——它不能由 [displayTitle] 或 URL 里的 title 推，
@@ -342,31 +375,6 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     String? displayTitle,
     int displayTitleAt = 0,
   }) async {
-    // 反馈 Jq1_ujHa4t：PDF 原件与 EPUB / 漫画包同端点推来，按内容嗅探分流（tmp 文件
-    // 名恒 `<URL 书名>.epub`，扩展名不可信）。标题 = URL 书名（去扩展名），host 端
-    // bookKey 由它派生，与 EPUB / 漫画包同口径。
-    if (await isPdfFile(epubFile)) {
-      final Future<String?> Function(File, String)? pdfImporter =
-          _importPdfBookFromFile;
-      if (pdfImporter == null) {
-        // 本 host 没有 PDF 引擎（无头服务端），能力位也没宣称——新 client 不会推；
-        // 旧 client 不推 PDF。走到这里只能是协议外的调用，如实拒绝。
-        throw UnsupportedError('this host cannot import PDF books');
-      }
-      String? pdfBookKey;
-      await _runExclusive(() async {
-        pdfBookKey = await pdfImporter(
-          epubFile,
-          p.basenameWithoutExtension(epubFile.path),
-        );
-      });
-      await _adoptPushedDisplayTitle(
-        bookKey: pdfBookKey,
-        displayTitle: displayTitle,
-        displayTitleAt: displayTitleAt,
-      );
-      return;
-    }
     final Future<String?> Function(File) importer = _importBookFromFile;
     String? bookKey;
     await _runExclusive(() async {
@@ -515,7 +523,6 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
   /// 只在 [resolveLiveBookProgressWrite] 一处。
-  @override
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {

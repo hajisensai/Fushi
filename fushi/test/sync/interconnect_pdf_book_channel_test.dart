@@ -10,6 +10,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 Jq1_ujHa4t：安卓经互联看不到 Windows 上导入的 PDF。
 ///
@@ -143,7 +144,7 @@ void main() {
     LocalLibraryHostService service({
       Future<String?> Function(File epubFile)? importBook,
       Future<String?> Function(File pdfFile, String title)? importPdf,
-    }) => LocalLibraryHostService.partial(
+    }) => partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},
@@ -273,7 +274,7 @@ void main() {
       FushiLibraryHostService library,
     ) async {
       final Directory tmp = Directory.systemTemp.createTempSync('hbk_pdf_srv');
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: token,

@@ -4,6 +4,7 @@
 /// 以前控制器有二十多个可空的工厂参数：`AppModel` 漏传一个，对应端点就悄悄 404、能力位悄悄消失，编译器与
 /// 测试都看不出来。现在是一个不可变对象，每个工厂都是 required 的 [HostSlot]——`AppModel` 必须逐个明说
 /// 「接了 / 不适用 / 未接」，新增一个服务时那里编不过。控制器每次 start 用它拼出引擎的 [FushiHostAssembly]。
+/// 没接的槽位由 [AppHostServices.slots] 列出，`docs/agent/server-parity-gaps.md` 里 app 那张钩子表从它生成。
 library;
 
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -24,7 +25,6 @@ import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
-import 'package:meta/meta.dart';
 
 // 装配方（AppModel）逐个明说槽位时要用到的类型，一并带出去。
 export 'package:fushi_engine/ai/ai_settings.dart';
@@ -46,6 +46,7 @@ export 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 export 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 export 'package:fushi_engine/sync/video_remote_service.dart';
 
+@hostAssembly
 final class AppHostServices {
   const AppHostServices({
     required this.remoteLookupServiceFactory,
@@ -72,94 +73,6 @@ final class AppHostServices {
     required this.prefsStore,
     required this.aiRelaySettings,
   });
-
-  /// 测试用：只给用得到的那几样，其余一律记「测试没装」。生产装配（`AppModel`）只用主构造器。
-  @visibleForTesting
-  factory AppHostServices.partial({
-    required FushiRemoteLookupService Function() remoteLookupServiceFactory,
-    FushiRemoteMiningService Function()? miningServiceFactory,
-    VideoRemoteService Function()? videoRemoteServiceFactory,
-    Future<void> Function()? videoRemoteStopped,
-    FushiRemoteHistoryService Function()? historyServiceFactory,
-    FushiLibraryHostService Function()? libraryServiceFactory,
-    MangaOcrService Function()? mangaOcrServiceFactory,
-    Map<String, MangaOcrService> Function()? mangaOcrModelServicesFactory,
-    Future<HostJobManager> Function()? hostJobsFactory,
-    HostDownloadHost Function()? downloadsFactory,
-    HostSubscriptionHost Function()? subscriptionsFactory,
-    HostTorrentEngine Function()? torrentEngineFactory,
-    HostAssistantProvider Function()? assistantFactory,
-    EngineMusicLibraryHost Function()? musicLibraryFactory,
-    VideoSubtitleBackfillRunner? videoSubtitleBackfill,
-    HostSelfUpdater Function()? hostSelfUpdater,
-    InterconnectLeaderboardLinkHost Function()? leaderboardLinkHost,
-    InterconnectSourceShareHost Function()? sourceShareHost,
-    InterconnectPluginRelayHost? Function()? pluginRelayHost,
-    SrsRemoteStoreService? Function()? srsRemoteStore,
-    bool Function()? srsSync2Joined,
-    PrefStore Function()? prefsStore,
-    AiSettingsSource Function()? aiRelaySettings,
-  }) => AppHostServices(
-    remoteLookupServiceFactory: remoteLookupServiceFactory,
-    miningServiceFactory: _testSlot<FushiRemoteMiningService Function()>(
-      miningServiceFactory,
-    ),
-    videoRemoteServiceFactory: _testSlot<VideoRemoteService Function()>(
-      videoRemoteServiceFactory,
-    ),
-    videoRemoteStopped: _testSlot<Future<void> Function()>(videoRemoteStopped),
-    historyServiceFactory: _testSlot<FushiRemoteHistoryService Function()>(
-      historyServiceFactory,
-    ),
-    libraryFactory: _testSlot<LibraryHostModules Function()>(
-      libraryServiceFactory == null
-          ? null
-          // ignore: invalid_use_of_visible_for_testing_member
-          : () => LibraryHostModules.probe(libraryServiceFactory()),
-    ),
-    mangaOcrServiceFactory: _testSlot<MangaOcrService Function()>(
-      mangaOcrServiceFactory,
-    ),
-    mangaOcrModelServicesFactory:
-        _testSlot<Map<String, MangaOcrService> Function()>(
-          mangaOcrModelServicesFactory,
-        ),
-    hostJobsFactory: _testSlot<Future<HostJobManager> Function()>(
-      hostJobsFactory,
-    ),
-    downloadsFactory: _testSlot<HostDownloadHost Function()>(downloadsFactory),
-    subscriptionsFactory: _testSlot<HostSubscriptionHost Function()>(
-      subscriptionsFactory,
-    ),
-    torrentEngineFactory: _testSlot<HostTorrentEngine Function()>(
-      torrentEngineFactory,
-    ),
-    assistantFactory: _testSlot<HostAssistantProvider Function()>(
-      assistantFactory,
-    ),
-    musicLibraryFactory: _testSlot<EngineMusicLibraryHost Function()>(
-      musicLibraryFactory,
-    ),
-    videoSubtitleBackfill: _testSlot<VideoSubtitleBackfillRunner>(
-      videoSubtitleBackfill,
-    ),
-    hostSelfUpdater: _testSlot<HostSelfUpdater Function()>(hostSelfUpdater),
-    leaderboardLinkHost: _testSlot<InterconnectLeaderboardLinkHost Function()>(
-      leaderboardLinkHost,
-    ),
-    sourceShareHost: _testSlot<InterconnectSourceShareHost Function()>(
-      sourceShareHost,
-    ),
-    pluginRelayHost: _testSlot<InterconnectPluginRelayHost? Function()>(
-      pluginRelayHost,
-    ),
-    srsRemoteStore: _testSlot<SrsRemoteStoreService? Function()>(
-      srsRemoteStore,
-    ),
-    srsSync2Joined: _testSlot<bool Function()>(srsSync2Joined),
-    prefsStore: _testSlot<PrefStore Function()>(prefsStore),
-    aiRelaySettings: _testSlot<AiSettingsSource Function()>(aiRelaySettings),
-  );
 
   /// 查词（没有它就没有互联 host）。
   final FushiRemoteLookupService Function() remoteLookupServiceFactory;
@@ -231,7 +144,34 @@ final class AppHostServices {
 
   /// 「互联主机」AI 提供商的本机设置。
   final HostSlot<AiSettingsSource Function()> aiRelaySettings;
-}
 
-HostSlot<T> _testSlot<T extends Object>(T? value) =>
-    value == null ? HostNotApplicable<T>('测试没装') : HostProvided<T>(value);
+  /// 全部可以不给的槽位（钩子表与守卫用；字段与这里一一对应，守卫见
+  /// `app_host_assembly_parity_doc_test.dart`）。
+  List<HostSlotEntry> get slots => <HostSlotEntry>[
+    HostSlotEntry('app.miningServiceFactory', miningServiceFactory),
+    HostSlotEntry('app.videoRemoteServiceFactory', videoRemoteServiceFactory),
+    HostSlotEntry('app.videoRemoteStopped', videoRemoteStopped),
+    HostSlotEntry('app.historyServiceFactory', historyServiceFactory),
+    HostSlotEntry('app.libraryFactory', libraryFactory),
+    HostSlotEntry('app.mangaOcrServiceFactory', mangaOcrServiceFactory),
+    HostSlotEntry(
+      'app.mangaOcrModelServicesFactory',
+      mangaOcrModelServicesFactory,
+    ),
+    HostSlotEntry('app.hostJobsFactory', hostJobsFactory),
+    HostSlotEntry('app.downloadsFactory', downloadsFactory),
+    HostSlotEntry('app.subscriptionsFactory', subscriptionsFactory),
+    HostSlotEntry('app.torrentEngineFactory', torrentEngineFactory),
+    HostSlotEntry('app.assistantFactory', assistantFactory),
+    HostSlotEntry('app.musicLibraryFactory', musicLibraryFactory),
+    HostSlotEntry('app.videoSubtitleBackfill', videoSubtitleBackfill),
+    HostSlotEntry('app.hostSelfUpdater', hostSelfUpdater),
+    HostSlotEntry('app.leaderboardLinkHost', leaderboardLinkHost),
+    HostSlotEntry('app.sourceShareHost', sourceShareHost),
+    HostSlotEntry('app.pluginRelayHost', pluginRelayHost),
+    HostSlotEntry('app.srsRemoteStore', srsRemoteStore),
+    HostSlotEntry('app.srsSync2Joined', srsSync2Joined),
+    HostSlotEntry('app.prefsStore', prefsStore),
+    HostSlotEntry('app.aiRelaySettings', aiRelaySettings),
+  ];
+}

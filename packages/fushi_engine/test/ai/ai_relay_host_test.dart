@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 // 「互联主机」AI 提供商（反馈 M8KvhMTHVS）的协议级测试：真起一台 FushiSyncServer 当主机，
 // 客户端 AiChatClient 拿一家互联主机提供商，经真实 HTTP（带配对口令的 Basic 鉴权）把补全
@@ -147,7 +148,7 @@ void main() {
       200,
       headers: <String, String>{'content-type': 'application/json'},
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token = FushiSyncServer.generateToken(),
@@ -455,7 +456,7 @@ void main() {
   });
 
   test('没接 AI 转发的主机（老版本）→ 404', () async {
-    final FushiSyncServer old = FushiSyncServer.partial(
+    final FushiSyncServer old = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

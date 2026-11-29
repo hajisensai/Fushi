@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_library.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import '../support/app_host_test_assembly.dart';
 
 class _Library implements GameStreamLibraryHost {
   @override
@@ -34,7 +34,7 @@ FushiSyncServerController _controller(FushiDatabase db) =>
       navigatorKey: GlobalKey<NavigatorState>(),
       database: () => db,
       syncDataDir: () => Directory.systemTemp.path,
-      services: AppHostServices.partial(
+      services: partialAppHostServices(
         remoteLookupServiceFactory: () =>
             throw StateError('these tests never bind a server'),
       ),

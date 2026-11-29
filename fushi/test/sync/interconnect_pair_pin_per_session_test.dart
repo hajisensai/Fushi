@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 配对 PIN 跟着会话走（host 审批框不再读全局单槽）：
 /// - 常驻显示 PIN 的框只被**同源**请求取代；不同来源的新请求被拒，框里仍是原 PIN。
@@ -20,7 +20,7 @@ void main() {
       navigatorKey: navKey,
       database: () => throw UnimplementedError('db not used in this test'),
       syncDataDir: () => '.',
-      services: AppHostServices.partial(
+      services: partialAppHostServices(
         remoteLookupServiceFactory: () =>
             throw UnimplementedError('lookup not used in this test'),
       ),

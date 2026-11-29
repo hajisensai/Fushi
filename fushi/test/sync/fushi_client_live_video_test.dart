@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4];
 
@@ -334,7 +335,7 @@ void main() {
     ffmpeg = _EmbeddedSubtitleFfmpegBackend();
     setFfmpegBackendForTesting(ffmpeg);
     library = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp
           .createTempSync('hbk_live_video_srv')
           .path,
@@ -630,7 +631,7 @@ void main() {
       final SecurityContext ctx = SecurityContext()
         ..useCertificateChainBytes(cert.certificatePem.codeUnits)
         ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits);
-      tlsServer = FushiSyncServer.partial(
+      tlsServer = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_tls_cover').path,
         port: 0,
         token: token,

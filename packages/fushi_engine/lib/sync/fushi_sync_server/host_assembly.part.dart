@@ -30,6 +30,7 @@ typedef HostAiRelayClientFactory = AiChatClient Function();
 typedef HostPublicUrls = Future<List<String>> Function();
 typedef HostExtraAddresses = List<InterconnectHostAddress> Function();
 
+@hostAssembly
 final class FushiHostAssembly {
   const FushiHostAssembly({
     required this.remoteLookupService,
@@ -76,133 +77,6 @@ final class FushiHostAssembly {
     required this.pinApprovalIsManual,
     required this.modules,
   });
-
-  /// 测试用：只给用得到的那几样，其余一律记「测试没装」。生产装配（app 的 `FushiServerController`、无头端
-  /// 的 `headless_host.dart`）只用主构造器，逐个明说。
-  @visibleForTesting
-  factory FushiHostAssembly.partial({
-    FushiRemoteLookupService? remoteLookupService,
-    FushiRemoteMiningService? miningService,
-    FushiRemoteHistoryService? historyService,
-    FushiLibraryHostService? libraryService,
-    MangaOcrHostJobManager? mangaOcrJobs,
-    ScreenOcrHost? screenOcr,
-    HostJobManager? hostJobs,
-    HostSubscriptionHost? subscriptions,
-    HostDownloadHost? downloads,
-    HostTorrentEngine? torrentEngine,
-    HostAssistantProvider? assistant,
-    EngineMusicLibraryHost? musicLibrary,
-    FushiRemoteGameStreamService? gameStreamService,
-    VideoRemoteService? videoRemoteService,
-    PrefStore? prefs,
-    HostDictionaryMediaProvider? dictionaryMediaProvider,
-    HostDictionaryStylesProvider? dictionaryStylesProvider,
-    HostPairApproval? onPairRequest,
-    HostPairPinSupplier? onPairPinGenerated,
-    HostLanRequiresPin? lanRequiresPinProvider,
-    HostTrustedProxies? trustedProxiesProvider,
-    HostPairSessionResolved? onPairSessionResolved,
-    HostPeerPaired? onPeerPaired,
-    HostPairedPeerTokens? pairedPeerTokensProvider,
-    HostPairedPeerCredentials? pairedPeerCredentialsProvider,
-    HostClientWrite? onClientWrite,
-    HostClientUpload? onClientUpload,
-    HostSrsSync2Joined? srsSync2Joined,
-    HostSrsRemoteStore? srsRemoteStoreProvider,
-    InterconnectLeaderboardLinkHost? leaderboardLinkHost,
-    InterconnectSourceShareHost? sourceShareHost,
-    InterconnectPluginRelayHost? pluginRelayHost,
-    HostAiRelaySettings? aiRelaySettings,
-    HostAiRelayClientFactory? aiRelayClientFactory,
-    String? hostId,
-    VideoSubtitleBackfillRunner? videoSubtitleBackfill,
-    GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
-    HostSelfUpdater? hostSelfUpdater,
-    HostPublicUrls? publicUrlsProvider,
-    HostExtraAddresses? extraAddressesProvider,
-    bool loopbackPeerIsLan = true,
-    bool pinApprovalIsManual = true,
-    List<InterconnectHostModule> modules = const <InterconnectHostModule>[],
-  }) => FushiHostAssembly(
-    remoteLookupService: _testSlot<FushiRemoteLookupService>(
-      remoteLookupService,
-    ),
-    miningService: _testSlot<FushiRemoteMiningService>(miningService),
-    historyService: _testSlot<FushiRemoteHistoryService>(historyService),
-    library: _testSlot<LibraryHostModules>(
-      // 测试入口调测试入口。
-      // ignore: invalid_use_of_visible_for_testing_member
-      libraryService == null ? null : LibraryHostModules.probe(libraryService),
-    ),
-    mangaOcrJobs: _testSlot<MangaOcrHostJobManager>(mangaOcrJobs),
-    screenOcr: _testSlot<ScreenOcrHost>(screenOcr),
-    hostJobs: _testSlot<HostJobManager>(hostJobs),
-    subscriptions: _testSlot<HostSubscriptionHost>(subscriptions),
-    downloads: _testSlot<HostDownloadHost>(downloads),
-    torrentEngine: _testSlot<HostTorrentEngine>(torrentEngine),
-    assistant: _testSlot<HostAssistantProvider>(assistant),
-    musicLibrary: _testSlot<EngineMusicLibraryHost>(musicLibrary),
-    gameStreamService: _testSlot<FushiRemoteGameStreamService>(
-      gameStreamService,
-    ),
-    videoRemoteService: _testSlot<VideoRemoteService>(videoRemoteService),
-    prefs: _testSlot<PrefStore>(prefs),
-    dictionaryMediaProvider: _testSlot<HostDictionaryMediaProvider>(
-      dictionaryMediaProvider,
-    ),
-    dictionaryStylesProvider: _testSlot<HostDictionaryStylesProvider>(
-      dictionaryStylesProvider,
-    ),
-    onPairRequest: _testSlot<HostPairApproval>(onPairRequest),
-    onPairPinGenerated: _testSlot<HostPairPinSupplier>(onPairPinGenerated),
-    lanRequiresPinProvider: _testSlot<HostLanRequiresPin>(
-      lanRequiresPinProvider,
-    ),
-    trustedProxiesProvider: _testSlot<HostTrustedProxies>(
-      trustedProxiesProvider,
-    ),
-    onPairSessionResolved: _testSlot<HostPairSessionResolved>(
-      onPairSessionResolved,
-    ),
-    onPeerPaired: _testSlot<HostPeerPaired>(onPeerPaired),
-    pairedPeerTokensProvider: _testSlot<HostPairedPeerTokens>(
-      pairedPeerTokensProvider,
-    ),
-    pairedPeerCredentialsProvider: _testSlot<HostPairedPeerCredentials>(
-      pairedPeerCredentialsProvider,
-    ),
-    onClientWrite: _testSlot<HostClientWrite>(onClientWrite),
-    onClientUpload: _testSlot<HostClientUpload>(onClientUpload),
-    srsSync2Joined: _testSlot<HostSrsSync2Joined>(srsSync2Joined),
-    srsRemoteStoreProvider: _testSlot<HostSrsRemoteStore>(
-      srsRemoteStoreProvider,
-    ),
-    leaderboardLinkHost: _testSlot<InterconnectLeaderboardLinkHost>(
-      leaderboardLinkHost,
-    ),
-    sourceShareHost: _testSlot<InterconnectSourceShareHost>(sourceShareHost),
-    pluginRelayHost: _testSlot<InterconnectPluginRelayHost>(pluginRelayHost),
-    aiRelaySettings: _testSlot<HostAiRelaySettings>(aiRelaySettings),
-    aiRelayClientFactory: _testSlot<HostAiRelayClientFactory>(
-      aiRelayClientFactory,
-    ),
-    hostId: _testSlot<String>(hostId),
-    videoSubtitleBackfill: _testSlot<VideoSubtitleBackfillRunner>(
-      videoSubtitleBackfill,
-    ),
-    graphicSubtitleTrackExporter: _testSlot<GraphicSubtitleTrackExporter>(
-      graphicSubtitleTrackExporter,
-    ),
-    hostSelfUpdater: _testSlot<HostSelfUpdater>(hostSelfUpdater),
-    publicUrlsProvider: _testSlot<HostPublicUrls>(publicUrlsProvider),
-    extraAddressesProvider: _testSlot<HostExtraAddresses>(
-      extraAddressesProvider,
-    ),
-    loopbackPeerIsLan: loopbackPeerIsLan,
-    pinApprovalIsManual: pinApprovalIsManual,
-    modules: modules,
-  );
 
   /// 查词（`/api/lookup/*`）。
   final HostSlot<FushiRemoteLookupService> remoteLookupService;
@@ -335,86 +209,6 @@ final class FushiHostAssembly {
   /// 宿主另外带进来的互联模块（服务器自带的与各槽位对应的模块之外）。
   final List<InterconnectHostModule> modules;
 
-  /// 换掉个别钩子后的装配（只给 [FushiSyncServer] 的测试写口用）。
-  FushiHostAssembly _replacing({
-    HostSlot<HostPairApproval>? onPairRequest,
-    HostSlot<HostPairPinSupplier>? onPairPinGenerated,
-    HostSlot<HostLanRequiresPin>? lanRequiresPinProvider,
-    HostSlot<HostTrustedProxies>? trustedProxiesProvider,
-    HostSlot<HostPairSessionResolved>? onPairSessionResolved,
-    HostSlot<HostPeerPaired>? onPeerPaired,
-    HostSlot<HostClientWrite>? onClientWrite,
-    HostSlot<HostClientUpload>? onClientUpload,
-    HostSlot<HostSrsSync2Joined>? srsSync2Joined,
-    HostSlot<HostPairedPeerTokens>? pairedPeerTokensProvider,
-    HostSlot<HostPairedPeerCredentials>? pairedPeerCredentialsProvider,
-    HostSlot<InterconnectLeaderboardLinkHost>? leaderboardLinkHost,
-    HostSlot<InterconnectSourceShareHost>? sourceShareHost,
-    HostSlot<InterconnectPluginRelayHost>? pluginRelayHost,
-    HostSlot<HostSrsRemoteStore>? srsRemoteStoreProvider,
-    HostSlot<HostAiRelaySettings>? aiRelaySettings,
-    HostSlot<HostAiRelayClientFactory>? aiRelayClientFactory,
-    HostSlot<String>? hostId,
-    HostSlot<VideoSubtitleBackfillRunner>? videoSubtitleBackfill,
-    HostSlot<GraphicSubtitleTrackExporter>? graphicSubtitleTrackExporter,
-    HostSlot<HostSelfUpdater>? hostSelfUpdater,
-    HostSlot<HostPublicUrls>? publicUrlsProvider,
-    HostSlot<HostExtraAddresses>? extraAddressesProvider,
-    bool? loopbackPeerIsLan,
-    bool? pinApprovalIsManual,
-  }) => FushiHostAssembly(
-    remoteLookupService: remoteLookupService,
-    miningService: miningService,
-    historyService: historyService,
-    library: library,
-    mangaOcrJobs: mangaOcrJobs,
-    screenOcr: screenOcr,
-    hostJobs: hostJobs,
-    subscriptions: subscriptions,
-    downloads: downloads,
-    torrentEngine: torrentEngine,
-    assistant: assistant,
-    musicLibrary: musicLibrary,
-    gameStreamService: gameStreamService,
-    videoRemoteService: videoRemoteService,
-    prefs: prefs,
-    dictionaryMediaProvider: dictionaryMediaProvider,
-    dictionaryStylesProvider: dictionaryStylesProvider,
-    onPairRequest: onPairRequest ?? this.onPairRequest,
-    onPairPinGenerated: onPairPinGenerated ?? this.onPairPinGenerated,
-    lanRequiresPinProvider:
-        lanRequiresPinProvider ?? this.lanRequiresPinProvider,
-    trustedProxiesProvider:
-        trustedProxiesProvider ?? this.trustedProxiesProvider,
-    onPairSessionResolved: onPairSessionResolved ?? this.onPairSessionResolved,
-    onPeerPaired: onPeerPaired ?? this.onPeerPaired,
-    pairedPeerTokensProvider:
-        pairedPeerTokensProvider ?? this.pairedPeerTokensProvider,
-    pairedPeerCredentialsProvider:
-        pairedPeerCredentialsProvider ?? this.pairedPeerCredentialsProvider,
-    onClientWrite: onClientWrite ?? this.onClientWrite,
-    onClientUpload: onClientUpload ?? this.onClientUpload,
-    srsSync2Joined: srsSync2Joined ?? this.srsSync2Joined,
-    srsRemoteStoreProvider:
-        srsRemoteStoreProvider ?? this.srsRemoteStoreProvider,
-    leaderboardLinkHost: leaderboardLinkHost ?? this.leaderboardLinkHost,
-    sourceShareHost: sourceShareHost ?? this.sourceShareHost,
-    pluginRelayHost: pluginRelayHost ?? this.pluginRelayHost,
-    aiRelaySettings: aiRelaySettings ?? this.aiRelaySettings,
-    aiRelayClientFactory: aiRelayClientFactory ?? this.aiRelayClientFactory,
-    hostId: hostId ?? this.hostId,
-    videoSubtitleBackfill: videoSubtitleBackfill ?? this.videoSubtitleBackfill,
-    graphicSubtitleTrackExporter:
-        graphicSubtitleTrackExporter ?? this.graphicSubtitleTrackExporter,
-    hostSelfUpdater: hostSelfUpdater ?? this.hostSelfUpdater,
-    publicUrlsProvider: publicUrlsProvider ?? this.publicUrlsProvider,
-    extraAddressesProvider:
-        extraAddressesProvider ?? this.extraAddressesProvider,
-    loopbackPeerIsLan: loopbackPeerIsLan ?? this.loopbackPeerIsLan,
-    pinApprovalIsManual: pinApprovalIsManual ?? this.pinApprovalIsManual,
-    modules: modules,
-  );
-
   /// 全部可以不给的槽位（钩子表与守卫用；库服务装了时连同它的模块表一起列）。字段与这里一一对应，
   /// 守卫见 `fushi_host_assembly_test.dart`。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
@@ -464,6 +258,3 @@ final class FushiHostAssembly {
     HostSlotEntry('extraAddressesProvider', extraAddressesProvider),
   ];
 }
-
-HostSlot<T> _testSlot<T extends Object>(T? value) =>
-    value == null ? HostNotApplicable<T>('测试没装') : HostProvided<T>(value);

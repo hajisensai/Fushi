@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// host 端点路径。
@@ -203,8 +204,8 @@ abstract interface class OnlineLibraryParticipant {
   );
 }
 
-/// host 端「在线源条目清单」的可选能力（与 [MediaLinkSyncHost] 同范式：server 用
-/// `is` 探测，不实现 → 端点 404、能力位 false，client 记一条「对端版本过旧」）。
+/// host 端「在线源条目清单」的可选能力（与 [MediaLinkSyncHost] 同范式：server
+/// 读 [LibraryHostModules] 的槽位，没装 → 端点 404、能力位 false，client 记一条「对端版本过旧」）。
 abstract interface class OnlineLibrarySyncHost {
   /// host 自己的清单（有的话）+ 信箱里各设备的清单。
   Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests();
@@ -257,12 +258,14 @@ class OnlineLibraryMailbox {
 /// host 端 [OnlineLibrarySyncHost] 的通用实现：信箱 + 可选的本机参与方。
 ///
 /// [runExclusive] 是同步状态锁（与 client 侧并入本机时同一把）。
+@hostAssembly
 class OnlineLibraryHostEndpoint implements OnlineLibrarySyncHost {
   OnlineLibraryHostEndpoint({
     required FushiDatabase Function() database,
     required Future<void> Function(Future<void> Function() body) runExclusive,
-    this.participant,
-  }) : _database = database,
+    required HostSlot<OnlineLibraryParticipant> participant,
+  }) : _participant = participant,
+       _database = database,
        _runExclusive = runExclusive;
 
   /// 每个请求现取连接：host 起来之后库换代（切档案 / 恢复备份），信箱读写的仍是当前那条。
@@ -271,7 +274,8 @@ class OnlineLibraryHostEndpoint implements OnlineLibrarySyncHost {
   final Future<void> Function(Future<void> Function() body) _runExclusive;
 
   /// app 当 host 时的本机参与方；null = 只当信箱（无头服务端）。
-  final OnlineLibraryParticipant? participant;
+  final HostSlot<OnlineLibraryParticipant> _participant;
+  OnlineLibraryParticipant? get participant => _participant.valueOrNull;
 
   @override
   Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests() async {

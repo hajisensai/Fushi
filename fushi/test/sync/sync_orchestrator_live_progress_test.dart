@@ -31,6 +31,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -173,13 +174,13 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('orch_live_progress_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+    final LocalLibraryHostService libSvc = partialLibraryHost(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/engine_storage_sandbox.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── 辅助 ──────────────────────────────────────────────────────────────────────
 
@@ -84,7 +85,7 @@ LocalLibraryHostService _buildSvc({
   List<LocalAudioPackageContents>? importedAudioContents,
   Directory? audioDatabaseRoot,
 }) {
-  return LocalLibraryHostService.partial(
+  return partialLibraryHost(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},
@@ -569,7 +570,9 @@ void main() {
           audioFileIndex: 0,
         ),
       ]);
-      final File subs = await host.exportAudiobookSubtitles(hostBook.uid);
+      final File subs = await host.audiobooks.exportAudiobookSubtitles(
+        hostBook.uid,
+      );
       await clientPackages.importAudioSubtitlePackage(
         packageFile: subs,
         audioDatabaseRoot: clientAudio,
@@ -929,7 +932,7 @@ void main() {
       final Directory targetAudioRoot = Directory(p.join(tmp.path, 'target'))
         ..createSync();
 
-      final LocalLibraryHostService importSvc = LocalLibraryHostService.partial(
+      final LocalLibraryHostService importSvc = partialLibraryHost(
         database: () => targetDb,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

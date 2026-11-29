@@ -1,9 +1,39 @@
 part of '../local_library_host_service.dart';
 
 /// 本地音频源域（B4 按域拆出）：.fushiaudio 包清单 / 导出 / 导入 / 删除。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostLocalAudio
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalAudioSourceLibraryHost extends _LibraryHostModule
+    implements LocalAudioLibraryHost {
+  LocalAudioSourceLibraryHost({
+    required LibraryHostContext context,
+    required List<LocalAudioDbEntry> Function() localAudioEntries,
+    required Directory localAudioStagingDir,
+    required Future<void> Function(LocalAudioPackageContents)
+    onLocalAudioImported,
+    required Future<void> Function(String contentId) removeLocalAudioEntry,
+  }) : _localAudioEntriesProvider = localAudioEntries,
+       _localAudioStagingDir = localAudioStagingDir,
+       _onLocalAudioImported = onLocalAudioImported,
+       _removeLocalAudioEntry = removeLocalAudioEntry,
+       super(context);
+
+  /// 当前已注册的本地音频来源列表，**每次现读**（BUG-2815：host 服务在互联启动时只构造一次，
+  /// 传快照会让之后新增 / 删除的库在清单与导出里都看不见）。
+  List<LocalAudioDbEntry> get _localAudioEntries =>
+      _localAudioEntriesProvider();
+  final List<LocalAudioDbEntry> Function() _localAudioEntriesProvider;
+
+  /// importLocalAudio 解包用临时目录。
+  final Directory _localAudioStagingDir;
+
+  /// 本地音频包解包后的注册回调。app 传 AppModel.importSyncedLocalAudioDb，服务端传
+  /// `LocalAudioLibraryStore.importPackage`。
+  final Future<void> Function(LocalAudioPackageContents) _onLocalAudioImported;
+
+  /// deleteLocalAudio 回调。参数是要删的库的**内容身份**（HBK-AUDIT-022：不再按显示名删），
+  /// 回调删掉所有身份等于它的登记。app 传 AppModel 的实现，服务端传 `LocalAudioLibraryStore.remove`。
+  final Future<void> Function(String contentId) _removeLocalAudioEntry;
   // ── 本地音频（T3.1）────────────────────────────────────────────────────────
 
   /// host 当前本地音频来源清单（从注入的 [_localAudioEntries] 取 displayName，

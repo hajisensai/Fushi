@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// End-to-end interop for the Fushi P2P path (the Windows-host server ↔
 /// Android-client scenario): a REAL [FushiSyncServer] and the REAL
@@ -27,7 +28,7 @@ void main() {
       await Directory('${tempDir.path}/sync-data').create(recursive: true);
 
       final String token = FushiSyncServer.generateToken();
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0, // ephemeral
         token: token,

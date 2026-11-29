@@ -31,6 +31,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 void main() {
   late Directory tmp;
@@ -52,7 +53,7 @@ void main() {
   Future<(FushiSyncServer, String)> startHost(
     VideoAcquisitionAssistantHost? host,
   ) async {
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',
@@ -77,7 +78,7 @@ void main() {
     VideoAcquisitionAssistantHost host,
   ) async {
     final Set<String> peerTokens = <String>{_peerToken};
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync-grouped'),
       port: 0,
       token: 'shared-other',

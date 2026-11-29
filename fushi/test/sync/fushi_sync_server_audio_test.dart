@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// Fake 库服务：本地音频 + 有声书方法真实记录调用；dict/books 方法存根。
 class _FakeLibraryService
@@ -303,7 +304,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_audio_srv').path,
       port: 0,
       token: token,
@@ -513,7 +514,7 @@ void main() {
     // ── no service injected → 404 ─────────────────────────────────────────────
 
     test('localaudio endpoints return 404 when no service injected', () async {
-      final FushiSyncServer bare = FushiSyncServer.partial(
+      final FushiSyncServer bare = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_la_bare').path,
         port: 0,
         token: token,
@@ -800,7 +801,7 @@ void main() {
     // ── no service injected → 404 ─────────────────────────────────────────────
 
     test('audiobooks endpoints return 404 when no service injected', () async {
-      final FushiSyncServer bare = FushiSyncServer.partial(
+      final FushiSyncServer bare = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_ab_bare').path,
         port: 0,
         token: token,

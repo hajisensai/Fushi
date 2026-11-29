@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 /// 架构重构 A3 + A4（审计 interconnect-host）：互联 host 的装配是一个不可变对象，库服务的可选功能是
 /// 一张模块表。这里守的是「同类问题再写就红」的那几条：
@@ -38,7 +39,7 @@ void main() {
       _read('$serverDir/host_assembly.part.dart'),
     );
     final Set<String> listed = <String>{
-      for (final HostSlotEntry e in FushiHostAssembly.partial().slots) e.name,
+      for (final HostSlotEntry e in partialHostAssembly().slots) e.name,
     };
     expect(fields, isNotEmpty);
     expect(listed, fields);
@@ -48,7 +49,7 @@ void main() {
     final Set<String> fields = _slotFields(
       _read('lib/sync/library_host_modules.dart'),
     );
-    final LibraryHostModules modules = LibraryHostModules.probe(_Library());
+    final LibraryHostModules modules = probeLibraryModules(_Library());
     final Set<String> listed = <String>{
       for (final HostSlotEntry e in modules.slots) e.name,
     };
@@ -59,7 +60,7 @@ void main() {
     expect(modules.tags.isProvided, isFalse);
 
     final Set<String> assembled = <String>{
-      for (final HostSlotEntry e in FushiHostAssembly.partial(
+      for (final HostSlotEntry e in partialHostAssembly(
         libraryService: _Library(),
       ).slots)
         e.name,

@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/disc_share_routes.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 // 远端原盘第二期：host 的只读盘目录服务（签发要 Basic，盘目录靠会话 token）。
 
@@ -63,7 +64,7 @@ void main() {
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(e.value);
     }
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory(p.join(temp.path, 'sync')).path,
       port: 0,
       token: token,

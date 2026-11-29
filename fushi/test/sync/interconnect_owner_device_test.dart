@@ -1,13 +1,13 @@
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// host 配对审批的「允许 · 这是我的设备」/「仅互联」：选择只写进**本会话**的
 /// [FushiPairOwnerDeviceGrant]（server 在 confirm 时结合设备钥匙验签结论落成
@@ -28,7 +28,7 @@ void main() {
         navigatorKey: navKey,
         database: () => db,
         syncDataDir: () => '.',
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () =>
               throw UnimplementedError('lookup not used in this test'),
         ),

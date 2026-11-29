@@ -5,6 +5,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 只为让 host 声明 `hostUpdate`（能力表随装配变化）；成员都用不到。
 class _NoopUpdater implements HostSelfUpdater {
@@ -19,17 +20,22 @@ void main() {
   late FushiSyncServer server;
   const String peerToken = 'peer-token-a';
 
-  setUp(() async {
-    tempDir = Directory.systemTemp.createTempSync('fushi_caps_etag_test');
-    server = FushiSyncServer.partial(
+  Future<void> startServer({HostSelfUpdater? hostSelfUpdater}) async {
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
       allowLan: true,
 
       pairedPeerTokensProvider: (() async => <String>{peerToken}),
+      hostSelfUpdater: hostSelfUpdater,
     );
     await server.start();
+  }
+
+  setUp(() async {
+    tempDir = Directory.systemTemp.createTempSync('fushi_caps_etag_test');
+    await startServer();
   });
 
   tearDown(() async {
@@ -62,7 +68,9 @@ void main() {
 
     expect((await caps(ifNoneMatch: '"stale"')).statusCode, 200);
 
-    server.hostSelfUpdater = _NoopUpdater();
+    // 装配在 server 构造时定死：能力表变了 = host 换了一份装配重起。
+    await server.stop();
+    await startServer(hostSelfUpdater: _NoopUpdater());
     final http.Response changed = await caps(ifNoneMatch: etag);
     expect(changed.statusCode, 200, reason: 'host 改了能力表：旧 ETag 不再命中');
     expect((jsonDecode(changed.body) as Map)['hostUpdate'], isTrue);

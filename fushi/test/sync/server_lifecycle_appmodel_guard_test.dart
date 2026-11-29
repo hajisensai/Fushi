@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'sync_orchestrator_source_corpus.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -28,7 +28,7 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => Directory.systemTemp.path,
-        services: AppHostServices.partial(
+        services: partialAppHostServices(
           remoteLookupServiceFactory: () =>
               throw StateError('must not build the server while disabled'),
         ),

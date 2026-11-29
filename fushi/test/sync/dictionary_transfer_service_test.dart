@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -64,12 +65,12 @@ class _Host {
     final FushiDatabase db = _memDb();
     final Directory dictRoot = Directory(p.join(work.path, '${id}_dicts'))
       ..createSync();
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(work.path, '${id}_data'),
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: LocalLibraryHostService.partial(
+      libraryService: partialLibraryHost(
         database: () => db,
         dictionaryResourceRoot: dictRoot,
         refreshDictionaryCache: () async {},

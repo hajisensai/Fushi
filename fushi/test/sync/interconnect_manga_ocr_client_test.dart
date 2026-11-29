@@ -28,6 +28,7 @@ import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 在真 http client 前面注入故障的包装：[onSend] 返回非 null 就用它代替真实交换，
 /// 返回 null 则转发给真 client。另记录每一次 DELETE 的路径。
@@ -275,7 +276,7 @@ void main() {
     bool wireManager = true,
     MangaOcrHostJobManager? manager,
   }) async {
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
       port: 0,
       token: 'tok',
@@ -387,7 +388,7 @@ void main() {
     'probe prefers a models-ready host over an earlier not-ready one',
     () async {
       Future<FushiSyncServer> spawn(bool ready) async {
-        final FushiSyncServer server = FushiSyncServer.partial(
+        final FushiSyncServer server = partialSyncServer(
           syncDataDir: Directory(p.join(tmpRoot.path, 'sync_$ready')).path,
           port: 0,
           token: 'tok',

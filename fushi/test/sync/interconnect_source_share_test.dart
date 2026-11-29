@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「来源共享」（拍板台 wOMR4_Er7s）：合并规则、两端真实偏好读写、插件包、端点门。
 ///
@@ -730,7 +731,7 @@ void main() {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      final FushiSyncServer started = FushiSyncServer.partial(
+      final FushiSyncServer started = partialSyncServer(
         syncDataDir: '${root.path}/sync',
         port: 0,
         token: 'shared-token',

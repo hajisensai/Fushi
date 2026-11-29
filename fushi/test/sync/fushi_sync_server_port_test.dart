@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 void main() {
   group('isAddressInUseError', () {
@@ -75,7 +76,7 @@ void main() {
       );
       addTearDown(() => dir.delete(recursive: true));
 
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: dir.path,
         port: takenPort,
         token: 'tok',

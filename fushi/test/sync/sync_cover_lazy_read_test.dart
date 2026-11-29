@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-2657 ①：封面字节必须惰性读。
 ///
@@ -208,7 +209,7 @@ void main() {
     await Directory('${tempDir.path}/sync-data').create(recursive: true);
 
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: token,

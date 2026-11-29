@@ -25,6 +25,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _hostId = 'vm-host-1';
 const String _sharedToken = 'shared-token';
@@ -284,7 +285,7 @@ String _infoHashOf(Uint8List torrent) {
 }
 
 FushiSyncServer buildServer(HostTorrentEngine engine, String syncDir) =>
-    FushiSyncServer.partial(
+    partialSyncServer(
       syncDataDir: syncDir,
       port: 0,
       token: _sharedToken,

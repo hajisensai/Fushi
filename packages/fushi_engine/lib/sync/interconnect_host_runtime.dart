@@ -98,6 +98,7 @@ Future<bool> revokeInterconnectPairedPeer(
   return deleted > 0;
 }
 
+@hostAssembly
 final class InterconnectHostRuntime {
   InterconnectHostRuntime({
     required FushiDatabase Function() database,
@@ -188,7 +189,7 @@ final class InterconnectHostRuntime {
       ),
     );
     await InterconnectOwnerDeviceStore(db).recordPairing(registration);
-    _peerNamesByToken = null;
+    _peerNames = null;
     engineLog.logDiagnostic(
       'InterconnectHostRuntime',
       'paired: ${registration.deviceName ?? registration.peerId}',
@@ -212,27 +213,48 @@ final class InterconnectHostRuntime {
       peerId,
     );
     if (deleted) {
-      _peerNamesByToken = null;
+      _peerNames = null;
       _server?.invalidatePeerTokenCache();
       _onPairedPeersChanged();
     }
     return deleted;
   }
 
+  /// 库换代了（切档案 / 恢复备份 / 重试开库 / 迁移数据目录）：[_database] 从此交出另一条连接，配对表
+  /// 可能完全不同。凡是从旧库派生的东西都作废——server 的已配对凭据快照（否则旧库里的 token 继续过
+  /// 鉴权、新库里的设备一律 401，直到下一次配对 / 吊销）与本对象的 token → 设备名缓存。宿主在新一代
+  /// 连接就位时调一次（app：`AppModel._beginDatabaseSession`；无头端的库不换代）。
+  void databaseGenerationChanged() {
+    _peerNames = null;
+    _server?.invalidatePeerTokenCache();
+    _onPairedPeersChanged();
+  }
+
   /// 持 [token] 的已配对设备配对时自报的名字；认不得这枚 token、或它没报名字 → null。
-  /// 认不得的 token（刚配对的设备）重读一次配对表，其余走缓存，不每次写入都打库。
+  /// 认不得的 token（刚配对的设备）重读一次配对表，其余走缓存，不每次写入都打库。缓存记着它读自
+  /// 哪条连接：连接换了就整体重读，不靠 [databaseGenerationChanged] 一定先到。
   Future<String?> peerDeviceNameForToken(String token) async {
-    Future<Map<String, String>> load() async => <String, String>{
-      // 没自报名字的记成空串（认得、但没名字），下次不必为它重读。
-      for (final FushiPairedPeerRow p in await _database().getPairedPeers())
-        p.token: p.deviceName ?? '',
-    };
-    String? name = (_peerNamesByToken ??= await load())[token];
-    name ??= (_peerNamesByToken = await load())[token];
+    final FushiDatabase db = _database();
+    Future<Map<String, String>> load() async {
+      final Map<String, String> names = <String, String>{
+        // 没自报名字的记成空串（认得、但没名字），下次不必为它重读。
+        for (final FushiPairedPeerRow p in await db.getPairedPeers())
+          p.token: p.deviceName ?? '',
+      };
+      _peerNames = (database: db, byToken: names);
+      return names;
+    }
+
+    final ({FushiDatabase database, Map<String, String> byToken})? cached =
+        _peerNames;
+    String? name = identical(cached?.database, db)
+        ? cached!.byToken[token]
+        : null;
+    name ??= (await load())[token];
     return (name == null || name.isEmpty) ? null : name;
   }
 
-  Map<String, String>? _peerNamesByToken;
+  ({FushiDatabase database, Map<String, String> byToken})? _peerNames;
 
   // ── P2P 隧道 ──────────────────────────────────────────────────────────
 
@@ -316,15 +338,15 @@ final class InterconnectHostRuntime {
       _onP2pChanged();
       return;
     }
-    final int port = await server.startP2pListener();
+    // 身份解析器随监听口一起给（限流按隧道对端 NodeId 分桶）；查当前端点而不是捕获这一个——换中继
+    // 会重建端点。
+    final int port = await server.startP2pListener(peerResolver: _p2p.hostPeer);
     if (stale()) {
       // 这一趟作废了：刚开的信任区监听口收回去，后面那一趟按最新状态决定开不开。
       await server.stopP2pListener();
       return;
     }
-    // 最后一次核对之后到 hostListen 之间没有 await（BUG-4396）。先挂身份解析器再放流量进来：
-    // 限流按隧道对端 NodeId 分桶；查当前端点而不是捕获这一个——换中继会重建端点。
-    server.p2pPeerResolver = _p2p.hostPeer;
+    // 最后一次核对之后到 hostListen 之间没有 await（BUG-4396）。
     _p2p.hostListen(port);
     _p2pAddresses = () => _p2p.hostAddresses(tls: server.usesTls);
     _p2pAttachedTo = server;
@@ -337,7 +359,6 @@ final class InterconnectHostRuntime {
     _p2pAttachedTo = null;
     _p2p.hostStop();
     _p2pAddresses = null;
-    server.p2pPeerResolver = null;
     await server.stopP2pListener();
     await _p2p.release();
     if (wasAttached) _onP2pChanged();

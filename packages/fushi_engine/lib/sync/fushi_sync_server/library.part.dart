@@ -32,6 +32,9 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// [vetoPush]（可选）：PUT 落盘前的删除墓碑闸门（反馈 Et3pmRzo0k，见
   /// [_peerPushVetoed]）。返回 true → 409，body 照读照丢（让推送方干净地收到状态码，
   /// 而不是半途被断开的连接），不导入，host 墓碑原样保留。
+  ///
+  /// [refuseUploaded]（可选）：body 落到临时文件之后、导入之前按**内容**拒收（本 host 没装能收这种
+  /// 内容的模块）。返回非 null 即原样回给对端，不导入。
   Future<shelf.Response> _serveAssetPackage(
     shelf.Request request,
     String method, {
@@ -44,6 +47,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     required Future<void> Function(File tmp) import,
     required Future<void> Function() delete,
     Future<bool> Function()? vetoPush,
+    Future<shelf.Response?> Function(File tmp)? refuseUploaded,
     Future<String?> Function()? contentVersion,
   }) async {
     switch (method) {
@@ -105,6 +109,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         try {
           await request.read().forEach(sink.add);
           await sink.close();
+          final shelf.Response? refused = await refuseUploaded?.call(tmp);
+          if (refused != null) return refused;
           await import(tmp);
           return shelf.Response(200);
         } catch (e) {
@@ -362,6 +368,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     final shelf.Response? unsafe = _rejectUnsafeAssetId(bookId, 'book title');
     if (unsafe != null) return unsafe;
 
+    final PdfBookImportHost? pdfBooks = _libraryModules?.pdfBooks.valueOrNull;
     // 注：`.epub` 扩展名保留 → Content-Type 仍是 application/epub+zip
     // （见 _guessContentType）。
     return _serveAssetPackage(
@@ -377,16 +384,40 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // [kVideoTitleHeader] 同一先例）。旧 client 不发 → 两参 null/0 → 与
       // 原来的 `svc.importBook` tear-off 逐字同行为，故不必动
       // [_serveAssetPackage] 的四域共用签名。
-      import: (File epubFile) => svc.importBook(
-        epubFile,
-        displayTitle: _decodeHeaderValue(request, kBookDisplayTitleHeader),
-        displayTitleAt:
+      // 反馈 Jq1_ujHa4t：PDF 原件与 EPUB / 漫画包同端点推来，按内容嗅探分流（tmp 文件名恒
+      // `<URL 书名>.epub`，扩展名不可信）。PDF 归 `pdfBooks` 模块收；本 host 没装这个模块（无头
+      // 服务端没有 PDF 引擎）就在这里拒收——能力位也没宣称，新 client 不会推，走到这里只能是协议外
+      // 的调用。
+      refuseUploaded: (File bookFile) async =>
+          pdfBooks == null && await isPdfFile(bookFile)
+          ? shelf.Response(415, body: 'This host cannot import PDF books')
+          : null,
+      import: (File bookFile) async {
+        final String? displayTitle = _decodeHeaderValue(
+          request,
+          kBookDisplayTitleHeader,
+        );
+        final int displayTitleAt =
             int.tryParse(
               _interconnectHeaderValue(request, kBookDisplayTitleAtHeader) ??
                   '',
             ) ??
-            0,
-      ),
+            0;
+        if (pdfBooks != null && await isPdfFile(bookFile)) {
+          // 标题 = URL 书名（去扩展名），host 端 bookKey 由它派生，与 EPUB / 漫画包同口径。
+          return pdfBooks.importPdfBook(
+            bookFile,
+            title: p.basenameWithoutExtension(bookFile.path),
+            displayTitle: displayTitle,
+            displayTitleAt: displayTitleAt,
+          );
+        }
+        return svc.importBook(
+          bookFile,
+          displayTitle: displayTitle,
+          displayTitleAt: displayTitleAt,
+        );
+      },
       delete: () => svc.deleteBook(bookId),
       // host 对推来的书按 `sanitizeTtuFilename(<URL 书名>)` 派生 bookKey（tmp 文件名即
       // URL 书名，EpubImporter / 漫画包导入同此），墓碑也按这个键记。

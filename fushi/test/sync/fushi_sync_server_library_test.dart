@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 class _FakeLibraryService implements FushiLibraryHostService {
   // BUG-1004：host 端裁 mining 句子音频（本测试不涉及，返 null 即可）。
@@ -227,7 +228,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_srv').path,
       port: 0,
       token: token,
@@ -417,7 +418,7 @@ void main() {
   });
 
   test('library endpoints 404 when no service injected', () async {
-    final FushiSyncServer bare = FushiSyncServer.partial(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync().path,
       port: 0,
       token: token,

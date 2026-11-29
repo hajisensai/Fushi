@@ -30,6 +30,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/fake_platform_services.dart';
 import '../srs/srs_test_support.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _uidA = '01928c3e-0000-7000-8000-00000000000a';
 const String _uidB = '01928c3e-0000-7000-8000-00000000000b';
@@ -603,7 +604,7 @@ void main() {
   test(
     '经真实互联服务（FushiSyncServer，与桌面 host 同一个类）：/api/mine/targets 回清单，/api/mine 照 target 落卡',
     () async {
-      final FushiSyncServer server = FushiSyncServer.partial(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory('${tmp.path}/sync').path,
         port: 0,
         token: 'tok',

@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── fake 库服务（与 fushi_sync_server_library_test 同款）─────────────────
 
@@ -259,7 +260,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_live_srv').path,
       port: 0,
       token: token,

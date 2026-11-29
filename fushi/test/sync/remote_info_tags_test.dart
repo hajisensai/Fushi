@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-1165：远端书/视频清单条目按 tag name 跨设备传递标签。
 /// 覆盖 DTO round-trip、缺字段向后兼容、copyWith 保留，以及 host 端
@@ -17,13 +18,12 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) =>
-      LocalLibraryHostService.partial(
-        database: () => db,
-        dictionaryResourceRoot: Directory.systemTemp,
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
-      );
+  LocalLibraryHostService buildSvc(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
+    dictionaryResourceRoot: Directory.systemTemp,
+    refreshDictionaryCache: () async {},
+    runExclusive: (Future<void> Function() body) => body(),
+  );
 
   group('RemoteBookInfo tags', () {
     test('toJson / fromJson round-trip 保留 tags', () {

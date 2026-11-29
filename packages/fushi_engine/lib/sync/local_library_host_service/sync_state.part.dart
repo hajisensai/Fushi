@@ -1,38 +1,20 @@
 part of '../local_library_host_service.dart';
 
 /// 同步状态域（B4 按域拆出）：Profile 传输、互联 service-config、活动流、聚合快照、合集清单、删除墓碑。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostSyncState
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
-  @override
-  Future<bool> isInterconnectProfileTransferEnabled() =>
-      _isProfileTransferEnabled();
-
-  /// 导出**也**要串行：激活 Profile 的导出会先 `snapshotCurrentSettings()`，
-  /// 那是一次写库 —— 一个远端 GET 就能和正在跑的备份恢复 / 集合同步交错。
-  @override
-  Future<String> exportInterconnectProfile() async {
-    late final String json;
-    await _runExclusive(() async {
-      json = await _exportActiveProfileJson();
-    });
-    return json;
-  }
-
-  /// 导入必须串行：底下的 `importProfileFromJson` 是跨三个 await 的
-  /// check-then-act（算唯一名 → 建 Profile → 写设置）。两个并发对端（或一个对端
-  /// 重试）会算出**同一个名字**，而且在建行与写设置之间存在一个「有名字、零设置」
-  /// 的半成品 Profile 对本机 UI 可见。client 侧的 `_busy` 只挡本机重复点击，挡不
-  /// 住并发对端 —— 串行锁得由 host 侧兜。
-  @override
-  Future<String> importInterconnectProfile(String json) async {
-    late final String name;
-    await _runExclusive(() async {
-      name = await _importProfileJson(json);
-    });
-    return name;
-  }
-
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalLibrarySyncStateHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        LibrarySyncStateHost,
+        DeletionTombstoneHost,
+        PeerPushDeletionGate,
+        InterconnectServiceConfigHost,
+        TagSyncHost,
+        MediaLinkSyncHost,
+        HostManifestBodyHost {
+  LocalLibrarySyncStateHost({required LibraryHostContext context})
+    : super(context);
   @override
   Future<InterconnectServiceConfigSnapshot>
   getInterconnectServiceConfig() async {
@@ -335,16 +317,6 @@ mixin _LocalLibraryHostSyncState
     });
     return merged;
   }
-
-  /// 在线源条目清单（`online_library_sync.dart`）：host 自己（app 当 host）+ 信箱。
-  @override
-  Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests() =>
-      _onlineLibrary.getOnlineLibraryManifests();
-
-  /// 收下一台设备的在线源条目清单（存信箱；app 当 host 时并进本机库，持同步状态锁）。
-  @override
-  Future<void> putOnlineLibraryManifest(OnlineLibraryManifest incoming) =>
-      _onlineLibrary.putOnlineLibraryManifest(incoming);
 
   @override
   Future<List<({String mediaType, String itemKey, int deletedAt})>>

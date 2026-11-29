@@ -5,6 +5,7 @@ import 'package:test/fake.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联漫画源的 host 端点（`/api/library/manga/**`）。
 ///
@@ -78,7 +79,7 @@ void main() {
       for (int i = 0; i < 3; i++)
         File('${tmp.path}/p$i.png')..writeAsBytesSync(<int>[...pngBytes, i]),
     ];
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
@@ -216,7 +217,7 @@ void main() {
     late String bareBase;
 
     setUp(() async {
-      bare = FushiSyncServer.partial(
+      bare = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_manga_bare').path,
         port: 0,
         token: token,

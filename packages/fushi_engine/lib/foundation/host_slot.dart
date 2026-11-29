@@ -13,6 +13,17 @@
 /// server-parity-gaps.md` 的钩子表就是从它生成的（守卫见各宿主的 `host_assembly_parity_doc_test`）。
 library;
 
+/// 标在**装配类**上：宿主把依赖交进来的那个类（装配对象、模块表、各自持有依赖的模块类）。
+///
+/// 标了它的类由 `host_assembly_shape_guard_test.dart` 按形状守着：每个构造器的每个参数都是 required、
+/// 类型不可空、没有缺省值；没有工厂构造器；没有可空的 final 字段；没有 setter 与非 final 字段。也就是
+/// 「可以不给」只有 [HostSlot] 一种写法——再按老办法加一个可空可选钩子，守卫就红。
+const HostAssemblyShape hostAssembly = HostAssemblyShape();
+
+final class HostAssemblyShape {
+  const HostAssemblyShape();
+}
+
 sealed class HostSlot<T extends Object> {
   const HostSlot();
 

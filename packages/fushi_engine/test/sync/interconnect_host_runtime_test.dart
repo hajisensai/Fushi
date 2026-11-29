@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 /// 架构重构 A4（审计 host-lifecycle-runtime-fork）：互联 host 周围那一圈只有
 /// [InterconnectHostRuntime] 一份，app 与无头服务端共用。这里直接测它本身：配对落库 / 凭据 / 吊销，
@@ -45,6 +48,28 @@ class _FakePort implements InterconnectP2pHostPort {
   Future<void> release() async => calls.add('release');
 }
 
+/// 带 [password] 的 Basic 鉴权打一个要鉴权的端点（WebDAV 建目录），回状态码。
+Future<int> _mkcol(FushiSyncServer server, String password) async {
+  final HttpClient client = HttpClient();
+  try {
+    final HttpClientRequest req = await client.openUrl(
+      'MKCOL',
+      Uri.parse(
+        'http://127.0.0.1:${server.port}/fushi-data-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    req.headers.set(
+      'Authorization',
+      'Basic ${base64Encode(utf8.encode('hibiki:$password'))}',
+    );
+    final HttpClientResponse res = await req.close();
+    await res.drain<void>();
+    return res.statusCode;
+  } finally {
+    client.close(force: true);
+  }
+}
+
 void main() {
   late FushiDatabase db;
   late _FakePort port;
@@ -54,7 +79,7 @@ void main() {
   late InterconnectHostRuntime runtime;
   late Directory tmp;
 
-  FushiSyncServer newServer({bool allowLan = true}) => FushiSyncServer.partial(
+  FushiSyncServer newServer({bool allowLan = true}) => partialSyncServer(
     syncDataDir: tmp.path,
     port: 0,
     token: 'pairing-token',
@@ -127,7 +152,81 @@ void main() {
       expect(peersChanged, 3);
     });
 
-    test('数据库连接每次现取：库换代之后读写落在新库', () async {
+    test('库换代：经真 server 鉴权，旧库的 token 401、新库的 token 通过，设备名缓存一并换代', () async {
+      final FushiDatabase second = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(second.close);
+      FushiDatabase current = db;
+      int changed = 0;
+      final InterconnectHostRuntime swapping = InterconnectHostRuntime(
+        database: () => current,
+        p2p: port,
+        p2pEnabled: () async => false,
+        p2pEndpointFailureText: () => null,
+        onP2pChanged: () {},
+        onPairedPeersChanged: () => changed++,
+      );
+      addTearDown(swapping.stop);
+      final FushiSyncServer server = partialSyncServer(
+        syncDataDir: tmp.path,
+        port: 0,
+        token: 'pairing-token',
+        pairedPeerCredentialsProvider: swapping.loadPairedPeerCredentials,
+        onPeerPaired: swapping.persistPairedPeer,
+      );
+      await swapping.start(server);
+
+      await swapping.persistPairedPeer(
+        const FushiPairedPeerRegistration(
+          peerId: 'old-phone',
+          token: 'old-token',
+          deviceName: 'Old',
+          remoteAddress: null,
+        ),
+      );
+      // 配对回调由 server 调时它自己会作废快照；这里是直接落库，手动作废一次，之后快照里是旧库那一行。
+      server.invalidatePeerTokenCache();
+      expect(await _mkcol(server, 'old-token'), inInclusiveRange(200, 299));
+      expect(await _mkcol(server, 'new-token'), 401);
+      expect(await swapping.peerDeviceNameForToken('old-token'), 'Old');
+
+      // 恢复了一份备份：配对表完全不同。
+      await second.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'new-phone',
+          token: 'new-token',
+          pairedAtMs: 1,
+          deviceName: const Value<String?>('New'),
+        ),
+      );
+      current = second;
+      changed = 0;
+      swapping.databaseGenerationChanged();
+      expect(changed, 1, reason: '已配对设备列表也要重拉');
+
+      expect(await _mkcol(server, 'old-token'), 401, reason: '旧库里的设备不该继续过鉴权');
+      expect(
+        await _mkcol(server, 'new-token'),
+        inInclusiveRange(200, 299),
+        reason: '新库里的设备不该等到下一次配对 / 吊销才认得',
+      );
+      expect(await swapping.peerDeviceNameForToken('old-token'), isNull);
+      expect(await swapping.peerDeviceNameForToken('new-token'), 'New');
+      // 落库写的是新库。
+      await swapping.persistPairedPeer(
+        const FushiPairedPeerRegistration(
+          peerId: 'tablet',
+          token: 'tablet-token',
+          deviceName: null,
+          remoteAddress: null,
+        ),
+      );
+      expect(await db.getPairedPeers(), hasLength(1));
+      expect(await second.getPairedPeers(), hasLength(2));
+    });
+
+    test('设备名缓存记着读自哪条连接：连接换了即使没通知也重读', () async {
       final FushiDatabase second = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -145,13 +244,14 @@ void main() {
         const FushiPairedPeerRegistration(
           peerId: 'a',
           token: 'ta',
-          deviceName: null,
+          deviceName: 'A',
           remoteAddress: null,
         ),
       );
+      expect(await swapping.peerDeviceNameForToken('ta'), 'A');
       current = second;
+      expect(await swapping.peerDeviceNameForToken('ta'), isNull);
       expect(await swapping.loadPairedPeerCredentials(), isEmpty);
-      expect(await db.getPairedPeers(), hasLength(1));
     });
   });
 

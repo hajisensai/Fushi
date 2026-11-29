@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联主机 IPv6 双栈监听（docs/specs/2026-09-28-interconnect-remote-reach.md §3）。
 ///
@@ -88,7 +89,7 @@ Future<void> main() async {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: 'dual-stack-token',

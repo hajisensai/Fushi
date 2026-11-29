@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 // TODO-961 M1 §3.6 behavior tests for /api/pair/v2 + /api/pair/v2/confirm.
 void main() {
@@ -32,7 +33,7 @@ void main() {
     pinGeneratedCount = 0;
     approvalRequests = <FushiPairRequest>[];
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v2_test');
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'super-secret-token',
@@ -406,7 +407,7 @@ void main() {
 
   test('no approval UI yields pair v2 403 unavailable', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_v2_test');
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 't',

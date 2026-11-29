@@ -14,16 +14,10 @@ import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
-import 'package:meta/meta.dart';
 
 export 'package:fushi_engine/foundation/host_slot.dart';
 
-/// 自己说得清装了哪些模块的库服务（[LocalLibraryHostService]）：模块表由它按装配期依赖给出，
-/// [LibraryHostModules.probe] 遇到它就直接用，不按「实现了哪些接口」猜。
-abstract interface class LibraryHostModuleSource {
-  LibraryHostModules get modules;
-}
-
+@hostAssembly
 final class LibraryHostModules {
   const LibraryHostModules({
     required this.library,
@@ -58,50 +52,6 @@ final class LibraryHostModules {
     required this.streamVideos,
     required this.onlineItems,
   });
-
-  /// 测试替身用：按替身实现了哪些可选接口探测出模块表（没实现的记「测试替身没实现」）。生产装配一律用
-  /// 主构造器逐个明说——类型探测只留在这一个测试入口里。真实的库服务（[LibraryHostModuleSource]）
-  /// 不走探测：它实现了全部接口，装没装要看装配期依赖，用它自己给的那张表。
-  @visibleForTesting
-  factory LibraryHostModules.probe(FushiLibraryHostService library) =>
-      library is LibraryHostModuleSource
-      ? (library as LibraryHostModuleSource).modules
-      : LibraryHostModules._probed(library);
-
-  factory LibraryHostModules._probed(FushiLibraryHostService library) =>
-      LibraryHostModules(
-        library: library,
-        hostDependencies: const <HostSlotEntry>[],
-        bookProgressBatch: _probe<BookProgressBatchHost>(library),
-        manga: _probe<MangaLibraryHost>(library),
-        mangaChapterProgress: _probe<MangaChapterProgressHost>(library),
-        livePositionWrite: _probe<LivePositionWriteHost>(library),
-        pdfBooks: _probe<PdfBookImportHost>(library),
-        tombstones: _probe<DeletionTombstoneHost>(library),
-        peerPushDeletionGate: _probe<PeerPushDeletionGate>(library),
-        videoDeletion: _probe<VideoDeletionHost>(library),
-        videoPlaybackSync: _probe<VideoPlaybackSyncHost>(library),
-        videoDanmakuKey: _probe<VideoDanmakuKeyHost>(library),
-        discShare: _probe<VideoDiscShareHost>(library),
-        videoClipExport: _probe<VideoClipExportHost>(library),
-        videoDiscTitleAudio: _probe<VideoDiscTitleAudioHost>(library),
-        audiobookDelay: _probe<AudiobookDelayHost>(library),
-        audiobookSubtitles: _probe<AudiobookSubtitleHost>(library),
-        audiobookContentRevision: _probe<AudiobookContentRevisionHost>(library),
-        videoSubtitleDefault: _probe<VideoSubtitleDefaultHost>(library),
-        videoSubtitleClear: _probe<VideoSubtitleClearHost>(library),
-        videoSidecarSubtitles: _probe<VideoSidecarSubtitleListHost>(library),
-        videoSidecarAudio: _probe<VideoSidecarAudioListHost>(library),
-        serviceConfig: _probe<InterconnectServiceConfigHost>(library),
-        profile: _probe<InterconnectProfileHost>(library),
-        videoMetadata: _probe<VideoMetadataHost>(library),
-        videoMetadataOrdering: _probe<VideoMetadataOrderingHost>(library),
-        tags: _probe<TagSyncHost>(library),
-        mediaLinks: _probe<MediaLinkSyncHost>(library),
-        manifestBodies: _probe<HostManifestBodyHost>(library),
-        streamVideos: _probe<StreamVideoSyncHost>(library),
-        onlineItems: _probe<OnlineLibrarySyncHost>(library),
-      );
 
   /// 主库服务（书 / 有声书 / 视频 / 词典 / 本地音频的基本读写）。
   final FushiLibraryHostService library;
@@ -231,11 +181,3 @@ final class LibraryHostModules {
     ...hostDependencies,
   ];
 }
-
-const String _kNotOnFake = '测试替身没实现';
-
-HostSlot<T> _probe<T extends Object>(FushiLibraryHostService library) =>
-    switch (library) {
-      final T module => HostProvided<T>(module),
-      _ => HostNotApplicable<T>(_kNotOnFake),
-    };

@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 假网络盘路径标记（跨平台：只看路径里有没有这一段）。
 const String _kNetSegment = '__fushi_net_mount__';
@@ -131,7 +132,7 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  LocalLibraryHostService makeService() => LocalLibraryHostService.partial(
+  LocalLibraryHostService makeService() => partialLibraryHost(
     database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),

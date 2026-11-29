@@ -25,6 +25,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/video_remote_phone_app_model.dart';
 import 'helpers/observe_capture.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 /// Actual phone widgets and authenticated HTTP routes against an isolated host.
 /// The playback binding and Anki result are fixtures: this does not verify a
@@ -51,7 +52,7 @@ void main() {
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: temp.path,
       port: 0,
       token: 'legacy-unused',

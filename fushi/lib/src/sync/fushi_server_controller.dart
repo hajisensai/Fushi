@@ -160,6 +160,37 @@ class FushiSyncServerController extends ChangeNotifier {
   );
 
   FushiSyncServer? get _server => _runtime.server;
+
+  // 控制器自己明说「不适用」的那几个引擎槽位：装配（[_startOrchestration]）与钩子表（[hostSlots]）
+  // 读的是同一份常量。
+  static const HostSlot<HostPairPinSupplier> _kPinSupplierSlot =
+      HostNotApplicable<HostPairPinSupplier>(
+        'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
+      );
+  static const HostSlot<HostTrustedProxies> _kTrustedProxiesSlot =
+      HostNotApplicable<HostTrustedProxies>('app 当 host 没有「可信反代」配置项');
+  static const HostSlot<HostPairedPeerTokens> _kPairedPeerTokensSlot =
+      HostNotApplicable<HostPairedPeerTokens>(
+        '走带 peerId 的 pairedPeerCredentialsProvider',
+      );
+  static const HostSlot<HostAiRelayClientFactory> _kAiRelayClientFactorySlot =
+      HostNotApplicable<HostAiRelayClientFactory>('用引擎默认的 AiChatClient');
+
+  /// app 这一侧的互联钩子表：[AppHostServices] 的每个槽位，加上控制器自己明说不适用的那几个。
+  /// `docs/agent/server-parity-gaps.md` 里 app 那张表从它生成（`app_host_assembly_parity_doc_test.dart`）。
+  /// 其余引擎槽位由控制器无条件接上（配对审批、凭据源、地址集……），不在表里。
+  List<HostSlotEntry> get hostSlots => <HostSlotEntry>[
+    ..._services.slots,
+    const HostSlotEntry('onPairPinGenerated', _kPinSupplierSlot),
+    const HostSlotEntry('trustedProxiesProvider', _kTrustedProxiesSlot),
+    const HostSlotEntry('pairedPeerTokensProvider', _kPairedPeerTokensSlot),
+    const HostSlotEntry('aiRelayClientFactory', _kAiRelayClientFactorySlot),
+  ];
+
+  /// 库换代了（切档案 / 恢复备份 / 重试开库）：互联服务不随之重启，但它从旧库派生的东西——server 的
+  /// 已配对凭据快照、token → 设备名缓存——必须作废（[InterconnectHostRuntime.databaseGenerationChanged]）。
+  /// `AppModel._beginDatabaseSession` 在新一代连接就位时调。
+  void databaseGenerationChanged() => _runtime.databaseGenerationChanged();
   LanBroadcastService? _broadcast;
   FushiRemoteGameStreamService? _gameStreamService;
   FushiGameStreamHost? _gameStreamHost;
@@ -808,28 +839,23 @@ class FushiSyncServerController extends ChangeNotifier {
       ),
       // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示。
       onPairRequest: HostProvided<HostPairApproval>(_promptPairApproval),
-      onPairPinGenerated: const HostNotApplicable<HostPairPinSupplier>(
-        'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
-      ),
+      onPairPinGenerated: _kPinSupplierSlot,
       // TODO-1330 / BUG：client 提交 confirm（已读到 PIN）后收起该会话的常驻 PIN 弹窗。
       onPairSessionResolved: HostProvided<HostPairSessionResolved>(
         _dismissPendingPairPinDialog,
       ),
+      // 每次现取仓库：库换代之后读的是当前那条连接（方法 tear-off 会把装配那一刻的连接绑死）。
       lanRequiresPinProvider: HostProvided<HostLanRequiresPin>(
-        _repo.getLanRequiresPin,
+        () => _repo.getLanRequiresPin(),
       ),
       // app 当 host：回环对端算局域网（同机多实例 / 本机联调），PIN 审批是人点的。
       loopbackPeerIsLan: true,
       pinApprovalIsManual: true,
-      trustedProxiesProvider: const HostNotApplicable<HostTrustedProxies>(
-        'app 当 host 没有「可信反代」配置项',
-      ),
+      trustedProxiesProvider: _kTrustedProxiesSlot,
       // TODO-961 M1b: confirm 成功后把 per-peer 凭据落库 + 供给 auth 校验的有效 token
       // 集合。两样都是运行时的（与无头服务端同一份实现）。
       onPeerPaired: HostProvided<HostPeerPaired>(_runtime.persistPairedPeer),
-      pairedPeerTokensProvider: const HostNotApplicable<HostPairedPeerTokens>(
-        '走带 peerId 的 pairedPeerCredentialsProvider',
-      ),
+      pairedPeerTokensProvider: _kPairedPeerTokensSlot,
       pairedPeerCredentialsProvider: HostProvided<HostPairedPeerCredentials>(
         _runtime.loadPairedPeerCredentials,
       ),
@@ -840,7 +866,7 @@ class FushiSyncServerController extends ChangeNotifier {
       // 反代地址每次 capabilities 实时读，改完不必重启互联服务。
       hostId: HostProvided<String>(hostId),
       publicUrlsProvider: HostProvided<HostPublicUrls>(
-        repo.getInterconnectPublicUrls,
+        () => _repo.getInterconnectPublicUrls(),
       ),
       // P2P 隧道挂着时带上 `p2p://` 地址（运行时每次现读）。
       extraAddressesProvider: HostProvided<HostExtraAddresses>(
@@ -878,9 +904,7 @@ class FushiSyncServerController extends ChangeNotifier {
       srsSync2Joined: services.srsSync2Joined,
       // 「互联主机」AI 提供商（反馈 M8KvhMTHVS）：每个请求现取本机 AI 设置。
       aiRelaySettings: services.aiRelaySettings,
-      aiRelayClientFactory: const HostNotApplicable<HostAiRelayClientFactory>(
-        '用引擎默认的 AiChatClient',
-      ),
+      aiRelayClientFactory: _kAiRelayClientFactorySlot,
       modules: const <InterconnectHostModule>[],
     );
     final FushiSyncServer server = FushiSyncServer(

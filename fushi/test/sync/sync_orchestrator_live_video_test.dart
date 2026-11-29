@@ -22,6 +22,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -90,14 +91,14 @@ void main() {
     hostDb = _memDb();
     hostUploads = Directory(p.join(work.path, 'host_uploads'))
       ..createSync(recursive: true);
-    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
+    final LocalLibraryHostService libSvc = partialLibraryHost(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       uploadedVideoRoot: hostUploads,
     );
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

@@ -10,6 +10,7 @@ import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../../fushi_engine/test/support/host_test_assembly.dart';
 
 /// 互联「制卡到服务端」：[ServerRemoteMiningService] 的映射语义，以及挂到真
 /// [FushiSyncServer] 上后 `/api/mine`、`/api/mine/forward`、`/api/duplicate` 走通。
@@ -148,7 +149,7 @@ void main() {
 
     setUp(() async {
       tmp = await Directory.systemTemp.createTemp('fushi_server_mining_');
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: 'host-token',

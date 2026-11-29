@@ -41,6 +41,7 @@ import 'helpers/library_fixture.dart' show readyAppModel;
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _videoFile = String.fromEnvironment('FUSHI_ITEST_VIDEO_FILE');
 
@@ -319,7 +320,7 @@ class _Host {
       videoId,
     );
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: dataDir.path,
       port: 0,
       token: token,

@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-961 M1b: per-peer token 派发 / 鉴权 / 吊销的 server 行为测试。
 ///
@@ -58,7 +59,7 @@ void main() {
   }) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_peer_token_test');
     peerTable = <String, String>{};
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',

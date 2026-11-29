@@ -25,6 +25,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _srtContent =
     '1\n'
@@ -42,7 +43,7 @@ LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
   Directory? uploads,
-}) => LocalLibraryHostService.partial(
+}) => partialLibraryHost(
   database: () => db,
   dictionaryResourceRoot: work,
   refreshDictionaryCache: () async {},
@@ -223,7 +224,7 @@ void main() {
       hostDb = _memDb();
       hostUploads = Directory(p.join(work.path, 'host_uploads'))
         ..createSync(recursive: true);
-      server = FushiSyncServer.partial(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

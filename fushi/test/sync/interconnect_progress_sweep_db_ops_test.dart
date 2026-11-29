@@ -23,10 +23,10 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 记下 client DB 上执行的每条语句（`S|I|U|D|C|B <sql>`）。
 class _CountingInterceptor extends QueryInterceptor {
@@ -178,12 +178,12 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('progress_sweep_ops_');
     hostDb = _memDb();
-    server = FushiSyncServer.partial(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: LocalLibraryHostService.partial(
+      libraryService: partialLibraryHost(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

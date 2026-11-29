@@ -20,6 +20,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _hostId = 'host-outcome-1';
 const String _token = 'tok';
@@ -72,7 +73,7 @@ void main() {
     SecurityContext? securityContext,
     String? fingerprint,
   }) async {
-    final FushiSyncServer server = FushiSyncServer.partial(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync-${DateTime.now().microsecond}'),
       port: 0,
       token: _token,
