@@ -76,7 +76,6 @@ final Provider<SrsAppRuntime?>
 srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return null;
   final AppModel app = ref.read(appProvider);
-  final SrsRevisionOrigin revisionOrigin = SrsRevisionOrigin();
   late final SrsAppRuntime runtime;
   runtime = SrsAppRuntime(
     app: app,
@@ -109,10 +108,13 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
       }
     },
     engine: () => ref.read(srsEngineProvider),
-    bumpRevision: () => ref.read(srsRevisionProvider.notifier).state++,
-    bumpPulledRevision: () {
-      revisionOrigin.bumpPulled(ref.read(srsRevisionProvider.notifier));
-      // BUG-4075 取证：修订号「同步拉入」的一跳（本机写入的一跳在下面 listenSrsLocalWrites 里记）。
+    noteDetachedLocalWrite: () => ref
+        .read(srsStoreChangeFeedProvider.notifier)
+        .checkStore(writtenLocally: true),
+    noteSyncRoundChanged: () {
+      // 库里拉进来的变化库自己已经发了事件（来源 pulled，不触发推送）；这里只补库外的那部分（下载到的媒体）。
+      ref.read(srsStoreChangeFeedProvider.notifier).syncRoundChanged();
+      // BUG-4075 取证：「同步拉入」的一跳（本机写入的一跳在下面 srsLocalWriteProvider 的监听里记）。
       SrsOpLedger.mark('rev:pulled');
       // 别的设备可能改了复习翻日时刻：本机统计日界跟上（单向，不写回复习）。
       unawaited(runtime.adoptSyncedDayRollover());
@@ -136,19 +138,15 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     ),
   );
   // 本机写了复习数据：去抖后经互联与云盘通道各推一轮（设计 §6.3，反馈 O4MSorhpie）。同步拉进来的变更不触发
-  // （反馈 I1Bg6uMZ32：拉入 → 修订号 +1 → 又推一轮同步，见 [SrsRevisionOrigin]）。
-  // BUG-4075 取证：修订号每跳一次按来源记一笔（`rev:local` 本机写入 / `rev:pulled` 同步拉入，后者在
-  // bumpPulledRevision 里记）：停在复习页不动时它跳不跳、跳多少次、是谁在跳，直接看内存采样里的 marks。
-  // 不另挂直接 listen 修订号的监听：那样分不出来源（srs_revision_origin_test 接线守卫）。
-  listenSrsLocalWrites(ref, revisionOrigin, () {
+  // （反馈 I1Bg6uMZ32：拉入 → 又推一轮同步）：来源由库的事件带着（[SrsStoreChange.needsPush]），只有本机写入
+  // 才推进 [srsLocalWriteProvider]。复习页的评分 / 撤销也在其中（它只压住列表重读，见 [SrsStoreChangeFeed.quietly]）。
+  // BUG-4075 取证：按来源各记一笔（`rev:local` 本机写入 / `rev:pulled` 同步拉入，后者在 noteSyncRoundChanged
+  // 里记）：停在复习页不动时它跳不跳、跳多少次、是谁在跳，直接看内存采样里的 marks。
+  // 不挂直接 listen [srsRevisionProvider] 的监听来推送：那一个不分来源（srs_store_change_feed_test 接线守卫）。
+  ref.listen<int>(srsLocalWriteProvider, (int? previous, int next) {
     SrsOpLedger.mark('rev:local');
     runtime.notifyLocalWrite();
   });
-  // 复习页的评分 / 撤销等只发这个信号（不叫醒被盖住的列表，见 srsLocalWriteProvider）。
-  ref.listen<int>(
-    srsLocalWriteProvider,
-    (int? previous, int next) => runtime.notifyLocalWrite(),
-  );
   // RWKV 排程服务随模块常驻（store.rwkv 由它装配；对象很轻，重活按需启动）。
   ref.listen<AsyncValue<Object?>>(
     srsRwkvServiceProvider,
@@ -175,8 +173,8 @@ class SrsAppRuntime {
     required Future<SrsDbStore?> Function() readStore,
     required Future<SrsMediaStore?> Function() readMedia,
     required FsrsEngine Function() engine,
-    required void Function() bumpRevision,
-    required void Function() bumpPulledRevision,
+    required void Function() noteDetachedLocalWrite,
+    required void Function() noteSyncRoundChanged,
     Future<SrsDbStore?> Function()? readRemoteStore,
     SrsProfileLinker? profileLinker,
   }) : _profileLinker = profileLinker,
@@ -184,8 +182,8 @@ class SrsAppRuntime {
        _readRemoteStore = readRemoteStore ?? readStore,
        _readMedia = readMedia,
        _engine = engine,
-       _bumpRevision = bumpRevision,
-       _bumpPulledRevision = bumpPulledRevision;
+       _noteDetachedLocalWrite = noteDetachedLocalWrite,
+       _noteSyncRoundChanged = noteSyncRoundChanged;
 
   final AppModel app;
   final Future<SrsDbStore?> Function() _readStore;
@@ -195,8 +193,9 @@ class SrsAppRuntime {
   final Future<SrsMediaStore?> Function() _readMedia;
   final FsrsEngine Function() _engine;
 
-  /// 本机写入（自动优化应用了新参数）：界面重读 + 推给别的设备。
-  final void Function() _bumpRevision;
+  /// 后台 isolate 里的任务不经激活副本对象改了库（[SrsAppHost.notifyLocalWrite]）：让副本去认。经副本对象的写入
+  /// （自动优化写回参数、消解伪冲突、已配对设备的远程写入）不用通知——库自己发事件。
+  final void Function() _noteDetachedLocalWrite;
 
   /// 同步拉入之后：生效的翻日时刻是本机没见过的修改（别的设备的用户改了日界）就让本机统计日界跟上；还是本机
   /// 写下 / 采纳过的那条就不动（[AppModel.adoptSyncedDayRollover]）。复习自己的「今天」不靠这一步，
@@ -218,8 +217,8 @@ class SrsAppRuntime {
     }
   }
 
-  /// 同步拉进了别的设备的变更：界面重读，不再推送（[SrsRevisionOrigin]）。
-  final void Function() _bumpPulledRevision;
+  /// 同步一轮带来了变化（[SrsSyncScheduler] 的 `onDataChanged`）：补库外的那部分（媒体）与拉入之后的收尾。
+  final void Function() _noteSyncRoundChanged;
   final SrsProfileLinker? _profileLinker;
 
   late final SrsSyncScheduler sync = SrsSyncScheduler(
@@ -238,7 +237,7 @@ class SrsAppRuntime {
     pendingForgets: () => app.srsPendingLocationForgets,
     onForgotten: app.markSrsLocationForgotten,
     profileLinker: _profileLinker,
-    onDataChanged: _bumpPulledRevision,
+    onDataChanged: _noteSyncRoundChanged,
     onNotice: _showSyncNotice,
     readMediaRoot: () async => (await _readMedia())?.root,
     // 库关着（备份恢复 / 数据根迁移 / 退出）时不开新一轮；重开后自动恢复。
@@ -386,7 +385,6 @@ class SrsAppRuntime {
       );
     },
     canRunNow: _idleForOptimization,
-    onApplied: _bumpRevision,
   );
 
   AppLifecycleListener? _lifecycle;
@@ -475,9 +473,7 @@ class SrsAppRuntime {
         final SrsDbStore? store = await _readStore();
         final SrsMediaStore? media = await _readMedia();
         if (store == null || media == null) return;
-        if (await srsReconcileMediaRefConflicts(store, media) > 0) {
-          _bumpRevision();
-        }
+        await srsReconcileMediaRefConflicts(store, media);
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'SrsAppRuntime.reconcileMediaRefConflicts',
@@ -500,10 +496,9 @@ class SrsAppRuntime {
       remoteStore: SrsRemoteStoreService(
         readStore: _readRemoteStore,
         readMedia: (String name) async => (await _readMedia())?.load(name),
-        // 已配对设备的远程写入与本机写入一样：本机界面重读，互联推送照常发出。
-        onWrite: (String _) => _bumpRevision(),
+        // 已配对设备的远程写入经本机副本落库：与本机写入一样由库发事件（界面重读，互联推送照常发出）。
       ),
-      notifyLocalWrite: _bumpRevision,
+      notifyLocalWrite: _noteDetachedLocalWrite,
     );
     fushiAnkiConnectCompatInstanceId = instanceId;
     final SrsAnkiConnectEndpoint endpoint = buildAnkiConnectEndpoint();

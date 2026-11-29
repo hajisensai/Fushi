@@ -167,7 +167,6 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
   }
 
   Future<void> _afterWrite() async {
-    bumpSrsRevision(ref);
     await _reload();
   }
 

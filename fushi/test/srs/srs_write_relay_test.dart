@@ -3,6 +3,7 @@
 // RelaySrsNoteWriter 把请求（冻结的载荷 + 配置副本 + 落点 + 设置）交给主进程的 SrsWriteRelayHost，在 Primary 上写、
 // 原样带回结果。这里在同一个测试进程里对同一个库目录开 Primary（主进程）与 Secondary（辅助进程），传输换成
 // 同进程的 JSON 往返（与 MethodChannel / Binder 一样只传 JSON）。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -123,6 +124,13 @@ void main() {
     inner = _SettingsOnlyAnki();
     resolved = <(String, SrsMiningDestination)>[];
     written = 0;
+    // 主进程的副本写完自己发变更事件（本机写入）：列表 / 计数随之重读，不靠转交端通知。
+    final StreamSubscription<SrsStoreChange> changes = primary.changes.listen((
+      SrsStoreChange c,
+    ) {
+      if (c.needsPush) written++;
+    });
+    addTearDown(changes.cancel);
   });
 
   tearDown(() async {
@@ -141,7 +149,6 @@ void main() {
       resolved.add((uid, destination));
       return SrsMiner(store: primary, media: media, destination: destination);
     },
-    onWritten: () => written++,
   );
 
   /// 辅助进程的制卡链：读在 Secondary 上，写经 [writer]。
@@ -191,7 +198,8 @@ void main() {
     expect(out.result, MineResult.success, reason: '${out.errorDetail}');
     expect(out.noteId, isNotNull, reason: '带回句柄：覆写 / 撤回要用');
     expect(out.deckName, isNotNull, reason: '成功提示「已添加到『…』」要牌组名');
-    expect(written, 1, reason: '主进程写完要刷新它的牌组列表 / 计数');
+    await pumpEventQueue();
+    expect(written, greaterThan(0), reason: '主进程的副本写完发了本机写入事件');
     expect(resolved.single.$1, kSrsTestProfile, reason: '按辅助进程取定的配置副本写');
     expect(
       resolved.single.$2,

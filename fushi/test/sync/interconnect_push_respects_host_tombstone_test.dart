@@ -25,9 +25,9 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -110,10 +110,9 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('et3pmrzo0k_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
-      db: hostDb,
+    final LocalLibraryHostService libSvc = partialLibraryHost(
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与生产同形：tmp 文件名 = URL 书名，入库走 insertEpubBook（会清同步墓碑）。
@@ -127,7 +126,7 @@ void main() {
         return sanitizeTtuFilename(title);
       },
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

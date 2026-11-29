@@ -61,11 +61,7 @@ class _Ops {
     final OpContext context = OpContext(ref: _UnusedRef());
     debugOverrideSrsCtlDeps(
       context,
-      SrsCtlDeps(
-        store: () async => store,
-        moduleEnabled: () => true,
-        changed: () => changed++,
-      ),
+      SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
     invoker = OpInvoker(catalog);
@@ -73,7 +69,6 @@ class _Ops {
 
   late final OpCatalog catalog;
   late final OpInvoker invoker;
-  int changed = 0;
 
   Future<(Map<String, Object?>, OpUndoRecord)> run(
     String id,
@@ -139,6 +134,7 @@ void main() {
       SrsFushiFrontKind.word,
     );
 
+    final int revision = store.revision;
     final (Map<String, Object?> preview, _) = await ops.run(
       'srs.notes.card-type',
       <String, Object?>{
@@ -149,7 +145,7 @@ void main() {
     );
     expect(preview['notes'], 1);
     expect(preview['dryRun'], isTrue);
-    expect(ops.changed, 0);
+    expect(store.revision, revision, reason: '预演不写库');
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
       SrsFushiFrontKind.word,

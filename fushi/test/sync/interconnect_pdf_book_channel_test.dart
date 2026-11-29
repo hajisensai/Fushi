@@ -10,8 +10,8 @@ import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 Jq1_ujHa4t：安卓经互联看不到 Windows 上导入的 PDF。
 ///
@@ -147,10 +147,9 @@ void main() {
     LocalLibraryHostService service({
       Future<String?> Function(File epubFile)? importBook,
       Future<String?> Function(File pdfFile, String title)? importPdf,
-    }) => LocalLibraryHostService(
-      db: db,
+    }) => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       importBookFromFile: importBook,
@@ -215,7 +214,45 @@ void main() {
       expect(() => service().exportBook('gone'), throwsStateError);
     });
 
-    test('导入：推来的 PDF 按内容嗅探交 PDF 导入器，标题 = URL 书名', () async {
+    /// 经真的互联端点把 [bytes] 推给装着 [svc] 的 host（`PUT /api/library/books/<书名>`），回状态码。
+    /// 「这是不是 PDF、归谁收」由端点按内容嗅探后分派到模块，不在库服务里。
+    Future<int> pushBook(
+      LocalLibraryHostService svc,
+      String title,
+      List<int> bytes,
+    ) async {
+      const String token = 'tkn-pdf-push';
+      final FushiSyncServer server = partialSyncServer(
+        syncDataDir: Directory.systemTemp.createTempSync('hbk_pdf_push').path,
+        port: 0,
+        token: token,
+        allowLan: false,
+        libraryService: svc,
+      );
+      await server.start();
+      final HttpClient client = HttpClient();
+      try {
+        final HttpClientRequest req = await client.putUrl(
+          Uri.parse(
+            'http://127.0.0.1:${server.port}/api/library/books/'
+            '${Uri.encodeComponent(title)}',
+          ),
+        );
+        req.headers.set(
+          'authorization',
+          'Basic ${base64Encode(utf8.encode('hibiki:$token'))}',
+        );
+        req.add(bytes);
+        final HttpClientResponse res = await req.close();
+        await res.drain<void>();
+        return res.statusCode;
+      } finally {
+        client.close(force: true);
+        await server.stop();
+      }
+    }
+
+    test('导入：推来的 PDF 按内容嗅探交 PDF 导入模块，标题 = URL 书名', () async {
       final List<(String, String)> pdfCalls = <(String, String)>[];
       int epubCalls = 0;
       final LocalLibraryHostService svc = service(
@@ -228,13 +265,9 @@ void main() {
           return title;
         },
       );
-      expect(svc.acceptsPdfBooks, isTrue);
-      final Directory inbox = Directory(p.join(tmp.path, 'inbox'))
-        ..createSync();
-      // 端点落点恒是 `<URL 书名>.epub`。
-      final File pushed = File(p.join(inbox.path, 'スキャン本.epub'))
-        ..writeAsBytesSync(pdfBytes);
-      await svc.importBook(pushed);
+      expect(svc.modules.pdfBooks.isProvided, isTrue);
+      // 端点落点恒是 `<URL 书名>.epub`，扩展名不可信：按内容认。
+      expect(await pushBook(svc, 'スキャン本', pdfBytes), 200);
       expect(epubCalls, 0, reason: 'PDF 绝不能交给 EPUB 导入器');
       expect(pdfCalls, hasLength(1));
       expect(pdfCalls.single.$2, 'スキャン本');
@@ -253,22 +286,29 @@ void main() {
           return 'y';
         },
       );
-      final File pushed = File(p.join(tmp.path, 'book.epub'))
-        ..writeAsBytesSync(<int>[0x50, 0x4B, 0x03, 0x04, 1, 2, 3]);
-      await svc.importBook(pushed);
+      expect(
+        await pushBook(svc, 'book', <int>[0x50, 0x4B, 0x03, 0x04, 1, 2, 3]),
+        200,
+      );
       expect(epubCalls, 1);
       expect(pdfCalls, 0);
     });
 
-    test('没接 PDF 导入器的 host（无头服务端）：不宣称能力，推来的 PDF 如实拒绝', () async {
-      final LocalLibraryHostService svc = service(
-        importBook: (File f) async => 'x',
-      );
-      expect(svc.acceptsPdfBooks, isFalse);
-      final File pushed = File(p.join(tmp.path, 'scan.epub'))
-        ..writeAsBytesSync(pdfBytes);
-      expect(() => svc.importBook(pushed), throwsUnsupportedError);
-    });
+    test(
+      '没接 PDF 导入器的 host（无头服务端）：没有这个模块，推来的 PDF 端点回 415、不落进 EPUB 导入器',
+      () async {
+        int epubCalls = 0;
+        final LocalLibraryHostService svc = service(
+          importBook: (File f) async {
+            epubCalls++;
+            return 'x';
+          },
+        );
+        expect(svc.modules.pdfBooks.isProvided, isFalse);
+        expect(await pushBook(svc, 'scan', pdfBytes), 415);
+        expect(epubCalls, 0);
+      },
+    );
   });
 
   group('capabilities: liveLibrary.pdfBooks', () {
@@ -278,7 +318,7 @@ void main() {
       FushiLibraryHostService library,
     ) async {
       final Directory tmp = Directory.systemTemp.createTempSync('hbk_pdf_srv');
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: token,
@@ -312,18 +352,11 @@ void main() {
       }
     }
 
-    test('host 能收 PDF → true；不能收 / 没实现该能力 → false', () async {
+    // 能力位就是模块在不在：没有「实现了接口却收不下」的中间态（依赖不齐的 host 不给这个模块）。
+    test('host 装了 PDF 导入模块 → true；没装 → false', () async {
       expect(
-        (await liveLibraryOf(
-          _PdfHost(accepts: true),
-        ))[kLiveLibraryPdfBooksCapability],
+        (await liveLibraryOf(_PdfHost()))[kLiveLibraryPdfBooksCapability],
         isTrue,
-      );
-      expect(
-        (await liveLibraryOf(
-          _PdfHost(accepts: false),
-        ))[kLiveLibraryPdfBooksCapability],
-        isFalse,
       );
       expect(
         (await liveLibraryOf(_PlainHost()))[kLiveLibraryPdfBooksCapability],
@@ -335,12 +368,7 @@ void main() {
 
 class _PdfHost extends Fake
     implements FushiLibraryHostService, PdfBookImportHost {
-  _PdfHost({required this.accepts});
-
-  final bool accepts;
-
-  @override
-  bool get acceptsPdfBooks => accepts;
+  _PdfHost();
 }
 
 /// 只实现主接口的 host：老版本 / 精简 host 的形状。

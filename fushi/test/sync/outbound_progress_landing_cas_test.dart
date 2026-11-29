@@ -14,9 +14,9 @@ import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-3537：本机落 `reader_positions` / 播放断点的出站写口（云导入、互联 client
 /// 落地）在「读本地 → 等网络 → 写本地」之间不持任何与 host PUT 共享的锁，且是
@@ -35,15 +35,13 @@ FushiDatabase _memDb() =>
 const String _key = 'book-a';
 const int _pageCount = 200;
 
-LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
-    LocalLibraryHostService(
-      db: db,
-      dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
-      refreshDictionaryCache: () async {},
-      runExclusive: runExclusiveWithSync,
-      runSyncStateExclusive: runExclusiveWithSyncStateApply,
-    );
+LocalLibraryHostService _appWiredHost(FushiDatabase db) => partialLibraryHost(
+  database: () => db,
+  dictionaryResourceRoot: Directory.systemTemp,
+  refreshDictionaryCache: () async {},
+  runExclusive: runExclusiveWithSync,
+  runSyncStateExclusive: runExclusiveWithSyncStateApply,
+);
 
 /// 页式书：`sectionIndex` 就是 0-based 页码，云导入不经字符表折算，断言直观。
 Future<EpubBookRow> _seedBook(FushiDatabase db) async {

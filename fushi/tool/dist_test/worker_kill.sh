@@ -30,7 +30,7 @@ for f in runner.pid run.pid prepare.pid; do
     ''|*[!0-9]*) continue ;;
   esac
   kill -0 "$p" 2>/dev/null || continue
-  if wp_cmdline "$p" | grep -Eq 'worker_(run|analyze|build|prepare)\.sh|flutter|dart'; then
+  if grep -Eq 'worker_(run|analyze|build|prepare)\.sh|flutter|dart' < <(wp_cmdline "$p"); then
     pids="$pids $p"
   fi
 done

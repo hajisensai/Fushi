@@ -1890,7 +1890,7 @@ jobs:
           # xcframework）可能仍带 x86_64 切片，那只是死重、不影响 arm64 运行。
           app_dir="fushi/build/macos/Build/Products/Release/fushi.app"
           while IFS= read -r candidate; do
-            if file "$candidate" | grep -q 'Mach-O'; then
+            if grep -q 'Mach-O' < <(file "$candidate"); then
               echo "$(lipo -archs "$candidate")  ${candidate#"$app_dir"/}"
             fi
           done < <(find "$app_dir/Contents/Frameworks" -type f)
@@ -2093,7 +2093,7 @@ jobs:
           rm -rf -- "$runtime_dir"
           ditto "$built" "$runtime_dir"
           while IFS= read -r candidate; do
-            if file "$candidate" | grep -q 'Mach-O'; then
+            if grep -q 'Mach-O' < <(file "$candidate"); then
               codesign --force --sign - --timestamp=none "$candidate"
             fi
           done < <(find "$runtime_dir" -type f)
@@ -2428,7 +2428,7 @@ jobs:
             signed_entries=()
             while IFS= read -r entry; do
               case "$entry" in */) continue ;; esac
-              if file "$work/$entry" | grep -q 'Mach-O'; then
+              if grep -q 'Mach-O' < <(file "$work/$entry"); then
                 echo "signing (in $(basename "$jar")): $entry"
                 sign_one "$work/$entry"
                 signed_entries+=("$entry")
@@ -2445,7 +2445,7 @@ jobs:
             rm -rf "$work"
           done < <(find "$MIHON_PREFIX" -type f -name '*.jar' -print0)
           while IFS= read -r item; do
-            if ! file "$item" | grep -q 'Mach-O'; then
+            if ! grep -q 'Mach-O' < <(file "$item"); then
               continue
             fi
             case "$item" in
@@ -3705,7 +3705,7 @@ jobs:
           WIDGETS=false
           WIDGETS_PROFILE_NAME=""
           WIDGETS_NOTE="IOS_WIDGETS_PROVISIONING_PROFILE_BASE64 not set"
-          if /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$PROFILE_PLIST" 2>/dev/null | grep -qF "$APP_GROUP"; then
+          if grep -qF "$APP_GROUP" < <(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$PROFILE_PLIST" 2>/dev/null); then
             if [ -n "${IOS_WIDGETS_PROVISIONING_PROFILE_BASE64:-}" ]; then
               W_PATH="$RUNNER_TEMP/fushi-widgets.mobileprovision"
               W_PLIST="$RUNNER_TEMP/fushi-widgets-profile.plist"
@@ -3714,7 +3714,7 @@ jobs:
               W_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$W_PLIST")"
               if [ "${W_APP_ID#*.}" != "$WIDGETS_BUNDLE_ID" ]; then
                 WIDGETS_NOTE="widgets profile is for ${W_APP_ID#*.}, expected $WIDGETS_BUNDLE_ID"
-              elif ! /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$W_PLIST" 2>/dev/null | grep -qF "$APP_GROUP"; then
+              elif ! grep -qF "$APP_GROUP" < <(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$W_PLIST" 2>/dev/null); then
                 WIDGETS_NOTE="widgets profile has no App Group $APP_GROUP"
               else
                 WIDGETS_PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$W_PLIST")"

@@ -19,7 +19,7 @@ extension _FushiSyncServerAuth on FushiSyncServer {
       }
       // TODO-961 M1b：再比对任一未吊销的 per-peer token（含 legacy- 行，BUG-4393）。
       // 惰性加载 + 缓存，避免每请求打库；配对/吊销经 [invalidatePeerTokenCache]
-      // 清缓存促重载。
+      // 清缓存促重载，库换代按连接身份自动重读。
       final _CredentialSnapshot credentials = await _credentialSnapshot();
       final Uint8List pw = Uint8List.fromList(utf8.encode(password));
       for (final String peerToken in <String>[
@@ -58,26 +58,27 @@ extension _FushiSyncServerAuth on FushiSyncServer {
   /// 当前有效凭据快照（惰性加载 + 缓存 + 单飞）。无 provider 时 peer 集合为空——
   /// 只认共享 [_token]。
   ///
-  /// 代际语义：加载期间若发生过 [invalidatePeerTokenCache]，这份结果读于吊销之前，
-  /// 丢弃并按新代际重读；绝不把它写回缓存。加载失败照样抛给本次调用方，且不留在
-  /// 单飞槽里，下一个请求重新读。
+  /// 快照属于读它时的那一代库连接（[FushiSyncServer._peerCredentials]）：库换代后第一次取即按新库重读。
+  /// 代际语义：加载期间若发生过 [invalidatePeerTokenCache] 或库换代，这份结果读于作废之前，丢弃并按
+  /// 新代际重读；绝不把它写回缓存。加载失败照样抛给本次调用方，且不留在单飞槽里，下一个请求重新读。
   Future<_CredentialSnapshot> _credentialSnapshot() async {
     while (true) {
-      final _CredentialSnapshot? cached = _credentials;
+      final _PeerCredentialCache cache = _peerCredentials.value;
+      final _CredentialSnapshot? cached = cache.snapshot;
       if (cached != null) return cached;
-      final int gen = _credentialGeneration;
-      final Future<_CredentialSnapshot> loading = _credentialsLoading ??=
+      final int gen = cache.generation;
+      final Future<_CredentialSnapshot> loading = cache.loading ??=
           _loadCredentials();
       final _CredentialSnapshot loaded;
       try {
         loaded = await loading;
       } catch (_) {
-        if (identical(_credentialsLoading, loading)) _credentialsLoading = null;
+        if (identical(cache.loading, loading)) cache.loading = null;
         rethrow;
       }
-      if (gen == _credentialGeneration) {
-        _credentials = loaded;
-        if (identical(_credentialsLoading, loading)) _credentialsLoading = null;
+      if (gen == cache.generation) {
+        cache.snapshot = loaded;
+        if (identical(cache.loading, loading)) cache.loading = null;
         return loaded;
       }
     }

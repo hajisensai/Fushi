@@ -1486,6 +1486,28 @@ pub(crate) fn note_entity_of_objects(
     note_entity(&parsed, payload)
 }
 
+/// 一个牌组的寄存器与物化视图：`materialize` 的 `deck` 组交出的那一项（[entity_json]，视图在 `v`）。内核读命令
+/// `read deck_tree`（`store/gen4/cmd/reads.rs`）就地物化用，宿主不再把修改行送回来走 `ffsrs_materialize`。
+pub(crate) fn deck_entity_of(payload: &Value, edits: &[StoredEdit<'_>]) -> Result<Value, String> {
+    let parsed = parse_stored(edits)?;
+    let ent = Entity::build(&parsed);
+    let view = deck_view(&ent, payload)?;
+    Ok(entity_json(&ent, Some(view)))
+}
+
+/// 一个笔记类型的寄存器与物化视图：`materialize` 的 `notetype` 组交出的那一项；[builtin] 同 [note_type_view_of]。
+/// 内核读命令 `read note_type_views` 就地物化用。
+pub(crate) fn note_type_entity_of(
+    payload: &Value,
+    edits: &[StoredEdit<'_>],
+    builtin: &Value,
+) -> Result<Value, String> {
+    let parsed = parse_stored(edits)?;
+    let ent = Entity::build(&parsed);
+    let view = note_type_view(&ent, payload, builtin)?;
+    Ok(entity_json(&ent, Some(view)))
+}
+
 /// 笔记类型的物化视图（与 `materialize` 的 `notetype` 组同一份，键见 [note_type_view]）；[builtin] 是内置
 /// 类型的代码默认值（不是内置类型 = null）。
 pub(crate) fn note_type_view_of(

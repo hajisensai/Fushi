@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1558：host 审批通过一台新设备后，`fushi_paired_peers` 落了库，但
 /// [FushiSyncServerController] 一声不吭 —— 设置页的「已配对设备」列表是进页那一刻的
@@ -29,8 +30,10 @@ void main() {
     navigatorKey: GlobalKey<NavigatorState>(),
     database: () => db,
     syncDataDir: () => Directory.systemTemp.path,
-    remoteLookupServiceFactory: () =>
-        throw UnimplementedError('lookup not used in this test'),
+    services: partialAppHostServices(
+      remoteLookupServiceFactory: () =>
+          throw UnimplementedError('lookup not used in this test'),
+    ),
   );
 
   test('新设备配对落库后通知监听者（列表能当场刷新）', () async {

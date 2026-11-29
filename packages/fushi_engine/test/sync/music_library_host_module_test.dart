@@ -18,6 +18,7 @@ import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const String _token = 'music-host-token';
 
@@ -191,7 +192,7 @@ void main() {
     mvId = (await db.listMusicVideos(
       't1',
     )).firstWhere((MusicVideoRow r) => r.kind == MusicVideoKind.local).id;
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
@@ -550,7 +551,7 @@ void main() {
   });
 
   test('没接音乐库：能力位无 music，路由 404', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: '${tmp.path}/bare',
       port: 0,
       token: _token,
@@ -572,7 +573,7 @@ void main() {
 
   test('MV 远程匹配 / 候选 / 绑定 / 解绑（design-imusic-q9）', () async {
     final _FakeMatcher matcher = _FakeMatcher(db);
-    final FushiSyncServer withMatcher = FushiSyncServer(
+    final FushiSyncServer withMatcher = partialSyncServer(
       syncDataDir: '${tmp.path}/q9',
       port: 0,
       token: _token,
@@ -765,7 +766,7 @@ void main() {
               File(wavPath).writeAsBytesSync(<int>[1, 2, 3]);
             },
       );
-      full = FushiSyncServer(
+      full = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: _token,

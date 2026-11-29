@@ -157,7 +157,6 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
       try {
         await body(store);
         if (!mounted) return;
-        bumpSrsRevision(ref);
         await _reload();
       } catch (e, stack) {
         ErrorLogService.instance.log(where, e, stack);
@@ -437,7 +436,6 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
       ),
     );
     if (!mounted) return;
-    bumpSrsRevision(ref);
     await _reload();
   }
 
@@ -520,7 +518,6 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
         back: preset.back,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       await _reload();
       if (mounted) await _openTemplate(_type ?? type, id);
     } catch (e, stack) {

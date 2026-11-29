@@ -13,7 +13,7 @@ import 'dart:isolate';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show kSrsSync2Namespace;
 import 'package:fushi_engine/sync/sync_root_folder.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
 
 /// host 的同步数据根（`<sync-data>`）下、复习同步命名空间里的路径：
 /// `fushi-data/fushi-srs/...`（`FushiSyncServer.onClientWrite` 给的相对路径）。
@@ -55,7 +55,7 @@ Future<List<String>> srsHostProfilesOfDir(SrsCore core, String dir) {
     final Map<String, Object?> m = SrsCore.fromAddress(
       address,
       libraryPath: libraryPath,
-    ).sync2(<String, Object?>{'op': 'profile_of_dir', 'dir': dir}).map;
+    ).sync2(SrsKernelOp.profileOfDir, <String, Object?>{'dir': dir}).map;
     final Object? profiles = m['profiles'];
     if (profiles is! List<Object?> ||
         profiles.any((Object? u) => u is! String)) {

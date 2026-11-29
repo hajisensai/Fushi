@@ -12,13 +12,13 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show syncChannelScopeOf;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'local_library_host_service_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 合集能力测试（多端库联合视图 §2.3 任务5）：
 /// - 目录响应含合集归属（[RemoteBookInfo.collection] / [RemoteVideoInfo.collection]）；
@@ -34,10 +34,9 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+  LocalLibraryHostService buildSvc(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );
@@ -116,10 +115,9 @@ void main() {
 
       int wideLockCalls = 0;
       int narrowLockCalls = 0;
-      final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+      final LocalLibraryHostService svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) {
           wideLockCalls++;
@@ -434,7 +432,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_coll_srv').path,
         port: 0,
         token: token,
@@ -787,20 +785,21 @@ void main() {
     setUp(() async {
       hostDb = memDb();
       hostSvc = _CountingCollectionsHostService(
-        db: hostDb,
-        dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: hostDb),
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
+        partialLibraryHost(
+          database: () => hostDb,
+          dictionaryResourceRoot: Directory.systemTemp,
+          refreshDictionaryCache: () async {},
+          runExclusive: (Future<void> Function() body) => body(),
+        ),
       );
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_steady')
             .path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: hostSvc,
+        libraryModules: hostSvc.modules,
       );
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
@@ -924,7 +923,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_published')
             .path,
@@ -1104,17 +1103,24 @@ void main() {
   });
 }
 
-/// 记录 host 收到几次合集清单 POST（[mergeCollectionManifest]）。
-class _CountingCollectionsHostService extends LocalLibraryHostService {
-  _CountingCollectionsHostService({
-    required super.db,
-    required super.dictionaryResourceRoot,
-    required super.packages,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  });
+/// 记录 host 收到几次合集清单 POST：包在真实库服务外面，主契约的 [mergeCollectionManifest] 与
+/// 后台报文体模块的 [mergeManifestBody]（BUG-5606，POST 端点走这条）各套一层计数。
+class _CountingCollectionsHostService extends DelegatingLibraryHostService {
+  _CountingCollectionsHostService(LocalLibraryHostService super.inner)
+    : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   int mergePosts = 0;
+
+  /// 交给 server 的模块表：库服务与报文体模块换成带计数的这两层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    manifestBodies: HostProvided<HostManifestBodyHost>(
+      _CountingManifestBodies(this, _local.syncState),
+    ),
+  );
 
   @override
   Future<CollectionManifest> mergeCollectionManifest(
@@ -1123,15 +1129,25 @@ class _CountingCollectionsHostService extends LocalLibraryHostService {
     mergePosts++;
     return super.mergeCollectionManifest(incoming);
   }
+}
 
-  /// POST 端点走后台报文体路径（BUG-5606）：合集 POST 在这里计数。
+class _CountingManifestBodies implements HostManifestBodyHost {
+  _CountingManifestBodies(this._owner, this._inner);
+
+  final _CountingCollectionsHostService _owner;
+  final HostManifestBodyHost _inner;
+
+  @override
+  Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
+      _inner.getManifestBody(kind);
+
   @override
   Future<HostManifestMergeResult> mergeManifestBody(
     HostManifestKind kind,
     Uint8List body, {
     String? encodingName,
   }) {
-    if (kind == HostManifestKind.collections) mergePosts++;
-    return super.mergeManifestBody(kind, body, encodingName: encodingName);
+    if (kind == HostManifestKind.collections) _owner.mergePosts++;
+    return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
   }
 }

@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-4393：派生凭据（视频流 token / 原盘会话 / 查词音频 id）挂在签发它的凭据上。
 ///
@@ -86,16 +87,16 @@ void main() {
         ..writeAsBytesSync(e.value);
     }
     peerTable = <String, String>{'device-p': peerToken};
-    server =
-        FushiSyncServer(
-            syncDataDir: p.join(temp.path, 'sync'),
-            port: 0,
-            token: sharedToken,
-            libraryService: _Library(video: video, discRoot: disc.path),
-            remoteLookupService: _AudioLookup(),
-          )
-          ..pairedPeerCredentialsProvider = (() async =>
-              Map<String, String>.of(peerTable));
+    server = partialSyncServer(
+      syncDataDir: p.join(temp.path, 'sync'),
+      port: 0,
+      token: sharedToken,
+      libraryService: _Library(video: video, discRoot: disc.path),
+      remoteLookupService: _AudioLookup(),
+
+      pairedPeerCredentialsProvider: (() async =>
+          Map<String, String>.of(peerTable)),
+    );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
   });

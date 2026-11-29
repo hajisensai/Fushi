@@ -33,14 +33,13 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -581,15 +580,14 @@ void main() {
       FushiDatabase hostDb, {
       OnlineLibraryParticipant? participant,
     }) async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: LocalLibraryHostService(
-          db: hostDb,
+        libraryService: partialLibraryHost(
+          database: () => hostDb,
           dictionaryResourceRoot: Directory(work.path),
-          packages: SyncAssetPackageService(db: hostDb),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
           onlineLibraryParticipant: participant,
@@ -614,7 +612,7 @@ void main() {
       final (_, String base) = await startServer(
         hostDb,
         participant: AppOnlineLibraryParticipant(
-          hostDb,
+          () => hostDb,
           applier: applier(hostDb),
         ),
       );
