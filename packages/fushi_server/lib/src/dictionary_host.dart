@@ -83,10 +83,7 @@ class ServerDictionaryHost {
   /// 服务端自己的词典选择（一次 DB 读的快照）。引擎装的是**全部**词典，这里的顺序与
   /// 关掉的名单只充当「请求没带词典选择」（浏览器扩展 / 旧客户端）时的默认选择；请求
   /// 带了选择时经 [DictionarySelection.forRequester] 套上去（[selectionFor]）。
-  DictionarySelection _selection = const DictionarySelection(
-    hiddenDictionaryNames: <String>{},
-    termDictionaryOrder: <String>[],
-  );
+  DictionarySelection _selection = DictionarySelection.nothingHidden;
   int _loadedCount = 0;
   bool _transformsLoaded = false;
 

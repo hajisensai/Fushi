@@ -1,18 +1,32 @@
 import 'dart:convert';
 
-class DictionaryEntry {
-  factory DictionaryEntry.fromJson(String json) =>
-      DictionaryEntry.fromMap(Map<String, dynamic>.from(jsonDecode(json)));
+import 'wire_fields.dart';
 
-  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。
-  factory DictionaryEntry.fromMap(Map<String, dynamic> map) {
+class DictionaryEntry {
+  /// [toJson] 写出的 JSON 文本。不是 JSON 对象、或字段类型不对时抛 [FormatException]
+  /// （见 [fromMap]）。
+  factory DictionaryEntry.fromJson(String json) =>
+      DictionaryEntry._fromFields(WireFields.decode(json, 'DictionaryEntry'));
+
+  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。字段缺省取默认值，
+  /// 类型不对抛 [FormatException]：与 `DictionarySearchResult.fromMap` 同一个 wire
+  /// 契约、同一种失败形态（[WireFields]）。
+  factory DictionaryEntry.fromMap(Map<String, dynamic> map) =>
+      DictionaryEntry._fromFields(WireFields(map, 'DictionaryEntry'));
+
+  factory DictionaryEntry._fromFields(WireFields f) {
+    // `extra` 存量历史里出现过非字符串的标量（老版本写入时没转串），按原样转成串读回；
+    // 数组 / 对象不是这个字段能承载的值。
+    final Object? extra = f.map['extra'];
+    if (extra is List || extra is Map)
+      throw f.mismatch('extra', 'a scalar', extra);
     return DictionaryEntry(
-      dictionaryName: map['dictionaryName'] as String? ?? '',
-      word: map['word'] as String? ?? '',
-      reading: map['reading'] as String? ?? '',
-      meaning: map['meaning'] as String? ?? '',
-      extra: (map['extra'] ?? '').toString(),
-      popularity: (map['popularity'] as num?)?.toDouble() ?? 0,
+      dictionaryName: f.string('dictionaryName'),
+      word: f.string('word'),
+      reading: f.string('reading'),
+      meaning: f.string('meaning'),
+      extra: (extra ?? '').toString(),
+      popularity: f.real('popularity'),
     );
   }
   DictionaryEntry({

@@ -58,6 +58,32 @@ void main() {
       expect(r.stats, isEmpty);
       expect(r.dictName, '');
     });
+
+    test(
+      'fromMap throws FormatException (not TypeError) on a mistyped field',
+      () {
+        for (final Map<String, dynamic> bad in <Map<String, dynamic>>[
+          <String, dynamic>{'character': 1},
+          <String, dynamic>{'strokes': 'x'},
+          <String, dynamic>{'meanings': 'a'},
+          <String, dynamic>{
+            'meanings': <Object?>[1],
+          },
+          <String, dynamic>{'stats': 'jlpt'},
+          <String, dynamic>{
+            'stats': <String, Object?>{
+              'jlpt': <int>[4],
+            },
+          },
+        ]) {
+          expect(
+            () => FushiKanjiResult.fromMap(bad),
+            throwsFormatException,
+            reason: '$bad',
+          );
+        }
+      },
+    );
   });
 
   group('DictionarySearchResult carries kanjiResults', () {

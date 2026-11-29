@@ -2645,7 +2645,7 @@ class AppModel
   /// 本机查词传 null，替对端查词传对端声明的语言。判据本身在
   /// [lookupUsesChineseScriptVariants]：语言已知看语言，未知看启用词典里有没有中文词典。
   ///
-  /// [filters]：按哪份词典过滤快照判「有没有中文词典」；null = App 当前生效的词典
+  /// [filters]：按哪份词典过滤快照判「有没有中文词典」；null = [lookupSelection]
   /// （浏览器扩展所选非激活配置传它的 `lookupFilters`，与查词用的过滤同一份）。
   ///
   /// [requestedScriptVariants]：对端请求里带的**对端用户的开关**（`zhScriptVariants`），
@@ -2657,8 +2657,6 @@ class AppModel
     DictionarySelection? filters,
     bool? requestedScriptVariants,
   }) {
-    final DictionarySelection? effectiveFilters =
-        filters ?? (_dictionaryRepoReady ? dictRepo.lookupFilters : null);
     return lookupUsesChineseScriptVariants(
       enabled:
           requestedScriptVariants ??
@@ -2668,12 +2666,8 @@ class AppModel
         requested: requested,
         prefs: prefs,
       ),
-      filters:
-          effectiveFilters ??
-          const DictionarySelection(
-            hiddenDictionaryNames: <String>{},
-            termDictionaryOrder: <String>[],
-          ),
+      // 与本机查词、弹窗投影同一份选择（仓库未就绪的判定只在 lookupSelection 里）。
+      filters: filters ?? lookupSelection,
     );
   }
 

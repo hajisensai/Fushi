@@ -1285,10 +1285,6 @@ class FushiDictsEngine {
   // UTF-16 码元数，总和 = [text].length。匹配长度缓存在原生句柄里，随词典集合重建
   // 而失效。
 
-  /// [text] 的分词长度（UTF-16 码元）。原生调用失败时返回 null。
-  List<int> tokenizeLengths(String text) =>
-      tokenize(text, withReadings: false).lengths;
-
   /// 分词 + 可选的每段读音（每段再查一次 `lookup(段, 1)` 的首条读音，未命中为空串）。
   /// 原生调用失败时抛 [StateError]。[scanLength]：null = 当前 isolate 的设置。
   FushiTokenizedText tokenize(
@@ -1303,7 +1299,7 @@ class FushiDictsEngine {
     withReadings: withReadings,
   );
 
-  /// 同步路径（[tokenizeLengths]）与后台路径共用的一次原生分词（同一份封送与闸门）。
+  /// [tokenize] 的一次原生分词：封送，再按「各段长度之和 = 原文长度」的闸门验收。
   static ({List<int> lengths, List<String> readings}) _tokenizeWith(
     FushidictsFfiBindings bindings,
     Pointer<Void> handle,

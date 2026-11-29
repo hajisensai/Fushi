@@ -86,7 +86,7 @@ void main() {
       // 同步参照只在这里算一次，随后放掉句柄：本组要覆盖写词典文件。
       syncLengths = EngineUnderTest.load(
         termPaths: <String>[dictDir],
-      ).tokenizeLengths(text);
+      ).tokenize(text, withReadings: false).lengths;
       EngineUnderTest.dispose();
     });
 
@@ -845,7 +845,10 @@ void _backgroundLookupGroup() {
         isNot(kLongHeadword.length),
       );
       expect(
-        EngineUnderTest.instance.tokenizeLengths(text).first,
+        EngineUnderTest.instance
+            .tokenize(text, withReadings: false)
+            .lengths
+            .first,
         isNot(kLongHeadword.length),
       );
       expect(
@@ -869,7 +872,10 @@ void _backgroundLookupGroup() {
         kLongHeadword.length,
       );
       expect(
-        EngineUnderTest.instance.tokenizeLengths(text).first,
+        EngineUnderTest.instance
+            .tokenize(text, withReadings: false)
+            .lengths
+            .first,
         kLongHeadword.length,
       );
       final List<({List<int> lengths, List<String> readings})>? bg =

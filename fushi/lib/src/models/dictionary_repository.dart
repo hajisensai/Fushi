@@ -1964,7 +1964,9 @@ Future<List<DecodedDictionaryHistoryResult>> decodeDictionaryHistoryResults(
           error: null,
           canonical: DictionarySearchResult.hasCanonicalEntries(map),
         ));
-      } catch (e) {
+      } on FormatException catch (e) {
+        // 坏行：结果 JSON 的任何一层形状不对都是 FormatException（同一个 wire 契约，
+        // 见 DictionarySearchResult.fromMap）。别的错是解码本身的缺陷，不当成坏行清掉。
         out.add((result: null, error: e.toString(), canonical: false));
       }
     }

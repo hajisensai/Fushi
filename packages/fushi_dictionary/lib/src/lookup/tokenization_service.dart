@@ -9,10 +9,11 @@
 // 要在同步步进里用分词结果的调用方（手柄按词步进）先 `await words(句子)`，再把**拿到
 // 的那份**切分作为值交给纯函数——没有「从缓存里再读一次、读不到就退化」的隐式协议。
 //
-// 缓存与在飞登记按句（原文）为键，跟着引擎代次（[FushiDicts.contentGeneration]：
-// 排期 / 派生登记 / 释放映射各换一代，加上引擎实例代次 `EngineSnapshot.serial`）与
-// 扫描窗口整体失效：词典集合一变，旧切分一条都不能再用，换代之前发出的在飞分词也
-// 不给换代之后的同句调用复用。
+// 缓存与在飞登记按句（原文）为键，跟着两个代次与扫描窗口整体失效：宿主侧内容代次
+// [FushiDicts.contentGeneration]（排期 / 派生登记各加一，发出之后的内容命令一定按新
+// 集合算）加上引擎快照代次 `EngineSnapshot.serial`（引擎装好新集合、或映射被释放 /
+// 引擎被销毁推新快照时换）。词典集合一变，旧切分一条都不能再用，换代之前发出的在飞
+// 分词也不给换代之后的同句调用复用。
 library;
 
 import 'dart:async';
@@ -102,7 +103,8 @@ abstract final class TokenizationService {
         ? unsegmented(text)
         : slice(text, r.lengths);
     // 回信时快照已经是这次命令用的那一代（快照事件先于回信到达）；发出之后换过代
-    // （排期 / 释放映射）的结果只交给发起方，不进缓存。
+    // （排期 / 派生登记换了内容代次，装好 / 释放换了快照代次）的结果只交给发起方，
+    // 不进缓存。
     _bind();
     if (_boundKey == issuedAt) _put(text, words);
     return words;

@@ -93,6 +93,81 @@ void main() {
     );
   });
 
+  test(
+    '词条 / 汉字条目字段级坏数据：同样是 null（FormatException 一种失败形态），就地与后台 isolate 都是',
+    () async {
+      final List<Map<String, Object?>> broken = <Map<String, Object?>>[
+        // 词条对象里字段类型不对。
+        <String, Object?>{
+          'searchTerm': '猫',
+          'entries': <Object?>[
+            <String, Object?>{'word': 5},
+          ],
+        },
+        // 词条是字符串，但不是 JSON 对象。
+        <String, Object?>{
+          'searchTerm': '猫',
+          'entries': <Object?>['5'],
+        },
+        // 词条字符串里的字段类型不对。
+        <String, Object?>{
+          'searchTerm': '猫',
+          'entries': <Object?>[
+            jsonEncode(<String, Object?>{
+              'reading': <int>[1],
+            }),
+          ],
+        },
+        // 汉字条目字段类型不对。
+        <String, Object?>{
+          'searchTerm': '猫',
+          'kanjiResults': <Object?>[
+            <String, Object?>{'strokes': 'x'},
+          ],
+        },
+        <String, Object?>{
+          'searchTerm': '猫',
+          'kanjiResults': <Object?>[
+            <String, Object?>{
+              'meanings': <Object?>[1],
+            },
+          ],
+        },
+        <String, Object?>{
+          'searchTerm': '猫',
+          'kanjiResults': <Object?>[
+            <String, Object?>{
+              'stats': <String, Object?>{
+                'jlpt': <int>[1],
+              },
+            },
+          ],
+        },
+      ];
+      for (final Map<String, Object?> resultJson in broken) {
+        final Uint8List bytes = body(<String, Object?>{
+          'type': 'dictionaryResult',
+          'result': resultJson,
+        });
+        expect(
+          await decodeRemoteDictionaryLookupReply(bytes),
+          isNull,
+          reason: '$resultJson',
+        );
+        expect(
+          await decodeRemoteDictionaryLookupReply(bytes, isolateThreshold: 0),
+          isNull,
+          reason: '后台 isolate：$resultJson',
+        );
+        expect(
+          () => DictionarySearchResult.fromMap(resultJson),
+          throwsFormatException,
+          reason: 'fromMap：$resultJson',
+        );
+      }
+    },
+  );
+
   test('DictionarySearchResult.decode：小文本同步、达到阈值走后台 isolate，结果相同', () async {
     final String json = result().toJson();
     final Object sync = DictionarySearchResult.decode(json);

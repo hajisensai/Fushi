@@ -698,5 +698,53 @@ void main() {
         expect(controller.result, isNull);
       },
     );
+
+    test('a result that does not decode is reported and clears the old one '
+        '(inline and background-isolate decode alike)', () async {
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? previous = FlutterError.onError;
+      FlutterError.onError = reported.add;
+      addTearDown(() => FlutterError.onError = previous);
+      final GameStreamCompanionController controller =
+          GameStreamCompanionController(send: (String raw) async {});
+      addTearDown(controller.dispose);
+      void good(int revision) => controller.link.receive(
+        GameStreamCompanionResult(
+          revision: revision,
+          resultJson: DictionarySearchResult(searchTerm: '猫').toJson(),
+        ).encode(),
+      );
+
+      good(1);
+      expect(controller.result?.searchTerm, '猫');
+      // Small payload: decoded inline.
+      controller.link.receive(
+        const GameStreamCompanionResult(
+          revision: 2,
+          resultJson: '{"searchTerm":"猫","entries":[{"word":5}]}',
+        ).encode(),
+      );
+      expect(controller.result, isNull);
+      expect(reported.single.exception, isA<FormatException>());
+
+      good(3);
+      expect(controller.result?.searchTerm, '猫');
+      // Past kDictionarySearchResultIsolateThreshold: decoded in a background
+      // isolate, the failure comes back asynchronously.
+      final String pad = 'x' * kDictionarySearchResultIsolateThreshold;
+      controller.link.receive(
+        GameStreamCompanionResult(
+          revision: 4,
+          resultJson:
+              '{"searchTerm":"猫","pad":"$pad","kanjiResults":[{"strokes":"x"}]}',
+        ).encode(),
+      );
+      for (int i = 0; i < 200 && reported.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(reported, hasLength(2));
+      expect(reported.last.exception, isA<FormatException>());
+      expect(controller.result, isNull);
+    });
   });
 }

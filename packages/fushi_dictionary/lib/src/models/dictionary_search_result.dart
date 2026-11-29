@@ -6,6 +6,7 @@ import '../engine/fushidicts_models.dart' show FushiKanjiResult;
 import '../lookup/dictionary_selection.dart';
 import '../lookup/lookup_document.dart';
 import 'dictionary_entry.dart';
+import 'wire_fields.dart';
 
 /// 结果 JSON / 合并的工作量达到这个规模（UTF-16 码元 / 字节）时搬去后台 isolate：大结果
 /// 在 UI isolate 上是十几到几十毫秒——本机查词本身正是为这个量级才搬出 UI isolate 的。
@@ -21,16 +22,10 @@ class DictionarySearchResult {
   /// 直接抛类型错误，整条历史读不回来。对象形式与字符串形式承载的是同一组字段，
   /// 这里两种都按同一份 [DictionaryEntry.fromMap] 还原；别的类型仍抛 [FormatException]。
   /// 读到非规范形式的调用方可以用 [hasCanonicalEntries] 判断要不要按 [toJson] 重写。
-  factory DictionarySearchResult.fromJson(String json) {
-    final Object? decoded = jsonDecode(json);
-    if (decoded is! Map) {
-      throw FormatException(
-        'DictionarySearchResult JSON is not an object: '
-        '${decoded.runtimeType}',
+  factory DictionarySearchResult.fromJson(String json) =>
+      DictionarySearchResult._fromFields(
+        WireFields.decode(json, 'DictionarySearchResult'),
       );
-    }
-    return DictionarySearchResult.fromMap(Map<String, dynamic>.from(decoded));
-  }
 
   /// 按体积分流的 [fromJson]：JSON 文本短于 [isolateThreshold]（UTF-16 码元）时就地
   /// 解、**同步**返回成品（isolate 往返比解析本身贵，也不多等一帧）；达到时在后台
@@ -56,55 +51,35 @@ class DictionarySearchResult {
   /// [fromJson] 解出顶层 JSON 对象之后的那一步（`entries` 两种形式见 [fromJson]）。
   ///
   /// 查词历史、对端回包（`/api/lookup/dictionary` 的 `result`）、伴屏结果共用这**唯一**
-  /// 的反序列化入口。顶层字段的形状不对抛 [FormatException]（对端可能是坏数据）；
+  /// 的反序列化入口。任何一层字段的形状不对（顶层、词条、汉字条目）都抛
+  /// [FormatException]（对端可能是坏数据），逐字段读取只有 [WireFields] 一个实现；
   /// 老 host 不发的字段（`truncated` / `headwordCount` / `kanjiResults`，BUG-1570）取
   /// 默认值。
-  factory DictionarySearchResult.fromMap(Map<String, dynamic> map) {
-    final Object? searchTerm = map['searchTerm'];
-    if (searchTerm is! String) {
-      throw FormatException(
-        'DictionarySearchResult.searchTerm is not a string: '
-        '${searchTerm.runtimeType}',
+  factory DictionarySearchResult.fromMap(Map<String, dynamic> map) =>
+      DictionarySearchResult._fromFields(
+        WireFields(map, 'DictionarySearchResult'),
       );
+
+  factory DictionarySearchResult._fromFields(WireFields f) {
+    final Object? searchTerm = f.map['searchTerm'];
+    if (searchTerm is! String) {
+      throw f.mismatch('searchTerm', 'a string', searchTerm);
     }
     return DictionarySearchResult(
       searchTerm: searchTerm,
-      bestLength: _intField(map, 'bestLength'),
-      truncated: map['truncated'] == true,
-      headwordCount: _intField(map, 'headwordCount'),
-      scrollPosition: _intField(map, 'scrollPosition'),
+      bestLength: f.integer('bestLength'),
+      truncated: f.map['truncated'] == true,
+      headwordCount: f.integer('headwordCount'),
+      scrollPosition: f.integer('scrollPosition'),
       entries: <DictionaryEntry>[
-        for (final Object? e in _listField(map, 'entries'))
-          _entryFromJsonValue(e),
+        for (final Object? e in f.list('entries')) _entryFromJsonValue(e),
       ],
       kanjiResults: <FushiKanjiResult>[
-        for (final Object? e in _listField(map, 'kanjiResults'))
-          if (e is Map)
-            FushiKanjiResult.fromMap(Map<String, dynamic>.from(e))
-          else
-            throw FormatException(
-              'DictionarySearchResult kanji result is not an object: '
-              '${e.runtimeType}',
-            ),
+        for (final Object? e in f.list('kanjiResults'))
+          FushiKanjiResult.fromMap(
+            WireFields.of(e, 'DictionarySearchResult kanji result').map,
+          ),
       ],
-    );
-  }
-
-  static int _intField(Map<String, dynamic> map, String key) {
-    final Object? value = map[key];
-    if (value == null) return 0;
-    if (value is num) return value.toInt();
-    throw FormatException(
-      'DictionarySearchResult.$key is not a number: ${value.runtimeType}',
-    );
-  }
-
-  static List<Object?> _listField(Map<String, dynamic> map, String key) {
-    final Object? value = map[key];
-    if (value == null) return const <Object?>[];
-    if (value is List) return value;
-    throw FormatException(
-      'DictionarySearchResult.$key is not a list: ${value.runtimeType}',
     );
   }
 
@@ -119,7 +94,9 @@ class DictionarySearchResult {
   static DictionaryEntry _entryFromJsonValue(Object? value) {
     if (value is String) return DictionaryEntry.fromJson(value);
     if (value is Map) {
-      return DictionaryEntry.fromMap(Map<String, dynamic>.from(value));
+      return DictionaryEntry.fromMap(
+        WireFields.of(value, 'DictionarySearchResult entry').map,
+      );
     }
     throw FormatException(
       'DictionarySearchResult entry is neither a JSON string nor an object: '
