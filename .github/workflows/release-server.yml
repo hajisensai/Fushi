@@ -655,19 +655,16 @@ jobs:
       # 词典引擎 fushidicts_ffi.dll：同 linux job，服务端查词按 bin/../lib/ 定位、变形表按
       # bin/../share/fushi/transforms 定位。此前 Windows 包漏了这一步，互联查词在 Windows
       # 服务端上不可用（启动日志「fushidicts 原生库加载失败 … error code: 126」）。
-      # 编法同 native-fushidicts-gate.yml 的 ctest-msvc：VS 生成器（不用先 source vcvars），
-      # 构建目录放 RUNNER_TEMP 短路径（深路径撞 CMAKE_OBJECT_PATH_MAX）。运行库同 torrent
-      # DLL / app：动态 MSVC 运行库（VC++ 运行库）。失败即 job 失败，不发缺查词能力的包。
+      # 编法只有一份：native/fushidicts/build_windows_dll.ps1（登记表 build.windows，主机测试库
+      # 也是它编的）——VS 生成器（不用先 source vcvars），构建目录放 RUNNER_TEMP 短路径（深路径撞
+      # CMAKE_OBJECT_PATH_MAX），编完自己真加载一次。运行库同 torrent DLL / app：动态 MSVC 运行库
+      # （VC++ 运行库）。失败即 job 失败，不发缺查词能力的包。
       - name: Build and bundle fushidicts (Windows x64)
         shell: pwsh
         run: |
-          $build = "$env:RUNNER_TEMP\fushidicts"
-          cmake -S native/fushidicts -B $build -G "Visual Studio 17 2022" -A x64
-          if ($LASTEXITCODE -ne 0) { throw "fushidicts cmake configure failed ($LASTEXITCODE)" }
-          cmake --build $build --config Release --target fushidicts_ffi
-          if ($LASTEXITCODE -ne 0) { throw "fushidicts cmake build failed ($LASTEXITCODE)" }
+          & native/fushidicts/build_windows_dll.ps1
           $lib = "build/fushi_server_win/bundle/lib/fushidicts_ffi.dll"
-          Copy-Item "$build/Release/fushidicts_ffi.dll" $lib -Force
+          Copy-Item native/fushidicts/prebuilt/windows-x64/fushidicts_ffi.dll $lib -Force
           $env:DICTS_LIB = (Resolve-Path $lib).Path
           @'
           import ctypes

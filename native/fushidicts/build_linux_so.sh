@@ -2,6 +2,9 @@
 # Linux x64 版词典引擎 libfushidicts_ffi.so：无头服务端 fushi_server 随包（bundle/lib/），
 # 服务端按 `<exe>/../lib/libfushidicts_ffi.so` 定位（packages/fushi_server/lib/src/
 # dictionary_host.dart 的 resolveFushiDictsLibraryPath → native_libs.dart）。
+# 同一份产物也是 Linux 上的主机测试库（native/crates.json：host_test_lib；tool/bootstrap.sh、
+# dist worker 的 worker_prepare.sh、.github/actions/host-test-libs 按登记表调用本脚本），
+# `flutter test` / `dart test` 的测试宿主从 prebuilt/linux-x64/ 加载它。
 #
 # 与 native/fushi_torrent/build_linux_so.sh 同一决策：产物只动态依赖 glibc。
 #   * -static-libstdc++ -static-libgcc：fushidicts 要 C++23（std::expected / glaze），
@@ -9,8 +12,10 @@
 #     GLIBCXX 版本要求抬到构建机的水平。
 #   * -Wl,--exclude-libs,ALL：静态链进来的 fushidicts / zstd / libdeflate / utf8proc /
 #     libstdc++ 符号不导出，只留 fushidicts_ffi.cpp 里 FUSHI_EXPORT 的 C ABI。
-# 编译器取环境变量 CC / CXX（CI 用 gcc-14 / g++-14）；CMakeLists 的 configure 期会先
-# 探一次 std::expected，工具链不够新时直接报错指向编译器。
+# 编译器取环境变量 CC / CXX；都没设而机器上有 gcc-14 / g++-14 时用它们（fushidicts 要
+# C++23 标准库，Ubuntu 24.04 默认的 g++ 13 编不了，而按登记表备库的调用方不逐库设编译器），
+# 否则交给 cmake 的默认。CMakeLists 的 configure 期会先探一次 std::expected，工具链不够新时
+# 直接报错指向编译器。
 #
 # 用法: build_linux_so.sh [build-dir]
 #   产物: prebuilt/linux-x64/libfushidicts_ffi.so（strip 后）
@@ -24,6 +29,16 @@ if [[ -n "${RUNNER_TEMP:-}" ]]; then
   default_build_dir="$RUNNER_TEMP/fushidicts-linux-x64"
 fi
 build_dir="${1:-$default_build_dir}"
+
+if [[ -z "${CC:-}" && -z "${CXX:-}" ]] && command -v gcc-14 >/dev/null 2>&1 && command -v g++-14 >/dev/null 2>&1; then
+  export CC=gcc-14 CXX=g++-14
+fi
+for tool in cmake ninja; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "error: $tool not found. native/fushidicts (C++) is a required native dependency; install cmake, ninja-build and g++ >= 14 and re-run." >&2
+    exit 1
+  }
+done
 
 echo "==> compiler: ${CXX:-<cmake default>}"
 "${CXX:-c++}" --version | head -n 1

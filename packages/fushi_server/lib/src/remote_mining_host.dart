@@ -112,9 +112,7 @@ class ServerRemoteMiningService
     isDuplicateExpression: landing.available
         ? (String expression) => landingIsDuplicate(landing, expression)
         : null,
-    writeDictionaryMedia: dictionaries != null && dictionaries.available
-        ? dictionaries.writeDictionaryMediaCache
-        : null,
+    writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
     srs: srs,
     srsConfig: srsConfig,
     ankiSettings: () => landing.settings,
@@ -131,9 +129,7 @@ class ServerRemoteMiningService
     mineCard: landing.mineCard,
     isDuplicateExpression: (String expression) =>
         landingIsDuplicate(landing, expression),
-    writeDictionaryMedia: dictionaries != null && dictionaries.available
-        ? dictionaries.writeDictionaryMediaCache
-        : null,
+    writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
   );
 
   final ServerMineCard? _mineCard;

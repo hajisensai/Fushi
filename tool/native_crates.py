@@ -5,7 +5,7 @@ Every script that needs "which native libraries exist / which ones a platform ne
 an artifact was built from" calls this file instead of keeping its own list:
 
   tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean
-  tool/bootstrap.sh                    list --host-local <platform>
+  tool/bootstrap.sh                    list --host-local <platform> (release build: --host-build)
   .github/actions/host-test-libs       host-test-libs / host-test-checks / host-test-env, build-env (CI test jobs)
   .github/actions/android-native-libs  list --android-local
   fushi/tool/dist_test/worker_*.sh     list ..., key
@@ -17,11 +17,16 @@ an artifact was built from" calls this file instead of keeping its own list:
 
 Commands (cwd anywhere inside the repo):
 
-  list [--host-test] [--host-local P] [--android-local] [--ios-umbrella] [--server] [--language L]
-       [--platform P [--bundled-by B] [--required R]]
-      crate names, one per line, registry order. --host-local P: what a desktop host must have
-      before `flutter test` / `flutter build P` (bootstrap, dist worker); --android-local: what an
-      Android build must have. Both are derived from `required` (see REQUIRED_MODES).
+  list [--host-test] [--host-build P] [--host-local P] [--android-local] [--ios-umbrella] [--server]
+       [--language L] [--platform P [--bundled-by B] [--required R]]
+      crate names, one per line, registry order. --host-build P: the prebuilt libraries
+      `flutter build P` packages and cannot do without -- all a RELEASE build prepares.
+      --host-local P: those plus every `host_test_lib` (what a dev / test host must have before
+      `flutter test` / `flutter build P`: bootstrap, native_libs.ps1, dist worker). A host test
+      library the app build compiles from source itself (fushidicts) is in the second list only:
+      its prebuilt is loaded by test hosts and never packaged. --android-local: what an Android
+      build must have. All derived from `required` / `bundled_by` (see REQUIRED_MODES,
+      HOST_PREBUILT_OWNER).
   artifacts <platform> [--server]
       `<name>\\t<artifact>\\t<language>` for every library that has an artifact on <platform>
       (--server: only the ones the headless fushi_server bundle ships).
@@ -108,6 +113,13 @@ DEFAULT_ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 # the build file that compiles the library from source inside the gradle build (externalNativeBuild):
 # there is nothing to prepare, and gradle verifies the result in the merged native libs instead.
 ANDROID_PREBUILT_OWNER = "fushi/android/app/build.gradle"
+# platforms.<desktop host>.bundled_by of a library whose PREBUILT (native/<crate>/prebuilt/<dir>/, the
+# output of build.<platform>) the app build packages: native/fushi_native_libs.cmake on Windows / Linux,
+# fushi/macos/bundle_native_libs.sh on macOS. Any other owner names the build file that produces the
+# packaged library itself (CMake add_subdirectory, an Xcode phase compiling from source, the installer):
+# the prebuilt of such a library, when it has one, exists for test hosts only (`host_test_lib`) and a
+# release build has no use for it. This is what separates `list --host-build` from `list --host-local`.
+HOST_PREBUILT_OWNER = "app"
 # Desktop hosts a `host_test_lib` crate is built for (flutter test / flutter run load it there).
 HOST_PLATFORMS = ("windows", "linux", "macos")
 # native/<crate>/prebuilt/<dir>/ of a desktop host: where the build_* scripts put the library and where
@@ -124,6 +136,7 @@ CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
         "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+        "env_prefix",
     }
 )
 PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
@@ -163,6 +176,9 @@ class Crate:
     toolchain_file: Optional[str]
     build: Dict[str, str]
     platforms: Dict[str, PlatformEntry] = field(default_factory=dict)
+    # Registry `env_prefix`: only for a library whose variables predate the registry and are read
+    # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
+    env_prefix_override: Optional[str] = None
 
     @property
     def dir(self) -> str:
@@ -172,8 +188,9 @@ class Crate:
     def env_prefix(self) -> str:
         """Prefix of the environment variables this crate's scripts / Dart loader read:
         `<prefix>_FEATURES`, `<prefix>_ID_AUDIT_VARIANT` (build_* scripts), `<prefix>_LIB` and
-        `<prefix>_ID_AUDIT` (Dart loader / tests)."""
-        return self.name.upper()
+        `<prefix>_ID_AUDIT` (Dart loader / tests). The crate name in upper case unless the registry
+        entry names another one (`env_prefix`)."""
+        return self.env_prefix_override or self.name.upper()
 
 
 def repo_root() -> Path:
@@ -230,6 +247,13 @@ def load(root: Optional[Path] = None) -> List[Crate]:
             raise RegistryError(f"{name}: unknown key(s) {unknown}")
         if raw.get("language") not in LANGUAGES:
             raise RegistryError(f"{name}.language must be one of {LANGUAGES}")
+        env_prefix = raw.get("env_prefix")
+        if env_prefix is not None and not (
+            isinstance(env_prefix, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*[A-Z0-9]", env_prefix)
+        ):
+            raise RegistryError(f"{name}.env_prefix must be an upper-case variable prefix, got {env_prefix!r}")
+        if env_prefix == name.upper():
+            raise RegistryError(f"{name}.env_prefix repeats the default (the crate name in upper case); drop it")
         platforms = {}
         for platform, entry in raw.get("platforms", {}).items():
             if platform not in PLATFORMS:
@@ -256,6 +280,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 toolchain_file=raw.get("toolchain_file"),
                 build=dict(raw.get("build", {})),
                 platforms=platforms,
+                env_prefix_override=env_prefix,
             )
         )
     return crates
@@ -404,9 +429,19 @@ def required_everywhere(crate: Crate, platform: str) -> bool:
     return entry is not None and entry.required == "always"
 
 
+def packaged_prebuilt(c: Crate, platform: str) -> bool:
+    """Whether `flutter build <platform>` packages the crate's prebuilt library and fails without it."""
+    return (
+        c.language == "rust"
+        and required_everywhere(c, platform)
+        and c.platforms[platform].bundled_by == HOST_PREBUILT_OWNER
+    )
+
+
 def select(
     crates: Sequence[Crate],
     host_test: bool = False,
+    host_build: Optional[str] = None,
     host_local: Optional[str] = None,
     android_local: bool = False,
     ios_umbrella: bool = False,
@@ -420,18 +455,15 @@ def select(
     for c in crates:
         if host_test and not c.host_test_lib:
             continue
-        # What the local tooling prepares on a desktop host (bootstrap.sh, native_libs.ps1, dist worker):
-        # the libraries `flutter test` loads plus the Rust libraries `flutter build <host>` cannot do
-        # without -- the latter derived from `required`, so a crate that becomes `always` is prepared
-        # without touching any script.
-        if host_local is not None and not (
-            c.host_test_lib
-            or (
-                c.language == "rust"
-                and required_everywhere(c, host_local)
-                and c.platforms[host_local].bundled_by == "app"
-            )
-        ):
+        # The prebuilt libraries `flutter build <host>` packages and cannot do without -- derived from
+        # `required` / `bundled_by`, so a crate that becomes `always` is prepared without touching any
+        # script. This is all a release build prepares (bootstrap.sh with FUSHI_RELEASE_NATIVE=1).
+        if host_build is not None and not packaged_prebuilt(c, host_build):
+            continue
+        # What the local tooling prepares on a dev / test host (bootstrap.sh, native_libs.ps1, dist
+        # worker): the above plus the libraries `flutter test` loads. The two differ by the host test
+        # libraries whose packaged copy the app build compiles from source (see HOST_PREBUILT_OWNER).
+        if host_local is not None and not (c.host_test_lib or packaged_prebuilt(c, host_local)):
             continue
         # Android .so the local tooling prepares (native_libs.ps1 -Android, dist worker, the CI
         # android-native-libs action): every library gradle refuses to package without, in whichever
@@ -521,7 +553,7 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
             if linux is None or not linux.artifact or "linux" not in c.build:
                 problems.append(f"{c.name}: server=true needs platforms.linux.artifact and build.linux (the server bundle ships it)")
         for platform, entry in c.platforms.items():
-            if entry.bundled_by == "app":
+            if entry.bundled_by == HOST_PREBUILT_OWNER:
                 if not entry.artifact:
                     problems.append(f"{c.name}.platforms.{platform}: bundled_by=app needs an artifact")
                 if platform not in c.build:
@@ -544,6 +576,11 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         problems.append(f"NO_ABI_HANDSHAKE names {stale}, which is not registered")
     problems.extend(check_wiring(root, crates))
     return problems
+
+
+def _dart_code(path: Path) -> str:
+    """A Dart file without its comment-only lines (a name that survives only in a comment is not loaded)."""
+    return "\n".join(line for line in _read(path).splitlines() if not line.lstrip().startswith("//"))
 
 
 def _read(path: Path) -> str:
@@ -605,6 +642,22 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         audit = f"{c.env_prefix}_ID_AUDIT"
         if c.id_audit and pkg.is_dir() and not any(re.search(rf"\b{audit}\b", _read(f)) for f in pkg.rglob("*.dart")):
             problems.append(f"{c.name}.id_audit: {c.dart_package}/lib never reads {audit} (`host-test-env` exports it)")
+    if c.dart_package:
+        # The library file names are written once, here in the registry (platforms.<p>.artifact): build
+        # scripts, CMake, packaging and the CI payload checks all take them from it. A Dart loader cannot
+        # read the registry at run time, so it repeats the name as a literal -- and that literal must be
+        # the registry's, or a rename on either side ships a package whose loader asks for a file that is
+        # not there (hoshidicts_ffi.dll -> fushidicts_ffi.dll was exactly that).
+        pkg = root / c.dart_package / "lib"
+        if pkg.is_dir():
+            code = "\n".join(_dart_code(f) for f in sorted(pkg.rglob("*.dart")))
+            for platform in sorted(c.platforms):
+                artifact = c.platforms[platform].artifact
+                if artifact and f"'{artifact}'" not in code and f'"{artifact}"' not in code:
+                    problems.append(
+                        f"{c.name}.platforms.{platform}.artifact: {c.dart_package}/lib never names '{artifact}' "
+                        "(the Dart loader must open the library under the registry's file name)"
+                    )
     if c.language == "rust" and c.dart_package:
         verify = root / c.dir / "verify_abi.sh"
         if not verify.is_file():
@@ -670,7 +723,7 @@ def _mask_comments(rel: str, text: str) -> str:
 def _crate_tokens(crate: Crate) -> List[str]:
     """Spellings under which hand-written wiring names a library: the crate name, its dashed form
     (action names), its upper-case form (environment variables) and its artifact stems."""
-    tokens = {crate.name, crate.name.replace("_", "-"), crate.name.upper()}
+    tokens = {crate.name, crate.name.replace("_", "-"), crate.name.upper(), crate.env_prefix}
     for entry in crate.platforms.values():
         if entry.artifact and " " not in entry.artifact:
             tokens.add(entry.artifact.rsplit(".", 1)[0])
@@ -795,15 +848,19 @@ def main(argv: Sequence[str]) -> int:
     crates = load(root)
     if cmd == "list":
         opts = {"host_test": False, "android_local": False, "ios_umbrella": False, "server": False}
-        platform = bundled = required = language = host_local = None
+        platform = bundled = required = language = host_build = host_local = None
         while args:
             a = args.pop(0)
             if a == "--host-test":
                 opts["host_test"] = True
-            elif a == "--host-local":
-                host_local = args.pop(0) if args else None
-                if host_local not in HOST_PLATFORMS:
-                    raise RegistryError(f"list --host-local needs one of {HOST_PLATFORMS}, got {host_local!r}")
+            elif a in ("--host-build", "--host-local"):
+                host = args.pop(0) if args else None
+                if host not in HOST_PLATFORMS:
+                    raise RegistryError(f"list {a} needs one of {HOST_PLATFORMS}, got {host!r}")
+                if a == "--host-build":
+                    host_build = host
+                else:
+                    host_local = host
             elif a == "--android-local":
                 opts["android_local"] = True
             elif a == "--ios-umbrella":
@@ -821,7 +878,14 @@ def main(argv: Sequence[str]) -> int:
             else:
                 raise RegistryError(f"list: unknown option {a}")
         for c in select(
-            crates, platform=platform, bundled_by=bundled, required=required, language=language, host_local=host_local, **opts
+            crates,
+            platform=platform,
+            bundled_by=bundled,
+            required=required,
+            language=language,
+            host_build=host_build,
+            host_local=host_local,
+            **opts,
         ):
             print(c.name)
         return 0
@@ -915,7 +979,7 @@ def main(argv: Sequence[str]) -> int:
     if cmd == "bundle":
         if len(args) != 1:
             raise RegistryError("usage: bundle <platform>")
-        for c in select(crates, platform=args[0], bundled_by="app"):
+        for c in select(crates, platform=args[0], bundled_by=HOST_PREBUILT_OWNER):
             entry = c.platforms[args[0]]
             print(f"{c.name}\t{entry.artifact}\t{entry.required}\t{c.build[args[0]]}")
         return 0

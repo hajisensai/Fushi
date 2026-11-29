@@ -174,7 +174,9 @@ void main() {
       );
       final Map<String, Object?> engine =
           s.json['engine']! as Map<String, Object?>;
-      expect(engine['available'], isFalse);
+      // 「词典是否可用」不再是状态：引擎加载不了服务端根本起不来。
+      expect(engine.containsKey('available'), isFalse);
+      expect(engine.containsKey('reason'), isFalse);
       expect(engine['transformsLoaded'], isFalse);
 
       final r3 = await call('PUT', 'dictionaries', body: 'JMdict');
@@ -364,7 +366,7 @@ void main() {
     });
 
     /// [start]：真起 host（互联端口 0、无 TLS），引擎用 [dictionaryHost]——验「导入后
-    /// 引擎即看到」与「引擎不可用 503」。默认不起，`ctx.host.dictionaries` 为 null。
+    /// 引擎即看到」。默认不起，`ctx.host.dictionaries` 为 null（引擎随互联主机起停）。
     Future<({AdminApi api, ServerPaths paths})> build({
       int? uploadQuotaBytes,
       DictArchiveImporter? importer,
@@ -478,7 +480,7 @@ void main() {
         'dictionaries',
       );
       expect(status, 200, reason: '$json');
-      expect((json['engine'] as Map)['available'], isFalse);
+      expect((json['engine'] as Map).containsKey('available'), isFalse);
       final List<Map<String, dynamic>> list = <Map<String, dynamic>>[
         for (final Object? e in json['dictionaries'] as List)
           Map<String, dynamic>.from(e! as Map),
@@ -1170,17 +1172,8 @@ void main() {
       expect(await db.getAllDictionaryMetadata(), isEmpty);
     });
 
-    test('引擎不可用（原生库加载失败）：原始包 409，.fushidict 照收', () async {
-      final (:AdminApi api, :ServerPaths paths) = await build(
-        start: true,
-        dictionaryHost: ServerDictionaryHost(
-          db: db,
-          dictionaryResourceRoot: ServerPaths(
-            p.join(tmp.path, 'data'),
-          ).dictionaryResources,
-          libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
-        ),
-      );
+    test('互联主机没在运行（引擎随它起停）：原始包 409，.fushidict 照收', () async {
+      final (:AdminApi api, :ServerPaths paths) = await build();
       final ({int status, Map<String, dynamic> json}) raw = await upload(
         api,
         yomitanZip('NoEngine'),
@@ -1251,8 +1244,6 @@ void main() {
     });
 
     // ── 真原生库：导入完引擎立即能查到（不用重启 / 手动重载） ──────────────
-    final String? libPath = resolveFushiDictsLibraryPath();
-    final bool haveLib = libPath != null && File(libPath).existsSync();
     test('真原生库：上传 Yomitan zip → 引擎即时装载、能查到；同名重导覆盖已映射的目录', () async {
       final (:AdminApi api, :ServerPaths paths) = await build(
         start: true,
@@ -1261,15 +1252,12 @@ void main() {
           dictionaryResourceRoot: ServerPaths(
             p.join(tmp.path, 'data'),
           ).dictionaryResources,
-          libraryPath: libPath,
           transformsDir: Directory(
             p.join('..', '..', 'fushi', 'assets', 'transforms'),
           ),
         ),
       );
-      addTearDown(() => FushiDicts.nativeLibraryPath = null);
       final ServerDictionaryHost engine = api.ctx.host.dictionaries!;
-      expect(engine.available, isTrue, reason: engine.unavailableReason);
       expect(engine.loadedCount, 0);
 
       final ({int status, Map<String, dynamic> json}) r = await upload(
@@ -1307,6 +1295,6 @@ void main() {
         isNotNull,
       );
       expectStagingClean(paths);
-    }, skip: haveLib ? false : '没有 libfushidicts_ffi（设 $kFushiDictsLibEnv）');
+    });
   });
 }

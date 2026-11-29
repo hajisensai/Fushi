@@ -82,7 +82,13 @@ void main() {
     );
     expect(
       hostTest.map((_Crate c) => c.name),
-      containsAll(<String>['fushi_compute', 'fushi_fsrs', 'fushi_music']),
+      containsAll(<String>[
+        'fushi_compute',
+        'fushi_fsrs',
+        'fushi_music',
+        // C++ 的词典引擎同样没有第二份 Dart 实现：与 Rust 库走同一条备库路径，不另起一套。
+        'fushidicts',
+      ]),
     );
     expect(
       serverLibs.map((_Crate c) => c.name),
@@ -655,6 +661,21 @@ void main() {
     test('tool/bootstrap.sh', () {
       final String sh = maskHashComments(read('tool/bootstrap.sh'));
       expect(sh, contains(r'native_crates.py list --host-local "$platform"'));
+      // 出发布包只编进包的 prebuilt（--host-build），不编只当测试库用的那份（fushidicts 进包的
+      // 由 app 的 CMake / Xcode 阶段从源码编）：两份清单各在 FUSHI_RELEASE_NATIVE 的一支里。
+      final int release = sh.indexOf(
+        r'if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then'
+        '\n'
+        r'''  native_crates="$("$py" tool/native_crates.py list --host-build "$platform"''',
+      );
+      expect(release, greaterThanOrEqualTo(0), reason: '发布模式必须取 --host-build');
+      final int devBranch = sh.indexOf('\nelse\n', release);
+      expect(devBranch, greaterThan(release));
+      expect(
+        sh.substring(devBranch, sh.indexOf('\nfi\n', devBranch)),
+        contains(r'native_crates.py list --host-local "$platform"'),
+        reason: '开发 / 测试主机取 --host-local（随包库 + 主机测试库）',
+      );
       final int cargo = sh.indexOf(
         'if ! command -v cargo >/dev/null 2>&1; then',
       );
@@ -708,8 +729,35 @@ void main() {
         expect(listed, contains('fushi_p2p'), reason: platform);
       }
     });
+    test('出发布包要备的库 = app 直接打包 prebuilt 的必需库，不含只给测试宿主用的 prebuilt', () {
+      for (final String platform in <String>['windows', 'linux', 'macos']) {
+        final List<String> listed = nativeCrates(repo, <String>[
+          'list',
+          '--host-build',
+          platform,
+        ]);
+        expect(listed, <String>[
+          for (final _Crate c in onPlatform(platform, bundledBy: 'app'))
+            if (c.language == 'rust' &&
+                c.platform(platform)!.required == 'always')
+              c.name,
+        ], reason: platform);
+        // 词典引擎进包的那份由 app 的 CMake / Xcode 阶段从源码编：发布构建不再另编一份 prebuilt。
+        expect(listed, isNot(contains('fushidicts')), reason: platform);
+        expect(
+          nativeCrates(repo, <String>['list', '--host-local', platform]),
+          contains('fushidicts'),
+          reason: '$platform：测试宿主要加载它',
+        );
+      }
+    });
     test('Linux 出包脚本经 bootstrap.sh 备库，不另点名 Rust 库去编', () {
       final String sh = maskHashComments(read('tool/linux/build_bundle.sh'));
+      expect(
+        sh,
+        contains('FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh'),
+        reason: '出包走 bootstrap.sh 的发布模式（只编进包的 prebuilt、不带测试 feature）',
+      );
       final int bootstrap = sh.indexOf('bash tool/bootstrap.sh');
       final int build = sh.indexOf('flutter build linux --release');
       expect(bootstrap, greaterThanOrEqualTo(0));
@@ -1043,7 +1091,7 @@ void main() {
         m.group(1)!: m.group(2)!,
     };
     bool pointsAt(String job, _Crate c) =>
-        RegExp('\\b${c.name.toUpperCase()}_LIB\\b').hasMatch(job);
+        RegExp('\\b${c.envPrefix}_LIB\\b').hasMatch(job);
 
     final Set<String> seen = <String>{};
     for (final MapEntry<String, String> wf in workflows.entries) {
@@ -1197,7 +1245,7 @@ void main() {
         <String>[
           for (final _Crate c in crates)
             if (RegExp(
-              '(?<![A-Za-z0-9_])(?:${c.name}|${c.dashed}|${c.name.toUpperCase()})(?![A-Za-z0-9_])',
+              '(?<![A-Za-z0-9_])(?:${c.name}|${c.dashed}|${c.name.toUpperCase()}|${c.envPrefix})(?![A-Za-z0-9_])',
             ).hasMatch(action))
               c.name,
         ],
@@ -1321,7 +1369,7 @@ void main() {
             names.where((String n) => n.endsWith('_LIB')).toSet(),
             <String>{
               for (final _Crate c in hostTest)
-                if (!server || c.server) '${c.name.toUpperCase()}_LIB',
+                if (!server || c.server) '${c.envPrefix}_LIB',
             },
             reason: '$platform server=$server',
           );
@@ -1448,6 +1496,9 @@ final class _Crate {
       dartPackage = raw['dart_package'] as String?,
       abiSymbol = raw['abi_symbol'] as String?,
       hostTestLib = raw['host_test_lib'] == true,
+      envPrefix =
+          raw['env_prefix'] as String? ??
+          (raw['name']! as String).toUpperCase(),
       server = raw['server'] == true,
       externalSources = <String>[
         for (final Object? s
@@ -1473,6 +1524,10 @@ final class _Crate {
   final String? dartPackage;
   final String? abiSymbol;
   final bool hostTestLib;
+
+  /// `<envPrefix>_LIB` 等环境变量的前缀：crate 名大写，登记表写了 `env_prefix` 的用它
+  /// （`tool/native_crates.py` 的 `Crate.env_prefix`）。
+  final String envPrefix;
   final bool server;
   final List<String> externalSources;
 

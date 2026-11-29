@@ -102,7 +102,8 @@ else
   python tool/vendored_binaries.py fetch
 fi
 
-# Rust hard dependencies of this host: what `flutter test` loads and what
+# Native hard dependencies of this host: what `flutter test` loads (the Rust
+# crates and the C++ dictionary engine fushidicts, registry host_test_lib) and what
 # `flutter build <host>` refuses to build without (native/crates.json via
 # tool/native_crates.py `list --host-local` -- the same list and the same source
 # key as tool/native_libs.ps1 / tool/bootstrap.sh), keyed by the crate's source

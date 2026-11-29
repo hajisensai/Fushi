@@ -1804,19 +1804,12 @@ void ownTypeBuilt(SendPort port) {
 /// 登记在案的 finding：身份（规则|文件|内容，见 [_Finding.identity]）→ 理由。只减不增——每条登记必须
 /// 恰好对上一个现存的处理块，总数不超过 [_registeredCeiling]（见上面「登记只减不增」）。
 ///
-/// 一条是还没收掉的遗留。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处里，SRS 排程内核与
-/// fushi_aacs 加载点已收掉，只剩一处：
+/// 表里没有遗留。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处（SRS 排程内核、fushi_aacs
+/// 加载点、服务端词典宿主）都已收掉：fushidicts 成了主机测试库（登记表 `host_test_lib`）之后，
+/// `ServerDictionaryHost.start` 加载失败直接抛（`ServerDictionaryEngineLoadError`），`available` /
+/// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
-/// - **服务端词典宿主**：`ServerDictionaryHost.start` 接住 fushidicts 加载失败后 `available=false`
-///   照常起服务。收掉它的前提是跑服务端测试的每台主机都有 fushidicts 动态库——它是 C++ 库，登记表里
-///   没有 `host_test_lib`，Windows 上只随 app 的 CMake 编、没有独立构建脚本，host-test-libs /
-///   bootstrap / dist worker 都不备它（`packages/fushi_dictionary/test` 里按 `FUSHI_DICTS_LIB` 整组
-///   skip 的那批测试是同一个缺口）。先把它做成主机测试库，再删 `available` / `unavailableReason` 与
-///   admin / WebUI 的词典可用性契约；在那之前改成「加载失败即抛」只会让没有这份库的主机上整套服务端
-///   测试全红。**这一条由叠在本分支上的 `arch/fushidicts-host-test-lib` 清空**（那条流把 fushidicts
-///   做成主机测试库并删掉上述契约，同时删掉这张表里的这一行）；这里不再加别的条目。
-///
-/// 其余三条不是遗留，是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// 前三条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
 /// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
 /// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
 /// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
@@ -1827,9 +1820,6 @@ void ownTypeBuilt(SendPort port) {
 /// 走另一条路——但「认出来、存成一个标志」在句法上与分流同形，规则 5 不为它开字样豁免，按身份登记：
 /// 同一个文件里再多一处同样的类型测试就对不上。
 const Map<String, String> _registered = <String, String>{
-  '4|packages/fushi_server/lib/src/dictionary_host.dart|catch 罩住 FushiDicts.initializeTyped':
-      '遗留（拍板项 design-arch-b1-native-no-fallback-rest）：ServerDictionaryHost.start 把 fushidicts '
-      '加载失败收成 available=false，由 arch/fushidicts-host-test-lib 清掉',
   '4|fushi/lib/src/models/app_model.dart|catch 罩住 FushiDicts.loadPendingAsync':
       '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
       '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
@@ -1838,9 +1828,10 @@ const Map<String, String> _registered = <String, String>{
       '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
       '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
       '继续抛会跳过遮罩，留下一个关了库却还在跑的界面',
-  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|catch 罩住 FushiDicts.probeDictContent':
-      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败 = 命令失败：'
-      'stderr 写明缺哪个库、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
+  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|on ArgumentError 罩住 FushiDicts.probeDictContent':
+      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（开库 / 绑符号抛的 '
+      'ArgumentError）= 命令失败：stderr 写与服务端启动同一条 ServerDictionaryEngineLoadError（点名库与'
+      '修法）、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
   '5|packages/fushi_rwkv/lib/src/rwkv_sched.dart|is FushiRwkvUnavailableError':
       '错误信封：排程 worker isolate 的 _Failure.of 把异常拆成（是否加载失败, 文案）发回主 isolate，'
       '_Failure.rebuild 按那一位重建 FushiRwkvUnavailableError 再抛给调用方；加载失败照样到达调用方，'
@@ -1851,7 +1842,7 @@ const Map<String, String> _registered = <String, String>{
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 6;
+const int _registeredCeiling = 5;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);

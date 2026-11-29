@@ -12,8 +12,9 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 /// 一次 FFI 处理一整批句子，返回原生线格式。原生语义（词典形 / UTF-16 / 拉丁词跳过）由
 /// ctest `corpus_terms_ffi_test` 钉；这一组补上 Dart 封送与借用这段。
 ///
-/// 需要构建好的 fushidicts_ffi 动态库：设 `FUSHI_DICTS_LIB=<绝对路径>`（与
-/// background_tokenize_native_test 同一个变量），没有时整组 skip 并说明原因。
+/// fushidicts_ffi 动态库是硬依赖（native/crates.json：host_test_lib），缺库这一组直接失败、不 skip：
+/// 加载器按 `FUSHI_DICTS_LIB` → 本仓 `native/fushidicts/prebuilt/<平台>/` 的顺序找
+/// （`tool/native_libs.ps1` / `tool/bootstrap.sh` / dist worker / CI 的 host-test-libs 备）。
 List<List<(int, int, String)>> decode(Uint8List bytes, int sentences) {
   final ByteData d = ByteData.sublistView(bytes);
   int at = 0;
@@ -45,103 +46,92 @@ List<List<(int, int, String)>> decode(Uint8List bytes, int sentences) {
 }
 
 void main() {
-  final String? lib = Platform.environment['FUSHI_DICTS_LIB'];
-  final bool haveLib = lib != null && lib.isNotEmpty && File(lib).existsSync();
+  group('语料词元（真原生库）', () {
+    late Directory root;
 
-  group(
-    '语料词元（真原生库）',
-    () {
-      late Directory root;
+    setUpAll(() async {
+      await FushiDicts.preloadTransformsFrom(
+        (String key) => File('../../fushi/$key').readAsString(),
+      );
+      root = Directory.systemTemp.createTempSync('fushi_corpus_terms');
+      final Archive archive = Archive();
+      void add(String name, String content) {
+        final List<int> bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
 
-      setUpAll(() async {
-        FushiDicts.nativeLibraryPath = lib;
-        await FushiDicts.preloadTransformsFrom(
-          (String key) => File('../../fushi/$key').readAsString(),
-        );
-        root = Directory.systemTemp.createTempSync('fushi_corpus_terms');
-        final Archive archive = Archive();
-        void add(String name, String content) {
-          final List<int> bytes = utf8.encode(content);
-          archive.addFile(ArchiveFile(name, bytes.length, bytes));
-        }
+      add('index.json', '{"title":"CorpusTerms","format":3,"revision":"1"}');
+      add(
+        'term_bank_1.json',
+        jsonEncode(<Object>[
+          <Object>[
+            '食べる',
+            'たべる',
+            '',
+            'v1',
+            0,
+            <String>['eat'],
+            0,
+            '',
+          ],
+          <Object>[
+            '猫',
+            'ねこ',
+            '',
+            '',
+            0,
+            <String>['cat'],
+            0,
+            '',
+          ],
+          <Object>[
+            'go',
+            '',
+            '',
+            'v',
+            0,
+            <String>['move'],
+            0,
+            '',
+          ],
+        ]),
+      );
+      final File zip = File('${root.path}/d.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+      final FushiImportResult imported = await FushiDicts.importDictionary(
+        zip.path,
+        '${root.path}/out',
+      );
+      expect(imported.success, isTrue, reason: imported.error);
+      FushiDicts.initializeTyped(
+        termPaths: <String>['${root.path}/out/${imported.title}'],
+      );
+    });
 
-        add('index.json', '{"title":"CorpusTerms","format":3,"revision":"1"}');
-        add(
-          'term_bank_1.json',
-          jsonEncode(<Object>[
-            <Object>[
-              '食べる',
-              'たべる',
-              '',
-              'v1',
-              0,
-              <String>['eat'],
-              0,
-              '',
-            ],
-            <Object>[
-              '猫',
-              'ねこ',
-              '',
-              '',
-              0,
-              <String>['cat'],
-              0,
-              '',
-            ],
-            <Object>[
-              'go',
-              '',
-              '',
-              'v',
-              0,
-              <String>['move'],
-              0,
-              '',
-            ],
-          ]),
-        );
-        final File zip = File('${root.path}/d.zip')
-          ..writeAsBytesSync(ZipEncoder().encode(archive)!);
-        final FushiImportResult imported = await FushiDicts.importDictionary(
-          zip.path,
-          '${root.path}/out',
-        );
-        expect(imported.success, isTrue, reason: imported.error);
-        FushiDicts.initializeTyped(
-          termPaths: <String>['${root.path}/out/${imported.title}'],
-        );
-      });
+    tearDownAll(() async {
+      FushiDicts.releaseAllMappings();
+      await FushiDicts.whenBackgroundBorrowsSettled();
+      root.deleteSync(recursive: true);
+    });
 
-      tearDownAll(() async {
-        FushiDicts.releaseAllMappings();
-        await FushiDicts.whenBackgroundBorrowsSettled();
-        root.deleteSync(recursive: true);
-      });
-
-      test('后台批量：词典形 + UTF-16 区间，日英同一条路径', () async {
-        expect(FushiDicts.instance.termDictionaryPaths, hasLength(1));
-        final Uint8List? bytes = await FushiDicts.instance
-            .borrowForBackground<Uint8List>(
-              (int address, String? libraryPath) => Isolate.run(
-                () => FushiDicts.corpusTermsBorrowed(
-                  address,
-                  libraryPath,
-                  FushiDicts.defaultScanLength,
-                  <String>['猫が食べた', 'We went home', ''],
-                ),
+    test('后台批量：词典形 + UTF-16 区间，日英同一条路径', () async {
+      expect(FushiDicts.instance.termDictionaryPaths, hasLength(1));
+      final Uint8List? bytes = await FushiDicts.instance
+          .borrowForBackground<Uint8List>(
+            (int address, String? libraryPath) => Isolate.run(
+              () => FushiDicts.corpusTermsBorrowed(
+                address,
+                libraryPath,
+                FushiDicts.defaultScanLength,
+                <String>['猫が食べた', 'We went home', ''],
               ),
-            );
-        expect(bytes, isNotNull);
-        final List<List<(int, int, String)>> tokens = decode(bytes!, 3);
-        expect(tokens[0], <(int, int, String)>[(0, 1, '猫'), (2, 3, '食べる')]);
-        expect(tokens[1], <(int, int, String)>[(3, 4, 'go')]);
-        expect(tokens[2], isEmpty);
-      });
-    },
-    skip: haveLib
-        ? false
-        : 'FUSHI_DICTS_LIB not set: build native/fushidicts (fushidicts_ffi) '
-              'and point FUSHI_DICTS_LIB at it to run the native corpus-terms test',
-  );
+            ),
+          );
+      expect(bytes, isNotNull);
+      final List<List<(int, int, String)>> tokens = decode(bytes!, 3);
+      expect(tokens[0], <(int, int, String)>[(0, 1, '猫'), (2, 3, '食べる')]);
+      expect(tokens[1], <(int, int, String)>[(3, 4, 'go')]);
+      expect(tokens[2], isEmpty);
+    });
+  });
 }

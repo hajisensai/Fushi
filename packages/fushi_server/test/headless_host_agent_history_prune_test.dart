@@ -62,7 +62,6 @@ void main() {
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
         transformsDir: Directory(
           p.join('..', '..', 'fushi', 'assets', 'transforms'),
         ),

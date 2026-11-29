@@ -12,7 +12,9 @@ description: >-
 # action asks it (`tool/native_crates.py host-test-libs / build-env / host-test-checks /
 # host-test-env`, the same definitions tool/bootstrap.sh, tool/native_libs.ps1 and the dist workers
 # build from) and names no library and no feature. A crate that becomes a host test library reaches
-# every test job without a workflow edit.
+# every test job without a workflow edit. Most of them are Rust crates; the C++ dictionary engine
+# (fushidicts) is one too and goes through the same loop: its registry build.<platform> script, its
+# registry artifact name, its <CRATE>_LIB.
 # Guard: fushi/test/build/native_crate_registry_guard_test.dart (every job that runs flutter test
 # uses this action; no per-job exception list).
 #
@@ -31,7 +33,11 @@ description: >-
 #
 # Toolchain: the pin every Rust crate here shares, read from
 # .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
-# runner, so no dtolnay step.
+# runner, so no dtolnay step. A non-Rust library's build script finds its own compiler (CMake +
+# MSVC on Windows, CMake + Xcode clang on macOS, both part of the runner images); on Linux the
+# C++23 standard library it needs is newer than the image default, so gcc-14 is installed here
+# when the registry lists such a library (the script picks gcc-14 / g++-14 up when CC / CXX are
+# unset; nothing is exported, so the Rust builds keep their default C compiler).
 inputs:
   server:
     description: >-
@@ -96,13 +102,19 @@ runs:
           echo "::error title=No Rust pin::$names has no P2P_RUST= line"
           exit 1
         fi
+        # shellcheck disable=SC2086
+        rust_libs="$("$py" tool/native_crates.py list --host-test --language rust $server_flag)"
+        # shellcheck disable=SC2086
+        cpp_libs="$("$py" tool/native_crates.py list --host-test --language cpp $server_flag | tr '\n' ' ')"
         {
           echo "py=$py"
           echo "platform=$platform"
           echo "server_flag=$server_flag"
           echo "toolchain=$toolchain"
+          echo "cpp=${cpp_libs% }"
+          # cargo workspaces only: a CMake library has no target/ directory to cache.
           echo "workspaces<<__HOST_TEST_LIBS__"
-          cut -f1 <<< "$libs" | sed 's|.*|native/& -> target|'
+          [ -z "$rust_libs" ] || sed 's|.*|native/& -> target|' <<< "$rust_libs"
           echo "__HOST_TEST_LIBS__"
         } >> "$GITHUB_OUTPUT"
         cut -f1 <<< "$libs" | sed 's/^/host test library: /'
@@ -116,6 +128,13 @@ runs:
         rustup toolchain install "$TOOLCHAIN" --profile minimal
         if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
         rustup run "$TOOLCHAIN" cargo --version
+    - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
+      if: inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
       if: inputs.from-artifact == '' && inputs.rust-cache == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

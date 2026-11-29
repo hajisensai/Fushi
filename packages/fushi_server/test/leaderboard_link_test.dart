@@ -146,7 +146,6 @@ void main() {
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
       ),
     );
     await host.start();
