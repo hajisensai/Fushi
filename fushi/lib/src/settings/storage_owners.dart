@@ -153,14 +153,13 @@ String? Function() _reclaimScratchSessionJob(
 ///   之前也看得到、清得掉。
 ///
 /// 不进一键清缓存（[deletesPlainFiles] 为 false）：那条路径是裸删路径，不看锁。
+///
+/// 会话在哪个根下只看这一轮扫描的缓存根（[StorageScanContext.cacheChildren] 里名为
+/// `fushi_sessions` 的目录），不另外去问 fushi_core 的专属临时根：宿主报告的根是唯一
+/// 判据，换了根（测试注入的根、无头服务端的根）就不会把别处的会话算进来。
 class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
-  const ScratchSessionsOwner({
-    this.scratchRoot = scratchRootPath,
-    this.run = Isolate.run,
-  });
+  const ScratchSessionsOwner({this.run = Isolate.run});
 
-  /// 专属临时根的路径（不碰盘：枚举在调用方 isolate 上发起，IO 全在后台）。
-  final String Function() scratchRoot;
   final StorageIsolateRunner run;
 
   /// 线上 `kind` 名（控制通道 ls，冻结）。
@@ -171,13 +170,19 @@ class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    final String root = scratchRoot();
-    final String sessionsRoot = scratchSessionsRootPath(root);
-    final List<_ScratchSessionUsage> sessions = await context
-        .computedUnder<List<_ScratchSessionUsage>>(
-          sessionsRoot,
+    final List<String> roots = <String>[
+      for (final StorageChild child in await context.cacheChildren())
+        if (!child.isFile &&
+            p.basename(child.path) == kScratchSessionsDirectoryName)
+          p.dirname(child.path),
+    ];
+    final List<_ScratchSessionUsage> sessions = <_ScratchSessionUsage>[
+      for (final String root in roots)
+        ...await context.computedUnder<List<_ScratchSessionUsage>>(
+          scratchSessionsRootPath(root),
           _scratchSessionsJob(root),
-        );
+        ),
+    ];
     return <StorageClaim>[
       for (final _ScratchSessionUsage s in sessions)
         StorageClaim(
@@ -205,7 +210,8 @@ class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
       StorageEntryDeleteOutcome.of(
         await run(
           _reclaimScratchSessionJob(
-            scratchRoot(),
+            // 条目 id 就是会话目录 `<根>/fushi_sessions/<名字>`。
+            p.dirname(p.dirname(entry.id)),
             p.basename(entry.id),
             entry.id,
           ),
