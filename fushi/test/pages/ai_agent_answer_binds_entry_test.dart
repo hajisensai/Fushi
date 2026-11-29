@@ -51,6 +51,7 @@ class _RecordingController extends ChangeNotifier
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) async => const AiAgentSendResult(AiAgentSendFate.entered);
   @override
   Future<AgentUndoResult> undoEntry(String entryId) =>
