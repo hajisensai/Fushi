@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import 'companion_panel_harness.dart';
+import '../helpers/memory_prefs.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {
@@ -72,6 +73,8 @@ Finder get _card => find.byWidgetPredicate(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets('the embedded dictionary card fills the Lookup tab down to the '

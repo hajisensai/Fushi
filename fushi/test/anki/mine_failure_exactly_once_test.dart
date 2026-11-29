@@ -255,7 +255,7 @@ Future<Map<String, Object?>> _overlayRoundTrip(
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {

@@ -36,6 +36,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _App extends AppModel {
   _App() : super(testPlatformServices());
@@ -215,10 +216,12 @@ void main() {
       addTearDown(tester.view.reset);
       final List<String> selections = <String>[];
       final List<String> defsLog = <String>[];
+      final AppModel hostApp = _App();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => _App()),
+            appProvider.overrideWith((Ref ref) => hostApp),
             srsMediaStoreProvider.overrideWith(
               (Ref ref) async => null as SrsMediaStore?,
             ),
@@ -384,6 +387,7 @@ void main() {
         showPicture: false,
       );
       final _App app = _App()..value = appearance;
+      await ensureMemoryPrefs(app, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[

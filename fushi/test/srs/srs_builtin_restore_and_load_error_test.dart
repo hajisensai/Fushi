@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 外观偏好放内存里（不碰偏好层）。
 class _App extends SrsTestAppModel {
@@ -56,6 +57,7 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final _App app = _App();
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

@@ -16,7 +16,7 @@ import '../helpers/memory_prefs.dart';
 /// 在 widget 测试里 pump，又保留与生产一致的"body 与可拖顶栏分层"结构。
 void main() {
   // 弹窗的滑关参数读来源偏好：接一份内存库。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   const Key headerKey = Key('test-popup-header');
   const Key bodyAnchorKey = Key('test-popup-body-anchor');
 

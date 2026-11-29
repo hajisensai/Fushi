@@ -15,12 +15,15 @@ import 'dictionary_popup_push_dedup_test.dart'
         ResultHolder,
         makeResult,
         wrapPopup;
+import '../helpers/memory_prefs.dart';
 
 /// BUG-3612：iPad 看电脑媒体库视频制卡——查词经 `AppModel` 的 remote-first 路径由
 /// 电脑完成，弹窗在本机渲染、Glossary 也在本机导出（`popup.js` 读
 /// `window.dictionaryStyles`）。宿主没有注入资源源（同一表面下一次可能是本机结果），
 /// 弹窗必须按**结果**自带的 host 样式整表替换，换回本机结果时再恢复本机样式。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   late RecordingWebViewHarness harness;
 
   setUp(() {

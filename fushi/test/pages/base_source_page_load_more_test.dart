@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-962: the reader / audiobook (base_source_page) dictionary popup used to
 /// hard-code `allLoaded: true` and never wired `onScrolledToBottom`, so the
@@ -201,6 +202,7 @@ void main() {
     (WidgetTester tester) async {
       // 25 available, cap 10 → first page is truncated.
       final appModel = LoadMoreTestAppModel(totalAvailable: 25);
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<LoadMoreHostPageState>();
 
       await tester.pumpWidget(_buildApp(appModel: appModel, hostKey: hostKey));
@@ -224,6 +226,7 @@ void main() {
   ) async {
     // Only 4 available, cap 10 → full set fits the first page.
     final appModel = LoadMoreTestAppModel(totalAvailable: 4);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<LoadMoreHostPageState>();
 
     await tester.pumpWidget(_buildApp(appModel: appModel, hostKey: hostKey));
@@ -245,6 +248,7 @@ void main() {
   ) async {
     // 25 available: page 1 = 10, page 2 = 20, page 3 = 25 (then allLoaded).
     final appModel = LoadMoreTestAppModel(totalAvailable: 25);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<LoadMoreHostPageState>();
 
     await tester.pumpWidget(_buildApp(appModel: appModel, hostKey: hostKey));
@@ -279,6 +283,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = LoadMoreTestAppModel(totalAvailable: 25);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<LoadMoreHostPageState>();
     await tester.pumpWidget(_buildApp(appModel: appModel, hostKey: hostKey));
     await tester.pump();

@@ -10,6 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 反馈 K9YPrjtZE1：Android 平板（668×1070 逻辑像素）上 app 外查词浮卡近乎全屏。
 /// 根因：`PopupDictionaryPage` 卡片高度写死 `(可用高) × 0.72` 且固定，不读「最大高度」
@@ -115,6 +116,8 @@ Future<Size> _pumpCard(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   group('resolveExternalPopupCardBounds', () {

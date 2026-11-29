@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1364（BUG-797 / BUG-1040 / BUG-1327 同族遗留）：查词浮层子树里「搜索中」的
 /// 加载占位卡此前没接 `_popupHidingDialogDepth`。
@@ -176,6 +177,8 @@ Finder get _placeholderProgress => find.descendant(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));

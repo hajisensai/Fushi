@@ -25,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 SrsTestClock _clock = SrsTestClock();
 
@@ -77,6 +78,7 @@ Future<void> _pump(WidgetTester tester, {required SrsDbStore store}) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

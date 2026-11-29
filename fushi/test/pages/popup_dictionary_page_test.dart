@@ -74,7 +74,7 @@ Widget buildTestApp({required AppModel appModel, required Widget home}) {
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   final List<String> launchedUrls = <String>[];
 
   setUp(() {
@@ -290,6 +290,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(
@@ -321,6 +322,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(
@@ -352,6 +354,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(

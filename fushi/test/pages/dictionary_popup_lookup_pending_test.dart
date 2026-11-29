@@ -12,6 +12,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 停驻的热槽页里加载动画无限循环（Windows WebView2 停驻仍 `IsVisible(true)`、文档仍
 /// visible，空闲持续出帧）：宿主注入的 `window.lookupPending` 曾按「结果是搜索期占位
@@ -119,6 +120,8 @@ bool _injectedPending(WidgetTester tester) => tester
     .lookupPending;
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });

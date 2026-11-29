@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-5043（应用内反馈 vJJGPZtC3p）：书架里刮削过封面的漫画，书架卡显示刮削出的
 /// 卷封面，点进作品页却还是源原来的封面——作品页只读 `row.coverPath`，不查刮削层
@@ -197,6 +198,8 @@ String? _posterFilePath(WidgetTester tester) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
   testWidgets('没刮削：作品页封面 / hero 背景是书自带封面', (WidgetTester tester) async {

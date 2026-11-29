@@ -178,7 +178,7 @@ void _expectShown(_Host host, int page, List<int> blocks) {
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   group('播放编排', () {
     test('条目铺满边看边听时间表；页段与 hold 覆盖照清单', () {
       final MangaRenderManifest m = _manifest();

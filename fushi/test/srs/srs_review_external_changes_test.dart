@@ -28,6 +28,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SilentAudio implements SrsCardAudioOutput {
   @override
@@ -97,6 +98,7 @@ Future<void> _pumpReview(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-3225 同一 PR 的顶部区域 M3E 化（app 外查词窗 popup_dictionary_page）：
 /// - MD3：关闭钮并进搜索栏同一枚 tonal 胶囊（仍在横滑包装之外、点它直接关）、
@@ -72,6 +73,7 @@ Future<void> _pump(
   VoidCallback? onClose,
 }) async {
   final _TopBarAppModel appModel = _TopBarAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -107,6 +109,8 @@ FushiPopupSurface _outerCard(WidgetTester tester) => tester
     .firstWhere((FushiPopupSurface s) => s.standaloneWindow);
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets('MD3: close sits inside the search pill and still closes', (

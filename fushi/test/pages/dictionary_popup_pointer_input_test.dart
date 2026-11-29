@@ -22,7 +22,7 @@ import '../helpers/memory_prefs.dart';
 /// 会被各触发一次。
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   group('dictionaryPopupPointerToken', () {
     const DictionaryPopupInputSpec spec = DictionaryPopupInputSpec(
       keyTokens: <String>['Escape'],

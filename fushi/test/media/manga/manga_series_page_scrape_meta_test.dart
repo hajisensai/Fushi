@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// 本地漫画作品页显示刮削资料（2026-11-16 所有者「详情页元数据呢，有元数据的都
 /// 要有详情页」）：单本刮削资料（或所属合集的作品资料）→ 海报 hero 换横版背景、
@@ -199,6 +200,8 @@ MediaPosterDetailHero _hero(WidgetTester tester) =>
     tester.widget<MediaPosterDetailHero>(find.byType(MediaPosterDetailHero));
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
   testWidgets('单本有刮削资料：横版背景 / 原名 / 评分·年份·类型 / 简介 / 资料区块 / 查看条目', (

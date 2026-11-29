@@ -9,6 +9,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _LookupAppModel extends AppModel {
   _LookupAppModel()
@@ -17,8 +18,8 @@ class _LookupAppModel extends AppModel {
   @override
   double get appUiScale => 1.0;
 
-  // 夹具不初始化偏好仓库，controller.start 读到的每个偏好都要在这里给值；
-  // 应用外快捷键总开关取生产默认（开），保持热键注册路径与真实启动一致。
+  // 偏好仓库是一份空的内存库（setUpAll 里接），controller.start 读到的显示类偏好在这里
+  // 钉值；应用外快捷键总开关取生产默认（开），保持热键注册路径与真实启动一致。
   @override
   bool get appExternalHotkeysEnabled => true;
 
@@ -144,6 +145,9 @@ void main() {
   // GlobalLookupController is a singleton whose start() binds the FIRST app
   // model only; every case must share it or later renders lose their context.
   final _LookupAppModel appModel = _LookupAppModel();
+  // 初始化完成的进程形态：AppModel 偏好已装载、来源偏好接了库。
+  setUpAll(() => wireMemoryPrefs(appModel));
+  declareMemoryMediaSourceDb();
 
   testWidgets(
     'attached physical placement uses its viewport and does not leak to desktop lookup',

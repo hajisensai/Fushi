@@ -146,7 +146,7 @@ LibraryCtlEntry _entry(
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   group('路由表', () {
     final List<CtlRoute> routes = buildLibraryCtlRoutes(
       OpContext(ref: _UnusedWidgetRef(), focusMainWindow: () async {}),

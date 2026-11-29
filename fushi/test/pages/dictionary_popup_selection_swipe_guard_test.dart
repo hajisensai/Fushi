@@ -90,7 +90,7 @@ void main() {
 
   group('正文横滑检测器 × WebView 选区', () {
     // 来源偏好接一份新的内存库：「滑动关闭」取出厂默认（开）。
-    setUp(() => useMemoryMediaSourceDb());
+    declareMemoryMediaSourceDb();
 
     testWidgets('对照：选区没变的正文横拖照常关', (WidgetTester tester) async {
       int dismissed = 0;

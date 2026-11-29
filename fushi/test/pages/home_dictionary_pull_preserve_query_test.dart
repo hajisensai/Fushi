@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _ClearRaceAppModel extends AppModel {
   _ClearRaceAppModel() : super(testPlatformServices());
@@ -299,6 +300,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ClearRaceAppModel appModel = _ClearRaceAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Finder searchField = find.byKey(
       const ValueKey<String>('home_dictionary_search_field'),
     );

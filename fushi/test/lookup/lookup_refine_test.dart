@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 Um72dWD9Cz（方案 B）：查词浮层「查不到」时把查询词拆成可点的词块 +
 /// 「修改」输入框，点词块 / 改词后在同一层原地重查。
@@ -139,6 +140,8 @@ DictionarySearchResult _found(String term) => DictionarySearchResult(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   group('lookupRefineChips 切分', () {

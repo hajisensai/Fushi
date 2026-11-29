@@ -33,6 +33,7 @@ import 'package:fushi_srs/fushi_srs.dart' show FushiFsrs, SrsNoteView;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 SrsTestClock _clock = SrsTestClock();
 
@@ -341,6 +342,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Completer<void> gate = Completer<void>();
     final List<String> saves = <String>[];
     Future<void> onSaveField(String id, String field, String value) async {
@@ -420,6 +422,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     // 第 i 次保存先等 gates[i] 放行再写库，写完 persisted[i] 完成。
     final List<Completer<void>> gates = <Completer<void>>[
       Completer<void>(),
@@ -507,6 +510,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Completer<void> gate = Completer<void>();
     final List<List<String>> saves = <List<String>>[];
     // 标签框排在全部字段之后：视口拉高到整列都建出来（不靠拖动滚动）。

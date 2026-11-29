@@ -26,7 +26,7 @@ import '../helpers/memory_prefs.dart';
 ///   * 显式开：触摸与鼠标都能滑关（与修复前相同）。
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   const Key headerKey = Key('bug2770-header');
   const Key bodyAnchorKey = Key('bug2770-body-anchor');
   const String prefKey = 'enable_swipe_to_close';

@@ -10,6 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-1379：app 外查词窗（PopupDictionaryPage）的常驻隐藏热槽是 Android 原生
 /// InAppWebView 平台视图——IgnorePointer 只挡 Flutter 命中测试，挡不住原生视图直接
@@ -98,6 +99,8 @@ Widget _buildApp(AppModel appModel) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
@@ -106,6 +109,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = ParkedPopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(_buildApp(appModel));
     // post-frame seed → setState → 下一帧才挂上隐藏热槽。
@@ -155,6 +159,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = ParkedPopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(_buildApp(appModel));
     await tester.pump();

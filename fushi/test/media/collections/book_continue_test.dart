@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart'
     show filterShelfEntriesByMangaSplit;
 import 'package:fushi_core/fushi_core.dart' show MediaCollectionRow;
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-5332：侧栏书 / 漫画速览、书架 / 漫画库顶部「继续阅读」与首页「继续」区
 /// 各有一套选书，同一时刻给出三个答案。三处现在都只经
@@ -113,6 +114,8 @@ List<String> _keys(Iterable<BookContinueCandidate<MediaItem>> cs) => <String>[
 ];
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 

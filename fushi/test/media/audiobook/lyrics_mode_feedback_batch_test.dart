@@ -14,6 +14,7 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// 歌词模式反馈批次：BUG-3279（竖排查词弹窗）/ BUG-3280（WebKit 竖排长句扫过
 /// 消失）/ BUG-3281（标点字形与正文不一致）/ BUG-3282（滚动掉帧）以及每本书
@@ -81,6 +82,8 @@ Map<String, String> _rules(String html) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('BUG-3279 歌词竖排查词弹窗走左右避让', () {
     test('歌词模式按歌词自己的竖排开关判，不再一律横排', () {
       expect(

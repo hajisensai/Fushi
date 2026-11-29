@@ -78,7 +78,7 @@ Widget _wrap(AppModel appModel, Widget home) {
 
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   String popupSrc() => File(
@@ -152,6 +152,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -186,6 +187,7 @@ void main() {
     ) async {
       bool closed = false;
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -210,6 +212,7 @@ void main() {
     'symptom C: the rendered popup layer keeps its WebView warm (warm slot)',
     (WidgetTester tester) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -258,6 +261,7 @@ void main() {
     'TODO-1144: popup close button height matches the compact search row (44)',
     (WidgetTester tester) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -329,6 +333,7 @@ void main() {
       (WidgetTester tester) async {
         int closeCount = 0;
         final AppModel appModel = _PopupTestAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
 
         Widget build(int generation) => _wrap(
           appModel,

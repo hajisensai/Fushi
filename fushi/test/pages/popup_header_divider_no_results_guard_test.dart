@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiDividerControl;
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-1187：in-app 查词弹窗「未找到搜索结果」态曾有一条悬空的多余横线。
 ///
@@ -24,6 +25,8 @@ import '../widgets/widget_test_helpers.dart';
 ///   2. 源码守卫：分隔线在 popup 层按上述条件门控，且两处 header 不再带无条件底边框
 ///      （有词条时分隔线仍由 popup 层画出，故有结果态不回归）。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   testWidgets(
     'no-results popup with a header draws no divider between header and body',
     (WidgetTester tester) async {

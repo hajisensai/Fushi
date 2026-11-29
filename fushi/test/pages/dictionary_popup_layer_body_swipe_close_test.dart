@@ -115,10 +115,10 @@ Future<void> _dragOn(
 }
 
 void main() {
+  // 弹窗的滑关参数读来源偏好：每条用例接一份内存库。
+  declareMemoryMediaSourceDb();
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
-    // 弹窗的滑关参数读来源偏好：接一份内存库。
-    await useMemoryMediaSourceDb();
     await ReaderFushiSource.instance.setDismissSwipeSensitivity(0.6);
   });
 

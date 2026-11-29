@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-717 ③：查词静态注入串的 build 去重。
 ///
@@ -31,6 +32,8 @@ import '../helpers/test_platform_services.dart';
 /// 全部输入的廉价投影 memo：命中返回同一实例（同 revision，零 MB 级操作），
 /// 失效路径覆盖「换字体 / 改主题 / 改偏好 / 切语言 / 换词典集」。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
@@ -165,6 +168,7 @@ void main() {
       'global host cold payload carries static; hot payload is dynamic-only',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final DictionarySearchResult result = DictionarySearchResult(
           searchTerm: '語',
           entries: <DictionaryEntry>[
@@ -261,6 +265,7 @@ void main() {
       'global host without entries interception renders large results inline',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final String gloss = 'g' * (kPopupEntriesFetchMinChars + 1024);
         DictionarySearchResult bigResult() => DictionarySearchResult(
           searchTerm: '語',
@@ -337,8 +342,9 @@ void main() {
   // 这里钉「拿到扩展之后，注入串里真的会 toggle eink class」——popup.css 的整个
   // html.eink 覆盖块挂在这个 class 上，少了它整块样式静默失效、无任何报错。
   group('eink class 注入', () {
-    test('主题带 FushiEinkTheme(true) → 注入 toggle 成 true', () {
+    test('主题带 FushiEinkTheme(true) → 注入 toggle 成 true', () async {
       final MemoAppModel appModel = MemoAppModel();
+      await ensureMemoryPrefs(appModel);
       final PopupStaticSettingsJs js = build(
         appModel,
         theme: ThemeData(
@@ -349,8 +355,9 @@ void main() {
       expect(js.head, contains("classList.toggle('eink', true)"));
     });
 
-    test('扩展为 false → toggle 成 false（要能摘除，不是只加不减）', () {
+    test('扩展为 false → toggle 成 false（要能摘除，不是只加不减）', () async {
       final MemoAppModel appModel = MemoAppModel();
+      await ensureMemoryPrefs(appModel);
       final PopupStaticSettingsJs js = build(
         appModel,
         theme: ThemeData(
@@ -361,8 +368,9 @@ void main() {
       expect(js.head, contains("classList.toggle('eink', false)"));
     });
 
-    test('主题丢了扩展 → 恒 false（这正是 BUG-2434 的失效形态）', () {
+    test('主题丢了扩展 → 恒 false（这正是 BUG-2434 的失效形态）', () async {
       final MemoAppModel appModel = MemoAppModel();
+      await ensureMemoryPrefs(appModel);
       final PopupStaticSettingsJs js = build(
         appModel,
         theme: ThemeData(brightness: Brightness.light),

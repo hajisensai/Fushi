@@ -52,7 +52,7 @@ void main() {
       start,
       source.indexOf('\n  Future<', start + 1),
     );
-    final int prefs = body.indexOf('await prefsRepo.loadFromDb();');
+    final int prefs = body.indexOf('await loadedPrefs.loadFromDb();');
     final int locales = body.indexOf('populateLocales();');
     final int notifier = body.indexOf('themeNotifier = ThemeNotifier(');
     final int palette = body.indexOf('await refreshSystemPalette();');

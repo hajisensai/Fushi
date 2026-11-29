@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 反馈 3D-JH966Kr / cczhbM7ZOI（设计第 9 项）：查词页两个开关 + 收起键盘按钮。
 ///
@@ -155,6 +156,8 @@ void _releaseTopPull(WidgetTester tester) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -172,6 +175,7 @@ void main() {
         pullToClear: true,
         autoShowKeyboard: true,
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(_wrap(appModel));
       await tester.pump();
       await _searchFor(tester, 'word');
@@ -189,6 +193,7 @@ void main() {
         pullToClear: false,
         autoShowKeyboard: true,
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(_wrap(appModel));
       await tester.pump();
       await _searchFor(tester, 'word');

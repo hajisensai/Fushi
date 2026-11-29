@@ -12,6 +12,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices());
@@ -139,6 +140,8 @@ Widget _wrap({required AppModel appModel, required Widget child}) {
 const Offset _bareBarrierPoint = Offset(740, 560);
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -147,6 +150,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = _BarrierTapAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<_RecordingHostPageState>();
       await tester.pumpWidget(
         _wrap(
@@ -185,6 +189,7 @@ void main() {
       'stack, hidden warm slot survives',
       (WidgetTester tester) async {
         final appModel = _BarrierTapAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final hostKey = GlobalKey<_DefaultHostPageState>();
         await tester.pumpWidget(
           _wrap(

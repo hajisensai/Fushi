@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -126,6 +127,8 @@ Future<void> _settle(WidgetTester tester, [Future<void>? dispatched]) async {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -144,6 +147,7 @@ void main() {
     'a fixed size',
     (tester) async {
       final _ScanAppModel appModel = _ScanAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final String text = List<String>.generate(
         1600,
         (int i) => String.fromCharCode(0x4e00 + i),
@@ -232,6 +236,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 
@@ -272,6 +277,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 
@@ -304,6 +310,7 @@ void main() {
 
   testWidgets('点回条首那个字：整句与搜索框仍不动，高亮回到 0', (WidgetTester tester) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 

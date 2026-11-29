@@ -12,6 +12,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// app 外查词窗（PopupDictionaryPage）查一个没词条的词，「未找到」叠成两份：
 /// 基础层传 `overrideFillColor: Colors.transparent`（整卡由外层 surface 画），
@@ -98,6 +99,8 @@ Color _coverColorAbove(WidgetTester tester, Finder placeholder) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
@@ -106,6 +109,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = _EmptyResultAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_buildApp(appModel));
     await tester.pump();
 

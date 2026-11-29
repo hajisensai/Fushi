@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 16×9 的灰图（铺满栏宽的常见比例）。
 const String _png =
@@ -83,6 +84,7 @@ Future<List<CardSourceLink>> _pumpReview(
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices())
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+  await ensureMemoryPrefs(app, tester: tester);
   final List<CardSourceLink> opened = <CardSourceLink>[];
   await tester.pumpWidget(
     ProviderScope(

@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 查词弹窗「原地跳转 + ← → 历史」（对齐 Hoshi Reader iOS：点词头 / 交叉引用链接 /
 /// 汉字在同一个 WebView 里换词，顶栏 ← → 在历史页间来回；释义正文点词仍叠子层）。
@@ -21,6 +22,8 @@ import '../widgets/widget_test_helpers.dart';
 ///    popup.js 在首发 / 尾批切片 / 尾批完成三处应用；三份 popup.js 镜像逐字节一致。
 /// 控制器纯逻辑（后退 / 前进栈）在 dictionary_popup_controller_test.dart。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   Future<void> pumpLayer(
     WidgetTester tester, {
     DictionaryPopupHistoryNav? historyNav,

@@ -56,8 +56,34 @@ Future<void> ensureMemoryPrefs(AppModel app, {WidgetTester? tester}) async {
   }
 }
 
+/// 在当前 group 声明：每条用例前给来源偏好接一份新的、装载好的内存库，用例结束撤掉并关库。
+///
+/// 用声明式 `setUp` / `tearDown` 而不是 [addTearDown]：在 group 开头调，它的 tearDown 排在
+/// 本 group 后声明的 tearDown（停控制器、关会话……）**之后**才跑（package:test 按声明逆序
+/// 收尾，而 setUp 里 [addTearDown] 的回调排在全部声明式 tearDown 之前），收尾途中还在读来源
+/// 偏好的异步链不会撞上已撤的库。
+void declareMemoryMediaSourceDb() {
+  FushiDatabase? db;
+  setUp(() async {
+    final FushiDatabase opened = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    await opened.prefsCore.load();
+    MediaSource.setDatabase(opened);
+    db = opened;
+  });
+  tearDown(() async {
+    final FushiDatabase? opened = db;
+    db = null;
+    if (opened == null) return;
+    MediaSource.clearDatabase(opened);
+    await opened.close();
+  });
+}
+
 /// 让来源偏好（`MediaSource` 的 getPreference / 覆盖标题等）读写一份装载好的内存库；
-/// 测试结束撤掉引用。[db] 给了就用它。
+/// 测试结束撤掉引用。[db] 给了就用它。用例中途才接的用这个，整组都要的用
+/// [declareMemoryMediaSourceDb]。
 Future<FushiDatabase> useMemoryMediaSourceDb({
   WidgetTester? tester,
   FushiDatabase? db,

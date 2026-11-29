@@ -37,7 +37,7 @@ import '../helpers/memory_prefs.dart';
 /// 记录桩，用真实的 _pushResults / popupRendered 往返驱动上述状态机。
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   late RecordingWebViewHarness harness;
 
   setUp(() {
@@ -53,6 +53,7 @@ void main() {
     testWidgets('in-flight same result: refreshCurrentResult returns true '
         'without a second renderPopup injection', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         wrapPopup(
           appModel: appModel,
@@ -93,6 +94,7 @@ void main() {
       'to false; a stale token does not',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         int renderedCount = 0;
         await tester.pumpWidget(
           wrapPopup(
@@ -142,6 +144,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // widget.result 可变替身：换结果对象但不重建 widget → didUpdateWidget 不跑，
       // 精确复现 BUG-523「隐藏/屏外槽的结果推送被漏掉」，refreshCurrentResult 是
       // 唯一安全网。
@@ -205,6 +208,7 @@ void main() {
       'new session with the identical result re-pushes a full render',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final GlobalKey<DictionaryPopupWebViewState> key =
             GlobalKey<DictionaryPopupWebViewState>();
         final DictionarySearchResult cached = makeResult('語');
@@ -241,6 +245,7 @@ void main() {
     testWidgets('placeholder in a new session is not pushed; load-more in the '
         'same session stays incremental', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final GlobalKey<DictionaryPopupWebViewState> key =
           GlobalKey<DictionaryPopupWebViewState>();
       await tester.pumpWidget(
@@ -558,6 +563,7 @@ void main() {
       'but still carries the entries + renderPopup',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
           wrapPopup(
@@ -611,6 +617,7 @@ void main() {
       'omitted; a static-relevant pref flip resends BOTH static + extras',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
           wrapPopup(
@@ -707,6 +714,7 @@ void main() {
             ),
           ],
         );
+        await ensureMemoryPrefs(appModel, tester: tester);
         final hostKey = GlobalKey<DedupHostPageState>();
         await tester.pumpWidget(
           buildDedupHostApp(appModel: appModel, hostKey: hostKey),

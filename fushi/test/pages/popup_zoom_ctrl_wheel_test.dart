@@ -25,7 +25,7 @@ import '../helpers/memory_prefs.dart';
 ///     `window.__fushiPopupZoomStep`（夹紧 / 即时 zoom / 持久化语义不漂移）。
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
-  setUp(() => useMemoryMediaSourceDb());
+  declareMemoryMediaSourceDb();
   group('DictionaryPopupWebViewState 字号步进/夹紧 (TODO-1353)', () {
     test('上滚放大一档、下滚缩小一档（16 基准）', () {
       expect(

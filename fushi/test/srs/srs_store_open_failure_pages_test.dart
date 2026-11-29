@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 复习库的打开：[failing] 为真时打开失败；记下打开了几次（重试真的重开 = 次数增加）。
 class _Opener {
@@ -71,6 +72,7 @@ Future<void> _pump(WidgetTester tester, _Opener opener, Widget page) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -138,6 +140,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final AppModel app = SrsTestAppModel();
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[

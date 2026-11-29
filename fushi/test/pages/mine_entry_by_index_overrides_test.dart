@@ -11,6 +11,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import 'dictionary_popup_push_dedup_test.dart'
     show PushDedupAppModel, makeResult, wrapPopup;
+import '../helpers/memory_prefs.dart';
 
 /// 「高级制卡」往返：[DictionaryPopupWebViewState.mineEntryByIndex] 带上的
 /// [MiningRequestOverrides] 只并进**这一次**回点触发的制卡桥调用（mineEntry /
@@ -20,6 +21,8 @@ import 'dictionary_popup_push_dedup_test.dart'
 /// `fushiPopupMineEntryByIndex` 时，按当前模式同步调用生产代码注册的那个制卡桥
 /// handler（真实 popup.js 里那颗「+」的 onclick 做的正是这件事），再回 true。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   late _MineHarness harness;
 
   setUp(() {
