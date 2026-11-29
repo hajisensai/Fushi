@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-716: desktop aligns with mobile swipe-to-close. On mobile only the popup
 /// top bar is swipeable (SwipeDismissWrapper); desktop defaults swipe OFF so a
@@ -197,6 +198,8 @@ Future<void> _seedTwoVisibleLayers(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);

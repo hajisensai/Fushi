@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:fushi/src/media/media_source.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -94,7 +95,13 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db, this._library, this._temp)
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
+    // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
+    wirePreferencesForTesting(PreferencesRepository(_db));
+    MediaSource.setDatabase(_db);
+    addTearDown(() => MediaSource.clearDatabase(_db));
+  }
 
   final FushiDatabase _db;
   final OnlineMangaLibraryService _library;
@@ -111,14 +118,6 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
-
-  /// 跳转记录顶栏图标订阅的是 [PreferencesRepository] 本身
-  /// （`JumpHistoryPrefsListenable.fromRepository`），不经可覆写的 AppModel getter：
-  /// 给一份建在同一内存库上的真实偏好仓库（未加载 = 全部出厂默认）。
-  late final PreferencesRepository _prefs = PreferencesRepository(_db);
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 
   @override
   OnlineMangaLibraryService onlineMangaLibraryService(

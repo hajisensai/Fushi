@@ -2272,17 +2272,23 @@ class AppModel
 
   /// 已装载的偏好仓库。没装载就读直接抛（不再静默给默认值）：真会在装载前跑的消费方
   /// 先显式问 [isPreferencesReady]，在自己那里决定「还没有偏好」时怎么办。
+  ///
+  /// 这三个派生口 `@nonVirtual`：子类（含测试替身）不能各自另立「偏好可读」的判据，
+  /// 测试经 [wirePreferencesForTesting] / [wireLocalAudioForTesting] 注入已装载的仓库。
   @override
+  @nonVirtual
   PreferencesRepository get prefsRepo =>
       _prefsRepo ??
       (throw StateError('偏好还没装载：装载前会跑的代码先判 AppModel.isPreferencesReady'));
 
   @override
+  @nonVirtual
   bool get isPreferencesReady => _prefsRepo != null;
 
   /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好还没
   /// 装载完时为 null（与 [isPreferencesReady] 同一判据）。Riverpod 侧经
   /// `prefsCoreProvider` / `prefProvider` 取。
+  @nonVirtual
   PrefsCore? get prefsCoreOrNull => _prefsRepo?.core;
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、

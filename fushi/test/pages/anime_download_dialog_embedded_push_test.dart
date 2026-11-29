@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1006：番剧下载推送成功后的收尾在 embedded（下载页内联）模式下不得
 /// `Navigator.pop`——内联模式没有对话框可关，pop 会把宿主路由（下载 tab 页）
@@ -191,6 +192,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _FakeAppModel appModel = _FakeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(

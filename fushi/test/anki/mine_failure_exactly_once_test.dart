@@ -22,6 +22,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 // BUG-3652 续（PR #2438 审查遗留）：#2438 让弹窗发起的制卡失败只在弹窗里说一次、宿主
 // 不再弹 toast。可回包回来时弹窗若已经不在（阅读器制卡排队 / AnkiConnect 慢，用户先关
@@ -253,6 +254,8 @@ Future<Map<String, Object?>> _overlayRoundTrip(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {

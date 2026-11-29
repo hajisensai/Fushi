@@ -34,6 +34,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends AppModel {
@@ -105,6 +106,7 @@ void main() {
     );
     addTearDown(lookup.dispose);
     final _LookupApp app = _LookupApp();
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[

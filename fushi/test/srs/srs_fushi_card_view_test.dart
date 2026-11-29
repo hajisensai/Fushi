@@ -34,6 +34,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _App extends AppModel {
   _App() : super(testPlatformServices());
@@ -90,6 +91,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final _App app = _App()..value = appearance;
+    await ensureMemoryPrefs(app, tester: tester);
     final List<SrsCardFace> faces = <SrsCardFace>[];
     Widget host(bool showingAnswer) => ProviderScope(
       overrides: <Override>[

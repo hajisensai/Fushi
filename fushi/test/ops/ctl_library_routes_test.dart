@@ -41,6 +41,7 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 路由表构造期不碰 ref；只为满足 [OpContext] 的签名。
 class _UnusedWidgetRef implements WidgetRef {
@@ -144,6 +145,8 @@ LibraryCtlEntry _entry(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   group('路由表', () {
     final List<CtlRoute> routes = buildLibraryCtlRoutes(
       OpContext(ref: _UnusedWidgetRef(), focusMainWindow: () async {}),

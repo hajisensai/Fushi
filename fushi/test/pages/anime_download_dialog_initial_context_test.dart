@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-2485：AnimeDownloadDialog 初始上下文入参。
 /// ① initialMedia（合集绑 anilistId 时本地合成）→ 直达选种段：Nyaa 查询词与
@@ -67,6 +68,7 @@ void main() {
     String? initialSearchQuery,
   }) async {
     final _FakeAppModel appModel = _FakeAppModel(handler);
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],

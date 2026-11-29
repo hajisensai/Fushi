@@ -32,6 +32,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 /// Yomitan 结构化释义（class / style / data-dictionary 都要原样留下）。
 const String _kGlossary =
@@ -146,6 +147,7 @@ Future<void> _pumpEditor(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

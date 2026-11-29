@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 class PopupTestAppModel extends AppModel {
   PopupTestAppModel() : super(testPlatformServices());
@@ -72,6 +73,8 @@ Widget buildTestApp({required AppModel appModel, required Widget home}) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   final List<String> launchedUrls = <String>[];
 
   setUp(() {

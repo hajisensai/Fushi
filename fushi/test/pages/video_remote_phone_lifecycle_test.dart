@@ -26,6 +26,7 @@ import 'package:http/testing.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
@@ -99,6 +100,7 @@ void main() {
     await repository.setFushiClientUrls(<FushiClientUrl>[peer]);
     host = _PhoneHost();
     appModel = _RemotePageAppModel();
+    await ensureMemoryPrefs(appModel);
   });
   tearDown(() async => database.close());
 

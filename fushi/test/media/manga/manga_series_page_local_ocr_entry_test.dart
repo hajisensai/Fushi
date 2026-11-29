@@ -23,6 +23,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// 本地漫画作品页（用户 2026-10-14：「本地卷相比在线卷缺好多设置」「ocr 按钮也
 /// 少了」）：识别本卷入口 + 进度横幅、卷信息里的阅读进度、「管理本卷」打开书架
@@ -117,6 +118,8 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
   await db.prefsCore.load();
   addTearDown(db.close);
+  // 作品页读来源偏好（覆盖标题等）：来源接同一份库。
+  await useMemoryMediaSourceDb(db: db);
   final Directory root = Directory.systemTemp.createTempSync(
     'manga_series_local_root_',
   );

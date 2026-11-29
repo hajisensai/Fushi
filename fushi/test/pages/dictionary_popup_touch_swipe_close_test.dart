@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2770：Windows 触屏不能滑动关闭查词弹窗。
 ///
@@ -24,6 +25,8 @@ import '../widgets/widget_test_helpers.dart';
 ///   * 显式关：触摸与鼠标都不能滑关。
 ///   * 显式开：触摸与鼠标都能滑关（与修复前相同）。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   const Key headerKey = Key('bug2770-header');
   const Key bodyAnchorKey = Key('bug2770-body-anchor');
   const String prefKey = 'enable_swipe_to_close';

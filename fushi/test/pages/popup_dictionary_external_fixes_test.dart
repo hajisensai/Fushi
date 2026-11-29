@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-951 — app 外查词弹窗（独立 PopupDictionaryPage 表面）四症状修复守卫。
 /// 症状 A（点父弹窗关一层）/ C（关后代 helper）的精确路由由 source guard
@@ -76,6 +77,8 @@ Widget _wrap(AppModel appModel, Widget home) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   String popupSrc() => File(

@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 番剧下载「发现」流 UX 回归：
 /// - Nyaa 搜索网络故障不再吞成「无结果」/统一文案：错误态展示真实异常串 +
@@ -212,6 +213,7 @@ void main() {
     _FakeAppModel appModel, {
     NyaaTorrent? torrent,
   }) async {
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],

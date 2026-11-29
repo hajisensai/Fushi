@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:path/path.dart' as p;
+import '../../../helpers/memory_prefs.dart';
 
 /// 手写清单：5 页。
 /// - 第 0 页：两句，同一人；第二句跨两个块（3、4）。
@@ -176,6 +177,8 @@ void _expectShown(_Host host, int page, List<int> blocks) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   group('播放编排', () {
     test('条目铺满边看边听时间表；页段与 hold 覆盖照清单', () {
       final MangaRenderManifest m = _manifest();

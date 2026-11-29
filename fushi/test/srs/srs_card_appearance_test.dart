@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 const SrsCardLabels _labels = SrsCardLabels(
   allDefinitions: '全部"释义"',
@@ -620,6 +621,7 @@ void main() {
           ))!;
           addTearDown(() => tester.runAsync(db.close));
           final _AppearanceApp app = _AppearanceApp();
+          await ensureMemoryPrefs(app, tester: tester);
           await tester.pumpWidget(
             ProviderScope(
               overrides: <Override>[

@@ -43,6 +43,7 @@ import '../helpers/node_runtime.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 Future<SrsDbStore> _openStore(WidgetTester tester) async {
   final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
@@ -118,6 +119,7 @@ Future<void> _pumpReview(
       app ??
       (AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows));
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

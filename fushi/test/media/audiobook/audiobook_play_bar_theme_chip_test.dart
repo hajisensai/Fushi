@@ -22,6 +22,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/media/media_source.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/theme_fixture.dart';
@@ -46,7 +47,10 @@ AppModel _testAppModel({FushiDatabase? database}) {
   final AppModel appModel = AppModel(testPlatformServices())
     ..themeNotifier = themeNotifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tmpDir);
+  // 快捷设置里的阅读器条目读来源偏好：来源接同一份库（生产由 AppModel 的库会话接上）。
+  MediaSource.setDatabase(db);
   addTearDown(() async {
+    MediaSource.clearDatabase(db);
     themeNotifier.dispose();
     await db.close();
     tmpDir.deleteSync(recursive: true);

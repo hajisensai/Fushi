@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-4925：Android 查词弹窗里长按选字后拖选区柄调整范围，那一划横向位移过阈值，
 /// 抬手就被正文横滑检测器当成滑动关闭，弹窗直接关掉。
@@ -88,7 +89,8 @@ void main() {
   }
 
   group('正文横滑检测器 × WebView 选区', () {
-    setUp(() => source.deletePreference(key: 'enable_swipe_to_close'));
+    // 来源偏好接一份新的内存库：「滑动关闭」取出厂默认（开）。
+    setUp(() => useMemoryMediaSourceDb());
 
     testWidgets('对照：选区没变的正文横拖照常关', (WidgetTester tester) async {
       int dismissed = 0;

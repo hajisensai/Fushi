@@ -27,7 +27,7 @@ import '../helpers/glass_unwrap.dart';
 ///
 /// 该设置本身只是一个偏好；它的「生效」不在 reader CSS / 主题树里，而是在三个
 /// Jimaku 界面打开时的**语言预选**上——没有该系列的语言记忆时用它兜底。故用
-/// 三层咬住：偏好往返 → AppModel 归一（含仓库未就绪的回退）→ 番剧下载对话框
+/// 三层咬住：偏好往返 → AppModel 归一（偏好没装载就读会抛）→ 番剧下载对话框
 /// 真的按它预选语言 chip。
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -177,11 +177,13 @@ void main() {
       );
     });
 
-    test('偏好仓库未就绪 → 回退「不限」而不是抛', () {
-      // 未 initialise 的 AppModel（启动早期 / 测试替身）：`_prefsRepo` 为 null。
+    test('偏好没装载 → 读直接抛，不再静默回退「不限」', () {
+      // 「偏好可读」只有一个判据（AppModel.isPreferencesReady）：装载前读到的默认值
+      // 会被当成用户设置，所以装载前读一律抛。
       final AppModel model = AppModel(testPlatformServices());
-      expect(model.jimakuDefaultLanguage, '');
-      expect(model.jimakuDefaultLanguageOrNull, isNull);
+      expect(model.isPreferencesReady, isFalse);
+      expect(() => model.jimakuDefaultLanguage, throwsStateError);
+      expect(() => model.jimakuDefaultLanguageOrNull, throwsStateError);
     });
   });
 

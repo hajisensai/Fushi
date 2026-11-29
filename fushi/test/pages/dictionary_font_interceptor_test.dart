@@ -527,19 +527,17 @@ void main() {
 /// `ReaderFushiSource.readerSettings` 恒为 null（`initialiseForDictionaryPopup()`
 /// 从不给它赋值）。
 class _PopupProcessAppModel extends AppModel {
-  _PopupProcessAppModel(this._db, this._prefs) : super(testPlatformServices());
+  _PopupProcessAppModel(this._db, PreferencesRepository prefs)
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
+  }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
 
   @override
   bool get isDatabaseReady => true;
   @override
   FushiDatabase get database => _db;
-  @override
-  bool get isPreferencesReady => true;
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 }
 
 /// 初始化早期 / 测试 seam：late 字段还没赋值，读它会抛 LateInitializationError。

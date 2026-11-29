@@ -19,16 +19,15 @@ import '../helpers/test_platform_services.dart';
 /// 条目删除路由）；条目已被用户删掉 → superseded。全程经整张 app 操作目录，与 AI 页同口径。
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._db, this._prefs) : super(testPlatformServices());
+  _TestAppModel(this._db, PreferencesRepository prefs)
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
+  }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
 
   @override
   FushiDatabase get database => _db;
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 
   @override
   bool get isMigrationReadonly => false;

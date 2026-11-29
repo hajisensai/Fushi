@@ -55,6 +55,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 const FushiClientUrl _peer = FushiClientUrl(
   url: 'http://host:8765',
@@ -360,6 +361,7 @@ Future<void> _pumpHome(
   tester.view.physicalSize = const Size(412, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -1143,6 +1145,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       await tester.pumpWidget(
         ProviderScope(
@@ -2047,6 +2050,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       host.malformed['studyState'] = <String, Object?>{'result': 7};
       await tester.pumpWidget(
@@ -2137,6 +2141,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       await tester.pumpWidget(
         ProviderScope(
@@ -2232,6 +2237,7 @@ void main() {
         ),
       ))!;
       final AppModel app = AppModel(testPlatformServices());
+      await ensureMemoryPrefs(app, tester: tester);
       host.malformed['editHistory'] = <String, Object?>{'result': 7};
       await tester.pumpWidget(
         ProviderScope(

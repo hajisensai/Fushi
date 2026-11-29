@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 
 import '../widgets/widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-1353 guard: Ctrl+滚轮在查词弹窗内缩放内容（改词典字号，持久化）。
 ///
@@ -23,6 +24,8 @@ import '../helpers/glass_unwrap.dart';
 ///     dictionary_font_size_zoom_hint），且按钮与滚轮共用同一 JS 步进
 ///     `window.__fushiPopupZoomStep`（夹紧 / 即时 zoom / 持久化语义不漂移）。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   group('DictionaryPopupWebViewState 字号步进/夹紧 (TODO-1353)', () {
     test('上滚放大一档、下滚缩小一档（16 基准）', () {
       expect(

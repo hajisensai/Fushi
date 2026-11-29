@@ -22,11 +22,12 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/test_platform_services.dart';
 
-/// 页面测试用的 AppModel（偏好层没初始化）：「首次 v2 同步」视为已确认。
+/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
 ///
-/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：偏好层没初始化时 getter 恒为 false，
-/// 有笔记就弹确认框挡住后续点按、没笔记则写偏好失败——与被测功能无关，在这里钉成已确认。
-/// 专门测这个确认框的用例自己装真偏好层。
+/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
+/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
+/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
+/// 专门测这个确认框的用例用真 AppModel。
 ///
 /// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
 /// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。

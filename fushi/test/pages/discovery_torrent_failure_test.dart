@@ -11,7 +11,7 @@ import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -159,6 +160,7 @@ void main() {
         ),
         enqueueError: original,
       );
+      await wireMemoryPrefs(appModel, tester: tester);
       final BuildContext context = await pumpHost(tester);
       final int before = ErrorLogService.instance.entries.length;
 
@@ -264,9 +266,9 @@ class _ResolveThrowingSource extends MediaDiscoverySource {
   }
 }
 
-/// 只装配下载路径碰得到的两处：发现服务（找源）与偏好仓库——交给下载后端的
-/// 第一步 `resolveDownloadExecution` 读 `prefsRepo`，在这里抛出即模拟「解析已
-/// 成功、交接下载后端失败」。
+/// 只装配下载路径碰得到的两处：发现服务（找源）与数据库——交给下载后端的
+/// 第一步 `resolveDownloadExecution` 读完「下载执行设备」偏好就取 `database`，在这里
+/// 抛出即模拟「解析已成功、交接下载后端失败」（这条用例另接内存偏好）。
 class _StageTestAppModel extends AppModel {
   _StageTestAppModel({required MediaDiscoverySource source, this.enqueueError})
     : _service = MediaDiscoveryService(sources: <MediaDiscoverySource>[source]),
@@ -279,7 +281,7 @@ class _StageTestAppModel extends AppModel {
   MediaDiscoveryService get mediaDiscoveryService => _service;
 
   @override
-  PreferencesRepository get prefsRepo =>
+  FushiDatabase get database =>
       throw enqueueError ??
-          StateError('prefsRepo must not be reached before resolve succeeds');
+          StateError('database must not be reached before resolve succeeds');
 }

@@ -31,6 +31,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 假的内层 Anki 仓库：记录 mineEntry，结果与查重可配。
 class _FakeAnki extends BaseAnkiRepository {
@@ -1251,17 +1252,21 @@ void main() {
   });
 
   group('ankiRepositoryProvider 装饰链', () {
-    ProviderContainer container({
+    // 替身 AppModel 代表「初始化完成」的进程：接一份装载好的内存偏好（门判 isPreferencesReady）。
+    Future<ProviderContainer> container({
       required bool srsEnabled,
       required SrsMiningTarget target,
       bool mineToServer = false,
-    }) {
+    }) async {
+      final _TargetAppModel app = _TargetAppModel(
+        target,
+        mineToServer: mineToServer,
+      );
+      await wireMemoryPrefs(app);
       final ProviderContainer c = ProviderContainer(
         overrides: <Override>[
           platformServicesProvider.overrideWithValue(testPlatformServices()),
-          appProvider.overrideWith(
-            (Ref ref) => _TargetAppModel(target, mineToServer: mineToServer),
-          ),
+          appProvider.overrideWith((Ref ref) => app),
           srsModuleEnabledProvider.overrideWithValue(srsEnabled),
         ],
       );
@@ -1269,12 +1274,12 @@ void main() {
       return c;
     }
 
-    test('模块关着：链上没有 SRS 层（不论偏好怎么设）', () {
+    test('模块关着：链上没有 SRS 层（不论偏好怎么设）', () async {
       for (final SrsMiningTarget t in SrsMiningTarget.values) {
-        final BaseAnkiRepository repo = container(
+        final BaseAnkiRepository repo = (await container(
           srsEnabled: false,
           target: t,
-        ).read(ankiRepositoryProvider);
+        )).read(ankiRepositoryProvider);
         expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
       }
     });
@@ -1309,19 +1314,19 @@ void main() {
       expect(await repo.isDuplicate('雪', 'ゆき'), isFalse);
     });
 
-    test('模块开着、目标仍是 Anki：也不包', () {
-      final BaseAnkiRepository repo = container(
+    test('模块开着、目标仍是 Anki：也不包', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.anki,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
     });
 
-    test('模块开着、目标是 Fushi 复习：SRS 层在最外、不套自动重排，快照目录与 Anki 分开', () {
-      final BaseAnkiRepository repo = container(
+    test('模块开着、目标是 Fushi 复习：SRS 层在最外、不套自动重排，快照目录与 Anki 分开', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       // 复习出卡直接按词频名次排，不需要制卡后改写新卡位置：SRS 层外面不再有自动重排。
       expect(repo, isA<SrsMiningAnkiRepository>());
       expect(repo.supportsDeckReposition, isTrue);
@@ -1333,12 +1338,12 @@ void main() {
       expect(repositionTargetsSrsFor(repo), isTrue);
     });
 
-    test('制卡到已配对设备：不套本机复习层，查重与落卡都交给主机（§4.8）', () {
-      final BaseAnkiRepository repo = container(
+    test('制卡到已配对设备：不套本机复习层，查重与落卡都交给主机（§4.8）', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
         mineToServer: true,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
       expect(
         ankiRepositoryChainLabel(repo),
@@ -1346,11 +1351,11 @@ void main() {
       );
     });
 
-    test('目标是 Anki：重排快照仍落在 Anki 的目录', () {
-      final BaseAnkiRepository repo = container(
+    test('目标是 Anki：重排快照仍落在 Anki 的目录', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.anki,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       expect(
         repositionSnapshotFolderFor(repo),
         AnkiDeckRepositionRunner.kAnkiSnapshotFolder,

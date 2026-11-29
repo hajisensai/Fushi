@@ -16,6 +16,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///
@@ -35,6 +36,8 @@ import '../helpers/popup_mining_target_overrides.dart';
 /// onWebViewCreated → onLoadStop、并记录 evaluateJavascript 脚本与 JS 处理器的
 /// 记录桩，用真实的 _pushResults / popupRendered 往返驱动上述状态机。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   late RecordingWebViewHarness harness;
 
   setUp(() {

@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 健康卡 Anki 行接真实配置状态（BUG-1007）后，页面 watch AnkiViewModel →
 /// ankiRepositoryProvider → platformServicesProvider，测试需注入 fake 平台服务。
@@ -1158,6 +1159,7 @@ void main() {
       WidgetTester tester,
     ) async {
       app = _AutoLookupAppModel();
+      await ensureMemoryPrefs(app, tester: tester);
       final SharedLookupPopupHost shared = SharedLookupPopupHost();
       addTearDown(shared.dispose);
       await tester.pumpWidget(

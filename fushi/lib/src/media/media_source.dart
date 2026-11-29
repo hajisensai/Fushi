@@ -112,6 +112,10 @@ abstract class MediaSource {
     if (identical(_sharedDb, db)) _sharedDb = null;
   }
 
+  /// 测试夹具判「来源偏好接没接库」（没接就由测试显式接一份内存库）。
+  @visibleForTesting
+  static bool get hasDatabase => _sharedDb != null;
+
   /// Shared database for subclasses that persist beyond the preference cache
   /// (e.g. ReaderFushiSource writing back epubBooks.author for BUG-220). Null
   /// until [setDatabase] runs in [AppModel.initialise].

@@ -17,6 +17,7 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _OverlayTestEngine extends EngineHookGalAudioSource {
   _OverlayTestEngine()
@@ -58,6 +59,8 @@ Future<void> _waitUntil(bool Function() done) async {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  setUp(() => useMemoryMediaSourceDb());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const MethodChannel channel = MethodChannel('app.fushi.reader/gal_hook_text');

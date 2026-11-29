@@ -34,18 +34,16 @@ import '../helpers/test_platform_services.dart';
 /// NFO / 海报 sidecar、登记所有权账本、换封面。
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._db, this._prefs, this._thumbs)
-    : super(testPlatformServices());
+  _TestAppModel(this._db, PreferencesRepository prefs, this._thumbs)
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
+  }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
   final Directory _thumbs;
 
   @override
   FushiDatabase get database => _db;
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 
   @override
   bool get isMigrationReadonly => false;

@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-880: restore "horizontal swipe-to-close on the popup BODY".
 ///
@@ -116,6 +117,8 @@ Future<void> _dragOn(
 void main() {
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
+    // 弹窗的滑关参数读来源偏好：接一份内存库。
+    await useMemoryMediaSourceDb();
     await ReaderFushiSource.instance.setDismissSwipeSensitivity(0.6);
   });
 
