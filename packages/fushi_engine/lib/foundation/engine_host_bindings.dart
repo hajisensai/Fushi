@@ -1,0 +1,433 @@
+/// 引擎对宿主的全部装配点，一次安装（架构重构 A4，审计 engine-global-host-bindings）。
+///
+/// 以前这些是散在十来个库里的可写顶层变量，app（`installEngineHostBindings`）与无头服务端
+/// （`installServerHostBindings`）各写一份逐行赋值清单：新增一个钩子，编译器不会提醒另一侧去装，
+/// 漏装要到运行时才炸（服务端漏装有声书文档根、`:popup` 进程漏装数据根 BUG-4940）。现在：
+///
+/// - 钩子是 [EngineHostBindings] 的 **required** 字段；可以不给的那些是 [HostSlot]，宿主必须明说
+///   「接了 / 这一侧不适用 / 还没接」。新增一个钩子，两个宿主的装配都编不过。
+/// - 唯一入口 [installEngine]：一个 isolate 里只能装一次，重复安装直接抛。**每个 isolate 入口各自
+///   调用**——Dart 全局按 isolate 隔离，主 isolate 装的值带不进别的 isolate（app 的各个
+///   `@pragma('vm:entry-point')` 入口、服务端 CLI 入口、引擎自己起的常驻 worker isolate）。
+/// - 各库原来的顶层名字（`engineLog`、`enginePaths`、`ffmpegPlatformBackendProvider` …）还在，但只是
+///   读这份装配的 getter；同名 setter 标了 `@visibleForTesting`，只给测试替换单个钩子用。
+///
+/// 只收 `fushi_engine` 自己的钩子。`fushi_core` 的 `fushiDebugPrint`、`fushi_audio` 的
+/// `AudiobookStorage.*`、ASR 包的装配点属于别的包，由宿主的入口函数与本装配一起装。
+library;
+
+import 'dart:io';
+
+import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/media/audiobook/book_text_sections.dart'
+    show PdfTextSectionsLoader;
+import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
+    show FfmpegBackend;
+import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart'
+    show
+        VideoMetadataProviderDisplayName,
+        defaultVideoMetadataProviderDisplayName;
+import 'package:fushi_engine/ocr/ocr_host_bindings.dart'
+    show OcrIsolateBootstrap;
+import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
+import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
+    show FfmpegRemoteInputRoute;
+import 'package:meta/meta.dart';
+
+export 'package:fushi_engine/foundation/host_slot.dart';
+
+/// 对一个文件做图片缓存操作的钩子。
+typedef EngineImageCacheHook = Future<void> Function(File file);
+
+/// 在词典文件映射保持释放的作用域里跑 body（见 `dictionary_engine_hooks.dart`）。
+typedef DictionaryMappingsReleasedScope =
+    Future<T> Function<T>(Future<T> Function() body);
+
+/// 给定 ffmpeg 输入地址，返回该怎么连（见 `desktop_audio_clipper.dart`）。
+typedef FfmpegRemoteInputRouteResolver =
+    FfmpegRemoteInputRoute? Function(String inputPath);
+
+/// OCR 后台 isolate 的引导：顶层函数 + 可跨 isolate 发送的参数。
+final class OcrIsolateBootstrapBinding {
+  const OcrIsolateBootstrapBinding(this.bootstrap, this.argument);
+
+  final OcrIsolateBootstrap bootstrap;
+
+  /// 传给 [bootstrap] 的参数（必须可跨 isolate 发送，如 `RootIsolateToken`）。
+  final Object? argument;
+}
+
+/// 引擎对宿主的全部装配点。字段说明见各库里同名的 getter。
+final class EngineHostBindings {
+  const EngineHostBindings({
+    required this.log,
+    required this.paths,
+    required this.videoMetadataProviderDisplayName,
+    required this.evictImageCacheForFile,
+    required this.releaseImageCacheBeforeDelete,
+    required this.withDictionaryMappingsReleased,
+    required this.ffmpegPlatformBackend,
+    required this.ffmpegPathOverride,
+    required this.ffprobePathOverride,
+    required this.ffmpegRemoteInputRoute,
+    required this.aacsDecryptionAvailable,
+    required this.pdfTextSections,
+    required this.ocrSessionFactory,
+    required this.ocrIsolateBootstrap,
+  });
+
+  /// 引擎自己起的常驻 worker isolate（内置 BT 引擎）：只把日志转回主 isolate，别的钩子它用不到，
+  /// 逐个写明不适用——worker 里读到数据根 / ffmpeg 就是编程错误，如实抛。
+  const EngineHostBindings.forwardingWorker({required this.log})
+    : paths = const UninstalledEnginePaths(),
+      videoMetadataProviderDisplayName = const HostNotApplicable(
+        'worker isolate 不渲染来源名',
+      ),
+      evictImageCacheForFile = const HostNotApplicable('worker isolate 没有图片缓存'),
+      releaseImageCacheBeforeDelete = const HostNotApplicable(
+        'worker isolate 没有图片缓存',
+      ),
+      withDictionaryMappingsReleased = const HostNotApplicable(
+        'worker isolate 不碰词典文件',
+      ),
+      ffmpegPlatformBackend = const HostNotApplicable(
+        'worker isolate 不跑 ffmpeg',
+      ),
+      ffmpegPathOverride = const HostNotApplicable('worker isolate 不跑 ffmpeg'),
+      ffprobePathOverride = const HostNotApplicable('worker isolate 不跑 ffmpeg'),
+      ffmpegRemoteInputRoute = const HostNotApplicable(
+        'worker isolate 不跑 ffmpeg',
+      ),
+      aacsDecryptionAvailable = false,
+      pdfTextSections = const HostNotApplicable('worker isolate 不读 PDF'),
+      ocrSessionFactory = const HostNotApplicable('worker isolate 不跑 OCR'),
+      ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR');
+
+  /// 结构化日志（`engineLog`）。
+  final EngineLogSink log;
+
+  /// 数据根（`enginePaths`）。
+  final EnginePaths paths;
+
+  /// 资料源的用户可见名（`videoMetadataProviderDisplayName`）；不适用 = 不翻译的品牌名。
+  final HostSlot<VideoMetadataProviderDisplayName>
+  videoMetadataProviderDisplayName;
+
+  /// 写后驱逐图片缓存（`evictImageCacheForFile`）；不适用 = 宿主没有图片缓存。
+  final HostSlot<EngineImageCacheHook> evictImageCacheForFile;
+
+  /// 删前释放图片缓存对文件的引用（`releaseImageCacheBeforeDelete`）。
+  final HostSlot<EngineImageCacheHook> releaseImageCacheBeforeDelete;
+
+  /// 删 / 覆盖词典文件前释放 FFI 引擎的映射（`withDictionaryMappingsReleased`）；不适用 = 宿主没装
+  /// 词典引擎，直接跑 body。
+  final HostSlot<DictionaryMappingsReleasedScope>
+  withDictionaryMappingsReleased;
+
+  /// 平台专属 ffmpeg 后端（`ffmpegPlatformBackendProvider`）；不适用 = 走系统 CLI。
+  final HostSlot<FfmpegBackend Function()> ffmpegPlatformBackend;
+
+  /// 宿主配置的 ffmpeg / ffprobe 路径（`ffmpegPathOverride` / `ffprobePathOverride`）；不适用 = 没有
+  /// 这项配置，按 `FUSHI_FFMPEG` 与 PATH 走。
+  final HostSlot<String> ffmpegPathOverride;
+  final HostSlot<String> ffprobePathOverride;
+
+  /// ffmpeg 远端输入的连法（`ffmpegRemoteInputRouteResolver`）；不适用 = 直连。
+  final HostSlot<FfmpegRemoteInputRouteResolver> ffmpegRemoteInputRoute;
+
+  /// 蓝光 AACS 解密的商店合规门（`aacsDecryptionAvailable`）。
+  final bool aacsDecryptionAvailable;
+
+  /// PDF 文本层读取（`pdfTextSectionsLoader`）；不适用 = 宿主没有 PDFium。
+  final HostSlot<PdfTextSectionsLoader> pdfTextSections;
+
+  /// 在后台 isolate 里构造 OCR 会话工厂的顶层函数（`ocrSessionFactoryBuilder`）。
+  final HostSlot<OcrSessionFactory Function()> ocrSessionFactory;
+
+  /// OCR 后台 isolate 的引导（`ocrIsolateBootstrap` / `ocrIsolateBootstrapArg`）；不适用 = 不需要引导。
+  final HostSlot<OcrIsolateBootstrapBinding> ocrIsolateBootstrap;
+
+  /// 钩子表（`docs/agent/server-parity-gaps.md` 的生成段读它）。
+  List<HostSlotEntry> get slots => <HostSlotEntry>[
+    HostSlotEntry(
+      'videoMetadataProviderDisplayName',
+      videoMetadataProviderDisplayName,
+    ),
+    HostSlotEntry('evictImageCacheForFile', evictImageCacheForFile),
+    HostSlotEntry(
+      'releaseImageCacheBeforeDelete',
+      releaseImageCacheBeforeDelete,
+    ),
+    HostSlotEntry(
+      'withDictionaryMappingsReleased',
+      withDictionaryMappingsReleased,
+    ),
+    HostSlotEntry('ffmpegPlatformBackend', ffmpegPlatformBackend),
+    HostSlotEntry('ffmpegPathOverride', ffmpegPathOverride),
+    HostSlotEntry('ffprobePathOverride', ffprobePathOverride),
+    HostSlotEntry('ffmpegRemoteInputRoute', ffmpegRemoteInputRoute),
+    HostSlotEntry('pdfTextSections', pdfTextSections),
+    HostSlotEntry('ocrSessionFactory', ocrSessionFactory),
+    HostSlotEntry('ocrIsolateBootstrap', ocrIsolateBootstrap),
+  ];
+}
+
+const String _kUninstalled = '这个 isolate 还没调 installEngine';
+
+/// 还没安装时的读数：与安装机制出现之前各顶层变量的默认值逐项相同（纯 Dart 单测不装也能跑；
+/// 数据根没装就读是编程错误，[UninstalledEnginePaths] 如实抛）。AACS 的默认按同一判据
+/// fail-closed：没人装的后台 isolate 里，iOS 也绝不读取 / 下载播放配置。
+final EngineHostBindings _uninstalled = EngineHostBindings(
+  log: const StderrEngineLogSink(),
+  paths: const UninstalledEnginePaths(),
+  videoMetadataProviderDisplayName: const HostNotApplicable(_kUninstalled),
+  evictImageCacheForFile: const HostNotApplicable(_kUninstalled),
+  releaseImageCacheBeforeDelete: const HostNotApplicable(_kUninstalled),
+  withDictionaryMappingsReleased: const HostNotApplicable(_kUninstalled),
+  ffmpegPlatformBackend: const HostNotApplicable(_kUninstalled),
+  ffmpegPathOverride: const HostNotApplicable(_kUninstalled),
+  ffprobePathOverride: const HostNotApplicable(_kUninstalled),
+  ffmpegRemoteInputRoute: const HostNotApplicable(_kUninstalled),
+  aacsDecryptionAvailable: !Platform.isIOS,
+  pdfTextSections: const HostNotApplicable(_kUninstalled),
+  ocrSessionFactory: const HostNotApplicable(_kUninstalled),
+  ocrIsolateBootstrap: const HostNotApplicable(_kUninstalled),
+);
+
+EngineHostBindings _current = _uninstalled;
+
+/// [installEngine] 装进来的那一份（[_current] 可能已被测试 setter 换掉个别项）。
+EngineHostBindings? _installedBindings;
+bool _installed = false;
+
+/// 本 isolate 当前的装配（没装过 = 默认读数）。
+EngineHostBindings get engineHostBindings => _current;
+
+/// 本 isolate 装过没有。
+bool get isEngineInstalled => _installed;
+
+/// 安装本 isolate 的引擎装配。一个 isolate 只能装一次：重复安装是编程错误（两处入口各装各的，
+/// 后装的悄悄顶掉先装的），直接抛。测试要重装先 [resetEngineBindings]。
+void installEngine(EngineHostBindings bindings) {
+  if (_installed) {
+    throw StateError(
+      'installEngine 已经在这个 isolate 里调用过：引擎装配只能装一次。'
+      '测试里要换装配先调 resetEngineBindings()。',
+    );
+  }
+  _current = bindings;
+  _installedBindings = bindings;
+  _installed = true;
+}
+
+/// 卸下 [bindings]——必须就是本 isolate 当前装着的那一份。给「一次运行一份装配」的宿主用：服务端
+/// CLI 的一次运行装自己的数据根与日志，运行收尾（日志关闭之前）卸下，同一进程里下一次运行再装自己的。
+/// 卸的不是当前那份即抛：两次运行的装配交错了。
+void uninstallEngine(EngineHostBindings bindings) {
+  if (!_installed || !identical(_installedBindings, bindings)) {
+    throw StateError('uninstallEngine：要卸的不是本 isolate 当前装着的那份引擎装配');
+  }
+  _current = _uninstalled;
+  _installedBindings = null;
+  _installed = false;
+}
+
+/// 回到没装过的状态（测试用）。
+@visibleForTesting
+void resetEngineBindings() {
+  _current = _uninstalled;
+  _installedBindings = null;
+  _installed = false;
+}
+
+/// 测试 setter 的落点：就地换掉当前装配里的几项（不改变「装过没有」）。
+void _patch({
+  EngineLogSink? log,
+  EnginePaths? paths,
+  HostSlot<VideoMetadataProviderDisplayName>? videoMetadataProviderDisplayName,
+  HostSlot<EngineImageCacheHook>? evictImageCacheForFile,
+  HostSlot<EngineImageCacheHook>? releaseImageCacheBeforeDelete,
+  HostSlot<DictionaryMappingsReleasedScope>? withDictionaryMappingsReleased,
+  HostSlot<FfmpegBackend Function()>? ffmpegPlatformBackend,
+  HostSlot<String>? ffmpegPathOverride,
+  HostSlot<String>? ffprobePathOverride,
+  HostSlot<FfmpegRemoteInputRouteResolver>? ffmpegRemoteInputRoute,
+  bool? aacsDecryptionAvailable,
+  HostSlot<PdfTextSectionsLoader>? pdfTextSections,
+  HostSlot<OcrSessionFactory Function()>? ocrSessionFactory,
+  HostSlot<OcrIsolateBootstrapBinding>? ocrIsolateBootstrap,
+}) {
+  final EngineHostBindings b = _current;
+  _current = EngineHostBindings(
+    log: log ?? b.log,
+    paths: paths ?? b.paths,
+    videoMetadataProviderDisplayName:
+        videoMetadataProviderDisplayName ?? b.videoMetadataProviderDisplayName,
+    evictImageCacheForFile: evictImageCacheForFile ?? b.evictImageCacheForFile,
+    releaseImageCacheBeforeDelete:
+        releaseImageCacheBeforeDelete ?? b.releaseImageCacheBeforeDelete,
+    withDictionaryMappingsReleased:
+        withDictionaryMappingsReleased ?? b.withDictionaryMappingsReleased,
+    ffmpegPlatformBackend: ffmpegPlatformBackend ?? b.ffmpegPlatformBackend,
+    ffmpegPathOverride: ffmpegPathOverride ?? b.ffmpegPathOverride,
+    ffprobePathOverride: ffprobePathOverride ?? b.ffprobePathOverride,
+    ffmpegRemoteInputRoute: ffmpegRemoteInputRoute ?? b.ffmpegRemoteInputRoute,
+    aacsDecryptionAvailable:
+        aacsDecryptionAvailable ?? b.aacsDecryptionAvailable,
+    pdfTextSections: pdfTextSections ?? b.pdfTextSections,
+    ocrSessionFactory: ocrSessionFactory ?? b.ocrSessionFactory,
+    ocrIsolateBootstrap: ocrIsolateBootstrap ?? b.ocrIsolateBootstrap,
+  );
+}
+
+/// 把测试写进 setter 的可空值换成槽位（null = 不适用）。
+HostSlot<T> _slotOf<T extends Object>(T? value) =>
+    value == null ? HostNotApplicable<T>('测试里置空') : HostProvided<T>(value);
+
+// ── 各钩子的读口（原来各库里的可写顶层变量；各库 `export … show` 这里的同名成员）。同名 setter 只给
+//    测试替换单个钩子用：生产代码改装配只有 [installEngine] 一条路。
+
+/// 本 isolate 的日志出口（没装 = stderr）。
+EngineLogSink get engineLog => _current.log;
+
+@visibleForTesting
+set engineLog(EngineLogSink sink) => _patch(log: sink);
+
+/// 本 isolate 的数据根（没装就读即抛）。
+EnginePaths get enginePaths => _current.paths;
+
+@visibleForTesting
+set enginePaths(EnginePaths paths) => _patch(paths: paths);
+
+/// 资料源的用户可见名（宿主不适用时是不翻译的品牌名）。
+VideoMetadataProviderDisplayName get videoMetadataProviderDisplayName =>
+    _current.videoMetadataProviderDisplayName.valueOrNull ??
+    defaultVideoMetadataProviderDisplayName;
+
+@visibleForTesting
+set videoMetadataProviderDisplayName(VideoMetadataProviderDisplayName name) =>
+    _patch(
+      videoMetadataProviderDisplayName:
+          HostProvided<VideoMetadataProviderDisplayName>(name),
+    );
+
+Future<void> _noImageCache(File _) async {}
+
+/// 写后驱逐图片缓存（宿主没有图片缓存时什么也不做）。
+EngineImageCacheHook get evictImageCacheForFile =>
+    _current.evictImageCacheForFile.valueOrNull ?? _noImageCache;
+
+@visibleForTesting
+set evictImageCacheForFile(EngineImageCacheHook hook) =>
+    _patch(evictImageCacheForFile: HostProvided<EngineImageCacheHook>(hook));
+
+/// 删前释放图片缓存对文件的引用（宿主没有图片缓存时什么也不做）。
+EngineImageCacheHook get releaseImageCacheBeforeDelete =>
+    _current.releaseImageCacheBeforeDelete.valueOrNull ?? _noImageCache;
+
+@visibleForTesting
+set releaseImageCacheBeforeDelete(EngineImageCacheHook hook) => _patch(
+  releaseImageCacheBeforeDelete: HostProvided<EngineImageCacheHook>(hook),
+);
+
+Future<T> _runWithoutDictionaryEngine<T>(Future<T> Function() body) => body();
+
+/// 在词典文件映射保持释放的作用域里跑 body（宿主没装词典引擎时直接跑）。
+DictionaryMappingsReleasedScope get withDictionaryMappingsReleased =>
+    _current.withDictionaryMappingsReleased.valueOrNull ??
+    _runWithoutDictionaryEngine;
+
+@visibleForTesting
+set withDictionaryMappingsReleased(DictionaryMappingsReleasedScope scope) =>
+    _patch(
+      withDictionaryMappingsReleased:
+          HostProvided<DictionaryMappingsReleasedScope>(scope),
+    );
+
+/// 平台专属 ffmpeg 后端；null = 走系统 CLI。
+FfmpegBackend Function()? get ffmpegPlatformBackendProvider =>
+    _current.ffmpegPlatformBackend.valueOrNull;
+
+@visibleForTesting
+set ffmpegPlatformBackendProvider(FfmpegBackend Function()? provider) =>
+    _patch(ffmpegPlatformBackend: _slotOf<FfmpegBackend Function()>(provider));
+
+/// 宿主配置的 ffmpeg 路径；null = 没有这项配置。
+String? get ffmpegPathOverride => _current.ffmpegPathOverride.valueOrNull;
+
+@visibleForTesting
+set ffmpegPathOverride(String? path) =>
+    _patch(ffmpegPathOverride: _slotOf<String>(path));
+
+/// 宿主配置的 ffprobe 路径；null = 没有这项配置。
+String? get ffprobePathOverride => _current.ffprobePathOverride.valueOrNull;
+
+@visibleForTesting
+set ffprobePathOverride(String? path) =>
+    _patch(ffprobePathOverride: _slotOf<String>(path));
+
+/// ffmpeg 远端输入的连法；null = 直连。
+FfmpegRemoteInputRouteResolver? get ffmpegRemoteInputRouteResolver =>
+    _current.ffmpegRemoteInputRoute.valueOrNull;
+
+@visibleForTesting
+set ffmpegRemoteInputRouteResolver(FfmpegRemoteInputRouteResolver? resolver) =>
+    _patch(
+      ffmpegRemoteInputRoute: _slotOf<FfmpegRemoteInputRouteResolver>(resolver),
+    );
+
+/// 蓝光 AACS 解密的商店合规门。唯一判据在 app 的 `StoreRestrictedCapability.aacsDecryption`（iOS 不
+/// 装配）；没装过的 isolate 按同一判据 fail-closed。关闭时加密码流报 `BlurayEncryptedStreamException`。
+bool get aacsDecryptionAvailable => _current.aacsDecryptionAvailable;
+
+@visibleForTesting
+set aacsDecryptionAvailable(bool available) =>
+    _patch(aacsDecryptionAvailable: available);
+
+/// 宿主注入的 PDF 文本层读取器；null = 宿主没有 PDFium。
+PdfTextSectionsLoader? get pdfTextSectionsLoader =>
+    _current.pdfTextSections.valueOrNull;
+
+@visibleForTesting
+set pdfTextSectionsLoader(PdfTextSectionsLoader? loader) =>
+    _patch(pdfTextSections: _slotOf<PdfTextSectionsLoader>(loader));
+
+/// 在后台 isolate 里构造 OCR 会话工厂（顶层函数）；null = 没装。
+OcrSessionFactory Function()? get ocrSessionFactoryBuilder =>
+    _current.ocrSessionFactory.valueOrNull;
+
+@visibleForTesting
+set ocrSessionFactoryBuilder(OcrSessionFactory Function()? builder) =>
+    _patch(ocrSessionFactory: _slotOf<OcrSessionFactory Function()>(builder));
+
+/// OCR 后台 isolate 启动后第一件事（顶层函数；null = 不需要引导）。
+OcrIsolateBootstrap? get ocrIsolateBootstrap =>
+    _current.ocrIsolateBootstrap.valueOrNull?.bootstrap;
+
+/// 测试替换引导回调（参数保留当前值）。
+@visibleForTesting
+set ocrIsolateBootstrap(OcrIsolateBootstrap? bootstrap) => _patch(
+  ocrIsolateBootstrap: _slotOf<OcrIsolateBootstrapBinding>(
+    bootstrap == null
+        ? null
+        : OcrIsolateBootstrapBinding(bootstrap, ocrIsolateBootstrapArg),
+  ),
+);
+
+/// 传给 [ocrIsolateBootstrap] 的参数（必须可跨 isolate 发送，如 `RootIsolateToken`）。
+Object? get ocrIsolateBootstrapArg =>
+    _current.ocrIsolateBootstrap.valueOrNull?.argument;
+
+/// 测试替换引导参数（回调保留当前值；没有回调时不生效——参数只随回调存在）。
+@visibleForTesting
+set ocrIsolateBootstrapArg(Object? argument) {
+  final OcrIsolateBootstrap? bootstrap = ocrIsolateBootstrap;
+  if (bootstrap == null) return;
+  _patch(
+    ocrIsolateBootstrap: HostProvided<OcrIsolateBootstrapBinding>(
+      OcrIsolateBootstrapBinding(bootstrap, argument),
+    ),
+  );
+}

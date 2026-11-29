@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -51,6 +52,7 @@ void main() {
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
     // 与生产同一个装配入口：有声书持久根 / 书目录根都落在 data 目录下。
+    resetEngineBindings();
     installServerHostBindings(
       config: ServerConfig.defaults(dataDir: paths.dataDir),
       paths: paths,

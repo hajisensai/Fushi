@@ -1,0 +1,126 @@
+import 'dart:io';
+
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:test/test.dart';
+
+/// 架构重构 A4（审计 engine-global-host-bindings）：引擎对宿主的装配点一次安装、每个 isolate 各装各的。
+final class _Log implements EngineLogSink {
+  @override
+  void log(String source, Object error, [StackTrace? stack]) {}
+
+  @override
+  void logDiagnostic(String source, Object info) {}
+
+  @override
+  void logFatal(String source, Object error, [StackTrace? stack]) {}
+}
+
+EngineHostBindings _bindings({EngineLogSink? log, String? ffmpeg}) =>
+    EngineHostBindings(
+      log: log ?? _Log(),
+      paths: FixedEnginePaths(
+        documents: Directory.systemTemp,
+        support: Directory.systemTemp,
+        temp: Directory.systemTemp,
+      ),
+      videoMetadataProviderDisplayName: const HostNotApplicable('test'),
+      evictImageCacheForFile: const HostNotApplicable('test'),
+      releaseImageCacheBeforeDelete: const HostNotApplicable('test'),
+      withDictionaryMappingsReleased: const HostNotApplicable('test'),
+      ffmpegPlatformBackend: const HostNotApplicable('test'),
+      ffmpegPathOverride: ffmpeg == null
+          ? const HostNotApplicable<String>('test')
+          : HostProvided<String>(ffmpeg),
+      ffprobePathOverride: const HostNotYetWired('BUG-0000'),
+      ffmpegRemoteInputRoute: const HostNotApplicable('test'),
+      aacsDecryptionAvailable: true,
+      pdfTextSections: const HostNotApplicable('test'),
+      ocrSessionFactory: const HostNotApplicable('test'),
+      ocrIsolateBootstrap: const HostNotApplicable('test'),
+    );
+
+void main() {
+  setUp(resetEngineBindings);
+  tearDown(resetEngineBindings);
+
+  test('没装过：读到的是默认读数，数据根一读就抛', () {
+    expect(isEngineInstalled, isFalse);
+    expect(engineLog, isA<StderrEngineLogSink>());
+    expect(enginePaths, isA<UninstalledEnginePaths>());
+    expect(enginePaths.supportRootDirectory, throwsStateError);
+    expect(ffmpegPathOverride, isNull);
+    expect(ffmpegPlatformBackendProvider, isNull);
+  });
+
+  test('装一次：各库的读口读到的就是这份装配', () {
+    final _Log log = _Log();
+    installEngine(_bindings(log: log, ffmpeg: '/opt/ffmpeg'));
+
+    expect(isEngineInstalled, isTrue);
+    expect(identical(engineLog, log), isTrue);
+    expect(enginePaths, isA<FixedEnginePaths>());
+    expect(ffmpegPathOverride, '/opt/ffmpeg');
+    expect(ffprobePathOverride, isNull);
+  });
+
+  test('重复安装直接抛，先装的那份不被顶掉', () {
+    final _Log first = _Log();
+    installEngine(_bindings(log: first));
+
+    expect(() => installEngine(_bindings()), throwsStateError);
+    expect(identical(engineLog, first), isTrue);
+  });
+
+  test('卸载与安装成对：只能卸当前装着的那一份，卸完可以再装', () {
+    final EngineHostBindings mine = _bindings();
+    final EngineHostBindings other = _bindings();
+    expect(() => uninstallEngine(mine), throwsStateError, reason: '还没装');
+
+    installEngine(mine);
+    expect(() => uninstallEngine(other), throwsStateError, reason: '不是这一份');
+    // 测试 setter 换掉个别钩子不影响「装的是哪一份」。
+    engineLog = _Log();
+    uninstallEngine(mine);
+
+    expect(isEngineInstalled, isFalse);
+    expect(engineLog, isA<StderrEngineLogSink>());
+    installEngine(other);
+    expect(isEngineInstalled, isTrue);
+  });
+
+  test('槽位表列出每一个可以不给的钩子，生成的表只含没接的', () {
+    final EngineHostBindings bindings = _bindings(ffmpeg: '/opt/ffmpeg');
+    final String table = renderHostSlotGapTable(bindings.slots);
+
+    expect(table, isNot(contains('`ffmpegPathOverride`')));
+    expect(table, contains('| `ffprobePathOverride` | 未接 | BUG-0000 |'));
+    expect(table, contains('| `pdfTextSections` | 不适用 | test |'));
+  });
+
+  test('守卫：EngineHostBindings 的每个 HostSlot 字段都进了槽位表', () {
+    // 新增一个可以不给的钩子却忘了列进 slots，钩子表（server-parity-gaps.md）就会漏掉它。
+    final String source = File(
+      'lib/foundation/engine_host_bindings.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final String body = source.substring(
+      source.indexOf('final class EngineHostBindings {'),
+      source.indexOf('const String _kUninstalled'),
+    );
+    final Set<String> fields = <String>{
+      for (final RegExpMatch m in RegExp(
+        r'^  final HostSlot<[^;]*?>\s+(\w+);',
+        multiLine: true,
+        dotAll: true,
+      ).allMatches(body))
+        m.group(1)!,
+    };
+    final Set<String> listed = <String>{
+      for (final HostSlotEntry e in _bindings().slots) e.name,
+    };
+    expect(fields, isNotEmpty);
+    expect(listed, fields);
+  });
+}
