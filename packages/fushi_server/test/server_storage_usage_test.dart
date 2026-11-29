@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show debugScratchRootOverride;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
+import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_storage_usage.dart';
 import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 /// 无头服务端的 `GET /api/admin/storage/usage` 用的装配：与 app 同一个扫描器，根与登记表
@@ -72,6 +76,33 @@ void main() {
       ],
       reason: '与 app 的 storage.usage 同一个形状：每个类目一行',
     );
+  });
+
+  test('server.storage.usage 是 OpSpec 声明的只读操作，转给管理接口的同名路由', () async {
+    write('support/fushi.db', 100);
+    final StorageUsageSnapshotService s = service();
+    final List<String> requests = <String>[];
+    final OpInvoker invoker = OpInvoker(
+      buildServerAdminOpCatalog(
+        () => (shelf.Request request) async {
+          requests.add('${request.method} /${request.url.path}');
+          return shelf.Response.ok(
+            jsonEncode((await s.report(owners: kServerStorageOwners)).toWire()),
+            headers: const <String, String>{'Content-Type': 'application/json'},
+          );
+        },
+      ),
+    );
+    final FushiOp op = invoker.catalog['server.storage.usage']!;
+    expect(op.risk, OpRisk.read);
+    expect(op.declared, isTrue);
+    final OpInvocation got = await invoker.invoke(
+      'server.storage.usage',
+      const <String, Object?>{},
+      caller: OpCaller.model,
+    );
+    expect((got.result! as Map<Object?, Object?>)['totalBytes'], 100);
+    expect(requests, <String>['GET ${ServerStorageOps.usagePath}']);
   });
 
   test('服务端只读：报告里的明细经所有者删不掉', () async {
