@@ -26,7 +26,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/srs/srs_backup_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
-    show srsCacheConfigFor, srsProfileHasUserData;
+    show srsCacheConfig, srsProfileHasUserData;
 
 /// 清单条目名。
 const String kSrsBackupManifestEntry = 'srs/manifest.json';
@@ -391,7 +391,7 @@ Future<SrsBackupLanded> srsLandBackupUnit({
         'path': path,
         'scratch': scratch,
         'backupProfile': backupProfile,
-        'caches': srsCacheConfigFor(backupProfile),
+        'caches': srsCacheConfig(),
         'confirmed': confirmed,
         'preflight': preflight,
       },
@@ -408,7 +408,7 @@ Future<SrsBackupLanded> srsLandBackupUnit({
         'path': path,
         'scratch': scratch,
         'backupProfile': backupProfile,
-        'caches': srsCacheConfigFor(backupProfile),
+        'caches': srsCacheConfig(),
         'confirmed': confirmed,
         'preflight': preflight,
       },

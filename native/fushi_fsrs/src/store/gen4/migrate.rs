@@ -434,7 +434,7 @@ fn probe_schema(path: &Path) -> Result<Option<i64>, Result<String, String>> {
     })
 }
 
-/// 本次迁移要给缓存配置的 profile：旧库里全部有数据的 profile（`legacy::all_profiles`，含只在投影表里的孤儿 uid）。
+/// 旧库里全部有数据的 profile（`legacy::all_profiles`，含只在投影表里的孤儿 uid；迁移本身的缓存配置全库一份，不按它列）。
 /// 全局命令 `gen4_migrate_profiles` 回给 Dart（只读，开读快照、读完即关；每张表按 profile 跳着取，profile 数 × 一次索引
 /// 查找，但仍是毫秒级以上的磁盘读，Dart 在后台 isolate 调）。
 pub fn legacy_profiles(dir: &Path) -> Result<Vec<String>, String> {

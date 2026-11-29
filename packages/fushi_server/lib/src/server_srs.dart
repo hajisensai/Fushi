@@ -308,11 +308,6 @@ final class ServerSrsGeneration {
         'This fushi_server version cannot upgrade this review library yet (see the reason). srs.db is untouched. '
             'Running the upgrade again gives the same result: update fushi_server, or contact support with the '
             'reason and the server log.',
-      'missingCacheConfig' =>
-        'The upgrade needs the settings of a profile that is in srs.db but was not handed to it (see the reason '
-            'for the profile). srs.db is untouched. Look in the server log for an error while listing the '
-            'profiles of srs.db: if there is one, fix it (disk / permissions) and run `ctl srs migration start`; '
-            'if there is none, update fushi_server or contact support with the server log.',
       'noLibrary' =>
         'srs.db was no longer in the data directory when the upgrade started (moved or removed meanwhile). '
             'Nothing was changed. If it was moved by mistake, put it back before the next pass of the server '
@@ -1369,12 +1364,10 @@ class ServerSrs {
     ServerSrsGeneration result;
     final DateTime? started = _generation.startedAt;
     try {
-      final Map<String, Map<String, Object?>> caches = await _migrationCaches(
-        dir,
-      );
+      // 缓存配置全库一份（不依赖 profile）：旧库里每个 profile（含孤儿 uid）都用它，不用先列 profile。
       final SrsGen4MigrationOutcome o = await _migrationBackend.run(
         dir,
-        caches: caches,
+        cacheConfig: srsCacheConfig(),
         nowMs: DateTime.now().millisecondsSinceEpoch,
         runId: runId,
       );
@@ -1399,22 +1392,6 @@ class ServerSrs {
           '${result.reportPath == null ? '' : ', report ${result.reportPath}'}',
     );
     _setGeneration(result);
-  }
-
-  /// 迁移要的缓存配置：旧库里全部有数据的 profile（内核列，含孤儿 uid）∪ 配置里提供的 ∪ 同步目录里看得到的，每个按
-  /// [srsCacheConfigFor] 交一份（只取决于 uid；多给的内核不用）。列表读不到只记日志：真缺了哪个，内核拦下并点名
-  /// （`missingCacheConfig`），旧库不动。
-  Future<Map<String, Map<String, Object?>>> _migrationCaches(String dir) async {
-    final Set<String> uids = <String>{..._config().profiles};
-    try {
-      uids.addAll(await _migrationBackend.legacyProfiles(dir));
-    } catch (e, stack) {
-      engineLog.log('ServerSrs.migrate.profiles', e, stack);
-    }
-    uids.addAll((await _discover()).keys);
-    return <String, Map<String, Object?>>{
-      for (final String uid in uids) uid: srsCacheConfigFor(uid),
-    };
   }
 
   static ServerSrsGeneration _generationOf(
