@@ -9,6 +9,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// legacy cover scraper 已退出生产 UI：合集详情的管理菜单和集卡菜单都不得再
 /// 暴露旧在线匹配/重刮入口（旧 TMDB 标题匹配 `showCollectionScrapeDialog`）。
@@ -19,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 守卫是双向的：既钉死 legacy 不复活，也钉死 canonical 入口必须在场——只有否定
 /// 断言的守卫，被人把功能整个删光时照样是绿的（BUG-2374）。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -118,7 +124,7 @@ void main() {
     useSurface(tester);
     // 不注入 onRescrapeCollection = 拿不到刮削 controller 的装配，此时菜单里
     // 一条重刮入口都不该有。
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 宽屏：管理动作默认平铺成页头图标钮（label 在 tooltip），不再藏在「⋯」里。
@@ -137,9 +143,12 @@ void main() {
     useSurface(tester);
     final List<int> rescraped = <int>[];
     await tester.pumpWidget(
-      buildApp(
-        onRescrapeCollection: (MediaCollectionRow collection) async =>
-            rescraped.add(collection.id),
+      memoryHostScope(
+        _testHost,
+        buildApp(
+          onRescrapeCollection: (MediaCollectionRow collection) async =>
+              rescraped.add(collection.id),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -161,7 +170,7 @@ void main() {
 
   testWidgets('管理菜单提供合集封面设置，且未设封面时不显示恢复默认', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 宽屏：管理动作默认平铺成页头图标钮（label 在 tooltip），不再藏在「⋯」里。
@@ -183,7 +192,7 @@ void main() {
   // 要刮削 controller），注入了就必须在菜单里、且真的调用注入的实现。
   testWidgets('BUG-2999 未注入在线选图时不渲染在线搜索封面', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 宽屏：管理动作默认平铺成页头图标钮（label 在 tooltip），不再藏在「⋯」里。
@@ -202,11 +211,14 @@ void main() {
     useSurface(tester);
     final List<String> searched = <String>[];
     await tester.pumpWidget(
-      buildApp(
-        onPickOnlineCover: (String workTitle) async {
-          searched.add(workTitle);
-          return null; // 用户在搜索框里取消
-        },
+      memoryHostScope(
+        _testHost,
+        buildApp(
+          onPickOnlineCover: (String workTitle) async {
+            searched.add(workTitle);
+            return null; // 用户在搜索框里取消
+          },
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -237,7 +249,7 @@ void main() {
   testWidgets('管理动作默认展开：宽屏平铺不画「⋯」，窄屏放不下才收进「⋯」', (WidgetTester tester) async {
     const Key moreKey = ValueKey<String>('collection-detail-manage-more');
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     expect(find.byKey(moreKey), findsNothing, reason: '宽屏放得下，不该收起');
     expect(find.byTooltip(t.collection_cover_set), findsOneWidget);
@@ -255,7 +267,7 @@ void main() {
 
   testWidgets('集卡菜单不暴露 legacy 条目信息重刮入口', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await openEpisodeMenu(tester, 'video/e2');

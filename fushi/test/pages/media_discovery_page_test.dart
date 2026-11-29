@@ -30,6 +30,7 @@ import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 统一发现页的「不发请求」契约（BUG-1711）。
 ///
@@ -112,7 +113,9 @@ class _FakeSource extends MediaDiscoverySource {
 }
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._service) : super(testPlatformServices());
+  _FakeAppModel(this._service) : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final MediaDiscoveryService _service;
 
@@ -199,7 +202,12 @@ const List<NyaaHtmlRow> _novelRows = <NyaaHtmlRow>[
   ),
 ];
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   late _FakeSource searchOnly;
   late _FakeSource browsable;
   late MediaDiscoveryService service;
@@ -1280,9 +1288,10 @@ void main() {
     });
 
     test('app_model 装配：nyaa.si 源按当前偏好现读过滤三态', () {
+      // 按空白归一后比：断行随格式化变，不是装配变了。
       final String source = File(
         'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
       expect(
         source.contains('qualityFilter: () => NyaaQualityFilter.fromIndex('),
         isTrue,

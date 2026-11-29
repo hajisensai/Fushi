@@ -9,6 +9,11 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// TODO-2491 集列表：
 /// ① 集级刮削集名/简介上卡（无刮削回落文件名标题）；
@@ -16,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 ///    ≥ [kMediaPosterEpisodeGridMinWidth] 走剧照网格（≥ 2 列），更窄一集一行；
 /// ③ 集卡右键菜单提供「移出合集」（管理能力收进菜单后不得丢失）。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -124,7 +130,7 @@ void main() {
   testWidgets('集级刮削集名/简介上卡；未刮削的集回落文件名标题', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
     await seedEpisodeMeta();
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('出会い'), findsWidgets, reason: 'e1 有集级刮削 → 集名上卡');
@@ -160,7 +166,7 @@ void main() {
         videoPath: const Value('/v/Show 01.mkv'),
       ),
     );
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 限定在集卡内找标题——页面 hero（接着看卡等）也会渲染同一条目标题。
@@ -200,7 +206,7 @@ void main() {
 
   testWidgets('宽屏两列：两张集卡同一行', (WidgetTester tester) async {
     useSurface(tester, const Size(1600, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Offset c1 = tester.getTopLeft(cardOf('video/e1'));
@@ -211,7 +217,7 @@ void main() {
 
   testWidgets('正文 ≥ 560 即走剧照网格：700 宽两集并排', (WidgetTester tester) async {
     useSurface(tester, const Size(700, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Offset c1 = tester.getTopLeft(cardOf('video/e1'));
@@ -222,7 +228,7 @@ void main() {
 
   testWidgets('窄屏（正文 < 560）一集一行：集卡纵向堆叠', (WidgetTester tester) async {
     useSurface(tester, const Size(500, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Offset c1 = tester.getTopLeft(cardOf('video/e1'));
@@ -242,7 +248,7 @@ void main() {
         scrapedAt: DateTime(2026),
       ),
     );
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final TestGesture gesture = await tester.startGesture(
@@ -270,7 +276,7 @@ void main() {
 
   testWidgets('未刮削合集：集卡菜单不出现 Bangumi 外链项', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final TestGesture gesture = await tester.startGesture(
@@ -310,7 +316,7 @@ void main() {
     WidgetTester tester,
   ) async {
     useSurface(tester, const Size(1280, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await openEpisodeMenu(tester, 'video/e1');
     expect(find.text(t.video_filename_organize_action), findsNothing);
@@ -319,8 +325,11 @@ void main() {
 
     final List<List<String>> calls = <List<String>>[];
     await tester.pumpWidget(
-      buildApp(
-        onOrganizeFilenames: (List<String> uids) async => calls.add(uids),
+      memoryHostScope(
+        _testHost,
+        buildApp(
+          onOrganizeFilenames: (List<String> uids) async => calls.add(uids),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -334,7 +343,7 @@ void main() {
 
   testWidgets('本机已有文件的集：菜单不出「下载本集」，改出「打开文件位置」', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await openEpisodeMenu(tester, 'video/e1');
@@ -358,7 +367,7 @@ void main() {
     await db.updateVideoBookPosition('video/e1', 1400000, playedAt: 1000);
     await db.markVideoCompleted('video/e1', DateTime(2026, 1, 1));
     await db.updateVideoBookPosition('video/e2', 2000, playedAt: 2000);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await openEpisodeMenu(tester, 'video/e2');
@@ -396,7 +405,7 @@ void main() {
 
   testWidgets('集卡右键菜单「移出合集」真移出（管理能力收进菜单不丢失）', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final TestGesture gesture = await tester.startGesture(

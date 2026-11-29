@@ -637,7 +637,7 @@ Map<String, int> _scan(RegExp pattern) {
 /// 放在最后。清空后本表删除，换成「禁止不带 select 的 watch」的 lint。
 const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/floating_dict_main.dart': 1,
-  'lib/popup_main.dart': 2,
+  'lib/popup_main.dart': 1,
   'lib/src/anki/anki_view_model.dart': 1,
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,
   'lib/src/media/audiobook/now_listening_mini_bar.dart': 1,
@@ -659,7 +659,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart': 1,
   'lib/src/pages/implementations/browse_page.dart': 3,
   'lib/src/pages/implementations/browser_extension_page.dart': 1,
-  'lib/src/pages/implementations/bt_site_settings_section.dart': 1,
   'lib/src/pages/implementations/discovery_source_settings_section.dart': 1,
   'lib/src/pages/implementations/download_location_section.dart': 1,
   'lib/src/pages/implementations/galgame_detail_page.dart': 1,

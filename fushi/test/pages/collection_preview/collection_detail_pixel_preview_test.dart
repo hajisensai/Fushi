@@ -35,6 +35,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../helpers/memory_prefs.dart';
 
 const String _fontFamily = 'PreviewCJK';
 
@@ -515,7 +516,12 @@ Widget _harness(GlobalKey key, _Fixture fixture, Size size) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 像素预览只在 FUSHI_PREVIEW=1 时跑（见文件头）。
   final bool skip = Platform.environment['FUSHI_PREVIEW'] != '1';
   late FushiDatabase db;
@@ -545,7 +551,9 @@ void main() {
     _setView(tester, size, dpr);
     await tester.runAsync(_loadFont);
     final GlobalKey key = GlobalKey();
-    await tester.pumpWidget(_harness(key, fixture, size));
+    await tester.pumpWidget(
+      memoryHostScope(_testHost, _harness(key, fixture, size)),
+    );
     await _settleWithImages(tester);
     await _capture(tester, key, '${name}_top');
     await _scrollToEnd(tester);

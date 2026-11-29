@@ -8,12 +8,18 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-3491（用户反馈：剧集页进度延迟 / 重看已打勾集续播跳下一集 / 想看百分比）：
 /// ① 从播放页退回详情页，集卡进度立即刷新（不必退出详情页重进）；
 /// ② 已打勾的集重看到一半退出，「继续看」停在它，不跳下一集；
 /// ④ 状态行时间进度旁接观看百分比，已打勾的集仍保留时间进度。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const int episodeMs = 24 * 60 * 1000;
@@ -101,7 +107,7 @@ void main() {
 
   testWidgets('① 播放页退回来，集卡进度立即刷新', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     expect(loads, 1);
     final String watched = collectionEpisodeWatchedLabel(
@@ -132,7 +138,7 @@ void main() {
 
   testWidgets('打开过的对话框 / 菜单关掉不重读（只认派出去的播放）', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     navigator.currentState!.push<void>(
       MaterialPageRoute<void>(builder: (_) => const Scaffold()),
@@ -150,7 +156,7 @@ void main() {
     await db.updateVideoBookPosition('video/e1', 9 * 60 * 1000, playedAt: now);
     await setDuration('video/e1', episodeMs);
 
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(
@@ -166,7 +172,7 @@ void main() {
     await db.markVideoCompleted('video/e1', DateTime(2026));
     await db.updateVideoBookPosition('video/e1', 9 * 60 * 1000, playedAt: now);
 
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(
@@ -185,7 +191,7 @@ void main() {
     );
     await setDuration('video/e1', episodeMs);
 
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Finder card = find.byKey(
@@ -232,7 +238,7 @@ void main() {
     );
     await setDuration('video/e1', episodeMs);
 
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Finder card = find.byKey(

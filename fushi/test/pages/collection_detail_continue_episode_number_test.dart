@@ -6,11 +6,17 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-4921（应用内反馈 1fHQK9I4hL）：剧集页「继续看 第 N 集」的 N 用的是续播成员
 /// 的列表顺位号。只导入了后半季（第 151 集起）时，集卡写「151」、续播行却写
 /// 「第1集」。N 必须与集卡序号同一判据：文件名整批解析出的真实集号。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('collectionMemberEpisodeNumber', () {
@@ -105,7 +111,7 @@ void main() {
       playedAt: DateTime.now().millisecondsSinceEpoch,
     );
 
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(

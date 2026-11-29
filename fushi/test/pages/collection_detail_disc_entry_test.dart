@@ -24,12 +24,18 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BD/DVD 原盘交互改造第 5 项：原盘合集详情页的主按钮是「播放原盘」，次按钮
 /// 「继续观看 xx:xx」/「直接播放正片」，多盘给「选盘」；开不了菜单时主按钮退回普通
 /// 播放并写明原因。原盘入口由详情页自己提供（不再靠调用方传回调），所以「相关作品」
 /// 等任何路径进来的详情页都有它。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -119,7 +125,7 @@ void main() {
       useSurface(tester);
       await addMember('d1', mpls('Disc 1'), playedAt: 100);
       await addMember('d2', mpls('Disc 2'), playedAt: 500);
-      await tester.pumpWidget(buildApp());
+      await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
       await tester.pumpAndSettle();
 
       expect(
@@ -158,7 +164,7 @@ void main() {
   ) async {
     useSurface(tester);
     await addMember('d1', mpls('Disc 1'), playedAt: 100, positionMs: 754000);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     // 窄 hero 下次按钮是只露图标的 tonal 钮（文案进 tooltip），按组件读文案。
     expect(
@@ -187,7 +193,9 @@ void main() {
       useSurface(tester);
       await addMember('d1', mpls('Disc 1'));
       await addMember('d2', mpls('Disc 2'));
-      await tester.pumpWidget(buildApp(probe: reason));
+      await tester.pumpWidget(
+        memoryHostScope(_testHost, buildApp(probe: reason)),
+      );
       await tester.pumpAndSettle();
 
       expect(
@@ -239,12 +247,17 @@ void main() {
       await addMember('d1', mpls('Disc 1'), playedAt: 100);
       await addMember('d2', mpls('Disc 2'), playedAt: 500);
       await tester.pumpWidget(
-        ProviderScope(
-          overrides: <Override>[
-            platformServicesProvider.overrideWithValue(testPlatformServices()),
-            appProvider.overrideWith((Ref ref) => appModel),
-          ],
-          child: buildApp(),
+        memoryHostScope(
+          _testHost,
+          ProviderScope(
+            overrides: <Override>[
+              platformServicesProvider.overrideWithValue(
+                testPlatformServices(),
+              ),
+              appProvider.overrideWith((Ref ref) => appModel),
+            ],
+            child: buildApp(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -274,7 +287,7 @@ void main() {
   ) async {
     useSurface(tester);
     await addMember('e1', '/v/Show 01.mkv');
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     expect(
       find.descendant(of: heroPlay(), matching: find.text(t.video_disc_play)),
@@ -374,7 +387,10 @@ void main() {
     ) async {
       useSurface(tester);
       await tester.pumpWidget(
-        buildRemote(openShare: (String _) async => share()),
+        memoryHostScope(
+          _testHost,
+          buildRemote(openShare: (String _) async => share()),
+        ),
       );
       await tester.pumpAndSettle();
       expect(
@@ -404,10 +420,13 @@ void main() {
     ) async {
       useSurface(tester);
       await tester.pumpWidget(
-        buildRemote(
-          openShare: (String _) async =>
-              throw const RemoteDiscShareUnsupported(),
-          hostCanOpen: false,
+        memoryHostScope(
+          _testHost,
+          buildRemote(
+            openShare: (String _) async =>
+                throw const RemoteDiscShareUnsupported(),
+            hostCanOpen: false,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -433,9 +452,12 @@ void main() {
     ) async {
       useSurface(tester);
       await tester.pumpWidget(
-        buildRemote(
-          fileName: 'TITLE_01.dvdtitle',
-          openShare: (String _) async => share(format: DiscFormat.dvd),
+        memoryHostScope(
+          _testHost,
+          buildRemote(
+            fileName: 'TITLE_01.dvdtitle',
+            openShare: (String _) async => share(format: DiscFormat.dvd),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -457,10 +479,13 @@ void main() {
     testWidgets('DVD image streams', (WidgetTester tester) async {
       useSurface(tester);
       await tester.pumpWidget(
-        buildRemote(
-          fileName: 'TITLE_01.dvdtitle',
-          openShare: (String _) async =>
-              share(format: DiscFormat.dvd, layout: DiscShareLayout.image),
+        memoryHostScope(
+          _testHost,
+          buildRemote(
+            fileName: 'TITLE_01.dvdtitle',
+            openShare: (String _) async =>
+                share(format: DiscFormat.dvd, layout: DiscShareLayout.image),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -475,9 +500,12 @@ void main() {
     ) async {
       useSurface(tester);
       await tester.pumpWidget(
-        buildRemote(
-          openShare: (String _) async => throw const SocketException('down'),
-          hostCanOpen: false,
+        memoryHostScope(
+          _testHost,
+          buildRemote(
+            openShare: (String _) async => throw const SocketException('down'),
+            hostCanOpen: false,
+          ),
         ),
       );
       await tester.pumpAndSettle();

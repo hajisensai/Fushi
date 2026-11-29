@@ -8,11 +8,17 @@ import 'package:fushi/src/pages/implementations/media_collection_detail_page.dar
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 拍板台 646L8W6DK2（应用内反馈 646L8W6DK2）：合集详情里只能在线播放（在线视频源
 /// 入库、还没下载）的集与已下载的集长得一样。状态行要写「Streams · 源名」，已下载
 /// 的集照旧是规格摘要；源查不到时只写「Streams」。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const String pkg = 'eu.kanade.tachiyomi.animeextension.en.anikoto';
@@ -161,24 +167,27 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(
-        TranslationProvider(
-          child: MaterialApp(
-            home: MediaCollectionDetailPage(
-              database: db,
-              collection: MediaCollectionRow(
-                origin: 'user',
-                organizeAliases: '',
-                id: collectionId,
-                name: 'Show',
-                collectionType: 'playlist',
-                coverSource: null,
-                sortOrder: 0,
-                createdAt: 0,
-                orderUpdatedAt: 0,
+        memoryHostScope(
+          _testHost,
+          TranslationProvider(
+            child: MaterialApp(
+              home: MediaCollectionDetailPage(
+                database: db,
+                collection: MediaCollectionRow(
+                  origin: 'user',
+                  organizeAliases: '',
+                  id: collectionId,
+                  name: 'Show',
+                  collectionType: 'playlist',
+                  coverSource: null,
+                  sortOrder: 0,
+                  createdAt: 0,
+                  orderUpdatedAt: 0,
+                ),
+                loadEpisodes: loadSlots,
+                onOpenEpisode: (VideoBookRow _) async {},
+                onChanged: () {},
               ),
-              loadEpisodes: loadSlots,
-              onOpenEpisode: (VideoBookRow _) async {},
-              onChanged: () {},
             ),
           ),
         ),

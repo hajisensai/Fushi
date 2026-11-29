@@ -23,7 +23,9 @@ import '../helpers/memory_prefs.dart';
 ///   移动端整卡是投影托起的浮动表面、不画发丝描边，桌面仍画描边（窗边裁投影）。
 /// - Apple 设计系统：维持原布局（独立 × + 搜索胶囊 + 分隔线）。
 class _TopBarAppModel extends AppModel {
-  _TopBarAppModel() : super(testPlatformServices());
+  _TopBarAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   int get maximumTerms => 10;
@@ -108,7 +110,12 @@ FushiPopupSurface _outerCard(WidgetTester tester) => tester
     .widgetList<FushiPopupSurface>(find.byType(FushiPopupSurface))
     .firstWhere((FushiPopupSurface s) => s.standaloneWindow);
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));

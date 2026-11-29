@@ -6,11 +6,9 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
-import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 浮窗语音控件（「重播」/「重播并录音」）：native 按钮 → Dart 分发 → 状态回推。
@@ -101,7 +99,7 @@ void main() {
   }
 
   Future<TexthookerLineEntry> showFirstLine() async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await session.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 77, pid: 1234, title: 'Game'),
     );

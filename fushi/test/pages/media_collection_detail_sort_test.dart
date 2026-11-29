@@ -10,6 +10,11 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show FushiMastheadTitle;
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 排序交互重设计层次 B1（spec 2026-07-12）：视频合集详情页就地排序。
 ///
@@ -18,6 +23,7 @@ import '../helpers/shell_layout.dart';
 /// 落盘。sortIndex 是层次 C 的单一顺序真相源——库页合集行与播放器换集读同一
 /// `getCollectionItems`，这里落盘即三处同序。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -130,7 +136,10 @@ void main() {
   testWidgets('默认展示沉浸式合集信息与展开的集列表，点集卡打开对应集', (WidgetTester tester) async {
     VideoBookRow? opened;
     await tester.pumpWidget(
-      buildApp(onOpenEpisode: (VideoBookRow row) => opened = row),
+      memoryHostScope(
+        _testHost,
+        buildApp(onOpenEpisode: (VideoBookRow row) => opened = row),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -167,7 +176,7 @@ void main() {
   testWidgets('一键「按名称」：natural 序（第9话<第10话）真写穿 sortIndex', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.sort));
@@ -183,7 +192,7 @@ void main() {
   });
 
   testWidgets('一键「按导入时间」：旧→新真写穿 sortIndex', (WidgetTester tester) async {
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.sort));
@@ -199,7 +208,7 @@ void main() {
   });
 
   testWidgets('整行长按拖拽重排：首集拖到末尾真写穿 sortIndex', (WidgetTester tester) async {
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // BUG-778 后拖拽走 FushiReorderableGrid：鼠标按住即拖；触摸长按直接弹集卡
@@ -303,7 +312,7 @@ void main() {
     testWidgets('拖拽重排：非 video 成员留在原下标，成员零丢失、sortIndex 无碰撞', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildApp());
+      await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
       await tester.pumpAndSettle();
 
       // 可见三卡仍是 Beta / 第10话 / 第9话（非 video 成员不渲染）。首卡拖到末尾 →
@@ -343,7 +352,7 @@ void main() {
     testWidgets('一键「按名称」：同样只置换 video 槽，非 video 成员原地不动', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildApp());
+      await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byIcon(Icons.sort));
@@ -364,7 +373,7 @@ void main() {
     testWidgets('一键「按导入时间」：同样只置换 video 槽，非 video 成员原地不动', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildApp());
+      await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byIcon(Icons.sort));

@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/media_collection_detail_page.dar
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1349：合集详情页按 Esc 必须退出层级。
 ///
@@ -25,7 +26,12 @@ import 'package:fushi_core/fushi_core.dart';
 /// 逼出故障态会先在前置断言上红，不可能退化成「修不修都绿」。
 const String _kZeroTargetPageText = 'zero-target-page';
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -134,20 +140,23 @@ void main() {
     final FushiShortcutRegistry registry = FushiShortcutRegistry()
       ..loadDefaults(TargetPlatform.windows);
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          navigatorKey: navKey,
-          builder: (BuildContext context, Widget? child) =>
-              wrapWithGlobalNavigation(
-                navigatorKey: navKey,
-                focusNavigationEnabled: focusNavigationEnabled,
-                registry: registry,
-                child: FushiFocusRoot(
-                  enabled: focusNavigationEnabled,
-                  child: child!,
+      memoryHostScope(
+        _testHost,
+        TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navKey,
+            builder: (BuildContext context, Widget? child) =>
+                wrapWithGlobalNavigation(
+                  navigatorKey: navKey,
+                  focusNavigationEnabled: focusNavigationEnabled,
+                  registry: registry,
+                  child: FushiFocusRoot(
+                    enabled: focusNavigationEnabled,
+                    child: child!,
+                  ),
                 ),
-              ),
-          home: const Scaffold(body: Center(child: Text('library-home'))),
+            home: const Scaffold(body: Center(child: Text('library-home'))),
+          ),
         ),
       ),
     );

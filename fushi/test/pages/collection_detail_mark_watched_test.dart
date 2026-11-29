@@ -6,9 +6,15 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 系列详情页：集多选 + 批量标记已看 / 未看（视频此前没有手动标记入口）。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -93,7 +99,7 @@ void main() {
 
   testWidgets('多选两集 → 标记已看：只改选中的集、清掉断点、退出多选', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(
@@ -136,7 +142,7 @@ void main() {
     for (int i = 1; i <= 3; i++) {
       await db.markVideoCompleted('video/e$i', DateTime(2026));
     }
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     await tester.tap(
@@ -159,7 +165,7 @@ void main() {
 
   testWidgets('没选任何集：标记按钮不可点', (WidgetTester tester) async {
     useSurface(tester);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey<String>('collection-select-toggle')),

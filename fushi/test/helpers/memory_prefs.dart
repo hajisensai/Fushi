@@ -1,9 +1,19 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import 'test_platform_services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/media_history_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 测试显式注入的内存偏好（生产代码没有「偏好没装载就读默认值」「来源没接库就落到进程
 /// 内存」的回退：`AppModel` 的偏好 getter 装载前抛，`MediaSource` 没接库就读写也抛）。
@@ -24,10 +34,9 @@ Future<FushiDatabase> openLoadedMemoryDb({WidgetTester? tester}) async {
   return db;
 }
 
-/// 给 [app] 接一份装载好的内存库偏好仓库（[AppModel.wirePreferencesForTesting]）。
-/// [db] 给了就用它（须已装载或由这里装载），否则新开一份。
-Future<PreferencesRepository> wireMemoryPrefs(
-  AppModel app, {
+/// 一份装载好的偏好仓库，落在内存库上。[db] 给了就用它（须已装载或由这里装载），否则
+/// 新开一份（随 [addTearDown] 关）。
+Future<PreferencesRepository> openMemoryPrefs({
   WidgetTester? tester,
   FushiDatabase? db,
 }) async {
@@ -38,9 +47,107 @@ Future<PreferencesRepository> wireMemoryPrefs(
   } else {
     await prefs.loadFromDb();
   }
+  return prefs;
+}
+
+/// 给 [app] 接一份装载好的内存库偏好仓库（[AppModel.wirePreferencesForTesting]）。
+/// [db] 给了就用它（须已装载或由这里装载），否则新开一份。
+Future<PreferencesRepository> wireMemoryPrefs(
+  AppModel app, {
+  WidgetTester? tester,
+  FushiDatabase? db,
+}) async {
+  final PreferencesRepository prefs = await openMemoryPrefs(
+    tester: tester,
+    db: db,
+  );
   app.wirePreferencesForTesting(prefs);
   return prefs;
 }
+
+/// 「初始化完成后」的宿主资源：一份装载好的内存库，和落在它上面、已装载的偏好仓库与
+/// 查词历史仓库，以及书库根目录（一份临时目录）。页面 / 会话只在初始化完成后可达，那时这些都在；测试经 [wireMemoryHost]
+/// 显式接进 [AppModel]，生产代码里不留「没初始化就给默认值」的分支。
+final class MemoryHost {
+  MemoryHost._(
+    this.db,
+    this.prefs,
+    this.history,
+    this.theme,
+    this.appDirectory,
+  );
+
+  final FushiDatabase db;
+  final PreferencesRepository prefs;
+  final MediaHistoryRepository history;
+
+  /// 载入过偏好的主题（载入期归一的那次写已落盘，用例里不再有在飞的写）。
+  final ThemeNotifier theme;
+
+  /// 书库根目录（生产由 `initialise` 定）：一份空的临时目录，随 [addTearDown] 删。
+  final Directory appDirectory;
+}
+
+/// 开一份 [MemoryHost]（库随 [addTearDown] 关）。在 `setUp` 里开不用传 [tester]。
+Future<MemoryHost> openMemoryHost({WidgetTester? tester}) async {
+  final FushiDatabase db = await openLoadedMemoryDb(tester: tester);
+  final PreferencesRepository prefs = await openMemoryPrefs(
+    tester: tester,
+    db: db,
+  );
+  final MediaHistoryRepository history = MediaHistoryRepository(db);
+  final ThemeNotifier theme = ThemeNotifier(db, () => const TextTheme())
+    ..onPreferencesLoaded();
+  Future<void> settle() async {
+    await history.loadFromDb();
+    await db.prefsCore.settled;
+  }
+
+  if (tester != null) {
+    await tester.runAsync(settle);
+  } else {
+    await settle();
+  }
+  final Directory appDirectory = Directory.systemTemp.createTempSync(
+    'fushi_memory_host',
+  );
+  addTearDown(() {
+    if (appDirectory.existsSync()) appDirectory.deleteSync(recursive: true);
+  });
+  return MemoryHost._(db, prefs, history, theme, appDirectory);
+}
+
+/// 把 [host] 接进 [app]，按生产初始化的同一组接线：库（会话接线，来源偏好随之接上）、
+/// 偏好、主题（载入偏好后的）、查词历史、书库根目录。已经接了库 / 偏好的不动。
+void wireMemoryHost(AppModel app, MemoryHost host) {
+  if (app.databaseSessionForTesting == null) {
+    app.wireDatabaseForTesting(host.db);
+  }
+  if (!_prefsWired(app)) app.wirePreferencesForTesting(host.prefs);
+  app.themeNotifier = host.theme;
+  app.mediaHistoryRepo = host.history;
+  app.wireAppDirectoryForTesting(host.appDirectory);
+}
+
+/// 一个接好 [MemoryHost] 的 [AppModel]：给只在初始化完成后才跑的子系统（galgame
+/// 会话控制器等）与页面当宿主。
+Future<AppModel> memoryPrefsAppModel({
+  PlatformServices? services,
+  WidgetTester? tester,
+}) async {
+  final AppModel app = AppModel(services ?? testPlatformServices());
+  wireMemoryHost(app, await openMemoryHost(tester: tester));
+  return app;
+}
+
+/// 用真实 `appProvider` 构造（读当前作用域的 `platformServicesProvider`）的页面测试：
+/// 把 [host] 接进那个 [AppModel]。页面只在初始化完成后可达。
+Override memoryHostAppOverride(MemoryHost host) =>
+    appProvider.overrideWith((Ref ref) {
+      final AppModel app = AppModel(ref.read(platformServicesProvider));
+      wireMemoryHost(app, host);
+      return app;
+    });
 
 /// 页面测试把 [app] 挂上去之前调：偏好没接的接一份装载好的内存库偏好（[wireMemoryPrefs]），
 /// 来源偏好没接库的也接到同一份库上（[useMemoryMediaSourceDb]）。已经接好的不动。生产里
@@ -104,3 +211,13 @@ Future<FushiDatabase> useMemoryMediaSourceDb({
   addTearDown(() => MediaSource.clearDatabase(target));
   return target;
 }
+
+/// 只挂了页面、没挂宿主的 widget 测试：包一层根 `ProviderScope`（平台服务用测试替身，
+/// AppModel 接 [host]）。生产里页面都在根作用域之内、初始化完成后才可达。
+Widget memoryHostScope(MemoryHost host, Widget child) => ProviderScope(
+  overrides: <Override>[
+    platformServicesProvider.overrideWithValue(testPlatformServices()),
+    memoryHostAppOverride(host),
+  ],
+  child: child,
+);

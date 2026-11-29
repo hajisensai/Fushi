@@ -9,6 +9,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 /// TODO-555 回归守卫：首页词典查词抛异常时不得永久转圈、不得永久阻塞「加载更多」。
 ///
@@ -23,7 +25,9 @@ import '../helpers/test_platform_services.dart';
 /// `_isSearching`（保留过期守卫，不污染新请求）。撤掉 finally → 本组测试转红
 /// （[debugIsSearching] 恒为 true / loadMore 不再发起新查询）。
 class _ErrorSearchAppModel extends AppModel {
-  _ErrorSearchAppModel() : super(testPlatformServices());
+  _ErrorSearchAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   /// 临时把下一次 searchDictionary 置为抛异常（模拟某次网络 / FFI 失败）。
   bool failNextCall = false;
@@ -103,7 +107,10 @@ class _ErrorSearchAppModel extends AppModel {
 
 Widget _wrap(_ErrorSearchAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -136,7 +143,12 @@ Future<Object?> _runAndCatch(
   return caught;
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);

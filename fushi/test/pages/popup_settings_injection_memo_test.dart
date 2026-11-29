@@ -24,6 +24,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 /// BUG-717 ③：查词静态注入串的 build 去重。
 ///
 /// in-app 每次查词都重建整个静态设置负载（含 MB 级字体 data:URL 串的 join /
@@ -32,6 +36,7 @@ import '../helpers/memory_prefs.dart';
 /// 全部输入的廉价投影 memo：命中返回同一实例（同 revision，零 MB 级操作），
 /// 失效路径覆盖「换字体 / 改主题 / 改偏好 / 切语言 / 换词典集」。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -950,7 +955,9 @@ void main() {
 /// 覆盖注入路径读到的全部 getter 的裸 [AppModel] 替身（prefsRepo 未初始化，
 /// 真 getter 会抛 Null check），可变字段供失效用例翻转。
 class MemoAppModel extends AppModel {
-  MemoAppModel() : super(testPlatformServices());
+  MemoAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   // 每个可变字段恰好对应 _PopupStaticSettingsMemo 的一个比较项，供「逐字段失效」
   // 用例只翻一个输入（这样删掉某一行比较就只有它对应的用例会红）。

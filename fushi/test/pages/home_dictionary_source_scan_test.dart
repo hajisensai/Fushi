@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -24,7 +25,9 @@ import '../helpers/memory_prefs.dart';
 /// 另起一套结果，而页面本体那份结果还停在上一个词上；再点一个字又是一张卡。本组
 /// 测试钉住改回同一份结果之后的不变量：**引擎吃后缀、条与框吃整句、栈不长高**。
 class _ScanAppModel extends AppModel {
-  _ScanAppModel() : super(testPlatformServices());
+  _ScanAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final List<String> searchedTerms = <String>[];
   final List<int?> searchedLimits = <int?>[];
@@ -95,7 +98,10 @@ class _ScanAppModel extends AppModel {
 
 Widget _wrap(_ScanAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -126,7 +132,12 @@ Future<void> _settle(WidgetTester tester, [Future<void>? dispatched]) async {
   await tester.pump();
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();

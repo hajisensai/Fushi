@@ -239,26 +239,29 @@ void main() {
       expect(result?.proceed, isFalse);
     });
 
-    testWidgets('without an app model the notice never blocks a download', (
-      WidgetTester tester,
-    ) async {
-      late BuildContext captured;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              captured = context;
-              return const SizedBox.shrink();
-            },
+    testWidgets(
+      'without a ProviderScope the notice throws instead of passing',
+      (WidgetTester tester) async {
+        late BuildContext captured;
+        await tester.pumpWidget(
+          _host(
+            Builder(
+              builder: (BuildContext context) {
+                captured = context;
+                return const SizedBox.shrink();
+              },
+            ),
           ),
-        ),
-      );
-      expect(await confirmP2pDownloadNotice(captured), isTrue);
-      expect(
-        await confirmDownloadNotice(captured, DownloadNoticeKind.gameResource),
-        isTrue,
-      );
-    });
+        );
+        // 下载入口都在初始化完成后的界面里，宿主必有 ProviderScope：缺了是装配错，
+        // 不当成「用户已勾过不再提示」放行。
+        await expectLater(confirmP2pDownloadNotice(captured), throwsStateError);
+        await expectLater(
+          confirmDownloadNotice(captured, DownloadNoticeKind.gameResource),
+          throwsStateError,
+        );
+      },
+    );
 
     testWidgets('game resource notice shows the risk text and external tag', (
       WidgetTester tester,

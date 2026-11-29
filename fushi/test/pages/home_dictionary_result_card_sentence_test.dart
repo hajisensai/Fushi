@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -17,6 +16,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 /// BUG-4209：查词页结果区点 ✓（这个词以前制过卡）→ 操作单「覆写」，以及 ☆ 收藏，
 /// 都要带上源文本条那一句作例句。真 [HomeDictionaryPage] + 注入的假 Anki 后端 /
@@ -28,7 +29,9 @@ const String _source = 'と言いつつ。次の文';
 const String _firstSentence = 'と言いつつ。';
 
 class _AppModel extends AppModel {
-  _AppModel() : super(testPlatformServices());
+  _AppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   List<DictionarySearchResult> get dictionaryHistory =>
@@ -126,6 +129,7 @@ Widget _wrap(_AppModel appModel, BaseAnkiRepository repo) {
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
       ankiRepositoryProvider.overrideWith((ref) => repo),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
     ],
     child: TranslationProvider(
       child: MaterialApp(
@@ -155,7 +159,12 @@ DictionaryPopupWebView _resultWebView(WidgetTester tester) {
   return tester.widget<DictionaryPopupWebView>(finder);
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -199,9 +208,8 @@ void main() {
   });
 
   testWidgets('结果区 ☆：收藏随词落源文本条那一句', (WidgetTester tester) async {
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
-    addTearDown(db.close);
-    final _AppModel appModel = _AppModel()..wireDatabaseForTesting(db);
+    final FushiDatabase db = _testHost.db;
+    final _AppModel appModel = _AppModel();
     await tester.pumpWidget(_wrap(appModel, _ExistingCardRepo()));
     await tester.pump();
     await _search(tester, _source);

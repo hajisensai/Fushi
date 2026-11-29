@@ -19,6 +19,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 用户报告：底栏点「查词」进不了输入状态——搜索框既不聚焦（键盘不弹），上一次的
 /// 查询词还留在框里，得先手动点 × 再点框。
@@ -113,6 +114,7 @@ Future<void> _pumpHome(WidgetTester tester) async {
   final _NavTapAppModel appModel = _NavTapAppModel(tmpDir)
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tmpDir)
     ..wireDatabaseForTesting(db);
+  wireMemoryHost(appModel, await openMemoryHost(tester: tester));
 
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('window_manager'),

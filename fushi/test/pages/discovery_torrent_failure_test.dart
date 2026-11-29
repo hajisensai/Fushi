@@ -21,8 +21,14 @@ import 'package:fushi/src/pages/implementations/download_actions.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
   final AppLocale originalLocale = LocaleSettings.currentLocale;
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
@@ -93,19 +99,25 @@ void main() {
   // → 日志记 enqueue 阶段 + 原始异常与栈、toast 给入队失败文案。两阶段不得混成
   // 同一种失败——阶段错了，用户拿到的恢复建议就是错的。
   group('startDiscoveryItemDownload failure stages', () {
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
+    Future<BuildContext> pumpHost(
+      WidgetTester tester,
+      AppModel appModel,
+    ) async {
       final GlobalKey<NavigatorState> navigatorKey =
           GlobalKey<NavigatorState>();
       FushiToast.navigatorKey = navigatorKey;
       late BuildContext captured;
       await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          home: Builder(
-            builder: (BuildContext context) {
-              captured = context;
-              return const SizedBox.shrink();
-            },
+        ProviderScope(
+          overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            home: Builder(
+              builder: (BuildContext context) {
+                captured = context;
+                return const SizedBox.shrink();
+              },
+            ),
           ),
         ),
       );
@@ -122,7 +134,9 @@ void main() {
       final _StageTestAppModel appModel = _StageTestAppModel(
         source: _ResolveThrowingSource(original),
       );
-      final BuildContext context = await pumpHost(tester);
+      final BuildContext context = await pumpHost(tester, appModel);
+      // 用例讲的是解析 / 入队失败的阶段，P2P 说明按「已勾过不再提示」跳过。
+      await tester.runAsync(appModel.setP2pDownloadNoticeDismissed);
       final int before = ErrorLogService.instance.entries.length;
 
       final DownloadStartResult result = await startDiscoveryItemDownload(
@@ -161,7 +175,9 @@ void main() {
         enqueueError: original,
       );
       await wireMemoryPrefs(appModel, tester: tester);
-      final BuildContext context = await pumpHost(tester);
+      final BuildContext context = await pumpHost(tester, appModel);
+      // 用例讲的是解析 / 入队失败的阶段，P2P 说明按「已勾过不再提示」跳过。
+      await tester.runAsync(appModel.setP2pDownloadNoticeDismissed);
       final int before = ErrorLogService.instance.entries.length;
 
       final DownloadStartResult result = await startDiscoveryItemDownload(
@@ -272,7 +288,9 @@ class _ResolveThrowingSource extends MediaDiscoverySource {
 class _StageTestAppModel extends AppModel {
   _StageTestAppModel({required MediaDiscoverySource source, this.enqueueError})
     : _service = MediaDiscoveryService(sources: <MediaDiscoverySource>[source]),
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final MediaDiscoveryService _service;
   final Error? enqueueError;

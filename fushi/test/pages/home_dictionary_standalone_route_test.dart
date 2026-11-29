@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 「功能模块 → 查词」关掉后 [HomeTab.dictionaries] 从底栏消失，`_selectTab` 会拒绝
 /// 切到它。查词是全局能力（桌面查词热键 / 悬浮字幕点词 / 剪贴板 mainTab 分区 / 浏览器
@@ -21,9 +22,14 @@ import '../helpers/test_platform_services.dart';
 /// - 路由挂载同样消费挂载前已排入的 [DesktopLookupService.pendingText] —— 这正是
 ///   「按热键 → 窗口弹到前台 → 什么也不显示、pending 永远挂着」那条坏路径的判据。
 class _StandaloneRouteAppModel extends AppModel {
-  _StandaloneRouteAppModel() : super(testPlatformServices());
+  _StandaloneRouteAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final List<String> searchedTerms = <String>[];
+
+  @override
+  double get appUiScale => 1.0;
 
   @override
   List<DictionarySearchResult> get dictionaryHistory =>
@@ -92,7 +98,12 @@ Future<void> _pushStandaloneLookup(
   await tester.pump(const Duration(milliseconds: 400));
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {

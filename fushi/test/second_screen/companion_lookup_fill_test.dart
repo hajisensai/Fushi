@@ -21,7 +21,9 @@ import '../helpers/memory_prefs.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {
-  _LookupAppModel() : super(testPlatformServices());
+  _LookupAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   int get maximumTerms => 10;
@@ -72,7 +74,12 @@ Finder get _card => find.byWidgetPredicate(
   (Widget w) => w is FushiPopupSurface && w.standaloneWindow,
 );
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
