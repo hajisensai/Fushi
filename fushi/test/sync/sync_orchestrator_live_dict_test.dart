@@ -266,7 +266,7 @@ void main() {
       // 在 host 上植入词典「明镜」（CJK 真实词典名，覆盖 server URI 解码路径）
       await _seedDictionary(hostDb, hostDictRoot, '明镜');
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: hostDictRoot,
         refreshDictionaryCache: () async {},

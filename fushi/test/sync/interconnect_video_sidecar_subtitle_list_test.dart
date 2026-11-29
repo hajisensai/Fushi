@@ -35,7 +35,7 @@ FushiDatabase _memDb() =>
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
+}) => LocalLibraryHostService.partial(
   database: () => db,
   dictionaryResourceRoot: work,
   refreshDictionaryCache: () async {},

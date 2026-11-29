@@ -37,7 +37,7 @@ class _CountingHost extends LocalLibraryHostService {
     required super.dictionaryResourceRoot,
     required super.refreshDictionaryCache,
     required super.runExclusive,
-  });
+  }) : super.partial();
 
   int puts = 0;
 

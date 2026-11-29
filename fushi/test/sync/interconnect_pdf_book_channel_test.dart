@@ -143,7 +143,7 @@ void main() {
     LocalLibraryHostService service({
       Future<String?> Function(File epubFile)? importBook,
       Future<String?> Function(File pdfFile, String title)? importPdf,
-    }) => LocalLibraryHostService(
+    }) => LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

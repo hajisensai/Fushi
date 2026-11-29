@@ -11,12 +11,13 @@ import 'package:fushi_core/fushi_core.dart';
 /// host-apply 测试（TODO-767 / BUG-417）：互联书籍进度 live 端点必须真读写 host
 /// 自己的 `reader_positions` DB（修复根因：旧路径只把进度写进 host 永不回灌 DB 的
 /// WebDAV 文件箱 progress_*.json）。
-LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  database: () => db,
-  dictionaryResourceRoot: Directory.systemTemp,
-  refreshDictionaryCache: () async {},
-  runExclusive: (Future<void> Function() body) => body(),
-);
+LocalLibraryHostService _svc(FushiDatabase db) =>
+    LocalLibraryHostService.partial(
+      database: () => db,
+      dictionaryResourceRoot: Directory.systemTemp,
+      refreshDictionaryCache: () async {},
+      runExclusive: (Future<void> Function() body) => body(),
+    );
 
 Future<void> _seedLocalPosition(
   FushiDatabase db, {

@@ -34,7 +34,7 @@ FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
 LocalLibraryHostService _hostService(FushiDatabase db, Directory work) =>
-    LocalLibraryHostService(
+    LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: work,
       refreshDictionaryCache: () async {},

@@ -1113,8 +1113,7 @@ mixin _LocalLibraryHostVideos
   /// host 用户自己导入的原片不在这个目录下，所以这条 [p.isWithin] 判据就是
   /// 「这些字节是 app 自己搬进来的」的证明；判据不成立时一个字节都不动。
   Future<void> _deleteUploadedVideoCopy(VideoBookRow row) async {
-    final Directory? root = _uploadedVideoRoot;
-    if (root == null) return;
+    final Directory root = _uploadedVideoRoot;
     final Directory owned = Directory(
       p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
     );
@@ -1140,12 +1139,7 @@ mixin _LocalLibraryHostVideos
     String? originalFileName,
   }) async {
     _assertSafeVideoId(id);
-    final Directory? root = _uploadedVideoRoot;
-    if (root == null) {
-      throw UnsupportedError(
-        'importVideo requires uploadedVideoRoot to be provided',
-      );
-    }
+    final Directory root = _uploadedVideoRoot;
     await _runExclusive(() async {
       final String safeUid = _sanitizeVideoIdForPath(id);
       final Directory destDir = Directory(p.join(root.path, safeUid));
@@ -1167,11 +1161,7 @@ mixin _LocalLibraryHostVideos
     });
     // 封面 best-effort，与建行解耦：抽帧走 ffmpeg 慢，失败留空占位（移动端无 ffmpeg
     // 返 null），绝不让封面失败使整个上传报错。
-    final Future<String?> Function({
-      required String videoPath,
-      required String bookUid,
-    })?
-    extractor = _extractVideoCover;
+    final LibraryVideoCoverExtractor? extractor = _extractVideoCover;
     if (extractor != null) {
       final VideoScrapeOperationLease? lease =
           VideoScrapeOperationGate.tryEnterOperation();

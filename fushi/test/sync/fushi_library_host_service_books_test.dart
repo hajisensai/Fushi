@@ -64,7 +64,7 @@ LocalLibraryHostService _buildSvc({
   List<File>? importedFiles,
   List<EpubBookRow>? deletedRows,
 }) {
-  return LocalLibraryHostService(
+  return LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},
@@ -755,7 +755,7 @@ void main() {
     });
 
     test('importBook 无回调时抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService(
+      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

@@ -174,7 +174,7 @@ void main() {
   });
 
   group('互联 host（getAggregateBody / applyAggregateBody）', () {
-    LocalLibraryHostService host() => LocalLibraryHostService(
+    LocalLibraryHostService host() => LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

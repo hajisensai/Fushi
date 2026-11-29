@@ -142,7 +142,7 @@ void main() {
     late Directory tempDir;
 
     LocalLibraryHostService buildHost({required bool wireProfileCallbacks}) {
-      return LocalLibraryHostService(
+      return LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: tempDir,
         refreshDictionaryCache: () async {},

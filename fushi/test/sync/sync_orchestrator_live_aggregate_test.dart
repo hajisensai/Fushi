@@ -92,7 +92,7 @@ void main() {
     hostDb = _memDb();
     LocalLibraryHostService? libSvc;
     if (withLibraryService) {
-      libSvc = LocalLibraryHostService(
+      libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

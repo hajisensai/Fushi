@@ -44,7 +44,7 @@ void main() {
     work = await Directory.systemTemp.createTemp('watched_mark_sync_');
     hostDb = _memDb();
     localDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

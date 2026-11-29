@@ -32,12 +32,13 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    database: () => db,
-    dictionaryResourceRoot: Directory.systemTemp,
-    refreshDictionaryCache: () async {},
-    runExclusive: (Future<void> Function() body) => body(),
-  );
+  LocalLibraryHostService buildSvc(FushiDatabase db) =>
+      LocalLibraryHostService.partial(
+        database: () => db,
+        dictionaryResourceRoot: Directory.systemTemp,
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      );
 
   /// 让 drift 的表更新通知（异步广播）落地。
   Future<void> settle() async {

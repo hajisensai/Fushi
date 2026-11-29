@@ -17,7 +17,7 @@ LocalLibraryHostService _makeService({
 }) {
   final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
     ..createSync(recursive: true);
-  return LocalLibraryHostService(
+  return LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: dictRoot,
     refreshDictionaryCache: () async {},

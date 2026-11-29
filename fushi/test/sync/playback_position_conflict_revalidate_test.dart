@@ -43,7 +43,7 @@ void main() {
     setUp(() async {
       work = await Directory.systemTemp.createTemp('pos_dialog_revalidate_');
       hostDb = _memDb();
-      host = LocalLibraryHostService(
+      host = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

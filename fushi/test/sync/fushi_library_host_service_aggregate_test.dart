@@ -12,12 +12,13 @@ import 'aggregate_host_wire_test_ext.dart';
 /// service 层 getAggregateBody / applyAggregateBody 必须复用云后端 phase B
 /// 的 AggregateSyncService（materialize/apply），保证 MAX / 并集 / 幂等语义在互联
 /// 通道与云通道完全一致（不是第二套实现）。
-LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  database: () => db,
-  dictionaryResourceRoot: Directory.systemTemp,
-  refreshDictionaryCache: () async {},
-  runExclusive: (Future<void> Function() body) => body(),
-);
+LocalLibraryHostService _svc(FushiDatabase db) =>
+    LocalLibraryHostService.partial(
+      database: () => db,
+      dictionaryResourceRoot: Directory.systemTemp,
+      refreshDictionaryCache: () async {},
+      runExclusive: (Future<void> Function() body) => body(),
+    );
 
 void main() {
   late FushiDatabase db;

@@ -165,7 +165,7 @@ void main() {
     setUp(() async {
       root = Directory.systemTemp.createTempSync('host_manga_chapters');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
-      svc = LocalLibraryHostService(
+      svc = LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: root,
         refreshDictionaryCache: () async {},

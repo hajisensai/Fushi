@@ -70,7 +70,7 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('live_push_confirm_');
     hostDb = _memDb();
-    host = LocalLibraryHostService(
+    host = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

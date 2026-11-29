@@ -73,7 +73,7 @@ void main() {
           p.join(dictRoot.path, 'JMdict', 'blobs.bin'),
         ).writeAsBytesSync(<int>[1, 2, 3]);
 
-        final LocalLibraryHostService svc = LocalLibraryHostService(
+        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},
@@ -102,7 +102,7 @@ void main() {
     );
 
     test('exportDictionary throws StateError for unknown name', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService(
+      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: dictRoot,
         refreshDictionaryCache: () async {},
@@ -117,7 +117,7 @@ void main() {
     test(
       'exportDictionary rejects path-traversal names with ArgumentError',
       () async {
-        final LocalLibraryHostService svc = LocalLibraryHostService(
+        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},
@@ -149,7 +149,7 @@ void main() {
     test(
       'deleteDictionary rejects path-traversal names with ArgumentError',
       () async {
-        final LocalLibraryHostService svc = LocalLibraryHostService(
+        final LocalLibraryHostService svc = LocalLibraryHostService.partial(
           database: () => db,
           dictionaryResourceRoot: dictRoot,
           refreshDictionaryCache: () async {},

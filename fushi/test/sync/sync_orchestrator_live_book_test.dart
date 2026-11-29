@@ -292,7 +292,7 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -697,7 +697,7 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y_b');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

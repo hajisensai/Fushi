@@ -1,60 +1,39 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
-import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_engine/ai/ai_settings.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
-import 'package:fushi_engine/ocr/manga_ocr_service.dart';
-import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/screen_ocr_lens_engine.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/sync/game_stream_host.dart';
 import 'package:fushi/src/sync/game_stream_mining.dart';
 import 'package:fushi_engine/sync/interconnect_graphic_subtitle_export.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
-import 'package:fushi_engine/sync/downloads/host_download_host.dart';
-import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_library.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
-import 'package:fushi_engine/sync/video_remote_service.dart';
-import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
-import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
-import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
+import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
-import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
-import 'package:fushi_engine/sync/interconnect_source_share.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
-import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_utils.dart' show kSyncRootFolderName;
-import 'package:fushi_engine/sync/interconnect_file_box_prune.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -66,6 +45,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_platform/fushi_platform.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+
+// P2P 端点操作口的接口在引擎的运行时里；注入假端点的测试从这里拿。
+export 'package:fushi_engine/sync/interconnect_host_runtime.dart'
+    show InterconnectP2pHostPort;
 
 /// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
 /// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
@@ -162,7 +145,21 @@ class FushiSyncServerController extends ChangeNotifier {
   /// LAN 广播的 Bonsoir 工厂（测试缝），原样转给 [LanBroadcastService]。
   final BonsoirBroadcast Function(BonsoirService service)? _broadcastFactory;
 
-  FushiSyncServer? _server;
+  /// 互联 host 的运行时（引擎 [InterconnectHostRuntime]，与无头服务端同一份）：持有在跑的 server，
+  /// 管配对落库、凭据源与 P2P 隧道挂接。本控制器只给它数据库连接的取法、P2P 端点操作口与开关的读法。
+  late final InterconnectHostRuntime _runtime = InterconnectHostRuntime(
+    database: _database,
+    p2p: _p2p,
+    p2pEnabled: () => _repo.isInterconnectP2pEnabled(),
+    // 端点起不来时运行时自己已留痕；app 这里只把抛出来的错误（原生库加载不了）显示给用户。
+    p2pEndpointFailureText: () => null,
+    onP2pChanged: notifyListeners,
+    // BUG-1558：已配对设备表变了就得告诉视图。新设备的审批发生在 server 线程上，设置页只在
+    // initState / 吊销后重拉列表；不通知就是「刚配对成功、列表里压根没这台」。
+    onPairedPeersChanged: notifyListeners,
+  );
+
+  FushiSyncServer? get _server => _runtime.server;
   LanBroadcastService? _broadcast;
   FushiRemoteGameStreamService? _gameStreamService;
   FushiGameStreamHost? _gameStreamHost;
@@ -519,22 +516,16 @@ class FushiSyncServerController extends ChangeNotifier {
   Stream<({String path, String peerName})> get clientUploads =>
       _clientUploads.stream;
 
-  /// per-peer token → 对端名（遇到认不得的 token 重读）。
-  Map<String, String>? _peerNamesByToken;
-
   void _onClientUpload(String relativePath, String? peerToken) {
     if (peerToken == null || _clientUploads.isClosed) return;
     unawaited(() async {
       try {
-        Future<Map<String, String>> load() async => <String, String>{
-          // 没自报名字的对端记成空串（认得、但没名字），不每次 PUT 都重读配对表。
-          for (final FushiPairedPeerRow p in await _database().getPairedPeers())
-            p.token: interconnectPeerDisplayName(p.deviceName ?? ''),
-        };
-        // 认不得的 token（刚配对的设备）重读一次配对表。
-        String? name = (_peerNamesByToken ??= await load())[peerToken];
-        name ??= (_peerNamesByToken = await load())[peerToken];
-        if (name == null || name.isEmpty || _clientUploads.isClosed) return;
+        final String? reported = await _runtime.peerDeviceNameForToken(
+          peerToken,
+        );
+        if (reported == null) return;
+        final String name = interconnectPeerDisplayName(reported);
+        if (name.isEmpty || _clientUploads.isClosed) return;
         _clientUploads.add((path: relativePath, peerName: name));
       } catch (e, stack) {
         ErrorLogService.instance.log('FushiServerController.upload', e, stack);
@@ -621,8 +612,7 @@ class FushiSyncServerController extends ChangeNotifier {
     _broadcast = null;
     // HTTP 服务器（shelf）无 mDNS 事件源、不触发 TODO-036；其 close 也可能慢，
     // 同样 fire-and-forget，exit(0) 兜底回收 socket。
-    unawaited(_server?.stop());
-    _server = null;
+    _runtime.abandonForExit();
     unawaited(_gameStreamHost?.stop(reason: 'host_shutdown'));
     _detachGameStreamTexthooker();
     _gameStreamService?.dispose();
@@ -708,11 +698,9 @@ class FushiSyncServerController extends ChangeNotifier {
   ///   那个实例的 mDNS 事件源就永远挂在进程上（TODO-036 的崩溃源）。
   Future<void> _rollbackFailedStart(FushiSyncServer? server) async {
     if (server != null && identical(_server, server)) {
-      _server = null;
-      // 广播失败时 P2P 隧道可能已挂上：经串行队列卸下（排在在飞的 attach 之后），
+      // 广播失败时 P2P 隧道可能已挂上：运行时经串行队列卸下（排在在飞的对账之后）
       // 再关 server，否则隧道转发残留到下一次启动（BUG-4396）。
-      await _detachP2p(server);
-      await server.stop();
+      await _runtime.stop();
     }
     final LanBroadcastService? broadcast = _broadcast;
     if (broadcast != null) {
@@ -739,13 +727,11 @@ class FushiSyncServerController extends ChangeNotifier {
     SecurityContext? securityContext;
     String? hostFingerprint;
     if (await repo.getServerTlsEnabled()) {
-      final FushiTlsIdentity identity = await FushiTlsIdentityStore(
+      final InterconnectHostTls tls = await InterconnectHostTls.load(
         dataDir: _syncDataDir(),
-      ).loadOrCreate();
-      securityContext = SecurityContext()
-        ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
-        ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-      hostFingerprint = identity.fingerprintSha256;
+      );
+      securityContext = tls.securityContext;
+      hostFingerprint = tls.fingerprintSha256;
     }
     final String deviceName = await _deviceName();
     // 与 LAN 广播 TXT `id=` 同一个值：client 靠它把本机的多条地址归为一台 host。
@@ -839,13 +825,13 @@ class FushiSyncServerController extends ChangeNotifier {
         'app 当 host 没有「可信反代」配置项',
       ),
       // TODO-961 M1b: confirm 成功后把 per-peer 凭据落库 + 供给 auth 校验的有效 token
-      // 集合。server 不直连 DB，经这两个回调打通存储层（清缓存在 server 内部完成）。
-      onPeerPaired: HostProvided<HostPeerPaired>(_persistPairedPeer),
+      // 集合。两样都是运行时的（与无头服务端同一份实现）。
+      onPeerPaired: HostProvided<HostPeerPaired>(_runtime.persistPairedPeer),
       pairedPeerTokensProvider: const HostNotApplicable<HostPairedPeerTokens>(
         '走带 peerId 的 pairedPeerCredentialsProvider',
       ),
       pairedPeerCredentialsProvider: HostProvided<HostPairedPeerCredentials>(
-        _loadPairedPeerCredentials,
+        _runtime.loadPairedPeerCredentials,
       ),
       // 复习同步：已配对设备写进同步目录后，host 自己的 SRS 同步去抖跟一轮（srs_app_runtime.dart）。
       onClientWrite: HostProvided<HostClientWrite>(_onClientWrite),
@@ -856,9 +842,9 @@ class FushiSyncServerController extends ChangeNotifier {
       publicUrlsProvider: HostProvided<HostPublicUrls>(
         repo.getInterconnectPublicUrls,
       ),
-      // P2P 隧道挂着时带上 `p2p://` 地址（[_attachP2p] / [_detachP2p] 改的是 [_p2pAddresses]）。
+      // P2P 隧道挂着时带上 `p2p://` 地址（运行时每次现读）。
       extraAddressesProvider: HostProvided<HostExtraAddresses>(
-        () => _p2pAddresses?.call() ?? const <InterconnectHostAddress>[],
+        _runtime.extraAddresses,
       ),
       videoSubtitleBackfill: services.videoSubtitleBackfill,
       graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
@@ -920,21 +906,17 @@ class FushiSyncServerController extends ChangeNotifier {
         st,
       ),
     );
-    // BUG-4991：清掉同步根下已无人读取的客户端文件箱书文件夹（旧版本客户端写下的
-    // epub / 有声书 / 进度 JSON，host 从不读回）。绑端口前跑，不和 WebDAV 写竞争；
-    // 自身吞错留痕，绝不挡启动。
-    await pruneDeadInterconnectFileBox(server.syncDataDir);
-    await server.start();
+    // 绑端口（之前先清掉同步根下已无人读取的客户端文件箱，BUG-4991）并按开关挂上 P2P 隧道：
+    // 都在运行时里，与无头服务端同一条路径。
+    await _runtime.start(server);
     // BUG-1573：dispose 已经发生时，这台刚绑上的 host 已经没有拥有者了——继续往下
     // 写 `serverEnabled=true` 会打到一个可能已经关掉的 DB 上，广播也没人再拆。收干净
     // 后按失败返回（该结果没有消费者：控制器已销毁）。
     if (_disposed) {
-      await server.stop();
+      await _runtime.stop();
       return const FushiServerStartError('controller disposed');
     }
-    _server = server;
     await repo.setServerEnabled(true);
-    await _attachP2p(server, tls: securityContext != null);
     // Advertise the ACTUAL bound port so peers discover the host even when the
     // requested port was 0/auto or differs from the configured one.
     // TODO-961: TXT 带上 tls 标志，发现方按它优先走 https 探测。
@@ -1039,13 +1021,12 @@ class FushiSyncServerController extends ChangeNotifier {
     final LanBroadcastService? broadcast = _broadcast;
     _broadcast = null;
     final FushiSyncServer? server = _server;
-    _server = null;
-    // 端点留着（client 选路也用它），只停入站。卸载与挂载同走 [_serializeP2p]：
-    // 直连 hostStop 会被落在 attach 某次 await 里的那次 hostListen 反超，隧道对公网
-    // 开着却已没有 host（BUG-4396）。这里排在所有在飞 attach 之后。
-    if (server != null) await _detachP2p(server);
+    // 运行时的 stop 在第一个 await 之前就摘了句柄；它把隧道卸载排在所有在飞的对账之后再关
+    // server——直连 hostStop 会被落在某次 await 里的那次 hostListen 反超，隧道对公网开着却已
+    // 没有 host（BUG-4396）。端点留着（client 选路也用它），只停入站。
+    final Future<void> stopped = _runtime.stop();
     await broadcast?.stop();
-    await server?.stop();
+    await stopped;
     if (server != null) await _services.videoRemoteStopped.valueOrNull?.call();
     await _gameStreamHost?.stop(reason: 'host_shutdown');
     _detachGameStreamTexthooker();
@@ -1058,101 +1039,28 @@ class FushiSyncServerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// P2P 隧道（docs/specs/2026-09-28-interconnect-remote-reach.md §5）：用户开了
-  /// 「允许经 P2P 隧道远程连接」开着时，起端点、开信任区监听口、把
-  /// `p2p://<nodeId>` 加进地址集。失败不影响 host 本身，原因记进 [p2pLastError]。
-  /// P2P 挂载 / 卸载 / 换中继一律串行（审查问题 5）：并发的「开了又立刻关」会让
-  /// 后到的 detach 先落空、先到的 attach 随后才挂上，偏好显示已关、隧道却对公网
-  /// 开着。每一步 await 之后都重核「偏好还开着 / 还是这台 server」。
-  Future<void> _p2pOps = Future<void>.value();
-
-  Future<void> _serializeP2p(Future<void> Function() op) {
-    final Future<void> next = _p2pOps.then((_) {
-      _p2pLastError = null;
-      return op();
-    });
-    _p2pOps = next.then<void>(
-      (_) {},
-      onError: (Object e, StackTrace st) {
-        ErrorLogService.instance.log('FushiServerController.p2p', e, st);
-        _p2pLastError = '$e';
-        notifyListeners();
-      },
-    );
-    return _p2pOps;
-  }
-
   /// 最近一次 P2P 挂载 / 卸载 / 换中继为什么失败；下一次操作开始时清掉，null = 没失败。
   ///
   /// 失败不影响 host 本身，但必须让用户看得到：设置页把它显示在 P2P 开关下面，
   /// [setP2pEnabled] / [setP2pRelayUrls] 的调用方操作完也读它报一次。原生库 fushi_p2p 加载
   /// 不了（`FushiP2pUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
   /// 不能只进日志、界面上开关照常显示已开。
-  String? get p2pLastError => _p2pLastError;
-  String? _p2pLastError;
+  String? get p2pLastError => _runtime.p2pLastError;
 
-  /// 隧道挂着时的 `p2p://` 地址集（装配里的 `extraAddressesProvider` 每次现读它）；没挂 = null。
-  List<InterconnectHostAddress> Function()? _p2pAddresses;
-
-  Future<void> _attachP2p(FushiSyncServer server, {required bool tls}) =>
-      _serializeP2p(() async {
-        final InterconnectP2pHostPort p2p = _p2p;
-        // 每次 await 之后的检查都把 stillWanted() 放在**最后**求值：先求它再 await
-        // 偏好，stop 落在这次 await 里就会漏判（BUG-4396）。最后一道检查之后到
-        // hostListen 之间不再有 await。
-        bool stillWanted() => identical(_server, server);
-        if (!stillWanted()) return;
-        final bool enabled = await _repo.isInterconnectP2pEnabled();
-        if (!enabled || !stillWanted()) return;
-        final bool ready = await p2p.ensure();
-        if (!ready || !stillWanted()) return;
-        final bool enabledAfterEnsure = await _repo.isInterconnectP2pEnabled();
-        if (!enabledAfterEnsure || !stillWanted()) return;
-        final int port = await server.startP2pListener();
-        final bool enabledAfterListen = await _repo.isInterconnectP2pEnabled();
-        if (!enabledAfterListen || !stillWanted()) {
-          await server.stopP2pListener();
-          return;
-        }
-        // 先挂身份解析器再放流量进来：限流按隧道对端 NodeId 分桶。查当前 node
-        // 而不是捕获这一个——换中继会重建端点。
-        server.p2pPeerResolver = p2p.hostPeer;
-        p2p.hostListen(port);
-        _p2pAddresses = () => p2p.hostAddresses(tls: tls);
-      });
-
-  Future<void> _detachP2p(FushiSyncServer server) => _serializeP2p(() async {
-    _p2p.hostStop();
-    _p2pAddresses = null;
-    server.p2pPeerResolver = null;
-    await server.stopP2pListener();
-  });
-
-  /// 切换「允许经 P2P 隧道远程连接」，host 正在跑时即时生效。
+  /// 切换「允许经 P2P 隧道远程连接」（docs/specs/2026-09-28-interconnect-remote-reach.md §5），
+  /// host 正在跑时即时生效：写完偏好让运行时对账一次（挂载 / 卸载在它的串行队列里）。
   Future<void> setP2pEnabled(bool enabled) async {
     await _repo.setInterconnectP2pEnabled(enabled);
-    final FushiSyncServer? server = _server;
-    if (server != null) {
-      if (enabled) {
-        await _attachP2p(server, tls: _serverUsesTls(server));
-      } else {
-        await _detachP2p(server);
-      }
-    }
+    await _runtime.reconcileP2p();
     notifyListeners();
   }
 
   /// 改自建中继：重建端点（NodeId 不变，私钥是持久的），host 在跑时重新挂上。
   Future<void> setP2pRelayUrls(List<String> urls) async {
     await _repo.setInterconnectP2pRelayUrls(urls);
-    final FushiSyncServer? server = _server;
-    if (server != null) await _detachP2p(server);
-    await _serializeP2p(_p2p.restart);
-    if (server != null) await _attachP2p(server, tls: _serverUsesTls(server));
+    await _runtime.restartP2pEndpoint();
     notifyListeners();
   }
-
-  bool _serverUsesTls(FushiSyncServer server) => server.usesTls;
 
   /// 扫码配对：签发一次性票据并组装二维码 / 复制链接用的配对链接
   /// （docs/specs/2026-09-28-interconnect-remote-reach.md §4）。host 没在跑 → null。
@@ -1196,49 +1104,6 @@ class FushiSyncServerController extends ChangeNotifier {
   /// meaningless "localhost" hostname (TODO-1356).
   Future<String> _deviceName() => resolveInterconnectDeviceName(_deviceInfo);
 
-  /// TODO-961 M1b: server confirm 成功回调——把一台新配对设备的 per-peer 凭据 upsert
-  /// 进 `fushi_paired_peers`（peerId UNIQUE，重复配对同一设备只轮换其 token）。
-  /// token 是敏感凭据，绝不写日志。
-  Future<void> _persistPairedPeer(
-    FushiPairedPeerRegistration registration,
-  ) async {
-    await _database().upsertPairedPeer(
-      FushiPairedPeersCompanion.insert(
-        peerId: registration.peerId,
-        token: registration.token,
-        pairedAtMs: DateTime.now().millisecondsSinceEpoch,
-        deviceName: Value<String?>(registration.deviceName),
-        lastSeenIp: Value<String?>(registration.remoteAddress),
-      ),
-    );
-    // 设备钥匙指纹与「我的设备」标记都按**本次配对会话**的结果显式重写：先记指纹（没
-    // 证明设备钥匙 = 清掉），再写标记——标记只认 server 在本会话里核实过的结论
-    // （本会话审批选了「这是我的设备」且设备钥匙验签通过），扫码票据 / 选「仅互联」/
-    // 旧 client 一律不是。不沿用这台 peerId 以前的任何标记（PR #2258 审查问题 1）。
-    await _repo.setPeerDeviceKeyFingerprint(
-      registration.peerId,
-      registration.deviceKeyFingerprint,
-    );
-    await _repo.setOwnerDevicePeer(
-      registration.peerId,
-      registration.ownerDevice,
-    );
-    // BUG-1558：已配对设备表变了就得告诉视图。新设备的审批发生在 server 线程上，
-    // 设置页只在 initState / 吊销后重拉列表；不通知就是「刚配对成功、host 屏上
-    // 已配对设备列表里压根没这台」，用户以为没配上又配一遍。
-    notifyListeners();
-  }
-
-  /// TODO-961 M1b: 供给 server auth 校验用的全部有效（未吊销）per-peer 凭据
-  /// （peerId → token）。吊销 = 删行，故只需读全表；server 按 peerId 的 `legacy-`
-  /// 前缀区分旧 client 的行（BUG-4393）。
-  Future<Map<String, String>> _loadPairedPeerCredentials() async {
-    final List<FushiPairedPeerRow> peers = await _database().getPairedPeers();
-    return <String, String>{
-      for (final FushiPairedPeerRow p in peers) p.peerId: p.token,
-    };
-  }
-
   /// 被标记为「我的设备」的已配对 peer（peerId）。只有它们能跟随本机账户自动登录。
   Future<Set<String>> ownerDevicePeerIds() => _repo.getOwnerDevicePeerIds();
 
@@ -1258,27 +1123,17 @@ class FushiSyncServerController extends ChangeNotifier {
   Future<List<FushiPairedPeerRow>> pairedPeers() =>
       _database().getPairedPeers();
 
-  /// TODO-961 M1b: 吊销一台已配对设备（删其 per-peer token 行），返回是否真的删了。
-  /// 删后清 server 端 token 缓存 → 该设备下一次请求即被 401（吊销即时生效）。
-  Future<bool> revokePeer(String peerId) async {
-    final int deleted = await _database().revokePairedPeer(peerId);
-    await _repo.setOwnerDevicePeer(peerId, false);
-    await _repo.setPeerDeviceKeyFingerprint(peerId, null);
-    if (deleted > 0) {
-      _server?.invalidatePeerTokenCache();
-      // 与 [_persistPairedPeer] 同一契约：配对表的**任何**变动都从这里广播，
-      // 视图不必各自记得手动重拉（BUG-1558）。
-      notifyListeners();
-    }
-    return deleted > 0;
-  }
+  /// TODO-961 M1b: 吊销一台已配对设备（删其 per-peer token 行，连同「我的设备」标记与设备钥匙
+  /// 指纹），返回是否真的删了。删后该设备下一次请求即被 401（吊销即时生效）；配对表的**任何**
+  /// 变动都由运行时广播，视图不必各自记得手动重拉（BUG-1558）。
+  Future<bool> revokePeer(String peerId) => _runtime.revokePeer(peerId);
 
   /// 测试缝（BUG-1558）：直接驱动 server 的 [FushiSyncServer.onPeerPaired] 落库回调。
   /// 真实路径上它由 `/api/pair/v2/confirm` 成功时触发，单测里不必起一整套 HTTP。
   @visibleForTesting
   Future<void> debugPersistPairedPeer(
     FushiPairedPeerRegistration registration,
-  ) => _persistPairedPeer(registration);
+  ) => _runtime.persistPairedPeer(registration);
 
   /// TODO-1330 / BUG：client 提交 confirm 后收起 host 那个常驻显示 PIN 的审批弹窗
   /// （见 [_promptPairApproval]）。作为 server 的 [FushiSyncServer.onPairSessionResolved]
@@ -1409,7 +1264,7 @@ class FushiSyncServerController extends ChangeNotifier {
     void onAllow({required bool ownerDevice}) {
       // 「允许 · 这是我的设备」与「仅互联」都放行配对；前者在**本会话**的 grant 上记下
       // 选择，server 在 confirm 时只有设备钥匙验签通过才落成「我的设备」（见
-      // [_persistPairedPeer]）。不按 deviceId 记全局账：PIN 错 / 过期 / 被拒时 grant
+      // `InterconnectHostRuntime.persistPairedPeer`）。不按 deviceId 记全局账：PIN 错 / 过期 / 被拒时 grant
       // 随会话一起丢弃，碰不到同一 deviceId 的下一次（例如扫码票据）配对。
       if (!approval.isCompleted && ownerDeviceGrant != null) {
         ownerDeviceGrant.granted = ownerDevice;
@@ -1601,30 +1456,6 @@ class FushiSyncServerController extends ChangeNotifier {
   }
 }
 
-/// host 侧 P2P 隧道的操作口：控制器只经它挂载 / 卸载 / 换中继，且一律在
-/// `_serializeP2p` 里调用（BUG：stop / 启动回滚曾绕过串行队列直连运行时）。
-/// [InterconnectP2pNode] 只有私有构造，测试造不出假 node，所以 [hostListen]
-/// 收进接口、接口不暴露 node。
-abstract interface class InterconnectP2pHostPort {
-  /// 确保端点已启动；启动失败 → false。
-  Future<bool> ensure();
-
-  /// 把隧道入站流量转到本机信任区监听口。
-  void hostListen(int port);
-
-  /// 停止接受入站隧道（端点留着，client 选路也用它）。
-  void hostStop();
-
-  /// 信任区监听口上某条连接的隧道对端 NodeId。
-  String? hostPeer(int remotePort);
-
-  /// 地址集里本机的 P2P 地址。
-  List<InterconnectHostAddress> hostAddresses({required bool tls});
-
-  /// 中继配置变了：关掉旧端点，下次 [ensure] 按新配置重建。
-  Future<void> restart();
-}
-
 /// 本进程真实的 P2P 运行时（[appInterconnectP2pRuntime]）。
 class _AppInterconnectP2pHostPort implements InterconnectP2pHostPort {
   _AppInterconnectP2pHostPort(this._repo);
@@ -1653,4 +1484,8 @@ class _AppInterconnectP2pHostPort implements InterconnectP2pHostPort {
 
   @override
   Future<void> restart() async => currentAppInterconnectP2pRuntime?.restart();
+
+  /// 端点留着：client 选路也用它。
+  @override
+  Future<void> release() async {}
 }

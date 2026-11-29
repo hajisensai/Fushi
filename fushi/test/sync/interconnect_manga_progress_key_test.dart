@@ -129,7 +129,7 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('ic_manga_progress_key_');
     hostDb = _memDb();
-    host = LocalLibraryHostService(
+    host = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

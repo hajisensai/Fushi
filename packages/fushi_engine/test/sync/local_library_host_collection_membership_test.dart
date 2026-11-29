@@ -55,7 +55,7 @@ void main() {
         setup: (raw) => raw.execute('PRAGMA foreign_keys = ON'),
       ),
     );
-    svc = LocalLibraryHostService(
+    svc = LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: root,
       refreshDictionaryCache: () async {},

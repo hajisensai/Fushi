@@ -346,7 +346,7 @@ void main() {
 
   tearDownAll(() => http.close(force: true));
 
-  LocalLibraryHostService makeService() => LocalLibraryHostService(
+  LocalLibraryHostService makeService() => LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),

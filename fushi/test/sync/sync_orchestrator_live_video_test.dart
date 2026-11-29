@@ -90,7 +90,7 @@ void main() {
     hostDb = _memDb();
     hostUploads = Directory(p.join(work.path, 'host_uploads'))
       ..createSync(recursive: true);
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

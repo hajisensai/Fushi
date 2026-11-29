@@ -11,16 +11,15 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
     show FushiP2pUnavailableError, kInterconnectP2pEnabledPref;
 
-/// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走控制器的
-/// `_serializeP2p` 串行队列。修复前 `stop()` 直连运行时 `hostStop()`、启动回滚
-/// 根本不 `hostStop()`，`_attachP2p` 最后一道检查先求 `stillWanted()` 再 await
-/// 偏好——stop 落在这次 await 里时，`hostListen` 发生在 `hostStop` 之后，隧道对
-/// 公网开着却没有 host。
+/// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走互联 host 运行时
+/// （引擎 `InterconnectHostRuntime`，与无头服务端同一份）的串行队列。修复前 `stop()` 直连
+/// 端点 `hostStop()`、启动回滚根本不 `hostStop()`，挂载的最后一道检查先判「还是这台 server」
+/// 再 await 偏好——stop 落在这次 await 里时，`hostListen` 发生在 `hostStop` 之后，隧道对
+/// 公网开着却没有 host。现在每趟对账开头读一次偏好，之后每个 await 都核对代号。
 
 /// 记录 host 侧隧道调用序列；端点「立即就绪」。
 class _FakeP2pPort implements InterconnectP2pHostPort {
@@ -55,6 +54,9 @@ class _FakeP2pPort implements InterconnectP2pHostPort {
 
   @override
   Future<void> restart() async => calls.add('restart');
+
+  @override
+  Future<void> release() async {}
 }
 
 /// 广播成功（不碰平台通道）。
@@ -77,7 +79,7 @@ class _NoopBroadcast implements BonsoirBroadcast {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-/// 在「读 P2P 偏好」这次 await 上插入动作：attach 的每道偏好检查都经这里。
+/// 在「读 P2P 偏好」这次 await 上插入动作：每趟对账开头的那次读经这里。
 class _P2pPrefReadHook extends QueryInterceptor {
   /// 返回 true 表示已处理（之后不再回调）。参数是本次是第几次读（从 1 起）。
   bool Function(int read)? onRead;
@@ -165,9 +167,9 @@ bool _listenClosed(List<String> calls) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  // attach 里的 await 依次是：读偏好#1 → ensure → 读偏好#2 → 起信任区监听口 →
-  // 读偏好#3 → hostListen。stop 精确落在每个 await 上各跑一遍（不靠墙钟）。
-  for (final String point in <String>['pref#1', 'ensure', 'pref#2', 'pref#3']) {
+  // 一趟对账里的 await 依次是：读偏好 → ensure → 起信任区监听口 → hostListen。stop 精确落在
+  // 前两个 await 上各跑一遍（不靠墙钟）；起监听口那一个由下面逐拍扫的用例覆盖。
+  for (final String point in <String>['pref#1', 'ensure']) {
     test('stop 落在 attach 的 $point 上：hostStop 之后不再 hostListen', () async {
       final setup = await _setUp(
         p2pEnabled: false,

@@ -27,7 +27,7 @@ import 'aggregate_host_wire_test_ext.dart';
 const Duration _prompt = Duration(seconds: 30);
 
 LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
-    LocalLibraryHostService(
+    LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

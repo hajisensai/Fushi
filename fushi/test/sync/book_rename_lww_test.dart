@@ -73,7 +73,7 @@ void main() {
     FushiDatabase db, {
     Future<String?> Function(File)? importBookFromFile,
     ReaderFushiSource? source,
-  }) => LocalLibraryHostService(
+  }) => LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},

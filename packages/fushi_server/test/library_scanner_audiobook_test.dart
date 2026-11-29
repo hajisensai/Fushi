@@ -567,7 +567,7 @@ void main() {
   // ── 互联清单的内容版本（contentRevision）────────────────────────────────
 
   test('清单的 contentRevision：没变的重扫不变；补分段、换字幕各变一次', () async {
-    final LocalLibraryHostService host = LocalLibraryHostService(
+    final LocalLibraryHostService host = LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
         ..createSync(),

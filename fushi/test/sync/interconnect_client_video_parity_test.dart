@@ -71,7 +71,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    svc = LocalLibraryHostService(
+    svc = LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: dictRoot,
       refreshDictionaryCache: () async {},

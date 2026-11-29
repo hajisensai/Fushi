@@ -81,7 +81,7 @@ void main() {
       );
     }
 
-    LocalLibraryHostService host() => LocalLibraryHostService(
+    LocalLibraryHostService host() => LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

@@ -101,7 +101,7 @@ class _Host {
     String token = _token,
   }) async {
     final FushiDatabase db = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

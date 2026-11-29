@@ -69,7 +69,7 @@ class _Host {
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: LocalLibraryHostService(
+      libraryService: LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: dictRoot,
         refreshDictionaryCache: () async {},

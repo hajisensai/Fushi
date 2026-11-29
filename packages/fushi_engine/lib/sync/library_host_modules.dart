@@ -27,6 +27,7 @@ abstract interface class LibraryHostModuleSource {
 final class LibraryHostModules {
   const LibraryHostModules({
     required this.library,
+    required this.hostDependencies,
     required this.bookProgressBatch,
     required this.manga,
     required this.mangaChapterProgress,
@@ -70,6 +71,7 @@ final class LibraryHostModules {
   factory LibraryHostModules._probed(FushiLibraryHostService library) =>
       LibraryHostModules(
         library: library,
+        hostDependencies: const <HostSlotEntry>[],
         bookProgressBatch: _probe<BookProgressBatchHost>(library),
         manga: _probe<MangaLibraryHost>(library),
         mangaChapterProgress: _probe<MangaChapterProgressHost>(library),
@@ -103,6 +105,10 @@ final class LibraryHostModules {
 
   /// 主库服务（书 / 有声书 / 视频 / 词典 / 本地音频的基本读写）。
   final FushiLibraryHostService library;
+
+  /// 库服务自己那几样「宿主可以不给」的装配期依赖（封面抽帧、删书后的磁盘清理、在线漫画取页……）：
+  /// 不是对端看得见的模块，但同样是两个宿主各接各的，一并列进钩子表。测试替身没有这一层，给空表。
+  final List<HostSlotEntry> hostDependencies;
 
   /// 阅读进度批量端点。
   final HostSlot<BookProgressBatchHost> bookProgressBatch;
@@ -222,6 +228,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),
+    ...hostDependencies,
   ];
 }
 

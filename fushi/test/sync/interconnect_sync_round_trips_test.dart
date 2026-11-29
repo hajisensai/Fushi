@@ -82,7 +82,7 @@ class _Rig {
       port: 0,
       token: _token,
       allowLan: false,
-      libraryService: LocalLibraryHostService(
+      libraryService: LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

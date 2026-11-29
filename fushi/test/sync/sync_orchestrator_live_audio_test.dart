@@ -361,7 +361,7 @@ void main() {
         ),
       ];
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -630,7 +630,7 @@ void main() {
         ),
       );
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -1238,7 +1238,7 @@ void main() {
         extractDir: p.join(work.path, 'host_b2_text_extract'),
       );
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -1358,7 +1358,7 @@ void main() {
     setUp(() async {
       hostDb = _memDb();
       // host 无需真实数据，只要 server 能响应
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -1507,7 +1507,7 @@ void main() {
       final Directory hostAudioRoot = Directory(
         p.join(work.path, 'host_e_audio_root'),
       )..createSync(recursive: true);
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},
@@ -1720,7 +1720,7 @@ void main() {
       hostDb = _memDb();
       hostLibPath = p.join(work.path, 'host_lib', 'local_audio_1.db');
       _writeAudioDb(hostLibPath, <String>['猫', '犬']);
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
+      final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

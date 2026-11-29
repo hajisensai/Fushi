@@ -56,7 +56,7 @@ void main() {
   }
 
   LocalLibraryHostService buildHost(FushiDatabase db) =>
-      LocalLibraryHostService(
+      LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

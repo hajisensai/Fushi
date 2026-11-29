@@ -354,7 +354,7 @@ void main() {
 
     test('互联 host 收 POST：mergeCollectionManifest', () async {
       final (:device, :stale) = await healedDevice();
-      final LocalLibraryHostService svc = LocalLibraryHostService(
+      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
         database: () => device.db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

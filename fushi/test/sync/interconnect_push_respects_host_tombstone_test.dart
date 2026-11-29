@@ -108,7 +108,7 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('et3pmrzo0k_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

@@ -30,7 +30,7 @@ void main() {
   setUp(() {
     db = _CountingDatabase();
     tmp = Directory.systemTemp.createTempSync('hbk_host_manga');
-    svc = LocalLibraryHostService(
+    svc = LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},
@@ -569,7 +569,7 @@ void main() {
       );
       if (pageCache.existsSync()) pageCache.deleteSync(recursive: true);
       reader = _FakeOnlineReader();
-      online = LocalLibraryHostService(
+      online = LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

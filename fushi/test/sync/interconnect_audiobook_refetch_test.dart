@@ -216,7 +216,7 @@ void main() {
       Directory(p.join(temp.path, 'host-solo')),
     );
 
-    final LocalLibraryHostService svc = LocalLibraryHostService(
+    final LocalLibraryHostService svc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

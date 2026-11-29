@@ -34,6 +34,8 @@ void main() {
           contains('LocalLibraryHostService('),
           reason: 'app_model 必须构造 LocalLibraryHostService 作为互联 host 服务',
         );
+        // 生产只用主构造器（每个依赖 required）；`.partial` 是测试入口，没给的回调是到调用时才抛的桩。
+        expect(src, isNot(contains('LocalLibraryHostService.partial(')));
 
         // 关键接线：importBookFromFile 必须被显式传入（缺则 importBook 抛
         // UnsupportedError → PUT 书籍 500）。

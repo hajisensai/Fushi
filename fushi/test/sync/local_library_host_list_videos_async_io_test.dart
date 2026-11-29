@@ -131,7 +131,7 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  LocalLibraryHostService makeService() => LocalLibraryHostService(
+  LocalLibraryHostService makeService() => LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),

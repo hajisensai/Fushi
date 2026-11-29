@@ -73,26 +73,16 @@ mixin _LocalLibraryHostLocalAudio
   }
 
   /// 把本地音频包文件导入 host（解包 + 注册）。
-  /// 需要在构造器传入 [onLocalAudioImported] 回调；回调为 null 时抛 [UnsupportedError]。
   @override
   Future<void> importLocalAudio(File packageFile) async {
-    final Future<void> Function(LocalAudioPackageContents)? callback =
-        _onLocalAudioImported;
-    if (callback == null) {
-      throw UnsupportedError(
-        'importLocalAudio requires onLocalAudioImported callback to be provided',
-      );
-    }
     await _runExclusive(() async {
-      final Directory stagingDir =
-          _localAudioStagingDir ?? Directory.systemTemp;
       final LocalAudioPackageContents contents = await _packages
           .importLocalAudioPackage(
             packageFile: packageFile,
-            stagingDir: stagingDir,
+            stagingDir: _localAudioStagingDir,
           );
       try {
-        await callback(contents);
+        await _onLocalAudioImported(contents);
       } finally {
         // 登记回调已把 DB 拷进库目录（或按重名跳过）；解包副本动辄几百 MB，
         // 不删会在 staging 目录里每推一次攒一份（BUG-2815）。
@@ -108,14 +98,12 @@ mixin _LocalLibraryHostLocalAudio
   /// 的删除）时无法确认要删哪一份，不删（幂等返回）。
   ///
   /// 注：本地音频来源的注册信息存于 Preferences（不在 Drift DB），删除经
-  /// [_removeLocalAudioEntry] 回调（按内容身份删），生产由 AppModel / 服务端注入。
-  /// 回调为 null 时静默跳过（幂等）。[key] 含路径穿越字符时抛 [ArgumentError]。
+  /// [_removeLocalAudioEntry] 回调（按内容身份删），由 AppModel / 服务端注入。
+  /// [key] 含路径穿越字符时抛 [ArgumentError]。
   @override
   Future<void> deleteLocalAudio(String key) async {
     _assertSafeName(key);
-    final Future<void> Function(String)? remover = _removeLocalAudioEntry;
-    if (remover == null) return; // 回调未注入：静默跳过（幂等）
     if (!isLocalAudioContentId(key)) return;
-    await _runExclusive(() => remover(key));
+    await _runExclusive(() => _removeLocalAudioEntry(key));
   }
 }

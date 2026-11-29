@@ -29,7 +29,7 @@ void main() {
 
   test('库换代之后，host 读写的是当前这条连接，不是构造时的那条', () async {
     FushiDatabase current = first;
-    final LocalLibraryHostService svc = LocalLibraryHostService(
+    final LocalLibraryHostService svc = LocalLibraryHostService.partial(
       database: () => current,
       dictionaryResourceRoot: root,
       refreshDictionaryCache: () async {},
@@ -37,11 +37,14 @@ void main() {
     );
     await first.writeSyncDeletionTombstone('book', 'only-in-first', 1);
     await second.writeSyncDeletionTombstone('book', 'only-in-second', 2);
-    expect(<String>[
-      for (final ({String mediaType, String itemKey, int deletedAt}) t
-          in await svc.listDeletionTombstones())
-        t.itemKey,
-    ], <String>['only-in-first']);
+    expect(
+      <String>[
+        for (final ({String mediaType, String itemKey, int deletedAt}) t
+            in await svc.listDeletionTombstones())
+          t.itemKey,
+      ],
+      <String>['only-in-first'],
+    );
 
     // 换代：旧连接关掉，当前连接换成新的。
     current = second;

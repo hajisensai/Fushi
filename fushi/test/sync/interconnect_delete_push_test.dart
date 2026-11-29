@@ -96,7 +96,7 @@ void main() {
       ..createSync(recursive: true);
     hostOwnVideo = File(p.join(work.path, 'my_own_movie.mp4'))
       ..writeAsBytesSync(<int>[9, 9, 9, 9]);
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

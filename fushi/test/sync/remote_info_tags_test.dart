@@ -17,12 +17,13 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    database: () => db,
-    dictionaryResourceRoot: Directory.systemTemp,
-    refreshDictionaryCache: () async {},
-    runExclusive: (Future<void> Function() body) => body(),
-  );
+  LocalLibraryHostService buildSvc(FushiDatabase db) =>
+      LocalLibraryHostService.partial(
+        database: () => db,
+        dictionaryResourceRoot: Directory.systemTemp,
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      );
 
   group('RemoteBookInfo tags', () {
     test('toJson / fromJson round-trip 保留 tags', () {

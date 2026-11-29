@@ -686,7 +686,7 @@ void main() {
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: LocalLibraryHostService(
+        libraryService: LocalLibraryHostService.partial(
           database: () => hostDb,
           dictionaryResourceRoot: Directory.systemTemp,
           refreshDictionaryCache: () async {},

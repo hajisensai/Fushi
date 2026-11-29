@@ -274,7 +274,7 @@ void main() {
     LocalLibraryHostService host(
       FushiDatabase db, {
       Future<void> Function(Future<void> Function() body)? syncStateLock,
-    }) => LocalLibraryHostService(
+    }) => LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

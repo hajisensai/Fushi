@@ -32,12 +32,13 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    database: () => db,
-    dictionaryResourceRoot: Directory.systemTemp,
-    refreshDictionaryCache: () async {},
-    runExclusive: (Future<void> Function() body) => body(),
-  );
+  LocalLibraryHostService buildSvc(FushiDatabase db) =>
+      LocalLibraryHostService.partial(
+        database: () => db,
+        dictionaryResourceRoot: Directory.systemTemp,
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      );
 
   // ── 任务5.1：目录响应含合集归属 ──────────────────────────────────────────────
 
@@ -113,7 +114,7 @@ void main() {
 
       int wideLockCalls = 0;
       int narrowLockCalls = 0;
-      final LocalLibraryHostService svc = LocalLibraryHostService(
+      final LocalLibraryHostService svc = LocalLibraryHostService.partial(
         database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},
@@ -1119,7 +1120,7 @@ class _CountingCollectionsHostService extends LocalLibraryHostService {
     required super.dictionaryResourceRoot,
     required super.refreshDictionaryCache,
     required super.runExclusive,
-  });
+  }) : super.partial();
 
   int mergePosts = 0;
 

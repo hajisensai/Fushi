@@ -106,6 +106,7 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show exportVideoClipSourceSegmentViaFfmpeg;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
@@ -141,6 +142,13 @@ part 'local_library_host_service/sync_state.part.dart';
 
 /// 没接全局语言时的读数（空串 = 没设）。
 String _noVideoSubtitleLanguage() => '';
+
+Directory _partialUnwiredDir(String name) => Directory(
+  p.join(Directory.systemTemp.path, 'fushi_library_host_unwired', name),
+);
+
+HostSlot<T> _partialSlot<T extends Object>(T? value) =>
+    value == null ? HostNotApplicable<T>('测试没装') : HostProvided<T>(value);
 
 // ── 跨域共享的顶层 helper（原 LocalLibraryHostService 的 private static；mixin 体内看不到宿主类
 //    的 static，故提到库顶层——对包外零可见性变化）。
@@ -212,60 +220,82 @@ abstract class _LocalLibraryHostBase
   Future<void> Function(Future<void> Function() body) get _runExclusive;
   Future<void> Function(Future<void> Function() body)
   get _runSyncStateExclusive;
-  Future<bool> Function()? get _isProfileTransferEnabled;
-  Future<String> Function()? get _exportActiveProfileJson;
-  Future<String> Function(String json)? get _importProfileJson;
-  Future<bool> Function({
-    required String bookKey,
-    required String title,
-    required int updatedAt,
-  })?
-  get _adoptOverrideTitle;
-  Future<String?> Function(File epubFile)? get _importBookFromFile;
-  Future<String?> Function(File pdfFile, String title)?
-  get _importPdfBookFromFile;
-  Future<void> Function(EpubBookRow row, String? pairedSrtUid)?
-  get _cleanupBookOnDisk;
+  Future<bool> Function() get _isProfileTransferEnabled;
+  Future<String> Function() get _exportActiveProfileJson;
+  Future<String> Function(String json) get _importProfileJson;
+  LibraryOverrideTitleAdopter get _adoptOverrideTitle;
+  Future<String?> Function(File epubFile) get _importBookFromFile;
+  LibraryPdfBookImporter? get _importPdfBookFromFile;
+  LibraryBookDiskCleanup? get _cleanupBookOnDisk;
   List<LocalAudioDbEntry> get _localAudioEntries;
-  Directory? get _localAudioStagingDir;
-  Future<void> Function(LocalAudioPackageContents)? get _onLocalAudioImported;
-  Directory? get _audioDatabaseRoot;
-  Future<void> Function(String contentId)? get _removeLocalAudioEntry;
+  Directory get _localAudioStagingDir;
+  Future<void> Function(LocalAudioPackageContents) get _onLocalAudioImported;
+  Directory get _audioDatabaseRoot;
+  Future<void> Function(String contentId) get _removeLocalAudioEntry;
   String Function() get _videoSubtitleExplicitLanguage;
   String Function() get _videoDefaultContentLanguage;
-  Directory? get _uploadedVideoRoot;
+  Directory get _uploadedVideoRoot;
   Directory? get _videoCoversDirectory;
-  Future<String?> Function({
-    required String videoPath,
-    required String bookUid,
-  })?
-  get _extractVideoCover;
-  Future<VideoSourceScrapeTaskController?> Function()? get _scrapeController;
+  LibraryVideoCoverExtractor? get _extractVideoCover;
+  LibraryScrapeControllerResolver? get _scrapeController;
   OnlineMangaHostReader? get _onlineMangaReader;
   OnlineLibraryHostEndpoint get _onlineLibrary;
 }
 
+/// 库锁：在互斥里跑 [body]。
+typedef LibraryExclusiveRunner =
+    Future<void> Function(Future<void> Function() body);
+
+/// 把对端推来的 PDF 原件导入书库，返回落地后的 bookKey。
+typedef LibraryPdfBookImporter =
+    Future<String?> Function(File pdfFile, String title);
+
+/// 对端删书时清掉 DB 行以外的东西（有声书 / 配对字幕书目录、override 书名与封面）。
+typedef LibraryBookDiskCleanup =
+    Future<void> Function(EpubBookRow row, String? pairedSrtUid);
+
+/// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
+typedef LibraryOverrideTitleAdopter =
+    Future<bool> Function({
+      required String bookKey,
+      required String title,
+      required int updatedAt,
+    });
+
+/// 给上传的视频抽一张封面，返回封面路径（抽不出来回 null）。
+typedef LibraryVideoCoverExtractor =
+    Future<String?> Function({
+      required String videoPath,
+      required String bookUid,
+    });
+
+/// 取本机的视频刮削控制器（此刻没有回 null）。
+typedef LibraryScrapeControllerResolver =
+    Future<VideoSourceScrapeTaskController?> Function();
+
 /// 用真实 Fushi 库（Drift DB + [SyncAssetPackageService]）实现 host 库服务。
 ///
-/// 库变动经注入的 [runExclusive] 串行（生产传 `runExclusiveWithSync`），
+/// 库变动经注入的 [runExclusive] 串行（app 传 `runExclusiveWithSync`），
 /// 并经 [refreshDictionaryCache] 刷新内存词典缓存。
 /// 抽象不直接依赖 AppModel，便于测试用内存 DB 注入。
 ///
-/// ## 构造参数说明
+/// ## 装配（架构重构 A3）
 ///
-/// | 参数 | 用途 | 生产传值 |
-/// |---|---|---|
-/// | [importBookFromFile] | 把 .epub 导入书库的真实逻辑 | `EpubImporter.importFromPath` |
-/// | [importPdfBookFromFile] | 把对端推来的 PDF 原件导入书库（null = 本 host 收不了 PDF，能力位 `liveLibrary.pdfBooks=false`）| app：`PdfImporter.importFromPath`；无头服务端不传 |
-/// | [cleanupBookOnDisk] | deleteBook 删行**成功后**清理 DB 行以外的资源（有声书 / 配对字幕书 persist dir、override 书名与封面）；配对字幕书 uid 由服务在删行前取好传入 | `ReaderFushiSource.instance.cleanupBookFilesForHostDelete`；无头服务端不传 |
-/// | [localAudioEntriesProvider] | 现读已注册的本地音频来源列表（T3.1 / BUG-2815；[localAudioEntries] 是旧的快照形态）| `() => AppModel.localAudioDbs` / 服务端 `LocalAudioLibraryStore.entries` |
-/// | [localAudioStagingDir] | importLocalAudio 解包用临时目录（T3.1）| `Directory.systemTemp` 或应用 temp |
-/// | [onLocalAudioImported] | 注册已解包的本地音频包（T3.1）| `AppModel.importSyncedLocalAudioDb` |
-/// | [audioDatabaseRoot] | importAudiobook 音频文件落盘根目录（T3.1）| AppModel 的 audiobook root |
-/// | [videoSubtitleExplicitLanguage] | 全局显式字幕语言（挑 sidecar 时排在合集系列字幕语言之后，见 `resolveVideoSubtitleLanguageTarget`）| app：字幕工作台默认语言；服务端：配置 `subtitleLanguage` |
-/// | [videoDefaultContentLanguage] | 全局默认内容语言（同一条链的末档）| app：默认内容语言；服务端不接 |
+/// 主构造器的每个参数都是 required、没有缺省值：装配期依赖不齐就构造不出来，没有「接口实现了、
+/// 回调却是 null，请求到了才抛 `UnsupportedError`」这种中间态（BUG-2815、BUG-714 都是它）。宿主确实
+/// 可以没有的那几样是 required 的 [HostSlot]——装配方必须明说「接了 / 不适用 / 未接」，它们连同
+/// 模块表一起列进 `docs/agent/server-parity-gaps.md` 的钩子表：
 ///
-/// T2/T3 后续接线任务会在 AppModel 初始化时传入真实值。
+/// | 槽位 | 没接时 |
+/// |---|---|
+/// | [pdfBookImporter] | 不给 `pdfBooks` 模块，能力位 `liveLibrary.pdfBooks=false`，client 不推 PDF |
+/// | [bookDiskCleanup] | 删书只删 DB 行 |
+/// | [videoCoverExtractor] | 上传的视频没有封面占位 |
+/// | [scrapeController] | 远程刮削的候选回空、重刮回 notPlanned |
+/// | [onlineMangaReader] | 只供 host 已下载的章 |
+/// | [onlineLibraryParticipant] | 在线书架只当信箱 |
+///
+/// 守卫见 `local_library_host_assembly_guard_test.dart`：主构造器里出现可空类型或缺省值即红。
 class LocalLibraryHostService extends _LocalLibraryHostBase
     with
         _LocalLibraryHostShared,
@@ -281,12 +311,70 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
     required FushiDatabase Function() database,
     required Directory dictionaryResourceRoot,
     required Future<void> Function() refreshDictionaryCache,
-    required Future<void> Function(Future<void> Function() body) runExclusive,
-    Future<void> Function(Future<void> Function() body)? runSyncStateExclusive,
+    required LibraryExclusiveRunner runExclusive,
+    required LibraryExclusiveRunner runSyncStateExclusive,
+    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryOverrideTitleAdopter adoptOverrideTitle,
+    required HostSlot<LibraryPdfBookImporter> pdfBookImporter,
+    required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
+    required List<LocalAudioDbEntry> Function() localAudioEntries,
+    required Directory localAudioStagingDir,
+    required Future<void> Function(LocalAudioPackageContents)
+    onLocalAudioImported,
+    required Future<void> Function(String contentId) removeLocalAudioEntry,
+    required Directory audioDatabaseRoot,
+    required Future<bool> Function() isProfileTransferEnabled,
+    required Future<String> Function() exportActiveProfileJson,
+    required Future<String> Function(String json) importProfileJson,
+    required String Function() videoSubtitleExplicitLanguage,
+    required String Function() videoDefaultContentLanguage,
+    required Directory uploadedVideoRoot,
+    required HostSlot<LibraryVideoCoverExtractor> videoCoverExtractor,
+    required HostSlot<LibraryScrapeControllerResolver> scrapeController,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+    required HostSlot<OnlineLibraryParticipant> onlineLibraryParticipant,
+  }) : this._(
+         database: database,
+         dictionaryResourceRoot: dictionaryResourceRoot,
+         refreshDictionaryCache: refreshDictionaryCache,
+         runExclusive: runExclusive,
+         runSyncStateExclusive: runSyncStateExclusive,
+         importBookFromFile: importBookFromFile,
+         adoptOverrideTitle: adoptOverrideTitle,
+         pdfBookImporter: pdfBookImporter,
+         bookDiskCleanup: bookDiskCleanup,
+         localAudioEntries: localAudioEntries,
+         localAudioStagingDir: localAudioStagingDir,
+         onLocalAudioImported: onLocalAudioImported,
+         removeLocalAudioEntry: removeLocalAudioEntry,
+         audioDatabaseRoot: audioDatabaseRoot,
+         isProfileTransferEnabled: isProfileTransferEnabled,
+         exportActiveProfileJson: exportActiveProfileJson,
+         importProfileJson: importProfileJson,
+         videoSubtitleExplicitLanguage: videoSubtitleExplicitLanguage,
+         videoDefaultContentLanguage: videoDefaultContentLanguage,
+         uploadedVideoRoot: uploadedVideoRoot,
+         videoCoversDirectory: null,
+         videoCoverExtractor: videoCoverExtractor,
+         scrapeController: scrapeController,
+         onlineMangaReader: onlineMangaReader,
+         onlineLibraryParticipant: onlineLibraryParticipant,
+       );
+
+  /// 测试用：只给用得到的那几样。没给的回调换成到调用时才抛 [UnsupportedError] 的桩（档案传输三样
+  /// 缺一即按「开关关着」），没给的目录落到系统临时目录下一个固定的「没装」目录，没给的槽位记
+  /// 「测试没装」。生产装配（app 的 `AppModel`、无头端的 `headless_host.dart`）只用主构造器。
+  /// 是生成式构造器而不是工厂：测试里有继承本类的计数替身。
+  @visibleForTesting
+  LocalLibraryHostService.partial({
+    required FushiDatabase Function() database,
+    required Directory dictionaryResourceRoot,
+    required Future<void> Function() refreshDictionaryCache,
+    required LibraryExclusiveRunner runExclusive,
+    LibraryExclusiveRunner? runSyncStateExclusive,
     Future<String?> Function(File epubFile)? importBookFromFile,
-    Future<String?> Function(File pdfFile, String title)? importPdfBookFromFile,
-    Future<void> Function(EpubBookRow row, String? pairedSrtUid)?
-    cleanupBookOnDisk,
+    LibraryPdfBookImporter? importPdfBookFromFile,
+    LibraryBookDiskCleanup? cleanupBookOnDisk,
     List<LocalAudioDbEntry> localAudioEntries = const <LocalAudioDbEntry>[],
     List<LocalAudioDbEntry> Function()? localAudioEntriesProvider,
     Directory? localAudioStagingDir,
@@ -296,56 +384,141 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
     Future<bool> Function()? isProfileTransferEnabled,
     Future<String> Function()? exportActiveProfileJson,
     Future<String> Function(String json)? importProfileJson,
-    Future<bool> Function({
-      required String bookKey,
-      required String title,
-      required int updatedAt,
-    })?
-    adoptOverrideTitle,
+    LibraryOverrideTitleAdopter? adoptOverrideTitle,
     String Function()? videoSubtitleExplicitLanguage,
     String Function()? videoDefaultContentLanguage,
     Directory? uploadedVideoRoot,
     Directory? videoCoversDirectory,
-    Future<String?> Function({
-      required String videoPath,
-      required String bookUid,
-    })?
-    extractVideoCover,
-    Future<VideoSourceScrapeTaskController?> Function()? scrapeController,
+    LibraryVideoCoverExtractor? extractVideoCover,
+    LibraryScrapeControllerResolver? scrapeController,
     OnlineMangaHostReader? onlineMangaReader,
     OnlineLibraryParticipant? onlineLibraryParticipant,
+  }) : this._(
+         database: database,
+         dictionaryResourceRoot: dictionaryResourceRoot,
+         refreshDictionaryCache: refreshDictionaryCache,
+         runExclusive: runExclusive,
+         runSyncStateExclusive: runSyncStateExclusive ?? runExclusive,
+         importBookFromFile:
+             importBookFromFile ??
+             (File _) => throw UnsupportedError('测试没装 importBookFromFile'),
+         adoptOverrideTitle:
+             adoptOverrideTitle ??
+             ({
+               required String bookKey,
+               required String title,
+               required int updatedAt,
+             }) => adoptOverrideTitleInDb(
+               database(),
+               bookKey: bookKey,
+               title: title,
+               updatedAt: updatedAt,
+             ),
+         pdfBookImporter: _partialSlot<LibraryPdfBookImporter>(
+           importPdfBookFromFile,
+         ),
+         bookDiskCleanup: _partialSlot<LibraryBookDiskCleanup>(
+           cleanupBookOnDisk,
+         ),
+         localAudioEntries:
+             localAudioEntriesProvider ?? () => localAudioEntries,
+         localAudioStagingDir: localAudioStagingDir ?? Directory.systemTemp,
+         onLocalAudioImported:
+             onLocalAudioImported ??
+             (LocalAudioPackageContents _) =>
+                 throw UnsupportedError('测试没装 onLocalAudioImported'),
+         removeLocalAudioEntry: removeLocalAudioEntry ?? (String _) async {},
+         audioDatabaseRoot:
+             audioDatabaseRoot ?? _partialUnwiredDir('audiobooks'),
+         isProfileTransferEnabled:
+             (exportActiveProfileJson != null && importProfileJson != null
+                 ? isProfileTransferEnabled
+                 : null) ??
+             () async => false,
+         exportActiveProfileJson:
+             exportActiveProfileJson ??
+             () => throw UnsupportedError('测试没装 exportActiveProfileJson'),
+         importProfileJson:
+             importProfileJson ??
+             (String _) => throw UnsupportedError('测试没装 importProfileJson'),
+         videoSubtitleExplicitLanguage:
+             videoSubtitleExplicitLanguage ?? _noVideoSubtitleLanguage,
+         videoDefaultContentLanguage:
+             videoDefaultContentLanguage ?? _noVideoSubtitleLanguage,
+         uploadedVideoRoot:
+             uploadedVideoRoot ?? _partialUnwiredDir('remote_videos'),
+         videoCoversDirectory: videoCoversDirectory,
+         videoCoverExtractor: _partialSlot<LibraryVideoCoverExtractor>(
+           extractVideoCover,
+         ),
+         scrapeController: _partialSlot<LibraryScrapeControllerResolver>(
+           scrapeController,
+         ),
+         onlineMangaReader: _partialSlot<OnlineMangaHostReader>(
+           onlineMangaReader,
+         ),
+         onlineLibraryParticipant: _partialSlot<OnlineLibraryParticipant>(
+           onlineLibraryParticipant,
+         ),
+       );
+
+  LocalLibraryHostService._({
+    required FushiDatabase Function() database,
+    required Directory dictionaryResourceRoot,
+    required Future<void> Function() refreshDictionaryCache,
+    required LibraryExclusiveRunner runExclusive,
+    required LibraryExclusiveRunner runSyncStateExclusive,
+    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryOverrideTitleAdopter adoptOverrideTitle,
+    required HostSlot<LibraryPdfBookImporter> pdfBookImporter,
+    required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
+    required List<LocalAudioDbEntry> Function() localAudioEntries,
+    required Directory localAudioStagingDir,
+    required Future<void> Function(LocalAudioPackageContents)
+    onLocalAudioImported,
+    required Future<void> Function(String contentId) removeLocalAudioEntry,
+    required Directory audioDatabaseRoot,
+    required Future<bool> Function() isProfileTransferEnabled,
+    required Future<String> Function() exportActiveProfileJson,
+    required Future<String> Function(String json) importProfileJson,
+    required String Function() videoSubtitleExplicitLanguage,
+    required String Function() videoDefaultContentLanguage,
+    required Directory uploadedVideoRoot,
+    required Directory? videoCoversDirectory,
+    required HostSlot<LibraryVideoCoverExtractor> videoCoverExtractor,
+    required HostSlot<LibraryScrapeControllerResolver> scrapeController,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+    required HostSlot<OnlineLibraryParticipant> onlineLibraryParticipant,
   }) : _database = database,
        _dictionaryResourceRoot = dictionaryResourceRoot,
        _packages = SyncAssetPackageService.live(database),
        _refreshDictionaryCache = refreshDictionaryCache,
        _runExclusive = runExclusive,
-       _runSyncStateExclusive = runSyncStateExclusive ?? runExclusive,
+       _runSyncStateExclusive = runSyncStateExclusive,
        _importBookFromFile = importBookFromFile,
-       _importPdfBookFromFile = importPdfBookFromFile,
-       _cleanupBookOnDisk = cleanupBookOnDisk,
-       _localAudioEntriesSnapshot = localAudioEntries,
-       _localAudioEntriesProvider = localAudioEntriesProvider,
+       _adoptOverrideTitle = adoptOverrideTitle,
+       _pdfBookImporter = pdfBookImporter,
+       _bookDiskCleanup = bookDiskCleanup,
+       _localAudioEntriesProvider = localAudioEntries,
        _localAudioStagingDir = localAudioStagingDir,
        _onLocalAudioImported = onLocalAudioImported,
-       _audioDatabaseRoot = audioDatabaseRoot,
        _removeLocalAudioEntry = removeLocalAudioEntry,
+       _audioDatabaseRoot = audioDatabaseRoot,
        _isProfileTransferEnabled = isProfileTransferEnabled,
        _exportActiveProfileJson = exportActiveProfileJson,
        _importProfileJson = importProfileJson,
-       _adoptOverrideTitle = adoptOverrideTitle,
-       _videoSubtitleExplicitLanguage =
-           videoSubtitleExplicitLanguage ?? _noVideoSubtitleLanguage,
-       _videoDefaultContentLanguage =
-           videoDefaultContentLanguage ?? _noVideoSubtitleLanguage,
+       _videoSubtitleExplicitLanguage = videoSubtitleExplicitLanguage,
+       _videoDefaultContentLanguage = videoDefaultContentLanguage,
        _uploadedVideoRoot = uploadedVideoRoot,
        _videoCoversDirectory = videoCoversDirectory,
-       _extractVideoCover = extractVideoCover,
-       _scrapeController = scrapeController,
-       _onlineMangaReader = onlineMangaReader,
+       _videoCoverExtractor = videoCoverExtractor,
+       _scrapeControllerSlot = scrapeController,
+       _onlineMangaReaderSlot = onlineMangaReader,
+       _onlineLibraryParticipant = onlineLibraryParticipant,
        _onlineLibrary = OnlineLibraryHostEndpoint(
          database: database,
-         runExclusive: runSyncStateExclusive ?? runExclusive,
-         participant: onlineLibraryParticipant,
+         runExclusive: runSyncStateExclusive,
+         participant: onlineLibraryParticipant.valueOrNull,
        );
 
   /// 每个请求现取连接，不在构造时绑死：互联 host 起来之后库会换代（切档案 / 恢复备份 / 迁移数据
@@ -370,63 +543,68 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
   /// 不该排在 [_runExclusive] 后面：app 里那把是**整个自动同步轮**的互斥，本机跑一轮
   /// （含云备份）动辄几分钟，对端 15s 内拿不到响应头就判超时。
   ///
-  /// 生产（app）传只包住本地落库步骤的窄锁；出站同步在自己的 apply 步骤上持同一把
-  /// （见 AggregateSyncService.localApplyLock）。未注入时退回 [_runExclusive]
-  /// （无头服务端那把本来就是库专用锁，形状相同）。
+  /// app 传只包住本地落库步骤的窄锁；出站同步在自己的 apply 步骤上持同一把
+  /// （见 AggregateSyncService.localApplyLock）。无头服务端传自己的同步状态锁。
   @override
   final Future<void> Function(Future<void> Function() body)
   _runSyncStateExclusive;
 
-  /// 互联「配置文件」（Profile）搬运的三个可选依赖（与本类其余可选能力同范式：
-  /// 注入回调而不是把 ProfileRepository 的构造依赖整条拖进来）。生产由 AppModel
-  /// 传入；未注入时开关判据恒为 false，端点对外表现为「host 关着」。
+  /// 互联「配置文件」（Profile）搬运的三个依赖（注入回调而不是把 ProfileRepository 的构造依赖
+  /// 整条拖进来）。开关是运行时状态，每个请求现读。
   @override
-  final Future<bool> Function()? _isProfileTransferEnabled;
+  final Future<bool> Function() _isProfileTransferEnabled;
   @override
-  final Future<String> Function()? _exportActiveProfileJson;
+  final Future<String> Function() _exportActiveProfileJson;
   @override
-  final Future<String> Function(String json)? _importProfileJson;
+  final Future<String> Function(String json) _importProfileJson;
 
   /// 推送方随书带来的显示名 → host 本机 override（LWW）。app 注入
   /// `ReaderFushiSource.adoptOverrideTitleIfNewer`（要写穿 MediaSource 内存缓存）；
-  /// 无头服务端注入只写 DB 的实现；null = 不采纳（书仍入库）。
+  /// 无头服务端注入只写 DB 的实现（`adoptOverrideTitleInDb`）。
   @override
-  final Future<bool> Function({
-    required String bookKey,
-    required String title,
-    required int updatedAt,
-  })?
-  _adoptOverrideTitle;
+  final LibraryOverrideTitleAdopter _adoptOverrideTitle;
 
-  /// 书籍导入回调（可选；null 时 importBook 抛 [UnsupportedError]）。
-  /// 生产传 `(f) => EpubImporter.importFromPath(db: db, filePath: f.path, fileName: p.basename(f.path))`。
-  /// BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
+  /// 书籍导入回调。BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
   /// 供 [importBook] 把推送方随行的显示名挂到正确的书上。
   @override
-  final Future<String?> Function(File epubFile)? _importBookFromFile;
+  final Future<String?> Function(File epubFile) _importBookFromFile;
 
-  /// PDF 书导入回调（反馈 Jq1_ujHa4t；可选）。[importBook] 嗅探到 PDF 原件时调用，
-  /// `title` = 推送方 URL 里的书名（host 端 bookKey 由它派生，与 EPUB / 漫画同口径）。
-  /// null = 本 host 没有 PDF 引擎（无头服务端）：[modules] 不给 `pdfBooks` 模块，能力位
-  /// 据此不对外宣称，推来的 PDF 如实抛 [UnsupportedError]。
+  /// PDF 书导入（反馈 Jq1_ujHa4t）。[importBook] 嗅探到 PDF 原件时调用，`title` = 推送方 URL 里的
+  /// 书名（host 端 bookKey 由它派生，与 EPUB / 漫画同口径）。没接 = 本 host 没有 PDF 引擎（无头
+  /// 服务端）：[modules] 不给 `pdfBooks` 模块，能力位据此不对外宣称。
+  final HostSlot<LibraryPdfBookImporter> _pdfBookImporter;
   @override
-  final Future<String?> Function(File pdfFile, String title)?
-  _importPdfBookFromFile;
+  LibraryPdfBookImporter? get _importPdfBookFromFile =>
+      _pdfBookImporter.valueOrNull;
+
+  final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
+  final HostSlot<LibraryVideoCoverExtractor> _videoCoverExtractor;
+  final HostSlot<LibraryScrapeControllerResolver> _scrapeControllerSlot;
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  final HostSlot<OnlineLibraryParticipant> _onlineLibraryParticipant;
 
   /// 本服务的功能模块表：服务器只读它，不对本对象做类型探测（[LibraryHostModules]）。装配期依赖不齐的
-  /// 模块不给——目前是 PDF 书导入（要 PDF 引擎）。
+  /// 模块不给——目前是 PDF 书导入（要 PDF 引擎）。宿主可以不给的那几样依赖一并列进去，钩子表里看得到。
   @override
   late final LibraryHostModules modules = LibraryHostModules(
     library: this,
+    hostDependencies: <HostSlotEntry>[
+      HostSlotEntry('library.deps.bookDiskCleanup', _bookDiskCleanup),
+      HostSlotEntry('library.deps.videoCoverExtractor', _videoCoverExtractor),
+      HostSlotEntry('library.deps.scrapeController', _scrapeControllerSlot),
+      HostSlotEntry('library.deps.onlineMangaReader', _onlineMangaReaderSlot),
+      HostSlotEntry(
+        'library.deps.onlineLibraryParticipant',
+        _onlineLibraryParticipant,
+      ),
+    ],
     bookProgressBatch: HostProvided<BookProgressBatchHost>(this),
     manga: HostProvided<MangaLibraryHost>(this),
     mangaChapterProgress: HostProvided<MangaChapterProgressHost>(this),
     livePositionWrite: HostProvided<LivePositionWriteHost>(this),
-    pdfBooks: _importPdfBookFromFile == null
-        ? const HostNotApplicable<PdfBookImportHost>(
-            '这台 host 没有 PDF 引擎（量页数 / 渲染封面），收不下推来的 PDF 书',
-          )
-        : HostProvided<PdfBookImportHost>(this),
+    pdfBooks: _pdfBookImporter.map<PdfBookImportHost>(
+      (LibraryPdfBookImporter _) => this,
+    ),
     tombstones: HostProvided<DeletionTombstoneHost>(this),
     peerPushDeletionGate: HostProvided<PeerPushDeletionGate>(this),
     videoDeletion: HostProvided<VideoDeletionHost>(this),
@@ -453,46 +631,42 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
     onlineItems: HostProvided<OnlineLibrarySyncHost>(this),
   );
 
-  /// 书籍磁盘清理回调（可选；null 时只执行 DB 删除，跳过 AudiobookStorage/SrtBook 清理）。
+  /// 书籍磁盘清理回调（没接时只执行 DB 删除，跳过 AudiobookStorage/SrtBook 清理）。
   /// 删行成功后才调；`pairedSrtUid` 是删行前取到的配对字幕书 uid（没有为 null）。
-  /// 生产传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
+  /// app 传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
   @override
-  final Future<void> Function(EpubBookRow row, String? pairedSrtUid)?
-  _cleanupBookOnDisk;
+  LibraryBookDiskCleanup? get _cleanupBookOnDisk =>
+      _bookDiskCleanup.valueOrNull;
 
   // ── 本地音频（T3.1）──────────────────────────────────────────────────────
 
-  /// 当前已注册的本地音频来源列表：有 [localAudioEntriesProvider] 时**每次现读**
-  /// （BUG-2815：host 服务在互联启动时只构造一次，传快照会让之后新增 / 删除的
-  /// 库在清单与导出里都看不见），否则退回构造时的 [localAudioEntries] 快照。
+  /// 当前已注册的本地音频来源列表，**每次现读**（BUG-2815：host 服务在互联启动时只构造一次，
+  /// 传快照会让之后新增 / 删除的库在清单与导出里都看不见）。
   @override
   List<LocalAudioDbEntry> get _localAudioEntries =>
-      _localAudioEntriesProvider?.call() ?? _localAudioEntriesSnapshot;
+      _localAudioEntriesProvider();
 
-  final List<LocalAudioDbEntry> _localAudioEntriesSnapshot;
-  final List<LocalAudioDbEntry> Function()? _localAudioEntriesProvider;
+  final List<LocalAudioDbEntry> Function() _localAudioEntriesProvider;
 
-  /// importLocalAudio 解包用临时目录。null 时用 Directory.systemTemp。
+  /// importLocalAudio 解包用临时目录。
   @override
-  final Directory? _localAudioStagingDir;
+  final Directory _localAudioStagingDir;
 
-  /// 本地音频包解包后的注册回调（可选；null 时 importLocalAudio 抛 [UnsupportedError]）。
-  /// 生产传 AppModel.importSyncedLocalAudioDb。
+  /// 本地音频包解包后的注册回调。app 传 AppModel.importSyncedLocalAudioDb，服务端传
+  /// `LocalAudioLibraryStore.importPackage`。
   @override
-  final Future<void> Function(LocalAudioPackageContents)? _onLocalAudioImported;
+  final Future<void> Function(LocalAudioPackageContents) _onLocalAudioImported;
 
   // ── 有声书（T3.1）────────────────────────────────────────────────────────
 
-  /// importAudiobook 音频文件落盘根目录（可选；null 时 importAudiobook 抛 [UnsupportedError]）。
-  /// 生产传 AppModel 的 audioDatabaseRoot。
+  /// importAudiobook 音频文件落盘根目录。
   @override
-  final Directory? _audioDatabaseRoot;
+  final Directory _audioDatabaseRoot;
 
-  /// deleteLocalAudio 回调（可选；null 时 deleteLocalAudio 仅做名称校验，静默跳过删除）。
-  /// 参数是要删的库的**内容身份**（HBK-AUDIT-022：不再按显示名删），回调删掉所有
-  /// 身份等于它的登记。生产传 AppModel / 服务端 `LocalAudioLibraryStore.remove`。
+  /// deleteLocalAudio 回调。参数是要删的库的**内容身份**（HBK-AUDIT-022：不再按显示名删），
+  /// 回调删掉所有身份等于它的登记。app 传 AppModel 的实现，服务端传 `LocalAudioLibraryStore.remove`。
   @override
-  final Future<void> Function(String contentId)? _removeLocalAudioEntry;
+  final Future<void> Function(String contentId) _removeLocalAudioEntry;
 
   // ── 视频（P4-1）──────────────────────────────────────────────────────────────
 
@@ -506,33 +680,33 @@ class LocalLibraryHostService extends _LocalLibraryHostBase
   @override
   final String Function() _videoDefaultContentLanguage;
 
-  /// client→host 上传视频的落盘根目录（可选；null 时 [importVideo] 抛 [UnsupportedError]）。
-  /// 生产传 `<documents>/remote_videos`（[AppPaths.remoteVideosDirectory] 同目录，与
-  /// client 下载远端视频落点一致）。
+  /// client→host 上传视频的落盘根目录。生产传 `<documents>/remote_videos`
+  /// （[AppPaths.remoteVideosDirectory] 同目录，与 client 下载远端视频落点一致）。
   @override
-  final Directory? _uploadedVideoRoot;
+  final Directory _uploadedVideoRoot;
+
+  /// 封面目录的测试缝；生产恒为 null（用 `VideoStorage.coversDir()`）。
   @override
   final Directory? _videoCoversDirectory;
 
-  /// 上传视频后的封面抽取回调（可选、best-effort；null 时上传的视频无封面占位）。
+  /// 上传视频后的封面抽取回调（best-effort；没接时上传的视频无封面占位）。
   /// 生产传 `extractVideoCover`（桌面 ffmpeg 抽帧；移动端无 ffmpeg 返 null 留空占位）。
   @override
-  final Future<String?> Function({
-    required String videoPath,
-    required String bookUid,
-  })?
-  _extractVideoCover;
+  LibraryVideoCoverExtractor? get _extractVideoCover =>
+      _videoCoverExtractor.valueOrNull;
 
-  /// 7a 远程刮削用的 host 刮削控制器解析器（可选）。控制器归 UI 层（HomePage）
+  /// 7a 远程刮削用的 host 刮削控制器解析器。控制器归 UI 层（HomePage）
   /// 持有并按偏好重建，host 不自造第二个协调器（两个协调器会各自抢
-  /// `VideoScrapeOperationGate`），只在请求到来时取一次。null / 解析出 null →
+  /// `VideoScrapeOperationGate`），只在请求到来时取一次。没接 / 解析出 null →
   /// candidates 回空、scrape 回 notPlanned。
   @override
-  final Future<VideoSourceScrapeTaskController?> Function()? _scrapeController;
+  LibraryScrapeControllerResolver? get _scrapeController =>
+      _scrapeControllerSlot.valueOrNull;
 
-  /// 在线漫画按需取页（app 装配；null = 只供 host 已下载的章，无头服务端即此）。
+  /// 在线漫画按需取页（app 装配；没接 = 只供 host 已下载的章，无头服务端即此）。
   @override
-  final OnlineMangaHostReader? _onlineMangaReader;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
 
   /// 在线源条目清单（拍板台 mY5VWg1nD-）：信箱恒有；app 装配传参与方
   /// （`onlineLibraryParticipant`），无头服务端不传、只当信箱。

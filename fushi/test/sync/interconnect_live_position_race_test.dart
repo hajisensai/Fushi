@@ -35,7 +35,7 @@ class _GatedHost extends LocalLibraryHostService {
     required super.dictionaryResourceRoot,
     required super.refreshDictionaryCache,
     required super.runExclusive,
-  });
+  }) : super.partial();
 
   Completer<void>? gate;
   int puts = 0;

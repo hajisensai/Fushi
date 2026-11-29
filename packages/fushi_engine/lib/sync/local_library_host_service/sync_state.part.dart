@@ -5,27 +5,16 @@ part of '../local_library_host_service.dart';
 mixin _LocalLibraryHostSyncState
     on _LocalLibraryHostBase, _LocalLibraryHostShared {
   @override
-  Future<bool> isInterconnectProfileTransferEnabled() async {
-    // 三者缺一即视为不可用：没有导出/导入回调时开着开关也无从服务。
-    final Future<bool> Function()? enabled = _isProfileTransferEnabled;
-    if (enabled == null) return false;
-    if (_exportActiveProfileJson == null || _importProfileJson == null) {
-      return false;
-    }
-    return enabled();
-  }
+  Future<bool> isInterconnectProfileTransferEnabled() =>
+      _isProfileTransferEnabled();
 
   /// 导出**也**要串行：激活 Profile 的导出会先 `snapshotCurrentSettings()`，
   /// 那是一次写库 —— 一个远端 GET 就能和正在跑的备份恢复 / 集合同步交错。
   @override
   Future<String> exportInterconnectProfile() async {
-    final Future<String> Function()? export = _exportActiveProfileJson;
-    if (export == null) {
-      throw UnsupportedError('profile export not wired on this host');
-    }
     late final String json;
     await _runExclusive(() async {
-      json = await export();
+      json = await _exportActiveProfileJson();
     });
     return json;
   }
@@ -37,13 +26,9 @@ mixin _LocalLibraryHostSyncState
   /// 住并发对端 —— 串行锁得由 host 侧兜。
   @override
   Future<String> importInterconnectProfile(String json) async {
-    final Future<String> Function(String json)? import = _importProfileJson;
-    if (import == null) {
-      throw UnsupportedError('profile import not wired on this host');
-    }
     late final String name;
     await _runExclusive(() async {
-      name = await import(json);
+      name = await _importProfileJson(json);
     });
     return name;
   }

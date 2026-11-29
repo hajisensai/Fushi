@@ -118,7 +118,7 @@ void main() {
   /// [acceptsPdf] = host 有没有接 PDF 导入器（app host 有，无头服务端没有）。
   Future<void> startHost({required bool acceptsPdf}) async {
     pdfImports = <(String, List<int>)>[];
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

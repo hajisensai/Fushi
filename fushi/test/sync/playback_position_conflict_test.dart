@@ -240,7 +240,7 @@ void main() {
     setUp(() async {
       work = await Directory.systemTemp.createTemp('pos_conflict_host_');
       hostDb = _memDb();
-      host = LocalLibraryHostService(
+      host = LocalLibraryHostService.partial(
         database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
         refreshDictionaryCache: () async {},

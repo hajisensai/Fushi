@@ -292,6 +292,10 @@ import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
+import 'package:fushi_engine/sync/online_library_sync.dart'
+    show OnlineLibraryParticipant;
+import 'package:fushi_engine/sync/online_manga_host_reader.dart'
+    show OnlineMangaHostReader;
 import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
@@ -428,7 +432,6 @@ import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi/src/asr_host/asr_host.dart'
     show
         MossBackendPreference,
@@ -459,7 +462,6 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectHostRef;
 import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
 import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
     show createAppAssistantHost;
 import 'package:fushi/src/sync/backup_service.dart';
@@ -469,7 +471,6 @@ import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
-import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
@@ -623,7 +624,6 @@ import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
     show applyInterconnectHostLookupIntent;
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/sync/remote_audio_lookup_bytes.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
@@ -1473,22 +1473,28 @@ class AppModel
           dictionaryResourceRoot: dictionaryResourceDirectory,
           // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
           // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
-          cleanupBookOnDisk: (EpubBookRow row, String? pairedSrtUid) =>
-              ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-                db: database,
-                appModel: this,
-                row: row,
-                pairedSrtUid: pairedSrtUid,
-              ),
-          scrapeController: () async => videoScrapeControllerResolver?.call(),
+          bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
+            (EpubBookRow row, String? pairedSrtUid) =>
+                ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
+                  db: database,
+                  appModel: this,
+                  row: row,
+                  pairedSrtUid: pairedSrtUid,
+                ),
+          ),
+          scrapeController: HostProvided<LibraryScrapeControllerResolver>(
+            () async => videoScrapeControllerResolver?.call(),
+          ),
           // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
           // 宿主，只能经互联读）。
-          onlineMangaReader: InterconnectOnlineMangaHostReader(
-            onlineMangaLibraryService,
+          onlineMangaReader: HostProvided<OnlineMangaHostReader>(
+            InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
           ),
           // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
           // GET 时附上本机自己的清单。
-          onlineLibraryParticipant: AppOnlineLibraryParticipant(() => database),
+          onlineLibraryParticipant: HostProvided<OnlineLibraryParticipant>(
+            AppOnlineLibraryParticipant(() => database),
+          ),
           refreshDictionaryCache: () async {
             // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
             // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
@@ -1530,17 +1536,18 @@ class AppModel
           },
           // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（引擎 importBook 已按内容嗅探分好流）。
           // 接了它本 host 才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
-          importPdfBookFromFile: (File pdfFile, String title) =>
-              PdfImporter.importFromPath(
-                db: database,
-                filePath: pdfFile.path,
-                fileName: '$title.pdf',
-                title: title,
-              ),
+          pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+            (File pdfFile, String title) => PdfImporter.importFromPath(
+              db: database,
+              filePath: pdfFile.path,
+              fileName: '$title.pdf',
+              title: title,
+            ),
+          ),
           // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
           // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
           // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-          localAudioEntriesProvider: () => localAudioDbsOnThisDevice,
+          localAudioEntries: () => localAudioDbsOnThisDevice,
           localAudioStagingDir: temporaryDirectory,
           onLocalAudioImported: importSyncedLocalAudioDb,
           audioDatabaseRoot: Directory(
@@ -1610,9 +1617,10 @@ class AppModel
             ),
           ),
           // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
-          extractVideoCover:
-              ({required String videoPath, required String bookUid}) =>
-                  extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+          videoCoverExtractor: HostProvided<LibraryVideoCoverExtractor>(
+            ({required String videoPath, required String bookUid}) =>
+                extractVideoCover(videoPath: videoPath, bookUid: bookUid),
+          ),
           // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
           removeLocalAudioEntry: (String contentId) async {
             if (await removeLocalAudioByContentId(contentId) > 0) {

@@ -66,7 +66,7 @@ void main() {
     serverStopped = false;
     work = await Directory.systemTemp.createTemp('remote_delete_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

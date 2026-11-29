@@ -35,7 +35,7 @@ const String _key = 'book-a';
 const int _pageCount = 200;
 
 LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
-    LocalLibraryHostService(
+    LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
       refreshDictionaryCache: () async {},

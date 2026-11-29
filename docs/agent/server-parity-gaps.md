@@ -31,7 +31,10 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 <!-- BEGIN GENERATED: server-interconnect-host-slots -->
 | 槽位 | 状态 | 说明 |
 |---|---|---|
-| `library.pdfBooks` | 不适用 | 这台 host 没有 PDF 引擎（量页数 / 渲染封面），收不下推来的 PDF 书 |
+| `library.pdfBooks` | 不适用 | 服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书 |
+| `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
+| `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
+| `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
 | `gameStreamService` | 不适用 | 游戏串流要 Windows 桌面 app 与正在跑的游戏 |
 | `videoRemoteService` | 不适用 | 遥控播放要有一块正在放视频的屏幕 |
 | `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
@@ -58,10 +61,13 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
-Not in the tables yet: `LocalLibraryHostService`'s own optional constructor dependencies.
-The server leaves `onlineMangaReader` out (not applicable: it has no online-source runtime, so
-online-manga chapters that weren't downloaded aren't served) and `importPdfBookFromFile`
-(that one does show up above, as `library.pdfBooks`).
+`library.deps.*` rows are `LocalLibraryHostService`'s own assembly-time dependencies that a
+host may leave out. Its main constructor has no nullable parameter and no default value
+(`local_library_host_assembly_guard_test.dart`): everything else is required outright.
+
+The ring around the HTTP server (pairing persistence, credential source, P2P attach / detach,
+TLS identity, pre-bind cleanup) is `InterconnectHostRuntime` in the engine, shared by the app
+and the server; neither host keeps its own copy (same guard test).
 
 Notes on hooks the server does provide:
 
@@ -230,8 +236,8 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   (`video_scrape_host.dart`).
 - **Manga PDF**: not imported. Rasterizing needs the app's pdfium/pdfrx. Downloads with a
   PDF are blocked with `unsupportedOnThisHost`, and manga roots skip `.pdf`.
-- **PDF books over interconnect (receiving)**: the server does not wire
-  `importPdfBookFromFile` (PDF import needs pdfrx for the page count and cover), so it
+- **PDF books over interconnect (receiving)**: the server declares
+  `pdfBookImporter` not applicable (PDF import needs pdfrx for the page count and cover), so it
   advertises `liveLibrary.pdfBooks=false` and clients keep their PDF books local instead of
   pushing them; the client's sync report says so once per round ("the peer does not
   support this", not "update"). The server still lists and serves any PDF already in its library

@@ -64,7 +64,7 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('live_write_contract_');
     hostDb = _memDb();
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
+    final LocalLibraryHostService libSvc = LocalLibraryHostService.partial(
       database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},

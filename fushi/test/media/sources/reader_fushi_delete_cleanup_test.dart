@@ -141,7 +141,7 @@ void main() {
       .resolveOverrideThumbnailFile(appModel: app, item: itemFor(bookKey));
 
   group('#3722 c37 审查遗留：互联 host 侧删书清 DB 行外资源', () {
-    LocalLibraryHostService hostFor() => LocalLibraryHostService(
+    LocalLibraryHostService hostFor() => LocalLibraryHostService.partial(
       database: () => db,
       dictionaryResourceRoot: root,
       refreshDictionaryCache: () async {},
@@ -267,8 +267,11 @@ void main() {
       ).readAsStringSync();
       final int start = src.indexOf('() => LocalLibraryHostService(');
       expect(start, isNonNegative);
-      final String ctor = src.substring(start, start + 1200);
-      expect(ctor, contains('cleanupBookOnDisk:'));
+      final String ctor = src.substring(start, start + 1600);
+      expect(
+        ctor,
+        contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),
+      );
       expect(ctor, contains('cleanupBookFilesForHostDelete('));
     });
   });

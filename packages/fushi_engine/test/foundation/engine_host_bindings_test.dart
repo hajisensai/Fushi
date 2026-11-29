@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:test/test.dart';
 
 /// 架构重构 A4（审计 engine-global-host-bindings）：引擎对宿主的装配点一次安装、每个 isolate 各装各的。

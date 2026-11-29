@@ -84,7 +84,7 @@ LocalLibraryHostService _buildSvc({
   List<LocalAudioPackageContents>? importedAudioContents,
   Directory? audioDatabaseRoot,
 }) {
-  return LocalLibraryHostService(
+  return LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
     refreshDictionaryCache: () async {},
@@ -911,20 +911,6 @@ void main() {
 
     // ── importAudiobook 回调注入 ─────────────────────────────────────────────
 
-    test('importAudiobook 无 audioDatabaseRoot 时抛 UnsupportedError', () async {
-      // 造一个假的 .fushiaudio 文件（不需要真实内容，因为会在 audioDatabaseRoot 检查前抛）
-      final File fakeAudio = File(p.join(tmp.path, 'fake.fushiaudio'))
-        ..writeAsBytesSync(<int>[0]);
-
-      final LocalLibraryHostService svc = _buildSvc(
-        db: db,
-      ); // audioDatabaseRoot 为 null
-      await expectLater(
-        svc.importAudiobook(fakeAudio),
-        throwsA(isA<UnsupportedError>()),
-      );
-    });
-
     test('importAudiobook 调用 importAudioDatabasePackage（回调注入验证）', () async {
       // export → import round-trip：
       // 导出后重新 import 到不同 audioDatabaseRoot，验证 DB 条目被正确写入。
@@ -943,7 +929,7 @@ void main() {
       final Directory targetAudioRoot = Directory(p.join(tmp.path, 'target'))
         ..createSync();
 
-      final LocalLibraryHostService importSvc = LocalLibraryHostService(
+      final LocalLibraryHostService importSvc = LocalLibraryHostService.partial(
         database: () => targetDb,
         dictionaryResourceRoot: Directory.systemTemp,
         refreshDictionaryCache: () async {},

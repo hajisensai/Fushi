@@ -121,7 +121,7 @@ void main() {
       token: _token,
       allowLan: false,
       libraryService: withLibrary
-          ? LocalLibraryHostService(
+          ? LocalLibraryHostService.partial(
               database: () => hostDb,
               dictionaryResourceRoot: Directory(work.path),
               refreshDictionaryCache: () async {},

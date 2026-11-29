@@ -26,7 +26,7 @@ LocalLibraryHostService _makeService({
     ..createSync(recursive: true);
   final Directory coversRoot = Directory(p.join(tmp.path, 'covers'))
     ..createSync(recursive: true);
-  return LocalLibraryHostService(
+  return LocalLibraryHostService.partial(
     database: () => db,
     dictionaryResourceRoot: dictRoot,
     refreshDictionaryCache: () async {},
@@ -1406,18 +1406,6 @@ void main() {
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/withcover') as VideoBookRow;
       expect(row.coverPath, coverFile.path);
-    });
-
-    test('未注入 uploadedVideoRoot 时 importVideo 抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      expect(
-        () => svc.importVideo(
-          File(p.join(tmp.path, 'x.bin'))..writeAsBytesSync(<int>[0]),
-          id: 'video/x',
-          title: 'X',
-        ),
-        throwsA(isA<UnsupportedError>()),
-      );
     });
 
     test('videoExists 拒路径穿越 id', () async {
