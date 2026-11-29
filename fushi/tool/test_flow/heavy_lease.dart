@@ -432,6 +432,41 @@ Future<HeavyLease> acquireHeavyLease({
   return lease;
 }
 
+/// Runs [body] holding this checkout's worktree lock -- the one every
+/// worktree-exclusive heavy run (a test, a build) holds for its whole run --
+/// but no machine slot and no memory booking. For work that must not overlap
+/// a run of this checkout yet uses no memory worth booking: swapping the
+/// prebuilt native libraries a running test has loaded
+/// (host_native_libs.dart).
+///
+/// Under a parent that holds a lease ([kHeavyLeaseEnv]: its worktree lock
+/// already excludes every other run here, and waiting for it from below
+/// would deadlock), on CI and with FUSHI_HEAVY=off, [body] runs without it.
+Future<T> withHeavyWorktreeLock<T>(
+  String worktreeRoot,
+  String label,
+  Future<T> Function() body, {
+  Map<String, String>? environment,
+  void Function(String)? log,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  if (heavyLeaseSkipReason(env) != null) return body();
+  final _WorktreeLock lock = await _waitWorktreeLock(
+    worktreeRoot,
+    label,
+    Stopwatch()..start(),
+    null,
+    log ?? (String l) => stderr.writeln(l),
+    null,
+    state: heavyStateDir(env)..createSync(recursive: true),
+  );
+  try {
+    return await body();
+  } finally {
+    lock.release();
+  }
+}
+
 Future<HeavyLease> _acquire({
   required HeavyNeed need,
   required String label,

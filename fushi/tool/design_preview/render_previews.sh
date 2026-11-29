@@ -20,6 +20,8 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
 echo "==> 渲染效果图到 $OUT"
+# flutter test loads the prebuilt native libraries: make them match the source first.
+(cd "$APP_DIR" && dart tool/ensure_native_libs.dart)
 (cd "$APP_DIR" && FUSHI_DESIGN_PREVIEW_OUT="$OUT" \
   flutter test --no-pub test/design_preview/redesign_preview_test.dart)
 

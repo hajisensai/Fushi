@@ -600,8 +600,7 @@ Future<void> main(List<String> args) async {
   // (2026-11-30: an SRS kernel change against an older fushi_fsrs.dll), or a
   // regression hidden as green. Prepared when they do not match; no tests
   // run when they cannot be (test_flow/host_native_libs.dart).
-  if (scheduled.any(loadsHostNativeLibs) &&
-      hostNativeLibsSkipReason(Platform.environment) == null) {
+  if (scheduled.any(loadsHostNativeLibs)) {
     steps.add(
       await _timed('native libraries', () async {
         final HostNativeLibsResult native = await ensureHostNativeLibs(

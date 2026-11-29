@@ -65,13 +65,15 @@ Commands (cwd anywhere inside the repo):
       prepares: the plain one, and the `id_audit` variant for an `id_audit` crate. What native_libs.ps1
       / native_libs.sh put under prebuilt/ and stamp.
   host-stale <platform>
-      whether the libraries of `host-local-libs <platform>` are what the current source builds: one
-      `<state>\t<name>\t<library>` line per library that is not, state `missing` (no file), `stale` (its
-      stamp does not name `key <crate> --features`, or the file changed after stamping) or `dirty` (the
-      crate has uncommitted changes, so no stamp can vouch for it; native_libs builds it from the work
-      tree every time). Exit 0: all match; 3: only `dirty` ones; 4: something to prepare. The check every
-      local entry point that loads them runs first (`native_libs.ps1 -Check` / `native_libs.sh --check`,
-      fushi/tool/test_flow/host_native_libs.dart).
+      whether the libraries of `host-local-libs <platform>` are what the current source builds. First
+      line `status\t<word>` -- the only part callers read: fresh | prepare | dirty | external | blocked
+      (STATUS_* below; `<CRATE>_LIB` overrides decide `external` / `blocked`, see host_stale). Then one
+      `<state>\t<name>\t<library>` line per library that is not vouched for: `missing` (no file), `stale`
+      (its stamp does not name `key <crate> --features`, or the file changed after stamping), `dirty`
+      (the crate has uncommitted changes; native_libs builds it from the work tree every time),
+      `blocked` / `unvouched` (an override), `external`. Exit 0 whenever a status was printed. The check
+      every local entry point that loads them runs first (`native_libs.ps1 -Check` / `native_libs.sh
+      --check`, fushi/tool/test_flow/host_native_libs.dart).
   stamp-check <tree> <library>...
       prints each library whose stamp (`<library>.source`, see STAMP_SUFFIX) holds for <tree>; exit 0
       when all of them do, 1 otherwise. The one implementation of the stamp rule.
@@ -354,7 +356,7 @@ def tree_key(root: Path, paths: Sequence[str], strict: bool) -> str:
     if not paths:
         raise RegistryError("tree-key needs at least one path")
     listing = _git(root, "ls-tree", "-r", "--full-tree", "HEAD", "--", *paths)
-    lines = [line for line in listing.split(b"\n") if line and not line.lower().endswith(b".md")]
+    lines = [line for line in listing.split(b"\n") if line and is_key_input(line.split(b"\t", 1)[-1].decode("utf-8", "replace"))]
     if not lines:
         raise RegistryError(f"git ls-tree HEAD matched nothing for: {' '.join(paths)}")
     if strict:
@@ -366,9 +368,31 @@ def tree_key(root: Path, paths: Sequence[str], strict: bool) -> str:
     return hashlib.sha256(b"\n".join(lines) + b"\n").hexdigest()
 
 
+def is_key_input(path: str) -> bool:
+    """Whether a file enters the source key. Markdown does not: no build reads a .md, and a README edit
+    used to cold-rebuild every platform. `tree_key` and `is_dirty` both filter through this, so an
+    uncommitted README edit does not make a crate dirty either."""
+    return not path.lower().endswith(".md")
+
+
 def is_dirty(root: Path, paths: Sequence[str]) -> bool:
-    status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths)
-    return bool(status.strip())
+    """Uncommitted changes (untracked files included) to a file that enters the key."""
+    status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", *paths)
+    entries = status.decode("utf-8", "replace").split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        names = [entry[3:]]
+        if entry[0] in "RC":
+            # -z: a rename / copy carries its source as the next entry.
+            names.append(entries[i] if i < len(entries) else "")
+            i += 1
+        if any(is_key_input(n) for n in names if n):
+            return True
+    return False
 
 
 def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: bool) -> str:
@@ -474,10 +498,6 @@ def host_local_libs(crates: Sequence[Crate], platform: str) -> List[Tuple[Crate,
 STAMP_SUFFIX = ".source"
 _EPOCH_TICKS = 621355968000000000
 
-# host-stale exit codes (0: everything matches).
-STALE_ONLY_DIRTY = 3
-STALE_NEEDS_PREPARE = 4
-
 
 def stamp_path(lib: str) -> str:
     norm = lib.replace("\\", "/")
@@ -533,22 +553,67 @@ def stamp_write(lib: str, tree: Optional[str]) -> None:
             os.remove(tmp)
 
 
-def host_stale(root: Path, crates: Sequence[Crate], platform: str) -> List[Tuple[str, str, str]]:
-    """(state, crate, library) for every library of `host_local_libs` the current source does not vouch
-    for; empty when all of them are what `key <crate> --features` builds (see `host-stale`)."""
-    out: List[Tuple[str, str, str]] = []
+# host-stale statuses (the `status\t<word>` line; host_native_libs.dart reads only this word).
+STATUS_FRESH = "fresh"  # every library is what the current source builds
+STATUS_PREPARE = "prepare"  # something is missing or stale: run native_libs
+STATUS_DIRTY = "dirty"  # only crates with uncommitted changes remain: native_libs builds them from the work tree
+STATUS_EXTERNAL = "external"  # every host test library comes from <CRATE>_LIB: nothing to check or prepare
+STATUS_BLOCKED = "blocked"  # a <CRATE>_LIB override is stamped for another source; preparing cannot fix it
+
+
+def _same_file(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def host_stale(
+    root: Path, crates: Sequence[Crate], platform: str, env: Dict[str, str]
+) -> Tuple[str, List[Tuple[str, str, str]]]:
+    """(status, [(state, crate, library)]) for the libraries of `host_local_libs` (see `host-stale`).
+
+    `<CRATE>_LIB` (`host-test-env`, the variable the Dart loaders read first) decides which library a test
+    host loads. When every host test library has one -- CI's host-test-libs builds them from the job's
+    source and exports them all -- the prebuilt directory is not what runs: `external`. A single override
+    elsewhere is checked by its own stamp: stamped for this source, fine; stamped for another, `blocked`
+    (native_libs prepares prebuilt/, never the override); without any stamp it was not prepared by
+    native_libs at all (a hand build, another checkout's library) and there is nothing to compare it
+    with, so it is listed as `unvouched` and does not stop the run -- whoever set the variable chose it.
+    """
+    loaded = {
+        c.name: (f"{c.env_prefix}_LIB", str(root / lib)) for c, _plain, lib in host_test_libs(crates, platform, False)
+    }
+    if loaded and all(env.get(var) for var, _ in loaded.values()):
+        return STATUS_EXTERNAL, [("external", name, env[var]) for name, (var, _) in loaded.items()]
+    rows: List[Tuple[str, str, str]] = []
     for c, libs in host_local_libs(crates, platform):
         dirty = is_dirty(root, source_paths(crates, c))
         tree = "" if dirty else crate_key(root, crates, c, with_features=True)
+        var, default = loaded.get(c.name, ("", ""))
+        override = env.get(var) if var else None
+        if override and not _same_file(override, default):
+            if stamp_holds(override, tree):
+                continue
+            # With uncommitted changes no stamp can vouch for it either way.
+            stamped = not dirty and os.path.isfile(stamp_path(override))
+            rows.append(("blocked" if stamped else "unvouched", c.name, override))
+            continue
         for rel in libs:
             lib = str(root / rel)
             if not os.path.isfile(lib):
-                out.append(("missing", c.name, rel))
+                rows.append(("missing", c.name, rel))
             elif dirty:
-                out.append(("dirty", c.name, rel))
+                rows.append(("dirty", c.name, rel))
             elif not stamp_holds(lib, tree):
-                out.append(("stale", c.name, rel))
-    return out
+                rows.append(("stale", c.name, rel))
+    states = {state for state, _, _ in rows}
+    if "blocked" in states:
+        status = STATUS_BLOCKED
+    elif states & {"missing", "stale"}:
+        status = STATUS_PREPARE
+    elif "dirty" in states:
+        status = STATUS_DIRTY
+    else:
+        status = STATUS_FRESH
+    return status, rows
 
 
 def required_everywhere(crate: Crate, platform: str) -> bool:
@@ -1008,12 +1073,11 @@ def main(argv: Sequence[str]) -> int:
     if cmd == "host-stale":
         if len(args) != 1:
             raise RegistryError("usage: host-stale <platform>")
-        stale = host_stale(root, crates, args[0])
-        for state, name, lib in stale:
+        status, rows = host_stale(root, crates, args[0], dict(os.environ))
+        print(f"status\t{status}")
+        for state, name, lib in rows:
             print(f"{state}\t{name}\t{lib}")
-        if not stale:
-            return 0
-        return STALE_ONLY_DIRTY if all(s == "dirty" for s, _, _ in stale) else STALE_NEEDS_PREPARE
+        return 0
     if cmd == "list":
         opts = {"host_test": False, "android_local": False, "ios_umbrella": False, "server": False}
         platform = bundled = required = language = host_build = host_local = None

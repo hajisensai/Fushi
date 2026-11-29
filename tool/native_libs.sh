@@ -12,11 +12,10 @@
 #                                            (with `build-env`: test features, id_audit variant) and stamp.
 #                                         A crate with uncommitted changes is built from the work tree and
 #                                         left unstamped (no stamp can name that source).
-#   bash tool/native_libs.sh --check    only check (tool/native_crates.py `host-stale`): one line per library
-#                                         that does not match; exit 0 all match, 3 only crates with
-#                                         uncommitted changes, 4 something to prepare. What every local entry
-#                                         point that loads the libraries runs first
-#                                         (fushi/tool/test_flow/host_native_libs.dart).
+#   bash tool/native_libs.sh --check    only check (tool/native_crates.py `host-stale`): a `status\t<word>`
+#                                         line (fresh / prepare / dirty / external / blocked) and one line per
+#                                         library that does not match. What every local entry point that loads
+#                                         the libraries runs first (fushi/tool/test_flow/host_native_libs.dart).
 #   bash tool/native_libs.sh --release  release build (tool/linux/build_bundle.sh through tool/bootstrap.sh
 #                                         with FUSHI_RELEASE_NATIVE=1): builds `list --host-build <platform>`
 #                                         with `build-env --release` (no test features) and removes their
@@ -117,7 +116,18 @@ copy_from_sibling() {
 
 for crate in $(nc list --host-local "$platform"); do
   libs="$(crate_libs "$crate")"
-  tree="$(nc key "$crate" --require-clean --features)" || tree=""
+  # `key --require-clean` exits 3 (and only then) for uncommitted changes; any other failure (git, the
+  # registry) is an error, not a reason to build an unstamped library.
+  if tree="$(nc key "$crate" --require-clean --features)"; then
+    :
+  else
+    rc=$?
+    if [ "$rc" -ne 3 ]; then
+      echo "error: tool/native_crates.py key $crate failed (exit $rc)" >&2
+      exit "$rc"
+    fi
+    tree=""
+  fi
   if [ -z "$tree" ]; then
     echo "native/$crate has uncommitted changes: building it from the work tree (not stamped)"
     build_crate "$crate"

@@ -1,25 +1,41 @@
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/heavy_budget.dart' show HeavyKind;
 import '../../tool/test_flow/host_native_libs.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart' show LocalGate;
 import '../../tool/test_flow/pre_push_gate_plan.dart';
 
-/// 本机加载 prebuilt 原生库跑测试的入口（heavy.dart / pre_push_check.dart / flutter_test_failures.dart /
-/// dist_test 本机 worker）开跑前都经 [ensureHostNativeLibs]：戳记与当前源码键一致不备库，不一致调
-/// native_libs 备库，备不了就报错、不拿旧库跑（2026-11-30：旧 fushi_fsrs.dll 对新内核请求报
-/// `caches: missing defaultDeck`，engine / server 包测试成片伪红）。核对与备库本身是脚本的事，这里用假
-/// runner 钉住编排，不编 Rust。
+/// 本机加载 prebuilt 原生库的入口开跑前都经 [ensureHostNativeLibs]：戳记与当前源码键一致不备库，不一致
+/// 拿本 checkout 的 worktree 锁、锁内再核对、调 native_libs 备库、再核对，备不了就报错、不拿旧库跑
+/// （2026-11-30：旧 fushi_fsrs.dll 对新内核请求报 `caches: missing defaultDeck`，engine / server 包测试
+/// 成片伪红）。核对与备库本身是脚本的事（tool/native_crates.py host-stale），这里用假 runner / 假锁钉住
+/// 编排，不编 Rust。脚本只通过 `status\t<词>` 一行交代结论，Dart 不认退出码。
 void main() {
   const String repo = '/wt';
 
-  /// A fake script: [checks] answers the check runs in order, [prepareExit]
-  /// the preparation; every command line is recorded.
+  HostNativeStep step(String status, [String rows = '']) =>
+      (exitCode: 0, output: 'status\t$status\n$rows');
+
+  const String fsrsRow =
+      'stale\tfushi_fsrs\tnative/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so';
+  final HostNativeStep fresh = step('fresh');
+  final HostNativeStep stale = step('prepare', fsrsRow);
+  final HostNativeStep dirty = step(
+    'dirty',
+    'dirty\tfushi_fsrs\tnative/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so',
+  );
+
+  /// A fake script and lock: [checks] answers the check runs in order,
+  /// [prepareExit] the preparation; every call is recorded in [events] in
+  /// order (`check`, `prepare`, `lock+`, `lock-`).
   ({
     Future<HostNativeLibsResult> Function() run,
+    List<String> events,
     List<List<String>> checkCalls,
     List<List<String>> prepareCalls,
   })
   harness(List<HostNativeStep> checks, {int prepareExit = 0}) {
+    final List<String> events = <String>[];
     final List<List<String>> checkCalls = <List<String>>[];
     final List<List<String>> prepareCalls = <List<String>>[];
     int next = 0;
@@ -28,75 +44,121 @@ void main() {
         repoRoot: repo,
         isWindows: false,
         check: (List<String> argv) async {
+          events.add('check');
           checkCalls.add(argv);
           return checks[next++];
         },
         prepare: (List<String> argv) async {
+          events.add('prepare');
           prepareCalls.add(argv);
           return (exitCode: prepareExit, output: 'prepare output');
         },
+        lock: (Future<HostNativeLibsResult> Function() body) async {
+          events.add('lock+');
+          try {
+            return await body();
+          } finally {
+            events.add('lock-');
+          }
+        },
       ),
+      events: events,
       checkCalls: checkCalls,
       prepareCalls: prepareCalls,
     );
   }
 
-  const HostNativeStep fresh = (exitCode: kHostNativeFresh, output: '');
-  const HostNativeStep stale = (
-    exitCode: kHostNativeNeedsPrepare,
-    output:
-        'stale\tfushi_fsrs\tnative/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so',
-  );
-  const HostNativeStep dirty = (
-    exitCode: kHostNativeOnlyDirty,
-    output:
-        'dirty\tfushi_fsrs\tnative/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so',
-  );
+  group('parseHostNativeStatus', () {
+    test('只读 status 行，与退出码和其它行无关', () {
+      expect(parseHostNativeStatus('status\tfresh\n'), HostNativeStatus.fresh);
+      expect(
+        parseHostNativeStatus('$fsrsRow\nstatus\tprepare\r\n'),
+        HostNativeStatus.prepare,
+      );
+      expect(
+        parseHostNativeStatus('status\texternal'),
+        HostNativeStatus.external,
+      );
+      expect(
+        parseHostNativeStatus('status\tblocked'),
+        HostNativeStatus.blocked,
+      );
+      expect(parseHostNativeStatus('status\tdirty'), HostNativeStatus.dirty);
+    });
+
+    test('没有 status 行或词不认识：null（核对本身失败）', () {
+      expect(parseHostNativeStatus(''), isNull);
+      expect(parseHostNativeStatus('Traceback ...\nKeyError'), isNull);
+      expect(parseHostNativeStatus('status\tmaybe'), isNull);
+      expect(parseHostNativeStatus('status fresh'), isNull);
+    });
+  });
 
   group('ensureHostNativeLibs', () {
-    test('戳记一致：只核对一次，不备库', () async {
+    test('戳记一致：只核对一次，不拿锁、不备库', () async {
       final h = harness(<HostNativeStep>[fresh]);
       final HostNativeLibsResult r = await h.run();
       expect(r.ok, isTrue);
       expect(r.prepared, isFalse);
-      expect(h.prepareCalls, isEmpty);
+      expect(h.events, <String>['check']);
       expect(h.checkCalls, <List<String>>[
         <String>['bash', '$repo/tool/native_libs.sh', '--check'],
       ]);
     });
 
-    test('戳记不一致：调 native_libs 备库，再核对一次，一致才放行', () async {
-      final h = harness(<HostNativeStep>[stale, fresh]);
+    test('库全来自 <CRATE>_LIB（external）：放行，不拿锁、不备库', () async {
+      final h = harness(<HostNativeStep>[step('external')]);
+      final HostNativeLibsResult r = await h.run();
+      expect(r.ok, isTrue);
+      expect(h.events, <String>['check']);
+    });
+
+    test('戳记不一致：锁内再核对、备库、再核对，一致才放行', () async {
+      final h = harness(<HostNativeStep>[stale, stale, fresh]);
       final HostNativeLibsResult r = await h.run();
       expect(r.ok, isTrue);
       expect(r.prepared, isTrue);
+      expect(h.events, <String>[
+        'check',
+        'lock+',
+        'check',
+        'prepare',
+        'check',
+        'lock-',
+      ]);
       expect(h.prepareCalls, <List<String>>[
         <String>['bash', '$repo/tool/native_libs.sh'],
       ]);
-      expect(h.checkCalls, hasLength(2));
-      expect(r.message, contains('fushi_fsrs'));
+    });
+
+    test('等锁期间别的入口已备好：锁内核对一致，不再备库', () async {
+      final h = harness(<HostNativeStep>[stale, fresh]);
+      final HostNativeLibsResult r = await h.run();
+      expect(r.ok, isTrue);
+      expect(r.prepared, isFalse);
+      expect(h.events, <String>['check', 'lock+', 'check', 'lock-']);
     });
 
     test('备库失败：明确报错，不拿旧库跑', () async {
-      final h = harness(<HostNativeStep>[stale], prepareExit: 1);
+      final h = harness(<HostNativeStep>[stale, stale], prepareExit: 1);
       final HostNativeLibsResult r = await h.run();
       expect(r.ok, isFalse);
       expect(r.prepared, isTrue);
       expect(r.message, contains('could not prepare them (exit 1)'));
       expect(r.message, contains('fushi_fsrs'));
       expect(r.message, contains('prepare output'));
-      expect(h.checkCalls, hasLength(1), reason: '备库失败后不再核对、直接拒跑');
+      expect(h.events, <String>['check', 'lock+', 'check', 'prepare', 'lock-']);
     });
 
     test('备库退 0 但戳记仍不一致：报错', () async {
-      final h = harness(<HostNativeStep>[stale, stale]);
+      final h = harness(<HostNativeStep>[stale, stale, stale]);
       final HostNativeLibsResult r = await h.run();
       expect(r.ok, isFalse);
       expect(r.message, contains('still do not match'));
     });
 
     test('有未提交改动的 crate：戳记担保不了，按工作区源码备库后放行', () async {
-      final h = harness(<HostNativeStep>[dirty, dirty]);
+      final h = harness(<HostNativeStep>[dirty, dirty, dirty]);
       final HostNativeLibsResult r = await h.run();
       expect(r.ok, isTrue);
       expect(
@@ -107,7 +169,17 @@ void main() {
       expect(r.message, contains('uncommitted'));
     });
 
-    test('核对本身失败（脚本起不来 / 登记表读不了）：不备库、不放行', () async {
+    test('<CRATE>_LIB 覆盖指向别的源码编的库（blocked）：不备库、不放行', () async {
+      final h = harness(<HostNativeStep>[
+        step('blocked', 'override\tfushi_fsrs\tD:/elsewhere/fushi_fsrs.dll'),
+      ]);
+      final HostNativeLibsResult r = await h.run();
+      expect(r.ok, isFalse);
+      expect(h.events, <String>['check']);
+      expect(r.message, contains('D:/elsewhere/fushi_fsrs.dll'));
+    });
+
+    test('核对本身失败（没有 status 行）：不备库、不放行', () async {
       final h = harness(<HostNativeStep>[
         (exitCode: 1, output: 'error: native/crates.json: unsupported schema'),
       ]);
@@ -148,73 +220,48 @@ void main() {
     },
   );
 
-  test('CI 从源码编库，不核对戳记', () {
-    expect(hostNativeLibsSkipReason(<String, String>{'CI': 'true'}), isNotNull);
-    expect(hostNativeLibsSkipReason(<String, String>{}), isNull);
-  });
-
-  group('heavyCommandLoadsHostNativeLibs', () {
-    bool loads(List<String> cmd, String cwd, {bool win = true}) =>
-        heavyCommandLoadsHostNativeLibs(
-          cmd,
-          cwd: cwd,
-          checkout: win ? r'D:\wt' : '/wt',
-          isWindows: win,
-        );
+  group('heavyCommandSkipsHostNativeLibs（默认核对，只放行明确不加载的）', () {
     const String fl = r'D:\sdk\bin\flutter.bat';
     const String dt = r'D:\sdk\bin\dart.exe';
+    bool skips(List<String> cmd, [HeavyKind kind = HeavyKind.other]) =>
+        heavyCommandSkipsHostNativeLibs(cmd, kind);
 
-    test('app 与各包里的 flutter test / dart test 都算', () {
-      expect(loads(<String>[fl, 'test', 'a_test.dart'], r'D:\wt\fushi'), true);
+    test('测试 / run / 桌面构建 / 包装脚本 / 自带核对的工具：都核对', () {
+      expect(skips(<String>[fl, 'test', 'a_test.dart'], HeavyKind.test), false);
+      expect(skips(<String>[dt, 'test'], HeavyKind.test), false);
+      expect(skips(<String>[dt, 'run', 'test:test'], HeavyKind.test), false);
+      expect(skips(<String>['fvm', 'flutter', 'test'], HeavyKind.test), false);
+      expect(skips(<String>[fl, 'run', '-d', 'windows']), false);
+      expect(skips(<String>[fl, 'build', 'windows'], HeavyKind.build), false);
       expect(
-        loads(<String>[fl, 'test', '--no-pub'], r'D:\WT\packages\fushi_engine'),
-        true,
-      );
-      expect(loads(<String>[dt, 'test'], r'D:\wt\packages\fushi_server'), true);
-      expect(
-        loads(<String>[dt, 'run', 'test:test'], r'D:\wt\packages\fushi_srs'),
-        true,
-      );
-      expect(
-        loads(<String>['fvm', 'flutter', 'test'], '/wt/fushi', win: false),
-        true,
-      );
-    });
-
-    test('打包 prebuilt 的桌面构建 / run / itest 也算', () {
-      expect(loads(<String>[fl, 'build', 'windows'], r'D:\wt\fushi'), true);
-      expect(
-        loads(
-          <String>[fl, 'build', 'macos', '--debug'],
-          '/wt/fushi',
-          win: false,
-        ),
-        true,
-      );
-      expect(loads(<String>[fl, 'run', '-d', 'windows'], r'D:\wt\fushi'), true);
-      expect(
-        loads(<String>[
-          'powershell',
-          '-File',
-          r'tool\run_windows_itest.ps1',
-        ], r'D:\wt\fushi'),
-        true,
-      );
-    });
-
-    test('analyze / Android 构建 / 自带核对的工具 / checkout 外不算', () {
-      expect(loads(<String>[fl, 'analyze', '--no-pub'], r'D:\wt\fushi'), false);
-      expect(loads(<String>[fl, 'build', 'apk'], r'D:\wt\fushi'), false);
-      expect(loads(<String>[dt, 'analyze'], r'D:\wt\packages\x'), false);
-      expect(
-        loads(<String>[dt, r'tool\pre_push_check.dart'], r'D:\wt\fushi'),
+        skips(<String>[fl, 'build', 'macos', '--debug'], HeavyKind.build),
         false,
       );
-      expect(loads(<String>[fl, 'test'], r'D:\elsewhere'), false);
       expect(
-        loads(<String>[r'.\gradlew.bat', 'assembleRelease'], r'D:\wt'),
+        skips(<String>['powershell', '-File', r'tool\run_windows_itest.ps1']),
         false,
       );
+      expect(skips(<String>[dt, r'tool\pre_push_check.dart']), false);
+      expect(skips(<String>['bash', 'some_new_wrapper.sh']), false);
+    });
+
+    test('analyze / gradle / Xcode / 移动端与 web 构建 / pub / format：放行', () {
+      expect(
+        skips(<String>[fl, 'analyze', '--no-pub'], HeavyKind.analyze),
+        true,
+      );
+      expect(skips(<String>[dt, 'analyze']), true);
+      expect(skips(<String>[fl, 'build', 'apk'], HeavyKind.build), true);
+      expect(
+        skips(<String>[fl, 'build', 'ipa', '--release'], HeavyKind.build),
+        true,
+      );
+      expect(skips(<String>[fl, 'build', 'web'], HeavyKind.build), true);
+      expect(skips(<String>[r'.\gradlew.bat', 'assembleRelease']), true);
+      expect(skips(<String>['xcodebuild', '-scheme', 'Runner']), true);
+      expect(skips(<String>[fl, 'pub', 'get']), true);
+      expect(skips(<String>[dt, 'format', '.']), true);
+      expect(skips(<String>[fl, '--version']), true);
     });
   });
 

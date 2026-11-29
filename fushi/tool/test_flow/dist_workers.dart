@@ -1089,7 +1089,7 @@ class LocalDistWorker extends DistWorker {
     // its source builds (test_flow/host_native_libs.dart: check, prepare when
     // they do not match, refuse when they cannot be) -- on every host, as a
     // remote prepare builds them from the snapshot (worker_prepare.sh).
-    if (hostNativeLibsSkipReason(Platform.environment) == null) {
+    {
       final HostNativeLibsResult native = await ensureHostNativeLibs(
         repoRoot: repoRoot,
         check: (List<String> argv) async {

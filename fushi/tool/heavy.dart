@@ -347,19 +347,15 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  // Runs here and loads (or packages) the prebuilt native libraries: they
-  // must be what this source builds, or a test runs the old Rust code -- a
-  // false red, or a regression hidden as green (test_flow/host_native_libs.
-  // dart). Offloaded runs never get here: the workers build from the
-  // snapshot's source.
+  // Runs here: unless it cannot load or package the prebuilt native
+  // libraries (an analyze, a mobile / web build), they must be what this
+  // source builds first, or a test runs the old Rust code -- a false red, or
+  // a regression hidden as green (test_flow/host_native_libs.dart). Before
+  // the queue: a build must not hold a memory slot, and the swap itself waits
+  // for this checkout's worktree lock. Offloaded runs never get here: the
+  // workers build from the snapshot's source.
   if (checkout != null &&
-      hostNativeLibsSkipReason(Platform.environment) == null &&
-      heavyCommandLoadsHostNativeLibs(
-        command,
-        cwd: Directory.current.absolute.path,
-        checkout: checkout,
-        isWindows: Platform.isWindows,
-      )) {
+      !heavyCommandSkipsHostNativeLibs(command, classified.kind)) {
     final HostNativeLibsResult native = await ensureHostNativeLibs(
       repoRoot: checkout,
       prepare: runHostNativeStreamed,

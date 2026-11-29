@@ -30,8 +30,9 @@ Future<void> main(List<String> args) async {
   // builds (test_flow/host_native_libs.dart); before the queue, so a build
   // does not hold a test slot. Wrapped in heavy.dart this is a second, cheap
   // check; on CI the libraries come from source and nothing is checked.
-  if (checkout != null &&
-      hostNativeLibsSkipReason(Platform.environment) == null) {
+  // On CI every <CRATE>_LIB is set (host-test-libs built them from source):
+  // the check answers `external` and prepares nothing.
+  if (checkout != null) {
     final HostNativeLibsResult native = await ensureHostNativeLibs(
       repoRoot: checkout,
       prepare: runHostNativeStreamed,

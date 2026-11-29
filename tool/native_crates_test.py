@@ -33,13 +33,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tool" / "native_crates.py"
@@ -51,8 +52,25 @@ sys.modules["native_crates"] = native_crates
 _spec.loader.exec_module(native_crates)
 
 
-def run(args: List[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(args, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
+def clean_env(**extra: str) -> Dict[str, str]:
+    """This process's environment without any `<CRATE>_LIB` override (CI exports them: `host-stale` would
+    answer `external` for every fixture), plus `extra`."""
+    env = {k: v for k, v in os.environ.items() if not (k.startswith("FUSHI_") and k.endswith("_LIB"))}
+    env.update(extra)
+    return env
+
+
+def run(
+    args: List[str], cwd: Path, check: bool = True, env: Optional[Dict[str, str]] = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=check,
+        env=clean_env() if env is None else env,
+    )
 
 
 class RealRegistryTest(unittest.TestCase):
@@ -109,7 +127,7 @@ class FixtureTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="native-crates-test-"))
         repo = self.tmp
         (repo / "tool").mkdir()
-        for name in ("native_crates.py", "native_libs.ps1", "python3.ps1"):
+        for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1"):
             shutil.copy2(ROOT / "tool" / name, repo / "tool" / name)
         self.registry: Dict[str, Any] = {
             "schema": 1,
@@ -165,8 +183,8 @@ class FixtureTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
 
-    def tool(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        return run([sys.executable, str(self.tmp / "tool" / "native_crates.py"), *args], self.tmp, check=check)
+    def tool(self, *args: str, check: bool = True, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+        return run([sys.executable, str(self.tmp / "tool" / "native_crates.py"), *args], self.tmp, check=check, env=env)
 
     def key(self, crate: str, *flags: str) -> str:
         return self.tool("key", crate, *flags).stdout.decode().strip()
@@ -650,11 +668,14 @@ $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "parse errors: $($errors | Out-String)" }
 $wanted = 'Invoke-NativeCrates', 'Get-NativeStampPath', 'Select-NativeStamped', 'Test-NativeStamp', 'Write-NativeStamp',
-    'New-NativeTempPath', 'Move-NativeFileIntoPlace', 'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
+    'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
 $defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) |
         Where-Object { $wanted -contains $_.Name })
 if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
 . ([scriptblock]::Create((($defs | ForEach-Object { $_.Extent.Text }) -join "`n")))
+# The temp name + atomic rename (New-NativeTempPath / Move-NativeFileIntoPlace) are tool/native_atomic.ps1's,
+# shared with every build_windows_dll.ps1; the script dot-sources it the same way.
+. (Join-Path (Split-Path -Parent $Script) 'native_atomic.ps1')
 # The stamp rule is tool/native_crates.py's (stamp-check / stamp-json); the functions reach it as the script does.
 . (Join-Path (Split-Path -Parent $Script) 'python3.ps1')
 $NativePython = Resolve-Python3
@@ -748,7 +769,10 @@ class NativeLibsSeedingTest(unittest.TestCase):
     """
 
     def test_no_fixed_temp_name_is_left(self) -> None:
-        text = (ROOT / "tool" / "native_libs.ps1").read_text(encoding="utf-8-sig")
+        # tool/native_atomic.ps1 holds the temp name + rename both native_libs.ps1 and the build scripts use.
+        text = "\n".join(
+            (ROOT / "tool" / name).read_text(encoding="utf-8-sig") for name in ("native_libs.ps1", "native_atomic.ps1")
+        )
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         # Every temp path comes from New-NativeTempPath, every move into place from Move-NativeFileIntoPlace.
         self.assertNotIn(".seeding", code)
@@ -918,11 +942,19 @@ class HostStaleTest(FixtureTest):
             lib.write_bytes(b"built " + rel.encode())
             self.tool("stamp-write", str(lib), self.key(crate, "--features"))
 
-    def stale(self) -> subprocess.CompletedProcess:
-        return self.tool("host-stale", self.PLATFORM, check=False)
+    def stale(self, **env: str) -> subprocess.CompletedProcess:
+        proc = self.tool("host-stale", self.PLATFORM, check=False, env=clean_env(**env))
+        # The verdict is the status word, never the exit code (callers read only the word).
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode())
+        return proc
+
+    def status(self, proc: subprocess.CompletedProcess) -> str:
+        first = proc.stdout.decode().splitlines()[0].split("\t")
+        self.assertEqual(first[0], "status")
+        return first[1]
 
     def states(self, proc: subprocess.CompletedProcess) -> Dict[str, str]:
-        return {line.split("\t")[2]: line.split("\t")[0] for line in proc.stdout.decode().splitlines()}
+        return {line.split("\t")[2]: line.split("\t")[0] for line in proc.stdout.decode().splitlines()[1:]}
 
     def test_host_local_libs_include_the_id_audit_variant(self) -> None:
         out = self.tool("host-local-libs", self.PLATFORM).stdout.decode().splitlines()
@@ -932,12 +964,11 @@ class HostStaleTest(FixtureTest):
 
     def test_missing_then_fresh(self) -> None:
         proc = self.stale()
-        self.assertEqual(proc.returncode, 4)
+        self.assertEqual(self.status(proc), "prepare")
         self.assertEqual(set(self.states(proc).values()), {"missing"})
         self.build_all()
         proc = self.stale()
-        self.assertEqual(proc.returncode, 0, proc.stdout.decode())
-        self.assertEqual(proc.stdout, b"")
+        self.assertEqual(proc.stdout.decode().splitlines(), ["status\tfresh"])
 
     def test_source_change_makes_the_stamp_stale(self) -> None:
         self.build_all()
@@ -945,7 +976,7 @@ class HostStaleTest(FixtureTest):
         self.write("native/fushi_a/src/shared.rs", "pub fn g() {}\n")
         self.commit("kernel change")
         proc = self.stale()
-        self.assertEqual(proc.returncode, 4)
+        self.assertEqual(self.status(proc), "prepare")
         self.assertEqual(self.states(proc), {rel: "stale" for rel in self.libs})
 
     def test_rebuilt_library_no_longer_matches_its_stamp(self) -> None:
@@ -953,18 +984,83 @@ class HostStaleTest(FixtureTest):
         lib = self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so"
         lib.write_bytes(b"rebuilt by hand, different size")
         proc = self.stale()
-        self.assertEqual(proc.returncode, 4)
+        self.assertEqual(self.status(proc), "prepare")
         self.assertEqual(self.states(proc), {"native/fushi_a/prebuilt/linux-x64/libfushi_a.so": "stale"})
 
     def test_uncommitted_change_is_dirty_not_fresh(self) -> None:
         self.build_all()
         self.write("native/fushi_b/src/lib.rs", "// edited\n")
         proc = self.stale()
-        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(self.status(proc), "dirty")
         self.assertEqual(set(self.states(proc).values()), {"dirty"})
         # A missing library of a dirty crate still has to be prepared.
         (self.tmp / "native/fushi_b/prebuilt/linux-x64/libfushi_b.so").unlink()
-        self.assertEqual(self.stale().returncode, 4)
+        self.assertEqual(self.status(self.stale()), "prepare")
+
+    def test_markdown_edit_is_not_dirty(self) -> None:
+        # tree_key leaves .md out of the key; is_dirty uses the same filter, so an uncommitted README edit
+        # neither changes the key nor makes the crate dirty (it used to force a rebuild every run).
+        self.build_all()
+        self.write("native/fushi_b/README.md", "edited, not committed\n")
+        self.write("native/fushi_b/NOTES.md", "new, untracked\n")
+        self.assertEqual(self.status(self.stale()), "fresh")
+        self.assertFalse(native_crates.is_dirty(self.tmp, ["native/fushi_b"]))
+        self.write("native/fushi_b/src/new.rs", "// untracked source\n")
+        self.assertTrue(native_crates.is_dirty(self.tmp, ["native/fushi_b"]))
+
+    def test_every_lib_overridden_is_external(self) -> None:
+        # CI's host-test-libs builds every host test library from the job's source and exports
+        # `<CRATE>_LIB` for each (host-test-env): the prebuilt directory is not what runs.
+        proc = self.stale(FUSHI_A_LIB="/ci/libfushi_a.so", FUSHI_B_LIB="/ci/libfushi_b.so")
+        self.assertEqual(self.status(proc), "external")
+        # One override alone is not CI: the rest is still checked.
+        self.assertEqual(self.status(self.stale(FUSHI_A_LIB="/ci/libfushi_a.so")), "prepare")
+
+    def test_override_is_checked_by_its_own_stamp(self) -> None:
+        self.build_all()
+        other = self.tmp / "elsewhere" / "libfushi_a.so"
+        other.parent.mkdir()
+        other.write_bytes(b"a hand build")
+        # No stamp: nothing to compare with; listed, not blocking.
+        proc = self.stale(FUSHI_A_LIB=str(other))
+        self.assertEqual(self.status(proc), "fresh")
+        self.assertEqual(self.states(proc), {str(other): "unvouched"})
+        # Stamped for this source: fine.
+        self.tool("stamp-write", str(other), self.key("fushi_a", "--features"))
+        self.assertEqual(self.stale(FUSHI_A_LIB=str(other)).stdout.decode().splitlines(), ["status\tfresh"])
+        # Stamped for another source: preparing writes prebuilt/, never the override -- blocked.
+        self.tool("stamp-write", str(other), "another-source")
+        proc = self.stale(FUSHI_A_LIB=str(other))
+        self.assertEqual(self.status(proc), "blocked")
+        self.assertEqual(self.states(proc), {str(other): "blocked"})
+        # Pointing at the default library is no override: its stamp is checked as always.
+        default = str(self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so")
+        self.assertEqual(self.status(self.stale(FUSHI_A_LIB=default)), "fresh")
+
+    def test_stamp_written_by_powershell_is_read_back(self) -> None:
+        # The stamps native_libs.ps1 wrote before the rule moved here (and every one already on disk) carry
+        # PowerShell's LastWriteTimeUtc.Ticks; native_crates.py must read them as matching, and its own
+        # stamps must equal what PowerShell reads off the file.
+        if sys.platform != "win32":
+            self.skipTest("PowerShell's FileInfo ticks are compared on Windows hosts")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        lib = self.tmp / "ps.dll"
+        lib.write_bytes(b"p" * 37)
+        script = (
+            "$f = Get-Item -LiteralPath $args[0]; "
+            "$s = [ordered]@{ tree = 'tree+raw_sql'; length = $f.Length; mtimeUtcTicks = $f.LastWriteTimeUtc.Ticks }; "
+            "[IO.File]::WriteAllText($args[0] + '.source', ($s | ConvertTo-Json -Compress))"
+        )
+        run([powershell, "-NoProfile", "-Command", "& { " + script + " }", str(lib)], self.tmp)
+        self.assertEqual(self.tool("stamp-check", "tree+raw_sql", str(lib)).stdout.decode().split(), [str(lib)])
+        self.tool("stamp-write", str(lib), "tree+raw_sql")
+        written = json.loads(Path(str(lib) + ".source").read_text(encoding="utf-8"))
+        ticks = run(
+            [powershell, "-NoProfile", "-Command", "& { (Get-Item -LiteralPath $args[0]).LastWriteTimeUtc.Ticks }", str(lib)],
+            self.tmp,
+        )
+        self.assertEqual(written["mtimeUtcTicks"], int(ticks.stdout.decode().strip()))
 
     def test_stamp_format_is_the_one_native_libs_ps1_has_always_written(self) -> None:
         lib = self.tmp / "x.dll"
@@ -1032,6 +1128,11 @@ fi
         assert self.bash is not None
         return run([self.bash, "tool/native_libs.sh", *args], repo, check=False)
 
+    def check(self, repo: Path) -> str:
+        proc = self.sh(repo, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stdout.decode() + proc.stderr.decode())
+        return proc.stdout.decode().splitlines()[0].split("\t")[1]
+
     def builds(self, repo: Path) -> int:
         log = repo / "builds.log"
         return len(log.read_text().split()) if log.exists() else 0
@@ -1043,12 +1144,11 @@ fi
             prebuilt = "linux-x64"
         if prebuilt != "linux-x64":
             self.skipTest("the fake build writes linux-x64")
-        self.assertEqual(self.sh(self.tmp, "--check").returncode, 4)
+        self.assertEqual(self.check(self.tmp), "prepare")
         done = self.sh(self.tmp)
         self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
         self.assertEqual(self.builds(self.tmp), 2)
-        check = self.sh(self.tmp, "--check")
-        self.assertEqual(check.returncode, 0, check.stdout.decode() + check.stderr.decode())
+        self.assertEqual(self.check(self.tmp), "fresh")
         # Stamps match: nothing is built.
         self.assertEqual(self.sh(self.tmp).returncode, 0)
         self.assertEqual(self.builds(self.tmp), 2)
@@ -1058,21 +1158,32 @@ fi
         self.assertEqual(copied.returncode, 0, copied.stdout.decode() + copied.stderr.decode())
         self.assertEqual(self.builds(self.sibling), 0)
         self.assertIn("copied from", copied.stdout.decode())
-        self.assertEqual(self.sh(self.sibling, "--check").returncode, 0)
+        self.assertEqual(self.check(self.sibling), "fresh")
         # The source moves on: the check says stale, preparing rebuilds only what changed.
         self.write("native/fushi_b/src/lib.rs", "// kernel change\n")
         self.commit("kernel change")
-        self.assertEqual(self.sh(self.tmp, "--check").returncode, 4)
+        self.assertEqual(self.check(self.tmp), "prepare")
         self.assertEqual(self.sh(self.tmp).returncode, 0)
         self.assertEqual(self.builds(self.tmp), 3)
-        self.assertEqual(self.sh(self.tmp, "--check").returncode, 0)
+        self.assertEqual(self.check(self.tmp), "fresh")
         self.assertIn(b"kernel change", (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").read_bytes())
 
     def test_build_failure_fails(self) -> None:
         self.write("native/fushi_a/b.sh", "#!/usr/bin/env bash\nexit 7\n")
         self.commit("broken build")
         self.assertNotEqual(self.sh(self.tmp).returncode, 0)
-        self.assertEqual(self.sh(self.tmp, "--check").returncode, 4)
+        self.assertEqual(self.check(self.tmp), "prepare")
+
+    def test_key_failure_other_than_dirty_fails(self) -> None:
+        # `key --require-clean` exits 3 only for uncommitted changes (build from the work tree, unstamped);
+        # any other failure -- here a registry input that no longer exists -- must stop, not build unstamped.
+        self.registry["crates"][1]["external_sources"] = ["native/fushi_a/src/gone.rs"]
+        self.write_registry()
+        self.commit("dangling external source")
+        done = self.sh(self.tmp)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(b"key fushi_b failed", done.stderr)
+        self.assertNotIn(b"uncommitted", done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

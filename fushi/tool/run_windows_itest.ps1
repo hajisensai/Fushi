@@ -443,9 +443,31 @@ Write-JsonFile ([pscustomobject]@{
   records = @()
 }) $runnerInfoPath
 
+# The run loads (and bundles) the prebuilt native libraries: they must be
+# what this source builds first, prepared under the worktree lock when not
+# (fushi/tool/ensure_native_libs.dart -> test_flow/host_native_libs.dart).
+# Under tool/heavy.dart this is a second, cheap check.
+function Invoke-NativeLibsEnsure {
+  $dart = Join-Path (Split-Path -Parent $FlutterExe) "dart.bat"
+  if (-not (Test-Path -LiteralPath $dart -PathType Leaf)) { $dart = "dart" }
+  Push-Location -LiteralPath $AppRoot
+  try {
+    & $dart (Join-Path $AppRoot "tool\ensure_native_libs.dart") | Out-Host
+    return [int]$LASTEXITCODE
+  } finally {
+    Pop-Location
+  }
+}
+
 $exitCode = 0
 if ($DryRun) {
   Add-Content -LiteralPath $commandLog -Value "[itest] dry run: runner not started"
+} elseif (($nativeExit = Invoke-NativeLibsEnsure) -ne 0) {
+  $exitCode = $nativeExit
+  $nativeMessage = "[itest] blocked: the prebuilt native libraries do not match the source " +
+    "and could not be prepared (ensure_native_libs exit $nativeExit); runner not started."
+  Add-Content -LiteralPath $commandLog -Value $nativeMessage
+  Write-Host $nativeMessage -ForegroundColor Red
 } elseif ($BlockingRunnerProcesses.Count -gt 0) {
   # BUG-2486: even an exact Debug binary may be a user-owned manual session.
   # Refuse the conflicting build instead of guessing ownership and killing it.
