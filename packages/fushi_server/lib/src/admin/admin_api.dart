@@ -780,10 +780,7 @@ class AdminApi {
   }
 
   Future<shelf.Response> _revokePeer(String peerId) async {
-    final int n = await ctx.db.revokePairedPeer(peerId);
-    await _ownerDevices.forgetPeer(peerId);
-    ctx.host.invalidatePeerTokens();
-    return _json(<String, Object?>{'ok': n > 0});
+    return _json(<String, Object?>{'ok': await ctx.host.revokePeer(peerId)});
   }
 
   // ── 库 ─────────────────────────────────────────────────────────────

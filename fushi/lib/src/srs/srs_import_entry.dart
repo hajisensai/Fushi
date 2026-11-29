@@ -450,7 +450,6 @@ Future<void> srsKeepImportedDecksOnFsrsFromReport(
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);
     return;
   }
-  bumpSrsRevision(ref);
   FushiToast.show(msg: t.srs_import_kept_fsrs(n: n));
 }
 
@@ -601,7 +600,6 @@ Future<void> openSrsMinedHistoryImport(
           db: ref.read(appProvider).database,
           store: store,
         );
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_history_import_done(
         n: result.imported,

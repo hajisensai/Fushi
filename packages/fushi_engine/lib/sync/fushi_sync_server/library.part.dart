@@ -32,6 +32,9 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// [vetoPush]（可选）：PUT 落盘前的删除墓碑闸门（反馈 Et3pmRzo0k，见
   /// [_peerPushVetoed]）。返回 true → 409，body 照读照丢（让推送方干净地收到状态码，
   /// 而不是半途被断开的连接），不导入，host 墓碑原样保留。
+  ///
+  /// [refuseUploaded]（可选）：body 落到临时文件之后、导入之前按**内容**拒收（本 host 没装能收这种
+  /// 内容的模块）。返回非 null 即原样回给对端，不导入。
   Future<shelf.Response> _serveAssetPackage(
     shelf.Request request,
     String method, {
@@ -44,6 +47,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     required Future<void> Function(File tmp) import,
     required Future<void> Function() delete,
     Future<bool> Function()? vetoPush,
+    Future<shelf.Response?> Function(File tmp)? refuseUploaded,
     Future<String?> Function()? contentVersion,
   }) async {
     switch (method) {
@@ -54,8 +58,9 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         // `?fresh=1`：client 显式「重新下载」——host 上的内容刚改过（重新转录 /
         // 换字幕），TTL 内的旧导出不能再当成新的发出去。普通下载 / 续传不带它，
         // 照旧钉在同一份字节上。
+        final ExportPackageCache exportCache = _exportCache.value;
         if (request.url.queryParameters['fresh'] == '1') {
-          await _exportCache.invalidate(cacheKind, id);
+          await exportCache.invalidate(cacheKind, id);
         }
         // [contentVersion]（可选）：这一项此刻的内容版本，缓存只在同版本时命中
         // （[ExportPackageCache] 类注释「内容版本」）。host 上内容一换，下一次普通
@@ -63,7 +68,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         File file;
         try {
           final String? version = await contentVersion?.call();
-          file = await _exportCache.obtain(
+          file = await exportCache.obtain(
             cacheKind,
             id,
             export,
@@ -82,13 +87,13 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           file,
           request,
           etag: etag,
-          reprDigest: _exportCache.reprDigestFor(file),
+          reprDigest: exportCache.reprDigestFor(file),
         );
         // 流式发送期间每出一块就给缓存续期（滑动 TTL）：长传输断在第 20 分钟时，
         // 续传仍命中同一份字节，而不是撞上过期重导出从 0 重来（Sn4fYseBt4）。
         return served.change(
           body: served.read().map((List<int> chunk) {
-            _exportCache.markUsed(cacheKind, id);
+            exportCache.markUsed(cacheKind, id);
             return chunk;
           }),
         );
@@ -103,6 +108,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         try {
           await request.read().forEach(sink.add);
           await sink.close();
+          final shelf.Response? refused = await refuseUploaded?.call(tmp);
+          if (refused != null) return refused;
           await import(tmp);
           return shelf.Response(200);
         } catch (e) {
@@ -136,14 +143,15 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   /// 了那次删除。这里在导入前把关：推送方经 [kPeerPushPresentSinceHeader] 报来的本端
   /// 存在起始时刻晚于删除才放行（删后重新加入），早于或缺失（旧版 client）一律拒收。
   ///
-  /// host 未实现 [PeerPushDeletionGate]（测试 fake）→ 不把关，行为与旧版一致。
+  /// host 没装 [PeerPushDeletionGate] 模块（测试 fake）→ 不把关，行为与旧版一致。
   Future<bool> _peerPushVetoed(
     shelf.Request request, {
     required List<SyncTombstoneKind> kinds,
     required String itemKey,
   }) async {
-    final Object? svc = _libraryService;
-    if (svc is! PeerPushDeletionGate) return false;
+    final PeerPushDeletionGate? svc =
+        _libraryModules?.peerPushDeletionGate.valueOrNull;
+    if (svc == null) return false;
     final int? presentSinceAt = int.tryParse(
       _interconnectHeaderValue(request, kPeerPushPresentSinceHeader) ?? '',
     );
@@ -225,15 +233,18 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // bookKey 含 CJK：charset 必带（同 _handleLibraryAggregate）。
       headers: <String, String>{
         'Content-Type': 'application/json; charset=utf-8',
-        ..._liveWriteHeaders(svc),
+        ..._liveWriteHeaders(),
       },
     );
   }
 
-  /// 实现 [LivePositionWriteHost] 的 host 在 live 位置端点响应上加的能力宣告头
-  /// （BUG-4431）；没实现的 host 不加，client 据此走兼容层。
-  Map<String, String> _liveWriteHeaders(Object? svc) =>
-      svc is LivePositionWriteHost
+  /// live 位置写入的回执 / 前置条件模块（BUG-4431）；没装回 null。
+  LivePositionWriteHost? get _livePositionWrite =>
+      _libraryModules?.livePositionWrite.valueOrNull;
+
+  /// 装了 [LivePositionWriteHost] 模块的 host 在 live 位置端点响应上加的能力宣告头
+  /// （BUG-4431）；没装的 host 不加，client 据此走兼容层。
+  Map<String, String> _liveWriteHeaders() => _livePositionWrite != null
       ? const <String, String>{kLiveWriteHeader: '1'}
       : const <String, String>{};
 
@@ -311,7 +322,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             jsonEncode(progress.toJson()),
             headers: <String, String>{
               'Content-Type': 'application/json',
-              ..._liveWriteHeaders(svc),
+              ..._liveWriteHeaders(),
             },
           );
         case 'PUT':
@@ -327,8 +338,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           );
           // BUG-4431：实现 [LivePositionWriteHost] 的 host 回结果回执、接受可选前置
           // 条件（不符 → 409 不写）并宣告 [kLiveWriteHeader]；否则照旧 200 空体。
-          final Object liveHost = svc;
-          if (liveHost is! LivePositionWriteHost) {
+          final LivePositionWriteHost? liveHost = _livePositionWrite;
+          if (liveHost == null) {
             await svc.putBookProgress(progressBookKey, incoming);
             return shelf.Response(200);
           }
@@ -356,6 +367,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
     final shelf.Response? unsafe = _rejectUnsafeAssetId(bookId, 'book title');
     if (unsafe != null) return unsafe;
 
+    final PdfBookImportHost? pdfBooks = _libraryModules?.pdfBooks.valueOrNull;
     // 注：`.epub` 扩展名保留 → Content-Type 仍是 application/epub+zip
     // （见 _guessContentType）。
     return _serveAssetPackage(
@@ -371,16 +383,40 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // [kVideoTitleHeader] 同一先例）。旧 client 不发 → 两参 null/0 → 与
       // 原来的 `svc.importBook` tear-off 逐字同行为，故不必动
       // [_serveAssetPackage] 的四域共用签名。
-      import: (File epubFile) => svc.importBook(
-        epubFile,
-        displayTitle: _decodeHeaderValue(request, kBookDisplayTitleHeader),
-        displayTitleAt:
+      // 反馈 Jq1_ujHa4t：PDF 原件与 EPUB / 漫画包同端点推来，按内容嗅探分流（tmp 文件名恒
+      // `<URL 书名>.epub`，扩展名不可信）。PDF 归 `pdfBooks` 模块收；本 host 没装这个模块（无头
+      // 服务端没有 PDF 引擎）就在这里拒收——能力位也没宣称，新 client 不会推，走到这里只能是协议外
+      // 的调用。
+      refuseUploaded: (File bookFile) async =>
+          pdfBooks == null && await isPdfFile(bookFile)
+          ? shelf.Response(415, body: 'This host cannot import PDF books')
+          : null,
+      import: (File bookFile) async {
+        final String? displayTitle = _decodeHeaderValue(
+          request,
+          kBookDisplayTitleHeader,
+        );
+        final int displayTitleAt =
             int.tryParse(
               _interconnectHeaderValue(request, kBookDisplayTitleAtHeader) ??
                   '',
             ) ??
-            0,
-      ),
+            0;
+        if (pdfBooks != null && await isPdfFile(bookFile)) {
+          // 标题 = URL 书名（去扩展名），host 端 bookKey 由它派生，与 EPUB / 漫画包同口径。
+          return pdfBooks.importPdfBook(
+            bookFile,
+            title: p.basenameWithoutExtension(bookFile.path),
+            displayTitle: displayTitle,
+            displayTitleAt: displayTitleAt,
+          );
+        }
+        return svc.importBook(
+          bookFile,
+          displayTitle: displayTitle,
+          displayTitleAt: displayTitleAt,
+        );
+      },
       delete: () => svc.deleteBook(bookId),
       // host 对推来的书按 `sanitizeTtuFilename(<URL 书名>)` 派生 bookKey（tmp 文件名即
       // URL 书名，EpubImporter / 漫画包导入同此），墓碑也按这个键记。
@@ -667,7 +703,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             }),
             headers: <String, String>{
               'Content-Type': 'application/json',
-              ..._liveWriteHeaders(svc),
+              ..._liveWriteHeaders(),
             },
           );
         case 'PUT':
@@ -682,8 +718,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           final int updatedAtMs =
               (json['positionUpdatedAtMs'] as num?)?.toInt() ?? 0;
           // BUG-4431：回执 + 可选前置条件（见书进度 PUT 同段注释）。
-          final Object liveHost = svc;
-          if (liveHost is! LivePositionWriteHost) {
+          final LivePositionWriteHost? liveHost = _livePositionWrite;
+          if (liveHost == null) {
             await svc.putAudiobookPosition(positionBookKey, posMs, updatedAtMs);
             return shelf.Response(200);
           }
@@ -829,10 +865,12 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       delete: () => svc.deleteAudiobook(bookKey),
       // 内容版本与清单的 `contentRevision` 同源：host 上换过音频 / 字幕（库根重扫、
       // 换字幕、对端推送）后，下一次普通下载就重新打包，不回 TTL 内的旧包。
-      contentVersion: svc is AudiobookContentRevisionHost
-          ? () => (svc as AudiobookContentRevisionHost)
-                .audiobookContentRevision(bookKey)
-          : null,
+      contentVersion:
+          switch (_libraryModules?.audiobookContentRevision.valueOrNull) {
+            final AudiobookContentRevisionHost revisions =>
+              () => revisions.audiobookContentRevision(bookKey),
+            null => null,
+          },
       // 有声书与 EPUB 共享 bookKey：删书（只立 `book` 墓碑）会连带删掉 host 上的有声书，
       // 推回来的有声书包会在 host 落成一条无书可绑的孤儿。纯字幕书身份是 uid，同一端点。
       vetoPush: () => _peerPushVetoed(

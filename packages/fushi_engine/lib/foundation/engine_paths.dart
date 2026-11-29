@@ -15,6 +15,9 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show enginePaths;
+
 /// 名字固定的临时目录 / 文件 [purpose] 的绝对路径（D5）。[purpose] 必须是登记在专属
 /// 临时根（[StorageRootId.scratch]）下的区域：固定名字的临时落点先登记、再从这里取，
 /// 不许拿根自己拼。同步、任何 isolate 里结果一致（见 fushi_core `scratch_root.dart`）。
@@ -153,5 +156,5 @@ class UninstalledEnginePaths extends EnginePaths {
   Future<Directory> tempRootDirectory() async => _fail();
 }
 
-/// 全局装配点。宿主进程入口写一次。
-EnginePaths enginePaths = const UninstalledEnginePaths();
+// `enginePaths`：本 isolate 的数据根，读 `EngineHostBindings.paths`（宿主经 `installEngine` 装）。
+// `enginePaths` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

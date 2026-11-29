@@ -1,9 +1,23 @@
 part of '../local_library_host_service.dart';
 
 /// 词典域（B4 按域拆出）：.fushidict 包清单 / 导出 / 导入 / 删除。
-/// 方法逐字搬自 LocalLibraryHostService；字段经 _LocalLibraryHostBase 的抽象私有 getter 取用。
-mixin _LocalLibraryHostDictionaries
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 词典域的模块类：自己持有词典资源根与缓存刷新钩子，数据库与两把锁经 [LibraryHostContext] 取。
+@hostAssembly
+final class LocalDictionaryLibraryHost extends _LibraryHostModule
+    implements DictionaryLibraryHost {
+  LocalDictionaryLibraryHost({
+    required LibraryHostContext context,
+    required Directory dictionaryResourceRoot,
+    required Future<void> Function() refreshDictionaryCache,
+  }) : _dictionaryResourceRoot = dictionaryResourceRoot,
+       _refreshDictionaryCache = refreshDictionaryCache,
+       super(context);
+
+  final Directory _dictionaryResourceRoot;
+
+  /// 词典库变动后刷新内存词典缓存。
+  final Future<void> Function() _refreshDictionaryCache;
+
   /// host 当前实时词典清单（从 DictionaryMeta 表读，目录字段见
   /// [RemoteDictionaryInfo.fromMetadataRow]）。
   @override

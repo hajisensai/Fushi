@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 自签一张 127.0.0.1 的证书，让被测 server 真的跑在 HTTPS 上。
 SecurityContext _selfSignedContext() {
@@ -35,14 +36,16 @@ void main() {
       );
       final FushiRemoteGameStreamService service =
           FushiRemoteGameStreamService();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: root.path,
         port: 0,
         token: 'shared',
         // 串流端点强制 HTTPS（见下一条用例），所以这条也得跑在 TLS 上。
         securityContext: _selfSignedContext(),
         gameStreamService: service,
-      )..pairedPeerTokensProvider = (() async => <String>{'phone', 'tablet'});
+
+        pairedPeerTokensProvider: (() async => <String>{'phone', 'tablet'}),
+      );
       final http.Client client = _selfSignedTrustingClient();
       addTearDown(() async {
         client.close();
@@ -118,13 +121,15 @@ void main() {
       'stream_plain_',
     );
     final FushiRemoteGameStreamService service = FushiRemoteGameStreamService();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',
       // securityContext 为 null = 明文 HTTP，本仓存量用户的默认形态。
       gameStreamService: service,
-    )..pairedPeerTokensProvider = (() async => <String>{'phone'});
+
+      pairedPeerTokensProvider: (() async => <String>{'phone'}),
+    );
     final http.Client client = http.Client();
     addTearDown(() async {
       client.close();
@@ -179,7 +184,7 @@ void main() {
 
   test('a server without the game-stream service says it is off', () async {
     final Directory root = await Directory.systemTemp.createTemp('stream_off_');
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',

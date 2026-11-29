@@ -4,6 +4,7 @@
 /// 防扫盘混淆包一层），由调用方经 [SrsLocationBackend] 传进来；本机设备信息怎么取（型号 / 版本）也由调用方给。
 library;
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -54,8 +55,7 @@ class SrsLocationBackend {
 /// 这个 profile 的集合在同步位置上的目录名（`fushi-srs/<dir>/`）：内核 `identity` 回包的 `dir`（设计 §5.1），不再按
 /// profile uid 拼——并入别的集合 / 采用对方集合之后两者不同。
 Future<String> srsLocationDir(SrsDbStore store) async =>
-    (await store.sync2Command(<String, Object?>{
-          'op': 'identity',
+    (await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
           'now': store.now().$1,
         })).map['dir']!
         as String;
@@ -358,8 +358,7 @@ Future<void> _srsRescueLegacyMediaFile(
     final String sha = await srsMediaSha256File(part);
     await part.rename(local.path);
     try {
-      await srs.sync2Command(<String, Object?>{
-        'op': 'media_landed',
+      await srs.sync2Command(SrsKernelOp.mediaLanded, <String, Object?>{
         'root': mediaRoot.path,
         'items': <Map<String, String>>[
           <String, String>{'name': name, 'sha': sha},

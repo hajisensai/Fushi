@@ -6,7 +6,7 @@
 //! | `cards` `notes` `note_type_counts` `pending_notes` `media_refs` `term_status` `dup_groups` | 两张缓存表 | `cards` / `notes`（列相同） |
 //! | `today_reviews` `review_grid` | `srs_stat_reviews` | `stats`（列 = `history::StatRow`） |
 //! | `entities` `entity_count` | `srs_entities` | `ent_ix` → 每个别名类的定义（`cache.rs` `definition`） |
-//! | `edits` `note_views` `conflict_edits` `lapis_backfill` | `srs_field_edits` | `reg_ix` → 按类判定活着的写入（`class.rs` `class_lines`） |
+//! | `edits` `note_views` `deck_tree` `note_type_views` `conflict_edits` `lapis_backfill` | `srs_field_edits` | `reg_ix` → 按类判定活着的写入（`class.rs` `class_lines`） |
 //! | `successors` `source_note_candidates` `style_candidates` | `srs_field_edits` | `reg_ix` + 操作体 |
 //! | `logs` `anki_logs_at` `native_logs_near` | `srs_review_logs` | `log_ix` → 每个规范日志 ID 的代表（`cache.rs` `card_logs`），`res` 按血统重放写回（`replayed_card_logs`） |
 //! | `server_times` `events` `events_present` `has_user_data` | 四张事件表 + `srs_event_local` | 上面几张索引 + 操作体 |
@@ -266,6 +266,11 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
                 v
             }
             "note_views" => r.read_pass(|r| r.note_views(req, files))?,
+            "deck_tree" => r.read_pass(|r| r.config_views(EntKind::Deck, None, files))?,
+            "note_type_views" => {
+                let ids = list(req, "ids")?;
+                r.read_pass(|r| r.config_views(EntKind::NoteType, ids, files))?
+            }
             "successors" => single(files, r.successors()?),
             "conflict_edits" => single(files, r.conflict_edits(req)?),
             "style_candidates" => single(files, r.style_candidates(req)?),
@@ -739,6 +744,75 @@ impl<'t, 'c> Reads<'t, 'c> {
         files.push((TABLE.to_owned(), notes.encode()));
         files.push((NOTE_EDITS_TABLE.to_owned(), edits.encode()));
         files.push((NOTE_FIELDS_TABLE.to_owned(), fields.encode()));
+        Ok(if canon.is_empty() {
+            json!({})
+        } else {
+            json!({ "canon": canon })
+        })
+    }
+
+    /// `deck_tree`（[kind] = 牌组，全部牌组）与 `note_type_views {ids?}`（[kind] = 笔记类型；`ids` 不给 = 全部）：
+    /// 一组配置类实体（每个别名类一份，按 ID 的 SQLite 序）的物化，寄存器与视图在内核里就地算好，和 `note_views`
+    /// 同一个做法——宿主不再 `read entities` + `read edits` 读出来、整块送回 `ffsrs_materialize`（两跳），也不必按
+    /// 修订号自己缓存原料。已删除的照出（视图里带删除时刻，调用方自己筛）。
+    ///
+    /// - 表 `t`：`id` 规范 ID、`v` = `materialize` 的 `deck` / `notetype` 组那一项（`r` 寄存器 / `d` / `x` / `v` 视图）
+    ///   的规范 JSON、`n` 这个实体的修改行数。
+    /// - 表 `e`（[NOTE_EDITS_TABLE]）：全部实体的修改行按 `t` 的顺序首尾相接，每个 `n` 行（`j` 行 JSON、`st` 服务器
+    ///   时刻）；与 `edits {kind, ids}` 交出的逐行相同，`v` 里寄存器的下标指向这个实体自己那一段。
+    /// - 没有身份记录、或身份记录不是这个种类的 ID 不出行。JSON 带 `canon`（同 `edits`；不给 `ids` 时没有）。
+    /// - 笔记类型：内置类型的代码默认值取这个集合的缓存配置（`cache.rs` [Index::cache_config]，同缓存层与媒体回收的
+    ///   口径）；配置没设就明确报错，不拿「没有默认值」物化出一份缺字段的视图。
+    fn config_views(
+        &mut self,
+        kind: EntKind,
+        ids: Option<&Value>,
+        files: &mut Files,
+    ) -> Result<Value, String> {
+        let (mut ids, canon) = match ids {
+            Some(ids) => canon_ids_echo(&self.ix, ids)?,
+            None => (
+                self.all_entities(Some(kind))?.into_iter().collect(),
+                serde_json::Map::new(),
+            ),
+        };
+        ids.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
+        let cfg = match kind {
+            EntKind::NoteType => Some(self.ix.cache_config()?.ok_or(
+                "read note_type_views: this collection has no cache config yet (cache_config_set)",
+            )?),
+            _ => None,
+        };
+        let mut views = Table::new(&[("id", KIND_STR), ("v", KIND_STR), ("n", KIND_I64)]);
+        let mut edits = Table::new(&[("j", KIND_STR), ("st", KIND_OPT_I64)]);
+        for c in ids {
+            let payload = match self.ix.definition(&c)? {
+                Some((k, _, d)) if k == kind as i64 => d,
+                _ => continue,
+            };
+            let rows = self.class_rows(kind, &c)?;
+            let v = {
+                let stored: Vec<crate::registers::StoredEdit<'_>> = rows
+                    .iter()
+                    .map(|(_, j, st)| (j.as_str(), *st, None))
+                    .collect();
+                match &cfg {
+                    Some(cfg) => crate::registers::note_type_entity_of(
+                        &payload,
+                        &stored,
+                        &cfg.builtin_of(&payload),
+                    )?,
+                    None => crate::registers::deck_entity_of(&payload, &stored)?,
+                }
+            };
+            let n = rows.len() as i64;
+            for (_, j, st) in rows {
+                edits.push(vec![Cell::S(j), Cell::OptI(st)])?;
+            }
+            views.push(vec![Cell::S(c.text()), Cell::S(canonical(&v)), Cell::I(n)])?;
+        }
+        files.push((TABLE.to_owned(), views.encode()));
+        files.push((NOTE_EDITS_TABLE.to_owned(), edits.encode()));
         Ok(if canon.is_empty() {
             json!({})
         } else {

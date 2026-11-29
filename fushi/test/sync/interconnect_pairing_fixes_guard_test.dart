@@ -84,9 +84,12 @@ void main() {
     ).readAsStringSync().replaceAll('\r\n', '\n');
     // server 的 confirm 到达信号接进控制器（收起常驻 PIN 弹窗）。
     expect(
-      controller.contains(
-        '..onPairSessionResolved = _dismissPendingPairPinDialog',
-      ),
+      controller
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .contains(
+            'onPairSessionResolved: HostProvided<HostPairSessionResolved>( '
+            '_dismissPendingPairPinDialog, )',
+          ),
       isTrue,
       reason: 'onPairSessionResolved 未接线——client 提交 confirm 后无法收起 host PIN 弹窗。',
     );

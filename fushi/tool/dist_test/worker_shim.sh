@@ -141,7 +141,7 @@ check_slot() {
 }
 
 check_run_id() {
-  printf '%s\n' "$1" | grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' ||
+  grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' <<< "$1" ||
     die "bad run id '$1'"
 }
 
@@ -155,7 +155,7 @@ check_owner() {
 # plain value, or a plain value after one (`--exclude-tags golden`). No paths,
 # no quoting, no shell characters.
 check_flutter_arg() {
-  printf '%s\n' "$1" | grep -Eq '^(--[a-z][a-z-]*(=[A-Za-z0-9_,.:+-]*)?|[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*)$' ||
+  grep -Eq '^(--[a-z][a-z-]*(=[A-Za-z0-9_,.:+-]*)?|[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*)$' <<< "$1" ||
     die "rejected flutter test argument '$1'"
 }
 
@@ -169,7 +169,7 @@ load_prepare_env() {
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    if printf '%s\n' "$line" | grep -Eq '^[A-Z_][A-Z0-9_]*=.*$'; then
+    if grep -Eq '^[A-Z_][A-Z0-9_]*=.*$' <<< "$line"; then
       prep_env+=("$line")
     fi
   done < "$W/prepare.env"
@@ -415,7 +415,7 @@ quiet_step() { # <what> <command...>
 cmd_prepare() {
   [ $# -eq 2 ] || die "usage: prepare <slot> <sha>"
   check_slot "$1"
-  printf '%s\n' "$2" | grep -Eq '^[0-9a-f]{40}$' || die "bad commit '$2'"
+  grep -Eq '^[0-9a-f]{40}$' <<< "$2" || die "bad commit '$2'"
   local dir
   dir=$(slot_dir "$1")
   check_owner "$dir"
@@ -507,7 +507,7 @@ cmd_build() {
   # The words worker_build.sh knows; it checks how they go together.
   local a
   for a in "${@:2}"; do
-    printf '%s\n' "$a" | grep -Eq '^(apk|appbundle|windows|macos|--debug|--profile|--release|--split-per-abi|--(no-)?tree-shake-icons|(--target-platform=|-Ptarget-platform=)android-(arm|arm64|x64)(,android-(arm|arm64|x64))*|(:app:)?(assemble|bundle)(Debug|Profile|Release))$' ||
+    grep -Eq '^(apk|appbundle|windows|macos|--debug|--profile|--release|--split-per-abi|--(no-)?tree-shake-icons|(--target-platform=|-Ptarget-platform=)android-(arm|arm64|x64)(,android-(arm|arm64|x64))*|(:app:)?(assemble|bundle)(Debug|Profile|Release))$' <<< "$a" ||
       die "rejected build argument '$a'"
   done
   paused && busy "paused by the owner"
@@ -576,7 +576,7 @@ case "$request" in
   git-receive-pack\ *) cmd_receive "$request" ;;
 esac
 # Plain words only: no quotes, globs or shell syntax reach any command.
-printf '%s\n' "$request" | grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' ||
+grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' <<< "$request" ||
   die "rejected request"
 read -r -a words <<< "$request"
 verb=${words[0]:-}

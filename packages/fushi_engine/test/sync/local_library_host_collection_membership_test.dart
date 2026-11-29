@@ -5,8 +5,8 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 /// 互联 host 清单（listBooks / listVideos）的主合集归属：host 改用收窄到本机条目的
 /// 一趟 SQL（`getLocalPrimaryCollectionMembership`）后，每条目带出的 `collection`
@@ -56,10 +56,9 @@ void main() {
         setup: (raw) => raw.execute('PRAGMA foreign_keys = ON'),
       ),
     );
-    svc = LocalLibraryHostService(
-      db: db,
+    svc = partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: root,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

@@ -27,7 +27,7 @@ while IFS= read -r f || [ -n "$f" ]; do
   case "$f" in
     *..*) echo "error: rejected path '$f'" >&2; exit 2 ;;
   esac
-  if ! printf '%s\n' "$f" | grep -Eq "$path_re"; then
+  if ! grep -Eq "$path_re" <<< "$f"; then
     echo "error: rejected path '$f'" >&2
     exit 2
   fi

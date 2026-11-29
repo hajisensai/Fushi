@@ -7,9 +7,9 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 最小 LocalLibraryHostService 实例（不需要词典/书籍功能）。
 LocalLibraryHostService _makeService({
@@ -27,10 +27,9 @@ LocalLibraryHostService _makeService({
     ..createSync(recursive: true);
   final Directory coversRoot = Directory(p.join(tmp.path, 'covers'))
     ..createSync(recursive: true);
-  return LocalLibraryHostService(
-    db: db,
+  return partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: dictRoot,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => langCode,
@@ -333,7 +332,7 @@ void main() {
         );
         // client 上报过带戳调轴（prefs 通道）→ 清单应下发 prefs 胜者而非旧行值。
         final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-        await svc.putVideoPlayback(
+        await svc.videos.putVideoPlayback(
           'video/delayed2',
           const VideoPlaybackSyncState(delayMs: 2000, delayAt: 1700000000000),
         );
@@ -405,10 +404,10 @@ void main() {
     test('无带戳 prefs 时回退行/系列级基底（戳 0）；未知 id 返回默认', () async {
       await insertVideo(delayMs: -800);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      final VideoPlaybackSyncState s = await svc.getVideoPlayback(uid);
+      final VideoPlaybackSyncState s = await svc.videos.getVideoPlayback(uid);
       expect(s.delayMs, -800, reason: '旧数据（无 prefs）行为与此前直读 row 一致');
       expect(s.delayAt, 0);
-      final VideoPlaybackSyncState missing = await svc.getVideoPlayback(
+      final VideoPlaybackSyncState missing = await svc.videos.getVideoPlayback(
         'video/none',
       );
       expect(missing.delayMs, 0);
@@ -418,7 +417,7 @@ void main() {
     test('putVideoPlayback 落键对 + 写穿 row；逐字段严格较新者胜', () async {
       await insertVideo();
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         uid,
         const VideoPlaybackSyncState(
           delayMs: -1500,
@@ -431,7 +430,7 @@ void main() {
           secondaryDelayAt: 1700000000000,
         ),
       );
-      VideoPlaybackSyncState s = await svc.getVideoPlayback(uid);
+      VideoPlaybackSyncState s = await svc.videos.getVideoPlayback(uid);
       expect(s.delayMs, -1500);
       expect(s.audioTrackId, '3');
       expect(s.secondarySubtitleSource, 'embedded:4');
@@ -443,26 +442,26 @@ void main() {
       expect(row.secondarySubtitleSource, 'embedded:4');
       expect(row.secondaryDelayMs, 250);
       // 滞后设备旧戳不得回退（逐字段独立判定：只带旧戳 delay 的 PUT 不影响其它字段）。
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         uid,
         const VideoPlaybackSyncState(delayMs: 999, delayAt: 1699999990000),
       );
-      s = await svc.getVideoPlayback(uid);
+      s = await svc.videos.getVideoPlayback(uid);
       expect(s.delayMs, -1500, reason: '旧时间戳不应回退新调轴');
       expect(s.audioTrackId, '3', reason: '未携带的字段不受影响');
       // 带戳 null（显式清除副字幕调轴）→ 清除也收敛。
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         uid,
         const VideoPlaybackSyncState(secondaryDelayAt: 1700000005000),
       );
-      s = await svc.getVideoPlayback(uid);
+      s = await svc.videos.getVideoPlayback(uid);
       expect(s.secondaryDelayMs, isNull, reason: '带戳清除必须覆盖旧值（回跟随）');
       expect((await db.getVideoBookByBookUid(uid))!.secondaryDelayMs, isNull);
     });
 
     test('putVideoPlayback 未知 id / 空状态 no-op（不写脏 prefs）', () async {
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         'video/ghost',
         const VideoPlaybackSyncState(delayMs: 1234, delayAt: 1700000000000),
       );
@@ -482,11 +481,11 @@ void main() {
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
       final int farFuture =
           DateTime.now().millisecondsSinceEpoch + 10 * 24 * 3600 * 1000;
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         uid,
         VideoPlaybackSyncState(delayMs: -9999999, delayAt: farFuture),
       );
-      final VideoPlaybackSyncState s = await svc.getVideoPlayback(uid);
+      final VideoPlaybackSyncState s = await svc.videos.getVideoPlayback(uid);
       expect(s.delayMs, -600000, reason: '越界调轴必须 clamp（±10 分钟）');
       expect(
         s.delayAt,
@@ -496,12 +495,12 @@ void main() {
       // 截断后的戳仍然「较新」，正常设备随后的调轴还能覆盖。
       await Future<void>.delayed(const Duration(milliseconds: 5));
       final int newer = DateTime.now().millisecondsSinceEpoch + 5 * 60 * 1000;
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         uid,
         VideoPlaybackSyncState(delayMs: 777, delayAt: newer),
       );
       expect(
-        (await svc.getVideoPlayback(uid)).delayMs,
+        (await svc.videos.getVideoPlayback(uid)).delayMs,
         777,
         reason: '截断语义不得把正常设备永远锁在门外',
       );
@@ -561,11 +560,13 @@ void main() {
       await db.updateMediaCollectionSubtitleDelayMs(cid, -2000);
 
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      final VideoPlaybackSyncState s = await svc.getVideoPlayback('video/s2');
+      final VideoPlaybackSyncState s = await svc.videos.getVideoPlayback(
+        'video/s2',
+      );
       expect(s.delayMs, -2000, reason: '无带戳 prefs 时基底 = 系列级 ?? row');
       expect(s.delayAt, 0);
 
-      await svc.putVideoPlayback(
+      await svc.videos.putVideoPlayback(
         'video/s2',
         const VideoPlaybackSyncState(
           delayMs: 1500,
@@ -933,9 +934,9 @@ void main() {
         ),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      expect(svc, isA<VideoDiscTitleAudioHost>());
+      expect(svc.modules.videoDiscTitleAudio.valueOrNull, isNotNull);
       Future<File?> clip(String id, String title) =>
-          svc.clipVideoDiscTitleAudio(
+          svc.videos.clipVideoDiscTitleAudio(
             id,
             discTitle: title,
             startMs: 0,
@@ -950,7 +951,7 @@ void main() {
       expect(ffmpeg.calls, isEmpty, reason: '定位不到 title 时不能拿别的路径去裁');
       // 区间非法同样不碰 ffmpeg。
       expect(
-        await svc.clipVideoDiscTitleAudio(
+        await svc.videos.clipVideoDiscTitleAudio(
           'disc/main',
           discTitle: 'BDMV/PLAYLIST/00001.mpls',
           startMs: 1000,
@@ -1408,18 +1409,6 @@ void main() {
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/withcover') as VideoBookRow;
       expect(row.coverPath, coverFile.path);
-    });
-
-    test('未注入 uploadedVideoRoot 时 importVideo 抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
-      expect(
-        () => svc.importVideo(
-          File(p.join(tmp.path, 'x.bin'))..writeAsBytesSync(<int>[0]),
-          id: 'video/x',
-          title: 'X',
-        ),
-        throwsA(isA<UnsupportedError>()),
-      );
     });
 
     test('videoExists 拒路径穿越 id', () async {

@@ -11,25 +11,140 @@ yaml loading, the admin API and the WebUI all use that list).
 ## Host hooks: app vs server
 
 Both sides run the same engine host, `FushiSyncServer`
-(`packages/fushi_engine/lib/sync/fushi_sync_server.dart`). The app builds it in
-`fushi/lib/src/sync/fushi_server_controller.dart`, the server in
-`packages/fushi_server/lib/src/headless_host.dart`. A hook left null turns its endpoints
-into 404/501 and clears its `/api/capabilities` bit, so diff the two call sites first when
-checking parity. Hooks the server leaves null today:
+(`packages/fushi_engine/lib/sync/fushi_sync_server.dart`). The app builds its
+`FushiHostAssembly` in `fushi/lib/src/sync/fushi_server_controller.dart` (from the
+`AppHostServices` that `AppModel` supplies), the server in
+`packages/fushi_server/lib/src/headless_host.dart`. Every hook is a required `HostSlot`: the
+assembler has to say "provided", "not applicable" (with the reason) or "not yet wired" (with
+what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
+provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-| Hook | Effect on the server | Status |
+The four tables below are **generated** from the real assemblies. Don't edit them by hand.
+Slots that are not listed are provided.
+
+- Server: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host
+  and compares its two tables byte for byte. Regenerate from `packages/fushi_server` with
+  `FUSHI_UPDATE_PARITY_DOC=1 dart test test/host_assembly_parity_doc_test.dart`.
+- App: `fushi/test/sync/app_host_assembly_parity_doc_test.dart` builds an `AppModel` and reads
+  `syncServerController.hostSlots` and `appEngineHostBindings().slots`. Regenerate from `fushi`
+  with
+  `FUSHI_UPDATE_PARITY_DOC=1 flutter test test/sync/app_host_assembly_parity_doc_test.dart --no-pub`.
+  The tables are the desktop ones (on Android `platformSystemProxyReader` is provided). The
+  app's library service is built per start from the open database and isn't in the table; the
+  app provides every one of its optional dependencies (`AppModel`'s `libraryFactory`).
+
+### Server
+
+Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules`):
+
+<!-- BEGIN GENERATED: server-interconnect-host-slots -->
+| 槽位 | 状态 | 说明 |
 |---|---|---|
-| `srsRemoteStoreProvider`, `onClientWrite`, `onClientUpload` | Remote review, host-side SRS sync, AnkiConnect and mining into review | Wired (`server_srs.dart`, spec `docs/specs/2026-11-05-server-srs-design.md`). Off until the admin picks which synced profiles to serve. See "SRS follow-ups" below. |
-| `videoRemoteService`, `gameStreamService` | Remote playback and game streaming are off | Not applicable: both need a display or a running game. |
-| `LocalLibraryHostService.onlineMangaReader` | Online-manga chapters that weren't downloaded aren't served | Not applicable: the server has no online-source runtime. |
-| `sourceShareHost` | `/api/interconnect/source-share*` answers 404: paired devices don't receive the server's user-configured servers or plugins | Not wired: the server has no OPDS / AList / Kavita / Subsonic / media-server lists or plugin hosts to share (spec `docs/specs/2026-11-16-interconnect-source-share.md`). |
-| `pluginRelayHost` | `/api/interconnect/plugin-relay*` answers 404 and `pluginRelay` is not declared: devices without a plugin runtime (iOS) can't use plugins through the server | Not wired: the server has no music plugin manager (spec `docs/specs/2026-11-16-interconnect-source-share.md` §5). |
+| `library.pdfBooks` | 不适用 | 服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书 |
+| `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
+| `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
+| `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
+| `gameStreamService` | 不适用 | 游戏串流要 Windows 桌面 app 与正在跑的游戏 |
+| `videoRemoteService` | 不适用 | 遥控播放要有一块正在放视频的屏幕 |
+| `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
+| `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
+| `srsSync2Joined` | 不适用 | 服务端没有「首次 v2 同步确认」这一步：端点 404，客户端按「不报告」处理 |
+| `sourceShareHost` | 未接 | 服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：docs/specs/2026-11-16-interconnect-source-share.md |
+| `pluginRelayHost` | 未接 | 服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5 |
+| `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+<!-- END GENERATED: server-interconnect-host-slots -->
 
-The other hooks are wired on both sides: pairing, peer tokens, `hostId`, public URLs, P2P,
-graphic-subtitle export, `videoSubtitleBackfill`, `leaderboardLinkHost` (owner devices
-marked by an admin), `hostSelfUpdater` (`ServerSelfUpdater`:
-release bundles with `release.json` on Linux / Windows x64; dev builds answer `platform_unsupported`), OCR, jobs, downloads, subscriptions,
-assistant, lookup, history, mining, dictionary media/styles and prefs.
+Engine bindings (`EngineHostBindings`, installed once per isolate with `installEngine`; the
+ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn't set a path):
+
+<!-- BEGIN GENERATED: server-engine-host-bindings -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `videoMetadataProviderDisplayName` | 不适用 | 无头服务端不渲染来源 chip：用不翻译的品牌名 |
+| `evictImageCacheForFile` | 不适用 | 无头进程没有图片缓存 |
+| `releaseImageCacheBeforeDelete` | 不适用 | 无头进程没有图片缓存 |
+| `ffmpegPlatformBackend` | 不适用 | 服务端没有进程内 ffmpeg：走系统 CLI |
+| `ffmpegPathOverride` | 不适用 | 配置里没写 ffmpeg 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
+| `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
+| `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
+| `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
+| `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
+<!-- END GENERATED: server-engine-host-bindings -->
+
+### App
+
+Interconnect host (`app.*` rows are `AppHostServices`, the per-start service factories
+`AppModel` supplies; `library.pdfBooks` / `library.deps.*` are the library service layer, read
+from the same `LibraryHostDependencies` object `AppLibraryHost` hands to the library service, so
+they show up here without opening a database; the rest are engine slots the controller itself
+declares not applicable).
+`pluginRelayHost` is decided at each start from whether this device can run plugins right
+now, so it isn't an assembly-time gap and isn't listed:
+
+<!-- BEGIN GENERATED: app-interconnect-host-slots -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
+| `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
+| `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
+| `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+<!-- END GENERATED: app-interconnect-host-slots -->
+
+Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`):
+
+<!-- BEGIN GENERATED: app-engine-host-bindings -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `ffmpegPathOverride` | 不适用 | app 没有 ffmpeg 路径配置项：按 FUSHI_FFMPEG、随包与 PATH 解析 |
+| `ffprobePathOverride` | 不适用 | app 没有 ffprobe 路径配置项：按 FUSHI_FFMPEG、随包与 PATH 解析 |
+| `platformSystemProxyReader` | 不适用 | 桌面三平台引擎自己有原生读取；iOS 没有读取通道 |
+<!-- END GENERATED: app-engine-host-bindings -->
+
+### Shape of the assembly classes
+
+`library.deps.*` rows (and `library.pdfBooks`) are `LibraryHostDependencies`, the
+assembly-time dependencies of `LocalLibraryHostService` that a host may leave out; the service's
+module table lists exactly the same gaps (`local_library_host_assembly_guard_test.dart`). The library service is one module class per domain (dictionaries, books,
+PDF import, manga, local audio, audiobooks, videos, video metadata, sync state, profile
+transfer, live positions), each holding its own dependencies; a module whose dependency is
+missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
+`UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
+
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`,
+`FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
+`AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
+by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so
+`this.x` / `super.x` parameters and wrapped function types are seen): every constructor
+parameter is required, non-nullable and has no default; no factory constructors, public
+nullable fields, public setters or public writable fields. A class whose constructor takes a
+`HostSlot` must carry the marker. `host_assembly_shape_guard_test.dart` pins which classes are
+marked. "May be left out" is
+spelled `HostSlot<T>` and nothing else. The `.partial` entry points that fill unlisted slots
+with a marker live only in tests (`packages/fushi_engine/test/support/host_test_assembly.dart`,
+`fushi/test/support/app_host_test_assembly.dart`).
+
+The ring around the HTTP server (pairing persistence, credential source, P2P attach / detach,
+TLS identity, pre-bind cleanup) is `InterconnectHostRuntime` in the engine, shared by the app
+and the server; neither host keeps its own copy (`local_library_host_assembly_guard_test.dart`).
+When the app swaps its database (profile switch, backup restore) the server keeps running.
+Library generation is a first-class concept (`packages/fushi_engine/lib/sync/library_generation.dart`):
+`LibraryHostContext` exposes the connection identity, and every piece of state derived from the
+library that outlives a request (collections manifest body cache and its table subscriptions,
+paired-credential snapshot, export package cache, disc-share tokens, media stream grants, the
+token → device name cache) is built and retired by that identity, without waiting for a
+notification. `library_generation_inventory_test.dart` lists every such field on the assembly
+classes as connection-bound or library-independent. `databaseGenerationChanged()` now only
+tells the host to reload its paired-device list.
+
+Notes on hooks the server does provide:
+
+- `srsRemoteStoreProvider`, `onClientWrite`, `onClientUpload` (remote review, host-side SRS
+  sync, AnkiConnect and mining into review): wired in `server_srs.dart` (spec
+  `docs/specs/2026-11-05-server-srs-design.md`), off until the admin picks which synced
+  profiles to serve. See "SRS follow-ups" below.
+- `leaderboardLinkHost`: owner devices are marked by an admin.
+- `hostSelfUpdater` (`ServerSelfUpdater`): release bundles with `release.json` on Linux /
+  Windows x64; dev builds answer `platform_unsupported`.
 
 Host-side settings that the app keeps in `preferences` live in `fushi_server.yaml` on the
 server when nothing on the server can write that preference. Example: the Chinese
@@ -198,8 +313,8 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   (`video_scrape_host.dart`).
 - **Manga PDF**: not imported. Rasterizing needs the app's pdfium/pdfrx. Downloads with a
   PDF are blocked with `unsupportedOnThisHost`, and manga roots skip `.pdf`.
-- **PDF books over interconnect (receiving)**: the server does not wire
-  `importPdfBookFromFile` (PDF import needs pdfrx for the page count and cover), so it
+- **PDF books over interconnect (receiving)**: the server declares
+  `pdfBookImporter` not applicable (PDF import needs pdfrx for the page count and cover), so it
   advertises `liveLibrary.pdfBooks=false` and clients keep their PDF books local instead of
   pushing them; the client's sync report says so once per round ("the peer does not
   support this", not "update"). The server still lists and serves any PDF already in its library
