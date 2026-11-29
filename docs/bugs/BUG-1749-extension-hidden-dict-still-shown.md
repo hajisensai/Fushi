@@ -40,3 +40,5 @@
 
 1. `window.collapsedDictionaryNames`（折叠词典）同样没下发给扩展，扩展里「折叠」仍不生效。折叠是纯展示态，不适合在数据源剔除，需要另走 envelope 补下发。
 2. 隐藏判据四处都硬编码 `JapaneseLanguage.instance`（`app_model.dart` ×3、`dictionary_dialog_page.dart:1467`）。本仓无全局学习语言，这是既有隐患；本次保持语义不变，未扩大改动面。
+
+- **2026-11-29 架构重构（PR #4679）**：词典可见性的过滤收到 Dart 一处（`LookupDocument.withoutDictionaries`，本机新查询在引擎排除集里就执行），popup.js 的 `hiddenDictionaryNames` 过滤与宿主注入整套删除，上面点名的 JS 过滤测试随之删除；现由 `fushi/test/lookup/dictionary_visibility_single_filter_test.dart`（投影行为 + 「popup.js 三份都不认识隐藏名单、宿主不注入」结构守卫）与 `fushi/test/models/lookup_hidden_dictionary_entries_test.dart` 守。

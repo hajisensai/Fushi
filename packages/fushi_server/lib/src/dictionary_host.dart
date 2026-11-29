@@ -4,7 +4,7 @@
 ///
 /// 词典本身经互联推送进来（`/api/library/dictionaries`，[LocalLibraryHostService]
 /// 落 DB 元数据 + 资源目录），这里只负责「DB 里有哪些词典 → 引擎装哪些」与查询。
-/// 与 app 的 `AppModel._rebuildDictPathsCache` / `searchDictionary` /
+/// 与 app 的 `AppModel._rebuildDictPathsCache` / `lookup` /
 /// `_AppModelRemoteLookupService` 一一对应；差别只在数据来源（服务端没有
 /// DictionaryRepository 的内存缓存，直接读 DB）与没有 UI 侧的远端回落。
 library;
