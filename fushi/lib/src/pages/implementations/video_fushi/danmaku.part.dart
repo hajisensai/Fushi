@@ -50,7 +50,9 @@ extension _VideoDanmaku on _VideoFushiPageState {
       _currentVideoPath != null || _remoteDanmakuTarget != null;
 
   Future<void> _loadDanmakuForVideo(String? videoPath) async {
-    final int seq = ++_danmakuLoadSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
+    );
     if (mounted) {
       _rebuild(() => _applyDanmakuItems(const <VideoDanmakuItem>[]));
     }
@@ -79,7 +81,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
       final VideoDanmakuLoadResult local = await loadDanmakuSidecarFile(
         File(sidecarPath),
       );
-      if (seq != _danmakuLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (local.tooLarge) {
         debugPrint(
           '[VideoDanmaku] local sidecar too large: ${local.sourcePath}',
@@ -141,14 +143,14 @@ extension _VideoDanmaku on _VideoFushiPageState {
       } else {
         result = await matchByKey();
       }
-      if (seq != _danmakuLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (result.status == DandanplayFetchStatus.hit &&
           result.items.isNotEmpty) {
         final int? episodeId = result.match?.episodeId;
         if (episodeId != null) {
           await appModel.setVideoDanmakuEpisodeId(episodeUid, episodeId);
         }
-        if (seq != _danmakuLoadSeq || !mounted) return;
+        if (!seq.isCurrent || !mounted) return;
         _rebuild(() => _applyDanmakuItems(result.items));
         debugPrint(
           '[VideoDanmaku] loaded ${result.items.length} Dandanplay comments '
@@ -168,7 +170,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   }
 
   void _clearDanmakuForCurrentVideo() {
-    ++_danmakuLoadSeq;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.danmakuLoad);
     if (!mounted) {
       _applyDanmakuItems(const <VideoDanmakuItem>[]);
       return;
@@ -278,7 +280,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
       }
       if (!mounted) return;
       // 让任何在途的自动加载作废，避免覆盖用户手动选定的这一集。
-      ++_danmakuLoadSeq;
+      _episodeSlot.cancelTask(VideoEpisodeTaskKind.danmakuLoad);
       _rebuild(() => _applyDanmakuItems(result.items));
       _hideVideoSidePanel();
       // 该集有效但暂无弹幕：绑定照样生效（之后有人发就会出现），但要说清楚，

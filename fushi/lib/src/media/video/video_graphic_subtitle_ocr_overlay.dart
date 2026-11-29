@@ -24,24 +24,6 @@ import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 /// 识别触发的防抖：逐帧步进 / 连续 seek 时只识别停下来的那一帧。
 const Duration kGraphicSubtitleOcrSettleDelay = Duration(milliseconds: 250);
 
-/// 同一帧截帧失败（mpv `screenshot-raw` 无结果）后的重截退避。
-///
-/// 暂停态 seek / 跳句 / 逐帧步进后，mpv 先清掉当前帧，新帧解码显示前截帧必然失败；
-/// 网络流缓冲、4K / HEVC 长 GOP 时新帧会晚于 [kGraphicSubtitleOcrSettleDelay] 才出来。
-/// 帧键（位置 + 字幕轨）此时已经不变，不重截这一帧就再也不会识别（BUG-3561）。
-///
-/// 这是对外部时序的兼容层。绝对 seek 的「新帧已显示」现在有可靠事件
-/// （`VideoPlayerController.seekSettled`，libmpv 的 `playback-restart`），但逐帧步进、
-/// 换字幕轨、相对 seek 之后的那一帧没有归属到某条 seek 上的事件，仍拿不到信号。影响
-/// 范围只有暂停 OCR 截帧；帧一变（播放 / seek / 换轨）在途重截即作废。清理条件：这几条
-/// 路径也有「新帧已显示」事件后，改成挂在事件上重截。
-const List<Duration> kGraphicSubtitleOcrCaptureRetryDelays = <Duration>[
-  Duration(milliseconds: 250),
-  Duration(milliseconds: 500),
-  Duration(seconds: 1),
-  Duration(seconds: 2),
-];
-
 /// 识别完成后的状态标记（「已识别 · 点字查词」/「这一帧没有字」）停留多久后淡出。
 ///
 /// 反馈 YtbinN_pBG / -6dAnq8S6f：「已识别」以前在暂停期间常驻、一直压在画面上；
@@ -243,8 +225,19 @@ class _VideoGraphicSubtitleOcrOverlayState
   /// 手动豁免的那一帧；帧键一变就清空。
   _FrameKey? _manualKey;
 
-  /// 当前帧有一次识别在途（截帧 / 识别 / 退避重截）。
+  /// 当前帧有一次识别在途（截帧 / 识别 / 等新帧显示后重截）。
   bool _inFlight = false;
+
+  /// 当前帧截帧没拿到图，在等后端把新帧显示出来（[VideoPlayerController.framePresented]）
+  /// 再截。暂停态 seek / 跳句 / 逐帧后退之后 mpv 先清掉当前帧，新帧解码显示前截帧必然
+  /// 失败；帧键（位置 + 字幕轨）此时已经不变，不重截这一帧就再也不会识别（BUG-3561）。
+  /// 帧一变由 [_reset] 清掉。
+  bool _awaitingFrame = false;
+
+  /// 后端已经回报过这一帧显示出来了、截帧仍然没图：真失败，记过一次就不再记。
+  bool _captureFailureReported = false;
+
+  StreamSubscription<void>? _framePresentedSub;
 
   /// 当前帧的识别是不是手动豁免出来的（决定「没有字」与不可用提示照报）。
   bool get _manualFrame => _manualKey != null && _manualKey == _key;
@@ -260,6 +253,9 @@ class _VideoGraphicSubtitleOcrOverlayState
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
+    _framePresentedSub = widget.controller.framePresented.listen(
+      _onFramePresented,
+    );
     // 首帧 build 之前：直接赋值，不走 setState。
     _offerEnable = _enableHintWanted();
     _onControllerChanged();
@@ -271,6 +267,10 @@ class _VideoGraphicSubtitleOcrOverlayState
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
+      unawaited(_framePresentedSub?.cancel());
+      _framePresentedSub = widget.controller.framePresented.listen(
+        _onFramePresented,
+      );
       _reset();
       _key = null;
       _manualKey = null;
@@ -318,6 +318,7 @@ class _VideoGraphicSubtitleOcrOverlayState
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    unawaited(_framePresentedSub?.cancel());
     _settle?.cancel();
     _statusFade?.cancel();
     _generation++;
@@ -406,6 +407,8 @@ class _VideoGraphicSubtitleOcrOverlayState
     _settle = null;
     _generation++;
     _inFlight = false;
+    _awaitingFrame = false;
+    _captureFailureReported = false;
     _setStatus(GraphicSubtitlePauseOcrStatus.idle);
     if (_frame != null && mounted) setState(() => _frame = null);
     _frame = null;
@@ -430,22 +433,22 @@ class _VideoGraphicSubtitleOcrOverlayState
     }
   }
 
-  /// [attempt]：这一帧第几次重截（0 = 首次），见 [kGraphicSubtitleOcrCaptureRetryDelays]。
-  Future<void> _recognize({int attempt = 0}) async {
+  /// [afterFramePresented]：这次是后端回报「新帧已显示」之后的重截（[_onFramePresented]）。
+  Future<void> _recognize({bool afterFramePresented = false}) async {
     final int generation = _generation;
     bool stale() => !mounted || generation != _generation;
     final bool graphic = widget.controller.isPlayerRenderedSubtitleActive;
     final bool manual = _manualFrame;
     _settle = null;
     _inFlight = true;
-    bool retrying = false;
+    _awaitingFrame = false;
     try {
       final OcrRgbaImage? captured =
           await (widget.captureFrame ??
               widget.controller.captureFrameWithSubtitles)();
       if (stale()) return;
       if (captured == null) {
-        retrying = _retryCapture(attempt);
+        _awaitFrame(afterFramePresented: afterFramePresented);
         return;
       }
       _statusGraphic = graphic;
@@ -473,29 +476,30 @@ class _VideoGraphicSubtitleOcrOverlayState
       if (!stale()) _setStatus(GraphicSubtitlePauseOcrStatus.idle);
       if (mounted) widget.onError?.call(error, stack);
     } finally {
-      if (!stale() && !retrying) _inFlight = false;
+      if (!stale() && !_awaitingFrame) _inFlight = false;
     }
   }
 
-  /// 这一帧截帧没拿到图：按退避重截；重截机会用完就记一条错误（截帧失败本身不抛异常，
-  /// 不记就没有任何证据）。重截挂在 [_settle] 上，帧一变由 [_reset] 一起取消。
-  /// 返回是否排了重截。
-  bool _retryCapture(int attempt) {
-    if (attempt < kGraphicSubtitleOcrCaptureRetryDelays.length) {
-      _settle = Timer(
-        kGraphicSubtitleOcrCaptureRetryDelays[attempt],
-        () => _recognize(attempt: attempt + 1),
-      );
-      return true;
-    }
+  /// 这一帧截帧没拿到图：等后端把新帧显示出来再截（[_onFramePresented]），不按时间去试。
+  /// [afterFramePresented] 为真 = 后端已经说显示了、截帧还是没图：记一条错误（截帧失败
+  /// 本身不抛异常，不记就没有任何证据），仍继续等下一次显示。
+  void _awaitFrame({required bool afterFramePresented}) {
+    _awaitingFrame = true;
+    if (!afterFramePresented || _captureFailureReported) return;
+    _captureFailureReported = true;
     widget.onError?.call(
       StateError(
-        'pause OCR frame capture returned no image after '
-        '${attempt + 1} attempts',
+        'pause OCR frame capture returned no image after the frame '
+        'was presented',
       ),
       StackTrace.current,
     );
-    return false;
+  }
+
+  /// 后端在新位置把帧显示出来了：在等它的那一帧现在可以截。
+  void _onFramePresented(void _) {
+    if (!_awaitingFrame || _key == null) return;
+    unawaited(_recognize(afterFramePresented: true));
   }
 
   Future<GraphicSubtitleOcrFrame?> _recognizeFrame(

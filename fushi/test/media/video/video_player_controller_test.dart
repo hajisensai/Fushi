@@ -6,6 +6,7 @@ import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
@@ -17,28 +18,12 @@ AudioCue _cue(int i, int s, int e) => AudioCue()
   ..endMs = e
   ..audioFileIndex = 0;
 
-/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。
-void _landSeek(VideoPlayerController c, {int? positionMs}) {
-  final SeekRequest request = c.debugSeekTracker.inFlight!;
-  c.debugSeekTracker.onLanded(
-    targetMs: request.targetMs,
-    positionMs: positionMs ?? request.targetMs,
-    // 落地这一刻播放器还吐着的位置（真实路径由控制器在收到后端事件时填）。
-    rawPositionMs: c.positionMs,
-  );
-}
-
-/// 扮演播放后端：在途的那次 seek 没发生（命令被拒 / 媒体被换掉）。
-void _failSeek(VideoPlayerController c) {
-  c.debugSeekTracker.onFailed(targetMs: c.debugSeekTracker.inFlight!.targetMs);
-}
-
 void main() {
   group('VideoPlayerController cue sync', () {
     test(
       'selects cue by position; gap clears subtitle; notifies on change',
       () {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         c.setCues([_cue(0, 0, 1000), _cue(1, 2000, 3000)]);
 
@@ -69,7 +54,7 @@ void main() {
     // 其时间窗结束后（句间静音 gap / 末句之后）必须消失，不能保留上一句。
     test('BUG-074: subtitle clears in gap and after last cue; no redundant '
         'notify while gap is sustained', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000), _cue(1, 2000, 3000)]);
 
@@ -104,7 +89,7 @@ void main() {
     test(
       'BUG-074: position before first cue shows no subtitle (no notify)',
       () {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         c.setCues([_cue(0, 1000, 2000)]);
         int notifications = 0;
@@ -117,7 +102,7 @@ void main() {
     );
 
     test('delayMs offsets cue lookup', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setDelayMs(600);
@@ -130,7 +115,7 @@ void main() {
   // 非 null = 主副各自求活动集，互不影响。
   group('VideoPlayerController secondary delay (TODO-2837)', () {
     test('未单独设置（null）：副字幕跟随主轨 delay（历史行为不变）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setSecondaryCues([_cue(10, 0, 1000)]);
@@ -144,7 +129,7 @@ void main() {
     });
 
     test('独立设置后主副各自求活动集（轴不同源各调各的）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setSecondaryCues([_cue(10, 2000, 3000)]);
@@ -158,7 +143,7 @@ void main() {
     });
 
     test('显式 0 独立于主轨（改主轨不再牵动副轨）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setSecondaryCues([_cue(10, 0, 1000)]);
@@ -172,7 +157,7 @@ void main() {
     });
 
     test('传 null 重置为跟随主轨', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setSecondaryCues([_cue(10, 0, 1000)]);
@@ -186,7 +171,7 @@ void main() {
     });
 
     test('setSecondaryDelayMs 立即按当前位置重算（BUG-373 同理，不等 tick）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setSecondaryCues([_cue(10, 2000, 3000)]);
       c.debugSetPositionForTesting(500);
@@ -196,7 +181,7 @@ void main() {
     });
 
     test('clamp 到 ±600000（与主轨同界）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setSecondaryDelayMs(900000);
       expect(c.secondaryDelayMs, 600000);
@@ -205,7 +190,7 @@ void main() {
     });
 
     test('delayMsForCue / miningDelayMs 按流分轴（制卡逆变换真相源）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final AudioCue main0 = _cue(0, 0, 1000);
       final AudioCue sec0 = _cue(10, 0, 1000);
@@ -228,7 +213,7 @@ void main() {
     });
 
     test('effectivePositionMsForCue 按 cue 所属流取轴（overlay ASS 动画用）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000)]);
       c.setSecondaryCues([_cue(10, 0, 1000)]);
@@ -242,7 +227,7 @@ void main() {
 
   group('VideoPlayerController completed stream auto-advance hook', () {
     test('completed=false is ignored; completed=true fires once per load', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       int completed = 0;
       c.setOnCompleted(() => completed++);
@@ -260,7 +245,7 @@ void main() {
     });
 
     test('a new load rearms completed=true', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       int completed = 0;
       c.setOnCompleted(() => completed++);
@@ -279,7 +264,7 @@ void main() {
     test(
       'replacing the completed stream cancels the previous subscription',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         final StreamController<bool> first = StreamController<bool>();
         final StreamController<bool> second = StreamController<bool>();
@@ -307,7 +292,7 @@ void main() {
     test(
       'dispose cancels completed subscription and clears callback',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         final StreamController<bool> stream = StreamController<bool>();
         addTearDown(stream.close);
         int completed = 0;
@@ -460,7 +445,7 @@ void main() {
 
   group('VideoPlayerController settings getters (no player)', () {
     test('delayMs getter reflects setDelayMs and clamps to ±600000', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       expect(c.delayMs, 0);
       c.setDelayMs(250);
@@ -474,7 +459,7 @@ void main() {
     });
 
     test('speed getter falls back to last setSpeed when no player', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       expect(c.speed, 1.0);
       await c.setSpeed(1.5);
@@ -485,7 +470,7 @@ void main() {
     test(
       'mute toggles without constructing a player and preserves volume',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
 
         await c.setVolume(42);
@@ -506,7 +491,7 @@ void main() {
     );
 
     test('adjustVolume accumulates from effective output and clamps', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       await c.setVolume(50);
@@ -528,7 +513,7 @@ void main() {
 
     // W-qZRr3lwK：音量上限跟 mpv 配置走；调低上限时音量目标与静音前音量一起收回。
     test('volume clamps follow the configured volume limit', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       expect(c.maxVolume, 100);
@@ -557,7 +542,7 @@ void main() {
     test(
       'toggleMute restores the exact pre-mute volume (TODO-433 bug2)',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
 
         await c.setVolume(73);
@@ -572,7 +557,7 @@ void main() {
 
     test('adjusting volume while muted does not corrupt the pre-mute volume '
         '(TODO-433 bug1)', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       await c.setVolume(80);
@@ -599,7 +584,7 @@ void main() {
 
     test('setVolume during mute does not change the pre-mute restore value '
         '(TODO-433 bug1)', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       await c.setVolume(55);
@@ -621,7 +606,7 @@ void main() {
     });
 
     test('frameStep is a safe no-op before load', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       await c.frameStep(forward: true);
@@ -629,7 +614,7 @@ void main() {
     });
 
     test('positionMs is null before load', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       expect(c.positionMs, isNull);
     });
@@ -637,7 +622,7 @@ void main() {
 
   group('VideoPlayerController flushPosition', () {
     test('is a no-op (no write) before load — no player, no bookUid', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
@@ -650,7 +635,7 @@ void main() {
     });
 
     test('dispose does not write a position before load', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.dispose();
@@ -668,12 +653,16 @@ void main() {
   // 目标」去猜，也没有拍数上限（架构重构 H4）。
   group('VideoPlayerController BUG-179 恢复守护', () {
     test('TODO-250: synthetic 初始位置只同步 cue，不写入也不清恢复守护', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.setCues(<AudioCue>[_cue(0, 49000, 51000)]);
-      c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 50000);
+      c.debugPrimeRestoreGuardForTesting(
+        bookUid: 'v1',
+        restoreTargetMs: 50000,
+        backend: seekBackendOf(c),
+      );
 
       c.debugSyncInitialCueForPosition(50000);
 
@@ -695,12 +684,16 @@ void main() {
     });
 
     test('恢复在途：过渡期小值不写，字幕按恢复目标算；落地后才写入', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.setCues(<AudioCue>[_cue(0, 49000, 51000)]);
-      c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 50000);
+      c.debugPrimeRestoreGuardForTesting(
+        bookUid: 'v1',
+        restoreTargetMs: 50000,
+        backend: seekBackendOf(c),
+      );
 
       // 位置哪怕读到了目标附近也不作数：落地与否只听后端的事件。
       for (final int ms in <int>[0, 1000, 49000, 50000]) {
@@ -710,7 +703,7 @@ void main() {
       expect(c.debugRestoreGuardActive, isTrue);
       expect(c.currentCueIndex, 0, reason: '在途期间字幕按恢复目标算，不按过渡期小值');
 
-      _landSeek(c, positionMs: 49800);
+      landSeek(c, positionMs: 49800);
       expect(c.debugRestoreGuardActive, isFalse);
 
       c.debugUpdateCueForPosition(49800);
@@ -719,7 +712,7 @@ void main() {
     });
 
     test('恢复的 seek 没发生（被拒 / 媒体被换掉）：立刻放手，这一程的进度照常记住', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
@@ -727,11 +720,12 @@ void main() {
       c.debugPrimeRestoreGuardForTesting(
         bookUid: 'v1',
         restoreTargetMs: 600000,
+        backend: seekBackendOf(c),
       );
       c.debugUpdateCueForPosition(1000);
       expect(writes, isEmpty);
 
-      _failSeek(c);
+      failSeek(c);
       expect(c.debugRestoreGuardActive, isFalse);
 
       c.debugUpdateCueForPosition(2000);
@@ -739,13 +733,14 @@ void main() {
     });
 
     test('没有拍数上限：后端没回报之前，等多久都不写', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.debugPrimeRestoreGuardForTesting(
         bookUid: 'v1',
         restoreTargetMs: 600000,
+        backend: seekBackendOf(c),
       );
       // 远端流起播前缓冲了一分多钟（旧实现 80 拍 = 10 秒后放弃守护，把 0 写了进去）。
       for (int i = 0; i < 600; i++) {
@@ -759,7 +754,7 @@ void main() {
   group('VideoPlayerController audio track mapping', () {
     test('currentAudioStreamIndex is null before load (no player)', () {
       // 未 load 时无 libmpv player：制卡裁音频走 ffmpeg 默认音轨（不加 -map）。
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       expect(c.currentAudioStreamIndex, isNull);
       // audioTracks 同样为空（与 -map 决策一致）。
@@ -769,7 +764,7 @@ void main() {
 
   group('着色器对比旁路（B：效果预览/对比）', () {
     test('toggle 旁路翻转、保留启用集，改启用集复位旁路', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
 
       // 无 player 时 applyShaders/setShaderBypass 只记状态、不抛。
@@ -1065,7 +1060,7 @@ void main() {
     });
 
     test('回归：先进句到 cue0、再 update 到 gap 清成 -1，next 不应回 0', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(cues);
       c.debugUpdateCueForPosition(500); // 定位 cue0
@@ -1128,7 +1123,7 @@ void main() {
       );
 
       test('真实控制器：tick 滞后（currentCueIndex=0）下 next/prev 仍按 position 决策', () {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         c.setCues(adjacent);
         // 先把 tick 同步到 cue0（模拟刚播 cue0 时 tick 写入 currentCueIndex=0）。
@@ -1540,7 +1535,7 @@ void main() {
     });
 
     test('回归：tick 把 OP position 同步成 currentCueIndex=-1 后，下一句仍前进到首句', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(opCues);
       c.debugUpdateCueForPosition(10000); // OP 内：早于首句 38456 → -1
@@ -1562,7 +1557,7 @@ void main() {
     test(
       'skipToNextCueOrSeekForward：空 cue 列表不抛、安全 no-op（无 player 时）',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         // 无字幕 + 无 player：empty 分支走 seekRelative，positionMs==null → no-op 安全。
         await c.skipToNextCueOrSeekForward(seekSeconds: 5);
@@ -1578,7 +1573,7 @@ void main() {
     test(
       'skipToNextCueOrSeekForward：有 cue 时走 cue 决策（无 player 时安全 no-op）',
       () async {
-        final c = VideoPlayerController();
+        final c = trackedVideoController();
         addTearDown(c.dispose);
         c.setCues(opCues);
         c.debugUpdateCueForPosition(10000);
@@ -1650,7 +1645,7 @@ void main() {
     });
 
     test('skipToPrevCueOrSeekBack：空 cue 列表不抛、安全 no-op（无 player 时）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 无字幕 + 无 player：empty 分支走 seekRelative，positionMs==null → no-op 安全。
       await c.skipToPrevCueOrSeekBack(seekSeconds: 5);
@@ -1659,7 +1654,7 @@ void main() {
     });
 
     test('skipToPrevCueOrSeekBack：有 cue 时跳上一句（无 player 时安全 no-op）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(transitionCues);
       c.debugUpdateCueForPosition(70000); // 转场 gap → -1
@@ -1676,7 +1671,7 @@ void main() {
 
   group('BUG-301 图形字幕调轴 → libmpv sub-delay 分流', () {
     test('文本模式（默认 / setCues 非空）：sub-delay 恒 0，不随 setDelayMs 变', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 默认即文本/无字幕模式：图形标志 false。
       expect(c.debugGraphicSubtitleActive, isFalse);
@@ -1693,7 +1688,7 @@ void main() {
     });
 
     test('图形模式：sub-delay = _delayMs / 1000（同向，不翻符号）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 模拟 selectEmbeddedGraphicTrack 成功（宿主无 libmpv，真选轨返 false）。
       c.debugSetGraphicSubtitleActiveForTesting(true);
@@ -1717,7 +1712,7 @@ void main() {
     });
 
     test('图形 → 文本切换：setCues(非空) 复位图形标志 → sub-delay 回 0', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetGraphicSubtitleActiveForTesting(true);
       c.setDelayMs(1500);
@@ -1729,7 +1724,7 @@ void main() {
     });
 
     test('图形 → 关字幕：selectSubtitleTrack(no()) 复位图形标志 → sub-delay 回 0', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetGraphicSubtitleActiveForTesting(true);
       c.setDelayMs(1000);
@@ -1741,7 +1736,7 @@ void main() {
     });
 
     test('setCues(空) 不复位图形标志（图形轨场景：先清空 cue 再选轨）', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetGraphicSubtitleActiveForTesting(true);
       // selectEmbeddedGraphicTrack 内部先 setCues(空) 再选轨置 true；空 cue 不应误复位。
@@ -1959,7 +1954,7 @@ void main() {
     // → tick 用该落点 updateCueForPosition → 断言高亮 = N，不是 N-1。
     // 撤掉 _syncCueForPosition 里的 snap 接入（idx = _applySeekTargetSnap(...)）即转红。
     test('点第 N 行 skipToCue 后，preRoll 落点处高亮目标句 N（非上一句 N-1）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 密集对话：句间隔 < preRoll，落点会粘进上一句区间 → 旧实现高亮 N-1。
       c.setCues([_cue(0, 0, 1900), _cue(1, 2000, 3000), _cue(2, 3100, 4000)]);
@@ -1968,7 +1963,7 @@ void main() {
       await c.skipToCue(c.cues[1]);
 
       // tick 喂 preRoll 落点 = 2000-180 = 1820（落在 cue0 区间 [0,1900]，旧实现判 0）。
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(1820);
       expect(c.currentCueIndex, 1, reason: 'preRoll 引导窗口内应 snap 回点击的目标句');
       expect(c.currentCue!.text, 'line1');
@@ -1983,7 +1978,7 @@ void main() {
     });
 
     test('skipToCue 后用户主动 seekRelative 拉到别处：快照作废，按真实位置推导（不误 snap）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000), _cue(1, 5000, 6000)]);
       await c.skipToCue(c.cues[1]); // 目标=1，窗口 [4820,5000)，置在途 seek 宽限
@@ -2006,7 +2001,7 @@ void main() {
     // 撤掉宽限保护（_applySeekTargetSnap 里的 _seekSnapGraceTicksLeft 分支）此测试转红：
     // stale tick 清了快照 → 落点 tick 反推 cue0（N-1）。
     test('在途 seek 的 stale tick（旧远位置）先到：不清快照，真落点仍高亮目标句 N', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 密集对话：句间隔 < preRoll，落点会粘进上一句区间 → 无快照时高亮 N-1。
       c.setCues([_cue(0, 0, 1900), _cue(1, 2000, 3000), _cue(2, 3100, 4000)]);
@@ -2026,7 +2021,7 @@ void main() {
 
       // ② 真落点 tick：seek 落地，position 进入引导窗口 1820（落 cue0 区间 [0,1900]）。
       //    快照仍在 → snap 回目标句 1，而不是按真实位置反推的 cue0（N-1）。
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(1820);
       expect(
         c.currentCueIndex,
@@ -2045,7 +2040,7 @@ void main() {
     // 在途 seek 没发生（libmpv 拒绝 / 媒体被换掉）：后端报失败，立刻放弃保护、退回纯位置
     // 推导，绝不把高亮永久钉在旧目标上。没报之前不数拍——等多久都算在途。
     test('在途 seek：没回报之前一直保持目标；后端报失败后退回纯位置推导', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000), _cue(1, 5000, 6000)]);
       await c.skipToCue(c.cues[1]); // 目标=1，窗口 [4820,5000)
@@ -2057,7 +2052,7 @@ void main() {
       expect(c.debugSeekTargetCueIndex, 1, reason: 'seek 还在途（缓冲中）：不数拍');
       expect(c.currentCueIndex, 1);
 
-      _failSeek(c);
+      failSeek(c);
       c.debugUpdateCueForPosition(500);
       expect(c.debugSeekTargetCueIndex, isNull, reason: 'seek 没发生：放弃保护、清快照');
       expect(c.currentCueIndex, 0, reason: '退回纯位置推导，高亮真实位置 cue0');
@@ -2068,7 +2063,7 @@ void main() {
     // 原句；再按「下一句」锚点已丢、按旧位置又算出同一个目标 → 「这句跳不动、狂点才过去」。
     // 现在在途与否只听后端的落地事件，不数拍。
     test('暂停态 seek 回报迟迟不到：快照不过期，连按下一句逐句前进', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([
         _cue(0, 0, 3000),
@@ -2108,7 +2103,7 @@ void main() {
 
       // 这次 seek 没发生（真失败）：后端报失败，退回真实位置。
       c.debugSetIsPlayingForTesting(true);
-      _failSeek(c);
+      failSeek(c);
       c.debugUpdateCueForPosition(1000);
       expect(c.debugSeekTargetCueIndex, isNull, reason: 'seek 失败即放手');
       expect(c.currentCueIndex, 0);
@@ -2121,7 +2116,7 @@ void main() {
     // 高亮被钉在旧目标行 N 约 2 秒。修复：seekMs 开头统一清「主动跳转目标」快照。
     // 撤掉 seekMs 里的 _clearSeekTargetSnap() 此测试转红：tick 喂 M 时仍被误 snap 回 N。
     test('skipToCue 宽限未耗尽时经 seekMs 跳更早句：快照被清，高亮真实位置 M（不误 snap 回 N）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 句间隔 > preRoll，让各句区间清晰；M=300 落 cue0、目标 N=2 起点 5000。
       c.setCues([_cue(0, 0, 1000), _cue(1, 3000, 4000), _cue(2, 5000, 6000)]);
@@ -2157,7 +2152,7 @@ void main() {
     // seekMs 是统一清除点，若 skipToCue 仍「先置快照再 seekMs」会被自清成 off-by-one。
     // 撤掉顺序调整（把置快照搬回 seekMs 之前）此测试转红：skipToCue 后快照为 null。
     test('skipToCue 顺序保证：seekMs 在前置快照在后，自身快照不被统一清除点自清', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1900), _cue(1, 2000, 3000), _cue(2, 3100, 4000)]);
 
@@ -2186,7 +2181,7 @@ void main() {
     // 撤掉「越句尾在途也消耗宽限」保护（把 if(eff>targetEndMs) 提前清快照搬回宽限分支之前）
     // 此测试转红：在途越句尾瞬态 → 高亮多跳到下一句。
     test('BUG-378：skipToCue 在途瞬态越过短目标句尾 → 不多跳，snap 回目标句 N（非 N+1）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       // 短目标句 cue1=[1050,1100]（50ms），下一句 cue2=[1120,2000]。
       c.setCues([_cue(0, 0, 1000), _cue(1, 1050, 1100), _cue(2, 1120, 2000)]);
@@ -2204,7 +2199,7 @@ void main() {
 
       // ② seek 真落到目标句内 1080（preRoll 落点经关键帧吸附进 cue1 区间）：高亮目标句 1，
       //    在途记录收场。
-      _landSeek(c, positionMs: 1080);
+      landSeek(c, positionMs: 1080);
       c.debugUpdateCueForPosition(1080);
       expect(c.currentCueIndex, 1);
       expect(c.currentCue!.text, 'line1');
@@ -2219,7 +2214,7 @@ void main() {
     // 采用 findCueIndex 命中的旧句 → 高亮停在旧句（点了没反应 / 跳错）。在途宽限保护下应
     // snap 回点击的靠前目标句，撑到 seek 落地。
     test('BUG-378：点靠前句时 stale tick（旧远位置在目标句之后）→ snap 回目标句，不停旧句', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 0, 1000), _cue(1, 3000, 4000), _cue(2, 6000, 7000)]);
 
@@ -2246,7 +2241,7 @@ void main() {
   // `_explicitSeekInFlight`：seekMs 发 seek 即按目标位置权威同步字幕 + 抑制在途旧 position。
   group('普通 seek 在途：跳到 gap 旧字幕立即消失、不被滞后旧 position 拉回', () {
     test('暂停态 ±秒跳到 gap：字幕立即消失且多拍旧 position 不把它拉回', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
 
@@ -2272,7 +2267,7 @@ void main() {
     });
 
     test('播放态在途保持目标、落地后放行真实位置（不把字幕钉在跳转 gap）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -2288,7 +2283,7 @@ void main() {
       expect(c.currentCue, isNull, reason: '播放在途：旧 position 不得把 cue0 拉回');
 
       // 落地 → 在途记录收场、放行真实位置。
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(4800);
       expect(c.currentCue, isNull);
 
@@ -2299,7 +2294,7 @@ void main() {
     });
 
     test('暂停态跳进某句：立即显示目的地句，旧 position 不显示旧句', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -2323,7 +2318,7 @@ void main() {
   // 后旧字幕不消失」（尤其暂停）。
   group('notifyExternalSeek（进度条落点）：拖到 gap 旧字幕立即消失、不被滞后旧 position 拉回', () {
     test('暂停态进度条拖到 gap：字幕立即消失且多拍旧 position 不把它拉回', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
 
@@ -2346,7 +2341,7 @@ void main() {
     });
 
     test('进度条拖进某句：立即显示目的地句，落地后放行真实位置', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues([_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -2363,7 +2358,7 @@ void main() {
       expect(c.currentCueIndex, 1);
 
       // 落地 → 放行；自然播放越过 cue1 进 gap 正常清空（不钉死）。
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(5500);
       expect(c.currentCueIndex, 1);
       c.debugUpdateCueForPosition(6500);
@@ -2375,7 +2370,7 @@ void main() {
   // 降档拿它重开流，用户刚滑到的位置就被抹掉。
   group('resumePositionMs：seek 未落地时取目标，不取滞后旧位置（BUG-2731）', () {
     test('往回 seek：旧位置恒大于目标也不误判落地，超过字幕 2 秒宽限仍取目标', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetPositionForTesting(718760);
@@ -2390,14 +2385,14 @@ void main() {
         expect(c.resumePositionMs, 705000, reason: '第 $i 拍：seek 还没落地');
       }
 
-      _landSeek(c, positionMs: 705120);
+      landSeek(c, positionMs: 705120);
       c.debugSetPositionForTesting(705120);
       c.debugUpdateCueForPosition(705120);
       expect(c.resumePositionMs, 705120, reason: '落地后回到真实位置');
     });
 
     test('seekMs 同样登记在途目标与计数', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(10000);
       final int generation = c.seekGeneration;
@@ -2410,7 +2405,7 @@ void main() {
     // BUG-2731 后续：录屏里「HUD 一直 ±0:00、只能反复小幅滑动」的形态——第一次 seek
     // 还在缓冲时再 seek，第二次若按滞后旧位置算，第一次的位移就丢了。
     test('连续两次 seekRelative：第一次未落地时位移累加，不互相抹掉', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetIsBufferingForTesting(true);
@@ -2427,20 +2422,20 @@ void main() {
     });
 
     test('seek 没发生（不可 seek 的流 / 命令被拒）：后端报失败，在途目标立刻清掉', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetPositionForTesting(300000);
       c.notifyExternalSeek(600000);
       expect(c.resumePositionMs, 600000);
 
-      _failSeek(c);
+      failSeek(c);
       expect(c.seekInFlight, isFalse);
       expect(c.resumePositionMs, 300000, reason: '换档应按真实播放位置重开');
     });
 
     test('落地与否只听后端：旧内容照常推进多久都不算收场', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetIsBufferingForTesting(false);
@@ -2457,27 +2452,29 @@ void main() {
       c.debugUpdateCueForPosition(pos);
       expect(c.resumePositionMs, 600000, reason: 'seek 还在途，目标必须保留');
 
-      _landSeek(c);
+      landSeek(c);
       expect(c.seekInFlight, isFalse);
     });
 
     test('更早一次 seek 的落地回报不替新目标背书', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
+      final SeekRequest first = c.debugSeekInFlight!;
       c.notifyExternalSeek(700000);
-      // 第一次 seek 的落地事件迟到：目标对不上在途记录，忽略。
-      c.debugSeekTracker.onLanded(targetMs: 600000, positionMs: 600000);
+      final SeekRequest second = c.debugSeekInFlight!;
+      // 第一次 seek 的收场事件迟到：不是在途的那条请求，忽略。
+      seekBackendOf(c).land(first, positionMs: 600000);
       expect(c.resumePositionMs, 700000);
-      c.debugSeekTracker.onFailed(targetMs: 600000);
+      seekBackendOf(c).fail(first);
       expect(c.resumePositionMs, 700000);
 
-      c.debugSeekTracker.onLanded(targetMs: 700000, positionMs: 700010);
+      seekBackendOf(c).land(second, positionMs: 700010);
       expect(c.seekInFlight, isFalse);
     });
 
     test('seek 下发时抛错（播放器已销毁）：在途目标作废', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
       c.noteExternalSeekDispatched(
@@ -2488,7 +2485,7 @@ void main() {
     });
 
     test('下发抛错迟到时目标已被新 seek 覆盖：不动新目标', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
       final Completer<void> first = Completer<void>();
@@ -2500,18 +2497,18 @@ void main() {
     });
 
     test('seekMs：命令交出去之后仍算在途，直到后端回报', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(10000);
       await c.seekMs(40000);
       expect(c.resumePositionMs, 40000);
-      expect(c.debugSeekTracker.inFlight!.kind, SeekKind.plain);
-      _landSeek(c);
+      expect(c.debugSeekInFlight!.kind, SeekKind.plain);
+      landSeek(c);
       expect(c.resumePositionMs, 10000, reason: '测试位置没动；落地后读真实位置');
     });
 
     test('相对 seek 基准快照：captureRelativeSeekBaseMs 记下的值供 HUD 读', () {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(100000);
       expect(c.lastRelativeSeekBaseMs, isNull);
@@ -2533,7 +2530,7 @@ void main() {
   // 「门永远关着」也能让用例全绿。
   group('VideoPlayerController BUG-2441 媒体未打开时禁止位置写入', () {
     test('未打开：tick 读到的 0 不写库', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
@@ -2546,7 +2543,7 @@ void main() {
     });
 
     test('未打开：非零位置同样不写（判据是媒体状态，不是位置大小）', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
@@ -2558,7 +2555,7 @@ void main() {
     });
 
     test('未打开：退出时的 flushPosition 不写', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
@@ -2571,7 +2568,7 @@ void main() {
     });
 
     test('未打开：dispose 的强制写也不写', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       c.debugPrimeUnopenedMediaForTesting(bookUid: 'v1');
@@ -2583,16 +2580,20 @@ void main() {
     });
 
     test('对照：媒体已打开时，同样的写入点照常落库', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
       // 这个钩子摆的是「load 成功、恢复守护中」——媒体在那个时点已经打开。
-      c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 1000);
+      c.debugPrimeRestoreGuardForTesting(
+        bookUid: 'v1',
+        restoreTargetMs: 1000,
+        backend: seekBackendOf(c),
+      );
 
       expect(c.mediaOpened, isTrue);
 
-      _landSeek(c); // 恢复落地 → 守护解除 → 放行写入。
+      landSeek(c); // 恢复落地 → 守护解除 → 放行写入。
       c.debugUpdateCueForPosition(1000);
 
       expect(writes, <int>[1000], reason: '媒体打开后必须照常记录进度，否则这道门就把正常功能一起关掉了');
@@ -2732,12 +2733,16 @@ void main() {
     });
 
     test('对照：媒体已打开时，flushPosition 照常落库', () async {
-      final c = VideoPlayerController();
+      final c = trackedVideoController();
       addTearDown(c.dispose);
       final List<int> writes = <int>[];
       c.onPositionWrite = (String uid, int ms) async => writes.add(ms);
-      c.debugPrimeRestoreGuardForTesting(bookUid: 'v1', restoreTargetMs: 0);
-      _landSeek(c);
+      c.debugPrimeRestoreGuardForTesting(
+        bookUid: 'v1',
+        restoreTargetMs: 0,
+        backend: seekBackendOf(c),
+      );
+      landSeek(c);
       c.debugSetPositionForTesting(5000);
 
       await c.flushPosition();

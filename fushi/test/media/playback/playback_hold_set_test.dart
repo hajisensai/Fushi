@@ -323,4 +323,67 @@ void main() {
     expect(paused, 1);
     expect(resumed, 1);
   });
+
+  group('只登记、没要求暂停的持有者不挡别人续播', () {
+    test('「查词时暂停」关着开着查词，对话框借走播放后关掉：照常续播', () {
+      final _FakePlayback p = _FakePlayback()..playing = true;
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.lookup, pause: false);
+      expect(p.playing, isTrue);
+      expect(holds.acquire(PlaybackHoldReason.dialog), isTrue);
+      expect(p.playing, isFalse);
+      expect(holds.release(PlaybackHoldReason.dialog), isTrue);
+      expect(p.playing, isTrue, reason: '查词没要求过暂停，不该把播放扣住');
+      expect(holds.release(PlaybackHoldReason.lookup), isFalse);
+      expect(p.resumeCalls, 1);
+    });
+
+    test('同一来源后来要求暂停了（设置中途打开）：从此算按着', () {
+      final _FakePlayback p = _FakePlayback()..playing = true;
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.lookup, pause: false);
+      holds.acquire(PlaybackHoldReason.lookup);
+      expect(p.playing, isFalse);
+      holds.acquire(PlaybackHoldReason.dialog);
+      expect(holds.release(PlaybackHoldReason.dialog), isFalse);
+      expect(p.playing, isFalse, reason: '查词还按着');
+      expect(holds.release(PlaybackHoldReason.lookup), isTrue);
+    });
+
+    test('已经按着的来源再以「不暂停」登记一次：仍算按着', () {
+      final _FakePlayback p = _FakePlayback()..playing = true;
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: false);
+      holds.acquire(PlaybackHoldReason.background);
+      expect(holds.release(PlaybackHoldReason.background), isFalse);
+      expect(holds.release(PlaybackHoldReason.lookup), isTrue);
+    });
+  });
+
+  group('手机遥控查词（remoteLookup）与页内来源同一份记账', () {
+    test('遥控查词暂停期间桌面又开了页内查词：遥控端关掉不把视频播起来', () {
+      final _FakePlayback p = _FakePlayback()..playing = true;
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      expect(holds.acquire(PlaybackHoldReason.remoteLookup), isTrue);
+      // 此时不在播，页内查词不欠账，但它按着。
+      expect(holds.acquire(PlaybackHoldReason.lookup), isFalse);
+      expect(holds.release(PlaybackHoldReason.remoteLookup), isFalse);
+      expect(p.playing, isFalse);
+      expect(holds.release(PlaybackHoldReason.lookup), isTrue);
+      expect(p.resumeCalls, 1);
+    });
+
+    test('桌面上有人接管了播放：遥控端只销账（resume: false）', () {
+      final _FakePlayback p = _FakePlayback()..playing = true;
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.remoteLookup);
+      expect(
+        holds.release(PlaybackHoldReason.remoteLookup, resume: false),
+        isFalse,
+      );
+      expect(p.playing, isFalse);
+      expect(holds.resumeOwed, isFalse);
+    });
+  });
 }

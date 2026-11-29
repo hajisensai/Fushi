@@ -17,7 +17,9 @@ extension _VideoThemeSong on _VideoFushiPageState {
     VideoPlayerController controller,
     String? videoPath,
   ) {
-    final int seq = ++_themeSongLoadSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.themeSongLoad,
+    );
     _themeSongTracker
       ..setSpans(const <ThemeSongSpan>[])
       ..attach(controller.positionMsListenable);
@@ -49,7 +51,7 @@ extension _VideoThemeSong on _VideoFushiPageState {
         episodeDurationMs: controller.durationMs,
       );
       List<ThemeSongSpan> spans = await read();
-      if (!mounted || seq != _themeSongLoadSeq) return;
+      if (!mounted || !seq.isCurrent) return;
       _applyThemeSongSpans(spans);
       // 这一集还有没识别（或缓存已失效）的连接：只识别这一集，完了再读一次。
       final ThemeSongDetectionReport report = await themeSongDetectorFor(
@@ -57,7 +59,7 @@ extension _VideoThemeSong on _VideoFushiPageState {
       ).detect(onlyBookUid: bookUid, onlyEpisodeIndex: episodeIndex);
       if (report.episodesCompared == 0) return;
       spans = await read();
-      if (!mounted || seq != _themeSongLoadSeq) return;
+      if (!mounted || !seq.isCurrent) return;
       _applyThemeSongSpans(spans);
     }());
   }

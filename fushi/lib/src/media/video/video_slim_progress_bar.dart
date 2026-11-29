@@ -59,6 +59,11 @@ class VideoSlimProgressBar extends StatefulWidget {
   });
 
   /// 当前播放位置（毫秒）取值器；null = 未 load。
+  ///
+  /// 必须是**调和过在途 seek 的位置**（`VideoPlayerController.resumePositionMs`：有未
+  /// 落地的 seek 时是它的目标）。播放器吐的原始位置要等 seek 真落地才更新（网络流上
+  /// 尤其慢），直接读它的话用户松手后这条线会先弹回原处、再跳到目标。本组件不自己按
+  /// 时间去猜 seek 落地了没有。
   final ValueGetter<int?> positionMs;
 
   /// 媒体总时长（毫秒）取值器；null / <= 0 = 不可知（直播流）。
@@ -106,17 +111,10 @@ class _VideoSlimProgressBarState extends State<VideoSlimProgressBar> {
   /// 连一个物理像素都不到，重建纯属浪费。
   static const double _minVisibleDelta = 0.001;
 
-  /// 自己发起 seek 后的「静默窗」：这段时间内轮询读回的位置不许覆盖乐观值。
-  ///
-  /// 播放器的 position 要等 seek 真落地才更新（网络流上尤其慢），不静默的话
-  /// 用户松手后那条线会先弹回原处、再跳到目标，看着像点歪了。
-  static const Duration _seekSettleWindow = Duration(milliseconds: 500);
-
   /// 横拖过程中 seek 的最小间隔：每帧都提交会让播放器被 seek 请求淹没
   /// （每次 `seekMs` 还要重建字幕权威），拖完的终值另由 drag end 补发。
   static const Duration _dragSeekThrottle = Duration(milliseconds: 100);
 
-  DateTime? _seekSettleUntil;
   DateTime? _lastSeekSentAt;
   double? _pendingDragFraction;
 
@@ -151,11 +149,8 @@ class _VideoSlimProgressBarState extends State<VideoSlimProgressBar> {
 
   void _tick() {
     if (!mounted) return;
-    final DateTime? settleUntil = _seekSettleUntil;
-    if (settleUntil != null) {
-      if (DateTime.now().isBefore(settleUntil)) return;
-      _seekSettleUntil = null;
-    }
+    // 横拖途中线跟手指走：被限频压着没发出去的落点还不是任何一次 seek 的目标。
+    if (_pendingDragFraction != null) return;
     final double next = _readFraction();
     if ((next - _fraction).abs() < _minVisibleDelta) return;
     setState(() => _fraction = next);
@@ -171,7 +166,6 @@ class _VideoSlimProgressBarState extends State<VideoSlimProgressBar> {
       width: width,
     );
     if (fraction == null) return;
-    _seekSettleUntil = DateTime.now().add(_seekSettleWindow);
     if (fraction != _fraction) setState(() => _fraction = fraction);
     if (throttled) {
       _pendingDragFraction = fraction;

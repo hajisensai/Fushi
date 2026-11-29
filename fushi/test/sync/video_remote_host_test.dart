@@ -9,6 +9,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
+import '../helpers/fake_seek_backend.dart';
+
 void main() {
   late FushiDatabase db;
   late FavoriteSentenceRepository favorites;
@@ -560,7 +562,9 @@ void main() {
   test(
     'desktop toggle on the real player controller cancels lookup resume',
     () async {
-      final VideoPlayerController controller = VideoPlayerController();
+      // 接了会回报的 seek 后端：没有后端的控制器不登记在途 seek，相对 seek 也就
+      // 没有基准位置。
+      final VideoPlayerController controller = trackedVideoController();
       addTearDown(controller.dispose);
       player.revisionSource = () => controller.remoteControlRevision;
       player.onCommand = (String action) async {

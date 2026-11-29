@@ -439,6 +439,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       onPageLookup: _onWebPageLookup,
       hoverLookupModifier: () => ReaderFushiSource.instance.hoverLookupModifier,
       onSeekDone: (WebVideoSeekDone done) => _webPlatform?.applySeekDone(done),
+      onDocumentReady: () => _webPlatform?.applyDocumentReplaced(),
       onCommandFailed: (String command, String _) =>
           _webPlatform?.applyCommandFailed(command),
       onTrackFailed: _onWebTrackFailed,
@@ -713,6 +714,8 @@ extension _VideoWebSource on _VideoFushiPageState {
       return;
     }
     final VideoBookRow bound = row;
+    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务作废。
+    _episodeSlot.open();
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;
       _webBoundEpisodeUrl = url;

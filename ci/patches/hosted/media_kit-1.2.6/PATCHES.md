@@ -306,8 +306,21 @@ dispose), is reported as failed. The landing position is read with a queued
 the event handler. No second mpv client is created: the main queue has the
 events, so an independent weak-client queue is unnecessary.
 
+Every event names the request it is about, never just a position. A caller
+that wants to follow its own seek calls `NativePlayer.tagNextSeek(tag)` right
+before `seek()`; the tag is claimed synchronously at `seek()` entry and comes
+back on that command's `NativeSeekEvent.tag`, together with a per-player
+`serial`. Two seeks to the same millisecond are therefore distinguishable, and
+a failure of an older request cannot be mistaken for the newer one (the app
+reconciles with `identical(request, event.tag)`). A `MPV_EVENT_PLAYBACK_RESTART`
+that belongs to no tracked command (relative seek, file start, track switch) is
+still emitted as landed with `serial == null` / `tag == null`: it is the "a new
+frame is on screen" signal the paused-frame OCR overlay waits for instead of a
+retry timer.
+
 Nothing upstream changes behaviour: `seek()` sends the same command, the two
-extra event ids were previously ignored, and `seekEvents` is a new stream.
+extra event ids were previously ignored, and `seekEvents` / `tagNextSeek` are
+new API.
 
 Regression tests: `fushi/test/third_party/media_kit_seek_events_test.dart`
 (real libmpv; `FUSHI_TEST_LIBMPV` with its DLL directory on `PATH`, or a

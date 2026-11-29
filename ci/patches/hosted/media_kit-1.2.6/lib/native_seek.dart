@@ -15,9 +15,25 @@ enum NativeSeekPhase {
 
 /// One entry of `NativePlayer.seekEvents`.
 class NativeSeekEvent {
-  const NativeSeekEvent(this.phase, {this.targetMs, this.positionMs});
+  const NativeSeekEvent(
+    this.phase, {
+    this.serial,
+    this.tag,
+    this.targetMs,
+    this.positionMs,
+  });
 
   final NativeSeekPhase phase;
+
+  /// The serial of the absolute `seek` command this event settles (one per
+  /// command sent on the handle, increasing). Null for a playback restart no
+  /// tracked seek asked for.
+  final int? serial;
+
+  /// What the caller attached to that command with `NativePlayer.tagNextSeek`
+  /// (identity of the request on the caller's side). Null when the command was
+  /// sent untagged, or for a restart no tracked seek asked for.
+  final Object? tag;
 
   /// The target of the absolute `seek` command this event settles. Null for a
   /// playback restart no tracked seek asked for (start of a file, a loop, a
@@ -30,7 +46,27 @@ class NativeSeekEvent {
 
   @override
   String toString() =>
-      'NativeSeekEvent(${phase.name}, target: $targetMs, position: $positionMs)';
+      'NativeSeekEvent(${phase.name}, #$serial, target: $targetMs, '
+      'position: $positionMs)';
+}
+
+/// One absolute `seek` command handed to libmpv.
+class NativeSeekCommand {
+  const NativeSeekCommand(this.serial, this.targetMs, this.tag);
+
+  final int serial;
+  final int targetMs;
+  final Object? tag;
+
+  /// The event that settles this command as [phase].
+  NativeSeekEvent event(NativeSeekPhase phase, {int? positionMs}) =>
+      NativeSeekEvent(
+        phase,
+        serial: serial,
+        tag: tag,
+        targetMs: targetMs,
+        positionMs: positionMs,
+      );
 }
 
 /// Attributes libmpv's seek lifecycle events to the absolute `seek` commands
@@ -50,8 +86,8 @@ class NativeSeekEvent {
 class NativeSeekPipeline {
   int _nextSerial = 1;
 
-  /// Targets of the commands sent and not yet settled, by serial.
-  final Map<int, int> _targets = <int, int>{};
+  /// The commands sent and not yet settled, by serial.
+  final Map<int, NativeSeekCommand> _commands = <int, NativeSeekCommand>{};
 
   /// Highest serial libmpv has accepted.
   int _accepted = 0;
@@ -62,10 +98,12 @@ class NativeSeekPipeline {
   /// Highest serial settled (landed, superseded or aborted).
   int _settled = 0;
 
-  /// An absolute `seek` to [targetMs] is being handed to libmpv.
-  int sent(int targetMs) {
+  /// An absolute `seek` to [targetMs] is being handed to libmpv. [tag] is the
+  /// caller's identity for this request; every event that settles the command
+  /// carries it back.
+  int sent(int targetMs, {Object? tag}) {
     final int serial = _nextSerial++;
-    _targets[serial] = targetMs;
+    _commands[serial] = NativeSeekCommand(serial, targetMs, tag);
     return serial;
   }
 
@@ -73,12 +111,9 @@ class NativeSeekPipeline {
   /// Returns the event to emit when the command was rejected.
   NativeSeekEvent? replied(int serial, int error) {
     if (error < 0) {
-      final int? target = _targets.remove(serial);
-      return target == null
-          ? null
-          : NativeSeekEvent(NativeSeekPhase.failed, targetMs: target);
+      return _commands.remove(serial)?.event(NativeSeekPhase.failed);
     }
-    if (_targets.containsKey(serial) && serial > _accepted) _accepted = serial;
+    if (_commands.containsKey(serial) && serial > _accepted) _accepted = serial;
     return null;
   }
 
@@ -87,14 +122,16 @@ class NativeSeekPipeline {
     if (_accepted > _settled) _started = _accepted;
   }
 
-  /// `MPV_EVENT_PLAYBACK_RESTART`. Returns the target of the command it
-  /// settles, or null when no tracked seek was in flight.
-  int? restarted() {
+  /// `MPV_EVENT_PLAYBACK_RESTART`. Returns the command it settles, or null
+  /// when no tracked seek was in flight.
+  NativeSeekCommand? restarted() {
     if (_started <= _settled) return null;
     _settled = _started;
-    final int? target = _targets[_settled];
-    _targets.removeWhere((int serial, int _) => serial <= _settled);
-    return target;
+    final NativeSeekCommand? command = _commands[_settled];
+    _commands.removeWhere((int serial, NativeSeekCommand _) {
+      return serial <= _settled;
+    });
+    return command;
   }
 
   /// The file was replaced or closed (`MPV_EVENT_START_FILE` /
@@ -102,11 +139,12 @@ class NativeSeekPipeline {
   /// Returns the events to emit, oldest first.
   List<NativeSeekEvent> fileChanged() {
     final List<NativeSeekEvent> aborted = <NativeSeekEvent>[
-      for (final MapEntry<int, int> entry in _targets.entries)
-        if (entry.key <= _accepted)
-          NativeSeekEvent(NativeSeekPhase.failed, targetMs: entry.value),
+      for (final NativeSeekCommand command in _commands.values)
+        if (command.serial <= _accepted) command.event(NativeSeekPhase.failed),
     ];
-    _targets.removeWhere((int serial, int _) => serial <= _accepted);
+    _commands.removeWhere((int serial, NativeSeekCommand _) {
+      return serial <= _accepted;
+    });
     _settled = _accepted;
     _started = _accepted;
     return aborted;
@@ -115,10 +153,10 @@ class NativeSeekPipeline {
   /// The player is being disposed: every command still tracked is void.
   List<NativeSeekEvent> disposed() {
     final List<NativeSeekEvent> aborted = <NativeSeekEvent>[
-      for (final int target in _targets.values)
-        NativeSeekEvent(NativeSeekPhase.failed, targetMs: target),
+      for (final NativeSeekCommand command in _commands.values)
+        command.event(NativeSeekPhase.failed),
     ];
-    _targets.clear();
+    _commands.clear();
     return aborted;
   }
 

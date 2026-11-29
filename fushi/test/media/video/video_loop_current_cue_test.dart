@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
-import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -17,6 +16,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
+import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
@@ -35,7 +35,7 @@ const int _cue1Landing = 2000 - VideoPlayerController.kCueSeekPreRollMs;
   bool playing = true,
 }) {
   final List<String> actions = <String>[];
-  final VideoPlayerController c = VideoPlayerController();
+  final VideoPlayerController c = trackedVideoController();
   c.setCues(<AudioCue>[
     _cue(0, 0, 1000),
     _cue(1, 2000, 3000),
@@ -48,18 +48,6 @@ const int _cue1Landing = 2000 - VideoPlayerController.kCueSeekPreRollMs;
     onPlay: () async => actions.add('play'),
   );
   return (c: c, actions: actions);
-}
-
-/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
-/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
-void _landSeek(VideoPlayerController c, {int? positionMs}) {
-  final SeekRequest request = c.debugSeekTracker.inFlight!;
-  c.debugSeekTracker.onLanded(
-    targetMs: request.targetMs,
-    positionMs: positionMs ?? request.targetMs,
-    // 落地这一刻播放器还吐着的位置（真实路径由控制器在收到后端事件时填）。
-    rawPositionMs: c.positionMs,
-  );
 }
 
 void main() {
@@ -154,7 +142,7 @@ void main() {
       c.setLoopCurrentCue(true);
       await c.replayCue(c.cues[1]);
       actions.clear();
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
       await Future<void>.delayed(Duration.zero);

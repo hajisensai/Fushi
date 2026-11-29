@@ -399,7 +399,9 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _cancelGraphicSubtitleOcr();
       _discBindingPath = selected;
       _discMenuEpisodes = null;
-      final int generation = ++_discBindingGeneration;
+      final VideoEpisodeTask generation = _episodeSlot.beginTask(
+        VideoEpisodeTaskKind.discBinding,
+      );
       if (selected != null) {
         unawaited(
           _bindDiscPlaylist(
@@ -424,7 +426,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     bool current() =>
         mounted &&
         identical(_controller, controller) &&
-        generation == _discBindingGeneration &&
+        generation.isCurrent &&
         controller.selectedDiscPlaylistPath == path &&
         controller.discTitleGeneration == nativeGeneration;
     try {

@@ -150,6 +150,73 @@ void main() {
   );
 
   test(
+    'identity: events carry the tag claimed by that seek call, not the target',
+    () async {
+      final _Probe probe = _Probe(Player());
+      try {
+        await probe.open(clip, paused: true);
+        probe.events.clear();
+        // 两次请求要同一个位置：靠目标毫秒数分不出谁是谁，身份分得出。
+        final Object first = Object();
+        probe.native.tagNextSeek(first);
+        await probe.player.seek(const Duration(seconds: 12));
+        expect(
+          await _waitFor(() => probe.landedAt(12000).isNotEmpty),
+          isTrue,
+          reason: 'events: ${probe.events}',
+        );
+        final NativeSeekEvent a = probe.landedAt(12000).single;
+        expect(a.tag, same(first));
+        expect(a.serial, isNotNull);
+
+        probe.events.clear();
+        // 没认领的 seek（进度条拖动途中的直发）：不带身份，也不会捡到上一次的。
+        await probe.player.seek(const Duration(seconds: 12));
+        expect(
+          await _waitFor(() => probe.landedAt(12000).isNotEmpty),
+          isTrue,
+          reason: 'events: ${probe.events}',
+        );
+        final NativeSeekEvent b = probe.landedAt(12000).single;
+        expect(b.tag, isNull);
+        expect(b.serial, greaterThan(a.serial!));
+
+        probe.events.clear();
+        // 在途时换文件：旧命令报失败，带的是旧命令自己的身份。
+        final Object third = Object();
+        probe.native.tagNextSeek(third);
+        final Future<void> sent = probe.player.seek(
+          const Duration(seconds: 20),
+        );
+        await probe.native.command(<String>['loadfile', clip.absolute.path]);
+        await sent;
+        expect(
+          await _waitFor(
+            () => probe.events.any(
+              (NativeSeekEvent e) => identical(e.tag, third),
+            ),
+          ),
+          isTrue,
+          reason: 'events: ${probe.events}',
+        );
+        expect(
+          probe.events.where(
+            (NativeSeekEvent e) => e.tag != null && !identical(e.tag, third),
+          ),
+          isEmpty,
+          reason: '别的请求的身份不该出现: ${probe.events}',
+        );
+      } finally {
+        await probe.dispose();
+      }
+    },
+    skip: libmpv == null
+        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
+        : false,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
     'paused: a seek still lands (BUG-3488), position stays at the target',
     () async {
       final _Probe probe = _Probe(Player());

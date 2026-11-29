@@ -31,6 +31,9 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   void _registerVideoRemote(VideoPlayerController controller) {
     final bool web = controller.isWebBackend;
     final VideoRemotePlaybackBinding binding = VideoRemotePlaybackBinding(
+      // 手机遥控查词与页内查词 / 光标 / 进后台 / 对话框同一份记账。
+      playbackHolds: _playbackHolds,
+      playbackHoldsSettled: () => _playbackHoldTarget.settled,
       identity: () => _videoRemoteIdentity(controller),
       title: () => _videoMiningDocumentTitle() ?? '',
       bookUid: () => _activeBookUid,

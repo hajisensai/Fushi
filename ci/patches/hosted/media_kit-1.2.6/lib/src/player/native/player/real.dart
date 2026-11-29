@@ -720,6 +720,10 @@ class NativePlayer extends PlatformPlayer {
   /// Seeks the currently playing [Media] in the [Player] by specified [Duration].
   @override
   Future<void> seek(Duration duration, {bool synchronized = true}) {
+    // Fushi patch (seek lifecycle): the tag is claimed synchronously, before
+    // the lock, so it stays with the call that followed [tagNextSeek].
+    final seekTag = _nextSeekTag;
+    _nextSeekTag = null;
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -728,11 +732,14 @@ class NativePlayer extends PlatformPlayer {
       await waitForPlayerInitialization;
       await waitForVideoControllerInitializationIfAttached;
 
-      await _command([
-        'seek',
-        (duration.inMilliseconds / 1000).toStringAsFixed(4),
-        'absolute'
-      ]);
+      await _command(
+        [
+          'seek',
+          (duration.inMilliseconds / 1000).toStringAsFixed(4),
+          'absolute'
+        ],
+        seekTag: seekTag,
+      );
 
       // It is self explanatory that PlayerState.completed & PlayerStream.completed must enter the false state if seek is called. Typically after EOF.
       // https://github.com/media-kit/media-kit/issues/221
@@ -3049,7 +3056,7 @@ class NativePlayer extends PlatformPlayer {
     calloc.free(string);
   }
 
-  Future<void> _command(List<String> args) async {
+  Future<void> _command(List<String> args, {Object? seekTag}) async {
     final pointers = args.map<Pointer<Utf8>>((e) => e.toNativeUtf8()).toList();
     final arr = calloc<Pointer<Utf8>>(128);
     for (int i = 0; i < args.length; i++) {
@@ -3061,7 +3068,9 @@ class NativePlayer extends PlatformPlayer {
     // events that follow in the same queue are attributed to it ([seekEvents]).
     final seekTargetMs = NativeSeekPipeline.absoluteSeekTargetMs(args);
     final seekSerial =
-        seekTargetMs == null ? null : _seekPipeline.sent(seekTargetMs);
+        seekTargetMs == null
+            ? null
+            : _seekPipeline.sent(seekTargetMs, tag: seekTag);
 
     if (configuration.async) {
       final requestNumber = _asyncRequestNumber++;
@@ -3111,11 +3120,17 @@ class NativePlayer extends PlatformPlayer {
   /// libmpv reported it on this handle's event queue. Synchronous, so listeners
   /// see the events in queue order.
   ///
-  /// * [NativeSeekPhase.landed] with a `targetMs`: `MPV_EVENT_PLAYBACK_RESTART`
+  /// * [NativeSeekPhase.landed] with a `serial`: `MPV_EVENT_PLAYBACK_RESTART`
   ///   for that command (playback has reinitialised there, paused or not);
   ///   `positionMs` is `time-pos` read right after it.
-  /// * [NativeSeekPhase.landed] without a target: a restart no tracked seek
-  ///   asked for (start of a file, a loop, a relative seek).
+  /// * [NativeSeekPhase.landed] without a serial: a restart no tracked seek
+  ///   asked for (start of a file, a loop, a relative or frame-step seek, a
+  ///   track switch): a new frame is on screen all the same.
+  ///
+  /// Every event of a command carries its `serial` and the `tag` the caller
+  /// attached with [tagNextSeek]: listeners match events to their own request
+  /// by identity, never by comparing target positions (two requests may ask
+  /// for the same position).
   /// * [NativeSeekPhase.failed]: the command was rejected, or the file was
   ///   replaced / closed before it ran.
   Stream<NativeSeekEvent> get seekEvents => _seekEventController.stream;
@@ -3127,6 +3142,12 @@ class NativePlayer extends PlatformPlayer {
   /// Async request number of each absolute seek command -> pipeline serial.
   final Map<int, int> _seekSerialByRequest = <int, int>{};
 
+  /// Attaches [tag] to the next [seek] call on this player: every
+  /// [seekEvents] entry that settles that command carries it back. Claimed
+  /// synchronously when [seek] is entered, so call it right before.
+  void tagNextSeek(Object tag) => _nextSeekTag = tag;
+  Object? _nextSeekTag;
+
   void _emitSeekEvent(NativeSeekEvent? event) {
     if (event == null || _seekEventController.isClosed) return;
     _seekEventController.add(event);
@@ -3137,15 +3158,16 @@ class NativePlayer extends PlatformPlayer {
   /// [getPropertyAsync]); the handler must not await it, the reply arrives on
   /// the very event loop it runs on.
   void _onPlaybackRestart() {
-    final targetMs = _seekPipeline.restarted();
+    final command = _seekPipeline.restarted();
     if (disposed) return;
     _queuePropertyRead('time-pos').then((value) {
       final seconds = value == null ? null : double.tryParse(value);
-      _emitSeekEvent(NativeSeekEvent(
-        NativeSeekPhase.landed,
-        targetMs: targetMs,
-        positionMs: seconds == null ? null : (seconds * 1000).round(),
-      ));
+      final positionMs = seconds == null ? null : (seconds * 1000).round();
+      _emitSeekEvent(
+        command == null
+            ? NativeSeekEvent(NativeSeekPhase.landed, positionMs: positionMs)
+            : command.event(NativeSeekPhase.landed, positionMs: positionMs),
+      );
     });
   }
 

@@ -72,4 +72,63 @@ void main() {
     expect(await value, isNull);
     expect(await error, isNull, reason: 'BUG-4999：作废一程的失败不盖到新一集上');
   });
+
+  test('任务票：同类后开工的一次作废先前的，不同类互不影响', () {
+    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeTask first = slot.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
+    );
+    final VideoEpisodeTask other = slot.beginTask(
+      VideoEpisodeTaskKind.hlsDetect,
+    );
+    expect(first.isCurrent, isTrue);
+    final VideoEpisodeTask second = slot.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
+    );
+    expect(first.isCurrent, isFalse);
+    expect(second.isCurrent, isTrue);
+    expect(other.isCurrent, isTrue);
+  });
+
+  test('任务票：currentTask 跟着已开工的那一次；cancelTask 作废它且不开新的', () {
+    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    // 还没开过工：发一张，之后的 cancel / begin 同样能作废它。
+    final VideoEpisodeTask idle = slot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
+    expect(idle.isCurrent, isTrue);
+    expect(
+      identical(slot.currentTask(VideoEpisodeTaskKind.clipExport), idle),
+      isTrue,
+    );
+    slot.cancelTask(VideoEpisodeTaskKind.clipExport);
+    expect(idle.isCurrent, isFalse);
+
+    final VideoEpisodeTask begun = slot.beginTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
+    final VideoEpisodeTask follower = slot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
+    expect(identical(begun, follower), isTrue);
+    slot.cancelTask(VideoEpisodeTaskKind.clipExport);
+    expect(follower.isCurrent, isFalse);
+  });
+
+  test('任务票：页面销毁后全部作废，之后发的票也不是当前', () {
+    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeTask task = slot.beginTask(
+      VideoEpisodeTaskKind.themeSongLoad,
+    );
+    slot.close();
+    expect(task.isCurrent, isFalse);
+    expect(
+      slot.beginTask(VideoEpisodeTaskKind.themeSongLoad).isCurrent,
+      isFalse,
+    );
+    expect(
+      slot.currentTask(VideoEpisodeTaskKind.themeSongLoad).isCurrent,
+      isFalse,
+    );
+  });
 }

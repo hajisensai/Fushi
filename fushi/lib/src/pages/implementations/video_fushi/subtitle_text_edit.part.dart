@@ -34,9 +34,11 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
   );
 
   /// 按当前「视频 + 字幕源」从库里重读手改字幕并交给控制器。并发调用只认最后一次
-  /// （[_subtitleTextOverrideSeq]）：先发后到的旧读取不会盖掉新源的覆盖。
+  /// （[VideoEpisodeTaskKind.subtitleTextOverride]）：先发后到的旧读取不会盖掉新源的覆盖。
   Future<void> _reloadSubtitleTextOverrides() async {
-    final int seq = ++_subtitleTextOverrideSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.subtitleTextOverride,
+    );
     final String videoKey = _subtitleTextOverrideVideoKey;
     final String sourceKey = _subtitleTextOverrideSourceKey;
     SubtitleTextOverrides overrides;
@@ -51,7 +53,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       ErrorLogService.instance.log('video.subtitleTextOverrides.load', e, st);
       overrides = SubtitleTextOverrides.empty;
     }
-    if (!mounted || seq != _subtitleTextOverrideSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     _controller?.setCueTextOverrides(overrides);
   }
 

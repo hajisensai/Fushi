@@ -49,7 +49,7 @@ extension _VideoClipExport on _VideoFushiPageState {
         return;
       }
       _rebuild(() {
-        _clipExportGeneration++;
+        _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
         _clipExportMarking = true;
         _clipExportStartMs = positionMs;
         _clipExportStartPath = sourceKey;
@@ -83,7 +83,9 @@ extension _VideoClipExport on _VideoFushiPageState {
       return;
     }
 
-    final int generation = _clipExportGeneration;
+    final VideoEpisodeTask generation = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
     final int? audioStreamIndex = _clipExportStartAudioStreamIndex;
     final int? audioStreamCount = _clipExportStartAudioStreamCount;
     // 桌面弹「另存为」让用户自选目录/文件名（BUG-917 用户诉求「没法设导出路径」），
@@ -111,8 +113,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _clipExportSourceKey() != startPath) {
       _rebuild(_clearClipExportState);
       _showOsd(
         t.video_clip_export_source_changed,
@@ -160,8 +161,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       }
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _clipExportSourceKey() != startPath) {
       await _deleteClipOutput(result.outputPath ?? outputPath);
       if (mounted) {
         _rebuild(_clearClipExportState);
@@ -490,7 +490,7 @@ extension _VideoClipExport on _VideoFushiPageState {
   }
 
   void _clearClipExportState() {
-    _clipExportGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
     _clipExportMarking = false;
     _clipExporting = false;
     _clipExportStartMs = null;

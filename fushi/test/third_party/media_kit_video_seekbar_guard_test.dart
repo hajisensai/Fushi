@@ -600,7 +600,7 @@ void main() {
       // Whether a seek has settled is the backend's call (SeekTracker), never
       // inferred from polled positions.
       expect(controller.contains('void _checkSeekLanded('), isFalse);
-      expect(controller.contains('_seekTracker.onLanded('), isTrue);
+      expect(controller.contains('_seekTracker.onBackendEvent('), isTrue);
       for (final String entry in <String>[
         'Future<void> seekMs(',
         'Future<void> _rawSeekMs(',
@@ -627,7 +627,7 @@ void main() {
         load,
       );
       final int resolved = controller.indexOf(
-        'targetMs: resolvedStartMs,',
+        '_beginTrackedSeek(SeekKind.restore, resolvedStartMs)',
         load,
       );
       final int restoreSeek = controller.indexOf(

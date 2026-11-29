@@ -679,7 +679,10 @@ part 'video_fushi/live_chat.part.dart';
 
 /// 一次「当前主字幕是不是对齐产物」检查：起跑时的代次 + 结果（见
 /// `_startPrimarySubtitleAlignmentCheck`）。
-typedef _SubtitleAlignmentCheck = ({int generation, Future<bool> aligned});
+typedef _SubtitleAlignmentCheck = ({
+  VideoEpisodeTask task,
+  Future<bool> aligned,
+});
 
 /// 视频页：media_kit 播放器 + 可点击字幕 overlay（点词查词 + 制卡）。
 ///
@@ -2531,7 +2534,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 缓存而非每帧重算：overlay ticker 每帧 rebuild，过滤上千条会拖慢。规则或原始集
   /// 变化时经 [_applyDanmakuItems] / [_setVideoDanmakuBlockRules] 重算一次。
   List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
-  int _danmakuLoadSeq = 0;
 
   /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
   late VideoDanmakuStyle _danmakuStyle = appModel.videoDanmakuStyle;
@@ -2619,9 +2621,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_liveChat] 绑定的播放器（位置推送源）；换了播放器就重建会话。
   VideoPlayerController? _liveChatController;
 
-  /// 聊天回放探测代号：换源时作废还没回来的旧探测。
-  int _liveChatProbeSeq = 0;
-
   /// 聊天栏字符命中句柄（查词浮层 barrier 用，同 [_subtitleListHitTester]）。
   final VideoLiveChatHitTester _liveChatHitTester = VideoLiveChatHitTester();
 
@@ -2698,8 +2697,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 本页全部「临时按住播放」的记账（查词浮层 / 副屏查词 / 选词光标 / 进后台 /
   /// 编辑字幕对话框）。谁按着、放手后续不续播只在 [PlaybackHoldSet] 里判一次；
   /// 页面不再各记一个「是不是我停的」布尔量。
+  late final _VideoPlaybackHoldTarget _playbackHoldTarget =
+      _VideoPlaybackHoldTarget(this);
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
-    _VideoPlaybackHoldTarget(this),
+    _playbackHoldTarget,
   );
 
   /// 拍板台 42UUu_kcwD-media：此刻正「后台继续放声音」（进后台时开关开着、正在播，
@@ -3298,7 +3299,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 原盘菜单当前标题是被扫描切成集的播放列表时，各集的库行与区间（见
   /// [_discMenuEpisodeProgress]）；其余标题为 null。
   BlurayMenuTitleBinding? _discMenuEpisodes;
-  int _discBindingGeneration = 0;
   int? _discNativeGeneration;
   bool _discMenuWasActive = false;
 
@@ -3942,9 +3942,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     onAutoSkip: (int targetMs) => unawaited(_controller?.seekMs(targetMs)),
   );
 
-  /// 换源代际：慢的读缓存 / 识别落地时若已换集就丢弃。
-  int _themeSongLoadSeq = 0;
-
   /// 主题曲段首 / 段尾，画进进度条章节刻度层（与容器章节合并）。
   final ValueNotifier<List<VideoChapter>> _themeSongChapters =
       ValueNotifier<List<VideoChapter>>(const <VideoChapter>[]);
@@ -3988,9 +3985,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   String? _currentSubtitleSourceValue;
 
-  /// [_reloadSubtitleTextOverrides] 的并发序号：只认最后一次读取。
-  int _subtitleTextOverrideSeq = 0;
-
   /// 当前选中的副字幕源持久化值（TODO-857 / TODO-1312 视频双字幕）：与
   /// [_currentSubtitleSource] 同款四态编码（外挂路径 / `embedded:<n>` / `off:` /
   /// null）。TODO-1312 起副字幕改走 Flutter overlay 副层 cue 流（[VideoPlayerController.
@@ -4006,7 +4000,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// variant），[_hlsMasterUri] 记 master URL、[_hlsVariants] 是解析出的档位（高到低
   /// 排序）、[_selectedHlsVariantIndex] 是当前选中档（-1=自动/master ABR）。非 HLS /
   /// media playlist 时三者为空态（无画质菜单）。切档走 [_switchHlsVariant]（换 variant
-  /// URL 重载，保持播放位置）。[_hlsDetectSeq] 是异步探测去重位（换片时旧探测结果丢弃）。
+  /// URL 重载，保持播放位置）。[VideoEpisodeTaskKind.hlsDetect] 是异步探测去重位（换片时旧探测结果丢弃）。
   String? _hlsMasterUri;
   List<HlsVariant> _hlsVariants = const <HlsVariant>[];
   int _selectedHlsVariantIndex = -1;
@@ -4030,7 +4024,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 自适应正在换档（重取流是异步的，期间不再喂采样，免得一次卡顿被连算两次）。
   bool _adaptiveQualitySwitching = false;
-  int _hlsDetectSeq = 0;
 
   /// YouTube 画质档（用户报「YouTube 没法调画质」）：与 HLS 画质并行的一套状态，**懒解析**
   /// ——用户点开画质菜单时才经 [UrlStreamVideoClient.youtubeQualityVariants] 填 [_episode.youtubeVariants]
@@ -4064,7 +4057,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   int? _clipExportStartAudioStreamIndex;
   // 标记起点时快照的真实音轨条数，作 ffmpeg `-map 0:a:N` 的下标上界（BUG-345）。
   int? _clipExportStartAudioStreamCount;
-  int _clipExportGeneration = 0;
 
   /// 音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留；换集复用同一值。
   ///
@@ -4079,9 +4071,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 对齐产物生效期间暂存的持久化调轴（系列级 / 本集）。
   int _delayBeforeAlignedSubtitleMs = 0;
-
-  /// 「是不是对齐产物」异步检查的代次：只认最后一次，旧的回来直接丢。
-  int _subtitleAlignmentCheckGeneration = 0;
 
   /// 本次载入读字幕解析 cue 时顺手算好的「是不是对齐产物」（video-20）：载入链上的
   /// 对齐检查遇到同一路径就直接用它，不再把刚读过的字幕整份重读一遍算哈希。只在
@@ -5006,6 +4995,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// future，页面既不进失败态也没有重试入口，只剩永久转圈（BUG-4980）。统一收口成失败态
   /// + 原因，并撤掉首开时登记、还没交给 [_controller] 的在途控制器（否则它一直活到退页）。
   Future<void> _init() async {
+    // 本页的一程起播从这里开始（首开与失败后的重试都经这里）：上一程还在途的任务
+    // 全部作废，本集状态换新。远端起播在 [_loadRemoteEpisode] 里每集再开一程。
+    _episodeSlot.open();
     try {
       await _initVideo();
     } catch (error, stack) {
@@ -5279,7 +5271,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 由 _applyLoad 按本次实际选中的字幕档重算（否则在途检查可能在系列级调轴赋值
     // 之前回来，把系列值当成生效值留下）。
     _primarySubtitleAligned = false;
-    _subtitleAlignmentCheckGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);
     _delayMs = row.delayMs;
     // TODO-2837：副字幕独立调轴（null = 跟随主字幕）。
     _secondaryDelayMs = row.secondaryDelayMs;
@@ -5355,6 +5347,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _delayMs = 0;
       _secondaryDelayMs = null;
       await _applyLoad(
+        session: _episodeSlot.current,
         videoPath: row.videoPath,
         cues: const <AudioCue>[],
         title: row.title,
@@ -5407,6 +5400,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _delayMs = 0;
     _secondaryDelayMs = null;
     await _applyLoad(
+      session: _episodeSlot.current,
       videoPath: null,
       mediaUri: source.nativeDevice,
       cues: const <AudioCue>[],
@@ -5935,6 +5929,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);
       await _separatedAudio.runLoad<void>(
         () => _applyLoad(
+          session: seq,
           videoPath: null,
           mediaUri: urls.streamUrl,
           cues: cues,
@@ -6781,6 +6776,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
     }
     await _applyLoad(
+      session: _episodeSlot.current,
       videoPath: paths.videoPath,
       cues: cues,
       title: row.title,
@@ -7151,6 +7147,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   Future<void> _applyLoad({
+    // 这次载入属于哪一程起播：起播入口传自己开的那一程（[VideoEpisodeSlot.open]），
+    // 同一集内的重载（切画质档 / 回退线路）传当前一程。
+    required VideoEpisodeSession session,
     required String? videoPath,
     String? mediaUri,
     required List<AudioCue> cues,
@@ -7182,10 +7181,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 常规载入换了一条流：记下它的外挂音轨，供同一条流的切档重载沿用（见
     // [_streamExternalAudioTracks]）。切档重载（detectHls=false）自己就是从这里取的。
     if (detectHls) _streamExternalAudioTracks = externalAudioTracks;
-    // 本程所属的远端集序号（[_loadRemoteEpisode] 每程前进；本地载入不前进，恒等）。
-    // 载入途中用户换了集，这一程就作废：失败不置页面失败态、成功也不写页面状态，
-    // 新的一程接管（BUG-4997）。
-    final VideoEpisodeSession loadSeq = _episodeSlot.current;
+    // 载入途中用户换了集 / 重新起播，这一程就作废：失败不置页面失败态、成功也不写
+    // 页面状态，新的一程接管（BUG-4997）。
+    final VideoEpisodeSession loadSeq = session;
     _unregisterVideoRemote();
     // 新一次载入作废上一次的网络流「没打开」判定（换集 / 重试共用同一 controller，
     // 旧定时器不得给新一程判死）。
@@ -7955,6 +7953,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _failTorrentVideo = null;
     });
     _showOsd(t.video_resource_relink_success, severity: ToastSeverity.success);
+    // 换了一份文件重新起播：新一程。
+    _episodeSlot.open();
     await _loadSingle(updated);
   }
 
@@ -8364,7 +8364,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _unregisterVideoRemote();
     // 退页时高级制卡对话框可能还开着：它的缓冲副本 / 缩略图缓存跟着页面走。
     _discardAdvancedMiningSession();
-    _discBindingGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.discBinding);
     // 退页即停整轨转文字：强杀在途的抽轨 ffmpeg（否则它会在后台把整个文件读完）。
     _cancelGraphicSubtitleOcr();
     // 内封文本字幕的整轨抽取同理（BUG-4838）。
@@ -8508,7 +8508,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _subtitleSearchRequests.dispose();
     _episodeListVisible.dispose();
     _liveChatVisible.dispose();
-    _liveChatProbeSeq++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.liveChatProbe);
     _liveChat?.dispose();
     _liveChat = null;
     _videoSidePanel.dispose();
@@ -14005,8 +14005,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 主 / 副字幕「选择」的世代：每次用户选源（含关闭）+1。慢的内封抽取结束时世代变了
   /// = 期间用户已经另选，结果作废、不覆盖新选择。
-  int _primarySubtitleSelectSeq = 0;
-  int _secondarySubtitleSelectSeq = 0;
 
   /// 正在把图形字幕轨整轨 OCR 成文字字幕（一次只跑一轨）。
   bool _graphicSubtitleOcrRunning = false;
@@ -15067,9 +15065,18 @@ class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
   @override
   bool get isAtNaturalEnd => _state._controller?.isAtNaturalEnd ?? false;
 
-  @override
-  void pause() => unawaited(_state._controller?.pause());
+  /// 最近一次由持有集合下发的暂停 / 续播（手机遥控查词要等它做完再回读播放态）。
+  Future<void> settled = Future<void>.value();
 
   @override
-  void resume() => unawaited(_state._controller?.resumePlayback());
+  void pause() {
+    unawaited(settled = _state._controller?.pause() ?? Future<void>.value());
+  }
+
+  @override
+  void resume() {
+    unawaited(
+      settled = _state._controller?.resumePlayback() ?? Future<void>.value(),
+    );
+  }
 }

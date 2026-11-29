@@ -5,21 +5,9 @@
 // 路径，同一句不停两次）；循环开着时自动暂停让位，有限次数用完的最后一遍照常往下（自动
 // 暂停开着就停在句尾）；A-B 只在自然播放越过 B 时回绕 A，显式 seek 撤武装，换片作废。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-
-/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
-/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
-void _landSeek(VideoPlayerController c, {int? positionMs}) {
-  final SeekRequest request = c.debugSeekTracker.inFlight!;
-  c.debugSeekTracker.onLanded(
-    targetMs: request.targetMs,
-    positionMs: positionMs ?? request.targetMs,
-    // 落地这一刻播放器还吐着的位置（真实路径由控制器在收到后端事件时填）。
-    rawPositionMs: c.positionMs,
-  );
-}
+import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
@@ -36,7 +24,7 @@ AudioCue _cue(int i, int s, int e) => AudioCue()
   List<AudioCue>? cues,
 }) {
   final List<String> actions = <String>[];
-  final VideoPlayerController c = VideoPlayerController();
+  final VideoPlayerController c = trackedVideoController();
   c.setCues(
     cues ??
         <AudioCue>[
@@ -120,7 +108,7 @@ void main() {
       c.debugSetPositionForTesting(2500);
       c.debugUpdateCueForPosition(2500); // cue1 句中
       await c.skipToNextCue(); // → cue2（与 cue1 首尾相接）
-      _landSeek(c);
+      landSeek(c);
       // seek 落地后的第一拍已在 cue2 里（越过 cue1 句尾），此刻 currentCueIndex 还是 cue1。
       c.debugUpdateCueForPosition(3050);
       await _flush();
@@ -166,7 +154,7 @@ void main() {
       c.debugSetIsPlayingForTesting(true);
       c.debugUpdateCueForPosition(2800); // cue1
       await c.seekMs(2200); // 仍在 cue1，句尾之前
-      _landSeek(c);
+      landSeek(c);
       for (int ms = 2200; ms <= 3100; ms += 150) {
         c.debugUpdateCueForPosition(ms);
       }
@@ -257,7 +245,7 @@ void main() {
       c.debugUpdateCueForPosition(3100); // 唯一一次回绕
       await _flush();
       expect(actions, isNot(contains('pause')));
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();
@@ -302,7 +290,7 @@ void main() {
       expect(c.debugOneShotHoldCueIndex, 1);
       expect(actions, contains('play'));
       actions.clear();
-      _landSeek(c);
+      landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();
@@ -321,7 +309,7 @@ void main() {
 
     test('无字幕：no-op', () async {
       final List<String> actions = <String>[];
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         onPause: () async => actions.add('pause'),
@@ -358,7 +346,7 @@ void main() {
 
     test('自然播放越过 B 回到 A；暂停中不回绕', () async {
       bool playing = true;
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => playing,
@@ -390,7 +378,7 @@ void main() {
     });
 
     test('显式 seek 到 B 之后不被拽回，回到区间内重新生效', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => true,
@@ -417,7 +405,7 @@ void main() {
     });
 
     test('只有 A 时不循环；setAbLoopB 没有 A 时拒绝；clearAbLoop 无端点返回 false', () {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => true,

@@ -38,7 +38,9 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 写诊断日志）→ 换上「探测失败」占位，按钮照出、聊天栏显示失败与「重试」，重试回到
   /// 这里重新探测（占位留着、显示加载中，结果出来再整体换掉，不闪一下收起）。
   Future<void> _loadLiveChatForCurrentVideo() async {
-    final int seq = ++_liveChatProbeSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.liveChatProbe,
+    );
     final VideoPlayerController? controller = _controller;
     final String? watchUrl = _liveChatYoutubeWatchUrl;
     final String? videoId = watchUrl == null
@@ -55,7 +57,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
     if (!sameVideo) _replaceLiveChat(null, controller: null);
     if (videoId == null || controller == null) return;
     final YoutubeChatReplayProbe probe = await probeYoutubeChatReplay(videoId);
-    if (!mounted || seq != _liveChatProbeSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     if (!identical(_controller, controller)) return;
     final VideoLiveChatReplay? next = switch (probe) {
       YoutubeChatReplayAvailable(:final String entryContinuation) =>

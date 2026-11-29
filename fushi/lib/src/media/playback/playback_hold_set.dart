@@ -6,7 +6,9 @@
 ///
 /// - 只有本集合暂停过正在播的媒体，才欠一次续播（[PlaybackHoldSet.resumeOwed]）；
 ///   按住之前本来就停着的，全部放手后也不播。
-/// - 还有别的持有者时不续播，最后一个持有者放手才续。
+/// - 还有别的持有者**按着**时不续播，最后一个按着的放手才续。只登记、没要求暂停的
+///   持有者（`acquire(pause: false)`：对应的「查词时暂停」设置关着）不算按着，不挡
+///   别人的续播。
 /// - 用户期间自己接管了播放（[PlaybackHoldSet.surrender]，或构造时给了 `playback`
 ///   后观察到的「停 → 播」）就不再欠，之后放手不替用户播起来。
 /// - 媒体已自然播完（[PlaybackHoldTarget.isAtNaturalEnd]）不续播。
@@ -34,8 +36,11 @@ enum PlaybackHoldReason {
   /// 应用进后台。
   background,
 
-  /// 编辑类对话框（打字时别往前播）。
+  /// 编辑类对话框（打字时别往前播）、借走播放头的试听对话框。
   dialog,
+
+  /// 手机遥控在本机上开的查词（互联遥控页点字幕行）。
+  remoteLookup,
 }
 
 /// 能被按住的播放。各媒体各写一个薄适配。
@@ -96,6 +101,9 @@ class PlaybackHoldSet {
   final PlaybackHoldTarget _target;
   final Listenable? _playback;
   final Set<PlaybackHoldReason> _held = <PlaybackHoldReason>{};
+
+  /// [_held] 里只登记、没要求暂停的那些（见 [acquire] 的 `pause`）。
+  final Set<PlaybackHoldReason> _passive = <PlaybackHoldReason>{};
   bool _resumeOwed = false;
   bool _wasPlaying = false;
 
@@ -114,9 +122,15 @@ class PlaybackHoldSet {
 
   /// [reason] 开始按住。幂等（同一来源每层弹窗 / 每个新查词都可以再调）。
   ///
-  /// [pause] 为 false 时只登记持有、不碰播放（「查词时暂停」设置关着）。此刻在播就
-  /// 暂停并记一次欠的续播；本来停着就不动。返回这次调用有没有暂停播放。
+  /// [pause] 为 false 时只登记持有、不碰播放（「查词时暂停」设置关着），也不挡别的
+  /// 持有者续播。此刻在播就暂停并记一次欠的续播；本来停着就不动。返回这次调用有
+  /// 没有暂停播放。
   bool acquire(PlaybackHoldReason reason, {bool pause = true}) {
+    if (pause) {
+      _passive.remove(reason);
+    } else if (!_held.contains(reason)) {
+      _passive.add(reason);
+    }
     _held.add(reason);
     if (!pause || !_target.isPlaying) return false;
     _resumeOwed = true;
@@ -124,12 +138,13 @@ class PlaybackHoldSet {
     return true;
   }
 
-  /// [reason] 放手。还有别的持有者就什么都不做；最后一个放手时结账：欠着续播、
+  /// [reason] 放手。还有别的持有者按着就什么都不做；最后一个按着的放手时结账：欠着续播、
   /// [resume] 为 true、媒体没播完才续播。[resume] 为 false 只销账、保持暂停
   /// （副屏被拔走这类「无人操作」的放手）。返回这次调用有没有续播。
   bool release(PlaybackHoldReason reason, {bool resume = true}) {
     _held.remove(reason);
-    if (_held.isNotEmpty) return false;
+    _passive.remove(reason);
+    if (_held.length > _passive.length) return false;
     final bool owed = _resumeOwed;
     _resumeOwed = false;
     if (!owed || !resume || _target.isAtNaturalEnd) return false;
@@ -146,6 +161,7 @@ class PlaybackHoldSet {
   /// 换了媒体 / 音源：全部持有连同欠账一起作废，不续播。
   void clear() {
     _held.clear();
+    _passive.clear();
     _resumeOwed = false;
   }
 

@@ -20,6 +20,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show AudiobookSessionCompanion;
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_plan.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart'
     show MangaReadAloudHost;
 import 'package:fushi/src/media/manga/reader/manga_sentence_follow.dart';
@@ -68,16 +69,14 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 纯听形态下已经为它发过跳转的条目（跳转在途时位置流还会报旧位置，不重复跳）。
   int _skippedFrom = -1;
 
-  /// 在途的显式跳转（翻页重定位 / 上下句 / 拖进度）的目标毫秒，落地后为 null。
+  /// 在途的显式跳转（翻页重定位 / 上下句 / 拖进度），与视频同一个 [SeekTracker]。
   ///
   /// 成品音频每句一个文件，跳转几乎都跨文件：播放器要换源，落地前它仍按旧文件报位置
   /// 并继续往下播。这期间若照常按位置流显示，旧位置一跨进下一句就 `show(旧页)`，把
   /// 用户刚翻走的阅读器拉回去，落地后再翻过来（BUG-4906）。所以在途期间只刷新播放条，
-  /// 不显示、不翻页、不做纯听跳过；位置先一步落到目标条目上也算落地。
-  int? _seekTarget;
-
-  /// 每次显式跳转 +1：先发的跳转晚完成时不能清掉后发的那次在途标记。
-  int _seekGeneration = 0;
+  /// 不显示、不翻页、不做纯听跳过。落地只认播放器自己的回报（`seekMs` 的 Future 完成），
+  /// 不拿位置去猜；先发的跳转晚完成时按请求身份对账，清不掉后发的那条。
+  final SeekTracker _seeks = SeekTracker();
 
   MangaRenderManifest get manifest => plan.manifest;
   MangaAudioPlayerPort get player => _player;
@@ -95,7 +94,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   bool get isPlaying => _player.isPlaying;
 
   /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。
-  int get positionMs => _seekTarget ?? _player.positionMs;
+  int get positionMs => _seeks.inFlightTargetMs ?? _player.positionMs;
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;
@@ -238,13 +237,18 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   Future<void> _seek(int ms) async {
     _skippedFrom = -1;
-    final int generation = ++_seekGeneration;
-    _seekTarget = ms;
+    final SeekRequest request = _seeks.begin(
+      kind: SeekKind.plain,
+      targetMs: ms,
+      fromMs: _player.positionMs,
+    );
     try {
       await _player.seekMs(ms);
-    } finally {
-      if (generation == _seekGeneration) _seekTarget = null;
+    } catch (_) {
+      _seeks.abandon(request);
+      rethrow;
     }
+    _seeks.onBackendEvent(SeekBackendEvent(landed: true, tag: request));
     _sync();
   }
 
@@ -257,14 +261,10 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
     final int pos = _player.positionMs;
     final int index = plan.itemIndexAt(pos);
     if (index < 0) return;
-    final int? seeking = _seekTarget;
-    if (seeking != null) {
-      if (index != plan.itemIndexAt(seeking)) {
-        // 跳转在途、播放器还在报旧位置（见 [_seekTarget]）：只刷新播放条。
-        notifyListeners();
-        return;
-      }
-      _seekTarget = null;
+    if (_seeks.inFlight != null) {
+      // 跳转在途、播放器还在报旧位置（见 [_seeks]）：只刷新播放条。
+      notifyListeners();
+      return;
     }
     if (mode == MangaPlaybackMode.listenOnly && _player.isPlaying) {
       final int? target = plan.listenOnlySkipTarget(index);

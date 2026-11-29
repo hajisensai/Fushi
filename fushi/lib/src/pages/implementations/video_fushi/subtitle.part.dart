@@ -761,7 +761,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _forgetDeletedSubtitleSelection(
     VideoPlayerController controller,
   ) async {
-    _primarySubtitleSelectSeq++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
     if (_primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
     }
@@ -1252,8 +1252,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return false;
     // 本次选择的世代：内封整轨抽取很慢、期间菜单不锁，结束时用户已另选就作废。
-    final int selectSeq = ++_secondarySubtitleSelectSeq;
-    bool stillChosen() => current() && selectSeq == _secondarySubtitleSelectSeq;
+    final VideoEpisodeTask selectSeq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    );
+    bool stillChosen() => current() && selectSeq.isCurrent;
     if (_secondaryEmbeddedFullLoad != null) {
       _rebuild(() => _secondaryEmbeddedFullLoad = null);
     }
@@ -1333,7 +1335,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ) async {
     if (_discLearningBlocked) return;
     // 在途的内封副字幕读取作废（结束时不再挂上来）。
-    _secondarySubtitleSelectSeq++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
     if (_secondaryEmbeddedFullLoad != null) {
       _rebuild(() => _secondaryEmbeddedFullLoad = null);
     }
@@ -5027,7 +5029,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// future 可以先和别的 IO 并行，稍后交给 [_applyPrimarySubtitleAlignment]。本次载入
   /// 已读过同一份字幕时直接用 [_loadAlignmentHint]，不重读。
   _SubtitleAlignmentCheck _startPrimarySubtitleAlignmentCheck(String? source) {
-    final int generation = ++_subtitleAlignmentCheckGeneration;
+    final VideoEpisodeTask generation = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.subtitleAlignmentCheck,
+    );
     final bool candidate =
         !_isRemote &&
         source != null &&
@@ -5039,7 +5043,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         : hint != null && hint.path == source
         ? hint.aligned
         : isSubtitleAlignmentProduct(source);
-    return (generation: generation, aligned: aligned);
+    return (task: generation, aligned: aligned);
   }
 
   /// 按 [check] 的结果改调轴；期间又起了新检查（换源 / 换集）就丢掉这次结果。
@@ -5047,7 +5051,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _SubtitleAlignmentCheck check,
   ) async {
     final bool aligned = await check.aligned;
-    if (!mounted || check.generation != _subtitleAlignmentCheckGeneration) {
+    if (!mounted || !check.task.isCurrent) {
       return;
     }
     if (aligned == _primarySubtitleAligned) return;
@@ -5218,8 +5222,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 本次选择的世代：内封整轨抽取很慢、期间菜单不锁，结束时用户已另选（含关字幕）就作废，
     // 不把新选择盖掉。上一次选择的「正在读取」行随之撤下（它的抽取若与本次共用同一个
     // 视频，照样在跑、本次直接接着等，不重读）。
-    final int selectSeq = ++_primarySubtitleSelectSeq;
-    bool stillChosen() => isCurrent() && selectSeq == _primarySubtitleSelectSeq;
+    final VideoEpisodeTask selectSeq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.primarySubtitleSelect,
+    );
+    bool stillChosen() => isCurrent() && selectSeq.isCurrent;
     if (_primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
     }
@@ -5399,7 +5405,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _selectSubtitleOff(VideoPlayerController controller) async {
     if (_discLearningBlocked) return;
     // 在途的内封读取作废（结束时不再把字幕挂回来）。
-    _primarySubtitleSelectSeq++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
     if (_primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
     }

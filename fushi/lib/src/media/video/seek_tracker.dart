@@ -6,10 +6,18 @@
 /// （BUG-179 / 378 / 796 / 1288 / 2731 / 3313 / 3488 / 3561）。
 ///
 /// 现在只有一条在途记录 [SeekRequest]，落地与否由后端自己的事件说了算
-/// （[SeekTracker.onLanded] / [SeekTracker.onFailed]）：libmpv 是事件队列里的
+/// （[SeekTracker.onBackendEvent]）：libmpv 是事件队列里的
 /// `MPV_EVENT_PLAYBACK_RESTART`（media_kit 补丁 `NativePlayer.seekEvents`），网页后端是
-/// 站点 `<video>` 的 `seeked`。没有拍数、没有超时：后端不说落地，就一直算在途（卡在
+/// 站点 `<video>` 的 seek 回执。没有拍数、没有超时：后端不说落地，就一直算在途（卡在
 /// 缓冲、暂停着等都一样）；后端说失败，立刻放手。
+///
+/// 事件与在途记录**按请求身份对账**：下发前把 [SeekRequest] 交给后端
+/// （[SeekEventSource.tagNextSeek]），后端在这条命令的每个收场事件里原样带回
+/// （[SeekBackendEvent.tag]）。不比较目标毫秒数——两次请求可以要同一个位置，旧命令迟到
+/// 的收场不能冒领新记录（BUG-2731 的换档路径：在途 seek 到 X 时按 X 重开流）。没有交给
+/// 后端的记录（[SeekTracker.begin] 之后没有命令，如打开媒体时预登记的起播点）不会被任何
+/// 后端事件收场，只能被下一次 [SeekTracker.begin] 顶替、[SeekTracker.abandon] 或
+/// [SeekTracker.clear]。
 ///
 /// 新增一个需要「seek 之后」时机的功能：读 [SeekTracker.inFlight] 或订阅
 /// [SeekTracker.settled]，不要再从位置去猜（`seek_tracker_guard_test.dart` 会红）。
@@ -76,27 +84,31 @@ class SeekSettlement {
 
 /// 后端对一次 seek 的回报（[SeekEventSource.seekEvents] 的一项）。
 class SeekBackendEvent {
-  const SeekBackendEvent({
-    required this.landed,
-    required this.targetMs,
-    this.positionMs,
-  });
+  const SeekBackendEvent({required this.landed, this.tag, this.positionMs});
 
-  /// true = 落地；false = 没发生（被拒 / 媒体被换掉）。
+  /// true = 落地（新位置的帧已经显示）；false = 没发生（被拒 / 媒体被换掉）。
   final bool landed;
 
-  /// 这次 seek 的目标（与发出时的毫秒数逐位相等，用来对上在途记录）。
-  final int targetMs;
+  /// 这条命令下发前经 [SeekEventSource.tagNextSeek] 交给后端的请求身份，原样带回。
+  /// null = 这条命令没人认领（进度条拖动途中的直发 seek），或是一次不属于任何绝对
+  /// seek 的重新起播（载入文件、循环、相对 / 逐帧 seek）：不收场任何在途记录。
+  final Object? tag;
 
   /// 后端报的落点（落地且后端给了才有）。
   final int? positionMs;
 }
 
-/// 会回报 seek 收场的播放后端。libmpv 走 media_kit 补丁的 `NativePlayer.seekEvents`；
-/// 其它后端（网页 `<video>`）实现本接口。不实现 = 不回报，控制器不为它登记在途记录。
+/// 会回报 seek 收场的播放后端：libmpv（media_kit 补丁的 `NativePlayer.seekEvents`）、
+/// 网页 `<video>`（seek 回执）。没有这样一个后端的控制器不登记在途记录——没人能让它
+/// 收场。
 abstract interface class SeekEventSource {
-  /// 每条绝对 seek 恰好收场一次：落地或失败。同步送达。
+  /// 每条绝对 seek 恰好收场一次：落地或失败。同步送达。不属于任何绝对 seek 的重新
+  /// 起播也发一项落地（[SeekBackendEvent.tag] 为 null）。
   Stream<SeekBackendEvent> get seekEvents;
+
+  /// 把 [tag] 绑到**紧接着**发给本后端的那条 seek 命令上：它的收场事件原样带回。
+  /// 在把命令交给后端之前同步调。
+  void tagNextSeek(Object tag);
 }
 
 class SeekTracker {
@@ -136,23 +148,22 @@ class SeekTracker {
     return _inFlight = SeekRequest._(_nextId++, kind, targetMs, fromMs);
   }
 
-  /// 后端报告：一次目标为 [targetMs] 的 seek 落地了，落点 [positionMs]。
-  /// [rawPositionMs] 是此刻播放器还吐着的位置（可能仍是跳转前的旧值）。
+  /// 后端的一项回报。[rawPositionMs] 是此刻播放器还吐着的位置（落地那一刻可能仍是
+  /// 跳转前的旧值）。
   ///
-  /// 目标对不上在途记录的是更早一次 seek 的落地（已被顶替），忽略。
-  void onLanded({required int targetMs, int? positionMs, int? rawPositionMs}) {
+  /// 只有 [SeekBackendEvent.tag] 就是在途记录本身时才收场：更早一次 seek 的迟到回报
+  /// （已被顶替）、没人认领的命令、目标恰好相同的别的请求，一律忽略。
+  void onBackendEvent(SeekBackendEvent event, {int? rawPositionMs}) {
     final SeekRequest? request = _inFlight;
-    if (request == null || request.targetMs != targetMs) return;
+    if (request == null || !identical(request, event.tag)) return;
+    if (!event.landed) {
+      _settle(SeekOutcome.failed);
+      return;
+    }
+    final int? positionMs = event.positionMs;
     _landedPositionMs = positionMs;
     _staleRawMs = positionMs == null ? null : rawPositionMs;
     _settle(SeekOutcome.landed, positionMs: positionMs);
-  }
-
-  /// 后端报告：一次目标为 [targetMs] 的 seek 没发生（被拒 / 媒体被换掉）。
-  void onFailed({required int targetMs}) {
-    final SeekRequest? request = _inFlight;
-    if (request == null || request.targetMs != targetMs) return;
-    _settle(SeekOutcome.failed);
   }
 
   /// [request] 的命令没能交给后端（下发时抛错）。已被顶替的记录忽略。

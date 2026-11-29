@@ -29,6 +29,7 @@ import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playable_end.dart';
 import 'package:fushi/src/media/video/mpv_cache_snapshot.dart';
+import 'package:fushi/src/media/video/native_seek_event_source.dart';
 import 'package:fushi/src/media/video/raw_video_frame.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi_engine/media/image_kernels.dart'
@@ -68,7 +69,6 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:media_kit/native_seek.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 
@@ -300,13 +300,15 @@ class VideoPlayerController extends ChangeNotifier
   /// 也不从轮询到的位置去猜：卡在缓冲、暂停着等，都一直算在途；被拒 / 换片则立刻放手。
   final SeekTracker _seekTracker = SeekTracker();
   StreamSubscription<SeekSettlement>? _seekSettledSub;
-  StreamSubscription<Object?>? _seekEventsSub;
+  StreamSubscription<SeekBackendEvent>? _seekEventsSub;
   Player? _seekEventsPlayer;
 
-  /// 当前 Player 的后端会不会回报 seek 的收场（[_bindSeekEvents] 挂上了事件源）。
-  /// 有 Player 而后端不回报时不登记在途记录——没人能让它落地。还没有 Player（未
-  /// [load]）时照常登记：[load] 一开始就用这一片的起播点顶替它。
-  bool _seekEventsBound = false;
+  /// 会回报 seek 收场的后端（[_bindSeekEvents] / [bindSeekBackend] 挂上）。没有它就
+  /// 不登记在途记录——没人能让它收场（未 [load] 的控制器、不回报的后端都一样）。
+  SeekEventSource? _seekBackend;
+
+  final StreamController<void> _framePresented =
+      StreamController<void>.broadcast(sync: true);
 
   /// 每发出一次 seek 就 +1（[seekMs] / [notifyExternalSeek] / [skipToCue] 等全部入口）。
   ///
@@ -1194,16 +1196,25 @@ class VideoPlayerController extends ChangeNotifier
     // 落点 seek 不是（见 [_automaticSubtitleEndHold]）。
     if (!_automaticSubtitleEndHold) _remoteControlRevision++;
     _voidSubtitleEndHoldOfDepartedCue();
-    if (_player != null && !_seekEventsBound) {
+    return _beginTrackedSeek(kind, targetMs);
+  }
+
+  /// 在 [_seekTracker] 里登记一条**紧接着就交给后端**的 seek，并把这条记录绑到那条命令
+  /// 上（[SeekEventSource.tagNextSeek]）：收场事件按请求身份对回来。没有会回报的后端
+  /// 时不登记（并清掉在途记录），返回 null。
+  SeekRequest? _beginTrackedSeek(SeekKind kind, int targetMs) {
+    final SeekEventSource? backend = _seekBackend;
+    if (backend == null) {
       _seekTracker.clear();
       return null;
     }
-    _listenSeekSettled();
-    return _seekTracker.begin(
+    final SeekRequest request = _seekTracker.begin(
       kind: kind,
       targetMs: targetMs,
       fromMs: positionMs,
     );
+    backend.tagNextSeek(request);
+    return request;
   }
 
   /// 显式 seek 作废「当前句」的句尾暂停（mKqIAxIvZA）：把它记成已停过
@@ -1245,62 +1256,57 @@ class VideoPlayerController extends ChangeNotifier
   ///   `MPV_EVENT_SEEK`、`MPV_EVENT_PLAYBACK_RESTART` 归到各条 seek 上；
   /// - 网页后端（[WebVideoPlatformPlayer]）：站点 `<video>` 的 seek 回执。
   ///
-  /// 其它后端不回报，[_seekEventsBound] 保持 false，seek 不登记在途记录。
+  /// 其它后端不回报，[_seekBackend] 保持 null，seek 不登记在途记录。
   void _bindSeekEvents(Player player) {
-    _listenSeekSettled();
     if (identical(_seekEventsPlayer, player)) return;
-    _unbindSeekEvents();
-    _seekEventsPlayer = player;
     final Object? platform = player.platform;
-    if (platform is NativePlayer) {
-      _seekEventsSub = platform.seekEvents.listen(_onNativeSeekEvent);
-    } else if (platform is SeekEventSource) {
-      _seekEventsSub = platform.seekEvents.listen(_onBackendSeekEvent);
-    } else {
-      return;
-    }
-    _seekEventsBound = true;
+    final SeekEventSource? backend = switch (platform) {
+      NativePlayer() => NativeSeekEventSource(platform),
+      SeekEventSource() => platform,
+      _ => null,
+    };
+    _attachSeekBackend(backend);
+    _seekEventsPlayer = player;
   }
 
-  void _listenSeekSettled() {
+  /// 给**没有 [Player]** 的控制器（内置网页播放页：播放器是站点自己的 `<video>`，位置经
+  /// [applyExternalPlaybackState] 注入）接上会回报 seek 收场的后端。页面自己把命令发给
+  /// 站点，发之前经 [skipToCue] / [notifyExternalSeek] 在这里登记；收场事件由 [backend]
+  /// 送回。不接 = 这只控制器的 seek 不登记在途记录。
+  void bindSeekBackend(SeekEventSource backend) {
+    assert(_player == null, 'a loaded controller binds its own player backend');
+    _attachSeekBackend(backend);
+  }
+
+  void _attachSeekBackend(SeekEventSource? backend) {
+    // 不清在途记录：[load] 在挂后端之前已经登记了这一片的起播点。
+    unawaited(_seekEventsSub?.cancel());
+    _seekEventsPlayer = null;
     _seekSettledSub ??= _seekTracker.settled.listen(_onSeekSettled);
+    _seekBackend = backend;
+    _seekEventsSub = backend?.seekEvents.listen(_onBackendSeekEvent);
   }
 
-  /// Player 没了（销毁 / 释放句柄）：不会再有回报，在途记录作废。
+  /// 后端没了（Player 销毁 / 释放句柄）：不会再有回报，在途记录作废。
   void _unbindSeekEvents() {
     unawaited(_seekEventsSub?.cancel());
     _seekEventsSub = null;
     _seekEventsPlayer = null;
-    _seekEventsBound = false;
+    _seekBackend = null;
     _seekTracker.clear();
   }
 
-  void _onNativeSeekEvent(NativeSeekEvent event) {
-    // 不带目标的重启（载入文件、循环、相对 seek）不属于任何一条在途记录。
-    final int? targetMs = event.targetMs;
-    if (targetMs == null) return;
-    _onBackendSeekEvent(
-      SeekBackendEvent(
-        landed: event.phase == NativeSeekPhase.landed,
-        targetMs: targetMs,
-        positionMs: event.positionMs,
-      ),
-    );
+  void _onBackendSeekEvent(SeekBackendEvent event) {
+    // 与 tick / [_onSeekSettled] 读的是同一个位置来源：落地这一刻它可能还是跳转前
+    // 的旧值，[SeekTracker.reconcile] 据此在它更新之前用落点顶着。
+    _seekTracker.onBackendEvent(event, rawPositionMs: positionMs);
+    if (event.landed && !_framePresented.isClosed) _framePresented.add(null);
   }
 
-  void _onBackendSeekEvent(SeekBackendEvent event) {
-    if (event.landed) {
-      _seekTracker.onLanded(
-        targetMs: event.targetMs,
-        positionMs: event.positionMs,
-        // 与 tick / [_onSeekSettled] 读的是同一个位置来源：落地这一刻它可能还是跳转前
-        // 的旧值，[SeekTracker.reconcile] 据此在它更新之前用落点顶着。
-        rawPositionMs: positionMs,
-      );
-    } else {
-      _seekTracker.onFailed(targetMs: event.targetMs);
-    }
-  }
+  /// 后端每次在新位置把帧重新显示出来发一项（libmpv 的 `MPV_EVENT_PLAYBACK_RESTART`：
+  /// 绝对 / 相对 / 逐帧 seek、载入、循环都算；网页后端是 seek 落地）。要「新帧已经在
+  /// 屏上」这个时机的消费者（暂停态截帧 OCR）订阅它，不要按时间退避去试。
+  Stream<void> get framePresented => _framePresented.stream;
 
   /// 一次 seek 收场了：落地 / 失败都立刻按可信位置重算一次字幕（不等下一拍 tick），并
   /// 通知监听者（暂停态截帧 OCR 等「seek 之后」的消费者据此重取）。被顶替的不管——
@@ -1319,10 +1325,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 有 seek 在途（已发出、后端还没说落地或失败）。
   bool get seekInFlight => _seekTracker.inFlight != null;
 
-  /// 测试可见：在途 seek 的记账。单测不起 [Player]，由测试自己调它的 `onLanded` /
-  /// `onFailed` 扮演后端，走「发出 → 在途 → 落地 / 失败」。
+  /// 在途的那次 seek（没有为 null）。测试断言用。
   @visibleForTesting
-  SeekTracker get debugSeekTracker => _seekTracker;
+  SeekRequest? get debugSeekInFlight => _seekTracker.inFlight;
 
   /// 测试可注入的播放位置（毫秒）：widget 测试无真实 [Player]（[positionMs] 恒 null），
   /// 无法驱动 `\fad`/`\fade` 按位置逐帧求不透明度。置非 null 时覆盖 [positionMs]（并经
@@ -3753,7 +3758,7 @@ class VideoPlayerController extends ChangeNotifier
     }
     final Player player = _player ?? Player();
     _bindSeekEvents(player);
-    if (!_seekEventsBound) {
+    if (_seekBackend == null) {
       // 后端不回报 seek 收场：没人能让起播点那条记录落地，不留着它挡进度写入。
       _seekTracker.clear();
       restoreSeek = null;
@@ -4193,20 +4198,15 @@ class VideoPlayerController extends ChangeNotifier
       if (!_isCurrentLoad(player, loadToken)) return; // 复位后换片/销毁。
     }
     // 恢复 seek 同样是一次在途 seek（BUG-2731 后续）：目标换成按真实 duration 复核后的
-    // 起点（near-end 翻转时就是 0），由后端的落地事件收场。不计 [seekGeneration]
+    // 起点（near-end 翻转时就是 0），顶替 open 之前预登记的那条（那条没有对应命令，
+    // 任何后端事件都收不了它），由后端的落地事件收场。不计 [seekGeneration]
     // ——那是给自适应画质区分「用户 seek」的，重开本身已让它 reset。
     if (resolvedStartMs > 0 || startArmed) {
       // - resolvedStartMs > 0：startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐；非
       //   libmpv 回退路径则靠它完成恢复。
       // - 0 且 startArmed：near-end 复核翻转（open 前按断点设了 start，真实 duration 显示
       //   已快看完），mpv 此刻停在断点，必须显式拉回 0，否则用户看到的是「从结尾几秒开始」。
-      restoreSeek = _seekEventsBound
-          ? _seekTracker.begin(
-              kind: SeekKind.restore,
-              targetMs: resolvedStartMs,
-              fromMs: null,
-            )
-          : null;
+      restoreSeek = _beginTrackedSeek(SeekKind.restore, resolvedStartMs);
       await _awaitSeekDispatch(
         restoreSeek,
         player.seek(Duration(milliseconds: resolvedStartMs)),
@@ -5328,24 +5328,22 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// [bookUid] 模拟 [load] 设过的书 id（[_maybeSavePosition] 需非空才会写）；
   /// [restoreTargetMs] 模拟恢复目标（[load] 里那条 [SeekKind.restore] 在途记录）。设后用
-  /// [debugUpdateCueForPosition] 喂位置、用 [debugSeekTracker] 的 `onLanded` / `onFailed`
-  /// 扮演后端，观测 [onPositionWrite] 即可断言守护的「在途跳过 / 落地恢复 / 失败放手」。
+  /// [debugUpdateCueForPosition] 喂位置、由 [backend]（测试里的假后端）回报落地 / 失败，
+  /// 观测 [onPositionWrite] 即可断言守护的「在途跳过 / 落地恢复 / 失败放手」。
   @visibleForTesting
   void debugPrimeRestoreGuardForTesting({
     required String bookUid,
     required int restoreTargetMs,
+    required SeekEventSource backend,
   }) {
     _bookUid = bookUid;
     // 本钩子摆的是「[load] 已成功、正处于恢复 seek 守护中」的状态——媒体在那个时点
     // 必然已经打开，故一并置真 [mediaOpened]，否则位置写入会被「媒体没打开」这道门
     // 挡在 [_restoreInFlight] 之前，本钩子就测不到它本来要测的守护逻辑了。
     _mediaOpened = true;
-    _listenSeekSettled();
-    _seekTracker.begin(
-      kind: SeekKind.restore,
-      targetMs: restoreTargetMs,
-      fromMs: null,
-    );
+    _attachSeekBackend(backend);
+    // 与 [load] 的对齐 seek 同一条登记口。
+    _beginTrackedSeek(SeekKind.restore, restoreTargetMs);
     _lastSavedSec = -1;
   }
 
@@ -7299,6 +7297,7 @@ class VideoPlayerController extends ChangeNotifier
     unawaited(_seekSettledSub?.cancel());
     _seekSettledSub = null;
     _seekTracker.dispose();
+    unawaited(_framePresented.close());
     _videoController = null;
     // Player 没了，「媒体已打开」这条证据随之作废（本控制器已不可能再有位置写入，
     // 复位是为了不让任何迟到的回调借着旧证据放行）。

@@ -33,8 +33,15 @@ void main() {
       final SeekTracker t = SeekTracker();
       final List<SeekSettlement> settled = <SeekSettlement>[];
       t.settled.listen(settled.add);
-      t.begin(kind: SeekKind.plain, targetMs: 1500, fromMs: 9000);
-      t.onLanded(targetMs: 1500, positionMs: 1480, rawPositionMs: 9000);
+      final SeekRequest r = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 1500,
+        fromMs: 9000,
+      );
+      t.onBackendEvent(
+        SeekBackendEvent(landed: true, tag: r, positionMs: 1480),
+        rawPositionMs: 9000,
+      );
       expect(t.inFlight, isNull);
       expect(settled.single.outcome, SeekOutcome.landed);
       expect(settled.single.positionMs, 1480);
@@ -47,17 +54,81 @@ void main() {
       expect(t.reconcile(9000), 9000);
     });
 
-    test('目标对不上的回报（更早一次 seek 的）被忽略', () {
+    test('不是在途那条请求的回报（更早一次 seek 的）被忽略', () {
       final SeekTracker t = SeekTracker();
-      t.begin(kind: SeekKind.plain, targetMs: 6000, fromMs: 0);
+      final SeekRequest first = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 6000,
+        fromMs: 0,
+      );
       final SeekRequest second = t.begin(
         kind: SeekKind.plain,
         targetMs: 18000,
         fromMs: 0,
       );
-      t.onLanded(targetMs: 6000, positionMs: 6000);
-      t.onFailed(targetMs: 6000);
+      t.onBackendEvent(
+        SeekBackendEvent(landed: true, tag: first, positionMs: 6000),
+      );
+      t.onBackendEvent(SeekBackendEvent(landed: false, tag: first));
       expect(t.inFlight, same(second));
+    });
+
+    test('按请求身份对账：目标相同的旧 seek 收场不冒领新记录（BUG-2731 换档路径）', () {
+      // 远端流上 seek 到 5000 还在缓冲 → 按在途目标 5000 重开流：load 在 open 之前
+      // 预登记 restore(5000)，这条记录没有对应命令。loadfile 让旧 seek 报失败，迟到的
+      // 落地同理——目标毫秒数相同，但都不是这条记录的事件。
+      final NativeSeekPipeline p = NativeSeekPipeline();
+      final SeekTracker t = SeekTracker();
+      void feed(NativeSeekEvent? e, {required bool landed}) {
+        if (e == null) return;
+        t.onBackendEvent(
+          SeekBackendEvent(
+            landed: landed,
+            tag: e.tag,
+            positionMs: e.positionMs,
+          ),
+        );
+      }
+
+      final SeekRequest plain = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 5000,
+        fromMs: 1000,
+      );
+      final int serial = p.sent(5000, tag: plain);
+      feed(p.replied(serial, 0), landed: false);
+      final SeekRequest restore = t.begin(
+        kind: SeekKind.restore,
+        targetMs: 5000,
+        fromMs: null,
+      );
+      for (final NativeSeekEvent e in p.fileChanged()) {
+        expect(e.targetMs, 5000);
+        expect(e.tag, same(plain));
+        feed(e, landed: false);
+      }
+      expect(t.inFlight, same(restore));
+      expect(t.isInFlight(SeekKind.restore), isTrue);
+      // 旧 seek 迟到的落地（落点要排队读 time-pos 才发）。
+      t.onBackendEvent(
+        SeekBackendEvent(landed: true, tag: plain, positionMs: 5000),
+      );
+      expect(t.inFlight, same(restore));
+    });
+
+    test('没有交给后端的记录：不带身份的事件收不了它', () {
+      final SeekTracker t = SeekTracker();
+      final SeekRequest restore = t.begin(
+        kind: SeekKind.restore,
+        targetMs: 5000,
+        fromMs: null,
+      );
+      // 载入文件后的重新起播、没人认领的直发 seek：tag 为 null。
+      t.onBackendEvent(const SeekBackendEvent(landed: true, positionMs: 5000));
+      t.onBackendEvent(const SeekBackendEvent(landed: false));
+      expect(t.inFlight, same(restore));
+      t.abandon(restore);
+      expect(t.inFlight, isNull);
     });
 
     test('失败 / 下发抛错 / 清空：各发一项收场，被顶替的记录不能再作废新记录', () {
@@ -69,10 +140,14 @@ void main() {
         targetMs: 1,
         fromMs: 0,
       );
-      t.begin(kind: SeekKind.plain, targetMs: 2, fromMs: 0);
+      final SeekRequest second = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 2,
+        fromMs: 0,
+      );
       t.abandon(first);
       expect(t.inFlightTargetMs, 2);
-      t.onFailed(targetMs: 2);
+      t.onBackendEvent(SeekBackendEvent(landed: false, tag: second));
       expect(t.inFlight, isNull);
       final SeekRequest third = t.begin(
         kind: SeekKind.cue,
@@ -130,8 +205,8 @@ void main() {
       final int s = p.sent(12000);
       expect(p.replied(s, 0), isNull);
       p.seekStarted();
-      expect(p.restarted(), 12000);
-      expect(p.restarted(), isNull, reason: '之后的重启（循环 / 相对 seek）不带目标');
+      expect(p.restarted()!.targetMs, 12000);
+      expect(p.restarted(), isNull, reason: '之后的重启（循环 / 相对 seek）不属于任何命令');
     });
 
     test('受理之后、SEEK 之前到的 RESTART 属于上一次 seek', () {
@@ -142,9 +217,9 @@ void main() {
       final int b = p.sent(18000);
       p.replied(b, 0);
       // 上一次 seek 的重启：b 的 SEEK 事件还没来。
-      expect(p.restarted(), 6000);
+      expect(p.restarted()!.serial, a);
       p.seekStarted();
-      expect(p.restarted(), 18000);
+      expect(p.restarted()!.serial, b);
     });
 
     test('排队的多条 seek 合并成一次：落地归最后受理的那条', () {
@@ -156,15 +231,18 @@ void main() {
       p.replied(b, 0);
       p.replied(c, 0);
       p.seekStarted();
-      expect(p.restarted(), 25000);
+      expect(p.restarted()!.serial, c);
     });
 
     test('被拒 / 换片 / 销毁：报失败', () {
       final NativeSeekPipeline p = NativeSeekPipeline();
-      final int a = p.sent(5000);
+      final Object tag = Object();
+      final int a = p.sent(5000, tag: tag);
       final NativeSeekEvent? rejected = p.replied(a, -12);
       expect(rejected!.phase, NativeSeekPhase.failed);
       expect(rejected.targetMs, 5000);
+      expect(rejected.serial, a);
+      expect(rejected.tag, same(tag));
 
       final int b = p.sent(7000);
       p.replied(b, 0);

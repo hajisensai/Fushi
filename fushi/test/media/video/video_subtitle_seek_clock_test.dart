@@ -1,23 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show resolveMiningCueForPosition;
 import 'package:fushi_audio/fushi_audio.dart';
-
-/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。单测不起 Player，没有
-/// 后端替它回报；落地与否只听后端的事件，不从喂进去的位置去猜（SeekTracker）。
-void _landSeek(VideoPlayerController c, {int? positionMs}) {
-  final SeekRequest request = c.debugSeekTracker.inFlight!;
-  c.debugSeekTracker.onLanded(
-    targetMs: request.targetMs,
-    positionMs: positionMs ?? request.targetMs,
-    // 落地这一刻播放器还吐着的位置（真实路径由控制器在收到后端事件时填）。
-    rawPositionMs: c.positionMs,
-  );
-}
+import '../../helpers/fake_seek_backend.dart';
 
 /// BUG-3313：ASS 字幕跳转后位置 / 时间错乱。
 ///
@@ -77,7 +65,7 @@ void main() {
       'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,い\n'
       r'Dialogue: 0,0:00:10.00,0:00:12.00,K,,0,0,0,,{\t(0,1000,\1a&HFF&)}あ',
     );
-    final VideoPlayerController c = VideoPlayerController();
+    final VideoPlayerController c = trackedVideoController();
     addTearDown(c.dispose);
     c.setCues(cues);
     c.debugSetIsPlayingForTesting(false);
@@ -106,7 +94,7 @@ void main() {
 
   group('字幕时钟 subtitleClockMs', () {
     test('普通 seek 暂停在途：时钟停在目标，ASS 动画与活动集同一个时间点', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -123,7 +111,7 @@ void main() {
     });
 
     test('落地后时钟回到真实位置（不把动画钉在跳转目标）', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -132,7 +120,7 @@ void main() {
 
       await c.seekMs(5500);
       expect(c.subtitleClockMs, 5500, reason: '真实位置还是旧值');
-      _landSeek(c, positionMs: 5520);
+      landSeek(c, positionMs: 5520);
       c.debugSetPositionForTesting(5520);
       expect(c.subtitleClockMs, 5520, reason: '已落地：跟真实位置逐帧走');
       c.debugUpdateCueForPosition(5520);
@@ -141,7 +129,7 @@ void main() {
     });
 
     test('图形字幕遮蔽层用的 effectivePositionMs 仍是真实位置（位图由 libmpv 按真实帧画）', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -152,7 +140,7 @@ void main() {
     });
 
     test('skipToCue 在途 / 引导窗口内：时钟取目标句起点（与渲染集同一取样点），落进句内后跟真实位置', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       final List<AudioCue> cues = <AudioCue>[
         _cue(0, 1000, 2000),
@@ -187,7 +175,7 @@ void main() {
     });
 
     test('skipToCue 在途时钟换回原始轴：目标句起点 + 调轴', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -202,7 +190,7 @@ void main() {
     });
 
     test('skipToCue 已落地（宽限作废）又播过句尾：时钟回真实位置，不被拽回句首', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -210,7 +198,7 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.skipToCue(c.cues[1]);
-      _landSeek(c);
+      landSeek(c);
       c.debugSetPositionForTesting(5500);
       c.debugUpdateCueForPosition(5500);
       // 自然播过句尾：seek 已收场，本拍之前时钟就该跟真实位置。
@@ -226,7 +214,7 @@ void main() {
       'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,い\n'
       r'Dialogue: 0,0:00:10.00,0:00:12.00,K,,0,0,0,,{\fad(0,500)}あ',
     );
-    final VideoPlayerController c = VideoPlayerController();
+    final VideoPlayerController c = trackedVideoController();
     addTearDown(c.dispose);
     c.setCues(cues);
     c.debugSetIsPlayingForTesting(true);
@@ -259,7 +247,7 @@ void main() {
 
   group('图形字幕：制卡按位置取句与图形锚点同一个时钟（真实位置）', () {
     VideoPlayerController graphic() {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       c.debugSetGraphicSubtitleActiveForTesting(
         true,
         streamIndex: 0,
@@ -300,7 +288,7 @@ void main() {
     });
 
     test('文本流：miningPositionMs 就是字幕时钟', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -313,7 +301,7 @@ void main() {
 
   group('逐帧步进作废 seek 在途状态', () {
     test('暂停态 seek 后逐帧：字幕时钟跟真实位置，不永久停在跳转目标', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -321,7 +309,7 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.seekMs(5990);
-      _landSeek(c);
+      landSeek(c);
       c.debugSetPositionForTesting(5990);
       expect(c.subtitleClockMs, 5990);
 
@@ -334,7 +322,7 @@ void main() {
     });
 
     test('skipToCue 快照期间逐帧：快照作废，时钟跟真实位置', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 5000, 6000)]);
       c.debugSetIsPlayingForTesting(false);
@@ -358,7 +346,7 @@ void main() {
     ];
 
     test('暂停态 seek 进 line1 后按下一句：到 line2（修复前按旧位置算出 line1，原地）', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(cues());
       c.debugSetIsPlayingForTesting(false);
@@ -373,7 +361,7 @@ void main() {
     });
 
     test('暂停态 seek 进 line2 后按上一句：到 line1（修复前按旧位置算不出上一句）', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(cues());
       c.debugSetIsPlayingForTesting(false);
@@ -390,7 +378,7 @@ void main() {
 
   group('普通 seek 往回跳：滞后旧位置不被误判落地', () {
     test('播放态往回跳远：旧位置大于目标也不把上一句闪回来', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 8000, 10000)]);
       c.debugSetIsPlayingForTesting(true);
@@ -406,7 +394,7 @@ void main() {
       expect(c.currentCue!.text, 'line0');
       expect(c.subtitleClockMs, 1500);
 
-      _landSeek(c, positionMs: 1520);
+      landSeek(c, positionMs: 1520);
       c.debugSetPositionForTesting(1520);
       c.debugUpdateCueForPosition(1520);
       expect(c.currentCue!.text, 'line0');
@@ -416,7 +404,7 @@ void main() {
     });
 
     test('播放态短距离往回跳：落地窗口内的旧位置也不算落地', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 2500, 3500)]);
       c.debugSetIsPlayingForTesting(true);

@@ -386,7 +386,6 @@ RemoteAudioMaterializer? musicLyricsClipMaterializer;
 typedef _MusicAdvancedMiningSession = ({
   String trackUid,
   Duration lookupPosition,
-  bool wasPlaying,
   (int, int)? suspendedLoop,
   bool previewed,
 });
@@ -1155,7 +1154,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _advancedMiningSession = (
       trackUid: item.trackUid,
       lookupPosition: _engine.position,
-      wasPlaying: _engine.isPlaying,
       suspendedLoop: null,
       previewed: false,
     );
@@ -1225,25 +1223,32 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _advancedMiningSession = (
       trackUid: session.trackUid,
       lookupPosition: session.lookupPosition,
-      wasPlaying: session.wasPlaying,
       suspendedLoop: suspended,
       previewed: true,
     );
+    // 试听借走了播放头：对话框算一个按住播放的持有者（此刻在播就记一次欠的续播），
+    // 关窗时放手。还有别的持有者（查词浮层）按着就不会自己播起来。
+    _lookupHolds.acquire(PlaybackHoldReason.dialog);
     return _rangePreview.play(start, end);
   }
 
   /// 对话框关闭（确认或取消）：试听过的，停试听、恢复撤下的 A-B 循环、把播放头放回
-  /// 查词时的位置；打开对话框时正在播的接着播（查词暂停的由关查词弹窗统一续播）。
+  /// 查词时的位置，然后放手（[PlaybackHoldReason.dialog]）：试听前正在播、且没有别的
+  /// 持有者按着才接着播（查词暂停的由关查词弹窗统一续播）。
   Future<void> _closeAdvancedMiningSession() async {
     final _MusicAdvancedMiningSession? session = _advancedMiningSession;
     _advancedMiningSession = null;
     if (session == null || !session.previewed) return;
     await _rangePreview.stop();
-    if (!mounted || _engine.current?.trackUid != session.trackUid) return;
+    if (!mounted || _engine.current?.trackUid != session.trackUid) {
+      // 换了曲 / 页面没了：只销账，不替用户播。
+      _lookupHolds.release(PlaybackHoldReason.dialog, resume: false);
+      return;
+    }
     final (int, int)? loop = session.suspendedLoop;
     if (loop != null) await _applyLoop(loop.$1, loop.$2);
     await _engine.seek(session.lookupPosition);
-    if (session.wasPlaying && !_engine.isPlaying) await _engine.play();
+    _lookupHolds.release(PlaybackHoldReason.dialog);
   }
 
   /// 查词弹窗点「+」制卡（设计 §12）：句子 = 查词那行，音频片段 = 该行（前后扩 0.5 s），

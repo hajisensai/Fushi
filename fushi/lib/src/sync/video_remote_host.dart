@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/media_search_text.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/sync/video_remote_cover.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -291,6 +292,8 @@ final class VideoRemotePlaybackBinding {
     this.episodeCover,
     this.close,
     this.seekStep,
+    this.playbackHolds,
+    this.playbackHoldsSettled,
   });
   final String Function() identity;
   final String Function() title;
@@ -299,6 +302,34 @@ final class VideoRemotePlaybackBinding {
   final List<VideoRemoteCue> Function() cues;
   final Map<String, Object?> Function() state;
   final Future<void> Function(String, Map<String, dynamic>) command;
+
+  /// The player page's own [PlaybackHoldSet]. A phone lookup holds playback as
+  /// [PlaybackHoldReason.remoteLookup] in it, next to the page's other pause
+  /// sources (in-page lookup, caret, background, dialogs), so closing the
+  /// phone lookup never starts playback another source still holds. Null: the
+  /// player has no other pause source (a browser tab driven by the extension
+  /// host); the phone lookup then keeps a set of its own over [command].
+  final PlaybackHoldSet? playbackHolds;
+
+  /// Completes once the player has carried out the pause / resume that
+  /// [playbackHolds] last issued (the set itself only starts them). The host
+  /// waits on it before reading [state] back, like it used to wait on its own
+  /// pause command.
+  final Future<void> Function()? playbackHoldsSettled;
+
+  /// The set a phone lookup holds playback in (see [playbackHolds]).
+  PlaybackHoldSet get lookupHolds => playbackHolds ?? _standalone.holds;
+
+  /// The pause / resume [lookupHolds] last issued has been carried out.
+  Future<void> lookupHoldsSettled() => playbackHolds == null
+      ? _standalone.settled
+      : playbackHoldsSettled?.call() ?? Future<void>.value();
+
+  _StandaloneLookupHolds get _standalone =>
+      _standaloneHolds[this] ??= _StandaloneLookupHolds(this);
+  static final Expando<_StandaloneLookupHolds> _standaloneHolds =
+      Expando<_StandaloneLookupHolds>();
+
   final Future<Map<String, Object?>> Function(
     VideoRemoteCue,
     Map<String, dynamic>,
@@ -1111,7 +1142,16 @@ final class VideoRemoteHost implements VideoRemoteService {
         _lookup = null;
         if (body['replaceContextId'] == previous.id &&
             previous.peerId == peerId) {
-          if (await _reclaimPause(previous)) handedOver = previous;
+          if (await _reclaimPause(previous)) {
+            handedOver = previous;
+          } else {
+            // Someone at the desktop took over: the old lookup's hold ends
+            // without a resume, and the new lookup starts from what is there.
+            binding.lookupHolds.release(
+              PlaybackHoldReason.remoteLookup,
+              resume: false,
+            );
+          }
         } else {
           await _resume(previous);
         }
@@ -1120,10 +1160,17 @@ final class VideoRemoteHost implements VideoRemoteService {
         _requireSession(body);
       }
       final Map<String, Object?> before = binding.state();
-      final bool wasPlaying = before['playing'] == true;
-      final int beforeControl = _controlRevision(before);
-      if (wasPlaying) {
-        await binding.command('pause', <String, dynamic>{});
+      // The lookup holds playback in the player's hold set (pausing it when it
+      // is playing). A handed-over lookup already holds it.
+      if (handedOver == null &&
+          binding.lookupHolds.acquire(PlaybackHoldReason.remoteLookup)) {
+        await binding.lookupHoldsSettled();
+        // The lookup's own pause moves the revision by exactly one. Anything
+        // more happened at the desktop while the pause was in flight: the
+        // pause is that person's now, and the lookup will not resume it.
+        if (_controlRevision(binding.state()) != _controlRevision(before) + 1) {
+          binding.lookupHolds.surrender();
+        }
       }
       final int control = _controlRevision(binding.state());
       final _RemoteLookup lookup = _RemoteLookup(
@@ -1133,7 +1180,6 @@ final class VideoRemoteHost implements VideoRemoteService {
         body['subtitleVersion'] as int,
         binding,
         cue,
-        handedOver?.resume ?? (wasPlaying && control == beforeControl + 1),
         control,
         handedOver != null
             ? handedOver.pausedAtMs
@@ -1553,15 +1599,23 @@ final class VideoRemoteHost implements VideoRemoteService {
     await _resume(lookup);
   }
 
-  /// Ends [lookup]: resumes the playback it paused, but only while that pause
-  /// is still its own ([_reclaimPause]).
+  /// Ends [lookup]: lets go of the playback it held. Whether playback then
+  /// resumes is the hold set's call (it paused a playing player, and no other
+  /// source still holds it); here only the lookup's own veto applies: someone
+  /// at the desktop took over since ([_reclaimPause]), or playback is running
+  /// again for a reason that is not the lookup's audition.
   Future<void> _resume(_RemoteLookup lookup) async {
-    if (!await _reclaimPause(lookup) || !lookup.resume) return;
+    final bool owned = await _reclaimPause(lookup);
     final VideoRemotePlaybackBinding binding = lookup.binding;
     // An audition was stopped and rewound by [_reclaimPause]; otherwise the
     // desktop must still be paused exactly as the lookup left it.
-    if (lookup.previewed || binding.state()['playing'] == false) {
-      await binding.command('play', <String, dynamic>{});
+    final bool resume =
+        owned && (lookup.previewed || binding.state()['playing'] == false);
+    if (binding.lookupHolds.release(
+      PlaybackHoldReason.remoteLookup,
+      resume: resume,
+    )) {
+      await binding.lookupHoldsSettled();
       _publish();
     }
   }
@@ -1676,6 +1730,25 @@ String _fingerprint(String operation, Map<String, dynamic> body) => sha256
     .convert(utf8.encode(jsonEncode(<Object?>[operation, _canonical(body)])))
     .toString();
 
+/// The hold set of a player that has no other pause source: pause / resume go
+/// out as the binding's own commands.
+final class _StandaloneLookupHolds {
+  _StandaloneLookupHolds(VideoRemotePlaybackBinding binding) {
+    holds = PlaybackHoldSet(
+      CallbackPlaybackHoldTarget(
+        isPlaying: () => binding.state()['playing'] == true,
+        pause: () => settled = binding.command('pause', <String, dynamic>{}),
+        resume: () => settled = binding.command('play', <String, dynamic>{}),
+      ),
+    );
+  }
+
+  late final PlaybackHoldSet holds;
+
+  /// The command the set last issued.
+  Future<void> settled = Future<void>.value();
+}
+
 final class _RemoteLookup {
   _RemoteLookup(
     this.id,
@@ -1684,7 +1757,6 @@ final class _RemoteLookup {
     this.subtitleVersion,
     this.binding,
     this.cue,
-    this.resume,
     this.controlRevision,
     this.pausedAtMs,
   );
@@ -1692,7 +1764,6 @@ final class _RemoteLookup {
   final int subtitleVersion;
   final VideoRemotePlaybackBinding binding;
   final VideoRemoteCue cue;
-  final bool resume;
 
   /// The desktop's `controlRevision` as this lookup last left it: right after
   /// its own pause, then after each audition action

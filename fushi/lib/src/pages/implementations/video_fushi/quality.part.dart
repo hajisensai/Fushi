@@ -17,10 +17,12 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 载入后探测当前流是否为 HLS master（多档画质），填充画质菜单状态。
   ///
   /// 先复位画质态（新片默认无菜单），再仅对网络 `.m3u8`/`.m3u` 直链 fetch 内容：是
-  /// master 就解析 variant（高到低排序）填入；否则保持空态。用 [_hlsDetectSeq] 去重，
+  /// master 就解析 variant（高到低排序）填入；否则保持空态。用 [VideoEpisodeTaskKind.hlsDetect] 去重，
   /// 探测期间换片则丢弃迟到结果。
   Future<void> _detectHlsVariantsForLoad(String? mediaUri) async {
-    final int seq = ++_hlsDetectSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.hlsDetect,
+    );
     if (mounted) {
       _rebuild(() {
         _hlsMasterUri = null;
@@ -50,7 +52,7 @@ extension _VideoQuality on _VideoFushiPageState {
       return;
     }
     if (variants.isEmpty) return;
-    if (seq != _hlsDetectSeq || !mounted) return; // 探测期间换片：丢弃。
+    if (!seq.isCurrent || !mounted) return; // 探测期间换片：丢弃。
     _rebuild(() {
       _hlsMasterUri = mediaUri;
       _hlsVariants = variants;
@@ -183,8 +185,9 @@ extension _VideoQuality on _VideoFushiPageState {
     if (client is! UrlStreamVideoClient || _currentYoutubeWatchUrl == null) {
       return;
     }
-    if (_episode.youtubeVariantsResolved || _episode.youtubeVariantsLoading)
+    if (_episode.youtubeVariantsResolved || _episode.youtubeVariantsLoading) {
       return;
+    }
     final VideoEpisodeSession seq = _episodeSlot.current;
     _rebuild(() => _episode.youtubeVariantsLoading = true);
     try {
@@ -272,6 +275,8 @@ extension _VideoQuality on _VideoFushiPageState {
     // audio-only 流（切档只换画面清晰度）。字幕经现有 cue + 当前 source 保留。
     await _separatedAudio.runLoad<void>(
       () => _applyLoad(
+        // 同一集内换一条流：仍是当前这一程。
+        session: _episodeSlot.current,
         videoPath: null,
         mediaUri: videoUrl,
         cues: cues,
@@ -330,6 +335,8 @@ extension _VideoQuality on _VideoFushiPageState {
         final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
+          // 同一集内换一条流：仍是当前这一程。
+          session: _episodeSlot.current,
           videoPath: null,
           mediaUri: fallback,
           cues: cues,
@@ -623,6 +630,8 @@ extension _VideoQuality on _VideoFushiPageState {
     // 都清空上一片的外挂轨，不带就是切档后无声 / 配音从音轨菜单消失。
     await _separatedAudio.runLoad<void>(
       () => _applyLoad(
+        // 同一集内换一条流：仍是当前这一程。
+        session: _episodeSlot.current,
         videoPath: null,
         mediaUri: target,
         cues: cues,
