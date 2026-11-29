@@ -64,15 +64,11 @@ class SrsWordAudioBackfillController extends ChangeNotifier {
   SrsWordAudioBackfillController({
     required this.scan,
     required this.deps,
-    this.onWritten,
   });
 
   /// 扫出待补的卡。
   final Future<List<SrsWordAudioBackfillItem>> Function() scan;
   final SrsWordAudioBackfillDeps deps;
-
-  /// 跑完（含取消）且写过卡时调用：让列表 / 复习页重读。
-  final VoidCallback? onWritten;
 
   SrsWordAudioBackfillPhase _phase = SrsWordAudioBackfillPhase.scanning;
   SrsWordAudioBackfillPhase get phase => _phase;
@@ -140,7 +136,6 @@ class SrsWordAudioBackfillController extends ChangeNotifier {
     }
     _result = result;
     _phase = SrsWordAudioBackfillPhase.done;
-    if (result.filled > 0) onWritten?.call();
     _notify();
   }
 
@@ -175,7 +170,6 @@ Future<void> openSrsWordAudioBackfill(
             fieldsById: <String, String>{fields.audioFieldId: value},
           ),
         ),
-        onWritten: () {},
       );
   final Future<void> run = controller.start();
   try {
