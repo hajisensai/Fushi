@@ -708,6 +708,33 @@ void main() {
   });
 
   group('故障条一次离屏（性能优化，观感不变）', () {
+    test('离屏图尺寸与撕裂强度、种子无关，且盖得住每条的横移', () {
+      // 每帧同尺寸，下层（ANGLE / D3D11）才能复用上一帧释放的那块；尺寸逐帧变会让旧图堆积。
+      for (final (Size size, double dpr) in <(Size, double)>[
+        (const Size(1267, 684.5), 2),
+        (const Size(1280, 720), 1.5),
+        (const Size(320, 240), 1),
+      ]) {
+        final ({int width, int height, double pad}) ref =
+            sonnetGlitchSnapshotGeometry(size, dpr, 1);
+        expect((ref.pad * dpr) % 1, 0);
+        for (int seed = 0; seed < 400; seed += 7) {
+          for (final double glitch in <double>[0.01, 0.2, 0.48, 0.6, 1]) {
+            final ({int width, int height, double pad}) g =
+                sonnetGlitchSnapshotGeometry(size, dpr, glitch);
+            expect(g, ref);
+            for (int i = 0; i < 14; i++) {
+              final double shift =
+                  (sonnetGlitchShift(seed, i, glitch, size.width) * dpr)
+                      .roundToDouble() /
+                  dpr;
+              expect(shift.abs(), lessThanOrEqualTo(g.pad));
+            }
+          }
+        }
+      }
+    });
+
     testWidgets('贴 14 次同一张图 与 逐条重放矢量场景逐像素一致', (WidgetTester tester) async {
       const Size size = Size(320, 240);
       final TextPainter text = TextPainter(

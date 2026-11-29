@@ -1036,6 +1036,13 @@ class SonnetPainter extends CustomPainter {
 /// 14 条只是同一张图换裁切和偏移贴 14 次。原来每条都把整幅矢量场景（含所有字、MG 路径）
 /// 重放一遍，故障条亮起的那几帧光栅成本是平时的 14 倍；现在是一次离屏加 14 个贴图四边形。
 /// 图与屏幕同一像素网格、偏移是整像素，贴出来与直接画逐像素相同（测试在真引擎上逐像素对照）。
+///
+/// 离屏图的尺寸只取决于画布大小与设备像素比（[sonnetGlitchSnapshotGeometry]），整段撕裂里
+/// 每帧都一样大：`toImageSync` 在 Impeller 里每次都新建一张渲染目标（`DisplayListToTexture`
+/// 特意不走渲染目标缓存，`impeller/display_list/dl_dispatcher.cc`），释放后的回收在更下层
+/// （Windows 上是 ANGLE / D3D11）延迟进行。原先留边跟着这一帧的最大横移变、每帧尺寸都不同，
+/// Windows 真机上撕裂一次 RSS 多出 0.3～1.1 GB；尺寸固定后多数撕裂只多几十 MB（同尺寸的
+/// 释放块看来能被下一帧接着用，这一层的源码不在引擎仓里，是按实测推断）。
 void paintSonnetGlitchBands(
   Canvas canvas,
   ui.Picture picture,
@@ -1055,14 +1062,11 @@ void paintSonnetGlitchBands(
       (sonnetGlitchShift(seed, i, glitch, size.width) * dpr).roundToDouble() /
           dpr,
   ];
-  double maxShift = 0;
-  for (final double v in shifts) {
-    maxShift = math.max(maxShift, v.abs());
-  }
-  final double pad = maxShift;
-  final int padPx = (pad * dpr).round();
-  final int pw = math.max(1, (size.width * dpr).ceil() + padPx * 2);
-  final int ph = math.max(1, (size.height * dpr).ceil() + 1);
+  final ({int width, int height, double pad}) geo =
+      sonnetGlitchSnapshotGeometry(size, dpr, glitch);
+  final double pad = geo.pad;
+  final int pw = geo.width;
+  final int ph = geo.height;
   final ui.PictureRecorder rec = ui.PictureRecorder();
   final Canvas c = Canvas(rec);
   c.scale(dpr);
@@ -1114,6 +1118,23 @@ void paintSonnetGlitchBands(
 }
 
 final Paint _glitchImagePaint = Paint()..filterQuality = FilterQuality.low;
+
+/// 故障条离屏图的像素尺寸与左右留边（逻辑像素）。留边取横移的理论上限
+/// `glitch × 0.1 × 宽`（[sonnetGlitchShift]），glitch 不超过 1 时按 1 算，向上取整到整设备像素，
+/// 于是在同一画布上与 glitch 强度、种子无关，每帧同尺寸。
+({int width, int height, double pad}) sonnetGlitchSnapshotGeometry(
+  Size size,
+  double devicePixelRatio,
+  double glitch,
+) {
+  final double dpr = devicePixelRatio > 0 ? devicePixelRatio : 1;
+  final int padPx = (math.max(1.0, glitch) * 0.1 * size.width * dpr).ceil();
+  return (
+    width: math.max(1, (size.width * dpr).ceil() + padPx * 2),
+    height: math.max(1, (size.height * dpr).ceil() + 1),
+    pad: padPx / dpr,
+  );
+}
 
 /// 第 [i] 条故障条的横移（folia `sonnetTransitionFilter` 的取法）。
 double sonnetGlitchShift(int seed, int i, double glitch, double width) {
