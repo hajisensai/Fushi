@@ -63,13 +63,172 @@ void main() {
       );
       expect(
         scanSuiteRequirement("$_testOn('!windows')").platforms,
-        <DistPlatform>{DistPlatform.macos},
+        <DistPlatform>{DistPlatform.macos, DistPlatform.linux},
       );
       expect(
         scanSuiteRequirement("$_testOn('mac-os')").platforms,
         <DistPlatform>{DistPlatform.macos},
       );
       expect(scanSuiteRequirement("$_testOn('vm')").platforms, isEmpty);
+    });
+
+    // The runner does not load a suite where its selector is false: a
+    // placement there executes nothing (flatpak_launcher_x11_fallback_test
+    // on the Windows / macOS workers, 2026-11-29).
+    test('a selector pins to every platform it admits, Linux included', () {
+      expect(
+        scanSuiteRequirement("$_testOn('linux')").platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement("$_testOn('posix')").platforms,
+        <DistPlatform>{DistPlatform.macos, DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement("$_testOn('!mac-os')").platforms,
+        <DistPlatform>{DistPlatform.windows, DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement("$_testOn('vm && (linux || windows)')").platforms,
+        <DistPlatform>{DistPlatform.windows, DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement("$_testOn('windows ? vm : linux')").platforms,
+        <DistPlatform>{DistPlatform.windows, DistPlatform.linux},
+      );
+    });
+
+    test('a platform check only narrows what the selector admits', () {
+      expect(
+        scanSuiteRequirement(
+          "$_testOn('!windows')\nif (${_platform}isMacOS) {}",
+        ).platforms,
+        <DistPlatform>{DistPlatform.macos},
+      );
+      // The check names a platform the file never loads on.
+      expect(
+        scanSuiteRequirement(
+          "$_testOn('linux')\nif (${_platform}isWindows) {}",
+        ).platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+    });
+
+    test('a selector nobody can read, or no worker platform matches: '
+        'left unpinned', () {
+      expect(platformsAdmittedBy('windows &&'), DistPlatform.values.toSet());
+      expect(platformsAdmittedBy('a b'), DistPlatform.values.toSet());
+      expect(scanSuiteRequirement("$_testOn('browser')").platforms, isEmpty);
+    });
+  });
+
+  group('placements no worker can run', () {
+    const DistUnit linux = DistUnit(
+      path: 'test/l_test.dart',
+      weightMs: 1,
+      platform: DistPlatform.linux,
+    );
+    const DistUnit mac = DistUnit(
+      path: 'test/m_test.dart',
+      weightMs: 1,
+      platform: DistPlatform.macos,
+    );
+    const DistUnit any = DistUnit(path: 'test/a_test.dart', weightMs: 1);
+
+    test('a Linux placement without a Linux worker is left to CI; a '
+        'Windows / macOS one is stranded', () {
+      final List<DistNoWorker> out = distNoWorker(
+        <DistUnit>[linux, mac, any],
+        anyEligible: (DistUnit u) => u.platform == null,
+        configPlatforms: <DistPlatform>{DistPlatform.windows},
+      );
+      expect(out.map((DistNoWorker n) => n.unit), <DistUnit>[linux, mac]);
+      expect(out.first.leftToCi, isTrue);
+      expect(out.first.line, contains('no worker can run it'));
+      expect(out.first.line, contains('test/l_test.dart needs linux'));
+      expect(out.last.leftToCi, isFalse);
+    });
+
+    test('with a Linux worker in the config, a Linux placement nobody '
+        'takes is stranded like any other', () {
+      final List<DistNoWorker> out = distNoWorker(
+        <DistUnit>[linux],
+        anyEligible: (DistUnit u) => false,
+        configPlatforms: <DistPlatform>{DistPlatform.linux},
+      );
+      expect(out.single.leftToCi, isFalse);
+    });
+
+    test('an offload without this machine in it hands the command back when '
+        'a suite has nowhere else to run', () {
+      final List<DistNoWorker> noWorker = distNoWorker(
+        <DistUnit>[linux, mac, any],
+        anyEligible: (DistUnit u) => u.platform == null,
+        configPlatforms: <DistPlatform>{DistPlatform.windows},
+      );
+      // --no-local: the mac suite would never run; the one left to CI is
+      // nobody's here either way.
+      expect(
+        distOffloadHandsBack(
+          noWorker,
+          localInRun: false,
+        ).map((DistNoWorker n) => n.unit),
+        <DistUnit>[mac],
+      );
+      // With this machine as the run's peer the verdict reports them itself.
+      expect(distOffloadHandsBack(noWorker, localInRun: true), isEmpty);
+      expect(
+        distOffloadHandsBack(const <DistNoWorker>[], localInRun: false),
+        isEmpty,
+      );
+      // dist_test.dart asks before it plans anything.
+      final String distTest = File('tool/dist_test.dart').readAsStringSync();
+      expect(
+        distTest.indexOf('distOffloadHandsBack('),
+        inInclusiveRange(0, distTest.indexOf('DistSuiteQueue queue')),
+      );
+    });
+
+    test('every selector-gated suite of the repo is only placed where its '
+        'selector admits', () {
+      final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');
+      final Directory repo = Directory.current.parent;
+      final List<File> suites = <File>[
+        for (final Directory root in <Directory>[
+          Directory('${repo.path}/fushi/test'),
+          ...Directory('${repo.path}/packages')
+              .listSync()
+              .whereType<Directory>()
+              .map((Directory d) => Directory('${d.path}/test'))
+              .where((Directory d) => d.existsSync()),
+        ])
+          ...root
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('_test.dart')),
+      ];
+      int gated = 0;
+      for (final File suite in suites) {
+        final String source = suite.readAsStringSync();
+        final Iterable<RegExpMatch> selectors = selector.allMatches(source);
+        if (selectors.isEmpty) continue;
+        gated++;
+        final Set<DistPlatform> placed = scanSuiteRequirement(source).platforms;
+        for (final RegExpMatch m in selectors) {
+          final Set<DistPlatform> admitted = platformsAdmittedBy(m.group(1)!);
+          if (admitted.isEmpty) continue;
+          expect(
+            admitted.containsAll(placed.isEmpty ? DistPlatform.values : placed),
+            isTrue,
+            reason:
+                '${suite.path}: placed on '
+                '${placed.isEmpty ? 'any platform' : placed} but its '
+                'selector "${m.group(1)}" only admits $admitted',
+          );
+        }
+      }
+      // The scan found the gated suites at all (68 on 2026-11-29).
+      expect(gated, greaterThan(30));
     });
 
     test('capability tags, file-level and per test, multi-line', () {
