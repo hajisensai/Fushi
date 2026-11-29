@@ -5,6 +5,10 @@ import 'package:test/test.dart';
 /// 架构重构 H2 的守卫：「现在是哪一程起播」是 [VideoEpisodeSession] 对象，本集状态挂在
 /// 会话的 `VideoEpisodeState` 上。再往视频页加一个手工比较的换集计数器、或把本集状态
 /// 加回页面 State 再去换集处补一行复位，就红。
+///
+/// 「一程沿调用链传下去、下层不读当前一程」由 fushi_lints 规则
+/// `fushi_episode_session_threading` 按解析出的 getter 与形参类型认
+/// （`packages/fushi_lints/lib/src/rules/episode_session_threading.dart`）。
 void main() {
   final Directory partsDir = Directory(
     'lib/src/pages/implementations/video_fushi',
@@ -71,27 +75,6 @@ void main() {
     expect('_episodeSlot.close()'.allMatches(all).length, 1);
   });
 
-  test('_applyLoad 必须被告知属于哪一程，不自己去读「当前一程」', () {
-    final String body = bodyOf('Future<void> _applyLoad({');
-    expect(body, contains('required VideoEpisodeSession session,'));
-    expect(
-      body.contains('_episodeSlot.current'),
-      isFalse,
-      reason: '载入属于哪一程由调用方传入；函数体里再读当前一程，起播入口忘了开一程也看不出来',
-    );
-    final Iterable<RegExpMatch> calls = RegExp(
-      r'\b_applyLoad\(\s*(?://[^\n]*\s*)*(\w+):',
-    ).allMatches(all);
-    expect(calls, isNotEmpty);
-    for (final RegExpMatch call in calls) {
-      expect(
-        call.group(1),
-        'session',
-        reason: '每个 _applyLoad 调用第一个实参是 session',
-      );
-    }
-  });
-
   test('已收进 VideoEpisodeState 的本集状态不再是页面字段，也没有逐字段复位', () {
     final String state = File(
       'lib/src/media/video/session/video_episode_session.dart',
@@ -137,11 +120,9 @@ void main() {
   });
 
   test('视频页不再有手工比较的任务计数器：只认最后一次的任务走 VideoEpisodeTask', () {
-    // 页面上以 Seq / Generation / Epoch 结尾的整数字段。剩下这两个都不是「只认最后一次」
+    // 页面上以 Seq / Generation / Epoch 结尾的整数字段。剩下这个不是「只认最后一次」
     // 的任务计数器，各自说明为什么是整数：
     const Map<String, String> allowed = <String, String>{
-      // 控制器 seek 计数的「上次看到的值」，用来发现「期间发生过 seek」，不作废任何任务。
-      '_adaptiveSeenSeekGeneration': 'seen-mark',
       // 远端播放实例号：跨函数传给上报 / 释放流程并存进「已上报停止」的集合，
       // 页面销毁后仍要用，不是本集任务。
       // 收成类型的排期在拍板台 review-pk-h2-rest。
@@ -164,7 +145,7 @@ void main() {
       isEmpty,
       reason: '计数器已删：把它从这张清单里一起删掉',
     );
-    // 「先记下一个整数，await 后再比」这种写法本身不许出现在视频页（上面两个例外按名字放行）。
+    // 「先记下一个整数，await 后再比」这种写法本身不许出现在视频页（上面的例外按名字放行）。
     final Iterable<RegExpMatch> captures = RegExp(
       r'final int \w+ = (?:\+\+)?(_\w+)(?:\+\+)?;',
     ).allMatches(all);
@@ -201,7 +182,7 @@ void main() {
       );
     }
     // 任务票只能由槽位发：没有公开构造函数。
-    expect(session, contains('VideoEpisodeTask._(this._slot, this.kind);'));
+    expect(session, contains('VideoEpisodeTask._(this._session, this.kind);'));
     expect(session, contains('VideoEpisodeSession._(this._slot, this.state);'));
   });
 }

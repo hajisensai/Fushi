@@ -12,10 +12,10 @@ import '../../helpers/source_guard.dart';
 ///
 /// 守的是结构，不靠旧名字：
 ///
-/// 1. **每种媒体的续播口是登记清单**。在持有 [PlaybackHoldSet] 的页面 / 宿主文件里，
-///    能让媒体出声的调用点（音乐 `_engine.play(`、有声书 `ctrl.play()`、网页页
-///    `_play()`、视频 `resumePlayback(`）逐个登记了数量。新写一处「事后替用户播起来」
-///    ——不管记账的变量叫什么——都要多一个调用点，于是红；
+/// 1. **每种媒体的续播口是登记清单**：由 fushi_lints 规则 `fushi_playback_play_sites`
+///    按解析出的方法（有声书 / 音乐引擎 / 视频控制器的 play、resumePlayback，网页页的
+///    `_play`）计数，账本在 `packages/fushi_lints/lib/src/ledger/playback_play_sites.dart`；
+///    新写一处「事后替用户播起来」——不管记账的变量叫什么——都要多一个调用点，于是红；
 /// 2. **「记住原来在不在播 / 是谁停的」这类名字是登记清单**，新增一个就红；
 /// 3. 每种媒体持有一个 [PlaybackHoldSet]，手机遥控查词经播放页自己的那一个。
 void main() {
@@ -54,89 +54,6 @@ void main() {
       }
     });
     expect(hits, isEmpty);
-  });
-
-  test('各媒体能让播放出声的调用点是登记清单：新增一个续播口就红', () {
-    // 路径 → (调用写法 → 个数)。每个数字后面写明这几处各是什么；只有「交给
-    // PlaybackHoldSet 的适配」那一处是替临时暂停续播，其余都是用户 / 遥控的显式播放
-    // 或机器驱动的制卡重放。
-    final Map<String, Map<RegExp, int>> allowed = <String, Map<RegExp, int>>{
-      // 音乐歌词页：只有 hold set 适配的 resume。
-      'lib/src/pages/implementations/music/music_lyrics_page.dart':
-          <RegExp, int>{RegExp(r'_engine\.play\('): 1},
-      // 内置网页播放页：_play 的定义 1 + hold set 适配 1 + 快捷键「播放」1 +
-      // 「重播本句 / 上一句并播放」2 + 手机试听 1 + 遥控 play / seekCue 2 + 制卡重放 1。
-      'lib/src/pages/implementations/web_video_fushi_page.dart': <RegExp, int>{
-        RegExp(r'(?<![\w.])_play\(\)'): 9,
-        // _play 自己 + 制卡返回后按快照恢复播放态。
-        RegExp(r'__fushiWebVideo\.play\(\)'): 2,
-      },
-      // 阅读器有声书：都在 hold set 适配的续播路径里（从本句开头重播 / 直接续播）。
-      'lib/src/pages/implementations/reader_fushi/lookup.part.dart':
-          <RegExp, int>{RegExp(r'\bctrl\.play\(\)'): 2},
-      // 视频：自动续播口 resumePlayback 只有 hold set 的适配能调。
-      'lib/src/pages/implementations/video_fushi_page.dart': <RegExp, int>{
-        RegExp(r'[.?!]resumePlayback\('): 1,
-      },
-      // 系统媒体会话的「播放」键（视频后台播放）。
-      'lib/src/media/video/video_background_media_session.dart': <RegExp, int>{
-        RegExp(r'[.?!]resumePlayback\('): 1,
-      },
-      // 手机遥控宿主：查词的暂停 / 续播全部经播放页的 hold set，自己不发 play / pause。
-      'lib/src/sync/video_remote_host.dart': <RegExp, int>{
-        // 没有 hold set 的播放器（扩展宿主的浏览器标签页）用的独立记账适配各 1。
-        RegExp(r"command\('play'"): 1,
-        // 同上的 pause 1 + 手机「停止试听」与关查词时收掉试听的回退各 1（没有 stopAudio）。
-        RegExp(r"command\('pause'"): 3,
-      },
-    };
-    final Map<String, String> code = masked();
-    final List<String> wrong = <String>[];
-    allowed.forEach((String path, Map<RegExp, int> calls) {
-      final String? source = code[path];
-      expect(source, isNotNull, reason: path);
-      calls.forEach((RegExp call, int expected) {
-        final int actual = call.allMatches(source!).length;
-        if (actual != expected) {
-          wrong.add('$path: ${call.pattern} 期望 $expected 处，实际 $actual 处');
-        }
-      });
-    });
-    expect(
-      wrong,
-      isEmpty,
-      reason:
-          '续播口的数量变了。替临时暂停续播的（查词、对话框、进后台、遥控查词……）不要自己'
-          '调 play：加一个 PlaybackHoldReason，入口 acquire、出口 release'
-          '（lib/src/media/playback/playback_hold_set.dart）。确实是用户显式播放的，'
-          '在本清单里改数并写明是哪一处。',
-    );
-
-    final String page =
-        code['lib/src/pages/implementations/video_fushi_page.dart']!;
-    final int adapter = page.indexOf(
-      'class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {',
-    );
-    expect(adapter, isNonNegative);
-    expect(
-      page.indexOf('resumePlayback('),
-      greaterThan(adapter),
-      reason: '唯一的调用点在交给 PlaybackHoldSet 的适配里',
-    );
-    // 同名但无关的方法（桌面小组件的「继续播放」）之外，别处不调 resumePlayback。
-    const Set<String> unrelated = <String>{
-      'lib/src/platform/home_widgets/apple_widgets_host.dart',
-      'lib/src/platform/home_widgets/home_widget_live_activities.dart',
-    };
-    final RegExp resume = RegExp(r'[.?!]resumePlayback\(');
-    final Set<String> callers = <String>{
-      for (final MapEntry<String, String> e in code.entries)
-        if (!unrelated.contains(e.key) && resume.hasMatch(e.value)) e.key,
-    };
-    expect(callers, <String>{
-      'lib/src/pages/implementations/video_fushi_page.dart',
-      'lib/src/media/video/video_background_media_session.dart',
-    });
   });
 
   test('「记住原来在不在播 / 是谁停的」的名字是登记清单：新增一个就红', () {
@@ -182,13 +99,6 @@ void main() {
           },
           'lib/src/media/music/apple_music/apple_music_web_bridge.dart':
               <String, String>{'wasPlaying': 'MusicKit 状态机的边沿'},
-          'lib/src/media/music/music_session.dart': <String, String>{
-            '_resumeAfterInterruption':
-                '系统音频打断（来电）后的恢复：会话级，早于任何页面；未并入 hold set，'
-                '已登记拍板台 review-pk-h6-interrupt',
-          },
-          'lib/src/media/video/video_background_media_session.dart':
-              <String, String>{'_resumeAfterInterruption': '同上（视频后台播放）'},
           'lib/src/pages/implementations/video_fushi_page.dart':
               <String, String>{
                 '_playAfterSourceReviewIfReady': '片源确认后的首次起播',
@@ -311,12 +221,30 @@ void main() {
     for (final String path in <String>[
       'lib/src/pages/implementations/video_fushi_page.dart',
       'lib/src/pages/implementations/web_video_fushi_page.dart',
-      'lib/src/pages/implementations/music/music_lyrics_page.dart',
+      'lib/src/media/music/music_session.dart',
       'lib/src/pages/implementations/reader_fushi_page.dart',
       'lib/src/media/manga/reader/manga_lookup_pause.dart',
-      'lib/src/models/app_model.dart',
     ]) {
       expect(code[path], contains('PlaybackHoldSet('), reason: path);
+    }
+    // 音乐只有会话上那一份：歌词页、桌面歌词查词、系统音频打断共用（review-pk-h6-interrupt）。
+    expect(
+      code['lib/src/pages/implementations/music/music_lyrics_page.dart'],
+      allOf(
+        contains('musicSession.holds'),
+        isNot(contains('PlaybackHoldSet(')),
+      ),
+    );
+    expect(
+      code['lib/src/models/app_model.dart'],
+      allOf(contains('session.holds'), isNot(contains('PlaybackHoldSet('))),
+    );
+    // 系统音频打断经同一条映射记进按住集合，不再各记一个布尔量。
+    for (final String path in <String>[
+      'lib/src/media/music/music_session.dart',
+      'lib/src/media/video/video_background_media_session.dart',
+    ]) {
+      expect(code[path], contains('applyAudioInterruption('), reason: path);
     }
     // 没有别的暂停来源的播放器（扩展宿主的浏览器标签页）：遥控查词自带一份。
     expect(

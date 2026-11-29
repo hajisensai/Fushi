@@ -2855,9 +2855,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     YoutubeCaptionTrack track,
   ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final List<AudioCue>? cues = await _resolveYoutubeTrackCues(
       track,
-      loadSeq: _episodeSlot.current,
+      loadSeq: session,
     );
     if (cues == null || _controller != controller) return;
     if (cues.isEmpty) {
