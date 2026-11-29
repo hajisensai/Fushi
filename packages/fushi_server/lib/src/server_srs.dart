@@ -411,6 +411,10 @@ class ServerSrsProfile {
   int noteCount = 0;
 
   Timer? _debounce;
+
+  /// 这份库自己的写入（[SrsDbStore.changes] 里要推送的那些）→ 去抖后发出去。库一打开就订上（[_watchWrites]），
+  /// 所以写入方——远程复习、AnkiConnect、互联制卡、admin / ctl 的内容操作——都不用「记得通知」。
+  StreamSubscription<SrsStoreChange>? _writes;
   Future<void>? _running;
   bool _again = false;
   bool _closed = false;
@@ -457,12 +461,36 @@ class ServerSrsProfile {
     _owner._onChanged(uid);
   }
 
-  /// 去抖后跑一轮（已配对设备写了文件 / 服务端自己写了库）。
-  void scheduleSync({Duration delay = kServerSrsWriteDebounce}) {
+  /// 订阅 [s] 的变更流：本机写入（[SrsStoreChange.needsPush]）去抖后发出去。同步一轮自己拉进来的变化
+  /// （来源 pulled）不在其中，一轮不会唤醒下一轮。
+  void _watchWrites(SrsDbStore s) {
+    _writes = s.changes
+        .where((SrsStoreChange c) => c.needsPush)
+        .listen((_) => scheduleSync());
+  }
+
+  /// 去抖后跑一轮（已配对设备写了文件 / 服务端自己写了库 / 媒体落了盘）。
+  void scheduleSync({Duration? delay}) {
     if (_closed) return;
     _debounce?.cancel();
-    _debounce = Timer(delay, () => unawaited(syncNow()));
+    _debounce = Timer(
+      delay ?? _owner.writeDebounce,
+      () => unawaited(syncNow()),
+    );
   }
+
+  /// 把一个媒体文件存进这份 profile 的媒体目录并排一轮同步，交回存下的文件名。媒体落盘不经复习库（没有库事件），
+  /// 所以单有这个入口：不写库只存媒体的调用方（AnkiConnect 的 `storeMediaFile`）走它，别的设备才收得到文件。
+  Future<String> storeMedia(String filename, Uint8List bytes) async {
+    final SrsMediaStore? m = media;
+    if (m == null) throw StateError('Fushi review is not available');
+    final String stored = await m.store(filename, bytes);
+    scheduleSync();
+    return stored;
+  }
+
+  /// 正在跑的那一轮（含它排着的下一次）跑完；没有在跑的立刻完成。不触发新的一轮。
+  Future<void> get settled => _running ?? Future<void>.value();
 
   /// 立刻跑一轮；在跑时排一轮，跑完再来一次（多次请求合成一次）。
   Future<void> syncNow() {
@@ -646,6 +674,8 @@ class ServerSrsProfile {
   Future<void> _close() async {
     _closed = true;
     _debounce?.cancel();
+    await _writes?.cancel();
+    _writes = null;
     await _running;
     // 先关 RWKV（存快照、等在途的回放取数结束、关后台 runtime），再退役库：反过来的话它在已关的库上取数。
     // 关了的服务永远「没就绪」，退役完成之前到来的排队不出 RWKV 牌组的复习卡（不会落到 FSRS-7 的到期日上）。
@@ -738,6 +768,7 @@ class ServerSrs {
     SrsGen4MigrationBackend migration = const SrsNativeGen4MigrationBackend(),
     this.migrationPollInterval = kServerSrsMigrationPollInterval,
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
+    this.writeDebounce = kServerSrsWriteDebounce,
   }) : syncRoot = Directory(
          p.join(syncData.path, 'sync-data', kSyncRootFolderName),
        ),
@@ -781,6 +812,9 @@ class ServerSrs {
 
   /// 「等一会再来」类结论之后自动重试前至少隔的时间（[kServerSrsMigrationRetryDelay]）。
   final Duration migrationRetryDelay;
+
+  /// 服务端自己写库 / 媒体落盘 / 设备写了文件之后隔多久跑一轮（[ServerSrsProfile.scheduleSync]）。
+  final Duration writeDebounce;
 
   ServerSrsGeneration _generation = ServerSrsGeneration.initial;
 
@@ -921,7 +955,6 @@ class ServerSrs {
         ),
     ],
     readMedia: _readMedia,
-    onWrite: (String uid) => _profiles[uid]?.scheduleSync(),
   );
 
   /// 提供中的 profile（按配置顺序）。
@@ -1069,6 +1102,7 @@ class ServerSrs {
           styles: SrsStyleStore(SrsStyleStore.directoryFor(support, uid)),
         );
         prof._media = SrsMediaStore(SrsMediaStore.directoryFor(support, uid));
+        prof._watchWrites(prof._store!);
         // 库交出去之前就挂上：没挂 RWKV 的库会把 RWKV 牌组按 FSRS-7 的到期日排（见 srs_rwkv_attach.dart 文件头）。
         prof._rwkv = _attachRwkv(prof._store!, rwkvSize);
       } catch (e, stack) {
@@ -1663,9 +1697,6 @@ class ServerSrs {
     if (trust) _onChanged(uid);
     return view;
   }
-
-  /// 服务端自己写了 [uid] 的库（AnkiConnect / 互联制卡）：去抖后发出去。
-  void notifyWrite(String uid) => _profiles[uid]?.scheduleSync();
 
   Future<Uint8List?> _readMedia(String name) async {
     // 媒体名是内容哈希：同名即同内容，哪份 profile 有就给哪份的。

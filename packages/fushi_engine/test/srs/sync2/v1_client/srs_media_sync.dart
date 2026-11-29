@@ -198,7 +198,8 @@ Future<SrsMediaSyncReport> srsSyncMedia({
   bool listed = false;
   if (presenceKey != null) {
     final Map<String, Object?> known = (await store.sync2Command(
-      <String, Object?>{'op': 'media_known', 'location': presenceKey},
+      SrsKernelOp.mediaKnown,
+      <String, Object?>{'location': presenceKey},
     )).map;
     if (known['seeded'] == true) {
       present.addAll((known['present']! as List<Object?>).cast<String>());
@@ -316,8 +317,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
     // 中途失败也把已经确认的事实记下（下一轮不必再查一遍）；列举标记只在整轮跑完时写。
     if (presenceKey != null &&
         (confirmedPresent.isNotEmpty || confirmedAbsent.isNotEmpty || listed)) {
-      await store.sync2Command(<String, Object?>{
-        'op': 'media_record',
+      await store.sync2Command(SrsKernelOp.mediaRecord, <String, Object?>{
         'location': presenceKey,
         'present': confirmedPresent.toList(),
         'absent': confirmedAbsent.toList(),

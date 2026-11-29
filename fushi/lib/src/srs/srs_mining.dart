@@ -158,7 +158,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     required super.inner,
     required SrsMinerResolver miner,
     SrsNoteOpener? openNote,
-    void Function()? onCardsAdded,
     bool Function()? backgroundMining,
     SrsBackgroundMineReporter? onBackgroundOutcome,
     ForwardedMinePayloadBuilder? payloadBuilder,
@@ -166,7 +165,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   }) : _miner = miner,
        _writer = writer,
        _openNote = openNote,
-       _onCardsAdded = onCardsAdded,
        _backgroundMining = backgroundMining,
        _onBackgroundOutcome = onBackgroundOutcome,
        _payloadBuilder = payloadBuilder ?? ForwardedMinePayloadBuilder();
@@ -207,10 +205,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   static void debugResetBackgroundQueue() {
     _backgroundQueue = SerialJobQueue();
   }
-
-  /// 制卡成功写进复习后调用（装配处递增 `srsRevisionProvider`，牌组列表与首页
-  /// 复习条的计数随之重读）。
-  final void Function()? _onCardsAdded;
 
   /// 本仓库读到过的「出处 → 复习笔记」（[readSourceNote] 命中复习时记下），
   /// [prepareSourceNoteFields] 据此决定按哪条笔记的类型渲染。
@@ -286,7 +280,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       rawPayloadJson: rawPayloadJson,
       context: context,
     );
-    if (outcome.result == MineResult.success) _onCardsAdded?.call();
     return outcome;
   }
 
@@ -534,7 +527,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     final String? id = await _noteIdOf(miner, noteId);
     if (id == null) return false;
     await _writer.deleteNote(miner, id);
-    _onCardsAdded?.call();
     return true;
   }
 

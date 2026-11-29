@@ -9,7 +9,6 @@ library;
 import 'package:flutter/widgets.dart' show IconData;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
-import 'package:fushi_engine/srs/srs_edit_history.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';

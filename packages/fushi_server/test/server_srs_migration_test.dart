@@ -4,7 +4,6 @@
 // 迁移执行端换成假的（[_FakeMigration]）：结论、进度与时序由测试控制。提交之后的开库走真 SrsStorage（空目录建新代库）。
 // 真协议 3 库的端到端迁移见 server_srs_migration_e2e_test.dart。
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
@@ -15,9 +14,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart' show SrsCtlHost;
 import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
-import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/web_ui.dart' show adminWebUiHtml;
@@ -26,9 +23,9 @@ import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
+import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
@@ -169,22 +166,12 @@ void main() {
 
   // 走 V2 端点（G10-2 起 V1 一律 426）。
   Future<(int, String?)> remoteHello([String? profile]) async {
-    final shelf.Response r = await handleSrsRemoteStoreRequest(
+    final (int status, Map<String, Object?> body) = await srsRemoteCall(
       srs.remoteStore!,
-      shelf.Request(
-        'POST',
-        Uri.parse('http://host${kSrsRemoteStoreV2PathPrefix}call'),
-        body: jsonEncode(<String, Object?>{
-          kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
-          'op': 'hello',
-          'profile': ?profile,
-        }),
-      ),
-      'POST',
-      '${kSrsRemoteStoreV2PathPrefix}call',
+      'hello',
+      profile: profile,
     );
-    final Object? body = jsonDecode(await r.readAsString());
-    return (r.statusCode, body is Map ? body['error'] as String? : null);
+    return (status, body['error'] as String?);
   }
 
   Future<CtlFailure> ctlRefusal(String? profile) async {

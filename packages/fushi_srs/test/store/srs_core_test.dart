@@ -135,8 +135,7 @@ void main() {
     final SrsRefreshKeys a = core.refreshKeys(profile)!;
     expect(a.content, matches(RegExp(r'^[0-9a-f]+:0$')));
     expect(a.structure, matches(RegExp(r'^[0-9a-f]+:0:0$')));
-    core.sync2(<String, Object?>{
-      'op': 'local_state_ensure',
+    core.sync2(SrsKernelOp.localStateEnsure, <String, Object?>{
       'profile': profile,
     });
     expect(core.refreshKeys(profile), a);
@@ -464,7 +463,7 @@ void main() {
       final SrsCore core = SrsCore.open(dir.path);
       addTearDown(core.close);
       expect(
-        () => core.sync2(<String, Object?>{
+        () => core.sync2Wire(<String, Object?>{
           'op': 'channel_settle',
           'profile': 'p',
         }),
@@ -472,7 +471,7 @@ void main() {
       );
       expect(
         // G9-5 把旧并入命令标成已删；W3 合流后已没有未接线命令。
-        () => core.sync2(<String, Object?>{
+        () => core.sync2Wire(<String, Object?>{
           'op': 'profile_merge_mark',
           'profile': 'p',
         }),

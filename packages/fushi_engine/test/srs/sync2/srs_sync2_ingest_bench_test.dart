@@ -283,21 +283,19 @@ final class _TracedHost implements SrsSync2Host {
 
   @override
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) => _timed(
-    'cmd:${request['op']}',
-    () => _inner.sync2Command(request, blobs: blobs),
-  );
+  ]) => _timed('cmd:${op.wire}', () => _inner.sync2Command(op, args, blobs));
 
   @override
   Future<void> sync2IngestBegin() async {
     await _timed('ingestBegin', _inner.sync2IngestBegin);
     // 内核有没有把这一轮放上收段通道：开始收段之后问一次内核（Dart 不存这个状态的镜像）。
-    final SrsSync2Result id = await _inner.sync2Command(<String, Object?>{
-      'op': 'identity',
-      'now': DateTime.now().millisecondsSinceEpoch,
-    });
+    final SrsSync2Result id = await _inner.sync2Command(
+      SrsKernelOp.identity,
+      <String, Object?>{'now': DateTime.now().millisecondsSinceEpoch},
+    );
     channel = channel || id.map['channel'] == true;
   }
 
