@@ -53,6 +53,13 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// `load()` return only once playback is at the target.
   _DeferredSeek? _setPosition;
 
+  /// Fushi patch (seek lifecycle): the tag of the absolute seek libmpv has not
+  /// settled yet. Until it settles libmpv still reports the pre-seek time-pos;
+  /// the position stream keeps reporting the requested position instead, so
+  /// no listener sees a pre-seek value after `seek()` was called (and the
+  /// first position after `seek()` returns is a post-seek one).
+  Object? _settlingTag;
+
   Media? get _currentMedia {
     var medias = _player.state.playlist.medias;
     if (medias.isEmpty) return null;
@@ -89,8 +96,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       _player.stream.position.listen((position) {
         // Fushi patch (seek lifecycle): while a deferred seek waits for the
         // media to become seekable, libmpv still reports the start of the file;
-        // keep reporting the requested position instead of those transient 0s.
-        if (_setPosition != null) return;
+        // while an absolute seek is settling it still reports the pre-seek
+        // time-pos. Keep reporting the requested position instead of either.
+        if (_setPosition != null || _settlingTag != null) return;
         _position = position;
         final start = _currentMedia?.start;
         if (start != null) _position -= start;
@@ -356,9 +364,16 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     final Future<NativeSeekEvent> settled = platform.seekEvents.firstWhere(
       (NativeSeekEvent e) => identical(e.tag, tag),
     );
-    platform.tagNextSeek(tag);
-    await _player.seek(position);
-    final NativeSeekEvent event = await settled;
+    _settlingTag = tag;
+    final NativeSeekEvent event;
+    try {
+      platform.tagNextSeek(tag);
+      await _player.seek(position);
+      event = await settled;
+    } finally {
+      // A newer seek owns the window now; only the latest one closes it.
+      if (identical(_settlingTag, tag)) _settlingTag = null;
+    }
     if (event.phase == NativeSeekPhase.failed) {
       throw PlatformException(
         code: 'seek_failed',

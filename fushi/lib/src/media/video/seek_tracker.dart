@@ -191,6 +191,34 @@ class SeekTracker {
     _settle(SeekOutcome.landed, positionMs: positionMs);
   }
 
+  /// 命令式后端：把 [request] 的 seek 命令交给 [command]，命令的 Future **恰在落地时**
+  /// 完成——just_audio 是这种后端：Android 端只在进入 `STATE_READY`（`completeSeek`）时
+  /// 回 seek 结果，桌面 just_audio_media_kit 补丁等 libmpv 报这条 seek 收场才返回
+  /// （`ci/patches/hosted/just_audio_media_kit-2.1.0/`）。正常完成 = 落地，抛错 = 失败
+  /// （再抛给调用方）；等待期间被 [begin] 顶替的旧请求完成时什么都不做。
+  ///
+  /// 返回 [request] 自己是否落地：为 false 时它已被更新的意图顶替（或被 [clear]
+  /// 作废），调用方不得再按它的目标写任何状态——那是新意图的事。
+  ///
+  /// 这是「Future 返回即落地」这条后端契约在仓库里唯一的落点：调用方不自己构造
+  /// [SeekBackendEvent]（`fushi_seek_landing_guess` 的 `seekEventFabrication`）。
+  Future<bool> awaitCommand(
+    SeekRequest request,
+    Future<Object?> Function() command,
+  ) async {
+    try {
+      await command();
+    } catch (_) {
+      abandon(request);
+      rethrow;
+    }
+    if (!identical(_inFlight, request)) return false;
+    _landedPositionMs = null;
+    _staleRawMs = null;
+    _settle(SeekOutcome.landed);
+    return true;
+  }
+
   /// [request] 的命令没能交给后端（下发时抛错）。已被顶替的记录忽略。
   void abandon(SeekRequest request) {
     if (!identical(_inFlight, request)) return;

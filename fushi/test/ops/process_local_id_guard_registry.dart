@@ -295,8 +295,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'stale-callback generation, printed in a debug log line',
   'lib/src/lookup/gal_attached_text_controller.dart#_calibrationLogCount':
       'debug log line counter',
-  'lib/src/media/audiobook/audiobook_controller.dart#_explicitSeekPlatformOpSeq':
-      'stale-operation guard for seeks, compared in process only',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#_nextPageRequestId':
       'request id pairing page requests with the source runtime, in process',

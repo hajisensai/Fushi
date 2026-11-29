@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
@@ -153,6 +155,56 @@ void main() {
         SeekOutcome.failed,
         SeekOutcome.failed,
         SeekOutcome.superseded,
+      ]);
+    });
+
+    test('awaitCommand：命令完成 = 落地并返回 true；被顶替的旧命令晚完成返回 false、收不掉新记录；'
+        '命令抛错按失败收场并再抛', () async {
+      final SeekTracker t = SeekTracker();
+      final List<SeekOutcome> outcomes = <SeekOutcome>[];
+      t.settled.listen((SeekSettlement s) => outcomes.add(s.outcome));
+      final Completer<void> oldGate = Completer<void>();
+      final Completer<void> newGate = Completer<void>();
+      final SeekRequest older = t.begin(
+        kind: SeekKind.cue,
+        targetMs: 1000,
+        fromMs: 0,
+      );
+      final Future<bool> olderLanded = t.awaitCommand(
+        older,
+        () => oldGate.future,
+      );
+      final SeekRequest newer = t.begin(
+        kind: SeekKind.cue,
+        targetMs: 3000,
+        fromMs: 0,
+      );
+      final Future<bool> newerLanded = t.awaitCommand(
+        newer,
+        () => newGate.future,
+      );
+      oldGate.complete();
+      expect(await olderLanded, isFalse);
+      expect(t.inFlight, same(newer));
+      newGate.complete();
+      expect(await newerLanded, isTrue);
+      expect(t.inFlight, isNull);
+
+      final SeekRequest failing = t.begin(
+        kind: SeekKind.plain,
+        targetMs: 5,
+        fromMs: 0,
+      );
+      await expectLater(
+        t.awaitCommand(failing, () => Future<void>.error(StateError('x'))),
+        throwsStateError,
+      );
+      expect(t.inFlight, isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(outcomes, <SeekOutcome>[
+        SeekOutcome.superseded,
+        SeekOutcome.landed,
+        SeekOutcome.failed,
       ]);
     });
   });

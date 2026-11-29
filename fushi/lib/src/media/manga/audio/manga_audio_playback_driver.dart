@@ -247,13 +247,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
       targetMs: ms,
       fromMs: _player.positionMs,
     );
-    try {
-      await _player.seekMs(ms);
-    } catch (_) {
-      _seeks.abandon(request);
-      rethrow;
-    }
-    _seeks.onBackendEvent(SeekBackendEvent.landed(tag: request));
+    await _seeks.awaitCommand(request, () => _player.seekMs(ms));
     _sync();
   }
 

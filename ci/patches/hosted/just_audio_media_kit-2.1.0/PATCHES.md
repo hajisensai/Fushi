@@ -20,6 +20,10 @@ seek-event queue (`NativePlayer.seekEvents` / `tagNextSeek`, see
   supersedes it. `load()` with an initial position returns after that seek
   settles, and the position stream reports the requested position instead of
   the transient start-of-file positions while it waits.
+- While an absolute seek is settling the position stream also keeps reporting
+  the requested position (libmpv still reports the pre-seek `time-pos` until
+  `MPV_EVENT_PLAYBACK_RESTART`), so nothing observes a pre-seek position after
+  `seek()` was called, and the first position after it returns is post-seek.
 - Backends without the patched `NativePlayer` fall back to awaiting the command.
 
 Applied by `ci/apply-patches.sh` / `tool/bootstrap.ps1`, pinned to 2.1.0.
