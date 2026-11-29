@@ -24,8 +24,10 @@ abstract final class PreferencesViaPrefsCore {
   /// `PrefsCore.seedRows`：不装载、直接把几行塞进连接缓存（测试夹具专用）。
   static const String seedRows = 'seed-rows';
 
-  /// 引用 `AppModel.isPreferencesReady` / `AppModel.prefsCoreOrNull`：「偏好还没装载」的
-  /// 分支点。只有生产上真会在装载前跑到的地方才有额度，理由里写明那条生产路径。
+  /// 装载状态（带 `@loadState` 的来源及其局部派生值）每被读成一个值、以及「取不到
+  /// `ProviderScope` 就走默认路径」各算一处：「还没就绪走另一条路」的分支点。只有生命
+  /// 周期门（根组件的加载态、入站链接队列、关库期间不开新工作……）有额度，理由里写明
+  /// 那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   static const String readyCheck = 'ready-check';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
@@ -40,31 +42,10 @@ abstract final class PreferencesViaPrefsCore {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/anki/anki_view_model.dart',
-      readyCheck,
-      1,
-      'ankiRepositoryProvider：iOS 冷启动由 AnkiMobile 回跳拉起时，main.dart 的 '
-          '_recordAnkiMobileMinedNote / _handleAnkiMobileInfoCallback 在 initialise() '
-          '完成前就读它',
-    ),
-    Allowance(
       'fushi/lib/src/migration/migration_importer.dart',
       sql,
       3,
       '迁移导入：drift 连接关闭后用 sqlite3 直写库文件，导入完成后重启',
-    ),
-    Allowance(
-      'fushi/lib/src/models/app_model.dart',
-      readyCheck,
-      1,
-      'mineNoticeFilter：entry point 在装载前就装上 FushiToast 过滤，iOS 冷启动 AnkiMobile '
-          '回跳确认送达的制卡提示可能先于装载',
-    ),
-    Allowance(
-      'fushi/lib/src/prefs/pref_providers.dart',
-      readyCheck,
-      1,
-      'prefsCoreProvider：根组件 initState 就订阅「关闭到托盘」（main.dart），装载前为 null',
     ),
     Allowance(
       'fushi/lib/src/sync/backup_merge_engine.dart',
@@ -127,6 +108,122 @@ abstract final class PreferencesViaPrefsCore {
       sql,
       2,
       _migration,
+    ),
+    Allowance(
+      'fushi/lib/floating_dict_main.dart',
+      readyCheck,
+      1,
+      '悬浮词典 engine 的根组件：初始化完成前只画加载态',
+    ),
+    Allowance(
+      'fushi/lib/main.dart',
+      readyCheck,
+      17,
+      '主进程根组件的入站事件门：链接 / 快捷方式 / 小组件 / 外部打'
+          '开的视频与书 / AnkiMobile 回跳在初始化完成前只入队，回'
+          '到前台的补发等初始化，加载态',
+    ),
+    Allowance(
+      'fushi/lib/popup_main.dart',
+      readyCheck,
+      2,
+      '查词弹窗进程的根组件：初始化完成前只画加载态；热复用收到新词时还没初'
+          '始化完就不刷新偏好（初始化本身读最新的）',
+    ),
+    Allowance(
+      'fushi/lib/src/ai/agent/ai_agent_assistant_host.dart',
+      readyCheck,
+      1,
+      'AI 助手的操作目录：库关着 / 没初始化完时不给操作',
+    ),
+    Allowance(
+      'fushi/lib/src/ai/mcp/ai_mcp_ui.dart',
+      readyCheck,
+      1,
+      'MCP 服务随时可能被外部调：没初始化完时回「未就绪」',
+    ),
+    Allowance(
+      'fushi/lib/src/lookup/gal_hook_text_overlay_controller.dart',
+      readyCheck,
+      1,
+      'galgame 会话落活动时长：关库（备份恢复 / 数据根迁移）期间'
+          '不写库',
+    ),
+    Allowance(
+      'fushi/lib/src/models/app_model.dart',
+      readyCheck,
+      8,
+      'AppModel 自己的装载 / 关库流程：初始化幂等与串行、关库收'
+          '尾、第二块屏控制器等初始化、dispose 释放（装载前退出也要释放'
+          '）',
+    ),
+    Allowance(
+      'fushi/lib/src/ops/op_routes.dart',
+      readyCheck,
+      1,
+      '控制通道：没初始化完回 409',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/home_page.dart',
+      readyCheck,
+      1,
+      '关库那一帧首页不画（根组件随即换成迁移 / 恢复遮罩）',
+    ),
+    Allowance(
+      'fushi/lib/src/platform/home_widgets/apple_widgets_host.dart',
+      readyCheck,
+      1,
+      'Apple 小组件回调宿主：初始化完成后才起',
+    ),
+    Allowance(
+      'fushi/lib/src/second_screen/companion/companion_main_services.dart',
+      readyCheck,
+      1,
+      '伴屏服务：初始化完成后才起',
+    ),
+    Allowance(
+      'fushi/lib/src/second_screen/panel/companion/companion_lookup_tab.dart',
+      readyCheck,
+      1,
+      '副屏进程的查词页：初始化完成前显示占位',
+    ),
+    Allowance(
+      'fushi/lib/src/second_screen/panel/companion_panel_app.dart',
+      readyCheck,
+      2,
+      '副屏进程根组件：外观装载前只画底色；主进程改了偏好通知时还没初始化完'
+          '就不重载',
+    ),
+    Allowance(
+      'fushi/lib/src/second_screen/panel/game_stream_panel_app.dart',
+      readyCheck,
+      1,
+      '游戏串流副屏根组件：初始化完成前用兜底外观、词典等',
+    ),
+    Allowance(
+      'fushi/lib/src/srs/srs_app_runtime.dart',
+      readyCheck,
+      2,
+      '复习后台同步：库关着（备份恢复 / 数据根迁移 / 退出）时不开新一'
+          '轮',
+    ),
+    Allowance(
+      'fushi/lib/src/srs/srs_gen4_migration_controller.dart',
+      readyCheck,
+      1,
+      'SRS 第四代迁移：库关着时不跑',
+    ),
+    Allowance(
+      'fushi/lib/src/srs/srs_retained_copy.dart',
+      readyCheck,
+      1,
+      '保留副本命令：主库关着时没有库目录',
+    ),
+    Allowance(
+      'fushi/lib/src/startup/root_app_view.dart',
+      readyCheck,
+      1,
+      '根组件画不画正常界面（rootShowsAppShell）',
     ),
     // ALLOWANCES-END
   ];
