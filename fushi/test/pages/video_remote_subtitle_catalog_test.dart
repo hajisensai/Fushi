@@ -265,11 +265,13 @@ void main() {
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body, contains('_remoteSubtitlePath = null;'));
+      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空。
+      expect(body, contains('_episodeSlot.open();'));
+      expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
       const String restore =
           'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(index);';
-      const String staleGate = 'if(seq!=_episodeLoadSeq||!mounted)return;';
+      const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
       const String assign = '_importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);
       expect(restoreAt, greaterThanOrEqualTo(0), reason: '按本集持久化重建');
@@ -291,12 +293,12 @@ void main() {
 
     test('重放上次选的本机档不写进后端默认槽（不再变成删不掉的「服务端字幕」行）', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body.contains('_remoteSubtitlePath = persistedSub;'), isFalse);
+      expect(body.contains('remoteSubtitlePath = persistedSub;'), isFalse);
       // 唯一保留的写入点是后端默认字幕下载分支。
       expect(
-        '_remoteSubtitlePath = '.allMatches(body).length,
-        2,
-        reason: '一处起播清空 + 一处后端默认字幕下载',
+        'remoteSubtitlePath = '.allMatches(body).length,
+        1,
+        reason: '只有后端默认字幕下载这一处写入',
       );
       expect(body, contains('t.video_subtitle_restore_failed('));
     });

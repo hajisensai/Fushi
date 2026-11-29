@@ -28,7 +28,7 @@ void main() {
     expect(start, greaterThan(-1), reason: '应保留 host 默认字幕分支');
     // 分支之后紧跟换集守卫 + _applyLoad；切到守卫为止即整个分支体。
     final int end = src.indexOf(
-      'if (seq != _episodeLoadSeq || !mounted) return;',
+      'if (!seq.isCurrent || !mounted) return;',
       start,
     );
     expect(end, greaterThan(start), reason: '分支后应保留换集序号守卫');
@@ -71,7 +71,9 @@ void main() {
       'cues = await _loadExternalSubtitleCues(',
     );
     final int extAt = branch.indexOf('externalSub = subtitle.path;');
-    final int pathAt = branch.indexOf('_remoteSubtitlePath = subtitle.path;');
+    final int pathAt = branch.indexOf(
+      '_episode.remoteSubtitlePath = subtitle.path;',
+    );
     expect(cuesAt, greaterThan(-1));
     expect(extAt, greaterThan(cuesAt), reason: 'externalSub 应在 cue 解析成功后才赋值');
     expect(
@@ -83,7 +85,7 @@ void main() {
 
   test('分支之后仍走换集守卫 → _applyLoad 起播（字幕失败视频照放）', () {
     final int guardAt = src.indexOf(
-      'if (seq != _episodeLoadSeq || !mounted) return;',
+      'if (!seq.isCurrent || !mounted) return;',
       src.indexOf(
         '} else if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply) {',
       ),

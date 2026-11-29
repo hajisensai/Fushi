@@ -71,7 +71,7 @@ void main() {
       ).contains(
         compactCode(
           'finally { '
-          'if (mounted && switching && seq == _episodeLoadSeq) { '
+          'if (mounted && switching && seq.isCurrent) { '
           '_remoteSwitchPhase.value = null; } }',
         ),
       ),

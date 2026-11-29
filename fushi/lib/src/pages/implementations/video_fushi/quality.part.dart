@@ -122,8 +122,8 @@ extension _VideoQuality on _VideoFushiPageState {
     final RemoteVideoQualityLimit? server = _mediaServerQuality;
     if (server != null) return server.qualityPresets.length;
     if (_streamVariants.isNotEmpty) return _streamVariants.length;
-    return _youtubeVariants.isNotEmpty
-        ? _youtubeVariants.length
+    return _episode.youtubeVariants.isNotEmpty
+        ? _episode.youtubeVariants.length
         : _hlsVariants.length;
   }
 
@@ -141,11 +141,14 @@ extension _VideoQuality on _VideoFushiPageState {
           ? null
           : variants[index].label;
     }
-    if (_youtubeVariants.isNotEmpty) {
-      return (_selectedYoutubeVariantIndex < 0 ||
-              _selectedYoutubeVariantIndex >= _youtubeVariants.length)
+    if (_episode.youtubeVariants.isNotEmpty) {
+      return (_episode.selectedYoutubeVariantIndex < 0 ||
+              _episode.selectedYoutubeVariantIndex >=
+                  _episode.youtubeVariants.length)
           ? t.video_quality_auto
-          : _youtubeVariants[_selectedYoutubeVariantIndex].label;
+          : _episode
+                .youtubeVariants[_episode.selectedYoutubeVariantIndex]
+                .label;
     }
     if (_hlsVariants.isNotEmpty) {
       return (_selectedHlsVariantIndex < 0 ||
@@ -161,28 +164,29 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 侧栏解析中显 spinner），不为画质菜单额外预解析拖慢起播。
   void _showQualityMenu({VideoControlSlot? sourceSlot}) {
     if (_isYoutubeStream &&
-        !_youtubeVariantsResolved &&
-        !_youtubeVariantsLoading) {
+        !_episode.youtubeVariantsResolved &&
+        !_episode.youtubeVariantsLoading) {
       unawaited(_ensureYoutubeVariantsLoaded());
     }
     _showVideoSidePanel(_VideoSidePanelKind.quality, sourceSlot: sourceSlot);
   }
 
   /// 懒解析当前 YouTube 视频的各档 video-only 流（用户点开画质菜单时调）。填
-  /// [_youtubeVariants] / [_youtubeVariantsAudioUrl] / [_youtubeVariantsDefaultIndex]。
+  /// [_episode.youtubeVariants] / [_episode.youtubeVariantsAudioUrl] / [_episode.youtubeVariantsDefaultIndex]。
   /// best-effort：失败 / 无分离流（仅 muxed）弹一次 OSD，画质侧栏留占位（不影响播放）。
   ///
   /// getManifest 有数秒网络往返：解析期间用户可能换集（playlist），换集会复位画质态并
-  /// bump [_episodeLoadSeq]。故 await 后除 `mounted` 外**必须重校验 seq**——否则 A 集迟到
+  /// bump [_episodeSlot]。故 await 后除 `mounted` 外**必须重校验 seq**——否则 A 集迟到
   /// 的解析结果会覆盖 B 集状态，B 的画质菜单显 A 的档、切档播 A 的流（换集状态泄漏）。
   Future<void> _ensureYoutubeVariantsLoaded() async {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     if (client is! UrlStreamVideoClient || _currentYoutubeWatchUrl == null) {
       return;
     }
-    if (_youtubeVariantsResolved || _youtubeVariantsLoading) return;
-    final int seq = _episodeLoadSeq;
-    _rebuild(() => _youtubeVariantsLoading = true);
+    if (_episode.youtubeVariantsResolved || _episode.youtubeVariantsLoading)
+      return;
+    final VideoEpisodeSession seq = _episodeSlot.current;
+    _rebuild(() => _episode.youtubeVariantsLoading = true);
     try {
       // 起播那次 getManifest 已算好的各档挂在客户端上：直接用，不再重取 manifest
       // （gap-remote-10）；没有（持久缓存命中起播的）才现取一次。
@@ -190,21 +194,21 @@ extension _VideoQuality on _VideoFushiPageState {
         playbackTargetHeight: appModel.youtubeQualityTargetHeightOrNull,
       );
       // 换集：丢弃迟到结果（新集已复位状态、bump seq），绝不覆盖新集画质态。
-      if (!mounted || seq != _episodeLoadSeq) return;
+      if (!mounted || !seq.isCurrent) return;
       _rebuild(() {
-        _youtubeVariants = set.variants;
-        _youtubeVariantsAudioUrl = set.audioStreamUrl;
-        _youtubeVariantsDefaultIndex = set.defaultIndex;
-        _selectedYoutubeVariantIndex = -1; // 默认自动。
-        _youtubeVariantsLoading = false;
-        _youtubeVariantsResolved = true; // 已解析（含空档）——不再重复 getManifest。
+        _episode.youtubeVariants = set.variants;
+        _episode.youtubeVariantsAudioUrl = set.audioStreamUrl;
+        _episode.youtubeVariantsDefaultIndex = set.defaultIndex;
+        _episode.selectedYoutubeVariantIndex = -1; // 默认自动。
+        _episode.youtubeVariantsLoading = false;
+        _episode.youtubeVariantsResolved = true; // 已解析（含空档）——不再重复 getManifest。
       });
       if (set.variants.isEmpty) {
         _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);
       }
     } catch (_) {
-      if (!mounted || seq != _episodeLoadSeq) return;
-      _rebuild(() => _youtubeVariantsLoading = false);
+      if (!mounted || !seq.isCurrent) return;
+      _rebuild(() => _episode.youtubeVariantsLoading = false);
       _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);
     }
   }
@@ -216,8 +220,8 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 各档都要挂同一条被拒的 audio-only 流，切过去只会再无声一次、再回退一次。画质菜单
   /// 此时已禁用这些档并说明原因，这里兜住快捷键等其它入口。
   Future<void> _switchYoutubeVariant(int index) async {
-    if (index >= _youtubeVariants.length) return;
-    if (index == _selectedYoutubeVariantIndex) {
+    if (index >= _episode.youtubeVariants.length) return;
+    if (index == _episode.selectedYoutubeVariantIndex) {
       _hideVideoSidePanel();
       return;
     }
@@ -230,22 +234,25 @@ extension _VideoQuality on _VideoFushiPageState {
       );
       return;
     }
-    // 自动 → 解析器默认最佳档（[_youtubeVariantsDefaultIndex]）的 URL。
-    final int effectiveIndex = index < 0 ? _youtubeVariantsDefaultIndex : index;
-    if (effectiveIndex < 0 || effectiveIndex >= _youtubeVariants.length) {
+    // 自动 → 解析器默认最佳档（[_episode.youtubeVariantsDefaultIndex]）的 URL。
+    final int effectiveIndex = index < 0
+        ? _episode.youtubeVariantsDefaultIndex
+        : index;
+    if (effectiveIndex < 0 ||
+        effectiveIndex >= _episode.youtubeVariants.length) {
       _hideVideoSidePanel();
       return;
     }
     // 中继地址要 await：期间换集（集序号前进）或分离音轨被拒，这次切档作废。
-    final int seq = _episodeLoadSeq;
+    final VideoEpisodeSession seq = _episodeSlot.current;
     // BUG-2507：googlevideo 直链只接受有界 Range，交给内核前换成本地分块中继地址
     // （与 [UrlStreamVideoClient.remoteVideoStreamUrls] 同一口径）。
     final Map<String, String> headers = _streamHttpHeaderFields;
     final String videoUrl = await relayYoutubeStreamUrl(
-      _youtubeVariants[effectiveIndex].videoUrl,
+      _episode.youtubeVariants[effectiveIndex].videoUrl,
       headers,
     );
-    final String? audioRaw = _youtubeVariantsAudioUrl;
+    final String? audioRaw = _episode.youtubeVariantsAudioUrl;
     final String? audioUrl = audioRaw == null
         ? null
         : await relayYoutubeStreamUrl(audioRaw, headers);
@@ -260,7 +267,7 @@ extension _VideoQuality on _VideoFushiPageState {
         : const <AudioCue>[];
     _hideVideoSidePanel();
     // 乐观更新选中档（-1 保留为「自动」显示）。
-    _rebuild(() => _selectedYoutubeVariantIndex = index);
+    _rebuild(() => _episode.selectedYoutubeVariantIndex = index);
     // detectHls=false：googlevideo URL 非 m3u8，且不碰 YouTube 档列表。音轨保持同一
     // audio-only 流（切档只换画面清晰度）。字幕经现有 cue + 当前 source 保留。
     await _separatedAudio.runLoad<void>(
@@ -280,7 +287,7 @@ extension _VideoQuality on _VideoFushiPageState {
     if (!_separatedAudio.isCurrent(seq)) return;
     final String label = index < 0
         ? t.video_quality_auto
-        : _youtubeVariants[index].label;
+        : _episode.youtubeVariants[index].label;
     _showOsd(t.video_quality_switched(label: label), icon: Icons.high_quality);
     // 切档后分离音轨同样可能被拒（同一条 audio-only 流）：收尾处理。
     unawaited(_recoverFromExternalAudioFailure());
@@ -321,7 +328,7 @@ extension _VideoQuality on _VideoFushiPageState {
       reloadWithFallback: (String fallback) {
         final int posMs = controller.resumePositionMs ?? 0;
         final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
-        _rebuild(() => _selectedYoutubeVariantIndex = -1);
+        _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
           videoPath: null,
           mediaUri: fallback,
@@ -608,7 +615,7 @@ extension _VideoQuality on _VideoFushiPageState {
     _hideVideoSidePanel();
     // 乐观更新选中档（菜单高亮即时反映）。
     _rebuild(() => _selectedHlsVariantIndex = index);
-    final int seq = _episodeLoadSeq;
+    final VideoEpisodeSession seq = _episodeSlot.current;
     // explicitCue：不做近尾重置，精确 seek 回当前位置。detectHls=false：不拿
     // variant（media playlist）URL 重探测把档位列表清空。字幕经现有 cue + 当前 source
     // 保留（externalSubtitlePath 非空即让 controller 跳过内嵌自动抽取，避免重复）。
@@ -761,7 +768,7 @@ extension _VideoQuality on _VideoFushiPageState {
     }
     // YouTube 分支：懒解析。解析中显 spinner；已解析显各档；解析失败/无分离流留占位。
     if (_isYoutubeStream) {
-      if (_youtubeVariants.isEmpty && _youtubeVariantsLoading) {
+      if (_episode.youtubeVariants.isEmpty && _episode.youtubeVariantsLoading) {
         return Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -780,7 +787,7 @@ extension _VideoQuality on _VideoFushiPageState {
           ),
         );
       }
-      if (_youtubeVariants.isNotEmpty) {
+      if (_episode.youtubeVariants.isNotEmpty) {
         // 本集分离音轨已被拒：各档都得挂同一条被拒的音频流，禁用并说明（而不是让用户
         // 点了再无声一次、再回退一次）。
         final bool separatedRefused = _separatedAudio.separatedAudioRefused;
@@ -805,11 +812,11 @@ extension _VideoQuality on _VideoFushiPageState {
               index: -1,
               enabled: !separatedRefused,
             ),
-            for (int i = 0; i < _youtubeVariants.length; i++)
+            for (int i = 0; i < _episode.youtubeVariants.length; i++)
               _buildYoutubeQualityTile(
                 selectedFg,
                 icon: Icons.high_quality,
-                label: _youtubeVariants[i].label,
+                label: _episode.youtubeVariants[i].label,
                 index: i,
                 enabled: !separatedRefused,
               ),
@@ -908,7 +915,7 @@ extension _VideoQuality on _VideoFushiPageState {
     required int index,
     required bool enabled,
   }) {
-    final bool selected = _selectedYoutubeVariantIndex == index;
+    final bool selected = _episode.selectedYoutubeVariantIndex == index;
     return FushiListTileControl(
       key: ValueKey<String>('video-quality-youtube-$index'),
       dense: true,

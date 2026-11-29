@@ -22,7 +22,7 @@ void main() {
     expect(generation, contains('_importExternalSubtitle(controller, target)'));
     expect(generation, contains('_applyRemoteSubtitle(controller, target)'));
     expect(generation, contains('await _setDelayMs(0)'));
-    expect(generation, contains('_episodeLoadSeq == loadSeq'));
+    expect(generation, contains('loadSeq.isCurrent'));
     expect(generation, contains('identical(_controller, controller)'));
     expect(generation, contains('transcriptSrt == null || !isCurrent()'));
     expect(generation, contains('catch (error, stack)'));
@@ -77,7 +77,7 @@ void main() {
     expect(split, contains('_importExternalSubtitle(controller, target)'));
     expect(split, contains('_applyRemoteSubtitle(controller, target)'));
     expect(split, contains('identical(_controller, controller)'));
-    expect(split, contains('_episodeLoadSeq == loadSeq'));
+    expect(split, contains('loadSeq.isCurrent'));
     expect(split, contains("'video.subtitleBilingualSplit'"));
     // 远端片名（「Re:Zero」）拼档名前必须清洗，否则 Windows 上写不出文件。
     expect(split, contains('safeWindowsFileName(rawBaseName)'));
@@ -168,7 +168,7 @@ void main() {
         .split('Future<void> _alignSubtitleToEmbeddedTracks(')[0];
     expect(retiming, isNot(contains('if (!mounted) return;')));
     expect(retiming, contains('identical(_controller, controller)'));
-    expect(retiming, contains('_episodeLoadSeq == loadSeq'));
+    expect(retiming, contains('loadSeq.isCurrent'));
     expect('if (!isCurrent()) return;'.allMatches(retiming), hasLength(3));
 
     // 完整管线与「仅本机转录」同口径：两个入口（工作台内嵌面板、菜单里的管线面板）
@@ -340,7 +340,7 @@ void main() {
     final String done = source
         .split('Future<void> _applyRemoteDiscPipelineSubtitleWhenDone(')[1]
         .split('Future<void> _applyRemotePipelineSubtitleWhenDone(')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('controller.discTitleGeneration != generation'));
     expect(done, contains('_remoteDiscHostTitle() != title'));
     expect(done, contains('matchesDiscTitle(title.videoId, title.discTitle)'));
@@ -453,7 +453,7 @@ void main() {
     final String done = source
         .split('Future<void> _applyStreamPipelineSubtitleWhenDone(')[1]
         .split('/// ASR 只接单音轨文件')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('identical(_controller, controller)'));
     expect(done, contains('_streamWholeAudioIdentity()?.key != streamKey'));
     expect(done, contains('_registerImportedSubtitleSource(output)'));

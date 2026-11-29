@@ -222,7 +222,7 @@ extension _VideoEpisode on _VideoFushiPageState {
 
     // TODO-885: 远端播放列表换集——本端无 VideoBooks 行，先把当前集精确位置落按集
     // prefs（_persistRemotePosition 用 _currentEpisode），再按 episodeIndex 向 host
-    // 重新建流（_loadRemoteEpisode 内 ++_episodeLoadSeq 取代慢路径旧集）。
+    // 重新建流（_loadRemoteEpisode 内 _episodeSlot.open() 取代慢路径旧集）。
     // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
     // （远端键见 [_remotePositionKeyForIndex]）。
     if (_isRemote && !_streamBookEpisodes) {
@@ -271,7 +271,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 第二次进来会再压一页新集页，并对已被第一次摘掉的本页路由再 removeRoute（抛
     // 异常）。本页同一时刻只允许一次本地换集在飞；先到者为准，后到者丢弃——它们的
     // 目标集在第一次完成后本页已被替换，不再有意义。远端换集不受此限（它靠
-    // `_episodeLoadSeq` 让后一次请求取代前一次）。
+    // `_episodeSlot` 让后一次请求取代前一次）。
     if (!mounted || _localEpisodeSwitchInFlight) return;
     _localEpisodeSwitchInFlight = true;
     try {

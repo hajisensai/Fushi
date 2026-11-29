@@ -348,7 +348,7 @@ void main() {
       reason: '远端：清回 null，下次起播恢复 host 默认字幕',
     );
     expect(
-      forget.contains('_remoteSubtitleUserDismissed'),
+      forget.contains('remoteSubtitleUserDismissed'),
       isFalse,
       reason: '用户没有表达「不要字幕」，不得置 userDismissed',
     );

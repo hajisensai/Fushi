@@ -533,7 +533,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 那次写，丢掉重读——否则刚收藏的句子会被旧快照盖掉。
   Future<void> _refreshFavoritedCueCache() async {
     final String scope = _playerAxisScope;
-    final int generation = _episodeLoadSeq;
+    final VideoEpisodeSession generation = _episodeSlot.current;
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(
       appModel.database,
     );
@@ -550,9 +550,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     );
     final int revision = _favoriteMirrorRevision;
     final List<FavoriteSentence> all = await repo.getAll();
-    if (!mounted ||
-        generation != _episodeLoadSeq ||
-        scope != _playerAxisScope) {
+    if (!mounted || !generation.isCurrent || scope != _playerAxisScope) {
       return;
     }
     if (revision != _favoriteMirrorRevision) return _refreshFavoritedCueCache();

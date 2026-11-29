@@ -45,9 +45,9 @@ extension _VideoAudioTrack on _VideoFushiPageState {
   ) async {
     if (_discLearningBlocked) return;
     final String bookUid = _activeBookUid;
-    final int generation = _episodeLoadSeq;
+    final VideoEpisodeSession generation = _episodeSlot.current;
     await controller.selectAudioTrack(track);
-    if (!mounted || generation != _episodeLoadSeq) return;
+    if (!mounted || !generation.isCurrent) return;
     // 网页档：音轨 id 是站点的（每部作品各自一套），不落库 / 不进互联；站点自己会把选择带到下一
     // 集。用户亲手选过之后不再按语言偏好替他改（P1-5）。
     if (_webMode) {
@@ -101,7 +101,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
         }
       }
     });
-    if (!mounted || generation != _episodeLoadSeq) return;
+    if (!mounted || !generation.isCurrent) return;
     _rebuild(() => _currentAudioTrackId = track.id);
     _showOsd(
       t.video_audio_track_switched(

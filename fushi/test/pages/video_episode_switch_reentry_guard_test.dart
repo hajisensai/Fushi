@@ -8,7 +8,7 @@ import 'package:test/test.dart';
 /// `_switchEpisode`；本地分支在 `pause` 与 `pushReplacement` / 接管之间隔着 await，
 /// 第二次进来会多压一页新集页，并对已被摘掉的本页路由再 `removeRoute`（抛异常）。
 /// 本页同一时刻只允许一次本地换集在飞：标志必须在第一个 await 之前置位、在 finally
-/// 里复位；远端换集不受此限（靠 `_episodeLoadSeq` 让后一次取代前一次）。
+/// 里复位；远端换集不受此限（靠 `_episodeSlot` 让后一程取代前一程）。
 void main() {
   late String body;
 

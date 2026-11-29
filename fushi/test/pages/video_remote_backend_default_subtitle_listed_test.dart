@@ -112,8 +112,10 @@ void main() {
       final String list = methodBody(
         'Future<void> _listRemoteBackendDefaultSubtitle(',
       );
-      final int seqAt = list.indexOf('seq != _episodeLoadSeq');
-      final int assignAt = list.indexOf('_remoteSubtitlePath = subtitle.path');
+      final int seqAt = list.indexOf('!seq.isCurrent');
+      final int assignAt = list.indexOf(
+        '_episode.remoteSubtitlePath = subtitle.path',
+      );
       expect(seqAt, greaterThan(-1), reason: '换集后迟到的结果不得写进新集');
       expect(assignAt, greaterThan(seqAt));
       expect(

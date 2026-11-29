@@ -272,6 +272,7 @@ import 'package:fushi_engine/media/collections/collection_season_groups.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/separated_audio_load_guard.dart';
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show
         WebVideoPlaybackState,
@@ -344,7 +345,6 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         pickBestYoutubeCaptionTrack,
         // BUG-1289：字幕轨选择器的显示标签合成（可读语言名 + ASR/翻译标注）。
         youtubeCaptionTrackLabel,
-        YoutubeVideoVariant,
         YoutubeVariantSet,
         isYoutubeUrl,
         youtubeVideoIdOrNull,
@@ -3918,11 +3918,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   double? _pendingSpeedPersist;
   Timer? _speedPersistDebounce;
 
-  /// 换集加载代际计数：每次 [_loadRemoteEpisode] 自增并捕获本次序号；其慢路径（ffmpeg
-  /// 枚举字幕源 + 解析 cue）跑完后若序号已被后续切集取代，则放弃应用，避免「播放中
-  /// 途快速切集时旧的慢加载落地后覆盖新集字幕/视频」（用户报：切到第4集字幕/音画
-  /// 对不上，疑似中途切换；本机不可复现，加此守卫兜底竞态）。
-  int _episodeLoadSeq = 0;
+  /// 当前一程起播（[VideoEpisodeSession]）：[_loadRemoteEpisode] 每次开一程新的，旧一程的
+  /// 慢路径（ffmpeg 枚举字幕源 + 解析 cue 等）跑完后问自己还是不是当前一程
+  /// （`isCurrent`），不是就放弃应用。本集的可变状态挂在会话上（[_episode]），新一程
+  /// 即全新状态，不逐字段复位。
+  final VideoEpisodeSlot _episodeSlot = VideoEpisodeSlot();
+
+  /// 当前一程的本集状态。
+  VideoEpisodeState get _episode => _episodeSlot.current.state;
 
   /// 本页对内封文本字幕整轨抽取的取消信号，按视频路径分（BUG-4838）：当前集与预热中的
   /// 下一集各一份。换了视频源时撤掉除新当前集以外的全部，退页时全撤；撤掉只是本页不再
@@ -3955,25 +3958,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 远端模式（[_isRemote]）下**后端下发**并下载到本地临时文件的那条默认外挂字幕
   /// 路径；无后端默认字幕时为 null。远端没有本地视频文件，字幕菜单不能走
   /// [_currentVideoPath] 的同目录枚举（恒 null → 早返回 → 点了没反应，#2），故单独
-  /// 记下这条字幕。
-  ///
-  /// Xt3RCTPKhX：**只放后端默认字幕**。本机落盘的档案（在线下载 / 手动导入）一律在
-  /// [_importedSubtitleSources]（按集持久化、重进重建），重放上次选择时也不再写进
-  /// 这里——否则它会被画成不可删的「服务端字幕」行。三处渲染（主 / 副字幕菜单、
-  /// 手机遥控字幕列表）统一经 [remoteSubtitleFileEntries] 拼行。每集起播先清空。
-  String? _remoteSubtitlePath;
+  // 后端默认字幕路径（只放后端默认字幕，Xt3RCTPKhX：本机落盘的档案一律在
+  // [_importedSubtitleSources]）、host 外挂字幕清单与已下载缓存、「用户已关字幕」标记、
+  // YouTube 画质档：都是本集状态，在 [VideoEpisodeState]（[_episode]）。
   List<RemoteVideoEmbeddedSubtitleTrack> _remoteEmbeddedSubtitleTracks =
       const <RemoteVideoEmbeddedSubtitleTrack>[];
-
-  /// 当前远端集互联 host 上的**全部**外挂字幕（[RemoteVideoStreamUrls.sidecarSubtitles]，
-  /// 反馈 -CaVsioFhG）。此前协议只给默认那一条，host 下了日 / 中 / 英多条，菜单里
-  /// 只出现一行。老 host / 非互联来源为空。每集起播先清空、取流后按本集重填。
-  List<RemoteVideoSidecarSubtitle> _remoteSidecarSubtitles =
-      const <RemoteVideoSidecarSubtitle>[];
-
-  /// 本集已下载到临时目录的 host 外挂字幕（文件名 → 本地路径）：同一集里再选
-  /// 同一条不重复下载；与默认字幕同一缓存口径——按集作用域，换集清空。
-  final Map<String, String> _remoteSidecarSubtitlePaths = <String, String>{};
 
   /// BUG-2590：当前远端集的流是否原样送出源容器（来自 [RemoteVideoStreamUrls]）。
   /// 服务器抽不出内嵌文本轨时，决定能否把轨交给 libmpv 自绘（转码 HLS 不带轨）。
@@ -3981,11 +3970,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 服务器元数据说当前远端流是 DV P5 类（BUG-2691），开片时交给控制器。
   bool _remoteSourceRequiresDolbyVisionReshape = false;
-
-  /// TODO-1307 字幕后置：用户在「字幕后置异步解析」间隙是否已显式关闭字幕
-  /// （[_clearRemoteSubtitle]）。为真时 [_resolveDeferredYoutubeCaptions] 只回填 cue 供菜单
-  /// 重选、不自动抢占应用（尊重用户选择）。每次 [_loadRemoteEpisode] 起播时重置为 false。
-  bool _remoteSubtitleUserDismissed = false;
 
   /// 当前选中的字幕源持久化值（外挂路径 / `embedded:<n>` / `off:`=用户显式关闭哨兵
   /// （[SubtitleSource.offSentinel]，TODO-818） / null=无偏好或远端清字幕）；用于字幕
@@ -4049,25 +4033,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   int _hlsDetectSeq = 0;
 
   /// YouTube 画质档（用户报「YouTube 没法调画质」）：与 HLS 画质并行的一套状态，**懒解析**
-  /// ——用户点开画质菜单时才经 [UrlStreamVideoClient.youtubeQualityVariants] 填 [_youtubeVariants]
+  /// ——用户点开画质菜单时才经 [UrlStreamVideoClient.youtubeQualityVariants] 填 [_episode.youtubeVariants]
   /// （起播那次 getManifest 已算好就直接用，没有才现取一次）
-  /// （各档 video-only 流，高→低）。[_selectedYoutubeVariantIndex] 当前选中档（-1=自动=解析器
-  /// 默认最佳）；[_youtubeVariantsAudioUrl] 分离音轨（切档保持同一音频）；[_youtubeVariantsLoading]
+  /// （各档 video-only 流，高→低）。[_episode.selectedYoutubeVariantIndex] 当前选中档（-1=自动=解析器
+  /// 默认最佳）；[_episode.youtubeVariantsAudioUrl] 分离音轨（切档保持同一音频）；[_episode.youtubeVariantsLoading]
   /// 解析中（画质侧栏显 spinner）。切档走 [_switchYoutubeVariant]（换 video-only URL + 同音轨重载，
   /// 保持播放位置 + 现有字幕 cue）。非 YouTube 时恒空。
-  List<YoutubeVideoVariant> _youtubeVariants = const <YoutubeVideoVariant>[];
-  int _selectedYoutubeVariantIndex = -1;
-
-  /// 「自动」档对应的 [_youtubeVariants] 下标（= 解析器默认最佳挑选，avc1≤1080p）。用户选
-  /// 「自动」时切到这条 URL；-1=尚未解析。
-  int _youtubeVariantsDefaultIndex = -1;
-  String? _youtubeVariantsAudioUrl;
-  bool _youtubeVariantsLoading = false;
-
-  /// 本集是否已解析过画质档（含「解析成功但无分离流→空档」）。用作「已解析空档」哨兵，
-  /// 避免 muxed-only 视频每次点开画质菜单都重复 getManifest。每集起播复位。
-  bool _youtubeVariantsResolved = false;
-
+  /// 这些都在 [VideoEpisodeState]（[_episode]）：`youtubeVariantsDefaultIndex` 是「自动」
+  /// 档的下标（解析器默认最佳挑选，avc1≤1080p），`youtubeVariantsResolved` 是「已解析
+  /// 空档」哨兵（muxed-only 视频不必每次点开画质菜单都重复 getManifest）。
   /// 本集分离音轨打不开时的回退流（自带音轨的 muxed 流，见
   /// [separatedAudioFallbackStreamUrl]）；null = 无可回退，只能提示无声。每集起播重算。
   String? _separatedAudioFallbackUrl;
@@ -4076,10 +4050,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「本集分离音轨已被拒」。在途期间音轨失败只由控制器记账
   /// （[VideoPlayerController.externalAudioTrackFailed]），等这程载入收尾后再处理——避免在
   /// `_applyLoad` 半途再起一程 `_applyLoad`（首开时 `_controller` 尚未落定，会新建出第二个
-  /// 控制器）。在途按令牌归属最新那程、回退按 [_episodeLoadSeq] 作废，见
+  /// 控制器）。在途按令牌归属最新那程、回退按 [_episodeSlot] 作废，见
   /// [SeparatedAudioLoadGuard]。
   late final SeparatedAudioLoadGuard _separatedAudio = SeparatedAudioLoadGuard(
-    currentEpisodeSeq: () => _episodeLoadSeq,
+    currentEpisodeSeq: () => _episodeSlot.current,
     isAlive: () => mounted,
   );
 
@@ -5617,7 +5591,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // `/streamurl`、Jellyfin / Emby `PlaybackInfo`、Plex part URL）不改服务器进度；
     // 会改进度的起播 / 心跳 / 暂停 / 停止上报全部经 [_remoteReportGate]，回看中一律
     // 不发。身份由 host 的 bookUid 担保（见 card_source_router 的远端分支）。
-    final int seq = ++_episodeLoadSeq;
+    final VideoEpisodeSession seq = _episodeSlot.open();
     _cancelGraphicSubtitleOcr(); // 换集：旧集的整轨转文字作废，见 [_applyLoad]。
     _remoteLastAttemptedEpisode = index;
     // 换集（页上已有在播的 controller）才亮换集 OSD；首开走页级加载态。
@@ -5627,9 +5601,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 换集 / 换档的调用方都是 fire-and-forget，漏在 try 外就成了未处理异常、页面卡在
     // 换集 OSD 上（BUG-4997）。失败态只归最新那一程，见 catch。
     try {
-      // TODO-1307：新一集起播重置「用户已关字幕」标记（字幕后置自动应用的门控，见
-      // [_resolveDeferredYoutubeCaptions]）。
-      _remoteSubtitleUserDismissed = false;
+      // 新一程的本集状态是全新的（[VideoEpisodeSlot.open]）：「用户已关字幕」标记
+      // （TODO-1307）、后端默认字幕 / host 外挂字幕、YouTube 画质档都从初值起。
       // BUG-1861：导入 / 下载的字幕档按集作用域——上一集下的档案不该挂在新集的列表里。
       // Xt3RCTPKhX：远端没有本地视频文件可枚举，所以本机档按集持久化
       // （[PreferencesRepository.remoteSubtitleFiles]），换集 / 重进时从那里**重建**本集的
@@ -5637,22 +5610,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 再下一次就落成带 (x) 序号的副本）。后端默认字幕也按集重新下发，先清掉上一集的。
       // 本地换源在 [_applyLoad] 的 `clipExportSourceChanged` 分支清（远端
       // `_currentVideoPath` 恒 null，走不到那里）。
-      _remoteSubtitlePath = null;
-      _remoteSidecarSubtitles = const <RemoteVideoSidecarSubtitle>[];
-      _remoteSidecarSubtitlePaths.clear();
       // 先查完再按集序号落：重建要逐个 `File.exists`，快速连切时较早那集的查询可能晚于
       // 后一集回来——直接 `= await` 会让作废的那一程把它那集的档覆盖到当前集列表上。
       final List<SubtitleSource> restoredLocalSubtitles =
           await _restoreRemoteLocalSubtitleFiles(index);
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       _importedSubtitleSources = restoredLocalSubtitles;
-      // YouTube 画质档是 per-video 懒解析：新一集起播先复位（下次点开画质菜单再懒解析）。
-      _youtubeVariants = const <YoutubeVideoVariant>[];
-      _selectedYoutubeVariantIndex = -1;
-      _youtubeVariantsDefaultIndex = -1;
-      _youtubeVariantsAudioUrl = null;
-      _youtubeVariantsLoading = false;
-      _youtubeVariantsResolved = false;
       // TODO-1213：先置「正在连接视频流…」（远端流须先向 host / 源建流，有网络往返）。
       _setLoadingPhase(_VideoLoadPhase.connecting);
       // BUG-4436：互联 host 的当前集 / 单视频 / 合集成员（sweep 同步的那个键）每一集载入
@@ -5696,11 +5659,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             )
           : initialPositionMsOverride ??
                 await _resolveRemoteInitialPositionMs(info, index);
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       final RemoteVideoStreamUrls urls = await urlsFuture;
       _remoteEmbeddedSubtitleTracks = urls.embeddedSubtitleTracks;
       // host 不支持按名下载时列表留空：列了也选不了。
-      _remoteSidecarSubtitles = client is RemoteVideoSidecarSubtitleFetch
+      _episode.remoteSidecarSubtitles =
+          client is RemoteVideoSidecarSubtitleFetch
           ? urls.sidecarSubtitles
           : const <RemoteVideoSidecarSubtitle>[];
       _remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer;
@@ -5756,7 +5720,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
           // 重新下载。host 这一集已没有它 / 下载或解析失败 → 落回下方后端默认分支。
           final RemoteVideoSidecarSubtitle? sidecar =
-              remoteHostSidecarForSource(startupSub, _remoteSidecarSubtitles);
+              remoteHostSidecarForSource(
+                startupSub,
+                _episode.remoteSidecarSubtitles,
+              );
           if (sidecar != null) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
@@ -5778,7 +5745,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 '[VideoFushiPage] host sidecar subtitle replay failed: $e',
               );
             }
-            if (seq != _episodeLoadSeq || !mounted) return;
+            if (!seq.isCurrent || !mounted) return;
           }
         } else if (isExternalSubtitleFilePathForMenu(startupSub) &&
             await _isRemoteLocalSubtitleFile(startupSub)) {
@@ -5794,7 +5761,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             cues = await _loadExternalSubtitleCues(startupSub, info.id);
           }
-          if (seq != _episodeLoadSeq || !mounted) return;
+          if (!seq.isCurrent || !mounted) return;
           if (cues.isNotEmpty) {
             externalSub = startupSub;
             subtitleResolved = true;
@@ -5871,7 +5838,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
               if (cues.isNotEmpty) {
                 // 内嵌轨的临时抽取档由它自己的 `embedded:<n>` 行承载，不占后端默认
-                // 字幕槽（此前写进 [_remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
+                // 字幕槽（此前写进 [_episode.remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
                 externalSub = subtitle.path;
                 restoredPrimarySource = startupSub;
                 subtitleResolved = true;
@@ -5921,7 +5888,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       } else if (hasPreresolvedCues) {
         cues = client.preresolvedCues;
         // TODO-1302：登记 YouTube 字幕轨。预解析 cue 直接注入 overlay，但既不是 host
-        // 外挂字幕（不写 _remoteSubtitlePath）也不是内嵌轨枚举（_remoteEmbeddedSubtitleTracks
+        // 外挂字幕（不写 _episode.remoteSubtitlePath）也不是内嵌轨枚举（_remoteEmbeddedSubtitleTracks
         // 空），故远端字幕菜单原来渲染不出它、_currentSubtitleSource 留 null 让「关闭」被
         // 误显选中、用户选不回来。用非空合成源哨兵 [_kYoutubeCaptionsSource] 标识它，让菜单
         // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。_applyLoad 内 externalSubtitlePath
@@ -5953,7 +5920,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           );
           cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
           externalSub = subtitle.path;
-          _remoteSubtitlePath = subtitle.path;
+          _episode.remoteSubtitlePath = subtitle.path;
         } catch (e) {
           debugPrint(
             '[VideoFushiPage] remote default subtitle download failed '
@@ -5961,7 +5928,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           );
         }
       }
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       // 每集一本书的列表：[_currentEpisode] 是本书在选集列表里的位置，由列表维护（列表
       // 可能在取流途中才到），取流的集下标恒 0，不能拿它覆盖。
       if (!_streamBookEpisodes) _currentEpisode = index;
@@ -5986,7 +5953,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           remoteDiscTitle: urls.discTitle,
         ),
       );
-      if (seq == _episodeLoadSeq && mounted && !_failed) {
+      if (seq.isCurrent && mounted && !_failed) {
         _startRemotePlaybackSession(client, info, initialPositionMs);
         // 互联「自动」画质档：新的一条流，重新开始观察网况（换集与换档都经这里）。
         _restartAdaptiveQuality();
@@ -6005,7 +5972,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 以下都是「本程这一集」的收尾写入：载入途中用户又换了集（seq 前进），新的一程
       // 已接管字幕选择态与制卡源，作废的这一程不得再写（BUG-4997）。
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (restoredPrimarySource != null) {
         // 内嵌轨重放：把选择态改回 `embedded:<n>` 编码（见 restoredPrimarySource doc）。
         setState(() => _currentSubtitleSource = restoredPrimarySource);
@@ -6013,7 +5980,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final VideoPlayerController? loadedController = _controller;
       if (playerRenderedTrack != null &&
           loadedController != null &&
-          seq == _episodeLoadSeq &&
+          seq.isCurrent &&
           mounted &&
           !_failed) {
         // BUG-2590：mpv 轨表 load 后才有，此时再把上次选的轨交给 libmpv 解码回流（BUG-2648）；
@@ -6059,7 +6026,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         unawaited(_resolveDeferredYoutubeCaptionTracks(client, seq));
       }
       // 起播途中分离音轨已被拒（控制器记了账、当时有载入在途没处理）：现在收尾处理。
-      if (seq == _episodeLoadSeq && mounted && !_failed) {
+      if (seq.isCurrent && mounted && !_failed) {
         unawaited(_recoverFromExternalAudioFailure());
       }
     } catch (e, stack) {
@@ -6069,7 +6036,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ErrorLogService.instance.log('VideoFushi.remoteEpisode', e, stack);
       // 已作废的一程（用户在它取流 / 载入途中又换了集）失败与页面无关：新的一程正在载入
       // 或已经在播，把页面置成失败态会盖住它（BUG-4997）。
-      if (mounted && seq == _episodeLoadSeq) {
+      if (mounted && seq.isCurrent) {
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -6080,9 +6047,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 合集换集取流失败：当前成员指针已在上面切到目标集，而 [_currentEpisode] 没推进、
       // 播放器里仍是旧集——把指针拨回旧集，退出时的断点落库 / 观看统计才不会把旧集的
       // 位置记到目标集名下。重试要去的集由 [_remoteLastAttemptedEpisode] 记着。
-      if (_isRemoteCollection &&
-          seq == _episodeLoadSeq &&
-          _currentEpisode >= 0) {
+      if (_isRemoteCollection && seq.isCurrent && _currentEpisode >= 0) {
         _activeRemoteMember =
             _remoteMembers[_currentEpisode.clamp(0, _remoteMembers.length - 1)];
       }
@@ -6090,7 +6055,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 只清自己这一程的 OSD：更新的一程（seq 更大）已接管它。dispose() 不 bump
       // seq 而 _remoteSwitchPhase 已 dispose，换集在途（桥超时可达 45 s）退出页面
       // 后取流回来不能再写它，否则 debug 断言 used after being disposed。
-      if (mounted && switching && seq == _episodeLoadSeq) {
+      if (mounted && switching && seq.isCurrent) {
         _remoteSwitchPhase.value = null;
       }
     }
@@ -6103,10 +6068,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [pickBestYoutubeCaptionTrack]，懒下载其 cue）以保留「字幕默认显示」。
   ///
   /// 用户在解析间隙已关字幕 / 选别的（[_currentSubtitleSource]!=null 或
-  /// [_remoteSubtitleUserDismissed]）时只填列表、不抢占。best-effort：无字幕轨静默返回，视频照播。
+  /// [_episode.remoteSubtitleUserDismissed]）时只填列表、不抢占。best-effort：无字幕轨静默返回，视频照播。
   Future<void> _resolveDeferredYoutubeCaptionTracks(
     UrlStreamVideoClient client,
-    int seq,
+    VideoEpisodeSession seq,
   ) async {
     final String? captionsUrl = client.youtubeCaptionsUrl;
     if (captionsUrl == null) return;
@@ -6117,7 +6082,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       preferLang: _subtitleLanguageTag,
       autoTranslateTo: nativeLang,
     );
-    if (!mounted || seq != _episodeLoadSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     if (tracks.isEmpty) return;
     // 列表先立即可见（字幕轨选择器渲染这些轨；不依赖 cue 下载成败）。
     client.setYoutubeCaptionTracks(tracks);
@@ -6125,7 +6090,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
     final bool userChoseSubtitle =
-        _currentSubtitleSource != null || _remoteSubtitleUserDismissed;
+        _currentSubtitleSource != null || _episode.remoteSubtitleUserDismissed;
     // 用户已选别的字幕 / 关字幕：只填列表（可再选），不覆盖选择。
     if (userChoseSubtitle) return;
     // 默认自动应用最佳轨（等价「字幕默认可见」）：懒下载其 cue → overlay。
@@ -7220,7 +7185,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 本程所属的远端集序号（[_loadRemoteEpisode] 每程前进；本地载入不前进，恒等）。
     // 载入途中用户换了集，这一程就作废：失败不置页面失败态、成功也不写页面状态，
     // 新的一程接管（BUG-4997）。
-    final int loadSeq = _episodeLoadSeq;
+    final VideoEpisodeSession loadSeq = _episodeSlot.current;
     _unregisterVideoRemote();
     // 新一次载入作废上一次的网络流「没打开」判定（换集 / 重试共用同一 controller，
     // 旧定时器不得给新一程判死）。
@@ -7320,7 +7285,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final List<String> luaScriptPaths = await listLuaScriptPaths();
     // 上面两次 await 期间用户可能又换了集：作废的一程绝不能再发起 load——它会让控制器的
     // loadToken 前进，反过来把新一集正在进行的 load 判成过期（BUG-4997）。
-    if (loadSeq != _episodeLoadSeq || !mounted) {
+    if (!loadSeq.isCurrent || !mounted) {
       releaseOwnInitialController();
       return;
     }
@@ -7382,7 +7347,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       debugPrint('[VideoFushiPage] video load failed: $e\n$stack');
       ErrorLogService.instance.log('VideoFushi.load', e, stack);
       releaseOwnInitialController(); // BUG-772：在途结束（失败），清标记
-      if (mounted && loadSeq == _episodeLoadSeq) {
+      if (mounted && loadSeq.isCurrent) {
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -7391,7 +7356,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       return;
     }
-    if (loadSeq != _episodeLoadSeq) {
+    if (!loadSeq.isCurrent) {
       // 作废的一程：控制器已被新一程的 load 接管（loadToken 前进，本程 load 静默返回），
       // 这里再写音量 / 制卡源 / 标题 / 字幕选择态都会盖掉新一集的。
       releaseOwnInitialController();
@@ -7434,7 +7399,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ? (String uid, int posMs) =>
               _remoteTeardown.track(() => _persistRemotePosition(uid, posMs))
         : _persistPosition;
-    if (!mounted || loadSeq != _episodeLoadSeq) {
+    if (!mounted || !loadSeq.isCurrent) {
       releaseOwnInitialController(); // BUG-772：在途结束（页已卸载 / 本程作废），清标记
       return;
     }
@@ -7646,10 +7611,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return;
     final String bookUid = _activeBookUid;
-    final int generation = _episodeLoadSeq;
+    final VideoEpisodeSession generation = _episodeSlot.current;
     bool current() =>
         mounted &&
-        generation == _episodeLoadSeq &&
+        generation.isCurrent &&
         bookUid == _activeBookUid &&
         identical(_controller, controller) &&
         _currentSecondarySubtitleSource == null;
@@ -8221,7 +8186,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 把互联 host 上这一集的外挂字幕 [sidecar] 按文件名下到临时目录（反馈
-  /// -CaVsioFhG）。同一集里已下过且文件还在 → 直接复用（[_remoteSidecarSubtitlePaths]）。
+  /// -CaVsioFhG）。同一集里已下过且文件还在 → 直接复用（[_episode.remoteSidecarSubtitlePaths]）。
   /// [streamEpisodeIndex] 与 [_downloadRemoteBackendDefaultSubtitle] 同口径（主机侧集序号）。
   Future<File> _downloadRemoteHostSidecarSubtitle(
     RemoteVideoClient client,
@@ -8233,8 +8198,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (client is! RemoteVideoSidecarSubtitleFetch) {
       throw StateError('remote client cannot fetch host sidecar subtitles');
     }
-    final int seq = _episodeLoadSeq;
-    final String? cached = _remoteSidecarSubtitlePaths[sidecar.fileName];
+    final VideoEpisodeSession seq = _episodeSlot.current;
+    final String? cached =
+        _episode.remoteSidecarSubtitlePaths[sidecar.fileName];
     if (cached != null && await File(cached).exists()) return File(cached);
     final Directory temp = await getTemporaryDirectory();
     final File subtitle = File(
@@ -8254,8 +8220,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           episodeIndex: streamEpisodeIndex,
         );
     // 换集后才回来的下载不登记进新一集的缓存。
-    if (seq == _episodeLoadSeq) {
-      _remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
+    if (seq.isCurrent) {
+      _episode.remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
     }
     return subtitle;
   }
@@ -8263,7 +8229,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 用户这一集已有别的字幕选择时，起播后把后端默认字幕下好、登记成菜单里的
   /// 「服务端字幕」行（[RemoteBackendDefaultSubtitlePlan.listOnly]），不挂到播放上。
   ///
-  /// 反馈 1QkmT2vVTm：此前这种情况根本不下载，`_remoteSubtitlePath` 留空，host 上的
+  /// 反馈 1QkmT2vVTm：此前这种情况根本不下载，`_episode.remoteSubtitlePath` 留空，host 上的
   /// 日语字幕从菜单消失、选不回来。失败只留痕（菜单如实没有这一行），换集作废。
   Future<void> _listRemoteBackendDefaultSubtitle(
     RemoteVideoClient client,
@@ -8271,7 +8237,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int index,
     required int streamEpisodeIndex,
     required String? fileName,
-    required int seq,
+    required VideoEpisodeSession seq,
   }) async {
     try {
       final File subtitle = await _downloadRemoteBackendDefaultSubtitle(
@@ -8285,7 +8251,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         subtitle.path,
         info.id,
       );
-      if (seq != _episodeLoadSeq || !mounted) return;
+      if (!seq.isCurrent || !mounted) return;
       if (cues.isEmpty) {
         debugPrint(
           '[VideoFushiPage] remote default subtitle not listed: '
@@ -8293,7 +8259,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         );
         return;
       }
-      _rebuild(() => _remoteSubtitlePath = subtitle.path);
+      _rebuild(() => _episode.remoteSubtitlePath = subtitle.path);
     } catch (e) {
       debugPrint('[VideoFushiPage] remote default subtitle listing failed: $e');
     }
@@ -8378,6 +8344,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 先停帧探针：它会把残留的最后一窗打掉。退页前那一秒往往正是要看的那一窗（卡死
     // / 黑闪就发生在退出之前），丢掉它等于丢掉现场。必须排在任何拆页步骤之前。
     _frameProbe.stop();
+    // 没有哪一程起播还是当前的：在途任务的 `isCurrent` 从此恒 false。
+    _episodeSlot.close();
     _playlistStillExists.dispose();
     // 播放列表是进程内共享的（换页后的新页接着用），只摘本页的监听。
     _youtubePlaylist?.removeListener(_onYoutubePlaylistChanged);

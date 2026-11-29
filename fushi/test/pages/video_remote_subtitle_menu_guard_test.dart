@@ -67,7 +67,7 @@ void main() {
     expect(src.contains('_clearRemoteSubtitle('), isTrue);
     expect(src.contains('_pickAndImportRemoteSubtitle('), isTrue);
     expect(src.contains('t.video_subtitle_remote_host'), isTrue);
-    expect(src.contains('_remoteSubtitlePath'), isTrue);
+    expect(src.contains('_episode.remoteSubtitlePath'), isTrue);
   });
 
   test(

@@ -374,9 +374,8 @@ void main() {
             '源的档案会继续挂在列表上（BUG-1861）',
       );
 
-      // 取整个 _loadRemoteEpisode：`_remoteSubtitleUserDismissed = false;` 也是字段声明
-      // 的子串（indexOf 先命中声明），而赋值自 BUG-4304 起排在起播位置解析之后
-      // （先过 `_episodeLoadSeq` 作废检查再落），按两句锚点切窗口会把它切掉。
+      // 取整个 _loadRemoteEpisode：导入档的赋值自 BUG-4304 起排在起播位置解析之后
+      // （先问这一程起播还是不是当前的再落），按两句锚点切窗口会把它切掉。
       final String remote = methodBody(
         code,
         'Future<void> _loadRemoteEpisode(',

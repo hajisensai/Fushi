@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 import '../../helpers/source_guard.dart';
 
 /// 页面远端播放状态的最小模型，语义照 `_VideoFushiPageState`：
-/// `_loadRemoteEpisode` 第一句同步 `++_remotePlaybackGeneration`、`++_episodeLoadSeq`，
+/// `_loadRemoteEpisode` 第一句同步 `++_remotePlaybackGeneration`、`_episodeSlot.open()`，
 /// 取完流（await）后只有仍是最新一程才把 `_currentEpisode` 落到目标集。
 class _FakeRemotePage {
   int generation = 0;
