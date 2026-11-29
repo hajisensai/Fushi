@@ -88,7 +88,10 @@ abstract final class SrsLegacyRemoteWire {
     Object? generation,
     bool omitGeneration = false,
   }) {
-    if (!omitGeneration && generation == kSrsRemoteWireGeneration) {
+    // 只拦与本代字面相同的整数：`5.0` 在 Dart 里 == 5，但线上是另一个值（主机按类型拒），属于要测的旧端。
+    if (!omitGeneration &&
+        generation is int &&
+        generation == kSrsRemoteWireGeneration) {
       throw ArgumentError.value(
         generation,
         'generation',
