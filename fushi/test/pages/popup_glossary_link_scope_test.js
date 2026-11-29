@@ -99,7 +99,6 @@ function makeSandbox() {
     needsAudio: false,
     lookupEntries: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: [],
     collapsedDictionaryNames: [],
     collapseDictionaries: false,
     autoExpandRows: 1,

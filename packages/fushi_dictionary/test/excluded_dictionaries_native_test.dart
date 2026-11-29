@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_dictionary/engine_testing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// 按请求排除词典（`excludedDictionaries` / [FushiLookupRequest.hiddenDictionaries]）在
@@ -63,23 +65,29 @@ void main() {
       final String keptPath = await importDict(kept, <List<Object>>[
         row('猫', 'ねこ', 'cat (kept)'),
       ]);
-      FushiDicts.initializeTyped(termPaths: <String>[gonePath, keptPath]);
+      EngineUnderTest.load(termPaths: <String>[gonePath, keptPath]);
+      // 引擎 isolate 装同一套（下面「后台查词」那条走命令）。
+      unawaited(
+        FushiDicts.schedule(
+          EngineLoadSpec(termPaths: <String>[gonePath, keptPath]),
+        ),
+      );
     });
 
     tearDownAll(() async {
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      EngineUnderTest.dispose();
+      await FushiDicts.shutdown();
       root.deleteSync(recursive: true);
     });
 
     test('同步 lookup：被排除词典不出现、不占名额；默认空集不变', () {
-      final List<FushiLookupResult> baseline = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> baseline = EngineUnderTest.instance.lookup(
         '猫舌',
         maxResults: 1,
       );
       expect(baseline.single.term.expression, '猫舌');
 
-      final List<FushiLookupResult> excluded = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> excluded = EngineUnderTest.instance.lookup(
         '猫舌',
         maxResults: 1,
         excludedDictionaries: const <String>{gone},
@@ -91,7 +99,7 @@ void main() {
         <String>[kept],
       );
 
-      final List<FushiLookupResult> unknown = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> unknown = EngineUnderTest.instance.lookup(
         '猫舌',
         maxResults: 1,
         excludedDictionaries: const <String>{'NoSuchDictionary', ''},
@@ -102,27 +110,25 @@ void main() {
     test(
       '后台查词：hiddenDictionaries 进引擎（popupOnly 的 bestLength 不再算隐藏词典）',
       () async {
-        final FushiLookupOutcome? visible = await FushiDicts.instance
-            .lookupInBackground(
-              const FushiLookupRequest(
-                text: '猫舌',
-                maxResults: 1,
-                scanLength: FushiDicts.defaultScanLength,
-                popupOnly: true,
-              ),
-            );
+        final FushiLookupOutcome? visible = await FushiDicts.lookup(
+          const FushiLookupRequest(
+            text: '猫舌',
+            maxResults: 1,
+            scanLength: FushiDicts.defaultScanLength,
+            popupOnly: true,
+          ),
+        );
         expect(visible?.bestLength, 2);
 
-        final FushiLookupOutcome? hidden = await FushiDicts.instance
-            .lookupInBackground(
-              const FushiLookupRequest(
-                text: '猫舌',
-                maxResults: 1,
-                scanLength: FushiDicts.defaultScanLength,
-                popupOnly: true,
-                hiddenDictionaries: <String>{gone},
-              ),
-            );
+        final FushiLookupOutcome? hidden = await FushiDicts.lookup(
+          const FushiLookupRequest(
+            text: '猫舌',
+            maxResults: 1,
+            scanLength: FushiDicts.defaultScanLength,
+            popupOnly: true,
+            hiddenDictionaries: <String>{gone},
+          ),
+        );
         expect(hidden, isNotNull);
         // 引擎排除后只剩 猫：只命中隐藏词典的 猫舌 既不占唯一名额，也不贡献高亮长度。
         expect(hidden!.bestLength, 1);

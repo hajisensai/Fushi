@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// 架构重构 J3：引擎装载集合是派生值 [EngineLoadSpec]；[FushiDicts.schedule] 只在它
-/// 与引擎当前那份不等时排期。本文件不需要原生库（只排期、不装载）。
+/// 与引擎当前那份不等时排期。排期只登记、不装载（路径都是假的）。
 void main() {
   EngineLoadSpec spec({
     List<String> term = const <String>['/d/A', '/d/B'],
@@ -56,39 +56,24 @@ void main() {
   });
 
   group('FushiDicts.schedule', () {
-    tearDown(FushiDicts.dropPendingForTest);
+    tearDown(FushiDicts.shutdown);
 
-    test('与待装的那份相等就不排期；不等才排', () {
-      FushiDicts.dropPendingForTest();
-      expect(FushiDicts.schedule(spec()), isTrue);
-      expect(FushiDicts.hasPendingDicts, isTrue);
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[
-        '/d/A',
-        '/d/B',
-      ]);
-      // 纯显示写入之外的「噪声」写入（值没变的元数据）派生出同一份 spec：不动待办。
-      expect(FushiDicts.schedule(spec()), isFalse);
+    test('与引擎当前那份（待装的 / 已装的）相等就不登记；不等才登记', () async {
+      expect(await FushiDicts.schedule(spec()), isTrue);
+      // 只登记、不装载：宿主看到的快照仍是「没装」（路径是假的，装了会抛）。
+      expect(FushiDicts.snapshot.isLoaded, isFalse);
+      // 「噪声」写入（纯显示写入、值没变的元数据）派生出同一份 spec：不动待办。
+      expect(await FushiDicts.schedule(spec()), isFalse);
       expect(
-        FushiDicts.schedule(spec(term: const <String>['/d/B', '/d/A'])),
+        await FushiDicts.schedule(spec(term: const <String>['/d/B', '/d/A'])),
         isTrue,
       );
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>[
-        '/d/B',
-        '/d/A',
-      ]);
-    });
-
-    test('scheduleTyped 不比较、无条件排期', () {
-      FushiDicts.dropPendingForTest();
-      FushiDicts.scheduleTyped(termPaths: const <String>['/d/A']);
-      FushiDicts.scheduleTyped(termPaths: const <String>['/d/A']);
-      expect(FushiDicts.debugPendingTermPathsForTest(), <String>['/d/A']);
-      // 待办是没带内容版本的同路径集合；带版本的 spec 与它不等，照样排期。
+      // 内容版本不同（同名词典重导入）：照样登记。
       expect(
-        FushiDicts.schedule(
-          const EngineLoadSpec(
-            termPaths: <String>['/d/A'],
-            contentStamps: <String, String>{'/d/A': 'blobs.bin:1:1'},
+        await FushiDicts.schedule(
+          spec(
+            term: const <String>['/d/B', '/d/A'],
+            stamps: const <String, String>{'/d/A': 'blobs.bin:9:9'},
           ),
         ),
         isTrue,

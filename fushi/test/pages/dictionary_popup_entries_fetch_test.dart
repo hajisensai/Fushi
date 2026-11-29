@@ -58,7 +58,11 @@ void main() {
 
   test('字面量路径（小结果 / Linux / 回退）仍内联且与取回路径同一份元数据', () {
     final DictionarySearchResult r = resultWithMarker('INLINE_MARKER');
-    final String literal = buildPopupEntriesJs(r, pending: true);
+    final String literal = buildPopupEntriesJs(
+      r,
+      hiddenDictionaries: const <String>{},
+      pending: true,
+    );
     expect(literal, contains('INLINE_MARKER'));
     expect(literal, contains('window.lookupPending = true;'));
     expect(kPopupEntriesFetchMinChars, greaterThan(0));

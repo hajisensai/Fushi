@@ -214,7 +214,6 @@ function makeSandbox(opts) {
     lookupEntries: [],
     kanjiResults: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: [],
     collapsedDictionaryNames: [],
     innerWidth: 1200,
     innerHeight: 800,

@@ -359,12 +359,9 @@ abstract final class FushiDicts {
     }
   }
 
-  /// 要用引擎内容的命令的唯一出口：先等宿主的 spec 派生落定，再发给引擎（引擎收到
-  /// 后先把待装的集合装完）。「引擎跟上最新排期」因此是结构保证，不靠各调用点自觉。
-  static Future<T> _content<T>(_Cmd command) async {
-    await _derivationSettled();
-    return _EngineClient.instance.request<T>(command);
-  }
+  /// 要用引擎内容的命令的出口（见 [_ContentCmd]：闸在类型上，不在这里）。
+  static Future<T> _content<T>(_ContentCmd command) =>
+      _EngineClient.instance.content<T>(command);
 
   /// 让引擎跟上最新排期（待装的集合在引擎 isolate 里装完），返回装完后的快照。
   ///
@@ -548,14 +545,14 @@ abstract final class FushiDicts {
     final List<String> deferred = <String>[];
     for (int i = 0; i < termDictDirs.length; i++) {
       final String dir = termDictDirs[i];
-      if (!await Directory(dir).exists()) continue;
-      final int? code = await _EngineClient.instance.request<int?>(
+      final Object? code = await _EngineClient.instance.request<Object?>(
         _CmdMaintain(_Maintenance.redirectFlag, dir),
       );
       if (code == null) {
         deferred.addAll(termDictDirs.sublist(i));
         break;
       }
+      if (code is! int) continue; // 目录已不存在
       results[dir] = code;
     }
     return FushiRedirectFlagReport(results: results, deferred: deferred);
@@ -619,14 +616,14 @@ abstract final class FushiDicts {
     final List<String> deferred = <String>[];
     for (int i = 0; i < dictDirs.length; i++) {
       final String dir = dictDirs[i];
-      if (!await Directory(dir).exists()) continue;
-      final int? code = await _EngineClient.instance.request<int?>(
+      final Object? code = await _EngineClient.instance.request<Object?>(
         _CmdMaintain(kind, dir),
       );
       if (code == null) {
         deferred.addAll(dictDirs.sublist(i));
         break;
       }
+      if (code is! int) continue; // 目录已不存在
       final FushiDictUpgradeOutcome outcome = FushiDictUpgradeOutcome.fromCode(
         code,
       );

@@ -6,7 +6,7 @@
 // iCloud「桌面与文稿」+「优化储存空间」后，`~/Documents/Fushi/data/dictionaryResources/
 // <name>/*` 会被驱逐成 dataless（Finder 里的「仅云端」）文件；Windows 的 OneDrive
 // 「按需文件」对 `%USERPROFILE%\Documents` 同理。冷启动装词典的链路是
-// `AppModel._rebuildDictPathsCacheAsync` → `FushiDicts.scheduleTyped` →
+// `AppModel._rebuildDictPathsCacheAsync` → `FushiDicts.schedule` →
 // `FushiDicts.loadPendingAsync`（逐本 `addTermDict` 是**主 isolate 上的同步 FFI**）→
 // C++ `add_dict` 用 `std::ifstream` 整读 `index.json` / `styles.css` / `dict.zstd`，
 // `mmap` 索引（`key.index`，旧式 `hash.table` / `bloom.filter`）、`blobs.bin` /

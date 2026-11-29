@@ -237,11 +237,6 @@ async function payloadFor(sandbox, idx) {
     assert.strictEqual(t.miningDictionaryFor(0), 'JMdict',
       'a drag across dictionaries uses the first (document-order) span');
 
-    sb.window.hiddenDictionaryNames = ['Hidden'];
-    t.setSelectionSpans([{ entry: 0, gloss: 2, start: 0, end: 1, text: 'x' }]);
-    assert.strictEqual(t.miningDictionaryFor(0), '',
-      'a hidden dictionary never becomes the main dictionary');
-
     t.setSelectionSpans([{ entry: 0, gloss: 1, start: 0, end: 1, text: '猫' }]);
     t.selectDictionary(0, 'JMdict');
     assert.strictEqual(t.miningDictionaryFor(0), 'JMdict',

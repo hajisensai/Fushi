@@ -46,7 +46,7 @@ _engineBuckets(List<Dictionary> dictionaries) =>
           type: d.type,
           path: d.name,
           exists: true,
-          hidden: d.isHidden(JapaneseLanguage.instance),
+          hidden: d.isTermHidden,
           metadata: d.metadata,
           order: d.order,
         ),

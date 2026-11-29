@@ -69,7 +69,6 @@ function loadPopup(win) {
     audioSources: [],
     lookupEntries: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: [],
     innerWidth: 1200,
     flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
     getSelection() { return { toString() { return ''; } }; },

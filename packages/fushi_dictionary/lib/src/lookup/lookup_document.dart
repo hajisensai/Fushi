@@ -361,7 +361,7 @@ final class LookupDocument {
   /// 弹窗投影：`popup.js` 的 `window.lookupEntries`，也是浏览器扩展 / `/api` 的
   /// `popupJson` 线上格式。变形标签在这里按当前界面语言翻译（显示路径）。
   ///
-  /// 只算一次并记在文档上：后台查词 isolate 建完文档就调一次，成品随文档一起过
+  /// 只算一次并记在文档上：词典引擎 isolate 建完文档就调一次，成品随文档一起过
   /// isolate 边界，UI isolate 拿到的是现成的串。
   String toPopupJson() => _popupJson ??= _encodePopupJson();
 

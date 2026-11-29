@@ -166,7 +166,7 @@ function makeElement(tag) {
   return node;
 }
 
-function makeSandbox(hiddenNames) {
+function makeSandbox() {
   const fragmentFactory = () => {
     const f = makeElement('documentfragment');
     f.tagName = 'DOCUMENTFRAGMENT';
@@ -195,7 +195,6 @@ function makeSandbox(hiddenNames) {
     lookupEntries: [],
     kanjiResults: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: hiddenNames || [],
     collapsedDictionaryNames: [],
     flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
     getSelection() { return { toString() { return ''; } }; },
@@ -216,8 +215,8 @@ function makeSandbox(hiddenNames) {
   return sandbox;
 }
 
-function loadPopup(hiddenNames) {
-  const sandbox = makeSandbox(hiddenNames);
+function loadPopup() {
+  const sandbox = makeSandbox();
   vm.createContext(sandbox);
   vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
   const exported = source + `
@@ -293,20 +292,21 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
 }
 
 (async function run() {
-  // Test 1: two entries, same expression different reading. entry0's only dict is
-  // hidden (+ has a frequency badge), entry1 is normal → only ONE .entry card, and
+  // Test 1: two entries, same expression different reading. entry0 has no glossary
+  // left (+ has a frequency badge; dictionary visibility is filtered host-side,
+  // popup.js only sees what survived), entry1 is normal → only ONE .entry card, and
   // no leading/dangling <hr>.
   {
-    const sb = loadPopup(['JPDBv2']);
+    const sb = loadPopup();
     setupContainer(sb);
     sb.window.lookupEntries = [
-      entry(['JPDBv2'], { reading: 'おおかた', frequencies: [{ dictionary: 'JPDBv2', frequencies: [{ value: '15199' }] }] }),
+      entry([], { reading: 'おおかた', frequencies: [{ dictionary: 'JPDBv2', frequencies: [{ value: '15199' }] }] }),
       entry(['Meikyo'], { reading: 'おおがた' }),
     ];
     sb.window.renderPopup();
     await waitForRenderSettled(sb);
     assert.strictEqual(countEntryCards(sb), 1,
-      'an all-hidden entry must not render a shell card; expected 1 card, got '
+      'an entry without any glossary must not render a shell card; expected 1 card, got '
         + countEntryCards(sb));
     // No <hr> should precede the single surviving card (it became the first card).
     const container = sb.document.getElementById('entries-container');
@@ -317,7 +317,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
 
   // Test 2: single normal entry → exactly one card (no regression).
   {
-    const sb = loadPopup([]);
+    const sb = loadPopup();
     setupContainer(sb);
     sb.window.lookupEntries = [entry(['JMdict'])];
     sb.window.renderPopup();
@@ -330,7 +330,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // (buildEntryElement is never reached). Assert buildEntryElement isn't what
   // gates kanji and that a normal kanji card still produces a kanji-card-section.
   {
-    const sb = loadPopup([]);
+    const sb = loadPopup();
     setupContainer(sb);
     sb.window.lookupEntries = [];
     sb.window.kanjiResults = [{ character: '猫', onyomi: 'ビョウ', kunyomi: 'ねこ', meanings: ['cat'] }];
@@ -348,7 +348,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // shows (must NOT degrade into "has freq, keep the shell"). The card renders
   // and contains a frequency section.
   {
-    const sb = loadPopup([]);
+    const sb = loadPopup();
     const card = sb.window.__test.build(
       entry(['JMdict'], { frequencies: [{ dictionary: 'JPDBv2', frequencies: [{ value: '15199' }] }] }), 0);
     assert.notStrictEqual(card, null, 'an entry with a visible glossary must render');
@@ -360,27 +360,27 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
     assert.ok(hasFreq, 'a visible entry with frequencies must keep its frequency section');
   }
 
-  // Test 4b: pure predicate — an entry whose only dictionary is hidden yields a
+  // Test 4b: pure predicate — an entry with no glossary yields a
   // null card (the skip judgement is exactly "glossaryWrapper === null").
   {
-    const sb = loadPopup(['JMdict']);
-    const card = sb.window.__test.build(entry(['JMdict']), 0);
+    const sb = loadPopup();
+    const card = sb.window.__test.build(entry([]), 0);
     assert.strictEqual(card, null,
-      'an entry whose only glossary is hidden must produce no card (return null)');
-    assert.strictEqual(sb.window.__test.wrap(entry(['JMdict'])), null,
-      'entryGlossaryWrapperOrNull must be null when every dict is hidden');
+      'an entry without any glossary must produce no card (return null)');
+    assert.strictEqual(sb.window.__test.wrap(entry([])), null,
+      'entryGlossaryWrapperOrNull must be null when the entry has no glossary');
   }
 
   // Test 5 (incremental alignment, the highest-risk path): three entries rendered
-  // where the MIDDLE one is skipped (all-hidden). A load-more then attaches a new
+  // where the MIDDLE one is skipped (no glossary). A load-more then attaches a new
   // glossary to the LAST entry. The new definition must land in the LAST card, not
   // be mis-indexed into another card. With the bug (raw existingEntries[idx]) the
   // skipped middle shifts indices and the wrong card gets the definition.
   {
-    const sb = loadPopup(['Hidden']);
+    const sb = loadPopup();
     setupContainer(sb);
     const e0 = entry(['JMdict'], { reading: 'a' });
-    const e1 = entry(['Hidden'], { reading: 'b' }); // skipped (all hidden)
+    const e1 = entry([], { reading: 'b' }); // skipped (no glossary at all)
     const e2 = entry(['Daijirin'], { reading: 'c' });
     sb.window.lookupEntries = [e0, e1, e2];
     sb.window.renderPopup();

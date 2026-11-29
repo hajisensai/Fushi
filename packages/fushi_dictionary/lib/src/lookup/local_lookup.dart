@@ -1,7 +1,7 @@
 // 本机查词管线：app 与无头服务端共用的唯一一条。
 //
 //   原始查询串 ──[prepareLookupText]──▶ 清洗后的查询串 + 对齐后的振假名
-//             ──[runLocalLookup]─────▶ 后台查词 isolate（引擎 lookup → 排除词典的
+//             ──[runLocalLookup]─────▶ 词典引擎 isolate（引擎 lookup → 排除词典的
 //                                       频率 / 音调剔除 → 汉字桶 → LookupDocument →
 //                                       投影）──▶ 成品
 //
@@ -42,7 +42,7 @@ PreparedLookupText prepareLookupText(
   );
 }
 
-/// 在后台查词 isolate 里跑一次本机查词（调用方的 isolate 只发请求、收成品）。
+/// 在词典引擎 isolate 里跑一次本机查词（调用方的 isolate 只发请求、收成品）。
 ///
 /// [popupOnly]：只要弹窗 JSON 投影与命中长度（浏览器扩展），不物化词条、不查汉字桶
 /// （[FushiLookupOutcome.popupDocument]）；否则是完整结果（[FushiLookupOutcome.result]）。

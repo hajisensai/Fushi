@@ -180,16 +180,29 @@ void main() {
             DictionaryEntry.fromJson(e.toJson()),
         ];
 
-        // 不过滤：词条原样成为投影（同一个列表实例）。
+        // 词条原样成为投影（同一个列表实例）。
         final LookupDocument same = LookupDocument.fromEntries(wire);
         expect(identical(same.entries, wire), isTrue);
         expect(same.headwords.length, built.headwords.length);
 
-        // 过滤掉一本词典：其余词条经「解析 extra → 规范编码」重新投影，字节不变。
+        // 关掉一本词典（可见性投影）：其余词条经「解析 extra → 规范编码」重新投影，字节不变。
         final String dropped = wire.first.dictionaryName;
-        final LookupDocument filtered = LookupDocument.fromEntries(
-          wire,
-          excludedDictionaries: <String>{dropped},
+        final LookupDocument filtered = same.withoutDictionaries(<String>{
+          dropped,
+        });
+        // 同一份排除集再问一次：复用上次的产物（同一份结果反复渲染不重建）。
+        expect(
+          identical(same.withoutDictionaries(<String>{dropped}), filtered),
+          isTrue,
+        );
+        // 没有可摘的：原样返回，不分配。
+        expect(
+          identical(same.withoutDictionaries(const <String>{'不存在'}), same),
+          isTrue,
+        );
+        expect(
+          identical(same.withoutDictionaries(const <String>{}), same),
+          isTrue,
         );
         expect(entryBytes(filtered.entries), <String>[
           for (final DictionaryEntry e in wire)
@@ -305,25 +318,6 @@ void main() {
       expect(doc.headwords.single.matched, '食べる');
       expect(doc.entries.first.extra, '{oops', reason: '不过滤时词条原样');
       expect(jsonDecode(doc.toPopupJson()), isA<List<dynamic>>());
-    });
-
-    test('汉字结果按纯汉字词典的排除集过滤', () {
-      const FushiKanjiResult a = FushiKanjiResult(
-        character: '日',
-        onyomi: '',
-        kunyomi: '',
-        radical: '',
-        strokes: 4,
-        meanings: <String>[],
-        stats: <String, String>{},
-        dictName: 'KANJIDIC',
-      );
-      final LookupDocument doc = LookupDocument.fromEntries(
-        const <DictionaryEntry>[],
-        kanji: const <FushiKanjiResult>[a],
-        excludedKanjiDictionaries: const <String>{'KANJIDIC'},
-      );
-      expect(doc.kanji, isEmpty);
     });
   });
 

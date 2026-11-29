@@ -187,14 +187,14 @@ void main() {
     test('分区重编号只取真名与先后，其它字段以缓存为准（旧快照不覆盖开关）', () async {
       final Dictionary staleA = named('A');
       await repo.toggleDictionaryHidden(named('A'), 'ja');
-      expect(named('A').isHidden(JapaneseLanguage.instance), isTrue);
+      expect(named('A').isTermHidden, isTrue);
       await repo.reorderDictionarySection(<Dictionary>[
         named('B'),
         staleA,
         named('C'),
         named('D'),
       ]);
-      expect(named('A').isHidden(JapaneseLanguage.instance), isTrue);
+      expect(named('A').isTermHidden, isTrue);
       expect(named('A').order, 1);
     });
 

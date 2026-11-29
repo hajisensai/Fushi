@@ -91,8 +91,8 @@ void main() {
     );
     final int end = repo.indexOf('\n  }\n', start);
     final String body = repo.substring(start, end);
-    expect(body, contains('live.isHidden(JapaneseLanguage.instance)'));
-    expect(body, contains('overlay.isHidden(JapaneseLanguage.instance)'));
+    expect(body, contains('live.isTermHidden'));
+    expect(body, contains('overlay.isTermHidden'));
     expect(
       src,
       contains('DictionaryRepository.engineLoadStatesOf('),

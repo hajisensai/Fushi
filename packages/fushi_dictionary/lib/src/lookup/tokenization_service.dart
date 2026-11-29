@@ -70,9 +70,11 @@ abstract final class TokenizationService {
     if (text.isEmpty) return Future<List<String>>.value(const <String>[]);
     final List<String>? hit = peek(text);
     if (hit != null) return Future<List<String>>.value(hit);
-    return _inFlight[text] ??= _tokenize(
-      text,
-    ).whenComplete(() => _inFlight.remove(text));
+    // 回调必须是语句体：`=> _inFlight.remove(text)` 会把被移除的 future（它自己）
+    // 当返回值交给 whenComplete 去等，永远等不完。
+    return _inFlight[text] ??= _tokenize(text).whenComplete(() {
+      _inFlight.remove(text);
+    });
   }
 
   static Future<List<String>> _tokenize(String text) async {

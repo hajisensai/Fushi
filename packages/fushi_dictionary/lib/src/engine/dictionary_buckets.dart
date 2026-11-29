@@ -135,7 +135,7 @@ String? _firstNonBlank(String? first, String? second) {
 }
 
 /// 进 term 桶的词典里标了语言的那些：路径 → 词头语言。与 [bucketDictPaths] 的 term
-/// 桶同一判据（存在且没关），交给 `FushiDicts.scheduleTyped` / `initializeTyped` 的
+/// 桶同一判据（存在且没关），交给 `FushiDicts.schedule`（`EngineLoadSpec.termLanguages`）的
 /// `termLanguages`。
 ///
 /// 引擎拿它做的事：标了语言的词典只接受**本语言**变形表还原出来的词形。变形表是

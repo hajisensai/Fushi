@@ -7,7 +7,7 @@ part of 'fushidicts.dart';
 // 成品（带着已算好投影的 LookupDocument）。跨 isolate 的消息由**发送方**拷贝，所以
 // 成品拷贝成本落在引擎 isolate，宿主收到就是现成对象。
 
-/// 后台查词 isolate 里原始引擎结果缓存的默认字节上限。
+/// 词典引擎 isolate 里原始引擎结果缓存的默认字节上限。
 const int kDefaultLookupFfiCacheMaxBytes = 32 << 20;
 
 /// 原始引擎结果（[FushiLookupResult] 列表）缓存键的单一真相。格式：

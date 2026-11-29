@@ -4,19 +4,26 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_dictionary/engine_testing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_dictionary/src/language/implementations/japanese_language.dart';
 
-/// HBK-AUDIT-009：生产的后台分词路径（[FushiDicts.tokenizeWithReadingsInBackground] /
-/// [JapaneseLanguage.textsToWordsWithReadingsInBackground]）在真原生库上的端到端。
+/// 词典引擎 isolate（`FushiDicts` 的命令）在真原生库上的端到端：分词 / 查词 / 装载
+/// 时机 / 释放映射 / 维护扫描。句柄只在引擎 isolate 里（架构重构 J3），宿主发命令。
 ///
-/// [background_borrow_test] 用假句柄钉 Dart 侧次序、ctest `handle_lifecycle_concurrency_test`
-/// 用真线程钉原生引用计数；这一组补上两者之间的那段：后台 isolate 里重建绑定、带库路径、
-/// 闭包只捕获地址——这些改坏了前两组照样全绿。
+/// 同步参照用 [EngineUnderTest]（测试进程里直接握着的一个引擎，装同一套词典）：
+/// 引擎 isolate 回来的结果必须与它逐字段相同。
 ///
 /// fushidicts_ffi 动态库是硬依赖（native/crates.json：host_test_lib），缺库这一组直接失败、不 skip：
 /// 加载器按 `FUSHI_DICTS_LIB` → 本仓 `native/fushidicts/prebuilt/<平台>/` 的顺序找
 /// （`tool/native_libs.ps1` / `tool/bootstrap.sh` / dist worker / CI 的 host-test-libs 备）。
+
+/// 让引擎 isolate 从空开始装 [spec]（先销毁：与已装的那份相等的 spec 不会重装）。
+Future<EngineSnapshot> loadEngine(EngineLoadSpec spec) async {
+  await FushiDicts.disposeInstance();
+  unawaited(FushiDicts.schedule(spec));
+  return FushiDicts.loadPendingAsync();
+}
 
 /// 20 个码点的词头：比出厂扫描窗口（16）长、比上限（32）短。
 const String kLongHeadword = 'あいうえおかきくけこさしすせそたちつてと';
@@ -26,6 +33,7 @@ void main() {
     late Directory root;
     late String dictDir;
     late String text;
+    late List<int> syncLengths;
 
     setUpAll(() async {
       await FushiDicts.preloadTransformsFrom(
@@ -68,7 +76,6 @@ void main() {
       );
       expect(imported.success, isTrue, reason: imported.error);
       dictDir = '${root.path}/out/${imported.title}';
-      FushiDicts.initializeTyped(termPaths: <String>[dictDir]);
       final StringBuffer sb = StringBuffer();
       for (int i = 0; sb.length < 8000; i++) {
         sb
@@ -76,10 +83,16 @@ void main() {
           ..write('は');
       }
       text = sb.toString();
+      // 同步参照只在这里算一次，随后放掉句柄：本组要覆盖写词典文件。
+      syncLengths = EngineUnderTest.load(
+        termPaths: <String>[dictDir],
+      ).tokenizeLengths(text)!;
+      EngineUnderTest.dispose();
     });
 
-    tearDownAll(() {
-      FushiDicts.disposeInstance();
+    tearDownAll(() async {
+      EngineUnderTest.dispose();
+      await FushiDicts.shutdown();
       try {
         root.deleteSync(recursive: true);
       } on FileSystemException {
@@ -87,160 +100,197 @@ void main() {
       }
     });
 
-    test('后台结果与同步切分逐位相同，且在命名的后台 isolate 上算', () async {
-      final List<int> sync = FushiDicts.instance.tokenizeLengths(text)!;
-      FushiDicts.initializeTyped(termPaths: <String>[dictDir]); // 冷缓存
-      final List<({List<int> lengths, List<String> readings})?>? bg =
-          await FushiDicts.instance.tokenizeWithReadingsInBackground(<String>[
-            text,
-            '',
-            '漢',
-          ]);
-      expect(bg![0]!.lengths, sync);
-      expect(bg[0]!.readings, hasLength(sync.length));
+    EngineLoadSpec spec() => EngineLoadSpec(termPaths: <String>[dictDir]);
+
+    Future<List<int>?> lengthsOf(String t) async => (await FushiDicts.tokenize(
+      <String>[t],
+      withReadings: false,
+    ))?[0]?.lengths;
+
+    test('引擎命令的切分与同步切分逐位相同，且在引擎 isolate 上算', () async {
+      await loadEngine(spec());
+      final List<FushiTokenizedText?>? bg = await FushiDicts.tokenize(<String>[
+        text,
+        '',
+        '漢',
+      ], withReadings: true);
+      expect(bg![0]!.lengths, syncLengths);
+      expect(bg[0]!.readings, hasLength(syncLengths.length));
       expect(bg[0]!.readings.where((String r) => r == 'よみ'), isNotEmpty);
       expect(bg[1]!.lengths, isEmpty);
       expect(bg[2]!.lengths, <int>[1]);
-      expect(
-        debugLastBackgroundTokenizeIsolate,
-        kBackgroundTokenizeIsolateName,
-      );
+      expect(debugLastEngineIsolate, kDictEngineIsolateName);
 
       final List<List<({String text, String reading})>> words =
-          await JapaneseLanguage.instance.textsToWordsWithReadingsInBackground(
-            <String>[text.substring(0, 30)],
-          );
+          await JapaneseLanguage.instance.textsToWordsWithReadings(<String>[
+            text.substring(0, 30),
+          ]);
       expect(words.single.map((s) => s.text).join(), text.substring(0, 30));
     });
 
-    test('分词在飞时重载（旧实例 dispose）结果照样正确', () async {
-      final List<int> sync = FushiDicts.instance.tokenizeLengths(text)!;
+    test('排期后不等装载、立刻发命令：一定按新集合算（F4）', () async {
+      await FushiDicts.disposeInstance();
+      // 只排期，不 loadPendingAsync：下一条内容命令自己先把它装完。
+      unawaited(FushiDicts.schedule(spec()));
+      expect(await lengthsOf(text), syncLengths);
+      expect(await FushiDicts.matchedLength(text), syncLengths.first);
+      // 换成空集合后同样立刻生效：不会拿旧引擎先答一次。
+      unawaited(FushiDicts.schedule(const EngineLoadSpec()));
+      expect(await lengthsOf(text), isNot(syncLengths));
+      expect(await FushiDicts.matchedLength(text), lessThan(syncLengths.first));
+      expect(FushiDicts.snapshot.termDictionaryPaths, isEmpty);
+    });
+
+    test('命令在飞时销毁重装：在飞的那条照样拿到正确结果', () async {
+      await loadEngine(spec());
       for (int round = 0; round < 5; round++) {
-        final Future<List<({List<int> lengths, List<String> readings})?>?> f =
-            FushiDicts.instance.tokenizeWithReadingsInBackground(<String>[
-              text,
-            ]);
-        FushiDicts.initializeTyped(termPaths: <String>[dictDir]);
-        expect((await f)![0]!.lengths, sync, reason: 'round $round');
+        final Future<List<int>?> f = lengthsOf(text);
+        await loadEngine(spec());
+        expect(await f, syncLengths, reason: 'round $round');
       }
     });
 
-    test('已 dispose 的实例借不到句柄，返回 null', () async {
-      final FushiDicts old = FushiDicts.instance;
-      FushiDicts.initializeTyped(termPaths: <String>[dictDir]);
+    test('引擎里没有装任何集合：内容命令返回 null / 0，不抛', () async {
+      await FushiDicts.disposeInstance();
       expect(
-        await old.tokenizeWithReadingsInBackground(<String>[text]),
+        await FushiDicts.tokenize(<String>[text], withReadings: true),
         isNull,
       );
+      expect(await FushiDicts.matchedLength(text), 0);
+      expect(
+        await FushiDicts.lookup(
+          FushiLookupRequest(
+            text: text.substring(0, 4),
+            maxResults: 4,
+            scanLength: FushiDicts.defaultScanLength,
+          ),
+        ),
+        isNull,
+      );
+      expect(FushiDicts.snapshot.isLoaded, isFalse);
     });
 
-    test('释放映射要等后台借用归还（BUG-1756）', () async {
+    test('释放映射完成时文件可覆盖（BUG-1756）；之前发出的命令先跑完', () async {
       final File mapped = File('$dictDir/key.index');
       final List<int> bytes = mapped.readAsBytesSync();
-      final Future<Object?> inFlight = FushiDicts.instance
-          .tokenizeWithReadingsInBackground(<String>[text]);
-      // 借用在上面那次调用里已同步 retain：旧句柄此刻必然还映射着文件。
-      FushiDicts.releaseAllMappings();
-      if (Platform.isWindows) {
-        expect(
-          () => mapped.writeAsBytesSync(bytes),
-          throwsA(isA<FileSystemException>()),
-          reason: 'retired-but-borrowed handle still maps the file',
-        );
-      }
-      await inFlight;
+      await loadEngine(spec());
+      final Future<List<int>?> inFlight = lengthsOf(text);
+      await FushiDicts.releaseAllMappings();
+      mapped.writeAsBytesSync(bytes); // 映射已解除：覆盖写成功（Windows 上否则 1224）
+      expect(await inFlight, syncLengths, reason: '命令按发送顺序执行');
+      expect(FushiDicts.snapshot.isLoaded, isFalse);
 
-      FushiDicts.initializeTyped(termPaths: <String>[dictDir]);
-      final Future<Object?> again = FushiDicts.instance
-          .tokenizeWithReadingsInBackground(<String>[text]);
+      await loadEngine(spec());
+      final Future<List<int>?> again = lengthsOf(text);
       await FushiDicts.withMappingsReleased(() async {
-        mapped.writeAsBytesSync(bytes); // 映射已解除：覆盖写成功
+        mapped.writeAsBytesSync(bytes);
       });
-      await again;
+      expect(await again, syncLengths);
     });
 
     test('作用域内排期 + 查词不会把词典装回引擎；作用域结束后照常结算', () async {
       final File mapped = File('$dictDir/key.index');
       final List<int> bytes = mapped.readAsBytesSync();
-      FushiDicts.initializeTyped(termPaths: <String>[dictDir]);
-      final List<int> loaded = FushiDicts.instance.tokenizeLengths(text)!;
+      await loadEngine(spec());
       await FushiDicts.withMappingsReleased(() async {
         // 元数据写入在删 / 覆盖途中排期，紧接着一次查词：以前这里就把词典装回来了。
-        FushiDicts.scheduleTyped(termPaths: <String>[dictDir]);
-        expect(
-          FushiDicts.instance.tokenizeLengths(text),
-          isNot(loaded),
-          reason: '作用域内引擎必须保持为空',
-        );
-        await Future<void>.delayed(Duration.zero);
+        expect(await FushiDicts.schedule(spec()), isTrue);
+        expect(await lengthsOf(text), isNull, reason: '作用域内引擎必须保持为空');
+        expect((await FushiDicts.loadPendingAsync()).isLoaded, isFalse);
         mapped.writeAsBytesSync(bytes); // Windows：装回来的话这里撞 1224
       });
-      expect(FushiDicts.hasPendingDicts, isTrue);
-      // 读 instance 不装载（架构重构 J3）：待装的那份要等 loadPendingAsync。
-      expect(FushiDicts.instance.tokenizeLengths(text), isNot(loaded));
-      await FushiDicts.loadPendingAsync();
-      expect(FushiDicts.hasPendingDicts, isFalse);
-      expect(FushiDicts.instance.tokenizeLengths(text), loaded);
+      // 作用域结束：待装的那份还在，下一条内容命令把它装上。
+      expect(await lengthsOf(text), syncLengths);
+      expect(FushiDicts.snapshot.termDictionaryPaths, <String>[dictDir]);
     });
 
-    test('装载在后台 isolate 里做：读 instance 不结算，loadPendingAsync 才装', () async {
-      FushiDicts.disposeInstance();
-      debugLastEngineLoadIsolate = null;
+    test('只排期不装载；并发的等待拿到同一次装载；相等的 spec 不再排期', () async {
+      await FushiDicts.disposeInstance();
+      expect(await FushiDicts.schedule(spec()), isTrue);
+      // 只登记：宿主看到的快照仍是「没装」。
+      expect(FushiDicts.snapshot.isLoaded, isFalse);
+      final List<EngineSnapshot> loaded = await Future.wait(
+        <Future<EngineSnapshot>>[
+          FushiDicts.loadPendingAsync(),
+          FushiDicts.loadPendingAsync(),
+        ],
+      );
+      expect(loaded[0].serial, loaded[1].serial, reason: '只装了一次');
+      expect(loaded[0].termDictionaryPaths, <String>[dictDir]);
+      expect(FushiDicts.snapshot.serial, loaded[0].serial);
+      expect(await FushiDicts.schedule(spec()), isFalse, reason: '与已装的那份相等');
+      // 内容版本变了（同名词典重导入）：路径相同也重装。
       expect(
-        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir])),
+        await FushiDicts.schedule(
+          EngineLoadSpec(
+            termPaths: <String>[dictDir],
+            contentStamps: <String, String>{dictDir: 'blobs.bin:1:1'},
+          ),
+        ),
         isTrue,
       );
-      // 只排了期：同步消费者拿到的是空引擎，装载没有发生在本 isolate 上。
-      expect(FushiDicts.instance.termDictionaryPaths, isEmpty);
-      expect(FushiDicts.hasPendingDicts, isTrue);
-      expect(debugLastEngineLoadIsolate, isNull);
-
-      // 并发的两次调用共用同一次装载。
-      await Future.wait(<Future<void>>[
-        FushiDicts.loadPendingAsync(),
-        FushiDicts.loadPendingAsync(),
-      ]);
-      expect(debugLastEngineLoadIsolate, kBackgroundEngineLoadIsolateName);
-      expect(FushiDicts.hasPendingDicts, isFalse);
-      expect(FushiDicts.instance.termDictionaryPaths, <String>[dictDir]);
-      expect(FushiDicts.instance.tokenizeLengths(text)!.first, greaterThan(1));
-      // 与已装的那份相等：不再排期。
       expect(
-        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir])),
-        isFalse,
+        (await FushiDicts.loadPendingAsync()).serial,
+        isNot(loaded[0].serial),
       );
     });
 
-    test('装载途中被取代 / 释放映射：过时的成果不装回引擎，文件可覆盖', () async {
-      final File mapped = File('$dictDir/key.index');
-      final List<int> bytes = mapped.readAsBytesSync();
-      FushiDicts.disposeInstance();
-      FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir]));
-      final Future<void> loading = FushiDicts.loadPendingAsync();
-      await FushiDicts.withMappingsReleased(() async {
-        // 进作用域时已经等过在飞的装载：它的句柄被当场销毁，映射不在了。
-        mapped.writeAsBytesSync(bytes);
-        expect(FushiDicts.isInitialized, isFalse, reason: '过时的成果没有装回引擎');
-      });
-      await loading;
-      expect(FushiDicts.isInitialized, isFalse);
-      expect(FushiDicts.hasPendingDicts, isFalse);
+    test('连续排期只装最后一份；释放 / 销毁连待装的一起丢', () async {
+      await FushiDicts.disposeInstance();
+      // 批量写入逐本排期：中间那些集合（这里是装了会抛的假路径）从没被装过。
+      for (int i = 0; i < 50; i++) {
+        unawaited(
+          FushiDicts.schedule(
+            EngineLoadSpec(termPaths: <String>['/nonexistent/$i']),
+          ),
+        );
+      }
+      unawaited(FushiDicts.schedule(spec()));
+      final EngineSnapshot loaded = await FushiDicts.loadPendingAsync();
+      expect(loaded.termDictionaryPaths, <String>[dictDir]);
+
+      // 删词典目录前释放映射：待装的留着的话，删完后任何一次查词都会把「含已删
+      // 词典」的那份装回引擎。
+      unawaited(FushiDicts.schedule(const EngineLoadSpec()));
+      await FushiDicts.releaseAllMappings();
+      expect((await FushiDicts.loadPendingAsync()).isLoaded, isFalse);
+      unawaited(FushiDicts.schedule(spec()));
+      await FushiDicts.disposeInstance();
+      expect((await FushiDicts.loadPendingAsync()).isLoaded, isFalse);
     });
 
-    test('宿主派生 spec 期间发起的装载先等派生落定', () async {
-      FushiDicts.disposeInstance();
+    test('宿主派生 spec 期间发起的命令先等派生落定', () async {
+      await FushiDicts.disposeInstance();
       final Completer<void> derived = Completer<void>();
       FushiDicts.noteSpecDerivation(derived.future);
       bool settled = false;
-      final Future<void> load = FushiDicts.loadPendingAsync().then(
-        (void _) => settled = true,
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final Future<List<int>?> query = lengthsOf(text).then((List<int>? v) {
+        settled = true;
+        return v;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(settled, isFalse, reason: '派生没落定，查词不能拿旧集合先走');
-      FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir]));
+      unawaited(FushiDicts.schedule(spec()));
       derived.complete();
-      await load;
-      expect(FushiDicts.instance.termDictionaryPaths, <String>[dictDir]);
+      expect(await query, syncLengths);
+    });
+
+    test('TokenizationService：同一句只算一次；引擎换集合后失效', () async {
+      await loadEngine(spec());
+      final String sentence = text.substring(0, 40);
+      expect(TokenizationService.peek(sentence), isNull);
+      final List<String> first = await TokenizationService.words(sentence);
+      expect(first.join(), sentence);
+      expect(first.length, lessThan(sentence.length), reason: '切出了词');
+      expect(
+        identical(TokenizationService.peek(sentence), first),
+        isTrue,
+        reason: '命中每句缓存，不再发命令',
+      );
+      // 换成空集合：旧切分不能再用。
+      unawaited(FushiDicts.schedule(const EngineLoadSpec()));
+      await FushiDicts.loadPendingAsync();
+      expect(TokenizationService.peek(sentence), isNull);
     });
   });
 
@@ -351,11 +401,8 @@ void _redirectFlagMigrationGroup() {
             scanDone = true;
             return r;
           });
-      // 等扫描真正登记进账本（前面有一次异步 exists 检查），再进映射释放作用域。
-      while (FushiDicts.debugBackgroundBorrowsInFlight == 0 && !scanDone) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(scanDone, isFalse, reason: '整本扫描不可能在一次事件循环内跑完');
+      // 扫描命令先发、释放映射后发：引擎按顺序处理，进作用域前等在跑的扫描归还。
+      expect(scanDone, isFalse);
       await FushiDicts.withMappingsReleased(() async {
         expect(
           flagOf(withRedirect).existsSync(),
@@ -431,18 +478,27 @@ void _backgroundLookupGroup() {
       '',
     ];
 
-    void loadAll() => FushiDicts.initializeTyped(
-      termPaths: <String>[dictA, dictB],
-      kanjiPaths: <String>[kanjiDict],
-    );
+    /// 同步参照与引擎 isolate 装同一套。
+    Future<void> loadAll() async {
+      EngineUnderTest.load(
+        termPaths: <String>[dictA, dictB],
+        kanjiPaths: <String>[kanjiDict],
+      );
+      await loadEngine(
+        EngineLoadSpec(
+          termPaths: <String>[dictA, dictB],
+          kanjiPaths: <String>[kanjiDict],
+        ),
+      );
+    }
 
     /// 同步参照：当前 isolate 上同步 lookup（同一排除集）→ 汉字桶 →
     /// [buildLookupDocument]。后台 isolate 跑的是同一个构建器，结果必须逐字段相同。
     DictionarySearchResult? syncReference(FushiLookupRequest r) {
       final List<FushiKanjiResult> kanji = r.includeKanji
-          ? FushiDicts.instance.queryKanji(r.text)
+          ? EngineUnderTest.instance.queryKanji(r.text)
           : const <FushiKanjiResult>[];
-      final List<FushiLookupResult> ffi = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> ffi = EngineUnderTest.instance.lookup(
         r.text,
         maxResults: r.maxResults,
         scanLength: r.scanLength,
@@ -475,7 +531,11 @@ void _backgroundLookupGroup() {
       // toJson 覆盖 searchTerm / bestLength / truncated / headwordCount /
       // scrollPosition / 每条 entry 的全部字段（含 extra）/ 汉字结果。
       expect(actual!.toJson(), expected.toJson(), reason: reason);
-      expect(actual.popupJson, expected.popupJson, reason: reason);
+      expect(
+        actual.document.toPopupJson(),
+        expected.document.toPopupJson(),
+        reason: reason,
+      );
       expect(actual.entries.length, expected.entries.length, reason: reason);
     }
 
@@ -524,13 +584,13 @@ void _backgroundLookupGroup() {
           ],
         ],
       });
-      loadAll();
+      await loadAll();
     });
 
     tearDownAll(() async {
       TransformDescriptionCatalog.clear();
-      FushiDicts.disposeInstance();
-      await FushiDicts.shutdownBackgroundLookup();
+      EngineUnderTest.dispose();
+      await FushiDicts.shutdown();
       try {
         root?.deleteSync(recursive: true);
       } on FileSystemException {
@@ -540,7 +600,7 @@ void _backgroundLookupGroup() {
 
     setUp(() async {
       TransformDescriptionCatalog.clear();
-      loadAll();
+      await loadAll();
     });
 
     test('后台结果与旧同步路径逐字段相同，且在命名的后台 isolate 上算', () async {
@@ -583,22 +643,23 @@ void _backgroundLookupGroup() {
             );
             final String reason =
                 '${query.text} max=$max hidden=${setting.hidden} order=${setting.order}';
-            final FushiLookupOutcome outcome = (await FushiDicts.instance
-                .lookupInBackground(request))!;
+            final FushiLookupOutcome outcome = (await FushiDicts.lookup(
+              request,
+            ))!;
             final DictionarySearchResult? expected = syncReference(request);
             expectSameResult(outcome.result, expected, reason);
             expect(outcome.superseded, isFalse);
           }
         }
       }
-      expect(debugLastBackgroundLookupIsolate, kBackgroundLookupIsolateName);
+      expect(debugLastEngineIsolate, kDictEngineIsolateName);
     });
 
     test('中文简繁回落：flag 经 FFI 到引擎，后台与同步同口径，关着时不命中', () async {
       List<String> words(List<FushiLookupResult> rs) =>
           rs.map((FushiLookupResult r) => r.term.expression).toList();
 
-      final List<FushiLookupResult> on = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> on = EngineUnderTest.instance.lookup(
         '头发很长',
         maxResults: 10,
         chineseSimpToTrad: true,
@@ -612,12 +673,12 @@ void _backgroundLookupGroup() {
         '头发',
       );
       expect(
-        words(FushiDicts.instance.lookup('头发很长', maxResults: 10)),
+        words(EngineUnderTest.instance.lookup('头发很长', maxResults: 10)),
         isNot(contains('頭髮')),
       );
       // 「我」原样就能命中，但更长的「我們」要排第一：回落不是零结果才触发。
       expect(
-        FushiDicts.instance
+        EngineUnderTest.instance
             .lookup('我们是', maxResults: 10, chineseSimpToTrad: true)
             .first
             .term
@@ -627,7 +688,7 @@ void _backgroundLookupGroup() {
       // 带词频选项时同样认 flag（选项与 flag 一起走 with_flags 导出）。
       expect(
         words(
-          FushiDicts.instance.lookup(
+          EngineUnderTest.instance.lookup(
             '头发',
             maxResults: 10,
             frequencyOrder: FushiLookupFrequencyOrder.disabled,
@@ -644,9 +705,8 @@ void _backgroundLookupGroup() {
           scanLength: FushiDicts.defaultScanLength,
           chineseSimpToTrad: zh,
         );
-        final FushiLookupOutcome outcome = (await FushiDicts.instance
-            .lookupInBackground(request))!;
-        final List<FushiLookupResult> sync = FushiDicts.instance.lookup(
+        final FushiLookupOutcome outcome = (await FushiDicts.lookup(request))!;
+        final List<FushiLookupResult> sync = EngineUnderTest.instance.lookup(
           '头发很长',
           maxResults: 10,
           chineseSimpToTrad: zh,
@@ -677,21 +737,20 @@ void _backgroundLookupGroup() {
           const <String>{},
           const <String>{'BgLookupA', 'BgLookupB'},
         ]) {
-          final List<FushiLookupResult> ffi = FushiDicts.instance.lookup(
+          final List<FushiLookupResult> ffi = EngineUnderTest.instance.lookup(
             text,
             maxResults: 10,
             excludedDictionaries: hidden,
           );
-          final FushiLookupOutcome outcome = (await FushiDicts.instance
-              .lookupInBackground(
-                FushiLookupRequest(
-                  text: text,
-                  maxResults: 10,
-                  scanLength: FushiDicts.defaultScanLength,
-                  popupOnly: true,
-                  hiddenDictionaries: hidden,
-                ),
-              ))!;
+          final FushiLookupOutcome outcome = (await FushiDicts.lookup(
+            FushiLookupRequest(
+              text: text,
+              maxResults: 10,
+              scanLength: FushiDicts.defaultScanLength,
+              popupOnly: true,
+              hiddenDictionaries: hidden,
+            ),
+          ))!;
           expect(outcome.result, isNull);
           if (ffi.isEmpty) {
             expect(outcome.popupJson, isNull, reason: text);
@@ -712,7 +771,7 @@ void _backgroundLookupGroup() {
     });
 
     test('界面语言译文同步到后台：变形标签与 UI isolate 上同口径翻译', () async {
-      final List<FushiLookupResult> ffi = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> ffi = EngineUnderTest.instance.lookup(
         '食べた',
         maxResults: 10,
       );
@@ -728,16 +787,14 @@ void _backgroundLookupGroup() {
         maxResults: 10,
         scanLength: FushiDicts.defaultScanLength,
       );
-      final FushiLookupOutcome outcome = (await FushiDicts.instance
-          .lookupInBackground(request))!;
-      expect(outcome.result!.popupJson, contains('译文-XLATED'));
+      final FushiLookupOutcome outcome = (await FushiDicts.lookup(request))!;
+      expect(outcome.result!.document.toPopupJson(), contains('译文-XLATED'));
       expectSameResult(outcome.result, syncReference(request), 'translated');
 
       TransformDescriptionCatalog.clear();
-      final FushiLookupOutcome cleared = (await FushiDicts.instance
-          .lookupInBackground(request))!;
+      final FushiLookupOutcome cleared = (await FushiDicts.lookup(request))!;
       expect(
-        cleared.result!.popupJson,
+        cleared.result!.document.toPopupJson(),
         isNot(contains('译文-XLATED')),
         reason: '换回英文后后台必须跟上',
       );
@@ -755,16 +812,16 @@ void _backgroundLookupGroup() {
 
       FushiDicts.scanLengthReader = () => FushiDicts.defaultScanLength;
       expect(
-        FushiDicts.instance.matchedLength(text),
+        EngineUnderTest.instance.matchedLength(text),
         isNot(kLongHeadword.length),
       );
       expect(
-        FushiDicts.instance.tokenizeLengths(text)!.first,
+        EngineUnderTest.instance.tokenizeLengths(text)!.first,
         isNot(kLongHeadword.length),
       );
       expect(
         hasLong(
-          await FushiDicts.instance.lookupInBackground(
+          await FushiDicts.lookup(
             const FushiLookupRequest(
               text: text,
               maxResults: 10,
@@ -778,25 +835,21 @@ void _backgroundLookupGroup() {
       // 设置调大：同步匹配长度、同步 / 后台分词都读装配点，后台查词读请求里的值。
       FushiDicts.scanLengthReader = () => 24;
       expect(FushiDicts.scanLength, 24);
-      expect(FushiDicts.instance.matchedLength(text), kLongHeadword.length);
       expect(
-        FushiDicts.instance.tokenizeLengths(text)!.first,
+        EngineUnderTest.instance.matchedLength(text),
+        kLongHeadword.length,
+      );
+      expect(
+        EngineUnderTest.instance.tokenizeLengths(text)!.first,
         kLongHeadword.length,
       );
       final List<({List<int> lengths, List<String> readings})?>? bg =
-          await FushiDicts.instance.tokenizeWithReadingsInBackground(<String>[
-            text,
-          ]);
+          await FushiDicts.tokenize(<String>[text], withReadings: true);
       expect(bg![0]!.lengths.first, kLongHeadword.length);
       expect(bg[0]!.readings.first, 'ながい');
-      final FushiLookupOutcome wide = (await FushiDicts.instance
-          .lookupInBackground(
-            const FushiLookupRequest(
-              text: text,
-              maxResults: 10,
-              scanLength: 24,
-            ),
-          ))!;
+      final FushiLookupOutcome wide = (await FushiDicts.lookup(
+        const FushiLookupRequest(text: text, maxResults: 10, scanLength: 24),
+      ))!;
       expect(wide.ffiCacheHit, isFalse, reason: '窗口不同不得命中出厂窗口下的缓存');
       expect(hasLong(wide), isTrue);
       expect(wide.result!.bestLength, kLongHeadword.length);
@@ -811,23 +864,21 @@ void _backgroundLookupGroup() {
     test('后台缓存：同窗口命中；引擎换实例（词典变更）后失效', () async {
       const String head = '漢字を読むのは楽しいですがとても';
       expect(head.runes.length, 16);
-      final FushiLookupOutcome first = (await FushiDicts.instance
-          .lookupInBackground(
-            const FushiLookupRequest(
-              text: '$head難しい',
-              maxResults: 10,
-              scanLength: FushiDicts.defaultScanLength,
-            ),
-          ))!;
+      final FushiLookupOutcome first = (await FushiDicts.lookup(
+        const FushiLookupRequest(
+          text: '$head難しい',
+          maxResults: 10,
+          scanLength: FushiDicts.defaultScanLength,
+        ),
+      ))!;
       expect(first.ffiCacheHit, isFalse);
-      final FushiLookupOutcome sameWindow = (await FushiDicts.instance
-          .lookupInBackground(
-            const FushiLookupRequest(
-              text: '$head難しくない',
-              maxResults: 10,
-              scanLength: FushiDicts.defaultScanLength,
-            ),
-          ))!;
+      final FushiLookupOutcome sameWindow = (await FushiDicts.lookup(
+        const FushiLookupRequest(
+          text: '$head難しくない',
+          maxResults: 10,
+          scanLength: FushiDicts.defaultScanLength,
+        ),
+      ))!;
       expect(sameWindow.ffiCacheHit, isTrue, reason: '前 17 码点相同：引擎结果相同，命中后台缓存');
       expect(
         sameWindow.result!.searchTerm,
@@ -845,14 +896,13 @@ void _backgroundLookupGroup() {
         ),
         'window hit',
       );
-      final FushiLookupOutcome biggerMax = (await FushiDicts.instance
-          .lookupInBackground(
-            const FushiLookupRequest(
-              text: '$head難しい',
-              maxResults: 11,
-              scanLength: FushiDicts.defaultScanLength,
-            ),
-          ))!;
+      final FushiLookupOutcome biggerMax = (await FushiDicts.lookup(
+        const FushiLookupRequest(
+          text: '$head難しい',
+          maxResults: 11,
+          scanLength: FushiDicts.defaultScanLength,
+        ),
+      ))!;
       expect(biggerMax.ffiCacheHit, isFalse, reason: '上限不同不得命中（load-more）');
 
       // 词典变更：卸掉 A。旧实例里缓存的「漢 → han (A)」一条都不能再用。
@@ -861,15 +911,16 @@ void _backgroundLookupGroup() {
         maxResults: 10,
         scanLength: FushiDicts.defaultScanLength,
       );
-      final FushiLookupOutcome before = (await FushiDicts.instance
-          .lookupInBackground(han))!;
+      final FushiLookupOutcome before = (await FushiDicts.lookup(han))!;
       expect(
         before.result!.entries.map((DictionaryEntry e) => e.dictionaryName),
         contains('BgLookupA'),
       );
-      FushiDicts.initializeTyped(termPaths: <String>[dictB]);
-      final FushiLookupOutcome after = (await FushiDicts.instance
-          .lookupInBackground(han))!;
+      EngineUnderTest.load(termPaths: <String>[dictB]);
+      unawaited(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictB])),
+      );
+      final FushiLookupOutcome after = (await FushiDicts.lookup(han))!;
       expect(after.ffiCacheHit, isFalse);
       expect(
         after.result!.entries.map((DictionaryEntry e) => e.dictionaryName),
@@ -886,16 +937,14 @@ void _backgroundLookupGroup() {
       );
       final DictionarySearchResult? expected = syncReference(request);
       for (int round = 0; round < 5; round++) {
-        final Future<FushiLookupOutcome?> inFlight = FushiDicts.instance
-            .lookupInBackground(request);
-        loadAll();
+        final Future<FushiLookupOutcome?> inFlight = FushiDicts.lookup(request);
+        await loadAll();
         expectSameResult((await inFlight)!.result, expected, 'round $round');
       }
     });
 
     test('同 lane：未开始的旧请求被取代，在跑的与最新的照常返回', () async {
-      final FushiDicts dicts = FushiDicts.instance;
-      final Future<FushiLookupOutcome?> running = dicts.lookupInBackground(
+      final Future<FushiLookupOutcome?> running = FushiDicts.lookup(
         const FushiLookupRequest(
           text: '食べた',
           maxResults: 10,
@@ -903,7 +952,7 @@ void _backgroundLookupGroup() {
           supersedeLane: 'hover',
         ),
       );
-      final Future<FushiLookupOutcome?> stale = dicts.lookupInBackground(
+      final Future<FushiLookupOutcome?> stale = FushiDicts.lookup(
         const FushiLookupRequest(
           text: '漢字',
           maxResults: 10,
@@ -911,14 +960,14 @@ void _backgroundLookupGroup() {
           supersedeLane: 'hover',
         ),
       );
-      final Future<FushiLookupOutcome?> other = dicts.lookupInBackground(
+      final Future<FushiLookupOutcome?> other = FushiDicts.lookup(
         const FushiLookupRequest(
           text: '語1',
           maxResults: 10,
           scanLength: FushiDicts.defaultScanLength,
         ),
       );
-      final Future<FushiLookupOutcome?> latest = dicts.lookupInBackground(
+      final Future<FushiLookupOutcome?> latest = FushiDicts.lookup(
         const FushiLookupRequest(
           text: '食べる',
           maxResults: 10,
@@ -938,62 +987,40 @@ void _backgroundLookupGroup() {
       );
     });
 
-    test('已 dispose 的实例借不到句柄，返回 null；关停后下一次查词重新拉起', () async {
-      final FushiDicts old = FushiDicts.instance;
-      loadAll();
-      expect(
-        await old.lookupInBackground(
-          const FushiLookupRequest(
-            text: '漢字',
-            maxResults: 10,
-            scanLength: FushiDicts.defaultScanLength,
-          ),
-        ),
-        isNull,
+    test('销毁后查词返回 null；isolate 关停后补发最后一份 spec、照常查词', () async {
+      const FushiLookupRequest request = FushiLookupRequest(
+        text: '漢字',
+        maxResults: 10,
+        scanLength: FushiDicts.defaultScanLength,
       );
-      await FushiDicts.shutdownBackgroundLookup();
-      final FushiLookupOutcome again = (await FushiDicts.instance
-          .lookupInBackground(
-            const FushiLookupRequest(
-              text: '漢字',
-              maxResults: 10,
-              scanLength: FushiDicts.defaultScanLength,
-            ),
-          ))!;
-      expect(again.result, isNotNull);
+      await FushiDicts.disposeInstance();
+      expect(await FushiDicts.lookup(request), isNull);
+
+      await loadAll();
+      expect((await FushiDicts.lookup(request))!.result, isNotNull);
     });
 
-    test('释放映射要等后台查词归还句柄（BUG-1756）', () async {
+    test('释放映射完成时文件可覆盖；之前发出的查词先跑完（BUG-1756）', () async {
       final File mapped = File('$dictA/key.index');
       final List<int> bytes = mapped.readAsBytesSync();
-      final Future<Object?> inFlight = FushiDicts.instance.lookupInBackground(
-        const FushiLookupRequest(
-          text: '食べた',
-          maxResults: 10,
-          scanLength: FushiDicts.defaultScanLength,
-        ),
+      EngineUnderTest.dispose();
+      const FushiLookupRequest request = FushiLookupRequest(
+        text: '食べた',
+        maxResults: 10,
+        scanLength: FushiDicts.defaultScanLength,
       );
-      // 借用在上面那次调用里已同步 retain：旧句柄此刻必然还映射着文件。
-      FushiDicts.releaseAllMappings();
-      if (Platform.isWindows) {
-        expect(
-          () => mapped.writeAsBytesSync(bytes),
-          throwsA(isA<FileSystemException>()),
-          reason: 'retired-but-borrowed handle still maps the file',
-        );
-      }
-      await inFlight;
+      final Future<FushiLookupOutcome?> inFlight = FushiDicts.lookup(request);
+      await FushiDicts.releaseAllMappings();
+      mapped.writeAsBytesSync(bytes); // 映射已解除：覆盖写成功
+      final FushiLookupOutcome? first = await inFlight;
+      // 查词走「最后输入为准」的调度：要么在释放前跑完，要么被作废，不会卡住。
+      expect(first == null || first.superseded || first.result != null, isTrue);
 
-      loadAll();
-      final Future<Object?> again = FushiDicts.instance.lookupInBackground(
-        const FushiLookupRequest(
-          text: '食べた',
-          maxResults: 10,
-          scanLength: FushiDicts.defaultScanLength,
-        ),
-      );
+      await loadAll();
+      EngineUnderTest.dispose();
+      final Future<FushiLookupOutcome?> again = FushiDicts.lookup(request);
       await FushiDicts.withMappingsReleased(() async {
-        mapped.writeAsBytesSync(bytes); // 映射已解除：覆盖写成功
+        mapped.writeAsBytesSync(bytes);
       });
       await again;
     });

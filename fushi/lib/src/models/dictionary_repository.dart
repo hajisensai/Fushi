@@ -52,7 +52,7 @@ class DictionaryRepository {
   static const int searchCacheMaxBytes = 32 << 20; // 32 MB
   static const int searchCacheMaxBytesLowMemory = 8 << 20; // 8 MB
 
-  /// 原始引擎结果缓存（住在后台查词 isolate 里，见 `FushiDicts.lookupInBackground`）
+  /// 原始引擎结果缓存（住在词典引擎 isolate 里，见 `FushiDicts.lookup`）
   /// 的字节上限；由查词请求带过去，低内存开关随时生效。
   static const int ffiLookupCacheMaxBytes = 32 << 20; // 32 MB
   static const int ffiLookupCacheMaxBytesLowMemory = 8 << 20; // 8 MB
@@ -1652,7 +1652,7 @@ class DictionaryRepository {
     _dictionarySearchCache[searchTerm] = result;
   }
 
-  /// 后台查词 isolate 里原始引擎结果缓存此刻该用的字节上限（低内存开关现查）。
+  /// 词典引擎 isolate 里原始引擎结果缓存此刻该用的字节上限（低内存开关现查）。
   int get ffiLookupCacheBudgetBytes =>
       _isLowMemory() ? ffiLookupCacheMaxBytesLowMemory : ffiLookupCacheMaxBytes;
 

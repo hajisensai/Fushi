@@ -722,11 +722,11 @@ void main() {
         'displayName': '明鏡',
       });
       expect(termOrder(), <String>['Meikyo', 'JMdict', 'Daijirin']);
-      expect(byName()['Meikyo']!.isHidden(JapaneseLanguage.instance), isTrue);
+      expect(byName()['Meikyo']!.isTermHidden, isTrue);
       expect(byName()['Meikyo']!.displayName, '明鏡');
       expect(await undo('dict.set', r), OpUndoStatus.done);
       expect(termOrder(), <String>['JMdict', 'Daijirin', 'Meikyo']);
-      expect(byName()['Meikyo']!.isHidden(JapaneseLanguage.instance), isFalse);
+      expect(byName()['Meikyo']!.isTermHidden, isFalse);
       expect(byName()['Meikyo']!.displayName, isNull);
     });
 

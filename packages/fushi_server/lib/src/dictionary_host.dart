@@ -314,7 +314,7 @@ class ServerDictionaryHost {
   }
 
   /// 查一个词：与 app 同一条本机查词管线——清洗 + 振假名对齐（`prepareLookupText`）→
-  /// 后台查词 isolate（`runLocalLookup`：引擎 lookup、排除词典的频率 / 音调剔除、单汉字
+  /// 词典引擎 isolate（`runLocalLookup`：引擎 lookup、排除词典的频率 / 音调剔除、单汉字
   /// 附汉字桶、结果文档与投影）。HTTP isolate 只发请求、收成品，引擎不在它上面跑。
   ///
   /// [chineseSimpToTrad]：这次要简繁互查时置 true，判据见

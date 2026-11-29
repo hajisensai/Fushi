@@ -66,7 +66,6 @@ function loadPopup() {
     needsAudio: false,
     lookupEntries: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: [],
     collapsedDictionaryNames: [],
     flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
     getSelection() { return { toString() { return ''; } }; },

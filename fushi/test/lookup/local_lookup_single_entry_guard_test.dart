@@ -5,7 +5,7 @@
 // 请求方词典选择 / 计时），分派函数按 `service is X` 逐层判。收成一处之后由本守卫
 // 盯住三件事：
 //
-// 1. 引擎请求（`FushiLookupRequest(` / `.lookupInBackground(`）只在管线文件
+// 1. 引擎请求（`FushiLookupRequest(` / `FushiDicts.lookup(`）只在管线文件
 //    `packages/fushi_dictionary/lib/src/lookup/local_lookup.dart` 里拼、里发；
 // 2. 查询串清洗 / 对齐 / 单汉字判定没有第二份（旧名字不得复活）；
 // 3. 查词 service 不再有探测式可选接口与按类型分派。
@@ -13,6 +13,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import '../helpers/source_mask.dart';
 
 void main() {
   final String root = _repoRoot();
@@ -42,11 +44,8 @@ void main() {
     return out;
   }
 
-  /// 去掉行注释后的代码行（守卫只看代码，不看说明文字）。
-  String codeOf(String source) => source
-      .split('\n')
-      .where((String line) => !line.trimLeft().startsWith('//'))
-      .join('\n');
+  /// 掩掉注释后的源码（守卫只看代码，不看说明文字；等长掩码，下标不漂）。
+  String codeOf(String source) => maskComments(source.replaceAll('\r\n', '\n'));
 
   test('扫描面非空（路径没写错）', () {
     final Map<String, String> all = sources();
@@ -70,7 +69,7 @@ void main() {
       if (allowed.contains(path)) return;
       final String code = codeOf(source);
       if (code.contains('FushiLookupRequest(') ||
-          code.contains('.lookupInBackground(')) {
+          RegExp(r'FushiDicts\s*\.\s*lookup\(').hasMatch(code)) {
         offenders.add(path);
       }
     });
@@ -162,40 +161,133 @@ void main() {
     );
   });
 
-  // 架构重构 J3：引擎装载只有「派生 spec → schedule → 后台 isolate 装」一条路。
-  test('宿主代码不在自己的 isolate 上同步装载词典引擎', () {
-    const String engine =
-        'packages/fushi_dictionary/lib/src/engine/fushidicts.dart';
-    // 同步立刻装载的入口只留给引擎自己与测试；宿主唯一的例外是无头服务端启动时
-    // 探原生库的空调用 `FushiDicts.initializeTyped()`（不装任何词典）。
-    final RegExp syncLoad = RegExp(
-      r'FushiDicts\s*\.\s*(initialize|rebuild|scheduleTyped|loadPendingNow)\s*\('
-      r'|FushiDicts\s*\.\s*initializeTyped\s*\(\s*[^)\s]',
+  // 架构重构 J3：原生句柄归引擎 isolate 独占，宿主只发命令。
+  test('宿主拿不到词典引擎的同步句柄（类型约束，不靠自觉）', () {
+    const String engineDir = 'packages/fushi_dictionary/lib/src/engine/';
+    const String testing = 'packages/fushi_dictionary/lib/engine_testing.dart';
+    final Map<String, String> all = sources();
+
+    // ① 句柄封装类不从任何一个 barrel 导出；只有测试入口 engine_testing.dart 给。
+    for (final String barrel in <String>[
+      'packages/fushi_dictionary/lib/fushi_dictionary.dart',
+      'packages/fushi_dictionary/lib/fushi_dictionary_core.dart',
+    ]) {
+      expect(
+        all[barrel],
+        contains("export 'src/engine/fushidicts.dart' hide FushiDictsEngine;"),
+        reason: barrel,
+      );
+    }
+    // ② 任何包的 lib/ / bin/ 都不碰句柄封装类、测试入口，也不绕过 barrel 直接 import
+    //    引擎源文件。
+    final RegExp reach = RegExp(
+      r'\bFushiDictsEngine\b|\bEngineUnderTest\b|engine_testing\.dart|'
+      r'fushi_dictionary/src/engine/fushidicts\.dart',
     );
-    final List<String> offenders = <String>[
-      for (final MapEntry<String, String> e in sources().entries)
-        if (e.key != engine && syncLoad.hasMatch(codeOf(e.value))) e.key,
-    ];
     expect(
-      offenders,
+      <String>[
+        for (final MapEntry<String, String> e in all.entries)
+          if (!e.key.startsWith(engineDir) &&
+              e.key != testing &&
+              reach.hasMatch(codeOf(e.value)))
+            e.key,
+      ],
       isEmpty,
-      reason: '装载走 FushiDicts.schedule + loadPendingAsync',
+      reason: '宿主代码经 FushiDicts 的命令用引擎',
     );
 
-    final String src = File(p.join(root, engine)).readAsStringSync();
-    // 读实例 / 读样式不结算待装的集合：那是此前把整套重装落到 UI isolate 上的口子。
-    expect(src, isNot(contains('_applyPendingIfAny')));
-    expect(src, isNot(contains('loadPendingNow')));
-    final int load = src.indexOf(
-      'static Future<void> _loadPendingOnce() async {',
+    // ③ 门面上没有同步装载 / 同步取实例的入口：这些名字不得复活。
+    final String facade = codeOf(all['${engineDir}fushidicts.dart']!);
+    final RegExp revived = RegExp(
+      r'static\s+[\w<>?, ]+\s+(get\s+)?(instance|isInitialized|hasPendingDicts|'
+      r'initialize|initializeTyped|scheduleTyped|rebuild|withPaths|'
+      r'borrowForBackground|lookupInBackground|'
+      r'tokenizeWithReadingsInBackground|loadPendingNow)\b',
     );
-    expect(load, greaterThan(0));
-    final String body = src.substring(load, src.indexOf('\n  }\n', load));
-    expect(body, contains('await Isolate.run('), reason: '整套装载在后台 isolate 里做');
     expect(
-      RegExp(r'\.add(Term|Freq|Pitch|Kanji)Dict\(').hasMatch(body),
+      revived.allMatches(facade).map((RegExpMatch m) => m.group(0)).toList(),
+      isEmpty,
+    );
+    expect(facade, isNot(contains('_applyPendingIfAny')));
+    final RegExp anySyncUse = RegExp(
+      r'FushiDicts\s*\.\s*(instance|isInitialized|hasPendingDicts|initialize|'
+      r'initializeTyped|scheduleTyped|rebuild|withPaths)\b',
+    );
+    expect(<String>[
+      for (final MapEntry<String, String> e in all.entries)
+        if (anySyncUse.hasMatch(codeOf(e.value))) e.key,
+    ], isEmpty);
+  });
+
+  test('「引擎跟上最新排期」是内容命令的类型保证', () {
+    final String isolate = File(
+      p.join(
+        root,
+        'packages',
+        'fushi_dictionary',
+        'lib',
+        'src',
+        'engine',
+        'engine_isolate.dart',
+      ),
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final String facade = File(
+      p.join(
+        root,
+        'packages',
+        'fushi_dictionary',
+        'lib',
+        'src',
+        'engine',
+        'fushidicts.dart',
+      ),
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+
+    // 读引擎内容的命令全是 _ContentCmd。
+    for (final String name in <String>[
+      'Settle',
+      'Lookup',
+      'Tokenize',
+      'MatchLengths',
+      'Frequencies',
+      'Media',
+      'BorrowedJob',
+    ]) {
+      expect(
+        isolate,
+        contains('class _Cmd$name extends _ContentCmd {'),
+        reason: name,
+      );
+    }
+    // 引擎侧：装载只有一个触发点——见到内容命令先结算；各 case 里不再各自调。
+    expect(
+      '_settle();'.allMatches(isolate).length,
+      1,
+      reason: '_settle 的调用点只有 _run 开头那一处',
+    );
+    expect(isolate, contains('if (command is _ContentCmd) _settle();'));
+    // 宿主侧：往引擎发消息的底层方法只被「控制」「内容」两个入口调；内容入口先等
+    // 宿主的 spec 派生落定。去掉这一等（F4 的变异）这里就红。
+    expect('_send<T>(command)'.allMatches(isolate).length, 3);
+    expect(isolate, contains('Future<T> request<T>(_ControlCmd command) =>'));
+    final int content = isolate.indexOf(
+      'Future<T> content<T>(_ContentCmd command) {',
+    );
+    expect(content, greaterThan(0));
+    final String body = isolate.substring(
+      content,
+      isolate.indexOf('\n  }\n', content),
+    );
+    expect(body, contains('FushiDicts._specDerivation == null'));
+    expect(body, contains('FushiDicts._derivationSettled().then('));
+    // 门面上的内容命令一律经 _content（参数类型是 _ContentCmd，传控制命令编不过）。
+    expect(
+      facade,
+      contains('static Future<T> _content<T>(_ContentCmd command) =>'),
+    );
+    expect(
+      RegExp(r'_EngineClient\.instance\s*\.\s*_send').hasMatch(facade),
       isFalse,
-      reason: '宿主 isolate 上不逐本装词典',
     );
   });
 
@@ -204,6 +296,43 @@ void main() {
       p.join(root, 'fushi', 'lib', 'src', 'models', 'app_model.dart'),
     ).readAsStringSync();
     final String code = codeOf(app);
+    // 元数据写入的回调体里不许出现任何同步盘点（`*Sync(`）：它只登记一次异步派生。
+    final int rebuild = code.indexOf('void _rebuildDictPathsCache() {');
+    expect(rebuild, greaterThan(0));
+    final String rebuildBody = code.substring(
+      rebuild,
+      code.indexOf('\n  }\n', rebuild),
+    );
+    expect(
+      RegExp(r'\w+Sync\(').allMatches(rebuildBody).map((m) => m.group(0)),
+      isEmpty,
+      reason: '_rebuildDictPathsCache 在元数据写入那一帧里跑，不得读盘',
+    );
+    expect(rebuildBody, contains('_scheduleDictPathsAsync()'));
+    // 派生有界（F7）：盘点套预算，且无论超时 / 抛异常都让登记给引擎的那份落定——
+    // 否则之后的每一次查词都跟着挂起。
+    final int derive = code.indexOf(
+      'Future<bool> _scheduleDictPathsAsync() async {',
+    );
+    expect(derive, greaterThan(0));
+    final String deriveBody = code.substring(
+      derive,
+      code.indexOf('\n  }\n', derive),
+    );
+    expect(
+      deriveBody,
+      contains('FushiDicts.noteSpecDerivation(settled.future);'),
+    );
+    expect(
+      RegExp(
+        r'\.timeout\(\s*kEngineSpecDerivationBudget,',
+      ).hasMatch(deriveBody),
+      isTrue,
+    );
+    expect(
+      RegExp(r'finally \{\s*settled\.complete\(\);').hasMatch(deriveBody),
+      isTrue,
+    );
     expect('FushiDicts.schedule('.allMatches(code).length, 1);
     expect(code, isNot(contains('engineContentStampOfSync')));
     expect(code, isNot(contains('_recheckDictionaryFileHealthSync')));

@@ -67,7 +67,7 @@ void main() {
       expect(
         filters.hiddenDictionaryNames,
         repo.dictionaries
-            .where((Dictionary d) => d.isHidden(JapaneseLanguage.instance))
+            .where((Dictionary d) => d.isTermHidden)
             .map((Dictionary d) => d.name)
             .toSet(),
       );

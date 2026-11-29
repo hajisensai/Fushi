@@ -12293,7 +12293,7 @@ class AppModel
     return DictionarySearchResult(searchTerm: searchTerm);
   }
 
-  /// [searchDictionary] 的本机部分：结果缓存 → 后台查词 isolate。
+  /// [searchDictionary] 的本机部分：结果缓存 → 词典引擎 isolate。
   ///
   /// 原生 lookup、FFI 结构转 Dart、结果文档与两个投影、汉字桶查询整段在常驻后台
   /// isolate 里跑（本机查词管线 [runLocalLookup]，与服务端 host 同一条），UI isolate
@@ -17574,7 +17574,7 @@ class _AppModelRemoteLookupService
         );
       }
 
-      // 后台查词 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
+      // 词典引擎 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
       // BUG-1307）→ 结果文档的弹窗投影，不物化 DictionaryEntry（BUG-1525）。
       final DictionarySelection filters =
           requesterFilters ??

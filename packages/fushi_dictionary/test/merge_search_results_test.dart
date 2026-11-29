@@ -62,7 +62,8 @@ void main() {
   }
 
   List<Map<String, dynamic>> popup(DictionarySearchResult r) =>
-      (jsonDecode(r.popupJson) as List<dynamic>).cast<Map<String, dynamic>>();
+      (jsonDecode(r.document.toPopupJson()) as List<dynamic>)
+          .cast<Map<String, dynamic>>();
 
   List<String> glossaryDicts(Map<String, dynamic> group) => <String>[
     for (final dynamic g in group['glossaries'] as List<dynamic>)
@@ -418,7 +419,7 @@ void main() {
         ? 'null'
         : jsonEncode(<String, Object?>{
             'json': r.toJson(),
-            'popup': r.popupJson,
+            'popup': r.document.toPopupJson(),
             'styles': r.remoteDictionaryStyles,
           });
 
@@ -613,7 +614,7 @@ void main() {
           dicts: <String>['大辞林'],
         ),
       ]);
-      final String remoteBefore = remote.popupJson;
+      final String remoteBefore = remote.document.toPopupJson();
       final DictionarySearchResult merged = merge(local: local, remote: remote);
       final Map<String, dynamic> serverGroup = popup(
         merged,
@@ -622,7 +623,7 @@ void main() {
         (serverGroup['glossaries'] as List<dynamic>).single['remote'],
         isTrue,
       );
-      expect(remote.popupJson, remoteBefore);
+      expect(remote.document.toPopupJson(), remoteBefore);
     });
 
     test('从词条反建的服务器结果同样打标记', () {

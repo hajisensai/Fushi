@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_dictionary/engine_testing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// 词典语言把关（反馈 WIZUEQx1fY）在真原生库上的端到端：`initializeTyped` 的
@@ -62,14 +64,13 @@ void main() {
     });
 
     tearDownAll(() async {
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      EngineUnderTest.dispose();
       root.deleteSync(recursive: true);
     });
 
     test('未标注语言：别的语言的还原链照旧接受，但 our 排在 O 前面', () {
-      FushiDicts.initializeTyped(termPaths: <String>[dictPath]);
-      final List<FushiLookupResult> results = FushiDicts.instance.lookup(
+      EngineUnderTest.load(termPaths: <String>[dictPath]);
+      final List<FushiLookupResult> results = EngineUnderTest.instance.lookup(
         'Our',
         maxResults: 16,
       );
@@ -78,34 +79,57 @@ void main() {
     });
 
     test('标成英语：Our 不再被阿尔巴尼亚语规则还原成 O，精确命中不受影响', () {
-      FushiDicts.initializeTyped(
+      EngineUnderTest.load(
         termPaths: <String>[dictPath],
         termLanguages: <String, String>{dictPath: 'en-US'},
       );
-      final List<FushiLookupResult> results = FushiDicts.instance.lookup(
+      final List<FushiLookupResult> results = EngineUnderTest.instance.lookup(
         'Our',
         maxResults: 16,
       );
       expect(results.first.term.expression, 'our');
       expect(deinflectsTo(results, 'O'), isFalse);
       expect(
-        FushiDicts.instance
+        EngineUnderTest.instance
             .lookup('O', maxResults: 16)
             .map((FushiLookupResult r) => r.term.expression),
         contains('O'),
       );
     });
 
-    test('排期装载（scheduleTyped → loadPendingAsync）同样带上语言', () async {
-      FushiDicts.scheduleTyped(
-        termPaths: <String>[dictPath],
-        termLanguages: <String, String>{dictPath: 'en'},
+    test('引擎 isolate 的装载（schedule → 查词）同样带上语言', () async {
+      addTearDown(FushiDicts.shutdown);
+      Future<List<String>> headwords() async {
+        final FushiLookupOutcome? outcome = await FushiDicts.lookup(
+          const FushiLookupRequest(
+            text: 'Our',
+            maxResults: 16,
+            scanLength: FushiDicts.defaultScanLength,
+          ),
+        );
+        return <String>[
+          for (final LookupHeadword h
+              in outcome?.result?.document.headwords ??
+                  const <LookupHeadword>[])
+            h.expression,
+        ];
+      }
+
+      unawaited(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictPath])),
       );
-      await FushiDicts.loadPendingAsync();
-      expect(
-        deinflectsTo(FushiDicts.instance.lookup('Our', maxResults: 16), 'O'),
-        isFalse,
+      expect(await headwords(), contains('O'), reason: '未标注：照旧接受');
+      unawaited(
+        FushiDicts.schedule(
+          EngineLoadSpec(
+            termPaths: <String>[dictPath],
+            termLanguages: <String, String>{dictPath: 'en'},
+          ),
+        ),
       );
+      final List<String> tagged = await headwords();
+      expect(tagged, isNot(contains('O')), reason: '语言变了要重装，且立刻生效');
+      expect(tagged, isNotEmpty);
     });
   });
 }

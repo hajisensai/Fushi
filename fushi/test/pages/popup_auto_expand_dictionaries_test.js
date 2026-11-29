@@ -80,7 +80,6 @@ function makeSandbox(opts) {
     needsAudio: false,
     lookupEntries: [],
     dictionaryStyles: {},
-    hiddenDictionaryNames: [],
     collapsedDictionaryNames: opts.collapsedDictionaryNames || [],
     expandedDictionaryNames: opts.expandedDictionaryNames || [],
     collapseDictionaries: opts.collapseDictionaries,

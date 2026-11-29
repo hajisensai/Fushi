@@ -390,7 +390,7 @@ void main() {
       addTearDown(() => FushiDicts.nativeLibraryPath = null);
       // 绑定是 isolate 级缓存：同一 isolate 里先加载成功过就测不到「加载失败」。这一组排在
       // 端到端那组之前，此刻必须还没加载过——不成立就红，不悄悄跳过。
-      expect(FushiDicts.isInitialized, isFalse);
+      expect(FushiDicts.snapshot.isLoaded, isFalse);
       await expectLater(
         host.start(),
         throwsA(
@@ -410,7 +410,7 @@ void main() {
               ),
         ),
       );
-      expect(host.mediaFile('d', 'a.svg'), isNull);
+      expect(await host.mediaFile('d', 'a.svg'), isNull);
       expect(host.styles(), isEmpty);
     });
   });
@@ -511,7 +511,7 @@ void main() {
     });
 
     tearDownAll(() async {
-      FushiDicts.disposeInstance();
+      await FushiDicts.shutdown();
       await db.close();
       await tmp.delete(recursive: true);
     });
@@ -533,7 +533,7 @@ void main() {
         <String>{'ServerTestDict', 'SecondDict'},
       );
       expect(r.bestLength, 3);
-      expect(r.popupJson, contains('to eat'));
+      expect(r.document.toPopupJson(), contains('to eat'));
       final RemoteDictionaryPopupLookup? popup = (await lookup.lookup(
         const LookupQuery(rawTerm: '食べた', maxTerms: 10, popupOnly: true),
       )).popup;
@@ -598,7 +598,7 @@ void main() {
         r!.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
         <String>{'ServerTestDict'},
       );
-      expect(r.popupJson, isNot(contains('SecondDict')));
+      expect(r.document.toPopupJson(), isNot(contains('SecondDict')));
       // 请求方的选择是唯一真相：带了选择就不叠加服务端的隐藏。
       final DictionarySearchResult? withConfig = await search(
         host,
@@ -648,8 +648,8 @@ void main() {
         r.entries.map((DictionaryEntry e) => e.dictionaryName).toSet(),
         <String>{'ServerTestDict'},
       );
-      expect(r.popupJson, isNot(contains('want to eat')));
-      expect(r.popupJson, isNot(contains('second eat')));
+      expect(r.document.toPopupJson(), isNot(contains('want to eat')));
+      expect(r.document.toPopupJson(), isNot(contains('second eat')));
       final RemoteDictionaryPopupLookup? popup = await searchPopup(
         host,
         '食べたい',

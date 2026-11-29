@@ -278,7 +278,7 @@ void main() {
     );
     await _settle(tester);
     expect(
-      model.dictionaries.first.isHidden(JapaneseLanguage.instance),
+      model.dictionaries.first.isTermHidden,
       isTrue,
     );
     expect(tester.takeException(), isNull);
@@ -528,7 +528,7 @@ void main() {
     await _settle(tester);
     final Map<String, bool> hidden = <String, bool>{
       for (final Dictionary d in model.termDictionaries)
-        d.name: d.isHidden(JapaneseLanguage.instance),
+        d.name: d.isTermHidden,
     };
     expect(hidden, <String, bool>{
       'JMdict': true,
@@ -544,7 +544,7 @@ void main() {
     await _settle(tester);
     expect(
       model.termDictionaries.where(
-        (Dictionary d) => d.isHidden(JapaneseLanguage.instance),
+        (Dictionary d) => d.isTermHidden,
       ),
       isEmpty,
     );

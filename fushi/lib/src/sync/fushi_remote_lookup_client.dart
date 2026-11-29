@@ -226,9 +226,12 @@ class FushiRemoteLookupClient {
     if (json == null || json['type'] != 'dictionaryResult') return null;
     final dynamic resultJson = json['result'];
     if (resultJson is! Map) return null;
-    final DictionarySearchResult result = _parseDictionaryResult(
-      Map<String, dynamic>.from(resultJson),
-    );
+    // 词条的反序列化 + 文档反建在后台 isolate 里做（大结果；见
+    // [dictionarySearchResultFromWireAsync]），不占 UI isolate。
+    final DictionarySearchResult result =
+        await dictionarySearchResultFromWireAsync(
+          Map<String, dynamic>.from(resultJson),
+        );
     // 弹窗 JSON 不取 host 随附的那份：文档由 result 的词条反建（唯一的反序列化入口），
     // 弹窗投影在本端按本端界面语言生成。
     // BUG-3612：结果在本端渲染 / 导出，随附 host 的词典样式，弹窗按结果判断用哪份
@@ -261,47 +264,6 @@ class FushiRemoteLookupClient {
           e.key! as String: e.value! as String,
     });
     _dictionaryStylesRevision = revision;
-  }
-
-  DictionarySearchResult _parseDictionaryResult(Map<String, dynamic> json) {
-    final List<DictionaryEntry> entries = <DictionaryEntry>[];
-    final dynamic entriesJson = json['entries'];
-    if (entriesJson is List) {
-      for (final dynamic entry in entriesJson) {
-        if (entry is String) {
-          entries.add(DictionaryEntry.fromJson(entry));
-        } else if (entry is Map) {
-          entries.add(DictionaryEntry.fromJson(jsonEncode(entry)));
-        }
-      }
-    }
-    // BUG-1570：host 发的 `result` 是 DictionarySearchResult.toJson() 全量字段，
-    // 这里此前只取 searchTerm/bestLength/scrollPosition/entries 四个，把
-    // truncated / headwordCount / kanjiResults 静默丢掉。后果（remote-first 语义下
-    // 远端结果直接返回、不再走本地富化）：截断标志恒 false → 「加载更多」永不出现
-    // （BUG-1472 在远端路径整个失效）；headwordCount 恒 0 → 即便分页也拿错基数
-    // （BUG-1478 同理失效）；单字查询的汉字卡（kanjiResults）在远端结果里恒空。
-    // 老 host 不发这些字段时保持原默认值，行为不变。
-    final List<FushiKanjiResult> kanjiResults = <FushiKanjiResult>[];
-    final dynamic kanjiJson = json['kanjiResults'];
-    if (kanjiJson is List) {
-      for (final dynamic kanji in kanjiJson) {
-        if (kanji is Map) {
-          kanjiResults.add(
-            FushiKanjiResult.fromMap(Map<String, dynamic>.from(kanji)),
-          );
-        }
-      }
-    }
-    return DictionarySearchResult(
-      searchTerm: json['searchTerm']?.toString() ?? '',
-      bestLength: (json['bestLength'] as num?)?.toInt() ?? 0,
-      scrollPosition: (json['scrollPosition'] as num?)?.toInt() ?? 0,
-      truncated: json['truncated'] as bool? ?? false,
-      headwordCount: (json['headwordCount'] as num?)?.toInt() ?? 0,
-      kanjiResults: kanjiResults,
-      entries: entries,
-    );
   }
 
   /// 查远端单词音频。三种结局：
