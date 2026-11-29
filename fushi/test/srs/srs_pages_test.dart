@@ -80,7 +80,8 @@ import 'srs_test_support.dart'
         SrsTestAppModel,
         openSrsTestStorage,
         srsSettle,
-        srsTestDonationOverrides;
+        srsTestDonationOverrides,
+        srsTestRatingGuideSeenOverrides;
 import 'support/srs_write_settle.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
@@ -343,6 +344,7 @@ Future<void> _pumpPage(
         // 这里的用例按固定页头断言顶栏按钮；悬浮顶栏（默认）见
         // srs_review_floating_chrome_test.dart。
         srsReviewChromeFloatingProvider.overrideWithValue(false),
+        ...srsTestRatingGuideSeenOverrides,
         ...overrides,
       ],
       child: TranslationProvider(

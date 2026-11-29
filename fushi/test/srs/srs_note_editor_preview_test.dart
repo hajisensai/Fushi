@@ -191,12 +191,12 @@ void main() {
       bool fushiCard = false,
       bool answer = false,
     }) async {
+      final AppModel hostApp = AppModel(testPlatformServices());
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
-            appProvider.overrideWith(
-              (Ref ref) => AppModel(testPlatformServices()),
-            ),
+            appProvider.overrideWith((Ref ref) => hostApp),
             srsCardFaceBuilderProvider.overrideWithValue((
               BuildContext context,
               SrsCardFace face,

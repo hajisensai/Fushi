@@ -216,7 +216,7 @@ void main() {
       addTearDown(tester.view.reset);
       final List<String> selections = <String>[];
       final List<String> defsLog = <String>[];
-      final AppModel hostApp = _App();
+      final _App hostApp = _App();
       await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(

@@ -50,9 +50,11 @@ void main() {
       message: 'queued',
     ),
   }) async {
+    final PushDedupAppModel hostApp = PushDedupAppModel();
+    await ensureMemoryPrefs(hostApp, tester: tester);
     await tester.pumpWidget(
       wrapPopup(
-        appModel: PushDedupAppModel(),
+        appModel: hostApp,
         popup: DictionaryPopupWebView(
           result: makeResult('語'),
           onMineEntry: (Map<String, String> fields) async {

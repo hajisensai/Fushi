@@ -115,12 +115,10 @@ Future<void> _pump(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  final SrsTestAppModel hostApp = SrsTestAppModel();
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
-    _app(
-      store: store,
-      appModel: SrsTestAppModel(),
-      home: const SrsBrowsePage(),
-    ),
+    _app(store: store, appModel: hostApp, home: const SrsBrowsePage()),
   );
   await _settle(tester);
 }

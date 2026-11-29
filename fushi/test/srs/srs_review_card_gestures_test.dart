@@ -121,6 +121,7 @@ Future<void> _pumpReview(
         }),
         srsReviewGesturesProvider.overrideWithValue(gestures),
         srsReviewHideHardEasyProvider.overrideWithValue(hideHardEasy),
+        ...srsTestRatingGuideSeenOverrides,
       ],
       child: TranslationProvider(
         child: MaterialApp(

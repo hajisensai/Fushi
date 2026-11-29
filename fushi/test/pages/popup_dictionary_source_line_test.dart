@@ -365,9 +365,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -478,9 +480,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -967,9 +971,11 @@ void main() {
     'falls back to the whole line',
     (WidgetTester tester) async {
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: repo,
           text: 'もう行く。今日は雨',
           charIndex: 0,

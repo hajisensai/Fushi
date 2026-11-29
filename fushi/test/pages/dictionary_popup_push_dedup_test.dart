@@ -299,9 +299,11 @@ void main() {
       WidgetTester tester,
     ) async {
       harness.failViewportInjection = true;
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: DictionaryPopupWebView(result: makeResult('語')),
         ),
       );
@@ -325,9 +327,11 @@ void main() {
       'unhandled Flutter error',
       (WidgetTester tester) async {
         harness.blockViewportInjection = true;
+        final PushDedupAppModel hostApp = PushDedupAppModel();
+        await ensureMemoryPrefs(hostApp, tester: tester);
         await tester.pumpWidget(
           wrapPopup(
-            appModel: PushDedupAppModel(),
+            appModel: hostApp,
             popup: DictionaryPopupWebView(result: makeResult('語')),
           ),
         );
@@ -362,9 +366,11 @@ void main() {
     testWidgets('late loadStop from a replaced controller is ignored', (
       WidgetTester tester,
     ) async {
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: DictionaryPopupWebView(result: makeResult('語')),
         ),
       );
@@ -413,9 +419,11 @@ void main() {
     testWidgets(
       'rendered result reload sends full entries, static and extras',
       (WidgetTester tester) async {
+        final PushDedupAppModel hostApp = PushDedupAppModel();
+        await ensureMemoryPrefs(hostApp, tester: tester);
         await tester.pumpWidget(
           wrapPopup(
-            appModel: PushDedupAppModel(),
+            appModel: hostApp,
             popup: DictionaryPopupWebView(result: makeResult('語')),
           ),
         );
@@ -468,9 +476,11 @@ void main() {
       WidgetTester tester,
     ) async {
       final GlobalKey<ReorderProbeState> probe = GlobalKey<ReorderProbeState>();
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: ReorderProbe(key: probe, initial: makeResult('語')),
         ),
       );
@@ -508,9 +518,11 @@ void main() {
         'cannot ready the new document',
         (WidgetTester tester) async {
           harness.blockViewportInjection = true;
+          final PushDedupAppModel hostApp = PushDedupAppModel();
+          await ensureMemoryPrefs(hostApp, tester: tester);
           await tester.pumpWidget(
             wrapPopup(
-              appModel: PushDedupAppModel(),
+              appModel: hostApp,
               popup: DictionaryPopupWebView(result: makeResult('語')),
             ),
           );

@@ -46,9 +46,11 @@ void main() {
         <String, String>{'明鏡': '.host{}'},
       );
       final ResultHolder holder = ResultHolder(hostResult('語', hostStyles));
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: MutableResultPopupWebView(holder: holder),
         ),
       );

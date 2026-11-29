@@ -220,10 +220,12 @@ Future<_CoverHostPageState> _pumpHost(
   required bool followRoute,
 }) async {
   final GlobalKey<_CoverHostPageState> key = GlobalKey<_CoverHostPageState>();
+  final _CoverTestAppModel hostApp = _CoverTestAppModel();
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => _CoverTestAppModel()),
+        appProvider.overrideWith((Ref ref) => hostApp),
         ...popupMiningTargetTestOverrides(),
       ],
       child: TranslationProvider(

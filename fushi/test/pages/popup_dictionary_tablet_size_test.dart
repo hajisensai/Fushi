@@ -94,9 +94,14 @@ Future<Size> _pumpCard(
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = logicalScreen;
   addTearDown(tester.view.reset);
+  final _SizedPopupAppModel hostApp = _SizedPopupAppModel(
+    overlaySize: overlaySize,
+    uiScale: uiScale,
+  );
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     _wrap(
-      _SizedPopupAppModel(overlaySize: overlaySize, uiScale: uiScale),
+      hostApp,
       PopupDictionaryPage(
         searchTerm: 'neko',
         autoSearchOnOpen: autoSearchOnOpen,

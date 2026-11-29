@@ -186,16 +186,13 @@ void main() {
   testWidgets('搜索中占位卡在对话框期间让位，对话框关闭后复原', (WidgetTester tester) async {
     final GlobalKey<_PlaceholderHostPageState> key =
         GlobalKey<_PlaceholderHostPageState>();
-    await tester.pumpWidget(
-      _wrap(
-        _PlaceholderTestAppModel(
-          results: <DictionaryEntry>[
-            DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
-          ],
-        ),
-        key,
-      ),
+    final _PlaceholderTestAppModel hostApp = _PlaceholderTestAppModel(
+      results: <DictionaryEntry>[
+        DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
+      ],
     );
+    await ensureMemoryPrefs(hostApp, tester: tester);
+    await tester.pumpWidget(_wrap(hostApp, key));
 
     final _PlaceholderHostPageState state = key.currentState!;
     await state.lookup('語');
@@ -244,16 +241,13 @@ void main() {
   testWidgets('嵌套对话框：内层关闭不提前放出占位卡', (WidgetTester tester) async {
     final GlobalKey<_PlaceholderHostPageState> key =
         GlobalKey<_PlaceholderHostPageState>();
-    await tester.pumpWidget(
-      _wrap(
-        _PlaceholderTestAppModel(
-          results: <DictionaryEntry>[
-            DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
-          ],
-        ),
-        key,
-      ),
+    final _PlaceholderTestAppModel hostApp = _PlaceholderTestAppModel(
+      results: <DictionaryEntry>[
+        DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
+      ],
     );
+    await ensureMemoryPrefs(hostApp, tester: tester);
+    await tester.pumpWidget(_wrap(hostApp, key));
 
     final _PlaceholderHostPageState state = key.currentState!;
     await state.lookup('語');

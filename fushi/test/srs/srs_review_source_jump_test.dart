@@ -96,6 +96,7 @@ Future<List<CardSourceLink>> _pumpReview(
         ),
         // 顶栏固定（不随滚动自动隐藏），顶栏那颗图标才稳定可点。
         srsReviewChromeFloatingProvider.overrideWithValue(false),
+        ...srsTestRatingGuideSeenOverrides,
         srsCardFaceBuilderProvider.overrideWithValue(
           (BuildContext context, SrsCardFace face) =>
               SrsPlainCardFace(face: face),
