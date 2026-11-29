@@ -665,9 +665,34 @@ class SrsDbStore implements SrsSync2Host {
   }
 
   /// 刷新键相对上次发的事件变了就发一条。没人写过也可以调：别的副本对象 / 进程写了同一个 profile、而本副本
-  /// 此后没发过命令时，由知情方（收到跨进程通知的装配处、回到前台）调它把变化认出来（来源 = external）。
-  void checkForChanges() {
+  /// 此后没发过命令时，由知情方（收到跨进程通知的装配处、回到前台）调它把变化认出来。
+  ///
+  /// [unattributed]：本副本自己认不出来源的变化按它报。知情方知道是谁写的就说：本机后台 isolate 的另一个副本对象
+  /// 写的是本机写入（要推给别的设备，传 [SrsChangeOrigin.local]）；不知道就是缺省的 external。键没变照样不发事件。
+  void checkForChanges({
+    SrsChangeOrigin unattributed = SrsChangeOrigin.external,
+  }) {
+    // 有独占区在跑 / 排着：在途的写命令还没落库，现在看会把「发过本机写入」的记号提前用掉。记下调用方的说法，
+    // 等那段独占区收尾时一起报。
+    if (_writeTail != null) {
+      if (_unattributedHint != SrsChangeOrigin.local) {
+        _unattributedHint = unattributed;
+      }
+      return;
+    }
+    _announceChanges(unattributed: unattributed);
+  }
+
+  /// [checkForChanges] 在独占区进行中被调时留下的说法（见那里）。
+  SrsChangeOrigin? _unattributedHint;
+
+  void _announceChanges({
+    SrsChangeOrigin unattributed = SrsChangeOrigin.external,
+  }) {
     if (_changes.isClosed) return;
+    final SrsChangeOrigin? hint = _unattributedHint;
+    _unattributedHint = null;
+    if (hint != null) unattributed = hint;
     final bool local = _sentLocalWrite;
     final bool pull = _sentPull || _ingestSession != null;
     _sentLocalWrite = false;
@@ -680,7 +705,7 @@ class SrsDbStore implements SrsSync2Host {
         ? SrsChangeOrigin.local
         : pull
         ? SrsChangeOrigin.pulled
-        : SrsChangeOrigin.external;
+        : unattributed;
     final int since = _announcedGeneration;
     _announcedGeneration = cacheGeneration;
     if (was == null) {
@@ -703,9 +728,7 @@ class SrsDbStore implements SrsSync2Host {
         stats: stats,
         rwkv: rwkv,
         // 只有本副本自己的写入说得清碰了哪些卡（缓存变更日志）；日志答不了（滚掉了 / 整体换过）时为 null。
-        cards: origin == SrsChangeOrigin.local
-            ? cacheChangesSince(since)?.cards
-            : null,
+        cards: local ? cacheChangesSince(since)?.cards : null,
       ),
     );
   }
@@ -1086,7 +1109,7 @@ class SrsDbStore implements SrsSync2Host {
       );
     } finally {
       // 独占区收尾：这一段里落下的变化（成功的、以及失败前已经提交的）合成一条事件发出去。
-      checkForChanges();
+      _announceChanges();
       mine.complete();
       if (identical(_writeTail, mine.future)) _writeTail = null;
     }
@@ -1117,7 +1140,7 @@ class SrsDbStore implements SrsSync2Host {
           '${reason ?? 'profile $profileUid was deleted'}',
         );
         // 副本到此为止：这一段里落下的变化先报完，之后不会再有，关掉控制器（订阅方的 done 随之触发）。
-        checkForChanges();
+        _announceChanges();
         unawaited(_changes.close());
       }
     });
@@ -2531,7 +2554,7 @@ class SrsDbStore implements SrsSync2Host {
     // 独占区外的命令（读、免锁的同步步骤）：收段通道自己做完的片、别的副本对象的写入在这里被认出来。独占区里的
     // 等收尾一起报（[_runExclusiveOwn]）；有独占区在跑 / 排着时也等它收尾——在途的写命令还没落库，这里先看一眼
     // 会把「发过本机写入」的记号提前用掉，等它落库时来源就认错了。
-    if (_writeTail == null) checkForChanges();
+    if (_writeTail == null) _announceChanges();
     return r;
   }
 

@@ -45,8 +45,9 @@ pub struct OpMeta {
     /// 读绑定本身的命令（身份、集合信息、根上 ID 的规范形）：绑定变了之后调用方靠它们重读，所以发它们之前不查
     /// 「绑定过期」，它们回包里的 `bindingChanged` 也不触发再一次重读。
     pub binding_read: bool,
-    /// 收别的设备的段（同步一轮的收段与收尾）：它落的变化来自对端，宿主把这类变化报成「拉入」而不是本机写入
-    /// （界面重读，但不必再推给别的设备）。只有改投影的命令才谈得上。
+    /// 同步一轮自己落的变化（收别的设备的段与收尾、退役旧段、对账时的去重 / 自愈）：宿主把这类变化报成「拉入」
+    /// 而不是本机写入——界面重读，但不为它再触发一轮推送（否则同步自己唤醒自己；它产生的待发事件由下一轮带走）。
+    /// 只有改投影的命令才谈得上。
     pub pulls: bool,
 }
 
@@ -168,8 +169,8 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("checkpoint").projecting(),
     op("restore").projecting(),
     op("trust").projecting(),
-    op("dedup").projecting(),
-    op("digest_heal").projecting(),
+    op("dedup").projecting().pulls(),
+    op("digest_heal").projecting().pulls(),
     // 其余写
     op("device_info"),
     op("device_hint"),
@@ -220,7 +221,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("outbox_ack"),
     op("head"),
     op("obsolete"),
-    op("retire").projecting(),
+    op("retire").projecting().pulls(),
     op("rotate"),
     op("location_sealed"),
     op("location_seal"),
@@ -374,7 +375,7 @@ pub fn dart_enum() -> String {
     s.push_str("  final SrsKernelOpSession session;\n\n");
     s.push_str("  /// 读绑定本身的命令：发之前不查「绑定过期」，回包的 `bindingChanged` 不触发再一次重读。\n");
     s.push_str("  final bool bindingRead;\n\n");
-    s.push_str("  /// 收别的设备的段：它落的变化是「拉入」的，不是本机写入。\n");
+    s.push_str("  /// 同步一轮自己落的变化（收段、收尾、退役、去重 / 自愈）：报成「拉入」，不为它再触发一轮推送。\n");
     s.push_str("  final bool pulls;\n\n");
     s.push_str("  static final Map<String, SrsKernelOp> _byWire = <String, SrsKernelOp>{\n");
     s.push_str("    for (final SrsKernelOp op in values) op.wire: op,\n");

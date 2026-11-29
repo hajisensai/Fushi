@@ -60,8 +60,8 @@ enum SrsKernelOp {
   checkpoint('checkpoint', projecting: true),
   restore('restore', projecting: true),
   trust('trust', projecting: true),
-  dedup('dedup', projecting: true),
-  digestHeal('digest_heal', projecting: true),
+  dedup('dedup', projecting: true, pulls: true),
+  digestHeal('digest_heal', projecting: true, pulls: true),
   deviceInfo('device_info'),
   deviceHint('device_hint'),
   localStateEnsure('local_state_ensure'),
@@ -102,7 +102,7 @@ enum SrsKernelOp {
   outboxAck('outbox_ack'),
   head('head'),
   obsolete('obsolete'),
-  retire('retire', projecting: true),
+  retire('retire', projecting: true, pulls: true),
   rotate('rotate'),
   locationSealed('location_sealed'),
   locationSeal('location_seal'),
@@ -152,7 +152,7 @@ enum SrsKernelOp {
   /// 读绑定本身的命令：发之前不查「绑定过期」，回包的 `bindingChanged` 不触发再一次重读。
   final bool bindingRead;
 
-  /// 收别的设备的段：它落的变化是「拉入」的，不是本机写入。
+  /// 同步一轮自己落的变化（收段、收尾、退役、去重 / 自愈）：报成「拉入」，不为它再触发一轮推送。
   final bool pulls;
 
   static final Map<String, SrsKernelOp> _byWire = <String, SrsKernelOp>{

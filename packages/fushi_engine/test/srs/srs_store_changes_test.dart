@@ -115,6 +115,32 @@ void main() {
     await _settle();
     expect(seenB, hasLength(1));
 
+    // 知情方说明那是本机写的（后台 isolate 里的另一个副本对象）：按本机写入报，但说不清碰了哪些卡。
+    await a.editField(SrsEntityKind.card, cards[1].id, SrsFieldKeys.flag, 2);
+    b.checkForChanges(unattributed: SrsChangeOrigin.local);
+    await _settle();
+    expect(seenB, hasLength(2));
+    expect(seenB.last.origin, SrsChangeOrigin.local);
+    expect(seenB.last.cards, isNull);
+    seenB.removeLast();
+
+    // 本副本有写入在途时来问：不提前把「发过本机写入」的记号用掉，等独占区收尾一起报，来源仍是本机写入。
+    seenA.clear();
+    final Future<void> write = a.editField(
+      SrsEntityKind.card,
+      cards[2].id,
+      SrsFieldKeys.flag,
+      3,
+    );
+    a.checkForChanges();
+    await write;
+    await _settle();
+    expect(seenA, hasLength(1), reason: '$seenA');
+    expect(seenA.single.origin, SrsChangeOrigin.local);
+    b.checkForChanges();
+    await _settle();
+    seenB.removeLast();
+
     // 不主动看，自己下一条内核命令（这里是重取身份）之后也会认出来。
     await a.editField(SrsEntityKind.card, cards.last.id, SrsFieldKeys.flag, 1);
     await b.refreshIdentity();
