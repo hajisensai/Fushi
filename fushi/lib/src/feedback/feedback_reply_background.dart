@@ -129,7 +129,7 @@ Future<bool> runFeedbackReplyBackgroundTask({
 @pragma('vm:entry-point')
 void feedbackReplyBackgroundDispatcher() {
   // 这是一个独立的根 isolate（插件自己起的引擎）：与别的入口一样先装宿主装配——在专属
-  // 临时根的进程会话上挂持有锁、引擎数据根 / 日志等装配点（BUG-4940）。
+  // 临时根的进程会话上持进程锁、引擎数据根 / 日志等装配点（BUG-4940）。
   installEntryPointHostBindings();
   Workmanager().executeTask((String task, Map<String, dynamic>? _) async {
     // 注册本 isolate 的 Dart 侧插件实现（path_provider 等）；原生侧插件由宿主引擎注册。

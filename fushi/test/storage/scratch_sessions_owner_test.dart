@@ -8,7 +8,7 @@ import 'package:fushi/src/settings/storage_owners.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
 /// 专属临时根下的进程会话在存储页上的样子（D5）：按会话拆开，在用的只读、不进一键清
-/// 缓存；已死的可删，而且删的时候在锁里重新判一次死活。
+/// 缓存；已死的可删，而且删的时候重新试一次锁、判一次死活。
 void main() {
   late Directory tmp;
   late Directory scratch;
@@ -60,7 +60,7 @@ void main() {
     write('fushi_word_audio/a.mp3', 20);
     write('$sessions/${scratchSessionName()}/f', 5);
     write('$sessions/p999999951-x/vol.cbz', 11);
-    write('$sessions/p999999951-x.k.lock', 0);
+    write('$sessions/p999999951-x.lock', 0);
 
     final StorageUsageService s = service();
     final StorageUsageReport report = await s.report(owners: owners());
@@ -96,7 +96,7 @@ void main() {
   test('删已死的会话：目录与锁文件一起没，别的会话原样，报告跟着变', () async {
     write('$sessions/${scratchSessionName()}/f', 5);
     write('$sessions/p999999952-x/vol.cbz', 11);
-    write('$sessions/p999999952-x.k.lock', 0);
+    write('$sessions/p999999952-x.lock', 0);
     final StorageUsageService s = service();
     final StorageEntryUsage dead = (await cacheEntries(
       s,
@@ -109,7 +109,7 @@ void main() {
       isFalse,
     );
     expect(
-      File(p.join(scratch.path, sessions, 'p999999952-x.k.lock')).existsSync(),
+      File(p.join(scratch.path, sessions, 'p999999952-x.lock')).existsSync(),
       isFalse,
     );
     expect(
@@ -127,37 +127,32 @@ void main() {
     );
   });
 
-  test(
-    '报告出来之后会话又挂上了持有锁：删的时候在闸门里重新判，不删',
-    () async {
-      write('$sessions/p999999953-x/vol.cbz', 11);
-      write('$sessions/p999999953-x.k.lock', 0);
-      final StorageUsageService s = service();
-      final StorageEntryUsage dead = (await cacheEntries(
-        s,
-      ))['$sessions/p999999953-x']!;
-      expect(dead.deletable, isTrue);
+  test('报告出来之后那个进程又持上了锁：删的时候重新试锁，不删', () async {
+    write('$sessions/p999999953-x/vol.cbz', 11);
+    write('$sessions/p999999953-x.lock', 0);
+    final StorageUsageService s = service();
+    final StorageEntryUsage dead = (await cacheEntries(
+      s,
+    ))['$sessions/p999999953-x']!;
+    expect(dead.deletable, isTrue);
 
-      // 那个进程的另一个 isolate 刚认领：挂上一把新的持有锁（锁的是文件末尾之外的锁字节，
-      // 与 fushi_core scratch_root.dart 同一个位置）。
-      final RandomAccessFile holder =
-          File(p.join(scratch.path, sessions, 'p999999953-x.k2.lock')).openSync(
-            mode: FileMode.write,
-          )..lockSync(FileLock.exclusive, 1 << 32, (1 << 32) + 1);
-      try {
-        final StorageEntryDeleteOutcome outcome = await s.deleteEntry(dead);
-        expect(outcome.failure, isNotNull);
-        expect(
-          File(
-            p.join(scratch.path, sessions, 'p999999953-x', 'vol.cbz'),
-          ).existsSync(),
-          isTrue,
-        );
-      } finally {
-        holder.closeSync();
-      }
-    },
-    // POSIX 的记录锁按进程记，同一个进程里演不出「别的进程持着锁」。
-    testOn: 'windows',
-  );
+    // 那个进程此刻持上了它的进程锁（进程级文件锁按打开的文件对象记，同一个进程里也演得
+    // 出「别人持着」）。
+    final ProcessFileLock holder = tryLockProcessFile(
+      p.join(scratch.path, sessions, 'p999999953-x.lock'),
+      create: false,
+    )!;
+    try {
+      final StorageEntryDeleteOutcome outcome = await s.deleteEntry(dead);
+      expect(outcome.failure, isNotNull);
+      expect(
+        File(
+          p.join(scratch.path, sessions, 'p999999953-x', 'vol.cbz'),
+        ).existsSync(),
+        isTrue,
+      );
+    } finally {
+      holder.release();
+    }
+  });
 }

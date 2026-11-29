@@ -50,8 +50,8 @@ void main() {
     );
   });
 
-  test('installEntryPointHostBindings claims a scratch session for this '
-      'isolate first', () {
+  test('installEntryPointHostBindings first makes this process hold its '
+      'scratch session lock', () {
     final Directory tmp = Directory.systemTemp.createTempSync('entry_claim_');
     debugScratchRootOverride = Directory(p.join(tmp.path, 'scratch'));
     addTearDown(() {
@@ -72,7 +72,12 @@ void main() {
             e.path.endsWith('.lock'))
           p.basename(e.path),
     ];
-    expect(holders, hasLength(1));
+    expect(holders, <String>['${scratchSessionName()}.lock']);
+    // 进程级的锁真的被持着（另开句柄试锁拿不到），不是只有文件在。
+    expect(
+      tryLockProcessFile(p.join(sessions, holders.single), create: false),
+      isNull,
+    );
     expect(scratchSessionsSync(debugScratchRootOverride!).single.inUse, isTrue);
   });
 

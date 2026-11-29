@@ -97,7 +97,7 @@ List<_ScratchSessionUsage> Function() _scratchSessionsJob(
         ),
     ];
 
-/// 回收 [name] 这一个会话（在它的闸门里判死、删）；返回失败原因，null = 已经不在盘上了。
+/// 回收 [name] 这一个会话（持着它的锁文件判死、删）；返回失败原因，null = 已经不在盘上了。
 String? Function() _reclaimScratchSessionJob(
   final String scratchRoot,
   final String name,
@@ -116,11 +116,11 @@ String? Function() _reclaimScratchSessionJob(
 /// 专属临时根下的进程会话（D5，fushi_core `scratch_root.dart`）的所有者：每个进程的
 /// 在途文件各在自己的会话目录里。
 ///
-/// - 还有持有锁被持着的会话（本进程的、别的 Fushi 进程的）只读：里面是进行中的导出 /
-///   同步 / 解包暂存，删了就是把别人做到一半的活弄坏；
-/// - 持有锁全都没人持着的会话是残留，可以删——删的时候在会话的闸门里重新判一次死活
-///   （报告出来之后那个进程的另一个 isolate 可能又挂上了锁）。启动清扫本来就会回收它们，
-///   这里是让用户在清扫之前也看得到、清得掉。
+/// - 进程还活着的会话（本进程的；别的 Fushi 进程的进程锁还被持着）只读：里面是进行中的
+///   导出 / 同步 / 解包暂存，删了就是把别人做到一半的活弄坏；
+/// - 进程锁没人持着的会话是残留，可以删——删的时候重新试一次锁（报告与删除之间判定可能
+///   变了，例如报告时那个进程正在认领）。启动清扫本来就会回收它们，这里是让用户在清扫
+///   之前也看得到、清得掉。
 ///
 /// 不进一键清缓存（[deletesPlainFiles] 为 false）：那条路径是裸删路径，不看锁。
 class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {

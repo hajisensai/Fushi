@@ -29,7 +29,7 @@ void main() {
   test('回收已死会话 + 删旧残留；在用的会话、登记区域、别人的东西原样', () async {
     final String sessions = p.join(scratch.path, kScratchSessionsDirectoryName);
     write(p.join(sessions, 'p999999971-x', 'manga_copy', 'vol.cbz'));
-    write(p.join(sessions, 'p999999971-x.k.lock'));
+    write(p.join(sessions, 'p999999971-x.lock'));
     write(p.join(sessions, scratchSessionName(), 'x'));
     // 专属临时根下登记的固定名缓存是现役的。
     write(p.join(scratch.path, 'fushi_word_audio', 'a.mp3'));
@@ -50,7 +50,7 @@ void main() {
       <String>{'p999999971-x', 'fushi_word_audio', 'fushi_source_scan'},
     );
     expect(Directory(p.join(sessions, 'p999999971-x')).existsSync(), isFalse);
-    expect(File(p.join(sessions, 'p999999971-x.k.lock')).existsSync(), isFalse);
+    expect(File(p.join(sessions, 'p999999971-x.lock')).existsSync(), isFalse);
     expect(
       File(p.join(sessions, scratchSessionName(), 'x')).existsSync(),
       isTrue,

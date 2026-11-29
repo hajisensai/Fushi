@@ -112,8 +112,8 @@ FfmpegBackend _platformFfmpegBackend() {
   return const CliFfmpegBackend();
 }
 
-/// 进程 / engine 入口的宿主装配：本 isolate 在专属临时根的进程会话上挂持有锁
-/// （fushi_core `claimScratchSession`，D5）+ 引擎包（[installEngineHostBindings]）+
+/// 进程 / engine 入口的宿主装配：确认本进程在专属临时根的进程会话上持着进程锁
+/// （fushi_core `claimScratchSession`，D5；锁属于进程、不随 isolate 退出）+ 引擎包（[installEngineHostBindings]）+
 /// ASR 包（[installAsrHostBindings]）。每个 `@pragma('vm:entry-point')` 入口与
 /// `main` 在 `runApp` 之前调用：副 engine（Android `:popup` / `:second_screen` 进程、
 /// 主进程里的无界面复习写入引擎、workmanager 的后台引擎）不跑 `main()`，各自调这一个
