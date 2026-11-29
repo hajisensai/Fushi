@@ -206,10 +206,10 @@ final class SyncStageRunner {
   /// 阶段做不下去（绑定不上 host、整批读不到、清单读不出来…）时阶段体**直接抛**，不自己
   /// 接住再 `return`——「这个维度这一轮没同步」是 [SyncStageOutcome.aborted] 还是
   /// [SyncStageOutcome.partial]，不能由某个 `try` 恰好包到哪一行决定
-  /// （fushi_lints 规则 `fushi_sync_stage_error_boundary` 按 AST 钉住：`catch` 子句与
-  /// `Future` / `Stream` 的错误回调都是 catch 位点；锁闭包 / 局部函数不改变层级，不在
-  /// 逐条目迭代里的位点、以及逐条目里既不重抛也不经 [_noteDimensionError] 的位点都只能
-  /// 登记进它的账本）。
+  /// （fushi_lints 规则 `fushi_sync_stage_error_boundary` 钉住：被接住的失败从位点正常
+  /// 离开的每条控制流路径，要么在逐条目迭代里且先经 [_noteDimensionError]，要么不存在。
+  /// 位点 = `catch` 子句与 `dart:async` 的失败出口回调（按形参元素认）；锁闭包 / 局部
+  /// 函数不改变层级；违反的位点只能登记进它的账本）。
   /// 整轮怎么办在这里裁决：
   /// - [Error]（断言 / 状态 / 类型错误 = 程序写错了）一律原样抛出，不进报告；
   /// - 会中止整轮的异常（取消、通道级鉴权失败、对端离线，判据 [syncErrorAbortsRound]）

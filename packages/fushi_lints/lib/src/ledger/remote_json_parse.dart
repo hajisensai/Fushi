@@ -7,8 +7,9 @@ import 'ledger.dart';
 abstract final class RemoteJsonParse {
   static const String ruleName = 'fushi_remote_json_parse';
 
-  /// 取值入口推断出的结果类型是原始 JSON（`Object?` / `dynamic` / 元素或值是它们的
-  /// `Map` / `List` / `Iterable` / `Set`，或含它们的记录）。
+  /// 取值入口交出的值违反不变式：推断出的结果类型在结构上含原始 JSON
+  /// （`Object?` / `dynamic`）或惰性值（函数、`Future` / `Stream`、非 `List` / `Set` 的
+  /// `Iterable`），或解析回调沿局部数据流返回 `cast` / `castFrom` 类型视图。
   static const String rawResult = 'raw_result';
 
   /// 远端 JSON 原语的结果没有直接交给 `parseRemoteJson`，也不在原语的实现 / 取值

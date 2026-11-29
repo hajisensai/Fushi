@@ -2045,8 +2045,8 @@ Object? _decodeRemoteJson(String text, String context) {
 /// 绝不能以 `TypeError` / `NoSuchMethodError`（`Error`）的形式冲出整轮同步。
 ///
 /// 机制在类型上：解码结果**只**交给 [parse]，而 [parse] 整段跑在形状边界
-/// [parseRemoteJson] 里；[parse] 的结果类型不得是原始 JSON（恒等回调会把文档原样带出
-/// 边界），由 fushi_lints `fushi_remote_json_parse` 按推断出的类型实参钉住。
+/// [parseRemoteJson] 里；[parse] 交出的值不得含原始 JSON（恒等回调会把文档原样带出
+/// 边界）或惰性值（取值推迟到边界外），由 fushi_lints `fushi_remote_json_parse` 钉住。
 T _readRemoteJson<T>(
   String text,
   String context,

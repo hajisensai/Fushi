@@ -7,12 +7,13 @@
 /// （`Error`，错误边界把它当程序 bug 原样抛）冲出整轮同步。
 ///
 /// 机制在调用形状上：解码后的文档**只**交给 [parse]，[parse] 整段跑在这里的形状边界
-/// 里；`parse` 的结果类型不得是原始 JSON（`Object?` / `dynamic` / `Map` / `List`），
-/// 否则回调外照样能下标 + `as`。这两条由 fushi_lints 规则
+/// 里；`parse` 交出的值不得含原始 JSON（`Object?` / `dynamic` / 元素是它们的集合），
+/// 也不得是把取值推迟到边界外的惰性值（`Iterable.map` 之类的视图、`cast` 视图、函数、
+/// `Future`），否则回调外照样能下标 + `as`。这两条由 fushi_lints 规则
 /// `fushi_remote_json_parse`（`packages/fushi_lints/lib/src/rules/remote_json_parse.dart`）
 /// 按已解析元素钉住：远端 JSON 原语（`SyncAssetStore.getJsonAsset`、
 /// `SyncBackendFileTrioMixin.readJsonById` 等）的结果只能直接交给本函数（或经
-/// `SyncAssetJson.readJsonAsset`），各取值入口推断出的结果类型不是原始 JSON。
+/// `SyncAssetJson.readJsonAsset`），各取值入口交出的值既不含原始 JSON 也不是惰性值。
 T parseRemoteJson<T>(
   String context,
   Object? document,
