@@ -318,11 +318,12 @@ class RemoteAiAgentSession extends ChangeNotifier
   /// 接着表示在忙。
   ///
   /// 没送到（会话没了 / 这次请求没到执行设备）回 [AiAgentSendFate.undelivered]。
-  /// 请求出错时不猜：等连上之后按 id 问执行设备收没收到，收到了就接着等它的
-  /// 下场，没收到才还给用户——不会一边还给用户、那边又照常执行。执行设备是不回报
-  /// 下场的老版本时退回升级前的口径：接下即 entered，请求出错即还给用户（那时对端
-  /// 收没收到无从得知，宁可让用户看到两份也不丢他打的字）。截图不过线
-  /// （[acceptsImages] 恒为 false）。
+  /// 请求出错时不猜：当场按 id 问执行设备一次收没收到（[_confirmAsk]），收到了就
+  /// 接着等它的下场，没收到才还给用户——应答丢了、那边其实已经接下的那句话不会
+  /// 再被还回来说第二遍。这一问也问不到（执行设备连不上）时不扣着用户的字等网络
+  /// 回来，照没送到还给他：那一刻对端收没收到无从得知，宁可让用户看到两份也不丢
+  /// 他打的字。执行设备是不回报下场的老版本时退回升级前的口径：接下即 entered，
+  /// 请求出错即还给用户。截图不过线（[acceptsImages] 恒为 false）。
   @override
   Future<AiAgentSendResult> deliver(
     String text, {
@@ -357,8 +358,8 @@ class RemoteAiAgentSession extends ChangeNotifier
     required int generation,
   }) async {
     // 请求出了错：对端收没收到不知道。老版本没处问，照旧还给用户；回报下场的
-    // 执行设备连上之后问一次——要的是出错**之后**发起的一次读，此前在途的长轮询
-    // 应答可能生成于这句话到达之前。
+    // 执行设备当场问一次——要的是出错**之后**发起的一次读，此前在途的长轮询应答
+    // 可能生成于这句话到达之前。
     final HostAssistantEnvelope? first =
         ack ?? (reports ? await _confirmAsk(generation) : null);
     if (first == null) return AiAgentSendFate.undelivered;
@@ -377,45 +378,35 @@ class RemoteAiAgentSession extends ChangeNotifier
           ? AiAgentSendFate.entered
           : AiAgentSendFate.ofAsk(state);
       if (fate != null) return fate;
-      // 还在那边排队 / 准备：等下一版快照。
-      await (_askWake ??= Completer<void>()).future;
-      // 会话换了 / 没了 / 本对象已释放：那边的会话随之关掉，这句话不会再进对话。
+      // 还在那边排队 / 准备：等下一版快照。等之前等之后都看一眼还等不等——
+      // 会话换了 / 没了 / 本对象已释放：那边的会话随之关掉，这句话不会再进对话；
       // 用户在连不上时按了停止：不再等。
-      if (_disposed || _lost || generation != _generation || _askAbandoned) {
-        return AiAgentSendFate.undelivered;
-      }
+      bool gaveUp() =>
+          _disposed || _lost || generation != _generation || _askAbandoned;
+      if (gaveUp()) return AiAgentSendFate.undelivered;
+      await (_askWake ??= Completer<void>()).future;
+      if (gaveUp()) return AiAgentSendFate.undelivered;
       // 只认不比 [first] 旧的快照：断线恢复时 [_apply] 会收下此前在途的旧应答，
       // 那一版生成于这句话到达之前，里面没有它。
       if (_revision >= first.revision) view = _view;
     }
   }
 
-  /// 请求出错之后问执行设备一次现状（连不上就隔 [_retryDelay] 再问）；问不到
-  /// （会话没了 / 换了 / 已释放 / 用户放弃）回 null。
+  /// 请求出错之后当场问执行设备一次现状。这一次也问不到（连不上 / 会话没了）回
+  /// null：不扣着用户的话等网络回来，照「没送到」还给他。
   Future<HostAssistantEnvelope?> _confirmAsk(int generation) async {
-    while (true) {
-      final String? id = _id;
-      if (_disposed ||
-          _lost ||
-          id == null ||
-          generation != _generation ||
-          _askAbandoned) {
-        return null;
-      }
-      try {
-        final HostAssistantEnvelope envelope = await _client.read(_target, id);
-        if (generation != _generation) return null;
-        _apply(envelope);
-        return envelope;
-      } on Object catch (error) {
-        if (generation != _generation) return null;
-        _onError(error, 'confirmAsk');
-        if (_disposed || _lost) return null;
-        await Future.any(<Future<void>>[
-          Future<void>.delayed(_retryDelay),
-          (_askWake ??= Completer<void>()).future,
-        ]);
-      }
+    final String? id = _id;
+    if (_disposed || _lost || id == null || generation != _generation) {
+      return null;
+    }
+    try {
+      final HostAssistantEnvelope envelope = await _client.read(_target, id);
+      if (generation != _generation) return null;
+      _apply(envelope);
+      return envelope;
+    } on Object catch (error) {
+      if (generation == _generation) _onError(error, 'confirmAsk');
+      return null;
     }
   }
 

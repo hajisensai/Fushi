@@ -1024,7 +1024,7 @@ class AgentSession {
     final String trimmed = text.trim();
     if (trimmed.isEmpty) return AgentSendOutcome.empty;
     if (askId != null && asks.stateOf(askId) != null) {
-      throw ArgumentError.value(askId, 'askId', 'already asked');
+      throw ArgumentError('ask id already used: $askId');
     }
     if (sending) return _settleAsk(askId, AgentSendOutcome.busy);
     if (_disposed) return _settleAsk(askId, AgentSendOutcome.disposed);

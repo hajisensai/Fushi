@@ -1174,8 +1174,12 @@ void main() {
     test('准备出错 → failed（没进对话）；那一轮里出错仍是 delivered', () async {
       final AgentSession session = _gatedSession(_GatedLlm());
       await expectLater(
-        session.send('hi', askId: 'a1', prepare: () async => throw 'mcp'),
-        throwsA('mcp'),
+        session.send(
+          'hi',
+          askId: 'a1',
+          prepare: () async => throw StateError('mcp'),
+        ),
+        throwsStateError,
       );
       expect(session.asks.stateOf('a1'), AgentAskState.failed);
       expect(AgentAskState.failed.entered, isFalse);

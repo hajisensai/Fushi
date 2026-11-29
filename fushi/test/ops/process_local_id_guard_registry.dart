@@ -210,6 +210,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static op ids from the catalog',
   '../packages/fushi_core/lib/src/prefs/pref_key.dart#PrefKeyRegistry._keys':
       'preference key names',
+  // 一场 AI 对话里带 id 的提问的下场：键是提问方（命令行 / 互联远端界面）自己取的
+  // 随机串（`newAgentAskId`），host 不发号。
+  '../packages/fushi_engine/lib/ai/agent/agent_session.dart#AgentAskLedger._states':
+      'ask id chosen by the caller (random)',
   '../packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart#_UnitIndex._units':
       'audiobook unit key (title / file path / disc)',
   '../packages/fushi_engine/lib/media/library_agent/library_changeset.dart#_Executor._colls':
