@@ -209,6 +209,17 @@ int chapterIndexForPositionIn(List<VideoChapter> chapters, int posMs) {
 ///   不 `new Player()`，因为测试宿主无 libmpv，构造即抛。真正实例化放在 [load]。
 /// - cue 选择逻辑抽成可测的 [updateCueForPosition]，并经 [debugUpdateCueForPosition]
 ///   暴露给单测——单测只调 [setCues] + [debugUpdateCueForPosition]，不触发 Player。
+/// 「发出过一次 seek」这个事实（[VideoPlayerController.latestSeekIssue]）。只能由控制器发，
+/// 没有可以拿去比较的整数：要知道「这之后有没有再 seek 过」就问
+/// [isLatestOf]。
+final class SeekIssue {
+  SeekIssue._();
+
+  /// 这仍是 [controller] 最近一次发出的 seek（之后没有再发过）。
+  bool isLatestOf(VideoPlayerController controller) =>
+      identical(controller._latestSeekIssue, this);
+}
+
 class VideoPlayerController extends ChangeNotifier
     implements VideoPlaybackSource {
   VideoPlayerController() {
@@ -310,11 +321,9 @@ class VideoPlayerController extends ChangeNotifier
   final StreamController<void> _framePresented =
       StreamController<void>.broadcast(sync: true);
 
-  /// 每发出一次 seek 就 +1（[seekMs] / [notifyExternalSeek] / [skipToCue] 等全部入口）。
-  ///
-  /// 给「按采样判断网况」的消费者（互联自适应画质）区分「这段缓冲是用户 seek 引起的」
-  /// 与「网络真的跟不上」（BUG-2731）。
-  int _seekGeneration = 0;
+  /// 最近一次发出的 seek（[seekMs] / [notifyExternalSeek] / [skipToCue] 等全部入口各发
+  /// 一个新的 [SeekIssue]）。
+  SeekIssue _latestSeekIssue = SeekIssue._();
 
   /// 音画延迟（毫秒）：正值表示"视频比文字先播"，查 cue 时把位置往回拨。
   int _delayMs = 0;
@@ -1179,14 +1188,15 @@ class VideoPlayerController extends ChangeNotifier
   int? get lastRelativeSeekBaseMs => _lastRelativeSeekBaseMs;
   int? _lastRelativeSeekBaseMs;
 
-  /// 见 [_seekGeneration]。
-  int get seekGeneration => _seekGeneration;
+  /// 最近一次发出的 seek。消费者记下它，之后问 [SeekIssue.isLatestOf] 就知道这期间有没有
+  /// 再发过 seek（截帧 / 识别途中 seek 了，结果属于旧画面），不拿整数计数去比。
+  SeekIssue get latestSeekIssue => _latestSeekIssue;
 
   /// 登记一次即将发出的 seek：计数 +1，并在 [_seekTracker] 里记成在途（[kind] 决定在途
   /// 期间位置怎么调和）。必须在把命令交给播放器**之前**调。Player 的后端不会回报收场
   /// 时不登记，返回 null。
   SeekRequest? _noteSeekIssued(int targetMs, SeekKind kind) {
-    _seekGeneration++;
+    _latestSeekIssue = SeekIssue._();
     _lastSeekTargetForDiag = targetMs;
     // 显式 seek 撤掉「循环当前句」与 A-B 循环的武装（见 [_loopArmedCueIndex] /
     // [_abLoopArmed]）。
@@ -1325,9 +1335,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 有 seek 在途（已发出、后端还没说落地或失败）。
   bool get seekInFlight => _seekTracker.inFlight != null;
 
-  /// 在途的那次 seek（没有为 null）。测试断言用。
-  @visibleForTesting
-  SeekRequest? get debugSeekInFlight => _seekTracker.inFlight;
+  /// 在途的那次 seek（已发出、后端还没说落地 / 失败 / 被顶替；没有为 null）。按身份
+  /// 区分不同的 seek（互联自适应画质据此只为每次 seek 记一次代价）。
+  SeekRequest? get seekRequestInFlight => _seekTracker.inFlight;
 
   /// 测试可注入的播放位置（毫秒）：widget 测试无真实 [Player]（[positionMs] 恒 null），
   /// 无法驱动 `\fad`/`\fade` 按位置逐帧求不透明度。置非 null 时覆盖 [positionMs]（并经
@@ -4199,8 +4209,8 @@ class VideoPlayerController extends ChangeNotifier
     }
     // 恢复 seek 同样是一次在途 seek（BUG-2731 后续）：目标换成按真实 duration 复核后的
     // 起点（near-end 翻转时就是 0），顶替 open 之前预登记的那条（那条没有对应命令，
-    // 任何后端事件都收不了它），由后端的落地事件收场。不计 [seekGeneration]
-    // ——那是给自适应画质区分「用户 seek」的，重开本身已让它 reset。
+    // 任何后端事件都收不了它），由后端的落地事件收场。不发新的 [latestSeekIssue]
+    // ——那是「用户 / 页面发出的 seek」，重开本身已让自适应画质 reset。
     if (resolvedStartMs > 0 || startArmed) {
       // - resolvedStartMs > 0：startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐；非
       //   libmpv 回退路径则靠它完成恢复。

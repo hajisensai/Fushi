@@ -1102,11 +1102,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (client == null || info == null) return null;
     // 与内嵌轨同口径：按**当前集**取主机侧集序号（合集连播每个成员恒 0）。
     final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
+    // 用户在菜单里点了这一条：下载属于此刻这一程。
+    final VideoEpisodeSession session = _episodeSlot.current;
     try {
       return await _downloadRemoteHostSidecarSubtitle(
         client,
         info,
         sidecar,
+        session: session,
         index: _currentEpisode,
         streamEpisodeIndex: ep,
       );
@@ -1379,17 +1382,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 坏文件）静默跳过（不弹失败——恢复是后台行为，不打扰用户）。
   Future<void> _restoreSecondarySubtitle(
     VideoPlayerController controller,
+    VideoEpisodeSession generation,
   ) async {
     if (controller.isBlurayNavigationSession) return;
     final String bookUid = _activeBookUid;
-    final VideoEpisodeSession generation = _episodeSlot.current;
     final String? persisted = _currentSecondarySubtitleSource;
     if (persisted == null || persisted.isEmpty) return;
     if (SubtitleSource.isOff(persisted)) return;
     if (_isRemote) {
       // TODO-2837 远端副字幕：远端无本地视频文件，来源按远端编码解析——本地字幕
       // 文件路径直接读；`embedded:<n>` 向 host 重新抽取（与主字幕内嵌轨重放同端点）。
-      await _restoreRemoteSecondarySubtitle(controller, persisted);
+      await _restoreRemoteSecondarySubtitle(controller, persisted, generation);
       return;
     }
     final String? videoPath = _currentVideoPath;
@@ -2667,6 +2670,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _restoreRemoteSecondarySubtitle(
     VideoPlayerController controller,
     String persisted,
+    VideoEpisodeSession session,
   ) async {
     List<AudioCue> cues = const <AudioCue>[];
     if (persisted.startsWith(SubtitleSource.embeddedPrefix)) {
@@ -2729,6 +2733,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           client,
           info,
           sidecar,
+          session: session,
           index: _currentEpisode,
           streamEpisodeIndex: ep,
         );

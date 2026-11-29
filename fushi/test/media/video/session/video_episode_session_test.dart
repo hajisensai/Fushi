@@ -115,6 +115,30 @@ void main() {
     expect(follower.isCurrent, isFalse);
   });
 
+  test('任务票属于开工时的那一程：换集 / 同集换内容即全部作废（复审 H2）', () {
+    final VideoEpisodeSlot slot = VideoEpisodeSlot();
+    final VideoEpisodeTask danmaku = slot.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
+    );
+    final VideoEpisodeTask export = slot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
+    slot.open();
+    expect(danmaku.isCurrent, isFalse, reason: '上一集晚到的弹幕不落到新一集上');
+    expect(export.isCurrent, isFalse);
+    expect(
+      identical(slot.currentTask(VideoEpisodeTaskKind.clipExport), export),
+      isFalse,
+      reason: '新一程里 currentTask 不会跟着上一程的票',
+    );
+    final VideoEpisodeTask disc = slot.beginTask(
+      VideoEpisodeTaskKind.discBinding,
+    );
+    slot.renew();
+    expect(disc.isCurrent, isFalse);
+    expect(slot.beginTask(VideoEpisodeTaskKind.discBinding).isCurrent, isTrue);
+  });
+
   test('任务票：页面销毁后全部作废，之后发的票也不是当前', () {
     final VideoEpisodeSlot slot = VideoEpisodeSlot();
     final VideoEpisodeTask task = slot.beginTask(

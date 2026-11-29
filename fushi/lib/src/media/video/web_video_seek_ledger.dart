@@ -61,6 +61,14 @@ class WebVideoSeekLedger implements SeekEventSource {
     }
   }
 
+  /// 站点在没有 seek 的情况下把一帧显示了出来（缓冲结束、帧刚变得可截）：按
+  /// [SeekEventSource] 的约定发一项不带身份的落地（「新帧已在屏上」），不收场任何在途
+  /// 记录。
+  void framePresented() {
+    if (_events.isClosed) return;
+    _events.add(const SeekBackendEvent.landed());
+  }
+
   /// 在途 seek 所在的视频 / 文档 / 渲染进程没了：它不会再有回执。
   void abort() => _end(SeekOutcome.failed);
 

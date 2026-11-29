@@ -1,6 +1,7 @@
 // 暂停 OCR 覆盖层：识别完成标记到时淡出（反馈 YtbinN_pBG / -6dAnq8S6f）、
 // 无图形字幕的视频按 VideoPauseOcrScope 识别（反馈 i5A0mu1-AT / BUG-3314）、
 // 字框重叠时按几何裁决点中哪个字（BUG-5177，反馈 WgeFHwdQ65）。
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -60,8 +61,12 @@ class _Probe {
 
   int captures = 0;
 
+  /// 非 null 时第一次截帧等它完成再返回（模拟截帧在途）。
+  Future<void>? holdFirst;
+
   Future<OcrRgbaImage?> capture() async {
     captures++;
+    if (captures == 1 && holdFirst != null) await holdFirst;
     if (captures <= failFirst) return null;
     return OcrRgbaImage(rgba: Uint8List(4 * 4), width: 2, height: 2);
   }
@@ -269,6 +274,36 @@ void main() {
 
       await framePresented(tester, c);
       expect(probe.captures, 2);
+      expect(_hitBoxes, findsNWidgets(_frame.chars.length));
+      expect(errors, isEmpty);
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
+    });
+
+    testWidgets('截帧在途时新帧已显示、截帧返回空：立即重截，不等下一次事件（复审竞态）', (tester) async {
+      final VideoPlayerController c = _pausedController(graphic: false);
+      addTearDown(c.dispose);
+      final _Probe probe = _Probe(failFirst: 1);
+      final Completer<void> firstCapture = Completer<void>();
+      probe.holdFirst = firstCapture.future;
+      final List<Object> errors = <Object>[];
+      await tester.pumpWidget(
+        _overlay(
+          c,
+          probe,
+          scope: VideoPauseOcrScope.all,
+          onError: (Object e, _) => errors.add(e),
+        ),
+      );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      expect(probe.captures, 1, reason: '第一次截帧已发出、还没返回');
+      // 截帧在途时后端报「新帧已显示」（暂停态之后不会再有第二次）。
+      seekBackendOf(c).restartWithoutSeek(positionMs: 5000);
+      await tester.pump();
+      expect(probe.captures, 1, reason: '截帧还没返回，不重复发');
+      firstCapture.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(probe.captures, 2, reason: '返回空时那一帧已显示过：立即重截');
       expect(_hitBoxes, findsNWidgets(_frame.chars.length));
       expect(errors, isEmpty);
       await tester.pump(kGraphicSubtitleOcrStatusHintDuration);

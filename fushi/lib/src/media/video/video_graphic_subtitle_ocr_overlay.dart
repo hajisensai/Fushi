@@ -237,6 +237,13 @@ class _VideoGraphicSubtitleOcrOverlayState
   /// 后端已经回报过这一帧显示出来了、截帧仍然没图：真失败，记过一次就不再记。
   bool _captureFailureReported = false;
 
+  /// 截帧在途（发出到返回之间）。
+  bool _capturing = false;
+
+  /// 截帧在途期间后端报过「新帧已显示」。截帧返回空时这一帧可能在截帧发出之后才显示：
+  /// 那次事件已经过去，不能再等下一次（暂停态不会再有），要立即重截。
+  bool _framePresentedWhileCapturing = false;
+
   StreamSubscription<void>? _framePresentedSub;
 
   /// 当前帧的识别是不是手动豁免出来的（决定「没有字」与不可用提示照报）。
@@ -408,6 +415,8 @@ class _VideoGraphicSubtitleOcrOverlayState
     _generation++;
     _inFlight = false;
     _awaitingFrame = false;
+    _capturing = false;
+    _framePresentedWhileCapturing = false;
     _captureFailureReported = false;
     _setStatus(GraphicSubtitlePauseOcrStatus.idle);
     if (_frame != null && mounted) setState(() => _frame = null);
@@ -442,13 +451,23 @@ class _VideoGraphicSubtitleOcrOverlayState
     _settle = null;
     _inFlight = true;
     _awaitingFrame = false;
+    _capturing = true;
+    _framePresentedWhileCapturing = false;
     try {
-      final OcrRgbaImage? captured =
-          await (widget.captureFrame ??
-              widget.controller.captureFrameWithSubtitles)();
+      final OcrRgbaImage? captured;
+      try {
+        captured =
+            await (widget.captureFrame ??
+                widget.controller.captureFrameWithSubtitles)();
+      } finally {
+        if (!stale()) _capturing = false;
+      }
       if (stale()) return;
       if (captured == null) {
+        // 截帧在途时新帧已经显示：那次事件不会再来，立即按「显示之后」重截。
+        final bool presented = _framePresentedWhileCapturing;
         _awaitFrame(afterFramePresented: afterFramePresented);
+        if (presented) scheduleMicrotask(() => _onFramePresented(null));
         return;
       }
       _statusGraphic = graphic;
@@ -496,8 +515,10 @@ class _VideoGraphicSubtitleOcrOverlayState
     );
   }
 
-  /// 后端在新位置把帧显示出来了：在等它的那一帧现在可以截。
+  /// 后端在新位置把帧显示出来了：在等它的那一帧现在可以截；截帧还在途就记下来，返回空
+  /// 时立即重截（见 [_framePresentedWhileCapturing]）。
   void _onFramePresented(void _) {
+    if (_capturing) _framePresentedWhileCapturing = true;
     if (!_awaitingFrame || _key == null) return;
     unawaited(_recognize(afterFramePresented: true));
   }

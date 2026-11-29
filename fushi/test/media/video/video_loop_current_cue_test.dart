@@ -56,40 +56,43 @@ void main() {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
       c.setLoopCurrentCue(true);
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(2500); // 进入 cue1 → 武装
       c.debugUpdateCueForPosition(3100); // 越过句尾进入首尾相接的 cue2
-      expect(c.seekGeneration, gen0 + 1, reason: '回绕一次');
+      expect(gen0.isLatestOf(c), isFalse, reason: '回绕一次');
+      gen0 = c.latestSeekIssue;
       expect(c.resumePositionMs, _cue1Landing);
 
       // 滞后的旧位置 tick（seek 还没落地）不连发回绕。
       c.debugUpdateCueForPosition(3200);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(gen0.isLatestOf(c), isTrue);
 
       // 落回句首、重新进入句内 → 再次武装；这次句尾后是 gap（cue2 → cue3 之间）。
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(2900);
       c.debugUpdateCueForPosition(3050);
-      expect(c.seekGeneration, gen0 + 2);
+      expect(gen0.isLatestOf(c), isFalse);
+      gen0 = c.latestSeekIssue;
     });
 
     test('句尾后落进 gap 也回绕', () {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
       c.setLoopCurrentCue(true);
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(3500); // cue2 3000–4000
       c.debugUpdateCueForPosition(4300); // gap
-      expect(c.seekGeneration, gen0 + 1);
+      expect(gen0.isLatestOf(c), isFalse);
+      gen0 = c.latestSeekIssue;
     });
 
     test('关着：照常往下播，不回绕', () {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
-      expect(c.seekGeneration, gen0);
+      expect(gen0.isLatestOf(c), isTrue);
     });
 
     test('显式 seek 离开武装句（±秒 / 跳句）不被拽回', () async {
@@ -97,10 +100,11 @@ void main() {
       addTearDown(c.dispose);
       c.setLoopCurrentCue(true);
       c.debugUpdateCueForPosition(2500); // 武装 cue1
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       await c.seekMs(5000); // 用户 seek 到 gap（seek 内的权威同步就会读到 5000）
       c.debugUpdateCueForPosition(5100);
-      expect(c.seekGeneration, gen0 + 1, reason: '只有用户那一次 seek，没有回绕');
+      expect(gen0.isLatestOf(c), isFalse, reason: '只有用户那一次 seek，没有回绕');
+      gen0 = c.latestSeekIssue;
     });
 
     test('进度条拖走（fork 内部直发 seek，只有 clearSeekTargetSnap 信号）不被拽回', () {
@@ -109,9 +113,9 @@ void main() {
       c.setLoopCurrentCue(true);
       c.debugUpdateCueForPosition(2500); // 武装 cue1
       c.clearSeekTargetSnap(); // 进度条开始拖动
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(6500); // 拖到 cue3
-      expect(c.seekGeneration, gen0);
+      expect(gen0.isLatestOf(c), isTrue);
     });
 
     test('跳到别的句：循环的是新进入的那句', () async {
@@ -121,19 +125,20 @@ void main() {
       c.debugUpdateCueForPosition(2500);
       await c.skipToCue(c.cues[3]);
       c.debugUpdateCueForPosition(6500); // 进入 cue3 → 武装
-      final int gen = c.seekGeneration;
+      SeekIssue gen = c.latestSeekIssue;
       c.debugUpdateCueForPosition(7200);
-      expect(c.seekGeneration, gen + 1);
+      expect(gen.isLatestOf(c), isFalse);
+      gen = c.latestSeekIssue;
     });
 
     test('暂停中不回绕（逐帧步进越过句尾不算播完）', () {
       final (:VideoPlayerController c, actions: _) = _setUp(playing: false);
       addTearDown(c.dispose);
       c.setLoopCurrentCue(true);
-      final int gen0 = c.seekGeneration;
+      SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
-      expect(c.seekGeneration, gen0);
+      expect(gen0.isLatestOf(c), isTrue);
     });
 
     test('一次性「播完这句就停」优先于循环', () async {

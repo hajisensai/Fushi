@@ -714,7 +714,8 @@ extension _VideoWebSource on _VideoFushiPageState {
       return;
     }
     final VideoBookRow bound = row;
-    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务作废。
+    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
+    // 作废。
     _episodeSlot.open();
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;

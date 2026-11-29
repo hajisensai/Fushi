@@ -142,6 +142,8 @@ class WebVideoPlatformPlayer extends PlatformPlayer
       _pendingPlaying = null;
     }
     _lastVideoKey = s.videoKey;
+    final bool wasBuffering = state.buffering;
+    final bool couldCapture = _frameCaptureSupported;
     if (state.buffering != buffering) {
       // 缓冲进出都从此刻显示的位置重新起算：进缓冲冻结在这里，出缓冲从这里接着走，
       // 不把缓冲期间的墙钟补进进度（seek 在途时上报不回灌，这是唯一的位置来源）。
@@ -156,6 +158,14 @@ class WebVideoPlatformPlayer extends PlatformPlayer
         s.hasVideo && webVideoFrameCaptureSupported(s.href);
     _frameCaptureSupported =
         _pageFrameCaptureSupported || (s.hasVideo && surfaceCapture != null);
+    // 站点刚把一帧显示出来（缓冲结束 = 有可解码的当前帧），或这一帧刚变得能截：等
+    // 「新帧已显示」的消费者（暂停态截帧 OCR 截帧落空后）现在可以再截。按页面上报的
+    // 事实发，不按时间去试；不属于任何 seek，收不了在途记录。
+    if (s.hasVideo &&
+        ((wasBuffering && !buffering) ||
+            (!couldCapture && _frameCaptureSupported))) {
+      _seekLedger.framePresented();
+    }
     final Duration reported = Duration(milliseconds: s.positionMs ?? 0);
     final Duration duration = Duration(milliseconds: s.durationMs ?? 0);
     if (!_seekLedger.inFlight) {

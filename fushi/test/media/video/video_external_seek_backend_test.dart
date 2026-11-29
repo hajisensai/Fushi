@@ -59,7 +59,7 @@ void main() {
       // 页面的 _seekMs：先在控制器登记（跳句），再带序号发给站点。
       await c.skipToCue(cues[3]);
       final int id = ledger.begin(cues[3].startMs);
-      expect(c.debugSeekInFlight!.kind, SeekKind.cue);
+      expect(c.seekRequestInFlight!.kind, SeekKind.cue);
       // 站点还没跳过去，轮询报的仍是旧位置：高亮不回到旧句。
       _play(c, 700);
       _play(c, 950);

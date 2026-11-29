@@ -15,8 +15,10 @@
 /// - 一集之内「只认最后一次」的异步任务（载弹幕、探测 HLS 档、选字幕……）同样不各配
 ///   一个整数计数器：每类任务在 [VideoEpisodeTaskKind] 里登记一项，开工拿一张
 ///   [VideoEpisodeTask]（[VideoEpisodeSlot.beginTask]），await 之后问它自己还是不是
-///   最后一次（[VideoEpisodeTask.isCurrent]）。新增一类这样的任务：加一个枚举项，不要
-///   在页面 State 上再立 `int _xxxSeq`。
+///   最后一次（[VideoEpisodeTask.isCurrent]）。任务票属于开工时的那一程：换集 / 重新
+///   起播（[VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew]）即全部作废，上一集晚到的
+///   任务不会落到新一集上。新增一类这样的任务：加一个枚举项，不要在页面 State 上再立
+///   `int _xxxSeq`。
 ///
 /// 守卫：`test/media/video/session/video_episode_session_guard_test.dart`。
 library;
@@ -58,6 +60,10 @@ final class VideoEpisodeSession {
 
   /// 这一程的本集状态。
   final VideoEpisodeState state;
+
+  /// 这一程里各类任务最后一次开工的那张票（[VideoEpisodeSlot.beginTask]）。
+  final Map<VideoEpisodeTaskKind, VideoEpisodeTask> _tasks =
+      <VideoEpisodeTaskKind, VideoEpisodeTask>{};
 
   /// 这一程仍是页面当前的一程（没被换集 / 重新起播取代，页面也没销毁）。
   bool get isCurrent => identical(_slot._current, this);
@@ -109,18 +115,19 @@ enum VideoEpisodeTaskKind {
 }
 
 /// 某一类任务的一次开工。由 [VideoEpisodeSlot.beginTask] / [VideoEpisodeSlot.currentTask]
-/// 发，不能自己构造；没有可以拿去和别的计数器比较的整数。
+/// 发，不能自己构造；没有可以拿去和别的计数器比较的整数。属于开工时的那一程。
 final class VideoEpisodeTask {
-  VideoEpisodeTask._(this._slot, this.kind);
+  VideoEpisodeTask._(this._session, this.kind);
 
-  final VideoEpisodeSlot _slot;
+  final VideoEpisodeSession _session;
 
   /// 这张任务票属于哪一类任务。
   final VideoEpisodeTaskKind kind;
 
-  /// 这一次仍是该类任务的最后一次开工（没被同类的下一次开工 / [VideoEpisodeSlot.cancelTask]
-  /// 取代，页面也没销毁）。
-  bool get isCurrent => identical(_slot._tasks[kind], this);
+  /// 这一次仍是该类任务的最后一次开工：所在那一程仍是当前（没换集 / 重新起播，页面也
+  /// 没销毁），且没被同类的下一次开工 / [VideoEpisodeSlot.cancelTask] 取代。
+  bool get isCurrent =>
+      _session.isCurrent && identical(_session._tasks[kind], this);
 }
 
 /// 页面的「当前一程起播」槽位。
@@ -130,41 +137,39 @@ class VideoEpisodeSlot {
   }
 
   VideoEpisodeSession? _current;
-  bool _closed = false;
-  final Map<VideoEpisodeTaskKind, VideoEpisodeTask> _tasks =
-      <VideoEpisodeTaskKind, VideoEpisodeTask>{};
 
-  /// [kind] 这类任务新开工一次：先前那一次（若有）就此作废。
+  /// [kind] 这类任务在当前一程里新开工一次：先前那一次（若有）就此作废。页面已销毁时
+  /// 发的票 [VideoEpisodeTask.isCurrent] 恒 false。
   VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) {
-    final VideoEpisodeTask task = VideoEpisodeTask._(this, kind);
-    if (!_closed) _tasks[kind] = task;
+    final VideoEpisodeSession session = current;
+    final VideoEpisodeTask task = VideoEpisodeTask._(session, kind);
+    session._tasks[kind] = task;
     return task;
   }
 
-  /// [kind] 这类任务当前有效的那一次（跟着已经开工的那一次往下做，不另开一次）；
-  /// 还没开过工就发一张，之后的 [beginTask] / [cancelTask] 同样能作废它。
+  /// [kind] 这类任务在当前一程里有效的那一次（跟着已经开工的那一次往下做，不另开一次）；
+  /// 还没开过工就发一张，之后的 [beginTask] / [cancelTask] / 换集同样能作废它。
   VideoEpisodeTask currentTask(VideoEpisodeTaskKind kind) =>
-      _tasks[kind] ?? beginTask(kind);
+      _current?._tasks[kind] ?? beginTask(kind);
 
   /// 作废 [kind] 这类任务在途的那一次，不开新的。
-  void cancelTask(VideoEpisodeTaskKind kind) => _tasks.remove(kind);
+  void cancelTask(VideoEpisodeTaskKind kind) => _current?._tasks.remove(kind);
 
   /// 当前一程。页面销毁（[close]）后返回的会话 [VideoEpisodeSession.isCurrent] 恒 false。
   VideoEpisodeSession get current =>
       _current ?? VideoEpisodeSession._(this, VideoEpisodeState());
 
-  /// 换集 / 重新起播：旧一程作废，本集状态换成全新的。
+  /// 换集 / 重新起播：旧一程作废（连同它的各类在途任务），本集状态换成全新的。
   VideoEpisodeSession open() =>
       _current = VideoEpisodeSession._(this, VideoEpisodeState());
 
-  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务作废，本集状态留着。
+  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票）作废，本集状态
+  /// 留着。
   VideoEpisodeSession renew() =>
       _current = VideoEpisodeSession._(this, current.state);
 
   /// 页面销毁：没有哪一程还是当前的，各类在途任务也全部作废。
   void close() {
     _current = null;
-    _closed = true;
-    _tasks.clear();
   }
 }

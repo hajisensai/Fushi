@@ -275,8 +275,8 @@ extension _VideoQuality on _VideoFushiPageState {
     // audio-only 流（切档只换画面清晰度）。字幕经现有 cue + 当前 source 保留。
     await _separatedAudio.runLoad<void>(
       () => _applyLoad(
-        // 同一集内换一条流：仍是当前这一程。
-        session: _episodeSlot.current,
+        // 同一集内换一条流：仍是用户切档那一刻的这一程（上面已确认它还是当前）。
+        session: seq,
         videoPath: null,
         mediaUri: videoUrl,
         cues: cues,
@@ -317,6 +317,8 @@ extension _VideoQuality on _VideoFushiPageState {
   Future<void> _recoverFromExternalAudioFailure() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
+    // 回退重载属于发现音轨失败这一刻的这一程；期间换了集，recover 自己会作废。
+    final VideoEpisodeSession session = _episodeSlot.current;
     await _separatedAudio.recover(
       externalAudioFailed: () => controller.externalAudioTrackFailed,
       fallbackUrl: _separatedAudioFallbackUrl,
@@ -335,8 +337,8 @@ extension _VideoQuality on _VideoFushiPageState {
         final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
-          // 同一集内换一条流：仍是当前这一程。
-          session: _episodeSlot.current,
+          // 同一集内换一条流：仍是发现失败时的那一程。
+          session: session,
           videoPath: null,
           mediaUri: fallback,
           cues: cues,
@@ -379,7 +381,14 @@ extension _VideoQuality on _VideoFushiPageState {
     // 按 host 链路重算（换 peer / 从公网回到局域网都要重新起步），不是无脑 ??=。
     client.ensureAdaptiveQualityStart();
     _adaptiveQuality.reset();
-    _adaptiveSeenSeekGeneration = _controller?.seekGeneration ?? 0;
+    // 起播之前就在途的 seek（恢复进度）不算这条流上用户的 seek；之后每次 seek 都按身份
+    // 记一次代价：采样时在途的（[_tickAdaptiveQuality]），以及两拍之间发出又收场的
+    // （收场事件，每次 seek 恰好一项）。
+    final VideoPlayerController? controller = _controller;
+    _adaptiveNotedSeek = controller?.seekRequestInFlight;
+    _adaptiveSeekSettledSub = controller?.seekSettled.listen(
+      (SeekSettlement s) => _noteAdaptiveSeek(s.request),
+    );
     _adaptiveQualityTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _tickAdaptiveQuality(),
@@ -389,6 +398,16 @@ extension _VideoQuality on _VideoFushiPageState {
   void _stopAdaptiveQuality() {
     _adaptiveQualityTimer?.cancel();
     _adaptiveQualityTimer = null;
+    unawaited(_adaptiveSeekSettledSub?.cancel());
+    _adaptiveSeekSettledSub = null;
+    _adaptiveNotedSeek = null;
+  }
+
+  /// 这次 seek 还没记过代价就记一次（同一次 seek 在途时被采到、收场时又报一次，只记一次）。
+  void _noteAdaptiveSeek(SeekRequest request) {
+    if (identical(request, _adaptiveNotedSeek)) return;
+    _adaptiveNotedSeek = request;
+    _adaptiveQuality.noteSeek();
   }
 
   /// 一拍采样：把播放器的缓冲状态喂给决策器，它说换就换。
@@ -405,13 +424,11 @@ extension _VideoQuality on _VideoFushiPageState {
       _stopAdaptiveQuality();
       return;
     }
-    // seek 引起的缓冲不是网况（BUG-2731）。放在「暂停不评估」之前：暂停时 seek、
-    // 按播放后才缓冲，也要算到这次 seek 头上。
-    final int seekGeneration = controller.seekGeneration;
-    if (seekGeneration != _adaptiveSeenSeekGeneration) {
-      _adaptiveSeenSeekGeneration = seekGeneration;
-      _adaptiveQuality.noteSeek();
-    }
+    // seek 在途期间的缓冲不是网况（BUG-2731）；在途与否由后端的 seek 落地事件说了算
+    // （[VideoPlayerController.seekRequestInFlight]）。放在「暂停不评估」之前：暂停时
+    // 发出的 seek 也要记在窗口里。
+    final SeekRequest? seekInFlight = controller.seekRequestInFlight;
+    if (seekInFlight != null) _noteAdaptiveSeek(seekInFlight);
     // 暂停时不评估：暂停时缓冲深度与卡顿都不反映「播放时跟不跟得上」；跨暂停的
     // 两拍不构成相邻读数（BUG-4459 T4 的深度走向判据）。
     if (!controller.isPlaying) {
@@ -429,6 +446,7 @@ extension _VideoQuality on _VideoFushiPageState {
         durationMs: controller.durationMs,
         cacheSeconds: cacheSeconds,
       ),
+      seekInFlight: seekInFlight != null,
     );
     if (decision == null) return;
     unawaited(_applyAdaptiveQuality(client, decision));
@@ -630,8 +648,8 @@ extension _VideoQuality on _VideoFushiPageState {
     // 都清空上一片的外挂轨，不带就是切档后无声 / 配音从音轨菜单消失。
     await _separatedAudio.runLoad<void>(
       () => _applyLoad(
-        // 同一集内换一条流：仍是当前这一程。
-        session: _episodeSlot.current,
+        // 同一集内换一条流：仍是用户切档那一刻的这一程。
+        session: seq,
         videoPath: null,
         mediaUri: target,
         cues: cues,

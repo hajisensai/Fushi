@@ -49,10 +49,10 @@ FakeSeekBackend seekBackendOf(VideoPlayerController c) => _backends[c]!;
 
 /// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。
 void landSeek(VideoPlayerController c, {int? positionMs}) {
-  final SeekRequest request = c.debugSeekInFlight!;
+  final SeekRequest request = c.seekRequestInFlight!;
   seekBackendOf(c).land(request, positionMs: positionMs ?? request.targetMs);
 }
 
 /// 扮演播放后端：在途的那次 seek 没发生（命令被拒 / 媒体被换掉）。
 void failSeek(VideoPlayerController c) =>
-    seekBackendOf(c).fail(c.debugSeekInFlight!);
+    seekBackendOf(c).fail(c.seekRequestInFlight!);

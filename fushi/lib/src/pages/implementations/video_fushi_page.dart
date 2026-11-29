@@ -4018,9 +4018,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       AdaptiveQualityController();
   Timer? _adaptiveQualityTimer;
 
-  /// 上一拍看到的 [VideoPlayerController.seekGeneration]；变了 = 这期间用户 seek 过，
-  /// 随后的缓冲按 seek 代价处理，不算网况（BUG-2731）。
-  int _adaptiveSeenSeekGeneration = 0;
+  /// 已为它记过 seek 代价的那次 seek（[_noteAdaptiveSeek]，按身份去重）。
+  SeekRequest? _adaptiveNotedSeek;
+
+  /// 自适应期间订阅的 seek 收场（两拍之间发出又收场的 seek 也要记）。
+  StreamSubscription<SeekSettlement>? _adaptiveSeekSettledSub;
 
   /// 自适应正在换档（重取流是异步的，期间不再喂采样，免得一次卡顿被连算两次）。
   bool _adaptiveQualitySwitching = false;
@@ -4996,10 +4998,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// + 原因，并撤掉首开时登记、还没交给 [_controller] 的在途控制器（否则它一直活到退页）。
   Future<void> _init() async {
     // 本页的一程起播从这里开始（首开与失败后的重试都经这里）：上一程还在途的任务
-    // 全部作废，本集状态换新。远端起播在 [_loadRemoteEpisode] 里每集再开一程。
-    _episodeSlot.open();
+    // 全部作废，本集状态换新。这一程沿调用链一路传到 [_applyLoad]，中途每个 await 之后
+    // 问它自己还是不是当前（重试 / 重新关联文件晚到的上一次起播不会冒充新一程）。远端
+    // 起播在 [_loadRemoteEpisode] 里每集再开一程。
+    final VideoEpisodeSession session = _episodeSlot.open();
     try {
-      await _initVideo();
+      await _initVideo(session);
     } catch (error, stack) {
       debugPrint('[VideoFushiPage] init failed: $error\n$stack');
       ErrorLogService.instance.log('VideoFushi.init', error, stack);
@@ -5028,17 +5032,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  Future<void> _initVideo() async {
+  Future<void> _initVideo(VideoEpisodeSession session) async {
     // TODO-1063: 视频毕业为常驻媒体类型后，配置方案的「媒体类型绑定」也支持
     // 绑定 profile 到 'video'。打开视频即解析并应用绑定的 profile（与阅读器
     // /有声书同构），使看视频时的查词浮层 / 制卡按绑定 profile 生效。与视频
     // 加载并行、失败非致命（unawaited + 内部 try/catch）。
     unawaited(_resolveAndApplyVideoProfile());
     if (widget.remoteDisc != null) {
-      await _initRemoteDisc();
+      await _initRemoteDisc(session);
       return;
     }
     if (_isRemote) {
+      if (!session.isCurrent) return;
       await _initRemote();
       return;
     }
@@ -5046,6 +5051,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoBookRow? row = site != null
         ? webVideoSiteRow(site)
         : await widget.repo.getByBookUid(_activeBookUid);
+    if (!session.isCurrent) return;
     if (row == null) {
       if (mounted) {
         setState(() {
@@ -5116,6 +5122,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           }
           return;
         }
+        if (!session.isCurrent) return;
         await _initRemote();
         return;
       }
@@ -5161,6 +5168,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           }
           return;
         }
+        if (!session.isCurrent) return;
         await _initRemote();
         return;
       }
@@ -5168,12 +5176,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 列出整份列表，每集一本书、换集换页（拍板台 zGXhhMAglH）。网页档 / 内置网页播放器 /
       // 内核播放三条路都用这同一份列表，所以在分流之前建。
       await _loadStreamBookEpisodes();
-      if (!mounted) return;
+      if (!mounted || !session.isCurrent) return;
       // 网页视频站（Netflix / YouTube 页 / TVer……）在 Windows 上由站点自己的播放器播：
       // 引擎能做底层合成时**就在本页**播（站点画面垫在原生控件下面，控件 / 字幕 / 查词
       // 与本地视频同一套），否则交给内置网页播放器页。在这里分流而非各 push 点：书架 /
       // 首页 / 合集 / 作品页 / app 外打开 8 处入口全部自动覆盖。见 web_source.part.dart。
       if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath)) {
+        if (!session.isCurrent) return;
         await _openWebSource(row);
         return;
       }
@@ -5258,6 +5267,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
         return;
       }
+      if (!session.isCurrent) return;
       await _initRemote();
       return;
     }
@@ -5296,6 +5306,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 不再在首帧前逐集各查两次。
       final CollectionPlaybackSnapshot snapshot = await widget.repo
           .collectionPlaybackSnapshot(collectionId);
+      if (!session.isCurrent) return;
       final MediaCollectionRow? col = snapshot.collection;
       // 同系列音轨/调轴记忆（schema v52）：系列（合集）级偏好优先，回退本集 per-book
       // 值（兼容统一合集迁移前已存的各集值，Never break userspace）。合集内任一集
@@ -5340,14 +5351,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final _DiscMenuRuntimeCheck? runtime = await _ensureDiscMenuRuntime(
         row.videoPath,
       );
-      if (runtime == null || !mounted) return;
+      if (runtime == null || !mounted || !session.isCurrent) return;
       _currentSubtitleSource = null;
       _currentSecondarySubtitleSource = null;
       _currentAudioTrackId = null;
       _delayMs = 0;
       _secondaryDelayMs = null;
       await _applyLoad(
-        session: _episodeSlot.current,
+        session: session,
         videoPath: row.videoPath,
         cues: const <AudioCue>[],
         title: row.title,
@@ -5357,12 +5368,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
       return;
     }
-    await _loadSingle(row);
+    await _loadSingle(row, session);
   }
 
   /// 流式原盘会话：没有本机库行，用一条只作身份的伪行走原盘会话的同一条加载路径
   /// （BD-J 运行时检查、开盘、会话外壳），设备串交给 libmpv。
-  Future<void> _initRemoteDisc() async {
+  Future<void> _initRemoteDisc(VideoEpisodeSession session) async {
     final RemoteDiscMenuSource source = widget.remoteDisc!;
     _bookRow = VideoBookRow(
       bookUid: widget.bookUid,
@@ -5379,7 +5390,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         info = await source.readMenuInfo();
       } catch (error, stack) {
         ErrorLogService.instance.log('VideoDiscMenu.remoteIndex', error, stack);
-        if (mounted) {
+        if (mounted && session.isCurrent) {
           setState(() {
             _failed = true;
             _failReason = t.video_disc_navigation_failed;
@@ -5393,14 +5404,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (runtime == null) return;
       verifiedJavaHome = runtime.javaHome;
     }
-    if (!mounted) return;
+    if (!mounted || !session.isCurrent) return;
     _currentSubtitleSource = null;
     _currentSecondarySubtitleSource = null;
     _currentAudioTrackId = null;
     _delayMs = 0;
     _secondaryDelayMs = null;
     await _applyLoad(
-      session: _episodeSlot.current,
+      session: session,
       videoPath: null,
       mediaUri: source.nativeDevice,
       cues: const <AudioCue>[],
@@ -5725,6 +5736,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 client,
                 info,
                 sidecar,
+                session: seq,
                 index: index,
                 streamEpisodeIndex: streamEpisodeIndex,
               );
@@ -6588,14 +6600,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// DB 有 cue 缓存时直接用 / 重解析）> 本行没有选择时沿用同合集兄弟集最近一次的选择
   /// （[_siblingSubtitleChoice]，按描述匹配到本集，BUG-5464）> sidecar 探测 > 字幕文件夹
   /// > 内封轨自动加载。
-  Future<void> _loadSingle(VideoBookRow row) async {
+  /// 本地单视频起播。[session] 是起播入口（[_init] / [_relinkMissingResource]）开的那一
+  /// 程：每个 await 之后问它还是不是当前，作废了就停，绝不读「当前一程」顶替。
+  Future<void> _loadSingle(
+    VideoBookRow row,
+    VideoEpisodeSession session,
+  ) async {
     // iOS：下面先要读同目录字幕 / 封面等原文件，访问窗口得在第一次读盘前就位
     // （BUG-3697；控制器 load 里还有一道，覆盖不经这里的打开路径）。
     await SourceFolderAccess.instance.ensureForPath(row.videoPath);
+    if (!session.isCurrent) return;
     _loadAlignmentHint = null;
     // 这一集自动挑字幕（同目录外挂 / 字幕文件夹 / 内封轨）的目标语言：读库解析一次，
     // 下面三条兜底与字幕菜单排序共用。
-    _resolvedSubtitleLanguageTag =
+    final String languageTag =
         (await resolveVideoSubtitleLanguageTarget(
           appModel.database,
           row,
@@ -6604,6 +6622,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           preferredCollectionId: widget.playlistCollectionId,
         ))?.tag ??
         '';
+    if (!session.isCurrent) return;
+    _resolvedSubtitleLanguageTag = languageTag;
     final bool subtitleExplicitlyOff = SubtitleSource.isOff(row.subtitleSource);
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
@@ -6616,6 +6636,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         : null;
     final ({String videoPath, String? subtitleSource}) paths =
         await _relocateSingleMediaPaths(row);
+    if (!session.isCurrent) return;
     // video-20：DB 缓存 cue（整表读）改惰性——字幕显式关闭时读了就丢、外挂档重解析
     // 成功时被覆盖，只在真要用它（回退 / 内嵌轨判定 / 兜底链入口）时才读。
     List<AudioCue> cues = const <AudioCue>[];
@@ -6664,6 +6685,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _activeBookUid,
         primeAlignment: true,
       );
+      if (!session.isCurrent) return;
       cues = reparsed.isNotEmpty
           ? reparsed
           : await widget.repo.loadCues(_activeBookUid);
@@ -6775,8 +6797,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         externalSub = null;
       }
     }
+    if (!session.isCurrent) return;
     await _applyLoad(
-      session: _episodeSlot.current,
+      session: session,
       videoPath: paths.videoPath,
       cues: cues,
       title: row.title,
@@ -7549,7 +7572,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (widget.initialRemoteFavorite != null &&
         !_initialRemoteFavoriteApplied) {
       _initialRemoteFavoriteApplied = true;
-      await _restoreSecondarySubtitle(controller);
+      await _restoreSecondarySubtitle(controller, session);
       if (mounted) {
         try {
           await _openRemoteVideoFavorite(widget.initialRemoteFavorite!);
@@ -7573,7 +7596,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
       }
     } else {
-      unawaited(_restoreOrDefaultSecondarySubtitle(controller));
+      unawaited(_restoreOrDefaultSecondarySubtitle(controller, session));
     }
   }
 
@@ -7582,13 +7605,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （反馈 Fz9HXThdSW）。
   Future<void> _restoreOrDefaultSecondarySubtitle(
     VideoPlayerController controller,
+    VideoEpisodeSession session,
   ) async {
-    await _restoreSecondarySubtitle(controller);
+    await _restoreSecondarySubtitle(controller, session);
+    if (!session.isCurrent) return;
     final String? primary = _currentSubtitleSource;
     if (primary == null || primary.isEmpty || SubtitleSource.isOff(primary)) {
       return;
     }
-    await _applyDefaultSecondarySubtitle(controller, primarySource: primary);
+    await _applyDefaultSecondarySubtitle(
+      controller,
+      session: session,
+      primarySource: primary,
+    );
   }
 
   /// 副字幕默认语言（反馈 Fz9HXThdSW，参考 PotPlayer「次字幕语言」）：这集没记住过副字幕
@@ -7597,6 +7626,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 下次打开就按新偏好挑；用户在菜单里显式选择才记住。
   Future<void> _applyDefaultSecondarySubtitle(
     VideoPlayerController controller, {
+    required VideoEpisodeSession session,
     required String primarySource,
     List<SubtitleSource>? sources,
   }) async {
@@ -7609,10 +7639,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return;
     final String bookUid = _activeBookUid;
-    final VideoEpisodeSession generation = _episodeSlot.current;
     bool current() =>
         mounted &&
-        generation.isCurrent &&
+        session.isCurrent &&
         bookUid == _activeBookUid &&
         identical(_controller, controller) &&
         _currentSecondarySubtitleSource == null;
@@ -7953,9 +7982,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _failTorrentVideo = null;
     });
     _showOsd(t.video_resource_relink_success, severity: ToastSeverity.success);
-    // 换了一份文件重新起播：新一程。
-    _episodeSlot.open();
-    await _loadSingle(updated);
+    // 换了一份文件重新起播：新一程，沿 [_loadSingle] 传到 [_applyLoad]。
+    final VideoEpisodeSession session = _episodeSlot.open();
+    await _loadSingle(updated, session);
   }
 
   /// 缺失态删除：二次确认后复用 repository 的完整删除 operation，DB 行、app-owned
@@ -8018,9 +8047,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         setState(() => _currentSubtitleSource = source.toPersistedValue());
         final VideoPlayerController? controller = _controller;
         if (controller != null) {
+          // 控制器自动挑轨的回调（同步）：默认副字幕属于此刻这一程。
+          final VideoEpisodeSession session = _episodeSlot.current;
           unawaited(
             _applyDefaultSecondarySubtitle(
               controller,
+              session: session,
               primarySource: source.toPersistedValue(),
             ),
           );
@@ -8192,15 +8224,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     RemoteVideoClient client,
     RemoteVideoInfo info,
     RemoteVideoSidecarSubtitle sidecar, {
+    required VideoEpisodeSession session,
     required int index,
     required int streamEpisodeIndex,
   }) async {
     if (client is! RemoteVideoSidecarSubtitleFetch) {
       throw StateError('remote client cannot fetch host sidecar subtitles');
     }
-    final VideoEpisodeSession seq = _episodeSlot.current;
     final String? cached =
-        _episode.remoteSidecarSubtitlePaths[sidecar.fileName];
+        session.state.remoteSidecarSubtitlePaths[sidecar.fileName];
     if (cached != null && await File(cached).exists()) return File(cached);
     final Directory temp = await getTemporaryDirectory();
     final File subtitle = File(
@@ -8219,10 +8251,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           fileName: sidecar.fileName,
           episodeIndex: streamEpisodeIndex,
         );
-    // 换集后才回来的下载不登记进新一集的缓存。
-    if (seq.isCurrent) {
-      _episode.remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
-    }
+    // 登记在发起下载的那一程上：换集后才回来的下载随旧一程的状态一起丢掉，不进新一集
+    // 的缓存。
+    session.state.remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
     return subtitle;
   }
 
@@ -14002,9 +14033,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 见 `subtitle.part.dart` 的 [_EmbeddedTextFullLoad]。
   _EmbeddedTextFullLoad? _primaryEmbeddedFullLoad;
   _EmbeddedTextFullLoad? _secondaryEmbeddedFullLoad;
-
-  /// 主 / 副字幕「选择」的世代：每次用户选源（含关闭）+1。慢的内封抽取结束时世代变了
-  /// = 期间用户已经另选，结果作废、不覆盖新选择。
 
   /// 正在把图形字幕轨整轨 OCR 成文字字幕（一次只跑一轨）。
   bool _graphicSubtitleOcrRunning = false;

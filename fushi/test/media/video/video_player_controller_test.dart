@@ -2376,9 +2376,10 @@ void main() {
       c.debugSetPositionForTesting(718760);
       expect(c.resumePositionMs, 718760);
 
-      final int generation = c.seekGeneration;
+      SeekIssue generation = c.latestSeekIssue;
       c.notifyExternalSeek(705000);
-      expect(c.seekGeneration, generation + 1);
+      expect(generation.isLatestOf(c), isFalse);
+      generation = c.latestSeekIssue;
       // 40 拍 = 5 秒，远超字幕在途保护的 2 秒宽限。
       for (var i = 0; i < 40; i++) {
         c.debugUpdateCueForPosition(718760);
@@ -2395,9 +2396,10 @@ void main() {
       final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(10000);
-      final int generation = c.seekGeneration;
+      SeekIssue generation = c.latestSeekIssue;
       await c.seekMs(40000);
-      expect(c.seekGeneration, generation + 1);
+      expect(generation.isLatestOf(c), isFalse);
+      generation = c.latestSeekIssue;
       c.debugUpdateCueForPosition(10000);
       expect(c.resumePositionMs, 40000);
     });
@@ -2460,9 +2462,9 @@ void main() {
       final c = trackedVideoController();
       addTearDown(c.dispose);
       c.notifyExternalSeek(600000);
-      final SeekRequest first = c.debugSeekInFlight!;
+      final SeekRequest first = c.seekRequestInFlight!;
       c.notifyExternalSeek(700000);
-      final SeekRequest second = c.debugSeekInFlight!;
+      final SeekRequest second = c.seekRequestInFlight!;
       // 第一次 seek 的收场事件迟到：不是在途的那条请求，忽略。
       seekBackendOf(c).land(first, positionMs: 600000);
       expect(c.resumePositionMs, 700000);
@@ -2502,7 +2504,7 @@ void main() {
       c.debugSetPositionForTesting(10000);
       await c.seekMs(40000);
       expect(c.resumePositionMs, 40000);
-      expect(c.debugSeekInFlight!.kind, SeekKind.plain);
+      expect(c.seekRequestInFlight!.kind, SeekKind.plain);
       landSeek(c);
       expect(c.resumePositionMs, 10000, reason: '测试位置没动；落地后读真实位置');
     });

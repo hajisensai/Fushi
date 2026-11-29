@@ -188,12 +188,12 @@ void main() {
       addTearDown(c.dispose);
       c.setAutoPauseAtCueEnd(true);
       c.setLoopCurrentCue(true);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
       await _flush();
       expect(actions, isNot(contains('pause')));
-      expect(c.seekGeneration, gen0 + 1, reason: '回绕');
+      expect(before.isLatestOf(c), isFalse, reason: '回绕');
     });
 
     test('开关只在翻转时通知', () {
@@ -216,24 +216,26 @@ void main() {
       expect(c.loopCurrentCue, isTrue);
       expect(c.loopRepeatsRemaining, 2);
       expect(c.loopRepeatTimes, 2);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
 
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100); // 第 1 次回绕
-      expect(c.seekGeneration, gen0 + 1);
+      expect(before.isLatestOf(c), isFalse);
+      final SeekIssue first = c.latestSeekIssue;
       expect(c.loopRepeatsRemaining, 1);
       expect(c.loopRepeatTimes, 2, reason: 'N 不随回绕变');
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 第 2 次（最后一次）回绕
-      expect(c.seekGeneration, gen0 + 2);
+      expect(first.isLatestOf(c), isFalse);
+      final SeekIssue second = c.latestSeekIssue;
       expect(c.loopCurrentCue, isFalse);
       expect(c.loopRepeatsRemaining, isNull);
       expect(c.loopRepeatTimes, isNull);
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 最后一遍播完：不再回绕
-      expect(c.seekGeneration, gen0 + 2);
+      expect(second.isLatestOf(c), isTrue);
     });
 
     test('最后一遍播完时自动暂停接手', () async {
@@ -271,11 +273,12 @@ void main() {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
       c.startCueLoop();
-      final int gen0 = c.seekGeneration;
+      SeekIssue previous = c.latestSeekIssue;
       for (int i = 1; i <= 4; i++) {
         c.debugUpdateCueForPosition(2500);
         c.debugUpdateCueForPosition(3100);
-        expect(c.seekGeneration, gen0 + i);
+        expect(previous.isLatestOf(c), isFalse, reason: '第 $i 次回绕');
+        previous = c.latestSeekIssue;
       }
       expect(c.loopCurrentCue, isTrue);
     });
@@ -358,23 +361,24 @@ void main() {
       c.setAbLoopB();
       c.debugSetPositionForTesting(null);
 
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
       c.debugUpdateCueForPosition(3900);
       c.debugUpdateCueForPosition(4100);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(before.isLatestOf(c), isFalse);
+      final SeekIssue wrap = c.latestSeekIssue;
       expect(c.resumePositionMs, 1000);
       await _flush();
 
       // seek 在途的滞后 tick 不连发回绕。
       c.debugUpdateCueForPosition(4200);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(wrap.isLatestOf(c), isTrue);
 
       // 落到 A、进入区间重新武装；暂停中越过 B 不回绕。
       c.debugUpdateCueForPosition(1000);
       c.debugUpdateCueForPosition(2000);
       playing = false;
       c.debugUpdateCueForPosition(4100);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(wrap.isLatestOf(c), isTrue);
     });
 
     test('显式 seek 到 B 之后不被拽回，回到区间内重新生效', () async {
@@ -392,16 +396,16 @@ void main() {
 
       c.debugUpdateCueForPosition(2000); // 武装
       await c.seekMs(8000);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue userSeek = c.latestSeekIssue;
       c.debugUpdateCueForPosition(8000);
       c.debugUpdateCueForPosition(8200);
-      expect(c.seekGeneration, gen0, reason: '用户 seek 走了，不回绕');
+      expect(userSeek.isLatestOf(c), isTrue, reason: '用户 seek 走了，不回绕');
 
       // 进度条拖动（只有 clearSeekTargetSnap 信号）同样撤武装。
       c.debugUpdateCueForPosition(2000);
       c.clearSeekTargetSnap();
       c.debugUpdateCueForPosition(5000);
-      expect(c.seekGeneration, gen0);
+      expect(userSeek.isLatestOf(c), isTrue);
     });
 
     test('只有 A 时不循环；setAbLoopB 没有 A 时拒绝；clearAbLoop 无端点返回 false', () {
@@ -416,10 +420,10 @@ void main() {
       expect(c.clearAbLoop(), isFalse);
       c.setAbLoopA();
       c.debugSetPositionForTesting(null);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(3500);
       c.debugUpdateCueForPosition(9000);
-      expect(c.seekGeneration, gen0);
+      expect(gen0.isLatestOf(c), isTrue);
       expect(c.clearAbLoop(), isTrue);
     });
   });
