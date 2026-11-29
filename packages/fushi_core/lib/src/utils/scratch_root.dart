@@ -76,9 +76,22 @@ String? fushiTestRootPath({
   return Directory(raw).absolute.path;
 }
 
-/// 单元测试用：把专属临时根换成 [debugScratchRootOverride]（只在设它的那个 isolate
-/// 生效）。生产代码不设。
-Directory? debugScratchRootOverride;
+/// 单元测试用：把专属临时根换成这个目录（只在设它的那个 isolate 生效）。生产代码不设。
+///
+/// 换根（含设回 null）时，这个 isolate 挂在旧根上的持有锁随之放掉、文件删掉：它属于
+/// 一个已经不是专属临时根的目录，留着只会让测试删不掉自己的临时目录（Windows 上开着
+/// 的句柄挡删除）。
+Directory? get debugScratchRootOverride => _scratchRootOverride;
+set debugScratchRootOverride(Directory? value) {
+  _scratchRootOverride = value;
+  final String? heldRoot = _holder?.sessionsRoot;
+  if (heldRoot != null &&
+      heldRoot != scratchSessionsRootPath(scratchRootPath())) {
+    debugReleaseScratchSession();
+  }
+}
+
+Directory? _scratchRootOverride;
 
 /// 操作系统的临时目录本身——**不是** Fushi 的临时根，桌面上它是全系统共享的。
 ///
@@ -117,7 +130,7 @@ String linuxScratchRootPath(Map<String, String> environment) {
 /// 专属临时根的路径（见库注释）。不碰盘、不保证存在：只要路径、自己在后台做 IO 的
 /// 调用方（存储页的会话所有者）用它；要往里写东西用 [scratchRootDirectory]。
 String scratchRootPath() {
-  final Directory? override = debugScratchRootOverride;
+  final Directory? override = _scratchRootOverride;
   if (override != null) return override.path;
   final String? testRoot = fushiTestRootPath();
   if (testRoot != null) return p.join(testRoot, kTestRootTempDirectoryName);
@@ -136,7 +149,7 @@ Directory scratchRootDirectory() {
   if (root.existsSync()) return root;
   root.createSync(recursive: true);
   if (Platform.isLinux &&
-      debugScratchRootOverride == null &&
+      _scratchRootOverride == null &&
       fushiTestRootPath() == null) {
     // 默认 umask 下新目录别的用户可读；临时文件里有解包的书、同步暂存。
     final ProcessResult chmod = Process.runSync('chmod', <String>[

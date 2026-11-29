@@ -156,6 +156,35 @@ void main() {
       expect(holdersOf(scratchSessionName()), hasLength(1));
     });
 
+    test('测试换临时根（含设回 null）：旧根上的持有锁放掉、文件删掉，旧根删得掉', () {
+      final Directory other = Directory(p.join(tmp.path, 'other'));
+      debugScratchRootOverride = other;
+      createScratchTempSync('job_');
+      final String otherSessions = p.join(
+        other.path,
+        kScratchSessionsDirectoryName,
+      );
+      expect(
+        Directory(
+          otherSessions,
+        ).listSync().where((FileSystemEntity e) => e.path.endsWith('.lock')),
+        hasLength(1),
+      );
+      debugScratchRootOverride = scratch;
+      expect(
+        Directory(
+          otherSessions,
+        ).listSync().where((FileSystemEntity e) => e.path.endsWith('.lock')),
+        isEmpty,
+      );
+      // 句柄已关：Windows 上整根删得掉。
+      other.deleteSync(recursive: true);
+      // 设回同一个根不放锁。
+      claimScratchSession();
+      debugScratchRootOverride = scratch;
+      expect(holdersOf(scratchSessionName()), hasLength(1));
+    });
+
     test('一次性工作目录建在本进程的会话目录下', () async {
       claimScratchSession();
       final Directory a = await createScratchTemp('job_');
