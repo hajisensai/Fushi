@@ -5,13 +5,21 @@
 //   本机写入两个都推进。来源由库的事件带着，不靠写入方选对递增函数。
 // - 复习页自己的写入（quietly）不叫醒被它盖住的列表，欠下的一次在 settle 时补（评分后下一张卡掉帧的那个 BUG）。
 // - 守卫：lib 里没有手动递增修订号的入口——写入方写库即可，漏通知 / 多通知都写不出来。
+// - 拼起来的那一条：真实 SrsDbStore（真内核）接到 feed，经文件夹位置真跑一轮同步拉入——上面合成事件的用例只钉
+//   「收到 pulled 不推」，引擎侧 srs_store_changes_test.dart 只钉「库把拉入标成 pulled」，这条钉两半接上之后的结果。
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, SrsCardCacheRow;
+import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
+
+import 'srs_test_support.dart';
 
 /// 只会发事件的库。
 class _EventStore implements SrsDbStore {
@@ -241,5 +249,86 @@ void main() {
       isFalse,
       reason: '重读信号不分来源：拿它触发推送会把同步拉入也当成本机写入',
     );
+  });
+
+  test('真实复习库 + feed：同步一轮真拉进来，重读信号跳、推送信号不跳；本机写入两个都跳', () async {
+    final Directory folder = Directory.systemTemp.createTempSync(
+      'fushi_srs_feed_pull_',
+    );
+    addTearDown(() {
+      try {
+        folder.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 句柄滞后（Windows）：留给系统清理。
+      }
+    });
+    final SrsFolderLocation loc = SrsFolderLocation(
+      id: 'usb',
+      path: folder.path,
+      media: false,
+    );
+    final (FushiDatabase dbA, SrsDbStore a) = await openSrsTestStore(
+      deviceId: 'a',
+    );
+    addTearDown(dbA.close);
+    final (FushiDatabase dbB, SrsDbStore b) = await openSrsTestStore(
+      deviceId: 'b',
+    );
+    addTearDown(dbB.close);
+    Future<String> addNote(SrsDbStore s, String text) => s.createNote(
+      noteTypeId: s.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(kSrsTestProfile, 'Expression'): text,
+      },
+    );
+    Future<void> round(SrsDbStore s) async {
+      final SrsFolderSyncReport r = await srsSyncFolderLocation(
+        location: loc,
+        store: s,
+      );
+      expect(r.ops?.error, isNull);
+    }
+
+    await addNote(a, '猫');
+    await addNote(b, '犬');
+    // 先收敛（两边并成同一个集合，绑定变化都发生在这里）。
+    for (int i = 0; i < 2; i++) {
+      await round(a);
+      await round(b);
+    }
+
+    final ProviderContainer c = ProviderContainer(
+      overrides: <Override>[srsStoreProvider.overrideWith((Ref ref) => b)],
+    );
+    addTearDown(c.dispose);
+    int pushes = 0;
+    c.listen<int>(
+      srsRevisionProvider,
+      (int? x, int y) {},
+      fireImmediately: true,
+    );
+    c.listen<int>(srsLocalWriteProvider, (int? x, int y) => pushes++);
+    await c.read(srsStoreProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    final int data0 = c.read(srsRevisionProvider);
+    final int push0 = c.read(srsLocalWriteProvider);
+
+    // a 写一条、发出去；b 这一轮只收（真内核的 ingest + ingest_finish 落到 b）。
+    final String note = await addNote(a, '鳥');
+    await round(a);
+    expect(await b.note(note), isNull);
+    await round(b);
+    await Future<void>.delayed(Duration.zero);
+    expect(await b.note(note), isNotNull, reason: '这一轮真的拉进来了');
+    expect(c.read(srsRevisionProvider), greaterThan(data0), reason: '拉入要叫界面重读');
+    expect(c.read(srsLocalWriteProvider), push0, reason: '拉进来的数据不该再推回去');
+    expect(pushes, 0);
+
+    // 对照：b 自己写一条，推送信号照样跳（上面的「不跳」不是因为 feed 没接上）。
+    final List<SrsCardCacheRow> cards = await b.cardsOfNote(note);
+    await b.editField(SrsEntityKind.card, cards.first.id, SrsFieldKeys.flag, 2);
+    await Future<void>.delayed(Duration.zero);
+    expect(c.read(srsLocalWriteProvider), push0 + 1);
+    expect(pushes, 1);
   });
 }

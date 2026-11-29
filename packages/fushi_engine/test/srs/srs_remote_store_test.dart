@@ -28,6 +28,7 @@ import 'package:test/test.dart';
 import 'apkg/apkg_test_support.dart';
 import 'apkg/srs_apkg_import_bench_test.dart' show benchApkg;
 import 'apkg/srs_apkg_import_test.dart' show kFullOptions;
+import 'support/srs_remote_wire.dart';
 
 const String _uid = '01928c3e-0000-7000-8000-0000000a5e02';
 
@@ -68,31 +69,12 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   return (store, service, deck);
 }
 
-/// 经路由走一遍 JSON（与真实网络同一份编码），返回整个回包。V2 端点，请求体补上本代的代号 `g`（[body] 里已有 `g` 的
-/// 照它发，测代号不对的场景）。
+/// 经路由走一遍 JSON（与真实网络同一份编码），返回整个回包。本代 V2 请求（测试夹具 [srsRemoteRoute]，代号由产品的
+/// `srsRemoteCallBody` 补；旧端的请求经 [SrsLegacyRemoteWire]）。
 Future<(int, Map<String, Object?>)> _route(
   SrsRemoteStoreService service,
-  Map<String, Object?> body, {
-  String path = '${kSrsRemoteStoreV2PathPrefix}call',
-}) async {
-  final shelf.Response res = await handleSrsRemoteStoreRequest(
-    service,
-    shelf.Request(
-      'POST',
-      Uri.parse('http://host$path'),
-      body: jsonEncode(<String, Object?>{
-        kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
-        ...body,
-      }),
-    ),
-    'POST',
-    path,
-  );
-  return (
-    res.statusCode,
-    (jsonDecode(await res.readAsString()) as Map).cast<String, Object?>(),
-  );
-}
+  Map<String, Object?> body,
+) => srsRemoteRoute(service, body);
 
 Future<Object?> _call(
   SrsRemoteStoreService service,
@@ -889,15 +871,7 @@ void main() {
     expect(offStatus, 503);
     expect(offBody['error'], SrsRemoteStoreError.unavailable);
 
-    final shelf.Response media = await handleSrsRemoteStoreRequest(
-      service,
-      shelf.Request(
-        'GET',
-        Uri.parse('http://host${kSrsRemoteStoreV2PathPrefix}media/a.png'),
-      ),
-      'GET',
-      '${kSrsRemoteStoreV2PathPrefix}media/a.png',
-    );
+    final shelf.Response media = await srsRemoteMedia(service, 'a.png');
     expect(media.statusCode, 200);
     expect(await media.read().expand((List<int> c) => c).toList(), <int>[
       1,
@@ -1418,28 +1392,22 @@ void main() {
           await _setUp();
       final String cardId = (await store.studyState(deck))!.next!;
       final int rev = store.revision;
-      final (int status, Map<String, Object?> body) = await _route(
-        service,
-        <String, Object?>{
-          'profile': _uid,
-          'op': 'setFlag',
-          'request': 'v1',
-          'args': <String, Object?>{'card': cardId, 'flag': 4},
-        },
-        path: '${kSrsRemoteStorePathPrefix}call',
-      );
+      final (
+        int status,
+        Map<String, Object?> body,
+      ) = await SrsLegacyRemoteWire.v1ClientCall(service, <String, Object?>{
+        'profile': _uid,
+        'op': 'setFlag',
+        'request': 'v1',
+        'args': <String, Object?>{'card': cardId, 'flag': 4},
+      });
       expect(
         (status, body['error']),
         (426, SrsRemoteStoreError.upgradeRequired),
       );
-      final shelf.Response media = await handleSrsRemoteStoreRequest(
+      final shelf.Response media = await SrsLegacyRemoteWire.v1ClientMedia(
         service,
-        shelf.Request(
-          'GET',
-          Uri.parse('http://host${kSrsRemoteStorePathPrefix}media/a.png'),
-        ),
-        'GET',
-        '${kSrsRemoteStorePathPrefix}media/a.png',
+        'a.png',
       );
       expect(media.statusCode, 426);
       expect(store.revision, rev);
@@ -1450,21 +1418,34 @@ void main() {
       final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
           await _setUp();
       final String cardId = (await store.studyState(deck))!.next!;
-      for (final Object? g in <Object?>[null, 3, 4, 6, '5', 5.0]) {
-        final (int status, Map<String, Object?> body) = await _route(
+      // 缺键（omit）、JSON null、别的代、类型不对。
+      for (final (Object? g, bool omit) in <(Object?, bool)>[
+        (null, true),
+        (null, false),
+        (3, false),
+        (4, false),
+        (6, false),
+        ('5', false),
+        (5.0, false),
+      ]) {
+        final (
+          int status,
+          Map<String, Object?> body,
+        ) = await SrsLegacyRemoteWire.oldClientCall(
           service,
           <String, Object?>{
-            kSrsRemoteGenerationKey: g,
             'profile': _uid,
             'op': 'setFlag',
-            'request': 'g-$g',
+            'request': 'g-$g-$omit',
             'args': <String, Object?>{'card': cardId, 'flag': 5},
           },
+          generation: g,
+          omitGeneration: omit,
         );
         expect(
           (status, body['error']),
           (426, SrsRemoteStoreError.upgradeRequired),
-          reason: 'g = $g',
+          reason: 'g = $g（omit = $omit）',
         );
       }
       expect((await store.cardRow(cardId))!.flag, isNot(5));

@@ -10,6 +10,9 @@
 // 4. 复习模块里压页面一律经 srsPushPage（沿用调用方的 provider 作用域）。
 // 5. 视图只有一条来路（内核读命令算好的 SrsKernelView），产品代码不把原料读出来再物化一遍；
 // 6. 没有「写完记得通知」的回调：宿主订阅库自己的变更流。
+// 7. 测试里的远程复习线格式只有一处构造：本代请求体经产品的 srsRemoteCallBody（客户端同一份），旧线格式只经测试夹具
+//    SrsLegacyRemoteWire（packages/fushi_engine/test/srs/support/srs_remote_wire.dart）。PR #4671 换到第 5 代时，
+//    三条手写 `'g': 4` 的用例就这样悄悄落在旧代上、拿到 426。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -201,5 +204,74 @@ void main() {
       contains('.changes'),
       reason: '服务端的 profile 订阅库的变更流',
     );
+  });
+
+  test('测试里的远程复习线格式只有一处构造：本代经 srsRemoteCallBody，旧格式只经 SrsLegacyRemoteWire', () {
+    const String fixture =
+        '../packages/fushi_engine/test/srs/support/srs_remote_wire.dart';
+    // 钉线格式常量字面值的用例（V1 / V2 端点前缀本身就是要钉的契约）。
+    const String constantPins =
+        '../packages/fushi_engine/test/srs/srs_remote_generation_test.dart';
+    final List<String> files = <String>[
+      ..._dartFiles('test'),
+      if (Directory('integration_test').existsSync())
+        ..._dartFiles('integration_test'),
+      for (final FileSystemEntity pkg in Directory('../packages').listSync())
+        if (pkg is Directory && Directory('${pkg.path}/test').existsSync())
+          ..._dartFiles('${pkg.path}/test'),
+    ];
+    expect(files, contains(fixture));
+    expect(
+      files,
+      contains('../packages/fushi_engine/test/srs/srs_remote_store_test.dart'),
+    );
+    // 碰远程复习线格式的文件（走主机路由 / 端点、用远程复习的类型）。这些文件里手写的代号键
+    // （`kSrsRemoteGenerationKey:` 或字面 `'g':`）都算。
+    final RegExp touchesWire = RegExp(
+      r'\bhandleSrsRemoteStoreRequest\b|\bkSrsRemoteCallPath\b|\bkSrsRemoteStoreV2PathPrefix\b|remote2/|\bSrsRemote\w*',
+    );
+    final RegExp generationKey = RegExp(
+      r'''\bkSrsRemoteGenerationKey\s*:|['"]g['"]\s*:''',
+    );
+    // 手拼的 V2 调用端点（用 kSrsRemoteCallPath）与 V1 端点（用 SrsLegacyRemoteWire.v1CallPath / v1ClientMedia）。
+    final RegExp handBuiltPath = RegExp(
+      r'\$\{kSrsRemoteStoreV2PathPrefix\}call|remote2/call|\bkSrsRemoteStorePathPrefix\b|/api/srs/remote/(?:call|media)',
+    );
+    // 旧主机的握手（去掉操作集合）：按常量去掉的到处都算，按字面 `'ops'` 去掉的只在碰线格式的文件里算（别处的
+    // `ops` 是别的东西，如批量操作统计）。
+    final RegExp strippedHello = RegExp(
+      r'''\.remove\(\s*kSrsRemoteOpsKey\s*\)''',
+    );
+    final RegExp strippedHelloLiteral = RegExp(
+      r'''\.remove\(\s*['"]ops['"]\s*\)''',
+    );
+    final List<String> offenders = <String>[];
+    for (final String path in files) {
+      // 夹具是唯一构造处；本守卫自己的正则里有这些字面量。
+      if (path == fixture ||
+          path == 'test/srs/srs_collection_scope_guard_test.dart') {
+        continue;
+      }
+      final String src = maskComments(_read(path));
+      final bool wire = touchesWire.hasMatch(src);
+      // 钉常量的那份用例要钉「调用方自带代号被拒」与端点字面值，豁免前两条。
+      if (path != constantPins && wire && generationKey.hasMatch(src)) {
+        offenders.add('$path：手写线格式代号（本代经 srsRemoteCallBody / srsRemoteRoute）');
+      }
+      if (path != constantPins && handBuiltPath.hasMatch(src)) {
+        offenders.add('$path：手拼端点（kSrsRemoteCallPath / SrsLegacyRemoteWire）');
+      }
+      if (strippedHello.hasMatch(src) ||
+          (wire && strippedHelloLiteral.hasMatch(src))) {
+        offenders.add('$path：手造旧主机握手（SrsLegacyRemoteWire.oldHostHello）');
+      }
+    }
+    expect(offenders, isEmpty, reason: offenders.join('\n'));
+    // 客户端与夹具共用产品的那一个构造。
+    expect(
+      maskComments(_read('lib/src/srs/srs_remote_store_client.dart')),
+      contains('body: srsRemoteCallBody('),
+    );
+    expect(maskComments(_read(fixture)), contains('srsRemoteCallBody(fields)'));
   });
 }

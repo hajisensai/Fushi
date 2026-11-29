@@ -86,68 +86,48 @@ void main() {
     });
   });
 
-  group('本机线格式 × 主机代的配对', () {
-    test('本机这个构建说 V2 第 5 代：V1 主机与第 4 代主机都判「主机需要升级」，同代照常连，更新的判「本机需要升级」', () {
-      expect(kSrsRemoteClientWire, SrsRemoteWireVersion.v2);
-      expect(
-        srsRemoteHostCompat(SrsRemoteHostGeneration.v1Only),
-        SrsRemoteHostCompat.hostNeedsUpgrade,
-      );
-      expect(
-        srsRemoteHostCompat(SrsRemoteHostGeneration.v2Older),
-        SrsRemoteHostCompat.hostNeedsUpgrade,
-      );
-      expect(
-        srsRemoteHostCompat(SrsRemoteHostGeneration.v2Newer),
-        SrsRemoteHostCompat.clientNeedsUpgrade,
-      );
-      expect(
-        srsRemoteHostCompat(SrsRemoteHostGeneration.v2),
-        SrsRemoteHostCompat.ready,
-      );
-    });
-
-    test('全表', () {
-      const Map<
-        (SrsRemoteHostGeneration, SrsRemoteWireVersion),
-        SrsRemoteHostCompat
-      >
-      want =
-          <
-            (SrsRemoteHostGeneration, SrsRemoteWireVersion),
-            SrsRemoteHostCompat
-          >{
-            (SrsRemoteHostGeneration.none, SrsRemoteWireVersion.v1):
-                SrsRemoteHostCompat.unavailable,
-            (SrsRemoteHostGeneration.none, SrsRemoteWireVersion.v2):
-                SrsRemoteHostCompat.unavailable,
-            (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v1):
-                SrsRemoteHostCompat.ready,
-            (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v2):
-                SrsRemoteHostCompat.hostNeedsUpgrade,
-            (SrsRemoteHostGeneration.v2Older, SrsRemoteWireVersion.v1):
-                SrsRemoteHostCompat.clientNeedsUpgrade,
-            (SrsRemoteHostGeneration.v2Older, SrsRemoteWireVersion.v2):
-                SrsRemoteHostCompat.hostNeedsUpgrade,
-            (SrsRemoteHostGeneration.v2, SrsRemoteWireVersion.v1):
-                SrsRemoteHostCompat.clientNeedsUpgrade,
-            (SrsRemoteHostGeneration.v2, SrsRemoteWireVersion.v2):
-                SrsRemoteHostCompat.ready,
-            (SrsRemoteHostGeneration.v2Newer, SrsRemoteWireVersion.v1):
-                SrsRemoteHostCompat.clientNeedsUpgrade,
-            (SrsRemoteHostGeneration.v2Newer, SrsRemoteWireVersion.v2):
-                SrsRemoteHostCompat.clientNeedsUpgrade,
-          };
+  group('主机代 × 本机（V2 第 5 代）的配对', () {
+    test('V1 主机与第 4 代主机都判「主机需要升级」，同代照常连，更新的判「本机需要升级」，没有远程复习的不列', () {
+      const Map<SrsRemoteHostGeneration, SrsRemoteHostCompat>
+      want = <SrsRemoteHostGeneration, SrsRemoteHostCompat>{
+        SrsRemoteHostGeneration.none: SrsRemoteHostCompat.unavailable,
+        SrsRemoteHostGeneration.v1Only: SrsRemoteHostCompat.hostNeedsUpgrade,
+        SrsRemoteHostGeneration.v2Older: SrsRemoteHostCompat.hostNeedsUpgrade,
+        SrsRemoteHostGeneration.v2: SrsRemoteHostCompat.ready,
+        SrsRemoteHostGeneration.v2Newer: SrsRemoteHostCompat.clientNeedsUpgrade,
+      };
+      expect(want.keys.toSet(), SrsRemoteHostGeneration.values.toSet());
       for (final SrsRemoteHostGeneration host
           in SrsRemoteHostGeneration.values) {
-        for (final SrsRemoteWireVersion client in SrsRemoteWireVersion.values) {
-          expect(
-            srsRemoteHostCompat(host, client: client),
-            want[(host, client)],
-            reason: '$host × $client',
-          );
-        }
+        expect(srsRemoteHostCompat(host), want[host], reason: '$host');
       }
+    });
+  });
+
+  group('请求体只有一处构造', () {
+    test('srsRemoteCallBody 补本构建的代号；调用方不能自带代号', () {
+      expect(kSrsRemoteCallPath, '/api/srs/remote2/call');
+      expect(
+        srsRemoteCallBody(const <String, Object?>{'op': 'hello'}),
+        <String, Object?>{'op': 'hello', kSrsRemoteGenerationKey: 5},
+      );
+      for (final Object? g in <Object?>[null, 4, 5]) {
+        expect(
+          () => srsRemoteCallBody(<String, Object?>{
+            'op': 'hello',
+            kSrsRemoteGenerationKey: g,
+          }),
+          throwsArgumentError,
+          reason: 'g = $g',
+        );
+      }
+      // 主机按同一个代号收：本构建构造的请求体过得了代号闸。
+      expect(
+        srsRemoteGenerationError(
+          srsRemoteCallBody(const <String, Object?>{})[kSrsRemoteGenerationKey],
+        ),
+        isNull,
+      );
     });
   });
 

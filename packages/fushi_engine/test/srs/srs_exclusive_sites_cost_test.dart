@@ -10,7 +10,6 @@
 //   `media_gc_collect`；
 // - 保留期维护：`media_gc_queue` + `media_gc_collect`；
 // - 带基准的远程作答：读卡缓存行 + 预览 + `apply` → 预览 + 带 `expectLast` 的 `apply`。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -21,13 +20,12 @@ import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/srs_bulk_fixture.dart';
+import 'support/srs_remote_wire.dart';
 import 'package:fushi_engine/srs/srs_reads.dart';
 
 typedef _Cost = ({int statements, int core});
@@ -147,29 +145,20 @@ void main() {
       readMedia: (String name) async => null,
     );
     Future<int> answer(String card, String? base, String request) async {
-      final shelf.Response res = await handleSrsRemoteStoreRequest(
+      final (int status, _) = await srsRemoteCall(
         service,
-        shelf.Request(
-          'POST',
-          Uri.parse('http://host/api/srs/remote2/call'),
-          body: jsonEncode(<String, Object?>{
-            'g': 4,
-            'profile': kBulkUid,
-            'op': 'answerAndStudy',
-            'request': request,
-            'args': <String, Object?>{
-              'card': card,
-              'rating': 3,
-              'durationMs': 1000,
-              'checkBase': true,
-              'base': base,
-            },
-          }),
-        ),
-        'POST',
-        '/api/srs/remote2/call',
+        'answerAndStudy',
+        profile: kBulkUid,
+        request: request,
+        args: <String, Object?>{
+          'card': card,
+          'rating': 3,
+          'durationMs': 1000,
+          'checkBase': true,
+          'base': base,
+        },
       );
-      return res.statusCode;
+      return status;
     }
 
     // 远程复习 V2（G10-2）每个回包的信封带牌组树标签（`tt`，srs_remote_store.dart `_treeWire`），按结构键缓存在服务

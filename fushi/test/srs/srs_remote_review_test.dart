@@ -53,6 +53,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 import '../helpers/test_platform_services.dart';
+import '../../../packages/fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
 
@@ -110,11 +111,11 @@ class _Host {
 
   late final SyncRepository repository = SyncRepository(db);
 
-  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[helloWithoutOps]：模拟握手回包不带操作集合
-  /// （[kSrsRemoteOpsKey]）的主机——线格式第 4 代以前的主机就是这样。
+  /// [localOffsetMin]：客户端设备的 UTC 偏移（缺省读系统时区）。[oldHost]：模拟线格式第 5 代以前的主机（握手回包
+  /// 不带操作集合，经测试夹具 [SrsLegacyRemoteWire.oldHostHello]）。
   SrsRemoteHostClient client({
     int Function()? localOffsetMin,
-    bool helloWithoutOps = false,
+    bool oldHost = false,
   }) => SrsRemoteHostClient(
     repository: repository,
     peer: _peer,
@@ -155,10 +156,12 @@ class _Host {
         dropAnswerResponses--;
         throw const SocketException('response lost');
       }
-      if (op == 'hello' && helloWithoutOps && res.statusCode == 200) {
+      if (op == 'hello' && oldHost && res.statusCode == 200) {
         return http.Response(
           jsonEncode(
-            (jsonDecode(utf8.decode(bytes)) as Map)..remove(kSrsRemoteOpsKey),
+            SrsLegacyRemoteWire.oldHostHello(
+              (jsonDecode(utf8.decode(bytes)) as Map).cast<String, Object?>(),
+            ),
           ),
           200,
           headers: <String, String>{'content-type': 'application/json'},
@@ -606,7 +609,7 @@ void main() {
     test('握手回包没带操作集合的主机：426 upgrade_required，不连、不发别的调用', () async {
       await expectLater(
         SrsRemoteStore.connect(
-          host.client(helloWithoutOps: true),
+          host.client(oldHost: true),
           engine: FfiFsrsEngine.create(),
         ),
         throwsA(
@@ -1042,48 +1045,45 @@ void main() {
       );
     });
 
-    test('旧客户端 → 新主机：V1 请求一律 426，不碰库；旧客户端按能力位判「本机需要升级」', () async {
+    test('旧客户端 → 新主机：V1 请求一律 426，不碰库', () async {
       // V1 请求在路由层就被拒，不看参数：卡 ID 用不存在的也一样（不依赖出卡队列）。
       const String card = 'old-client-card';
       final int rev = host.store.revision;
-      for (final String path in <String>[
-        '${kSrsRemoteStorePathPrefix}call',
-        '${kSrsRemoteStorePathPrefix}media/a.png',
-      ]) {
-        final shelf.Response res = await handleSrsRemoteStoreRequest(
+      final (
+        int callStatus,
+        Map<String, Object?> call,
+      ) = await SrsLegacyRemoteWire.v1ClientCall(
+        host.service,
+        <String, Object?>{
+          'profile': host.store.profileUid,
+          'op': 'answerAndStudy',
+          'request': 'old-client',
+          'args': <String, Object?>{
+            'card': card,
+            'rating': 3,
+            'durationMs': 1000,
+          },
+        },
+      );
+      expect(
+        (callStatus, call['error']),
+        (426, SrsRemoteStoreError.upgradeRequired),
+      );
+      for (final String method in <String>['GET', 'POST']) {
+        final shelf.Response media = await SrsLegacyRemoteWire.v1ClientMedia(
           host.service,
-          shelf.Request(
-            'POST',
-            Uri.parse('http://host$path'),
-            body: jsonEncode(<String, Object?>{
-              'profile': host.store.profileUid,
-              'op': 'answerAndStudy',
-              'request': 'old-client',
-              'args': <String, Object?>{
-                'card': card,
-                'rating': 3,
-                'durationMs': 1000,
-              },
-            }),
-          ),
-          'POST',
-          path,
+          'a.png',
+          method: method,
         );
-        expect(res.statusCode, 426, reason: path);
+        expect(media.statusCode, 426, reason: method);
         expect(
-          (jsonDecode(await res.readAsString()) as Map)['error'],
+          (jsonDecode(await media.readAsString()) as Map)['error'],
           SrsRemoteStoreError.upgradeRequired,
+          reason: method,
         );
       }
       expect(host.store.revision, rev);
       expect(host.writes, 0);
-      expect(
-        srsRemoteHostCompat(
-          SrsRemoteHostGeneration.v2,
-          client: SrsRemoteWireVersion.v1,
-        ),
-        SrsRemoteHostCompat.clientNeedsUpgrade,
-      );
     });
 
     test('白名单：经远程通道调身份 / 绑定 / 导入 / 清除类命令一律被拒，库不变', () async {
@@ -1104,14 +1104,13 @@ void main() {
         await expectLater(
           // 客户端的入口只收目录里的操作（发不出这些名字），这里直接按线格式发，核对主机一侧的白名单。
           client.postJson(
-            '${kSrsRemoteStoreV2PathPrefix}call',
-            body: <String, dynamic>{
-              kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
+            kSrsRemoteCallPath,
+            body: srsRemoteCallBody(<String, Object?>{
               'op': op,
               'args': const <String, Object?>{},
               'profile': profile,
               'request': 'x-$op',
-            },
+            }),
             authErrorMessage: 'rejected',
           ),
           throwsA(
@@ -1960,7 +1959,6 @@ void main() {
       final (_Host host, SrsDbStore local, _CountingConnector connector) =
           await openFixture(tester);
       // 本机这个构建说 V2；主机还是旧代（只声明 V1）→ 主机需要升级。
-      expect(kSrsRemoteClientWire, SrsRemoteWireVersion.v2);
       connector.generations['host-1'] = SrsRemoteHostGeneration.v1Only;
       final ValueNotifier<bool> shown = await pumpReopenableHome(
         tester,

@@ -44,17 +44,28 @@ const String kSrsRemoteGenerationKey = 'g';
 /// 本构建说的线格式代号（请求体的 `g`、能力位 [kSrsRemoteWireGenerationCapability] 的值）。
 const int kSrsRemoteWireGeneration = 5;
 
-/// 远程复习的线格式版本。
-enum SrsRemoteWireVersion {
-  /// 搬物化输入（身份记录 + 修改记录），客户端用同一个内核重算视图（协议 3 及以前）。
-  v1,
+/// V2 调用的端点（`POST`，请求体见 [srsRemoteCallBody]）。
+const String kSrsRemoteCallPath = '${kSrsRemoteStoreV2PathPrefix}call';
 
-  /// 搬主机内核算好的视图，握手回报操作集合（协议 4，第 [kSrsRemoteWireGeneration] 代）。
-  v2,
+/// 一次 V2 调用的请求体：[fields]（`op` / `args` / `profile` / `request` / `col` / `tz`）补上本构建的线格式代号
+/// （[kSrsRemoteGenerationKey] = [kSrsRemoteWireGeneration]）。
+///
+/// 客户端（`srs_remote_store_client.dart`）与测试夹具（`packages/fushi_engine/test/srs/support/srs_remote_wire.dart`）
+/// 都只经这一处构造请求体：换代只改 [kSrsRemoteWireGeneration]，不会留下一处手写的请求体还落在旧代上。代号不由调用方
+/// 给——[fields] 里带了代号键就抛 [ArgumentError]（模拟旧客户端走测试夹具里明确的旧端构造）。
+Map<String, Object?> srsRemoteCallBody(Map<String, Object?> fields) {
+  if (fields.containsKey(kSrsRemoteGenerationKey)) {
+    throw ArgumentError.value(
+      fields[kSrsRemoteGenerationKey],
+      kSrsRemoteGenerationKey,
+      '线格式代号只取本构建的 kSrsRemoteWireGeneration',
+    );
+  }
+  return <String, Object?>{
+    ...fields,
+    kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
+  };
 }
-
-/// 本机这个构建的远程复习客户端说的线格式。[srsRemoteHostCompat] 据此把更旧的主机判成「主机需要升级」。
-const SrsRemoteWireVersion kSrsRemoteClientWire = SrsRemoteWireVersion.v2;
 
 /// 一台主机按能力位判定出的远程复习代。
 enum SrsRemoteHostGeneration {
@@ -111,33 +122,15 @@ enum SrsRemoteHostCompat {
   clientNeedsUpgrade,
 }
 
-/// [host] 这一代的主机与说 [client] 线格式的本机能不能接上（默认按本机这个构建，[kSrsRemoteClientWire]）。
-SrsRemoteHostCompat srsRemoteHostCompat(
-  SrsRemoteHostGeneration host, {
-  SrsRemoteWireVersion client = kSrsRemoteClientWire,
-}) => switch ((host, client)) {
-  (SrsRemoteHostGeneration.none, _) => SrsRemoteHostCompat.unavailable,
-  (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v1) ||
-  (
-    SrsRemoteHostGeneration.v2,
-    SrsRemoteWireVersion.v2,
-  ) => SrsRemoteHostCompat.ready,
-  (SrsRemoteHostGeneration.v1Only, SrsRemoteWireVersion.v2) ||
-  (
-    SrsRemoteHostGeneration.v2Older,
-    SrsRemoteWireVersion.v2,
-  ) => SrsRemoteHostCompat.hostNeedsUpgrade,
-  (
-    SrsRemoteHostGeneration.v2Older ||
-        SrsRemoteHostGeneration.v2 ||
-        SrsRemoteHostGeneration.v2Newer,
-    SrsRemoteWireVersion.v1,
-  ) ||
-  (
-    SrsRemoteHostGeneration.v2Newer,
-    SrsRemoteWireVersion.v2,
-  ) => SrsRemoteHostCompat.clientNeedsUpgrade,
-};
+/// [host] 这一代的主机与本机这个构建（V2 第 [kSrsRemoteWireGeneration] 代，客户端没有别的线格式实现）能不能接上。
+SrsRemoteHostCompat srsRemoteHostCompat(SrsRemoteHostGeneration host) =>
+    switch (host) {
+      SrsRemoteHostGeneration.none => SrsRemoteHostCompat.unavailable,
+      SrsRemoteHostGeneration.v1Only ||
+      SrsRemoteHostGeneration.v2Older => SrsRemoteHostCompat.hostNeedsUpgrade,
+      SrsRemoteHostGeneration.v2 => SrsRemoteHostCompat.ready,
+      SrsRemoteHostGeneration.v2Newer => SrsRemoteHostCompat.clientNeedsUpgrade,
+    };
 
 /// 主机收到一份 V2 请求体时对代号的判定：[g] 不是 [kSrsRemoteWireGeneration] 就回 426
 /// [SrsRemoteStoreError.upgradeRequired]（缺键、类型不对（含 `5.0`）、别的代——第 4 代的旧客户端——一律如此）；

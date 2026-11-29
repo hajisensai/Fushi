@@ -26,6 +26,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'dart:convert';
 
+import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
@@ -624,24 +625,14 @@ void main() {
 
     config = const ServerSrsConfig(profiles: <String>[kZh]);
     await srs.applyConfig();
-    final shelf.Response gone = await handleSrsRemoteStoreRequest(
+    final (int goneStatus, Map<String, Object?> gone) = await srsRemoteCall(
       remote,
-      shelf.Request(
-        'POST',
-        Uri.parse('http://host/api/srs/remote2/call'),
-        body: jsonEncode(<String, Object?>{
-          'g': 5,
-          'op': 'hello',
-          'profile': kJa,
-        }),
-      ),
-      'POST',
-      '/api/srs/remote2/call',
+      'hello',
+      profile: kJa,
     );
-    expect(gone.statusCode, 409);
     expect(
-      (jsonDecode(await gone.readAsString()) as Map)['error'],
-      SrsRemoteStoreError.profileChanged,
+      (goneStatus, gone['error']),
+      (409, SrsRemoteStoreError.profileChanged),
     );
   });
 }
@@ -650,16 +641,10 @@ Future<Map<String, Object?>> _call(
   SrsRemoteStoreService service,
   Map<String, Object?> body,
 ) async {
-  final shelf.Response res = await handleSrsRemoteStoreRequest(
+  final (int status, Map<String, Object?> res) = await srsRemoteRoute(
     service,
-    shelf.Request(
-      'POST',
-      Uri.parse('http://host/api/srs/remote2/call'),
-      body: jsonEncode(<String, Object?>{'g': 5, ...body}),
-    ),
-    'POST',
-    '/api/srs/remote2/call',
+    body,
   );
-  expect(res.statusCode, 200);
-  return (jsonDecode(await res.readAsString()) as Map).cast<String, Object?>();
+  expect(status, 200, reason: '$res');
+  return res;
 }

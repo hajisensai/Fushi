@@ -73,16 +73,15 @@ class SrsRemoteHostClient extends InterconnectHostClient {
   }) async {
     try {
       return await postJson(
-        '${kSrsRemoteStoreV2PathPrefix}call',
-        body: <String, dynamic>{
-          kSrsRemoteGenerationKey: kSrsRemoteWireGeneration,
+        kSrsRemoteCallPath,
+        body: srsRemoteCallBody(<String, Object?>{
           'op': op.wire,
           'args': args,
           'profile': ?profile,
           'request': ?request,
           'col': ?collection,
           kSrsRemoteDeviceOffsetKey: ?deviceOffsetMin,
-        },
+        }),
         timeout: const Duration(seconds: 30),
         authErrorMessage: 'SRS remote store authentication rejected',
       );

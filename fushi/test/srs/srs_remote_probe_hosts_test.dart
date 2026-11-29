@@ -82,7 +82,6 @@ void main() {
     'probeSrsRemoteHosts：代对不上的列出来并标明该升级哪边，没应答 / 抛错 / 超时 / 没有远程复习的不列',
     () async {
       // 本机这个构建说 V2 第 5 代：只声明 V1 的旧主机、线格式第 4 代的主机 → 主机需要升级；代号更新的 → 本机需要升级。
-      expect(kSrsRemoteClientWire, SrsRemoteWireVersion.v2);
       final Map<String, SrsRemoteHostCompat> compat = await probeSrsRemoteHosts(
         repo,
         candidates,
