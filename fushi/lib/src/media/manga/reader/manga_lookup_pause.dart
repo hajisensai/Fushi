@@ -86,7 +86,7 @@ class MangaLookupPause {
     _pending = null;
     if (noted != null) _sentence = noted;
     _target.playback = playback;
-    _holds.acquire(_reasonOf(source), pause: enabled && !_holds.resumeOwed);
+    _holds.acquire(_reasonOf(source), pause: enabled);
   }
 
   /// [source] 的查词关闭。[resume]：用户关的（false = 副屏带着开着的查词走了，只放手
