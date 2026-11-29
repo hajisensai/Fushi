@@ -266,9 +266,9 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
         ],
       );
     }
-    (this as FushiDatabase).prefsCoreOrNull?.noteBaseDelete(
-      kFavoriteSentencesPrefKey,
-    );
+    (this as FushiDatabase).notePrefRowsWritten(<String, String?>{
+      kFavoriteSentencesPrefKey: null,
+    });
     await customStatement('DELETE FROM preferences WHERE key = ?', <Object?>[
       kFavoriteSentencesPrefKey,
     ]);

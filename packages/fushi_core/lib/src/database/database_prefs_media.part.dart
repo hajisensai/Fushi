@@ -27,6 +27,55 @@ mixin _FushiDbPrefsMedia
   /// `preferences` 行的代码报写入用。
   PrefsCore? get prefsCoreOrNull => _prefsCore;
 
+  static final Object _prefPublishZoneKey = Object();
+
+  /// 最外层事务提交后才把事务里的偏好写入发布进 [prefsCore]；回滚则一条都不发布。
+  ///
+  /// 偏好写入口各自开事务，单独调用时「自己的事务结束」就是提交。但它们也会被包在更大的
+  /// 事务里调（应用一份配置 = 一个事务里几百次 `setPref` / `deletePref`）：那时内层事务
+  /// 结束只是保存点释放，外层还可能回滚——提前发布的话，缓存里会留下从未提交过的值，监听者
+  /// 还会逐键看到应用了一半的配置。所以发布按最外层事务攒着（[_publishPrefWrites]）。
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) {
+    if (Zone.current[_prefPublishZoneKey] is _DeferredPrefPublishes) {
+      return super.transaction<T>(action, requireNew: requireNew);
+    }
+    final _DeferredPrefPublishes deferred = _DeferredPrefPublishes();
+    return runZoned<Future<T>>(() async {
+      try {
+        final T result = await super.transaction<T>(
+          action,
+          requireNew: requireNew,
+        );
+        deferred.commitInto(_prefsCore);
+        return result;
+      } finally {
+        deferred.closed = true;
+      }
+    }, zoneValues: <Object?, Object?>{_prefPublishZoneKey: deferred});
+  }
+
+  /// 一次偏好行写入（[seq] 是发起时 [PrefsCore.beginBaseWrite] 取的号；[entries] 值为
+  /// null = 删除这一行）：不在事务里就立刻发布，在事务里就攒到最外层事务提交。
+  void _publishPrefWrites(int? seq, Map<String, String?> entries) {
+    final PrefsCore? core = _prefsCore;
+    if (core == null || seq == null) return;
+    final Object? open = Zone.current[_prefPublishZoneKey];
+    if (open is _DeferredPrefPublishes && !open.closed) {
+      open.add(seq, entries);
+      return;
+    }
+    core.publishBaseWrites(seq, entries);
+  }
+
+  /// 不经偏好写入口、直接改 `preferences` 行的库内代码在动手时报告（[entries] 值为 null =
+  /// 删除）。与写入口同一套「提交后发布」。
+  void notePrefRowsWritten(Map<String, String?> entries) =>
+      _publishPrefWrites(_prefsCore?.beginBaseWrite(), entries);
+
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -168,7 +217,7 @@ mixin _FushiDbPrefsMedia
       }
     });
     if (seq != null) {
-      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+      _publishPrefWrites(seq, <String, String?>{key: value});
     }
   }
 
@@ -211,7 +260,7 @@ mixin _FushiDbPrefsMedia
         await _bumpPrefsVersion();
       }
     });
-    if (seq != null) _prefsCore?.publishBaseWrites(seq, entries);
+    if (seq != null) _publishPrefWrites(seq, entries);
   }
 
   /// Atomically replaces one preference only while its raw persisted value is
@@ -250,7 +299,7 @@ mixin _FushiDbPrefsMedia
       return true;
     });
     if (applied && seq != null) {
-      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: newValue});
+      _publishPrefWrites(seq, <String, String?>{key: newValue});
     }
     return applied;
   }
@@ -290,7 +339,7 @@ mixin _FushiDbPrefsMedia
       return true;
     });
     if (created && seq != null) {
-      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+      _publishPrefWrites(seq, <String, String?>{key: value});
     }
     return created;
   }
@@ -364,7 +413,7 @@ mixin _FushiDbPrefsMedia
       return true;
     });
     if (adopted && seq != null) {
-      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: value});
+      _publishPrefWrites(seq, <String, String?>{key: value});
     }
     return adopted;
   }
@@ -459,7 +508,7 @@ mixin _FushiDbPrefsMedia
     final int? seq = _prefsCore?.beginBaseWrite();
     await (delete(preferences)..where((t) => t.key.equals(key))).go();
     if (seq != null) {
-      _prefsCore?.publishBaseWrites(seq, <String, String?>{key: null});
+      _publishPrefWrites(seq, <String, String?>{key: null});
     }
   }
 
@@ -811,6 +860,26 @@ mixin _FushiDbPrefsMedia
 }
 
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
+/// 一个最外层事务里攒着、等提交才发布的偏好写入（见 [_FushiDbPrefsMedia.transaction]）。
+final class _DeferredPrefPublishes {
+  final List<(int seq, Map<String, String?> entries)> _pending =
+      <(int, Map<String, String?>)>[];
+
+  /// 事务已经结束（提交或回滚）：之后才跑到的发布不再攒，直接发。
+  bool closed = false;
+
+  void add(int seq, Map<String, String?> entries) =>
+      _pending.add((seq, Map<String, String?>.of(entries)));
+
+  void commitInto(PrefsCore? core) {
+    if (core == null) return;
+    for (final (int seq, Map<String, String?> entries) in _pending) {
+      core.publishBaseWrites(seq, entries);
+    }
+    _pending.clear();
+  }
+}
+
 final class _DatabasePrefsBacking implements PrefsBacking {
   _DatabasePrefsBacking(this._db);
 

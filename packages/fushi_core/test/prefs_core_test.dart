@@ -464,6 +464,56 @@ void main() {
       expect(await db.getPref('d'), isNull);
     });
 
+    test('包在外层事务里的写：提交后才进缓存、才发信号', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      await db.setPref('a', _enc(1));
+      final List<String> signals = <String>[];
+      prefs.addChangeListener(signals.addAll);
+
+      await db.transaction(() async {
+        await db.setPref('a', _enc(2));
+        await db.setPrefs(<String, String>{'b': _enc(3)});
+        await db.deletePref('a');
+        await db.setPref('c', _enc(4));
+        // 内层事务结束只是保存点释放：还没提交，缓存与监听者都不该看到应用了一半的状态。
+        expect(prefs.rawOf('a'), _enc(1));
+        expect(prefs.rawOf('b'), isNull);
+        expect(signals, isEmpty);
+      });
+      expect(prefs.rawOf('a'), isNull);
+      expect(prefs.rawOf('b'), _enc(3));
+      expect(prefs.rawOf('c'), _enc(4));
+      expect(signals.toSet(), <String>{'a', 'b', 'c'});
+    });
+
+    test('外层事务回滚：一条都不发布，缓存仍与库一致', () async {
+      final PrefsCore prefs = db.prefsCore;
+      await prefs.load();
+      await db.setPref('a', _enc(1));
+      final List<String> signals = <String>[];
+      prefs.addChangeListener(signals.addAll);
+
+      await expectLater(
+        db.transaction(() async {
+          await db.setPref('a', _enc(2));
+          await db.deletePref('a');
+          await db.setPref('b', _enc(3));
+          throw StateError('rollback');
+        }),
+        throwsStateError,
+      );
+      expect(prefs.rawOf('a'), _enc(1));
+      expect(prefs.rawOf('b'), isNull);
+      expect(signals, isEmpty);
+      expect(await db.getPref('a'), _enc(1));
+      expect(await db.getPref('b'), isNull);
+
+      // 事务结束之后的写照常立刻发布。
+      await db.setPref('b', _enc(5));
+      expect(prefs.rawOf('b'), _enc(5));
+    });
+
     test('关库即销毁缓存：监听与镜像一并清掉', () async {
       final PrefsCore prefs = db.prefsCore;
       prefs.registerMirror(PrefMirror(name: 'm', apply: (_) {}));
