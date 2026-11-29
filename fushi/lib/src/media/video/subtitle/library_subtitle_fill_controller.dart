@@ -130,8 +130,9 @@ class LibrarySubtitleFillController extends ChangeNotifier {
       options: options,
       total: items.length,
     );
-    job.mirror = videoRemoteJobs.register(
-      VideoRemoteJob(kind: VideoRemoteJobKind.subtitleFill, bookUid: id),
+    job.mirror = videoRemoteJobs.start(
+      kind: VideoRemoteJobKind.subtitleFill,
+      bookUid: id,
     )..onCancel = job.cancel;
     _active = job;
     notifyListeners();

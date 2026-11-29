@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:fushi_cli/fushi_cli.dart' show processTaskEpoch;
+import 'package:fushi_cli/fushi_cli.dart' show processLocalEpoch;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -42,8 +42,8 @@ void main() {
       );
       expect(r.started, isTrue);
       // id 带本进程的纪元：服务端重启后（空表）旧 id 查不到，也不会被新任务撞上。
-      final String id = r.task.id;
-      expect(id, startsWith('task-$processTaskEpoch-'));
+      final String id = r.task.id.value;
+      expect(id, startsWith('task-$processLocalEpoch-'));
       expect(AdminTasks()[id], isNull);
       expect(r.task.toJson(), containsPair('state', 'running'));
       expect(r.task.toJson().containsKey('finishedAt'), isFalse);
@@ -170,8 +170,8 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
       expect(tasks.list(), <AdminTask>[pulls[3], pulls[2], scan]);
-      expect(tasks[scan.id]!.state, AdminTaskState.running);
-      expect(tasks[pulls[0].id], isNull);
+      expect(tasks[scan.id.value]!.state, AdminTaskState.running);
+      expect(tasks[pulls[0].id.value], isNull);
     });
   });
 
@@ -346,7 +346,7 @@ void main() {
       );
       expect(again.json['started'], isFalse);
       expect(again.json['pulling'], isTrue);
-      expect(again.json['taskId'], running.id);
+      expect(again.json['taskId'], running.id.value);
       gate.complete(const AdminTaskOutcome());
     });
 

@@ -241,7 +241,7 @@ CtlDownloadTargetKind classifyDownloadTarget(String target) {
 }
 
 /// 直链任务在控制通道上的 id 前缀：视频下载任务的 id 是持久化字符串，直链队列只活
-/// 在进程内（任务 id 带进程纪元，`newProcessTaskId`），加前缀分清走哪张表。
+/// 在进程内（任务 id 由队列的 `ProcessLocalTable` 发，带进程纪元），加前缀分清走哪张表。
 const String kCtlDirectDownloadIdPrefix = 'direct:';
 
 /// `direct:<队列任务 id>` → 队列任务 id；不是直链任务 id 返回 null。

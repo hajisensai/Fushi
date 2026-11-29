@@ -12,7 +12,8 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 
 /// 任务状态（线上值就是枚举名）。
 enum AdminTaskState {
@@ -56,7 +57,7 @@ class AdminTask {
     required this.startedAt,
   });
 
-  final String id;
+  final ProcessLocalId id;
 
   /// 见 [AdminTaskKind]。
   final String kind;
@@ -79,7 +80,7 @@ class AdminTask {
   Object? get result => _result;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'taskId': id,
+    'taskId': id.value,
     'kind': kind,
     if (subject != null) 'subject': subject,
     'state': _state.name,
@@ -94,15 +95,20 @@ class AdminTask {
 /// 进程内任务表。
 class AdminTasks {
   AdminTasks({DateTime Function()? clock, this.keepFinished = 100})
-    : _clock = clock ?? DateTime.now;
+    : _clock = clock ?? DateTime.now,
+      _tasks = ProcessLocalTable<AdminTask>(
+        'task',
+        capacity: keepFinished,
+        evictable: (AdminTask task) => task.state.terminal,
+      );
 
   final DateTime Function() _clock;
 
   /// 结束的任务最多留多少条（在跑的不计、不清）。
   final int keepFinished;
 
-  /// 按登记顺序。
-  final Map<String, AdminTask> _tasks = <String, AdminTask>{};
+  /// 按登记顺序。id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不会撞上新任务。
+  final ProcessLocalTable<AdminTask> _tasks;
 
   AdminTask? operator [](String id) => _tasks[id];
 
@@ -137,14 +143,14 @@ class AdminTasks {
   }) {
     final AdminTask? existing = running(kind, subject: subject);
     if (existing != null) return (task: existing, started: false);
-    final AdminTask task = AdminTask._(
-      // id 带进程纪元：重启后任务表清空，存档对话里的旧 id 不能撞上新任务。
-      id: newProcessTaskId('task'),
-      kind: kind,
-      subject: subject,
-      startedAt: _clock(),
+    final AdminTask task = _tasks.add(
+      (ProcessLocalId id) => AdminTask._(
+        id: id,
+        kind: kind,
+        subject: subject,
+        startedAt: _clock(),
+      ),
     );
-    _tasks[task.id] = task;
     unawaited(_drive(task, run, onError));
     return (task: task, started: true);
   }
@@ -169,17 +175,7 @@ class AdminTasks {
       onError?.call(error, stack);
     } finally {
       task._finishedAt = _clock();
-      _trim();
-    }
-  }
-
-  void _trim() {
-    final List<String> finished = <String>[
-      for (final AdminTask task in _tasks.values)
-        if (task.state.terminal) task.id,
-    ];
-    for (int i = 0; i < finished.length - keepFinished; i++) {
-      _tasks.remove(finished[i]);
+      _tasks.prune();
     }
   }
 }

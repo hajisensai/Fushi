@@ -580,10 +580,8 @@ DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
     appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
 
 DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
-  for (final DiscoveryDownloadTask task
-      in _directQueue(appModel)?.tasks ?? const <DiscoveryDownloadTask>[]) {
-    if (task.taskId == taskId) return task;
-  }
+  final DiscoveryDownloadTask? task = _directQueue(appModel)?.taskById(taskId);
+  if (task != null) return task;
   throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
 }
 

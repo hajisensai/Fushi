@@ -719,15 +719,16 @@ void main() {
     });
   });
 
-  group('newProcessTaskId（进程内任务登记表共用的任务 id）', () {
+  group('ProcessLocalId / ProcessLocalTable（进程内对象对外发的 id）', () {
     test('带本进程的纪元；同一进程里不重号，前缀只是种类', () {
-      final String a = newProcessTaskId('t');
-      final String b = newProcessTaskId('t');
-      final String c = newProcessTaskId('vj');
+      final ProcessLocalTable<String> tasks = ProcessLocalTable<String>('t');
+      final String a = tasks.put('a').value;
+      final String b = tasks.put('b').value;
+      final String c = ProcessLocalTable<String>('vj').put('c').value;
       expect(<String>{a, b, c}, hasLength(3));
-      expect(processTaskEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
-      expect(a, startsWith('t-$processTaskEpoch-'));
-      expect(c, startsWith('vj-$processTaskEpoch-'));
+      expect(processLocalEpoch, matches(RegExp(r'^[0-9a-z]{8}$')));
+      expect(a, startsWith('t-$processLocalEpoch-'));
+      expect(c, startsWith('vj-$processLocalEpoch-'));
       // 各登记表共用一条序号：不同种类之间也不重。
       expect(
         <String>{a, b, c}.map((String id) => id.split('-').last).toSet(),
@@ -735,9 +736,122 @@ void main() {
       );
     });
 
+    test('ProcessLocalId：按值相等，matches 认进程外带回来的字符串（两端空白不算）', () {
+      final ProcessLocalTable<String> works = ProcessLocalTable<String>('vw');
+      final ProcessLocalId id = works.put('a');
+      expect(id.toString(), id.value);
+      expect(id.matches(' ${id.value} '), isTrue);
+      expect(id.matches('vw1'), isFalse);
+      expect(id == works.put('b'), isFalse);
+      expect(<ProcessLocalId>{id, id}, hasLength(1));
+    });
+
+    test('ProcessLocalTable：登记时发号，按字符串取回；别的表 / 旧形状的 id 查不到', () {
+      final ProcessLocalTable<String> table = ProcessLocalTable<String>(
+        'r',
+        capacity: 2,
+      );
+      final ProcessLocalId a = table.put('a');
+      final ProcessLocalId b = table.put('b');
+      expect(a.value, startsWith('r-$processLocalEpoch-'));
+      expect(table[' ${a.value} '], 'a');
+      final ProcessLocalId c = table.put('c');
+      expect(table[a.value], isNull, reason: '超出容量丢最早登记的');
+      expect(table[b.value], 'b');
+      expect(table.length, 2);
+      expect(table.values, <String>['b', 'c']);
+      expect(table.take(b.value), 'b');
+      expect(table[b.value], isNull, reason: '取走的回执不能再取第二次');
+      // 把自己的 id 记在身上的对象：id 由表发，造对象时拿到。
+      final ProcessLocalTable<({ProcessLocalId id, String name})> jobs =
+          ProcessLocalTable<({ProcessLocalId id, String name})>('job');
+      final ({ProcessLocalId id, String name}) job = jobs.add(
+        (ProcessLocalId id) => (id: id, name: 'scan'),
+      );
+      expect(job.id.value, startsWith('job-$processLocalEpoch-'));
+      expect(jobs[job.id.value], job);
+      expect(table[job.id.value], isNull, reason: '别的表发的 id');
+      // 重启后的新表（= 另一张空表）：旧 id、计数器时代的 id、没登记过的 id 都查不到，
+      // 不会落到新表的第一条上。
+      final ProcessLocalTable<String> restarted = ProcessLocalTable<String>(
+        'r',
+      );
+      final ProcessLocalId first = restarted.put('other');
+      expect(restarted['r1'], isNull);
+      expect(restarted[a.value], isNull);
+      expect(restarted[c.value], isNull);
+      expect(restarted.remove(a), isFalse);
+      expect(restarted.remove(first), isTrue);
+      expect(restarted.length, 0);
+    });
+
+    test('淘汰策略在表上：在跑的不计不淘汰、按时间过期、每条可换种类前缀、按身份取 id', () {
+      // 任务表：已结束的最多留 2 条，在跑的不计数、不淘汰；结束后 prune 才清。
+      final ProcessLocalTable<List<String>> tasks =
+          ProcessLocalTable<List<String>>(
+            'task',
+            capacity: 2,
+            evictable: (List<String> task) => task.first == 'done',
+          );
+      final List<String> running = <String>['running'];
+      final ProcessLocalId runningId = tasks.put(running);
+      final List<ProcessLocalId> finished = <ProcessLocalId>[
+        for (int i = 0; i < 3; i++) tasks.put(<String>['done']),
+      ];
+      expect(tasks[runningId.value], same(running));
+      expect(tasks[finished[0].value], isNull, reason: '已结束的超出 2 条，丢最早的');
+      expect(tasks.length, 3);
+      running[0] = 'done';
+      expect(tasks.length, 3, reason: '可淘汰性变了要持有方调 prune');
+      tasks.prune();
+      expect(tasks.length, 2);
+      expect(tasks[runningId.value], isNull, reason: '它结束了，又是最早登记的');
+      expect(tasks[finished[1].value], isNotNull);
+      tasks.removeWhere((List<String> task) => task.first == 'done');
+      expect(tasks.length, 0);
+
+      // 按时间过期：登记满 maxAge 的条目查不到，也不计入 length / values。
+      DateTime now = DateTime.utc(2026, 11, 29, 12);
+      final ProcessLocalTable<String> results = ProcessLocalTable<String>(
+        'r',
+        maxAge: const Duration(minutes: 30),
+        clock: () => now,
+      );
+      final ProcessLocalId old = results.put('old');
+      now = now.add(const Duration(minutes: 20));
+      final ProcessLocalId fresh = results.put('fresh');
+      now = now.add(const Duration(minutes: 11));
+      expect(results[old.value], isNull, reason: '31 分钟前登记的过期了');
+      expect(results[fresh.value], 'fresh');
+      expect(results.values, <String>['fresh']);
+      expect(results.take(old.value), isNull);
+      now = now.add(const Duration(minutes: 30));
+      expect(results.length, 0);
+
+      // 每条可以换种类前缀（一张任务表里放几种任务），纪元与序号照旧。
+      final ProcessLocalId attach = results.put('x', kind: 'attach');
+      expect(attach.value, startsWith('attach-$processLocalEpoch-'));
+      expect(results[attach.value], 'x');
+
+      // 按身份取 id：同一个对象多次问到同一个 id，另一个对象是另一个 id。
+      final ProcessLocalTable<Object> pending = ProcessLocalTable<Object>(
+        'sc',
+        capacity: 2,
+      );
+      final Object first = Object();
+      final Object second = Object();
+      final ProcessLocalId firstId = pending.idOf(first);
+      expect(pending.idOf(first), firstId);
+      expect(pending.idOf(second), isNot(firstId));
+      expect(pending[firstId.value], same(first));
+      pending.idOf(Object());
+      expect(pending[firstId.value], isNull, reason: '超出容量的旧项对不上了');
+      expect(pending.idOf(first), isNot(firstId), reason: '再问是重新登记的新 id');
+    });
+
     test('另一个进程（isolate）的纪元不同：旧进程发出的 id 在新进程里造不出来', () async {
-      final String other = await Isolate.run(() => processTaskEpoch);
-      expect(other, isNot(processTaskEpoch));
+      final String other = await Isolate.run(() => processLocalEpoch);
+      expect(other, isNot(processLocalEpoch));
     });
   });
 

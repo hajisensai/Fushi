@@ -191,7 +191,7 @@ enum MusicAudioCdJobStatus { running, done, failed, cancelled }
 class MusicAudioCdJob {
   MusicAudioCdJob(this.id, this.dir, this.startedAt);
 
-  final String id;
+  final ProcessLocalId id;
   final String dir;
   final int startedAt;
   final AudioCdRipCancellation cancellation = AudioCdRipCancellation();
@@ -205,7 +205,7 @@ class MusicAudioCdJob {
   int? finishedAt;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'status': status.name,
     'dir': dir,
     'track': track,
@@ -227,13 +227,22 @@ class MusicAudioCdJobs {
 
   static final MusicAudioCdJobs instance = MusicAudioCdJobs();
 
-  MusicAudioCdJob? last;
+  /// 在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<MusicAudioCdJob> _jobs =
+      ProcessLocalTable<MusicAudioCdJob>(
+        'audio-cd',
+        capacity: 1,
+        evictable: (MusicAudioCdJob job) =>
+            job.status != MusicAudioCdJobStatus.running,
+      );
+
+  MusicAudioCdJob? get last => _jobs.values.lastOrNull;
 
   MusicAudioCdJob? get running =>
       last?.status == MusicAudioCdJobStatus.running ? last : null;
 
   MusicAudioCdJob start(String dir, int now) =>
-      last = MusicAudioCdJob(newProcessTaskId('audio-cd'), dir, now);
+      _jobs.add((ProcessLocalId id) => MusicAudioCdJob(id, dir, now));
 }
 
 /// 歌词导出格式（`FushiLyrics.export` 认的两种：ttml 无损，lrc 丢声部 / 和声 / 注音）。
@@ -707,14 +716,14 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           job.finishedAt = now();
         }
       }();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
     CtlRoute.post('$kMusicCtlRoot/audio-cd/cancel', (CtlCall call) async {
       requireMusic();
       final MusicAudioCdJob? job = cdJobs.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的抓轨');
       job.cancellation.cancel();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
   ];
 }

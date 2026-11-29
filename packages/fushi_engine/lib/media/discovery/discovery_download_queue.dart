@@ -18,7 +18,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_cli/fushi_cli.dart' show newProcessTaskId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/download_gateway_challenge.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -85,14 +86,22 @@ enum DiscoveryDownloadStatus {
   cancelled,
 }
 
+/// [DiscoveryDownloadTask.forTesting] 造的任务登记在这里（不在任何队列里，但任务
+/// 记录的 id 只能由登记表发）。
+final ProcessLocalTable<DiscoveryDownloadTask> _detachedTasks =
+    ProcessLocalTable<DiscoveryDownloadTask>('dl', capacity: 64);
+
 /// 队列中的一个下载任务（可变快照；变更经队列 notifyListeners 广播）。
 class DiscoveryDownloadTask {
-  DiscoveryDownloadTask._({required this.item, required this.destinationDir})
-    : createdAt = DateTime.now().millisecondsSinceEpoch;
+  DiscoveryDownloadTask._({
+    required this.taskId,
+    required this.item,
+    required this.destinationDir,
+  }) : createdAt = DateTime.now().millisecondsSinceEpoch;
 
   /// Unique queue entry identity, including repeated downloads of one resource.
-  /// 队列只活在进程内：id 带进程纪元（[newProcessTaskId]），重启后旧 id 查不到。
-  final String taskId = newProcessTaskId('dl');
+  /// 队列只活在进程内：id 由队列的登记表发（带进程纪元），重启后旧 id 查不到。
+  final ProcessLocalId taskId;
 
   /// Initial enqueue time; retries keep the same task and timestamp.
   final int createdAt;
@@ -109,7 +118,13 @@ class DiscoveryDownloadTask {
     int? totalBytes,
     String? filePath,
   }) {
-    return DiscoveryDownloadTask._(item: item, destinationDir: destinationDir)
+    return _detachedTasks.add(
+        (ProcessLocalId id) => DiscoveryDownloadTask._(
+          taskId: id,
+          item: item,
+          destinationDir: destinationDir,
+        ),
+      )
       ..status = status
       ..receivedBytes = receivedBytes
       ..totalBytes = totalBytes
@@ -188,7 +203,9 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   final DiscoveryDownloadOpen? _openOverride;
   final List<Duration> _retryBackoff;
 
-  final List<DiscoveryDownloadTask> _tasks = <DiscoveryDownloadTask>[];
+  /// 按入队顺序。终态行由用户清（「清除已完成」/「删除任务」），表不自动淘汰。
+  final ProcessLocalTable<DiscoveryDownloadTask> _tasks =
+      ProcessLocalTable<DiscoveryDownloadTask>('dl');
 
   /// 退避中的重试定时器（可并存多个：A 退避时队列继续跑 B）。
   final Map<DiscoveryDownloadTask, Timer> _retryTimers =
@@ -208,15 +225,18 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   int get importedCount => _importedCount;
 
   List<DiscoveryDownloadTask> get tasks =>
-      List<DiscoveryDownloadTask>.unmodifiable(_tasks);
+      List<DiscoveryDownloadTask>.unmodifiable(_tasks.values);
+
+  /// 按进程外带回来的任务 id 取；没有这个任务（含重启前的旧 id）→ null。
+  DiscoveryDownloadTask? taskById(String id) => _tasks[id];
 
   DiscoveryDownloadTask? get runningTask => _running;
 
   bool get hasUnfinished =>
-      _tasks.any((DiscoveryDownloadTask t) => !t.isFinished);
+      _tasks.values.any((DiscoveryDownloadTask t) => !t.isFinished);
 
   int get finishedCount =>
-      _tasks.where((DiscoveryDownloadTask t) => t.isFinished).length;
+      _tasks.values.where((DiscoveryDownloadTask t) => t.isFinished).length;
 
   int get totalCount => _tasks.length;
 
@@ -224,7 +244,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   bool isPending(DiscoveryResourceItem item) => pendingTask(item) != null;
 
   DiscoveryDownloadTask? pendingTask(DiscoveryResourceItem item) {
-    for (final DiscoveryDownloadTask t in _tasks) {
+    for (final DiscoveryDownloadTask t in _tasks.values) {
       if (!t.isFinished &&
           t.item.sourceId == item.sourceId &&
           t.item.id == item.id) {
@@ -242,7 +262,11 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
     );
     if (isPending(item)) return false;
     _tasks.add(
-      DiscoveryDownloadTask._(item: item, destinationDir: destinationDir),
+      (ProcessLocalId id) => DiscoveryDownloadTask._(
+        taskId: id,
+        item: item,
+        destinationDir: destinationDir,
+      ),
     );
     notifyListeners();
     _pump();
@@ -261,7 +285,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
       task._client?.close(force: true);
       return;
     }
-    _tasks.remove(task);
+    _tasks.remove(task.taskId);
     notifyListeners();
   }
 
@@ -278,7 +302,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
       task._cancelRequested = true;
       task._client?.close(force: true);
     }
-    if (!_tasks.remove(task)) return;
+    if (!_tasks.remove(task.taskId)) return;
     notifyListeners();
   }
 
@@ -296,7 +320,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   /// 批量复活一切失败/取消任务。返回真正复活的任务数。
   int retryAllFailed() {
     int revived = 0;
-    for (final DiscoveryDownloadTask task in _tasks) {
+    for (final DiscoveryDownloadTask task in _tasks.values) {
       if (task.status != DiscoveryDownloadStatus.failed &&
           task.status != DiscoveryDownloadStatus.cancelled) {
         continue;
@@ -334,7 +358,7 @@ class DiscoveryDownloadQueue extends EngineChangeNotifier {
   void _pump() {
     if (_disposed || _running != null) return;
     DiscoveryDownloadTask? next;
-    for (final DiscoveryDownloadTask t in _tasks) {
+    for (final DiscoveryDownloadTask t in _tasks.values) {
       if (t.status == DiscoveryDownloadStatus.queued) {
         next = t;
         break;

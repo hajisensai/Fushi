@@ -14,7 +14,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// 与字幕生成找歌词同一个客户端、同一套 SSRF 防护（只抓公网地址、逐跳校验重定向、
 /// 按已校验 IP 建连），这里不另写出站逻辑。
 ///
-/// - `web.search`：搜索词发给后端，结果按条发一个**结果 id**（随机、30 分钟过期），
+/// - `web.search`：搜索词发给后端，结果按条发一个**结果 id**（进程内、30 分钟过期），
 ///   只回 {id, 标题, 摘要, 站点}；
 /// - `web.read`：只收 `web.search` 给的结果 id，不收任意地址——模型拼的地址路径 /
 ///   query 能夹带它看到的任何东西发给任意主机，撤销收不回；限定成刚才的搜索结果后，
@@ -52,76 +52,58 @@ const Duration kWebSearchResultTtl = Duration(minutes: 30);
 const int kWebSearchMaxCachedResults = 200;
 const int kWebReadMaxCachedPages = 8;
 
-/// 一条记下的搜索结果。
+/// 一条记下的搜索结果（读过的正文记在它身上，结果被淘汰时正文一起走）。
 class WebSearchResultEntry {
-  WebSearchResultEntry({
-    required this.id,
-    required this.hit,
-    required this.createdAt,
-  });
+  WebSearchResultEntry._({required this.id, required this.hit});
 
-  final String id;
+  final ProcessLocalId id;
   final WebSearchHit hit;
-  final DateTime createdAt;
+  WebSearchPage? _page;
+
+  /// 读过并还留着的正文（最多 [kWebReadMaxCachedPages] 条结果留着正文）。
+  WebSearchPage? get page => _page;
 }
 
-/// 搜索结果 id → 地址（以及读过的正文）。进程内存，不落盘：id 只在这次运行里有效。
+/// 搜索结果 id → 地址（以及读过的正文）。进程内存，不落盘：id 只在这次运行里有效
+/// （登记表发的 id 带进程纪元，重启后旧 id 查不到）。条数上限与 30 分钟过期都是
+/// 登记表的淘汰策略。
 class WebSearchResultCache {
-  WebSearchResultCache({DateTime Function()? clock, math.Random? random})
-    : _clock = clock ?? DateTime.now,
-      _random = random ?? math.Random.secure();
+  WebSearchResultCache({DateTime Function()? clock})
+    : _results = ProcessLocalTable<WebSearchResultEntry>(
+        'r',
+        capacity: kWebSearchMaxCachedResults,
+        maxAge: kWebSearchResultTtl,
+        clock: clock,
+      );
 
-  final DateTime Function() _clock;
-  final math.Random _random;
-  final Map<String, WebSearchResultEntry> _results =
-      <String, WebSearchResultEntry>{};
-  final Map<String, WebSearchPage> _pages = <String, WebSearchPage>{};
+  final ProcessLocalTable<WebSearchResultEntry> _results;
 
-  /// 记下一条结果，返回新 id（`r` + 12 位十六进制，猜不中）。
-  String put(WebSearchHit hit) {
-    _evictExpired();
-    String id;
-    do {
-      id =
-          'r${List<String>.generate(12, (_) => _random.nextInt(16).toRadixString(16)).join()}';
-    } while (_results.containsKey(id));
-    _results[id] = WebSearchResultEntry(id: id, hit: hit, createdAt: _clock());
-    while (_results.length > kWebSearchMaxCachedResults) {
-      final String oldest = _results.keys.first;
-      _results.remove(oldest);
-      _pages.remove(oldest);
-    }
-    return id;
-  }
+  /// 留着正文的结果，最近读的在后。
+  final List<WebSearchResultEntry> _paged = <WebSearchResultEntry>[];
+
+  /// 记下一条结果，返回发给它的 id。
+  ProcessLocalId put(WebSearchHit hit) => _results
+      .add((ProcessLocalId id) => WebSearchResultEntry._(id: id, hit: hit))
+      .id;
 
   /// 按 id 取结果；不存在或过期 → null。
-  WebSearchResultEntry? lookup(String id) {
-    _evictExpired();
-    return _results[id];
-  }
+  WebSearchResultEntry? lookup(String id) => _results[id];
 
-  WebSearchPage? page(String id) => _pages[id];
-
-  void putPage(String id, WebSearchPage page) {
-    _pages.remove(id);
-    _pages[id] = page;
-    while (_pages.length > kWebReadMaxCachedPages) {
-      _pages.remove(_pages.keys.first);
+  /// 记下 [entry] 读到的正文；留着正文的结果超过 [kWebReadMaxCachedPages] 条时，
+  /// 最久没读的那条放掉正文（结果本身还在，再读就重新抓）。
+  void putPage(WebSearchResultEntry entry, WebSearchPage page) {
+    _paged
+      ..remove(entry)
+      ..add(entry);
+    entry._page = page;
+    while (_paged.length > kWebReadMaxCachedPages) {
+      _paged.removeAt(0)._page = null;
     }
-  }
-
-  void _evictExpired() {
-    final DateTime now = _clock();
-    _results.removeWhere((String id, WebSearchResultEntry e) {
-      final bool expired = now.difference(e.createdAt) > kWebSearchResultTtl;
-      if (expired) _pages.remove(id);
-      return expired;
-    });
   }
 }
 
 /// 全应用共用的一份：CLI 服务端与进程内调用器各自组路由表，结果 id 在哪张表里搜到
-/// 都能在另一张表里读（id 随机，不会串）。
+/// 都能在另一张表里读。
 final WebSearchResultCache sharedWebSearchResultCache = WebSearchResultCache();
 
 /// 可注入依赖的操作（测试换掉后端客户端与偏好）。
@@ -228,7 +210,7 @@ class _WebSearchCtl {
           // 本机 / 内网地址的结果读不了（SSRF 防护），干脆不给。
           if (isFetchableWebSearchUrl(hit.url))
             <String, Object?>{
-              'id': cache.put(hit),
+              'id': cache.put(hit).value,
               'title': hit.title,
               'snippet': hit.snippet.length > kWebSearchSnippetChars
                   ? '${hit.snippet.substring(0, kWebSearchSnippetChars)}…'
@@ -251,7 +233,7 @@ class _WebSearchCtl {
         '没有这条搜索结果：$id（只收 web.search 刚给的结果 id，30 分钟后过期）',
       );
     }
-    WebSearchPage? page = cache.page(id);
+    WebSearchPage? page = entry.page;
     if (page == null) {
       final WebSearchClient fetcher = client(cfg);
       try {
@@ -266,7 +248,7 @@ class _WebSearchCtl {
       if (page == null) {
         throw const CtlFailure(502, 'fetch_failed', '这一页抓不到（地址不是公网地址、请求失败或超时）');
       }
-      cache.putPage(id, page);
+      cache.putPage(entry, page);
     }
     final String text = page.text;
     final int start = math.min(offset, text.length);

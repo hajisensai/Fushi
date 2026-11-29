@@ -244,7 +244,7 @@ void main() {
         (rows.single['snippet']! as String).length,
         lessThanOrEqualTo(kWebSearchSnippetChars + 1),
       );
-      expect(rows.single['id'], matches(RegExp(r'^r[0-9a-f]{12}$')));
+      expect(rows.single['id'], startsWith('r-$processLocalEpoch-'));
     });
 
     test('条数上限：默认 5，最多 10', () async {
