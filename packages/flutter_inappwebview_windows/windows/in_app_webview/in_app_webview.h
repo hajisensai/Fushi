@@ -209,6 +209,10 @@ namespace flutter_inappwebview_plugin
 
     void rememberMainFrameInjectedOk(const std::string& rawUrl);
     bool consumeMainFrameInjectedOk(const std::string& rawUrl);
+    // Fushi patch: the app declines a NewWindowRequested it was offered through onCreateWindow
+    // (no window will be created for windowId). Completes the deferral now (Handled, no NewWindow;
+    // the opener's window.open returns null) instead of when this WebView is destroyed.
+    void declineNewWindow(const int64_t windowId);
   private:
     // custom_platform_view
     winrt::com_ptr<ABI::Windows::UI::Composition::IVisual> surface_;

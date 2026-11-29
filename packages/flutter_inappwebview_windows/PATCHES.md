@@ -301,3 +301,29 @@ deferral and the entry leaked for the manager's lifetime; WebView2 kept the
 Trade-off: a window WebView the app creates for a `windowId` after its opener
 was destroyed is no longer attached to the (already cancelled) request; it is
 created as a plain WebView. Not compiled or run here.
+
+## Declining a new window (BUG-5639, 2026-11-29)
+
+`onCreateWindow` has two answers and neither means "don't open": `false` (or a
+failure) runs the default behaviour, which loads the requested URL in the
+opener itself, and `true` keeps the request pending until a window WebView
+claims the `windowId`. With the change above, a `true` that is never followed
+by a window completes only when the opener is destroyed. WebView2 holds the
+opener's `window.open` call until then, so the page's script stops (seen in a
+real-app itest: a script `window.open` in an EPUB chapter never returned).
+
+- `windows/in_app_webview/in_app_webview.{h,cpp}`: `declineNewWindow(windowId)`
+  completes the pending request now (`Handled = TRUE`, no `NewWindow`, so
+  `window.open` returns null) and forgets the id.
+- `windows/in_app_webview/webview_channel_delegate.cpp`: channel method
+  `declineNewWindow` (`windowId`).
+- `lib/src/in_app_webview/in_app_webview_controller.dart`:
+  `WindowsInAppWebViewController.declineNewWindow(int windowId)`.
+
+The app declines through one helper, `declineWebViewNewWindow`
+(`fushi/lib/src/webview/webview_new_window.dart`): on Windows it calls this
+and answers `true`; on Android it answers `false` (the plugin drops the
+request); elsewhere it answers `true` (the plugin does not load the URL in the opener).
+Order does not matter: if the answer arrives first, `true` runs nothing and the
+decline then completes the entry; if the decline arrives first, the entry is
+gone and the answer is a no-op.

@@ -1935,6 +1935,20 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
     await channel?.invokeMethod('stopLoading', args);
   }
 
+  /// Fushi patch (PATCHES.md "Declining a new window"): declines the new-window request
+  /// [windowId] that `onCreateWindow` was offered, when no window WebView will be created for it.
+  ///
+  /// WebView2 holds the opener's `window.open` until the request's deferral completes. Upstream
+  /// completes it only when a window WebView claims [windowId] (`onCreateWindow` -> true) or by
+  /// loading the URL in this WebView (-> false), so "handled, no window" left the opener's script
+  /// blocked until this WebView was destroyed. This completes it now: handled, no new window,
+  /// `window.open` returns null.
+  Future<void> declineNewWindow(int windowId) async {
+    await channel?.invokeMethod('declineNewWindow', <String, dynamic>{
+      'windowId': windowId,
+    });
+  }
+
   @override
   Future<dynamic> evaluateJavascript(
       {required String source, ContentWorld? contentWorld}) async {

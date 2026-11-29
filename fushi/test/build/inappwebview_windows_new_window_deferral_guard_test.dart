@@ -74,4 +74,35 @@ void main() {
     expect(mgr, contains('->complete(inAppWebView->webView.get());'));
     expect(mgr, isNot(contains('windowWebViewArgs->deferral->Complete()')));
   });
+
+  // BUG-5639：「已处理、不建窗」不能等到打开方销毁才完成——WebView2 把打开方的 `window.open`
+  // 挂到 deferral 完成为止。app 经 `declineWebViewNewWindow` 调这个通道方法立即完成。
+  test('拒绝新窗口：通道方法立即完成表项并忘掉 windowId', () {
+    final String h = _read('in_app_webview/in_app_webview.h');
+    expect(h, contains('void declineNewWindow(const int64_t windowId);'));
+    final String cpp = _read('in_app_webview/in_app_webview.cpp');
+    final String decline = _between(
+      cpp,
+      'void InAppWebView::declineNewWindow(',
+      'void InAppWebView::completePendingNewWindow(',
+    );
+    expect(decline, contains('completePendingNewWindow(windowId);'));
+    expect(decline, contains('pendingNewWindowIds_.erase('));
+    final String delegate = _read(
+      'in_app_webview/webview_channel_delegate.cpp',
+    );
+    final String method = _between(
+      delegate,
+      'string_equals(methodName, "declineNewWindow")',
+      'else if',
+    );
+    expect(method, contains('webView->declineNewWindow('));
+    expect(method, contains('"windowId"'));
+    final String dart = File(
+      '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/'
+      'in_app_webview_controller.dart',
+    ).readAsStringSync();
+    expect(dart, contains('Future<void> declineNewWindow(int windowId)'));
+    expect(dart, contains("invokeMethod('declineNewWindow'"));
+  });
 }

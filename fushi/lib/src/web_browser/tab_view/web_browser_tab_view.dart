@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
@@ -769,14 +770,18 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
 
   // ── 新窗口 ───────────────────────────────────────────────────────────
 
-  Future<bool> _onCreateWindow(CreateWindowAction action) async {
+  Future<bool> _onCreateWindow(
+    InAppWebViewController controller,
+    CreateWindowAction action,
+  ) async {
     final String? origin = _originOf(_tab.url);
     if (origin != null &&
         WebBrowserSiteSettings(
               _prefs,
             ).decision(origin, WebBrowserSitePermission.popups) ==
             WebBrowserPermissionDecision.block) {
-      return false;
+      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5639）。
+      return declineWebViewNewWindow(controller, action);
     }
     final WebUri? raw = action.request.url;
     widget.host.openTab(
@@ -1439,8 +1444,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
                 _pendingHttpStatus = response.statusCode;
               }
             },
-        onCreateWindow: (InAppWebViewController _, CreateWindowAction action) =>
-            _onCreateWindow(action),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                _onCreateWindow(controller, action),
         onCloseWindow: (InAppWebViewController _) => widget.host.closeTab(_tab),
         onZoomScaleChanged:
             (InAppWebViewController _, double oldScale, double newScale) =>

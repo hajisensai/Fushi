@@ -2665,6 +2665,13 @@ namespace flutter_inappwebview_plugin
     pendingNewWindowIds_.push_back(windowId);
   }
 
+  void InAppWebView::declineNewWindow(const int64_t windowId)
+  {
+    completePendingNewWindow(windowId);
+    pendingNewWindowIds_.erase(std::remove(pendingNewWindowIds_.begin(), pendingNewWindowIds_.end(), windowId),
+      pendingNewWindowIds_.end());
+  }
+
   void InAppWebView::completePendingNewWindow(const int64_t windowId)
   {
     if (!plugin || !plugin->inAppWebViewManager) {

@@ -138,6 +138,9 @@ dependencies:
   # Linux，必须由 app 直接依赖实现包才会注册；vendored 原因见该包 pubspec 顶部。
   flutter_inappwebview_linux:
     path: ../packages/flutter_inappwebview_linux
+  # Windows 实现（workspace 成员 packages/flutter_inappwebview_windows 的 fork）直接依赖只为用它的
+  # Fushi 补丁 API `WindowsInAppWebViewController.declineNewWindow`（BUG-5639，见该包 PATCHES.md）。
+  flutter_inappwebview_windows: ^0.6.0
   # v101 统一更新提醒的系统通知后端。选 20.x 而不是 22.x：22 起要求
   # `sdk: ^3.10.0`，会把本包的 SDK 下界从 3.8 顶上去；20.1.0 的
   # environment 与本仓一致，且 android/ios/macos/linux/windows 五端都有实现

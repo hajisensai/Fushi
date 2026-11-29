@@ -935,10 +935,6 @@ assert.deepEqual(calls, [['$kSrsWheelHandler', 40]], '真实滚轮照常转交')
 '''),
       );
     });
-
-    test('卡面 WebView 的新窗口请求一律由宿主接下（不在卡面里加载、不开窗）', () {
-      expect(srsCardCreateWindowHandled, isTrue);
-    });
   });
 
 }

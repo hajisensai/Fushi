@@ -31,6 +31,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         kAnkiTypeAnswerInputId;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show isValidFontData, kReaderWebViewCreationFailedSentinel;
@@ -700,18 +701,13 @@ const String kSrsCardLinkScript =
 })();
 ''';
 
-/// 卡面 WebView 的 `onCreateWindow` 应答：恒为 true（「宿主已处理」），插件就不会把新窗口的地址
-/// 载进卡面自己、也不另开窗口（BUG-5627）。
-@visibleForTesting
-const bool srsCardCreateWindowHandled = true;
-
 /// 外壳里的 `window.open`（BUG-5627）：卡片模板的「在 Jisho 打开」之类按钮常写
 /// `window.open(url)`。各平台原生行为不一（Android 在卡面里导航后被取消、Windows 把卡面整页带走、
 /// iOS 开一个看不见的 WebView），且拿不到可靠的目标地址（Android 只给点按处的命中链接），所以
 /// 在页面主世界里换掉：与点 `<a href>` 同一条门——绝对 http(s) 地址、且是用户激活
 /// （[kSrsCardUserActivationScript]）里调的，交宿主用系统浏览器打开；别的一律不开。恒返回
 /// null（没有可交还给页面的窗口）。以不可写、不可重配置的属性装上，模板脚本改不回原生的；
-/// 从 iframe 里借原生 `open` 的由宿主 `onCreateWindow` 兜底拦下（[srsCardCreateWindowHandled]）。
+/// 从 iframe 里借原生 `open` 的由宿主 `onCreateWindow` 兜底拦下（[declineWebViewNewWindow]）。
 const String kSrsCardWindowOpenScript =
     '''
 (function(){
@@ -2975,7 +2971,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         // 地址载进卡面自己（Windows 没有导航拦截，卡面会被整页带走）。
         onCreateWindow:
             (InAppWebViewController controller, CreateWindowAction action) =>
-                Future<bool>.value(srsCardCreateWindowHandled),
+                declineWebViewNewWindow(controller, action),
         shouldInterceptRequest:
             (
               InAppWebViewController controller,
