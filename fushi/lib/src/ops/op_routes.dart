@@ -3,10 +3,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show AiAgentActionsCompanion, FushiDatabase, StorageReadonlyException;
+    show AiAgentActionsCompanion, FushiDatabase;
 
-import 'package:fushi_engine/media/library_agent/library_changeset.dart'
-    show LibraryChangesetFailure;
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
@@ -36,6 +34,7 @@ import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 全部按域注册的路由，外加操作目录的通用面（`/api/admin/ops*`，`fushi_cli op`）。
@@ -141,21 +140,16 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
 /// 存储层的类型化拒绝 → 控制通道的错误。接在每条路由的唯一入口上
 /// （[CtlRoute.bindFailureTranslator]）：HTTP 直连、AI 助手、撤销拿到的是同一条。
 ///
-/// 只读门在存储写入层（`StorageWriteGate`）：处理器不判只读，写到库那一刻被拒，
-/// 这里回 409 `readonly`。
+/// 只读的判定点在存储写入层（`StorageWriteGate`）：路由上声明的只读门
+/// （`OpGates.writes`）只是让要写库的操作在动手之前就被拒，没声明的写路径写到库那
+/// 一刻同样被拒——两处回同一条：422 `rejected` + 既有文案。
 ///
-/// 变更集执行器把中途的错误包进 [LibraryChangesetFailure]（为了不丢撤销载荷）：按它
-/// 包着的原因认。
-CtlFailure? translateStorageFailure(Object error) {
-  final Object cause = error is LibraryChangesetFailure ? error.error : error;
-  return cause is StorageReadonlyException
-      ? const CtlFailure(
-          409,
-          StorageReadonlyException.code,
-          '数据已迁移到新版，旧版处于只读状态',
-        )
-      : null;
-}
+/// 包装层会把中途的错误包起来再抛（变更集执行器的 `LibraryChangesetFailure` 为了不
+/// 丢撤销载荷；drift 把远端 isolate 的异常包起来）：沿原因链认，见 [isStorageReadonlyError]。
+CtlFailure? translateStorageFailure(Object error) =>
+    isStorageReadonlyError(error)
+    ? const CtlFailure.rejected(kReadonlyDirectMessage)
+    : null;
 
 Iterable<CtlRoute> _routesOf(List<FushiOp> ops) =>
     ops.map((FushiOp op) => op.route);

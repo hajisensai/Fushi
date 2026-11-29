@@ -1131,6 +1131,9 @@ class ReaderFushiSource extends ReaderMediaSource {
                 layout: await DownloadRoot.current(),
               );
           await writeOnlineMangaShelfSidecar(relocated);
+        } on StorageReadonlyException {
+          // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
+          rethrow;
         } on Object catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushiSource.deleteBook.keepDownloads',
@@ -1276,6 +1279,8 @@ class ReaderFushiSource extends ReaderMediaSource {
       );
       debugPrint('[ReaderFushiSource] deleteBook: $reason');
       return DeleteBookResult.failure(reason);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushiSource.deleteBook', e, stack);
       debugPrint('[ReaderFushiSource] deleteBook failed: $e');
@@ -1439,6 +1444,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         return DeleteBookResult.failure(reason);
       }
       return DeleteBookResult.success(localFiles: removed.localFiles);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.deleteSrtShelfBook',

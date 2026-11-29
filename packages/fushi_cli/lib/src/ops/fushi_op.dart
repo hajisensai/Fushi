@@ -667,8 +667,8 @@ class FushiOp {
     this.decl, {
     OpHandler? run,
     CtlRoute? legacyRoute,
-    this.availability,
-    this.availabilityFor,
+    OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
     this.undo,
     this.taskStatus,
     this.taskIdOf,
@@ -729,13 +729,6 @@ class FushiOp {
   bool get confirm => decl.confirm;
   bool get inProcessOnly => decl.inProcessOnly;
   bool get sensitiveResult => decl.sensitiveResult;
-
-  /// 平台 / 合规 / 模块开关 / 前置条件。null = 恒可用。
-  final OpAvailability Function()? availability;
-
-  /// 要看调用参数才能判的可用性（见 [CtlRoute.availabilityFor]）；[OpSpec] 来路拿到的
-  /// 是解析好的 [OpArgs]。
-  final CtlCallAvailability? availabilityFor;
 
   final OpUndo? undo;
 
@@ -799,8 +792,10 @@ class FushiOp {
   /// 这次执行结果对应的任务 id（没有返回 null）。
   String? taskIdFrom(Object? result) => (taskIdOf ?? defaultOpTaskIdOf)(result);
 
+  /// 此刻的可用性（平台 / 合规 / 模块开关 / 前置条件）。门只有路由上那一份声明
+  /// （路由构造处声明的，或本操作构造时绑上去的）：清单、调用器、HTTP 直连都读它。
   OpAvailability currentAvailability() =>
-      availability?.call() ?? const OpAvailability.available();
+      route.availability?.call() ?? const OpAvailability.available();
 
   FushiOpSpec get spec => FushiOpSpec(
     id: id,
@@ -907,7 +902,7 @@ class OpDescription {
   final bool confirm;
   final OpAvailability Function()? availability;
 
-  /// 见 [FushiOp.availabilityFor]。
+  /// 要看调用参数才能判的可用性（见 [CtlRoute.availabilityFor]）。
   final CtlCallAvailability? availabilityFor;
   final OpUndo? undo;
 

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -84,6 +85,7 @@ void main() {
       database: () => db,
       shelf: () => shelf,
       aiSettings: _NoAi.new,
+      gates: OpGates.fake(readonly: () => readonly),
     );
     collectionId = await db.createMediaCollection(
       'Show',
@@ -239,7 +241,11 @@ void main() {
           'keys': <String>['video:v1'],
         },
       ),
-      throwsA(isA<StorageReadonlyException>()),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     await expectLater(
       call(
@@ -247,7 +253,11 @@ void main() {
         '$kCollectionCtlRoot/$collectionId/sort',
         body: <String, Object?>{'by': 'title'},
       ),
-      throwsA(isA<StorageReadonlyException>()),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     final Map<String, Object?> dry =
         await call(

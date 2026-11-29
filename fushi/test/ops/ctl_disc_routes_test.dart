@@ -155,7 +155,10 @@ void main() {
     );
     routes = buildDiscCtlRoutesFor(
       database: () => db,
-      gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
+      gates: OpGates.fake(
+        moduleOn: (ModuleId _) => enabled,
+        readonly: () => readonly,
+      ),
       probe: (DiscRef disc) async => probeResult,
       open: (DiscRef disc, int? collection) async =>
           opened.add((disc, collection)),
@@ -298,7 +301,11 @@ void main() {
           '$kDiscCtlRoot/open',
           body: const <String, Object?>{'uid': 'disc2-a'},
         ),
-        throwsA(isA<StorageReadonlyException>()),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having((CtlFailure f) => f.code, 'code', 'rejected'),
+        ),
       );
     });
   });
@@ -402,7 +409,7 @@ void main() {
     for (final FushiOp op in catalog.ops) {
       expect(op.risk, OpRisk.read, reason: op.id);
       expect(op.undo, isNull, reason: op.id);
-      expect(op.availability, isNotNull, reason: op.id);
+      expect(op.route.availability, isNotNull, reason: op.id);
       expect(op.id, startsWith('disc.'));
     }
   });

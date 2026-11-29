@@ -111,7 +111,8 @@ Matcher _fails(String code) =>
 Matcher _unavailable(String code) => throwsA(
   isA<CtlFailure>()
       .having((CtlFailure f) => f.status, 'status', 422)
-      .having((CtlFailure f) => f.message, 'message', startsWith(code)),
+      // HTTP 直连面：短码在 error 字段，文案是既有的中文说明。
+      .having((CtlFailure f) => f.code, 'code', code),
 );
 
 List<Map<String, Object?>> _results(Map<String, Object?> r) =>

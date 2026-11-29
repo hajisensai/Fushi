@@ -51,6 +51,36 @@ void main() {
     expect(await db.getPref('seed'), '1');
   });
 
+  test('走查询通道的写语句（… RETURNING / customSelect 里手写的写）同样被拒', () async {
+    readonly = true;
+    await expectLater(
+      db.customSelect('DELETE FROM ai_agent_actions RETURNING id').get(),
+      refused,
+    );
+    await expectLater(
+      db
+          .customSelect(
+            'UPDATE ai_agent_actions SET result_code = ? RETURNING id',
+            variables: <Variable<Object>>[const Variable<String>('x')],
+          )
+          .get(),
+      refused,
+    );
+    await expectLater(db.delete(db.aiAgentActions).goAndReturn(), refused);
+    // 本机偏好表照常可写，带 RETURNING 也一样。
+    await db
+        .customSelect(
+          "UPDATE preferences SET value = value WHERE key = 'seed' "
+          'RETURNING key',
+        )
+        .get();
+    readonly = false;
+    expect(
+      await db.customSelect('DELETE FROM ai_agent_actions RETURNING id').get(),
+      isEmpty,
+    );
+  });
+
   test('事务里第一条被拦下的写让整个事务回滚', () async {
     await db.setPref('k', 'before');
     readonly = true;

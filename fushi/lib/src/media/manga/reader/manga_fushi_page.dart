@@ -7883,7 +7883,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     Map<dynamic, dynamic> hit,
   ) async {
     final _MangaHitSentence? target = _hitSentenceAt(hit);
-    if (target == null || appModel.isMigrationReadonly) return null;
+    if (target == null || appModel.database.writeGate.isReadonly) {
+      return null;
+    }
     final bool known = await mangaAudioHasLineAt(
       appModel,
       bookKey: widget.bookKey,

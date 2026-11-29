@@ -136,7 +136,7 @@ void main() {
     );
   });
 
-  test('导入坏文件 422、配置不变；非 Windows 422（平台门）', () async {
+  test('导入坏文件 422、配置不变；非 Windows 501（平台门）', () async {
     final String bad = p.join(tmp.path, 'bad.tsv');
     File(bad).writeAsStringSync('x\ty\n');
     final String before = store.file.readAsStringSync();
@@ -149,10 +149,9 @@ void main() {
       _status(422),
     );
     expect(store.file.readAsStringSync(), before);
-    // 平台门声明在操作的 availability 上、由路由入口执行（422 platform_unsupported），
-    // 轮不到处理器里那条 501。
+    // 平台门声明在路由上、由路由入口执行；HTTP 直连面按短码回既有的 501 unsupported。
     windows = false;
-    expect(() => call('GET', kGameHookCodeCtlRoot), _status(422));
+    expect(() => call('GET', kGameHookCodeCtlRoot), _status(501));
   });
 
   test('导入 → 撤销写回原配置；之后被改过 → superseded', () async {

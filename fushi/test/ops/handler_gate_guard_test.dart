@@ -1,128 +1,93 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../helpers/source_mask.dart';
 
-/// 控制通道路由处理器里的横切门（架构重构 C5），按**判据**查，不按拒绝文案查。
+/// 控制通道的横切门只有一个声明处（架构重构 C5），按**读取面**查，不按名字名单、
+/// 不按拒绝文案查。
 ///
-/// **只读门**在存储写入层（`StorageWriteGate`，绑在主库上）：写语句发出去之前统一
-/// 拒绝，路由的唯一入口把它翻译成 409 `readonly`（`translateStorageFailure`）。处理器里
-/// 不许再读只读状态——下面第一条用例是「不许出现」，不是棘轮。唯一例外是「打开媒体」
-/// （它不是一条写语句，却以写进度 / 历史为前提）：直接问同一道门
-/// `writeGate.ensureWritable`，调用点按文件钉死。
+/// 模块开关、存储只读这两种状态，`lib/src/ops/` 里只有 `op_gates.dart` 读
+/// （`OpGates`：路由在构造处用它声明门，由路由的唯一入口 `CtlRoute.invoke` 执行）。
+/// 别的文件要拒绝调用只能声明门；确实不是门的读取（设置回显模块状态、把可见性整个
+/// 传给别的子系统去算、导航页签是否存在）逐文件按数登记在 [_nonGateReads]——多一处
+/// 少一处都红，登记数与现状相等。
 ///
-/// **模块门**的唯一声明是操作 / 路由的 `availability`（`kit.whenModule(...)`），由路由的
-/// 唯一入口 `CtlRoute.invoke` 执行。处理器里读模块开关的存量还没迁完：按「模块开关的
-/// 读取 + 名字以 Enabled / Visible 结尾的判据的使用」逐文件记数（基线
-/// `goldens/handler_gate_reads.json`），只许减不许增——新写一处手写门，不管拒绝文案
-/// 怎么措辞、复用哪个注入闭包，这个数都会变大。迁走一处后用
-/// `FUSHI_HANDLER_GATES_WRITE=1` 重录基线。
-const String _baselinePath = 'test/ops/goldens/handler_gate_reads.json';
+/// 读取面 = 这几个符号的任何引用：`moduleVisibility` / `moduleEnabled` /
+/// `isAiModuleEnabled`（模块开关）、`isMigrationReadonly` / `writeGate`（只读），以及
+/// `OpGates` 上给非门读取开的 `isModuleOn` / `isReadonly`。换个闭包名、换句文案绕不
+/// 过去：不经这几个符号拿不到状态。
+final RegExp _stateRead = RegExp(
+  r'\bmoduleVisibility\b|\bmoduleEnabled\b|\bisAiModuleEnabled\b|'
+  r'\bisMigrationReadonly\b|\bwriteGate\b|'
+  // OpGates 上给「不是门的读取」开的两个口子，同样逐处登记。
+  r'\bisModuleOn\b|\bgates\.isReadonly\b',
+);
 
-/// 「打开媒体」直接问存储层只读门的调用点。
-const Map<String, int> _openMediaGate = <String, int>{
-  'ctl_disc_routes.dart': 1,
+/// 不是门的读取：文件 → 处数。
+const Map<String, int> _nonGateReads = <String, int>{
+  // AI 下载会话：AI 模块关着时会话协议回 `disabled`（宿主会话自己的回包形状）；
+  // 把可见性传给「在线来源哪些域可见」的判据（选后端，不拒绝调用）。
+  'ctl_ai_download_routes.dart': 2,
+  // AI 库管家：AI 模块关着时只跑不用 AI 的那几步。
+  'ctl_library_curate_routes.dart': 1,
+  // 列条目 / 列来源时按模块可见性过滤（不拒绝调用）。
   'ctl_library_routes.dart': 1,
+  // 关联推断：AI 模块关着时只用规则。
+  'ctl_media_links_routes.dart': 1,
+  // 导航：首页此刻有哪些页签（`nav` 列出 / 切换页签）。
+  'ctl_online_routes.dart': 2,
+  // 设置回显：AI 模块开没开。
+  'ctl_settings_ai_routes.dart': 2,
+  // 设置项的可见性判据（哪些设置项此刻在设置页里）。
+  'ctl_settings_body_downloads.dart': 1,
+  'ctl_settings_body_music_effects.dart': 1,
+  'ctl_settings_body_tracking.dart': 1,
+  'ctl_settings_body_video_providers.dart': 2,
+  // `settings modules`：模块开关本身的读写。
+  'ctl_settings_routes.dart': 4,
 };
 
-final RegExp _readonlyRead = RegExp(
-  r'\bisMigrationReadonly\b|\b_?[iI]sReadonly\b|\b_?requireWritable\b|\bmigrationReadonly\b',
-);
-final RegExp _writeGate = RegExp(r'\bwriteGate\b');
-final RegExp _moduleRead = RegExp(
-  r'\bmoduleVisibility\b|\bmoduleEnabled\b|\b\w*(?:Enabled|Visible)\b',
-);
-
-/// lib/src/ops 下的路由实现文件（`ctl_*.dart`）：文件名 → 掩掉注释与字符串后的源码。
-Map<String, String> _handlerSources() => <String, String>{
+Map<String, String> _opsSources() => <String, String>{
   for (final FileSystemEntity f in Directory('lib/src/ops').listSync())
-    if (f is File &&
-        f.uri.pathSegments.last.startsWith('ctl_') &&
-        f.path.endsWith('.dart'))
+    if (f is File && f.path.endsWith('.dart'))
       f.uri.pathSegments.last: maskCommentsAndStrings(f.readAsStringSync()),
 };
 
-Map<String, int> _count(RegExp pattern) {
+Map<String, int> _count(
+  RegExp pattern, {
+  Set<String> except = const <String>{},
+}) {
   final Map<String, int> found = <String, int>{};
-  _handlerSources().forEach((String name, String src) {
+  _opsSources().forEach((String name, String src) {
+    if (except.contains(name)) return;
     final int n = pattern.allMatches(src).length;
     if (n > 0) found[name] = n;
   });
-  return Map<String, int>.fromEntries(
-    found.entries.toList()..sort(
-      (MapEntry<String, int> a, MapEntry<String, int> b) =>
-          a.key.compareTo(b.key),
-    ),
-  );
+  return found;
 }
 
 void main() {
-  test('处理器不读只读状态：只读门在存储写入层', () {
-    expect(_handlerSources(), isNotEmpty);
+  test('模块开关与只读状态只有 op_gates.dart 读；不是门的读取逐处登记', () {
+    expect(_opsSources(), isNotEmpty);
     expect(
-      _count(_readonlyRead),
-      isEmpty,
+      _count(_stateRead, except: <String>{'op_gates.dart'}),
+      _nonGateReads,
       reason:
-          '路由处理器里又读了只读状态。只读由存储写入层统一拒绝（StorageWriteGate），'
-          '处理器不用判、也不许判。',
+          'lib/src/ops/ 里读模块开关 / 只读状态的地方变了。要拒绝调用就在路由上声明门'
+          '（OpContext.gates：gates.module / gates.writes / …），由 CtlRoute.invoke 执行；'
+          '确实不是门的读取在本文件的 _nonGateReads 里按文件登记处数。',
     );
-    expect(
-      _count(_writeGate),
-      _openMediaGate,
-      reason: '只有「打开媒体」直接问存储层的只读门；别的写入口不用问（写到库时自然被拒）。',
-    );
-    // 拒绝文案也不该再出现在处理器里（只在 translateStorageFailure 一处）。
+  });
+
+  test('只读的拒绝文案只有一个出处', () {
     final List<String> texts = <String>[
       for (final FileSystemEntity f in Directory('lib/src/ops').listSync())
         if (f is File &&
             f.path.endsWith('.dart') &&
-            maskComments(f.readAsStringSync()).contains('旧版处于只读状态'))
+            maskComments(f.readAsStringSync()).contains("'数据已迁移到新版，旧版处于只读状态'"))
           f.uri.pathSegments.last,
     ];
-    expect(texts, <String>['op_routes.dart']);
-  });
-
-  test('处理器里读模块开关的地方只许减不许增（按判据记数）', () {
-    final Map<String, int> found = _count(_moduleRead);
-    final File baselineFile = File(_baselinePath);
-    if (Platform.environment['FUSHI_HANDLER_GATES_WRITE'] == '1') {
-      baselineFile.writeAsStringSync(
-        '${const JsonEncoder.withIndent('  ').convert(found)}\n',
-      );
-    }
-    final Map<String, int> baseline = <String, int>{
-      for (final MapEntry<String, Object?> e
-          in (jsonDecode(baselineFile.readAsStringSync())
-                  as Map<String, Object?>)
-              .entries)
-        e.key: e.value! as int,
-    };
-    final List<String> grown = <String>[
-      for (final MapEntry<String, int> e in found.entries)
-        if (e.value > (baseline[e.key] ?? 0))
-          '${e.key}：${e.value}（基线 ${baseline[e.key] ?? 0}）',
-    ];
-    expect(
-      grown,
-      isEmpty,
-      reason:
-          '处理器里新读了模块开关 / 新用了一处 …Enabled / …Visible 判据。模块门只声明'
-          '一次：写在操作的 availability 上（kit.whenModule），由 CtlRoute.invoke 执行。\n'
-          '${grown.join('\n')}',
-    );
-    final List<String> stale = <String>[
-      for (final MapEntry<String, int> e in baseline.entries)
-        if ((found[e.key] ?? 0) < e.value)
-          '${e.key}：${found[e.key] ?? 0}（基线 ${e.value}）',
-    ];
-    expect(
-      stale,
-      isEmpty,
-      reason:
-          '迁走了手写的模块门：FUSHI_HANDLER_GATES_WRITE=1 重录基线。\n'
-          '${stale.join('\n')}',
-    );
+    expect(texts, <String>['op_gates.dart']);
   });
 }

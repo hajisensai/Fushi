@@ -336,7 +336,7 @@ Future<void> _openCardSource({
 }) async {
   final AppModel app = ref.read(appProvider);
   final NavigatorState? navigator = app.navigatorKey.currentState;
-  if (navigator == null || app.isMigrationReadonly) return;
+  if (navigator == null || app.database.writeGate.isReadonly) return;
   // 游戏 / 音乐出处没有「回看并改原卡」的审阅形态（游戏台词不在可重放的正文里，
   // 音乐只是一段原曲）：直接落到出处本身，不建 [SourceReviewSession]。
   switch (link.kind) {

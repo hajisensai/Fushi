@@ -63,12 +63,13 @@ void main() {
     expect(gated, greaterThan(150));
   });
 
-  test('存储层的只读拒绝在每条域路由的入口上翻译成 409 readonly', () {
+  test('存储层的只读拒绝在每条域路由的入口上翻译成 422 rejected（与声明的只读门同一条）', () {
     final CtlFailure? failure = translateStorageFailure(
       const StorageReadonlyException('DELETE FROM x'),
     );
-    expect(failure?.status, 409);
-    expect(failure?.code, 'readonly');
+    expect(failure?.status, 422);
+    expect(failure?.code, 'rejected');
+    expect(failure?.message, '数据已迁移到新版，旧版处于只读状态');
     expect(translateStorageFailure(StateError('x')), isNull);
     // 变更集执行器包了一层（带撤销载荷）：按包着的原因认。
     expect(
@@ -79,7 +80,7 @@ void main() {
           StackTrace.empty,
         ),
       )?.code,
-      'readonly',
+      'rejected',
     );
     final List<CtlRoute> domain = buildDomainOpRoutes(
       OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),

@@ -113,6 +113,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -1112,6 +1113,8 @@ void main([List<String> args = const <String>[]]) {
 
       /// Capture Flutter framework errors with full details.
       FlutterError.onError = (details) {
+        // 只读状态下点了会写库的操作：写入层拒绝，这里翻成提示（唯一映射处）。
+        if (noticeStorageReadonly(details.exception)) return;
         final msg = details.exceptionAsString();
         FlutterError.presentError(details);
         // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
@@ -1140,11 +1143,14 @@ void main([List<String> args = const <String>[]]) {
       /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
       /// 引擎把它再当未处理崩溃上报。
       PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+        if (noticeStorageReadonly(error)) return true;
         ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
         return true;
       };
     },
     (exception, stack) {
+      if (noticeStorageReadonly(exception)) return;
+
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);

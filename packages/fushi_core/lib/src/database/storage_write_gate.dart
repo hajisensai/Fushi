@@ -13,8 +13,8 @@ library;
 
 import 'package:drift/drift.dart';
 
-/// 存储处于只读状态，这次写入被拒绝。各调用面自己映射：控制通道回 409 `readonly`，
-/// 界面按「已迁移只读」提示。
+/// 存储处于只读状态，这次写入被拒绝。各调用面自己映射：控制通道回 422 `rejected`
+/// （与路由上声明的只读门同一条回包），界面按「已迁移只读」提示。
 class StorageReadonlyException implements Exception {
   const StorageReadonlyException(this.what);
 
@@ -123,6 +123,18 @@ final class StorageWriteGateInterceptor extends QueryInterceptor {
   ) {
     _check(statement);
     return super.runDelete(executor, statement, args);
+  }
+
+  /// `INSERT … RETURNING` / `UPDATE … RETURNING` / `DELETE … RETURNING` 以及
+  /// `customSelect` 里手写的写语句都走查询通道：同样按语句开头认。
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (_writes.hasMatch(statement)) _check(statement);
+    return super.runSelect(executor, statement, args);
   }
 
   @override

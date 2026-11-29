@@ -13,6 +13,7 @@ class _Presenter extends CtlShelfPresenter {
   Future<Map<String, Object?>> readBody(
     shelf.Request request,
     CtlRoute route,
+    Map<String, String> params,
   ) async {
     final String text = await request.readAsString();
     if (text.trim().isEmpty) return const <String, Object?>{};
@@ -150,9 +151,16 @@ void main() {
         await send(routes, _req('GET', '/api/admin/nope')),
         startsWith('404'),
       );
-      // shelf 自己就拒收坏转义的 URI，直接验匹配器。
-      expect(routes.first.match('/api/admin/things/%E0'), isNull);
-      expect(routes.first.match('/api/admin/things/%zz'), isNull);
+      // shelf 自己就拒收坏转义的 URI，直接验匹配器：字面前缀对上了、参数段的转义
+      // 是坏的——那是一条坏请求（分发层交给 presenter.failure），不是「没有这条路由」。
+      expect(
+        () => routes.first.match('/api/admin/things/%E0'),
+        throwsFormatException,
+      );
+      expect(
+        () => routes.first.match('/api/admin/things/%zz'),
+        throwsArgumentError,
+      );
     });
 
     test('原始路由：处理器自己读写 shelf；`*name` 收下剩余整段路径；anyMethod 收任何方法', () async {
@@ -376,22 +384,114 @@ void main() {
       );
     });
 
-    test('exactPaths：尾斜杠、连续斜杠不等于原路径', () async {
-      final List<CtlRoute> routes = <CtlRoute>[
-        CtlRoute.get('/api/admin/things', (CtlCall call) async => 'list'),
-        CtlRoute.get(
-          '/api/admin/things/:id',
-          (CtlCall call) async => call.params['id'],
-        ),
-      ];
-      final CtlRoute list = routes.first;
-      expect(list.match('/api/admin/things/'), isNotNull);
-      expect(list.match('/api/admin/things/', exact: true), isNull);
-      expect(list.match('/api/admin//things', exact: true), isNull);
-      expect(list.match('/api/admin/things', exact: true), isNotNull);
+    test('路径怎么对由路由的 paths 声明定：span 按字面，尾斜杠、连续斜杠不等于原路径', () {
+      Future<Object?> echo(CtlCall call) async => call.params['id'];
+      final CtlRoute loose = CtlRoute.get('/api/admin/things', echo);
+      expect(loose.match('/api/admin/things/'), isNotNull);
+      final CtlRoute list = CtlRoute(
+        'GET',
+        '/api/admin/things',
+        echo,
+        paths: CtlPathStyle.span,
+      );
+      expect(list.match('/api/admin/things/'), isNull);
+      expect(list.match('/api/admin//things'), isNull);
+      expect(list.match('/api/admin/things'), isNotNull);
+      final CtlRoute one = CtlRoute(
+        'GET',
+        '/api/admin/things/:id',
+        echo,
+        paths: CtlPathStyle.span,
+      );
+      expect(one.match('/api/admin/things/a%20b')?['id'], 'a b');
+      // 参数是字面前后缀之间的整段（可以带斜杠），与服务端 admin 表历来的切法一致。
+      expect(one.match('/api/admin/things/a/b')?['id'], 'a/b');
+      final CtlRoute raw = CtlRoute(
+        'DELETE',
+        '/api/admin/things/:id',
+        echo,
+        paths: CtlPathStyle.spanRaw,
+      );
+      expect(raw.match('/api/admin/things/a%20b')?['id'], 'a%20b');
+    });
+
+    test('不可用的两种回包从同一份 OpAvailability 派生：HTTP 直连按短码查表，调用器一律 422', () async {
+      const OpAvailability platform = OpAvailability.unavailable(
+        'platform_unsupported',
+        'windows only',
+        '只支持 Windows',
+      );
+      expect(platform.toDirectFailure().status, 501);
+      expect(platform.toDirectFailure().code, 'unsupported');
+      expect(platform.toDirectFailure().message, '只支持 Windows');
+      expect(platform.toInvokerFailure().status, 422);
       expect(
-        routes.last.match('/api/admin/things/a%20b', exact: true),
-        <String, String>{'id': 'a b'},
+        platform.toInvokerFailure().message,
+        'platform_unsupported: windows only',
+      );
+      const OpAvailability search = OpAvailability.unavailable(
+        'web_search_off',
+        'off',
+        '已关闭',
+      );
+      expect(search.toDirectFailure().code, 'web_search_off');
+      expect(search.toDirectFailure().status, 422);
+
+      // 参数错误先于不看参数的门（HTTP 直连面）；调用器面上门先于参数。
+      final CtlRoute route = CtlRoute.post(
+        '/api/admin/gated',
+        (CtlCall call) async => 'ran',
+        prepare: (CtlCall call) => call.optBool('ok') == true
+            ? call
+            : throw const CtlFailure.badRequest('ok missing'),
+        availability: () => platform,
+      );
+      const CtlCall bad = CtlCall(method: 'POST', path: '/api/admin/gated');
+      await expectLater(
+        route.invoke(bad),
+        throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 400)),
+      );
+      await expectLater(
+        route.invoke(bad, face: CtlFace.invoker),
+        throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 422)),
+      );
+
+      // 只进清单的门：HTTP 直连面不在这里拒绝，调用器照常拒绝。
+      final CtlRoute listed = CtlRoute.get(
+        '/api/admin/listed',
+        (CtlCall call) async => 'ran',
+        availability: () => const OpAvailability.unavailableDeferringDirect(
+          'store_restricted',
+          'downloads',
+        ),
+      );
+      const CtlCall get = CtlCall(method: 'GET', path: '/api/admin/listed');
+      expect(await listed.invoke(get), 'ran');
+      await expectLater(
+        listed.invoke(get, face: CtlFace.invoker),
+        throwsA(isA<CtlFailure>()),
+      );
+
+      // 按调用判的门可以是异步的（查库才知道归哪个模块）。
+      final CtlRoute later = CtlRoute.get(
+        '/api/admin/later',
+        (CtlCall call) async => 'ran',
+        availabilityFor: (CtlCall call) async =>
+            const OpAvailability.unavailable(
+              'module_disabled',
+              'manga',
+              '漫画模块已关闭',
+            ),
+      );
+      await expectLater(
+        later.invoke(const CtlCall(method: 'GET', path: '/api/admin/later')),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.message,
+            'message',
+            '漫画模块已关闭',
+          ),
+        ),
       );
     });
   });

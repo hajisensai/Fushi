@@ -19,7 +19,6 @@ import '../../ops/book_metadata_test_fixture.dart';
 void main() {
   late FushiDatabase db;
   late Directory thumbs;
-  late BookMetaTestModel model;
   late BookArtStore store;
 
   setUp(() async {
@@ -28,7 +27,6 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     thumbs = await Directory.systemTemp.createTemp('fushi_art_clear_');
-    model = BookMetaTestModel(db, prefs, thumbs);
     store = BookArtStore.of(thumbs);
     await store.write(
       record: const BookArtRecord(

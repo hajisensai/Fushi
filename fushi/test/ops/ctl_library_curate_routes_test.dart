@@ -262,7 +262,7 @@ void main() {
       LibraryCurateAutoHost(
         settings: prefs,
         autoOn: () => prefs.libraryCurateAuto,
-        gates: OpGates.fake(),
+        aiModuleEnabled: () => true,
         curator: () => curator,
       ),
     );

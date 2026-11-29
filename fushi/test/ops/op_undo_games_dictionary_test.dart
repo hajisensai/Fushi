@@ -463,7 +463,7 @@ void main() {
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
     final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(
       host,
-      gates: OpGates.fake(),
+      gates: OpGates.fake(windows: () => gameOpsPlatformSupported()),
     );
     final Set<String> replaced = <String>{
       for (final CtlRoute r in gameRoutes) '${r.method} ${r.pattern}',

@@ -269,6 +269,36 @@ void main() {
     expect(await status('things.get', <String, Object?>{'key': 'a'}), 409);
   });
 
+  test('门声明在路由上：清单 / 检索 / 调用器读的是同一份', () async {
+    bool available = true;
+    final List<CtlRoute> declared = routes();
+    declared
+        .firstWhere(
+          (CtlRoute r) =>
+              r.method == 'GET' && r.pattern == '/api/admin/things/:key',
+        )
+        .bindAvailability(
+          () => available
+              ? const OpAvailability.available()
+              : const OpAvailability.unavailable('module_disabled'),
+        );
+    final OpCatalog catalog = OpCatalog.build(declared, descriptions);
+    expect(catalog['things.get']!.currentAvailability().isAvailable, isTrue);
+    available = false;
+    expect(
+      catalog['things.get']!.currentAvailability().code,
+      'module_disabled',
+    );
+    expect(
+      catalog.available().map((FushiOp op) => op.id),
+      isNot(contains('things.get')),
+    );
+    await expectLater(
+      OpInvoker(catalog).invoke('things.get', <String, Object?>{'key': 'a'}),
+      throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 422)),
+    );
+  });
+
   test('检索：id 段命中排在前面，只返回可用的', () {
     final OpCatalog catalog = OpCatalog.build(routes(), descriptions);
     expect(catalog.search('delete thing').first.id, 'things.delete');
