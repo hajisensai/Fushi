@@ -1,7 +1,6 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
-import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 「从制卡历史导入」的操作描述；路由见 `ctl_srs_mined_import_routes.dart`。

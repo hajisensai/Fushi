@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/remote.dart' show DriftRemoteException;
 import 'package:fushi_core/fushi_core.dart'
     show StorageReadonlyAuthority, StorageReadonlyException;
 import 'package:fushi_engine/media/library_agent/library_changeset.dart'
@@ -13,16 +12,19 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 这个错误是不是「存储只读，写入被拒」（`StorageWriteGate` / `ManagedFileWrites` 抛的
 /// [StorageReadonlyException]）。
 ///
-/// 包装层会把它包起来再抛（变更集执行器的 [LibraryChangesetFailure] 为了不丢撤销载荷；
-/// drift 把远端 isolate 的异常包成 [DriftRemoteException]）：沿原因链认。各调用面
-/// （控制通道回包、顶层错误钩子）都问这一处，不各自拆包。
+/// 包装层会把它包起来再抛（变更集执行器的 [LibraryChangesetFailure] 为了不丢撤销载荷）：
+/// 沿原因链认。各调用面（控制通道回包、顶层错误钩子）都问这一处，不各自拆包。
+///
+/// drift 的远端包装（`DriftRemoteException`）不会出现在这条链上：只读门是每个
+/// [FushiDatabase] 实例在**调用方 isolate** 里的拦截器（`StorageWriteGateInterceptor`
+/// 包在 drift 连接外面，跨 isolate 的 `FushiSharedConnection` 也在接的一方装自己的门），
+/// 拒绝在 SQL 进 drift 请求通道之前就地抛出，从不经后台 isolate 绕回来。
 bool isStorageReadonlyError(Object error) {
   Object? cause = error;
   for (int depth = 0; depth < 8 && cause != null; depth++) {
     if (cause is StorageReadonlyException) return true;
     cause = switch (cause) {
       LibraryChangesetFailure(:final Object error) => error,
-      DriftRemoteException(:final Object remoteCause) => remoteCause,
       _ => null,
     };
   }

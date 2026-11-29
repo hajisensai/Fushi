@@ -1,6 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart' show kWebCtlClearRanges;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 

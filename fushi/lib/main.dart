@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse, PlatformDispatcher;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1138,7 +1138,7 @@ void main([List<String> args = const <String>[]]) {
 
         /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
         /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
-        /// [runZonedGuarded] 的 onError——它们走 [PlatformDispatcher.onError]。此前没装
+        /// [runZonedGuarded] 的 onError——它们走 `PlatformDispatcher.onError`。此前没装
         /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
         /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
         /// 引擎把它再当未处理崩溃上报。

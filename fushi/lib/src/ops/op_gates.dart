@@ -229,8 +229,9 @@ class OpGates {
       : _open;
 
   /// 这条路由要写库（或写与库同属一份数据的文件、为写库起外部进程 / 发联网请求）：
-  /// 存储只读时不执行。按调用判——它不影响「当前可用的操作」清单。
-  late final CtlCallAvailability writes = (CtlCall _) => _writableNow();
+  /// 存储只读时不执行。按调用判——它不影响「当前可用的操作」清单。声明处传 tear-off
+  /// （`availabilityFor: gates.writes`）。
+  OpAvailability writes(CtlCall _) => _writableNow();
 
   /// 同 [writes]，文案另给（「打开媒体」那一句）。
   CtlCallAvailability writesSaying(String directMessage) =>
