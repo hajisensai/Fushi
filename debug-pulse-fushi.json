@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T01:42:32Z",
+ "generatedAt": "2026-11-29T01:43:45Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
-  "seq": 33327
+  "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
+  "seq": 33328
  },
  "builds": [
   {
@@ -617,10 +617,14 @@
   }
  ],
  "pending": {
-  "headSha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
-  "headSeq": 33327,
+  "headSha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
+  "headSeq": 33328,
   "prs": [],
   "direct": [
+   {
+    "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
+    "subject": "chore(bugs): settle BUG number collisions on d02b183df"
+   },
    {
     "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
     "subject": "Merge remote-tracking branch 'origin/arch/op-task-identity' into integration/arch-merge-4"
