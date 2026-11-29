@@ -1,4 +1,5 @@
 import 'ratchet.dart';
+import 'rules/ops_gate_reads.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
@@ -12,4 +13,5 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   PlatformDirsViaAppPaths(),
   PureDartPackageImports(),
   StorageWriteAccessRule(),
+  OpsGateReadsRule(),
 ];

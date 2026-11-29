@@ -79,12 +79,13 @@ List<CtlRoute> buildTtsPackageCtlRoutes(TtsCtlDeps deps) {
       h.importPackage,
       availability: manga,
       // 模块门之后：包路径写错先回 400，再看只读。
-      availabilityFor: (CtlCall call) {
-        h._absolutePath(call, 'file');
-        return isDryRunCall(call)
-            ? const OpAvailability.available()
-            : deps.gates.writableNow();
-      },
+      availabilityFor: allCallGates(<CtlCallAvailability>[
+        (CtlCall call) {
+          h._absolutePath(call, 'file');
+          return const OpAvailability.available();
+        },
+        deps.gates.writesUnless(isDryRunCall),
+      ]),
     ),
     CtlRoute.get(
       '$kTtsMangaPackageCtlRoot/tasks/:id',

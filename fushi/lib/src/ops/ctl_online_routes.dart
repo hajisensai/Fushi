@@ -52,6 +52,8 @@ import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/module_registry.dart' show moduleOfHomeTab;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart'
     show startDiscoveryItemDownload;
@@ -340,7 +342,18 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
     CtlRoute.post('/api/admin/playback/rate', ctl.playbackRate),
     // ── 页面导航 ──────────────────────────────────────────────────────────
     CtlRoute.get('/api/admin/navigation', ctl.listNavigation),
-    CtlRoute.post('/api/admin/navigation', ctl.navigate),
+    CtlRoute.post(
+      '/api/admin/navigation',
+      ctl.navigate,
+      // 页签归哪个模块由 `page` 定；页签名写错先回 400。
+      availabilityFor: gates.moduleOf(
+        (CtlCall call) =>
+            moduleOfHomeTab(homeTabFromCtlName(call.requireString('page'))),
+        (CtlCall call, ModuleId _) =>
+            '页面 ${ctlNavigationName(homeTabFromCtlName(call.requireString('page')))} '
+            '在本平台不可用或已在「功能模块」里关闭',
+      ),
+    ),
     // ── AI 下载会话 ───────────────────────────────────────────────────────
     ...buildAiDownloadCtlRoutes(context),
   ];
@@ -2237,11 +2250,6 @@ class _OnlineCtl {
   /// 关掉的页签在那里被拒）。`pop` 时先退回首页外壳（等同连按返回）。
   Future<Object?> navigate(CtlCall call) async {
     final HomeTab tab = homeTabFromCtlName(call.requireString('page'));
-    if (!homeActiveTabs(appModel.moduleVisibility).contains(tab)) {
-      throw CtlFailure.rejected(
-        '页面 ${ctlNavigationName(tab)} 在本平台不可用或已在「功能模块」里关闭',
-      );
-    }
     final NavigatorState? navigator = context.navigator;
     if (navigator == null) throw const CtlFailure.conflict('主窗口尚未就绪');
     if (call.optBool('pop') ?? false) {
@@ -2356,10 +2364,8 @@ OpAvailability _onlineKindAvailability(OpGates gates, OnlineCtlKind kind) {
       '本平台没有 LNReader 插件运行时',
     ),
   };
-  final OpAvailability store = gates.storeAllows(
-    capability,
-    restricted,
-    true,
-  )();
-  return store.isAvailable ? gates.supportedNow(hosted, unhosted) : store;
+  return allGates(<OpGate>[
+    gates.storeAllows(capability, restricted, true),
+    gates.supported(() => hosted, unhosted),
+  ])();
 }

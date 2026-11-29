@@ -699,6 +699,8 @@ plugins:
         'plugins:\n  fushi_lints:\n    path: ../packages/fushi_lints\n',
       );
       write('fushi/lib/a.dart', '');
+      // 作用域最窄的规则（控制通道目录）也要有文件可管。
+      write('fushi/lib/src/ops/c.dart', '');
       write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');
       write('packages/fushi_core/analysis_options.yaml', mounted);
       write('packages/fushi_core/lib/b.dart', '');

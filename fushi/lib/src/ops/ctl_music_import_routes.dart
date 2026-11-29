@@ -256,13 +256,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
   final OpGate plugins = allGates(<OpGate>[
     music,
-    gates.listingOnly(
-      gates.when(
-        () => isMusicPluginSourcesAvailable,
-        'plugins_unavailable',
-        'this device cannot run music plugins',
-      ),
-    ),
+    gates.supported(() => isMusicPluginSourcesAvailable, '本机不能运行音乐插件（插件管理不可用）'),
   ]);
 
   String absolutePath(CtlCall call, String name) {

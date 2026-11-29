@@ -41,11 +41,16 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 List<CtlRoute> buildAiDownloadCtlRoutes(
   OpContext context, {
   @visibleForTesting CtlAiDownloadOpener? open,
+  @visibleForTesting OpGates? gates,
 }) {
-  final _AiDownloadCtl ctl = _AiDownloadCtl(context, open);
+  final _AiDownloadCtl ctl = _AiDownloadCtl(
+    context,
+    open,
+    gates ?? context.gates,
+  );
   // 下载中心被上架合规裁掉时不进清单；HTTP 直连面由会话协议自己回 `disabled`。
-  final OpGate downloads = context.gates.listingOnly(
-    context.gates.storeAllows(StoreRestrictedCapability.downloads),
+  final OpGate downloads = ctl.gates.listingOnly(
+    ctl.gates.storeAllows(StoreRestrictedCapability.downloads),
   );
   return <CtlRoute>[
     CtlRoute.get(
@@ -57,6 +62,7 @@ List<CtlRoute> buildAiDownloadCtlRoutes(
       '/api/admin/ai-download/sessions',
       ctl.start,
       availability: downloads,
+      availabilityFor: ctl.startGate,
     ),
     CtlRoute.get(
       '/api/admin/ai-download/sessions/:id',
@@ -102,11 +108,12 @@ List<CtlRoute> buildAiDownloadCtlRoutes(
 }
 
 class _AiDownloadCtl {
-  _AiDownloadCtl(this.context, CtlAiDownloadOpener? open) {
+  _AiDownloadCtl(this.context, CtlAiDownloadOpener? open, this.gates) {
     sessions = CtlAiDownloadSessions(open ?? _open);
   }
 
   final OpContext context;
+  final OpGates gates;
   late final CtlAiDownloadSessions sessions;
 
   AppModel get appModel => context.appModel;
@@ -123,15 +130,33 @@ class _AiDownloadCtl {
     return Future<HostAssistantSession>.value(_openMedia(domain));
   }
 
-  /// 发现页「AI 下载」按钮同一组门（`discoveryAiAcquireAction`）+ 提供商指派
-  /// （`openAiMediaAcquisition` 在未指派时引导去设置，这里回 422 说明去哪配）。
+  /// `novel` / `manga` / `game` 会话：发现页「AI 下载」按钮同一组门
+  /// （`discoveryAiAcquireAction`：下载 / 外部发现两项合规 + AI 模块；按钮另判的「偏好
+  /// 就绪」由路由的就绪门管——宿主初始化完成时偏好必已载入），声明在开会话路由上
+  /// （[startGate]），两个调用面都回既有的那一句 422。`video` 会话的门由它的组合根
+  /// 自己判（宿主会话协议的短码，互联 host 共用）。
+  late final OpGate _mediaAcquire = gates.rejectedAs(
+    allGates(<OpGate>[
+      gates.storeAllows(StoreRestrictedCapability.downloads),
+      gates.storeAllows(StoreRestrictedCapability.externalDiscovery),
+      gates.module(ModuleId.ai),
+    ]),
+    kCtlAiDownloadDisabledMessage,
+  );
+
+  /// 开会话路由的门：参数先验（种类 / 首句缺失回 400），再按种类过门。
+  OpAvailability startGate(CtlCall call) {
+    final CtlAiDownloadFeature feature = CtlAiDownloadFeature.parse(
+      call.requireString('domain'),
+    );
+    call.requireString('text');
+    return feature.mediaDomain == null
+        ? const OpAvailability.available()
+        : _mediaAcquire();
+  }
+
+  /// 提供商指派（`openAiMediaAcquisition` 在未指派时引导去设置，这里回 422 说明去哪配）。
   HostAssistantSession _openMedia(AiMediaAcquisitionDomain domain) {
-    if (!appModel.isPreferencesReady ||
-        !StoreRestrictedCapability.downloads.isAvailable ||
-        !StoreRestrictedCapability.externalDiscovery.isAvailable ||
-        !context.gates.isModuleOn(ModuleId.ai)) {
-      throw const HostAssistantUnavailable('disabled');
-    }
     if (resolveMediaAcquireAiProvider(appModel.prefsRepo) == null) {
       throw const HostAssistantUnavailable('no_provider');
     }

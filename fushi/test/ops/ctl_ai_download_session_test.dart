@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -352,6 +353,7 @@ void main() {
       routes = <String, CtlRoute>{
         for (final CtlRoute r in buildAiDownloadCtlRoutes(
           OpContext(ref: _NoRef(), focusMainWindow: () async {}),
+          gates: OpGates.fake(),
           open: (CtlAiDownloadFeature feature) async {
             if (feature == CtlAiDownloadFeature.video) {
               final _FakeVideoSession s = _FakeVideoSession();
@@ -526,6 +528,70 @@ void main() {
               ),
         ),
       );
+    });
+  });
+
+  group('开会话路由上声明的门（发现页「AI 下载」同一组）', () {
+    Map<String, CtlRoute> routesWith(OpGates gates, List<String> opened) =>
+        <String, CtlRoute>{
+          for (final CtlRoute r in buildAiDownloadCtlRoutes(
+            OpContext(ref: _NoRef(), focusMainWindow: () async {}),
+            gates: gates,
+            open: (CtlAiDownloadFeature feature) async {
+              opened.add(feature.name);
+              throw const HostAssistantUnavailable('no_provider');
+            },
+          ))
+            '${r.method} ${r.pattern}': r,
+        };
+
+    Future<Object?> start(Map<String, CtlRoute> routes, Object? domain) =>
+        routes['POST /api/admin/ai-download/sessions']!.invoke(
+          CtlCall(
+            method: 'POST',
+            path: '/api/admin/ai-download/sessions',
+            body: <String, Object?>{'domain': domain, 'text': 'x'},
+          ),
+        );
+
+    test('AI 模块关着：小说 / 漫画 / 游戏会话回既有那一句 422，不开会话', () async {
+      final List<String> opened = <String>[];
+      final Map<String, CtlRoute> routes = routesWith(
+        OpGates.fake(moduleOn: (ModuleId m) => m != ModuleId.ai),
+        opened,
+      );
+      for (final String domain in <String>['novel', 'manga', 'game']) {
+        await expectLater(
+          start(routes, domain),
+          throwsA(
+            isA<CtlFailure>()
+                .having((CtlFailure f) => f.status, 'status', 422)
+                .having((CtlFailure f) => f.code, 'code', 'rejected')
+                .having(
+                  (CtlFailure f) => f.message,
+                  'message',
+                  kCtlAiDownloadDisabledMessage,
+                ),
+          ),
+        );
+      }
+      expect(opened, isEmpty);
+    });
+
+    test('参数先验：种类写错先回 400；视频会话的门归它的组合根', () async {
+      final List<String> opened = <String>[];
+      final Map<String, CtlRoute> routes = routesWith(
+        OpGates.fake(moduleOn: (ModuleId m) => m != ModuleId.ai),
+        opened,
+      );
+      await expectLater(
+        start(routes, 'music'),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+        ),
+      );
+      await expectLater(start(routes, 'video'), throwsA(isA<CtlFailure>()));
+      expect(opened, <String>['video']);
     });
   });
 }

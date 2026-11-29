@@ -3,6 +3,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show ManagedFileWrites, StorageReadonlyAuthority, StorageReadonlyException;
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
@@ -149,6 +151,57 @@ void main() {
       );
       expect(staged.existsSync(), isFalse, reason: '坏的 staged 文件必须清掉');
       expect(File(dest).readAsBytesSync(), minimalJpeg(), reason: '旧封面不动');
+    });
+  });
+
+  group('存储只读：封面写入口与库同一道门', () {
+    late Directory dir;
+    late StorageReadonlyAuthority authority;
+    bool readonly = true;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('cover_ro_');
+      readonly = true;
+      authority = StorageReadonlyAuthority(() => readonly);
+      ManagedFileWrites.install(authority);
+    });
+
+    tearDown(() async {
+      ManagedFileWrites.uninstallForTesting();
+      await authority.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    test('只读时三个写入口都拒绝、不落盘，拒绝报回判据；可写后照常写', () async {
+      final List<StorageReadonlyException> rejected =
+          <StorageReadonlyException>[];
+      authority.rejections.listen(rejected.add);
+      final String dest = p.join(dir.path, 'cover.jpg');
+      final File source = File(p.join(dir.path, 'src.jpg'))
+        ..writeAsBytesSync(minimalJpeg());
+      final File staged = File(p.join(dir.path, 'staged.jpg'))
+        ..writeAsBytesSync(minimalJpeg());
+
+      await expectLater(
+        writeCoverBytesAtomically(bytes: minimalJpeg(), destPath: dest),
+        throwsA(isA<StorageReadonlyException>()),
+      );
+      await expectLater(
+        copyCoverFileAtomically(source: source, destPath: dest),
+        throwsA(isA<StorageReadonlyException>()),
+      );
+      await expectLater(
+        publishStagedCoverFile(staged: staged, destPath: dest),
+        throwsA(isA<StorageReadonlyException>()),
+      );
+      await pumpEventQueue();
+      expect(File(dest).existsSync(), isFalse);
+      expect(rejected, hasLength(3));
+
+      readonly = false;
+      authority.refresh();
+      await writeCoverBytesAtomically(bytes: minimalJpeg(), destPath: dest);
+      expect(File(dest).readAsBytesSync(), minimalJpeg());
     });
   });
 }
