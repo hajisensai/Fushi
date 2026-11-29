@@ -281,9 +281,27 @@ final LyricVisualizerEntry lumiereVisualizerEntry = LyricVisualizerEntry(
           artist: c.artist,
           album: c.album,
         ),
-        LumiereGlyphStyle.of(c.applyThemeFont(base)),
+        lumiereGlyphStyleFor(c, base),
       ),
   builder: (LyricVisualizerContext c) => LumiereVisualizer(context: c),
+);
+
+/// 绘光图集的字体：字族跟随宿主 / 主题，字重只认主题，没有就 w500（folia
+/// `resolveThemeFontWeight(theme, 500)`）——宿主默认文字样式的字重（Material 正文是 w400）不算。
+/// 预建图集与建场景都走这里，两边的字体才对得上。
+LumiereGlyphStyle lumiereGlyphStyleFor(
+  LyricVisualizerContext c,
+  TextStyle base,
+) => lumiereGlyphStyleOf(c.applyThemeFont(base), c.theme?.fontWeight);
+
+/// [themed]（已套主题字体）的字族 + 主题字重 [themeWeight]（null 时 w500）。
+LumiereGlyphStyle lumiereGlyphStyleOf(
+  TextStyle themed,
+  FontWeight? themeWeight,
+) => LumiereGlyphStyle(
+  fontFamily: themed.fontFamily,
+  fontFamilyFallback: themed.fontFamilyFallback,
+  fontWeight: themeWeight ?? FontWeight.w500,
 );
 
 class LumiereVisualizer extends StatefulWidget {
@@ -358,9 +376,7 @@ class LumiereVisualizerState extends State<LumiereVisualizer> {
     final LyricVisualizerContext c = widget.context;
     final LumiereScene scene = _sceneFor(
       c,
-      LumiereGlyphStyle.of(
-        c.applyThemeFont(DefaultTextStyle.of(buildContext).style),
-      ),
+      lumiereGlyphStyleFor(c, DefaultTextStyle.of(buildContext).style),
     );
     final double devicePixelRatio = MediaQuery.devicePixelRatioOf(buildContext);
     final LyricVisualizerTheme? theme = c.theme;

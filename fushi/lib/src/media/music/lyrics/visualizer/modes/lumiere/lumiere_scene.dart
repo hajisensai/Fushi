@@ -13,8 +13,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_bloom.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_catalog.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_echo.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_glyph_atlas.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_light_field.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_line_art.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_math.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_profile.dart';
@@ -234,78 +237,116 @@ List<Rgb?> lumiereGlyphKeywordColors(
 // 精灵
 // ---------------------------------------------------------------------------
 
-const double _spriteCell = 64;
+const double _spriteCell = 128;
 
 enum _Sprite { dot, star, bokeh, streak }
 
+/// 程序生成的光学小贴图（folia `light/sprites.ts`，白色、着色靠逐点颜色）：柔光点、四芒星、散景圆斑、
+/// 横向拉丝，每种一格拼成一张图集。
 ui.Image _buildSprites() {
   final ui.PictureRecorder recorder = ui.PictureRecorder();
   final Canvas canvas = Canvas(recorder);
-  const double h = _spriteCell / 2;
-  Paint radial(Offset c, double r, List<Color> colors, [List<double>? stops]) =>
-      Paint()..shader = ui.Gradient.radial(c, r, colors, stops);
-  // 光点
-  const Offset dot = Offset(h, h);
-  canvas.drawCircle(
-    dot,
-    h,
-    radial(
-      dot,
-      h,
-      const <Color>[Color(0xFFFFFFFF), Color(0x66FFFFFF), Color(0x00FFFFFF)],
-      const <double>[0, 0.25, 1],
-    ),
+  const double r = _spriteCell / 2;
+  Color white(double a) => Color.fromRGBO(255, 255, 255, a);
+  // 柔光点
+  const Offset dot = Offset(r, r);
+  canvas.drawRect(
+    Rect.fromCircle(center: dot, radius: r),
+    Paint()
+      ..shader = ui.Gradient.radial(
+        dot,
+        r,
+        <Color>[white(1), white(0.72), white(0.2), white(0)],
+        const <double>[0, 0.18, 0.45, 1],
+      ),
   );
-  // 星芒：十字两道光丝 + 小核
-  const Offset star = Offset(_spriteCell + h, h);
-  for (final bool vertical in <bool>[false, true]) {
+  // 四芒星：中心光晕 + 四条长芒 + 四条斜向短芒（叠加）
+  const Offset star = Offset(_spriteCell + r, r);
+  canvas
+    ..save()
+    ..clipRect(Rect.fromCircle(center: star, radius: r))
+    ..drawRect(
+      Rect.fromCircle(center: star, radius: r),
+      Paint()
+        ..shader = ui.Gradient.radial(
+          star,
+          r * 0.5,
+          <Color>[white(1), white(0.8), white(0.14), white(0)],
+          const <double>[0, 0.12, 0.4, 1],
+        ),
+    );
+  void ray(double angle, double length, double thickness, double alpha) {
     canvas
       ..save()
       ..translate(star.dx, star.dy)
-      ..scale(vertical ? 0.07 : 1, vertical ? 1 : 0.07);
-    canvas.drawCircle(
-      Offset.zero,
-      h,
-      radial(Offset.zero, h, const <Color>[
-        Color(0xFFFFFFFF),
-        Color(0x00FFFFFF),
-      ]),
+      ..rotate(angle);
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, -thickness)
+        ..lineTo(length, 0)
+        ..lineTo(0, thickness)
+        ..close(),
+      Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = ui.Gradient.linear(Offset.zero, Offset(length, 0), <Color>[
+          white(alpha),
+          white(0),
+        ]),
     );
     canvas.restore();
   }
-  canvas.drawCircle(
-    star,
-    h * 0.3,
-    radial(star, h * 0.3, const <Color>[Color(0xFFFFFFFF), Color(0x00FFFFFF)]),
-  );
+
+  for (int i = 0; i < 4; i++) {
+    ray(math.pi / 2 * i, r * 0.98, _spriteCell * 0.018, 0.95);
+  }
+  for (int i = 0; i < 4; i++) {
+    ray(math.pi / 2 * i + math.pi / 4, r * 0.42, _spriteCell * 0.01, 0.45);
+  }
+  canvas.restore();
   // 散景：亮边的软圆盘
-  const Offset bokeh = Offset(_spriteCell * 2 + h, h);
+  const Offset bokeh = Offset(_spriteCell * 2 + r, r);
   canvas.drawCircle(
     bokeh,
-    h * 0.96,
-    radial(
-      bokeh,
-      h * 0.96,
-      const <Color>[
-        Color(0x55FFFFFF),
-        Color(0x77FFFFFF),
-        Color(0xAAFFFFFF),
-        Color(0x00FFFFFF),
-      ],
-      const <double>[0, 0.7, 0.88, 1],
-    ),
+    r * 0.96,
+    Paint()
+      ..shader = ui.Gradient.radial(
+        bokeh,
+        r * 0.96,
+        <Color>[white(0.35), white(0.42), white(0.75), white(0)],
+        const <double>[0, 0.78, 0.9, 1],
+      ),
   );
-  // 光丝：横向
+  // 拉丝：横向渐变 × 纵向渐变（中间亮、四边透明）
+  const Rect streak = Rect.fromLTWH(
+    _spriteCell * 3,
+    0,
+    _spriteCell,
+    _spriteCell,
+  );
   canvas
-    ..save()
-    ..translate(_spriteCell * 3 + h, h)
-    ..scale(1, 0.12);
-  canvas.drawCircle(
-    Offset.zero,
-    h,
-    radial(Offset.zero, h, const <Color>[Color(0xFFFFFFFF), Color(0x00FFFFFF)]),
-  );
-  canvas.restore();
+    ..saveLayer(streak, Paint())
+    ..drawRect(
+      streak,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          streak.centerLeft,
+          streak.centerRight,
+          <Color>[white(0), white(1), white(0)],
+          const <double>[0, 0.5, 1],
+        ),
+    )
+    ..drawRect(
+      streak,
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = ui.Gradient.linear(
+          streak.topCenter,
+          streak.bottomCenter,
+          <Color>[white(0), white(1), white(0)],
+          const <double>[0, 0.5, 1],
+        ),
+    )
+    ..restore();
   final ui.Picture picture = recorder.endRecording();
   final ui.Image image = picture.toImageSync(
     (_spriteCell * 4).toInt(),
@@ -367,6 +408,28 @@ class _Batch {
   }
 }
 
+/// 光（[hue] × [amount]）的逐点颜色：预乘后 alpha 取最大通道（folia 光场的输出，近似 screen）。
+/// 光画进透明的离屏组时也不会把背景盖成黑的；不透明颜色字段按色相、只让 alpha 变，
+/// 顶点之间插值不受预乘与否影响。
+int lumiereLightArgb(Rgb hue, double amount) {
+  final double p = hue.peak;
+  if (p <= 1e-5) return 0;
+  return hue.scale(1 / p).argb(amount * p);
+}
+
+/// 拉丝贴图中间一条横带（长宽比 [aspect]）：拖尾按它画成细长条。
+Rect _streakRect(double aspect) {
+  final double band = math.max(1, _spriteCell / math.max(aspect, 1));
+  return Rect.fromCenter(
+    center: Offset(
+      _Sprite.streak.index * _spriteCell + _spriteCell / 2,
+      _spriteCell / 2,
+    ),
+    width: _spriteCell,
+    height: band,
+  );
+}
+
 Rect _spriteRect(_Sprite s) =>
     Rect.fromLTWH(s.index * _spriteCell, 0, _spriteCell, _spriteCell);
 
@@ -374,31 +437,146 @@ Rect _spriteRect(_Sprite s) =>
 // 每个镜头的光位实例
 // ---------------------------------------------------------------------------
 
+/// 闪点相对字心的偏移、转动与大小（以字号为单位）。
+class _StarShape {
+  const _StarShape(this.dx, this.dy, this.rotation, this.size);
+  final double dx;
+  final double dy;
+  final double rotation;
+  final double size;
+}
+
 class _ShotRig {
-  _ShotRig(
-    this.shot,
-    this.profile,
-    this.rig,
-    this.art,
-    this.motes,
-    this.front,
-    this.stars,
-  );
+  _ShotRig(this.shot, this.profile, this.rig, this.art);
   final LumiereShot shot;
   final LumiereProfile profile;
   final LightRig rig;
   final LineArtSpec art;
-  final Float64List motes;
-  final Float64List? front;
-  final Float64List? stars;
 }
 
-Float64List _seeded(String key, int count, int stride) {
-  final LumiereRng r = lumiereRng(key);
-  return Float64List.fromList(<double>[
-    for (int i = 0; i < count * stride; i++) r(),
-  ]);
+// ---------------------------------------------------------------------------
+// 每个单元只建一份的层（folia scene.ts：浮尘、前景散景、星空、背景碎片都按领头光位，整个单元一份）
+// ---------------------------------------------------------------------------
+
+/// 浮尘每颗的随机量：深度、基点 x / y、直径、两个涡动相位、两个涡动频率、闪烁相位、闪烁频率。
+const int _moteStride = 10;
+
+/// 星空每颗：亮星标记（>0）、x、落定 y、起始 y、延迟、下落时长、直径、闪烁相位、闪烁频率。
+const int _starStride = 9;
+
+/// 光雨每滴：x、周期、相位、直径、摆幅。
+const int _dropStride = 5;
+
+/// folia `createMotes` 的随机量（同一顺序抽）。
+Float64List _motesOf(String key, MotesSpec spec, double aspect) {
+  final LumiereRng rng = lumiereRng(key);
+  const double margin = 0.08;
+  final Float64List out = Float64List(spec.count * _moteStride);
+  for (int i = 0; i < spec.count; i++) {
+    final int o = i * _moteStride;
+    final double depth = rng();
+    out[o] = depth;
+    out[o + 1] = rng() * (aspect + margin * 2) - margin;
+    out[o + 2] = rng() * (1 + margin * 2) - margin;
+    out[o + 3] = spec.sizeMin + (spec.sizeMax - spec.sizeMin) * depth * depth;
+    out[o + 4] = rng() * math.pi * 2;
+    out[o + 5] = rng() * math.pi * 2;
+    out[o + 6] = 0.6 + rng() * 0.8;
+    out[o + 7] = 0.5 + rng() * 0.9;
+    out[o + 8] = rng() * math.pi * 2;
+    out[o + 9] = 0.8 + rng() * 2.2;
+  }
+  return out;
 }
+
+/// folia `createStarfall` 的随机量（星在前、光雨在后，同一个随机流）。
+(Float64List, Float64List) _starfallOf(
+  String key,
+  StarfallSpec spec,
+  double aspect,
+) {
+  final LumiereRng rng = lumiereRng(key);
+  final Float64List stars = Float64List(spec.stars * _starStride);
+  for (int i = 0; i < spec.stars; i++) {
+    final int o = i * _starStride;
+    final bool bright = rng() < 0.08;
+    stars[o] = bright ? 1 : 0;
+    stars[o + 1] = rng() * aspect;
+    // 上密下疏。
+    stars[o + 2] = 0.02 + math.pow(rng(), 1.7) * 0.9;
+    stars[o + 3] = -0.05 - rng() * 0.25;
+    // 倾泻：大多数在开场前段落下，少数拖到后段。
+    stars[o + 4] = spec.opening * (0.02 + 0.7 * math.pow(rng(), 1.4));
+    stars[o + 5] = 0.45 + rng() * 0.7;
+    stars[o + 6] = bright ? 0.018 + rng() * 0.02 : 0.003 + rng() * 0.006;
+    stars[o + 7] = rng() * math.pi * 2;
+    stars[o + 8] = 0.4 + rng() * 1.8;
+  }
+  final Float64List drops = Float64List(spec.rain * _dropStride);
+  for (int i = 0; i < spec.rain; i++) {
+    final int o = i * _dropStride;
+    // 横向：集中在画面中线（光柱）附近，近似正态。
+    final double spread = (rng() + rng() + rng() - 1.5) / 1.5;
+    drops[o] = aspect * (0.5 + spread * spec.rainSpread * 0.5);
+    drops[o + 1] =
+        (1.25 / math.max(spec.rainSpeed, 0.01)) * (0.7 + rng() * 0.6);
+    drops[o + 2] = rng();
+    drops[o + 3] = 0.003 + rng() * 0.005;
+    drops[o + 4] = (rng() - 0.5) * 0.02;
+  }
+  return (stars, drops);
+}
+
+double _wrap(double value, double min, double max) {
+  final double span = max - min;
+  return min + (((value - min) % span) + span) % span;
+}
+
+/// 一个单元（段落）里整份的层。
+class _UnitLayers {
+  _UnitLayers({
+    required this.lead,
+    required this.motesSpec,
+    required this.motes,
+    required this.frontSpec,
+    required this.front,
+    required this.starfall,
+    required this.stars,
+    required this.drops,
+    required this.opening,
+    required this.ignition,
+    required this.starOffset,
+    required this.echo,
+  });
+
+  /// 领头光位：第一个有歌词的镜头（folia `resolveLumiereLeadShot`）。
+  final LumiereProfile lead;
+  final MotesSpec motesSpec;
+  final Float64List motes;
+  final MotesSpec? frontSpec;
+  final Float64List? front;
+  final StarfallSpec? starfall;
+  final Float64List stars;
+  final Float64List drops;
+
+  /// 这个单元播开场（星落 → 光柱点亮）。
+  final bool opening;
+
+  /// 主光柱点亮的时刻（相对单元开始）。
+  final double ignition;
+
+  /// 没有开场时星空的时间偏移（直接落定）。
+  final double starOffset;
+  final LumiereEcho? echo;
+
+  void dispose() => echo?.dispose();
+}
+
+/// 单元 [shots] 的领头镜头：第一个有歌词的（都没有就第一个）。
+LumiereShot lumiereLeadShot(List<LumiereShot> shots) => shots.firstWhere(
+  (LumiereShot s) => s.lineIndices.isNotEmpty,
+  orElse: () => shots.first,
+);
 
 // ---------------------------------------------------------------------------
 // 场景
@@ -441,7 +619,7 @@ class LumiereScene {
       glyphStyle,
     );
     _sprites = _buildSprites();
-    _echoWords = _fragmentsOf(runtime.lines);
+    ensureLumiereLightFieldProgram();
   }
 
   final LyricVisualizerRuntime runtime;
@@ -458,7 +636,6 @@ class LumiereScene {
   /// 当前这套图集。
   LumiereGlyphAtlases get atlas => glyphs.current;
   late final ui.Image _sprites;
-  late final List<(LyricVisualizerLine, int, List<String>)> _echoWords;
 
   final Map<String, _ShotRig> _rigs = <String, _ShotRig>{};
   double _rigAspect = -1;
@@ -551,30 +728,10 @@ class LumiereScene {
     _disposed = true;
     glyphs.dispose();
     _sprites.dispose();
-  }
-
-  /// 词碎片：(行, 起始字下标, 字)。
-  static List<(LyricVisualizerLine, int, List<String>)> _fragmentsOf(
-    List<LyricVisualizerLine> lines,
-  ) {
-    final List<(LyricVisualizerLine, int, List<String>)> out =
-        <(LyricVisualizerLine, int, List<String>)>[];
-    for (final LyricVisualizerLine l in lines) {
-      List<String> current = <String>[];
-      int from = 0;
-      for (int gi = 0; gi < l.glyphs.length; gi++) {
-        final LyricVisualizerGlyph g = l.glyphs[gi];
-        if (g.isSpace || current.length >= 4) {
-          if (current.isNotEmpty) out.add((l, from, current));
-          current = <String>[];
-          if (g.isSpace) continue;
-        }
-        if (current.isEmpty) from = gi;
-        current.add(g.text);
-      }
-      if (current.isNotEmpty) out.add((l, from, current));
+    for (final _UnitLayers u in _units.values) {
+      u.dispose();
     }
-    return out;
+    _units.clear();
   }
 
   _ShotRig _rigOf(LumiereShot shot, double aspect) {
@@ -590,27 +747,82 @@ class LumiereScene {
       final LineArtSpec art = profile.lineArt(
         RigContext(aspect, lumiereRng('$seed:${shot.id}:art')),
       );
-      final MotesSpec? front = profile.front;
-      final StarfallSpec? starfall = profile.starfall;
-      return _ShotRig(
-        shot,
-        profile,
-        rig,
-        art,
-        _seeded('$seed:${shot.id}:motes', profile.motes.count, 6),
-        front == null
+      return _ShotRig(shot, profile, rig, art);
+    });
+  }
+
+  final Map<String, _UnitLayers> _units = <String, _UnitLayers>{};
+  String _unitsKey = '';
+
+  /// 单元 [unit] 整份的层（浮尘、前景散景、星空、背景碎片），按领头光位建；画质 / 浮尘量 / 画面比例
+  /// 变了整批重建。
+  _UnitLayers _unitLayersOf(
+    LumiereParagraph unit,
+    LumiereSettings s,
+    double aspect,
+  ) {
+    final double quality = switch (s.quality) {
+      LumiereQuality.full => 1,
+      LumiereQuality.balanced => 0.75,
+      LumiereQuality.low => 0.5,
+    };
+    final String key =
+        '${aspect.toStringAsFixed(4)}:${s.moteAmount}:$quality:${s.textOnly}';
+    if (key != _unitsKey) {
+      for (final _UnitLayers u in _units.values) {
+        u.dispose();
+      }
+      _units.clear();
+      _unitsKey = key;
+    }
+    return _units.putIfAbsent('${unit.index}:${unit.start}', () {
+      final LumiereProfile lead = profileOf(lumiereLeadShot(unit.shots).kind);
+      final MotesSpec motes = lead.motes.copyWith(
+        count: math.max(0, (lead.motes.count * s.moteAmount * quality).round()),
+      );
+      final MotesSpec? front = lead.front;
+      // 开场最多占单元的 40%；单元太短（< 2 秒）不播开场，直接从星空已亮开始。
+      final double duration = unit.end - unit.start;
+      final bool canOpen = unit.opening && duration >= 2 && !s.textOnly;
+      final StarfallSpec? base = lead.starfall;
+      final StarfallSpec? starfall = base != null && canOpen
+          ? base.copyWith(
+              opening: math.min(base.opening, math.max(0.8, duration * 0.4)),
+            )
+          : base;
+      final bool opening = canOpen && starfall != null;
+      final (Float64List, Float64List) sky = starfall == null
+          ? (Float64List(0), Float64List(0))
+          : _starfallOf('$seed:${unit.index}:starfall', starfall, aspect);
+      return _UnitLayers(
+        lead: lead,
+        motesSpec: motes,
+        motes: _motesOf('$seed:${unit.index}:motes', motes, aspect),
+        frontSpec: front,
+        front: front == null
             ? null
-            : _seeded('$seed:${shot.id}:front', front.count, 6),
-        starfall == null
+            : _motesOf('$seed:${unit.index}:front', front, aspect),
+        starfall: starfall,
+        stars: sky.$1,
+        drops: sky.$2,
+        opening: opening,
+        ignition: opening ? starfallIgnition(starfall) : 0,
+        starOffset: starfall != null && !opening ? starfall.opening + 20 : 0,
+        echo: s.textOnly || unit.lineIndices.isEmpty
             ? null
-            : _seeded(
-                '$seed:${shot.id}:stars',
-                starfall.stars + starfall.rain,
-                4,
+            : LumiereEcho(
+                <LyricVisualizerLine>[
+                  for (final int i in unit.lineIndices) runtime.lines[i],
+                ],
+                '$seed:${unit.index}',
+                size: lead.echoSize,
               ),
       );
     });
   }
+
+  /// bloom 离屏图的像素倍率：与屏幕像素一一对应。
+  double get _bloomPixelRatio => _devicePixelRatio;
 
   // -------------------------------------------------------------------------
   // 帧
@@ -702,28 +914,35 @@ class LumiereScene {
       }
       canvas.saveLayer(Offset.zero & size, layer);
     }
-    canvas.save();
-    _applyCamera(canvas, size, f, cur, prev, handoff, si, frame.scale);
+    final _UnitLayers? layers = shots.isEmpty
+        ? null
+        : _unitLayersOf(unit, s, aspect);
+    final double unitT = t - unit.start;
+    // 开场：光柱在星落到一半左右时升起（点亮前 0.4 秒开始、1.6 秒到满），点亮的一瞬光源处闪一下
+    // （folia scene.ts 的 enter / ignite）；没有开场的单元一开始就是满光。
+    final double ignition = layers?.ignition ?? 0;
+    final bool opening = f.motion && (layers?.opening ?? false);
+    final double enter = opening ? smooth((unitT - ignition + 0.4) / 1.6) : 1;
+    final double ignite = opening && unitT >= ignition
+        ? 1.8 * math.exp(-(unitT - ignition) / 0.35)
+        : 0;
+
+    // 片尾卡出现后光收暗。
+    final double creditsDim = hasCredits
+        ? 1 - 0.6 * smooth(creditsAge / 1.6)
+        : 1;
+    final ({double scale, double tx, double ty, double rotation}) cam =
+        _cameraOf(size, f, cur, prev, handoff, si, frame.scale);
 
     // 光场：当前与上一个镜头按交接权重叠加
     final List<ResolvedBeam> beams = <ResolvedBeam>[];
     final List<(List<ResolvedBeam>, double)> beamSets =
         <(List<ResolvedBeam>, double)>[];
-    final double local = t - (cur?.shot.start ?? 0);
-    final double unitLocal = t - unit.start;
     for (final (_ShotRig rig, double weight) in <(_ShotRig, double)>[
       if (prev != null && handoff < 1) (prev, 1 - handoff),
       if (cur != null) (cur, handoff),
     ]) {
-      double gain = weight * s.lightIntensity;
-      final StarfallSpec? starfall = rig.profile.starfall;
-      if (f.motion &&
-          starfall != null &&
-          unit.opening &&
-          identical(rig.shot, shots.first)) {
-        gain *= smooth((unitLocal - starfallIgnition(starfall)) / 0.8);
-      }
-      if (hasCredits) gain *= 1 - 0.6 * smooth(creditsAge / 1.6);
+      final double gain = weight * s.lightIntensity * enter * creditsDim;
       final List<ResolvedBeam> resolved = resolveBeams(
         rig.rig,
         f.animTime,
@@ -739,62 +958,171 @@ class LumiereScene {
       beamSets.add((resolved, weight));
     }
 
-    if (!s.textOnly && cur != null) {
-      _paintField(canvas, size, f, cur, prev, handoff, beams);
-      for (final (List<ResolvedBeam> set, double _) in beamSets) {
-        for (final ResolvedBeam b in set) {
-          _paintBeam(canvas, size, f, b, cur.rig.fog, cur.rig.caustic);
-        }
+    // 主光束：背景碎片沿它漂（folia 取光束列表的第一束；交接期间按强度排序后的第一束）。
+    ResolvedBeam? mainBeam;
+    if (beamSets.isNotEmpty && beamSets.last.$1.isNotEmpty) {
+      mainBeam = beamSets.last.$1.first;
+    }
+    if (handoff < 1) {
+      for (final ResolvedBeam b in beams) {
+        if (mainBeam == null || b.intensity > mainBeam.intensity) mainBeam = b;
       }
-      _paintGlare(canvas, size, f, cur, prev, handoff, t);
-      if (s.lineArt) {
-        if (prev != null && handoff < 1) {
-          _paintLineArt(canvas, size, f, prev, 1 - handoff, local + 99);
+    }
+
+    // 图形组（folia scene.ts：光场 → 背景分词碎片 → 星空 → 线稿 → 浮尘），整组一个 bloom。
+    if (!s.textOnly && cur != null && layers != null) {
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas g = Canvas(recorder);
+      // 光场：着色器逐像素算（folia lightFieldShader.ts）；在离屏图的像素坐标里铺满，运镜由逆变换折进去。
+      final double dpr = _bloomPixelRatio;
+      final double glareK = prev != null && f.motion
+          ? easeInOutCubic((t - cur.shot.start) / 1.6)
+          : 1;
+      final LightRig fieldRig = prev != null && (handoff < 1 || glareK < 1)
+          ? blendLumiereRig(prev.rig, cur.rig, handoff, glareK)
+          : cur.rig;
+      g
+        ..save()
+        ..scale(1 / dpr);
+      final bool shaderField = paintLumiereLightField(
+        g,
+        pixelWidth: math.max(1, (w * dpr).round()),
+        pixelHeight: math.max(1, (h * dpr).round()),
+        inverse: lumiereInverseCamera(
+          width: w,
+          height: h,
+          scale: cam.scale,
+          rotation: cam.rotation,
+          tx: cam.tx,
+          ty: cam.ty,
+          pixelRatio: dpr,
+        ),
+        width: w,
+        height: h,
+        time: f.animTime,
+        beams: beams,
+        rig: fieldRig,
+        fogScale:
+            s.fogDensity * (1 + 0.2 * math.min(1, f.power) * s.audioResponse),
+        color: f.palette.light,
+        glareScale: s.lightIntensity * enter * (1 + ignite) * creditsDim,
+        octaves: s.fogOctaves,
+        textRegion: layers.lead.region,
+      );
+      g.restore();
+      _applyCamera(g, size, cam);
+      if (!shaderField) {
+        // 着色器没加载成功（widget 测试没打包着色器）：CPU 网格近似。
+        _paintField(g, size, f, cur, prev, handoff, beams);
+        for (final (List<ResolvedBeam> set, double _) in beamSets) {
+          for (final ResolvedBeam b in set) {
+            _paintBeam(g, size, f, b, cur.rig.fog, cur.rig.caustic);
+          }
         }
-        _paintLineArt(canvas, size, f, cur, handoff, local);
+        _paintGlare(
+          g,
+          size,
+          f,
+          cur,
+          prev,
+          handoff,
+          t,
+          enter * (1 + ignite) * creditsDim,
+        );
+      }
+      if (f.motion) {
+        if (s.echo > 0) _paintEcho(g, size, f, layers, beams, mainBeam, unitT);
+        _paintStars(g, size, f, layers, beams, unitT);
+      }
+      // 线稿 / 主题图标的时序（folia scene.ts）：单元第一个镜头从点亮前 0.6 秒开始描（与星落、光起
+      // 交叠），其余镜头提前 0.6 秒；镜头结束后 0.8 秒淡出，与镜头交接权重无关。
+      ({double weight, double local}) artTiming(int index, _ShotRig rig) {
+        final double begin = index == 0
+            ? unit.start + ignition - 0.6
+            : rig.shot.start - 0.6;
+        final double out = index == shots.length - 1
+            ? 1
+            : 1 - smooth((t - rig.shot.end) / 0.8);
+        return (weight: out, local: t - begin - 0.6);
+      }
+
+      final ({double weight, double local})? prevArt = prev == null
+          ? null
+          : artTiming(si - 1, prev);
+      final ({double weight, double local}) curArt = artTiming(si, cur);
+      if (s.lineArt) {
+        if (prev != null && prevArt != null) {
+          _paintLineArt(g, size, f, prev, prevArt.weight, prevArt.local, beams);
+        }
+        _paintLineArt(g, size, f, cur, curArt.weight, curArt.local, beams);
       }
       if (s.themeIcons && _themeIcons.isNotEmpty) {
-        if (prev != null && handoff < 1) {
+        if (prev != null && prevArt != null) {
           _paintThemeIcons(
-            canvas,
+            g,
             size,
             f,
             _iconsOf(shots[si - 1], si - 1, prev, aspect),
             prev,
-            1 - handoff,
-            local + 99,
+            prevArt.weight,
+            prevArt.local,
+            beams,
           );
         }
         _paintThemeIcons(
-          canvas,
+          g,
           size,
           f,
           _iconsOf(shots[si], si, cur, aspect),
           cur,
-          handoff,
-          local,
+          curArt.weight,
+          curArt.local,
+          beams,
         );
       }
-      if (f.motion) {
-        _paintStars(canvas, size, f, cur, handoff, unit, shots, unitLocal);
-        if (prev != null && handoff < 1) {
-          _paintMotes(canvas, size, f, prev, 1 - handoff, beams, front: false);
-        }
-        _paintMotes(canvas, size, f, cur, handoff, beams, front: false);
-        if (s.echo > 0) _paintEcho(canvas, size, f, cur, beams);
-      }
+      if (f.motion) _paintMotes(g, size, f, layers, beams, front: false);
+      final ui.Picture picture = recorder.endRecording();
+      paintLumiereBloomGroup(
+        canvas,
+        picture,
+        size,
+        preset: kLumiereGraphicsBloom,
+        strength: kLumiereGraphicsBloom.strength * s.bloom,
+        pixelRatio: _bloomPixelRatio,
+      );
+      picture.dispose();
     }
 
-    // 歌词窗口
+    // 文字组（十字爆闪在字下面、字、光晕、闪点），整组一个 bloom。
     final double textFade = hasCredits ? 1 - smooth(creditsAge / 1.6) : 1;
     if (cur != null && textFade > 0.002) {
-      _paintWindow(canvas, size, f, unit, cur, prev, handoff, beams, textFade);
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas g = Canvas(recorder);
+      _applyCamera(g, size, cam);
+      _paintWindow(g, size, f, unit, cur, prev, handoff, beams, textFade);
+      final ui.Picture picture = recorder.endRecording();
+      paintLumiereBloomGroup(
+        canvas,
+        picture,
+        size,
+        preset: kLumiereTextBloom,
+        strength: kLumiereTextBloom.strength * s.textBloom,
+        pixelRatio: _bloomPixelRatio,
+      );
+      picture.dispose();
     }
 
-    if (!s.textOnly && cur != null && f.motion && s.frontBokeh) {
-      _paintMotes(canvas, size, f, cur, handoff, beams, front: true);
+    // 前景散景（不进 bloom）
+    if (!s.textOnly &&
+        cur != null &&
+        layers != null &&
+        f.motion &&
+        s.frontBokeh) {
+      canvas.save();
+      _applyCamera(canvas, size, cam);
+      _paintMotes(canvas, size, f, layers, beams, front: true);
+      canvas.restore();
     }
-    canvas.restore();
     if (layered) canvas.restore();
 
     if (!s.textOnly && s.overlayFrame) _paintOverlayFrame(canvas, size, f);
@@ -815,8 +1143,8 @@ class LumiereScene {
     );
   }
 
-  void _applyCamera(
-    Canvas canvas,
+  /// 运镜的参数：缩放、平移、转动（只由时间决定）。
+  ({double scale, double tx, double ty, double rotation}) _cameraOf(
     Size size,
     LumiereFrame f,
     _ShotRig? cur,
@@ -825,7 +1153,6 @@ class LumiereScene {
     int shotIndex,
     double extraScale,
   ) {
-    final double w = size.width;
     final double h = size.height;
     double scale = extraScale;
     double tx = 0;
@@ -851,12 +1178,24 @@ class LumiereScene {
       ty = driftY * h * k * 4 + 0.006 * m * h * math.cos(at * kTau / 17);
       rotation = 0.004 * m * math.sin(at * kTau / 21);
     }
-    if (scale == 1 && tx == 0 && ty == 0 && rotation == 0) return;
+    return (scale: scale, tx: tx, ty: ty, rotation: rotation);
+  }
+
+  void _applyCamera(
+    Canvas canvas,
+    Size size,
+    ({double scale, double tx, double ty, double rotation}) cam,
+  ) {
+    if (cam.scale == 1 && cam.tx == 0 && cam.ty == 0 && cam.rotation == 0) {
+      return;
+    }
+    final double w = size.width;
+    final double h = size.height;
     canvas
       ..translate(w / 2, h / 2)
-      ..rotate(rotation)
-      ..scale(scale)
-      ..translate(-w / 2 + tx, -h / 2 + ty);
+      ..rotate(cam.rotation)
+      ..scale(cam.scale)
+      ..translate(-w / 2 + cam.tx, -h / 2 + cam.ty);
   }
 
   // -------------------------------------------------------------------------
@@ -1026,7 +1365,7 @@ class LumiereScene {
                 (0.6 + 0.4 * lightAt(beams, x, y));
           }
         }
-        colors[j * (gx + 1) + i] = light.scale(compressLight(v)).argb(1);
+        colors[j * (gx + 1) + i] = lumiereLightArgb(light, compressLight(v));
       }
     }
     canvas.drawVertices(
@@ -1085,7 +1424,6 @@ class LumiereScene {
     final double density = fog.density * s.fogDensity;
     final double nx = -b.dy;
     final double ny = b.dx;
-    final double bloomBoost = 1 + 0.15 * s.bloom;
     for (int i = 0; i <= along; i++) {
       final double u = i / along;
       final double d = maxAlong * math.pow(u, 1.5);
@@ -1099,7 +1437,7 @@ class LumiereScene {
         pos[vi * 2 + 1] = y * h;
         double m = beamMaskAt(b, sv, d);
         if (m <= 0) {
-          colors[vi] = 0xFF000000;
+          colors[vi] = lumiereLightArgb(b.color, 0);
           continue;
         }
         final double fogV =
@@ -1112,7 +1450,7 @@ class LumiereScene {
         if (b.spectrum > 0) {
           color = color.times(kWhite.mix(spectrumColor(sv), b.spectrum));
         }
-        colors[vi] = color.scale(compressLight(m * bloomBoost)).argb(1);
+        colors[vi] = lumiereLightArgb(color, compressLight(m));
       }
     }
     final Uint16List idx = Uint16List(along * (across - 1) * 6);
@@ -1143,6 +1481,8 @@ class LumiereScene {
     );
   }
 
+  /// 光源眩光（folia 光场着色器的 glare 项）：亮核 + 大半径柔光 + 横向拉丝，
+  /// `I · (0.55·e^(−d/r) + e^(−d²/(0.03 r²)))`，按光场同一条压缩曲线换成颜色。
   void _paintGlare(
     Canvas canvas,
     Size size,
@@ -1151,6 +1491,7 @@ class LumiereScene {
     _ShotRig? prev,
     double handoff,
     double t,
+    double scale,
   ) {
     final GlareSpec? a = prev?.rig.glare;
     final GlareSpec? b = cur.rig.glare;
@@ -1175,37 +1516,46 @@ class LumiereScene {
     if (g == null) return;
     final double h = size.height;
     final double aspect = size.width / h;
-    final LumiereSettings s = f.settings;
     final double intensity =
-        g.intensity * weight * s.lightIntensity * (0.7 + 0.3 * s.bloom);
+        g.intensity * weight * f.settings.lightIntensity * scale;
     if (intensity <= 0.002) return;
     final Offset c = Offset(g.x * aspect * h, g.y * h);
-    final double r = g.radius * h * 2.4 * (1 + 0.25 * s.bloom);
-    final Color core = f.palette.light
-        .mix(kWhite, 0.4)
-        .toColor(clamp01(intensity * 0.85));
+    final double r = math.max(g.radius, 1e-3);
+    final Rgb light = f.palette.light;
     final Paint plus = Paint()..blendMode = BlendMode.plus;
-    plus.shader = ui.Gradient.radial(
-      c,
-      r,
-      <Color>[
-        core,
-        core.withValues(alpha: core.a * 0.25),
-        core.withValues(alpha: 0),
-      ],
-      const <double>[0, 0.3, 1],
-    );
-    canvas.drawCircle(c, r, plus);
+    // 柔光 + 亮核：半径方向按非均匀间距取样成渐变。
+    const int samples = 18;
+    final double reach = r * 7;
+    final List<Color> colors = <Color>[];
+    final List<double> stops = <double>[];
+    for (int i = 0; i <= samples; i++) {
+      final double u = math.pow(i / samples, 2).toDouble();
+      final double d = reach * u;
+      final double v =
+          (math.exp(-d / r) * 0.55 + math.exp(-(d * d) / (r * r * 0.03))) *
+          intensity;
+      colors.add(Color(lumiereLightArgb(light, compressLight(v))));
+      stops.add(u);
+    }
+    plus.shader = ui.Gradient.radial(c, reach * h, colors, stops);
+    canvas.drawCircle(c, reach * h, plus);
     if (g.streak > 0.01) {
+      // 横向拉丝：e^(−|y|/(0.035 r)) · e^(−|x|/(7 r))，按 200:1 的椭圆近似。
+      final double ry = r * 0.035;
+      final List<Color> sc = <Color>[];
+      final List<double> ss = <double>[];
+      for (int i = 0; i <= 8; i++) {
+        final double u = i / 8;
+        final double v = math.exp(-u * 7) * g.streak * intensity;
+        sc.add(Color(lumiereLightArgb(light, compressLight(v))));
+        ss.add(u);
+      }
       canvas
         ..save()
         ..translate(c.dx, c.dy)
-        ..scale(1 + 7 * g.streak, 0.05);
-      plus.shader = ui.Gradient.radial(Offset.zero, r, <Color>[
-        core.withValues(alpha: core.a * 0.6),
-        core.withValues(alpha: 0),
-      ]);
-      canvas.drawCircle(Offset.zero, r, plus);
+        ..scale(200, 1);
+      plus.shader = ui.Gradient.radial(Offset.zero, ry * 7 * h, sc, ss);
+      canvas.drawCircle(Offset.zero, ry * 7 * h, plus);
       canvas.restore();
     }
   }
@@ -1214,6 +1564,8 @@ class LumiereScene {
   // 线稿
   // -------------------------------------------------------------------------
 
+  /// 线稿（folia `lineart/lineArt.ts`）：按描线进度一笔笔画出（缓出三次），光束外的线也看得见、
+  /// 受光的再亮一截；节点闪点按受光与闪烁定亮度，刚出现时放大一下。
   void _paintLineArt(
     Canvas canvas,
     Size size,
@@ -1221,6 +1573,7 @@ class LumiereScene {
     _ShotRig rig,
     double weight,
     double local,
+    List<ResolvedBeam> beams,
   ) {
     if (weight <= 0.01 || rig.art.paths.isEmpty && rig.art.nodes.isEmpty) {
       return;
@@ -1228,9 +1581,10 @@ class LumiereScene {
     final double h = size.height;
     // 镜头开始前 0.6 秒开始画，1.2 秒淡入，按 3.6 秒的进度一笔笔画出
     final double drawT = f.motion ? (local + 0.6) / 3.6 : 99;
-    final double fade = f.motion ? smooth((local + 0.6) / 1.2) * weight : 1;
-    final double gain = math.min(1.6, rig.profile.artGain);
-    final Rgb color = f.palette.lit;
+    final double fade =
+        (f.motion ? smooth((local + 0.6) / 1.2) * weight : 1) *
+        rig.profile.artGain;
+    final Rgb color = f.palette.light;
     final Paint core = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -1238,41 +1592,49 @@ class LumiereScene {
     final Paint glow = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..blendMode = BlendMode.plus;
+      ..strokeJoin = StrokeJoin.round;
     for (final LinePath path in rig.art.paths) {
-      final double p = smooth((drawT - path.delay) / math.max(path.span, 0.01));
+      final double p = clamp01(
+        (drawT - path.delay) / math.max(path.span, 1e-3),
+      );
       if (p <= 0 || path.points.length < 2) continue;
-      final double alpha = clamp01(path.alpha * gain * fade * 0.8);
+      final double eased = 1 - math.pow(1 - p, 3).toDouble();
+      final Pt mid = path.midpoint;
+      final double lit = compressLight(lightAt(beams, mid.$1, mid.$2));
+      final double alpha = math.min(1, path.alpha * fade * (0.55 + 0.9 * lit));
       if (alpha <= 0.004) continue;
-      final Path out = _partialPath(path, p, h);
+      final Path out = _partialPath(path, eased, h);
       final double width = math.max(0.6, path.width * h);
-      if (f.settings.bloom > 0) {
-        glow
-          ..strokeWidth = width * 3.2
-          ..color = color.toColor(alpha * 0.12 * f.settings.bloom);
-        canvas.drawPath(out, glow);
-      }
+      glow
+        ..strokeWidth = width * 3.2
+        ..color = color.toColor(alpha * 0.12);
+      canvas.drawPath(out, glow);
       core
         ..strokeWidth = width
         ..color = color.toColor(alpha);
       canvas.drawPath(out, core);
     }
+    final double time = f.animTime;
     for (final LineNode node in rig.art.nodes) {
-      final double p = smooth((drawT - node.delay) / 0.3);
-      if (p <= 0) continue;
-      final double tw = f.motion
-          ? 0.65 + 0.35 * math.sin(f.animTime * 2.2 + node.twinklePhase * kTau)
+      final double appear = clamp01((drawT - node.delay) / 0.08);
+      if (appear <= 0) continue;
+      final double lit = compressLight(lightAt(beams, node.at.$1, node.at.$2));
+      final double twinkle = f.motion
+          ? 0.55 + 0.45 * math.sin(time * 2.3 + node.twinklePhase)
           : 0.8;
+      final double alpha = appear * fade * (0.25 + 0.75 * lit) * twinkle;
+      if (alpha <= 0.004) continue;
+      final double pop = 1 + (1 - appear) * 1.5;
       _batch.add(
         _spriteRect(_Sprite.star),
         node.at.$1 * h,
         node.at.$2 * h,
-        math.max(4, node.size * h * 3),
+        node.size * h * pop * (0.8 + 0.2 * twinkle),
         0,
-        color.argb(clamp01(p * tw * fade * 0.8)),
+        color.argb(clamp01(alpha)),
       );
     }
-    _batch.flush(canvas, _sprites, Paint()..blendMode = BlendMode.plus);
+    _batch.flush(canvas, _sprites, Paint());
   }
 
   /// 主题图标：与线稿同色同节奏（镜头开始前 0.6 秒起、1.2 秒淡入），每枚错开 0.12 秒、0.32 秒
@@ -1285,17 +1647,19 @@ class LumiereScene {
     _ShotRig rig,
     double weight,
     double local,
+    List<ResolvedBeam> beams,
   ) {
     if (weight <= 0.01 || icons.isEmpty) return;
     final double h = size.height;
     final double drawT = f.motion ? (local + 0.6) / 3.6 : 99;
+    // 图标跟线稿同节奏，但不乘线稿的亮度倍率；光束外也看得见，受光的再亮一截（folia lineArt.ts）。
     final double fade = f.motion ? smooth((local + 0.6) / 1.2) * weight : 1;
-    final double gain = math.min(1.6, rig.profile.artGain);
-    final Rgb color = f.palette.lit;
+    final Rgb color = f.palette.light;
     for (int i = 0; i < icons.length; i++) {
       final LumierePlacedIcon icon = icons[i];
       final double p = smooth((drawT - 0.18 - i * 0.12) / 0.32);
-      final double alpha = clamp01(0.5 * gain * fade * 0.8 * p);
+      final double lit = compressLight(lightAt(beams, icon.cx, icon.cy));
+      final double alpha = clamp01(0.5 * fade * p * (0.55 + 0.9 * lit));
       if (alpha <= 0.004) continue;
       canvas.save();
       canvas.translate(icon.cx * h, icon.cy * h);
@@ -1370,241 +1734,274 @@ class LumiereScene {
   // 星空、光雨、浮尘、背景歌词
   // -------------------------------------------------------------------------
 
+  /// 星空点亮与光雨（folia `light/starfall.ts`）：整个单元一份，按领头光位的星空参数；开场时数百个
+  /// 光点从画面上方倾泻、落定闪一下，之后留作闪烁的星空，光束里更亮；开场之后光雨沿光柱落下。
   void _paintStars(
     Canvas canvas,
     Size size,
     LumiereFrame f,
-    _ShotRig rig,
-    double weight,
-    LumiereParagraph unit,
-    List<LumiereShot> shots,
-    double unitLocal,
+    _UnitLayers layers,
+    List<ResolvedBeam> beams,
+    double unitT,
   ) {
-    final StarfallSpec? sf = rig.profile.starfall;
-    final Float64List? data = rig.stars;
-    if (sf == null || data == null) return;
+    final StarfallSpec? spec = layers.starfall;
+    if (spec == null) return;
     final double h = size.height;
-    final double aspect = size.width / h;
-    final double at = f.animTime;
-    final bool opening = unit.opening && identical(rig.shot, shots.first);
-    final double local = opening ? unitLocal : 99;
-    final Rgb color = f.palette.lit;
-    final double bright =
-        sf.brightness * weight * (0.6 + 0.4 * f.settings.bloom);
-    for (int i = 0; i < sf.stars; i++) {
-      final double r0 = data[i * 4];
-      final double r1 = data[i * 4 + 1];
-      final double r2 = data[i * 4 + 2];
-      final double r3 = data[i * 4 + 3];
-      final double x = r0 * aspect;
-      final double y = math.pow(r1, 1.5) * 0.92;
-      final double start = r2 * sf.opening * 0.6;
-      final double fall = clamp01((local - start) / 0.9);
-      if (fall <= 0) continue;
-      final double yy = y - 0.35 * (1 - easeOutCubic(fall));
-      final double flash = fall >= 1
-          ? math.exp(-(local - start - 0.9) / 0.3)
+    final double local = unitT + layers.starOffset;
+    final double time = f.animTime;
+    final Rgb color = f.palette.light;
+    final Float64List st = layers.stars;
+    for (int i = 0; i < spec.stars; i++) {
+      final int o = i * _starStride;
+      final double progress = (local - st[o + 4]) / st[o + 5];
+      if (progress <= 0) continue;
+      final double x = st[o + 1];
+      final double toY = st[o + 2];
+      final double fromY = st[o + 3];
+      final double y = fromY + (toY - fromY) * easeOutCubic(progress);
+      final double speed = progress < 1
+          ? (toY - fromY) * 3 * math.pow(1 - progress, 2) / st[o + 5]
           : 0;
-      final double tw = 0.7 + 0.3 * math.sin(at * (1.2 + r3 * 2) + r3 * 40);
-      final double a = clamp01(
-        (0.18 + 0.5 * r3) * tw * bright + flash * 0.8 * bright,
+      final double landedAt = st[o + 4] + st[o + 5];
+      final double flash = local >= landedAt
+          ? math.exp(-(local - landedAt) / 0.25)
+          : 0;
+      final double twinkle =
+          0.55 + 0.45 * math.sin(time * st[o + 8] * kTau + st[o + 7]);
+      final bool bright = st[o] > 0;
+      final double lit = compressLight(lightAt(beams, x, y));
+      final double base = progress < 1 ? 0.9 : (bright ? 0.7 : 0.45) * twinkle;
+      final double alpha = clamp01(
+        (base + lit * 0.8 + flash) * spec.brightness,
       );
-      final double sizePx = (0.004 + 0.008 * r3) * h * (1 + flash);
-      _batch.add(
-        _spriteRect(_Sprite.dot),
+      _placeStar(
+        bright ? _Sprite.star : _Sprite.dot,
         x * h,
-        yy * h,
-        sizePx * 2.4,
-        0,
-        color.argb(a),
+        y * h,
+        st[o + 6] * (1 + flash * 1.5) * h,
+        alpha,
+        speed,
+        color,
+        h,
       );
     }
-    // 光雨：开场倾泻之后
-    final double rainGate = smooth((local - sf.opening * 0.6) / 1.2);
-    if (rainGate > 0) {
-      final double angle = math.pi / 2 + (sf.rainSpread * 0.25);
-      for (int i = 0; i < sf.rain; i++) {
-        final int o = (sf.stars + i) * 4;
-        final double r0 = data[o];
-        final double r1 = data[o + 1];
-        final double r2 = data[o + 2];
-        final double speed = sf.rainSpeed * (0.7 + 0.6 * r2);
-        final double prog = fract(r1 + at * speed / 1.3);
-        final double y = prog * 1.3 - 0.15;
-        final double x =
-            r0 * (aspect + 0.4) - 0.2 + (y * math.cos(angle) * sf.rainSpread);
-        final double a = clamp01(
-          0.35 * bright * rainGate * math.sin(prog * math.pi),
+    // 光雨：开场之后才开始，渐强。
+    final double rainIn = clamp01((local - spec.opening * 0.6) / 1.5);
+    if (rainIn > 0) {
+      final Float64List dr = layers.drops;
+      for (int i = 0; i < spec.rain; i++) {
+        final int o = i * _dropStride;
+        final double period = dr[o + 1];
+        final double phase = dr[o + 2];
+        final double cycle = fract(time / period + phase);
+        final double y = -0.1 + cycle * 1.25;
+        final double x = dr[o] + math.sin(time * 0.7 + phase * 6) * dr[o + 4];
+        final double lit = compressLight(lightAt(beams, x, y));
+        final double edge = clamp01(cycle / 0.08) * clamp01((1 - cycle) / 0.15);
+        final double alpha = clamp01(
+          (0.18 + lit * 1.1) * edge * rainIn * spec.brightness,
         );
-        _batch.add(
-          _spriteRect(_Sprite.streak),
+        _placeStar(
+          _Sprite.dot,
           x * h,
           y * h,
-          0.006 * h * 2,
-          angle,
-          color.argb(a),
+          dr[o + 3] * h,
+          alpha,
+          1.25 / period,
+          color,
+          h,
         );
       }
     }
-    _batch.flush(canvas, _sprites, Paint()..blendMode = BlendMode.plus);
+    _batch.flush(canvas, _sprites, Paint());
   }
 
+  /// 一颗星 / 一滴光雨：光点 + 朝上的拖尾（长度随下落速度）。
+  void _placeStar(
+    _Sprite sprite,
+    double x,
+    double y,
+    double sizePx,
+    double alpha,
+    double speed,
+    Rgb color,
+    double h,
+  ) {
+    if (alpha <= 0.004) return;
+    if (speed > 0.05) {
+      final double length = math.min(0.25, speed * 0.09) * h;
+      final double thick = math.max(1.5, sizePx * 0.7);
+      _batch.add(
+        _streakRect(length / thick),
+        x,
+        y - length / 2,
+        thick,
+        math.pi / 2,
+        color.argb(alpha * 0.6),
+      );
+    }
+    _batch.add(_spriteRect(sprite), x, y, sizePx, 0, color.argb(alpha));
+  }
+
+  /// 浮尘（[front] 为假）与前景散景（folia `light/motes.ts`）：整个单元一份，按领头光位的参数；
+  /// 位置是 (种子, t) 的闭式函数，亮度按光场取——进了光束才亮，出光束就熄。
   void _paintMotes(
     Canvas canvas,
     Size size,
     LumiereFrame f,
-    _ShotRig rig,
-    double weight,
+    _UnitLayers layers,
     List<ResolvedBeam> beams, {
     required bool front,
   }) {
-    final MotesSpec? spec = front ? rig.profile.front : rig.profile.motes;
-    final Float64List? data = front ? rig.front : rig.motes;
-    if (spec == null || data == null || weight <= 0.01) return;
+    final MotesSpec? spec = front ? layers.frontSpec : layers.motesSpec;
+    final Float64List? data = front ? layers.front : layers.motes;
+    if (spec == null || data == null || spec.count <= 0) return;
     final double h = size.height;
     final double aspect = size.width / h;
-    final double at = f.animTime;
-    final LumiereSettings s = f.settings;
-    final double quality = switch (s.quality) {
-      LumiereQuality.full => 1,
-      LumiereQuality.balanced => 0.75,
-      LumiereQuality.low => 0.5,
-    };
-    final int count = front
-        ? spec.count
-        : (spec.count * s.moteAmount * quality).round().clamp(
-            0,
-            spec.count * 2,
-          );
+    final double time = f.animTime;
     const double margin = 0.08;
-    final double spanX = aspect + margin * 2;
-    const double spanY = 1 + margin * 2;
-    final Rgb color = f.palette.lit;
-    // 高频点亮浮尘（folia 只作用在主浮尘层，前景虚化不随）。
-    final double trebleLift = front
+    final double omega = kTau / math.max(spec.swirlPeriod, 0.1);
+    // 高频让浮尘闪得更亮（最多 +50%；前景散景不随）。
+    final double intensity = front
         ? 1
-        : 1 + 0.5 * math.min(1, f.treble) * s.audioResponse;
-    for (int i = 0; i < count; i++) {
-      final int o = (i % spec.count) * 6;
-      final double r0 = fract(data[o] + (i ~/ spec.count) * 0.618);
-      final double r1 = data[o + 1];
-      final double r2 = data[o + 2];
-      final double r3 = data[o + 3];
-      final double r4 = data[o + 4];
-      final double swirl = spec.swirl * (0.5 + r4);
-      final double ph = r3 * kTau;
-      double x =
-          r0 * spanX +
-          spec.driftX * at * (0.6 + 0.8 * r2) +
-          swirl * math.sin(at * kTau / spec.swirlPeriod + ph);
-      double y =
-          r1 * spanY +
-          spec.driftY * at * (0.6 + 0.8 * r2) +
-          swirl * math.cos(at * kTau / spec.swirlPeriod * 0.8 + ph);
-      x = (x % spanX + spanX) % spanX - margin;
-      y = (y % spanY + spanY) % spanY - margin;
-      final double light = compressLight(lightAt(beams, x, y));
+        : 1 + 0.5 * math.min(1, f.treble) * f.settings.audioResponse;
+    final Rgb color = f.palette.light;
+    final _Sprite sprite = front ? _Sprite.bokeh : _Sprite.dot;
+    for (int i = 0; i < spec.count; i++) {
+      final int o = i * _moteStride;
+      final double depth = data[o];
+      final double speed = 0.45 + depth * 0.9;
+      final double swirl = spec.swirl * (0.5 + depth);
+      final double x = _wrap(
+        data[o + 1] +
+            spec.driftX * speed * time +
+            swirl * math.sin(time * omega * data[o + 6] + data[o + 4]),
+        -margin,
+        aspect + margin,
+      );
+      final double y = _wrap(
+        data[o + 2] +
+            spec.driftY * speed * time +
+            swirl * math.cos(time * omega * data[o + 7] + data[o + 5]),
+        -margin,
+        1 + margin,
+      );
+      final double lit = compressLight(lightAt(beams, x, y)) * spec.gain;
       final double twinkle =
           1 -
-          spec.twinkle * 0.5 * (1 + math.sin(at * 2.3 * (0.6 + r2) + r4 * 40));
-      final double bright =
-          (spec.ambient + spec.gain * light) * twinkle * weight * trebleLift;
-      if (bright <= 0.01) continue;
-      final double sz =
-          (spec.sizeMin + (spec.sizeMax - spec.sizeMin) * r2 * r2) * h;
-      if (front) {
-        _batch.add(
-          _spriteRect(_Sprite.bokeh),
-          x * h,
-          y * h,
-          sz * 2,
-          0,
-          color.argb(clamp01(bright * 0.45)),
-        );
-      } else {
-        _batch.add(
-          _spriteRect(_Sprite.dot),
-          x * h,
-          y * h,
-          sz * 2.4 * (1 + 0.2 * s.bloom),
-          0,
-          color.argb(clamp01(bright)),
-        );
-      }
+          spec.twinkle +
+          spec.twinkle *
+              (0.5 + 0.5 * math.sin(time * data[o + 9] * kTau + data[o + 8]));
+      final double alpha = math.min(
+        1,
+        (lit + spec.ambient) * twinkle * intensity,
+      );
+      if (alpha <= 0.004) continue;
+      _batch.add(
+        _spriteRect(sprite),
+        x * h,
+        y * h,
+        data[o + 3] * h,
+        0,
+        color.argb(alpha),
+      );
     }
-    _batch.flush(canvas, _sprites, Paint()..blendMode = BlendMode.plus);
+    _batch.flush(canvas, _sprites, Paint());
   }
 
-  /// 背景歌词：别的行的词碎片沿主光束缓缓漂过，越靠近光越清楚。
+  /// 背景歌词（folia `text/lyricEcho.ts`）：每个词被唱到时，在主光源附近出现一个巨大的空心字碎片，
+  /// 沿主光束缓慢漂下去，约 7 秒淡出；漂的过程中字彼此散开、转动、斜切。平时很淡，光束里被照亮。
   void _paintEcho(
     Canvas canvas,
     Size size,
     LumiereFrame f,
-    _ShotRig rig,
+    _UnitLayers layers,
     List<ResolvedBeam> beams,
+    ResolvedBeam? beam,
+    double unitT,
   ) {
-    if (_echoWords.isEmpty || beams.isEmpty) return;
-    final ResolvedBeam beam = beams.last.intensity > 0
-        ? beams.last
-        : beams.first;
+    final LumiereEcho? echo = layers.echo;
+    if (echo == null) return;
     final double h = size.height;
-    final double at = f.animTime;
-    const double life = 7;
-    const double every = 1.4;
-    final int k0 = (at / every).floor();
-    final Rgb color = f.palette.lit;
-    for (int k = k0 - (life / every).ceil(); k <= k0; k++) {
-      final double age = at - k * every;
-      if (age < 0 || age > life) continue;
-      final LumiereRng r = lumiereRng('$seed:${rig.shot.id}:echo:$k');
-      final (LyricVisualizerLine echoLine, int echoFrom, List<String> word) =
-          _echoWords[(r() * _echoWords.length).floor().clamp(
-            0,
-            _echoWords.length - 1,
-          )];
-      final double along = 0.08 + r() * 0.5 + 0.075 * age;
-      final double side = (r() - 0.5) * 0.6;
-      final double half =
-          (beam.halfWidth + along * beam.tanSpread).abs() + 0.02;
-      final double x = beam.ox + beam.dx * along - beam.dy * side * half;
-      final double y = beam.oy + beam.dy * along + beam.dx * side * half;
+    final double time = f.time;
+    final double fontPx = echo.size * h;
+    echo.prepare(
+      time,
+      fontPx: fontPx,
+      pixelRatio: math.min(_devicePixelRatio, 1.5),
+      style: atlas.style,
+    );
+    final double intensity = smooth(unitT / 1.2);
+    final double opacity = f.settings.echo;
+    final double ox = beam?.ox ?? size.width / h / 2;
+    final double oy = beam?.oy ?? 0;
+    final double bx = beam?.dx ?? 0;
+    final double by = beam?.dy ?? 1;
+    double halfAt(double distance) =>
+        (beam == null ? 0.08 : beam.halfWidth + distance * beam.tanSpread) +
+        0.04;
+    final Rgb color = f.palette.light;
+    final Paint paint = Paint()..filterQuality = FilterQuality.low;
+    for (final LumiereEchoFragment fragment in echo.fragments) {
+      final double age = time - fragment.birth;
+      if (age < 0 || age > kLumiereEchoLife) continue;
+      final LumiereEchoLine line = echo.lines[fragment.line];
+      final LumiereEchoRaster? raster = line.raster;
+      if (raster == null) continue;
       final double presence =
-          smooth(age / 1.2) * (1 - smooth((age - life + 1.8) / 1.8));
-      final double lit = compressLight(lightAt(beams, x, y));
-      final double alpha = clamp01(
-        presence * (0.05 + 0.4 * lit) * f.settings.echo * 0.6,
-      );
-      if (alpha <= 0.004) continue;
-      final double px = rig.profile.echoSize * h * (0.25 + 0.5 * r());
-      double width = 0;
-      for (final String c in word) {
-        width += atlas.advance(c);
-      }
-      double cx = x * h - width * px / 2;
+          smooth(age / 0.9) *
+          (1 - smooth((age - (kLumiereEchoLife - 2.5)) / 2.5));
+      final double alpha = presence * intensity * opacity;
+      if (alpha <= 0.003) continue;
+      final double distance =
+          kLumiereEchoBirthDistance + kLumiereEchoSpeed * fragment.speed * age;
+      final double across = fragment.across * halfAt(distance);
+      final double x = (ox + bx * distance - by * across) * h;
+      final double y = (oy + by * distance + bx * across) * h;
+      final double lit = compressLight(lightAt(beams, x / h, y / h));
+      final double glyphAlpha = clamp01(alpha * (0.05 + 0.4 * lit));
+      if (glyphAlpha <= 0.002) continue;
+      canvas
+        ..save()
+        ..transform(fragment.matrixAt(x, y, age));
       final double split = 0.05 * math.pow(age, 1.3);
-      for (int i = 0; i < word.length; i++) {
-        final int? slot = atlas.slotOf(word[i]);
-        final double adv = atlas.advance(word[i]) * px;
-        if (slot != null) {
-          final double sx = (r() - 0.5) * split * px * 2;
-          final double sy = (r() - 0.5) * split * px * 2;
-          _glyph(
-            slot,
-            cx + adv / 2 + sx,
-            y * h + sy,
-            px,
-            (r() - 0.5) * split,
-            _tint(
-              color,
-              _keywordAt(f, echoLine, echoFrom + i),
-              LumiereKeywordMix.echo,
-            ).argb(alpha),
-          );
-        }
-        cx += adv;
+      final double middle =
+          (raster.left[fragment.start] + raster.right[fragment.end - 1]) / 2;
+      for (int i = fragment.start; i < fragment.end; i++) {
+        final Rect src = raster.cells[i];
+        if (src.isEmpty) continue;
+        final int k = i - fragment.start;
+        final double gSpeed = fragment.glyphSpeed[k];
+        final double gx =
+            (raster.left[i] + raster.right[i]) / 2 -
+            middle +
+            fragment.glyphDx[k] * fontPx * split * gSpeed;
+        final double gy = fragment.glyphDy[k] * fontPx * split * gSpeed;
+        final Rgb tint = _tint(
+          color,
+          _keywordAt(f, line.line, i),
+          LumiereKeywordMix.echo,
+        );
+        paint.colorFilter = ColorFilter.mode(
+          tint.toColor(glyphAlpha),
+          BlendMode.modulate,
+        );
+        final double w = src.width / raster.pixelRatio;
+        final double hh = src.height / raster.pixelRatio;
+        canvas
+          ..save()
+          ..translate(gx, gy)
+          ..rotate(fragment.glyphSpin[k] * split * 4)
+          ..drawImageRect(
+            raster.image,
+            src,
+            Rect.fromCenter(center: Offset.zero, width: w, height: hh),
+            paint,
+          )
+          ..restore();
       }
+      canvas.restore();
     }
-    _glyphBatch.flush(canvas);
   }
 
   /// 字 [slot] 加进字形批（按物理字号选档）。
@@ -1718,116 +2115,175 @@ class LumiereScene {
     );
     if (glyphs.isEmpty) return;
     final LumierePalette pal = f.palette;
-    // 当前行脚下的一团光斑
-    if (!s.textOnly) {
-      _batch.add(
-        _spriteRect(_Sprite.dot),
-        rcx,
-        rcy,
-        hero * 10,
-        0,
-        pal.light.argb(0.07 * textFade * s.lightIntensity.clamp(0, 1.5)),
-      );
+    // 十字爆闪在字的下面（字压在光上才读得清），与字同在文字组里吃 bloom。
+    final BurstSpec? burst = a.burst;
+    if (burst != null && f.motion && !s.textOnly) {
+      _paintBursts(canvas, f, burst, unitLines, focus, glyphs, hero);
     }
-    // 轨迹线
+    // 追字光斑：跟着正在唱的字，唱前 0.3 秒淡入、唱完 0.6 秒淡出（folia lyricWindow.ts 的 spot）。
+    if (!s.textOnly) {
+      GlyphPlacement? singing;
+      for (final GlyphPlacement g in glyphs) {
+        if (!g.current) continue;
+        singing = g;
+        if (g.lit < 1) break;
+      }
+      final LyricVisualizerLine focusLine = unitLines[focus];
+      final double singStart = focusLine.startMs / 1000;
+      final double singEnd = focusLine.endMs / 1000;
+      final double spotAlpha =
+          textFade *
+          smooth((f.time - singStart + 0.3) / 0.3) *
+          (1 - smooth((f.time - singEnd) / 0.6));
+      if (singing != null && spotAlpha > 0.003) {
+        final double sizePx = hero * 5;
+        _batch.add(
+          _spriteRect(_Sprite.dot),
+          singing.x,
+          singing.y,
+          sizePx * (vertical ? 1.6 : 1),
+          0,
+          pal.lit.argb(clamp01(0.07 * spotAlpha * singing.alpha)),
+        );
+        _batch.flush(canvas, _sprites, Paint());
+      }
+    }
+    // 径迹：飞得越远越亮，几乎不动的字不留径迹。
     if (!s.hideTrails && f.motion) {
       final Paint track = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..blendMode = BlendMode.plus;
+        ..strokeWidth = 1.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
       for (final GlyphPlacement g in glyphs) {
         final List<double>? xs = g.trackX;
         final List<double>? ys = g.trackY;
         if (xs == null || ys == null || g.flying <= 0) continue;
         final Path p = Path()..moveTo(xs.first, ys.first);
+        double length = 0;
         for (int i = 1; i < xs.length; i++) {
           p.lineTo(xs[i], ys[i]);
+          final double dx = xs[i] - xs[i - 1];
+          final double dy = ys[i] - ys[i - 1];
+          length += math.sqrt(dx * dx + dy * dy);
         }
-        track.color = pal.lit.toColor(0.3 * g.flying * textFade);
+        final double strength = math.min(1, length / (hero * 3));
+        if (strength <= 0.05) continue;
+        track.color = pal.lit.toColor(
+          clamp01(0.55 * strength * g.alpha * textFade),
+        );
         canvas.drawPath(p, track);
       }
     }
-    // 辉光（文字辉光）与星芒
+    // 光晕：唱到的字底下一团柔光（bloom 已经很强，只做「局部更亮」的那一点）。
     final List<double> illum = <double>[
       for (final GlyphPlacement g in glyphs)
         compressLight(lightAt(beams, g.x / h, g.y / h)),
     ];
-    if (s.textBloom > 0) {
-      for (int i = 0; i < glyphs.length; i++) {
-        final GlyphPlacement g = glyphs[i];
-        final Rgb? kw = _keywordAt(f, g.line, g.glyphIndex);
-        final double a0 =
-            g.lit *
-            (0.03 + 0.14 * illum[i] + 0.08 * g.flash) *
-            s.textBloom *
-            g.alpha *
-            textFade *
-            (kw == null ? 1 : kLumiereKeywordHaloGain);
-        if (a0 > 0.003) {
-          _batch.add(
-            _spriteRect(_Sprite.dot),
-            g.x,
-            g.y,
-            g.size * 2.6,
-            0,
-            _tint(pal.lit, kw, LumiereKeywordMix.halo).argb(clamp01(a0)),
-          );
-        }
-        if (f.motion && g.flash > 0.05) {
-          _batch.add(
-            _spriteRect(_Sprite.star),
-            g.x,
-            g.y,
-            g.size * 1.8,
-            0,
-            (kw == null
-                    ? pal.lit.mix(kWhite, 0.5)
-                    : lumiereKeywordLight(
-                        pal.lit,
-                        kw,
-                        LumiereKeywordMix.star,
-                      ).mix(kWhite, kLumiereKeywordStarWhite))
-                .argb(clamp01(g.flash * 0.55 * g.alpha * textFade)),
-          );
-        }
-      }
+    for (int i = 0; i < glyphs.length; i++) {
+      final GlyphPlacement g = glyphs[i];
+      final Rgb? kw = _keywordAt(f, g.line, g.glyphIndex);
+      final double glyphAlpha = g.alpha * textFade;
+      final double a0 =
+          glyphAlpha *
+          g.lit *
+          (0.03 + 0.14 * illum[i] + 0.08 * g.flash) *
+          (kw == null ? 1 : kLumiereKeywordHaloGain);
+      if (a0 <= 0.003) continue;
+      _batch.add(
+        _spriteRect(_Sprite.dot),
+        g.x,
+        g.y,
+        g.size * (2.2 + 0.8 * illum[i]) * 0.95,
+        0,
+        _tint(pal.lit, kw, LumiereKeywordMix.halo).argb(clamp01(a0)),
+      );
     }
-    _batch.flush(canvas, _sprites, Paint()..blendMode = BlendMode.plus);
-    // 字
+    _batch.flush(canvas, _sprites, Paint());
+    // 字：没唱到的字也会被光柱照出来（冷色、半亮），唱到之后才是暖金色；飞行中的字发亮。
     final double unlitAlpha = s.unlitOpacity;
     for (int i = 0; i < glyphs.length; i++) {
       final GlyphPlacement g = glyphs[i];
       final int? slot = atlas.slotOf(g.char);
       if (slot == null) continue;
+      final double ill = illum[i];
       final double revealed = math.min(
         1,
-        unlitAlpha + illum[i] * 0.45 + g.flying * 0.4,
+        unlitAlpha + ill * 0.45 + g.flying * 0.4,
       );
-      final double heat = g.flash;
+      final double heat = clamp01(ill * 1.3 + g.flash * 0.2);
       final double alpha =
           g.alpha *
           textFade *
           (revealed * (1 - g.lit) +
-              g.lit *
-                  math.min(
-                    1,
-                    0.55 + 0.4 * heat + 0.3 * g.flying + 0.3 * illum[i],
-                  ));
+              g.lit * math.min(1, 0.55 + 0.4 * heat + 0.3 * g.flying));
       if (alpha <= 0.003) continue;
       final Rgb lit = _tint(
         pal.lit,
         _keywordAt(f, g.line, g.glyphIndex),
         LumiereKeywordMix.glyph,
       );
-      final Rgb color = pal.unlit.mix(lit, g.lit).mix(kWhite, 0.3 * heat);
+      final Rgb hot = lit.mix(
+        kWhite,
+        clamp01(0.08 * ill + 0.1 * g.flash + 0.25 * g.flying),
+      );
+      final Rgb cold = pal.unlit.mix(pal.lit, ill * 0.35);
+      final Rgb color = cold.mix(hot, g.lit);
       _glyph(slot, g.x, g.y, g.size, g.rotation, color.argb(clamp01(alpha)));
     }
     _glyphBatch.flush(canvas);
-    // 十字爆闪
-    final BurstSpec? burst = a.burst;
-    if (burst != null && f.motion && !s.textOnly) {
-      _paintBursts(canvas, f, burst, unitLines, focus, glyphs, hero);
+    // 闪点：避开笔画中心、按种子上下错落的星形小亮点，闪的过程中略微转动。
+    if (f.motion) {
+      for (int i = 0; i < glyphs.length; i++) {
+        final GlyphPlacement g = glyphs[i];
+        final double starAlpha = g.alpha * textFade * g.flash * 0.55;
+        if (starAlpha <= 0.003) continue;
+        final _StarShape shape = _starShapeOf(g);
+        final Rgb? kw = _keywordAt(f, g.line, g.glyphIndex);
+        _batch.add(
+          _spriteRect(_Sprite.star),
+          g.x + g.size * shape.dx,
+          g.y + g.size * shape.dy,
+          g.size * shape.size * (0.8 + 0.5 * g.flash),
+          shape.rotation * (1 + (1 - g.flash) * 0.6),
+          (kw == null
+                  ? pal.lit.mix(kWhite, 0.5)
+                  : lumiereKeywordLight(
+                      pal.lit,
+                      kw,
+                      LumiereKeywordMix.star,
+                    ).mix(kWhite, kLumiereKeywordStarWhite))
+              .argb(clamp01(starAlpha)),
+        );
+      }
+      _batch.flush(canvas, _sprites, Paint());
     }
+  }
+
+  final Map<LyricVisualizerLine, List<_StarShape>> _starShapes =
+      Map<LyricVisualizerLine, List<_StarShape>>.identity();
+
+  /// 字 [g] 的闪点形状（folia windowLines.ts 的 starShape；按行播种，缓存）。
+  _StarShape _starShapeOf(GlyphPlacement g) {
+    final LyricVisualizerLine? line = g.line;
+    if (line == null || g.glyphIndex < 0) {
+      return const _StarShape(0, -0.3, 0, 1);
+    }
+    final List<_StarShape> shapes = _starShapes.putIfAbsent(line, () {
+      final LumiereRng r = lumiereRng('$seed:${line.position}:stars');
+      return <_StarShape>[
+        for (int i = 0; i < line.glyphs.length; i++)
+          _StarShape(
+            -0.15 + r() * 0.5,
+            -0.62 + math.pow(r(), 1.4) * 0.9,
+            (r() - 0.5) * 0.5,
+            0.65 + r() * 0.7,
+          ),
+      ];
+    });
+    return g.glyphIndex < shapes.length
+        ? shapes[g.glyphIndex]
+        : const _StarShape(0, -0.3, 0, 1);
   }
 
   void _paintBursts(
@@ -1878,7 +2334,7 @@ class LumiereScene {
       );
       shown++;
     }
-    _batch.flush(canvas, _sprites, Paint()..blendMode = BlendMode.plus);
+    _batch.flush(canvas, _sprites, Paint());
   }
 
   // -------------------------------------------------------------------------
