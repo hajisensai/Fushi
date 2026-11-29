@@ -6,7 +6,8 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// 章状态跨设备按章 LWW（比 `updatedAt`）同步：一次「内容没变、戳换新」的写入会让
 /// 只打开过这一章的设备盖掉别的设备在这章上更远的进度。所以库层的写入口一律
-/// 「没变就不写」，读完时刻（`readAt`）记的是第一次读完，重复标已读不改它。
+/// 「没变就不写」：重复报读完 / 标已读不改 `readAt`；真写的时候（页动过、又读到头）
+/// `readAt` 照旧换成这一次。
 void main() {
   const String uid = 'book-uid';
   const String chapter = '/chapter/5';
@@ -113,7 +114,7 @@ void main() {
       expect(row.updatedAt, greaterThan(oldStamp));
     });
 
-    test('已读章停在末页再报一次读完：readAt 记第一次读完，整行不动', () async {
+    test('已读章停在末页再报一次读完：没变，readAt 与戳都不换', () async {
       await seed(lastPage: 19, readAt: 900);
       await db.saveMangaChapterState(
         bookUid: uid,
@@ -126,7 +127,7 @@ void main() {
       expect(row.updatedAt, oldStamp);
     });
 
-    test('已读章重读翻了页：写新页、换新戳，已读与第一次读完时刻都留着', () async {
+    test('已读章重读翻了页（没再读完）：写新页、换新戳，已读标记与时刻留着', () async {
       await seed(lastPage: 19, readAt: 900);
       await db.saveMangaChapterState(
         bookUid: uid,
@@ -136,6 +137,20 @@ void main() {
       final MangaChapterStateRow row = await stateOf();
       expect(row.lastPage, 2);
       expect(row.readAt, 900);
+      expect(row.updatedAt, greaterThan(oldStamp));
+    });
+
+    test('已读章翻过页后又读到头：真写，readAt 换成这次读完', () async {
+      await seed(lastPage: 2, readAt: 900);
+      await db.saveMangaChapterState(
+        bookUid: uid,
+        chapterKey: chapter,
+        lastPage: 19,
+        readAt: 5000,
+      );
+      final MangaChapterStateRow row = await stateOf();
+      expect(row.lastPage, 19);
+      expect(row.readAt, 5000);
       expect(row.updatedAt, greaterThan(oldStamp));
     });
 
@@ -170,6 +185,7 @@ void main() {
     test('没变的章不动，变了的章换同一个新戳', () async {
       await seed(chapterKey: '/c/1', lastPage: 19, readAt: 900);
       await seed(chapterKey: '/c/2', lastPage: 3);
+      await seed(chapterKey: '/c/4', lastPage: 3, readAt: 900);
       await db.saveMangaChapterStates(
         bookUid: uid,
         writes: <MangaChapterStateWrite>[
@@ -194,6 +210,13 @@ void main() {
             readAt: 5000,
             clearRead: false,
           ),
+          (
+            chapterKey: '/c/4',
+            lastPage: 19,
+            pageCount: 20,
+            readAt: 5000,
+            clearRead: false,
+          ),
         ],
       );
       final MangaChapterStateRow one = await stateOf('/c/1');
@@ -204,6 +227,9 @@ void main() {
       expect(two.readAt, 5000);
       expect(two.updatedAt, greaterThan(oldStamp));
       expect(three.updatedAt, two.updatedAt, reason: '同一批写入同一个戳');
+      final MangaChapterStateRow four = await stateOf('/c/4');
+      expect(four.readAt, 5000, reason: '页动过又读到头：真写，读完时刻换成这次');
+      expect(four.updatedAt, two.updatedAt);
     });
 
     test('撤已读：已读的章写、本来就未读的章不动', () async {

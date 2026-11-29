@@ -1627,11 +1627,12 @@ mixin _FushiDbContentMisc
   /// 记录一次章内进度。
   ///
   /// [readAt] 只在**读完**该章时传：它是「已读」的唯一判据，一旦置上就不再被
-  /// 后续的普通进度写入抹掉（重读一遍不该把已读标记退回未读），也不被再一次读完
-  /// 改写——它记的是**第一次**读完。传 null 表示「本次不改变已读状态」，而不是
-  /// 「标记未读」——清除已读走 [clearMangaChapterRead]，让两种意图在调用点就分开。
+  /// 后续的普通进度写入抹掉（重读一遍不该把已读标记退回未读）。传 null 表示
+  /// 「本次不改变已读状态」，而不是「标记未读」——清除已读走
+  /// [clearMangaChapterRead]，让两种意图在调用点就分开。
   ///
-  /// 阅读状态（页、偏移、已读）没变就不写、不动 `updatedAt`（BUG-5623）：章状态
+  /// 阅读状态（页、偏移、已读与否）没变就不写、不动 `updatedAt` 与 `readAt`
+  /// （BUG-5623）：章状态
   /// 跨设备按 `updatedAt` 做 LWW，阅读器开章 / 关书 / 换章时把原样的进度再存一遍
   /// 会换上新戳，盖掉别的设备在这章上更远的进度。规则见 [_mangaChapterStateWrite]。
   Future<void> saveMangaChapterState({
@@ -1656,7 +1657,7 @@ mixin _FushiDbContentMisc
         lastPage: lastPage,
         lastFraction: lastFraction,
         pageCount: pageCount,
-        readAt: existing?.readAt ?? readAt,
+        readAt: readAt ?? existing?.readAt,
         now: now,
       );
       if (write == null) return;
@@ -1665,13 +1666,15 @@ mixin _FushiDbContentMisc
   }
 
   /// 章状态写入口的共同落地规则（BUG-5623）：给出解析好的新值（[readAt] 已按调用方
-  /// 语义定好：null = 未读），返回要整行写下的值；与 [existing] 相同返回 null（不写）。
+  /// 语义定好：null = 未读；新传的读完时刻优先于既有值），返回要整行写下的值；
+  /// 阅读状态没变返回 null（不写）。
   ///
-  /// - 阅读状态（`lastPage` / `lastFraction` / `readAt`）变了：写，`updatedAt` = [now]；
-  /// - 只有页数变了（[pageCount] 补上 / 更正了未知页数）：写页数，`updatedAt` 原样——
-  ///   页数是这一章的事实，不是一次阅读；打开章就补上页数不能让这台设备在同步里
-  ///   胜过别的设备的阅读进度（同戳不同内容由同步的确定性次序收敛）；
-  /// - 都没变：不写。
+  /// - 阅读状态（`lastPage` / `lastFraction` / 已读与否）变了：整行照新值写（含
+  ///   [readAt]——页动过之后又读到头，读完时刻就是这一次），`updatedAt` = [now]；
+  /// - 只有页数变了（[pageCount] 补上 / 更正了未知页数）：写页数，`readAt` 与
+  ///   `updatedAt` 原样——页数是这一章的事实，不是一次阅读；打开章就补上页数不能让
+  ///   这台设备在同步里胜过别的设备的阅读进度（同戳不同内容由同步的确定性次序收敛）；
+  /// - 都没变：不写。已读章停在原页再报一次读完也算没变（`readAt` 不换）。
   ///
   /// [pageCount] 为 null = 沿用既有（整行 upsert 会清空没传的列，所以回填既有值）。
   MangaChapterStatesCompanion? _mangaChapterStateWrite({
@@ -1689,7 +1692,7 @@ mixin _FushiDbContentMisc
         existing == null ||
         existing.lastPage != lastPage ||
         existing.lastFraction != lastFraction ||
-        existing.readAt != readAt;
+        (existing.readAt == null) != (readAt == null);
     if (!readingChanged && existing.pageCount == resolvedPageCount) return null;
     return MangaChapterStatesCompanion.insert(
       bookUid: bookUid,
@@ -1697,7 +1700,7 @@ mixin _FushiDbContentMisc
       lastPage: Value<int>(lastPage),
       lastFraction: Value<int>(lastFraction),
       pageCount: Value<int?>(resolvedPageCount),
-      readAt: Value<int?>(readAt),
+      readAt: Value<int?>(readingChanged ? readAt : existing.readAt),
       updatedAt: readingChanged ? now : existing.updatedAt,
     );
   }
@@ -1711,8 +1714,8 @@ mixin _FushiDbContentMisc
   /// 出现（最新）的那章。不能把 `updatedAt` 置 0 绕开：同步按它做 LWW。
   ///
   /// 每项的列语义同 [saveMangaChapterState]：`pageCount` / `readAt` 为 null 时沿用
-  /// 既有值（已读章的 `readAt` 留第一次读完）；`clearRead` 为真时 `readAt` 置空（同
-  /// [clearMangaChapterRead]）。阅读状态没变的章不写（[_mangaChapterStateWrite]）。
+  /// 既有值；`clearRead` 为真时 `readAt` 置空（同 [clearMangaChapterRead]）。阅读
+  /// 状态没变的章不写（[_mangaChapterStateWrite]）。
   Future<void> saveMangaChapterStates({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
@@ -1732,7 +1735,7 @@ mixin _FushiDbContentMisc
           lastPage: write.lastPage,
           lastFraction: -1,
           pageCount: write.pageCount,
-          readAt: write.clearRead ? null : (row?.readAt ?? write.readAt),
+          readAt: write.clearRead ? null : (write.readAt ?? row?.readAt),
           now: now,
         );
         if (companion == null) continue;
@@ -1836,7 +1839,7 @@ mixin _FushiDbContentMisc
             readAt: Value<int?>(now),
             updatedAt: now,
           ),
-          // 已读过的章不动：readAt 留第一次读完，没变的状态不换戳（BUG-5623）。
+          // 已读过的章不动：状态没变，readAt 与戳都不换（BUG-5623）。
           onConflict: DoUpdate<$MangaChapterStatesTable, MangaChapterStateRow>(
             (_) => MangaChapterStatesCompanion(
               readAt: Value<int?>(now),
