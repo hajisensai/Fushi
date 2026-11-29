@@ -6902,13 +6902,27 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// [page] / [fraction] 是不是一次还没落盘的阅读移动：与上次落盘的位置（或开书 /
   /// 开章时从已存进度恢复的落点，见 [_presentPayload]）不同才算（BUG-5623）。条漫
-  /// 还比页内偏移——按落库精度（千分比）比，换算往返的浮点尾数不算移动；翻页模式
-  /// 只比页。
-  bool _positionUnsaved(int page, double fraction) =>
-      page != _lastSavedPage ||
-      (_mode.isContinuous &&
+  /// 还比页内偏移——按落库精度（千分比）比，换算往返的浮点尾数不算移动。
+  ///
+  /// 翻页模式比的是**屏**（spread），不是页号：进度落的是一屏的首页
+  /// （[MangaFushiPage.mangaProgressForSpread]），而存下的页可以是一屏的第二页——
+  /// 单页布局的设备（竖屏手机、窄窗）同步来的第 5 页，在双页布局里落在 [4,5] 这一屏，
+  /// 报上来的是 4。按页号比就把「原地没动」当成移动，关书时把章状态改写成 4 并换上
+  /// 新戳；双页 ↔ 单页的重排同理。存下的页还在当前这一屏里就不是移动。
+  bool _positionUnsaved(int page, double fraction) {
+    if (_lastSavedPage < 0) return true;
+    if (_mode.isContinuous) {
+      return page != _lastSavedPage ||
           MangaFushiPage.webtoonFractionToCharOffset(fraction) !=
-              MangaFushiPage.webtoonFractionToCharOffset(_lastSavedFraction));
+              MangaFushiPage.webtoonFractionToCharOffset(_lastSavedFraction);
+    }
+    if (page == _lastSavedPage) return false;
+    final List<MangaSpreadEntry> spreads = _spreads;
+    if (spreads.isEmpty) return true;
+    final List<int> screen =
+        spreads[MangaFushiPage.spreadIndexForPage(spreads, page)].pageIndices;
+    return !screen.contains(page) || !screen.contains(_lastSavedPage);
+  }
 
   Future<void> _persistPosition(int page, double fraction) async {
     if (_sourceReviewActive) return;

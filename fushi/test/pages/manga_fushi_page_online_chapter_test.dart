@@ -23,6 +23,7 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -609,7 +610,11 @@ void main() {
   group('开章不翻页就关不改写进度时钟（BUG-5623）', () {
     const int stamp = 1000;
 
-    Future<void> openThenClose(WidgetTester tester, String bookKey) async {
+    Future<void> openThenClose(
+      WidgetTester tester,
+      String bookKey, {
+      void Function()? beforeClose,
+    }) async {
       final _MangaTestAppModel appModel = _MangaTestAppModel(db, library, root);
       await tester.runAsync(() async {
         await tester.pumpWidget(_harness(appModel, bookKey));
@@ -624,6 +629,7 @@ void main() {
         // 等过翻页落盘的 600ms 防抖，再走关书路径（返回键 → onWillPop 的第一步）。
         await Future<void>.delayed(const Duration(milliseconds: 800));
         await tester.pump();
+        beforeClose?.call();
         await tester
             .state<BaseSourcePageState<MangaFushiPage>>(
               find.byType(MangaFushiPage),
@@ -684,6 +690,70 @@ void main() {
         final ReaderPositionRow? position = await db.getReaderPosition(uid);
         expect(position, isNotNull);
         expect(position!.sectionIndex, 1);
+        expect(position.updatedAt, stamp, reason: '书级位置同理');
+      });
+    });
+
+    // 双页布局里，存下的页是一屏的第二页（单页布局的设备同步来的进度）：落在
+    // [1,2] 这一屏、报上来的是首页 1。按页号比会把原地没动当成移动，关书时把章状态
+    // 改写成第 1 页并换上新戳（真 app 探针 manga_chapter_close_restamp_probe_itest
+    // 实测复现）。
+    testWidgets('双页布局、存在一屏的第二页：原样保留', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      late String bookKey;
+      late String uid;
+      await tester.runAsync(() async {
+        final EpubBookRow row = await library.add(_entry());
+        bookKey = row.bookKey;
+        uid = row.uid;
+        await _writeDownloadedChapter(row.extractDir, '/chapter/1', pages: 5);
+        await db.upsertMangaChapterStatesWhere(
+          bookUid: uid,
+          rows: <MangaChapterStateRow>[
+            MangaChapterStateRow(
+              bookUid: uid,
+              chapterKey: '/chapter/1',
+              lastPage: 2,
+              lastFraction: -1,
+              pageCount: 5,
+              updatedAt: stamp,
+            ),
+          ],
+          replaces: (_, _) => true,
+        );
+        await db.upsertReaderPosition(
+          ReaderPositionsCompanion(
+            bookUid: Value<String>(uid),
+            sectionIndex: const Value<int>(2),
+            normCharOffset: const Value<int>(0),
+            charOffset: const Value<int>(0),
+            updatedAt: const Value<int>(stamp),
+          ),
+        );
+      });
+
+      await openThenClose(
+        tester,
+        bookKey,
+        beforeClose: () {
+          // 证明真的是双页布局：封面独占一屏，第 2 页在 [1,2] 这一屏，当前页报首页 1。
+          expect(readerSessionRemotes.current.value?.snapshot()?.pageIndex, 1);
+        },
+      );
+
+      await tester.runAsync(() async {
+        final MangaChapterStateRow? state = await db.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: '/chapter/1',
+        );
+        expect(state, isNotNull);
+        expect(state!.lastPage, 2, reason: '存下的页还在这一屏里，不改写');
+        expect(state.updatedAt, stamp, reason: '没翻页 = 章状态没变，时钟不动');
+        final ReaderPositionRow? position = await db.getReaderPosition(uid);
+        expect(position!.sectionIndex, 2);
         expect(position.updatedAt, stamp, reason: '书级位置同理');
       });
     });
