@@ -15,3 +15,4 @@
   - 结果（真引擎）：雾笺稳态 raster p50 81ms → ~4–5ms，切入首秒 raster max 265ms → ~11ms。
 - **[x] ② 已加自动化测试** — `test/media/music/visualizer/modes/visualizer_render_cost_test.dart`（光晕贴图 vs 原画法、场景纹理 vs 重放 Picture 逐像素对照，清晰与模糊层）、machi / fume / claddagh 测试里的遮罩 vs 原画法对照（只在 Impeller 上断言像素差）、`lyric_visualizer_frame_probe_test.dart`（探针接线）、tempera / hanabi / metaphor 的惰性构建与输出不变测试。
 - **备注**：像素等价在 Windows Impeller 集成测试里实测（雾层 / 场景纹理 max 0，光晕 max ≤ 3/255）；tester 是 Skia 软件光栅，结论不算数。
+- **商籁故障条残余内存尖峰（不修，外部限制）**：故障条每个撕裂帧需要一次整幅离屏（`toImageSync` 每次新建渲染目标、带 4×MSAA，`impeller/display_list/dl_dispatcher.cc:1305-1325`），每次撕裂固定瞬时 +80～100MB、用完回收；离屏尺寸固定后（9a89e1da0d8）中位从 +600MB 降到约 +106MB。另有约 1/3～2/3 轮在撕裂结束后出现 +300～530MB、约 0.5 s 回落的尖峰：同一应用侧离屏序列有时有有时无、关掉故障条 0/6 轮出现，判定为 Windows 上 ANGLE / D3D11 的延迟回收（不在引擎仓，按实测推断）。Dart 侧绕开逐帧离屏的办法要么回到撕裂帧 110～140ms 的 14 次重放，要么单图层着色器丢屏外内容改变观感，故保持现状；清理条件：引擎 / ANGLE 侧回收行为变化后用同一探针复测。
