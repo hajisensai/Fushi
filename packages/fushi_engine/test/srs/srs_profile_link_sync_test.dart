@@ -21,7 +21,8 @@ import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsNoteView;
+import 'package:fushi_srs/fushi_srs.dart'
+    show FfiFsrsEngine, SrsKernelOp, SrsNoteView;
 import 'package:test/test.dart';
 
 import 'support/srs_test_storage.dart';
@@ -111,9 +112,7 @@ void _sameCollection(_Device a, _Device b) {
 
 /// [s] 现在绑定的集合日志里的 `Join`（内核 `collection_info` 的 `joins`）。
 Future<List<Object?>> _joins(SrsDbStore s) async =>
-    ((await s.sync2Command(<String, Object?>{
-          'op': 'collection_info',
-        })).map['joins']
+    ((await s.sync2Command(SrsKernelOp.collectionInfo)).map['joins']
         as List<Object?>?) ??
     const <Object?>[];
 

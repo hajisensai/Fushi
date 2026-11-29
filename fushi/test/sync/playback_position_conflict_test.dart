@@ -15,9 +15,9 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-3367：互联视频 / 有声书播放位置此前是纯「取较新时间戳」LWW——两台设备在
 /// 两次同步之间各自看过同一条目，后同步的一端被静默盖掉，用户毫无察觉。现在按
@@ -242,10 +242,9 @@ void main() {
     setUp(() async {
       work = await Directory.systemTemp.createTemp('pos_conflict_host_');
       hostDb = _memDb();
-      host = LocalLibraryHostService(
-        db: hostDb,
+      host = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );

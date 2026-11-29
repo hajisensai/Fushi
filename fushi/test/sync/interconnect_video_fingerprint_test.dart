@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 拍板台 IFCPPprIpT：远程播放互联 host 的视频制卡，卡片来源要带 `fushi://source`
 /// 链接。本机没有原文件可算指纹，由 host 对它串流的同一个文件算全文件 SHA-256
@@ -114,7 +115,7 @@ void main() {
       ('video/夏目友人帳 第1話', 0): single,
       ('video/series', 2): episode2,
     });
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vfp_srv').path,
       port: 0,
       token: token,
@@ -257,7 +258,7 @@ void main() {
       ..writeAsBytesSync(List<int>.generate(120000, (int i) => i % 233));
     final Directory root = Directory.systemTemp.createTempSync('hbk_vfp_warm');
     addTearDown(() => root.deleteSync(recursive: true));
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: token,
@@ -400,7 +401,7 @@ void main() {
                 throw VideoFingerprintCancelledException(absolutePath);
               },
         );
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = partialSyncServer(
           syncDataDir: root.path,
           port: 0,
           token: token,
@@ -523,7 +524,7 @@ void main() {
         final Completer<void> resolving = Completer<void>();
         final Completer<void> resolveGate = Completer<void>();
         final Completer<void> computed = Completer<void>();
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = partialSyncServer(
           syncDataDir: root.path,
           port: 0,
           token: token,

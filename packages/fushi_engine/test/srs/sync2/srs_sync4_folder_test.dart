@@ -48,8 +48,7 @@ void main() {
     final SrsStorage st = await openTestSrsStorage();
     // 新库先立本机身份与集合绑定（内核 `identity`，G9-4）：`SrsDbStore.open` 在没绑定的 profile 上报
     // SrsProfileUnboundException（open 段的现状，不归本模块）。
-    st.core.sync2(<String, Object?>{
-      'op': 'identity',
+    st.core.sync2(SrsKernelOp.identity, <String, Object?>{
       'profile': kProfile,
       'now': t,
     });
@@ -134,7 +133,7 @@ void main() {
     // 收敛：两边各自应用了对方的全部操作，语义摘要（head 带的那一份）相同。按笔记读回来核对不了：
     // `SrsDbStore.note` 在新代库上读修改记录时崩（`_prefetchEdits` 的 Null check，读路径不归本模块，交接 §11.6）。
     Future<Map<String, Object?>> status(SrsDbStore s) async =>
-        (await s.sync2Command(<String, Object?>{'op': 'status'})).map;
+        (await s.sync2Command(SrsKernelOp.status)).map;
     for (final SrsDbStore s in <SrsDbStore>[a, b]) {
       final List<Object?> devices = (await status(s))['devices']! as List;
       expect(devices.length, 2);
@@ -144,7 +143,8 @@ void main() {
       }
     }
     Future<Object?> digest(SrsDbStore s) async => (await s.sync2Command(
-      <String, Object?>{'op': 'digest', 'now': t},
+      SrsKernelOp.digest,
+      <String, Object?>{'now': t},
     )).map['digest'];
     expect(await digest(a), await digest(b));
   });
@@ -157,9 +157,7 @@ void main() {
       await addNote(a, '猫');
       expect((await run(loc, a)).ops?.error, isNull);
       Future<List<Object?>> locations() async =>
-          ((await a.sync2Command(<String, Object?>{
-                'op': 'status',
-              })).map['locations']
+          ((await a.sync2Command(SrsKernelOp.status)).map['locations']
               as List?) ??
           const <Object?>[];
       bool listed(List<Object?> ls) =>
@@ -188,9 +186,7 @@ void main() {
         before,
       );
       expect(
-        (await a.sync2Command(<String, Object?>{
-          'op': 'status',
-        })).map['devices'],
+        (await a.sync2Command(SrsKernelOp.status)).map['devices'],
         isNotEmpty,
       );
       // 幂等；把位置加回来照常同步。
@@ -350,10 +346,10 @@ void main() {
     final SrsDbStore a = await device('a');
     await addNote(a, '猫');
     final String dir = await srsFolderLocationDir(a);
-    final Object? collection = (await a.sync2Command(<String, Object?>{
-      'op': 'identity',
-      'now': t,
-    })).map['collection'];
+    final Object? collection = (await a.sync2Command(
+      SrsKernelOp.identity,
+      <String, Object?>{'now': t},
+    )).map['collection'];
     final Directory old = srsFolderCollectionRoot(loc, dir)
       ..createSync(recursive: true);
     File(p.join(old.path, 'meta.json')).writeAsStringSync(

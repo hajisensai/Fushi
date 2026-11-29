@@ -234,8 +234,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'episode key of the metadata work (database)',
   '../packages/fushi_engine/lib/media/video/video_book_repository.dart#VideoPathIndex._byPath':
       'file path',
-  '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.entities':
-      'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.edits':
       'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_NoteTypeCache.byId':
@@ -334,6 +332,10 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_pos':
       'byte offset of a parser, printed in an error message',
+  // 管理页内嵌 JS 的选路径对话框：连点目录时只认最后一次 fs/browse 请求的回包，
+  // 号只在浏览器页面里比较，不发给服务端。
+  '../packages/fushi_server/lib/src/admin/web_ui.dart#seq':
+      'stale-reply guard inside the admin page JS, never sent to the server',
 };
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。

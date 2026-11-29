@@ -340,7 +340,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
         if (mounted) {
           setState(() => _acting = false);
           if (changed) {
-            bumpSrsRevision(ref);
             unawaited(_reload());
           }
         }

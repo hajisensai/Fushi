@@ -265,9 +265,6 @@ class ServerRemoteMiningService
               rawPayloadJson: raw,
               context: context,
             );
-      if (outcome.result == MineResult.success) {
-        _srs.notifyWrite(to.profile!);
-      }
     }
     return remoteMineLandingFor(
       serverRemoteMineResult(outcome, source: source),

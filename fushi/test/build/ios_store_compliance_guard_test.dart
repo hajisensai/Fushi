@@ -1289,7 +1289,10 @@ void main() {
       );
       expect(
         app,
-        contains('pluginRelayHost:()=>isMusicPluginSourcesAvailable?'),
+        contains(
+          'pluginRelayHost:HostProvided<InterconnectPluginRelayHost?Function()>('
+          '()=>isMusicPluginSourcesAvailable?',
+        ),
       );
       expect(
         compactCode(read('lib/src/media/music/plugin/music_plugins.dart')),
@@ -1556,22 +1559,33 @@ void main() {
       expect(
         compactCode(read('lib/src/engine_bindings.dart')),
         contains(
-          'aacsDecryptionAvailable='
-          'StoreRestrictedCapability.aacsDecryption.isAvailable;',
+          'aacsDecryptionAvailable:'
+          'StoreRestrictedCapability.aacsDecryption.isAvailable,',
         ),
+      );
+      // 门是引擎装配（EngineHostBindings）里的必填项；没装过装配的 isolate 读到的默认装配按同一判据
+      // fail-closed，转发给后台 isolate 的那份（forwardingWorker）一律不解密。
+      final String bindings = compactCode(
+        read(
+          '../packages/fushi_engine/lib/foundation/engine_host_bindings.dart',
+        ),
+      );
+      expect(bindings, contains('requiredthis.aacsDecryptionAvailable,'));
+      expect(
+        bindings,
+        contains('aacsDecryptionAvailable:!Platform.isIOS,'),
+        reason: '没装过装配的 isolate：iOS 也必须默认不解密、不下载 KEYDB。',
+      );
+      expect(
+        bindings,
+        contains('aacsDecryptionAvailable=false,'),
+        reason: '转发给后台 isolate 的装配不带解密许可',
       );
       final String session = compactCode(
         read(
           '../packages/fushi_engine/lib/media/video/bluray/'
           'aacs_media_session.dart',
         ),
-      );
-      expect(
-        session,
-        contains('boolaacsDecryptionAvailable=!Platform.isIOS;'),
-        reason:
-            '全局变量带不过 isolate 边界：后台 isolate 里没人赋值时，'
-            'iOS 也必须默认不解密、不下载 KEYDB。',
       );
       expect(
         session,

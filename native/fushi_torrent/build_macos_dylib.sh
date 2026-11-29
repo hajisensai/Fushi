@@ -67,8 +67,8 @@ strip -x "$out"
 # install name 只许出现系统库（/usr/lib、/System）；冒出 Homebrew / vcpkg 路径 = triplet
 # 没生效（退回动态），当场红，别等用户机器上 dlopen 失败。
 # otool -L 首行是「path:」表头，依赖行才以空白开头。
-if otool -L "$out" | grep -E '^[[:space:]]' | awk '{ print $1 }' \
-    | grep -v -e '^@rpath/libfushi_torrent_ffi\.dylib$' -e '^/usr/lib/' -e '^/System/' | grep -q .; then
+if grep -q . < <(otool -L "$out" | grep -E '^[[:space:]]' | awk '{ print $1 }' \
+    | grep -v -e '^@rpath/libfushi_torrent_ffi\.dylib$' -e '^/usr/lib/' -e '^/System/'); then
   echo "libfushi_torrent_ffi.dylib 仍依赖非系统库（静态链未生效）：" >&2
   otool -L "$out" >&2
   exit 1

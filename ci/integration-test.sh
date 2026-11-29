@@ -67,7 +67,7 @@ if [ -z "$DEVICE" ]; then
   # `emulator -list-avds` reports. An explicit --avd=/AVD= override wins.
   if [ -z "$AVD" ]; then
     _avds="$("$EMULATOR" -list-avds 2>/dev/null | tr -d '\r')"
-    if printf '%s\n' "$_avds" | grep -qx "fushi_gpu_test"; then
+    if grep -qx "fushi_gpu_test" <<< "$_avds"; then
       AVD="fushi_gpu_test"
     else
       AVD="$(printf '%s\n' "$_avds" | grep -v '^[[:space:]]*$' | head -1)"
@@ -175,8 +175,8 @@ MSYS_NO_PATHCONV=1 $ADBD shell pm enable "$PKG/.MainActivityDefault" >/dev/null 
 echo ">>> Granting MANAGE_EXTERNAL_STORAGE (waiting for uid registration)..."
 for _ in $(seq 1 15); do
   MSYS_NO_PATHCONV=1 $ADBD shell appops set --uid "$PKG" MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1
-  if MSYS_NO_PATHCONV=1 $ADBD shell appops get --uid "$PKG" MANAGE_EXTERNAL_STORAGE 2>/dev/null \
-       | tr -d '\r' | grep -q "MANAGE_EXTERNAL_STORAGE: allow"; then
+  if grep -q "MANAGE_EXTERNAL_STORAGE: allow" \
+       < <(MSYS_NO_PATHCONV=1 $ADBD shell appops get --uid "$PKG" MANAGE_EXTERNAL_STORAGE 2>/dev/null | tr -d '\r'); then
     echo ">>> MANAGE_EXTERNAL_STORAGE: allow"
     break
   fi
