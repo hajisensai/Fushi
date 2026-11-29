@@ -1000,7 +1000,7 @@ const ICON_PATHS = {
 // Apple 设计系统（用户 2026-11-26「按钮都切换 SF」）：同一组语义名换成 SF 风格字形——取自
 // CupertinoIcons（MIT，Flutter 侧 Apple 设计系统 FushiIcon 用的同一套字体），fontTools 把字形
 // 轮廓导成 path（y 轴已翻转、按字形包围盒居中，四周留 28 单位余量，视觉大小与同排一致）。
-// 弹窗根挂 fushi-apple（app 内 = html.fushi-glass-host.fushi-apple，扩展 = #entries-container.
+// 弹窗根挂 fushi-apple（app 内弹窗 / 桌面全局查词窗 = html.fushi-apple，扩展 = #entries-container.
 // fushi-apple，Cupertino 风格）时 iconSvg 出这一套；Material / 墨水屏照旧 ICON_PATHS。
 // 新增语义名时两张表都要补（缺了 Apple 回落 Material 路径，不会空白）。
 const APPLE_ICON_PATHS = {
@@ -1036,15 +1036,15 @@ const APPLE_ICON_PATHS = {
     latest: { viewBox: '-99.5 -22 600 600', d: 'M140 445Q127 445 117 433L6 291Q0 284 0 275Q0 255 21 255Q32 255 39 266L139 396L331 90Q338 79 350 79Q369 79 369 98Q369 106 364 114L161 433Q154 445 140 445Z', transform: 'translate(-4.3 11.2) scale(0.8)', badge: { d: 'M255 462H206Q197 462 191.5 456.5Q186 451 186.0 443.0Q186 435 191.5 429.5Q197 424 206 424H255Q308 424 337.5 396.0Q367 368 367.0 323.0Q367 278 338.0 251.5Q309 225 255 225H108L58 223L98 258L160 318Q165 323 165 331Q165 350 146 350Q138 350 132 344L6 220Q0 214 0.0 206.0Q0 198 6 192L132 68Q138 62 146 62Q165 62 165 81Q165 89 160 94L98 154L58 189L108 187H252Q324 187 364.5 224.5Q405 262 405.0 325.0Q405 388 365.5 425.0Q326 462 255 462Z', transform: 'translate(214.5 292) scale(0.56) translate(53.5 -6)' } },
 };
 
-// 当前弹窗是不是 Apple 设计系统：app 内是 html.fushi-glass-host.fushi-apple（宿主主题注入段），
-// 浏览器扩展（Cupertino 风格）是弹窗容器 #entries-container.fushi-glass-host.fushi-apple
+// 当前弹窗是不是 Apple 设计系统：app 内弹窗与桌面全局查词窗是 html.fushi-apple（宿主主题注入段，
+// 只看设计系统、不看宿主是否透明），浏览器扩展（Cupertino 风格）是弹窗容器 #entries-container.fushi-apple
 // （theme.js applyPopupStyle；content script / 侧栏 / 嵌套弹窗三处，前者的 documentElement 是
 // 宿主网页，不能看它）。
 function __fushiAppleIcons() {
     const has = (node) => !!(node && node.classList && typeof node.classList.contains === 'function'
         && node.classList.contains('fushi-apple'));
     const doc = document.documentElement;
-    if (has(doc) && doc.classList.contains('fushi-glass-host')) return true;
+    if (has(doc)) return true;
     // 图标路径绝不能抛（无 DOM 查询能力的宿主 / 测试桩按 Material 画）。
     let container = null;
     try { container = __fushiContainer(); } catch (_) { container = null; }
@@ -10135,19 +10135,19 @@ function updateEffectiveDictColumns() {
     }
     const cols = effectiveDictColumns();
     doc.style.setProperty('--dict-columns-effective', String(cols));
-    // Apple 设计系统层（popup.css html.fushi-glass-host.fushi-apple）按「单列 = 一个 inset
+    // Apple 设计系统层（popup.css html.fushi-apple:not(.eink)）按「单列 = 一个 inset
     // grouped 分组、多列 = 各自独立的圆角 cell」分两种卡片几何。判据必须是这里算好的有效
     // 列数：data-masonry-cols 只在 masonry 接管后才有，CSS grid 回落（masonry 未跑 / 被跳过
     // 渲染的词条）时多列也会被当成单列分组。
-    // app 内挂 documentElement（只有 app 内弹窗文档带 fushi-glass-host）；扩展挂弹窗容器
-    // （generate-content-css.mjs 把 html.fushi-glass-host.fushi-apple 重根成
-    // :where(#entries-container).fushi-glass-host.fushi-apple，.fushi-dict-multicol 跟在同一
+    // app 内弹窗 / 桌面全局查词窗挂 documentElement（Dart 注入的 fushi-apple 在那里）；扩展挂弹窗容器
+    // （generate-content-css.mjs 把 html.fushi-apple:not(.eink) 重根成
+    // :where(#entries-container).fushi-apple:not(.eink)，.fushi-dict-multicol 跟在同一
     // 复合选择器里）。扩展的 content script 里 documentElement 是宿主网页，绝不往上挂。
     const container = __fushiContainer();
     if (container && container.classList) {
         container.classList.toggle('fushi-dict-multicol', cols > 1);
     }
-    if (doc.classList && doc.classList.contains('fushi-glass-host')) {
+    if (doc.classList && doc.classList.contains('fushi-apple')) {
         doc.classList.toggle('fushi-dict-multicol', cols > 1);
     }
 }
