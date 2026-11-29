@@ -17,8 +17,8 @@ dependencies:
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2
   # 专属临时根的进程会话按本进程的启动时刻命名（src/utils/process_start_stamp.dart：
-  # Windows GetProcessTimes、macOS / iOS sysctl），并持进程级文件锁
-  # （src/utils/process_file_lock.dart：POSIX flock、Windows LockFileEx）。
+  # Windows GetProcessTimes、macOS / iOS sysctl），并锁住会话目录本身
+  # （src/utils/process_directory_lock.dart：POSIX flock、Windows 不共享删除的目录句柄）。
   ffi: ^2.1.3
 
 dev_dependencies:

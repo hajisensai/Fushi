@@ -1,9 +1,15 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ProcessDirectoryLock,
+        claimProcessDirectory,
+        systemTempRootDirectory,
+        tryLockProcessDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_obfuscator.dart';
@@ -53,23 +59,24 @@ class ObfuscatingSyncBackend extends SyncBackend
   // 覆盖进程活着时的异常路径；iOS 在上传途中挂起 / 内存压力杀进程时 finally 根本
   // 不会执行。所以生命周期分两层兜住：
   // 1. 进程内：建临时目录后立刻进 try/finally（含混淆本身失败）。
-  // 2. 跨进程：每个进程在独占根下认领一个「槽位」目录并一直持有它的独占文件锁；
-  //    认领时（注册锁内）删掉锁拿得到的兄弟槽位——所有者已死，锁随进程退出被 OS
-  //    释放——活进程的槽位锁拿不到，绝不删。
+  // 2. 跨进程：每个进程在独占根下认领一个「槽位」目录，槽位目录本身一直被它锁着
+  //    （fushi_core [ProcessDirectoryLock]：锁绑在目录上、属于进程，进程一死内核放锁；
+  //    没有可以被第三方单独删掉的锁文件）。认领时删掉锁得上的兄弟槽位——所有者已死
+  //    ——活进程的槽位锁不上，绝不删；同一个进程别的 isolate 的槽位也锁不上（锁按打开
+  //    的文件对象记），不需要按 pid 特判。
   //
   // 布局（根默认在本用户、本 app 私有的缓存目录下，不在多用户共享的 /tmp）：
   //   <appCache>/fushi_sync_obf/
-  //     .registry.lock          认领槽位 + 清理死槽位时的跨进程互斥
-  //     p_<pid>_<rand>/         每个进程一个槽位
-  //       .owner.lock           所有者进程存活期间一直持有独占锁
-  //       obf_up_<rand>/blob    单次上传 / 下载的临时目录
+  //     p_<pid>_<rand>/                每个进程一个槽位，目录本身被所有者进程锁着
+  //       obf_up_<rand>/blob           单次上传 / 下载的临时目录
+  //     p_<pid>_<rand>.<随机>.claim/    认领中的临时名（锁住后改名到位）
 
   /// 本功能独占的临时根目录名（位于 app 私有缓存目录下）。
   static String get tempDirName =>
       AppStorageArea.syncObfuscationTemp.relativePath;
 
-  static const String _registryLockName = '.registry.lock';
-  static const String _ownerLockName = '.owner.lock';
+  /// 旧布局在根下的认领互斥锁文件：现在认领不需要它，清扫时顺手删掉。
+  static const String _legacyRegistryLockName = '.registry.lock';
   static const String _slotPrefix = 'p_';
   static final RegExp _slotName = RegExp(r'^p_(\d+)_');
 
@@ -174,51 +181,34 @@ class ObfuscatingSyncBackend extends SyncBackend
 
   static Future<_TempSlot> _doClaimSlot(Directory root) async {
     await root.create(recursive: true);
-    final RandomAccessFile registry = await File(
-      p.join(root.path, _registryLockName),
-    ).open(mode: FileMode.append);
-    try {
-      await registry.lock(FileLock.blockingExclusive);
-      try {
-        final int swept = await _sweepDeadSlots(root);
-        final Directory dir = await root.createTemp('$_slotPrefix${pid}_');
-        final RandomAccessFile owner = await File(
-          p.join(dir.path, _ownerLockName),
-        ).open(mode: FileMode.append);
-        try {
-          await owner.lock(FileLock.exclusive);
-        } catch (_) {
-          await owner.close();
-          rethrow;
-        }
-        // owner 句柄在进程存活期间一直不关：锁随进程退出才由 OS 释放。
-        return _TempSlot(dir, owner, swept);
-      } finally {
-        await registry.unlock();
-      }
-    } finally {
-      await registry.close();
+    final int swept = await _sweepDeadSlots(root);
+    while (true) {
+      final ProcessDirectoryLock? lock = claimProcessDirectory(
+        root.path,
+        '$_slotPrefix${pid}_${_random.nextInt(1 << 32).toRadixString(36)}',
+      );
+      // 锁在进程存活期间一直持着：随进程退出才由 OS 释放。
+      if (lock != null) return _TempSlot(Directory(lock.path), lock, swept);
     }
   }
 
-  /// 删 [root] 下所有者已死的槽位（调用方持有注册锁）。返回删掉的槽位数。
-  ///
-  /// 跳过名字里 pid 等于本进程的槽位：POSIX 的 fcntl 记录锁对同一进程不互斥，同进程
-  /// 另一个 isolate 的活槽位在这里也能「拿到锁」，且关句柄会连带释放它的锁，所以同
-  /// pid 一律当活的。
+  static final Random _random = Random.secure();
+
+  /// 删 [root] 下所有者已死的槽位（含认领中途死掉留下的临时名）：槽位目录锁得上就是
+  /// 没有活进程持着它，持着锁删掉。返回删掉的槽位数。
   static Future<int> _sweepDeadSlots(Directory root) async {
-    final List<Directory> dead = <Directory>[];
+    final List<Directory> candidates = <Directory>[];
     await for (final FileSystemEntity e in root.list(followLinks: false)) {
-      if (e is! Directory) continue;
-      final RegExpMatch? m = _slotName.firstMatch(_baseName(e));
-      if (m == null) continue;
-      if (int.parse(m.group(1)!) == pid) continue;
-      if (await _isSlotOwnerDead(e)) dead.add(e);
+      if (e is Directory && _slotName.hasMatch(_baseName(e))) {
+        candidates.add(e);
+      }
     }
     int removed = 0;
-    for (final Directory d in dead) {
+    for (final Directory d in candidates) {
+      final ProcessDirectoryLock? lock = tryLockProcessDirectory(d.path);
+      if (lock == null) continue; // 活进程持着，或刚被别的进程删掉。
       try {
-        await d.delete(recursive: true);
+        lock.deleteAndRelease();
         removed++;
       } on FileSystemException catch (e, st) {
         // 删不掉一个死槽位（如被外部占用）不该让本进程认领失败、同步全挂；记日志，
@@ -230,26 +220,15 @@ class ObfuscatingSyncBackend extends SyncBackend
         );
       }
     }
-    return removed;
-  }
-
-  /// 槽位所有者是否已死：锁文件不存在（认领在注册锁内完成，活进程的槽位此刻必有
-  /// 锁文件，没有说明进程死在认领途中）或能拿到它的独占锁。
-  static Future<bool> _isSlotOwnerDead(Directory slot) async {
-    final File lockFile = File(p.join(slot.path, _ownerLockName));
-    if (!await lockFile.exists()) return true;
-    final RandomAccessFile raf = await lockFile.open(mode: FileMode.append);
+    final File legacyRegistry = File(
+      p.join(root.path, _legacyRegistryLockName),
+    );
     try {
-      try {
-        await raf.lock(FileLock.exclusive);
-      } on FileSystemException {
-        return false; // 别的活进程持有锁。
-      }
-      await raf.unlock();
-      return true;
-    } finally {
-      await raf.close();
+      if (await legacyRegistry.exists()) await legacyRegistry.delete();
+    } on FileSystemException {
+      // 旧版本进程还开着它：下一次再删。
     }
+    return removed;
   }
 
   /// 测试用：关掉本进程所有槽位的锁句柄并清空 memo（Windows 上句柄不关删不掉目录）。
@@ -259,7 +238,7 @@ class ObfuscatingSyncBackend extends SyncBackend
     _slots.clear();
     for (final Future<_TempSlot> f in all) {
       await f.then(
-        (_TempSlot s) => s.ownerLock.close(),
+        (_TempSlot s) => s.lock.release(),
         onError: (Object _) => null,
       );
     }
@@ -301,7 +280,7 @@ class ObfuscatingSyncBackend extends SyncBackend
       final Future<_TempSlot>? current = _slots[key];
       if (current != null && identical(await current, slot)) {
         _slots.remove(key);
-        await slot.ownerLock.close();
+        slot.lock.release();
       }
       slot = await _claimSlot(root);
     }
@@ -572,12 +551,13 @@ class ObfuscatingSyncBackend extends SyncBackend
       _inner.deleteAsset(id, isFolder: isFolder);
 }
 
-/// 本进程在某个临时根下认领的槽位：[dir] 存放本进程的临时目录，[ownerLock] 在进程
-/// 存活期间一直持有独占锁（别的进程据此判活）。[sweptDead] 是认领时删掉的死槽位数。
+/// 本进程在某个临时根下认领的槽位：[dir] 存放本进程的临时目录，[lock] 是绑在 [dir]
+/// 本身上的目录锁，进程存活期间一直持着（别的进程据此判活）。[sweptDead] 是认领时删掉
+/// 的死槽位数。
 class _TempSlot {
-  _TempSlot(this.dir, this.ownerLock, this.sweptDead);
+  _TempSlot(this.dir, this.lock, this.sweptDead);
 
   final Directory dir;
-  final RandomAccessFile ownerLock;
+  final ProcessDirectoryLock lock;
   final int sweptDead;
 }

@@ -65,17 +65,15 @@ void main() {
     final String sessions = scratchSessionsRootPath(
       debugScratchRootOverride!.path,
     );
-    final List<String> holders = <String>[
-      for (final FileSystemEntity e in Directory(sessions).listSync())
-        if (e is File &&
-            p.basename(e.path).startsWith('${scratchSessionName()}.') &&
-            e.path.endsWith('.lock'))
-          p.basename(e.path),
-    ];
-    expect(holders, <String>['${scratchSessionName()}.lock']);
-    // 进程级的锁真的被持着（另开句柄试锁拿不到），不是只有文件在。
     expect(
-      tryLockProcessFile(p.join(sessions, holders.single), create: false),
+      Directory(
+        sessions,
+      ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+      <String>[scratchSessionName()],
+    );
+    // 会话目录本身真的被锁着（另开句柄试锁拿不到），不是只有目录在。
+    expect(
+      tryLockProcessDirectory(p.join(sessions, scratchSessionName())),
       isNull,
     );
     expect(scratchSessionsSync(debugScratchRootOverride!).single.inUse, isTrue);

@@ -93,7 +93,7 @@ void main() {
     );
   });
 
-  test('删已死的会话：目录与锁文件一起没，别的会话原样，报告跟着变', () async {
+  test('删已死的会话：目录与旧布局的锁文件残留一起没，别的会话原样，报告跟着变', () async {
     write('$sessions/${scratchSessionName()}/f', 5);
     write('$sessions/p999999952-x/vol.cbz', 11);
     write('$sessions/p999999952-x.lock', 0);
@@ -127,20 +127,18 @@ void main() {
     );
   });
 
-  test('报告出来之后那个进程又持上了锁：删的时候重新试锁，不删', () async {
+  test('报告出来之后那个进程又锁上了它的会话目录：删的时候重新试锁，不删', () async {
     write('$sessions/p999999953-x/vol.cbz', 11);
-    write('$sessions/p999999953-x.lock', 0);
     final StorageUsageService s = service();
     final StorageEntryUsage dead = (await cacheEntries(
       s,
     ))['$sessions/p999999953-x']!;
     expect(dead.deletable, isTrue);
 
-    // 那个进程此刻持上了它的进程锁（进程级文件锁按打开的文件对象记，同一个进程里也演得
-    // 出「别人持着」）。
-    final ProcessFileLock holder = tryLockProcessFile(
-      p.join(scratch.path, sessions, 'p999999953-x.lock'),
-      create: false,
+    // 那个进程此刻锁上了它的会话目录（目录锁按打开的文件对象记，同一个进程里也演得出
+    // 「别人持着」）。
+    final ProcessDirectoryLock holder = tryLockProcessDirectory(
+      p.join(scratch.path, sessions, 'p999999953-x'),
     )!;
     try {
       final StorageEntryDeleteOutcome outcome = await s.deleteEntry(dead);

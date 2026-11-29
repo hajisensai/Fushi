@@ -8,7 +8,7 @@ import 'package:analyzer/error/error.dart';
 import '../ledger/process_entry_claims_scratch_session.dart';
 import '../ratchet.dart';
 
-/// 每个进程 / 根 isolate 的入口都确认本进程在专属临时根的进程会话上持着进程锁（架构
+/// 每个进程 / 根 isolate 的入口都确认本进程锁着专属临时根下自己的会话目录（架构
 /// 重构 D5）。
 ///
 /// 被守住的那类问题：入口集合是钉死的名单（以前只有 `main()` 与服务端 `serve` 认领），
