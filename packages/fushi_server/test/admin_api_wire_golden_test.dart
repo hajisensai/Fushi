@@ -26,10 +26,16 @@ import 'support/fake_rwkv.dart';
 
 /// admin API 的线上回包对照（架构重构 C2）。
 ///
-/// 基线（`test/goldens/admin_api_wire.txt`、`admin_ops_wire.txt`）是在**改路由表之前**
-/// 的实现上录的：手写 `switch` + `_forward` 伪请求那一版。之后任何改动都必须让同一串
-/// 请求得到同样的状态码、头与回包（WebUI、`fushi_server ctl`、远端 AI 助手都是这些
-/// 端点的调用方）。
+/// 基线（`test/goldens/admin_api_wire*.txt`、`admin_ops_wire.txt`）在**合并基点的
+/// develop** 上录：手写 `switch` + `_forward` 伪请求那一版（当前一份录自 7f784b6536，单独
+/// 提交，之后在分支上重录、两份逐字节相同）。本分支与 develop 的 admin 面没有有意变化：
+/// 任何改动都必须让同一串请求得到同样的状态码、头与回包（WebUI、`fushi_server ctl`、
+/// 远端 AI 助手都是这些端点的调用方）。
+///
+/// 在 develop 上重录：把本文件拷进 develop 的 checkout，只改一处——操作目录面的转发
+/// `buildServerAdminOpCatalog(() => api.invoke)` 换回 develop 的 `api.handle`（develop 上
+/// 操作目录经伪请求转发进 `handle`，本分支经路由表的唯一入口 `invoke`）——再带
+/// `FUSHI_ADMIN_WIRE_WRITE=1` 跑；其余请求、规整、比对逐字相同。
 ///
 /// - HTTP 面：一串请求打到 [AdminApi.handle]，覆盖每条端点的成功 / 拒绝路径，外加
 ///   坏 JSON、非对象 body、未知路由、路径段转义。
@@ -194,11 +200,11 @@ void main() {
   }
 
   Future<void> hitInto(
-  AdminApi api,
-  StringBuffer out,
-  String method,
-  String path, {
-  Object? body,
+    AdminApi api,
+    StringBuffer out,
+    String method,
+    String path, {
+    Object? body,
   }) async {
     final String? text = body == null
         ? null
@@ -548,14 +554,7 @@ void main() {
       ('GET', '/api/admin/srs/notes/', ''),
       ('DELETE', '/api/admin/srs/notes/', ''),
     ];
-    const List<String> ids = <String>[
-      'a/b',
-      'a%2Fb',
-      '%zz',
-      'x%25y',
-      '',
-      'a/',
-    ];
+    const List<String> ids = <String>['a/b', 'a%2Fb', '%zz', 'x%25y', '', 'a/'];
     const List<String?> bodies = <String?>[null, '{bad', '[1]'];
     for (final (String method, String before, String after) in withId) {
       for (final String id in ids) {
