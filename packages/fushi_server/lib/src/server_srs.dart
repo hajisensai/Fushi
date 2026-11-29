@@ -494,6 +494,9 @@ class ServerSrsProfile {
     return stored;
   }
 
+  /// 正在跑的那一轮（含它排着的下一次）跑完；没有在跑的立刻完成。不触发新的一轮。
+  Future<void> get settled => _running ?? Future<void>.value();
+
   /// 立刻跑一轮；在跑时排一轮，跑完再来一次（多次请求合成一次）。
   Future<void> syncNow() {
     if (_closed) return Future<void>.value();

@@ -282,12 +282,13 @@ void main() {
     await srs.syncNow();
     final ServerSrsProfile prof = srs.profile(kJa)!;
 
-    /// 等到没有排着 / 跑着的轮次，再多等几个去抖周期确认没有新的一轮被唤醒。
+    /// 等到没有排着 / 跑着的轮次：连着几个去抖周期「上次同步时刻」都没动（这里不主动跑轮次——每跑一轮时刻都会
+    /// 变）。一轮自己唤醒下一轮的话这里永远等不到，测试超时。
     Future<DateTime?> quiet() async {
-      DateTime? last;
+      DateTime? last = prof.lastSyncAt;
       for (int same = 0; same < 6;) {
         await Future<void>.delayed(const Duration(milliseconds: 80));
-        await prof.syncNow();
+        await prof.settled;
         final DateTime? at = prof.lastSyncAt;
         same = at == last ? same + 1 : 0;
         last = at;
@@ -295,15 +296,20 @@ void main() {
       return last;
     }
 
-    // 直接往库里写，不调任何通知：去抖后自己跑一轮，手机收得到。
-    await quiet();
-    final DateTime? before = prof.lastSyncAt;
-    await addNote(srs.storeFor(kJa)!, '飲む');
-    for (int i = 0; i < 100 && prof.lastSyncAt == before; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    /// 等到「上次同步时刻」离开 [from]（最多 10 秒），再等这一轮跑完。
+    Future<void> woken(DateTime? from) async {
+      for (int i = 0; i < 200 && prof.lastSyncAt == from; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await prof.settled;
     }
+
+    // 直接往库里写，不调任何通知：去抖后自己跑一轮，手机收得到。
+    final DateTime? before = await quiet();
+    await addNote(srs.storeFor(kJa)!, '飲む');
+    await woken(before);
     expect(prof.lastSyncAt, isNot(before), reason: '库的本机写入事件唤醒了一轮');
-    await prof.syncNow();
+    await quiet();
     expect((await phoneSync(ja)).error, isNull);
     expect(await expressions(ja), <String>['食べる', '飲む']);
 
@@ -314,6 +320,7 @@ void main() {
     expect(await expressions(srs.storeFor(kJa)!), contains('走る'));
     final DateTime? settled = prof.lastSyncAt;
     await Future<void>.delayed(const Duration(milliseconds: 400));
+    await prof.settled;
     expect(prof.lastSyncAt, settled, reason: '同步自己唤醒了自己');
 
     // 只存媒体不写库：storeMedia 自己排一轮。
@@ -322,9 +329,7 @@ void main() {
       Uint8List.fromList(<int>[1, 2, 3]),
     );
     expect(File(p.join(prof.media!.root.path, stored)).existsSync(), isTrue);
-    for (int i = 0; i < 100 && prof.lastSyncAt == settled; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+    await woken(settled);
     expect(prof.lastSyncAt, isNot(settled), reason: '媒体落盘排了一轮');
   });
 

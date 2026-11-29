@@ -965,7 +965,7 @@ void main() {
       expect(host.bodies.last['col'], col);
     });
 
-    test('卡片详情里笔记视图没有身份记录：按不合契约报 bad_response，不当成卡不存在', () async {
+    test('卡片详情里的笔记视图不合契约：报 bad_response（带路径），不当成卡不存在', () async {
       final SrsRemoteStore remote = await host.remote();
       final String hostNote = (await host.store.noteIdsOfType(
         host.store.lapisNoteTypeId,
@@ -981,31 +981,34 @@ void main() {
       );
       final String noteId =
           (result['note']! as Map<String, Object?>)['id']! as String;
-      result['note'] = <String, Object?>{
+      Future<void> expectBad(Map<String, Object?> note, String path) async {
+        host.malformed['cardDetail'] = <String, Object?>{
+          ...real,
+          'result': <String, Object?>{...result, 'note': note},
+        };
+        await expectLater(
+          remote.cardDetail(card),
+          throwsA(
+            isA<SrsRemoteBadResponse>()
+                .having((SrsRemoteBadResponse e) => e.op, 'op', 'cardDetail')
+                .having((SrsRemoteBadResponse e) => e.cause.path, 'path', path),
+          ),
+          reason: path,
+        );
+      }
+
+      // 线格式第 4 代的形状（`{id, tag, v: 原料串}`）：在线格式这一层就认不得。
+      await expectBad(<String, Object?>{
         'id': noteId,
         'tag': 'x',
-        'v': jsonEncode(<String, Object?>{
-          'id': noteId,
-          'd': null,
-          'edits': <Object?>[],
-        }),
-      };
-      host.malformed['cardDetail'] = <String, Object?>{
-        ...real,
-        'result': result,
-      };
-      await expectLater(
-        remote.cardDetail(card),
-        throwsA(
-          isA<SrsRemoteBadResponse>()
-              .having((SrsRemoteBadResponse e) => e.op, 'op', 'cardDetail')
-              .having(
-                (SrsRemoteBadResponse e) => e.cause.path,
-                'path',
-                'cardDetail.note',
-              ),
-        ),
-      );
+        'v': jsonEncode(<String, Object?>{'id': noteId, 'd': null}),
+      }, 'result.note.v');
+      // 形状对、内核视图是空的（没有内核算好的那一项）：解成视图时报，不悄悄给出一张空笔记。
+      await expectBad(<String, Object?>{
+        'id': noteId,
+        'e': <Object?>[],
+        'v': <String, Object?>{},
+      }, 'notes');
     });
 
     test('新客户端 → 旧主机（不认 V2 前缀，404 无机读码）：报 upgrade_required，不当成连不上', () async {
