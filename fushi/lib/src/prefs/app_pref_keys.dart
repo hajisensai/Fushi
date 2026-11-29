@@ -37,8 +37,19 @@ import 'package:fushi/src/models/preference_keys.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 
+/// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
+/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
+/// 不跨设备同步（`desktop_` 形状：别的平台没有托盘）——与登记成类型化键之前的生效策略一致。
+const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
+  'desktop_close_to_tray',
+  defaultValue: false,
+  policy: PrefPolicy.profileUnsynced,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
+  kDesktopCloseToTrayPref,
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(

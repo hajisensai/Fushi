@@ -22,7 +22,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final ReaderFushiSource source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       expect(source.pauseOnLookup, isTrue, reason: '未设过时默认开启（TODO-1108 用户诉求）');
     });
@@ -37,11 +37,11 @@ void main() {
         MediaSource.setDatabase(db);
 
         final ReaderFushiSource source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         // 老用户曾显式关闭：写穿存储再从 DB 重载，模拟应用重启后的读取路径。
         await source.setPauseOnLookup(value: false);
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         expect(
           source.pauseOnLookup,
@@ -60,10 +60,10 @@ void main() {
       MediaSource.setDatabase(db);
 
       final ReaderFushiSource source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       await source.setPauseOnLookup(value: true);
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       expect(source.pauseOnLookup, isTrue);
       expect(await db.getPref('src:reader_fushi:pause_on_lookup'), 'b:true');

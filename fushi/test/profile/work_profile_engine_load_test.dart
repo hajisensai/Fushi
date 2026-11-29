@@ -219,12 +219,18 @@ void main() {
   // Tests run with CWD = `fushi/`.
   test('作品会话变化时按需异步重排引擎，不走同步排期', () {
     final String src = File('lib/src/models/app_model.dart').readAsStringSync();
-    final int start = src.indexOf('Future<void> _reloadForWorkProfileScope()');
+    // 作品叠加层进出时重放的镜像（AppModel._registerPrefMirrors）。
+    final int start = src.indexOf("'dictionary.lookupViewLoadSet',");
     expect(start, greaterThan(0));
-    final int end = src.indexOf('\n  /// ', start);
+    final int end = src.indexOf('causes:', start);
     expect(end, greaterThan(start));
     final String body = src.substring(start, end);
     expect(body.contains('await _rescheduleDictsForLookupView()'), isTrue);
+    expect(
+      src.substring(end, end + 120).contains('PrefsSnapshotCause.workOverlay'),
+      isTrue,
+      reason: '这条镜像只在作品叠加层进出时重放',
+    );
     expect(body.contains('await FushiDicts.loadPendingAsync()'), isTrue);
     expect(body.contains('_rebuildDictPathsCache()'), isFalse);
   });

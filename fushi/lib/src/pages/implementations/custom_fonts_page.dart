@@ -494,7 +494,7 @@ Future<void> persistCustomFontState({
       jsonEncode(entry.value),
     );
   }
-  await settings.refreshFromDb();
+  await settings.initialise();
   await appModel.refreshAppFont();
   // 平台门在**取单例之前**：GalHookTextOverlayController.instance 会把整套 galgame
   // 单例图（含 GalIngameLookupController 与它挂上去、永不释放的监听器）建起来。
@@ -538,7 +538,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         // completed. The base state populated this read-only cache in
         // super.initState(), specifically for lifecycle-safe initialization.
         settings = ReaderSettings(appModelNoUpdate.database);
-        await settings.refreshFromDb();
+        await settings.initialise();
         ReaderFushiSource.readerSettings = settings;
       }
       _settings = settings;

@@ -869,8 +869,12 @@ void main() {
     });
 
     test('refreshFromDb picks up externally written prefs', () async {
-      // Write a known value directly to DB.
-      await db.setPref('custom_key_x', PrefCodec.encode(42));
+      // Another process (or a bulk table replace) writes the row behind this
+      // connection's write entry points.
+      await db.customStatement(
+        'INSERT INTO preferences (key, value) VALUES (?, ?)',
+        <Object>['custom_key_x', PrefCodec.encode(42)],
+      );
       // Cache doesn't have it yet.
       expect(repo.getPref('custom_key_x'), isNull);
       // Refresh reloads cache from DB.
@@ -1119,9 +1123,9 @@ void main() {
       // (popup) process holds a stale cache: write straight to the DB row
       // (PrefCodec int; the version key skips the recursion guard, so this is
       // an exact value, no extra bump).
-      await db.setPref(
-        PreferencesRepository.prefsVersionKey,
-        PrefCodec.encode(7),
+      await db.customStatement(
+        'INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)',
+        <Object>[PreferencesRepository.prefsVersionKey, PrefCodec.encode(7)],
       );
       expect(repo.prefsVersion, baseline);
       expect(await repo.readPrefsVersionFromDb(), 7);

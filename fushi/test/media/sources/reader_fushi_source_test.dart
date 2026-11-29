@@ -219,14 +219,14 @@ void main() {
   });
 
   group('MediaSource preference cache invalidation', () {
-    test('refreshPreferencesFromDb drops keys deleted from the DB '
+    test('reloadSharedPreferences drops keys deleted from the DB '
         '(profile switch with no custom value restores default)', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Profile A: a custom shortcut binding is persisted.
       await source.setPreference<String>(
@@ -244,7 +244,7 @@ void main() {
       // Switching to Profile B (no custom shortcuts): applyProfile deletes the
       // pref row that is absent from the new profile.
       await db.deletePref('src:reader_fushi:shortcut_bindings_json');
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // The stale Profile A value must not survive in the in-memory cache.
       expect(
@@ -281,13 +281,13 @@ void main() {
         value: false,
       );
 
-      // 阅读器页面遗留的全局静态快照仍停在另一个 profile 的 true（视频页从不刷新它）。
-      final ReaderSettings staleReaderSnapshot = ReaderSettings(db);
-      await staleReaderSnapshot.refreshFromDb();
-      // 把快照强制改回 true，模拟"最后一次打开阅读器的 profile"自动阅读=开。
-      if (!staleReaderSnapshot.autoReadOnLookup) {
-        await staleReaderSnapshot.toggleAutoReadOnLookup();
-      }
+      // 阅读器页面遗留的全局静态对象停在一份固定快照上（另一个 profile 的 true）：
+      // 只有显式 applyPrefsSnapshot 的阅读器设置才会与连接上的偏好缓存脱钩。
+      final ReaderSettings staleReaderSnapshot = ReaderSettings(db)
+        ..applyPrefsSnapshot(<String, String>{
+          'src:reader_fushi:auto_read_on_lookup': PrefCodec.encode(true),
+        });
+      expect(staleReaderSnapshot.autoReadOnLookup, isTrue);
       ReaderFushiSource.readerSettings = staleReaderSnapshot;
 
       // 视频字幕查词读 source.autoReadOnLookup：必须反映当前 profile 的真实设置(false)，
@@ -300,14 +300,14 @@ void main() {
     });
 
     test(
-      'profile 切换(refreshPreferencesFromDb)后 autoReadOnLookup 立即跟随',
+      'profile 切换(reloadSharedPreferences)后 autoReadOnLookup 立即跟随',
       () async {
         final db = FushiDatabase.forTesting(NativeDatabase.memory());
         addTearDown(db.close);
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         // Profile A: 关闭自动阅读并落 DB。
         await source.setPreference<bool>(
@@ -319,7 +319,7 @@ void main() {
         // 模拟切到 Profile B(自动阅读=开)：applyProfile 写穿 DB，refreshPrefCache
         // 重载每个 source 的 _preferences。
         await db.setPref('src:reader_fushi:auto_read_on_lookup', 'true');
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
         expect(source.autoReadOnLookup, isTrue);
       },
     );
@@ -330,7 +330,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // 默认 true。
       expect(source.autoReadOnLookup, isTrue);
@@ -370,17 +370,17 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       await source.setPreference<bool>(
         key: 'enable_swipe_to_close',
         value: true,
       );
 
-      final ReaderSettings staleReaderSnapshot = ReaderSettings(db);
-      await staleReaderSnapshot.refreshFromDb();
-      if (staleReaderSnapshot.enableSwipeToClose) {
-        await staleReaderSnapshot.setEnableSwipeToClose(false);
-      }
+      final ReaderSettings staleReaderSnapshot = ReaderSettings(db)
+        ..applyPrefsSnapshot(<String, String>{
+          'src:reader_fushi:enable_swipe_to_close': PrefCodec.encode(false),
+        });
+      expect(staleReaderSnapshot.enableSwipeToClose, isFalse);
       ReaderFushiSource.readerSettings = staleReaderSnapshot;
 
       expect(
@@ -407,7 +407,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Default: 756a behavior (Shift required), hover-auto OFF.
       expect(source.hoverAutoLookup, isFalse);
@@ -423,18 +423,18 @@ void main() {
       expect(await db.getPref('src:reader_fushi:hover_auto_lookup'), 'b:false');
     });
 
-    test('profile switch (refreshPreferencesFromDb) is reflected', () async {
+    test('profile switch (reloadSharedPreferences) is reflected', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       expect(source.hoverAutoLookup, isFalse);
 
       // Simulate switching to a profile that enabled hover-auto.
       await db.setPref('src:reader_fushi:hover_auto_lookup', 'b:true');
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       expect(source.hoverAutoLookup, isTrue);
     });
   });
@@ -454,7 +454,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Default = false (现有行为：左=上一句、右=下一句)。
       expect(source.invertAudiobookSkipDirection, isFalse);
@@ -476,7 +476,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       final ReaderSettings perBook = ReaderSettings(db);
       await perBook.refreshFromDb();

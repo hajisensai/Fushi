@@ -34,6 +34,10 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/pref_providers.dart';
+import 'package:fushi/src/models/root_app_view.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -2960,6 +2964,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   @override
   Widget build(BuildContext context) {
+    // 根组件只在它真正画出来的状态变了时重建（主题 / 语言 / 字体 / 界面缩放……），
+    // 不跟 AppModel 的每一次通知走。
+    ref.watch(rootAppViewProvider);
     final CrashReportStartupRequest? crashPrompt =
         crashReportStartupPrompt.value;
     if (appModel.isInitialised ||
@@ -3422,42 +3429,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     }
 
     _scheduleCardSourceNavigation();
-    _schedulePairLinks();
-    _appShortcuts.schedule();
-    _widgetLinks.schedule();
-    final LeaderboardDeepLink? argvLeaderboardLink =
-        _pendingArgvLeaderboardLink;
-    if (argvLeaderboardLink != null) {
-      _pendingArgvLeaderboardLink = null;
-      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
-    }
-    _leaderboardLinks.schedule();
-    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次，不在 build 里订阅）；
-    // 之后界面语言 / 模块开关变化由 [onContextChanged] 去重后触发。
-    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
-      _widgetSnapshotsStartScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _widgetSnapshots.start();
-      });
-    }
-    _widgetSnapshots.onContextChanged(appModel);
-    // 长按图标菜单跟着模块开关与界面语言走：两者一变根 build 就重跑（模块开关
-    // notifyListeners / 语言切换重建整树），发布器按签名去重，平时不过通道。
-    AppShortcutsPublisher.instance.sync(
-      AppShortcut.available(appModel.moduleVisibility),
-      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
-      disabledMessage: t.module_disabled_hint,
+    // 壳层副作用不在 build 里跑：输入（语言 / 模块开关 / 新手引导 / 初始化完成）变了才触发，
+    // 「关闭到托盘」按键订阅。fireImmediately 让本次 build 也跑一次（各自按签名去重）。
+    ref.listen<Object?>(
+      rootShellInputsProvider,
+      (Object? _, Object? _) => _syncShellIntegrations(),
+      fireImmediately: true,
     );
-    // 托盘菜单同口径：跟着模块开关与界面语言走，按签名去重。
-    DesktopTray.instance.sync(
-      items: buildDesktopTrayMenu(
-        isModuleEnabled: appModel.moduleVisibility.isEnabled,
-        labelOf: _trayEntryLabel,
-        screenOcrAvailable: isDesktopSystemBallPlatform,
-        clipboardLookupAvailable: true,
-      ),
-      tooltip: 'Fushi',
-      closeToTray: appModel.prefsRepo.desktopCloseToTray,
+    ref.listen<bool>(
+      prefProvider(kDesktopCloseToTrayPref),
+      (bool? _, bool _) => _syncDesktopTray(),
     );
 
     if (!_startupFeedbackChecked) {
@@ -3853,8 +3834,56 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
-  /// Responsible for managing global app-wide state.
-  AppModel get appModel => ref.watch(appProvider);
+  /// 根组件的壳层副作用：排队的链接落地、小组件快照、长按图标菜单、托盘菜单。由
+  /// [build] 里的 `ref.listen`（[rootShellInputsProvider]）触发，各自幂等 / 按签名去重。
+  void _syncShellIntegrations() {
+    final AppModel appModel = ref.read(appProvider);
+    _schedulePairLinks();
+    _appShortcuts.schedule();
+    _widgetLinks.schedule();
+    final LeaderboardDeepLink? argvLeaderboardLink =
+        _pendingArgvLeaderboardLink;
+    if (argvLeaderboardLink != null) {
+      _pendingArgvLeaderboardLink = null;
+      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
+    }
+    _leaderboardLinks.schedule();
+    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
+    // 变化由 [onContextChanged] 去重后触发。
+    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
+      _widgetSnapshotsStartScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _widgetSnapshots.start();
+      });
+    }
+    _widgetSnapshots.onContextChanged(appModel);
+    // 长按图标菜单跟着模块开关与界面语言走，发布器按签名去重，平时不过通道。
+    AppShortcutsPublisher.instance.sync(
+      AppShortcut.available(appModel.moduleVisibility),
+      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
+      disabledMessage: t.module_disabled_hint,
+    );
+    _syncDesktopTray();
+  }
+
+  /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
+  void _syncDesktopTray() {
+    final AppModel appModel = ref.read(appProvider);
+    DesktopTray.instance.sync(
+      items: buildDesktopTrayMenu(
+        isModuleEnabled: appModel.moduleVisibility.isEnabled,
+        labelOf: _trayEntryLabel,
+        screenOcrAvailable: isDesktopSystemBallPlatform,
+        clipboardLookupAvailable: true,
+      ),
+      tooltip: 'Fushi',
+      closeToTray: appModel.prefsRepo.desktopCloseToTray,
+    );
+  }
+
+  /// Responsible for managing global app-wide state. 只取句柄、不订阅：根组件订阅的是
+  /// [rootAppViewProvider]（[build] 第一行），副作用走 `ref.listen`。
+  AppModel get appModel => ref.read(appProvider);
 
   /// The application will open to this page upon startup.
   Widget get home => _isMainIntent ? const HomePage() : const Scaffold();

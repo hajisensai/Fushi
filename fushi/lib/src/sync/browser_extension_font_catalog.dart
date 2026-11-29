@@ -44,7 +44,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     ReaderSettings? settings = ReaderFushiSource.readerSettings;
     if (settings == null) {
       settings = ReaderSettings(_appModel.database);
-      await settings.refreshFromDb();
+      await settings.initialise();
       ReaderFushiSource.readerSettings = settings;
     }
     return settings;

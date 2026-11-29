@@ -2,14 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_anki/fushi_anki.dart';
 
-import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/pref_providers.dart';
 import 'package:fushi/src/profile/profile_deletion_cascade.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
@@ -588,27 +585,16 @@ final profileViewModelProvider =
       final ProfileDraftCoordinator profileDraftCoordinator = ref.watch(
         profileDraftCoordinatorProvider,
       );
-      Future<void> onApplied() async {
-        final PlatformServices platformServices = ref.read(
-          platformServicesProvider,
-        );
-        final AnkiSettings ankiSettings = await ref
-            .read(ankiRepositoryProvider)
-            .loadSettings();
-        platformServices.setUseAnkiConnectOnMobile(
-          ankiSettings.useAnkiConnectOnMobile,
-          apiKey: ankiSettings.ankiConnectApiKey,
-        );
-        platformServices.setUseAnkiSyncClient(ankiSettings.useAnkiSyncClient);
-        ref.invalidate(ankiRepositoryProvider);
-        final appModel = ref.read(appProvider);
-        await appModel.refreshPrefCache();
-        // TODO-1077: the profile switch replaced the dictionary_metadata table, so
-        // reload the dictionary cache + native engine to pick up the new enable
-        // list / order / language visibility for the switched-to profile.
-        await appModel.reloadDictionariesFromDb();
-        await ReaderFushiSource.readerSettings?.refreshFromDb();
-      }
+      // 另一个进程 / engine 改过偏好（常驻的 `:popup` / 悬浮词典）：激活配置可能被主 app
+      // 切走了，本视图模型里的配置列表与激活 id 都要重读（fiwDIpFep7）。本进程自己切配置
+      // 不走这条——那是本视图模型正在做的事。
+      ref.watch(prefsSnapshotEpochProvider(PrefsSnapshotCause.crossProcess));
+      // 配置已写进 `preferences`：发一次「偏好快照替换」。从偏好派生的一切（主题、快捷键、
+      // Anki 后端与仓库链、词典元数据、统计日界……）各自登记过，由 [PrefsCore] 重放——
+      // 这里没有、也不该有「切完要刷新谁」的名单。
+      Future<void> onApplied() => ref
+          .read(appProvider)
+          .refreshPrefCache(PrefsSnapshotCause.profileSwitch);
 
       // 游戏会话的进入在启动之后才发起，那时本 provider 可能已因切配置重建、本 ref 已失效，
       // 所以经容器（比单个 provider 活得长）去取 App。取值仍是用到时才取：构建视图模型
@@ -623,14 +609,3 @@ final profileViewModelProvider =
             container.read(appProvider).workProfileScopeSettled,
       );
     });
-
-/// 另一个进程 / engine 改过偏好（[AppModel.refreshPrefCacheIfChanged] 返回 true）后，
-/// 丢掉本 engine 里由 Anki 设置派生的 Riverpod 状态：仓库装饰链（后端选择已由
-/// `refreshPrefCache` 重新推导）、[AnkiViewModel] 里缓存的设置快照、Profile 视图。
-/// 常驻的 `:popup` / 悬浮词典据此在下一次查词时显示主 app 刚切的牌组 / 配置
-/// （fiwDIpFep7）。三者都 watch [ankiRepositoryProvider]，逐个点名只是让意图可读。
-void invalidateAnkiStateAfterPrefsChange(WidgetRef ref) {
-  ref.invalidate(ankiRepositoryProvider);
-  ref.invalidate(ankiViewModelProvider);
-  ref.invalidate(profileViewModelProvider);
-}

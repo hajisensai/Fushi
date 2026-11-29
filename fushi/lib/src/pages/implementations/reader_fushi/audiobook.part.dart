@@ -194,7 +194,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (!mounted) return;
     if (ReaderFushiSource.readerSettings == null) {
       final ReaderSettings rs = ReaderSettings(db);
-      await rs.refreshFromDb();
+      await rs.initialise();
       ReaderFushiSource.readerSettings = rs;
     }
   }

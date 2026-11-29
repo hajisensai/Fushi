@@ -1491,8 +1491,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     final ReaderSettings? live = readerSettings;
     if (live != null) return live;
     if (!appModel.isDatabaseReady || !appModel.isPreferencesReady) return null;
-    return ReaderSettings(appModel.database)
-      ..applyPrefsSnapshot(appModel.prefsRepo.prefsSnapshot);
+    return ReaderSettings(appModel.database);
   }
 
   /// Fired on CSS-only setting changes (font size / line height / margins /

@@ -35,7 +35,7 @@ const double kPanoramaPageIdleDrift = 0.4;
 /// 缺字回退 app 界面字体链。一个都没有时只有系统默认一套。
 Future<List<PanoramaFontSet>> panoramaFontSets(AppModel app) async {
   final ReaderSettings settings = ReaderSettings(app.database);
-  await settings.refreshFromDb();
+  await settings.initialise();
   final List<String> body = await AppFontLoader.resolveAndLoadAll(
     settings.customFonts,
   );

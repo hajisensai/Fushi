@@ -33,7 +33,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 
 import 'package:fushi/src/models/fushi_m3e_misc_themes.dart';
-import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
@@ -863,7 +863,18 @@ class ThemeNotifier extends ChangeNotifier {
     String Function()? customThemeIdGenerator,
   }) : _customThemeIdGenerator =
            customThemeIdGenerator ?? _defaultCustomThemeIdGenerator,
-       _readOnlyView = false {
+       _readOnlyView = false,
+       _core = appPrefsCore(_db) {
+    // 偏好快照被整体换掉（切 Profile、设置同步导入、别的进程改过、作品叠加层进出、备份
+    // 恢复）时重推取色输入并重建主题：登记一次，没有「谁来记得刷新主题」的名单。
+    _snapshotMirror = _core.registerMirror(
+      PrefMirror(
+        name: 'theme',
+        causes: PrefsSnapshotCause.all,
+        apply: _onPrefsSnapshotReplaced,
+      ),
+      applyNow: false,
+    );
     // 系统「降低透明度」切换时玻璃要立刻回退 / 恢复：重建主题即可。
     SystemTransparency.reduceTransparency.addListener(notifyListeners);
     // 换图标（预设 ↔ 自定义、换自定义图）后「主题色跟随图标」要即时重取色。
@@ -883,18 +894,15 @@ class ThemeNotifier extends ChangeNotifier {
     : _db = live._db,
       _textThemeBuilder = live._textThemeBuilder,
       _customThemeIdGenerator = live._customThemeIdGenerator,
-      _readOnlyView = true {
-    _prefs.addAll(prefs);
-    // 库页布局出厂值是设备本地键、不在配置快照里：没选过布局的配置按这台设备的
-    // 出厂值读，与 live 一致。
-    final String? layoutInstallDefault =
-        live._prefs[ShellLayoutInstallDefault.prefKey];
-    if (layoutInstallDefault != null) {
-      _prefs.putIfAbsent(
-        ShellLayoutInstallDefault.prefKey,
-        () => layoutInstallDefault,
-      );
-    }
+      _readOnlyView = true,
+      // 库页布局出厂值是设备本地键、不在配置快照里：没选过布局的配置按这台设备的
+      // 出厂值读，与 live 一致。
+      _core = PrefsCore.fixed(<String, String>{
+        ShellLayoutInstallDefault.prefKey: ?live._core.baseRawOf(
+          ShellLayoutInstallDefault.prefKey,
+        ),
+        ...prefs,
+      }) {
     _systemPalette = live._systemPalette;
     _systemPaletteIdentity = live._systemPaletteIdentity;
     _systemAccentColor = live._systemAccentColor;
@@ -984,20 +992,23 @@ class ThemeNotifier extends ChangeNotifier {
       profileThemePrefKeys.contains(key) || key.startsWith('custom_theme_');
 
   /// 作品级配置会话是否接管 [key]（只读视图有自己那份配置的偏好，不叠会话）。
-  bool _workScoped(String key) =>
-      !_readOnlyView && WorkProfileScope.instance.overrides(key);
+  bool _workScoped(String key) => _core.isOverlaid(key);
 
-  /// [key] 当前生效的原始编码值：作品会话接管时取会话里的那份，否则取本类缓存的 live 值。
-  String? _raw(String key) =>
-      _workScoped(key) ? WorkProfileScope.instance.scopedRaw(key) : _prefs[key];
+  /// [key] 当前生效的原始编码值：作品会话接管时取会话里的那份，否则取全局值。
+  String? _raw(String key) => _core.rawOf(key);
 
-  /// 作品级配置会话装上 / 撤下：主题键的生效值换了一份，重推取色输入并重建主题。live 缓存
-  /// 本身不变（全局偏好从未被写过）。
-  void onWorkProfileScopeChanged() {
-    if (_readOnlyView) return;
-    _onAppIconPreferencesLoaded();
-    _onPageBackdropPreferencesLoaded();
-    notifyListeners();
+  /// 偏好快照被整体换掉后（[PrefsCore] 按登记重放）：主题键的生效值可能换了一份。
+  ///
+  /// 作品叠加层进出时全局偏好没被写过，只重推取色输入并重建主题；全局表本身换了
+  /// （切 Profile、设置同步导入、别的进程改过、备份恢复）时再跑一遍载入期的归一 / 判定。
+  Future<void> _onPrefsSnapshotReplaced(PrefsSnapshotCause? cause) async {
+    if (cause == PrefsSnapshotCause.workOverlay) {
+      _onAppIconPreferencesLoaded();
+      _onPageBackdropPreferencesLoaded();
+      notifyListeners();
+      return;
+    }
+    await _afterPreferencesReloaded();
   }
 
   void _ensureWritable(String operation) {
@@ -1010,6 +1021,7 @@ class ThemeNotifier extends ChangeNotifier {
 
   @override
   void dispose() {
+    _snapshotMirror?.dispose();
     SystemTransparency.reduceTransparency.removeListener(notifyListeners);
     currentAppIconSelection.removeListener(_onAppIconSelectionChanged);
     _appIconSeedGeneration++;
@@ -1985,9 +1997,10 @@ class ThemeNotifier extends ChangeNotifier {
 
   final FushiDatabase _db;
   final TextTheme Function() _textThemeBuilder;
-  final Map<String, String> _prefs = {};
-  int _preferenceWriteRevision = 0;
-  final Map<String, int> _publishedPreferenceWriteRevisions = {};
+
+  /// 本连接唯一的偏好缓存（只读配置视图 = 那份配置快照上的固定实例）。本类不存偏好副本。
+  final PrefsCore _core;
+  PrefMirrorRegistration? _snapshotMirror;
   // Invalidates an async migration reload whenever a newer local write or
   // full preference snapshot has taken ownership of the in-memory value.
   int _designSystemPreferenceRevision = 0;
@@ -2059,11 +2072,19 @@ class ThemeNotifier extends ChangeNotifier {
     }
   }
 
+  /// 把一份现成的整表快照当作已装载的偏好（[PrefsCore.adoptSnapshot]），再跑载入期的归一。
+  /// 只喂一份固定偏好的宿主（测试、还没读过表的旁路）用；app 启动时偏好已经装载，走
+  /// [onPreferencesLoaded]。
   void loadFromPrefsSnapshot(Map<String, String> snapshot) {
     _ensureWritable('loadFromPrefsSnapshot');
-    _prefs
-      ..clear()
-      ..addAll(snapshot);
+    _core.adoptSnapshot(snapshot);
+    onPreferencesLoaded();
+  }
+
+  /// 偏好装载完成后的载入期归一（同步）：重推取色输入、隐藏设计系统值归一、库页布局出厂值
+  /// 判定。落盘是 fire-and-forget，各自带错误处理。
+  void onPreferencesLoaded() {
+    _ensureWritable('onPreferencesLoaded');
     _onAppIconPreferencesLoaded();
     _onPageBackdropPreferencesLoaded();
     _designSystemPreferenceRevision++;
@@ -2084,12 +2105,14 @@ class ThemeNotifier extends ChangeNotifier {
     }
   }
 
+  /// 整表重读一次（直接改过 `preferences` 行之后用），再跑载入期的归一并重建主题。
   Future<void> refreshFromDb() async {
     _ensureWritable('refreshFromDb');
-    final all = await _db.getAllPrefs();
-    _prefs
-      ..clear()
-      ..addAll(all);
+    await _core.load();
+    await _afterPreferencesReloaded();
+  }
+
+  Future<void> _afterPreferencesReloaded() async {
     _onAppIconPreferencesLoaded();
     _onPageBackdropPreferencesLoaded();
     _designSystemPreferenceRevision++;
@@ -2122,8 +2145,8 @@ class ThemeNotifier extends ChangeNotifier {
       return null;
     }
     final bool existingInstall =
-        _prefs.containsKey('first_time_setup') ||
-        _prefs.containsKey('onboarding_completed');
+        _core.baseRawOf('first_time_setup') != null ||
+        _core.baseRawOf('onboarding_completed') != null;
     final String layoutRaw =
         _get('shell_content_layout', defaultValue: '') as String;
     final ShellLayoutInstallDefault settled = ShellLayoutInstallDefault.settle(
@@ -2131,7 +2154,9 @@ class ThemeNotifier extends ChangeNotifier {
       layoutChosen: layoutRaw.isNotEmpty,
     );
     final String encoded = PrefCodec.encode(settled.prefValue);
-    _prefs[ShellLayoutInstallDefault.prefKey] = encoded;
+    _core.noteBaseWrites(<String, String>{
+      ShellLayoutInstallDefault.prefKey: encoded,
+    });
     return encoded;
   }
 
@@ -2186,13 +2211,13 @@ class ThemeNotifier extends ChangeNotifier {
       final String designSystemBeforeReload = designSystem;
       final String? currentRaw = await _db.getPref('design_system');
       if (_designSystemPreferenceRevision != revisionBeforeReload ||
-          _prefs['design_system'] != migration.normalizedRaw) {
+          _core.baseRawOf('design_system') != migration.normalizedRaw) {
         return;
       }
       if (currentRaw == null) {
-        _prefs.remove('design_system');
+        _core.noteBaseDelete('design_system');
       } else {
-        _prefs['design_system'] = currentRaw;
+        _core.noteBaseWrites(<String, String>{'design_system': currentRaw});
       }
       _designSystemPreferenceRevision++;
       if (notifyOnChange &&
@@ -2222,29 +2247,14 @@ class ThemeNotifier extends ChangeNotifier {
     return PrefCodec.decode(raw, defaultValue);
   }
 
-  Future<void> _set(String key, dynamic value) async {
+  /// 作品会话接管的键由 [PrefsCore] 改道写进作品配置自己的快照（内存同步改），全局偏好
+  /// 不动；其余写全局。缓存在调用那一刻就是新值。
+  Future<void> _set(String key, dynamic value) {
     _ensureWritable('_set');
-    final String strVal = PrefCodec.encode(value);
-    if (_workScoped(key)) {
-      // 作品会话期间写进作品配置自己的快照（内存同步改），全局偏好与 live 缓存不动。
-      await WorkProfileScope.instance.write(key, strVal);
-      return;
-    }
-    _publishPreferenceWrite(key, strVal, ++_preferenceWriteRevision);
-    if (key == 'design_system') {
+    if (key == 'design_system' && !_workScoped(key)) {
       _designSystemPreferenceRevision++;
     }
-    await _db.setPref(key, strVal);
-  }
-
-  // A committed theme batch must not overwrite a newer immediate UI setting
-  // (brightness / pure black) while its transaction was pending. Track only
-  // published writes: a later pending theme that fails must not suppress an
-  // earlier successful commit. Single-key setters keep their existing timing.
-  void _publishPreferenceWrite(String key, String value, int revision) {
-    if ((_publishedPreferenceWriteRevisions[key] ?? 0) > revision) return;
-    _prefs[key] = value;
-    _publishedPreferenceWriteRevisions[key] = revision;
+    return _core.setRaw(key, PrefCodec.encode(value));
   }
 
   // ── Theme presets ──────────────────────────────────────────────────
@@ -2605,7 +2615,7 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   String? get _shellLayoutInstallDefaultRaw {
-    final String? raw = _prefs[ShellLayoutInstallDefault.prefKey];
+    final String? raw = _core.baseRawOf(ShellLayoutInstallDefault.prefKey);
     if (raw == null) return null;
     return PrefCodec.decode(raw, '');
   }
@@ -2660,12 +2670,7 @@ class ThemeNotifier extends ChangeNotifier {
     final String encoded = PrefCodec.encode(
       ShellLayoutInstallDefault.upgrade.prefValue,
     );
-    _publishPreferenceWrite(
-      ShellLayoutInstallDefault.prefKey,
-      encoded,
-      ++_preferenceWriteRevision,
-    );
-    await _db.setPref(ShellLayoutInstallDefault.prefKey, encoded);
+    await _core.setBaseRaw(ShellLayoutInstallDefault.prefKey, encoded);
   }
 
   /// 落库的色块摆放；没选过为 null（跟着布局走）。
@@ -2729,13 +2734,13 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   _DesignSystemPreferenceMigration? _normalizeHiddenDesignSystemInMemory() {
-    final String? expectedRaw = _prefs['design_system'];
+    final String? expectedRaw = _core.baseRawOf('design_system');
     if (expectedRaw == null) return null;
     final Object? decoded = PrefCodec.decodeUntyped(expectedRaw);
     final String normalized = normalizeDesignSystemPreference(decoded);
     if (decoded == normalized) return null;
     final String normalizedRaw = PrefCodec.encode(normalized);
-    _prefs['design_system'] = normalizedRaw;
+    _core.noteBaseWrites(<String, String>{'design_system': normalizedRaw});
     return (expectedRaw: expectedRaw, normalizedRaw: normalizedRaw);
   }
 
@@ -2769,7 +2774,7 @@ class ThemeNotifier extends ChangeNotifier {
   //   旧值、按视口实时算；首次进入按当时屏幕算出合适值落盘成具体数值，覆盖那个被
   //   忽略的陈旧值（这才等价于他们原本看到的 auto 效果）。
   bool get _isAppUiScaleSeeded {
-    if (!_prefs.containsKey('app_ui_scale')) return false;
+    if (_core.baseRawOf('app_ui_scale') == null) return false;
     // 旧 auto 用户的 app_ui_scale 是被忽略的陈旧值，视为「未种子」，首次进入重算落盘。
     final Object? mode = _get('app_ui_scale_mode');
     if (mode is String && normalizeAppUiScaleMode(mode) == appUiScaleModeAuto) {
@@ -2812,7 +2817,7 @@ class ThemeNotifier extends ChangeNotifier {
     );
     if (!_isAppUiScaleSeeded) {
       // 首启种子：把当时屏幕算出的合适值落盘成具体百分比并清掉旧模式键，转为纯具体值。
-      // 先同步置内存 _prefs（见 _seedAppUiScale），使本帧 appUiScale 立刻返回种子值。
+      // 写入同步进偏好缓存（见 _seedAppUiScale），使本帧 appUiScale 立刻返回种子值。
       unawaited(_seedAppUiScale(_autoAppUiScale));
       return _autoAppUiScale;
     }
@@ -2822,21 +2827,23 @@ class ThemeNotifier extends ChangeNotifier {
   Future<void> _seedAppUiScale(double value) async {
     _ensureWritable('_seedAppUiScale');
     final double normalized = FushiAppUiScale.normalize(value);
-    // 立刻更新内存值，使同帧 _isAppUiScaleSeeded / appUiScale 反映已种子（_db 写是
-    // async，先同步置内存避免本帧/下一帧重复种子）。
-    _prefs['app_ui_scale'] = PrefCodec.encode(normalized);
-    _prefs.remove('app_ui_scale_mode');
-    await _db.setPref('app_ui_scale', PrefCodec.encode(normalized));
-    // 清掉旧 auto 模式键，避免下次启动又被判为未种子（旧 auto 用户路径）。
-    await _db.deletePref('app_ui_scale_mode');
+    // 两笔写在调用那一刻就进了偏好缓存，同帧 _isAppUiScaleSeeded / appUiScale 反映已种子
+    // （落盘是 async，不先进缓存本帧 / 下一帧会重复种子）。清掉旧 auto 模式键，避免下次
+    // 启动又被判为未种子（旧 auto 用户路径）。
+    final Future<void> seeded = _core.setBaseRaw(
+      'app_ui_scale',
+      PrefCodec.encode(normalized),
+    );
+    final Future<void> cleared = _core.removeBase('app_ui_scale_mode');
+    await seeded;
+    await cleared;
     notifyListeners();
   }
 
   Future<void> setAppUiScale(double value) async {
     await _set('app_ui_scale', FushiAppUiScale.normalize(value));
     // 用户显式拖动即落具体值；清掉任何残留旧模式键，确保此后判为已种子。
-    _prefs.remove('app_ui_scale_mode');
-    await _db.deletePref('app_ui_scale_mode');
+    await _core.removeBase('app_ui_scale_mode');
     notifyListeners();
   }
 
@@ -3342,8 +3349,9 @@ class ThemeNotifier extends ChangeNotifier {
       idGenerator: _customThemeIdGenerator,
     );
     if (!result.shouldWrite) return;
-    // Persist synchronously into _prefs so the very same read returns migrated
-    // data, then flush to DB (fire-and-forget like other seed paths).
+    // The write lands in the preference cache synchronously so the very same
+    // read returns migrated data; the DB flush is fire-and-forget like other
+    // seed paths.
     final List<String> encoded = result.entries
         .map((CustomThemeEntry e) => jsonEncode(e.toJson()))
         .toList();
@@ -3351,20 +3359,14 @@ class ThemeNotifier extends ChangeNotifier {
       customThemesPrefKey: PrefCodec.encode(encoded),
       selectedCustomThemeIdPrefKey: PrefCodec.encode(result.selectedId ?? ''),
     };
-    // 迁移的输入是作品会话里那份配置的旧扁平键时，结果也写回那份配置（同步进会话内存，
-    // 同一次读就拿到迁移后的值），绝不落进 live 偏好。
-    if (_workScoped(customThemesPrefKey)) {
-      for (final MapEntry<String, String> e in migrated.entries) {
-        unawaited(WorkProfileScope.instance.write(e.key, e.value));
-      }
+    // 只读配置视图：迁移结果只留在本视图内存里，绝不写进 live 偏好（那是别的配置的值）。
+    if (_readOnlyView) {
+      _core.noteBaseWrites(migrated);
       return;
     }
-    _prefs.addAll(migrated);
-    // 只读配置视图：迁移结果只留在本视图内存里，绝不写进 live 偏好（那是别的配置的值）。
-    if (_readOnlyView) return;
-    for (final MapEntry<String, String> e in migrated.entries) {
-      unawaited(_db.setPref(e.key, e.value));
-    }
+    // 迁移的输入是作品会话里那份配置的旧扁平键时，结果也写回那份配置（同步进会话内存，
+    // 同一次读就拿到迁移后的值），绝不落进 live 偏好——[PrefsCore] 按键改道。
+    unawaited(_core.setRawMany(migrated));
   }
 
   // ── Setters ───────────────────────────────────────────────────────
@@ -3405,16 +3407,12 @@ class ThemeNotifier extends ChangeNotifier {
         if (_workScoped(e.key)) e.key: e.value,
     };
     writes.removeWhere((String k, String _) => scoped.containsKey(k));
-    await Future.wait(<Future<void>>[
-      for (final MapEntry<String, String> e in scoped.entries)
-        WorkProfileScope.instance.write(e.key, e.value),
-    ]);
+    if (scoped.isNotEmpty) await _core.setRawMany(scoped);
     if (writes.isEmpty) return;
-    final int revision = ++_preferenceWriteRevision;
+    // live 这一批**提交成功后**才进偏好缓存（直接走连接的写入口，不是乐观写）：换主题键
+    // 与它带出来的明暗 / 纯黑必须同时可见，事务失败就什么都不发布。发布按发起顺序裁决
+    // （[PrefsCore.beginBaseWrite]），所以事务挂起期间用户又改的明暗 / 纯黑不会被这批盖回去。
     await _db.setPrefs(writes);
-    for (final MapEntry<String, String> write in writes.entries) {
-      _publishPreferenceWrite(write.key, write.value, revision);
-    }
   }
 
   Future<void> setBrightnessMode(String mode) async {

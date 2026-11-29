@@ -14,7 +14,7 @@ import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException;
 import 'package:fushi/src/media/media_cover_service.dart';
-import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/cache_image_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -118,9 +118,19 @@ abstract class MediaSource {
   @protected
   FushiDatabase? get sharedDatabase => _sharedDb;
 
-  /// In-memory preference cache for this source. Loaded from the Drift
-  /// database on [initialise] and written through on [setPreference].
-  final Map<String, dynamic> _preferences = {};
+  /// 没接数据库时（纯逻辑测试）各来源共用的进程内偏好。
+  static final PrefsCore _detachedPrefs = PrefsCore.memory();
+
+  /// 来源偏好的唯一缓存：共享连接的 [PrefsCore]（已叠作品级配置会话）。来源自己不存任何
+  /// 副本——本类只是它上面 `src:<uniqueKey>:` 命名空间的视图，所以切 Profile、别的进程
+  /// 改过、作品会话进出之后不存在「来源缓存还没刷新」这一态。
+  static PrefsCore get _prefs {
+    final FushiDatabase? db = _sharedDb;
+    return db == null ? _detachedPrefs : appPrefsCore(db);
+  }
+
+  /// 整表重读共享偏好缓存（绕过连接的偏好写入口、直接改了 `preferences` 行之后用）。
+  static Future<void> reloadSharedPreferences() => _prefs.load();
 
   /// Whether or not [initialise] has been called for this source.
   bool _initialised = false;
@@ -132,57 +142,27 @@ abstract class MediaSource {
     if (_initialised) {
       return;
     } else {
-      await _loadPreferencesFromDb();
+      if (!_prefs.isLoaded) await _prefs.load();
       await prepareResources();
       _initialised = true;
     }
   }
 
-  Future<void> _loadPreferencesFromDb() async {
-    final db = _sharedDb;
-    if (db == null) return;
-    // Clear first so keys deleted by a profile switch (applyProfile deletes
-    // pref rows absent from the new profile) don't survive as stale cache
-    // entries. Every in-memory pref is written through to the DB on set, so
-    // nothing is lost by reloading from the authoritative DB state.
-    _preferences.clear();
-    final prefix = dbSourcePrefKey(uniqueKey, '');
-    // 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，本来源的作品级键取会话覆盖层。
-    final all = WorkProfileScope.instance.effectivePrefs(
-      await db.getAllPrefs(),
-    );
-    for (final entry in all.entries) {
-      if (entry.key.startsWith(prefix)) {
-        final shortKey = entry.key.substring(prefix.length);
-        _preferences[shortKey] = PrefCodec.decodeUntyped(entry.value);
-      }
-    }
-  }
-
-  /// Reload preferences from the database, e.g. after a profile switch.
-  Future<void> refreshPreferencesFromDb() async {
-    await _loadPreferencesFromDb();
-  }
-
   /// Get the preference value for a certain parameter [key] for this source.
   T getPreference<T>({required String key, required T defaultValue}) {
-    final value = _preferences[key];
+    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
     if (value is T) return value;
     if (T == double && value is int) return value.toDouble() as T;
-    _preferences[key] = defaultValue;
     return defaultValue;
   }
 
-  /// 读**已持久化**（或本会话显式写过）的偏好值；没有就返回 null，且**不**像
-  /// [getPreference] 那样把默认值回填进缓存。
+  /// 读**已持久化**的偏好值；没有就返回 null（「未设置」这一态）。
   ///
-  /// BUG-2770：同一个键要按两套默认值解读时必须走这里——`enable_swipe_to_close`
-  /// 的鼠标半边默认按平台（Windows/Linux false）、触摸半边默认 true。经
-  /// [getPreference] 读的话，先被读到的那个默认值会写进缓存，另一半再读就把它当成
-  /// 「用户设置」，「未设置」这一态就丢了。
+  /// BUG-2770：同一个键要按两套默认值解读时走这里——`enable_swipe_to_close` 的鼠标半边
+  /// 默认按平台（Windows/Linux false）、触摸半边默认 true。
   @protected
   T? readStoredPreference<T>(String key) {
-    final value = _preferences[key];
+    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
     return value is T ? value : null;
   }
 
@@ -202,39 +182,22 @@ abstract class MediaSource {
 
   /// Set the preference [value] for a certain parameter [key] for this source.
   Future<void> setPreference<T>({required String key, required T value}) async {
-    _preferences[key] = value;
-    final String dbKey = _dbPrefKey(key);
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, PrefCodec.encode(value));
-      return;
-    }
-    final db = _sharedDb;
-    if (db != null) {
-      try {
-        await db.setPref(_dbPrefKey(key), PrefCodec.encode(value));
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MediaSource.setPref', e, stack);
-        debugPrint('[MediaSource] setPref write-through err: $e');
-      }
+    try {
+      // 作品级配置会话接管的键由 [PrefsCore] 改道进会话覆盖层。
+      await _prefs.setRaw(_dbPrefKey(key), PrefCodec.encode(value));
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MediaSource.setPref', e, stack);
+      debugPrint('[MediaSource] setPref write-through err: $e');
     }
   }
 
   /// Delete the preference for a certain parameter [key] for this source.
   Future<void> deletePreference({required String key}) async {
-    _preferences.remove(key);
-    final String dbKey = _dbPrefKey(key);
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, null);
-      return;
-    }
-    final db = _sharedDb;
-    if (db != null) {
-      try {
-        await db.deletePref(_dbPrefKey(key));
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MediaSource.deletePref', e, stack);
-        debugPrint('[MediaSource] deletePref write-through err: $e');
-      }
+    try {
+      await _prefs.remove(_dbPrefKey(key));
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MediaSource.deletePref', e, stack);
+      debugPrint('[MediaSource] deletePref write-through err: $e');
     }
   }
 
@@ -796,14 +759,12 @@ abstract class MediaSource {
     // BUG-1317 存量：本机的名字可能还躺在旧键上，规范键行不存在。不先收敛的话
     // 下面的 LWW 会把「本机没改过名」误判成真，无条件采纳对端 → 本机改名静默丢失。
     await _convergeLegacyOverrideTitleRow(item: item, canonicalDbKey: dbKey);
-    final bool written = await db.setPrefIfNewer(
+    // DB 拒绝了本机就继续显示自己的名字：偏好缓存只在真写入时由连接的写入口更新。
+    return db.setPrefIfNewer(
       dbKey,
       PrefCodec.encode(title),
       updatedAt: updatedAt,
     );
-    // 写穿内存缓存只在真写入时做——DB 拒绝了本机就该继续显示自己的名字。
-    if (written) store._preferences[shortKey] = title;
-    return written;
   }
 
   /// [adoptOverrideTitleIfNewer] 的前置步骤：把还留在 BUG-1317 旧键上的本机改名
@@ -833,7 +794,6 @@ abstract class MediaSource {
         PrefCodec.encode(value),
         updatedAt: 0,
       );
-      overrideStore._preferences[getOverrideTitleKey(item)] = value;
       await legacy.deletePreference(key: legacyShortKey);
       return;
     }

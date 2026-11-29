@@ -345,7 +345,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       expect(source.topProgressFloating, isTrue);
       expect(source.autoHideChromeMillis, 3000);
@@ -359,7 +359,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         final ReaderSettings perBook = ReaderSettings(db);
         await perBook.refreshFromDb();

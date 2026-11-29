@@ -551,7 +551,7 @@ class Repo {
 /// 补上命名常量扫描与手写名单对账，查出 76 个一直在用、从没登记过的存量键（60 个经命名
 /// 常量读写，16 个主题键经 ThemeNotifier 自己的读写入口），按现状（默认策略）补登名字后
 /// 是 529。此后只减不增。
-const int _kKnownPreferenceKeysCeiling = 529;
+const int _kKnownPreferenceKeysCeiling = 528;
 
 /// 未声明类型的登记条数上限（2026-11-28 现值）。
 const int _kUntypedPrefKeyDefsCeiling = 246;

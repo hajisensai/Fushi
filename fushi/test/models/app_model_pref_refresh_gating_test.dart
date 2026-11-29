@@ -13,20 +13,18 @@ import '../helpers/test_platform_services.dart';
 /// 行为测试（TODO-855）：warm-reuse 弹窗只在 profile/pref 真正变化时刷新 prefCache。
 ///
 /// [AppModel.refreshPrefCacheIfChanged] 是 :popup 进程每次外查词的热路径决策点：
-/// 先做一次廉价的单行 `prefs_version` DB 读，仅当版本与上次对账的水位不同才跑全量
-/// [AppModel.refreshPrefCache]。本测试用一个记录刷新次数的 AppModel 子类驱动该决策，
-/// 断言「无变化 0 次刷新、版本变化恰 1 次刷新」。
+/// 先做一次廉价的单行 `prefs_version` DB 读，仅当版本与上次对账的水位不同才整表重读
+/// （`PrefsCore.reloadIfVersionChanged`，发一次 `crossProcess` 的「偏好快照替换」）。
+/// 本测试数这个事件，断言「无变化 0 次重载、版本变化恰 1 次重载」。
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
 
   int refreshCount = 0;
 
-  // 真 refreshPrefCache 会触碰未初始化的 mediaSources/themeNotifier 等子系统，
-  // host 单测无法真实驱动；这里只计数。refreshPrefCacheIfChanged 在调用本方法后
-  // 会自行把水位推进到刚读到的 dbVersion，故水位推进不依赖本方法体。
-  @override
-  Future<void> refreshPrefCache() async {
-    refreshCount++;
+  void countReloadsOf(PrefsCore core) {
+    core.addSnapshotListener((PrefsSnapshotReplaced event) {
+      if (event.cause == PrefsSnapshotCause.crossProcess) refreshCount++;
+    });
   }
 }
 
@@ -69,6 +67,7 @@ void main() {
       prefsRepo: prefs,
       databaseDirectory: Directory.systemTemp.createTempSync('todo855'),
     );
+    appModel.countReloadsOf(prefs.core);
   });
 
   tearDown(() async {
@@ -76,16 +75,16 @@ void main() {
     await db.close();
   });
 
-  test('first call primes the watermark (refreshes once)', () async {
+  test('装载即对账：刚装载完的第一次检查不重载', () async {
     expect(appModel.refreshCount, 0);
-    await appModel.refreshPrefCacheIfChanged();
-    // -1 (unprimed) != 0 (fresh DB) -> reconciles once.
-    expect(appModel.refreshCount, 1);
+    expect(await appModel.refreshPrefCacheIfChanged(), isFalse);
+    // 水位在 loadFromDb 里就对齐了（以前是 -1 未对账，第一次必白重载一遍）。
+    expect(appModel.refreshCount, 0);
   });
 
   test('no profile/pref change -> zero further refreshes', () async {
-    await appModel.refreshPrefCacheIfChanged(); // primes -> 1
-    expect(appModel.refreshCount, 1);
+    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    expect(appModel.refreshCount, 0);
 
     // Several lookups with NOTHING changed in the DB: no extra reloads.
     await appModel.refreshPrefCacheIfChanged();
@@ -93,14 +92,14 @@ void main() {
     await appModel.refreshPrefCacheIfChanged();
     expect(
       appModel.refreshCount,
-      1,
+      0,
       reason: 'warm-reuse lookups must not reload when prefs are unchanged',
     );
   });
 
   test('a prefs_version bump triggers exactly one refresh', () async {
-    await appModel.refreshPrefCacheIfChanged(); // primes -> 1
-    expect(appModel.refreshCount, 1);
+    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    expect(appModel.refreshCount, 0);
 
     // Simulate the MAIN app mutating a preference (bumps prefs_version in DB).
     await prefs.setPref('font_size', '24');
@@ -108,18 +107,18 @@ void main() {
     await appModel.refreshPrefCacheIfChanged();
     expect(
       appModel.refreshCount,
-      2,
+      1,
       reason: 'a real pref change must trigger exactly one reload',
     );
 
     // Still no further change -> no further reload.
     await appModel.refreshPrefCacheIfChanged();
-    expect(appModel.refreshCount, 2);
+    expect(appModel.refreshCount, 1);
   });
 
   test('a profile-switch-style direct DB version bump is detected', () async {
-    await appModel.refreshPrefCacheIfChanged(); // primes -> 1
-    expect(appModel.refreshCount, 1);
+    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    expect(appModel.refreshCount, 0);
 
     // applyProfile writes the version straight to the DB row (not via prefs).
     await db.setPref(PreferencesRepository.prefsVersionKey, '5');
@@ -127,7 +126,7 @@ void main() {
     await appModel.refreshPrefCacheIfChanged();
     expect(
       appModel.refreshCount,
-      2,
+      1,
       reason: 'profile switch (direct DB version bump) must be detected',
     );
   });
@@ -139,8 +138,8 @@ void main() {
   test(
     'a theme / app_ui_scale change (ThemeNotifier path) triggers one refresh',
     () async {
-      await appModel.refreshPrefCacheIfChanged(); // primes -> 1
-      expect(appModel.refreshCount, 1);
+      await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+      expect(appModel.refreshCount, 0);
 
       // ThemeNotifier._set / _seedAppUiScale write straight through _db.setPref;
       // previously this bypassed the bump and the warm-reuse popup stayed on the
@@ -150,14 +149,14 @@ void main() {
       await appModel.refreshPrefCacheIfChanged();
       expect(
         appModel.refreshCount,
-        2,
+        1,
         reason: 'theme/app_ui_scale change must reload the warm-reuse cache',
       );
 
       await appModel.refreshPrefCacheIfChanged();
       expect(
         appModel.refreshCount,
-        2,
+        1,
         reason: 'no further change -> no further reload',
       );
     },
@@ -166,8 +165,8 @@ void main() {
   test(
     'a per-source font-size change (MediaSource path) triggers one refresh',
     () async {
-      await appModel.refreshPrefCacheIfChanged(); // primes -> 1
-      expect(appModel.refreshCount, 1);
+      await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+      expect(appModel.refreshCount, 0);
 
       // MediaSource.setPreference writes a namespaced key straight through
       // _db.setPref (e.g. reader/lyrics font size); it must bump too.
@@ -176,7 +175,7 @@ void main() {
       await appModel.refreshPrefCacheIfChanged();
       expect(
         appModel.refreshCount,
-        2,
+        1,
         reason: 'source font-size change must reload the warm-reuse cache',
       );
     },

@@ -10,8 +10,6 @@ import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/src/second_screen/panel/companion/companion_context_panels.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_shell.dart';
@@ -134,7 +132,6 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
         try {
           final bool changed = await appModel.refreshForWarmDictionaryPopup();
           if (!changed || !mounted) continue;
-          invalidateAnkiStateAfterPrefsChange(ref);
           final String tag = appModel.appLocale.toLanguageTag();
           if (tag != LocaleSettings.currentLocale.languageTag) {
             LocaleSettings.setLocaleRaw(tag);

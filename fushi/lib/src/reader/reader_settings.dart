@@ -8,7 +8,7 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
     show dbSourcePrefKey, kReaderSourcePersistedKey;
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart'
     show FontFaceWeight, readFontFaceWeightSync;
-import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
@@ -94,14 +94,14 @@ bool isFontTargetAvailableOnPlatform(FontTarget target) => switch (target) {
 /// `ReaderFushiSource` (two writers, one key set).
 /// Key format: `src:reader_fushi:<shortKey>`. 存量旧键（`src:reader_ttu:` 命名
 /// 空间 + `ttu_` shortKey 前缀）已由 v70 Drift 迁移一次性改写。
+///
+/// 本类不存偏好副本：它是连接上那份 [PrefsCore]（已叠作品级配置会话）在本源命名空间里的
+/// 视图，构造出来就读得到当前生效值，切 Profile / 作品会话进出之后也不需要谁来通知它重读。
+/// 按**别的配置**的设置读时用 [applyPrefsSnapshot] 换成那份快照。
 class ReaderSettings {
-  ReaderSettings(this._db);
+  ReaderSettings(FushiDatabase db) : _cache = _ReaderPrefsView(db);
 
-  final FushiDatabase _db;
-  final Map<String, dynamic> _cache = <String, dynamic>{};
-
-  /// 经单一真相编码器 [dbSourcePrefKey] 得到 `src:reader_fushi:`。
-  static final String _prefix = dbSourcePrefKey(kReaderSourcePersistedKey, '');
+  final _ReaderPrefsView _cache;
 
   /// TODO-362（PR#3 响应式页边距）：正文左右两侧默认各留白 2%（百分比 = vw），每行
   /// 因此变窄；上下默认 0%（垂直预留由 chrome inset + 字号决定，见
@@ -119,39 +119,32 @@ class ReaderSettings {
 
   // ── Core persistence ──────────────────────────────────────────────
 
-  /// 把 [snapshot]（全量 prefs 表快照）里属于本源的行**同步**灌进内存缓存。
+  /// 改按 [snapshot]（一份整表偏好快照）里属于本源的行读，不再跟随连接上的 live 偏好。
   ///
-  /// 与 [loadFromPrefsSnapshot] 的差别只有一个：不跑迁移、不写盘，因此可以在同步
-  /// 上下文里用。存在的理由是 [ReaderSettings] 的读取器全是同步 getter，但构造
-  /// 出来的实例缓存是**空的**——没有这一步，`ReaderSettings(db).dictionaryFonts`
-  /// 恒为空列表，和「用户什么都没配」不可区分（见
-  /// `ReaderFushiSource.resolveEffectiveReaderSettings` 的说明）。
-  ///
-  /// 迁移（边距/字体目录）由主进程的初始化路径负责且幂等，旁路只读消费方不需要、
-  /// 也不应该在只读路径上写盘。
-  void applyPrefsSnapshot(Map<String, String> snapshot) {
-    for (final MapEntry<String, String> entry in snapshot.entries) {
-      if (!entry.key.startsWith(_prefix)) continue;
-      final String shortKey = entry.key.substring(_prefix.length);
-      _cache[shortKey] = _parseValue(entry.value);
-    }
-  }
+  /// 给「按别的配置的设置读」用（浏览器扩展所选配置、Profile 设置视图）：读到的是那份
+  /// 快照，不跑迁移、不写盘。此后的写入仍落 live 偏好，并同步进本实例的快照。
+  void applyPrefsSnapshot(Map<String, String> snapshot) =>
+      _cache.detach(snapshot);
 
+  /// [applyPrefsSnapshot] 后再跑本源的一次性迁移（边距 / 字体目录）。
   Future<void> loadFromPrefsSnapshot(Map<String, String> snapshot) async {
     applyPrefsSnapshot(snapshot);
+    await _runMigrations();
+  }
+
+  /// 在 live 偏好上跑本源的一次性迁移（边距 / 字体目录，幂等）。启动时偏好装载之后调一次。
+  Future<void> initialise() => _runMigrations();
+
+  Future<void> _runMigrations() async {
     await _migrateMargins();
     await _ensureResponsiveMarginDefaults();
     await _ensureFontCatalogState();
   }
 
-  /// Reload all settings from the database, e.g. after a profile switch.
+  /// 回到 live 偏好并整表重读一次（直接改过 `preferences` 行之后用），再跑迁移。
   Future<void> refreshFromDb() async {
-    _cache.clear();
-    // 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，阅读样式键取会话覆盖层。
-    final Map<String, String> all = WorkProfileScope.instance.effectivePrefs(
-      await _db.getAllPrefs(),
-    );
-    await loadFromPrefsSnapshot(all);
+    await _cache.reattachAndReload();
+    await _runMigrations();
   }
 
   Future<void> _migrateMargins() async {
@@ -166,9 +159,6 @@ class ReaderSettings {
       await _set<double>('margin_left', leftRight);
       await _set<double>('margin_right', leftRight);
     }
-    _cache.remove('first_dimension_margin');
-    _cache.remove('second_dimension_margin');
-    _cache.remove('second_dimension_max');
     await _delete('first_dimension_margin');
     await _delete('second_dimension_margin');
     await _delete('second_dimension_max');
@@ -191,53 +181,32 @@ class ReaderSettings {
     final dynamic value = _cache[key];
     if (value is T) return value;
     if (T == double && value is int) return value.toDouble() as T;
-    _cache[key] = defaultValue;
     return defaultValue;
   }
 
+  /// 写一个本源键。作品级配置会话接管的键由 [PrefsCore] 改道进会话覆盖层（绑定配置的快照），
+  /// 其余写全局偏好。存量格式：裸 `toString()`（读侧 [PrefCodec.decodeUntyped] 兼容）。
   Future<void> _set<T>(String key, T value) async {
-    _cache[key] = value;
-    final String dbKey = '$_prefix$key';
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, value.toString());
-      return;
-    }
     try {
-      await _db.setPref(dbKey, value.toString());
+      await _cache.write(key, value.toString());
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderSettings.write', e, stack);
       debugPrint('[ReaderSettings] write error: $e');
     }
   }
 
-  /// 写一个本源键的原始串（字体目录 / 字体表这类已编码的 JSON）：作品级配置会话期间写进
-  /// 会话覆盖层（绑定配置的快照），否则写全局偏好。与 [_set] 同一判据，只是不再 toString。
-  Future<void> _writeRaw(String key, String raw) async {
-    final String dbKey = '$_prefix$key';
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, raw);
-      return;
-    }
-    await _db.setPref(dbKey, raw);
-  }
+  /// 写一个本源键的原始串（字体目录 / 字体表这类已编码的 JSON），判据同 [_set]。
+  Future<void> _writeRaw(String key, String raw) => _cache.write(key, raw);
 
   /// 删掉一个本源键：作品级配置会话期间作品级键删在会话覆盖层（绑定配置的快照），
   /// 否则删全局偏好。
-  Future<void> _delete(String key) async {
-    final String dbKey = '$_prefix$key';
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, null);
-      return;
-    }
-    await _db.deletePref(dbKey);
-  }
+  Future<void> _delete(String key) => _cache.delete(key);
 
   /// BUG-1116：读侧统一走 [PrefCodec.decodeUntyped]，兼容两种历史写入格式：
   /// MediaSource.setPreference 写入的 PrefCodec 标签值（'b:false' / 'd:22.0'
   /// 等）+ 本类 [_set] 的裸 `toString()` 旧值。decodeUntyped 的非标签分支与
   /// 旧启发式（true/false → int → double → string）逐行等价，是严格超集，
-  /// 旧裸值行为逐字节不变。
-  static dynamic _parseValue(String raw) => PrefCodec.decodeUntyped(raw);
+  /// 旧裸值行为逐字节不变。（解码在 [_ReaderPrefsView] 里。）
 
   // ── Display settings (same Hive keys as old ReaderTtuSource) ──────
 
@@ -586,7 +555,6 @@ class ReaderSettings {
             : mode,
       );
       _set<String>('furigana_mode', merged);
-      _cache.remove('hide_furigana');
       _delete('hide_furigana');
       _delete('furigana_style');
       return merged;
@@ -1187,12 +1155,12 @@ class ReaderSettings {
     FontCatalogState state, {
     required bool syncLegacyKeys,
   }) {
-    _cache[fontCatalogKey] = jsonEncode(state.toCatalogJson());
-    _cache[fontTargetsKey] = jsonEncode(state.toTargetsJson());
+    _cache.stage(fontCatalogKey, jsonEncode(state.toCatalogJson()));
+    _cache.stage(fontTargetsKey, jsonEncode(state.toTargetsJson()));
     if (!syncLegacyKeys) return;
     for (final String key in _fontTargetKeys) {
       if (!state.hasTarget(key)) continue;
-      _cache[key] = jsonEncode(state.fontListForTarget(key));
+      _cache.stage(key, jsonEncode(state.fontListForTarget(key)));
     }
   }
 
@@ -1225,7 +1193,6 @@ class ReaderSettings {
         exists,
       );
       if (r.relocated > 0) {
-        _cache[fontCatalogKey] = r.json;
         await _writeRaw(fontCatalogKey, r.json);
         healed += r.relocated;
       }
@@ -1240,7 +1207,6 @@ class ReaderSettings {
         exists,
       );
       if (r.relocated > 0) {
-        _cache[key] = r.json;
         await _writeRaw(key, r.json);
         healed += r.relocated;
       }
@@ -1599,4 +1565,73 @@ class ReaderCustomFontCss {
         _ => 'https',
       }}'
       '://$kReaderResourceHost$urlPath';
+}
+
+/// [ReaderSettings] 读写偏好的视图：本源命名空间（`src:reader_fushi:`）在连接的
+/// [PrefsCore] 上的窗口。读到的是解码后的生效值，键是命名空间内的短键。
+///
+/// 两处与 live 偏好不同步的状态都只属于这一个实例、都不是表的副本：
+/// * [_detached]：调用方显式换上的一份别的配置的快照（[ReaderSettings.applyPrefsSnapshot]）；
+/// * [_staged]：已经算出来、还没落盘的字体目录（读时把正文字体表补给界面 / 词典用途的
+///   那一步只进内存，下一次真正保存字体时一并写下去）。
+final class _ReaderPrefsView {
+  _ReaderPrefsView(this._db);
+
+  final FushiDatabase _db;
+
+  static final String _prefix = dbSourcePrefKey(kReaderSourcePersistedKey, '');
+
+  PrefsCore get _core => appPrefsCore(_db);
+
+  Map<String, String>? _detached;
+  final Map<String, String> _staged = <String, String>{};
+
+  void detach(Map<String, String> snapshot) {
+    _detached = <String, String>{
+      ...?_detached,
+      for (final MapEntry<String, String> e in snapshot.entries)
+        if (e.key.startsWith(_prefix)) e.key: e.value,
+    };
+  }
+
+  Future<void> reattachAndReload() {
+    _detached = null;
+    _staged.clear();
+    return _core.load();
+  }
+
+  dynamic operator [](String shortKey) {
+    final String? staged = _staged[shortKey];
+    if (staged != null) return PrefCodec.decodeUntyped(staged);
+    final String dbKey = '$_prefix$shortKey';
+    final Map<String, String>? detached = _detached;
+    if (detached == null) return _core.getUntyped(dbKey);
+    final String? raw = detached[dbKey];
+    return raw == null ? null : PrefCodec.decodeUntyped(raw);
+  }
+
+  bool containsKey(String shortKey) {
+    if (_staged.containsKey(shortKey)) return true;
+    final String dbKey = '$_prefix$shortKey';
+    final Map<String, String>? detached = _detached;
+    return detached == null
+        ? _core.containsKey(dbKey)
+        : detached.containsKey(dbKey);
+  }
+
+  void stage(String shortKey, String raw) => _staged[shortKey] = raw;
+
+  Future<void> write(String shortKey, String raw) {
+    _staged.remove(shortKey);
+    final String dbKey = '$_prefix$shortKey';
+    _detached?[dbKey] = raw;
+    return _core.setRaw(dbKey, raw);
+  }
+
+  Future<void> delete(String shortKey) {
+    _staged.remove(shortKey);
+    final String dbKey = '$_prefix$shortKey';
+    _detached?.remove(dbKey);
+    return _core.remove(dbKey);
+  }
 }

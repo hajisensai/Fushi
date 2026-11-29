@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
@@ -153,7 +154,7 @@ void main() {
     expect(theme.designSystem, 'material');
 
     await openBook();
-    theme.onWorkProfileScopeChanged();
+    await appPrefsCore(db).settled;
     expect(theme.designSystem, 'glass', reason: '进书主题跟作品配置');
 
     await theme.setDesignSystem('auto');
@@ -510,7 +511,7 @@ void main() {
     );
     expect(scope.active?.profileId, boundId);
     expect(
-      scope.scopedRaw('video_subtitle_style'),
+      scope.overlayRaw('video_subtitle_style'),
       PrefCodec.encode('{"x":1}'),
     );
     await scope.mirrorPublishedSession(
@@ -612,11 +613,18 @@ void main() {
       isTrue,
     );
     expect(
-      'await mirrorMainProcessWorkSession();'.allMatches(app).length,
-      2,
-      reason: '弹窗冷启动与热复用两条路径都要镜像主进程的作品会话',
+      app.contains('await mirrorMainProcessWorkSession();'),
+      isTrue,
+      reason: '弹窗冷启动要镜像主进程的作品会话',
     );
-    expect(app.contains('themeNotifier.onWorkProfileScopeChanged()'), isTrue);
+    expect(
+      app.contains("'workSession.mirrorMainProcess',"),
+      isTrue,
+      reason: '弹窗热复用：别的进程改过偏好时由登记的镜像重新镜像作品会话',
+    );
+    // 主题不再有「作品会话变了」的专用入口：它是偏好缓存上的视图，叠加层进出由 PrefsCore
+    // 发「偏好快照替换」，主题自己登记的镜像重放。
+    expect(app.contains('onWorkProfileScopeChanged'), isFalse);
     final String video = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();

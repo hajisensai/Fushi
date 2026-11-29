@@ -48,7 +48,9 @@ class _SlowApplyAppModel extends AppModel {
   bool isDictionaryInstalledOnDisk(String name) => true;
 
   @override
-  Future<void> refreshPrefCache() async {}
+  Future<void> refreshPrefCache([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) async {}
 
   @override
   Future<void> reloadDictionariesFromDb() async {

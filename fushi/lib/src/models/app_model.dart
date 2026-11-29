@@ -686,7 +686,6 @@ import 'package:fushi/src/platform/android/android_notification_channels.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
-import 'package:fushi/src/stats/stat_window.dart' show StatWindow;
 import 'package:fushi/src/stats/study_goal_host.dart';
 import 'package:fushi/src/stats/study_goal_period.dart';
 import 'package:fushi/src/stats/study_goal_record.dart'
@@ -1798,7 +1797,7 @@ class AppModel
     if (!report.needsLocalLibraryRefresh) return;
 
     if (report.serviceConfigsImported > 0) {
-      await refreshPrefCache();
+      await refreshPrefCache(PrefsSnapshotCause.settingsImport);
       // 导入的服务配置不是「静态设置」，它们是 provider runtime 的构造入参：
       // Jimaku / OpenSubtitles / Torznab / TMDB 的 client 在
       // [prepareVideoDownloadProviders] 里按当时的 key 一次性建好，key 为空的
@@ -1816,7 +1815,7 @@ class AppModel
         report.serviceConfigsImported == 0) {
       // 「同步设置」（AWp-0BtDDv）写进了别的设备的设置：偏好缓存、各媒体源设置、
       // 主题、快捷键都要从 DB 重读，否则要等下次冷启动才生效。
-      await refreshPrefCache();
+      await refreshPrefCache(PrefsSnapshotCause.settingsImport);
       notifyListeners();
     }
 
@@ -2225,7 +2224,6 @@ class AppModel
       );
       _prefsRepo = PreferencesRepository(_database);
       await prefsRepo.loadFromDb();
-      _applyStatDayResetHour();
       _isInitialised = true;
       notifyListeners();
     } catch (e, stack) {
@@ -2260,6 +2258,10 @@ class AppModel
 
   @override
   bool get isPreferencesReady => _prefsRepo != null;
+
+  /// 本进程的偏好缓存（按键订阅、快照替换事件、[PrefMirror] 登记都在它上面）；偏好仓库
+  /// 还没建时为 null。Riverpod 侧经 `prefsCoreProvider` / `prefProvider` 取。
+  PrefsCore? get prefsCoreOrNull => _prefsRepo?.core;
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
   /// app 版本检查）与更新页共用这一份，进程内单例。
@@ -2503,13 +2505,6 @@ class AppModel
     await scheduler?.stop();
     await heartbeat?.stop();
   }
-
-  /// TODO-855: last prefs-version this process has reconciled its cache against.
-  /// Used by [refreshPrefCacheIfChanged] so the warm-reuse :popup process only
-  /// reloads its pref cache when the main app actually mutated a preference or
-  /// switched profile, instead of unconditionally re-scanning the whole
-  /// preferences table on every external lookup. -1 = not yet primed.
-  int _lastSeenPrefsVersion = -1;
 
   /// Media history and search history, extracted for testability.
   late MediaHistoryRepository mediaHistoryRepo;
@@ -5340,7 +5335,7 @@ class AppModel
   /// no-op when the resolved chain is unchanged.
   Future<void> refreshAppFont() async {
     final ReaderSettings settings = ReaderSettings(_database);
-    await settings.refreshFromDb();
+    await settings.initialise();
     // TODO-049: 软件系统字体走独立的 appUiFonts 目标，与小说正文(customFonts)、
     // 词典字体相互独立。整张列表都进链（不再只取第一条），用户排第 2、3 位的字体
     // 才真正参与缺字回退。
@@ -6411,7 +6406,7 @@ class AppModel
       StartupTimeline.mark('platform-services');
       debugPrint('[Fushi] init: repositories (parallel)');
       await Future.wait(<Future<void>>[
-        prefsRepo.loadFromDb().then((_) => _applyStatDayResetHour()),
+        prefsRepo.loadFromDb(),
         profileRepo.ensureDefaultProfile(),
         // 查词历史不挡首帧：十条历史是几 MB 的 JSON，同步解析要几百毫秒
         // （实测 Windows 370-566 ms，手机更久），在后台 isolate 里解完再通知重画。
@@ -6488,15 +6483,13 @@ class AppModel
       // Does nothing while the module is off (the service asks the switch).
       unawaited(mediaTrackingService.syncNow());
 
-      final Map<String, String> prefsSnapshot = prefsRepo.prefsSnapshot;
-
       // 背景图偏好存文件名，先解析目录，首帧就能拼出路径（BUG-5370）。构造与载入
       // 之间不让出事件循环，别处读不到一个还没载入偏好的主题。
       final Directory pageBackdropDir =
           await ThemeNotifier.resolvePageBackdropImageDirectory();
       themeNotifier = ThemeNotifier(_database, () => textTheme)
         ..usePageBackdropImageDirectory(pageBackdropDir);
-      themeNotifier.loadFromPrefsSnapshot(prefsSnapshot);
+      themeNotifier.onPreferencesLoaded();
       _forwardThemeChanges(session);
 
       StartupTimeline.mark('tracking+theme');
@@ -6619,7 +6612,7 @@ class AppModel
       unawaited(_normalizeLocalAudioLibrariesQuietly());
       _attachMediaSourceDatabase(session);
       final readerSettings = ReaderSettings(_database);
-      await readerSettings.loadFromPrefsSnapshot(prefsSnapshot);
+      await readerSettings.initialise();
       // TODO-1393 self-heal: recover custom-font entries whose stored absolute
       // path went stale (data-root move / pre-fix backup restore that never
       // rebased `font_catalog` / iOS reinstall / profile-import stripped path) by
@@ -6682,7 +6675,7 @@ class AppModel
       _srsCardFontFamilies = await srsCardFontsF;
       StartupTimeline.mark('fonts');
       ReaderFushiSource.readerSettings = readerSettings;
-      WorkProfileScope.instance.addListener(_onWorkProfileScopeChanged);
+      _registerPrefMirrors(dictionaryPopupProcess: false);
       // 反馈 kEFPY4cuKZ：作品会话只活在主进程内存里——上次进程被杀时发布的会话已经不存在，
       // 先清掉，再把此后的会话变化发布给 `:popup` 进程 / 悬浮词典（[kWorkProfileSessionPrefKey]）。
       _publishWorkProfileSession();
@@ -6771,9 +6764,6 @@ class AppModel
       // TODO-1260：启动正常跑完，清掉启动步进面包屑（否则下次启动会误报上次 hang）。
       ErrorLogService.instance.clearInitStep();
       _isInitialised = true;
-      // TODO-855: prime the prefs-version watermark from the freshly loaded
-      // cache (keeps refreshPrefCacheIfChanged consistent if ever reused here).
-      _lastSeenPrefsVersion = prefsRepo.prefsVersion;
       // 刻意**不加模块门**：这只是给 native 悬浮词典窗注册「查词 / 制卡」回调，
       // 是 app 外取词**能力**而不是查词页入口。用户拍板「关 lookup 只关页面入口，
       // 查词能力全留」，注销回调会让已开着的悬浮窗查不出词、按钮静默失败。
@@ -7063,7 +7053,7 @@ class AppModel
           await ThemeNotifier.resolvePageBackdropImageDirectory();
       themeNotifier = ThemeNotifier(_database, () => textTheme)
         ..usePageBackdropImageDirectory(pageBackdropDir);
-      themeNotifier.loadFromPrefsSnapshot(prefsRepo.prefsSnapshot);
+      themeNotifier.onPreferencesLoaded();
       _forwardThemeChanges(session);
       // 默认主题 `system-theme` 取 Android 壁纸色板；这个进程（:popup / 第二块屏
       // 面板）不跑主进程 initialise，不在这里取就退回种子色，副屏 / 弹窗和主屏
@@ -7076,7 +7066,6 @@ class AppModel
       await installDriftAnkiSettingsStore(() => _database);
       await platformServices.init();
       await installAppNetworkBindings();
-      _applyStatDayResetHour();
       _forwardPreferenceChanges(session);
       // BUG-1647：同主进程路径，替换前取消旧实例可能挂起的重试定时器。
       _mediaTrackingServiceSlot.replace(session, _buildMediaTrackingService);
@@ -7179,14 +7168,11 @@ class AppModel
 
       // 反馈 kEFPY4cuKZ：主进程正打开一部带作品级配置的作品时，本进程的查词 / 制卡 / 主题
       // 按同一份作品配置生效（镜像进本 isolate 的 [WorkProfileScope]）。
-      WorkProfileScope.instance.addListener(_onWorkProfileScopeChanged);
+      _registerPrefMirrors(dictionaryPopupProcess: true);
       await mirrorMainProcessWorkSession();
 
       debugPrint('[Fushi-popup] init: DONE');
       _isInitialised = true;
-      // TODO-855: prime the prefs-version watermark from the freshly loaded
-      // cache so the first warm-reuse lookup doesn't trigger a redundant reload.
-      _lastSeenPrefsVersion = prefsRepo.prefsVersion;
       notifyListeners();
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.popupInit', e, stack);
@@ -7196,87 +7182,129 @@ class AppModel
     }
   }
 
-  /// Reload the preference cache from the database, e.g. after a profile
-  /// switch has written new values.
-  Future<void> refreshPrefCache() async {
-    await prefsRepo.refreshFromDb();
-    // 统计日界随 Profile 走：切 Profile / 别的进程改过偏好后重新镜像进
-    // FushiDatabase.statDayResetHour，否则新 Profile 一直按旧日界切「今天」直到重启
-    // （BUG-5073）。
-    _applyStatDayResetHour();
-    navRailExpandedNotifier.value = prefsRepo.navRailExpanded;
-    for (final sourceMap in mediaSources.values) {
-      for (final source in sourceMap.values) {
-        await source.refreshPreferencesFromDb();
-      }
-    }
-    await themeNotifier.refreshFromDb();
+  /// 从偏好派生、活在本模型或进程单例上的状态，登记成 [PrefMirror]（架构重构 F4）。
+  ///
+  /// 「偏好整体换了一份」只有一个事件（[PrefsSnapshotReplaced]）：切 Profile、设置同步导入、
+  /// 别的进程改过（`:popup` 热复用）、作品叠加层进出、备份恢复都经 [PrefsCore] 的同一条管线，
+  /// 按登记顺序重放下面这些。这里**不是**「切 Profile 要刷新谁」的名单：新增一份派生状态就在
+  /// 它的消费方旁边登记一条，哪个来源触发都会被重放，没有哪条切换路径需要记得它。
+  /// （偏好仓库 / 主题 / 媒体源 / 阅读器设置本身不存副本，不在这里；统计日界、弹幕配置由
+  /// 偏好仓库登记，主题由 [ThemeNotifier] 自己登记。）
+  void _registerPrefMirrors({required bool dictionaryPopupProcess}) {
+    final PrefsCore core = prefsRepo.core;
+    void mirror(
+      String name,
+      FutureOr<void> Function(PrefsSnapshotCause? cause) apply, {
+      Set<PrefsSnapshotCause> causes = PrefsSnapshotCause.baseReplacing,
+    }) => core.registerMirror(
+      PrefMirror(name: name, causes: causes, apply: apply),
+      applyNow: false,
+    );
+
+    mirror(
+      'shell.navRailExpanded',
+      (_) => navRailExpandedNotifier.value = prefsRepo.navRailExpanded,
+    );
     // The Anki backend choice (AnkiConnect on mobile / sync client) is process
     // state derived from the Anki settings row; re-derive it so a backend switch
     // made in another process (main app ↔ :popup / floating dict) or by a profile
     // switch takes effect here too (fiwDIpFep7).
-    await platformServices.restoreAnkiBackendSelection();
-    // Shortcut bindings are profile-scoped: reload the live registry from the
-    // (now-refreshed) source preference so a profile switch takes effect
-    // immediately instead of only after an app restart.
-    await loadShortcutRegistry(
-      shortcutRegistry,
-      ReaderFushiSource.instance,
-      defaultTargetPlatform,
+    mirror(
+      'anki.backendSelection',
+      (_) => platformServices.restoreAnkiBackendSelection(),
     );
-    // TODO-855: after a full reload the in-memory cache holds the latest DB
-    // version, so advance the watermark to keep refreshPrefCacheIfChanged from
-    // immediately reloading again.
-    _lastSeenPrefsVersion = prefsRepo.prefsVersion;
+    // Shortcut bindings are profile-scoped: reload the live registry so a
+    // profile switch takes effect immediately instead of only after a restart.
+    mirror(
+      'shortcuts.registry',
+      (_) => loadShortcutRegistry(
+        shortcutRegistry,
+        ReaderFushiSource.instance,
+        defaultTargetPlatform,
+      ),
+    );
+    // TODO-1077: a profile switch replaces the dictionary_metadata table, so
+    // reload the dictionary cache + native engine to pick up the new enable
+    // list / order / language visibility. (Other processes' edits arrive via
+    // [DictionaryRepository.reloadMetadataIfChangedInDb].)
+    mirror(
+      'dictionary.metadataFollowsProfile',
+      (_) => reloadDictionariesFromDb(),
+      causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.profileSwitch},
+    );
+    if (dictionaryPopupProcess) {
+      // 主进程发布的作品会话随 `prefs_version` 一起变：别的进程改过才可能要换镜像。
+      mirror(
+        'workSession.mirrorMainProcess',
+        (_) => mirrorMainProcessWorkSession(),
+        causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
+      );
+      // 本地音频库：配置在偏好里，原生侧的库句柄要重新推。
+      mirror(
+        'localAudio.nativeLibraryHandle',
+        (_) => _prepareLocalAudioForPlayback(),
+        causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
+      );
+    } else {
+      // 字体随配置走：界面 / 视频字幕 / 游戏文本 / 复习卡面的字体链按新的生效值重新解析
+      // （解析结果没变时是 no-op）；有声书悬浮字幕样式同理。弹窗进程不承载这两样。
+      mirror('fonts.appFontChains', (_) async {
+        await refreshAppFont();
+        if (audiobookSession.isActive && showFloatingLyric) {
+          await audiobookSession.applyFloatingLyricStyle();
+        }
+      }, causes: PrefsSnapshotCause.all);
+    }
+    // 查词视图换了一份：引擎装载集合（激活配置 ∪ 作品会话视图）跟着重排，否则作品配置
+    // 开着、激活配置关着的词典不在引擎里，作品里一个词都查不到（反馈 r9SgiayKxa）。
+    // 弹窗进程也有自己的引擎，同样要重排。装载集合没变（多数情况：作品配置开着的是激活
+    // 配置的子集；弹窗进程每次镜像会话写入）就不动引擎、不清缓存（查词缓存键带视图命名空间）。
+    // 变了就在这里分批让出地装完，不把同步全量装载推给下一次查词；按旧集合算出的结果
+    // 装完后一并作废（与词典开关切换走 `_onCacheRebuild` 清缓存同口径）。
+    mirror('dictionary.lookupViewLoadSet', (_) async {
+      if (_dictionaryRepoReady && await _rescheduleDictsForLookupView()) {
+        await FushiDicts.loadPendingAsync();
+        dictRepo.clearDictionaryResultsCache();
+      }
+    }, causes: const <PrefsSnapshotCause>{PrefsSnapshotCause.workOverlay});
   }
+
+  /// `preferences` 表被整体换过（[cause]：切 Profile、设置同步导入……）：偏好缓存整表重读
+  /// 一次，生效值变了的键各自发信号，登记的 [PrefMirror] 重放。就这一步，没有后续名单。
+  Future<void> refreshPrefCache([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) => prefsRepo.refreshFromDb(cause);
 
   /// TODO-855: refresh the preference cache only when the persisted prefs
   /// version in the DB differs from the last value this process reconciled
-  /// against. This is the warm-reuse :popup hot path: a separate process whose
-  /// cache survives across external lookups but never observes the main app's
-  /// profile switches / preference edits directly. A single indexed
-  /// [PreferencesRepository.readPrefsVersionFromDb] row read replaces the
-  /// previous unconditional full-table [refreshPrefCache] on every lookup; the
-  /// expensive reload now happens only when something actually changed.
+  /// against ([PrefsCore.reloadIfVersionChanged]). This is the warm-reuse
+  /// :popup hot path: a separate process whose cache survives across external
+  /// lookups but never observes the main app's profile switches / preference
+  /// edits directly. A single indexed row read gates the full reload.
   ///
-  /// Returns whether a reload happened. Callers that hold Riverpod state derived
-  /// from preferences outside the pref cache (the Anki view model / repository
-  /// chain and the profile view model, which snapshot the Anki settings) must
-  /// invalidate it on `true` — see [invalidateAnkiStateAfterPrefsChange].
-  Future<bool> refreshPrefCacheIfChanged() async {
-    final int dbVersion = await prefsRepo.readPrefsVersionFromDb();
-    if (dbVersion == _lastSeenPrefsVersion) return false;
-    await refreshPrefCache();
-    // refreshPrefCache already advanced _lastSeenPrefsVersion from the reloaded
-    // cache; align it to the value we just read so a concurrent writer between
-    // the read and the reload can still be detected on the next call.
-    _lastSeenPrefsVersion = dbVersion;
-    return true;
-  }
+  /// Returns whether a reload happened. Riverpod state derived from preferences
+  /// follows by itself (`prefsSnapshotEpochProvider`).
+  Future<bool> refreshPrefCacheIfChanged() =>
+      prefsRepo.refreshFromDbIfChanged();
 
   /// Android app 外查词（`:popup` 进程）热复用前的跨进程对账：常驻进程只在冷启动
   /// 装载一次状态，主进程之后的改动它都看不见。三件事：
   ///
-  /// 1. 偏好：[refreshPrefCacheIfChanged]（`prefs_version` 一行读门控）；变过时顺带按主进程
-  ///    发布的作品会话重新镜像（[mirrorMainProcessWorkSession]）。
+  /// 1. 偏好：[refreshPrefCacheIfChanged]（`prefs_version` 一行读门控）；变过时登记的镜像
+  ///    一并重放——按主进程发布的作品会话重新镜像、把本地音频库句柄重新推给原生侧。
   /// 2. 词典元数据（顺序 / 启用 / 折叠 / 改名 / 增删）：住在 `dictionary_metadata`
   ///    表、不抬 `prefs_version`，以前只在冷启动读一次——主进程「词典管理」改完，
   ///    app 外查词要杀进程才生效（BUG-3662）。变了就照 [reloadDictionariesFromDb]
   ///    重载引擎、清查词缓存。
-  /// 3. 本地音频库：配置在偏好里，原生侧的库句柄要重新推（偏好变了才推）。
   ///
-  /// 返回偏好是否变过：变过时调用方还要丢掉由 Anki 设置派生的 Riverpod 状态
-  /// （[invalidateAnkiStateAfterPrefsChange]）。
+  /// 返回偏好是否变过。
   Future<bool> refreshForWarmDictionaryPopup() async {
     final bool prefsChanged = await refreshPrefCacheIfChanged();
-    // 主进程发布的作品会话随 `prefs_version` 一起变：偏好变过才可能要换镜像。
-    if (prefsChanged) await mirrorMainProcessWorkSession();
     if (await dictRepo.reloadMetadataIfChangedInDb()) {
       await _rebuildDictPathsCacheAsync();
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
     }
-    if (prefsChanged) await _prepareLocalAudioForPlayback();
     return prefsChanged;
   }
 
@@ -13309,46 +13337,11 @@ class AppModel
 
   // ── 作品级配置会话（反馈 kEFPY4cuKZ） ─────────────────────────────────
 
-  Future<void> _workProfileScopeReload = Future<void>.value();
-
-  /// 最近一次作品级配置会话变化后的缓存重读完成时（进入作品的入口等它再读阅读器设置）。
-  Future<void> get workProfileScopeSettled => _workProfileScopeReload;
-
-  /// [WorkProfileScope] 装上 / 撤下会话：按串行顺序重读按偏好建的内存缓存。全局偏好表从未
-  /// 被改动，这里只是让缓存改看「全局 + 当前会话」的叠加结果（离开作品 = 叠加层没了）。
-  void _onWorkProfileScopeChanged() {
-    _workProfileScopeReload = _workProfileScopeReload
-        .then((_) => _reloadForWorkProfileScope())
-        .catchError((Object e, StackTrace stack) {
-          ErrorLogService.instance.log('workProfileScopeReload', e, stack);
-        });
-  }
-
-  Future<void> _reloadForWorkProfileScope() async {
-    await ReaderFushiSource.instance.refreshPreferencesFromDb();
-    await ReaderFushiSource.readerSettings?.refreshFromDb();
-    prefsRepo.notifyWorkProfileScopeChanged();
-    // 主题键（[ThemeNotifier.isProfileThemePrefKey]）的生效值换了一份：重建主题。
-    themeNotifier.onWorkProfileScopeChanged();
-    // 弹窗进程不承载 App 界面字体 / 有声书悬浮字幕（那些只在主进程里装配）。
-    if (!_isDictionaryPopupProcess) {
-      // 字体随作品配置走：界面 / 视频字幕 / 游戏文本 / 复习卡面的字体链按新会话重新解析。
-      await refreshAppFont();
-      if (audiobookSession.isActive && showFloatingLyric) {
-        await audiobookSession.applyFloatingLyricStyle();
-      }
-    }
-    // 查词视图换了一份：引擎装载集合（激活配置 ∪ 作品会话视图）跟着重排，否则作品配置
-    // 开着、激活配置关着的词典不在引擎里，作品里一个词都查不到（反馈 r9SgiayKxa）。
-    // 弹窗进程也有自己的引擎，同样要重排。装载集合没变（多数情况：作品配置开着的是激活
-    // 配置的子集；弹窗进程每次镜像会话写入）就不动引擎、不清缓存（查词缓存键带视图命名空间）。
-    // 变了就在这里分批让出地装完，不把同步全量装载推给下一次查词；按旧集合算出的结果
-    // 装完后一并作废（与词典开关切换走 `_onCacheRebuild` 清缓存同口径）。
-    if (_dictionaryRepoReady && await _rescheduleDictsForLookupView()) {
-      await FushiDicts.loadPendingAsync();
-      dictRepo.clearDictionaryResultsCache();
-    }
-  }
+  /// 最近一次作品级配置会话变化后的重放完成时（进入作品的入口等它再读阅读器设置）。
+  /// 会话装上 / 撤下由 [PrefsCore] 的叠加层管线处理：作品级键按生效值 diff 发信号，登记的
+  /// [PrefMirror]（[_registerPrefMirrors]）重放——全局偏好表从未被改动。
+  Future<void> get workProfileScopeSettled =>
+      _prefsRepo?.core.settled ?? Future<void>.value();
 
   /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
   bool _isDictionaryPopupProcess = false;
@@ -13397,7 +13390,7 @@ class AppModel
         platformServices.createAnkiRepository(),
       ),
     );
-    await _workProfileScopeReload;
+    await workProfileScopeSettled;
   }
 
   // ── 进程级常驻有声书会话编排（TODO-291 阶段2） ─────────────────────────
@@ -14633,10 +14626,8 @@ class AppModel
 
   /// 统计「今日」重置时刻（整点）。偏好层未就绪时回落 0（本地午夜）。
   int get statDayResetHour => _prefsRepo?.statDayResetHour ?? 0;
-  Future<void> setStatDayResetHour(int value) async {
-    await prefsRepo.setStatDayResetHour(value);
-    _applyStatDayResetHour();
-  }
+  Future<void> setStatDayResetHour(int value) =>
+      prefsRepo.setStatDayResetHour(value);
 
   /// 用户在设置里改日界：本机统计日界 + 当前配置复习的翻日时刻（profile 字段，随同步 v2 传到别的设备，
   /// 多设备的「今天」一致，见 `SrsDbStore.dayContext`）。
@@ -14752,21 +14743,9 @@ class AppModel
   static String _srsDayRolloverSeenKey(String profileUid) =>
       '$kSrsDayRolloverSeenPrefKeyPrefix$profileUid';
 
-  /// 把偏好镜像到 [FushiDatabase.statDayResetHour]——dateKey 派生的唯一输入——与
-  /// [StatWindow.weekStartDay]（一周从星期几开始，「本周」窗口的唯一输入）。偏好
-  /// 加载后（主进程 / 弹窗进程两条初始化路径）、偏好缓存整体重载后
-  /// （[refreshPrefCache]：切 Profile、别的进程改过偏好）与用户改设置时各调一次。
-  void _applyStatDayResetHour() {
-    FushiDatabase.statDayResetHour = statDayResetHour;
-    StatWindow.weekStartDay = statWeekStart;
-  }
-
   /// 一周从星期几开始（[DateTime.weekday]，缺省周一）。偏好层未就绪时回落周一。
   int get statWeekStart => _prefsRepo?.statWeekStart ?? DateTime.monday;
-  Future<void> setStatWeekStart(int day) async {
-    await prefsRepo.setStatWeekStart(day);
-    _applyStatDayResetHour();
-  }
+  Future<void> setStatWeekStart(int day) => prefsRepo.setStatWeekStart(day);
 
   /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
   /// （[DictionaryRepository.remoteLookupHostIds]，即 [remoteDictionaryLookupHostIdsOf]

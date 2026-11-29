@@ -12,8 +12,6 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_native.dart';
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -88,9 +86,7 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
   /// 后带旧缓存继续（同 TODO-1336）。
   Future<void> _syncPrefsChangedElsewhere() async {
     try {
-      if (await appModel.refreshForWarmDictionaryPopup() && mounted) {
-        invalidateAnkiStateAfterPrefsChange(ref);
-      }
+      await appModel.refreshForWarmDictionaryPopup();
     } on Object catch (e, stack) {
       ErrorLogService.instance.log(
         'FloatingDict.refreshForWarmDictionaryPopup',
