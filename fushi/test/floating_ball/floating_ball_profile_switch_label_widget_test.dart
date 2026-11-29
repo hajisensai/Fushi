@@ -39,8 +39,10 @@ class _SlowApplyAppModel extends AppModel {
 
   Completer<void>? applyGate;
 
-  /// 偏好已重读、事件已发，应用阶段停在闸门前。
-  final Completer<void> reachedApplyGate = Completer<void>();
+  /// 偏好已重读、事件已发，应用阶段停在闸门前。是个标志而不是 Completer：本对象建在测试的
+  /// fake-async zone 里，那里建的 Completer 完成时要靠那个 zone 转微任务，而切换跑在
+  /// `runAsync` 的真实 zone 里——在 `runAsync` 里等它会互相等死。
+  bool reachedApplyGate = false;
 
   @override
   bool get isInitialised => true;
@@ -58,7 +60,7 @@ class _SlowApplyAppModel extends AppModel {
     PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
   ]) async {
     await super.refreshPrefCache(cause);
-    if (!reachedApplyGate.isCompleted) reachedApplyGate.complete();
+    reachedApplyGate = true;
     final Completer<void>? gate = applyGate;
     if (gate != null) await gate.future;
   }
@@ -220,7 +222,10 @@ void main() {
     // ankiRepositoryProvider 已失效、视图模型已重建）。
     snapGate.complete();
     // 等切换确实走到闸门（偏好重读是真实 IO，不靠固定时长猜它跑完没有）。
-    await tester.runAsync(() => app.reachedApplyGate.future);
+    for (int i = 0; i < 200 && !app.reachedApplyGate; i++) {
+      await real(25);
+    }
+    expect(app.reachedApplyGate, isTrue, reason: '切换没有走到应用阶段');
     await real(500);
     expect(labelOf('Target'), findsOneWidget, reason: '应用 / 重建阶段仍显示目标');
     expect(labelOf('Default'), findsNothing);
