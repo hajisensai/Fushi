@@ -6,6 +6,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
@@ -106,6 +107,8 @@ void main() {
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
     final ServerLog log = ServerLog(file: File(p.join(tmp.path, 'server.log')));
+    // 每次 build 都是一套新宿主：引擎装配一个 isolate 只许装一次，换装配先复位。
+    resetEngineBindings();
     installServerHostBindings(config: config, paths: paths, log: log);
     final ServerPrefs prefs = ServerPrefs(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
