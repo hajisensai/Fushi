@@ -44,12 +44,9 @@ void main() {
       'Future<void> _refreshPrimarySubtitleAlignment(String? source)',
       'Future<void> _importSubtitleVariant(',
     );
-    expect(body, contains('++_subtitleAlignmentCheckGeneration'));
+    expect(body, contains('VideoEpisodeTaskKind.subtitleAlignmentCheck'));
     expect(body, contains('isSubtitleAlignmentProduct(source)'));
-    expect(
-      body,
-      contains('check.generation != _subtitleAlignmentCheckGeneration'),
-    );
+    expect(body, contains('!check.task.isCurrent'));
     expect(body, contains('_delayBeforeAlignedSubtitleMs = _delayMs;'));
     expect(body, contains('_delayMs = 0;'));
     expect(body, contains('_delayMs = _delayBeforeAlignedSubtitleMs;'));
@@ -78,7 +75,12 @@ void main() {
       '_delayMs = row.delayMs;',
     );
     expect(reset, contains('_primarySubtitleAligned = false;'));
-    expect(reset, contains('_subtitleAlignmentCheckGeneration++;'));
+    expect(
+      reset,
+      contains(
+        '_episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);',
+      ),
+    );
   });
 
   test('对齐产物生效期间的微调不落盘（不写系列级 / 本集）', () {

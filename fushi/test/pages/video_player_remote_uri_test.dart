@@ -98,7 +98,7 @@ void main() {
       );
       // 源比对用片段源键（本地 = 路径，互联远端 = host 条目键），见 7eba730dbf。
       final int preStartGuard = body.indexOf(
-        'generation != _clipExportGeneration || '
+        '!generation.isCurrent || '
         '_clipExportSourceKey() != startPath',
         outputPathAwait,
       );

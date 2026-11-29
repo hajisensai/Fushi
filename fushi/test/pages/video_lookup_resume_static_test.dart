@@ -67,11 +67,14 @@ void main() {
       final String target = _functionSource(
         page,
         'class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {',
-        'void resume() =>',
+        'void resume() {',
       );
       expect(
         target,
-        contains('void pause() => unawaited(_state._controller?.pause());'),
+        contains(
+          'unawaited(settled = _state._controller?.pause() ?? '
+          'Future<void>.value());',
+        ),
         reason: 'pause must be fire-and-forget so it never blocks the popup',
       );
       expect(
@@ -115,7 +118,7 @@ void main() {
       expect(
         page,
         contains(
-          'void resume() => unawaited(_state._controller?.resumePlayback());',
+          'settled = _state._controller?.resumePlayback() ?? Future<void>.value(),',
         ),
       );
     });

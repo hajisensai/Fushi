@@ -420,7 +420,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   Future<void> _bindDiscPlaylist(
     VideoPlayerController controller,
     String path,
-    int generation,
+    VideoEpisodeTask generation,
     int nativeGeneration,
   ) async {
     bool current() =>

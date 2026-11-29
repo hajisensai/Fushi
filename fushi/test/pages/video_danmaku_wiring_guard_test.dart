@@ -252,7 +252,7 @@ void main() {
     expect(page, contains('Future<void> _setVideoDanmakuOnlineEnabled'));
     expect(page, contains('Future<void> _setVideoDanmakuMaxActive'));
     expect(page, contains('void _clearDanmakuForCurrentVideo'));
-    expect(page, contains('++_danmakuLoadSeq'));
+    expect(page, contains('VideoEpisodeTaskKind.danmakuLoad'));
     expect(
       page,
       contains('unawaited(_loadDanmakuForVideo(_currentVideoPath))'),

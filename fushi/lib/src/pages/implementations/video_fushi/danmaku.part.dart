@@ -111,7 +111,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   /// [keyOf] 只在真要匹配时才算（本地要读 16 MiB、远端要问一次 host）；返回 null =
   /// 拿不到指纹，当作没有弹幕。
   Future<void> _loadOnlineDanmaku(
-    int seq,
+    VideoEpisodeTask seq,
     Future<DandanplayFileKey?> Function() keyOf,
   ) async {
     final String episodeUid = _danmakuEpisodeUid;

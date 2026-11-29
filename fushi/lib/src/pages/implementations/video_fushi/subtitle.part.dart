@@ -6389,6 +6389,6 @@ class _EmbeddedTextFullLoad {
   /// 读的是哪个视频（换集时据此撤掉）。
   final String videoPath;
 
-  /// 发起它的那次用户选择的世代；null = 播放器起播后的自动加载。
-  final int? selectSeq;
+  /// 发起它的那次用户选择的开工；null = 播放器起播后的自动加载。
+  final VideoEpisodeTask? selectSeq;
 }

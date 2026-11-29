@@ -11,6 +11,8 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/fake_seek_backend.dart';
+
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
   ..chapterHref = 'video://default'
@@ -68,12 +70,24 @@ void main() {
 
     test('刚 seek 回起点时滞后的旧位置（已越过终点）不触发暂停', () async {
       // 上一次试听停在区间终点之后；这次从起点重放，seek 落地前 tick 仍报旧位置。
+      // 「落地前」由后端说了算：这一条用接了假后端的控制器，由测试回报落地。
+      final VideoPlayerController c = trackedVideoController();
+      addTearDown(c.dispose);
+      c.setCues(<AudioCue>[_cue(0, 1000, 2000), _cue(1, 2100, 3000)]);
+      c.debugSetSubtitleEndHoldHooksForTesting(
+        isPlaying: () => true,
+        onPause: () async => actions.add('pause'),
+        onSeek: (int positionMs) async => actions.add('seek:$positionMs'),
+        onPlay: () async => actions.add('play'),
+      );
+      c.debugSetIsPlayingForTesting(true);
       await c.playRangeMs(1000, 2500);
       c.debugUpdateCueForPosition(2600);
       await Future<void>.delayed(Duration.zero);
       expect(actions, <String>['play'], reason: 'seek 在途：旧位置被调和成目标起点');
       expect(c.debugPlayRangeUntilMs, 2500);
 
+      landSeek(c);
       c.debugUpdateCueForPosition(1010);
       c.debugUpdateCueForPosition(2510);
       await Future<void>.delayed(Duration.zero);

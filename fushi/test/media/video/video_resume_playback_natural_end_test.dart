@@ -180,7 +180,7 @@ void main() {
       expect(
         corpus,
         contains(
-          'void resume() => unawaited(_state._controller?.resumePlayback());',
+          'settled = _state._controller?.resumePlayback() ?? Future<void>.value(),',
         ),
       );
     });
