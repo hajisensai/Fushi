@@ -36,10 +36,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4893 条。点号进各自文件。
+> 共 4894 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |
 | [BUG-5622](bugs/BUG-5622-fsrs-cancel-test-races-fast-optimizer.md) | ✅ | ✅ | ffi_fsrs_engine_test 的跨 isolate 取消用例在快机器上红：优化在取消前就跑完 |
 | [BUG-5621](bugs/BUG-5621-suite-inline-media-probe-masks-async-io.md) | ✅ | ✅ | 套件级媒体路径探测默认把 host 的异步判存在换成同步 existsSync，网络盘零同步 IO 测试在 flutter test 下红 |

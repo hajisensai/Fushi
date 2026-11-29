@@ -446,11 +446,11 @@ jobs:
           trap 'kill $pid 2>/dev/null || true' EXIT
           for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:48780/ && break; sleep 0.5; done
           status="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/status)"
-          echo "$status" | grep -q '"backend":"embedded"' || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
+          grep -q '"backend":"embedded"' <<< "$status" || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
-          echo "$models" | grep -q '"error"' && { echo "::error::ASR plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
-          curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions | grep -q '"supported":true' \
-            || { echo "::error::subscriptions capability not reported"; exit 1; }
+          grep -q '"error"' <<< "$models" && { echo "::error::ASR plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
+          subs="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions)"
+          grep -q '"supported":true' <<< "$subs" || { echo "::error::subscriptions capability not reported"; exit 1; }
           kill $pid; wait $pid || true
       # 用 **bundle 里那一份** .so 跑 packages/fushi_p2p 的真隧道测试（同进程两端点经直连
       # 地址互拨，不依赖外网）：验的是要发出去的文件能 dlopen、与 Dart 绑定的 ABI 对得上。
