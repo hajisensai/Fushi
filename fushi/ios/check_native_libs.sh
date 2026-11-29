@@ -39,7 +39,10 @@ fi
 exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }')"
 failed=0
 while IFS=$'\t' read -r crate symbol; do
-  if ! printf '%s\n' "$exported" | grep -qx "_${symbol}"; then
+  # 符号表从 here-string 读，不用 `printf | grep -q` 管道：伞形库的符号表远超一个管道缓冲（64 KB），
+  # grep -q 一找到就退出，还在写的 printf 吃 SIGPIPE（141），pipefail 把整条管道判失败，于是
+  # 「导出了」被当成「没导出」——符号排在越前面越必中（2026-11-29 develop 发布 ios job 的假红）。
+  if ! grep -Fqx -- "_${symbol}" <<< "$exported"; then
     echo "error: ${archive} does not export ${symbol} (built before ${crate} joined the umbrella); ${fix}" >&2
     failed=1
     continue
