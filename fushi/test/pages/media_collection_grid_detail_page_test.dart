@@ -854,6 +854,55 @@ void main() {
     });
   });
 
+  testWidgets('进度满格（progress=1.0, completed=false）在 hero 统计与列表态同判为已读完', (
+    WidgetTester tester,
+  ) async {
+    useDesktopView(tester);
+    final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
+    CollectionMemberInfo? infoOf(String mediaType, String entryKey) =>
+        switch (entryKey) {
+          'k1' => const CollectionMemberInfo(title: 'T-k1', completed: true),
+          'k2' => const CollectionMemberInfo(title: 'T-k2', progress: 1.0),
+          'k3' => const CollectionMemberInfo(title: 'T-k3', progress: 0.4),
+          _ => null,
+        };
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: gridShellTheme(),
+          home: MediaCollectionGridDetailPage(
+            database: s.db,
+            collection: s.col,
+            memberCardBuilder: cardBuilder,
+            onOpenMember: (_, __) {},
+            onChanged: () {},
+            memberInfoOf: infoOf,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        t.collection_detail_finished_count(done: 2, total: 3),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('collection_detail_view_list')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(t.shelf_filter_read_status_finished), findsNWidgets(2));
+    expect(
+      find.text('${t.shelf_filter_read_status_reading} · 40%'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('重设计外壳：裸图标页头 + 合集头部，拼贴布局下成员排库墙同款色块', (WidgetTester tester) async {
     useDesktopView(tester);
     final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();

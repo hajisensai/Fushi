@@ -3696,6 +3696,21 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     return '$countLabel · ${_readProgressLabel(readFraction)}';
   }
 
+  /// 合集成员的「已读完」判据，与书架状态筛选 / 概览统计 / 续读统一走
+  /// [classifyShelfReadStatus]：显式标了 `completedAt` 或阅读进度已满（position >= duration）。
+  bool _isBookCompletedForCollection(
+    String bookKey, {
+    required int position,
+    required int duration,
+  }) =>
+      bookKey.isNotEmpty &&
+      classifyShelfReadStatus(
+            completed: _completedBookKeys.contains(bookKey),
+            position: position,
+            duration: duration,
+          ) ==
+          ShelfReadStatus.finished;
+
   /// 书架合集卡挑封面用的成员进度（不建封面 / 标题，口径同
   /// [_collectionMemberInfo]）。远端占位没有本地进度，用 host 清单带来的进度
   /// （[remoteBookMemberInfo]，反馈 vHa0VKme1R：没下载的那卷读过也要算）。
@@ -3722,7 +3737,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         _epubUidByKey,
         bookKey,
       ),
-      completed: _completedBookKeys.contains(bookKey),
+      completed: _isBookCompletedForCollection(
+        bookKey,
+        position: progress?.position ?? 0,
+        duration: progress?.duration ?? 0,
+      ),
     );
   }
 
@@ -3989,7 +4008,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           lastReadAt: bookKey.isEmpty
               ? null
               : lastReadAtForBookKey(lastRead, _epubUidByKey, bookKey),
-          completed: bookKey.isNotEmpty && _completedBookKeys.contains(bookKey),
+          completed: _isBookCompletedForCollection(
+            bookKey,
+            position: p?.position ?? 0,
+            duration: p?.duration ?? 0,
+          ),
         );
       }
     }
@@ -4009,7 +4032,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               ? (item.position / item.duration).clamp(0.0, 1.0)
               : null,
           lastReadAt: lastReadAtForBookKey(lastRead, _epubUidByKey, bookKey),
-          completed: _completedBookKeys.contains(bookKey),
+          completed: _isBookCompletedForCollection(
+            bookKey,
+            position: item.position,
+            duration: item.duration,
+          ),
         );
       }
     }
@@ -4076,6 +4103,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           : _completedBookKeys.difference(bookKeys);
       _shelfMapsFuture = _loadShelfMaps();
     });
+    ref.invalidate(completedEpubBookKeysProvider);
+    _bumpMemberInfoRevision();
   }
 
   /// 「删除合集」时连同成员本体一起删：按 (mediaType, entryKey) 分派到删书/删视频。
@@ -5381,15 +5410,22 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     Navigator.pop(context);
     if (bookKey.isEmpty) return;
     final bool wasCompleted = _completedBookKeys.contains(bookKey);
+    final bool nextCompleted = !wasCompleted;
     await setBooksFinished(
       db: appModel.database,
       tracking: appModel.libraryFinishTracking,
       bookKeys: <String>[bookKey],
-      finished: !wasCompleted,
+      finished: nextCompleted,
     );
     if (!mounted) return;
-    _shelfMapsFuture = _loadShelfMaps();
-    _rebuild(() {});
+    _rebuild(() {
+      _completedBookKeys = nextCompleted
+          ? <String>{..._completedBookKeys, bookKey}
+          : _completedBookKeys.difference(<String>{bookKey});
+      _shelfMapsFuture = _loadShelfMaps();
+    });
+    ref.invalidate(completedEpubBookKeysProvider);
+    _bumpMemberInfoRevision();
     FushiToast.show(
       msg: wasCompleted ? t.book_marked_uncompleted : t.book_marked_completed,
       severity: ToastSeverity.success,

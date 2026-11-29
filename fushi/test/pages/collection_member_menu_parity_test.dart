@@ -156,5 +156,68 @@ void main() {
       );
       expect(actions.contains('label: t.tag_label'), isTrue);
     });
+
+    test('合集成员读完判据走 classifyShelfReadStatus 且标记读完后即时刷新详情页', () {
+      final String helper = methodBody(
+        main,
+        'bool _isBookCompletedForCollection(',
+      );
+      expect(
+        containsIdentifierCall(helper, 'classifyShelfReadStatus'),
+        isTrue,
+        reason: '读完判据必须与书架筛选 / 统计共用 classifyShelfReadStatus',
+      );
+      final String memberInfo = methodBody(
+        main,
+        'CollectionMemberInfo? _collectionMemberInfo(',
+      );
+      expect(
+        containsIdentifierCall(memberInfo, '_isBookCompletedForCollection'),
+        isTrue,
+      );
+      final String slotInfo = methodBody(
+        main,
+        'CollectionMemberInfo? _slotContinueInfo(',
+      );
+      expect(
+        containsIdentifierCall(slotInfo, '_isBookCompletedForCollection'),
+        isTrue,
+      );
+
+      final String toggle = methodBody(
+        main,
+        'Future<void> _toggleBookCompleted(',
+      );
+      expect(
+        containsIdentifier(toggle, '_completedBookKeys'),
+        isTrue,
+        reason: '单本切换读完后必须同步更新内存读完集',
+      );
+      expect(
+        containsIdentifier(toggle, 'completedEpubBookKeysProvider'),
+        isTrue,
+        reason: '单本切换读完后必须失效 completedEpubBookKeysProvider',
+      );
+      expect(
+        containsIdentifierCall(toggle, '_bumpMemberInfoRevision'),
+        isTrue,
+        reason: '单本切换读完后必须通知合集详情页重算',
+      );
+
+      final String batch = methodBody(
+        main,
+        'Future<void> _setCollectionMembersCompleted(',
+      );
+      expect(
+        containsIdentifier(batch, 'completedEpubBookKeysProvider'),
+        isTrue,
+        reason: '批量标记读完后必须失效 completedEpubBookKeysProvider',
+      );
+      expect(
+        containsIdentifierCall(batch, '_bumpMemberInfoRevision'),
+        isTrue,
+        reason: '批量标记读完后必须通知合集详情页重算',
+      );
+    });
   });
 }
