@@ -195,6 +195,19 @@ mixin _FushiDbPrefsMedia
     TableUpdateQuery.onTable(preferences),
   ).map((Set<TableUpdate> _) {});
 
+  /// [watchPrefRowsChanged] 再加上 [others] 这几张表：任何一张被写就发一次，同一次提交
+  /// 同时碰到几张表也只发一次（一条 [tableUpdates] 订阅，不是几条流合并）。给「偏好与
+  /// 别的表一起决定的东西」用（激活 Profile 名 = `profiles` + `active_profile_id`；
+  /// 伴屏面板 = 偏好 + 词典顺序 / 开关）。
+  Stream<void> watchPrefRowsOrTablesChanged(
+    List<ResultSetImplementation<dynamic, dynamic>> others,
+  ) => tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      preferences,
+      ...others,
+    ]),
+  ).map((Set<TableUpdate> _) {});
+
   /// 以 [prefix] 开头的这一族偏好（键集或值）变了就发一次（不带数据）。
   ///
   /// 订阅表级更新，比较这族键的快照，变了才发；别的偏好写入不发。首次查询只登记基线。

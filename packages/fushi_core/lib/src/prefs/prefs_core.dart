@@ -215,27 +215,6 @@ final class PrefMirrorRegistration {
   void dispose() => _core._mirrors.remove(_mirror);
 }
 
-final class _MemoryPrefsBacking implements PrefsBacking {
-  final Map<String, String> _rows = <String, String>{};
-
-  @override
-  Future<Map<String, String>> readAllPrefs() async =>
-      Map<String, String>.of(_rows);
-
-  @override
-  Future<String?> readPref(String key) async => _rows[key];
-
-  @override
-  Future<void> writePrefs(
-    Map<String, String> entries,
-    PrefWriteTicket ticket,
-  ) async => _rows.addAll(entries);
-
-  @override
-  Future<void> deletePrefRow(String key, PrefWriteTicket ticket) async =>
-      _rows.remove(key);
-}
-
 /// 见库文档。
 final class PrefsCore {
   /// 建在 [backing] 上的实例。[versionKey] 是跨进程水位行的键（[reloadIfVersionChanged]）。
@@ -247,16 +226,6 @@ final class PrefsCore {
     : _backing = null,
       versionKey = null {
     _base.addAll(values);
-    _loaded = true;
-  }
-
-  /// 只活在内存里的可写实例：测试显式注入的内存实现（生产代码没有「没接库就落到内存」的
-  /// 回退）。没有可装载的东西，建出来就算已装载。
-  PrefsCore.memory() : this._preloaded(_MemoryPrefsBacking());
-
-  PrefsCore._preloaded(PrefsBacking backing)
-    : _backing = backing,
-      versionKey = null {
     _loaded = true;
   }
 
@@ -284,7 +253,7 @@ final class PrefsCore {
       <String, List<PrefWriteTicket>>{};
   bool _loaded = false;
 
-  /// 整表至少读过一次（或本来就是固定快照 / 内存实例）。
+  /// 整表至少读过一次（或本来就是固定快照）。
   bool get isLoaded => _loaded;
 
   void _requireLoaded() {

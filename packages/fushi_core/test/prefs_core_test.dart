@@ -305,13 +305,12 @@ void main() {
       expect(() => cold.keysWithPrefix('font').toList(), throwsStateError);
     });
 
-    test('装载后照常读；内存实例与固定快照天生已装载', () async {
+    test('装载后照常读；固定快照天生已装载', () async {
       final PrefsCore cold = PrefsCore(
         _Backing()..rows['font_size'] = _enc(18),
       );
       await cold.load();
       expect(cold.get(_size), 18);
-      expect(PrefsCore.memory().get(_size), 16);
       expect(PrefsCore.fixed(const <String, String>{}).get(_size), 16);
     });
   });

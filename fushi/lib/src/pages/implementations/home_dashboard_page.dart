@@ -6,8 +6,7 @@ import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -328,7 +327,7 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
   bool _selfRequested = false;
 
   /// `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
-  StreamSubscription<Set<TableUpdate>>? _profileChanges;
+  StreamSubscription<void>? _profileChanges;
 
   /// 名字读取的代次：写入通知可能连发，只认最后一次发起的读取结果。
   int _loadGeneration = 0;
@@ -338,15 +337,10 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
     super.initState();
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
+        .watchPrefRowsOrTablesChanged(
+          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
         )
-        .listen((Set<TableUpdate> _) => unawaited(_loadProfileName()));
+        .listen((void _) => unawaited(_loadProfileName()));
     unawaited(_loadProfileName());
   }
 
@@ -1036,7 +1030,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
   /// 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
   /// 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
-  StreamSubscription<Set<TableUpdate>>? _profileChangeSub;
+  StreamSubscription<void>? _profileChangeSub;
   Timer? _profileCheckDebounce;
 
   /// 最近一次发起的整批载入所针对的 Profile（[_loadDashboardDataUnsafe] 开头解析）；
@@ -1136,15 +1130,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         .listen((_) => _scheduleReload());
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChangeSub = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
+        .watchPrefRowsOrTablesChanged(
+          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
         )
-        .listen((Set<TableUpdate> _) => _scheduleActiveProfileCheck());
+        .listen((void _) => _scheduleActiveProfileCheck());
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道

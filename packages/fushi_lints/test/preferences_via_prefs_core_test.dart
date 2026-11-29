@@ -67,10 +67,77 @@ void f(String k) {
 ''';
         await t.assertDiagnostics(src, <ExpectedDiagnostic>[
           t.lintAt(src, "'SELECT value FROM preferences WHERE key = ?'"),
-          t.lintAt(src, "'REPLACE INTO \"preferences\" (key) VALUES ("),
+          t.lintAt(src, "'REPLACE INTO \"preferences\" (key) VALUES (\$k)'"),
           t.lintAt(src, "'UPDATE OR IGNORE preferences SET value = 1'"),
         ]);
       },
+      'sql_schemaQualified_reported': (PreferencesViaPrefsCoreTest t) async {
+        // 复审变异实测漏网的写法：表名前带 schema 限定（裸 / 双引号 / 反引号 / 方括号），
+        // 以及运行期的别名（`$alias.preferences`，backup_merge_engine 的现成写法）。
+        const String src = '''
+void f(String alias) {
+  'DELETE FROM main.preferences';
+  'UPDATE "main"."preferences" SET value = 1';
+  'SELECT * FROM `main` . `preferences`';
+  'INSERT INTO [main].[preferences] (key) VALUES (1)';
+  'SELECT key FROM \$alias.preferences AS s';
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "'DELETE FROM main.preferences'"),
+          t.lintAt(src, "'UPDATE \"main\".\"preferences\" SET value = 1'"),
+          t.lintAt(src, "'SELECT * FROM `main` . `preferences`'"),
+          t.lintAt(src, "'INSERT INTO [main].[preferences] (key) VALUES (1)'"),
+          t.lintAt(src, "'SELECT key FROM \$alias.preferences AS s'"),
+        ]);
+      },
+      'sql_evaluatedAsWholeString_reported':
+          (PreferencesViaPrefsCoreTest t) async {
+            // 复审变异实测漏网的写法：相邻字面量、const 插值；同类的字符串 `+`、
+            // static const 字段、本文件 final 变量的初始化式一并按求值后的整串认。
+            // 每个最外层表达式只算一处。
+            const String src = '''
+const String _t = 'preferences';
+const String _del = 'DELETE FROM ';
+
+class K {
+  static const String table = 'preferences';
+}
+
+void f() {
+  'DELETE FROM ' 'preferences';
+  'DELETE FROM \$_t';
+  _del + _t;
+  'SELECT value FROM \${K.table} WHERE key = 1';
+  final String local = 'prefer' 'ences';
+  'DELETE FROM main.\$local';
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, "'DELETE FROM ' 'preferences'"),
+              t.lintAt(src, "'DELETE FROM \$_t'"),
+              t.lintAt(src, '_del + _t'),
+              t.lintAt(src, "'SELECT value FROM \${K.table} WHERE key = 1'"),
+              t.lintAt(src, "'DELETE FROM main.\$local'"),
+            ]);
+          },
+      'sql_runtimeTableName_andOtherShapes_clean':
+          (PreferencesViaPrefsCoreTest t) async {
+            // 表名本身运行期才知道的不管（规则文档写明）；同名的 Dart 变量插值、
+            // 带前缀的别的表名都不是这张表。
+            await t.assertNoDiagnostics('''
+class P {
+  bool einkMode = false;
+}
+
+void f(String table, P preferences) {
+  'DELETE FROM \$table';
+  'mode=\${preferences.einkMode}';
+  'SELECT * FROM main.preferences_backup';
+  'DELETE FROM ' 'preferences_old';
+}
+''');
+          },
       'sqlWords_inComments_andOtherTables_clean':
           (PreferencesViaPrefsCoreTest t) async {
             await t.assertNoDiagnostics('''
