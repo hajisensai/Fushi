@@ -54,9 +54,10 @@ void main() {
         'lib/src/sync/fushi_server_controller.dart',
       ).readAsStringSync();
       expect(
-        src.contains('libraryService:'),
+        src.contains('library: services.libraryFactory.map('),
         isTrue,
-        reason: 'controller 必须把库服务注入 server，否则 host 端点恒 404',
+        reason:
+            'controller 必须把库服务的模块表填进 FushiHostAssembly.library，否则 host 端点恒 404',
       );
     });
 
