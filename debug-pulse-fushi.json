@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-11-29T00:41:20Z",
+ "generatedAt": "2026-11-29T01:42:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0e2335455be6b2ccb6deae2b2f4c4b070bc46e9c",
-  "seq": 33260
+  "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
+  "seq": 33327
  },
  "builds": [
   {
@@ -616,7 +616,56 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
+  "headSeq": 33327,
+  "prs": [],
+  "direct": [
+   {
+    "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
+    "subject": "Merge remote-tracking branch 'origin/arch/op-task-identity' into integration/arch-merge-4"
+   },
+   {
+    "sha": "5d52590ecdb2d9239ea2ce25874215f9b28ca640",
+    "subject": "Merge remote-tracking branch 'origin/arch/fushidicts-host-test-lib' into integration/arch-merge-4"
+   },
+   {
+    "sha": "f7dc2f16668644648038e732e5efcb7af2c3f4b0",
+    "subject": "fix(merge): admin_tasks_test 不再传已删掉的 p2pAvailable（#4648 与 develop 的交叉红）"
+   },
+   {
+    "sha": "0120ed38aa95de6c828c10689d6277c91149706f",
+    "subject": "Merge remote-tracking branch 'origin/tool/dist-prepare-stall' into integration/arch-merge-4"
+   },
+   {
+    "sha": "3da7738c17597bf3d2909c640e7a95ddf5315f53",
+    "subject": "Merge remote-tracking branch 'origin/arch/ai-stop-during-prepare' into integration/arch-merge-4"
+   },
+   {
+    "sha": "6dee0328bea58d68a5346a6dfd508fff5b693587",
+    "subject": "Merge remote-tracking branch 'origin/arch/native-no-fallback' into integration/arch-merge-4"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290842"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+   }
+  }
+ },
  "prs": {
   "3457": {
    "number": 3457,
