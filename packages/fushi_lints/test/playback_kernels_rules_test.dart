@@ -257,6 +257,65 @@ class Page {
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
+    // 自拟变体（复审没列）：经值返回方法、字段快照、await 前造好的闭包读当前一程。
+    'afterAwait_valueMethod_fieldSnapshot_closureCall_reported':
+        (_SessionTest t) async {
+          const String src = '''
+import '../../media/video/session/video_episode_session.dart';
+
+class Page {
+  final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  VideoEpisodeSession? _snapshot;
+  VideoEpisodeState _stateOf() => slot.current.state;
+  void remember() {
+    _snapshot = slot.current;
+  }
+  Future<void> load(Future<void> f) async {
+    final void Function() write = () => _stateOf().path = 'closure';
+    await f;
+    _stateOf().path = 'method';
+    _snapshot?.state.path = 'field';
+    write();
+  }
+}
+''';
+          final String path = t.writePackageFile(_page, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lint(src.indexOf("_stateOf().path = 'method'"), 8),
+            t.lint(src.indexOf("_snapshot?.state.path = 'field'"), 9),
+            t.lint(src.indexOf('write();'), 7),
+          ]);
+        },
+    // 边界与不算派生值的：无返回值的副作用 helper、异步操作入口、别的库的字段经
+    // session.state 读、字段里存的是读当前一程的闭包（调用时才读）。
+    'voidHelper_asyncEntry_foreignField_closureField_clean':
+        (_SessionTest t) async {
+          final String path = t.writePackageFile(_page, '''
+import '../../media/video/session/video_episode_session.dart';
+
+class Guard {
+  Guard(this.current);
+  final VideoEpisodeSession Function() current;
+}
+class Page {
+  final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  late final Guard _guard = Guard(() => slot.current);
+  VideoEpisodeState get _episode => slot.current.state;
+  void _touch() => _episode.path = 'touch';
+  Future<String?> query() async => _episode.path;
+  Future<void> load(Future<void> f) async {
+    final VideoEpisodeSession session = slot.current;
+    _episode.path = 'before';
+    await f;
+    _touch();
+    await query();
+    session.state.path = session.state.path;
+    _guard.current;
+  }
+}
+''');
+          await t.assertNoDiagnosticsInFile(path);
+        },
     'otherCurrentGetter_clean': (_SessionTest t) async {
       final String path = t.writePackageFile(_page, '''
 import '../../media/video/session/video_episode_session.dart';
@@ -331,6 +390,108 @@ void f(SubController c) {
         t.writePackageFile(_videoLib, _videoSrc),
       );
     },
+    'closure_unmarkedWrapper_privateChain_tearOffGetter_reported':
+        (_PlayTest t) async {
+          // 评审变异：控制器实现文件里不计数的内部出声，经没标记的非私有方法暴露出去
+          // ——直接包一层、经私有 helper 链、经 getter 交出 tear-off。私有 helper 自己
+          // 不报（外面调不到）。
+          const String src = '''
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  @startsPlayback
+  Future<void> play() async {}
+  Future<void> seekAndResume() async { await play(); }
+  Future<void> reload() => _kick();
+  Future<void> _kick() => _kick2();
+  Future<void> _kick2() => play();
+  Future<void> Function() get resumer => play;
+  Future<void> _quiet() async { await play(); }
+  Future<void> pause() async {}
+}
+''';
+          final String path = t.writePackageFile(_videoLib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            _wholeLine(t, src, 'Future<void> seekAndResume'),
+            _wholeLine(t, src, 'Future<void> reload'),
+            _wholeLine(t, src, 'Future<void> Function() get resumer'),
+          ]);
+        },
+    'closure_markedOverridesUnmarkedInterface_reported': (_PlayTest t) async {
+      // 评审变异：带标记的实现覆写了没标记的接口方法，经接口类型调用就漏数。
+      const String src = '''
+import '../playback/starts_playback.dart';
+
+abstract interface class Port {
+  Future<void> start();
+}
+class VideoPlayerController implements Port {
+  @startsPlayback
+  Future<void> play() async {}
+  @override
+  @startsPlayback
+  Future<void> start() async {}
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      final int at = src.indexOf('  @override') + 2;
+      final int end = src.indexOf('Future<void> start() async {}') + 29;
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(at, end - at),
+      ]);
+    },
+    'closure_variants_topLevelChain_static_setter_constructor_reported':
+        (_PlayTest t) async {
+          // 自拟变体：经顶层私有函数链出声的方法、静态方法、setter、构造函数、
+          // 非私有顶层函数——标记挂不上或没挂，都是没人数的出声入口。
+          const String src = '''
+import '../playback/starts_playback.dart';
+
+Future<void> _boot(VideoPlayerController c) => _boot2(c);
+Future<void> _boot2(VideoPlayerController c) => c.play();
+Future<void> bootAll(VideoPlayerController c) => _boot(c);
+class VideoPlayerController {
+  VideoPlayerController.autoplay() { play(); }
+  @startsPlayback
+  Future<void> play() async {}
+  Future<void> warmUp() => _boot(this);
+  static Future<void> starter(VideoPlayerController c) => c.play();
+  set autoplay(bool v) { if (v) play(); }
+}
+''';
+          final String path = t.writePackageFile(_videoLib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            _wholeLine(t, src, 'Future<void> bootAll'),
+            _wholeLine(t, src, 'VideoPlayerController.autoplay()'),
+            _wholeLine(t, src, 'Future<void> warmUp'),
+            _wholeLine(t, src, 'static Future<void> starter'),
+            _wholeLine(t, src, 'set autoplay'),
+          ]);
+        },
+    'closure_markedOverride_ofMarked_and_privateOnly_clean':
+        (_PlayTest t) async {
+          // 自拟变体（反例）：覆写带标记的父类方法不必重复标；私有构造 / 私有 helper
+          // 不暴露；只调 pause 的公开方法不出声。
+          const String src = '''
+import '../playback/starts_playback.dart';
+
+abstract class Base {
+  @startsPlayback
+  Future<void> start();
+}
+class VideoPlayerController extends Base {
+  VideoPlayerController._() { _go(); }
+  @startsPlayback
+  Future<void> play() async {}
+  @override
+  Future<void> start() => _go();
+  Future<void> _go() => play();
+  Future<void> stop() => pause();
+  Future<void> pause() async {}
+}
+''';
+          await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+        },
     'sameNameOnOtherClass_clean': (_PlayTest t) async {
       final String path = t.writePackageFile(
         'lib/src/pages/implementations/reader_fushi/y.dart',
@@ -496,9 +657,10 @@ class Guess {
         t.lintAt(src, 'posMs >= _targetMs - _kToleranceMs'),
       ]);
     },
-    // 审查变异：有声书的写法——容差做成带常量默认值的参数的纯函数，以及从记下的
-    // 记录里取目标再减具名常量。
-    'oneSidedTolerance_paramMargin_and_recordTarget_reported':
+    // 审查变异：有声书的写法——从记下的记录里取目标再减具名常量（经局部别名）。容差
+    // 做成带常量默认值的参数、目标以形参传进的纯函数是跨函数边界（记下的目标在调用
+    // 方），不报；有声书已整段改为 SeekTracker，由行为测试守。
+    'oneSidedTolerance_recordTarget_reported_paramTargetBoundary_clean':
         (_SeekTest t) async {
           const String src = '''
 const int _kToleranceMs = 300;
@@ -521,10 +683,161 @@ class Guess {
             src,
           );
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, 'posMs >= targetMs - toleranceMs'),
             t.lintAt(src, 'rawMs < target.positionMs - _kToleranceMs'),
           ]);
         },
+    // 局部数据流：值经局部变量、条件表达式、dart:math max / min 流到判据处，与
+    // 直接写在一处由同一条判据认出（自拟变体，不在复审清单里）。
+    'dataFlow_localAliasDistance_and_branchLocals_reported':
+        (_SeekTest t) async {
+          const String src = '''
+class Guess {
+  int _target = 0;
+  bool landed(int pos) {
+    final int d = pos - _target;
+    return d.abs() < 300;
+  }
+  bool near(int pos, int t) {
+    final int a = pos - t;
+    final int b = t - pos;
+    return (pos > t ? a : b) < 300;
+  }
+}
+''';
+          final String path = t.writePackageFile(_seekFile, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'd.abs()'),
+            t.lintAt(src, 'pos > t ? a : b'),
+          ]);
+        },
+    'dataFlow_localAliasBound_and_gapAgainstMargin_reported':
+        (_SeekTest t) async {
+          const String src = '''
+const int _kTol = 300;
+class Guess {
+  int _targetMs = 0;
+  bool reached(int pos) {
+    final int lo = _targetMs - _kTol;
+    return pos >= lo;
+  }
+  bool close(int pos) => _targetMs - pos < 300;
+}
+''';
+          final String path = t.writePackageFile(_seekFile, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'pos >= lo'),
+            t.lintAt(src, '_targetMs - pos < 300'),
+          ]);
+        },
+    'dataFlow_clampedCountdown_ternaryAndMax_reported': (_SeekTest t) async {
+      const String src = '''
+import 'dart:math';
+
+class Guess {
+  int _grace = 3;
+  int _settle = 3;
+  void tick() {
+    _grace = _grace > 0 ? _grace - 1 : 0;
+    _settle = max(0, _settle - 1);
+  }
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_grace = _grace > 0 ? _grace - 1 : 0'),
+        t.lintAt(src, '_settle = max(0, _settle - 1)'),
+      ]);
+    },
+    // 时钟读数与记下的时间戳都经局部别名；时钟经本文件 getter 间接读。位置差与常量比
+    // 不是时间寿命（被减数没读时钟）。
+    'dataFlow_localTimestampLifetime_reported_positionDelta_clean':
+        (_SeekTest t) async {
+          const String src = '''
+class Guess {
+  int _startedAtMs = 0;
+  int _lastPosMs = 0;
+  int get _clockMs => DateTime.now().millisecondsSinceEpoch;
+  bool expired() {
+    final int nowMs = _clockMs;
+    final int t0 = _startedAtMs;
+    return nowMs - t0 > 1500;
+  }
+  bool jumped(int pos) {
+    final int delta = pos - _lastPosMs;
+    return delta > 5000;
+  }
+}
+''';
+          final String path = t.writePackageFile(_seekFile, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'nowMs - t0 > 1500'),
+          ]);
+        },
+    // 收紧的三处（数据流放大后暴露的同类误报）：和 0 / Duration.zero 比的符号判断、
+    // 只读属性（String.length、记下的对象上的实时 getter）、没有记下目标的「x ± 余量」
+    // 游标夹取。
+    'signCheck_syntheticGetter_and_marginCursor_clean': (_SeekTest t) async {
+      final String path = t.writePackageFile(_seekFile, '''
+const int _kChunk = 40;
+class Item { int startMs = 0; }
+class Live { int get positionMs => 0; }
+class Guess {
+  int _lastMs = 0;
+  int clampToItem(int pos, Item item) {
+    final int relative = pos - item.startMs;
+    return relative < 0 ? 0 : relative;
+  }
+  bool forward(int pos) {
+    final int delta = pos - _lastMs;
+    return delta <= 0;
+  }
+  bool shortExt(String name, int dot) => name.length - dot <= 8;
+  final Live _live = Live();
+  bool liveGap(int pos) => _live.positionMs - pos < 300;
+  int window(int end, int total, {int chunk = _kChunk}) {
+    int loadEnd = end + chunk;
+    if (loadEnd > total) loadEnd = total;
+    return loadEnd;
+  }
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // 链表游标 `n = n.next`：值来源经接收者回到自己，展开必须收敛（count_sites 在真实
+    // 代码上撞过栈溢出）。
+    'dataFlow_selfReferentialReceiver_terminates': (_SeekTest t) async {
+      final String path = t.writePackageFile(_seekFile, '''
+class Node { Node? next; int startMs = 0; }
+class Guess {
+  Node? _head;
+  bool near(int pos) {
+    Node? n = _head;
+    while (n != null && n.next != null) {
+      n = n.next;
+    }
+    final Node? last = n;
+    return last != null && last.startMs - pos < 0;
+  }
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    'dataFlow_localCursor_and_unrelatedStore_clean': (_SeekTest t) async {
+      final String path = t.writePackageFile(_seekFile, '''
+class Guess {
+  int _count = 0;
+  final List<int> items = <int>[];
+  bool f(int n, int index) {
+    int i = n;
+    i = i - 1;
+    _count = n - 1;
+    final int last = items.length - 1;
+    return index >= last;
+  }
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
     // 字节缓冲的下标边界不算容差。（Duration 差取绝对值——歌词播放器的「到了没有」
     // ——由 analyzer_testing 的 mock SDK 测不了：它的 Duration 没有 `-`；那一处由
     // tool/count_sites.dart 在真实代码上对账。）
@@ -595,4 +908,11 @@ bool same(int a, int b) => (a - b).abs() < 500;
       ]);
     },
   });
+}
+
+/// [src] 里从 [start] 开头、到那一行行尾（不含换行）的整个声明。
+ExpectedDiagnostic _wholeLine(FushiRuleTest t, String src, String start) {
+  final int at = src.indexOf(start);
+  final int end = src.indexOf('\n', at);
+  return t.lint(at, end - at);
 }

@@ -3475,6 +3475,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 可选挂载外挂字幕、设置初速、seek 到初始位置、订阅播放态、启动 125ms tick。
   ///
   /// 测试宿主无 libmpv，**不要在单测里调用**（会因 `new Player()` 抛）。
+  @startsPlayback
   Future<void> load({
     required String bookUid,
     File? videoFile,

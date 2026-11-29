@@ -4,7 +4,7 @@ import 'ledger.dart';
 /// `lib/src/rules/seek_landing_guess.dart`。
 ///
 /// 作用域是播放路径（视频控制器 / 页面 / 网页播放页、自适应画质、MV 背景、漫画有声、
-/// 有声书控制器）。
+/// 有声书）与共用进度条（`fushi_m3e_player.dart` 的 FushiWavySeekBar）。
 /// 豁免是 2026-11-29 迁入 lint 时盘点出的现存命中，每条写明它为什么不是「猜 seek
 /// 落地」（棘轮：只减不增）。
 abstract final class SeekLandingGuess {
@@ -49,6 +49,7 @@ abstract final class SeekLandingGuess {
       'fushi/lib/src/pages/implementations/video_fushi_page.dart',
       'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
       'fushi/lib/src/sync/interconnect_adaptive_quality.dart',
+      'fushi/lib/src/utils/components/fushi_m3e_player.dart',
     ],
     kinds: <String>{
       fieldCountdown,
@@ -69,12 +70,6 @@ abstract final class SeekLandingGuess {
         '进回退历史的「跳转」判定：一次挪动有多远（不判落地）',
       ),
       Allowance(
-        'fushi/lib/src/media/audiobook/audiobook_controller.dart',
-        toleranceWindow,
-        4,
-        'BUG-5630：有声书显式 seek 还没收编进 SeekTracker（迁移计划见该条），只许减',
-      ),
-      Allowance(
         'fushi/lib/src/media/audiobook/audiobook_jump_threshold.dart',
         intDistance,
         2,
@@ -93,24 +88,6 @@ abstract final class SeekLandingGuess {
         '歌词行离当前行几行（渲染远近样式）',
       ),
       Allowance(
-        'fushi/lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart',
-        elapsedLifetime,
-        1,
-        'BUG-5630：有声书显式 seek 还没收编进 SeekTracker（迁移计划见该条），只许减',
-      ),
-      Allowance(
-        'fushi/lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart',
-        intDistance,
-        1,
-        'BUG-5630：有声书显式 seek 还没收编进 SeekTracker（迁移计划见该条），只许减',
-      ),
-      Allowance(
-        'fushi/lib/src/media/audiobook/mining_audio_clip.dart',
-        toleranceWindow,
-        1,
-        '制卡音频片段的最短时长（不判落地）',
-      ),
-      Allowance(
         'fushi/lib/src/media/audiobook/remote/audiobookshelf_progress_sync.dart',
         elapsedLifetime,
         2,
@@ -121,18 +98,6 @@ abstract final class SeekLandingGuess {
         fieldCountdown,
         1,
         _refCount,
-      ),
-      Allowance(
-        'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart',
-        eventFabrication,
-        1,
-        '漫画有声的后端出口：just_audio 的 seek 在平台确认落地后才返回',
-      ),
-      Allowance(
-        'fushi/lib/src/media/video/media_server/media_server_route_failover.dart',
-        toleranceWindow,
-        1,
-        '断流时离片尾还有多远（是否值得换线路续播）',
       ),
       Allowance(
         'fushi/lib/src/media/video/native_seek_event_source.dart',
@@ -159,12 +124,6 @@ abstract final class SeekLandingGuess {
         '字幕工作台自动截帧的间隔',
       ),
       Allowance(
-        'fushi/lib/src/media/video/theme_song/video_theme_song_tracker.dart',
-        elapsedLifetime,
-        1,
-        '片头自动跳过的生效窗口（进片头多久内）',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/underlay_composition.dart',
         fieldCountdown,
         1,
@@ -185,8 +144,8 @@ abstract final class SeekLandingGuess {
       Allowance(
         'fushi/lib/src/media/video/video_graphic_subtitle_regions.dart',
         toleranceWindow,
-        3,
-        '图形字幕区间按播放位置取前后余量（时间轴查找）',
+        1,
+        '图形字幕区间按记下的最长句时长剪枝（时间轴查找，不判落地）',
       ),
       Allowance(
         'fushi/lib/src/media/video/video_graphic_subtitle_timing.part.dart',
@@ -213,12 +172,6 @@ abstract final class SeekLandingGuess {
         '资料库概览的「近期导入」天数',
       ),
       Allowance(
-        'fushi/lib/src/media/video/video_live_chat_panel.dart',
-        toleranceWindow,
-        1,
-        '直播弹幕回放的当前显示窗',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/video_live_chat_replay.dart',
         fieldCountdown,
         1,
@@ -237,10 +190,10 @@ abstract final class SeekLandingGuess {
         '图形字幕轨的时间轴匹配：mpv 报的 sub-start 对哪条 cue（不判落地）',
       ),
       Allowance(
-        'fushi/lib/src/media/video/video_player_controller.dart',
-        toleranceWindow,
+        'fushi/lib/src/media/video/video_player_shortcuts.dart',
+        intDistance,
         1,
-        '句尾暂停的重新武装门槛：位置退回落点之前多少才算离开（不判 seek 落地）',
+        '手柄按键与随后的点按是否同一次操作（时间重合窗，不判落地）',
       ),
       Allowance(
         'fushi/lib/src/media/video/video_slim_progress_bar.dart',
@@ -259,12 +212,6 @@ abstract final class SeekLandingGuess {
         fieldTickCounter,
         1,
         _refCount,
-      ),
-      Allowance(
-        'fushi/lib/src/media/video/video_subtitle_jump_panel.dart',
-        toleranceWindow,
-        1,
-        '跳句面板合并相邻句的间隔',
       ),
       Allowance(
         'fushi/lib/src/media/video/web_mine_return_state.dart',
@@ -315,6 +262,12 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_mv_backdrop.dart',
+        intDistance,
+        1,
+        'MV 背景视频与歌曲位置的漂移校正阈值（同步计划，不是 seek 在途记账）',
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/disc_menu.part.dart',
         fieldCountdown,
         1,
@@ -333,6 +286,12 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart',
+        elapsedLifetime,
+        1,
+        '图形字幕实时识别结果的发布节流',
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/video_fushi_page.dart',
         elapsedLifetime,
         1,
@@ -345,10 +304,16 @@ abstract final class SeekLandingGuess {
         '自适应画质的滞回拍数（缓冲健康 / 静默 / 换档后），不是 seek 寿命',
       ),
       Allowance(
-        'fushi/lib/src/sync/interconnect_adaptive_quality.dart',
-        toleranceWindow,
+        'fushi/lib/src/utils/components/fushi_m3e_player.dart',
+        elapsedLifetime,
         1,
-        '缓冲是否覆盖到某位置（缓存秒数换算），不是 seek 落地',
+        'BUG-5631：共用进度条松手后的目标显示还在按寿命猜（收进 FushiPlaybackClock 契约的方案见该条），只许减',
+      ),
+      Allowance(
+        'fushi/lib/src/utils/components/fushi_m3e_player.dart',
+        intDistance,
+        1,
+        'BUG-5631：共用进度条松手后的目标显示还在按位置差猜（收进 FushiPlaybackClock 契约的方案见该条），只许减',
       ),
     ],
   );

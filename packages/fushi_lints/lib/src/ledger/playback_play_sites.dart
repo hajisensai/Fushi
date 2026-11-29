@@ -18,6 +18,7 @@ abstract final class PlaybackPlaySites {
   static const String _mangaPort = 'MangaAudioPlayerPort';
 
   static const String videoPlay = '$_video.play';
+  static const String videoLoad = '$_video.load';
   static const String videoResume = '$_video.resumePlayback';
   static const String videoPlayOrPause = '$_video.playOrPause';
   static const String videoToggle = '$_video.togglePlayPause';
@@ -34,9 +35,13 @@ abstract final class PlaybackPlaySites {
       '$_audiobook.playCueAndContinue';
   static const String audiobookReplayCue = '$_audiobook.replayCurrentCue';
   static const String audiobookPlayRange = '$_audiobook.playRange';
+  static const String audiobookReplaceStreamSources =
+      '$_audiobook.replaceStreamSources';
   static const String musicPlay = '$_music.play';
   static const String musicPlayQueue = '$_music.playQueue';
   static const String musicToggle = '$_music.togglePlayPause';
+  static const String musicPlayNext = '$_music.playNext';
+  static const String musicAddToQueue = '$_music.addToQueue';
   static const String mangaPlay = '$_manga.play';
   static const String mangaToggle = '$_manga.togglePlayPause';
   static const String mangaPlayFromLine = '$_manga.playFromLine';
@@ -45,8 +50,14 @@ abstract final class PlaybackPlaySites {
   static const String mediaKitPlay = 'Player.play';
   static const String mediaKitPlayOrPause = 'Player.playOrPause';
 
+  /// 标记集合没闭合：控制器实现文件里（内部互调不计数）一个非私有方法直接或经
+  /// 私有 helper 让媒体出声却没标 `@startsPlayback`；或一个带标记的方法覆写的声明
+  /// 没标（经接口类型调用就漏数）。不吃豁免。
+  static const String unmarkedStarter = 'unmarkedStarter';
+
   static const Set<String> _all = <String>{
     videoPlay,
+    videoLoad,
     videoResume,
     videoPlayOrPause,
     videoToggle,
@@ -61,9 +72,12 @@ abstract final class PlaybackPlaySites {
     audiobookPlayCueAndContinue,
     audiobookReplayCue,
     audiobookPlayRange,
+    audiobookReplaceStreamSources,
     musicPlay,
     musicPlayQueue,
     musicToggle,
+    musicPlayNext,
+    musicAddToQueue,
     mangaPlay,
     mangaToggle,
     mangaPlayFromLine,
@@ -71,6 +85,7 @@ abstract final class PlaybackPlaySites {
     webPagePlay,
     mediaKitPlay,
     mediaKitPlayOrPause,
+    unmarkedStarter,
   };
 
   static const String _videoImpl =
@@ -93,6 +108,7 @@ abstract final class PlaybackPlaySites {
     uncounted: <String, List<String>>{
       // 控制器实现文件里的内部互调（togglePlayPause → play 之类）。
       videoPlay: <String>[_videoImpl],
+      videoLoad: <String>[_videoImpl],
       videoResume: <String>[_videoImpl],
       videoPlayOrPause: <String>[_videoImpl],
       videoToggle: <String>[_videoImpl],
@@ -109,9 +125,12 @@ abstract final class PlaybackPlaySites {
       audiobookPlayCueAndContinue: <String>[_audiobookImpl],
       audiobookReplayCue: <String>[_audiobookImpl],
       audiobookPlayRange: <String>[_audiobookImpl],
+      audiobookReplaceStreamSources: <String>[_audiobookImpl],
       musicPlay: <String>[_musicImpl],
       musicPlayQueue: <String>[_musicImpl],
       musicToggle: <String>[_musicImpl],
+      musicPlayNext: <String>[_musicImpl],
+      musicAddToQueue: <String>[_musicImpl],
       mangaPlay: <String>[_mangaImpl],
       mangaToggle: <String>[_mangaImpl],
       mangaPlayFromLine: <String>[_mangaImpl],
@@ -160,6 +179,12 @@ abstract final class PlaybackPlaySites {
         audiobookPlayCueAndContinue,
         1,
         '用户开始 TTS 朗读（autoplay）',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/tts/tts_read_along.dart',
+        audiobookReplaceStreamSources,
+        1,
+        'TTS 朗读中换声音：按换前的播放态续播（用户在设置里显式换声音）',
       ),
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_session.dart',
@@ -301,6 +326,18 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_listen_from_video.dart',
+        musicAddToQueue,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_listen_from_video.dart',
+        musicPlayNext,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_listen_from_video.dart',
         musicPlayQueue,
         1,
         _user,
@@ -372,6 +409,18 @@ abstract final class PlaybackPlaySites {
         _toggle,
       ),
       Allowance(
+        'fushi/lib/src/pages/implementations/music/music_track_actions.dart',
+        musicAddToQueue,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_track_actions.dart',
+        musicPlayNext,
+        1,
+        _user,
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/music/music_track_detail_page.dart',
         musicPlayQueue,
         2,
@@ -380,6 +429,18 @@ abstract final class PlaybackPlaySites {
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_track_list.dart',
         musicPlayQueue,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_track_selection.part.dart',
+        musicAddToQueue,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_track_selection.part.dart',
+        musicPlayNext,
         1,
         _user,
       ),
@@ -562,6 +623,12 @@ abstract final class PlaybackPlaySites {
         videoPlay,
         1,
         '跨设备接力：对端在播，按接力计划恢复播放',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi_page.dart',
+        videoLoad,
+        1,
+        '本集载入（打开 / 换集），autoPlay 由起播入口按用户打开意图给出',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi_page.dart',

@@ -1121,6 +1121,7 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 「下一首播放」：把 [items] 按顺序插到当前曲之后。已在队列里的同一首挪过来（不重复），
   /// 当前曲本身跳过。没有队列时直接从 [items] 开播；当前项由后端自管队列时无操作。
+  @startsPlayback
   Future<void> playNext(List<MusicPlayItem> items) async {
     if (items.isEmpty) return;
     if (_queue.isEmpty) {
@@ -1134,6 +1135,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 「加入播放队列」：把 [items] 追加到队尾。已在队列里的同一首挪到队尾（不重复），当前曲
   /// 本身跳过。没有队列时直接从 [items] 开播；当前项由后端自管队列时无操作。电台续播的
   /// 追加走 [appendToQueue]（不去重、队列播完时接着放）。
+  @startsPlayback
   Future<void> addToQueue(List<MusicPlayItem> items) async {
     if (items.isEmpty) return;
     if (_queue.isEmpty) {

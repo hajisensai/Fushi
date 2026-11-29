@@ -1,5 +1,6 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
@@ -10,11 +11,28 @@ import '../ratchet.dart';
 
 /// 「这一程起播属于谁」由起播入口开出、沿调用链传下去（架构重构 H2）。
 ///
+/// **不变式**：异步函数里第一个 `await` 之后，不读任何从「当前一程」派生的值；形参里
+/// 已有一程的函数不读当前一程；当前一程不直接当实参传下去。
+///
 /// 每个起播入口 `VideoEpisodeSlot.open(...)` 开一程，把拿到的 `VideoEpisodeSession`
-/// 当实参交给下层；下层只认手里那一程。「读当前一程」指读 `VideoEpisodeSlot.current`，
-/// 或读本库里任何一个（直接或经别的 getter 间接）读它的 getter——视频页的 `_episode`
-/// （本集状态）、`_episodeIdentity`、`_currentProgressKey` 之类。按解析出的元素认，
-/// 不看名字；getter 经 `RuleContext.allUnits` 在整个库（含各 part）里求闭包。
+/// 当实参交给下层；下层只认手里那一程。「从当前一程派生的值」（[currentReaders]，
+/// 经 `RuleContext.allUnits` 在整个库——含各 part——里按解析出的元素求不动点，不看
+/// 名字）指：
+/// - `VideoEpisodeSlot.current` 本身；
+/// - 本库里读它的 getter——视频页的 `_episode`（本集状态）、`_episodeIdentity`、
+///   `_currentProgressKey` 之类；
+/// - 本库里返回值读它的**同步**方法 / 函数（`VideoEpisodeState _stateOf() =>
+///   slot.current.state`；异步函数是操作入口，它自己体内的 await 前后另行检查）；
+/// - 本库里被赋过它的字段 / 顶层变量（`_snapshot = slot.current`，之后读 `_snapshot`
+///   与读 current 同样会读到换集后的那一程或换集前的残值）；
+/// - 在 `await` 之前造好、读了它的局部闭包，在 `await` 之后被调用（调用点按读算）。
+///
+/// **边界**（静态分析够不着、由行为测试守住的）：别的库的函数 / 注入的回调里读当前
+/// 一程（调用点看不到它的函数体）、只有副作用不返回值的 helper（`void _touch() =>
+/// _episode.path = ...` 被 await 之后调用——它读的是调用那一刻的当前一程，规则按
+/// 「调用不返回派生值」不报）、经集合元素 / 闭包字段转存。这些由
+/// `video_episode_session_test.dart` 等换集竞态行为测试驱动「await 期间换集」断言
+/// 旧一程的写不落到新一集上。
 ///
 /// - [EpisodeSessionThreading.currentAsArgument]：把 `VideoEpisodeSlot.current` 直接
 ///   当实参传下去（`session: _episodeSlot.current`）；
@@ -68,10 +86,10 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
-    final Set<Element> getters = currentReadingGetters(<CompilationUnit>[
+    final Set<Element> readers = currentReaders(<CompilationUnit>[
       for (final RuleContextUnit u in context.allUnits) u.unit,
     ]);
-    final _Collector collector = _Collector(getters);
+    final _Collector collector = _Collector(readers);
     unit.accept(collector);
     return collector.sites;
   }
@@ -97,22 +115,32 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
         _declaredInSessionLibrary(element);
   }
 
-  /// [units]（一个库的全部编译单元）里直接或间接读 `VideoEpisodeSlot.current` 的
-  /// getter（不动点：读了这样一个 getter 的 getter 也算）。
-  static Set<Element> currentReadingGetters(List<CompilationUnit> units) {
-    final Map<Element, FunctionBody> bodies = <Element, FunctionBody>{};
+  /// [units]（一个库的全部编译单元）里从 `VideoEpisodeSlot.current` 派生值的元素：
+  /// getter（体里读了）、方法 / 函数（返回值读了）、字段 / 顶层变量（被赋的值读了）。
+  /// 不动点：读了其中任何一个的也算。字段按变量元素登记（读写两端的合成访问器都
+  /// 归一到它，见 [readerKey]）。
+  static Set<Element> currentReaders(List<CompilationUnit> units) {
+    if (units.isEmpty) return <Element>{};
+    final _Declarations d = _Declarations(
+      units.first.declaredFragment?.element,
+    );
     for (final CompilationUnit unit in units) {
-      unit.accept(_GetterBodies(bodies));
+      unit.accept(d);
     }
     final Set<Element> reading = <Element>{};
+    // 值来源里的闭包不是派生值（它在被调用时才读，调用点另算，见 _closureCall）。
+    bool reads(AstNode node) {
+      final _ReadsCurrent probe = _ReadsCurrent(reading, intoClosures: false);
+      node.accept(probe);
+      return probe.found;
+    }
+
     bool changed = true;
     while (changed) {
       changed = false;
-      for (final MapEntry<Element, FunctionBody> e in bodies.entries) {
+      for (final MapEntry<Element, List<AstNode>> e in d.sources.entries) {
         if (reading.contains(e.key)) continue;
-        final _ReadsCurrent probe = _ReadsCurrent(reading);
-        e.value.accept(probe);
-        if (probe.found) {
+        if (e.value.any(reads)) {
           reading.add(e.key);
           changed = true;
         }
@@ -120,53 +148,171 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
     }
     return reading;
   }
+
+  /// [element] 在 [currentReaders] 里的键：字段 / 顶层变量的合成 getter / setter 归一
+  /// 到变量本身，其余取 base element。
+  static Element? readerKey(Element? element) {
+    final Element? base = element?.baseElement;
+    if (base is PropertyAccessorElement && base.isOriginVariable) {
+      return base.variable.baseElement;
+    }
+    return base;
+  }
 }
 
-/// 收集库里每个 getter（类 / 扩展 / mixin 成员与顶层）的函数体。
-class _GetterBodies extends RecursiveAstVisitor<void> {
-  _GetterBodies(this.bodies);
+/// 库里每个可能派生当前一程的声明的「值来源」：getter 的函数体、方法 / 函数的返回
+/// 表达式、字段 / 顶层变量的初始化与每次 `=` 赋值的右边。
+class _Declarations extends RecursiveAstVisitor<void> {
+  _Declarations(this.library);
 
-  final Map<Element, FunctionBody> bodies;
+  /// 被分析的库。字段快照只认本库声明的字段：别的库的字段（`VideoEpisodeState` 的
+  /// 各项本集状态）是那一程自己的状态，经 `session.state.x` 读正是该有的写法。
+  final LibraryElement? library;
+
+  final Map<Element, List<AstNode>> sources = <Element, List<AstNode>>{};
+
+  void _add(Element? element, AstNode source) {
+    final Element? key = EpisodeSessionThreadingRule.readerKey(element);
+    if (key == null) return;
+    (sources[key] ??= <AstNode>[]).add(source);
+  }
+
+  bool _ownVariable(Element? key) =>
+      (key is FieldElement || key is TopLevelVariableElement) &&
+      library != null &&
+      identical(key!.library?.baseElement, library!.baseElement);
+
+  void _function(Element? element, bool isGetter, FunctionBody body) {
+    // 异步函数是一次操作的入口（它在自己入口处捕获一程，体内 await 前后另行检查），
+    // 返回值不是「调用那一刻的当前一程」的快照；无返回值的只有副作用（边界）。
+    if (body.isAsynchronous || (!isGetter && !_returnsValue(element))) return;
+    if (isGetter) {
+      _add(element, body);
+    } else if (body is ExpressionFunctionBody) {
+      _add(element, body.expression);
+    } else if (body is BlockFunctionBody) {
+      final List<Expression> returns = <Expression>[];
+      body.block.accept(_Returns(returns));
+      for (final Expression r in returns) {
+        _add(element, r);
+      }
+    }
+  }
 
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    if (node.isGetter && element != null) bodies[element] = node.body;
+    if (!node.isSetter) {
+      _function(node.declaredFragment?.element, node.isGetter, node.body);
+    }
     super.visitMethodDeclaration(node);
   }
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    if (node.isGetter && element != null) {
-      bodies[element] = node.functionExpression.body;
+    // 局部函数声明不进库级不动点（它的元素只在本函数里可见，调用点照常按读算）。
+    if (node.parent is! FunctionDeclarationStatement && !node.isSetter) {
+      _function(
+        node.declaredFragment?.element,
+        node.isGetter,
+        node.functionExpression.body,
+      );
     }
     super.visitFunctionDeclaration(node);
   }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final Element? element = node.declaredFragment?.element;
+    final Expression? init = node.initializer;
+    if (init != null && _ownVariable(element)) {
+      _add(element, init);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Element? written = node.writeElement;
+    final Element? key = EpisodeSessionThreadingRule.readerKey(written);
+    if (node.operator.type == TokenType.EQ && _ownVariable(key)) {
+      _add(key, node.rightHandSide);
+    }
+    super.visitAssignmentExpression(node);
+  }
 }
 
-Element? _normalized(Element? element) => element?.baseElement;
+/// [element] 返回一个值（不是 `void` / `Future<void>` / `FutureOr<void>`）。
+bool _returnsValue(Element? element) {
+  if (element is! ExecutableElement) return false;
+  DartType type = element.returnType;
+  if (type is InterfaceType &&
+      (type.isDartAsyncFuture || type.isDartAsyncFutureOr) &&
+      type.typeArguments.length == 1) {
+    type = type.typeArguments.single;
+  }
+  return type is! VoidType;
+}
+
+/// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
+class _Returns extends RecursiveAstVisitor<void> {
+  _Returns(this.out);
+
+  final List<Expression> out;
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    final Expression? e = node.expression;
+    if (e != null) out.add(e);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+}
 
 class _ReadsCurrent extends RecursiveAstVisitor<void> {
-  _ReadsCurrent(this.getters);
+  _ReadsCurrent(this.readers, {this.intoClosures = true});
 
-  final Set<Element> getters;
+  final Set<Element> readers;
+
+  /// 为 false 时不进嵌套闭包（求值来源时用：闭包不是派生值）。
+  final bool intoClosures;
   bool found = false;
 
   @override
+  void visitFunctionExpression(FunctionExpression node) {
+    if (intoClosures) super.visitFunctionExpression(node);
+  }
+
+  @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    final Element? element = _normalized(node.element);
+    if (_isPlainWrite(node)) return;
+    final Element? element = node.element?.baseElement;
     if (EpisodeSessionThreadingRule.isSlotCurrent(element) ||
-        getters.contains(element)) {
+        readers.contains(EpisodeSessionThreadingRule.readerKey(element))) {
       found = true;
     }
   }
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.getters);
+/// [node] 是 `x = ...` 的左边（只写不读）。
+bool _isPlainWrite(SimpleIdentifier node) {
+  AstNode target = node;
+  final AstNode? parent = node.parent;
+  if (parent is PrefixedIdentifier && identical(parent.identifier, node)) {
+    target = parent;
+  } else if (parent is PropertyAccess && identical(parent.propertyName, node)) {
+    target = parent;
+  }
+  final AstNode? assignment = target.parent;
+  return assignment is AssignmentExpression &&
+      identical(assignment.leftHandSide, target) &&
+      assignment.operator.type == TokenType.EQ;
+}
 
-  final Set<Element> getters;
+class _Collector extends RecursiveAstVisitor<void> {
+  _Collector(this.readers);
+
+  final Set<Element> readers;
   final List<RuleSite> sites = <RuleSite>[];
 
   @override
@@ -174,10 +320,61 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    if (node.inDeclarationContext()) return;
-    final Element? element = _normalized(node.element);
+    if (node.inDeclarationContext() || _isPlainWrite(node)) return;
+    final Element? element = node.element?.baseElement;
     final bool direct = EpisodeSessionThreadingRule.isSlotCurrent(element);
-    if (!direct && !getters.contains(element)) return;
+    if (direct ||
+        readers.contains(EpisodeSessionThreadingRule.readerKey(element))) {
+      _read(node, direct);
+      return;
+    }
+    _closureCall(node);
+  }
+
+  /// 局部闭包在 await 之前造好、读了当前一程，在 await 之后被调用：调用点按读算。
+  void _closureCall(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (element is! LocalVariableElement) return;
+    final AstNode? parent = node.parent;
+    final bool invoked =
+        (parent is MethodInvocation && identical(parent.methodName, node)) ||
+        (parent is FunctionExpressionInvocation &&
+            identical(parent.function, node));
+    if (!invoked) return;
+    final AstNode? owner = _enclosingNamedDeclaration(node);
+    if (owner == null) return;
+    final _LocalClosures closures = _LocalClosures(element);
+    owner.accept(closures);
+    final bool readsCurrent = closures.values.any((FunctionExpression f) {
+      final _ReadsCurrent probe = _ReadsCurrent(readers);
+      f.body.accept(probe);
+      return probe.found;
+    });
+    if (!readsCurrent || !_afterAwait(node, owner)) return;
+    if (_isSameEpisodeReload(owner)) return;
+    sites.add(
+      RuleSite(
+        parent!,
+        EpisodeSessionThreading.currentAfterAwait,
+        'the closure ${node.name} reads the current session and is invoked '
+        'after an await, when another episode may have started; capture the '
+        'session at entry and use session.state / session.identity.',
+        allowable: false,
+      ),
+    );
+  }
+
+  static bool _isSameEpisodeReload(AstNode owner) {
+    final String? name = switch (owner) {
+      MethodDeclaration() => owner.name.lexeme,
+      FunctionDeclaration() => owner.name.lexeme,
+      _ => null,
+    };
+    return name != null &&
+        EpisodeSessionThreading.sameEpisodeReloadFunctions.contains(name);
+  }
+
+  void _read(SimpleIdentifier node, bool direct) {
     // `slot.current` / `this._episode` 整个表达式，或裸的标识符。
     final AstNode read = switch (node.parent) {
       final PrefixedIdentifier p when identical(p.identifier, node) => p,
@@ -185,16 +382,20 @@ class _Collector extends RecursiveAstVisitor<void> {
       _ => node,
     };
     final AstNode? owner = _enclosingNamedDeclaration(read);
-    // 读当前一程的 getter 自己的定义体不算（它就是那层间接）。
-    if (owner is MethodDeclaration && owner.isGetter) {
-      if (getters.contains(_normalized(owner.declaredFragment?.element))) {
-        return;
-      }
-    }
-    if (owner is FunctionDeclaration && owner.isGetter) {
-      if (getters.contains(_normalized(owner.declaredFragment?.element))) {
-        return;
-      }
+    // 派生当前一程的同步 getter / 方法自己的定义体不算（它就是那层间接）；异步的
+    // 照常按 await 前后判。
+    final (Element? ownerElement, FunctionBody? ownerBody) = switch (owner) {
+      MethodDeclaration() => (owner.declaredFragment?.element, owner.body),
+      FunctionDeclaration() => (
+        owner.declaredFragment?.element,
+        owner.functionExpression.body,
+      ),
+      _ => (null, null),
+    };
+    if (ownerBody != null &&
+        !ownerBody.isAsynchronous &&
+        readers.contains(EpisodeSessionThreadingRule.readerKey(ownerElement))) {
+      return;
     }
     final String what = direct ? 'VideoEpisodeSlot.current' : node.name;
     if (direct && _isArgument(read)) {
@@ -222,15 +423,7 @@ class _Collector extends RecursiveAstVisitor<void> {
       return;
     }
     if (owner != null && _afterAwait(read, owner)) {
-      final String? name = switch (owner) {
-        MethodDeclaration() => owner.name.lexeme,
-        FunctionDeclaration() => owner.name.lexeme,
-        _ => null,
-      };
-      if (name != null &&
-          EpisodeSessionThreading.sameEpisodeReloadFunctions.contains(name)) {
-        return;
-      }
+      if (_isSameEpisodeReload(owner)) return;
       sites.add(
         RuleSite(
           read,
@@ -305,6 +498,39 @@ class _Collector extends RecursiveAstVisitor<void> {
       }
     }
     return false;
+  }
+}
+
+/// 本函数里赋给局部变量 [variable] 的闭包（初始化与 `=` 赋值）。
+class _LocalClosures extends RecursiveAstVisitor<void> {
+  _LocalClosures(this.variable);
+
+  final LocalVariableElement variable;
+  final List<FunctionExpression> values = <FunctionExpression>[];
+
+  void _add(Expression? e) {
+    Expression? x = e;
+    while (x is ParenthesizedExpression) {
+      x = x.expression;
+    }
+    if (x is FunctionExpression) values.add(x);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (identical(node.declaredFragment?.element, variable)) {
+      _add(node.initializer);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    if (identical(node.writeElement, variable) &&
+        node.operator.type == TokenType.EQ) {
+      _add(node.rightHandSide);
+    }
+    super.visitAssignmentExpression(node);
   }
 }
 
