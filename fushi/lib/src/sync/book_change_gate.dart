@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:fushi/src/sync/interconnect_sync_backend.dart'
-    show InterconnectSyncBackend;
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
