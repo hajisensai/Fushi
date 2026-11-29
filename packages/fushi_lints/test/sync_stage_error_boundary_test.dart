@@ -22,6 +22,18 @@ Future<void> work() async {}
 class Abort {
   Abort([Object? message]);
 }
+
+/// 锁闭包（形同 runExclusive / runExclusiveWithSyncStateApply）：不是迭代入口。
+Future<T> runExclusive<T>(Future<T> Function() body) => body();
+
+/// 形同 dart:async 的 FutureExtensions.onError（测试 SDK 里没有）。
+extension FutureOnError<T> on Future<T> {
+  Future<T> onError(Function handleError) => this;
+}
+
+void _swallow(Object e) {}
+
+external Stream<int> ticks();
 ''';
 
 /// 不在任何账本条目里的库路径（主文件路径有大量登记，过期诊断会混进来）。
@@ -176,7 +188,7 @@ extension Stages on SyncOrchestrator {
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
-    // 闭包里的 catch 是逐条目的；在闭包里走了边界算数，没走就红。
+    // 交给迭代入口的逐元素回调里的 catch 是逐条目的；走了边界算数，没走就红。
     'closureCatch_isPerItem': (SyncStageErrorBoundaryTest t) async {
       const String src =
           '''
@@ -206,6 +218,169 @@ extension Stages on SyncOrchestrator {
           src,
           'catch (e) {\n        report.noteError(item, e);\n      }',
         ),
+      ]);
+    },
+    // 复审变异实测的漏网写法 1：锁闭包只是把方法体换个地方写，里面整段 catch 再调
+    // 边界也是方法级 catch（判据不按 catch 所在的语法层级）。
+    'lockClosureCatch_viaBoundary_isMethodLevel':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThing() async {
+    await runExclusive(() async {
+      try {
+        await work();
+      } catch (e) {
+        _noteDimensionError(report, 'thing', e);
+      }
+    });
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "catch (e) {\n        _noteDimensionError(report, 'thing', e);\n      }",
+            ),
+          ]);
+        },
+    // 局部函数同样不改变层级。
+    'localFunctionCatch_isMethodLevel': (SyncStageErrorBoundaryTest t) async {
+      const String src =
+          '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThing() async {
+    Future<void> step() async {
+      try {
+        await work();
+      } catch (e) {
+        _noteDimensionError(report, 'thing', e);
+      }
+    }
+
+    await step();
+  }
+}
+''';
+      final String path = t.writePackageFile(_lib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(
+          src,
+          "catch (e) {\n        _noteDimensionError(report, 'thing', e);\n      }",
+        ),
+      ]);
+    },
+    // 循环里的锁闭包：catch 仍在逐条目里，走了边界就不拦。
+    'lockClosureInsideLoop_viaBoundary_clean':
+        (SyncStageErrorBoundaryTest t) async {
+          final String path = t.writePackageFile(_lib, '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThings(List<String> items) async {
+    for (final String item in items) {
+      await runExclusive(() async {
+        try {
+          await work();
+        } catch (e) {
+          _noteDimensionError(report, item, e);
+        }
+      });
+    }
+  }
+}
+''');
+          await t.assertNoDiagnosticsInFile(path);
+        },
+    // 复审变异实测的漏网写法 2：Future.catchError 整段吞错，不是 catch 子句也一样是
+    // catch 位点。
+    'futureCatchError_methodLevel_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThing() async {
+    await work().catchError((Object e) {
+      report.noteError('thing', e);
+    });
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "(Object e) {\n      report.noteError('thing', e);\n    }",
+            ),
+          ]);
+        },
+    // onError 扩展 / then(onError:) / 拆下来的函数，方法级一律报（走了边界也一样）。
+    'futureOnErrorThenOnErrorTearOff_methodLevel_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> a() async {
+    await work().onError((Object e) => _noteDimensionError(report, 'a', e));
+  }
+
+  Future<void> b() async {
+    await work().then((_) {}, onError: (Object e) => report.noteError('b', e));
+  }
+
+  Future<void> c() async {
+    await work().catchError(_swallow);
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, "(Object e) => _noteDimensionError(report, 'a', e)"),
+            t.lintAt(src, "(Object e) => report.noteError('b', e)"),
+            t.lintAt(src, '_swallow', occurrence: 1),
+          ]);
+        },
+    'streamErrorCallbacks_methodLevel_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  void watch() {
+    ticks().handleError((Object e) => report.noteError('h', e));
+    ticks().listen((int _) {}, onError: (Object e) => report.noteError('l', e));
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, "(Object e) => report.noteError('h', e)"),
+            t.lintAt(src, "(Object e) => report.noteError('l', e)"),
+          ]);
+        },
+    // 逐条目里的错误回调：走边界或以抛结尾不拦，否则按 swallowed 报。
+    'perItemCatchError_judgedLikeCatch': (SyncStageErrorBoundaryTest t) async {
+      const String src =
+          '''
+$_prelude
+extension Stages on SyncOrchestrator {
+  Future<void> syncThings(List<String> items) async {
+    for (final String item in items) {
+      await work().catchError((Object e) => _noteDimensionError(report, item, e));
+      await work().catchError((Object e) => throw Abort(e));
+      await work().catchError((Object e) => report.noteError(item, e));
+    }
+  }
+}
+''';
+      final String path = t.writePackageFile(_lib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '(Object e) => report.noteError(item, e)'),
       ]);
     },
     // 同名的实例方法不是统一边界：按解析出的元素认，不按名字。
