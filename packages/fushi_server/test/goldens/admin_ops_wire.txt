@@ -1,0 +1,531 @@
+# server.anki.landing POST /api/admin/anki/landing risk=write long=false confirm=false undo=true params=enabled:boolean!
+> server.anki.landing [user+gates] {"enabled":true}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+> server.anki.landing [model unknown] {"enabled":true,"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.anki.landing [model stringly] {"enabled":"true"}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+# server.anki.status GET /api/admin/anki risk=read long=false confirm=false undo=false params=
+> server.anki.status [user+gates] {}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+> server.anki.status [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.anki.status [model stringly] {}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+# server.anki.sync POST /api/admin/anki/sync risk=irreversible long=false confirm=false undo=false params=confirm:boolean?gate
+> server.anki.sync [user+gates] {}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+> server.anki.sync [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.anki.sync [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.anki.sync [model stringly] {}
+< CtlFailure 400 bad_request the interconnect host is not running
+
+# server.download.add POST /api/admin/downloads risk=write long=true confirm=false undo=true params=magnet:string!,title:string!,mediaKind:string,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string
+> server.download.add [user+gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":1,"metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add [model unknown] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.add [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":"1","metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 bad_request downloads not available
+
+# server.download.add-with-trackers POST /api/admin/downloads risk=write long=true confirm=true undo=true params=magnet:string!,title:string!,mediaKind:string,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string,trustMagnetAddresses:boolean?gate
+> server.download.add-with-trackers [user+gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add-with-trackers [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":1,"metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add-with-trackers [model no gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add-with-trackers [model unknown] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.add-with-trackers [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":"1","metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 bad_request downloads not available
+
+# server.download.cancel POST /api/admin/downloads/:id/cancel risk=write long=false confirm=false undo=true params=id:string!@path
+> server.download.cancel [user+gates] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.cancel [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.cancel [model stringly] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+# server.download.delete DELETE /api/admin/downloads/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
+> server.download.delete [user+gates] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.delete [model no gates] {"id":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.download.delete [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.delete [model stringly] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+# server.download.list GET /api/admin/downloads risk=read long=false confirm=false undo=false params=
+> server.download.list [user+gates] {}
+< ok {"supported":false,"jobs":[]}
+
+> server.download.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.list [model stringly] {}
+< ok {"supported":false,"jobs":[]}
+
+# server.download.retry POST /api/admin/downloads/:id/retry risk=write long=false confirm=false undo=true params=id:string!@path
+> server.download.retry [user+gates] {"id":"x1"}
+< CtlFailure 404 not_found unknown download job x1
+
+> server.download.retry [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.retry [model stringly] {"id":"x1"}
+< CtlFailure 404 not_found unknown download job x1
+
+# server.download.subtitles GET /api/admin/downloads/:id/subtitles risk=read long=false confirm=false undo=false params=id:string!@path
+> server.download.subtitles [user+gates] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.subtitles [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.subtitles [model stringly] {"id":"x1"}
+< CtlFailure 400 bad_request downloads not available
+
+# server.job.delete DELETE /api/admin/jobs/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
+> server.job.delete [user+gates] {"id":"x1"}
+< ok {"ok":true}
+
+> server.job.delete [model no gates] {"id":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.job.delete [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.job.delete [model stringly] {"id":"x1"}
+< ok {"ok":true}
+
+# server.job.list GET /api/admin/jobs risk=read long=false confirm=false undo=false params=
+> server.job.list [user+gates] {}
+< ok {"jobs":[]}
+
+> server.job.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.job.list [model stringly] {}
+< ok {"jobs":[]}
+
+# server.library.add POST /api/admin/libraries risk=write long=false confirm=false undo=true params=path:string!,kind:string,id:string
+> server.library.add [user+gates] {"path":"<TMP>//oplib"}
+< ok {"libraries":[{"id":"<LIBID>","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
+  undo payload={"id":"<LIBID>"} before=null after=<TMP>/oplib
+  revert done null
+
+> server.library.add [user+gates all] {"path":"<TMP>//oplib","kind":"video","id":"x1"}
+< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
+  undo payload={"id":"x1"} before=null after=<TMP>/oplib
+  revert done null
+
+> server.library.add [model unknown] {"path":"<TMP>//oplib","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.add [model stringly] {"path":"<TMP>//oplib","kind":"video","id":"x1"}
+< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
+  undo payload={"id":"x1"} before=null after=<TMP>/oplib
+  revert done null
+
+# server.library.list GET /api/admin/libraries risk=read long=false confirm=false undo=false params=
+> server.library.list [user+gates] {}
+< ok {"libraries":[]}
+
+> server.library.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.list [model stringly] {}
+< ok {"libraries":[]}
+
+# server.library.remove DELETE /api/admin/libraries/:id risk=write long=false confirm=false undo=true params=id:string!@path
+> server.library.remove [user+gates] {"id":"x1"}
+< CtlFailure 404 not_found unknown library x1
+
+> server.library.remove [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.remove [model stringly] {"id":"x1"}
+< CtlFailure 404 not_found unknown library x1
+
+# server.model.list GET /api/admin/models risk=read long=false confirm=false undo=false params=
+> server.model.list [user+gates] {}
+< ok {"asr":[{"tag":"ja","name":"日本語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"en","name":"English","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"zh","name":"中文（普通话）","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"yue","name":"粵語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ko","name":"한국어","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ru","name":"Русский","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"vi","name":"Tiếng Việt","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"th","name":"ไทย","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"de","name":"Deutsch","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"es","name":"Español","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"fr","name":"Français","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"it","name":"Italiano","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"nl","name":"Nederlands","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"pt","name":"Português","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"tr","name":"Türkçe","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"id","name":"Bahasa Indonesia","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ar","name":"العربية","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ja@mixedAudio","name":"日本語 · video","profile":"mixedAudio","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false}],"ocr":null,"ocrModels":[]}
+
+> server.model.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.model.list [model stringly] {}
+< ok {"asr":[{"tag":"ja","name":"日本語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"en","name":"English","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"zh","name":"中文（普通话）","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"yue","name":"粵語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ko","name":"한국어","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ru","name":"Русский","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"vi","name":"Tiếng Việt","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"th","name":"ไทย","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"de","name":"Deutsch","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"es","name":"Español","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"fr","name":"Français","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"it","name":"Italiano","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"nl","name":"Nederlands","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"pt","name":"Português","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"tr","name":"Türkçe","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"id","name":"Bahasa Indonesia","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ar","name":"العربية","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ja@mixedAudio","name":"日本語 · video","profile":"mixedAudio","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false}],"ocr":null,"ocrModels":[]}
+
+# server.model.pull POST /api/admin/models/pull risk=irreversible long=true confirm=false undo=false params=model:string!,confirm:boolean?gate
+> server.model.pull [user+gates] {"model":"x1"}
+< ok {"started":true,"pulling":true,"taskId":"<taskId>"}
+
+> server.model.pull [model no gates] {"model":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.model.pull [model unknown] {"model":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.model.pull [model stringly] {"model":"x1"}
+< ok {"started":true,"pulling":true,"taskId":"<taskId>"}
+
+# server.scan POST /api/admin/scan risk=irreversible long=true confirm=false undo=false params=prune:boolean,confirm:boolean?gate
+> server.scan [user+gates] {}
+< ok {"started":true,"scanning":true,"taskId":"<taskId>"}
+
+> server.scan [user+gates all] {"prune":true}
+< ok {"started":true,"scanning":true,"taskId":"<taskId>"}
+
+> server.scan [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.scan [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.scan [model stringly] {"prune":"true"}
+< ok {"started":true,"scanning":true,"taskId":"<taskId>"}
+
+# server.scrape.ai-identify POST /api/admin/scrape/ai-identify risk=irreversible long=true confirm=false undo=false params=id:string!,confirm:boolean?gate
+> server.scrape.ai-identify [user+gates] {"id":"x1"}
+< CtlFailure 503 unavailable video scrape is not running
+
+> server.scrape.ai-identify [model no gates] {"id":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.scrape.ai-identify [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.scrape.ai-identify [model stringly] {"id":"x1"}
+< CtlFailure 503 unavailable video scrape is not running
+
+# server.scrape.pending GET /api/admin/scrape/pending risk=read long=false confirm=false undo=false params=
+> server.scrape.pending [user+gates] {}
+< CtlFailure 503 unavailable video scrape is not running
+
+> server.scrape.pending [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.scrape.pending [model stringly] {}
+< CtlFailure 503 unavailable video scrape is not running
+
+# server.scrape.sweep POST /api/admin/scrape/sweep risk=irreversible long=true confirm=false undo=false params=confirm:boolean?gate
+> server.scrape.sweep [user+gates] {}
+< CtlFailure 503 unavailable video scrape is not running
+
+> server.scrape.sweep [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.scrape.sweep [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.scrape.sweep [model stringly] {}
+< CtlFailure 503 unavailable video scrape is not running
+
+# server.settings.get GET /api/admin/settings risk=read long=false confirm=false undo=false params=
+> server.settings.get [user+gates] {}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"","metadataLocale":"zh-CN","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+> server.settings.get [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.settings.get [model stringly] {}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"","metadataLocale":"zh-CN","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+# server.settings.set PUT /api/admin/settings risk=write long=false confirm=false undo=true params=subtitleLanguage:string,metadataLocale:string,scanPrune:boolean,scanScrape:boolean,lookupChineseScriptVariants:boolean
+> server.settings.set [user+gates] {}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"","metadataLocale":"zh-CN","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+  undo payload={"old":{},"new":{}} before={} after={}
+  revert done null
+
+> server.settings.set [user+gates all] {"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":true}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"x1","metadataLocale":"x1","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":true,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+  undo payload={"old":{"subtitleLanguage":"","metadataLocale":"zh-CN","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":false},"new":{"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":true}} before={"subtitleLanguage":"","metadataLocale":"zh-CN","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":false} after={"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":true}
+  revert done null
+
+> server.settings.set [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.settings.set [model stringly] {"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":"true","scanScrape":"true","lookupChineseScriptVariants":"true"}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"x1","metadataLocale":"x1","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":true,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+  undo payload={"old":{"subtitleLanguage":"","metadataLocale":"zh-CN","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":false},"new":{"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":true}} before={"subtitleLanguage":"","metadataLocale":"zh-CN","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":false} after={"subtitleLanguage":"x1","metadataLocale":"x1","scanPrune":true,"scanScrape":true,"lookupChineseScriptVariants":true}
+  revert done null
+
+# server.srs.devices GET /api/admin/srs/devices risk=read long=false confirm=false undo=false params=
+> server.srs.devices [user+gates] {}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.devices [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.devices [model stringly] {}
+< CtlFailure 409 conflict srs_unavailable
+
+# server.srs.migration GET /api/admin/srs/migration risk=read long=false confirm=false undo=false params=
+> server.srs.migration [user+gates] {}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.migration [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.migration [model stringly] {}
+< CtlFailure 409 conflict srs_unavailable
+
+# server.srs.migration.cancel POST /api/admin/srs/migration/cancel risk=irreversible long=false confirm=false undo=false params=confirm:boolean?gate
+> server.srs.migration.cancel [user+gates] {}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.migration.cancel [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.srs.migration.cancel [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.migration.cancel [model stringly] {}
+< CtlFailure 409 conflict srs_unavailable
+
+# server.srs.migration.start POST /api/admin/srs/migration/start risk=irreversible long=false confirm=false undo=false params=confirm:boolean?gate
+> server.srs.migration.start [user+gates] {}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.migration.start [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.srs.migration.start [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.migration.start [model stringly] {}
+< CtlFailure 409 conflict srs_unavailable
+
+# server.srs.mining-deck.set PUT /api/admin/srs risk=write long=false confirm=false undo=true params=profile:string!,deck:string!
+> server.srs.mining-deck.set [user+gates] {"profile":"x1","deck":"x1"}
+< CtlFailure 404 not_found profile_not_served: x1
+
+> server.srs.mining-deck.set [model unknown] {"profile":"x1","deck":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.mining-deck.set [model stringly] {"profile":"x1","deck":"x1"}
+< CtlFailure 404 not_found profile_not_served: x1
+
+# server.srs.mining-target.set PUT /api/admin/srs risk=write long=false confirm=false undo=true params=miningTarget:string!
+> server.srs.mining-target.set [user+gates] {"miningTarget":"auto"}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+  undo payload={"old":"auto","new":"auto"} before=auto after=auto
+  revert done null
+
+> server.srs.mining-target.set [model unknown] {"miningTarget":"auto","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.mining-target.set [model stringly] {"miningTarget":"auto"}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+  undo payload={"old":"auto","new":"auto"} before=auto after=auto
+  revert done null
+
+# server.srs.profiles GET /api/admin/srs/profiles risk=read long=false confirm=false undo=false params=
+> server.srs.profiles [user+gates] {}
+< ok {"profiles":[]}
+
+> server.srs.profiles [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.profiles [model stringly] {}
+< ok {"profiles":[]}
+
+# server.srs.rollover-hour.set PUT /api/admin/srs risk=write long=false confirm=false undo=true params=rolloverHour:integer!
+> server.srs.rollover-hour.set [user+gates] {"rolloverHour":1}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":1,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+  undo payload={"old":4,"new":1} before=4 after=1
+  revert done null
+
+> server.srs.rollover-hour.set [model unknown] {"rolloverHour":1,"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.rollover-hour.set [model stringly] {"rolloverHour":"1"}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":1,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+  undo payload={"old":4,"new":1} before=4 after=1
+  revert done null
+
+# server.srs.rwkv-model.set PUT /api/admin/srs risk=write long=false confirm=false undo=true params=rwkvModel:string!
+> server.srs.rwkv-model.set [user+gates] {"rwkvModel":"small"}
+< CtlFailure 409 conflict review is not running
+
+> server.srs.rwkv-model.set [model unknown] {"rwkvModel":"small","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.rwkv-model.set [model stringly] {"rwkvModel":"small"}
+< CtlFailure 409 conflict review is not running
+
+# server.srs.status GET /api/admin/srs risk=read long=false confirm=false undo=false params=
+> server.srs.status [user+gates] {}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+
+> server.srs.status [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.status [model stringly] {}
+< ok {"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"listening":false,"lastError":null}}
+
+# server.srs.sync POST /api/admin/srs/sync risk=irreversible long=false confirm=false undo=false params=profile:string,confirm:boolean?gate
+> server.srs.sync [user+gates] {}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.sync [user+gates all] {"profile":"x1"}
+< CtlFailure 409 conflict srs_unavailable
+
+> server.srs.sync [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.srs.sync [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.srs.sync [model stringly] {"profile":"x1"}
+< CtlFailure 409 conflict srs_unavailable
+
+# server.status GET /api/admin/status risk=read long=false confirm=false undo=false params=
+> server.status [user+gates] {}
+< ok {"deviceName":"wire-test","deviceId":"<deviceId>","listen":"<listen>","tls":true,"fingerprint":null,"startedAt":"<startedAt>","uptimeSeconds":"<uptimeSeconds>","dataDir":"<TMP>/data","videos":0,"books":0,"peers":0,"libraries":0,"scanning":false,"lastScan":"videos +0 (skipped 0, pruned 0), books +0 (skipped 0), manga +0 (skipped 0), errors 0","lastScanNotes":[],"lastScanAt":"<lastScanAt>","scrape":null,"downloads":null,"subscriptions":null,"subscriptionCount":null,"ocr":null,"uploadUsedBytes":0,"uploadQuotaBytes":53687091200,"p2p":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null}}
+
+> server.status [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.status [model stringly] {}
+< ok {"deviceName":"wire-test","deviceId":"<deviceId>","listen":"<listen>","tls":true,"fingerprint":null,"startedAt":"<startedAt>","uptimeSeconds":"<uptimeSeconds>","dataDir":"<TMP>/data","videos":0,"books":0,"peers":0,"libraries":0,"scanning":false,"lastScan":"videos +0 (skipped 0, pruned 0), books +0 (skipped 0), manga +0 (skipped 0), errors 0","lastScanNotes":[],"lastScanAt":"<lastScanAt>","scrape":null,"downloads":null,"subscriptions":null,"subscriptionCount":null,"ocr":null,"uploadUsedBytes":0,"uploadQuotaBytes":53687091200,"p2p":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null}}
+
+# server.subscription.check POST /api/admin/subscriptions/check risk=irreversible long=false confirm=false undo=false params=confirm:boolean?gate
+> server.subscription.check [user+gates] {}
+< CtlFailure 400 bad_request subscriptions not available
+
+> server.subscription.check [model no gates] {}
+< CtlFailure 422 rejected confirmation_required
+
+> server.subscription.check [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.check [model stringly] {}
+< CtlFailure 400 bad_request subscriptions not available
+
+# server.subscription.check-one POST /api/admin/subscriptions/:id/check risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
+> server.subscription.check-one [user+gates] {"id":"x1"}
+< CtlFailure 400 bad_request subscriptions not available
+
+> server.subscription.check-one [model no gates] {"id":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.subscription.check-one [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.check-one [model stringly] {"id":"x1"}
+< CtlFailure 400 bad_request subscriptions not available
+
+# server.subscription.create POST /api/admin/subscriptions risk=write long=false confirm=false undo=true params=title:string!,searchQuery:string!,mediaKind:string!,resourceProvider:string!,mode:string,metadataProvider:string,externalId:string,year:integer,season:integer,startAfterEpisode:integer,subtitlePolicy:string
+> server.subscription.create [user+gates] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1"}
+< CtlFailure 400 bad_request subscriptions not available
+
+> server.subscription.create [user+gates all] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","mode":"oneShot","metadataProvider":"anidb","externalId":"x1","year":1,"season":1,"startAfterEpisode":1,"subtitlePolicy":"none"}
+< CtlFailure 400 bad_request subscriptions not available
+
+> server.subscription.create [model unknown] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.create [model stringly] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","mode":"oneShot","metadataProvider":"anidb","externalId":"x1","year":"1","season":"1","startAfterEpisode":"1","subtitlePolicy":"none"}
+< CtlFailure 400 bad_request subscriptions not available
+
+# server.subscription.delete DELETE /api/admin/subscriptions/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
+> server.subscription.delete [user+gates] {"id":"x1"}
+< CtlFailure 400 bad_request subscriptions not available
+
+> server.subscription.delete [model no gates] {"id":"x1"}
+< CtlFailure 422 rejected confirmation_required
+
+> server.subscription.delete [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.delete [model stringly] {"id":"x1"}
+< CtlFailure 400 bad_request subscriptions not available
+
+# server.subscription.enable POST /api/admin/subscriptions/:id/enable risk=write long=false confirm=false undo=true params=id:string!@path,enabled:boolean!
+> server.subscription.enable [user+gates] {"id":"x1","enabled":true}
+< CtlFailure 404 not_found unknown subscription x1
+
+> server.subscription.enable [model unknown] {"id":"x1","enabled":true,"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.enable [model stringly] {"id":"x1","enabled":"true"}
+< CtlFailure 404 not_found unknown subscription x1
+
+# server.subscription.list GET /api/admin/subscriptions risk=read long=false confirm=false undo=false params=
+> server.subscription.list [user+gates] {}
+< ok {"supported":false,"subscriptions":[]}
+
+> server.subscription.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.subscription.list [model stringly] {}
+< ok {"supported":false,"subscriptions":[]}
+
+# server.task.get GET /api/admin/tasks/:id risk=read long=false confirm=false undo=false params=id:string!@path
+> server.task.get [user+gates] {"id":"x1"}
+< CtlFailure 404 not_found task "x1" not found (the server restarted since it was started, or it finished long ago)
+
+> server.task.get [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.task.get [model stringly] {"id":"x1"}
+< CtlFailure 404 not_found task "x1" not found (the server restarted since it was started, or it finished long ago)
+
+> server.download.add [model tracked] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
+< CtlFailure 422 rejected magnet_has_addresses: the magnet carries tracker / web seed addresses; use server.download.add-with-trackers (the user confirms the link)
+
+> server.download.add [user tracked] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add-with-trackers [model tracked no gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
+< CtlFailure 422 rejected magnet_has_addresses: the magnet carries tracker / web seed addresses; use server.download.add-with-trackers (the user confirms the link)
+
+> server.download.add-with-trackers [model tracked gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.download.add-with-trackers [user tracked no gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
+< CtlFailure 400 bad_request downloads not available
+
+> server.srs.mining-deck.set [empty deck] {"profile":"x1","deck":""}
+< CtlFailure 404 not_found profile_not_served: x1
+
+> server.settings.set [empty subtitle language] {"subtitleLanguage":""}
+< ok {"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"","metadataLocale":"zh-CN","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+  undo payload={"old":{"subtitleLanguage":""},"new":{"subtitleLanguage":""}} before={"subtitleLanguage":""} after={"subtitleLanguage":""}
+  revert done null
+
+> server.scan taskStatus(nope)
+< CtlFailure 404 not_found task "nope" not found (the server restarted since it was started, or it finished long ago)
+
+> server.download.add taskStatus(nope)
+< CtlFailure 404 not_found download job nope no longer exists

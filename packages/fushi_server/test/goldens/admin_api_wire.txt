@@ -1,0 +1,499 @@
+> GET /api/admin/status
+< 200 content-type: application/json; charset=utf-8
+{"deviceName":"wire-test","deviceId":"<deviceId>","listen":"<listen>","tls":true,"fingerprint":null,"startedAt":"<startedAt>","uptimeSeconds":"<uptimeSeconds>","dataDir":"<TMP>/data","videos":0,"books":0,"peers":0,"libraries":0,"scanning":false,"lastScan":null,"lastScanNotes":[],"lastScanAt":null,"scrape":null,"downloads":null,"subscriptions":null,"subscriptionCount":null,"ocr":null,"uploadUsedBytes":0,"uploadQuotaBytes":53687091200,"p2p":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null}}
+
+> POST /api/admin/status
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/status"}
+
+> GET /api/admin/ai/sessions
+< 200 content-type: application/json; charset=utf-8
+{"sessions":[]}
+
+> GET /api/admin/ai/sessions/no%2Fsuch
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/pairing
+< 200 content-type: application/json; charset=utf-8
+{"leaderboardLink":{"enabled":true,"tls":true,"reachable":true},"lockout":{"lan":null,"p2p":null,"public":null},"pending":null,"pendingList":[],"peers":[]}
+
+> POST /api/admin/pairing/unlock
+< 204
+
+
+> POST /api/admin/pairing/unlock not json
+< 204
+
+
+> POST /api/admin/pairing/link
+< 409 content-type: application/json; charset=utf-8
+{"reason":"not_running"}
+
+> PUT /api/admin/pairing/peers/peer%20one/owner {"owner":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"peer peer one not found"}
+
+> PUT /api/admin/pairing/peers/peer1/owner {"owner":"yes"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/peer1/owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers/peer1/owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> DELETE /api/admin/pairing/peers/peer1
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> GET /api/admin/libraries
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[]}
+
+> POST /api/admin/libraries {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"path required"}
+
+> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"music"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"kind \"music\" is not supported by fushi_server yet (music libraries are deferred; see docs/agent/server-parity-gaps.md); supported: video / book / manga / audiobook"}
+
+> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v1","extra":1}
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[{"id":"v1","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
+
+> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v1"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"library id \"v1\" already exists"}
+
+> GET /api/admin/libraries
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[{"id":"v1","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
+
+> DELETE /api/admin/libraries/nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library nope"}
+
+> DELETE /api/admin/libraries/v1?purge=true
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[],"purge":{"considered":0,"missing":0,"deleted":0,"skipped":false}}
+
+> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"v 2"}
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[{"id":"v 2","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
+
+> DELETE /api/admin/libraries/v%202
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[]}
+
+> PUT /api/admin/libraries
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route PUT /api/admin/libraries"}
+
+> POST /api/admin/scan {"prune":"x"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"prune must be a boolean"}
+
+> GET /api/admin/tasks
+< 200 content-type: application/json; charset=utf-8
+{"tasks":[]}
+
+> GET /api/admin/tasks/nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"nope\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/jobs
+< 200 content-type: application/json; charset=utf-8
+{"jobs":[]}
+
+> DELETE /api/admin/jobs/j1
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> GET /api/admin/downloads
+< 200 content-type: application/json; charset=utf-8
+{"supported":false,"jobs":[]}
+
+> POST /api/admin/downloads {"magnet":"magnet:?xt=urn:btih:abc","title":"t"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/j%201/cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/j1/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/j1/subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/j1
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/subscriptions
+< 200 content-type: application/json; charset=utf-8
+{"supported":false,"subscriptions":[]}
+
+> POST /api/admin/subscriptions {"title":"t"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/s1/enable {"enabled":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/s1/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/s1
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> GET /api/admin/resource-indexers
+< 200 content-type: application/json; charset=utf-8
+{"btSites":[],"torznab":[],"providers":null,"applied":false}
+
+> PUT /api/admin/resource-indexers {}
+< 200 content-type: application/json; charset=utf-8
+{"btSites":[],"torznab":[],"providers":null,"applied":false}
+
+> PUT /api/admin/resource-indexers {"torznab":1}
+< 400 content-type: application/json; charset=utf-8
+{"error":"torznab must be an array"}
+
+> POST /api/admin/resource-indexers/bt-sites {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"url is required"}
+
+> POST /api/admin/resource-indexers/bt-sites/nope/reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/nope {"name":"n"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/models/pull {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"model required (asr language tag or \"ocr\")"}
+
+> POST /api/admin/models/pull {"model":"xx-nope"}
+< 200 content-type: application/json; charset=utf-8
+{"started":true,"pulling":true,"taskId":"<taskId>"}
+
+> GET /api/admin/settings
+< 200 content-type: application/json; charset=utf-8
+{"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"","metadataLocale":"zh-CN","language":"en","scanPrune":true,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+> PUT /api/admin/settings {"scanPrune":false,"subtitleLanguage":"en"}
+< 200 content-type: application/json; charset=utf-8
+{"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"en","metadataLocale":"zh-CN","language":"en","scanPrune":false,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+> PUT /api/admin/settings {"scanPrune":"no"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"scanPrune must be a boolean"}
+
+> PUT /api/admin/settings {"p2p":1}
+< 400 content-type: application/json; charset=utf-8
+{"error":"p2p must be a boolean"}
+
+> PUT /api/admin/settings {"ai":3}
+< 400 content-type: application/json; charset=utf-8
+{"error":"ai must be an object"}
+
+> PUT /api/admin/settings
+< 200 content-type: application/json; charset=utf-8
+{"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"en","metadataLocale":"zh-CN","language":"en","scanPrune":false,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+> GET /api/admin/settings
+< 200 content-type: application/json; charset=utf-8
+{"deviceName":"wire-test","port":38765,"bind":"0.0.0.0","tls":true,"lanRequiresPin":true,"subtitleLanguage":"en","metadataLocale":"zh-CN","language":"en","scanPrune":false,"scanScrape":true,"profileTransfer":false,"remoteUpdate":false,"leaderboardLink":true,"lookupChineseScriptVariants":false,"tmdbApiKeySet":false,"subtitleProviders":{"opensubtitles":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"builtinKey":false,"username":"","passwordSet":false,"active":false},"subdl":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false},"jimaku":{"enabled":true,"apiKeySet":false,"apiKeyFromEnv":false,"active":false}},"ffmpeg":null,"ffprobe":null,"onnxruntimeLibrary":null,"uploadQuotaBytes":53687091200,"adminPort":38780,"qbittorrent":{"url":null,"username":null,"passwordSet":false},"torrent":{"engine":"auto","library":null,"listen":"<listen>","peerRoots":[],"embeddedLibraryFound":null,"uploadEnabled":false,"uploadLimitKbps":0,"downloadLimitKbps":0,"limitLocalPeers":false,"maxActiveDownloads":-1,"maxActiveSeeds":0,"maxConnections":0,"seedRatioLimit":0.0,"seedTimeLimitMinutes":0},"publicUrls":[],"p2p":false,"p2pRelays":[],"p2pStatus":{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null},"ai":null,"aiPresets":["openai","anthropic","gemini","deepseek","qwen","zhipu","moonshot","volcengine","siliconflow","minimax","lingyiwanwu","xai","mistral","groq","openrouter","ollama","lmstudio","custom","custom"],"aiPresetOptions":[{"id":"openai","name":"OpenAI","model":"gpt-4o-mini"},{"id":"anthropic","name":"Anthropic","model":"claude-sonnet-5"},{"id":"gemini","name":"Google Gemini","model":"gemini-2.5-flash"},{"id":"deepseek","name":"DeepSeek","model":"deepseek-chat"},{"id":"qwen","name":"通义千问 Qwen","model":"qwen-plus"},{"id":"zhipu","name":"智谱 GLM","model":"glm-4-flash"},{"id":"moonshot","name":"Moonshot Kimi","model":""},{"id":"volcengine","name":"火山方舟 豆包","model":""},{"id":"siliconflow","name":"硅基流动 SiliconFlow","model":""},{"id":"minimax","name":"MiniMax","model":""},{"id":"lingyiwanwu","name":"零一万物 Yi","model":""},{"id":"xai","name":"xAI Grok","model":""},{"id":"mistral","name":"Mistral","model":"mistral-small-latest"},{"id":"groq","name":"Groq","model":""},{"id":"openrouter","name":"OpenRouter","model":""},{"id":"ollama","name":"Ollama（本地）","model":""},{"id":"lmstudio","name":"LM Studio（本地）","model":""},{"id":"custom","name":"自定义（OpenAI 兼容）","model":""}],"subtitleLanguageOptions":[{"code":"ja","name":"日本語"},{"code":"zh","name":"中文"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"},{"code":"es","name":"Español"},{"code":"pt","name":"Português"},{"code":"fr","name":"Français"},{"code":"de","name":"Deutsch"},{"code":"it","name":"Italiano"},{"code":"ru","name":"Русский"},{"code":"ar","name":"العربية"},{"code":"hi","name":"हिन्दी"},{"code":"th","name":"ไทย"},{"code":"vi","name":"Tiếng Việt"},{"code":"id","name":"Bahasa Indonesia"},{"code":"ms","name":"Bahasa Melayu"},{"code":"tr","name":"Türkçe"},{"code":"nl","name":"Nederlands"},{"code":"pl","name":"Polski"},{"code":"uk","name":"Українська"},{"code":"sv","name":"Svenska"}],"metadataLocaleOptions":[{"code":"zh-CN","name":"中文"},{"code":"zh-TW","name":"中文"},{"code":"zh-HK","name":"中文"},{"code":"ja","name":"日本語"},{"code":"en","name":"English"},{"code":"ko","name":"한국어"}],"restartRequiredKeys":["port","bind","tls","adminPort","qbittorrent","torrent.engine","torrent.library","torrent.listen","onnxruntimeLibrary","ffmpeg","ffprobe","metadataLocale","tmdbApiKey"]}
+
+> GET /api/admin/anki
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/login {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"username and password are required"}
+
+> POST /api/admin/anki/logout {"discardUnsynced":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/sync
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/refresh
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> PUT /api/admin/anki/settings {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/landing {"enabled":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/run
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/anki/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> GET /api/admin/profiles
+< 200 content-type: application/json; charset=utf-8
+{"enabled":false,"tls":true,"reachable":false,"profiles":[]}
+
+> POST /api/admin/profiles/abc/share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"abc\""}
+
+> POST /api/admin/profiles/7/share
+< 404 content-type: application/json; charset=utf-8
+{"error":"profile 7 not found"}
+
+> DELETE /api/admin/profiles/7
+< 404 content-type: application/json; charset=utf-8
+{"error":"profile 7 not found"}
+
+> GET /api/admin/p2p
+< 200 content-type: application/json; charset=utf-8
+{"enabled":false,"active":false,"nodeId":null,"address":null,"relayUrl":null,"directAddrs":[],"reason":"disabled","lastError":null}
+
+> GET /api/admin/upload/folders
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library"}
+
+> GET /api/admin/upload/folders?library=nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library"}
+
+> GET /api/admin/upload?library=nope&path=a.mkv
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library"}
+
+> PUT /api/admin/upload?library=nope&path=a.mkv bytes
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library"}
+
+> POST /api/admin/libraries {"path":"<TMP>//lib_video","kind":"video","id":"up"}
+< 200 content-type: application/json; charset=utf-8
+{"libraries":[{"id":"up","path":"<TMP>/lib_video","kind":"video","enabled":true,"exists":true}]}
+
+> GET /api/admin/upload/folders?library=up
+< 200 content-type: application/json; charset=utf-8
+{"folders":[]}
+
+> GET /api/admin/upload?library=up&path=a.mkv
+< 200 content-type: application/json; charset=utf-8
+{"received":0}
+
+> PUT /api/admin/upload?library=up&path=a.txt bytes
+< 200 content-type: application/json; charset=utf-8
+{"received":5,"complete":true}
+
+> GET /api/admin/scrape/pending
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> POST /api/admin/scrape/sweep
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> POST /api/admin/scrape/ai-identify {"id":"w1"}
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> GET /api/admin/host/library/videos
+< 503 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
+> POST /api/admin/host/pair/start {}
+< 403 content-type: application/json; charset=utf-8
+{"error":"pairing routes are not available through the admin proxy"}
+
+> GET /api/admin/host/pair
+< 403 content-type: application/json; charset=utf-8
+{"error":"pairing routes are not available through the admin proxy"}
+
+> GET /api/admin/backups
+< 200 content-type: application/json; charset=utf-8
+{"running":null,"lastError":null,"items":[]}
+
+> GET /api/admin/backups/nope.zip
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/fushi_server-backup-20260101-000000.zip
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> PUT /api/admin/backups
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route PUT /api/admin/backups"}
+
+> POST /api/admin/backups {"documents":"x"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"documents must be a boolean"}
+
+> PATCH /api/admin/backups/nope.zip
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route PATCH /api/admin/backups/nope.zip"}
+
+> GET /api/admin/srs
+< 200 content-type: application/json; charset=utf-8
+{"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"bind":"127.0.0.1","port":8765,"apiKeySet":false,"profileKeysSet":{},"corsOrigins":[],"listening":false,"listeningPort":null,"lastError":null}}
+
+> PUT /api/admin/srs {"rolloverHour":99}
+< 400 content-type: application/json; charset=utf-8
+{"error":"rolloverHour must be an integer 0-23"}
+
+> PUT /api/admin/srs []
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> PUT /api/admin/srs
+< 200 content-type: application/json; charset=utf-8
+{"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"bind":"127.0.0.1","port":8765,"apiKeySet":false,"profileKeysSet":{},"corsOrigins":[],"listening":false,"listeningPort":null,"lastError":null}}
+
+> GET /api/admin/srs/profiles
+< 200 content-type: application/json; charset=utf-8
+{"profiles":[]}
+
+> POST /api/admin/srs/sync {"profile":"x"}
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/migration
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/migration/start
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/migration/cancel
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/devices
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/devices?profile=x
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/devices/trust {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"device must be a device id"}
+
+> GET /api/admin/srs/decks
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/decks?profile=x
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/stats
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/notes/search {"query":"a"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> POST /api/admin/srs/notes/search []
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> GET /api/admin/srs/nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/nope"}
+
+> DELETE /api/admin/srs
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs"}
+
+> GET /api/admin/dictionaries
+< 200 content-type: application/json; charset=utf-8
+{"engine":{"libraryPath":null,"transformsLoaded":false,"transformsPath":null,"loadedCount":0},"dictionaries":[]}
+
+> PUT /api/admin/dictionaries?name=a.txt bytes
+< 409 content-type: application/json; charset=utf-8
+{"error":"dictionary engine unavailable: the interconnect host is not running"}
+
+> PUT /api/admin/dictionaries/order {"names":"x"}
+< 400 content-type: application/json; charset=utf-8
+{"error":"names must be a list of dictionary names"}
+
+> PUT /api/admin/dictionaries/order {"names":[]}
+< 200 content-type: application/json; charset=utf-8
+{"engine":{"libraryPath":null,"transformsLoaded":false,"transformsPath":null,"loadedCount":0},"dictionaries":[]}
+
+> POST /api/admin/dictionaries/reload
+< 409 content-type: application/json; charset=utf-8
+{"error":"dictionary engine unavailable: the interconnect host is not running"}
+
+> GET /api/admin/dictionaries/lookup
+< 409 content-type: application/json; charset=utf-8
+{"error":"dictionary engine unavailable"}
+
+> GET /api/admin/dictionaries/lookup?q=%E7%8C%AB
+< 409 content-type: application/json; charset=utf-8
+{"error":"dictionary engine unavailable"}
+
+> PATCH /api/admin/dictionaries/no%20such {"hidden":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"no such\""}
+
+> PATCH /api/admin/dictionaries/x []
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> DELETE /api/admin/dictionaries/no%20such
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"no such\""}
+
+> POST /api/admin/dictionaries/x
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/dictionaries/x"}
+
+> GET /api/admin/nope
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/nope"}
+
+> GET /api/admin/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/"}
+
+> PATCH /api/admin/settings
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route PATCH /api/admin/settings"}
+
+> GET /api/admin/logs
+< 200 content-type: application/json; charset=utf-8
+{"lines":["<TIME> [error] AdminApi.pullModel(xx-nope): FormatException: unknown language xx-nope","<TIME> [info] upload complete: <TMP>/lib_video/a.txt"]}

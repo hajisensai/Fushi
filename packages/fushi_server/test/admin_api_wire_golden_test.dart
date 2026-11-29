@@ -1,0 +1,671 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_server/src/admin/admin_api.dart';
+import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_ops.dart';
+import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/headless_host.dart';
+import 'package:fushi_server/src/host_bindings.dart';
+import 'package:fushi_server/src/server_identity.dart';
+import 'package:fushi_server/src/server_log.dart';
+import 'package:fushi_server/src/server_paths.dart';
+import 'package:fushi_server/src/server_prefs.dart';
+import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart' as shelf;
+import 'package:test/test.dart';
+
+import 'support/fake_rwkv.dart';
+
+/// admin API 的线上回包对照（架构重构 C2）。
+///
+/// 基线（`test/goldens/admin_api_wire.txt`、`admin_ops_wire.txt`）是在**改路由表之前**
+/// 的实现上录的：手写 `switch` + `_forward` 伪请求那一版。之后任何改动都必须让同一串
+/// 请求得到同样的状态码、头与回包（WebUI、`fushi_server ctl`、远端 AI 助手都是这些
+/// 端点的调用方）。
+///
+/// - HTTP 面：一串请求打到 [AdminApi.handle]，覆盖每条端点的成功 / 拒绝路径，外加
+///   坏 JSON、非对象 body、未知路由、路径段转义。
+/// - 操作目录面：`server.*` 每条操作经 [OpInvoker] 调一遍（用户身份带全表态参数、
+///   模型身份不带），记结果或 [CtlFailure]；可撤销的再撤销一次。
+///
+/// 只抹掉每次运行都不同的值（临时目录、时间、设备 id、任务 id），其余逐字节比。
+/// 有意改回包时重录：`FUSHI_ADMIN_WIRE_WRITE=1 dart test test/admin_api_wire_golden_test.dart`，
+/// 并在提交里说明改了哪条、为什么（wire 只增不改）。
+const String _httpGolden = 'test/goldens/admin_api_wire.txt';
+const String _opsGolden = 'test/goldens/admin_ops_wire.txt';
+
+/// 值每次运行都不同的键：值换成 `<键名>`。
+const Set<String> _volatileKeys = <String>{
+  'deviceId',
+  'fingerprint',
+  'startedAt',
+  'finishedAt',
+  'uptimeSeconds',
+  'taskId',
+  'listen',
+  'lastScanAt',
+  'modifiedAt',
+  'createdAt',
+  'updatedAt',
+  'expiresInSeconds',
+  'uri',
+  'freeBytes',
+  'totalBytes',
+  'diskBytes',
+  'version',
+};
+
+void main() {
+  late Directory tmp;
+  late FushiDatabase db;
+  late File configFile;
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('fushi_admin_wire_');
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
+    EpubStorage.debugBaseDirectoryOverride = null;
+  });
+
+  tearDown(() async {
+    await db.close();
+    engineLog = const StderrEngineLogSink();
+    EpubStorage.debugBaseDirectoryOverride = null;
+    enginePaths = const UninstalledEnginePaths();
+    AudiobookStorage.documentsRootResolver = null;
+    try {
+      await tmp.delete(recursive: true);
+    } catch (_) {}
+  });
+
+  Future<AdminApi> build() async {
+    final ServerConfig config = ServerConfig.defaults(
+      dataDir: p.join(tmp.path, 'data'),
+    ).copyWith(adminToken: 'tok', deviceName: 'wire-test');
+    await config.save(configFile);
+    final ServerPaths paths = ServerPaths(config.dataDir);
+    await paths.ensureLayout();
+    final ServerLog log = ServerLog(file: File(p.join(tmp.path, 'server.log')));
+    installServerHostBindings(config: config, paths: paths, log: log);
+    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
+    final HeadlessHost host = HeadlessHost(
+      srsRwkvHttpClient: noNetworkHttpClient,
+      config: config,
+      paths: paths,
+      db: db,
+      prefs: prefs,
+      identity: identity,
+    );
+    return AdminApi(
+      AdminContext(
+        config: config,
+        configFile: configFile,
+        paths: paths,
+        log: log,
+        db: db,
+        identity: identity,
+        host: host,
+        startedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  String scrubText(String text) {
+    String out = text;
+    for (final String root in <String>{
+      // JSON 文本里的反斜杠是转义过的。
+      tmp.path.replaceAll(r'\', r'\\'),
+      tmp.path,
+      tmp.path.replaceAll(r'\', '/'),
+      tmp.resolveSymbolicLinksSync(),
+    }) {
+      out = out.replaceAll(root, '<TMP>');
+    }
+    return out
+        .replaceAll(r'\', '/')
+        .replaceAll(
+          RegExp(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z?'),
+          '<TIME>',
+        )
+        // 没给 id 的库根：`lib<毫秒时间戳>`。
+        .replaceAll(RegExp(r'lib\d{10,}'), '<LIBID>')
+        .replaceAll(RegExp(r'task-[0-9a-z-]+'), '<TASK>');
+  }
+
+  Object? scrub(Object? value, [String? key]) {
+    if (key != null && _volatileKeys.contains(key) && value != null) {
+      return '<$key>';
+    }
+    if (value is Map) {
+      return <String, Object?>{
+        for (final MapEntry<Object?, Object?> e in value.entries)
+          '${e.key}': scrub(e.value, '${e.key}'),
+      };
+    }
+    if (value is List) {
+      return <Object?>[for (final Object? e in value) scrub(e)];
+    }
+    if (value is String) return scrubText(value);
+    return value;
+  }
+
+  String renderBody(String text) {
+    if (text.isEmpty) return '';
+    try {
+      return jsonEncode(scrub(jsonDecode(text)));
+    } on FormatException {
+      return scrubText(text);
+    }
+  }
+
+  void compare(String path, String raw) {
+    // 行尾空白与文件尾空行不进基线（`git diff --check`）。
+    final String rendered =
+        '${raw.split('\n').map((String l) => l.trimRight()).join('\n').trimRight()}\n';
+    final File file = File(path);
+    if (Platform.environment['FUSHI_ADMIN_WIRE_WRITE'] == '1') {
+      file
+        ..createSync(recursive: true)
+        ..writeAsStringSync(rendered);
+      return;
+    }
+    expect(
+      rendered,
+      file.readAsStringSync().replaceAll('\r\n', '\n'),
+      reason:
+          'admin 回包与基线不一致（$path）。这些端点的调用方是 WebUI、fushi_server ctl '
+          '与远端 AI 助手：回包只增不改。',
+    );
+  }
+
+  test('HTTP 面：每条端点的状态码 / 头 / 回包与改路由表之前一致', () async {
+    final AdminApi api = await build();
+    final StringBuffer out = StringBuffer();
+
+    Future<void> hit(String method, String path, {Object? body}) async {
+      final String? text = body == null
+          ? null
+          : body is String
+          ? body
+          : jsonEncode(body);
+      final shelf.Response r = await api.handle(
+        shelf.Request(
+          method,
+          Uri.parse('http://localhost$path'),
+          body: text,
+          headers: text == null
+              ? null
+              : const <String, String>{'Content-Type': 'application/json'},
+        ),
+      );
+      final List<String> headers = <String>[
+        for (final String name in <String>[
+          'content-type',
+          'cache-control',
+          'content-disposition',
+        ])
+          if (r.headers[name] != null) '$name: ${r.headers[name]}',
+      ];
+      out
+        ..writeln(
+          '> $method ${scrubText(path)}${text == null ? '' : ' ${scrubText(text)}'}',
+        )
+        ..writeln('< ${r.statusCode} ${headers.join('; ')}')
+        ..writeln(renderBody(await r.readAsString()))
+        ..writeln();
+    }
+
+    final String lib = p.join(tmp.path, 'lib_video');
+
+    // ── 状态 / 日志 / AI 会话 ──
+    await hit('GET', '/api/admin/status');
+    await hit('POST', '/api/admin/status');
+    await hit('GET', '/api/admin/ai/sessions');
+    await hit('GET', '/api/admin/ai/sessions/no%2Fsuch');
+    // ── 配对 ──
+    await hit('GET', '/api/admin/pairing');
+    await hit('POST', '/api/admin/pairing/unlock');
+    await hit('POST', '/api/admin/pairing/unlock', body: 'not json');
+    await hit('POST', '/api/admin/pairing/link');
+    await hit(
+      'PUT',
+      '/api/admin/pairing/peers/peer%20one/owner',
+      body: <String, Object?>{'owner': true},
+    );
+    await hit(
+      'PUT',
+      '/api/admin/pairing/peers/peer1/owner',
+      body: <String, Object?>{'owner': 'yes'},
+    );
+    await hit('PUT', '/api/admin/pairing/peers/peer1/owner', body: '[1]');
+    await hit('PUT', '/api/admin/pairing/peers/peer1/owner', body: '{bad');
+    await hit('DELETE', '/api/admin/pairing/peers/peer1');
+    // ── 库 ──
+    await hit('GET', '/api/admin/libraries');
+    await hit('POST', '/api/admin/libraries', body: <String, Object?>{});
+    await hit(
+      'POST',
+      '/api/admin/libraries',
+      body: <String, Object?>{'path': lib, 'kind': 'music'},
+    );
+    await hit(
+      'POST',
+      '/api/admin/libraries',
+      body: <String, Object?>{
+        'path': lib,
+        'kind': 'video',
+        'id': 'v1',
+        'extra': 1,
+      },
+    );
+    await hit(
+      'POST',
+      '/api/admin/libraries',
+      body: <String, Object?>{'path': lib, 'kind': 'video', 'id': 'v1'},
+    );
+    await hit('GET', '/api/admin/libraries');
+    await hit('DELETE', '/api/admin/libraries/nope');
+    await hit('DELETE', '/api/admin/libraries/v1?purge=true');
+    await hit(
+      'POST',
+      '/api/admin/libraries',
+      body: <String, Object?>{'path': lib, 'kind': 'video', 'id': 'v 2'},
+    );
+    await hit('DELETE', '/api/admin/libraries/v%202');
+    await hit('PUT', '/api/admin/libraries');
+    // ── 扫描 / 任务 ──
+    await hit('POST', '/api/admin/scan', body: <String, Object?>{'prune': 'x'});
+    await hit('GET', '/api/admin/tasks');
+    await hit('GET', '/api/admin/tasks/nope');
+    await hit('GET', '/api/admin/jobs');
+    await hit('DELETE', '/api/admin/jobs/j1');
+    // ── 下载 ──
+    await hit('GET', '/api/admin/downloads');
+    await hit(
+      'POST',
+      '/api/admin/downloads',
+      body: <String, Object?>{
+        'magnet': 'magnet:?xt=urn:btih:abc',
+        'title': 't',
+      },
+    );
+    await hit('POST', '/api/admin/downloads/j%201/cancel');
+    await hit('POST', '/api/admin/downloads/j1/retry');
+    await hit('GET', '/api/admin/downloads/j1/subtitles');
+    await hit('DELETE', '/api/admin/downloads/j1');
+    // ── 订阅 ──
+    await hit('GET', '/api/admin/subscriptions');
+    await hit(
+      'POST',
+      '/api/admin/subscriptions',
+      body: <String, Object?>{'title': 't'},
+    );
+    await hit('POST', '/api/admin/subscriptions/check');
+    await hit(
+      'POST',
+      '/api/admin/subscriptions/s1/enable',
+      body: <String, Object?>{'enabled': true},
+    );
+    await hit('POST', '/api/admin/subscriptions/s1/check');
+    await hit('DELETE', '/api/admin/subscriptions/s1');
+    // ── 资源索引器 ──
+    await hit('GET', '/api/admin/resource-indexers');
+    await hit('PUT', '/api/admin/resource-indexers', body: <String, Object?>{});
+    await hit(
+      'PUT',
+      '/api/admin/resource-indexers',
+      body: <String, Object?>{'torznab': 1},
+    );
+    await hit(
+      'POST',
+      '/api/admin/resource-indexers/bt-sites',
+      body: <String, Object?>{},
+    );
+    await hit('POST', '/api/admin/resource-indexers/bt-sites/nope/reprobe');
+    await hit(
+      'PUT',
+      '/api/admin/resource-indexers/bt-sites/nope',
+      body: <String, Object?>{'name': 'n'},
+    );
+    await hit('DELETE', '/api/admin/resource-indexers/bt-sites/nope');
+    // ── 模型 ──
+    await hit('POST', '/api/admin/models/pull', body: <String, Object?>{});
+    await hit(
+      'POST',
+      '/api/admin/models/pull',
+      body: <String, Object?>{'model': 'xx-nope'},
+    );
+    // ── 设置 ──
+    await hit('GET', '/api/admin/settings');
+    await hit(
+      'PUT',
+      '/api/admin/settings',
+      body: <String, Object?>{'scanPrune': false, 'subtitleLanguage': 'en'},
+    );
+    await hit(
+      'PUT',
+      '/api/admin/settings',
+      body: <String, Object?>{'scanPrune': 'no'},
+    );
+    await hit('PUT', '/api/admin/settings', body: <String, Object?>{'p2p': 1});
+    await hit('PUT', '/api/admin/settings', body: <String, Object?>{'ai': 3});
+    await hit('PUT', '/api/admin/settings', body: '');
+    await hit('GET', '/api/admin/settings');
+    // ── Anki 落地 ──
+    await hit('GET', '/api/admin/anki');
+    await hit('POST', '/api/admin/anki/login', body: <String, Object?>{});
+    await hit(
+      'POST',
+      '/api/admin/anki/logout',
+      body: <String, Object?>{'discardUnsynced': true},
+    );
+    await hit('POST', '/api/admin/anki/sync');
+    await hit('POST', '/api/admin/anki/refresh');
+    await hit('PUT', '/api/admin/anki/settings', body: <String, Object?>{});
+    await hit(
+      'POST',
+      '/api/admin/anki/landing',
+      body: <String, Object?>{'enabled': true},
+    );
+    await hit('POST', '/api/admin/anki/run');
+    await hit('POST', '/api/admin/anki/retry');
+    // ── 配置方案寄存 / p2p ──
+    await hit('GET', '/api/admin/profiles');
+    await hit('POST', '/api/admin/profiles/abc/share');
+    await hit('POST', '/api/admin/profiles/7/share');
+    await hit('DELETE', '/api/admin/profiles/7');
+    await hit('GET', '/api/admin/p2p');
+    // ── 上传（原始字节）──
+    await hit('GET', '/api/admin/upload/folders');
+    await hit('GET', '/api/admin/upload/folders?library=nope');
+    await hit('GET', '/api/admin/upload?library=nope&path=a.mkv');
+    await hit(
+      'PUT',
+      '/api/admin/upload?library=nope&path=a.mkv',
+      body: 'bytes',
+    );
+    await hit(
+      'POST',
+      '/api/admin/libraries',
+      body: <String, Object?>{'path': lib, 'kind': 'video', 'id': 'up'},
+    );
+    await hit('GET', '/api/admin/upload/folders?library=up');
+    await hit('GET', '/api/admin/upload?library=up&path=a.mkv');
+    await hit('PUT', '/api/admin/upload?library=up&path=a.txt', body: 'bytes');
+    // ── 刮削 ──
+    await hit('GET', '/api/admin/scrape/pending');
+    await hit('POST', '/api/admin/scrape/sweep');
+    await hit(
+      'POST',
+      '/api/admin/scrape/ai-identify',
+      body: <String, Object?>{'id': 'w1'},
+    );
+    // ── 互联代调（流式转发）──
+    await hit('GET', '/api/admin/host/library/videos');
+    await hit('POST', '/api/admin/host/pair/start', body: <String, Object?>{});
+    await hit('GET', '/api/admin/host/pair');
+    // ── 备份 ──
+    await hit('GET', '/api/admin/backups');
+    await hit('GET', '/api/admin/backups/nope.zip');
+    await hit(
+      'DELETE',
+      '/api/admin/backups/fushi_server-backup-20260101-000000.zip',
+    );
+    await hit('PUT', '/api/admin/backups');
+    await hit(
+      'POST',
+      '/api/admin/backups',
+      body: <String, Object?>{'documents': 'x'},
+    );
+    await hit('PATCH', '/api/admin/backups/nope.zip');
+    // ── 复习（SRS）配置 ──
+    await hit('GET', '/api/admin/srs');
+    await hit(
+      'PUT',
+      '/api/admin/srs',
+      body: <String, Object?>{'rolloverHour': 99},
+    );
+    await hit('PUT', '/api/admin/srs', body: '[]');
+    await hit('PUT', '/api/admin/srs', body: '   ');
+    await hit('GET', '/api/admin/srs/profiles');
+    await hit(
+      'POST',
+      '/api/admin/srs/sync',
+      body: <String, Object?>{'profile': 'x'},
+    );
+    await hit('GET', '/api/admin/srs/migration');
+    await hit('POST', '/api/admin/srs/migration/start');
+    await hit('POST', '/api/admin/srs/migration/cancel');
+    await hit('GET', '/api/admin/srs/devices');
+    await hit('GET', '/api/admin/srs/devices?profile=x');
+    await hit(
+      'POST',
+      '/api/admin/srs/devices/trust',
+      body: <String, Object?>{},
+    );
+    // ── 复习库内容（engine 共用路由）──
+    await hit('GET', '/api/admin/srs/decks');
+    await hit('GET', '/api/admin/srs/decks?profile=x');
+    await hit('GET', '/api/admin/srs/stats');
+    await hit(
+      'POST',
+      '/api/admin/srs/notes/search',
+      body: <String, Object?>{'query': 'a'},
+    );
+    await hit('POST', '/api/admin/srs/notes/search', body: '[]');
+    await hit('GET', '/api/admin/srs/nope');
+    await hit('DELETE', '/api/admin/srs');
+    // ── 词典 ──
+    await hit('GET', '/api/admin/dictionaries');
+    await hit('PUT', '/api/admin/dictionaries?name=a.txt', body: 'bytes');
+    await hit(
+      'PUT',
+      '/api/admin/dictionaries/order',
+      body: <String, Object?>{'names': 'x'},
+    );
+    await hit(
+      'PUT',
+      '/api/admin/dictionaries/order',
+      body: <String, Object?>{'names': <String>[]},
+    );
+    await hit('POST', '/api/admin/dictionaries/reload');
+    await hit('GET', '/api/admin/dictionaries/lookup');
+    await hit('GET', '/api/admin/dictionaries/lookup?q=%E7%8C%AB');
+    await hit(
+      'PATCH',
+      '/api/admin/dictionaries/no%20such',
+      body: <String, Object?>{'hidden': true},
+    );
+    await hit('PATCH', '/api/admin/dictionaries/x', body: '[]');
+    await hit('DELETE', '/api/admin/dictionaries/no%20such');
+    await hit('POST', '/api/admin/dictionaries/x');
+    // ── 未知 ──
+    await hit('GET', '/api/admin/nope');
+    await hit('GET', '/api/admin/');
+    await hit('PATCH', '/api/admin/settings');
+    await hit('GET', '/api/admin/logs');
+
+    compare(_httpGolden, out.toString());
+  });
+
+  test('操作目录面：server.* 每条操作的结果 / 拒绝 / 撤销与改路由表之前一致', () async {
+    final AdminApi api = await build();
+    final OpCatalog catalog = buildServerAdminOpCatalog(() => api.handle);
+    final OpInvoker invoker = OpInvoker(catalog);
+    final StringBuffer out = StringBuffer();
+    final String lib = p.join(tmp.path, 'oplib');
+
+    Object sample(OpParam param) => switch (param.type) {
+      OpParamType.boolean => true,
+      OpParamType.integer || OpParamType.number => 1,
+      OpParamType.stringList => <String>['x1'],
+      OpParamType.object => <String, Object?>{},
+      OpParamType.objectList => <Object?>[],
+      OpParamType.string =>
+        param.name == 'path'
+            ? lib
+            : param.name == 'magnet'
+            ? 'magnet:?xt=urn:btih:abc'
+            : param.enumValues?.first ?? 'x1',
+    };
+
+    String describe(Object? error) => error is CtlFailure
+        ? 'CtlFailure ${error.status} ${error.code} ${scrubText('${error.message}')}'
+        : scrubText('$error');
+
+    Future<void> call(
+      FushiOp op,
+      String label,
+      Map<String, Object?> args, {
+      required OpCaller caller,
+      bool gates = false,
+    }) async {
+      out.writeln('> ${op.id} [$label] ${scrubText(jsonEncode(args))}');
+      try {
+        final OpInvocation r = await invoker.invoke(
+          op.id,
+          args,
+          caller: caller,
+          captureUndo: op.undo != null,
+          grantedGates: gates
+              ? <String>{
+                  for (final OpParam p in op.params)
+                    if (p.userGate) p.name,
+                }
+              : const <String>{},
+        );
+        out.writeln('< ok ${jsonEncode(scrub(r.result))}');
+        final OpUndoRecord? undo = r.undo;
+        if (undo != null) {
+          out.writeln(
+            '  undo payload=${jsonEncode(scrub(undo.payload))} '
+            'before=${scrubText('${undo.before}')} after=${scrubText('${undo.after}')}',
+          );
+          try {
+            final OpUndoOutcome outcome = await op.undo!.revert(undo.payload);
+            out.writeln('  revert ${outcome.status.name} ${outcome.message}');
+          } on Object catch (e) {
+            out.writeln('  revert threw ${describe(e)}');
+          }
+        }
+      } on Object catch (e) {
+        out.writeln('< ${describe(e)}');
+      }
+      out.writeln();
+    }
+
+    final List<FushiOp> ops = catalog.ops.toList()
+      ..sort((FushiOp a, FushiOp b) => a.id.compareTo(b.id));
+    for (final FushiOp op in ops) {
+      final Map<String, Object?> required = <String, Object?>{
+        for (final OpParam p in op.params)
+          if (!p.userGate && (p.required || p.inPath)) p.name: sample(p),
+      };
+      final Map<String, Object?> all = <String, Object?>{
+        for (final OpParam p in op.params)
+          if (!p.userGate) p.name: sample(p),
+      };
+      out.writeln(
+        '# ${op.id} ${op.decl.method} ${op.decl.pattern} risk=${op.risk.name} '
+        'long=${op.longRunning} confirm=${op.confirm} undo=${op.undo != null} '
+        'params=${op.params.map((OpParam p) => '${p.name}:${p.type.name}${p.required ? '!' : ''}${p.userGate ? '?gate' : ''}${p.inPath ? '@path' : ''}').join(',')}',
+      );
+      await call(
+        op,
+        'user+gates',
+        required,
+        caller: OpCaller.user,
+        gates: true,
+      );
+      if (all.length != required.length) {
+        await call(
+          op,
+          'user+gates all',
+          all,
+          caller: OpCaller.user,
+          gates: true,
+        );
+      }
+      if (op.params.any((OpParam p) => p.userGate)) {
+        await call(op, 'model no gates', required, caller: OpCaller.model);
+      }
+      await call(
+        op,
+        'model unknown',
+        <String, Object?>{...required, 'nope': 1},
+        caller: OpCaller.model,
+        gates: true,
+      );
+      // 模型把布尔 / 整数写成字符串：目录先转换，再交给实现。
+      await call(
+        op,
+        'model stringly',
+        <String, Object?>{
+          for (final MapEntry<String, Object?> e in all.entries)
+            e.key: e.value is bool || e.value is int ? '${e.value}' : e.value,
+        },
+        caller: OpCaller.model,
+        gates: true,
+      );
+    }
+
+    // 磁力链接带地址参数：模型发起的只许走先确认的那条。
+    final FushiOp add = catalog['server.download.add']!;
+    final FushiOp addWith = catalog['server.download.add-with-trackers']!;
+    const Map<String, Object?> tracked = <String, Object?>{
+      'magnet': 'magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337',
+      'title': 't',
+    };
+    await call(add, 'model tracked', tracked, caller: OpCaller.model);
+    await call(add, 'user tracked', tracked, caller: OpCaller.user);
+    await call(
+      addWith,
+      'model tracked no gate',
+      tracked,
+      caller: OpCaller.model,
+    );
+    await call(
+      addWith,
+      'model tracked gate',
+      tracked,
+      caller: OpCaller.model,
+      gates: true,
+    );
+    await call(addWith, 'user tracked no gate', tracked, caller: OpCaller.user);
+    // 「空串是一个值」的两处。
+    await call(
+      catalog['server.srs.mining-deck.set']!,
+      'empty deck',
+      <String, Object?>{'profile': 'x1', 'deck': ''},
+      caller: OpCaller.model,
+    );
+    await call(
+      catalog['server.settings.set']!,
+      'empty subtitle language',
+      <String, Object?>{'subtitleLanguage': ''},
+      caller: OpCaller.model,
+    );
+    // 任务状态读数。
+    for (final String id in <String>['server.scan', 'server.download.add']) {
+      out.writeln('> $id taskStatus(nope)');
+      try {
+        final OpTaskStatus s = await catalog[id]!.taskStatus!('nope');
+        out.writeln('< ${jsonEncode(scrub(s.toJson()))}');
+      } on Object catch (e) {
+        out.writeln('< ${describe(e)}');
+      }
+      out.writeln();
+    }
+
+    compare(_opsGolden, out.toString());
+  });
+}
