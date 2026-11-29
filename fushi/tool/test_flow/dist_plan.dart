@@ -6,11 +6,16 @@ library;
 
 import 'dart:convert';
 
-/// Host platforms a worker can be. The scan pins suites to Windows / macOS
-/// only: Linux-gated suites stay unpinned (they self-skip elsewhere and CI,
-/// which runs on Linux, covers them), so a config without a Linux worker
-/// never strands a unit. A Linux worker takes the unpinned suites, analyze
-/// and Android compile checks.
+import 'test_entry.dart';
+
+/// Host platforms a worker can be. A `Platform.isX` check pins a suite to
+/// Windows / macOS only (a Linux-gated branch self-skips elsewhere and still
+/// reports its tests); a `@TestOn` selector pins it to every platform the
+/// selector admits, Linux included: package:test does not load the suite
+/// anywhere else, so a placement there would execute nothing. A placement
+/// that needs a platform no worker of the config has is never queued and is
+/// reported as such ([distNoWorker]). A Linux worker also takes the unpinned
+/// suites, analyze and Android compile checks.
 enum DistPlatform { windows, macos, linux }
 
 /// Platforms a manual pin (dist_affinity.json) or an integration test
@@ -65,16 +70,22 @@ SuiteRequirement scanSuiteRequirement(String source) {
       m.group(1) == 'Windows' ? DistPlatform.windows : DistPlatform.macos,
     );
   }
+  // Every selector has to admit the platform (a file carries one, on its
+  // library): where one does not, nothing of the file is loaded.
+  Set<DistPlatform>? admitted;
   for (final RegExpMatch m in _testOn.allMatches(source)) {
-    final String selector = m.group(1)!;
-    if (RegExp(r'(?<!!)\bwindows\b').hasMatch(selector)) {
-      platforms.add(DistPlatform.windows);
-    }
-    if (RegExp(r'(?<!!)\b(mac-os|posix)\b').hasMatch(selector) ||
-        selector.contains('!windows')) {
-      platforms.add(DistPlatform.macos);
-    }
-    if (selector.contains('!mac-os')) platforms.add(DistPlatform.windows);
+    final Set<DistPlatform> one = platformsAdmittedBy(m.group(1)!);
+    admitted = admitted == null ? one : admitted.intersection(one);
+  }
+  if (admitted != null &&
+      admitted.isNotEmpty &&
+      admitted.length < DistPlatform.values.length) {
+    // The selector decides where the file loads at all; a platform check in
+    // the body only narrows it among those.
+    final Set<DistPlatform> narrowed = platforms.intersection(admitted);
+    platforms
+      ..clear()
+      ..addAll(narrowed.isEmpty ? admitted : narrowed);
   }
   final Set<String> capabilities = <String>{};
   for (final RegExp pattern in <RegExp>[_tagsAnnotation, _tagsNamedArg]) {
@@ -87,6 +98,146 @@ SuiteRequirement scanSuiteRequirement(String source) {
   }
   return SuiteRequirement(platforms: platforms, capabilities: capabilities);
 }
+
+final RegExp _selectorToken = RegExp(r'[A-Za-z][A-Za-z0-9-]*|&&|\|\||[!()?:]');
+
+/// The host platforms a package:test platform selector (`@TestOn`) admits.
+///
+/// Evaluates the selector's boolean expression (`!`, `&&`, `||`, `?:`,
+/// parentheses) once per platform, with the VM variables package:test defines
+/// (`vm`, `windows`, `mac-os`, `linux`, `posix`); browser / mobile variables
+/// are false on every worker. A selector that does not parse admits every
+/// platform: the runner reports its own error where the suite loads.
+Set<DistPlatform> platformsAdmittedBy(String selector) {
+  final List<String> tokens = <String>[
+    for (final RegExpMatch m in _selectorToken.allMatches(selector))
+      m.group(0)!,
+  ];
+  final String rest = selector
+      .replaceAll(_selectorToken, '')
+      .replaceAll(RegExp(r'\s'), '');
+  if (tokens.isEmpty || rest.isNotEmpty) return DistPlatform.values.toSet();
+  try {
+    return <DistPlatform>{
+      for (final DistPlatform p in DistPlatform.values)
+        if (_SelectorEval(tokens, p).run()) p,
+    };
+  } on FormatException {
+    return DistPlatform.values.toSet();
+  }
+}
+
+class _SelectorEval {
+  _SelectorEval(this._tokens, this._platform);
+
+  final List<String> _tokens;
+  final DistPlatform _platform;
+  int _at = 0;
+
+  bool run() {
+    final bool value = _conditional();
+    if (_at != _tokens.length) throw const FormatException('trailing tokens');
+    return value;
+  }
+
+  String? get _peek => _at < _tokens.length ? _tokens[_at] : null;
+
+  void _expect(String token) {
+    if (_peek != token) throw FormatException('expected $token');
+    _at++;
+  }
+
+  bool _conditional() {
+    final bool condition = _or();
+    if (_peek != '?') return condition;
+    _at++;
+    final bool then = _conditional();
+    _expect(':');
+    final bool otherwise = _conditional();
+    return condition ? then : otherwise;
+  }
+
+  bool _or() {
+    bool value = _and();
+    while (_peek == '||') {
+      _at++;
+      final bool right = _and();
+      value = value || right;
+    }
+    return value;
+  }
+
+  bool _and() {
+    bool value = _unary();
+    while (_peek == '&&') {
+      _at++;
+      final bool right = _unary();
+      value = value && right;
+    }
+    return value;
+  }
+
+  bool _unary() {
+    final String? token = _peek;
+    if (token == null) throw const FormatException('unexpected end');
+    _at++;
+    switch (token) {
+      case '!':
+        return !_unary();
+      case '(':
+        final bool value = _conditional();
+        _expect(')');
+        return value;
+      case 'vm':
+        return true;
+      case 'windows':
+        return _platform == DistPlatform.windows;
+      case 'mac-os':
+        return _platform == DistPlatform.macos;
+      case 'linux':
+        return _platform == DistPlatform.linux;
+      case 'posix':
+        return _platform != DistPlatform.windows;
+    }
+    if (RegExp(r'^[A-Za-z]').hasMatch(token)) return false;
+    throw FormatException('unexpected $token');
+  }
+}
+
+/// A placement no worker of the config can run.
+class DistNoWorker {
+  const DistNoWorker(this.unit, {required this.leftToCi});
+
+  final DistUnit unit;
+
+  /// It needs a Linux host and the config has none: CI runs every suite on
+  /// Linux, so the run goes on without it (reported, not red). A placement
+  /// that needs Windows / macOS, or a capability nobody declared, has no
+  /// other place to run and counts as not run.
+  final bool leftToCi;
+
+  String get line =>
+      '${unit.path} needs ${unit.label}: no worker can run it'
+      '${leftToCi ? ' (left to CI, which runs on Linux)' : ''}';
+}
+
+/// The placements of [units] that none of the config's workers may run
+/// ([anyEligible]), with what becomes of each; [configPlatforms] are the host
+/// platforms the config has a worker for.
+List<DistNoWorker> distNoWorker(
+  Iterable<DistUnit> units, {
+  required bool Function(DistUnit unit) anyEligible,
+  required Set<DistPlatform> configPlatforms,
+}) => <DistNoWorker>[
+  for (final DistUnit u in units)
+    if (!anyEligible(u))
+      DistNoWorker(
+        u,
+        leftToCi:
+            u.platform == DistPlatform.linux &&
+            !configPlatforms.contains(DistPlatform.linux),
+      ),
+];
 
 /// The checked-in manual pins, relative to `fushi/`: suites whose host
 /// dependence sits in lib code (a `Platform.isMacOS` branch under test), which
@@ -483,13 +634,10 @@ bool isDistPackageDir(String dir) =>
 /// it off again before the test runner starts.
 const String kDistPackageOption = '--fushi-package';
 
-/// `flutter` when the package's pubspec depends on the Flutter SDK, `dart`
-/// for a pure Dart package (`dart test`, as on CI). worker_run.sh decides
-/// the same way.
-String distTestRunnerOf(String pubspec) =>
-    RegExp(r'^\s+sdk:\s*flutter\s*$', multiLine: true).hasMatch(pubspec)
-    ? 'flutter'
-    : 'dart';
+/// The runner of the package with this pubspec, by the one rule every entry
+/// shares (test_entry.dart): `flutter` when it depends on the Flutter SDK,
+/// `dart` for a pure Dart package. worker_run.sh decides the same way.
+String distTestRunnerOf(String pubspec) => testRunnerOfPubspec(pubspec).name;
 
 /// What a machine needs to compile-check a [DistBuild]; worker_shim.sh's
 /// `hello` lists the ones it has (`build=android,windows`).

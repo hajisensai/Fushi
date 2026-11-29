@@ -386,13 +386,16 @@ Future<void> _main(_Options options) async {
         };
     units = distUnits(weights: weights, requirements: requirements);
   }
+  final List<DistWorker> anyWorker = <DistWorker>[...workers, ...fallback];
+  final List<DistNoWorker> noWorker = distNoWorker(
+    units,
+    anyEligible: (DistUnit u) => anyWorker.any((DistWorker w) => w.eligible(u)),
+    configPlatforms: <DistPlatform>{
+      for (final DistWorker w in anyWorker) w.config.platform,
+    },
+  );
   final List<DistUnit> unplaceable = <DistUnit>[
-    for (final DistUnit u in units)
-      if (!<DistWorker>[
-        ...workers,
-        ...fallback,
-      ].any((DistWorker w) => w.eligible(u)))
-        u,
+    for (final DistNoWorker n in noWorker) n.unit,
   ];
   if (options.offload &&
       !units.any(
@@ -407,7 +410,7 @@ Future<void> _main(_Options options) async {
   final DistSuiteQueue queue = DistSuiteQueue(
     units.where((DistUnit u) => !unplaceable.contains(u)),
   );
-  _printPlan(units, unplaceable);
+  _printPlan(units, noWorker);
   if (options.dryRun) return;
 
   // ---- snapshot ----
@@ -481,8 +484,14 @@ Future<void> _main(_Options options) async {
     results: scheduler.results,
     filtered: distTestFilterActive(options.flutterArgs),
     // Every placement planned, not what the queue still holds: the verdict
-    // checks each one against the batches that came back.
-    requested: <String>[for (final DistUnit u in units) u.path],
+    // checks each one against the batches that came back. A placement left
+    // to CI (no Linux worker here) was never this run's to make.
+    requested: <String>[
+      for (final DistUnit u in units)
+        if (!noWorker.any((DistNoWorker n) => n.leftToCi && n.unit == u))
+          u.path,
+    ],
+    noWorker: noWorker,
   );
   _writeTimings(out, scheduler.results, weights.keys.toSet());
   if (options.coverage) {
@@ -527,6 +536,8 @@ Future<void> _main(_Options options) async {
               '${verdict.testsCompleted} tests ran on '
               '${scheduler.results.map((DistBatchResult r) => r.worker).toSet().length} '
               'worker(s) in ${wall.elapsed.inSeconds}s'
+              '${verdict.leftToCi.isEmpty ? '' : '; ${verdict.leftToCi.length} suite(s) not run here, no worker can run them (left to CI): '
+                        '${verdict.leftToCi.take(5).map((DistNoWorker n) => '${n.unit.path} needs ${n.unit.label}').join(', ')}'}'
         : 'DIST TEST VERDICT: FAILED - $failure '
               '(tests completed: ${verdict.testsCompleted})',
   );
@@ -1588,7 +1599,7 @@ Map<String, int> _discoverSuites(String base, List<String> paths) {
   return bytes;
 }
 
-void _printPlan(List<DistUnit> units, List<DistUnit> unplaceable) {
+void _printPlan(List<DistUnit> units, List<DistNoWorker> noWorker) {
   final Map<String, (int, int)> byLabel = <String, (int, int)>{};
   for (final DistUnit u in units) {
     final (int, int) prev = byLabel[u.label] ?? (0, 0);
@@ -1605,11 +1616,14 @@ void _printPlan(List<DistUnit> units, List<DistUnit> unplaceable) {
       '  $label: ${v.$1} suites, ~${(v.$2 / 60000).toStringAsFixed(1)} min',
     );
   }
-  if (unplaceable.isNotEmpty) {
+  final int stranded = noWorker.where((DistNoWorker n) => !n.leftToCi).length;
+  if (stranded > 0) {
     stdout.writeln(
-      '  NO ELIGIBLE WORKER: ${unplaceable.length} suites (will count as '
-      'not run)',
+      '  NO WORKER CAN RUN: $stranded suites (will count as not run)',
     );
+  }
+  for (final DistNoWorker n in noWorker) {
+    stdout.writeln('  NO WORKER CAN RUN: ${n.line}');
   }
 }
 
