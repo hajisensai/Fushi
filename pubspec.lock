@@ -44,10 +44,9 @@ packages:
   archive:
     dependency: "direct overridden"
     description:
-      name: archive
-      sha256: cb6a278ef2dbb298455e1a713bda08524a175630ec643a242c399c932a0a1f7d
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/archive"
+      relative: true
+    source: path
     version: "3.6.1"
   args:
     dependency: transitive
@@ -82,12 +81,11 @@ packages:
     source: hosted
     version: "0.1.0"
   audio_service:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: audio_service
-      sha256: cb122c7c2639d2a992421ef96b67948ad88c5221da3365ccef1031393a76e044
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/audio_service"
+      relative: true
+    source: path
     version: "0.18.18"
   audio_service_platform_interface:
     dependency: transitive
@@ -433,12 +431,11 @@ packages:
     source: hosted
     version: "1.8.2"
   dartssh2:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: dartssh2
-      sha256: e7c58c98bd11fb1c7bf7df0e1758c10e3a90f1ba83f0306510dab04ea58696d2
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/dartssh2"
+      relative: true
+    source: path
     version: "2.11.0"
   data_assets:
     dependency: transitive
@@ -605,12 +602,11 @@ packages:
     source: hosted
     version: "7.0.1"
   file_picker:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: file_picker
-      sha256: ab13ae8ef5580a411c458d6207b6774a6c237d77ac37011b13994879f68a8810
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/file_picker"
+      relative: true
+    source: path
     version: "8.3.7"
   fixnum:
     dependency: transitive
@@ -746,20 +742,18 @@ packages:
     source: hosted
     version: "1.3.0"
   flutter_inappwebview_ios:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: flutter_inappwebview_ios
-      sha256: "5818cf9b26cf0cbb0f62ff50772217d41ea8d3d9cc00279c45f8aabaa1b4025d"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/flutter_inappwebview_ios"
+      relative: true
+    source: path
     version: "1.1.2"
   flutter_inappwebview_macos:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: flutter_inappwebview_macos
-      sha256: c1fbb86af1a3738e3541364d7d1866315ffb0468a1a77e34198c9be571287da1
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/flutter_inappwebview_macos"
+      relative: true
+    source: path
     version: "1.1.2"
   flutter_inappwebview_platform_interface:
     dependency: transitive
@@ -810,12 +804,11 @@ packages:
     source: hosted
     version: "10.0.0"
   flutter_local_notifications_windows:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: flutter_local_notifications_windows
-      sha256: e97a1a3016512437d9c0b12fae7d1491c3c7b9aa7f03a69b974308840656b02a
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/flutter_local_notifications_windows"
+      relative: true
+    source: path
     version: "2.0.1"
   flutter_localizations:
     dependency: transitive
@@ -928,20 +921,18 @@ packages:
     source: sdk
     version: "0.0.0"
   flutter_webrtc:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: flutter_webrtc
-      sha256: c1d3674f61b14cbe98b60f0cce396835b1483163e644b8cd26fd3fdd55360fb9
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/flutter_webrtc"
+      relative: true
+    source: path
     version: "1.6.2+hotfix.3"
   fluttertoast:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: fluttertoast
-      sha256: "2f9c4d3f4836421f7067a28f8939814597b27614e021da9d63e5d3fb6e212d25"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/fluttertoast"
+      relative: true
+    source: path
     version: "8.2.1"
   freezed_annotation:
     dependency: transitive
@@ -975,29 +966,23 @@ packages:
   fushi_asr_core:
     dependency: "direct overridden"
     description:
-      path: "packages/asr_core"
-      ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      resolved-ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      url: "https://github.com/hajisensai/fushi-subtitles.git"
-    source: git
+      path: ".dart_tool/fushi_patched/fushi-subtitles/packages/asr_core"
+      relative: true
+    source: path
     version: "0.1.0"
   fushi_asr_onnx_ffi:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      path: "packages/asr_onnx_ffi"
-      ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      resolved-ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      url: "https://github.com/hajisensai/fushi-subtitles.git"
-    source: git
+      path: ".dart_tool/fushi_patched/fushi-subtitles/packages/asr_onnx_ffi"
+      relative: true
+    source: path
     version: "0.1.0"
   fushi_asr_subtitles:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      path: "packages/asr_subtitles"
-      ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      resolved-ref: "5284dbf0f607a0b4a7b8f4f7733072795d2233fb"
-      url: "https://github.com/hajisensai/fushi-subtitles.git"
-    source: git
+      path: ".dart_tool/fushi_patched/fushi-subtitles/packages/asr_subtitles"
+      relative: true
+    source: path
     version: "0.1.0"
   gal:
     dependency: transitive
@@ -1024,12 +1009,11 @@ packages:
     source: hosted
     version: "0.1.2+4"
   gamepads_linux:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: gamepads_linux
-      sha256: "80bf70df6da6185926e6d8b2feb98e725e6fe99290afafaea91dba471e8c1c1e"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/gamepads_linux"
+      relative: true
+    source: path
     version: "0.1.2"
   gamepads_platform_interface:
     dependency: transitive
@@ -1240,12 +1224,11 @@ packages:
     source: hosted
     version: "0.8.7+5"
   image_picker_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: image_picker_android
-      sha256: c2f3c66400649bd132f721c88218945d6406f693092b2f741b79ae9cdb046e59
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/image_picker_android"
+      relative: true
+    source: path
     version: "0.8.6+16"
   image_picker_for_web:
     dependency: transitive
@@ -1485,12 +1468,11 @@ packages:
     source: hosted
     version: "1.11.0"
   media_kit:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: media_kit
-      sha256: ae9e79597500c7ad6083a3c7b7b7544ddabfceacce7ae5c9709b0ec16a5d6643
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/media_kit"
+      relative: true
+    source: path
     version: "1.2.6"
   media_kit_libs_android_video:
     dependency: "direct overridden"
@@ -1631,12 +1613,11 @@ packages:
     source: hosted
     version: "2.1.0"
   package_info_plus:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: package_info_plus
-      sha256: ceb027f6bc6a60674a233b4a90a7658af1aebdea833da0b5b53c1e9821a78c7b
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/package_info_plus"
+      relative: true
+    source: path
     version: "4.0.2"
   package_info_plus_platform_interface:
     dependency: transitive
@@ -1727,12 +1708,11 @@ packages:
     source: hosted
     version: "2.4.5"
   pdfrx_engine:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: pdfrx_engine
-      sha256: "80a1facaf8f587fb2592b53d424a6dc61f74e26c009395f8e52da7d3d3b6b1e6"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/pdfrx_engine"
+      relative: true
+    source: path
     version: "0.4.4"
   permission_handler:
     dependency: transitive
@@ -1743,12 +1723,11 @@ packages:
     source: hosted
     version: "10.2.0"
   permission_handler_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: permission_handler_android
-      sha256: d8cc6a62ded6d0f49c6eac337e080b066ee3bce4d405bd9439a61e1f1927bfe8
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/permission_handler_android"
+      relative: true
+    source: path
     version: "10.2.1"
   permission_handler_apple:
     dependency: transitive
@@ -2434,12 +2413,11 @@ packages:
     source: hosted
     version: "6.1.11"
   url_launcher_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: url_launcher_android
-      sha256: "1a5848f598acc5b7d8f7c18b8cb834ab667e59a13edc3c93e9d09cf38cc6bc87"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/url_launcher_android"
+      relative: true
+    source: path
     version: "6.0.34"
   url_launcher_ios:
     dependency: transitive

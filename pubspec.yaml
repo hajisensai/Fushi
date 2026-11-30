@@ -169,17 +169,62 @@ dependency_overrides:
   # See third_party/flutter_onnxruntime/PATCHES.md.
   flutter_onnxruntime:
     path: third_party/flutter_onnxruntime
-  # fushi_asr_subtitles 的 pubspec 把 fushi_asr_core 写成 `^0.1.0`（上游 workspace 里
-  # 靠 workspace 解析），我们从 git 单包引进来时 pub 会把它当 hosted 去 pub.dev 找 ——
-  # 那儿没有这个包（publish_to: none），于是 "fushi_asr_subtitles from git is forbidden"。
-  # 这条 override 把它钉回同仓同 sha 的 git 源；ref 必须与 fushi/pubspec.yaml、
-  # packages/fushi_engine/pubspec.yaml、packages/fushi_server/pubspec.yaml 里的各条
-  # 逐字一致，否则同一份算法会被解析成两个副本。
+  # ---- 打了补丁的第三方包（ci/patches/）--------------------------------------
+  # 每条都指向 .dart_tool/fushi_patched/<包名>（git 仓库：<仓库名>/<子目录>）。那是
+  # 本 checkout 自己的链接，由 `bash ci/apply-patches.sh`（fushi/tool/patched_pub.dart）
+  # 指到全机共用的不可变副本：上游原包（pub.dev 归档按 sha256 校验 / git 钉的 commit）
+  # + ci/patches 下同名目录的整文件覆盖，按「包-版本-补丁内容哈希」寻址。全局 pub
+  # cache 永远不改，分支之间、dist 的各 slot 之间互不污染。所以任何 pub get 之前都要
+  # 先跑一次 ci/apply-patches.sh（bootstrap / dist prepare / 每个 CI job 都这样做）；
+  # 链接缺了 pub 会直接报找不到 pubspec.yaml。
+  # 一个补丁目录对应一条 override、版本号与 lock 一致，由
+  # fushi/test/build/patched_pub_alignment_guard_test.dart 守。
+  archive:
+    path: .dart_tool/fushi_patched/archive
+  audio_service:
+    path: .dart_tool/fushi_patched/audio_service
+  dartssh2:
+    path: .dart_tool/fushi_patched/dartssh2
+  file_picker:
+    path: .dart_tool/fushi_patched/file_picker
+  flutter_inappwebview_ios:
+    path: .dart_tool/fushi_patched/flutter_inappwebview_ios
+  flutter_inappwebview_macos:
+    path: .dart_tool/fushi_patched/flutter_inappwebview_macos
+  flutter_local_notifications_windows:
+    path: .dart_tool/fushi_patched/flutter_local_notifications_windows
+  flutter_webrtc:
+    path: .dart_tool/fushi_patched/flutter_webrtc
+  fluttertoast:
+    path: .dart_tool/fushi_patched/fluttertoast
+  gamepads_linux:
+    path: .dart_tool/fushi_patched/gamepads_linux
+  image_picker_android:
+    path: .dart_tool/fushi_patched/image_picker_android
+  media_kit:
+    path: .dart_tool/fushi_patched/media_kit
+  package_info_plus:
+    path: .dart_tool/fushi_patched/package_info_plus
+  pdfrx_engine:
+    path: .dart_tool/fushi_patched/pdfrx_engine
+  permission_handler_android:
+    path: .dart_tool/fushi_patched/permission_handler_android
+  url_launcher_android:
+    path: .dart_tool/fushi_patched/url_launcher_android
+  # fushi-subtitles 同仓同 sha 的三个包一起指向打过补丁的那份仓库副本（只钉一份，
+  # 否则同一份算法会被解析成两个副本）。sha 以 ci/patches/git/fushi-subtitles-<sha>/
+  # 的目录名为准，必须与 fushi/pubspec.yaml、packages/fushi_engine/pubspec.yaml、
+  # packages/fushi_server/pubspec.yaml 里 git 依赖的 ref 逐字一致
+  # （git_dep_sha_single_source_guard_test.dart）。fushi_asr_subtitles 的 pubspec 把
+  # fushi_asr_core 写成 `^0.1.0`（上游 workspace 里靠 workspace 解析），单包引进来时
+  # pub 会去 pub.dev 找（那儿没有，publish_to: none）——这里的 override 同时解决它。
   fushi_asr_core:
-    git:
-      url: https://github.com/hajisensai/fushi-subtitles.git
-      path: packages/asr_core
-      ref: 5284dbf0f607a0b4a7b8f4f7733072795d2233fb
+    path: .dart_tool/fushi_patched/fushi-subtitles/packages/asr_core
+  fushi_asr_onnx_ffi:
+    path: .dart_tool/fushi_patched/fushi-subtitles/packages/asr_onnx_ffi
+  fushi_asr_subtitles:
+    path: .dart_tool/fushi_patched/fushi-subtitles/packages/asr_subtitles
+  # archive（上面那条 path override，钉 3.6.1）的来由：
   # fushi_asr_onnx_ffi（仅无头 fushi_server 依赖）把 archive 钉成 ^4.0.0，本仓其余
   # 全部钉 ^3.6.1；pub workspace 只解析一次，两者无法共存。
   #
@@ -190,13 +235,11 @@ dependency_overrides:
   # 往下钉需要一行兼容补丁：上游整个包只有三处 archive API，其中
   # `ort_provisioning.dart` 的 `entry.readBytes()` 是 4.x 专有（实测编译失败：
   # "The method 'readBytes' isn't defined for the type 'ArchiveFile'"），3.x 的等价
-  # 物是 `entry.content`。补丁在
-  # `ci/patches/git/fushi-subtitles-<sha>/`，由 `ci/apply-patches.sh` 打进 pub-cache。
+  # 物是 `entry.content`。补丁在 `ci/patches/git/fushi-subtitles-<sha>/`。
   #
   # 这是上游约束过紧的兼容层，不是本仓缺陷。清理条件：上游把那行换成 3/4 通吃的
-  # 写法、或把约束放宽成 `>=3.6.1 <5.0.0`——届时删掉这条 override 与补丁目录。
-  # sha 一变补丁自动跳过并告警，不会静默失效。
-  archive: ^3.6.1
+  # 写法、或把约束放宽成 `>=3.6.1 <5.0.0`——届时删掉这条兼容补丁。sha 一变而补丁
+  # 目录没跟着改名，ci/apply-patches.sh 直接报错，不会静默失效。
 
 # Melos 7 的配置位置就是这里（7.0 起 melos.yaml 被废弃）。包列表不再重复声明：
 # 成员由上面的 workspace: 决定，melos 直接读它。
@@ -207,17 +250,20 @@ melos:
   command:
     bootstrap:
       # workspace 下 pub 只在根解析一次，melos 不再需要写 pubspec_overrides.yaml
-      # （usePubspecOverrides 是 Melos 6 时代给独立解析用的）。这里只保留装完
-      # 依赖后的收尾：打非 vendored 的 pub-cache 补丁，再生成不入库的
-      # fushi/lib/i18n/strings.g.dart（fushi/tool/gen_i18n.dart）。需要 bash（Windows 上是
-      # Git Bash）。Windows 原生路径是 tool/bootstrap.ps1 —— melos bootstrap 在
-      # Windows 有 CJK 编码 bug。不入库的预编译二进制（tool/vendored_binaries.json）
-      # 也在这里取回，与 tool/bootstrap.sh 同步。不参加 workspace 统一求解的包
-      # （tool/pub_get_standalone.sh）同样在这里各自解析。
+      # （usePubspecOverrides 是 Melos 6 时代给独立解析用的）。pre 钩子在 pub get
+      # 之前备好打过补丁的第三方包（根 pubspec 的 path override 指向的
+      # .dart_tool/fushi_patched/ 链接，见 ci/apply-patches.sh）；post 钩子做装完依赖后
+      # 的收尾：生成不入库的 fushi/lib/i18n/strings.g.dart（fushi/tool/gen_i18n.dart）。
+      # 需要 bash（Windows 上是 Git Bash）。Windows 原生路径是 tool/bootstrap.ps1 ——
+      # melos bootstrap 在 Windows 有 CJK 编码 bug。不入库的预编译二进制
+      # （tool/vendored_binaries.json）也在这里取回，与 tool/bootstrap.sh 同步。不参加
+      # workspace 统一求解的包（tool/pub_get_standalone.sh）同样在这里各自解析。
       hooks:
+        pre: |
+          bash ci/apply-patches.sh
         post: |
           if python3 -c '' >/dev/null 2>&1; then py=python3; else py=python; fi
-          "$py" tool/vendored_binaries.py fetch && bash tool/pub_get_standalone.sh && bash ci/apply-patches.sh && dart fushi/tool/gen_i18n.dart
+          "$py" tool/vendored_binaries.py fetch && bash tool/pub_get_standalone.sh && dart fushi/tool/gen_i18n.dart
 
   scripts:
     analyze:

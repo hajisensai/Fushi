@@ -387,6 +387,32 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
 # 放在代理解析之后：python 的 urllib 认 HTTPS_PROXY / HTTP_PROXY。
 & (Join-Path $PSScriptRoot 'vendored_binaries.ps1')
 
+# 打过补丁的第三方包（单一真值 ci/apply-patches.sh → fushi/tool/patched_pub.dart）必须在
+# pub get **之前**备好：根 pubspec 用 path override 把它们指到 .dart_tool/fushi_patched/<包>，
+# 这一步把这些链接指向全机共用、按内容寻址的不可变副本（全局 pub cache 永远不改），顺带
+# 打 Flutter SDK 补丁、修复旧分支留在 pub cache 里的补丁残留。用 Git Bash 跑
+# （见 Resolve-GitBash；绝不用 WSL bash）。
+$gitBash = Resolve-GitBash
+Write-Host "Patched packages + Flutter SDK patches... (bash: $gitBash)" -ForegroundColor Cyan
+# apply-patches.sh 选 dart、找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
+# flutter —— 必须钉成下面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
+# 用正斜杠：交给 Git Bash 的路径别带反斜杠。
+$flutterSdkRoot = (Split-Path -Parent (Split-Path -Parent $flutter)) -replace '\\', '/'
+$previousFlutterRoot = $env:FLUTTER_ROOT
+$env:FLUTTER_ROOT = $flutterSdkRoot
+Push-Location $root
+try {
+    & $gitBash ci/apply-patches.sh
+    $patchExit = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+if ($patchExit -ne 0) {
+    $env:FLUTTER_ROOT = $previousFlutterRoot
+    throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)."
+}
+
 # Pub workspace：解析只在根发生一次，产出唯一的 pubspec.lock 和唯一的
 # .dart_tool/package_config.json，所有成员共用。
 #
@@ -400,6 +426,7 @@ Push-Location $root
 & $flutter pub get
 if ($LASTEXITCODE -ne 0) {
     Pop-Location
+    $env:FLUTTER_ROOT = $previousFlutterRoot
     if ($proxy) {
         throw "flutter pub get failed in workspace root（已经过代理 $proxy，来源: $($resolved.Source)）。若是网络错误，先确认该代理进程还活着、端口没变。"
     }
@@ -409,24 +436,13 @@ Pop-Location
 
 Write-Host "`nWorkspace resolved (single lockfile at repo root)." -ForegroundColor Green
 
-# Apply pub-cache patches for the non-vendored packages (single source of truth:
-# ci/apply-patches.sh), run with Git Bash (see Resolve-GitBash; never the WSL bash).
-$gitBash = Resolve-GitBash
-Write-Host "Resolving standalone packages + applying pub-cache patches... (bash: $gitBash)" -ForegroundColor Cyan
-# apply-patches.sh 自己找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
-# flutter —— 必须钉成上面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
-# 用正斜杠：交给 Git Bash 的路径别带反斜杠。
-$flutterSdkRoot = (Split-Path -Parent (Split-Path -Parent $flutter)) -replace '\\', '/'
-$previousFlutterRoot = $env:FLUTTER_ROOT
-$env:FLUTTER_ROOT = $flutterSdkRoot
+# 不参加 workspace 统一求解的包（analyzer 插件 packages/fushi_lints：它的门与包测试要
+# 自己的 package_config）各自解析，清单与原因在 tool/pub_get_standalone.sh。
+Write-Host "Resolving standalone packages... (bash: $gitBash)" -ForegroundColor Cyan
 Push-Location $root
 try {
-    # 不参加 workspace 统一求解的包（analyzer 插件 packages/fushi_lints：它的门与包测试要
-    # 自己的 package_config）各自解析，清单与原因在 tool/pub_get_standalone.sh。
     & $gitBash tool/pub_get_standalone.sh
     $standaloneExit = $LASTEXITCODE
-    & $gitBash ci/apply-patches.sh
-    $patchExit = $LASTEXITCODE
 }
 finally {
     Pop-Location
@@ -434,9 +450,6 @@ finally {
 }
 if ($standaloneExit -ne 0) {
     throw "tool/pub_get_standalone.sh failed (bash: $gitBash, exit $standaloneExit)."
-}
-if ($patchExit -ne 0) {
-    throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)."
 }
 
 # fushi/lib/i18n/strings.g.dart 不入库：由 i18n json 生成（slang + dart format，带戳记，

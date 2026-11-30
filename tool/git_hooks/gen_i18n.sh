@@ -72,6 +72,16 @@ if [ -z "$dart" ]; then
   hook_exit 1
 fi
 
+# The patched third-party packages are path overrides on links under
+# .dart_tool/fushi_patched/ (fushi/tool/patched_pub.dart): a ref with another
+# patch set needs them pointed at its copies before anything compiles (and
+# before `dart run slang` checks the resolution). A no-op when they match.
+patched="$root/fushi/tool/patched_pub.dart"
+if [ -f "$patched" ] && ! "$dart" "$patched" link "--repo=$root" >/dev/null; then
+  say "fushi/tool/patched_pub.dart link failed; patched packages are stale -- run: bash ci/apply-patches.sh"
+  hook_exit 1
+fi
+
 "$dart" "$gen"
 rc=$?
 if [ "$rc" -ne 0 ]; then
