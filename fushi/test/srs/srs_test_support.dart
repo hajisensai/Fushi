@@ -155,7 +155,7 @@ Future<SrsStorage> openSrsTestStorage() async {
 Future<(FushiDatabase, SrsDbStore)> openSrsTestStore({
   String profileUid = kSrsTestProfile,
   String deviceId = 'dev',
-  FsrsEngine? engine = const SrsTestEngine(),
+  FsrsEngine engine = const SrsTestEngine(),
   SrsTestClock? clock,
   SrsStyleStore? styles,
   SrsStorage? storage,

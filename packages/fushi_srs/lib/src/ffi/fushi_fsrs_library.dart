@@ -19,14 +19,41 @@ const String kFushiFsrsIdAuditEnv = 'FUSHI_FSRS_ID_AUDIT';
 const String kFushiFsrsIdAuditDir = 'id_audit';
 
 /// Dart 绑定期望的 C ABI 版本，与 native/fushi_fsrs/src/lib.rs 的 `ABI_VERSION` 一致。
-/// 不一致视为库不可用（不崩、不猜着调）。
+/// 不一致的库不加载（请求 / 响应形状可能已变，不猜着调），按加载失败报错。
 const int kFushiFsrsAbiVersion = 8;
 
-/// 已加载的 fushi_fsrs 原生库（fsrs-rs 的 C ABI）。
+/// fushi_fsrs 原生库加载失败（或 ABI 不符 / 缺符号）。
 ///
-/// 库缺失是**正常部署形态**（某平台没随包、CI 测试机没编），所以加载失败不抛，
-/// 而是 [tryLoad] 返回 null / [isAvailable] 为 false。与 packages/fushi_p2p 的
-/// `FushiP2p` 同一套定位规则。
+/// fushi_fsrs 是**硬依赖**（native/crates.json：每个平台 `required: always`），五个平台 app 与
+/// 无头服务端都随包，排程 / 复习库 / ID 派生都没有 Dart 回退。走到这里说明部署坏了（构建漏了库 /
+/// 架构不符 / 库比绑定旧），所以抛出带库名与逐个候选路径失败原因的异常，而不是把复习判成「不可用」。
+///
+/// 是 [Error] 而不是 [Exception]：这是部署缺陷，调用方不该把它当业务失败吞掉重试。
+final class FushiFsrsUnavailableError extends Error {
+  FushiFsrsUnavailableError(this.message, [this.attempts = const <String>[]]);
+
+  final String message;
+
+  /// 逐个候选路径的失败原因。
+  final List<String> attempts;
+
+  @override
+  String toString() {
+    final StringBuffer out = StringBuffer(
+      'FushiFsrsUnavailableError: $message',
+    );
+    for (final String attempt in attempts) {
+      out.write('\n  - $attempt');
+    }
+    out.write(
+      '\n  (build it with native/fushi_fsrs/build_*.{ps1,sh}, which tool/native_libs.ps1 '
+      'and tool/bootstrap.sh run, or set $kFushiFsrsLibEnv to its absolute path)',
+    );
+    return out.toString();
+  }
+}
+
+/// 已加载的 fushi_fsrs 原生库（fsrs-rs 的 C ABI）。定位规则与 `FushiCompute` / `FushiP2p` 一致。
 class FushiFsrs {
   FushiFsrs._(this.bindings, this.libraryPath);
 
@@ -58,20 +85,23 @@ class FushiFsrs {
     return on;
   }
 
-  static bool _defaultResolved = false;
   static FushiFsrs? _default;
+  static FushiFsrsUnavailableError? _defaultError;
 
-  /// 按默认规则加载一次并缓存（见 [libraryCandidates]）。
-  static FushiFsrs? get instance {
-    if (!_defaultResolved) {
-      _default = tryLoad();
-      _defaultResolved = true;
+  /// 按默认规则加载一次并缓存（见 [libraryCandidates]）；失败抛
+  /// [FushiFsrsUnavailableError]（之后每次访问都抛同一个）。
+  static FushiFsrs get instance {
+    final FushiFsrs? loaded = _default;
+    if (loaded != null) return loaded;
+    final FushiFsrsUnavailableError? error = _defaultError;
+    if (error != null) throw error;
+    try {
+      return _default = load();
+    } on FushiFsrsUnavailableError catch (e) {
+      _defaultError = e;
+      rethrow;
     }
-    return _default;
   }
-
-  /// 默认规则下原生库是否可用。永不抛。
-  static bool get isAvailable => instance != null;
 
   /// 当前平台的裸库名。
   static String defaultLibraryName() {
@@ -96,7 +126,7 @@ class FushiFsrs {
   ///    `Contents/Frameworks`（Runner 的 `@executable_path/../Frameworks` rpath）、
   ///    Linux 桌面从 `bundle/lib/`（`$ORIGIN/lib`）加载都走这条。
   ///
-  /// iOS 不走候选：静态库链进主二进制，见 [tryLoad]。
+  /// iOS 不走候选：静态库链进主二进制，见 [load]。
   static List<String> libraryCandidates({
     String? libraryPath,
     Map<String, String>? environment,
@@ -184,63 +214,82 @@ class FushiFsrs {
     return null;
   }
 
-  /// 按 [libraryCandidates] 顺序加载原生库；全部失败返回 null（不抛）。
+  /// 按 [libraryCandidates] 顺序加载原生库；全部失败抛 [FushiFsrsUnavailableError]，
+  /// 带每个候选的失败原因。
   ///
-  /// 显式给了 [libraryPath] 时**只试这一个**：调用方点名要某个文件（测试、harness），
-  /// 那个文件不能用就该报不可用，而不是悄悄换成系统里别的副本。
+  /// 显式给了 [libraryPath] 时**只试这一个**：调用方点名要某个文件（测试、harness、后台 isolate 重新加载
+  /// 主 isolate 那一份），那个文件不能用就该报错，而不是悄悄换成系统里别的副本。
   /// [environment] / [executablePath] / [currentDirectory] / [debugBuild] 仅供测试覆盖定位输入。
-  static FushiFsrs? tryLoad({
+  static FushiFsrs load({
     String? libraryPath,
     Map<String, String>? environment,
     String? executablePath,
     String? currentDirectory,
     bool? debugBuild,
   }) {
-    try {
-      if (Platform.isIOS) {
-        // iOS 以静态库（native/fushi_ios_umbrella）链进主二进制。
-        return _bind(DynamicLibrary.process(), null);
+    if (Platform.isIOS && (libraryPath == null || libraryPath.isEmpty)) {
+      // iOS 以静态库（native/fushi_ios_umbrella）链进主二进制。
+      final DynamicLibrary process = DynamicLibrary.process();
+      final (FushiFsrsBindings? bindings, String? error) = _bind(process);
+      if (bindings == null) {
+        throw FushiFsrsUnavailableError(
+          'fushi_fsrs is not linked into this iOS binary '
+          '(native/fushi_ios_umbrella): $error',
+        );
       }
-      final List<String> candidates =
-          libraryPath != null && libraryPath.isNotEmpty
-          ? <String>[libraryPath]
-          : libraryCandidates(
-              environment: environment,
-              executablePath: executablePath,
-              currentDirectory: currentDirectory,
-              debugBuild: debugBuild,
-            );
-      for (final String candidate in candidates) {
-        final bool isBareName =
-            !candidate.contains('/') &&
-            !candidate.contains(Platform.pathSeparator);
-        if (!isBareName && !File(candidate).existsSync()) continue;
-        final DynamicLibrary lib;
-        try {
-          lib = DynamicLibrary.open(candidate);
-        } on ArgumentError {
-          continue; // 打不开（架构不符 / 依赖缺失 / 系统路径没有）：试下一个。
-        }
-        final FushiFsrs? loaded = _bind(lib, candidate);
-        if (loaded != null) return loaded;
-      }
-      return null;
-    } on Object {
-      // 任何意外（文件系统异常等）都只意味着「不可用」，绝不抛给调用方。
-      return null;
+      return FushiFsrs._(bindings, null);
     }
+    final List<String> candidates =
+        libraryPath != null && libraryPath.isNotEmpty
+        ? <String>[libraryPath]
+        : libraryCandidates(
+            environment: environment,
+            executablePath: executablePath,
+            currentDirectory: currentDirectory,
+            debugBuild: debugBuild,
+          );
+    final List<String> attempts = <String>[];
+    for (final String candidate in candidates) {
+      final bool isBareName =
+          !candidate.contains('/') &&
+          !candidate.contains(Platform.pathSeparator);
+      if (!isBareName && !File(candidate).existsSync()) {
+        attempts.add('$candidate: not found');
+        continue;
+      }
+      final DynamicLibrary lib;
+      try {
+        lib = DynamicLibrary.open(candidate);
+      } on ArgumentError catch (e) {
+        // 打不开（架构不符 / 依赖缺失 / 系统路径没有）：记下原因，试下一个。
+        attempts.add('$candidate: cannot open (${e.message})');
+        continue;
+      }
+      final (FushiFsrsBindings? bindings, String? error) = _bind(lib);
+      if (bindings == null) {
+        attempts.add('$candidate: $error');
+        continue;
+      }
+      return FushiFsrs._(bindings, candidate);
+    }
+    throw FushiFsrsUnavailableError(
+      'cannot load ${defaultLibraryName()}',
+      attempts,
+    );
   }
 
-  static FushiFsrs? _bind(DynamicLibrary lib, String? path) {
+  /// 把 [lib] 绑成符号表；用不了时给原因（缺符号 / ABI 不符），由 [load] 记进失败清单。
+  static (FushiFsrsBindings?, String?) _bind(DynamicLibrary lib) {
     final FushiFsrsBindings bindings;
     try {
       bindings = FushiFsrsBindings(lib);
-    } on ArgumentError {
-      return null; // 缺符号：不是这个库 / 版本太老。
+    } on ArgumentError catch (e) {
+      return (null, 'missing symbols (${e.message})');
     }
-    if (bindings.ffsrs_abi_version() != kFushiFsrsAbiVersion) {
-      return null; // ABI 不符：请求 / 响应形状可能已变，宁可不可用。
+    final int abi = bindings.ffsrs_abi_version();
+    if (abi != kFushiFsrsAbiVersion) {
+      return (null, 'ABI version $abi, bindings expect $kFushiFsrsAbiVersion');
     }
-    return FushiFsrs._(bindings, path);
+    return (bindings, null);
   }
 }

@@ -94,6 +94,7 @@ import 'package:fushi_audio/fushi_audio.dart'
     show FavoriteSentence, FavoriteSentenceRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 // 报告里的「对端缺能力」类型随 SyncRunReport 一起给到消费方。
 export 'package:fushi/src/sync/sync_peer_gap.dart';
@@ -955,8 +956,9 @@ class SyncOrchestrator {
            DirectoryAggregatePeerSnapshotCache(
              () async => Directory(
                p.join(
-                 (await enginePaths.supportRootDirectory()).path,
-                 'sync_cache',
+                 AppStorageArea.syncCache.pathUnder(
+                   (await enginePaths.supportRootDirectory()).path,
+                 ),
                  'manifests',
                ),
              ),

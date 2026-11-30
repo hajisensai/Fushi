@@ -14,11 +14,11 @@ import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
-import 'package:fushi_engine/sync/music_library_host_module.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const String _token = 'music-host-token';
 
@@ -192,15 +192,14 @@ void main() {
     mvId = (await db.listMusicVideos(
       't1',
     )).firstWhere((MusicVideoRow r) => r.kind == MusicVideoKind.local).id;
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[
-        MusicLibraryHostModule(
-          EngineMusicLibraryHost(database: () => db, cddaSupported: false),
-        ),
-      ],
+      musicLibrary: EngineMusicLibraryHost(
+        database: () => db,
+        cddaSupported: false,
+      ),
     );
     await server.start();
   });
@@ -552,11 +551,11 @@ void main() {
   });
 
   test('没接音乐库：能力位无 music，路由 404', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: '${tmp.path}/bare',
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[MusicLibraryHostModule(null)],
+      musicLibrary: null,
     );
     await bare.start();
     addTearDown(bare.stop);
@@ -566,24 +565,23 @@ void main() {
     );
     final _Res r = await _send(bare, 'GET', '/api/library/music/albums');
     expect(r.status, 404);
-    expect(r.body, 'Music library off');
+    expect(
+      InterconnectDenial.parseBody(r.body),
+      InterconnectDenial.notAvailable,
+    );
   });
 
   test('MV 远程匹配 / 候选 / 绑定 / 解绑（design-imusic-q9）', () async {
     final _FakeMatcher matcher = _FakeMatcher(db);
-    final FushiSyncServer withMatcher = FushiSyncServer(
+    final FushiSyncServer withMatcher = partialSyncServer(
       syncDataDir: '${tmp.path}/q9',
       port: 0,
       token: _token,
-      modules: <InterconnectHostModule>[
-        MusicLibraryHostModule(
-          EngineMusicLibraryHost(
-            database: () => db,
-            cddaSupported: false,
-            videoMatcher: matcher,
-          ),
-        ),
-      ],
+      musicLibrary: EngineMusicLibraryHost(
+        database: () => db,
+        cddaSupported: false,
+        videoMatcher: matcher,
+      ),
     );
     await withMatcher.start();
     addTearDown(withMatcher.stop);
@@ -591,18 +589,46 @@ void main() {
         _obj(await _send(withMatcher, 'GET', '/api/capabilities'))['music']!
             as Map<String, Object?>;
     expect(caps['videoMatch'], isTrue);
-    // 没装匹配器的 host：能力位为假，写路由 501。
+    // 没装匹配器的 host：能力位为假，这一组三条路由都是「没装」——端点表回的那一种 404（能力位与路由
+    // 读同一份功能声明）。同路径的 GET（列出绑定）不属于这个功能，照常可用。
     final Map<String, Object?> bareCaps =
         _obj(await _send(server, 'GET', '/api/capabilities'))['music']!
             as Map<String, Object?>;
     expect(bareCaps['videoMatch'], isFalse);
+    for (final (String method, String path, Object? json)
+        in <(String, String, Object?)>[
+          ('POST', '/api/library/music/tracks/t1/videos/rematch', null),
+          (
+            'GET',
+            '/api/library/music/tracks/t1/videos/candidates?source=anime',
+            null,
+          ),
+          (
+            'POST',
+            '/api/library/music/tracks/t1/videos',
+            <String, Object?>{'kind': 'anime', 'ref': 'x'},
+          ),
+        ]) {
+      final _Res off = await _send(server, method, path, json: json);
+      expect(off.status, 404, reason: '$method $path');
+      expect(off.body, InterconnectDenial.notAvailable.body, reason: path);
+    }
     expect(
       (await _send(
         server,
-        'POST',
+        'GET',
+        '/api/library/music/tracks/t1/videos',
+      )).status,
+      200,
+    );
+    // 方法不对：表回 405（装没装都一样，先于「没装」）。
+    expect(
+      (await _send(
+        withMatcher,
+        'GET',
         '/api/library/music/tracks/t1/videos/rematch',
       )).status,
-      501,
+      405,
     );
 
     final _Res re = await _send(
@@ -740,23 +766,19 @@ void main() {
               File(wavPath).writeAsBytesSync(<int>[1, 2, 3]);
             },
       );
-      full = FushiSyncServer(
+      full = partialSyncServer(
         syncDataDir: tmp.path,
         port: 0,
         token: _token,
-        modules: <InterconnectHostModule>[
-          MusicLibraryHostModule(
-            EngineMusicLibraryHost(
-              database: () => db,
-              cddaSupported: true,
-              materializer: materializer,
-              networkSource: (MusicTrackRow t) async => (
-                url: Uri.parse('http://127.0.0.1:${upstream.port}/x.flac'),
-                headers: <String, String>{'Authorization': 'Basic nas'},
-              ),
-            ),
+        musicLibrary: EngineMusicLibraryHost(
+          database: () => db,
+          cddaSupported: true,
+          materializer: materializer,
+          networkSource: (MusicTrackRow t) async => (
+            url: Uri.parse('http://127.0.0.1:${upstream.port}/x.flac'),
+            headers: <String, String>{'Authorization': 'Basic nas'},
           ),
-        ],
+        ),
       );
       await full.start();
     });

@@ -443,7 +443,9 @@ final List<_ForbiddenPattern> _forbiddenPathForms = <_ForbiddenPattern>[
       r'i18n|CLAUDE\.md|build\b|docs\b)',
     ),
     allowed: <String, String>{
-      '.github/workflows/history-guard.yml':
+      // 判据只此一份：history-guard.yml 的步骤与本机 pre_push_check 都跑这个脚本
+      // （后者从 workflow 步骤读命令行），别处不许再抄这条路径。
+      'tool/history_guard.sh':
           '识别 2026-11-01 重写前旧历史的标记：旧历史里 app 目录还叫 hibiki/，'
           '生成的 hibiki/lib/i18n/strings.g.dart 必须按原路径写才认得出。',
     },

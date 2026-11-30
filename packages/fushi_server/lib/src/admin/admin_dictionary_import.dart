@@ -27,7 +27,6 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/upload_store.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart';
-import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
@@ -364,16 +363,14 @@ class AdminDictionaryImport {
     );
   }
 
-  /// 原生导入器就是词典引擎的原生库：引擎没加载时导入必然失败，先说清原因（409），
-  /// 免得交给导入器才报一句「找不到符号」。`.fushidict` 不经原生导入器，不受此限。
+  /// 原生导入器就是词典引擎的原生库，引擎随互联主机起停：主机没在运行时先说清原因（409），
+  /// 不在这条管理请求里另开一份引擎。`.fushidict` 不经原生导入器，不受此限。
   void _ensureImporterAvailable() {
     if (_importer != null) return;
-    final ServerDictionaryHost? engine = ctx.host.dictionaries;
-    if (engine?.available ?? false) return;
+    if (ctx.host.dictionaries != null) return;
     throw UploadRejected(
       409,
-      'dictionary engine unavailable: '
-      '${engine?.unavailableReason ?? 'the interconnect host is not running'}',
+      'dictionary engine unavailable: the interconnect host is not running',
     );
   }
 }

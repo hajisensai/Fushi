@@ -31,7 +31,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
-        fushiDatabaseFileName,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
@@ -272,9 +271,8 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       // 合并导入落到的是活库 fushi.db。改名前的 legacy hibiki.db 已不再被改名：
       // 门槛以下的库（含目录里只有 hibiki.db 的情形）在 mergeRestoreBackup 开库前
       // 就以 UnsupportedLegacySchemaException 拒绝，走不到这里。
-      final String dbPath = p.join(
+      final String dbPath = AppStorageArea.mainDatabase.pathUnder(
         appModel.databaseDirectory.path,
-        fushiDatabaseFileName,
       );
       final List<String> countProblems = MigrationImporter.verifyImportedCounts(
         dbPath: dbPath,

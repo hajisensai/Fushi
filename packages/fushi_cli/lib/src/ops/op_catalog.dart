@@ -118,9 +118,9 @@ class OpCatalog {
 
 /// 进程内调用器：AI 助手与 `/api/admin/ops/call` 都经它调操作。
 ///
-/// 参数严格校验（未知参数、类型、枚举、必填一律 400 回给调用方），表态参数按
-/// [OpCaller] 处理，再经与 HTTP 直连同一个 [OpArgs.parse]（进程内口径）得到 [OpArgs]
-/// 调 [FushiOp.run]——与按钮、`fushi_cli` 走同一个方法。
+/// 表态参数按 [OpCaller] 处理（模型不许给），再经与 HTTP 直连同一个 [FushiOp.parse]
+/// 得到 [OpArgs]（未知参数、类型、枚举、必填一律 400 回给调用方）调 [FushiOp.run]——
+/// 与按钮、`fushi_cli` 走同一个方法。
 class OpInvoker {
   OpInvoker(this.catalog, {bool Function()? ready})
     : _ready = ready ?? _alwaysReady;
@@ -175,8 +175,8 @@ class OpInvoker {
   /// 校验参数并拼出 [OpArgs]（单独暴露给测试与「确认卡片」预览）。
   ///
   /// 这里只做进程内调用独有的两件事——表态参数由谁给（模型不许给）、对象参数铺进
-  /// body 顶层——然后交给 [OpArgs.parse]（进程内口径：拒绝未知参数、查必填），转换
-  /// 只有 [coerceOpParam] 一份。
+  /// body 顶层——然后交给 [FushiOp.parse]（与 HTTP 直连同一个：拒绝未知参数、查必填、
+  /// 转换），转换只有 [coerceOpParam] 一份。
   OpArgs buildCall(
     FushiOp op,
     Map<String, Object?> args, {
@@ -195,9 +195,9 @@ class OpInvoker {
       }
       if (entry.value == null) continue;
       if (param.inPath) {
-        pathParams[param.name] = '${_coerce(param, entry.value!)}';
+        pathParams[param.name] = '${coerceOpParam(param, entry.value!)}';
       } else if (param.spread) {
-        final Object value = _coerce(param, entry.value!);
+        final Object value = coerceOpParam(param, entry.value!);
         for (final MapEntry<String, Object?> e
             in (value as Map<String, Object?>).entries) {
           if (declared.containsKey(e.key)) {
@@ -206,8 +206,11 @@ class OpInvoker {
           body[e.key] = e.value;
         }
       } else {
-        // 旧路径的 handler 直接读 body：放转换后的值（与 [OpArgs.values] 同一份）。
-        body[param.name] = _coerce(param, entry.value!);
+        // 旧路径的 handler 直接读 body：放转换后的值。OpSpec 来路的原样放，由
+        // [FushiOp.parse] 统一转换（空白字符串在那里才定算不算给了）。
+        body[param.name] = op.declared
+            ? entry.value
+            : coerceOpParam(param, entry.value!);
       }
     }
     for (final String gate in grantedGates) {
@@ -222,8 +225,7 @@ class OpInvoker {
         throw CtlFailure.badRequest('$name 缺失');
       }
     }
-    return OpArgs.parse(
-      op.decl,
+    return op.parse(
       CtlCall(
         method: op.decl.method,
         path: op.decl.fillPath(pathParams),
@@ -231,10 +233,6 @@ class OpInvoker {
         body: body,
         fromModel: caller == OpCaller.model,
       ),
-      surface: OpCallSurface.inProcess,
     );
   }
-
-  static Object _coerce(OpParam param, Object value) =>
-      coerceOpParam(param, value, OpCallSurface.inProcess);
 }

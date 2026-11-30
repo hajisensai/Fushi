@@ -110,6 +110,25 @@ class ScanSummary {
   final List<String> pruneNotes = <String>[];
   final List<String> errors = <String>[];
 
+  /// 这次扫描处理成了的条目数：新入库、已在库（跳过）、就地更新、对账回收、
+  /// 看过但缺字幕没导入的有声书。[errors] 非空而这里是 0 = 扫描什么都没做成
+  /// （扫描任务据此判 failed，见 `scanTaskOutcome`）。
+  int get handledItems =>
+      videosAdded +
+      videosSkipped +
+      videosPruned +
+      booksAdded +
+      booksSkipped +
+      booksPruned +
+      mangaAdded +
+      mangaSkipped +
+      mangaPruned +
+      audiobooksAdded +
+      audiobooksSkipped +
+      audiobooksUpdated +
+      audiobooksPruned +
+      audiobooksNeedSubtitle;
+
   @override
   String toString() =>
       'videos +$videosAdded (skipped $videosSkipped, pruned $videosPruned), '

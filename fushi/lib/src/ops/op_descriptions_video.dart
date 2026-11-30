@@ -325,7 +325,7 @@ List<OpDescription> _describeScrapeOps(
         final VideoSourceScrapeConfirmation? pending = _pendingConfirmation(
           kit,
         );
-        return pending == null ? null : ctlVideoConfirmationId(pending);
+        return pending == null ? null : ctlVideoConfirmationId(pending).value;
       },
       claimedOf: (Object? result) =>
           _map(_map(result)['picked'])['identity'] as String?,
@@ -450,7 +450,7 @@ List<OpDescription> _describeDiscoveryOps(
     pattern: '$_video/discovery/search',
     summary:
         'Search anime / TV / movie works in the discovery sources. Returns '
-        'short ids (vw1…) valid during this app run.',
+        'opaque work ids valid during this app run only.',
     availability: discovery,
     params: const <OpParam>[
       OpParam.string('q', description: 'Search text.', required: true),
@@ -468,7 +468,8 @@ List<OpDescription> _describeDiscoveryOps(
     pattern: '$_video/discovery/works/:id/resources',
     summary:
         'Search downloadable resources (torrents) for a discovered work. '
-        'Returns short ids (vr1…) for video.discovery.acquire. Each resource '
+        'Returns opaque resource ids for video.discovery.acquire, valid during '
+        'this app run only. Each resource '
         'carries burnedInSubtitles (subtitles hard-coded into the picture, '
         'e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the '
         'original track); those are listed last. For language learning, do '
@@ -479,7 +480,7 @@ List<OpDescription> _describeDiscoveryOps(
     params: const <OpParam>[
       OpParam.string(
         'id',
-        description: 'Work short id (vw…) from video.discovery.search.',
+        description: 'Work id from video.discovery.search.',
         required: true,
         inPath: true,
       ),
@@ -500,7 +501,7 @@ List<OpDescription> _describeDiscoveryOps(
     params: const <OpParam>[
       OpParam.string(
         'id',
-        description: 'Resource short id (vr…) from video.discovery.resources.',
+        description: 'Resource id from video.discovery.resources.',
         required: true,
       ),
       OpParam.integer(
@@ -1281,7 +1282,8 @@ List<OpDescription> _describeSubtitleOps(
     pattern: '$_video/subtitle-search',
     summary:
         'Search online subtitle candidates for a scraped video without '
-        'downloading. Returns short ids (vs1…) for video.subtitle.download; '
+        'downloading. Returns opaque candidate ids for '
+        'video.subtitle.download, valid during this app run only; '
         'a candidate with "mismatch" is for a different work (e.g. a TV episode '
         'for a movie) and should not be offered.',
     availability: video,
@@ -1308,7 +1310,7 @@ List<OpDescription> _describeSubtitleOps(
     params: const <OpParam>[
       OpParam.string(
         'id',
-        description: 'Candidate short id (vs…) from video.subtitle.search.',
+        description: 'Candidate id from video.subtitle.search.',
         required: true,
       ),
     ],

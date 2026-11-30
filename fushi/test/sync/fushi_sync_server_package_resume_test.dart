@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联包端点 Range 续传守卫（提速批次二）：
 ///
@@ -56,7 +57,7 @@ void main() {
 
     setUp(() async {
       lib = _PkgService();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('pkg_srv').path,
         port: 0,
         token: token,
@@ -184,7 +185,7 @@ void main() {
   group('老 host 缺合集端点可见性（BUG-938 次因）', () {
     test('_syncCollectionsLive 不再静默跳过，错误可见', () async {
       // 老 host 模拟：不挂 libraryService → /api/library/collections 404。
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('old_host').path,
         port: 0,
         token: token,

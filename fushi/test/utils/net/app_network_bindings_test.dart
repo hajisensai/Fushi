@@ -107,7 +107,8 @@ void main() {
       expect(bindings, greaterThanOrEqualTo(0), reason: entry);
       expect(
         bindings,
-        lessThan(body.indexOf('MediaTrackingService(')),
+        // 两个入口都经 `_buildMediaTrackingService` 这一处装配追踪服务。
+        lessThan(body.indexOf('_buildMediaTrackingService')),
         reason:
             '$entry must configure outbound clients before constructing services',
       );

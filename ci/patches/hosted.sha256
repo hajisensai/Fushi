@@ -1,0 +1,23 @@
+# sha256 of the pub.dev archive each ci/patches/hosted/<package>-<version>/
+# overlay is applied to. The root pubspec overrides these packages with path
+# dependencies, so pubspec.lock no longer pins their archive hash; this file
+# does. fushi/tool/patched_pub.dart refuses an archive that does not match and
+# a hosted patch dir without a line here. When moving a patch to a new version,
+# take the hash from the old pubspec.lock entry (or the pub.dev API's
+# archive_sha256) of that version.
+cb6a278ef2dbb298455e1a713bda08524a175630ec643a242c399c932a0a1f7d  archive-3.6.1
+cb122c7c2639d2a992421ef96b67948ad88c5221da3365ccef1031393a76e044  audio_service-0.18.18
+e7c58c98bd11fb1c7bf7df0e1758c10e3a90f1ba83f0306510dab04ea58696d2  dartssh2-2.11.0
+ab13ae8ef5580a411c458d6207b6774a6c237d77ac37011b13994879f68a8810  file_picker-8.3.7
+5818cf9b26cf0cbb0f62ff50772217d41ea8d3d9cc00279c45f8aabaa1b4025d  flutter_inappwebview_ios-1.1.2
+c1fbb86af1a3738e3541364d7d1866315ffb0468a1a77e34198c9be571287da1  flutter_inappwebview_macos-1.1.2
+e97a1a3016512437d9c0b12fae7d1491c3c7b9aa7f03a69b974308840656b02a  flutter_local_notifications_windows-2.0.1
+c1d3674f61b14cbe98b60f0cce396835b1483163e644b8cd26fd3fdd55360fb9  flutter_webrtc-1.6.2+hotfix.3
+2f9c4d3f4836421f7067a28f8939814597b27614e021da9d63e5d3fb6e212d25  fluttertoast-8.2.1
+80bf70df6da6185926e6d8b2feb98e725e6fe99290afafaea91dba471e8c1c1e  gamepads_linux-0.1.2
+c2f3c66400649bd132f721c88218945d6406f693092b2f741b79ae9cdb046e59  image_picker_android-0.8.6+16
+ae9e79597500c7ad6083a3c7b7b7544ddabfceacce7ae5c9709b0ec16a5d6643  media_kit-1.2.6
+ceb027f6bc6a60674a233b4a90a7658af1aebdea833da0b5b53c1e9821a78c7b  package_info_plus-4.0.2
+80a1facaf8f587fb2592b53d424a6dc61f74e26c009395f8e52da7d3d3b6b1e6  pdfrx_engine-0.4.4
+d8cc6a62ded6d0f49c6eac337e080b066ee3bce4d405bd9439a61e1f1927bfe8  permission_handler_android-10.2.1
+1a5848f598acc5b7d8f7c18b8cb834ab667e59a13edc3c93e9d09cf38cc6bc87  url_launcher_android-6.0.34

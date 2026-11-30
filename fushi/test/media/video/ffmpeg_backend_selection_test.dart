@@ -92,11 +92,12 @@ void main() {
     );
     expect(pb.contains('KitFfmpegBackend()'), isTrue);
     expect(
-      bindings.contains(
-        'ffmpegPlatformBackendProvider = _platformFfmpegBackend;',
-      ),
+      RegExp(
+        r'ffmpegPlatformBackend:\s*const HostProvided<FfmpegBackend Function\(\)>\(\s*'
+        r'_platformFfmpegBackend\b',
+      ).hasMatch(bindings),
       isTrue,
-      reason: '分流函数必须真的装进引擎的 ffmpegPlatformBackendProvider',
+      reason: '分流函数必须真的装进引擎装配的 ffmpegPlatformBackend 槽位',
     );
     // BUG-1664：显式 ffmpeg 覆盖必须仍能把移动端拽回 CLI 后端。断言改钉**单一入口**
     // `ffmpegEnvOverride()`（原先钉的是 `FUSHI_FFMPEG` 字面量，那个字面量现在只存在于

@@ -24,7 +24,8 @@ class LocalSeedRig {
   /// 内容种子的 infohash（小写十六进制）。
   final String infoHash;
 
-  /// 做种 session 实际监听端口（127.0.0.1）。
+  /// 做种 session 实际的 TCP 监听端口（127.0.0.1）。UDP（uTP / DHT）口可能
+  /// 与它不同（BUG-2023 回退），要用时查 `seeder.sessionStatus().udpPort`。
   final int seederPort;
 
   /// 生成的 .torrent 文件路径。
@@ -50,11 +51,14 @@ class LocalSeedRig {
   }
 
   /// 起 rig：在 [workDir] 下建内容文件与 .torrent，并等做种就绪。
+  /// [seederListenInterfaces] 默认 `127.0.0.1:0`（系统分配）；测试可钉到
+  /// 特定端口复现端口相关问题（BUG-5628：TCP 口落在 UDP 保留段）。
   /// 失败（建 session / 做种超时等）抛 [StateError]，测试直接红。
   static Future<LocalSeedRig> start({
     required EmbeddedTorrentEngine engine,
     required Directory workDir,
     int contentBytes = 8 * 1024 * 1024,
+    String seederListenInterfaces = '127.0.0.1:0',
   }) async {
     final Directory seedDir = Directory('${workDir.path}/seed')
       ..createSync(recursive: true);
@@ -73,7 +77,7 @@ class LocalSeedRig {
     // 端口 0 = 系统分配；拿不到实际端口视为环境异常。
     final EmbeddedTorrentSession? seeder = EmbeddedTorrentSession.open(
       engine,
-      listenInterfaces: '127.0.0.1:0',
+      listenInterfaces: seederListenInterfaces,
     );
     if (seeder == null) throw StateError('cannot create seeder session');
     try {
@@ -84,9 +88,8 @@ class LocalSeedRig {
         },
         timeout: const Duration(seconds: 10),
         what: 'seeder listen port',
-        // BUG-2023：libtorrent 的 listen_failed_alert 带着 bind 的 errno，但
-        // bridge 的唯一收割点 drain_alerts
-        // （native/fushi_torrent/fushi_torrent_ffi.cpp:399）不认这个类型，
+        // BUG-2023：bridge 的 drain_alerts 只把 listen alert 收成端口表
+        // （BUG-5628 的 udp_port），不往 Dart 透 bind 的 errno，
         // 所以这里只能看到「端口永远是 0」。退而求其次：超时后在 Dart 侧
         // 自己 bind 一次 127.0.0.1:0，把「这台机器现在就 bind 不上回环临时端口」
         // 和「bridge/libtorrent 真出了问题」当场分开。纯诊断，不改判据。

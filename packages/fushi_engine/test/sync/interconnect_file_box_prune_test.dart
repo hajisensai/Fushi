@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/interconnect_file_box_prune.dart';
 import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 // BUG-4991：互联 host 同步根下旧版本客户端写下、host 从不读回的文件箱书文件夹，host 启动时
 // 收走；保留命名空间（还有人读的共享数据）与认不出的东西一律不碰。
@@ -49,7 +50,7 @@ void main() {
 
   test('旧客户端经 WebDAV 写进来的书文件夹在 host 下次启动前被收走，保留命名空间原样', () async {
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

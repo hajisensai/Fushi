@@ -46,6 +46,9 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart'
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
     show isYoutubeMusicSourceAvailable;
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
@@ -486,11 +489,9 @@ class _StageLyricClock implements FushiPlaybackClock {
   Duration get duration => _player.state.duration;
 }
 
-/// 画布 / ASS 的落盘目录（系统临时目录，按内容哈希命名、可随时清）。
+/// 画布 / ASS 的落盘目录（专属临时根，按内容哈希命名、可随时清）。
 Directory _stageCacheDir() {
-  final Directory d = Directory(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}fushi_karaoke',
-  );
+  final Directory d = appScratchDirectory(AppStorageArea.karaokeTemp);
   if (!d.existsSync()) d.createSync(recursive: true);
   return d;
 }

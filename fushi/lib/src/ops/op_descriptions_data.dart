@@ -479,7 +479,7 @@ Future<bool> _hostRunning(OpDescribeKit kit) async {
 const OpParam _jobId = OpParam.string(
   'id',
   description:
-      'Job id from downloads.job.list (direct-link jobs look like "direct:3").',
+      'Job id from downloads.job.list (direct-link jobs start with "direct:").',
   required: true,
   inPath: true,
 );

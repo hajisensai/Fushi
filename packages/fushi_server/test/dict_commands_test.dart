@@ -11,7 +11,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart';
-import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -385,8 +384,7 @@ void main() {
     });
   });
 
-  final String? libPath = resolveFushiDictsLibraryPath();
-  final bool haveLib = libPath != null && File(libPath).existsSync();
+  // libfushidicts_ffi 是硬依赖（登记表 host_test_lib）：缺库这条直接失败，不 skip。
   test('端到端：dict add 真导入 → dict ls 列出 → dict rm 删除', () async {
     final File zip = File(p.join(tmp.path, 'cli.zip'));
     final Archive archive = Archive();
@@ -471,7 +469,7 @@ void main() {
     );
     expect(jsonDecode(after.stdout.trim()), <Object>[]);
     FushiDicts.nativeLibraryPath = null;
-  }, skip: haveLib ? false : '没有 libfushidicts_ffi（设 $kFushiDictsLibEnv）');
+  });
 }
 
 class _Captured {
