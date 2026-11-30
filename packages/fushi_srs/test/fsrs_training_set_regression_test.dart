@@ -75,14 +75,10 @@ void _expectEvaluation(SrsEvaluation actual, Object? expected, String what) {
 }
 
 void main() {
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate();
+  final FfiFsrsEngine engine = FfiFsrsEngine.create();
   final Map<String, Object?> fixture = _fixture();
   final Map<String, Object?> results =
       fixture['results']! as Map<String, Object?>;
-
-  test('native fushi_fsrs library is available', () {
-    expect(engine, isNotNull, reason: 'native library not found');
-  });
 
   test('builder keeps one history per card and expands prefixes on demand', () {
     final SrsFsrsTrainingSet set = _trainingSet(fixture, withCardIds: true);
@@ -148,7 +144,7 @@ void main() {
       );
 
       test('computeParameters with card ids', () {
-        final List<double> params = engine!.computeParameters(
+        final List<double> params = engine.computeParameters(
           algorithm: a,
           items: withIds,
         );
@@ -156,7 +152,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 5)));
 
       test('computeParameters without card ids', () {
-        final List<double> params = engine!.computeParameters(
+        final List<double> params = engine.computeParameters(
           algorithm: a,
           items: _trainingSet(fixture, withCardIds: false),
         );
@@ -168,7 +164,7 @@ void main() {
 
       test('evaluate (default and fitted params)', () {
         _expectEvaluation(
-          engine!.evaluate(
+          engine.evaluate(
             algorithm: a,
             params: const <double>[],
             items: withIds,
@@ -189,7 +185,7 @@ void main() {
 
       test('evaluateTimeSeries', () {
         _expectEvaluation(
-          engine!.evaluateTimeSeries(algorithm: a, items: withIds),
+          engine.evaluateTimeSeries(algorithm: a, items: withIds),
           expected['evaluateTimeSeries'],
           'time series',
         );

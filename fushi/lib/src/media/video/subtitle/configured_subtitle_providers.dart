@@ -11,11 +11,12 @@ import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/subtitle/subdl_client.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 「用户当前配了哪些在线字幕来源」的**唯一真相源**。
 ///
 /// 此前这段按偏好装配 provider 的代码只长在下载管线的启动路径里
-/// （`AppModel._startVideoDownloadPipeline`），于是任何**不经过下载管线**的入口
+/// （现在的 `AppModel.prepareVideoDownloadProviders`），于是任何**不经过下载管线**的入口
 /// 都得自己再实现一遍「哪家算配好了」——浏览器扩展的查字幕桥就是这么变成
 /// Jimaku 独一家的（它直连 JimakuClient，只认 API key，AJATT / OpenSubtitles 在
 /// 扩展里根本不存在）。抽到这里之后，管线与扩展桥共用同一份判据，加一家新来源
@@ -80,7 +81,10 @@ Future<List<VideoSubtitleProvider>> createConfiguredVideoSubtitleProviders({
           closesClient: true,
           cache: AjattCatalogCache(
             file: File(
-              path.join(supportRoot.path, 'subtitle_catalogs', 'ajatt.json'),
+              path.join(
+                AppStorageArea.subtitleCatalogs.pathUnder(supportRoot.path),
+                'ajatt.json',
+              ),
             ),
           ),
         ),

@@ -146,7 +146,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
     final int seq = ++_loadSeq;
     if (!_loading) setState(() => _loading = true);
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       final SrsCardDetail? detail = await store.cardDetail(widget.cardId);
       final SrsRenderedCard? rendered = await store.renderCard(widget.cardId);

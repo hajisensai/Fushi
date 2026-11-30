@@ -192,7 +192,7 @@ jobs:
           # Android 15+ 的 16KB page size 设备要求 LOAD segment 按 16KB 对齐；
           # CMakeLists 用 -Wl,-z,max-page-size=16384 恒设。掉了的话 APK 在 16KB
           # 设备上装不上，而构建本身完全成功 —— 正是要靠产物校验才抓得到的一类。
-          if ! readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | grep -qx '0x4000'; then
+          if ! grep -qx '0x4000' < <(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }'); then
             echo "::error title=16KB alignment lost::LOAD segment 不是 0x4000 对齐（检查 CMakeLists 的 max-page-size）"
             readelf -lW "$so" | sed -n '1,25p'
             exit 1

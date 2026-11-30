@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeVariantSet, YoutubeVideoVariant;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// TODO-1314（yt-dlp 借鉴项之三）：YouTube **流解析结果的持久缓存**——Fushi 特有概念。
 ///
@@ -312,7 +312,7 @@ class YoutubeStreamCache {
     if (existing != null) return existing;
     final Directory dir = await AppPaths.supportRootDirectory();
     final YoutubeStreamCache cache = YoutubeStreamCache(
-      file: File(p.join(dir.path, 'youtube_stream_cache.json')),
+      file: File(AppStorageArea.youtubeStreamCache.pathUnder(dir.path)),
     );
     _instance = cache;
     return cache;

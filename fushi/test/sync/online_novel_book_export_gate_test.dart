@@ -8,10 +8,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 在线小说占位书（LNReader，描述符在 `EpubBooks.sourceMetadata`）不得当普通
 /// EPUB 外传。
@@ -82,10 +82,9 @@ void main() {
       );
     }
 
-    LocalLibraryHostService host() => LocalLibraryHostService(
-      db: db,
+    LocalLibraryHostService host() => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

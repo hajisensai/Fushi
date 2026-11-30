@@ -312,7 +312,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   Future<T?> _push<T>(Widget Function(BuildContext context) builder) async {
     final T? result = await srsPushPage<T>(context, builder);
     // 子页里写过数据（复习 / 编辑 / 设置）：回来时重读计数。
-    if (mounted) bumpSrsRevision(ref);
     return result;
   }
 
@@ -364,7 +363,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return;
     await store.createDeck(name, parentId: parentId);
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 回应「每日上限单位改缺省」的提醒：给存量牌组明写 [unit]，再发修订号让列表与提醒重读（[settleSrsLegacyLimitUnit]）。
@@ -373,7 +371,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     SrsLimitUnit unit,
   ) async {
     await settleSrsLegacyLimitUnit(store, unit);
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 「::」是层级分隔符（导入 / AnkiConnect 按它拆路径），名字里不能出现。
@@ -398,7 +395,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
       SrsFieldKeys.name,
       name,
     );
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 删牌组时卡片的去向二选一（Anki 的删除牌组是连卡片一起删；以前这里只能移走卡片）。
@@ -481,13 +477,19 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
 
   /// 收起 / 展开子牌组：写进牌组本身（Anki deck collapsed），随同步到其它设备。
   ///
-  /// 不发 [bumpSrsRevision]：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
-  /// [_DeckListState._pending]），为它把全部牌组的计数重数一遍不值。返回写完时 store 的修订号，
-  /// 列表据此判断之后重读回来的数据是否已包含这次写入；store 不可用时返回 null。
+  /// 经 [SrsStoreChangeFeed.quietly]（`push: false`）写：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
+  /// [_DeckListState._pending]），为它把全部牌组的计数重数一遍、或单为它推一轮同步都不值（下一次别的写入 / 定时
+  /// 同步会带上它）。返回写完时 store 的修订号，列表据此判断之后重读回来的数据是否已包含这次写入；store 不可用时
+  /// 返回 null。
   Future<int?> _setCollapsed(SrsDeckSummary deck, bool collapsed) async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return null;
-    await store.setDeckCollapsed(deck.deck.id, collapsed);
+    await ref
+        .read(srsStoreChangeFeedProvider.notifier)
+        .quietly(
+          () => store.setDeckCollapsed(deck.deck.id, collapsed),
+          push: false,
+        );
     return store.revision;
   }
 
@@ -616,7 +618,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     );
     switch (result) {
       case SrsDeckMoveResult.moved:
-        if (mounted) bumpSrsRevision(ref);
       case SrsDeckMoveResult.unchanged || SrsDeckMoveResult.missing:
         break;
       case SrsDeckMoveResult.intoOwnSubtree:
@@ -1028,7 +1029,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
             key: const ValueKey<String>('srs-deck-list-unavailable'),
             icon: FushiIcons.error,
             tone: FushiPlaceholderTone.error,
-            message: t.srs_engine_unavailable,
+            message: t.srs_sync_store_unavailable,
             action: FushiFilledButton.tonalIcon(
               key: const ValueKey<String>('srs-load-retry'),
               onPressed: () => ref.invalidate(srsStoreProvider),

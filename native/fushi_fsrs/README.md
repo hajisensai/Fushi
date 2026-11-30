@@ -15,7 +15,7 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 | `ffsrs_free_string(char*)` | 释放上面三个返回的串 |
 | `ffsrs_zstd_decompress(const u8*, usize, usize* out_len) -> u8*` | zstd 解码（.apkg 新格式），失败返回 NULL |
 | `ffsrs_free_bytes(u8*, usize)` | 释放解码缓冲区 |
-| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即判不可用 |
+| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `FushiFsrsUnavailableError`） |
 | `ffsrs_boot_time_ms() -> i64` | 自本次开机以来的毫秒，含睡眠、不受改系统时间影响（Linux / Android `CLOCK_BOOTTIME`、Apple `CLOCK_MONOTONIC`、Windows `GetTickCount64`；见 `src/boot_clock.rs`）；取不到返回 -1。SRS 可信时间按它推算 |
 | `ffsrs_search_corpus_new(const u8* text, usize, const u32* layout, usize, char** err) -> Corpus*` | Anki 搜索语料的结构：笔记类型 / 字段名 / 标签 / 牌组 / 模板名（UTF-8 拼接）与字段排布（u32 布局，见 `src/search.rs` `Corpus::new`），**不含字段值**；失败返回 NULL 并在 `err`（可空）写错误串。句柄内部带锁，可跨线程调用 |
 | `ffsrs_search_corpus_free(Corpus*)` | 释放语料（Dart 侧挂在 `NativeFinalizer` 上） |
@@ -78,7 +78,8 @@ Dart 侧 `SrsSearchCorpus.prepare` 把编码分给多个 isolate（每个 isolat
 `packages/fushi_srs/benchmark/fsrs_ffi_bench.dart`（2026-10-18 本机 Windows x64，5 万张卡）：逐张
 `retrievability` FSRS-7 1529 ms / FSRS-6 1242 ms，`ffsrs_retrievability_batch` 19 ms / 16 ms。
 
-Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对，库缺失返回 null、永不抛）、
+Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对；加载不了——缺库、ABI 不符——抛
+`FushiFsrsUnavailableError`，没有「返回 null」的出口）、
 `FushiFsrsBindings`（lookup 名写成字符串字面量，`verify_abi.sh` 从这里抓期望符号集）、
 `FfiFsrsEngine implements FsrsEngine`（JSON 往返，错误转 `SrsFsrsException`）、
 `NativeSrsOptimizerControl`（calloc 的 int32 取消标志 + int64[2] 进度，地址可跨 isolate 传，
@@ -93,13 +94,18 @@ native lib 目录、macOS `Contents/Frameworks`、Linux `bundle/lib/`）；iOS �
 
 | 平台 | 命令 | 产物 | 怎么进包 |
 |---|---|---|---|
-| Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_fsrs/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_fsrs.dll` | `fushi/windows/CMakeLists.txt` copy-if-present 到 exe 同级；服务端放 `bundle/lib/` |
-| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_fsrs.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs` copy-if-present |
-| Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_fsrs.so` | `fushi/linux/CMakeLists.txt` copy-if-present 到 `bundle/lib/`；服务端放 `bundle/lib/` |
-| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_fsrs.dylib`（install name `@rpath/…`） | Runner 构建阶段「Bundle native libraries」（`fushi/macos/bundle_native_libs.sh`）copy-if-present 到 `Contents/Frameworks` |
+| Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_fsrs/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_fsrs.dll` | `fushi/windows/CMakeLists.txt` 随包（登记表 `required: always`：缺库构建失败）到 exe 同级；服务端放 `bundle/lib/` |
+| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_fsrs.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs` 随包（`checkFushiNativeLibs`：缺库构建失败） |
+| Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_fsrs.so` | `fushi/linux/CMakeLists.txt` 随包（登记表 `required: always`：缺库构建失败）到 `bundle/lib/`；服务端放 `bundle/lib/` |
+| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_fsrs.dylib`（install name `@rpath/…`） | Runner 构建阶段「Bundle native libraries」（`fushi/macos/bundle_native_libs.sh`）随包（登记表 `required: always`：缺库构建失败）到 `Contents/Frameworks` |
 | iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]`（伞形 staticlib，部署目标 15.1） | `native/fushi_ios_umbrella/prebuilt/ios/{iphoneos,iphonesimulator}/libfushi_ios_umbrella.a` + `fushi_ios_umbrella.xcconfig` | `fushi/ios/Flutter/{Debug,Release}.xcconfig` 可选 `#include?` 那份 xcconfig → Runner `OTHER_LDFLAGS` 的 `$(FUSHI_IOS_NATIVE_LDFLAGS)`（`-force_load`），见下「iOS」 |
 
-- **缺库 = 能力不可用，不是构建失败**：五端都是「prebuilt 有则随包」，没装 Rust 的机器照常出包。
+- **缺库 = 构建失败**（登记表 `native/crates.json` 五端都是 `required: always`，2026-11-28 起；以前是「prebuilt
+  有则随包」）：Windows / Linux CMake 配置期 `FATAL_ERROR`，macOS「Bundle native libraries」阶段 `exit 1`，
+  Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS 编译前
+  `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
+  `tool/native_libs.ps1` 事先备好。Dart 侧加载不了（缺库、ABI 不符、安装损坏）一律抛
+  `FushiFsrsUnavailableError`（带库名与逐个候选路径的失败原因），没有「复习不可用」这种运行状态。
 - 构建脚本只断言文件存在；`verify_abi.sh <二进制> [nm]` 按 Dart 绑定里 lookup 的 `ffsrs_*`
   名逐个核对导出表（ELF `.so` / Mach-O dylib 与可执行文件 / ar 静态库）。
 - `target/`、`prebuilt/` 不入库。访问 crates.io（fsrs-rs 是 `=7.0.0` 精确钉版本的 crates.io 依赖）不稳时设
@@ -152,8 +158,9 @@ llvm-nm 核对，12 个 `fp2p_*` + 7 个 `ffsrs_*` 全是 `T`（2026-10-18 加 `
 
 - `fushi/ios/Flutter/Debug.xcconfig` 与 `Release.xcconfig` 可选
   `#include? "../../../native/fushi_ios_umbrella/prebuilt/ios/fushi_ios_umbrella.xcconfig"`；
-  Runner 三个配置的 `OTHER_LDFLAGS` 用 `"$(FUSHI_IOS_NATIVE_LDFLAGS)"`。没编过伞形库 → 变量为空 →
-  不链接，P2P 与 SRS 复习都判不可用，Runner 照常构建。
+  Runner 三个配置的 `OTHER_LDFLAGS` 用 `"$(FUSHI_IOS_NATIVE_LDFLAGS)"`。`#include?` 本身可缺省，但没编过
+  伞形库（变量为空、或 `.a` 不导出各成员的 ABI 符号）时 Runner 在编译前的「Check native libraries (iOS
+  umbrella)」阶段（`fushi/ios/check_native_libs.sh`）直接失败，不会出一个 P2P 与 SRS 都不可用的包。
 - CI：`build-multiplatform.yml` 的 ios job 与 `release-desktop.yml` 的 iOS job 编伞形库 device 切片，
   持久库名 `ios_native`（`.github/actions/native-store-names/names.sh`，输入
   `native/fushi_ios_umbrella` + `native/fushi_p2p` + `native/fushi_fsrs`），出包后在 Runner（debug
@@ -172,8 +179,8 @@ llvm-nm 核对，12 个 `fp2p_*` + 7 个 `ffsrs_*` 全是 `T`（2026-10-18 加 `
 | | ubuntu | `cargo test --release --locked`（lib.rs 单元测试） |
 | `release-server.yml` | Linux x64 / Windows x64 | 编 → 放 `bundle/lib/` → 拿 bundle 里那份跑真 FFI 测试 |
 
-真 FFI 测试在库加载失败时整组 skip 且退出码 0，所以 CI 额外断言输出里没有
-`native library not found`。路径门正则（`changes` job）已把 `native/fushi_fsrs/`、
+真 FFI 测试在库加载失败时直接红（`FushiFsrsUnavailableError`，带库名与试过的每条路径），
+CI 以退出码为判据。路径门正则（`changes` job）已把 `native/fushi_fsrs/`、
 `packages/fushi_srs/` 路由给四个平台 job、`native/fushi_ios_umbrella/` 路由给 iOS，守卫
 `fushi/test/build/multiplatform_pr_gating_guard_test.dart`。
 
@@ -189,7 +196,7 @@ FUSHI_FSRS_LIB=<绝对路径>/fushi_fsrs.dll dart test test/ffi_fsrs_engine_test
 
 不设环境变量时测试按平台找本目录 `prebuilt/` 下的产物。覆盖：默认参数 21 / 34、参数校验
 （个数错、FSRS-6/7 参数互换、NaN）、可提取度衰减、两种算法在合成数据上的参数优化、从另一个 isolate 在进度
-> 0 后取消、外样本 / 训练集内评估、zstd 解码（预生成帧）与坏帧返回 null。库缺失时整组 skip。
+> 0 后取消、外样本 / 训练集内评估、zstd 解码（预生成帧）与坏帧返回 null。库缺失时直接失败，不 skip。
 Rust 侧单元测试（本目录）：开发时 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，见
 [docs/agent/build.md](../../docs/agent/build.md)「Rust 本地开发循环」）；CI 跑的是 `cargo test --release --locked`。
 

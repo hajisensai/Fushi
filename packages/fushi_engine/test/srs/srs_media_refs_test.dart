@@ -9,7 +9,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
-import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsMediaAliases;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -41,6 +41,7 @@ void main() {
     styles: styleDir == null
         ? null
         : SrsStyleStore(Directory(p.join(tmp.path, styleDir))),
+    engine: FfiFsrsEngine.create(),
   );
 
   String lapis(String key) => srsLapisFieldId(kProfile, key);

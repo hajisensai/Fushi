@@ -526,8 +526,9 @@ class _VideoPagePlaybackRemote
     if (running != null) {
       throw VideoRemoteFailure('busy', '已有同类任务 ${running.id} 在进行');
     }
-    final VideoRemoteJob job = videoRemoteJobs.register(
-      VideoRemoteJob(kind: kind, bookUid: _state._activeBookUid),
+    final VideoRemoteJob job = videoRemoteJobs.start(
+      kind: kind,
+      bookUid: _state._activeBookUid,
     );
     final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
     unawaited(() async {
@@ -738,7 +739,7 @@ class _VideoPagePlaybackRemote
         try {
           return await transcriber.transcribe(
             AudiobookTranscribeJob(
-              id: job.id,
+              id: job.id.value,
               title: _state._title ?? p.basename(audioPath),
               audioPaths: <String>[audioPath],
               createdAt: now,

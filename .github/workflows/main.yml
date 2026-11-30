@@ -46,14 +46,9 @@ on:
       # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
       - '.github/actions/gen-shader-bundles/**'
       - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/fushi-web-core-linux/**'
-      - '.github/actions/test-native-linux/**'
-      - '.github/actions/fushidicts-linux/**'
-      - '.github/actions/setup-fushi-compute/**'
-      - '.github/actions/setup-fushi-rwkv/**'
-      - '.github/actions/setup-fushi-music/**'
-      - '.github/actions/setup-fushi-corpus/**'
-      # setup-fushi-compute / setup-fushi-rwkv 从这里读 Rust / cargo-ndk 钉版。
+      - '.github/actions/host-test-libs/**'
+      - '.github/actions/android-native-libs/**'
+      # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
       - '.github/actions/native-store-names/names.sh'
       - 'pubspec.yaml'
       - 'pubspec.lock'
@@ -174,64 +169,32 @@ jobs:
         fi
         run false "no Flutter GPU rendering change"
 
-  # 网页内容核心（native/fushi_web_core）Linux .so：packages/fushi_web_core 把原生库当硬依赖
-  # （没有「缺库判不可用」的分支，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的
-  # 单测 job 都要它。只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。
-  web-core-linux:
+  # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
+  # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
+  # 只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
+  # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
+  # 这里和下游 job 都不列库名。
+  host-test-libs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/fushi-web-core-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+    - name: Build the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
-        if-no-files-found: error
-        retention-days: 3
-
-  # 单测矩阵的另几个 Rust 硬依赖（fushi_fsrs / fushi_compute / fushi_rwkv）同理只编一次、与
-  # web-core-linux 并行，以 artifact 交给各分片（原来每片各编一遍，约 2 分钟压在每片的关键路径上）。
-  test-native-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/test-native-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: fushi-test-native-linux-x64
-        path: |
-          native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-          native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so
-          native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so
-          native/fushi_music/prebuilt/linux-x64/libfushi_music.so
-          native/fushi_corpus/prebuilt/linux-x64/libfushi_corpus.so
-        if-no-files-found: error
-        retention-days: 3
-
-  # 词典引擎（native/fushidicts）Linux .so：packages/fushi_dictionary 的真原生库测试
-  # （background_tokenize_native_test.dart 的后台查词 / redirect 标记迁移两组）缺库直接失败、
-  # 不 skip，所以 packages/*/test 的 runner 要它。与 web-core-linux 并行编一次、以 artifact 下发。
-  fushidicts-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    - uses: ./.github/actions/fushidicts-linux
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: fushidicts-linux-x64
-        path: native/fushidicts/prebuilt/linux-x64/libfushidicts_ffi.so
-        if-no-files-found: error
-        retention-days: 3
+        upload-artifact: host-test-libs-linux-x64
+        rust-cache: 'true'
 
   build:
-    needs: [plan, web-core-linux, fushidicts-linux]
+    needs: [plan, host-test-libs]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      FUSHI_WEB_CORE_LIB: ${{ github.workspace }}/native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
+    # 2026-11-29 实测（最近 40 次 run）：带包测试的全量形态不含 Android 验证构建就要
+    # 44～53 分钟（analyze 5 + fushi_lints 门 6 + 包测试 17～24 + 挂载点 analyze
+    # 12～14）；再碰上要跑 Android 验证构建的改动（pubspec / android / 原生，JVM 单测 4
+    # + 备 .so 10 + release 构建 10+）正常就要 75 分钟上下，原来的 60 分钟上限会把一次
+    # 没有卡死的 run 取消掉（run 46255331056）。上限只兜卡死（规则见
+    # fushi/test/build/workflow_job_timeout_guard_test.dart：实测最大耗时的 1.5～2 倍）。
+    timeout-minutes: 120
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
@@ -344,68 +307,33 @@ jobs:
       working-directory: fushi
       run: flutter analyze
 
+    # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
+    # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
+    # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
+    # 插件报回的路径换算 / 注册表与当前源码一致、每条该生效的规则都自己报了「在
+    # 跑」；同时核账本结构、规则作用域内的文件没被挡在分析器之外、没有用 ignore
+    # 注释或 analysis_options 绕过账本、规则的放行面不比 base 宽（只减不增——base
+    # 的账由门从 base 提交的源码现算，仓库里不存派生文件）。基线怎么取见
+    # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
+    # 说明见 packages/fushi_lints/CLAUDE.md。
+    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 
-    - name: Fetch fushi_web_core linux-x64 library (hard dependency of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+    # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
+    # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
+    - name: Fetch the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64
-    - name: Fetch fushidicts linux-x64 library (hard dependency of the package tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: fushidicts-linux-x64
-        path: native/fushidicts/prebuilt/linux-x64
-    # Anki 搜索的逐卡求值与 AnkiConnect 查重规范形只有 Rust 实现（native/fushi_fsrs/src/search.rs）：
-    # fushi_srs / fushi_engine 的搜索测试要真实 .so，库缺失时直接判红（不 skip）。
-    # 用 runner 自带的 stable 工具链（不进持久库，不需要钉版）；冷编约 1 min。
-    # 从这一步到「Run package tests」只为包测试（和 R8 / JVM 校验要的 Android .so）服务：
-    # 快门下 packages/ 没改动就整段跳过（plan 的 packages 输出；全量时恒为 true）。
-    - name: Cache Rust build (fushi_fsrs)
-      if: needs.plan.outputs.packages == 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        workspaces: native/fushi_fsrs -> target
-        key: fushi-fsrs-linux-x64
-    # 包测试的库带 ID 审计（src/store/ids.rs `audit`）：schema v17 起 ID 列存 16 字节 BLOB，Dart 原生 SQL
-    # 漏了 srs_id() 会查不到 / 写错形状，审计让这类语句直接报错；fushi_srs 的金丝雀测试凭
-    # FUSHI_FSRS_ID_AUDIT=1 断言审计真的开着（库换成不带审计的构建就红）。
-    # 还带测试专用的原始 SQL 通道（cargo feature raw_sql，Cargo.toml）：fushi_engine 的 test/srs 里几十个文件靠它
-    # 直接改库造场景；发布 / 随包构建不带（verify_abi.sh 核对）。
-    - name: Build fushi_fsrs (Linux x64, id_audit + raw_sql) for package tests
-      if: needs.plan.outputs.packages == 'true'
-      env:
-        FUSHI_FSRS_FEATURES: id_audit,raw_sql
-      run: |
-        set -euo pipefail
-        bash native/fushi_fsrs/build_linux_so.sh
-        bash native/fushi_fsrs/verify_raw_sql.sh native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so present
-    # 计算内核 fushi_compute 是硬依赖：包测试（fushi_compute / fushi_engine）要 Linux .so
-    # （导出 FUSHI_COMPUTE_LIB），下面的 Android release 验证构建（android-arm64）要 arm64-v8a .so，
-    # 否则 build.gradle 的 checkFushiComputeNative 让构建失败。
-    - name: Build fushi_compute (Linux .so + Android arm64-v8a)
-      if: needs.plan.outputs.packages == 'true'
-      uses: ./.github/actions/setup-fushi-compute
-      with:
-        android-abis: arm64-v8a
-    # RWKV-Instant 排程推理 fushi_rwkv 同为硬依赖（无 Dart 回退）：同样的输入，导出 FUSHI_RWKV_LIB。
-    - name: Build fushi_rwkv (Linux .so + Android arm64-v8a)
-      if: needs.plan.outputs.packages == 'true'
-      uses: ./.github/actions/setup-fushi-rwkv
-      with:
-        android-abis: arm64-v8a
-    # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
-    - name: Build fushi_music (Linux .so + Android arm64-v8a)
-      if: needs.plan.outputs.packages == 'true'
-      uses: ./.github/actions/setup-fushi-music
-      with:
-        android-abis: arm64-v8a
-    # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
-    - name: Build fushi_corpus (Linux .so + Android arm64-v8a)
-      if: needs.plan.outputs.packages == 'true'
-      uses: ./.github/actions/setup-fushi-corpus
-      with:
-        android-abis: arm64-v8a
+        from-artifact: host-test-libs-linux-x64
+    # 包测试要的原生库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道、词典引擎 fushidicts）就是上面下载的那批主机测试库；
+    # Android 验证构建要的 .so 由下面的 android-native-libs 备。
+    # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
+    # （plan 的 packages 输出；全量时恒为 true）。
     # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip）。只读 native-rwkv-gate 写的
     # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
     # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
@@ -421,10 +349,6 @@ jobs:
 
     - name: Run package tests
       if: needs.plan.outputs.packages == 'true'
-      env:
-        FUSHI_FSRS_LIB: ${{ github.workspace }}/native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-        FUSHI_FSRS_ID_AUDIT: '1'
-        FUSHI_DICTS_LIB: ${{ github.workspace }}/native/fushidicts/prebuilt/linux-x64/libfushidicts_ffi.so
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
@@ -452,6 +376,30 @@ jobs:
         # 与「所有包都绿」在退出码上完全一样。实测 4 个（core/anki/audio/platform）。
         if [ "$ran" -lt 3 ]; then
           echo "::error title=Package test enumeration collapsed::只跑了 $ran 个包的测试，实测应有 4 个。去修枚举逻辑，不要调低这个下界。"
+          exit 1
+        fi
+
+    # packages/fushi_lints 的规则只在分析挂了插件的包时生效：上面的 flutter analyze
+    # 只分析 fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有
+    # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
+    # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
+    - name: Analyze packages that mount fushi_lints
+      if: needs.plan.outputs.packages == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
+        analyzed=0
+        while IFS= read -r dir; do
+          # fushi/ 已由上面的 flutter analyze 覆盖。
+          if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
+          echo "::group::dart analyze $dir"
+          (cd "$dir" && dart analyze)
+          echo "::endgroup::"
+          analyzed=$((analyzed + 1))
+        done <<< "$mounts"
+        if [ "$analyzed" -lt 4 ]; then
+          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 $analyzed 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
           exit 1
         fi
 
@@ -526,8 +474,9 @@ jobs:
     # :app:testDebugUnitTest，红了整个 job 红（不加 continue-on-error / `|| true`）。
     # 与 R8 校验同一个路径门：JVM 单测只看 fushi/android/ 与插件集合，Dart-only PR 改不动它们；
     # workflow_dispatch 上照跑。--config-only 生成 local.properties（gradlew 要 flutter.sdk），
-    # 插件注册由上面的 flutter pub get 生成。-Ptarget-platform=android-arm64：app 的 checkFushi*Native
-    # 硬依赖检查按 target-platform 查 prebuilt/android/<abi>，本 job 上面只编了 arm64 的 .so。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
+    # 插件注册由上面的 flutter pub get 生成。JVM 单测不打包 .so：app 的 checkFushiNativeLibs 挂在
+    # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
+    # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
     - name: Android JVM unit tests (:app:testDebugUnitTest)
       if: github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'
       working-directory: fushi
@@ -537,32 +486,15 @@ jobs:
         cd android
         ./gradlew :app:testDebugUnitTest -Ptarget-platform=android-arm64 --no-daemon
 
-    # 网页内容核心是硬依赖：fushi/android/app/build.gradle 的 checkFushiWebCoreNative 在 release 构建里
-    # 逐 ABI 核对 prebuilt/android/<abi>/libfushi_web_core.so，缺就拒绝出包。本验证构建只出
-    # arm64，先编这一个 ABI（工具链与 native-web-core-gate.yml / release.yml 一致）。
-    - name: Set up Rust (fushi_web_core, Android arm64)
+    # Android 硬依赖的原生库：fushi/android/app/build.gradle 的 checkFushiNativeLibs 逐 ABI 核对登记表
+    # （native/crates.json）里 platforms.android.required: always 的每个 Rust 库，缺一个就拒绝出包。
+    # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名）；工具链钉版与
+    # host-test-libs 同源（native-store-names/names.sh）。
+    - name: Build the required Android libraries (arm64-v8a)
       if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      uses: ./.github/actions/android-native-libs
       with:
-        toolchain: '1.95.0'
-        targets: aarch64-linux-android
-    - name: Cache Rust build (fushi_web_core, Android)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        workspaces: native/fushi_web_core -> target
-        key: fushi-web-core-android
-    - name: Install cargo-ndk (fushi_web_core)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
-      with:
-        tool: cargo-ndk@4.1.2
-    - name: Build fushi_web_core Android .so (arm64-v8a)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        bash native/fushi_web_core/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a
+        abis: arm64-v8a
 
     - name: Generate throwaway keystore (no signing secret present)
       if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'
@@ -640,24 +572,15 @@ jobs:
   # 一次、同一个 flutter_tester 进程里各起一个 isolate），已撤回：PR #2422 五轮 CI 里两次
   # flutter_tester 随机 SIGSEGV（exit 245，一次在批次全部 suite 跑完、进程收尾时），根因未明，
   # 单测门不能带随机原生崩溃上线。现在回到普通模式（每个 suite 独立进程、默认并发），
-  # 保留的提速是：Rust 测试库由 test-native-linux 只编一次、按实测 suite 耗时
+  # 保留的提速是：Rust 测试库由 host-test-libs 只编一次、按实测 suite 耗时
   # （tool/test_flow/suite_timings.json）均衡分片。重新启用前先拿到崩溃的原生栈定根因；
   # 届时 --concurrency=1 与 --max-suites-per-run 的理由见 git 历史（PR #2422）。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   unit-tests:
-    needs: [plan, web-core-linux, test-native-linux]
+    needs: [plan, host-test-libs]
     if: needs.plan.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      FUSHI_WEB_CORE_LIB: ${{ github.workspace }}/native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
-      FUSHI_FSRS_LIB: ${{ github.workspace }}/native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-      # 上面这份库由 test-native-linux 带 `id_audit` 编：告诉金丝雀（fushi/test/srs/srs_id_audit_gate_test.dart）审计该开着。
-      FUSHI_FSRS_ID_AUDIT: '1'
-      FUSHI_COMPUTE_LIB: ${{ github.workspace }}/native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so
-      FUSHI_RWKV_LIB: ${{ github.workspace }}/native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so
-      FUSHI_MUSIC_LIB: ${{ github.workspace }}/native/fushi_music/prebuilt/linux-x64/libfushi_music.so
-      FUSHI_CORPUS_LIB: ${{ github.workspace }}/native/fushi_corpus/prebuilt/linux-x64/libfushi_corpus.so
     strategy:
       fail-fast: false
       matrix:
@@ -710,20 +633,12 @@ jobs:
     # goldens were generated); Linux CI font/raster rendering differs and would
     # always mismatch, so exclude them here. They still run on a plain local
     # `flutter test`. See fushi/dart_test.yaml.
-    - name: Fetch fushi_web_core linux-x64 library (hard dependency of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+    # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
+    # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
+    - name: Fetch the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64
-
-    # SRS 浏览页测试走 Rust 搜索内核（fushi_fsrs），计算内核 fushi_compute 与 RWKV-Instant 排程推理
-    # fushi_rwkv 是硬依赖（无 Dart 回退）：都由 test-native-linux 编好，这里只下载（路径与 job 级
-    # FUSHI_FSRS_LIB / FUSHI_COMPUTE_LIB / FUSHI_RWKV_LIB 对应）。
-    - name: Fetch fushi_fsrs + fushi_compute + fushi_rwkv linux-x64 libraries (hard dependencies of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: fushi-test-native-linux-x64
-        path: native
+        from-artifact: host-test-libs-linux-x64
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
@@ -846,21 +761,13 @@ jobs:
   #     租约而切小批。
   # 环境与 unit-tests 同一口径（同一批原生库 artifact、同一份密钥桩），改那边时这里一起改。
   affected-tests:
-    needs: [plan, web-core-linux, test-native-linux]
+    needs: [plan, host-test-libs]
     if: needs.plan.outputs.full != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
-    env:
-      FUSHI_WEB_CORE_LIB: ${{ github.workspace }}/native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
-      FUSHI_FSRS_LIB: ${{ github.workspace }}/native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so
-      FUSHI_FSRS_ID_AUDIT: '1'
-      FUSHI_COMPUTE_LIB: ${{ github.workspace }}/native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so
-      FUSHI_RWKV_LIB: ${{ github.workspace }}/native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so
-      FUSHI_MUSIC_LIB: ${{ github.workspace }}/native/fushi_music/prebuilt/linux-x64/libfushi_music.so
-      FUSHI_CORPUS_LIB: ${{ github.workspace }}/native/fushi_corpus/prebuilt/linux-x64/libfushi_corpus.so
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
     - name: Fetch vendored binaries
@@ -899,16 +806,12 @@ jobs:
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
 
-    - name: Fetch fushi_web_core linux-x64 library (hard dependency of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+    # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
+    # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
+    - name: Fetch the host test libraries (native/crates.json)
+      uses: ./.github/actions/host-test-libs
       with:
-        name: fushi-web-core-linux-x64
-        path: native/fushi_web_core/prebuilt/linux-x64
-    - name: Fetch fushi_fsrs + fushi_compute + fushi_rwkv linux-x64 libraries (hard dependencies of the unit tests)
-      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: fushi-test-native-linux-x64
-        path: native
+        from-artifact: host-test-libs-linux-x64
 
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。

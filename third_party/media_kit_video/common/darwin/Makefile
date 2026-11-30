@@ -7,7 +7,8 @@ MPV_HEADERS_VERSION=v0.36.0
 MPV_HEADERS_SHA256SUM=29abc44f8ebee013bb2f9fe14d80b30db19b534c679056e4851ceadf5a5e8bf6
 
 TAR=tar
-TAR_WILDCARDS_FLAG := $(shell ${TAR} --version 2>&1 | grep -q 'GNU' && echo "--wildcards" || echo "")
+# 纯 make 判断，不经 `| grep -q` 管道（BUG-5627：pipefail 下写端 SIGPIPE 会把命中读成未命中）。
+TAR_WILDCARDS_FLAG := $(if $(findstring GNU,$(shell ${TAR} --version 2>&1)),--wildcards,)
 
 .cache/headers/mpv-${MPV_HEADERS_VERSION}.tar.gz:
 	mkdir -p .cache/headers

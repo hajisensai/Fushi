@@ -212,24 +212,28 @@ melos:
       # fushi/lib/i18n/strings.g.dart（fushi/tool/gen_i18n.dart）。需要 bash（Windows 上是
       # Git Bash）。Windows 原生路径是 tool/bootstrap.ps1 —— melos bootstrap 在
       # Windows 有 CJK 编码 bug。不入库的预编译二进制（tool/vendored_binaries.json）
-      # 也在这里取回，与 tool/bootstrap.sh 同步。
+      # 也在这里取回，与 tool/bootstrap.sh 同步。不参加 workspace 统一求解的包
+      # （tool/pub_get_standalone.sh）同样在这里各自解析。
       hooks:
         post: |
           if python3 -c '' >/dev/null 2>&1; then py=python3; else py=python; fi
-          "$py" tool/vendored_binaries.py fetch && bash ci/apply-patches.sh && dart fushi/tool/gen_i18n.dart
+          "$py" tool/vendored_binaries.py fetch && bash tool/pub_get_standalone.sh && bash ci/apply-patches.sh && dart fushi/tool/gen_i18n.dart
 
   scripts:
     analyze:
       run: melos exec -- "dart analyze --fatal-infos"
       description: Run dart analyze in all packages
 
+    # Both load the prebuilt native libraries: fushi/tool/ensure_native_libs.dart makes them match the
+    # source and runs the command under the same worktree lock
+    # (fushi/test/tools/host_native_libs_entry_guard_test.dart).
     test:
-      run: melos exec -- "flutter test"
+      run: dart fushi/tool/ensure_native_libs.dart -- melos exec -- "flutter test"
       description: Run tests in all packages
 
     dev:
       run: |
-        cd fushi && flutter run
+        cd fushi && dart tool/ensure_native_libs.dart -- flutter run
       description: Run Fushi in debug mode
 
     build:android:

@@ -70,10 +70,10 @@ Admin surfaces:
 
 - `SrsStorage.open(path: <support>/srs.db)`, next to `fushi.db`, the same place the app uses.
 - One `srs.db` holds every served profile (rows are already keyed by `profileUid`, as in the app). One `SrsDbStore` per served profile:
-- `SrsDbStore.open(profileUid: <uid>, deviceId: ServerIdentity.deviceId, engine: FfiFsrsEngine.tryCreate(), deferMigration: false, styles: SrsStyleStore(...))`. There's no legacy SRS data on a server, so no deferred migration and no first-sync confirmation; the admin's pick is the confirmation.
+- `SrsDbStore.open(profileUid: <uid>, deviceId: ServerIdentity.deviceId, engine: FfiFsrsEngine.create(), deferMigration: false, styles: SrsStyleStore(...))` (`create()` throws when the native library cannot be loaded; there is no nullable `tryCreate()` any more — the scheduling kernel is a hard dependency on the server as well). There's no legacy SRS data on a server, so no deferred migration and no first-sync confirmation; the admin's pick is the confirmation.
 - Media store: `<support>/srs_media/<uid>/`. `SrsMediaStore` is pure Dart (`crypto`, `path`) but lives in `fushi/lib/src/srs/`. **Move it to `fushi_engine/lib/srs/`**, delete the app copy, and update app imports.
 - The day rollover hour comes from the synced profile settings when present (`SrsDbStore.dayContext`); otherwise it falls back to a new config `srs.rollover_hour` (default 4, same as the app default).
-- If the native FSRS library is missing, the store still opens (browse and AnkiConnect work) and the envelope reports `sched: false`. This is the app's behaviour too.
+- ~~If the native FSRS library is missing, the store still opens (browse and AnkiConnect work) and the envelope reports `sched: false`.~~ Superseded 2026-11-28: the FSRS library is a hard dependency on the server and in the app (`required: always` in `native/crates.json`). A library that cannot be loaded is an error (`FushiFsrsUnavailableError`), not a state the store runs in. The envelope no longer carries `sched` (dropped with wire generation 5 on 2026-11-29: the generation-4 clients that read it are refused with 426 before any envelope is sent).
 
 ### 4.3 Host-side sync (the server as a device)
 
@@ -82,7 +82,7 @@ Admin surfaces:
 - **Small engine helpers to move.** `srsIsHostSrsPath`, `srsHostUploadedSegmentDevice` and `srsInterconnectDirectoryKey` go from `fushi/lib/src/srs/srs_directory_key.dart` to the engine. The cloud-backend parts of that file stay in the app.
 - **Triggers.** A round runs once at start and then:
   - on `onClientWrite` for an SRS path, debounced with the app's `kSrsHostWriteDebounce`;
-  - after a server-side write (remote store `onWrite`, AnkiConnect writes), debounced;
+  - after a server-side write, debounced: each profile subscribes to its own store's change stream (`SrsDbStore.changes`, events that need a push) — remote review, AnkiConnect, remote mining and admin / ctl writes need no "notify" call; media-only writes go through `ServerSrsProfile.storeMedia`;
   - on AnkiConnect `sync`;
   - on `ctl srs sync` / admin "sync now";
   - every 30 min as a safety net.
@@ -99,7 +99,7 @@ Admin surfaces:
 host.srsRemoteStoreProvider = () => serverSrs.remoteStore; // null while SRS off / not ready
 ```
 
-`remoteStore` routes each call to the profile's own `SrsRemoteStoreService(readStore:, readMedia:, onWrite: scheduleUpload)`. Auth, idempotency, stale-card detection and `profile_changed` all live in the engine and the existing routes.
+`remoteStore` routes each call to the profile's own `SrsRemoteStoreService(readStore:, readMedia:)`. Auth, idempotency, stale-card detection and `profile_changed` all live in the engine and the existing routes.
 
 **Several profiles.** Today the wire already carries `profile?` on every call, but the host treats it as "the profile the client thinks is current" and answers `profile_changed` on a mismatch. With several profiles:
 

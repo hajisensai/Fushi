@@ -28,8 +28,9 @@ class _UnusedRef implements WidgetRef {
 ///   记数挡不住同一个文件里迁一处、加一处的互换——那种改动在这个文件的 diff 里一眼可见。
 ///
 /// 结构约束（id 形状、read 不带撤销、写操作可撤销或 irreversible、inPath 与模式一致、
-/// 地址类参数必须选语义角色、remoteUrl 参数 / 装扩展必须先确认）在 [FushiOp] 构造时
-/// 检查，组目录即炸，不在这里。
+/// 地址类参数必须选语义角色、remoteUrl 参数 / 装扩展必须先确认、longRunning 必须带
+/// taskStatus、OpSpec 来路的表态参数必须有 OpGateRule）在 [FushiOp] 构造时检查，组
+/// 目录即炸，不在这里；服务端目录（`server.*`）是同一条规则。
 ///
 /// 迁走一批后缩小基线：
 /// `FUSHI_OP_LEGACY_SURFACE_WRITE=1 dart tool/heavy.dart --here -- flutter test test/ops/op_catalog_ratchet_guard_test.dart --no-pub`
@@ -40,11 +41,6 @@ const String _baselinePath = 'test/ops/goldens/op_legacy_surface.json';
 const Map<String, String> kRoutePrefixesNotForAi = <String, String>{
   '/api/admin/ai/agent/': 'AI 助手自己的会话 / 操作记录接口：AI 不能调 AI，终端版 AI 用',
 };
-
-/// 没有任何现有路由能读出任务状态的 longRunning 操作，值写明理由。只许放真没有
-/// 状态路由的；能读就该写 taskStatus。（这条只管 app 目录：服务端的
-/// `server.download.add` 还没有 taskStatus，见 fushi_server 的 admin_ops.dart。）
-const Map<String, String> kLongRunningWithoutTaskStatus = <String, String>{};
 
 /// 源码扫描的范围：app 与各包的 `lib/`（cwd 是 `fushi/`）。
 List<File> _libSources() {
@@ -238,33 +234,9 @@ void main() {
     }
   });
 
-  test('longRunning 操作必须声明 taskStatus（AI 轮询任务、结束后报告，spec §6.1）', () {
-    final List<String> missing = <String>[
-      for (final FushiOp op in catalog.ops)
-        if (op.longRunning &&
-            op.taskStatus == null &&
-            !kLongRunningWithoutTaskStatus.containsKey(op.id))
-          op.id,
-    ];
-    expect(
-      missing,
-      isEmpty,
-      reason:
-          '这些 longRunning 操作没有 taskStatus：用现有状态路由映射成 OpTaskStatus，'
-          '结果里任务 id 不在顶层 taskId/jobId 时再写 taskIdOf（见 '
-          'lib/src/ops/op_task_status.dart）。确实没有状态路由才进 '
-          'kLongRunningWithoutTaskStatus 并写明理由。\n${missing.join('\n')}',
-    );
-    for (final String id in kLongRunningWithoutTaskStatus.keys) {
-      final FushiOp? op = catalog[id];
-      expect(op?.longRunning, isTrue, reason: '$id：豁免表里的操作已不存在或不再 longRunning');
-      expect(op?.taskStatus, isNull, reason: '$id：已有 taskStatus，从豁免表删掉');
-    }
-  });
-
   test('旧路径：表态参数真被路由读取', () {
-    // OpSpec 来路的操作不在这里查：表态参数只能经 OpArgs.gate 读，FushiOp.run 在实现
-    // 成功返回后查读没读（没读抛 StateError），见 fushi_cli 的 op_spec_test.dart。
+    // OpSpec 来路的操作不在这里查：表态参数实现读不到，绑定时必须给 OpGateRule，
+    // FushiOp.run 在调实现之前判（见 fushi_cli 的 op_spec_test.dart）。
     final String routeSources = <String>[
       for (final FileSystemEntity f in Directory('lib/src/ops').listSync())
         if (f is File &&

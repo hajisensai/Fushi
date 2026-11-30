@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-766 防御层：被访问的音频 token 命中即续期。
 ///
@@ -54,7 +55,7 @@ void main() {
     lookup = _FakeAudioLookupService(
       Uint8List.fromList(utf8.encode('MP3-AUDIO-BYTES')),
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_tok_refresh').path,
       port: 0,
       token: token,
@@ -140,9 +141,10 @@ void main() {
     clock = clock.add(const Duration(minutes: 6));
     expect(
       await getFile(url),
-      404,
+      403,
       reason:
-          'an audio token never accessed within 5 minutes must still be pruned',
+          'an audio token never accessed within 5 minutes must still be pruned '
+          '(the ticket gate answers 403 invalid_ticket)',
     );
   });
 }

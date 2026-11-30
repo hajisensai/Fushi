@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
@@ -71,7 +70,7 @@ import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart'
     show RemoteDictionaryCatalogService;
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
-    show InterconnectP2pRuntime, parseInterconnectP2pUrl;
+    show parseInterconnectP2pUrl;
 import 'package:fushi/src/sync/interconnect_p2p_path_badge.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';

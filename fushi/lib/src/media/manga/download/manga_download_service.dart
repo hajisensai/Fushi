@@ -879,16 +879,17 @@ class MangaDownloadService {
     return (await _database.getMangaDownloadJob(jobId))!;
   }
 
-  /// 批量入队（按给定顺序）。
-  Future<void> enqueueChapters({
+  /// 批量入队（按给定顺序）。返回这一批各章对应的任务（与 [chapters] 同序；已在
+  /// 队列里 / 已下完的章返回它现有的那条，见 [enqueueChapter]）——调用方要认
+  /// 「这一批」只能靠它，队列里同一本书可以有别的批次的任务。
+  Future<List<MangaDownloadJobRow>> enqueueChapters({
     required OnlineMangaLibraryEntry entry,
     required Iterable<OnlineMangaChapter> chapters,
     required bool autoOcr,
-  }) async {
-    for (final OnlineMangaChapter chapter in chapters) {
-      await enqueueChapter(entry: entry, chapter: chapter, autoOcr: autoOcr);
-    }
-  }
+  }) async => <MangaDownloadJobRow>[
+    for (final OnlineMangaChapter chapter in chapters)
+      await enqueueChapter(entry: entry, chapter: chapter, autoOcr: autoOcr),
+  ];
 
   /// 取消：`queued` / `paused` 直接改状态并删半成品；正在飞的任务中止并删半成品
   /// 目录。

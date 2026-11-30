@@ -14,9 +14,7 @@ import 'dart:math';
 
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-
-/// 支持目录下的 SRS 媒体根目录名（与 app 的 `kSrsMediaDirName` 相同）。
-const String kSrsStyleMediaDirName = 'srs_media';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 一个 profile 的共享样式文件库。
 class SrsStyleStore {
@@ -24,7 +22,12 @@ class SrsStyleStore {
 
   /// [supportRoot] 下某 profile 的媒体目录（不创建）。
   static Directory directoryFor(Directory supportRoot, String profileUid) =>
-      Directory(p.join(supportRoot.path, kSrsStyleMediaDirName, profileUid));
+      Directory(
+        p.join(
+          EngineStorageArea.srsMedia.pathUnder(supportRoot.path),
+          profileUid,
+        ),
+      );
 
   /// 本 profile 的媒体目录。
   final Directory root;

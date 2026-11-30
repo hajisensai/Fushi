@@ -535,8 +535,7 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
 
 const OpParam _taskId = OpParam.string(
   'id',
-  description:
-      'Task id (t1, t2…) from online.task.list / online.source.download.',
+  description: 'Task id from online.task.list / online.source.download.',
   required: true,
   inPath: true,
 );

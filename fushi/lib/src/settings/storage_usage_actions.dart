@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
+    show TtsServices;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
@@ -15,6 +17,12 @@ import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage, pruneDeadInterconnectFileBox;
+import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart'
+    show GptSovitsLocalEngine;
+import 'package:fushi_engine/tts/local/irodori_local_engine.dart'
+    show IrodoriLocalEngine;
+import 'package:fushi_engine/tts/local/voicevox_local_engine.dart'
+    show VoicevoxLocalEngine;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
     show anime4kInstalledBytes, deleteAnime4kShaderFiles;
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
@@ -54,6 +62,7 @@ class StorageUsageActions {
     this.measureInterconnectSyncData,
     this.interconnectHostStatus,
     this.isInterconnectHostRunning,
+    this.subsystemOwners = const <StorageAreaOwner>[],
   });
 
   /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
@@ -123,6 +132,7 @@ class StorageUsageActions {
         },
         deleteDatabaseSnapshots: () async =>
             deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
+        subsystemOwners: _subsystemOwnersFor(appModel),
         deleteFiles: deleteStorageDerivedFiles,
         deleteDictionary: (String name) async {
           // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
@@ -191,6 +201,57 @@ class StorageUsageActions {
   final Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
   measureInterconnectSyncData;
 
+  /// 各子系统自己声明的所有者（朗读合成缓存、本地语音合成引擎…）：条目枚举、条目级
+  /// 可删性、运行中的拦截与删除原语都在所有者里，这里只是把它们接上真实对象。
+  final List<StorageAreaOwner> subsystemOwners;
+
+  static List<StorageAreaOwner> _subsystemOwnersFor(AppModel appModel) {
+    TtsServices tts() => TtsServices.of(appModel.prefsRepo);
+    return <StorageAreaOwner>[
+      TtsCacheStorageOwner(
+        clear: () async => (await tts().cache()).clear(),
+        // 这次运行里没人开过缓存，就不可能有句子被钉着。
+        inUse: () => TtsServices.existing?.openedCache?.hasPins ?? false,
+      ),
+      LocalTtsEnginesStorageOwner(
+        engines: () {
+          final TtsServices services = tts();
+          final GptSovitsLocalEngine gpt = services.localGptSovits;
+          final IrodoriLocalEngine irodori = services.localIrodori;
+          return <LocalTtsEngineRef>[
+            LocalTtsEngineRef(
+              label: 'GPT-SoVITS',
+              installDir: () => gpt.settings.dir,
+              canDeleteFiles: () => gpt.canDeleteFiles,
+              isBusy: () => gpt.server.isRunning || gpt.installer.isBusy,
+              remove: () => gpt.remove(deleteFiles: true),
+            ),
+            LocalTtsEngineRef(
+              label: 'Irodori-TTS',
+              installDir: () => irodori.settings.dir,
+              canDeleteFiles: () => irodori.canDeleteFiles,
+              isBusy: () =>
+                  irodori.server.isRunning || irodori.installer.isBusy,
+              remove: () => irodori.remove(deleteFiles: true),
+            ),
+            for (final (String label, VoicevoxLocalEngine engine)
+                in <(String, VoicevoxLocalEngine)>[
+                  ('VOICEVOX', services.localVoicevox),
+                  ('AivisSpeech', services.localAivisSpeech),
+                ])
+              LocalTtsEngineRef(
+                label: label,
+                installDir: () => engine.settings.dir,
+                canDeleteFiles: () => engine.canDeleteFiles,
+                isBusy: () => engine.server.isRunning || engine.isInstalling,
+                remove: () => engine.remove(deleteFiles: true),
+              ),
+          ];
+        },
+      ),
+    ];
+  }
+
   /// 这份接线装配出来的所有者。新增一种可清理的数据 = 往这里加一个所有者。
   StorageOwners get owners {
     final StorageFilesOwner files = StorageFilesOwner(deleteFiles: deleteFiles);
@@ -227,6 +288,9 @@ class StorageUsageActions {
               ),
         BackupArchivesOwner(deleteFiles: deleteFiles),
         SubtitleJobsStorageOwner(files: files),
+        // 不依赖任何 app 对象，恒接：缓存有自己的锁协议，没有「没接所有者」这种形态。
+        const EpubImageIndexStorageOwner(),
+        ...subsystemOwners,
       ],
     );
   }
@@ -276,6 +340,7 @@ String storageCategoryTitle(StorageCategoryId id) => switch (id) {
   StorageCategoryId.backups => t.storage_category_backups,
   StorageCategoryId.database => t.storage_category_database,
   StorageCategoryId.ocrModels => t.storage_category_ocr_models,
+  StorageCategoryId.models => t.storage_category_models,
   StorageCategoryId.cache => t.storage_category_cache,
   StorageCategoryId.other => t.storage_category_other,
 };

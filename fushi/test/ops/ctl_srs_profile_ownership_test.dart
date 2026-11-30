@@ -55,11 +55,7 @@ Future<(int, String)> _failureOf(
 }
 
 List<CtlRoute> _routesFor(SrsDbStore store) => buildSrsCtlRoutesFor(
-  SrsCtlDeps(
-    store: () async => store,
-    moduleEnabled: () => true,
-    changed: () {},
-  ),
+  SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
 );
 
 Future<String> _addNote(SrsDbStore s, String expression) => s.createNote(

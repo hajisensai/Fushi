@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一次整库补字幕任务的状态。
 class LibrarySubtitleFillJob extends ChangeNotifier {
@@ -129,8 +130,9 @@ class LibrarySubtitleFillController extends ChangeNotifier {
       options: options,
       total: items.length,
     );
-    job.mirror = videoRemoteJobs.register(
-      VideoRemoteJob(kind: VideoRemoteJobKind.subtitleFill, bookUid: id),
+    job.mirror = videoRemoteJobs.start(
+      kind: VideoRemoteJobKind.subtitleFill,
+      bookUid: id,
     )..onCancel = job.cancel;
     _active = job;
     notifyListeners();
@@ -197,7 +199,9 @@ class LibrarySubtitleFillController extends ChangeNotifier {
 
   /// 报告目录 `<support>/subtitle_fill`。
   static Future<Directory> reportDirectory() async => Directory(
-    p.join((await AppPaths.supportRootDirectory()).path, 'subtitle_fill'),
+    AppStorageArea.subtitleFill.pathUnder(
+      (await AppPaths.supportRootDirectory()).path,
+    ),
   );
 
   /// 撤销 [jobId] 那次补字幕（读落盘的报告）。返回还原的集数；报告不存在抛

@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 // BUG-3743：互联文件箱书阶段一次树列举取代逐本 PROPFIND。
 //
@@ -65,7 +66,7 @@ class _Rig {
       'ic_tree_listing_',
     );
     final String token = FushiSyncServer.generateToken();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,

@@ -118,7 +118,7 @@ void _writeZip(File file, List<_Entry> entries) {
   }
 }
 
-bool? _noZstdFile(String inPath, String outPath) => null;
+bool _noZstdFile(String inPath, String outPath) => false;
 
 Uint8List? _noZstd(Uint8List data) => null;
 

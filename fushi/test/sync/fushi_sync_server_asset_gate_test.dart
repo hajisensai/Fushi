@@ -91,9 +91,12 @@ void main() {
       reason: '包下载必须带 ETag 作 If-Range 验证器，否则续传会拼错字节',
     );
     expect(
-      body.contains('_exportCache.obtain('),
+      body.contains(
+            'final ExportPackageCache exportCache = _exportCache.value;',
+          ) &&
+          body.contains('exportCache.obtain('),
       isTrue,
-      reason: '包导出必须经进程级缓存（否则每次请求重新打包）',
+      reason: '包导出必须经进程级缓存（按库连接身份建，见 library_generation.dart；否则每次请求重新打包）',
     );
     // 清理改成 async delete（BUG-3756：host 路径上不留同步文件 IO），约束本身不变。
     expect(

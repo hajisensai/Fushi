@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 视频方法真实、其余存根的库服务（对照 `fushi_sync_server_video_test.dart`）。
 class _FakeLibraryService implements FushiLibraryHostService {
@@ -142,7 +143,7 @@ void main() {
       setTranscodeAvailableForTesting(false);
     }
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_tc_srv').path,
       port: 0,
       token: token,
@@ -804,14 +805,14 @@ void main() {
   });
 
   group('鉴权', () {
-    test('缺 token → 401；错 token → 403', () async {
+    test('缺 token / 错 token → 403（票据门）', () async {
       await startServer();
       expect(
         (await get(
           '/api/library/videos/v1/hls.m3u8',
           withAuth: false,
         )).statusCode,
-        401,
+        403,
       );
       expect(
         (await get(
