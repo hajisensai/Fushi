@@ -1,10 +1,11 @@
 /// 远程复习库的客户端（docs/specs/2026-11-01-srs-remote-review-design.md）：已配对设备不下载卡组，直接在
 /// 互联主机的复习库上复习。
 ///
-/// [SrsRemoteStore] 实现 [SrsDbStore] 的接口，每次调用转发到主机（线格式 V2：`/api/srs/remote2/call`，请求体带
-/// `g: 4`），复习页 / 笔记编辑 / 牌组设置 / 浏览等页面原样跑在它上面（`srs_remote_review_page.dart` 在子作用域里把
-/// `srsStoreProvider` 换成它），所以功能与在本机复习一致。实体搬主机内核算好的视图 `{id, tag, v}`，经与本机同一份
-/// 解码器（srs_entity_views.dart）在本机物化（[SrsRemoteWire]）；笔记类型与牌组树按视图标签缓存，没变就不再搬。
+/// [SrsRemoteStore] 实现复习会话的窄接口 [SrsCollection]，每次调用按操作目录（[SrsCollectionOp]）转发到主机（线格式 V2 第 5 代：
+/// `/api/srs/remote2/call`，请求体带 `g: 5`），复习页 / 笔记编辑 / 牌组设置 / 浏览等页面原样跑在它上面
+/// （`srs_remote_review_page.dart` 在子作用域里把 `srsCollectionProvider` 换成它），所以功能与在本机复习一致。实体搬
+/// 主机内核读命令算好的视图（`SrsKernelView`），经与本机库同一份解码得到视图（[SrsRemoteWire]）——本机不物化；
+/// 笔记类型与牌组树按主机给的版本标签缓存，没变就不再搬。
 /// ID 一律是主机集合里的规范 ID：内置实体 ID 取主机信封里的那一份、归一问主机的 `canonical_ids`，不在本机派生。
 /// 卡面媒体按名字拉进本机缓存（[SrsRemoteMediaStore]）。
 library;
@@ -32,6 +33,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 export 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteStoreError, SrsRemoteWireError;
@@ -60,9 +62,10 @@ class SrsRemoteHostClient extends InterconnectHostClient {
   /// [collection]：握手时看到的集合，握手之后的读写都带上（主机期间换了集合就 409 `profile_changed`）。
   ///
   /// 对端回 404 而没有机读码：它不认 V2 前缀，是只说 V1 的旧主机（新主机复习关着时回 503 `unavailable`），报成
-  /// 426 [SrsRemoteStoreError.upgradeRequired]——界面提示「主机需要升级」，不当成连不上。
+  /// 426 [SrsRemoteStoreError.upgradeRequired]——界面提示「主机需要升级」，不当成连不上。线格式第 4 代的主机按
+  /// 请求体的代号自己回这个码。
   Future<Map<String, dynamic>> call(
-    String op, {
+    SrsCollectionOp<Object?, Object?> op, {
     Map<String, Object?> args = const <String, Object?>{},
     String? profile,
     String? request,
@@ -70,16 +73,15 @@ class SrsRemoteHostClient extends InterconnectHostClient {
   }) async {
     try {
       return await postJson(
-        '${kSrsRemoteStoreV2PathPrefix}call',
-        body: <String, dynamic>{
-          kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
-          'op': op,
+        kSrsRemoteCallPath,
+        body: srsRemoteCallBody(<String, Object?>{
+          'op': op.wire,
           'args': args,
           'profile': ?profile,
           'request': ?request,
           'col': ?collection,
           kSrsRemoteDeviceOffsetKey: ?deviceOffsetMin,
-        },
+        }),
         timeout: const Duration(seconds: 30),
         authErrorMessage: 'SRS remote store authentication rejected',
       );
@@ -94,7 +96,7 @@ class SrsRemoteHostClient extends InterconnectHostClient {
     }
   }
 
-  /// 主机是否声明了 V2 远程复习库（本构建能连的那一代）。null = 没有应答。
+  /// 主机是否声明了 V2 远程复习库端点（哪一代线格式另看 [remoteGeneration]）。null = 没有应答。
   Future<bool?> supportsRemoteStore() =>
       declaresCapability(kSrsRemoteStoreCapabilityV2);
 
@@ -222,6 +224,25 @@ List<SrsRemoteServedProfile> srsServedProfilesOf(Map<String, dynamic> hello) {
   ];
 }
 
+/// 握手回包里主机回报的它支持的操作名（[kSrsRemoteOpsKey]）。
+///
+/// 没带这个键的是线格式第 4 代以前的主机（本代主机必带）：抛 426 [SrsRemoteStoreError.upgradeRequired]，界面提示
+/// 「主机需要升级」。正常情况下探测（[probeSrsRemoteHosts]）与请求体的代号已经把它们拦在握手之前，这里是最后一道：
+/// 握手键缺了就不连，不把它当成「只有某些操作的主机」接着用。
+Set<String> srsRemoteHostOpsOf(Map<String, dynamic> hello) {
+  final Object? raw = hello[kSrsRemoteOpsKey];
+  if (raw is! List) {
+    throw const InterconnectHostError(
+      SrsRemoteStoreError.upgradeRequired,
+      statusCode: 426,
+    );
+  }
+  return <String>{
+    for (final Object? e in raw)
+      if (e is String) e,
+  };
+}
+
 /// 用户在「选哪份复习库」时取消了。
 class SrsRemoteProfileChoiceCancelled implements Exception {
   const SrsRemoteProfileChoiceCancelled();
@@ -246,12 +267,19 @@ Future<String> srsPickRemoteProfile({
   return chosen;
 }
 
-/// 主机上的复习库（见文件头）。本类没覆盖的 [SrsDbStore] 成员（导入、同步、备份等库管理）调用时抛
-/// [UnsupportedError]：它们不在复习会话可达的页面里，守卫测试核对可达页面用到的成员都已覆盖。
+/// 主机上的复习库（见文件头）：[SrsCollection] 的远程实现。库管理（导入、同步、备份等）不在这个接口里，
+/// 远程会话里的页面拿不到它们——不是运行时才报错，是写不出来。
 ///
-/// 回包一律经 [SrsRemoteWire] 的解码器校验（[_call]）：不合契约抛 [SrsRemoteBadResponse]，不漏成 `TypeError`。
-class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
-  SrsRemoteStore._(this._client, this.profileUid, {this.prefetchMedia});
+/// 每个过线的调用都经操作目录（[SrsCollectionOp]）编解码（[_invoke]）：回包不合契约抛 [SrsRemoteBadResponse]，
+/// 不漏成 `TypeError`。
+class SrsRemoteStore implements SrsCollection {
+  SrsRemoteStore._(
+    this._client,
+    this.profileUid,
+    this._hostOps, {
+    required this.engine,
+    this.prefetchMedia,
+  });
 
   /// 握手：读主机当前的 profile 与状态。
   ///
@@ -260,12 +288,13 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   /// [SrsRemoteProfileChoiceCancelled]）。主机只有一份（桌面 host、老服务端）时照旧打开主机的那一份。
   static Future<SrsRemoteStore> connect(
     SrsRemoteHostClient client, {
+    required FsrsEngine engine,
     String? preferProfile,
     Future<String?> Function(List<SrsRemoteServedProfile> profiles)?
     chooseProfile,
     Future<void> Function(Set<String> names)? prefetchMedia,
   }) async {
-    Map<String, dynamic> hello = await client.call('hello');
+    Map<String, dynamic> hello = await client.call(SrsCollectionOp.hello);
     final String hostDefault = _parse('hello', () {
       final Object? p = hello['profile'];
       if (p is! String) throw const SrsRemoteWireError('profile');
@@ -278,7 +307,7 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       chooseProfile: chooseProfile,
     );
     if (pick != hostDefault) {
-      hello = await client.call('hello', profile: pick);
+      hello = await client.call(SrsCollectionOp.hello, profile: pick);
     }
     final SrsRemoteEnvelope envelope = _parse('hello', () {
       final SrsRemoteEnvelope e = SrsRemoteWire.envelopeFrom(hello);
@@ -288,6 +317,8 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     final SrsRemoteStore store = SrsRemoteStore._(
       client,
       envelope.profile!,
+      srsRemoteHostOpsOf(hello),
+      engine: engine,
       prefetchMedia: prefetchMedia,
     );
     // V2 主机的信封总带集合与内置 ID：缺了说明对端不合契约，不用派生值顶上。
@@ -310,6 +341,13 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
 
   final SrsRemoteHostClient _client;
 
+  /// 主机握手时回报的它支持的操作（[kSrsRemoteOpsKey]，[srsRemoteHostOpsOf]）。
+  final Set<String> _hostOps;
+
+  /// 这台主机支持 [op] 吗（握手时它列了没有）。
+  bool supports(SrsCollectionOp<Object?, Object?> op) =>
+      _hostOps.contains(op.wire);
+
   @override
   final String profileUid;
 
@@ -324,9 +362,14 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   SrsRemoteRootIds? _roots;
 
   int _revision = 0;
+
+  /// 收到过主机的修订号（之后它再动才算变化）。
+  bool _seenRevision = false;
+
+  /// 发过几条变更事件（[_write] 据此判断这次写入报过没有）。
+  int _announced = 0;
   String _fingerprint = '';
   String _treeTag = '';
-  bool _canSchedule = false;
   bool _rwkvReady = false;
   String? _device;
   int _clockOffsetMs = 0;
@@ -342,9 +385,9 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
 
   final Random _random = Random.secure();
 
-  /// 主机那边不跑 RWKV 的装配：RWKV 在主机上跑，这里的赋值不起作用。
+  /// RWKV 在主机上跑：这个库上没有本机的排程服务（主机的准备状态见 [hostRwkv]）。
   @override
-  SrsRwkvScheduling? rwkv;
+  SrsRwkvScheduling? get rwkv => null;
 
   /// 主机 RWKV 的准备状态（信封里的 `rwkv` / `rk`）：复习页「等 RWKV」时显示它、听它的「就绪」重新排队、
   /// 出错时经它让主机重试。作用域里由 `srsRwkvStatusProvider` 交给页面。
@@ -370,10 +413,20 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       }
     }
     _roots = e.roots ?? _roots;
+    // 主机的修订号动了（本会话的写入、或主机 / 别的设备在底下写了）：线上没有逐实体的变更清单，按「全变了」报。
+    final int? hostRevision = e.revision;
+    // 握手的那一包（[_collection] 刚认下）只立基线。
+    if (hostRevision != null &&
+        _seenRevision &&
+        hostRevision != _revision &&
+        !_changes.isClosed) {
+      _announced++;
+      _changes.add(const SrsStoreChange.everything(SrsChangeOrigin.remote));
+    }
     _revision = e.revision ?? _revision;
+    if (hostRevision != null) _seenRevision = true;
     _fingerprint = e.fingerprint ?? _fingerprint;
     _treeTag = e.treeTag ?? _treeTag;
-    _canSchedule = e.canSchedule;
     _rwkvReady = e.rwkvReady;
     hostRwkv._absorb(e.rwkvReady, e.rwkvStatus);
     _device = e.device ?? _device;
@@ -388,66 +441,58 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-'
       '${_random.nextInt(1 << 32).toRadixString(36)}';
 
-  /// 信封与 `result` 都经校验：先吸收信封（修订号、树标签、时钟），再交 [decode] 解 `result`。
-  /// [decode] 可以再发调用（取牌组树 / 笔记类型），那些调用自己的解码失败已换成 [SrsRemoteBadResponse]。
-  Future<T> _call<T>(
-    String op,
-    Map<String, dynamic> envelope,
-    FutureOr<T> Function(Object? result) decode,
-  ) async {
-    try {
-      _absorb(SrsRemoteWire.envelopeFrom(envelope));
-      return await decode(envelope['result']);
-    } on SrsRemoteWireError catch (e) {
-      throw SrsRemoteBadResponse(op, e);
-    }
-  }
-
-  Future<T> _read<T>(
-    String op,
-    Map<String, Object?>? args,
-    FutureOr<T> Function(Object? result) decode,
-  ) async => _call(
-    op,
-    await _client.call(
-      op,
-      args: args ?? const <String, Object?>{},
-      profile: profileUid,
-      collection: _collection,
-    ),
-    decode,
-  );
-
+  /// 发一次调用、吸收信封（修订号、树标签、时钟），交回还没解码的 `result`。
+  ///
   /// 写操作：请求 id 只生成一次，连接层失败（回包丢了）用同一个 id 重发一次——主机按 id 去重，不会写两遍。
-  Future<T> _write<T>(
-    String op,
-    Map<String, Object?> args,
-    FutureOr<T> Function(Object? result) decode,
+  Future<Object?> _send<Req, Res>(
+    SrsCollectionOp<Req, Res> op,
+    Req request,
   ) async {
-    final String request = _newRequestId();
+    if (!supports(op)) {
+      // 握手时主机没列这个操作：不发，直接按主机会回的那个码报。
+      throw const InterconnectHostError(
+        SrsRemoteStoreError.unknownOp,
+        statusCode: 404,
+      );
+    }
+    final Map<String, Object?> args = op.encodeRequest(request);
+    final String? id = op.write ? _newRequestId() : null;
+    Future<Map<String, dynamic>> post() => _client.call(
+      op,
+      args: args,
+      profile: profileUid,
+      request: id,
+      collection: _collection,
+    );
     Map<String, dynamic> env;
     try {
-      env = await _client.call(
-        op,
-        args: args,
-        profile: profileUid,
-        request: request,
-        collection: _collection,
-      );
+      env = await post();
     } on InterconnectHostError catch (e) {
-      if (e.message != InterconnectHostError.unreachableCode) rethrow;
-      env = await _client.call(
-        op,
-        args: args,
-        profile: profileUid,
-        request: request,
-        collection: _collection,
-      );
+      if (!op.write || e.message != InterconnectHostError.unreachableCode) {
+        rethrow;
+      }
+      env = await post();
     }
-    return _call(op, env, decode);
+    final int announced = _announced;
+    _parse(op.wire, () => _absorb(SrsRemoteWire.envelopeFrom(env)));
+    // 写成功了而信封里的修订号没动（或没带）：照样报一次，订阅方不靠主机的修订号口径。
+    if (op.write && _announced == announced && !_changes.isClosed) {
+      _announced++;
+      _changes.add(const SrsStoreChange.everything(SrsChangeOrigin.remote));
+    }
+    return env['result'];
   }
 
-  static void _ignore(Object? _) {}
+  /// 一次过线的调用：请求与回包的类型、编解码都取自操作目录。解码要用牌组树的操作先取到当前的树
+  /// （信封已吸收，树标签是这次回包的）。
+  Future<Res> _invoke<Req, Res>(
+    SrsCollectionOp<Req, Res> op,
+    Req request,
+  ) async {
+    final Object? json = await _send(op, request);
+    final SrsDeckTree? tree = op.needsTree ? await _currentTree() : null;
+    return _parse(op.wire, () => op.decodeResult(json, tree: tree));
+  }
 
   // ---------------------------------------------------------------- 同步成员
 
@@ -477,9 +522,10 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
         at,
         min(at + kSrsEntityViewsBatchMax, ids.length),
       );
-      final List<String> got = await _read('canonicalIds', <String, Object?>{
-        'ids': chunk,
-      }, SrsRemoteWire.stringsFrom);
+      final List<String> got = await _invoke(
+        SrsCollectionOp.canonicalIds,
+        chunk,
+      );
       if (got.length != chunk.length) {
         throw SrsRemoteBadResponse(
           'canonicalIds',
@@ -492,8 +538,6 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   }
 
   @override
-  bool get canSchedule => _canSchedule;
-  @override
   int get revision => _revision;
   @override
   String get contentFingerprint => _fingerprint;
@@ -501,8 +545,11 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   String get deckTreeKey => _treeTag;
   @override
   bool get isClosed => false;
+
+  /// 本机的排程内核。评分与预览在主机上算（走 [_call]）；本机这份只给在本机算的展示用（记忆曲线、
+  /// 算法默认参数）。
   @override
-  FsrsEngine? get engine => null;
+  final FsrsEngine engine;
 
   /// 远程库没有本机的缓存行变更日志：[cacheChangesSince] 一律答 null（调用方按「答不了」整份重读 / 逐项比对，
   /// 见 srs_review_freshness.dart）。
@@ -525,6 +572,18 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   @override
   Future<T> runExclusive<T>(Future<T> Function() body) => body();
 
+  /// 远程库的变更流：回包信封里主机的修订号一动就发一条（[_absorb]），来源 [SrsChangeOrigin.remote]。
+  @override
+  Stream<SrsStoreChange> get changes => _changes.stream;
+  final StreamController<SrsStoreChange> _changes =
+      StreamController<SrsStoreChange>.broadcast();
+
+  /// 变化随每个回包的信封来，没有要主动去认的。
+  @override
+  void checkForChanges({
+    SrsChangeOrigin unattributed = SrsChangeOrigin.external,
+  }) {}
+
   @override
   bool instantActiveFor(SrsDeckTree tree, String deckId) =>
       _rwkvReady &&
@@ -535,43 +594,22 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
           .algorithm
           .usesRwkv;
 
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    'SrsRemoteStore: ${invocation.memberName} is not available on a remote '
-    'collection',
-  );
-
-  /// 复习的翻日时刻是本机设置的同步那一份：只由本机激活副本读写（`AppModel.setStatDayResetHourByUser` /
-  /// `adoptSyncedDayRollover`，都走 `SrsProfileStores` 的本地副本）。远程复习库是主机的数据，本机日界设置不读
-  /// 也不改它；远程会话里的「今天」取主机的 [dayContext]：翻日时刻是主机 profile 的，时区是本机报过去的偏移
-  /// （[SrsRemoteHostClient.localOffsetMin]）。
-  @override
-  Future<SrsDayRollover?> syncedDayRollover() => throw UnsupportedError(
-    'SrsRemoteStore: the day rollover setting is local-only; read it from '
-    'the local active store, not a remote collection',
-  );
-
-  @override
-  Future<SrsDayRollover?> setDayRolloverHour(int hour) =>
-      throw UnsupportedError(
-        'SrsRemoteStore: the day rollover setting is local-only; it is never '
-        'written to a remote collection',
-      );
-
   // ---------------------------------------------------------------- 牌组 / 笔记类型缓存
 
   Future<_RemoteTree> _currentEntry() async {
     final _RemoteTree? cached = _tree;
     if (cached != null && cached.tag == _treeTag) return cached;
-    final List<SrsEntityView> views = await _read(
-      'deckTree',
+    final List<SrsKernelView> views = await _invoke(
+      SrsCollectionOp.deckTree,
       null,
-      SrsRemoteWire.viewsFrom,
     );
     final _RemoteTree entry = _RemoteTree(
       _treeTag,
       views,
-      _parse('deckTree', () => SrsRemoteWire.deckTreeFrom(views)),
+      _parse(
+        SrsCollectionOp.deckTree.wire,
+        () => SrsRemoteWire.deckTreeFrom(views),
+      ),
     );
     _tree = entry;
     return entry;
@@ -586,20 +624,22 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
         if (_types[r.id]?.tag != r.tag) r.id,
     ];
     if (missing.isNotEmpty) {
-      final List<SrsEntityView> wire = await _read(
-        'noteTypeViews',
-        <String, Object?>{'ids': missing},
-        SrsRemoteWire.viewsFrom,
+      final List<SrsKernelView> wire = await _invoke(
+        SrsCollectionOp.noteTypeViews,
+        missing,
       );
       final List<SrsNoteTypeView> views = _parse(
-        'noteTypeViews',
-        () => SrsRemoteWire.noteTypesFrom(_rootIds, wire),
+        SrsCollectionOp.noteTypeViews.wire,
+        () => SrsRemoteWire.noteTypesFrom(wire),
       );
+      // 视图记在引用给的标签下：视图比标签新（引用之后主机又写了）时，下一次引用的标签不同，照样重搬。
       final Map<String, String> tags = <String, String>{
-        for (final SrsEntityView v in wire) v.id: v.tag,
+        for (final SrsRemoteTypeRef r in refs) r.id: r.tag,
       };
       for (final SrsNoteTypeView v in views) {
-        _types[v.id] = (tag: tags[v.id]!, view: v);
+        if (tags[v.id] case final String tag) {
+          _types[v.id] = (tag: tag, view: v);
+        }
       }
     }
     return <SrsNoteTypeView>[
@@ -614,20 +654,9 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     return row;
   }
 
-  List<SrsCardCacheRow> _rows(Object? json) {
-    final List<SrsCardCacheRow> rows = SrsRemoteWire.cardRowsFrom(json);
+  List<SrsCardCacheRow> _rows(List<SrsCardCacheRow> rows) {
     rows.forEach(_remember);
     return rows;
-  }
-
-  Map<String, SrsNoteView?> _notesFrom(Object? json, Iterable<String> ids) {
-    final List<SrsNoteView> views = SrsRemoteWire.notesFrom(
-      SrsRemoteWire.viewsFrom(json),
-    );
-    final Map<String, SrsNoteView> byId = <String, SrsNoteView>{
-      for (final SrsNoteView v in views) v.id: v,
-    };
-    return <String, SrsNoteView?>{for (final String id in ids) id: byId[id]};
   }
 
   // ---------------------------------------------------------------- 读
@@ -640,11 +669,7 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     if (cached != null && cached.fp == _fingerprint && cached.tz == tz) {
       return cached.day;
     }
-    final SrsDayContext day = await _read(
-      'dayContext',
-      null,
-      SrsRemoteWire.dayContextFrom,
-    );
+    final SrsDayContext day = await _invoke(SrsCollectionOp.dayContext, null);
     _day = (fp: _fingerprint, tz: tz, day: day);
     return day;
   }
@@ -653,15 +678,21 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   Future<SrsDeckTree> deckTree() async {
     // 先问一次主机拿到当前树标签（缓存命中时不再搬树）。
     if (_tree == null) return _currentTree();
-    await _read('hello', null, _ignore);
+    await _invoke(SrsCollectionOp.hello, null);
     return _currentTree();
   }
 
-  Future<(List<SrsDeckSummary>, _RemoteTree)> _summaries() =>
-      _read('deckSummaries', null, (Object? json) async {
-        final _RemoteTree entry = await _currentEntry();
-        return (SrsRemoteWire.summariesFrom(json, entry.tree), entry);
-      });
+  /// 牌组摘要 + 解码它们用的那份牌组树（同一次读出）。
+  Future<(List<SrsDeckSummary>, _RemoteTree)> _summaries() async {
+    const SrsCollectionOp<void, List<SrsDeckSummary>> op =
+        SrsCollectionOp.deckSummaries;
+    final Object? json = await _send(op, null);
+    final _RemoteTree entry = await _currentEntry();
+    return (
+      _parse(op.wire, () => op.decodeResult(json, tree: entry.tree)),
+      entry,
+    );
+  }
 
   @override
   Future<List<SrsDeckSummary>> deckSummaries() async => (await _summaries()).$1;
@@ -673,40 +704,27 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   }
 
   @override
-  Future<Set<String>> limitUnitLegacyDecks() => _read(
-    'limitUnitLegacyDecks',
-    null,
-    (Object? json) => <String>{
-      for (final Object? d in json! as List<Object?>) d! as String,
-    },
-  );
+  Future<Set<String>> limitUnitLegacyDecks() async =>
+      (await _invoke(SrsCollectionOp.limitUnitLegacyDecks, null)).toSet();
 
   @override
   Future<SrsTodayReviewSummary> todayReviewSummary() =>
-      _read('todayReviewSummary', null, SrsRemoteWire.todayReviewsFrom);
+      _invoke(SrsCollectionOp.todayReviewSummary, null);
 
   @override
-  Future<SrsDeckSummary?> deckSummary(String deckId) => _read(
-    'deckSummary',
-    <String, Object?>{'deck': deckId},
-    (Object? json) async =>
-        SrsRemoteWire.summaryFrom(json, await _currentTree()),
-  );
+  Future<SrsDeckSummary?> deckSummary(String deckId) =>
+      _invoke(SrsCollectionOp.deckSummary, deckId);
 
   @override
   Future<SrsStudyState?> studyState(
     String deckId, {
     Set<String> exclude = const <String>{},
     SrsCustomStudy? custom,
-  }) => _read(
-    'studyState',
-    <String, Object?>{
-      'deck': deckId,
-      'exclude': exclude.toList(),
-      'custom': SrsRemoteWire.customStudy(custom),
-    },
-    (Object? json) async => SrsRemoteWire.studyFrom(json, await _currentTree()),
-  );
+  }) => _invoke(SrsCollectionOp.studyState, (
+    deck: deckId,
+    exclude: exclude,
+    custom: custom,
+  ));
 
   @override
   Future<String?> nextCard(
@@ -717,57 +735,53 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       (await studyState(deckId, exclude: exclude, custom: custom))?.next;
 
   @override
-  Future<SrsCardCacheRow?> cardRow(String cardId) => _read(
-    'cardRow',
-    <String, Object?>{'card': cardId},
-    (Object? json) => _remember(SrsRemoteWire.cardRowFrom(json)),
-  );
+  Future<SrsCardCacheRow?> cardRow(String cardId) async =>
+      _remember(await _invoke(SrsCollectionOp.cardRow, cardId));
 
   @override
-  Future<List<SrsCardCacheRow>> cardRows(Iterable<String> cardIds) =>
-      _read('cardRows', <String, Object?>{'cards': cardIds.toList()}, _rows);
+  Future<List<SrsCardCacheRow>> cardRows(Iterable<String> cardIds) async =>
+      _rows(await _invoke(SrsCollectionOp.cardRows, cardIds.toList()));
 
   @override
-  Future<List<SrsCardCacheRow>> cardsOfNote(String noteId) =>
-      _read('cardsOfNote', <String, Object?>{'note': noteId}, _rows);
+  Future<List<SrsCardCacheRow>> cardsOfNote(String noteId) async =>
+      _rows(await _invoke(SrsCollectionOp.cardsOfNote, noteId));
 
   @override
-  Future<SrsCardDetail?> cardDetail(String cardId) => _read(
-    'cardDetail',
-    <String, Object?>{'card': cardId},
-    (Object? json) async {
-      final SrsRemoteCardDetail? d = SrsRemoteWire.cardDetailFrom(json);
-      if (d == null) return null;
-      _remember(d.card);
-      // 卡在、笔记视图却没有身份记录：主机回包自相矛盾，按不合契约报，不当成「卡不存在」。
-      final SrsNoteView note =
-          SrsRemoteWire.notesFrom(<SrsEntityView>[d.note]).firstOrNull ??
-          (throw const SrsRemoteWireError('cardDetail.note'));
-      final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
-        d.type,
-      ]);
-      if (types.isEmpty) return null;
-      final SrsNoteTypeView type = types.single;
-      return SrsCardDetail(
-        card: d.card,
-        note: note,
-        noteType: type,
-        template: type.templates
-            .where((SrsTemplateDef t) => t.id == d.templateId)
-            .firstOrNull,
-        deckName: d.deckName,
-      );
-    },
-  );
+  Future<SrsCardDetail?> cardDetail(String cardId) async {
+    const SrsCollectionOp<String, SrsRemoteCardDetail?> op =
+        SrsCollectionOp.cardDetail;
+    final SrsRemoteCardDetail? d = await _invoke(op, cardId);
+    if (d == null) return null;
+    _remember(d.card);
+    final SrsNoteView note = _parse(
+      op.wire,
+      () => SrsRemoteWire.notesFrom(<SrsKernelView>[d.note]).single,
+    );
+    final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
+      d.type,
+    ]);
+    if (types.isEmpty) return null;
+    final SrsNoteTypeView type = types.single;
+    return SrsCardDetail(
+      card: d.card,
+      note: note,
+      noteType: type,
+      template: type.templates
+          .where((SrsTemplateDef t) => t.id == d.templateId)
+          .firstOrNull,
+      deckName: d.deckName,
+    );
+  }
 
   @override
   Future<SrsRenderedCard?> renderCard(
     String cardId, {
     SrsCardDetail? detail,
   }) async {
-    final SrsRenderedCard? r = await _read('renderCard', <String, Object?>{
-      'card': cardId,
-    }, SrsRemoteWire.renderedFrom);
+    final SrsRenderedCard? r = await _invoke(
+      SrsCollectionOp.renderCard,
+      cardId,
+    );
     final Future<void> Function(Set<String>)? prefetch = prefetchMedia;
     if (r != null && prefetch != null) {
       await prefetch(<String>{
@@ -783,21 +797,26 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
   }
 
   @override
-  Future<SrsAnswerPreview> preview(String cardId) => _read(
-    'preview',
-    <String, Object?>{'card': cardId},
-    SrsRemoteWire.previewFrom,
-  );
+  Future<SrsAnswerPreview> preview(String cardId) =>
+      _invoke(SrsCollectionOp.preview, cardId);
 
   @override
   Future<SrsNoteView?> note(String id) async => (await notes(<String>[id]))[id];
 
   @override
-  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) {
+  Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
+    const SrsCollectionOp<List<String>, List<SrsKernelView>> op =
+        SrsCollectionOp.notes;
     final List<String> list = ids.toSet().toList();
-    return _read('notes', <String, Object?>{
-      'ids': list,
-    }, (Object? json) => _notesFrom(json, list));
+    final List<SrsKernelView> wire = await _invoke(op, list);
+    final Map<String, SrsNoteView> byId = <String, SrsNoteView>{
+      for (final SrsNoteView v in _parse(
+        op.wire,
+        () => SrsRemoteWire.notesFrom(wire),
+      ))
+        v.id: v,
+    };
+    return <String, SrsNoteView?>{for (final String id in list) id: byId[id]};
   }
 
   @override
@@ -805,152 +824,137 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
       (await noteTypesById(<String>[id]))[id];
 
   @override
-  Future<Map<String, SrsNoteTypeView?>> noteTypesById(Iterable<String> ids) {
+  Future<Map<String, SrsNoteTypeView?>> noteTypesById(
+    Iterable<String> ids,
+  ) async {
     final List<String> list = ids.toSet().toList();
-    return _read('noteTypeRefs', <String, Object?>{'ids': list}, (
-      Object? json,
-    ) async {
-      final List<SrsNoteTypeView> views = await _typesOf(
-        SrsRemoteWire.typeRefsFrom(json),
-      );
-      final Map<String, SrsNoteTypeView> byId = <String, SrsNoteTypeView>{
-        for (final SrsNoteTypeView v in views) v.id: v,
-      };
-      return <String, SrsNoteTypeView?>{
-        for (final String id in list) id: byId[id],
-      };
-    });
+    final List<SrsNoteTypeView> views = await _typesOf(
+      await _invoke(SrsCollectionOp.noteTypeRefs, list),
+    );
+    final Map<String, SrsNoteTypeView> byId = <String, SrsNoteTypeView>{
+      for (final SrsNoteTypeView v in views) v.id: v,
+    };
+    return <String, SrsNoteTypeView?>{
+      for (final String id in list) id: byId[id],
+    };
   }
 
   @override
-  Future<List<SrsNoteTypeView>> noteTypes() => _read(
-    'allNoteTypeRefs',
-    null,
-    (Object? json) => _typesOf(SrsRemoteWire.typeRefsFrom(json)),
-  );
+  Future<List<SrsNoteTypeView>> noteTypes() async =>
+      _typesOf(await _invoke(SrsCollectionOp.allNoteTypeRefs, null));
 
   @override
-  Future<SrsCardHistory> history(String cardId) => _read(
-    'history',
-    <String, Object?>{'card': cardId},
-    SrsRemoteWire.historyFrom,
-  );
+  Future<SrsCardHistory> history(String cardId) =>
+      _invoke(SrsCollectionOp.history, cardId);
 
   @override
-  Future<SrsEntityEdits> entityEdits(SrsEntityKind kind, String id) => _read(
-    'entityEdits',
-    <String, Object?>{'kind': kind.wire, 'id': id},
-    SrsRemoteWire.entityEditsFrom,
-  );
+  Future<SrsEntityEdits> entityEdits(SrsEntityKind kind, String id) async {
+    const SrsCollectionOp<SrsEntityRef, List<SrsEditItem>> op =
+        SrsCollectionOp.entityEdits;
+    final List<SrsEditItem> items = await _invoke(op, (kind: kind, id: id));
+    return _parse(op.wire, () => SrsRemoteWire.entityEditsOf(items));
+  }
 
   @override
   Future<Map<String, String>> expandFields(
     Map<String, String> fields, {
     bool dropMissing = false,
-  }) => _read('expandFields', <String, Object?>{
-    'fields': fields,
-    'dropMissing': dropMissing,
-  }, SrsRemoteWire.stringMapFrom);
+  }) => _invoke(SrsCollectionOp.expandFields, (
+    fields: fields,
+    dropMissing: dropMissing,
+  ));
 
   @override
   Future<List<(SrsEntityKind, String, SrsRegister)>> syncConflicts({
     ({SrsEntityKind kind, String id})? entity,
-  }) => _read('syncConflicts', <String, Object?>{
-    if (entity != null) 'entityKind': entity.kind.wire,
-    if (entity != null) 'entityId': entity.id,
-  }, SrsRemoteWire.syncConflictsFrom);
+  }) async {
+    const SrsCollectionOp<SrsEntityRef?, SrsRemoteConflicts> op =
+        SrsCollectionOp.syncConflicts;
+    final SrsRemoteConflicts c = await _invoke(op, entity);
+    return _parse(op.wire, () => SrsRemoteWire.conflictRegisters(c));
+  }
 
   @override
-  Future<Set<String>?> instantDueCardIds() => _read(
-    'instantDueCardIds',
-    null,
-    (Object? json) =>
-        json == null ? null : SrsRemoteWire.stringsFrom(json).toSet(),
-  );
+  Future<Set<String>?> instantDueCardIds() async =>
+      (await _invoke(SrsCollectionOp.instantDueCardIds, null))?.toSet();
 
   @override
-  Future<SrsSync2Result> browseCommand(Map<String, Object?> request) => _read(
-    'browseCommand',
-    <String, Object?>{'request': request},
-    SrsRemoteWire.sync2ResultFrom,
-  );
+  Future<SrsSync2Result> browseCommand(
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) => _invoke(SrsCollectionOp.browseCommand, (op: op, args: args));
 
   @override
-  Future<List<String>> remoteNoteIdsOfType(String noteTypeId, {int? limit}) =>
-      _read('noteIdsOfType', <String, Object?>{
-        'type': noteTypeId,
-        'limit': limit,
-      }, SrsRemoteWire.stringsFrom);
+  Future<List<String>> noteIdsOfType(String noteTypeId, {int? limit}) =>
+      _invoke(SrsCollectionOp.noteIdsOfType, (type: noteTypeId, limit: limit));
 
   @override
-  Future<SrsNoteTypeChangePreview> remotePreviewNoteTypeChange({
+  Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,
     required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
-  }) => _read(
-    'previewNoteTypeChange',
-    <String, Object?>{
-      'notes': noteIds,
-      'target': targetTypeId,
-      'fieldMap': fieldMap,
-      'templateMap': templateMap,
-    },
-    (Object? json) async {
-      final SrsRemoteNoteTypeChange c = SrsRemoteWire.noteTypeChangeFrom(json);
-      final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
-        c.from,
-        c.to,
-      ]);
-      if (types.length != 2) {
-        throw const SrsRemoteWireError('previewNoteTypeChange.from/to');
-      }
-      return SrsNoteTypeChangePreview(
-        from: types[0],
-        to: types[1],
-        plans: c.plans,
+  }) async {
+    const SrsCollectionOp<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>
+    op = SrsCollectionOp.previewNoteTypeChange;
+    final SrsRemoteNoteTypeChange c = await _invoke(op, (
+      noteIds: noteIds,
+      targetTypeId: targetTypeId,
+      fieldMap: fieldMap,
+      templateMap: templateMap,
+    ));
+    final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
+      c.from,
+      c.to,
+    ]);
+    if (types.length != 2) {
+      throw SrsRemoteBadResponse(
+        op.wire,
+        const SrsRemoteWireError('previewNoteTypeChange.from/to'),
       );
-    },
-  );
+    }
+    return SrsNoteTypeChangePreview(
+      from: types[0],
+      to: types[1],
+      plans: c.plans,
+    );
+  }
 
   @override
-  Future<List<SrsHistoryEntry>> remoteEditHistory(
+  Future<List<SrsHistoryEntry>> editHistory(
     SrsEntityKind kind,
     String entityId,
-  ) => _read('editHistory', <String, Object?>{
-    'kind': kind.wire,
-    'id': entityId,
-  }, SrsRemoteWire.historyEntriesFrom);
+  ) => _invoke(SrsCollectionOp.editHistory, (kind: kind, id: entityId));
 
   @override
-  Future<Map<String, String>> remoteDeviceNames() =>
-      _read('deviceNames', null, SrsRemoteWire.stringMapFrom);
+  Future<Map<String, String>> sync2DeviceNames() =>
+      _invoke(SrsCollectionOp.deviceNames, null);
 
   // ---------------------------------------------------------------- 写
 
   @override
-  Future<void> remoteChangeNoteType({
+  Future<void> changeNoteType({
     required List<String> noteIds,
     required String targetTypeId,
     required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
-  }) => _write('changeNoteType', <String, Object?>{
-    'notes': noteIds,
-    'target': targetTypeId,
-    'fieldMap': fieldMap,
-    'templateMap': templateMap,
-  }, _ignore);
+  }) => _invoke(SrsCollectionOp.changeNoteType, (
+    noteIds: noteIds,
+    targetTypeId: targetTypeId,
+    fieldMap: fieldMap,
+    templateMap: templateMap,
+  ));
 
   @override
-  Future<int> remoteMigrateLegacyLapis(
+  Future<int> migrateLegacyLapis(
     String sourceTypeId, {
     List<String>? noteIds,
     String? targetDeckId,
-  }) => _write('migrateLegacyLapis', <String, Object?>{
-    'source': sourceTypeId,
-    'notes': noteIds,
-    'deck': targetDeckId,
-  }, SrsRemoteWire.intFrom);
+  }) => _invoke(SrsCollectionOp.migrateLegacyLapis, (
+    source: sourceTypeId,
+    notes: noteIds,
+    deck: targetDeckId,
+  ));
 
   @override
   Future<SrsAnswerOutcome> answerAndStudy(
@@ -959,22 +963,23 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     int durationMs = 0,
     String? studyDeckId,
     SrsCustomStudy? custom,
-    // 主机一侧的前置条件（路由按请求里的基准传给主机的库）；这一侧的基准是 [_bases]，不看这个参数。
-    ({String? lastLogId})? expectBase,
   }) async {
+    const SrsCollectionOp<SrsAnswerRequest, SrsAnswerOutcome> op =
+        SrsCollectionOp.answerAndStudy;
+    // 这一侧的基准是 [_bases]：出题时读到的最后一条日志，交给主机核对卡在此期间变没变。
     final bool known = _bases.containsKey(cardId);
     final String? base = _bases.remove(cardId);
     final Object? result;
     try {
-      result = await _write('answerAndStudy', <String, Object?>{
-        'card': cardId,
-        'rating': rating,
-        'durationMs': durationMs,
-        'deck': studyDeckId,
-        'custom': SrsRemoteWire.customStudy(custom),
-        if (known) 'checkBase': true,
-        if (known) 'base': base,
-      }, (Object? json) => json);
+      result = await _send(op, (
+        card: cardId,
+        rating: rating,
+        durationMs: durationMs,
+        deck: studyDeckId,
+        custom: custom,
+        checkBase: known,
+        base: base,
+      ));
     } on SrsRemoteBadResponse {
       // 信封不合契约：主机已经处理了这次作答，基线作废（同 stale）。
       rethrow;
@@ -989,83 +994,84 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     }
     // 作答已落在主机上；这里解码失败同样不恢复基线。
     final SrsDeckTree tree = await _currentTree();
-    return _parse(
-      'answerAndStudy',
-      () => SrsRemoteWire.answerFrom(result, tree),
-    );
+    return _parse(op.wire, () => op.decodeResult(result, tree: tree));
   }
 
   @override
   Future<bool> undo(String cardId, String logId) {
     _bases.remove(cardId);
-    return _write('undo', <String, Object?>{
-      'card': cardId,
-      'log': logId,
-    }, (Object? json) => json == true);
+    return _invoke(SrsCollectionOp.undo, (card: cardId, log: logId));
   }
 
-  Future<void> _cardWrite(
-    String op,
-    String cardId, [
-    Map<String, Object?> args = const <String, Object?>{},
-  ]) {
+  @override
+  Future<int> undoLogs(List<(String, String)> targets) {
+    for (final (String cardId, _) in targets) {
+      _bases.remove(cardId);
+    }
+    return _invoke(SrsCollectionOp.undoLogs, targets);
+  }
+
+  @override
+  Future<void> resetCard(String cardId) {
     _bases.remove(cardId);
-    return _write(op, <String, Object?>{'card': cardId, ...args}, _ignore);
+    return _invoke(SrsCollectionOp.resetCard, cardId);
   }
 
   @override
-  Future<void> resetCard(String cardId) => _cardWrite('resetCard', cardId);
+  Future<void> setSuspended(String cardId, bool value) {
+    _bases.remove(cardId);
+    return _invoke(SrsCollectionOp.setSuspended, (card: cardId, value: value));
+  }
 
   @override
-  Future<void> setSuspended(String cardId, bool value) =>
-      _cardWrite('setSuspended', cardId, <String, Object?>{'value': value});
+  Future<void> buryUntil(String cardId, int? dayIndex) {
+    _bases.remove(cardId);
+    return _invoke(SrsCollectionOp.buryUntil, (card: cardId, day: dayIndex));
+  }
 
   @override
-  Future<void> buryUntil(String cardId, int? dayIndex) =>
-      _cardWrite('buryUntil', cardId, <String, Object?>{'day': dayIndex});
+  Future<void> setFlag(String cardId, int flag) {
+    _bases.remove(cardId);
+    return _invoke(SrsCollectionOp.setFlag, (card: cardId, flag: flag));
+  }
 
   @override
-  Future<void> setFlag(String cardId, int flag) =>
-      _cardWrite('setFlag', cardId, <String, Object?>{'flag': flag});
-
-  @override
-  Future<void> moveCard(String cardId, String deckId) =>
-      _cardWrite('moveCard', cardId, <String, Object?>{'deck': deckId});
+  Future<void> moveCard(String cardId, String deckId) {
+    _bases.remove(cardId);
+    return _invoke(SrsCollectionOp.moveCard, (card: cardId, deck: deckId));
+  }
 
   @override
   Future<List<SrsReviewLog>> resetCards(Iterable<String> cardIds) {
     final List<String> ids = cardIds.toList();
     ids.forEach(_bases.remove);
-    return _write('resetCards', <String, Object?>{
-      'cards': ids,
-    }, SrsRemoteWire.logsFrom);
+    return _invoke(SrsCollectionOp.resetCards, ids);
   }
 
   @override
   Future<List<SrsReviewLog>> setDueDays(Map<String, int> dueDays) {
     dueDays.keys.forEach(_bases.remove);
-    return _write('setDueDays', <String, Object?>{
-      'days': dueDays,
-    }, SrsRemoteWire.logsFrom);
+    return _invoke(SrsCollectionOp.setDueDays, dueDays);
   }
 
   @override
-  Future<int> rescheduleDeck(String deckId) => _write(
-    'rescheduleDeck',
-    <String, Object?>{'deck': deckId},
-    SrsRemoteWire.intFrom,
-  );
+  Future<int> rescheduleDeck(String deckId) =>
+      _invoke(SrsCollectionOp.rescheduleDeck, deckId);
+
+  @override
+  Future<void> resetDeckParams(String deckId) =>
+      _invoke(SrsCollectionOp.resetDeckParams, deckId);
 
   @override
   Future<({int newCards, int reviews})> extendTodayLimits(
     String deckId, {
     int newCards = 0,
     int reviews = 0,
-  }) => _write('extendTodayLimits', <String, Object?>{
-    'deck': deckId,
-    'newCards': newCards,
-    'reviews': reviews,
-  }, SrsRemoteWire.extendedLimitsFrom);
+  }) => _invoke(SrsCollectionOp.extendTodayLimits, (
+    deck: deckId,
+    newCards: newCards,
+    reviews: reviews,
+  ));
 
   @override
   Future<String> createNote({
@@ -1076,34 +1082,34 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     SrsSourceRef? source,
     String? guid,
     int? createdAt,
-  }) => _write('createNote', <String, Object?>{
-    'type': noteTypeId,
-    'fields': fieldsById,
-    'deck': deckId,
-    'tags': tags,
-    'source': source?.toJson(),
-    'guid': guid,
-    'createdAt': createdAt,
-  }, SrsRemoteWire.stringFrom);
+  }) => _invoke(SrsCollectionOp.createNote, (
+    type: noteTypeId,
+    fields: fieldsById,
+    deck: deckId,
+    tags: tags,
+    source: source,
+    guid: guid,
+    createdAt: createdAt,
+  ));
 
   @override
   Future<void> updateNote(
     String noteId, {
     Map<String, String>? fieldsById,
     List<String>? tags,
-  }) => _write('updateNote', <String, Object?>{
-    'note': noteId,
-    'fields': fieldsById,
-    'tags': tags,
-  }, _ignore);
+  }) => _invoke(SrsCollectionOp.updateNote, (
+    note: noteId,
+    fields: fieldsById,
+    tags: tags,
+  ));
 
   @override
   Future<void> deleteNote(String noteId) =>
-      _write('deleteNote', <String, Object?>{'note': noteId}, _ignore);
+      _invoke(SrsCollectionOp.deleteNote, noteId);
 
   @override
   Future<void> restoreNote(String noteId) =>
-      _write('restoreNote', <String, Object?>{'note': noteId}, _ignore);
+      _invoke(SrsCollectionOp.restoreNote, noteId);
 
   @override
   Future<SrsFieldEdit?> editField(
@@ -1124,12 +1130,12 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     bool machine = false,
   }) {
     if (kind == SrsEntityKind.card) _bases.remove(entityId);
-    return _write('editFields', <String, Object?>{
-      'kind': kind.wire,
-      'id': entityId,
-      'values': values,
-      'machine': machine,
-    }, (Object? json) => json == null ? null : SrsRemoteWire.editsFrom(json));
+    return _invoke(SrsCollectionOp.editFields, (
+      kind: kind,
+      id: entityId,
+      values: values,
+      machine: machine,
+    ));
   }
 
   /// 条件写笔记字段（批量改字段的落计划与撤销）。主机没有「比对 + 写」一条路由：读一遍主机上的现值、在这一侧
@@ -1193,60 +1199,43 @@ class SrsRemoteStore implements SrsDbStore, SrsRemoteForwarding {
     return (rejected, changes);
   }
 
+  void _forgetCardBases(Iterable<(SrsEntityKind, String)> touched) {
+    for (final (SrsEntityKind kind, String id) in touched) {
+      if (kind == SrsEntityKind.card) _bases.remove(id);
+    }
+  }
+
   @override
   Future<List<SrsFieldEdit>> editFieldsBatch(List<SrsFieldChange> changes) {
-    for (final SrsFieldChange c in changes) {
-      if (c.kind == SrsEntityKind.card) _bases.remove(c.entityId);
-    }
-    return _write('editFieldsBatch', <String, Object?>{
-      'changes': SrsRemoteWire.editSpecs(<SrsEditSpec>[
-        for (final SrsFieldChange c in changes)
-          SrsEditSpec(c.kind, c.entityId, c.key, c.value),
-      ]),
-    }, SrsRemoteWire.editsFrom);
+    _forgetCardBases(<(SrsEntityKind, String)>[
+      for (final SrsFieldChange c in changes) (c.kind, c.entityId),
+    ]);
+    return _invoke(SrsCollectionOp.editFieldsBatch, changes);
   }
 
   @override
   Future<SrsEditUndo> editFieldsUndoable(List<SrsFieldChange> changes) {
-    for (final SrsFieldChange c in changes) {
-      if (c.kind == SrsEntityKind.card) _bases.remove(c.entityId);
-    }
-    return _write('editFieldsUndoable', <String, Object?>{
-      'changes': SrsRemoteWire.editSpecs(<SrsEditSpec>[
-        for (final SrsFieldChange c in changes)
-          SrsEditSpec(c.kind, c.entityId, c.key, c.value),
-      ]),
-    }, SrsEditUndo.fromJson);
+    _forgetCardBases(<(SrsEntityKind, String)>[
+      for (final SrsFieldChange c in changes) (c.kind, c.entityId),
+    ]);
+    return _invoke(SrsCollectionOp.editFieldsUndoable, changes);
   }
 
   /// 撤销在主机的写锁里按主机库的修改记录裁决（撤销凭据里的 dot 是主机内核分配的）。
   @override
   Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo) {
-    for (final SrsEditUndoItem i in undo.items) {
-      if (i.kind == SrsEntityKind.card) _bases.remove(i.entityId);
-    }
-    return _write('revertEdits', <String, Object?>{
-      'undo': undo.toJson(),
-    }, SrsEditUndoResult.fromJson);
+    _forgetCardBases(<(SrsEntityKind, String)>[
+      for (final SrsEditUndoItem i in undo.items) (i.kind, i.entityId),
+    ]);
+    return _invoke(SrsCollectionOp.revertEdits, undo);
   }
 
-  /// [onRecords]：远程协议的 `writeEdits` 只回修改记录、不回落下的规范 ID（远程的 ID 对回归 G10-2），这里报请求里的
-  /// 身份记录 ID（与 [canonicalIds] 同一处理）。本机入口请求的 ID 来自 [SrsKernelIds]，本来就是规范 ID。
   @override
-  Future<List<SrsFieldEdit>> writeEdits(
-    List<SrsEditSpec> specs, {
-    List<SrsEntityRecord> records = const <SrsEntityRecord>[],
-    void Function(List<String> landed)? onRecords,
-  }) async {
-    for (final SrsEditSpec s in specs) {
-      if (s.kind == SrsEntityKind.card) _bases.remove(s.entityId);
-    }
-    final List<SrsFieldEdit> out = await _write('writeEdits', <String, Object?>{
-      'specs': SrsRemoteWire.editSpecs(specs),
-      'records': <Object?>[for (final SrsEntityRecord r in records) r.toJson()],
-    }, SrsRemoteWire.editsFrom);
-    onRecords?.call(<String>[for (final SrsEntityRecord r in records) r.id]);
-    return out;
+  Future<List<SrsFieldEdit>> writeEdits(List<SrsEditSpec> specs) {
+    _forgetCardBases(<(SrsEntityKind, String)>[
+      for (final SrsEditSpec s in specs) (s.kind, s.entityId),
+    ]);
+    return _invoke(SrsCollectionOp.writeEdits, specs);
   }
 }
 
@@ -1255,7 +1244,7 @@ class _RemoteTree {
   const _RemoteTree(this.tag, this.views, this.tree);
 
   final String tag;
-  final List<SrsEntityView> views;
+  final List<SrsKernelView> views;
   final SrsDeckTree tree;
 }
 
@@ -1272,8 +1261,7 @@ class SrsRemoteMediaStore extends SrsMediaStore {
   /// [hostId] 那台主机的缓存目录。
   static Directory directoryFor(Directory tempRoot, String hostId) => Directory(
     p.join(
-      tempRoot.path,
-      'srs_remote_media',
+      AppStorageArea.srsRemoteMediaTemp.pathUnder(tempRoot.path),
       hostId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_'),
     ),
   );
@@ -1347,11 +1335,8 @@ class SrsRemoteRwkvStatus implements SrsRwkvStatusSource {
 
   /// 让主机（重新）准备；回包的信封带回主机此刻的状态。
   @override
-  Future<void> start({bool force = false}) => _store._read(
-    'rwkvStart',
-    <String, Object?>{'force': force},
-    SrsRemoteStore._ignore,
-  );
+  Future<void> start({bool force = false}) =>
+      _store._invoke(SrsCollectionOp.rwkvStart, force);
 
   /// [host] 为 null = 主机没报状态（老主机）：只按就绪与否分「就绪」与「还没开始」。
   void _absorb(bool ready, SrsRwkvStatus? host) {
@@ -1382,7 +1367,7 @@ class SrsRemoteRwkvStatus implements SrsRwkvStatusSource {
       _poll = null;
       _asking = true;
       try {
-        await _store._read('hello', null, SrsRemoteStore._ignore);
+        await _store._invoke(SrsCollectionOp.hello, null);
       } on Object {
         // 主机暂时连不上：下一轮再问（页面上别的调用会报连接错误）。
       } finally {

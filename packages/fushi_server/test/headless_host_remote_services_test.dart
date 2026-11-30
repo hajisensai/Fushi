@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart'
-    show GameStreamRejection, kGameStreamWireVersion;
+    show GameStreamRejection;
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart'
     show
         kInterconnectLeaderboardLinkCapability,
@@ -28,12 +28,9 @@ import 'support/fake_rwkv.dart';
 import 'dictionary_host_test.dart' show importTestDictionary;
 
 /// 整个 [HeadlessHost] 起来之后，互联的查词 / 历史 / 游戏串流路由与 capabilities
-/// 是否如实：查词随词典引擎可用性接线（有 libfushidicts_ffi 时真查一次），游戏串流
-/// 恒回带版本号的 `game_stream_off` 拒绝（client 据 code 显示「该主机未提供游戏串流」）。
+/// 是否如实：查词恒接线（libfushidicts_ffi 是硬依赖，真查一次），游戏串流
+/// 恒回端点表的 404 `not_available` 拒绝（client 据此显示「该主机未提供游戏串流」）。
 void main() {
-  final String? libPath = resolveFushiDictsLibraryPath();
-  final bool haveLib = libPath != null && File(libPath).existsSync();
-
   late Directory tmp;
   late FushiDatabase db;
   late HeadlessHost host;
@@ -60,16 +57,13 @@ void main() {
     hostPaths = paths;
     hostIdentity = identity;
     hostPrefs = prefs;
-    if (haveLib) {
-      // 导入在 host 起来之前做（模拟「已推送过词典的服务端重启」），先指定原生库。
-      FushiDicts.nativeLibraryPath = libPath;
-      await importTestDictionary(
-        db,
-        paths.dictionaryResources,
-        tmp,
-        title: 'HostTestDict',
-      );
-    }
+    // 导入在 host 起来之前做（模拟「已推送过词典的服务端重启」）。
+    await importTestDictionary(
+      db,
+      paths.dictionaryResources,
+      tmp,
+      title: 'HostTestDict',
+    );
     host = HeadlessHost(
       srsRwkvHttpClient: noNetworkHttpClient,
       config: config,
@@ -77,14 +71,9 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        // 没有原生库时显式指向不存在的路径：测「加载失败照常起服务」这条路。
-        libraryPath: haveLib
-            ? libPath
-            : p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
         transformsDir: Directory(
           p.join('..', '..', 'fushi', 'assets', 'transforms'),
         ),
@@ -132,7 +121,7 @@ void main() {
     expect(caps['hostUpdate'], isTrue);
     final HttpClientResponse res = await send('GET', '/api/host/update');
     expect(res.statusCode, 403);
-    expect((await json(res))['error'], 'peer_token_required');
+    expect((await json(res))['error'], 'paired_peer_required');
   });
 
   test('排行榜代登录：明文 host 不声明能力位，端点 403 https_required', () async {
@@ -151,16 +140,22 @@ void main() {
     expect((await json(res))['error'], 'https_required');
   });
 
-  test('游戏串流：路由回 game_stream_off，capabilities 报 gameStream: false', () async {
+  test('游戏串流：路由回 404 not_available，capabilities 报 gameStream: false', () async {
     final HttpClientResponse res = await send(
       'POST',
       '/api/game-stream/sessions',
       <String, String>{'clientId': 'c'},
     );
     expect(res.statusCode, 404);
-    final Map<String, dynamic> body = await json(res);
-    expect(body['version'], kGameStreamWireVersion);
-    expect(body['code'], GameStreamRejection.streamOff);
+    // 端点表的统一拒绝；client 把它读成「该主机未提供游戏串流」（GameStreamRejection.ofDenial）。
+    final InterconnectDenial? denial = InterconnectDenial.fromJson(
+      await json(res),
+    );
+    expect(denial, InterconnectDenial.notAvailable);
+    expect(
+      GameStreamRejection.ofDenial(denial!),
+      GameStreamRejection.streamOff,
+    );
     final Map<String, dynamic> caps = await json(
       await send('GET', '/api/capabilities'),
     );
@@ -265,25 +260,20 @@ void main() {
     });
   });
 
-  test('查词：capabilities 与路由随词典引擎可用性一致', () async {
+  test('查词：capabilities 报可用，路由真查得到', () async {
     final Map<String, dynamic> caps = await json(
       await send('GET', '/api/capabilities'),
     );
     expect(caps['lookup'], <String, Object>{
-      'dictionary': haveLib,
-      'history': haveLib,
+      'dictionary': true,
+      'history': true,
     });
-    expect(host.dictionaries?.available, haveLib);
+    expect(host.dictionaries, isNotNull);
     final HttpClientResponse res = await send(
       'POST',
       '/api/lookup/dictionary',
       <String, Object>{'term': '食べた', 'maximumTerms': 10, 'record': true},
     );
-    if (!haveLib) {
-      expect(res.statusCode, 404);
-      await res.drain<void>();
-      return;
-    }
     expect(res.statusCode, 200);
     final Map<String, dynamic> body = await json(res);
     expect(body['type'], 'dictionaryResult');

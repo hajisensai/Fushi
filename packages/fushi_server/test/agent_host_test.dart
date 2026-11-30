@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -17,6 +18,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
+import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/agent_host.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -38,6 +40,20 @@ class _FakeAdmin {
   ];
   final List<String> requests = <String>[];
   final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
+
+  /// 后台动作任务 t1 此刻的状态（null = 任务表里没有，如服务端重启过）。
+  Map<String, Object?>? backgroundTask = <String, Object?>{
+    'taskId': 't1',
+    'kind': AdminTaskKind.scan,
+    'state': 'running',
+  };
+
+  /// 下载任务 j1 此刻的状态（null = 任务记录已不在）。
+  Map<String, Object?>? downloadJob = <String, Object?>{
+    'jobId': 'j1',
+    'title': 'Work',
+    'lifecycle': 'active',
+  };
 
   shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
     status,
@@ -94,9 +110,19 @@ class _FakeAdmin {
         libraries.removeWhere((Map<String, Object?> l) => l['id'] == id);
         return _json(<String, Object?>{'libraries': libraries});
       case ('POST', '/api/admin/scan'):
-        return _json(const <String, Object?>{'started': true});
+        return _json(const <String, Object?>{
+          'started': true,
+          'scanning': true,
+          'taskId': 't1',
+        });
+      case ('GET', '/api/admin/tasks/t1') when backgroundTask != null:
+        return _json(backgroundTask!);
       case ('POST', '/api/admin/downloads'):
         return _json(const <String, Object?>{'jobId': 'j1'});
+      case ('GET', '/api/admin/downloads'):
+        return _json(<String, Object?>{
+          'jobs': <Object?>[?downloadJob],
+        });
     }
     return _json(<String, Object?>{
       'error': 'unknown admin route $method $path',
@@ -124,6 +150,55 @@ class _StubLlm implements AgentLlm {
       : _turns.removeFirst();
 }
 
+/// 数模型请求数的包装。
+class _CountingLlm implements AgentLlm {
+  _CountingLlm(this._inner, this._onRequest);
+
+  final AgentLlm _inner;
+  final void Function() _onRequest;
+
+  @override
+  bool get supportsTools => _inner.supportsTools;
+
+  @override
+  AiModelPricing get pricing => _inner.pricing;
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) {
+    _onRequest();
+    return _inner.chat(messages, tools);
+  }
+}
+
+/// 第 n 次模型请求（1 起）等 [gates] 里对应的闸放开才交给里面的模型（模拟一轮
+/// 正在跑）。
+class _GatedLlm implements AgentLlm {
+  _GatedLlm(this._inner);
+
+  final AgentLlm _inner;
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+  int requests = 0;
+
+  @override
+  bool get supportsTools => _inner.supportsTools;
+
+  @override
+  AiModelPricing get pricing => _inner.pricing;
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    requests++;
+    await gates[requests]?.future;
+    return _inner.chat(messages, tools);
+  }
+}
+
 AiChatTurn _call(String id, Map<String, Object?> args) => AiChatTurn(
   text: '',
   toolCalls: <AiChatToolCall>[
@@ -146,9 +221,128 @@ void main() {
           .replaceAll('kAdminSrsPath', "'/api/admin/srs'"),
     ].join('\n');
 
+    test('longRunning 只给回任务 id、读得出任务状态的操作（构造期规则，与 app 目录同一条）', () {
+      expect(
+        <String>[
+          for (final FushiOp op in catalog.ops)
+            if (op.longRunning) op.id,
+        ],
+        unorderedEquals(<String>[
+          'server.download.add',
+          'server.download.add-with-trackers',
+          // admin API 登记成后台任务、回包带 taskId 的四个动作。
+          'server.scan',
+          'server.scrape.sweep',
+          'server.scrape.ai-identify',
+          'server.model.pull',
+        ]),
+      );
+      for (final FushiOp op in catalog.ops) {
+        expect(op.longRunning, op.taskStatus != null, reason: op.id);
+      }
+    });
+
+    test('后台任务状态：按 state 映射；失败带上错误；任务表里没有回 404', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      Future<OpTaskStatus> status() =>
+          serverAdminTaskStatus(admin.handle, 't1');
+      OpTaskStatus s = await status();
+      expect(s.terminal, isFalse);
+      expect(s.summary, 'scan running');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.modelPull,
+        'subject': 'ja',
+        'state': AdminTaskState.succeeded.name,
+        'summary': 'model ja downloaded',
+      };
+      s = await status();
+      expect((s.terminal, s.succeeded), (true, true));
+      expect(s.summary, 'model.pull ja succeeded: model ja downloaded');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': AdminTaskState.failed.name,
+        'error': 'disk gone',
+      };
+      s = await status();
+      expect((s.terminal, s.succeeded), (true, false));
+      expect(s.summary, 'scan failed: disk gone');
+      expect((s.data! as Map)['error'], 'disk gone');
+      // 服务端重启过：任务表是空的。
+      admin.backgroundTask = null;
+      await expectLater(
+        status(),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
+        ),
+      );
+    });
+
+    test('server.task.get：按 id 读任务；是 OpSpec 声明的只读操作', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      final OpInvoker invoker = OpInvoker(
+        buildServerAdminOpCatalog(() => admin.handle),
+      );
+      final FushiOp op = invoker.catalog['server.task.get']!;
+      expect(op.risk, OpRisk.read);
+      expect(op.declared, isTrue);
+      final OpInvocation got = await invoker.invoke(
+        'server.task.get',
+        const <String, Object?>{'id': 't1'},
+        caller: OpCaller.model,
+      );
+      expect((got.result! as Map)['state'], 'running');
+      expect(admin.requests, <String>['GET /api/admin/tasks/t1']);
+      await expectLater(
+        invoker.invoke('server.task.get', const <String, Object?>{
+          'id': 'gone',
+        }, caller: OpCaller.model),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
+        ),
+      );
+    });
+
+    test('下载任务状态：按 lifecycle 映射；任务记录没了回 404', () async {
+      final _FakeAdmin admin = _FakeAdmin();
+      Future<OpTaskStatus> status() =>
+          serverDownloadTaskStatus(admin.handle, 'j1');
+      OpTaskStatus s = await status();
+      expect(s.terminal, isFalse);
+      expect(s.summary, 'download Work active');
+      admin.downloadJob!['lifecycle'] = 'completed';
+      s = await status();
+      expect(s.terminal, isTrue);
+      expect(s.succeeded, isTrue);
+      for (final String ended in <String>[
+        'needsAttention',
+        'failed',
+        'cancelled',
+      ]) {
+        admin.downloadJob!
+          ..['lifecycle'] = ended
+          ..['lastError'] = 'no peers';
+        s = await status();
+        expect(s.terminal, isTrue, reason: ended);
+        expect(s.succeeded, isFalse, reason: ended);
+        expect(s.summary, 'download Work $ended: no peers');
+      }
+      admin.downloadJob = null;
+      await expectLater(
+        status(),
+        throwsA(isA<CtlFailure>().having((CtlFailure f) => f.status, 's', 404)),
+      );
+    });
+
     test('id 唯一、点分小写、不含 __、server. 前缀、说明非空', () {
       final RegExp shape = RegExp(r'^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$');
-      expect(catalog.ops.length, ops.descriptions.length);
+      // 目录 = 旧写法的描述 + OpSpec 声明的路由，一条不多一条不少。
+      expect(
+        catalog.ops.length,
+        ops.descriptions.length +
+            ops.routes.where((CtlRoute r) => r.op != null).length,
+      );
       for (final FushiOp op in catalog.ops) {
         expect(shape.hasMatch(op.id), isTrue, reason: op.id);
         expect(op.id.contains('__'), isFalse, reason: op.id);
@@ -524,6 +718,94 @@ void main() {
       );
       expect(missing.errorCode, 'not_found');
     });
+
+    test('server.scan 是长任务：按回包里的 taskId 轮询任务表；失败 / 服务端重启都有终态', () async {
+      final List<String> finished = <String>[];
+      final ServerAgentToolbox polling = ServerAgentToolbox(
+        invoker: toolbox.invoker,
+        db: db,
+        taskPollInterval: const Duration(milliseconds: 5),
+      );
+      polling.tasks.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      addTearDown(polling.dispose);
+      Future<AgentToolResult> scan(String sessionId) => polling.execute(
+        AgentToolInvocation(
+          sessionId: sessionId,
+          name: 'server.scan',
+          arguments: const <String, Object?>{},
+          confirmed: true,
+        ),
+      );
+      final AgentToolResult started = await scan('sc1');
+      expect(started.errorCode, isNull);
+      expect(started.taskId, 't1');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, isEmpty, reason: '还在扫');
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': AdminTaskState.failed.name,
+        'error': 'disk gone',
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'sc1 server.scan t1 false scan failed: disk gone',
+      ]);
+
+      // 任务还在跑时服务端重启：任务表空了，读出来 404 → 当失败结束，不会一直盯。
+      finished.clear();
+      admin.backgroundTask = <String, Object?>{
+        'taskId': 't1',
+        'kind': AdminTaskKind.scan,
+        'state': 'running',
+      };
+      expect((await scan('sc2')).taskId, 't1');
+      admin.backgroundTask = null;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, hasLength(1));
+      expect(finished.single, startsWith('sc2 server.scan t1 false '));
+    });
+
+    test('server.download.add 是长任务：按回包里的 jobId 轮询下载列表，结束后通知一次', () async {
+      final List<String> finished = <String>[];
+      final ServerAgentToolbox polling = ServerAgentToolbox(
+        invoker: toolbox.invoker,
+        db: db,
+        taskPollInterval: const Duration(milliseconds: 5),
+      );
+      polling.tasks.onFinished =
+          (String sessionId, String opId, String taskId, OpTaskStatus status) =>
+              finished.add(
+                '$sessionId $opId $taskId ${status.succeeded} '
+                '${status.summary}',
+              );
+      addTearDown(polling.dispose);
+      final AgentToolResult started = await polling.execute(
+        const AgentToolInvocation(
+          sessionId: 'dl1',
+          name: 'server.download.add',
+          arguments: <String, Object?>{
+            'magnet':
+                'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+            'title': 'Work',
+          },
+        ),
+      );
+      expect(started.errorCode, isNull);
+      expect(started.taskId, 'j1');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(finished, isEmpty, reason: '还在下载');
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(finished, <String>[
+        'dl1 server.download.add j1 true download Work completed',
+      ]);
+    });
   });
 
   group('createServerAgentAssistantHost', () {
@@ -675,6 +957,232 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       expect(admin.settings['subtitleLanguage'], 'ja');
+      await sessions.dispose();
+    });
+
+    /// 存档里那场会话的条目（没存过 = 空）。
+    Future<List<Map<String, Object?>>> archived(String agentId) async {
+      final AiAgentSessionRow? row = await db.getAiAgentSession(agentId);
+      if (row == null) return <Map<String, Object?>>[];
+      final Map<String, Object?> payload = Map<String, Object?>.from(
+        jsonDecode(row.payloadJson) as Map,
+      );
+      return <Map<String, Object?>>[
+        for (final Object? e in payload['entries']! as List)
+          Map<String, Object?>.from(e! as Map),
+      ];
+    }
+
+    Future<void> until(Future<bool> Function() ready, String what) async {
+      for (int i = 0; i < 400; i++) {
+        if (await ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      fail('等不到：$what');
+    }
+
+    const Map<String, Object?> downloadArgs = <String, Object?>{
+      'magnet': 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+      'title': 'Work',
+    };
+
+    test('长任务结束时没有客户端在场：通知与自动续的那一轮落进存档（装配段）', () async {
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'phone-1',
+          token: 'tok-phone',
+          pairedAtMs: 1,
+        ),
+      );
+      final HostAssistantSessions sessions = HostAssistantSessions(
+        createServerAgentAssistantHost(
+          config: () => config(ai),
+          db: db,
+          dispatch: () => admin.handle,
+          taskPollInterval: const Duration(milliseconds: 5),
+          llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
+            _call('server.download.add', downloadArgs),
+            const AiChatTurn(text: '开始下了', toolCalls: <AiChatToolCall>[]),
+            const AiChatTurn(text: '下完了', toolCalls: <AiChatToolCall>[]),
+          ]),
+        ),
+      );
+      final Map<String, Object?> first = await sessions.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+        caller: const HostAssistantCaller(peerToken: 'tok-phone'),
+      );
+      final String agentId = (first['view']! as Map)['id']! as String;
+      await sessions.act(first['id']! as String, <String, Object?>{
+        'type': 'text',
+        'text': '下这个',
+      });
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '开始下了'),
+        '第一轮存档',
+      );
+      expect(
+        (await archived(agentId)).firstWhere(
+          (Map<String, Object?> e) => e['taskId'] == 'j1',
+        )['taskState'],
+        'running',
+      );
+
+      // 此后客户端不再发任何动作、也不读快照：只有下载自己结束。
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '下完了'),
+        '续的那一轮存档',
+      );
+      final List<Map<String, Object?>> entries = await archived(agentId);
+      expect(
+        entries.firstWhere(
+          (Map<String, Object?> e) => e['taskId'] == 'j1',
+        )['taskState'],
+        'done',
+      );
+      final Map<String, Object?> notice = entries.firstWhere(
+        (Map<String, Object?> e) =>
+            e['errorCode'] == AgentStopCode.taskFinished,
+      );
+      expect(notice['toolName'], 'server.download.add');
+      expect(notice['status'], 'done');
+      await sessions.dispose();
+    });
+
+    test('排在自动续轮后面的话被停止：不等续轮收尾就作废，下一句照常接下（装配段）', () async {
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'phone-1',
+          token: 'tok-phone',
+          pairedAtMs: 1,
+        ),
+      );
+      final _GatedLlm llm = _GatedLlm(
+        _StubLlm(<AiChatTurn>[
+          _call('server.download.add', downloadArgs),
+          const AiChatTurn(text: '开始下了', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: '下完了', toolCalls: <AiChatToolCall>[]),
+          const AiChatTurn(text: '好的', toolCalls: <AiChatToolCall>[]),
+        ]),
+      );
+      final HostAssistantSessions sessions = HostAssistantSessions(
+        createServerAgentAssistantHost(
+          config: () => config(ai),
+          db: db,
+          dispatch: () => admin.handle,
+          taskPollInterval: const Duration(milliseconds: 5),
+          llmFactory: (AiProviderConfig _) => llm,
+        ),
+      );
+      final Map<String, Object?> first = await sessions.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+        caller: const HostAssistantCaller(peerToken: 'tok-phone'),
+      );
+      final String tableId = first['id']! as String;
+      final String agentId = (first['view']! as Map)['id']! as String;
+      Future<void> act(Map<String, Object?> action) =>
+          sessions.act(tableId, action);
+      await act(<String, Object?>{'type': 'text', 'text': '下这个'});
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '开始下了'),
+        '第一轮存档',
+      );
+      // 下载结束后的续轮（第 3 次模型请求）卡着。
+      llm.gates[3] = Completer<void>();
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await until(() async => llm.requests == 3, '续轮在跑');
+
+      await act(<String, Object?>{'type': 'text', 'text': '排队的话'});
+      await act(<String, Object?>{'type': 'cancel'});
+      // 续轮还没收尾；排队的那句已经作废，所以这一句不会被当成「上一句还在途」忽略。
+      await act(<String, Object?>{'type': 'text', 'text': '再说一句'});
+      llm.gates[3]!.complete();
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '好的'),
+        '下一句那一轮存档',
+      );
+      expect(
+        <Object?>[
+          for (final Map<String, Object?> e in await archived(agentId))
+            if (e['kind'] == 'user') e['text'],
+        ],
+        <String>['下这个', '再说一句'],
+      );
+      expect(llm.requests, 4);
+      await sessions.dispose();
+    });
+
+    test('会话关闭：停掉长任务轮询，之后任务结束不再续轮（装配段的 release）', () async {
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'phone-1',
+          token: 'tok-phone',
+          pairedAtMs: 1,
+        ),
+      );
+      int llmRequests = 0;
+      final HostAssistantSessions sessions = HostAssistantSessions(
+        createServerAgentAssistantHost(
+          config: () => config(ai),
+          db: db,
+          dispatch: () => admin.handle,
+          taskPollInterval: const Duration(milliseconds: 5),
+          llmFactory: (AiProviderConfig _) => _CountingLlm(
+            _StubLlm(<AiChatTurn>[
+              _call('server.download.add', downloadArgs),
+              const AiChatTurn(text: '开始下了', toolCalls: <AiChatToolCall>[]),
+            ]),
+            () => llmRequests++,
+          ),
+        ),
+      );
+      final Map<String, Object?> first = await sessions.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+        caller: const HostAssistantCaller(peerToken: 'tok-phone'),
+      );
+      final String tableId = first['id']! as String;
+      final String agentId = (first['view']! as Map)['id']! as String;
+      await sessions.act(tableId, <String, Object?>{
+        'type': 'text',
+        'text': '下这个',
+      });
+      await until(
+        () async => (await archived(
+          agentId,
+        )).any((Map<String, Object?> e) => e['text'] == '开始下了'),
+        '第一轮存档',
+      );
+      int polls() => admin.requests
+          .where((String r) => r == 'GET /api/admin/downloads')
+          .length;
+      await until(() async => polls() >= 2, '轮询在跑');
+      await sessions.close(tableId);
+      // 关闭那一拍可能还有一次读数在途，等它落定再取基线。
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final int pollsAtClose = polls();
+      final int requestsAtClose = llmRequests;
+      admin.downloadJob!['lifecycle'] = 'completed';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(polls(), pollsAtClose, reason: '轮询已停');
+      expect(llmRequests, requestsAtClose, reason: '没有再续一轮');
+      expect(
+        (await archived(agentId)).any(
+          (Map<String, Object?> e) =>
+              e['errorCode'] == AgentStopCode.taskFinished,
+        ),
+        isFalse,
+      );
       await sessions.dispose();
     });
 

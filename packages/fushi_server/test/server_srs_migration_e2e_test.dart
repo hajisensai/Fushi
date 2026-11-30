@@ -2,7 +2,8 @@
 // 自动无头迁移、提交、开库；之前被杀留下的半成品不挡续做；迁完后重启直接开新代库、不再迁移。
 //
 // 夹具 fixtures/srs_protocol3_two_profiles.db.gz：协议 3（schema 29）的库，生成器源码在同目录的
-// srs_protocol3_two_profiles_generator.rs.txt（贴进 native/fushi_fsrs/src/store/gen4/prepare_tests.rs 末尾跑）。
+// srs_protocol3_two_profiles_generator.rs.txt（贴进 native/fushi_fsrs/src/store/gen4/prepare_tests.rs 末尾跑；迁移只交一份
+// 缓存配置，孤儿 uid 与主 profile 共用）。
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,7 +13,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsReviewLog;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsReviewLog;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -44,7 +45,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'server-srs-migration-e2e',
     config: () => config,
-    engine: () => null,
     migrationPollInterval: const Duration(milliseconds: 20),
   );
 
@@ -122,6 +122,7 @@ void main() {
       core: storage.core,
       profileUid: kMain,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect(await main.userNoteCount(), 3);
     // 复习记录：一条本机复习（r1）+ 一条协议 1 时代的旧日志，迁移后都还在。
@@ -144,6 +145,7 @@ void main() {
       core: storage.core,
       profileUid: kOrphan,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect((await orphan.deckTree()).decks, isNotEmpty);
     final Map<String, List<SrsReviewLog>> orphanLogs = await orphan.logsOfCards(
@@ -240,6 +242,7 @@ void main() {
       core: storage.core,
       profileUid: kMain,
       deviceId: 'check',
+      engine: FfiFsrsEngine.create(),
     );
     expect(await main.userNoteCount(), 3);
     await storage.close();

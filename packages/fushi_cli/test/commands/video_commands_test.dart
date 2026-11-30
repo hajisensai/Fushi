@@ -734,7 +734,16 @@ void main() {
         _build('job-cancel', <String>['vj3']).path,
         '/api/admin/video/jobs/vj3/cancel',
       );
-      expect(() => _build('job', <String>['3']), _usageError());
+      // 任务 id 是 app 发的不透明串（带进程纪元）：原样当一个路径段，不按形状拒。
+      expect(
+        _build('job', <String>['vj-0k3f9x2a-c']).path,
+        '/api/admin/video/jobs/vj-0k3f9x2a-c',
+      );
+      expect(
+        _build('job-cancel', <String>['a/b']).path,
+        '/api/admin/video/jobs/a%2Fb/cancel',
+      );
+      expect(() => _build('job', <String>[]), _usageError());
     });
 
     test('render 不崩', () {

@@ -162,10 +162,11 @@ impl Stop {
 
 /// 干跑的参数。
 pub struct Options<'a> {
-    /// 每个 profile 的缓存配置（`CacheConfig` 的 JSON 文本：默认牌组、内置笔记类型的代码默认值），与 app 交给新代内核的
-    /// 是同一份（规范 ID）；协议 3 一侧的重建用内核按 profile uid 派生的带盐那份（`compare.rs` `cache_pairs`）。没给的
-    /// profile 只有默认牌组（内置类型的笔记行会对不上，差异照报）。
-    pub caches: &'a BTreeMap<String, String>,
+    /// 缓存配置（`CacheConfig` 的 JSON 文本：默认牌组、内置笔记类型的代码默认值），与 app 交给新代内核的是同一份
+    /// （规范 ID），全库一份、每个 profile 共用（`migrate::Options::cache_config`）；协议 3 一侧的重建用内核按 profile uid
+    /// 派生的带盐那份（`compare.rs` `cache_pairs`）。没给（只有本地预演会这样）= 每个 profile 只有默认牌组（内置类型的
+    /// 笔记行会对不上，差异照报）。
+    pub cache_config: Option<&'a str>,
     /// 灌入每批条数。
     pub batch: u64,
     /// 跑完留下临时新库（只给本地排查用）。
@@ -430,15 +431,16 @@ const REHEARSAL_SEED: [u8; 32] = [0x6d; 32];
 
 /// 一个 profile 迁不了的原因（预演与真迁移同一份判据）：(哪种走法都拦的, 只有真迁移拦的)。前者是读入器读不全的
 /// （`legacy::preflight`）；后者是读入器读得全、但对拍会跳过或宿主输入不全的（`legacy::migration_blockers`、没给缓存
-/// 配置——没有它新代的缓存层建不出内置笔记类型的行，提交后读到的就是错的）。
+/// 配置——没有它新代的缓存层建不出内置笔记类型的行，提交后读到的就是错的）。[configured]：给了缓存配置（全库一份，
+/// 真迁移一定给；只有本地预演可以不给）。
 pub(crate) fn profile_blockers(
     src: &Connection,
     profile: &str,
-    caches: &BTreeMap<String, String>,
+    configured: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let hard = legacy::preflight(src, profile)?;
     let mut later = legacy::migration_blockers(src, profile)?;
-    if !caches.contains_key(profile) {
+    if !configured {
         later.push("no cache configuration was given for this profile".to_owned());
     }
     Ok((hard, later))
@@ -535,7 +537,7 @@ pub(crate) fn profile_stages(
     let mut out = Map::new();
     out.insert("profile".into(), json!(profile));
     opts.note("preflight", Some(profile));
-    let (mut blockers, later) = profile_blockers(src, profile, opts.caches)?;
+    let (mut blockers, later) = profile_blockers(src, profile, opts.cache_config.is_some())?;
     match mode {
         Mode::Migration { .. } => blockers.extend(later),
         Mode::Rehearsal if !later.is_empty() => {
@@ -553,14 +555,13 @@ pub(crate) fn profile_stages(
         Mode::Migration { now_ms, .. } => *now_ms,
     };
     let col = t.tx(|t| t.bind(profile, &collection_of(profile), profile))?;
-    let cfg = opts
-        .caches
-        .get(profile)
-        .cloned()
-        .unwrap_or_else(|| json!({"defaultDeck": default_deck_id(profile)}).to_string());
+    let cfg = opts.cache_config.map_or_else(
+        || json!({"defaultDeck": default_deck_id(profile)}).to_string(),
+        str::to_owned,
+    );
     out.insert(
         "cacheConfig".into(),
-        json!(if opts.caches.contains_key(profile) {
+        json!(if opts.cache_config.is_some() {
             "given"
         } else {
             "defaultDeckOnly"
@@ -2032,12 +2033,12 @@ pub(crate) mod tests {
     fn dry(d: &Device, stop: &Stop, progress: &mut dyn FnMut(&str, Option<&str>)) -> Value {
         let old = d._dir.0.join("srs.db");
         let work = d._dir.0.join("work");
-        let caches = BTreeMap::from([(P.to_owned(), cfg())]);
+        let cfg = cfg();
         run(
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: Some(&cfg),
                 batch: 3,
                 keep: false,
                 examples: DEFAULT_EXAMPLES,
@@ -2193,12 +2194,12 @@ pub(crate) mod tests {
         let d = library("g4drytrace");
         let old = d._dir.0.join("srs.db");
         let work = d._dir.0.join("work");
-        let caches = BTreeMap::from([(P.to_owned(), cfg())]);
+        let cfg = cfg();
         let r = run(
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: Some(&cfg),
                 batch: 3,
                 keep: true,
                 examples: DEFAULT_EXAMPLES,
@@ -2439,16 +2440,9 @@ pub(crate) mod tests {
             |_| std::env::temp_dir().join("fushi-gen4-dryrun"),
             PathBuf::from,
         );
-        let src = open_legacy(&old).unwrap();
-        let profiles = legacy::profiles(&src).unwrap();
-        drop(src);
         let cfg = std::env::var("FUSHI_GEN4_CACHE_CFG_FILE")
             .ok()
             .map(|p| std::fs::read_to_string(p).unwrap());
-        let caches: BTreeMap<String, String> = match cfg {
-            Some(c) => profiles.iter().map(|p| (p.clone(), c.clone())).collect(),
-            None => BTreeMap::new(),
-        };
         let stop = Stop::new();
         let started = Instant::now();
         let mut progress = |s: &str, p: Option<&str>| {
@@ -2463,7 +2457,7 @@ pub(crate) mod tests {
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: cfg.as_deref(),
                 batch: 20_000,
                 keep: std::env::var("FUSHI_GEN4_KEEP").is_ok(),
                 examples: DEFAULT_EXAMPLES,

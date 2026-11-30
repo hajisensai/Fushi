@@ -914,10 +914,20 @@ void main() {
     test('worker 开跑即保活、报页进度；两章连跑中间不撤，排空后撤一次', () async {
       final _RecordingKeepAlive keepAlive = _RecordingKeepAlive();
       final MangaDownloadService downloads = build(keepAlive: keepAlive);
-      await downloads.enqueueChapters(
+      final List<MangaDownloadJobRow> queued = await downloads.enqueueChapters(
         entry: _entry(),
         chapters: _chapters,
         autoOcr: false,
+      );
+      // 这一批的身份：与入参同序的任务，调用方（online.source.download 的回包）只
+      // 认它，不去猜「这本书最近入队的 N 个」。
+      expect(
+        queued.map((MangaDownloadJobRow row) => row.chapterKey),
+        _chapters.map((OnlineMangaChapter chapter) => chapter.key),
+      );
+      expect(
+        queued.map((MangaDownloadJobRow row) => row.jobId).toSet(),
+        hasLength(_chapters.length),
       );
       expect(keepAlive.events, isEmpty, reason: '未 start 不该挂保活');
 

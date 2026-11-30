@@ -74,12 +74,7 @@ SrsOptimizationResult Function() _isolateBody(
   int cancelAddress,
   int progressAddress,
 ) => () {
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-    libraryPath: libraryPath,
-  );
-  if (engine == null) {
-    throw const SrsFsrsException('scheduling engine unavailable');
-  }
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
   return srsRunOptimization(
     engine,
     input,
@@ -102,7 +97,7 @@ class SrsOptimizationRound {
 class SrsOptimizationScheduler {
   SrsOptimizationScheduler({
     required Future<SrsDbStore?> Function() readStore,
-    required FsrsEngine? Function() engine,
+    required FsrsEngine Function() engine,
     required SrsOptimizationJobFactory jobFactory,
     required bool Function() canRunNow,
     void Function()? onApplied,
@@ -115,7 +110,7 @@ class SrsOptimizationScheduler {
        _clock = clock ?? DateTime.now;
 
   final Future<SrsDbStore?> Function() _readStore;
-  final FsrsEngine? Function() _engine;
+  final FsrsEngine Function() _engine;
   final SrsOptimizationJobFactory _jobFactory;
   final bool Function() _canRunNow;
   final void Function()? _onApplied;
@@ -183,8 +178,7 @@ class SrsOptimizationScheduler {
   }
 
   Future<SrsOptimizationRound?> _round(String? onlyDeckId, bool force) async {
-    final FsrsEngine? engine = _engine();
-    if (engine == null) return null;
+    final FsrsEngine engine = _engine();
     final SrsDbStore? store = await _readStore();
     if (store == null) return null;
     final SrsOptimizationRound round = SrsOptimizationRound();

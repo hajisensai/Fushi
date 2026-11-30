@@ -16,7 +16,6 @@ export 'src/fsrs_engine.dart';
 export 'src/register_kernel.dart';
 export 'src/history_kernel.dart'
     show
-        SrsHistoryKernelUnavailableError,
         SrsHistoryState,
         SrsStoredHistory,
         SrsHistoryInput,
@@ -37,6 +36,7 @@ export 'src/source_ref.dart';
 export 'src/store/srs_columns.dart';
 export 'src/store/srs_core.dart';
 export 'src/store/srs_gen4_migration.dart';
+export 'src/store/srs_kernel_ops.g.dart';
 export 'src/store/srs_retained_copy.dart';
 export 'src/store/srs_rows.dart';
 export 'src/style_dedup.dart';

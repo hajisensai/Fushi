@@ -777,18 +777,19 @@ String interconnectPersistedUrl(String url) {
   return interconnectTunnelOriginUrl(uri.host, uri.port) ?? url;
 }
 
-/// `p2p://` 地址 → 本地转发口候选（隧道层没装 / 起不来 → null）；其余原样。
+/// `p2p://` 地址 → 本地转发口候选（隧道层没装 / 端点起不来 / 这条隧道建不了 → null）；
+/// 其余原样。
+///
+/// 这里不兜底：「这条候选换不出转发口」由解析器自己折成 null（见
+/// `bindInterconnectP2pClient`），从它里面抛出来的只剩原生库 fushi_p2p 加载不了
+/// （`FushiP2pUnavailableError`）。那是部署缺陷，原样抛给发起这次选路的操作，走它自己的
+/// 报错——不能当成「没有 p2p 候选」悄悄丢掉。
 Future<FushiClientUrl?> _resolveTransport(FushiClientUrl candidate) async {
   if (!_isP2pUrl(candidate.url)) return candidate;
   final Future<FushiClientUrl?> Function(FushiClientUrl)? resolver =
       _p2pResolver;
   if (resolver == null) return null;
-  try {
-    return await resolver(candidate);
-  } on Object catch (e, st) {
-    engineLog.log('InterconnectP2p.resolve', e, st);
-    return null;
-  }
+  return resolver(candidate);
 }
 
 Future<FushiClientUrl?> Function(FushiClientUrl candidate)? _p2pResolver;

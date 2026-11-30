@@ -21,6 +21,7 @@ import 'package:fushi_engine/anki_sync/pending_mine_store.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 服务端本机 Anki 库定时同步（拉别的设备加的卡）的间隔。
 const Duration kServerAnkiPullInterval = Duration(minutes: 10);
@@ -91,7 +92,8 @@ class ServerAnkiLanding {
     final String? exe = resolveFushiAnkiSyncExecutable();
     if (exe == null) return null;
     return AnkiSyncSession(
-      root: () async => Directory(p.join(support.path, 'anki_sync')),
+      root: () async =>
+          Directory(EngineStorageArea.ankiSync.pathUnder(support.path)),
       startClient: () => FushiAnkiSyncClient.start(exe),
     );
   }

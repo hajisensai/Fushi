@@ -55,12 +55,12 @@ class SrsChangeFeed {
   Completer<void> _changed = Completer<void>();
 
   /// 最近 [kSrsChangeWriterWindow] 次推进的写者（下标 i 对应令牌 `_token - 写者数 + 1 + i`）；null = 认不出。
-  /// 写者是已配对设备各自的口令，只在内存里比对，不落盘、不进日志。
+  /// 写者是各台设备自己的 token（已配对设备的专属口令 / `legacy-` 行 token），只在内存里比对，不落盘、不进日志。
   final List<String?> _writers = <String?>[];
 
   int get token => _token;
 
-  /// 有新东西了：唤醒全部挂着的长轮询。[writer] 是写入方的身份（已配对设备的专属口令）；host 自己发布 / 认不出
+  /// 有新东西了：唤醒全部挂着的长轮询。[writer] 是写入方的身份（那台设备自己的 token）；host 自己发布 / 认不出
   /// 时为 null。
   void bump({String? writer}) {
     _token++;

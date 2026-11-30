@@ -318,8 +318,9 @@ SettingsDestination buildReadingDestination() {
                 : null,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 7),
             // label 用本地化全称（从右到左/从左到右），不再用只有排版从业者
-            // 认识的 RTL/LTR 缩写；分段条过宽时 _SegmentedStripHost 自带横向
-            // 滚动兜底。
+            // 认识的 RTL/LTR 缩写；分段条过宽时设置行按
+            // [settingsSegmentedPlacement] 自己换形态（独占一行，再放不下收成
+            // 菜单）。
             options: <SettingsSegmentOption<String>>[
               SettingsSegmentOption<String>(
                 value: 'rtl',

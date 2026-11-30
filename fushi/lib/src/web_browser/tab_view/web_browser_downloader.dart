@@ -15,6 +15,8 @@ import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 网页触发的一次下载（`onDownloadStartRequest`、链接菜单「保存图片」）。
 @immutable
@@ -262,12 +264,8 @@ Future<String> resolveWebBrowserDownloadsDirectory() async {
     } on Object {
       // 退到私有目录。
     }
-    final Directory? external = await getExternalStorageDirectory();
-    final Directory fallback = Directory(
-      p.join(
-        (external ?? await getApplicationDocumentsDirectory()).path,
-        'Download',
-      ),
+    final Directory fallback = await AppPaths.areaDirectory(
+      AppStorageArea.browserDownloads,
     );
     await fallback.create(recursive: true);
     return fallback.path;

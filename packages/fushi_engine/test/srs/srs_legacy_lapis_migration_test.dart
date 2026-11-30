@@ -301,7 +301,7 @@ void main() {
         final String fingerprint = await s.changeFingerprint();
 
         await expectLater(
-          s.migrateLegacyLapis(
+          s.storeMigrateLegacyLapis(
             id,
             targetDeckId: fushiDeck,
             debugFailAfter: stage,

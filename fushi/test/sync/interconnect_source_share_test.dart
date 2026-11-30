@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「来源共享」（拍板台 wOMR4_Er7s）：合并规则、两端真实偏好读写、插件包、端点门。
 ///
@@ -296,7 +297,7 @@ void main() {
       hostStores = <SharedPluginStore>[hostPlugins];
       // 这一组测合并规则：host 主人把本机所有来源都勾上（勾选本身另有测试）。
       host = AppInterconnectSourceShareHost(
-        db: hostDb,
+        database: () => hostDb,
         enabled: () async => true,
         isOwnerDevicePeer: (String _) async => true,
         pluginStores: () => hostStores,
@@ -627,7 +628,7 @@ void main() {
       );
       final AppInterconnectSourceShareHost real =
           AppInterconnectSourceShareHost(
-            db: hostDb,
+            database: () => hostDb,
             enabled: () async => true,
             isOwnerDevicePeer: (String _) async => true,
             pluginStores: () => hostStores,
@@ -668,7 +669,7 @@ void main() {
 
     test('账本与两个开关都是设备本地键', () {
       expect(
-        SyncRepository.deviceLocalPrefKeys,
+        SyncRepository.deviceLocalPrefKeys.keys,
         containsAll(<String>[
           SourceShareLedger.prefKey,
           'interconnect_sync_source_share',
@@ -730,27 +731,26 @@ void main() {
           ..useCertificateChainBytes(utf8.encode(id.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
       }
-      final FushiSyncServer started =
-          FushiSyncServer(
-              syncDataDir: '${root.path}/sync',
-              port: 0,
-              token: 'shared-token',
-              allowLan: false,
-              securityContext: ctx,
-            )
-            ..pairedPeerTokensProvider = (() async => <String>{
-              'peer-token',
-              'other-peer',
-            })
-            ..sourceShareHost = wired
-                ? AppInterconnectSourceShareHost(
-                    db: hostDb,
-                    enabled: () async => enabled,
-                    isOwnerDevicePeer: (String t) async =>
-                        ownerTokens.contains(t),
-                    pluginStores: () => <SharedPluginStore>[plugins],
-                  )
-                : null;
+      final FushiSyncServer started = partialSyncServer(
+        syncDataDir: '${root.path}/sync',
+        port: 0,
+        token: 'shared-token',
+        allowLan: false,
+        securityContext: ctx,
+
+        pairedPeerTokensProvider: (() async => <String>{
+          'peer-token',
+          'other-peer',
+        }),
+        sourceShareHost: wired
+            ? AppInterconnectSourceShareHost(
+                database: () => hostDb,
+                enabled: () async => enabled,
+                isOwnerDevicePeer: (String t) async => ownerTokens.contains(t),
+                pluginStores: () => <SharedPluginStore>[plugins],
+              )
+            : null,
+      );
       await started.start();
       server = started;
     }

@@ -141,7 +141,7 @@ check_slot() {
 }
 
 check_run_id() {
-  printf '%s\n' "$1" | grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' ||
+  grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' <<< "$1" ||
     die "bad run id '$1'"
 }
 
@@ -155,7 +155,7 @@ check_owner() {
 # plain value, or a plain value after one (`--exclude-tags golden`). No paths,
 # no quoting, no shell characters.
 check_flutter_arg() {
-  printf '%s\n' "$1" | grep -Eq '^(--[a-z][a-z-]*(=[A-Za-z0-9_,.:+-]*)?|[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*)$' ||
+  grep -Eq '^(--[a-z][a-z-]*(=[A-Za-z0-9_,.:+-]*)?|[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*)$' <<< "$1" ||
     die "rejected flutter test argument '$1'"
 }
 
@@ -169,7 +169,7 @@ load_prepare_env() {
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    if printf '%s\n' "$line" | grep -Eq '^[A-Z_][A-Z0-9_]*=.*$'; then
+    if grep -Eq '^[A-Z_][A-Z0-9_]*=.*$' <<< "$line"; then
       prep_env+=("$line")
     fi
   done < "$W/prepare.env"
@@ -316,21 +316,125 @@ cmd_receive() {
   exec git -c receive.autogc=false receive-pack "$dir"
 }
 
+checkout_snapshot() {
+  git checkout -q --detach --force "$1" &&
+    git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'
+}
+
+# Process $1 and every descendant of it, one pid per line (Git Bash has no
+# pgrep; its msys processes say their parent in /proc/<pid>/ppid).
+tree_of() {
+  local child f pp
+  echo "$1"
+  if command -v pgrep > /dev/null 2>&1; then
+    for child in $(pgrep -P "$1" 2>/dev/null); do
+      tree_of "$child"
+    done
+    return 0
+  fi
+  for f in /proc/[0-9]*/ppid; do
+    pp=
+    read -r pp 2>/dev/null < "$f" || true
+    [ "$pp" = "$1" ] || continue
+    f=${f%/ppid}
+    tree_of "${f#/proc/}"
+  done
+}
+
+# Runs <command...> (a shell function; the checkout's directory is the
+# current one), a step that prints nothing while it works and has no watch
+# in front of it: worker_watch.sh is part of the snapshot this step checks
+# out. So the step is bound here, like a prepare is by its watch:
+#   * every DIST_ALIVE_EVERY seconds (30) one line says it is still at it --
+#     the coordinator's silence limit counts from that line on, and a write
+#     that fails means the coordinator is gone;
+#   * after DIST_CHECKOUT_MAX seconds (900, the ceiling the same step has
+#     for a trusted worker) it has hung.
+# Either way the step is killed, the run's lock is given up, and the shim
+# leaves with 76 `stalled: ...` / 77. Otherwise: the command's exit code.
+quiet_step() { # <what> <command...>
+  local what=$1 max=${DIST_CHECKOUT_MAX:-900} every=${DIST_ALIVE_EVERY:-30}
+  local state=.git/fushi-dist owner pid dog rc why winpid victims v
+  shift
+  owner=$(cat "$state/lock/owner" 2>/dev/null)
+  rm -f "$state/step.ended"
+  "$@" < /dev/null &
+  pid=$!
+  (
+    trap '' PIPE
+    t=0
+    # The sleep has no part of the session: it may outlive this loop.
+    while sleep "$every" > /dev/null 2>&1; do
+      t=$((t + every))
+      if [ "$t" -ge "$max" ]; then
+        echo stalled > "$state/step.ended"
+      elif ! echo "    .. $what: ${t}s in" 2> /dev/null; then
+        echo session > "$state/step.ended"
+      else
+        continue
+      fi
+      # Gathered before the first signal: a parent that dies hands its
+      # children on. On Windows each msys descendant's Windows tree goes too
+      # (git.exe and what it starts are only there; an exec'd msys program
+      # only in the msys tree) -- `taskkill.exe` by its full name, a stray
+      # file called `taskkill` on the PATH would be run instead.
+      victims=$(tree_of "$pid")
+      if [ "$(os_kind)" = windows ]; then
+        for v in $victims; do
+          winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
+            taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
+        done
+      fi
+      # shellcheck disable=SC2086 # one pid per word
+      kill -TERM $victims 2>/dev/null
+      sleep 2 > /dev/null 2>&1
+      # shellcheck disable=SC2086
+      kill -KILL $victims 2>/dev/null
+      exit 0
+    done
+  ) < /dev/null &
+  dog=$!
+  wait "$pid"
+  rc=$?
+  why=$(cat "$state/step.ended" 2>/dev/null)
+  if [ -z "$why" ]; then
+    kill "$dog" 2>/dev/null
+    return "$rc"
+  fi
+  # The watchdog ended the step: let it finish (KILL after TERM).
+  wait "$dog" 2>/dev/null
+  rm -f "$state/step.ended"
+  if [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; then
+    rm -rf "$state/lock"
+  fi
+  [ "$why" = stalled ] || exit 77
+  echo "stalled: $what ran past its ${max}s ceiling and was killed" >&2
+  exit 76
+}
+
 cmd_prepare() {
   [ $# -eq 2 ] || die "usage: prepare <slot> <sha>"
   check_slot "$1"
-  printf '%s\n' "$2" | grep -Eq '^[0-9a-f]{40}$' || die "bad commit '$2'"
+  grep -Eq '^[0-9a-f]{40}$' <<< "$2" || die "bad commit '$2'"
   local dir
   dir=$(slot_dir "$1")
   check_owner "$dir"
   cd "$dir" || die "no checkout"
-  git checkout -q --detach --force "$2" || die "checkout $2 failed"
-  git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'
+  quiet_step checkout checkout_snapshot "$2" || die "checkout $2 failed"
   load_prepare_env
   local -a env=(${prep_env[@]+"${prep_env[@]}"})
   [ "$1" != 1 ] && env+=("DIST_NATIVE_PEER=$W/work")
-  # Output to a file, printed afterwards: a daemon left behind by pub / cargo
-  # would inherit the ssh channel and keep the connection open forever.
+  # A snapshot with worker_watch.sh runs its prepare in front of this
+  # connection: the watch passes the output on as it comes, keeps the
+  # command's own output (and any daemon it leaves behind) on a file, and
+  # ends the prepare once the connection is gone.
+  if [ -f fushi/tool/dist_test/worker_watch.sh ]; then
+    exec env ${env[@]+"${env[@]}"} bash fushi/tool/dist_test/worker_prepare.sh \
+      < /dev/null
+  fi
+  # An older snapshot. Output to a file, printed afterwards: a daemon left
+  # behind by pub / cargo would inherit the ssh channel and keep the
+  # connection open forever.
   env ${env[@]+"${env[@]}"} bash fushi/tool/dist_test/worker_prepare.sh \
     > .git/fushi-dist-prepare.log 2>&1 < /dev/null
   local rc=$?
@@ -403,7 +507,7 @@ cmd_build() {
   # The words worker_build.sh knows; it checks how they go together.
   local a
   for a in "${@:2}"; do
-    printf '%s\n' "$a" | grep -Eq '^(apk|appbundle|windows|macos|--debug|--profile|--release|--split-per-abi|--(no-)?tree-shake-icons|(--target-platform=|-Ptarget-platform=)android-(arm|arm64|x64)(,android-(arm|arm64|x64))*|(:app:)?(assemble|bundle)(Debug|Profile|Release))$' ||
+    grep -Eq '^(apk|appbundle|windows|macos|--debug|--profile|--release|--split-per-abi|--(no-)?tree-shake-icons|(--target-platform=|-Ptarget-platform=)android-(arm|arm64|x64)(,android-(arm|arm64|x64))*|(:app:)?(assemble|bundle)(Debug|Profile|Release))$' <<< "$a" ||
       die "rejected build argument '$a'"
   done
   paused && busy "paused by the owner"
@@ -472,7 +576,7 @@ case "$request" in
   git-receive-pack\ *) cmd_receive "$request" ;;
 esac
 # Plain words only: no quotes, globs or shell syntax reach any command.
-printf '%s\n' "$request" | grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' ||
+grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' <<< "$request" ||
   die "rejected request"
 read -r -a words <<< "$request"
 verb=${words[0]:-}

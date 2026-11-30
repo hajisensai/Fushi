@@ -28,12 +28,12 @@ class SrsBatchRevertResult {
 
 /// 撤销一个批量操作。
 typedef SrsBatchRevert =
-    Future<SrsBatchRevertResult> Function(SrsDbStore store);
+    Future<SrsBatchRevertResult> Function(SrsCollection store);
 
 /// 字段类撤销：按凭据还原（凭据为空 = 没有改动，没有撤销）。
 SrsBatchRevert? srsEditRevert(SrsEditUndo undo) => undo.isEmpty
     ? null
-    : (SrsDbStore s) async =>
+    : (SrsCollection s) async =>
           SrsBatchRevertResult.edits(await s.revertEdits(undo));
 
 /// 批量操作的结果。
@@ -53,7 +53,7 @@ class SrsBatchOutcome {
 
 /// 一批卡片同一个标志键写成 [after]（当前值已经是它的卡不写，没有修改记录的卡写一条同值记录只是噪音）。
 Future<SrsBatchOutcome> _cardFieldBatch(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds,
   String key,
   Object? Function(SrsCardCacheRow row) current,
@@ -74,7 +74,7 @@ Future<SrsBatchOutcome> _cardFieldBatch(
 
 /// 暂停 / 恢复。
 Future<SrsBatchOutcome> srsBatchSetSuspended(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds, {
   required bool suspended,
 }) => _cardFieldBatch(
@@ -87,7 +87,7 @@ Future<SrsBatchOutcome> srsBatchSetSuspended(
 
 /// 搁置到明天 / 取消搁置。
 Future<SrsBatchOutcome> srsBatchSetBuried(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds, {
   required bool buried,
 }) async {
@@ -104,7 +104,7 @@ Future<SrsBatchOutcome> srsBatchSetBuried(
 
 /// 改旗标（0 = 清除）。
 Future<SrsBatchOutcome> srsBatchSetFlag(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds,
   int flag,
 ) => _cardFieldBatch(
@@ -117,7 +117,7 @@ Future<SrsBatchOutcome> srsBatchSetFlag(
 
 /// 改牌组。
 Future<SrsBatchOutcome> srsBatchMoveCards(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds,
   String deckId,
 ) => _cardFieldBatch(
@@ -139,7 +139,7 @@ List<String> srsParseTags(String text) {
 
 /// 加 / 删标签（标签比较不区分大小写，与 Anki 一致）。
 Future<SrsBatchOutcome> srsBatchEditTags(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds, {
   List<String> add = const <String>[],
   List<String> remove = const <String>[],
@@ -184,7 +184,7 @@ bool _sameTags(List<String> a, List<String> b) {
 
 /// 删除笔记（连同全部卡片）；撤销 = 恢复。
 Future<SrsBatchOutcome> srsBatchDeleteNotes(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
 ) async {
   final int nowMs = store.now().$1;
@@ -202,7 +202,7 @@ SrsBatchOutcome _logOutcome(List<SrsReviewLog> logs) => logs.isEmpty
     ? const SrsBatchOutcome(changed: 0)
     : SrsBatchOutcome(
         changed: logs.length,
-        revert: (SrsDbStore s) async => SrsBatchRevertResult.logs(
+        revert: (SrsCollection s) async => SrsBatchRevertResult.logs(
           await s.undoLogs(<(String, String)>[
             for (final SrsReviewLog l in logs) (l.cardId, l.id),
           ]),
@@ -211,7 +211,7 @@ SrsBatchOutcome _logOutcome(List<SrsReviewLog> logs) => logs.isEmpty
 
 /// 重置为新卡（忘记）。需要排程内核。
 Future<SrsBatchOutcome> srsBatchResetCards(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds,
 ) async => _logOutcome(await store.resetCards(cardIds));
 
@@ -229,7 +229,7 @@ Future<SrsBatchOutcome> srsBatchResetCards(
 
 /// 设置到期日：[from]–[to] 天后（含两端，随机分散）。需要排程内核。
 Future<SrsBatchOutcome> srsBatchSetDue(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> cardIds, {
   required int from,
   required int to,

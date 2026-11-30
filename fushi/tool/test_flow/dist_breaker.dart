@@ -47,9 +47,12 @@ Duration distBreakerHold(int fails) {
 /// work for a while, or null when the breaker has nothing to learn from it.
 String? distBreakerReason(Object error) {
   if (error is DistWorkerUnreachable) return 'unreachable';
-  // The link to it died mid-push (kDistPushStall): asked again a minute
-  // later from heavy.dart's queue, it would hang the same 120 s every time.
-  if (error is DistWorkerStalled) return 'push stalled';
+  // A prepare step there stopped making progress: the link died mid-push
+  // (kDistPushStall), or a phase of its prepare hung until the worker's
+  // watch ended it (a dead download, a compiler killed for lack of memory).
+  // Asked again a minute later from heavy.dart's queue, it would use up the
+  // same stall limit every time.
+  if (error is DistWorkerStalled) return 'stalled';
   if (error is DistWorkerBusy && error.message.contains('free disk')) {
     return 'short of disk';
   }

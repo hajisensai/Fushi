@@ -12,11 +12,11 @@ import 'package:test/test.dart';
 ///    `gradlew.bat` / `gradle-wrapper.jar` 排除在库外，只有跑过
 ///    `flutter build apk` 的 checkout 才有；新 worktree 一个都没有，文档里写的
 ///    `.\gradlew.bat :app:assembleRelease` / `:app:testDebugUnitTest` 必然找不到。
-/// 2. `:app:checkFushi*Native` 挂在 `preBuild` 上——JVM 单测和纯编译任务也被
+/// 2. 原生库缺库检查（现在的 `:app:checkFushiNativeLibs`）挂在 `preBuild` 上——JVM 单测和纯编译任务也被
 ///    「缺 Android 预编译 .so」拦下，而开发机的 worktree 从不带这些 .so。
 ///
 /// 所以 wrapper 入库，硬依赖检查只拦「把 .so 收进包」的任务（缺库仍出不了包，
-/// 由四个 `fushi_*_hard_dependency_guard_test.dart` 钉住）。
+/// 由 `native_crate_registry_guard_test.dart` 按原生库登记表钉住）。
 void main() {
   String read(String path) =>
       File(path).readAsStringSync().replaceAll('\r\n', '\n');
@@ -60,23 +60,10 @@ void main() {
     expect(hook, greaterThanOrEqualTo(0));
     final int end = gradle.indexOf('\n    }', hook);
     final String body = gradle.substring(hook, end);
-    for (final String check in <String>[
-      'checkFushiComputeNative',
-      'checkFushiRwkvNative',
-      'checkFushiMusicNative',
-      'checkFushiCorpusNative',
-    ]) {
-      expect(body, contains('task.dependsOn($check)'));
-    }
-    // fushi_web_core 只拦 Release，且必须是任务（排在 ensureFushiAndroidNative 之后）：
-    // 早先在 gradle.taskGraph.whenReady 里查，任何任务都还没跑，自动备库永远来不及。
-    expect(
-      body,
-      contains(
-        'if (task.name.contains("Release")) {\n'
-        '            task.dependsOn(checkFushiWebCoreNative)',
-      ),
-    );
+    // 每个出包变体（Debug 也算）都查登记表里 required: always 的库；检查必须是任务（排在
+    // ensureFushiAndroidNative 之后）：早先在 gradle.taskGraph.whenReady 里查，任何任务都还没跑，
+    // 自动备库永远来不及。
+    expect(body, contains('task.dependsOn(checkFushiNativeLibs)'));
     final int ready = gradle.indexOf('gradle.taskGraph.whenReady');
     expect(ready, greaterThanOrEqualTo(0));
     final String readyBody = gradle.substring(
@@ -86,7 +73,7 @@ void main() {
     expect(readyBody, isNot(contains('WebCore')));
   });
 
-  test('缺库时 gradle 自己备库：五个 check 都先跑 ensureFushiAndroidNative', () {
+  test('缺库时 gradle 自己备库：缺库检查都先跑 ensureFushiAndroidNative', () {
     final String gradle = read('android/app/build.gradle');
     expect(gradle, contains('tasks.register("ensureFushiAndroidNative")'));
     expect(gradle, contains("file('../../../tool/native_libs.ps1')"));
@@ -105,19 +92,17 @@ void main() {
     expect(
       gradle,
       contains(
-        '[checkFushiComputeNative, checkFushiRwkvNative, '
-        'checkFushiMusicNative, checkFushiCorpusNative,\n'
-        ' checkFushiWebCoreNative].each { check ->\n'
+        '[checkFushiNativeLibs, checkFushiReleaseNativeLibs].each { check ->\n'
         '    check.configure { dependsOn(ensureFushiAndroidNative) }',
       ),
     );
-    // gradle 与脚本备的是同一组 crate。
-    const String crates =
-        "'fushi_compute', 'fushi_rwkv', 'fushi_music', 'fushi_corpus', "
-        "'fushi_web_core'";
-    expect(gradle, contains('def fushiAndroidNativeCrates = [$crates]'));
+    // gradle 查的与脚本备的是同一组库：都读登记表（脚本 --android-local，gradle 读 crates.json
+    // 的 platforms.android.required），由 native_crate_registry_guard_test 钉住。
     final String script = read('../tool/native_libs.ps1');
-    expect(script, contains('\$NativeAndroidCrates = @($crates)'));
+    expect(
+      script,
+      contains("Get-NativeCrateList -Filter @('--android-local')"),
+    );
     expect(script, contains('[switch]\$Android'));
   });
 }

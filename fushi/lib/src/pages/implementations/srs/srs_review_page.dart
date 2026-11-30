@@ -264,7 +264,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 数字键不翻面、不评分（[SrsCardLookupController.guardKey]）。
   final SrsCardLookupController _lookup = SrsCardLookupController();
 
-  SrsDbStore? _store;
+  SrsCollection? _store;
   bool _loading = true;
   bool _busy = false;
   bool _finished = false;
@@ -337,7 +337,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 撤销栈挂在 store 上（[SrsReviewUndoStack]），退出复习页再进来照样能撤上一次评分
   /// （反馈 gvyN7EzzDD；以前是本 State 的字段，dispose 即丢）。
   SrsReviewUndoStack? get _undoStack {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     return store == null ? null : SrsReviewUndoStack.of(store);
   }
 
@@ -449,6 +449,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「正在复习」计数（[srsActiveReviewSessionsProvider]：本机是 runtime 监听的那个，远程作用域里是作用域自己的）。
   late final ValueNotifier<int> _activeSessions;
 
+  /// 库的变更流入口（initState 里取：dispose 时不能再碰 ref）。
+  late final SrsStoreChangeFeed _changeFeed;
+
   /// 正在显示的这张读自库的哪一版（[_syncWithStore] 据此判断库的变化关不关它的事）。
   SrsShownCardStamp? _stamp;
 
@@ -465,6 +468,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // 正在复习：自动优化让路（在跑的那一轮立即取消，见 srs_optimization_scheduler.dart）。
     _activeSessions = ref.read(srsActiveReviewSessionsProvider);
     _activeSessions.value++;
+    _changeFeed = ref.read(srsStoreChangeFeedProvider.notifier);
     // 库在本页之外变了（同步拉入、操作目录 / AI 写入、压在上面的页面写入）：listen 而不是 watch——修订号
     // 一跳不重建本页，由 [_syncWithStore] 判断关不关正在显示的卡。
     ref.listenManual<int>(
@@ -488,6 +492,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _wakeTimer?.cancel();
     _companion.dispose();
     unawaited(_rwkvSubscription?.cancel());
+    // 本页的评分压着没让列表重读（[_guarded]）：退出时补一次（没评分也发：列表回到屏上，到期数随时间走）。
+    // 晚一个微任务——dispose 途中不能改 provider。
+    final SrsStoreChangeFeed feed = _changeFeed;
+    scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
     WidgetsBinding.instance.removeObserver(this);
     _focusNode.removeListener(_onPageFocusChanged);
@@ -516,9 +524,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }
 
   Future<void> _start() async {
-    final SrsDbStore? store;
+    final SrsCollection? store;
     try {
-      store = await readSrsStore(ref);
+      store = await readSrsCollection(ref);
     } catch (e, stack) {
       // 打开失败：原样交给错误态（[SrsLoadErrorView] 出可读说明 + 重试），不再报成「内核不可用」。
       ErrorLogService.instance.log('SrsReviewPage.openStore', e, stack);
@@ -532,8 +540,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
     if (!mounted) return;
     if (store == null) {
-      // 这里没有复习库（模块关着 / 存储此刻不可用）。排程内核缺失不走这里：库照常打开、只是不能排程
-      // （[SrsDbStore.canSchedule]，见 [_buildBody]）。
+      // 这里没有复习库（模块关着 / 存储此刻不可用）。
       setState(() {
         _loading = false;
         _error = t.module_disabled_hint;
@@ -605,7 +612,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     bool afterKnown = false,
     String? after,
   }) {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) {
       _prefetch = null;
       return;
@@ -669,7 +676,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     if (pending == null) return null;
     final _PrefetchedCard? hit = await pending;
     if (hit == null || hit.detail.card.id != id) return null;
-    final SrsDbStore store = _store!;
+    final SrsCollection store = _store!;
     // 先记版本再比：比的途中落库的写入留给下一次 [_syncWithStore]。
     final SrsStoreMark now = SrsStoreMark.of(store);
     if (await srsShownCardStale(
@@ -694,7 +701,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     bool usePrefetch = false,
     SrsStudyState? planned,
   }) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return;
     final Future<_PrefetchedCard?>? pending = usePrefetch ? _prefetch : null;
     _prefetch = null;
@@ -856,15 +863,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     int generation, {
     bool counted = false,
   }) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return;
     try {
       final SrsDeckSummary? sum = counted ? null : await _deckSummary();
       SrsReviewPage.debugPhase?.call('deckSummary');
       final SrsDayContext day = await store.dayContext();
-      final SrsAnswerPreview? preview = store.canSchedule
-          ? await store.preview(cardId)
-          : null;
+      final SrsAnswerPreview preview = await store.preview(cardId);
       SrsReviewPage.debugPhase?.call('preview');
       if (!mounted || generation != _shownGeneration) return;
       setState(() {
@@ -877,18 +882,18 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
   }
 
-  /// 本页里的写操作统一入口：串行、出错留痕、写完通知互联推送。
+  /// 本页里的写操作统一入口：串行、出错留痕。
   ///
-  /// 只发 [bumpSrsLocalWrite]，不发 [bumpSrsRevision]：本页压在牌组列表 / 首页之上，叫醒它们
-  /// 就是每评一张卡整库重算一遍计数、把看不见的列表整页重建两三次，正撞在下一张卡上屏的那几帧
-  /// （实测 Windows debug：每次评分 1.5 s 内重建约 9500 个 element，其中约 7000 个是被盖住的
-  /// 牌组列表）。三个入口在本页返回时各发一次 [bumpSrsRevision]。
+  /// 写入经 [SrsStoreChangeFeed.quietly]：库照常发事件、互联推送照常收到，但不叫醒列表——本页压在牌组列表 / 首页
+  /// 之上，叫醒它们就是每评一张卡整库重算一遍计数、把看不见的列表整页重建两三次，正撞在下一张卡上屏的那几帧
+  /// （实测 Windows debug：每次评分 1.5 s 内重建约 9500 个 element，其中约 7000 个是被盖住的牌组列表）。
+  /// 欠下的那一次重读在本页退出时补（[dispose] 里的 [SrsStoreChangeFeed.settle]），不靠各个入口（牌组列表、首页
+  /// 复习条、导航速览、桌面小组件）记得。
   Future<void> _guarded(String where, Future<void> Function() body) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await body();
-      if (mounted) bumpSrsLocalWrite(ref);
+      await _changeFeed.quietly(body);
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.$where', e, stack);
       FushiToast.show(
@@ -914,7 +919,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 卡的牌组上下文（同一份牌组树读出）：音频设置所在牌组 = 卡所在牌组的 own 祖先（与算法 / 记忆率同一条
   /// 继承）；以及这张卡读自库的哪一版（[mark] 是读 [detail] 之前记下的）。
   Future<_CardContext> _cardContextOf(
-    SrsDbStore store,
+    SrsCollection store,
     SrsCardDetail detail,
     SrsStoreMark mark,
   ) async {
@@ -1128,9 +1133,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   void _rate(int rating) {
     final SrsCardDetail? detail = _detail;
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (detail == null || store == null || !_showingAnswer) return;
-    if (!store.canSchedule) return;
     // 评分结果提示用按钮上看到的那个间隔（出题时的预览；关了「显示间隔」就只报评分名）。
     final String ratedInterval = ref.read(srsReviewShowIntervalsProvider)
         ? _ratingInterval(rating)
@@ -1210,7 +1214,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         hasError: _error != null,
         finished: _finished,
         rwkvPending: _rwkvPending,
-        canSchedule: _store?.canSchedule ?? true,
         hasCard: _detail != null,
         showingAnswer: _showingAnswer,
       ),
@@ -1242,7 +1245,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }
 
   void _undoLast() {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null || !_canUndo) return;
     unawaited(
       _guarded('undo', () async {
@@ -1278,7 +1281,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   Future<void> _onCardAction(_CardAction action) async {
     final SrsCardDetail? detail = _detail;
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (detail == null || store == null) return;
     final SrsCardCacheRow card = detail.card;
     switch (action) {
@@ -1498,21 +1501,23 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     String before,
     String after,
   ) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null || before == after) return;
+    // 页内改了卡片内容：列表上的预览 / 浏览页此刻就该是新的，这一笔不压（评分欠下的那一次重读也一并还了）。
     _pushEdits(
       detail.card.id,
-      await store.editFieldsUndoable(<SrsFieldChange>[
-        SrsFieldChange(
-          SrsEntityKind.note,
-          detail.note.id,
-          SrsFieldKeys.noteField(fieldId),
-          after,
-        ),
-      ]),
+      await _changeFeed.loudly(
+        () => store.editFieldsUndoable(<SrsFieldChange>[
+          SrsFieldChange(
+            SrsEntityKind.note,
+            detail.note.id,
+            SrsFieldKeys.noteField(fieldId),
+            after,
+          ),
+        ]),
+      ),
     );
     if (mounted) setState(() => _editSelection = null);
-    bumpSrsRevision(ref);
     // 与外部写入同一个入口：这一跳的监听与这里的调用并成一轮，只重读一次。
     await _syncWithStore();
   }
@@ -1615,12 +1620,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
     if (!mounted) return;
     _pushEdits(detail.card.id, saved);
-    bumpSrsRevision(ref);
   }
 
   /// 在本页之上压一页（编辑笔记 / 浏览 / 牌组设置 / 模板编辑器），回来后按库对齐当前这张（[_syncWithStore]）。
   ///
-  /// 压着的页面写库时通常也发 [bumpSrsRevision]，本页那时就已对齐；回来再对一次是兜住没发信号的写入（对齐
+  /// 压着的页面写库时库发变更事件，本页那时就已对齐；回来再对一次是兜住库外的变化（对齐
   /// 只在当前这张真有变化时才重读，没变化只是比一下版本）。四个入口共用这一处，不再各自记得重读。
   Future<void> _pushOver(WidgetBuilder builder) async {
     await _focusOwnership.guardOverlay(
@@ -1650,7 +1654,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }
 
   Future<void> _syncOnce() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsShownCardStamp? stamp = _stamp;
     if (store == null) return;
     // 队列已排空：没有正在显示的卡可对，要对的是「还排不排得出卡」。
@@ -1689,7 +1693,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「复习完」（含等 RWKV）时库变了：按库重排一次队（与出卡同一条 [SrsDbStore.studyState]），排得出卡就亮出
   /// 回到复习的入口（[_moreDue]），排不出就收起；计数随之更新。只改入口与计数，不出卡——出卡由用户点入口
   /// （[_resumeMoreDue]）。
-  Future<void> _recheckFinished(SrsDbStore store) async {
+  Future<void> _recheckFinished(SrsCollection store) async {
     final SrsStudyState? plan = await store.studyState(
       widget.deckId,
       custom: widget.custom,
@@ -1732,7 +1736,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 浏览里改了期，都会让缓存值过期——原先只刷卡面，评分按钮上的间隔仍是旧设置算的。
   Future<void> _reloadCurrent() async {
     final SrsCardDetail? detail = _detail;
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (detail == null || store == null) return;
     // 刷新途中已换了卡（评分 / 撤销）：旧卡的结果不能盖回去。
     final int generation = _shownGeneration;
@@ -1755,9 +1759,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final _CardContext ctx = await _cardContextOf(store, fresh, mark);
     final SrsDeckSummary? sum = await _deckSummary();
     final SrsDayContext day = await store.dayContext();
-    final SrsAnswerPreview? preview = store.canSchedule
-        ? await store.preview(id)
-        : null;
+    final SrsAnswerPreview preview = await store.preview(id);
     if (!mounted || generation != _shownGeneration) return;
     final bool wasAutoplay = _autoplayEnabled;
     _stamp = ctx.stamp;
@@ -2242,12 +2244,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   Future<void> _openDeckSettings(String deckId) =>
       _pushOver((_) => SrsDeckSettingsPage(deckId: deckId));
 
-  /// 悬浮态下没有卡面可点（读失败 / 复习完 / 排程不可用）：顶栏常驻，不然连返回键都
+  /// 悬浮态下没有卡面可点（读失败 / 复习完 / 读完了却没有库）：顶栏常驻，不然连返回键都
   /// 唤不出来。
   bool get _chromeForced =>
-      _error != null ||
-      _finished ||
-      (!_loading && !(_store?.canSchedule ?? false));
+      _error != null || _finished || (!_loading && _store == null);
 
   void _toggleChrome() {
     if (!mounted || !ref.read(srsReviewChromeFloatingProvider)) return;
@@ -2556,7 +2556,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       !_loading &&
       _error == null &&
       !_finished &&
-      (_store?.canSchedule ?? false) &&
       _detail != null &&
       _nativeFace(_rendered);
 
@@ -2612,16 +2611,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
     if (_finished && _rwkvPending) return _buildRwkvPending(context);
     if (_finished) return _buildFinished(context);
-    final SrsDbStore store = _store!;
-    if (!store.canSchedule) {
-      return Center(
-        child: FushiPlaceholderMessage(
-          icon: FushiIcons.warning,
-          tone: FushiPlaceholderTone.error,
-          message: t.srs_engine_unavailable,
-        ),
-      );
-    }
     return _buildCard(context);
   }
 

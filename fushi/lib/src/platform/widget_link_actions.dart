@@ -140,7 +140,6 @@ Future<bool> openWidgetSrsReview(WidgetRef ref, AppModel appModel) async {
           SrsReviewPage(deckId: deck.deck.id, deckName: deck.fullName),
     ),
   );
-  bumpSrsRevision(ref);
   return true;
 }
 

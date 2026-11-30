@@ -15,19 +15,19 @@ import 'fushi_fsrs_library.dart';
 /// 请求 / 响应走 JSON（见 lib.rs 的 `dispatch`），参数优化 / 评估的训练集走打包的 TypedData
 /// （[SrsFsrsTrainingSet]，见 lib.rs 的 `ffsrs_fit`）；原生侧报的错误（参数不合法、数据不足、
 /// 被取消、panic）一律转成 [SrsFsrsException]。所有调用都是同步阻塞的，参数优化 /
-/// 外样本评估请放后台 isolate：别的 isolate 用 [FfiFsrsEngine.tryCreate] 自己再建一个
+/// 外样本评估请放后台 isolate：别的 isolate 用 [FfiFsrsEngine.create] 自己再建一个
 /// 引擎（同一个库，各 isolate 各自 open），取消 / 进度通道用
 /// [NativeSrsOptimizerControl.fromAddress] 共享。
 class FfiFsrsEngine implements FsrsBatchEngine {
   FfiFsrsEngine(this.library);
 
-  /// 按 [FushiFsrs] 的定位规则加载原生库并建引擎；库不可用返回 null（不抛）。
-  static FfiFsrsEngine? tryCreate({String? libraryPath}) {
-    final FushiFsrs? lib = libraryPath == null
+  /// 按 [FushiFsrs] 的定位规则加载原生库并建引擎（[libraryPath] 只试这一个）；加载不了抛
+  /// [FushiFsrsUnavailableError]。
+  static FfiFsrsEngine create({String? libraryPath}) => FfiFsrsEngine(
+    libraryPath == null
         ? FushiFsrs.instance
-        : FushiFsrs.tryLoad(libraryPath: libraryPath);
-    return lib == null ? null : FfiFsrsEngine(lib);
-  }
+        : FushiFsrs.load(libraryPath: libraryPath),
+  );
 
   final FushiFsrs library;
 
@@ -363,11 +363,9 @@ class FfiFsrsEngine implements FsrsBatchEngine {
 
   /// zstd 解码（.apkg 新格式的 collection.anki21b / 媒体清单 / 媒体文件）。
   ///
-  /// 原生库不可用或数据不是合法 zstd 帧时返回 null（不抛）。[library] 缺省用
-  /// [FushiFsrs.instance]。
+  /// 数据不是合法 zstd 帧时返回 null（不抛）。[library] 缺省用 [FushiFsrs.instance]。
   static Uint8List? zstdDecompress(Uint8List data, {FushiFsrs? library}) {
-    final FushiFsrs? lib = library ?? FushiFsrs.instance;
-    if (lib == null) return null;
+    final FushiFsrs lib = library ?? FushiFsrs.instance;
     final FushiFsrsBindings b = lib.bindings;
     final Pointer<Uint8> input = calloc<Uint8>(data.isEmpty ? 1 : data.length);
     final Pointer<Size> outLen = calloc<Size>();
@@ -394,15 +392,14 @@ class FfiFsrsEngine implements FsrsBatchEngine {
   /// zstd 文件到文件流式解码（.apkg 新格式的 collection.anki21b）：一次 FFI 调用解完整个
   /// 文件，内存峰值与文件大小无关。阻塞到结束——大文件要在后台 isolate 里调。
   ///
-  /// 原生库不可用返回 null；成功返回 [SrsZstdFileResult.ok]，其余见 [SrsZstdFileResult]。
+  /// 成功返回 [SrsZstdFileResult.ok]，其余见 [SrsZstdFileResult]。
   /// 失败时 [outPath] 可能残留半截内容，由调用方删除。
-  static SrsZstdFileResult? zstdDecompressFile(
+  static SrsZstdFileResult zstdDecompressFile(
     String inPath,
     String outPath, {
     FushiFsrs? library,
   }) {
-    final FushiFsrs? lib = library ?? FushiFsrs.instance;
-    if (lib == null) return null;
+    final FushiFsrs lib = library ?? FushiFsrs.instance;
     final Pointer<Utf8> i = inPath.toNativeUtf8();
     final Pointer<Utf8> o = outPath.toNativeUtf8();
     try {

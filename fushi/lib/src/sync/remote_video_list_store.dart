@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/server_url_credentials.dart';
@@ -41,15 +42,15 @@ class RemoteVideoListStore {
   /// 2：条目加作品级背景图 / logo 的条目 id（BUG-5614）。
   static const int formatVersion = 2;
 
-  static const String directoryName = 'remote_video_lists';
+  static String get directoryName =>
+      AppStorageArea.remoteVideoLists.relativePath;
 
   /// 缓存目录；null = 不落盘（纯 Dart 单测里没有 path_provider）。
   static Future<Directory?> Function() _dirResolver = _defaultDir;
 
   static Future<Directory?> _defaultDir() async {
     try {
-      final Directory root = await AppPaths.appCacheRootDirectory();
-      return Directory(p.join(root.path, directoryName));
+      return await AppPaths.areaDirectory(AppStorageArea.remoteVideoLists);
     } on Object {
       return null;
     }

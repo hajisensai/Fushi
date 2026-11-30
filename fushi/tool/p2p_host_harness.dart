@@ -14,6 +14,8 @@ import 'dart:io';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 
+import '../../packages/fushi_engine/test/support/host_test_assembly.dart';
+
 Future<void> main(List<String> args) async {
   final int port = args.isNotEmpty ? int.parse(args.first) : 38765;
   const String token = 'p2p-interop-test-token-abc123';
@@ -29,7 +31,7 @@ Future<void> main(List<String> args) async {
     '"lastBookmarkModified":1234}',
   );
 
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: dir.path,
     port: port,
     token: token,
