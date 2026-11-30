@@ -33,6 +33,21 @@ target_compile_options(${BINARY_NAME} PRIVATE -Werror)
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
+# BUG-5634: libgcc_s must come before libflutter_linux_gtk.so in the
+# executable's DT_NEEDED list. The engine library exports part of LLVM
+# libunwind (_Unwind_RaiseException, _Unwind_Resume, _Unwind_GetGR, ... but not
+# _Unwind_GetIPInfo), and the dynamic linker resolves each symbol from the
+# first object in load order that defines it. With libflutter first, a C++
+# exception thrown by g++-built code (plugins, this runner) starts in LLVM's
+# unwinder while libstdc++'s personality routine queries libgcc's with LLVM's
+# context: no handler is ever found and every throw ends in std::terminate,
+# even inside a matching try/catch (gamepads_linux aborted the app at startup
+# when /dev/input is missing). Linking libgcc_s first (kept even under
+# --as-needed) makes the whole _Unwind_* ABI resolve to libgcc for everyone.
+# tool/linux/build_bundle.sh checks the resulting order.
+target_link_options(${BINARY_NAME} BEFORE PRIVATE
+  "LINKER:--push-state,--no-as-needed" "-lgcc_s" "LINKER:--pop-state")
+
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
