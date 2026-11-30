@@ -465,17 +465,17 @@ class GoogleLensPageCache {
       _touch(memoryKey);
       return memory;
     }
-    final File file = _pageFile(pageIndex);
     try {
-      // 不在锁外先 existsSync（BUG-5651）：不存在时 length 抛
-      // PathNotFoundException，落到下面的 catch 当未命中。length 的那一下探测在
-      // NTFS 上不挡 POSIX 语义的替换（writeTextFileAtomically）。
-      if (await file.length() > kGoogleLensMaximumCachedPageBytes) {
+      // 不存在、超过上限都由锁里那次打开判，不在锁外先 existsSync / length
+      // （BUG-5651）。
+      final String? source = await readAtomicallyWrittenTextFileIfExists(
+        _pageFile(pageIndex),
+        maxBytes: kGoogleLensMaximumCachedPageBytes,
+      );
+      if (source == null) {
         return null;
       }
-      final Object? decoded = jsonDecode(
-        await readAtomicallyWrittenTextFile(file),
-      );
+      final Object? decoded = jsonDecode(source);
       if (decoded is! Map) {
         return null;
       }

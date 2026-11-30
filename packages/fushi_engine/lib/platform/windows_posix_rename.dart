@@ -101,7 +101,9 @@ const int _kShareAll = 0x1 | 0x2 | 0x4;
 const int _kFileOpen = 1;
 const int _kFileSynchronousIoNonalert = 0x20;
 const int _kFileNonDirectoryFile = 0x40;
+const int _kFileOpenReparsePoint = 0x00200000;
 const int _kObjCaseInsensitive = 0x40;
+const int _kUnicodeStringMaxBytes = 0xfffe;
 const int _kFileRenameInformationEx = 65;
 const int _kFileRenameReplaceIfExists = 0x1;
 const int _kFileRenamePosixSemantics = 0x2;
@@ -148,7 +150,9 @@ final _Ntdll _ntdll = _Ntdll(DynamicLibrary.open('ntdll.dll'));
 /// （`File.rename`）——那是文件系统能力的边界，不是失败。其它错误抛
 /// [FileSystemException]（子类型与 `dart:io` 的映射一致），[source] 原样留着。
 ///
-/// 同步调用：本机盘上是一次打开 + 一次元数据修改，微秒级。
+/// 同步调用，会阻塞所在 isolate 直到文件系统答复（网络盘上可能很久）：别在
+/// 有事件循环要跑的 isolate 里直接调，`atomic_text_file.dart` 放在一次性的后台
+/// isolate 里调。
 bool renameReplacingWithPosixSemantics(String source, String target) {
   assert(Platform.isWindows);
   final _Ntdll nt = _ntdll;
@@ -212,6 +216,14 @@ int _openForRename(
   String target,
 ) {
   final List<int> units = _ntPath(source).codeUnits;
+  // UNICODE_STRING 的长度是 16 位字节数：超过就不是一个能交给内核的路径，
+  // 不能截断成别的名字。
+  if (units.length * 2 > _kUnicodeStringMaxBytes) {
+    throw FileSystemException(
+      "Cannot rename file to '$target': path is too long",
+      source,
+    );
+  }
   final Pointer<Uint16> buffer = calloc<Uint16>(units.length + 1);
   final Pointer<_UnicodeString> name = calloc<_UnicodeString>();
   final Pointer<_ObjectAttributes> attributes = calloc<_ObjectAttributes>();
@@ -222,7 +234,7 @@ int _openForRename(
     }
     name.ref
       ..length = units.length * 2
-      ..maximumLength = units.length * 2 + 2
+      ..maximumLength = units.length * 2
       ..buffer = buffer;
     attributes.ref
       ..length = sizeOf<_ObjectAttributes>()
@@ -237,7 +249,11 @@ int _openForRename(
       0,
       _kShareAll,
       _kFileOpen,
-      _kFileNonDirectoryFile | _kFileSynchronousIoNonalert,
+      // 改名改的是这个名字本身：它是符号链接 / junction 时改链接，不跟随到目标
+      // （与 MoveFileEx 一致）。
+      _kFileNonDirectoryFile |
+          _kFileSynchronousIoNonalert |
+          _kFileOpenReparsePoint,
       nullptr,
       0,
     );

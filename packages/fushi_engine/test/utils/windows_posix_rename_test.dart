@@ -105,6 +105,23 @@ void main() {
     },
   );
 
+  test('NT 路径超过 UNICODE_STRING 能装的长度：抛 FileSystemException，不截断', () {
+    final String tooLong = p.join(temporary.path, 'a' * 33000);
+    expect(
+      () => renameReplacingWithPosixSemantics(
+        tooLong,
+        p.join(temporary.path, 'page.json'),
+      ),
+      throwsA(
+        isA<FileSystemException>().having(
+          (FileSystemException e) => e.message,
+          'message',
+          contains('path is too long'),
+        ),
+      ),
+    );
+  });
+
   test('超过 MAX_PATH 的路径也能替换', () {
     final Directory deep = Directory(
       p.join(temporary.path, 'a' * 100, 'b' * 100, 'c' * 100),

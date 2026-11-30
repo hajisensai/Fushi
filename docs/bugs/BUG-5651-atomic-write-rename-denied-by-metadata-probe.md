@@ -56,5 +56,30 @@
     existsSync / stat 目标，这边循环写：写入全部成功」（600 次；换回旧的 `atomic_text_file.dart` 时红）、
     逐页缓存读未写过的页是未命中、`readAtomicallyWrittenTextFileIfExists` 的契约。
   - `fushi/test/sync/manga_ocr_output_atomic_readers_guard_test.dart`：互联 host 回传产物不在锁外探测存在。
+- **审查返修（PR #4707）**：
+  - Google Lens 缓存的 `length()` 上限检查也挪进锁里：`readAtomicallyWrittenTextFileIfExists(maxBytes:)`
+    在锁里那次打开上取长度，超过返回 null；锁外不再有任何探测。
+  - 守卫改成枚举式：`fushi/test/sync/manga_ocr_output_atomic_readers_guard_test.dart` 扫 `fushi/lib` 与
+    `packages/*/lib` 里每一处 `readAtomicallyWrittenTextFile*` 调用，同一函数体里调用之前出现
+    `exists / existsSync / stat / statSync / length / lengthSync(` 就红；附扫描器自测（BUG-5651 原写法
+    两处都认得出）。
+  - 原生改名是同步调用，改在一次性的后台 isolate（`Isolate.run`）里做，不卡调用方的事件循环（app 的
+    UI isolate 也写下载账本 / Lens 缓存）。`LockFileEx` 锁按句柄算，句柄留在调用方 isolate、整个改名
+    期间都拿着，改名在别的 isolate 里做不影响互斥（并发 / 跨 isolate / 跨进程的锁测试全绿）。源码守卫：
+    `atomic_text_file_test.dart`「Windows 的原生改名只在一次性的后台 isolate 里调」。
+  - `NtCreateFile` 加 `FILE_OPEN_REPARSE_POINT`：源是链接时改链接本身，与 `MoveFileEx` 一致。
+  - NT 路径字节数超过 `UNICODE_STRING` 的 16 位上限时抛 `FileSystemException`，不截断。
+  - CI 盲区：Windows 专属测试（文件头 `@TestOn(...windows...)`）此前在 CI 上零执行。
+    `build-multiplatform.yml` 的 windows job 加一步跑 `.github/scripts/run_windows_only_tests.sh`
+    （从文件头现推清单、按包 pubspec 选 dart / flutter test）；classify 里改到这类测试文件也会开
+    windows job。
+- **遗留**：
+  - 只改了 lib、没改 Windows 专属测试文件的 PR 不会开 windows job（classify 只按路径 + 改到的测试文件
+    内容判），这类改动由 push / 夜间整轮的 windows job 兜住。
+  - 逐用例 `testOn: 'windows'`（不是文件头 `@TestOn`）的用例仍只在本机跑，CI 不执行，例如
+    `fushi/test/media/audiobook/book_import_dialog_test.dart`、`fushi/test/media/manga/mihon_sidecar_temp_dir_test.dart`、
+    `fushi/test/tools/heavy_result_cache_test.dart`。
+  - `FILE_OPEN_REPARSE_POINT` 没有专门的测试：建符号链接要开发者模式 / 管理员权限。
+  - FAT / exFAT / 网络盘上退回经典替换的那条路本机没有这类卷，没有实测。
 - **备注**：仓库里别处还有大量 `File.rename` 覆盖目标的写法（单写者的偏好 / 侧车文件等），它们不在
   「与并发读写者共用目标」的契约里，这次没改；以后谁要并发读写同一目标，一律走 `writeTextFileAtomically`。

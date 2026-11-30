@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
@@ -109,16 +110,40 @@ Future<String> readAtomicallyWrittenTextFile(File target) {
   );
 }
 
-/// 与 [readAtomicallyWrittenTextFile] 相同，[target] 不存在时返回 null。
+/// 与 [readAtomicallyWrittenTextFile] 相同，[target] 不存在时返回 null；给了
+/// [maxBytes] 时文件比它大也返回 null（不读内容）。
 ///
-/// 「在不在」由锁里那次打开判定，不在锁外先 `exists` / `stat`：那一下探测在
-/// Windows 上会短暂打开目标，退回经典替换的文件系统上会让同一刻的替换「拒绝访问」
-/// （BUG-5651），而且探完到真读之间目标也可能变。
-Future<String?> readAtomicallyWrittenTextFileIfExists(File target) async {
+/// 「在不在」「多大」都由锁里那次打开判定，不在锁外先 `exists` / `stat` /
+/// `length`：那一下探测在 Windows 上会短暂打开目标，退回经典替换的文件系统上会让
+/// 同一刻的替换「拒绝访问」（BUG-5651），而且探完到真读之间目标也可能变。
+Future<String?> readAtomicallyWrittenTextFileIfExists(
+  File target, {
+  int? maxBytes,
+}) async {
+  Future<String?> read() => _readTextAtMost(target, maxBytes);
   try {
-    return await readAtomicallyWrittenTextFile(target);
+    if (!Platform.isWindows) return await read();
+    return await _withWindowsTargetLock<String?>(
+      target,
+      FileLock.blockingShared,
+      read,
+    );
   } on PathNotFoundException {
     return null;
+  }
+}
+
+/// 打开 [target] 一次：长度超过 [maxBytes] 返回 null，否则按 UTF-8 读出全部内容
+/// （与 `File.readAsString` 同一解码）。
+Future<String?> _readTextAtMost(File target, int? maxBytes) async {
+  if (maxBytes == null) return target.readAsString();
+  final RandomAccessFile file = await target.open();
+  try {
+    final int length = await file.length();
+    if (length > maxBytes) return null;
+    return utf8.decode(await file.read(length));
+  } finally {
+    await file.close();
   }
 }
 
@@ -138,13 +163,23 @@ Future<void> _replaceTarget(File temporary, File target) {
     target,
     FileLock.blockingExclusive,
     () async {
-      if (renameReplacingWithPosixSemantics(temporary.path, target.path)) {
-        return;
-      }
+      // 原生改名是同步调用，放到一次性的后台 isolate 里做：网络盘上一次改名可能
+      // 要几十毫秒以上，不能卡住调用方的事件循环（app 的 UI isolate 也会写）。
+      // 锁是 LockFileEx 字节锁、按句柄算，句柄留在本 isolate、锁一直拿着，
+      // 改名在别的 isolate 里做不影响互斥。
+      if (await _renameOffIsolate(temporary.path, target.path)) return;
       await temporary.rename(target.path);
     },
   );
 }
+
+/// 在一次性的后台 isolate 里做 [renameReplacingWithPosixSemantics]。顶层函数：
+/// 发给 isolate 的闭包只捕获两个路径字符串。
+Future<bool> _renameOffIsolate(String source, String target) =>
+    Isolate.run<bool>(
+      () => renameReplacingWithPosixSemantics(source, target),
+      debugName: 'atomic-write-rename',
+    );
 
 /// Windows 上拿着 [target] 对应的锁做 [action]（写者 = 独占锁里 rename，读者 =
 /// 共享锁里读）。

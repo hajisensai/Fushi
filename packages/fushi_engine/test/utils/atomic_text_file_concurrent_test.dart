@@ -290,4 +290,24 @@ void main() {
     await writeTextFileAtomically(target, 'content');
     expect(await readAtomicallyWrittenTextFileIfExists(target), 'content');
   });
+
+  test(
+    'readAtomicallyWrittenTextFileIfExists 的 maxBytes：超过返回 null，不超过返回内容',
+    () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 4),
+        isNull,
+      );
+      await writeTextFileAtomically(target, '日本');
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 6),
+        '日本',
+      );
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 5),
+        isNull,
+      );
+    },
+  );
 }
