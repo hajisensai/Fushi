@@ -7,6 +7,7 @@
 library;
 
 import '../ctl_routes.dart';
+import 'op_spec.dart';
 
 /// 操作的风险级，决定 AI 前端怎么执行（spec §5.2）。
 enum OpRisk {
@@ -52,6 +53,29 @@ enum OpParamType {
   }
 }
 
+/// 参数的语义角色：安全属性写在声明里，不靠参数名猜。只是附加元数据——给模型 /
+/// MCP 的 JSON schema（[OpParam.toJsonSchema]）与 describe（[OpParam.toJson]）
+/// 不变。
+enum OpParamRole {
+  /// 普通值。
+  plain,
+
+  /// 会被请求的外部地址，主机由调用方定（把数据发给已指派 LLM 以外的第三方，
+  /// 撤销收不回，spec §5.2）：声明了它的操作必须先确认（[validateOpSpec]）。
+  remoteUrl,
+
+  /// 地址，但只发往固定主机（如 `url.probe` 只从 YouTube 地址里取 videoId 拼
+  /// `www.youtube.com`）：调用方选不了目的主机。
+  fixedHostUrl,
+
+  /// 只存起来 / 只从已存列表里删的地址（书签、仓库表、白名单文本），操作本身不请求它。
+  storedAddress,
+
+  /// 本地条目引用（`book:<key>`、关联端点）或交给已装扩展自己解释的作品引用
+  /// （扩展安装时用户已确认，D9）：不是由调用方定主机的网络地址。
+  entityRef,
+}
+
 /// 一个参数。
 class OpParam {
   const OpParam(
@@ -63,6 +87,9 @@ class OpParam {
     this.userGate = false,
     this.inPath = false,
     this.spread = false,
+    this.role = OpParamRole.plain,
+    this.httpOnly = false,
+    this.min,
   });
 
   const OpParam.string(
@@ -80,15 +107,79 @@ class OpParam {
          inPath: inPath,
        );
 
+  /// 会被请求的外部地址（[OpParamRole.remoteUrl]）：声明即要求操作先确认。
+  /// [httpOnly]：只收 http(s) 且有主机的地址（[OpArgs.parse] 时校验）。
+  const OpParam.remoteUrl(
+    String name, {
+    required String description,
+    bool required = false,
+    bool httpOnly = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         role: OpParamRole.remoteUrl,
+         httpOnly: httpOnly,
+       );
+
+  /// 只发往固定主机的地址（[OpParamRole.fixedHostUrl]）。
+  const OpParam.fixedHostUrl(
+    String name, {
+    required String description,
+    bool required = false,
+    bool httpOnly = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         role: OpParamRole.fixedHostUrl,
+         httpOnly: httpOnly,
+       );
+
+  /// 只存不请求的地址（[OpParamRole.storedAddress]）。
+  const OpParam.storedAddress(
+    String name, {
+    required String description,
+    bool required = false,
+    bool inPath = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         inPath: inPath,
+         role: OpParamRole.storedAddress,
+       );
+
+  /// 本地条目引用 / 扩展作品引用（[OpParamRole.entityRef]）。
+  const OpParam.entityRef(
+    String name, {
+    required String description,
+    bool required = false,
+    bool inPath = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         inPath: inPath,
+         role: OpParamRole.entityRef,
+       );
+
+  /// [min]：下限（含），小于它回 400。
   const OpParam.integer(
     String name, {
     required String description,
     bool required = false,
+    int? min,
   }) : this(
          name,
          OpParamType.integer,
          description: description,
          required: required,
+         min: min,
        );
 
   const OpParam.number(
@@ -169,6 +260,16 @@ class OpParam {
 
   /// 对象参数的键值铺进 body 顶层，见 [OpParam.object]。
   final bool spread;
+
+  /// 语义角色（[OpParamRole]）。不进线上 schema。
+  final OpParamRole role;
+
+  /// 只收 http(s) 且有主机的地址（[OpArgs.parse] 时校验，错误 400
+  /// `name 只认 http(s) 地址：…`）。不进线上 schema。
+  final bool httpOnly;
+
+  /// 数字参数的下限（含）：小于它在 [OpArgs.parse] 回 400。不进线上 schema。
+  final int? min;
 
   Map<String, Object?> toJsonSchema() => <String, Object?>{
     'type': type.schemaType,
@@ -263,9 +364,9 @@ class OpUndoRecord {
 class OpUndo {
   const OpUndo({this.capture, required this.record, required this.revert});
 
-  final Future<Map<String, Object?>> Function(CtlCall call)? capture;
+  final Future<Map<String, Object?>> Function(OpArgs call)? capture;
   final OpUndoRecord Function(
-    CtlCall call,
+    OpArgs call,
     Map<String, Object?> before,
     Object? result,
   )
@@ -402,36 +503,141 @@ class FushiOpSpec {
   );
 }
 
-/// 一条带描述的操作：描述 + 可用性 + 撤销 + 现有路由。
+/// 一条可执行、进操作目录的操作：声明（[decl]）+ 实现 + 可用性 + 撤销。
+///
+/// 两种来路：
+/// - [OpSpec.bind]（[FushiOp.fromSpec]）：声明与实现一处写完，控制通道路由
+///   [route] 由它派生，HTTP 直连也经 [OpArgs.parse] 按声明取参数；
+/// - 旧路径 [FushiOp.new]：还没迁到 [OpSpec] 的域（经 [OpDescription.bind]）与
+///   进程内操作，拿一条现成的 [CtlRoute]，声明由路由的 method / pattern 现拼。
+///
+/// 两种来路都在构造时跑同一组约束（id 形状、[validateOpSpec]、风险与撤销的对应、
+/// [longRunning] 必须带 [taskStatus]），违反抛 [ArgumentError]——描述写错在组目录时就
+/// 炸，不靠事后守卫；app 目录与服务端目录（`server.*`）是同一条规则。
+///
+/// 参数在进实现之前校验完（[parse]）。[OpSpec] 来路的操作，表态参数由 [run] 按
+/// [gates] 在调实现之前判，实现读不到它；旧路径的实现直接读 body，这条管不到，由
+/// `op_catalog_ratchet_guard_test.dart` 的读源码检查顶着，随旧路径一起只减不增。
 class FushiOp {
+  /// 旧路径（还没迁到 [OpSpec] 的域、进程内操作）：描述 + 现成路由。
   FushiOp({
-    required this.id,
-    required this.summary,
-    required this.route,
-    this.params = const <OpParam>[],
-    this.risk = OpRisk.read,
-    this.longRunning = false,
-    this.needsUi = false,
-    this.confirm = false,
+    required String id,
+    required String summary,
+    required CtlRoute route,
+    List<OpParam> params = const <OpParam>[],
+    OpRisk risk = OpRisk.read,
+    bool longRunning = false,
+    bool needsUi = false,
+    bool confirm = false,
+    OpAvailability Function()? availability,
+    OpUndo? undo,
+    bool inProcessOnly = false,
+    bool sensitiveResult = false,
+    bool installsCode = false,
+    Future<OpTaskStatus> Function(String taskId)? taskStatus,
+    String? Function(Object? result)? taskIdOf,
+    bool Function()? consentGranted,
+  }) : this._(
+         OpSpec(
+           id: id,
+           method: route.method,
+           pattern: route.pattern,
+           summary: summary,
+           params: params,
+           risk: risk,
+           longRunning: longRunning,
+           needsUi: needsUi,
+           confirm: confirm,
+           sensitiveResult: sensitiveResult,
+           installsCode: installsCode,
+           requiresReady: route.requiresReady,
+           inProcessOnly: inProcessOnly,
+         ),
+         run: route.handler,
+         legacyRoute: route,
+         availability: availability,
+         undo: undo,
+         taskStatus: taskStatus,
+         taskIdOf: taskIdOf,
+         consentGranted: consentGranted,
+       );
+
+  /// 声明 + 实现（[OpSpec.bind]）。
+  FushiOp.fromSpec(
+    OpSpec decl, {
+    required OpHandler handler,
+    OpAvailability Function()? availability,
+    OpUndo? undo,
+    Future<OpTaskStatus> Function(String taskId)? taskStatus,
+    String? Function(Object? result)? taskIdOf,
+    bool Function()? consentGranted,
+    Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
+  }) : this._(
+         decl,
+         run: handler,
+         availability: availability,
+         undo: undo,
+         taskStatus: taskStatus,
+         taskIdOf: taskIdOf,
+         consentGranted: consentGranted,
+         gates: gates,
+       );
+
+  FushiOp._(
+    this.decl, {
+    required OpHandler run,
+    CtlRoute? legacyRoute,
     this.availability,
     this.undo,
-    this.inProcessOnly = false,
-    this.sensitiveResult = false,
     this.taskStatus,
     this.taskIdOf,
     this.consentGranted,
-  });
+    this.gates = const <OpParam, OpGateRule>{},
+  }) : _run = run,
+       declared = legacyRoute == null {
+    _validate();
+    route =
+        legacyRoute ??
+        CtlRoute(
+          decl.method,
+          decl.pattern,
+          // async：参数错误也以 Future 的错误交出去，与实现里抛的同一种形态。
+          (CtlCall call) async => this.run(parse(call)),
+          requiresReady: decl.requiresReady,
+          op: this,
+        );
+  }
 
-  final String id;
-  final String summary;
-  final CtlRoute route;
-  final List<OpParam> params;
-  final OpRisk risk;
-  final bool longRunning;
-  final bool needsUi;
-  final bool confirm;
-  final bool inProcessOnly;
-  final bool sensitiveResult;
+  /// 声明（[OpSpec.bind] 来路的是 const 声明本身；旧路径的由路由现拼）。
+  final OpSpec decl;
+
+  final OpHandler _run;
+
+  /// [OpSpec.bind] 来路（声明与实现同处，实现用 [OpArgs] 的带类型取值）；false =
+  /// 旧路径（实现是手写路由的 handler，自己读 body）。
+  final bool declared;
+
+  /// 表态参数的规则（[OpSpec.bind] 来路：每个表态参数恰好一条）。
+  final Map<OpParam, OpGateRule> gates;
+
+  /// 控制通道路由：[OpSpec] 来路的由声明派生（HTTP 直连经同一个 [parse] 校验参数后
+  /// 调同一个 [run]）；旧路径的是传进来的那条。
+  late final CtlRoute route;
+
+  /// 按本操作的声明解析并校验一次调用的参数（[OpArgs.parse]）：所有调用面——HTTP
+  /// 直连、进程内调用器——都从这里拿 [OpArgs]，进实现之前参数已全部校验完。
+  OpArgs parse(CtlCall call) =>
+      OpArgs.parse(decl, call, typedHandler: declared);
+
+  String get id => decl.id;
+  String get summary => decl.summary;
+  List<OpParam> get params => decl.params;
+  OpRisk get risk => decl.risk;
+  bool get longRunning => decl.longRunning;
+  bool get needsUi => decl.needsUi;
+  bool get confirm => decl.confirm;
+  bool get inProcessOnly => decl.inProcessOnly;
+  bool get sensitiveResult => decl.sensitiveResult;
 
   /// 平台 / 合规 / 模块开关 / 前置条件。null = 恒可用。
   final OpAvailability Function()? availability;
@@ -453,6 +659,20 @@ class FushiOp {
   /// MCP / 远端宿主照旧逐次确认。
   final bool Function()? consentGranted;
 
+  /// 用已解析的参数执行：进程内调用器、撤销、组合操作直接调，[OpSpec] 来路的 HTTP
+  /// 直连经 [route] 解析后也调到这里。[args] 必须是按本操作的声明解析的。
+  ///
+  /// 调实现之前先按 [gates] 判表态参数（[OpArgs.enforceGates]）：需要用户表态而没给
+  /// 的在这里就拒绝，实现不会被执行。
+  Future<Object?> run(OpArgs args) async {
+    if (!identical(args.spec, decl)) {
+      throw StateError('$id：参数是按 ${args.spec.id} 的声明解析的');
+    }
+    // 没有表态参数的操作不多绕一轮事件循环：实现与调用方在同一个同步段里开始跑。
+    if (gates.isNotEmpty) await args.enforceGates(gates);
+    return _run(args);
+  }
+
   /// 此刻是否已有长期同意（见 [consentGranted]）。
   bool get consentAlreadyGranted => consentGranted?.call() ?? false;
 
@@ -465,8 +685,8 @@ class FushiOp {
   FushiOpSpec get spec => FushiOpSpec(
     id: id,
     summary: summary,
-    method: route.method,
-    pattern: route.pattern,
+    method: decl.method,
+    pattern: decl.pattern,
     params: params,
     risk: risk,
     longRunning: longRunning,
@@ -476,10 +696,59 @@ class FushiOp {
     inProcessOnly: inProcessOnly,
     sensitiveResult: sensitiveResult,
   );
+
+  /// id 进 AI 线上名时把点换成 `__`：形状只许点分小写段（不含下划线）。
+  static final RegExp _idShape = RegExp(
+    r'^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$',
+  );
+
+  void _validate() {
+    if (!_idShape.hasMatch(id)) {
+      throw ArgumentError('操作 id 要点分小写：$id');
+    }
+    if (summary.trim().isEmpty) throw ArgumentError('$id：summary 为空');
+    validateOpSpec(decl);
+    if (longRunning && taskStatus == null) {
+      throw ArgumentError(
+        '$id：longRunning 操作必须给 taskStatus（按结果里的任务 id 读一次现有的状态'
+        '路由，AI 据此轮询、结束后报告并续一轮）；结果里没有任务 id、读不出状态的'
+        '后台动作不是 longRunning',
+      );
+    }
+    if (declared) {
+      final List<OpParam> gateParams = <OpParam>[
+        for (final OpParam p in params)
+          if (p.userGate) p,
+      ];
+      final bool matched =
+          gates.length == gateParams.length &&
+          gateParams.every(
+            (OpParam p) => gates.keys.any((OpParam k) => identical(k, p)),
+          );
+      if (!matched) {
+        throw ArgumentError(
+          '$id：每个表态参数都要在 bind 时给一条 OpGateRule（声明了 '
+          '${gateParams.map((OpParam p) => p.name).join(' / ')}，规则给了 '
+          '${gates.keys.map((OpParam p) => p.name).join(' / ')}）',
+        );
+      }
+    }
+    if (risk == OpRisk.read && undo != null) {
+      throw ArgumentError('$id：read 操作不该声明撤销');
+    }
+    if (risk == OpRisk.write && undo == null) {
+      throw ArgumentError('$id：写操作必须可撤销（AI 写操作必须可回滚），撤销不了就标 irreversible');
+    }
+    if (risk == OpRisk.irreversible && undo != null) {
+      throw ArgumentError('$id：能撤销就该是 write，不是 irreversible');
+    }
+  }
 }
 
-/// 一条路由的描述，按 `METHOD pattern` 挂到 [CtlRoute] 上（见 [OpCatalog.build]）。
-/// 描述与路由分开写在各域的 `op_<域>_descriptions.dart`，不改庞大的路由文件。
+/// **旧路径**：一条路由的描述，按 `METHOD pattern` 挂到 [CtlRoute] 上（见
+/// [OpCatalog.build]）。还没迁到 [OpSpec] 的域才用它；新操作一律写 [OpSpec] 并
+/// [OpSpec.bind]（声明与实现同一处，不靠字符串配对）。剩余的旧路径数由
+/// `fushi/test/ops/op_catalog_ratchet_guard_test.dart` 只减不增地卡住。
 class OpDescription {
   const OpDescription({
     required this.id,
@@ -494,6 +763,7 @@ class OpDescription {
     this.availability,
     this.undo,
     this.sensitiveResult = false,
+    this.installsCode = false,
     this.taskStatus,
     this.taskIdOf,
     this.consentGranted,
@@ -513,6 +783,9 @@ class OpDescription {
 
   /// 见 [FushiOpSpec.sensitiveResult]。
   final bool sensitiveResult;
+
+  /// 见 [OpSpec.installsCode]。
+  final bool installsCode;
 
   /// 见 [FushiOp.taskStatus]。
   final Future<OpTaskStatus> Function(String taskId)? taskStatus;
@@ -537,6 +810,7 @@ class OpDescription {
     availability: availability,
     undo: undo,
     sensitiveResult: sensitiveResult,
+    installsCode: installsCode,
     taskStatus: taskStatus,
     taskIdOf: taskIdOf,
     consentGranted: consentGranted,

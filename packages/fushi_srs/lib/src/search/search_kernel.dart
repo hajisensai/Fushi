@@ -14,10 +14,6 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import '../ffi/fushi_fsrs_library.dart';
 import 'search_node.dart';
 
-/// 原生排程内核（fushi_fsrs）不可用时的原因串。
-const String kSrsSearchKernelUnavailable =
-    'search kernel (fushi_fsrs) is not available';
-
 /// 语法树 → `search.rs` 的 `Node` JSON（浏览会话 native/fushi_fsrs/src/store/browse.rs 也收这一份）。
 Map<String, Object?> srsSearchNodeJson(SrsSearchNode node) => _nodeJson(node);
 
@@ -136,18 +132,11 @@ Map<String, Object?> _nodeJson(SrsSearchNode node) => switch (node) {
 };
 
 /// AnkiConnect 查重比较用的首字段规范形（按样式去重规范形 → 去 HTML → trim），批量走
-/// `ffsrs_search_dupe_norm_batch`。原生内核不可用时抛 [SrsSearchUnsupported]
+/// `ffsrs_search_dupe_norm_batch`。内核拒收这批数据时抛 [SrsSearchUnsupported]
 /// （[SrsSearchErrorKind.unavailable]）。
 List<String> srsDupeNormBatch(List<String> fields, {FushiFsrs? library}) {
   if (fields.isEmpty) return const <String>[];
-  final FushiFsrs? lib = library ?? FushiFsrs.instance;
-  if (lib == null) {
-    throw const SrsSearchUnsupported(
-      '',
-      kSrsSearchKernelUnavailable,
-      SrsSearchErrorKind.unavailable,
-    );
-  }
+  final FushiFsrs lib = library ?? FushiFsrs.instance;
   final List<Uint8List> encoded = <Uint8List>[
     for (final String f in fields) utf8.encode(f),
   ];

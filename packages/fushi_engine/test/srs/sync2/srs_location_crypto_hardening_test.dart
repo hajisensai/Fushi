@@ -43,7 +43,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: id,
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
     );
   }
 
@@ -250,8 +250,7 @@ void main() {
     }
     // 内核：越界参数直接拒绝（不截断、不派生）。
     await expectLater(
-      a.sync2Command(<String, Object?>{
-        'op': 'derive_key',
+      a.sync2Command(SrsKernelOp.deriveKey, <String, Object?>{
         'passphrase': 'pw',
         'salt': good.saltHex,
         'm': 4 << 20,

@@ -41,6 +41,7 @@ import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_server/src/server_paths.dart';
 
 String get _usage => tr(
   '''
@@ -302,8 +303,12 @@ class SubsSearchSpec {
 }
 
 /// 搜索缓存的落点：`<support>/cli/subs_last_search.json`。
-File subsSearchCacheFile(ServerRuntime rt) =>
-    File(p.join(rt.paths.support.path, 'cli', 'subs_last_search.json'));
+File subsSearchCacheFile(ServerRuntime rt) => File(
+  p.join(
+    rt.paths.area(ServerStorageArea.cliState).path,
+    'subs_last_search.json',
+  ),
+);
 
 /// 把 `-l ja,en -l zh` 摊平成去重的小写列表。
 List<String> splitLanguages(Iterable<String> raw) => <String>{

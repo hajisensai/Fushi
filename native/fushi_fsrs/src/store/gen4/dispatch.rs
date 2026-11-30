@@ -53,7 +53,7 @@
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::cache::{CACHE_RULES, CFG_KEY, RULES_KEY};
+use super::cache::{CACHE_RULES, CFG_KEY, RULES_KEY, RWKV_FILL_FROM, RWKV_FILL_KEY};
 use super::cmd::{self, snapshot};
 use super::derive::{Index, Ref, Settled};
 use super::files::OpenMode;
@@ -68,125 +68,7 @@ use crate::projection::{Alg, Day};
 use crate::store::projections::RwkvRange;
 use crate::sync2::op::EntKind;
 
-/// 一条命令在新代里的去向（模块文件头）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wiring {
-    Wired,
-    /// 归哪个模块接线。
-    Unwired(&'static str),
-    /// 为什么不需要。
-    Removed(&'static str),
-}
-
-/// 改投影、读完整投影之类的旧机制在新代里不存在的统一原因。
-const NO_CHANNEL: &str =
-    "gen4 has no ingest channel: received segments land in the truth layer directly";
-const P3_REPR: &str = "a protocol 3 storage detail; the implementation is deleted with G7-6";
-const NO_DIGEST_BUCKETS: &str = "gen4 has no digest buckets to bisect: the semantic digest is one hash over the derived layer (Index::digest)";
-const NO_OBSOLETE_ACK: &str = "gen4 `obsolete` keeps no to-delete list: it decides from this round's listing, so failed deletes are simply offered again";
-const NO_P3_MERGE: &str = "gen4 starts no protocol 3 style profile merges: linking another collection is `collection_adopt` / `collection_join`; a merge left half done before the switch is finished by `profile_merge_commit`";
-const NO_REHEARSAL: &str =
-    "the pre-migration rehearsal only makes sense before the generation switch; G7-6 deletes it";
-
-/// [op] 的去向；不认识的命令 = None。
-pub fn wiring(op: &str) -> Option<Wiring> {
-    use Wiring::*;
-    Some(match op {
-        // 库级
-        "read_lib" | "wal_checkpoint" | "bulk_cache" => Wired,
-        // 读
-        "read" | "card_columns" | "stats_report" | "stats_recall" | "stats_rows"
-        | "stats_release" | "anki_resolve" | "anki_notes_info" | "lineages" | "history"
-        | "conflicts" | "checkpoints" | "undo_check" | "plan_restore" | "binding_get"
-        | "profile_footprint" | "status" | "study" | "local_state" | "preview" => Wired,
-        // 每实体视图（G10-2：协议 3 没有对应命令；远程复习 V2 的主机搬它，线上形状见 `cmd/views.rs` 文件头）
-        "entity_views" => Wired,
-        // 进程内刷新键（S1c，`refresh.rs`）
-        "refresh_keys" => Wired,
-        // 浏览会话
-        "browse_query" | "browse_rows" | "browse_ids" | "browse_targets" | "browse_close"
-        | "browse_stats" | "browse_counts" | "browse_sources" | "anki_find" | "anki_dupes"
-        | "anki_tags" => Wired,
-        // 本机写命令（带本机状态行）
-        "apply" | "import_drafts" | "change" | "note_fields_if" | "merge_notes" | "sched"
-        | "deck_delete" | "resolve" | "purge" | "checkpoint" | "restore" | "trust" | "dedup"
-        | "digest_heal" => Wired,
-        // 其余写
-        "device_info" | "device_hint" | "local_state_ensure" | "local_anchor"
-        | "cache_config_set" | "refresh_caches" | "rebuild_caches" => Wired,
-        // 纯加解密（不碰库）
-        "seal" | "open" | "seal_file" | "open_file" | "derive_key" => Wired,
-        // 媒体回收（`cmd/media_gc.rs`）：待回收集合存在本机状态行里，存活引用读缓存层。
-        "media_gc_queue" | "media_gc_collect" | "media_live_refs" => Wired,
-        // 身份（G9-4，`cmd/identity.rs`）
-        "identity" | "binding_set" => Wired,
-        // 身份：新代才有的命令（协议 3 没有对应物，规划 §1.6）
-        "collection_info"
-        | "collection_join"
-        | "collection_salts_add"
-        | "collection_adopt"
-        | "canonical_ids"
-        | "key_evidence"
-        | "divergence" => Wired,
-        // 彻底清除的字节层收尾状态（`scrub.rs`；新代才有，协议 3 没有字节层收尾）
-        "scrub_state" => Wired,
-        // 互联 host 按位置目录名找 profile（G10-4，`cmd/identity.rs` `profile_of_dir`；不针对单个 profile）
-        "profile_of_dir" => Wired,
-        // profile 数据（G9-5，`cmd/profile_data.rs`）：清除、无主扫描、链接记的集合、迁移带过来的半截并入的收尾。
-        "profile_uids"
-        | "orphan_sweep_done"
-        | "meta_set_edit"
-        | "profile_purge"
-        | "profile_merge_commit" => Wired,
-        "profile_merge_mark" => Removed(NO_P3_MERGE),
-        // 同步一轮（G8-7，`cmd/sync.rs`）
-        "location_root" | "plan" | "ingest" | "ingest_finish" | "outbox" | "outbox_ack"
-        | "head" | "obsolete" | "retire" | "rotate" | "location_sealed" | "location_seal"
-        | "digest" => Wired,
-        // 移除位置（G8-7c，`cmd/sync.rs` `location_forget`；新代才有的命令）
-        "location_forget" => Wired,
-        "ingest_yield" | "ingest_commit" | "ingest_batch" | "ingest_prepare" | "replay_pending" => {
-            Removed(NO_CHANNEL)
-        }
-        // 收段会话（G8-7b）：只在会话期间把 RWKV 刷新键攒住（`refresh.rs` `rwkv_held`），没有收段通道。
-        "ingest_begin" | "ingest_end" => Wired,
-        "digest_buckets" => Removed(NO_DIGEST_BUCKETS),
-        "obsolete_ack" => Removed(NO_OBSOLETE_ACK),
-        // 旧身份目录清理（G8-7b，`cmd/sync.rs` `obsolete_former`）
-        "obsolete_former" => Wired,
-        // 媒体同步（G8-7b，`cmd/media_sync.rs`；清单收发是新代才有的命令）
-        "media_known"
-        | "media_record"
-        | "media_hash"
-        | "media_scan"
-        | "media_landed"
-        | "media_doomed"
-        | "media_manifests"
-        | "media_manifest_ingest"
-        | "media_manifest_build"
-        | "media_manifest_published" => Wired,
-        // 旧根接手与承袭上传（G8-7b，`cmd/sync_oldroot.rs`）
-        "oldroot_scan" | "oldroot_ingest" | "heritage_plan" | "heritage_outbox"
-        | "heritage_ack" => Wired,
-        // 转发（FRL4，G8-7b，`cmd/sync_relay.rs`）：收段时留下的作者段原文（`relay_segs`）装成中继件发到缺它的位置。
-        "relay_outbox" | "relay_ack" => Wired,
-        // 导入 / 导出（G11-3，`cmd/fushisrs.rs`）
-        "import" | "export" => Wired,
-        // 整包备份里换代之前的复习数据读入（G11-4，`cmd/backup.rs`；新代才有的命令）
-        "legacy_backup_import" => Wired,
-        // 新代不需要
-        "channel_settle" => Removed(NO_CHANNEL),
-        "migrate"
-        | "replay_all"
-        | "legacy_dots"
-        | "backfill_dupe_norms"
-        | "backfill_tag_sources"
-        | "backfill_source_keys"
-        | "edits_rewrite_repr" => Removed(P3_REPR),
-        "gen4_rehearse" | "gen4_rehearsal_report" | "gen4_rehearse_cancel" => Removed(NO_REHEARSAL),
-        _ => return None,
-    })
-}
+pub use super::op_catalog::{OpSession, Wiring, wiring};
 
 /// 一条 JSON 命令（`ffsrs_store_sync2` 的唯一入口）。
 pub fn dispatch(
@@ -215,31 +97,6 @@ pub fn dispatch(
 
 /// 标成接线却没有臂的命令报的错（[run] 的兜底；测试按它核对）。
 pub(crate) const NO_ARM: &str = "gen4 dispatch: marked wired but has no arm";
-
-/// 改投影的命令：Dart 只能在本副本的独占区里发、按顺序吸收回包（`SrsDbStore.kSrsSync2ProjectingOps` 与它同一组，
-/// 守卫 `srs_read_only_executor_guard_test.dart`）。= 走 [local_write] 的本机写命令，加上不经 `Session` 落真相、
-/// 回包同样改投影的 `import` 与同步一轮的 `ingest` / `ingest_finish` / `retire`。协议 3 的收段通道命令
-/// （`ingest_batch` / `ingest_commit` / `replay_pending`）新代没有（[Wiring::Removed]），不在这里。
-pub const PROJECTING_OPS: &[&str] = &[
-    "apply",
-    "import_drafts",
-    "change",
-    "note_fields_if",
-    "merge_notes",
-    "sched",
-    "deck_delete",
-    "retire",
-    "ingest",
-    "ingest_finish",
-    "import",
-    "resolve",
-    "trust",
-    "purge",
-    "checkpoint",
-    "restore",
-    "dedup",
-    "digest_heal",
-];
 
 fn str_of<'a>(req: &'a Value, k: &str) -> Result<&'a str, String> {
     req.get(k)
@@ -532,7 +389,7 @@ fn run(
             })?
         }
         "entity_views" => read_col(c, profile, |t, col| {
-            cmd::views::entity_views_cmd(t, col, req)
+            cmd::views::entity_views_cmd(t, col, req, files)
         })?,
         "conflicts" => read_col(c, profile, cmd::center::conflicts)?,
         "checkpoints" => read_col(c, profile, cmd::center::checkpoints)?,
@@ -590,7 +447,9 @@ fn run(
                 Ok(json!({"due": due, "error": error}))
             })
         })?,
-        "collection_info" => read_col(c, profile, cmd::identity::collection_info)?,
+        "collection_info" => read_col(c, profile, |t, col| {
+            cmd::identity::collection_info(t, col, req)
+        })?,
         "canonical_ids" => read_col(c, profile, |t, col| {
             cmd::identity::canonical_ids(t, col, req)
         })?,
@@ -927,6 +786,15 @@ fn run(
             c.refresh_note(profile, tally, false);
             v
         }
+        "rwkv_last_fill" => {
+            // 分批回填 `rwkv_last` 的一步（BUG-5547，`cmd/training.rs`）：只写缓存层的这张表与回填游标，别的缓存行与
+            // 刷新键都不动（`rwkv_last` 只有 RWKV 末条读它，回填出的值与填完之后读到的相同），不作废宿主缓存。
+            let limit = req
+                .get("limit")
+                .and_then(Value::as_u64)
+                .ok_or("rwkv_last_fill: missing limit")? as usize;
+            c.write(|t| cmd::training::rwkv_last_fill(t, col_of(t, profile)?, limit))?
+        }
         "refresh_caches" | "rebuild_caches" => {
             let mode = if op == "rebuild_caches" {
                 Settle::Rebuild
@@ -951,20 +819,37 @@ fn run(
 /// `cache_config_set`：缓存配置（内置笔记类型的代码默认值、默认牌组：只有 Dart 知道）是派生层的输入，存在
 /// `derive_cfg`（与迁移写下的是同一个键）。值与库里的相同（按 JSON 值比，键序无关）就什么都不做；变了就写下并按
 /// `Settle::Rebuild` 整个重建派生层（缓存行按新配置重算），同一个事务。配置没变、但缓存层不是按当前推导口径物化的
-/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次。回包 `{changed, settled?}`：
-/// `changed` = 派生层重建过（宿主据它作废按刷新键记的缓存）。请求要带 `now`：分发处在同一个事务里接着做默认牌组
+/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是 [RWKV_FILL_FROM]
+/// （与当前口径只差 `rwkv_last`，BUG-5547）：只记下当前修订号与回填游标 [RWKV_FILL_KEY]，表由宿主分批回填
+/// （`rwkv_last_fill`），不在这一个写事务里整层重建。回包 `{changed, settled?, rwkvLastFill?}`：
+/// `changed` = 派生层重建过（宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填还没做完（刚就地升级，或上次
+/// 没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
 /// `localRevision` / `localEpoch`，宿主照本机写命令接）。
 ///
 /// 协议 3 回 `{from, to, current, cache}`（缓存推导口径的版本升级与 Dart 缓存镜像的写入清单）：新代的推导口径版本只有
 /// 「当前 / 不是当前」两态（落后了就整层重建，派生层是真相的纯函数），回包改了形状，G7-5 对应改。
-fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Result<Value, String> {
+pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Result<Value, String> {
     let old: Option<Value> = t
         .derive_cfg(col, CFG_KEY)?
         .and_then(|text| serde_json::from_str(&text).ok());
-    let current_rules = t.derive_cfg(col, RULES_KEY)? == Some(CACHE_RULES.to_string());
-    if old.as_ref() == Some(caches) && current_rules {
-        return Ok(json!({"changed": false}));
+    let rules = t.derive_cfg(col, RULES_KEY)?;
+    if old.as_ref() == Some(caches) {
+        if rules == Some(CACHE_RULES.to_string()) {
+            // 上次就地升级留下的回填没做完（被杀 / 关库）：回包照样带上，宿主接着填。
+            return Ok(if t.derive_cfg(col, RWKV_FILL_KEY)?.is_some() {
+                json!({"changed": false, "rwkvLastFill": true})
+            } else {
+                json!({"changed": false})
+            });
+        }
+        if RWKV_FILL_FROM.is_some_and(|from| rules == Some(from.to_string())) {
+            // 与当前口径只差 `rwkv_last`（BUG-5547）：不整层重建，记下当前修订号与回填游标，表由宿主分批填。别的缓存行
+            // 一行没变，`changed` 仍是 false（宿主不必作废按刷新键记的缓存）。
+            t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
+            t.set_derive_cfg(col, RWKV_FILL_KEY, Some(""))?;
+            return Ok(json!({"changed": false, "rwkvLastFill": true}));
+        }
     }
     t.set_derive_cfg(col, CFG_KEY, Some(&crate::store::sync2::canonical(caches)))?;
     let st = ingest_settle(t, &mut Index::new(t, col), col, Settle::Rebuild)?;
@@ -1194,6 +1079,21 @@ pub fn rwkv_cards(
     })
 }
 
+/// `ffsrs_store_rwkv_rows` 模式 2（末条：每张卡最后一条保留评分，读缓存层的 `rwkv_last`）。
+pub fn rwkv_last(
+    c: &G4Core,
+    profile: Option<&str>,
+    groups: &[Vec<String>],
+) -> Result<Vec<u8>, String> {
+    let cards: Vec<String> = groups.iter().filter_map(|g| g.first().cloned()).collect();
+    if cards.len() != groups.len() {
+        return Err("rwkv: empty card group".into());
+    }
+    direct(c, profile, groups, |t, col| {
+        cmd::training::rwkv_last(t, col, &cards)
+    })
+}
+
 /// `ffsrs_store_rwkv_rows` 模式 1（回放；页里一定有 profile 行，协议 3 同样要它）。
 pub fn rwkv_replay(
     c: &G4Core,
@@ -1234,42 +1134,95 @@ pub(crate) fn stats_cached(c: &G4Core) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROJECTING_OPS, Wiring, wiring};
+    use super::super::op_catalog::{OP_CATALOG, OpSession};
+    use super::{Wiring, wiring};
 
-    /// [PROJECTING_OPS] 里每条都接了线，且每条走 [super::local_write] 的命令都在里面（漏一条，Dart 就可能在独占区外
+    /// `run` 里每个命令臂的命令名与臂体（到下一个臂为止）。
+    fn run_arms(src: &str) -> Vec<(Vec<String>, String)> {
+        let body = &src[src.find("\nfn run(").expect("run")..];
+        let body = &body[..body.find("\n}\n").expect("end of run")];
+        let mut out: Vec<(Vec<String>, String)> = Vec::new();
+        let mut head = String::new();
+        let mut in_head = false;
+        for line in body.lines() {
+            if line.starts_with("        \"") || (in_head && line.starts_with("        | \"")) {
+                if !in_head {
+                    head.clear();
+                }
+                in_head = !line.contains("=>");
+                head.push_str(line.split("=>").next().unwrap_or(""));
+                if !in_head {
+                    let names = head
+                        .split('|')
+                        .map(|x| x.trim().trim_matches('"').to_owned())
+                        .filter(|x| !x.is_empty())
+                        .collect();
+                    out.push((names, line.to_owned()));
+                }
+                continue;
+            }
+            if let Some(last) = out.last_mut() {
+                last.1.push('\n');
+                last.1.push_str(line);
+            }
+        }
+        out
+    }
+
+    /// 目录里标了改投影的命令都接了线，且每条走 [super::local_write] 的命令都标了（漏一条，Dart 就可能在独占区外
     /// 发它、回包里的投影变化接不上）。
     #[test]
     fn projecting_ops_are_wired_and_cover_every_local_write() {
-        for op in PROJECTING_OPS {
-            assert_eq!(wiring(op), Some(Wiring::Wired), "{op}");
+        for m in OP_CATALOG.iter().filter(|m| m.projecting) {
+            assert_eq!(wiring(m.name), Some(Wiring::Wired), "{}", m.name);
         }
         let src = include_str!("dispatch.rs").replace("\r\n", "\n");
-        let body = &src[src.find("\nfn run(").expect("run")..];
-        let body = &body[..body.find("\n}\n").expect("end of run")];
-        let mut arm: Vec<&str> = Vec::new();
-        let mut local: Vec<&str> = Vec::new();
-        for line in body.lines() {
-            let t = line.trim_start();
-            if line.starts_with("        \"") {
-                arm = t
-                    .split("=>")
-                    .next()
-                    .unwrap_or("")
-                    .split('|')
-                    .map(|x| x.trim().trim_matches('"'))
-                    .filter(|x| !x.is_empty())
-                    .collect();
-            }
-            if t.contains("local_write(c, profile, req,") {
-                local.extend(arm.iter().copied());
-            }
-        }
+        let local: Vec<String> = run_arms(&src)
+            .into_iter()
+            .filter(|(_, body)| body.contains("local_write(c, profile, req,"))
+            .flat_map(|(names, _)| names)
+            .collect();
         assert!(local.len() >= 14, "{local:?}");
         for op in &local {
             assert!(
-                PROJECTING_OPS.contains(op),
+                super::super::op_catalog::is_projecting(op),
                 "{op} writes through local_write"
             );
         }
+    }
+
+    /// 目录里的会话归属与 `run` 的分派一致：浏览会话臂（`c.browse`）里的命令正好是标了 `Browse` 的，走统计原料
+    /// 缓存（`stats(` / `c.stats`）的正好是标了 `Stats` 的。
+    #[test]
+    fn session_flags_match_the_dispatch_arms() {
+        let src = include_str!("dispatch.rs").replace("\r\n", "\n");
+        let arms = run_arms(&src);
+        let of = |needle: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = arms
+                .iter()
+                .filter(|(_, body)| needle.iter().any(|n| body.contains(n)))
+                .flat_map(|(names, _)| names.clone())
+                .collect();
+            v.sort();
+            v
+        };
+        let cat = |s: OpSession| -> Vec<String> {
+            let mut v: Vec<String> = OP_CATALOG
+                .iter()
+                .filter(|m| m.session == s)
+                .map(|m| m.name.to_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(of(&["c.browse.lock()"]), cat(OpSession::Browse));
+        assert_eq!(
+            of(&["stats(c, profile, op, req)", "c.stats"]),
+            cat(OpSession::Stats)
+        );
+        assert_eq!(
+            super::super::op_catalog::session_of("study"),
+            OpSession::None
+        );
     }
 }

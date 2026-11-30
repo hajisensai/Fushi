@@ -325,6 +325,29 @@ void main() {
       });
     }
 
+    test('崩在「moved」之后、旁边还躺着改名前的 hibiki.db：不当成只有旧库拒掉，照样补完', () async {
+      final RestorePoint target = await seedRollbackScene();
+      File(
+        p.join(tmp.path, legacyHibikiDatabaseFileName),
+      ).writeAsStringSync('stale pre-rename library');
+      debugRestorePointRollbackStepForTesting = (String step) {
+        if (step == 'moved') throw StateError('crash after $step');
+      };
+      await expectLater(
+        store().rollback(<RestorePointRollbackPlan>[
+          RestorePointRollbackPlan(target: target),
+        ]),
+        throwsStateError,
+      );
+      debugRestorePointRollbackStepForTesting = null;
+      expect(File(dbPath()).existsSync(), isFalse);
+
+      await openAndQuery();
+
+      expect(store().hasPendingRollback, isFalse);
+      expect(markerIn(dbPath()), 'old');
+    });
+
     test('目标快照坏了：什么都不动', () async {
       final RestorePoint target = await seedRollbackScene();
       File(target.snapshotPath).writeAsStringSync('not a database');

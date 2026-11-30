@@ -11,13 +11,15 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/mihon/manga_page_files.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 在线直读页缓存的根目录名（在 app 临时目录下）。
 ///
 /// 刻意**不**放进章下载目录 `chapters/<digest>/`：那里的「已下载」判据
 /// （`isChapterDownloaded`）只认下载服务写完的完整章，直读的零散页混进去会让判据
 /// 与下载 worker 的续跑逻辑互相踩。
-const String kMangaStreamCacheDirName = 'manga_stream_cache';
+final String kMangaStreamCacheDirName =
+    AppStorageArea.mangaStreamCacheTemp.relativePath;
 
 /// 同时在飞的取页请求上限（前台 + 预取共用）。
 ///

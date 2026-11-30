@@ -115,7 +115,7 @@ void main() {
           srsFushiCardFieldId(uid, e.key): e.value,
       },
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
     unawaited(
       appModel.navigatorKey.currentState!.push(

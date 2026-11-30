@@ -7,6 +7,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 插图表的盘上缓存（BUG-3433）。
 ///
@@ -23,9 +24,6 @@ import 'package:path/path.dart' as p;
 /// [EpubBook.images] 的扫描语义（字数口径、位置换算、`sharesLineWithText` 判据等）一旦
 /// 改动，必须把 [kEpubImageIndexCacheVersion] 加一，否则旧缓存会继续顶替新结果。
 const int kEpubImageIndexCacheVersion = 1;
-
-/// support 根下的缓存目录名。
-const String kEpubImageIndexCacheDirName = 'epub_image_index';
 
 /// 缓存目录里所有读 / 替换 / 删除共用的锁文件名（见 [_withCacheLock]）。
 const String kEpubImageIndexLockFileName = '.lock';
@@ -48,7 +46,7 @@ Future<File?> epubImageIndexCacheFileFor(String extractDir) async {
   try {
     final Directory root = await enginePaths.supportRootDirectory();
     return epubImageIndexCacheFile(
-      Directory(p.join(root.path, kEpubImageIndexCacheDirName)),
+      Directory(EngineStorageArea.epubImageIndex.pathUnder(root.path)),
       extractDir,
     );
   } on Object catch (error, stack) {
@@ -73,6 +71,83 @@ Future<void> deleteEpubImageIndexCache(String extractDir) async {
   } on Object catch (error, stack) {
     engineLog.log('deleteEpubImageIndexCache', error, stack);
   }
+}
+
+/// 写到一半的临时文件（[_uniqueTmpFor]）多久没动才算孤儿。正常一次写入是毫秒级；
+/// 留足余量，免得清空时把别的 isolate 正在写的那份删掉。
+const Duration kEpubImageIndexOrphanTmpAge = Duration(minutes: 10);
+
+/// 缓存目录 [cacheDir] 的占用：缓存条目的个数与字节数。**不含锁文件**——它是缓存的
+/// 互斥协议本身，不是一条缓存（见 [_withCacheDirLock]）。目录不存在 = 空。同步执行，
+/// 供后台 isolate 调用。
+({int count, int bytes}) measureEpubImageIndexCache(Directory indexDir) {
+  int count = 0;
+  int bytes = 0;
+  for (final File file in _cacheEntriesIn(indexDir)) {
+    count++;
+    bytes += file.statSync().size;
+  }
+  return (count: count, bytes: bytes);
+}
+
+/// [clearEpubImageIndexCache] 的结果：删掉了几条、哪些没删掉（`路径: 原因`）。
+class EpubImageIndexClearResult {
+  const EpubImageIndexClearResult({
+    required this.deleted,
+    this.failures = const <String>[],
+  });
+
+  final int deleted;
+  final List<String> failures;
+}
+
+/// 清空缓存目录 [cacheDir]——缓存所有者给存储页的删除原语。
+///
+/// 整个过程持目录的排他锁（[FileLock.blockingExclusive]）：读者此刻手里没有开着的缓存
+/// 文件，替换方也进不来，删除与它们互斥，不会出现「Windows 上开着的文件删不掉」。
+/// **锁文件本身不删**：POSIX 上把它 unlink 掉，之后的写者拿到的是另一个 inode，与还握着
+/// 旧锁的读者不再互斥。写到一半的临时文件只回收孤儿（[kEpubImageIndexOrphanTmpAge]）。
+///
+/// 删掉的只是派生缓存，下次读插图表时现算并写回。同步执行，供后台 isolate 调用。
+EpubImageIndexClearResult clearEpubImageIndexCache(Directory indexDir) {
+  if (!indexDir.existsSync()) {
+    return const EpubImageIndexClearResult(deleted: 0);
+  }
+  return _withCacheDirLock(indexDir, FileLock.blockingExclusive, () {
+    final DateTime orphanBefore = DateTime.now().subtract(
+      kEpubImageIndexOrphanTmpAge,
+    );
+    int deleted = 0;
+    final List<String> failures = <String>[];
+    for (final File file in _cacheEntriesIn(indexDir)) {
+      try {
+        if (file.path.endsWith(_kTmpSuffix) &&
+            file.statSync().modified.isAfter(orphanBefore)) {
+          continue;
+        }
+        file.deleteSync();
+        deleted++;
+      } on FileSystemException catch (error) {
+        failures.add('${file.path}: $error');
+      }
+    }
+    return EpubImageIndexClearResult(deleted: deleted, failures: failures);
+  });
+}
+
+const String _kTmpSuffix = '.tmp';
+
+/// [cacheDir] 里属于缓存的文件：`<sha1>.json` 与写入用的临时文件。锁文件、以及目录里
+/// 任何别的东西（不是本缓存写的）都不算。
+List<File> _cacheEntriesIn(Directory indexDir) {
+  if (!indexDir.existsSync()) return const <File>[];
+  return <File>[
+    for (final FileSystemEntity e in indexDir.listSync(followLinks: false))
+      if (e is File &&
+          p.basename(e.path) != kEpubImageIndexLockFileName &&
+          (e.path.endsWith('.json') || e.path.endsWith(_kTmpSuffix)))
+        e,
+  ];
 }
 
 /// [book] 的章节文件指纹。任一章没有盘上文件（eager 章节：DB 回退、测试构造）时
@@ -206,10 +281,11 @@ List<EpubImageRef>? _readCache(
   }
 }
 
-/// 缓存文件 [cacheFile] 所在目录的锁文件。整个缓存目录一把锁：临界区只有读一份 JSON
-/// 或一次 rename，书与书之间的争用可以忽略，也免得每本书多留一个锁文件、删书时还要管它。
-File _lockFileFor(File cacheFile) =>
-    File(p.join(cacheFile.parent.path, kEpubImageIndexLockFileName));
+/// 缓存目录 [cacheDir] 的锁文件。整个缓存目录一把锁：临界区只有读一份 JSON、一次
+/// rename 或一次清空，书与书之间的争用可以忽略，也免得每本书多留一个锁文件、删书时
+/// 还要管它。
+File _lockFileIn(Directory indexDir) =>
+    File(p.join(indexDir.path, kEpubImageIndexLockFileName));
 
 /// 在缓存目录锁里执行 [body]：读者持共享锁（[FileLock.blockingShared]），替换 / 删除
 /// 持排他锁（[FileLock.blockingExclusive]）。
@@ -224,9 +300,12 @@ File _lockFileFor(File cacheFile) =>
 /// Windows 的 `LockFileEx` 按句柄生效，同进程不同 isolate、不同进程之间都互斥。POSIX 上
 /// `dart:io` 走 fcntl 锁，同进程的 isolate 之间不互斥——那里 rename 本就原子、不碍着
 /// 开着的读者，不需要它。锁只围住读一次 / rename 一次，不嵌套，不会死锁。
-T _withCacheLock<T>(File cacheFile, FileLock mode, T Function() body) {
-  final RandomAccessFile lock = _lockFileFor(
-    cacheFile,
+T _withCacheLock<T>(File cacheFile, FileLock mode, T Function() body) =>
+    _withCacheDirLock(cacheFile.parent, mode, body);
+
+T _withCacheDirLock<T>(Directory indexDir, FileLock mode, T Function() body) {
+  final RandomAccessFile lock = _lockFileIn(
+    indexDir,
   ).openSync(mode: FileMode.append);
   try {
     lock.lockSync(mode);
@@ -248,7 +327,7 @@ final Random _tmpNameRandom = Random();
 /// 临时文件在锁外写完，锁里只做 rename（与读者互斥，见 [_withCacheLock]）。
 File _uniqueTmpFor(File file) => File(
   '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.'
-  '${_tmpNameRandom.nextInt(1 << 32)}.tmp',
+  '${_tmpNameRandom.nextInt(1 << 32)}$_kTmpSuffix',
 );
 
 void _writeCache(

@@ -52,8 +52,7 @@ typedef SrsImportMediaSink =
 /// - [options]：对齐 Anki 导入页的五个选项（合并笔记类型 / 更新笔记 / 更新笔记类型 /
 ///   包含排程 / 包含牌组预设），默认值与 Anki 相同，见 [SrsAnkiImportOptions]。
 ///   .colpkg（整库包）也走这条合并路径：Anki 会用它替换整个集合，Fushi 不替换、不删本机任何数据。
-/// - [zstdDecompress]：新格式需要的 zstd 解码，缺省用排程内核（FfiFsrsEngine.zstdDecompress）；
-///   内核不可用时新格式抛 [SrsImportException]（code = needsKernel）。
+/// - [zstdDecompress]：新格式需要的 zstd 解码，缺省用排程内核（FfiFsrsEngine.zstdDecompress）。
 Future<SrsImportReport> importAnkiPackage({
   required SrsDbStore store,
   required Uint8List bytes,
@@ -208,19 +207,15 @@ Uint8List? _defaultZstd(Uint8List data) => FfiFsrsEngine.zstdDecompress(data);
 
 /// 缺省 zstd 文件到文件解码（排程内核，一次 FFI 调用解完整个文件）。顶层函数：可随闭包送进
 /// 后台 isolate。
-bool? _defaultZstdFile(String inPath, String outPath) =>
-    switch (FfiFsrsEngine.zstdDecompressFile(inPath, outPath)) {
-      null => null,
-      SrsZstdFileResult.ok => true,
-      _ => false,
-    };
+bool _defaultZstdFile(String inPath, String outPath) =>
+    FfiFsrsEngine.zstdDecompressFile(inPath, outPath) == SrsZstdFileResult.ok;
 
 /// 只给了内存版解码（[SrsZstdDecoder]）时的文件版：读进内存解完再写回。调用方注入解码器
 /// （测试、旧调用点）时语义不变；生产路径不注入，走 [_defaultZstdFile]。
 SrsZstdFileDecoder _fileViaBytes(SrsZstdDecoder zstd) =>
     (String inPath, String outPath) {
       final Uint8List? out = zstd(File(inPath).readAsBytesSync());
-      if (out == null) return null;
+      if (out == null) return false;
       File(outPath).writeAsBytesSync(out);
       return true;
     };
@@ -1283,14 +1278,13 @@ class _Importer {
     return values;
   }
 
-  /// 两个预设落到 Fushi 后、随参数继承的那部分（记忆率、音频、算法、参数组）是否一致。步长 /
+  /// 两个预设落到 Fushi 后、随参数继承的那部分（记忆率、音频、算法、参数组、学习 / 重学步长）是否一致。
   /// 上限 / 最大间隔在 Fushi 里是每个牌组自己的，继承与否都照写，不参与比较；本次不导入的键
   /// （按 [SrsAnkiImportOptions.withDeckConfigs] / [SrsAnkiImportOptions.withFsrsParams]）也不比。
   bool _sameInheritedSettings(SrsAnkiPreset a, SrsAnkiPreset b) {
     if (a.id == b.id) return true;
     Map<String, Object?> inherited(SrsAnkiPreset p) =>
         _presetValues(p, own: true, report: false)
-          ..remove(SrsFieldKeys.deckSteps)
           ..remove(SrsFieldKeys.deckLimits)
           ..remove(SrsFieldKeys.deckMaxInterval)
           ..removeWhere(
@@ -1355,18 +1349,25 @@ class _Importer {
     // 改回 FSRS 时用 FSRS 默认步长（[SrsDeckView.learnStepsFor]）。来源本来就是 RWKV 预设的照搬用户自己的
     // 设置；两种步长都是空的同样不写（与「不写」在 RWKV 下等价，且 Fushi 导出的 RWKV 牌组在预设里填的
     // 就是生效值空表，这样往返后仍是「没写过」）。
-    if (!options.useRwkv ||
-        p.rwkvEnabled &&
-            (p.learnSteps.isNotEmpty || p.relearnSteps.isNotEmpty)) {
-      v[SrsFieldKeys.deckSteps] = <String, Object?>{
-        'learn': steps(p.learnSteps, SrsDeckView.defaultLearnSteps, 'learn'),
-        'relearn': steps(
-          p.relearnSteps,
-          SrsDeckView.defaultRelearnSteps,
-          'relearn',
-        ),
-      };
-    }
+    // 步长随参数继承（拍板 design-subdeck-steps-inherit）：只写在 own 牌组上；继承上级的牌组与上级预设的
+    // 步长相同（[_sameInheritedSettings] 把步长算进比较），不写也不丢。截断报告照样按预设记一次。
+    final Map<String, Object?>? stepsValue =
+        !options.useRwkv ||
+            p.rwkvEnabled &&
+                (p.learnSteps.isNotEmpty || p.relearnSteps.isNotEmpty)
+        ? <String, Object?>{
+            'learn': steps(
+              p.learnSteps,
+              SrsDeckView.defaultLearnSteps,
+              'learn',
+            ),
+            'relearn': steps(
+              p.relearnSteps,
+              SrsDeckView.defaultRelearnSteps,
+              'relearn',
+            ),
+          }
+        : null;
     v[SrsFieldKeys.deckLimits] = <String, Object?>{
       'new': p.newPerDay,
       'review': p.reviewsPerDay,
@@ -1375,6 +1376,7 @@ class _Importer {
       v[SrsFieldKeys.deckMaxInterval] = p.maxIntervalDays;
     }
     if (!own) return v;
+    if (stepsValue != null) v[SrsFieldKeys.deckSteps] = stepsValue;
     // 音频两项随参数继承（只写在 own 牌组上）；与缺省值相同时不写，不产生多余记录。
     if (!p.autoplay) v[SrsFieldKeys.deckAutoplay] = false;
     if (!p.replayQuestion) v[SrsFieldKeys.deckReplayQuestion] = false;
@@ -1454,7 +1456,7 @@ class _Importer {
       return 'expected ${alg.paramCount} params, got ${params.length}';
     }
     if (params.any((double x) => !x.isFinite)) return 'non-finite parameter';
-    return store.engine?.validateParams(alg, params);
+    return store.engine.validateParams(alg, params);
   }
 
   // ------------------------------------------------------------------ 笔记 / 卡片 / 日志
@@ -1674,7 +1676,8 @@ class _Importer {
         nearby.add(<SrsReviewLog>[
           for (final SrsReviewLog n in natives)
             if ((n.occurredAt - r.id).abs() <= srsImportEquivalenceWindowMs &&
-                min(n.durationMs, 60000) == r.time)
+                // 原生日志存真实用时，普通导出写 revlog 时封到 kSrsMaxAnswerDurationMs：按同一封顶比。
+                min(n.durationMs, kSrsMaxAnswerDurationMs) == r.time)
               n,
         ]);
       }

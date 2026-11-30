@@ -31,6 +31,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show kLearningLanguageCode;
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart'
     show organizeEntryKeysAddedSince;
@@ -108,6 +110,25 @@ class ScanSummary {
   final List<String> pruneNotes = <String>[];
   final List<String> errors = <String>[];
 
+  /// 这次扫描处理成了的条目数：新入库、已在库（跳过）、就地更新、对账回收、
+  /// 看过但缺字幕没导入的有声书。[errors] 非空而这里是 0 = 扫描什么都没做成
+  /// （扫描任务据此判 failed，见 `scanTaskOutcome`）。
+  int get handledItems =>
+      videosAdded +
+      videosSkipped +
+      videosPruned +
+      booksAdded +
+      booksSkipped +
+      booksPruned +
+      mangaAdded +
+      mangaSkipped +
+      mangaPruned +
+      audiobooksAdded +
+      audiobooksSkipped +
+      audiobooksUpdated +
+      audiobooksPruned +
+      audiobooksNeedSubtitle;
+
   @override
   String toString() =>
       'videos +$videosAdded (skipped $videosSkipped, pruned $videosPruned), '
@@ -161,7 +182,15 @@ class LibraryScanner {
   }) : _videos = VideoBookRepository(db);
 
   final FushiDatabase db;
+
+  /// 配置 `subtitle_language`；空串 = 自动（视频按各自语言链挑，见 BUG-5465）。
   final String subtitleLanguage;
+
+  /// 有声书挑字幕用的语言：配置留空（自动）时退到学习语言——有声书行在扫描时还没有
+  /// 自己的语言可跟，与 app 本机导入（`kLearningLanguageCode`）同一个默认。
+  String get _audiobookSubtitleLanguage => subtitleLanguage.trim().isEmpty
+      ? kLearningLanguageCode
+      : subtitleLanguage;
   final bool extractCovers;
 
   /// 扫描后是否对账回收「文件已消失」的视频 / 书 / 漫画条目（默认开）。
@@ -985,7 +1014,11 @@ class LibraryScanner {
             ..put(rel, uid)
             ..putSignature(
               rel,
-              _AudiobookFolderState.of(dir, folder, subtitleLanguage).signature,
+              _AudiobookFolderState.of(
+                dir,
+                folder,
+                _audiobookSubtitleLanguage,
+              ).signature,
             );
         }
         summary.audiobooksAdded++;
@@ -1012,7 +1045,7 @@ class LibraryScanner {
     final DiscoveryImportPlan plan = classifyDiscoveryDirectory(
       DiscoveryMediaKind.audiobook,
       folder.files,
-      subtitleLangCode: subtitleLanguage,
+      subtitleLangCode: _audiobookSubtitleLanguage,
     );
     switch (plan) {
       case AlignAudiobookPlan():
@@ -1122,7 +1155,7 @@ class LibraryScanner {
     final _AudiobookFolderState state = _AudiobookFolderState.of(
       root,
       folder,
-      subtitleLanguage,
+      _audiobookSubtitleLanguage,
     );
     final String? recorded = index.signatureOf(rel);
     if (recorded == state.signature) return false;

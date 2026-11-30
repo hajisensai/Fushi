@@ -27,8 +27,9 @@ fn fixed_device(_profile: &str, _now: i64) -> Id {
     NEW_DEV
 }
 
-fn caches() -> BTreeMap<String, String> {
-    BTreeMap::from([(P.to_owned(), cfg())])
+/// 全库一份的缓存配置（单 profile 的库：[P] 带盐的那份，内核按规范 ID 归一）。
+fn caches() -> String {
+    cfg()
 }
 
 /// 一个目录里的协议 3 小库（`dryrun::tests::library`），[prep] 在内核开着时跑；之后内核关掉（关掉时 WAL 并回主文件）。
@@ -60,16 +61,11 @@ fn copy_dir(from: &Path, tag: &str) -> tempdir::Dir {
     to
 }
 
-fn migrate_with(
-    dir: &Path,
-    caches: &BTreeMap<String, String>,
-    stop: &Stop,
-    steps: &mut Vec<Step>,
-) -> Outcome {
+fn migrate_with(dir: &Path, cache_config: &str, stop: &Stop, steps: &mut Vec<Step>) -> Outcome {
     run(
         dir,
         Options {
-            caches,
+            cache_config,
             batch: 2,
             now_ms: NOW,
             stop,
@@ -493,58 +489,6 @@ fn a_parity_failure_aborts_and_leaves_the_library_usable() {
     }
 }
 
-/// 前提不齐一律拦下、什么都不碰（旧库逐字节不变，不留临时文件）：没给缓存配置、收段留下的待重放卡、
-/// 有投影数据却不在操作日志里的 profile。拦下的原因逐条带 profile。
-#[test]
-fn unmet_preconditions_block_before_anything_is_written() {
-    let other = "0193a1b2-0000-7000-8000-00000000cafe";
-    let cases: [(
-        &str,
-        &dyn Fn(&Connection),
-        BTreeMap<String, String>,
-        BlockCode,
-        &str,
-    ); 2] = [
-        (
-            "g72-nocfg",
-            &|_| {},
-            BTreeMap::new(),
-            BlockCode::MissingCacheConfig,
-            "no cache configuration",
-        ),
-        // 只在投影表里的孤儿 uid 也要缓存配置（补完与迁移都要）：没给就拦，旧库不动。
-        (
-            "g72-outside",
-            &|c| {
-                c.execute(
-                    "INSERT INTO srs_entities (id, profile_uid, kind, payload_json) VALUES (srs_id(?1), srs_id(?2), 'note', '{}')",
-                    ["0193a1b2-0000-7000-8000-0000000000f1", other],
-                )
-                .unwrap();
-            },
-            caches(),
-            BlockCode::MissingCacheConfig,
-            other,
-        ),
-    ];
-    for (tag, prep, caches, code, why) in cases {
-        let dir = legacy_dir(tag, &|_| {});
-        prep(&raw(&dir.0));
-        let before = masked(&dir.0);
-        let out = migrate_with(&dir.0, &caches, &Stop::new(), &mut Vec::new());
-        let Outcome::Blocked { code: got, reason } = &out else {
-            panic!("{tag}: {out:?}")
-        };
-        assert_eq!(*got, code, "{tag}: {reason}");
-        assert!(reason.contains(why), "{tag}: {reason}");
-        assert_eq!(out.json()["code"], json!(code.wire()), "{tag}");
-        assert_eq!(masked(&dir.0), before, "{tag}");
-        assert!(!dir.0.join(GEN4_TEMP).exists(), "{tag}");
-        assert!(!dir.0.join(GEN4_FILE).exists(), "{tag}");
-        assert_eq!(status(&dir.0), Ok(GenState::NeedsMigration), "{tag}");
-    }
-}
-
 /// 换代锁在别人手里 = 拦下（迁移中）；旧库正被别的连接写 = 拦下（忙），都不碰任何文件。旧库不是这一版协议 3 的、
 /// 已封存却没有新代库、目录里什么都没有：拦下并说明。
 #[test]
@@ -622,7 +566,7 @@ fn a_cancelled_migration_leaves_nothing_behind() {
     let out = run(
         &dir.0,
         Options {
-            caches: &caches(),
+            cache_config: &caches(),
             batch: 2,
             now_ms: NOW,
             stop: &stop,
@@ -659,7 +603,7 @@ fn an_empty_library_migrates_to_an_empty_one() {
                 crate::store::schema::SCHEMA_VERSION.to_string()
             );
         }
-        let out = migrate_with(&dir.0, &BTreeMap::new(), &Stop::new(), &mut Vec::new());
+        let out = migrate_with(&dir.0, &caches(), &Stop::new(), &mut Vec::new());
         assert_eq!(out.verdict(), "committed", "{out:?}");
         assert_eq!(schema_of(&dir.0), SEALED_SCHEMA.to_string());
         let opened = open_gen4(&dir.0, OpenMode::Primary).unwrap();
@@ -723,7 +667,7 @@ fn the_rehearsal_and_the_migration_run_the_same_stages() {
         &dir.0.join(LEGACY_FILE),
         &dir.0.join("work"),
         dryrun::Options {
-            caches: &caches,
+            cache_config: Some(&caches),
             batch: 2,
             keep: false,
             examples: DEFAULT_EXAMPLES,
@@ -770,7 +714,7 @@ fn migrate_child_process_half() {
     let r = run(
         Path::new(&dir),
         Options {
-            caches: &caches,
+            cache_config: &caches,
             batch: 2,
             now_ms: NOW,
             stop: &stop,
@@ -993,7 +937,7 @@ fn a_prev_that_misses_the_imported_log_stops_the_migration() {
         let r = run(
             &dir.0,
             Options {
-                caches: &caches,
+                cache_config: &caches,
                 batch: 2,
                 now_ms: NOW,
                 stop: &stop,
@@ -1163,7 +1107,7 @@ fn every_protocol_3_card_number_resolves_after_migration() {
 
 /// 交接 §26 C1：几乎每个真实用户的库都有「没改过的内置笔记类型」的笔记——笔记类型、字段、模板、默认牌组全是按
 /// profile uid 加盐的存量 ID，字段 ID 只嵌在笔记的 `f/<字段>` 键里，卡从没出现在操作里，评分日志带作答时的配置快照
-/// （`sc`，迁移后会重放）。迁移只拿到宿主的**规范**缓存配置（Dart `srsCacheConfigFor`，不带盐），对拍时协议 3 那份由
+/// （`sc`，迁移后会重放）。迁移只拿到宿主的**规范**缓存配置（Dart `srsCacheConfig`，不带盐），对拍时协议 3 那份由
 /// 内核派生：迁移判 committed、对拍与规范化都没有差异；迁移后每条笔记字段不空、每张卡不隐藏，到期日、间隔逐张与协议 3
 /// 当时算的相同（fuzz 种子是作答时的带盐卡，不是规范卡）。另有两条从没复习、没改过的笔记（卡从没出现在任何操作里，
 /// 内置模板只嵌在宿主配置里）：协议 3 给每张卡发的 AnkiConnect 数字 id 迁移后都按号反查得到对应的规范卡。
@@ -1307,7 +1251,7 @@ fn a_salted_library_of_untouched_builtin_note_types_migrates_unchanged() {
         "the history must reach fuzzed intervals: {old:?}"
     );
 
-    let canonical = BTreeMap::from([(P.to_owned(), cfg_for(CANONICAL))]);
+    let canonical = cfg_for(CANONICAL);
     let out = migrate_with(&dir.0, &canonical, &Stop::new(), &mut Vec::new());
     let Outcome::Committed { report } = &out else {
         panic!("{out:?}")
@@ -1386,9 +1330,10 @@ fn cfg_of(profile: &str) -> String {
     json!({"defaultDeck": crate::store::sync2::config::default_deck_id(profile)}).to_string()
 }
 
-/// 两个 profile 的缓存配置。
-fn caches_pq() -> BTreeMap<String, String> {
-    BTreeMap::from([(P.to_owned(), cfg()), (Q.to_owned(), cfg_of(Q))])
+/// 两个 profile 共用的那一份缓存配置：规范 ID（与 app 交的同形），[P]、[Q] 各自按自己的盐归一。
+fn caches_pq() -> String {
+    json!({"defaultDeck": crate::gen4_ids::rules::builtin_default_deck(crate::gen4_ids::rules::CANONICAL).text()})
+        .to_string()
 }
 
 /// 在 [core] 里给 [Q] 建与 `dryrun::tests::library` 同形的一份数据：牌组、笔记类型两条模板、两条笔记、一次复习，
@@ -1641,7 +1586,7 @@ fn a_disk_full_midway_through_staging_leaves_the_library_as_it_was() {
     let out = run(
         &dir.0,
         Options {
-            caches: &caches(),
+            cache_config: &caches(),
             batch: 2,
             now_ms: NOW,
             stop: &Stop::new(),
@@ -1666,6 +1611,21 @@ fn a_disk_full_midway_through_staging_leaves_the_library_as_it_was() {
     for f in [GEN4_FILE, GEN4_TEMP, PREPARE_COPY] {
         assert!(!dir.0.join(f).exists(), "{f} left behind");
     }
+    // 出错也留报告（反馈 QW3kL_jEQF：只有对拍不过才有报告，出错时开发者拿不到出在哪一步、库是什么样）：错误原文、
+    // 出错时的步骤、旧库的身份与环境、每个 profile 各表的行数。它不是中止报告：状态照旧是「要迁移」，可以直接重试。
+    let r = report_file(&dir.0);
+    assert_eq!(r["verdict"], "error", "{r:#}");
+    assert_eq!(r["startedAtMs"], NOW, "{r:#}");
+    assert_eq!(r["error"], json!(err), "{r:#}");
+    assert_eq!(r["step"]["step"], "translate", "{r:#}");
+    assert_eq!(r["environment"]["sqlite"], rusqlite::version(), "{r:#}");
+    assert!(r["legacyIdentity"].is_string(), "{r:#}");
+    let counts = &r["profiles"][0];
+    assert_eq!(counts["profile"], P, "{r:#}");
+    assert!(
+        counts["tableCounts"]["srs_field_edits"].as_i64() >= Some(40),
+        "{r:#}"
+    );
     assert_eq!(status(&dir.0), Ok(GenState::NeedsMigration));
     assert_eq!(migrate(&dir.0).verdict(), "committed");
 }
@@ -1755,7 +1715,7 @@ fn two_devices_upgrading_at_once_translate_the_same_bytes() {
     let out_b = run(
         &b.0,
         Options {
-            caches: &caches_pq(),
+            cache_config: &caches_pq(),
             batch: 3,
             now_ms: NOW + 1_000,
             stop: &Stop::new(),
@@ -1787,10 +1747,21 @@ fn two_devices_upgrading_at_once_translate_the_same_bytes() {
 
 /// BUG-5063（反馈 9G1OHF2dQe）：同一条 Anki revlog 导入到血统里的两张卡上（旧笔记删了、新卡继承旧卡的历史，
 /// 再从 Anki 导一次），两份日志 ID 都由各自的带盐卡派生。同一事件的副本只算一份、代表取 ID 最小的那份——协议 3 比
-/// 原值 ID，新代比规范 ID，带盐的原值与规范值的先后可以相反。挑一对先后相反的 guid：迁移照样判 committed，对拍
-/// 没有差异（统计行、卡行的 `last_log_id` 两边指同一次复习）。
+/// 原值与规范值的先后可能相反。挑一对先后相反的 guid，验证归一不改变所选的副本。
 #[test]
 fn anki_copies_across_a_lineage_whose_salted_and_canonical_order_differ_migrate_cleanly() {
+    assert_anki_copies_migrate(false, false);
+}
+
+// The same revlog may get a different interval and due day when the card is
+// imported again. Choosing its other copy changes the card and later stats.
+#[test]
+fn anki_copies_with_different_schedules_migrate_cleanly() {
+    assert_anki_copies_migrate(true, false);
+    assert_anki_copies_migrate(true, true);
+}
+
+fn assert_anki_copies_migrate(different_schedules: bool, later_review: bool) {
     use crate::gen4_ids::rules::{self, CANONICAL};
     use crate::store::sync2::config::default_deck_id;
     use crate::store::sync2::tests::{deck_entity, edit};
@@ -1870,15 +1841,49 @@ fn anki_copies_across_a_lineage_whose_salted_and_canonical_order_differ_migrate_
             edit("card", &c_new, &format!("historyFrom/{c_old}"), json!(true)),
         ],
     );
-    d.apply(T0 + 3, vec![anki(&c_new, &log_of(Some(P), &new_g))]);
+    let mut new_copy = anki(&c_new, &log_of(Some(P), &new_g));
+    if different_schedules {
+        new_copy["x"]["res"]["ivl"] = json!(30);
+        new_copy["x"]["res"]["dueDay"] = json!(32);
+    }
+    d.apply(T0 + 3, vec![new_copy]);
+    if later_review {
+        // The review's statistical classification depends on the selected
+        // Anki copy's interval crossing the 21-day maturity threshold.
+        let at = RID + 60_000;
+        d.apply(
+            T0 + 4,
+            vec![json!({"t": "log", "x": {
+                "id": "later-review", "p": P, "card": c_new, "kind": "review",
+                "rating": 3, "hlc": format!("{at}:0:local"), "at": at,
+                "ts": "wall", "origin": "fushi", "rtype": "review",
+            }})],
+        );
+    }
     let Device { core, _dir: dir } = d;
     core.close();
     drop(core);
 
-    let canonical = BTreeMap::from([(
-        P.to_owned(),
-        json!({"defaultDeck": rules::builtin_default_deck(CANONICAL).text()}).to_string(),
-    )]);
+    let canonical =
+        json!({"defaultDeck": rules::builtin_default_deck(CANONICAL).text()}).to_string();
+    if different_schedules {
+        let legacy = open_ro(&dir.0.join(LEGACY_FILE)).unwrap();
+        let identity = seal::legacy_identity(&legacy).unwrap().unwrap();
+        drop(legacy);
+        let previous_report = json!({
+            "version": REPORT_VERSION,
+            "verdict": "aborted",
+            "profileVerdict": "fail",
+            "legacyIdentity": identity,
+        });
+        std::fs::write(dir.0.join(REPORT_FILE), previous_report.to_string()).unwrap();
+        assert!(matches!(
+            status(&dir.0),
+            Ok(GenState::MigrationFailed(Failure::Aborted(
+                AbortReason::Fail
+            )))
+        ));
+    }
     let out = migrate_with(&dir.0, &canonical, &Stop::new(), &mut Vec::new());
     let Outcome::Committed { report } = &out else {
         panic!("{out:?}")
@@ -1887,10 +1892,40 @@ fn anki_copies_across_a_lineage_whose_salted_and_canonical_order_differ_migrate_
     assert_eq!(p["verdict"], "pass", "{p:#}");
     assert_eq!(p["parity"], json!([]), "{p:#}");
     assert_eq!(p["canonical"], json!([]), "{p:#}");
-    // 正是「代表选得不同」这一格被认出来：新卡的统计行与卡行各一处。
+    // Both engines select the same copy even though the saved card and
+    // statistics refer to canonical IDs.
     let k = &p["knownDifferences"];
-    assert_eq!(k["cacheStatRepresentativeSwaps"], json!(1), "{p:#}");
-    assert_eq!(k["cacheCardRepresentativeSwaps"], json!(1), "{p:#}");
+    assert_eq!(k["cacheStatRepresentativeSwaps"], json!(0), "{p:#}");
+    assert_eq!(k["cacheCardRepresentativeSwaps"], json!(0), "{p:#}");
+    if different_schedules {
+        let c = Connection::open(dir.0.join(GEN4_FILE)).unwrap();
+        let card: Vec<u8> = card_of(CANONICAL, &new_g).0.to_vec();
+        let (due, interval): (i64, i64) = c
+            .query_row(
+                "SELECT due_day, scheduled_days FROM cards WHERE id = ?1",
+                [card],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let (want_due, want_interval, want_kind) =
+            if log_of(Some(P), &new_g) < log_of(Some(P), &old_g) {
+                (32, 30, 3)
+            } else {
+                (5, 3, 2)
+            };
+        if later_review {
+            let kind: i64 = c
+                .query_row(
+                    "SELECT kind FROM stats WHERE at = ?1",
+                    [RID + 60_000],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(kind, want_kind);
+        } else {
+            assert_eq!((due, interval), (want_due, want_interval));
+        }
+    }
 }
 
 /// BUG-5190（反馈 eZJEGqEt7K）：一张卡有两个前身（并入重复笔记、删光重导……），两个前身记着不同的卡片标志
@@ -1985,10 +2020,8 @@ fn a_card_inheriting_from_two_predecessors_whose_salted_and_canonical_order_diff
     core.close();
     drop(core);
 
-    let canonical = BTreeMap::from([(
-        P.to_owned(),
-        json!({"defaultDeck": rules::builtin_default_deck(CANONICAL).text()}).to_string(),
-    )]);
+    let canonical =
+        json!({"defaultDeck": rules::builtin_default_deck(CANONICAL).text()}).to_string();
     let out = migrate_with(&dir.0, &canonical, &Stop::new(), &mut Vec::new());
     let report = match &out {
         Outcome::Committed { report } => report.clone(),
@@ -2807,7 +2840,7 @@ fn duplicate_log_with_different_intent_heals_shadow_meta_without_mutating_legacy
         &db_path,
         &work,
         crate::store::gen4::dryrun::Options {
-            caches: &caches_map,
+            cache_config: Some(&caches_map),
             batch: 2,
             keep: false,
             examples: crate::store::gen4::dryrun::DEFAULT_EXAMPLES,
@@ -2963,7 +2996,7 @@ fn duplicate_log_copies_differing_beyond_result_config_and_intent_heal_and_migra
         &db_path,
         &dir_large.0.join("work"),
         crate::store::gen4::dryrun::Options {
-            caches: &caches_map,
+            cache_config: Some(&caches_map),
             batch: 2,
             keep: false,
             examples: crate::store::gen4::dryrun::DEFAULT_EXAMPLES,
@@ -3048,6 +3081,116 @@ fn duplicate_log_whose_swapped_field_was_tampered_still_fails() {
     let p = &report["profiles"][0];
     assert_eq!(p["verdict"], "fail", "{p:#}");
     assert_eq!(p["oldSideStaleResults"]["swaps"], 0, "{p:#}");
+}
+
+/// 对拍不过的报告要带齐定位根因的诊断（反馈 QW3kL_jEQF / hX_SnLpapZ：统计归属两侧不同、合成库复现不出）：库与运行
+/// 环境（SQLite 版本、`user_version`、每张表的 DDL 与行数）、本 profile 各表行数，以及统计行差异逐条摊开的
+/// `statsTrace`——协议 3 的日志行、现成与冻结重建的统计行、冻结规则下的归属组与组里每条日志的选取 / 投影去向、新代一侧
+/// 的日志索引与统计行。夹具同 [duplicate_log_whose_swapped_field_was_tampered_still_fails]（协议 3 落库的时长被改坏）。
+#[test]
+fn a_failed_parity_report_explains_the_stats_difference() {
+    let (card1, _) = dup_cards();
+    let cfg_b = dup_config(0.85);
+    let l2 = |dur: i64| {
+        dup_copy("L2", &card1, |v| {
+            v[crate::sync2::replay::SNAPSHOT_KEY] = cfg_b.clone();
+            v["dur"] = json!(dur);
+        })
+    };
+    let (_d_small, d_large, _, _) =
+        build_dup_device_pair("g7-diag-stats", &l2(3000), None, &l2(5000), None, false);
+    let dir_large = close_device(d_large);
+    {
+        let c = raw(&dir_large.0);
+        let json: String = c
+            .query_row(
+                "SELECT json FROM srs_review_logs WHERE id = srs_id('L2')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut row: Value = serde_json::from_str(&json).unwrap();
+        row["dur"] = json!(7000);
+        c.execute(
+            "UPDATE srs_review_logs SET duration_ms = 7000, jslim = srs_log_pack(?2, id, profile_uid, card_id, kind,              rating, occurred_at, review_type, origin, 7000) WHERE id = srs_id(?1)",
+            params!["L2", row.to_string()],
+        )
+        .unwrap();
+    }
+    let out = migrate_with(&dir_large.0, &caches(), &Stop::new(), &mut Vec::new());
+    let Outcome::Aborted { report, .. } = &out else {
+        panic!("expected Aborted, got {out:?}");
+    };
+    // 写到盘上的就是这一份（反馈页附的是文件）。
+    assert_eq!(&report_file(&dir_large.0), report);
+    let env = &report["environment"];
+    assert_eq!(env["sqlite"], rusqlite::version(), "{env:#}");
+    assert!(env["pragmas"]["user_version"].is_i64(), "{env:#}");
+    assert!(env["pragmas"]["page_count"].as_i64() > Some(0), "{env:#}");
+    assert_eq!(
+        env["srsMeta"]["schema"],
+        crate::store::schema::SCHEMA_VERSION.to_string(),
+        "{env:#}"
+    );
+    let logs_table = env["schema"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["type"] == "table" && o["name"] == "srs_review_logs")
+        .unwrap_or_else(|| panic!("{env:#}"));
+    assert!(logs_table["rows"].as_i64() >= Some(1), "{logs_table:#}");
+    assert!(
+        logs_table["sql"]
+            .as_str()
+            .unwrap()
+            .starts_with("CREATE TABLE"),
+        "{logs_table:#}"
+    );
+    let p = &report["profiles"][0];
+    assert_eq!(p["verdict"], "fail", "{p:#}");
+    assert!(
+        p["tableCounts"]["srs_review_logs"].as_i64() >= Some(1),
+        "{p:#}"
+    );
+    let st = &p["statsTrace"];
+    let item = st["ids"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{p:#}"))
+        .iter()
+        .find(|i| i["id"] == "L2")
+        .unwrap_or_else(|| panic!("{st:#}"));
+    let log = item["p3"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["log"] == "L2")
+        .unwrap_or_else(|| panic!("{item:#}"));
+    assert_eq!(log["card"], json!(card1), "{log:#}");
+    assert_eq!(log["profile"], "self", "{log:#}");
+    assert_eq!(log["durationMs"], 7000, "{log:#}");
+    assert_eq!(log["existingStat"]["card"], json!(card1), "{log:#}");
+    assert_eq!(log["rebuiltStat"]["card"], json!(card1), "{log:#}");
+    assert_eq!(item["gen4"]["stat"]["card"], json!(card1), "{item:#}");
+    // 冻结规则下的归属组：L2 所在的组、它在选取里是有效的、投影出了统计行。
+    let groups = st["frozenGroups"]["groups"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{st:#}"));
+    let fate = groups
+        .iter()
+        .flat_map(|g| g["logs"].as_array().unwrap())
+        .find(|f| f["id"] == "L2")
+        .unwrap_or_else(|| panic!("{st:#}"));
+    assert_eq!(fate["produced"], true, "{fate:#}");
+    assert_eq!(fate["status"], json!(["effective"]), "{fate:#}");
+    assert!(
+        groups.iter().any(|g| g["owner"] == json!(card1)
+            && g["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["card"] == json!(card1))),
+        "{st:#}"
+    );
 }
 
 /// 三台设备各包了一份（最小设备的不带 `sc`、中间的带配置 A、最大的带配置 B 且时长不同）：中间与最大两台的协议 3
@@ -3424,8 +3567,7 @@ fn lapis_cfg(salt: Option<&str>) -> String {
 /// 去重键旧有新空，cards 旧侧多一张，stats 的卡两侧不同，别名层一个卡 ID 验不上）。
 #[test]
 fn a_note_on_another_profiles_builtin_note_type_migrates() {
-    let canonical = lapis_cfg(crate::gen4_ids::rules::CANONICAL);
-    let caches = BTreeMap::from([(P.to_owned(), canonical.clone()), (Q.to_owned(), canonical)]);
+    let caches = lapis_cfg(crate::gen4_ids::rules::CANONICAL);
     for delete in [true, false] {
         let (dir, card) = library_with_a_note_on_another_profiles_builtin(
             &format!("x-foreign-nt-{delete}"),

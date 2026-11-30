@@ -4,6 +4,7 @@
 // - 拒绝 → 卡片转「已拒绝」，笔记仍可见；
 // - 同步页设备列表里 C 标「待确认」。
 // MD3 与 Apple 两套设计系统各跑一遍；数据库读写一律放 tester.runAsync。
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -107,8 +108,7 @@ Future<_Env> _open(WidgetTester tester) => _io(tester, () async {
   await _round(c, location);
   await _round(b, location);
   final String cId =
-      (await c.sync2Command(<String, Object?>{
-            'op': 'identity',
+      (await c.sync2Command(SrsKernelOp.identity, <String, Object?>{
             'now': c.now().$1,
           })).map['device']!
           as String;
@@ -151,9 +151,6 @@ Future<void> _pump(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
