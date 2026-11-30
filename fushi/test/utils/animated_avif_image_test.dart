@@ -18,6 +18,8 @@ import 'package:fushi/src/utils/animated_avif_image.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
+import '../helpers/pump_real_until.dart';
+
 const String _fixtures =
     '../packages/fushi_engine/test/media/image_kernels/fixtures/avif';
 final File _sequence = File('$_fixtures/sequence.avif');
@@ -35,8 +37,9 @@ ui.Image? _shown(WidgetTester tester) {
   return tester.widget<RawImage>(raw).image;
 }
 
-/// 让 isolate / 引擎回调跑起来：真时间等一小段、再 pump（不推进 fake 时钟）。
-Future<void> _drain(WidgetTester tester, {int rounds = 20}) async {
+/// 让 isolate / 引擎回调有机会跑一阵、再 pump（不推进 fake 时钟）。只用在「不该发生」的
+/// 断言前与卸载后的收尾：要等某个结果到来一律用 [pumpRealUntil] 等那个状态。
+Future<void> _settleReal(WidgetTester tester, {int rounds = 20}) async {
   for (int i = 0; i < rounds; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -46,12 +49,24 @@ Future<void> _drain(WidgetTester tester, {int rounds = 20}) async {
 }
 
 Future<ui.Image> _waitFirstFrame(WidgetTester tester) async {
-  for (int i = 0; i < 300 && _shown(tester) == null; i++) {
-    await _drain(tester, rounds: 1);
-  }
-  final ui.Image? image = _shown(tester);
-  expect(image, isNotNull, reason: 'first frame never arrived');
-  return image!;
+  await pumpRealUntil(
+    tester,
+    () => _shown(tester) != null,
+    what: 'first frame',
+  );
+  return _shown(tester)!;
+}
+
+/// 等预取的下一帧解好（组件的测试观察点），再推 fake 时钟。
+Future<void> _waitNextFrame(WidgetTester tester) {
+  final FushiAnimatedAvifImageProbe probe =
+      tester.state(find.byType(FushiAnimatedAvifImage))
+          as FushiAnimatedAvifImageProbe;
+  return pumpRealUntil(
+    tester,
+    () => probe.debugNextFrameReady,
+    what: 'prefetched next frame',
+  );
 }
 
 /// 中心像素 RGB 最接近哪一帧的颜色（下标）。
@@ -110,8 +125,8 @@ void main() {
     const List<int> durations = <int>[80, 160, 240, 40];
     for (int step = 0; step < 5; step++) {
       final int from = step % 4;
-      // 先让预取的下一帧在真时间里就绪，再推 fake 时钟：没到时长不许换帧。
-      await _drain(tester);
+      // 先等预取的下一帧就绪，再推 fake 时钟：没到时长不许换帧。
+      await _waitNextFrame(tester);
       await tester.pump(Duration(milliseconds: durations[from] - 10));
       expect(
         identical(_shown(tester), image),
@@ -126,7 +141,7 @@ void main() {
     }
 
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('reduced motion shows the first frame only', (
@@ -136,14 +151,14 @@ void main() {
       _host(FushiAnimatedAvifImage(file: _sequence), disableAnimations: true),
     );
     final ui.Image image = await _waitFirstFrame(tester);
-    await _drain(tester);
+    await _settleReal(tester);
     await tester.pump(const Duration(seconds: 2));
-    await _drain(tester);
+    await _settleReal(tester);
     await tester.pump(const Duration(seconds: 2));
     expect(identical(_shown(tester), image), isTrue);
     expect(await _colorIndex(tester, image), 0);
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('TickerMode off pauses; back on resumes', (
@@ -157,16 +172,16 @@ void main() {
     );
     await tester.pumpWidget(build(false));
     final ui.Image image = await _waitFirstFrame(tester);
-    await _drain(tester);
+    await _settleReal(tester);
     await tester.pump(const Duration(seconds: 1));
     expect(identical(_shown(tester), image), isTrue);
 
     await tester.pumpWidget(build(true));
-    await _drain(tester);
+    await _waitNextFrame(tester);
     await tester.pump(const Duration(milliseconds: 100));
     expect(await _colorIndex(tester, _shown(tester)!), 1);
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('decode width follows layout constraints × devicePixelRatio', (
@@ -185,14 +200,14 @@ void main() {
     expect((image.width, image.height), (20, 11));
     expect(tester.getSize(find.byType(RawImage)).width, 20);
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
     // dpr 3 → 60 宽。
     await tester.pumpWidget(build(3));
     image = await _waitFirstFrame(tester);
     expect(image.width, 60);
     expect(tester.getSize(find.byType(RawImage)).width, 20);
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('maxDecodeWidth caps the decoded width; layout is unchanged', (
@@ -206,7 +221,7 @@ void main() {
     expect(tester.getSize(find.byType(RawImage)), const Size(64, 36));
     expect(await _colorIndex(tester, image), 0);
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('still AVIF renders through the same widget', (
@@ -218,7 +233,7 @@ void main() {
     final ui.Image image = await _waitFirstFrame(tester);
     expect((image.width, image.height), (64, 40));
     await tester.pumpWidget(const SizedBox());
-    await _drain(tester, rounds: 5);
+    await _settleReal(tester, rounds: 5);
   });
 
   testWidgets('undecodable file goes to errorBuilder', (
@@ -240,9 +255,11 @@ void main() {
         ),
       ),
     );
-    for (int i = 0; i < 200 && reported == null; i++) {
-      await _drain(tester, rounds: 1);
-    }
+    await pumpRealUntil(
+      tester,
+      () => reported != null,
+      what: 'errorBuilder call',
+    );
     expect(reported, isA<FushiAnimatedAvifException>());
     expect(find.text('broken'), findsOneWidget);
   });

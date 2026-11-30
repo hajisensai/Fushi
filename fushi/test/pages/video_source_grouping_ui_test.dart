@@ -6,6 +6,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {
@@ -50,7 +51,12 @@ void main() {
     await tester.tap(find.text('Save'));
     // BUG-4349 起改分组方式即按新方式重扫该来源：重扫是真 IO（扫描根目录），只在
     // runAsync 里推进；扫完通知一次媒体库，保存收尾再通知一次。
-    await _pumpRealUntil(tester, () => libraryChanges >= 2);
+    // 扫描的文件系统 IO 只在 runAsync 里完成。
+    await pumpRealUntil(
+      tester,
+      () => libraryChanges >= 2,
+      what: 'rescan finished',
+    );
     await tester.pumpAndSettle();
     expect(
       (await db.getMediaSourceById(sourceId))!.videoGroupingMode,
@@ -70,14 +76,4 @@ void main() {
     );
     expect(libraryChanges, 2, reason: '取消不触发媒体库刷新');
   });
-}
-
-/// 交替推进真异步（扫描的文件系统 IO 只在 runAsync 里完成）与 fake 时钟（把 IO 回调
-/// 排进来的 microtask 跑掉），直到 [done]；有上限，到了仍未完成按失败报。
-Future<void> _pumpRealUntil(WidgetTester tester, bool Function() done) async {
-  for (int i = 0; i < 400 && !done(); i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump();
-  }
-  expect(done(), isTrue, reason: '重扫没有在上限内完成');
 }
