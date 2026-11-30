@@ -231,9 +231,7 @@ void main() {
     );
 
     test('全文只允许 _invalidateImageChapterPause 里那一处 cancel', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
-      );
+      final int helperIdx = src.indexOf('void _invalidateImageChapterPause({');
       expect(helperIdx, isNonNegative, reason: '成对作废的唯一入口必须存在');
       final int helperEnd = src.indexOf('\n  }', helperIdx);
       expect(helperEnd, greaterThan(helperIdx));
@@ -257,9 +255,7 @@ void main() {
     });
 
     test('作废顺序必须是「先递增 epoch，再 complete」', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
-      );
+      final int helperIdx = src.indexOf('void _invalidateImageChapterPause({');
       final int helperEnd = src.indexOf('\n  }', helperIdx);
       final String body = src.substring(helperIdx, helperEnd);
       final int epochBump = body.indexOf('_imageChapterPauseEpoch++;');
