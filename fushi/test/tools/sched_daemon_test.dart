@@ -518,6 +518,70 @@ void main() {
       expect(ev2.whereType<SchedRunLocal>(), isEmpty);
     });
 
+    test('a remote slot that keeps answering busy never holds a one-suite '
+        'job back from a free local slot (2026-11-30: such a job waited six '
+        'minutes for a node another run held)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', platform: DistPlatform.windows);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        place: schedPlace,
+        compat: false,
+        busyBackoff: const Duration(seconds: 2),
+        probeEvery: const Duration(milliseconds: 100),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      // r1 proves itself far faster than this machine.
+      final SchedJobHandle warm = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> wev = collect(warm);
+      await _until(() => r1.running.containsKey(0));
+      r1.finish(0, exitCode: 0);
+      await _until(() => wev.whereType<SchedJobDone>().isNotEmpty);
+      warm.cancel();
+      // From now on someone else's run holds r1's slot, for as long as the
+      // test lasts.
+      int busy = 0;
+      r1.readyFault = () {
+        busy++;
+        return const SchedRemoteFailure(
+          SchedRemoteFailureKind.busy,
+          'in use by dist_test run X',
+        );
+      };
+      final SchedJobHandle h = c.submit(
+        jobReq(
+          1,
+          unitList: <SchedUnit>[
+            const SchedUnit(
+              id: 0,
+              path: 'test/one_test.dart',
+              weightMs: 100000,
+            ),
+          ],
+        ),
+      );
+      final List<SchedJobEvent> ev = collect(h);
+      // The fast node goes first and answers busy once; from then on its
+      // slot has no expected end, so it is no reason to wait and the job
+      // runs here (it kept being held back for the "soon free" slot and
+      // sent there again after every backoff before).
+      await _until(
+        () => ev.whereType<SchedRunLocal>().isNotEmpty,
+        timeout: const Duration(seconds: 5),
+      );
+      expect(busy, 1);
+    });
+
+    test('the busy backoff doubles for each busy answer in a row, capped', () {
+      expect(
+        <int>[
+          for (int streak = 1; streak <= 6; streak++)
+            schedBusyBackoffFactor(streak),
+        ],
+        <int>[1, 2, 4, 8, 8, 8],
+      );
+    });
+
     test(
       'busy, unreachable and prepare failures change the node state',
       () async {
@@ -537,11 +601,9 @@ void main() {
         );
         final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
         final List<SchedJobEvent> ev = collect(h);
-        await _until(
-          () => d.debugWorld().running.any(
-            (SchedRunning r) => r.job == kSchedBusyJob,
-          ),
-        );
+        // Taken as a node fact, not as a task of ours with an end.
+        await _until(() => r1Node().busySlots.contains(0));
+        expect(d.debugWorld().running, isEmpty);
         await _until(() => r1.running.containsKey(0));
         r1.finish(0, exitCode: 0);
         await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
@@ -1279,6 +1341,10 @@ class _GreedyPolicy {
     for (final SchedRunning r in w.running) {
       (busy[r.node] ??= <int>{}).add(r.slot);
       booked[r.node] = (booked[r.node] ?? 0) + r.memMb;
+    }
+    // Slots someone else holds are taken like this scheduler's own.
+    for (final SchedNode n in w.nodes) {
+      (busy[n.name] ??= <int>{}).addAll(n.busySlots);
     }
     final List<SchedNode> nodes = <SchedNode>[
       ...w.nodes.where((SchedNode n) => remoteFirst != n.local),

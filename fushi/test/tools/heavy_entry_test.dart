@@ -245,14 +245,15 @@ void main() {
   );
 
   test('the scheduler going away while the run queues: it connects again, '
-      'asks once more and runs', () async {
+      'asks once more, still waits for the grant the gone scheduler gave '
+      '(its holder keeps running), and runs once that ends', () async {
     final SchedDaemon d1 = await startDaemon(slots: 1);
     final SchedClient holder = await SchedClient.connect(
       purpose: 'holder',
       environment: env,
     );
     clients.add(holder);
-    await holder.lease(
+    final SchedLease held = await holder.lease(
       SchedLeaseRequest(
         kind: HeavyKind.test,
         label: 'holder',
@@ -276,6 +277,8 @@ void main() {
         .transform(utf8.decoder)
         .forEach(err.write);
     unawaited(p.stdout.drain<void>());
+    bool exited = false;
+    unawaited(p.exitCode.then((_) => exited = true));
     // Queued behind the holder.
     await _until(
       () => d1.debugWorld().jobs.length >= 2,
@@ -288,11 +291,28 @@ void main() {
     } on SchedDaemonLocked {
       // The run's reconnect started one itself first: it serves.
     }
+    // The holder's work goes on without the daemon that granted it: the
+    // scheduler now serving sees its grant file held (generation 8) and
+    // the resubmitted run waits for that slot instead of being given it.
+    String status = '';
+    final Stopwatch sw = Stopwatch()..start();
+    while (!('$err'.contains('connecting again and resubmitting') &&
+        status.contains('foreign: slot 0 sched: holder ') &&
+        status.contains('queued #1:'))) {
+      if (sw.elapsed > const Duration(minutes: 2) || exited) {
+        fail('not seen waiting on the held grant:\n$err\n$status');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final ProcessResult s = await run(<String>['--status'], tmp.path);
+      status = '${s.stdout}${s.stderr}';
+    }
+    expect(exited, isFalse, reason: '$err\n$status');
+    // The holder's work ends: the slot frees and the run gets it.
+    await held.release(exitCode: 0);
     final int code = await p.exitCode.timeout(const Duration(minutes: 2));
     await errDone;
     expect(code, 0, reason: '$err');
-    expect('$err', contains('connecting again and resubmitting'));
-    expect('$err', matches(RegExp(r'-> exit 0, slot \d+')));
+    expect('$err', matches(RegExp(r'-> exit 0, slot 0')));
   }, timeout: const Timeout(Duration(minutes: 4)));
 }
 

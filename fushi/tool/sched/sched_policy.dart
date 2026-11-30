@@ -26,8 +26,12 @@
 //    Ties: local node last for remote-allowed test
 //    jobs (keep this machine free for work only it can do), else by name.
 //  - Hold back: a single-unit job does not start on a node when another
-//    eligible node that is busy now would, by the running tasks' estimates,
-//    free a slot and finish it earlier than this node would.
+//    eligible node that is busy now would, by the estimates of this
+//    scheduler's own running tasks, free a slot and finish it earlier than
+//    this node would. Only those estimates count: a slot held by someone
+//    else (foreignSlots / foreignLanes here, busySlots on a remote node) or
+//    on a node that is unhealthy / failed the job has no expected end and is
+//    never a reason to wait.
 //  - Batch size (test / itest): distChunkBudgetMs over the job's pending
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
@@ -256,8 +260,8 @@ String? _never(
 /// Where a pending unit stands: some node may take it now ([open]), none
 /// ever will ([never]), or none may now but one may later ([stalled]:
 /// every node that could is unhealthy, has failed to prepare the job, has
-/// not said its Flutter version yet, or is unavailable as the caller says,
-/// e.g. every slot busy with someone else's run). Slots taken by this
+/// not said its Flutter version yet, or has every slot busy with someone
+/// else's run, SchedNode.busySlots). Slots taken by this
 /// scheduler's own work do not count: a unit waiting for one is open.
 class SchedOutlet {
   const SchedOutlet.open() : never = null, noNode = false, stalled = null;
@@ -285,17 +289,16 @@ class SchedOutlet {
 /// The one judgment of whether [unit] of [job] still has a way out with
 /// [nodes]: the same feasibility [schedPlace] uses (health, the job's
 /// nodes, local / remote allowed, Flutter version, a failed prepare,
-/// platform, capabilities, the job's avoid list), slots free or not;
-/// [unavailable] names nodes that cannot take anything now, with why. The
+/// platform, capabilities, the job's avoid list, every slot busy with
+/// someone else's run), slots of this scheduler's own work free or not. The
 /// daemon asks it after every change and hands back a never-placeable unit
 /// at once and a stalled one after a bounded wait (sched_daemon.dart
 /// kSchedStalledFor), so no unit queues forever.
 SchedOutlet schedUnitOutlet(
   SchedJob job,
   SchedUnit unit,
-  List<SchedNode> nodes, {
-  Map<String, String> unavailable = const <String, String>{},
-}) {
+  List<SchedNode> nodes,
+) {
   final String? never = _never(job, unit, nodes, avoid: true);
   if (never != null) {
     return SchedOutlet.never(never, noNode: schedNoConfiguredNode(unit, nodes));
@@ -306,7 +309,7 @@ SchedOutlet schedUnitOutlet(
         _unitBar(job, unit, n, avoid: true) != null) {
       continue;
     }
-    final String? bar = _nodeBar(job, n, now: true) ?? unavailable[n.name];
+    final String? bar = _nodeBar(job, n, now: true);
     if (bar == null) return const SchedOutlet.open();
     why.add('${n.name}: $bar');
   }
@@ -367,6 +370,9 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   final String? key = job.prepareKey;
   if (now && key != null && node.cannotPrepare.contains(key)) {
     return 'cannot prepare $key';
+  }
+  if (now && node.slots > 0 && node.busySlots.length >= node.slots) {
+    return 'every slot busy with another run';
   }
   final bool lanes = job.light && node.local && node.lightSlots > 0;
   if (node.slots <= 0 && !lanes) return 'no slots';
@@ -474,10 +480,17 @@ _Slot? _slotFor(
       }
     }
   }
-  if (node.slots - node.foreignSlots - regular.length <= 0) return null;
+  final Set<int> busy = node.busySlots;
+  if (node.slots -
+          node.foreignSlots -
+          regular.length -
+          busy.where((int i) => !regular.contains(i)).length <=
+      0) {
+    return null;
+  }
   int? first;
   for (int i = 0; i < node.slots; i++) {
-    if (regular.contains(i)) continue;
+    if (regular.contains(i) || busy.contains(i)) continue;
     if (!node.local && commit != null && node.warm[i] == commit) {
       return (slot: i, light: false);
     }
@@ -675,8 +688,12 @@ class _Round {
     return byName != 0 ? byName < 0 : a.slot.slot < b.slot.slot;
   }
 
-  /// Hold back: [s] is a single unit, and a node busy now would free a slot
-  /// and finish it before [c] would.
+  /// Hold back: [s] is a single unit, and a node busy now with this
+  /// scheduler's own tasks would, by their estimates, free a slot and
+  /// finish it before [c] would. [runs] holds only those tasks (and this
+  /// round's placements); what others hold (SchedNode.foreignSlots,
+  /// SchedNode.busySlots) stays taken in [_slotFor] whatever ends, so it is
+  /// never waited for.
   bool holdBack(_JobState s, _Choice c) {
     if (s.pending.length != 1 || s.job.running > 0 || s.batches > 0) {
       return false;

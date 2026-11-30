@@ -53,6 +53,7 @@ class SchedNode {
     this.foreignBookedMb = 0,
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
+    this.busySlots = const <int>{},
   });
 
   final String name;
@@ -102,6 +103,16 @@ class SchedNode {
   /// Light lanes (kLightSlotBase + i) someone else holds (transition layer):
   /// taken for analyze like [foreignSlots] are for the rest.
   final Set<int> foreignLanes;
+
+  /// Remote slots that answered busy (someone else's run holds the slot's
+  /// lock) and are not asked again yet. Taken, and for a time nobody here
+  /// knows: unlike this scheduler's own running tasks they have no expected
+  /// end, so no decision may count on them freeing (hold-back, the earliest
+  /// finish, speculation, the ETA). 2026-11-30: they were fed to the policy
+  /// as running tasks ending when the backoff did, so a single-unit job kept
+  /// holding back from a free local slot for a "soon free" remote slot that
+  /// stayed busy, for six minutes.
+  final Set<int> busySlots;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest

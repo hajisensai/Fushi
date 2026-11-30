@@ -15,8 +15,10 @@
 // synchronous; remote work runs in futures that report back by changing
 // state and asking for another round.
 //
-// Failure handling (see [_remoteFailed]): a busy remote slot is treated as
-// taken for [kSchedBusyBackoff]; an unreachable node is unhealthy until a
+// Failure handling (see [_remoteFailed]): a busy remote slot is taken
+// (SchedNode.busySlots, never expected to free) for [kSchedBusyBackoff],
+// doubled for each busy answer in a row up to [kSchedBusyBackoffMaxFactor]
+// times; an unreachable node is unhealthy until a
 // probe succeeds; a prepare failure keeps jobs with the same prepare key off
 // that node for [kSchedCannotPrepareFor]; anything else keeps those units
 // off that node, and so does a second unreachable / prepare failure of a
@@ -94,8 +96,28 @@ const Duration kSchedExeProbeEvery = Duration(minutes: 30);
 /// With no session and no task for this long the daemon exits.
 const Duration kSchedIdleExit = Duration(minutes: 30);
 
-/// A remote slot that answered busy is treated as taken this long.
+/// A remote slot that answered busy is treated as taken this long; each
+/// further busy answer in a row doubles it, up to
+/// [kSchedBusyBackoffMaxFactor] times, until a batch gets the slot.
 const Duration kSchedBusyBackoff = Duration(seconds: 30);
+
+/// The most [kSchedBusyBackoff] grows to for a slot that keeps answering
+/// busy (someone else's long run): 2026-11-30 a slot held by another
+/// checkout's dist_test for over ten minutes was handed a batch every 30 s,
+/// each costing an ssh round trip and the batch's units a delay.
+const int kSchedBusyBackoffMaxFactor = 8;
+
+/// The multiple of [kSchedBusyBackoff] after [streak] (>= 1) busy answers
+/// in a row: 1, 2, 4, ... up to [kSchedBusyBackoffMaxFactor].
+int schedBusyBackoffFactor(int streak) {
+  int factor = 1;
+  for (int i = 1; i < streak && factor < kSchedBusyBackoffMaxFactor; i++) {
+    factor *= 2;
+  }
+  return factor < kSchedBusyBackoffMaxFactor
+      ? factor
+      : kSchedBusyBackoffMaxFactor;
+}
 
 /// A node that failed to prepare a prepare key is skipped for it this long.
 const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
@@ -115,10 +137,6 @@ const Duration kSchedForeignScanEvery = Duration(seconds: 2);
 
 /// daemon.log is cut to its newer half past this size.
 const int kSchedLogMaxBytes = kBoundedLogMaxBytes;
-
-/// The job id of the placeholder running entries that keep a busy remote
-/// slot ([kSchedBusyBackoff]) out of the policy's reach.
-const String kSchedBusyJob = '-busy-';
 
 /// Remote batch limits by kind (tests are sized per batch, see
 /// [SchedDaemon.remoteTimeout]).
@@ -327,6 +345,10 @@ class _RemoteNode {
       DateTime.now().microsecondsSinceEpoch - exesProbedUs >
           kSchedExeProbeEvery.inMicroseconds;
   final Map<int, int> busyUntilUs = <int, int>{};
+
+  /// Slot -> busy answers in a row (reset once a batch gets the slot):
+  /// the backoff's doubling ([kSchedBusyBackoffMaxFactor]).
+  final Map<int, int> busyStreak = <int, int>{};
   final Map<String, int> cannotPrepareUntilUs = <String, int>{};
 
   /// Last time a held slot ([SchedRemote.heldSlots]) ran or was first seen
@@ -1301,6 +1323,13 @@ class SchedDaemon {
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
           flutterVersion: n.flutterVersion,
           cannotPrepare: n.cannotPrepareUntilUs.keys.toSet(),
+          busySlots: <int>{
+            for (final int s in n.busyUntilUs.keys)
+              if (!_tasks.values.any(
+                (_Task t) => t.node == n.name && t.slot == s,
+              ))
+                s,
+          },
           warm: <int, String>{
             for (int i = 0; i < n.remote.slots; i++)
               if (n.remote.warmCommit(i) != null) i: n.remote.warmCommit(i)!,
@@ -1355,27 +1384,6 @@ class SchedDaemon {
           duplicateOf: t.duplicateOf,
         ),
     ];
-    for (final _RemoteNode n in _remotes.values) {
-      for (final MapEntry<int, int> b in n.busyUntilUs.entries) {
-        if (_tasks.values.any(
-          (_Task t) => t.node == n.name && t.slot == b.key,
-        )) {
-          continue;
-        }
-        running.add(
-          SchedRunning(
-            task: 'busy:${n.name}#${b.key}',
-            job: kSchedBusyJob,
-            node: n.name,
-            slot: b.key,
-            units: const <int>[],
-            memMb: 0,
-            startedUs: now,
-            estMs: (b.value - now) ~/ 1000,
-          ),
-        );
-      }
-    }
     return SchedWorld(
       nowUs: now,
       nodes: _nodes(now),
@@ -1395,35 +1403,27 @@ class SchedDaemon {
 
   /// Gives every pending unit without a way out a definite end. The one
   /// judgment is the policy's (sched_policy.dart schedUnitOutlet: the same
-  /// feasibility placement uses, with this round's nodes and avoid lists,
-  /// plus the remote nodes whose every slot is busy with someone else's
-  /// run), asked for every pending unit in every round, so a verdict never
-  /// goes stale: never placeable -> unplaceable now; stalled -> unplaceable
+  /// feasibility placement uses, with this round's nodes -- busy slots
+  /// included -- and avoid lists), asked for every pending unit in every
+  /// round, so a verdict never goes stale: never placeable -> unplaceable now; stalled -> unplaceable
   /// once stalled for [stalledFor] in total since it last ran. Failures
   /// only ever narrow the way out ([_remoteFailed]: avoid lists), so every
   /// unit ends: run, run here, or handed back.
   void _checkPlaceable(int now) {
     List<SchedNode>? nodes;
-    Map<String, String>? unavailable;
     for (final _Job j in _jobs.values.toList()) {
       if (j.ended || j.doneSent || j.pending.isEmpty) {
         j.stalledSeenUs.clear();
         continue;
       }
       nodes ??= _nodes(now);
-      unavailable ??= _foreignBusyNodes(now);
       final SchedJob view = _jobView(j);
       // why -> (units, noNode: no configured node could ever take them).
       final Map<String, (List<int>, bool)> gone = <String, (List<int>, bool)>{};
       final Set<int> pendingIds = <int>{};
       for (final SchedUnit u in j.pending) {
         pendingIds.add(u.id);
-        final SchedOutlet o = schedUnitOutlet(
-          view,
-          u,
-          nodes,
-          unavailable: unavailable,
-        );
+        final SchedOutlet o = schedUnitOutlet(view, u, nodes);
         final String? never = o.never;
         final String? stalled = o.stalled;
         if (never != null) {
@@ -1467,17 +1467,6 @@ class SchedDaemon {
       _maybeDone(j);
     }
   }
-
-  /// Remote nodes whose every slot answered busy (someone else's run holds
-  /// it, [kSchedBusyBackoff]) and none runs work of ours: no unit can go
-  /// there now, and it is not this scheduler's own queue.
-  Map<String, String> _foreignBusyNodes(int now) => <String, String>{
-    for (final _RemoteNode n in _remotes.values)
-      if (n.remote.slots > 0 &&
-          n.busyUntilUs.length >= n.remote.slots &&
-          !_tasks.values.any((_Task t) => t.node == n.name))
-        n.name: 'every slot busy with another run',
-  };
 
   void _start(SchedPlacement p, int now) {
     final _Job? j = _jobs[p.job];
@@ -1532,6 +1521,10 @@ class SchedDaemon {
       (_Task t) => t.node == p.node && t.slot == p.slot,
     )) {
       _log('policy placed $p on a slot that is running; skipped');
+      return;
+    }
+    if (remote != null && remote.busyUntilUs.containsKey(p.slot)) {
+      _log('policy placed $p on a slot someone else holds (busy); skipped');
       return;
     }
     if (dup == null) {
@@ -2011,6 +2004,7 @@ class SchedDaemon {
     });
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
+      n.busyStreak.remove(t.slot);
     } on SchedRemoteFailure catch (f) {
       _guard('remote failure', () => _remoteFailed(t, n, f.kind, f.message));
       return;
@@ -2121,7 +2115,10 @@ class SchedDaemon {
     final int now = _nowUs;
     switch (kind) {
       case SchedRemoteFailureKind.busy:
-        n.busyUntilUs[t.slot] = now + busyBackoff.inMicroseconds;
+        final int streak = n.busyStreak[t.slot] =
+            (n.busyStreak[t.slot] ?? 0) + 1;
+        n.busyUntilUs[t.slot] =
+            now + busyBackoff.inMicroseconds * schedBusyBackoffFactor(streak);
       case SchedRemoteFailureKind.unreachable:
         n.healthy = false;
         n.unhealthyWhy = 'unreachable: $message';

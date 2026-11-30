@@ -78,7 +78,13 @@ const int kSchedProtocol = 1;
 /// leaves its running grants visible to the next one as held, which counts
 /// them against slots and budget until their holders let go; grant files
 /// are scanned with the transition layer off too.
-const int kSchedGeneration = 8;
+///
+/// 9: a remote slot that answered busy is a node fact
+/// (SchedNode.busySlots, taken with no expected end), no longer a running
+/// task ending when the backoff does: hold-back, the earliest finish,
+/// speculation and the ETA wait only for this scheduler's own tasks; the
+/// busy backoff doubles for each busy answer in a row (up to 8x).
+const int kSchedGeneration = 9;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

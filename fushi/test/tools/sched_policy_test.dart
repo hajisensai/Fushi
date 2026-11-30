@@ -46,6 +46,7 @@ SchedNode _remote(
   Set<String> capabilities = const <String>{},
   Set<String> cannotPrepare = const <String>{},
   Map<int, String> warm = const <int, String>{},
+  Set<int> busySlots = const <int>{},
 }) => SchedNode(
   name: name,
   platform: platform,
@@ -57,6 +58,7 @@ SchedNode _remote(
   flutterVersion: flutterVersion,
   cannotPrepare: cannotPrepare,
   warm: warm,
+  busySlots: busySlots,
 );
 
 SchedUnit _u(
@@ -748,6 +750,136 @@ void main() {
         extras: extras,
       );
       expect(ps.single.node, 'slow');
+    });
+
+    group('only this scheduler\'s own task estimates are waited for '
+        '(2026-11-30: a one-suite job held back six minutes for a node '
+        'another run kept busy)', () {
+      // One Windows-only suite: this machine (free, slow) or wight-win
+      // (fast, warm).
+      SchedJob one({String? prepareKey}) => _job(
+        'J',
+        pending: <SchedUnit>[
+          _u(1, 60000, platforms: <DistPlatform>{DistPlatform.windows}),
+        ],
+        remoteAllowed: true,
+        prepareKey: prepareKey,
+      );
+      SchedNode win({
+        int slots = 1,
+        Set<int> busySlots = const <int>{},
+        bool healthy = true,
+        Set<String> cannotPrepare = const <String>{},
+      }) => _remote(
+        'wight-win',
+        platform: DistPlatform.windows,
+        slots: slots,
+        speed: 0.25,
+        warm: <int, String>{for (int i = 0; i < slots; i++) i: 'c'},
+        busySlots: busySlots,
+        healthy: healthy,
+        cannotPrepare: cannotPrepare,
+      );
+
+      test('a run of ours about to end there is worth waiting for', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[_local(slots: 1), win()],
+            <SchedJob>[one()],
+            running: <SchedRunning>[
+              _run('x', 'X', 'wight-win', 0, estMs: 10000),
+            ],
+          ),
+          extras: extras,
+        );
+        expect(ps, isEmpty);
+      });
+
+      test('a slot someone else holds (busy) is not: it runs here now', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+          ),
+          extras: extras,
+        );
+        expect(ps.single.node, kSchedLocalNode);
+      });
+
+      test('nor is a node that is unhealthy or failed to prepare the job, '
+          'whatever of ours runs there', () {
+        for (final SchedNode n in <SchedNode>[
+          win(healthy: false),
+          win(cannotPrepare: <String>{'pk'}),
+        ]) {
+          final List<SchedPlacement> ps = schedPlace(
+            _world(
+              <SchedNode>[_local(slots: 1), n],
+              <SchedJob>[one(prepareKey: 'pk')],
+              running: <SchedRunning>[
+                _run('x', 'X', 'wight-win', 0, estMs: 10000),
+              ],
+            ),
+            extras: extras,
+          );
+          expect(ps.single.node, kSchedLocalNode, reason: n.unhealthyWhy);
+        }
+      });
+
+      test('a busy slot is never taken; a run of ours on another slot of the '
+          'node is still waited for', () {
+        final List<SchedPlacement> free = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(slots: 2, busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+          ),
+          extras: extras,
+        );
+        expect(free.single.node, 'wight-win');
+        expect(free.single.slot, 1);
+        final List<SchedPlacement> held = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(slots: 2, busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+            running: <SchedRunning>[
+              _run('x', 'X', 'wight-win', 1, estMs: 10000),
+            ],
+          ),
+          extras: extras,
+        );
+        expect(held, isEmpty);
+      });
+
+      test('the ETA does not count on a busy slot freeing', () {
+        final SchedJob j = _job(
+          'J',
+          pending: one().pending,
+          localAllowed: false,
+          remoteAllowed: true,
+        );
+        expect(
+          schedEta(
+            _world(
+              <SchedNode>[
+                win(busySlots: <int>{0}),
+              ],
+              <SchedJob>[j],
+            ),
+            'J',
+            extras: extras,
+          ),
+          isNull,
+        );
+      });
     });
 
     test('jobs with more than one unit do not hold back', () {
@@ -1457,17 +1589,12 @@ void main() {
         'or unavailable; open again when one is not', () {
       final SchedJob j = _job('J', remoteAllowed: true, prepareKey: 'k');
       expect(
-        schedUnitOutlet(
-          j,
-          linuxOnly,
-          <SchedNode>[
-            _local(),
-            _remote('a', healthy: false),
-            _remote('b', cannotPrepare: <String>{'k'}),
-            _remote('c'),
-          ],
-          unavailable: const <String, String>{'c': 'every slot busy'},
-        ).stalled,
+        schedUnitOutlet(j, linuxOnly, <SchedNode>[
+          _local(),
+          _remote('a', healthy: false),
+          _remote('b', cannotPrepare: <String>{'k'}),
+          _remote('c', busySlots: <int>{0, 1}),
+        ]).stalled,
         allOf(
           contains('a: unhealthy'),
           contains('b: cannot prepare k'),
