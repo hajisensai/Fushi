@@ -51,15 +51,20 @@ so="$build_dir/libfushi_torrent_ffi.so"
 
 out_dir="$SCRIPT_DIR/prebuilt/linux-x64"
 mkdir -p "$out_dir"
-cp -f "$so" "$out_dir/libfushi_torrent_ffi.so"
-strip --strip-unneeded "$out_dir/libfushi_torrent_ffi.so"
+out="$out_dir/libfushi_torrent_ffi.so"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$so" "$tmp"
+strip --strip-unneeded "$tmp"
 
 # 自检：静态链的意义就是「不依赖目标机的 libtorrent/ssl 运行库」；ldd 里冒出它们
 # 任何一个 = triplet 没生效（退回动态），当场红，别等用户机器上 dlopen 失败。
-if grep -Eq 'torrent-rasterbar|libssl|libcrypto|libboost' < <(ldd "$out_dir/libfushi_torrent_ffi.so"); then
+if grep -Eq 'torrent-rasterbar|libssl|libcrypto|libboost' < <(ldd "$tmp"); then
   echo "libfushi_torrent_ffi.so 仍动态依赖 libtorrent/ssl/boost（静态链未生效）：" >&2
-  ldd "$out_dir/libfushi_torrent_ffi.so" >&2
+  ldd "$tmp" >&2
   exit 1
 fi
-ls -lh "$out_dir/libfushi_torrent_ffi.so"
-ldd "$out_dir/libfushi_torrent_ffi.so"
+mv -f "$tmp" "$out"
+ls -lh "$out"
+ldd "$out"
