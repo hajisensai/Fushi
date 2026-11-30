@@ -465,6 +465,31 @@ class VideoEpisodeSlot {
             ),
           ]);
         },
+    // async 成员返回的是 await 之后某一刻的值（类型是 Future，不带一程）：不要求带
+    // 标记；带了反而报「去掉标记」。
+    'markerClosure_asyncMember_notDerived': (_SessionTest t) async {
+      const String src = '''
+final class CurrentSessionDerived { const CurrentSessionDerived._(); }
+const CurrentSessionDerived currentSessionDerived = CurrentSessionDerived._();
+class VideoEpisodeState { String? path; }
+class VideoEpisodeSession { final VideoEpisodeState state = VideoEpisodeState(); }
+class VideoEpisodeSlot {
+  VideoEpisodeSession? _current;
+  @currentSessionDerived
+  VideoEpisodeSession get current => _current ?? VideoEpisodeSession();
+  Future<VideoEpisodeSession> later() async => current;
+  @currentSessionDerived
+  Future<VideoEpisodeSession> marked() async => current;
+}
+''';
+      final String path = t.writePackageFile(_sessionLib, src);
+      final int marked = src.indexOf(
+        '@currentSessionDerived\n  Future<VideoEpisodeSession> marked',
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(marked, src.indexOf('current;\n}', marked) + 8 - marked),
+      ]);
+    },
     'markerClosure_mockSessionLibrary_clean': (_SessionTest t) async {
       await t.assertNoDiagnosticsInFile(
         t.writePackageFile(_sessionLib, _sessionSrc),
@@ -975,10 +1000,12 @@ class VideoPlayerController {
         t.lintAt(src, '_resolving = true'),
       ]);
     },
-    // 核实通过的写法：false、自己的出声开关形参（`_openPlays = play`）、开关为真的分支
-    // 里（`if (play) { …; _playing = true; }`）、确定出声之后（`await p.play();
-    // _playing = true;`）、播放器报的状态（后端事件流经私有处理函数 + switch pattern、
-    // media_kit `stream.playing` 经闭包）；被标 getter 由它们经 `||` / `&&` 组成。
+    // 核实通过的写法：false、自己的出声开关形参（打开在途的意图 `_openIntent = play`，
+    // 落定时在 finally 里回落）、`@startsPlayback` 方法体里改写意图、开关为真的分支里
+    // （`if (play) { _playing = true; }`）、确定出声之后（`await p.play(); _playing =
+    // true;`）、播放器报的状态（后端事件流经私有处理函数 + switch pattern、media_kit
+    // `stream.playing` 经闭包）；暂停时两个被标字段在同一个块里一起回落；被标 getter 由
+    // 它们经 `||` 组成；带开关的 `_open` 只在开关 / 落定时的意图为真时出声。
     'intent_verifiedWrites_clean': (_PlayTest t) async {
       const String src = '''
 import 'package:media_kit/media_kit.dart';
@@ -1006,30 +1033,49 @@ class VideoPlayerController {
   @playIntentState
   bool _playing = false;
   @playIntentState
-  bool _openPlays = false;
+  bool _openIntent = false;
   @playIntentState
   bool _mirrored = false;
   bool _resolving = false;
-  bool _paused = false;
+  int _gen = 0;
   @playIntentState
-  bool get _intent => _playing || (_resolving && _openPlays && !_paused);
+  bool get _intent => _playing || _openIntent;
+  void _drop() {
+    _playing = false;
+    _openIntent = false;
+  }
   @startsPlayback
   Future<void> play() async {
+    if (_resolving) {
+      _openIntent = true;
+      return;
+    }
     await p.play();
     _playing = true;
   }
   Future<void> pause() async {
-    _playing = false;
-    _paused = true;
+    _drop();
   }
   Future<void> _open({@playbackGate required bool play}) async {
-    _openPlays = play;
+    final int gen = ++_gen;
+    _openIntent = play;
     _resolving = true;
+    bool sound = false;
+    try {
+      await p.open(1, play: play);
+    } finally {
+      if (gen == _gen) {
+        sound = _openIntent;
+        _resolving = false;
+        _openIntent = false;
+      }
+    }
     if (play) {
+      _playing = true;
+    } else if (sound) {
       await p.play();
       _playing = true;
     }
-    _resolving = false;
   }
   void _onEvent(BackendEvent e) {
     switch (e) {
@@ -1042,6 +1088,143 @@ class VideoPlayerController {
 }
 ''';
       await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+    },
+    // 复审 wave1h 变异：开关快照 `_openPlays = play` 标成播放意图、之后从不清零，原位
+    // 重开拿它当开关——用户暂停后换音质照样出声。快照必须在落定（finally）时回落。
+    'intent_gateSnapshot_notResetOnSettle_reported': (_PlayTest t) async {
+      const String src = '''
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  VideoPlayerController(this.p);
+  final Player p;
+  @playIntentState
+  bool _playing = false;
+  @playIntentState
+  bool _openPlays = false;
+  Future<void> pause() async {
+    _playing = false;
+    _openPlays = false;
+  }
+  Future<void> _open({@playbackGate required bool play}) async {
+    _openPlays = play;
+    await p.open(1, play: play);
+    if (play) _playing = true;
+  }
+  Future<void> seek() => _open(play: false);
+  Future<void> requality() => _open(play: _openPlays);
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_openPlays = play'),
+      ]);
+    },
+    // 出声之后写真、却从没有一处写回 false：播完 / 暂停后它仍读作「在播」。
+    'intent_neverFalls_reported': (_PlayTest t) async {
+      const String src = '''
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  VideoPlayerController(this.p);
+  final Player p;
+  @playIntentState
+  bool _on = false;
+  @startsPlayback
+  Future<void> play() async {
+    await p.play();
+    _on = true;
+  }
+  Future<void> _open({@playbackGate required bool play}) =>
+      p.open(1, play: play);
+  Future<void> reopen() => _open(play: _on);
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_on = true'),
+      ]);
+    },
+    // 播放态转移点（暂停）只让 `_playing` 回落、漏了在途打开的意图：同一个对象上的
+    // 被标字段要在同一个块里一起回落。
+    'intent_transitionMissesOtherMarked_reported': (_PlayTest t) async {
+      const String src = '''
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  VideoPlayerController(this.p);
+  final Player p;
+  @playIntentState
+  bool _playing = false;
+  @playIntentState
+  bool _openIntent = false;
+  @startsPlayback
+  Future<void> play() async {
+    _openIntent = true;
+  }
+  Future<void> pause() async {
+    _playing = false;
+  }
+  Future<void> _open({@playbackGate required bool play}) async {
+    _openIntent = play;
+    try {
+      await p.open(1, play: play);
+    } finally {
+      _openIntent = false;
+    }
+    if (play) _playing = true;
+  }
+  Future<void> reopen() => _open(play: _playing || _openIntent);
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(src.indexOf('_playing = false;\n  }'), 16),
+      ]);
+    },
+    // 出声开关的契约：带开关的函数调用时只在开关（或本对象播放意图）为真时出声。把
+    // 开关传下去、包在开关 / 意图为真的分支里的过；开关旁边另起一次无条件出声、按别的
+    // 状态出声的报。挂上的回调（定时器 / 事件监听）由别人稍后触发，与接口分派同口径不看。
+    'gateContract_ungatedStart_reported': (_PlayTest t) async {
+      const String src = '''
+import 'dart:async';
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  VideoPlayerController(this.p);
+  final Player p;
+  @playIntentState
+  bool _playing = false;
+  bool _other = false;
+  Future<void> _passes({@playbackGate required bool play}) =>
+      p.open(1, play: play);
+  Future<void> _byGate({@playbackGate required bool play}) async {
+    if (play) await p.play();
+  }
+  Future<void> _byIntent({@playbackGate required bool play}) async {
+    if (_playing && _other) await p.play();
+  }
+  Future<void> _leaks({@playbackGate required bool play}) async {
+    await p.open(1, play: play);
+    await p.play(); // leak-unconditional
+  }
+  Future<void> _byOther({@playbackGate required bool play}) async {
+    if (_other) await p.play(); // leak-other
+  }
+  Future<void> _wire({@playbackGate required bool play}) async {
+    Timer(Duration.zero, () => p.play());
+  }
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(src.indexOf('p.play(); // leak-unconditional') + 2, 4),
+        t.lint(src.indexOf('p.play(); // leak-other') + 2, 4),
+      ]);
     },
     // 核实不通过：闭包里稍后写 true（不在确定出声之后）、公开 setter 的形参、别的
     // （不会出声的）对象上的状态、被标 getter 里混进没标的状态。

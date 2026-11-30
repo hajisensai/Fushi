@@ -52,9 +52,6 @@ final class LibraryValueFlow {
   /// `return`，不进嵌套函数）。
   final Map<Element, List<Expression>> returns = <Element, List<Expression>>{};
 
-  /// [returns] 里函数体是异步的那些。
-  final Set<Element> asyncBodies = <Element>{};
-
   /// 局部变量 [variable] 得到过的每个值（含 pattern 绑定）。
   List<FlowOrigin> localValues(Element variable) =>
       _locals[variable.baseElement] ?? const <FlowOrigin>[];
@@ -399,7 +396,6 @@ class _Collect extends RecursiveAstVisitor<void> {
     if (element == null) return;
     final List<Expression> out = flow.returns[element.baseElement] ??=
         <Expression>[];
-    if (body.isAsynchronous) flow.asyncBodies.add(element.baseElement);
     if (body is ExpressionFunctionBody) {
       out.add(body.expression);
     } else if (body is BlockFunctionBody) {

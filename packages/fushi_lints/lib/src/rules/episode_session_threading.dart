@@ -175,7 +175,6 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
       for (final MapEntry<Element, List<Expression>> e
           in flow.returns.entries) {
         if (derived.contains(e.key) ||
-            flow.asyncBodies.contains(e.key) ||
             !members.declarations.keys.any(
               (ExecutableElement d) => identical(d.baseElement, e.key),
             )) {
@@ -200,6 +199,8 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
       final String name = element.name ?? '';
       if (name.startsWith('_')) continue;
       final bool marked = isCurrentDerived(element);
+      // async 成员的返回类型是 Future，不带一程（[carriesSession]）：它返回的是 await
+      // 之后某一刻的值，不是「调用那一刻的当前一程」，带标记反而报「去掉标记」。
       final bool derives =
           derived.contains(key) && carriesSession(element.returnType);
       if (derives == marked) continue;

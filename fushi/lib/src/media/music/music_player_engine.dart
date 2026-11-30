@@ -360,24 +360,26 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 原位重开时本来就停着）与打开期间被按了暂停的打开同样在取流，意图看 [_playIntent]。
   bool _resolving = false;
 
-  /// 在途那次打开是不是要出声（[_openCurrent] 的 `play`）。
+  /// 在途那次打开落定后要不要出声——打开期间唯一的出声意图：[_openCurrent] 开头写成它
+  /// 的 `play`，打开期间按 [play] / [pause] 就地改写（最新一次按键说了算），打开落定
+  /// （`finally`）、失败、停止时回落。落定后按它决定出声或停在暂停，不另记「落定后暂停」
+  /// 「等落定再播」。
   @playIntentState
-  bool _openPlays = false;
-
-  /// 在途那次打开落定的时刻（[_resolving] 回落时完成）。
-  Future<void> _openSettled = Future<void>.value();
+  bool _openIntent = false;
 
   /// 当前曲目打开失败：后端里没有它（或停在失败处），[play] / [seek] 必须重开而不是续播。
   bool _needsReopen = false;
 
-  /// 打开期间用户按了暂停：打开完成后停在暂停（不按打开时的「播放」自动开播）。
-  bool _pauseAfterOpen = false;
-
-  /// 当前的播放意图：在播，或在途的打开会出声（要播、且打开期间没被按暂停）。原位
-  /// 重开 / 失败后要不要接着播都按它，不把「正在取流」当成「要播」。
+  /// 当前的播放意图：在播，或在途的打开落定后要出声。原位重开 / 失败后要不要接着播
+  /// 都按它，不把「正在取流」当成「要播」。
   @playIntentState
-  bool get _playIntent =>
-      _playing || (_resolving && _openPlays && !_pauseAfterOpen);
+  bool get _playIntent => _playing || _openIntent;
+
+  /// 播放意图回落（暂停 / 停止 / 播完 / 失败）：在播与在途打开的出声意图一起清掉。
+  void _dropPlayIntent() {
+    _playing = false;
+    _openIntent = false;
+  }
 
   /// 连续拿不到流而自动跳过的曲目数（成功出声即清零）。
   int _consecutiveUnavailable = 0;
@@ -780,14 +782,13 @@ class MusicPlayerEngine extends ChangeNotifier {
     _lastError = null;
     _ended = false;
     _needsReopen = false;
-    _pauseAfterOpen = false;
-    _openPlays = play;
+    _openIntent = play;
     _resolving = true;
-    final Completer<void> settled = Completer<void>();
-    _openSettled = settled.future;
     _pendingExternalNowPlaying = null;
     notifyListeners();
     if (play) onWillPlay?.call();
+    // 落定那一刻的出声意图（[_openIntent] 在 `finally` 里回落前读出）。
+    bool soundOnSettle = false;
     try {
       final Future<Duration> Function(MusicPlayItem, EpisodeStartIntent)?
       resolver = resolveStartPosition;
@@ -825,8 +826,12 @@ class MusicPlayerEngine extends ChangeNotifier {
       _onTrackFailed(e.failure, autoSkip: wanted);
       return;
     } finally {
-      if (gen == _openGen) _resolving = false;
-      settled.complete();
+      // 被更晚的打开顶掉时意图已归那一次，这里不动。
+      if (gen == _openGen) {
+        soundOnSettle = _openIntent;
+        _resolving = false;
+        _openIntent = false;
+      }
     }
     // 打开期间用户又切了别的：那一次说了算，这次的结果作废（不记播放事件）。
     if (gen != _openGen) return;
@@ -844,12 +849,20 @@ class MusicPlayerEngine extends ChangeNotifier {
       } else if (announce) {
         _announceStarted(item);
       }
-      if (_pauseAfterOpen) {
+      if (soundOnSettle) {
+        _playing = true;
+      } else {
+        // 打开期间用户按了暂停：后端按打开时的「播放」起播了，停回暂停。
         await backend.pause();
         if (gen != _openGen) return;
-      } else {
-        _playing = true;
       }
+    } else if (soundOnSettle) {
+      // 不出声的打开（seek 重开 / 停着时原位重开）期间用户按了播放：落定后出声，与
+      // [play] 续播同一条路径。
+      onWillPlay?.call();
+      await backend.play();
+      if (gen != _openGen) return;
+      _playing = true;
     }
     if (external && pendingNowPlaying != null) {
       _onExternalNowPlaying(pendingNowPlaying, announce: play);
@@ -862,11 +875,15 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 当前曲目打开 / 播放失败。拿不到流（[MusicPlaybackFailure.trackUnavailable]）且是要播的：
   /// 自动跳下一首，连续 [kMusicMaxConsecutiveUnavailable] 首（或已到队尾）才停并提示。
-  /// 停下后当前曲目标记为需重开，再按播放从头打开它。
-  void _onTrackFailed(MusicBackendFailed failure, {required bool autoSkip}) {
+  /// 停下后当前曲目标记为需重开，再按播放从头打开它。[autoSkip] 是出声开关：调用方传
+  /// 失败那一刻的播放意图（[_playIntent]），为假时不替用户跳到下一首播起来。
+  void _onTrackFailed(
+    MusicBackendFailed failure, {
+    @playbackGate required bool autoSkip,
+  }) {
     final MusicPlayItem? failed = current;
     _lastError = failure.message;
-    _playing = false;
+    _dropPlayIntent();
     _needsReopen = true;
     final bool skippable =
         autoSkip &&
@@ -903,14 +920,11 @@ class MusicPlayerEngine extends ChangeNotifier {
     final MusicOutputBackend? backend = _backend;
     if (backend == null || current == null) return;
     if (_resolving) {
-      if (_openPlays) {
-        // 在途的打开本来就会播（或按失败处理）：只撤销打开期间按的暂停。
-        _pauseAfterOpen = false;
-        return;
-      }
-      // 在途的是不出声的打开（seek 重开）：等它落定，再按落定后的状态出声。
-      await _openSettled;
-      return play();
+      // 打开在途、后端里还没有可播的：只改写落定后的出声意图，由 [_openCurrent] 落定时
+      // 按它出声（之后再按暂停照样改回来）。
+      _openIntent = true;
+      notifyListeners();
+      return;
     }
     if (_ended || _needsReopen) {
       // 队列播完后后端已卸载文件、交还设备；或这一首打开 / 播放失败、后端里没有它：
@@ -931,14 +945,13 @@ class MusicPlayerEngine extends ChangeNotifier {
     final MusicOutputBackend? backend = _backend;
     if (backend == null) return;
     if (_resolving) {
-      // 取流还没回来、后端里没有可暂停的：记下，打开完成后停在暂停。
-      _pauseAfterOpen = true;
-      _playing = false;
+      // 取流还没回来、后端里没有可暂停的：意图回落，打开落定后停在暂停。
+      _dropPlayIntent();
       notifyListeners();
       return;
     }
     await backend.pause();
-    _playing = false;
+    _dropPlayIntent();
     notifyListeners();
   }
 
@@ -1308,7 +1321,7 @@ class MusicPlayerEngine extends ChangeNotifier {
     _clearExternalRoot();
     _pendingExternalNowPlaying = null;
     _source = null;
-    _playing = false;
+    _dropPlayIntent();
     _zeroPosition();
     _duration = null;
     _stopAfterCurrent = false;
@@ -1387,7 +1400,7 @@ class MusicPlayerEngine extends ChangeNotifier {
         _onExternalNowPlaying(item);
       case MusicBackendCompleted():
         // 后端播完即卸载文件、交还设备（独占不再占着）；再按播放由 [play] 重开。
-        _playing = false;
+        _dropPlayIntent();
         _ended = true;
         if (_stopAfterCurrent) {
           // 睡眠定时到点：指到下一首开头，用户再按播放从下一首接着听。

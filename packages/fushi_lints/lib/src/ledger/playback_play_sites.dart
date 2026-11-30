@@ -104,9 +104,16 @@ abstract final class PlaybackPlaySites {
 
   /// 播放意图没核实住：带 `@playIntentState` 的状态被写进了可能在没出声时为真的值
   /// （不是 false / 自己的播放意图 / 所在调用的出声开关 / 播放器报的状态，又不在确定
-  /// 出声之后），或被标的 getter 由这类值组成——出声开关的豁免建在它上面，信错了就是
-  /// 没人数的出声调用。不吃豁免。
+  /// 出声之后、也不在 `@startsPlayback` 方法体里），或被标的 getter 由这类值组成；或
+  /// 变真之后不回落（从不写回 false、开关快照没在 finally 里清掉、播放态转移点上没和
+  /// 同对象别的被标字段一起回落）——出声开关的豁免建在它上面，信错了就是没人数的出声
+  /// 调用。不吃豁免。
   static const String intentState = 'intentState';
+
+  /// 出声开关没核实住：带 `@playbackGate` 形参的函数里有出声调用既没把开关原样传下去、
+  /// 也没包在开关（或本对象播放意图）为真的分支里——开关关着的调用不计数，开关不灵
+  /// 就是没人数的出声。不吃豁免。
+  static const String gateContract = 'gateContract';
 
   static const Set<String> _all = <String>{
     videoPlay,
@@ -173,6 +180,7 @@ abstract final class PlaybackPlaySites {
     companionNowPlayingToggle,
     unmarkedStarter,
     intentState,
+    gateContract,
   };
 
   static const String _videoImpl =

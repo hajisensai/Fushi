@@ -15,6 +15,7 @@ class _Backend implements MusicOutputBackend {
   Completer<void>? hold;
   MusicTrackOpenException? failNext;
   int plays = 0;
+  int pauses = 0;
 
   final StreamController<MusicBackendEvent> controller =
       StreamController<MusicBackendEvent>.broadcast(sync: true);
@@ -61,7 +62,7 @@ class _Backend implements MusicOutputBackend {
   Future<void> play() async => plays++;
 
   @override
-  Future<void> pause() async {}
+  Future<void> pause() async => pauses++;
 
   @override
   Future<void> seek(Duration position) async {}
@@ -182,15 +183,60 @@ void main() {
     await engine.playQueue(<MusicPlayItem>[_plugin('a')]);
     backend.controller.add(const MusicBackendCompleted());
     final Completer<void> hold = backend.hold = Completer<void>();
-    unawaited(engine.seek(const Duration(seconds: 5)));
+    final Future<void> seeked = engine.seek(const Duration(seconds: 5));
     await Future<void>.delayed(Duration.zero);
     expect(engine.resolving, isTrue);
-    final Future<void> played = engine.play();
+    await engine.play();
     hold.complete();
-    await played;
+    await seeked;
 
     expect(backend.plays, 1);
     expect(engine.isPlaying, isTrue);
+  });
+
+  // 打开在途时的出声意图只有一份，最新一次按键说了算：先播放后暂停不能在落定后出声。
+  test('不出声的重开取流中先按播放再按暂停：落定后不出声', () async {
+    await engine.playQueue(<MusicPlayItem>[_plugin('a')]);
+    backend.controller.add(const MusicBackendCompleted());
+    final Completer<void> hold = backend.hold = Completer<void>();
+    final Future<void> seeked = engine.seek(const Duration(seconds: 5));
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.resolving, isTrue);
+    await engine.play();
+    await engine.pause();
+    hold.complete();
+    await seeked;
+    await Future<void>.delayed(Duration.zero);
+
+    expect(backend.plays, 0);
+    expect(engine.isPlaying, isFalse);
+  });
+
+  test('出声的打开取流中先按暂停再按播放：落定后照常出声、不停回暂停', () async {
+    final Completer<void> hold = backend.hold = Completer<void>();
+    final Future<void> queued = engine.playQueue(<MusicPlayItem>[_plugin('a')]);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.resolving, isTrue);
+    await engine.pause();
+    await engine.play();
+    hold.complete();
+    await queued;
+
+    expect(backend.opens.single.play, isTrue);
+    expect(backend.pauses, 0);
+    expect(engine.isPlaying, isTrue);
+  });
+
+  test('出声的打开取流中按了暂停：落定后停回暂停', () async {
+    final Completer<void> hold = backend.hold = Completer<void>();
+    final Future<void> queued = engine.playQueue(<MusicPlayItem>[_plugin('a')]);
+    await Future<void>.delayed(Duration.zero);
+    await engine.pause();
+    hold.complete();
+    await queued;
+
+    expect(backend.pauses, 1);
+    expect(engine.isPlaying, isFalse);
   });
 
   test('取流中按了暂停、随后拿不到流：不替用户跳到下一首播起来', () async {
