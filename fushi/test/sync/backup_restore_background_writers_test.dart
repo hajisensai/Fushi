@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_loudness_scanner.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
-import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -88,8 +87,7 @@ void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('bug5387_'));
   tearDown(() {
-    debugResetSourceScanTempSession();
-    debugSourceScanTempRoot = null;
+    debugScratchRootOverride = null;
     try {
       tmp.deleteSync(recursive: true);
     } on FileSystemException {

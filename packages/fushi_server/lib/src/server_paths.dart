@@ -8,6 +8,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
@@ -233,6 +234,7 @@ class ServerPaths extends EnginePaths {
     StorageRootId.documents => documents,
     StorageRootId.support => support,
     StorageRootId.temp => temp,
+    StorageRootId.scratch => scratchRootDirectory(),
     StorageRootId.hostData => Directory(dataDir),
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||

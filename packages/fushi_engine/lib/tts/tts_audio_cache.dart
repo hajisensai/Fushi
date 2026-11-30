@@ -16,6 +16,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 
@@ -35,7 +37,9 @@ class TtsCachedAudio {
   final List<TtsBoundary> boundaries;
 }
 
-class TtsAudioCache {
+/// 朗读合成音频缓存。[hasPins] 变化（第一句被钉住 / 最后一句被放开）时通知监听者：
+/// 存储页据此刷新「此刻能不能清缓存」。
+class TtsAudioCache extends EngineChangeNotifier {
   TtsAudioCache({required this.root, this.maxBytes = 512 * 1024 * 1024});
 
   final Directory root;
@@ -56,15 +60,21 @@ class TtsAudioCache {
     return sha256.convert(utf8.encode(canonical)).toString();
   }
 
-  void pin(String key) => _pins[key] = (_pins[key] ?? 0) + 1;
+  void pin(String key) {
+    final bool before = hasPins;
+    _pins[key] = (_pins[key] ?? 0) + 1;
+    if (!before) notifyListeners();
+  }
 
   void unpin(String key) {
+    final bool before = hasPins;
     final int count = (_pins[key] ?? 0) - 1;
     if (count <= 0) {
       _pins.remove(key);
     } else {
       _pins[key] = count;
     }
+    if (before && !hasPins) notifyListeners();
   }
 
   bool isPinned(String key) => _pins.containsKey(key);
@@ -200,15 +210,8 @@ class TtsAudioCache {
     return true;
   });
 
-  /// 总占用（字节）。
-  Future<int> sizeBytes() async {
-    if (!await root.exists()) return 0;
-    int total = 0;
-    await for (final FileSystemEntity e in root.list()) {
-      if (e is File) total += await e.length();
-    }
-    return total;
-  }
+  /// 总占用（字节）：经唯一的占用遍历量（与存储页同一个口径，后台 isolate 里走）。
+  Future<int> sizeBytes() => measureTreeBytes(root.path);
 
   /// 清空未被使用的缓存。
   Future<void> clear() => _serialized(() async {
@@ -228,20 +231,20 @@ class TtsAudioCache {
   });
 
   Future<void> _evictLocked({required String protect}) async {
-    final Map<String, List<File>> byKey = <String, List<File>>{};
+    final Map<String, List<StorageFileEntry>> byKey =
+        <String, List<StorageFileEntry>>{};
     final Map<String, DateTime> usedAt = <String, DateTime>{};
     int total = 0;
-    await for (final FileSystemEntity e in root.list()) {
-      if (e is! File) continue;
+    // 逐个文件的大小与时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量一遍。
+    for (final StorageFileEntry e in await measureTreeFiles(root.path)) {
       final String name = p.basename(e.path);
       // 在写的临时文件属于正在进行的合成，不参与淘汰。
       if (name.endsWith('.part')) continue;
       final String key = name.split('.').first;
-      final FileStat stat = await e.stat();
-      total += stat.size;
-      byKey.putIfAbsent(key, () => <File>[]).add(e);
-      if (name.endsWith('.json')) usedAt[key] = stat.modified;
-      usedAt.putIfAbsent(key, () => stat.modified);
+      total += e.bytes;
+      byKey.putIfAbsent(key, () => <StorageFileEntry>[]).add(e);
+      if (name.endsWith('.json')) usedAt[key] = e.modified;
+      usedAt.putIfAbsent(key, () => e.modified);
     }
     if (total <= maxBytes) return;
     final List<String> order = byKey.keys.toList()
@@ -249,11 +252,10 @@ class TtsAudioCache {
     for (final String key in order) {
       if (total <= maxBytes) break;
       if (key == protect || isPinned(key)) continue;
-      for (final File f in byKey[key]!) {
+      for (final StorageFileEntry e in byKey[key]!) {
         try {
-          final int size = await f.length();
-          await f.delete();
-          total -= size;
+          await File(e.path).delete();
+          total -= e.bytes;
         } on FileSystemException {
           // Windows 上播放器仍持有的文件删不掉：跳过，下次再试。
         }

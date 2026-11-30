@@ -211,6 +211,8 @@ import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/storage/export_directory.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 import 'package:fushi/src/storage/sandbox_relocation.dart';
+import 'package:fushi/src/storage/storage_usage_service.dart'
+    show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
@@ -2028,6 +2030,12 @@ class AppModel
     session.onClosing(
       uninstallCollectionsSyncWatcher,
       label: 'collectionsSyncWatcher',
+    );
+    // 存储占用快照里书 / 词典两类的测量由这一代连接的库表更新流负责失效（D4）。
+    StorageUsageService.shared.trackLibraryChanges(database);
+    session.onClosing(
+      StorageUsageService.shared.untrackLibraryChanges,
+      label: 'storageUsageTracking',
     );
     return session;
   }
@@ -17359,7 +17367,7 @@ class _AppModelRemoteLookupService
           clipFormat: _videoMiningClipFormat,
         ),
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchSessionDirectory().path,
         repo: repo,
         // GIF/音频抽取失败摘要写日志，便于排查「没 gif / 只有图片」。
         // TODO-1303：GIF/音频抽取摘要进诊断日志（可导出、不计入用户错误计数）。
@@ -17498,7 +17506,7 @@ class _AppModelRemoteLookupService
           stillFormat: _videoMiningStillFormat,
         ),
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchSessionDirectory().path,
         repo: repo,
         onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
           'Anki.mineImmersion.bilibili.extract',
@@ -17555,7 +17563,7 @@ class _AppModelRemoteLookupService
         imageMode: imageMode,
         durationMs: clipDurationMs,
         compression: compression,
-        tempDir: Directory.systemTemp.path,
+        tempDir: scratchSessionDirectory().path,
         // 与上面 resolve 的 format 同值：转码按它选编码器 + 输出扩展名 + 降级链，
         // 实际产出格式经 ImmersionCaptureResult.animatedFormat 回传给封面文件名。
         format: animatedFormat,
@@ -17603,7 +17611,7 @@ class _AppModelRemoteLookupService
         imageMode: imageMode,
       ),
       compression: compression,
-      tempDir: Directory.systemTemp.path,
+      tempDir: scratchSessionDirectory().path,
       repo: repo,
     );
     if (res.aborted) {

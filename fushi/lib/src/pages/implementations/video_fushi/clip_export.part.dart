@@ -437,9 +437,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       );
     }
     final (InterconnectSyncBackend backend, String id, int episode) = target;
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_remote_clip',
-    );
+    final Directory tmp = await createScratchTemp('fushi_remote_clip');
     try {
       final File source = File(p.join(tmp.path, 'source.mp4'));
       try {
@@ -788,7 +786,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String uniqueName = await uniqueVideoScreenshotBaseName(
         screenshotName,
         claim: (String name) =>
