@@ -10,7 +10,18 @@
   - **反馈人补充（2026-11-29 23:10）**：NixOS，Flatpak，Flatpak 提交 `ce37fe5`，合成器 Niri（Wayland；Flatpak 固定 `GDK_BACKEND=x11`，所以走 xwayland-satellite），GPU AMD Radeon RX 550。引导页（问是否学语言那页）能点；一进主页就卡，点击没反应。终端输出在 `startup timeline +1: first-frame-raster=70` 之后就没有新行了，`WebView engine pre-warm ended` 也没打印。
   - **用同一个 Flatpak 包复测**：v3.4.2 的 `.flatpak` 包解析出来的提交正是 `ce37fe57…`。在 VM103 的特权 docker 容器（ubuntu:26.04）里按用户安装，运行时 org.gnome.Platform//49 从 flathub 拉；环境是 Xvfb（X11）、Mesa llvmpipe、xdg-desktop-portal(-gtk)。冷启动后点「Skip for now → Skip」进主页，再点侧栏「Books」立刻跳到书架页。`WebView engine pre-warm ended: loaded`，WPE 预热正常完成。**未复现**。
   - 所以 app 的 Dart 启动链在 X11 + 软件渲染下没问题，卡死依赖反馈人环境里我们没有的三样之一：① Niri + xwayland-satellite（X11 窗口经 satellite 转给 Niri），② AMD 真 GPU 驱动（radeonsi）上的 Impeller OpenGLES 路径，③ NixOS 宿主的图形驱动注入（Flatpak 用自己的 Mesa 扩展，一般与宿主无关）。「新内容不再上屏、点击看着没反应」既可能是 raster 线程卡在 GPU 驱动里，也可能是输入或窗口在 xwayland-satellite 那层丢了。要区分只能看反馈人机器上的线程状态，以及下面的对照实验。
+  - **第二轮回复（2026-11-30 02:01）**：
+    - 线程命令无效：`pgrep -f 'app/bin/fushi'` 匹配到的是外层 `bwrap`（输出只有 `bwrap S poll_schedule_timeout`）。Flatpak 里的 app 主进程是 `/app/fushi/fushi`，要用 `pgrep -x fushi`（容器里核对过）。
+    - `LIBGL_ALWAYS_SOFTWARE=1`：起初能用（有点卡），**最后也卡死**，但卡住前主页多画出了不少：Continue、Today、Recently added 都加载出来了，只有 Review 还是骨架屏。→ 不是 AMD GPU 驱动独有的问题。
+    - `GDK_BACKEND=wayland`：同样卡死。主页的 Continue、Today、Review 都停在骨架屏，和正常启动一样。→ 也不是 xwayland-satellite 独有的问题。
+    - 推断（未证实）：Linux 嵌入层里 Dart UI isolate 跑在 GTK 主线程上（线程列表里没有单独的 ui 线程），主线程上一次长时间同步阻塞就会让画面和输入一起停。卡住的时间点跟渲染速度有关：软件渲染慢，卡之前多加载了一些数据。这和「UI 空闲后才触发」的任务对得上，首个嫌疑是 WebView 预热（`runWebViewPrewarmWhenIdle` → `HeadlessInAppWebView.run()`，WPE WebKit）：第一次的终端输出里没有 `WebView engine pre-warm ended`。容器里（Xvfb、llvmpipe）同一个提交的预热能正常 `loaded`。
+    - 反馈人仍怀疑是 AccessDenied（BUG-5624）。那条路只在 `XDG_SESSION_TYPE=wayland` 时走，可以用下面的 D 直接排除或确认。
 - **[ ] ① 未修复** — 根因不明，等补信息。
+- **第三轮要请反馈人做的**：
+  - D. `flatpak run --env=XDG_SESSION_TYPE=x11 app.fushi.reader`：快捷键改走 X11 keybinder，不碰 GlobalShortcuts portal。还卡就排除 BUG-5624。
+  - E. 卡住时：`P=$(pgrep -x fushi | head -1); echo main: $(cat /proc/$P/task/$P/wchan); top -H -b -n 1 -p $P | head -25`。看主线程停在哪、哪个线程在吃 CPU。
+  - F. gdb（NixOS：`nix-shell -p gdb`）：`sudo gdb -p $P -batch -ex "set sysroot /proc/$P/root" -ex 'thread apply all bt 30' > fushi-bt.txt`，把文件发来。主线程（Thread 1）栈里出现 `libWPEWebKit` / `wpe` 就坐实预热这条路。
+  - G. 如果能在卡住前进到「设置 › 杂项」打开「低内存模式」（它会跳过 WebView 预热），再正常启动一次，看还卡不卡。
 - **[ ] ② 未加自动化测试** —
 - **备注**：第二轮要请反馈人做的（第 1、2 项已给）：
   - A. 卡住时各线程停在哪（不用 gdb）：`P=$(pgrep -f 'app/bin/fushi' | head -1); for t in /proc/$P/task/*; do echo "$(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; done`。重点看 `io.flutter.raster`（或 `*.raster`）与主线程：卡在 `amdgpu` / `drm` / `dma_fence` 一类的 wchan，就是 GPU 驱动那条路。
