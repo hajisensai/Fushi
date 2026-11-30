@@ -1,11 +1,15 @@
-//! Fushi 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的 C ABI。
+//! Fushi 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的 C ABI，外加少量进程级有状态引擎
+//! （音乐分析 / 超分的工作线程，以及 `presence.rs` 的 Discord 动态本地 IPC 客户端）。presence 不是计算型，
+//! 放在这里是因为本库已是五端硬依赖、已有「后台线程 + Dart 原生端口事件」的引擎形态，新开 crate 要动原生
+//! 登记表、五端构建脚本与多个 CI workflow；移动端照样编进来但从不调用。
 //!
 //! ABI 约定（Dart 侧见 packages/fushi_compute）：
 //! - 导出符号一律 `ffc_<域>_<动作>`，`#[no_mangle] pub extern "C"`；每个域一个模块文件
-//!   （`archive.rs` / `font.rs` / `galcal.rs` / `hash.rs` / `image.rs` / `music_analysis.rs` / `ocr.rs` / `ocrline.rs` / `signal.rs` / `stats.rs` / `text.rs` / `ts.rs`），互不依赖；
+//!   （`archive.rs` / `font.rs` / `galcal.rs` / `hash.rs` / `image.rs` / `music_analysis.rs` / `ocr.rs` / `ocrline.rs` / `presence.rs` / `signal.rs` / `stats.rs` / `text.rs` / `ts.rs`），互不依赖；
 //!   `dart.rs` 是共用的 Dart 数值语义复刻（`max` / `min` / `clamp` / `compareTo` / `List.sort`）。
 //! - 数据走原始缓冲区（指针 + 长度），不走 JSON：这些接口按块 / 像素 / 字符批量调用，
 //!   编码开销会吃掉收益（fushi_fsrs 实测逐次 JSON 往返 25～30 µs）。
+//!   例外：`ffc_presence_set` 收一段 JSON（Discord 协议本身就是 JSON，Rust 原样嵌入、低频调用）。
 //! - 能由调用方分配输出就由调用方分配；必须由 Rust 分配的缓冲区用 [ffc_free_bytes] 释放。
 //! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
 //!   [status::PANIC]，不越过 FFI 边界。
@@ -40,6 +44,7 @@ pub mod ocr;
 pub mod ocrline;
 pub mod pano;
 pub mod parse;
+pub mod presence;
 pub mod signal;
 pub mod stats;
 pub mod text;

@@ -416,7 +416,7 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
         gameIds.contains(gameId) ? identities.games.wireIdentity(gameId) : null,
   );
 
-  // 音乐专辑只带 NSFW 时钟（不挂标签 / 私密）。专辑 uid 按（专辑艺人, 专辑名）或
+  // 音乐专辑只带私密 / NSFW / 上锁时钟（不挂标签）。专辑 uid 按（专辑艺人, 专辑名）或
   // （专辑名, 所在目录）派生，带专辑艺人标签的专辑两端同 uid；按目录派生的对不上就
   // 在对端跳过（与其它宿主「解析不到本机宿主的条目跳过」同口径）。
   final Set<String> albumUids = <String>{

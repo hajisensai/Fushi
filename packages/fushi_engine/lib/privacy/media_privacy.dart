@@ -2,7 +2,8 @@
 //
 // 私密作品不进公开 / 绑定用户外部账户的出站路径：不上传排行榜（[buildLocalShelf]
 // 跳过，已上传过的由书架同步自动从服务端删除），不推 Bangumi 进度、也不拿它的标题
-// 去 Bangumi 搜自动映射（`MediaTrackingService`）。每日总字数只是「日期 → 字数」不带
+// 去 Bangumi 搜自动映射（`MediaTrackingService`），不发 Discord 动态（`presence/`
+// 的 Discord Rich Presence，被拦时立刻清空状态）。每日总字数只是「日期 → 字数」不带
 // 作品身份，照常计入。**不**管的范围：互联（自己配对的设备照常看得到、标记本身也搭
 // 标签清单同步过去）、备份 / 云盘、匿名元数据刮削请求、用户主动提交的反馈与日志。
 //
@@ -11,13 +12,17 @@
 // - 视频文件：本集被标，或它所在的任一合集被标；
 // - 视频作品单元 / 合集级追踪：合集被标，或单元里任一集是私密的；
 // - 游戏：本游戏被标，或它所在的任一合集被标（游戏也能加入合集）。
+// - 字幕书 / 有声书（srt_books）：本书被标，或它所在的任一合集被标；按 uid 问，自身
+//   或所在合集被标的也按它的 bookKey 认（收藏 / 统计 / 制卡行的来源键是 bookKey）。
+//   从前它们没有出站路径、只有「公开 / 上锁」两级；Discord 动态补上了私密（D4）。
+// - 音乐专辑：只看专辑自己的标记（专辑不进合集）。同上，D4 起有私密一级。
 // - 隐私来源（`media_sources.is_private`，v140）：扫描根开了隐私开关，它产出的书 /
 //   漫画（epub_books.source_id）与视频文件（video_books.source_id）一律当作被标——
 //   与作品级标记同一口径，下游（排行榜 / Bangumi）不用各自再判来源。移除来源时
 //   这些条目会被逐一补上作品级标记（`deleteMediaSource`），不会因此变回公开。
 // - 上锁（`media_locked_flags`，v171，`media_lock.dart`）：作品隐私分级里上锁高于
-//   私密、蕴含私密——上锁的书 / 视频 / 游戏 / 合集在这里一律当作被标私密，下游
-//   （排行榜 / Bangumi）不用另判上锁。
+//   私密、蕴含私密——上锁的书 / 字幕书 / 视频 / 游戏 / 合集 / 音乐专辑在这里一律当作
+//   被标私密，下游（排行榜 / Bangumi / Discord 动态）不用另判上锁。
 
 import 'dart:math' as math;
 
@@ -31,12 +36,16 @@ class MediaPrivacySnapshot {
     required Set<String> videos,
     required Set<int> collections,
     required Set<String> games,
+    required Set<String> srtBooks,
+    required Set<String> musicAlbums,
     required Map<String, Set<int>> collectionsOfEntry,
     required Set<int> collectionsWithPrivateVideo,
   }) : _books = books,
        _videos = videos,
        _collections = collections,
        _games = games,
+       _srtBooks = srtBooks,
+       _musicAlbums = musicAlbums,
        _collectionsOfEntry = collectionsOfEntry,
        _collectionsWithPrivateVideo = collectionsWithPrivateVideo;
 
@@ -46,6 +55,8 @@ class MediaPrivacySnapshot {
     videos: const <String>{},
     collections: const <int>{},
     games: const <String>{},
+    srtBooks: const <String>{},
+    musicAlbums: const <String>{},
     collectionsOfEntry: const <String, Set<int>>{},
     collectionsWithPrivateVideo: const <int>{},
   );
@@ -54,6 +65,7 @@ class MediaPrivacySnapshot {
     final Set<int> privateSources = await db.privateMediaSourceIds();
     final Set<String> books = await _privateOrLocked(db, TagHostKind.epub);
     final Set<String> videos = await _privateOrLocked(db, TagHostKind.video);
+    final Set<String> srtUids = await _privateOrLocked(db, TagHostKind.srt);
     if (privateSources.isNotEmpty) {
       books.addAll(
         await (db.selectOnly(db.epubBooks)
@@ -80,6 +92,8 @@ class MediaPrivacySnapshot {
     final Map<String, Set<int>> collectionsOfEntry = <String, Set<int>>{};
     // 私密的视频文件：自身被标（含隐私来源），或在私密合集里。
     final Set<String> privateVideoUids = <String>{...videos};
+    // 在私密合集里的字幕书 uid（下面补登 bookKey 别名用）。
+    final Set<String> collectionSrtUids = <String>{};
     if (collections.isNotEmpty) {
       final List<MediaCollectionItemRow> items = await (db.select(
         db.mediaCollectionItems,
@@ -112,6 +126,39 @@ class MediaPrivacySnapshot {
             .add(item.collectionId);
         if (item.mediaType == MediaKind.video.dbValue) {
           privateVideoUids.add(item.entryKey);
+        } else if (item.mediaType == MediaKind.srt.dbValue) {
+          collectionSrtUids.add(item.entryKey);
+        }
+      }
+    }
+    // 字幕书：标记与合集成员键都是 uid，收藏 / 统计 / 制卡行的来源键却是 bookKey
+    // （与 EPUB 共享 `hoshi://book/` 身份）——私密的字幕书按 bookKey 问也要认，同
+    // [MediaLockSnapshot] 的字幕书登记。
+    final Set<String> srtBooks = <String>{...srtUids};
+    final Set<String> srtLookup = <String>{...srtUids, ...collectionSrtUids};
+    final List<String> srtList = srtLookup.toList();
+    for (int i = 0; i < srtList.length; i += 500) {
+      for (final TypedResult r
+          in await (db.selectOnly(db.srtBooks)
+                ..addColumns(<Expression<Object>>[
+                  db.srtBooks.uid,
+                  db.srtBooks.bookKey,
+                ])
+                ..where(
+                  db.srtBooks.uid.isIn(
+                    srtList.sublist(i, math.min(i + 500, srtList.length)),
+                  ),
+                ))
+              .get()) {
+        final String uid = r.read(db.srtBooks.uid)!;
+        final String bookKey = r.read(db.srtBooks.bookKey) ?? '';
+        if (bookKey.isEmpty) continue;
+        if (srtUids.contains(uid)) srtBooks.add(bookKey);
+        if (collectionsOfEntry[_memberKey(MediaKind.srt.dbValue, uid)]
+            case final Set<int> ids) {
+          (collectionsOfEntry[_memberKey(MediaKind.srt.dbValue, bookKey)] ??=
+                  <int>{})
+              .addAll(ids);
         }
       }
     }
@@ -146,6 +193,8 @@ class MediaPrivacySnapshot {
       videos: videos,
       collections: collections,
       games: await _privateOrLocked(db, TagHostKind.game),
+      srtBooks: srtBooks,
+      musicAlbums: await _privateOrLocked(db, TagHostKind.musicAlbum),
       collectionsOfEntry: collectionsOfEntry,
       collectionsWithPrivateVideo: collectionsWithPrivateVideo,
     );
@@ -165,6 +214,12 @@ class MediaPrivacySnapshot {
   final Set<int> _collections;
   final Set<String> _games;
 
+  /// 自身私密 / 上锁的字幕书：uid 与它的 bookKey 都登记。
+  final Set<String> _srtBooks;
+
+  /// 自身私密 / 上锁的音乐专辑 uid。
+  final Set<String> _musicAlbums;
+
   /// `mediaType|entryKey` → 它所在的**私密**合集 id（只登记私密合集的成员）。
   final Map<String, Set<int>> _collectionsOfEntry;
 
@@ -178,7 +233,9 @@ class MediaPrivacySnapshot {
       _books.isEmpty &&
       _videos.isEmpty &&
       _collections.isEmpty &&
-      _games.isEmpty;
+      _games.isEmpty &&
+      _srtBooks.isEmpty &&
+      _musicAlbums.isEmpty;
 
   bool _inPrivateCollection(String mediaType, String entryKey) =>
       (_collectionsOfEntry[_memberKey(mediaType, entryKey)] ?? const <int>{})
@@ -208,6 +265,15 @@ class MediaPrivacySnapshot {
   bool isGamePrivate(String gameId) =>
       _games.contains(gameId) ||
       _inPrivateCollection(MediaKind.game.dbValue, gameId);
+
+  /// 字幕书 / 有声书（[uid] 是 `srt_books.uid`；按它的 bookKey 问也认）：本书被标，
+  /// 或它所在的任一合集被标。
+  bool isSrtBookPrivate(String uid) =>
+      _srtBooks.contains(uid) ||
+      _inPrivateCollection(MediaKind.srt.dbValue, uid);
+
+  /// 音乐专辑只看自己的标记（专辑不进合集）。
+  bool isMusicAlbumPrivate(String albumUid) => _musicAlbums.contains(albumUid);
 }
 
 /// [kind] / [entryKey] 宿主所在的、被标成私密的合集（按名字排序）。作品级私密开关

@@ -1648,6 +1648,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (_restoreInFlight) {
       return;
     }
+    _syncReaderPresence();
     if (section == _lastSavedSection &&
         (progress - _lastSavedProgress).abs() < 0.001) {
       return;
@@ -1992,6 +1993,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 统一判据，见 [studyClockMayRun]（BUG-2209：旧实现只看手动暂停旗，后台听书
     // 跟随每次翻章都把生命周期已停掉的时钟重新起表）。
     if (_studyClockMayRun) clock.start();
+    _syncReaderPresence();
     return clock;
   }
 

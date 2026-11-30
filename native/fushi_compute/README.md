@@ -1,6 +1,7 @@
 # fushi_compute
 
-Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的薄 C ABI，给 Dart FFI
+Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的薄 C ABI，外加几个进程级有状态引擎
+（音乐分析 / 超分 / Discord 动态 IPC 客户端，见下文各域），给 Dart FFI
 （`packages/fushi_compute/`，纯 Dart，无 Flutter / 插件依赖）用。五个平台 app、
 `packages/fushi_engine` 与无头服务端都调这一份 Rust。
 
@@ -316,6 +317,42 @@ abort 整个进程，所以本库一律往 Dart `ReceivePort` 的原生端口发
 | 符号 | 作用 |
 |---|---|
 | `ffc_port_wakeup(void* d)` | `void (*)(void*)` 形态的唤醒跳板，`d` 指向 `{ post, port: i64, value: i64 }`，每次被调把 `value` 发到 `port`。media_kit 补丁的 `useNativePortWakeup` 用它当 libmpv 的唤醒回调 |
+
+## Discord 动态域（`ffc_presence_*`，`src/presence.rs`）
+
+Discord Rich Presence 的本地 IPC 客户端（设计与拍板：`docs/specs/2026-11-28-discord-presence.md`；Dart 绑定
+`packages/fushi_compute/lib/src/presence/ffc_presence.dart` 的 `FfcPresenceClient`，判定与组 payload 在
+`fushi/lib/src/presence/`）。
+
+**为什么在本库而不是新 crate**：它不是计算型，但本库已是五端硬依赖，已有「进程级单例 + 后台工作线程 + Dart
+原生端口事件」的引擎形态（音乐分析 / 超分）；新开 crate 要动原生登记表、五端构建脚本、CMake / Gradle / iOS
+伞形库与多个 CI workflow。移动端照样编进来，但从不调用。只用 std，没加依赖。
+
+| 符号 | 作用 |
+|---|---|
+| `ffc_presence_start(const u8* client_id, usize, post, port) -> i32` | 启动进程级客户端（一条工作线程）；`client_id` 为 Discord 应用 ID（纯数字，否则 `-2`）。同 ID 再调只把事件改发到新端口；换 ID 先清空、断开旧连接（最多等 2 s）再重启，想要的状态不带过去。启动本身不连 Discord |
+| `ffc_presence_set(const u8* activity_json, usize) -> i32` | 存下想要的状态（Discord `activity` 字段的 JSON 对象，Dart 组好，Rust 原样嵌入、不解读字段；不是单个对象回 `-2`）并唤醒线程，最新的为准；没启动回 `-30` |
+| `ffc_presence_clear() -> i32` | 想要的状态 = 无，唤醒线程（不受节流，立刻发） |
+| `ffc_presence_stop() -> i32` | 连着且显示过状态就先清空，再断开、结束线程；最多阻塞约 2 s（超时放线程自己收尾） |
+
+四个入口只做「加锁、存值、唤醒」，可在 UI isolate 上调。事件经 Dart 原生端口发回，每条 `[kind, code]`：
+1 已连接（握手 READY）/ 2 断开（只在「已连接 → 断开」时发）/ 3 状态已生效 / 4 已清空 / 5 被拒（`code` = Discord
+错误码，解析不出为 0）。
+
+- 协议：帧 = `u32 LE 操作码` + `u32 LE 长度` + UTF-8 JSON（0 握手 / 1 帧 / 2 关闭 / 3 PING / 4 PONG）；
+  `SET_ACTIVITY` 带 `pid` 与递增 `nonce`，按 `nonce` 配对应答，`evt = ERROR` 即被拒。应答只扫顶层键，不建 JSON 树。
+- 端点：Windows `\\?\pipe\discord-ipc-0..9`；Unix 在 `$XDG_RUNTIME_DIR` / `$TMPDIR` / `$TMP` / `$TEMP` / `/tmp`
+  下的根目录与 `app/com.discordapp.Discord/`、`snap.discord/`、`.flatpak/dev.vencord.Vesktop/xdg-run/`。
+- **Windows 同步管道的坑**：同一句柄上挂着阻塞 `ReadFile` 时 `WriteFile` 会卡住，所以没有常驻读线程：工作线程
+  「写一帧 → 限时读应答」，限时读用 `PeekNamedPipe` 轮询（有多少读多少）；Unix 用 socket 读超时，写时防 SIGPIPE
+  （Linux / Android `MSG_NOSIGNAL`，Apple `SO_NOSIGPIPE`）。超时 / I/O 失败即断开（Discord 随连接关闭清掉状态）。
+- 节奏：只在有事可做时连（从没发过状态不连）；Discord 不在时重连退避 2 s 起翻倍、封顶 60 s，连上复位；非空状态
+  至少间隔 15 s、窗口内只发最新的；清空不受节流但重置窗口；与已确认的相同不发；被拒的值不重发（旧状态顺手清掉）。
+  失败一律静默。
+- 测试：`cargo test --profile quick --lib presence`（帧编解码、握手、节流 / 合并、清空绕过节流、去重、退避表，
+  以及对假 Discord 的端到端：Windows 用 `CreateNamedPipeW` 起的命名管道、Unix 用临时目录里的 `UnixListener`，
+  端点列表可注入，从不碰真的 `discord-ipc-*`）；Dart 侧 `packages/fushi_compute/test/presence_binding_test.dart`
+  冒烟（用 Discord 不认的应用 ID，开着 Discord 也只会握手失败）。
 
 ## 解析域：EPUB 章节 DOM 派生量（BUG-3433）
 
