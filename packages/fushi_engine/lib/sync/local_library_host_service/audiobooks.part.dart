@@ -236,7 +236,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     if (srt == null) {
       throw StateError('audiobook not found for identity: $identity');
     }
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
+    final Directory tmpDir = await createScratchTemp(
       'fushi_audiobook_subs_export',
     );
     final File out = File(p.join(tmpDir.path, '$identity.fushisubs'));
@@ -255,9 +255,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     required String srtBookUid,
     required String? bookKey,
   }) async {
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
-      'fushi_audiobook_export',
-    );
+    final Directory tmpDir = await createScratchTemp('fushi_audiobook_export');
     final File out = File(p.join(tmpDir.path, '$identity.fushiaudio'));
     await _packages.exportAudioDatabasePackage(
       srtBookUid: srtBookUid,

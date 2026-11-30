@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/favorites/favorite_batch_mining_plan.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
@@ -19,7 +20,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// 一条收藏写卡的结果，外加「整批要不要就此停下」。
 ///
@@ -179,7 +179,7 @@ class FavoriteBatchMiningRunner {
         stillFormat: appModel.videoMiningStillFormat,
       ),
       compression: _compression(),
-      tempDir: getTemporaryDirectory().then((Directory d) => d.path),
+      tempDir: AppPaths.sessionTempDirectory().then((Directory d) => d.path),
       repo: repo,
       onAudioFailure: (String summary) => audioFailure ??= summary,
     );
@@ -228,7 +228,7 @@ class FavoriteBatchMiningRunner {
     FavoriteAudioClipPlan plan,
   ) async {
     final MiningMediaCompression compression = _compression();
-    final Directory tempDir = await Directory.systemTemp.createTemp(
+    final Directory tempDir = await createScratchTemp(
       'fushi_favorite_mine_audio_',
     );
     try {

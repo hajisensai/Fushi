@@ -19,6 +19,7 @@
 //     日志，一行几十 KB 既拖慢写入又淹没诊断信息。
 
 import 'dart:io';
+import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
 
 /// 日志文件超过这个字节数就换名为 `.1` 重新开始。
 const int kGlookupLogMaxBytes = 16 * 1024 * 1024;
@@ -33,7 +34,7 @@ File? _logFile;
 int _linesSinceRotateCheck = _kRotateCheckEvery;
 
 String _logPath() =>
-    '${Directory.systemTemp.path}${Platform.pathSeparator}hibiki_glookup.log';
+    '${systemTempRootDirectory().path}${Platform.pathSeparator}hibiki_glookup.log';
 
 File _resolveLogFile() => _logFile ??= File(_logPath());
 

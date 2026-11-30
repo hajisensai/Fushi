@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegRunResult, resolveFfmpegBackend;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
@@ -175,7 +176,7 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
   Directory? tempDir;
   bool handedOff = false;
   try {
-    tempDir = await Directory.systemTemp.createTemp('fushi_gal_gif_');
+    tempDir = await createScratchTemp('fushi_gal_gif_');
     // 连续抓帧：任一帧失败跳过该帧；帧间 sleep [intervalMs]（捕获本身还有 WGC 延迟）。
     int captured = 0;
     final GalHookCaptureLease? captureLease = captureLeaseFactory == null
