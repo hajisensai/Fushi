@@ -2,7 +2,8 @@
 //
 //   dart run tool/site_previews/postprocess.dart --raw <原始产物目录> --site <官网仓>
 //
-// - overview-<页>.png（物理分辨率）→ <官网>/public/overview/<页>.jpg，1440×900
+// - overview-<页>.png（物理分辨率，M3E）→ <官网>/public/overview/<页>.jpg，1440×900
+// - overview-apple-<页>.png（Apple 外观）→ <官网>/public/overview/apple/<页>.jpg，同尺寸
 // - <场景>.timeline.json + 无声录屏 → <官网>/public/preview/<场景>.mp4（1280×720、
 //   H.264 + AAC、faststart；尺寸取时间线的 outWidth/outHeight，漫画是竖版，按时间线把媒体原声混进去）与 <场景>-poster.jpg
 //
@@ -33,8 +34,15 @@ Future<void> main(List<String> args) async {
 
   for (final FileSystemEntity e in rawDir.listSync()..sort(_byPath)) {
     final String name = e.uri.pathSegments.last;
-    final RegExpMatch? ov = RegExp(r'^overview-(\w+)\.png$').firstMatch(name);
+    // 页 id 只含 \w（不含连字符），apple- 前缀因此不会被当成页 id 的一部分。
+    final RegExpMatch? ov = RegExp(
+      r'^overview-(apple-)?(\w+)\.png$',
+    ).firstMatch(name);
     if (ov != null) {
+      final Directory dir = ov.group(1) == null
+          ? overviewOut
+          : Directory('${overviewOut.path}/apple');
+      if (!dryRun) dir.createSync(recursive: true);
       await _ffmpeg(<String>[
         '-i',
         e.path,
@@ -42,7 +50,7 @@ Future<void> main(List<String> args) async {
         'scale=$_kOverviewWidth:$_kOverviewHeight:flags=lanczos',
         '-q:v',
         '3',
-        '${overviewOut.path}/${ov.group(1)}.jpg',
+        '${dir.path}/${ov.group(2)}.jpg',
       ], dryRun);
       produced++;
       continue;
