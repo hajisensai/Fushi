@@ -36,16 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4900 条。点号进各自文件。
-
-| BUG | 修复 | 测试 | 标题 |
-|---|:--:|:--:|---|
-| [BUG-5640](bugs/BUG-5640-linux-card-page-media-custom-scheme.md) | ✅ | ✅ | Linux：WebView 卡面里页面自己的 `<audio>` / `<video>` 指向卡面媒体时放不出来 |
-> 共 4910 条。点号进各自文件。
+> 共 4911 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
+| [BUG-5640](bugs/BUG-5640-linux-card-page-media-custom-scheme.md) | ✅ | ✅ | Linux：WebView 卡面里页面自己的 `<audio>` / `<video>` 指向卡面媒体时放不出来 |
 | [BUG-5639](bugs/BUG-5639-windows-webview-new-window-decline.md) | ✅ | ✅ | WebView 不开新窗口时没有正确的应答：Windows 上页面脚本卡死，其余平台把地址载进打开方 |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5638](bugs/BUG-5638-srs-card-handlers-callable-without-gesture.md) | ✅ | ✅ | 卡面敏感 handler 可被卡片模板脚本直接 `callHandler`，页内的手势 / isTrusted 门控形同虚设 |
@@ -53,8 +49,8 @@
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5633](bugs/BUG-5633-windows-create-window-deferral-leak.md) | ✅ | ✅ | Windows：`onCreateWindow` 答「已处理」却不建窗时，NewWindowRequested 的 deferral 永不完成、窗口表项泄漏 |
 | [BUG-5632](bugs/BUG-5632-inappwebview-callhandler-leaks-to-page-hooks.md) | ✅ | ✅ | flutter_inappwebview 的 `callHandler` 在调用时查页面可改的全局：同 realm 脚本能偷到 handler 名 / 参数 / 桥锁令牌 |
-| [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5628](bugs/BUG-5628-srs-card-media-no-range.md) | ✅ | ✅ | 卡面媒体不支持 Range / 206：卡片里的音视频拖不动进度条，长视频整份读进内存 |
+| [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5627](bugs/BUG-5627-srs-card-window-open-unhandled.md) | ✅ | ✅ | 卡面没有处理 `window.open`：各平台行为不一，Windows 上卡面被整页带走 |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |
