@@ -4760,6 +4760,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 用网页站点当播放后端开一集：原生播放器页与控制条照常工作，画面由垫在 Flutter
   /// 下面的 WebView2 自己画（[platform] 是外部渲染的，VideoController 不建纹理）。
   /// 不做任何 mpv 设置；[cues] 来自站点字幕 bridge（之后可经 [setCues] 更新）。
+  @startsPlayback
   Future<void> loadWeb({
     required WebVideoPlatformPlayer platform,
     required String bookUid,

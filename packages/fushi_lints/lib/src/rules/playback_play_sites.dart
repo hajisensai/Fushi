@@ -45,6 +45,18 @@ import '../ratchet.dart';
 ///   调用点；
 /// - **覆写一致**：带标记的方法覆写的声明（同一个包里的）也必须带标记。
 ///
+/// 「接口分派」那条里「调用时就会出声」不看闭包，也不看方法 / 函数的 tear-off（把
+/// 会出声的私有方法挂成回调同样是交给别人稍后调）；「内部互调」那条两者都看（定时器
+/// 回调、挂上的监听在这个方法被调后出声，仍算它暴露的出声入口）。
+///
+/// **出声开关**：带 `@playbackGate` 的 bool 命名形参（`openPair(play: …)`、私有
+/// `_open(play: …)`）表示「只有它为真时这次调用才出声」；第三方方法的开关来自
+/// [externalTargets]（media_kit `open` 的 `play`）。开关实参是 `false`（或没传、默认
+/// 值是 false），或是原样传下去的播放意图（带 `@playIntentState` 的 bool 字段 /
+/// getter，含经 final 局部变量、`||` 两边都是、`&&` 一边是）时，这次调用不出声：不计
+/// 数，也不让外层方法变成出声方法。`true`、取反、比较、调用等一律照常计数——保持现状
+/// 只认「把当前播放意图原样传下去」。
+///
 /// **边界**：出声经闭包字段 / 回调注入（`onReady: () => _player.play()` 交给别的
 /// 对象稍后调）、经 WebView 里的 JS（`video.play()`、MusicKit）规则看不到调用链；
 /// 前者由各控制器的行为测试守，后者在 Dart 侧的入口上手标（网页播放页的 `_play`）。
@@ -124,7 +136,8 @@ class PlaybackPlaySitesRule extends RatchetedRule {
 
   /// [body] 里有出声调用：解析到会出声的方法且 [uncounted]，或调到
   /// [privateStarters] 里的私有方法 / 函数。[intoClosures] 为 false 时不看嵌套闭包
-  /// （闭包是交给别人稍后调的回调，调用这个方法本身不执行它）。
+  /// 与方法 / 函数的 tear-off（都是交给别人稍后调的回调，调用这个方法本身不执行它；
+  /// getter 读一次就是调一次，照算）。
   static bool startsSound(
     AstNode body,
     Set<Element> privateStarters,
@@ -171,15 +184,120 @@ class PlaybackPlaySitesRule extends RatchetedRule {
     return starters;
   }
 
-  static bool _isMarker(ElementAnnotation annotation) {
+  static bool _isAnnotation(ElementAnnotation annotation, String name) {
     final Element? element = annotation.element;
     return element is PropertyAccessorElement &&
-        element.variable.name == 'startsPlayback' &&
+        element.variable.name == name &&
         (element.library.uri.path.endsWith(_markerLibrary));
   }
 
+  static bool _isMarker(ElementAnnotation annotation) =>
+      _isAnnotation(annotation, 'startsPlayback');
+
   static bool _marked(Element element) =>
       element.metadata.annotations.any(_isMarker);
+
+  static bool _annotated(Element element, String name) => element
+      .metadata
+      .annotations
+      .any((ElementAnnotation a) => _isAnnotation(a, name));
+
+  /// [callee] 的出声开关形参（带 `@playbackGate`）：自己的、或它覆写的声明上同名
+  /// 形参带标记的都算。第三方方法的开关来自 [externalTargets]。
+  static Set<String> _gateNames(ExecutableElement callee) {
+    final ExecutableElement base = callee.baseElement;
+    final Set<String> names = <String>{
+      for (final FormalParameterElement f in base.formalParameters)
+        if (_annotated(f, 'playbackGate') && f.name != null) f.name!,
+    };
+    final Element? owner = base.enclosingElement;
+    final String? name = base.name;
+    if (base is MethodElement && owner is InterfaceElement && name != null) {
+      for (final InterfaceType t in owner.allSupertypes) {
+        final MethodElement? overridden = t.element.getMethod(name);
+        if (overridden == null) continue;
+        for (final FormalParameterElement f in overridden.formalParameters) {
+          if (_annotated(f, 'playbackGate') && f.name != null) {
+            names.add(f.name!);
+          }
+        }
+      }
+      final String libraryUri = base.library.uri.toString();
+      for (final (String lib, String cls, String m, String? flag)
+          in externalTargets) {
+        if (flag != null &&
+            name == m &&
+            owner.name == cls &&
+            libraryUri.startsWith(lib)) {
+          names.add(flag);
+        }
+      }
+    }
+    return names;
+  }
+
+  /// 这次调用的出声开关关着：[callee] 有开关形参，且实参（没传就是形参默认值）
+  /// [_silent]。开关形参只认命名形参。
+  static bool gatedOff(ExecutableElement callee, ArgumentList arguments) {
+    final Set<String> gates = _gateNames(callee);
+    if (gates.isEmpty) return false;
+    for (final String gate in gates) {
+      Expression? value;
+      for (final Argument a in arguments.arguments) {
+        if (a is NamedArgument && a.name.lexeme == gate) {
+          value = a.argumentExpression;
+        }
+      }
+      if (value != null) {
+        if (_silent(value)) return true;
+        continue;
+      }
+      final FormalParameterElement? formal = callee.baseElement.formalParameters
+          .where((FormalParameterElement f) => f.name == gate)
+          .firstOrNull;
+      if (formal != null &&
+          !formal.isRequired &&
+          formal.computeConstantValue()?.toBoolValue() == false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 开关实参不会让停着的媒体出声：字面量 false；播放器当前的播放意图（带
+  /// `@playIntentState` 的 bool 字段 / getter——原样传下去只是保持现状）；它们经
+  /// `||`（两边都静）/ `&&`（一边静即可）的组合；final 局部变量按初始化表达式算。
+  /// 别的组合（`!`、比较、调用……）一律不静。
+  static bool _silent(Expression e) {
+    final Expression x = e.unParenthesized;
+    if (x is BooleanLiteral) return !x.value;
+    if (x is BinaryExpression) {
+      final String op = x.operator.lexeme;
+      if (op == '||') return _silent(x.leftOperand) && _silent(x.rightOperand);
+      if (op == '&&') return _silent(x.leftOperand) || _silent(x.rightOperand);
+      return false;
+    }
+    final Element? element = switch (x) {
+      SimpleIdentifier() => x.element,
+      PrefixedIdentifier() => x.identifier.element,
+      PropertyAccess() => x.propertyName.element,
+      _ => null,
+    };
+    if (element is PropertyAccessorElement) {
+      return _annotated(element, 'playIntentState') ||
+          _annotated(element.variable, 'playIntentState');
+    }
+    if (element is LocalVariableElement &&
+        element.isFinal &&
+        x is SimpleIdentifier) {
+      final FunctionBody? body = x.thisOrAncestorOfType<FunctionBody>();
+      final _LocalInit finder = _LocalInit(element);
+      body?.accept(finder);
+      final Expression? init = finder.initializer;
+      return init != null && _silent(init);
+    }
+    return false;
+  }
 
   static bool _samePackage(Uri a, Uri b) =>
       a.isScheme('package') &&
@@ -253,19 +371,24 @@ class PlaybackPlaySitesRule extends RatchetedRule {
     if (parent is! MethodInvocation || !identical(parent.methodName, node)) {
       return kind;
     }
-    final String libraryUri = element.baseElement.library.uri.toString();
-    for (final (String lib, String cls, String m, String? flag)
-        in externalTargets) {
-      if (flag == null || '$cls.$m' != kind || !libraryUri.startsWith(lib)) {
-        continue;
-      }
-      for (final Argument a in parent.argumentList.arguments) {
-        if (a is! NamedArgument || a.name.lexeme != flag) continue;
-        final Expression value = a.argumentExpression;
-        if (value is BooleanLiteral && !value.value) return null;
-      }
-    }
+    if (gatedOff(element, parent.argumentList)) return null;
     return kind;
+  }
+}
+
+/// 找 final 局部变量 [variable] 的初始化表达式。
+class _LocalInit extends RecursiveAstVisitor<void> {
+  _LocalInit(this.variable);
+
+  final LocalVariableElement variable;
+  Expression? initializer;
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (identical(node.declaredFragment?.element, variable)) {
+      initializer = node.initializer;
+    }
+    super.visitVariableDeclaration(node);
   }
 }
 
@@ -317,15 +440,35 @@ class _StartsSound extends RecursiveAstVisitor<void> {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (found || node.inDeclarationContext()) return;
     final Element? element = node.element;
+    if (!intoClosures && _isTearOff(node, element)) return;
     final String? kind = PlaybackPlaySitesRule.siteKind(node);
     if (kind != null && uncounted(kind)) {
       found = true;
       return;
     }
     if (element != null && privateStarters.contains(element.baseElement)) {
+      // 私有 helper 的出声开关关着（`_open(play: false)`）：这次调用不出声。
+      final AstNode? parent = node.parent;
+      if (element is ExecutableElement &&
+          parent is MethodInvocation &&
+          identical(parent.methodName, node) &&
+          PlaybackPlaySitesRule.gatedOff(element, parent.argumentList)) {
+        return;
+      }
       found = true;
     }
   }
+}
+
+/// [node] 引用了方法 / 函数却没有调用它（tear-off：把它当回调交出去）。
+bool _isTearOff(SimpleIdentifier node, Element? element) {
+  if (element is! MethodElement &&
+      element is! TopLevelFunctionElement &&
+      element is! LocalFunctionElement) {
+    return false;
+  }
+  final AstNode? parent = node.parent;
+  return !(parent is MethodInvocation && identical(parent.methodName, node));
 }
 
 /// 闭合性检查（见 [PlaybackPlaySitesRule] 文档）。

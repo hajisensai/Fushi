@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
 
@@ -13,10 +14,12 @@ abstract interface class VideoPlaybackRemote {
   /// 当前播放状态；控制器尚未就绪（首开加载中 / 加载失败）时为 null。
   VideoPlaybackSnapshot? snapshot();
 
+  @startsPlayback
   Future<void> play();
 
   Future<void> pause();
 
+  @startsPlayback
   Future<void> toggle();
 
   /// 绝对跳转到 [positionMs]（毫秒）。

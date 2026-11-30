@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
@@ -298,6 +299,7 @@ abstract interface class VideoMediaSessionTarget implements Listenable {
   int get positionMs;
   int? get durationMs;
   double get speed;
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
   Future<void> seekMs(int positionMs);

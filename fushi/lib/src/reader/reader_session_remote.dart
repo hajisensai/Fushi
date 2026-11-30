@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 /// 遥控面挂在哪种阅读器上（决定哪些定位方式可用）。
 enum ReaderSessionKind {
@@ -31,6 +32,7 @@ abstract interface class ReaderSessionRemote {
   Future<bool> goToChapter(int chapterIndex, {double progress = 0});
 
   /// EPUB：跳到全书百分比 [percent]（0–100）。字数统计未就绪 / 非 EPUB 返回 false。
+  @startsPlayback
   Future<bool> goToBookPercent(double percent);
 
   /// PDF / 漫画：跳到 0 起计的第 [pageIndex] 页。EPUB 返回 false。

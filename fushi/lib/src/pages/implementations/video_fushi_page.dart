@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -1575,6 +1576,7 @@ abstract class VideoFushiTestHooks {
   void debugOpenDanmakuMatch();
 
   /// 开始真实播放（驱动 libmpv），让位置自然前进。
+  @startsPlayback
   Future<void> debugPlay();
 
   /// 暂停 / 绝对 seek（BUG-2108 首次覆盖计时 E2E：拖回重听不计时）。

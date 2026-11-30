@@ -19,6 +19,7 @@
 library;
 
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 /// 查词的来源。
 enum MangaLookupSource {
@@ -43,6 +44,7 @@ abstract interface class MangaLookupPausable {
   ///
   /// [restartSentence] 为 true 时从句首重播：[sentence] 非空就是被查的那句（对不上
   /// 任何句子时退到当前句），为空就是当前句；为 false 时原地续播。
+  @startsPlayback
   void resume({required bool restartSentence, MangaLookupSentence? sentence});
 }
 

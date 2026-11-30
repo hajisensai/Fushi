@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1143,6 +1144,7 @@ abstract class ReaderAudiobookView {
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source);
 
   /// 控制器 cue / 播放态变化：reader 更新 WebView 正文高亮 / lyrics / 进度。
+  @startsPlayback
   void onReaderCueChanged();
 }
 

@@ -44,6 +44,10 @@ const String _markerLib = 'lib/src/media/playback/starts_playback.dart';
 const String _markerSrc = '''
 final class StartsPlayback { const StartsPlayback._(); }
 const StartsPlayback startsPlayback = StartsPlayback._();
+final class PlaybackGate { const PlaybackGate._(); }
+const PlaybackGate playbackGate = PlaybackGate._();
+final class PlayIntentState { const PlayIntentState._(); }
+const PlayIntentState playIntentState = PlayIntentState._();
 ''';
 
 const String _videoLib = 'lib/src/media/video/video_player_controller.dart';
@@ -57,6 +61,8 @@ class VideoPlayerController {
   Future<bool> resumePlayback() async => true;
   @startsPlayback
   Future<void> togglePlayPause() => play();
+  @startsPlayback
+  Future<void> loadWeb() async {}
   Future<void> pause() async {}
 }
 class SubController extends VideoPlayerController {
@@ -145,6 +151,7 @@ String _playCalls(int n) =>
 import '../../../media/video/video_player_controller.dart';
 
 void f(VideoPlayerController c) {
+  c.loadWeb();
 ${'  c.play();\n' * n}}
 ''';
 
@@ -317,7 +324,7 @@ class Page {
 ''';
           final String path = t.writePackageFile(_page, src);
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lint(src.indexOf("_stateOf().path = 'method'"), 8),
+            t.lint(src.indexOf("_stateOf().path = 'method'"), 10),
             t.lint(src.indexOf("_snapshot?.state.path = 'field'"), 9),
             t.lint(src.indexOf('write();'), 7),
           ]);
@@ -398,7 +405,7 @@ class Page {
           final String path = t.writePackageFile(_page, src);
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
             t.lintAt(src, 'slot.beginTask(4)'),
-            t.lintAt(src, '_ticket', occurrence: 1),
+            t.lint(src.indexOf('_ticket().session'), 9),
           ]);
         },
     // 标记集合的闭合：会话库里返回值来自 `_current`（经局部变量 / 别的派生成员）、
@@ -731,7 +738,92 @@ class Page extends BaseState {
             ),
             t.lintAt(src, 'togglePlayPause'),
             t.lintAt(src, 'resumePlayback'),
-            t.lint(src.indexOf('() => c.play()') + 8, 4),
+            t.lint(src.lastIndexOf('c.play()') + 2, 4),
+          ]);
+        },
+    // 自拟变体（反例）：端口实现只是把会出声的私有方法当回调挂上（tear-off），调用
+    // 端口方法本身不出声——与闭包同属「交给别人稍后调」。挂回调处的计数调用照常计数。
+    'interfaceDispatch_tearOffCallbackWiring_clean': (_PlayTest t) async {
+      const String src = '''
+import '../../media/video/video_player_controller.dart';
+
+abstract interface class Port { Future<void> devices(); }
+class Wiring implements Port {
+  Wiring(this.c);
+  final VideoPlayerController c;
+  void Function()? onPts;
+  @override
+  Future<void> devices() async { _wire(); }
+  void _wire() { onPts = _kick; }
+  void _kick() { c.play(); }
+}
+''';
+      final String path = t.writePackageFile(_outside, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(src.indexOf('c.play()') + 2, 4),
+      ]);
+    },
+    // 出声开关（`@playbackGate`）：开关实参是 false、或原样传下去的播放意图
+    // （`@playIntentState`，含经 final 局部变量 / `||` / `&&`）就不出声；true、取反、
+    // 别的表达式照常计数。复审变异：音乐后端端口 `openPair(play: …)` 经接口分派出声。
+    'gate_falseAndIntentState_clean_trueAndOther_counted': (_PlayTest t) async {
+      const String src = '''
+import '../../media/playback/starts_playback.dart';
+
+abstract interface class MusicOutputBackend {
+  @startsPlayback
+  Future<void> openPair(int item, {@playbackGate required bool play});
+}
+class Engine {
+  Engine(this.b);
+  final MusicOutputBackend b;
+  @playIntentState
+  bool _playing = false;
+  bool _other = false;
+  Future<void> reopen() async {
+    final bool was = _playing;
+    await b.openPair(1, play: false);
+    await b.openPair(2, play: _playing);
+    await b.openPair(3, play: was || false);
+    await b.openPair(4, play: _other && _playing);
+    await b.openPair(5, play: true);
+    await b.openPair(6, play: !_playing);
+    await b.openPair(7, play: _other);
+  }
+}
+''';
+      final String path = t.writePackageFile(_outside, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(src.indexOf('openPair(5'), 8),
+        t.lint(src.indexOf('openPair(6'), 8),
+        t.lint(src.indexOf('openPair(7'), 8),
+      ]);
+    },
+    // 私有 helper 带出声开关：`_open(play: wasPlaying)`（保持原播放态）不让外层方法
+    // 成为出声方法；`_open(play: true)` 照算（控制器实现文件里没标记就报）。
+    'gate_privateHelper_statePreserving_clean_true_reported':
+        (_PlayTest t) async {
+          const String src = '''
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  @playIntentState
+  bool _playing = false;
+  @startsPlayback
+  Future<void> play() async {}
+  Future<void> _open({@playbackGate required bool play}) async {
+    if (play) await this.play();
+  }
+  Future<void> seek() async {
+    final bool wasPlaying = _playing;
+    await _open(play: wasPlaying);
+  }
+  Future<void> skip() => _open(play: true);
+}
+''';
+          final String path = t.writePackageFile(_videoLib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            _wholeLine(t, src, 'Future<void> skip()'),
           ]);
         },
     'interfaceDispatch_markedPort_clean': (_PlayTest t) async {
@@ -790,8 +882,10 @@ void f(VideoPlayerController c) => c.play();
       ]);
     },
     'allowance_unused_isStale': (_PlayTest t) async {
+      // 这个文件登记了 loadWeb 与 play 各一处：两条都过期。
       final String path = t.writePackageFile(_part, 'void f() {}\n');
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.staleAllowance(),
         t.staleAllowance(),
       ]);
     },

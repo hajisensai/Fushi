@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart';
 import 'package:fushi/src/second_screen/companion/companion_page_link.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
@@ -533,6 +534,7 @@ abstract interface class VideoCompanionPage {
 
   /// Line study: replays the current line (the last one before the playhead
   /// between lines) and pauses at its end.
+  @startsPlayback
   Future<void> replayLineThenPause();
 
   /// Line study: pause after each line on / off.

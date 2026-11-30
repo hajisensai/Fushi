@@ -44,6 +44,10 @@ abstract final class PlaybackPlaySites {
   static const String musicToggle = '$_music.togglePlayPause';
   static const String musicPlayNext = '$_music.playNext';
   static const String musicAddToQueue = '$_music.addToQueue';
+  static const String musicSkipNext = '$_music.skipNext';
+  static const String musicSkipPrevious = '$_music.skipPrevious';
+  static const String musicJumpTo = '$_music.jumpTo';
+  static const String musicAppendToQueue = '$_music.appendToQueue';
   static const String mangaPlay = '$_manga.play';
   static const String mangaToggle = '$_manga.togglePlayPause';
   static const String mangaPlayFromLine = '$_manga.playFromLine';
@@ -55,6 +59,43 @@ abstract final class PlaybackPlaySites {
   static const String justAudioPlay = 'AudioPlayer.play';
   static const String musicBackendPlay = 'MusicOutputBackend.play';
   static const String holdTargetResume = 'PlaybackHoldTarget.resume';
+
+  // 端口 / 接口上会出声的声明（实现经它分派出声，见规则文档「接口分派」）与经内部调用
+  // 出声、补了标记的控制器方法。
+  static const String videoLoadWeb = '$_video.loadWeb';
+  static const String audiobookOnReaderPageBounds =
+      '$_audiobook.onReaderPageBounds';
+  static const String musicBackendOpenPair = 'MusicOutputBackend.openPair';
+  static const String crossfadeOpenIncoming =
+      'MusicCrossfadeInstance.openIncoming';
+  static const String quickActionExecute = 'QuickAction.executeAction';
+  static const String mangaLookupResume = 'MangaLookupPausable.resume';
+  static const String videoMediaSessionPlay = 'VideoMediaSessionTarget.play';
+  static const String musicCtlPlay = 'MusicCtlPlayer.play';
+  static const String musicCtlPlayQueue = 'MusicCtlPlayer.playQueue';
+  static const String musicCtlSkipNext = 'MusicCtlPlayer.skipNext';
+  static const String musicCtlSkipPrevious = 'MusicCtlPlayer.skipPrevious';
+  static const String musicCtlJumpTo = 'MusicCtlPlayer.jumpTo';
+  static const String readerCueChanged =
+      'ReaderAudiobookView.onReaderCueChanged';
+  static const String readerRemoteGoToPercent =
+      'ReaderSessionRemote.goToBookPercent';
+  static const String readerCompanionCommand =
+      'ReaderCompanionPage.runReaderCommand';
+  static const String controllerLookupExited =
+      'ControllerLookupTarget.onModeExited';
+  static const String srsClipPlay = 'SrsCardVideoPlayer.play';
+  static const String srsHandlePlayFromStart =
+      'SrsCardVideoHandle.playFromStart';
+  static const String videoTestHookPlay = 'VideoFushiTestHooks.debugPlay';
+  static const String videoRemotePlay = 'VideoPlaybackRemote.play';
+  static const String videoRemoteToggle = 'VideoPlaybackRemote.toggle';
+  static const String videoCompanionReplay =
+      'VideoCompanionPage.replayLineThenPause';
+  static const String webMineReplayPlay = 'WebMineReplayHost.play';
+  static const String companionLibraryOpen = 'CompanionLibraryData.open';
+  static const String companionNowPlayingToggle =
+      'CompanionNowPlayingSource.toggle';
 
   /// 标记集合没闭合：控制器实现文件里（内部互调不计数）一个非私有方法直接或经
   /// 私有 helper 让媒体出声却没标 `@startsPlayback`；或一个带标记的方法覆写的声明
@@ -84,6 +125,10 @@ abstract final class PlaybackPlaySites {
     musicToggle,
     musicPlayNext,
     musicAddToQueue,
+    musicSkipNext,
+    musicSkipPrevious,
+    musicJumpTo,
+    musicAppendToQueue,
     mangaPlay,
     mangaToggle,
     mangaPlayFromLine,
@@ -95,6 +140,31 @@ abstract final class PlaybackPlaySites {
     justAudioPlay,
     musicBackendPlay,
     holdTargetResume,
+    videoLoadWeb,
+    audiobookOnReaderPageBounds,
+    musicBackendOpenPair,
+    crossfadeOpenIncoming,
+    quickActionExecute,
+    mangaLookupResume,
+    videoMediaSessionPlay,
+    musicCtlPlay,
+    musicCtlPlayQueue,
+    musicCtlSkipNext,
+    musicCtlSkipPrevious,
+    musicCtlJumpTo,
+    readerCueChanged,
+    readerRemoteGoToPercent,
+    readerCompanionCommand,
+    controllerLookupExited,
+    srsClipPlay,
+    srsHandlePlayFromStart,
+    videoTestHookPlay,
+    videoRemotePlay,
+    videoRemoteToggle,
+    videoCompanionReplay,
+    webMineReplayPlay,
+    companionLibraryOpen,
+    companionNowPlayingToggle,
     unmarkedStarter,
   };
 
@@ -104,10 +174,6 @@ abstract final class PlaybackPlaySites {
       'fushi/lib/src/media/audiobook/audiobook_controller.dart';
   static const String _musicImpl =
       'fushi/lib/src/media/music/music_player_engine.dart';
-  static const String _crossfadeImpl =
-      'fushi/lib/src/media/music/music_crossfade.dart';
-  static const String _routingImpl =
-      'fushi/lib/src/media/music/music_routing_backend.dart';
   static const String _mangaImpl =
       'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart';
 
@@ -135,8 +201,12 @@ abstract final class PlaybackPlaySites {
       mediaKitPlayOrPause: <String>[_videoImpl],
       mediaKitOpen: <String>[_videoImpl],
       justAudioPlay: <String>[_audiobookImpl],
-      // 音乐引擎经输出后端端口出声：引擎、交叉淡入淡出、输出路由都是引擎的实现。
-      musicBackendPlay: <String>[_musicImpl, _crossfadeImpl, _routingImpl],
+      // 音乐引擎经输出后端端口出声（引擎的内部互调）。交叉淡入淡出与输出路由自己也是
+      // 后端，转发给子后端的调用点登记在账上。
+      musicBackendPlay: <String>[_musicImpl],
+      musicBackendOpenPair: <String>[_musicImpl],
+      videoLoadWeb: <String>[_videoImpl],
+      audiobookOnReaderPageBounds: <String>[_audiobookImpl],
       audiobookPlay: <String>[_audiobookImpl],
       audiobookToggle: <String>[_audiobookImpl],
       audiobookPlayCueOnce: <String>[_audiobookImpl],
@@ -149,6 +219,10 @@ abstract final class PlaybackPlaySites {
       musicToggle: <String>[_musicImpl],
       musicPlayNext: <String>[_musicImpl],
       musicAddToQueue: <String>[_musicImpl],
+      musicSkipNext: <String>[_musicImpl],
+      musicSkipPrevious: <String>[_musicImpl],
+      musicJumpTo: <String>[_musicImpl],
+      musicAppendToQueue: <String>[_musicImpl],
       mangaPlay: <String>[_mangaImpl],
       mangaToggle: <String>[_mangaImpl],
       mangaPlayFromLine: <String>[_mangaImpl],
@@ -156,6 +230,18 @@ abstract final class PlaybackPlaySites {
     },
     allowances: <Allowance>[
       // ALLOWANCES-BEGIN
+      Allowance(
+        'fushi/lib/src/creator/actions/play_audio_action.dart',
+        justAudioPlay,
+        1,
+        '制卡快捷动作「播放音频」（用户点）',
+      ),
+      Allowance(
+        'fushi/lib/src/creator/fields/base_audio_field.dart',
+        justAudioPlay,
+        2,
+        '制卡字段的音频试听（用户点）',
+      ),
       Allowance(
         'fushi/lib/src/lookup/global_lookup_controller.dart',
         audiobookReplayCue,
@@ -181,10 +267,22 @@ abstract final class PlaybackPlaySites {
         '系统媒体会话 / 耳机按键的播放键',
       ),
       Allowance(
+        'fushi/lib/src/media/audiobook/audiobook_session.dart',
+        readerCueChanged,
+        1,
+        '会话把控制器的句子变化转给阅读器（文字领读按屏续播）',
+      ),
+      Allowance(
         'fushi/lib/src/media/audiobook/now_listening_mini_bar.dart',
         audiobookToggle,
         1,
         _toggle,
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/tts/studio/tts_studio_page.dart',
+        justAudioPlay,
+        1,
+        'TTS 工作室试听（用户点）',
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/tts/tts_read_along.dart',
@@ -205,10 +303,28 @@ abstract final class PlaybackPlaySites {
         'TTS 朗读中换声音：按换前的播放态续播（用户在设置里显式换声音）',
       ),
       Allowance(
+        'fushi/lib/src/media/audiobook/tts/tts_voice_settings_page.dart',
+        justAudioPlay,
+        1,
+        '声音设置里的试听（用户点）',
+      ),
+      Allowance(
+        'fushi/lib/src/media/manga/audio/manga_audio_line_editor.dart',
+        justAudioPlay,
+        1,
+        '漫画配音编辑器试听（用户点）',
+      ),
+      Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_session.dart',
         audiobookPlay,
         1,
         'MangaAudioPlayerPort 适配：端口的 play 转给有声书控制器',
+      ),
+      Allowance(
+        'fushi/lib/src/media/manga/audio/manga_audio_studio_page.dart',
+        justAudioPlay,
+        1,
+        '漫画配音工作室试听（用户点）',
       ),
       Allowance(
         'fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
@@ -229,6 +345,12 @@ abstract final class PlaybackPlaySites {
         '漫画朗读：用户点播放 / 点行播放、PlaybackHoldSet 适配续播',
       ),
       Allowance(
+        'fushi/lib/src/media/manga/reader/manga_lookup_pause.dart',
+        mangaLookupResume,
+        1,
+        'PlaybackHoldSet 适配续播',
+      ),
+      Allowance(
         'fushi/lib/src/media/manga/reader/manga_read_aloud_bar.dart',
         mangaPlay,
         1,
@@ -236,9 +358,39 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/media/music/mpv_music_output_backend.dart',
+        mediaKitOpen,
+        3,
+        '音乐 mpv 输出后端本身：openPair 的 play 由引擎给出；切换期拖动重开前一首按原播放态续',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/mpv_music_output_backend.dart',
         mediaKitPlay,
         1,
         '音乐 mpv 输出后端本身（引擎的出声出口）',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_crossfade.dart',
+        crossfadeOpenIncoming,
+        1,
+        '交叉淡入淡出后端：把引擎的命令转给出声的子实例 / 到点起下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_crossfade.dart',
+        musicBackendOpenPair,
+        3,
+        '交叉淡入淡出后端：把引擎的命令转给出声的子实例 / 到点起下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_crossfade.dart',
+        musicBackendPlay,
+        2,
+        '交叉淡入淡出后端：把引擎的命令转给出声的子实例 / 到点起下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_queue_feed.dart',
+        musicAppendToQueue,
+        1,
+        '队列来源续接：最后一首自然放完后追加并接着放（用户开的电台式队列）',
       ),
       Allowance(
         'fushi/lib/src/media/music/music_queue_feed.dart',
@@ -253,6 +405,18 @@ abstract final class PlaybackPlaySites {
         '区间试听（用户点）',
       ),
       Allowance(
+        'fushi/lib/src/media/music/music_routing_backend.dart',
+        musicBackendOpenPair,
+        2,
+        '输出路由后端：把引擎的命令转给当前子后端',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_routing_backend.dart',
+        musicBackendPlay,
+        1,
+        '输出路由后端：把引擎的命令转给当前子后端',
+      ),
+      Allowance(
         'fushi/lib/src/media/music/music_session.dart',
         musicPlay,
         2,
@@ -260,9 +424,33 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/media/music/music_session.dart',
+        musicSkipNext,
+        1,
+        '系统媒体会话 / 耳机的上一首、下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_session.dart',
+        musicSkipPrevious,
+        1,
+        '系统媒体会话 / 耳机的上一首、下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/media/music/music_session.dart',
         musicToggle,
         1,
         'PlaybackHoldSet 适配续播、系统媒体会话播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/media/playback/playback_hold_set.dart',
+        holdTargetResume,
+        1,
+        'hold set 唯一的续播出口：全部原因放手、仍欠续播时',
+      ),
+      Allowance(
+        'fushi/lib/src/media/video/video_background_media_session.dart',
+        videoMediaSessionPlay,
+        1,
+        'PlaybackHoldSet 适配 / 系统媒体会话的播放键',
       ),
       Allowance(
         'fushi/lib/src/media/video/video_background_media_session.dart',
@@ -277,6 +465,12 @@ abstract final class PlaybackPlaySites {
         '从卡片来源跳回原曲起播（用户点）',
       ),
       Allowance(
+        'fushi/lib/src/mining/web_mine_replay.dart',
+        webMineReplayPlay,
+        1,
+        '网页制卡回放（用户点）',
+      ),
+      Allowance(
         'fushi/lib/src/models/app_model.dart',
         audiobookPlay,
         1,
@@ -284,9 +478,57 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/models/app_model.dart',
+        musicSkipNext,
+        1,
+        '桌面歌词 / 托盘的上一首、下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/models/app_model.dart',
+        musicSkipPrevious,
+        1,
+        '桌面歌词 / 托盘的上一首、下一首',
+      ),
+      Allowance(
+        'fushi/lib/src/models/app_model.dart',
         musicToggle,
         1,
         '桌面歌词 / 托盘的播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicCtlJumpTo,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicCtlPlay,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicCtlPlayQueue,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicCtlSkipNext,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicCtlSkipPrevious,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicJumpTo,
+        1,
+        _remote,
       ),
       Allowance(
         'fushi/lib/src/ops/ctl_music_routes.dart',
@@ -301,10 +543,46 @@ abstract final class PlaybackPlaySites {
         _remote,
       ),
       Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicSkipNext,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_music_routes.dart',
+        musicSkipPrevious,
+        1,
+        _remote,
+      ),
+      Allowance(
         'fushi/lib/src/ops/ctl_online_routes.dart',
         audiobookPlay,
         2,
         _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_online_routes.dart',
+        videoRemotePlay,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_online_routes.dart',
+        videoRemoteToggle,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_reader_routes.dart',
+        readerRemoteGoToPercent,
+        1,
+        _remote,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/audio_recorder_page.dart',
+        justAudioPlay,
+        2,
+        '录音页回放（用户点）',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/home_nav_peek.dart',
@@ -374,9 +652,33 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
+        musicSkipNext,
+        3,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
+        musicSkipPrevious,
+        3,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
         musicToggle,
         3,
         _toggle,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart',
+        musicSkipNext,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart',
+        musicSkipPrevious,
+        1,
+        _user,
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart',
@@ -398,6 +700,18 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_now_playing_bar.dart',
+        musicSkipNext,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_now_playing_bar.dart',
+        musicSkipPrevious,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_now_playing_bar.dart',
         musicToggle,
         1,
         _toggle,
@@ -406,6 +720,12 @@ abstract final class PlaybackPlaySites {
         'fushi/lib/src/pages/implementations/music/music_plugin_pages.dart',
         musicPlayQueue,
         2,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_queue_panel.dart',
+        musicJumpTo,
+        1,
         _user,
       ),
       Allowance(
@@ -418,6 +738,18 @@ abstract final class PlaybackPlaySites {
         'fushi/lib/src/pages/implementations/music/music_server_pages.dart',
         musicPlayQueue,
         3,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_shortcuts.dart',
+        musicSkipNext,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_shortcuts.dart',
+        musicSkipPrevious,
+        1,
         _user,
       ),
       Allowance(
@@ -469,6 +801,12 @@ abstract final class PlaybackPlaySites {
         _user,
       ),
       Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+        audiobookOnReaderPageBounds,
+        1,
+        '文字领读：用户翻屏后音频跟到新屏（正在播才接着播）',
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/reader_fushi/caret.part.dart',
         audiobookToggle,
         1,
@@ -497,6 +835,12 @@ abstract final class PlaybackPlaySites {
         audiobookToggle,
         1,
         _toggle,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/companion.part.dart',
+        readerRemoteGoToPercent,
+        1,
+        '副屏伴侣的显式播放命令',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/reader_fushi/lookup.part.dart',
@@ -557,6 +901,18 @@ abstract final class PlaybackPlaySites {
         mediaKitPlay,
         1,
         '卡片视频片段的播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/srs/srs_card_video_clip.dart',
+        srsClipPlay,
+        4,
+        '卡片视频片段的播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/companion.part.dart',
+        videoRemoteToggle,
+        1,
+        '副屏伴侣的显式播放命令',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/companion.part.dart',
@@ -638,6 +994,12 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/web_source.part.dart',
+        videoLoadWeb,
+        1,
+        '网页站点当播放后端开一集（用户打开）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/web_source.part.dart',
         videoPlay,
         1,
         '跨设备接力：对端在播，按接力计划恢复播放',
@@ -716,14 +1078,38 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/platform/home_widgets/home_widget_live_activities.dart',
+        musicSkipNext,
+        1,
+        '锁屏 / 小组件 / 灵动岛的播放按钮',
+      ),
+      Allowance(
+        'fushi/lib/src/platform/home_widgets/home_widget_live_activities.dart',
+        musicSkipPrevious,
+        1,
+        '锁屏 / 小组件 / 灵动岛的播放按钮',
+      ),
+      Allowance(
+        'fushi/lib/src/platform/home_widgets/home_widget_live_activities.dart',
         musicToggle,
         1,
         '锁屏 / 小组件 / 灵动岛的播放按钮',
       ),
       Allowance(
+        'fushi/lib/src/second_screen/companion/companion_bridge.dart',
+        companionNowPlayingToggle,
+        1,
+        '副屏伴侣的显式播放命令',
+      ),
+      Allowance(
         'fushi/lib/src/second_screen/companion/companion_library_app_data.dart',
         musicPlayQueue,
         2,
+        '副屏伴侣的显式播放命令',
+      ),
+      Allowance(
+        'fushi/lib/src/second_screen/companion/companion_library_service.dart',
+        companionLibraryOpen,
+        1,
         '副屏伴侣的显式播放命令',
       ),
       Allowance(
@@ -749,6 +1135,36 @@ abstract final class PlaybackPlaySites {
         audiobookToggle,
         1,
         '副屏伴侣的显式播放命令',
+      ),
+      Allowance(
+        'fushi/lib/src/second_screen/companion/modules/reader_companion_hook.dart',
+        readerCompanionCommand,
+        1,
+        '副屏伴侣的显式播放命令',
+      ),
+      Allowance(
+        'fushi/lib/src/second_screen/companion/modules/video_companion_hook.dart',
+        videoCompanionReplay,
+        1,
+        '副屏伴侣的显式播放命令',
+      ),
+      Allowance(
+        'fushi/lib/src/second_screen/input/controller_lookup_mode.dart',
+        controllerLookupExited,
+        2,
+        '手柄查词模式退出：交还查词时的按住（阅读器续播）',
+      ),
+      Allowance(
+        'fushi/lib/src/srs/srs_card_video_channel.dart',
+        srsHandlePlayFromStart,
+        1,
+        '卡片视频片段的播放键（经副屏通道）',
+      ),
+      Allowance(
+        'fushi/lib/src/utils/misc/desktop_audio_playback.dart',
+        justAudioPlay,
+        2,
+        '桌面查词发音的播放出口（用户点发音 / 自动发音设置）',
       ),
     ],
   );

@@ -292,6 +292,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   MusicQueueContext _context = MusicQueueContext.mixed;
   MusicPlaySource? _source;
   bool _shuffled = false;
+  @playIntentState
   bool _playing = false;
   Duration _position = Duration.zero;
 
@@ -356,6 +357,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   int _openGen = 0;
 
   /// 正在打开当前曲目（在线曲目取流中）。
+  @playIntentState
   bool _resolving = false;
 
   /// 当前曲目打开失败：后端里没有它（或停在失败处），[play] / [seek] 必须重开而不是续播。
@@ -745,7 +747,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 见 [resolveStartPosition]）；[startAt] 给了就直接从那儿开始（原位重开），不再查断点。
   /// [announce] = 是否记一次「开始播放」（原位重开不记）。
   Future<void> _openCurrent({
-    required bool play,
+    @playbackGate required bool play,
     bool userInitiated = true,
     EpisodeStartIntent? startIntent,
     Duration? startAt,
@@ -973,6 +975,7 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 下一首。当前项由后端自管队列时交给后端换歌（Fushi 队列不动）；那一项已失败 / 已结束
   /// 时按播放重开它。
+  @startsPlayback
   Future<void> skipNext() async {
     if (externalQueue) {
       if (_resolving) return;
@@ -999,6 +1002,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   }
 
   /// 上一首 / 回到本曲开头。当前项由后端自管队列时无操作（后端不给回退）。
+  @startsPlayback
   Future<void> skipPrevious() async {
     if (current == null || externalQueue) return;
     if (!musicPreviousGoesBack(_position) || _index == 0) {
@@ -1013,6 +1017,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   }
 
   /// 跳到队列第 [i] 首。
+  @startsPlayback
   Future<void> jumpTo(int i) async {
     if (i < 0 || i >= _queue.length) return;
     _index = i;
@@ -1022,6 +1027,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 往队尾追加 [items]（电台式续播，见 `MusicQueueFeedRunner`）。当前是最后一首时更新预排的
   /// 下一首；最后一首已经放完停下（[_ended]）时直接接着放追加的第一首。自管队列 / 空队列
   /// 时无操作。
+  @startsPlayback
   Future<void> appendToQueue(List<MusicPlayItem> items) async {
     if (items.isEmpty || _queue.isEmpty || externalQueue) return;
     final bool wasLast = _index == _queue.length - 1;

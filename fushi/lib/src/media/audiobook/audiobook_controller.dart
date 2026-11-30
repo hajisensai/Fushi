@@ -2912,6 +2912,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// [adoptOnly]：只登记范围、不做翻屏决策（[onTextLeadsActivated] 那次补报——
   /// 屏幕不是用户翻到的）。音频若不在这一屏且正在播，通知一次让 reader 按
   /// [shouldRevealCurrentCue] 把正文带到音频所在屏，而不是把音频拽到这一屏。
+  @startsPlayback
   Future<void> onReaderPageBounds(
     TextLeadsPageBounds? bounds, {
     bool adoptOnly = false,
