@@ -6,8 +6,11 @@
 /// 规则（ready-check）按这个标记认来源：对带标记成员的每次读取、以及由它经本文件局部
 /// 数据流派生的值的每次读取都计一处，只有账本里写明生产理由的生命周期门有额度。
 ///
-/// 只标两类：装载状态的**来源字段**，和**原样对外暴露**它的成员（成员体里对来源的读取
-/// 不计，计在使用方）。读来源却不带标记的成员，规则在成员体里计数。
+/// 只标三类：装载状态的**来源字段**；**原样对外暴露**它的成员（成员体里对来源的读取
+/// 不计，计在使用方）；把已装载状态递给子树的 **`InheritedWidget` 宿主类**（如
+/// `ShortcutBindingScope`）——按祖先探它在不在（`getInheritedWidgetOfExactType` /
+/// `dependOnInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType` 的结果被当值问，
+/// 而不是 `?? (throw …)` / `!` 当必有）同样计一处。读来源却不带标记的成员，规则在成员体里计数。
 final class LoadState {
   const LoadState();
 }
@@ -23,7 +26,8 @@ const LoadState loadState = LoadState();
 /// 类型化 getter、懒初始化字段、构造初始化、`ref.watch` / `read` 读到的 provider 创建函数都
 /// 由体派生），不要求标记。这个标记只是派生边界外的补充来源，不是必须的：返回 provider 的
 /// 函数（`prefProvider(key)`，读它的地方经函数返回值才到 provider）、抽象接口成员（经接口
-/// 的静态类型访问看不见别的库里的实现）。标在有体的成员上也认，只是不必要。
+/// 的静态类型访问看不见别的库里的实现）。标在有体的成员 / 变量上是多余的，规则当一处
+/// 不可记账的 ready-check 报出来（派生已经覆盖，留着只会让人以为必须手写）。
 final class ThrowsUntilLoaded {
   const ThrowsUntilLoaded();
 }

@@ -70,7 +70,9 @@ import 'not_loaded_throws.dart';
 ///     `UncontrolledProviderScope`（`BuildContext` 的
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
 ///     `getInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType`，类型实参解析到
-///     riverpod 的那两个类）的，每次探计一处。
+///     riverpod 的那两个类）的，每次探计一处；类型实参是带 `@loadState` 的
+///     `InheritedWidget`（把已装载状态递给子树的宿主，例如 `ShortcutBindingScope`）同样计，
+///     除非结果当必有用（`?? (throw …)` / `!`，宿主缺席就抛、不给默认值）。
 ///
 /// 管不到的（写在这里，靠行为测试守）：表名本身运行期才知道（`'FROM $table'`）、
 /// `TableUpdateQuery.onTableName` 这类按字符串点名的 drift API；`@loadState` 的跨库转发——
@@ -620,6 +622,10 @@ final class _LoadStateFlow {
   /// [node] 是不是装载状态的一次读取（来源或派生值；写、非空或抛不算）。
   bool isObservation(SimpleIdentifier node) {
     final Element? element = node.element;
+    // 类上的 `@loadState` 标的是宿主（[_ProviderScopeProbe]），类名 / 构造函数名不是值。
+    if (element is InterfaceElement || element is ConstructorElement) {
+      return false;
+    }
     final Element? canon = _canon(element);
     final bool source = hasLoadState(element);
     if (!source && (canon == null || !derived.contains(canon))) return false;
@@ -1154,6 +1160,10 @@ final class _ProviderScopeProbe {
     'UncontrolledProviderScope',
   };
 
+  /// [node] 是不是一次「按祖先探宿主在不在」：四种按类型找祖先的方法，类型实参是
+  /// riverpod 的两个宿主类，或带 `@loadState` 的 `InheritedWidget`（应用把已装载的进程
+  /// 状态递给子树的宿主，例如快捷键注册表的 `ShortcutBindingScope`，BUG-5644）。
+  /// `probe ?? (throw …)` / `probe!` 是「宿主必在、缺席就抛」，不给默认值，不算。
   static bool isProbe(MethodInvocation node) {
     if (!_lookups.contains(node.methodName.name)) return false;
     final Element? method = node.methodName.element;
@@ -1171,7 +1181,36 @@ final class _ProviderScopeProbe {
           isRiverpodLibrary(element.library.uri)) {
         return true;
       }
+      if (type is InterfaceType &&
+          hasLoadState(type.element) &&
+          _isInheritedWidget(type) &&
+          !_hostRequired(node)) {
+        return true;
+      }
     }
     return false;
+  }
+
+  /// [type] 是不是 Flutter 的 `InheritedWidget`（或子类型）。
+  static bool _isInheritedWidget(InterfaceType type) =>
+      <InterfaceType>[type, ...type.allSupertypes].any(
+        (InterfaceType t) =>
+            t.element.name == 'InheritedWidget' &&
+            _isPackage(t.element.library.uri, 'flutter'),
+      );
+
+  /// `probe ?? (throw …)` / `probe!`（中间可隔括号）。
+  static bool _hostRequired(MethodInvocation node) {
+    AstNode full = node;
+    AstNode? up = node.parent;
+    while (up is ParenthesizedExpression) {
+      full = up;
+      up = up.parent;
+    }
+    if (up is PostfixExpression && up.operator.lexeme == '!') return true;
+    return up is BinaryExpression &&
+        up.operator.lexeme == '??' &&
+        identical(up.leftOperand, full) &&
+        up.rightOperand.unParenthesized is ThrowExpression;
   }
 }

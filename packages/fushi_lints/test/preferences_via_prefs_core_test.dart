@@ -1285,6 +1285,42 @@ Object c(Object context) => ProviderScope.containerOf(context);
             t.lintAt(src, 'containerOf', occurrence: 1),
           ]);
         },
+    'readyCheck_loadStateHostProbe_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // BUG-5644：宿主探测从 riverpod 两个类推广到带 `@loadState` 的 InheritedWidget（把
+          // 已装载的进程状态递给子树的宿主）。探了、缺席给默认的每次算一处；`?? (throw …)` /
+          // `!` 是「宿主必在」不算；不带标记的布局类 InheritedWidget、不是 InheritedWidget 的
+          // 带标记类都不算。
+          const String src = '''
+import 'package:flutter/widgets.dart';
+import 'package:fushi_core/src/prefs/load_state.dart';
+
+@loadState
+class Host extends InheritedWidget {
+  const Host(this.value);
+  final int value;
+}
+
+class Layout extends InheritedWidget {
+  const Layout();
+}
+
+@loadState
+class NotAWidget {}
+
+int a(BuildContext c) => c.getInheritedWidgetOfExactType<Host>()?.value ?? 0;
+int b(BuildContext c) =>
+    (c.getInheritedWidgetOfExactType<Host>() ?? (throw StateError('x'))).value;
+int d(BuildContext c) => c.dependOnInheritedWidgetOfExactType<Host>()!.value;
+bool e(BuildContext c) => c.getInheritedWidgetOfExactType<Layout>() != null;
+bool f(BuildContext c) => c.getInheritedWidgetOfExactType<NotAWidget>() != null;
+bool g(BuildContext c) => c.findAncestorWidgetOfExactType<Host>() != null;
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'getInheritedWidgetOfExactType', occurrence: 0),
+            t.lintAt(src, 'findAncestorWidgetOfExactType', occurrence: 0),
+          ]);
+        },
     'readyCheck_providerScopeProbe_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 按祖先探宿主在不在、不在就走默认值（media_collection_detail_page /
@@ -1697,6 +1733,14 @@ class UncontrolledProviderScope {}
 ''';
 
 const String _flutterWidgets = '''
+abstract class Widget {
+  const Widget();
+}
+
+abstract class InheritedWidget extends Widget {
+  const InheritedWidget();
+}
+
 abstract class BuildContext {
   Object? getElementForInheritedWidgetOfExactType<T>();
   T? dependOnInheritedWidgetOfExactType<T>();
