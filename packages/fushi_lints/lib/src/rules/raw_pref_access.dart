@@ -4,6 +4,7 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/nullability_suffix.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
@@ -39,14 +40,20 @@ import 'ops_gate_reads.dart';
 ///   会判的键参数 → 必须 `@rawPrefOpaqueAccess`（或改签名让调用方给整个键）。分析器在
 ///   lint 里拿不到别的库的 AST，所以推导结果落在标记上、由声明处这项检查保证与值流相等；
 ///   调用处只看签名 + 标记，调用图上任意层包装都按推导出的语义判。最底层原语（体内直接
-///   查表）没有可追的原语调用，语义就是它的标记。
+///   查表）没有可追的原语调用，语义就是它的标记。值流里来源认不出的局部（复合赋值
+///   `k += …`、模式声明的变量、实参看不到的局部函数 / 闭包形参）按「未知 = 不安全」推成
+///   opaque，与调用处判不受限同一口径。
+/// - **键参数必填且非空**（同属 `misdeclared`）：带标记成员的键参数不能有默认值、不能可空，
+///   否则省略实参 / 传 `null` 时实际读的键（默认值、体内补上的键）调用处看不到。
 /// - 键是几个分支之一（条件 / `??` / switch 表达式）时按各分支的并集判，分支里的常量同样
 ///   过门状态键判据；选分支的条件不进键值。
 /// - 带键的读：键**受限**——常量且不是门状态键（前缀型：非空、且没有门状态键以它开头）；
 ///   以非空常量前缀开头、且没有门状态键以它开头；枚举值上的构造字段（值域由枚举常量闭合，按常量值判）；经函数调用算出（视为该
 ///   函数定义的键族）；或只引用局部变量 / 局部函数形参 / 同库 getter，它们的每个来源也都
-///   受限——就不算交出。键来自成员自己的形参、`this` 的实例成员、门状态读取面 → 交出，
-///   必须带标记。键来自闭包形参 → 闭包被成员原样交出（声明类型能接住函数）时才算。
+///   受限——就不算交出（局部函数 / 闭包的可选形参，省略时的来源是默认值）。键来自成员
+///   自己的形参、`this` 的实例成员、门状态读取面 → 交出，必须带标记。键来自闭包形参：
+///   直接调用的闭包按那次调用的实参追；交给别处调用的闭包只在被成员原样交出（声明类型
+///   能接住函数）时才算。
 /// - 不带键的读（整份快照 / 整表 / 命名参数传键）、tear-off、整表句柄交给结果为 drift
 ///   `Selectable` 的调用：读到的值的静态类型能被成员的声明类型接住（去掉
 ///   `Future` / `FutureOr` / `Stream` 后可赋值，或类型实参里含它）才算交出原样整份；
@@ -289,14 +296,29 @@ class _Declarations extends RecursiveAstVisitor<void> {
     final ExecutableElement? element = node.declaredFragment?.element;
     if (element != null) {
       _contract(element, node.metadata);
-      _conform(element, node.body);
+      _conform(element, node.parameters, node.body);
       _check(element, element.returnType, node.body, element.displayName);
     }
   }
 
-  /// 带标记的成员：标记声明的键语义必须与体内的实际值流一致（[_KeySemantics]）。
-  void _conform(ExecutableElement element, AstNode body) {
+  /// 带标记的成员：键参数必须是调用处一定写出的非空实参（[_KeySemantics._signature]），
+  /// 标记声明的键语义必须与体内的实际值流一致（[_KeySemantics]）。
+  void _conform(
+    ExecutableElement element,
+    FormalParameterList? parameters,
+    AstNode body,
+  ) {
     if (!_isRawPrefMember(element)) return;
+    final (AstNode, String)? signature = _KeySemantics._signature(
+      element,
+      parameters,
+      body,
+    );
+    if (signature != null) {
+      sites.add(
+        RuleSite(signature.$1, RawPrefAccessLedger.misdeclared, signature.$2),
+      );
+    }
     final _KeySemantics semantics = _KeySemantics(element, body);
     body.accept(semantics);
     final (AstNode, String)? mismatch = semantics.mismatch();
@@ -346,7 +368,11 @@ class _Declarations extends RecursiveAstVisitor<void> {
     if (node.parent is! CompilationUnit) return;
     final ExecutableElement? element = node.declaredFragment?.element;
     if (element != null) {
-      _conform(element, node.functionExpression.body);
+      _conform(
+        element,
+        node.functionExpression.parameters,
+        node.functionExpression.body,
+      );
       _check(
         element,
         element.returnType,
@@ -480,8 +506,8 @@ List<Expression> _valueLeaves(Expression e) => switch (e) {
   _ => <Expression>[e],
 };
 
-/// 带标记成员 [member] 的**实际键语义**：沿声明体的值流（局部变量、局部函数形参、分支）
-/// 追它的形参流进了哪些原语调用的键实参、以什么形态。被调的原语按它自己的键语义
+/// 带标记成员 [member] 的**实际键语义**：沿声明体的值流（局部变量、局部函数 / 闭包形参、
+/// 分支）追它的形参流进了哪些原语调用的键实参、以什么形态。被调的原语按它自己的键语义
 /// （[_keyParams] + 标记的 [_KeyKind]）算——包装链逐层由各自声明处的这项检查保证标记与
 /// 值流一致，所以调用图上任意深的包装都能只看签名 + 标记判对。
 ///
@@ -560,14 +586,51 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     }
   }
 
+  /// 带标记成员 [member] 的键参数（[_keyParams]）必须是**必填且非空**的：调用处只按写出的
+  /// 实参判键，可省略的键参数在省略时读的是默认值（`[String p = '']` 整表、
+  /// `{String k = 'module_video_enabled'}` 门状态键），可空的键参数传 `null` 时体内补上的
+  /// 键（`p ?? ''`）调用处同样看不到。违反时回 (位置, 说明)，否则 null。
+  static (AstNode, String)? _signature(
+    ExecutableElement member,
+    FormalParameterList? parameters,
+    AstNode body,
+  ) {
+    final Set<Element> keys = _keyParams(member);
+    for (final FormalParameterElement p in member.formalParameters) {
+      if (!keys.contains(p.baseElement)) continue;
+      final bool optional = !p.isRequired;
+      final bool nullable = p.type.nullabilitySuffix != NullabilitySuffix.none;
+      if (!optional && !nullable) continue;
+      final AstNode at =
+          parameters?.parameters.where((FormalParameter f) {
+            return f.declaredFragment?.element.baseElement == p.baseElement;
+          }).firstOrNull ??
+          parameters ??
+          body;
+      final String what = optional && nullable
+          ? 'optional and nullable'
+          : optional
+          ? 'optional'
+          : 'nullable';
+      return (
+        at,
+        '${member.displayName} takes its key parameter `${p.displayName}` as '
+            '$what, so a call that omits it (or passes null) reads a key call '
+            'sites never see (its default, or what the body substitutes for '
+            'null): make it a required, non-nullable String.',
+      );
+    }
+    return null;
+  }
+
   void _trace(
     Expression key,
     _KeyKind kind,
     AstNode at, {
     required bool verbatim,
-    Set<Element>? visited,
+    Set<(Element, bool)>? visited,
   }) {
-    final Set<Element> seen = visited ?? <Element>{};
+    final Set<(Element, bool)> seen = visited ?? <(Element, bool)>{};
     for (final Expression leaf in _valueLeaves(key)) {
       final Element? element = leaf is SimpleIdentifier ? leaf.element : null;
       if (element != null && params.contains(element.baseElement)) {
@@ -583,26 +646,57 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     }
   }
 
+  /// 局部来源 [local] 流进了键：逐个来源接着追。同一局部按「原样 / 变形」两种上下文各
+  /// 追一次（`k = p; k = '${k}_x'` 里 k 先原样、再在变形式里出现，后者要把 p 算成变形）。
+  /// 来源认不出（复合赋值 `k += …`、模式声明、tear-off 出去的局部函数 / 没被直接调用的
+  /// 闭包的形参，或根本没有来源记录）按「未知 = 不安全」算：与 [_Reads] 判不受限同一口径。
   void _follow(
     Element local,
     _KeyKind kind,
     AstNode at, {
     required bool verbatim,
-    required Set<Element> visited,
+    required Set<(Element, bool)> visited,
   }) {
-    if (!visited.add(local.baseElement)) return;
-    for (final Expression? from
-        in _sources.byElement[local.baseElement] ?? const <Expression?>[]) {
-      if (from != null) {
+    if (!visited.add((local.baseElement, verbatim))) return;
+    final List<Expression?>? sources = _sources.byElement[local.baseElement];
+    if (sources == null) {
+      _unknown(local, at);
+      return;
+    }
+    for (final Expression? from in sources) {
+      if (from == null) {
+        _unknown(local, at);
+      } else {
         _trace(from, kind, at, verbatim: verbatim, visited: visited);
       }
     }
   }
 
+  /// 局部变量、局部函数形参、体内闭包的形参：值来自声明体里看得到的来源（[_Sources]）。
   bool _isLocalSource(Element element) =>
       element is LocalVariableElement ||
       (element is FormalParameterElement &&
-          element.enclosingElement is LocalFunctionElement);
+          (element.enclosingElement is LocalFunctionElement ||
+              _sources.closures.contains(
+                element.enclosingElement?.baseElement,
+              )));
+
+  /// 流进键的局部 [local] 来源认不出：它可能来自本成员的任一形参，也可能经过了变形，
+  /// 调用处判不了 → [_KeyKind.opaque]。成员没有形参时调用方左右不了它，不约束。
+  void _unknown(Element local, AstNode at) {
+    if (params.isEmpty) return;
+    _evidence.putIfAbsent(
+      _KeyKind.opaque,
+      () => (
+        at,
+        'builds its key from `${local.displayName}`, whose value cannot be '
+            'traced (compound assignment, pattern, or a function parameter '
+            'whose arguments are not visible), so it may be a transformed '
+            'parameter (callers cannot be checked against the key actually '
+            'read)',
+      ),
+    );
+  }
 
   /// 形参 [param] 以 [kind] 原语的键（[verbatim] = 原样作为整个键）流进了 [at]。
   void _param(
@@ -669,7 +763,7 @@ class _Referenced extends RecursiveAstVisitor<void> {
   final _KeySemantics owner;
   final _KeyKind kind;
   final AstNode at;
-  final Set<Element> visited;
+  final Set<(Element, bool)> visited;
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
@@ -801,7 +895,7 @@ class _Reads extends RecursiveAstVisitor<void> {
     if (partial != null) {
       return partial ? _KeyVerdict.caller : _KeyVerdict.bounded;
     }
-    final _KeySources sources = _KeySources(domain, values, _sources.closures);
+    final _KeySources sources = _KeySources(domain, values, _sources);
     key.accept(sources);
     if (sources.caller) return _KeyVerdict.caller;
     _KeyVerdict verdict = sources.viaClosure
@@ -1048,11 +1142,11 @@ String _constantPrefix(Expression key) {
 /// getter 留给调用方追来源（[deferred]）；枚举值上的字段按各枚举常量的取值判；经函数调用
 /// 算出的键视为那个函数定义的键族。
 class _KeySources extends RecursiveAstVisitor<void> {
-  _KeySources(this.domain, this.values, this.closures);
+  _KeySources(this.domain, this.values, this.sources);
 
   final _KeyDomain domain;
   final Map<Element, Expression> values;
-  final Set<Element> closures;
+  final _Sources sources;
   bool caller = false;
   bool viaClosure = false;
   final Set<Element> deferred = <Element>{};
@@ -1100,8 +1194,15 @@ class _KeySources extends RecursiveAstVisitor<void> {
     if (element == null) return;
     if (element is FormalParameterElement) {
       final Element? owner = element.enclosingElement;
-      if (owner != null && closures.contains(owner.baseElement)) {
-        viaClosure = true;
+      if (owner != null && sources.closures.contains(owner.baseElement)) {
+        // 直接调用的闭包：形参来源 = 那次调用的实参，接着追；交给别处调用的闭包
+        // 实参看不到，只在闭包被原样交出时算（[viaClosure]）。
+        final List<Expression?>? from = sources.byElement[element.baseElement];
+        if (from != null && !from.contains(null)) {
+          deferred.add(element);
+        } else {
+          viaClosure = true;
+        }
       } else if (owner is LocalFunctionElement) {
         // 局部函数的形参：来源 = 它在声明体里各调用处的实参（tear-off 出去则不受限）。
         deferred.add(element);
@@ -1185,12 +1286,64 @@ class _SourceCollector extends RecursiveAstVisitor<void> {
       <Element, List<Expression?>>{};
   final Set<Element> closures = <Element>{};
 
+  /// 闭包（匿名函数）：直接调用（`((String k) => …)(p)`）时形参的来源是这次调用的实参，
+  /// 按位置 / 名字对上；交给别处调用（`.map((k) => …)`、存进变量）时实参看不到 → null。
   @override
   void visitFunctionExpression(FunctionExpression node) {
     super.visitFunctionExpression(node);
     if (node.parent is FunctionDeclaration) return;
     final Element? element = node.declaredFragment?.element;
     if (element != null) closures.add(element.baseElement);
+    final List<FormalParameter> params =
+        node.parameters?.parameters ?? const <FormalParameter>[];
+    AstNode child = node;
+    AstNode? up = node.parent;
+    while (up is ParenthesizedExpression) {
+      child = up;
+      up = up.parent;
+    }
+    if (up is FunctionExpressionInvocation && identical(up.function, child)) {
+      final List<FormalParameter> positional = <FormalParameter>[
+        for (final FormalParameter p in params)
+          if (p.isPositional) p,
+      ];
+      int index = 0;
+      for (final Argument a in up.argumentList.arguments) {
+        final FormalParameter? target = a is NamedArgument
+            ? params
+                  .where(
+                    (FormalParameter p) =>
+                        p.isNamed && p.name?.lexeme == a.name.lexeme,
+                  )
+                  .firstOrNull
+            : (index < positional.length ? positional[index++] : null);
+        _add(target?.declaredFragment?.element, a.argumentExpression);
+      }
+    } else {
+      for (final FormalParameter p in params) {
+        _add(p.declaredFragment?.element, null);
+      }
+    }
+  }
+
+  /// 局部函数 / 闭包的可选形参：调用处省略时值是默认值（来源），没有默认值时是 null
+  /// （没有来源，但来源已知）。
+  @override
+  void visitFormalParameterList(FormalParameterList node) {
+    super.visitFormalParameterList(node);
+    final AstNode? owner = node.parent;
+    if (owner is! FunctionExpression) return;
+    for (final FormalParameter p in node.parameters) {
+      if (!p.isOptional) continue;
+      final Element? element = p.declaredFragment?.element;
+      if (element == null) continue;
+      final Expression? fallback = p.defaultClause?.value;
+      if (fallback != null) {
+        _add(element, fallback);
+      } else {
+        sources[element.baseElement] ??= <Expression?>[];
+      }
+    }
   }
 
   void _add(Element? element, Expression? source) {

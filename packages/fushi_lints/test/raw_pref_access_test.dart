@@ -472,6 +472,115 @@ class Branches {
         t.lintAt(src, 'getPref', occurrence: 3),
       ]);
     },
+    // 复审 wave1i must-fix 1：带标记成员的键参数可省略（有默认值）或可空时，省略实参 / 传
+    // null 实际读的键（默认值 `''` 整表、默认门状态键、体内 `?? ''` 补上的键）调用处看不到
+    // → 声明处报 misdeclared，要求键参数必填且非空（调用处于是总能看到完整的键）。
+    // 复审的两条变异原样写进来：`mutDump()` / `mutGate2()` 的读在声明处被拦下。
+    'optionalOrNullableKeyParams_misdeclared': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+class Opt {
+  Opt(this.db);
+  final FushiDatabase db;
+
+  @rawPrefPrefixAccess
+  Future<Map<String, String>> mutAll([String pa = '']) =>
+      db.getPrefsByPrefix(pa);
+  @rawPrefAccess
+  Future<String?> mutKey({String pc = 'module_video_enabled'}) =>
+      db.getPref(pc);
+  @rawPrefPrefixAccess
+  Future<Map<String, String>> mutNullable(String? pn) =>
+      db.getPrefsByPrefix(pn ?? '');
+  @rawPrefAccess
+  Future<String?> goodRequired(String pr) => db.getPref(pr);
+
+  Future<Map<String, String>> mutDump() => mutAll();
+  Future<String?> mutGate2() => mutKey();
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/opt.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, "String pa = ''"),
+        t.lintAt(src, "String pc = 'module_video_enabled'"),
+        t.lintAt(src, 'String? pn'),
+      ]);
+    },
+    // 复审 wave1i must-fix 2 + nit：值流里来源认不出的局部（复合赋值 `k += …`、模式声明的
+    // 变量、交给别处调用的闭包的形参）按「未知 = 不安全」推成 opaque，标确切 / 前缀 → 红；
+    // 局部先原样、再在变形式里引用自己（`k = '\${k}_x'`）同样算变形。直接调用的闭包按实参
+    // 追（语义一致不报；不带标记的成员经它把调用方的键交出 → 红）。局部函数可选形参的
+    // 来源是默认值：默认门状态键 → 红，默认不相交的键 → 不报。正确标 opaque 的包装不报，
+    // 它的调用方一律按不受限算。
+    'unknownSources_derivedOpaque': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+class Unk {
+  Unk(this.db);
+  final FushiDatabase db;
+
+  @rawPrefAccess
+  Future<String?> mutEnabled(String pb) {
+    String kb = pb;
+    kb += '_enabled';
+    return db.getPref(kb);
+  }
+  Future<String?> mutGate() => mutEnabled('module_video');
+  @rawPrefAccess
+  Future<String?> mutPattern(String pp) {
+    final (String kp, int _) = (pp, 0);
+    return db.getPref(kp);
+  }
+  @rawPrefAccess
+  Future<String?> mutSelf(String ps) {
+    String ks = ps;
+    ks = '\${ks}_enabled';
+    return db.getPref(ks);
+  }
+  @rawPrefPrefixAccess
+  Iterable<Future<Map<String, String>>> mutMapped(String pm) =>
+      <String>[pm].map((String km) => db.getPrefsByPrefix(km));
+  @rawPrefAccess
+  Future<String?> goodIife(String pi) => ((String ki) => db.getPref(ki))(pi);
+  Future<String?> iifeUnmarked(String qi) =>
+      ((String kq) => db.readKey(kq))(qi);
+  Future<String?> localDefault() {
+    Future<String?> read([String kd = 'module_video_enabled']) =>
+        db.readKey(kd);
+    return read();
+  }
+  Future<String?> localDefaultSafe() {
+    Future<String?> read([String ke = 'safe_key']) => db.readKey(ke);
+    return read();
+  }
+  @rawPrefOpaqueAccess
+  Future<String?> goodCompound(String pg) {
+    String kg = pg;
+    kg += '_enabled';
+    return db.getPref(kg);
+  }
+  Future<String?> callsGoodCompound() => goodCompound('module_video');
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/unk.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'kb', occurrence: 2),
+        t.lintAt(src, 'kp', occurrence: 1),
+        t.lintAt(src, 'ks', occurrence: 3),
+        t.lintAt(src, 'km', occurrence: 1),
+        t.lintAt(src, 'readKey', occurrence: 0),
+        t.lintAt(src, 'readKey', occurrence: 1),
+        t.lintAt(src, 'goodCompound', occurrence: 1),
+      ]);
+    },
     'outsideScope_notChecked': (RawPrefAccessTest t) async {
       final String path = t.writePackageFile('test/x_test.dart', '''
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -518,6 +627,8 @@ class FushiDatabase {
   Future<int> delete(Object table) async => 0;
   @rawPrefAccess
   Future<String?> getPref(String key) async => null;
+  @rawPrefAccess
+  Future<String?> readKey(String key) async => null;
   @rawPrefPrefixAccess
   Future<Map<String, String>> getPrefsByPrefix(String prefix) async =>
       <String, String>{};
