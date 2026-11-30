@@ -114,6 +114,88 @@ void main() {
       );
     });
 
+    // 2026-11-30: sched_dist_job_test writes a fixture file whose text
+    // holds a Linux test-on annotation, and the text scanner pinned the
+    // whole suite to Linux. Only code counts: string and comment text never.
+    test('gates and tags inside strings or comments do not count', () {
+      for (final String src in <String>[
+        "final String f = \"$_testOn('linux')\nlibrary;\";",
+        "final String f = '''\n$_testOn('linux')\n''';",
+        "final String f = r'$_testOn(\"linux\")';",
+        "// $_testOn('linux')\nvoid main() {}",
+        "/* $_testOn('linux') /* nested */ */ void main() {}",
+        "void main() { print('${_platform}isWindows'); }",
+        "/// ${_platform}isMacOS\nvoid main() {}",
+        "final String f = \"$_tags(['$_goldenTag'])\";",
+        "final String f = \"x($_tagsArg ['$_chrome'])\";",
+        "void main() {} // $_tagsArg '$_ffmpeg'",
+      ]) {
+        final SuiteRequirement r = scanSuiteRequirement(src);
+        expect(r.platforms, isEmpty, reason: src);
+        expect(r.capabilities, isEmpty, reason: src);
+      }
+    });
+
+    test('code inside an interpolation counts; a test-on that is not the '
+        'leading (library) annotation does not', () {
+      expect(
+        scanSuiteRequirement(
+          "void main() { print('on \${${_platform}isWindows}'); }",
+        ).platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement(
+          "$_testOn('vm')\nlibrary;\nvoid main() {}\n"
+          "class A { $_testOn('linux') void f() {} }",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement(
+          "// header\n$_testOn('linux')\nlibrary;\nvoid main() {}",
+        ).platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, $_tagsArg const <String>['$_chrome']);",
+        ).capabilities,
+        <String>{_chrome},
+      );
+    });
+
+    test("a test's own testOn gates like a platform check", () {
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: 'windows');").platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: '!windows');").platforms,
+        <DistPlatform>{DistPlatform.macos},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, testOn: 'windows || linux || mac-os');",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement("// testOn: 'windows'\nvoid main() {}").platforms,
+        isEmpty,
+      );
+    });
+
+    test('the suite of the live-run regression is not pinned', () {
+      // Its own leading annotation is a VM one; its fixtures write other
+      // annotations into strings.
+      final SuiteRequirement r = scanSuiteRequirement(
+        File('test/tools/sched_dist_job_test.dart').readAsStringSync(),
+      );
+      expect(r.platforms, isEmpty);
+      expect(r.capabilities, isEmpty);
+    });
+
     test('a selector nobody can read, or no worker platform matches: '
         'left unpinned', () {
       expect(platformsAdmittedBy('windows &&'), DistPlatform.values.toSet());
@@ -161,7 +243,6 @@ void main() {
 
     test('every selector-gated suite of the repo is only placed where its '
         'selector admits', () {
-      final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');
       final Directory repo = Directory.current.parent;
       final List<File> suites = <File>[
         for (final Directory root in <Directory>[
@@ -180,12 +261,13 @@ void main() {
       int gated = 0;
       for (final File suite in suites) {
         final String source = suite.readAsStringSync();
-        final Iterable<RegExpMatch> selectors = selector.allMatches(source);
+        // The file's real selectors (its library annotations), not text.
+        final List<String> selectors = distSuiteTestOn(source);
         if (selectors.isEmpty) continue;
         gated++;
         final Set<DistPlatform> placed = scanSuiteRequirement(source).platforms;
-        for (final RegExpMatch m in selectors) {
-          final Set<DistPlatform> admitted = platformsAdmittedBy(m.group(1)!);
+        for (final String sel in selectors) {
+          final Set<DistPlatform> admitted = platformsAdmittedBy(sel);
           if (admitted.isEmpty) continue;
           expect(
             admitted.containsAll(placed.isEmpty ? DistPlatform.values : placed),
@@ -193,7 +275,7 @@ void main() {
             reason:
                 '${suite.path}: placed on '
                 '${placed.isEmpty ? 'any platform' : placed} but its '
-                'selector "${m.group(1)}" only admits $admitted',
+                'selector "$sel" only admits $admitted',
           );
         }
       }

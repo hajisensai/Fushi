@@ -50,31 +50,49 @@ class SuiteRequirement {
   final Set<String> capabilities;
 }
 
-final RegExp _platformCheck = RegExp(r'Platform\.is(Windows|MacOS)\b');
-final RegExp _testOn = RegExp(r'''@TestOn\(\s*['"]([^'"]*)['"]''');
-final RegExp _tagsAnnotation = RegExp(r'@Tags\(([^)]*)\)');
-final RegExp _tagsNamedArg = RegExp(
-  r'''\btags:\s*(?:const\s+)?(?:<String>\s*)?(\[[^\]]*\]|'[^']*'|"[^"]*")''',
-);
-final RegExp _quoted = RegExp(r'''['"]([A-Za-z0-9_-]+)['"]''');
-
 /// Reads the platform gates and capability tags out of a test file.
 ///
-/// Static and file-level on purpose: one `Platform.isWindows` anywhere pins
-/// the whole file to Windows, which over-pins a little but never lets a
-/// Windows-only branch be silently skipped on a Mac.
+/// Static and file-level on purpose: one `Platform.isWindows` anywhere in
+/// the code pins the whole file to Windows, which over-pins a little but
+/// never lets a Windows-only branch be silently skipped on a Mac.
+///
+/// Only code counts, never the text of a string or a comment (2026-11-30:
+/// sched_dist_job_test writes a fixture file containing a Linux test-on
+/// annotation and was pinned to Linux by it): the source is tokenized
+/// ([_dartTokens]); `@TestOn` / `@Tags` count only as the file's leading
+/// annotations (the library's, where package:test reads them), `tags:` and
+/// `testOn:` only as named arguments in code, `Platform.isX` only as code
+/// (an interpolation inside a string is code). A test's own `testOn:` gates
+/// like a platform check: it pins to the Windows / macOS its selector
+/// admits when it does not admit every platform.
 SuiteRequirement scanSuiteRequirement(String source) {
+  final List<_Tok> toks = _dartTokens(source);
   final Set<DistPlatform> platforms = <DistPlatform>{};
-  for (final RegExpMatch m in _platformCheck.allMatches(source)) {
-    platforms.add(
-      m.group(1) == 'Windows' ? DistPlatform.windows : DistPlatform.macos,
-    );
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (toks[i].isWord('Platform') && toks[i + 1].isPunct('.')) {
+      final _Tok what = toks[i + 2];
+      if (what.isWord('isWindows')) platforms.add(DistPlatform.windows);
+      if (what.isWord('isMacOS')) platforms.add(DistPlatform.macos);
+    }
   }
+  for (int i = 0; i + 2 < toks.length; i++) {
+    final String? selector = toks[i + 2].string;
+    if (!toks[i].isWord('testOn') ||
+        !toks[i + 1].isPunct(':') ||
+        selector == null) {
+      continue;
+    }
+    final Set<DistPlatform> one = platformsAdmittedBy(selector);
+    if (one.length < DistPlatform.values.length) {
+      platforms.addAll(one.where(kDistPinnablePlatforms.contains));
+    }
+  }
+  final List<(String, List<_Tok>)> annotations = _leadingAnnotations(toks);
   // Every selector has to admit the platform (a file carries one, on its
   // library): where one does not, nothing of the file is loaded.
   Set<DistPlatform>? admitted;
-  for (final RegExpMatch m in _testOn.allMatches(source)) {
-    final Set<DistPlatform> one = platformsAdmittedBy(m.group(1)!);
+  for (final String selector in _testOnSelectors(annotations)) {
+    final Set<DistPlatform> one = platformsAdmittedBy(selector);
     admitted = admitted == null ? one : admitted.intersection(one);
   }
   if (admitted != null &&
@@ -88,15 +106,228 @@ SuiteRequirement scanSuiteRequirement(String source) {
       ..addAll(narrowed.isEmpty ? admitted : narrowed);
   }
   final Set<String> capabilities = <String>{};
-  for (final RegExp pattern in <RegExp>[_tagsAnnotation, _tagsNamedArg]) {
-    for (final RegExpMatch m in pattern.allMatches(source)) {
-      for (final RegExpMatch q in _quoted.allMatches(m.group(1)!)) {
-        final String tag = q.group(1)!;
-        if (kDistCapabilityTags.contains(tag)) capabilities.add(tag);
+  void addTags(Iterable<_Tok> value) {
+    for (final _Tok t in value) {
+      final String? tag = t.string;
+      if (tag != null && kDistCapabilityTags.contains(tag)) {
+        capabilities.add(tag);
       }
     }
   }
+
+  for (final (String name, List<_Tok> args) in annotations) {
+    if (name == 'Tags') addTags(args);
+  }
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (!toks[i].isWord('tags') || !toks[i + 1].isPunct(':')) continue;
+    // `tags: 'x'`, `tags: ['x', 'y']`, `tags: const <String>['x']`.
+    int j = i + 2;
+    if (toks[j].isWord('const')) j++;
+    if (j < toks.length && toks[j].isPunct('<')) {
+      while (j < toks.length && !toks[j].isPunct('>')) {
+        j++;
+      }
+      j++;
+    }
+    if (j >= toks.length) continue;
+    if (toks[j].string != null) {
+      addTags(<_Tok>[toks[j]]);
+    } else if (toks[j].isPunct('[')) {
+      final List<_Tok> list = <_Tok>[];
+      for (j++; j < toks.length && !toks[j].isPunct(']'); j++) {
+        list.add(toks[j]);
+      }
+      addTags(list);
+    }
+  }
   return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+}
+
+/// The `@TestOn` selectors of a test file: those of its leading (library)
+/// annotations, never text in a string or a comment.
+List<String> distSuiteTestOn(String source) =>
+    _testOnSelectors(_leadingAnnotations(_dartTokens(source)));
+
+List<String> _testOnSelectors(List<(String, List<_Tok>)> annotations) =>
+    <String>[
+      for (final (String name, List<_Tok> args) in annotations)
+        if (name == 'TestOn' && args.isNotEmpty && args.first.string != null)
+          args.first.string!,
+    ];
+
+/// One token of Dart source: a word (identifier, keyword, number), a
+/// punctuation character, or a string literal ([string]: its text without
+/// the interpolations, adjacent literals joined; the interpolations' code
+/// is tokenized like the rest).
+class _Tok {
+  const _Tok.word(this.text) : string = null, punct = false;
+  const _Tok.punct(this.text) : string = null, punct = true;
+  const _Tok.string(String this.string) : text = '', punct = false;
+
+  final String text;
+  final String? string;
+  final bool punct;
+
+  bool isWord(String name) => string == null && !punct && text == name;
+  bool isPunct(String c) => punct && text == c;
+}
+
+/// The file's leading annotations (before anything else: the library's):
+/// name and the tokens of its arguments, outermost parentheses removed.
+List<(String, List<_Tok>)> _leadingAnnotations(List<_Tok> toks) {
+  final List<(String, List<_Tok>)> out = <(String, List<_Tok>)>[];
+  int i = 0;
+  while (i + 1 < toks.length &&
+      toks[i].isPunct('@') &&
+      toks[i + 1].string == null &&
+      !toks[i + 1].punct) {
+    String name = toks[i + 1].text;
+    i += 2;
+    while (i + 1 < toks.length && toks[i].isPunct('.')) {
+      name = toks[i + 1].text;
+      i += 2;
+    }
+    final List<_Tok> args = <_Tok>[];
+    if (i < toks.length && toks[i].isPunct('(')) {
+      int depth = 0;
+      for (; i < toks.length; i++) {
+        final _Tok t = toks[i];
+        if (t.isPunct('(')) depth++;
+        if (t.isPunct(')')) depth--;
+        if (depth == 0) {
+          i++;
+          break;
+        }
+        if (!(depth == 1 && t.isPunct('('))) args.add(t);
+      }
+    }
+    out.add((name, args));
+  }
+  return out;
+}
+
+bool _isWordStart(int c) =>
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a) ||
+    c == 0x5f ||
+    c == 0x24;
+
+bool _isWordPart(int c) => _isWordStart(c) || (c >= 0x30 && c <= 0x39);
+
+/// Tokenizes Dart source well enough to tell code from strings and
+/// comments: `//` and nested `/* */` comments are dropped; string literals
+/// (raw or not, single or triple quoted) become one [_Tok.string] each,
+/// their `$name` / `${...}` interpolations tokenized as code.
+List<_Tok> _dartTokens(String src) {
+  final List<_Tok> out = <_Tok>[];
+  _lexInto(src, 0, out, untilBrace: false);
+  final List<_Tok> joined = <_Tok>[];
+  for (final _Tok t in out) {
+    final String? s = t.string;
+    final String? last = joined.isEmpty ? null : joined.last.string;
+    if (s != null && last != null) {
+      joined.last = _Tok.string(last + s);
+    } else {
+      joined.add(t);
+    }
+  }
+  return joined;
+}
+
+/// Lexes [s] from [start] into [out]; with [untilBrace], stops after the
+/// `}` that closes an interpolation. Returns the index after what it read.
+int _lexInto(String s, int start, List<_Tok> out, {required bool untilBrace}) {
+  int i = start;
+  int depth = 0;
+  final int n = s.length;
+  while (i < n) {
+    final int c = s.codeUnitAt(i);
+    final int next = i + 1 < n ? s.codeUnitAt(i + 1) : -1;
+    if (c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d) {
+      i++;
+    } else if (c == 0x2f && next == 0x2f) {
+      final int eol = s.indexOf('\n', i);
+      i = eol < 0 ? n : eol + 1;
+    } else if (c == 0x2f && next == 0x2a) {
+      int nest = 0;
+      while (i < n) {
+        if (s.startsWith('/*', i)) {
+          nest++;
+          i += 2;
+        } else if (s.startsWith('*/', i)) {
+          nest--;
+          i += 2;
+          if (nest == 0) break;
+        } else {
+          i++;
+        }
+      }
+    } else if (c == 0x27 || c == 0x22) {
+      i = _lexString(s, i, raw: false, out: out);
+    } else if ((c == 0x72 || c == 0x52) &&
+        (next == 0x27 || next == 0x22) &&
+        (i == 0 || !_isWordPart(s.codeUnitAt(i - 1)))) {
+      i = _lexString(s, i + 1, raw: true, out: out);
+    } else if (_isWordPart(c)) {
+      final int from = i;
+      while (i < n && _isWordPart(s.codeUnitAt(i))) {
+        i++;
+      }
+      out.add(_Tok.word(s.substring(from, i)));
+    } else {
+      if (untilBrace) {
+        if (c == 0x7b) depth++;
+        if (c == 0x7d) {
+          if (depth == 0) return i + 1;
+          depth--;
+        }
+      }
+      out.add(_Tok.punct(String.fromCharCode(c)));
+      i++;
+    }
+  }
+  return i;
+}
+
+/// Lexes the string literal whose opening quote is at [q] into [out]: its
+/// text, then the tokens of its interpolations. Returns the index after the
+/// closing quote (the line end for an unterminated single-line literal).
+int _lexString(String s, int q, {required bool raw, required List<_Tok> out}) {
+  final String quote = s[q];
+  final String close = s.startsWith(quote * 3, q) ? quote * 3 : quote;
+  final bool triple = close.length == 3;
+  int i = q + close.length;
+  final StringBuffer text = StringBuffer();
+  final List<_Tok> code = <_Tok>[];
+  final int n = s.length;
+  while (i < n) {
+    if (s.startsWith(close, i)) {
+      i += close.length;
+      break;
+    }
+    final int c = s.codeUnitAt(i);
+    final int next = i + 1 < n ? s.codeUnitAt(i + 1) : -1;
+    if (!triple && c == 0x0a) break;
+    if (!raw && c == 0x5c && next >= 0) {
+      text.write(s.substring(i, i + 2));
+      i += 2;
+    } else if (!raw && c == 0x24 && next == 0x7b) {
+      i = _lexInto(s, i + 2, code, untilBrace: true);
+    } else if (!raw && c == 0x24 && _isWordStart(next) && next != 0x24) {
+      final int from = i + 1;
+      i = from;
+      while (i < n && _isWordPart(s.codeUnitAt(i)) && s.codeUnitAt(i) != 0x24) {
+        i++;
+      }
+      code.add(_Tok.word(s.substring(from, i)));
+    } else {
+      text.writeCharCode(c);
+      i++;
+    }
+  }
+  out.add(_Tok.string(text.toString()));
+  out.addAll(code);
+  return i;
 }
 
 final RegExp _selectorToken = RegExp(r'[A-Za-z][A-Za-z0-9-]*|&&|\|\||[!()?:]');
