@@ -38,6 +38,7 @@
 //
 // Only dart:* imports: this runs before pub get, when no package_config exists.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -47,7 +48,17 @@ import 'dart:typed_data';
 const String kLinkDir = '.dart_tool/fushi_patched';
 
 /// Bumped when the layout of a store entry changes, so old entries are not reused.
-const String kStoreFormat = 'fushi-patched-pub v1';
+/// v2: every entry carries [kEntryManifest], written last (after the build was
+/// checked against the archive's file list) and before the rename into place.
+const String kStoreFormat = 'fushi-patched-pub v2';
+
+/// Written into an entry as the last step of a build that was checked complete;
+/// an entry without it (or with another key / format) is rebuilt.
+const String kEntryManifest = '.fushi-patched-entry';
+
+/// Shown in `.dart_tool/fushi_patched/` (next to the links) for whoever lands
+/// there from pub's "could not find package ... at .dart_tool/fushi_patched/...".
+const String kLinkDirReadme = 'README.txt';
 
 Future<void> main(List<String> args) async {
   final String command = args.isEmpty ? 'sync' : args.first;
@@ -125,6 +136,7 @@ class PatchedPubEnv {
     required this.store,
     required this.hostedUrl,
     this.log = _stdoutLog,
+    this.httpStall = const Duration(seconds: 60),
   }) {
     if (_isWithin(pubCache, store) || _samePath(pubCache, store)) {
       throw PatchedPubException(
@@ -152,6 +164,10 @@ class PatchedPubEnv {
   final String store;
   final String hostedUrl;
   final void Function(String) log;
+
+  /// A download with no progress for this long fails (instead of hanging
+  /// while it holds its temp build and the store's shared lock).
+  final Duration httpStall;
 }
 
 void _stdoutLog(String line) => stdout.writeln(line);
@@ -293,8 +309,9 @@ String gitUrlFor(String repoRoot, String repo, String sha) {
   final List<File> pubspecs = <File>[
     File('$repoRoot/pubspec.yaml'),
     File('$repoRoot/fushi/pubspec.yaml'),
-    ...?_listDirs('$repoRoot/packages')
-        ?.map((Directory d) => File('${d.path}/pubspec.yaml')),
+    ...?_listDirs(
+      '$repoRoot/packages',
+    )?.map((Directory d) => File('${d.path}/pubspec.yaml')),
   ];
   final RegExp url = RegExp(
     r'''^\s+url:\s*["']?(\S+?)["']?\s*$''',
@@ -360,16 +377,21 @@ String patchHash(PatchTarget t) {
 
 String storeKey(PatchTarget t) => '${t.keyPrefix}-${patchHash(t)}';
 
-/// Makes sure `<store>/<key>` exists (built atomically) and returns it.
+/// Makes sure a complete `<store>/<key>` exists and returns it.
+///
+/// Built in an [OwnedTemp] (gc never removes it while this process lives),
+/// checked file by file against the archive + overlay it came from, marked
+/// complete with [kEntryManifest], and only then renamed into place: an entry
+/// directory either carries the manifest of its own key or is rebuilt.
 Future<Directory> ensureStoreEntry(PatchedPubEnv env, PatchTarget t) async {
   final String key = storeKey(t);
   final Directory entry = Directory('${env.store}/$key');
-  if (entry.existsSync()) return entry;
-  final Directory tmpRoot = Directory('${env.store}/.tmp')
-    ..createSync(recursive: true);
-  final Directory tmp = Directory(
-    '${tmpRoot.path}/$key-$pid-${DateTime.now().microsecondsSinceEpoch}',
-  )..createSync();
+  if (entry.existsSync()) {
+    if (entryComplete(entry, key)) return entry;
+    _retireIncomplete(env, entry);
+  }
+  final OwnedTemp owned = OwnedTemp.create(env, key);
+  final Directory tmp = owned.dir;
   try {
     final TarTree files = switch (t) {
       HostedTarget() => readTarGz(
@@ -378,11 +400,32 @@ Future<Directory> ensureStoreEntry(PatchedPubEnv env, PatchTarget t) async {
       GitTarget() => await gitTree(env, t),
     };
     writeTree(tmp, files);
+    final Map<String, int> expected = <String, int>{
+      for (final MapEntry<String, Uint8List> f in files.files.entries)
+        f.key: f.value.length,
+    };
     for (final String rel in relativeFiles(t.patchDir)) {
+      final File src = File('${t.patchDir.path}/$rel');
       final File dest = File('${tmp.path}/$rel');
       dest.parent.createSync(recursive: true);
-      File('${t.patchDir.path}/$rel').copySync(dest.path);
+      src.copySync(dest.path);
+      expected[rel] = src.lengthSync();
     }
+    final List<String> bad = <String>[
+      for (final MapEntry<String, int> f in expected.entries)
+        if (!File('${tmp.path}/${f.key}').existsSync() ||
+            File('${tmp.path}/${f.key}').lengthSync() != f.value)
+          f.key,
+    ];
+    if (bad.isNotEmpty) {
+      throw PatchedPubException(
+        'build of $key is incomplete: ${bad.length} file(s) missing or short '
+        '(first: ${bad.first}); not putting it into the store',
+      );
+    }
+    File(
+      '${tmp.path}/$kEntryManifest',
+    ).writeAsStringSync(_manifest(key, expected.length));
     try {
       tmp.renameSync(entry.path);
       env.log(
@@ -390,12 +433,116 @@ Future<Directory> ensureStoreEntry(PatchedPubEnv env, PatchTarget t) async {
       );
     } on FileSystemException {
       // Another checkout finished the same entry first: same content, use it.
-      if (!entry.existsSync()) rethrow;
+      if (!entryComplete(entry, key)) rethrow;
     }
   } finally {
-    if (tmp.existsSync()) deleteTree(tmp);
+    owned.release();
   }
   return entry;
+}
+
+String _manifest(String key, int files) =>
+    '$kStoreFormat\n$key\n$files files\n';
+
+/// True when [entry] was renamed into place by a build that checked itself
+/// complete (its manifest names this format and [key]).
+bool entryComplete(Directory entry, String key) {
+  final File m = File('${entry.path}/$kEntryManifest');
+  if (!m.existsSync()) return false;
+  final List<String> lines;
+  try {
+    lines = m.readAsLinesSync();
+  } on FileSystemException {
+    return false;
+  } on FormatException {
+    return false;
+  }
+  return lines.length >= 2 && lines[0] == kStoreFormat && lines[1] == key;
+}
+
+/// Moves an entry without a valid manifest out of the way (into `.tmp/`, which
+/// gc clears) so it can be rebuilt under the same key.
+void _retireIncomplete(PatchedPubEnv env, Directory entry) {
+  final Directory aside = Directory(
+    '${env.store}/.tmp/${_baseName(entry)}-incomplete-$pid-${DateTime.now().microsecondsSinceEpoch}',
+  );
+  aside.parent.createSync(recursive: true);
+  try {
+    entry.renameSync(aside.path);
+  } on FileSystemException {
+    // Another process retired it first, or it is still open (Windows).
+    if (entry.existsSync() && !entryComplete(entry, _baseName(entry))) {
+      throw PatchedPubException(
+        'store entry ${entry.path} is incomplete and cannot be moved aside',
+      );
+    }
+    return;
+  }
+  env.log('patched_pub: ${_baseName(entry)} was incomplete; rebuilding it');
+  try {
+    deleteTree(aside);
+  } on FileSystemException {
+    // gc removes it later (its owner is gone).
+  }
+}
+
+/// A temp build directory under `<store>/.tmp/` that gc leaves alone while its
+/// process lives: `<name>.owner` next to it is locked for the directory's whole
+/// life, and an OS lock goes away with its process. gc removes the directory
+/// only once it can take that lock itself (the owner exited or was killed) --
+/// never just because it is old, so a slow download can not lose its files
+/// under it.
+class OwnedTemp {
+  OwnedTemp._(this.dir, this._ownerFile, this._owner);
+
+  /// Creates `.tmp/<prefix>-<pid>-<micros>` with its owner lock taken first.
+  factory OwnedTemp.create(PatchedPubEnv env, String prefix) {
+    final Directory root = Directory('${env.store}/.tmp')
+      ..createSync(recursive: true);
+    final String name = '$prefix-$pid-${DateTime.now().microsecondsSinceEpoch}';
+    final File ownerFile = File('${root.path}/$name$kOwnerSuffix');
+    final RandomAccessFile owner = ownerFile.openSync(mode: FileMode.write)
+      ..lockSync(FileLock.exclusive);
+    final Directory dir = Directory('${root.path}/$name')..createSync();
+    return OwnedTemp._(dir, ownerFile, owner);
+  }
+
+  final Directory dir;
+  final File _ownerFile;
+  final RandomAccessFile _owner;
+
+  void release() {
+    try {
+      if (dir.existsSync()) deleteTree(dir);
+    } finally {
+      _owner.closeSync();
+      try {
+        _ownerFile.deleteSync();
+      } on FileSystemException {
+        // gc removes an unlocked owner file.
+      }
+    }
+  }
+}
+
+const String kOwnerSuffix = '.owner';
+
+/// True when nobody holds [ownerFile]'s lock any more (its process is gone).
+bool _ownerGone(File ownerFile) {
+  final RandomAccessFile f;
+  try {
+    f = ownerFile.openSync(mode: FileMode.append);
+  } on FileSystemException {
+    return false;
+  }
+  try {
+    f.lockSync(FileLock.exclusive);
+    return true;
+  } on FileSystemException {
+    return false;
+  } finally {
+    f.closeSync();
+  }
 }
 
 /// Writes [tree] under [dir], keeping the executable bit (POSIX) as pub does.
@@ -449,20 +596,16 @@ Future<void> linkAll(PatchedPubEnv env) async {
   final List<PatchTarget> targets = readTargets(env.repoRoot);
   final Directory linkDir = Directory('${env.repoRoot}/$kLinkDir')
     ..createSync(recursive: true);
-  final RandomAccessFile lock = File('${env.repoRoot}/$kLinkDir.lock')
-      .openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File(
+    '${env.repoRoot}/$kLinkDir.lock',
+  ).openSync(mode: FileMode.append);
   try {
     lock.lockSync(FileLock.blockingExclusive);
-    Directory(env.store).createSync(recursive: true);
-    final RandomAccessFile gc = File('${env.store}/$_gcLockName')
-        .openSync(mode: FileMode.append);
-    try {
-      gc.lockSync(FileLock.blockingShared);
+    await withStoreShared(env, () async {
       await _linkAllLocked(env, targets, linkDir);
       _registerCheckout(env, targets);
-    } finally {
-      gc.closeSync();
-    }
+    });
+    _writeLinkDirReadme(linkDir);
   } finally {
     lock.closeSync();
   }
@@ -481,7 +624,9 @@ Future<void> _linkAllLocked(
   }
   // Links of packages this checkout no longer patches.
   for (final FileSystemEntity e in linkDir.listSync(followLinks: false)) {
-    if (wanted.contains(_baseName(e))) continue;
+    if (wanted.contains(_baseName(e)) || _baseName(e) == kLinkDirReadme) {
+      continue;
+    }
     _removeLinkOrDir(e.path);
     env.log('patched_pub: removed stale link $kLinkDir/${_baseName(e)}');
   }
@@ -529,6 +674,8 @@ List<String> checkLinks(PatchedPubEnv env) {
       );
     } else if (!Directory(want).existsSync()) {
       problems.add('store entry $want is gone');
+    } else if (!entryComplete(Directory(want), storeKey(t))) {
+      problems.add('store entry $want is incomplete (no $kEntryManifest)');
     }
   }
   return problems;
@@ -575,8 +722,54 @@ List<String> pubCacheResidue(PatchedPubEnv env) {
 
 const String _gcLockName = '.gc.lock';
 
-/// Left-over temp builds older than this are from killed runs (a build takes seconds).
+/// Runs [body] holding the store's GC lock shared: everything that reads store
+/// entries or archives (link, heal) does, so [gcStore] (exclusive, non-blocking)
+/// never deletes what is being read.
+Future<T> withStoreShared<T>(
+  PatchedPubEnv env,
+  Future<T> Function() body,
+) async {
+  Directory(env.store).createSync(recursive: true);
+  final RandomAccessFile lock = File(
+    '${env.store}/$_gcLockName',
+  ).openSync(mode: FileMode.append);
+  try {
+    lock.lockSync(FileLock.blockingShared);
+    return await body();
+  } finally {
+    lock.closeSync();
+  }
+}
+
+void _writeLinkDirReadme(Directory linkDir) {
+  final File readme = File('${linkDir.path}/$kLinkDirReadme');
+  const String text =
+      '''Patched third-party packages of this checkout (fushi/tool/patched_pub.dart).
+
+Every directory here is a link into the machine-wide store of patched copies
+(outside the pub cache). The root pubspec.yaml overrides these packages with
+`path: .dart_tool/fushi_patched/<name>`, so pub, `flutter run|test|build` and the
+IDE all need the links to exist BEFORE the first pub get.
+
+If pub says "could not find package <name> at .dart_tool/fushi_patched/...":
+the link is missing or points at a store entry that is gone. Run, at the repo root:
+
+    bash ci/apply-patches.sh
+
+(or tool/bootstrap.sh / tool/bootstrap.ps1), then resolve again.
+''';
+  if (readme.existsSync() && readme.readAsStringSync() == text) return;
+  readme.writeAsStringSync(text);
+}
+
+/// A temp directory WITHOUT an owner file (an incomplete entry moved aside, a
+/// v1 build) older than this is removed; one with an owner file goes only when
+/// its owner process is gone (see [OwnedTemp]).
 const Duration kTmpMaxAge = Duration(hours: 1);
+
+/// Temp builds younger than this are never touched (their owner may not have
+/// taken its lock yet).
+const Duration kTmpGrace = Duration(minutes: 1);
 
 /// Unreferenced entries / archives idle this long are collected.
 const Duration kEntryMaxIdle = Duration(days: 14);
@@ -590,8 +783,9 @@ const Set<String> _storeHousekeeping = <String>{
 };
 
 void _registerCheckout(PatchedPubEnv env, List<PatchTarget> targets) {
-  final String id = sha256Hex(utf8.encode(_norm(env.repoRoot)))
-      .substring(0, 16);
+  final String id = sha256Hex(
+    utf8.encode(_norm(env.repoRoot)),
+  ).substring(0, 16);
   _writeAtomic(File('${env.store}/refs/$id'), '${env.repoRoot}\n');
   final DateTime now = DateTime.now();
   for (final PatchTarget t in targets) {
@@ -620,13 +814,41 @@ void gcStore(PatchedPubEnv env, {DateTime? now}) {
   if (!Directory(env.store).existsSync()) return;
   int removed = 0;
 
-  // 1. Killed runs' temp builds; the name carries its start time.
-  for (final Directory d in _listDirs('${env.store}/.tmp') ?? <Directory>[]) {
-    final int? micros = int.tryParse(_baseName(d).split('-').last);
-    final DateTime started = micros != null
+  // 1. Temp builds whose process is gone (see [OwnedTemp]): a live build is
+  //    never removed, however long its download takes. Directories without an
+  //    owner file are no build's (an incomplete entry moved aside, or a build of
+  //    the v1 tool): they go once old.
+  //    Anything younger than [kTmpGrace] is left alone: a build creates its
+  //    owner file, then locks it, then its directory.
+  final String tmpRoot = '${env.store}/.tmp';
+  DateTime startedAt(FileSystemEntity e, String name) {
+    final int? micros = int.tryParse(name.split('-').last);
+    return micros != null
         ? DateTime.fromMicrosecondsSinceEpoch(micros)
-        : d.statSync().modified;
-    if (at.difference(started) > kTmpMaxAge && _tryDelete(d, env)) removed++;
+        : e.statSync().modified;
+  }
+
+  for (final Directory d in _listDirs(tmpRoot) ?? <Directory>[]) {
+    final DateTime started = startedAt(d, _baseName(d));
+    if (at.difference(started) < kTmpGrace) continue;
+    final File ownerFile = File('${d.path}$kOwnerSuffix');
+    final bool gone = ownerFile.existsSync()
+        ? _ownerGone(ownerFile)
+        : at.difference(started) > kTmpMaxAge;
+    if (gone && _tryDelete(d, env)) removed++;
+  }
+  // Owner files of builds that are gone and whose directory is gone too.
+  for (final File f in _listFiles(tmpRoot)) {
+    if (!f.path.endsWith(kOwnerSuffix)) continue;
+    final String dir = f.path.substring(0, f.path.length - kOwnerSuffix.length);
+    final String name = _baseName(Directory(dir));
+    if (at.difference(startedAt(f, name)) < kTmpGrace) continue;
+    if (Directory(dir).existsSync() || !_ownerGone(f)) continue;
+    try {
+      f.deleteSync();
+    } on FileSystemException {
+      // Taken again in between: leave it.
+    }
   }
   for (final File f in _listFiles('${env.store}/archives')) {
     if (f.path.endsWith('.part') &&
@@ -636,8 +858,9 @@ void gcStore(PatchedPubEnv env, {DateTime? now}) {
     }
   }
 
-  final RandomAccessFile lock = File('${env.store}/$_gcLockName')
-      .openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File(
+    '${env.store}/$_gcLockName',
+  ).openSync(mode: FileMode.append);
   try {
     try {
       lock.lockSync(FileLock.exclusive);
@@ -735,15 +958,20 @@ HttpClient _httpClient() =>
 
 Future<Uint8List> _httpGet(
   String url, {
+  required Duration stall,
   Map<String, String> headers = const <String, String>{},
 }) async {
-  final HttpClient client = _httpClient();
+  final HttpClient client = _httpClient()..connectionTimeout = stall;
   try {
-    final HttpClientRequest req = await client.getUrl(Uri.parse(url));
+    final HttpClientRequest req = await client
+        .getUrl(Uri.parse(url))
+        .timeout(stall);
     headers.forEach(req.headers.set);
-    final HttpClientResponse res = await req.close();
+    final HttpClientResponse res = await req.close().timeout(stall);
     final BytesBuilder b = BytesBuilder(copy: false);
-    await for (final List<int> chunk in res) {
+    // No bytes for [stall] = a hung transfer: fail instead of holding the
+    // temp build and the store lock forever.
+    await for (final List<int> chunk in res.timeout(stall)) {
       b.add(chunk);
     }
     if (res.statusCode != 200) {
@@ -753,6 +981,11 @@ Future<Uint8List> _httpGet(
   } on SocketException catch (e) {
     throw PatchedPubException(
       'GET $url: $e (set HTTPS_PROXY if pub.dev is not reachable directly)',
+    );
+  } on TimeoutException {
+    throw PatchedPubException(
+      'GET $url: no progress for ${stall.inSeconds} s; giving up '
+      '(set HTTPS_PROXY if pub.dev is not reachable directly)',
     );
   } finally {
     client.close(force: true);
@@ -774,14 +1007,19 @@ Future<Uint8List> hostedArchive(
     if (expectSha256 == null || sha256Hex(bytes) == expectSha256) return bytes;
     cached.deleteSync();
   }
-  final Map<String, Object?> info = jsonDecode(
-    utf8.decode(
-      await _httpGet(
-        '${env.hostedUrl}/api/packages/$name/versions/${Uri.encodeComponent(version)}',
-        headers: <String, String>{'accept': 'application/vnd.pub.v2+json'},
-      ),
-    ),
-  ) as Map<String, Object?>;
+  final Map<String, Object?> info =
+      jsonDecode(
+            utf8.decode(
+              await _httpGet(
+                stall: env.httpStall,
+                '${env.hostedUrl}/api/packages/$name/versions/${Uri.encodeComponent(version)}',
+                headers: <String, String>{
+                  'accept': 'application/vnd.pub.v2+json',
+                },
+              ),
+            ),
+          )
+          as Map<String, Object?>;
   final String? archiveUrl = info['archive_url'] as String?;
   final String? want =
       expectSha256 ?? (info['archive_sha256'] as String?)?.toLowerCase();
@@ -790,7 +1028,7 @@ Future<Uint8List> hostedArchive(
       '${env.hostedUrl} gave no archive_url / archive_sha256 for $name $version',
     );
   }
-  final Uint8List bytes = await _httpGet(archiveUrl);
+  final Uint8List bytes = await _httpGet(archiveUrl, stall: env.httpStall);
   final String got = sha256Hex(bytes);
   if (got != want) {
     throw PatchedPubException(
@@ -826,9 +1064,8 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
       return readTar(Uint8List.fromList(r.stdout as List<int>));
     }
   }
-  final Directory tmp = Directory(
-    '${env.store}/.tmp/${t.keyPrefix}-git-$pid-${DateTime.now().microsecondsSinceEpoch}',
-  )..createSync(recursive: true);
+  final OwnedTemp owned = OwnedTemp.create(env, '${t.keyPrefix}-git');
+  final Directory tmp = owned.dir;
   try {
     void git(List<String> args) {
       final ProcessResult r = Process.runSync('git', <String>[
@@ -841,7 +1078,19 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
     }
 
     git(<String>['init', '-q', '--bare']);
-    git(<String>['fetch', '-q', '--depth', '1', t.url, t.sha]);
+    // A stalled transfer aborts instead of hanging (same budget as downloads).
+    git(<String>[
+      '-c',
+      'http.lowSpeedLimit=1',
+      '-c',
+      'http.lowSpeedTime=${env.httpStall.inSeconds}',
+      'fetch',
+      '-q',
+      '--depth',
+      '1',
+      t.url,
+      t.sha,
+    ]);
     final ProcessResult r = Process.runSync('git', <String>[
       '--git-dir=${tmp.path}',
       'archive',
@@ -853,7 +1102,7 @@ Future<TarTree> gitTree(PatchedPubEnv env, GitTarget t) async {
     }
     return readTar(Uint8List.fromList(r.stdout as List<int>));
   } finally {
-    deleteTree(tmp);
+    owned.release();
   }
 }
 
@@ -915,8 +1164,9 @@ List<File> _lockFiles(String repoRoot) {
   // Packages outside the workspace keep their own lock (tool/pub_get_standalone.sh).
   final File standalone = File('$repoRoot/tool/pub_get_standalone.sh');
   if (standalone.existsSync()) {
-    final RegExpMatch? m = RegExp(r'standalone_packages=\(([^)]*)\)')
-        .firstMatch(standalone.readAsStringSync());
+    final RegExpMatch? m = RegExp(
+      r'standalone_packages=\(([^)]*)\)',
+    ).firstMatch(standalone.readAsStringSync());
     for (final String p in (m?.group(1) ?? '').split(RegExp(r'\s+'))) {
       if (p.isEmpty || p.startsWith('#')) continue;
       out.add(File('$repoRoot/$p/pubspec.lock'));
@@ -962,8 +1212,9 @@ List<HostedLockEntry> hostedLockEntries(String lock) {
     if (v != null) version = v.group(1);
     final RegExpMatch? s = RegExp(r'^    source: (\S+)').firstMatch(raw);
     if (s != null) source = s.group(1);
-    final RegExpMatch? h = RegExp(r'^      sha256: "?([0-9a-f]{64})"?')
-        .firstMatch(raw);
+    final RegExpMatch? h = RegExp(
+      r'^      sha256: "?([0-9a-f]{64})"?',
+    ).firstMatch(raw);
     if (h != null) sha = h.group(1);
   }
   flush();
@@ -1020,7 +1271,10 @@ DirScan scanDir(String dir) {
 }
 
 /// Restores polluted hosted packages and dirty git checkouts in the pub cache.
-Future<void> healPubCache(PatchedPubEnv env) async {
+Future<void> healPubCache(PatchedPubEnv env) =>
+    withStoreShared(env, () => _healPubCache(env));
+
+Future<void> _healPubCache(PatchedPubEnv env) async {
   final List<CachedHosted> candidates = healCandidates(env);
   final Map<String, CachedHosted> byDir = <String, CachedHosted>{
     for (final CachedHosted c in candidates) c.dir: c,

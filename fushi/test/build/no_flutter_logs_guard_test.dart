@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pubspec_lock.dart';
+
 void main() {
   test('flutter_logs 不再是依赖（它会定时整树删 Android 外部 files 根）', () {
     final String pubspec = File('pubspec.yaml').readAsStringSync();
@@ -17,14 +19,11 @@ void main() {
           'flutter_logs 会把导出目录解析成 getExternalFilesDir 根并定时 '
           'deleteRecursively，见 BUG-5576。日志走 ErrorLogService。',
     );
-    final File lock = File('../pubspec.lock');
-    if (lock.existsSync()) {
-      expect(
-        lock.readAsStringSync(),
-        isNot(contains('  flutter_logs:')),
-        reason: 'flutter_logs 经传递依赖回来了，见 BUG-5576。',
-      );
-    }
+    expect(
+      PubspecLock.ofRepo().contains('flutter_logs'),
+      isFalse,
+      reason: 'flutter_logs 经传递依赖回来了，见 BUG-5576。',
+    );
   });
 
   test('lib 里不再引用 flutter_logs / FlutterLogs', () {

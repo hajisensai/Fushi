@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pubspec_lock.dart';
 
 /// BUG-4013：iOS 虚拟地址空间耗尽闪退（浏览器那一项）。
 ///
@@ -55,12 +56,14 @@ void main() {
       final String classes = '${patchDir(pkg)}/$platform/Classes';
 
       test('pubspec.lock pins the patched version', () {
-        final RegExpMatch? m = RegExp(
-          '$pkg:\\n(?:\\s{4}.*\\n)*?\\s{4}version: "([^"]+)"',
-        ).firstMatch(read('pubspec.lock'));
-        expect(m, isNotNull, reason: '$pkg must stay in the root pubspec.lock');
+        final PubspecLock lock = PubspecLock.ofRepo();
         expect(
-          m!.group(1),
+          lock.contains(pkg),
+          isTrue,
+          reason: '$pkg must stay in the root pubspec.lock',
+        );
+        expect(
+          lock.versionOf(pkg),
           version,
           reason:
               '锁定版本变了：把 ci/patches/hosted/$pkg-* 移到新版本号并核对上游，'

@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview_ios/flutter_inappwebview_ios.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/pubspec_lock.dart';
+
 /// 反馈 P2jQzOBBag（iOS 27.2 / 分页模式 / 3.3.0 24555）：双击缩放几乎总是先弹
 /// 控制层，只有快速三击才偶尔放大。
 ///
@@ -102,13 +104,10 @@ void main() {
       overlay.readAsStringSync(),
       contains('gestureBlockingPolicy: inAppWebViewGestureBlockingPolicy('),
     );
-    final String lock = File(
-      '${repoRoot.path}/pubspec.lock',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final RegExpMatch? m = RegExp(
-      r'flutter_inappwebview_ios:\n(?:\s{4}.*\n)*?\s{4}version: "([^"]+)"',
-    ).firstMatch(lock);
-    expect(m, isNotNull);
-    expect(m!.group(1), '1.1.2', reason: '锁定版本变了：把覆盖补丁移到新版本号并核对上游，否则补丁被跳过');
+    expect(
+      PubspecLock.ofRepo(repoRoot.path).versionOf('flutter_inappwebview_ios'),
+      '1.1.2',
+      reason: '锁定版本变了：把覆盖补丁移到新版本号并核对上游，否则补丁被跳过',
+    );
   });
 }

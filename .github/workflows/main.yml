@@ -295,10 +295,12 @@ jobs:
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get
-    # On this clean runner the pub cache holds only what pub get just extracted, so a
-    # patch file found there means ci/apply-patches.sh wrote the global cache again
-    # (the bug fushi/tool/patched_pub.dart exists to prevent); stale links fail too.
-    # A diagnostic of the host, so it runs here and not inside flutter test.
+    # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
+    # run saved, which a run of the old ci/apply-patches.sh may have polluted. The
+    # `sync` above heals such residue before pub get, so a patch file found here means
+    # this checkout's ci/apply-patches.sh wrote the global cache, or its heal missed
+    # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
+    # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
     - name: Patched packages diagnostic (links current, pub cache untouched)
       run: dart fushi/tool/patched_pub.dart check
 
