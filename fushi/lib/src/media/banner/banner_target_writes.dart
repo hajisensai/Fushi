@@ -4,8 +4,9 @@
 ///   用户口径；
 /// - `media_images`（视频作品 / 合集，v184 来源锁）：经 [MediaImageUserStore]。
 ///
-/// 写入后都清本地图片缓存（同一归属再换一张同扩展名的图会落在同一路径），详情页 /
-/// 首页立刻画新图。与设计系统无关（纯数据装配）。
+/// 两个 store 的用户写入都经引擎封面写入器（`copyCoverFileAtomically`）落盘，写完即
+/// 驱逐这条路径的图片缓存（同一归属再换一张同扩展名的图会落在同一路径），详情页 /
+/// 首页立刻画新图，这里不再手补驱逐。与设计系统无关（纯数据装配）。
 library;
 
 import 'dart:io';
@@ -13,8 +14,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi_engine/media/video/media_image_user_store.dart';
-
-import 'package:fushi/src/utils/cover_image.dart' show evictLocalCoverCache;
 
 /// [key] 当前铺着的横幅：backdrop 里 position 最小、文件还在的那行；没有为 null。
 Future<ItemImageRow?> currentItemBackdrop(
@@ -33,20 +32,19 @@ Future<ItemImageRow?> currentItemBackdrop(
   return current;
 }
 
-/// 用户把 [file] 设为 [key] 的横幅（上锁），清图片缓存。
+/// 用户把 [file] 设为 [key] 的横幅（上锁）。
 Future<void> applyItemBannerFile(
   ItemScrapeStore store,
   ItemScrapeKey key,
   File file, {
   String? sourceUrl,
 }) async {
-  final String dest = await store.setUserImageFromFile(
+  await store.setUserImageFromFile(
     key,
     MediaImageKind.backdrop,
     file,
     sourceUrl: sourceUrl,
   );
-  await evictLocalCoverCache(dest);
 }
 
 /// [owner] 的附加图组里文件还在的横幅：用户选的那张优先，否则 position 最小的；
@@ -77,18 +75,17 @@ Future<MediaImageRow?> currentMediaImageBackdrop(
   return null;
 }
 
-/// 用户把 [file] 设为 [owner] 的横幅（上锁），清图片缓存。
+/// 用户把 [file] 设为 [owner] 的横幅（上锁）。
 Future<void> applyMediaImageBannerFile(
   MediaImageUserStore store,
   MediaImageOwner owner,
   File file, {
   String? sourceUrl,
 }) async {
-  final String dest = await store.setUserImageFromFile(
+  await store.setUserImageFromFile(
     owner,
     MediaImageKind.backdrop,
     file,
     sourceUrl: sourceUrl,
   );
-  await evictLocalCoverCache(dest);
 }
