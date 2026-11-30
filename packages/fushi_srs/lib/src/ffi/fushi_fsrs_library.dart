@@ -20,7 +20,7 @@ const String kFushiFsrsIdAuditDir = 'id_audit';
 
 /// Dart 绑定期望的 C ABI 版本，与 native/fushi_fsrs/src/lib.rs 的 `ABI_VERSION` 一致。
 /// 不一致的库不加载（请求 / 响应形状可能已变，不猜着调），按加载失败报错。
-const int kFushiFsrsAbiVersion = 8;
+const int kFushiFsrsAbiVersion = 9;
 
 /// fushi_fsrs 原生库加载失败（或 ABI 不符 / 缺符号）。
 ///

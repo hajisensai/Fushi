@@ -1117,6 +1117,65 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
   }
 }
 
+// ── 还原点 ──────────────────────────────────────────────────────────────────
+
+/// 还原点目录（`<support>/restore_points`，[AppStorageArea.restorePoints]）的所有者：整个
+/// 目录是一条带名字的只读明细。回滚与删除归还原点自己的流程（「数据与恢复」页、保留策略
+/// 自动清旧点），存储页不给裸删——裸删会把回滚日志进行到一半的还原点一起删掉。
+class RestorePointsStorageOwner extends StorageAreaOwner
+    with StorageEntryOwner {
+  const RestorePointsStorageOwner();
+
+  /// 条目的域内主键。
+  static const String kEntryId = 'restore-points';
+
+  @override
+  StorageCategoryId get category => AppStorageArea.restorePoints.category;
+
+  @override
+  Set<StorageArea> get exhaustiveAreas => const <StorageArea>{
+    AppStorageArea.restorePoints,
+  };
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = AppStorageArea.restorePoints.pathUnder(
+      context.support.path,
+    );
+    final bool exists = (await context.childrenOf(
+      context.support.path,
+    )).any((StorageChild child) => p.equals(child.path, root));
+    if (!exists) return const <StorageClaim>[];
+    return <StorageClaim>[
+      StorageClaim(
+        id: kEntryId,
+        // 路径形状的身份串兜底，显示名见 [titleOf]。
+        label: '${p.basename(context.support.path)}/${p.basename(root)}',
+        owner: this,
+        paths: <String>[root],
+        deletability: StorageEntryDeletability.no,
+      ),
+    ];
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) =>
+      StorageFilesOwner.kReadOnlyWireKind;
+
+  @override
+  String titleOf(StorageEntryUsage entry) =>
+      t.storage_entry_restore_points_label;
+
+  /// 只读明细：页面与控制通道都不会走到删除，这两项只为满足接口。
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
+      StorageDeletePrompt(body: t.storage_entry_delete_files_confirm_body);
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async =>
+      throw StateError('restore points are read-only in storage');
+}
+
 // ── 本地语音合成引擎 ─────────────────────────────────────────────────────────
 
 /// 一个本地一键部署的语音合成引擎在存储页眼里的样子（由 `StorageUsageActions` 从

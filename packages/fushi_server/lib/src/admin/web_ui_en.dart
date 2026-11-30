@@ -5,7 +5,12 @@
 /// 同步改这里的键；`test/web_ui_i18n_test.dart` 会列出缺的与多余的键。
 library;
 
+import 'package:fushi_server/src/admin/web_ui_backups.dart';
+import 'package:fushi_server/src/admin/web_ui_device_backups.dart';
+
 const Map<String, String> kWebUiEnglish = <String, String>{
+  // 「设备备份」页（web_ui_device_backups.dart）。
+  ...kDeviceBackupsWebUiEnglish,
   // ── 导航与通用 ──
   '状态': 'Status',
   '配对': 'Pairing',
@@ -763,4 +768,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '只显示前 {0} 项': 'Showing the first {0} entries',
   '这里是空的': 'This folder is empty',
   '这里没有子文件夹': 'No subfolders here',
+  // ── 备份页（web_ui_backups.dart）──
+  ...kWebUiBackupsEnglish,
 };

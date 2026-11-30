@@ -36,6 +36,7 @@ import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
 import 'pref_codec.dart';
+import 'restore_points.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'sync_tombstone_kind.dart';
@@ -727,6 +728,11 @@ Future<void> _rebuildSidecar(File dbFile) async {
 /// 布局判据），故抽成导出常量而不是各处重复字面量。
 const String fushiDatabaseFileName = 'fushi.db';
 
+/// 主库在数据库目录 [dbDirectory] 下的路径（[_openDb] 打开的就是它）。宿主要读主库文件本身
+/// （备份指纹等）时经这里取，不在各处自己拼文件名。
+String fushiDatabasePathIn(String dbDirectory) =>
+    p.join(dbDirectory, fushiDatabaseFileName);
+
 /// 旧主库文件名（Fushi 改名前的 Hibiki 时代）。本版本不再改名迁移它：[_openDb] 发现
 /// 目录里只有它时抛 [UnsupportedLegacySchemaException]（见
 /// [_rejectPreRenameDatabase]）。app 层「本机是否已有安装」的判据也要兼看它，
@@ -947,10 +953,15 @@ Future<DatabaseSnapshotDeletionResult> deleteDatabaseSnapshotFiles(
 /// 存在时抛 [UnsupportedLegacySchemaException]。绝不能放行到 [_openWithRecovery]——
 /// 那会在旁边建一个空 `fushi.db`，用户看到的是「数据全没了」，下一次启动连这条
 /// 判据都不再命中（`fushi.db` 已存在）。
+///
+/// 回滚日志（[RestorePointStore.hasPendingRollback]）在的目录是改名之后的目录：回滚崩在
+/// 「活库已挪进回滚前还原点、快照还没复制回来」那一步时 `fushi.db` 暂时不在，紧接着的
+/// [RestorePointStore.recoverPendingRollback] 会把它换回来，不能当成「只有旧库」拒掉。
 Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
-  final File newDb = File(p.join(dbDirectory, fushiDatabaseFileName));
+  final File newDb = File(fushiDatabasePathIn(dbDirectory));
   final File oldDb = File(p.join(dbDirectory, legacyHibikiDatabaseFileName));
   if (await newDb.exists() || !await oldDb.exists()) return;
+  if (RestorePointStore(dbDirectory).hasPendingRollback) return;
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 
@@ -1006,11 +1017,20 @@ LazyDatabase _openDb(
 }) {
   return LazyDatabase(() async {
     await _rejectPreRenameDatabase(dbDirectory);
-    final file = File(p.join(dbDirectory, fushiDatabaseFileName));
+    final RestorePointStore restorePoints = RestorePointStore(dbDirectory);
+    // 上次回滚崩在中途：先按日志补完（换回来的库要在任何连接之前就位）。只有主进程动文件。
+    if (isMainProcess) await restorePoints.recoverPendingRollback();
+    final file = File(fushiDatabasePathIn(dbDirectory));
     final QueryExecutor executor = await _openWithRecovery(
       file,
       allowSidecarDelete: isMainProcess,
     );
+    // 更新前还原点：放在侧车恢复之后（WAL 已一致）、drift 首个查询跑迁移之前。
+    // `_openWithRecovery` 只做探测连接、交回惰性的后台连接，迁移要等首个查询的
+    // ensureOpen 才跑。只在主进程；全新库 / 同版本 / 降级 / 门槛以下都不建，失败只记录。
+    if (isMainProcess) {
+      await restorePoints.snapshotBeforeMigration(dbFilePath: file.path);
+    }
     ref?.executor = executor;
     return executor.interceptWith(_TypedOpenErrorInterceptor(file.path));
   });
