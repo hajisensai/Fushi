@@ -611,15 +611,15 @@ fn load_types<'a>(
     Ok(())
 }
 
-/// 本 profile 全部笔记类型（含已删除的）物化视图里的文本：每个现行模板的正面、背面，再加 CSS（媒体回收的存活引用
-/// 扫这些，store/media_gc.rs）。与 Dart `SrsDbStore.noteTypesById` 物化出的 `templates` / `css` 同一份视图（内置类型的
-/// 代码默认值取缓存配置）。
+/// 本 profile 全部笔记类型（含已删除的）物化视图里媒体回收要算的存活引用来源（[NoteTypeMedia]，store/media_gc.rs）。
+/// 与 Dart `SrsDbStore.noteTypesById` 物化出的 `templates` / `css` / `mediaAliases` 同一份视图（内置类型的代码默认值取
+/// 缓存配置）。
 #[cfg(test)]
-pub(crate) fn note_type_texts(
+pub(crate) fn note_type_media(
     c: &Connection,
     profile: &str,
     cfg: &CacheConfig,
-) -> Result<Vec<String>, String> {
+) -> Result<NoteTypeMedia, String> {
     let ids = strings(
         c,
         "SELECT srs_idt(id) AS id FROM srs_entities WHERE profile_uid = srs_id(?1) AND kind = 'notetype' ORDER BY rowid",
@@ -627,7 +627,7 @@ pub(crate) fn note_type_texts(
     )?;
     let rows = entity_rows(c, &ids)?;
     let edits = edits_of(c, "notetype", &ids)?;
-    let mut out = Vec::new();
+    let mut out = NoteTypeMedia::default();
     for id in &ids {
         let Some(payload) = rows.get(id) else {
             continue;
@@ -645,13 +645,41 @@ pub(crate) fn note_type_texts(
             .and_then(|k| cfg.builtins.get(k))
             .map_or(Value::Null, |b| b.0.clone());
         let view = registers::note_type_view_of(payload, &es, &builtin)?;
-        note_type_view_texts(&view, &mut out);
+        out.add_view(&view);
     }
     Ok(out)
 }
 
-/// 一份笔记类型物化视图里媒体回收要扫的文本（[note_type_texts]）：每个现行模板的正面、背面，再加 CSS。新代的
-/// 存活引用（`gen4/cmd/media_gc.rs`）用同一份。
+/// 笔记类型给媒体回收的存活引用来源（协议 3 [note_type_media] 与新代 `gen4/cmd/media_gc.rs` 共用）：要扫引用的文本
+/// [NoteTypeMedia::texts]，与直接给出名字、不必再扫的 [NoteTypeMedia::names]。
+#[derive(Debug, Default)]
+pub(crate) struct NoteTypeMedia {
+    /// [note_type_view_texts]：模板与 CSS。
+    pub(crate) texts: Vec<String>,
+    /// [note_type_view_media_names]：媒体别名表的存储名。
+    pub(crate) names: BTreeSet<String>,
+}
+
+impl NoteTypeMedia {
+    /// 并进一份笔记类型物化视图（`registers::note_type_view_of`）。
+    pub(crate) fn add_view(&mut self, view: &Value) {
+        note_type_view_texts(view, &mut self.texts);
+        note_type_view_media_names(view, &mut self.names);
+    }
+}
+
+/// 一份笔记类型物化视图里直接点名的媒体（[NoteTypeMedia::names]）：媒体别名表（视图键 `ma`，内核已校验成裸文件名，
+/// registers.rs `media_aliases`）的存储名。模板 JS 运行时拼出原名、再经别名表解析到这些文件，模板文本里扫不到它们，
+/// 不算进存活引用就会被回收删掉（BUG-5618）。
+pub(crate) fn note_type_view_media_names(view: &Value, out: &mut BTreeSet<String>) {
+    for pair in view["ma"].as_array().into_iter().flatten() {
+        if let Some(stored) = pair[1].as_str() {
+            out.insert(stored.to_owned());
+        }
+    }
+}
+
+/// 一份笔记类型物化视图里媒体回收要扫的文本（[NoteTypeMedia::texts]）：每个现行模板的正面、背面，再加 CSS。
 pub(crate) fn note_type_view_texts(view: &Value, out: &mut Vec<String>) {
     for t in view["ts"].as_array().into_iter().flatten() {
         for side in ["front", "back"] {

@@ -6,6 +6,7 @@
 library;
 
 import 'field_edit.dart';
+import 'media_aliases.dart';
 import 'register_kernel.dart';
 import 'source_ref.dart';
 
@@ -280,6 +281,7 @@ class SrsNoteTypeView {
     this.browseFieldIds,
     this.definedFields = const <SrsFieldDef>[],
     this.definedTemplates = const <SrsTemplateDef>[],
+    this.mediaAliases = SrsMediaAliases.empty,
   });
 
   final String id;
@@ -324,6 +326,10 @@ class SrsNoteTypeView {
 
   /// 同 [definedFields]，模板。
   final List<SrsTemplateDef> definedTemplates;
+
+  /// 媒体别名表（[SrsFieldKeys.mediaAliases]，内核视图键 `ma`，已校验）：卡面运行时请求的 Anki 原媒体名
+  /// （模板 JS 拼出来的 `_` 开头名字）→ 媒体库里的存储名。没有 = [SrsMediaAliases.empty]。
+  final SrsMediaAliases mediaAliases;
 
   bool get isCloze => kind == SrsNoteTypeKind.cloze;
 

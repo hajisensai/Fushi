@@ -95,8 +95,17 @@ final RegExp _htmlMediaRef = RegExp(
 
 final RegExp _soundRef = RegExp(r'\[sound:([^\]]+)\]');
 
-/// 模板 / CSS 里引用下划线开头静态文件的写法（url("_x.woff")、src="_x.js" 等）。
-final RegExp _staticRef = RegExp(r'''["'(]\s*(_[^"')\s]+)''');
+/// 模板 / CSS 里引用静态文件的写法（url("_x.woff")、src="_x.js" 等）：下划线开头的名字，与按内容寻址的本机名
+/// （`<sha1>.<ext>`：导入把模板 / CSS 里的原名改写成了它，BUG-5629；只认后面紧跟引号 / 右括号 / 空白或结尾的）。
+/// 内核 card_cache.rs `media_refs_with_static` 与它逐条一致。
+final RegExp _staticRef = RegExp(
+  r'''["'(]\s*(_[^"')\s]+|[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?(?=["')\s]|$))''',
+);
+
+/// 与 [_staticRef] 同一种位置（引号 / 左括号后面）的任意记号，不限下划线开头：`url(font.woff2)`、
+/// `<link href="x.css">`、脚本里的 `"x.png"`。单看形状认不出是不是文件名（类名、普通字符串也长这样），
+/// 只配合「已知的文件名」用（[srsStaticMediaTokensIn] 的过滤、[srsRewriteMediaRefs] 的改名表）。
+final RegExp _staticToken = RegExp(r'''["'(]\s*([^"')\s]+)''');
 
 bool _isRemote(String name) => name.contains('://') || name.startsWith('data:');
 
@@ -140,6 +149,16 @@ Set<String> srsMediaRefsIn(String html, {bool includeStatic = false}) {
   return out;
 }
 
+/// [text]（模板 / CSS）里引号、左括号后面的记号（[_staticToken]，已反转义）中 [isMedia] 认的那些：模板 / CSS
+/// 静态引用的文件不一定以下划线开头（`url(font.woff2)`），导入按包里有没有这个文件、导出按本机有没有认。
+Set<String> srsStaticMediaTokensIn(
+  String text,
+  bool Function(String name) isMedia,
+) => <String>{
+  for (final RegExpMatch m in _staticToken.allMatches(text))
+    if (_unescape(m.group(1)!) case final String name when isMedia(name)) name,
+};
+
 /// [html] 的媒体引用「骨架」：每处本地媒体引用（字段写法，同 [srsMediaRefsIn] 不含静态文件）的名字原文换成
 /// `\u0000`，[refs] 按替换顺序列出这些引用反转义后的名字（与 [srsRewriteMediaRefs] 同一遍历顺序：先标签属性，
 /// 再 `[sound:]`）。两段 HTML 骨架相同 = 除了引用的文件名之外一字不差，`refs` 按下标一一对应。
@@ -168,7 +187,14 @@ Set<String> srsMediaRefsIn(String html, {bool includeStatic = false}) {
 }
 
 /// 把 [html] 里的媒体引用按 [renames]（原名 → 新名）改写；没改名的原样保留。
-String srsRewriteMediaRefs(String html, Map<String, String> renames) {
+///
+/// [anyStatic] = true（模板 / CSS）：引号 / 左括号后面的记号不限下划线开头（[_staticToken]），名字在 [renames]
+/// 里就改——与 [srsStaticMediaTokensIn] 认的是同一批位置。字段值用缺省的 false（只改下划线开头的静态写法）。
+String srsRewriteMediaRefs(
+  String html,
+  Map<String, String> renames, {
+  bool anyStatic = false,
+}) {
   if (renames.isEmpty) return html;
   String rewriteGroup(RegExpMatch m, int group) {
     final String whole = m.group(0)!;
@@ -190,7 +216,7 @@ String srsRewriteMediaRefs(String html, Map<String, String> renames) {
     (Match m) => rewriteGroup(m as RegExpMatch, 1),
   );
   out = out.replaceAllMapped(
-    _staticRef,
+    anyStatic ? _staticToken : _staticRef,
     (Match m) => rewriteGroup(m as RegExpMatch, 1),
   );
   return out;

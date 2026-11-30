@@ -969,8 +969,10 @@ fn media_refs_in(html: &str, out: &mut Vec<String>) {
     }
 }
 
-/// `srsMediaRefsIn(html, includeStatic: true)`（模板 / CSS 用）：[media_refs_in] 的全部，再加引号 / 左括号后面下划线
-/// 开头的静态文件名——Dart `_staticRef` = `["'(]\s*(_[^"')\s]+)`（url("_x.woff")、src="_x.js" 等）。不去重。
+/// `srsMediaRefsIn(html, includeStatic: true)`（模板 / CSS 用）：[media_refs_in] 的全部，再加引号 / 左括号后面的静态
+/// 文件名——下划线开头的（url("_x.woff")、src="_x.js" 等），与按内容寻址的本机名（导入时模板 / CSS 里的原名改写成
+/// 了它，`url("<sha1>.woff2")`，BUG-5629）。Dart `_staticRef` =
+/// `["'(]\s*(_[^"')\s]+|[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?(?=["')\s]|$))`。不去重。
 pub(crate) fn media_refs_with_static(text: &str, out: &mut Vec<String>) {
     media_refs_in(text, out);
     let stop = |c: char| matches!(c, '"' | '\'' | ')') || is_js_space(c);
@@ -980,15 +982,47 @@ pub(crate) fn media_refs_with_static(text: &str, out: &mut Vec<String>) {
         let after = &rest[open + 1..];
         let name = after.trim_start_matches(is_js_space);
         let len = match name.strip_prefix('_') {
-            Some(tail) => tail.find(stop).unwrap_or(tail.len()),
-            None => 0,
+            Some(tail) => match tail.find(stop).unwrap_or(tail.len()) {
+                0 => 0,
+                n => 1 + n,
+            },
+            None => content_name_len(name, stop),
         };
         if len == 0 {
             rest = after;
             continue;
         }
-        out.push(unescape(&name[..1 + len]));
-        rest = &name[1 + len..];
+        out.push(unescape(&name[..len]));
+        rest = &name[len..];
+    }
+}
+
+/// [s] 开头是不是一个按内容寻址的本机名、后面紧跟 [stop] 字符或结尾：`[0-9a-f]{40}(?:\.[a-z0-9]{1,10})?`
+/// 再加先行断言 `(?=["')\s]|$)`（Dart `_staticRef` 的第二个分支）。是 = 名字的字节长度，否则 0。
+fn content_name_len(s: &str, stop: impl Fn(char) -> bool) -> usize {
+    let b = s.as_bytes();
+    if b.len() < 40
+        || !b[..40]
+            .iter()
+            .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return 0;
+    }
+    let ends_at = |i: usize| s[i..].chars().next().is_none_or(&stop);
+    if ends_at(40) {
+        return 40;
+    }
+    if b[40] != b'.' {
+        return 0;
+    }
+    let ext = b[41..]
+        .iter()
+        .take_while(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9'))
+        .count();
+    if (1..=10).contains(&ext) && ends_at(41 + ext) {
+        41 + ext
+    } else {
+        0
     }
 }
 
