@@ -33,6 +33,7 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
     show kLiveLibraryOnlineItemsCapability;
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
     show kLiveLibraryPdfBooksCapability;
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// `/api/capabilities` 里装 [HostCapability] 的那个顶层分组键。
 const String kHostCapabilityGroup = 'liveLibrary';
@@ -101,7 +102,7 @@ enum HostCapabilityState { supported, declaredOff, undeclared }
 /// 只能靠端点自身的 404 降级。
 final class HostCapabilities {
   const HostCapabilities._(
-    this._document,
+    this._modules,
     this._live, {
     required this.endpointPresent,
   });
@@ -114,27 +115,48 @@ final class HostCapabilities {
   );
 
   /// [decoded] 是能力表的 JSON 解码结果（非对象 / 没有 `liveLibrary` 段 = 每位都未声明）。
+  ///
+  /// 在这里定型：顶层只留「哪些模块键声明了（值非 null）」，`liveLibrary` 分组只留
+  /// 「键 → 是不是 `true`」，不把原始 JSON `Map` 留在值对象里（fushi_lints
+  /// `fushi_remote_json_parse`）。
   factory HostCapabilities.fromDecoded(Object? decoded) {
-    final Object? live = decoded is Map ? decoded[kHostCapabilityGroup] : null;
+    if (decoded is! Map) {
+      return const HostCapabilities._(<String>{}, null, endpointPresent: true);
+    }
+    final Object? live = decoded[kHostCapabilityGroup];
     return HostCapabilities._(
-      decoded is Map ? decoded : null,
-      live is Map ? live : null,
+      <String>{
+        for (final MapEntry<Object?, Object?> e in decoded.entries)
+          if (e.key is String && e.value != null) e.key! as String,
+      },
+      live is Map
+          ? <String, bool>{
+              for (final MapEntry<Object?, Object?> e in live.entries)
+                if (e.key is String) e.key! as String: e.value == true,
+            }
+          : null,
       endpointPresent: true,
     );
   }
 
   /// [document] 是 `GET /api/capabilities` 的读取结果：解码后的 JSON，老 host（端点
   /// 404 / 405）为 null。
+  @remoteJsonParser
   factory HostCapabilities.fromDocument(Object? document) => document == null
       ? HostCapabilities.legacyHost
       : HostCapabilities.fromDecoded(document);
 
-  final Map<Object?, Object?>? _document;
-  final Map<Object?, Object?>? _live;
+  /// 能力表顶层声明了的模块键（值非 null）；老 host 为 null。
+  final Set<String>? _modules;
 
-  /// host 的某个模块在能力表**顶层**的声明（模块自己的键，如章级进度、AI 转发），原样
-  /// 返回；没声明（或老 host）为 null。顶层键的内容由各模块的 wire 文件定义，这里不解释。
-  Object? moduleDeclaration(String topLevelKey) => _document?[topLevelKey];
+  /// `liveLibrary` 分组：键 → 值是不是 `true`；分组缺失 / 老 host 为 null。
+  final Map<String, bool>? _live;
+
+  /// host 的某个模块有没有在能力表**顶层**声明（模块自己的键，如章级进度、AI 转发；
+  /// 值非 null）。老 host 一律 false。顶层键的内容由各模块的 wire 文件定义、由对应
+  /// 功能 client 自己解析，这里只答「声明没有」。
+  bool declaresModule(String topLevelKey) =>
+      _modules?.contains(topLevelKey) ?? false;
 
   /// host 有没有 `/api/capabilities` 端点（false = 老 host，见 [legacyHost]）。
   final bool endpointPresent;
@@ -142,13 +164,11 @@ final class HostCapabilities {
   /// `true` → supported；键在但不是 `true` → declaredOff；键 / 分组 / 整个能力表缺失 →
   /// undeclared。
   HostCapabilityState stateOf(HostCapability capability) {
-    final Map<Object?, Object?>? live = _live;
-    if (live == null || !live.containsKey(capability.wireKey)) {
-      return HostCapabilityState.undeclared;
-    }
-    return live[capability.wireKey] == true
-        ? HostCapabilityState.supported
-        : HostCapabilityState.declaredOff;
+    return switch (_live?[capability.wireKey]) {
+      null => HostCapabilityState.undeclared,
+      true => HostCapabilityState.supported,
+      false => HostCapabilityState.declaredOff,
+    };
   }
 
   /// host 是否声明支持 [capability]（`== true`）。

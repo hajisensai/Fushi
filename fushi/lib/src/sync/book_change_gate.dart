@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 // 云同步书阶段「只同步变了的书」（拍板 wiO0nN8aiG / issue #4332，设计见
 // docs/specs/2026-11-24-sync-book-change-manifest.md）。
@@ -50,6 +51,7 @@ class BookChangeManifest {
   final Map<String, int> books;
 
   /// 解析远端 JSON；形状不对抛 [FormatException]。
+  @remoteJsonParser
   factory BookChangeManifest.fromJson(Object? json) {
     if (json is! Map) throw const FormatException('book manifest: not a map');
     final Object? v = json['v'];

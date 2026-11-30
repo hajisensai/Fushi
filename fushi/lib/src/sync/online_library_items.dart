@@ -104,10 +104,10 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         key: row.bookUid,
         title: row.title,
         addedAt: row.importedAt ?? 0,
-        payload: <String, Object?>{
+        payloadJson: jsonEncode(<String, Object?>{
           'videoPath': row.videoPath.trim(),
           if (row.streamSpecJson != null) 'spec': row.streamSpecJson,
-        },
+        }),
       ),
     );
   }
@@ -126,7 +126,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         title: row.title,
         addedAt: row.libraryAddedAt ?? 0,
         updatedAt: row.updatedAt,
-        payload: row.toJson(),
+        payloadJson: jsonEncode(row.toJson()),
       ),
     );
   }
@@ -297,8 +297,19 @@ class OnlineLibraryApplier {
     ),
   );
 
+  /// 条目的种类专属载荷（[OnlineLibraryItem.payloadJson]）解成键值表，由各种类的
+  /// 应用处按键校验着读。不是 JSON 对象 = 坏条目（[FormatException]，只丢这一条）。
+  static Map<String, Object?> _payloadOf(OnlineLibraryItem item) {
+    final Object? decoded = jsonDecode(item.payloadJson);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('bad online library payload');
+    }
+    return decoded;
+  }
+
   Future<bool> _createManga(OnlineLibraryItem item) async {
-    final Object? rawEntry = item.payload['entry'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? rawEntry = payload['entry'];
     final OnlineMangaLibraryEntry? entry = rawEntry is Map
         ? OnlineMangaLibraryEntry.tryParse(jsonEncode(rawEntry))
         : null;
@@ -320,12 +331,12 @@ class OnlineLibraryApplier {
     }
     // uid 跟着条目走，合集 / 标签 / 进度的跨端身份才对得上；本机已被别的书占用
     // （不该发生）时退回新生成。
-    final Object? uid = item.payload['uid'];
+    final Object? uid = payload['uid'];
     final bool uidFree =
         uid is String &&
         uid.isNotEmpty &&
         await _db.getEpubBookByUid(uid) == null;
-    final Object? author = item.payload['author'];
+    final Object? author = payload['author'];
     await insertOnlineMangaShelfRow(
       _db,
       entry: entry,
@@ -341,7 +352,8 @@ class OnlineLibraryApplier {
   }
 
   Future<bool> _createNovel(OnlineLibraryItem item) async {
-    final Object? rawDescriptor = item.payload['descriptor'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? rawDescriptor = payload['descriptor'];
     final LnReaderOnlineBookDescriptor? descriptor = rawDescriptor is Map
         ? LnReaderOnlineBookDescriptor.tryParse(jsonEncode(rawDescriptor))
         : null;
@@ -351,7 +363,7 @@ class OnlineLibraryApplier {
             item.key) {
       throw const FormatException('bad online novel descriptor');
     }
-    final Object? language = item.payload['language'];
+    final Object? language = payload['language'];
     final String title = item.title.trim().isEmpty
         ? descriptor.chapters.first.name
         : item.title.trim();
@@ -397,8 +409,9 @@ class OnlineLibraryApplier {
     OnlineLibraryItem item,
     List<Future<void> Function()> followUps,
   ) async {
-    final Object? path = item.payload['videoPath'];
-    final Object? spec = item.payload['spec'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? path = payload['videoPath'];
+    final Object? spec = payload['spec'];
     if (path is! String ||
         !isSyncableOnlineVideo(bookUid: item.key, videoPath: path) ||
         (spec != null &&
@@ -456,7 +469,7 @@ class OnlineLibraryApplier {
   /// 音乐曲目整行 LWW。本机没有、对端也不在曲库里的行（只被对端歌单引用过）不建。
   Future<bool> _applyMusic(OnlineLibraryItem item) async {
     final MusicRemoteTrackRow remote = MusicRemoteTrackRow.fromJson(
-      item.payload,
+      _payloadOf(item),
     );
     if (remote.trackUid != item.key) {
       throw const FormatException('bad music track entry');
@@ -558,7 +571,7 @@ OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
     key: onlineMangaBookKeyOf(entry),
     title: row.title,
     addedAt: row.importedAt,
-    payload: <String, Object?>{
+    payloadJson: jsonEncode(<String, Object?>{
       'entry': entry
           .copyWith(
             chapters: const <OnlineMangaChapter>[],
@@ -567,7 +580,7 @@ OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
           .toJson(),
       if (row.uid.isNotEmpty) 'uid': row.uid,
       if (row.author != null) 'author': row.author,
-    },
+    }),
   );
 }
 
@@ -581,10 +594,10 @@ OnlineLibraryItem? _novelItemOf(EpubBookRow row) {
     key: onlineNovelItemKey(descriptor.pluginId, descriptor.novelPath),
     title: row.title,
     addedAt: row.importedAt,
-    payload: <String, Object?>{
+    payloadJson: jsonEncode(<String, Object?>{
       'descriptor': jsonDecode(descriptor.encode()),
       if (row.language != null) 'language': row.language,
-    },
+    }),
   );
 }
 

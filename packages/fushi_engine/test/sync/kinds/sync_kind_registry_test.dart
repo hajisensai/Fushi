@@ -18,6 +18,8 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:test/test.dart';
 
+import '../../support/host_test_assembly.dart';
+
 void main() {
   group('登记表', () {
     test('每个种类恰好一项，顺序与枚举一致', () {
@@ -159,6 +161,22 @@ void main() {
       expect(caps.has(HostCapability.tags), isTrue);
       expect(caps.has(HostCapability.mediaLinks), isFalse);
     });
+
+    test('顶层模块声明：值非 null 才算声明；老 host / 非对象一律没声明', () {
+      final HostCapabilities caps = HostCapabilities.fromDecoded(
+        <String, Object?>{
+          'mangaChapterProgress': <String, Object?>{'v': 1},
+          'aiRelay': false,
+          'gone': null,
+        },
+      );
+      expect(caps.declaresModule('mangaChapterProgress'), isTrue);
+      expect(caps.declaresModule('aiRelay'), isTrue);
+      expect(caps.declaresModule('gone'), isFalse);
+      expect(caps.declaresModule('missing'), isFalse);
+      expect(HostCapabilities.legacyHost.declaresModule('aiRelay'), isFalse);
+      expect(HostCapabilities.fromDecoded('junk').declaresModule('x'), isFalse);
+    });
   });
 
   group('host 派生', () {
@@ -167,7 +185,7 @@ void main() {
 
     setUp(() {
       dir = Directory.systemTemp.createTempSync('fushi_sync_kind_registry_');
-      server = FushiSyncServer(syncDataDir: dir.path, port: 0, token: 't');
+      server = partialSyncServer(syncDataDir: dir.path, port: 0, token: 't');
     });
 
     tearDown(() {

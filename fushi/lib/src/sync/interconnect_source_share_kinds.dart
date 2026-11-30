@@ -388,5 +388,5 @@ InterconnectSharedSource sharedServerSource(
   id: entry.id,
   label: entry.label,
   digest: sourceShareConfigDigest(entry.json),
-  config: entry.json,
+  configJson: sourceShareConfigJson(entry.json),
 );

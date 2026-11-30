@@ -26,12 +26,15 @@ void main() {
       title: 'Manga',
       hasContent: false,
       format: 'manga',
-      mangaReaderOverrides: <String, Object?>{'mode': 'longStripGaps'},
+      mangaReaderOverridesJson: '{"mode":"longStripGaps"}',
       mangaReaderOverrideUpdatedAt: 99,
       mangaReaderOverrideDeleted: true,
     );
     final RemoteBookInfo copy = RemoteBookInfo.fromJson(source.toJson());
-    expect(copy.mangaReaderOverrides['mode'], 'longStripGaps');
+    expect(copy.mangaReaderOverridesJson, '{"mode":"longStripGaps"}');
+    expect(source.toJson()['mangaReaderOverrides'], <String, Object?>{
+      'mode': 'longStripGaps',
+    });
     expect(copy.mangaReaderOverrideUpdatedAt, 99);
     expect(copy.mangaReaderOverrideDeleted, isTrue);
   });

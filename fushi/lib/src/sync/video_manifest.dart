@@ -1,3 +1,4 @@
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_core/fushi_core.dart' show fnv1a32Utf16PairHex;
 import 'package:path/path.dart' as p;
@@ -34,6 +35,7 @@ class RemoteVideoManifest implements CanonicalJsonManifest {
   /// 解码。[json] 是 `jsonDecode` 的产物（Map）。结构非法抛 [FormatException]
   /// （编排器捕获后计入 report.errors，不让一份坏清单毁掉整轮同步）。严格门
   /// （object/version/list 校验 + 版本过新拒绝）走共享 sync_manifest_codec。
+  @remoteJsonParser
   factory RemoteVideoManifest.fromJson(Object? json) {
     const String label = 'video manifest';
     final Map<String, dynamic> map = requireManifestObject(json, label);

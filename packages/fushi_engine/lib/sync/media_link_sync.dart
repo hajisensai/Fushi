@@ -1,6 +1,7 @@
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/tag_sync.dart'
     show collectionTagWireKey, parseCollectionTagWireKey;
@@ -43,6 +44,7 @@ class MediaLinkManifest implements CanonicalJsonManifest {
   final int version;
   final List<MediaLinkManifestEntry> links;
 
+  @remoteJsonParser
   factory MediaLinkManifest.fromJson(Object? json) {
     final Map<String, dynamic> map = requireManifestObject(json, _label);
     final int version = requireManifestVersion(

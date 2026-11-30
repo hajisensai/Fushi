@@ -1089,8 +1089,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     }
     if (localBookKey != null &&
         book.format == BookFormat.manga.dbValue &&
-        (book.mangaReaderOverrides.isNotEmpty ||
-            book.mangaReaderOverrideDeleted) &&
+        (book.hasMangaReaderOverrides || book.mangaReaderOverrideDeleted) &&
         book.mangaReaderOverrideUpdatedAt >= 0) {
       try {
         final EpubBookRow? localBook = await appModel.database.getEpubBook(
@@ -1099,7 +1098,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         if (localBook != null && localBook.uid.isNotEmpty) {
           await appModel.database.mergeMangaReaderOverride(
             localBook.uid,
-            overridesJson: jsonEncode(book.mangaReaderOverrides),
+            overridesJson: book.mangaReaderOverridesJson,
             updatedAt: book.mangaReaderOverrideUpdatedAt,
             deleted: book.mangaReaderOverrideDeleted,
           );

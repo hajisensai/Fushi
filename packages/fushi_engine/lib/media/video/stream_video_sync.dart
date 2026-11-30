@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show youtubeThumbnailUrl, youtubeVideoIdOrNull;
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:path/path.dart' as p;
 
 /// 互联「流媒体书」元数据同步（拍板台 Z2OhxAjKVv：Mac 与 Android 的 YouTube
@@ -75,6 +76,7 @@ class RemoteStreamVideoEntry {
   };
 
   /// 形状不对返回 null（旧 / 坏数据不让整份清单解析失败）。
+  @remoteJsonParser
   static RemoteStreamVideoEntry? tryParse(Object? raw) {
     if (raw is! Map) return null;
     final Object? url = raw['url'];

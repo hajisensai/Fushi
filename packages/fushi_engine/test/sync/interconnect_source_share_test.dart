@@ -56,7 +56,12 @@ void main() {
     expect(catalog.sources.last.signer, 'key');
     final InterconnectSourceShareCatalog round =
         InterconnectSourceShareCatalog.fromJson(catalog.toJson());
-    expect(round.sources.first.config, <String, Object?>{'id': 'a'});
+    expect(round.sources.first.configJson, '{"id":"a"}');
+    expect(round.toJson(), catalog.toJson());
+    expect(
+      (round.toJson()['sources']! as List<Object?>).first,
+      containsPair('config', <String, Object?>{'id': 'a'}),
+    );
     expect(
       () => InterconnectSourceShareCatalog.fromJson(<String, Object?>{
         'schemaVersion': 2,

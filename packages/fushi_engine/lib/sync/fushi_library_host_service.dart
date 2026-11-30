@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
@@ -224,6 +225,7 @@ class RemoteLocalAudioInfo {
     'contentId': ?contentId,
   };
 
+  @remoteJsonParser
   static RemoteLocalAudioInfo fromJson(Map<String, Object?> json) {
     final Object? id = json['contentId'];
     return RemoteLocalAudioInfo(
@@ -360,6 +362,7 @@ class RemoteAudiobookInfo {
     if (locked) 'locked': true,
   };
 
+  @remoteJsonParser
   static RemoteAudiobookInfo fromJson(Map<String, Object?> json) =>
       RemoteAudiobookInfo(
         bookKey: json['bookKey']?.toString() ?? '',
@@ -670,6 +673,7 @@ class RemoteDictionaryInfo {
     if (defaultEnabled != null) 'defaultEnabled': defaultEnabled,
   };
 
+  @remoteJsonParser
   static RemoteDictionaryInfo fromJson(Map<String, Object?> json) =>
       RemoteDictionaryInfo(
         name: json['name']?.toString() ?? '',
@@ -840,7 +844,7 @@ class RemoteBookInfo {
     this.hasMangaChapters = false,
     this.hasPdfContent = false,
     this.mangaReadingMode,
-    this.mangaReaderOverrides = const <String, Object?>{},
+    this.mangaReaderOverridesJson = '{}',
     this.mangaReaderOverrideUpdatedAt = 0,
     this.mangaReaderOverrideDeleted = false,
     this.locked = false,
@@ -888,7 +892,16 @@ class RemoteBookInfo {
   /// 判定）。additive；下载落地时作为初始值带过来（无持续 LWW——列无时间戳，
   /// 后续调整各端各自记忆）。
   final String? mangaReadingMode;
-  final Map<String, Object?> mangaReaderOverrides;
+
+  /// host 端该漫画的阅读器覆写表（`manga_reader_overrides.overridesJson`），规范化的
+  /// JSON 对象文本（空值键已剔除，空表 = `'{}'`），由 [canonicalMangaReaderOverridesJson]
+  /// 在形状边界产出。覆写表对同步层是不透明载荷，不以原始 JSON `Map` 带出
+  /// （fushi_lints `fushi_remote_json_parse`）；wire 仍是对象 `'mangaReaderOverrides'`。
+  final String mangaReaderOverridesJson;
+
+  /// 覆写表非空（[mangaReaderOverridesJson] 不是空对象）。
+  bool get hasMangaReaderOverrides => mangaReaderOverridesJson != '{}';
+
   final int mangaReaderOverrideUpdatedAt;
   final bool mangaReaderOverrideDeleted;
 
@@ -1010,8 +1023,8 @@ class RemoteBookInfo {
     if (hasMangaChapters) 'hasMangaChapters': true,
     if (hasPdfContent) 'hasPdfContent': true,
     if (_isNonEmpty(mangaReadingMode)) 'mangaReadingMode': mangaReadingMode,
-    if (mangaReaderOverrides.isNotEmpty || mangaReaderOverrideDeleted)
-      'mangaReaderOverrides': mangaReaderOverrides,
+    if (hasMangaReaderOverrides || mangaReaderOverrideDeleted)
+      'mangaReaderOverrides': jsonDecode(mangaReaderOverridesJson),
     if (mangaReaderOverrideUpdatedAt > 0)
       'mangaReaderOverrideUpdatedAt': mangaReaderOverrideUpdatedAt,
     if (mangaReaderOverrideDeleted) 'mangaReaderOverrideDeleted': true,
@@ -1040,7 +1053,7 @@ class RemoteBookInfo {
     bool? hasMangaChapters,
     bool? hasPdfContent,
     String? mangaReadingMode,
-    Map<String, Object?>? mangaReaderOverrides,
+    String? mangaReaderOverridesJson,
     int? mangaReaderOverrideUpdatedAt,
     bool? mangaReaderOverrideDeleted,
     bool? locked,
@@ -1068,7 +1081,8 @@ class RemoteBookInfo {
     hasMangaChapters: hasMangaChapters ?? this.hasMangaChapters,
     hasPdfContent: hasPdfContent ?? this.hasPdfContent,
     mangaReadingMode: mangaReadingMode ?? this.mangaReadingMode,
-    mangaReaderOverrides: mangaReaderOverrides ?? this.mangaReaderOverrides,
+    mangaReaderOverridesJson:
+        mangaReaderOverridesJson ?? this.mangaReaderOverridesJson,
     mangaReaderOverrideUpdatedAt:
         mangaReaderOverrideUpdatedAt ?? this.mangaReaderOverrideUpdatedAt,
     mangaReaderOverrideDeleted:
@@ -1076,6 +1090,7 @@ class RemoteBookInfo {
     locked: locked ?? this.locked,
   );
 
+  @remoteJsonParser
   static RemoteBookInfo fromJson(Map<String, Object?> json) {
     final String? coverUrl = _jsonString(json['coverUrl']);
     final String? coverPath = _jsonString(json['coverPath']);
@@ -1115,7 +1130,9 @@ class RemoteBookInfo {
       hasMangaChapters: json['hasMangaChapters'] == true,
       hasPdfContent: json['hasPdfContent'] == true,
       mangaReadingMode: _jsonString(json['mangaReadingMode']),
-      mangaReaderOverrides: _jsonObjectMap(json['mangaReaderOverrides']),
+      mangaReaderOverridesJson: canonicalMangaReaderOverridesJson(
+        json['mangaReaderOverrides'],
+      ),
       mangaReaderOverrideUpdatedAt: _jsonNonNegativeInt(
         json['mangaReaderOverrideUpdatedAt'],
       ),
@@ -1178,6 +1195,7 @@ class RemoteActivityEvent {
   };
 
   /// 宽容解码：字段缺失/类型错给安全默认（坏一条不拖垮整个列表由调用方 skip）。
+  @remoteJsonParser
   static RemoteActivityEvent fromJson(Map<String, Object?> json) {
     return RemoteActivityEvent(
       eventType: json['eventType']?.toString() ?? '',
@@ -1199,13 +1217,16 @@ int _jsonNonNegativeInt(Object? raw) {
   return 0;
 }
 
-Map<String, Object?> _jsonObjectMap(Object? raw) {
-  if (raw is! Map) return const <String, Object?>{};
-  return <String, Object?>{
-    for (final MapEntry<Object?, Object?> e in raw.entries)
-      e.key.toString(): e.value,
-  };
-}
+/// 漫画阅读器覆写表的唯一规范化：任意 JSON 值 → JSON 对象文本（键转字符串、空值键
+/// 剔除；非对象 = 空表 `'{}'`）。互联书目（[RemoteBookInfo]）、同步 sidecar、host 端
+/// 从库行组书目三处共用这一把尺子，覆写表不以原始 JSON `Map` 越过形状边界。
+@remoteJsonParser
+String canonicalMangaReaderOverridesJson(Object? raw) =>
+    jsonEncode(<String, Object?>{
+      if (raw is Map)
+        for (final MapEntry<Object?, Object?> e in raw.entries)
+          if (e.value != null) e.key.toString(): e.value,
+    });
 
 /// 按 `sanitizeTtuFilename(title)` union 的书籍同步 diff 结果。
 ///
@@ -1346,6 +1367,7 @@ class RemoteBookProgress {
     'updatedAtMs': updatedAtMs,
   };
 
+  @remoteJsonParser
   static RemoteBookProgress fromJson(Map<String, Object?> json) =>
       RemoteBookProgress(
         sectionIndex: _jsonInt(json['sectionIndex']) ?? 0,
@@ -1404,6 +1426,7 @@ class RemoteMangaManifest {
       ],
   };
 
+  @remoteJsonParser
   static RemoteMangaManifest fromJson(Map<String, Object?> json) {
     final Object? rawPages = json['pages'];
     final Object? rawChapters = json['chapters'];
@@ -2200,6 +2223,7 @@ class VideoPlaybackSyncState {
     },
   };
 
+  @remoteJsonParser
   static VideoPlaybackSyncState fromJson(Map<String, Object?> json) =>
       VideoPlaybackSyncState(
         delayMs: _jsonInt(json['delayMs']) ?? 0,
@@ -3367,6 +3391,7 @@ class RemoteVideoInfo {
     stream: stream,
   );
 
+  @remoteJsonParser
   static RemoteVideoInfo fromJson(Map<String, Object?> json) {
     final String? coverUrl = _jsonString(json['coverUrl']);
     final String? coverPath = _jsonString(json['coverPath']);

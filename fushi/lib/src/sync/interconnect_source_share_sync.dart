@@ -361,15 +361,20 @@ final class InterconnectSourceShareSync {
     // host 发来的配置也过一遍本机解码：对端版本不同、条目坏了的不收。
     final Map<String, InterconnectSharedSource> offered =
         <String, InterconnectSharedSource>{};
+    final Map<String, SharedServerEntry> offeredEntries =
+        <String, SharedServerEntry>{};
     for (final InterconnectSharedSource s in _offered(
       catalog,
       kind.kind,
     ).values) {
-      final Map<String, Object?>? config = s.config;
-      if (config == null) continue;
+      final String? configJson = s.configJson;
+      if (configJson == null) continue;
+      final Object? config = jsonDecode(configJson);
+      if (config is! Map<String, Object?>) continue;
       final SharedServerEntry? entry = kind.normalize(config);
       if (entry == null || entry.id != s.id) continue;
       offered[s.id] = sharedServerSource(kind, entry);
+      offeredEntries[s.id] = entry;
     }
     final SourceSharePlan plan = planSourceShare(
       local: local,
@@ -385,12 +390,12 @@ final class InterconnectSourceShareSync {
       final int index = idsInOrder.indexOf(step.id);
       switch (step.kind) {
         case SourceShareStepKind.add:
-          items.add(step.offered!.config!);
+          items.add(offeredEntries[step.id]!.json);
           idsInOrder.add(step.id);
           result.added++;
         case SourceShareStepKind.update:
           items[index] = <String, Object?>{
-            ...step.offered!.config!,
+            ...offeredEntries[step.id]!.json,
             for (final String field in kind.deviceLocalFields)
               if (items[index].containsKey(field)) field: items[index][field],
           };

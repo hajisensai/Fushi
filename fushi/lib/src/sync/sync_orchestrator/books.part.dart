@@ -449,10 +449,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     if (books.isEmpty) return;
     final HostCapabilities capabilities;
     capabilities = await _roundHostCapabilities(report, backend);
-    if (capabilities.moduleDeclaration(kMangaChapterProgressCapability) ==
-        null) {
-      return;
-    }
+    if (!capabilities.declaresModule(kMangaChapterProgressCapability)) return;
     final InterconnectMangaChapterSync sync = InterconnectMangaChapterSync(
       db: _db,
       backend: backend,

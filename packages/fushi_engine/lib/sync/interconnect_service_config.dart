@@ -2,6 +2,7 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// Host-owned service configuration that a paired child may import over the
 /// authenticated interconnect channel.
@@ -120,6 +121,7 @@ class InterconnectServiceConfigSnapshot {
     });
   }
 
+  @remoteJsonParser
   factory InterconnectServiceConfigSnapshot.fromJson(
     Map<String, Object?> json,
   ) {

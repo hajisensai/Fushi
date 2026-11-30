@@ -210,6 +210,10 @@ void main() {
         'video:b',
         'manga:a',
       ]);
+      // 种类载荷以 JSON 对象文本越过形状边界，wire 上仍是对象。
+      expect(m.items.first.payloadJson, '{"videoPath":"x"}');
+      expect(m.items.last.payloadJson, '{}');
+      expect(m.canonicalJson(), contains('"payload":{"videoPath":"x"}'));
       final OnlineLibraryManifest back = OnlineLibraryManifest.fromJson(
         jsonDecode(m.canonicalJson()),
       );
@@ -272,13 +276,14 @@ void main() {
         'music:m1',
         'novel:${onlineNovelItemKey('demo.novel', '/novel/9')}',
       });
+      final Map<String, Object?> payload =
+          jsonDecode(byKey['manga:${manga.bookKey}']!.payloadJson)
+              as Map<String, Object?>;
       final Map<String, Object?> entry =
-          (byKey['manga:${manga.bookKey}']!.payload['entry']!
-                  as Map<String, Object?>)
-              .cast<String, Object?>();
+          (payload['entry']! as Map<String, Object?>).cast<String, Object?>();
       expect(entry['chapters'], isEmpty, reason: '章表不进清单，收到的设备打开时刷新');
       expect(entry['subscribed'], isTrue);
-      expect(byKey['manga:${manga.bookKey}']!.payload['uid'], manga.uid);
+      expect(payload['uid'], manga.uid);
     });
 
     test('对端新加的建；本机删掉的不建回；对端重新加了照常建；本机墓碑挡住', () async {

@@ -2916,12 +2916,9 @@ Future<void> _applyRemoteMangaReaderOverride(
   if (json is! Map) {
     return (overridesJson: '{}', updatedAt: -1, deleted: false);
   }
-  final Object? rawOverrides = json['overrides'];
-  final String overridesJson = jsonEncode(<String, Object?>{
-    if (rawOverrides is Map)
-      for (final MapEntry<Object?, Object?> e in rawOverrides.entries)
-        if (e.value != null) e.key.toString(): e.value,
-  });
+  final String overridesJson = canonicalMangaReaderOverridesJson(
+    json['overrides'],
+  );
   final Object? rawAt = json['updatedAt'];
   final int updatedAt = rawAt is int
       ? rawAt

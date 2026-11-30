@@ -23,6 +23,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// 端点路径（GET = 状态 + 一次性 nonce；POST = 触发更新）。
 const String kHostUpdatePath = '/api/host/update';
@@ -194,6 +195,7 @@ class HostUpdateStatus {
   };
 
   /// 解析 host 响应；结构不对抛 [FormatException]。
+  @remoteJsonParser
   static HostUpdateStatus fromJson(Map<String, Object?> json) {
     final Object? version = json['currentVersion'];
     if (version is! String) {

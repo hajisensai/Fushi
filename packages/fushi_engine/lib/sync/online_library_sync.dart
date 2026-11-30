@@ -27,6 +27,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// host 端点路径。
@@ -72,7 +73,7 @@ class OnlineLibraryItem {
     required this.title,
     required this.addedAt,
     this.updatedAt = 0,
-    this.payload = const <String, Object?>{},
+    this.payloadJson = '{}',
   });
 
   final OnlineLibraryItemKind kind;
@@ -90,8 +91,12 @@ class OnlineLibraryItem {
   /// 只有 LWW 种类（[OnlineLibraryItemKind.music]）用：整行最后改动时刻。
   final int updatedAt;
 
-  /// 种类专属的重开数据（描述符 / 路径 / 规格）。
-  final Map<String, Object?> payload;
+  /// 种类专属的重开数据（描述符 / 路径 / 规格），JSON 对象文本（空 = `'{}'`）。
+  ///
+  /// 对清单层是不透明载荷：各种类在自己的应用处按键校验着读，清单不以原始 JSON
+  /// `Map` 带出形状边界（fushi_lints `fushi_remote_json_parse`）；wire 仍是对象
+  /// `'payload'`，字节不变。
+  final String payloadJson;
 
   /// 账本 / 去重用的复合键。
   String get ledgerKey => '${kind.wire}:$key';
@@ -102,7 +107,7 @@ class OnlineLibraryItem {
     'title': title,
     'addedAt': addedAt,
     if (updatedAt != 0) 'updatedAt': updatedAt,
-    if (payload.isNotEmpty) 'payload': payload,
+    if (payloadJson != '{}') 'payload': jsonDecode(payloadJson),
   };
 
   /// 形状不对 / 未知种类（对端未来新增）返回 null，不让整份清单作废。
@@ -123,9 +128,9 @@ class OnlineLibraryItem {
       title: title is String ? title : '',
       addedAt: addedAt is num ? addedAt.toInt() : 0,
       updatedAt: updatedAt is num ? updatedAt.toInt() : 0,
-      payload: payload is Map
-          ? Map<String, Object?>.from(payload)
-          : const <String, Object?>{},
+      payloadJson: payload is Map && payload.isNotEmpty
+          ? jsonEncode(payload)
+          : '{}',
     );
   }
 }
@@ -147,6 +152,7 @@ class OnlineLibraryManifest implements CanonicalJsonManifest {
 
   /// 结构非法 / 版本过新抛 [FormatException]（严格清单，见 [requireManifestObject]）；
   /// 单条坏条目只丢那一条。
+  @remoteJsonParser
   factory OnlineLibraryManifest.fromJson(Object? json) {
     final Map<String, dynamic> map = requireManifestObject(json, _label);
     requireManifestVersion(map, currentVersion: currentVersion, label: _label);

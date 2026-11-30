@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart';
@@ -72,10 +73,9 @@ class InterconnectMangaCatalog {
           if (book.collection != null) 'collection': book.collection!.toJson(),
           if (book.mangaReadingMode != null)
             'readingMode': book.mangaReadingMode,
-          if (book.mangaReaderOverrides.isNotEmpty ||
-              book.mangaReaderOverrideDeleted)
+          if (book.hasMangaReaderOverrides || book.mangaReaderOverrideDeleted)
             'readerOverrides': <String, Object?>{
-              'values': book.mangaReaderOverrides,
+              'values': jsonDecode(book.mangaReaderOverridesJson),
               'updatedAt': book.mangaReaderOverrideUpdatedAt,
               'deleted': book.mangaReaderOverrideDeleted,
             },
