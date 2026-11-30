@@ -644,6 +644,250 @@ int f(Box b) {
 }
 ''');
     },
+    // wave1g 复审 (a)：if-case 的模式绑定把实体交给模式变量。
+    'ifCaseBinding_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    if (e case final File f) total += f.lengthSync();
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // wave1g 复审 (b)：大小在 switch 表达式的分支里，整个 switch 表达式作 `+=` 的操作数。
+    'switchExpressionArm_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    total += switch (e) {
+      File() => e.lengthSync(),
+      _ => 0,
+    };
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // wave1g 复审 (c)：逐项明细收进 record 列表，再按字段求总数。
+    'recordRows_foldField_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<(String, int)> rows = <(String, int)>[];
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    if (e is File) rows.add((e.path, e.lengthSync()));
+  }
+  return rows.fold(0, (int s, (String, int) r) => s + r.\$2);
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：switch 语句的 case 模式绑定。
+    'switchStatementCaseBinding_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync()) {
+    switch (e) {
+      case File f:
+        total += f.lengthSync();
+      default:
+        break;
+    }
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：带命名字段的 record 收进列表，for-in 的 record 模式按名字解构。
+    'namedRecord_forInPattern_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<({String path, int bytes})> rows = <({String path, int bytes})>[
+    for (final File f in d.listSync().whereType<File>())
+      (path: f.path, bytes: f.lengthSync()),
+  ];
+  int total = 0;
+  for (final (:String path, :int bytes) in rows) {
+    if (path.isNotEmpty) total += bytes;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：模式变量声明按位置解构 record。
+    'patternVariableDeclaration_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final File f in d.listSync().whereType<File>()) {
+    final (String _, int n) = (f.path, f.lengthSync());
+    total += n;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：对象模式的字段按读成员取回构造函数存进字段的大小。
+    'objectPatternField_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Entry {
+  Entry(this.bytes);
+  final int bytes;
+}
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final FileSystemEntity e in d.listSync()) {
+    final Object row = e is File ? Entry(e.lengthSync()) : e;
+    if (row case Entry(:final int bytes)) total += bytes;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：`??` 在变量初始化里（透明表达式只有一份名单，求值与归约都经它）。
+    'nullCoalescingInitializer_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d, Map<String, int> cache) {
+  int total = 0;
+  for (final File f in d.listSync().whereType<File>()) {
+    final int n = cache[f.path] ?? f.lengthSync();
+    total += n;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：大小经同单元构造函数的字段形参进字段，再在元素回调里按字段累加。
+    'constructorFieldFormal_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Row {
+  Row(this.bytes);
+  final int bytes;
+}
+
+int bytes(Directory d) {
+  final List<Row> rows = <Row>[
+    for (final File f in d.listSync().whereType<File>()) Row(f.lengthSync()),
+  ];
+  return rows.fold(0, (int s, Row r) => s + r.bytes);
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：factory 体把实体的大小交给私有构造函数的初始化列表。
+    'factoryInitializerList_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Row {
+  Row._(int n) : bytes = n;
+  factory Row.of(File f) => Row._(f.lengthSync());
+  final int bytes;
+}
+
+int bytes(Directory d) {
+  int total = 0;
+  for (final File f in d.listSync().whereType<File>()) {
+    total += Row.of(f).bytes;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：局部函数捕获外层累加器，大小经实参进它的形参。
+    'localFunctionCapture_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  int total = 0;
+  void add(int n) {
+    total += n;
+  }
+
+  for (final File f in d.listSync().whereType<File>()) {
+    add(f.lengthSync());
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 反例：record 明细只取路径、switch 表达式只分类不求大小：不报。
+    'recordAndSwitch_noSizeSum_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int count(Directory d, int max) {
+  final List<(String, int)> rows = <(String, int)>[
+    for (final File f in d.listSync().whereType<File>())
+      (f.path, f.lengthSync()),
+  ];
+  int n = 0;
+  for (final (String path, int size) in rows) {
+    n += switch (path) {
+      _ when size > max => 1,
+      _ => 0,
+    };
+  }
+  return n + rows.map(((String, int) r) => r.\$1).length;
+}
+''');
+    },
     'walkEntry_uncounted': (TreeBytesWalkTest t) async {
       await t.assertWalkCleanInEngineFile('lib/storage/storage_tree_walk.dart');
     },
