@@ -5,7 +5,8 @@
 // 后期缩放 / 混音 / 拷进官网仓），一般不直接跑本文件。
 //
 // 输入全部经 --dart-define：
-//   SITE_PREVIEW_OUT      原始产物目录（overview-*.png、<场景>.mp4 与 <场景>.timeline.json）
+//   SITE_PREVIEW_OUT      原始产物目录（overview-<id>.png = M3E、overview-apple-<id>.png = Apple，
+//                         <场景>.mp4 与 <场景>.timeline.json）
 //   SITE_PREVIEW_DEMO     官网 demo 夹具目录（tool/site_previews/extract_demo_fixtures.dart）
 //   SITE_PREVIEW_LIBRARY  公有领域库素材目录（tool/site_previews/fetch_library_fixtures.dart）
 //   SITE_PREVIEW_ONLY     逗号分隔的场景名（overview,video,manga,gal,audiobook,selftest），空 = 除 selftest 外全部
@@ -28,22 +29,36 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart'
 import 'package:fushi/src/lookup/sentence_extraction.dart'
     show lookupQueryFromIndex;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/identity/pending_identity_widgets.dart'
+    show PendingIdentityBanner;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show singleVideoBookUid;
+import 'package:fushi/src/media/video/video_library_section.dart'
+    show VideoLibrarySection;
+import 'package:fushi/src/pages/implementations/library_layout/library_layout.dart'
+    show LibraryLayout;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show DictionaryPopupLayer;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebView, DictionaryPopupWebViewState;
-import 'package:fushi/src/pages/implementations/home_page.dart' show HomePage;
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
+import 'package:fushi/src/pages/implementations/browse_page.dart'
+    show BrowseTab;
+import 'package:fushi/src/pages/implementations/home_page.dart'
+    show HomePage, homeActiveTabs;
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show HomeVideoPage;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/srs/srs_providers.dart'
+    show srsStoreChangeFeedProvider, srsStoreProvider;
+import 'package:fushi/src/sync/desktop_lookup_service.dart'
+    show DesktopLookupService;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -53,6 +68,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -112,25 +128,100 @@ Future<PhysicalRect> _resizeClient(WidgetTester tester, Size logical) async {
   return rect!;
 }
 
-/// 根 RenderView 抓一帧写 PNG（Flutter 自绘面；全貌页里没有 WebView）。
+/// 根 RenderView 抓一帧写 PNG。
+///
+/// WebView（查词结果等）的原生像素不在 Flutter 图层里，`toImage` 那块是空的：屏上可见的
+/// [DictionaryPopupWebView] 另经它自己的抓图钩子（CDP 截图，离屏可用）取像素，贴回原位。
 Future<void> _saveFrame(WidgetTester tester, File out) async {
   final RenderView view = tester.binding.renderViews.first;
   final OffsetLayer layer = view.debugLayer! as OffsetLayer;
-  final ui.Image image = await layer.toImage(
+  // 离屏窗口多半是 1x：按至少 2x 栅格化，后期缩回 1440×900 时文字边缘更干净。
+  final double dpr = tester.view.devicePixelRatio < 2
+      ? 2
+      : tester.view.devicePixelRatio;
+  ui.Image image = await layer.toImage(view.paintBounds, pixelRatio: dpr);
+  final List<(Rect, ui.Image)> patches = await _visibleWebViewPixels(
+    tester,
     view.paintBounds,
-    pixelRatio: tester.view.devicePixelRatio,
   );
   try {
+    if (patches.isNotEmpty) {
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas canvas = Canvas(recorder)
+        ..drawImage(image, Offset.zero, Paint());
+      for (final (Rect rect, ui.Image px) in patches) {
+        canvas.drawImageRect(
+          px,
+          Offset.zero & Size(px.width.toDouble(), px.height.toDouble()),
+          Rect.fromLTRB(
+            rect.left * dpr,
+            rect.top * dpr,
+            rect.right * dpr,
+            rect.bottom * dpr,
+          ),
+          Paint()..filterQuality = FilterQuality.high,
+        );
+      }
+      final ui.Picture picture = recorder.endRecording();
+      final ui.Image composed = await picture.toImage(
+        image.width,
+        image.height,
+      );
+      picture.dispose();
+      image.dispose();
+      image = composed;
+    }
     final ByteData png = (await image.toByteData(
       format: ui.ImageByteFormat.png,
     ))!;
     await out.writeAsBytes(png.buffer.asUint8List(), flush: true);
     debugPrint(
-      '[site-preview] saved ${out.path} ${image.width}x${image.height}',
+      '[site-preview] saved ${out.path} ${image.width}x${image.height}'
+      ' webviews=${patches.length}',
     );
   } finally {
     image.dispose();
+    for (final (Rect _, ui.Image px) in patches) {
+      px.dispose();
+    }
   }
+}
+
+/// 屏上可见的查词 WebView 各自的全局矩形与原生截图。停驻的热槽 / realm 挪在屏外
+/// （见 `parkedPopupLayer`），按与视口的重叠面积滤掉。
+Future<List<(Rect, ui.Image)>> _visibleWebViewPixels(
+  WidgetTester tester,
+  Rect viewport,
+) async {
+  final List<(Rect, ui.Image)> out = <(Rect, ui.Image)>[];
+  for (final Element e in find.byType(DictionaryPopupWebView).evaluate()) {
+    final DictionaryPopupWebViewState state =
+        (e as StatefulElement).state as DictionaryPopupWebViewState;
+    final RenderObject? ro = state.context.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+    final Rect rect = ro.localToGlobal(Offset.zero) & ro.size;
+    final Rect visible = rect.intersect(viewport);
+    if (visible.isEmpty ||
+        visible.width * visible.height < rect.width * rect.height * 0.5) {
+      continue;
+    }
+    final List<int>? bytes = await state.debugCaptureWebView();
+    if (bytes == null || bytes.isEmpty) {
+      debugPrint('[site-preview] webview at $rect: no screenshot');
+      continue;
+    }
+    final ui.Codec codec = await ui.instantiateImageCodec(
+      Uint8List.fromList(bytes),
+    );
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    codec.dispose();
+    debugPrint(
+      '[site-preview] webview at $rect: '
+      '${frame.image.width}x${frame.image.height}',
+    );
+    out.add((rect, frame.image));
+  }
+  return out;
 }
 
 Future<void> _waitFor(
@@ -1063,42 +1154,133 @@ class _StandInGamePage extends StatelessWidget {
   }
 }
 
-/// 「App 全貌」：播种公有领域库，按官网那 7 个页签逐个抓图。
+/// 「App 全貌」截图的文件名 id：官网按它找图（public/overview/<id>.jpg）。
+///
+/// 页面集合不在这里列：取 app 当前主导航（[homeActiveTabs]，与侧栏 / 底栏同一份），
+/// 新加的主模块自动进官网截图；这里只给几个历史名与对外名不同的 tab 起官网 id。
+String _overviewId(HomeTab tab) => switch (tab) {
+  HomeTab.dictionaries => 'lookup',
+  HomeTab.srs => 'review',
+  HomeTab.web => 'browser',
+  _ => tab.name,
+};
+
+/// 两套设计系统：(设置里的 design_system 值, 原始产物文件名前缀)。
+/// Apple 外观即设置 › 外观里的「Apple」（liquid glass），玻璃画质保持默认档。
+const List<(String, String)> _kOverviewDesigns = <(String, String)>[
+  ('material', 'overview-'),
+  ('glass', 'overview-apple-'),
+];
+
+/// 查词页的演示查询：官网 demo 词库里词条最全的一个。
+const String _kOverviewLookupQuery = '大好き';
+
+/// 「App 全貌」：播种公有领域库 + 自拟演示数据，按主导航逐页抓图，M3E 与 Apple 各一套。
 Future<void> _sceneOverview(_Ctx c) async {
   final WidgetTester tester = c.tester;
-  await seedSitePreviewLibrary(c.appModel, Directory(_kLibrary));
+  final AppModel appModel = c.appModel;
+  // 复习模块出厂开，但隔离库的首启迁移可能把它记成关；官网要拍到它。
+  await appModel.setModuleEnabled(ModuleId.srs, true);
+  // 有用户笔记时首次进复习页会先问一次「复习同步已升级」，截图里不要这个框。
+  await appModel.setSrsSync2MergeConfirmed(true);
+  await _hold(tester, const Duration(seconds: 1));
+  await seedSitePreviewLibrary(appModel, Directory(_kLibrary));
+  await seedSitePreviewDownloads(appModel.database);
+  await seedSitePreviewBrowserSites(appModel);
+  // 查词页要有词典；视频 / 漫画等录屏场景之后也会用到，已导入时不重复导入。
+  if (_kDemo.isNotEmpty && appModel.dictionaries.isEmpty) {
+    await _importDemoDictionaries(appModel);
+  }
   final ProviderContainer container = ProviderScope.containerOf(
     tester.element(find.byType(MaterialApp).first),
   );
+  final SrsDbStore? srs = await container.read(srsStoreProvider.future);
+  expect(srs, isNotNull, reason: '复习模块打开后应有复习库');
+  await seedSitePreviewReview(srs!);
+  container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+
+  final List<HomeTab> tabs = homeActiveTabs(appModel.moduleVisibility);
+  debugPrint(
+    '[site-preview] overview tabs='
+    '${tabs.map((HomeTab t) => '${t.name}->${_overviewId(t)}').join(',')}',
+  );
   // 播种前首页已经建好，各库页的列表要重查一次。
-  for (final HomeTab tab in <HomeTab>[
-    HomeTab.books,
-    HomeTab.video,
-    HomeTab.manga,
-    HomeTab.games,
-  ]) {
+  for (final HomeTab tab in tabs) {
     HomePage.debugSelectTab!(tab);
     await _hold(tester, const Duration(milliseconds: 800));
   }
   container.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
   HomeVideoPage.debugRefreshVideos?.call();
   await _resizeClient(tester, _kOverviewSize);
-  for (final (String name, HomeTab tab) in <(String, HomeTab)>[
-    ('home', HomeTab.home),
-    ('books', HomeTab.books),
-    ('video', HomeTab.video),
-    ('manga', HomeTab.manga),
-    ('games', HomeTab.games),
-    ('browse', HomeTab.browse),
-    ('settings', HomeTab.settings),
-  ]) {
-    HomePage.debugSelectTab!(tab);
-    // 封面解码 + 错峰进场动效走完。
-    await _hold(tester, const Duration(milliseconds: 3500));
-    await _saveFrame(tester, File(p.join(c.out.path, 'overview-$name.png')));
+
+  final String designBefore = appModel.themeNotifier.designSystem;
+  try {
+    for (final (String design, String prefix) in _kOverviewDesigns) {
+      await appModel.themeNotifier.setDesignSystem(design);
+      HomePage.debugSelectTab!(HomeTab.home);
+      await _hold(tester, const Duration(seconds: 3));
+      for (final HomeTab tab in tabs) {
+        await _showOverviewTab(tester, tab);
+        await _saveFrame(
+          tester,
+          File(p.join(c.out.path, '$prefix${_overviewId(tab)}.png')),
+        );
+      }
+    }
+  } finally {
+    await appModel.themeNotifier.setDesignSystem(designBefore);
   }
   HomePage.debugSelectTab!(HomeTab.home);
   await _hold(tester, const Duration(milliseconds: 800));
+}
+
+/// 切到 [tab] 并把它摆成官网要的样子；返回时画面已稳定可抓。
+Future<void> _showOverviewTab(WidgetTester tester, HomeTab tab) async {
+  switch (tab) {
+    case HomeTab.browse:
+      // 「浏览」默认落在发现页，没装在线源时几乎是空的；拍下载任务页。
+      HomePage.debugOpenBrowseTab!(BrowseTab.downloads);
+    case HomeTab.video:
+      // 视频库「首页」分区只排继续观看（演示素材没有刮削出的作品行）；拍「全部视频」。
+      // 走页签自己的回调，与用户点页签同一条路径。
+      HomePage.debugSelectTab!(tab);
+      await _hold(tester, const Duration(milliseconds: 800));
+      final Iterable<Widget> layouts = tester.widgetList(
+        find.byWidgetPredicate(
+          (Widget w) => w is LibraryLayout<VideoLibrarySection>,
+        ),
+      );
+      expect(layouts, isNotEmpty, reason: '视频库外壳应已挂载');
+      for (final Widget w in layouts) {
+        (w as LibraryLayout<VideoLibrarySection>).spec.onSelect(
+          VideoLibrarySection.allVideos,
+        );
+      }
+    case HomeTab.dictionaries:
+      HomePage.debugSelectTab!(tab);
+      await _hold(tester, const Duration(milliseconds: 1200));
+      // 与浏览器扩展 / 深链查词同一条入口：排队一次查词，查词页可见时自己消费。
+      DesktopLookupService.instance.triggerLookup(_kOverviewLookupQuery);
+      final DictionaryPopupWebViewState? result = await _waitPopupWithEntries(
+        tester,
+      );
+      expect(result, isNotNull, reason: '查词页应查出「$_kOverviewLookupQuery」的词条');
+    default:
+      HomePage.debugSelectTab!(tab);
+  }
+  // 封面解码 + 错峰进场动效走完。
+  await _hold(tester, const Duration(milliseconds: 3500));
+  // 演示素材没刮削身份，库页顶上会亮「N 部作品还没确认身份」提醒条：走它自己的「×」
+  // 收起（只记本次会话），不进官网截图。
+  final List<PendingIdentityBanner> banners = tester
+      .widgetList<PendingIdentityBanner>(find.byType(PendingIdentityBanner))
+      .toList();
+  for (final PendingIdentityBanner banner in banners) {
+    banner.onDismiss();
+  }
+  if (banners.isNotEmpty) {
+    await _hold(tester, const Duration(milliseconds: 1200));
+  }
 }
 
 void main() {
@@ -1161,7 +1343,10 @@ void main() {
       ].any(_wants);
       if (anyScene) {
         expect(_kDemo, isNotEmpty, reason: '录屏需要 SITE_PREVIEW_DEMO');
-        await _importDemoDictionaries(appModel);
+        // 全貌场景（查词页）可能已经导入过。
+        if (appModel.dictionaries.isEmpty) {
+          await _importDemoDictionaries(appModel);
+        }
         await configureFakeAnkiConnect(tester, anki);
         if (_wants('video')) await _sceneVideo(c);
         if (_wants('manga')) await _sceneManga(c);

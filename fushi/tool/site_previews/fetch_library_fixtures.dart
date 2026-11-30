@@ -19,7 +19,10 @@
 //   videos/<id>.mp4|.jpg      官方小体积预告截一小段；没有就用海报生成 3 秒静帧
 //   manga/<id>.cbz|.jpg       Pepper&Carrot 日文版每集一个 CBZ
 //   games/<id>.jpg            游戏封面（不下载游戏本体）
-//   library.json              {books, videos, manga, games}
+//   music/<id>/NN.flac|cover.jpg 一张专辑一个目录：封面用公有领域画作，音轨是本脚本用
+//                             ffmpeg 现合成的和弦音（自制，不含任何第三方录音），
+//                             带标题 / 艺人 / 专辑 / 曲序标签，供音乐库真扫描入库
+//   library.json              {books, videos, manga, games, music}（视频条目带产物时长 seconds）
 //   ATTRIBUTION.txt           全部条目的授权与署名
 //
 // 青空文库原文是 Shift_JIS（CP932）。fushi 的依赖里没有纯 Dart 的 CP932 解码器，
@@ -41,6 +44,9 @@ const int kGeneratorVersion = 4;
 /// Wikimedia 的 User-Agent 政策要求可识别的 UA。
 const String kUserAgent =
     'FushiLibraryFixtures/1.0 (https://github.com/hajisensai/fushi; site preview fixtures)';
+
+/// 没有官方预告可截时，用海报生成的静帧视频时长（秒）。
+const int kStillVideoSeconds = 3;
 
 /// 封面最长边（像素）。
 const int kCoverMaxHeight = 1000;
@@ -431,6 +437,8 @@ class _ItemRun {
         return _manga();
       case 'game':
         return _game();
+      case 'music':
+        return _music();
       default:
         throw FixtureError('未知 kind: $kind');
     }
@@ -529,6 +537,10 @@ class _ItemRun {
       'title': title,
       'file': fileRel,
       'cover': coverRel,
+      // 产物时长（秒）：播种观看进度要落在片长以内，否则库页显示「已看完」。
+      'seconds': clip == null
+          ? '$kStillVideoSeconds'
+          : '${(clipJson!['duration'] as num?) ?? 6}',
     };
     final String fp = _fingerprint(inputs);
     if (_upToDate(fp, <String>[fileRel, coverRel])) {
@@ -580,7 +592,7 @@ class _ItemRun {
         '-i',
         'anullsrc=channel_layout=stereo:sample_rate=48000',
         '-t',
-        '3',
+        '$kStillVideoSeconds',
         '-vf',
         'scale=1280:720:force_original_aspect_ratio=decrease,'
             'pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p',
@@ -673,6 +685,97 @@ class _ItemRun {
     _markBuilt(fp);
     return ItemOutcome(id, kind, 'built', entry: entry);
   }
+
+  /// 一张专辑：公有领域封面 + 自制合成音轨（[musicToneFilter]），曲目标签写全，
+  /// 音乐库按真实扫描路径入库（目录封面 cover.jpg）。
+  Future<ItemOutcome> _music() async {
+    final Asset cover = Asset(item['cover'] as Map<String, dynamic>);
+    final FetchResult c = await fetch(cover, 'cover');
+    final List<String> tracks = (item['tracks'] as List<dynamic>)
+        .cast<String>();
+    if (tracks.isEmpty) throw FixtureError('music 条目没有 tracks');
+    final String artist = item['author'] as String;
+    final String dirRel = 'music/$id';
+    final String coverRel = '$dirRel/cover.jpg';
+    final List<String> trackRels = <String>[
+      for (int i = 0; i < tracks.length; i++)
+        '$dirRel/${(i + 1).toString().padLeft(2, '0')}.flac',
+    ];
+    final Map<String, String> entry = <String, String>{
+      'title': title,
+      'artist': artist,
+      'dir': dirRel,
+      'cover': coverRel,
+    };
+    final String fp = _fingerprint(<FetchResult>[c]);
+    if (_upToDate(fp, <String>[coverRel, ...trackRels])) {
+      return ItemOutcome(id, kind, 'cached', entry: entry);
+    }
+    // 整个专辑目录重建：音乐库按目录扫描，旧格式 / 旧曲目留着会被一起扫进库。
+    final Directory albumDir = Directory(p.join(opt.outDir, dirRel));
+    if (albumDir.existsSync()) albumDir.deleteSync(recursive: true);
+    File(_out(coverRel)).writeAsBytesSync(
+      makeCoverJpeg(File(c.path).readAsBytesSync(), cover.crop),
+    );
+    final int seed = sha256OfString(id).codeUnitAt(0);
+    for (int i = 0; i < tracks.length; i++) {
+      final int seconds = 120 + (seed * 7 + i * 53) % 90;
+      await runFfmpeg(opt.ffmpeg, <String>[
+        '-f',
+        'lavfi',
+        '-i',
+        musicToneFilter(seed + i, seconds),
+        '-af',
+        'afade=t=in:d=2,afade=t=out:st=${seconds - 4}:d=4',
+        // 合成的纯音 FLAC 压得很小（每首约 2 MB），曲库里显示成常见的无损 16/44.1。
+        '-sample_fmt',
+        's16',
+        '-c:a',
+        'flac',
+        '-compression_level',
+        '8',
+        '-metadata',
+        'title=${tracks[i]}',
+        '-metadata',
+        'artist=$artist',
+        '-metadata',
+        'album_artist=$artist',
+        '-metadata',
+        'album=$title',
+        '-metadata',
+        'track=${i + 1}/${tracks.length}',
+        '-metadata',
+        'date=${item['year'] ?? 2026}',
+        '-metadata',
+        'genre=${item['genre'] ?? 'Ambient'}',
+        _out(trackRels[i]),
+      ]);
+    }
+    _markBuilt(fp);
+    return ItemOutcome(id, kind, 'built', entry: entry);
+  }
+}
+
+/// 自制音轨：五声音阶上的三音和弦 + 慢速起伏（ffmpeg aevalsrc），[seed] 定和弦。
+/// 只为让音乐库里的曲目是能播放、时长真实的文件，不模仿任何现成作品。
+String musicToneFilter(int seed, int seconds) {
+  const List<double> scale = <double>[
+    196.00,
+    220.00,
+    246.94,
+    293.66,
+    329.63,
+    392.00,
+    440.00,
+    493.88,
+  ];
+  final double f1 = scale[seed % 5];
+  final double f2 = scale[(seed % 5) + 2];
+  final double f3 = scale[(seed % 5) + 3];
+  final double lfo = 0.1 + (seed % 4) * 0.05;
+  return "aevalsrc=exprs='0.10*sin(2*PI*$f1*t)*(0.7+0.3*sin(2*PI*$lfo*t))"
+      "+0.07*sin(2*PI*$f2*t)+0.05*sin(2*PI*$f3*t)*(0.6+0.4*cos(2*PI*${lfo / 2}*t))'"
+      ':s=44100:d=$seconds';
 }
 
 // ---------------------------------------------------------------------------
@@ -1325,6 +1428,7 @@ void writeLibraryJson(String outDir, List<ItemOutcome> outcomes) {
     'videos': of('video'),
     'manga': of('manga'),
     'games': of('game'),
+    'music': of('music'),
   };
   File(
     p.join(outDir, 'library.json'),
