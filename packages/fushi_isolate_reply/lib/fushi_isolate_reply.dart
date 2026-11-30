@@ -167,6 +167,8 @@ final class PendingIsolateReplies<T> {
 /// - 进度：[job] 经第二个参数 `emit` 发回任意条进度消息，宿主一侧按到达顺序交给 [onProgress]
 ///   （解包逐块回报字节数这类）；
 /// - 中止：[abort] 完成时杀掉 isolate，任务以 [abort] 给出的对象结束（调用方自己的「已取消」）；
+///   spawn 在途时就完成（含传入一个已完成的 Future）的，等 spawn 返回后再杀、再结束，结果相同；
+/// - spawn 本身抛错：任务以那个错误结束（之后再完成的 [abort] 不再起作用）；
 /// - worker 死亡（未捕获错误、被杀、没回信就退出）：任务以 [isolateDeath] 的 `RemoteError` 结束。
 ///
 /// [job] 与 [argument] 要能发给新 isolate（顶层 / 静态函数，或只捕获可发送值的闭包）。
@@ -190,24 +192,45 @@ Future<R> runIsolateJob<A, R>(
       pending.failAll(isolateDeath(message, debugName));
     }
   });
+  // 时序不变式：请求只在「有人在等 request.result」之后才会被结束。spawn 在途时还没人等，这时
+  // 完成的 abort 只记下理由，spawn 返回（或抛错）后与 `await request.result` 在同一段同步代码里
+  // 结束请求；否则 Completer 以错误结束却没有监听，同一个错误会再漏一份给 zone。
   Isolate? isolate;
-  bool aborted = false;
+  bool settled = false; // spawn 已返回或已抛错：之后的 abort 可以直接结束请求
+  Object? abortReason;
   unawaited(
     abort?.then((Object reason) {
-      aborted = true;
+      abortReason ??= reason;
+      if (!settled) return;
       isolate?.kill(priority: Isolate.immediate);
       pending.failAll(reason);
     }),
   );
   try {
-    isolate = await Isolate.spawn<_JobStart<A, R>>(
-      _jobMain<A, R>,
-      _JobStart<A, R>(job, argument, request.id, port.sendPort),
-      onError: port.sendPort,
-      onExit: port.sendPort,
-      debugName: debugName,
-    );
-    if (aborted) isolate.kill(priority: Isolate.immediate);
+    Object? spawnError;
+    StackTrace? spawnStack;
+    try {
+      isolate = await Isolate.spawn<_JobStart<A, R>>(
+        _jobMain<A, R>,
+        _JobStart<A, R>(job, argument, request.id, port.sendPort),
+        onError: port.sendPort,
+        onExit: port.sendPort,
+        debugName: debugName,
+      );
+    } catch (error, stack) {
+      // spawn 的失败（参数发不过去等）原样作为这次任务的结果，经 request.result 交回调用方；
+      // 请求同时被结束，之后再完成的 abort 不会再结束一个没人等的请求。
+      spawnError = error;
+      spawnStack = stack;
+    }
+    settled = true;
+    final Object? reason = abortReason;
+    if (reason != null) {
+      isolate?.kill(priority: Isolate.immediate);
+      pending.failAll(reason);
+    } else if (spawnError != null) {
+      pending.failAll(spawnError, spawnStack);
+    }
     return await request.result;
   } finally {
     port.close();

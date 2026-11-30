@@ -222,8 +222,53 @@ void main() {
       );
       await expectLater(job, throwsA(isA<_Cancelled>()));
     });
+
+    test('abort 在 spawn 返回前就已完成：以 abort 的对象结束，没有未处理错误', () async {
+      final List<Object> uncaught = <Object>[];
+      Object? outcome;
+      await runZonedGuarded(() async {
+        try {
+          await runIsolateJob<int, int>(
+            _hangJob,
+            0,
+            abort: Future<Object>.value(const _Cancelled()),
+          );
+        } on _Cancelled catch (error) {
+          outcome = error;
+        }
+        await pumpEventQueue();
+      }, (Object error, StackTrace _) => uncaught.add(error));
+      expect(outcome, isA<_Cancelled>());
+      expect(uncaught, isEmpty);
+    });
+
+    test('spawn 抛错后 abort 才完成：以 spawn 的错误结束，没有未处理错误', () async {
+      final List<Object> uncaught = <Object>[];
+      final Completer<Object> abort = Completer<Object>();
+      final ReceivePort unsendable = ReceivePort();
+      addTearDown(unsendable.close);
+      Object? outcome;
+      await runZonedGuarded(() async {
+        try {
+          // 参数里带 ReceivePort：发不过去，Isolate.spawn 自己抛 ArgumentError。
+          await runIsolateJob<ReceivePort, int>(
+            _portJob,
+            unsendable,
+            abort: abort.future,
+          );
+        } on ArgumentError catch (error) {
+          outcome = error;
+        }
+        abort.complete(const _Cancelled());
+        await pumpEventQueue();
+      }, (Object error, StackTrace _) => uncaught.add(error));
+      expect(outcome, isA<ArgumentError>());
+      expect(uncaught, isEmpty);
+    });
   });
 }
+
+int _portJob(ReceivePort _, void Function(Object? progress) emit) => 0;
 
 /// 业务上的「已取消」。
 final class _Cancelled implements Exception {
