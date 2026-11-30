@@ -20,6 +20,7 @@ import 'dart:io';
 
 import '../sched/sched_work.dart';
 import 'dist_plan.dart';
+import 'heavy_budget.dart' show kDartTestBareFlags;
 
 /// What an offloadable command is ([HeavyOffload.kind], history `kind`).
 enum HeavyOffloadKind { test, analyze, build }
@@ -211,7 +212,163 @@ bool _droppedTestOption(String a) =>
 
 /// A value the shim passes on unchanged (worker_shim.sh check_flutter_arg).
 final RegExp _plainValue = RegExp(r'^[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*$');
-final RegExp _plainFlag = RegExp(r'^--[a-z][a-z-]*$');
+
+/// Bare `flutter test` flags a scheduler batch passes on to every node's
+/// `flutter test` (flutter_tools' commands/test.dart). Anything else that
+/// looks like a flag is not one every node's `flutter test` takes -- an
+/// unknown or removed flag (`--config`, `--offload`, ...) used to reach
+/// every batch and fail its argument parsing (2026-11-30) -- so such a run
+/// does not become a job: heavy.dart runs it here, where flutter itself says
+/// what is wrong, and dist_test.dart refuses it (64).
+const Set<String> _batchFlutterTestFlags = <String>{
+  '--experimental-faster-testing',
+  '--fail-fast',
+  '--no-fail-fast',
+  '--run-skipped',
+  '--no-run-skipped',
+  '--ignore-timeouts',
+  '--test-assets',
+  '--no-test-assets',
+  '--track-widget-creation',
+  '--no-track-widget-creation',
+  '--enable-impeller',
+  '--no-enable-impeller',
+};
+
+/// The arguments after `flutter test` / `dart test` as what a scheduler
+/// test batch takes ([DistTestArgs]), or why it cannot
+/// ([DistTestArgsRejected]).
+sealed class DistTestArgsParse {
+  const DistTestArgsParse();
+}
+
+/// What every batch of the job passes on.
+final class DistTestArgs extends DistTestArgsParse {
+  const DistTestArgs({
+    required this.options,
+    required this.paths,
+    required this.coverage,
+    required this.coveragePath,
+    required this.concurrency,
+  });
+
+  /// Name / tag filters as `--name=value`, and the bare flags a batch takes.
+  final List<String> options;
+
+  /// Every non-option argument, as given (the caller judges paths).
+  final List<String> paths;
+
+  /// `--coverage` (flutter test only).
+  final bool coverage;
+
+  /// `--coverage-path <file>` as given.
+  final String? coveragePath;
+
+  /// An explicit `-j N`.
+  final int? concurrency;
+}
+
+/// An argument no batch can take: [reason] names it.
+final class DistTestArgsRejected extends DistTestArgsParse {
+  const DistTestArgsRejected(this.reason);
+
+  final String reason;
+}
+
+/// [args] (after `flutter test`, or `dart test` when [dart]) judged as the
+/// options of a scheduler test job: the one place that decides which test
+/// options a batch passes on, for heavy.dart's offload plan
+/// ([planHeavyOffload]) and dist_test.dart alike. A batch drops `--no-pub`
+/// and the reporter (it runs its own); options that write files here or
+/// shard / report on their own, flags that are not in the batch's list and
+/// values the worker shim would refuse are rejected.
+DistTestArgsParse parseDistTestArgs(List<String> args, {required bool dart}) {
+  final Set<String> bareFlags = dart
+      ? kDartTestBareFlags
+      : _batchFlutterTestFlags;
+  final List<String> options = <String>[];
+  final List<String> paths = <String>[];
+  bool coverage = false;
+  String? coveragePath;
+  int? concurrency;
+  for (int i = 0; i < args.length; i++) {
+    final String a = args[i];
+    final ({int? value, int taken})? jobs = _concurrencyAt(args, i);
+    if (jobs != null) {
+      // An explicit `-j N` caps every node's processes at N: it is often
+      // there for a reason (a shared resource), and must not silently become
+      // the worker's own count.
+      if (jobs.value == null) {
+        return DistTestArgsRejected('$a: not a positive process count');
+      }
+      concurrency = jobs.value;
+      i += jobs.taken - 1;
+      continue;
+    }
+    if (a == '-r' || a == '--reporter') {
+      i++; // the dropped option's value
+      continue;
+    }
+    if (_droppedTestOption(a)) continue;
+    if (!a.startsWith('-')) {
+      paths.add(a);
+      continue;
+    }
+    final int eq = a.indexOf('=');
+    final String name = eq < 0 ? a : a.substring(0, eq);
+    if (_localOnlyTestOptions.contains(name)) {
+      return DistTestArgsRejected('$name only works on this machine');
+    }
+    // `dart test --coverage=<dir>` writes VM json, not lcov: stays here.
+    if (name == '--coverage' || name == '--coverage-path') {
+      if (dart) return DistTestArgsRejected('dart test $name stays here');
+      if (name == '--coverage') {
+        if (eq >= 0) return DistTestArgsRejected('$a takes no value');
+        coverage = true;
+      } else {
+        coveragePath = eq >= 0
+            ? a.substring(eq + 1)
+            : (i + 1 < args.length ? args[++i] : null);
+        if (coveragePath == null || coveragePath.isEmpty) {
+          return const DistTestArgsRejected('--coverage-path needs a file');
+        }
+      }
+      continue;
+    }
+    final String? long = _testValueOptions[name];
+    if (long != null) {
+      final String? value = eq >= 0
+          ? a.substring(eq + 1)
+          : (i + 1 < args.length ? args[++i] : null);
+      if (value == null || !_plainValue.hasMatch(value)) {
+        return DistTestArgsRejected(
+          '$name needs a plain value (letters, digits, _,.:+-), got '
+          '${value ?? 'none'}',
+        );
+      }
+      // `--name=value`: a bare value that starts with `test` would read as
+      // a path.
+      options.add('$long=$value');
+      continue;
+    }
+    if (eq < 0 && bareFlags.contains(a)) {
+      options.add(a);
+      continue;
+    }
+    return DistTestArgsRejected(
+      '${dart ? 'dart' : 'flutter'} test option $a is not one a batch passes '
+      'on (name / tag / timeout filters, -j N, '
+      '${dart ? '' : '--coverage, '}${bareFlags.join(' ')})',
+    );
+  }
+  return DistTestArgs(
+    options: options,
+    paths: paths,
+    coverage: coverage,
+    coveragePath: coveragePath,
+    concurrency: concurrency,
+  );
+}
 
 /// [command] (resolved: the executable first) as work other machines may
 /// run, or null when it runs here. [where]: the directory it runs in, relative to the checkout
@@ -272,64 +429,18 @@ HeavyOffload? _planTest(
   required String cwd,
   required bool dart,
 }) {
-  final List<String> options = <String>[];
+  final DistTestArgsParse parsed = parseDistTestArgs(args, dart: dart);
+  if (parsed is! DistTestArgs) return null;
   final List<String> paths = <String>[];
-  bool coverage = false;
-  String? coveragePath;
-  int? concurrency;
-  for (int i = 0; i < args.length; i++) {
-    final String a = args[i];
-    final ({int? value, int taken})? jobs = _concurrencyAt(args, i);
-    if (jobs != null) {
-      // An explicit `-j N` caps every node's processes at N: it is often there for a reason (a shared
-      // resource), and must not silently become the worker's own count.
-      if (jobs.value == null) return null;
-      concurrency = jobs.value;
-      i += jobs.taken - 1;
-      continue;
-    }
-    if (a == '-r' || a == '--reporter') {
-      i++; // the dropped option's value
-      continue;
-    }
-    if (_droppedTestOption(a)) continue;
-    if (a.startsWith('-')) {
-      final int eq = a.indexOf('=');
-      final String name = eq < 0 ? a : a.substring(0, eq);
-      if (_localOnlyTestOptions.contains(name)) return null;
-      // `dart test --coverage=<dir>` writes VM json, not lcov: stays here.
-      if (name == '--coverage' || name == '--coverage-path') {
-        if (dart) return null;
-        if (name == '--coverage') {
-          if (eq >= 0) return null;
-          coverage = true;
-        } else {
-          coveragePath = eq >= 0
-              ? a.substring(eq + 1)
-              : (i + 1 < args.length ? args[++i] : null);
-          if (coveragePath == null || coveragePath.isEmpty) return null;
-        }
-        continue;
-      }
-      final String? long = _testValueOptions[name];
-      if (long != null) {
-        final String? value = eq >= 0
-            ? a.substring(eq + 1)
-            : (i + 1 < args.length ? args[++i] : null);
-        if (value == null || !_plainValue.hasMatch(value)) return null;
-        // `--name=value`: a bare value that starts with `test` would read as
-        // a path.
-        options.add('$long=$value');
-        continue;
-      }
-      if (eq >= 0 || !_plainFlag.hasMatch(a)) return null;
-      options.add(a);
-      continue;
-    }
-    final String? path = _testPath(a, exists);
+  for (final String raw in parsed.paths) {
+    final String? path = _testPath(raw, exists);
     if (path == null) return null;
     paths.add(path);
   }
+  final List<String> options = parsed.options;
+  final bool coverage = parsed.coverage;
+  final String? coveragePath = parsed.coveragePath;
+  final int? concurrency = parsed.concurrency;
   final String base = cwd.replaceAll(r'\', '/');
   final String? lcov = !coverage
       ? null

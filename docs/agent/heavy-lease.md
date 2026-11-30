@@ -15,7 +15,7 @@
   - `--check-only`：编译检查，允许把 `flutter build apk|appbundle|windows|macos` / `gradlew :app:assemble*|bundle*` 交给别的机器（只回日志和退出码，产物留在那边）。
   - `--no-cache`：跳过绿结果缓存。
 - **子代理**：用户级 hook `tool/claude_hooks/subagent_wait_slice.mjs` 给子代理里每条 `heavy.dart` 运行自动补 `--wait-max-min=10`（已写了的、`--status` / `--stats` / `--replay` 不动；改 hook 后每台机器重跑一次 `node tool/claude_hooks/subagent_wait_slice.mjs --install`）。子代理见到 75 + `gives up now` 不重试，回报「未跑（排队预计 N 分钟）」并原样给出命令，由委托方攒进汇总批次跑（用户 2026-11-22 拍板「已经可以预测等不完，那不弄更好」）。
-- **全量 / 成片目录走 `dart tool/dist_test.dart`**（用户 2026-10-27 拍板），定向少量文件走 `heavy.dart`；两者提交的是同一种调度器作业。节点来自 `FUSHI_DIST_CONFIG`（主力机设成 `D:/fushi-dist/workers.local.json`），否则 `fushi/tool/dist_test/workers.local.json`；**`--config=` 已删除**——dist_test 把不认识的 `--flag` 原样传给每个 `flutter test`，写了会让每批都报参数错。常用：`--workers=a,b`（`local` = 本机）、`--no-local`、`--package=packages/<名>`、`--analyze`、`--build -- <构建命令>`、`--itest`、`--coverage [--coverage-out=]`、`--dry-run`、`--max-minutes=N`、`--concurrency=N`、`--output-dir=DIR`。末行 `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`（`DIST ANALYZE: ...` / `DIST BUILD: ...`），退出码 0 才是绿。
+- **全量 / 成片目录走 `dart tool/dist_test.dart`**（用户 2026-10-27 拍板），定向少量文件走 `heavy.dart`；两者提交的是同一种调度器作业。节点来自 `FUSHI_DIST_CONFIG`（主力机设成 `D:/fushi-dist/workers.local.json`），否则 `fushi/tool/dist_test/workers.local.json`；**`--config=` 已删除**，与 `--offload` / `--offload-claim` / `--busy-retries` 一样写了退 64 并说明由什么取代。其余参数只有每批的 `flutter test` / `dart test` 都认的才透传（名字 / tag / timeout 过滤、`-j N`、`--experimental-faster-testing` 等少数开关；`--analyze` 时只有 `kDistAnalyzeOptions`），不认识的退 64——判定只在 `heavy_offload.dart` 的 `parseDistTestArgs` 一处，heavy 的可外包判定用同一个（不认识的参数就不外包、在本机由 flutter 自己报错）。常用：`--workers=a,b`（`local` = 本机）、`--no-local`、`--package=packages/<名>`、`--analyze`、`--build -- <构建命令>`、`--itest`、`--coverage [--coverage-out=]`、`--dry-run`、`--max-minutes=N`、`--concurrency=N`、`--output-dir=DIR`。末行 `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`（`DIST ANALYZE: ...` / `DIST BUILD: ...`），退出码 0 才是绿。
 - **观察命令**（都不启动调度器，CI / `FUSHI_HEAVY=off` 下什么都不连）：
   - `dart tool/heavy.dart --status`（= `dist_test.dart --status` = `dart tool/sched.dart status`）：调度器实时视图——各节点健康 / 槽 / 记账、在跑的任务、队列、本机是否在 Job 里、是否在退休。
   - `dart tool/heavy.dart --stats[=天数]`（默认 7）：按类型 × 地点的排队 / 运行 p50 / p90（`history.jsonl`），加每个节点的批次数、运行合计、占用率（1.0 = 一个槽整窗忙）与批次排队 p50 / p90（`sched/tasks.jsonl`）。
@@ -97,7 +97,8 @@
 ## 7. 观测
 
 - `<状态目录>/sched/daemon.log`：守护进程的一切决定与错误（节点健康变化、foreign 占用、`gives up`、远端失败、配置重载、退休），超过 4 MB 截掉较旧的一半。异常从不吞：处理消息出错 → 该请求 `failed`；放置轮出错（策略 bug）→ 所有还在等的作业 `failed`，不会无限排队。
-- `<状态目录>/sched/tasks.jsonl`：每个结束的任务一行（作业、类型、会话用途、节点、槽、单元数、入队 / 开跑 / 结束时刻、记账、退出码、基础设施原因、是否被杀、是否投机、峰值）；`--stats` 的节点部分读它。
+- `<状态目录>/sched/tasks.jsonl`：每个结束的任务一行（作业、类型、会话用途、节点、槽、单元数、入队 / 开跑 / 结束时刻、记账、退出码、基础设施原因、是否被杀、是否投机、峰值）；`--stats` 的节点部分读它，超过 4 MB 截掉较旧的一半。
+- **状态目录日志一律有上限**：`daemon.log`、`tasks.jsonl`、`history.jsonl`、`cache_hits.jsonl` 都只经 `fushi/tool/test_flow/bounded_log.dart` 的 `appendBoundedLog` 追加（一次写一整行，超过 4 MB 从行首截掉较旧一半）。守卫 `bounded_log_test.dart` 扫 `fushi/tool/` 下所有 `FileMode.append`：除这个 helper、只开不写的锁文件和单次运行目录里的日志（`sched_dist_job.dart`）外一律红——曾经 `tasks.jsonl` 没有上限。
 - `.codex-test/dist/<runId>/run.log` 与 `batches.jsonl`：每个作业打印的每一行，及每个批次（本机或远端）的节点、单元、起止、退出码、结果；另有 `summary.md`、`batch-<id>.<节点>.jsonl|.stderr.log`、`timings.<节点>.json`。
 - `<状态目录>/history.jsonl`：每次 heavy 运行一行（类型、地点、排队、运行、退出码、记账、`staticMb`、峰值、`cwd`；`pre_push_check` / `flutter_test_failures` 的行带 `via`），超过 4 MB 丢较旧一半；实测记账与 `--replay` 读它。带 `via` 的行不算实测记账样本；`via=dist-local` 只在 2026-11-30 以前的行里。
 
@@ -117,7 +118,6 @@
 
 - **本机作业批次不做 worktree 互斥**：test / itest 作业的请求 `worktreeExclusive` 恒为 false（`sched_dist_job.dart` 提交处），本机执行器（`sched_local_runner.dart`）也不拿 worktree 锁。所以同一作业的多个本机批次、同 checkout 的两个作业、以及作业批次与 heavy 本机直跑的 test / build 都可以在同一 checkout 里并行，重新打开了 2026-10-01 修掉的「同 checkout 互抢 `build/native_assets`（`sqlite3.dll`）/ 结果文件」伪红，itest 还会争同一个 `build/windows` 产物；旧机制是本机 dist worker 整轮持 worktree 锁、一次一批。
 - **预推拿的锁不受空闲释放与退出释放管理**：`prefetch` 会在每个健康节点的每个缺快照的槽上 `take` 锁，但守护进程的 `held` 只在任务开跑时登记（`sched_daemon.dart` `n.held.add`），所以只被预推过、没跑任务的槽既不会空闲 10 分钟释放，也不会在退出 / 退休时 `finish`，要等 worker 侧 15 分钟陈旧接管；继任守护进程在这段时间里对这些槽只会得到 busy。预推也不看节点的 Flutter 版本 / cannotPrepare / 平台是否适合这个作业，每次提交都会往朋友机器推快照。
-- `tasks.jsonl` 只追加、没有大小上限（`daemon.log` / `history.jsonl` 都有）。
 
 ## 历史
 

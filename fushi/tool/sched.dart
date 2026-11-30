@@ -19,6 +19,7 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_daemon.dart';
 import 'sched/sched_launch.dart';
+import 'test_flow/bounded_log.dart';
 
 Future<void> main(List<String> args) async {
   final String verb = args.isEmpty ? 'status' : args.first;
@@ -115,9 +116,9 @@ Future<int> _serve(List<String> args) async {
       // An error no handler caught: written down, never silently dropped;
       // the daemon keeps serving (every request path ends its own work).
       try {
-        File('${stateDir.path}/daemon.log').writeAsStringSync(
+        appendBoundedLog(
+          File('${stateDir.path}/daemon.log'),
           '${DateTime.now().toIso8601String()} uncaught: $e\n$st\n',
-          mode: FileMode.append,
         );
       } on FileSystemException {
         stderr.writeln('sched: uncaught: $e\n$st');

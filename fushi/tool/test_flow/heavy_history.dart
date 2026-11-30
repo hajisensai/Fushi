@@ -17,13 +17,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'bounded_log.dart';
 import 'heavy_budget.dart';
 
 /// File name under the heavy state directory.
 const String kHeavyHistoryFile = 'history.jsonl';
 
 /// Past this size the older half is dropped (about 20 000 runs fit).
-const int kHeavyHistoryMaxBytes = 4 * 1024 * 1024;
+const int kHeavyHistoryMaxBytes = kBoundedLogMaxBytes;
 
 /// tool/heavy.dart's exit code (and the history's) for a run cancelled
 /// because whoever started it is gone (heavy_job.dart HeavyCallerWatch):
@@ -188,21 +189,10 @@ void appendHeavyHistory(
 }) {
   try {
     stateDir.createSync(recursive: true);
-    final File file = File('${stateDir.path}/$kHeavyHistoryFile');
-    if (file.existsSync() && file.lengthSync() > maxBytes) {
-      // Keep the newer half, from a line start.
-      final List<String> lines = file.readAsLinesSync();
-      file.writeAsStringSync(
-        '${lines.sublist(lines.length ~/ 2).join('\n')}\n',
-        flush: true,
-      );
-    }
-    // One short write in append mode: lines of runs ending at the same
-    // moment do not interleave.
-    file.writeAsStringSync(
+    appendBoundedLog(
+      File('${stateDir.path}/$kHeavyHistoryFile'),
       '${jsonEncode(entry.toJson())}\n',
-      mode: FileMode.append,
-      flush: true,
+      maxBytes: maxBytes,
     );
   } on FileSystemException {
     // Not writable: the run's own last line still says what it waited.

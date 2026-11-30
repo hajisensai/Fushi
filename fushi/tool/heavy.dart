@@ -103,6 +103,7 @@ import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_stats.dart';
+import 'test_flow/bounded_log.dart';
 import 'test_flow/heavy_analyze_path.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
@@ -1378,9 +1379,9 @@ Future<String?> _resultCacheKey({
 void _noteCacheHit(String label, int savedS) {
   try {
     final Directory dir = heavyStateDir()..createSync(recursive: true);
-    File('${dir.path}/cache_hits.jsonl').writeAsStringSync(
+    appendBoundedLog(
+      File('${dir.path}/cache_hits.jsonl'),
       '${jsonEncode(<String, Object>{'at': DateTime.now().toUtc().toIso8601String(), 'label': label, 'savedS': savedS, 'cwd': Directory.current.absolute.path})}\n',
-      mode: FileMode.append,
     );
   } on Object {
     // Bookkeeping only.

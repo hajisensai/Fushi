@@ -385,7 +385,10 @@ const Set<String> _dartTestFlagsWithValue = <String>{
   '--total-shards',
   '--shard-index',
 };
-const Set<String> _dartTestBareFlags = <String>{
+
+/// Bare `dart test` flags shared with `flutter test` (heavy_offload.dart
+/// judges a scheduler batch's options of a pure Dart package by these).
+const Set<String> kDartTestBareFlags = <String>{
   '--chain-stack-traces',
   '--no-chain-stack-traces',
   '--run-skipped',
@@ -424,7 +427,7 @@ List<String>? dartTestCommandFor(List<String> argv) {
     if (a == '--no-pub') continue;
     final int eq = a.indexOf('=');
     final String flag = eq < 0 ? a : a.substring(0, eq);
-    if (_dartTestBareFlags.contains(flag) && eq < 0) {
+    if (kDartTestBareFlags.contains(flag) && eq < 0) {
       out.add(a);
     } else if (_dartTestFlagsWithValue.contains(flag)) {
       out.add(a);

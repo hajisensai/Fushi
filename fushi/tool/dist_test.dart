@@ -11,8 +11,15 @@ import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart' show kHeavyCallerGoneExit;
 import 'test_flow/heavy_job.dart';
-import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
+import 'test_flow/heavy_offload.dart'
+    show
+        DistTestArgs,
+        DistTestArgsParse,
+        DistTestArgsRejected,
+        heavyOffloadConfig,
+        parseDistTestArgs;
 import 'test_flow/suite_load_stall.dart' show killProcessTree;
+import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
 /// Runs the unit tests spread over several machines -- a thin command line
 /// over the machine's scheduler (tool/sched/, sched/sched_dist_job.dart),
@@ -44,8 +51,12 @@ import 'test_flow/suite_load_stall.dart' show killProcessTree;
 ///   test processes per batch; --output-dir=DIR  run.log / batches.jsonl
 ///   (default .codex-test/dist/<runId>/)
 ///
-/// Any other `--flag` is passed to every `flutter test` (e.g.
-/// `--exclude-tags golden`). The nodes are the scheduler's: this machine and
+/// The other options are the test options every batch passes on to
+/// `flutter test` / `dart test` (name / tag / timeout filters such as
+/// `--exclude-tags golden`, `-j N`, the bare flags heavy_offload.dart
+/// parseDistTestArgs lists), or with --analyze the analyze options of
+/// kDistAnalyzeOptions; anything else is refused (64), the options removed
+/// with the 2026-11-30 scheduler with a note of what replaced them. The nodes are the scheduler's: this machine and
 /// the workers of FUSHI_DIST_CONFIG, else tool/dist_test/workers.local.json
 /// (the scheduler reads it). tool/heavy.dart submits the same jobs for the
 /// `flutter test` / `flutter analyze` / compile checks it is given.
@@ -55,9 +66,9 @@ import 'test_flow/suite_load_stall.dart' show killProcessTree;
 /// 64 usage, 71 scheduler unavailable (sched/sched_entry.dart), 75 not
 /// admitted, 124 --max-minutes, 130 Ctrl-C, 78 caller gone.
 Future<void> main(List<String> args) async {
-  final _Options o;
+  final DistTestOptions o;
   try {
-    o = _Options.parse(args);
+    o = DistTestOptions.parse(args, dartTests: _dartTestsOf);
   } on FormatException catch (e) {
     stderr.writeln('dist_test: ${e.message}');
     exit(kSchedUsageExit);
@@ -268,7 +279,7 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
 }
 
 /// `--dry-run`: what the run would be, without contacting the scheduler.
-int _dryRun(_Options o, SchedTestJobSpec? test) {
+int _dryRun(DistTestOptions o, SchedTestJobSpec? test) {
   if (test == null) {
     stdout.writeln(
       o.analyze
@@ -309,8 +320,32 @@ int _dryRun(_Options o, SchedTestJobSpec? test) {
   return 0;
 }
 
-class _Options {
-  _Options({
+/// Options dist_test.dart took before the 2026-11-30 scheduler, and what
+/// replaced each: refused with this note instead of reaching every batch's
+/// `flutter test` as an unknown flag.
+const Map<String, String> kDistTestRemovedOptions = <String, String>{
+  '--config':
+      'the scheduler reads FUSHI_DIST_CONFIG, else '
+      'tool/dist_test/workers.local.json',
+  '--offload': 'every run is a scheduler job now; --workers= picks nodes',
+  '--offload-claim': 'every run is a scheduler job now; --workers= picks nodes',
+  '--busy-retries': 'the scheduler queues a batch until a slot is free',
+};
+
+/// `--name=value` / `--name` -> `--name`.
+String _optionName(String arg) {
+  final int eq = arg.indexOf('=');
+  return eq < 0 ? arg : arg.substring(0, eq);
+}
+
+/// Whether [package]'s tests run under `dart test` (test_entry.dart).
+bool _dartTestsOf(String package) {
+  final String? root = locateCheckoutRoot();
+  return root != null && testRunnerOfDir('$root/$package') == TestRunner.dart;
+}
+
+class DistTestOptions {
+  DistTestOptions({
     required this.paths,
     required this.flutterArgs,
     required this.workers,
@@ -358,8 +393,14 @@ class _Options {
   /// `--concurrency=N`: at most N test processes per batch on any node.
   final int? concurrency;
 
-  static _Options parse(List<String> args) {
+  /// [dartTests]: whether a package's tests run under `dart test` (its
+  /// options are judged by that runner's list).
+  static DistTestOptions parse(
+    List<String> args, {
+    required bool Function(String package) dartTests,
+  }) {
     final List<String> paths = <String>[];
+    final List<String> rest = <String>[];
     final List<String> flutterArgs = <String>[];
     Set<String>? workers;
     String? outputDir;
@@ -409,22 +450,50 @@ class _Options {
         workers = arg.substring('--workers='.length).split(',').toSet();
       } else if (arg.startsWith('--output-dir=')) {
         outputDir = arg.substring('--output-dir='.length);
-      } else if (arg.startsWith('--')) {
-        flutterArgs.add(arg);
-        // `--exclude-tags golden` style: take the value along.
-        if (!arg.contains('=') &&
-            !kDistAnalyzeOptions.contains(arg) &&
-            i + 1 < args.length &&
-            !args[i + 1].startsWith('-') &&
-            !args[i + 1].startsWith('test') &&
-            !args[i + 1].startsWith('integration_test')) {
-          flutterArgs.add(args[++i]);
-        }
+      } else if (kDistTestRemovedOptions.containsKey(_optionName(arg))) {
+        throw FormatException(
+          '${_optionName(arg)} was removed with the 2026-11-30 scheduler: '
+          '${kDistTestRemovedOptions[_optionName(arg)]}',
+        );
       } else {
-        paths.add(arg.replaceAll(r'\', '/'));
+        rest.add(arg);
       }
     }
-    return _Options(
+    if (analyze) {
+      for (final String a in rest) {
+        if (a == '--no-pub') continue;
+        if (!a.startsWith('-')) {
+          paths.add(a.replaceAll(r'\', '/'));
+        } else if (kDistAnalyzeOptions.contains(a)) {
+          flutterArgs.add(a);
+        } else {
+          throw FormatException(
+            '--analyze passes on ${kDistAnalyzeOptions.join(' ')} only, '
+            'not $a',
+          );
+        }
+      }
+    } else if (rest.isNotEmpty) {
+      final DistTestArgsParse parsed = parseDistTestArgs(
+        rest,
+        dart: !itest && !build && dartTests(package),
+      );
+      switch (parsed) {
+        case DistTestArgsRejected(:final String reason):
+          throw FormatException(reason);
+        case DistTestArgs():
+          if (parsed.coverage || parsed.coveragePath != null) {
+            throw const FormatException(
+              'use --coverage [--coverage-out=<lcov file>], not flutter '
+              "test's --coverage / --coverage-path",
+            );
+          }
+          flutterArgs.addAll(parsed.options);
+          paths.addAll(parsed.paths.map((String p) => p.replaceAll(r'\', '/')));
+          concurrency ??= parsed.concurrency;
+      }
+    }
+    return DistTestOptions(
       paths: paths,
       flutterArgs: flutterArgs,
       workers: workers,

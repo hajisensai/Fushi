@@ -47,6 +47,7 @@ import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
     show DistPlatform, DistSpeed, kDistCoverageProcessCost;
+import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
     show heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
@@ -93,7 +94,7 @@ const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
 const Duration kSchedForeignScanEvery = Duration(seconds: 2);
 
 /// daemon.log is cut to its newer half past this size.
-const int kSchedLogMaxBytes = 4 * 1024 * 1024;
+const int kSchedLogMaxBytes = kBoundedLogMaxBytes;
 
 /// The job id of the placeholder running entries that keep a busy remote
 /// slot ([kSchedBusyBackoff]) out of the policy's reach.
@@ -486,13 +487,11 @@ class SchedDaemon {
     final String text = '${DateTime.now().toIso8601String()} $line';
     onLog?.call(text);
     try {
-      final File f = File('${stateDir.path}/daemon.log');
-      f.writeAsStringSync('$text\n', mode: FileMode.append);
-      if (f.lengthSync() > kSchedLogMaxBytes) {
-        final String all = f.readAsStringSync();
-        final int cut = all.indexOf('\n', all.length ~/ 2);
-        f.writeAsStringSync(cut < 0 ? '' : all.substring(cut + 1));
-      }
+      appendBoundedLog(
+        File('${stateDir.path}/daemon.log'),
+        '$text\n',
+        maxBytes: kSchedLogMaxBytes,
+      );
     } on FileSystemException {
       // The log is diagnostics; the daemon keeps working without it.
     }
@@ -519,9 +518,10 @@ class SchedDaemon {
       'peakMb': peakMb,
     }..removeWhere((String _, Object? v) => v == null);
     try {
-      File(
-        '${stateDir.path}/tasks.jsonl',
-      ).writeAsStringSync('${jsonEncode(line)}\n', mode: FileMode.append);
+      appendBoundedLog(
+        File('${stateDir.path}/tasks.jsonl'),
+        '${jsonEncode(line)}\n',
+      );
     } on FileSystemException catch (e) {
       _log('tasks.jsonl: $e');
     }

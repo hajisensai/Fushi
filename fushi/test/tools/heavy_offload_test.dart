@@ -116,9 +116,75 @@ void main() {
         <String>['test', 'test/missing_test.dart'],
         <String>['test', 'test/../lib/x.dart'],
         <String>['test', '-v'],
+        // Not flutter test flags: every batch would fail its argument
+        // parsing (2026-11-30, the removed dist_test options).
+        <String>['test', '--config', 'test/b_test.dart'],
+        <String>['test', '--offload'],
+        <String>['test', '--busy-retries=3'],
+        <String>['test', '--no-such-flag'],
       ]) {
         expect(plan(args), isNull, reason: args.join(' '));
       }
+    });
+
+    test('bare flags: only the ones the batch runner takes go out', () {
+      expect(
+        plan(<String>[
+          'test',
+          '--experimental-faster-testing',
+          '--fail-fast',
+          'test/b_test.dart',
+        ])!.distArgs,
+        <String>[
+          '--experimental-faster-testing',
+          '--fail-fast',
+          'test/b_test.dart',
+        ],
+      );
+      // dart test has no --experimental-faster-testing; it has
+      // --chain-stack-traces, flutter test does not.
+      expect(
+        planIn('packages/fushi_engine', <String>[
+          _dart,
+          'test',
+          '--experimental-faster-testing',
+        ]),
+        isNull,
+      );
+      expect(
+        planIn('packages/fushi_engine', <String>[
+          _dart,
+          'test',
+          '--chain-stack-traces',
+        ])!.distArgs,
+        contains('--chain-stack-traces'),
+      );
+      expect(plan(<String>['test', '--chain-stack-traces']), isNull);
+    });
+
+    test('parseDistTestArgs names what it refuses', () {
+      for (final (List<String> args, String why) in <(List<String>, String)>[
+        (<String>['--config', 'x.json'], '--config'),
+        (<String>['--update-goldens'], 'only works on this machine'),
+        (<String>['-j', '0'], 'positive'),
+        (<String>['--name', 'a b'], 'plain value'),
+      ]) {
+        final DistTestArgsParse r = parseDistTestArgs(args, dart: false);
+        expect(r, isA<DistTestArgsRejected>(), reason: args.join(' '));
+        expect((r as DistTestArgsRejected).reason, contains(why));
+      }
+      final DistTestArgsParse ok = parseDistTestArgs(<String>[
+        '--exclude-tags',
+        'golden',
+        'test/a',
+        '-j4',
+        '--no-pub',
+      ], dart: false);
+      expect(ok, isA<DistTestArgs>());
+      ok as DistTestArgs;
+      expect(ok.options, <String>['--exclude-tags=golden']);
+      expect(ok.paths, <String>['test/a']);
+      expect(ok.concurrency, 4);
     });
 
     test(
