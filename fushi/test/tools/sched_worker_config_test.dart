@@ -113,10 +113,10 @@ void main() {
     test('a Linux worker parses, but never takes itest', () {
       final DistWorkerConfig linux = readDistWorkers(
         '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
-        '"os": "linux", "host": "u@h", "capabilities": ["ffmpeg"]}]}',
+        '"os": "linux", "host": "u@h", "capabilities": ["realdata"]}]}',
       ).single;
       expect(linux.platform, DistPlatform.linux);
-      expect(linux.capabilities, <String>{'ffmpeg'});
+      expect(linux.capabilities, <String>{'realdata'});
       rejects(
         '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
         '"os": "linux", "host": "u@h", "capabilities": ["itest"]}]}',

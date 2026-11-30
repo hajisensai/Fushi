@@ -3,16 +3,84 @@
 // (<state>/sched/tasks.jsonl, one line per finished task, sched_daemon.dart
 // _journal).
 //
-// Per node: how many batches ran, their run time in all, the occupancy (run
-// time over the window: 1.0 is one slot busy the whole time, so a node with
-// two slots kept full shows 2.0) and how long its batches waited between
-// being queued and starting (p50 / p90).
+// What became of a task is [SchedTaskOutcome], defined here once: the
+// daemon writes it into the journal (`outcome`) and the stats count by it.
+// A `busy` task never ran (the remote slot was held by another run, e.g. an
+// older checkout's dist_test): it is listed apart, and counts neither as a
+// batch, nor toward occupancy, nor toward the queue times.
+//
+// Per node, over the batches (every task but the busy ones):
+// - how many, by outcome, and their run time in all;
+// - occupancy = run time inside the window / (window x the node's slots):
+//   1.0 is every slot busy the whole window. The window is the part of
+//   `--stats=N` (the last N days) that has records: from the earliest start
+//   to the latest end of any task in it (all nodes alike), so a journal one
+//   hour old is not divided by a week. The slots are the node's regular
+//   slot count the daemon journaled (`nodeSlots`); a light-slot lease on
+//   this machine counts toward run time, so local occupancy can pass 1.0
+//   slightly;
+// - queued p50 / p90: from the batch's units (last) entering the queue --
+//   the job submitted, units added by `more`, units given back to the
+//   queue after a failure elsewhere -- to the batch starting. Speculative
+//   copies are left out (their units were queued long before the copy).
 //
 // Pure apart from reading the file; unit-tested (test/tools/sched_stats_test.dart).
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/heavy_budget.dart' show kLightSlotBase;
 import '../test_flow/heavy_history.dart' show heavyPercentile;
+
+/// What became of one task (one batch / lease on one node slot).
+enum SchedTaskOutcome {
+  /// Ran to a verdict: exit 0.
+  ok('ok'),
+
+  /// Ran to a verdict: nonzero exit.
+  red('red'),
+
+  /// Never ran: the remote slot was held by another run (the units went
+  /// back to the queue; not the node's failure).
+  busy('busy'),
+
+  /// No verdict because of the node or the plumbing (unreachable, prepare
+  /// failed, ssh dropped, stalled, scheduler stopped ...).
+  infra('infra'),
+
+  /// Stopped because its job ended (client gone, superseded, timed out,
+  /// cancelled).
+  cancelled('cancelled'),
+
+  /// Stopped because another copy of the same units came to a verdict first.
+  speculativeLost('speculative-lost');
+
+  const SchedTaskOutcome(this.wire);
+
+  /// The journal's `outcome` value.
+  final String wire;
+
+  static SchedTaskOutcome? fromWire(Object? s) {
+    for (final SchedTaskOutcome o in values) {
+      if (o.wire == s) return o;
+    }
+    return null;
+  }
+
+  /// The outcome of a task as the daemon ends it: [stopped] (why the daemon
+  /// stopped it, if it did) wins, then [busy], then an [infra] reason, then
+  /// the exit code (none: infra, nothing came back).
+  static SchedTaskOutcome of({
+    SchedTaskOutcome? stopped,
+    bool busy = false,
+    String? infra,
+    int? exitCode,
+  }) {
+    if (stopped != null) return stopped;
+    if (busy) return SchedTaskOutcome.busy;
+    if (infra != null || exitCode == null) return SchedTaskOutcome.infra;
+    return exitCode == 0 ? SchedTaskOutcome.ok : SchedTaskOutcome.red;
+  }
+}
 
 /// One finished task of the journal.
 class SchedTaskRecord {
@@ -22,6 +90,9 @@ class SchedTaskRecord {
     required this.queuedUs,
     required this.startedUs,
     required this.endedUs,
+    required this.outcome,
+    this.slot,
+    this.nodeSlots,
     this.exitCode,
     this.infra,
     this.speculative = false,
@@ -32,6 +103,11 @@ class SchedTaskRecord {
   final int queuedUs;
   final int startedUs;
   final int endedUs;
+  final SchedTaskOutcome outcome;
+  final int? slot;
+
+  /// The node's regular slot count when the task ended.
+  final int? nodeSlots;
   final int? exitCode;
   final String? infra;
   final bool speculative;
@@ -54,17 +130,49 @@ class SchedTaskRecord {
     }
     final Object? exit = j['exit'];
     final Object? infra = j['infra'];
+    final int? exitCode = exit is int ? exit : null;
+    final String? why = infra is String ? infra : null;
+    final bool speculative = j['speculative'] == true;
     return SchedTaskRecord(
       node: node,
       kind: '${j['kind'] ?? 'other'}',
       queuedUs: queued,
       startedUs: started,
       endedUs: ended,
-      exitCode: exit is int ? exit : null,
-      infra: infra is String ? infra : null,
-      speculative: j['speculative'] == true,
+      outcome:
+          SchedTaskOutcome.fromWire(j['outcome']) ??
+          _legacyOutcome(
+            killed: j['killed'] == true,
+            speculative: speculative,
+            infra: why,
+            exitCode: exitCode,
+          ),
+      slot: j['slot'] is int ? j['slot']! as int : null,
+      nodeSlots: j['nodeSlots'] is int ? j['nodeSlots']! as int : null,
+      exitCode: exitCode,
+      infra: why,
+      speculative: speculative,
     );
   }
+
+  /// Lines written before the daemon journaled `outcome` (generation < 6):
+  /// a busy slot was journaled as infra `busy: ...` (sched_daemon.dart
+  /// _remoteFailed writes `<kind>: <message>`).
+  static SchedTaskOutcome _legacyOutcome({
+    required bool killed,
+    required bool speculative,
+    required String? infra,
+    required int? exitCode,
+  }) => SchedTaskOutcome.of(
+    stopped: killed
+        ? (speculative
+              ? SchedTaskOutcome.speculativeLost
+              : SchedTaskOutcome.cancelled)
+        : null,
+    busy: infra != null && infra.startsWith('busy:'),
+    infra: infra,
+    exitCode: exitCode,
+  );
 }
 
 /// The tasks of [journal] that ended at or after [since]; unreadable lines
@@ -91,6 +199,131 @@ List<SchedTaskRecord> readSchedTasks(File journal, {required DateTime since}) {
   return out;
 }
 
+/// The stats window (see the file header): the part of [since]..[until]
+/// that [tasks] cover, or null when it is empty.
+({int fromUs, int toUs})? schedStatsWindow(
+  List<SchedTaskRecord> tasks, {
+  required DateTime since,
+  required DateTime until,
+}) {
+  if (tasks.isEmpty) return null;
+  int first = tasks.first.startedUs;
+  int last = tasks.first.endedUs;
+  for (final SchedTaskRecord t in tasks) {
+    if (t.startedUs < first) first = t.startedUs;
+    if (t.endedUs > last) last = t.endedUs;
+  }
+  final int from = first < since.microsecondsSinceEpoch
+      ? since.microsecondsSinceEpoch
+      : first;
+  final int to = last > until.microsecondsSinceEpoch
+      ? until.microsecondsSinceEpoch
+      : last;
+  return to > from ? (fromUs: from, toUs: to) : null;
+}
+
+/// How busy one node was (see the file header).
+class SchedNodeStats {
+  const SchedNodeStats({
+    required this.node,
+    required this.batches,
+    required this.byOutcome,
+    required this.busy,
+    required this.ranUs,
+    required this.slots,
+    required this.occupancy,
+    required this.queuedP50,
+    required this.queuedP90,
+  });
+
+  final String node;
+
+  /// Every task but the busy ones.
+  final int batches;
+  final Map<SchedTaskOutcome, int> byOutcome;
+
+  /// Tasks that met the slot held by another run.
+  final int busy;
+  final int ranUs;
+  final int slots;
+
+  /// Null: no window (nothing ran for any length of time).
+  final double? occupancy;
+  final int queuedP50;
+  final int queuedP90;
+}
+
+/// Per node, sorted by name.
+List<SchedNodeStats> schedNodeStats(
+  List<SchedTaskRecord> tasks, {
+  required DateTime since,
+  required DateTime until,
+}) {
+  final ({int fromUs, int toUs})? window = schedStatsWindow(
+    tasks,
+    since: since,
+    until: until,
+  );
+  final Map<String, List<SchedTaskRecord>> byNode =
+      <String, List<SchedTaskRecord>>{};
+  for (final SchedTaskRecord t in tasks) {
+    byNode.putIfAbsent(t.node, () => <SchedTaskRecord>[]).add(t);
+  }
+  return <SchedNodeStats>[
+    for (final String node in byNode.keys.toList()..sort())
+      _nodeStats(node, byNode[node]!, window),
+  ];
+}
+
+SchedNodeStats _nodeStats(
+  String node,
+  List<SchedTaskRecord> all,
+  ({int fromUs, int toUs})? window,
+) {
+  final List<SchedTaskRecord> ran = <SchedTaskRecord>[
+    for (final SchedTaskRecord t in all)
+      if (t.outcome != SchedTaskOutcome.busy) t,
+  ];
+  final Map<SchedTaskOutcome, int> byOutcome = <SchedTaskOutcome, int>{};
+  int ranUs = 0;
+  int inWindowUs = 0;
+  for (final SchedTaskRecord t in ran) {
+    byOutcome[t.outcome] = (byOutcome[t.outcome] ?? 0) + 1;
+    ranUs += t.endedUs - t.startedUs;
+    if (window != null) {
+      final int s = t.startedUs < window.fromUs ? window.fromUs : t.startedUs;
+      final int e = t.endedUs > window.toUs ? window.toUs : t.endedUs;
+      if (e > s) inWindowUs += e - s;
+    }
+  }
+  int slots = 0;
+  for (final SchedTaskRecord t in all) {
+    final int n =
+        t.nodeSlots ??
+        // Lines without nodeSlots: the highest regular slot seen.
+        ((t.slot != null && t.slot! < kLightSlotBase) ? t.slot! + 1 : 1);
+    if (n > slots) slots = n;
+  }
+  if (slots < 1) slots = 1;
+  final List<int> waits = <int>[
+    for (final SchedTaskRecord t in ran)
+      if (!t.speculative) t.waited.isNegative ? 0 : t.waited.inSeconds,
+  ];
+  return SchedNodeStats(
+    node: node,
+    batches: ran.length,
+    byOutcome: byOutcome,
+    busy: all.length - ran.length,
+    ranUs: ranUs,
+    slots: slots,
+    occupancy: window == null
+        ? null
+        : inWindowUs / ((window.toUs - window.fromUs) * slots),
+    queuedP50: heavyPercentile(waits, 0.5),
+    queuedP90: heavyPercentile(waits, 0.9),
+  );
+}
+
 String _span(int seconds) => seconds < 120
     ? '${seconds}s'
     : seconds < 7200
@@ -108,43 +341,33 @@ String renderSchedNodeStats(
     out.writeln('scheduler nodes: no finished task on record');
     return out.toString();
   }
-  final int fromUs = since.microsecondsSinceEpoch;
-  final int toUs = until.microsecondsSinceEpoch;
-  final int windowUs = toUs > fromUs ? toUs - fromUs : 1;
-  final Map<String, List<SchedTaskRecord>> byNode =
-      <String, List<SchedTaskRecord>>{};
-  for (final SchedTaskRecord t in tasks) {
-    byNode.putIfAbsent(t.node, () => <SchedTaskRecord>[]).add(t);
-  }
-  out.writeln('scheduler nodes (tasks.jsonl):');
-  for (final String node in byNode.keys.toList()..sort()) {
-    final List<SchedTaskRecord> ts = byNode[node]!;
-    int busyUs = 0;
-    for (final SchedTaskRecord t in ts) {
-      // Only the part inside the window counts toward occupancy.
-      final int s = t.startedUs < fromUs ? fromUs : t.startedUs;
-      final int e = t.endedUs > toUs ? toUs : t.endedUs;
-      if (e > s) busyUs += e - s;
-    }
-    final int ranS = ts.fold<int>(
-      0,
-      (int s, SchedTaskRecord t) => s + t.ran.inSeconds,
-    );
-    final List<int> waits = <int>[
-      for (final SchedTaskRecord t in ts)
-        t.waited.isNegative ? 0 : t.waited.inSeconds,
-    ];
-    final int red = ts
-        .where((SchedTaskRecord t) => t.exitCode != null && t.exitCode != 0)
-        .length;
-    final int infra = ts.where((SchedTaskRecord t) => t.infra != null).length;
+  final ({int fromUs, int toUs})? window = schedStatsWindow(
+    tasks,
+    since: since,
+    until: until,
+  );
+  out.writeln(
+    'scheduler nodes (tasks.jsonl'
+    '${window == null ? '' : ', occupancy over the ${_span((window.toUs - window.fromUs) ~/ 1000000)} with records'}):',
+  );
+  for (final SchedNodeStats s in schedNodeStats(
+    tasks,
+    since: since,
+    until: until,
+  )) {
+    final String outcomes = <String>[
+      for (final SchedTaskOutcome o in SchedTaskOutcome.values)
+        if (o != SchedTaskOutcome.busy && (s.byOutcome[o] ?? 0) > 0)
+          '${s.byOutcome[o]} ${o.wire}',
+    ].join(', ');
     out.writeln(
-      '  ${node.padRight(12)} ${'${ts.length}'.padLeft(5)} batch(es), '
-      'ran ${_span(ranS)}, occupancy ${(busyUs / windowUs).toStringAsFixed(2)}, '
-      'queued p50 ${_span(heavyPercentile(waits, 0.5))} / '
-      'p90 ${_span(heavyPercentile(waits, 0.9))}'
-      '${red == 0 ? '' : ', $red red'}'
-      '${infra == 0 ? '' : ', $infra infrastructure failure(s)'}',
+      '  ${s.node.padRight(12)} ${'${s.batches}'.padLeft(5)} batch(es)'
+      '${outcomes.isEmpty ? '' : ' ($outcomes)'}, '
+      'ran ${_span(s.ranUs ~/ 1000000)}, '
+      'occupancy ${s.occupancy == null ? '-' : s.occupancy!.toStringAsFixed(2)} '
+      'of ${s.slots} slot(s), '
+      'queued p50 ${_span(s.queuedP50)} / p90 ${_span(s.queuedP90)}'
+      '${s.busy == 0 ? '' : '; ${s.busy} busy (slot held by another run, never ran)'}',
     );
   }
   return out.toString();

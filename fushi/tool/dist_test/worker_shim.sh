@@ -11,8 +11,10 @@
 # SSH_ORIGINAL_COMMAND, whatever the client asked for. Only these are accepted,
 # every argument checked against a fixed pattern:
 #
-#   hello                              platform, Flutter, cores, memory, pause,
-#                                      toolchains for compile checks
+#   hello [<cap>=<prog>,... ...]       platform, Flutter, cores, memory, pause,
+#                                      toolchains for compile checks; with
+#                                      arguments also `exes=` (slot.sh `exes`:
+#                                      the host executables this machine has)
 #   lock <slot> <runId> [wait]         take checkout <slot> now or turn the
 #                                      request down busy (slot.sh `take`;
 #                                      [wait] is accepted and ignored)
@@ -237,6 +239,12 @@ cmd_hello() {
     for kv in ${prep_env[@]+"${prep_env[@]}"}; do export "${kv?}"; done
     build_toolchains
   )"
+  # The scheduler names the host executables it asks about (slot.sh checks
+  # each argument); an older slot.sh prints nothing, and no `exes=` line is
+  # read as none.
+  if [ $# -gt 0 ] && [ -f "$W/slot.sh" ]; then
+    bash "$W/slot.sh" exes "$@" 2>/dev/null
+  fi
 }
 
 cmd_lock() {
@@ -567,7 +575,7 @@ read -r -a words <<< "$request"
 verb=${words[0]:-}
 args=("${words[@]:1}")
 case "$verb" in
-  hello) cmd_hello ;;
+  hello) cmd_hello ${args[@]+"${args[@]}"} ;;
   lock) cmd_lock ${args[@]+"${args[@]}"} ;;
   prepare) cmd_prepare ${args[@]+"${args[@]}"} ;;
   run) cmd_run ${args[@]+"${args[@]}"} ;;

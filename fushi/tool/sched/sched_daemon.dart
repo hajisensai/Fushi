@@ -57,12 +57,14 @@ import '../test_flow/heavy_history.dart'
     show heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
+import 'sched_exes.dart';
 import 'sched_launch.dart';
 import 'sched_model.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
+import 'sched_stats.dart' show SchedTaskOutcome;
 import 'sched_work.dart';
 
 /// The placement policy as the daemon calls it (sched_policy.dart).
@@ -79,6 +81,13 @@ typedef SchedEtaFn =
 
 /// Builds the remote nodes of a workers config (sched_remote_ssh.dart).
 typedef SchedRemotesFn = List<SchedRemote> Function(String configPath);
+
+/// Finds this machine's host executables (sched_exes.dart).
+typedef SchedLocalExesFn = Future<Set<String>> Function();
+
+/// A remote node's host executables are probed again after this long (the
+/// probe starts a headless Chrome, so not every health probe asks).
+const Duration kSchedExeProbeEvery = Duration(minutes: 30);
 
 /// With no session and no task for this long the daemon exits.
 const Duration kSchedIdleExit = Duration(minutes: 30);
@@ -174,7 +183,10 @@ class _Job {
     required this.via,
   }) : requestedUs = submittedUs,
        pending = units.values.toList(),
-       unresolved = units.keys.toSet();
+       unresolved = units.keys.toSet(),
+       pendingSinceUs = <int, int>{
+         for (final int id in units.keys) id: submittedUs,
+       };
 
   final String key;
   final String clientId;
@@ -207,6 +219,21 @@ class _Job {
 
   final List<SchedUnit> pending;
   final Set<int> unresolved;
+
+  /// Unit id -> when it last entered [pending] (submitted, added by
+  /// `more`, given back after a failure elsewhere): a batch's queue time in
+  /// tasks.jsonl counts from the earliest of its units (sched_stats.dart).
+  final Map<int, int> pendingSinceUs;
+
+  int queuedSinceUs(List<int> ids) {
+    int? first;
+    for (final int id in ids) {
+      final int? at = pendingSinceUs[id];
+      if (at != null && (first == null || at < first)) first = at;
+    }
+    return first ?? requestedUs;
+  }
+
   final Set<String> tasks = <String>{};
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
@@ -277,6 +304,10 @@ class _Task {
   final SchedJobKind kind;
   RandomAccessFile? slotLock;
   bool killed = false;
+
+  /// Why the daemon stopped it ([SchedTaskOutcome.cancelled] /
+  /// [SchedTaskOutcome.speculativeLost]), journaled as its outcome.
+  SchedTaskOutcome? stoppedAs;
   bool get local => node == kSchedLocalNode;
 }
 
@@ -290,6 +321,16 @@ class _RemoteNode {
   String? unhealthyWhy = 'not probed yet';
   String? flutterVersion;
   int lastProbeUs = 0;
+
+  /// The host executables its last probe that asked for them found
+  /// (sched_exes.dart); [exesWhy] says why there are none to go by.
+  Set<String> exes = const <String>{};
+  String? exesWhy = 'not probed yet';
+  int exesProbedUs = 0;
+  bool get exesDue =>
+      exesWhy == 'not probed yet' ||
+      DateTime.now().microsecondsSinceEpoch - exesProbedUs >
+          kSchedExeProbeEvery.inMicroseconds;
   final Map<int, int> busyUntilUs = <int, int>{};
   final Map<String, int> cannotPrepareUntilUs = <String, int>{};
 
@@ -369,6 +410,7 @@ class SchedDaemon {
     this.eta = schedEta,
     SchedRemotesFn? remotes,
     SchedResources? resources,
+    SchedLocalExesFn? localExecutables,
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
@@ -383,7 +425,10 @@ class SchedDaemon {
     this.onLog,
   }) : heavyDir = heavyDir ?? stateDir.parent,
        env = environment ?? Platform.environment,
-       remotes = remotes ?? _remotesWith(resources) {
+       remotes = remotes ?? _remotesWith(resources),
+       localExecutables =
+           localExecutables ??
+           (() => schedProbeLocalExecutables(environment: environment)) {
     // Never relative: the daemon's working directory is no checkout and no
     // caller's (sched_launch.dart kSchedResourceFiles).
     if (!stateDir.isAbsolute) {
@@ -402,6 +447,9 @@ class SchedDaemon {
   final SchedPlaceFn place;
   final SchedEtaFn eta;
   final SchedRemotesFn remotes;
+
+  /// Probes this machine's host executables once, at [start].
+  final SchedLocalExesFn localExecutables;
 
   /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
   /// resources; without them only injected [remotes] work.
@@ -456,7 +504,12 @@ class SchedDaemon {
   final Map<String, _Job> _jobs = <String, _Job>{};
   final Map<String, _Task> _tasks = <String, _Task>{};
   final Map<String, _RemoteNode> _remotes = <String, _RemoteNode>{};
-  Set<String> _localCaps = const <String>{};
+
+  /// This machine's capabilities: the configured ones of the workers
+  /// config's `kind: local` entry and the host executables found at start.
+  Set<String> _localConfigured = const <String>{};
+  Set<String> _localExes = const <String>{};
+  Set<String> get _localCaps => <String>{..._localConfigured, ..._localExes};
   String? _configPath;
   DateTime? _configStamp;
   bool _reloadPending = false;
@@ -498,6 +551,10 @@ class SchedDaemon {
     } on FileSystemException {
       // Diagnostics only: the lock is what counts.
     }
+    // Before any client is served: a unit that needs one of them must not
+    // meet a local node that has not looked yet (it would be judged never
+    // placeable here).
+    _localExes = await localExecutables();
     _server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     _server!.listen(_accept, onError: (Object e) => _log('accept: $e'));
     SchedEndpoint(
@@ -512,7 +569,8 @@ class SchedDaemon {
       'started: pid $pid port ${_server!.port} proto $kSchedProtocol '
       'gen $kSchedGeneration hash $hash; local slots $slots, budget '
       '${budgetMb ?? '-'} MB, compat ${compat ? 'on' : 'off'}, in a job: '
-      '${schedInJob() ? 'yes' : 'no'}',
+      '${schedInJob() ? 'yes' : 'no'}; host executables '
+      '${_localExes.isEmpty ? 'none' : (_localExes.toList()..sort()).join(',')}',
     );
     _readTypical();
     final String? fromEnv = env['FUSHI_DIST_CONFIG'];
@@ -541,7 +599,13 @@ class SchedDaemon {
     }
   }
 
-  void _journal(_Task t, {int? exitCode, String? infra, int? peakMb}) {
+  void _journal(
+    _Task t, {
+    int? exitCode,
+    String? infra,
+    int? peakMb,
+    bool busy = false,
+  }) {
     final _Job? j = _jobs[t.job];
     final Map<String, Object?> line = <String, Object?>{
       'job': t.job,
@@ -554,7 +618,14 @@ class SchedDaemon {
       'queuedUs': t.queuedUs,
       'startedUs': t.startedUs,
       'endedUs': _nowUs,
+      'nodeSlots': t.local ? slots : _remotes[t.node]?.remote.slots,
       'memMb': t.memMb,
+      'outcome': SchedTaskOutcome.of(
+        stopped: t.stoppedAs,
+        busy: busy,
+        infra: infra,
+        exitCode: exitCode,
+      ).wire,
       'exit': exitCode,
       'infra': infra,
       'killed': t.killed ? true : null,
@@ -745,9 +816,10 @@ class SchedDaemon {
         if (t.local) {
           // The client's processes went with it (or are its to end).
           t.killed = true;
+          t.stoppedAs = SchedTaskOutcome.cancelled;
           _finishTask(t, infra: 'client gone');
         } else {
-          _stopTask(t);
+          _stopTask(t, SchedTaskOutcome.cancelled);
         }
       }
       if (j.tasks.isEmpty) _jobs.remove(key);
@@ -965,6 +1037,7 @@ class SchedDaemon {
       }
       j.units[u.id] = u;
       j.pending.add(u);
+      j.pendingSinceUs[u.id] = _nowUs;
       j.unresolved.add(u.id);
       j.ran(<int>[u.id]);
       j.infraNodes.remove(u.id);
@@ -998,7 +1071,7 @@ class SchedDaemon {
     j.unresolved.clear();
     for (final String id in j.tasks.toList()) {
       final _Task? t = _tasks[id];
-      if (t != null) _stopTask(t);
+      if (t != null) _stopTask(t, SchedTaskOutcome.cancelled);
     }
     if (j.isLease) {
       switch (reason) {
@@ -1030,9 +1103,10 @@ class SchedDaemon {
 
   /// Stops a running task: remote ones are killed, local ones are told to
   /// stop (the client still reports localDone).
-  void _stopTask(_Task t) {
+  void _stopTask(_Task t, SchedTaskOutcome why) {
     if (t.killed) return;
     t.killed = true;
+    t.stoppedAs = why;
     if (t.local) {
       final _Job? j = _jobs[t.job];
       if (j != null && !j.isLease) {
@@ -1049,9 +1123,15 @@ class SchedDaemon {
     );
   }
 
-  void _finishTask(_Task t, {int? exitCode, String? infra, int? peakMb}) {
+  void _finishTask(
+    _Task t, {
+    int? exitCode,
+    String? infra,
+    int? peakMb,
+    bool busy = false,
+  }) {
     if (_tasks.remove(t.id) == null) return;
-    _journal(t, exitCode: exitCode, infra: infra, peakMb: peakMb);
+    _journal(t, exitCode: exitCode, infra: infra, peakMb: peakMb, busy: busy);
     if (t.local) {
       final RandomAccessFile? lock = t.slotLock;
       if (lock != null) {
@@ -1085,7 +1165,7 @@ class SchedDaemon {
     for (final _Task other in _tasks.values.toList()) {
       if (other.job != j.key) continue;
       if (other.duplicateOf == t.id || t.duplicateOf == other.id) {
-        _stopTask(other);
+        _stopTask(other, SchedTaskOutcome.speculativeLost);
       }
     }
   }
@@ -1192,7 +1272,7 @@ class SchedDaemon {
         SchedNode(
           name: n.name,
           platform: n.remote.platform,
-          capabilities: n.remote.capabilities,
+          capabilities: <String>{...n.remote.capabilities, ...n.exes},
           slots: n.remote.slots,
           speed: _speed(n.name, SchedJobKind.test).factor,
           healthy: n.healthy,
@@ -1447,7 +1527,7 @@ class SchedDaemon {
       light: p.light,
       worktreeExclusive: local ? j.worktreeExclusive : null,
       duplicateOf: dup,
-      queuedUs: j.submittedUs,
+      queuedUs: j.queuedSinceUs(units),
       label: j.label,
       kind: j.kind,
       slotLock: lock,
@@ -1877,7 +1957,11 @@ class SchedDaemon {
     String message,
   ) {
     _log('${n.name}#${t.slot} ${t.id} ${kind.name}: $message');
-    _finishTask(t, infra: '${kind.name}: $message');
+    _finishTask(
+      t,
+      infra: '${kind.name}: $message',
+      busy: kind == SchedRemoteFailureKind.busy,
+    );
     final _Job? j = _jobs[t.job];
     if (t.killed || j == null || j.ended) {
       _kick();
@@ -1930,11 +2014,15 @@ class SchedDaemon {
         final Set<int> pendingIds = <int>{
           for (final SchedUnit u in j.pending) u.id,
         };
-        j.pending.insertAll(0, <SchedUnit>[
+        final List<SchedUnit> back = <SchedUnit>[
           for (final int id in t.units)
             if (!pendingIds.contains(id) && j.unresolved.contains(id))
               j.units[id]!,
-        ]);
+        ];
+        j.pending.insertAll(0, back);
+        for (final SchedUnit u in back) {
+          j.pendingSinceUs[u.id] = now;
+        }
       }
     }
     if (kind != SchedRemoteFailureKind.busy) {
@@ -2010,7 +2098,7 @@ class SchedDaemon {
           }
         }
       }
-      _localCaps = caps;
+      _localConfigured = schedConfiguredCaps(caps);
     } on Object catch (e) {
       _log('workers config $path: $e');
     }
@@ -2043,30 +2131,49 @@ class SchedDaemon {
       if (n.probing) continue;
       n.probing = true;
       n.lastProbeUs = _nowUs;
-      n.remote.probe().then(
-        (SchedProbe p) {
-          n.probing = false;
-          n.probed = true;
-          final String? why = p.unhealthyWhy;
-          if (why != (n.healthy ? null : n.unhealthyWhy)) {
-            _log(
-              '${n.name}: ${why ?? 'healthy (Flutter ${p.flutterVersion})'}',
-            );
-          }
-          n.healthy = why == null;
-          n.unhealthyWhy = why;
-          n.flutterVersion = p.flutterVersion;
-          _kick();
-        },
-        onError: (Object e, StackTrace st) {
-          n.probing = false;
-          n.probed = true;
-          n.healthy = false;
-          n.unhealthyWhy = 'probe failed: $e';
-          _log('${n.name} probe failed: $e\n$st');
-          _kick();
-        },
-      );
+      final bool exes = n.exesDue;
+      n.remote
+          .probe(executables: exes)
+          .then(
+            (SchedProbe p) {
+              n.probing = false;
+              n.probed = true;
+              if (exes && p.reachable && p.why == null) {
+                final Set<String>? found = p.executables;
+                n.exes = found ?? const <String>{};
+                n.exesWhy = found == null
+                    ? 'not reported (its worker_setup predates the exes probe)'
+                    : null;
+                n.exesProbedUs = _nowUs;
+                _log(
+                  '${n.name}: host executables '
+                  '${found == null
+                      ? n.exesWhy
+                      : found.isEmpty
+                      ? 'none'
+                      : (found.toList()..sort()).join(',')}',
+                );
+              }
+              final String? why = p.unhealthyWhy;
+              if (why != (n.healthy ? null : n.unhealthyWhy)) {
+                _log(
+                  '${n.name}: ${why ?? 'healthy (Flutter ${p.flutterVersion})'}',
+                );
+              }
+              n.healthy = why == null;
+              n.unhealthyWhy = why;
+              n.flutterVersion = p.flutterVersion;
+              _kick();
+            },
+            onError: (Object e, StackTrace st) {
+              n.probing = false;
+              n.probed = true;
+              n.healthy = false;
+              n.unhealthyWhy = 'probe failed: $e';
+              _log('${n.name} probe failed: $e\n$st');
+              _kick();
+            },
+          );
     }
   }
 
@@ -2239,7 +2346,7 @@ class SchedDaemon {
       '/$slots slots, ${local.where((_Task t) => t.slot >= kLightSlotBase).length}'
       '/$kLightSlotCount light, booked $booked/${budgetMb ?? '-'} MB, speed '
       '${_speed(kSchedLocalNode, SchedJobKind.test).factor.toStringAsFixed(2)}'
-      '${_localCaps.isEmpty ? '' : ', caps ${(_localCaps.toList()..sort()).join(',')}'}',
+      ', caps ${_capsText(_localCaps)}',
     );
     for (final _Foreign f in _foreign) {
       out.add(
@@ -2260,6 +2367,8 @@ class SchedDaemon {
         'node ${n.name}: ${n.healthy ? 'healthy' : 'unhealthy (${n.unhealthyWhy})'}'
         ', Flutter ${n.flutterVersion ?? '?'}, $used/${n.remote.slots} slots, '
         'speed ${_speed(n.name, SchedJobKind.test).factor.toStringAsFixed(2)}'
+        ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
+        '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}',
       );
@@ -2297,3 +2406,7 @@ class SchedDaemon {
     return out;
   }
 }
+
+/// Capabilities for a status line.
+String _capsText(Set<String> caps) =>
+    caps.isEmpty ? 'none' : (caps.toList()..sort()).join(',');

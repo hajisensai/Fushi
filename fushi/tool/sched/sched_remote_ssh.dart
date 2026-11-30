@@ -42,6 +42,7 @@ import '../test_flow/dist_plan.dart'
         kDistItestCapability,
         kDistPackageOption,
         kDistToolchainMissing;
+import 'sched_exes.dart';
 import 'sched_proc.dart' show collectDistProcess, distKillStepTree;
 import 'sched_remote.dart';
 import 'sched_worker_config.dart'
@@ -89,6 +90,10 @@ typedef SchedProcessKill = Future<void> Function(Process process);
 
 /// The most a probe may take (connection included).
 const Duration kSchedProbeCeiling = Duration(seconds: 20);
+
+/// The most a probe that also asks for the host executables may take (it
+/// starts a headless Chrome, given 20 s by worker_slot.sh).
+const Duration kSchedExeProbeCeiling = Duration(seconds: 50);
 
 /// The most a short exchange (kill, finish / drop) may take.
 const Duration kSchedControlCeiling = Duration(seconds: 60);
@@ -233,8 +238,10 @@ class SshSchedRemote implements SchedRemote {
   @override
   DistPlatform get platform => config.platform;
 
+  /// The configured ones only: host executables come from [probe]
+  /// (sched_exes.dart).
   @override
-  Set<String> get capabilities => config.capabilities;
+  Set<String> get capabilities => schedConfiguredCaps(config.capabilities);
 
   @override
   int get slots => config.slots;
@@ -369,15 +376,25 @@ class SshSchedRemote implements SchedRemote {
   // ---------------------------------------------------------------- probe
 
   @override
-  Future<SchedProbe> probe() async {
+  Future<SchedProbe> probe({bool executables = false}) async {
+    // The host executables are asked of worker_slot.sh `exes` (behind the
+    // shim: `hello <specs>`, which hands them to its installed slot.sh).
+    final List<String> specs = executables
+        ? schedExeProbeSpecs()
+        : const <String>[];
     final String remote = _shim
-        ? 'hello'
+        ? <String>['hello', ...specs].join(' ')
         : '$_pathPrefix'
               r'''printf 'flutter=%s\n' "$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"; '''
-              r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }' ''';
+              r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }' '''
+              '${specs.isEmpty ? '' : '; bash -s -- exes ${specs.map(shellQuote).join(' ')}'}';
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
-      done = await _ssh(remote, ceiling: kSchedProbeCeiling);
+      done = await _ssh(
+        remote,
+        input: !_shim && specs.isNotEmpty ? _slotScript : null,
+        ceiling: specs.isEmpty ? kSchedProbeCeiling : kSchedExeProbeCeiling,
+      );
     } on Object catch (e) {
       return SchedProbe(reachable: false, why: '$e');
     }
@@ -385,7 +402,9 @@ class SshSchedRemote implements SchedRemote {
     if (done.overran) {
       return SchedProbe(
         reachable: false,
-        why: 'no answer within ${kSchedProbeCeiling.inSeconds}s',
+        why:
+            'no answer within '
+            '${(specs.isEmpty ? kSchedProbeCeiling : kSchedExeProbeCeiling).inSeconds}s',
       );
     }
     if (r.exitCode == kSshConnectionFailure) {
@@ -1107,5 +1126,6 @@ SchedProbe schedProbeOf(Map<String, String> hello) {
     minFreeDiskGb:
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??
         kSchedDefaultMinFreeDiskGb,
+    executables: schedExesOf(hello['exes']),
   );
 }

@@ -54,7 +54,14 @@ const int kSchedProtocol = 1;
 ///
 /// 5: a connection whose write fails (peer reset) ends like a read error
 /// instead of raising an uncaught error.
-const int kSchedGeneration = 5;
+///
+/// 6: host executables (node, ffmpeg, python, headless Chrome) are node
+/// capabilities only by probe (sched_exes.dart: this machine at start,
+/// worker_slot.sh `exes` remotely), never by the workers config; tasks.jsonl
+/// journals `outcome` (sched_stats.dart SchedTaskOutcome: busy apart from
+/// infra), `nodeSlots`, and `queuedUs` from when the batch's units last
+/// entered the queue.
+const int kSchedGeneration = 6;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

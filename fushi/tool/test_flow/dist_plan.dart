@@ -26,13 +26,143 @@ const Set<DistPlatform> kDistPinnablePlatforms = <DistPlatform>{
   DistPlatform.macos,
 };
 
-/// Tags whose suites need a worker that declared the matching capability
-/// (see fushi/dart_test.yaml: they need real local fixtures or tools).
-const Set<String> kDistCapabilityTags = <String>{
+/// Capabilities only a worker's owner can vouch for (real local fixtures,
+/// the golden reference platform, a device for integration tests): a test
+/// asks for them with a tag, a node has them when its workers.local.json
+/// entry lists them.
+const Set<String> kDistConfiguredCapabilities = <String>{
   'golden',
   'realdata',
-  'ffmpeg',
-  'chrome',
+  kDistItestCapability,
+};
+
+/// How a node finds out it has a host executable (the scheduler daemon's
+/// probe: sched_daemon.dart for this machine, worker_slot.sh `exes` for a
+/// remote one).
+enum DistExeProbe {
+  /// One of [DistHostExecutable.programs] is a command on PATH.
+  onPath,
+
+  /// A Chrome of [kDistChromeCandidates] (or CHROME_PATH) that really
+  /// renders headless: installed is not enough, on a Mac reached over ssh
+  /// without a graphical session it crashes at start (2026-11, wight-mac).
+  headlessChrome,
+}
+
+/// Where a headless Chrome is looked for: the same list as the browser
+/// harness (tool/reader_pitch_headless/cdp_client.mjs resolveChrome) and
+/// worker_slot.sh `exes` (dist_host_exe_guard_test.dart keeps them equal).
+const List<String> kDistChromeCandidates = <String>[
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
+
+/// A program on the host that some tests start and not every worker has.
+/// A test file needs [capability] when its code starts the program (see
+/// [distHostExecutablesNeeded]); a node has it when its probe found it.
+class DistHostExecutable {
+  const DistHostExecutable({
+    required this.capability,
+    required this.programs,
+    this.probe = DistExeProbe.onPath,
+    this.helpers = const <String>{},
+    this.markers = const <List<String>>[],
+  });
+
+  /// The capability (and test tag) name.
+  final String capability;
+
+  /// The program names as a test writes them in code (string literals):
+  /// together with a process launch in the same file they mean the file
+  /// starts it. [DistExeProbe.onPath]: the node has the capability when
+  /// any of them is a command on its PATH.
+  final Set<String> programs;
+
+  final DistExeProbe probe;
+
+  /// Test helper libraries (import paths, matched at the end of an import
+  /// URI) that start the program for whoever imports them.
+  final Set<String> helpers;
+
+  /// Other code that starts it by an indirect route, each a token sequence:
+  /// `'text'` is a string literal with that text, anything else a word or
+  /// punctuation character.
+  final List<List<String>> markers;
+}
+
+/// Every host executable a test may need. The class of tests this keeps
+/// right: a suite that starts one is sent only to nodes whose probe found
+/// it (2026-11-30: a node script test started node on wight-mac, which has
+/// none, and failed there only). dist_host_exe_guard_test.dart keeps the
+/// registry complete: every program a test starts by name is either here or
+/// in [kDistBaselinePrograms].
+const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
+  DistHostExecutable(
+    capability: 'node',
+    programs: <String>{'node', 'node.exe', 'nodejs'},
+    helpers: <String>{'helpers/node_runtime.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'ffmpeg',
+    programs: <String>{'ffmpeg', 'ffmpeg.exe', 'ffprobe', 'ffprobe.exe'},
+    helpers: <String>{'helpers/unified_ffmpeg.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'python',
+    programs: <String>{'python', 'python3', 'python.exe'},
+    helpers: <String>{'helpers/native_registry.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'chrome',
+    programs: <String>{'chrome', 'chrome.exe', 'chromium', 'google-chrome'},
+    probe: DistExeProbe.headlessChrome,
+    markers: <List<String>>[
+      <String>["'CHROME_EXECUTABLE'"],
+      <String>['chromeAvailableVia'],
+      <String>['needsChrome', ':', 'true'],
+    ],
+  ),
+];
+
+/// Programs tests start by name that every worker of the platform the test
+/// runs them on has (the toolchain and the OS's own tools): no capability.
+const Set<String> kDistBaselinePrograms = <String>{
+  'attrib',
+  'bash',
+  'chmod',
+  'cmd',
+  'cmd.exe',
+  'conhost.exe',
+  'dart',
+  'explorer',
+  'flutter',
+  'git',
+  'grep',
+  'kill',
+  'pgrep',
+  'pkill',
+  'powershell',
+  'powershell.exe',
+  'sh',
+  'tar',
+  'taskkill',
+  'taskkill.exe',
+  'tasklist',
+  'where',
+  'which',
+};
+
+/// The capability tags a test can carry: the configured ones and one per
+/// host executable (a tag is still honoured for a launch the scan cannot
+/// see).
+final Set<String> kDistCapabilityTags = <String>{
+  ...kDistConfiguredCapabilities,
+  for (final DistHostExecutable e in kDistHostExecutables) e.capability,
 };
 
 /// Where one suite has to run, derived from its source text.
@@ -140,7 +270,138 @@ SuiteRequirement scanSuiteRequirement(String source) {
       addTags(list);
     }
   }
+  capabilities.addAll(_hostExecutablesStarted(toks));
   return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+}
+
+/// The host executables ([kDistHostExecutables], by capability) the code
+/// of a Dart file starts: a program name of one as a string literal in a
+/// file that starts processes (`Process.start` / `run` / `runSync`), an
+/// import of one of its [DistHostExecutable.helpers], or one of its
+/// [DistHostExecutable.markers]. Only code counts, as in
+/// [scanSuiteRequirement] (which adds these to a suite's requirement): a
+/// name in a comment or inside a longer string does not.
+///
+/// By name rather than by the first argument of the call on purpose: tests
+/// pick the program into a variable first (`for (name in ['node.exe',
+/// 'node'])`, `nodeExe = ...`), and a requirement that is not seen sends the
+/// suite to a node without the program, where it fails or skips there only.
+Set<String> distHostExecutablesStarted(String source) =>
+    _hostExecutablesStarted(_dartTokens(source));
+
+/// Like [distHostExecutablesStarted], by program name only (no helper
+/// import, no marker): what a helper library must be registered for in
+/// [DistHostExecutable.helpers] (dist_host_exe_guard_test.dart).
+Set<String> distHostExecutablesNamed(String source) =>
+    _hostExecutablesStarted(_dartTokens(source), byNameOnly: true);
+
+/// The programs [source]'s code starts by a string literal written as the
+/// first argument of `Process.start` / `run` / `runSync` (the last path
+/// segment of it): what dist_host_exe_guard_test.dart checks against
+/// [kDistHostExecutables] and [kDistBaselinePrograms].
+Set<String> distProgramsStartedByName(String source) {
+  final List<_Tok> toks = _dartTokens(source);
+  final Set<String> out = <String>{};
+  for (int i = 0; i + 4 < toks.length; i++) {
+    if (!_isProcessLaunch(toks, i)) continue;
+    final String? program = toks[i + 4].string;
+    if (program == null || program.isEmpty) continue;
+    out.add(program.split(RegExp(r'[/\\]')).last);
+  }
+  return out;
+}
+
+/// `Process . start|run|runSync (` at [i].
+bool _isProcessLaunch(List<_Tok> toks, int i) =>
+    i + 3 < toks.length &&
+    toks[i].isWord('Process') &&
+    toks[i + 1].isPunct('.') &&
+    (toks[i + 2].isWord('start') ||
+        toks[i + 2].isWord('run') ||
+        toks[i + 2].isWord('runSync')) &&
+    toks[i + 3].isPunct('(');
+
+/// Words after which `[` opens a list literal rather than an index.
+const Set<String> _kListAfter = <String>{
+  'await',
+  'case',
+  'const',
+  'else',
+  'final',
+  'in',
+  'return',
+  'var',
+  'yield',
+};
+
+/// The string literal at [i] is a key, not a value that could name a
+/// program: a map key (`{'node': ...}`, `, 'node': ...`), a switch case
+/// (`case 'node':`) or an index (`row['node']`). (2026-11-30:
+/// sched_dist_job_test reads `batch['node']` and starts git.)
+bool _isLookupKey(List<_Tok> toks, int i) {
+  final _Tok? before = i > 0 ? toks[i - 1] : null;
+  final _Tok? after = i + 1 < toks.length ? toks[i + 1] : null;
+  if (after != null && after.isPunct(':')) {
+    return before != null &&
+        (before.isPunct('{') || before.isPunct(',') || before.isWord('case'));
+  }
+  if (before != null &&
+      before.isPunct('[') &&
+      after != null &&
+      after.isPunct(']') &&
+      i > 1) {
+    final _Tok owner = toks[i - 2];
+    return owner.isPunct(')') ||
+        owner.isPunct(']') ||
+        owner.isPunct('!') ||
+        (owner.string == null &&
+            !owner.punct &&
+            !_kListAfter.contains(owner.text));
+  }
+  return false;
+}
+
+Set<String> _hostExecutablesStarted(
+  List<_Tok> toks, {
+  bool byNameOnly = false,
+}) {
+  bool launches = false;
+  final Set<String> strings = <String>{};
+  final List<String> imports = <String>[];
+  for (int i = 0; i < toks.length; i++) {
+    final _Tok t = toks[i];
+    if (_isProcessLaunch(toks, i)) launches = true;
+    final String? s = t.string;
+    if (s != null && !_isLookupKey(toks, i)) strings.add(s);
+    if ((t.isWord('import') || t.isWord('export')) &&
+        i + 1 < toks.length &&
+        toks[i + 1].string != null) {
+      imports.add(toks[i + 1].string!);
+    }
+  }
+  bool matches(List<String> marker) {
+    for (int i = 0; i + marker.length <= toks.length; i++) {
+      bool all = true;
+      for (int k = 0; k < marker.length && all; k++) {
+        final String m = marker[k];
+        final _Tok t = toks[i + k];
+        all = m.length >= 2 && m.startsWith("'") && m.endsWith("'")
+            ? t.string == m.substring(1, m.length - 1)
+            : t.string == null && t.text == m;
+      }
+      if (all) return true;
+    }
+    return false;
+  }
+
+  return <String>{
+    for (final DistHostExecutable e in kDistHostExecutables)
+      if ((launches && e.programs.any(strings.contains)) ||
+          (!byNameOnly &&
+              (imports.any((String uri) => e.helpers.any(uri.endsWith)) ||
+                  e.markers.any(matches))))
+        e.capability,
+  };
 }
 
 /// The `@TestOn` selectors of a test file: those of its leading (library)

@@ -16,6 +16,9 @@
 #       ended (sweep_orphans).
 #   drop <checkout> <runId>
 #       The run is over here: its ref and its lock (if it has it) go.
+#   exes <capability>=<program>,... ...
+#       Which host executables this machine has (the scheduler's probe;
+#       below, before any checkout is looked at).
 #
 # State, all under <checkout>/.git/fushi-dist/:
 #   lock/owner       the run that has the checkout; the directory's mtime is
@@ -43,6 +46,72 @@ LOCK_STALE_MIN=15
 HOLDER_GRACE=${DIST_HOLDER_GRACE:-120}
 
 die() { echo "error: $*" >&2; exit "$EX_REFUSED"; }
+
+# The Chrome candidates of tool/test_flow/dist_plan.dart kDistChromeCandidates
+# (dist_host_exe_guard_test.dart keeps the lists equal).
+chrome_candidates=(
+  'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  '/usr/bin/google-chrome'
+  '/usr/bin/google-chrome-stable'
+  '/usr/bin/chromium'
+  '/usr/bin/chromium-browser'
+)
+
+# A Chrome that really renders headless: installed is not enough (over ssh
+# without a graphical session a Mac's Chrome crashes at start). No
+# `timeout` on macOS, so the watchdog is a background sleep.
+headless_chrome() {
+  local c dir pid dog
+  for c in ${CHROME_PATH:+"$CHROME_PATH"} "${chrome_candidates[@]}"; do
+    [ -x "$c" ] || continue
+    dir=$(mktemp -d 2>/dev/null) || return 1
+    "$c" --headless=new --disable-gpu --no-sandbox \
+      --user-data-dir="$dir" --dump-dom about:blank \
+      > "$dir/out" 2>/dev/null &
+    pid=$!
+    # The watchdog's output is not the probe's (an ssh session would wait
+    # for its sleep), and its end is not reported.
+    ( sleep 20; kill -9 "$pid" 2>/dev/null ) > /dev/null 2>&1 &
+    dog=$!
+    local ok=1
+    wait "$pid" && grep -q '<html' "$dir/out" && ok=0
+    { kill "$dog"; wait "$dog"; } > /dev/null 2>&1
+    rm -rf "$dir"
+    [ "$ok" = 0 ] && return 0
+  done
+  return 1
+}
+
+#   exes <capability>=<program>[,<program>...] | <capability>=:chrome ...
+#       Prints `exes=<capability>,...`: the host executables this machine
+#       has (the scheduler daemon's probe, tool/test_flow/dist_plan.dart
+#       kDistHostExecutables builds the arguments). A program counts when
+#       it is a command on PATH; :chrome when a Chrome renders headless.
+if [ "${1:-}" = exes ]; then
+  shift
+  found=()
+  for spec in "$@"; do
+    grep -Eq '^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,-]+)$' <<< "$spec" ||
+      die "bad exes spec '$spec'"
+    cap=${spec%%=*}
+    progs=${spec#*=}
+    if [ "$progs" = :chrome ]; then
+      headless_chrome && found+=("$cap")
+      continue
+    fi
+    IFS=, read -r -a names <<< "$progs"
+    for name in "${names[@]}"; do
+      if command -v "$name" > /dev/null 2>&1; then
+        found+=("$cap")
+        break
+      fi
+    done
+  done
+  (IFS=,; echo "exes=${found[*]+"${found[*]}"}")
+  exit 0
+fi
 
 verb=${1:-}
 dir=${2:-}

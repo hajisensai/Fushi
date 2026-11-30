@@ -13,7 +13,8 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
-import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/test_flow/dist_plan.dart'
+    show DistPlatform, kDistHostExecutables;
 import '../../tool/test_flow/heavy_budget.dart';
 
 // The daemon runs in this process on a private FUSHI_HEAVY_DIR (never the
@@ -67,6 +68,8 @@ void main() {
     Duration busyBackoff = kSchedBusyBackoff,
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
     Duration stalledFor = kSchedStalledFor,
+    List<String> localCaps = const <String>['golden'],
+    Set<String> localExes = const <String>{},
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -76,7 +79,7 @@ void main() {
               'name': 'self',
               'kind': 'local',
               'os': 'windows',
-              'capabilities': <String>['golden'],
+              'capabilities': localCaps,
             },
           ],
         }),
@@ -88,6 +91,7 @@ void main() {
       place: place ?? _GreedyPolicy().call,
       eta: eta ?? _noEta,
       remotes: (String _) => remotes,
+      localExecutables: () async => localExes,
       localSlots: slots,
       localBudgetMb: budgetMb,
       budgetUnlimited: budgetMb == null,
@@ -451,6 +455,25 @@ void main() {
         await _until(() => r1.running.containsKey(0));
         r1.finish(0, exitCode: 0);
         await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        // The journal says busy, not infra, for the slot someone else held
+        // (sched_stats.dart counts it apart), and the slot count with it.
+        final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+          for (final String l in File(
+            '${tmp.path}/sched/tasks.jsonl',
+          ).readAsLinesSync())
+            (jsonDecode(l) as Map<Object?, Object?>).cast<String, Object?>(),
+        ];
+        expect(journal.map((Map<String, Object?> l) => l['outcome']), <String>[
+          'busy',
+          'ok',
+        ]);
+        expect(journal.last['nodeSlots'], 1);
+        // Queued from when its unit went back to the queue after busy, not
+        // from the job's submission.
+        expect(
+          journal.last['queuedUs']! as int,
+          greaterThanOrEqualTo(journal.first['endedUs']! as int),
+        );
 
         // unreachable: unhealthy until a probe succeeds.
         r1.readyScript.add(
@@ -548,6 +571,62 @@ void main() {
       expect(ev.whereType<SchedJobDone>(), hasLength(1));
       expect(ev[ev.length - 2], isA<SchedJobDone>());
       expect((ev.last as SchedJobEnded).reason, isA<SchedJobCancelled>());
+    });
+
+    test('host executables come from the probes, never from the config; '
+        'a unit that needs one goes only where it was found', () async {
+      // Named through the registry: a program name written here would make
+      // the test scan require it of whatever node runs this suite.
+      final String exeA = kDistHostExecutables[0].capability;
+      final String exeB = kDistHostExecutables[1].capability;
+      final _FakeRemote r1 = _FakeRemote('r1')..exes = <String>{exeA};
+      // An older shim: no exes line, so none of them.
+      final _FakeRemote r2 = _FakeRemote('r2');
+      final SchedDaemon d = await startDaemon(
+        // r2 first: it would take the unit if capabilities were not looked at.
+        remotes: <SchedRemote>[r2, r1],
+        place: _GreedyPolicy(remoteFirst: true).call,
+        // exeA listed by hand: ignored (this machine's probe found none).
+        localCaps: <String>['golden', exeA],
+        localExes: <String>{exeB},
+        probeEvery: const Duration(milliseconds: 200),
+      );
+      final SchedClient c = await connect();
+      await _until(
+        () =>
+            d.debugWorld().nodes.where((SchedNode n) => n.healthy).length == 3,
+      );
+      Set<String> caps(String node) => d
+          .debugWorld()
+          .nodes
+          .firstWhere((SchedNode n) => n.name == node)
+          .capabilities;
+      expect(caps(kSchedLocalNode), <String>{'golden', exeB});
+      expect(caps('r1'), <String>{exeA});
+      expect(caps('r2'), isEmpty);
+      // Only the first probe asks (the Chrome probe is not every minute).
+      await _until(() => r1.exeAsks.length >= 3);
+      expect(r1.exeAsks.first, isTrue);
+      expect(r1.exeAsks.skip(1), everyElement(isFalse));
+
+      final SchedJobHandle h = c.submit(
+        jobReq(
+          0,
+          unitList: <SchedUnit>[
+            SchedUnit(
+              id: 0,
+              path: 'test/u0_test.dart',
+              weightMs: 1000,
+              capabilities: <String>{exeA},
+            ),
+          ],
+        ),
+      );
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => r1.running.containsKey(0));
+      expect(r2.runCount, 0);
+      r1.finish(0, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
     test('a unit no configured node can take comes back with noNode', () async {
@@ -1040,6 +1119,7 @@ class _GreedyPolicy {
           if (j.nodes != null && !j.nodes!.contains(n.name)) continue;
           if (n.local ? !j.localAllowed : !j.remoteAllowed) continue;
           if (j.avoid[n.name]?.contains(u.id) ?? false) continue;
+          if (!n.capabilities.containsAll(u.capabilities)) continue;
           if (j.prepareKey != null && n.cannotPrepare.contains(j.prepareKey)) {
             continue;
           }
@@ -1131,6 +1211,12 @@ class _FakeRemote implements SchedRemote {
   /// What probe() reports.
   String flutterVersion = '3.50.0';
 
+  /// What probe(executables: true) reports (null: the node cannot say).
+  Set<String>? exes;
+
+  /// The executables argument of every probe().
+  final List<bool> exeAsks = <bool>[];
+
   /// Snapshots prefetch() was asked for; a prefetch takes slot 0's lock.
   final List<String> prefetched = <String>[];
   final Set<int> held = <int>{};
@@ -1152,11 +1238,16 @@ class _FakeRemote implements SchedRemote {
   String? warmCommit(int slot) => null;
 
   @override
-  Future<SchedProbe> probe() async {
+  Future<SchedProbe> probe({bool executables = false}) async {
     probes++;
+    exeAsks.add(executables);
     final Completer<void>? gate = probeGate;
     if (gate != null) await gate.future;
-    return SchedProbe(reachable: true, flutterVersion: flutterVersion);
+    return SchedProbe(
+      reachable: true,
+      flutterVersion: flutterVersion,
+      executables: executables ? exes : null,
+    );
   }
 
   @override

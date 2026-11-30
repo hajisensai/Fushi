@@ -35,6 +35,85 @@ const String _ffmpeg =
     'mpeg';
 
 void main() {
+  group('host executables', () {
+    // Assembled: this file's code must not start a program by name itself.
+    const String node = "'no' 'de'";
+    const String launch =
+        'Process.'
+        'start';
+
+    Set<String> caps(String src) => scanSuiteRequirement(src).capabilities;
+
+    test('a program name in a file that starts processes', () {
+      expect(caps('void main() { $launch($node, []); }'), <String>{'node'});
+      // Picked into a variable first.
+      expect(
+        caps(
+          'final List<String> c = <String>[$node]; '
+          'void main() { for (final n in c) $launch(n, []); }',
+        ),
+        <String>{'node'},
+      );
+      expect(
+        caps("void main() { $launch(exe, x ? ['a'] : [$node]); }"),
+        <String>{'node'},
+      );
+    });
+
+    test('a helper library import or an indirect marker', () {
+      expect(
+        caps("import '../helpers/node_runtime.dart'; void main() {}"),
+        <String>{'node'},
+      );
+      expect(
+        caps("import '../helpers/unified_ffmpeg.dart'; void main() {}"),
+        <String>{'ffmpeg'},
+      );
+      expect(
+        caps("void main() { final e = env['CHROME_' 'EXECUTABLE']; }"),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: true); }',
+        ),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: false); }',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('not without a launch, not as a key, not in a comment or a longer '
+        'string', () {
+      for (final String src in <String>[
+        'void main() { print($node); }',
+        "void main() { $launch('git', []); final m = {$node: 1}; }",
+        "void main() { $launch('git', []); print(row[$node]); }",
+        "void main() { $launch('git', []); switch (x) { case $node: } }",
+        "void main() { $launch('git', []); } // $node",
+        "void main() { $launch('git', ['run node here']); }",
+      ]) {
+        expect(caps(src), isEmpty, reason: src);
+      }
+    });
+
+    test('programs started by a literal name, last path segment', () {
+      expect(
+        distProgramsStartedByName(
+          "void main() { $launch('git', []); Process.runSync("
+          r"'C:\x\ffmpeg.exe'"
+          ', []); Process.run(exe, []); }',
+        ),
+        <String>{'git', 'ffmpeg.exe'},
+      );
+    });
+  });
   group('scanSuiteRequirement', () {
     test('no gate: anywhere', () {
       final SuiteRequirement r = scanSuiteRequirement('void main() {}');

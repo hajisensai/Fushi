@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_exes.dart';
 import '../../tool/sched/sched_launch.dart'
     show SchedResources, kSchedResourceFiles, schedBundleResources;
 import '../../tool/sched/sched_remote.dart';
@@ -579,6 +580,30 @@ void main() {
     expect(gone.unhealthyWhy, contains('Could not resolve hostname'));
   });
 
+  test(
+    'probe asks the shim for the host executables only when told to; '
+    'an older shim without an exes line reports none it can vouch for',
+    () async {
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=90\nexes=node,chrome\n');
+      final SchedProbe p = await node.probe(executables: true);
+      expect(
+        t.calls.single.remote,
+        <String>['hello', ...schedExeProbeSpecs()].join(' '),
+      );
+      expect(p.executables, <String>{'node', 'chrome'});
+      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=90\n');
+      final SchedProbe old = await node.probe(executables: true);
+      expect(old.executables, isNull);
+      expect(old.unhealthyWhy, isNull, reason: 'still healthy, just no exes');
+      final SchedProbe plain = await node.probe();
+      expect(t.calls.last.remote, 'hello');
+      expect(plain.executables, isNull);
+      // Configured host executables do not count; configured others do.
+      expect(node.capabilities, isEmpty);
+    },
+  );
+
   test('release finishes the tenure once and forgets the slot', () async {
     expect(node.heldSlots, isEmpty);
     await node.ready(1, _snapA, log: log);
@@ -672,6 +697,22 @@ void main() {
       expect(p.freeDiskGb, 300);
       expect(p.unhealthyWhy, isNull);
     });
+
+    test(
+      'probe with executables sends worker_slot.sh and asks `exes`',
+      () async {
+        t.reply = (_Call c) =>
+            _ok('flutter=3.50.0\nfree_disk_gb=300\nexes=ffmpeg\n');
+        final SchedProbe p = await node.probe(executables: true);
+        expect(t.calls.single.remote, contains('; bash -s -- exes '));
+        for (final String spec in schedExeProbeSpecs()) {
+          expect(t.calls.single.remote, contains(spec));
+        }
+        expect(t.calls.single.stdin, _slotScript);
+        expect(p.executables, <String>{'ffmpeg'});
+        expect(node.capabilities, <String>{kDistItestCapability});
+      },
+    );
   });
 
   test('createSchedRemotes: every non-local worker is one node', () {

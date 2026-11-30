@@ -33,6 +33,7 @@ class SchedProbe {
     this.minFreeDiskGb,
     this.setupWhy,
     this.why,
+    this.executables,
   });
 
   /// ssh answered.
@@ -50,6 +51,13 @@ class SchedProbe {
 
   /// Free text when not healthy (ssh error tail ...).
   final String? why;
+
+  /// The host executables (dist_plan.dart kDistHostExecutables, by
+  /// capability) the node found when the probe asked for them, null when
+  /// not asked or when the node could not say (a shim / slot.sh older than
+  /// the `exes` probe: it has none of them until its owner reruns
+  /// worker_setup).
+  final Set<String>? executables;
 
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
@@ -139,7 +147,9 @@ abstract class SchedRemote {
   /// let go and a successor daemon met them busy for 15 minutes.)
   Set<int> get heldSlots;
 
-  Future<SchedProbe> probe();
+  /// Health, and with [executables] also which host executables the node
+  /// has ([SchedProbe.executables]; slower, a headless Chrome is started).
+  Future<SchedProbe> probe({bool executables = false});
 
   /// Brings [slot] to [snapshot]: takes the slot's lock if not held,
   /// pushes the commit if the slot does not have it, checks it out and runs

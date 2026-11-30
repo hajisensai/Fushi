@@ -161,6 +161,11 @@ class DistWorkerConfig {
 
   /// `flutter test --concurrency`; null = flutter's default.
   final int? concurrency;
+
+  /// As written in the config. Only the configured kinds count
+  /// (dist_plan.dart kDistConfiguredCapabilities: golden, realdata, itest);
+  /// host executables listed here (ffmpeg, chrome ... in older configs) are
+  /// ignored: the scheduler's probe finds them (sched_exes.dart).
   final Set<String> capabilities;
 
   /// Independent checkouts on this machine, each running its own

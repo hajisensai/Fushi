@@ -56,6 +56,31 @@ void main() {
       File('$checkout/.git/fushi-dist/lock/owner').readAsStringSync().trim();
   bool locked() => Directory('$checkout/.git/fushi-dist/lock').existsSync();
 
+  test('exes: a capability counts when one of its programs is on PATH; '
+      'arguments are checked', () {
+    final ProcessResult r = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      'shell=no-such-program-x,bash',
+      'gone=no-such-program-y',
+      'tool=git',
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect('${r.stdout}'.trim(), 'exes=shell,tool');
+    final ProcessResult none = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      'gone=no-such-program-y',
+    ]);
+    expect('${none.stdout}'.trim(), 'exes=');
+    final ProcessResult bad = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      r'x=$(touch y)',
+    ]);
+    expect(bad.exitCode, 2);
+  });
+
   test('a free checkout is taken at once; no queue is kept', () {
     final ProcessResult r = slot('take', _runA, '0');
     expect(r.exitCode, 0, reason: '${r.stderr}');
