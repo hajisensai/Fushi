@@ -44,10 +44,12 @@ import '../ratchet.dart';
 /// 别的声明流进来）挂在归约处。枚举本身（拷贝、找文件）、读单个文件的大小（与上限比较）、
 /// 取大小集合的最大值 / 个数，以及不是从枚举结果来的文件大小求和，都不算。
 ///
-/// **边界**（局部值流看不见的，见它的头注释）：大小经另一个库的函数、经函数类型变量调
-/// 用的注入闭包、`StreamController` / 隔离区消息流转再求和的，规则看不见；同单元函数只
-/// 看一层。这类写法由 `fushi/test/storage/storage_usage_snapshot_guard_test.dart` 的源码
-/// 兜底与各遍历入口的行为测试守住。
+/// **边界**（局部值流看不见的，见它的头注释）：经函数类型变量调用的注入闭包、
+/// `StreamController` / 隔离区消息流转再求和的，规则看不见；同单元函数只看一层。跨库
+/// 只认一个方向：大小集合离开本库在**产出方**按归约报（上面的「离开本库」）；反过来，
+/// 一个库把枚举出的实体交出去、另一个库读大小求和，求和的库里没有枚举，规则看不见——
+/// lint 规则拿不到别的库的解析结果，这超出它的能力。规则作用域外的包由
+/// `fushi/test/storage/storage_usage_snapshot_guard_test.dart` 按源码共现兜底。
 class TreeBytesViaStorageWalk extends RatchetedRule {
   TreeBytesViaStorageWalk()
     : super(TreeBytesWalks.ledger, description: '求目录占用只经 storage_tree_walk');

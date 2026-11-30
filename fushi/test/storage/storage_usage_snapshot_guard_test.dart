@@ -38,9 +38,9 @@ void main() {
     // app 与碰得到专属临时根的包（scratch_root_reach.dart 的名单，都挂了插件——
     // scratch_root_guard_test 对齐）由 analyzer 规则 fushi_tree_bytes_via_storage_walk
     // 按数据流认（目录枚举 → 枚举出的实体 → 实体的大小 → 数值归约，不论 recursive:、
-    // 手写递归、读大小放在 helper 里、大小先流进集合 / 字段再 fold / reduce / sum /
-    // 循环累加）；存量豁免与唯一实现的
-    // 入口记在它的账本里。名单外的包（Flutter 插件包、纯 FFI 包）只能在这里按源码兜
+    // 手写递归、读大小放在 helper 里、大小先流进集合 / 字段 / record / 模式变量 / switch
+    // 表达式再 fold / reduce / sum / 循环累加——值怎么传由 fushi_lints 的共用局部值流
+    // 认）；存量豁免与唯一实现的入口记在它的账本里。名单外的包（Flutter 插件包、纯 FFI 包）只能在这里按源码兜
     // （[looksLikeSizedWalk]），零容忍。兜底范围按规则的作用域派生，不按「挂没挂插件」：
     // 挂了插件却不在作用域里的包，规则同样不在那里跑。
     final Set<String> inScope = scratchRootReachPackages();
@@ -117,6 +117,18 @@ void main() {
       'final es = d.listSync(); '
           'final stats = await Future.wait(es.map((e) => e.stat())); '
           'for (final s in stats) { total += s.size; }',
+      // wave1g 复审 (a)(b)(c)：模式绑定、switch 表达式、record 明细。
+      'for (final e in d.listSync()) { if (e case final File f) '
+          'total += f.lengthSync(); }',
+      'for (final e in d.listSync()) { total += switch (e) { '
+          'File() => e.lengthSync(), _ => 0 }; }',
+      'for (final e in d.listSync()) { if (e is File) '
+          'rows.add((e.path, e.lengthSync())); } '
+          'return rows.fold(0, (s, r) => s + r.\$2);',
+      // 大小经构造函数进字段、在别的声明里累加。
+      'class Row { Row(this.bytes); final int bytes; } '
+          'rows = [for (final f in d.listSync().whereType<File>()) '
+          'Row(f.lengthSync())]; for (final r in rows) { total += r.bytes; }',
     ]) {
       expect(looksLikeSizedWalk(src), isTrue, reason: src);
     }
@@ -192,64 +204,15 @@ void main() {
 }
 
 /// 规则 fushi_tree_bytes_via_storage_walk 的文本近似（只给规则作用域外的包用），按
-/// 整个文件认：[code]（已去注释）里有目录枚举（`list(` / `listSync(`，不论参数），且某个
-/// 文件大小落在累加的位置——大小指 `length()` / `lengthSync()` / `stat().size` /
-/// `statSync().size` / `(await x.stat()).size`、存了它们的局部变量（`n`、`stat.size`）、
-/// 同一个文件里返回它们的函数调用（`_sizeOf(e)`）；累加指 `+=` 右边、`+` 一侧、
-/// `map` 闭包的返回值，或大小先流进集合（`add` / `addAll` 的实参、collection-for / if 的
-/// 元素、map 字面量的值）而文件里又有归约（`fold` / `reduce` / `sum` / `+=` / `+`）。
-/// 文本近似宁可多报：规则作用域外的包零容忍。
-bool looksLikeSizedWalk(String code) {
-  if (!RegExp(r'\.list(?:Sync)?\(').hasMatch(code)) return false;
-  const String size =
-      r'\(?\s*(?:await\s+)?[\w.!?]+\.(?:length(?:Sync)?\(\)|'
-      r'stat(?:Sync)?\(\)\s*\)?\s*\.size)';
-  final List<String> operands = <String>[size];
-  // 存了大小的局部变量：`final int n = e.lengthSync();`。
-  for (final RegExpMatch m in RegExp(
-    r'\b(\w+)\s*=\s*' + size,
-  ).allMatches(code)) {
-    operands.add(RegExp.escape(m.group(1)!) + r'\b(?!\s*\()');
-  }
-  // 存了 FileStat 的局部变量：`final FileStat stat = await e.stat();` → `stat.size`。
-  for (final RegExpMatch m in RegExp(
-    r'\b(\w+)\s*=\s*(?:await\s+)?[\w.!?]+\.stat(?:Sync)?\(\)\s*;',
-  ).allMatches(code)) {
-    operands.add(RegExp.escape(m.group(1)!) + r'\.size\b');
-  }
-  // FileStat 先收进集合（`Future.wait(es.map((e) => e.stat()))`、`stats.add(e.statSync())`）
-  // 再按元素取 `.size`：与规则一样，实体 / FileStat / 大小的集合同等对待。源码兜底分不清
-  // 元素从哪来，文件里有 `stat()` 时任何 `x.size` 都按大小算。
-  if (RegExp(r'\.stat(?:Sync)?\(\)').hasMatch(code)) {
-    operands.add(r'[\w.!?()]+\.size\b');
-  }
-  // 返回文件大小的函数：`int _sizeOf(...) => …lengthSync()…;` 或块体里 `return …;`。
-  for (final RegExpMatch m in RegExp(
-    r'\b(\w+)\s*\([^()]*\)\s*(?:async\s*)?(?:=>[^;]*?|\{[^{}]*?return\s[^;]*?)' +
-        size,
-  ).allMatches(code)) {
-    operands.add(RegExp.escape(m.group(1)!) + r'\s*\(');
-  }
-  final String operand = '(?:${operands.join('|')})';
-  final RegExp accumulated = RegExp(
-    r'(?:\+=?\s*(?:await\s+)?' +
-        operand +
-        r'|\bmap\w*\(\s*\([^)]*\)\s*=>\s*' +
-        size +
-        r')',
-  );
-  if (accumulated.hasMatch(code)) return true;
-  // 大小先流进集合（add / insert / addAll 的实参、collection-for / if 的元素、map 字面量
-  // 的值），文件里又有归约（fold / reduce / sum / += / +）。
-  final RegExp intoCollection = RegExp(
-    r'(?:\.(?:add|insert)(?:All)?\(\s*(?:\w+\s*,\s*)?(?:await\s+)?' +
-        operand +
-        r'|(?:\bif\s*\([^)]*\)|\bfor\s*\([^)]*\)|:)\s*(?:await\s+)?' +
-        operand +
-        r'\s*[,\]}])',
-  );
-  final RegExp reduced = RegExp(
-    r'\.(?:fold|reduce)\s*[<(]|\.sum\b|\+=|[^+]\+[^+=]',
-  );
-  return intoCollection.hasMatch(code) && reduced.hasMatch(code);
-}
+/// 整个文件认：[code]（已去注释）里**同时**有目录枚举（`list(` / `listSync(`，不论参数）、
+/// 读文件大小（`length()` / `lengthSync()` / `stat()` / `statSync()`）和数值归约（`+=`、
+/// 二元 `+`、`fold` / `reduce` / `sum`）。
+///
+/// 三样之间怎么连（局部变量、集合、模式绑定、switch 表达式、record、构造函数、helper……）
+/// 一概不看：文本认不全数据流，只认共现就不会因为换一种传值写法漏掉。代价是多报，规则
+/// 作用域外的包零容忍、且现状没有一个文件三样同时出现，多报就是该迁到
+/// storage_tree_walk 或把包挂进规则作用域的信号。
+bool looksLikeSizedWalk(String code) =>
+    RegExp(r'\.list(?:Sync)?\(').hasMatch(code) &&
+    RegExp(r'\.(?:length|stat)(?:Sync)?\(\s*\)').hasMatch(code) &&
+    RegExp(r'\.(?:fold|reduce)\s*[<(]|\.sum\b|\+=|[^+]\+[^+=]').hasMatch(code);
