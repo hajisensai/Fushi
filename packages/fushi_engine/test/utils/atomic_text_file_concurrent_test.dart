@@ -235,4 +235,79 @@ void main() {
     expect((await cache().read('manga_ocr', 0))!.imageWidth, 200);
     expect(_leftoverTemporaries(temporary), isEmpty);
   });
+
+  // BUG-5651：不经读写锁的元数据探测（existsSync / stat，别的代码、杀软、索引器）
+  // 在 Windows 内核里也会短暂打开目标；经典替换撞上就「拒绝访问」，约 5%。
+  test('别的 isolate 循环 existsSync / stat 目标，这边循环写：写入全部成功', () async {
+    final String targetPath = p.join(temporary.path, 'page.json');
+    final String stopPath = p.join(temporary.path, 'stop');
+    await writeTextFileAtomically(
+      File(targetPath),
+      jsonEncode(List<int>.filled(20000, 0)),
+    );
+    final Future<int> prober = Isolate.run<int>(() {
+      int probes = 0;
+      while (!File(stopPath).existsSync()) {
+        File(targetPath).existsSync();
+        File(targetPath).statSync();
+        probes += 1;
+      }
+      return probes;
+    });
+
+    try {
+      for (int i = 1; i <= 600; i++) {
+        await writeTextFileAtomically(
+          File(targetPath),
+          jsonEncode(List<int>.filled(20000, i)),
+        );
+      }
+    } finally {
+      File(stopPath).writeAsStringSync('');
+    }
+    expect(await prober, greaterThan(0));
+    expect(
+      jsonDecode(File(targetPath).readAsStringSync()),
+      List<int>.filled(20000, 600),
+    );
+    expect(_leftoverTemporaries(temporary), isEmpty);
+  });
+
+  test('逐页缓存：页还没写过时读是未命中，不抛', () async {
+    final File page = File(p.join(temporary.path, 'p1.png'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
+      cacheDir: Directory(p.join(temporary.path, 'cache')),
+      pageNames: const <String>['p1.png'],
+      pageFiles: <File>[page],
+    );
+    expect(await cache.read('manga_ocr', 0), isNull);
+  });
+
+  test('readAtomicallyWrittenTextFileIfExists：不存在返回 null，存在返回内容', () async {
+    final File target = File(p.join(temporary.path, 'page.json'));
+    expect(await readAtomicallyWrittenTextFileIfExists(target), isNull);
+    await writeTextFileAtomically(target, 'content');
+    expect(await readAtomicallyWrittenTextFileIfExists(target), 'content');
+  });
+
+  test(
+    'readAtomicallyWrittenTextFileIfExists 的 maxBytes：超过返回 null，不超过返回内容',
+    () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 4),
+        isNull,
+      );
+      await writeTextFileAtomically(target, '日本');
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 6),
+        '日本',
+      );
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 5),
+        isNull,
+      );
+    },
+  );
 }

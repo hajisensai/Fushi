@@ -45,7 +45,10 @@ import 'package:fushi_engine/sync/manga_ocr_content_cache.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readBoundedBodyString;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile, writeTextFileAtomically;
+    show
+        readAtomicallyWrittenTextFile,
+        readAtomicallyWrittenTextFileIfExists,
+        writeTextFileAtomically;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:fushi_core/fushi_core.dart' show fnv1a64Hex;
@@ -867,11 +870,10 @@ class MangaOcrHostJobManager {
   Future<String?> resultJson(MangaOcrHostJob job) async {
     final String? path = job.resultPath;
     if (job.state != MangaOcrHostJobState.done || path == null) return null;
-    final File file = File(path);
-    if (!file.existsSync()) return null;
     // 产物由 writeTextFileAtomically 写：同卷新任务落回同一目录、正往这个文件上
-    // rename 时，Windows 上开着读会让那次替换以「拒绝访问」失败（BUG-4801）。
-    return readAtomicallyWrittenTextFile(file);
+    // rename 时，Windows 上开着读会让那次替换以「拒绝访问」失败（BUG-4801）；
+    // 不存在也由锁里那次打开判，不在锁外先 existsSync（BUG-5651）。
+    return readAtomicallyWrittenTextFileIfExists(File(path));
   }
 
   // ── TTL / 孤儿清理 ─────────────────────────────────────────────
