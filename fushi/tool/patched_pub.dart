@@ -421,10 +421,33 @@ void deleteTree(Directory dir) {
 // Links.
 
 /// Points every override link at its store entry; reports what changed.
+///
+/// Serialized per checkout: two runs in the same checkout (two `heavy.dart`
+/// commands, a git hook next to a heavy run) would otherwise interleave the
+/// remove + create of one link, which is not atomic (a junction cannot be
+/// renamed over another), and fail on each other's half-done swap. The OS
+/// file lock goes away with the process, so a killed run leaves none behind.
+/// Store entries need no lock: they are built under unique temp names.
 Future<void> linkAll(PatchedPubEnv env) async {
   final List<PatchTarget> targets = readTargets(env.repoRoot);
   final Directory linkDir = Directory('${env.repoRoot}/$kLinkDir')
     ..createSync(recursive: true);
+  final RandomAccessFile lock = File(
+    '${env.repoRoot}/$kLinkDir.lock',
+  ).openSync(mode: FileMode.append);
+  try {
+    lock.lockSync(FileLock.blockingExclusive);
+    await _linkAllLocked(env, targets, linkDir);
+  } finally {
+    lock.closeSync();
+  }
+}
+
+Future<void> _linkAllLocked(
+  PatchedPubEnv env,
+  List<PatchTarget> targets,
+  Directory linkDir,
+) async {
   final Set<String> wanted = <String>{};
   for (final PatchTarget t in targets) {
     final Directory entry = await ensureStoreEntry(env, t);

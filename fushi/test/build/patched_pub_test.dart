@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -353,6 +354,54 @@ void main() {
       'name: ws\ndependency_overrides:\n  bar:\n    path: .dart_tool/fushi_patched/bar\n',
     );
     expect(() => readTargets(c), throwsA(isA<PatchedPubException>()));
+  });
+
+  test('同一 checkout 两个 link 同时跑：按 checkout 串行，后来者等前一个换完链接', () async {
+    // 删链接 + 建链接不是一步（junction 不能 rename 盖过另一个），两个进程交错时
+    // 会撞上对方删到一半 / 建到一半的链接（实测 6 路并发 240 次里 199 次报错）。
+    // 这里用别的进程持锁，确认 link 在锁放开之前什么都不碰、放开之后正常完成。
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final String? sdk = Platform.environment['FLUTTER_ROOT'];
+    expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
+    final String dart =
+        '$sdk/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? '.exe' : ''}';
+    Directory('$a/$kLinkDir').createSync(recursive: true);
+    final RandomAccessFile held = File(
+      '$a/$kLinkDir.lock',
+    ).openSync(mode: FileMode.append)..lockSync(FileLock.exclusive);
+    final Process p = await Process.start(
+      dart,
+      <String>['tool/patched_pub.dart', 'link', '--repo=$a'],
+      environment: <String, String>{
+        'PUB_CACHE': cacheDir(),
+        'FUSHI_PATCHED_PUB_STORE': '${tmp.path}/store',
+        'PUB_HOSTED_URL': hosted,
+      },
+    );
+    final StringBuffer out = StringBuffer();
+    final Future<void> drained = Future.wait(<Future<void>>[
+      p.stdout.transform(utf8.decoder).forEach(out.write),
+      p.stderr.transform(utf8.decoder).forEach(out.write),
+    ]);
+    int? early;
+    unawaited(p.exitCode.then((int c) => early = c));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(early, isNull, reason: '锁被别的进程拿着时 link 必须等：$out');
+    expect(
+      FileSystemEntity.typeSync('$a/$kLinkDir/foo', followLinks: false),
+      FileSystemEntityType.notFound,
+    );
+    held.closeSync();
+    expect(await p.exitCode, 0, reason: '$out');
+    await drained;
+    expect(checkLinks(env(a, <String>[])), isEmpty);
+    expect(
+      File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 42;\n',
+    );
   });
 
   test('store 不许放进 pub cache 里', () {
