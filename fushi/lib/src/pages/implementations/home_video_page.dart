@@ -13028,9 +13028,24 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     String? bookUid,
     RemoteVideoInfo? remoteArt,
   }) {
-    final FushiSeriesMeta scraped = collectionId == null && bookUid == null
-        ? const FushiSeriesMeta()
-        : _scrapedVideoBlockMeta(collectionId: collectionId, bookUid: bookUid);
+    FushiSeriesMeta scraped = const FushiSeriesMeta();
+    if (collectionId != null || bookUid != null) {
+      final ({String key, VideoSeriesMetaInput input, int? collectionId})
+      source = _seriesPlanSource(collectionId: collectionId, bookUid: bookUid);
+      final int? cid = source.collectionId;
+      final VideoSeriesMetaPlan plan = _isEmptySeriesInput(source.input)
+          ? VideoSeriesMetaPlan.empty
+          : _seriesPlans.lookup(source.key, source.input, allowStale: true) ??
+                VideoSeriesMetaPlan.empty;
+      scraped = resolveVideoSeriesMeta(
+        plan,
+        localImage: _localFileCover,
+        ownPoster: cid == null
+            ? null
+            : _collectionOwnCover(_collectionsById[cid]),
+        fallbackYear: bookUid == null ? null : _airYearByUid[bookUid],
+      );
+    }
     if (remoteArt == null) return scraped;
     return scraped.withMissingArt(
       backdrop: _remoteWorkArt(remoteArt, MediaServerImageKind.backdrop),
@@ -13066,24 +13081,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       }
     }
     return null;
-  }
-
-  FushiSeriesMeta _scrapedVideoBlockMeta({int? collectionId, String? bookUid}) {
-    final ({String key, VideoSeriesMetaInput input, int? collectionId}) source =
-        _seriesPlanSource(collectionId: collectionId, bookUid: bookUid);
-    final int? cid = source.collectionId;
-    final VideoSeriesMetaPlan plan = _isEmptySeriesInput(source.input)
-        ? VideoSeriesMetaPlan.empty
-        : _seriesPlans.lookup(source.key, source.input, allowStale: true) ??
-              VideoSeriesMetaPlan.empty;
-    return resolveVideoSeriesMeta(
-      plan,
-      localImage: _localFileCover,
-      ownPoster: cid == null
-          ? null
-          : _collectionOwnCover(_collectionsById[cid]),
-      fallbackYear: bookUid == null ? null : _airYearByUid[bookUid],
-    );
   }
 
   /// [_videoBlockMeta] 的取数口径：合集取合集自己的作品 / 图组 / 刮削资料；散片取
