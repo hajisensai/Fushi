@@ -360,6 +360,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         _checkpoint();
         await _syncOneBookProgressLive(
           report,
+          backend: backend,
           sync: sync,
           book: localBooks[i],
           index: i,
@@ -378,8 +379,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
 
   /// [_syncBookProgressLive] 里的一本书。会话换了 host 时
   /// [InterconnectHostChangedException] 原样抛出，由阶段统一结束。
+  ///
+  /// host 没有的书（progress-only，设计稿 2026-11-28 §6.3）：推送对 [progressOnlyEligibleBook]
+  /// 的书带 `createProgressOnly`。host 回「记录已满」→ [SyncRunReport.noteProgressOnlyLimitReached]；
+  /// 回「没有这本书」（新式回执 [LivePushStatus.hostMissing]，或兼容层下 host 原本没有进度、
+  /// 推了也没落下）→ 按能力位判一次对端是否过旧（[_notePeerGapLive]，支持就不记）。
   Future<void> _syncOneBookProgressLive(
     SyncRunReport report, {
+    required InterconnectSyncBackend backend,
     required InterconnectBookProgressSync sync,
     required EpubBookRow book,
     required int index,
@@ -396,6 +403,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       itemKind: SyncItemKind.book,
     );
     final String lockKey = syncBookResource(book.bookKey);
+    LivePushStatus? push;
+    int remoteUpdatedAtMs = 0;
     try {
       // 判定 + 落地在这本书的锁里做，与退出书的单本同步互斥（见上）。
       await syncResourceLocks.withResources(<String>{lockKey}, () async {
@@ -417,6 +426,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           remote: remote,
           snapshot: touched ? null : snapshot,
         );
+        push = step.push;
+        remoteUpdatedAtMs = step.remoteUpdatedAtMs;
         if (step.localChanged) report.localBookProgressPulled++;
         // 摘要计数（BUG-4302）只数位置真的挪动了的：落地了 host 的进度 / host 确认
         // 采纳了本机的进度（BUG-4431）。只对齐时间戳（synced）不算变化。
@@ -442,16 +453,35 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       rethrow;
     } catch (e) {
       _noteDimensionError(report, 'live book progress "${book.title}"', e);
+      return;
+    }
+    if (push == LivePushStatus.hostLimitReached) {
+      report.noteProgressOnlyLimitReached();
+    } else if (progressOnlyEligibleBook(book) &&
+        (push == LivePushStatus.hostMissing ||
+            (push == LivePushStatus.rejected && remoteUpdatedAtMs <= 0))) {
+      await _notePeerGapLive(
+        report,
+        backend,
+        SyncPeerGapDimension.progressOnly,
+      );
     }
   }
 
-  /// 章节式互联漫画的每章阅读进度 live sweep（拍板 design-ic-manga-chapter-progress，反馈
-  /// 2bNEiehLgw）：书进度阶段把这类书排除在外（书级位置不带章身份，BUG-5352），它们的进度在
-  /// `manga_chapter_states`，这里逐本按章 LWW（[InterconnectMangaChapterSync.syncOne]）。
+  /// 章节式漫画的每章阅读进度 live sweep（拍板 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）：
+  /// 书进度阶段不带章身份（BUG-5352），这类书的进度在 `manga_chapter_states`，这里逐本按章 LWW。两类书：
+  /// - 章节式互联漫画（[InterconnectMangaChapterSync.syncOne]）：host 本来就有这本书；
+  /// - 在线源章节式漫画（[progressOnlyEligibleMangaChapters]，Mihon / 网页，
+  ///   [InterconnectMangaChapterSync.syncProgressOnly]）：host 书库有同键作品就对它，没有就对 host 替
+  ///   配对设备记着的 progress-only 记录（设计稿 2026-11-28 §7.6）。
   ///
-  /// 本机没有章节式互联漫画时不发任何请求。有的话先看本轮 host 的能力表（整轮至多一次请求，与其它
-  /// 维度共用）：老 host 不报 [kMangaChapterProgressCapability] → 静默跳过（拍板：老 host 不提示）；
-  /// 不逐本打一串 404。能力表读不到（网络 / 鉴权）记一条错误、本阶段结束。
+  /// 两类都没有时不发任何请求。有的话先看本轮 host 的能力表（整轮至多一次请求，与其它维度共用）：
+  /// - 老 host 不报 [kMangaChapterProgressCapability] → 互联漫画静默跳过（拍板：老 host 不提示）；
+  /// - 不报 [kLiveLibraryProgressOnlyMangaChaptersCapability] → 在线源漫画不发请求（老 host 可能把 PUT
+  ///   当 WebDAV 写文件）；本机这类书确有章进度时记一条「对端缺能力」（一轮一条，与书 / 有声书 /
+  ///   视频的 progress-only 同一口径）。
+  /// 能力表读不到（网络 / 鉴权）记一条错误、本阶段结束。host 记录已满的拒建记进
+  /// [SyncRunReport.noteProgressOnlyLimitReached]。
   ///
   /// 每本在自己的书锁里做，与退出书的单本同步互斥；逐本错误进 [report.errors] 不中断整体，会话中途
   /// 换了 host 本阶段就此结束。
@@ -459,11 +489,16 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    final List<EpubBookRow> books = <EpubBookRow>[
-      for (final EpubBookRow book in await _db.getAllEpubBooks())
-        if (InterconnectMangaChapterSync.syncsChapterProgress(book)) book,
-    ];
-    if (books.isEmpty) return;
+    final List<EpubBookRow> interconnect = <EpubBookRow>[];
+    final List<EpubBookRow> online = <EpubBookRow>[];
+    for (final EpubBookRow book in await _db.getAllEpubBooks()) {
+      if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
+        interconnect.add(book);
+      } else if (progressOnlyEligibleMangaChapters(book)) {
+        online.add(book);
+      }
+    }
+    if (interconnect.isEmpty && online.isEmpty) return;
     final Object? capabilities;
     try {
       capabilities = await _roundHostCapabilities(report, backend);
@@ -475,10 +510,31 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       );
       return;
     }
-    if (capabilities is! Map ||
-        capabilities[kMangaChapterProgressCapability] == null) {
-      return;
+    final bool hostHasChapterRoute =
+        capabilities is Map &&
+        capabilities[kMangaChapterProgressCapability] != null;
+    final LiveLibraryCapabilityState progressOnlyState =
+        liveLibraryCapabilityState(
+          capabilities,
+          kLiveLibraryProgressOnlyMangaChaptersCapability,
+        );
+    final bool hostKeepsRecords =
+        progressOnlyState == LiveLibraryCapabilityState.supported;
+    if (online.isNotEmpty && !hostKeepsRecords) {
+      final Set<String> withStates = await _db.getMangaChapterStateBookUids();
+      if (online.any((EpubBookRow b) => withStates.contains(b.uid))) {
+        _notePeerGapFromState(
+          report,
+          SyncPeerGapDimension.progressOnlyMangaChapters,
+          progressOnlyState,
+        );
+      }
     }
+    final List<EpubBookRow> books = <EpubBookRow>[
+      if (hostHasChapterRoute) ...interconnect,
+      if (hostKeepsRecords) ...online,
+    ];
+    if (books.isEmpty) return;
     final InterconnectMangaChapterSync sync = InterconnectMangaChapterSync(
       db: _db,
       backend: backend,
@@ -498,7 +554,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           await syncResourceLocks.withResources(
             <String>{syncBookResource(book.bookKey)},
             () async {
-              final MangaChapterSyncStep step = await sync.syncOne(book);
+              final MangaChapterSyncStep step =
+                  InterconnectMangaChapterSync.syncsChapterProgress(book)
+                  ? await sync.syncOne(book)
+                  : await sync.syncProgressOnly(
+                      book,
+                      hostKeepsRecords: () async => true,
+                    );
+              if (step.limitReached) report.noteProgressOnlyLimitReached();
               if (step.pulled > 0) {
                 // 书架的在线漫画进度按章 `readAt` 算，落了章就要刷新。
                 report.localBookProgressPulled++;
@@ -524,6 +587,58 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         e,
       );
     }
+  }
+
+  /// 断点 sweep 里 host 没有的本地条目（progress-only 候选，设计稿 2026-11-28 §6.2 / §6.3）。
+  ///
+  /// [candidates] = 调用方按 `progressOnlyEligible*` 筛出、host 清单里没有的本地键（本机没
+  /// 进度的也在内：另一台设备可能已经让 host 记下了，要能拉回来）。[localProgress] = 其中本机
+  /// 有进度的那些。
+  ///
+  /// 空集不发请求。host 宣告 `liveLibrary.progressOnly` → 一次批量读出它替配对设备记着的
+  /// [kind] 记录（没有记录的候选按 0@0，两端都空的在模板里判定为已收敛）；不支持 → 只在本机
+  /// 确有进度要同步时走「对端缺能力」（一轮一条），返回 null，候选不进本轮。能力表 / 批量读
+  /// 失败如实记进 [report.errors]（本维度一条），返回 null。
+  Future<Map<String, PlaybackPosition>?> _progressOnlyPositionsForSweep(
+    SyncRunReport report,
+    InterconnectSyncBackend backend, {
+    required ProgressOnlyPositionKind kind,
+    required Set<String> candidates,
+    required Set<String> localProgress,
+    required String errorLabel,
+  }) async {
+    if (candidates.isEmpty) return null;
+    final LiveLibraryCapabilityState state;
+    try {
+      state = liveLibraryCapabilityState(
+        await _roundHostCapabilities(report, backend),
+        kLiveLibraryProgressOnlyCapability,
+      );
+    } catch (e) {
+      _noteDimensionError(
+        report,
+        '$errorLabel: peer capabilities unreadable',
+        e,
+      );
+      return null;
+    }
+    if (state != LiveLibraryCapabilityState.supported) {
+      if (localProgress.isNotEmpty) {
+        _notePeerGapFromState(report, SyncPeerGapDimension.progressOnly, state);
+      }
+      return null;
+    }
+    final Map<String, PlaybackPosition> records;
+    try {
+      records = await backend.getProgressOnlyPositions(kind);
+    } catch (e) {
+      _noteDimensionError(report, '$errorLabel: progress-only records', e);
+      return null;
+    }
+    return <String, PlaybackPosition>{
+      for (final String key in candidates)
+        key: records[key] ?? (positionMs: 0, updatedAtMs: 0),
+    };
   }
 
   /// 互联播放断点 live 双向 sweep 的共享模板（视频 / 有声书）。
@@ -651,6 +766,8 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           report.notePlaybackPositionMoved(sync.kind, received: true);
         } else if (step.push == LivePushStatus.confirmed) {
           report.notePlaybackPositionMoved(sync.kind, received: false);
+        } else if (step.push == LivePushStatus.hostLimitReached) {
+          report.noteProgressOnlyLimitReached();
         }
         if (step.action == BookProgressSyncAction.conflict) {
           report.conflicts.add(
@@ -671,3 +788,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     }
   }
 }
+
+/// 本机这条断点有没有东西可同步（progress-only 候选只收本机播放过的条目）。
+bool _hasPlaybackProgress(PlaybackPosition p) =>
+    p.positionMs > 0 || p.updatedAtMs > 0;

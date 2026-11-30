@@ -4546,3 +4546,130 @@ class MediaLinks extends Table {
     toKey,
   };
 }
+
+// ── progress_only_books / progress_only_positions ─────────────────────
+/// v183：互联 host 上「只存进度」的书进度记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md`）。
+///
+/// 同一本本地书（典型：`.mokuro` 漫画卷）留在多台 client 上、host 不存文件时，host 替
+/// client 们记住这本书的阅读位置。只有新 client 对**合格**的本地书显式要求
+/// （`createProgressOnly`）才建行；书真进了 host 书库，就在入库的同一事务里搬进
+/// `reader_positions` 并删掉本行（[FushiDatabase.adoptProgressOnlyBooks]），所以任何已提交
+/// 的状态下同一个键不会既是书库的书又是本表的行。
+///
+/// 为什么不直接写 `reader_positions`：那张表被备份、书架、sweep 快照、删书级联、统计整表
+/// 读，合成的 bookUid 会漏进所有这些地方，而且正是 host 写入闸门要挡的「孤儿行」。
+///
+/// 设备本地（backup device-local 清单）：client 会重建，带到别的设备反而会给那台设备
+/// 可能用别的键存的书种下进度。
+@DataClassName('ProgressOnlyBookRow')
+class ProgressOnlyBooks extends Table {
+  /// wire 书键（client 的 `epub_books.bookKey`）。
+  TextColumn get bookKey => text()();
+
+  /// 与 `reader_positions.sectionIndex` 同义。
+  IntColumn get sectionIndex => integer()();
+
+  /// 与 `reader_positions.normCharOffset` 同义。
+  IntColumn get normCharOffset => integer()();
+
+  /// 与 `reader_positions.charOffset` 同义；-1 = 无精确偏移。
+  IntColumn get charOffset => integer().withDefault(const Constant(-1))();
+
+  /// host 的 LWW / CAS 时间戳，口径同 `reader_positions.updatedAt`。
+  IntColumn get updatedAt => integer()();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey};
+}
+
+/// v183：互联 host 上「只存进度」的播放位置记录（有声书 / 视频，设计稿同
+/// [ProgressOnlyBooks]）。
+///
+/// 两种条目的位置形状与规则完全相同（毫秒位置 + 时间戳，同一个
+/// `resolveLivePositionWrite`），所以共一张表、按 [kind] 分：`audiobook` 的 [itemKey] 是
+/// `audiobooks.bookKey`，`video` 的 [itemKey] 是 `video_books.bookUid`（只记整条 / 第 0 集）。
+/// 条目真进了 host 库就在入库的同一事务里搬进对应的位置偏好（`audiobook_pos_*` /
+/// `video_remote_position_*`）并删掉本行。设备本地，理由同 [ProgressOnlyBooks]。
+@DataClassName('ProgressOnlyPositionRow')
+class ProgressOnlyPositions extends Table {
+  /// 条目种类（`ProgressOnlyPositionKind.wireValue`：`audiobook` / `video`）。
+  TextColumn get kind => text()();
+
+  /// 条目 wire 身份（见类注释）。
+  TextColumn get itemKey => text()();
+
+  /// 播放位置（毫秒）。
+  IntColumn get positionMs => integer()();
+
+  /// host 的 LWW / CAS 时间戳，口径同位置偏好的 `_at_` 键。
+  IntColumn get updatedAt => integer()();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{kind, itemKey};
+}
+
+// ── progress_only_manga_series / progress_only_manga_chapters ─────────
+/// v184：互联 host 上「只存进度」的在线漫画作品记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §7）。
+///
+/// 同一部在线源（Mihon / 网页）作品留在几台 client 的书架上、host 书库里没有
+/// 时，host 替 client 们记住每章阅读状态。每章一行在 [ProgressOnlyMangaChapters]；本表是作品
+/// 那一份：显示名、建立时刻，也是记录上限按「条」计数的单位（一部作品算一条）。
+///
+/// 两表同生同灭：只在新 client 显式要求（`createProgressOnly`）且带着章状态时一起建，管理页
+/// 删除与收养时一起删，所以有作品行就有章行。host 书库收下同键的作品（入库单点
+/// `insertEpubBook`），就在同一事务里把章行搬进 `manga_chapter_states` 并删掉两表的这个键
+/// （[FushiDatabase.adoptProgressOnlyMangaChapters]）。设备本地，理由同 [ProgressOnlyBooks]。
+@DataClassName('ProgressOnlyMangaSeriesRow')
+class ProgressOnlyMangaSeries extends Table {
+  /// wire 书键（client 书架行的 `epub_books.bookKey`，`onlineMangaBookKeyFor` 派生）。
+  TextColumn get bookKey => text()();
+
+  /// client 上报的作品名：只给管理页显示（书键是哈希，人看不懂），不参与任何判定。
+  TextColumn get title => text().withDefault(const Constant(''))();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey};
+}
+
+/// v184：[ProgressOnlyMangaSeries] 那部作品的每章阅读状态。
+///
+/// 列与 `manga_chapter_states` 一一对应（同一套按章 LWW、同一个落地函数），只是书身份换成
+/// wire 书键：host 书库里没有这本书，也就没有 uid。章行从不单删（同 `manga_chapter_states`），
+/// 只随作品记录整体删除或收养。
+@DataClassName('ProgressOnlyMangaChapterRow')
+class ProgressOnlyMangaChapters extends Table {
+  /// wire 书键，= [ProgressOnlyMangaSeries.bookKey]。
+  TextColumn get bookKey => text()();
+
+  /// 源内章节身份，与 `manga_chapter_states.chapterKey` 同义。
+  TextColumn get chapterKey => text()();
+
+  /// 该章读到的 0-based 页码。
+  IntColumn get lastPage => integer().withDefault(const Constant(0))();
+
+  /// webtoon 页内千分比；-1 = 无精确偏移。
+  IntColumn get lastFraction => integer().withDefault(const Constant(-1))();
+
+  /// 该章总页数；未知为 NULL。
+  IntColumn get pageCount => integer().nullable()();
+
+  /// 读完时刻（毫秒）；NULL = 未读完。
+  IntColumn get readAt => integer().nullable()();
+
+  /// 最后一次改动的时刻：按章 LWW 的依据，口径同 `manga_chapter_states.updatedAt`。
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey, chapterKey};
+}

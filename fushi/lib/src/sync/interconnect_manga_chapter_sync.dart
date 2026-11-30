@@ -1,14 +1,23 @@
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 
-/// 一本章节式互联漫画一次按章同步的结果（[InterconnectMangaChapterSync.syncOne]）。
+/// 一本章节式漫画一次按章同步的结果（[InterconnectMangaChapterSync.syncOne] /
+/// [InterconnectMangaChapterSync.syncProgressOnly]）。
 ///
-/// [supported] 为 false = host 没有这条路由（老 host）或 host 上没有这本漫画（404），本次什么都没做。
-/// [pulled] = 落到本端的章数（host 较新）；[pushed] = 推给 host 且 host 合并后停在本端那份上的章数。
-typedef MangaChapterSyncStep = ({bool supported, int pulled, int pushed});
+/// [supported] 为 false = host 没有这条路由（老 host）或 host 上没有这本漫画（404，progress-only 则是
+/// 「host 既没有作品也没有记录，且没建」），本次什么都没做。[pulled] = 落到本端的章数（host 较新）；
+/// [pushed] = 推给 host 且 host 合并后停在本端那份上的章数。[limitReached] = 请 host 建 progress-only
+/// 记录被拒：host 的记录数已到上限。
+typedef MangaChapterSyncStep = ({
+  bool supported,
+  int pulled,
+  int pushed,
+  bool limitReached,
+});
 
 /// 互联同步分章漫画的每章阅读进度（拍板台 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）。
 ///
@@ -80,10 +89,76 @@ class InterconnectMangaChapterSync {
     final InterconnectHostPin pin = await bind();
     final Map<String, RemoteMangaChapterState>? remote = await _backend
         .getLiveMangaChapterProgress(hostKey, pin: pin);
-    if (remote == null) return (supported: false, pulled: 0, pushed: 0);
+    if (remote == null) return _skipped;
+    return _syncAgainst(
+      book,
+      hostKey: hostKey,
+      pin: pin,
+      remote: remote,
+      local: await readMangaChapterStates(_db, book.uid),
+      createProgressOnly: false,
+      nowMs: nowMs,
+    );
+  }
+
+  /// 对一本在线源章节式漫画（[progressOnlyEligibleMangaChapters]）跑一次按章 LWW 同步：host 书库里
+  /// 有同键作品就对它，没有就对 host 替配对设备记着的 progress-only 记录（设计稿 2026-11-28 §7.6）。
+  ///
+  /// `GET` 404 = host 既没有作品也没有记录：本机没有章状态就到此为止；有就问 [hostKeepsRecords]
+  /// （host 是否报了 [kLiveLibraryProgressOnlyMangaChaptersCapability]——它是 host 有这条路由的唯一
+  /// 证明，老 host 会把 PUT 当 WebDAV 写文件），是才把 host 那边当空、把本机的章推上去并请它建记录。
+  /// [book] 不合格时抛 [ArgumentError]。
+  Future<MangaChapterSyncStep> syncProgressOnly(
+    EpubBookRow book, {
+    required Future<bool> Function() hostKeepsRecords,
+    int? nowMs,
+  }) async {
+    if (!progressOnlyEligibleMangaChapters(book)) {
+      throw ArgumentError.value(
+        book.bookKey,
+        'book',
+        'is not an online-source manga eligible for progress-only chapters',
+      );
+    }
+    final InterconnectHostPin pin = await bind();
+    final Map<String, RemoteMangaChapterState> local =
+        await readMangaChapterStates(_db, book.uid);
+    Map<String, RemoteMangaChapterState>? remote = await _backend
+        .getLiveMangaChapterProgress(book.bookKey, pin: pin);
+    if (remote == null) {
+      if (local.isEmpty || !await hostKeepsRecords()) return _skipped;
+      remote = const <String, RemoteMangaChapterState>{};
+    }
+    return _syncAgainst(
+      book,
+      hostKey: book.bookKey,
+      pin: pin,
+      remote: remote,
+      local: local,
+      createProgressOnly: true,
+      nowMs: nowMs,
+    );
+  }
+
+  static const MangaChapterSyncStep _skipped = (
+    supported: false,
+    pulled: 0,
+    pushed: 0,
+    limitReached: false,
+  );
+
+  Future<MangaChapterSyncStep> _syncAgainst(
+    EpubBookRow book, {
+    required String hostKey,
+    required InterconnectHostPin pin,
+    required Map<String, RemoteMangaChapterState> remote,
+    required Map<String, RemoteMangaChapterState> local,
+    required bool createProgressOnly,
+    int? nowMs,
+  }) async {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final MangaChapterSyncPlan plan = planMangaChapterStateSync(
-      local: await readMangaChapterStates(_db, book.uid),
+      local: local,
       remote: remote,
       nowMs: now,
     );
@@ -95,12 +170,27 @@ class InterconnectMangaChapterSync {
     )).length;
     int pushed = 0;
     if (plan.push.isNotEmpty) {
-      final Map<String, RemoteMangaChapterState>? merged = await _backend
-          .putLiveMangaChapterProgress(hostKey, plan.push, pin: pin);
-      if (merged == null) {
-        // GET 之后这本书在 host 上被删了：本端已落的照留，推送作罢。
-        return (supported: false, pulled: pulled, pushed: 0);
+      final MangaChapterProgressPut? put = await _backend
+          .putLiveMangaChapterProgress(
+            hostKey,
+            plan.push,
+            pin: pin,
+            createProgressOnly: createProgressOnly,
+            title: createProgressOnly ? book.title : '',
+          );
+      if (put == null) {
+        // GET 之后这本书在 host 上被删了（或记录被管理页删掉、又没请求建）：本端已落的照留，推送作罢。
+        return (
+          supported: false,
+          pulled: pulled,
+          pushed: 0,
+          limitReached: false,
+        );
       }
+      if (put.progressOnlyLimitReached) {
+        return (supported: true, pulled: pulled, pushed: 0, limitReached: true);
+      }
+      final Map<String, RemoteMangaChapterState> merged = put.states;
       for (final MapEntry<String, RemoteMangaChapterState> e
           in plan.push.entries) {
         final RemoteMangaChapterState? landed = merged[e.key];
@@ -115,7 +205,12 @@ class InterconnectMangaChapterSync {
         nowMs: now,
       )).length;
     }
-    return (supported: true, pulled: pulled, pushed: pushed);
+    return (
+      supported: true,
+      pulled: pulled,
+      pushed: pushed,
+      limitReached: false,
+    );
   }
 
   /// 两份章状态除时间戳外相同（host 落地时会把超限的未来戳截短，戳不一定逐字相同）。

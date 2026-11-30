@@ -72,6 +72,8 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       manga: _probe<MangaLibraryHost>(library),
       mangaChapterProgress: _probe<MangaChapterProgressHost>(library),
       livePositionWrite: _probe<LivePositionWriteHost>(library),
+      progressOnly: _probe<ProgressOnlyHost>(library),
+      progressOnlyMangaChapters: _probe<ProgressOnlyMangaChapterHost>(library),
       pdfBooks: _probe<PdfBookImportHost>(library),
       tombstones: _probe<DeletionTombstoneHost>(library),
       peerPushDeletionGate: _probe<PeerPushDeletionGate>(library),
@@ -476,6 +478,8 @@ LibraryHostModules replaceLibraryModules(
   manga: base.manga,
   mangaChapterProgress: base.mangaChapterProgress,
   livePositionWrite: livePositionWrite ?? base.livePositionWrite,
+  progressOnly: base.progressOnly,
+  progressOnlyMangaChapters: base.progressOnlyMangaChapters,
   pdfBooks: base.pdfBooks,
   tombstones: base.tombstones,
   peerPushDeletionGate: base.peerPushDeletionGate,
@@ -717,12 +721,14 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putVideoPositionChecked(
     id,
     positionMs,
     updatedAtMs,
     episodeIndex: episodeIndex,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -731,11 +737,13 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putAudiobookPositionChecked(
     identity,
     positionMs,
     updatedAtMs,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -743,5 +751,11 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
-  }) => inner.putBookProgressChecked(bookKey, progress, expected: expected);
+    bool createProgressOnly = false,
+  }) => inner.putBookProgressChecked(
+    bookKey,
+    progress,
+    expected: expected,
+    createProgressOnly: createProgressOnly,
+  );
 }

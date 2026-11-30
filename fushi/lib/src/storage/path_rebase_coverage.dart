@@ -956,6 +956,53 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     '服务器音轨表（ino / 偏移 / 时长 / 文件名），文件名只是显示用，不是本机路径。',
   ),
 
+  // ── progress_only_books / progress_only_positions（schema v183，device-local）──
+  // 互联 host 替 client 记的进度：书键 / 条目身份 / 种类名，没有任何本机路径列。
+  PathRebaseColumn(
+    'ProgressOnlyBooks',
+    'bookKey',
+    PathRebaseKind.notAPath,
+    'client 上报的 wire 书键（sanitize 过的书名），不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyPositions',
+    'kind',
+    PathRebaseKind.notAPath,
+    '条目种类名（audiobook / video），不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyPositions',
+    'itemKey',
+    PathRebaseKind.notAPath,
+    '有声书 bookKey / 视频 bookUid（由文件名派生的身份，不含目录），不是路径。',
+  ),
+  // progress_only_manga_series / progress_only_manga_chapters（schema v184，device-local）：
+  // 在线漫画章状态记录，书键是身份哈希，章键是源内章节身份。
+  PathRebaseColumn(
+    'ProgressOnlyMangaSeries',
+    'bookKey',
+    PathRebaseKind.notAPath,
+    'client 书架行的 wire 书键（运行时 + 身份三元组的 sha256 前缀），不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaSeries',
+    'title',
+    PathRebaseKind.notAPath,
+    'client 上报的作品显示名，不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaChapters',
+    'bookKey',
+    PathRebaseKind.notAPath,
+    '同 ProgressOnlyMangaSeries.bookKey，不是路径。',
+  ),
+  PathRebaseColumn(
+    'ProgressOnlyMangaChapters',
+    'chapterKey',
+    PathRebaseKind.notAPath,
+    '源内章节身份（Mihon 章 url 的相对路径 / 网页章节 URL），是远端标识不是本机路径。',
+  ),
+
   // ── video_download_*（schema v78，device-local 持久流水线）────────
   PathRebaseColumn(
     'VideoDownloadJobs',

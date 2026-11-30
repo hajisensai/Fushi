@@ -32,7 +32,11 @@ typedef MangaChapterStateWrite = ({
 });
 
 mixin _FushiDbContentMisc
-    on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
+    on
+        _$FushiDatabase,
+        _FushiDbLibrary,
+        _FushiDbTagsSync,
+        _FushiDbProgressOnly {
   // ── dictionary metadata ─────────────────────────────────────────
   Future<List<DictionaryMetaRow>> getAllDictionaryMetadata() =>
       select(dictionaryMetadata).get();
@@ -572,6 +576,11 @@ mixin _FushiDbContentMisc
       // 删除传播：重新导入同 bookKey 的书清除其 sync 删除墓碑（防「删了又加、墓碑还在」
       // 被 compare 误判成待删）。
       await clearSyncDeletionTombstone('book', book.bookKey.value);
+      // 互联 host 替 client 记着的这本书的 progress-only 进度，同事务搬进它的
+      // reader_positions（v183，不变式见 [_FushiDbProgressOnly]）。
+      await adoptProgressOnlyBooks(bookKey: withUid.bookKey.value);
+      // 在线漫画（同键的书架行，v184）：章状态记录搬进它的 manga_chapter_states。
+      await adoptProgressOnlyMangaChapters(bookKey: withUid.bookKey.value);
     });
     return book.bookKey.value;
   }
@@ -1541,6 +1550,18 @@ mixin _FushiDbContentMisc
   //
   // 「章」的读取状态。为什么不并进 reader_positions：那张表 bookUid 是
   // unique()，一本书恒一条，表达不了「这本书的第 37 章读到第 8 页」。
+
+  /// 有章状态的书 uid 集合（一条查询）：互联同步判断「本机的在线漫画有没有可同步的章进度」用，
+  /// 不必逐本读章表。
+  Future<Set<String>> getMangaChapterStateBookUids() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT DISTINCT book_uid FROM manga_chapter_states',
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        mangaChapterStates,
+      },
+    ).get();
+    return <String>{for (final QueryRow r in rows) r.read<String>('book_uid')};
+  }
 
   /// 一本书的全部章状态，按 `chapterKey` 索引。
   ///

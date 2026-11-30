@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -26,11 +27,15 @@ const String kInterconnectBookProgressPendingDimension =
 /// [action] 为 null = 两端已收敛、本轮什么都没做（sweep 快照判定跳过）。
 /// [localChanged] = 本端 `reader_positions` 被改写（调用方据此刷新书架）。
 /// [pushed] = 本端进度推给了 host 且 host 确认采纳（BUG-4431；只计确认的推送）。
+/// [push] = 本轮 [BookProgressSyncAction.pushLocal] 推送的结局（没推 = null）：调用方据此
+/// 认出「host 没有这本书」（[LivePushStatus.hostMissing]）与「host 的 progress-only 记录
+/// 已满」（[LivePushStatus.hostLimitReached]）。
 /// 冲突时 [localUpdatedAtMs] / [remoteUpdatedAtMs] 是判定所依据的两端时间戳。
 typedef BookProgressSyncStep = ({
   BookProgressSyncAction? action,
   bool localChanged,
   bool pushed,
+  LivePushStatus? push,
   int localUpdatedAtMs,
   int remoteUpdatedAtMs,
 });
@@ -330,6 +335,7 @@ class InterconnectBookProgressSync {
         action: null,
         localChanged: false,
         pushed: false,
+        push: null,
         localUpdatedAtMs: remote.updatedAtMs,
         remoteUpdatedAtMs: remote.updatedAtMs,
       );
@@ -341,7 +347,7 @@ class InterconnectBookProgressSync {
       remote: remote,
     );
     bool localChanged = false;
-    bool pushed = false;
+    LivePushStatus? push;
     // 前置条件 = 本次判定读到的 host 进度（BUG-4432）。
     final List<BookProgressBaseline> expected = <BookProgressBaseline>[
       BookProgressBaseline.of(remote),
@@ -359,14 +365,12 @@ class InterconnectBookProgressSync {
           expected: expected,
         );
       case BookProgressSyncAction.pushLocal:
-        pushed =
-            (await pushLocal(
-              book,
-              local: local,
-              remote: remote,
-              expected: expected,
-            )).status ==
-            LivePushStatus.confirmed;
+        push = (await pushLocal(
+          book,
+          local: local,
+          remote: remote,
+          expected: expected,
+        )).status;
       case BookProgressSyncAction.applyRemote:
         // BUG-3537：判定后本地被改写则不落地（比较后写入），不计「已拉取」。
         localChanged = await applyRemote(book, remote, local: local);
@@ -376,7 +380,8 @@ class InterconnectBookProgressSync {
     return (
       action: action,
       localChanged: localChanged,
-      pushed: pushed,
+      pushed: push == LivePushStatus.confirmed,
+      push: push,
       localUpdatedAtMs: local.updatedAtMs,
       remoteUpdatedAtMs: remote.updatedAtMs,
     );
@@ -444,6 +449,9 @@ class InterconnectBookProgressSync {
   ///
   /// [expected] 是前置条件：写者「判定时看到的 host 进度」。省略 = `[remote]`；对比
   /// 弹窗传加载时展示给用户的 host 进度（BUG-4432）。调用方须持有这本书的书锁。
+  ///
+  /// host 库里没有这本书时，[progressOnlyEligibleBook] 的书请 host 建 progress-only 记录
+  /// （`createProgressOnly`）；记录的回执与真书同形，基线 / 待确认 / 前置条件照旧。
   Future<({LivePushStatus status, RemoteBookProgress agreed})> pushLocal(
     EpubBookRow book, {
     required RemoteBookProgress local,
@@ -483,6 +491,7 @@ class InterconnectBookProgressSync {
       agreed,
       expected:
           expected ?? <BookProgressBaseline>[BookProgressBaseline.of(remote)],
+      createProgressOnly: progressOnlyEligibleBook(book),
       pin: _pin,
     );
     if (pushed.status != LivePushStatus.confirmed) {
@@ -576,6 +585,7 @@ class InterconnectBookProgressSync {
         winner,
         expected:
             expected ?? <BookProgressBaseline>[BookProgressBaseline.of(remote)],
+        createProgressOnly: progressOnlyEligibleBook(book),
         pin: _pin,
       );
       if (pushed.status == LivePushStatus.superseded) {
