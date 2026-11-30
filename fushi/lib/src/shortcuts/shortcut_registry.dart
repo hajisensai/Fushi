@@ -580,8 +580,10 @@ class FushiShortcutRegistry extends ChangeNotifier {
       final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
       // 带平台上下文走内部加载，使老快照的「新增默认键」迁移生效（BUG-318）。
       _loadFromJson(decoded, platform: platform);
-    } catch (_) {
-      // Corrupted JSON — keep defaults.
+    } on FormatException {
+      // 损坏的 JSON（解不开）：保留默认。
+    } on TypeError {
+      // 形状不对（顶层不是对象、条目类型不符）：保留默认。
     }
   }
 
