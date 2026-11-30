@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-1215: GET /api/media/dictionary serves dictionary media (gaiji /
 /// pitch-accent SVG, etc.) bytes so the browser extension's rewritten <img src>
@@ -17,6 +18,8 @@ void main() {
   late FushiSyncServer server;
   late String base;
   final List<(String, String)> providerCalls = <(String, String)>[];
+  // 已配对设备凭据表：server 构造时接的闭包每次现读这张表。
+  final Map<String, String> peers = <String, String>{};
 
   Uint8List? provider(String dict, String path) {
     providerCalls.add((dict, path));
@@ -26,12 +29,14 @@ void main() {
 
   setUp(() async {
     providerCalls.clear();
-    server = FushiSyncServer(
+    peers.clear();
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_media_srv').path,
       port: 0,
       token: token,
       allowLan: false,
       dictionaryMediaProvider: provider,
+      pairedPeerCredentialsProvider: () async => Map<String, String>.of(peers),
     );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
@@ -170,14 +175,8 @@ void main() {
   // `fmk1.`，吊销签发凭据即失效；peer token 原值不进 query（仍须 Basic）。
   group('scoped dictionary media key (fmk1)', () {
     const String peerToken = 'peer-token-media';
-    final Map<String, String> peers = <String, String>{};
-
     setUp(() {
-      peers
-        ..clear()
-        ..['device-a'] = peerToken;
-      server.pairedPeerCredentialsProvider = () async =>
-          Map<String, String>.of(peers);
+      peers['device-a'] = peerToken;
       server.invalidatePeerTokenCache();
     });
 
@@ -257,7 +256,7 @@ void main() {
   });
 
   test('media endpoint returns 404 when no provider injected', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_media_bare').path,
       port: 0,
       token: token,

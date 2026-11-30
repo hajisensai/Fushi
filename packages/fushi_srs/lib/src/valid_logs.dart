@@ -216,10 +216,7 @@ SrsMemoryInput srsCollectMemoryInput(
   required SrsDayContext day,
   FushiFsrs? library,
 }) {
-  final FushiFsrs lib =
-      library ??
-      FushiFsrs.instance ??
-      (throw SrsHistoryKernelUnavailableError());
+  final FushiFsrs lib = library ?? FushiFsrs.instance;
   final List<SrsReviewLog> eff = history.effective;
   final int n = eff.length;
   final Pointer<Int64> ints = malloc<Int64>(

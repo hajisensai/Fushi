@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
@@ -222,7 +223,10 @@ void _workerMain(_WorkerBoot boot) {
   final SendPort logPort = boot.logPort;
   fushiDebugPrint = (String? message, {int? wrapWidth}) =>
       logPort.send(_DebugPrintRecord(message));
-  engineLog = _ForwardingEngineLogSink(logPort);
+  // 本 isolate 的引擎装配：只把日志转回主 isolate（全局按 isolate 隔离，主 isolate 装的带不过来）。
+  installEngine(
+    EngineHostBindings.forwardingWorker(log: _ForwardingEngineLogSink(logPort)),
+  );
 
   final ReceivePort requests = ReceivePort('embedded-torrent-worker');
   // 未捕获的错误不许直接打死本 isolate：默认 errorsAreFatal 下 isolate 当场

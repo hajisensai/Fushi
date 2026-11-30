@@ -5,7 +5,7 @@
 /// - AnkiConnect 没有 profile 字段，**按 key 选 profile**：`profile_keys` 里的 key → 那份；共用 `api_key`、
 ///   或本机来的不带 key 的请求 → 默认 profile。key 不对 → 交给默认那份的处理器，按 AnkiConnect 语义回错。
 /// - 每份 profile 一个 [SrsAnkiConnectEndpoint]（引擎同一份实现：Origin 白名单、回环限制、包体上限）；写入后
-///   服务端把这份 profile 发出去（[ServerSrs.notifyWrite]）。
+///   那份 profile 自己发出去（[ServerSrsProfile] 订着库的变更流；只存媒体的走 [ServerSrsProfile.storeMedia]）。
 /// - 没有界面：`guiBrowse` / `guiEditNote` 回「不支持」。
 library;
 
@@ -18,7 +18,6 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -134,17 +133,12 @@ class ServerAnkiConnect {
         },
       );
     }
-    final SrsAnkiConnectEndpoint endpoint = _endpointFor(route.uid);
-    final int? before = _srs.storeFor(route.uid)?.revision;
-    final shelf.Response response = await runZoned(
-      () => endpoint.handle(request.change(body: raw)),
+    // 这次请求改了库（addNote / updateNote / 改标签……）时不用在这里通知：那份 profile 订着库的变更流，
+    // 去抖后自己发出去（[ServerSrsProfile]）。
+    return runZoned(
+      () => _endpointFor(route.uid).handle(request.change(body: raw)),
       zoneValues: <Object, Object?>{_matchedKeyZone: route.key},
     );
-    // 这次请求改了库（addNote / updateNote / 改标签……）：去抖后发出去，别的设备收得到。
-    if (_srs.storeFor(route.uid)?.revision != before) {
-      _srs.notifyWrite(route.uid);
-    }
-    return response;
   }
 
   /// body 里的 `key`（没有 / 不是 JSON → null）。
@@ -207,14 +201,12 @@ class ServerAnkiConnect {
             return name.isEmpty ? uid : name;
           },
           onSync: () => unawaited(_srs.syncNow(uid)),
-          mediaSink: (String filename, Uint8List bytes) async {
-            final SrsMediaStore? media = _srs.profile(uid)?.media;
-            if (media == null) {
+          mediaSink: (String filename, Uint8List bytes) {
+            final ServerSrsProfile? prof = _srs.profile(uid);
+            if (prof == null) {
               throw StateError('Fushi review is not available');
             }
-            final String stored = await media.store(filename, bytes);
-            _srs.notifyWrite(uid);
-            return stored;
+            return prof.storeMedia(filename, bytes);
           },
         ),
       );

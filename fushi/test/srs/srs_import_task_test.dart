@@ -81,9 +81,6 @@ Widget _app({
       theme: buildFushiThemeData(
         scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         textTheme: Typography.material2021().black,
-        designSystem: apple
-            ? FushiDesignSystem.cupertino
-            : FushiDesignSystem.material,
         glass: FushiGlassMaterial.off,
         glassDesign: apple,
       ),
@@ -647,7 +644,7 @@ void main() {
       ))!;
       ProviderScope.containerOf(
         tester.element(find.byType(SrsDeckListPage)),
-      ).read(srsRevisionProvider.notifier).state++;
+      ).read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester);
       expect(
         find.byKey(ValueKey<String>('srs-deck-$id')),
@@ -831,9 +828,6 @@ void main() {
               theme: buildFushiThemeData(
                 scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
                 textTheme: Typography.material2021().black,
-                designSystem: apple
-                    ? FushiDesignSystem.cupertino
-                    : FushiDesignSystem.material,
                 glass: FushiGlassMaterial.off,
                 glassDesign: apple,
               ),

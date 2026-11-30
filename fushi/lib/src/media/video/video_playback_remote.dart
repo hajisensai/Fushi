@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 
 /// 视频播放页对外暴露的最小遥控面（桌面控制通道 `fushi_cli play ...` 用）。
 ///
@@ -300,23 +302,29 @@ enum VideoRemoteJobKind {
 enum VideoRemoteJobStatus { running, succeeded, failed, cancelled }
 
 /// CLI 发起的一个视频页长任务（字幕 OCR / 转录 / 重定时 / 对轴 / 片段导出）：
-/// 进度、取消与最终结论。由视频页实现创建并推进；进程级 [videoRemoteJobs] 保留
-/// 最近的任务，页面关掉后结论仍可查。
+/// 进度、取消与最终结论。由 [VideoRemoteJobRegistry.start] 创建（登记时发 id），
+/// 视频页实现推进；进程级 [videoRemoteJobs] 保留最近的任务，页面关掉后结论仍可查。
 class VideoRemoteJob extends ChangeNotifier {
-  VideoRemoteJob({
+  VideoRemoteJob._({
+    required this.id,
     required this.kind,
     required this.bookUid,
     DateTime Function()? now,
+    void Function()? onSettled,
   }) : _now = now ?? DateTime.now,
+       _onSettled = onSettled,
        startedAt = (now ?? DateTime.now)();
+
+  /// 任务 id（进程内，重启后旧 id 查不到）；登记表发的，按它取回。
+  final ProcessLocalId id;
 
   final VideoRemoteJobKind kind;
   final String bookUid;
   final DateTime startedAt;
   final DateTime Function() _now;
 
-  /// 进程内短 id（`vj1`…），登记进 [videoRemoteJobs] 时分配。
-  String id = '';
+  /// 任务落了结论之后通知登记表（已结束的任务才可淘汰）。
+  final void Function()? _onSettled;
 
   VideoRemoteJobStatus _status = VideoRemoteJobStatus.running;
   String _phase = 'starting';
@@ -404,48 +412,52 @@ class VideoRemoteJob extends ChangeNotifier {
     _phase = status.name;
     _onCancel = null;
     if (!_done.isCompleted) _done.complete();
+    _onSettled?.call();
     notifyListeners();
   }
 }
 
-/// 视频页长任务登记表（进程级）：按 id 取回，保留最近 [capacity] 个。
+/// 视频页长任务登记表（进程级）：按 id 取回，已结束的保留最近 [capacity] 个
+/// （在跑的不计、不淘汰）。
 class VideoRemoteJobRegistry {
   VideoRemoteJobRegistry({this.capacity = 20});
 
   final int capacity;
-  final List<VideoRemoteJob> _jobs = <VideoRemoteJob>[];
-  int _next = 0;
+  late final ProcessLocalTable<VideoRemoteJob> _jobs =
+      ProcessLocalTable<VideoRemoteJob>(
+        'vj',
+        capacity: capacity,
+        evictable: (VideoRemoteJob job) => !job.isRunning,
+      );
 
-  /// 登记并分配 id。
-  VideoRemoteJob register(VideoRemoteJob job) {
-    job.id = 'vj${++_next}';
-    _jobs.add(job);
-    while (_jobs.length > capacity) {
-      final int finished = _jobs.indexWhere((VideoRemoteJob j) => !j.isRunning);
-      if (finished < 0) break;
-      _jobs.removeAt(finished);
-    }
-    return job;
-  }
+  /// 起一个任务并登记（之后能按 [VideoRemoteJob.id] 取回）。
+  VideoRemoteJob start({
+    required VideoRemoteJobKind kind,
+    required String bookUid,
+    DateTime Function()? now,
+  }) => _jobs.add(
+    (ProcessLocalId id) => VideoRemoteJob._(
+      id: id,
+      kind: kind,
+      bookUid: bookUid,
+      now: now,
+      onSettled: _jobs.prune,
+    ),
+  );
 
-  VideoRemoteJob? operator [](String id) {
-    final String key = id.trim();
-    for (final VideoRemoteJob job in _jobs) {
-      if (job.id == key) return job;
-    }
-    return null;
-  }
+  VideoRemoteJob? operator [](String id) => _jobs[id];
 
   /// 正在跑的同类任务（同一视频页同类任务不并发）。
   VideoRemoteJob? running(VideoRemoteJobKind kind) {
-    for (final VideoRemoteJob job in _jobs) {
+    for (final VideoRemoteJob job in _jobs.values) {
       if (job.kind == kind && job.isRunning) return job;
     }
     return null;
   }
 
   /// 最近的任务，新的在前。
-  List<VideoRemoteJob> get recent => _jobs.reversed.toList(growable: false);
+  List<VideoRemoteJob> get recent =>
+      _jobs.values.toList().reversed.toList(growable: false);
 }
 
 /// 进程级唯一登记点。

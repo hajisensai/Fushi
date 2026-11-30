@@ -375,7 +375,6 @@ class SrsStatsReport {
     required this.isEmpty,
     required this.earliestDay,
     required this.firstDay,
-    required this.retrievabilityAvailable,
     required this.todayStats,
     required this.streak,
     required this.countsByDay,
@@ -456,7 +455,6 @@ class SrsStatsReport {
       isEmpty: j['empty']! as bool,
       earliestDay: j['earliestDay']! as int,
       firstDay: j['firstDay']! as int,
-      retrievabilityAvailable: j['retrievabilityAvailable']! as bool,
       todayStats: SrsTodayStats(
         count: today[0]! as int,
         durationMs: today[1]! as int,
@@ -586,9 +584,6 @@ class SrsStatsReport {
 
   /// 范围的第一天（末天恒为今天）。
   final int firstDay;
-
-  /// 可提取度能不能算（排程内核可用）。
-  final bool retrievabilityAvailable;
 
   final SrsTodayStats todayStats;
   final SrsStreak streak;

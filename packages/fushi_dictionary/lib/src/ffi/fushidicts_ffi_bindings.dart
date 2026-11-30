@@ -3,21 +3,96 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+/// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
+/// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
+/// `.github/actions/host-test-libs` 用它把测试指向按登记表编出的那份库。
+const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
+
+/// 打开 fushidicts 原生库。打不开一律抛（`DynamicLibrary.open` 的 [ArgumentError]）：下面几个
+/// 「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身加载
+/// 不了不是「不支持」，不并进去。
+///
+/// 定位顺序（与 `FushiP2p` / `FushiFsrs` 等原生库同一口径）：
+/// 1. [FushidictsFfiBindings.libraryPathOverride]（宿主点名的文件）；
+/// 2. 环境变量 [kFushiDictsLibEnv]；
+/// 3. 仅测试宿主（`dart` / `flutter_tester`）：从当前目录向上找到的本仓
+///    `native/fushidicts/prebuilt/<平台>/<库名>`（`tool/native_libs.ps1` / `tool/bootstrap.sh` /
+///    dist worker 按登记表编出的主机测试库）；
+/// 4. 各平台随包位置 / 裸名。
+///
+/// 1、2 点名了文件就只认它：找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
 DynamicLibrary _openNativeLib() {
-  // 宿主显式给了绝对路径（无头服务端按 bundle 布局 `bin/../lib/` 定位）就只认它：
-  // 找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
   final String? override = FushidictsFfiBindings.libraryPathOverride;
   if (override != null && override.isNotEmpty) {
     return DynamicLibrary.open(override);
   }
-  if (Platform.isAndroid) return DynamicLibrary.open('libfushidicts_ffi.so');
-  if (Platform.isWindows) return DynamicLibrary.open('fushidicts_ffi.dll');
-  if (Platform.isMacOS) return DynamicLibrary.open('libfushidicts_ffi.dylib');
-  if (Platform.isLinux) return _openLinuxBundled('libfushidicts_ffi.so');
+  final String? fromEnv = Platform.environment[kFushiDictsLibEnv]?.trim();
+  if (fromEnv != null && fromEnv.isNotEmpty) {
+    return DynamicLibrary.open(fromEnv);
+  }
   if (Platform.isIOS) return DynamicLibrary.process();
+  final String name = fushiDictsLibraryFileName();
+  final String? prebuilt = _isTestHost(Platform.resolvedExecutable)
+      ? _findRepoPrebuilt(Directory.current.path, name)
+      : null;
+  if (prebuilt != null) return DynamicLibrary.open(prebuilt);
+  if (Platform.isLinux) return _openLinuxBundled(name);
+  return DynamicLibrary.open(name);
+}
+
+/// 本平台 fushidicts 原生库的文件名。
+///
+/// 文件名的真相源是登记表 `native/crates.json`（fushidicts 的 `platforms.<平台>.artifact`）：构建
+/// 脚本、CMake、打包与 CI 的出包核对都从那里取。Dart 运行时读不到登记表，这里只能把名字再写一遍，
+/// 由 `python tool/native_crates.py check` 逐平台核对这里的字面量就是登记表的那个（改名只改一边
+/// 即红）。Dart 侧也只写这一处：服务端定位随包库（`resolveFushiDictsLibraryPath`）调本函数，不另抄。
+String fushiDictsLibraryFileName() {
+  if (Platform.isWindows) return 'fushidicts_ffi.dll';
+  if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
+  if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';
   throw UnsupportedError(
     'fushidicts: unsupported platform ${Platform.operatingSystem}',
   );
+}
+
+/// 进程是不是测试宿主（`dart test` / `flutter test` / `dart run`）。只有它才去仓库里找
+/// prebuilt：正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
+bool _isTestHost(String executablePath) {
+  final String base = executablePath.split(RegExp(r'[\\/]')).last.toLowerCase();
+  return base == 'dart' ||
+      base == 'dart.exe' ||
+      base == 'flutter_tester' ||
+      base == 'flutter_tester.exe';
+}
+
+String? _findRepoPrebuilt(String start, String name) {
+  final String? platformDir = Platform.isWindows
+      ? 'windows-x64'
+      : Platform.isMacOS
+      ? 'macos'
+      : Platform.isLinux
+      ? 'linux-x64'
+      : null;
+  if (platformDir == null) return null;
+  final String sep = Platform.pathSeparator;
+  Directory dir = Directory(start).absolute;
+  for (int depth = 0; depth < 8; depth++) {
+    final File candidate = File(
+      '${dir.path}${sep}native${sep}fushidicts${sep}prebuilt'
+      '$sep$platformDir$sep$name',
+    );
+    if (candidate.existsSync()) return candidate.path;
+    // 找到仓库根（worktree 的 `.git` 是文件）为止：本仓 worktree 嵌在主 checkout 里，
+    // 再往上找会悄悄加载主 checkout 用别的分支编出的库，掩盖「本 worktree 缺库」。
+    if (FileSystemEntity.typeSync('${dir.path}$sep.git') !=
+        FileSystemEntityType.notFound) {
+      break;
+    }
+    final Directory parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  return null;
 }
 
 /// Linux bundle 把随包 .so 装在 `<exe 目录>/lib/`。runner 的 RUNPATH
@@ -632,14 +707,11 @@ typedef EnsureRedirectFlagDart = int Function(Pointer<Utf8> dir);
 /// 大小一致的标记文件就直接读它返回；否则整本扫描（单本最多约 1 s）并写回标记。
 /// 返回 1 = 含纯重定向 glossary，0 = 不含，-1 = 读不了。不需要查询句柄。
 EnsureRedirectFlagDart? lookupEnsureRedirectFlag() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
-          'fushidicts_ensure_redirect_flag',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_ensure_redirect_flag')) return null;
+  return lib.lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
+    'fushidicts_ensure_redirect_flag',
+  );
 }
 
 // ── 存量词典原地升级（按需解析） ───────────────────────────────────
@@ -659,14 +731,11 @@ typedef UpgradeDictionaryDart =
 /// 旧文件）/ 1 已升级 / 2 不适用（保持旧式、照常可用）/ -1 失败（词典原样可用）。
 /// 不需要查询句柄；大词典单本可达秒级，必须放后台 isolate。
 UpgradeDictionaryDart? lookupUpgradeDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
-          'fushidicts_upgrade_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_upgrade_dictionary')) return null;
+  return lib.lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
+    'fushidicts_upgrade_dictionary',
+  );
 }
 
 typedef _TidyDictionaryNative = Int32 Function(Pointer<Utf8> dictDir);
@@ -680,14 +749,11 @@ typedef TidyDictionaryDart = int Function(Pointer<Utf8> dictDir);
 /// 返回 3（待升级）；装不进新索引的返回 2；读不了返回 -1。宿主每次启动静默调用，有待
 /// 升级的先征得用户同意再调 [lookupUpgradeDictionary]。会碰磁盘，放后台 isolate。
 TidyDictionaryDart? lookupTidyDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
-          'fushidicts_tidy_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_tidy_dictionary')) return null;
+  return lib.lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
+    'fushidicts_tidy_dictionary',
+  );
 }
 
 // ── zstd 文件解压（按需解析） ───────────────────────────────────────
@@ -703,14 +769,11 @@ typedef ZstdDecompressFileDart =
 /// 的原生库若还是没有这个导出的旧版本，整套查词绑定会在构造时一起抛。单独解析
 /// 让缺符号只影响这一个功能（返回 null，调用方报「本平台不支持」）。
 ZstdDecompressFileDart? lookupZstdDecompressFile() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
-          'fushidicts_zstd_decompress_file',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_zstd_decompress_file')) return null;
+  return lib.lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
+    'fushidicts_zstd_decompress_file',
+  );
 }
 
 // ── 语料词元（「我库里的例句」，按需解析） ───────────────────────────────
@@ -740,17 +803,17 @@ typedef FreeBytesDart = void Function(Pointer<Uint8> p);
 /// [lookupZstdDecompressFile]：这是「我库里的例句」建索引的喂入路径，随包旧库缺这个导出
 /// 时只让建索引报不可用，不连累查词绑定）。线格式见 native/fushidicts/fushidicts_ffi.cpp。
 ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? lookupCorpusTerms() {
-  try {
-    final DynamicLibrary lib = _openNativeLib();
-    return (
-      corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
-        'fushidicts_corpus_terms',
-      ),
-      freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
-        'fushidicts_free_bytes',
-      ),
-    );
-  } on ArgumentError {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_corpus_terms') ||
+      !lib.providesSymbol('fushidicts_free_bytes')) {
     return null;
   }
+  return (
+    corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
+      'fushidicts_corpus_terms',
+    ),
+    freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
+      'fushidicts_free_bytes',
+    ),
+  );
 }

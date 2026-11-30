@@ -1,6 +1,6 @@
 /// admin API 的复习（SRS）端点（docs/specs/2026-11-05-server-srs-design.md §4.1 / §4.5）：
 ///
-/// - `GET  /api/admin/srs`           状态（各份 profile、调度器、AnkiConnect 监听）+ 当前配置；
+/// - `GET  /api/admin/srs`           状态（各份 profile、AnkiConnect 监听）+ 当前配置；
 /// - `PUT  /api/admin/srs`           改配置（只改给了的字段）：`profiles`（整份）/ `addProfiles` / `removeProfiles`、
 ///                                   `defaultProfile`、`rolloverHour`、`rwkvModel`（`small` / `tiny`：RWKV 模型
 ///                                   档位，写的是整台设备的 `<support>/srs_rwkv/model_size`，当场生效）、

@@ -8,14 +8,15 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show InterconnectSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:meta/meta.dart';
 
 /// app 侧 P2P 隧道运行时的装配点（docs/specs/2026-09-28-interconnect-remote-reach.md §5）。
 ///
 /// 一个进程一个 iroh 端点：host 控制器用它接受入站隧道，client 选路用它开本地
-/// 转发口。原生库缺失的平台 / 开发机上 [InterconnectP2pRuntime.isAvailable] 为
-/// false，client 不收 `p2p://` 地址，host 不公布，其余互联照常。
+/// 转发口。原生库（fushi_p2p）是硬依赖：端点第一次启动时加载，加载不了抛
+/// `FushiP2pUnavailableError`（带库名与试过的路径），不存在「P2P 不可用」这种运行状态。
 InterconnectP2pRuntime? _runtime;
 
 /// 已建的运行时（没建过 → null，不触发创建）。
@@ -34,17 +35,16 @@ InterconnectP2pRuntime appInterconnectP2pRuntime(SyncRepository repo) {
   return created;
 }
 
-/// 启动时调一次：原生库可用才让 client 收 `p2p://` 地址、装上选路里的隧道解析，
+/// 启动时调一次：让 client 收 `p2p://` 地址、装上选路里的隧道解析，
 /// 并把系统网络变化接到端点（[installInterconnectP2pNetworkWatch]）。
 void installInterconnectP2pClient(SyncRepository repo) {
-  if (!InterconnectP2pRuntime.isAvailable) return;
   final InterconnectP2pRuntime runtime = appInterconnectP2pRuntime(repo);
   bindInterconnectP2pClient(runtime);
   installInterconnectP2pNetworkWatch(runtime);
 }
 
-/// 把 [runtime] 装成本进程的 P2P 运行时，并装上选路里的隧道解析（不查原生库
-/// 是否可用，测试直接用假端点装配）。
+/// 把 [runtime] 装成本进程的 P2P 运行时，并装上选路里的隧道解析（测试直接用
+/// 假端点装配）。
 ///
 /// 转发口 → `p2p://` 的反查映射由 engine 随转发口一起持有与回收
 /// （[interconnectTunnelOriginUrl]），这里只把持久地址作为 `originUrl` 交给它。
@@ -61,14 +61,23 @@ void bindInterconnectP2pClient(InterconnectP2pRuntime runtime) {
     })?
     p2p = parseInterconnectP2pUrl(candidate.url);
     if (p2p == null) return null;
+    // 原生库加载不了（`FushiP2pUnavailableError`）从这里原样抛给选路的调用方：
+    // 硬依赖缺失不是「这条候选不通」。
     final InterconnectP2pNode? node = await runtime.ensure();
     if (node == null) return null;
-    final int port = node.forwardTo(
-      p2p.nodeId,
-      relayUrl: p2p.relayUrl,
-      directAddrs: p2p.directAddrs,
-      originUrl: candidate.url,
-    );
+    final int port;
+    try {
+      port = node.forwardTo(
+        p2p.nodeId,
+        relayUrl: p2p.relayUrl,
+        directAddrs: p2p.directAddrs,
+        originUrl: candidate.url,
+      );
+    } on FushiP2pException catch (e, st) {
+      // 这一条隧道建不起来（NodeId 不合法、端点刚被关）：只丢这条候选。
+      engineLog.log('InterconnectP2p.resolve', e, st);
+      return null;
+    }
     return candidate.copyWith(
       url: '${p2p.tls ? 'https' : 'http'}://127.0.0.1:$port',
     );

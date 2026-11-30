@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-4391：PIN 防爆破。来源键不认自报 deviceId（IP，IPv6 按 /64 聚合）；按来源类别
 /// 有总失败预算；会话上限按类别分区、单一来源只能挤掉自己的会话，票据会话不被挤掉。
@@ -33,22 +34,25 @@ void main() {
   DateTime fakeNow = DateTime.utc(2026, 11, 10, 12);
   int nonceSeq = 0;
 
+  FushiSyncServer buildServer({bool pinApprovalIsManual = false}) =>
+      partialSyncServer(
+        syncDataDir: tempDir.path,
+        port: 0,
+        token: 'super-secret-token',
+        allowLan: true,
+        now: () => fakeNow,
+
+        onPairRequest: ((FushiPairRequest _) async => true),
+        onPairPinGenerated: ((FushiPairSession _) => _pin),
+        lanRequiresPinProvider: (() async => false),
+        loopbackPeerIsLan: false,
+        pinApprovalIsManual: pinApprovalIsManual,
+      );
+
   setUp(() {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_bruteforce_');
     fakeNow = DateTime.utc(2026, 11, 10, 12);
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..onPairPinGenerated = ((FushiPairSession _) => _pin)
-          ..lanRequiresPinProvider = (() async => false)
-          ..loopbackPeerIsLan = false
-          ..pinApprovalIsManual = false;
+    server = buildServer();
   });
 
   tearDown(() async {
@@ -259,7 +263,7 @@ void main() {
   });
 
   test('例 8：类别里全是受保护会话时不再建会话，回 429', () async {
-    server.pinApprovalIsManual = true;
+    server = buildServer(pinApprovalIsManual: true);
     for (int i = 1; i <= 32; i++) {
       final (int c, _, _, _) = await open('198.51.100.$i');
       expect(c, 200);

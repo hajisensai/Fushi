@@ -26,6 +26,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/video_related_works.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 系列关系在本机的一端：合集（[collectionId]）或单视频（[bookUid]），恰好一个。
 ///
@@ -210,7 +211,9 @@ typedef AniDbXmlDirectoryResolver = Future<Directory?> Function();
 Future<Directory?> productionAniDbXmlDirectory() async {
   if (enginePaths is UninstalledEnginePaths) return null;
   return Directory(
-    p.join((await enginePaths.supportRootDirectory()).path, 'anidb_anime'),
+    EngineStorageArea.anidbAnime.pathUnder(
+      (await enginePaths.supportRootDirectory()).path,
+    ),
   );
 }
 

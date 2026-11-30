@@ -29,13 +29,10 @@ String srsFushiSrsImportFailureText(Object error) => switch (error) {
 
 /// .apkg / .colpkg / 文本导入、Anki 一键迁移失败的提示。
 ///
-/// - 排程内核不可用、新格式包解不开 → 「需要内核」；
 /// - 落库的那一批里有一条超过载荷上限（[SrsOpTooLargeException]）→ 说清楚是哪类内容太大、导入停在那里、此前已落库的
 ///   批保留（每批只含完整笔记，导入幂等，改小后重新导入会补齐）；
 /// - 其余带上原因。
 String srsImportFailureMessage(Object failure) => switch (failure) {
-  SrsImportException(code: SrsImportException.needsKernel) =>
-    t.srs_import_needs_kernel,
   SrsOpTooLargeException() => t.srs_import_op_too_large,
   SrsImportException(:final String message) => t.srs_import_failed(
     error: message,

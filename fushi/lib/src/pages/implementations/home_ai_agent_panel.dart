@@ -289,13 +289,10 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
       context,
       initialPrompt: text.isEmpty ? null : text,
     );
-    // 浮层没开（没指派提供商，只引导去了设置）：这句话没发出去，原样还回输入框，
-    // 配好 AI 回来还能直接发；用户这期间又打了新字就不覆盖。
-    if (!opened && text.isNotEmpty && mounted && _controller.text.isEmpty) {
-      _controller.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
+    // 浮层没开（没指派提供商，只引导去了设置）：这句话没发出去，还回输入框，配好
+    // AI 回来还能直接发；用户这期间又打了新字，两边都留（[returnAiAgentDraft]）。
+    if (!opened && text.isNotEmpty && mounted) {
+      returnAiAgentDraft(_controller, text);
     }
   }
 

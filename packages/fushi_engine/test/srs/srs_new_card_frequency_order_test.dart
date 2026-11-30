@@ -167,6 +167,7 @@ void main() {
       core: st.core,
       profileUid: kFreqProfile,
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     final SrsDbStore s = await openOn();
     final List<String> c = await addLapis(s, <(String, String)>[

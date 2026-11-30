@@ -6,7 +6,7 @@
 ///   缓存刷新走这条，日志不在 Dart 侧解码。
 /// - [srsSelectHistories]：内存里的 [SrsReviewLog] → 排序与选取标记（[SrsCardHistory] 的构造）。
 ///
-/// 原生库是硬依赖：加载失败抛 [SrsHistoryKernelUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';
@@ -19,15 +19,6 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'ffi/fushi_fsrs_library.dart';
 import 'fsrs_engine.dart';
 import 'review_log.dart';
-
-/// 原生卡片历史内核（fushi_fsrs）不可用：库没随包 / 编出来的库缺 `ffsrs_history_*` 符号。
-final class SrsHistoryKernelUnavailableError extends StateError {
-  SrsHistoryKernelUnavailableError()
-    : super(
-        'card history kernel (fushi_fsrs ffsrs_history_*) is not available; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
-}
 
 /// 「没有」在 i64 列里的哨兵（history.rs `NONE_I64`）。
 const int _none = -0x8000000000000000;
@@ -54,8 +45,7 @@ const int srsHistoryClamped = 16;
 /// 同一事件的多 ID 副本里不是代表的那几份，不算有效（history.rs `STATUS_DUPLICATE` / `EventKey`）。
 const int srsHistoryDuplicate = 32;
 
-FushiFsrs _library(FushiFsrs? library) =>
-    library ?? FushiFsrs.instance ?? (throw SrsHistoryKernelUnavailableError());
+FushiFsrs _library(FushiFsrs? library) => library ?? FushiFsrs.instance;
 
 /// 一份卡片历史的当前状态（[srsHistoryStatesFromJson] 的结果）。
 class SrsHistoryState {

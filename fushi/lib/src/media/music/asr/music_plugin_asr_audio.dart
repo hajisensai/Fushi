@@ -19,6 +19,7 @@
 /// 所以 ffmpeg 的报错文本一律经凭据脱敏再给界面。副本同放这个目录（目录名冻结）。
 library;
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -31,6 +32,8 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart'
+    show kMusicSubtitleJobTree;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
@@ -38,7 +41,12 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 /// `<数据根>/asr_jobs/music_subtitles/plugin_audio`：与音乐字幕导出目录
 /// （`asr_jobs/music_subtitles/out`）同级。布局只在这里写一次。
 Directory musicPluginAsrAudioRootUnder(Directory supportRoot) => Directory(
-  p.join(supportRoot.path, 'asr_jobs', 'music_subtitles', 'plugin_audio'),
+  p.join(
+    kMusicSubtitleJobTree.rootUnder(
+      EngineStorageArea.asrJobs.pathUnder(supportRoot.path),
+    ),
+    'plugin_audio',
+  ),
 );
 
 /// 这首插件曲目的转写音频副本。

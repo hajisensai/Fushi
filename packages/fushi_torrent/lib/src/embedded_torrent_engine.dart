@@ -105,7 +105,7 @@ class EmbeddedTorrentEngine {
   /// （系统路径 / `LD_LIBRARY_PATH`）。
   ///
   /// macOS 包先试 `<exe>/../Frameworks/<名>`：Runner 构建阶段
-  /// （`fushi/macos/bundle_fushi_torrent.sh`）把
+  /// （`fushi/macos/bundle_native_libs.sh`）把
   /// `prebuilt/macos/libfushi_torrent_ffi.dylib` copy-if-present 进
   /// `Contents/Frameworks`。dyld 对 dlopen 的**叶名**只查 `DYLD_*` 环境变量与当前
   /// 目录，不保证走可执行文件的 `@executable_path/../Frameworks` rpath，所以同样显式给
@@ -555,6 +555,7 @@ class FtPortMapping {
 class FtSessionStatus {
   const FtSessionStatus({
     required this.listenPort,
+    this.udpPort = 0,
     required this.dhtRunning,
     required this.dhtNodes,
     required this.lsdEnabled,
@@ -570,7 +571,14 @@ class FtSessionStatus {
     required this.portMappings,
   });
 
+  /// TCP 监听口。
   final int listenPort;
+
+  /// 与 [listenPort] 同一监听地址的 UDP 口（uTP 与 DHT 走它）。BUG-2023 的
+  /// listen-bind 回退会在 UDP bind 被拒时只挪 UDP，所以它可能与
+  /// [listenPort] 不同；给 DHT 节点 / uTP 端点必须用它（BUG-5628）。
+  /// 0 = 未知（尚未收到 listen alert，或老 DLL）。
+  final int udpPort;
   final bool dhtRunning;
 
   /// DHT 路由表节点数（-1 = 尚未统计到；native 非阻塞，首轮为 -1）。
@@ -599,6 +607,7 @@ class FtSessionStatus {
     final Object? mappings = json['port_mappings'];
     return FtSessionStatus(
       listenPort: (json['listen_port'] as num?)?.toInt() ?? 0,
+      udpPort: (json['udp_port'] as num?)?.toInt() ?? 0,
       dhtRunning: json['dht_running'] == true,
       dhtNodes: (json['dht_nodes'] as num?)?.toInt() ?? -1,
       lsdEnabled: json['lsd_enabled'] == true,
@@ -955,7 +964,8 @@ class EmbeddedTorrentSession {
     }
   }
 
-  /// 手动连接 peer（本地测试 / LAN 直连）。
+  /// 手动连接 peer（本地测试 / LAN 直连）。[port] 是对方的 TCP 监听口；
+  /// 新 peer 先试 uTP、连不上落回 TCP，重复调用不会撤销这次回退（BUG-5628）。
   bool connectPeer(String infoHash, String ip, int port) {
     if (isClosed) return false;
     final Pointer<Char> id = infoHash.toNativeUtf8().cast<Char>();

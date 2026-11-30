@@ -348,9 +348,6 @@ Future<void> _pumpPage(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -586,11 +583,6 @@ void main() {
         find.byKey(const ValueKey<String>('srs-masthead-start')),
         findsNothing,
         reason: '没有卡：没有今日计划，页头也不给「开始复习」',
-      );
-      // 排程内核可用：不出「内核不可用」横幅。
-      expect(
-        find.byKey(const ValueKey<String>('srs-engine-missing')),
-        findsNothing,
       );
 
       await _unmount(tester);
@@ -1519,7 +1511,7 @@ void main() {
       await tester.runAsync(() => store.deleteDeck(kanji));
       ProviderScope.containerOf(
         tester.element(find.byType(SrsDeckListPage)),
-      ).read(srsRevisionProvider.notifier).state++;
+      ).read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: 40);
       expect(row(kanji), findsNothing);
       expect(detail(spark), findsOneWidget, reason: '悬空选中 id 已丢弃');
@@ -1587,11 +1579,11 @@ void main() {
       // 之后别处（同步来的对端改动）把它改成展开、列表重读：以重读的数据为准，本地覆盖
       // 不能把它一直钉在「收起」。
       await tester.runAsync(() => store.setDeckCollapsed(parent, false));
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester);
       expect(childHeight(), greaterThan(0), reason: '重读的数据晚于本地写入：撤掉覆盖');
       await tester.runAsync(() => store.setDeckCollapsed(parent, true));
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: _kTreeSettleRounds);
       expect(childHeight(), 0);
 
@@ -4180,25 +4172,6 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('排程内核不可用：横幅提示，复习页不给评分', (WidgetTester tester) async {
-    final SrsStorage srs = (await tester.runAsync(openSrsTestStorage))!;
-    final SrsDbStore store = (await tester.runAsync(
-      () =>
-          SrsDbStore.open(core: srs.core, profileUid: _kProfile, deviceId: 'd'),
-    ))!;
-    await _pumpPage(
-      tester,
-      store: store,
-      apple: false,
-      page: const SrsDeckListPage(),
-    );
-    expect(
-      find.byKey(const ValueKey<String>('srs-engine-missing')),
-      findsOneWidget,
-    );
-    await _unmount(tester);
-  });
-
   testWidgets('新手引导的复习介绍：四个要点都能渲染', (WidgetTester tester) async {
     final List<OnboardingTutorialItem> items = srsOnboardingTutorialItems();
     expect(items, hasLength(4));
@@ -4750,7 +4723,6 @@ void _appleHomeTests() {
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.cupertino,
             glass: FushiGlassMaterial.off,
             glassDesign: true,
           ),
