@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   KeyDownEvent keyDown(
@@ -107,8 +108,11 @@ void main() {
       MaterialApp(
         navigatorKey: navKey,
         home: const Scaffold(body: Text('home')),
-        builder: (context, child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+        builder: (context, child) => wrapWithGlobalNavigation(
+          registry: defaultShortcutRegistry(),
+          navigatorKey: navKey,
+          child: child!,
+        ),
       ),
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
@@ -153,7 +157,11 @@ void main() {
           ),
         ),
         builder: (BuildContext context, Widget? child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+            wrapWithGlobalNavigation(
+              registry: defaultShortcutRegistry(),
+              navigatorKey: navKey,
+              child: child!,
+            ),
       ),
     );
     await tester.tap(find.byType(TextField));
@@ -329,8 +337,11 @@ void main() {
             child: const Focus(autofocus: true, child: Text('target')),
           ),
         ),
-        builder: (context, child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+        builder: (context, child) => wrapWithGlobalNavigation(
+          registry: defaultShortcutRegistry(),
+          navigatorKey: navKey,
+          child: child!,
+        ),
       ),
     );
     await tester.pump();
@@ -362,8 +373,11 @@ void main() {
             child: const Focus(autofocus: true, child: Text('target')),
           ),
         ),
-        builder: (context, child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+        builder: (context, child) => wrapWithGlobalNavigation(
+          registry: defaultShortcutRegistry(),
+          navigatorKey: navKey,
+          child: child!,
+        ),
       ),
     );
     await tester.pump();
@@ -397,8 +411,11 @@ void main() {
             child: const Focus(autofocus: true, child: Text('target')),
           ),
         ),
-        builder: (context, child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+        builder: (context, child) => wrapWithGlobalNavigation(
+          registry: defaultShortcutRegistry(),
+          navigatorKey: navKey,
+          child: child!,
+        ),
       ),
     );
     await tester.pump();

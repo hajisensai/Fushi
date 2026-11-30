@@ -282,7 +282,6 @@ void main() {
     ).readAsStringSync();
     for (final String fn in <String>[
       'KeyEventResult _handleGlobalBack(',
-      'KeyEventResult _handleEscapeWithoutRegistry(',
       'bool _executeGlobalMouseAction(',
     ]) {
       final int start = nav.indexOf(fn);

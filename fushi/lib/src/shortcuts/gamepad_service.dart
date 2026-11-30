@@ -29,7 +29,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 /// （`wrapWithGlobalNavigation`）共用这一个入口——页面专属键永远优先，弹窗只吃
 /// 页面没占的按钮，与 universal「返回上一级」同一哲学。
 bool tryDictionaryPopupGamepadButton(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
   final DictionaryPopupGamepadHooks? hooks =
@@ -50,10 +50,10 @@ bool tryDictionaryPopupGamepadButton(
 /// 未注册触发入口（非桌面平台 / controller 未 start）时返回 false **不吞按钮**：
 /// 功能不可用时把键吃掉会让用户以为手柄坏了，比没有这个功能更糟。
 bool tryGlobalExternalLookupGamepadButton(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
-  if (registry?.resolveGamepad(button, scope: ShortcutScope.globalExternal) !=
+  if (registry.resolveGamepad(button, scope: ShortcutScope.globalExternal) !=
       ShortcutAction.globalExternalLookup) {
     return false;
   }
@@ -68,10 +68,9 @@ bool tryGlobalExternalLookupGamepadButton(
 /// 路由（[GalIngameLookupGamepadRoute]）共用这一个解析/执行体。
 bool dispatchDictionaryPopupGamepadButton(
   DictionaryPopupGamepadHooks hooks,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
-  if (registry == null) return false;
   final ShortcutAction? action = registry.resolveGamepad(
     button,
     scope: ShortcutScope.dictionaryPopup,
@@ -320,7 +319,7 @@ final ValueNotifier<int> gamepadInputActivity = ValueNotifier<int>(0);
 class GamepadService {
   GamepadService({
     required this.navigatorKey,
-    this.registry,
+    required this.registry,
     this.focusNavigationEnabled,
   });
 
@@ -337,9 +336,9 @@ class GamepadService {
   final bool Function()? focusNavigationEnabled;
 
   /// Resolves which action a controller button is bound to, used by the global
-  /// LB/RB scroll-page fallback so a user-rebound key still works. Null in tests
-  /// that don't exercise scrolling.
-  final FushiShortcutRegistry? registry;
+  /// LB/RB scroll-page fallback so a user-rebound key still works. 必传（BUG-5644）：
+  /// 没有「注册表缺席就不解析」的第二条路径，测试也传一份装好默认键的注册表。
+  final FushiShortcutRegistry registry;
 
   /// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的执行面，
   /// 返回是否认领。桌面轮询的手柄按钮只经页面 Actions（[GamepadButtonIntent]）派发，
@@ -572,7 +571,7 @@ class GamepadService {
     // 待发卡片）时交给 app 根的执行面，与键盘 / Android 手柄键事件同一个
     // `runGlobalCommandAction`。排在「返回上一级」之前，与键盘 wrapper 的顺序无关紧要
     // （两者绑同一键属于用户自设冲突），这里取 global 先于 universal，与首页阶梯同序。
-    final ShortcutAction? globalAction = registry?.resolveGamepad(
+    final ShortcutAction? globalAction = registry.resolveGamepad(
       button,
       scope: ShortcutScope.global,
     );
@@ -586,7 +585,7 @@ class GamepadService {
     // globalBack（home）已在上面的 GamepadButtonIntent 分派里消费，这里只兜未自解析
     // 的页面。globalBack 住在 universal scope（全 app 唯一的「返回上一级」）。
     // 排在焦点导航之前：与键盘 wrapper 同序（页面 → 返回上一级 → 焦点导航）。
-    if (registry?.resolveGamepad(button, scope: ShortcutScope.universal) ==
+    if (registry.resolveGamepad(button, scope: ShortcutScope.universal) ==
         ShortcutAction.globalBack) {
       // BUG-2953：查词浮层自带导航层里开着菜单时只关菜单（菜单不在根栈上）。
       if (LookupOverlayNavigator.popActiveMenu()) return;
@@ -599,7 +598,7 @@ class GamepadService {
     // ——此前只有 dpad 四个按钮会查这张表，用户把 LT 之类绑成「焦点左移」按下去
     // 什么都不发生。页面专属键先在上面的 GamepadButtonIntent 里消费（阅读器 dpad 左右
     // = 翻页、视频 dpad 左右 = seek），这里永远是兜底，与键盘同一套优先级。
-    final ShortcutAction? focusAction = registry?.resolveGamepad(
+    final ShortcutAction? focusAction = registry.resolveGamepad(
       button,
       scope: ShortcutScope.gamepad,
     );
@@ -704,7 +703,7 @@ class GamepadService {
   /// Scrollable；键盘 PageUp/PageDown 与鼠标绑定走的是同一份。
   bool _tryScrollPage(BuildContext context, GamepadButton button) {
     final PageScrollRequest? request = pageScrollRequestFor(
-      registry?.resolveGamepad(button, scope: ShortcutScope.global),
+      registry.resolveGamepad(button, scope: ShortcutScope.global),
     );
     if (request == null) return false;
     return executePageScroll(

@@ -99,23 +99,24 @@ void main() {
       );
     });
 
-    test('拿不到绑定表时回退成硬绑右键（widget 测试宿主不必搭注册表）', () {
-      expect(
-        contextMenuButtonMatches(
-          registry: null,
-          buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+    // BUG-5644：宿主缺席不再回落硬绑右键（「宿主不在」被读成「用户没改过键」），直接抛。
+    testWidgets('宿主缺席时 ShortcutBindingScope.of 抛 FlutterError，不回落默认键', (
+      WidgetTester tester,
+    ) async {
+      Object? error;
+      await tester.pumpWidget(
+        Builder(
+          builder: (BuildContext ctx) {
+            try {
+              ShortcutBindingScope.of(ctx);
+            } on FlutterError catch (e) {
+              error = e;
+            }
+            return const SizedBox.shrink();
+          },
         ),
-        isTrue,
       );
-      expect(
-        contextMenuButtonMatches(
-          registry: null,
-          buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
-        ),
-        isFalse,
-      );
+      expect(error, isA<FlutterError>());
     });
 
     test('② 右键绑给视频页动作：视频页让位，书架 / 首页照常弹（快捷键可共用）', () {
@@ -384,7 +385,7 @@ void main() {
             child: Builder(
               builder: (BuildContext ctx) {
                 built = true;
-                seen = ShortcutBindingScope.maybeOf(ctx);
+                seen = ShortcutBindingScope.of(ctx);
                 return const SizedBox.shrink();
               },
             ),

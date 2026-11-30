@@ -117,7 +117,7 @@ bool _topRouteIsPopup(GlobalKey<NavigatorState> navigatorKey) {
 ///    既有判据，不再自己读硬编码的方向表。
 KeyEventResult _handleGlobalArrowFocus(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event,
   TraversalDirection dir,
 ) {
@@ -170,7 +170,7 @@ KeyEventResult _handleGlobalArrowFocus(
 /// 文本框仍持焦，此时不滚：文本框聚焦下六个滚动键一律不接管。
 KeyEventResult _moveFocusForArrow(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event,
   TraversalDirection dir,
 ) {
@@ -182,7 +182,6 @@ KeyEventResult _moveFocusForArrow(
       navigatorKey.currentContext;
   if (context == null) return KeyEventResult.ignored;
   if (!gamepadMoveFocusInDirection(context, dir) &&
-      registry != null &&
       focusedEditableText() == null) {
     final PageScrollRequest? request = pageScrollRequestFor(
       _resolveGlobalKeyboardAction(registry, event),
@@ -235,7 +234,7 @@ bool _caretKeepsArrow(EditableText editable, TraversalDirection dir) {
 ///      这里再激活一次就是双重确认。文本框持焦时放行。
 KeyEventResult _handleGlobalFocusNavigation(
   GlobalKey<NavigatorState> navigatorKey,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event, {
   required bool focusNavigationEnabled,
 }) {
@@ -289,12 +288,11 @@ KeyEventResult _handleGlobalFocusNavigation(
 /// 以 `gameButton*` 键事件到达这里，桌面轮询走 `GamepadService`）。dpad 在 Android
 /// 上是方向键事件，已由键盘那一侧覆盖，故手柄侧只看非 dpad 按钮。
 ShortcutAction? _resolveFocusNavigationAction(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   KeyEvent event,
   Set<ModifierKey> modifiers, {
   required PhysicalKeyboardKey? imeFallbackPhysicalKey,
 }) {
-  if (registry == null) return null;
   final ShortcutAction? keyboard = registry.resolveKeyboard(
     event.logicalKey,
     modifiers: modifiers,
@@ -431,28 +429,6 @@ KeyEventResult _backOnRootRoute(NavigatorState nav) {
   if (route == null || route.popDisposition != RoutePopDisposition.doNotPop) {
     return KeyEventResult.ignored;
   }
-  nav.maybePop();
-  return KeyEventResult.handled;
-}
-
-/// 注册表缺席时的键盘退出降级：裸 Escape 退一层整页路由，弹层仍让给框架。
-///
-/// 只在 [wrapWithGlobalNavigation] 拿不到 [FushiShortcutRegistry] 时使用（widget
-/// 测试直接调 wrapper）。生产路径一律走可改键的 [_handleGlobalBack]，故这不是
-/// 「第二条硬编码 Escape」——它与注册表路径互斥，永远不会两条同时活着。
-KeyEventResult _handleEscapeWithoutRegistry(
-  GlobalKey<NavigatorState> navigatorKey,
-  KeyEvent event,
-) {
-  if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
-    return KeyEventResult.ignored;
-  }
-  // BUG-2953：查词浮层菜单先关（同 [_handleGlobalBack]）。
-  if (LookupOverlayNavigator.popActiveMenu()) return KeyEventResult.handled;
-  final NavigatorState? nav = navigatorKey.currentState;
-  if (nav == null) return KeyEventResult.ignored;
-  if (!nav.canPop()) return _backOnRootRoute(nav);
-  if (_topRouteIsPopup(navigatorKey)) return KeyEventResult.ignored;
   nav.maybePop();
   return KeyEventResult.handled;
 }
@@ -997,7 +973,7 @@ Widget wrapWithGlobalNavigation({
   required GlobalKey<NavigatorState> navigatorKey,
   required Widget child,
   bool focusNavigationEnabled = true,
-  FushiShortcutRegistry? registry,
+  required FushiShortcutRegistry registry,
   GlobalOpenAiAssistant? openAiAssistant,
   GlobalOpenPendingCards? openPendingCards,
 }) {
@@ -1052,14 +1028,12 @@ Widget wrapWithGlobalNavigation({
       // TODO-700 T1：注册表驱动的全局返回回退（Esc / Alt+← / B，或用户改键后的
       // 「返回」键）。仅对未自解析 globalBack 的页面（设置/对话框）生效；
       // home/reader/manga/video 已在更近的处理器消费。
-      if (registry != null) {
-        final KeyEventResult backResult = _handleGlobalBack(
-          navigatorKey,
-          registry,
-          event,
-        );
-        if (backResult == KeyEventResult.handled) return backResult;
-      }
+      final KeyEventResult backResult = _handleGlobalBack(
+        navigatorKey,
+        registry,
+        event,
+      );
+      if (backResult == KeyEventResult.handled) return backResult;
       // 焦点导航（反馈 bjPjRHsaUy）：注册表驱动的上 / 下 / 左 / 右移焦 + 确认。排在
       // 「返回上一级」之后——媒体页在自己的处理器里也是先页面 scope、再 universal，
       // 焦点导航作为最后一层兜底，同序。裸方向键仍受 [focusNavigationEnabled] 门控
@@ -1071,57 +1045,47 @@ Widget wrapWithGlobalNavigation({
         focusNavigationEnabled: focusNavigationEnabled,
       );
       if (focusResult == KeyEventResult.handled) return focusResult;
-      if (registry != null) {
-        // TODO-1093 / BUG-1886：注册表驱动的窗口级全屏切换（默认 F11）。放在 globalBack
-        // 之后、Escape 之前；仅桌面有窗口时真正 toggle，移动端 no-op（见下）。
-        // **不受 [focusNavigationEnabled] 门控**——理由同 globalBack 与手柄分发
-        // （BUG-1266）：全屏改键是正式功能（快捷键设置里有完整 UI 与默认绑定 F11），把它
-        // 挂在一个默认关闭的实验开关上，等于在默认安装上「配了 F11 却永不解析」。
-        final KeyEventResult fullscreenResult = _handleGlobalToggleFullscreen(
-          registry,
-          event,
-        );
-        if (fullscreenResult == KeyEventResult.handled) {
-          return fullscreenResult;
-        }
-        // 呼出 AI 助手（默认 Ctrl+J / ⌘J，D4 ②）与打开待发卡片（默认不绑）。同样不受
-        // 焦点导航开关门控；执行面不认领（AI 模块关着）时按键继续往下走。
-        final KeyEventResult commandResult = _handleGlobalCommand(
-          registry,
-          event,
-          openAiAssistant: openAiAssistant,
-          openPendingCards: openPendingCards,
-        );
-        if (commandResult == KeyEventResult.handled) return commandResult;
-        // 页面滚动六件套（默认 PageUp/PageDown、↑/↓、Home/End）。同样**不受**
-        // [focusNavigationEnabled] 门控——「用键盘滚页面」与实验性焦点导航无关，
-        // 默认安装就得能用；方向键与焦点导航的让位规则见 [_handleGlobalScroll]。
-        final KeyEventResult scrollResult = _handleGlobalScroll(
-          navigatorKey,
-          registry,
-          event,
-        );
-        if (scrollResult == KeyEventResult.handled) return scrollResult;
+      // TODO-1093 / BUG-1886：注册表驱动的窗口级全屏切换（默认 F11）。放在 globalBack
+      // 之后、Escape 之前；仅桌面有窗口时真正 toggle，移动端 no-op（见下）。
+      // **不受 [focusNavigationEnabled] 门控**——理由同 globalBack 与手柄分发
+      // （BUG-1266）：全屏改键是正式功能（快捷键设置里有完整 UI 与默认绑定 F11），把它
+      // 挂在一个默认关闭的实验开关上，等于在默认安装上「配了 F11 却永不解析」。
+      final KeyEventResult fullscreenResult = _handleGlobalToggleFullscreen(
+        registry,
+        event,
+      );
+      if (fullscreenResult == KeyEventResult.handled) {
+        return fullscreenResult;
       }
+      // 呼出 AI 助手（默认 Ctrl+J / ⌘J，D4 ②）与打开待发卡片（默认不绑）。同样不受
+      // 焦点导航开关门控；执行面不认领（AI 模块关着）时按键继续往下走。
+      final KeyEventResult commandResult = _handleGlobalCommand(
+        registry,
+        event,
+        openAiAssistant: openAiAssistant,
+        openPendingCards: openPendingCards,
+      );
+      if (commandResult == KeyEventResult.handled) return commandResult;
+      // 页面滚动六件套（默认 PageUp/PageDown、↑/↓、Home/End）。同样**不受**
+      // [focusNavigationEnabled] 门控——「用键盘滚页面」与实验性焦点导航无关，
+      // 默认安装就得能用；方向键与焦点导航的让位规则见 [_handleGlobalScroll]。
+      final KeyEventResult scrollResult = _handleGlobalScroll(
+        navigatorKey,
+        registry,
+        event,
+      );
+      if (scrollResult == KeyEventResult.handled) return scrollResult;
       // BUG-1266：走到这里说明**没有任何**处理器认领这次手柄按键。带系统兜底的键
       // （B → BACK、X → DEL、Y → SPACE、Start/L3/R3 → DPAD_CENTER、Select → MENU）
       // 必须就地消费，绝不能放行——见 [gamepadSystemFallbackMustBeSwallowed]。
       if (gamepadSystemFallbackMustBeSwallowed(event)) {
         return KeyEventResult.handled;
       }
-      // 注册表未注入（widget 测试直接调本 wrapper，不带 registry）时的降级：按裸
-      // Escape 退一层。生产路径永远带 registry，走上面那条可改键的 globalBack；
-      // 这里只是让「不关心快捷键」的测试宿主仍有键盘退出能力，不是第二条产品路径。
-      if (registry == null) {
-        return _handleEscapeWithoutRegistry(navigatorKey, event);
-      }
       return KeyEventResult.ignored;
     },
     child: Shortcuts(
       shortcuts: shortcuts,
-      // 鼠标绑定的兜底派发层（见 [_handleGlobalPointerDown]）。注册表缺席时（widget
-      // 测试直接调本 wrapper）整层不挂，与键盘侧「无 registry 只留裸 Escape 降级」
-      // 同口径：没有绑定表就没有可派发的动作，挂个空监听只会白白进命中路径。
+      // 鼠标绑定的兜底派发层（见 [_handleGlobalPointerDown]）。
       //
       // `translucent`：本层不画任何东西，默认的 deferToChild 会让它在子树没命中时
       // 也收不到事件（例如页面空白区）。旁听式监听必须自己占住命中，但它既不进手势
@@ -1129,28 +1093,24 @@ Widget wrapWithGlobalNavigation({
       // [ShortcutBindingScope] 把注册表递给子树里所有 [ContextMenuTrigger]
       // （二十余处右键菜单的唯一触发口）。它只在指针按下的那一瞬间被读一次
       // （`getInheritedWidgetOfExactType`，不建立依赖），故改键不会引发任何重建。
-      // 与下面的 Listener 同一个 `registry == null` 门：没有绑定表就回退到硬绑
-      // 右键的历史行为（见 kContextMenuFallbackButton），测试宿主无需搭注册表。
-      child: registry == null
-          ? child
-          : ShortcutBindingScope(
-              registry: registry,
-              child: Builder(
-                builder: (BuildContext context) => Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (PointerDownEvent event) =>
-                      _handleGlobalPointerDown(
-                        context,
-                        navigatorKey,
-                        registry,
-                        event,
-                        openAiAssistant,
-                        openPendingCards,
-                      ),
-                  child: child,
-                ),
-              ),
+      // 注册表必传（BUG-5644）：宿主恒在，没有「缺席回落硬绑键」的第二条路径。
+      child: ShortcutBindingScope(
+        registry: registry,
+        child: Builder(
+          builder: (BuildContext context) => Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (PointerDownEvent event) => _handleGlobalPointerDown(
+              context,
+              navigatorKey,
+              registry,
+              event,
+              openAiAssistant,
+              openPendingCards,
             ),
+            child: child,
+          ),
+        ),
+      ),
     ),
   );
 }

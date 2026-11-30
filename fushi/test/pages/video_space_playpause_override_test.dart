@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 键盘通道的挂载位（负向对照靠它表达「拓扑挂错了」，而不是「干脆没挂」）。
 enum _ChannelMount {
@@ -53,7 +54,11 @@ void main() {
     return MaterialApp(
       navigatorKey: navKey,
       builder: (BuildContext context, Widget? child) =>
-          wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+          wrapWithGlobalNavigation(
+            registry: defaultShortcutRegistry(),
+            navigatorKey: navKey,
+            child: child!,
+          ),
       home: home,
     );
   }

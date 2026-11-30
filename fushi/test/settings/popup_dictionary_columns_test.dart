@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-776「查词弹窗配置一行显示 N 个词典（实验性）」。一个词条内多词典块原本是
 /// 纵向单列；新功能改为同一词条内每行并排 N 个（N=1 退化为现状单列）。列数由
@@ -95,7 +96,11 @@ void main() {
         navigatorKey: navKey,
         theme: ThemeData.light(useMaterial3: true),
         builder: (BuildContext context, Widget? child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+            wrapWithGlobalNavigation(
+              registry: defaultShortcutRegistry(),
+              navigatorKey: navKey,
+              child: child!,
+            ),
         home: Scaffold(
           body: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {

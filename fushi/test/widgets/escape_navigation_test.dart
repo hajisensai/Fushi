@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
+import '../helpers/shortcut_scope.dart';
 
 // On desktop, Escape should exit the current navigation level. The framework
 // only wires Escape -> dismiss for `barrierDismissible` modal routes
@@ -14,8 +15,11 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 Widget _app(GlobalKey<NavigatorState> navKey, Widget home) {
   return MaterialApp(
     navigatorKey: navKey,
-    builder: (context, child) =>
-        wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+    builder: (context, child) => wrapWithGlobalNavigation(
+      registry: defaultShortcutRegistry(),
+      navigatorKey: navKey,
+      child: child!,
+    ),
     home: home,
   );
 }
@@ -24,7 +28,11 @@ Widget _focusApp(GlobalKey<NavigatorState> navKey, Widget home) {
   return MaterialApp(
     navigatorKey: navKey,
     builder: (context, child) => FushiFocusRoot(
-      child: wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+      child: wrapWithGlobalNavigation(
+        registry: defaultShortcutRegistry(),
+        navigatorKey: navKey,
+        child: child!,
+      ),
     ),
     home: home,
   );

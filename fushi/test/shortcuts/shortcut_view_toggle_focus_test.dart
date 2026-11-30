@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-942 残留缺口守卫：快捷键设置页顶部「列表 / 键盘皮肤」模式切换开关必须
 /// 可被手柄 / 键盘焦点操作。修复前它是一个裸 `SegmentedButton<bool>` —— 由多个
@@ -36,7 +37,11 @@ void main() {
       navigatorKey: navKey,
       theme: ThemeData.light(useMaterial3: true),
       builder: (BuildContext context, Widget? child) =>
-          wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+          wrapWithGlobalNavigation(
+            registry: defaultShortcutRegistry(),
+            navigatorKey: navKey,
+            child: child!,
+          ),
       home: Scaffold(
         body: FushiFocusRoot(
           child: StatefulBuilder(

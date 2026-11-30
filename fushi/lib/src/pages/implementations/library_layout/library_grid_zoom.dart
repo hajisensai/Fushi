@@ -6,11 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ShortcutBindingScope;
-import 'package:fushi/src/shortcuts/shortcut_registry.dart'
-    show FushiShortcutRegistry;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -424,15 +421,7 @@ class LibraryGridZoomSlider extends StatelessWidget {
   }
 }
 
-/// [action] 此刻生效的键盘绑定：子树上方有已装载的快捷键注册表（app 根部的
-/// [ShortcutBindingScope]）时读用户绑定，否则（组件测试、启动早期）回落平台默认。
-List<InputBinding> _bindings(BuildContext context, ShortcutAction action) {
-  final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(context);
-  if (registry != null) {
-    return registry.bindingsFor(action).keyboardBindings;
-  }
-  return ShortcutDefaults.forPlatform(
-        defaultTargetPlatform,
-      )[action]?.keyboardBindings ??
-      const <InputBinding>[];
-}
+/// [action] 此刻生效的键盘绑定（app 根部 [ShortcutBindingScope] 递下来的注册表；宿主
+/// 缺席就抛，不回落平台默认，BUG-5644）。
+List<InputBinding> _bindings(BuildContext context, ShortcutAction action) =>
+    ShortcutBindingScope.of(context).bindingsFor(action).keyboardBindings;

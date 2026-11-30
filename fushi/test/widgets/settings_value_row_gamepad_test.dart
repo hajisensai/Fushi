@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 import 'widget_test_helpers.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   group('Stepper row gamepad adjust', () {
@@ -100,7 +101,11 @@ void main() {
             ),
           ),
           builder: (BuildContext context, Widget? child) =>
-              wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+              wrapWithGlobalNavigation(
+                registry: defaultShortcutRegistry(),
+                navigatorKey: navKey,
+                child: child!,
+              ),
         ),
       );
       await tester.pump();
@@ -145,7 +150,11 @@ void main() {
               ),
             ),
             builder: (BuildContext context, Widget? child) =>
-                wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+                wrapWithGlobalNavigation(
+                  registry: defaultShortcutRegistry(),
+                  navigatorKey: navKey,
+                  child: child!,
+                ),
           ),
         );
         await tester.pump();
@@ -336,7 +345,11 @@ void main() {
             ),
           ),
           builder: (BuildContext context, Widget? child) =>
-              wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+              wrapWithGlobalNavigation(
+                registry: defaultShortcutRegistry(),
+                navigatorKey: navKey,
+                child: child!,
+              ),
         ),
       );
       await tester.pump();

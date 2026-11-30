@@ -435,20 +435,11 @@ class _AppleMusicRecommendLayoutState
   }
 }
 
-/// 键盘绑定：用户改过键读注册表，否则平台默认表。
+/// 键盘绑定：读注册表（宿主缺席就抛，BUG-5644）。
 List<InputBinding> _appleShortcutBindings(
   BuildContext context,
   ShortcutAction action,
-) {
-  final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(context);
-  if (registry != null) {
-    return registry.bindingsFor(action).keyboardBindings;
-  }
-  return ShortcutDefaults.forPlatform(
-        defaultTargetPlatform,
-      )[action]?.keyboardBindings ??
-      const <InputBinding>[];
-}
+) => ShortcutBindingScope.of(context).bindingsFor(action).keyboardBindings;
 
 /// 段头 + 内容（一起随段错峰进场）。
 class _AppleMusicSection extends StatelessWidget {
