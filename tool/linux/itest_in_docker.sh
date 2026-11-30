@@ -68,7 +68,18 @@ docker run --rm -i \
 set -u
 cd /src
 if [ "$ITEST_BOOTSTRAP" = 1 ]; then
-  bash tool/bootstrap.sh > /out/bootstrap.log 2>&1 || { echo "bootstrap failed, see bootstrap.log"; tail -n 30 /out/bootstrap.log; exit 1; }
+  # Native libraries are prepared below on every path (with or without bootstrap), once.
+  FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1 bash tool/bootstrap.sh > /out/bootstrap.log 2>&1 || { echo "bootstrap failed, see bootstrap.log"; tail -n 30 /out/bootstrap.log; exit 1; }
+fi
+# The test loads (and the Linux build bundles) the prebuilt native libraries: build them from the
+# volume's source first, also under --no-sync / --no-bootstrap (the volume may hold libraries built
+# from older source). The volume is a source copy without .git, so native_libs.sh has no source key
+# and builds every one (incremental: the crates' target/ directories live in the volume).
+if ! bash tool/native_libs.sh > /out/native-libs.log 2>&1; then
+  tail -n 40 /out/native-libs.log
+  echo "native libraries could not be built (see native-libs.log); not running the test" > /out/itest.log
+  echo "exit=69" >> /out/itest.log
+  exit 69
 fi
 # Containers have no /dev/input: gamepads_linux then throws on its listener thread, and
 # with Flutter 3.50's engine exporting its own _Unwind_* symbols the catch in our
