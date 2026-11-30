@@ -1,12 +1,11 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart'
-    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Android 书库两个候选根（内部 / 外部）**都有书库文件**时，用数据库里的存量路径作证
 /// 判断书库到底在哪个根（拍板台 review-library-anchor-both-roots，承接 BUG-5375）。
@@ -62,7 +61,7 @@ class AndroidLibraryDbWitness {
     Directory supportRoot, {
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final String? path = await _databasePath(supportRoot);
+    final String? path = await databasePathIn(supportRoot);
     if (path == null) return null;
     try {
       return await Isolate.run<List<String>?>(
@@ -73,13 +72,11 @@ class AndroidLibraryDbWitness {
     }
   }
 
-  /// [supportRoot] 下现存的主库文件（兼看旧名）；都不存在返回 null。
-  static Future<String?> _databasePath(Directory supportRoot) async {
-    for (final String name in <String>[
-      fushiDatabaseFileName,
-      legacyHibikiDatabaseFileName,
-    ]) {
-      final String candidate = p.join(supportRoot.path, name);
+  /// [supportRoot] 下现存的主库文件（兼看旧名）；都不存在返回 null。书库内容对账
+  /// （`LibraryContentAudit`）也用它找主库。
+  static Future<String?> databasePathIn(Directory supportRoot) async {
+    for (final String candidate
+        in AppStorageArea.mainDatabase.topLevelPathsUnder(supportRoot.path)) {
       if (await File(candidate).exists()) return candidate;
     }
     return null;
@@ -203,7 +200,7 @@ class AndroidLibraryDbWitness {
     required List<Directory> roots,
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final String? path = await _databasePath(supportRoot);
+    final String? path = await databasePathIn(supportRoot);
     if (path == null) return null;
     final List<String> rootPaths = <String>[
       for (final Directory d in roots) d.path,
@@ -238,7 +235,7 @@ class AndroidLibraryDbWitness {
     required Directory otherRoot,
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final String? path = await _databasePath(supportRoot);
+    final String? path = await databasePathIn(supportRoot);
     if (path == null) return null;
     final String anchored = anchoredRoot.path;
     final String other = otherRoot.path;

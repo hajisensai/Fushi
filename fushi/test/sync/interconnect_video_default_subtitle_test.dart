@@ -1,7 +1,7 @@
 /// 远端视频「导入 / 重定时的字幕自动上传 host 并设为默认」+「远端视频也能对轴 /
 /// 重定时」守卫。
 ///
-/// 1. 纯函数：[defaultSidecarSubtitleSuffix] / [sidecarSuffixesDisplacedBy] /
+/// 1. 纯函数：[defaultSidecarSubtitleSuffix] / [sidecarNamesDisplacedBy] /
 ///    [clipVideoAudioTimeout]。
 /// 2. host [LocalLibraryHostService.importDefaultVideoSubtitle]：按 host 学习语言定
 ///    后缀、压过它的旧 sidecar 改名 `.fushi-bak` 让位（原始文件只备份一次）、落库。
@@ -30,10 +30,10 @@ import 'package:fushi/src/sync/remote_disc_share.dart'
     show RemoteDiscTitleAudioUnsupported;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _srtOriginal =
     '1\n'
@@ -55,13 +55,12 @@ FushiDatabase _memDb() =>
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
-  db: db,
+}) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
-  videoSubtitleLangCode: 'ja',
+  videoSubtitleExplicitLanguage: () => 'ja',
 );
 
 Future<InterconnectSyncBackend> _clientBackend({
@@ -127,18 +126,21 @@ void main() {
       expect(defaultSidecarSubtitleSuffix('', langCode: 'ja'), isNull);
     });
 
-    test('sidecarSuffixesDisplacedBy 返回优先级不低于自身的全部后缀', () {
-      expect(sidecarSuffixesDisplacedBy('.ja.srt', langCode: 'ja'), <String>[
-        '.ja.srt',
-      ]);
-      expect(sidecarSuffixesDisplacedBy('.ja.ass', langCode: 'ja'), <String>[
-        '.ja.srt',
-        '.ja.ass',
-      ]);
-      // 不在优先级表里（别的语言标记）：只让位同名文件。
-      expect(sidecarSuffixesDisplacedBy('.en.srt', langCode: 'ja'), <String>[
-        '.en.srt',
-      ]);
+    test('sidecarNamesDisplacedBy 让位排在它前面的与同名的', () {
+      const List<String> owned = <String>['EP01.ja.srt', 'EP01.ja.ass'];
+      expect(
+        sidecarNamesDisplacedBy('EP01', '.ja.srt', owned, langCode: 'ja'),
+        <String>{'ep01.ja.srt'},
+      );
+      expect(
+        sidecarNamesDisplacedBy('EP01', '.ja.ass', owned, langCode: 'ja'),
+        <String>{'ep01.ja.srt', 'ep01.ja.ass'},
+      );
+      // 不会被自动加载（别的语言标记）：只让位同名文件。
+      expect(
+        sidecarNamesDisplacedBy('EP01', '.en.srt', owned, langCode: 'ja'),
+        <String>{'ep01.en.srt'},
+      );
     });
 
     test('clipVideoAudioTimeout：句子片段 120s，整集按 10 倍速放大', () {
@@ -180,7 +182,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: '.ass',
@@ -224,7 +226,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: 'srt',
@@ -256,7 +258,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
 
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/show',
         format: 'srt',
@@ -284,7 +286,7 @@ void main() {
       final File again = File(p.join(work.path, 'upload2.tmp'))
         ..writeAsStringSync(_srtUploaded);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           again,
           id: 'video/show',
           format: 'srt',
@@ -305,7 +307,7 @@ void main() {
       for (int i = 0; i < 2; i++) {
         final File upload = File(p.join(work.path, 'upload$i.tmp'))
           ..writeAsStringSync('$_srtUploaded\n$i\n');
-        await svc.importDefaultVideoSubtitle(
+        await svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'srt',
@@ -333,7 +335,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/nope',
           format: 'srt',
@@ -341,7 +343,7 @@ void main() {
         throwsStateError,
       );
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'exe',
@@ -365,7 +367,7 @@ void main() {
       vidDir = Directory(p.join(work.path, 'vids'))
         ..createSync(recursive: true);
       await _seedVideo(hostDb, vidDir);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

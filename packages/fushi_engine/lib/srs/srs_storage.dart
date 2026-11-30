@@ -6,15 +6,15 @@ library;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnectionUser, QueryRow;
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
 
-/// 协议 3 库的文件名（与主库 `fushi.db` 同目录；冻结名）。新代迁移后它原位封存、不删。
-const String kSrsDatabaseFileName = 'srs.db';
-
-/// 新代库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
-const String kSrsGen4DatabaseFileName = 'srs4.db';
+// 两个库文件的名字定义在登记表旁边（`EngineStorageArea.srsDatabase` /
+// `srsLegacyDatabase` 的落点就是它们），这里转出给既有的引用方。
+export 'package:fushi_engine/foundation/storage_area.dart'
+    show kSrsDatabaseFileName, kSrsGen4DatabaseFileName;
 
 /// 主库 `fushi.db` 里还留着协议 1 的 SRS 表（`srs_entities` 等，从没搬进过 `srs.db`）：新代不认这些表，也没有
 /// 搬迁入口（协议 3 的 `ffsrs_store_legacy_*` 与 Dart 的 `srsMigrateLegacyStore` 已随 G7-6 删掉），存储不打开、
@@ -43,11 +43,11 @@ class SrsStorage {
 
   /// [directory] 下的协议 3 库路径（封存的旧库 / 迁移来源）。
   static String legacyPathIn(String directory) =>
-      '$directory${Platform.pathSeparator}$kSrsDatabaseFileName';
+      EngineStorageArea.srsLegacyDatabase.pathUnder(directory);
 
   /// [directory] 下的新代库路径。
   static String gen4PathIn(String directory) =>
-      '$directory${Platform.pathSeparator}$kSrsGen4DatabaseFileName';
+      EngineStorageArea.srsDatabase.pathUnder(directory);
 
   /// 打开 [directory] 的新代库（[mode] 缺省 Primary：全新安装时建空库）。打开本身一律在后台 isolate（见
   /// [SrsCore.openInBackground]）。

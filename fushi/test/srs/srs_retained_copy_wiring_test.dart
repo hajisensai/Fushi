@@ -107,7 +107,6 @@ class _OpenAppModel extends SrsTestAppModel {
 ThemeData _theme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,
-  designSystem: FushiDesignSystem.material,
   glass: FushiGlassMaterial.off,
   glassDesign: false,
 );
@@ -127,6 +126,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),
+        ...srsTestDonationOverrides,
         srsStoreProvider.overrideWith((Ref ref) async => store),
         srsMediaStoreProvider.overrideWith((Ref ref) async => null),
         srsRwkvServiceProvider.overrideWith((Ref ref) async => null),
@@ -502,7 +502,7 @@ void main() {
       tester.element(find.byType(Scaffold)),
     );
     for (int i = 0; i < 3; i++) {
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await srsSettle(tester);
     }
     expect(backend.states, 1, reason: '评分 / 编辑 / 同步拉入不改变保留副本');

@@ -165,13 +165,16 @@ SrsBuiltinNoteType srsBuiltinFushiCard(String profileUid) =>
 String? srsBuiltinReadingFieldId(String profileUid, String? key) =>
     srsBuiltinNoteTypeSpec(key) == null
     ? null
-    : srsBuiltinFieldId(
-        profileUid,
-        key!,
-        key == kSrsBuiltinFushiCardKey
-            ? FushiCardFields.termReading
-            : 'ExpressionReading',
-      );
+    : srsBuiltinReadingFieldIdIn(srsBuiltinNoteTypeId(profileUid, key!), key);
+
+/// 笔记类型 ID 已知（[nt]，内置类型 [key] 的）时的读音字段：由 [nt] 派生，不碰 profile uid（同 [srsBuiltinNoteTypeIn]）。
+String srsBuiltinReadingFieldIdIn(String nt, String key) => _builtinFieldIdIn(
+  nt,
+  key,
+  key == kSrsBuiltinFushiCardKey
+      ? FushiCardFields.termReading
+      : 'ExpressionReading',
+);
 
 /// Lapis 的读音字段（词状态的 readingKey 来源）。
 String srsLapisReadingFieldId(String profileUid) =>

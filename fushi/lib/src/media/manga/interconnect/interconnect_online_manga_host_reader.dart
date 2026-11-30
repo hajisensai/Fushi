@@ -110,7 +110,7 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     if (chapter == null) {
       throw StateError('malformed online manga chapter: $bookKey');
     }
-    final String cacheKey = '$bookKey\u0000${chapter.key}';
+    final String cacheKey = _pageTableKey(entry, chapter);
     final Future<OnlineMangaChapterPageRefs>? cached = _pageTables.remove(
       cacheKey,
     );
@@ -146,6 +146,20 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     );
     return resolving;
   }
+
+  /// 页表缓存键 = 决定这份页表的全部输入（`resolveChapterPages` 只看源与章）：运行时、扩展、源、作品、章。
+  /// 不用 host 侧的 `bookKey`：它只在一个库里唯一，多库 host 上两个库的同名书会互相拿到对方的页表；
+  /// 反过来同一部作品挂在两个库里，按源身份也能共用同一份解析结果。
+  static String _pageTableKey(
+    OnlineMangaLibraryEntry entry,
+    OnlineMangaChapter chapter,
+  ) => <String>[
+    entry.runtime.wireValue,
+    entry.extensionPackage,
+    entry.sourceId,
+    entry.series.key,
+    chapter.key,
+  ].join('\u0000');
 
   static OnlineMangaLibraryEntry _parse(String sourceMetadata) {
     final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(

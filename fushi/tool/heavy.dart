@@ -35,13 +35,16 @@
 // times, test_flow/heavy_wait_estimate.dart: a `gives up now` line); 79 when
 // the same command
 // was submitted again from this directory and took this run's place in the
-// queue; 124 when --max-minutes cut it off; 78 (kHeavyCallerGoneExit) when
+// queue; 124 when --max-minutes cut it off; 76 (kHeavyIdleExit) when nothing
+// the command started used any CPU time for 30 minutes (hung, holding a
+// slot: heavy_lease.dart HeavyLeaseGuard); 78 (kHeavyCallerGoneExit) when
 // whoever started it is gone -- on Windows, the console it was started from
 // no longer exists (a stopped tool call): a queued run leaves the queue, one
 // about to start does not, one running here is killed with its tree, and one
-// followed on another machine is still waited for (only dist_test can stop
-// that remote run cleanly) but no longer counts as its result. CI /
-// FUSHI_HEAVY=off run the command directly.
+// followed on another machine is waited for while dist_test -- which watches
+// the same console -- stops the remote run and releases the worker's
+// checkout (test_flow/dist_stop.dart), and no longer counts as its result.
+// CI / FUSHI_HEAVY=off run the command directly.
 //
 // Before queueing here, the work goes to the other machines of the dist_test
 // worker config (FUSHI_DIST_CONFIG, else fushi/tool/dist_test/
@@ -104,6 +107,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/heavy_lease.dart';
 import 'test_flow/heavy_offload.dart';
 import 'test_flow/heavy_offload_rival.dart';
@@ -111,6 +115,8 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/suite_load_stall.dart';
+import 'test_flow/test_entry.dart';
 
 Future<void> main(List<String> args) async {
   if (args.contains('--status')) return _status();
@@ -147,12 +153,17 @@ Future<void> main(List<String> args) async {
   }
   final List<String> asTyped = withDefaultTestConcurrency(sdk.command);
   final HeavyNeed classified = classifyHeavyCommand(asTyped);
-  final _TestPlan? testPlan = classified.kind == HeavyKind.test
-      ? _testPlan(asTyped)
-      : null;
-  // What runs here: a flutter test whose files never reach dart:ui runs as
-  // `dart test` (one VM, no flutter_tools; heavy_budget.dart
-  // dartTestCommandFor). The other machines still get the command as typed.
+  final _TestPlan? testPlan;
+  try {
+    testPlan = classified.kind == HeavyKind.test ? _testPlan(asTyped) : null;
+  } on TestEntryMismatch catch (e) {
+    stderr.writeln('heavy: ${e.message}');
+    exit(64);
+  }
+  // What runs here: the command under the runner of the package it was
+  // started in (test_flow/test_entry.dart: by its pubspec, the same rule as
+  // the dist workers and CI). The other machines get the command as typed
+  // and apply that rule themselves.
   final List<String> command = testPlan?.local ?? asTyped;
   // A command whose executable is not there fails now, not after the queue
   // (test_flow/heavy_command_check.dart).
@@ -336,6 +347,40 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // Runs here: unless it cannot load or package the prebuilt native
+  // libraries (an analyze, a mobile / web build), they must be what this
+  // source builds first, or a test runs the old Rust code -- a false red, or
+  // a regression hidden as green (test_flow/host_native_libs.dart). Before
+  // the queue: a build must not hold a memory slot, and the swap itself waits
+  // for this checkout's worktree lock. Offloaded runs never get here: the
+  // workers build from the snapshot's source.
+  // The wait for the worktree lock is bounded as the queue is (--wait-max-min).
+  final bool checksNative =
+      checkout != null &&
+      !heavyCommandSkipsHostNativeLibs(command, classified.kind);
+  // What the worktree lock took: --wait-max-min bounds this wait and the
+  // queue below together, so the queue gets what is left.
+  Duration nativeLockWaited = Duration.zero;
+  if (checksNative) {
+    final HostNativeLibsResult native;
+    try {
+      native = await ensureHostNativeLibs(
+        repoRoot: checkout,
+        prepare: runHostNativeStreamed,
+        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+      );
+    } on HeavyLeaseTimeout catch (e) {
+      stderr.writeln(e.message);
+      exit(75);
+    }
+    if (!native.ok) {
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
+    nativeLockWaited = native.lockWaited;
+  }
+
   // Runs here: the analyzer checks that every pubspec asset exists, and the
   // Flutter GPU shader bundles are hook output that analyze never builds
   // (tool/gen_shader_bundles.dart).
@@ -435,7 +480,10 @@ Future<void> main(List<String> args) async {
         need: need,
         label: label,
         worktreeRoot: checkout,
-        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+        waitMax: heavyRemainingWait(
+          waitMax > 0 ? Duration(minutes: waitMax) : null,
+          nativeLockWaited,
+        ),
         rival: asking,
         runKey: runKey,
         callerGone: caller.gone,
@@ -516,6 +564,23 @@ Future<void> main(List<String> args) async {
     exit(kHeavyCallerGoneExit);
   }
 
+  // The libraries were made to match before the queue, but another entry
+  // point of this checkout may have swapped them while this run waited. Now
+  // that the lease holds the worktree lock nothing can any more: check once
+  // more (read-only when they match), prepare again or refuse when not.
+  final HostNativeLibsResult? native = checksNative
+      ? await recheckHostNativeLibsAdmitted(lease: lease, repoRoot: checkout)
+      : null;
+  if (native != null) {
+    if (!native.ok) {
+      lease.release();
+      await rival?.close();
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
+  }
+
   // An analyze here runs from its slot's fixed junction to this checkout,
   // where the analysis server's path-keyed cache is warm
   // (test_flow/heavy_analyze_path.dart); the slot lock keeps it ours.
@@ -540,25 +605,9 @@ Future<void> main(List<String> args) async {
       cacheKey != null && via == null && !stdout.hasTerminal
       ? HeavyOutputTail()
       : null;
-  final Process p;
-  try {
-    p = await Process.start(
-      starts.executable,
-      command.skip(1).toList(),
-      workingDirectory: via?.cwd,
-      runInShell: Platform.isWindows,
-      // Through a junction: piped, to write its paths back as this checkout's.
-      mode: via == null && tail == null
-          ? ProcessStartMode.inheritStdio
-          : ProcessStartMode.normal,
-      environment: lease.childEnvironment,
-    );
-  } on ProcessException catch (e) {
-    closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
-    lease.release();
-    stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');
-    exit(127);
-  }
+  // The process of the current attempt (a test run cut off on a stalled
+  // suite load gets a second one, below).
+  late Process p;
   bool cut = false;
   final Timer? limit = maxMinutes <= 0
       ? null
@@ -568,46 +617,123 @@ Future<void> main(List<String> args) async {
             'heavy: $label still running after $maxMinutes min; '
             'killing it',
           );
-          _killTree(p);
+          killProcessTree(p.pid);
         });
-  // The caller went while it runs: nobody reads the result, and the Job's
-  // kill-on-close only fires once this process ends.
+  // The lease's guard (heavy_lease.dart HeavyLeaseGuard) found the run lost:
+  // the caller went while it runs (nobody reads the result) -- watched with
+  // or without a slot, so also under FUSHI_HEAVY=off / CI / a nested lease --
+  // or, holding a slot, the command's whole tree used no CPU time for
+  // kHeavyIdleLimit (hung). The command is killed here so the run still gets
+  // its history line; the Job's kill-on-close only fires once this process
+  // ends, and off / CI have no Job at all.
   bool callerLeft = false;
-  final Timer? watch = !caller.watching
-      ? null
-      : Timer.periodic(kHeavyCallerCheckEvery, (Timer t) {
-          if (!caller.gone()) return;
-          t.cancel();
-          callerLeft = true;
-          _killTree(p);
-        });
-  final Future<void>? piped = via != null
-      ? forwardHeavyAnalyzeOutput(p, via)
-      : tail != null
-      ? Future.wait(<Future<void>>[
-          p.stdout.forEach((List<int> d) {
-            stdout.add(d);
-            tail.add(d);
-          }),
-          p.stderr.forEach((List<int> d) {
-            stderr.add(d);
-            tail.add(d);
-          }),
-        ])
-      : null;
-  if (tail != null) p.stdin.close();
-  final int exited = await p.exitCode;
-  await piped;
+  bool idleCut = false;
+  lease.onLost = (HeavyLeaseLoss why) {
+    stderr.writeln('heavy: $label: ${heavyLeaseLossText(why)}');
+    switch (why) {
+      case HeavyLeaseLoss.callerGone:
+        callerLeft = true;
+      case HeavyLeaseLoss.idle:
+        idleCut = true;
+    }
+    killProcessTree(p.pid);
+  };
+  // A test run is followed through the runner's own JSON events
+  // (`--file-reporter`, next to whatever reporter the caller asked for): when
+  // no event comes for kSuiteLoadStallLimit while a suite is loading, the run
+  // is ended, the suite named, and the command run once more
+  // (test_flow/suite_load_stall.dart). Before, such a run held its slot until
+  // the 30-minute CPU-idle limit and nothing said which suite it was.
+  final bool watchLoad =
+      classified.kind == HeavyKind.test &&
+      typedTestRunnerOf(command) != null &&
+      loadsSuitesOneByOne(command) &&
+      !command.any((String a) => a.startsWith('--file-reporter'));
+  int exited = 0;
+  for (int attempt = 1; ; attempt++) {
+    final File? report = watchLoad
+        ? File('${heavyStateDir().path}/load-watch/$pid-$attempt.jsonl')
+        : null;
+    report?.parent.createSync(recursive: true);
+    try {
+      p = await Process.start(
+        starts.executable,
+        <String>[
+          ...command.skip(1),
+          if (report != null) ...<String>[
+            '--file-reporter',
+            'json:${report.path}',
+          ],
+        ],
+        workingDirectory: via?.cwd,
+        runInShell: Platform.isWindows,
+        // Through a junction: piped, to write its paths back as this
+        // checkout's.
+        mode: via == null && tail == null
+            ? ProcessStartMode.inheritStdio
+            : ProcessStartMode.normal,
+        environment: lease.childEnvironment,
+      );
+    } on ProcessException catch (e) {
+      closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
+      lease.release();
+      stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');
+      exit(127);
+    }
+    final SuiteLoadGuard? loadGuard = report == null
+        ? null
+        : SuiteLoadGuard(
+            onStall: (List<String> suites) {
+              stderr.writeln(
+                'heavy: $label: '
+                '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
+              );
+              killProcessTree(p.pid);
+            },
+            cpuTime: job?.cpuTime,
+          );
+    final JsonReportTail? follow = report == null
+        ? null
+        : (JsonReportTail(report, loadGuard!)..start());
+    final Future<void>? piped = via != null
+        ? forwardHeavyAnalyzeOutput(p, via)
+        : tail != null
+        ? Future.wait(<Future<void>>[
+            p.stdout.forEach((List<int> d) {
+              stdout.add(d);
+              tail.add(d);
+            }),
+            p.stderr.forEach((List<int> d) {
+              stderr.add(d);
+              tail.add(d);
+            }),
+          ])
+        : null;
+    if (tail != null) p.stdin.close();
+    exited = await p.exitCode;
+    await piped;
+    follow?.close();
+    if (loadGuard?.stalledSuites == null ||
+        attempt > 1 ||
+        cut ||
+        callerLeft ||
+        idleCut) {
+      break;
+    }
+  }
   limit?.cancel();
-  watch?.cancel();
   ran.stop();
   // Ended by itself before the next check came: a command that failed
   // because its console was gone (a grandchild started into it) is the
   // caller's going too, not a red run.
-  if (!callerLeft && !cut && exited != 0 && await caller.settle()) {
+  if (!callerLeft && !idleCut && !cut && exited != 0 && await caller.settle()) {
     callerLeft = true;
   }
-  final int code = callerLeft ? kHeavyCallerGoneExit : exited;
+  final int code = callerLeft
+      ? kHeavyCallerGoneExit
+      : idleCut
+      ? kHeavyIdleExit
+      : exited;
   closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
   lease.release();
   // An attempt still out lost the claim to this machine and backs out by
@@ -855,11 +981,13 @@ class _DistAttempt implements HeavyOffloadAttempt {
   /// worker before it exits. Its exit code; 124 past --max-minutes, 130
   /// after Ctrl-C, [kHeavyCallerGoneExit] once [caller] is gone.
   ///
-  /// A caller that goes does not cut the run short: on Windows only Ctrl-C
-  /// or dist_test's own deadline make it stop the remote run and release
-  /// the worker's checkout (test_flow/dist_stop.dart), the dead console
-  /// carries no Ctrl-C, and killing dist_test (or leaving, which kills it
-  /// through the Job) would leave the remote run holding that checkout.
+  /// A caller that goes is not a reason to kill dist_test from here: it
+  /// watches the same console itself and ends the run in order -- stops the
+  /// remote run, releases the worker's checkout, then exits
+  /// [kHeavyCallerGoneExit] (test_flow/dist_stop.dart). Killing it (or
+  /// leaving, which kills it through the Job) would end the remote work too
+  /// (it follows its ssh session) but leave a batch's checkout lock to go
+  /// stale.
   Future<int> follow({
     required int maxMinutes,
     required HeavyCallerWatch caller,
@@ -899,7 +1027,7 @@ class _DistAttempt implements HeavyOffloadAttempt {
               '$maxMinutes min limit; killing it (the remote run may go on '
               'until its own timeout)',
             );
-            _killTree(p);
+            killProcessTree(p.pid);
           });
     bool callerLeft = false;
     final Timer? watch = !caller.watching
@@ -994,14 +1122,6 @@ Future<int> _gradleConfig(String checkout) async {
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $flutter: ${e.message}');
     return 127;
-  }
-}
-
-void _killTree(Process p) {
-  if (Platform.isWindows) {
-    Process.runSync('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-  } else {
-    p.kill(ProcessSignal.sigkill);
   }
 }
 
@@ -1131,19 +1251,22 @@ void _status() {
 typedef _TestPlan = ({int bookMb, List<String> local});
 
 /// What a test [command] books (its import closure and tester count,
-/// heavy_budget.dart testBookMb) and the command that runs here: `dart test`
-/// when every target's closure stays off dart:ui, else [command] itself.
-/// Whole-directory runs, unreadable targets and a failing closure walk book
-/// the ceiling and run as typed.
+/// heavy_budget.dart testBookMb) and the command that runs here: [command]
+/// under the runner of the package it was started in (test_entry.dart
+/// testCommandFor, which throws [TestEntryMismatch] for a command that
+/// runner cannot take). Whole-directory runs, unreadable targets and a
+/// failing closure walk book the ceiling.
 _TestPlan _testPlan(List<String> command) {
   final List<String>? targets = testTargetsOf(command);
-  TestClosure? closure;
+  int? closureFiles;
   if (targets != null) {
     try {
-      closure = testClosureOf(
+      // v3: v2 files carry the `dart:ui` pseudo edge of the removed
+      // closure-decides-the-runner rule.
+      closureFiles = testClosureFiles(
         Directory.current.path,
         targets,
-        edgeCache: File('${heavyStateDir().path}/closure-edges-v2.json'),
+        edgeCache: File('${heavyStateDir().path}/closure-edges-v3.json'),
       );
     } on Object catch (e) {
       stderr.writeln(
@@ -1151,31 +1274,21 @@ _TestPlan _testPlan(List<String> command) {
       );
     }
   }
-  final String exe = command.first
-      .replaceAll(r'\', '/')
-      .split('/')
-      .last
-      .toLowerCase();
-  List<String> local = command;
-  bool flutter = !exe.startsWith('dart');
-  if (flutter && closure != null && !closure.needsFlutter) {
-    final List<String>? dart = dartTestCommandFor(command);
-    if (dart != null) {
-      stderr.writeln(
-        'heavy: no target reaches dart:ui; running it as dart test '
-        '(one VM, no flutter_tools)',
-      );
-      local = dart;
-      flutter = false;
-    }
+  final List<String> local = testCommandFor(Directory.current.path, command);
+  if (!identical(local, command)) {
+    stderr.writeln(
+      'heavy: this is a pure Dart package; running it as dart test, like '
+      'the dist workers and CI',
+    );
   }
+  final bool flutter = typedTestRunnerOf(local) != TestRunner.dart;
   final int concurrency = testConcurrencyOf(command) ?? kDefaultTestConcurrency;
   final int testers = targets == null
       ? concurrency
       : (targets.length < concurrency ? targets.length : concurrency);
   return (
     bookMb: testBookMb(
-      closureFiles: closure?.files,
+      closureFiles: closureFiles,
       testers: testers,
       flutter: flutter,
     ),

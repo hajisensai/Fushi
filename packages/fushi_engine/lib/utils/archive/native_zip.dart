@@ -385,9 +385,10 @@ void addFileNativeDeflate(
     return;
   }
 
-  final Directory tmpDir = Directory(
-    tempDirectory ?? Directory.systemTemp.path,
-  ).createTempSync('fushi_deflate_');
+  final Directory scratchParent = tempDirectory == null
+      ? Directory.systemTemp
+      : Directory(tempDirectory);
+  final Directory tmpDir = scratchParent.createTempSync('fushi_deflate_');
   try {
     final File tmp = File(p.join(tmpDir.path, 'entry.deflate'));
     final RandomAccessFile out = tmp.openSync(mode: FileMode.writeOnly);

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
@@ -22,10 +20,4 @@ Future<Map<String, String>> readAndroidSystemProxyEnvironment({
     port: port is int ? port : int.tryParse('$port'),
     exclusionList: raw['exclusionList'] as String?,
   );
-}
-
-/// Android 上把系统代理读取器装进出站代理层（其余平台不装：桌面有原生读取，iOS 暂无通道）。
-void installAndroidSystemProxyReader() {
-  if (!Platform.isAndroid) return;
-  installPlatformSystemProxyReader(readAndroidSystemProxyEnvironment);
 }

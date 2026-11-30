@@ -636,8 +636,8 @@ String _renderDictUpdate(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   if (data['started'] == false) return '${data['message']}';
   final String head = data['finished'] == true
-      ? '更新任务 #${data['id']} 已完成'
-      : '更新任务 #${data['id']} 已在后台开始（fushi_cli dict job 查看进度）';
+      ? '更新任务 ${data['id']} 已完成'
+      : '更新任务 ${data['id']} 已在后台开始（fushi_cli dict job 查看进度）';
   final List<Object?> results = (data['results'] as List?) ?? const <Object?>[];
   if (results.isEmpty) {
     return '$head：${((data['targets'] as List?) ?? const <Object?>[]).join('、')}';
@@ -677,7 +677,7 @@ String _renderDictJob(Object? data) {
   if (last is Map) {
     final bool install = last['kind'] == 'install';
     lines.add(
-      '最近一次${install ? '安装' : '更新'} #${last['id']}：'
+      '最近一次${install ? '安装' : '更新'} ${last['id']}：'
       '${last['finished'] == true ? '已完成' : '进行中'}',
     );
     final List<Object?> lastResults =
@@ -716,8 +716,8 @@ String _renderDictRecommended(Object? data) {
 String _renderDictInstall(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final String head = data['finished'] == true
-      ? '安装任务 #${data['id']} 已完成'
-      : '安装任务 #${data['id']} 已在后台开始（fushi_cli dict job 查看进度，dict cancel 取消）';
+      ? '安装任务 ${data['id']} 已完成'
+      : '安装任务 ${data['id']} 已在后台开始（fushi_cli dict job 查看进度，dict cancel 取消）';
   final List<Object?> results = (data['results'] as List?) ?? const <Object?>[];
   if (results.isEmpty) {
     return '$head：${((data['targets'] as List?) ?? const <Object?>[]).join('、')}';

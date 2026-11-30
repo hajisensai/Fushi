@@ -31,6 +31,7 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
+import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/config/server_config.dart'
     show kServerLibraryRootKinds;
 import 'package:fushi_server/src/server_srs.dart';
@@ -80,8 +81,23 @@ bool magnetHasAddressParams(String magnet) {
   return false;
 }
 
+/// 磁力链接参数的两种语义（构造期校验要求地址类参数显式选角色）：
+/// - `server.download.add-with-trackers`：链接带 tracker / web seed 地址，BT 客户端会去
+///   请求它们——会被请求的外部地址，声明即要求先确认；
+/// - `server.download.add`：模型发起的调用只收不带地址参数的磁力（纯 DHT，带了的由
+///   转发层拒掉，见下面的 handler），值只是内容哈希引用，调用方选不了目的主机。
+const OpParam _magnetWithAddresses = OpParam.remoteUrl(
+  'magnet',
+  description: 'Magnet URI.',
+  required: true,
+);
+const OpParam _magnetHashOnly = OpParam.entityRef(
+  'magnet',
+  description: 'Magnet URI.',
+  required: true,
+);
+
 const List<OpParam> _downloadAddParams = <OpParam>[
-  OpParam.string('magnet', description: 'Magnet URI.', required: true),
   OpParam.string(
     'title',
     description: 'Work title (used for organizing and scraping).',
@@ -235,6 +251,71 @@ Future<Map<String, Object?>?> _downloadJob(
   return null;
 }
 
+/// 下载任务的状态读数（`server.download.add` 的 [FushiOp.taskStatus]）：读一次现有的
+/// `GET /api/admin/downloads`，按 `lifecycle`（`VideoDownloadJobLifecycle`：active /
+/// needsAttention / completed / failed / cancelled，与 app 下载中心同一套值）映射。
+/// `needsAttention` = 流水线停下等人处理，不会自己再推进，对轮询而言是终点。任务记录
+/// 已不在了回 404（轮询方当失败结束）。
+Future<OpTaskStatus> serverDownloadTaskStatus(
+  AdminDispatch dispatch,
+  String jobId,
+) async {
+  final Map<String, Object?>? job = await _downloadJob(dispatch, jobId);
+  if (job == null) {
+    throw CtlFailure.notFound('download job $jobId no longer exists');
+  }
+  final String lifecycle = '${job['lifecycle']}';
+  final String label = 'download ${job['title'] ?? jobId} $lifecycle';
+  final Object? error = job['lastError'];
+  return switch (lifecycle) {
+    'completed' => OpTaskStatus(
+      terminal: true,
+      succeeded: true,
+      summary: label,
+      data: job,
+    ),
+    'needsAttention' || 'failed' || 'cancelled' => OpTaskStatus(
+      terminal: true,
+      summary: error == null ? label : '$label: $error',
+      data: job,
+    ),
+    _ => OpTaskStatus(terminal: false, summary: label, data: job),
+  };
+}
+
+/// 后台动作任务的状态读数（`server.scan` / `server.scrape.sweep` /
+/// `server.scrape.ai-identify` / `server.model.pull` 的 [FushiOp.taskStatus]）：读一次
+/// `GET /api/admin/tasks/<id>`（[AdminTask.toJson]）。任务表只在服务端进程内，重启后
+/// 旧 id 是 404——原样抛出，轮询方当失败结束。
+Future<OpTaskStatus> serverAdminTaskStatus(
+  AdminDispatch dispatch,
+  String taskId,
+) async {
+  final Map<String, Object?> task = await _getMap(
+    dispatch,
+    '${ServerTaskOps.root}/${_enc(taskId)}',
+  );
+  final String state = '${task['state']}';
+  final Object? subject = task['subject'];
+  final String label =
+      '${task['kind']}${subject == null ? '' : ' $subject'} $state';
+  final Object? detail = task['error'] ?? task['summary'];
+  final String summary = detail == null ? label : '$label: $detail';
+  if (state == AdminTaskState.succeeded.name) {
+    return OpTaskStatus(
+      terminal: true,
+      succeeded: true,
+      summary: summary,
+      data: task,
+    );
+  }
+  return OpTaskStatus(
+    terminal: state == AdminTaskState.failed.name,
+    summary: summary,
+    data: task,
+  );
+}
+
 Future<Map<String, Object?>?> _subscription(
   AdminDispatch dispatch,
   String id,
@@ -360,14 +441,16 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
     ),
   );
 
+  // [backgroundTask]：admin API 把这个动作登记成后台任务、回包带 `taskId`
+  // （admin_tasks.dart）——于是它是 longRunning，状态按任务 id 读。
   void irreversible(
     String id,
     String method,
     String path,
     String summary, {
     List<OpParam> params = const <OpParam>[],
-    bool longRunning = false,
     Object? Function(Object? result)? view,
+    bool backgroundTask = false,
   }) => op(
     OpDescription(
       id: id,
@@ -375,7 +458,10 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
       pattern: path,
       summary: summary,
       risk: OpRisk.irreversible,
-      longRunning: longRunning,
+      longRunning: backgroundTask,
+      taskStatus: backgroundTask
+          ? (String taskId) => serverAdminTaskStatus(dispatch(), taskId)
+          : null,
       params: <OpParam>[...params, _confirmGate],
     ),
     handler: view == null ? null : _forward(dispatch, gated: true, view: view),
@@ -390,6 +476,19 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
   );
 
   // ── 只读 ───────────────────────────────────────────────────────────
+  routes.add(
+    ServerTaskOps.get
+        .bind(
+          handler: (OpArgs args) => adminCall(
+            dispatch(),
+            'GET',
+            ServerTaskOps.get.fillPath(<String, String>{
+              ServerTaskOps.id.name: args.requiredText(ServerTaskOps.id),
+            }),
+          ),
+        )
+        .route,
+  );
   read(
     'server.status',
     '/api/admin/status',
@@ -638,8 +737,11 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
               'it already finished.',
     risk: OpRisk.write,
     confirm: withAddresses,
+    // 回包里的 jobId 就是任务 id；AI 运行时按它轮询到下载结束再报告、续一轮。
     longRunning: true,
+    taskStatus: (String jobId) => serverDownloadTaskStatus(dispatch(), jobId),
     params: <OpParam>[
+      withAddresses ? _magnetWithAddresses : _magnetHashOnly,
       ..._downloadAddParams,
       if (withAddresses)
         const OpParam.userGate(
@@ -909,7 +1011,8 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
       params: const <OpParam>[
         OpParam.string(
           'subtitleLanguage',
-          description: 'Preferred subtitle language code, e.g. ja, en, zh.',
+          description:
+              'Preferred subtitle language code, e.g. ja, en, zh-Hant. Empty string = auto (follow the language of each video).',
         ),
         OpParam.string(
           'metadataLocale',
@@ -1210,6 +1313,8 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
   );
 
   // ── 不可逆（用户在确认卡片上点了才跑）──────────────────────────────
+  // 扫描 / 补刮 / AI 识别 / 拉模型是「启动后台动作就返回」：admin API 把它们登记成
+  // 任务、回包带 taskId，AI 运行时按它轮询 `tasks/<id>` 到终态再报告、续一轮。
   irreversible(
     'server.scan',
     'POST',
@@ -1221,14 +1326,14 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         description: 'Override the configured prune behaviour for this scan.',
       ),
     ],
-    longRunning: true,
+    backgroundTask: true,
   );
   irreversible(
     'server.scrape.sweep',
     'POST',
     '/api/admin/scrape/sweep',
     'Scrape metadata for all pending video works now (writes identified metadata into the index).',
-    longRunning: true,
+    backgroundTask: true,
   );
   irreversible(
     'server.scrape.ai-identify',
@@ -1242,7 +1347,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
-    longRunning: true,
+    backgroundTask: true,
   );
   irreversible(
     'server.subscription.check',
@@ -1323,7 +1428,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         required: true,
       ),
     ],
-    longRunning: true,
+    backgroundTask: true,
   );
 
   // ── 复习库内容（与 app 同一份 engine 路由 / 描述 / 撤销）────────────────

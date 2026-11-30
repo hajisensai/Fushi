@@ -12,7 +12,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     final Directory support = await AppPaths.supportRootDirectory();
     return VideoMineQueue(
       db: appModel.database,
-      root: Directory(p.join(support.path, VideoMineQueue.dirName)),
+      root: Directory(AppStorageArea.videoMineQueue.pathUnder(support.path)),
     );
   }
 

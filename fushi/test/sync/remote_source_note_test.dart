@@ -15,6 +15,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 final CardSourceLink sourceLink = CardSourceLink(
@@ -267,7 +268,7 @@ void main() {
         'fushi_source_test_',
       );
       final _Service service = _Service();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: dir.path,
         port: 0,
         token: 'token',

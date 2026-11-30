@@ -1019,17 +1019,6 @@ void main() {
       expect(hashed, 1);
     });
 
-    test('落盘文件名在给定缓存目录下', () {
-      final Directory dir = Directory(p.join(root.path, 'cache'));
-      expect(
-        p.equals(
-          contentHashCacheFile(dir).path,
-          p.join(dir.path, 'content_hash_cache.json'),
-        ),
-        isTrue,
-      );
-    });
-
     test('大小 / 修改时刻没变就不重算；变了重算；落盘后新实例直接复用', () async {
       final File f = write(p.join(root.path, 'a.bin'), 'hello');
       final File store = File(p.join(root.path, 'cache.json'));

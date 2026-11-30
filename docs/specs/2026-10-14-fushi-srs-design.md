@@ -151,7 +151,7 @@ Yomitan 导出释义时每部词典内联一份 `<style>`，同一部词典的�
 - 第 0 步里只能在真机 / 真实 Anki 上做的项：Anki 导出 → 导入 → 回导的 mod 实测、真实 revlog 与 Anki 的 S/D 对拍、iOS 伞形静态库真机链接、移动端优化器耗时与内存、Lapis JS 宿主依赖、bookKey 跨设备身份结论。
 - 复习页卡面媒体（虚拟域拦截、`[sound:]` 播放）只在测试替身下验证过，没有在真机 WebView 上跑过。
 - 「含睡眠的开机单调时钟」：纯 Dart 拿不到，退到本进程 Stopwatch（同一进程内改系统时间不影响，进程重启后重新校时）。
-- iOS：伞形 crate `native/fushi_ios_umbrella/` 已就绪，Runner 还没切换，iOS 包里暂无排程内核（SRS 只能浏览、不能复习）。
+- ~~iOS：伞形 crate `native/fushi_ios_umbrella/` 已就绪，Runner 还没切换，iOS 包里暂无排程内核（SRS 只能浏览、不能复习）。~~已解决：2026-10-15 Runner 切到伞形库，iOS 包带排程内核；2026-11-28 起排程内核五端都是硬依赖，「没有内核、只能浏览」这个状态在代码里已不存在（加载不了即报错）。
 - 发布 workflow 的 fushi_fsrs 步骤还没在 Actions 上真跑过。
 - 无头服务端还没有 SRS 装配（AnkiConnect 兼容层只在 app 侧挂；`fushi_server/lib/src/host_bindings.dart` 留了 TODO）。
   客户端照常经互联把 SRS 文件写进服务端的同步目录、彼此经它同步；服务端自己不读不写 SRS 数据。
@@ -808,9 +808,12 @@ PR1：内核包
   【修4】iOS 接入照 fushi_p2p：build_ios_staticlib.sh 生成 xcconfig 片段，fushi/ios/Flutter/*.xcconfig 可选 include，
   【修8】Runner OTHER_LDFLAGS 改为只 -force_load 伞形库（替换现有的 $(FUSHI_P2P_LDFLAGS)），CI 的 iOS job 改编伞形库。
   【修8】无头服务端（C-5）：服务端只发 Linux x64 与 Windows x64，fushi_fsrs 的这两份 prebuilt 进 release-server.yml
-  的随包步骤，按 bin/../lib/<裸名> 定位；服务端缺库时 SRS 能力判不可用，不崩。
+  的随包步骤，按 bin/../lib/<裸名> 定位。（2026-11-28 更正：原写「服务端缺库时 SRS 能力判不可用，不崩」，
+  已废——fushi_fsrs 在登记表里是 `required: always`，服务端与 app 一样缺库即加载失败、直接报错，
+  没有「SRS 不可用但照常起服务」这个状态。）
 - packages/fushi_srs/：纯 Dart，不依赖 Flutter（app 和无头服务端共用）。
-  内容：FFI 绑定（库缺失时能力判不可用，不崩溃）、上层策略（步长、确定性 fuzz、最大间隔、翻日）、
+  内容：FFI 绑定（2026-11-28 更正：库是硬依赖，加载不了抛 `FushiFsrsUnavailableError`，不再有
+  「判不可用」的降级）、上层策略（步长、确定性 fuzz、最大间隔、翻日）、
   【修3】HLC 实现、【修4】确定性 ID 生成（铁律 C 规则表 + cardId 含 clozeOrd）、
   【修4】「最后一条有效日志」选取与 S/D 输入收集（铁律 A / B，不做状态机重放）。
 - 【修6】fushi_srs 里定义 SrsAlgorithm 枚举（fsrs7 / fsrs6）与「本机可用算法」判定，

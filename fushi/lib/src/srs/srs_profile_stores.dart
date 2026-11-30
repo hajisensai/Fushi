@@ -52,8 +52,8 @@ class SrsProfileStoresDeps {
   /// `srs_media` / 释义样式所在的支持目录。
   final Future<Directory> Function() supportRoot;
 
-  /// FSRS 排程内核（原生库不可用时为 null）。
-  final FsrsEngine? Function() engine;
+  /// FSRS 排程内核。
+  final FsrsEngine Function() engine;
 }
 
 /// 各配置的复习副本：App 激活配置的那份（由 `srsStoreProvider` 经 [activate] 交进来）+ 浏览器扩展

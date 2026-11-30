@@ -1,9 +1,39 @@
 part of '../local_library_host_service.dart';
 
 /// 本地音频源域（B4 按域拆出）：.fushiaudio 包清单 / 导出 / 导入 / 删除。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostLocalAudio
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalAudioSourceLibraryHost extends _LibraryHostModule
+    implements LocalAudioLibraryHost {
+  LocalAudioSourceLibraryHost({
+    required LibraryHostContext context,
+    required List<LocalAudioDbEntry> Function() localAudioEntries,
+    required Directory localAudioStagingDir,
+    required Future<void> Function(LocalAudioPackageContents)
+    onLocalAudioImported,
+    required Future<void> Function(String contentId) removeLocalAudioEntry,
+  }) : _localAudioEntriesProvider = localAudioEntries,
+       _localAudioStagingDir = localAudioStagingDir,
+       _onLocalAudioImported = onLocalAudioImported,
+       _removeLocalAudioEntry = removeLocalAudioEntry,
+       super(context);
+
+  /// 当前已注册的本地音频来源列表，**每次现读**（BUG-2815：host 服务在互联启动时只构造一次，
+  /// 传快照会让之后新增 / 删除的库在清单与导出里都看不见）。
+  List<LocalAudioDbEntry> get _localAudioEntries =>
+      _localAudioEntriesProvider();
+  final List<LocalAudioDbEntry> Function() _localAudioEntriesProvider;
+
+  /// importLocalAudio 解包用临时目录。
+  final Directory _localAudioStagingDir;
+
+  /// 本地音频包解包后的注册回调。app 传 AppModel.importSyncedLocalAudioDb，服务端传
+  /// `LocalAudioLibraryStore.importPackage`。
+  final Future<void> Function(LocalAudioPackageContents) _onLocalAudioImported;
+
+  /// deleteLocalAudio 回调。参数是要删的库的**内容身份**（HBK-AUDIT-022：不再按显示名删），
+  /// 回调删掉所有身份等于它的登记。app 传 AppModel 的实现，服务端传 `LocalAudioLibraryStore.remove`。
+  final Future<void> Function(String contentId) _removeLocalAudioEntry;
   // ── 本地音频（T3.1）────────────────────────────────────────────────────────
 
   /// host 当前本地音频来源清单（从注入的 [_localAudioEntries] 取 displayName，
@@ -15,7 +45,7 @@ mixin _LocalLibraryHostLocalAudio
   Future<List<RemoteLocalAudioInfo>> listLocalAudio() async {
     return <RemoteLocalAudioInfo>[
       for (final LocalAudioDbEntry e in _localAudioEntries)
-        if (File(e.path).existsSync())
+        if (await File(e.path).exists())
           RemoteLocalAudioInfo(
             displayName: e.displayName,
             contentId: await resolveLocalAudioContentId(e),
@@ -73,26 +103,16 @@ mixin _LocalLibraryHostLocalAudio
   }
 
   /// 把本地音频包文件导入 host（解包 + 注册）。
-  /// 需要在构造器传入 [onLocalAudioImported] 回调；回调为 null 时抛 [UnsupportedError]。
   @override
   Future<void> importLocalAudio(File packageFile) async {
-    final Future<void> Function(LocalAudioPackageContents)? callback =
-        _onLocalAudioImported;
-    if (callback == null) {
-      throw UnsupportedError(
-        'importLocalAudio requires onLocalAudioImported callback to be provided',
-      );
-    }
     await _runExclusive(() async {
-      final Directory stagingDir =
-          _localAudioStagingDir ?? Directory.systemTemp;
       final LocalAudioPackageContents contents = await _packages
           .importLocalAudioPackage(
             packageFile: packageFile,
-            stagingDir: stagingDir,
+            stagingDir: _localAudioStagingDir,
           );
       try {
-        await callback(contents);
+        await _onLocalAudioImported(contents);
       } finally {
         // 登记回调已把 DB 拷进库目录（或按重名跳过）；解包副本动辄几百 MB，
         // 不删会在 staging 目录里每推一次攒一份（BUG-2815）。
@@ -108,14 +128,12 @@ mixin _LocalLibraryHostLocalAudio
   /// 的删除）时无法确认要删哪一份，不删（幂等返回）。
   ///
   /// 注：本地音频来源的注册信息存于 Preferences（不在 Drift DB），删除经
-  /// [_removeLocalAudioEntry] 回调（按内容身份删），生产由 AppModel / 服务端注入。
-  /// 回调为 null 时静默跳过（幂等）。[key] 含路径穿越字符时抛 [ArgumentError]。
+  /// [_removeLocalAudioEntry] 回调（按内容身份删），由 AppModel / 服务端注入。
+  /// [key] 含路径穿越字符时抛 [ArgumentError]。
   @override
   Future<void> deleteLocalAudio(String key) async {
     _assertSafeName(key);
-    final Future<void> Function(String)? remover = _removeLocalAudioEntry;
-    if (remover == null) return; // 回调未注入：静默跳过（幂等）
     if (!isLocalAudioContentId(key)) return;
-    await _runExclusive(() => remover(key));
+    await _runExclusive(() => _removeLocalAudioEntry(key));
   }
 }

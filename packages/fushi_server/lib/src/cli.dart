@@ -21,10 +21,13 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
+    show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
@@ -541,11 +544,26 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
           'Fetching metadata (only for titles never identified)…',
         ),
       );
-      await videoScrape.sweep();
+      final VideoScrapeSweepRound round = await videoScrape.sweep();
       final Map<String, Object?> st = videoScrape.status();
+      // 按这一轮自己的结果报：批次出错 / 被取消不说「刮削完成」。
+      final String outcome = switch (round.status) {
+        VideoScrapeSweepStatus.completed =>
+          '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
+        VideoScrapeSweepStatus.nothingToDo =>
+          '${tr('刮削完成', 'Metadata done')}: '
+              '${tr('没有需要刮削的作品', 'nothing to fetch')}',
+        VideoScrapeSweepStatus.failed =>
+          '${tr('刮削失败', 'Metadata fetch failed')}: ${round.error}',
+        VideoScrapeSweepStatus.cancelled => tr(
+          '刮削被取消',
+          'Metadata fetch cancelled',
+        ),
+        VideoScrapeSweepStatus.disabled || VideoScrapeSweepStatus.deferred =>
+          tr('刮削没有运行', 'Metadata fetch did not run'),
+      };
       stdout.writeln(
-        '${tr('刮削完成', 'Metadata done')}: '
-        '${st['lastReport'] ?? tr('没有需要刮削的作品', 'nothing to fetch')}'
+        '$outcome'
         '${st['tmdbAvailable'] == true ? '' : tr('（未配置 tmdb_api_key，TMDB 不可用）', ' (no tmdb_api_key set; TMDB unavailable)')}',
       );
       final int pending = await videoScrape.pendingCount();
@@ -615,14 +633,14 @@ Future<int> _pair(ServerRuntime rt, List<String> rest) async {
         );
         return 64;
       }
-      final int n = await rt.db.revokePairedPeer(rest[1]);
-      await InterconnectOwnerDeviceStore(rt.db).forgetPeer(rest[1]);
+      // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
+      final bool revoked = await revokeInterconnectPairedPeer(rt.db, rest[1]);
       stdout.writeln(
-        n == 0
+        !revoked
             ? tr('没有这个对端', 'No such peer')
             : tr('已吊销 ${rest[1]}', 'Revoked ${rest[1]}'),
       );
-      return n == 0 ? 1 : 0;
+      return revoked ? 0 : 1;
     default:
       stderr.writeln(
         tr(

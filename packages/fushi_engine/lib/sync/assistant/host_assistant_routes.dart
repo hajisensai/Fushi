@@ -1,4 +1,5 @@
-/// `/api/assistant` 的 shelf 路由（鉴权由 FushiSyncServer middleware 统一做）。
+/// `/api/assistant` 的 shelf 路由。判门在互联端点表上（[HostAssistantInterconnectModule.routes]）：
+/// 会话路由收任一有效凭据，会话历史整棵子树只收已配对设备（表上的 `pairedPeer` 门）。
 ///
 /// ```
 /// POST   /api/assistant/sessions                 {feature, locale, resume?} → {id, revision, view}
@@ -14,7 +15,9 @@
 ///
 /// 开不了会话（host 没指派 AI / 下载没配好 / 要续接的会话正被别处打开着）→ 409
 /// `{reason}`；会话不存在 → 404。历史路由：共享口令 / 认不出的设备 → 403
-/// `{error: paired_peer_required}`；会话不在或不是这台设备发起的 → 404（不区分）。
+/// `{error: paired_peer_required}`（端点表判，先于任何参数校验）；会话不在或不是这台设备发起的 → 404
+/// （不区分）。`POST sessions` 带 `resume` 同样要已配对设备——这一条由请求体决定，路由的门判不了，
+/// handler 读出 `resume` 后在门产出的凭证上判（[InterconnectCaller.requirePairedPeer]），表回同一种 403。
 ///
 /// 兼容：老 host 没有 `history` 路由也不认 `resume` 字段——客户端只在能力位宣告了
 /// `agentHistory` 时才发它们；老客户端从不发，行为同升级前。
@@ -46,25 +49,45 @@ Future<Map<String, Object?>?> _readObject(shelf.Request request) async {
 
 bool _badId(String id) => id.isEmpty || id.contains('..') || id.contains('/');
 
+List<String> _segments(String reqPath) => reqPath
+    .substring('/api/assistant'.length)
+    .split('/')
+    .where((String s) => s.isNotEmpty)
+    .map(Uri.decodeComponent)
+    .toList(growable: false);
+
+/// 会话与历史两组路由共用的错误翻译。「要已配对设备」在进服务之前就已经在门的凭证上判过（历史路由的
+/// `pairedPeer` 门、续接的 [InterconnectCaller.requirePairedPeer]）；服务再抛 [HostAssistantPeerRequired]
+/// 只剩一种情况——判门之后这台设备在配对表里被吊销了，照样交回表回同一种拒绝。
+Future<shelf.Response> _translating(
+  Future<shelf.Response> Function() run,
+) async {
+  try {
+    return await run();
+  } on HostAssistantUnavailable catch (e) {
+    return _json(<String, Object?>{'reason': e.reason}, status: 409);
+  } on HostAssistantPeerRequired {
+    throw const InterconnectPairedPeerRequired();
+  } on HostAssistantHistoryNotFound {
+    return shelf.Response.notFound('No such session');
+  } on ArgumentError catch (e) {
+    return shelf.Response(400, body: '${e.message}');
+  } on FormatException catch (e) {
+    return shelf.Response(400, body: e.message);
+  }
+}
+
+/// `/api/assistant/sessions*`（`/api/assistant/history*` 是另一条路由：[handleHostAssistantHistoryRequest]）。
 Future<shelf.Response> handleHostAssistantRequest(
   HostAssistantSessions sessions,
   shelf.Request request,
   String method,
-  String reqPath, {
-  HostAssistantCaller caller = HostAssistantCaller.anonymous,
-}) async {
-  final List<String> seg = reqPath
-      .substring('/api/assistant'.length)
-      .split('/')
-      .where((String s) => s.isNotEmpty)
-      .map(Uri.decodeComponent)
-      .toList(growable: false);
-  if (seg.isEmpty) return shelf.Response.notFound('Unknown assistant route');
-  try {
-    if (seg.first == 'history') {
-      return await _handleHistory(sessions, request, method, seg, caller);
-    }
-    if (seg.first != 'sessions') {
+  String reqPath,
+  InterconnectCaller caller,
+) {
+  final List<String> seg = _segments(reqPath);
+  return _translating(() async {
+    if (seg.isEmpty || seg.first != 'sessions') {
       return shelf.Response.notFound('Unknown assistant route');
     }
     if (seg.length == 1) {
@@ -80,11 +103,19 @@ Future<shelf.Response> handleHostAssistantRequest(
       if (resume != null && (resume is! String || _badId(resume))) {
         return shelf.Response(400, body: 'resume must be a session id');
       }
+      // 会话归属（BUG-4067）：够已配对设备信任级的才算「哪台设备」发起的；共享口令 / legacy 行 / 老
+      // client 是匿名调用方——能开会话。续接存档会话则**必须**是已配对设备：这条要求由请求体决定，在门
+      // 产出的凭证上判，不够就由表回 403，进不了服务。
+      final InterconnectPairedCaller? peer = resume == null
+          ? await caller.asPairedPeer()
+          : await caller.requirePairedPeer();
       return _json(
         await sessions.open(
           feature,
           locale: locale,
-          caller: caller,
+          caller: peer == null
+              ? HostAssistantCaller.anonymous
+              : HostAssistantCaller(peerToken: peer.peerToken),
           resume: resume as String?,
         ),
       );
@@ -120,19 +151,21 @@ Future<shelf.Response> handleHostAssistantRequest(
       return _json(envelope);
     }
     return shelf.Response.notFound('Unknown assistant route');
-  } on HostAssistantUnavailable catch (e) {
-    return _json(<String, Object?>{'reason': e.reason}, status: 409);
-  } on HostAssistantPeerRequired {
-    return _json(const <String, Object?>{
-      'error': 'paired_peer_required',
-    }, status: 403);
-  } on HostAssistantHistoryNotFound {
-    return shelf.Response.notFound('No such session');
-  } on ArgumentError catch (e) {
-    return shelf.Response(400, body: '${e.message}');
-  } on FormatException catch (e) {
-    return shelf.Response(400, body: e.message);
-  }
+  });
+}
+
+/// `/api/assistant/history*`：[caller] 是已配对设备（端点表上这条路由的门保证）。
+Future<shelf.Response> handleHostAssistantHistoryRequest(
+  HostAssistantSessions sessions,
+  shelf.Request request,
+  String method,
+  String reqPath,
+  HostAssistantCaller caller,
+) {
+  final List<String> seg = _segments(reqPath);
+  return _translating(
+    () => _handleHistory(sessions, request, method, seg, caller),
+  );
 }
 
 Future<shelf.Response> _handleHistory(
@@ -189,31 +222,60 @@ class HostAssistantInterconnectModule extends InterconnectHostModule {
   final HostAssistantSessions? sessions;
 
   @override
-  String get capabilityKey => 'assistant';
+  String get name => 'assistant';
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability('assistant', capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async => sessions?.capability();
 
   @override
-  List<String> get routePrefixes => const <String>['/api/assistant'];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    // 会话历史（BUG-4067）整棵子树只对已配对设备：门声明在表上，共享口令 / 认不出的设备进不了 handler。
+    InterconnectRoute.on<InterconnectPairedCaller, HostAssistantSessions>(
+      const InterconnectPath.subtree('/api/assistant/history'),
+      feature: feature,
+      gate: InterconnectGate.pairedPeer(),
+      handler: handleHistory,
+    ),
+    InterconnectRoute.on<InterconnectCaller, HostAssistantSessions>(
+      const InterconnectPath.subtree('/api/assistant'),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostAssistantSessions? s = sessions;
-    if (s == null) return shelf.Response.notFound('Host assistant off');
-    // 会话归属（BUG-4067）：认得出的 per-peer 口令才算「哪台设备」；共享口令 / 老 client 是匿名
-    // 调用方——能开会话，但看不到任何会话历史。
-    final String? peerToken = await request.pairedPeerToken();
-    return handleHostAssistantRequest(
-      s,
-      request.raw,
-      request.method.toUpperCase(),
-      request.path,
-      caller: peerToken != null
-          ? HostAssistantCaller(peerToken: peerToken)
-          : HostAssistantCaller.anonymous,
-    );
-  }
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，handler 收到的会话表恒非空。
+  late final InterconnectFeature<HostAssistantSessions> feature =
+      InterconnectFeature<HostAssistantSessions>('assistant', () => sessions);
+
+  Future<shelf.Response> handleHistory(
+    InterconnectRequest request,
+    InterconnectPairedCaller caller,
+    HostAssistantSessions s,
+  ) => handleHostAssistantHistoryRequest(
+    s,
+    request.raw,
+    request.method.toUpperCase(),
+    request.path,
+    HostAssistantCaller(peerToken: caller.peerToken),
+  );
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    HostAssistantSessions s,
+  ) => handleHostAssistantRequest(
+    s,
+    request.raw,
+    request.method.toUpperCase(),
+    request.path,
+    caller,
+  );
 
   @override
   Future<void> dispose() async => sessions?.dispose();

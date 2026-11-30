@@ -47,6 +47,9 @@ on:
       - '.github/actions/native-store-names/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/workflows/native-cache-warm.yml'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
 
 permissions:
   contents: read
@@ -245,12 +248,8 @@ jobs:
         run: |
           set -euo pipefail
           dart pub get
-          # 库加载失败时整组 skip、退出码 0；断言 skip 原因没出现（同 PR 门）。
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          # 原生库是硬依赖：加载不了测试直接红，退出码就是判据（同 PR 门）。
+          dart test --reporter expanded
       - name: Save fushi_p2p .so to native artifact store
         if: steps.p2p_store.outputs.hit != 'true'
         uses: ./.github/actions/native-artifact-store

@@ -33,6 +33,7 @@ import 'package:fushi_asr_core/asr_core.dart' show ModelDownloadEvent;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 要分析的一首。
 @immutable
@@ -392,15 +393,15 @@ class MusicAudioAnalysisService {
   static MusicAudioAnalysisService get instance =>
       _instance ??= MusicAudioAnalysisService(
         cacheDir: () async => Directory(
-          p.join(
+          AppStorageArea.musicAnalysisCache.pathUnder(
             (await AppPaths.appCacheRootDirectory()).path,
-            'music_analysis',
           ),
         ),
         modelsDir: () async => Directory(
           p.join(
-            (await AppPaths.supportRootDirectory()).path,
-            'music_analysis_models',
+            AppStorageArea.musicAnalysisModels.pathUnder(
+              (await AppPaths.supportRootDirectory()).path,
+            ),
             kMusicAnalysisModelsVersion,
           ),
         ),
@@ -666,23 +667,20 @@ class MusicAudioAnalysisService {
   }
 
   Future<bool> _ensureStarted() => _started ??= () async {
-    try {
-      final MusicAudioAnalysisEngine engine = _engineFactory();
-      final int status = engine.start();
-      if (status != FfcStatus.ok) {
-        _log('start', 'ffc_mana_start status $status');
-        return false;
-      }
-      _engine = engine;
-      _sub = engine.events.listen(_onEvent);
-      await _configureModels();
-      final Directory cache = await _cacheDir();
-      if (!cache.existsSync()) await cache.create(recursive: true);
-      return true;
-    } on FushiComputeUnavailableError catch (e, st) {
-      _log('start', e, st);
+    // fushi_compute 是硬依赖：库加载不了 / 缺 music_analysis 符号是部署缺陷，
+    // `FushiComputeUnavailableError` 原样抛，不并进「引擎没起来 → false」。
+    final MusicAudioAnalysisEngine engine = _engineFactory();
+    final int status = engine.start();
+    if (status != FfcStatus.ok) {
+      _log('start', 'ffc_mana_start status $status');
       return false;
     }
+    _engine = engine;
+    _sub = engine.events.listen(_onEvent);
+    await _configureModels();
+    final Directory cache = await _cacheDir();
+    if (!cache.existsSync()) await cache.create(recursive: true);
+    return true;
   }();
 
   /// 把本机已有的模型交给引擎（下载完 / 删掉后再调一次）。
