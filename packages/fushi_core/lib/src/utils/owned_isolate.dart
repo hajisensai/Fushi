@@ -25,7 +25,9 @@
 /// * 事后补查也不行：对已退出的 isolate `addOnExitListener` / `ping` / 往它的端口发消息都静默无回音，没有
 ///   任何消息可供辅助 isolate 判断「所有者已经没了」；唯一的办法是超时，那是拿延迟掩盖症状。
 /// 所以登记放在辅助 isolate 入口最前（[spawnOwnedIsolate] 的跳板里，先于用户入口的任何代码），窗口只剩
-/// VM 起 isolate 到跑第一行这段（毫秒级）。
+/// VM 起 isolate 到跑第一行这段（毫秒级）。登记是发往所有者控制端口的带外消息，VM 先于普通消息处理带外
+/// 消息，所以所有者一旦收到辅助 isolate 发来的第一条普通消息（各处的 ready / 握手端口），登记必已生效：
+/// 先等握手的调用方，窗口只剩「spawn 返回到收到握手」之间所有者被 kill 这一种。
 library;
 
 import 'dart:async';
@@ -35,7 +37,11 @@ import 'dart:isolate';
 /// [Isolate.exit]，不论它还开着多少端口。
 ///
 /// 监听端口不拖住被起的 isolate：它自己没事可做时照常退出。退出发生在消息之间，进行中的同步代码 / 原生调用
-/// 会先返回。[entryPoint] 与 [message] 的可发送性要求与 [Isolate.spawn] 相同。
+/// 会先返回；但跨 `await` 的异步流程会在任意一个 `await` 处被截断，不跑 finally。所以一个要么全做要么不做的
+/// 单元（库事务、成对的原生开 / 关）不能跨 `await` 摊在被起的 isolate 里，除非所有者与进程同寿：例如 drift
+/// 服务端在客户端 isolate 退出时只断开通道、不回滚也不释放它开着的事务（drift 2.33 `server_impl.dart`
+/// `serve` / `_releaseExecutor`），之后同一个库的所有写入都会排在那个事务后面永远等下去。
+/// [entryPoint] 与 [message] 的可发送性要求与 [Isolate.spawn] 相同。
 Future<Isolate> spawnOwnedIsolate<T>(
   void Function(T message) entryPoint,
   T message, {
