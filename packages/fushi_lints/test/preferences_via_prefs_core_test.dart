@@ -339,18 +339,290 @@ int f(AppModel app) {
     },
     'readyCheck_sameNamedUnmarked_clean':
         (PreferencesViaPrefsCoreTest t) async {
-          // 没带 @loadState 的同名成员（别的类的 isInitialised / 数据库的
-          // prefsCoreOrNull 等）不是来源。
+          // 没带 @loadState 的同名成员（别的类的 isInitialised / isDatabaseReady /
+          // isLoaded）不是来源；没带 @throwsUntilLoaded 的同名 getter 在 try 里读也不算。
+          // （偏好缓存自己的装载状态已不对外暴露成值：FushiDatabase.prefsCoreOrNull 删了，
+          // PrefsCore.isLoaded 收成只抛不答的 requireLoaded()。）
           await t.assertNoDiagnostics('''
 class Other {
   bool get isInitialised => true;
-  bool get isDatabaseOpen => true;
-  Object? get prefsCoreOrNull => null;
+  bool get isDatabaseReady => true;
+  bool get isLoaded => true;
+  Object get prefsRepo => 1;
 }
 
-bool f(Other o) => o.isInitialised && o.isDatabaseOpen && o.prefsCoreOrNull != null;
+bool f(Other o) {
+  try {
+    o.prefsRepo;
+  } catch (_) {}
+  return o.isInitialised && o.isDatabaseReady && o.isLoaded;
+}
 ''');
         },
+    'readyCheck_catchNotLoaded_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审变异 MUT_catchNotLoaded：去掉装载前分支以后，同一个问法换成靠异常问——
+          // try 里读「没装载就抛」的访问器、catch 住给默认值。catch-all、on 超类型
+          // （Object / Error / StateError）、on 专用类型、局部函数与私有成员转发、带标记
+          // 的顶层 provider 与 PrefsCore 读入口都算；每次访问只计在最内层接得住它的 try 上。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:fushi_core/src/prefs/prefs_core.dart';
+import 'package:test/src/models/app_model.dart';
+
+@throwsUntilLoaded
+final Object prefsCoreProvider = 1;
+
+bool _read(AppModel a) => a.flagPref;
+
+bool a(AppModel app) {
+  try {
+    return app.flagPref;
+  } on StateError {
+    return false;
+  }
+}
+
+bool b(AppModel app) {
+  try {
+    return app.flagPref;
+  } catch (_) {
+    return true;
+  }
+}
+
+Object c(AppModel app) {
+  try {
+    return app.prefsRepo;
+  } on Object {
+    return 0;
+  }
+}
+
+Object d(AppModel app) {
+  try {
+    return app.prefsRepo;
+  } on Error catch (e) {
+    return e;
+  }
+}
+
+Object e(AppModel app) {
+  try {
+    return app.prefsRepo;
+  } on PrefsNotLoadedError {
+    return 0;
+  }
+}
+
+bool f(AppModel app) {
+  bool read() => app.flagPref;
+  try {
+    return read();
+  } catch (_) {
+    return false;
+  }
+}
+
+bool g(AppModel app) {
+  try {
+    return _read(app);
+  } catch (_) {
+    return false;
+  }
+}
+
+int h(PrefsCore core) {
+  try {
+    return core.get('k');
+  } on StateError {
+    return 0;
+  }
+}
+
+Object i() {
+  try {
+    return prefsCoreProvider;
+  } catch (_) {
+    return 0;
+  }
+}
+
+bool j(AppModel app) {
+  try {
+    try {
+      return app.flagPref;
+    } on FormatException {
+      return false;
+    }
+  } catch (_) {
+    return true;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'flagPref;', occurrence: 1, length: 8),
+            t.lintAt(src, 'flagPref;', occurrence: 2, length: 8),
+            t.lintAt(src, 'prefsRepo;', occurrence: 0, length: 9),
+            t.lintAt(src, 'prefsRepo;', occurrence: 1, length: 9),
+            t.lintAt(src, 'prefsRepo;', occurrence: 2, length: 9),
+            t.lintAt(src, 'read();', length: 4),
+            t.lintAt(src, '_read(app)', length: 5),
+            t.lintAt(src, "get('k')", length: 3),
+            t.lintAt(src, 'prefsCoreProvider;', occurrence: 0, length: 17),
+            t.lintAt(src, 'flagPref;', occurrence: 4, length: 8),
+          ]);
+        },
+    'readyCheck_catchNotLoaded_boundaries_clean':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 反例：catch 的是无关类型、try 只有 finally、读在 try 外、闭包体里的读（闭包
+          // 不在这里执行）、方法 tear-off（没调用就不抛）、私有成员自己接住了（不再带出）。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/prefs_core.dart';
+import 'package:test/src/models/app_model.dart';
+
+bool _safe(AppModel app) {
+  try {
+    return app.flagPref;
+  } on FormatException {
+    return false;
+  } finally {}
+}
+
+bool a(AppModel app) {
+  try {
+    return app.flagPref;
+  } on FormatException {
+    return false;
+  }
+}
+
+bool b(AppModel app) {
+  try {
+    return app.flagPref;
+  } finally {}
+}
+
+bool c(AppModel app) => app.flagPref;
+
+Object d(AppModel app) {
+  try {
+    return () => app.flagPref;
+  } catch (_) {
+    return 0;
+  }
+}
+
+Object e(PrefsCore core) {
+  try {
+    return core.get;
+  } catch (_) {
+    return 0;
+  }
+}
+
+bool f(AppModel app) {
+  try {
+    return _safe(app);
+  } on FormatException {
+    return false;
+  }
+}
+''';
+          await t.assertNoDiagnostics(src);
+        },
+    'readyCheck_privateCatchesItself_countedInside':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 私有成员自己接住了：计在它体里那一处，调用它的 try 不再算（失败没带出来）。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:test/src/models/app_model.dart';
+
+bool _orFalse(AppModel app) {
+  try {
+    return app.flagPref;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool f(AppModel app) {
+  try {
+    return _orFalse(app);
+  } catch (_) {
+    return true;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'flagPref;', length: 8),
+          ]);
+        },
+    'unmarkedThrower_reported': (PreferencesViaPrefsCoreTest t) async {
+      // 不变式：直接抛 PrefsNotLoadedError（或它的子类型）的成员带 @throwsUntilLoaded。
+      // 经私有成员 / 局部函数抛出的算在带出它的那个成员上；接住了的不算；抛别的类型的
+      // 不算。私有的直接抛出者同时也是「没就绪就抛」的访问器：try 里调它并接住同样计
+      // ready-check。
+      const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+
+final class Sub extends PrefsNotLoadedError {
+  Sub() : super('s');
+}
+
+class C {
+  Object? _v;
+
+  Object get a => _v ?? (throw PrefsNotLoadedError('x'));
+
+  @throwsUntilLoaded
+  Object get b => _v ?? (throw PrefsNotLoadedError('x'));
+
+  void _require() {
+    if (_v == null) throw PrefsNotLoadedError('x');
+  }
+
+  Object get c {
+    _require();
+    return _v!;
+  }
+
+  @throwsUntilLoaded
+  Object get d {
+    _require();
+    return _v!;
+  }
+
+  Object get e {
+    try {
+      _require();
+    } on StateError {
+      return 0;
+    }
+    return 1;
+  }
+
+  Object get f => _v ?? (throw StateError('x'));
+
+  Object g() {
+    void check() => throw PrefsNotLoadedError('x');
+    check();
+    return 1;
+  }
+}
+
+Object h() => throw Sub();
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, "throw PrefsNotLoadedError('x')", occurrence: 0),
+        t.lintAt(src, '_require();', occurrence: 0, length: 8),
+        t.lintAt(src, '_require();', occurrence: 2, length: 8),
+        t.lintAt(src, 'check();', length: 5),
+        t.lintAt(src, 'throw Sub()'),
+      ]);
+    },
     'readyCheck_missingProviderScope_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 宿主缺席也是装载状态：取不到容器就退回默认值（media_discovery_page /
@@ -567,6 +839,11 @@ class AppModel {
   bool get isAppearanceReady => _initialised;
   int get value => 1;
   bool get flag => true;
+  Object? _prefs;
+  @throwsUntilLoaded
+  Object get prefsRepo => _prefs ?? (throw PrefsNotLoadedError('x'));
+  @throwsUntilLoaded
+  bool get flagPref => (_prefs ?? (throw PrefsNotLoadedError('x'))) == 1;
 }
 ''';
 
@@ -606,6 +883,22 @@ final class LoadState {
 }
 
 const LoadState loadState = LoadState();
+
+final class ThrowsUntilLoaded {
+  const ThrowsUntilLoaded();
+}
+
+const ThrowsUntilLoaded throwsUntilLoaded = ThrowsUntilLoaded();
+
+// 测试用的 SDK 替身没有 StateError：在这里补一个（真库里是 dart:core 的那个）。
+class StateError extends Error {
+  StateError(this.message);
+  final String message;
+}
+
+class PrefsNotLoadedError extends StateError {
+  PrefsNotLoadedError(super.message);
+}
 ''';
 
 const String _riverpod = '''
@@ -626,9 +919,13 @@ abstract class BuildContext {
 ''';
 
 const String _prefsCore = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+
 class PrefsCore {
   void seedRows(Map<String, String> rows) {}
   void mergeIntoFixed(Map<String, String> rows) {}
+  @throwsUntilLoaded
+  int get(String key) => throw PrefsNotLoadedError(key);
 }
 ''';
 

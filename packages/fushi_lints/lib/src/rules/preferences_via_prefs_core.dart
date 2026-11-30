@@ -3,6 +3,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
+import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../ledger/preferences_via_prefs_core.dart';
@@ -44,20 +45,40 @@ import '../ratchet.dart';
 ///     闭包体除外），本身也是来源：流进它们的那次读取不算，读它们的每一处算。闭包体里
 ///     的读取就地计数（`select((m) => m.isInitialised)`、`ready: () => …`）。集合
 ///     字面量、条件式、调用实参里的读取都算「值来自装载状态」。
-///   - 宿主缺席也是装载状态，两种问法都算：`try` 体里取 `ProviderScope.containerOf`、
-///     带 `catch`（取不到容器就走默认路径）的，按解析到 riverpod 的
-///     `ProviderScope.containerOf` 计一处；按祖先探一下有没有 riverpod 的
-///     `ProviderScope` / `UncontrolledProviderScope`（`BuildContext` 的
+///   - **靠异常问也是问**（不变式：在 `try` 里读一个「没就绪就抛」的访问器、并且有
+///     `catch` 接得住那个失败，就是一处「没就绪走另一条路」）。「没就绪就抛」的访问器
+///     按元素上的 `@throwsUntilLoaded` 认（fushi_core 的 `ThrowsUntilLoaded`，同样按注解
+///     常量的静态类型与声明库认），它抛的失败类型是同一个库里的 `PrefsNotLoadedError`；
+///     改不了源码的外部访问器只有一个实例登记在规则里：riverpod 的
+///     `ProviderScope.containerOf`（取不到宿主抛 `StateError`）。局部数据流同样传播：
+///     局部函数与单文件库里的私有成员，体里有一次没被自己的 `try` 接住的这类访问，本身
+///     就是这类访问器（失败类型随之传过去）。「接得住」按类型系统判：`catch` 子句没有
+///     `on`，或失败类型是 `on` 类型的子类型（`Object` / `Error` / `StateError` / 专用
+///     类型都算，无关类型不算）；每次访问只计在最内层接得住它的 `try` 上。
+///   - 宿主缺席的另一种问法：按祖先探一下有没有 riverpod 的 `ProviderScope` /
+///     `UncontrolledProviderScope`（`BuildContext` 的
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
 ///     `getInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType`，类型实参解析到
 ///     riverpod 的那两个类）的，每次探计一处。
+/// * `unmarked-thrower`——**不变式：直接抛 `PrefsNotLoadedError` 的成员都带
+///   `@throwsUntilLoaded`。** 按抛出表达式的静态类型认（是 `PrefsNotLoadedError` 或它的
+///   子类型）；经局部函数 / 单文件库私有成员抛的，算在把它带出去的那个不做传播的成员上；
+///   被同一函数里接得住的 `try` 接住的不算。标记集合因此由抛出类型闭合，不靠手写名单。
 ///
 /// 管不到的（写在这里，靠行为测试守）：表名本身运行期才知道（`'FROM $table'`）、
 /// `TableUpdateQuery.onTableName` 这类按字符串点名的 drift API；跨库的转发——公开成员
 /// 读了装载状态，体里那次读取就地计一处，但别的库对这个公开成员的读取看不到（需要它
 /// 对外暴露时加 `@loadState`，读它的地方就都计）；多文件库（有 `part`）里的私有成员
 /// 不做传播，体里的读取就地计；注入的闭包（构造参数传进来的 `bool Function()`）在
-/// 调用方计一处、被调方看不到；没有带 `@loadState` 的新装载状态字段（新来源须标记）。
+/// 调用方计一处、被调方看不到；没有带 `@loadState` 的新装载状态字段（新来源须标记）；
+/// 「没就绪就抛」只认带 `@throwsUntilLoaded` 的元素与它的局部派生——别的库里转读了
+/// 带标记访问器的公开成员（`AppModel` 上成百个 `bool get x => prefsRepo.x` 一类的转发）
+/// 不带标记，对它的 `try`/`catch` 看不到（`unmarked-thrower` 只要求**直接抛**的成员带
+/// 标记），闭包体里的访问、`Future.catchError` / `runZonedGuarded` 这类不经 `catch`
+/// 子句的接法也看不到；这些靠 `prefs_single_cache_guard_test` 的行为用例守（没装载就读
+/// 抛的是专用类型、不被转成默认值）。库会话本身的 `DatabaseSession.isOpen` / `isClosed`
+/// 是资源作用域的生命周期（登记被拒），不是装载状态，不标记；`AppModel` 只经带标记的
+/// `isDatabaseReady` 对外暴露「这一代库开着没有」。
 class PreferencesViaPrefsCoreRule extends RatchetedRule {
   PreferencesViaPrefsCoreRule()
     : super(
@@ -82,7 +103,8 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     'package:fushi_core/src/prefs/prefs_core.dart',
   );
 
-  /// 装载状态标记 `LoadState` 的声明库。
+  /// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
+  /// 声明库。
   static final Uri loadStateLibrary = Uri.parse(
     'package:fushi_core/src/prefs/load_state.dart',
   );
@@ -129,7 +151,8 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     final _FinalInitializers finals = _FinalInitializers();
     unit.accept(finals);
     final _LoadStateFlow flow = _LoadStateFlow.of(unit);
-    final _Collector collector = _Collector(path, finals.map, flow);
+    final _ThrowFlow throws = _ThrowFlow.of(unit);
+    final _Collector collector = _Collector(path, finals.map, flow, throws);
     unit.accept(collector);
     return collector.sites;
   }
@@ -317,9 +340,9 @@ final class _SqlTables {
 
 // ── ready-check：装载状态的局部数据流 ─────────────────────────────────────
 
-/// [element] 带不带 `@loadState`（注解常量的静态类型是 fushi_core 的 `LoadState`）。
-/// 显式 getter 的标记在 getter 上，字段的标记在字段上：两边都看。
-bool _hasLoadState(Element? element) {
+/// [element] 上类名为 [marker] 的 fushi_core 标记注解的类型（注解常量的静态类型按类名与
+/// 声明库认）；没有 = null。显式 getter 的标记在 getter 上，字段的标记在字段上：两边都看。
+InterfaceType? _markerOn(Element? element, String marker) {
   final List<Element?> candidates = <Element?>[
     element,
     if (element is PropertyAccessorElement) element.variable,
@@ -330,14 +353,36 @@ bool _hasLoadState(Element? element) {
     for (final ElementAnnotation a in e.metadata.annotations) {
       final DartType? type = a.computeConstantValue()?.type;
       if (type is InterfaceType &&
-          type.element.name == 'LoadState' &&
+          type.element.name == marker &&
           type.element.library.uri ==
               PreferencesViaPrefsCoreRule.loadStateLibrary) {
-        return true;
+        return type;
       }
     }
   }
-  return false;
+  return null;
+}
+
+/// [element] 带不带 `@loadState`（fushi_core 的 `LoadState`）。
+bool _hasLoadState(Element? element) => _markerOn(element, 'LoadState') != null;
+
+/// [element] 带 `@throwsUntilLoaded` 时它抛的失败类型（标记声明库里的
+/// `PrefsNotLoadedError`）；不带 = null。
+DartType? _throwsUntilLoaded(Element? element) {
+  final InterfaceType? marker = _markerOn(element, 'ThrowsUntilLoaded');
+  if (marker == null) return null;
+  final LibraryElement library = marker.element.library;
+  return library.getClass('PrefsNotLoadedError')?.thisType ??
+      library.typeProvider.objectType;
+}
+
+/// [type] 是不是 fushi_core 的 `PrefsNotLoadedError`（或它的子类型）。
+bool _isPrefsNotLoaded(DartType? type) {
+  if (type is! InterfaceType) return false;
+  bool named(InterfaceType t) =>
+      t.element.name == 'PrefsNotLoadedError' &&
+      t.element.library.uri == PreferencesViaPrefsCoreRule.loadStateLibrary;
+  return named(type) || type.allSupertypes.any(named);
 }
 
 /// 引用 / 声明归一：getter / setter 归到它们的变量，别的原样。
@@ -590,11 +635,12 @@ class _FinalInitializers extends RecursiveAstVisitor<void> {
 }
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.path, this.finals, this.flow);
+  _Collector(this.path, this.finals, this.flow, this.throws);
 
   final String path;
   final Map<Element, Expression> finals;
   final _LoadStateFlow flow;
+  final _ThrowFlow throws;
   final List<RuleSite> sites = <RuleSite>[];
 
   void _add(AstNode node, String kind, String detail) {
@@ -607,6 +653,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
+    _checkThrowingAccess(node);
     if (flow.isObservation(node) && !_flowsIntoDerived(node)) {
       if (!_insideLoadStateMember(node)) {
         _add(
@@ -721,21 +768,43 @@ class _Collector extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
   }
 
-  @override
-  void visitTryStatement(TryStatement node) {
-    if (node.catchClauses.isNotEmpty) {
-      final _ContainerOfFinder finder = _ContainerOfFinder();
-      node.body.accept(finder);
-      for (final SimpleIdentifier site in finder.sites) {
-        _add(
-          site,
-          PreferencesViaPrefsCore.readyCheck,
-          'falling back when there is no ProviderScope serves defaults as if '
-          'they were user settings; hosts always have one',
-        );
-      }
+  /// 「没就绪就抛」的访问被同一函数里接得住的 `try` 接住 = 靠异常问了一次装载状态；
+  /// 经局部派生的直接抛出者把失败带出不做传播的成员 = 那个成员必须带标记。
+  void _checkThrowingAccess(SimpleIdentifier node) {
+    final DartType? failure = throws.failureOf(node);
+    if (failure != null && throws.escape(node, failure) is TryStatement) {
+      _add(
+        node,
+        PreferencesViaPrefsCore.readyCheck,
+        'catching the not-loaded failure to take another path serves defaults '
+        'as if they were user settings; read after loading instead',
+      );
     }
-    super.visitTryStatement(node);
+    final DartType? thrown = throws.directFailureOf(node);
+    if (thrown != null) _checkUnmarked(node, thrown);
+  }
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    final DartType? type = node.expression.staticType;
+    if (type != null && _isPrefsNotLoaded(type)) _checkUnmarked(node, type);
+    super.visitThrowExpression(node);
+  }
+
+  /// [site] 抛出的 [failure] 没被接住、带出了一个不做传播的成员，而它没带
+  /// `@throwsUntilLoaded`：记一处 `unmarked-thrower`。
+  void _checkUnmarked(AstNode site, DartType failure) {
+    final AstNode at = throws.escape(site, failure);
+    if (at is! FunctionBody) return;
+    final Element? owner = _ThrowFlow.declarationOf(at);
+    if (owner == null || throws.propagates(owner)) return;
+    if (_throwsUntilLoaded(owner) != null) return;
+    _add(
+      site,
+      PreferencesViaPrefsCore.unmarkedThrower,
+      'a member that throws PrefsNotLoadedError must carry @throwsUntilLoaded '
+      'so that callers catching it are recognised',
+    );
   }
 
   @override
@@ -901,26 +970,211 @@ final class _ProviderScopeProbe {
   }
 }
 
-/// `try` 体里（闭包体除外）对 riverpod `ProviderScope.containerOf` 的调用。
-class _ContainerOfFinder extends RecursiveAstVisitor<void> {
-  final List<SimpleIdentifier> sites = <SimpleIdentifier>[];
+// ── ready-check：靠异常问（「没就绪就抛」的访问与接住它的 try） ─────────────────
+
+/// 一个编译单元里「没就绪就抛」的访问（见规则文档 ready-check / unmarked-thrower）。
+///
+/// 两条派生，同一套局部数据流（局部函数、单文件库里的私有成员；闭包体不算——闭包不在
+/// 这里执行）：
+/// * [derived]：体里有一次没被自己接住的「没就绪就抛」访问（带 `@throwsUntilLoaded` 的
+///   元素、外部登记的 `ProviderScope.containerOf`、已派生的成员）或直接抛出 → 本身就是
+///   这类访问器。
+/// * [directThrowers]：体里有一次没被自己接住的 `throw PrefsNotLoadedError`（或调了已派生
+///   的直接抛出者）→ 把它带出去的非私有成员须带标记。
+final class _ThrowFlow {
+  _ThrowFlow._(this.propagatePrivate, this.typeSystem, this.stateError);
+
+  /// 单文件库（没有 `part` / `part of`）才对私有成员做传播。
+  final bool propagatePrivate;
+
+  final TypeSystem? typeSystem;
+
+  /// `dart:core` 的 `StateError`（外部登记实例 `ProviderScope.containerOf` 的失败类型）。
+  final DartType? stateError;
+
+  final Map<Element, DartType> derived = <Element, DartType>{};
+  final Map<Element, DartType> directThrowers = <Element, DartType>{};
+
+  static _ThrowFlow of(CompilationUnit unit) {
+    final bool multiUnit = unit.directives.any(
+      (Directive d) => d is PartDirective || d is PartOfDirective,
+    );
+    final LibraryElement? library = unit.declaredFragment?.element;
+    final InterfaceType? object = library?.typeProvider.objectType;
+    final _ThrowFlow flow = _ThrowFlow._(
+      !multiUnit,
+      library?.typeSystem,
+      // 找不到 StateError（精简的 SDK）时按 Object 算：只有 catch-all / on Object 接得住。
+      object?.element.library.getClass('StateError')?.thisType ?? object,
+    );
+    final _Executables executables = _Executables();
+    unit.accept(executables);
+    final List<(Element, FunctionBody)> targets = <(Element, FunctionBody)>[
+      for (final (Element, FunctionBody) e in executables.items)
+        if (flow.propagates(e.$1)) e,
+    ];
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (final (Element, FunctionBody) t in targets) {
+        final _BodySites sites = _BodySites(flow);
+        t.$2.accept(sites);
+        for (final (AstNode, DartType, bool) site in sites.sites) {
+          // 直接抛出者同时也是「没就绪就抛」的访问器。
+          final List<Map<Element, DartType>> into = <Map<Element, DartType>>[
+            flow.derived,
+            if (site.$3) flow.directThrowers,
+          ];
+          if (into.every((Map<Element, DartType> m) => m.containsKey(t.$1))) {
+            continue;
+          }
+          if (!identical(flow.escape(site.$1, site.$2), t.$2)) continue;
+          for (final Map<Element, DartType> m in into) {
+            if (m.containsKey(t.$1)) continue;
+            m[t.$1] = site.$2;
+            changed = true;
+          }
+        }
+      }
+    }
+    return flow;
+  }
+
+  /// [target] 能不能当传播目标：局部函数恒可以；私有成员与私有顶层函数只在单文件库里
+  /// 可以（多文件库里别的 part 看不到这次传播）。
+  bool propagates(Element target) {
+    if (target is LocalFunctionElement) return true;
+    if (target is FormalParameterElement || target is LocalVariableElement) {
+      return false;
+    }
+    final String? name = target.name;
+    return propagatePrivate && name != null && name.startsWith('_');
+  }
+
+  /// [node] 是不是一次「没就绪就抛」的访问；是的话返回它抛的失败类型。
+  DartType? failureOf(SimpleIdentifier node) {
+    if (!_isAccess(node)) return null;
+    final Element? element = node.element;
+    final DartType? marked = _throwsUntilLoaded(element);
+    if (marked != null) return marked;
+    if (_isContainerOf(element)) return stateError;
+    return derived[_canon(element)];
+  }
+
+  /// [node] 是不是对一个直接抛出者（经局部派生）的访问；是的话返回失败类型。
+  DartType? directFailureOf(SimpleIdentifier node) {
+    if (!_isAccess(node)) return null;
+    return directThrowers[_canon(node.element)];
+  }
+
+  /// 读（getter 语境）或调用；方法 / 函数的 tear-off 不算（没执行就不会抛）。
+  static bool _isAccess(SimpleIdentifier node) {
+    if (!node.inGetterContext()) return false;
+    final Element? element = node.element;
+    if (element is MethodElement ||
+        element is TopLevelFunctionElement ||
+        element is LocalFunctionElement) {
+      final AstNode? parent = node.parent;
+      return parent is MethodInvocation && identical(parent.methodName, node) ||
+          parent is FunctionExpressionInvocation &&
+              identical(parent.function, node);
+    }
+    return true;
+  }
+
+  /// riverpod 的 `ProviderScope.containerOf`（外部访问器，改不了源码加标记）。
+  static bool _isContainerOf(Element? element) {
+    if (element is! MethodElement || !element.isStatic) return false;
+    final Element? owner = element.enclosingElement;
+    return element.name == 'containerOf' &&
+        owner is InterfaceElement &&
+        owner.name == 'ProviderScope' &&
+        _isRiverpodLibrary(element.library.uri);
+  }
+
+  /// 从 [site] 往外走：碰到接得住 [failure] 的 `try`（[site] 在它的 `try` 体里）就返回
+  /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
+  AstNode escape(AstNode site, DartType failure) {
+    AstNode child = site;
+    for (AstNode? p = site.parent; p != null; p = p.parent) {
+      if (p is FunctionBody) return p;
+      if (p is TryStatement &&
+          identical(p.body, child) &&
+          p.catchClauses.any((CatchClause c) => _catches(c, failure))) {
+        return p;
+      }
+      child = p;
+    }
+    return child;
+  }
+
+  /// [clause] 接不接得住 [failure]：没有 `on`，或失败类型是 `on` 类型的子类型。
+  bool _catches(CatchClause clause, DartType failure) {
+    final DartType? type = clause.exceptionType?.type;
+    if (type == null) return true;
+    final TypeSystem? system = typeSystem;
+    if (system == null) return true;
+    return system.isSubtypeOf(failure, type);
+  }
+
+  /// 函数体所属的声明元素：方法 / getter、顶层或局部函数、构造函数；闭包体归到最近的
+  /// 外层声明（变量 / 字段的初始化式、方法、函数）。
+  static Element? declarationOf(FunctionBody body) {
+    for (AstNode? p = body.parent; p != null; p = p.parent) {
+      if (p is MethodDeclaration) return p.declaredFragment?.element;
+      if (p is ConstructorDeclaration) return p.declaredFragment?.element;
+      if (p is FunctionDeclaration) return p.declaredFragment?.element;
+      if (p is VariableDeclaration) return _canon(p.declaredFragment?.element);
+    }
+    return null;
+  }
+}
+
+/// 一个编译单元里的具名函数体：方法 / getter、顶层与局部函数、构造函数。
+class _Executables extends RecursiveAstVisitor<void> {
+  final List<(Element, FunctionBody)> items = <(Element, FunctionBody)>[];
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final Element? element = node.declaredFragment?.element;
+    if (element != null) items.add((element, node.body));
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    final Element? element = node.declaredFragment?.element;
+    if (element != null) items.add((element, node.functionExpression.body));
+    super.visitFunctionDeclaration(node);
+  }
+}
+
+/// 一个函数体里（闭包与嵌套的局部函数声明除外——它们各自是传播目标）的抛出点：
+/// `(节点, 失败类型, 是不是直接抛出)`。
+class _BodySites extends RecursiveAstVisitor<void> {
+  _BodySites(this.flow);
+
+  final _ThrowFlow flow;
+  final List<(AstNode, DartType, bool)> sites = <(AstNode, DartType, bool)>[];
 
   @override
   void visitFunctionExpression(FunctionExpression node) {}
 
   @override
-  void visitMethodInvocation(MethodInvocation node) {
-    final Element? element = node.methodName.element;
-    if (element is MethodElement && element.isStatic) {
-      final Element? owner = element.enclosingElement;
-      final Uri uri = element.library.uri;
-      if (element.name == 'containerOf' &&
-          owner is InterfaceElement &&
-          owner.name == 'ProviderScope' &&
-          _isRiverpodLibrary(uri)) {
-        sites.add(node.methodName);
-      }
-    }
-    super.visitMethodInvocation(node);
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    final DartType? type = node.expression.staticType;
+    if (_isPrefsNotLoaded(type)) sites.add((node, type!, true));
+    super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final DartType? failure = flow.failureOf(node);
+    if (failure != null) sites.add((node, failure, false));
+    final DartType? direct = flow.directFailureOf(node);
+    if (direct != null) sites.add((node, direct, true));
   }
 }
