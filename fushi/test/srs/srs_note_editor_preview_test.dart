@@ -394,7 +394,7 @@ void main() {
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final List<(AiSrsFieldTask, String)> calls = <(AiSrsFieldTask, String)>[];
+    final List<AiSrsFieldPrompt> calls = <AiSrsFieldPrompt>[];
     String? result;
     await tester.pumpWidget(
       TranslationProvider(
@@ -410,11 +410,24 @@ void main() {
                       fieldLabel: 'Sentence translation',
                       fieldName: 'SentenceTranslation',
                       current: 'old',
-                      run: (AiSrsFieldTask task, String instruction) async {
-                        calls.add((task, instruction));
-                        return const AiSrsFieldSuggestion(
-                          value: 'I go <b>every day</b>.',
-                        );
+                      note: () => const AiSrsFieldNoteContext(
+                        noteTypeName: 'T',
+                        fields: <SrsFieldDef>[
+                          SrsFieldDef(id: 'f0', name: 'Sentence', ord: 0),
+                          SrsFieldDef(
+                            id: 'f1',
+                            name: 'SentenceTranslation',
+                            ord: 1,
+                          ),
+                        ],
+                        valuesById: <String, String>{'f0': '毎日<b>通う</b>'},
+                        targetFieldId: 'f1',
+                        outputLanguage: 'English',
+                      ),
+                      send: (AiSrsFieldPrompt prompt) async {
+                        calls.add(prompt);
+                        return '{"value": "I go <b>every day</b>.", '
+                            '"explanation": "direct"}';
                       },
                     );
                   },
@@ -430,7 +443,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_key('srs-field-ai-run'));
     await tester.pumpAndSettle();
-    expect(calls.single.$1, AiSrsFieldTask.translate, reason: '翻译字段默认翻译');
+    expect(
+      calls.single.user,
+      startsWith('Translate the example sentence'),
+      reason: '翻译字段默认翻译',
+    );
     expect(find.text('I go every day.'), findsOneWidget);
     await tester.tap(_key('srs-field-ai-append'));
     await tester.pumpAndSettle();

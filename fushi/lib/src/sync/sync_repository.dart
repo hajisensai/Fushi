@@ -2664,6 +2664,20 @@ class SyncRepository {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 卡片字段 AI 的提示词改动 / 变体与「AI 输出语言」：AI 配置一律设备本地（fushi/CLAUDE.md
+    // 「AI 配置设备本地，不进备份 / 同步 / Profile」，用户 2026-11-25 拍板），与提供商、功能映射同一口径。
+    PrefKey<String>(
+      'ai_field_actions',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'ai_output_language',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 多 key 轮换的冷却记录：按本机 key 的指纹索引，换台设备全是悬空记录。
     PrefKey.untyped(
       'ai_key_health',
