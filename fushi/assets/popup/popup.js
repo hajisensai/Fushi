@@ -2764,16 +2764,11 @@ function createDefinitionImage(data, dictionary, exporting = false) {
         if (imageUrl === null) return node;
         enableDefinitionImagePreview(node, imageUrl, nodeData?.alt || title || '');
         const inlineSvg = !hasDimensions && isSvg;
-        // 用户 10-09：词典里的 SVG 小图标（◆ / ✓ / 「例」这类外字与记号）也按统一样式着色。
-        // <img> 里的 SVG 改不了 fill，只能把它当遮罩：.gloss-image-background 以同一张图为
-        // mask、底色取 currentColor（统一层里链接色 = primary），img 本身透明但保留占位。
-        // 只认「图标尺寸」的 SVG（无尺寸外字 1.2em，或 ≤3em 的 em 单位小图）：插图级 SVG
-        // 涂成单色剪影就毁了，不碰。真正生效与否由 popup.css 的 .fushi-dict-unified 作用域决定，
-        // 关掉统一样式时这个标记无任何效果。
-        if (isSvg && (inlineSvg || (useEmUnits && usedWidth <= 3 && usedWidth * invAspectRatio <= 3))) {
-            node.dataset.fushiSvgIcon = 'true';
-            imageBackground.style.setProperty('--fushi-svg-image', `url("${imageUrl.replace(/"/g, '%22')}")`);
-        }
+        // 颜色只听词典声明的 appearance（Yomitan 契约）：auto 原样显示，monochrome 走下面的
+        // canvas 着色。曾经按「图标尺寸」把 SVG 的 <img> 设透明、改用 CSS mask-image 以
+        // currentColor 重涂——mask-image 是 CORS 模式取图，而 image:// 与弹窗文档不同源、
+        // 响应不带 Access-Control-Allow-Origin，遮罩被浏览器拦下，整类 SVG 小图一张都不显示；
+        // 就算取到，单色遮罩也会把多色徽标（三省堂「由来」红底白字）压成一块实心色块。
         if (!inlineSvg && shouldRenderDefinitionImageToCanvas(path, appearance, usedWidth, invAspectRatio)) {
             imageContainer.appendChild(createDefinitionImageCanvas(imageUrl, nodeData?.alt || title || '', (canvas, sourceImage) => {
                 renderDefinitionImageToCanvas(canvas, sourceImage, usedWidth, invAspectRatio, appearance);
