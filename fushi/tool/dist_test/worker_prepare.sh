@@ -46,11 +46,25 @@ git config receive.autogc false
 phase "git gc --auto" 600 1800
 git gc --auto --quiet || echo "warning: git gc --auto failed (exit $?)" >&2
 
-# Dependencies: pub get + pub-cache patches + one tiny test run, which builds
-# the native-asset hooks (sqlite3, pdfium download) while prepareEnv (proxy)
-# is still set; the batches then run against the warm hook cache.
+# Patched pub packages + Flutter SDK patches, every prepare and before pub
+# get. The root pubspec overrides the patched packages with paths under
+# .dart_tool/fushi_patched/, links fushi/tool/patched_pub.dart points at
+# content-addressed copies outside the shared pub cache (keyed by package,
+# version and patch content), so another slot's snapshot with a different
+# patch set gets its own copies instead of rewriting this one's. It also puts
+# back pub-cache packages an older snapshot's apply-patches.sh overwrote. The
+# SDK step is stamped and a no-op when the SDK is already this snapshot's
+# state (the SDK is shared by every slot on this machine).
+phase "patches (patched packages + Flutter SDK)" 300 1800
+bash ci/apply-patches.sh
+
+# Dependencies: pub get + one tiny test run, which builds the native-asset
+# hooks (sqlite3, pdfium download) while prepareEnv (proxy) is still set; the
+# batches then run against the warm hook cache. The key covers the patch
+# content (ci/patches) too: a patched package is a path dependency, and the
+# warmed hooks are kept per dependency set.
 pub_key=$(git ls-files -s -- ':(glob)**/pubspec.yaml' ':(glob)**/pubspec.lock' \
-  ci/patches ci/apply-patches.sh | git hash-object --stdin)
+  ci/patches ci/apply-patches.sh fushi/tool/patched_pub.dart | git hash-object --stdin)
 deps_changed=
 if [ "$(cat "$state/pub.key" 2>/dev/null || true)" != "$pub_key" ]; then
   phase "pub get" 300 1800
@@ -62,13 +76,6 @@ if [ "$(cat "$state/pub.key" 2>/dev/null || true)" != "$pub_key" ]; then
 else
   phase "dependencies unchanged" 300 600
 fi
-# Every prepare, not only when this checkout's pub.key moved: the pub cache
-# and the Flutter SDK are shared by every slot on this machine, so another
-# slot's snapshot (a branch with a different patch set) may have changed them
-# since this checkout last looked. The SDK step is stamped and a no-op when
-# the SDK is already this snapshot's state; the pub-cache overlay is a copy.
-phase "patches (pub cache + Flutter SDK)" 300 1800
-bash ci/apply-patches.sh
 # fushi/lib/i18n/strings.g.dart is not tracked and `git clean` (no -x) keeps
 # the previous snapshot's copy: regenerate on every prepare. gen_i18n.dart is
 # stamped on the json / lockfile / SDK and the output's own hash, so an

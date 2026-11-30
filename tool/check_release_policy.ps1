@@ -296,8 +296,16 @@ Require-Text $serverWorkflow $serverContent 'fetch-depth: 0' 'release sequence u
 Require-Text $serverWorkflow $serverContent 'RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)' 'server release sequence must come from the shared script'
 # The asr_onnx_ffi dependency only compiles with the one-line archive compat patch from
 # ci/patches (see CLAUDE.md); the first real run of this workflow failed on both
-# platforms because the patch step was missing after `flutter pub get`.
-Require-Text $serverWorkflow $serverContent 'bash ci/apply-patches.sh' 'server bundle build needs the pub-cache patches (asr_onnx_ffi archive compat) or dart build cli fails'
+# platforms because the patch step was missing. The patched packages are path
+# overrides on links ci/apply-patches.sh creates before `flutter pub get`. This workflow
+# builds an arbitrary app commit (source_sha), so that recipe lives in the checked-out
+# source (the prepare subcommand of each platform's bundle script), never inline here:
+# inline, a new recipe would run against old sources. Older sources are kept out by
+# SERVER_BUILD_FLOOR in tool/server_release_plan.py.
+Require-Text $serverWorkflow $serverContent 'run: bash packages/fushi_server/tool/build_linux_bundle.sh prepare' 'the linux server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
+Require-Text $serverWorkflow $serverContent 'run: ./packages/fushi_server/tool/build_windows_bundle.ps1 prepare' 'the windows server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
+Forbid-Pattern $serverWorkflow $serverContent 'ci/apply-patches\.sh' 'release-server.yml builds source_sha: the patch / pub get recipe must come from that checkout (build_*_bundle prepare), not from this workflow'
+
 Require-Text $serverWorkflow $serverContent 'workflow_call:' 'the server publisher is a reusable workflow invoked from hajisensai/fushi-server'
 Require-Text $serverWorkflow $serverContent 'if [ "${CALLER_REPO,,}" = "${SOURCE_REPO,,}" ]; then' 'the channel job must refuse to publish a server release into the app repo (its releases/latest drives the app updater)'
 Require-Text $serverWorkflow $serverContent 'SOURCE_REPO: hajisensai/Fushi' 'the source repo identity must be one named constant'

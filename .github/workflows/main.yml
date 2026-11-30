@@ -288,14 +288,20 @@ jobs:
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
-    - name: Flutter pub get
-      working-directory: fushi
-      run: flutter pub get
-
-    - name: Apply pub cache patches
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
+    - name: Flutter pub get
+      working-directory: fushi
+      run: flutter pub get
+    # On this clean runner the pub cache holds only what pub get just extracted, so a
+    # patch file found there means ci/apply-patches.sh wrote the global cache again
+    # (the bug fushi/tool/patched_pub.dart exists to prevent); stale links fail too.
+    # A diagnostic of the host, so it runs here and not inside flutter test.
+    - name: Patched packages diagnostic (links current, pub cache untouched)
+      run: dart fushi/tool/patched_pub.dart check
+
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
@@ -617,14 +623,14 @@ jobs:
         opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
+      run: |
+        chmod +x ci/apply-patches.sh
+        bash ci/apply-patches.sh
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
-    - name: Apply pub cache patches
-      run: |
-        chmod +x ci/apply-patches.sh
-        bash ci/apply-patches.sh
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
@@ -795,14 +801,14 @@ jobs:
         opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
+      run: |
+        chmod +x ci/apply-patches.sh
+        bash ci/apply-patches.sh
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
-    - name: Apply pub cache patches
-      run: |
-        chmod +x ci/apply-patches.sh
-        bash ci/apply-patches.sh
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
 

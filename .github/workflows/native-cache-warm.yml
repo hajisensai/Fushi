@@ -207,6 +207,10 @@ jobs:
           chmod +x native/fushi_torrent/build_linux_so.sh
           bash native/fushi_torrent/build_linux_so.sh "$VCPKG_INSTALLATION_ROOT"
           bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/linux-x64/libfushi_torrent_ffi.so nm
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: bash ci/apply-patches.sh
       - name: Run fushi_torrent FFI tests against the freshly built .so
         if: steps.torrent_store.outputs.hit != 'true'
         shell: bash

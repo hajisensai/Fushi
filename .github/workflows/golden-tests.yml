@@ -60,12 +60,12 @@ jobs:
       - uses: ./.github/actions/pdfium-hook-cache
         with:
           purpose: test
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        shell: bash
+        run: bash ci/apply-patches.sh
       - name: Flutter pub get
         working-directory: fushi
         run: flutter pub get --enforce-lockfile
-      - name: Apply pub cache patches
-        shell: bash
-        run: bash ci/apply-patches.sh
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n

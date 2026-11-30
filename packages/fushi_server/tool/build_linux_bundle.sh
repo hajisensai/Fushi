@@ -19,7 +19,7 @@
 # what they need.
 #
 # Usage: bash packages/fushi_server/tool/build_linux_bundle.sh <subcommand> [args]
-#   prepare               flutter pub get (workspace) + ci/apply-patches.sh
+#   prepare               ci/apply-patches.sh + flutter pub get (workspace)
 #   torrent <vcpkg-root>  static libtorrent bridge + exported ABI check
 #   rust <crate>          one of the registry's `server: true` Rust crates
 #                         (tool/native_crates.py list --server --language rust),
@@ -67,11 +67,13 @@ usage() {
 step() { echo; echo "==> $*"; }
 
 cmd_prepare() {
-  step "pub get (workspace) + pub-cache patches"
-  (cd fushi && flutter pub get)
-  # fushi_asr_onnx_ffi pins archive ^4 while the workspace pins ^3.6.1; without
-  # the ci/patches/ readBytes->content patch `dart build cli` does not compile.
+  step "patched packages + pub get (workspace)"
+  # Before pub get: the root pubspec overrides the patched packages with links
+  # this creates. fushi_asr_onnx_ffi pins archive ^4 while the workspace pins
+  # ^3.6.1; without the ci/patches/ readBytes->content patch `dart build cli`
+  # does not compile.
   bash ci/apply-patches.sh
+  (cd fushi && flutter pub get)
 }
 
 cmd_torrent() {

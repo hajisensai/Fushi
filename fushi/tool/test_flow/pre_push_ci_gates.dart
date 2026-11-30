@@ -152,12 +152,13 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run workflow / release-script guard tests': GateCoverage.local(
       LocalGate.ciConfigGuardTests,
     ),
   },
   'dart-format.yml/format': <String, GateCoverage>{
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
     'Check dart format': GateCoverage.local(LocalGate.dartFormat),
@@ -182,7 +183,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'golden-tests.yml/goldens': <String, GateCoverage>{
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     // The same rule as fushi/test/build/golden_tests_location_guard_test.dart,
     // which the enumeration batch runs.
     'Golden tests live under test/goldens': GateCoverage.local(
@@ -198,7 +199,13 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Remove local proxy from gradle.properties': _setup,
     'Remove aliyun mirrors from gradle files': _setup,
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Patched packages diagnostic (links current, pub cache untouched)':
+        GateCoverage.ciOnly(
+          'reads the host pub cache: only a clean runner proves ci/apply-patches.sh '
+          'never writes it (a dev machine an older branch bootstrapped would be red '
+          'whatever the change)',
+        ),
     'Run dart analyze': GateCoverage.local(LocalGate.flutterAnalyze),
     'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)':
         GateCoverage.local(LocalGate.fushiLintsGate),
@@ -231,7 +238,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'main.yml/affected-tests': <String, GateCoverage>{
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run affected tests (guards + direct importers of the changed files)':
         GateCoverage.local(LocalGate.appTests),
     'Flutter GPU tests (when GPU rendering changed)': GateCoverage.ciOnly(
@@ -241,7 +248,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'server-gate.yml/server': <String, GateCoverage>{
     'Flutter pub get (workspace)': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Analyze fushi_server': GateCoverage.local(LocalGate.packageAnalyze),
     // main.yml's step runs the whole gate, which includes this mount.
     'fushi_lints gate (plugin-loaded sentinel)': GateCoverage.local(
