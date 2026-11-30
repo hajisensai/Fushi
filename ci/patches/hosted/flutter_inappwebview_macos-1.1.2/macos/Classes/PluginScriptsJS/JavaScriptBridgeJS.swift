@@ -20,36 +20,182 @@ let JAVASCRIPT_BRIDGE_JS_PLUGIN_SCRIPT = PluginScript(
     requiredInAllContentWorlds: true,
     messageHandlerNames: ["callHandler"])
 
+// Fushi closure-safe callHandler (PATCHES.md): strict mode, and every primitive
+// a call touches (Function.prototype.call/bind, Object.create, setTimeout,
+// Promise, the callHandler message handler's postMessage) is captured when
+// this script runs, before any page script. A callHandler reference the app
+// captured at parse time therefore sends the handler name, the arguments and
+// the lock token without any page-reachable lookup: null-prototype message
+// bodies, element-wise argument serialization (_fushiArgsJson), and the
+// original postMessage bound to the callHandler handler (not the prototype
+// method, which page scripts can replace). The reply path
+// (window.flutter_inappwebview[id].resolve, evaluated by native) stays
+// page-reachable, as upstream.
 let JAVASCRIPT_BRIDGE_JS_SOURCE = """
 window.\(JAVASCRIPT_BRIDGE_NAME) = {};
 \(WEB_MESSAGE_CHANNELS_VARIABLE_NAME) = {};
 (function() {
+    'use strict';
+    var _call = Function.prototype.call;
+    var _bind = Function.prototype.bind;
+    var _uncurry = _bind.call(_bind, _call);
+    var _invoke = _uncurry(_call);
+    var _hasOwn = _uncurry(Object.prototype.hasOwnProperty);
+    var _create = Object.create;
+    var _defineProperty = Object.defineProperty;
+    var _getPrototypeOf = Object.getPrototypeOf;
+    var _getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    var _keys = Object.keys;
+    var _isArray = Array.isArray;
+    var _jsonStringify = JSON.stringify;
+    var _TypeError = TypeError;
+    var _Promise = Promise;
+    var _ObjectPrototype = Object.prototype;
+    var _DatePrototype = Date.prototype;
+    var _dateGetTime = _uncurry(Date.prototype.getTime);
+    var _dateToISOString = _uncurry(Date.prototype.toISOString);
+    var _numberValueOf = _uncurry(Number.prototype.valueOf);
+    var _stringValueOf = _uncurry(String.prototype.valueOf);
+    var _booleanValueOf = _uncurry(Boolean.prototype.valueOf);
+    var _bigIntValueOf = typeof BigInt === 'function' ? _uncurry(BigInt.prototype.valueOf) : null;
+    var _setTimeout = _bind.call(window.setTimeout, window);
+    var _fushiIntrinsics = [_ObjectPrototype, Array.prototype, Function.prototype, Boolean.prototype, Number.prototype, String.prototype, Symbol.prototype, _DatePrototype, RegExp.prototype, Error.prototype, Map.prototype, Set.prototype, WeakMap.prototype, WeakSet.prototype, Promise.prototype, ArrayBuffer.prototype, DataView.prototype, _getPrototypeOf(Uint8Array.prototype), Int8Array.prototype, Uint8Array.prototype, Uint8ClampedArray.prototype, Int16Array.prototype, Uint16Array.prototype, Int32Array.prototype, Uint32Array.prototype, Float32Array.prototype, Float64Array.prototype, typeof BigInt === 'function' ? BigInt.prototype : _ObjectPrototype];
+    var _fushiDateToJSON = function(key) {
+      var time = _dateGetTime(this);
+      return time - time === 0 ? _dateToISOString(this) : null;
+    };
+    function _fushiToJSON(value) {
+      var level = value;
+      while (level !== null) {
+        for (var i = 0; i < _fushiIntrinsics.length; i++) {
+          if (_fushiIntrinsics[i] === level) {
+            return level === _DatePrototype ? _fushiDateToJSON : undefined;
+          }
+        }
+        var desc = _getOwnPropertyDescriptor(level, 'toJSON');
+        if (desc !== undefined) {
+          if (_hasOwn(desc, 'value')) {
+            return desc.value;
+          }
+          return desc.get === undefined ? undefined : _invoke(desc.get, value);
+        }
+        level = _getPrototypeOf(level);
+      }
+      return undefined;
+    }
+    function _fushiUnwrap(value) {
+      try { return _numberValueOf(value); } catch (e) {}
+      try { return _stringValueOf(value); } catch (e) {}
+      try { return _booleanValueOf(value); } catch (e) {}
+      if (_bigIntValueOf !== null) {
+        try { return _bigIntValueOf(value); } catch (e) {}
+      }
+      return value;
+    }
+    function _fushiJson(value, key, stack) {
+      if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+        var toJSON = _fushiToJSON(value);
+        if (typeof toJSON === 'function') {
+          value = _invoke(toJSON, value, key);
+        }
+      }
+      if (value !== null && typeof value === 'object' && !_isArray(value)) {
+        var proto = _getPrototypeOf(value);
+        if (proto !== _ObjectPrototype && proto !== null) {
+          value = _fushiUnwrap(value);
+        }
+      }
+      if (value === null) {
+        return 'null';
+      }
+      var type = typeof value;
+      if (type === 'boolean') {
+        return value ? 'true' : 'false';
+      }
+      if (type === 'string' || type === 'number') {
+        return _jsonStringify(value);
+      }
+      if (type === 'bigint') {
+        throw new _TypeError('Do not know how to serialize a BigInt');
+      }
+      if (type !== 'object') {
+        return undefined;
+      }
+      var depth = stack.depth;
+      for (var i = 0; i < depth; i++) {
+        if (stack[i] === value) {
+          throw new _TypeError('Converting circular structure to JSON');
+        }
+      }
+      stack[depth] = value;
+      stack.depth = depth + 1;
+      var out;
+      if (_isArray(value)) {
+        out = '[';
+        var length = value.length;
+        for (var j = 0; j < length; j++) {
+          var item = _fushiJson(_hasOwn(value, j) ? value[j] : undefined, '' + j, stack);
+          out += (j === 0 ? '' : ',') + (item === undefined ? 'null' : item);
+        }
+        out += ']';
+      } else {
+        out = '{';
+        var keys = _keys(value);
+        var first = true;
+        for (var k = 0; k < keys.length; k++) {
+          var name = keys[k];
+          var member = _fushiJson(_hasOwn(value, name) ? value[name] : undefined, name, stack);
+          if (member !== undefined) {
+            out += (first ? '' : ',') + _jsonStringify(name) + ':' + member;
+            first = false;
+          }
+        }
+        out += '}';
+      }
+      stack.depth = depth;
+      return out;
+    }
+    function _fushiArgsJson(args) {
+      var stack = _create(null);
+      stack.depth = 0;
+      var out = '[';
+      for (var i = 1; i < args.length; i++) {
+        var item = _fushiJson(args[i], '' + (i - 1), stack);
+        out += (i === 1 ? '' : ',') + (item === undefined ? 'null' : item);
+      }
+      return out + ']';
+    }
+    function _fushiResolved(value) {
+      return new _Promise(function(resolve) { resolve(value); });
+    }
     // Fushi bridge lock (docs/specs/2026-10-23-dictionary-script-sandbox.md).
     // The token lives only in this closure, never on window: sandboxed dictionary
     // iframes (opaque origin) cannot read it, so once the page has locked the
     // bridge their messages are dropped natively.
     var _fushiBridgeToken = null;
     var _fushiTokenAttached = false;
+    var _fushiPostCallHandler = null;
     try {
         // Every plugin script posts through window.webkit.messageHandlers[...]
         // (callHandler, console, find, web message ports/listeners, ...). Wrap
         // the shared prototype once so all of them carry the token in this frame.
+        var _callHandlerHandler = window.webkit.messageHandlers['callHandler'];
         var _handlerProto = Object.getPrototypeOf(window.webkit.messageHandlers['callHandler']);
         var _originalPostMessage = _handlerProto.postMessage;
-        var _functionCall = Function.prototype.call;
-        var _hasOwn = Object.prototype.hasOwnProperty;
+        var _postMessage = _uncurry(_originalPostMessage);
+        _fushiPostCallHandler = _bind.call(_originalPostMessage, _callHandlerHandler);
         _handlerProto.postMessage = function(body) {
             if (_fushiBridgeToken !== null && body !== null && typeof body === 'object') {
-                var tokenBody = {};
+                var tokenBody = _create(null);
                 for (var key in body) {
-                    if (_functionCall.call(_hasOwn, body, key)) {
+                    if (_hasOwn(body, key)) {
                         tokenBody[key] = body[key];
                     }
                 }
                 tokenBody['_fushiBridgeToken'] = _fushiBridgeToken;
                 body = tokenBody;
             }
-            return _functionCall.call(_originalPostMessage, this, body);
+            return _postMessage(this, body);
         };
         _fushiTokenAttached = true;
     } catch (_) {}
@@ -59,29 +205,41 @@ window.\(JAVASCRIPT_BRIDGE_NAME) = {};
         if (_handlerName === '_fushiLockBridge' && !_fushiTokenAttached) {
             // Cannot attach the token to every call here: refuse to lock rather
             // than lock and break (or half-protect) the page.
-            return Promise.resolve(false);
+            return _fushiResolved(false);
         }
-        var _callHandlerID = setTimeout(function(){});
-        var _body = {'handlerName': _handlerName, '_callHandlerID': _callHandlerID, 'args': JSON.stringify(Array.prototype.slice.call(arguments, 1)), '_windowId': _windowId};
+        var _callHandlerID = _setTimeout(function(){});
+        var _body = _create(null);
+        _body['handlerName'] = _handlerName;
+        _body['_callHandlerID'] = _callHandlerID;
+        _body['args'] = _fushiArgsJson(arguments);
+        _body['_windowId'] = _windowId;
         if (_fushiBridgeToken !== null) {
             _body['_fushiBridgeToken'] = _fushiBridgeToken;
         }
-        window.webkit.messageHandlers['callHandler'].postMessage(_body);
-        var _promise = new Promise(function(resolve, reject) {
-            window.\(JAVASCRIPT_BRIDGE_NAME)[_callHandlerID] = {resolve: resolve, reject: reject};
-        });
+        if (_fushiPostCallHandler !== null) {
+            _fushiPostCallHandler(_body);
+        } else {
+            // Capture failed (no message handler at injection): upstream path.
+            window.webkit.messageHandlers['callHandler'].postMessage(_body);
+        }
         if (_handlerName === '_fushiLockBridge') {
             // Native answers with the new token, or false when already locked.
-            // Resolve with the dedicated value only on success.
-            return _promise.then(function(token) {
-                if (_fushiBridgeToken === null && typeof token === 'string' && token.length >= 32) {
-                    _fushiBridgeToken = token;
-                    return 'fushi-bridge-locked-v1';
-                }
-                return false;
+            // Resolve with the dedicated value only on success. The reply is
+            // taken directly (no then(), whose species lookup is page-reachable).
+            return new _Promise(function(resolve, reject) {
+                window.\(JAVASCRIPT_BRIDGE_NAME)[_callHandlerID] = {resolve: function(token) {
+                    if (_fushiBridgeToken === null && typeof token === 'string' && token.length >= 32) {
+                        _fushiBridgeToken = token;
+                        resolve('fushi-bridge-locked-v1');
+                        return;
+                    }
+                    resolve(false);
+                }, reject: reject};
             });
         }
-        return _promise;
+        return new _Promise(function(resolve, reject) {
+            window.\(JAVASCRIPT_BRIDGE_NAME)[_callHandlerID] = {resolve: resolve, reject: reject};
+        });
     };
 })();
 \(WEB_MESSAGE_LISTENER_JS_SOURCE)

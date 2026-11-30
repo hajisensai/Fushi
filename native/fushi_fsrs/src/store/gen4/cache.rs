@@ -2798,7 +2798,7 @@ mod tests {
         });
     }
 
-    /// 笔记类型的名字、CSS、字段说明不进笔记 / 卡行（协议 3 `note_type_key_affects_caches`）：改它们不把这一类的笔记
+    /// 笔记类型的名字、CSS、媒体别名表、字段说明不进笔记 / 卡行（协议 3 `note_type_key_affects_caches`）：改它们不把这一类的笔记
     /// 重算（H5 读放大，交接 §26 C5）；改词条字段、模板照样重算这一类。每一步之后增量与重建相同。
     #[test]
     fn note_type_keys_outside_the_rows_do_not_recompute_its_notes() {
@@ -2815,9 +2815,14 @@ mod tests {
             })
             .unwrap();
             let nt_key = |k: &str, b: u8| format!("{k}/{}", id(b).text());
-            let steps: [(String, Value, u64); 6] = [
+            let steps: [(String, Value, u64); 7] = [
                 ("name".to_owned(), json!("Renamed"), 0),
                 ("css".to_owned(), json!(".card {}"), 0),
+                (
+                    "mediaAliases".to_owned(),
+                    json!([["_mascot.webp", "aaaa.webp"]]),
+                    0,
+                ),
                 (nt_key("fieldDesc", FA), json!("the word"), 0),
                 ("termField".to_owned(), json!(id(FA).text()), 1),
                 (

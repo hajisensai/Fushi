@@ -69,6 +69,11 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 ///   命中而放行（等价于旧版「带 Ctrl/Shift/Alt/Meta 一律放行」），但表里写了
 ///   `'Ctrl+KeyD'` 就能真正拦到组合键。旧版把「放行组合键」写成独立分支，于是绑成
 ///   组合键的动作在 WebView 持焦时永远收不到——这条特殊情况现在消失了。
+/// * 只认**可信**事件（`isTrusted`，浏览器自己因真实输入派发的）：页面脚本 `dispatchEvent`
+///   合成的按键 / 鼠标事件不回传、不 `preventDefault`，照常交给页面。桥回传的是宿主动作
+///   （评分、撤销、翻页、关窗），WebView 里跑的又常是不可信内容（导入牌组的卡片模板、EPUB、
+///   网页），不能让它合成一个按键就替用户点了「重来」（BUG-5625）。焦点在 WebView 里时
+///   真实按键照样是可信事件，不受影响。
 /// * IME 组字中（`isComposing`）放行，否则破坏日文输入。
 /// * 焦点在 `<input>` / `<textarea>` / `contenteditable` 里时放行，否则打字打不出
 ///   空格。
@@ -206,7 +211,7 @@ String webViewKeyBridgeScript({
   final String mouseListeners = installMouseListeners
       ? '''$mouseHoldInstall
   document.addEventListener('mousedown', function(e) {
-    if (!e || e.button === 0) return;$popupModalGuard
+    if (!e || e.isTrusted !== true || e.button === 0) return;$popupModalGuard
     if ((window[$buttonsVar] || []).indexOf(e.button) === -1) return;
     e.preventDefault();$propagationGuard
     if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
@@ -243,7 +248,7 @@ String webViewKeyBridgeScript({
     return out;
   }$activationHelper
   $keyTarget.addEventListener('keydown', function(e) {
-    if (!e) return;
+    if (!e || e.isTrusted !== true) return;
     if (e.isComposing) return;$repeatGuard$popupModalGuard
     var t = e.target;
     if (t) {

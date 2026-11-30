@@ -14,14 +14,25 @@
 /// 宿主；宿主走应用代理出口按顺序取（与浏览器选源一样，前一个失败才试下一个），取到的字节回给
 /// 页面做成 `blob:` 地址换上再播。`blob:` 由浏览器内存供数，范围请求天然支持，五端同一条路。
 /// 只接音频：视频可能是几百 MB 的流，不整份搬运。
+///
+/// 出站防护（BUG-5624）：候选地址是卡片模板脚本给的（导入牌组的第三方 JS），宿主替它发请求就不能让它借道
+/// 摸本机 / 局域网（SSRF）。与 AI 联网搜索抓页同一套 `public_net_guard.dart`：只连公网 http(s)
+/// 地址（域名解析出的每个地址都得是公网单播）、重定向手动逐跳跟并逐跳重验（最多
+/// [kSrsRemoteAudioMaxRedirects] 跳，跳到 `file:` / 自定义协议 / 内网都拒）、按已校验的 IP 建连
+/// （[srsRemoteAudioHttpClient]，DNS rebinding 换地址也连不过去，走代理时同样钉死）；每个候选
+/// 有总时限（[kSrsRemoteAudioTimeout]）与字节上限（[kSrsRemoteAudioMaxBytes]），回给页面的只有
+/// 认得出是音频的字节。
 library;
 
+import 'dart:async';
 import 'dart:convert' show base64Encode;
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi/src/srs/srs_card_media.dart' show kSrsMediaHost;
+import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi_engine/utils/net/bounded_read.dart';
+import 'package:fushi_engine/utils/net/public_net_guard.dart';
 
 /// 卡面 JS 桥：取远程音频的 handler 名。
 const String kSrsFetchRemoteAudioHandler = 'onSrsFetchRemoteAudio';
@@ -29,11 +40,33 @@ const String kSrsFetchRemoteAudioHandler = 'onSrsFetchRemoteAudio';
 /// 单段远程音频的字节上限（在线 TTS 一句几十 KB；超过就是拿错了东西）。
 const int kSrsRemoteAudioMaxBytes = 32 * 1024 * 1024;
 
-/// [url] 是不是要由宿主代取的公网音频地址：http(s)，且不是卡面自己的媒体虚拟域。
+/// 一个候选地址（含重定向各跳与读完响应体）的总时限。
+const Duration kSrsRemoteAudioTimeout = Duration(seconds: 20);
+
+/// 一个候选地址最多跟几跳重定向。
+const int kSrsRemoteAudioMaxRedirects = 5;
+
+/// [url] 是不是要由宿主代取的远程音频地址：http(s)，且不是卡面自己的媒体虚拟域。只看形状；
+/// 能不能真的去连由 [srsFetchRemoteAudio] 按公网判据逐跳查。
 bool srsIsRemoteAudioUrl(Uri url) =>
     (url.scheme == 'http' || url.scheme == 'https') &&
     url.host.isNotEmpty &&
     url.host != kSrsMediaHost;
+
+/// 生产用的取音频客户端：应用代理 + 连接超时，建连按已校验的公网 IP 钉死
+/// （[pinPublicNetConnections]），解析与建连之间被换成内网地址也连不过去。
+HttpClient srsRemoteAudioHttpClient({
+  PublicNetHostResolver resolveHost = systemPublicNetLookup,
+  PublicNetProxyDirective proxyDirective = appPublicNetProxyDirective,
+}) {
+  final HttpClient client = createAppHttpClient();
+  pinPublicNetConnections(
+    client,
+    resolveHost: resolveHost,
+    proxyDirective: proxyDirective,
+  );
+  return client;
+}
 
 /// 取回的音频。
 class SrsRemoteAudio {
@@ -91,10 +124,17 @@ String? srsRemoteAudioMime(String? contentType, Uint8List bytes) {
 }
 
 /// 按顺序取 [urls]，返回第一个取到的音频；全部失败抛 [SrsRemoteAudioException]。
+///
+/// 每一跳（首个地址与每次重定向的目标）先过 [isPublicNetTarget]（[resolveHost] 解析、
+/// [isAllowedAddress] 判地址，缺省只认公网单播），不过就记失败、试下一个候选。
+/// [clientFactory] 生产用 [srsRemoteAudioHttpClient]（建连再按 IP 钉一次）；测试注入。
 Future<SrsRemoteAudio> srsFetchRemoteAudio(
   List<String> urls, {
   required HttpClient Function() clientFactory,
+  PublicNetHostResolver resolveHost = systemPublicNetLookup,
+  PublicNetAddressPolicy isAllowedAddress = isPublicNetAddress,
   int maxBytes = kSrsRemoteAudioMaxBytes,
+  Duration timeout = kSrsRemoteAudioTimeout,
 }) async {
   final List<String> failures = <String>[];
   final HttpClient client = clientFactory();
@@ -106,25 +146,17 @@ Future<SrsRemoteAudio> srsFetchRemoteAudio(
         continue;
       }
       try {
-        final HttpClientRequest request = await client.getUrl(url);
-        final HttpClientResponse response = await request.close();
-        if (response.statusCode != HttpStatus.ok) {
-          await response.drain<void>();
-          failures.add('${url.host}: HTTP ${response.statusCode}');
-          continue;
-        }
-        final Uint8List bytes = await readBoundedBytes(response, maxBytes);
-        final String? mime = srsRemoteAudioMime(
-          response.headers.contentType?.mimeType,
-          bytes,
-        );
-        if (mime == null) {
-          failures.add(
-            '${url.host}: not audio (${response.headers.contentType})',
-          );
-          continue;
-        }
-        return SrsRemoteAudio(mime: mime, bytes: bytes);
+        final SrsRemoteAudio? audio = await _fetchOne(
+          client,
+          url,
+          failures,
+          resolveHost: resolveHost,
+          isAllowedAddress: isAllowedAddress,
+          maxBytes: maxBytes,
+        ).timeout(timeout);
+        if (audio != null) return audio;
+      } on TimeoutException {
+        failures.add('${url.host}: timed out after ${timeout.inSeconds}s');
       } on BodyTooLargeException catch (e) {
         failures.add('${url.host}: $e');
       } on IOException catch (e) {
@@ -137,11 +169,80 @@ Future<SrsRemoteAudio> srsFetchRemoteAudio(
   throw SrsRemoteAudioException(failures);
 }
 
+/// 取一个候选：手动跟重定向，每一跳重验目标。取不到（目标不许连、HTTP 错误、跳数超限、
+/// 不是音频）记进 [failures] 返回 null；网络错误 / 超限照抛给调用方记。
+Future<SrsRemoteAudio?> _fetchOne(
+  HttpClient client,
+  Uri url,
+  List<String> failures, {
+  required PublicNetHostResolver resolveHost,
+  required PublicNetAddressPolicy isAllowedAddress,
+  required int maxBytes,
+}) async {
+  Uri current = url;
+  for (int hop = 0; hop <= kSrsRemoteAudioMaxRedirects; hop++) {
+    if (current.host == kSrsMediaHost ||
+        !await isPublicNetTarget(
+          current,
+          resolve: resolveHost,
+          isAllowed: isAllowedAddress,
+        )) {
+      failures.add(
+        hop == 0
+            ? '${url.host}: refused non-public target'
+            : '${url.host}: refused redirect to non-public target',
+      );
+      return null;
+    }
+    final HttpClientRequest request = await client.getUrl(current);
+    request.followRedirects = false;
+    final HttpClientResponse response = await request.close();
+    if (response.isRedirect) {
+      final String? location = response.headers.value(
+        HttpHeaders.locationHeader,
+      );
+      await response.drain<void>();
+      final Uri? next = location == null || location.trim().isEmpty
+          ? null
+          : Uri.tryParse(location.trim());
+      if (next == null) {
+        failures.add(
+          '${url.host}: HTTP ${response.statusCode} without Location',
+        );
+        return null;
+      }
+      current = current.resolveUri(next);
+      continue;
+    }
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      failures.add('${url.host}: HTTP ${response.statusCode}');
+      return null;
+    }
+    final Uint8List bytes = await readBoundedBytes(response, maxBytes);
+    final String? mime = srsRemoteAudioMime(
+      response.headers.contentType?.mimeType,
+      bytes,
+    );
+    if (mime == null) {
+      failures.add('${url.host}: not audio (${response.headers.contentType})');
+      return null;
+    }
+    return SrsRemoteAudio(mime: mime, bytes: bytes);
+  }
+  failures.add(
+    '${url.host}: too many redirects (> $kSrsRemoteAudioMaxRedirects)',
+  );
+  return null;
+}
+
 /// JS 桥的应答：成功 `{mime, data}`（`data` 是 base64），失败 `{error}`。
 /// [arguments] 是页面传来的 `[urls]`。
 Future<Map<String, Object?>> srsRemoteAudioBridgeReply(
   List<dynamic> arguments, {
   required HttpClient Function() clientFactory,
+  PublicNetHostResolver resolveHost = systemPublicNetLookup,
+  PublicNetAddressPolicy isAllowedAddress = isPublicNetAddress,
   int maxBytes = kSrsRemoteAudioMaxBytes,
 }) async {
   final Object? first = arguments.isEmpty ? null : arguments.first;
@@ -158,6 +259,8 @@ Future<Map<String, Object?>> srsRemoteAudioBridgeReply(
     final SrsRemoteAudio audio = await srsFetchRemoteAudio(
       urls,
       clientFactory: clientFactory,
+      resolveHost: resolveHost,
+      isAllowedAddress: isAllowedAddress,
       maxBytes: maxBytes,
     );
     return <String, Object?>{
