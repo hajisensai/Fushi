@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -108,6 +110,37 @@ const Map<String, String> _released = <String, String>{
       'unplaceable:id,noNode,units,why;'
       'welcome:generation,hash,pid,proto,session',
   '1/4':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,capMb,cwd,id,kind,label,light,runKey,via,waitMaxMs,'
+      'worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localCapMb,maxRunMs,nodes,prepareKey,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/5':
       'cancel:id;'
       'cancelLocal:id,task;'
       'failed:id,retiring,why;'
@@ -261,4 +294,71 @@ void main() {
     expect(back.snapshot!.tree, 't1');
     expect(back.maxRun, const Duration(minutes: 30));
   });
+
+  test(
+    'a failed write ends the connection instead of being an uncaught '
+    'error (macOS errno 54: the peer reset while a reply was in flight)',
+    () async {
+      final List<Object> uncaught = <Object>[];
+      late SchedWire wire;
+      // Socket and wire in one error zone, as in the daemon (an error does
+      // not cross error zones: it would be "uncaught" for that alone).
+      await runZonedGuarded(() async {
+        final _BrokenSocket socket = _BrokenSocket();
+        wire = SchedWire(socket);
+        wire.send(
+          schedMessage('note', <String, Object?>{'id': 'x', 'text': 't'}),
+        );
+        socket.failWrites(
+          const SocketException(
+            'Connection reset by peer',
+            osError: OSError('reset', 54),
+          ),
+        );
+        await wire.closed;
+      }, (Object e, StackTrace _) => uncaught.add(e));
+      expect(uncaught, isEmpty);
+      expect(wire.isClosed, isTrue);
+      expect(await wire.closed, isA<SocketException>());
+    },
+  );
+}
+
+/// A socket whose sink fails the way a reset connection's does: [done]
+/// completes with the error; reads never come.
+class _BrokenSocket extends Stream<Uint8List> implements Socket {
+  final StreamController<Uint8List> _in = StreamController<Uint8List>();
+  final Completer<void> _done = Completer<void>();
+
+  void failWrites(Object error) => _done.completeError(error);
+
+  @override
+  StreamSubscription<Uint8List> listen(
+    void Function(Uint8List event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _in.stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  bool setOption(SocketOption option, bool enabled) => true;
+
+  @override
+  void write(Object? object) {}
+
+  @override
+  void destroy() {
+    unawaited(_in.close());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

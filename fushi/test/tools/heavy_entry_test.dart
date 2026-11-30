@@ -202,6 +202,28 @@ void main() {
         () => d.debugWorld().running.isNotEmpty,
         timeout: const Duration(minutes: 2),
       );
+      // The command itself has started (ping wrote its first line): only
+      // then is it a run the caller's going ends. Killed between the grant
+      // and the start, heavy does not start it at all and says only "the
+      // caller is gone ... Not running it." (exit 78, no `-> exit` line):
+      // the 2026-11-30 red of this test was that race, not a heavy bug.
+      // The console's code page decides ping's bytes (GBK on a Chinese
+      // Windows): read leniently.
+      final File log = File('${tmp.path}/run.log');
+      String logText() => log.existsSync()
+          ? utf8.decode(log.readAsBytesSync(), allowMalformed: true)
+          : '';
+      await _until(
+        () => logText()
+            .split('\n')
+            .any(
+              (String l) =>
+                  l.trim().isNotEmpty &&
+                  !l.startsWith('heavy') &&
+                  !l.startsWith('sched'),
+            ),
+        timeout: const Duration(minutes: 1),
+      );
       Process.killPid(host.pid);
       final File history = File('${tmp.path}/heavy/history.jsonl');
       await _until(
@@ -213,14 +235,12 @@ void main() {
             ),
         timeout: const Duration(minutes: 1),
       );
-      expect(
-        File('${tmp.path}/run.log').readAsStringSync(),
-        contains('-> exit 78'),
-      );
+      expect(logText(), contains('-> exit 78'));
       // The lease went with it.
       await _until(() => d.debugWorld().running.isEmpty);
     },
-    skip: Platform.isWindows ? false : 'console ownership is Windows only',
+    // conhost.exe and console ownership exist on Windows only.
+    testOn: 'windows',
     timeout: const Timeout(Duration(minutes: 4)),
   );
 

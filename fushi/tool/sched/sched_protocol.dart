@@ -51,7 +51,10 @@ const int kSchedProtocol = 1;
 /// at once, stalled (unhealthy / cannot prepare / every slot busy elsewhere)
 /// -> handed back after kSchedStalledFor; a second unreachable / prepare
 /// failure of a unit on a node avoids that node.
-const int kSchedGeneration = 4;
+///
+/// 5: a connection whose write fails (peer reset) ends like a read error
+/// instead of raising an uncaught error.
+const int kSchedGeneration = 5;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -407,6 +410,11 @@ class SchedWire {
           onDone: () => _close(null),
           cancelOnError: true,
         );
+    // A write that fails (the peer reset the connection: errno 54 on macOS
+    // when a client process ends with a reply in flight) completes the
+    // socket's sink with the error. It ends this connection like a read
+    // error; left unheard it is an uncaught error of the whole process.
+    socket.done.then<void>((_) {}, onError: (Object e) => _close(e));
   }
 
   final Socket socket;
