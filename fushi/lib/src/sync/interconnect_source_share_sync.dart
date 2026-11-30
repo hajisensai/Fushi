@@ -491,20 +491,24 @@ final class InterconnectSourceShareSync {
 final class AppInterconnectSourceShareHost
     implements InterconnectSourceShareHost {
   AppInterconnectSourceShareHost({
-    required FushiDatabase db,
+    required FushiDatabase Function() database,
     required Future<bool> Function() enabled,
     required Future<bool> Function(String peerToken) isOwnerDevicePeer,
     required List<SharedPluginStore> Function() pluginStores,
     Future<Set<String>> Function()? selected,
-  }) : _db = db,
+  }) : _database = database,
        _enabled = enabled,
        _isOwnerDevicePeer = isOwnerDevicePeer,
        _pluginStores = pluginStores,
        _selected =
            selected ??
-           (() => SyncRepository(db).getInterconnectSourceShareHostItems());
+           (() => SyncRepository(
+             database(),
+           ).getInterconnectSourceShareHostItems());
 
-  final FushiDatabase _db;
+  /// 每个请求现取连接（互联 host 长活，库会换代）。
+  final FushiDatabase Function() _database;
+  FushiDatabase get _db => _database();
   final Future<bool> Function() _enabled;
   final Future<bool> Function(String peerToken) _isOwnerDevicePeer;
   final List<SharedPluginStore> Function() _pluginStores;

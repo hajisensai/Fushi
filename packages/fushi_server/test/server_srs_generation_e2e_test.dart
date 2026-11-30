@@ -31,6 +31,7 @@ import 'package:fushi_server/src/server_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
 
 /// 夹具里有笔记与复习的 profile（与 server_srs_migration_e2e_test.dart 同一个）。
@@ -175,25 +176,40 @@ void main() {
     expect(capCode, 200);
     expect(caps[kSrsRemoteStoreCapability], isTrue, reason: 'V1 拒绝桩仍声明');
     expect(caps[kSrsRemoteStoreCapabilityV2], isTrue);
-    final SrsRemoteHostGeneration hostGen = srsRemoteHostGenerationOf(caps);
     expect(
-      srsRemoteHostCompat(hostGen, client: SrsRemoteWireVersion.v1),
-      SrsRemoteHostCompat.clientNeedsUpgrade,
-      reason: '按能力位判定的旧客户端：本机需要升级',
+      caps[kSrsRemoteWireGenerationCapability],
+      kSrsRemoteWireGeneration,
+      reason: '线格式代号：客户端据此在连之前就知道该升级哪一边',
+    );
+    expect(
+      srsRemoteHostCompat(srsRemoteHostGenerationOf(caps)),
+      SrsRemoteHostCompat.ready,
+      reason: '本构建的客户端按能力位判定：照常连',
     );
     final (int v1Code, Map<String, dynamic> v1) = await send(
       'POST',
-      '${kSrsRemoteStorePathPrefix}call',
+      SrsLegacyRemoteWire.v1CallPath,
       <String, Object?>{'op': 'hello'},
     );
     expect(v1Code, 426, reason: '$v1');
     expect(v1['error'], SrsRemoteStoreError.upgradeRequired, reason: '$v1');
     final (int v2Code, Map<String, dynamic> v2) = await send(
       'POST',
-      '${kSrsRemoteStoreV2PathPrefix}call',
-      <String, Object?>{kSrsRemoteGenerationKey: 4, 'op': 'hello'},
+      kSrsRemoteCallPath,
+      srsRemoteCallBody(<String, Object?>{'op': 'hello'}),
     );
     expect(v2Code, 200, reason: '新客户端照常握手：$v2');
+    expect(v2['ops'], isA<List<Object?>>(), reason: '握手必带操作集合');
+    // 线格式第 4 代的客户端（请求体 g: 4）：按代号 426，那一代的客户端认得这个机读码。
+    final (int gen4Code, Map<String, dynamic> gen4) = await send(
+      'POST',
+      kSrsRemoteCallPath,
+      SrsLegacyRemoteWire.oldClientBody(<String, Object?>{
+        'op': 'hello',
+      }, generation: 4),
+    );
+    expect(gen4Code, 426, reason: '$gen4');
+    expect(gen4['error'], SrsRemoteStoreError.upgradeRequired, reason: '$gen4');
 
     // ── 互联制卡：旧客户端不带 target ──
     final int before = await prof.store!.userNoteCount();

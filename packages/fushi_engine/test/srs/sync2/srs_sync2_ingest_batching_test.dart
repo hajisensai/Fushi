@@ -730,9 +730,10 @@ class _CountingHost implements SrsSync2Host {
 
   @override
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) => inner.sync2Command(request, blobs: blobs);
+  ]) => inner.sync2Command(op, args, blobs);
 
   @override
   Future<void> sync2IngestBegin() => inner.sync2IngestBegin();
@@ -777,9 +778,10 @@ class _ScriptedHost implements SrsSync2Host {
 
   @override
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) async => switch (request['op']) {
+  ]) async => switch (op.wire) {
     'identity' => const SrsSync2Result(<String, Object?>{
       'collection': 'c1',
       'device': 'SELF',

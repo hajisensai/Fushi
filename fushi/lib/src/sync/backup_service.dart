@@ -1425,7 +1425,7 @@ class BackupService {
   }) async {
     bool wants(BackupCategory c) =>
         categories == null || categories.contains(c);
-    final tmpDir = await Directory.systemTemp.createTemp('fushi_backup_');
+    final tmpDir = await createScratchTemp('fushi_backup_');
     try {
       final cleanDbPath = p.join(tmpDir.path, _dbName);
       try {

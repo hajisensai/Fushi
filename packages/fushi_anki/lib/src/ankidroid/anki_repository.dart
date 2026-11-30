@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
@@ -1026,15 +1028,16 @@ class AnkiRepository extends BaseAnkiRepository {
           // （下方 _addMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = await _mediaCacheDir();
           final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
             sourceName: 'word_audio.${data.extension}',
             fallbackExtension: data.extension,
           );
-          audioFile = File('${cacheDir.path}/$preferredName');
-          await audioFile.writeAsBytes(data.bytes);
+          audioFile = await writeAnkiMediaStagingFile(
+            preferredName,
+            bytes: data.bytes,
+          );
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
@@ -1074,7 +1077,6 @@ class AnkiRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = await _mediaCacheDir();
             final ext = _audioExtension(response.headers.contentType, url);
             // BUG-933：远端音频 sha256 卸到后台 isolate。
             final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
@@ -1083,8 +1085,10 @@ class AnkiRepository extends BaseAnkiRepository {
               sourceName: url,
               fallbackExtension: ext,
             );
-            audioFile = File('${cacheDir.path}/$preferredName');
-            await audioFile.writeAsBytes(bytes);
+            audioFile = await writeAnkiMediaStagingFile(
+              preferredName,
+              bytes: bytes,
+            );
           } finally {
             client.close();
           }
@@ -1159,7 +1163,7 @@ class AnkiRepository extends BaseAnkiRepository {
   /// BUG-827：把要交给 AnkiDroid 的媒体文件搬进 FileProvider 覆盖得到的根，再返回其
   /// 路径。AnkiDroid 通过原生 `FileProvider.getUriForFile` 摄取媒体，而 FileProvider
   /// 只能服务 `provider_paths.xml` 声明过的根（code_cache / files / cache / external*）。
-  /// Dart 的 [Directory.systemTemp] 解析到 app 的 `code_cache`，所以已经写在那里的媒体
+  /// 专属临时根（fushi_core `scratchRootDirectory()`，移动端就是系统临时目录）解析到 app 的 `code_cache`，所以已经写在那里的媒体
   /// （句子音频 `fushi_mine_sentence_audio_*`、词典媒体、下载音频、视频制卡封面）都能被
   /// FileProvider 服务。但**书籍封面**是直接从 EPUB 解压目录取的——解压目录 base 是
   /// `getApplicationDocumentsDirectory()` = `/data/data/<pkg>/app_flutter`（`files` 的
@@ -1168,27 +1172,30 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 的 catch 吞掉 → 返回 null → `{card-image}` 恒空（仅 AnkiDroid；AnkiConnect 走 HTTP
   /// 传字节、书架直接读文件，都不经 FileProvider，故电脑/书架正常）。
   ///
-  /// 根因修复：源文件若不在 `code_cache`（[Directory.systemTemp]）下，就先 copy 进
+  /// 根因修复：源文件若不在 `code_cache`（专属临时根）下，就先 copy 进
   /// FileProvider 覆盖的 `anki-media` 缓存目录，让**每一种**交给 AnkiDroid 的媒体都落在
   /// 声明过的根里。已在 temp 下的媒体原样返回（零行为改动、不多余复制）。
   Future<String> _stageForMediaProvider(
     String filePath,
     String preferredName,
   ) async {
-    final String tempRoot = Directory.systemTemp.path;
+    final String tempRoot = scratchRootDirectory().path;
     if (filePath == tempRoot ||
         filePath.startsWith('$tempRoot${Platform.pathSeparator}') ||
         filePath.startsWith('$tempRoot/')) {
       return filePath;
     }
-    final Directory cacheDir = await _mediaCacheDir();
-    final File dest = File('${cacheDir.path}/$preferredName');
-    await File(filePath).copy(dest.path);
-    return dest.path;
+    // 经暂存目录唯一写入口落位：同一次制卡里单词音频与句子音频常是同一个文件（同名并发
+    // 暂存），原地 copy 会互相截断，Windows 上后到的 copy 还会撞「目标已存在」失败。
+    final File staged = await writeAnkiMediaStagingFile(
+      preferredName,
+      copyFrom: File(filePath),
+    );
+    return staged.path;
   }
 
   Future<Directory> _mediaCacheDir() async {
-    final dir = Directory('${Directory.systemTemp.path}/anki-media');
+    final dir = Directory(ankiDictionaryMediaCacheDirPath());
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;
   }

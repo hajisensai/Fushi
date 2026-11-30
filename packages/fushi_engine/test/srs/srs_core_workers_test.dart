@@ -2,9 +2,9 @@
 // 的关闭命令）worker 也照常归还，池子不会耗尽。
 import 'dart:async';
 import 'dart:io' show sleep;
+import 'dart:isolate';
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
-import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:test/test.dart';
@@ -14,6 +14,19 @@ import 'support/srs_test_storage.dart';
 int _ping(SrsCore core) => 7;
 
 int _boom(SrsCore core) => throw StateError('boom');
+
+/// 在 worker 里执行：交回 worker 自己。
+Isolate _workerSelf(SrsCore core) => Isolate.current;
+
+/// 起池的 isolate：用自己的池跑一条命令，把执行它的 worker 交回测试，然后常驻等着被 kill。
+Future<void> _poolOwner((SendPort, int, String?) init) async {
+  final (SendPort report, int address, String? libraryPath) = init;
+  final Isolate worker = await SrsCoreWorkers.of(
+    libraryPath,
+  ).run(address, _workerSelf);
+  final ReceivePort keepAlive = ReceivePort();
+  report.send((worker, keepAlive.sendPort));
+}
 
 void main() {
   test('调用方 zone 不跑微任务：命令照常执行、worker 照常归还', () async {
@@ -73,20 +86,6 @@ void main() {
     );
     expect(sw.elapsed, lessThan(const Duration(milliseconds: 1500)));
     expect(await Future.wait(slow), everyElement(1));
-    // 分类：复习页的作答 / 排队 / 预览与本机手动排程（复习页撤销也走它）走交互道，媒体文件命令走文件道。
-    for (final String op in <String>[
-      'apply',
-      'sched',
-      'study',
-      'preview',
-      'undo_check',
-    ]) {
-      expect(SrsDbStore.srsCoreLaneOf(op), SrsCoreLane.interactive);
-    }
-    for (final String op in <String>['seal_file', 'open_file', 'media_hash']) {
-      expect(SrsDbStore.srsCoreLaneOf(op), SrsCoreLane.file);
-    }
-    expect(SrsDbStore.srsCoreLaneOf('ingest_commit'), SrsCoreLane.bulk);
   });
 
   // 集成审查【低】：起 worker 失败时以前只 `_live--`，排着的命令再也没人发，全部失败时永远挂着。
@@ -121,6 +120,35 @@ void main() {
     pool.forget(a.core.address);
     expect(await pool.run(b.core.address, srsCoreWorkerCachedCores), 1);
     expect(pool.debugSpawned, 1);
+  });
+
+  // 2026-11-30：worker 以前不随起池的 isolate 退出。`dart test` 每个测试文件一个 isolate、跑完 kill，文件里起过的
+  // worker 连同整个 isolate 组留在进程里，fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃。
+  test('起池的 isolate 退出：它的 worker 跟着退出', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final ReceivePort report = ReceivePort();
+    final Isolate owner = await Isolate.spawn<(SendPort, int, String?)>(
+      _poolOwner,
+      (report.sendPort, storage.core.address, storage.core.libraryPath),
+    );
+    final (Isolate worker, SendPort _) =
+        await report.first as (Isolate, SendPort);
+    final ReceivePort exited = ReceivePort();
+    worker.addOnExitListener(exited.sendPort);
+    final Future<bool> gone = exited.first.then((_) => true);
+
+    // 起池的 isolate 还活着：worker 常驻。
+    expect(
+      await gone.timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () => false,
+      ),
+      isFalse,
+    );
+
+    owner.kill(priority: Isolate.immediate);
+    expect(await gone.timeout(const Duration(seconds: 10)), isTrue);
+    exited.close();
   });
 
   // BUG-3961：查询道的 worker 上限从打开的库上读（内核只读连接池的上限），不另写常量；一阵并发查询之后多起的

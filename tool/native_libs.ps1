@@ -46,6 +46,12 @@
 .PARAMETER Android
   备 Android 的 .so 而不是主机平台的库。
 
+.PARAMETER Check
+  只核对、不备库：主机平台要备的每个库是否就是当前源码编出的（tool/native_crates.py `host-stale`，戳记判定的唯一实现）。
+  第一行 `status\t<词>`（fresh / prepare / dirty / external，调用方只认这个词），之后每个对不上的库一行
+  `<状态>\t<crate>\t<库>`（调用方设的 `<CRATE>_LIB` 不核对，一律列成 `override`）；打出了状态就退出 0。本机加载这些库跑测试的入口先跑它
+  （fushi/tool/test_flow/host_native_libs.dart），对不上再不带参数跑本脚本，备不了就不跑测试。
+
 .PARAMETER PrintKeys
   只打印主机平台要备的各 crate 的源码键（不带 feature 后缀）后退出，不备库。
 
@@ -57,6 +63,7 @@ param(
     [string]$GitBash = 'bash',
     [switch]$Android,
     [switch]$PrintKeys,
+    [switch]$Check,
     [string[]]$Abis = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
 )
 
@@ -114,8 +121,7 @@ function Get-NativeCrateField {
 # 缺 cargo 时（需要编的那一刻）直接失败而不是跳过：跳过的结果是之后 flutter build / test
 # 在 CMake / Gradle / 加载器里才报错，离原因更远。
 # 带 `id_audit: true` 的 crate 另备一份带 ID 审计的库（prebuilt/<平台>/id_audit/<产物>）：构建脚本认 -IdAudit（.ps1）/
-# <CRATE>_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来。
-$NativeIdAuditDir = 'id_audit'
+# <CRATE>_ID_AUDIT_VARIANT=1（.sh），一次调用把两份都编出来（路径由 tool/native_crates.py host-local-libs 给出）。
 
 # 测试用的库要带的 cargo feature 是登记表的 test_features（经 <CRATE>_FEATURES 交给 build_* 脚本，变量名由
 # `tool/native_crates.py build-env` 按 crate 名派生，`check` 核对构建脚本确实读它）：例如 SRS 内核的
@@ -154,7 +160,8 @@ function Get-NativeCrateRequiredField {
 # native/<crate> 的源码内容键：tool/native_crates.py `key`（dist worker 与 CI 原生产物库调的同一个函数）。
 # -WithFeatures 时后接 `+<test_features>`。该 crate 的任一输入有未提交改动（含未跟踪文件，不含
 # target/ prebuilt/ 这些 ignored）时返回 $null —— 产物对应的源码说不清，不写戳记、不复用；
-# 算键本身失败（git 不可用等）也返回 $null，只意味着「不复用、照常编」。
+# 只有「有未提交改动」（`key --require-clean` 的专用退出码 3）返回 $null；算键本身失败（git 不可用、登记表坏了）直接
+# 抛错——当成「有改动、照常编」会编出一份说不清源码的库，还让跑测试前的核对误以为只是 dirty。
 function Get-NativeSourceTree {
     [OutputType([string])]
     param([string]$Crate, [switch]$WithFeatures)
@@ -162,50 +169,57 @@ function Get-NativeSourceTree {
     $arguments = @('key', $Crate, '--require-clean')
     if ($WithFeatures) { $arguments += '--features' }
     $r = Invoke-NativeCrates -Arguments $arguments
-    if ($r.Code -ne 0 -or $r.Lines.Count -ne 1) { return $null }
+    if ($r.Code -eq 3) { return $null }
+    if ($r.Code -ne 0 -or $r.Lines.Count -ne 1) {
+        throw "tool/native_crates.py key $Crate 失败（exit $($r.Code)）。"
+    }
     return $r.Lines[0].Trim()
 }
 
 # 戳记文件的位置：主机平台的库是 <产物>.source；Android 的 .so 所在目录（prebuilt/android/）整个是 gradle 的
 # jniLibs 源目录，放在里面的任何文件都会被 merge<Variant>JniLibFolders 收进去（2026-11-20 实测 .source 出现在
 # merged_jni_libs 里），所以戳记放到旁边的 prebuilt/android-stamps/<abi>/。
+#
+# 戳记的位置、格式与判定（tree / length / mtimeUtcTicks 都要对上：有人手动重编或别的 worktree 正在覆盖后旧戳记
+# 自动失效）只在 tool/native_crates.py 实现一份（stamp-check / stamp-json / host-stale）：本脚本、tool/native_libs.sh
+# 与跑测试前的核对（fushi/tool/test_flow/host_native_libs.dart 经 -Check）都调它。本脚本只负责把戳记原子地换上去。
 function Get-NativeStampPath {
     [OutputType([string])]
     param([string]$Lib)
 
-    $norm = $Lib -replace '\\', '/'
-    if ($norm -match '/prebuilt/android/') {
-        return (($norm -replace '/prebuilt/android/', '/prebuilt/android-stamps/') + '.source')
-    }
-    return "$Lib.source"
+    $r = Invoke-NativeCrates -Arguments @('stamp-json', $Lib)
+    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
+    return $r.Lines[0]
 }
 
-# 戳记 = <产物>.source（JSON：tree / length / mtimeUtcTicks）。大小与 mtime 也要对上：有人手动
-# 重编（或别的 worktree 正在覆盖）后旧戳记自动失效，不会把别的源码编出的库当成这棵树的。
+# $Libs 里戳记对 $Tree 成立的那些（原样返回传入的路径）。一次 Python 调用核对一批。
+function Select-NativeStamped {
+    [OutputType([string[]])]
+    param([string[]]$Libs, [string]$Tree)
+
+    # 不用 `return , $数组`：调用方都写 @(Select-NativeStamped ...)，那样会包成「只有一个元素（整个数组）」的数组。
+    if (-not $Tree -or $Libs.Count -eq 0) { return }
+    $r = Invoke-NativeCrates -Arguments (@('stamp-check', $Tree) + $Libs)
+    if (@(0, 1) -notcontains $r.Code) { throw "tool/native_crates.py stamp-check 失败（exit $($r.Code)）。" }
+    foreach ($line in $r.Lines) { Write-Output $line }
+}
+
 function Test-NativeStamp {
     [OutputType([bool])]
     param([string]$Lib, [string]$Tree)
 
-    $stamp = Get-NativeStampPath -Lib $Lib
-    if (-not $Tree -or -not (Test-Path -LiteralPath $Lib) -or -not (Test-Path -LiteralPath $stamp)) {
-        return $false
-    }
-    try {
-        $s = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
-        $f = Get-Item -LiteralPath $Lib
-        return ($s.tree -eq $Tree) -and ([int64]$s.length -eq $f.Length) -and
-            ([int64]$s.mtimeUtcTicks -eq $f.LastWriteTimeUtc.Ticks)
-    }
-    catch {
-        return $false
-    }
+    return (@(Select-NativeStamped -Libs @($Lib) -Tree $Tree)).Count -eq 1
 }
 
 function Write-NativeStamp {
     [OutputType([void])]
     param([string]$Lib, [string]$Tree)
 
-    $stamp = Get-NativeStampPath -Lib $Lib
+    $jsonArgs = @('stamp-json', $Lib)
+    if ($Tree) { $jsonArgs += $Tree }
+    $r = Invoke-NativeCrates -Arguments $jsonArgs
+    if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
+    $stamp = $r.Lines[0]
     $dir = Split-Path -Parent $stamp
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if (-not $Tree) {
@@ -213,8 +227,7 @@ function Write-NativeStamp {
         [IO.File]::Delete($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stamp))
         return
     }
-    $f = Get-Item -LiteralPath $Lib
-    $json = '{"tree":"' + $Tree + '","length":' + $f.Length + ',"mtimeUtcTicks":' + $f.LastWriteTimeUtc.Ticks + '}'
+    $json = $r.Lines[1]
     # 与产物同一套写法（唯一临时名 + 一步改名）：两个并发的备库调用会几乎同时写同一个戳记，直接往固定名字里写时
     # 后到的拿到共享冲突的 IOException，读的一方也可能读到写了一半的 JSON。
     $tmp = New-NativeTempPath -Directory $dir -Name (Split-Path -Leaf $stamp)
@@ -227,112 +240,8 @@ function Write-NativeStamp {
     }
 }
 
-# 临时文件名：每次调用一个唯一的名字。固定名字（以前的 <产物>.seeding）时，同一个 worktree 里两个本脚本并发备
-# 同一个库（两条 heavy / 两个 dist prepare）会往同一个临时文件里写，后到的 Copy-Item 报 IOException。落在
-# $Directory（要与目标同卷，改名才是一步完成的）。顺手清掉同一个目标一小时前留下的临时文件：那是被杀掉的调用
-# 留下的，正在跑的调用不会留这么久。按创建时间判——Copy-Item 会把来源的修改时间带过来，刚拷的也可能「很旧」。
-function New-NativeTempPath {
-    [OutputType([string])]
-    param([string]$Directory, [string]$Name)
-
-    New-Item -ItemType Directory -Force -Path $Directory | Out-Null
-    $stale = [DateTime]::UtcNow.AddHours(-1)
-    $left = @(Get-ChildItem -LiteralPath $Directory -File -Filter "$Name.*.tmp" |
-            Where-Object { $_.CreationTimeUtc -lt $stale })
-    foreach ($f in $left) {
-        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { }
-    }
-    return (Join-Path $Directory ("$Name." + [Guid]::NewGuid().ToString('N') + '.tmp'))
-}
-
-# 把写好的临时文件换到目标名上：一次系统调用的同卷改名，目标在不在都一样，读的一方要么看到旧文件，要么看到
-# 完整的新文件。用 POSIX 语义的改名（SetFileInformationByHandle + FileRenameInfoEx，NTFS / Windows 10 1709 起）：
-# 两个进程同时换同一个目标、或目标正被别人打开着，都照样成功，后到的覆盖先到的。下面三个都不行（2026-11-28
-# 用 8 个进程并发换同一个目标实测）：
-#   Move-Item -Force            目标已在时是先删后移，中间有一段目标不存在；
-#   [IO.File]::Replace          ReplaceFile 是多步操作，并发时互相撞（「要被替换的文件已被改名」），还在目标目录
-#                               留下 <名字>~RF*.TMP——Android 的 jniLibs 目录里不能有别的文件；
-#   MoveFileEx(REPLACE_EXISTING) 另一个进程正在换同一个目标时报拒绝访问（错误 5）。
-# 卷不支持 POSIX 改名（非 NTFS：错误 1 / 50 / 87）时才用 MoveFileEx——仍是一次改名，只是并发换同一目标可能被拒，
-# 那时原样报错。成功失败都不留临时文件。
-function Move-NativeFileIntoPlace {
-    [OutputType([void])]
-    param([string]$Temp, [string]$Destination)
-
-    if (-not ('Fushi.NativeLibs.AtomicFile' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-
-namespace Fushi.NativeLibs
-{
-    public static class AtomicFile
-    {
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern SafeFileHandle CreateFileW(
-            string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, IntPtr info, uint size);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool MoveFileExW(string from, string to, uint flags);
-
-        // Returns 0, or the Win32 error of the step that failed.
-        public static int PosixRename(string from, string to)
-        {
-            // DELETE | SYNCHRONIZE, share read / write / delete, OPEN_EXISTING.
-            using (SafeFileHandle file = CreateFileW(from, 0x00110000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))
-            {
-                if (file.IsInvalid) return Marshal.GetLastWin32Error();
-                // FILE_RENAME_INFO: DWORD Flags; HANDLE RootDirectory; DWORD FileNameLength; WCHAR FileName[].
-                byte[] name = System.Text.Encoding.Unicode.GetBytes(to);
-                int rootAt = IntPtr.Size, lengthAt = 2 * IntPtr.Size, nameAt = lengthAt + 4;
-                int size = nameAt + name.Length + 2;
-                IntPtr info = Marshal.AllocHGlobal(size);
-                try
-                {
-                    for (int i = 0; i < size; i++) Marshal.WriteByte(info, i, 0);
-                    // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
-                    Marshal.WriteInt32(info, 0, 0x1 | 0x2);
-                    Marshal.WriteIntPtr(info, rootAt, IntPtr.Zero);
-                    Marshal.WriteInt32(info, lengthAt, name.Length);
-                    Marshal.Copy(name, 0, IntPtr.Add(info, nameAt), name.Length);
-                    // 22 = FileRenameInfoEx
-                    return SetFileInformationByHandle(file, 22, info, (uint)size) ? 0 : Marshal.GetLastWin32Error();
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(info);
-                }
-            }
-        }
-
-        // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH; no COPY_ALLOWED (another volume must fail, not copy).
-        public static int Rename(string from, string to)
-        {
-            return MoveFileExW(from, to, 0x9) ? 0 : Marshal.GetLastWin32Error();
-        }
-    }
-}
-'@
-    }
-    # Win32 的当前目录不跟 PowerShell 的 location 走，相对路径先解析成绝对路径。
-    $from = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Temp)
-    $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
-    try {
-        $code = [Fushi.NativeLibs.AtomicFile]::PosixRename($from, $to)
-        if (@(1, 50, 87) -contains $code) { $code = [Fushi.NativeLibs.AtomicFile]::Rename($from, $to) }
-        if ($code -ne 0) {
-            $why = (New-Object System.ComponentModel.Win32Exception -ArgumentList $code).Message
-            throw "改名 $from -> $to 失败（Win32 错误 ${code}：$why）"
-        }
-    }
-    finally {
-        if ([IO.File]::Exists($from)) { [IO.File]::Delete($from) }
-    }
-}
+# 临时名与原子改名（New-NativeTempPath / Move-NativeFileIntoPlace）在 tool/native_atomic.ps1：各 crate 的构建脚本落产物也用它。
+. (Join-Path $PSScriptRoot 'native_atomic.ps1')
 
 # 把 $Source 拷成 $Lib：先拷到唯一的临时名，再一步换上去。给了 $SourceTree 时，拷完、换上去之前再核一次来源的
 # 戳记仍是这棵树（Test-NativeStamp）：对不上就丢掉这份拷贝并返回 $false。临时文件放戳记所在的目录——Android 的
@@ -365,14 +274,19 @@ function Copy-NativeFromSibling {
 
     $selfN = ($RepoRoot -replace '\\', '/').TrimEnd('/')
     $lines = & git -C $RepoRoot worktree list --porcelain | Select-String '^worktree '
+    $candidates = [ordered]@{}
     foreach ($line in $lines) {
         $wt = ($line.Line -replace '^worktree ', '').Trim()
         if ((($wt -replace '\\', '/').TrimEnd('/')) -ieq $selfN) { continue }
         $src = Join-Path $wt $RelLib
-        if (-not (Test-NativeStamp -Lib $src -Tree $Tree)) { continue }
+        if (Test-Path -LiteralPath $src) { $candidates[$src] = $wt }
+    }
+    if ($candidates.Count -eq 0) { return $null }
+    # 所有兄弟的戳记一次核对完（一次 Python 调用），再按 worktree 顺序拷第一个能用的。
+    foreach ($src in @(Select-NativeStamped -Libs @($candidates.Keys) -Tree $Tree)) {
         # 先写临时名再改名：并发跑的测试不会读到拷了一半的库。拷完再核一次来源：拷的过程中对方若开始
         # 重编，大小 / mtime 会变，这份拷贝不能用。
-        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $wt }
+        if (Copy-NativeFileIntoPlace -Source $src -Lib $Lib -SourceTree $Tree) { return $candidates[$src] }
     }
     return $null
 }
@@ -486,15 +400,20 @@ function Install-NativeTestCrate {
     param([string]$RepoRoot, [string]$GitBash, [string]$Crate)
 
     $layout = Get-NativeHostLayout
-    $name = Get-NativeCrateRequiredField -Crate $Crate -Field "platforms.$($layout.Platform).artifact"
     $scriptName = Get-NativeCrateRequiredField -Crate $Crate -Field "build.$($layout.Platform)"
     $idAudit = (Get-NativeCrateField -Crate $Crate -Field 'id_audit') -eq 'true'
-    # 这个 crate 要备的全部产物（相对仓库根）：普通库，加上带 ID 审计的那份（如有）。
-    $relLibs = @("native/$Crate/prebuilt/$($layout.Dir)/$name")
-    if ($idAudit) { $relLibs += "native/$Crate/prebuilt/$($layout.Dir)/$NativeIdAuditDir/$name" }
+    # 这个 crate 要备的全部产物（相对仓库根）：普通库，加上带 ID 审计的那份（如有）。清单取 tool/native_crates.py
+    # `host-local-libs`：与 -Check（`host-stale`）核对的是同一份。
+    $r = Invoke-NativeCrates -Arguments @('host-local-libs', $layout.Platform, $Crate)
+    $relLibs = @($r.Lines | ForEach-Object { ($_ -split "`t", 2)[1] } | Where-Object { $_ })
+    if ($r.Code -ne 0 -or $relLibs.Count -eq 0) {
+        throw "tool/native_crates.py host-local-libs $($layout.Platform) $Crate 失败（exit $($r.Code)）。"
+    }
     $tree = Get-NativeSourceTree -Crate $Crate -WithFeatures
 
-    $missing = @($relLibs | Where-Object { -not (Test-NativeStamp -Lib (Join-Path $RepoRoot $_) -Tree $tree) })
+    $absLibs = @($relLibs | ForEach-Object { Join-Path $RepoRoot $_ })
+    $stamped = @(Select-NativeStamped -Libs $absLibs -Tree $tree)
+    $missing = @($relLibs | Where-Object { $stamped -notcontains (Join-Path $RepoRoot $_) })
     if ($missing.Count -eq 0) {
         Write-Host "OK native/$Crate 已是 HEAD 源码编出的产物，跳过。" -ForegroundColor DarkGray
         return
@@ -664,6 +583,12 @@ if ($Android) {
 
 # 主机平台要备的 crate：flutter test 加载的，加上本平台 flutter build 缺了就失败的（登记表派生）。
 $NativeHostLocal = @('--host-local', (Get-NativeHostLayout).Platform)
+
+if ($Check) {
+    $r = Invoke-NativeCrates -Arguments @('host-stale', (Get-NativeHostLayout).Platform)
+    foreach ($line in $r.Lines) { Write-Output $line }
+    exit $r.Code
+}
 
 if ($PrintKeys) {
     # 只打印戳记用的源码键（`<crate> <键>`，有未提交改动的打印 `-`），不备库：核对本机、dist worker、

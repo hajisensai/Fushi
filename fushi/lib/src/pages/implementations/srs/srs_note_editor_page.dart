@@ -85,7 +85,7 @@ class SrsNoteEditorPage extends ConsumerStatefulWidget {
 }
 
 class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
-  SrsDbStore? _store;
+  SrsCollection? _store;
   bool _loading = true;
   bool _saving = false;
   Object? _error;
@@ -137,7 +137,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       final List<SrsNoteTypeView> types = await store.noteTypes();
       // 只取牌组名：deckSummaries 会对 RWKV 牌组全量推理，编辑页打开会很慢。
@@ -311,7 +311,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       _fields.values.any((SrsFieldModel m) => m.value.trim().isNotEmpty);
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _type;
     if (store == null || type == null || _saving || !_hasContent) return;
     setState(() => _saving = true);
@@ -362,7 +362,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         );
         widget.onSaved?.call(undo);
         if (!mounted) return;
-        bumpSrsRevision(ref);
         await Navigator.of(context).maybePop();
         return;
       }
@@ -373,7 +372,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         tags: _parseTags(),
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(msg: t.srs_note_added, severity: ToastSeverity.success);
       // 连续添加：清空字段，保留牌组 / 类型 / 标签。
       for (final SrsFieldModel m in _fields.values) {
@@ -392,7 +390,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   /// 冲突候选点选：写一条覆盖全部候选的新记录，然后重读笔记。
   Future<void> _pickCandidate(SrsFieldDef field, String value) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final String? noteId = widget.noteId;
     if (store == null || noteId == null) return;
     await store.updateNote(
@@ -403,12 +401,11 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   }
 
   Future<void> _reloadNote() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final String? noteId = widget.noteId;
     if (store == null || noteId == null) return;
     final SrsNoteView? note = await store.note(noteId);
     if (!mounted || note == null) return;
-    bumpSrsRevision(ref);
     setState(() => _note = note);
     for (final MapEntry<String, SrsFieldModel> e in _fields.entries) {
       e.value.reset(note.field(e.key));
@@ -423,7 +420,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   Future<void> _confirmDelete() async {
     await _store?.deleteNote(widget.noteId!);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     await Navigator.of(context).maybePop();
   }
 
@@ -449,7 +445,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   /// 已有笔记换类型：先保存未保存的字段修改（换类型按已存的值搬字段），再走映射流程，完成后重读。
   Future<void> _changeType() async {
     final String? noteId = widget.noteId;
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (noteId == null || store == null) return;
     // 只存真改过的字段：没动过的字段若有并发冲突，照原样留给用户裁决，不被这次保存顺手覆盖。
     final SrsNoteView? note = _note;
@@ -491,7 +487,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   Future<Map<String, String>> _expandForPreview(
     Map<String, String> values,
   ) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return values;
     return store.expandFields(values, dropMissing: true);
   }
@@ -843,7 +839,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   }
 
   Map<String, String> _miningSlotsOf(SrsNoteTypeView type) {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return const <String, String>{};
     return _miningSlots ??= srsMiningFieldMappingsFor(
       type: type,

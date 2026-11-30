@@ -23,7 +23,8 @@ import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
 import 'package:fushi_engine/srs/srs_profile_data.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsGenState, SrsStoreNotMigrated;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsGenState, SrsKernelOp, SrsStoreNotMigrated;
 import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
@@ -613,14 +614,14 @@ void main() {
       (ProfileRow r) => r.id == goneId,
     );
     final ProfileDeletionCleanup cleanup = await newCleanup().prepare(row);
-    final Map<String, Object?> adopted = storage.core.sync2(<String, Object?>{
-      'op': 'collection_adopt',
-      'profile': goneUid,
-      'collection': '0193a1b2-0000-7000-8000-00000000f00d',
-      'dir': '00000000-0000-7000-8000-000000000000',
-      'confirmed': true,
-      'now': DateTime(2026, 10, 27, 9, 31).millisecondsSinceEpoch,
-    }).map;
+    final Map<String, Object?> adopted =
+        storage.core.sync2(SrsKernelOp.collectionAdopt, <String, Object?>{
+          'profile': goneUid,
+          'collection': '0193a1b2-0000-7000-8000-00000000f00d',
+          'dir': '00000000-0000-7000-8000-000000000000',
+          'confirmed': true,
+          'now': DateTime(2026, 10, 27, 9, 31).millisecondsSinceEpoch,
+        }).map;
     expect(adopted['outcome'], 'joined', reason: '$adopted');
     final SrsProfileFootprint before = await srsProfileFootprint(
       storage.core,

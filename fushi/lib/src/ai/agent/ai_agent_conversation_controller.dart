@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_cli/fushi_cli.dart' show AgentAskState;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -85,6 +86,19 @@ enum AiAgentSendFate {
   /// 没进对话：准备这一轮时出了错（[AiAgentSendResult.error]）。
   failed;
 
+  /// 会话给一次提问记的下场（[AgentAskState]）对应这句话的哪个下场；还没定
+  /// （[AgentAskState.queued]）为 null。本机会话（经 `AgentSendOutcome.askState`）
+  /// 与远端会话（读执行设备快照里的 `asks`）都从这里换算，命令行按同一个枚举的
+  /// [AgentAskState.entered] 判——三个入口对「话有没有送到」是同一个答案。
+  static AiAgentSendFate? ofAsk(AgentAskState state) => switch (state) {
+    AgentAskState.queued => null,
+    AgentAskState.running || AgentAskState.delivered => AiAgentSendFate.entered,
+    AgentAskState.cancelled => AiAgentSendFate.stopped,
+    AgentAskState.disposed => AiAgentSendFate.closed,
+    AgentAskState.busy => AiAgentSendFate.busy,
+    AgentAskState.failed => AiAgentSendFate.failed,
+  };
+
   /// 这句话没进对话，要连同附件还给用户。
   bool get returnsDraft => this != entered && this != empty;
 }
@@ -133,24 +147,31 @@ mixin AiAgentSendOutbox on ChangeNotifier {
   bool get sending => _sending;
 
   /// 把这句话送进对话并给出准确的下场。**不抛错**：出的错放进结果。只在没有别的
-  /// 话在途时被调用。
+  /// 话在途时被调用。[askId] 见 [AiAgentConversationController.send]。
   @protected
   Future<AiAgentSendResult> deliver(
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   });
 
   Future<AiAgentSendResult> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
+    String? askId,
   }) async {
     if (_sending) return const AiAgentSendResult(AiAgentSendFate.busy);
     _sending = true;
     _outboxChanged();
     try {
-      return await deliver(text, context: context, images: images);
+      return await deliver(
+        text,
+        context: context,
+        images: images,
+        askId: askId,
+      );
     } finally {
       _sending = false;
       _outboxChanged();
@@ -269,14 +290,21 @@ abstract interface class AiAgentConversationController
   /// 进对话看 [AiAgentSendResult.fate]，出的错在 [AiAgentSendResult.error]——两者
   /// 互不推断（进了对话之后才出的错仍是 [AiAgentSendFate.entered]）。
   ///
-  /// 远端会话只分「执行设备接没接下这次动作」：接下之后那句话在那边被停止 / 作废，
-  /// 互联回包里没有这一项，仍回 [AiAgentSendFate.entered]。
+  /// 远端会话的下场取自执行设备快照里按提问 id 记的那一项（`asks`），与本机同一
+  /// 口径：在那边排队时被停止 / 会话被关、上一句没跑完没接，都如实回来。只有执行
+  /// 设备是不回报下场的老版本时，才退回「接没接下这次动作」（接下即
+  /// [AiAgentSendFate.entered]）。
+  ///
+  /// [askId]：这次提问的 id，下场按它记进会话的提问下场表（`AgentSession.asks`），
+  /// 不等这次调用返回的调用方（控制通道）按它去读。不给时本机不记账，远端自己取
+  /// 一个。
   ///
   /// 这是给不带输入栏的调用方（控制通道、无人值守复查）用的；界面一律走 [submit]。
   Future<AiAgentSendResult> send(
     String text, {
     AgentUiContext? context,
     List<AiChatImage> images = const <AiChatImage>[],
+    String? askId,
   });
 
   /// 输入栏的发送入口：交出 [draft] 就返回，不等、不抛。屏幕文字并进 [context]，

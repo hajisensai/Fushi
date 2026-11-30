@@ -406,6 +406,7 @@ class AiAgentController extends ChangeNotifier
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) async {
     if (_session == null && !hasProvider) {
       return const AiAgentSendResult(AiAgentSendFate.noProvider);
@@ -417,16 +418,18 @@ class AiAgentController extends ChangeNotifier
       // 准备交给 session.send 自己等：从这里起这句话就算接下了，准备期间与排队
       // 期间（长任务刚结束、收尾那一轮正在跑，续接存档对话时几乎必然）同一口径，
       // 停止 / 换对话都能作废它。
-      result = AiAgentSendResult(switch (await session.send(
+      final AgentSendOutcome outcome = await session.send(
         text,
         context: context,
         images: images,
         prepare: () => _prepareTurn(session),
-      )) {
-        AgentSendOutcome.delivered => AiAgentSendFate.entered,
-        AgentSendOutcome.empty => AiAgentSendFate.empty,
-        AgentSendOutcome.cancelled => AiAgentSendFate.stopped,
-        AgentSendOutcome.disposed => AiAgentSendFate.closed,
+        askId: askId,
+      );
+      // 与过线的两个入口同一个换算：先成提问的下场，再成这句话的下场。空白的一句
+      // 不是一次提问；send 返回时下场已定，不会是「还没定」。
+      result = AiAgentSendResult(switch (outcome.askState) {
+        null => AiAgentSendFate.empty,
+        final AgentAskState state => AiAgentSendFate.ofAsk(state)!,
       });
     } on AgentSendFailedAfterEntry catch (failure) {
       result = AiAgentSendResult(

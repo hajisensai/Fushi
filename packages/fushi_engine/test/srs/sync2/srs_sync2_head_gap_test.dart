@@ -45,8 +45,7 @@ void main() {
       );
 
   Future<String> deviceOf(SrsDbStore s) async =>
-      (await s.sync2Command(<String, Object?>{
-            'op': 'identity',
+      (await s.sync2Command(SrsKernelOp.identity, <String, Object?>{
             'now': 0,
           })).map['device']!
           as String;

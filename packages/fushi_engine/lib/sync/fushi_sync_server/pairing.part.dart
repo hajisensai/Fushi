@@ -573,8 +573,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
         'enabled': _securityContext != null,
         if (_hostFingerprint != null) 'fingerprint': _hostFingerprint,
       },
-      if (_deviceName != null && _deviceName.isNotEmpty)
-        'deviceName': _deviceName,
+      if (_deviceName.isNotEmpty) 'deviceName': _deviceName,
       // 选路探测的身份核对：学到的 LAN 地址换个网络可能指向**别人的** Fushi
       // host，明文 http 下只看 app=='fushi' 会选中它并把 token 发过去。hostId
       // 本就在 LAN 广播 TXT 里公开，不是秘密。
@@ -618,8 +617,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   Future<shelf.Response> _handleHostAddresses(String id) async {
     return jsonResponse(<String, dynamic>{
       'hostId': id,
-      if (_deviceName != null && _deviceName.isNotEmpty)
-        'deviceName': _deviceName,
+      if (_deviceName.isNotEmpty) 'deviceName': _deviceName,
       'addresses': <Map<String, Object?>>[
         for (final InterconnectHostAddress a in await _hostAddresses())
           a.toJson(),

@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileMediaKind;
+import 'package:fushi_core/fushi_core.dart'
+    show ProfileMediaKind, GalgameSessionRow, GalgameSourceRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression;
 import 'package:path/path.dart' as p;
@@ -52,8 +55,6 @@ import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart'
     show parseGalgameTagInput;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show GalgameSessionRow, GalgameSourceRow;
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_projection.dart';
@@ -1997,8 +1998,7 @@ class _GameCtl {
     final String path =
         call.optString('output') ??
         p.join(
-          Directory.systemTemp.path,
-          'fushi_cli',
+          appScratchPath(AppStorageArea.cliOutputTemp),
           'gal_screenshot_${capture.capturedAt.millisecondsSinceEpoch}.png',
         );
     await host.writeFile(path, capture.pngBytes);

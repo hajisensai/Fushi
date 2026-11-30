@@ -644,7 +644,7 @@ void main() {
       ))!;
       ProviderScope.containerOf(
         tester.element(find.byType(SrsDeckListPage)),
-      ).read(srsRevisionProvider.notifier).state++;
+      ).read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester);
       expect(
         find.byKey(ValueKey<String>('srs-deck-$id')),

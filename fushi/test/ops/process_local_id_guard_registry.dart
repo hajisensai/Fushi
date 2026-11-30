@@ -43,8 +43,12 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
-  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutes.sessions':
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
       'persisted agent conversation id',
+  // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
+  // （`newAgentAskId`），不是本进程发的号。
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.askSessions':
+      'ask id chosen by the caller (random)',
   // 一场 AI 下载会话里各候选的状态 / 任务 / 提示：键是获取后端给的候选 id
   // （`<来源>:<源内 id>`）；_taskIds 的值是 ProcessLocalId。
   'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._status':
@@ -206,6 +210,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static op ids from the catalog',
   '../packages/fushi_core/lib/src/prefs/pref_key.dart#PrefKeyRegistry._keys':
       'preference key names',
+  // 一场 AI 对话里带 id 的提问的下场：键是提问方（命令行 / 互联远端界面）自己取的
+  // 随机串（`newAgentAskId`），host 不发号。
+  '../packages/fushi_engine/lib/ai/agent/agent_session.dart#AgentAskLedger._states':
+      'ask id chosen by the caller (random)',
   '../packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart#_UnitIndex._units':
       'audiobook unit key (title / file path / disc)',
   '../packages/fushi_engine/lib/media/library_agent/library_changeset.dart#_Executor._colls':
@@ -226,8 +234,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'episode key of the metadata work (database)',
   '../packages/fushi_engine/lib/media/video/video_book_repository.dart#VideoPathIndex._byPath':
       'file path',
-  '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.entities':
-      'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_RefreshPrefetch.edits':
       'persistent SRS entity id',
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#_NoteTypeCache.byId':
@@ -328,6 +334,10 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_pos':
       'byte offset of a parser, printed in an error message',
+  // 管理页内嵌 JS 的选路径对话框：连点目录时只认最后一次 fs/browse 请求的回包，
+  // 号只在浏览器页面里比较，不发给服务端。
+  '../packages/fushi_server/lib/src/admin/web_ui.dart#seq':
+      'stale-reply guard inside the admin page JS, never sent to the server',
 };
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。

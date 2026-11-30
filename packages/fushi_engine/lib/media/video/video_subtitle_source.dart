@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/strm_file.dart'
@@ -1887,7 +1890,9 @@ Directory embeddedSubtitleCacheDirForStat(String videoPath, FileStat? stat) {
     mtimeMs = videoPath.hashCode;
   }
   final String key = embeddedSubtitleCacheKey(base, size, mtimeMs);
-  return Directory(p.join(Directory.systemTemp.path, 'fushi_vsub_cache', key));
+  return Directory(
+    p.join(appScratchPath(EngineStorageArea.videoSubtitleExtractTemp), key),
+  );
 }
 
 /// **Pure**: a size-scaled total budget for one ffmpeg pass over the container.

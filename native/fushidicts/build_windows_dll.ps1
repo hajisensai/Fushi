@@ -19,6 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\..\tool\native_atomic.ps1')
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $artifact = 'fushidicts_ffi.dll'
 if (-not $BuildDir) {
@@ -43,7 +44,7 @@ if (-not (Test-Path -LiteralPath $dll)) { throw "missing build output $dll" }
 $outDir = Join-Path $scriptDir 'prebuilt\windows-x64'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $out = Join-Path $outDir $artifact
-Copy-Item -LiteralPath $dll -Destination $out -Force
+Install-NativeArtifact -Source $dll -Destination $out
 
 # Load it for real and create / destroy one engine: a missing dependent DLL (Win32 error 126) or
 # a missing export shows up here, not as every Dart suite failing to open the library.

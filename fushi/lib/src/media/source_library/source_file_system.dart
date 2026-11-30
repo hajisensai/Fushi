@@ -25,6 +25,7 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ftpconnect/ftpconnect.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -1033,9 +1034,7 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
       return _readTextAList(filePath);
     }
     // FTP 无随机读文本原语：下载到临时盘再读。
-    final Directory tmp = Directory.systemTemp.createTempSync(
-      'net_src_ftp_read_',
-    );
+    final Directory tmp = createScratchTempSync('net_src_ftp_read_');
     try {
       final String local = await _copyFtp(filePath, tmp.path);
       return utf8.decode(await File(local).readAsBytes(), allowMalformed: true);
