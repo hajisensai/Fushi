@@ -5624,11 +5624,17 @@ Set<String> _lossyTypes(
     if (_libraryOf(file) != library) continue;
     final String code = file.code;
     for (final RegExpMatch call in _anyCall.allMatches(code)) {
+      String chain = call[1]!.replaceAll(RegExp(r'[\s!]'), '');
       if (call.start > 0 &&
           _memberOrWordBefore.hasMatch(code[call.start - 1])) {
-        continue;
+        // 接收者是一个表达式（`_waiting.remove(id)!.completeError(e)`）：只有「成员本身就是错误
+        // 通道」的（`completeError` / `send`）不看接收者也认得出。
+        if (code[call.start - 1] != '.' ||
+            !_forwardingMembers.contains(chain)) {
+          continue;
+        }
+        chain = '_.$chain';
       }
-      final String chain = call[1]!.replaceAll(RegExp(r'[\s!]'), '');
       if (chain.contains('?')) continue;
       final _ChannelHit? hit = file.channels.hit(chain);
       if (hit == null || hit.state) continue;
