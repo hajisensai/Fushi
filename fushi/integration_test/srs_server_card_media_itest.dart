@@ -343,7 +343,9 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
 
       // 5. 远程复习会话。
-      final SrsRemoteHostConnector connector = SrsRemoteHostConnector(appModel);
+      final SrsRemoteHostConnector connector = container.read(
+        srsRemoteHostConnectorProvider,
+      );
       final List<InterconnectHostTarget> targets = await connector.configured();
       _log(
         '$_kTag hosts: ${targets.map((InterconnectHostTarget t) => t.displayName).toList()}',

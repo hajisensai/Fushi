@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:path/path.dart' as p;
 
 /// iOS「文件」App 里的 Fushi 文件夹 = 导入收件箱（拍板台 nLXhu0d7gV，2026-11-16）。
@@ -93,7 +94,20 @@ void main() {
       'static Future<Directory> _resolveDiagnosticsDirectory()',
     );
     expect(diag, contains('if (!isDesktopPlatform && !Platform.isIOS) {'));
-    expect(diag, contains("p.join(support.path, 'logs')"));
+    // 目录从登记表取：平台 Application Support 根下的诊断区域，名字是 `logs`
+    // （Swift 侧 MetricKit 落盘按同一个名字拼，见下一条）。
+    expect(
+      diag,
+      contains(
+        'final Directory support = await platformSupportRootDirectory();',
+      ),
+    );
+    expect(
+      diag,
+      contains('AppStorageArea.diagnosticsLogs.pathUnder(support.path)'),
+    );
+    expect(AppStorageArea.diagnosticsLogs.root, StorageRootId.platformSupport);
+    expect(AppStorageArea.diagnosticsLogs.relativePath, 'logs');
     expect(diag, contains('migrateLegacyMetricKitDirectory('));
   });
 

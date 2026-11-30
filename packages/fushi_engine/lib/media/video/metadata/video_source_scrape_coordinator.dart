@@ -1897,9 +1897,9 @@ class VideoSourceScrapeCoordinator
       );
     }
     // 「搜过但查无」由 resolver 判（见 [VideoMetadataResolution.searchedWithoutResult]）：
-    // 不只看 status——主源查无 + 兜底源没配置时状态是 providerUnavailable，结论
-    // 同样是「能问的都问过了」；反过来鉴权失败 / 临时故障也是 providerUnavailable，
-    // 那是没搜成，换标题重搜只会撞同一个故障。
+    // 不只看 status——显式 id 直取不到也是 notFound，那不是标题搜索的结论；
+    // 鉴权失败 / 临时故障（providerUnavailable）是没搜成，换标题重搜只会撞同一个
+    // 故障。主源查无 + 兜底源没配置算查无：没配置的源没有发言权。
     if (canonicalLookup == null &&
         hashLookup == null &&
         resolution.searchedWithoutResult) {

@@ -14,6 +14,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../fushi_ffi_view
+  # 后台 isolate 随所有者退出（spawnOwnedIsolate，owned_isolate.dart）。
+  fushi_core:
+    path: ../fushi_core
 
 dev_dependencies:
   test: ^1.24.0

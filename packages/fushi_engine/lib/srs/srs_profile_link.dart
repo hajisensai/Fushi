@@ -42,7 +42,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -60,7 +61,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
         srsLocationDirOf;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
 
 /// srs.db `srs_meta`：本设备改用别的 uid 之前用过的同步 v2 设备身份（JSON 数组）。换 uid 后本机在新集合里是新的
 /// v2 设备，旧集合的本机身份行也随并入删掉了——不记下来就认不出同步目录里那个旧 uid 目录是自己留下的孤儿。
@@ -614,7 +615,7 @@ Future<void> srsWriteJoinHint(
   final String name = '$kSrsJoinHintPrefix$collection.json';
   final AssetEntry? old = await store.findAsset(target, name);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_join_hint_',
   );
   try {
@@ -659,7 +660,7 @@ Future<(Map<String, Object?>?, int?)> _readJsonAsset(
   final int? size = a.sizeBytes;
   if (size != null && size > kSrsLocationJsonMaxBytes) return (null, null);
   final int? at = a.modifiedAt;
-  final Directory dir = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory dir = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {
@@ -712,7 +713,7 @@ Future<void> srsPublishProfileInfo(
   // 允许同名多文件的后端（Google Drive）先删旧的再写，避免读到旧的那份。
   final AssetEntry? old = await store.findAsset(writer, kSrsProfileInfoName);
   if (old != null) await store.deleteAsset(old.id);
-  final Directory tmp = await (tempDir ?? Directory.systemTemp).createTemp(
+  final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
   try {
@@ -1146,11 +1147,12 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     SrsDbStore store, {
     bool includeOtherCollections = false,
   }) async {
-    final Map<String, Object?> info =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_info',
-          if (includeOtherCollections) 'includeOtherCollections': true,
-        })).map;
+    final Map<String, Object?> info = (await store.sync2Command(
+      SrsKernelOp.collectionInfo,
+      <String, Object?>{
+        if (includeOtherCollections) 'includeOtherCollections': true,
+      },
+    )).map;
     final List<({String from, String? dir})> joins = srsTrustedJoins(
       info['joins'],
     );
@@ -1258,14 +1260,15 @@ class SrsDbProfileLinker implements SrsProfileLinker {
               (oldDevice == null || w != srsV2WriterName(oldDevice)),
         ) ??
         false;
-    final Map<String, Object?> out =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_adopt',
-          'collection': target.collection,
-          'dir': target.uid,
-          'confirmed': true,
-          'now': store.now().$1,
-        })).map;
+    final Map<String, Object?> out = (await store.sync2Command(
+      SrsKernelOp.collectionAdopt,
+      <String, Object?>{
+        'collection': target.collection,
+        'dir': target.uid,
+        'confirmed': true,
+        'now': store.now().$1,
+      },
+    )).map;
     final Object? outcome = out['outcome'];
     try {
       switch (outcome) {

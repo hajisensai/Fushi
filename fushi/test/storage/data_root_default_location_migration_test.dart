@@ -470,7 +470,7 @@ void main() {
         );
         expect(src.contains('resolveDataRootMigrationTarget('), isTrue);
         expect(src.contains('AppPaths.defaultLocationDocumentsRoot()'), isTrue);
-        expect(src.contains('getApplicationSupportDirectory()'), isTrue);
+        expect(src.contains('AppPaths.platformSupportRootDirectory()'), isTrue);
         expect(
           src.contains('AppPaths.rootsForDataRoot('),
           isFalse,

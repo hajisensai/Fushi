@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook (Bash / PowerShell): refuses a bare local
-// `flutter test|analyze|build` or `gradlew` that does not go through the
+// `flutter test|analyze|build`, `dart analyze` or `gradlew` that does not go through the
 // machine-wide heavy-run lease (fushi/tool/heavy.dart), and tells the agent
 // the wrapped form. Root CLAUDE.md "本机重活一律走租约" is the rule; this only
 // gives it teeth. Enable in .claude/settings.json:
@@ -12,6 +12,7 @@
 // and are not matched; `FUSHI_HEAVY=off` in the command opts out explicitly.
 
 const HEAVY_FLUTTER_VERBS = new Set(['test', 'analyze', 'build']);
+const HEAVY_DART_VERBS = new Set(['analyze']);
 
 /** Base name without directory, quotes or extension, lower-cased. */
 function exeName(token) {
@@ -138,9 +139,14 @@ export function findBareHeavyCommand(command) {
       rest = rest.slice(1);
     }
     if (exe === 'gradlew' || exe === 'gradle') return raw.trim();
-    if (exe !== 'flutter') continue;
-    const verb = rest.find((t) => !t.startsWith('-'));
-    if (verb && HEAVY_FLUTTER_VERBS.has(verb.toLowerCase())) return raw.trim();
+    const verb = rest.find((t) => !t.startsWith('-'))?.toLowerCase();
+    if (!verb) continue;
+    if (exe === 'flutter' && HEAVY_FLUTTER_VERBS.has(verb)) return raw.trim();
+    // `dart analyze` starts the same analysis server as `flutter analyze`:
+    // with path arguments it still builds every context those paths touch,
+    // and on fushi/ that is 20-40 GB of commit each. Four of them left behind
+    // by ended sessions took the machine to 191/192 GB commit (2026-11-29).
+    if (exe === 'dart' && HEAVY_DART_VERBS.has(verb)) return raw.trim();
   }
   return null;
 }

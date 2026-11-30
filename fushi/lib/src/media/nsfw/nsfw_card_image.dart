@@ -11,8 +11,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/nsfw_image_blur.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:path/path.dart' as p;
@@ -54,12 +57,10 @@ String nsfwCardImageFileName(Uint8List sourceBytes) =>
 
 /// 把 [sourcePath] 的图写成模糊副本（JPEG），返回副本路径；图解不开返回 null。
 /// 同一份源字节、同一套模糊参数只算一次（[nsfwCardImageFileName]，已存在直接复用）。
-/// 副本落在系统临时目录，由系统临时目录清理回收。
+/// 副本落在专属临时根（[AppStorageArea.nsfwCardImagesTemp]），随缓存清理回收。
 Future<String?> writeNsfwBlurredCardImage(String sourcePath) async {
   final Uint8List bytes = await File(sourcePath).readAsBytes();
-  final Directory dir = Directory(
-    p.join(Directory.systemTemp.path, 'fushi_nsfw_card_images'),
-  );
+  final Directory dir = appScratchDirectory(AppStorageArea.nsfwCardImagesTemp);
   final File out = File(p.join(dir.path, nsfwCardImageFileName(bytes)));
   if (out.existsSync()) return out.path;
   final Uint8List? blurred = await blurImageForNsfwAsync(bytes);

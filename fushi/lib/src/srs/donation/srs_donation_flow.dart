@@ -9,8 +9,8 @@ import 'dart:io';
 
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 
 /// 捐赠进行到哪一步。
@@ -32,7 +32,7 @@ Future<SrsDonationStatus> runSrsDonation({
   final ({String donorId, String donorKey}) id = srsDonationIdentity(
     store.profileUid,
   );
-  final Directory root = await (tempRoot ?? getTemporaryDirectory)();
+  final Directory root = await (tempRoot ?? AppPaths.sessionTempDirectory)();
   final Directory staging = await root.createTemp('fushi_srs_donation_');
   try {
     onPhase(SrsDonationPhase.exporting);

@@ -1056,7 +1056,7 @@ void main() {
     );
   });
 
-  test('新格式没有排程内核：明确报 needsKernel', () async {
+  test('新格式的 zstd 段解不开（坏包）：明确报 corrupt', () async {
     final SrsDbStore s = await openTestStore(
       profileUid: kProfile,
       deviceId: 'a',
@@ -1071,23 +1071,17 @@ void main() {
         isA<SrsImportException>().having(
           (SrsImportException e) => e.code,
           'code',
-          SrsImportException.needsKernel,
+          SrsImportException.corrupt,
         ),
       ),
     );
   });
 
   test('⑦ 新格式（anki21b + protobuf 配置 + zstd 媒体）端到端', () async {
-    final FushiFsrs? lib = FushiFsrs.tryLoad(
-      libraryPath: fushiFsrsPrebuiltPath(),
-    );
+    final FushiFsrs lib = FushiFsrs.load(libraryPath: fushiFsrsPrebuiltPath());
     final Uint8List? probe = await pythonZstd(<int>[1, 2, 3]);
-    if (lib == null || probe == null) {
-      markTestSkipped(
-        'new-format e2e skipped: fushi_fsrs native library '
-        '${lib == null ? 'not found' : 'ok'}, python zstandard '
-        '${probe == null ? 'not found' : 'ok'}',
-      );
+    if (probe == null) {
+      markTestSkipped('new-format e2e skipped: python zstandard not found');
       return;
     }
     final Uint8List collection = buildSqlite((Database db) {

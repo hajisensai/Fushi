@@ -189,15 +189,22 @@ class _World {
     },
     'POST /api/admin/sources/:sourceId/downloads': (CtlCall c) async {
       shelf['book:m1'] = <String, Object?>{'key': 'book:m1', 'percent': 0};
+      final List<String> jobIds = <String>[];
       for (int i = 0; i < 2; i++) {
         final String id = 'j${++_nextJob}';
+        jobIds.add(id);
         mangaJobs[id] = <String, Object?>{
           'id': id,
           'bookKey': 'm1',
           'status': 'queued',
         };
       }
-      return <String, Object?>{'bookKey': 'm1', 'title': 'Manga', 'queued': 2};
+      return <String, Object?>{
+        'bookKey': 'm1',
+        'title': 'Manga',
+        'queued': 2,
+        'jobIds': jobIds,
+      };
     },
     'GET /api/admin/library/items': (CtlCall c) async => <String, Object?>{
       'items': shelf.values.toList(),
@@ -698,6 +705,35 @@ void main() {
       );
       expect(world.mangaJobs.keys, <String>['old']);
       expect(world.shelf, isEmpty);
+    });
+
+    test('漫画下载 → 撤销只动这一批：同一本书后来再入队的批次不取消、不删', () async {
+      world.shelf['book:m1'] = <String, Object?>{'key': 'book:m1'};
+      final OpUndoRecord first = await run(
+        'online.source.download',
+        <String, Object?>{'kind': 'manga', 'sourceId': '42', 'url': '/m/1'},
+      );
+      final List<String> firstBatch = world.mangaJobs.keys.toList();
+      // 第二批（另一场对话 / 用户在作品页点的）：同一本书、不在第一批的回包里。
+      await run('online.source.download', <String, Object?>{
+        'kind': 'manga',
+        'sourceId': '42',
+        'url': '/m/1',
+      });
+      final List<String> secondBatch = <String>[
+        for (final String id in world.mangaJobs.keys)
+          if (!firstBatch.contains(id)) id,
+      ];
+      expect(secondBatch, hasLength(2));
+      expect(
+        (await revert('online.source.download', first)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.mangaJobs.keys, secondBatch);
+      expect(
+        world.mangaJobs.values.map((Map<String, Object?> j) => j['status']),
+        everyElement('queued'),
+      );
     });
 
     test('anime 加入媒体库不可追踪 → 撤销如实失败', () async {

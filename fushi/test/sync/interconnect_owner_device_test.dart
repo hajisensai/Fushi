@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// host 配对审批的「允许 · 这是我的设备」/「仅互联」：选择只写进**本会话**的
 /// [FushiPairOwnerDeviceGrant]（server 在 confirm 时结合设备钥匙验签结论落成
@@ -27,8 +28,10 @@ void main() {
         navigatorKey: navKey,
         database: () => db,
         syncDataDir: () => '.',
-        remoteLookupServiceFactory: () =>
-            throw UnimplementedError('lookup not used in this test'),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () =>
+              throw UnimplementedError('lookup not used in this test'),
+        ),
       );
 
   Future<void> pumpApp(WidgetTester tester, GlobalKey<NavigatorState> navKey) =>

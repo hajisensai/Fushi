@@ -1644,6 +1644,10 @@ void uninstallCollectionsSyncWatcher() {
   _collectionsSyncDebounce = null;
 }
 
+/// 测试观察点：观察者此刻是否装着（断言「每条关库 / 销毁路径都把它撤了」用）。
+@visibleForTesting
+bool get collectionsSyncWatcherInstalledForTest => _collectionsWatchSub != null;
+
 /// 测试观察点：观察者累计排定的防抖次数（仅测试断言「合集写入确实触发调度」用）。
 @visibleForTesting
 int collectionsSyncScheduledForTest = 0;
@@ -1710,11 +1714,11 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
                 db: db,
                 backend: backend,
                 onError: task.fail,
-                // 合集维度不触碰词典/音频/临时目录；systemTemp 仅为满足构造器形参，
+                // 合集维度不触碰词典/音频/临时目录；专属临时根仅为满足构造器形参，
                 // runCollectionsOnly 保证不落任何文件。
-                dictionaryResourceRoot: Directory.systemTemp,
-                audioDatabaseRoot: Directory.systemTemp,
-                tempDir: Directory.systemTemp,
+                dictionaryResourceRoot: scratchSessionDirectory(),
+                audioDatabaseRoot: scratchSessionDirectory(),
+                tempDir: scratchSessionDirectory(),
                 deviceId: await repo.getOrCreateDeviceId(),
                 syncStats: false,
                 syncFavorites: false,

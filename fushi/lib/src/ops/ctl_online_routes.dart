@@ -178,9 +178,10 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   ];
 }
 
-/// 发现结果暂存（进程内，见 [CtlDiscoveryResultCache]）。
-final CtlDiscoveryResultCache<DiscoveryResourceItem> _discoveryResults =
-    CtlDiscoveryResultCache<DiscoveryResourceItem>();
+/// 发现结果暂存：`discover get <id>` / `online.discovery.acquire` 按 id 取回搜索时的
+/// 原对象（带已物化的 payload）。进程内，app 重启后旧 id 查不到。
+final ProcessLocalTable<DiscoveryResourceItem> _discoveryResults =
+    ProcessLocalTable<DiscoveryResourceItem>('r', capacity: 500);
 
 class _OnlineCtl {
   _OnlineCtl(this.context);
@@ -1127,16 +1128,23 @@ class _OnlineCtl {
           for (final int i in picked)
             if (!ordered[i].locked) ordered[i],
         ];
-        await appModel.mangaDownloadService.enqueueChapters(
-          entry: entry,
-          chapters: pending,
-          autoOcr: appModel.mangaDownloadAutoOcr,
-        );
+        final List<MangaDownloadJobRow> jobs = await appModel
+            .mangaDownloadService
+            .enqueueChapters(
+              entry: entry,
+              chapters: pending,
+              autoOcr: appModel.mangaDownloadAutoOcr,
+            );
         return <String, Object?>{
           'kind': kind.name,
           'bookKey': row.bookKey,
           'title': entry.series.title,
           'queued': pending.length,
+          // 这一批的身份：同一本书可以再入队别的批次，「这次入队了哪些任务」只有
+          // 这里知道（任务状态汇总与撤销都只认这份 id，见 opOnlineDownloadTaskIdOf）。
+          'jobIds': <String>[
+            for (final MangaDownloadJobRow job in jobs) job.jobId,
+          ],
           'lockedSkipped': picked.length - pending.length,
         };
       case OnlineCtlKind.anime:
@@ -1871,7 +1879,7 @@ class _OnlineCtl {
       for (final DiscoveryEntry entry in slice.page.entries) {
         if (entry is! DiscoveryResourceItem) continue;
         items.add(<String, Object?>{
-          'id': _discoveryResults.put(entry),
+          'id': _discoveryResults.put(entry).value,
           'title': entry.title,
           'source': label,
           'sourceId': entry.sourceId,

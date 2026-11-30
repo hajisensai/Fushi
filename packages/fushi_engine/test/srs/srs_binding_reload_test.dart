@@ -59,8 +59,7 @@ void main() {
   );
 
   Future<Map<String, Object?>> addSalt(SrsDbStore s) async =>
-      (await s.sync2Command(<String, Object?>{
-        'op': 'collection_salts_add',
+      (await s.sync2Command(SrsKernelOp.collectionSaltsAdd, <String, Object?>{
         'salts': <String>[kExtraSalt],
         'now': now,
       })).map;

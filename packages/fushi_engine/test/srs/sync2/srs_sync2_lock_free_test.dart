@@ -1,6 +1,7 @@
-// 同步 v2 的只读命令不进本机写锁（srs_db_store.dart `kSrsSync2LockFreeOps`）：写锁被占着（复习作答 / 收一批段）
+// 同步 v2 的只读命令不进本机写锁（srs_kernel_op_policy.dart 的 `lockFree`）：写锁被占着（复习作答 / 收一批段）
 // 时，状态、状态摘要（全库扫描，手机上一两秒）照样跑完；反过来，同步跑摘要的时候作答也不用排在它后面——以前
 // 摘要在写锁里，每轮同步都可能让「按下评分键」等一两秒才出下一张。改投影 / 写发件水位的命令仍然排队。
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'dart:async';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -30,23 +31,23 @@ void main() {
   test('写锁被占着时，状态与状态摘要照样跑完；改状态的命令仍排在锁后', () async {
     final SrsDbStore s = await open();
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await s.sync2Command(<String, Object?>{'op': 'identity', 'now': now});
+    await s.sync2Command(SrsKernelOp.identity, <String, Object?>{'now': now});
 
     final Completer<void> release = Completer<void>();
     final Future<void> held = s.runExclusive(() => release.future);
 
     final SrsSync2Result status = await s
-        .sync2Command(<String, Object?>{'op': 'status'})
+        .sync2Command(SrsKernelOp.status)
         .timeout(const Duration(seconds: 20));
     expect(status.map, isNotEmpty);
     final SrsSync2Result digest = await s
-        .sync2Command(<String, Object?>{'op': 'digest', 'now': now})
+        .sync2Command(SrsKernelOp.digest, <String, Object?>{'now': now})
         .timeout(const Duration(seconds: 20));
     expect(digest.map['digest'], isA<String>());
 
     bool identityDone = false;
     final Future<void> identity = s
-        .sync2Command(<String, Object?>{'op': 'identity', 'now': now})
+        .sync2Command(SrsKernelOp.identity, <String, Object?>{'now': now})
         .then((_) => identityDone = true);
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(identityDone, isFalse, reason: '写连接上的命令必须等写锁');
@@ -57,29 +58,7 @@ void main() {
     expect(identityDone, isTrue);
   });
 
-  test('不进写锁的命令只限纯计算与只读已提交快照的命令', () {
-    expect(SrsDbStore.kSrsSync2LockFreeOps, <String>{
-      'derive_key',
-      'seal',
-      'open',
-      'status',
-      'media_known',
-      'media_hash',
-      'conflicts',
-      'checkpoints',
-      'history',
-      'digest',
-      // 媒体文件到文件的流式封 / 解，不碰库（审查 S-9）。新代没有摘要桶（`digest_buckets` 已删）。
-      'seal_file',
-      'open_file',
-      // 同步一轮里只读快照的几步（G8-7b：旧根清单比对、承袭对账与打包、位置上还没收的媒体清单）。
-      'oldroot_scan',
-      'heritage_plan',
-      'heritage_outbox',
-      'media_manifests',
-      // 转发件按目标位置的钥匙重新封装（G8-7b，内核读快照）。
-      'relay_outbox',
-    });
+  test('同步一轮里要进写锁的命令都没被标成免锁', () {
     for (final String op in <String>[
       'identity',
       'plan',
@@ -103,7 +82,7 @@ void main() {
       'media_scan',
       'media_landed',
     ]) {
-      expect(SrsDbStore.kSrsSync2LockFreeOps, isNot(contains(op)));
+      expect(SrsKernelOp.tryParse(op)!.policy.lockFree, isFalse, reason: op);
     }
   });
 }

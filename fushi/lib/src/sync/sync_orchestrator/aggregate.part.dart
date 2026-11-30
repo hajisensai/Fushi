@@ -20,8 +20,9 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
         peerSnapshotCache: DirectoryAggregatePeerSnapshotCache(
           () async => Directory(
             p.join(
-              (await enginePaths.supportRootDirectory()).path,
-              'sync_cache',
+              AppStorageArea.syncCache.pathUnder(
+                (await enginePaths.supportRootDirectory()).path,
+              ),
               'aggregate',
             ),
           ),

@@ -11,6 +11,7 @@
 /// 同步位置直接用。协议 1 旧根 `v2/` 的迁移与旧根媒体搬家暂不在新代跑（见 [srsSyncFolderLocation]）。
 library;
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -87,8 +88,7 @@ Directory srsFolderV1CollectionRoot(SrsFolderLocation location, String dir) =>
 
 /// 这个 profile 的集合在位置上的目录名：内核 `identity` 回包的 `dir`（设计 §5.1），不按 profile uid 拼。
 Future<String> srsFolderLocationDir(SrsDbStore store) async =>
-    (await store.sync2Command(<String, Object?>{
-          'op': 'identity',
+    (await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
           'now': store.now().$1,
         })).map['dir']!
         as String;
@@ -221,10 +221,10 @@ Future<SrsFolderSyncReport> srsSyncFolderLocation({
       locationId: location.locationId,
       nowMs: () => store.now().$1,
       key: key,
-      collection: (await store.sync2Command(<String, Object?>{
-        'op': 'identity',
-        'now': store.now().$1,
-      })).map['collection'],
+      collection: (await store.sync2Command(
+        SrsKernelOp.identity,
+        <String, Object?>{'now': store.now().$1},
+      )).map['collection'],
       report: handshake,
     );
     // 握手结论照样交回（调度器据此记加密状态、把本机刚开的加密标成已生效）。

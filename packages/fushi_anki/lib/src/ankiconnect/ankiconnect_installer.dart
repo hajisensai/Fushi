@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:http/http.dart' as http;
 
 import 'anki_desktop_foreground.dart';
@@ -412,9 +413,7 @@ class _RealAnkiConnectInstallerHost implements AnkiConnectInstallerHost {
 
   @override
   Future<String> writeTempAddon(String fileName, Uint8List bytes) async {
-    final Directory dir = await Directory.systemTemp.createTemp(
-      'fushi_ankiaddon_',
-    );
+    final Directory dir = await createScratchTemp('fushi_ankiaddon_');
     final File file = File('${dir.path}${Platform.pathSeparator}$fileName');
     await file.writeAsBytes(bytes, flush: true);
     return file.path;

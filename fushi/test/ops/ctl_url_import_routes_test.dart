@@ -243,20 +243,21 @@ void main() {
     expect(await VideoBookRepository(db).listAll(), isEmpty);
   });
 
-  test('HTTP 直连的线上行为与迁移到 OpSpec 之前一致：400 文案、门先于参数错误', () async {
+  test('HTTP 直连：参数在进实现之前校验完——400 文案都带参数名、未知参数 400、'
+      '参数错误先于模块门 / 只读门', () async {
     Matcher bad(String message) => throwsA(
       isA<CtlFailure>()
           .having((CtlFailure f) => f.status, 'status', 400)
           .having((CtlFailure f) => f.message, 'message', message),
     );
-    // 文案：必填地址不带参数名，可选地址带参数名（迁移前 _requireUrl / _optUrl）。
+    // 文案：必填地址与可选地址同一种形态，都带参数名。
     expect(
       () => call(
         'POST',
         UrlImportOps.root,
         body: <String, Object?>{'url': ' file:///a.mp4 '},
       ),
-      bad('只认 http(s) 地址：file:///a.mp4'),
+      bad('url 只认 http(s) 地址：file:///a.mp4'),
     );
     expect(
       () => call(
@@ -264,7 +265,7 @@ void main() {
         '${UrlImportOps.root}/probe',
         body: <String, Object?>{'url': 'ftp://h/x'},
       ),
-      bad('只认 http(s) 地址：ftp://h/x'),
+      bad('url 只认 http(s) 地址：ftp://h/x'),
     );
     expect(
       () => call(
@@ -278,7 +279,24 @@ void main() {
       bad('subtitleUrl 只认 http(s) 地址：C:\\a.srt'),
     );
     expect(() => call('GET', '${UrlImportOps.root}/probe'), bad('url 缺失'));
-    // 顺序：只读门 / 模块门（422）先于参数错误（400）。
+    expect(
+      () => call(
+        'GET',
+        '${UrlImportOps.root}/probe',
+        body: <String, Object?>{'url': '  '},
+      ),
+      bad('url 缺失'),
+    );
+    // 未声明的参数不再忽略。
+    expect(
+      () => call(
+        'GET',
+        '${UrlImportOps.root}/probe',
+        body: <String, Object?>{'url': _yt, 'quality': '1080p'},
+      ),
+      bad('未知参数：quality'),
+    );
+    // 顺序：参数错误（400）先于只读门 / 模块门（422）；参数没问题才轮到门。
     readonly = true;
     expect(
       () => call(
@@ -286,16 +304,32 @@ void main() {
         UrlImportOps.root,
         body: <String, Object?>{'url': 'file:///a.mp4'},
       ),
+      bad('url 只认 http(s) 地址：file:///a.mp4'),
+    );
+    expect(() => call('POST', UrlImportOps.root), bad('url 缺失'));
+    expect(
+      () => call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
+      ),
       _status(422),
     );
-    expect(() => call('POST', UrlImportOps.root), _status(422));
     enabled = false;
-    expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(422));
+    expect(() => call('GET', '${UrlImportOps.root}/probe'), bad('url 缺失'));
     expect(
       () => call(
         'GET',
         '${UrlImportOps.root}/probe',
         body: <String, Object?>{'url': 'ftp://h/x'},
+      ),
+      bad('url 只认 http(s) 地址：ftp://h/x'),
+    );
+    expect(
+      () => call(
+        'GET',
+        '${UrlImportOps.root}/probe',
+        body: <String, Object?>{'url': _yt},
       ),
       _status(422),
     );
