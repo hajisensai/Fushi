@@ -110,6 +110,10 @@ class Player {
   Future<void> play() async {}
   Future<void> playOrPause() async {}
   Future<void> open(Object media, {bool play = true}) async {}
+  PlayerStream get stream => PlayerStream();
+}
+class PlayerStream {
+  Stream<bool> get playing => const Stream<bool>.empty();
 }
 ''');
     writePackageFile(_markerLib, _markerSrc);
@@ -922,6 +926,209 @@ void f(VideoPlayerController c) => c.play();
         t.staleAllowance(),
       ]);
     },
+    // 复审 wave1g 变异：「正在取流」被当成播放意图——`_resolving` 不跟着播放态走（不
+    // 出声的打开、打开中被按了暂停也是 true）。没标意图的字段进开关照常计数。
+    'intent_unmarkedFlag_inGate_counted': (_PlayTest t) async {
+      const String src = '''
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  @playIntentState
+  bool _playing = false;
+  bool _resolving = false;
+  @startsPlayback
+  Future<void> play() async {}
+  Future<void> _open({@playbackGate required bool play}) async {
+    if (play) await this.play();
+  }
+  Future<void> reopen() => _open(play: _playing || _resolving);
+  Future<void> keep() => _open(play: _playing);
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        _wholeLine(t, src, 'Future<void> reopen()'),
+      ]);
+    },
+    // 同一个变异的另一半：把 `@playIntentState` 标在不跟着播放态走的状态上——规则核实
+    // 被标状态的写入，打开时不论出不出声都置 true 的那次写红。
+    'intent_markedFlag_writtenTrueOutsideStart_reported': (_PlayTest t) async {
+      const String src = '''
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  @playIntentState
+  bool _resolving = false;
+  @startsPlayback
+  Future<void> play() async {}
+  Future<void> _open({@playbackGate required bool play}) async {
+    _resolving = true;
+    if (play) await this.play();
+    _resolving = false;
+  }
+  Future<void> seek() => _open(play: false);
+  Future<void> reopen() => _open(play: _resolving);
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_resolving = true'),
+      ]);
+    },
+    // 核实通过的写法：false、自己的出声开关形参（`_openPlays = play`）、开关为真的分支
+    // 里（`if (play) { …; _playing = true; }`）、确定出声之后（`await p.play();
+    // _playing = true;`）、播放器报的状态（后端事件流经私有处理函数 + switch pattern、
+    // media_kit `stream.playing` 经闭包）；被标 getter 由它们经 `||` / `&&` 组成。
+    'intent_verifiedWrites_clean': (_PlayTest t) async {
+      const String src = '''
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+abstract interface class Backend {
+  @startsPlayback
+  Future<void> go();
+  Stream<BackendEvent> get events;
+}
+sealed class BackendEvent {}
+final class BackendPlaying extends BackendEvent {
+  BackendPlaying(this.playing);
+  final bool playing;
+}
+class VideoPlayerController {
+  VideoPlayerController(this.b, this.p) {
+    b.events.listen(_onEvent);
+    p.stream.playing.listen((bool v) {
+      _mirrored = v;
+    });
+  }
+  final Backend b;
+  final Player p;
+  @playIntentState
+  bool _playing = false;
+  @playIntentState
+  bool _openPlays = false;
+  @playIntentState
+  bool _mirrored = false;
+  bool _resolving = false;
+  bool _paused = false;
+  @playIntentState
+  bool get _intent => _playing || (_resolving && _openPlays && !_paused);
+  @startsPlayback
+  Future<void> play() async {
+    await p.play();
+    _playing = true;
+  }
+  Future<void> pause() async {
+    _playing = false;
+    _paused = true;
+  }
+  Future<void> _open({@playbackGate required bool play}) async {
+    _openPlays = play;
+    _resolving = true;
+    if (play) {
+      await p.play();
+      _playing = true;
+    }
+    _resolving = false;
+  }
+  void _onEvent(BackendEvent e) {
+    switch (e) {
+      case BackendPlaying(:final bool playing):
+        _playing = playing;
+    }
+  }
+  Future<void> reopen() => _open(play: _intent);
+  Future<void> seek() => _open(play: _mirrored && _playing);
+}
+''';
+      await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+    },
+    // 核实不通过：闭包里稍后写 true（不在确定出声之后）、公开 setter 的形参、别的
+    // （不会出声的）对象上的状态、被标 getter 里混进没标的状态。
+    'intent_unverifiedWrites_reported': (_PlayTest t) async {
+      const String src = '''
+import 'dart:async';
+import '../playback/starts_playback.dart';
+
+class Other {
+  bool busy = false;
+}
+class VideoPlayerController {
+  VideoPlayerController(this.other);
+  final Other other;
+  @playIntentState
+  bool _playing = false;
+  bool _resolving = false;
+  @playIntentState
+  bool get _intent => _playing || _resolving;
+  @startsPlayback
+  Future<void> play() async {
+    Timer(Duration.zero, () {
+      _playing = true;
+    });
+  }
+  void setPlaying(bool v) {
+    _playing = v;
+  }
+  void copy() {
+    _playing = other.busy;
+  }
+  bool get wanted => _intent;
+}
+''';
+      final String path = t.writePackageFile(_videoLib, src);
+      final int getter = src.indexOf('@playIntentState\n  bool get _intent');
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(getter, src.indexOf(';', getter) + 1 - getter),
+        t.lintAt(src, '_playing = true'),
+        t.lintAt(src, '_playing = v'),
+        t.lintAt(src, '_playing = other.busy'),
+      ]);
+    },
+    // 开关实参按共用的局部值流求来源：record 解构、switch 表达式、条件表达式、私有
+    // 函数形参（按本库调用点的实参）都展开；别的对象上的播放意图不算「自己保持现状」。
+    'gate_valueFlow_patternsSwitchRecordParams': (_PlayTest t) async {
+      const String src = '''
+import '../../media/playback/starts_playback.dart';
+
+abstract interface class MusicOutputBackend {
+  @startsPlayback
+  Future<void> openPair(int item, {@playbackGate required bool play});
+}
+class Other {
+  @playIntentState
+  bool playing = false;
+}
+class Engine {
+  Engine(this.b, this.o);
+  final MusicOutputBackend b;
+  final Other o;
+  @playIntentState
+  bool _playing = false;
+  int k = 0;
+  Future<void> reopen() async {
+    final (bool p, int _) = (_playing, 1);
+    await b.openPair(1, play: p);
+    final bool s = switch (k) { 0 => false, _ => _playing };
+    await b.openPair(2, play: s);
+    await b.openPair(3, play: k > 0 ? _playing : false);
+    final bool u = switch (k) { 0 => false, _ => true };
+    await b.openPair(4, play: u);
+    await b.openPair(5, play: o.playing);
+    await _keep(_playing);
+    await _force(true);
+  }
+  Future<void> _keep(bool v) => b.openPair(6, play: v);
+  Future<void> _force(bool v) => b.openPair(7, play: v);
+}
+''';
+      final String path = t.writePackageFile(_outside, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lint(src.indexOf('openPair(4'), 8),
+        t.lint(src.indexOf('openPair(5'), 8),
+        t.lint(src.indexOf('openPair(7'), 8),
+      ]);
+    },
   });
 
   defineRuleTests<_SeekTest>(_SeekTest.new, <String, RuleCase<_SeekTest>>{
@@ -1262,6 +1469,31 @@ class Guess {
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
         t.lintAt(src, 'pos >= _landedFrom'),
         t.lintAt(src, 'pos <= _landedTo'),
+      ]);
+    },
+    // 共用局部值流的同类变体：记下的目标经私有 helper 的形参（按本库调用点的实参）、
+    // 经 record 解构流进比较，与写在一处由同一条 toleranceWindow 判据认出。
+    'valueFlow_privateParamAndRecord_reported': (_SeekTest t) async {
+      const String src = '''
+class Guess {
+  int _target = 0;
+  bool _seeking = false;
+  void seek(int t) {
+    _target = t;
+    _seeking = true;
+  }
+  void onPos(int pos) {
+    if (_near(pos, _target)) _seeking = false;
+    final (int lo, int _) = (_target - 300, 0);
+    if (pos >= lo) _seeking = false;
+  }
+  bool _near(int pos, int target) => pos >= target - 300;
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'pos >= lo'),
+        t.lintAt(src, 'pos >= target - 300'),
       ]);
     },
     // 复审变异 S2：以常量时长构造的计时器到点清掉记下的目标（时间寿命）；自拟变体：

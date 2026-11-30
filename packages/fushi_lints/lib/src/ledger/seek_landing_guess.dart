@@ -110,6 +110,13 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
+        'fushi/lib/src/media/video/cover_ui/video_frame_cover_picker.dart',
+        fieldCountdown,
+        1,
+        '挑帧封面的「上一帧」按钮按固定步长挪动选中的位置（用户操作，经私有 '
+            '_seekTo 的形参流进字段；不判落地）',
+      ),
+      Allowance(
         'fushi/lib/src/media/video/native_seek_event_source.dart',
         eventFabrication,
         1,

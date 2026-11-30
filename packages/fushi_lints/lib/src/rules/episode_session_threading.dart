@@ -6,6 +6,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../flow/value_flow.dart';
 import '../ledger/episode_session_threading.dart';
 import '../ratchet.dart';
 
@@ -95,14 +96,16 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
-    final Set<Element> readers = currentReaders(<CompilationUnit>[
+    final List<CompilationUnit> units = <CompilationUnit>[
       for (final RuleContextUnit u in context.allUnits) u.unit,
-    ]);
-    final _Collector collector = _Collector(readers);
+    ];
+    final LibraryValueFlow flow = LibraryValueFlow.of(units);
+    final Set<Element> readers = currentReaders(units, flow);
+    final _Collector collector = _Collector(readers, flow);
     unit.accept(collector);
     final LibraryElement? library = unit.declaredFragment?.element.library;
     if (library != null && _declaredInSessionLibrary(library)) {
-      collector.sites.addAll(markerClosure(unit));
+      collector.sites.addAll(markerClosure(unit, flow));
     }
     return collector.sites;
   }
@@ -159,7 +162,10 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
 
   /// 会话库里「带 `@currentSessionDerived`」与「按数据流派生当前一程」两个集合的差
   /// （见类文档）。
-  static List<RuleSite> markerClosure(CompilationUnit unit) {
+  static List<RuleSite> markerClosure(
+    CompilationUnit unit,
+    LibraryValueFlow flow,
+  ) {
     final _SessionLibraryMembers members = _SessionLibraryMembers();
     unit.accept(members);
     final Set<Element> derived = <Element>{};
@@ -167,13 +173,16 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
     while (changed) {
       changed = false;
       for (final MapEntry<Element, List<Expression>> e
-          in members.returns.entries) {
-        if (derived.contains(e.key)) continue;
+          in flow.returns.entries) {
+        if (derived.contains(e.key) ||
+            flow.asyncBodies.contains(e.key) ||
+            !members.declarations.keys.any(
+              (ExecutableElement d) => identical(d.baseElement, e.key),
+            )) {
+          continue;
+        }
         final bool derives = e.value.any((Expression r) {
-          final _DerivesCurrent probe = _DerivesCurrent(
-            derived,
-            members.locals,
-          );
+          final _DerivesCurrent probe = _DerivesCurrent(derived, flow);
           r.accept(probe);
           return probe.found;
         });
@@ -187,11 +196,12 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
     for (final MapEntry<ExecutableElement, AstNode> e
         in members.declarations.entries) {
       final ExecutableElement element = e.key;
+      final Element key = element.baseElement;
       final String name = element.name ?? '';
       if (name.startsWith('_')) continue;
       final bool marked = isCurrentDerived(element);
       final bool derives =
-          derived.contains(element) && carriesSession(element.returnType);
+          derived.contains(key) && carriesSession(element.returnType);
       if (derives == marked) continue;
       sites.add(
         RuleSite(
@@ -222,7 +232,10 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
   /// getter（体里读了）、方法 / 函数（返回值读了）、字段 / 顶层变量（被赋的值读了）。
   /// 不动点：读了其中任何一个的也算。字段按变量元素登记（读写两端的合成访问器都
   /// 归一到它，见 [readerKey]）。
-  static Set<Element> currentReaders(List<CompilationUnit> units) {
+  static Set<Element> currentReaders(
+    List<CompilationUnit> units,
+    LibraryValueFlow flow,
+  ) {
     if (units.isEmpty) return <Element>{};
     final _Declarations d = _Declarations(
       units.first.declaredFragment?.element,
@@ -230,6 +243,7 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
     for (final CompilationUnit unit in units) {
       unit.accept(d);
     }
+    d.addStored(flow);
     final Set<Element> reading = <Element>{};
     // 值来源里的闭包不是派生值（它在被调用时才读，调用点另算，见 _closureCall）。
     bool reads(AstNode node) {
@@ -323,24 +337,19 @@ class _Declarations extends RecursiveAstVisitor<void> {
     super.visitFunctionDeclaration(node);
   }
 
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    final Expression? init = node.initializer;
-    if (init != null && _ownVariable(element)) {
-      _add(element, init);
+  /// 本库字段 / 顶层变量被 `=` 写进的值（声明初始化、赋值、构造初始化列表）。
+  void addStored(LibraryValueFlow flow) {
+    for (final MapEntry<PropertyInducingElement, List<FlowWrite>> e
+        in flow.writes.entries) {
+      final Element? key = EpisodeSessionThreadingRule.readerKey(e.key);
+      if (!_ownVariable(key)) continue;
+      for (final FlowWrite w in e.value) {
+        if (w.operator != TokenType.EQ) continue;
+        if (w.value case ExpressionOrigin(:final Expression expression)) {
+          _add(key, expression);
+        }
+      }
     }
-    super.visitVariableDeclaration(node);
-  }
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    final Element? written = node.writeElement;
-    final Element? key = EpisodeSessionThreadingRule.readerKey(written);
-    if (node.operator.type == TokenType.EQ && _ownVariable(key)) {
-      _add(key, node.rightHandSide);
-    }
-    super.visitAssignmentExpression(node);
   }
 }
 
@@ -413,9 +422,10 @@ bool _isPlainWrite(SimpleIdentifier node) {
 }
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.readers);
+  _Collector(this.readers, this.flow);
 
   final Set<Element> readers;
+  final LibraryValueFlow flow;
   final List<RuleSite> sites = <RuleSite>[];
 
   @override
@@ -450,12 +460,15 @@ class _Collector extends RecursiveAstVisitor<void> {
     if (!invoked) return;
     final AstNode? owner = _enclosingNamedDeclaration(node);
     if (owner == null) return;
-    final _LocalClosures closures = _LocalClosures(element);
-    owner.accept(closures);
-    final bool readsCurrent = closures.values.any((FunctionExpression f) {
-      final _ReadsCurrent probe = _ReadsCurrent(readers);
-      f.body.accept(probe);
-      return probe.found;
+    final bool readsCurrent = flow.localValues(element).any((FlowOrigin v) {
+      if (v case ExpressionOrigin(:final Expression expression)) {
+        final Expression f = unwrapValue(expression);
+        if (f is! FunctionExpression) return false;
+        final _ReadsCurrent probe = _ReadsCurrent(readers);
+        f.body.accept(probe);
+        return probe.found;
+      }
+      return false;
     });
     if (!readsCurrent || !_afterAwait(node, owner)) return;
     if (_isSameEpisodeReload(owner)) return;
@@ -648,39 +661,6 @@ bool _alwaysExits(Statement s) => switch (s) {
   _ => false,
 };
 
-/// 本函数里赋给局部变量 [variable] 的闭包（初始化与 `=` 赋值）。
-class _LocalClosures extends RecursiveAstVisitor<void> {
-  _LocalClosures(this.variable);
-
-  final LocalVariableElement variable;
-  final List<FunctionExpression> values = <FunctionExpression>[];
-
-  void _add(Expression? e) {
-    Expression? x = e;
-    while (x is ParenthesizedExpression) {
-      x = x.expression;
-    }
-    if (x is FunctionExpression) values.add(x);
-  }
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    if (identical(node.declaredFragment?.element, variable)) {
-      _add(node.initializer);
-    }
-    super.visitVariableDeclaration(node);
-  }
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    if (identical(node.writeElement, variable) &&
-        node.operator.type == TokenType.EQ) {
-      _add(node.rightHandSide);
-    }
-    super.visitAssignmentExpression(node);
-  }
-}
-
 /// [body] 里属于这一层（不在嵌套闭包里）的 `await` / `await for`。
 class _Awaits extends RecursiveAstVisitor<void> {
   _Awaits(this.body);
@@ -706,58 +686,26 @@ class _Awaits extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 会话库里的成员声明、同步成员的返回表达式、各函数里局部变量得到过的值。
+/// 会话库里的成员声明（返回表达式与局部变量的值来自共用的 [LibraryValueFlow]）。
 class _SessionLibraryMembers extends RecursiveAstVisitor<void> {
   final Map<ExecutableElement, AstNode> declarations =
       <ExecutableElement, AstNode>{};
-  final Map<Element, List<Expression>> returns = <Element, List<Expression>>{};
-  final Map<Element, List<Expression>> locals = <Element, List<Expression>>{};
 
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
     final ExecutableElement? element = node.declaredFragment?.element;
-    if (element != null && !node.isSetter) {
-      declarations[element] = node;
-      final FunctionBody body = node.body;
-      if (!body.isAsynchronous) {
-        final List<Expression> out = returns[element] ??= <Expression>[];
-        if (body is ExpressionFunctionBody) {
-          out.add(body.expression);
-        } else if (body is BlockFunctionBody) {
-          body.block.accept(_Returns(out));
-        }
-      }
-    }
+    if (element != null && !node.isSetter) declarations[element] = node;
     super.visitMethodDeclaration(node);
-  }
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    final Expression? init = node.initializer;
-    if (element is LocalVariableElement && init != null) {
-      (locals[element] ??= <Expression>[]).add(init);
-    }
-    super.visitVariableDeclaration(node);
-  }
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    final Element? element = node.writeElement;
-    if (element is LocalVariableElement && node.operator.type == TokenType.EQ) {
-      (locals[element] ??= <Expression>[]).add(node.rightHandSide);
-    }
-    super.visitAssignmentExpression(node);
   }
 }
 
 /// 表达式的值来自可重新赋值的会话存储，或来自已派生的成员：局部变量按它得到过的值
 /// 展开，`x = v` 只看右边（左边是写，不是读），不进闭包。
 class _DerivesCurrent extends RecursiveAstVisitor<void> {
-  _DerivesCurrent(this.derived, this.locals);
+  _DerivesCurrent(this.derived, this.flow);
 
   final Set<Element> derived;
-  final Map<Element, List<Expression>> locals;
+  final LibraryValueFlow flow;
   final Set<Element> _seen = <Element>{};
   bool found = false;
 
@@ -769,16 +717,33 @@ class _DerivesCurrent extends RecursiveAstVisitor<void> {
     if (found || _isPlainWrite(node)) return;
     final Element? element = node.element?.baseElement;
     if (element is LocalVariableElement) {
-      final List<Expression>? values = locals[element];
-      if (values == null || !_seen.add(element)) return;
-      for (final Expression v in values) {
-        v.accept(this);
+      if (!_seen.add(element)) return;
+      for (final FlowOrigin v in flow.localValues(element)) {
+        _visitOrigin(v);
       }
       return;
     }
     if (EpisodeSessionThreadingRule.isMutableSessionStorage(element) ||
         derived.contains(element)) {
       found = true;
+    }
+  }
+
+  /// 局部变量的一个值：表达式照读；pattern 取出的部分按被解构的对象读。
+  void _visitOrigin(FlowOrigin v) {
+    switch (v) {
+      case ExpressionOrigin(:final Expression expression):
+        expression.accept(this);
+      case PatternFieldOrigin(
+        :final Expression? object,
+        :final FlowOrigin? objectOrigin,
+      ):
+        object?.accept(this);
+        if (objectOrigin != null) _visitOrigin(objectOrigin);
+      case StreamElementOrigin(:final Expression stream):
+        stream.accept(this);
+      default:
+        break;
     }
   }
 }

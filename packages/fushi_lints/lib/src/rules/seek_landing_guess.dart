@@ -6,6 +6,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../flow/value_flow.dart';
 import '../ledger/seek_landing_guess.dart';
 import '../ratchet.dart';
 
@@ -18,10 +19,12 @@ import '../ratchet.dart';
 /// 原先五套落地猜测（BUG-179 / 378 / 796 / 1288 / 2731 / 3313 / 3488 / 3561 /
 /// 4906 / 5630）都是同一个形状：记下目标，再按**拍数倒计时 / 时间寿命 / 位置离目标
 /// 多近**去猜。规则认这几种机制的结构（按解析出的元素与静态类型），不认名字、也不认
-/// 写法。所有判据都作用在表达式的**值来源**上（[_ValueSources]）：局部变量按它在本
-/// 函数里得到过的每一个值（初始化与每次 `=` 赋值）展开；本对象 / 全局的字段与顶层
-/// 变量保留读本身，再按它在**整个库**（含各 part）里得到过的每个值展开；条件表达式
-/// 展开成两支，`dart:math` 的 `max` / `min` 与 `num.clamp` 展开成参与比较的那几个量。
+/// 写法。所有判据都作用在表达式的**值来源**上（[_ValueSources]，底下是各规则共用的
+/// 局部值流 [LibraryValueFlow]）：局部变量按它得到过的每一个值（初始化、每次 `=`
+/// 赋值、pattern 绑定，含在闭包里写的）展开，私有函数的形参按本库调用点的实参展开；
+/// 本对象 / 全局的字段与顶层变量保留读本身，再按它在**整个库**（含各 part）里得到过
+/// 的每个值展开；条件 / switch 表达式展开成各支，`dart:math` 的 `max` / `min` 与
+/// `num.clamp` 展开成参与比较的那几个量。
 /// 于是 `final d = pos - target; d.abs()`、`final lo = target - tol; pos >= lo`、
 /// 写字段时就加了余量再到别的方法里比（`_lo = target - 300;` …… `pos >= _lo`）、
 /// `_n = _n > 0 ? _n - 1 : 0`、`_n = max(0, _n - 1)` 与直接写在一处的形状由同一条
@@ -57,9 +60,9 @@ import '../ratchet.dart';
 /// `SeekTracker.awaitCommand`。
 ///
 /// **边界**（静态分析够不着、由行为测试守住的）：值经别的函数的返回值 / 参数跨函数
-/// 流动——目标以形参传进纯函数（`reached(posMs, targetMs, {tol = k})`，记下的目标在
-/// 调用方）、`bool landed(int a, int b) => near(a, b)` 里 `near` 的实现在别的库——
-/// 以及经集合元素或闭包捕获流动，规则只看到调用点；字段在**别的库**里被写（值来源只
+/// 流动——目标以形参传进**公开**纯函数（`reached(posMs, targetMs, {tol = k})`，
+/// 调用点可能在别的库）、`bool landed(int a, int b) => near(a, b)` 里 `near` 的实现
+/// 在别的库——以及经集合元素流动（[LibraryValueFlow] 的边界），规则只看到调用点；字段在**别的库**里被写（值来源只
 /// 求本库）；时钟由别的库的对象给出（`_clock.nowMs`，非 `DateTime` / `Stopwatch`）也
 /// 认不出是时钟；计时器到点只改写布尔量（`_seeking = false`）——布尔量与界面的显隐
 /// 计时器在结构上分不开，与按拍数倒计时只认 int 同理。共用的「到没到」判定一律收在
@@ -103,12 +106,12 @@ class SeekLandingGuessRule extends RatchetedRule {
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
     // 值来源按整个库（含各 part）求：字段在一个文件里写、在另一个 part 里比是常态。
-    final _LibraryValues values = _LibraryValues();
-    for (final RuleContextUnit u in context.allUnits) {
-      u.unit.accept(values);
-    }
     final _Collector collector = _Collector(
-      _ValueSources(values.values, values.returns, values.stored),
+      _ValueSources(
+        LibraryValueFlow.of(<CompilationUnit>[
+          for (final RuleContextUnit u in context.allUnits) u.unit,
+        ]),
+      ),
     );
     unit.accept(collector);
     return collector.finish();
@@ -120,53 +123,13 @@ class SeekLandingGuessRule extends RatchetedRule {
       element.library.uri.path.endsWith(_trackerLibrary);
 }
 
-/// [e] 去掉括号。
-Expression _unwrap(Expression e) {
-  Expression x = e;
-  while (x is ParenthesizedExpression) {
-    x = x.expression;
-  }
-  return x;
-}
-
-/// 读 / 写的那个跨帧存活的变量（字段 / 顶层变量 / 可赋值的属性，非 const）；局部
-/// 变量、形参、const、方法返回值、只读属性（`String.length` 这类只有 getter 的）
-/// 返回 null。能赋值的属性（`ValueNotifier.value`）算状态。
-PropertyInducingElement? _storedVariable(Element? element) {
-  final PropertyInducingElement? variable = switch (element) {
-    final PropertyAccessorElement a => a.variable,
-    final PropertyInducingElement v => v,
-    _ => null,
-  };
-  if (variable == null ||
-      variable.isConst ||
-      (variable.isOriginGetterSetter && variable.setter == null)) {
-    return null;
-  }
-  if (variable is! FieldElement && variable is! TopLevelVariableElement) {
-    return null;
-  }
-  return variable;
-}
-
-/// 表达式本身读的那个跨帧存活的变量（`_x`、`this._x`、`obj.x`、`prefix.x`）。
-PropertyInducingElement? _readStored(Expression e) {
-  final Expression x = _unwrap(e);
-  return switch (x) {
-    SimpleIdentifier() => _storedVariable(x.element),
-    PrefixedIdentifier() => _storedVariable(x.identifier.element),
-    PropertyAccess() => _storedVariable(x.propertyName.element),
-    _ => null,
-  };
-}
-
 bool _isInt(Expression e) => e.staticType?.isDartCoreInt ?? false;
 
 /// 编译期常量的数值部分（int 字面量、const 变量 / 字段、`const Duration(...)`、取负）。
 /// [nonTrivial] 时排除字面量 0 / 1 与 `Duration.zero`（`length - 1`、`> 0`、
 /// `relative < 0 ? 0 : …` 这类下标 / 计数 / 夹取的符号判断）。
 bool _isConstant(Expression e, {bool nonTrivial = false}) {
-  final Expression x = _unwrap(e);
+  final Expression x = unwrapValue(e);
   if (x is IntegerLiteral) {
     final int v = x.value ?? 0;
     return !nonTrivial || (v != 0 && v != 1);
@@ -203,7 +166,7 @@ bool _isDurationZero(VariableElement variable) {
 /// 具名的容差余量：const 变量 / 字段（非 0 / 1），或默认值是常量的参数
 /// （`int toleranceMs = _kTolerance` 这种把容差做成可调参数的纯函数）。
 bool _isNamedMargin(Expression e) {
-  final Expression x = _unwrap(e);
+  final Expression x = unwrapValue(e);
   if (x is IntegerLiteral || x is DoubleLiteral) return false;
   if (_isConstant(x, nonTrivial: true)) return true;
   final Element? element = x is SimpleIdentifier ? x.element : null;
@@ -215,7 +178,7 @@ bool _isNamedMargin(Expression e) {
 /// [e]（或它的加减子项）读了 dart:core / dart:typed_data 里的 `length` /
 /// `lengthInBytes`。
 bool _readsLength(Expression e) {
-  final Expression x = _unwrap(e);
+  final Expression x = unwrapValue(e);
   if (x is BinaryExpression) {
     return _readsLength(x.leftOperand) || _readsLength(x.rightOperand);
   }
@@ -246,120 +209,15 @@ bool _isCoreType(DartType? type, String name) =>
     type.element.name == name &&
     type.element.library.isDartCore;
 
-/// 库里每个局部变量在它所在函数里得到过的值、每个跨帧存活的变量（字段 / 顶层变量）
-/// 在本库里得到过的值：声明时的初始化与每次 `=` 赋值的右边。
-class _LibraryValues extends RecursiveAstVisitor<void> {
-  final Map<Element, List<Expression>> values = <Element, List<Expression>>{};
-
-  /// 字段 / 顶层变量 → 本库里写给它的每个值。
-  final Map<PropertyInducingElement, List<Expression>> stored =
-      <PropertyInducingElement, List<Expression>>{};
-
-  /// 本库里声明的函数 / 方法 / getter 的返回表达式（箭头体或 `return` 语句）。
-  final Map<Element, List<Expression>> returns = <Element, List<Expression>>{};
-
-  void _body(Element? element, FunctionBody body) {
-    if (element == null) return;
-    final List<Expression> out = returns[element] ??= <Expression>[];
-    if (body is ExpressionFunctionBody) {
-      out.add(body.expression);
-    } else if (body is BlockFunctionBody) {
-      body.block.accept(_Returns(out));
-    }
-  }
-
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) {
-    _body(node.declaredFragment?.element, node.body);
-    super.visitMethodDeclaration(node);
-  }
-
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
-    _body(node.declaredFragment?.element, node.functionExpression.body);
-    super.visitFunctionDeclaration(node);
-  }
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    final Expression? init = node.initializer;
-    if (init != null) {
-      if (element is LocalVariableElement) {
-        (values[element] ??= <Expression>[]).add(init);
-      } else if (_storedVariable(element)
-          case final PropertyInducingElement v) {
-        (stored[v] ??= <Expression>[]).add(init);
-      }
-    }
-    super.visitVariableDeclaration(node);
-  }
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    final Element? element = node.writeElement;
-    if (node.operator.type == TokenType.EQ) {
-      if (element is LocalVariableElement) {
-        (values[element] ??= <Expression>[]).add(node.rightHandSide);
-      } else if (_storedVariable(element)
-          case final PropertyInducingElement v) {
-        (stored[v] ??= <Expression>[]).add(node.rightHandSide);
-      }
-    }
-    super.visitAssignmentExpression(node);
-  }
-}
-
-/// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
-class _Returns extends RecursiveAstVisitor<void> {
-  _Returns(this.out);
-
-  final List<Expression> out;
-
-  @override
-  void visitReturnStatement(ReturnStatement node) {
-    final Expression? e = node.expression;
-    if (e != null) out.add(e);
-  }
-
-  @override
-  void visitFunctionExpression(FunctionExpression node) {}
-}
-
-/// [x] 经隐式 / `this` / 静态 / 导入前缀读的跨帧存活变量（本对象或全局的状态）；从
-/// 别的对象上取的字段返回 null（那是那个对象的状态，由 [_ValueSources.remembered]
-/// 按接收者另判）。
-PropertyInducingElement? _selfStoredRead(Expression x) {
-  final Expression? receiver = switch (x) {
-    PrefixedIdentifier() => x.prefix,
-    PropertyAccess() => x.target,
-    _ => null,
-  };
-  if (receiver != null &&
-      receiver is! ThisExpression &&
-      receiver is! SuperExpression) {
-    final Element? receiverElement = receiver is Identifier
-        ? receiver.element
-        : null;
-    if (receiverElement is! InterfaceElement &&
-        receiverElement is! PrefixElement) {
-      return null;
-    }
-  }
-  return _readStored(x);
-}
-
 /// 表达式的值来源：去括号；局部变量换成它得到过的每个值；本对象 / 全局的跨帧变量
 /// 保留读本身，再加上它在本库里得到过的每个值（字段在写的时候就加了余量、在别的方法
 /// 里比，与写在一处同样认）；条件表达式换成两支；`dart:math` 的 `max` / `min` 换成
 /// 参数；`num.clamp` 换成接收者。递归展开，每个变量只展开一次（自引用的赋值不会
 /// 转圈）。
 class _ValueSources {
-  _ValueSources(this._locals, this._returns, this._stored);
+  _ValueSources(this._flow);
 
-  final Map<Element, List<Expression>> _locals;
-  final Map<Element, List<Expression>> _returns;
-  final Map<PropertyInducingElement, List<Expression>> _stored;
+  final LibraryValueFlow _flow;
 
   /// [e] 读了时钟：某个值来源是 `DateTime.now()`、`DateTime` 的 `*SinceEpoch`、
   /// `Stopwatch.elapsed*`、在时钟读数上 `add` / `subtract` 出来的 `DateTime`，或调用 /
@@ -367,45 +225,46 @@ class _ValueSources {
   /// （`_nowMs() => DateTime.now().millisecondsSinceEpoch`）。
   bool readsClock(Expression e) => _readsClock(e, <Element>{});
 
-  bool _readsClock(Expression e, Set<Element> seen) => _of(e, seen).any((
-    Expression s,
-  ) {
-    if (s is InstanceCreationExpression) {
-      final ConstructorElement? ctor = s.constructorName.element;
-      final Element? owner = ctor?.enclosingElement;
-      return ctor?.name == 'now' &&
-          owner is InterfaceElement &&
-          owner.name == 'DateTime' &&
-          owner.library.isDartCore;
-    }
-    if (s is MethodInvocation &&
-        (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
-        _isCoreType(s.target?.staticType, 'DateTime')) {
-      return _readsClock(s.target!, seen);
-    }
-    final Element? element = switch (s) {
-      PropertyAccess() => s.propertyName.element,
-      PrefixedIdentifier() => s.identifier.element,
-      SimpleIdentifier() => s.element,
-      MethodInvocation() => s.methodName.element,
-      _ => null,
-    };
-    if (element is PropertyAccessorElement) {
-      final Element? owner = element.enclosingElement;
-      final String name = element.name ?? '';
-      if (owner is InterfaceElement && owner.library.isDartCore) {
-        if (owner.name == 'DateTime' && name.endsWith('SinceEpoch')) {
-          return true;
+  bool _readsClock(Expression e, Set<Element> seen) =>
+      _of(e, seen).any((Expression s) {
+        if (s is InstanceCreationExpression) {
+          final ConstructorElement? ctor = s.constructorName.element;
+          final Element? owner = ctor?.enclosingElement;
+          return ctor?.name == 'now' &&
+              owner is InterfaceElement &&
+              owner.name == 'DateTime' &&
+              owner.library.isDartCore;
         }
-        if (owner.name == 'Stopwatch' && name.startsWith('elapsed')) {
-          return true;
+        if (s is MethodInvocation &&
+            (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
+            _isCoreType(s.target?.staticType, 'DateTime')) {
+          return _readsClock(s.target!, seen);
         }
-      }
-    }
-    final List<Expression>? body = element == null ? null : _returns[element];
-    if (body == null || !seen.add(element!)) return false;
-    return body.any((Expression r) => _readsClock(r, seen));
-  });
+        final Element? element = switch (s) {
+          PropertyAccess() => s.propertyName.element,
+          PrefixedIdentifier() => s.identifier.element,
+          SimpleIdentifier() => s.element,
+          MethodInvocation() => s.methodName.element,
+          _ => null,
+        };
+        if (element is PropertyAccessorElement) {
+          final Element? owner = element.enclosingElement;
+          final String name = element.name ?? '';
+          if (owner is InterfaceElement && owner.library.isDartCore) {
+            if (owner.name == 'DateTime' && name.endsWith('SinceEpoch')) {
+              return true;
+            }
+            if (owner.name == 'Stopwatch' && name.startsWith('elapsed')) {
+              return true;
+            }
+          }
+        }
+        final List<Expression>? body = element == null
+            ? null
+            : _flow.returns[element.baseElement];
+        if (body == null || !seen.add(element!)) return false;
+        return body.any((Expression r) => _readsClock(r, seen));
+      });
 
   /// [e] 的某个值来源是**截止时刻**：时钟读数 ± 常量时长 / 常量毫秒（`now + 800`、
   /// `DateTime.now().add(const Duration(...))`、`clock.subtract(_kGrace)`）。按值的来源与
@@ -437,67 +296,38 @@ class _ValueSources {
 
   /// 与 [of] 相同，但沿用调用方的「已展开局部变量」集合：跨层递归（经接收者、
   /// 经函数返回值）共用一份，`node = node.next` 这类自引用不会转圈。
-  List<Expression> _of(Expression e, Set<Element> seen) {
-    final List<Expression> out = <Expression>[];
-    _expand(e, out, seen);
-    return out;
-  }
+  List<Expression> _of(Expression e, Set<Element> seen) => <Expression>[
+    for (final FlowSource source in _flow.sources(
+      e,
+      stored: StoredExpansion.selfWrites,
+      transparent: _comparedParts,
+      seen: seen,
+    ))
+      source.at,
+  ];
 
-  void _expand(Expression e, List<Expression> out, Set<Element> seen) {
-    final Expression x = _unwrap(e);
-    if (x is SimpleIdentifier) {
-      final Element? element = x.element;
-      final List<Expression>? values = element is LocalVariableElement
-          ? _locals[element]
-          : null;
-      if (values != null) {
-        if (!seen.add(element!)) return;
-        for (final Expression v in values) {
-          _expand(v, out, seen);
-        }
-        return;
-      }
+  /// 值就是其中某个参与比较的量的调用：`dart:math` 的 `max` / `min` 换成参数，
+  /// `num.clamp` 换成接收者。
+  static Iterable<Expression>? _comparedParts(Expression x) {
+    if (x is! MethodInvocation) return null;
+    final Element? callee = x.methodName.element;
+    final String name = x.methodName.name;
+    if ((name == 'max' || name == 'min') &&
+        callee is TopLevelFunctionElement &&
+        callee.library.uri.toString() == 'dart:math') {
+      return <Expression>[
+        for (final Argument a in x.argumentList.arguments) a.argumentExpression,
+      ];
     }
-    final PropertyInducingElement? stored = _selfStoredRead(x);
-    final List<Expression>? storedValues = stored == null
-        ? null
-        : _stored[stored];
-    if (storedValues != null) {
-      // 读本身也是来源（它是记下的状态，计数器 / 记下的目标那几条判据要看见它）。
-      out.add(x);
-      if (!seen.add(stored!)) return;
-      for (final Expression v in storedValues) {
-        _expand(v, out, seen);
-      }
-      return;
+    final Expression? target = x.target;
+    if (name == 'clamp' &&
+        target != null &&
+        (target.staticType?.isDartCoreInt == true ||
+            target.staticType?.isDartCoreNum == true ||
+            target.staticType?.isDartCoreDouble == true)) {
+      return <Expression>[target];
     }
-    if (x is ConditionalExpression) {
-      _expand(x.thenExpression, out, seen);
-      _expand(x.elseExpression, out, seen);
-      return;
-    }
-    if (x is MethodInvocation) {
-      final Element? callee = x.methodName.element;
-      final String name = x.methodName.name;
-      if ((name == 'max' || name == 'min') &&
-          callee is TopLevelFunctionElement &&
-          callee.library.uri.toString() == 'dart:math') {
-        for (final Argument a in x.argumentList.arguments) {
-          _expand(a.argumentExpression, out, seen);
-        }
-        return;
-      }
-      final Expression? target = x.target;
-      if (name == 'clamp' &&
-          target != null &&
-          (target.staticType?.isDartCoreInt == true ||
-              target.staticType?.isDartCoreNum == true ||
-              target.staticType?.isDartCoreDouble == true)) {
-        _expand(target, out, seen);
-        return;
-      }
-    }
-    out.add(x);
+    return null;
   }
 
   /// [e] 的某个值来源满足 [test]。
@@ -527,19 +357,19 @@ class _ValueSources {
         if (receiver == null ||
             receiver is ThisExpression ||
             receiver is SuperExpression) {
-          return _readStored(s) != null;
+          return readStored(s) != null;
         }
         final Element? receiverElement = receiver is Identifier
             ? receiver.element
             : null;
         if (receiverElement is InterfaceElement ||
             receiverElement is PrefixElement) {
-          return _readStored(s) != null;
+          return readStored(s) != null;
         }
         // 从记下的对象上取的属性本身也得是状态（字段 / 可赋值属性 / 记录字段）：
         // `_controller.positionMs` 这种 getter 是现读的实时值，不是记下的目标。
         final bool stateProperty =
-            _readStored(s) != null || receiver.staticType is RecordType;
+            readStored(s) != null || receiver.staticType is RecordType;
         return stateProperty && _remembered(receiver, seen);
       });
 }
@@ -599,7 +429,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     } else if (op == TokenType.EQ) {
       // `x = x - k` / `x = x + k`，含经局部变量 / 条件 / max / min / clamp 流过来的
       // （`x = x > 0 ? x - 1 : 0`）：右边的某个值来源是以被写变量本身为一侧的加减。
-      final PropertyInducingElement? written = _storedVariable(
+      final PropertyInducingElement? written = storedVariable(
         node.writeElement,
       );
       if (written != null) {
@@ -607,9 +437,9 @@ class _Collector extends RecursiveAstVisitor<void> {
           if (rhs is BinaryExpression &&
               (rhs.operator.type == TokenType.MINUS ||
                   rhs.operator.type == TokenType.PLUS) &&
-              (identical(_readStored(rhs.leftOperand), written) ||
+              (identical(readStored(rhs.leftOperand), written) ||
                   (rhs.operator.type == TokenType.PLUS &&
-                      identical(_readStored(rhs.rightOperand), written)))) {
+                      identical(readStored(rhs.rightOperand), written)))) {
             _step(
               node,
               rhs.operator.type == TokenType.MINUS
@@ -628,7 +458,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   void _step(AstNode node, TokenType op, Element? target, DartType? type) {
     if (type == null || !type.isDartCoreInt) return;
-    final PropertyInducingElement? variable = _storedVariable(target);
+    final PropertyInducingElement? variable = storedVariable(target);
     if (variable == null) return;
     if (op == TokenType.MINUS_MINUS || op == TokenType.MINUS_EQ) {
       sites.add(
@@ -693,7 +523,7 @@ class _Collector extends RecursiveAstVisitor<void> {
       (left, right),
       (right, left),
     ]) {
-      final PropertyInducingElement? stored = _readStored(a);
+      final PropertyInducingElement? stored = readStored(a);
       if (stored != null && _isConstant(b, nonTrivial: true)) {
         _comparedToConstant.add(stored);
       }
@@ -788,7 +618,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   /// 时间戳」（被减数读了时钟，见 [_ValueSources.readsClock]；两个位置 / 字数相减
   /// 不是时间）。
   bool _isElapsed(Expression e) {
-    final Expression x = _unwrap(e);
+    final Expression x = unwrapValue(e);
     // 属性读：按解析出的 getter 所属的 dart:core 类认（不靠接收者的静态类型——
     // `_sw.elapsed` 这种前缀标识符的前缀不一定带类型）。
     final (Expression? target, Element? property) = switch (x) {
@@ -826,7 +656,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   static bool _isTrackerTarget(Expression e) {
-    final Expression x = _unwrap(e);
+    final Expression x = unwrapValue(e);
     final Element? element = switch (x) {
       PrefixedIdentifier() => x.identifier.element,
       PropertyAccess() => x.propertyName.element,
@@ -910,7 +740,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitAwaitExpression(AwaitExpression node) {
     // `await Future.delayed(const Duration(...)); _pendingTarget = null;`：同一段代码里
     // 等常量时长之后改写记下的数，与回调写法同一条判据。
-    final Expression awaited = _unwrap(node.expression);
+    final Expression awaited = unwrapValue(node.expression);
     if (awaited is InstanceCreationExpression &&
         _isAsyncType(
           awaited.constructorName.element?.enclosingElement,
@@ -942,7 +772,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   void _timedWrite(AstNode node, Expression duration, Expression callback) {
     if (!_isConstant(duration, nonTrivial: true)) return;
-    final Expression cb = _unwrap(callback);
+    final Expression cb = unwrapValue(callback);
     if (cb is! FunctionExpression) return;
     final _StoredNumberWrites writes = _StoredNumberWrites();
     cb.body.accept(writes);
@@ -990,7 +820,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   /// [e] 是两个量的差：int 相减、Duration 相减，或 Duration 差取 `in*`
   /// （`(position - pending).inMilliseconds`）。
   bool _isDifference(Expression e) {
-    final Expression x = _unwrap(e);
+    final Expression x = unwrapValue(e);
     if (x is BinaryExpression && x.operator.type == TokenType.MINUS) {
       return _isInt(x) || _isCoreType(x.staticType, 'Duration');
     }
@@ -1007,8 +837,8 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   static bool _sameRead(Expression a, Expression b) {
-    final Expression x = _unwrap(a);
-    final Expression y = _unwrap(b);
+    final Expression x = unwrapValue(a);
+    final Expression y = unwrapValue(b);
     final Element? ex = switch (x) {
       SimpleIdentifier() => x.element,
       PrefixedIdentifier() => x.identifier.element,
@@ -1062,7 +892,7 @@ class _StoredNumberWrites extends RecursiveAstVisitor<void> {
   bool found = false;
 
   void _write(Element? element) {
-    final PropertyInducingElement? v = _storedVariable(element);
+    final PropertyInducingElement? v = storedVariable(element);
     if (v == null) return;
     final DartType type = v.type;
     if (type.isDartCoreInt ||

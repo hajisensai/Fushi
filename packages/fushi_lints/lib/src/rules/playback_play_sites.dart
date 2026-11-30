@@ -1,10 +1,12 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../flow/value_flow.dart';
 import '../ledger/playback_play_sites.dart';
 import '../ratchet.dart';
 
@@ -51,13 +53,32 @@ import '../ratchet.dart';
 ///
 /// **出声开关**：带 `@playbackGate` 的 bool 命名形参（`openPair(play: …)`、私有
 /// `_open(play: …)`）表示「只有它为真时这次调用才出声」；第三方方法的开关来自
-/// [externalTargets]（media_kit `open` 的 `play`）。开关实参是 `false`（或没传、默认
-/// 值是 false），或是原样传下去的播放意图（带 `@playIntentState` 的 bool 字段 /
-/// getter，含经 final 局部变量、`||` 两边都是、`&&` 一边是）时，这次调用不出声：不计
-/// 数，也不让外层方法变成出声方法。`true`、取反、比较、调用等一律照常计数——保持现状
-/// 只认「把当前播放意图原样传下去」。
+/// [externalTargets]（media_kit `open` 的 `play`）。开关实参的每个值来源（共用的
+/// 局部值流 [LibraryValueFlow]：局部变量 / pattern 绑定 / 私有函数形参 / 条件与
+/// switch 表达式……）都是 `false`（或没传、默认值是 false），或是**本库自己的**播放
+/// 意图（本对象上带 `@playIntentState` 的 bool 字段 / getter；`||` 两边都是、`&&`
+/// 一边是）时，这次调用不出声：不计数，也不让外层方法变成出声方法。`true`、取反、
+/// 比较、调用、别的对象的状态等一律照常计数——保持现状只认「把自己当前的播放意图原样
+/// 传下去」。
 ///
-/// **边界**：出声经闭包字段 / 回调注入（`onReady: () => _player.play()` 交给别的
+/// **播放意图要核实**（[PlaybackPlaySites.intentState]，不吃豁免）：开关豁免建在
+/// `@playIntentState` 上，所以规则核实被标的状态确实只在「在播或正要播」时为真，而不是
+/// 信注解。不变式：**被标状态的每次写入，要么写入的值本身不会凭空变真，要么写在一次
+/// 确定出声之后**——
+/// - 值的每个来源是：`false`；本对象的播放意图；所在函数自己的出声开关形参（为真时
+///   这次调用本身就是出声调用点）；播放器自己报的状态（接收者链的根是会出声的类型——
+///   带 `@startsPlayback` 方法的类或 [externalTargets] 的类——上的属性、它的事件流
+///   发出的元素及其 pattern 字段）；它们经 `||`（两边）/ `&&`（一边）的组合；
+/// - 或者写入点在确定出声之后：在「开关形参为真」的分支里（`if (play) …`、
+///   `play && …`），或同一函数里前面某条语句确定出声（调到会出声的方法，开关实参是
+///   字面量 true 或不带开关）。
+/// 被标的 getter 的每个返回表达式按同样的「值」判据核实；标在 bool 字段 / getter 以外
+/// 的地方、或由构造函数实参初始化（值来自别的库，核实不了）也报。
+///
+/// **边界**：播放器报的状态只核实「是播放器报的」，不核实读的是它的哪个属性
+/// （`backend.events` 里任一事件的 bool 字段都算报告）；开关依赖只认包住写入点的
+/// `if` / 条件表达式 / `&&`，`if (!play) return;` 这类提前返回后的写入要写进分支里。
+/// 出声经闭包字段 / 回调注入（`onReady: () => _player.play()` 交给别的
 /// 对象稍后调）、经 WebView 里的 JS（`video.play()`、MusicKit）规则看不到调用链；
 /// 前者由各控制器的行为测试守，后者在 Dart 侧的入口上手标（网页播放页的 `_play`）。
 /// 换 / 加第三方播放后端时要在 [externalTargets] 补上它出声的 API——这是唯一一张
@@ -114,20 +135,36 @@ class PlaybackPlaySitesRule extends RatchetedRule {
     final String? path = repoRelativePath(context);
     bool uncounted(String kind) =>
         path != null && ledger.isUncounted(path, kind);
-    final _Collector collector = _Collector(uncounted);
-    unit.accept(collector);
     final List<CompilationUnit> units = <CompilationUnit>[
       for (final RuleContextUnit u in context.allUnits) u.unit,
     ];
-    final Set<Element> privateStarters = _privateStarters(units, uncounted);
+    final _Gates gates = _Gates(
+      LibraryValueFlow.of(units),
+      unit.declaredFragment?.element,
+    );
+    final _Collector collector = _Collector(gates, uncounted);
+    unit.accept(collector);
+    final Set<Element> privateStarters = _privateStarters(
+      gates,
+      units,
+      uncounted,
+    );
     final Set<Element> anyPrivateStarters = _privateStarters(
+      gates,
       units,
       always,
       intoClosures: false,
     );
     unit.accept(
-      _Closure(privateStarters, anyPrivateStarters, uncounted, collector.sites),
+      _Closure(
+        gates,
+        privateStarters,
+        anyPrivateStarters,
+        uncounted,
+        collector.sites,
+      ),
     );
+    unit.accept(_IntentCheck(gates, unit, collector.sites));
     return collector.sites;
   }
 
@@ -139,12 +176,14 @@ class PlaybackPlaySitesRule extends RatchetedRule {
   /// 与方法 / 函数的 tear-off（都是交给别人稍后调的回调，调用这个方法本身不执行它；
   /// getter 读一次就是调一次，照算）。
   static bool startsSound(
+    _Gates gates,
     AstNode body,
     Set<Element> privateStarters,
     bool Function(String kind) uncounted, {
     bool intoClosures = true,
   }) {
     final _StartsSound probe = _StartsSound(
+      gates,
       privateStarters,
       uncounted,
       intoClosures: intoClosures,
@@ -156,6 +195,7 @@ class PlaybackPlaySitesRule extends RatchetedRule {
   /// 库里经不计数的出声调用（直接或经别的私有方法）让媒体出声的私有方法 / 函数
   /// （不动点）。
   static Set<Element> _privateStarters(
+    _Gates gates,
     List<CompilationUnit> units,
     bool Function(String kind) uncounted, {
     bool intoClosures = true,
@@ -171,6 +211,7 @@ class PlaybackPlaySitesRule extends RatchetedRule {
       for (final MapEntry<Element, FunctionBody> e in bodies.entries) {
         if (starters.contains(e.key)) continue;
         if (startsSound(
+          gates,
           e.value,
           starters,
           uncounted,
@@ -197,18 +238,18 @@ class PlaybackPlaySitesRule extends RatchetedRule {
   static bool _marked(Element element) =>
       element.metadata.annotations.any(_isMarker);
 
-  static bool _annotated(Element element, String name) => element
+  static bool annotated(Element element, String name) => element
       .metadata
       .annotations
       .any((ElementAnnotation a) => _isAnnotation(a, name));
 
   /// [callee] 的出声开关形参（带 `@playbackGate`）：自己的、或它覆写的声明上同名
   /// 形参带标记的都算。第三方方法的开关来自 [externalTargets]。
-  static Set<String> _gateNames(ExecutableElement callee) {
+  static Set<String> gateNames(ExecutableElement callee) {
     final ExecutableElement base = callee.baseElement;
     final Set<String> names = <String>{
       for (final FormalParameterElement f in base.formalParameters)
-        if (_annotated(f, 'playbackGate') && f.name != null) f.name!,
+        if (annotated(f, 'playbackGate') && f.name != null) f.name!,
     };
     final Element? owner = base.enclosingElement;
     final String? name = base.name;
@@ -217,7 +258,7 @@ class PlaybackPlaySitesRule extends RatchetedRule {
         final MethodElement? overridden = t.element.getMethod(name);
         if (overridden == null) continue;
         for (final FormalParameterElement f in overridden.formalParameters) {
-          if (_annotated(f, 'playbackGate') && f.name != null) {
+          if (annotated(f, 'playbackGate') && f.name != null) {
             names.add(f.name!);
           }
         }
@@ -234,69 +275,6 @@ class PlaybackPlaySitesRule extends RatchetedRule {
       }
     }
     return names;
-  }
-
-  /// 这次调用的出声开关关着：[callee] 有开关形参，且实参（没传就是形参默认值）
-  /// [_silent]。开关形参只认命名形参。
-  static bool gatedOff(ExecutableElement callee, ArgumentList arguments) {
-    final Set<String> gates = _gateNames(callee);
-    if (gates.isEmpty) return false;
-    for (final String gate in gates) {
-      Expression? value;
-      for (final Argument a in arguments.arguments) {
-        if (a is NamedArgument && a.name.lexeme == gate) {
-          value = a.argumentExpression;
-        }
-      }
-      if (value != null) {
-        if (_silent(value)) return true;
-        continue;
-      }
-      final FormalParameterElement? formal = callee.baseElement.formalParameters
-          .where((FormalParameterElement f) => f.name == gate)
-          .firstOrNull;
-      if (formal != null &&
-          !formal.isRequired &&
-          formal.computeConstantValue()?.toBoolValue() == false) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// 开关实参不会让停着的媒体出声：字面量 false；播放器当前的播放意图（带
-  /// `@playIntentState` 的 bool 字段 / getter——原样传下去只是保持现状）；它们经
-  /// `||`（两边都静）/ `&&`（一边静即可）的组合；final 局部变量按初始化表达式算。
-  /// 别的组合（`!`、比较、调用……）一律不静。
-  static bool _silent(Expression e) {
-    final Expression x = e.unParenthesized;
-    if (x is BooleanLiteral) return !x.value;
-    if (x is BinaryExpression) {
-      final String op = x.operator.lexeme;
-      if (op == '||') return _silent(x.leftOperand) && _silent(x.rightOperand);
-      if (op == '&&') return _silent(x.leftOperand) || _silent(x.rightOperand);
-      return false;
-    }
-    final Element? element = switch (x) {
-      SimpleIdentifier() => x.element,
-      PrefixedIdentifier() => x.identifier.element,
-      PropertyAccess() => x.propertyName.element,
-      _ => null,
-    };
-    if (element is PropertyAccessorElement) {
-      return _annotated(element, 'playIntentState') ||
-          _annotated(element.variable, 'playIntentState');
-    }
-    if (element is LocalVariableElement &&
-        element.isFinal &&
-        x is SimpleIdentifier) {
-      final FunctionBody? body = x.thisOrAncestorOfType<FunctionBody>();
-      final _LocalInit finder = _LocalInit(element);
-      body?.accept(finder);
-      final Expression? init = finder.initializer;
-      return init != null && _silent(init);
-    }
-    return false;
   }
 
   static bool _samePackage(Uri a, Uri b) =>
@@ -359,37 +337,6 @@ class PlaybackPlaySitesRule extends RatchetedRule {
     }
     return null;
   }
-
-  /// [node] 这个引用是出声调用点时返回它的 kind：解析到会出声的方法（[kindOf]），且
-  /// 不是显式关掉出声的第三方调用（[externalTargets] 的静音开关传了字面量 false）。
-  static String? siteKind(SimpleIdentifier node) {
-    if (node.inDeclarationContext()) return null;
-    final Element? element = node.element;
-    final String? kind = kindOf(element);
-    if (kind == null || element is! MethodElement) return kind;
-    final AstNode? parent = node.parent;
-    if (parent is! MethodInvocation || !identical(parent.methodName, node)) {
-      return kind;
-    }
-    if (gatedOff(element, parent.argumentList)) return null;
-    return kind;
-  }
-}
-
-/// 找 final 局部变量 [variable] 的初始化表达式。
-class _LocalInit extends RecursiveAstVisitor<void> {
-  _LocalInit(this.variable);
-
-  final LocalVariableElement variable;
-  Expression? initializer;
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    if (identical(node.declaredFragment?.element, variable)) {
-      initializer = node.initializer;
-    }
-    super.visitVariableDeclaration(node);
-  }
 }
 
 /// 库里每个私有方法 / 顶层私有函数的函数体。
@@ -421,11 +368,13 @@ class _PrivateBodies extends RecursiveAstVisitor<void> {
 
 class _StartsSound extends RecursiveAstVisitor<void> {
   _StartsSound(
+    this.gates,
     this.privateStarters,
     this.uncounted, {
     required this.intoClosures,
   });
 
+  final _Gates gates;
   final Set<Element> privateStarters;
   final bool Function(String kind) uncounted;
   final bool intoClosures;
@@ -441,7 +390,7 @@ class _StartsSound extends RecursiveAstVisitor<void> {
     if (found || node.inDeclarationContext()) return;
     final Element? element = node.element;
     if (!intoClosures && _isTearOff(node, element)) return;
-    final String? kind = PlaybackPlaySitesRule.siteKind(node);
+    final String? kind = gates.siteKind(node);
     if (kind != null && uncounted(kind)) {
       found = true;
       return;
@@ -452,7 +401,7 @@ class _StartsSound extends RecursiveAstVisitor<void> {
       if (element is ExecutableElement &&
           parent is MethodInvocation &&
           identical(parent.methodName, node) &&
-          PlaybackPlaySitesRule.gatedOff(element, parent.argumentList)) {
+          gates.gatedOff(element, parent.argumentList)) {
         return;
       }
       found = true;
@@ -474,11 +423,14 @@ bool _isTearOff(SimpleIdentifier node, Element? element) {
 /// 闭合性检查（见 [PlaybackPlaySitesRule] 文档）。
 class _Closure extends RecursiveAstVisitor<void> {
   _Closure(
+    this.gates,
     this.privateStarters,
     this.anyPrivateStarters,
     this.uncounted,
     this.sites,
   );
+
+  final _Gates gates;
 
   /// 经不计数的出声调用出声的私有方法 / 函数。
   final Set<Element> privateStarters;
@@ -518,6 +470,7 @@ class _Closure extends RecursiveAstVisitor<void> {
       }
       if (element is MethodElement &&
           PlaybackPlaySitesRule.startsSound(
+            gates,
             node.body,
             anyPrivateStarters,
             PlaybackPlaySitesRule.always,
@@ -571,8 +524,12 @@ class _Closure extends RecursiveAstVisitor<void> {
     super.visitFunctionDeclaration(node);
   }
 
-  bool _startsSound(AstNode body) =>
-      PlaybackPlaySitesRule.startsSound(body, privateStarters, uncounted);
+  bool _startsSound(AstNode body) => PlaybackPlaySitesRule.startsSound(
+    gates,
+    body,
+    privateStarters,
+    uncounted,
+  );
 
   void _report(AstNode node, String detail) => sites.add(
     RuleSite(node, PlaybackPlaySites.unmarkedStarter, detail, allowable: false),
@@ -580,8 +537,9 @@ class _Closure extends RecursiveAstVisitor<void> {
 }
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.uncounted);
+  _Collector(this.gates, this.uncounted);
 
+  final _Gates gates;
   final bool Function(String kind) uncounted;
   final List<RuleSite> sites = <RuleSite>[];
 
@@ -590,8 +548,8 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    // 声明处（方法定义本身）不算调用点（[PlaybackPlaySitesRule.siteKind] 排除）。
-    final String? kind = PlaybackPlaySitesRule.siteKind(node);
+    // 声明处（方法定义本身）不算调用点（[_Gates.siteKind] 排除）。
+    final String? kind = gates.siteKind(node);
     if (kind == null || uncounted(kind)) return;
     sites.add(
       RuleSite(
@@ -601,5 +559,409 @@ class _Collector extends RecursiveAstVisitor<void> {
         'start playback here.',
       ),
     );
+  }
+}
+
+/// 一个库里判「出声开关关着」「播放意图可信」要用的上下文：共用的值流
+/// （[LibraryValueFlow]）与被分析的库。
+class _Gates {
+  _Gates(this.flow, this.library);
+
+  final LibraryValueFlow flow;
+  final LibraryElement? library;
+
+  /// [node] 这个引用是出声调用点时返回它的 kind：解析到会出声的方法
+  /// （[PlaybackPlaySitesRule.kindOf]），且出声开关没关（[gatedOff]）。
+  String? siteKind(SimpleIdentifier node) {
+    if (node.inDeclarationContext()) return null;
+    final Element? element = node.element;
+    final String? kind = PlaybackPlaySitesRule.kindOf(element);
+    if (kind == null || element is! MethodElement) return kind;
+    final AstNode? parent = node.parent;
+    if (parent is! MethodInvocation || !identical(parent.methodName, node)) {
+      return kind;
+    }
+    if (gatedOff(element, parent.argumentList)) return null;
+    return kind;
+  }
+
+  /// 这次调用的出声开关关着：[callee] 有开关形参，且实参（没传就是形参默认值）
+  /// [silent]。开关形参只认命名形参。
+  bool gatedOff(ExecutableElement callee, ArgumentList arguments) {
+    final Set<String> gates = PlaybackPlaySitesRule.gateNames(callee);
+    if (gates.isEmpty) return false;
+    for (final String gate in gates) {
+      final Expression? value = _named(arguments, gate);
+      if (value != null) {
+        if (silent(value)) return true;
+        continue;
+      }
+      final FormalParameterElement? formal = _formal(callee, gate);
+      if (formal != null &&
+          !formal.isRequired &&
+          formal.computeConstantValue()?.toBoolValue() == false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 这次调用确定出声：解析到会出声的方法，且每个出声开关的实参是字面量 true（或
+  /// 没传、默认值是 true）。
+  bool certainStart(SimpleIdentifier node) {
+    if (siteKind(node) == null) return false;
+    final Element? element = node.element;
+    final AstNode? parent = node.parent;
+    if (element is! ExecutableElement ||
+        parent is! MethodInvocation ||
+        !identical(parent.methodName, node)) {
+      return false;
+    }
+    for (final String gate in PlaybackPlaySitesRule.gateNames(element)) {
+      final Expression? value = _named(parent.argumentList, gate);
+      if (value != null) {
+        final Expression v = unwrapValue(value);
+        if (v is! BooleanLiteral || !v.value) return false;
+        continue;
+      }
+      final FormalParameterElement? formal = _formal(element, gate);
+      if (formal == null ||
+          formal.isRequired ||
+          formal.computeConstantValue()?.toBoolValue() != true) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static Expression? _named(ArgumentList arguments, String name) {
+    Expression? value;
+    for (final Argument a in arguments.arguments) {
+      if (a is NamedArgument && a.name.lexeme == name) {
+        value = a.argumentExpression;
+      }
+    }
+    return value;
+  }
+
+  static FormalParameterElement? _formal(
+    ExecutableElement callee,
+    String name,
+  ) => callee.baseElement.formalParameters
+      .where((FormalParameterElement f) => f.name == name)
+      .firstOrNull;
+
+  /// 开关实参不会让停着的媒体出声：每个值来源都是字面量 false、本库自己的播放意图
+  /// （[ownIntentRead]），或它们经 `||`（两边）/ `&&`（一边）的组合。
+  bool silent(Expression e) {
+    final List<FlowSource> sources = flow.sources(e);
+    return sources.isNotEmpty && sources.every(_silentLeaf);
+  }
+
+  bool _silentLeaf(FlowSource s) {
+    if (s.origin is! ExpressionOrigin) return false;
+    final Expression x = s.at;
+    if (x is BooleanLiteral) return !x.value;
+    return combine(x, silent) ?? ownIntentRead(x);
+  }
+
+  /// [x] 是 `a || b`（两边都满足 [test]）或 `a && b`（一边满足）时返回结果，别的
+  /// 表达式返回 null。
+  static bool? combine(Expression x, bool Function(Expression) test) {
+    if (x is! BinaryExpression) return null;
+    return switch (x.operator.type) {
+      TokenType.BAR_BAR => test(x.leftOperand) && test(x.rightOperand),
+      TokenType.AMPERSAND_AMPERSAND =>
+        test(x.leftOperand) || test(x.rightOperand),
+      _ => null,
+    };
+  }
+
+  /// [x] 读的是**本库、本对象**（隐式 / `this` / 静态）上带 `@playIntentState` 的
+  /// 状态。别的对象 / 别的库的播放意图不是「自己保持现状」。
+  bool ownIntentRead(Expression x) {
+    if (selfReceiverOrNull(x) != null) return false;
+    final Element? element = switch (x) {
+      SimpleIdentifier() => x.element,
+      PrefixedIdentifier() => x.identifier.element,
+      PropertyAccess() => x.propertyName.element,
+      _ => null,
+    };
+    return element is PropertyAccessorElement &&
+        isIntent(element) &&
+        library != null &&
+        element.library.uri == library!.uri;
+  }
+
+  /// [accessor] 或它的变量带 `@playIntentState`。
+  static bool isIntent(PropertyAccessorElement accessor) =>
+      PlaybackPlaySitesRule.annotated(accessor, 'playIntentState') ||
+      PlaybackPlaySitesRule.annotated(accessor.variable, 'playIntentState');
+
+  /// [variable] 是被标成播放意图的字段 / 顶层变量。
+  static bool isIntentVariable(PropertyInducingElement variable) =>
+      PlaybackPlaySitesRule.annotated(variable, 'playIntentState') ||
+      (variable.getter != null &&
+          PlaybackPlaySitesRule.annotated(variable.getter!, 'playIntentState'));
+
+  /// 值出处 [origin] 是播放器自己报的状态（见 [reportedRead]）。
+  bool reportedOrigin(FlowOrigin origin, Set<AstNode> visiting) {
+    switch (origin) {
+      case StreamElementOrigin(:final Expression stream):
+        return reportedRead(stream, visiting);
+      case PatternFieldOrigin(
+        :final Expression? object,
+        :final FlowOrigin? objectOrigin,
+      ):
+        if (object != null) {
+          return playerTyped(object.staticType) || reported(object, visiting);
+        }
+        return objectOrigin != null && reportedOrigin(objectOrigin, visiting);
+      case ExpressionOrigin(:final Expression expression):
+        return reportedRead(expression, visiting);
+      default:
+        return false;
+    }
+  }
+
+  /// [e] 的每个值来源都是播放器自己报的状态。
+  bool reported(Expression e, Set<AstNode> visiting) {
+    final List<FlowSource> sources = flow.sources(e);
+    return sources.isNotEmpty &&
+        sources.every((FlowSource s) => reportedOrigin(s.origin, visiting));
+  }
+
+  /// [x] 是属性读，接收者是会出声的类型（[playerTyped]），或本身是播放器报的值
+  /// （事件流的元素、播放器上的属性）——`_player.stream.playing`、
+  /// `backend.events` 发出的事件上的字段。
+  bool reportedRead(Expression x, Set<AstNode> visiting) {
+    final Expression read = unwrapValue(x);
+    final Expression? receiver = selfReceiverOrNull(read);
+    if (receiver == null || !visiting.add(read)) return false;
+    return playerTyped(receiver.staticType) || reported(receiver, visiting);
+  }
+
+  /// [type] 是会出声的类型：它或它的父类型声明了带 `@startsPlayback` 的方法，或是
+  /// [PlaybackPlaySitesRule.externalTargets] 里的第三方播放器类。
+  static bool playerTyped(DartType? type) {
+    if (type is! InterfaceType) return false;
+    final List<InterfaceElement> classes = <InterfaceElement>[
+      type.element,
+      for (final InterfaceType t in type.element.allSupertypes) t.element,
+    ];
+    for (final InterfaceElement c in classes) {
+      if (c.methods.any(PlaybackPlaySitesRule._marked)) return true;
+      final String uri = c.library.uri.toString();
+      for (final (String lib, String cls, String _, String? _)
+          in PlaybackPlaySitesRule.externalTargets) {
+        if (c.name == cls && uri.startsWith(lib)) return true;
+      }
+    }
+    return false;
+  }
+}
+
+/// 播放意图的核实（见 [PlaybackPlaySitesRule] 文档「播放意图要核实」）。
+class _IntentCheck extends RecursiveAstVisitor<void> {
+  _IntentCheck(this.gates, this.unit, this.sites) {
+    for (final MapEntry<PropertyInducingElement, List<FlowWrite>> e
+        in gates.flow.writes.entries) {
+      if (!_Gates.isIntentVariable(e.key)) continue;
+      for (final FlowWrite w in e.value) {
+        if (!identical(w.site.root, unit)) continue;
+        if (!_writeSafe(w)) {
+          _report(
+            w.site,
+            '${e.key.name} is marked @playIntentState but is written with a '
+            'value that can be true while nothing plays (not false, not this '
+            "player's own play intent, not the enclosing call's own "
+            '@playbackGate, not a state the player reported) outside a '
+            'certain sound start. Gate arguments read from it would '
+            'start sound uncounted.',
+          );
+        }
+      }
+    }
+  }
+
+  final _Gates gates;
+  final CompilationUnit unit;
+  final List<RuleSite> sites;
+
+  @override
+  void visitVariableDeclarationList(VariableDeclarationList node) {
+    for (final VariableDeclaration v in node.variables) {
+      final Element? element = v.declaredFragment?.element;
+      if (element is PropertyInducingElement &&
+          _Gates.isIntentVariable(element) &&
+          !element.type.isDartCoreBool) {
+        _report(v, '@playIntentState only goes on bool state.');
+      }
+    }
+    super.visitVariableDeclarationList(node);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final ExecutableElement? element = node.declaredFragment?.element;
+    if (element != null &&
+        PlaybackPlaySitesRule.annotated(element, 'playIntentState')) {
+      if (!node.isGetter || !element.returnType.isDartCoreBool) {
+        _report(node, '@playIntentState only goes on bool fields / getters.');
+      } else {
+        final List<Expression> returns =
+            gates.flow.returns[element.baseElement] ?? const <Expression>[];
+        if (returns.isEmpty ||
+            !returns.every(
+              (Expression r) => _valueSafe(r, const <Element>{}),
+            )) {
+          _report(
+            node,
+            '${node.name.lexeme} is marked @playIntentState but returns a '
+            'value that can be true while nothing plays; compose it only '
+            "from false, this player's own play intent and states the player "
+            'reported (|| both sides, && one side).',
+          );
+        }
+      }
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  bool _writeSafe(FlowWrite w) {
+    final Set<Element> gateParams = _gateParams(w.site);
+    if (_underStart(w.site, gateParams)) return true;
+    final FlowOrigin value = w.value;
+    switch (w.operator) {
+      case TokenType.EQ:
+      case TokenType.BAR_EQ:
+        return switch (value) {
+          ExpressionOrigin(:final Expression expression) => _valueSafe(
+            expression,
+            gateParams,
+          ),
+          ParameterOrigin() => false,
+          _ => gates.reportedOrigin(value, <AstNode>{}),
+        };
+      case TokenType.AMPERSAND_EQ:
+        // `x &= v` 只会让它变假（或不变）。
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// [e] 的每个值来源都不会凭空变真：false、本对象的播放意图、[gateParams] 里的出声
+  /// 开关形参、播放器报的状态，及它们经 `||` / `&&` 的组合。
+  bool _valueSafe(Expression e, Set<Element> gateParams) {
+    final List<FlowSource> sources = gates.flow.sources(
+      e,
+      keep: gateParams.contains,
+    );
+    return sources.isNotEmpty &&
+        sources.every((FlowSource s) {
+          if (s.origin is! ExpressionOrigin) {
+            return gates.reportedOrigin(s.origin, <AstNode>{});
+          }
+          final Expression x = s.at;
+          if (x is BooleanLiteral) return !x.value;
+          final bool? combined = _Gates.combine(
+            x,
+            (Expression y) => _valueSafe(y, gateParams),
+          );
+          if (combined != null) return combined;
+          if (x is SimpleIdentifier &&
+              gateParams.contains(x.element?.baseElement)) {
+            return true;
+          }
+          return gates.ownIntentRead(x) || gates.reportedRead(x, <AstNode>{});
+        });
+  }
+
+  /// 写入点所在函数 / 方法（含它覆写的声明）的出声开关形参。
+  static Set<Element> _gateParams(AstNode site) {
+    for (AstNode? n = site; n != null; n = n.parent) {
+      final ExecutableElement? element = switch (n) {
+        MethodDeclaration() => n.declaredFragment?.element,
+        FunctionDeclaration() => n.declaredFragment?.element,
+        ConstructorDeclaration() => n.declaredFragment?.element,
+        _ => null,
+      };
+      if (element == null) continue;
+      final Set<String> names = PlaybackPlaySitesRule.gateNames(element);
+      return <Element>{
+        for (final FormalParameterElement f in element.formalParameters)
+          if (names.contains(f.name)) f.baseElement,
+      };
+    }
+    return const <Element>{};
+  }
+
+  /// 写入点在一次确定出声之后：包住它的 `if` / 条件表达式 / `&&` 要求出声开关为真，
+  /// 或同一函数体里它前面的某条语句确定出声（[_Gates.certainStart]）。不跨闭包。
+  bool _underStart(AstNode site, Set<Element> gateParams) {
+    AstNode node = site;
+    for (AstNode? parent = node.parent; parent != null; parent = node.parent) {
+      if (parent is FunctionBody) return false;
+      if (parent is IfStatement &&
+          identical(parent.thenStatement, node) &&
+          _requiresGate(parent.expression, gateParams)) {
+        return true;
+      }
+      if (parent is ConditionalExpression &&
+          identical(parent.thenExpression, node) &&
+          _requiresGate(parent.condition, gateParams)) {
+        return true;
+      }
+      if (parent is BinaryExpression &&
+          parent.operator.type == TokenType.AMPERSAND_AMPERSAND &&
+          identical(parent.rightOperand, node) &&
+          _requiresGate(parent.leftOperand, gateParams)) {
+        return true;
+      }
+      if (parent is Block && node is Statement) {
+        for (final Statement before in parent.statements) {
+          if (identical(before, node)) break;
+          final _CertainStart probe = _CertainStart(gates);
+          before.accept(probe);
+          if (probe.found) return true;
+        }
+      }
+      node = parent;
+    }
+    return false;
+  }
+
+  static bool _requiresGate(Expression condition, Set<Element> gateParams) {
+    final Expression x = unwrapValue(condition);
+    if (x is SimpleIdentifier) {
+      return gateParams.contains(x.element?.baseElement);
+    }
+    if (x is BinaryExpression &&
+        x.operator.type == TokenType.AMPERSAND_AMPERSAND) {
+      return _requiresGate(x.leftOperand, gateParams) ||
+          _requiresGate(x.rightOperand, gateParams);
+    }
+    return false;
+  }
+
+  void _report(AstNode node, String detail) => sites.add(
+    RuleSite(node, PlaybackPlaySites.intentState, detail, allowable: false),
+  );
+}
+
+/// 一段代码里（不进闭包）有确定出声的调用（[_Gates.certainStart]）。
+class _CertainStart extends RecursiveAstVisitor<void> {
+  _CertainStart(this.gates);
+
+  final _Gates gates;
+  bool found = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (!found && gates.certainStart(node)) found = true;
   }
 }

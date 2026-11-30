@@ -102,6 +102,12 @@ abstract final class PlaybackPlaySites {
   /// 没标（经接口类型调用就漏数）。不吃豁免。
   static const String unmarkedStarter = 'unmarkedStarter';
 
+  /// 播放意图没核实住：带 `@playIntentState` 的状态被写进了可能在没出声时为真的值
+  /// （不是 false / 自己的播放意图 / 所在调用的出声开关 / 播放器报的状态，又不在确定
+  /// 出声之后），或被标的 getter 由这类值组成——出声开关的豁免建在它上面，信错了就是
+  /// 没人数的出声调用。不吃豁免。
+  static const String intentState = 'intentState';
+
   static const Set<String> _all = <String>{
     videoPlay,
     videoLoad,
@@ -166,6 +172,7 @@ abstract final class PlaybackPlaySites {
     companionLibraryOpen,
     companionNowPlayingToggle,
     unmarkedStarter,
+    intentState,
   };
 
   static const String _videoImpl =
