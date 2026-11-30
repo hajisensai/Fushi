@@ -872,9 +872,11 @@ assert.deepEqual(calls, []);
       );
     });
 
-    test('window.open：用户激活里开 http(s) 交宿主外开；无激活 / 非 http(s) 不开；恒返回 null、改不回原生', () async {
-      await runJs(
-        harness(r'''
+    test(
+      'window.open：用户激活里开 http(s) 交宿主外开；无激活 / 非 http(s) 不开；恒返回 null、改不回原生',
+      () async {
+        await runJs(
+          harness(r'''
 assert.equal(window.open('https://jisho.org/search/x'), null);
 assert.deepEqual(calls, [], '没有用户激活不开');
 uaActive = true;
@@ -891,8 +893,9 @@ const before = window.open;
 window.open = function(){ return 'native'; };
 assert.equal(window.open, before, '不可写：模板改不回原生 open');
 '''),
-      );
-    });
+        );
+      },
+    );
 
     // BUG-5625：打字答案的回车交卷、按键取证、滚轮转交都只认真实输入。
     test('打字答案 / 按键取证 / 滚轮：合成事件不交宿主，真实输入照常', () async {
@@ -936,5 +939,4 @@ assert.deepEqual(calls, [['$kSrsWheelHandler', 40]], '真实滚轮照常转交')
       );
     });
   });
-
 }
