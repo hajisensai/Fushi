@@ -266,7 +266,7 @@ void main() {
   test('heavy.dart 本机跑前的准备（生成 / gradlew 先 --config-only）在租约之前，失败即失败', () {
     final String heavy = File('tool/heavy.dart').readAsStringSync();
     final String prepare = body(heavy, 'Future<int> _prepareHere() async {');
-    final int gen = prepare.indexOf('await _i18nIfNeeded()');
+    final int gen = prepare.indexOf('await _localTreeReady()');
     final int config = prepare.indexOf('heavyCommandIsAppGradle(');
     expect(gen, greaterThan(0));
     expect(config, greaterThan(gen));
@@ -286,14 +286,25 @@ void main() {
 
   test('heavy.dart 交给调度器的任务：本机批次前先生成，本机落地时同样先准备', () {
     final String heavy = File('tool/heavy.dart').readAsStringSync();
-    final String i18n = body(heavy, 'Future<int> _i18nIfNeeded() async {');
+    final String i18n = body(
+      heavy,
+      'Future<int> _i18nIfNeeded(String root) async {',
+    );
     expect(i18n, contains('heavyCommandNeedsI18n('));
+    // The tree a local run builds on: patched packages linked first, then
+    // strings.g.dart; a failed step is "could not start", never a red verdict.
+    final String ready = body(heavy, 'Future<int> _localTreeReady() async {');
+    final int link = ready.indexOf('await _linkPatchedPub(');
+    expect(link, greaterThan(0));
+    expect(ready.indexOf('_i18nIfNeeded(root)'), greaterThan(link));
+    expect(ready, contains('return kHeavyCannotStartExit;'));
+    expect(i18n, contains('return kHeavyCannotStartExit;'));
     final String test = body(
       heavy,
       'Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {',
     );
     expect(
-      test.indexOf('await _i18nIfNeeded()'),
+      test.indexOf('await _localTreeReady()'),
       allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
     expect(test, contains('if (gen != 0) return gen;'));

@@ -1484,9 +1484,13 @@ void main() {
     final String real = File(
       '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
     ).readAsStringSync();
+    // Appended on the pub_key line itself (its only `| git hash-object`),
+    // whatever its last pathspec is today.
+    const String pubKeyEnd = ' | git hash-object --stdin)';
+    expect(pubKeyEnd.allMatches(real), hasLength(1));
     final String script = real.replaceFirst(
-      'ci/apply-patches.sh',
-      'ci/apply-patches.sh \\\n  fushi/tool/extra_input.dart',
+      pubKeyEnd,
+      ' \\\n  fushi/tool/extra_input.dart$pubKeyEnd',
     );
     for (final String p in <String>[
       'pubspec.yaml',
