@@ -10,7 +10,13 @@ import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_srs/fushi_srs.dart'
-    show FfiFsrsEngine, SrsEntityKind, SrsFieldKeys, SrsMediaAliases;
+    show
+        FfiFsrsEngine,
+        SrsEntityKind,
+        SrsFieldKeys,
+        SrsMediaAliases,
+        SrsNoteTypeView,
+        SrsTemplateDef;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
